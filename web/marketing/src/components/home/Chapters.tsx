@@ -7,12 +7,11 @@ import { useT } from './HomeContext';
 /** The story in order: chapter id, section anchor. Ids match the section `id`s on the page. */
 export const CHAPTERS = ['problem', 'setup', 'daily', 'platform', 'trust'] as const;
 export type Chapter = (typeof CHAPTERS)[number];
-const num = (id: Chapter) => String(CHAPTERS.indexOf(id) + 1).padStart(2, '0');
 
-/** Chapter label above a section heading: "02 · Set up". Plain text, so it is in the server HTML. */
+/** Chapter label above a section heading: "(2) Set up". Plain text, so it is in the server HTML. */
 export function ChapterTag({ id }: { id: Chapter }) {
   const t = useT();
-  return <span className="h-chapter-tag"><span dir="ltr">{num(id)}</span> · {t(`chapter.${id}.label`)}</span>;
+  return <span className="h-chapter-tag"><span className="h-chapter-num" dir="ltr" aria-hidden="true">{CHAPTERS.indexOf(id) + 1}</span><span>{t(`chapter.${id}.label`)}</span></span>;
 }
 
 /** Subtle link at the end of a chapter that leads into the next one. */

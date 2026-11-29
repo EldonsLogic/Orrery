@@ -56,8 +56,9 @@
 
 /* Generated feel: section text streams in word by word once, as if Seshna were writing it. Without JS (and under reduced
    motion) every word is simply visible: the hiding class is only added after mount. */
-.h-chapter-tag { display: block; margin-block-end: 1.125rem; font-size: 0.74rem; font-weight: 500; line-height: 1.8; letter-spacing: 0.08em; text-transform: uppercase; color: var(--h-brand); }
-.h-chapter-tag > span { margin-inline-end: 0.25rem; }
+.h-chapter-tag { display: flex; align-items: center; gap: 0.625rem; margin-block-end: 1.25rem; font-size: 0.82rem; font-weight: 600; line-height: 1.4; letter-spacing: 0.06em; text-transform: uppercase; color: var(--h-brand); }
+/* The number matches the step tracker's filled node, tying each section to the bar at the top. */
+.h-chapter-num { display: inline-grid; place-items: center; flex: none; inline-size: 1.5rem; block-size: 1.5rem; border-radius: 50%; background: var(--h-brand); color: var(--color-primary-label, var(--h-bg)); font-size: 0.72rem; font-weight: 600; letter-spacing: 0; font-variant-numeric: tabular-nums; }
 .h-heading > .h-lead { color: var(--h-ink); font-size: 1.125rem; font-weight: 500; }
 .composing-dot, .h-ready-dot { display: inline-block; block-size: 4px; inline-size: 4px; border-radius: 50%; background: currentcolor; }
 .composing-dot { animation: h-pulse 1s infinite; }

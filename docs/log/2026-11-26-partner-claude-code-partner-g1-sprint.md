@@ -113,6 +113,8 @@ Live coordinator log for the partner lane's G1 finishing sprint (RULES 51), cont
 - #407 (LEG-006, ADR-0074 gate proposal, split from #388; Eldon accepted B on it): the partner's written choice of option C posted on #407 (a narrowed counsel opinion on uncertainties 3 to 6 on top of the corrected note), with rework notes: one gate text naming counsel's answer on 3 to 6; keep LEG-006's dependency on LEG-003; drop the RULES 33 exception by having counsel confirm the official Arabic texts of the cited articles; Q8 narrowed and tagged G1; B becomes the rejected alternative; rename the ADR file while Proposed; keep the enforcement definition, the 13 rules and the new rows (the partner to confirm QA-028 and QA-029). The add-on pinning line is not agreed while #392 is on hold. #388 (research only, fixes at cba02ff7 and 2ec9f6d8) still owes its round-2 re-review.
 - This branch: BPL-032 Depends now BPL-004, BPL-007, ERP-012 (BPL-046 dropped on the partner's word), so it can start.
 
+- Thread reset, 2026-11-29 (context budget, coordinator-ops): handoff written outside the repo for the fresh coordinator thread, which continues this live log. No new work started. Since coordination-31: #407 was retitled to option C after the partner's comment (re-review owed); #381 and #402 stay drafts, waiting on #391.
+
 ## Files touched
 - docs/log/2026-11-26-partner-claude-code-partner-g1-sprint.md: this live log.
 - docs/PLAN.md: BPL-046 and BPL-044 claimed (#378); BPL-048 added (coordination-22); BPL-044 and ERP-035 done, CE-SEC-020 and CE-SEC-011 text (coordination-24); BPL-050 added (coordination-25); CMP-039 done and CMP-043 text (coordination-28); PLT-037 added and BPL-033 text (coordination-29); BPL-050 text (coordination-30); BPL-032 Depends (coordination-31).

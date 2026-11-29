@@ -13,6 +13,8 @@ Gave the home page a clear story: chapter labels (01 The problem, 02 Set up, 03 
 - web/marketing/content/home/{en,ar}.json: chapter block
 - web/marketing/src/styles/home-base.css, home-sections.css, home-screens.css; src/__tests__/home.test.ts
 
+- web/marketing/src/components/site/BackToTop.tsx, src/styles/site-top.css, layout.tsx, messages common.backToTop: site-wide back-to-top button
+
 ## Decisions
 - Eldon, 2026-11-29: the home lacked a clear story; approved building it and merging without the partner review.
 - The partner's design, animations and copy are kept; only the pill words were replaced. Arabic additions need a native read.

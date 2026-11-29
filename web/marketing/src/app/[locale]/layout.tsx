@@ -11,6 +11,8 @@ import '@fontsource/readex-pro/arabic-400.css';
 import '@fontsource/readex-pro/arabic-500.css';
 import { JsonLd } from '../../components/site/JsonLd';
 import { SiteFooter } from '../../components/site/SiteFooter';
+import { BackToTop } from '../../components/site/BackToTop';
+import '../../styles/site-top.css';
 import { SiteHeader } from '../../components/site/SiteHeader';
 import { Providers } from '../../components/Providers';
 import { directionOf, isLocale, locales } from '../../i18n';
@@ -74,6 +76,7 @@ export default async function LocaleLayout({ children, params }: { children: Rea
           />
           {children}
           <SiteFooter locale={locale} />
+          <BackToTop label={common('backToTop')} />
         </Providers>
         <JsonLd data={organizationLd()} />
       </body>

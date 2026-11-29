@@ -71,8 +71,8 @@
 .h-slide-progress i { position: absolute; inset-block: 0; inset-inline-start: 0; inline-size: 0; background: var(--h-brand); animation: h-fill linear forwards; }
 .h-slide-progress[data-running='false'] i { animation-play-state: paused; }
 .h-carousel-controls { display: flex; align-items: center; gap: var(--h-sp-1); }
-.h-motion-toggle { display: flex; align-items: center; gap: var(--h-sp-1); min-block-size: var(--hit-target-min); margin-inline-end: var(--h-sp-1); padding: 0; border: 0; background: transparent; font-size: var(--text-caption-size); color: var(--h-muted); cursor: pointer; }
-.h-carousel-arrow { inline-size: var(--hit-target-min); block-size: var(--hit-target-min); border-radius: 50%; display: grid; place-items: center; border: 1px solid var(--h-line); background: var(--h-surface); color: var(--h-ink); cursor: pointer; transition: border-color 0.18s, background 0.18s; }
+.h-motion-toggle { display: flex; align-items: center; gap: var(--h-sp-1); min-block-size: var(--hit-target-min, 24px); margin-inline-end: var(--h-sp-1); padding: 0; border: 0; background: transparent; font-size: var(--text-caption-size); color: var(--h-muted); cursor: pointer; }
+.h-carousel-arrow { inline-size: var(--hit-target-min, 24px); block-size: var(--hit-target-min, 24px); border-radius: 50%; display: grid; place-items: center; border: 1px solid var(--h-line); background: var(--h-surface); color: var(--h-ink); cursor: pointer; transition: border-color 0.18s, background 0.18s; }
 .h-carousel-arrow:hover { border-color: var(--h-brand); background: var(--h-tint); }
 @keyframes h-fill { to { inline-size: 100%; } }
 
@@ -107,6 +107,6 @@
   .h-slide-progress { inline-size: 2.25rem; }
   .h-ask-label { display: none; }
   .h-motion-toggle span { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-  .h-motion-toggle { inline-size: var(--hit-target-min); justify-content: center; margin: 0; border: 1px solid var(--h-line); border-radius: 50%; }
+  .h-motion-toggle { inline-size: var(--hit-target-min, 24px); justify-content: center; margin: 0; border: 1px solid var(--h-line); border-radius: 50%; }
 }
 @media (prefers-reduced-motion: reduce) { .h-slide { transition: none; } .h-slide-progress i { animation: none; } }

@@ -54,7 +54,7 @@
 .h-composer-placeholder { color: var(--h-muted); }
 .h-frame-footer { display: flex; align-items: center; justify-content: space-between; gap: var(--h-sp-2); min-block-size: 2.6rem; padding-inline: var(--h-sp-2); border-block-start: 1px solid var(--h-line); }
 .h-frame-footer > span { font-size: var(--text-caption-size); color: var(--h-muted); }
-.h-frame-footer > button { display: grid; place-items: center; min-inline-size: var(--hit-target-min); min-block-size: var(--hit-target-min); border: 0; background: transparent; color: var(--h-muted); cursor: pointer; }
+.h-frame-footer > button { display: grid; place-items: center; min-inline-size: var(--hit-target-min, 24px); min-block-size: var(--hit-target-min, 24px); border: 0; background: transparent; color: var(--h-muted); cursor: pointer; }
 
 @media (max-width: 60rem) {
   .h-showcase-composition { display: flex; flex-direction: column; gap: var(--h-sp-3); }

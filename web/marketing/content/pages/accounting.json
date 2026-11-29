@@ -103,7 +103,69 @@
         "q": "Can my external accountant log in?",
         "a": "Yes. You invite them with their own role. They see the ledger, the trial balance and the approval history."
       }
-    ]
+    ],
+    "features": [
+      {
+        "icon": "book-open",
+        "title": "Double-entry ledger",
+        "body": "Every sale, bill and payment posts to one ledger, with debits and credits balanced by code."
+      },
+      {
+        "icon": "landmark",
+        "title": "Chart of accounts",
+        "body": "Start from your country's default chart, reviewed by your accountant, with Arabic and English names side by side."
+      },
+      {
+        "icon": "users",
+        "title": "Customer and supplier accounts",
+        "body": "Receivables and payables per party, with ageing by 1 to 30, 31 to 60, 61 to 90 and over 90 days."
+      },
+      {
+        "icon": "calendar-check",
+        "title": "Period close",
+        "body": "Close and lock a month, and reopen it only with the right role. Every change is logged."
+      },
+      {
+        "icon": "undo-2",
+        "title": "Credit and debit notes",
+        "body": "Posted documents are never edited. Corrections go through credit notes, debit notes or reversing entries."
+      },
+      {
+        "icon": "coins",
+        "title": "Multiple currencies",
+        "body": "Post in foreign currencies and keep the exchange rate on each entry."
+      },
+      {
+        "icon": "shield-check",
+        "title": "Approval before posting",
+        "body": "Journal entries and corrections wait for the role you named, with the exact numbers on the approval card."
+      },
+      {
+        "icon": "search",
+        "title": "Trace any figure",
+        "body": "Open a balance and see the entries and source documents behind it, down to the line."
+      },
+      {
+        "icon": "layout-dashboard",
+        "title": "Accountant dashboard",
+        "body": "Open items, ageing, VAT summary, bank status and waiting approvals on one screen."
+      },
+      {
+        "icon": "building-2",
+        "title": "Branches and scopes",
+        "body": "Limit each person to a branch or department, so the right people see the right entries."
+      }
+    ],
+    "connects": {
+      "title": "From a sale to a closed month",
+      "steps": [
+        "Sales issues an invoice",
+        "Accounting posts the sale and the receivable",
+        "Banking matches the customer's payment",
+        "Tax collects the VAT from posted entries",
+        "Reports show the month, and you close it"
+      ]
+    }
   },
   "ar": {
     "metaTitle": "برنامج محاسبة للسعودية والإمارات ومصر وقطر",
@@ -208,6 +270,68 @@
         "q": "هل يستطيع مدقق حساباتي الدخول؟",
         "a": "نعم. تدعوه بدور خاص به، فيرى الدفتر وميزان المراجعة وسجل الاعتمادات."
       }
-    ]
+    ],
+    "features": [
+      {
+        "icon": "book-open",
+        "title": "دفتر أستاذ بالقيد المزدوج",
+        "body": "كل بيع وفاتورة مورد ودفعة تُرحَّل إلى دفتر واحد، ويوازن الكود المدين والدائن."
+      },
+      {
+        "icon": "landmark",
+        "title": "دليل الحسابات",
+        "body": "ابدأ بدليل الحسابات الافتراضي لبلدك، يراجعه محاسبك، بأسماء عربية وإنجليزية جنبا إلى جنب."
+      },
+      {
+        "icon": "users",
+        "title": "حسابات العملاء والموردين",
+        "body": "الذمم المدينة والدائنة لكل طرف، مع أعمار الديون: 1 إلى 30 ثم 31 إلى 60 ثم 61 إلى 90 وأكثر من 90 يوما."
+      },
+      {
+        "icon": "calendar-check",
+        "title": "إقفال الفترة",
+        "body": "أقفل الشهر واحجزه، ولا يُعاد فتحه إلا بالصلاحية المناسبة. وكل تغيير يُسجَّل."
+      },
+      {
+        "icon": "undo-2",
+        "title": "إشعارات دائنة ومدينة",
+        "body": "المستندات المرحّلة لا تُعدَّل أبدا. تتم التصحيحات بإشعار دائن أو مدين أو قيد عكسي."
+      },
+      {
+        "icon": "coins",
+        "title": "عملات متعددة",
+        "body": "رحّل بعملات أجنبية واحتفظ بسعر الصرف على كل قيد."
+      },
+      {
+        "icon": "shield-check",
+        "title": "اعتماد قبل الترحيل",
+        "body": "القيود والتصحيحات تنتظر الدور الذي حددته، والأرقام الدقيقة ظاهرة على بطاقة الاعتماد."
+      },
+      {
+        "icon": "search",
+        "title": "تتبّع أي رقم",
+        "body": "افتح أي رصيد لترى القيود والمستندات التي بُني عليها، حتى السطر الواحد."
+      },
+      {
+        "icon": "layout-dashboard",
+        "title": "لوحة المحاسب",
+        "body": "البنود المفتوحة والأعمار وملخص الضريبة وحالة البنك والاعتمادات المنتظرة في شاشة واحدة."
+      },
+      {
+        "icon": "building-2",
+        "title": "فروع ونطاقات",
+        "body": "حدّد لكل شخص فرعا أو قسما، فيرى كل واحد القيود التي تخصه فقط."
+      }
+    ],
+    "connects": {
+      "title": "من البيع إلى إقفال الشهر",
+      "steps": [
+        "تصدر المبيعات فاتورة",
+        "تُرحّل المحاسبة البيع والذمة المدينة",
+        "يطابق البنك دفعة العميل",
+        "تجمع الضرائب ضريبة القيمة المضافة من القيود المرحّلة",
+        "تعرض التقارير الشهر وتقفله أنت"
+      ]
+    }
   }
 }

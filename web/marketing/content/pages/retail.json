@@ -37,6 +37,10 @@
         {
           "slug": "reports",
           "why": "Sales by branch, by day and by item, with the shift cash differences beside them."
+        },
+        {
+          "slug": "storefront",
+          "why": "Sell the same range online against the same stock your shops hold."
         }
       ]
     },
@@ -54,12 +58,12 @@
         "body": "Your POS closes the shift with the counted cash. Seshna shows the expected amount and any difference, and the branch manager confirms it before the day closes in the books."
       },
       {
-        "title": "Stock moves between shops",
-        "body": "One branch is short of an item. Sesh drafts a transfer from the branch with spare stock. The two branch managers confirm it, and stock moves."
+        "title": "Online orders and WhatsApp questions",
+        "body": "An online order lands against live stock. The nearest shop picks and ships it. A customer asking about it on WhatsApp appears beside the order, and Sesh drafts the reply for a person to send."
       },
       {
-        "title": "Month end",
-        "body": "Each branch counts its stock and an approver confirms every difference. The accountant reviews the sales and VAT figures, and you sign off the month."
+        "title": "Month end and the team",
+        "body": "Each branch counts its stock and an approver confirms every difference. The branch managers approve leave, and HR prepares payroll. The accountant reviews sales and VAT, and you sign off the month."
       }
     ],
     "sectorRules": [
@@ -129,6 +133,16 @@
         "q": "Can the same system handle my online shop?",
         "a": "Yes. The storefront module takes online orders against the same stock, so the shelf and the website share one count."
       }
+    ],
+    "alsoUses": [
+      "accounting",
+      "banking",
+      "payments",
+      "crm",
+      "inbox",
+      "email-campaigns",
+      "marketing-automation",
+      "payroll"
     ]
   },
   "ar": {
@@ -167,6 +181,10 @@
         {
           "slug": "reports",
           "why": "المبيعات لكل فرع ولكل يوم ولكل صنف، وبجانبها فروق نقد الورديات."
+        },
+        {
+          "slug": "storefront",
+          "why": "بِع الأصناف نفسها عبر الإنترنت من المخزون نفسه الذي تحتفظ به محلاتك."
         }
       ]
     },
@@ -184,12 +202,12 @@
         "body": "يغلق نظام نقاط البيع الوردية بالمبلغ المعدود. يعرض <bdi>Seshna</bdi> المبلغ المتوقع وأي فرق، ويؤكده مدير الفرع قبل إقفال اليوم في الدفاتر."
       },
       {
-        "title": "انتقال البضاعة بين المحلات",
-        "body": "ينقص صنف في أحد الفروع. يجهز <bdi>Sesh</bdi> تحويلا من الفرع الذي عنده فائض. يؤكده مديرا الفرعين، فتنتقل البضاعة."
+        "title": "طلبات إلكترونية وأسئلة واتساب",
+        "body": "يصل الطلب الإلكتروني على المخزون الحي. يجهزه أقرب محل ويشحنه. والعميل الذي يسأل عنه بواتساب يظهر بجانب الطلب، ويكتب <bdi>Sesh</bdi> الرد ليرسله شخص."
       },
       {
-        "title": "نهاية الشهر",
-        "body": "يجرد كل فرع مخزونه ويؤكد معتمد كل فرق. يراجع المحاسب أرقام المبيعات والضريبة، وتعتمد أنت إقفال الشهر."
+        "title": "نهاية الشهر والفريق",
+        "body": "يجرد كل فرع مخزونه ويؤكد معتمد كل فرق. ويعتمد مديرو الفروع الإجازات وتجهّز الموارد البشرية الرواتب. يراجع المحاسب المبيعات والضريبة وتوقّع أنت إقفال الشهر."
       }
     ],
     "sectorRules": [
@@ -259,6 +277,16 @@
         "q": "هل يخدم النظام نفسه متجري الإلكتروني؟",
         "a": "نعم. تأخذ وحدة المتجر الإلكتروني الطلبات على المخزون نفسه، فيشترك الرف والموقع في عد واحد."
       }
+    ],
+    "alsoUses": [
+      "accounting",
+      "banking",
+      "payments",
+      "crm",
+      "inbox",
+      "email-campaigns",
+      "marketing-automation",
+      "payroll"
     ]
   }
 }

@@ -106,7 +106,64 @@
         "q": "Can I reconcile several accounts?",
         "a": "Yes. Each bank and currency account has its own reconciliation and its own closing balance."
       }
-    ]
+    ],
+    "features": [
+      {
+        "icon": "upload",
+        "title": "Import statement files",
+        "body": "Upload your bank's statement file for each account and currency. Seshna never holds your bank login."
+      },
+      {
+        "icon": "arrow-left-right",
+        "title": "Automatic exact matches",
+        "body": "Lines that match an invoice, bill or payment exactly are matched by code and listed for review."
+      },
+      {
+        "icon": "lightbulb",
+        "title": "Suggested matches",
+        "body": "For unclear lines Sesh suggests a match. Nothing counts until you confirm it."
+      },
+      {
+        "icon": "receipt",
+        "title": "Charges and interest",
+        "body": "Draft entries for bank charges and interest from the statement line, posted after approval."
+      },
+      {
+        "icon": "scale",
+        "title": "Difference shown exactly",
+        "body": "The gap between statement and books is shown to the last riyal, dirham or pound."
+      },
+      {
+        "icon": "file-clock",
+        "title": "Unpresented cheques",
+        "body": "Cheques not yet cleared stay listed until they appear on a statement, so the difference stays explained."
+      },
+      {
+        "icon": "wallet",
+        "title": "Several accounts",
+        "body": "Each bank and currency account has its own reconciliation and closing balance."
+      },
+      {
+        "icon": "lock",
+        "title": "Reopen, never overwrite",
+        "body": "A closed reconciliation can be reopened by the right role, and every change stays on record."
+      },
+      {
+        "icon": "trending-up",
+        "title": "Cash position",
+        "body": "See today's balance per account and what is expected in and out in the coming weeks."
+      }
+    ],
+    "connects": {
+      "title": "From a bank line to a closed invoice",
+      "steps": [
+        "The statement is imported into Banking",
+        "A line is matched to an open invoice or bill",
+        "Payments marks the pay-link invoice as paid",
+        "Accounting updates the receivable and the bank balance",
+        "Reports show cash and what is still due"
+      ]
+    }
   },
   "ar": {
     "metaTitle": "برنامج مطابقة البنك: تسوية الكشف في دقائق",
@@ -214,6 +271,63 @@
         "q": "هل أسوّي أكثر من حساب؟",
         "a": "نعم. لكل حساب بنكي وعملة تسوية خاصة ورصيد ختامي خاص."
       }
-    ]
+    ],
+    "features": [
+      {
+        "icon": "upload",
+        "title": "استيراد كشوف الحساب",
+        "body": "ارفع ملف كشف حسابك البنكي لكل حساب وعملة. ولا يحتفظ <bdi>Seshna</bdi> ببيانات دخولك إلى البنك."
+      },
+      {
+        "icon": "arrow-left-right",
+        "title": "مطابقة تلقائية للمتطابق",
+        "body": "الأسطر المطابقة تماما لفاتورة أو دفعة يطابقها الكود وتُعرض للمراجعة."
+      },
+      {
+        "icon": "lightbulb",
+        "title": "مطابقات مقترحة",
+        "body": "للأسطر غير الواضحة يقترح <bdi>Sesh</bdi> مطابقة، ولا تُحتسب إلا بعد أن تؤكدها."
+      },
+      {
+        "icon": "receipt",
+        "title": "رسوم وفوائد",
+        "body": "قيود مسودة للرسوم والفوائد من سطر الكشف، وتُرحَّل بعد الاعتماد."
+      },
+      {
+        "icon": "scale",
+        "title": "الفرق ظاهر بدقة",
+        "body": "الفرق بين الكشف والدفاتر يظهر حتى آخر ريال أو درهم أو جنيه."
+      },
+      {
+        "icon": "file-clock",
+        "title": "شيكات لم تُصرف",
+        "body": "تبقى الشيكات غير المصروفة في القائمة حتى تظهر في الكشف، فيبقى الفرق مفسَّرا."
+      },
+      {
+        "icon": "wallet",
+        "title": "حسابات متعددة",
+        "body": "لكل حساب بنكي وعملة مطابقته ورصيده الختامي."
+      },
+      {
+        "icon": "lock",
+        "title": "إعادة فتح لا استبدال",
+        "body": "يمكن لصاحب الصلاحية إعادة فتح مطابقة مقفلة، وكل تغيير يبقى في السجل."
+      },
+      {
+        "icon": "trending-up",
+        "title": "وضع السيولة",
+        "body": "شاهد رصيد كل حساب اليوم وما يُنتظر دخوله وخروجه في الأسابيع القادمة."
+      }
+    ],
+    "connects": {
+      "title": "من سطر في الكشف إلى فاتورة مسددة",
+      "steps": [
+        "يُستورد الكشف إلى البنوك",
+        "يُطابَق السطر مع فاتورة أو فاتورة مورد مفتوحة",
+        "تعلّم المدفوعات فاتورة رابط الدفع بأنها مدفوعة",
+        "تحدّث المحاسبة الذمة المدينة ورصيد البنك",
+        "تعرض التقارير السيولة وما لا يزال مستحقا"
+      ]
+    }
   }
 }

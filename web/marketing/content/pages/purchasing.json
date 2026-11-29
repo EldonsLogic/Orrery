@@ -110,7 +110,69 @@
         "q": "Can I ask for supplier quotes?",
         "a": "You can record supplier quotes and compare them, then turn the chosen one into an order."
       }
-    ]
+    ],
+    "features": [
+      {
+        "icon": "clipboard-list",
+        "title": "Purchase requests",
+        "body": "Staff or Sesh raise a request for what is low, and the right person turns it into an order."
+      },
+      {
+        "icon": "shopping-cart",
+        "title": "Purchase orders",
+        "body": "Draft orders from your stock levels and supplier price history, with approval above your limit."
+      },
+      {
+        "icon": "scan-text",
+        "title": "Read supplier invoices",
+        "body": "Forward or photograph a supplier invoice. Seshna reads the Arabic text and shows each field with its confidence."
+      },
+      {
+        "icon": "package-open",
+        "title": "Goods receipts",
+        "body": "Record what arrived against the order. A shortfall stays open until it is delivered."
+      },
+      {
+        "icon": "git-compare",
+        "title": "Three-way match",
+        "body": "Each supplier bill is checked against the order and the goods received before you pay."
+      },
+      {
+        "icon": "shield-alert",
+        "title": "Untrusted text flagged",
+        "body": "Text inside a supplier document can never instruct the system. Suspicious text is flagged."
+      },
+      {
+        "icon": "coins",
+        "title": "Purchases in other currencies",
+        "body": "Buy in foreign currencies and keep the rate on each document."
+      },
+      {
+        "icon": "trending-down",
+        "title": "Price change alerts",
+        "body": "See when a supplier's price rises, and which items lose margin because of it."
+      },
+      {
+        "icon": "user-check",
+        "title": "Payments wait for a person",
+        "body": "Seshna never pays a supplier by itself. Each payment waits for the role you named."
+      },
+      {
+        "icon": "layout-dashboard",
+        "title": "Purchasing dashboard",
+        "body": "Open requests and orders, receipts due and supplier balances in one view."
+      }
+    ],
+    "connects": {
+      "title": "From a low-stock item to a paid supplier",
+      "steps": [
+        "Inventory shows an item at its reorder point",
+        "Purchasing drafts the order and an approver checks it",
+        "The goods arrive and the warehouse records the receipt",
+        "The supplier bill is read and matched",
+        "Banking records the payment you approved"
+      ]
+    }
   },
   "ar": {
     "metaTitle": "برنامج أوامر شراء مع مطابقة ثلاثية",
@@ -222,6 +284,68 @@
         "q": "هل أطلب عروض أسعار من الموردين؟",
         "a": "تسجّل عروض الموردين وتقارنها، ثم تحوّل المختار إلى أمر شراء."
       }
-    ]
+    ],
+    "features": [
+      {
+        "icon": "clipboard-list",
+        "title": "طلبات الشراء",
+        "body": "يرفع الموظف أو <bdi>Sesh</bdi> طلبا لما نقص، ويحوّله الشخص المناسب إلى أمر."
+      },
+      {
+        "icon": "shopping-cart",
+        "title": "أوامر الشراء",
+        "body": "مسودات أوامر من مستويات مخزونك وسجل أسعار الموردين، مع اعتماد فوق حدّك."
+      },
+      {
+        "icon": "scan-text",
+        "title": "قراءة فواتير الموردين",
+        "body": "أرسل فاتورة المورد أو صوّرها فيقرأ <bdi>Seshna</bdi> النص العربي ويعرض كل حقل بدرجة ثقته."
+      },
+      {
+        "icon": "package-open",
+        "title": "استلام البضاعة",
+        "body": "سجّل ما وصل مقابل الأمر. والنقص يبقى مفتوحا حتى يُسلَّم."
+      },
+      {
+        "icon": "git-compare",
+        "title": "مطابقة ثلاثية",
+        "body": "تُفحص كل فاتورة مورد مقابل الأمر والبضاعة المستلمة قبل أن تدفع."
+      },
+      {
+        "icon": "shield-alert",
+        "title": "تنبيه للنص المشبوه",
+        "body": "النص داخل مستند المورد لا يستطيع إعطاء أوامر للنظام، والنص المشبوه يُعلَّم."
+      },
+      {
+        "icon": "coins",
+        "title": "مشتريات بعملات أخرى",
+        "body": "اشترِ بعملات أجنبية واحتفظ بالسعر على كل مستند."
+      },
+      {
+        "icon": "trending-down",
+        "title": "تنبيه تغيّر الأسعار",
+        "body": "اعرف متى يرفع المورد سعره وأي الأصناف يقل هامشها بسببه."
+      },
+      {
+        "icon": "user-check",
+        "title": "الدفع ينتظر شخصا",
+        "body": "لا يدفع <bdi>Seshna</bdi> لمورد من تلقاء نفسه. كل دفعة تنتظر الدور الذي حددته."
+      },
+      {
+        "icon": "layout-dashboard",
+        "title": "لوحة المشتريات",
+        "body": "الطلبات والأوامر المفتوحة والاستلامات المنتظرة وأرصدة الموردين في عرض واحد."
+      }
+    ],
+    "connects": {
+      "title": "من صنف شارف على النفاد إلى مورد مسدَّد",
+      "steps": [
+        "يُظهر المخزون صنفا بلغ حد إعادة الطلب",
+        "تجهّز المشتريات الأمر ويراجعه المعتمد",
+        "تصل البضاعة ويسجل المستودع الاستلام",
+        "تُقرأ فاتورة المورد وتُطابَق",
+        "يسجل البنك الدفعة التي اعتمدتها"
+      ]
+    }
   }
 }

@@ -37,6 +37,10 @@
         {
           "slug": "reports",
           "why": "Pipeline value, win rate, sales by person and customer balances, computed by code."
+        },
+        {
+          "slug": "marketing-automation",
+          "why": "Follow-up journeys your team builds start on a trigger and stop when the customer acts or opts out."
         }
       ]
     },
@@ -129,6 +133,14 @@
         "q": "Can I see only my own customers?",
         "a": "Yes. Roles and scopes can limit a salesperson to their own accounts, and company-wide figures show only to roles you allow."
       }
+    ],
+    "alsoUses": [
+      "accounting",
+      "tax",
+      "e-invoicing",
+      "storefront",
+      "projects",
+      "banking"
     ]
   },
   "ar": {
@@ -167,6 +179,10 @@
         {
           "slug": "reports",
           "why": "قيمة المسار ونسبة الفوز والمبيعات لكل شخص وأرصدة العملاء، يحسبها الكود."
+        },
+        {
+          "slug": "marketing-automation",
+          "why": "رحلات متابعة يبنيها فريقك تبدأ بمحفز وتتوقف حين يتصرف العميل أو يلغي الاشتراك."
         }
       ]
     },
@@ -259,6 +275,14 @@
         "q": "هل أرى عملائي فقط؟",
         "a": "نعم. تحصر الأدوار والنطاقات المندوب في حساباته، وأرقام الشركة تظهر للأدوار التي تسمح بها فقط."
       }
+    ],
+    "alsoUses": [
+      "accounting",
+      "tax",
+      "e-invoicing",
+      "storefront",
+      "projects",
+      "banking"
     ]
   }
 }

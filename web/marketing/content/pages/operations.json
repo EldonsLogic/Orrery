@@ -37,6 +37,10 @@
         {
           "slug": "reports",
           "why": "Receipts due, low stock, stock value and open orders on the warehouse dashboard."
+        },
+        {
+          "slug": "storefront",
+          "why": "Online orders reserve the same stock and go out with the same deliveries."
         }
       ]
     },
@@ -50,12 +54,12 @@
         "body": "The storekeeper records the receipt against the purchase order. If the supplier delivers less, the shortfall stays open. Forward the supplier invoice and Seshna drafts the bill for the clerk to confirm."
       },
       {
-        "title": "Deliveries go out",
-        "body": "Confirmed orders reserve stock. The storekeeper picks, records the delivery and stock falls. A person submits the movement, and an approver is needed above your company limit."
+        "title": "Deliveries and online orders go out",
+        "body": "Confirmed orders, including online store orders, reserve stock. The storekeeper picks, records the delivery and stock falls. A person submits the movement, and an approver is needed above your company limit."
       },
       {
-        "title": "A transfer",
-        "body": "One warehouse is short. Sesh drafts a transfer from the warehouse with spare stock and shows the totals staying equal. The storekeepers at both ends confirm it."
+        "title": "A job runs on the board",
+        "body": "A site job or installation sits on a project board with tasks and dates. Staff log hours as timesheets, a manager approves them, and billable hours reach the invoice."
       },
       {
         "title": "Count day",
@@ -129,6 +133,14 @@
         "q": "Does it support batches?",
         "a": "Yes, where you switch them on for an item. The movement history keeps each batch traceable."
       }
+    ],
+    "alsoUses": [
+      "accounting",
+      "payments",
+      "crm",
+      "hr",
+      "pos",
+      "email-campaigns"
     ]
   },
   "ar": {
@@ -167,6 +179,10 @@
         {
           "slug": "reports",
           "why": "الاستلام المنتظر والمخزون المنخفض وقيمة المخزون والطلبات المفتوحة على لوحة المستودع."
+        },
+        {
+          "slug": "storefront",
+          "why": "تحجز الطلبات الإلكترونية المخزون نفسه وتخرج مع التسليمات نفسها."
         }
       ]
     },
@@ -180,12 +196,12 @@
         "body": "يسجل أمين المستودع الاستلام على أمر الشراء. وإذا ورد المورد أقل يبقى النقص مفتوحا. أرسل فاتورة المورد فيجهز <bdi>Seshna</bdi> الفاتورة ليؤكدها الموظف."
       },
       {
-        "title": "خروج البضاعة",
-        "body": "الطلبات المؤكدة تحجز المخزون. يجهز أمين المستودع ويسجل التسليم فينقص المخزون. يرسل شخص الحركة، ويلزم معتمد فوق حد شركتك."
+        "title": "تسليمات وطلبات إلكترونية تخرج",
+        "body": "الأوامر المؤكدة، ومنها طلبات المتجر الإلكتروني، تحجز المخزون. يجهزها أمين المستودع ويسجل التسليم فينقص المخزون. يرفع شخص الحركة، ويلزم معتمد فوق حد شركتك."
       },
       {
-        "title": "تحويل",
-        "body": "ينقص مستودع. يجهز <bdi>Sesh</bdi> تحويلا من المستودع الذي عنده فائض ويظهر بقاء الإجمالي كما هو. يؤكده أمينا المستودعين."
+        "title": "عمل يسير على اللوحة",
+        "body": "يظهر عمل في موقع أو تركيب على لوحة مشروع بمهام وتواريخ. يسجل الموظفون الساعات، ويعتمدها مدير، وتصل الساعات المفوترة إلى الفاتورة."
       },
       {
         "title": "يوم الجرد",
@@ -259,6 +275,14 @@
         "q": "هل يدعم الدفعات؟",
         "a": "نعم، حيث تفعلها للصنف. ويحفظ سجل الحركة تتبع كل دفعة."
       }
+    ],
+    "alsoUses": [
+      "accounting",
+      "payments",
+      "crm",
+      "hr",
+      "pos",
+      "email-campaigns"
     ]
   }
 }

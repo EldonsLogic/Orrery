@@ -129,6 +129,14 @@
         "q": "Does it calculate end of service?",
         "a": "Yes. You configure the rules for your company and country, code calculates the settlement, and it waits for approval before the final payment."
       }
+    ],
+    "alsoUses": [
+      "tax",
+      "sales",
+      "crm",
+      "email-campaigns",
+      "purchasing",
+      "e-invoicing"
     ]
   },
   "ar": {
@@ -259,6 +267,14 @@
         "q": "هل يحسب نهاية الخدمة؟",
         "a": "نعم. تعد القواعد لشركتك وبلدك، ويحسب الكود التسوية، وتنتظر الاعتماد قبل الدفعة الأخيرة."
       }
+    ],
+    "alsoUses": [
+      "tax",
+      "sales",
+      "crm",
+      "email-campaigns",
+      "purchasing",
+      "e-invoicing"
     ]
   }
 }

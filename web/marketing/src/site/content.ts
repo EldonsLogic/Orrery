@@ -21,14 +21,20 @@ export interface ModuleCopy {
   sampleOutput: { title: string; rows: Row[] };
   controls: string[];
   faq: { q: string; a: string }[];
+  features: IconItem[];
+  connects: { title: string; steps: string[] };
 }
+export interface IconItem { icon: string; title: string; body: string }
 export interface ProductCopy {
   metaTitle: string; metaDescription: string; h1: string; answer: string;
   sections: { heading: string; body: string }[];
+  /** Platform page only: the 19 modules in four groups. */
+  showcase?: { group: string; title: string; modules: { slug: string; headline: string }[] }[];
 }
 export interface SolutionCopy {
   metaTitle: string; metaDescription: string; eyebrow: string; h1: string; answer: string;
   blueprint: { intro: string; modules: { slug: string; why: string }[] };
+  alsoUses: string[];
   monthInLife: { title: string; body: string }[];
   sectorRules: string[];
   beforeGoLive: string[];
@@ -44,6 +50,7 @@ export interface CountryCopy {
   setup: { title: string; body: string }[];
   goLive: string[];
   faq: { q: string; a: string }[];
+  runHere: { title: string; items: IconItem[] };
 }
 export interface PageFile<T> { slug: string; en: T; ar: T }
 

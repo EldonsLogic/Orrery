@@ -37,6 +37,10 @@
         {
           "slug": "reports",
           "why": "Hours, billing and utilisation by project and by person, from the same records as the invoices."
+        },
+        {
+          "slug": "inbox",
+          "why": "Client messages on WhatsApp sit beside the client's projects, invoices and balance."
         }
       ]
     },
@@ -129,6 +133,14 @@
         "q": "Can I track leads and proposals too?",
         "a": "Yes. The CRM works on the same client records as invoicing, so a won deal opens a project and the invoices follow from it."
       }
+    ],
+    "alsoUses": [
+      "accounting",
+      "banking",
+      "payments",
+      "e-invoicing",
+      "email-campaigns",
+      "marketing-automation"
     ]
   },
   "ar": {
@@ -167,6 +179,10 @@
         {
           "slug": "reports",
           "why": "الساعات والفوترة والاستغلال لكل مشروع ولكل شخص، من السجلات نفسها التي تقوم عليها الفواتير."
+        },
+        {
+          "slug": "inbox",
+          "why": "تظهر رسائل العملاء على واتساب بجانب مشاريعهم وفواتيرهم ورصيدهم."
         }
       ]
     },
@@ -259,6 +275,14 @@
         "q": "هل أتابع العملاء المحتملين والعروض أيضا؟",
         "a": "نعم. تعمل إدارة العلاقات مع العملاء على سجلات العميل نفسها التي تفوتر عليها، فتفتح الصفقة الرابحة مشروعا وتتبعها الفواتير."
       }
+    ],
+    "alsoUses": [
+      "accounting",
+      "banking",
+      "payments",
+      "e-invoicing",
+      "email-campaigns",
+      "marketing-automation"
     ]
   }
 }

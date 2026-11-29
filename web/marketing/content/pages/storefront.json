@@ -107,7 +107,69 @@
         "q": "Can I connect a store I already run elsewhere?",
         "a": "Connections to other store platforms are listed on the integrations page. This page describes Seshna's own store."
       }
-    ]
+    ],
+    "features": [
+      {
+        "icon": "shopping-bag",
+        "title": "Product catalogue",
+        "body": "Publish products with prices, photos and descriptions. Sesh drafts the Arabic and English text."
+      },
+      {
+        "icon": "package-check",
+        "title": "Orders against live stock",
+        "body": "Orders reserve stock as they are placed, and stock moves when you ship."
+      },
+      {
+        "icon": "credit-card",
+        "title": "Pay through your gateway",
+        "body": "Customers pay on your own gateway's page. Card details never touch Seshna."
+      },
+      {
+        "icon": "truck",
+        "title": "Shipping rules",
+        "body": "Set delivery areas, fees and free-shipping thresholds. Sesh can draft the rules from your sentence."
+      },
+      {
+        "icon": "banknote",
+        "title": "Cash on delivery",
+        "body": "Take orders paid on delivery. Each stays open as a receivable until settlement."
+      },
+      {
+        "icon": "receipt-text",
+        "title": "Tax invoice per order",
+        "body": "Each order gets an invoice with VAT computed by code, through the usual e-invoicing path."
+      },
+      {
+        "icon": "languages",
+        "title": "Arabic and English store",
+        "body": "The store runs in both languages with right-to-left layout and your own branding."
+      },
+      {
+        "icon": "message-circle",
+        "title": "Order questions in the inbox",
+        "body": "A customer asking about delivery on WhatsApp appears beside the order."
+      },
+      {
+        "icon": "undo-2",
+        "title": "Returns and credit notes",
+        "body": "A returned item is received by the warehouse and a person confirms the credit note."
+      },
+      {
+        "icon": "user-check",
+        "title": "Refunds by a person",
+        "body": "Refunds wait for approval. Sesh never drafts or sends one."
+      }
+    ],
+    "connects": {
+      "title": "From an online order to a delivered parcel",
+      "steps": [
+        "A customer orders in the store and pays through your gateway",
+        "Inventory reserves the stock",
+        "The warehouse packs and records the shipment",
+        "Sales issues the invoice with VAT and e-invoicing",
+        "The Inbox answers the customer's delivery question"
+      ]
+    }
   },
   "ar": {
     "metaTitle": "متجر إلكتروني مربوط بمخزونك ودفاترك",
@@ -216,6 +278,68 @@
         "q": "هل أربط متجرًا أديره على منصة أخرى؟",
         "a": "اتصالات منصات المتاجر الأخرى مذكورة في صفحة التكاملات. وهذه الصفحة تصف متجر <bdi>Seshna</bdi> نفسه."
       }
-    ]
+    ],
+    "features": [
+      {
+        "icon": "shopping-bag",
+        "title": "كتالوج المنتجات",
+        "body": "انشر المنتجات بأسعارها وصورها ووصفها، ويكتب <bdi>Sesh</bdi> مسودة النص بالعربية والإنجليزية."
+      },
+      {
+        "icon": "package-check",
+        "title": "طلبات على مخزون حي",
+        "body": "تحجز الطلبات المخزون لحظة إجرائها، ويتحرك المخزون عند الشحن."
+      },
+      {
+        "icon": "credit-card",
+        "title": "الدفع عبر بوابتك",
+        "body": "يدفع العملاء على صفحة بوابتك أنت، ولا تصل بيانات البطاقات إلى <bdi>Seshna</bdi>."
+      },
+      {
+        "icon": "truck",
+        "title": "قواعد الشحن",
+        "body": "حدد مناطق التوصيل والرسوم وحدود الشحن المجاني، ويمكن لـ <bdi>Sesh</bdi> كتابة القواعد من جملتك."
+      },
+      {
+        "icon": "banknote",
+        "title": "الدفع عند الاستلام",
+        "body": "استقبل طلبات تُدفع عند التسليم. يبقى كل طلب ذمة مدينة حتى التسوية."
+      },
+      {
+        "icon": "receipt-text",
+        "title": "فاتورة ضريبية لكل طلب",
+        "body": "كل طلب له فاتورة بضريبة يحسبها الكود، عبر مسار الفوترة الإلكترونية المعتاد."
+      },
+      {
+        "icon": "languages",
+        "title": "متجر بلغتين",
+        "body": "يعمل المتجر بالعربية والإنجليزية بتخطيط من اليمين إلى اليسار وبهويتك."
+      },
+      {
+        "icon": "message-circle",
+        "title": "أسئلة الطلب في الصندوق",
+        "body": "العميل الذي يسأل عن التوصيل بواتساب يظهر بجانب طلبه."
+      },
+      {
+        "icon": "undo-2",
+        "title": "مرتجعات وإشعارات دائنة",
+        "body": "يستلم المستودع الصنف المرتجع ويؤكد شخص الإشعار الدائن."
+      },
+      {
+        "icon": "user-check",
+        "title": "الاسترداد بيد شخص",
+        "body": "الاسترداد ينتظر الاعتماد، ولا يكتبه <bdi>Sesh</bdi> ولا يرسله."
+      }
+    ],
+    "connects": {
+      "title": "من طلب إلكتروني إلى شحنة مسلَّمة",
+      "steps": [
+        "يطلب العميل من المتجر ويدفع عبر بوابتك",
+        "يحجز المخزون الكمية",
+        "يجهّز المستودع الطلب ويسجل الشحن",
+        "تصدر المبيعات الفاتورة بالضريبة والفوترة الإلكترونية",
+        "يجيب صندوق الوارد عن سؤال العميل عن التوصيل"
+      ]
+    }
   }
 }

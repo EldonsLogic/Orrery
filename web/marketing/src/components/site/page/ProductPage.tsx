@@ -5,6 +5,7 @@ import { breadcrumbLd } from '../../../site/seo';
 import { getT } from '../../../site/translator';
 import { JsonLd } from '../JsonLd';
 import { PageHero } from './Hero';
+import { Showcase } from './ExtraSections';
 import { ModuleGroups } from './ModuleGroups';
 import { Rich } from './Rich';
 import { CtaBand, SectionHead, ThreeColumns } from './Sections';
@@ -71,14 +72,16 @@ export function ProductPage({ locale, page, copy }: { locale: Locale; page: Site
           )}
         </div>
       </section>
-      {page.id === 'platform' && (
+      {page.id === 'platform' && (copy.showcase ? (
+        <Showcase locale={locale} groups={copy.showcase} />
+      ) : (
         <section className="s-section s-section-band" aria-labelledby="s-mods">
           <div className="s-container">
             <SectionHead id="s-mods" title={kit('modulesTitle')} lede={kit('modulesLede')} />
             <ModuleGroups locale={locale} />
           </div>
         </section>
-      )}
+      ))}
       <CtaBand locale={locale} />
     </main>
   );

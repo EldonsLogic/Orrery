@@ -37,6 +37,10 @@
         {
           "slug": "purchasing",
           "why": "Confirm fields on supplier invoices read from photos or email before a bill exists."
+        },
+        {
+          "slug": "hr",
+          "why": "Your client's staff records and leave feed the payroll run you review."
         }
       ]
     },
@@ -54,8 +58,8 @@
         "body": "If the Blueprint changes, earlier sign-offs no longer count. An open objection stays visible, so a small edit cannot hide it. The same person cannot sign as both owner and accountant."
       },
       {
-        "title": "Month-end work",
-        "body": "You match the bank, post and review entries, and read the ageing and the VAT worksheet. Each figure lists its documents. If a check fails, no figures show."
+        "title": "Month-end work across the company",
+        "body": "You match the bank, post and review entries, and read the ageing and the VAT worksheet. You also see what sits behind the numbers: the payroll run from HR, point-of-sale days posted against stock, and online orders. Each figure lists its documents."
       },
       {
         "title": "Close and file",
@@ -129,6 +133,14 @@
         "q": "How do I become a Seshna accountant partner?",
         "a": "Write to hello@seshna.com with your firm's name and the markets you serve, and we will walk you through how it works for your clients."
       }
+    ],
+    "alsoUses": [
+      "sales",
+      "inventory",
+      "pos",
+      "storefront",
+      "projects",
+      "crm"
     ]
   },
   "ar": {
@@ -167,6 +179,10 @@
         {
           "slug": "purchasing",
           "why": "أكد حقول فواتير الموردين المقروءة من الصور أو البريد قبل أن تنشأ الفاتورة."
+        },
+        {
+          "slug": "hr",
+          "why": "سجلات موظفي عميلك وإجازاتهم تغذي دورة الرواتب التي تراجعها."
         }
       ]
     },
@@ -184,8 +200,8 @@
         "body": "إذا تغير المخطط فلا يعتد باعتمادات سابقة. ويبقى الاعتراض المفتوح ظاهرا، فلا يخفيه تعديل بسيط. ولا يمكن لشخص واحد أن يوقع مالكا ومحاسبا معا."
       },
       {
-        "title": "عمل نهاية الشهر",
-        "body": "تطابق البنك وترحل القيود وتراجعها وتقرأ أعمار الديون وورقة الضريبة. كل رقم يسرد مستنداته. وإذا فشل فحص لا تظهر أرقام."
+        "title": "عمل نهاية الشهر عبر الشركة",
+        "body": "تطابق البنك وترحّل القيود وتراجعها وتقرأ الأعمار وورقة الضريبة. وترى أيضا ما وراء الأرقام: دورة الرواتب من الموارد البشرية وأيام نقاط البيع المرحّلة على المخزون والطلبات الإلكترونية. وكل رقم يسرد مستنداته."
       },
       {
         "title": "الإقفال والتقديم",
@@ -259,6 +275,14 @@
         "q": "كيف أصبح محاسبا شريكا مع <bdi>Seshna</bdi>؟",
         "a": "اكتب إلى hello@seshna.com باسم مكتبك والأسواق التي تخدمها، وسنشرح لك كيف يعمل الأمر لعملائك."
       }
+    ],
+    "alsoUses": [
+      "sales",
+      "inventory",
+      "pos",
+      "storefront",
+      "projects",
+      "crm"
     ]
   }
 }

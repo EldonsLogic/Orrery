@@ -106,7 +106,69 @@
         "q": "Does it work with WhatsApp and email together?",
         "a": "Yes. A journey can mix channels, and each step uses the channel you set."
       }
-    ]
+    ],
+    "features": [
+      {
+        "icon": "workflow",
+        "title": "Journeys with triggers",
+        "body": "Start a journey from an event such as a first order, a signup or a date."
+      },
+      {
+        "icon": "timer",
+        "title": "Wait steps",
+        "body": "Add waits of hours or days between messages, so follow-ups arrive at the right time."
+      },
+      {
+        "icon": "git-branch",
+        "title": "Branches on customer action",
+        "body": "Split a journey by what the customer did, such as opened, paid or ignored."
+      },
+      {
+        "icon": "message-circle",
+        "title": "WhatsApp and email together",
+        "body": "One journey can mix channels, and each step uses the channel you set."
+      },
+      {
+        "icon": "square",
+        "title": "Stops when they act",
+        "body": "A journey ends for a customer who buys or opts out."
+      },
+      {
+        "icon": "shield-check",
+        "title": "Consent checked every step",
+        "body": "Only contacts with granted marketing consent receive a message, and a STOP ends it everywhere."
+      },
+      {
+        "icon": "badge-check",
+        "title": "Approve before it starts",
+        "body": "Only roles you name can approve, start or pause a journey."
+      },
+      {
+        "icon": "git-compare",
+        "title": "Versions with an approval trail",
+        "body": "A changed message needs approval again, and every version shows who built and approved it."
+      },
+      {
+        "icon": "bar-chart-3",
+        "title": "Results per step",
+        "body": "See who entered, who replied and who dropped off, with Sesh explaining the result."
+      },
+      {
+        "icon": "alert-triangle",
+        "title": "Contacts without consent flagged",
+        "body": "Sesh flags contacts that lack consent before a journey starts. It never writes or sends a message."
+      }
+    ],
+    "connects": {
+      "title": "From a first order to a repeat order",
+      "steps": [
+        "Storefront records a customer's first order",
+        "The journey starts on that trigger",
+        "Your team's approved message goes out on the channel they opted in to",
+        "The customer replies in the Inbox",
+        "CRM and Reports show the repeat order"
+      ]
+    }
   },
   "ar": {
     "metaTitle": "أتمتة التسويق: رحلات ومحفّزات وموافقة العميل",
@@ -214,6 +276,68 @@
         "q": "هل تعمل مع واتساب والبريد معًا؟",
         "a": "نعم. الرحلة تمزج القنوات، وكل خطوة تستخدم القناة التي تحددها."
       }
-    ]
+    ],
+    "features": [
+      {
+        "icon": "workflow",
+        "title": "رحلات بمحفزات",
+        "body": "ابدأ رحلة من حدث مثل أول طلب أو تسجيل أو تاريخ."
+      },
+      {
+        "icon": "timer",
+        "title": "خطوات انتظار",
+        "body": "أضف انتظارا بالساعات أو الأيام بين الرسائل، فتصل المتابعات في وقتها."
+      },
+      {
+        "icon": "git-branch",
+        "title": "تفرّع حسب فعل العميل",
+        "body": "قسّم الرحلة بحسب ما فعله العميل، مثل الفتح أو الدفع أو التجاهل."
+      },
+      {
+        "icon": "message-circle",
+        "title": "واتساب والبريد معا",
+        "body": "يمكن لرحلة واحدة أن تجمع القنوات، وكل خطوة تستخدم القناة التي تحددها."
+      },
+      {
+        "icon": "square",
+        "title": "تتوقف عند تصرفه",
+        "body": "تنتهي الرحلة للعميل الذي يشتري أو يلغي الاشتراك."
+      },
+      {
+        "icon": "shield-check",
+        "title": "الموافقة في كل خطوة",
+        "body": "لا تصل الرسائل إلا لمن منح موافقة تسويقية، وكلمة التوقف تنهيها في كل مكان."
+      },
+      {
+        "icon": "badge-check",
+        "title": "اعتماد قبل البدء",
+        "body": "الأدوار التي تسميها وحدها تعتمد الرحلة أو تبدأها أو توقفها."
+      },
+      {
+        "icon": "git-compare",
+        "title": "إصدارات بسجل اعتماد",
+        "body": "الرسالة المعدّلة تحتاج اعتمادا جديدا، وكل إصدار يُظهر من بناه ومن اعتمده."
+      },
+      {
+        "icon": "bar-chart-3",
+        "title": "نتائج كل خطوة",
+        "body": "اعرف من دخل ومن ردّ ومن انسحب، ويشرح <bdi>Sesh</bdi> النتيجة."
+      },
+      {
+        "icon": "alert-triangle",
+        "title": "تنبيه لمن لا موافقة لديه",
+        "body": "ينبّه <bdi>Sesh</bdi> إلى جهات الاتصال التي بلا موافقة قبل بدء الرحلة. ولا يكتب رسالة ولا يرسلها."
+      }
+    ],
+    "connects": {
+      "title": "من الطلب الأول إلى طلب متكرر",
+      "steps": [
+        "يسجل المتجر الإلكتروني أول طلب لعميل",
+        "تبدأ الرحلة بهذا المحفز",
+        "تخرج رسالة فريقك المعتمدة على القناة التي وافق عليها العميل",
+        "يرد العميل في صندوق الوارد",
+        "تعرض إدارة العملاء والتقارير الطلب المتكرر"
+      ]
+    }
   }
 }

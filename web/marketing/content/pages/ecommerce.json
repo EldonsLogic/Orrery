@@ -37,6 +37,10 @@
         {
           "slug": "accounting",
           "why": "Courier settlements, refunds and sales land in the ledger from the same records."
+        },
+        {
+          "slug": "email-campaigns",
+          "why": "Your team builds offers for customers who opted in, and a person approves every send."
         }
       ]
     },
@@ -58,8 +62,8 @@
         "body": "A customer returns an item. The warehouse receives it, Sesh drafts the credit note, and a person confirms it. A refund is never drafted or sent by Sesh."
       },
       {
-        "title": "Month end",
-        "body": "Count the stock and confirm each difference. The accountant reviews sales, returns and VAT, and you sign off the month."
+        "title": "A campaign, then month end",
+        "body": "Your team builds an offer for customers who opted in, and a person approves it before it goes. Then the warehouse counts stock, the accountant reviews sales, returns and VAT, and you sign off the month."
       }
     ],
     "sectorRules": [
@@ -129,6 +133,16 @@
         "q": "Can customers ask about their order on WhatsApp?",
         "a": "Yes. The message appears in the inbox next to the order. Sesh drafts a reply and a person sends it."
       }
+    ],
+    "alsoUses": [
+      "crm",
+      "marketing-automation",
+      "banking",
+      "e-invoicing",
+      "reports",
+      "purchasing",
+      "pos",
+      "hr"
     ]
   },
   "ar": {
@@ -167,6 +181,10 @@
         {
           "slug": "accounting",
           "why": "تسويات شركات الشحن والاستردادات والمبيعات تصل إلى الدفتر من السجلات نفسها."
+        },
+        {
+          "slug": "email-campaigns",
+          "why": "يبني فريقك العروض للعملاء الذين وافقوا، ويعتمد شخص كل إرسال."
         }
       ]
     },
@@ -188,8 +206,8 @@
         "body": "يعيد عميل صنفا. يستلمه المستودع، ويجهز <bdi>Sesh</bdi> الإشعار الدائن، ويؤكده شخص. ولا يجهز <bdi>Sesh</bdi> استردادا ولا يرسله أبدا."
       },
       {
-        "title": "نهاية الشهر",
-        "body": "يجرد المخزون ويؤكد معتمد كل فرق. يراجع المحاسب المبيعات والمرتجعات والضريبة، وتعتمد أنت إقفال الشهر."
+        "title": "حملة ثم نهاية الشهر",
+        "body": "يبني فريقك عرضا للعملاء الذين وافقوا، ويعتمده شخص قبل إرساله. ثم يجرد المستودع المخزون، ويراجع المحاسب المبيعات والمرتجعات والضريبة، وتوقّع أنت إقفال الشهر."
       }
     ],
     "sectorRules": [
@@ -259,6 +277,16 @@
         "q": "هل يسأل العملاء عن طلباتهم عبر واتساب؟",
         "a": "نعم. تظهر الرسالة في صندوق الوارد بجانب الطلب. يجهز <bdi>Sesh</bdi> ردا ويرسله شخص."
       }
+    ],
+    "alsoUses": [
+      "crm",
+      "marketing-automation",
+      "banking",
+      "e-invoicing",
+      "reports",
+      "purchasing",
+      "pos",
+      "hr"
     ]
   }
 }

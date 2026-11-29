@@ -37,13 +37,17 @@
         {
           "slug": "hr",
           "why": "Staff records and leave, with the hours of shop-floor staff feeding job cards."
+        },
+        {
+          "slug": "inbox",
+          "why": "Customer messages about orders and delivery dates land beside the order itself."
         }
       ]
     },
     "monthInLife": [
       {
         "title": "A customer order",
-        "body": "An order arrives. Seshna checks the bill of materials against stock and lists the shortages. The sales team confirms the order and the production manager sets the work order."
+        "body": "An order arrives on WhatsApp and sits in the inbox beside the customer's record. Sesh drafts the reply for a person to send. Seshna checks the bill of materials against stock and lists the shortages, and the production manager sets the work order."
       },
       {
         "title": "Shortages are bought",
@@ -58,8 +62,8 @@
         "body": "Finished units go to the finished-goods warehouse and scrap to its own. Code computes the cost per unit from materials and time. The accountant reviews the cost before it posts."
       },
       {
-        "title": "Month end",
-        "body": "Count raw materials and finished goods, and an approver confirms each difference. The accountant reviews cost and VAT figures, and you sign off the month."
+        "title": "Month end and the shift team",
+        "body": "Count raw materials and finished goods, and an approver confirms each difference. Managers approve leave, and HR prepares payroll. The accountant reviews cost and VAT, and you sign off the month."
       }
     ],
     "sectorRules": [
@@ -129,6 +133,15 @@
         "q": "Who approves stock adjustments and scrap write-offs?",
         "a": "The people you name. A difference or write-off waits for an approver, and only then does it post to the ledger."
       }
+    ],
+    "alsoUses": [
+      "crm",
+      "banking",
+      "payments",
+      "e-invoicing",
+      "reports",
+      "payroll",
+      "projects"
     ]
   },
   "ar": {
@@ -167,13 +180,17 @@
         {
           "slug": "hr",
           "why": "ملفات الموظفين والإجازات، وساعات عمال الإنتاج تغذي بطاقات العمل."
+        },
+        {
+          "slug": "inbox",
+          "why": "تصل رسائل العملاء عن الطلبات ومواعيد التسليم بجانب الطلب نفسه."
         }
       ]
     },
     "monthInLife": [
       {
-        "title": "طلب عميل",
-        "body": "يصل طلب. يفحص <bdi>Seshna</bdi> قائمة المواد مقابل المخزون ويعرض النواقص. يؤكد فريق المبيعات الطلب ويحدد مدير الإنتاج أمر التصنيع."
+        "title": "طلب من عميل",
+        "body": "يصل طلب بواتساب ويظهر في صندوق الوارد بجانب سجل العميل. يكتب <bdi>Sesh</bdi> الرد ليرسله شخص. يفحص <bdi>Seshna</bdi> قائمة المواد مقابل المخزون ويسرد النقص، ويحدد مدير الإنتاج أمر العمل."
       },
       {
         "title": "شراء النواقص",
@@ -188,8 +205,8 @@
         "body": "تذهب الوحدات المنتجة إلى مستودع المنتج التام والهالك إلى مستودعه. يحسب الكود تكلفة الوحدة من المواد والوقت. يراجع المحاسب التكلفة قبل ترحيلها."
       },
       {
-        "title": "نهاية الشهر",
-        "body": "تجرد المواد الخام والمنتج التام ويؤكد معتمد كل فرق. يراجع المحاسب أرقام التكلفة والضريبة، وتعتمد أنت إقفال الشهر."
+        "title": "نهاية الشهر وفريق الورديات",
+        "body": "اجرد المواد الخام والمنتج التام ويؤكد معتمد كل فرق. يعتمد المديرون الإجازات وتجهّز الموارد البشرية الرواتب. يراجع المحاسب التكلفة والضريبة وتوقّع أنت إقفال الشهر."
       }
     ],
     "sectorRules": [
@@ -259,6 +276,15 @@
         "q": "من يعتمد تسويات المخزون وشطب الهالك؟",
         "a": "من تسميهم أنت. الفرق أو الشطب ينتظر معتمدا، ثم يرحل إلى الدفتر."
       }
+    ],
+    "alsoUses": [
+      "crm",
+      "banking",
+      "payments",
+      "e-invoicing",
+      "reports",
+      "payroll",
+      "projects"
     ]
   }
 }

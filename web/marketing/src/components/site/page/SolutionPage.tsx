@@ -6,6 +6,7 @@ import { breadcrumbLd } from '../../../site/seo';
 import { getT } from '../../../site/translator';
 import { JsonLd } from '../JsonLd';
 import { PageHero } from './Hero';
+import { AlsoUses } from './ExtraSections';
 import { MarkArt } from './ProductPage';
 import { CtaBand, Faq, SampleCard, faqLd } from './Sections';
 import { BlueprintCards, MonthInLife, RulesAndChecklist, SolutionNav } from './SolutionSections';
@@ -25,6 +26,7 @@ export function SolutionPage({ locale, page, copy }: { locale: Locale; page: Sit
         <MarkArt labels={labels} />
       </PageHero>
       <BlueprintCards locale={locale} blueprint={copy.blueprint} />
+      <AlsoUses locale={locale} slugs={copy.alsoUses} />
       <MonthInLife locale={locale} steps={copy.monthInLife} />
       <RulesAndChecklist locale={locale} rules={copy.sectorRules} checklist={copy.beforeGoLive} />
       <SampleCard locale={locale} sample={copy.example} />

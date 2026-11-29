@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { COUNTRY_CODES, contentSlugs, copyFileFor, readPageFile, PRODUCT_SLUGS, type CountryCopy, type SolutionCopy } from '../site/content';
+import type { IconItem, ModuleCopy, ProductCopy } from '../site/content';
 import { PAGES } from '../site/pages';
 import { neighbours } from '../site/solutions';
+import { CONTENT_ICONS } from '../site/content-icons';
 import { richParts, stripRich } from '../site/rich';
 
 const shape = (o: unknown, p = ''): string[] => {
@@ -121,5 +123,52 @@ describe('rich text', () => {
       { text: 'a ', bdi: false }, { text: 'Seshna', bdi: true }, { text: ' <b>x</b>', bdi: false },
     ]);
     expect(stripRich('<bdi>Sesh</bdi> drafts')).toBe('Sesh drafts');
+  });
+});
+
+describe('new copy fields', () => {
+  const both = <T,>(slug: string, fn: (c: T, l: 'en' | 'ar') => void) => {
+    const f = readPageFile<T>(slug)!;
+    for (const l of ['en', 'ar'] as const) fn(f[l], l);
+  };
+  const iconNames = (o: unknown): string[] =>
+    Array.isArray(o) ? o.flatMap(iconNames) : o && typeof o === 'object'
+      ? Object.entries(o).flatMap(([k, v]) => (k === 'icon' && typeof v === 'string' ? [v] : iconNames(v))) : [];
+
+  it('gives modules 8-10 features and a 4-6 step connects flow', () => {
+    for (const slug of moduleSlugs) both<ModuleCopy>(slug, (c, l) => {
+      expect(c.features.length, `${slug} ${l}`).toBeGreaterThanOrEqual(8);
+      expect(c.features.length, `${slug} ${l}`).toBeLessThanOrEqual(10);
+      expect(c.connects.steps.length, `${slug} ${l}`).toBeGreaterThanOrEqual(4);
+      expect(c.connects.steps.length, `${slug} ${l}`).toBeLessThanOrEqual(6);
+    });
+  });
+
+  it('gives solutions valid alsoUses slugs that are not in the Blueprint', () => {
+    for (const p of solutionPages) both<SolutionCopy>(copyFileFor(p.path)!, (c, l) => {
+      expect(c.alsoUses.length, p.path).toBeGreaterThan(0);
+      for (const s of c.alsoUses) {
+        expect(moduleSlugs, `${p.path} ${l} -> ${s}`).toContain(s);
+        expect(c.blueprint.modules.map((m) => m.slug), `${p.path} ${l} -> ${s}`).not.toContain(s);
+      }
+    });
+  });
+
+  it('gives every country a runHere grid', () => {
+    for (const p of countryPages) both<CountryCopy>(copyFileFor(p.path)!, (c) => {
+      expect(c.runHere.title).toBeTruthy();
+      expect((c.runHere.items as IconItem[]).length).toBeGreaterThan(0);
+    });
+  });
+
+  it('has a platform showcase covering all 19 modules exactly once', () => {
+    both<ProductCopy>('platform', (c, l) => {
+      const slugs = c.showcase!.flatMap((g) => g.modules.map((m) => m.slug));
+      expect([...slugs].sort(), l).toEqual([...moduleSlugs].sort());
+    });
+  });
+
+  it('resolves every icon name in the content files', () => {
+    for (const slug of contentSlugs()) for (const n of iconNames(readPageFile<unknown>(slug))) expect(CONTENT_ICONS, `${slug}: ${n}`).toHaveProperty(n);
   });
 });

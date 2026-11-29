@@ -131,7 +131,47 @@
         "q": "Where do the rules in Seshna come from?",
         "a": "Each rate and rule ships as versioned code with an official source, or it stays switched off until one exists. Check the authority's site for current rules."
       }
-    ]
+    ],
+    "runHere": {
+      "title": "Running a business in Qatar, beyond tax",
+      "items": [
+        {
+          "icon": "wallet",
+          "title": "Get paid locally",
+          "body": "Send a pay link from any invoice through your company's own gateway, in QAR. The customer pays on the gateway's page and Seshna never holds the money."
+        },
+        {
+          "icon": "message-circle",
+          "title": "WhatsApp and SMS with customers",
+          "body": "One shared inbox for WhatsApp and SMS, with consent recorded per customer. A STOP ends marketing at once, and a person sends every reply."
+        },
+        {
+          "icon": "shopping-bag",
+          "title": "Online store and couriers",
+          "body": "Sell online against live stock, set delivery areas and fees for your couriers, and take cash on delivery as a receivable until settlement."
+        },
+        {
+          "icon": "store",
+          "title": "Shops through your own POS",
+          "body": "Connect the POS your branches already use. Each day's sales reach your books and stock without retyping."
+        },
+        {
+          "icon": "calendar-days",
+          "title": "Work week and holidays",
+          "body": "Set your weekend, public holidays and Ramadan hours in the company calendar. Leave balances and deadlines follow it, with Hijri dates beside Gregorian where you want them."
+        },
+        {
+          "icon": "languages",
+          "title": "Arabic and English documents",
+          "body": "Quotes, invoices and statements in Arabic, English or both, right to left, with your logo. Tax documents keep their legal layout."
+        },
+        {
+          "icon": "users",
+          "title": "HR and payroll basics",
+          "body": "Employee records, contracts, document expiry alerts and leave in one place. Payroll is computed by code from rules you set with your accountant."
+        }
+      ]
+    }
   },
   "ar": {
     "metaTitle": "برنامج محاسبة لقطر | Seshna",
@@ -263,6 +303,46 @@
         "q": "من أين تأتي القواعد داخل <bdi>Seshna</bdi>؟",
         "a": "كل نسبة وقاعدة تأتي ككود له إصدارات ومصدر رسمي، أو تبقى معطّلة حتى يتوفر المصدر. راجع موقع الجهة الرسمية للاطلاع على القواعد الحالية."
       }
-    ]
+    ],
+    "runHere": {
+      "title": "إدارة الأعمال في قطر بما يتجاوز الضرائب",
+      "items": [
+        {
+          "icon": "wallet",
+          "title": "التحصيل محليا",
+          "body": "أرسل رابط دفع من أي فاتورة عبر بوابة شركتك، بعملة الريال القطري. يدفع العميل على صفحة البوابة، ولا يحتفظ <bdi>Seshna</bdi> بالمال."
+        },
+        {
+          "icon": "message-circle",
+          "title": "واتساب والرسائل النصية مع العملاء",
+          "body": "صندوق وارد مشترك لواتساب والرسائل النصية، مع موافقة مسجلة لكل عميل. وكلمة التوقف تنهي التسويق فورا، ويرسل شخص كل رد."
+        },
+        {
+          "icon": "shopping-bag",
+          "title": "متجر إلكتروني وشركات الشحن",
+          "body": "بِع عبر الإنترنت من المخزون الحي، وحدد مناطق التوصيل ورسومها لشركات الشحن لديك، واعتبر الدفع عند الاستلام ذمة مدينة حتى التسوية."
+        },
+        {
+          "icon": "store",
+          "title": "محلات عبر نظامك الحالي",
+          "body": "اربط نظام نقاط البيع الذي تستخدمه فروعك. تصل مبيعات كل يوم إلى دفاترك ومخزونك دون إعادة كتابة."
+        },
+        {
+          "icon": "calendar-days",
+          "title": "أسبوع العمل والعطل",
+          "body": "حدد عطلة نهاية الأسبوع والعطل الرسمية وساعات رمضان في تقويم الشركة. وتتبعه أرصدة الإجازات والمواعيد، مع التاريخ الهجري بجانب الميلادي حيث تريد."
+        },
+        {
+          "icon": "languages",
+          "title": "مستندات بالعربية والإنجليزية",
+          "body": "عروض وفواتير وكشوف بالعربية أو الإنجليزية أو بهما، من اليمين إلى اليسار وبشعارك. وتحتفظ المستندات الضريبية بتخطيطها القانوني."
+        },
+        {
+          "icon": "users",
+          "title": "أساسيات الموارد البشرية والرواتب",
+          "body": "سجلات الموظفين والعقود وتنبيهات انتهاء المستندات والإجازات في مكان واحد. وتُحسب الرواتب بالكود وفق قواعد تضعها مع محاسبك."
+        }
+      ]
+    }
   }
 }

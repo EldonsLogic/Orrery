@@ -106,7 +106,69 @@
         "q": "Can I import my contacts?",
         "a": "Yes. You preview the import first, and nothing is written until you confirm."
       }
-    ]
+    ],
+    "features": [
+      {
+        "icon": "kanban-square",
+        "title": "Pipeline stages",
+        "body": "Set your own stages, with a win chance for each. One stage is won and one is lost."
+      },
+      {
+        "icon": "bell-ring",
+        "title": "Follow-up reminders",
+        "body": "Every deal shows its next step and days without activity, with a reminder when it goes quiet."
+      },
+      {
+        "icon": "message-circle",
+        "title": "WhatsApp and email history",
+        "body": "Conversations from the inbox attach to the contact and the deal in one timeline."
+      },
+      {
+        "icon": "file-text",
+        "title": "Quote from a deal",
+        "body": "Turn a deal into a quote, order and invoice from Sales, with prices set by code."
+      },
+      {
+        "icon": "map-pin",
+        "title": "Lead sources",
+        "body": "Track where leads come from, from your own list of sources."
+      },
+      {
+        "icon": "x-circle",
+        "title": "Lost reasons",
+        "body": "Record why a deal was lost, from your own list, and see the pattern."
+      },
+      {
+        "icon": "copy",
+        "title": "Merge duplicates",
+        "body": "Spot duplicate contacts and merge them. Preview the import first, and nothing is written until you confirm."
+      },
+      {
+        "icon": "target",
+        "title": "Sales targets",
+        "body": "Set targets per person or team and watch pipeline value, weighted value and win rate against them."
+      },
+      {
+        "icon": "history",
+        "title": "Activity timeline",
+        "body": "Notes, calls, meetings, visits and messages in order, each showing who made it and when."
+      },
+      {
+        "icon": "users",
+        "title": "Same customer as invoicing",
+        "body": "The CRM contact is the invoicing customer. There is no second tool to sync."
+      }
+    ],
+    "connects": {
+      "title": "From a lead to a collected payment",
+      "steps": [
+        "A lead writes on WhatsApp and lands in the Inbox",
+        "CRM creates the deal and tracks follow-ups",
+        "Sales turns the won deal into a quote and order",
+        "The invoice is issued and an e-invoice prepared",
+        "A pay link goes out and Banking matches the payment"
+      ]
+    }
   },
   "ar": {
     "metaTitle": "برنامج CRM مع واتساب لمبيعات الخليج ومصر",
@@ -214,6 +276,68 @@
         "q": "هل أستورد جهات الاتصال؟",
         "a": "نعم. تعاين الاستيراد أولًا ولا يُكتب شيء قبل أن تؤكد."
       }
-    ]
+    ],
+    "features": [
+      {
+        "icon": "kanban-square",
+        "title": "مراحل القمع",
+        "body": "حدد مراحلك بنسبة فوز لكل مرحلة. مرحلة واحدة للربح وأخرى للخسارة."
+      },
+      {
+        "icon": "bell-ring",
+        "title": "تذكيرات المتابعة",
+        "body": "تعرض كل صفقة خطوتها التالية وأيام انعدام النشاط، مع تذكير حين تسكت."
+      },
+      {
+        "icon": "message-circle",
+        "title": "سجل واتساب والبريد",
+        "body": "تلتصق محادثات صندوق الوارد بجهة الاتصال والصفقة في خط زمني واحد."
+      },
+      {
+        "icon": "file-text",
+        "title": "عرض سعر من الصفقة",
+        "body": "حوّل الصفقة إلى عرض وأمر وفاتورة من المبيعات، بأسعار يحددها الكود."
+      },
+      {
+        "icon": "map-pin",
+        "title": "مصادر العملاء المحتملين",
+        "body": "تتبّع من أين يأتي العملاء المحتملون، من قائمة مصادرك أنت."
+      },
+      {
+        "icon": "x-circle",
+        "title": "أسباب الخسارة",
+        "body": "سجّل سبب خسارة الصفقة من قائمتك، واعرف النمط."
+      },
+      {
+        "icon": "copy",
+        "title": "دمج المكررات",
+        "body": "اكتشف جهات الاتصال المكررة وادمجها. وعاين الاستيراد أولا فلا يُكتب شيء قبل تأكيدك."
+      },
+      {
+        "icon": "target",
+        "title": "أهداف المبيعات",
+        "body": "حدد أهدافا لكل شخص أو فريق وراقب قيمة القمع والقيمة المرجّحة ونسبة الفوز."
+      },
+      {
+        "icon": "history",
+        "title": "الخط الزمني للنشاط",
+        "body": "ملاحظات ومكالمات واجتماعات وزيارات ورسائل بالترتيب، وكل منها يُظهر من فعله ومتى."
+      },
+      {
+        "icon": "users",
+        "title": "العميل نفسه في الفوترة",
+        "body": "جهة الاتصال في إدارة العملاء هي عميل الفوترة نفسه، فلا أداة ثانية للمزامنة."
+      }
+    ],
+    "connects": {
+      "title": "من عميل محتمل إلى دفعة محصّلة",
+      "steps": [
+        "يكتب عميل محتمل على واتساب فيصل إلى صندوق الوارد",
+        "تنشئ إدارة العملاء الصفقة وتتابع المتابعات",
+        "تحوّل المبيعات الصفقة الرابحة إلى عرض وأمر",
+        "تصدر الفاتورة وتُجهَّز الفاتورة الإلكترونية",
+        "يخرج رابط الدفع ويطابق البنك الدفعة"
+      ]
+    }
   }
 }

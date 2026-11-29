@@ -107,7 +107,69 @@
         "q": "Does it work with batches or serial numbers?",
         "a": "Yes, where you switch them on for an item; the movement history keeps them traceable."
       }
-    ]
+    ],
+    "features": [
+      {
+        "icon": "warehouse",
+        "title": "Stock by warehouse",
+        "body": "On-hand, reserved and available quantity for every item in every warehouse."
+      },
+      {
+        "icon": "arrow-left-right",
+        "title": "Transfers between sites",
+        "body": "Move stock between warehouses and branches. Totals stay equal, and both ends confirm."
+      },
+      {
+        "icon": "package-open",
+        "title": "Receive and issue",
+        "body": "Record receipts against purchase orders and deliveries against sales orders."
+      },
+      {
+        "icon": "clipboard-check",
+        "title": "Count days",
+        "body": "Staff enter counts, Seshna shows each difference with its value, and an approver confirms before it posts."
+      },
+      {
+        "icon": "bell-ring",
+        "title": "Reorder points",
+        "body": "Set a reorder level per item. Sesh drafts the purchase order when stock reaches it."
+      },
+      {
+        "icon": "calculator",
+        "title": "Valuation by code",
+        "body": "Stock value is computed by code per item and warehouse, never estimated."
+      },
+      {
+        "icon": "lock",
+        "title": "Reserved for the order",
+        "body": "A confirmed order reserves stock, so two salespeople cannot promise the same pallet."
+      },
+      {
+        "icon": "scan-barcode",
+        "title": "Items and units",
+        "body": "Keep items with codes, units and Arabic and English names."
+      },
+      {
+        "icon": "building-2",
+        "title": "Limit by warehouse",
+        "body": "Limit each storekeeper to their own warehouse or branch."
+      },
+      {
+        "icon": "layout-dashboard",
+        "title": "Warehouse dashboard",
+        "body": "Receipts due, deliveries to pick, low stock, counts and stock value on one screen."
+      }
+    ],
+    "connects": {
+      "title": "From an order to a delivered parcel",
+      "steps": [
+        "Sales confirms an order",
+        "Inventory reserves the stock",
+        "The storekeeper picks and records the delivery",
+        "The invoice is drafted and an e-invoice prepared",
+        "Purchasing reorders the items that ran low"
+      ]
+    }
   },
   "ar": {
     "metaTitle": "برنامج إدارة المخزون والمستودعات",
@@ -216,6 +278,68 @@
         "q": "هل يدعم الدفعات والأرقام التسلسلية؟",
         "a": "نعم، حيث تفعّلها للصنف، وسجل الحركة يُبقيها قابلة للتتبع."
       }
-    ]
+    ],
+    "features": [
+      {
+        "icon": "warehouse",
+        "title": "المخزون حسب المستودع",
+        "body": "الكمية الموجودة والمحجوزة والمتاحة لكل صنف في كل مستودع."
+      },
+      {
+        "icon": "arrow-left-right",
+        "title": "تحويلات بين المواقع",
+        "body": "انقل المخزون بين المستودعات والفروع. تبقى الإجماليات متساوية ويؤكد الطرفان."
+      },
+      {
+        "icon": "package-open",
+        "title": "استلام وصرف",
+        "body": "سجّل الاستلام مقابل أوامر الشراء والتسليم مقابل أوامر البيع."
+      },
+      {
+        "icon": "clipboard-check",
+        "title": "أيام الجرد",
+        "body": "يدخل الموظفون الكميات ويعرض <bdi>Seshna</bdi> كل فرق بقيمته، ويؤكده معتمد قبل الترحيل."
+      },
+      {
+        "icon": "bell-ring",
+        "title": "حدود إعادة الطلب",
+        "body": "حدد مستوى إعادة الطلب لكل صنف، فيجهّز <bdi>Sesh</bdi> أمر الشراء حين يبلغه المخزون."
+      },
+      {
+        "icon": "calculator",
+        "title": "تقييم بالكود",
+        "body": "تُحسب قيمة المخزون بالكود لكل صنف ومستودع، ولا تُقدَّر."
+      },
+      {
+        "icon": "lock",
+        "title": "محجوز للأمر",
+        "body": "الأمر المؤكد يحجز المخزون، فلا يَعِد بائعان بالكمية نفسها."
+      },
+      {
+        "icon": "scan-barcode",
+        "title": "أصناف ووحدات",
+        "body": "احتفظ بالأصناف برموزها ووحداتها وأسمائها بالعربية والإنجليزية."
+      },
+      {
+        "icon": "building-2",
+        "title": "تقييد بالمستودع",
+        "body": "قيّد كل أمين مستودع بمستودعه أو فرعه."
+      },
+      {
+        "icon": "layout-dashboard",
+        "title": "لوحة المستودع",
+        "body": "الاستلامات المنتظرة والتسليمات المطلوب تجهيزها والمخزون المنخفض والجرد وقيمة المخزون في شاشة واحدة."
+      }
+    ],
+    "connects": {
+      "title": "من الطلب إلى شحنة مسلَّمة",
+      "steps": [
+        "تؤكد المبيعات الأمر",
+        "يحجز المخزون الكمية",
+        "يجهّز أمين المستودع الطلب ويسجل التسليم",
+        "تُجهَّز الفاتورة وتُعدّ الفاتورة الإلكترونية",
+        "تعيد المشتريات طلب الأصناف التي نقصت"
+      ]
+    }
   }
 }

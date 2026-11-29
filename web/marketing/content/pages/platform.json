@@ -34,6 +34,108 @@
         "heading": "Your records, your exit",
         "body": "You can export your data and leave. Posted records stay in the audit trail, and your accountant keeps full access while you are with us."
       }
+    ],
+    "showcase": [
+      {
+        "group": "finance",
+        "title": "Finance and tax",
+        "modules": [
+          {
+            "slug": "accounting",
+            "headline": "One ledger behind every sale and bill"
+          },
+          {
+            "slug": "banking",
+            "headline": "Statements matched to the last riyal"
+          },
+          {
+            "slug": "payments",
+            "headline": "Pay links through your own gateway"
+          },
+          {
+            "slug": "tax",
+            "headline": "VAT and zakat worksheets from the books"
+          },
+          {
+            "slug": "e-invoicing",
+            "headline": "Invoices prepared to your country's format"
+          },
+          {
+            "slug": "reports",
+            "headline": "Every number opens its entries"
+          }
+        ]
+      },
+      {
+        "group": "operations",
+        "title": "Sales, stock and supply",
+        "modules": [
+          {
+            "slug": "sales",
+            "headline": "Quote, order and invoice in one flow"
+          },
+          {
+            "slug": "purchasing",
+            "headline": "Orders, receipts and bills matched"
+          },
+          {
+            "slug": "inventory",
+            "headline": "Live stock in every warehouse"
+          },
+          {
+            "slug": "manufacturing",
+            "headline": "From bill of materials to finished goods"
+          },
+          {
+            "slug": "pos",
+            "headline": "Your tills, posted to your books"
+          },
+          {
+            "slug": "storefront",
+            "headline": "An online store on your live stock"
+          }
+        ]
+      },
+      {
+        "group": "people",
+        "title": "People and projects",
+        "modules": [
+          {
+            "slug": "hr",
+            "headline": "Records, leave and document alerts"
+          },
+          {
+            "slug": "payroll",
+            "headline": "Pay computed by code, files ready"
+          },
+          {
+            "slug": "projects",
+            "headline": "Boards, timesheets and billable hours"
+          }
+        ]
+      },
+      {
+        "group": "customers",
+        "title": "Customers and marketing",
+        "modules": [
+          {
+            "slug": "crm",
+            "headline": "Pipeline, follow-ups and full history"
+          },
+          {
+            "slug": "inbox",
+            "headline": "WhatsApp and chats in one shared inbox"
+          },
+          {
+            "slug": "email-campaigns",
+            "headline": "Opted-in audiences, every send approved"
+          },
+          {
+            "slug": "marketing-automation",
+            "headline": "Journeys that stop when customers act"
+          }
+        ]
+      }
     ]
   },
   "ar": {
@@ -69,6 +171,108 @@
       {
         "heading": "سجلاتك لك، وخروجك حر",
         "body": "تستطيع تصدير بياناتك والمغادرة. القيود المرحّلة تبقى في سجل التدقيق، ويحتفظ محاسبك بوصول كامل ما دمت معنا."
+      }
+    ],
+    "showcase": [
+      {
+        "group": "finance",
+        "title": "المال والضرائب",
+        "modules": [
+          {
+            "slug": "accounting",
+            "headline": "دفتر واحد وراء كل بيع وفاتورة"
+          },
+          {
+            "slug": "banking",
+            "headline": "كشوف مطابَقة حتى آخر ريال"
+          },
+          {
+            "slug": "payments",
+            "headline": "روابط دفع عبر بوابتك أنت"
+          },
+          {
+            "slug": "tax",
+            "headline": "أوراق الضريبة والزكاة من الدفاتر"
+          },
+          {
+            "slug": "e-invoicing",
+            "headline": "فواتير مجهزة بصيغة بلدك"
+          },
+          {
+            "slug": "reports",
+            "headline": "كل رقم يفتح قيوده"
+          }
+        ]
+      },
+      {
+        "group": "operations",
+        "title": "المبيعات والمخزون والتوريد",
+        "modules": [
+          {
+            "slug": "sales",
+            "headline": "عرض وأمر وفاتورة في مسار واحد"
+          },
+          {
+            "slug": "purchasing",
+            "headline": "أوامر واستلامات وفواتير مطابَقة"
+          },
+          {
+            "slug": "inventory",
+            "headline": "مخزون حي في كل مستودع"
+          },
+          {
+            "slug": "manufacturing",
+            "headline": "من قائمة المواد إلى المنتج التام"
+          },
+          {
+            "slug": "pos",
+            "headline": "نقاط بيعك مرحّلة إلى دفاترك"
+          },
+          {
+            "slug": "storefront",
+            "headline": "متجر إلكتروني على مخزونك الحي"
+          }
+        ]
+      },
+      {
+        "group": "people",
+        "title": "الفريق والمشاريع",
+        "modules": [
+          {
+            "slug": "hr",
+            "headline": "سجلات وإجازات وتنبيهات المستندات"
+          },
+          {
+            "slug": "payroll",
+            "headline": "رواتب بالكود وملفات جاهزة"
+          },
+          {
+            "slug": "projects",
+            "headline": "لوحات وسجلات وقت وساعات مفوترة"
+          }
+        ]
+      },
+      {
+        "group": "customers",
+        "title": "العملاء والتسويق",
+        "modules": [
+          {
+            "slug": "crm",
+            "headline": "قمع ومتابعات وتاريخ كامل"
+          },
+          {
+            "slug": "inbox",
+            "headline": "واتساب والمحادثات في صندوق مشترك"
+          },
+          {
+            "slug": "email-campaigns",
+            "headline": "جماهير موافقة وكل إرسال معتمد"
+          },
+          {
+            "slug": "marketing-automation",
+            "headline": "رحلات تتوقف حين يتصرف العميل"
+          }
+        ]
       }
     ]
   }

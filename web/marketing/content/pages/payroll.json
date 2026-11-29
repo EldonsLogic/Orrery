@@ -110,7 +110,69 @@
         "q": "What about Egypt and Qatar?",
         "a": "Payroll runs with the rules set up in each country pack, reviewed by your accountant before you rely on them."
       }
-    ]
+    ],
+    "features": [
+      {
+        "icon": "calculator",
+        "title": "Pay computed by code",
+        "body": "Salary, allowances and deductions are computed by code from each employee's contract."
+      },
+      {
+        "icon": "table",
+        "title": "Rate tables you control",
+        "body": "Rates, ceilings and effective dates live in settings, never hard-coded."
+      },
+      {
+        "icon": "file-output",
+        "title": "Statutory files",
+        "body": "Seshna prepares the wage-protection and social-insurance files for your country. You submit them."
+      },
+      {
+        "icon": "landmark",
+        "title": "Salary file for your bank",
+        "body": "Produce the salary file in the format your bank takes, then submit it from your own bank account."
+      },
+      {
+        "icon": "calendar-days",
+        "title": "Attendance and leave",
+        "body": "Absences, leave and changes flow in from HR, so the run starts from the right days."
+      },
+      {
+        "icon": "message-square-text",
+        "title": "Explain every line",
+        "body": "Sesh explains each line of a payslip and any change from last month in plain words."
+      },
+      {
+        "icon": "flag",
+        "title": "End-of-service settlement",
+        "body": "Final settlements are calculated from the rules you configured, for HR and the accountant to review."
+      },
+      {
+        "icon": "check-check",
+        "title": "Three steps before it runs",
+        "body": "HR prepares, the accountant reviews, and the owner approves. No run goes out without all three."
+      },
+      {
+        "icon": "file-text",
+        "title": "Payslips in Arabic and English",
+        "body": "Each employee gets a payslip in Arabic, English or both."
+      },
+      {
+        "icon": "book-open",
+        "title": "Posts to the ledger",
+        "body": "The approved run posts salary cost and liabilities to the books after approval."
+      }
+    ],
+    "connects": {
+      "title": "From attendance to salaries paid",
+      "steps": [
+        "HR holds the records, leave and changes",
+        "Payroll computes pay and prepares the run",
+        "The accountant reviews and you approve",
+        "Payroll produces the salary and statutory files",
+        "Accounting posts the run, and you submit through your own bank"
+      ]
+    }
   },
   "ar": {
     "metaTitle": "برنامج رواتب مع ملفات حماية الأجور والتأمينات ومدد",
@@ -222,6 +284,68 @@
         "q": "وماذا عن مصر وقطر؟",
         "a": "تعمل الرواتب بقواعد كل حزمة دولة، ويراجعها محاسبك قبل أن تعتمد عليها."
       }
-    ]
+    ],
+    "features": [
+      {
+        "icon": "calculator",
+        "title": "الراتب بالكود",
+        "body": "يحسب الكود الراتب والبدلات والخصومات من عقد كل موظف."
+      },
+      {
+        "icon": "table",
+        "title": "جداول نسب بيدك",
+        "body": "النسب والحدود وتواريخ السريان في الإعدادات، وليست مكتوبة في الكود."
+      },
+      {
+        "icon": "file-output",
+        "title": "الملفات النظامية",
+        "body": "يجهّز <bdi>Seshna</bdi> ملفات حماية الأجور والتأمينات لبلدك، وتقدّمها أنت."
+      },
+      {
+        "icon": "landmark",
+        "title": "ملف الرواتب لبنكك",
+        "body": "أنشئ ملف الرواتب بالصيغة التي يقبلها بنكك، ثم قدّمه من حسابك البنكي."
+      },
+      {
+        "icon": "calendar-days",
+        "title": "الحضور والإجازات",
+        "body": "تصل الغيابات والإجازات والتغييرات من الموارد البشرية، فتبدأ الدورة من الأيام الصحيحة."
+      },
+      {
+        "icon": "message-square-text",
+        "title": "شرح كل بند",
+        "body": "يشرح <bdi>Sesh</bdi> كل بند في كشف الراتب وكل تغيير عن الشهر الماضي بكلمات واضحة."
+      },
+      {
+        "icon": "flag",
+        "title": "تسوية نهاية الخدمة",
+        "body": "تُحسب التسويات النهائية من القواعد التي ضبطتها، ليراجعها الموارد البشرية والمحاسب."
+      },
+      {
+        "icon": "check-check",
+        "title": "ثلاث خطوات قبل التشغيل",
+        "body": "تجهّز الموارد البشرية، ويراجع المحاسب، ويعتمد المالك. ولا تمضي دورة دون الثلاثة."
+      },
+      {
+        "icon": "file-text",
+        "title": "كشوف رواتب بلغتين",
+        "body": "يحصل كل موظف على كشف راتبه بالعربية أو الإنجليزية أو بهما."
+      },
+      {
+        "icon": "book-open",
+        "title": "تُرحَّل إلى الدفتر",
+        "body": "تُرحّل الدورة المعتمدة تكلفة الرواتب والالتزامات إلى الدفاتر."
+      }
+    ],
+    "connects": {
+      "title": "من الحضور إلى الرواتب المدفوعة",
+      "steps": [
+        "تحتفظ الموارد البشرية بالسجلات والإجازات والتغييرات",
+        "تحسب الرواتب الأجور وتجهّز الدورة",
+        "يراجع المحاسب وتعتمد أنت",
+        "تنشئ الرواتب ملف الرواتب والملفات النظامية",
+        "ترحّل المحاسبة الدورة وتقدّمها عبر بنكك أنت"
+      ]
+    }
   }
 }

@@ -111,7 +111,69 @@
         "q": "Can I connect several branches?",
         "a": "Yes. Each branch has its own till connection, warehouse and daily entry."
       }
-    ]
+    ],
+    "features": [
+      {
+        "icon": "plug",
+        "title": "Connect your existing POS",
+        "body": "Seshna connects to the POS system your branches already use. It does not replace your tills."
+      },
+      {
+        "icon": "receipt",
+        "title": "Daily sales imported",
+        "body": "Each day's receipts come in per branch, with the date range shown."
+      },
+      {
+        "icon": "percent",
+        "title": "VAT split by code",
+        "body": "Sales are split into net and VAT by code, never by hand."
+      },
+      {
+        "icon": "book-open",
+        "title": "One daily entry per branch",
+        "body": "One entry per branch per day posts to the ledger after approval."
+      },
+      {
+        "icon": "package",
+        "title": "Stock falls as you sell",
+        "body": "Imported receipts reduce stock per item in that branch's warehouse."
+      },
+      {
+        "icon": "banknote",
+        "title": "Cash and card split",
+        "body": "See cash and card takings per day, ready to match against the bank."
+      },
+      {
+        "icon": "scale",
+        "title": "Till difference shown",
+        "body": "The gap between the counted cash and the till shows per day. You approve an entry or investigate."
+      },
+      {
+        "icon": "store",
+        "title": "Several branches",
+        "body": "Each branch has its own till connection, warehouse and daily entry."
+      },
+      {
+        "icon": "qr-code",
+        "title": "Receipt data for e-receipts",
+        "body": "Receipt data is prepared for your country's e-receipt or e-invoice path where one applies."
+      },
+      {
+        "icon": "undo-2",
+        "title": "Corrections as reversals",
+        "body": "A corrected import creates a reversal and never overwrites the first one."
+      }
+    ],
+    "connects": {
+      "title": "From the counter to the ledger",
+      "steps": [
+        "A cashier sells in your existing POS",
+        "Seshna imports the day's receipts for the branch",
+        "Inventory reduces stock in that branch's warehouse",
+        "Accounting posts the daily entry after approval",
+        "Banking matches the card settlement"
+      ]
+    }
   },
   "ar": {
     "metaTitle": "ربط نقاط البيع (كاشير) بدفاترك ومخزونك",
@@ -224,6 +286,68 @@
         "q": "هل أربط عدة فروع؟",
         "a": "نعم. لكل فرع اتصال كاشير ومستودع وقيد يومي خاص به."
       }
-    ]
+    ],
+    "features": [
+      {
+        "icon": "plug",
+        "title": "اربط نظامك الحالي",
+        "body": "يتصل <bdi>Seshna</bdi> بنظام نقاط البيع الذي تستخدمه فروعك، ولا يستبدل أجهزة الكاشير."
+      },
+      {
+        "icon": "receipt",
+        "title": "استيراد مبيعات اليوم",
+        "body": "تصل إيصالات كل يوم لكل فرع، مع عرض الفترة الزمنية."
+      },
+      {
+        "icon": "percent",
+        "title": "فصل الضريبة بالكود",
+        "body": "تُفصل المبيعات إلى صافٍ وضريبة بالكود، لا يدويا."
+      },
+      {
+        "icon": "book-open",
+        "title": "قيد يومي لكل فرع",
+        "body": "قيد واحد لكل فرع كل يوم يُرحَّل إلى الدفتر بعد الاعتماد."
+      },
+      {
+        "icon": "package",
+        "title": "المخزون ينقص مع البيع",
+        "body": "الإيصالات المستوردة تخفض المخزون لكل صنف في مستودع ذلك الفرع."
+      },
+      {
+        "icon": "banknote",
+        "title": "نقد وبطاقات",
+        "body": "شاهد مقبوضات النقد والبطاقات كل يوم، جاهزة للمطابقة مع البنك."
+      },
+      {
+        "icon": "scale",
+        "title": "فرق الصندوق ظاهر",
+        "body": "يظهر الفرق بين النقد المعدود والصندوق كل يوم. تعتمد قيدا أو تحقق أولا."
+      },
+      {
+        "icon": "store",
+        "title": "فروع متعددة",
+        "body": "لكل فرع اتصاله بالصندوق ومستودعه وقيده اليومي."
+      },
+      {
+        "icon": "qr-code",
+        "title": "بيانات الإيصال الإلكتروني",
+        "body": "تُجهَّز بيانات الإيصال لمسار الإيصال أو الفاتورة الإلكترونية في بلدك حيث ينطبق."
+      },
+      {
+        "icon": "undo-2",
+        "title": "التصحيح بعكس القيد",
+        "body": "الاستيراد المصحَّح ينشئ قيدا عكسيا ولا يستبدل الأول."
+      }
+    ],
+    "connects": {
+      "title": "من الكاشير إلى الدفتر",
+      "steps": [
+        "يبيع الكاشير في نظام نقاط البيع الحالي",
+        "يستورد <bdi>Seshna</bdi> إيصالات اليوم للفرع",
+        "يخفض المخزون الكمية في مستودع الفرع",
+        "ترحّل المحاسبة القيد اليومي بعد الاعتماد",
+        "يطابق البنك تسوية البطاقات"
+      ]
+    }
   }
 }

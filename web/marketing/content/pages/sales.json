@@ -111,7 +111,69 @@
         "q": "Can I limit who gives discounts?",
         "a": "Yes. You set a discount limit per role. A bigger discount goes to an approver first."
       }
-    ]
+    ],
+    "features": [
+      {
+        "icon": "file-text",
+        "title": "Quotes in a sentence",
+        "body": "Describe the deal in a sentence and Sesh drafts the quote, with prices from your price list."
+      },
+      {
+        "icon": "list-ordered",
+        "title": "Quote, order, invoice",
+        "body": "One record moves from quote to order to tax invoice without retyping."
+      },
+      {
+        "icon": "tags",
+        "title": "Price lists and tiers",
+        "body": "Price lists per customer group and volume tiers apply on every quote."
+      },
+      {
+        "icon": "badge-percent",
+        "title": "Discount rules",
+        "body": "A discount above your threshold goes to the approver before the quote goes out."
+      },
+      {
+        "icon": "wallet",
+        "title": "Balance and limit on screen",
+        "body": "See the customer's balance and credit limit while you quote. An order over the limit waits."
+      },
+      {
+        "icon": "package-check",
+        "title": "Live stock while quoting",
+        "body": "Available stock per warehouse shows beside each line, so you never promise what you lack."
+      },
+      {
+        "icon": "languages",
+        "title": "Arabic and English documents",
+        "body": "Quotes and invoices in Arabic, English or both, with your logo and wording."
+      },
+      {
+        "icon": "link",
+        "title": "Pay link on the invoice",
+        "body": "Add a payment link to the invoice, paid through your own gateway."
+      },
+      {
+        "icon": "layout-dashboard",
+        "title": "Sales dashboard",
+        "body": "Pipeline, open quotes and orders, customer balances and overdue invoices in one view."
+      },
+      {
+        "icon": "user-lock",
+        "title": "Salespeople see their own",
+        "body": "A salesperson sees their own documents. Company-wide figures show only to roles you choose."
+      }
+    ],
+    "connects": {
+      "title": "From a quote to cash",
+      "steps": [
+        "A deal is won in CRM",
+        "Sales turns it into a quote and an order",
+        "Inventory reserves the stock",
+        "The invoice is issued and an e-invoice prepared",
+        "A pay link goes out by WhatsApp and Banking matches the payment"
+      ]
+    }
   },
   "ar": {
     "metaTitle": "برنامج عروض أسعار وفواتير للخليج ومصر",
@@ -224,6 +286,68 @@
         "q": "هل أحدد من يمنح الخصومات؟",
         "a": "نعم. تضع حدًّا للخصم لكل دور، والخصم الأكبر يذهب أولًا إلى معتمِد."
       }
-    ]
+    ],
+    "features": [
+      {
+        "icon": "file-text",
+        "title": "عرض سعر بجملة",
+        "body": "صف الصفقة بجملة فيكتب <bdi>Sesh</bdi> مسودة العرض بأسعار من قائمتك."
+      },
+      {
+        "icon": "list-ordered",
+        "title": "عرض ثم أمر ثم فاتورة",
+        "body": "سجل واحد ينتقل من العرض إلى الأمر إلى الفاتورة الضريبية دون إعادة كتابة."
+      },
+      {
+        "icon": "tags",
+        "title": "قوائم أسعار وشرائح",
+        "body": "قوائم أسعار لكل مجموعة عملاء وشرائح كميات تنطبق على كل عرض."
+      },
+      {
+        "icon": "badge-percent",
+        "title": "قواعد الخصم",
+        "body": "الخصم فوق حدّك يذهب إلى المعتمد قبل خروج العرض."
+      },
+      {
+        "icon": "wallet",
+        "title": "الرصيد والحد على الشاشة",
+        "body": "ترى رصيد العميل وحد ائتمانه وأنت تعدّ العرض. والأمر الذي يتجاوز الحد ينتظر."
+      },
+      {
+        "icon": "package-check",
+        "title": "مخزون حي أثناء العرض",
+        "body": "يظهر المتاح في كل مستودع بجانب كل سطر، فلا تَعِد بما لا تملك."
+      },
+      {
+        "icon": "languages",
+        "title": "مستندات بالعربية والإنجليزية",
+        "body": "عروض وفواتير بالعربية أو الإنجليزية أو بهما، بشعارك وصياغتك."
+      },
+      {
+        "icon": "link",
+        "title": "رابط دفع في الفاتورة",
+        "body": "أضف إلى الفاتورة رابط دفع يُسدَّد عبر بوابتك."
+      },
+      {
+        "icon": "layout-dashboard",
+        "title": "لوحة المبيعات",
+        "body": "القمع والعروض والأوامر المفتوحة وأرصدة العملاء والفواتير المتأخرة في عرض واحد."
+      },
+      {
+        "icon": "user-lock",
+        "title": "كل بائع يرى ما يخصه",
+        "body": "يرى البائع مستنداته فقط. وأرقام الشركة كلها تظهر للأدوار التي تختارها."
+      }
+    ],
+    "connects": {
+      "title": "من عرض السعر إلى النقد",
+      "steps": [
+        "تُكسب صفقة في إدارة العملاء",
+        "تحوّلها المبيعات إلى عرض وأمر",
+        "يحجز المخزون الكمية",
+        "تصدر الفاتورة وتُجهَّز الفاتورة الإلكترونية",
+        "يخرج رابط الدفع بواتساب ويطابق البنك الدفعة"
+      ]
+    }
   }
 }

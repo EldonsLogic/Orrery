@@ -37,6 +37,10 @@
         {
           "slug": "tax",
           "why": "VAT computed by code, with figures traced to the documents behind them."
+        },
+        {
+          "slug": "crm",
+          "why": "See the pipeline and which deals have gone quiet, without asking anyone for a report."
         }
       ]
     },
@@ -47,15 +51,15 @@
       },
       {
         "title": "Approvals",
-        "body": "One inbox holds every request: a discount, a purchase order, a supplier payment. Each card shows the exact change, the amount and the rule. You approve or send it back."
+        "body": "One inbox holds every request: a discount, a purchase order, a supplier payment, a leave request. Each card shows the exact change, the amount and the rule. You approve or send it back."
       },
       {
         "title": "Cash",
         "body": "Seshna matches the bank statement to invoices and bills and lists what does not match. Supplier payments wait for you. You see cash today and what is due in the coming weeks."
       },
       {
-        "title": "A new need",
-        "body": "You ask for a change, for example a new approval limit. Sesh drafts it and shows what will change. Changing a limit is high-risk, so a second eligible person confirms it where you have one."
+        "title": "Leads and campaigns",
+        "body": "New leads arrive on WhatsApp and appear in the inbox and CRM, with a reply drafted for a person to send. A campaign your team built for opted-in customers waits for your approval before it goes."
       },
       {
         "title": "Month end",
@@ -129,6 +133,16 @@
         "q": "Who owns my data?",
         "a": "You do. Each company is its own separate system, and you can take your records with you if you leave."
       }
+    ],
+    "alsoUses": [
+      "inventory",
+      "hr",
+      "payroll",
+      "projects",
+      "payments",
+      "email-campaigns",
+      "storefront",
+      "e-invoicing"
     ]
   },
   "ar": {
@@ -167,6 +181,10 @@
         {
           "slug": "tax",
           "why": "الكود يحسب الضريبة، والأرقام تعود إلى المستندات خلفها."
+        },
+        {
+          "slug": "crm",
+          "why": "شاهد القمع والصفقات التي سكتت دون أن تطلب تقريرا من أحد."
         }
       ]
     },
@@ -176,16 +194,16 @@
         "body": "تسأل <bdi>Sesh</bdi> بالعربية أو الإنجليزية كم يدين لك العملاء. يجيب بالرقم من الدفتر وقائمة الفواتير المتأخرة خلفه. وتقرر أنت من تلاحق."
       },
       {
-        "title": "الموافقات",
-        "body": "صندوق واحد يضم كل طلب: خصم أو أمر شراء أو دفعة لمورد. تعرض كل بطاقة التغيير بدقة والمبلغ والقاعدة. تعتمد أو تعيد الطلب."
+        "title": "الاعتمادات",
+        "body": "صندوق واحد يضم كل الطلبات: خصم أو أمر شراء أو دفعة لمورد أو طلب إجازة. تعرض كل بطاقة التغيير بدقة والمبلغ والقاعدة. تعتمد أو تعيد الطلب."
       },
       {
         "title": "النقد",
         "body": "يطابق <bdi>Seshna</bdi> كشف البنك مع الفواتير والمشتريات ويعرض ما لا يطابق. ودفعات الموردين تنتظرك. ترى النقد اليوم وما يستحق في الأسابيع القادمة."
       },
       {
-        "title": "حاجة جديدة",
-        "body": "تطلب تغييرا، مثل حد موافقة جديد. يجهزه <bdi>Sesh</bdi> ويعرض ما سيتغير. تغيير الحد إجراء عالي الخطورة، فيؤكده شخص ثان مؤهل حيث يوجد."
+        "title": "عملاء محتملون وحملات",
+        "body": "يصل عملاء محتملون جدد على واتساب ويظهرون في صندوق الوارد وإدارة العملاء، مع رد مكتوب يرسله شخص. وحملة بناها فريقك للعملاء الذين وافقوا تنتظر اعتمادك قبل الإرسال."
       },
       {
         "title": "نهاية الشهر",
@@ -259,6 +277,16 @@
         "q": "لمن تعود بياناتي؟",
         "a": "لك أنت. كل شركة نظام مستقل بذاته، وتستطيع أخذ سجلاتك معك إن غادرت."
       }
+    ],
+    "alsoUses": [
+      "inventory",
+      "hr",
+      "payroll",
+      "projects",
+      "payments",
+      "email-campaigns",
+      "storefront",
+      "e-invoicing"
     ]
   }
 }

@@ -107,7 +107,69 @@
         "q": "Can I export or schedule reports?",
         "a": "Yes. Exports are logged, and a scheduled report to someone outside the company waits for your approval."
       }
-    ]
+    ],
+    "features": [
+      {
+        "icon": "layout-dashboard",
+        "title": "Owner dashboard",
+        "body": "Cash, sales, overdue invoices, bills due, stock value and waiting approvals on one screen."
+      },
+      {
+        "icon": "message-circle-question",
+        "title": "Ask in plain language",
+        "body": "Ask \"how much do customers owe me?\" in Arabic or English and get the figure with its source."
+      },
+      {
+        "icon": "search",
+        "title": "Every number opens its entries",
+        "body": "Click a figure to see the entries behind it. Nothing is a black box."
+      },
+      {
+        "icon": "users",
+        "title": "Dashboards by role",
+        "body": "Sales, purchasing, warehouse, HR and accounting each get a view of their own."
+      },
+      {
+        "icon": "download",
+        "title": "Export and schedule",
+        "body": "Run, export and schedule reports. A scheduled send outside the company waits for approval."
+      },
+      {
+        "icon": "pie-chart",
+        "title": "Sales and margin",
+        "body": "Sales and margin by customer, item, branch and month, from the same records as the ledger."
+      },
+      {
+        "icon": "clock",
+        "title": "Ageing of dues",
+        "body": "Receivables and payables by age, with the oldest items first."
+      },
+      {
+        "icon": "table",
+        "title": "View as table",
+        "body": "Every chart has a table view, and colour is never the only cue."
+      },
+      {
+        "icon": "lock",
+        "title": "Role and branch scopes",
+        "body": "A branch manager sees their branch. Profit and payroll show only to the roles you choose."
+      },
+      {
+        "icon": "building-2",
+        "title": "One branch or the company",
+        "body": "Switch between a single branch and the whole company when your role allows."
+      }
+    ],
+    "connects": {
+      "title": "From every module to one view",
+      "steps": [
+        "Sales, Purchasing and Inventory post their documents",
+        "HR and Projects add hours and payroll cost",
+        "Accounting totals the entries",
+        "Reports turns them into the owner dashboard",
+        "You ask Sesh a question and open the entries behind the answer"
+      ]
+    }
   },
   "ar": {
     "metaTitle": "لوحة المالك: النقد والمبيعات والمستحقات في شاشة",
@@ -216,6 +278,68 @@
         "q": "هل أصدّر التقارير أو أجدولها؟",
         "a": "نعم. التصدير مسجَّل، والتقرير المجدول لشخص خارج الشركة ينتظر اعتمادك."
       }
-    ]
+    ],
+    "features": [
+      {
+        "icon": "layout-dashboard",
+        "title": "لوحة المالك",
+        "body": "النقد والمبيعات والفواتير المتأخرة والمستحقات والمخزون والاعتمادات المنتظرة في شاشة واحدة."
+      },
+      {
+        "icon": "message-circle-question",
+        "title": "اسأل بلغتك",
+        "body": "اسأل: كم يدين لي العملاء؟ بالعربية أو الإنجليزية، فتحصل على الرقم ومصدره."
+      },
+      {
+        "icon": "search",
+        "title": "كل رقم يفتح قيوده",
+        "body": "اضغط على أي رقم لترى القيود وراءه. لا شيء مخفي."
+      },
+      {
+        "icon": "users",
+        "title": "لوحات حسب الدور",
+        "body": "للمبيعات والمشتريات والمستودع والموارد البشرية والمحاسبة لوحة خاصة بكل منها."
+      },
+      {
+        "icon": "download",
+        "title": "تصدير وجدولة",
+        "body": "شغّل التقارير وصدّرها وجدولها. والإرسال المجدول خارج الشركة ينتظر الاعتماد."
+      },
+      {
+        "icon": "pie-chart",
+        "title": "المبيعات والهامش",
+        "body": "المبيعات والهامش حسب العميل والصنف والفرع والشهر، من السجلات نفسها التي في الدفتر."
+      },
+      {
+        "icon": "clock",
+        "title": "أعمار الذمم",
+        "body": "الذمم المدينة والدائنة حسب العمر، والأقدم أولا."
+      },
+      {
+        "icon": "table",
+        "title": "عرض كجدول",
+        "body": "لكل رسم عرض جدولي، واللون ليس الإشارة الوحيدة."
+      },
+      {
+        "icon": "lock",
+        "title": "نطاقات الدور والفرع",
+        "body": "يرى مدير الفرع فرعه فقط. والربح والرواتب تظهر للأدوار التي تختارها."
+      },
+      {
+        "icon": "building-2",
+        "title": "فرع واحد أو الشركة",
+        "body": "انتقل بين فرع واحد والشركة كلها حين يسمح دورك."
+      }
+    ],
+    "connects": {
+      "title": "من كل وحدة إلى صورة واحدة",
+      "steps": [
+        "تُرحّل المبيعات والمشتريات والمخزون مستنداتها",
+        "تضيف الموارد البشرية والمشاريع الساعات وتكلفة الرواتب",
+        "تجمع المحاسبة القيود",
+        "تحوّلها التقارير إلى لوحة المالك",
+        "تسأل <bdi>Sesh</bdi> سؤالا وتفتح القيود وراء الجواب"
+      ]
+    }
   }
 }

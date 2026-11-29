@@ -8,6 +8,7 @@ import { getT } from '../../../site/translator';
 import { JsonLd } from '../JsonLd';
 import { PageHero } from './Hero';
 import { SeshDemo } from './SeshDemo';
+import { Connects, Features } from './ExtraSections';
 import { Controls, CountryTable, CtaBand, Faq, SampleCard, ThreeColumns, WorksWith, faqLd } from './Sections';
 
 const softwareLd = (locale: Locale, page: SitePage, c: ModuleCopy) => ({
@@ -38,7 +39,9 @@ export function ModulePage({ locale, page, copy }: { locale: Locale; page: SiteP
           request={d.request} reply={d.reply} draft={d.draft} approves={d.approves}
         />
       </PageHero>
+      <Features locale={locale} items={copy.features} />
       <ThreeColumns locale={locale} steps={copy.threeSteps} />
+      <Connects locale={locale} data={copy.connects} />
       <CountryTable locale={locale} countries={copy.countries} />
       <SampleCard locale={locale} sample={copy.sampleOutput} />
       <WorksWith locale={locale} slugs={copy.worksWith} />

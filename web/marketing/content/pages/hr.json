@@ -101,7 +101,69 @@
         "q": "Is personal data protected?",
         "a": "Access follows roles and every view of sensitive fields is logged."
       }
-    ]
+    ],
+    "features": [
+      {
+        "icon": "id-card",
+        "title": "Employee records",
+        "body": "One record per person, with the fields statutory files need, such as ID or residence permit number."
+      },
+      {
+        "icon": "file-text",
+        "title": "Contracts and documents",
+        "body": "Keep contracts, IDs and certificates on each record, with who uploaded them."
+      },
+      {
+        "icon": "bell-ring",
+        "title": "Expiry alerts",
+        "body": "Add an expiry date to a permit, ID or contract and get alerted ahead of time."
+      },
+      {
+        "icon": "calendar-days",
+        "title": "Leave requests",
+        "body": "Employees ask for leave on their phone, the manager approves, and the balance updates."
+      },
+      {
+        "icon": "calendar-check",
+        "title": "Company calendar",
+        "body": "Weekends, public holidays and Ramadan hours come from your company calendar settings."
+      },
+      {
+        "icon": "receipt",
+        "title": "Expense claims",
+        "body": "An employee submits a claim with a receipt, a manager approves, and the accountant posts it."
+      },
+      {
+        "icon": "user-plus",
+        "title": "New starter onboarding",
+        "body": "Sesh points out missing fields on a new record before HR confirms it."
+      },
+      {
+        "icon": "user-lock",
+        "title": "Salaries stay private",
+        "body": "An employee sees only their own record, and salaries show only to the roles you pick."
+      },
+      {
+        "icon": "calendar-range",
+        "title": "Hijri dates",
+        "body": "Show Hijri dates beside Gregorian ones where your team uses them."
+      },
+      {
+        "icon": "log-out",
+        "title": "Leavers",
+        "body": "Record a departure and hand the end-of-service figures to payroll."
+      }
+    ],
+    "connects": {
+      "title": "From a new hire to a first payslip",
+      "steps": [
+        "HR records the new starter and their documents",
+        "Projects adds them to the team and their tasks",
+        "Leave requests update the calendar and balances",
+        "Payroll prepares the month's run from the record",
+        "Accounting posts the approved run and Banking pays through your own bank"
+      ]
+    }
   },
   "ar": {
     "metaTitle": "برنامج موارد بشرية: ملفات الموظفين والإجازات",
@@ -204,6 +266,68 @@
         "q": "هل البيانات الشخصية محمية؟",
         "a": "الوصول يتبع الأدوار، وكل اطلاع على الحقول الحساسة مسجَّل."
       }
-    ]
+    ],
+    "features": [
+      {
+        "icon": "id-card",
+        "title": "سجلات الموظفين",
+        "body": "سجل واحد لكل موظف، بالحقول التي تحتاجها الملفات النظامية مثل رقم الهوية أو الإقامة."
+      },
+      {
+        "icon": "file-text",
+        "title": "عقود ومستندات",
+        "body": "احتفظ بالعقود والهويات والشهادات في كل سجل، مع من رفعها."
+      },
+      {
+        "icon": "bell-ring",
+        "title": "تنبيهات الانتهاء",
+        "body": "أضف تاريخ انتهاء للإقامة أو الهوية أو العقد، وتصلك تنبيهات قبل الموعد."
+      },
+      {
+        "icon": "calendar-days",
+        "title": "طلبات الإجازة",
+        "body": "يطلب الموظف إجازته من هاتفه، ويعتمدها المدير، ويتحدث الرصيد."
+      },
+      {
+        "icon": "calendar-check",
+        "title": "تقويم الشركة",
+        "body": "العطل الأسبوعية والرسمية وساعات رمضان تأتي من إعدادات تقويم شركتك."
+      },
+      {
+        "icon": "receipt",
+        "title": "مطالبات المصروفات",
+        "body": "يقدم الموظف مطالبته مع الإيصال، ويعتمدها المدير، ويرحّلها المحاسب."
+      },
+      {
+        "icon": "user-plus",
+        "title": "تهيئة الموظف الجديد",
+        "body": "ينبّه <bdi>Sesh</bdi> إلى الحقول الناقصة في السجل الجديد قبل أن يؤكده قسم الموارد البشرية."
+      },
+      {
+        "icon": "user-lock",
+        "title": "الرواتب سرّية",
+        "body": "يرى الموظف سجله فقط، وتظهر الرواتب للأدوار التي تختارها."
+      },
+      {
+        "icon": "calendar-range",
+        "title": "التاريخ الهجري",
+        "body": "اعرض التاريخ الهجري بجانب الميلادي حيث يستخدمه فريقك."
+      },
+      {
+        "icon": "log-out",
+        "title": "المغادرون",
+        "body": "سجّل المغادرة وسلّم أرقام نهاية الخدمة إلى الرواتب."
+      }
+    ],
+    "connects": {
+      "title": "من موظف جديد إلى أول كشف راتب",
+      "steps": [
+        "تسجل الموارد البشرية الموظف الجديد ومستنداته",
+        "تضيفه المشاريع إلى الفريق ومهامه",
+        "تحدّث طلبات الإجازة التقويم والأرصدة",
+        "تجهّز الرواتب دورة الشهر من السجل",
+        "ترحّل المحاسبة الدورة المعتمدة وتدفع عبر بنكك أنت"
+      ]
+    }
   }
 }

@@ -37,6 +37,10 @@
         {
           "slug": "payroll",
           "why": "Site staff payroll with the salary file for your bank, and hours that feed project cost."
+        },
+        {
+          "slug": "hr",
+          "why": "Keep site staff records, permit and ID expiry alerts and leave in one place."
         }
       ]
     },
@@ -58,8 +62,8 @@
         "body": "The client asks for extra work. Sesh drafts the variation against the project. Cost and billing for it stay separate until you approve the change to the contract value."
       },
       {
-        "title": "Month end",
-        "body": "Cost against budget is reviewed for every project, and the accountant checks the VAT figures. You decide which projects need attention and sign off the month."
+        "title": "Month end and the crew",
+        "body": "Managers approve the site timesheets and leave. HR sees permit and ID expiries coming. Cost against budget is reviewed for every project, the accountant checks VAT, and you sign off the month."
       }
     ],
     "sectorRules": [
@@ -129,6 +133,14 @@
         "q": "Does it handle subcontractors?",
         "a": "Yes. Their bills are coded to the project like any supplier invoice, and payment always needs a person."
       }
+    ],
+    "alsoUses": [
+      "crm",
+      "banking",
+      "payments",
+      "e-invoicing",
+      "reports",
+      "inbox"
     ]
   },
   "ar": {
@@ -167,6 +179,10 @@
         {
           "slug": "payroll",
           "why": "رواتب موظفي المواقع مع ملف الرواتب لبنكك، وساعات تغذي تكلفة المشروع."
+        },
+        {
+          "slug": "hr",
+          "why": "احتفظ بسجلات موظفي المواقع وتنبيهات انتهاء الإقامات والهويات والإجازات في مكان واحد."
         }
       ]
     },
@@ -188,8 +204,8 @@
         "body": "يطلب العميل أعمالا إضافية. يجهز <bdi>Sesh</bdi> أمر التغيير على المشروع. تبقى تكلفته وفوترته منفصلتين حتى تعتمد تعديل قيمة العقد."
       },
       {
-        "title": "نهاية الشهر",
-        "body": "تراجع التكلفة مقابل الميزانية لكل مشروع، ويفحص المحاسب أرقام الضريبة. تقرر أنت أي المشاريع تحتاج انتباها وتعتمد إقفال الشهر."
+        "title": "نهاية الشهر والطاقم",
+        "body": "يعتمد المديرون سجلات وقت المواقع والإجازات. وترى الموارد البشرية انتهاء الإقامات والهويات القادم. تُراجع التكلفة مقابل الميزانية لكل مشروع، ويفحص المحاسب الضريبة، وتوقّع أنت إقفال الشهر."
       }
     ],
     "sectorRules": [
@@ -259,6 +275,14 @@
         "q": "هل يتعامل مع المقاولين من الباطن؟",
         "a": "نعم. ترمز فواتيرهم على المشروع كأي فاتورة مورد، والدفع يحتاج شخصا دائما."
       }
+    ],
+    "alsoUses": [
+      "crm",
+      "banking",
+      "payments",
+      "e-invoicing",
+      "reports",
+      "inbox"
     ]
   }
 }

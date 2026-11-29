@@ -103,7 +103,64 @@
         "q": "Can the AI change an invoice?",
         "a": "No. The AI can explain a rejection and draft a fix. Code builds the invoice and a person approves it."
       }
-    ]
+    ],
+    "features": [
+      {
+        "icon": "file-check",
+        "title": "Built to your country's format",
+        "body": "Invoices are prepared to the specification your country's authority publishes, inside the invoice step."
+      },
+      {
+        "icon": "qr-code",
+        "title": "QR code on simplified invoices",
+        "body": "Simplified invoices carry their QR code, with Arabic content and mandatory fields kept in place."
+      },
+      {
+        "icon": "hash",
+        "title": "Sequential numbering",
+        "body": "Invoice numbers run in sequence without gaps, and an issued invoice cannot be edited."
+      },
+      {
+        "icon": "send",
+        "title": "Submit through your connection",
+        "body": "Invoices go through your company's own connection or the provider you appoint."
+      },
+      {
+        "icon": "activity",
+        "title": "Status for every invoice",
+        "body": "See which invoices went through, which wait and which were rejected, in one list."
+      },
+      {
+        "icon": "message-square-warning",
+        "title": "Rejections in plain words",
+        "body": "A rejection reads like \"the buyer's tax number has 14 digits, not 15\", with the fix beside it."
+      },
+      {
+        "icon": "wifi-off",
+        "title": "Retries and offline queue",
+        "body": "If the authority is unreachable, the invoice is saved and retried automatically."
+      },
+      {
+        "icon": "receipt-text",
+        "title": "Credit and debit notes",
+        "body": "Corrections go through credit or debit notes that wait for approval, never through edits."
+      },
+      {
+        "icon": "store",
+        "title": "Receipts from the counter",
+        "body": "Point-of-sale and online sales produce invoice or receipt data the same way."
+      }
+    ],
+    "connects": {
+      "title": "From a delivery to a submitted invoice",
+      "steps": [
+        "The warehouse records the delivery in Inventory",
+        "Sales drafts the invoice and code adds VAT",
+        "A person approves it",
+        "E-invoicing submits it through your connection",
+        "Tax and Reports pick up the posted invoice"
+      ]
+    }
   },
   "ar": {
     "metaTitle": "برنامج فواتير إلكترونية: السعودية والإمارات ومصر",
@@ -208,6 +265,63 @@
         "q": "هل يغيّر الذكاء الاصطناعي في الفاتورة؟",
         "a": "لا. يشرح الرفض ويجهّز التصحيح فقط. الكود يبني الفاتورة وشخص يعتمدها."
       }
-    ]
+    ],
+    "features": [
+      {
+        "icon": "file-check",
+        "title": "مبنية على صيغة بلدك",
+        "body": "تُجهَّز الفواتير وفق المواصفات التي تنشرها جهة بلدك، داخل خطوة الفاتورة نفسها."
+      },
+      {
+        "icon": "qr-code",
+        "title": "رمز QR على الفاتورة المبسطة",
+        "body": "تحمل الفواتير المبسطة رمز QR، وتبقى العناصر العربية والحقول الإلزامية في مكانها."
+      },
+      {
+        "icon": "hash",
+        "title": "ترقيم متسلسل",
+        "body": "تتسلسل أرقام الفواتير بلا فجوات، ولا تُعدَّل الفاتورة بعد إصدارها."
+      },
+      {
+        "icon": "send",
+        "title": "الإرسال عبر اتصالك",
+        "body": "تمر الفواتير عبر اتصال شركتك أو المزوّد الذي تعيّنه."
+      },
+      {
+        "icon": "activity",
+        "title": "حالة كل فاتورة",
+        "body": "شاهد الفواتير التي مرّت والمنتظرة والمرفوضة في قائمة واحدة."
+      },
+      {
+        "icon": "message-square-warning",
+        "title": "رفض بكلمات واضحة",
+        "body": "يظهر الرفض مثل: رقم المشتري الضريبي من 14 رقما لا 15، ومعه الإصلاح."
+      },
+      {
+        "icon": "wifi-off",
+        "title": "إعادة محاولة وطابور دون اتصال",
+        "body": "إذا تعذّر الوصول إلى الجهة تُحفظ الفاتورة وتُعاد محاولتها تلقائيا."
+      },
+      {
+        "icon": "receipt-text",
+        "title": "إشعارات دائنة ومدينة",
+        "body": "تتم التصحيحات بإشعارات دائنة أو مدينة تنتظر الاعتماد، لا بالتعديل."
+      },
+      {
+        "icon": "store",
+        "title": "إيصالات من نقطة البيع",
+        "body": "تنتج مبيعات نقاط البيع والمتجر الإلكتروني بيانات الفاتورة أو الإيصال بالطريقة نفسها."
+      }
+    ],
+    "connects": {
+      "title": "من التسليم إلى فاتورة مرسلة",
+      "steps": [
+        "يسجل المستودع التسليم في المخزون",
+        "تجهّز المبيعات مسودة الفاتورة ويضيف الكود الضريبة",
+        "يعتمدها شخص",
+        "ترسلها الفوترة الإلكترونية عبر اتصالك",
+        "تلتقط الضرائب والتقارير الفاتورة المرحّلة"
+      ]
+    }
   }
 }

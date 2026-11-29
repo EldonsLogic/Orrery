@@ -102,7 +102,69 @@
         "q": "Can I hand a chat to a colleague?",
         "a": "Yes. Assign it, add an internal note, and the history stays with the conversation."
       }
-    ]
+    ],
+    "features": [
+      {
+        "icon": "inbox",
+        "title": "One shared inbox",
+        "body": "WhatsApp and your other channels in one inbox that any teammate can answer."
+      },
+      {
+        "icon": "user",
+        "title": "Customer record beside the chat",
+        "body": "See the contact's orders, invoices and balance next to the conversation."
+      },
+      {
+        "icon": "sparkles",
+        "title": "Replies drafted for you",
+        "body": "Sesh reads the message, looks up the order and drafts a reply in the customer's language."
+      },
+      {
+        "icon": "send",
+        "title": "A person sends every reply",
+        "body": "Every send to a customer is confirmed by a person over the exact message."
+      },
+      {
+        "icon": "user-plus",
+        "title": "Assign a conversation",
+        "body": "Hand a chat to a teammate and see who is handling what."
+      },
+      {
+        "icon": "file-text",
+        "title": "Templates in two languages",
+        "body": "Keep message templates in Arabic and English for outside the reply window."
+      },
+      {
+        "icon": "clock",
+        "title": "Reply window shown",
+        "body": "See how long the channel's reply window stays open, so you know when a template is needed."
+      },
+      {
+        "icon": "shield-check",
+        "title": "Consent and STOP",
+        "body": "Consent is recorded per customer and channel. A STOP is honoured at once, on every channel."
+      },
+      {
+        "icon": "bot",
+        "title": "Optional fixed auto-replies",
+        "body": "Off by default. Send only your own fixed text for greetings, hours and location."
+      },
+      {
+        "icon": "check-check",
+        "title": "Delivery status",
+        "body": "See whether each message was delivered. Every message in and out is logged."
+      }
+    ],
+    "connects": {
+      "title": "From a WhatsApp message to an order",
+      "steps": [
+        "A customer writes on WhatsApp",
+        "The Inbox shows the chat beside their record",
+        "CRM logs the lead or deal",
+        "Sales drafts the quote and a person sends it",
+        "Payments adds a pay link to the invoice"
+      ]
+    }
   },
   "ar": {
     "metaTitle": "صندوق واتساب مشترك لفريقك كله",
@@ -206,6 +268,68 @@
         "q": "هل أحوّل محادثة إلى زميل؟",
         "a": "نعم. أسندها وأضف ملاحظة داخلية، ويبقى التاريخ مع المحادثة."
       }
-    ]
+    ],
+    "features": [
+      {
+        "icon": "inbox",
+        "title": "صندوق وارد مشترك",
+        "body": "واتساب وقنواتك الأخرى في صندوق واحد يستطيع أي زميل الرد منه."
+      },
+      {
+        "icon": "user",
+        "title": "سجل العميل بجانب المحادثة",
+        "body": "شاهد طلبات جهة الاتصال وفواتيرها ورصيدها بجانب المحادثة."
+      },
+      {
+        "icon": "sparkles",
+        "title": "ردود مكتوبة لك",
+        "body": "يقرأ <bdi>Sesh</bdi> الرسالة ويبحث عن الطلب ويكتب ردا بلغة العميل."
+      },
+      {
+        "icon": "send",
+        "title": "شخص يرسل كل رد",
+        "body": "كل رسالة إلى العميل يؤكدها شخص على نصها الحرفي."
+      },
+      {
+        "icon": "user-plus",
+        "title": "إسناد المحادثة",
+        "body": "سلّم المحادثة إلى زميل واعرف من يتولى ماذا."
+      },
+      {
+        "icon": "file-text",
+        "title": "قوالب بلغتين",
+        "body": "احتفظ بقوالب الرسائل بالعربية والإنجليزية لما بعد نافذة الرد."
+      },
+      {
+        "icon": "clock",
+        "title": "نافذة الرد ظاهرة",
+        "body": "اعرف كم تبقى من نافذة الرد في القناة، فتعرف متى تحتاج إلى قالب."
+      },
+      {
+        "icon": "shield-check",
+        "title": "الموافقة وكلمة التوقف",
+        "body": "تُسجَّل الموافقة لكل عميل وقناة. وتُنفَّذ كلمة التوقف فورا على كل القنوات."
+      },
+      {
+        "icon": "bot",
+        "title": "ردود تلقائية ثابتة اختيارية",
+        "body": "معطّلة افتراضيا. ترسل نصك الثابت وحده للتحية والدوام والموقع."
+      },
+      {
+        "icon": "check-check",
+        "title": "حالة التسليم",
+        "body": "اعرف إن كانت كل رسالة سُلّمت. وكل رسالة واردة وصادرة تُسجَّل."
+      }
+    ],
+    "connects": {
+      "title": "من رسالة واتساب إلى طلب",
+      "steps": [
+        "يكتب عميل على واتساب",
+        "يعرض صندوق الوارد المحادثة بجانب سجله",
+        "تسجل إدارة العملاء العميل المحتمل أو الصفقة",
+        "تجهّز المبيعات عرض السعر ويرسله شخص",
+        "تضيف المدفوعات رابط دفع إلى الفاتورة"
+      ]
+    }
   }
 }

@@ -37,6 +37,10 @@
         {
           "slug": "reports",
           "why": "Ageing, trial balance and stock value from the same records, run on demand or on a schedule."
+        },
+        {
+          "slug": "inbox",
+          "why": "Customers reply about invoices on WhatsApp, and the chat sits beside the invoice and balance."
         }
       ]
     },
@@ -50,16 +54,16 @@
         "body": "Supplier invoices arrive by email or photo. Seshna reads each field, with a confidence level, and flags any text that looks like an instruction. The clerk confirms before a bill is created."
       },
       {
-        "title": "Review the ledger",
-        "body": "The accountant checks unmapped accounts, missing tax codes, duplicate numbers and unallocated payments. Seshna lists each one. Nothing is corrected silently."
+        "title": "A customer replies about an invoice",
+        "body": "Sesh lists customers overdue and drafts a reminder with a pay link. A customer replies on WhatsApp, and the chat sits beside the invoice in the inbox. The accountant sends the answer."
       },
       {
         "title": "VAT figures",
         "body": "Code sums the VAT already on issued documents, and each figure lists its documents. If any check fails, no figures show. The accountant reviews the worksheet, and the company files."
       },
       {
-        "title": "Close",
-        "body": "The accountant signs off the month. Posting, payments and period changes need a person. If a figure changes after sign-off, the sign-off no longer counts."
+        "title": "Payroll and close",
+        "body": "HR prepares the month's payroll and the accountant reviews it before the owner approves. Seshna lists unmapped accounts, missing tax codes and unallocated payments. The accountant signs off, and nothing is corrected silently."
       }
     ],
     "sectorRules": [
@@ -129,6 +133,14 @@
         "q": "What does the audit trail show?",
         "a": "Who prepared, who signed off, when, and what changed. Records are append-only, so nothing is overwritten."
       }
+    ],
+    "alsoUses": [
+      "sales",
+      "inventory",
+      "payroll",
+      "hr",
+      "crm",
+      "projects"
     ]
   },
   "ar": {
@@ -167,6 +179,10 @@
         {
           "slug": "reports",
           "why": "أعمار الديون وميزان المراجعة وقيمة المخزون من السجلات نفسها، عند الطلب أو بجدول زمني."
+        },
+        {
+          "slug": "inbox",
+          "why": "يرد العملاء عن الفواتير على واتساب، وتظهر المحادثة بجانب الفاتورة والرصيد."
         }
       ]
     },
@@ -180,16 +196,16 @@
         "body": "تصل فواتير الموردين بالبريد أو بصورة. يقرأ <bdi>Seshna</bdi> كل حقل مع مستوى الثقة، ويعلم أي نص يشبه تعليمات. يؤكد الموظف قبل إنشاء الفاتورة."
       },
       {
-        "title": "مراجعة الدفتر",
-        "body": "يفحص المحاسب الحسابات غير المربوطة ورموز الضريبة الناقصة والأرقام المكررة والدفعات غير المخصصة. يعرض <bdi>Seshna</bdi> كلا منها. ولا يصحح شيء بصمت."
+        "title": "عميل يرد عن فاتورة",
+        "body": "يعرض <bdi>Sesh</bdi> العملاء المتأخرين ويكتب تذكيرا برابط دفع. يرد عميل على واتساب وتظهر المحادثة بجانب الفاتورة في صندوق الوارد. يرسل المحاسب الجواب."
       },
       {
         "title": "أرقام الضريبة",
         "body": "يجمع الكود الضريبة الموجودة على المستندات الصادرة، وكل رقم يسرد مستنداته. وإذا فشل أي فحص لا تظهر أرقام. يراجع المحاسب الورقة، وتقدم الشركة الإقرار."
       },
       {
-        "title": "الإقفال",
-        "body": "يعتمد المحاسب إقفال الشهر. الترحيل والدفعات وتغيير الفترات تحتاج شخصا. وإذا تغير رقم بعد الاعتماد فلا يعتد بالاعتماد."
+        "title": "الرواتب والإقفال",
+        "body": "تجهّز الموارد البشرية رواتب الشهر ويراجعها المحاسب قبل أن يعتمدها المالك. يسرد <bdi>Seshna</bdi> الحسابات غير المربوطة والرموز الضريبية الناقصة والدفعات غير المخصصة. يوقّع المحاسب إقفال الشهر، ولا يُصحَّح شيء بصمت."
       }
     ],
     "sectorRules": [
@@ -259,6 +275,14 @@
         "q": "ماذا يعرض سجل التدقيق؟",
         "a": "من جهز ومن اعتمد ومتى وما الذي تغير. السجلات للإضافة فقط، فلا يكتب فوق شيء."
       }
+    ],
+    "alsoUses": [
+      "sales",
+      "inventory",
+      "payroll",
+      "hr",
+      "crm",
+      "projects"
     ]
   }
 }

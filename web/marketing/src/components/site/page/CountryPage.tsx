@@ -5,6 +5,7 @@ import { breadcrumbLd } from '../../../site/seo';
 import { stripRich } from '../../../site/rich';
 import { JsonLd } from '../JsonLd';
 import { Covers, GoLive, Obligations, Setup, TaxStrip, YouDo } from './CountrySections';
+import { IconGrid } from './ExtraSections';
 import { PageHero } from './Hero';
 import { MarkArt } from './ProductPage';
 import { CtaBand, Faq, faqLd } from './Sections';
@@ -21,6 +22,7 @@ export function CountryPage({ locale, page, copy }: { locale: Locale; page: Site
       <TaxStrip locale={locale} taxes={copy.taxes} />
       <Obligations locale={locale} items={copy.obligations} />
       <Covers locale={locale} items={copy.covers} />
+      <IconGrid id="s-run-here" title={copy.runHere.title} items={copy.runHere.items} band />
       <YouDo locale={locale} items={copy.youDo} />
       <Setup locale={locale} steps={copy.setup} />
       <GoLive locale={locale} items={copy.goLive} />

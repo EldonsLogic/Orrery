@@ -106,7 +106,64 @@
         "q": "What if a payment fails?",
         "a": "The invoice stays open. You send a fresh link, and the older one is cancelled first so a customer never has two. Sesh can draft a polite follow-up for you to approve."
       }
-    ]
+    ],
+    "features": [
+      {
+        "icon": "link",
+        "title": "Pay link on any invoice",
+        "body": "Send a payment link from an invoice. The customer pays on your own gateway's page."
+      },
+      {
+        "icon": "shield-check",
+        "title": "No card details held",
+        "body": "Card numbers are entered only on the gateway's page and never reach Seshna."
+      },
+      {
+        "icon": "calculator",
+        "title": "Amount set by code",
+        "body": "The link carries the invoice's outstanding balance. A different amount from anyone is refused."
+      },
+      {
+        "icon": "check-check",
+        "title": "Paid only when verified",
+        "body": "An invoice shows paid only after Seshna re-reads the status from your gateway."
+      },
+      {
+        "icon": "message-circle",
+        "title": "Send by WhatsApp or email",
+        "body": "Share the link by WhatsApp or email with a message in the customer's language."
+      },
+      {
+        "icon": "refresh-cw",
+        "title": "One live link at a time",
+        "body": "A new link cancels the older one first, so a customer never has two."
+      },
+      {
+        "icon": "bell",
+        "title": "Reminders for overdue invoices",
+        "body": "Sesh lists invoices overdue or due this week and drafts the reminder for you to send."
+      },
+      {
+        "icon": "percent",
+        "title": "Gateway fees shown",
+        "body": "The fee appears next to each payment, so your books match the gateway's payout."
+      },
+      {
+        "icon": "user-check",
+        "title": "Refunds by a person",
+        "body": "A refund is made only by a named person. Sesh never creates or drafts one."
+      }
+    ],
+    "connects": {
+      "title": "From an invoice to cash in the bank",
+      "steps": [
+        "Sales issues the invoice",
+        "A pay link goes out by WhatsApp from the Inbox",
+        "The customer pays on your gateway's page",
+        "Payments marks the invoice paid once verified",
+        "Banking matches the payout to the invoice"
+      ]
+    }
   },
   "ar": {
     "metaTitle": "تحصيل المدفوعات إلكترونيًا عبر بوابتك الخاصة",
@@ -214,6 +271,63 @@
         "q": "ماذا لو فشلت الدفعة؟",
         "a": "تبقى الفاتورة مفتوحة. ترسل رابطًا جديدًا فيُلغى القديم أولًا فلا يكون للعميل رابطان. ويكتب <bdi>Sesh</bdi> متابعة مهذبة تعتمدها أنت."
       }
-    ]
+    ],
+    "features": [
+      {
+        "icon": "link",
+        "title": "رابط دفع على أي فاتورة",
+        "body": "أرسل رابط دفع من الفاتورة، ويدفع العميل على صفحة بوابتك أنت."
+      },
+      {
+        "icon": "shield-check",
+        "title": "لا بيانات بطاقات لدينا",
+        "body": "تُدخل أرقام البطاقات على صفحة البوابة فقط ولا تصل إلى <bdi>Seshna</bdi>."
+      },
+      {
+        "icon": "calculator",
+        "title": "المبلغ يحدده الكود",
+        "body": "الرابط يحمل الرصيد المتبقي من الفاتورة، ويُرفض أي مبلغ مختلف."
+      },
+      {
+        "icon": "check-check",
+        "title": "مدفوعة بعد التحقق فقط",
+        "body": "لا تظهر الفاتورة مدفوعة إلا بعد أن يعيد <bdi>Seshna</bdi> قراءة الحالة من بوابتك."
+      },
+      {
+        "icon": "message-circle",
+        "title": "إرسال بواتساب أو بريد",
+        "body": "شارك الرابط بواتساب أو بالبريد برسالة بلغة العميل."
+      },
+      {
+        "icon": "refresh-cw",
+        "title": "رابط واحد فعّال",
+        "body": "الرابط الجديد يلغي القديم أولا، فلا يحمل العميل رابطين."
+      },
+      {
+        "icon": "bell",
+        "title": "تذكير بالفواتير المتأخرة",
+        "body": "يعرض <bdi>Sesh</bdi> الفواتير المتأخرة أو المستحقة هذا الأسبوع ويكتب التذكير لترسله أنت."
+      },
+      {
+        "icon": "percent",
+        "title": "رسوم البوابة ظاهرة",
+        "body": "تظهر الرسوم بجانب كل دفعة، فتطابق دفاترك مبلغ تحويل البوابة."
+      },
+      {
+        "icon": "user-check",
+        "title": "الاسترداد بيد شخص",
+        "body": "لا يُنفَّذ الاسترداد إلا بشخص مسمّى، ولا ينشئه <bdi>Sesh</bdi> ولا يكتبه."
+      }
+    ],
+    "connects": {
+      "title": "من الفاتورة إلى النقد في البنك",
+      "steps": [
+        "تصدر المبيعات الفاتورة",
+        "يخرج رابط الدفع بواتساب من صندوق الوارد",
+        "يدفع العميل على صفحة بوابتك",
+        "تعلّم المدفوعات الفاتورة مدفوعة بعد التحقق",
+        "يطابق البنك التحويل مع الفاتورة"
+      ]
+    }
   }
 }

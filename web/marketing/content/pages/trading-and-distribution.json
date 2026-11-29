@@ -37,6 +37,10 @@
         {
           "slug": "inbox",
           "why": "Orders that arrive on WhatsApp sit next to the customer's invoices, and Sesh drafts the reply for a person to send."
+        },
+        {
+          "slug": "crm",
+          "why": "Keep every buyer's history, follow-ups and open deals on the same record you invoice."
         }
       ]
     },
@@ -54,8 +58,8 @@
         "body": "Forward the supplier invoice. Seshna reads the Arabic text and shows each field. The purchasing clerk confirms the fields, and the payment to the supplier waits for you."
       },
       {
-        "title": "Collections",
-        "body": "Sesh lists customers more than 30 days overdue and drafts a statement for each. The accountant reviews and sends them. Payment links use your own gateway."
+        "title": "Buyers hear about a new range",
+        "body": "Your sales team builds a message about a new range and picks a saved audience of buyers who opted in. A person approves the exact list before it goes. Sesh never picks the recipients."
       },
       {
         "title": "Month end",
@@ -125,6 +129,15 @@
         "q": "How do I check the numbers before I switch over?",
         "a": "Seshna replays a month of your own records in a sandbox and compares the totals with figures computed from your source data. You and your accountant sign it off."
       }
+    ],
+    "alsoUses": [
+      "accounting",
+      "banking",
+      "payments",
+      "email-campaigns",
+      "storefront",
+      "hr",
+      "payroll"
     ]
   },
   "ar": {
@@ -163,6 +176,10 @@
         {
           "slug": "inbox",
           "why": "الطلبات التي تصل على واتساب تظهر بجانب فواتير العميل، ويجهز <bdi>Sesh</bdi> الرد ليرسله شخص."
+        },
+        {
+          "slug": "crm",
+          "why": "احتفظ بتاريخ كل مشترٍ ومتابعاته وصفقاته المفتوحة في السجل نفسه الذي تفوتر عليه."
         }
       ]
     },
@@ -180,8 +197,8 @@
         "body": "أرسل فاتورة المورد. يقرأ <bdi>Seshna</bdi> النص العربي ويعرض كل حقل. يؤكد موظف المشتريات الحقول، ودفعة المورد تنتظر موافقتك."
       },
       {
-        "title": "التحصيل",
-        "body": "يعرض <bdi>Sesh</bdi> العملاء المتأخرين أكثر من 30 يوما ويجهز كشف حساب لكل منهم. يراجعه المحاسب ويرسله. وروابط الدفع تعمل ببوابتك أنت."
+        "title": "المشترون يعرفون بصنف جديد",
+        "body": "يبني فريق المبيعات رسالة عن صنف جديد ويختار جمهورا محفوظا من المشترين الذين وافقوا. ويعتمد شخص القائمة الدقيقة قبل الإرسال. ولا يختار <bdi>Sesh</bdi> المستلمين."
       },
       {
         "title": "نهاية الشهر",
@@ -251,6 +268,15 @@
         "q": "كيف أتحقق من الأرقام قبل الانتقال؟",
         "a": "يعيد <bdi>Seshna</bdi> تشغيل شهر من سجلاتك في بيئة تجريبية ويقارن المجاميع بأرقام محسوبة من بياناتك الأصلية. وتعتمدها أنت ومحاسبك."
       }
+    ],
+    "alsoUses": [
+      "accounting",
+      "banking",
+      "payments",
+      "email-campaigns",
+      "storefront",
+      "hr",
+      "payroll"
     ]
   }
 }

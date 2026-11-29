@@ -37,6 +37,10 @@
         {
           "slug": "crm",
           "why": "Track the buyers you are courting, from first quote to repeat order, on the same customer records you invoice."
+        },
+        {
+          "slug": "inbox",
+          "why": "Buyers reorder by WhatsApp. The chat sits beside their price list, balance and last order."
         }
       ]
     },
@@ -46,12 +50,12 @@
         "body": "A buyer sends a 400-carton order. Sesh drafts the quote from the buyer's price list and volume tier. The salesperson checks it, and any extra discount waits for you."
       },
       {
-        "title": "Stock is reserved and picked",
-        "body": "The order reserves stock in the right warehouse. The storekeeper picks and records the delivery, and available stock drops at once for the next salesperson."
+        "title": "A buyer reorders on WhatsApp",
+        "body": "A regular buyer writes in the inbox. Sesh finds the last order and drafts the reply and the quote. The salesperson sends it, and the confirmed order reserves stock for the storekeeper to pick."
       },
       {
         "title": "Supplier prices change",
-        "body": "A supplier invoice shows a higher cost. Sesh points out the items whose margin has fallen. You decide whether to change the price list, and nothing changes until you do."
+        "body": "A supplier invoice shows a higher cost. Sesh points out the items whose margin has fallen. You decide on a new price list. Your team then builds a message to buyers who opted in, and a person approves it."
       },
       {
         "title": "Credit and collection",
@@ -125,6 +129,15 @@
         "q": "Does Seshna file my VAT return?",
         "a": "No. Seshna prepares the figures and you file. Code computes the VAT on every document, and each figure traces back to its documents."
       }
+    ],
+    "alsoUses": [
+      "accounting",
+      "banking",
+      "e-invoicing",
+      "email-campaigns",
+      "storefront",
+      "hr",
+      "payroll"
     ]
   },
   "ar": {
@@ -163,6 +176,10 @@
         {
           "slug": "crm",
           "why": "تابع المشترين الذين تسعى لكسبهم، من أول عرض إلى الطلب المتكرر، على سجلات العملاء نفسها التي تفوتر عليها."
+        },
+        {
+          "slug": "inbox",
+          "why": "يعيد المشترون الطلب بواتساب. وتظهر المحادثة بجانب قائمة أسعارهم ورصيدهم وآخر طلب."
         }
       ]
     },
@@ -172,12 +189,12 @@
         "body": "يرسل مشتر طلب 400 كرتونة. يجهز <bdi>Sesh</bdi> عرض السعر من قائمة المشتري وشريحة الكمية. يراجعه مندوب المبيعات، وأي خصم إضافي ينتظر موافقتك."
       },
       {
-        "title": "حجز البضاعة وتجهيزها",
-        "body": "يحجز الطلب المخزون في المستودع المناسب. يجهز أمين المستودع الطلب ويسجل التسليم، وتنخفض الكمية المتاحة فورا لبقية المندوبين."
+        "title": "مشترٍ يعيد الطلب بواتساب",
+        "body": "يكتب مشترٍ دائم في صندوق الوارد. يجد <bdi>Sesh</bdi> آخر طلب ويكتب مسودة الرد وعرض السعر. يرسلها البائع، ويحجز الأمر المؤكد المخزون ليجهزه أمين المستودع."
       },
       {
         "title": "تتغير أسعار الموردين",
-        "body": "تظهر فاتورة مورد تكلفة أعلى. يشير <bdi>Sesh</bdi> إلى الأصناف التي نزل هامشها. تقرر أنت هل تغير قائمة الأسعار، ولا يتغير شيء قبل قرارك."
+        "body": "تُظهر فاتورة مورد تكلفة أعلى. ينبّه <bdi>Sesh</bdi> إلى الأصناف التي نقص هامشها. تقرر أنت قائمة أسعار جديدة. ثم يبني فريقك رسالة إلى المشترين الذين وافقوا، ويعتمدها شخص."
       },
       {
         "title": "الائتمان والتحصيل",
@@ -251,6 +268,15 @@
         "q": "هل يقدم <bdi>Seshna</bdi> إقرار الضريبة عني؟",
         "a": "لا. يجهز <bdi>Seshna</bdi> الأرقام وتقدم أنت الإقرار. الكود يحسب الضريبة على كل مستند، وكل رقم يعود إلى مستنداته."
       }
+    ],
+    "alsoUses": [
+      "accounting",
+      "banking",
+      "e-invoicing",
+      "email-campaigns",
+      "storefront",
+      "hr",
+      "payroll"
     ]
   }
 }

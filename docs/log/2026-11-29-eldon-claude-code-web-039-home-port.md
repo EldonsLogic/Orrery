@@ -14,9 +14,13 @@ Ported the partner's current home page (origin/web-030-website at acdff143) into
 - web/marketing/src/styles/home-*.css, src/site/home.ts, src/__tests__/home.test.ts
 - web/marketing/src/app/[locale]/page.tsx and layout.tsx; old Home.tsx removed
 
+- web/marketing/content/pages/*.json: module features and cross-module flows, rebalanced solution Blueprints and stories with alsoUses, country runHere sections, platform showcase
+- web/marketing/src/components/site/page/ExtraSections.tsx, ContentIcon.tsx, src/site/content-icons.ts, src/styles/site-extra.css; content tests
+
 ## Decisions
 - Eldon, 2026-11-29: bring the partner's home into web/marketing now and re-sync his later changes.
 - Screens are recreations with sample data, so labels no longer say "real screen".
+- Eldon, 2026-11-29: pages leaned on finance and tax; every page now shows the wider platform (CRM, inbox, campaigns, projects, HR, storefront, POS).
 - Delegated: a Sonnet worker ported it; review by Opus (same family).
 
 ## Tokens or cost

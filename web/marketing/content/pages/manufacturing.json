@@ -110,7 +110,69 @@
         "q": "Can I make products with sub-assemblies?",
         "a": "Yes. A sub-assembly has its own bill of materials and can be produced and stocked on its own."
       }
-    ]
+    ],
+    "features": [
+      {
+        "icon": "list-tree",
+        "title": "Bills of materials",
+        "body": "List the materials and quantities for one unit. Seshna scales it to the quantity you plan."
+      },
+      {
+        "icon": "factory",
+        "title": "Production orders",
+        "body": "Turn an order into a production order, with dates, quantities and who is responsible."
+      },
+      {
+        "icon": "package-search",
+        "title": "Shortage check",
+        "body": "Compare the bill of materials with stock and see what is missing before you start."
+      },
+      {
+        "icon": "shopping-cart",
+        "title": "Purchase request for gaps",
+        "body": "Sesh drafts a purchase request for each shortage, for a person to review."
+      },
+      {
+        "icon": "layers",
+        "title": "Sub-assemblies",
+        "body": "A sub-assembly has its own bill of materials and can be made and stocked on its own."
+      },
+      {
+        "icon": "timer",
+        "title": "Job cards and time",
+        "body": "Operators log time on job cards, so labour cost reaches the unit cost."
+      },
+      {
+        "icon": "calculator",
+        "title": "Cost per unit by code",
+        "body": "Code adds material and labour and divides by the quantity. The AI never calculates it."
+      },
+      {
+        "icon": "warehouse",
+        "title": "Work-in-progress and scrap",
+        "body": "Work in progress, finished goods and scrap each have their own warehouse."
+      },
+      {
+        "icon": "check-check",
+        "title": "Finished goods in one step",
+        "body": "Approving the receipt moves finished goods into stock and material out in the same step."
+      },
+      {
+        "icon": "layout-dashboard",
+        "title": "Production dashboard",
+        "body": "Orders by status, planned against produced, shortages and job-card hours."
+      }
+    ],
+    "connects": {
+      "title": "From a customer order to finished stock",
+      "steps": [
+        "Sales confirms a customer order",
+        "Manufacturing checks the bill of materials against stock",
+        "Purchasing buys the missing material",
+        "Inventory moves material into work in progress",
+        "Finished goods enter stock and Sales invoices the order"
+      ]
+    }
   },
   "ar": {
     "metaTitle": "برنامج تصنيع: قوائم المواد والتكاليف",
@@ -222,6 +284,68 @@
         "q": "هل أصنع منتجات بمكوّنات فرعية؟",
         "a": "نعم. للمكوّن الفرعي قائمة مواد خاصة ويمكن إنتاجه وتخزينه مستقلًا."
       }
-    ]
+    ],
+    "features": [
+      {
+        "icon": "list-tree",
+        "title": "قوائم المواد",
+        "body": "سجّل المواد والكميات لوحدة واحدة، ويضربها <bdi>Seshna</bdi> في الكمية التي تخطط لها."
+      },
+      {
+        "icon": "factory",
+        "title": "أوامر الإنتاج",
+        "body": "حوّل الطلب إلى أمر إنتاج بتواريخ وكميات ومسؤول."
+      },
+      {
+        "icon": "package-search",
+        "title": "فحص النقص",
+        "body": "قارن قائمة المواد بالمخزون واعرف ما ينقص قبل أن تبدأ."
+      },
+      {
+        "icon": "shopping-cart",
+        "title": "طلب شراء للنقص",
+        "body": "يجهّز <bdi>Sesh</bdi> طلب شراء لكل نقص ليراجعه شخص."
+      },
+      {
+        "icon": "layers",
+        "title": "مجمّعات فرعية",
+        "body": "للمجمّع الفرعي قائمة مواد خاصة ويمكن إنتاجه وتخزينه مستقلا."
+      },
+      {
+        "icon": "timer",
+        "title": "بطاقات العمل والوقت",
+        "body": "يسجل المشغّلون الوقت على بطاقات العمل، فتصل تكلفة العمالة إلى تكلفة الوحدة."
+      },
+      {
+        "icon": "calculator",
+        "title": "تكلفة الوحدة بالكود",
+        "body": "يجمع الكود المواد والعمالة ويقسمها على الكمية. والذكاء الاصطناعي لا يحسبها."
+      },
+      {
+        "icon": "warehouse",
+        "title": "قيد التشغيل والهالك",
+        "body": "لكل من قيد التشغيل والمنتج التام والهالك مستودعه."
+      },
+      {
+        "icon": "check-check",
+        "title": "المنتج التام بخطوة واحدة",
+        "body": "اعتماد الاستلام يُدخل المنتج التام إلى المخزون ويُخرج المواد في الخطوة نفسها."
+      },
+      {
+        "icon": "layout-dashboard",
+        "title": "لوحة الإنتاج",
+        "body": "الأوامر حسب الحالة، والمخطط مقابل المنتَج، والنقص، وساعات بطاقات العمل."
+      }
+    ],
+    "connects": {
+      "title": "من طلب العميل إلى مخزون منتَج",
+      "steps": [
+        "تؤكد المبيعات طلب العميل",
+        "يفحص التصنيع قائمة المواد مقابل المخزون",
+        "تشتري المشتريات المادة الناقصة",
+        "ينقل المخزون المواد إلى قيد التشغيل",
+        "يدخل المنتج التام المخزون وتفوتر المبيعات الطلب"
+      ]
+    }
   }
 }

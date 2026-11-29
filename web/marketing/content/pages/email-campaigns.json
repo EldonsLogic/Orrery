@@ -110,7 +110,69 @@
         "q": "Does Seshna send my invoices by email too?",
         "a": "Yes, as transactional email through your provider. It carries no tracking and no campaign content."
       }
-    ]
+    ],
+    "features": [
+      {
+        "icon": "mail",
+        "title": "Email builder",
+        "body": "Your team builds campaign emails from templates, in Arabic and English."
+      },
+      {
+        "icon": "filter",
+        "title": "Saved audiences",
+        "body": "Save an audience over leads, contacts or customers with up to ten filters."
+      },
+      {
+        "icon": "shield-check",
+        "title": "Only opted-in contacts",
+        "body": "A campaign reaches only contacts with marketing consent for that channel and country."
+      },
+      {
+        "icon": "user-minus",
+        "title": "Unsubscribe built in",
+        "body": "One-click unsubscribe on every marketing email, and a STOP ends marketing everywhere."
+      },
+      {
+        "icon": "split",
+        "title": "Test two subject lines",
+        "body": "Test two subject lines on part of the audience before the rest."
+      },
+      {
+        "icon": "calendar-clock",
+        "title": "Schedule the send",
+        "body": "Choose when it goes out. A person approves the exact list of messages first."
+      },
+      {
+        "icon": "badge-check",
+        "title": "Domain checks before sending",
+        "body": "Your sending domain must pass SPF, DKIM and DMARC checks before anything goes out."
+      },
+      {
+        "icon": "ban",
+        "title": "Suppression list",
+        "body": "People who opted out stay suppressed, kept as keyed hashes, never re-added by an import."
+      },
+      {
+        "icon": "bar-chart-3",
+        "title": "Results in plain words",
+        "body": "Reach, opt-in rate, unsubscribes, delivery and leads from campaigns, explained by Sesh."
+      },
+      {
+        "icon": "send",
+        "title": "Your own email provider",
+        "body": "Campaigns send through your own provider. Seshna holds no sending account for you."
+      }
+    ],
+    "connects": {
+      "title": "From an audience to new leads",
+      "steps": [
+        "CRM holds the contacts and their consent",
+        "Your team builds an email and picks a saved audience",
+        "Sesh checks the campaign and a person approves the send",
+        "The email goes out through your own provider",
+        "Replies reach the Inbox and new leads enter CRM"
+      ]
+    }
   },
   "ar": {
     "metaTitle": "منشئ حملات البريد مع اختبار A/B والموافقة",
@@ -222,6 +284,68 @@
         "q": "هل يرسل <bdi>Seshna</bdi> فواتيري بالبريد أيضًا؟",
         "a": "نعم، كبريد معاملات عبر مزوّدك، بلا تتبع وبلا محتوى تسويقي."
       }
-    ]
+    ],
+    "features": [
+      {
+        "icon": "mail",
+        "title": "منشئ البريد",
+        "body": "يبني فريقك رسائل الحملات من قوالب بالعربية والإنجليزية."
+      },
+      {
+        "icon": "filter",
+        "title": "جماهير محفوظة",
+        "body": "احفظ جمهورا من العملاء المحتملين وجهات الاتصال والعملاء بما يصل إلى عشرة مرشحات."
+      },
+      {
+        "icon": "shield-check",
+        "title": "من وافق فقط",
+        "body": "تصل الحملة إلى جهات الاتصال التي وافقت على التسويق في تلك القناة والدولة فقط."
+      },
+      {
+        "icon": "user-minus",
+        "title": "إلغاء اشتراك مدمج",
+        "body": "إلغاء اشتراك بنقرة واحدة في كل بريد تسويقي، وكلمة التوقف تنهي التسويق في كل مكان."
+      },
+      {
+        "icon": "split",
+        "title": "اختبار عنوانين",
+        "body": "اختبر عنوانين على جزء من الجمهور قبل الباقي."
+      },
+      {
+        "icon": "calendar-clock",
+        "title": "جدولة الإرسال",
+        "body": "اختر موعد الإرسال. ويعتمد شخص قائمة الرسائل نفسها أولا."
+      },
+      {
+        "icon": "badge-check",
+        "title": "فحص النطاق قبل الإرسال",
+        "body": "يجب أن ينجح نطاق إرسالك في فحوص SPF وDKIM وDMARC قبل خروج أي رسالة."
+      },
+      {
+        "icon": "ban",
+        "title": "قائمة الحظر",
+        "body": "من ألغوا الاشتراك يبقون محظورين، وتُحفظ بصيغة مجزّأة، ولا يعيدهم أي استيراد."
+      },
+      {
+        "icon": "bar-chart-3",
+        "title": "نتائج بكلمات واضحة",
+        "body": "الوصول ونسبة الموافقة وإلغاء الاشتراك والتسليم والعملاء المحتملون من الحملات، يشرحها <bdi>Sesh</bdi>."
+      },
+      {
+        "icon": "send",
+        "title": "مزوّد بريدك أنت",
+        "body": "ترسل الحملات عبر مزوّدك أنت. ولا يملك <bdi>Seshna</bdi> حساب إرسال نيابة عنك."
+      }
+    ],
+    "connects": {
+      "title": "من جمهور إلى عملاء محتملين جدد",
+      "steps": [
+        "تحتفظ إدارة العملاء بجهات الاتصال وموافقاتها",
+        "يبني فريقك البريد ويختار جمهورا محفوظا",
+        "يفحص <bdi>Sesh</bdi> الحملة ويعتمد شخص الإرسال",
+        "يخرج البريد عبر مزوّدك أنت",
+        "تصل الردود إلى صندوق الوارد وتدخل العملاء الجدد إلى إدارة العملاء"
+      ]
+    }
   }
 }

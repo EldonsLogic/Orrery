@@ -110,7 +110,69 @@
         "q": "Does it work with the HR module?",
         "a": "Yes. Staff, leave and holidays flow into planning so you see who is available."
       }
-    ]
+    ],
+    "features": [
+      {
+        "icon": "kanban-square",
+        "title": "Board view",
+        "body": "Drag a card between columns to change its status, in your own words for each stage."
+      },
+      {
+        "icon": "gantt-chart",
+        "title": "Timeline view",
+        "body": "See dates and dependencies on a timeline, and spot what blocks what."
+      },
+      {
+        "icon": "calendar",
+        "title": "Calendar view",
+        "body": "The same tasks on a calendar, so deadlines sit beside holidays and leave."
+      },
+      {
+        "icon": "list-tree",
+        "title": "Tasks and sub-tasks",
+        "body": "Parent tasks, dependencies, priorities and start and end dates for each task."
+      },
+      {
+        "icon": "timer",
+        "title": "Timesheets",
+        "body": "Staff log hours on tasks. Billable and non-billable time stay apart."
+      },
+      {
+        "icon": "badge-check",
+        "title": "Manager approves hours",
+        "body": "A manager approves the team's timesheets before any hour can be billed."
+      },
+      {
+        "icon": "file-text",
+        "title": "Invoice from approved hours",
+        "body": "Code prices approved hours into a draft invoice you review."
+      },
+      {
+        "icon": "piggy-bank",
+        "title": "Budget against actual",
+        "body": "Hours and cost used against the project budget, updated as work is logged."
+      },
+      {
+        "icon": "users",
+        "title": "Team availability",
+        "body": "Staff, leave and holidays from HR show who is available when you plan."
+      },
+      {
+        "icon": "sparkles",
+        "title": "Goal to tasks",
+        "body": "Describe the goal and Sesh drafts the tasks and sets up the project for you to review."
+      }
+    ],
+    "connects": {
+      "title": "From a won deal to a billed project",
+      "steps": [
+        "A deal is won in CRM",
+        "Projects opens the project with tasks and a team",
+        "The team logs hours and managers approve them",
+        "Sales drafts the invoice from approved hours",
+        "Payments sends the link and Reports shows profit per project"
+      ]
+    }
   },
   "ar": {
     "metaTitle": "إدارة مشاريع مع جداول الوقت والفوترة",
@@ -222,6 +284,68 @@
         "q": "هل يعمل مع وحدة الموارد البشرية؟",
         "a": "نعم. الموظفون والإجازات والعطل تدخل التخطيط لترى من هو متاح."
       }
-    ]
+    ],
+    "features": [
+      {
+        "icon": "kanban-square",
+        "title": "عرض اللوحة",
+        "body": "اسحب البطاقة بين الأعمدة لتغيير حالتها، بالمسميات التي تختارها لكل مرحلة."
+      },
+      {
+        "icon": "gantt-chart",
+        "title": "الجدول الزمني",
+        "body": "شاهد التواريخ والتبعيات على جدول زمني، واعرف ما يعطّل ما."
+      },
+      {
+        "icon": "calendar",
+        "title": "عرض التقويم",
+        "body": "المهام نفسها على تقويم، فتظهر المواعيد النهائية بجانب العطل والإجازات."
+      },
+      {
+        "icon": "list-tree",
+        "title": "مهام ومهام فرعية",
+        "body": "مهام رئيسية وتبعيات وأولويات وتواريخ بداية ونهاية لكل مهمة."
+      },
+      {
+        "icon": "timer",
+        "title": "سجلات الوقت",
+        "body": "يسجل الموظفون الساعات على المهام، ويبقى الوقت المفوتر منفصلا عن غير المفوتر."
+      },
+      {
+        "icon": "badge-check",
+        "title": "المدير يعتمد الساعات",
+        "body": "يعتمد المدير سجلات وقت فريقه قبل أن تُفوتر أي ساعة."
+      },
+      {
+        "icon": "file-text",
+        "title": "فاتورة من الساعات المعتمدة",
+        "body": "يسعّر الكود الساعات المعتمدة في مسودة فاتورة تراجعها."
+      },
+      {
+        "icon": "piggy-bank",
+        "title": "الميزانية مقابل الفعلي",
+        "body": "الساعات والتكلفة المستهلكة مقابل ميزانية المشروع، وتتحدث مع تسجيل العمل."
+      },
+      {
+        "icon": "users",
+        "title": "توفر الفريق",
+        "body": "موظفون وإجازات وعطل من الموارد البشرية تُظهر من متاح عند التخطيط."
+      },
+      {
+        "icon": "sparkles",
+        "title": "من الهدف إلى المهام",
+        "body": "صف الهدف فيكتب <bdi>Sesh</bdi> المهام ويجهّز المشروع لتراجعه."
+      }
+    ],
+    "connects": {
+      "title": "من صفقة رابحة إلى مشروع مفوتر",
+      "steps": [
+        "تُكسب صفقة في إدارة العملاء",
+        "تفتح المشاريع المشروع بمهامه وفريقه",
+        "يسجل الفريق الساعات ويعتمدها المديرون",
+        "تجهّز المبيعات الفاتورة من الساعات المعتمدة",
+        "ترسل المدفوعات الرابط وتعرض التقارير الربح لكل مشروع"
+      ]
+    }
   }
 }

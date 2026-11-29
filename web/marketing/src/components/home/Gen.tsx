@@ -1,7 +1,7 @@
 'use client';
 
 import { Fragment, type CSSProperties } from 'react';
-import { useT } from './HomeContext';
+import { ChapterTag, type Chapter } from './Chapters';
 import { useGenerate } from './hooks';
 
 /** Per-word stagger (ms) for headings and for body text. Sections finish in about two seconds. */
@@ -21,28 +21,18 @@ export function Gen({ text, base = 0, step }: { text: string; base?: number; ste
   ))}</>;
 }
 
-/** Surface tag: optional section number, then "Seshna · composing" while streaming, "Seshna · ready" after. */
-export function GenTag({ index }: { index?: number }) {
-  const t = useT();
-  return (
-    <span className="gen-tag" aria-hidden="true">
-      {index !== undefined && <span className="gen-index" dir="ltr">{String(index).padStart(2, '0')}</span>}
-      <span className="composing-dot" /><bdi>Seshna</bdi>&nbsp;·&nbsp;
-      <span className="doing-label">{t('ui.generating')}</span><span className="done-label">{t('ui.generated')}</span>
-    </span>
-  );
-}
-
-/** Heading block that streams once: tag, title, then description. */
-export function GenHeading({ title, description, index, className = 'h-heading', as: Title = 'h2' }: {
-  title: string; description: string; index?: number; className?: string; as?: 'h2' | 'h3';
+/** Heading block that streams once: chapter label, title, optional lead line, then description. */
+export function GenHeading({ title, description, chapter, lead, className = 'h-heading', as: Title = 'h2' }: {
+  title: string; description: string; chapter: Chapter; lead?: string; className?: string; as?: 'h2' | 'h3';
 }) {
-  const gen = useGenerate<HTMLDivElement>(words(title) * HEAD_MS + words(description) * BODY_MS + 500);
+  const leadMs = lead ? words(lead) * BODY_MS : 0;
+  const gen = useGenerate<HTMLDivElement>(words(title) * HEAD_MS + leadMs + words(description) * BODY_MS + 500);
   return (
     <div ref={gen.ref} className={`${className} ${gen.className}`}>
-      <GenTag index={index} />
+      <ChapterTag id={chapter} />
       <Title className="s-h2"><Gen text={title} /></Title>
-      <p><Gen text={description} base={words(title) * HEAD_MS} /></p>
+      {lead && <p className="h-lead"><Gen text={lead} base={words(title) * HEAD_MS} /></p>}
+      <p><Gen text={description} base={words(title) * HEAD_MS + leadMs} /></p>
     </div>
   );
 }

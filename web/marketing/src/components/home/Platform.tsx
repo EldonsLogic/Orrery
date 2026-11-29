@@ -3,6 +3,7 @@
 import { useState, type CSSProperties } from 'react';
 import { Boxes, ChevronRight, Globe2, Layers3 } from 'lucide-react';
 import { MODULE_GROUPS } from '../../site/home';
+import { ChapterBridge } from './Chapters';
 import { GenHeading } from './Gen';
 import { useT } from './HomeContext';
 import { ModuleVisual } from './ModuleVisual';
@@ -32,7 +33,7 @@ export function Platform() {
   return (
     <section id="platform" className="h-section h-platform">
       <div className="s-container">
-        <GenHeading title={t('platform.title')} description={t('platform.description')} index={4} />
+        <GenHeading title={t('platform.title')} description={t('platform.description')} chapter="platform" lead={t('chapter.platform.lead')} />
         <div className="h-module-tabs" role="group" aria-label={t('platform.title').replace('\n', ' ')}>
           {MODULE_GROUPS.map((g, index) => { const Icon = ICONS[index]; return <button key={g.id} aria-pressed={selected === g.id} onClick={() => chooseGroup(g.id)}><Icon size={17} />{t(`group.${g.id}.title`)}</button>; })}
         </div>
@@ -56,6 +57,7 @@ export function Platform() {
             </div>
           ))}
         </div>
+        <ChapterBridge id="platform" />
       </div>
     </section>
   );

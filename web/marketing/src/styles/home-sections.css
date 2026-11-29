@@ -95,8 +95,9 @@
 .h-closing { padding-block: var(--h-sp-10); background: var(--h-band); text-align: center; }
 .h-closing .s-container > img { margin-block-end: var(--h-sp-3); }
 .h-closing .gen-tag { display: flex; inline-size: max-content; margin-inline: auto; }
-.h-closing-lines { display: flex; justify-content: center; flex-wrap: wrap; gap: var(--h-sp-2h); margin-block-end: var(--h-sp-2h); font-family: var(--font-heading); font-size: clamp(1.5rem, 2.6vw, 2rem); font-weight: 700; line-height: 1.3; letter-spacing: -0.03em; color: var(--h-brand); }
-[dir='rtl'] .h-closing-lines { letter-spacing: 0; }
+.h-closing-lines { display: flex; flex-direction: column; align-items: center; gap: 0; margin-block: var(--h-sp-3) var(--h-sp-4); font-family: var(--font-heading); font-size: clamp(2.5rem, 5.5vw, 4.5rem); font-weight: 700; line-height: 1.08; letter-spacing: -0.035em; color: var(--color-text); }
+.h-closing-lines > span:last-child { color: var(--h-brand); }
+[dir='rtl'] .h-closing-lines { letter-spacing: 0; line-height: 1.35; }
 .h-closing .s-h2 { font-size: clamp(2rem, 3.5vw, 3rem); font-weight: 600; }
 .h-closing-text { max-inline-size: 38.75rem; margin: var(--h-sp-2h) auto var(--h-sp-3); line-height: 1.9; color: var(--h-muted); }
 .h-closing-note { display: flex; gap: var(--h-sp-1); align-items: center; justify-content: center; margin-block-start: var(--h-sp-2h); font-size: var(--text-caption-size); color: var(--h-muted); }

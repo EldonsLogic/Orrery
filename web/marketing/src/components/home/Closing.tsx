@@ -2,7 +2,7 @@
 
 import type { CSSProperties } from 'react';
 import { Check } from 'lucide-react';
-import { Gen, GenTag } from './Gen';
+import { Gen } from './Gen';
 import { useT } from './HomeContext';
 import { useGenerate } from './hooks';
 import { Mark } from './Mark';
@@ -15,7 +15,7 @@ export function Closing() {
   return (
     <section className="h-closing">
       <div ref={gen.ref} className={`s-container ${gen.className}`}>
-        <Mark size={42} /><GenTag />
+        <Mark size={56} />
         <p className="h-closing-lines">{lines.map((line, i) => <span key={i} style={{ '--n': i } as CSSProperties}><Gen text={line} base={i * 420} step={60} /></span>)}</p>
         <h2 className="s-h2"><Gen text={t('cta.title')} base={1300} /></h2>
         <p className="h-closing-text"><Gen text={t('cta.description')} base={1700} /></p>

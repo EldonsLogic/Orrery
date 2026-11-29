@@ -71,7 +71,7 @@
     }
   },
   "problem": {
-    "title": "Business software should make the work easier.",
+    "title": "Your tools don't talk\nto each other.",
     "description": "When your tools do not fit the way you work, the gaps end up in spreadsheets, messages, and extra work for your team.",
     "pain1": {
       "title": "Setup becomes a project",
@@ -91,15 +91,15 @@
     "description": "Seshna brings the conversation, the business plan, and the connected workspace into one product. Sales, purchasing, stock, and accounts share the same picture."
   },
   "setup": {
-    "title": "Tell it how you work.\nSee your system take shape.",
+    "title": "Tell it how you work.",
     "description": "Start with a short conversation. Seshna drafts your Blueprint, shows how work will flow, and names what is still missing. Choose a request to watch the screens build."
   },
   "daily": {
-    "title": "A clearer view.\nA better way through the day.",
+    "title": "Run your day\nfrom one place.",
     "description": "Ask, review and approve from one place. These are Seshna screens shown with sample data."
   },
   "platform": {
-    "title": "One platform for\nthe whole company.",
+    "title": "Every module.\nOne system.",
     "description": "A vetted library of business modules, assembled around your needs. Explore the core, the AI experience, and regional capabilities."
   },
   "group": {
@@ -117,7 +117,7 @@
     }
   },
   "trust": {
-    "title": "AI prepares the work.\nPeople make the decisions.",
+    "title": "AI prepares.\nYou decide.",
     "description": "Clear review points, defined permissions, and bilingual working belong in the product from the start.",
     "review": {
       "title": "Review before it changes",

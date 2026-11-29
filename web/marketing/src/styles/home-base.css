@@ -40,7 +40,7 @@
    Each rule below is (0,2,1) so the RTL reset that follows the base rules and the media overrides after it win in his order. */
 .h-root :is(h1, h2, h3) { text-wrap: wrap; }
 .h-heading { margin-block-end: 3rem; max-inline-size: 55rem; }
-.h-root .h-heading h2 { font-size: clamp(2rem, 3.1vw, 2.8rem); line-height: 1.3; font-weight: 500; letter-spacing: -0.03em; white-space: pre-line; }
+.h-root .h-heading h2 { font-size: clamp(2.4rem, 4.4vw, 4rem); line-height: 1.15; font-weight: 600; letter-spacing: -0.03em; white-space: pre-line; }
 .h-heading > p { margin-block-start: 1.125rem; max-inline-size: 45rem; font-size: 1rem; line-height: 1.9; color: var(--h-muted); }
 .h-spin { animation: h-spin 1s linear infinite; }
 .h-caret { display: inline-block; inline-size: 2px; block-size: 1.05em; margin-inline-start: 2px; vertical-align: -2px; background: var(--h-brand); animation: h-pulse 0.8s steps(1) infinite; }
@@ -95,11 +95,11 @@
   .h-root .s-container { inline-size: calc(100% - 3rem); }
   .h-root .h-section.h-problem, .h-root .h-section.h-platform, .h-root .h-section.h-trust { padding-block: 4.125rem; }
   .h-root .h-section.h-showcase { padding-block: 4.125rem 1.75rem; }
-  .h-root .h-heading h2 { font-size: 2.2rem; }
+  .h-root .h-heading h2 { font-size: 2.6rem; }
 }
 @media (max-width: 32.5rem) {
   .h-root .s-container { inline-size: calc(100% - 2.5rem); }
   .h-heading { margin-block-end: 1.875rem; }
-  .h-root .h-heading h2 { font-size: 1.8rem; line-height: 1.4; }
+  .h-root .h-heading h2 { font-size: 2.1rem; line-height: 1.25; }
   .h-heading > p { margin-block-start: 1rem; }
 }

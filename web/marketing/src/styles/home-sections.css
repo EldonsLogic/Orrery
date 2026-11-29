@@ -2,7 +2,7 @@
 .h-problem { background: var(--h-bg); }
 .h-section.h-problem { padding-block: 6.5rem 5.9375rem; }
 .h-problem-intro { display: grid; grid-template-columns: 1fr 1fr; gap: 5.625rem; align-items: start; }
-.h-root .h-problem-intro h2 { max-inline-size: 28.75rem; font-size: 2.1rem; line-height: 1.35; font-weight: 500; letter-spacing: -0.05em; }
+.h-root .h-problem-intro h2 { max-inline-size: none; font-size: clamp(2.4rem, 4.4vw, 4rem); line-height: 1.2; font-weight: 600; letter-spacing: -0.05em; }
 .h-root .h-pains h3 { font-size: 1rem; line-height: 1.6; font-weight: 500; letter-spacing: -0.025em; }
 .h-root .h-shift h3 { font-size: 1.45rem; line-height: 1.5; font-weight: 500; letter-spacing: -0.04em; }
 .h-root .h-trust-items h3 { font-size: 1.1rem; line-height: 1.6; font-weight: 500; letter-spacing: -0.035em; }

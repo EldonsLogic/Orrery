@@ -7,7 +7,9 @@
     "demoNote": "Internal note for previews: the layout, menu and footer are final; the copy is not.",
     "switchTo": "العربية",
     "switchLabel": "Switch language to Arabic",
-    "backToTop": "Back to top"
+    "backToTop": "Back to top",
+    "themeToLight": "Switch to light theme",
+    "themeToDark": "Switch to dark theme"
   },
   "nav": {
     "label": "Main",

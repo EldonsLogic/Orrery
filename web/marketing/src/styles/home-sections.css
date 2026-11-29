@@ -165,13 +165,23 @@
 .h-chapters { display: none; }
 @media (min-width: 850px) {
   .h-chapters { display: block; position: sticky; inset-block-start: var(--site-header-h); z-index: 30; block-size: 0; }
-  .h-chapters-bar { position: absolute; inset-inline: 0; inset-block-start: 0; block-size: 2.5rem; display: flex; align-items: center; justify-content: center; background: color-mix(in srgb, var(--h-bg) 94%, transparent); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); border-block-end: 1px solid var(--h-line); opacity: 0; visibility: hidden; transition: opacity var(--motion-slow) var(--motion-ease), visibility var(--motion-slow); }
+  .h-chapters-bar { position: absolute; inset-inline: 0; inset-block-start: 0; block-size: 3.25rem; display: flex; align-items: center; justify-content: center; gap: var(--h-sp-4); background: color-mix(in srgb, var(--h-bg) 94%, transparent); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); border-block-end: 1px solid var(--h-line); opacity: 0; visibility: hidden; transition: opacity var(--motion-slow) var(--motion-ease), visibility var(--motion-slow); }
   .h-chapters[data-on='true'] .h-chapters-bar { opacity: 1; visibility: visible; }
-  .h-chapters ol { display: flex; gap: var(--h-sp-3); margin: 0; padding: 0; list-style: none; }
-  .h-chapters a { display: inline-flex; gap: var(--h-sp-1); padding-block: var(--h-sp-1); font-size: 0.78rem; color: var(--h-muted); text-decoration: none; }
-  .h-chapters a span { font-variant-numeric: tabular-nums; opacity: 0.7; }
-  .h-chapters a:hover, .h-chapters a[aria-current='true'] { color: var(--h-brand); }
-  .h-chapters-line { position: absolute; inset-inline-start: 0; inset-block-end: -1px; block-size: 2px; background: var(--h-brand); inline-size: calc(var(--p, 0) * 100%); }
-  .h-root :is(#problem, #setup, #daily, #platform, #trust) { scroll-margin-block-start: 2.5rem; }
+  .h-chapters-title { padding-inline-end: var(--h-sp-3); border-inline-end: 1px solid var(--h-line); font-size: 0.72rem; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: var(--h-muted); white-space: nowrap; }
+  [dir='rtl'] .h-chapters-title { letter-spacing: 0; }
+  .h-chapters ol { display: flex; align-items: center; margin: 0; padding: 0; list-style: none; }
+  .h-chapters li { display: flex; align-items: center; }
+  .h-chapters li + li::before { content: ''; inline-size: 2.25rem; block-size: 2px; margin-inline: var(--h-sp-1); border-radius: 2px; background: var(--h-line); transition: background var(--motion-slow) var(--motion-ease); }
+  .h-chapters li[data-state='done'] + li::before, .h-chapters li[data-state='active']::before, .h-chapters li[data-state='done']::before { background: var(--h-brand); }
+  .h-chapters a { display: inline-flex; align-items: center; gap: var(--h-sp-1); padding-block: var(--h-sp-1); font-size: 0.85rem; font-weight: 500; color: var(--h-muted); text-decoration: none; white-space: nowrap; }
+  .h-chapters-node { display: inline-grid; place-items: center; inline-size: 1.5rem; block-size: 1.5rem; border: 1.5px solid var(--h-line); border-radius: 50%; font-size: 0.72rem; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--h-muted); background: var(--h-bg); transition: background var(--motion-slow) var(--motion-ease), border-color var(--motion-slow) var(--motion-ease), color var(--motion-slow) var(--motion-ease); }
+  .h-chapters li[data-state='done'] a { color: var(--color-text); }
+  .h-chapters li[data-state='done'] .h-chapters-node { border-color: var(--h-brand); color: var(--h-brand); }
+  .h-chapters li[data-state='active'] a { color: var(--color-text); }
+  .h-chapters li[data-state='active'] .h-chapters-node { border-color: var(--h-brand); background: var(--h-brand); color: var(--color-primary-label, var(--h-bg)); box-shadow: 0 0 0 4px color-mix(in srgb, var(--h-brand) 22%, transparent); }
+  .h-chapters a:hover .h-chapters-label { color: var(--h-brand); }
+  .h-chapters a:focus-visible { outline: var(--focus-ring-width) solid var(--color-primary); outline-offset: 2px; border-radius: 6px; }
+  .h-root :is(#problem, #setup, #daily, #platform, #trust) { scroll-margin-block-start: 3.25rem; }
+  @media (max-width: 68.75rem) { .h-chapters-title { display: none; } .h-chapters li + li::before { inline-size: 1.25rem; } }
 }
 @media (prefers-reduced-motion: reduce) { .h-chapters-bar, .h-bridge { transition: none; } }

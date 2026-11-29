@@ -86,7 +86,7 @@ export function ScreenShowcase({ kind }: { kind: 'setup' | 'daily' }) {
     choose(id);
     const frame = frameRef.current;
     if (!frame || !window.matchMedia('(min-width: 961px)').matches) return;
-    const bar = window.matchMedia('(min-width: 851px)').matches ? 40 : 0; // chapter bar under the header
+    const bar = window.matchMedia('(min-width: 851px)').matches ? 52 : 0; // chapter bar under the header (3.25rem)
     const header = (parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--site-header-h')) * 16 || 72) + bar;
     const r = frame.getBoundingClientRect();
     if (r.top >= header && r.bottom <= window.innerHeight) return;

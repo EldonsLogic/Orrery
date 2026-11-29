@@ -72,7 +72,7 @@ button { font: inherit; color: inherit; }
 .s-lede { font-size: 1.125rem; line-height: 1.8; color: var(--site-muted); max-inline-size: 42rem; text-wrap: pretty; }
 .s-eyebrow {
   font-size: var(--text-caption-size); line-height: var(--text-caption-line); font-weight: 500;
-  text-transform: uppercase; letter-spacing: 0.08em; color: var(--site-muted);
+  letter-spacing: 0.02em; color: var(--site-muted); /* sentence case: Seshna and Sesh are never set in capitals */
 }
 [dir='rtl'] .s-eyebrow { letter-spacing: 0; }
 

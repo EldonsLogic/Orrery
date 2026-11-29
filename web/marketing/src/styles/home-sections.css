@@ -21,7 +21,7 @@
 .h-converge, .h-pipeline { border: 1px solid var(--h-line); border-radius: 14px; background: var(--h-surface); box-shadow: var(--h-lift); }
 .h-converge { margin-block-start: 3rem; padding: 1.5rem 1.625rem 1.25rem; }
 .h-converge-head, .h-pair { display: grid; grid-template-columns: minmax(0, 1fr) 6rem minmax(0, 1fr); align-items: center; gap: 14px; }
-.h-converge-head { padding-block-end: var(--h-sp-1h); border-block-end: 1px solid var(--h-line); font-size: var(--h-tag-size); font-weight: 500; line-height: 1; letter-spacing: 0.04em; text-transform: uppercase; color: var(--h-muted); }
+.h-converge-head { padding-block-end: var(--h-sp-1h); border-block-end: 1px solid var(--h-line); font-size: var(--h-tag-size); font-weight: 500; line-height: 1; letter-spacing: 0.04em; color: var(--h-muted); }
 .h-converge-head span:last-child { display: flex; align-items: center; gap: 6px; color: var(--h-brand); }
 .h-converge-rows { margin: 0; padding: 0; list-style: none; }
 .h-pair { padding-block: 14px; border-block-end: 1px dashed var(--h-line); }
@@ -167,7 +167,7 @@
   .h-chapters { display: block; position: sticky; inset-block-start: var(--site-header-h); z-index: 30; block-size: 0; }
   .h-chapters-bar { position: absolute; inset-inline: 0; inset-block-start: 0; block-size: 3.25rem; display: flex; align-items: center; justify-content: center; gap: var(--h-sp-4); background: color-mix(in srgb, var(--h-bg) 94%, transparent); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); border-block-end: 1px solid var(--h-line); opacity: 0; visibility: hidden; transition: opacity var(--motion-slow) var(--motion-ease), visibility var(--motion-slow); }
   .h-chapters[data-on='true'] .h-chapters-bar { opacity: 1; visibility: visible; }
-  .h-chapters-title { padding-inline-end: var(--h-sp-3); border-inline-end: 1px solid var(--h-line); font-size: 0.72rem; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: var(--h-muted); white-space: nowrap; }
+  .h-chapters-title { padding-inline-end: var(--h-sp-3); border-inline-end: 1px solid var(--h-line); font-size: 0.8rem; font-weight: 600; color: var(--h-muted); white-space: nowrap; } /* no uppercase: the name Seshna is never set in capitals */
   [dir='rtl'] .h-chapters-title { letter-spacing: 0; }
   .h-chapters ol { display: flex; align-items: center; margin: 0; padding: 0; list-style: none; }
   .h-chapters li { display: flex; align-items: center; }

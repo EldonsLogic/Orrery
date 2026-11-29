@@ -71,10 +71,10 @@ export function Trust() {
   </div></section>;
 }
 
-/** Closing: the three-step promise writes itself, then the call to action. */
+/** Closing: the tagline writes itself, then the call to action. */
 export function Closing() {
   const locale = usePreferences(s => s.locale);
   const gen = useGenerate<HTMLDivElement>(2400);
-  const lines = [1, 2, 3].map(n => t(locale, `closing.l${n}`));
+  const lines = [1, 2].map(n => t(locale, `closing.l${n}`));
   return <section className="closing-section"><div ref={gen.ref} className={`section-container ${gen.className}`}><Mark size={42}/><GenTag/><p className="closing-lines">{lines.map((line, i) => <span key={i} style={{ '--n': i } as CSSProperties}><Gen text={line} base={i * 420} step={60}/></span>)}</p><h2><Gen text={t(locale, 'cta.title')} base={1300}/></h2><p><Gen text={t(locale, 'cta.description')} base={1700}/></p><a className="primary-button" href="#setup">{t(locale, 'ui.explore')}</a><div className="closing-note"><Check size={14}/>{t(locale, 'hero.benefit2')}</div></div></section>;
 }

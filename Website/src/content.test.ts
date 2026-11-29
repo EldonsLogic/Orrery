@@ -58,4 +58,10 @@ describe('bilingual marketing content', () => {
     expect(Object.keys(messages.en).some((key) => key.startsWith('narration.'))).toBe(false);
     expect(t('en', 'unknown.key')).toBe('unknown.key');
   });
+
+  it('uses the approved tagline and drops the old one', () => {
+    expect([t('en', 'closing.l1'), t('en', 'closing.l2')].join(' ')).toBe('Crafted by us. Commanded by you.');
+    expect(Object.values(messages.en).join(' ')).not.toMatch(/Understand it|Build it\.|Run it\./);
+    expect(Object.keys(messages.en)).not.toContain('closing.l3');
+  });
 });

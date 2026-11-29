@@ -138,9 +138,8 @@ const copy: Array<[string, string, string]> = [
   ['pipe.approve', 'Approve', 'اعتماد'],
   ['pipe.approved', 'Approved', 'تم الاعتماد'],
   ['pipe.log', 'Approved by the owner · logged', 'اعتمده المالك · مسجّل'],
-  ['closing.l1', 'Understand it.', 'افهمها.'],
-  ['closing.l2', 'Build it.', 'ابنِها.'],
-  ['closing.l3', 'Run it.', 'شغّلها.'],
+  ['closing.l1', 'Crafted by us.', 'نصنعه نحن.'],
+  ['closing.l2', 'Commanded by you.', 'وتقوده أنت.'],
 ];
 
 /**

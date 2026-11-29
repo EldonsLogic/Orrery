@@ -68,3 +68,10 @@ Unknown.
   - Playwright passes against the dev server (24 passed, 2 phone-only tests skipped on desktop). New tests cover looping, a single h1, inert cards, Arabic direction, touch swipe versus mouse drag, autoplay advance, and hold on hover and pause.
   - Screenshots were checked at 375, 820, 1024, 1280 and 1536 px in both languages and themes, with no horizontal overflow.
   - Autoplay was measured in a real browser: it advanced at about 7 s and 14 s.
+
+## Update: tagline
+- **Change:** at the partner's request, the site's closing tagline is now "Crafted by us. Commanded by you." (Arabic draft: "نصنعه نحن. وتقوده أنت."). It replaces "Understand it. Build it. Run it.", which is gone from the site. A unit test pins the new line.
+- **Files:** `Website/src/content.ts`, `Website/src/Information.tsx`, `Website/src/content.test.ts`.
+- **Not done:**
+  - `docs/brand/01-foundation.md` still lists the old line as the DRAFT logo-kit tagline. It is in Eldon's lane and was left for him.
+  - The Arabic line needs native review.

@@ -7,7 +7,7 @@ export function Home() {
   const t = useTranslations('home');
   const locale = useLocale();
   return (
-    <main className={styles.page}>
+    <main id="main" className={styles.page}>
       <h1 className={styles.title}>
         <bdi>{t('title')}</bdi>
       </h1>

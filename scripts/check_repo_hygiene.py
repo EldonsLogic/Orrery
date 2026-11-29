@@ -22,7 +22,7 @@ TOP_LEVEL_OK = {
     ".editorconfig", ".env.example", ".git", ".github", ".gitignore", ".pre-commit-config.yaml",
     "AGENTS.md", "CLAUDE.md", "CONTRIBUTING.md", "GEMINI.md", "LICENSE", "NOTICE.md", "README.md", "SECURITY.md",
     "agents", "apps", "components", "connectors", "contracts", "docs", "evals", "infra", "scripts",
-    "services", "web",
+    "services", "web", "Website",
 }
 DOCS_FILES_OK = {
     "00-START-HERE.md", "ONBOARDING.md", "RULES.md", "PLAN.md", "GATES.md", "STATUS.md", "CHANGELOG.md", "risks.md",

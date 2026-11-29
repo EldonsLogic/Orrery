@@ -1,0 +1,213 @@
+{
+  "slug": "e-invoicing",
+  "en": {
+    "metaTitle": "E-invoicing software: ZATCA, UAE and Egypt ETA",
+    "metaDescription": "Issue e-invoices in Saudi Arabia, the UAE and Egypt from one place. Code builds and submits through your connection. Ready when your country requires it.",
+    "eyebrow": "E-invoicing",
+    "h1": "How do I send e-invoices my tax authority will accept?",
+    "answer": "Seshna generates each invoice to your country's e-invoicing specification and submits it through your own connection, then shows which ones went through and why one did not.",
+    "seshDemo": {
+      "request": "Submit today's invoices.",
+      "reply": "12 invoices checked, 11 ready. INV-0418 is held: the buyer's VAT number has 14 digits, not 15. Fix it and I will resubmit.",
+      "draft": [
+        {
+          "label": "Invoices issued today",
+          "value": "12"
+        },
+        {
+          "label": "Passed validation and submitted",
+          "value": "11"
+        },
+        {
+          "label": "Held: buyer VAT number invalid",
+          "value": "1 (INV-0418)"
+        },
+        {
+          "label": "Credit notes",
+          "value": "0"
+        }
+      ],
+      "approves": "You fix the buyer record and approve the resubmission. The AI never edits an invoice's tax content."
+    },
+    "threeSteps": {
+      "aiDrafts": "Sesh reads a rejection in plain words and drafts the fix, for example a corrected buyer record.",
+      "codeComputes": "Code builds the invoice file, its totals, its tax lines and its identifiers. None of it is written by the AI.",
+      "personApproves": "You approve the corrected invoice or credit note before it is sent again."
+    },
+    "countries": {
+      "SA": "Invoices are prepared to ZATCA's Phase 2 specification and sent through your connection as your wave requires.",
+      "AE": "Invoices are prepared for the UAE system and sent through the accredited service provider your company appoints.",
+      "EG": "Invoices are prepared for the ETA e-invoice, and e-receipts for retail sales, and sent through your ETA connection.",
+      "QA": "No e-invoicing mandate is in force that we have verified. Seshna is ready when Qatar requires it."
+    },
+    "worksWith": [
+      "sales",
+      "tax",
+      "accounting",
+      "pos",
+      "storefront",
+      "reports"
+    ],
+    "sampleOutput": {
+      "title": "E-invoice status, today (synthetic)",
+      "rows": [
+        {
+          "label": "Issued",
+          "value": "12"
+        },
+        {
+          "label": "Accepted by the authority",
+          "value": "10"
+        },
+        {
+          "label": "Submitted, waiting",
+          "value": "1"
+        },
+        {
+          "label": "Rejected",
+          "value": "1 (INV-0418, buyer VAT number)"
+        },
+        {
+          "label": "Resubmitted after fix",
+          "value": "0"
+        }
+      ]
+    },
+    "controls": [
+      "Every submission keeps the invoice file, the response and the person who approved it.",
+      "Only roles you name can issue, cancel or credit an invoice.",
+      "A posted invoice is never edited; corrections go through a credit or debit note that waits for approval."
+    ],
+    "faq": [
+      {
+        "q": "What is e-invoicing in Saudi Arabia?",
+        "a": "ZATCA requires VAT-registered businesses to issue structured electronic invoices in phases. Seshna prepares invoices to its specification and sends them through your connection."
+      },
+      {
+        "q": "Does Seshna work with the UAE e-invoicing system?",
+        "a": "Yes. Seshna prepares the invoice data and sends it through the service provider your company appoints."
+      },
+      {
+        "q": "What about Egypt's e-invoice and e-receipt?",
+        "a": "Seshna prepares both: the e-invoice for business sales and the e-receipt for retail sales, sent through your ETA connection."
+      },
+      {
+        "q": "Is e-invoicing required in Qatar?",
+        "a": "We have not verified an e-invoicing mandate in force in Qatar. Seshna will be ready when your country requires it."
+      },
+      {
+        "q": "What happens when an invoice is rejected?",
+        "a": "You see the reason in plain words, fix the source data and resubmit. The original attempt stays in the record."
+      },
+      {
+        "q": "Can the AI change an invoice?",
+        "a": "No. The AI can explain a rejection and draft a fix. Code builds the invoice and a person approves it."
+      }
+    ]
+  },
+  "ar": {
+    "metaTitle": "برنامج فواتير إلكترونية: السعودية والإمارات ومصر",
+    "metaDescription": "أصدر فواتير إلكترونية في السعودية والإمارات ومصر من مكان واحد. الكود يبني ويرسل عبر اتصالك. وجاهز حين تطلبه دولتك.",
+    "eyebrow": "الفوترة الإلكترونية",
+    "h1": "كيف أرسل فواتير إلكترونية تقبلها هيئة الضرائب؟",
+    "answer": "يولّد <bdi>Seshna</bdi> كل فاتورة وفق مواصفات الفوترة الإلكترونية في دولتك ويرسلها عبر اتصالك الخاص، ثم يُريك ما نجح وسبب ما تعثّر.",
+    "seshDemo": {
+      "request": "أرسل فواتير اليوم.",
+      "reply": "فحصت 12 فاتورة والجاهزة منها 11. الفاتورة INV-0418 موقوفة: الرقم الضريبي للمشتري 14 رقمًا بدل 15. صححه وأعيد إرسالها.",
+      "draft": [
+        {
+          "label": "فواتير اليوم",
+          "value": "12"
+        },
+        {
+          "label": "اجتازت الفحص وأُرسلت",
+          "value": "11"
+        },
+        {
+          "label": "موقوفة: رقم ضريبي للمشتري غير صحيح",
+          "value": "1 (INV-0418)"
+        },
+        {
+          "label": "إشعارات دائنة",
+          "value": "0"
+        }
+      ],
+      "approves": "تصحح بيانات المشتري وتعتمد إعادة الإرسال. الذكاء الاصطناعي لا يعدّل المحتوى الضريبي للفاتورة أبدًا."
+    },
+    "threeSteps": {
+      "aiDrafts": "يشرح <bdi>Sesh</bdi> سبب الرفض بكلمات واضحة ويجهّز التصحيح، كتعديل بيانات المشتري.",
+      "codeComputes": "الكود يبني ملف الفاتورة ومجاميعها وبنودها الضريبية ومعرّفاتها. لا شيء منها يكتبه الذكاء الاصطناعي.",
+      "personApproves": "تعتمد الفاتورة المصحّحة أو الإشعار الدائن قبل إرساله من جديد."
+    },
+    "countries": {
+      "SA": "تُجهَّز الفواتير وفق مواصفات هيئة الزكاة والضريبة والجمارك (ZATCA) للمرحلة الثانية وتُرسل عبر اتصالك حسب موجتك.",
+      "AE": "تُجهَّز الفواتير للنظام الإماراتي وتُرسل عبر مزوّد الخدمة المعتمد الذي تعيّنه شركتك.",
+      "EG": "تُجهَّز الفاتورة الإلكترونية لمصلحة الضرائب، والإيصال الإلكتروني لمبيعات التجزئة، وتُرسل عبر اتصالك.",
+      "QA": "لم نتحقق من وجود إلزام بالفوترة الإلكترونية ساريًا في قطر. <bdi>Seshna</bdi> جاهز حين تطلبه دولتك."
+    },
+    "worksWith": [
+      "sales",
+      "tax",
+      "accounting",
+      "pos",
+      "storefront",
+      "reports"
+    ],
+    "sampleOutput": {
+      "title": "حالة الفواتير الإلكترونية اليوم (بيانات تجريبية)",
+      "rows": [
+        {
+          "label": "المصدرة",
+          "value": "12"
+        },
+        {
+          "label": "المقبولة لدى الهيئة",
+          "value": "10"
+        },
+        {
+          "label": "أُرسلت وتنتظر",
+          "value": "1"
+        },
+        {
+          "label": "المرفوضة",
+          "value": "1 (INV-0418، الرقم الضريبي للمشتري)"
+        },
+        {
+          "label": "أُعيد إرسالها بعد التصحيح",
+          "value": "0"
+        }
+      ]
+    },
+    "controls": [
+      "كل إرسال يحتفظ بملف الفاتورة والرد ومن اعتمده.",
+      "الأدوار التي تسميها هي وحدها تصدر الفاتورة أو تلغيها أو تُصدر لها إشعارًا دائنًا.",
+      "الفاتورة المرحّلة لا تُعدَّل. التصحيح بإشعار دائن أو مدين ينتظر الاعتماد."
+    ],
+    "faq": [
+      {
+        "q": "ما هي الفوترة الإلكترونية في السعودية؟",
+        "a": "تلزم هيئة الزكاة والضريبة والجمارك المنشآت المسجلة في الضريبة بإصدار فواتير إلكترونية منظمة على مراحل. يجهّزها <bdi>Seshna</bdi> وفق المواصفات ويرسلها عبر اتصالك."
+      },
+      {
+        "q": "هل يعمل <bdi>Seshna</bdi> مع نظام الفوترة الإلكترونية في الإمارات؟",
+        "a": "نعم. يجهّز بيانات الفاتورة ويرسلها عبر مزوّد الخدمة الذي تعيّنه شركتك."
+      },
+      {
+        "q": "وماذا عن الفاتورة والإيصال الإلكتروني في مصر؟",
+        "a": "يجهّز <bdi>Seshna</bdi> الاثنين: الفاتورة الإلكترونية لمبيعات الشركات، والإيصال الإلكتروني لمبيعات التجزئة، عبر اتصالك بمصلحة الضرائب."
+      },
+      {
+        "q": "هل الفوترة الإلكترونية إلزامية في قطر؟",
+        "a": "لم نتحقق من إلزام ساري في قطر. سيكون <bdi>Seshna</bdi> جاهزًا حين تطلبه دولتك."
+      },
+      {
+        "q": "ماذا يحدث عند رفض فاتورة؟",
+        "a": "ترى السبب بكلمات واضحة، وتصحح البيانات وتعيد الإرسال. وتبقى المحاولة الأولى في السجل."
+      },
+      {
+        "q": "هل يغيّر الذكاء الاصطناعي في الفاتورة؟",
+        "a": "لا. يشرح الرفض ويجهّز التصحيح فقط. الكود يبني الفاتورة وشخص يعتمدها."
+      }
+    ]
+  }
+}

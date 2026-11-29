@@ -1,0 +1,213 @@
+{
+  "slug": "tax",
+  "en": {
+    "metaTitle": "VAT, zakat and corporate tax software",
+    "metaDescription": "See what VAT you owe before the deadline. Code computes VAT, zakat and corporate tax figures from your books; your accountant reviews and files.",
+    "eyebrow": "Tax",
+    "h1": "How much VAT do I owe this quarter?",
+    "answer": "Seshna computes your VAT, and your zakat in Saudi Arabia or corporate tax in the UAE, Egypt and Qatar, straight from the ledger, and prepares the figures for you to file.",
+    "seshDemo": {
+      "request": "What VAT do I owe for Q3, and which invoices are in it?",
+      "reply": "Net VAT payable is SAR 22,800. 3 supplier bills have no VAT number, so I left their VAT out until you fix them.",
+      "draft": [
+        {
+          "label": "Output VAT (sales SAR 408,000 at 15%)",
+          "value": "61,200.00"
+        },
+        {
+          "label": "Input VAT (purchases SAR 256,000 at 15%)",
+          "value": "38,400.00"
+        },
+        {
+          "label": "Net VAT payable",
+          "value": "22,800.00"
+        },
+        {
+          "label": "Bills held back: missing VAT number",
+          "value": "3"
+        }
+      ],
+      "approves": "Your accountant reviews the return figures and files on the authority's portal; Seshna never files for you."
+    },
+    "threeSteps": {
+      "aiDrafts": "Sesh explains each figure, flags bills with missing tax details and drafts the return summary.",
+      "codeComputes": "Code adds up output and input VAT from posted invoices and bills. Zakat and corporate tax figures use the country pack's rules.",
+      "personApproves": "Your accountant approves the figures and files the return. Tax logic is never written by the AI."
+    },
+    "countries": {
+      "SA": "VAT at the 15% standard rate; zakat base and figures prepared for companies subject to zakat; you file on the authority's portal.",
+      "AE": "VAT at the 5% standard rate; corporate tax figures prepared from your books for your accountant to review and file.",
+      "EG": "VAT at the 14% standard rate; corporate tax figures prepared from your books for your accountant to review.",
+      "QA": "Qatar has no VAT. Income tax figures are prepared for your accountant where your ownership structure makes them apply."
+    },
+    "worksWith": [
+      "accounting",
+      "e-invoicing",
+      "reports",
+      "sales",
+      "purchasing",
+      "payroll"
+    ],
+    "sampleOutput": {
+      "title": "VAT summary, Q3 (synthetic, Saudi Arabia)",
+      "rows": [
+        {
+          "label": "Standard-rated sales",
+          "value": "408,000.00"
+        },
+        {
+          "label": "Output VAT 15%",
+          "value": "61,200.00"
+        },
+        {
+          "label": "Standard-rated purchases",
+          "value": "256,000.00"
+        },
+        {
+          "label": "Input VAT 15%",
+          "value": "38,400.00"
+        },
+        {
+          "label": "Net VAT payable",
+          "value": "22,800.00"
+        }
+      ]
+    },
+    "controls": [
+      "Every figure links back to the invoices and bills behind it, and every change is logged.",
+      "Only your accountant role can mark a return as ready or lock a tax period.",
+      "Seshna prepares and never files a return on your behalf; a named person files and records the date."
+    ],
+    "faq": [
+      {
+        "q": "How do I calculate VAT for my company?",
+        "a": "Output VAT on sales minus input VAT on purchases gives the net amount. Seshna adds both from posted documents, so you do not rebuild it in a spreadsheet."
+      },
+      {
+        "q": "What is the VAT rate in Saudi Arabia, the UAE and Egypt?",
+        "a": "The standard rates are 15% in Saudi Arabia, 5% in the UAE and 14% in Egypt. Qatar has no VAT."
+      },
+      {
+        "q": "Does Seshna file my VAT return?",
+        "a": "No. It prepares the figures and the supporting list. You or your accountant file on the authority's portal."
+      },
+      {
+        "q": "Can Seshna calculate zakat for a company?",
+        "a": "In Saudi Arabia, yes: it prepares the zakat base from your books for your accountant to review before anything is filed."
+      },
+      {
+        "q": "Does Seshna handle corporate tax in the UAE?",
+        "a": "It prepares the figures from your ledger for your accountant. Rules and thresholds come from the country pack, not from the AI."
+      },
+      {
+        "q": "What if my accountant disagrees with a figure?",
+        "a": "They can open the figure, see the entries behind it and correct the source. The return updates from the ledger."
+      }
+    ]
+  },
+  "ar": {
+    "metaTitle": "برنامج ضريبة القيمة المضافة والزكاة وضريبة الشركات",
+    "metaDescription": "اعرف ضريبتك قبل الموعد. الكود يحسب القيمة المضافة والزكاة وضريبة الشركات من دفاترك، ومحاسبك يراجع ويقدّم الإقرار.",
+    "eyebrow": "الضرائب",
+    "h1": "كم ضريبة القيمة المضافة المستحقة عليّ هذا الربع؟",
+    "answer": "يحسب <bdi>Seshna</bdi> ضريبة القيمة المضافة، والزكاة في السعودية أو ضريبة الشركات في الإمارات ومصر وقطر، مباشرة من الدفتر، ويجهّز الأرقام لتقدّمها أنت.",
+    "seshDemo": {
+      "request": "كم ضريبة القيمة المضافة المستحقة للربع الثالث، وأي فواتير داخلة فيها؟",
+      "reply": "صافي الضريبة المستحقة 22,800 ريال. هناك 3 فواتير موردين بلا رقم ضريبي، فاستبعدت ضريبتها حتى تصححها.",
+      "draft": [
+        {
+          "label": "ضريبة المخرجات (مبيعات 408,000 ريال بنسبة 15%)",
+          "value": "61,200.00"
+        },
+        {
+          "label": "ضريبة المدخلات (مشتريات 256,000 ريال بنسبة 15%)",
+          "value": "38,400.00"
+        },
+        {
+          "label": "صافي الضريبة المستحقة",
+          "value": "22,800.00"
+        },
+        {
+          "label": "فواتير موقوفة: رقم ضريبي ناقص",
+          "value": "3"
+        }
+      ],
+      "approves": "يراجع محاسبك أرقام الإقرار ويقدّمه في بوابة الهيئة. <bdi>Seshna</bdi> لا يقدّم الإقرار نيابةً عنك."
+    },
+    "threeSteps": {
+      "aiDrafts": "يشرح <bdi>Sesh</bdi> كل رقم وينبّه إلى الفواتير ناقصة البيانات الضريبية ويجهّز ملخص الإقرار.",
+      "codeComputes": "الكود يجمع ضريبة المخرجات والمدخلات من الفواتير المرحّلة. والزكاة وضريبة الشركات تأتي من قواعد حزمة كل دولة.",
+      "personApproves": "محاسبك يعتمد الأرقام ويقدّم الإقرار. منطق الضرائب لا يكتبه الذكاء الاصطناعي أبدًا."
+    },
+    "countries": {
+      "SA": "ضريبة القيمة المضافة 15%، ووعاء الزكاة وأرقامها تُجهَّز للشركات الخاضعة لها، وتقدّم الإقرار أنت في بوابة الهيئة.",
+      "AE": "ضريبة القيمة المضافة 5%، وأرقام ضريبة الشركات تُجهَّز من دفاترك ليراجعها محاسبك ويقدّمها.",
+      "EG": "ضريبة القيمة المضافة 14%، وأرقام ضريبة الشركات تُجهَّز من دفاترك ليراجعها محاسبك.",
+      "QA": "قطر لا تطبّق ضريبة القيمة المضافة. وتُجهَّز أرقام ضريبة الدخل لمحاسبك حيث ينطبق ذلك على هيكل ملكيتك."
+    },
+    "worksWith": [
+      "accounting",
+      "e-invoicing",
+      "reports",
+      "sales",
+      "purchasing",
+      "payroll"
+    ],
+    "sampleOutput": {
+      "title": "ملخص الضريبة للربع الثالث (بيانات تجريبية، السعودية)",
+      "rows": [
+        {
+          "label": "المبيعات الخاضعة للنسبة الأساسية",
+          "value": "408,000.00"
+        },
+        {
+          "label": "ضريبة المخرجات 15%",
+          "value": "61,200.00"
+        },
+        {
+          "label": "المشتريات الخاضعة للنسبة الأساسية",
+          "value": "256,000.00"
+        },
+        {
+          "label": "ضريبة المدخلات 15%",
+          "value": "38,400.00"
+        },
+        {
+          "label": "صافي الضريبة المستحقة",
+          "value": "22,800.00"
+        }
+      ]
+    },
+    "controls": [
+      "كل رقم مربوط بالفواتير التي خلفه، وكل تغيير مسجَّل.",
+      "دور المحاسب وحده يعلّم الإقرار جاهزًا أو يقفل الفترة الضريبية.",
+      "<bdi>Seshna</bdi> يجهّز ولا يقدّم أي إقرار نيابةً عنك. شخص باسمه يقدّم ويسجّل التاريخ."
+    ],
+    "faq": [
+      {
+        "q": "كيف أحسب ضريبة القيمة المضافة لشركتي؟",
+        "a": "ضريبة المخرجات على المبيعات ناقص ضريبة المدخلات على المشتريات تعطي الصافي. يجمعهما <bdi>Seshna</bdi> من المستندات المرحّلة فلا تعيد الحساب في جدول."
+      },
+      {
+        "q": "ما نسبة ضريبة القيمة المضافة في السعودية والإمارات ومصر؟",
+        "a": "النسب الأساسية 15% في السعودية و5% في الإمارات و14% في مصر. وقطر لا تطبّق ضريبة القيمة المضافة."
+      },
+      {
+        "q": "هل يقدّم <bdi>Seshna</bdi> إقرار الضريبة عني؟",
+        "a": "لا. يجهّز الأرقام وكشف المستندات، وتقدّم أنت أو محاسبك الإقرار في بوابة الهيئة."
+      },
+      {
+        "q": "هل يحسب <bdi>Seshna</bdi> زكاة الشركات؟",
+        "a": "في السعودية نعم: يجهّز وعاء الزكاة من دفاترك ليراجعه محاسبك قبل تقديم أي شيء."
+      },
+      {
+        "q": "هل يتعامل <bdi>Seshna</bdi> مع ضريبة الشركات في الإمارات؟",
+        "a": "يجهّز الأرقام من دفترك لمحاسبك. القواعد والحدود تأتي من حزمة الدولة وليس من الذكاء الاصطناعي."
+      },
+      {
+        "q": "ماذا لو اختلف محاسبي مع رقم ما؟",
+        "a": "يفتح الرقم ويرى القيود خلفه ويصحح المصدر، ويتحدّث الإقرار من الدفتر."
+      }
+    ]
+  }
+}

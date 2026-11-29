@@ -1,0 +1,221 @@
+{
+  "slug": "storefront",
+  "en": {
+    "metaTitle": "Online store linked to your stock and books",
+    "metaDescription": "Sell online from Seshna's own store, a paid add-on. Orders land in sales and stock; code handles VAT and totals; you control prices.",
+    "eyebrow": "Online store",
+    "h1": "How do I sell online without a second system?",
+    "answer": "Seshna's online store, a paid add-on, publishes your products, takes orders against live stock and sends each order straight into sales and invoicing.",
+    "seshDemo": {
+      "request": "Open a store with my 30 best sellers, and give free shipping over SAR 200.",
+      "reply": "Store drafted with 30 items and a free-shipping rule at SAR 200. Review the product photos and prices, then publish.",
+      "draft": [
+        {
+          "label": "Products",
+          "value": "30 best sellers"
+        },
+        {
+          "label": "Free shipping above",
+          "value": "200.00"
+        },
+        {
+          "label": "Payment",
+          "value": "Through your own gateway"
+        },
+        {
+          "label": "Sample order: 2 items x 110.00",
+          "value": "220.00"
+        }
+      ],
+      "approves": "You approve the catalogue and prices before the store goes live."
+    },
+    "threeSteps": {
+      "aiDrafts": "Sesh drafts product titles and descriptions in Arabic and English and sets up shipping rules from your sentence.",
+      "codeComputes": "Code prices the cart, adds VAT and shipping, reserves stock and creates the sales order.",
+      "personApproves": "You approve the catalogue, price changes and publishing. Customers pay through your own gateway."
+    },
+    "countries": {
+      "SA": "Prices show SAR with 15% VAT; orders produce tax invoices prepared for ZATCA.",
+      "AE": "Prices show AED with 5% VAT; orders produce tax invoices prepared through your UAE provider.",
+      "EG": "Prices show EGP with 14% VAT; orders produce invoices prepared for the ETA.",
+      "QA": "Prices show QAR with no VAT; orders produce plain invoices."
+    },
+    "worksWith": [
+      "inventory",
+      "sales",
+      "payments",
+      "e-invoicing",
+      "inbox",
+      "email-campaigns"
+    ],
+    "sampleOutput": {
+      "title": "Online order W-1042 (synthetic)",
+      "rows": [
+        {
+          "label": "2 items x 110.00",
+          "value": "220.00"
+        },
+        {
+          "label": "Shipping (free above 200.00)",
+          "value": "0.00"
+        },
+        {
+          "label": "Subtotal",
+          "value": "220.00"
+        },
+        {
+          "label": "VAT 15%",
+          "value": "33.00"
+        },
+        {
+          "label": "Order total",
+          "value": "253.00"
+        },
+        {
+          "label": "Stock",
+          "value": "Reserved"
+        }
+      ]
+    },
+    "controls": [
+      "Every catalogue change, price change and order is logged with the person behind it.",
+      "Only roles you pick can publish products, change prices or refund an order.",
+      "Refunds wait for approval; card details never touch Seshna."
+    ],
+    "faq": [
+      {
+        "q": "Can I sell online with Seshna?",
+        "a": "Yes. The online store is a paid add-on that shares products, stock and invoices with the rest of your Seshna."
+      },
+      {
+        "q": "Do online orders update my stock?",
+        "a": "Yes. Orders reserve stock as they are placed, and stock moves when you ship."
+      },
+      {
+        "q": "How do customers pay?",
+        "a": "Through your own payment gateway. Seshna never sees card details."
+      },
+      {
+        "q": "Is the store in Arabic and English?",
+        "a": "Yes, both, with right-to-left layout in Arabic and your own branding."
+      },
+      {
+        "q": "Do I get a tax invoice for each order?",
+        "a": "Yes. Invoices and VAT come from the same accounting and e-invoicing path as your other sales."
+      },
+      {
+        "q": "Can I connect a store I already run elsewhere?",
+        "a": "Connections to other store platforms are listed on the integrations page. This page describes Seshna's own store."
+      }
+    ]
+  },
+  "ar": {
+    "metaTitle": "متجر إلكتروني مربوط بمخزونك ودفاترك",
+    "metaDescription": "بع عبر الإنترنت من متجر <bdi>Seshna</bdi> نفسه، وهو إضافة مدفوعة. الطلبات تدخل المبيعات والمخزون، والكود يحسب الضريبة والمجاميع.",
+    "eyebrow": "المتجر الإلكتروني",
+    "h1": "كيف أبيع عبر الإنترنت دون نظام ثانٍ؟",
+    "answer": "متجر <bdi>Seshna</bdi> الإلكتروني، وهو إضافة مدفوعة، ينشر منتجاتك ويستقبل الطلبات على المخزون الفعلي ويرسل كل طلب مباشرة إلى المبيعات والفواتير.",
+    "seshDemo": {
+      "request": "افتح متجرًا بأفضل 30 منتجًا عندي، وشحن مجاني للطلبات فوق 200 ريال.",
+      "reply": "جهّزت متجرًا بـ 30 منتجًا وقاعدة شحن مجاني فوق 200 ريال. راجع الصور والأسعار ثم انشر.",
+      "draft": [
+        {
+          "label": "المنتجات",
+          "value": "أفضل 30 منتجًا"
+        },
+        {
+          "label": "شحن مجاني فوق",
+          "value": "200.00"
+        },
+        {
+          "label": "الدفع",
+          "value": "عبر بوابتك الخاصة"
+        },
+        {
+          "label": "طلب تجريبي: صنفان × 110.00",
+          "value": "220.00"
+        }
+      ],
+      "approves": "تعتمد الكتالوج والأسعار قبل أن يُفتح المتجر."
+    },
+    "threeSteps": {
+      "aiDrafts": "يكتب <bdi>Sesh</bdi> عناوين المنتجات ووصفها بالعربية والإنجليزية ويضبط قواعد الشحن من جملتك.",
+      "codeComputes": "الكود يسعّر السلة ويضيف الضريبة والشحن ويحجز المخزون وينشئ أمر البيع.",
+      "personApproves": "تعتمد الكتالوج وتغيير الأسعار والنشر. والعملاء يدفعون عبر بوابتك الخاصة."
+    },
+    "countries": {
+      "SA": "الأسعار بالريال مع ضريبة 15%، والطلبات تنتج فواتير ضريبية مجهّزة لـ ZATCA.",
+      "AE": "الأسعار بالدرهم مع ضريبة 5%، والطلبات تنتج فواتير ضريبية مجهّزة عبر مزوّدك الإماراتي.",
+      "EG": "الأسعار بالجنيه مع ضريبة 14%، والطلبات تنتج فواتير مجهّزة لمصلحة الضرائب.",
+      "QA": "الأسعار بالريال القطري بلا ضريبة، والطلبات تنتج فواتير عادية."
+    },
+    "worksWith": [
+      "inventory",
+      "sales",
+      "payments",
+      "e-invoicing",
+      "inbox",
+      "email-campaigns"
+    ],
+    "sampleOutput": {
+      "title": "طلب إلكتروني W-1042 (بيانات تجريبية)",
+      "rows": [
+        {
+          "label": "صنفان × 110.00",
+          "value": "220.00"
+        },
+        {
+          "label": "الشحن (مجاني فوق 200.00)",
+          "value": "0.00"
+        },
+        {
+          "label": "المجموع قبل الضريبة",
+          "value": "220.00"
+        },
+        {
+          "label": "ضريبة 15%",
+          "value": "33.00"
+        },
+        {
+          "label": "إجمالي الطلب",
+          "value": "253.00"
+        },
+        {
+          "label": "المخزون",
+          "value": "محجوز"
+        }
+      ]
+    },
+    "controls": [
+      "كل تعديل في الكتالوج أو السعر وكل طلب مسجَّل باسم صاحبه.",
+      "الأدوار التي تختارها وحدها تنشر المنتجات أو تغيّر الأسعار أو تسترد طلبًا.",
+      "الاسترداد ينتظر الاعتماد، وبيانات البطاقة لا تمر عبر <bdi>Seshna</bdi>."
+    ],
+    "faq": [
+      {
+        "q": "هل أستطيع البيع عبر الإنترنت بـ <bdi>Seshna</bdi>؟",
+        "a": "نعم. المتجر الإلكتروني إضافة مدفوعة تشارك المنتجات والمخزون والفواتير مع بقية <bdi>Seshna</bdi>."
+      },
+      {
+        "q": "هل تحدّث الطلبات الإلكترونية مخزوني؟",
+        "a": "نعم. الطلب يحجز المخزون عند تقديمه، وتتحرك الكمية عند الشحن."
+      },
+      {
+        "q": "كيف يدفع العملاء؟",
+        "a": "عبر بوابة الدفع الخاصة بك. <bdi>Seshna</bdi> لا يرى بيانات البطاقة."
+      },
+      {
+        "q": "هل المتجر بالعربية والإنجليزية؟",
+        "a": "نعم، بالاثنتين مع تخطيط من اليمين لليسار بالعربية وبهويتك."
+      },
+      {
+        "q": "هل أحصل على فاتورة ضريبية لكل طلب؟",
+        "a": "نعم. الفواتير والضريبة تأتي من مسار المحاسبة والفوترة الإلكترونية نفسه كبقية مبيعاتك."
+      },
+      {
+        "q": "هل أربط متجرًا أديره على منصة أخرى؟",
+        "a": "اتصالات منصات المتاجر الأخرى مذكورة في صفحة التكاملات. وهذه الصفحة تصف متجر <bdi>Seshna</bdi> نفسه."
+      }
+    ]
+  }
+}

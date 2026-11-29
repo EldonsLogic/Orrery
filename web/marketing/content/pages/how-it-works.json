@@ -1,0 +1,67 @@
+{
+  "slug": "how-it-works",
+  "en": {
+    "metaTitle": "How Seshna works: from one chat to a running ERP",
+    "metaDescription": "Six steps: discover, Blueprint, build, simulate a month, go live, run. You describe the business; Seshna builds and tests it before day one.",
+    "h1": "How do I go from a conversation to a system that runs my company?",
+    "answer": "You talk through your business, review a written plan, watch it built and tested on a simulated month, then go live and keep changing it by chat.",
+    "sections": [
+      {
+        "heading": "1. Discover: tell it about your business",
+        "body": "Sesh interviews you in Arabic or English: what you sell, how you invoice, who you pay, where you hold stock. You can attach a price list or an old spreadsheet. Sesh asks only for what is missing and shows what it understood."
+      },
+      {
+        "heading": "2. Blueprint: read the plan",
+        "body": "Seshna writes a Blueprint in plain words: modules, roles, tax settings, document layouts and approval rules. Your team reviews it and changes anything. A quote follows. Nothing is built until you approve the plan."
+      },
+      {
+        "heading": "3. Build: set up in a sandbox",
+        "body": "Seshna assembles your modules from proven parts in a sandbox, not in your live books. Chart of accounts, tax codes, roles and templates come from your country pack and your Blueprint. No code is written for your company alone."
+      },
+      {
+        "heading": "4. Simulate a month: test before day one",
+        "body": "Seshna runs a synthetic month through your setup: invoices, bills, stock, payroll and a close. You see the results and the differences, and your accountant checks them. Problems are fixed before real data goes in."
+      },
+      {
+        "heading": "5. Go live: switch on with a checklist",
+        "body": "You load opening balances, connect your gateway, bank files and tax connections, and tick the go-live list. Your accountant signs off the opening figures. Then the sandbox becomes your live company."
+      },
+      {
+        "heading": "6. Run: change it by chat",
+        "body": "Ask a question, draft an invoice, add a branch or switch on a module. Sesh drafts, code computes and a person approves. Every change is logged, so you can see who changed what and when."
+      }
+    ]
+  },
+  "ar": {
+    "metaTitle": "كيف يعمل <bdi>Seshna</bdi>: من محادثة إلى نظام يعمل",
+    "metaDescription": "ست خطوات: الاكتشاف، المخطط، البناء، محاكاة شهر، الإطلاق، التشغيل. تصف عملك ويبني <bdi>Seshna</bdi> النظام ويختبره قبل اليوم الأول.",
+    "h1": "كيف أنتقل من محادثة إلى نظام يدير شركتي؟",
+    "answer": "تتحدث عن عملك، وتراجع خطة مكتوبة، وتراقب بناءها واختبارها على شهر محاكى، ثم تنطلق وتواصل التعديل بالمحادثة.",
+    "sections": [
+      {
+        "heading": "1. الاكتشاف: حدّثنا عن عملك",
+        "body": "يحاورك <bdi>Sesh</bdi> بالعربية أو الإنجليزية: ماذا تبيع، وكيف تفوتر، ولمن تدفع، وأين تخزّن البضاعة. تستطيع إرفاق قائمة أسعار أو جدول قديم. ويسأل فقط عمّا ينقص ويعرض ما فهمه."
+      },
+      {
+        "heading": "2. المخطط: اقرأ الخطة",
+        "body": "يكتب <bdi>Seshna</bdi> مخططًا (Blueprint) بكلمات واضحة: الوحدات والأدوار والإعدادات الضريبية وقوالب المستندات وقواعد الاعتماد. يراجعه فريقك ويغيّر ما يشاء. ثم يأتي عرض السعر. ولا يُبنى شيء قبل أن تعتمد الخطة."
+      },
+      {
+        "heading": "3. البناء: إعداد في بيئة تجريبية",
+        "body": "يجمّع <bdi>Seshna</bdi> وحداتك من مكوّنات موثوقة في بيئة تجريبية لا في دفاترك الحية. دليل الحسابات والرموز الضريبية والأدوار والقوالب تأتي من حزمة دولتك ومخططك. ولا يُكتب كود خاص بشركتك وحدها."
+      },
+      {
+        "heading": "4. محاكاة شهر: اختبار قبل اليوم الأول",
+        "body": "يشغّل <bdi>Seshna</bdi> شهرًا افتراضيًا على إعدادك: فواتير ومشتريات ومخزون ورواتب وإقفال. ترى النتائج والفروق ويفحصها محاسبك. وتُصلح المشكلات قبل دخول البيانات الحقيقية."
+      },
+      {
+        "heading": "5. الإطلاق: التشغيل بقائمة تحقق",
+        "body": "تُدخل الأرصدة الافتتاحية وتربط بوابة الدفع وملفات البنك واتصالات الضرائب وتُعلّم قائمة الإطلاق. ويوقّع محاسبك على الأرقام الافتتاحية. ثم تصبح البيئة التجريبية شركتك الحية."
+      },
+      {
+        "heading": "6. التشغيل: عدّل بالمحادثة",
+        "body": "اسأل، أو جهّز فاتورة، أو أضف فرعًا، أو فعّل وحدة. <bdi>Sesh</bdi> يجهّز والكود يحسب وشخص يعتمد. وكل تغيير مسجَّل، فترى من غيّر ماذا ومتى."
+      }
+    ]
+  }
+}

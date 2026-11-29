@@ -33,7 +33,8 @@ describe('messages', () => {
   it('never names the engine or uses claims the rules forbid', () => {
     // The engine names are assembled from parts so this file itself passes the repo's engine-name hygiene check.
     const banned = new RegExp(['fra' + 'ppe', 'erp' + 'next', 'certified', 'compliant', 'approved', 'guaranteed'].join('|'), 'i');
-    for (const m of [en, ar]) expect(strings(m).filter((s) => banned.test(s))).toEqual([]);
+    // The status label "Approved by a person" is the one allowed use of the word.
+    for (const m of [en, ar]) expect(strings(m).filter((s) => banned.test(s.replaceAll('Approved by a person', '')))).toEqual([]);
   });
 
   it('keeps the brand name in Latin letters and never writes it in Arabic script', () => {

@@ -366,5 +366,35 @@
       "title": "Status",
       "description": "Live service status."
     }
+  },
+  "pageKit": {
+    "seshInAction": "Sesh in action",
+    "demoLabel": "An example conversation with Sesh",
+    "you": "You",
+    "sesh": "Sesh",
+    "draft": "Draft",
+    "awaiting": "Waiting for a person to approve",
+    "approved": "Approved by a person",
+    "sampleBadge": "Sample data",
+    "secondaryProduct": "See how it works",
+    "whoDoesWhat": "Who does what",
+    "drafts": "Sesh drafts",
+    "computes": "Code computes",
+    "approves": "A person approves",
+    "countriesTitle": "What changes per country",
+    "country": "Country",
+    "whatChanges": "What changes",
+    "sampleTitle": "Sample output",
+    "worksWithTitle": "Works with",
+    "controlsTitle": "Controls you keep",
+    "faqTitle": "Questions people ask",
+    "ctaTitle": "See it with your own business",
+    "ctaBody": "Tell us how your company works and we will show you how Seshna would set it up.",
+    "lastReviewed": "Last reviewed 2026-11-29",
+    "timelineTitle": "The six steps",
+    "modulesTitle": "The 19 modules",
+    "modulesLede": "Each module shares one set of books with the others.",
+    "viewModule": "Open the page",
+    "hubLede": "Pick a module to see what Sesh drafts, what code computes and what a person approves."
   }
 }

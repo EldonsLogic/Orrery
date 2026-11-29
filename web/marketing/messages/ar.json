@@ -366,5 +366,35 @@
       "title": "حالة الخدمة",
       "description": "حالة الخدمة الآن."
     }
+  },
+  "pageKit": {
+    "seshInAction": "Sesh أثناء العمل",
+    "demoLabel": "مثال على محادثة مع Sesh",
+    "you": "أنت",
+    "sesh": "Sesh",
+    "draft": "مسودة",
+    "awaiting": "بانتظار اعتماد شخص",
+    "approved": "اعتمده شخص",
+    "sampleBadge": "بيانات تجريبية",
+    "secondaryProduct": "شاهد كيف يعمل",
+    "whoDoesWhat": "من يفعل ماذا",
+    "drafts": "Sesh يجهّز",
+    "computes": "الكود يحسب",
+    "approves": "شخص يعتمد",
+    "countriesTitle": "ما الذي يتغير في كل دولة",
+    "country": "الدولة",
+    "whatChanges": "ما الذي يتغير",
+    "sampleTitle": "مثال على المخرجات",
+    "worksWithTitle": "يعمل مع",
+    "controlsTitle": "ضوابط تبقى بيدك",
+    "faqTitle": "أسئلة يطرحها الناس",
+    "ctaTitle": "شاهده على شركتك أنت",
+    "ctaBody": "أخبرنا كيف تعمل شركتك وسنريك كيف يجهّزها Seshna.",
+    "lastReviewed": "آخر مراجعة: 2026-11-29",
+    "timelineTitle": "الخطوات الست",
+    "modulesTitle": "الوحدات التسع عشرة",
+    "modulesLede": "كل وحدة تشترك مع غيرها في دفاتر واحدة.",
+    "viewModule": "افتح الصفحة",
+    "hubLede": "اختر وحدة لترى ما يجهّزه Sesh وما يحسبه الكود وما يعتمده الشخص."
   }
 }

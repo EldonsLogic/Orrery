@@ -1,5 +1,7 @@
 // Site-wide constants. One switch controls indexing: while SITE_PUBLIC is false every page is noindex and
 // robots.txt disallows all crawlers (the public seshna.com stays the coming-soon page until all modules are built).
+// RULE (Eldon, 2026-11-29, a must): keep this false on previews and on seshna-marketing.vercel.app. Indexing is
+// reviewed and switched on only as a step of connecting seshna.com to this site (WEB-044); nobody flips it otherwise.
 export const SITE_PUBLIC = false;
 
 export const SITE_URL = 'https://seshna.com';

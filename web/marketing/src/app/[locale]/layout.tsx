@@ -58,8 +58,12 @@ export default async function LocaleLayout({ children, params }: { children: Rea
   const nav = getT(locale, 'nav');
   const common = getT(locale, 'common');
   return (
-    <html lang={locale} dir={directionOf(locale)}>
-      <head>{!SITE_PUBLIC && <meta name="robots" content="noindex,nofollow" />}</head>
+    <html lang={locale} dir={directionOf(locale)} suppressHydrationWarning>
+      <head>
+        {!SITE_PUBLIC && <meta name="robots" content="noindex,nofollow" />}
+        {/* Apply a saved light/dark choice before first paint, so the page never flashes the other theme. */}
+        <script dangerouslySetInnerHTML={{ __html: "try{var t=localStorage.getItem('seshna-theme');if(t==='light'||t==='dark')document.documentElement.setAttribute('data-theme',t)}catch(e){}" }} />
+      </head>
       <body>
         <a className="s-skip" href="#main">{common('skipToContent')}</a>
         <Providers locale={locale}>
@@ -71,6 +75,7 @@ export default async function LocaleLayout({ children, params }: { children: Rea
               nav: nav('label'), logo: nav('logo'), openMenu: nav('openMenu'), closeMenu: nav('closeMenu'),
               bookDemo: nav('bookDemo'), signIn: nav('signIn'), pricing: getT(locale, 'pages')('pricing.title'),
               switchTo: common('switchTo'), switchLabel: common('switchLabel'),
+              themeToLight: common('themeToLight'), themeToDark: common('themeToDark'),
             }}
             hrefs={{ home: pathFor(locale), pricing: pathFor(locale, 'pricing'), demo: pathFor(locale, 'contact'), signIn: APP_URL }}
           />

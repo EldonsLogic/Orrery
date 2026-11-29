@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
-import { ArrowDown } from 'lucide-react';
+import { ArrowDown, Check } from 'lucide-react';
 import { useT } from './HomeContext';
 
 /** The story in order: chapter id, section anchor. Ids match the section `id`s on the page. */
@@ -52,13 +52,22 @@ export function ChapterBar() {
     return () => { removeEventListener('scroll', update); removeEventListener('resize', update); observer.disconnect(); };
   }, []);
 
+  const at = CHAPTERS.indexOf(active);
   return (
     <div className="h-chapters" data-on={on}>
       <nav ref={bar} className="h-chapters-bar" aria-label={t('chapter.nav')} style={{ '--p': 0 } as CSSProperties}>
-        <ol>{CHAPTERS.map((id) => (
-          <li key={id}><a href={`#${id}`} aria-current={active === id ? 'true' : undefined}><span dir="ltr">{num(id)}</span>{t(`chapter.${id}.label`)}</a></li>
-        ))}</ol>
-        <span className="h-chapters-line" aria-hidden="true" />
+        <span className="h-chapters-title">{t('chapter.title')}</span>
+        <ol>{CHAPTERS.map((id, i) => {
+          const state = i < at ? 'done' : i === at ? 'active' : 'next';
+          return (
+            <li key={id} data-state={state}>
+              <a href={`#${id}`} aria-current={state === 'active' ? 'step' : undefined}>
+                <span className="h-chapters-node" dir="ltr" aria-hidden="true">{state === 'done' ? <Check size={12} strokeWidth={3} /> : i + 1}</span>
+                <span className="h-chapters-label">{t(`chapter.${id}.label`)}</span>
+              </a>
+            </li>
+          );
+        })}</ol>
       </nav>
     </div>
   );

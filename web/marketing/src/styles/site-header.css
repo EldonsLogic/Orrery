@@ -39,6 +39,9 @@
 .s-signin:hover { color: var(--color-primary); }
 .s-locale { display: inline-flex; align-items: center; gap: var(--s-sp-half); min-block-size: 2.75rem; padding-inline: var(--s-sp-1); font-size: var(--text-small-size); color: var(--site-muted); border-radius: var(--radius-control); }
 .s-locale:hover { color: var(--color-text); background: var(--site-tint); }
+.s-theme { display: inline-grid; place-items: center; inline-size: 2.75rem; block-size: 2.75rem; padding: 0; border: 0; border-radius: var(--radius-control); background: transparent; color: var(--site-muted); cursor: pointer; }
+.s-theme:hover { color: var(--color-text); background: var(--site-tint); }
+.s-theme:focus-visible { outline: var(--focus-ring-width) solid var(--color-primary); outline-offset: var(--focus-ring-offset); }
 .s-burger { display: none; }
 
 /* Mega panels */

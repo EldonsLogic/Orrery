@@ -94,9 +94,9 @@
 
 /* Short windows: cap the product screen's width so its whole height fits under the header (16:10 stage plus bars). */
 @media (min-width: 961px) {
-  .h-screen-frame { inline-size: 100%; max-inline-size: max(32rem, calc((100svh - var(--site-header-h, 4.5rem) - 15rem) * 1.6)); justify-self: center; }
+  .h-screen-frame { inline-size: 100%; max-inline-size: max(32rem, calc((100svh - var(--site-header-h, 4.5rem) - 15.75rem) * 1.6)); justify-self: center; }
 }
-/* The chapter bar (2.5rem) sits under the header from 851px up: the sticky screen stops below it. */
+/* The chapter bar (3.25rem) sits under the header from 851px up: the sticky screen stops below it. */
 @media (min-width: 851px) {
-  .h-screen-frame { inset-block-start: calc(var(--site-header-h) + 2.5rem + var(--h-sp-2h)); }
+  .h-screen-frame { inset-block-start: calc(var(--site-header-h) + 3.25rem + var(--h-sp-2h)); }
 }

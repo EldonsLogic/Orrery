@@ -1,5 +1,6 @@
 import type { Locale } from '../../i18n';
 import { homeCopy } from '../../site/home';
+import { ChapterBar } from './Chapters';
 import { Closing } from './Closing';
 import { HeroCarousel } from './HeroCarousel';
 import { HomeProvider } from './HomeContext';
@@ -14,6 +15,7 @@ export function Home({ locale }: { locale: Locale }) {
     <HomeProvider copy={homeCopy(locale)} locale={locale}>
       <main id="main" className="h-root">
         <HeroCarousel />
+        <ChapterBar />
         <Problem />
         <ScreenShowcase kind="setup" />
         <ScreenShowcase kind="daily" />

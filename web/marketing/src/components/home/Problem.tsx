@@ -2,7 +2,8 @@
 
 import type { CSSProperties } from 'react';
 import { ConvergeVisual } from './ConvergeVisual';
-import { BODY_MS, Gen, GenTag, HEAD_MS, words } from './Gen';
+import { ChapterBridge, ChapterTag } from './Chapters';
+import { BODY_MS, Gen, HEAD_MS, words } from './Gen';
 import { useT } from './HomeContext';
 import { useGenerate } from './hooks';
 import { Mark } from './Mark';
@@ -15,11 +16,11 @@ export function Problem() {
   const gen = useGenerate<HTMLDivElement>(cardsBase + 1600);
   const shift = useGenerate<HTMLDivElement>(1800);
   return (
-    <section className="h-section h-problem">
+    <section id="problem" className="h-section h-problem">
       <div className="s-container">
         <div ref={gen.ref} className={gen.className}>
           <div className="h-problem-intro">
-            <div><GenTag index={1} /><h2 className="s-h2"><Gen text={title} /></h2></div>
+            <div><ChapterTag id="problem" /><h2 className="s-h2"><Gen text={title} /></h2></div>
             <p><Gen text={description} base={descBase} /></p>
           </div>
           <div className="h-pains">{[1, 2, 3].map((index, n) => {
@@ -39,6 +40,7 @@ export function Problem() {
           <h3 className="s-h3"><Gen text={t('shift.title')} /></h3>
           <p><Gen text={t('shift.description')} base={words(t('shift.title')) * BODY_MS} /></p>
         </div>
+        <ChapterBridge id="problem" />
       </div>
     </section>
   );

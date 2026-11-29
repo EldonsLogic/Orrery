@@ -56,13 +56,9 @@
 
 /* Generated feel: section text streams in word by word once, as if Seshna were writing it. Without JS (and under reduced
    motion) every word is simply visible: the hiding class is only added after mount. */
-.gen-tag { position: relative; display: inline-flex; align-items: center; gap: 7px; margin-block-end: 1.125rem; padding: 0.3125rem var(--h-sp-1); border: 1px dashed var(--h-dash); border-radius: 4px; font-size: var(--h-tag-size); font-weight: 500; letter-spacing: 0.02em; line-height: 1; color: var(--h-brand); }
-.gen-tag .done-label { display: none; }
-.gen-index { padding-inline-end: var(--h-sp-1); margin-inline-end: 1px; border-inline-end: 1px solid var(--h-dash); color: var(--h-ink); }
-.gen-done .gen-tag { border-style: solid; }
-.gen-done .gen-tag .composing-dot { animation: none; }
-.gen-done .gen-tag .doing-label { display: none; }
-.gen-done .gen-tag .done-label { display: inline; }
+.h-chapter-tag { display: block; margin-block-end: 1.125rem; font-size: 0.74rem; font-weight: 500; line-height: 1.8; letter-spacing: 0.08em; text-transform: uppercase; color: var(--h-brand); }
+.h-chapter-tag > span { margin-inline-end: 0.25rem; }
+.h-heading > .h-lead { color: var(--h-ink); font-size: 1.125rem; font-weight: 500; }
 .composing-dot, .h-ready-dot { display: inline-block; block-size: 4px; inline-size: 4px; border-radius: 50%; background: currentcolor; }
 .composing-dot { animation: h-pulse 1s infinite; }
 .gen-word { display: inline; }
@@ -75,17 +71,17 @@
 .js-gen .gen-card::after { content: ''; position: absolute; inset: 0; border-radius: var(--radius-control); background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--h-brand) 10%, transparent), transparent) 150% 0 / 200% 100%; opacity: 0; pointer-events: none; }
 .js-gen.revealed .gen-card::after { animation: h-gen-sweep 1.1s ease var(--base, 0ms) 1 both; }
 /* A thin brand line sweeps along whatever Seshna is composing. */
-.gen-tag::after, .h-frame-bar::after, .h-mv-top::after { content: ''; position: absolute; inset-inline: 0; inset-block-end: -3px; block-size: 1px; background: linear-gradient(90deg, transparent, var(--h-brand), var(--h-accent), transparent) 0 0 / 40% 100% no-repeat; opacity: 0; pointer-events: none; }
+.h-frame-bar::after, .h-mv-top::after { content: ''; position: absolute; inset-inline: 0; inset-block-end: -3px; block-size: 1px; background: linear-gradient(90deg, transparent, var(--h-brand), var(--h-accent), transparent) 0 0 / 40% 100% no-repeat; opacity: 0; pointer-events: none; }
 .h-frame-bar::after, .h-mv-top::after { inset-block-end: -1px; block-size: 2px; }
-.js-gen.revealed:not(.gen-done) .gen-tag::after, .h-screen-frame:is([data-phase='typing'], [data-phase='building']) .h-frame-bar::after, .h-module-visual[data-ready='false'] .h-mv-top::after { opacity: 1; animation: h-sweep 1.3s linear infinite; }
-[dir='rtl'] .gen-tag::after, [dir='rtl'] .h-frame-bar::after, [dir='rtl'] .h-mv-top::after { animation-direction: reverse; }
+.js-gen.revealed:not(.gen-done) .h-screen-frame:is([data-phase='typing'], [data-phase='building']) .h-frame-bar::after, .h-module-visual[data-ready='false'] .h-mv-top::after { opacity: 1; animation: h-sweep 1.3s linear infinite; }
+[dir='rtl'] [dir='rtl'] .h-frame-bar::after, [dir='rtl'] .h-mv-top::after { animation-direction: reverse; }
 @keyframes h-gen-head { from { opacity: 0; filter: blur(5px); } to { opacity: 1; filter: none; } }
 @keyframes h-gen-word { from { opacity: 0; } to { opacity: 1; } }
 @keyframes h-gen-sweep { 0% { opacity: 1; background-position: 150% 0; } 100% { opacity: 0; background-position: -50% 0; } }
 @keyframes h-sweep { from { background-position: -60% 0; } to { background-position: 160% 0; } }
 @media (prefers-reduced-motion: reduce) {
   .js-gen .gen-word, .js-gen.revealed .gen-word { opacity: 1; filter: none; animation: none; }
-  .js-gen.revealed .gen-card::after, .gen-tag::after, .h-frame-bar::after, .h-mv-top::after { animation: none; display: none; }
+  .js-gen.revealed .gen-card::after, .h-frame-bar::after, .h-mv-top::after { animation: none; display: none; }
 }
 
 /* RTL: the partner resets heading tracking and leading for Arabic; the home tags drop their tracking. */

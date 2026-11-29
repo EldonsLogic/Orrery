@@ -18,7 +18,7 @@ export function Trust() {
   return (
     <section id="trust" className="h-section h-trust">
       <div className="s-container">
-        <GenHeading title={t('trust.title')} description={t('trust.description')} index={5} />
+        <GenHeading title={t('trust.title')} description={t('trust.description')} chapter="trust" lead={t('chapter.trust.lead')} />
         <TrustPipeline />
         <div ref={cards.ref} className={`h-trust-items ${cards.className}`}>{TRUST_IDS.map((id, index) => {
           const Icon = ICONS[index], base = index * 120, heading = t(`trust.${id}.title`);

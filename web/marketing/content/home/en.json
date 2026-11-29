@@ -23,6 +23,15 @@
     "platform": "The platform",
     "trust": "Why Seshna"
   },
+  "chapter": {
+    "nav": "Chapters",
+    "next": "Next",
+    "problem": { "label": "The problem", "next": "Set it up in one conversation" },
+    "setup": { "label": "Set up", "next": "Run your day from one place" },
+    "daily": { "label": "Run", "next": "Explore every module" },
+    "platform": { "label": "Modules", "lead": "Every part of your company, connected in one system.", "next": "See who stays in control" },
+    "trust": { "label": "Control", "lead": "AI prepares the work. People decide, and every step is recorded." }
+  },
   "hero": {
     "eyebrow": "The AI transformation platform for the Middle East",
     "line1": "Your whole business.",

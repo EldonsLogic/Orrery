@@ -86,4 +86,13 @@ describe('home copy (content/home)', () => {
       for (const id of ['setup', 'daily', 'trust']) lookup(c, `${id}.title`);
     }
   });
+
+  it('has a chapter label for each of the five chapters and a bridge for the first four', () => {
+    for (const l of ['en', 'ar'] as const) {
+      const c = homeCopy(l);
+      for (const id of ['problem', 'setup', 'daily', 'platform', 'trust']) lookup(c, `chapter.${id}.label`);
+      for (const id of ['problem', 'setup', 'daily', 'platform']) lookup(c, `chapter.${id}.next`);
+      lookup(c, 'chapter.nav'); lookup(c, 'chapter.next');
+    }
+  });
 });

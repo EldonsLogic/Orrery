@@ -99,7 +99,6 @@
 /* Closing */
 .h-closing { padding-block: 4.75rem; background: var(--h-band); text-align: center; }
 .h-closing .s-container > img { margin-block-end: 22px; }
-.h-closing .gen-tag { display: flex; inline-size: max-content; margin-inline: auto; }
 .h-closing-lines { display: flex; flex-direction: column; align-items: center; gap: 0; margin-block: var(--h-sp-3) var(--h-sp-4); font-family: var(--font-heading); font-size: clamp(2.5rem, 5.5vw, 4.5rem); font-weight: 700; line-height: 1.08; letter-spacing: -0.035em; color: var(--color-text); }
 .h-closing-lines > span:last-child { color: var(--h-brand); }
 [dir='rtl'] .h-closing-lines { letter-spacing: 0; line-height: 1.35; }
@@ -157,3 +156,22 @@
   .h-converge .h-pair-before { opacity: 0.62; filter: grayscale(1); animation: none !important; }
   .h-pair-line i { display: none; }
 }
+
+/* Chapter bar and bridges: the story's spine. The bar is zero-height so it takes no room in the flow. */
+.h-chapter-tag + h2, .h-chapter-tag + h3 { margin-block-start: 0; }
+[dir='rtl'] .h-chapter-tag { letter-spacing: 0; }
+.h-bridge { display: inline-flex; align-items: center; gap: var(--h-sp-1); margin-block-start: 3rem; font-size: var(--text-caption-size); color: var(--h-muted); text-decoration: none; transition: color var(--motion-slow) var(--motion-ease); }
+.h-bridge:hover, .h-bridge:focus-visible { color: var(--h-brand); }
+.h-chapters { display: none; }
+@media (min-width: 850px) {
+  .h-chapters { display: block; position: sticky; inset-block-start: var(--site-header-h); z-index: 30; block-size: 0; }
+  .h-chapters-bar { position: absolute; inset-inline: 0; inset-block-start: 0; block-size: 2.5rem; display: flex; align-items: center; justify-content: center; background: color-mix(in srgb, var(--h-bg) 94%, transparent); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); border-block-end: 1px solid var(--h-line); opacity: 0; visibility: hidden; transition: opacity var(--motion-slow) var(--motion-ease), visibility var(--motion-slow); }
+  .h-chapters[data-on='true'] .h-chapters-bar { opacity: 1; visibility: visible; }
+  .h-chapters ol { display: flex; gap: var(--h-sp-3); margin: 0; padding: 0; list-style: none; }
+  .h-chapters a { display: inline-flex; gap: var(--h-sp-1); padding-block: var(--h-sp-1); font-size: 0.78rem; color: var(--h-muted); text-decoration: none; }
+  .h-chapters a span { font-variant-numeric: tabular-nums; opacity: 0.7; }
+  .h-chapters a:hover, .h-chapters a[aria-current='true'] { color: var(--h-brand); }
+  .h-chapters-line { position: absolute; inset-inline-start: 0; inset-block-end: -1px; block-size: 2px; background: var(--h-brand); inline-size: calc(var(--p, 0) * 100%); }
+  .h-root :is(#problem, #setup, #daily, #platform, #trust) { scroll-margin-block-start: 2.5rem; }
+}
+@media (prefers-reduced-motion: reduce) { .h-chapters-bar, .h-bridge { transition: none; } }

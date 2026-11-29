@@ -6,7 +6,8 @@
     "placeholder": "This page is being written.",
     "demoNote": "Internal note for previews: the layout, menu and footer are final; the copy is not.",
     "switchTo": "العربية",
-    "switchLabel": "Switch language to Arabic"
+    "switchLabel": "Switch language to Arabic",
+    "backToTop": "Back to top"
   },
   "nav": {
     "label": "Main",

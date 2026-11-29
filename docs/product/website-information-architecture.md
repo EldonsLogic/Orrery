@@ -8,6 +8,7 @@ The page map, mega menu, footer, URL scheme, page templates and content rules fo
 
 ## Ground rules
 - **It describes the finished product.** The site goes public only when all modules are built, so pages carry no "coming soon" labels. Until then the site stays private: Vercel previews only, `noindex` on every page, and `robots.txt` disallowing all crawlers on previews. The public seshna.com stays the coming-soon page.
+- **Indexing rule (Eldon, 2026-11-29, a must).** The marketing site is never indexable before launch. Every page carries `noindex,nofollow` and `robots.txt` disallows all crawlers (`SITE_PUBLIC = false` in `web/marketing/src/site/config.ts`), on previews and on the `seshna-marketing.vercel.app` address alike. Indexing is reviewed and switched on only as a step of connecting the main domain (seshna.com) to this site (WEB-044): flip `SITE_PUBLIC`, allow the search crawlers in `robots.txt`, submit the sitemaps, and confirm canonical URLs point at seshna.com. Nobody turns indexing on outside that step.
 - **One site, one stack.** The design comes from the partner's interactive site (PR #416, `Website/`), ported into `web/marketing`: tokens only (ADR-0014), Cairo headings and Readex Pro body (ADR-0066), every string through next-intl, static export (ADR-0022). The home page is ported last, once the partner's version settles.
 - **Every claim is vetted.**
   - Regulatory facts carry an official source link and a "verified on" date. Facts marked UNVERIFIED in research never reach a page.

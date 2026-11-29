@@ -91,3 +91,8 @@
   .h-screen-block, .h-veil, .h-screen-zoom { transition: none; }
   .h-screen-block.lit { animation: none; }
 }
+
+/* Short windows: cap the product screen's width so its whole height fits under the header (16:10 stage plus bars). */
+@media (min-width: 961px) {
+  .h-screen-frame { inline-size: 100%; max-inline-size: max(32rem, calc((100svh - var(--site-header-h, 4.5rem) - 12.5rem) * 1.6)); justify-self: center; }
+}

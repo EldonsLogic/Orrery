@@ -78,7 +78,19 @@ export function ScreenShowcase({ kind }: { kind: 'setup' | 'daily' }) {
 
   const title = t(`${kind}.title`), description = t(`${kind}.description`);
   const heading = useGenerate<HTMLDivElement>(words(title) * 40 + words(description) * 22 + 500);
+  const frameRef = useRef<HTMLDivElement>(null);
   const choose = (id: string) => { setSelected(id); setRun((v) => v + 1); };
+  /** Clicking a story on a wide screen brings the whole product screen into view under the sticky header. */
+  const chooseAndShow = (id: string) => {
+    choose(id);
+    const frame = frameRef.current;
+    if (!frame || !window.matchMedia('(min-width: 961px)').matches) return;
+    const header = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--site-header-h')) * 16 || 72;
+    const r = frame.getBoundingClientRect();
+    if (r.top >= header && r.bottom <= window.innerHeight) return;
+    const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    window.scrollTo({ top: window.scrollY + r.top - header - 12, behavior: reduce ? 'auto' : 'smooth' });
+  };
   const ready = phase === 'ready';
   const building = phase === 'building' || ready;
 
@@ -93,7 +105,7 @@ export function ScreenShowcase({ kind }: { kind: 'setup' | 'daily' }) {
             <div className="h-intent-stories" role="group" aria-label={title.replace('\n', ' ')}>{ids.map((id) => {
               const s = scenes[id], active = id === selected;
               return (
-                <button className={`h-intent-story ${active ? 'selected' : ''}`} key={id} aria-pressed={active} data-intent={id} onClick={() => choose(id)}>
+                <button className={`h-intent-story ${active ? 'selected' : ''}`} key={id} aria-pressed={active} data-intent={id} onClick={() => chooseAndShow(id)}>
                   <div className="h-intent-label"><span>{s.label}</span><span className="h-intent-badge">{active ? <><span className={ready ? 'h-ready-dot' : 'composing-dot'} />{t(ready ? 'ui.generated' : 'ui.generating')}</> : <><Layers3 size={12} />{t('ui.chooseIntent')}</>}</span></div>
                   <h3>“{s.prompt}”</h3><p>{s.description}</p>
                 </button>
@@ -102,7 +114,7 @@ export function ScreenShowcase({ kind }: { kind: 'setup' | 'daily' }) {
             {/* Phones and tablets: the choices are compact chips; the chosen request is spelled out once here. */}
             <div className="h-intent-detail" key={selected}><b>“{scene.prompt}”</b><span>{scene.description}</span></div>
           </div>
-          <div className="h-screen-frame" data-phase={phase} data-active-intent={selected}>
+          <div ref={frameRef} className="h-screen-frame" data-phase={phase} data-active-intent={selected}>
             <div className="h-frame-bar"><span className="h-frame-dots" aria-hidden="true"><i /><i /><i /></span><span className="h-frame-status" role="status" aria-live="polite">{ready ? <Check size={12} /> : <LoaderCircle className="h-spin" size={12} />}{t(ready ? 'ui.screenReady' : 'ui.building')}</span></div>
             <div className="h-screen-stage" ref={stageRef}>
               <div className="h-screen-zoom" data-ready={ready} style={zoom}>

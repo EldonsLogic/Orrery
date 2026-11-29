@@ -26,7 +26,7 @@
 .s-typed { position: absolute; inset: 0; }
 .s-caret { display: inline-block; inline-size: 2px; block-size: 1em; margin-inline-start: 2px; vertical-align: text-bottom; background: var(--color-primary); animation: s-pulse 1s steps(2) infinite; }
 .s-card { border: 1px solid var(--site-line); border-radius: var(--radius-control); background: var(--color-background); overflow: clip; }
-.s-card-head { display: flex; justify-content: space-between; padding: var(--s-sp-1) var(--s-sp-2); border-block-end: 1px solid var(--site-line); font-size: var(--text-caption-size); font-weight: 500; text-transform: uppercase; letter-spacing: 0.06em; color: var(--site-muted); }
+.s-card-head { display: flex; justify-content: space-between; padding: var(--s-sp-1) var(--s-sp-2); border-block-end: 1px solid var(--site-line); font-size: var(--text-caption-size); font-weight: 500; letter-spacing: 0.02em; color: var(--site-muted); }
 [dir='rtl'] .s-card-head { letter-spacing: 0; }
 .s-card-tag { color: var(--color-primary); }
 .s-rows { display: grid; }

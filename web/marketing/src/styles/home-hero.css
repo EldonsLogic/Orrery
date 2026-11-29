@@ -137,3 +137,20 @@
   .h-ask { margin-block-start: 1.25rem; }
   .h-hero-base { margin-block-start: 0.75rem; }
 }
+
+/* Phones: the intro card and its controls fit the visible screen (browser bars included), e.g. iPhone Safari. */
+@media (max-width: 32.5rem) {
+  .h-hero { padding-block-start: 0.5rem; }
+  .h-slide { min-block-size: clamp(30rem, 100svh - var(--site-header-h, 4rem) - 5rem, 40rem); }
+  .h-slide-intro .h-hero-content { padding: 1.25rem 1rem; }
+  .h-hero-eyebrow { margin-block-end: 0.875rem; font-size: 0.62rem; line-height: 1.6; }
+  .h-root .h-hero-content h1 { font-size: clamp(2rem, 8.6vw, 2.6rem); letter-spacing: -0.03em; line-height: 1.15; }
+  .h-line2 { margin-block-start: 2px; }
+  .h-hero-description { margin-block-start: 0.875rem; font-size: 0.9rem; line-height: 1.6; }
+  .h-hero-actions { margin-block-start: 1.125rem; }
+  .h-hero-actions .s-btn { min-block-size: 2.75rem; }
+  .h-ask { margin-block-start: 1rem; gap: 0.5rem; }
+  .h-ask-result { font-size: 0.65rem; }
+  .h-hero-note { display: none; }
+  .h-hero-base { margin-block-start: 0.5rem; }
+}

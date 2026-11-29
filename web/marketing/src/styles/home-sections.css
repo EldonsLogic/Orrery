@@ -7,7 +7,7 @@
 .h-root .h-shift h3 { font-size: 1.45rem; line-height: 1.5; font-weight: 500; letter-spacing: -0.04em; }
 .h-root .h-trust-items h3 { font-size: 1.1rem; line-height: 1.6; font-weight: 500; letter-spacing: -0.035em; }
 .h-root .h-faq-layout > h3 { font-size: 1.55rem; line-height: 1.55; font-weight: 500; letter-spacing: -0.04em; }
-.h-root .h-closing h2 { font-size: clamp(2rem, 3.5vw, 3rem); line-height: 1.35; font-weight: 500; letter-spacing: -0.055em; }
+.h-root .h-closing h2 { font-size: clamp(2rem, 3.5vw, 3rem); line-height: 1.35; font-weight: 500; letter-spacing: -0.03em; }
 [dir='rtl'] .h-root :is(h1, h2, h3) { letter-spacing: -0.025em; line-height: 1.5; }
 .h-problem-intro > p { font-size: 1rem; line-height: 1.9; color: var(--h-muted); }
 .h-pains { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 2.875rem; margin-block-start: 3.25rem; }

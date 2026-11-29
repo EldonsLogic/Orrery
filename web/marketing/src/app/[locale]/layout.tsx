@@ -25,6 +25,7 @@ import '../../styles/site-header.css';
 import '../../styles/site-pages.css';
 import '../../styles/site-module.css';
 import '../../styles/site-product.css';
+import '../../styles/site-solution.css';
 
 export const dynamicParams = false;
 

@@ -8,6 +8,6 @@ export const ICON_NAMES = [
   'owner', 'finance', 'operations', 'team', 'growth', 'partner',
   'country', 'integrations', 'compare', 'guides', 'glossary', 'tools', 'facts', 'changelog',
   'about', 'contact', 'press', 'status', 'terms', 'privacy', 'cookies', 'data', 'network', 'rules',
-  'modules', 'solutions', 'chevron', 'menu', 'close', 'globe', 'arrow', 'external',
+  'modules', 'solutions', 'chevron', 'menu', 'close', 'globe', 'arrow', 'external', 'check',
 ] as const;
 export type IconName = (typeof ICON_NAMES)[number];

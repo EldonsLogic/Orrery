@@ -13,7 +13,7 @@ import { Reveal } from '../Reveal';
 const SECONDARY: Record<string, string> = { platform: 'how-it-works', 'how-it-works': 'sesh', sesh: 'how-it-works' };
 
 /** The Nuqta S mark as hero art: two halves slide together once, then rest. Transform only. */
-function MarkArt({ labels }: { labels: string[] }) {
+export function MarkArt({ labels }: { labels: string[] }) {
   return (
     <div className="s-art" aria-hidden="true">
       <svg viewBox="0 0 256 256" className="s-art-mark" focusable="false">

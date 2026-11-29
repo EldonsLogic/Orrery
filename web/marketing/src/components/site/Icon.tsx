@@ -1,5 +1,5 @@
 import {
-  Activity, ArrowRight, ArrowUpRight, BookOpen, BookText, Boxes, Briefcase, Calculator, CircleCheck, ChevronDown, ChartColumn,
+  Activity, ArrowRight, ArrowUpRight, Check, BookOpen, BookText, Boxes, Briefcase, Calculator, CircleCheck, ChevronDown, ChartColumn,
   Cog, Contact, Cookie, CreditCard, Factory, FileText, FolderKanban, Globe, Handshake, HardHat, History, Info, Landmark,
   Languages, LayoutGrid, Layers, ListChecks, Lock, Mail, MapPin, Megaphone, Menu, MessageCircle, Network, Newspaper, Package,
   Percent, Plug, Receipt, Scale, ScanBarcode, ShieldCheck, ShoppingBag, ShoppingCart, Sparkles, Store, Tag, TrendingUp, Truck,
@@ -16,7 +16,7 @@ const ICONS: Record<IconName, LucideIcon> = {
   owner: UserRound, finance: Calculator, operations: Workflow, team: Users, growth: TrendingUp, partner: Handshake,
   country: MapPin, integrations: Plug, compare: Scale, guides: BookText, glossary: Languages, tools: Calculator, facts: ListChecks, changelog: History,
   about: Info, contact: Mail, press: Newspaper, status: Activity, terms: FileText, privacy: Lock, cookies: Cookie, data: ShieldCheck, network: Network, rules: CircleCheck,
-  modules: Layers, solutions: Briefcase, chevron: ChevronDown, menu: Menu, close: X, globe: Globe, arrow: ArrowRight, external: ArrowUpRight,
+  modules: Layers, solutions: Briefcase, chevron: ChevronDown, menu: Menu, close: X, globe: Globe, arrow: ArrowRight, external: ArrowUpRight, check: Check,
 };
 
 /** Decorative icon: hidden from assistive tech, sized by CSS (.s-icon). */

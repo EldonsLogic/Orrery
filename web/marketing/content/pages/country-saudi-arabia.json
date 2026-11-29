@@ -1,0 +1,318 @@
+{
+  "slug": "saudi-arabia",
+  "kind": "country",
+  "en": {
+    "metaTitle": "Accounting software for Saudi Arabia | Seshna",
+    "metaDescription": "Books in SAR, Arabic invoices, VAT and zakat worksheets, ZATCA e-invoicing files and Mudad and GOSI payroll files. Seshna prepares; you file.",
+    "eyebrow": "Saudi Arabia",
+    "h1": "What does a company in Saudi Arabia need to run its books?",
+    "answer": "Books in SAR, Arabic and bilingual invoices, VAT and zakat worksheets, ZATCA e-invoicing files and payroll files for Mudad and GOSI: Seshna prepares them, and your company files and pays.",
+    "taxes": [
+      {
+        "name": "VAT",
+        "what": "Charged on most sales and recovered on purchases. Seshna keeps output and input VAT on every invoice and bill and drafts the return worksheet from the ledger. You file the return with ZATCA."
+      },
+      {
+        "name": "Zakat and income tax",
+        "what": "Saudi tax, zakat and customs are administered by ZATCA. Seshna drafts a zakat worksheet from your ledger; your accountant confirms the base and you file."
+      },
+      {
+        "name": "GOSI contributions",
+        "what": "Social insurance contributions for your employees. Seshna calculates them in payroll and generates the data; you submit through your own GOSI account."
+      },
+      {
+        "name": "Electronic invoices",
+        "what": "Saudi e-invoicing is run by ZATCA in two phases. Seshna generates invoices to ZATCA's published specifications and sends them through your own connection."
+      }
+    ],
+    "obligations": [
+      {
+        "item": "E-invoice generation (Phase 1): structured invoices that cannot be edited or deleted after issue",
+        "authority": "ZATCA",
+        "date": "Applies since 4 December 2021",
+        "sourceUrl": "https://zatca.gov.sa/en/E-Invoicing/Introduction/Pages/Roll-out-phases.aspx",
+        "verifiedOn": "2026-11-29"
+      },
+      {
+        "item": "E-invoice integration with ZATCA's Fatoora platform (Phase 2)",
+        "authority": "ZATCA",
+        "date": "In waves from 1 January 2023; ZATCA notifies businesses at least six months ahead",
+        "sourceUrl": "https://zatca.gov.sa/en/E-Invoicing/Introduction/Pages/Roll-out-phases.aspx",
+        "verifiedOn": "2026-11-29"
+      },
+      {
+        "item": "Wave 25 integration for businesses with VAT-subject revenue above SAR 187,500 in 2022, 2023, 2024 or 2025 that ZATCA notifies",
+        "authority": "ZATCA",
+        "date": "No later than 1 February 2027",
+        "sourceUrl": "https://zatca.gov.sa/en/MediaCenter/News/Pages/Wave25-E-invoicing.aspx",
+        "verifiedOn": "2026-11-29"
+      },
+      {
+        "item": "VAT returns filed with ZATCA, monthly or quarterly depending on your business",
+        "authority": "ZATCA",
+        "date": "",
+        "sourceUrl": "https://zatca.gov.sa/en/MediaCenter/News/Pages/default.aspx",
+        "verifiedOn": "2026-11-29"
+      },
+      {
+        "item": "Wage files submitted through the Mudad platform under the Wage Protection Program",
+        "authority": "Ministry of Human Resources and Social Development",
+        "date": "",
+        "sourceUrl": "https://www.hrsd.gov.sa/en/media-center/news/36125100",
+        "verifiedOn": "2026-11-29"
+      },
+      {
+        "item": "GOSI annuity contributions for Saudi employees: 18% of wage, split 9% employer and 9% employee",
+        "authority": "GOSI",
+        "date": "",
+        "sourceUrl": "https://www.gosi.gov.sa/GOSIOnline/Annuity&locale=en_US",
+        "verifiedOn": "2026-11-29"
+      }
+    ],
+    "covers": [
+      {
+        "module": "accounting",
+        "text": "Ledger in SAR with Arabic and English names stored side by side."
+      },
+      {
+        "module": "e-invoicing",
+        "text": "Phase 1 and Phase 2 invoices generated to ZATCA's specifications, with your wave date kept as a company setting."
+      },
+      {
+        "module": "tax",
+        "text": "VAT return worksheet and zakat worksheet drafted from the ledger, with every figure traceable to its entries."
+      },
+      {
+        "module": "payroll",
+        "text": "Salary files for Mudad and the data for GOSI, calculated by code from each employee's contract."
+      },
+      {
+        "module": "banking",
+        "text": "Bank feeds matched to invoices and bills, with the differences shown."
+      },
+      {
+        "module": "reports",
+        "text": "Reports and exports your accountant can open, in Arabic or English."
+      }
+    ],
+    "youDo": [
+      "Register with ZATCA and onboard your invoicing units on the Fatoora portal.",
+      "Review and file your VAT and zakat returns, and pay what is due.",
+      "Submit wage files through your own Mudad account and pay GOSI.",
+      "Approve every invoice, posting and payment that Sesh drafts.",
+      "Keep your accountant in the loop on tax positions."
+    ],
+    "setup": [
+      {
+        "title": "Describe your business",
+        "body": "Tell Sesh in Arabic or English what you sell, how many branches and staff you have, and how you invoice. Sesh drafts your first setup from your answers."
+      },
+      {
+        "title": "Review the Saudi setup",
+        "body": "Seshna proposes your chart of accounts, VAT settings, payroll rules and e-invoicing settings. You review each part and approve it before anything is used."
+      },
+      {
+        "title": "Bring your data",
+        "body": "Import customers, suppliers, products and opening balances from your current system. Seshna shows every row it could not read, so nothing is dropped silently."
+      },
+      {
+        "title": "Run a simulated month",
+        "body": "Run one month of your own transactions through the new books. Code computes every figure and every difference from your old numbers is listed for you to check."
+      },
+      {
+        "title": "Connect your own accounts",
+        "body": "Link your bank and your ZATCA, Mudad and GOSI accounts. Seshna submits only through the connections your company owns."
+      }
+    ],
+    "goLive": [
+      "Your wave date is set in company settings and the readiness check shows no open items.",
+      "You have completed onboarding of your invoicing units on the Fatoora portal.",
+      "Opening balances match your last trial balance.",
+      "A person has reviewed the simulated month and signed it off.",
+      "Roles are set: who drafts, who approves, who files."
+    ],
+    "faq": [
+      {
+        "q": "Does Seshna submit invoices to ZATCA for me?",
+        "a": "Seshna generates e-invoices to ZATCA's published specifications and sends them through the Fatoora connection your company sets up. Your company registers, integrates by its wave date and keeps the invoices."
+      },
+      {
+        "q": "Which e-invoicing wave is my business in?",
+        "a": "ZATCA notifies each business. Wave 25 covers businesses with VAT-subject revenue above SAR 187,500, with integration no later than 1 February 2027. Later waves are notified at least six months ahead. Enter your date in company settings."
+      },
+      {
+        "q": "Does Seshna file my VAT return or zakat?",
+        "a": "No. Seshna provides the data, draft worksheets and exports. Your company or its accountant files and pays on the authority's portal."
+      },
+      {
+        "q": "Can I issue invoices in Arabic?",
+        "a": "Yes. Seshna issues Arabic and bilingual invoices, and stores Arabic and English names and addresses as separate fields."
+      },
+      {
+        "q": "How does payroll work with Mudad and GOSI?",
+        "a": "Code calculates pay and contributions from each contract. Seshna generates the wage file and the GOSI data, and you submit them through your own accounts."
+      },
+      {
+        "q": "Where do the rules in Seshna come from?",
+        "a": "Each rate and rule ships as versioned code with an official source, or it stays switched off until one exists. Check the authority's site for current rules."
+      }
+    ]
+  },
+  "ar": {
+    "metaTitle": "برنامج محاسبة للسعودية | Seshna",
+    "metaDescription": "دفاتر بالريال السعودي وفواتير عربية ونماذج القيمة المضافة والزكاة وملفات الفوترة الإلكترونية وملفات رواتب مداد والتأمينات. Seshna تجهّز وأنت تقدّم.",
+    "eyebrow": "المملكة العربية السعودية",
+    "h1": "ماذا تحتاج الشركة في السعودية لتدير دفاترها؟",
+    "answer": "دفاتر بالريال السعودي وفواتير عربية وثنائية اللغة ونماذج القيمة المضافة والزكاة وملفات الفوترة الإلكترونية لـ ZATCA وملفات الرواتب لمداد والتأمينات الاجتماعية: <bdi>Seshna</bdi> تجهّزها، وشركتك هي التي تقدّم وتسدّد.",
+    "taxes": [
+      {
+        "name": "ضريبة القيمة المضافة",
+        "what": "تُفرض على معظم المبيعات وتُسترد على المشتريات. <bdi>Seshna</bdi> تسجّل ضريبة المخرجات والمدخلات على كل فاتورة وكل فاتورة شراء وتجهّز نموذج الإقرار من الدفتر. تقدّم الإقرار أنت إلى ZATCA."
+      },
+      {
+        "name": "الزكاة وضريبة الدخل",
+        "what": "تتولى ZATCA إدارة الضريبة والزكاة والجمارك في السعودية. <bdi>Seshna</bdi> تجهّز نموذج الزكاة من دفترك، ويؤكد محاسبك الوعاء وتقدّم أنت الإقرار."
+      },
+      {
+        "name": "اشتراكات التأمينات الاجتماعية (GOSI)",
+        "what": "اشتراكات التأمينات الاجتماعية لموظفيك. <bdi>Seshna</bdi> تحسبها في الرواتب وتولّد البيانات، وترفعها أنت من حسابك في GOSI."
+      },
+      {
+        "name": "الفواتير الإلكترونية",
+        "what": "تدير ZATCA الفوترة الإلكترونية على مرحلتين. <bdi>Seshna</bdi> تولّد الفواتير وفق مواصفات ZATCA المنشورة وترسلها عبر اتصال شركتك."
+      }
+    ],
+    "obligations": [
+      {
+        "item": "إصدار الفاتورة الإلكترونية (المرحلة الأولى): فواتير منظّمة لا يمكن تعديلها أو حذفها بعد الإصدار",
+        "authority": "ZATCA",
+        "date": "تُطبَّق منذ 4 ديسمبر 2021",
+        "sourceUrl": "https://zatca.gov.sa/en/E-Invoicing/Introduction/Pages/Roll-out-phases.aspx",
+        "verifiedOn": "2026-11-29"
+      },
+      {
+        "item": "ربط الفاتورة الإلكترونية بمنصة فاتورة لدى ZATCA (المرحلة الثانية)",
+        "authority": "ZATCA",
+        "date": "على موجات ابتداءً من 1 يناير 2023، وتُخطر ZATCA المنشآت قبل ستة أشهر على الأقل",
+        "sourceUrl": "https://zatca.gov.sa/en/E-Invoicing/Introduction/Pages/Roll-out-phases.aspx",
+        "verifiedOn": "2026-11-29"
+      },
+      {
+        "item": "الربط ضمن الموجة 25 للمنشآت التي تجاوزت إيراداتها الخاضعة للضريبة 187,500 ريال في 2022 أو 2023 أو 2024 أو 2025 وتُخطرها ZATCA",
+        "authority": "ZATCA",
+        "date": "في موعد أقصاه 1 فبراير 2027",
+        "sourceUrl": "https://zatca.gov.sa/en/MediaCenter/News/Pages/Wave25-E-invoicing.aspx",
+        "verifiedOn": "2026-11-29"
+      },
+      {
+        "item": "تقديم إقرارات ضريبة القيمة المضافة إلى ZATCA، شهريًا أو ربع سنويًا بحسب نشاطك",
+        "authority": "ZATCA",
+        "date": "",
+        "sourceUrl": "https://zatca.gov.sa/en/MediaCenter/News/Pages/default.aspx",
+        "verifiedOn": "2026-11-29"
+      },
+      {
+        "item": "رفع ملفات الأجور عبر منصة مداد ضمن برنامج حماية الأجور",
+        "authority": "وزارة الموارد البشرية والتنمية الاجتماعية",
+        "date": "",
+        "sourceUrl": "https://www.hrsd.gov.sa/en/media-center/news/36125100",
+        "verifiedOn": "2026-11-29"
+      },
+      {
+        "item": "اشتراكات المعاشات في GOSI للموظفين السعوديين: 18% من الأجر، 9% على صاحب العمل و9% على الموظف",
+        "authority": "GOSI",
+        "date": "",
+        "sourceUrl": "https://www.gosi.gov.sa/GOSIOnline/Annuity&locale=en_US",
+        "verifiedOn": "2026-11-29"
+      }
+    ],
+    "covers": [
+      {
+        "module": "accounting",
+        "text": "دفتر بالريال السعودي مع حفظ الأسماء العربية والإنجليزية جنبًا إلى جنب."
+      },
+      {
+        "module": "e-invoicing",
+        "text": "فواتير المرحلتين الأولى والثانية وفق مواصفات ZATCA، مع حفظ موعد موجتك كإعداد للشركة."
+      },
+      {
+        "module": "tax",
+        "text": "نموذج إقرار ضريبة القيمة المضافة ونموذج الزكاة يُجهَّزان من الدفتر، وكل رقم يمكن تتبّعه إلى قيوده."
+      },
+      {
+        "module": "payroll",
+        "text": "ملفات الرواتب لمداد وبيانات GOSI، يحسبها الكود من عقد كل موظف."
+      },
+      {
+        "module": "banking",
+        "text": "كشوف البنك تُطابَق مع الفواتير، وتُعرض الفروقات."
+      },
+      {
+        "module": "reports",
+        "text": "تقارير وملفات تصدير يفتحها محاسبك بالعربية أو الإنجليزية."
+      }
+    ],
+    "youDo": [
+      "تسجّل في ZATCA وتربط وحدات الفوترة لديك عبر منصة فاتورة.",
+      "تراجع إقرارات ضريبة القيمة المضافة والزكاة وتقدّمها وتسدّد المستحق.",
+      "ترفع ملفات الأجور من حسابك في مداد وتسدّد اشتراكات GOSI.",
+      "توافق على كل فاتورة وقيد ودفعة تصيغها <bdi>Sesh</bdi>.",
+      "تُبقي محاسبك على اطلاع بالمواقف الضريبية."
+    ],
+    "setup": [
+      {
+        "title": "صِف نشاطك",
+        "body": "أخبر <bdi>Sesh</bdi> بالعربية أو الإنجليزية بما تبيعه وعدد فروعك وموظفيك وكيف تصدر فواتيرك. يصيغ <bdi>Sesh</bdi> إعدادك الأول من إجاباتك."
+      },
+      {
+        "title": "راجع الإعداد السعودي",
+        "body": "تقترح <bdi>Seshna</bdi> دليل حساباتك وإعدادات ضريبة القيمة المضافة وقواعد الرواتب وإعدادات الفوترة الإلكترونية. تراجع كل جزء وتوافق عليه قبل استخدامه."
+      },
+      {
+        "title": "أحضر بياناتك",
+        "body": "استورد العملاء والموردين والمنتجات والأرصدة الافتتاحية من نظامك الحالي. تعرض النظام كل صف تعذّرت قراءته حتى لا يُحذف شيء بصمت."
+      },
+      {
+        "title": "شغّل شهرًا تجريبيًا",
+        "body": "شغّل شهرًا من معاملاتك الفعلية على الدفاتر الجديدة. يحسب الكود كل رقم، وتُعرض كل فروقات عن أرقامك القديمة لتراجعها."
+      },
+      {
+        "title": "اربط حساباتك",
+        "body": "اربط حسابك البنكي وحساباتك في ZATCA ومداد وGOSI. لا ترسل <bdi>Seshna</bdi> إلا عبر الاتصالات التي تملكها شركتك."
+      }
+    ],
+    "goLive": [
+      "موعد موجتك محدد في إعدادات الشركة ولا توجد بنود مفتوحة في فحص الجاهزية.",
+      "أنهيت ربط وحدات الفوترة لديك عبر منصة فاتورة.",
+      "الأرصدة الافتتاحية تطابق آخر ميزان مراجعة لديك.",
+      "راجع شخص الشهر التجريبي ووافق عليه.",
+      "الأدوار محددة: من يصيغ ومن يوافق ومن يقدّم."
+    ],
+    "faq": [
+      {
+        "q": "هل ترسل <bdi>Seshna</bdi> فواتيري إلى ZATCA عني؟",
+        "a": "<bdi>Seshna</bdi> تولّد الفواتير الإلكترونية وفق مواصفات ZATCA المنشورة وترسلها عبر اتصال منصة فاتورة الذي تُعدّه شركتك. شركتك تسجّل وتربط في موعد موجتها وتحتفظ بالفواتير."
+      },
+      {
+        "q": "في أي موجة من موجات الفوترة الإلكترونية تقع منشأتي؟",
+        "a": "تخطر ZATCA كل منشأة. تشمل الموجة 25 المنشآت التي تجاوزت إيراداتها الخاضعة للضريبة 187,500 ريال، على أن يتم الربط في موعد أقصاه 1 فبراير 2027. وتُخطَر الموجات اللاحقة قبل ستة أشهر على الأقل. أدخل موعدك في إعدادات الشركة."
+      },
+      {
+        "q": "هل تقدّم <bdi>Seshna</bdi> إقرار الضريبة أو الزكاة عني؟",
+        "a": "لا. <bdi>Seshna</bdi> توفّر البيانات ونماذج المسودات وملفات التصدير. شركتك أو محاسبها يقدّم ويسدّد عبر بوابة الجهة."
+      },
+      {
+        "q": "هل أستطيع إصدار فواتير بالعربية؟",
+        "a": "نعم. تصدر <bdi>Seshna</bdi> فواتير عربية وثنائية اللغة، وتحفظ الأسماء والعناوين بالعربية والإنجليزية في حقول منفصلة."
+      },
+      {
+        "q": "كيف تعمل الرواتب مع مداد وGOSI؟",
+        "a": "يحسب الكود الأجور والاشتراكات من كل عقد. تولّد <bdi>Seshna</bdi> ملف الأجور وبيانات GOSI، وترفعها أنت من حساباتك."
+      },
+      {
+        "q": "من أين تأتي القواعد داخل <bdi>Seshna</bdi>؟",
+        "a": "كل نسبة وقاعدة تأتي ككود له إصدارات ومصدر رسمي، أو تبقى معطّلة حتى يتوفر المصدر. راجع موقع الجهة الرسمية للاطلاع على القواعد الحالية."
+      }
+    ]
+  }
+}

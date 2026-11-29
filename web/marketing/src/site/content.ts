@@ -26,6 +26,25 @@ export interface ProductCopy {
   metaTitle: string; metaDescription: string; h1: string; answer: string;
   sections: { heading: string; body: string }[];
 }
+export interface SolutionCopy {
+  metaTitle: string; metaDescription: string; eyebrow: string; h1: string; answer: string;
+  blueprint: { intro: string; modules: { slug: string; why: string }[] };
+  monthInLife: { title: string; body: string }[];
+  sectorRules: string[];
+  beforeGoLive: string[];
+  example: { title: string; rows: Row[] };
+  faq: { q: string; a: string }[];
+}
+export interface CountryCopy {
+  metaTitle: string; metaDescription: string; eyebrow: string; h1: string; answer: string;
+  taxes: { name: string; localName?: string; what: string }[];
+  obligations: { item: string; authority: string; date?: string; sourceUrl: string; verifiedOn: string }[];
+  covers: { module: string; text: string }[];
+  youDo: string[];
+  setup: { title: string; body: string }[];
+  goLive: string[];
+  faq: { q: string; a: string }[];
+}
 export interface PageFile<T> { slug: string; en: T; ar: T }
 
 // The build runs in web/marketing, the workspace test runner in web/, and a dev server may start from the repo root.
@@ -45,5 +64,19 @@ export function readPageFile<T>(slug: string): PageFile<T> | undefined {
   return cache.get(slug) as PageFile<T>;
 }
 
-export const getCopy = <T extends ModuleCopy | ProductCopy>(slug: string, locale: Locale): T | undefined => readPageFile<T>(slug)?.[locale];
+/** The copy file (without .json) behind a page path. Slugs can collide (modules/manufacturing and solutions/manufacturing),
+ *  so pages are resolved by path, never by bare slug. */
+export function copyFileFor(pagePath: string): string | undefined {
+  const slug = pagePath.split('/').pop() ?? pagePath;
+  if (pagePath.startsWith('modules/') || (PRODUCT_SLUGS as readonly string[]).includes(pagePath) || pagePath === 'accountants') return slug;
+  if (pagePath === 'solutions/manufacturing') return 'solution-manufacturing';
+  if (pagePath.startsWith('solutions/')) return slug;
+  if (pagePath.startsWith('countries/')) return `country-${slug}`;
+  return undefined;
+}
+
+export const getCopy = <T>(pagePath: string, locale: Locale): T | undefined => {
+  const file = copyFileFor(pagePath);
+  return file ? readPageFile<T>(file)?.[locale] : undefined;
+};
 export const contentSlugs = () => readdirSync(CONTENT_DIR).filter((f) => f.endsWith('.json')).map((f) => f.slice(0, -5));

@@ -1,0 +1,318 @@
+{
+  "slug": "united-arab-emirates",
+  "kind": "country",
+  "en": {
+    "metaTitle": "Accounting software for the UAE | Seshna",
+    "metaDescription": "Books in AED, VAT and corporate tax worksheets, e-invoices for your accredited service provider and Wages Protection System payroll. You file and pay.",
+    "eyebrow": "United Arab Emirates",
+    "h1": "What does a company in the UAE need to run its books?",
+    "answer": "Books in AED, VAT and corporate tax worksheets, e-invoice data for the accredited service provider you appoint, and wage data for the Wages Protection System: Seshna prepares them, and your company files and pays.",
+    "taxes": [
+      {
+        "name": "VAT",
+        "what": "Administered by the Federal Tax Authority. Seshna keeps VAT on every invoice and bill and drafts the return worksheet from the ledger. You file the return with the FTA."
+      },
+      {
+        "name": "Corporate tax",
+        "what": "Administered by the FTA. Seshna drafts a taxable income worksheet from your ledger; your accountant reviews it and you file."
+      },
+      {
+        "name": "End-of-service gratuity",
+        "what": "A statutory payroll obligation under UAE labour law. Seshna accrues it from each employee's contract and start date, calculated by code."
+      },
+      {
+        "name": "Electronic invoices",
+        "what": "UAE e-invoicing runs through accredited service providers on the Peppol network, with data reported to the FTA. Seshna prepares the invoice data for the provider you appoint."
+      }
+    ],
+    "obligations": [
+      {
+        "item": "VAT at the standard 5% rate; registration is mandatory above AED 375,000 and voluntary from AED 187,500 (taxable supplies and imports)",
+        "authority": "Federal Tax Authority",
+        "date": "",
+        "sourceUrl": "https://tax.gov.ae/en/taxes/Vat/vat.topics/registration.for.vat.aspx",
+        "verifiedOn": "2026-11-29"
+      },
+      {
+        "item": "Corporate tax: 0% on taxable income up to AED 375,000 and 9% above",
+        "authority": "Federal Tax Authority and Ministry of Finance",
+        "date": "",
+        "sourceUrl": "https://mof.gov.ae/en/news/ministry-of-finance-confirms-applicable-taxable-income-threshold-for-corporate-tax-abu-dhabi-uae/",
+        "verifiedOn": "2026-11-29"
+      },
+      {
+        "item": "E-invoicing for businesses with revenue of AED 50,000,000 or more: appoint an accredited service provider, then implement",
+        "authority": "Ministry of Finance and Federal Tax Authority",
+        "date": "Appoint by 30 October 2026; implement by 1 January 2027",
+        "sourceUrl": "https://tax.gov.ae/en/media.centre/news/federal.tax.authority.calls.on.persons.subject.to.einvoicing.to.comply.wit.the.prescribed.legal.deadlines.and.avoid.administrative.penalties.aspx",
+        "verifiedOn": "2026-11-29"
+      },
+      {
+        "item": "E-invoicing for businesses below AED 50,000,000 revenue: appoint an accredited service provider, then implement",
+        "authority": "Ministry of Finance and Federal Tax Authority",
+        "date": "Appoint by 31 March 2027; implement by 1 July 2027",
+        "sourceUrl": "https://mof.gov.ae/en/news/ministry-of-finance-announces-the-issuance-of-two-ministerial-decisions-on-the-scope-of-obligations-and-the-timelines-for-implementing-the-electronic-invoicing-system-2/",
+        "verifiedOn": "2026-11-29"
+      },
+      {
+        "item": "Wages paid through the Wages Protection System, via banks, exchange houses or institutions the UAE Central Bank authorises",
+        "authority": "UAE Central Bank and Ministry of Human Resources and Emiratisation",
+        "date": "Previous month's salaries due on the 1st of each Gregorian month",
+        "sourceUrl": "https://u.ae/en/information-and-services/jobs/Sector-of-employment/employment-in-the-private-sector/payment-of-wages",
+        "verifiedOn": "2026-11-29"
+      },
+      {
+        "item": "End-of-service gratuity under Article 51 of Federal Decree-Law 33 of 2021: 21 days of basic pay per year for the first five years and 30 days per year after, for full-time workers with at least one year of service",
+        "authority": "Ministry of Human Resources and Emiratisation",
+        "date": "",
+        "sourceUrl": "https://u.ae/en/information-and-services/jobs/Sector-of-employment/employment-in-the-private-sector/end-of-service-benefits-for-employees-in-the-private-sector",
+        "verifiedOn": "2026-11-29"
+      }
+    ],
+    "covers": [
+      {
+        "module": "accounting",
+        "text": "Ledger in AED with Arabic and English names side by side."
+      },
+      {
+        "module": "e-invoicing",
+        "text": "Invoice data prepared in the UAE PINT framework format and handed to the accredited service provider you appoint."
+      },
+      {
+        "module": "tax",
+        "text": "VAT and corporate tax worksheets drafted from the ledger, with every figure traceable to its entries."
+      },
+      {
+        "module": "payroll",
+        "text": "Wage data for the Wages Protection System and gratuity accruals, calculated by code from each contract."
+      },
+      {
+        "module": "banking",
+        "text": "Bank feeds matched to invoices and bills, with the differences shown."
+      },
+      {
+        "module": "sales",
+        "text": "Quotes, orders and invoices that carry the tax details your provider needs."
+      }
+    ],
+    "youDo": [
+      "Appoint an accredited service provider from the list the Ministry of Finance publishes, and register with the FTA.",
+      "Review and file your VAT and corporate tax returns, and pay what is due.",
+      "Pay wages through the Wages Protection System via your bank or authorised institution.",
+      "Approve every invoice, posting and payment that Sesh drafts.",
+      "Keep your accountant in the loop on tax positions."
+    ],
+    "setup": [
+      {
+        "title": "Describe your business",
+        "body": "Tell Sesh in Arabic or English what you sell, how many branches and staff you have, and how you invoice. Sesh drafts your first setup from your answers."
+      },
+      {
+        "title": "Review the UAE setup",
+        "body": "Seshna proposes your chart of accounts, VAT settings, gratuity rules and e-invoicing settings. You review each part and approve it before anything is used."
+      },
+      {
+        "title": "Bring your data",
+        "body": "Import customers, suppliers, products and opening balances from your current system. Seshna shows every row it could not read, so nothing is dropped silently."
+      },
+      {
+        "title": "Run a simulated month",
+        "body": "Run one month of your own transactions through the new books. Code computes every figure and every difference from your old numbers is listed for you to check."
+      },
+      {
+        "title": "Connect your provider and bank",
+        "body": "Link your bank and the accredited service provider you appoint. Seshna passes invoice data only through connections your company owns."
+      }
+    ],
+    "goLive": [
+      "Your accredited service provider is appointed and connected by your company.",
+      "Your VAT registration details and tax settings are entered and reviewed.",
+      "Opening balances match your last trial balance.",
+      "A person has reviewed the simulated month and signed it off.",
+      "Roles are set: who drafts, who approves, who files."
+    ],
+    "faq": [
+      {
+        "q": "Is Seshna an accredited service provider?",
+        "a": "No. Seshna is designed to work through the accredited service provider your company appoints, from the list the Ministry of Finance publishes. Seshna prepares the invoice data; your provider exchanges it on the network and reports to the FTA."
+      },
+      {
+        "q": "Which e-invoicing dates apply to my business?",
+        "a": "Businesses with revenue of AED 50,000,000 or more implement from 1 January 2027. Smaller businesses implement from 1 July 2027. A voluntary pilot is available for businesses that are ready."
+      },
+      {
+        "q": "Does the UAE system cover all invoices?",
+        "a": "The system covers business-to-business and business-to-government invoices, with exclusions. Voluntary use is allowed even for businesses outside its scope."
+      },
+      {
+        "q": "Does Seshna file my VAT or corporate tax return?",
+        "a": "No. Seshna provides the data, draft worksheets and exports. Your company or its accountant files and pays on the FTA's portal."
+      },
+      {
+        "q": "How does payroll work with the Wages Protection System?",
+        "a": "Code calculates pay and gratuity from each contract. Seshna generates the wage data and your company pays through its bank or authorised institution."
+      },
+      {
+        "q": "Where do the rules in Seshna come from?",
+        "a": "Each rate and rule ships as versioned code with an official source, or it stays switched off until one exists. Check the authority's site for current rules."
+      }
+    ]
+  },
+  "ar": {
+    "metaTitle": "برنامج محاسبة للإمارات | Seshna",
+    "metaDescription": "دفاتر بالدرهم ونماذج ضريبة القيمة المضافة وضريبة الشركات وفواتير إلكترونية لمزوّد الخدمة المعتمد ورواتب نظام حماية الأجور. أنت تقدّم وتسدّد.",
+    "eyebrow": "الإمارات العربية المتحدة",
+    "h1": "ماذا تحتاج الشركة في الإمارات لتدير دفاترها؟",
+    "answer": "دفاتر بالدرهم ونماذج ضريبة القيمة المضافة وضريبة الشركات وبيانات الفواتير الإلكترونية لمزوّد الخدمة المعتمد الذي تعيّنه وبيانات الأجور لنظام حماية الأجور: <bdi>Seshna</bdi> تجهّزها، وشركتك هي التي تقدّم وتسدّد.",
+    "taxes": [
+      {
+        "name": "ضريبة القيمة المضافة",
+        "what": "تديرها الهيئة الاتحادية للضرائب (FTA). <bdi>Seshna</bdi> تسجّل الضريبة على كل فاتورة وكل فاتورة شراء وتجهّز نموذج الإقرار من الدفتر. تقدّم الإقرار أنت إلى FTA."
+      },
+      {
+        "name": "ضريبة الشركات",
+        "what": "تديرها FTA. <bdi>Seshna</bdi> تجهّز نموذج الدخل الخاضع للضريبة من دفترك، ويراجعه محاسبك وتقدّم أنت الإقرار."
+      },
+      {
+        "name": "مكافأة نهاية الخدمة",
+        "what": "التزام نظامي في الرواتب بموجب قانون العمل الإماراتي. <bdi>Seshna</bdi> تحتسب المخصص من عقد كل موظف وتاريخ مباشرته، ويحسبه الكود."
+      },
+      {
+        "name": "الفواتير الإلكترونية",
+        "what": "تعمل الفوترة الإلكترونية في الإمارات عبر مزوّدي خدمة معتمدين على شبكة Peppol، وتُرفع البيانات إلى FTA. <bdi>Seshna</bdi> تجهّز بيانات الفاتورة للمزوّد الذي تعيّنه."
+      }
+    ],
+    "obligations": [
+      {
+        "item": "ضريبة القيمة المضافة بالنسبة الأساسية 5%؛ التسجيل إلزامي فوق 375,000 درهم واختياري من 187,500 درهم (التوريدات الخاضعة للضريبة والواردات)",
+        "authority": "الهيئة الاتحادية للضرائب",
+        "date": "",
+        "sourceUrl": "https://tax.gov.ae/en/taxes/Vat/vat.topics/registration.for.vat.aspx",
+        "verifiedOn": "2026-11-29"
+      },
+      {
+        "item": "ضريبة الشركات: 0% على الدخل الخاضع للضريبة حتى 375,000 درهم و9% على ما يزيد",
+        "authority": "الهيئة الاتحادية للضرائب ووزارة المالية",
+        "date": "",
+        "sourceUrl": "https://mof.gov.ae/en/news/ministry-of-finance-confirms-applicable-taxable-income-threshold-for-corporate-tax-abu-dhabi-uae/",
+        "verifiedOn": "2026-11-29"
+      },
+      {
+        "item": "الفوترة الإلكترونية للمنشآت التي تبلغ إيراداتها 50,000,000 درهم أو أكثر: تعيين مزوّد خدمة معتمد ثم التطبيق",
+        "authority": "وزارة المالية والهيئة الاتحادية للضرائب",
+        "date": "التعيين بحلول 30 أكتوبر 2026؛ التطبيق بحلول 1 يناير 2027",
+        "sourceUrl": "https://tax.gov.ae/en/media.centre/news/federal.tax.authority.calls.on.persons.subject.to.einvoicing.to.comply.wit.the.prescribed.legal.deadlines.and.avoid.administrative.penalties.aspx",
+        "verifiedOn": "2026-11-29"
+      },
+      {
+        "item": "الفوترة الإلكترونية للمنشآت التي تقل إيراداتها عن 50,000,000 درهم: تعيين مزوّد خدمة معتمد ثم التطبيق",
+        "authority": "وزارة المالية والهيئة الاتحادية للضرائب",
+        "date": "التعيين بحلول 31 مارس 2027؛ التطبيق بحلول 1 يوليو 2027",
+        "sourceUrl": "https://mof.gov.ae/en/news/ministry-of-finance-announces-the-issuance-of-two-ministerial-decisions-on-the-scope-of-obligations-and-the-timelines-for-implementing-the-electronic-invoicing-system-2/",
+        "verifiedOn": "2026-11-29"
+      },
+      {
+        "item": "دفع الأجور عبر نظام حماية الأجور، من خلال البنوك أو شركات الصرافة أو المؤسسات التي يرخّص لها المصرف المركزي",
+        "authority": "المصرف المركزي ووزارة الموارد البشرية والتوطين",
+        "date": "رواتب الشهر السابق تُستحق في اليوم الأول من كل شهر ميلادي",
+        "sourceUrl": "https://u.ae/en/information-and-services/jobs/Sector-of-employment/employment-in-the-private-sector/payment-of-wages",
+        "verifiedOn": "2026-11-29"
+      },
+      {
+        "item": "مكافأة نهاية الخدمة وفق المادة 51 من المرسوم بقانون اتحادي رقم 33 لسنة 2021: 21 يومًا من الأجر الأساسي عن كل سنة من السنوات الخمس الأولى و30 يومًا عن كل سنة بعدها، للعامل بدوام كامل الذي أمضى سنة على الأقل",
+        "authority": "وزارة الموارد البشرية والتوطين",
+        "date": "",
+        "sourceUrl": "https://u.ae/en/information-and-services/jobs/Sector-of-employment/employment-in-the-private-sector/end-of-service-benefits-for-employees-in-the-private-sector",
+        "verifiedOn": "2026-11-29"
+      }
+    ],
+    "covers": [
+      {
+        "module": "accounting",
+        "text": "دفتر بالدرهم مع حفظ الأسماء العربية والإنجليزية جنبًا إلى جنب."
+      },
+      {
+        "module": "e-invoicing",
+        "text": "بيانات الفاتورة تُجهَّز بصيغة إطار UAE PINT وتُسلَّم لمزوّد الخدمة المعتمد الذي تعيّنه."
+      },
+      {
+        "module": "tax",
+        "text": "نماذج ضريبة القيمة المضافة وضريبة الشركات تُجهَّز من الدفتر، وكل رقم يمكن تتبّعه إلى قيوده."
+      },
+      {
+        "module": "payroll",
+        "text": "بيانات الأجور لنظام حماية الأجور ومخصصات نهاية الخدمة، يحسبها الكود من كل عقد."
+      },
+      {
+        "module": "banking",
+        "text": "كشوف البنك تُطابَق مع الفواتير، وتُعرض الفروقات."
+      },
+      {
+        "module": "sales",
+        "text": "عروض أسعار وطلبات وفواتير تحمل البيانات الضريبية التي يحتاجها مزوّدك."
+      }
+    ],
+    "youDo": [
+      "تعيّن مزوّد خدمة معتمدًا من القائمة التي تنشرها وزارة المالية وتسجّل لدى FTA.",
+      "تراجع إقرارات ضريبة القيمة المضافة وضريبة الشركات وتقدّمها وتسدّد المستحق.",
+      "تدفع الأجور عبر نظام حماية الأجور من خلال بنكك أو المؤسسة المرخّصة.",
+      "توافق على كل فاتورة وقيد ودفعة تصيغها <bdi>Sesh</bdi>.",
+      "تُبقي محاسبك على اطلاع بالمواقف الضريبية."
+    ],
+    "setup": [
+      {
+        "title": "صِف نشاطك",
+        "body": "أخبر <bdi>Sesh</bdi> بالعربية أو الإنجليزية بما تبيعه وعدد فروعك وموظفيك وكيف تصدر فواتيرك. يصيغ <bdi>Sesh</bdi> إعدادك الأول من إجاباتك."
+      },
+      {
+        "title": "راجع الإعداد الإماراتي",
+        "body": "تقترح <bdi>Seshna</bdi> دليل حساباتك وإعدادات ضريبة القيمة المضافة وقواعد نهاية الخدمة وإعدادات الفوترة الإلكترونية. تراجع كل جزء وتوافق عليه قبل استخدامه."
+      },
+      {
+        "title": "أحضر بياناتك",
+        "body": "استورد العملاء والموردين والمنتجات والأرصدة الافتتاحية من نظامك الحالي. تعرض النظام كل صف تعذّرت قراءته حتى لا يُحذف شيء بصمت."
+      },
+      {
+        "title": "شغّل شهرًا تجريبيًا",
+        "body": "شغّل شهرًا من معاملاتك الفعلية على الدفاتر الجديدة. يحسب الكود كل رقم، وتُعرض كل فروقات عن أرقامك القديمة لتراجعها."
+      },
+      {
+        "title": "اربط مزوّدك وبنكك",
+        "body": "اربط حسابك البنكي ومزوّد الخدمة المعتمد الذي تعيّنه. لا تمرّر <bdi>Seshna</bdi> بيانات الفواتير إلا عبر اتصالات تملكها شركتك."
+      }
+    ],
+    "goLive": [
+      "عيّنت شركتك مزوّد الخدمة المعتمد وربطته.",
+      "أُدخلت بيانات تسجيلك في ضريبة القيمة المضافة وإعداداتك الضريبية وروجعت.",
+      "الأرصدة الافتتاحية تطابق آخر ميزان مراجعة لديك.",
+      "راجع شخص الشهر التجريبي ووافق عليه.",
+      "الأدوار محددة: من يصيغ ومن يوافق ومن يقدّم."
+    ],
+    "faq": [
+      {
+        "q": "هل <bdi>Seshna</bdi> مزوّد خدمة معتمد؟",
+        "a": "لا. صُمّمت <bdi>Seshna</bdi> لتعمل عبر مزوّد الخدمة المعتمد الذي تعيّنه شركتك من القائمة التي تنشرها وزارة المالية. <bdi>Seshna</bdi> تجهّز بيانات الفاتورة، ويتبادلها مزوّدك على الشبكة ويرفع بياناتها إلى FTA."
+      },
+      {
+        "q": "ما مواعيد الفوترة الإلكترونية التي تنطبق على منشأتي؟",
+        "a": "المنشآت التي تبلغ إيراداتها 50,000,000 درهم أو أكثر تطبّق اعتبارًا من 1 يناير 2027، والمنشآت الأصغر تطبّق اعتبارًا من 1 يوليو 2027. وتتوفر تجربة اختيارية للمنشآت الجاهزة."
+      },
+      {
+        "q": "هل يشمل النظام الإماراتي كل الفواتير؟",
+        "a": "يشمل النظام الفواتير بين الشركات والفواتير الموجّهة للجهات الحكومية، مع استثناءات. والاستخدام الاختياري مسموح حتى للمنشآت الخارجة عن نطاقه."
+      },
+      {
+        "q": "هل تقدّم <bdi>Seshna</bdi> إقرار ضريبة القيمة المضافة أو ضريبة الشركات عني؟",
+        "a": "لا. <bdi>Seshna</bdi> توفّر البيانات ونماذج المسودات وملفات التصدير. شركتك أو محاسبها يقدّم ويسدّد عبر بوابة FTA."
+      },
+      {
+        "q": "كيف تعمل الرواتب مع نظام حماية الأجور؟",
+        "a": "يحسب الكود الأجور ومكافأة نهاية الخدمة من كل عقد. تولّد <bdi>Seshna</bdi> بيانات الأجور، وتدفع شركتك عبر بنكها أو المؤسسة المرخّصة."
+      },
+      {
+        "q": "من أين تأتي القواعد داخل <bdi>Seshna</bdi>؟",
+        "a": "كل نسبة وقاعدة تأتي ككود له إصدارات ومصدر رسمي، أو تبقى معطّلة حتى يتوفر المصدر. راجع موقع الجهة الرسمية للاطلاع على القواعد الحالية."
+      }
+    ]
+  }
+}

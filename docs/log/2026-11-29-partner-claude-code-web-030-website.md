@@ -48,3 +48,23 @@ Unknown.
 - Eldon reviews the WEB-030 PR and ADR-0083.
 - Founders answer Q-734 (port into `web/` under WEB-001, or adopt `Website/`).
 - Native Arabic copy review.
+
+## Update: hero carousel
+- **What changed:** at the partner's request, the hero is now a carousel of five large cards, modelled on the slider on a reference site's model page (layout only; no artwork or copy reused). The cards are:
+  1. The original hero with its interactive Nuqta S field.
+  2. The mark drawn in dots, with the existing "AI belongs in the way your business runs" copy.
+  3. How it works, with the Ask Seshna line in a dotted blueprint.
+  4. In your day.
+  5. Why Seshna.
+- **Behaviour:**
+  - Neighbouring cards peek in at both sides, and the carousel loops.
+  - In Arabic the next card sits on the left; arrows, swipe and arrow keys follow it.
+  - It moves on every 7 seconds, with a progress bar. Hover, keyboard focus, "Pause motion" (renamed from "Pause background"), an offscreen hero and reduced motion hold it.
+  - Inactive cards are inert. Only the active card animates.
+- **Not kept:** a glass-effect variant was shown to the partner and dropped at their request.
+- **Files:** `Website/src/HeroCarousel.tsx` and `Website/src/DotArt.tsx` are new. Changed: `HeroField.tsx`, `App.tsx`, `content.ts` (carousel strings), `styles.css`, `Visuals.tsx` (comment), `tests/site.spec.ts` and `README.md`.
+- **Checks:**
+  - `tsc` and Vitest (5 passed) pass.
+  - Playwright passes against the dev server (24 passed, 2 phone-only tests skipped on desktop). New tests cover looping, a single h1, inert cards, Arabic direction, touch swipe versus mouse drag, autoplay advance, and hold on hover and pause.
+  - Screenshots were checked at 375, 820, 1024, 1280 and 1536 px in both languages and themes, with no horizontal overflow.
+  - Autoplay was measured in a real browser: it advanced at about 7 s and 14 s.

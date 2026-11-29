@@ -22,8 +22,13 @@ export interface ModuleGroup extends ContentItem {
  * register and needs native review before publication. Seshna stays Latin.
  */
 const copy: Array<[string, string, string]> = [
-  ['ui.pauseMotion', 'Pause background', 'أوقف حركة الخلفية'],
-  ['ui.resumeMotion', 'Resume background', 'شغّل حركة الخلفية'],
+  ['ui.pauseMotion', 'Pause motion', 'أوقف الحركة'],
+  ['ui.resumeMotion', 'Resume motion', 'شغّل الحركة'],
+  ['ui.carousel', 'carousel', 'عرض متتابع'],
+  ['ui.slide', 'slide', 'شريحة'],
+  ['ui.highlights', 'Seshna highlights', 'لمحة عن Seshna'],
+  ['ui.prevSlide', 'Previous slide', 'الشريحة السابقة'],
+  ['ui.nextSlide', 'Next slide', 'الشريحة التالية'],
   ['nav.setup', 'How it works', 'كيف يشتغل'],
   ['nav.daily', 'In your day', 'في يومك'],
   ['nav.platform', 'The platform', 'المنصة'],

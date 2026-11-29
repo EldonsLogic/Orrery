@@ -20,7 +20,7 @@ function useOnScreen(ref: RefObject<HTMLElement | null>, margin = '0px') {
 
 /**
  * Advances a counter every `ms` while the visual is on screen and motion is allowed. Loops stop
- * with the page's "Pause background" control, offscreen, and under reduced motion.
+ * with the page's "Pause motion" control, offscreen, and under reduced motion.
  */
 function useLoop(ref: RefObject<HTMLElement | null>, ms: number, length: number) {
   const paused = usePreferences(s => s.motionPaused);

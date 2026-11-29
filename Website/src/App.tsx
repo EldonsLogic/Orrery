@@ -1,10 +1,8 @@
 import { useEffect, useLayoutEffect, useRef } from 'react';
-import { Globe2, Layers3, Moon, Pause, Play, ShieldCheck, Sun } from 'lucide-react';
+import { Moon, Sun } from 'lucide-react';
 import { t } from './content';
-import { HeroField } from './HeroField';
+import { HeroCarousel } from './HeroCarousel';
 import { ScreenShowcase } from './ScreenShowcase';
-import { Gen, HEAD_MS, useGenerate, words } from './Generated';
-import { HeroAsk } from './Visuals';
 import { dailyScenes, setupScenes } from './screens';
 import { Problem, Platform, Trust, Closing } from './Information';
 import { usePreferences, type SectionId } from './preferences';
@@ -28,16 +26,6 @@ function Header() {
     <nav className="main-nav" aria-label={t(locale, 'ui.navigation')}>{sections.slice(1).map(id => <a className={active === id ? 'active' : ''} aria-current={active === id ? 'location' : undefined} href={`#${id}`} key={id} onClick={event => { event.preventDefault(); navigate(id); }}>{t(locale, `nav.${id}`)}</a>)}</nav>
     <div className="header-controls"><div className="language-control" aria-label={t(locale, 'ui.language')}><button lang="en" aria-pressed={locale === 'en'} onClick={() => usePreferences.getState().setLocale('en')}>EN</button><span>/</span><button lang="ar" aria-pressed={locale === 'ar'} onClick={() => usePreferences.getState().setLocale('ar')}>ع</button></div><button className="icon-button theme-button" aria-label={t(locale, theme === 'light' ? 'ui.dark' : 'ui.light')} onClick={() => usePreferences.getState().setTheme(theme === 'light' ? 'dark' : 'light')}>{theme === 'light' ? <Sun size={19}/> : <Moon size={18}/>}</button></div>
   </div></header>;
-}
-
-function Hero() {
-  const locale = usePreferences(s => s.locale);
-  const paused = usePreferences(s => s.motionPaused);
-  const gen = useGenerate<HTMLDivElement>(2000);
-  return <section id="hero" className="hero-section"><HeroField/>
-    <div ref={gen.ref} className={`hero-content ${gen.className}`}><p className="hero-eyebrow">{t(locale, 'hero.eyebrow')}</p><h1 tabIndex={-1}><Gen text={t(locale, 'hero.line1')} base={150}/><span className="hero-line2"><Gen text={t(locale, 'hero.line2')} base={150 + words(t(locale, 'hero.line1')) * HEAD_MS}/></span></h1><p className="hero-description"><Gen text={t(locale, 'hero.description')} base={700}/></p><div className="hero-actions"><a className="primary-button" href="#setup" onClick={event => { event.preventDefault(); navigate('setup'); }}>{t(locale, 'ui.explore')}</a><a className="secondary-button" href="#daily" onClick={event => { event.preventDefault(); navigate('daily'); }}>{t(locale, 'nav.daily')}</a></div><HeroAsk/><span className="hero-note">{t(locale, 'hero.note')}</span></div>
-    <div className="hero-base"><div className="hero-benefits">{[Globe2, ShieldCheck, Layers3].map((Icon, index) => <span key={index}><Icon size={16}/>{t(locale, `hero.benefit${index + 1}`)}</span>)}</div><button className="motion-toggle" aria-pressed={paused} onClick={() => usePreferences.getState().toggleMotion()}>{paused ? <Play size={13}/> : <Pause size={13}/>}<span>{t(locale, paused ? 'ui.resumeMotion' : 'ui.pauseMotion')}</span></button></div>
-  </section>;
 }
 
 /** Page enhancements never control or lock normal document scrolling. */
@@ -93,5 +81,5 @@ export function App() {
     return () => { cancelled = true; cancelAnimationFrame(frame); };
   }, [locale]);
   useLayoutEffect(() => { document.documentElement.dataset.theme = theme; }, [theme]);
-  return <><a className="skip-link" href="#main">{t(locale, 'ui.skip')}</a><Header/><main id="main"><Hero/><Problem/><ScreenShowcase kind="setup" scenes={setupScenes}/><ScreenShowcase kind="daily" scenes={dailyScenes}/><Platform/><Trust/><Closing/></main><footer className="site-footer"><div className="section-container"><a href="#hero" aria-label="Seshna" onClick={event => { event.preventDefault(); navigate('hero'); }}><img src={`/brand/seshna-lockup-horizontal-${theme === 'dark' ? 'dark' : 'primary'}.svg`} alt="Seshna" width="120" height="30"/></a><p>{t(locale, 'ui.footer')}</p><span>{t(locale, 'ui.local')}</span></div></footer></>;
+  return <><a className="skip-link" href="#main">{t(locale, 'ui.skip')}</a><Header/><main id="main"><HeroCarousel navigate={navigate}/><Problem/><ScreenShowcase kind="setup" scenes={setupScenes}/><ScreenShowcase kind="daily" scenes={dailyScenes}/><Platform/><Trust/><Closing/></main><footer className="site-footer"><div className="section-container"><a href="#hero" aria-label="Seshna" onClick={event => { event.preventDefault(); navigate('hero'); }}><img src={`/brand/seshna-lockup-horizontal-${theme === 'dark' ? 'dark' : 'primary'}.svg`} alt="Seshna" width="120" height="30"/></a><p>{t(locale, 'ui.footer')}</p><span>{t(locale, 'ui.local')}</span></div></footer></>;
 }

@@ -21,7 +21,7 @@ function loadMark(): Promise<string> {
  * Decorative Nuqta S field. Frame-independent easing, bounded density and cached
  * geometry keep React out of the animation loop. Orientation is never altered.
  */
-export function HeroField() {
+export function HeroField({ active = true }: { active?: boolean }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [ready, setReady] = useState(false);
   const theme = usePreferences(s => s.theme);
@@ -75,7 +75,7 @@ export function HeroField() {
       ctx.globalAlpha = 1;
     };
 
-    const canAnimate = () => visible && !document.hidden && !paused && !reduced.matches;
+    const canAnimate = () => active && visible && !document.hidden && !paused && !reduced.matches;
     const loop = (time: number) => { paint(time, true); if (canAnimate()) frame = requestAnimationFrame(loop); else frame = 0; };
     const sync = () => {
       cancelAnimationFrame(frame); frame = 0; previous = 0;
@@ -119,7 +119,7 @@ export function HeroField() {
       interactionHost.removeEventListener('pointermove', move); interactionHost.removeEventListener('pointerleave', leave);
       window.removeEventListener('scroll', refreshBounds); document.removeEventListener('visibilitychange', sync); reduced.removeEventListener('change', sync);
     };
-  }, [theme, paused]);
+  }, [theme, paused, active]);
 
   return <div className="hero-field" aria-hidden="true"><canvas ref={canvasRef} data-ready={ready}/>{!ready && <Mark className="hero-field-fallback" size={550}/>}</div>;
 }

@@ -1,0 +1,333 @@
+{
+  "slug": "payments",
+  "en": {
+    "metaTitle": "Online payment collection with your own gateway",
+    "metaDescription": "Send payment links from invoices through your own gateway. Payments match back to invoices automatically. Many gateways through adapters.",
+    "eyebrow": "Payments",
+    "h1": "How do I get customers to pay an invoice today?",
+    "answer": "Seshna sends a payment link for any invoice through your own payment gateway, then matches the payment back to the invoice when it arrives.",
+    "seshDemo": {
+      "request": "Send a payment link for INV-0412 to Nasser Trading on WhatsApp.",
+      "reply": "Link ready for SAR 11,500, the full invoice. I wrote the message. It goes out only after you approve.",
+      "draft": [
+        {
+          "label": "Invoice",
+          "value": "INV-0412"
+        },
+        {
+          "label": "Amount due (VAT included)",
+          "value": "11,500.00"
+        },
+        {
+          "label": "Gateway",
+          "value": "Your own gateway account"
+        },
+        {
+          "label": "Channel",
+          "value": "WhatsApp, to Nasser Trading"
+        }
+      ],
+      "approves": "You approve the message. The customer pays on your gateway; Seshna never holds the money."
+    },
+    "threeSteps": {
+      "aiDrafts": "Sesh writes the payment message and picks the invoices that are overdue or due this week.",
+      "codeComputes": "Code sets the link amount from the invoice, and marks it paid only when the gateway confirms.",
+      "personApproves": "You approve each link or reminder before it is sent. Refunds are always made by a person."
+    },
+    "countries": {
+      "SA": "Use the Saudi gateways you already have; amounts are in SAR and the invoice shows 15% VAT.",
+      "AE": "Use the UAE gateways you already have; amounts are in AED and the invoice shows 5% VAT.",
+      "EG": "Use the Egyptian gateways you already have; amounts are in EGP and the invoice shows 14% VAT.",
+      "QA": "Use the Qatari gateways you already have; amounts are in QAR with no VAT line."
+    },
+    "worksWith": [
+      "sales",
+      "banking",
+      "accounting",
+      "inbox",
+      "reports"
+    ],
+    "sampleOutput": {
+      "title": "Collections this week (synthetic)",
+      "rows": [
+        {
+          "label": "Payment links sent",
+          "value": "14"
+        },
+        {
+          "label": "Paid",
+          "value": "9"
+        },
+        {
+          "label": "Collected",
+          "value": "48,300.00"
+        },
+        {
+          "label": "Gateway fees",
+          "value": "1,125.00"
+        },
+        {
+          "label": "Net payout",
+          "value": "47,175.00"
+        },
+        {
+          "label": "Still waiting (5 links)",
+          "value": "19,800.00"
+        }
+      ]
+    },
+    "controls": [
+      "Each link, payment and refund is logged with the person who approved it.",
+      "Only roles you name can send links, refund or change gateway settings.",
+      "Refunds are made by a named person only; the gateway holds the funds, not Seshna."
+    ],
+    "faq": [
+      {
+        "q": "How do I accept online payments for my invoices?",
+        "a": "Connect your own gateway account, then send a payment link from any invoice. When the gateway confirms, the invoice is marked paid."
+      },
+      {
+        "q": "Which payment gateways does Seshna work with?",
+        "a": "Seshna connects through adapters, so many gateways are possible. You use the account you already hold with your gateway."
+      },
+      {
+        "q": "Does Seshna hold my customers' money?",
+        "a": "No. The customer pays on your gateway and the gateway pays you. Seshna records and matches."
+      },
+      {
+        "q": "Who pays the gateway fees?",
+        "a": "You pay them to your gateway under your own contract. Seshna shows the fee next to each payment so your books match the payout."
+      },
+      {
+        "q": "Can the AI refund a payment?",
+        "a": "No. The AI can never create, draft or submit a refund. A named person does it, and the gateway moves the money."
+      },
+      {
+        "q": "What if a payment fails?",
+        "a": "The invoice stays open. You send a fresh link, and the older one is cancelled first so a customer never has two. Sesh can draft a polite follow-up for you to approve."
+      }
+    ],
+    "features": [
+      {
+        "icon": "link",
+        "title": "Pay link on any invoice",
+        "body": "Send a payment link from an invoice. The customer pays on your own gateway's page."
+      },
+      {
+        "icon": "shield-check",
+        "title": "No card details held",
+        "body": "Card numbers are entered only on the gateway's page and never reach Seshna."
+      },
+      {
+        "icon": "calculator",
+        "title": "Amount set by code",
+        "body": "The link carries the invoice's outstanding balance. A different amount from anyone is refused."
+      },
+      {
+        "icon": "check-check",
+        "title": "Paid only when verified",
+        "body": "An invoice shows paid only after Seshna re-reads the status from your gateway."
+      },
+      {
+        "icon": "message-circle",
+        "title": "Send by WhatsApp or email",
+        "body": "Share the link by WhatsApp or email with a message in the customer's language."
+      },
+      {
+        "icon": "refresh-cw",
+        "title": "One live link at a time",
+        "body": "A new link cancels the older one first, so a customer never has two."
+      },
+      {
+        "icon": "bell",
+        "title": "Reminders for overdue invoices",
+        "body": "Sesh lists invoices overdue or due this week and drafts the reminder for you to send."
+      },
+      {
+        "icon": "percent",
+        "title": "Gateway fees shown",
+        "body": "The fee appears next to each payment, so your books match the gateway's payout."
+      },
+      {
+        "icon": "user-check",
+        "title": "Refunds by a person",
+        "body": "A refund is made only by a named person. Sesh never creates or drafts one."
+      }
+    ],
+    "connects": {
+      "title": "From an invoice to cash in the bank",
+      "steps": [
+        "Sales issues the invoice",
+        "A pay link goes out by WhatsApp from the Inbox",
+        "The customer pays on your gateway's page",
+        "Payments marks the invoice paid once verified",
+        "Banking matches the payout to the invoice"
+      ]
+    }
+  },
+  "ar": {
+    "metaTitle": "تحصيل المدفوعات إلكترونيًا عبر بوابتك الخاصة",
+    "metaDescription": "أرسل روابط دفع من الفواتير عبر بوابة الدفع الخاصة بك. تتطابق الدفعات مع الفواتير تلقائيًا. بوابات كثيرة عبر موصّلات.",
+    "eyebrow": "المدفوعات",
+    "h1": "كيف أجعل العميل يدفع الفاتورة اليوم؟",
+    "answer": "يرسل <bdi>Seshna</bdi> رابط دفع لأي فاتورة عبر بوابة الدفع الخاصة بك، ثم يطابق الدفعة مع الفاتورة عند وصولها.",
+    "seshDemo": {
+      "request": "أرسل رابط دفع للفاتورة INV-0412 إلى شركة ناصر للتجارة على واتساب.",
+      "reply": "الرابط جاهز بمبلغ 11,500 ريال، قيمة الفاتورة كاملة. كتبت الرسالة، ولن تُرسل إلا بعد اعتمادك.",
+      "draft": [
+        {
+          "label": "الفاتورة",
+          "value": "INV-0412"
+        },
+        {
+          "label": "المبلغ المستحق (شامل الضريبة)",
+          "value": "11,500.00"
+        },
+        {
+          "label": "البوابة",
+          "value": "حساب بوابتك الخاص"
+        },
+        {
+          "label": "القناة",
+          "value": "واتساب إلى شركة ناصر"
+        }
+      ],
+      "approves": "تعتمد الرسالة. يدفع العميل على بوابتك، وSeshna لا يمسك المال أبدًا."
+    },
+    "threeSteps": {
+      "aiDrafts": "يكتب <bdi>Sesh</bdi> رسالة الدفع ويختار الفواتير المتأخرة أو المستحقة هذا الأسبوع.",
+      "codeComputes": "الكود يضبط مبلغ الرابط من الفاتورة، ولا يعلّمها مدفوعة إلا بتأكيد البوابة.",
+      "personApproves": "تعتمد كل رابط أو تذكير قبل إرساله. والاسترداد يقوم به شخص دائمًا."
+    },
+    "countries": {
+      "SA": "استخدم بوابات الدفع السعودية التي تتعامل معها، والمبالغ بالريال والفاتورة تُظهر ضريبة 15%.",
+      "AE": "استخدم بوابات الدفع الإماراتية التي تتعامل معها، والمبالغ بالدرهم والفاتورة تُظهر ضريبة 5%.",
+      "EG": "استخدم بوابات الدفع المصرية التي تتعامل معها، والمبالغ بالجنيه والفاتورة تُظهر ضريبة 14%.",
+      "QA": "استخدم بوابات الدفع القطرية التي تتعامل معها، والمبالغ بالريال القطري دون بند ضريبة."
+    },
+    "worksWith": [
+      "sales",
+      "banking",
+      "accounting",
+      "inbox",
+      "reports"
+    ],
+    "sampleOutput": {
+      "title": "تحصيلات هذا الأسبوع (بيانات تجريبية)",
+      "rows": [
+        {
+          "label": "روابط الدفع المرسلة",
+          "value": "14"
+        },
+        {
+          "label": "المدفوعة",
+          "value": "9"
+        },
+        {
+          "label": "المحصّل",
+          "value": "48,300.00"
+        },
+        {
+          "label": "رسوم البوابة",
+          "value": "1,125.00"
+        },
+        {
+          "label": "صافي التحويل",
+          "value": "47,175.00"
+        },
+        {
+          "label": "ما زال بانتظار الدفع (5 روابط)",
+          "value": "19,800.00"
+        }
+      ]
+    },
+    "controls": [
+      "كل رابط ودفعة واسترداد يُسجَّل باسم من اعتمده.",
+      "الأدوار التي تسميها هي وحدها ترسل الروابط أو تسترد أو تغيّر إعدادات البوابة.",
+      "الاسترداد يقوم به شخص باسمه فقط، والأموال عند البوابة وليست عند <bdi>Seshna</bdi>."
+    ],
+    "faq": [
+      {
+        "q": "كيف أقبل الدفع الإلكتروني لفواتيري؟",
+        "a": "اربط حساب بوابة الدفع الخاص بك، ثم أرسل رابط دفع من أي فاتورة. عند تأكيد البوابة تُعلَّم الفاتورة مدفوعة."
+      },
+      {
+        "q": "مع أي بوابات دفع يعمل <bdi>Seshna</bdi>؟",
+        "a": "يرتبط <bdi>Seshna</bdi> عبر موصّلات، فالبوابات الممكنة كثيرة. تستخدم حسابك الحالي لدى بوابتك."
+      },
+      {
+        "q": "هل يحتفظ <bdi>Seshna</bdi> بأموال عملائي؟",
+        "a": "لا. العميل يدفع على بوابتك والبوابة تحوّل لك. <bdi>Seshna</bdi> يسجّل ويطابق فقط."
+      },
+      {
+        "q": "من يدفع رسوم البوابة؟",
+        "a": "أنت تدفعها لبوابتك بموجب عقدك معها. يعرض <bdi>Seshna</bdi> الرسوم بجانب كل دفعة لتتطابق دفاترك مع التحويل."
+      },
+      {
+        "q": "هل يستطيع الذكاء الاصطناعي استرداد دفعة؟",
+        "a": "لا. لا ينشئ الذكاء الاصطناعي استردادًا ولا يجهّزه ولا يقدّمه أبدًا. شخص باسمه يفعل ذلك، وتحرّك البوابة المال."
+      },
+      {
+        "q": "ماذا لو فشلت الدفعة؟",
+        "a": "تبقى الفاتورة مفتوحة. ترسل رابطًا جديدًا فيُلغى القديم أولًا فلا يكون للعميل رابطان. ويكتب <bdi>Sesh</bdi> متابعة مهذبة تعتمدها أنت."
+      }
+    ],
+    "features": [
+      {
+        "icon": "link",
+        "title": "رابط دفع على أي فاتورة",
+        "body": "أرسل رابط دفع من الفاتورة، ويدفع العميل على صفحة بوابتك أنت."
+      },
+      {
+        "icon": "shield-check",
+        "title": "لا بيانات بطاقات لدينا",
+        "body": "تُدخل أرقام البطاقات على صفحة البوابة فقط ولا تصل إلى <bdi>Seshna</bdi>."
+      },
+      {
+        "icon": "calculator",
+        "title": "المبلغ يحدده الكود",
+        "body": "الرابط يحمل الرصيد المتبقي من الفاتورة، ويُرفض أي مبلغ مختلف."
+      },
+      {
+        "icon": "check-check",
+        "title": "مدفوعة بعد التحقق فقط",
+        "body": "لا تظهر الفاتورة مدفوعة إلا بعد أن يعيد <bdi>Seshna</bdi> قراءة الحالة من بوابتك."
+      },
+      {
+        "icon": "message-circle",
+        "title": "إرسال بواتساب أو بريد",
+        "body": "شارك الرابط بواتساب أو بالبريد برسالة بلغة العميل."
+      },
+      {
+        "icon": "refresh-cw",
+        "title": "رابط واحد فعّال",
+        "body": "الرابط الجديد يلغي القديم أولا، فلا يحمل العميل رابطين."
+      },
+      {
+        "icon": "bell",
+        "title": "تذكير بالفواتير المتأخرة",
+        "body": "يعرض <bdi>Sesh</bdi> الفواتير المتأخرة أو المستحقة هذا الأسبوع ويكتب التذكير لترسله أنت."
+      },
+      {
+        "icon": "percent",
+        "title": "رسوم البوابة ظاهرة",
+        "body": "تظهر الرسوم بجانب كل دفعة، فتطابق دفاترك مبلغ تحويل البوابة."
+      },
+      {
+        "icon": "user-check",
+        "title": "الاسترداد بيد شخص",
+        "body": "لا يُنفَّذ الاسترداد إلا بشخص مسمّى، ولا ينشئه <bdi>Sesh</bdi> ولا يكتبه."
+      }
+    ],
+    "connects": {
+      "title": "من الفاتورة إلى النقد في البنك",
+      "steps": [
+        "تصدر المبيعات الفاتورة",
+        "يخرج رابط الدفع بواتساب من صندوق الوارد",
+        "يدفع العميل على صفحة بوابتك",
+        "تعلّم المدفوعات الفاتورة مدفوعة بعد التحقق",
+        "يطابق البنك التحويل مع الفاتورة"
+      ]
+    }
+  }
+}

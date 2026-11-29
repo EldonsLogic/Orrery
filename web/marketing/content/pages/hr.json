@@ -1,0 +1,333 @@
+{
+  "slug": "hr",
+  "en": {
+    "metaTitle": "HR software: staff records, leave and expiry alerts",
+    "metaDescription": "Keep staff records, contracts and ID expiry dates in one place. Track leave and expense claims; Sesh drafts, you approve.",
+    "eyebrow": "HR",
+    "h1": "Whose documents are about to expire, and who is on leave?",
+    "answer": "Seshna keeps each employee's record, contracts and documents with expiry alerts, plus leave balances and expense claims, in Arabic and English.",
+    "seshDemo": {
+      "request": "Who has documents expiring in the next 60 days?",
+      "reply": "3 employees have a document expiring within 60 days: 1 passport and 2 residency permits. I drafted a reminder for each. Review and send.",
+      "draft": [
+        {
+          "label": "Expiring in 30 days",
+          "value": "1 residency permit"
+        },
+        {
+          "label": "Expiring in 31 to 60 days",
+          "value": "1 residency permit, 1 passport"
+        },
+        {
+          "label": "Reminders drafted",
+          "value": "3"
+        },
+        {
+          "label": "Sara Hassan: leave left after 5 days approved",
+          "value": "13 of 30"
+        }
+      ],
+      "approves": "You approve the reminders and the leave request. Dates and balances come from the records, not from the AI."
+    },
+    "threeSteps": {
+      "aiDrafts": "Sesh drafts reminders, summarises a record and prepares a leave or expense request from a message.",
+      "codeComputes": "Code counts days to expiry, leave balances and claim totals from the records.",
+      "personApproves": "A manager or HR approves leave, claims and any change to an employee's record."
+    },
+    "countries": {
+      "SA": "Track residency permit and ID expiry, and leave balances, with Arabic and English letters.",
+      "AE": "Track residency visa and Emirates ID expiry, and leave balances, with Arabic and English letters.",
+      "EG": "Track national ID and contract dates, and leave balances, with Arabic and English letters.",
+      "QA": "Track residency permit and ID expiry, and leave balances, with Arabic and English letters."
+    },
+    "worksWith": [
+      "payroll",
+      "projects",
+      "accounting",
+      "reports"
+    ],
+    "sampleOutput": {
+      "title": "Document expiry report (synthetic)",
+      "rows": [
+        {
+          "label": "Expiring in 30 days",
+          "value": "1"
+        },
+        {
+          "label": "Expiring in 31 to 60 days",
+          "value": "2"
+        },
+        {
+          "label": "Expiring in 61 to 90 days",
+          "value": "4"
+        },
+        {
+          "label": "Documents tracked",
+          "value": "7"
+        },
+        {
+          "label": "Expense claims waiting",
+          "value": "3 claims, 1,240.00"
+        }
+      ]
+    },
+    "controls": [
+      "Every change to a record or a claim shows who made it and when.",
+      "Employees see only their own record; HR sees staff; salaries stay with the roles you pick.",
+      "Leave, claims and record changes wait for a manager or HR approval."
+    ],
+    "faq": [
+      {
+        "q": "What does HR software need to do for a small company?",
+        "a": "Keep staff records, contracts and documents, alert you to expiry dates, and track leave and expense claims. Seshna does all four."
+      },
+      {
+        "q": "How do I track residency permit and ID expiry dates?",
+        "a": "Add each document with its expiry date. Seshna alerts you ahead of time and drafts the reminder."
+      },
+      {
+        "q": "Can employees request leave themselves?",
+        "a": "Yes. They ask on their phone, the manager approves, and the balance updates."
+      },
+      {
+        "q": "How do expense claims work?",
+        "a": "The employee submits a claim with a receipt. A manager approves it and the accountant posts it."
+      },
+      {
+        "q": "Who can see salaries?",
+        "a": "Only the roles you choose. An employee sees their own record and nobody else's."
+      },
+      {
+        "q": "Is personal data protected?",
+        "a": "Access follows roles and every view of sensitive fields is logged."
+      }
+    ],
+    "features": [
+      {
+        "icon": "id-card",
+        "title": "Employee records",
+        "body": "One record per person, with the fields statutory files need, such as ID or residence permit number."
+      },
+      {
+        "icon": "file-text",
+        "title": "Contracts and documents",
+        "body": "Keep contracts, IDs and certificates on each record, with who uploaded them."
+      },
+      {
+        "icon": "bell-ring",
+        "title": "Expiry alerts",
+        "body": "Add an expiry date to a permit, ID or contract and get alerted ahead of time."
+      },
+      {
+        "icon": "calendar-days",
+        "title": "Leave requests",
+        "body": "Employees ask for leave on their phone, the manager approves, and the balance updates."
+      },
+      {
+        "icon": "calendar-check",
+        "title": "Company calendar",
+        "body": "Weekends, public holidays and Ramadan hours come from your company calendar settings."
+      },
+      {
+        "icon": "receipt",
+        "title": "Expense claims",
+        "body": "An employee submits a claim with a receipt, a manager approves, and the accountant posts it."
+      },
+      {
+        "icon": "user-plus",
+        "title": "New starter onboarding",
+        "body": "Sesh points out missing fields on a new record before HR confirms it."
+      },
+      {
+        "icon": "user-lock",
+        "title": "Salaries stay private",
+        "body": "An employee sees only their own record, and salaries show only to the roles you pick."
+      },
+      {
+        "icon": "calendar-range",
+        "title": "Hijri dates",
+        "body": "Show Hijri dates beside Gregorian ones where your team uses them."
+      },
+      {
+        "icon": "log-out",
+        "title": "Leavers",
+        "body": "Record a departure and hand the end-of-service figures to payroll."
+      }
+    ],
+    "connects": {
+      "title": "From a new hire to a first payslip",
+      "steps": [
+        "HR records the new starter and their documents",
+        "Projects adds them to the team and their tasks",
+        "Leave requests update the calendar and balances",
+        "Payroll prepares the month's run from the record",
+        "Accounting posts the approved run and Banking pays through your own bank"
+      ]
+    }
+  },
+  "ar": {
+    "metaTitle": "برنامج موارد بشرية: ملفات الموظفين والإجازات",
+    "metaDescription": "احفظ ملفات الموظفين والعقود وتواريخ انتهاء الهويات في مكان واحد. تابع الإجازات والمصروفات؛ <bdi>Sesh</bdi> يجهّز وأنت تعتمد.",
+    "eyebrow": "الموارد البشرية",
+    "h1": "مستندات من ستنتهي قريبًا، ومن في إجازة؟",
+    "answer": "يحفظ <bdi>Seshna</bdi> ملف كل موظف وعقوده ومستنداته مع تنبيهات الانتهاء، إضافة إلى أرصدة الإجازات ومطالبات المصروفات، بالعربية والإنجليزية.",
+    "seshDemo": {
+      "request": "من تنتهي مستنداته خلال 60 يومًا؟",
+      "reply": "3 موظفين لديهم مستند ينتهي خلال 60 يومًا: جواز سفر وإقامتان. جهّزت تذكيرًا لكل منهم. راجع وأرسل.",
+      "draft": [
+        {
+          "label": "تنتهي خلال 30 يومًا",
+          "value": "إقامة واحدة"
+        },
+        {
+          "label": "تنتهي بين 31 و60 يومًا",
+          "value": "إقامة واحدة وجواز سفر"
+        },
+        {
+          "label": "التذكيرات المجهّزة",
+          "value": "3"
+        },
+        {
+          "label": "سارة حسن: رصيد الإجازة بعد اعتماد 5 أيام",
+          "value": "13 من 30"
+        }
+      ],
+      "approves": "تعتمد التذكيرات وطلب الإجازة. التواريخ والأرصدة من السجلات وليست من الذكاء الاصطناعي."
+    },
+    "threeSteps": {
+      "aiDrafts": "يجهّز <bdi>Sesh</bdi> التذكيرات ويلخّص الملف ويعدّ طلب إجازة أو مصروف من رسالة.",
+      "codeComputes": "الكود يحسب الأيام المتبقية للانتهاء وأرصدة الإجازات ومجاميع المطالبات من السجلات.",
+      "personApproves": "المدير أو الموارد البشرية يعتمد الإجازات والمطالبات وأي تغيير في ملف الموظف."
+    },
+    "countries": {
+      "SA": "تابع انتهاء الإقامة والهوية وأرصدة الإجازات، بخطابات بالعربية والإنجليزية.",
+      "AE": "تابع انتهاء إقامة الموظف وهويته الإماراتية وأرصدة الإجازات، بخطابات بالعربية والإنجليزية.",
+      "EG": "تابع انتهاء الرقم القومي وتواريخ العقود وأرصدة الإجازات، بخطابات بالعربية والإنجليزية.",
+      "QA": "تابع انتهاء الإقامة والهوية وأرصدة الإجازات، بخطابات بالعربية والإنجليزية."
+    },
+    "worksWith": [
+      "payroll",
+      "projects",
+      "accounting",
+      "reports"
+    ],
+    "sampleOutput": {
+      "title": "تقرير انتهاء المستندات (بيانات تجريبية)",
+      "rows": [
+        {
+          "label": "تنتهي خلال 30 يومًا",
+          "value": "1"
+        },
+        {
+          "label": "تنتهي بين 31 و60 يومًا",
+          "value": "2"
+        },
+        {
+          "label": "تنتهي بين 61 و90 يومًا",
+          "value": "4"
+        },
+        {
+          "label": "المستندات المتابَعة",
+          "value": "7"
+        },
+        {
+          "label": "مطالبات مصروفات بالانتظار",
+          "value": "3 مطالبات، 1,240.00"
+        }
+      ]
+    },
+    "controls": [
+      "كل تغيير في ملف أو مطالبة يُظهر من أجراه ومتى.",
+      "الموظف يرى ملفه فقط، والموارد البشرية ترى الموظفين، والرواتب للأدوار التي تحددها.",
+      "الإجازات والمطالبات وتغييرات الملفات تنتظر اعتماد المدير أو الموارد البشرية."
+    ],
+    "faq": [
+      {
+        "q": "ماذا يلزم من برنامج موارد بشرية لشركة صغيرة؟",
+        "a": "ملفات الموظفين والعقود والمستندات، وتنبيهات الانتهاء، ومتابعة الإجازات والمصروفات. يقدّم <bdi>Seshna</bdi> الأربعة."
+      },
+      {
+        "q": "كيف أتابع تواريخ انتهاء الإقامات والهويات؟",
+        "a": "أضف كل مستند بتاريخ انتهائه. ينبّهك <bdi>Seshna</bdi> مسبقًا ويجهّز التذكير."
+      },
+      {
+        "q": "هل يطلب الموظف إجازته بنفسه؟",
+        "a": "نعم. يطلبها من جواله، ويعتمدها المدير، ويتحدّث الرصيد."
+      },
+      {
+        "q": "كيف تعمل مطالبات المصروفات؟",
+        "a": "يقدّم الموظف مطالبته مع الإيصال، ويعتمدها المدير، ويرحّلها المحاسب."
+      },
+      {
+        "q": "من يرى الرواتب؟",
+        "a": "الأدوار التي تختارها فقط. والموظف يرى ملفه ولا يرى ملف غيره."
+      },
+      {
+        "q": "هل البيانات الشخصية محمية؟",
+        "a": "الوصول يتبع الأدوار، وكل اطلاع على الحقول الحساسة مسجَّل."
+      }
+    ],
+    "features": [
+      {
+        "icon": "id-card",
+        "title": "سجلات الموظفين",
+        "body": "سجل واحد لكل موظف، بالحقول التي تحتاجها الملفات النظامية مثل رقم الهوية أو الإقامة."
+      },
+      {
+        "icon": "file-text",
+        "title": "عقود ومستندات",
+        "body": "احتفظ بالعقود والهويات والشهادات في كل سجل، مع من رفعها."
+      },
+      {
+        "icon": "bell-ring",
+        "title": "تنبيهات الانتهاء",
+        "body": "أضف تاريخ انتهاء للإقامة أو الهوية أو العقد، وتصلك تنبيهات قبل الموعد."
+      },
+      {
+        "icon": "calendar-days",
+        "title": "طلبات الإجازة",
+        "body": "يطلب الموظف إجازته من هاتفه، ويعتمدها المدير، ويتحدث الرصيد."
+      },
+      {
+        "icon": "calendar-check",
+        "title": "تقويم الشركة",
+        "body": "العطل الأسبوعية والرسمية وساعات رمضان تأتي من إعدادات تقويم شركتك."
+      },
+      {
+        "icon": "receipt",
+        "title": "مطالبات المصروفات",
+        "body": "يقدم الموظف مطالبته مع الإيصال، ويعتمدها المدير، ويرحّلها المحاسب."
+      },
+      {
+        "icon": "user-plus",
+        "title": "تهيئة الموظف الجديد",
+        "body": "ينبّه <bdi>Sesh</bdi> إلى الحقول الناقصة في السجل الجديد قبل أن يؤكده قسم الموارد البشرية."
+      },
+      {
+        "icon": "user-lock",
+        "title": "الرواتب سرّية",
+        "body": "يرى الموظف سجله فقط، وتظهر الرواتب للأدوار التي تختارها."
+      },
+      {
+        "icon": "calendar-range",
+        "title": "التاريخ الهجري",
+        "body": "اعرض التاريخ الهجري بجانب الميلادي حيث يستخدمه فريقك."
+      },
+      {
+        "icon": "log-out",
+        "title": "المغادرون",
+        "body": "سجّل المغادرة وسلّم أرقام نهاية الخدمة إلى الرواتب."
+      }
+    ],
+    "connects": {
+      "title": "من موظف جديد إلى أول كشف راتب",
+      "steps": [
+        "تسجل الموارد البشرية الموظف الجديد ومستنداته",
+        "تضيفه المشاريع إلى الفريق ومهامه",
+        "تحدّث طلبات الإجازة التقويم والأرصدة",
+        "تجهّز الرواتب دورة الشهر من السجل",
+        "ترحّل المحاسبة الدورة المعتمدة وتدفع عبر بنكك أنت"
+      ]
+    }
+  }
+}

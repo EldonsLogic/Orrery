@@ -1,0 +1,282 @@
+{
+  "slug": "trading-and-distribution",
+  "kind": "solution",
+  "en": {
+    "metaTitle": "ERP for trading and distribution companies",
+    "metaDescription": "Credit limits, stock across warehouses, VAT and e-invoicing in one system for trading companies. Sesh drafts, code computes, you approve.",
+    "eyebrow": "Trading and distribution",
+    "h1": "I sell on credit from several warehouses, and I never know who owes me what.",
+    "answer": "Seshna runs sales, stock, purchasing and VAT for a trading company in one system, so every customer's balance, limit and stock show while you quote.",
+    "blueprint": {
+      "intro": "A trading company usually starts with these modules. Sesh proposes them after the interview, your team reviews the Blueprint, and you change it by chat.",
+      "modules": [
+        {
+          "slug": "sales",
+          "why": "Quotes and orders show the customer's balance, credit limit and stock. A discount above your threshold waits for you."
+        },
+        {
+          "slug": "inventory",
+          "why": "Stock per warehouse and branch. A showroom or a delivery van can be its own location, loaded by transfer and counted like any other."
+        },
+        {
+          "slug": "purchasing",
+          "why": "Supplier invoices from WhatsApp or email become drafts with Arabic text recognition. Foreign-currency purchases are supported."
+        },
+        {
+          "slug": "tax",
+          "why": "VAT is computed by code on every document, at the rate for your country."
+        },
+        {
+          "slug": "e-invoicing",
+          "why": "Each invoice goes out through your country's e-invoicing path once a person submits it."
+        },
+        {
+          "slug": "reports",
+          "why": "Who owes you, by age, and stock value per warehouse, from numbers that code computes."
+        },
+        {
+          "slug": "inbox",
+          "why": "Orders that arrive on WhatsApp sit next to the customer's invoices, and Sesh drafts the reply for a person to send."
+        },
+        {
+          "slug": "crm",
+          "why": "Keep every buyer's history, follow-ups and open deals on the same record you invoice."
+        }
+      ]
+    },
+    "monthInLife": [
+      {
+        "title": "Orders arrive on WhatsApp",
+        "body": "A customer sends an order. Sesh drafts the sales order and shows the balance and limit. A salesperson sends it. An order that crosses the credit limit waits for you."
+      },
+      {
+        "title": "Deliveries leave the warehouse",
+        "body": "The storekeeper records the delivery and stock falls. Seshna drafts the invoice, code adds the VAT, and the accountant submits it to e-invoicing."
+      },
+      {
+        "title": "A supplier shipment arrives",
+        "body": "Forward the supplier invoice. Seshna reads the Arabic text and shows each field. The purchasing clerk confirms the fields, and the payment to the supplier waits for you."
+      },
+      {
+        "title": "Buyers hear about a new range",
+        "body": "Your sales team builds a message about a new range and picks a saved audience of buyers who opted in. A person approves the exact list before it goes. Sesh never picks the recipients."
+      },
+      {
+        "title": "Month end",
+        "body": "The storekeeper counts each warehouse and an approver confirms every difference. The accountant checks the VAT figures, and you sign off the month."
+      }
+    ],
+    "sectorRules": [
+      "Credit sales are the norm, so every customer has a limit and an ageing: not due, 1 to 30, 31 to 60, 61 to 90 and over 90 days.",
+      "Stock sits in several places: warehouses, branches, a showroom or a van. Each holds its own quantity, and a user can be limited to one.",
+      "Purchases in a foreign currency are held in the supplier's currency and your own, with code doing the conversion.",
+      "Every sales invoice carries VAT at your country's rate: 15% in Saudi Arabia, 5% in the UAE, 14% in Egypt, none in Qatar."
+    ],
+    "beforeGoLive": [
+      "Customer and supplier balances loaded invoice by invoice, so ageing is right on day one.",
+      "Item list and opening stock counted per warehouse, van and showroom.",
+      "Credit limits and discount thresholds set per customer group, with the person who approves each.",
+      "E-invoicing onboarding finished for every invoicing unit. If it fails, invoicing does not go live.",
+      "A month of your own records replayed in the simulation, then signed off by you and your accountant."
+    ],
+    "example": {
+      "title": "Credit check on one order (synthetic)",
+      "rows": [
+        {
+          "label": "Customer credit limit",
+          "value": "SAR 50,000.00"
+        },
+        {
+          "label": "Open invoices",
+          "value": "SAR 31,200.00"
+        },
+        {
+          "label": "New order, 12,000.00 plus 15% VAT",
+          "value": "SAR 13,800.00"
+        },
+        {
+          "label": "Balance after this order",
+          "value": "SAR 45,000.00"
+        },
+        {
+          "label": "Headroom left",
+          "value": "SAR 5,000.00"
+        }
+      ]
+    },
+    "faq": [
+      {
+        "q": "What is the best software for a trading company?",
+        "a": "One that joins sales, stock, purchasing and VAT, so a quote shows the customer's balance and the stock on hand. Seshna does this, and you set it up by describing your business in a chat."
+      },
+      {
+        "q": "Can my salespeople see a customer's credit limit when they quote?",
+        "a": "Yes. The quote shows the balance, the limit and the stock. If the order would cross the limit, it goes to you for approval before it is confirmed."
+      },
+      {
+        "q": "Can I run van sales?",
+        "a": "Yes, if you give each van its own stock location. Load it by transfer, sell from it on a phone browser, and count it like a warehouse. Seshna is a web app, not a native app."
+      },
+      {
+        "q": "How does Seshna handle VAT and e-invoicing for a distributor?",
+        "a": "Code computes VAT on each document. Each invoice follows your country's e-invoicing path, designed to meet the specification, and a person submits it. You still file your own returns."
+      },
+      {
+        "q": "Can customers order on WhatsApp?",
+        "a": "Yes. The message lands in the inbox next to the customer's account. Sesh drafts the order and the reply, and a person sends both."
+      },
+      {
+        "q": "How do I check the numbers before I switch over?",
+        "a": "Seshna replays a month of your own records in a sandbox and compares the totals with figures computed from your source data. You and your accountant sign it off."
+      }
+    ],
+    "alsoUses": [
+      "accounting",
+      "banking",
+      "payments",
+      "email-campaigns",
+      "storefront",
+      "hr",
+      "payroll"
+    ]
+  },
+  "ar": {
+    "metaTitle": "برنامج للشركات التجارية والتوزيع",
+    "metaDescription": "حدود الائتمان والمخزون في عدة مستودعات والضريبة والفوترة الإلكترونية في نظام واحد للشركات التجارية. Sesh يجهز، والكود يحسب، وأنت تعتمد.",
+    "eyebrow": "التجارة والتوزيع",
+    "h1": "أبيع بالآجل من عدة مستودعات، ولا أعرف أبدا من يدين لي بكم.",
+    "answer": "يدير <bdi>Seshna</bdi> المبيعات والمخزون والمشتريات والضريبة لشركتك التجارية في نظام واحد، فيظهر رصيد كل عميل وحده الائتماني والمخزون وقت التسعير.",
+    "blueprint": {
+      "intro": "تبدأ الشركة التجارية عادة بهذه الوحدات. يقترحها <bdi>Sesh</bdi> بعد المقابلة، ويراجع فريقنا المخطط، وتعدله أنت بالمحادثة.",
+      "modules": [
+        {
+          "slug": "sales",
+          "why": "يعرض عرض السعر والطلب رصيد العميل وحده الائتماني والمخزون. والخصم فوق حدك ينتظر موافقتك."
+        },
+        {
+          "slug": "inventory",
+          "why": "مخزون لكل مستودع وفرع. ويمكن أن يكون المعرض أو سيارة التوصيل موقعا مستقلا، تحمل بالتحويل وتجرد كأي مستودع."
+        },
+        {
+          "slug": "purchasing",
+          "why": "فواتير الموردين من واتساب أو البريد تتحول إلى مسودات بقراءة النص العربي. والمشتريات بعملة أجنبية مدعومة."
+        },
+        {
+          "slug": "tax",
+          "why": "الكود يحسب ضريبة القيمة المضافة على كل مستند بنسبة بلدك."
+        },
+        {
+          "slug": "e-invoicing",
+          "why": "كل فاتورة تخرج عبر مسار الفوترة الإلكترونية في بلدك بعد أن يرسلها شخص."
+        },
+        {
+          "slug": "reports",
+          "why": "من يدين لك حسب العمر، وقيمة المخزون لكل مستودع، بأرقام يحسبها الكود."
+        },
+        {
+          "slug": "inbox",
+          "why": "الطلبات التي تصل على واتساب تظهر بجانب فواتير العميل، ويجهز <bdi>Sesh</bdi> الرد ليرسله شخص."
+        },
+        {
+          "slug": "crm",
+          "why": "احتفظ بتاريخ كل مشترٍ ومتابعاته وصفقاته المفتوحة في السجل نفسه الذي تفوتر عليه."
+        }
+      ]
+    },
+    "monthInLife": [
+      {
+        "title": "الطلبات تصل على واتساب",
+        "body": "يرسل العميل طلبا. يجهز <bdi>Sesh</bdi> أمر البيع ويظهر الرصيد والحد الائتماني. يرسله مندوب المبيعات. والطلب الذي يتجاوز الحد ينتظر موافقتك."
+      },
+      {
+        "title": "البضاعة تخرج من المستودع",
+        "body": "يسجل أمين المستودع التسليم فينقص المخزون. يجهز <bdi>Seshna</bdi> الفاتورة، ويضيف الكود الضريبة، ويرسلها المحاسب إلى الفوترة الإلكترونية."
+      },
+      {
+        "title": "وصول شحنة من مورد",
+        "body": "أرسل فاتورة المورد. يقرأ <bdi>Seshna</bdi> النص العربي ويعرض كل حقل. يؤكد موظف المشتريات الحقول، ودفعة المورد تنتظر موافقتك."
+      },
+      {
+        "title": "المشترون يعرفون بصنف جديد",
+        "body": "يبني فريق المبيعات رسالة عن صنف جديد ويختار جمهورا محفوظا من المشترين الذين وافقوا. ويعتمد شخص القائمة الدقيقة قبل الإرسال. ولا يختار <bdi>Sesh</bdi> المستلمين."
+      },
+      {
+        "title": "نهاية الشهر",
+        "body": "يجرد أمين المستودع كل مستودع ويؤكد معتمد كل فرق. يراجع المحاسب أرقام الضريبة، وتعتمد أنت إقفال الشهر."
+      }
+    ],
+    "sectorRules": [
+      "البيع بالآجل هو الأصل، فلكل عميل حد وأعمار ديون: غير مستحق، 1 إلى 30، 31 إلى 60، 61 إلى 90، وأكثر من 90 يوما.",
+      "المخزون موزع على أماكن عدة: مستودعات وفروع ومعرض وسيارات. لكل مكان كميته، ويمكن حصر المستخدم في مكان واحد.",
+      "المشتريات بعملة أجنبية تحفظ بعملة المورد وعملتك، والكود يتولى التحويل.",
+      "كل فاتورة مبيعات تحمل الضريبة بنسبة بلدك: 15% في السعودية، و5% في الإمارات، و14% في مصر، ولا ضريبة في قطر."
+    ],
+    "beforeGoLive": [
+      "أرصدة العملاء والموردين محملة فاتورة بفاتورة، لتكون أعمار الديون صحيحة من اليوم الأول.",
+      "قائمة الأصناف والمخزون الافتتاحي مجرودة لكل مستودع وسيارة ومعرض.",
+      "حدود الائتمان وحدود الخصم محددة لكل مجموعة عملاء، مع اسم من يعتمد كل حالة.",
+      "ربط الفوترة الإلكترونية منته لكل وحدة إصدار. إذا فشل الربط لا يبدأ إصدار الفواتير.",
+      "شهر من سجلاتك معاد تشغيله في المحاكاة، ثم تعتمده أنت ومحاسبك."
+    ],
+    "example": {
+      "title": "فحص الائتمان لطلب واحد (بيانات تجريبية)",
+      "rows": [
+        {
+          "label": "الحد الائتماني للعميل",
+          "value": "50,000.00 ريال"
+        },
+        {
+          "label": "الفواتير المفتوحة",
+          "value": "31,200.00 ريال"
+        },
+        {
+          "label": "الطلب الجديد: 12,000.00 + ضريبة 15%",
+          "value": "13,800.00 ريال"
+        },
+        {
+          "label": "الرصيد بعد هذا الطلب",
+          "value": "45,000.00 ريال"
+        },
+        {
+          "label": "المتبقي من الحد",
+          "value": "5,000.00 ريال"
+        }
+      ]
+    },
+    "faq": [
+      {
+        "q": "ما أفضل برنامج لشركة تجارية؟",
+        "a": "هو الذي يجمع المبيعات والمخزون والمشتريات والضريبة، فيظهر عرض السعر رصيد العميل والمخزون المتوفر. يفعل <bdi>Seshna</bdi> ذلك، وتجهزه بوصف نشاطك في محادثة."
+      },
+      {
+        "q": "هل يرى مندوبو المبيعات الحد الائتماني للعميل عند التسعير؟",
+        "a": "نعم. يعرض عرض السعر الرصيد والحد والمخزون. وإذا كان الطلب سيتجاوز الحد فإنه يصلك لتعتمده قبل التأكيد."
+      },
+      {
+        "q": "هل أستطيع إدارة البيع من السيارات؟",
+        "a": "نعم، إذا أعطيت كل سيارة موقع مخزون خاصا بها. حملها بالتحويل، وبع منها من متصفح الهاتف، واجردها كأي مستودع. <bdi>Seshna</bdi> تطبيق ويب وليس تطبيقا مخصصا للجوال."
+      },
+      {
+        "q": "كيف يتعامل <bdi>Seshna</bdi> مع الضريبة والفوترة الإلكترونية للموزعين؟",
+        "a": "الكود يحسب الضريبة على كل مستند. وتتبع كل فاتورة مسار الفوترة الإلكترونية في بلدك، وهو مصمم ليوافق المواصفات، ويرسلها شخص. وتقدم أنت إقراراتك بنفسك."
+      },
+      {
+        "q": "هل يطلب العملاء عبر واتساب؟",
+        "a": "نعم. تصل الرسالة إلى صندوق الوارد بجانب حساب العميل. يجهز <bdi>Sesh</bdi> الطلب والرد، ويرسلهما شخص."
+      },
+      {
+        "q": "كيف أتحقق من الأرقام قبل الانتقال؟",
+        "a": "يعيد <bdi>Seshna</bdi> تشغيل شهر من سجلاتك في بيئة تجريبية ويقارن المجاميع بأرقام محسوبة من بياناتك الأصلية. وتعتمدها أنت ومحاسبك."
+      }
+    ],
+    "alsoUses": [
+      "accounting",
+      "banking",
+      "payments",
+      "email-campaigns",
+      "storefront",
+      "hr",
+      "payroll"
+    ]
+  }
+}

@@ -1,0 +1,288 @@
+{
+  "slug": "finance-teams",
+  "kind": "solution",
+  "en": {
+    "metaTitle": "Month-end close software for finance teams",
+    "metaDescription": "Close the month with bank reconciliation, ageing and VAT figures traced to documents. Code posts the numbers; the finance team reviews and approves.",
+    "eyebrow": "For finance teams",
+    "h1": "Closing the month takes days of re-keying and chasing, and I still don't trust the total.",
+    "answer": "Seshna keeps the ledger, bank, VAT and ageing on one set of records, so closing the month means reviewing differences instead of rebuilding spreadsheets.",
+    "blueprint": {
+      "intro": "A finance team's Blueprint puts the books, bank and tax first. Sesh proposes it after the interview, and you change it by chat.",
+      "modules": [
+        {
+          "slug": "accounting",
+          "why": "The ledger, chart of accounts, posting rules and document numbering, with every entry traceable to its document."
+        },
+        {
+          "slug": "banking",
+          "why": "Bank statements imported and matched to invoices and bills, with the unmatched items listed."
+        },
+        {
+          "slug": "payments",
+          "why": "Collections through your own gateway, with status confirmed by the gateway before anything shows as paid."
+        },
+        {
+          "slug": "tax",
+          "why": "VAT computed by code on every document, with the return figures traced to the documents behind them."
+        },
+        {
+          "slug": "e-invoicing",
+          "why": "Invoices sent through your country's path, with exact messages when one is rejected."
+        },
+        {
+          "slug": "purchasing",
+          "why": "Supplier invoices read from photos or email, with fields confirmed by a person before a bill exists."
+        },
+        {
+          "slug": "reports",
+          "why": "Ageing, trial balance and stock value from the same records, run on demand or on a schedule."
+        },
+        {
+          "slug": "inbox",
+          "why": "Customers reply about invoices on WhatsApp, and the chat sits beside the invoice and balance."
+        }
+      ]
+    },
+    "monthInLife": [
+      {
+        "title": "Statements arrive",
+        "body": "The bank statement is imported. Seshna proposes matches to invoices and bills, and lists what does not match. The accountant confirms the matches and decides each exception."
+      },
+      {
+        "title": "Supplier bills",
+        "body": "Supplier invoices arrive by email or photo. Seshna reads each field, with a confidence level, and flags any text that looks like an instruction. The clerk confirms before a bill is created."
+      },
+      {
+        "title": "A customer replies about an invoice",
+        "body": "Sesh lists customers overdue and drafts a reminder with a pay link. A customer replies on WhatsApp, and the chat sits beside the invoice in the inbox. The accountant sends the answer."
+      },
+      {
+        "title": "VAT figures",
+        "body": "Code sums the VAT already on issued documents, and each figure lists its documents. If any check fails, no figures show. The accountant reviews the worksheet, and the company files."
+      },
+      {
+        "title": "Payroll and close",
+        "body": "HR prepares the month's payroll and the accountant reviews it before the owner approves. Seshna lists unmapped accounts, missing tax codes and unallocated payments. The accountant signs off, and nothing is corrected silently."
+      }
+    ],
+    "sectorRules": [
+      "Posted documents are not edited. A correction is a credit or debit note, so the trail stays complete.",
+      "VAT is computed once, on the document. Return figures only sum what is already there and never recompute it. Rates: 15% in Saudi Arabia, 5% in the UAE, 14% in Egypt, none in Qatar.",
+      "Filing stays with the company. Seshna prepares worksheets and files, and the company submits through its own accounts.",
+      "The person who prepares an entry is not the person who approves it, and a role change always needs a second, different person."
+    ],
+    "beforeGoLive": [
+      "Chart of accounts, tax codes, posting rules and document numbering reviewed and signed off by the finance lead.",
+      "Opening balances loaded, with customer and supplier balances matching the old system invoice by invoice.",
+      "Approval thresholds set for postings and payments, with the named approver for each.",
+      "E-invoicing onboarding finished for every invoicing unit.",
+      "A month of your own records replayed in the simulation, with every warning acknowledged and the totals signed off."
+    ],
+    "example": {
+      "title": "Bank reconciliation and VAT view, one month (synthetic)",
+      "rows": [
+        {
+          "label": "Bank statement balance",
+          "value": "AED 142,600.00"
+        },
+        {
+          "label": "Cheques issued, not yet cleared",
+          "value": "AED -8,400.00"
+        },
+        {
+          "label": "Balance in the books",
+          "value": "AED 134,200.00"
+        },
+        {
+          "label": "VAT on sales, 5%",
+          "value": "AED 18,450.00"
+        },
+        {
+          "label": "VAT on purchases",
+          "value": "AED -11,200.00"
+        },
+        {
+          "label": "Net VAT for the month",
+          "value": "AED 7,250.00"
+        }
+      ]
+    },
+    "faq": [
+      {
+        "q": "How do I speed up the month-end close?",
+        "a": "Match the bank as statements arrive, confirm supplier bills as they come in, and review Seshna's list of differences instead of rebuilding totals. Code posts the numbers, and the team reviews exceptions."
+      },
+      {
+        "q": "Does Seshna prepare the VAT return?",
+        "a": "It prepares draft figures from the VAT already on issued documents, and each figure lists its documents. It never files a return. If a check fails it shows no figures rather than a partial return."
+      },
+      {
+        "q": "Can the AI post entries?",
+        "a": "No. Posting to the ledger is always done by a person. Sesh can draft, explain a difference or find a missing document, but code computes and a person approves."
+      },
+      {
+        "q": "How are errors in posted invoices fixed?",
+        "a": "Posted documents are not edited. You issue a credit or debit note, and the original stays on record with the correction beside it."
+      },
+      {
+        "q": "Can the CFO and the accountant have different rights?",
+        "a": "Yes. Roles are set per person, with scopes by branch or warehouse. Changing a role needs a second, different person."
+      },
+      {
+        "q": "What does the audit trail show?",
+        "a": "Who prepared, who signed off, when, and what changed. Records are append-only, so nothing is overwritten."
+      }
+    ],
+    "alsoUses": [
+      "sales",
+      "inventory",
+      "payroll",
+      "hr",
+      "crm",
+      "projects"
+    ]
+  },
+  "ar": {
+    "metaTitle": "برنامج إقفال الشهر للفرق المالية",
+    "metaDescription": "أقفل الشهر بمطابقة البنك وأعمار الديون وأرقام الضريبة المتتبعة إلى مستنداتها. الكود يرحل الأرقام، والفريق المالي يراجع ويعتمد.",
+    "eyebrow": "للفرق المالية",
+    "h1": "إقفال الشهر يأخذ أياما من إعادة الإدخال والمطاردة، وما زلت لا أثق بالمجموع.",
+    "answer": "يحفظ <bdi>Seshna</bdi> الدفتر والبنك والضريبة وأعمار الديون على سجلات واحدة، فيصبح إقفال الشهر مراجعة فروق بدل إعادة بناء جداول.",
+    "blueprint": {
+      "intro": "مخطط الفريق المالي يضع الدفاتر والبنك والضريبة أولا. يقترحه <bdi>Sesh</bdi> بعد المقابلة، وتعدله بالمحادثة.",
+      "modules": [
+        {
+          "slug": "accounting",
+          "why": "الدفتر ودليل الحسابات وقواعد الترحيل وترقيم المستندات، وكل قيد يعود إلى مستنده."
+        },
+        {
+          "slug": "banking",
+          "why": "كشوف البنك مستوردة ومطابقة مع الفواتير والمشتريات، وغير المطابق مدرج."
+        },
+        {
+          "slug": "payments",
+          "why": "تحصيل عبر بوابتك أنت، وتؤكد البوابة الحالة قبل أن يظهر أي شيء مدفوعا."
+        },
+        {
+          "slug": "tax",
+          "why": "الكود يحسب الضريبة على كل مستند، وأرقام الإقرار تعود إلى المستندات خلفها."
+        },
+        {
+          "slug": "e-invoicing",
+          "why": "فواتير ترسل عبر مسار بلدك، مع رسائل دقيقة عند رفض أي فاتورة."
+        },
+        {
+          "slug": "purchasing",
+          "why": "فواتير الموردين تقرأ من الصور أو البريد، ويؤكد شخص الحقول قبل أن تنشأ الفاتورة."
+        },
+        {
+          "slug": "reports",
+          "why": "أعمار الديون وميزان المراجعة وقيمة المخزون من السجلات نفسها، عند الطلب أو بجدول زمني."
+        },
+        {
+          "slug": "inbox",
+          "why": "يرد العملاء عن الفواتير على واتساب، وتظهر المحادثة بجانب الفاتورة والرصيد."
+        }
+      ]
+    },
+    "monthInLife": [
+      {
+        "title": "وصول الكشوف",
+        "body": "يستورد كشف البنك. يقترح <bdi>Seshna</bdi> مطابقات مع الفواتير والمشتريات ويعرض ما لا يطابق. يؤكد المحاسب المطابقات ويقرر في كل استثناء."
+      },
+      {
+        "title": "فواتير الموردين",
+        "body": "تصل فواتير الموردين بالبريد أو بصورة. يقرأ <bdi>Seshna</bdi> كل حقل مع مستوى الثقة، ويعلم أي نص يشبه تعليمات. يؤكد الموظف قبل إنشاء الفاتورة."
+      },
+      {
+        "title": "عميل يرد عن فاتورة",
+        "body": "يعرض <bdi>Sesh</bdi> العملاء المتأخرين ويكتب تذكيرا برابط دفع. يرد عميل على واتساب وتظهر المحادثة بجانب الفاتورة في صندوق الوارد. يرسل المحاسب الجواب."
+      },
+      {
+        "title": "أرقام الضريبة",
+        "body": "يجمع الكود الضريبة الموجودة على المستندات الصادرة، وكل رقم يسرد مستنداته. وإذا فشل أي فحص لا تظهر أرقام. يراجع المحاسب الورقة، وتقدم الشركة الإقرار."
+      },
+      {
+        "title": "الرواتب والإقفال",
+        "body": "تجهّز الموارد البشرية رواتب الشهر ويراجعها المحاسب قبل أن يعتمدها المالك. يسرد <bdi>Seshna</bdi> الحسابات غير المربوطة والرموز الضريبية الناقصة والدفعات غير المخصصة. يوقّع المحاسب إقفال الشهر، ولا يُصحَّح شيء بصمت."
+      }
+    ],
+    "sectorRules": [
+      "المستندات المرحلة لا تعدل. التصحيح إشعار دائن أو مدين، فيبقى الأثر كاملا.",
+      "الضريبة تحسب مرة واحدة على المستند. وأرقام الإقرار تجمع ما هو موجود ولا تعيد حسابه. النسب: 15% في السعودية، و5% في الإمارات، و14% في مصر، ولا ضريبة في قطر.",
+      "التقديم يبقى على الشركة. يجهز <bdi>Seshna</bdi> الأوراق والملفات، وتقدمها الشركة عبر حساباتها.",
+      "من يجهز القيد ليس من يعتمده، وتغيير الأدوار يحتاج دائما شخصا ثانيا مختلفا."
+    ],
+    "beforeGoLive": [
+      "دليل الحسابات ورموز الضريبة وقواعد الترحيل وترقيم المستندات راجعها المدير المالي واعتمدها.",
+      "الأرصدة الافتتاحية محملة، وأرصدة العملاء والموردين تطابق النظام القديم فاتورة بفاتورة.",
+      "حدود الموافقة محددة للترحيل والدفعات، مع اسم معتمد كل منها.",
+      "ربط الفوترة الإلكترونية منته لكل وحدة إصدار.",
+      "شهر من سجلاتك معاد تشغيله في المحاكاة، مع الإقرار بكل تحذير واعتماد المجاميع."
+    ],
+    "example": {
+      "title": "مطابقة البنك وصورة الضريبة لشهر واحد (بيانات تجريبية)",
+      "rows": [
+        {
+          "label": "رصيد كشف البنك",
+          "value": "142,600.00 درهم"
+        },
+        {
+          "label": "شيكات صادرة لم تصرف بعد",
+          "value": "-8,400.00 درهم"
+        },
+        {
+          "label": "الرصيد في الدفاتر",
+          "value": "134,200.00 درهم"
+        },
+        {
+          "label": "ضريبة المبيعات 5%",
+          "value": "18,450.00 درهم"
+        },
+        {
+          "label": "ضريبة المشتريات",
+          "value": "-11,200.00 درهم"
+        },
+        {
+          "label": "صافي الضريبة للشهر",
+          "value": "7,250.00 درهم"
+        }
+      ]
+    },
+    "faq": [
+      {
+        "q": "كيف أسرع إقفال الشهر؟",
+        "a": "طابق البنك عند وصول الكشوف، وأكد فواتير الموردين فور وصولها، وراجع قائمة الفروق في <bdi>Seshna</bdi> بدل إعادة بناء المجاميع. الكود يرحل الأرقام، والفريق يراجع الاستثناءات."
+      },
+      {
+        "q": "هل يجهز <bdi>Seshna</bdi> إقرار الضريبة؟",
+        "a": "يجهز أرقاما مسودة من الضريبة الموجودة على المستندات الصادرة، وكل رقم يسرد مستنداته. ولا يقدم إقرارا أبدا. وإذا فشل فحص لا يعرض أرقاما بدل إقرار ناقص."
+      },
+      {
+        "q": "هل يرحل الذكاء الاصطناعي قيودا؟",
+        "a": "لا. الترحيل إلى الدفتر يقوم به شخص دائما. يستطيع <bdi>Sesh</bdi> أن يجهز ويشرح فرقا ويجد مستندا ناقصا، لكن الكود يحسب وشخص يعتمد."
+      },
+      {
+        "q": "كيف تصحح الأخطاء في الفواتير المرحلة؟",
+        "a": "المستندات المرحلة لا تعدل. تصدر إشعارا دائنا أو مدينا، ويبقى الأصل في السجل والتصحيح بجانبه."
+      },
+      {
+        "q": "هل يختلف دور المدير المالي عن المحاسب؟",
+        "a": "نعم. الأدوار تحدد لكل شخص، بنطاقات حسب الفرع أو المستودع. وتغيير الدور يحتاج شخصا ثانيا مختلفا."
+      },
+      {
+        "q": "ماذا يعرض سجل التدقيق؟",
+        "a": "من جهز ومن اعتمد ومتى وما الذي تغير. السجلات للإضافة فقط، فلا يكتب فوق شيء."
+      }
+    ],
+    "alsoUses": [
+      "sales",
+      "inventory",
+      "payroll",
+      "hr",
+      "crm",
+      "projects"
+    ]
+  }
+}

@@ -1,0 +1,292 @@
+{
+  "slug": "retail",
+  "kind": "solution",
+  "en": {
+    "metaTitle": "Retail software: POS, stock and VAT in one place",
+    "metaDescription": "Counter sales, stock across branches, shift cash counts and VAT in one system for shops. Code computes the totals; a manager approves differences.",
+    "eyebrow": "Retail",
+    "h1": "My branches sell all day, and every evening the cash and the stock disagree with the books.",
+    "answer": "Seshna posts counter sales into the same stock and books as the rest of your business, and shows each shift's cash difference for a manager to confirm.",
+    "blueprint": {
+      "intro": "A shop's Blueprint puts the counter, stock and cash first. Sesh proposes it after the interview, and you change it by chat.",
+      "modules": [
+        {
+          "slug": "pos",
+          "why": "Counter sales against live stock, with receipts that are simplified tax invoices under your country's rules."
+        },
+        {
+          "slug": "inventory",
+          "why": "Stock per branch and a transfer when one shop runs short. Counts show the difference and its value."
+        },
+        {
+          "slug": "purchasing",
+          "why": "Supplier orders and receipts, with a draft order when an item reaches its reorder point."
+        },
+        {
+          "slug": "tax",
+          "why": "VAT is computed by code on every receipt, at your country's rate."
+        },
+        {
+          "slug": "e-invoicing",
+          "why": "Receipts and invoices follow the e-invoicing path your country requires."
+        },
+        {
+          "slug": "hr",
+          "why": "Staff records and leave for the people who work the shifts."
+        },
+        {
+          "slug": "reports",
+          "why": "Sales by branch, by day and by item, with the shift cash differences beside them."
+        },
+        {
+          "slug": "storefront",
+          "why": "Sell the same range online against the same stock your shops hold."
+        }
+      ]
+    },
+    "monthInLife": [
+      {
+        "title": "Morning: shifts open in your POS",
+        "body": "Your cashiers open shifts on the POS system you already use. Seshna connects to it, so each shop's sales and receipts flow into your books as they happen."
+      },
+      {
+        "title": "Through the day",
+        "body": "Each receipt arrives already issued and reported by your POS, and Seshna posts it against live stock. When an item hits its reorder point, Sesh drafts the supplier order for you."
+      },
+      {
+        "title": "Evening: check the cash",
+        "body": "Your POS closes the shift with the counted cash. Seshna shows the expected amount and any difference, and the branch manager confirms it before the day closes in the books."
+      },
+      {
+        "title": "Online orders and WhatsApp questions",
+        "body": "An online order lands against live stock. The nearest shop picks and ships it. A customer asking about it on WhatsApp appears beside the order, and Sesh drafts the reply for a person to send."
+      },
+      {
+        "title": "Month end and the team",
+        "body": "Each branch counts its stock and an approver confirms every difference. The branch managers approve leave, and HR prepares payroll. The accountant reviews sales and VAT, and you sign off the month."
+      }
+    ],
+    "sectorRules": [
+      "Receipts are issued and reported by your POS system as simplified tax invoices. Seshna imports them as reported records and never issues them twice.",
+      "Each shift's expected and counted cash comes from your POS. Any difference is shown and confirmed by a person, never adjusted silently.",
+      "Each branch has its own stock. A user can be limited to one branch, so a cashier sees only their own shop.",
+      "Returns are recorded as credit notes against the original sale, so stock and VAT both reverse."
+    ],
+    "beforeGoLive": [
+      "Item list, barcodes and prices loaded, and opening stock counted in every branch.",
+      "Each counter and cashier set up with a role, and the person who confirms shifts named per branch.",
+      "Opening float and cash-difference limits agreed for each shift.",
+      "E-invoicing onboarding finished for each invoicing unit, which means each till or counter that issues receipts.",
+      "A month of your own sales replayed in the simulation and signed off."
+    ],
+    "example": {
+      "title": "One shift's cash count (synthetic)",
+      "rows": [
+        {
+          "label": "Opening float",
+          "value": "SAR 500.00"
+        },
+        {
+          "label": "Cash sales, VAT included",
+          "value": "SAR 4,600.00"
+        },
+        {
+          "label": "Of which VAT, 15%",
+          "value": "SAR 600.00"
+        },
+        {
+          "label": "Expected cash in drawer",
+          "value": "SAR 5,100.00"
+        },
+        {
+          "label": "Cash counted",
+          "value": "SAR 5,085.00"
+        },
+        {
+          "label": "Difference, for the manager to confirm",
+          "value": "SAR -15.00"
+        }
+      ]
+    },
+    "faq": [
+      {
+        "q": "Can Seshna work as a point of sale for my shop?",
+        "a": "Yes, for counter sales. Sales post against live stock and issue receipts that are simplified tax invoices. It is built for shops that want the counter and the books in one system."
+      },
+      {
+        "q": "How are cash differences at the end of a shift handled?",
+        "a": "The cashier counts the drawer, Seshna shows the expected amount and the difference, and the branch manager confirms. Nothing is adjusted without a person."
+      },
+      {
+        "q": "Can I see stock in all my branches?",
+        "a": "Yes. Each branch has its own quantities, and you see the total. Sesh can draft a transfer from a branch with spare stock to one that is short."
+      },
+      {
+        "q": "How do returns work?",
+        "a": "A return is a credit note against the original sale. Stock and VAT both reverse, and a person confirms it."
+      },
+      {
+        "q": "Does it work with my existing till or card machine?",
+        "a": "Where your till or card device connects through a supported connector. Card payments always happen on your payment provider's own screen, and no card data enters Seshna."
+      },
+      {
+        "q": "Can the same system handle my online shop?",
+        "a": "Yes. The storefront module takes online orders against the same stock, so the shelf and the website share one count."
+      }
+    ],
+    "alsoUses": [
+      "accounting",
+      "banking",
+      "payments",
+      "crm",
+      "inbox",
+      "email-campaigns",
+      "marketing-automation",
+      "payroll"
+    ]
+  },
+  "ar": {
+    "metaTitle": "برنامج للتجزئة: نقاط البيع والمخزون والضريبة",
+    "metaDescription": "مبيعات الكاشير والمخزون بين الفروع وجرد الصندوق لكل وردية والضريبة في نظام واحد للمحلات. الكود يحسب المجاميع، ومدير الفرع يؤكد الفروقات.",
+    "eyebrow": "التجزئة",
+    "h1": "فروعي تبيع طوال اليوم، وكل مساء يختلف النقد والمخزون عن الدفاتر.",
+    "answer": "يرحل <bdi>Seshna</bdi> مبيعات الكاشير إلى المخزون والدفاتر نفسها التي تقوم عليها شركتك، ويعرض فرق نقد كل وردية ليؤكده المدير.",
+    "blueprint": {
+      "intro": "مخطط المحل يضع الكاشير والمخزون والنقد أولا. يقترحه <bdi>Sesh</bdi> بعد المقابلة، وتعدله بالمحادثة.",
+      "modules": [
+        {
+          "slug": "pos",
+          "why": "مبيعات الكاشير على مخزون حي، بإيصالات هي فواتير ضريبية مبسطة وفق قواعد بلدك."
+        },
+        {
+          "slug": "inventory",
+          "why": "مخزون لكل فرع، وتحويل عندما ينقص صنف في أحد المحلات. والجرد يظهر الفرق وقيمته."
+        },
+        {
+          "slug": "purchasing",
+          "why": "أوامر شراء واستلام من الموردين، مع مسودة أمر عندما يبلغ صنف حد إعادة الطلب."
+        },
+        {
+          "slug": "tax",
+          "why": "الكود يحسب الضريبة على كل إيصال بنسبة بلدك."
+        },
+        {
+          "slug": "e-invoicing",
+          "why": "الإيصالات والفواتير تتبع مسار الفوترة الإلكترونية الذي يطلبه بلدك."
+        },
+        {
+          "slug": "hr",
+          "why": "ملفات الموظفين والإجازات لمن يعملون في الورديات."
+        },
+        {
+          "slug": "reports",
+          "why": "المبيعات لكل فرع ولكل يوم ولكل صنف، وبجانبها فروق نقد الورديات."
+        },
+        {
+          "slug": "storefront",
+          "why": "بِع الأصناف نفسها عبر الإنترنت من المخزون نفسه الذي تحتفظ به محلاتك."
+        }
+      ]
+    },
+    "monthInLife": [
+      {
+        "title": "الصباح: تبدأ الورديات في نظام نقاط البيع",
+        "body": "يفتح الكاشير الوردية على نظام نقاط البيع الذي تستخدمه أصلا. يرتبط <bdi>Seshna</bdi> به، فتنتقل مبيعات كل فرع وإيصالاته إلى دفاترك أولا بأول."
+      },
+      {
+        "title": "خلال اليوم",
+        "body": "يصل كل إيصال وقد أصدره نظام نقاط البيع وأبلغ عنه، ويقيده <bdi>Seshna</bdi> على المخزون الفعلي. وعندما يصل صنف إلى حد إعادة الطلب، يجهز <bdi>Sesh</bdi> أمر الشراء من المورد."
+      },
+      {
+        "title": "المساء: مراجعة النقدية",
+        "body": "يغلق نظام نقاط البيع الوردية بالمبلغ المعدود. يعرض <bdi>Seshna</bdi> المبلغ المتوقع وأي فرق، ويؤكده مدير الفرع قبل إقفال اليوم في الدفاتر."
+      },
+      {
+        "title": "طلبات إلكترونية وأسئلة واتساب",
+        "body": "يصل الطلب الإلكتروني على المخزون الحي. يجهزه أقرب محل ويشحنه. والعميل الذي يسأل عنه بواتساب يظهر بجانب الطلب، ويكتب <bdi>Sesh</bdi> الرد ليرسله شخص."
+      },
+      {
+        "title": "نهاية الشهر والفريق",
+        "body": "يجرد كل فرع مخزونه ويؤكد معتمد كل فرق. ويعتمد مديرو الفروع الإجازات وتجهّز الموارد البشرية الرواتب. يراجع المحاسب المبيعات والضريبة وتوقّع أنت إقفال الشهر."
+      }
+    ],
+    "sectorRules": [
+      "يصدر نظام نقاط البيع الإيصالات ويبلغ عنها بوصفها فواتير ضريبية مبسطة، ويستوردها <bdi>Seshna</bdi> كسجلات مبلغ عنها ولا يصدرها مرة ثانية.",
+      "يأتي المبلغ المتوقع والمعدود لكل وردية من نظام نقاط البيع، ويظهر أي فرق ويؤكده شخص، ولا يعدل بصمت أبدا.",
+      "لكل فرع مخزونه. ويمكن حصر المستخدم في فرع واحد، فيرى الكاشير محله فقط.",
+      "المرتجعات تسجل كإشعارات دائنة على البيع الأصلي، فيعود المخزون وتنعكس الضريبة."
+    ],
+    "beforeGoLive": [
+      "قائمة الأصناف والباركود والأسعار محملة، والمخزون الافتتاحي مجرود في كل فرع.",
+      "كل كاشير وجهاز معد بدوره، واسم من يؤكد الورديات محدد لكل فرع.",
+      "العهدة الافتتاحية وحدود فروق النقد متفق عليها لكل وردية.",
+      "ربط الفوترة الإلكترونية منته لكل وحدة إصدار، أي كل جهاز أو كاشير يصدر إيصالات.",
+      "شهر من مبيعاتك معاد تشغيله في المحاكاة ومعتمد."
+    ],
+    "example": {
+      "title": "عد نقد وردية واحدة (بيانات تجريبية)",
+      "rows": [
+        {
+          "label": "العهدة الافتتاحية",
+          "value": "500.00 ريال"
+        },
+        {
+          "label": "المبيعات النقدية شاملة الضريبة",
+          "value": "4,600.00 ريال"
+        },
+        {
+          "label": "منها ضريبة القيمة المضافة 15%",
+          "value": "600.00 ريال"
+        },
+        {
+          "label": "النقد المتوقع في الدرج",
+          "value": "5,100.00 ريال"
+        },
+        {
+          "label": "النقد المعدود",
+          "value": "5,085.00 ريال"
+        },
+        {
+          "label": "الفرق ليؤكده المدير",
+          "value": "-15.00 ريال"
+        }
+      ]
+    },
+    "faq": [
+      {
+        "q": "هل يعمل <bdi>Seshna</bdi> كنقطة بيع لمحلي؟",
+        "a": "نعم، لمبيعات الكاشير. ترحل المبيعات على المخزون الحي وتصدر إيصالات هي فواتير ضريبية مبسطة. وهو مبني للمحلات التي تريد الكاشير والدفاتر في نظام واحد."
+      },
+      {
+        "q": "كيف تعالج فروق النقد في نهاية الوردية؟",
+        "a": "يعد الكاشير الدرج، ويعرض <bdi>Seshna</bdi> المبلغ المتوقع والفرق، ويؤكد مدير الفرع. ولا يعدل شيء دون شخص."
+      },
+      {
+        "q": "هل أرى المخزون في كل فروعي؟",
+        "a": "نعم. لكل فرع كمياته وترى أنت الإجمالي. ويستطيع <bdi>Sesh</bdi> تجهيز تحويل من فرع عنده فائض إلى فرع ينقصه."
+      },
+      {
+        "q": "كيف تعمل المرتجعات؟",
+        "a": "المرتجع إشعار دائن على البيع الأصلي. يعود المخزون وتنعكس الضريبة، ويؤكده شخص."
+      },
+      {
+        "q": "هل يعمل مع جهاز الكاشير أو ماكينة البطاقات عندي؟",
+        "a": "حيث يرتبط جهازك عبر موصل مدعوم. وتتم مدفوعات البطاقات دائما على شاشة مزود الدفع، ولا تدخل بيانات بطاقات إلى <bdi>Seshna</bdi>."
+      },
+      {
+        "q": "هل يخدم النظام نفسه متجري الإلكتروني؟",
+        "a": "نعم. تأخذ وحدة المتجر الإلكتروني الطلبات على المخزون نفسه، فيشترك الرف والموقع في عد واحد."
+      }
+    ],
+    "alsoUses": [
+      "accounting",
+      "banking",
+      "payments",
+      "crm",
+      "inbox",
+      "email-campaigns",
+      "marketing-automation",
+      "payroll"
+    ]
+  }
+}

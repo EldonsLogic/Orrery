@@ -1,0 +1,288 @@
+{
+  "slug": "sales-teams",
+  "kind": "solution",
+  "en": {
+    "metaTitle": "Sales software: quotes, credit and CRM in one",
+    "metaDescription": "Quote and invoice in minutes with the customer's balance and stock on screen, and track leads on the same records. Managers approve discounts.",
+    "eyebrow": "For sales teams",
+    "h1": "I wait for finance to tell me if a customer can still buy, and then I redo the quote.",
+    "answer": "Seshna shows a customer's balance, credit limit and stock while you quote, so a salesperson can issue the quote and the invoice without waiting for finance.",
+    "blueprint": {
+      "intro": "A sales team's Blueprint joins the pipeline to quotes, invoices and stock. Sesh proposes it after the interview, and you change it by chat.",
+      "modules": [
+        {
+          "slug": "crm",
+          "why": "Leads, opportunities and a pipeline with stages you name, on the same customer records you invoice."
+        },
+        {
+          "slug": "sales",
+          "why": "Quotes, orders and invoices by chat or form, with price lists, credit limits and balances on screen."
+        },
+        {
+          "slug": "inventory",
+          "why": "Stock visible while quoting, with reserved and available quantities."
+        },
+        {
+          "slug": "inbox",
+          "why": "WhatsApp conversations next to the customer and their orders, with replies drafted for you to send."
+        },
+        {
+          "slug": "payments",
+          "why": "A payment link on an invoice, through your company's own gateway."
+        },
+        {
+          "slug": "email-campaigns",
+          "why": "Campaigns your team writes and sends with consent controls. Sesh never drafts or sends them."
+        },
+        {
+          "slug": "reports",
+          "why": "Pipeline value, win rate, sales by person and customer balances, computed by code."
+        },
+        {
+          "slug": "marketing-automation",
+          "why": "Follow-up journeys your team builds start on a trigger and stop when the customer acts or opts out."
+        }
+      ]
+    },
+    "monthInLife": [
+      {
+        "title": "A lead arrives",
+        "body": "A message or form creates a lead. Sesh suggests the likely customer record and next step. The salesperson confirms, and the lead enters the pipeline at the first stage."
+      },
+      {
+        "title": "Quote",
+        "body": "The salesperson builds the quote with the customer's price list. The balance, limit and stock show on screen. A discount above your threshold goes to the sales manager before the quote is sent."
+      },
+      {
+        "title": "Order and invoice",
+        "body": "The customer accepts. The quote becomes an order, then an invoice, with VAT computed by code. A person submits it, and it goes out through e-invoicing."
+      },
+      {
+        "title": "Follow-up",
+        "body": "Sesh lists quotes with no reply and drafts a message for each. The salesperson edits and sends it. A customer who writes STOP is not messaged again on marketing channels."
+      },
+      {
+        "title": "Month end",
+        "body": "The sales manager reviews pipeline value, win rate, lost reasons and overdue customers. Commission and targets are reviewed by a person, and the owner signs off the month."
+      }
+    ],
+    "sectorRules": [
+      "A customer who is over their credit limit cannot be sold to without approval. The quote shows it before it is sent.",
+      "Discounts above a threshold need a manager. The threshold is yours, and the approval is tied to the exact quote.",
+      "Messages to customers are always sent by a person. Inbound customer text is untrusted and can never run an action.",
+      "VAT is computed by code on every invoice: 15% in Saudi Arabia, 5% in the UAE, 14% in Egypt, none in Qatar."
+    ],
+    "beforeGoLive": [
+      "Customer list, balances and credit limits loaded, with price lists per customer group.",
+      "Pipeline stages named in your team's words, with lost reasons and lead sources listed.",
+      "Discount thresholds and the managers who approve them set.",
+      "Messaging connected, and your WhatsApp business verification and templates completed on your side.",
+      "A month of your own quotes and invoices replayed in the simulation and signed off."
+    ],
+    "example": {
+      "title": "One quote with a discount that needs approval (synthetic)",
+      "rows": [
+        {
+          "label": "20 units at 450.00",
+          "value": "SAR 9,000.00"
+        },
+        {
+          "label": "Discount, 10%",
+          "value": "SAR -900.00"
+        },
+        {
+          "label": "Net before VAT",
+          "value": "SAR 8,100.00"
+        },
+        {
+          "label": "VAT, 15%",
+          "value": "SAR 1,215.00"
+        },
+        {
+          "label": "Quote total",
+          "value": "SAR 9,315.00"
+        },
+        {
+          "label": "Discount above 8% needs",
+          "value": "Sales manager approval"
+        }
+      ]
+    },
+    "faq": [
+      {
+        "q": "Can salespeople quote without waiting for finance?",
+        "a": "Yes. The quote shows the customer's balance, credit limit and stock, and prices come from the price list. Only a discount above your threshold or an order over the limit goes to a manager."
+      },
+      {
+        "q": "Is the CRM separate from invoicing?",
+        "a": "No. The CRM customer is the invoicing customer, so a won deal becomes a quote and an invoice with no second tool to sync."
+      },
+      {
+        "q": "Can customers message us on WhatsApp?",
+        "a": "Yes. The conversation appears next to their account. Sesh drafts a reply, and a person sends it."
+      },
+      {
+        "q": "Can the AI send follow-ups to customers?",
+        "a": "It can draft them. A person edits and sends every customer message, and Sesh never drafts or sends marketing campaigns."
+      },
+      {
+        "q": "What numbers does the sales manager see?",
+        "a": "Pipeline value, weighted pipeline, win rate, stage conversion, leads by source, lost reasons and sales by person, all computed by code."
+      },
+      {
+        "q": "Can I see only my own customers?",
+        "a": "Yes. Roles and scopes can limit a salesperson to their own accounts, and company-wide figures show only to roles you allow."
+      }
+    ],
+    "alsoUses": [
+      "accounting",
+      "tax",
+      "e-invoicing",
+      "storefront",
+      "projects",
+      "banking"
+    ]
+  },
+  "ar": {
+    "metaTitle": "برنامج للمبيعات: العروض والائتمان وإدارة العملاء معا",
+    "metaDescription": "أصدر العروض والفواتير في دقائق ورصيد العميل والمخزون أمامك، وتابع العملاء المحتملين على السجلات نفسها. الكود يحسب والمدير يعتمد الخصومات.",
+    "eyebrow": "لفرق المبيعات",
+    "h1": "أنتظر المالية لتخبرني هل ما زال العميل يستطيع الشراء، ثم أعيد عرض السعر.",
+    "answer": "يعرض <bdi>Seshna</bdi> رصيد العميل وحده الائتماني والمخزون أثناء التسعير، فيصدر المندوب العرض والفاتورة دون انتظار المالية.",
+    "blueprint": {
+      "intro": "مخطط فريق المبيعات يربط المسار بالعروض والفواتير والمخزون. يقترحه <bdi>Sesh</bdi> بعد المقابلة، وتعدله بالمحادثة.",
+      "modules": [
+        {
+          "slug": "crm",
+          "why": "عملاء محتملون وفرص ومسار مبيعات بمراحل تسميها، على سجلات العملاء نفسها التي تفوتر عليها."
+        },
+        {
+          "slug": "sales",
+          "why": "عروض وطلبات وفواتير بالمحادثة أو بنموذج، وقوائم الأسعار والحدود الائتمانية والأرصدة أمامك."
+        },
+        {
+          "slug": "inventory",
+          "why": "المخزون ظاهر أثناء التسعير، مع الكميات المحجوزة والمتاحة."
+        },
+        {
+          "slug": "inbox",
+          "why": "محادثات واتساب بجانب العميل وطلباته، وردود يجهزها <bdi>Sesh</bdi> لترسلها أنت."
+        },
+        {
+          "slug": "payments",
+          "why": "رابط دفع على الفاتورة عبر بوابة شركتك."
+        },
+        {
+          "slug": "email-campaigns",
+          "why": "حملات يكتبها فريقك ويرسلها بضوابط الموافقة. ولا يجهزها <bdi>Sesh</bdi> ولا يرسلها."
+        },
+        {
+          "slug": "reports",
+          "why": "قيمة المسار ونسبة الفوز والمبيعات لكل شخص وأرصدة العملاء، يحسبها الكود."
+        },
+        {
+          "slug": "marketing-automation",
+          "why": "رحلات متابعة يبنيها فريقك تبدأ بمحفز وتتوقف حين يتصرف العميل أو يلغي الاشتراك."
+        }
+      ]
+    },
+    "monthInLife": [
+      {
+        "title": "وصول عميل محتمل",
+        "body": "تنشئ رسالة أو نموذج عميلا محتملا. يقترح <bdi>Sesh</bdi> سجل العميل المرجح والخطوة التالية. يؤكد المندوب، ويدخل العميل المسار في أول مرحلة."
+      },
+      {
+        "title": "عرض السعر",
+        "body": "يبني المندوب العرض بقائمة أسعار العميل. تظهر على الشاشة الأرصدة والحد والمخزون. والخصم فوق حدك يذهب إلى مدير المبيعات قبل إرسال العرض."
+      },
+      {
+        "title": "الطلب والفاتورة",
+        "body": "يقبل العميل. يصبح العرض طلبا ثم فاتورة، والكود يحسب الضريبة. يرسلها شخص، وتخرج عبر الفوترة الإلكترونية."
+      },
+      {
+        "title": "المتابعة",
+        "body": "يعرض <bdi>Sesh</bdi> العروض بلا رد ويجهز رسالة لكل منها. يعدلها المندوب ويرسلها. والعميل الذي يكتب STOP لا تصله رسائل تسويقية بعدها."
+      },
+      {
+        "title": "نهاية الشهر",
+        "body": "يراجع مدير المبيعات قيمة المسار ونسبة الفوز وأسباب الخسارة والعملاء المتأخرين. يراجع شخص العمولات والأهداف، ويعتمد المالك إقفال الشهر."
+      }
+    ],
+    "sectorRules": [
+      "العميل المتجاوز حده الائتماني لا يباع له دون موافقة. ويظهر عرض السعر ذلك قبل إرساله.",
+      "الخصومات فوق حد معين تحتاج مديرا. الحد حدك، والموافقة مربوطة بعرض السعر نفسه.",
+      "الرسائل إلى العملاء يرسلها شخص دائما. ونص العميل الوارد غير موثوق ولا يشغل أي إجراء.",
+      "الكود يحسب الضريبة على كل فاتورة: 15% في السعودية، و5% في الإمارات، و14% في مصر، ولا ضريبة في قطر."
+    ],
+    "beforeGoLive": [
+      "قائمة العملاء وأرصدتهم وحدودهم الائتمانية محملة، مع قوائم أسعار لكل مجموعة.",
+      "مراحل المسار مسماة بكلمات فريقك، مع أسباب الخسارة ومصادر العملاء المحتملين.",
+      "حدود الخصم والمدراء الذين يعتمدونها محددة.",
+      "قنوات المراسلة موصولة، وتوثيق أعمال واتساب والقوالب مكتمل من جانبك.",
+      "شهر من عروضك وفواتيرك معاد تشغيله في المحاكاة ومعتمد."
+    ],
+    "example": {
+      "title": "عرض سعر واحد بخصم يحتاج موافقة (بيانات تجريبية)",
+      "rows": [
+        {
+          "label": "20 وحدة بسعر 450.00",
+          "value": "9,000.00 ريال"
+        },
+        {
+          "label": "الخصم 10%",
+          "value": "-900.00 ريال"
+        },
+        {
+          "label": "الصافي قبل الضريبة",
+          "value": "8,100.00 ريال"
+        },
+        {
+          "label": "ضريبة القيمة المضافة 15%",
+          "value": "1,215.00 ريال"
+        },
+        {
+          "label": "إجمالي العرض",
+          "value": "9,315.00 ريال"
+        },
+        {
+          "label": "الخصم فوق 8% يحتاج",
+          "value": "موافقة مدير المبيعات"
+        }
+      ]
+    },
+    "faq": [
+      {
+        "q": "هل يصدر المندوبون العروض دون انتظار المالية؟",
+        "a": "نعم. يعرض العرض رصيد العميل وحده الائتماني والمخزون، والأسعار من قائمة الأسعار. والذي يذهب إلى المدير هو الخصم فوق حدك أو الطلب فوق الحد الائتماني فقط."
+      },
+      {
+        "q": "هل إدارة العملاء منفصلة عن الفوترة؟",
+        "a": "لا. عميل إدارة العملاء هو عميل الفوترة، فتصبح الصفقة الرابحة عرضا وفاتورة دون أداة ثانية للمزامنة."
+      },
+      {
+        "q": "هل يراسلنا العملاء على واتساب؟",
+        "a": "نعم. تظهر المحادثة بجانب حسابهم. يجهز <bdi>Sesh</bdi> ردا ويرسله شخص."
+      },
+      {
+        "q": "هل يرسل الذكاء الاصطناعي متابعات إلى العملاء؟",
+        "a": "يجهزها. يعدل شخص كل رسالة إلى العملاء ويرسلها، ولا يجهز <bdi>Sesh</bdi> حملات تسويقية ولا يرسلها."
+      },
+      {
+        "q": "ما الأرقام التي يراها مدير المبيعات؟",
+        "a": "قيمة المسار والمسار الموزون ونسبة الفوز وتحويل المراحل والعملاء المحتملين حسب المصدر وأسباب الخسارة والمبيعات لكل شخص، يحسبها الكود كلها."
+      },
+      {
+        "q": "هل أرى عملائي فقط؟",
+        "a": "نعم. تحصر الأدوار والنطاقات المندوب في حساباته، وأرقام الشركة تظهر للأدوار التي تسمح بها فقط."
+      }
+    ],
+    "alsoUses": [
+      "accounting",
+      "tax",
+      "e-invoicing",
+      "storefront",
+      "projects",
+      "banking"
+    ]
+  }
+}

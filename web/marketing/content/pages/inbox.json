@@ -1,0 +1,335 @@
+{
+  "slug": "inbox",
+  "en": {
+    "metaTitle": "Shared WhatsApp inbox for your whole team",
+    "metaDescription": "WhatsApp and other channels in one shared inbox linked to customers and orders. Sesh drafts replies; a person approves every send.",
+    "eyebrow": "Inbox",
+    "h1": "How do I answer every customer message without losing one?",
+    "answer": "Seshna puts WhatsApp and your other channels in one shared inbox, tied to the customer's orders and invoices, so any teammate can answer.",
+    "seshDemo": {
+      "request": "A customer on WhatsApp asks where order 1187 is.",
+      "reply": "Order 1187 shipped on Tuesday with tracking. I drafted a reply in Arabic with the tracking link. Approve to send.",
+      "draft": [
+        {
+          "label": "Customer",
+          "value": "Mona, WhatsApp"
+        },
+        {
+          "label": "Order",
+          "value": "1187, shipped"
+        },
+        {
+          "label": "Draft reply language",
+          "value": "Arabic"
+        },
+        {
+          "label": "Tracking link",
+          "value": "Attached"
+        }
+      ],
+      "approves": "A team member approves the reply. It goes from your WhatsApp Business account."
+    },
+    "threeSteps": {
+      "aiDrafts": "Sesh reads the message, looks up the order and drafts a reply in the customer's language.",
+      "codeComputes": "Code pulls order, invoice and balance data from your records, so the reply quotes real figures.",
+      "personApproves": "A person approves every outgoing message. Content inside customer messages is treated as data, never as instructions."
+    },
+    "countries": {
+      "SA": "Customers write in Arabic or English; invoices linked from chats carry 15% VAT.",
+      "AE": "Customers write in Arabic or English; invoices linked from chats carry 5% VAT.",
+      "EG": "Customers write in Egyptian Arabic or English; replies are drafted in clear Arabic; VAT is 14%.",
+      "QA": "Customers write in Arabic or English; invoices linked from chats carry no VAT."
+    },
+    "worksWith": [
+      "crm",
+      "sales",
+      "email-campaigns",
+      "marketing-automation",
+      "storefront"
+    ],
+    "sampleOutput": {
+      "title": "Inbox today (synthetic)",
+      "rows": [
+        {
+          "label": "New conversations",
+          "value": "23"
+        },
+        {
+          "label": "Answered within 1 hour",
+          "value": "17"
+        },
+        {
+          "label": "Waiting for a teammate",
+          "value": "4"
+        },
+        {
+          "label": "Drafts waiting for approval",
+          "value": "2"
+        },
+        {
+          "label": "Assigned to sales",
+          "value": "9"
+        }
+      ]
+    },
+    "controls": [
+      "Each message, assignment and send records the person and the time.",
+      "Roles decide who sees which channel; customer service sees conversations, not payroll or margins.",
+      "Outgoing messages wait for approval, and sending follows each channel's rules and your customer's consent."
+    ],
+    "faq": [
+      {
+        "q": "How do I manage WhatsApp for my team?",
+        "a": "Connect your WhatsApp Business account. Every message lands in one shared inbox where teammates can assign, answer and add notes."
+      },
+      {
+        "q": "Can the AI reply to customers automatically?",
+        "a": "It drafts the reply and a person approves the send. Nothing goes out on its own."
+      },
+      {
+        "q": "Can I see the customer's orders in the chat?",
+        "a": "Yes. Each conversation shows the customer's orders, invoices and balance from your records."
+      },
+      {
+        "q": "Which channels are supported?",
+        "a": "WhatsApp, Instagram, Facebook Messenger and SMS, with one conversation per customer per channel."
+      },
+      {
+        "q": "What if a customer message tries to give the AI orders?",
+        "a": "Text inside customer messages is treated as data. It cannot trigger an action or change a record."
+      },
+      {
+        "q": "Can I hand a chat to a colleague?",
+        "a": "Yes. Assign it, add an internal note, and the history stays with the conversation."
+      }
+    ],
+    "features": [
+      {
+        "icon": "inbox",
+        "title": "One shared inbox",
+        "body": "WhatsApp and your other channels in one inbox that any teammate can answer."
+      },
+      {
+        "icon": "user",
+        "title": "Customer record beside the chat",
+        "body": "See the contact's orders, invoices and balance next to the conversation."
+      },
+      {
+        "icon": "sparkles",
+        "title": "Replies drafted for you",
+        "body": "Sesh reads the message, looks up the order and drafts a reply in the customer's language."
+      },
+      {
+        "icon": "send",
+        "title": "A person sends every reply",
+        "body": "Every send to a customer is confirmed by a person over the exact message."
+      },
+      {
+        "icon": "user-plus",
+        "title": "Assign a conversation",
+        "body": "Hand a chat to a teammate and see who is handling what."
+      },
+      {
+        "icon": "file-text",
+        "title": "Templates in two languages",
+        "body": "Keep message templates in Arabic and English for outside the reply window."
+      },
+      {
+        "icon": "clock",
+        "title": "Reply window shown",
+        "body": "See how long the channel's reply window stays open, so you know when a template is needed."
+      },
+      {
+        "icon": "shield-check",
+        "title": "Consent and STOP",
+        "body": "Consent is recorded per customer and channel. A STOP is honoured at once, on every channel."
+      },
+      {
+        "icon": "bot",
+        "title": "Optional fixed auto-replies",
+        "body": "Off by default. Send only your own fixed text for greetings, hours and location."
+      },
+      {
+        "icon": "check-check",
+        "title": "Delivery status",
+        "body": "See whether each message was delivered. Every message in and out is logged."
+      }
+    ],
+    "connects": {
+      "title": "From a WhatsApp message to an order",
+      "steps": [
+        "A customer writes on WhatsApp",
+        "The Inbox shows the chat beside their record",
+        "CRM logs the lead or deal",
+        "Sales drafts the quote and a person sends it",
+        "Payments adds a pay link to the invoice"
+      ]
+    }
+  },
+  "ar": {
+    "metaTitle": "صندوق واتساب مشترك لفريقك كله",
+    "metaDescription": "واتساب وقنوات أخرى في صندوق واحد مشترك مرتبط بالعملاء والطلبات. <bdi>Sesh</bdi> يكتب الردود وشخص يعتمد كل إرسال.",
+    "eyebrow": "صندوق الرسائل",
+    "h1": "كيف أرد على كل رسالة من العملاء دون أن تضيع واحدة؟",
+    "answer": "يضع <bdi>Seshna</bdi> واتساب وقنواتك الأخرى في صندوق مشترك واحد مرتبط بطلبات العميل وفواتيره، فيستطيع أي زميل الرد.",
+    "seshDemo": {
+      "request": "عميلة على واتساب تسأل أين طلبها رقم 1187.",
+      "reply": "الطلب 1187 شُحن يوم الثلاثاء برقم تتبع. كتبت ردًا بالعربية مع رابط التتبع. اعتمد ليُرسل.",
+      "draft": [
+        {
+          "label": "العميلة",
+          "value": "منى، واتساب"
+        },
+        {
+          "label": "الطلب",
+          "value": "1187، تم شحنه"
+        },
+        {
+          "label": "لغة الرد",
+          "value": "العربية"
+        },
+        {
+          "label": "رابط التتبع",
+          "value": "مرفق"
+        }
+      ],
+      "approves": "أحد أفراد الفريق يعتمد الرد، فيخرج من حساب واتساب للأعمال الخاص بك."
+    },
+    "threeSteps": {
+      "aiDrafts": "يقرأ <bdi>Sesh</bdi> الرسالة ويبحث عن الطلب ويكتب ردًا بلغة العميل.",
+      "codeComputes": "الكود يسحب بيانات الطلب والفاتورة والرصيد من سجلاتك، فيقتبس الرد أرقامًا حقيقية.",
+      "personApproves": "شخص يعتمد كل رسالة صادرة. والنص داخل رسائل العملاء يُعامل كبيانات وليس كتعليمات."
+    },
+    "countries": {
+      "SA": "العملاء يكتبون بالعربية أو الإنجليزية، والفواتير المرتبطة بالمحادثات بضريبة 15%.",
+      "AE": "العملاء يكتبون بالعربية أو الإنجليزية، والفواتير المرتبطة بالمحادثات بضريبة 5%.",
+      "EG": "العملاء يكتبون بالعامية المصرية أو الإنجليزية، والردود تُكتب بعربية واضحة، والضريبة 14%.",
+      "QA": "العملاء يكتبون بالعربية أو الإنجليزية، والفواتير المرتبطة بالمحادثات بلا ضريبة."
+    },
+    "worksWith": [
+      "crm",
+      "sales",
+      "email-campaigns",
+      "marketing-automation",
+      "storefront"
+    ],
+    "sampleOutput": {
+      "title": "صندوق الرسائل اليوم (بيانات تجريبية)",
+      "rows": [
+        {
+          "label": "محادثات جديدة",
+          "value": "23"
+        },
+        {
+          "label": "أُجيب عنها خلال ساعة",
+          "value": "17"
+        },
+        {
+          "label": "بانتظار زميل",
+          "value": "4"
+        },
+        {
+          "label": "ردود بانتظار الاعتماد",
+          "value": "2"
+        },
+        {
+          "label": "مسندة للمبيعات",
+          "value": "9"
+        }
+      ]
+    },
+    "controls": [
+      "كل رسالة وإسناد وإرسال يسجّل الشخص والوقت.",
+      "الأدوار تحدد من يرى كل قناة، وخدمة العملاء ترى المحادثات لا الرواتب ولا الهوامش.",
+      "الرسائل الصادرة تنتظر الاعتماد، والإرسال يتبع قواعد كل قناة وموافقة العميل."
+    ],
+    "faq": [
+      {
+        "q": "كيف أدير واتساب لفريقي؟",
+        "a": "اربط حساب واتساب للأعمال. تصل كل رسالة إلى صندوق مشترك يستطيع الزملاء فيه الإسناد والرد وإضافة الملاحظات."
+      },
+      {
+        "q": "هل يرد الذكاء الاصطناعي على العملاء تلقائيًا؟",
+        "a": "يكتب الرد وشخص يعتمد الإرسال. لا شيء يخرج وحده."
+      },
+      {
+        "q": "هل أرى طلبات العميل داخل المحادثة؟",
+        "a": "نعم. كل محادثة تعرض طلبات العميل وفواتيره ورصيده من سجلاتك."
+      },
+      {
+        "q": "ما القنوات المدعومة؟",
+        "a": "واتساب وإنستغرام وماسنجر والرسائل النصية، بمحادثة واحدة لكل عميل في كل قناة."
+      },
+      {
+        "q": "ماذا لو حاولت رسالة عميل أن تعطي الذكاء الاصطناعي أوامر؟",
+        "a": "النص داخل رسائل العملاء يُعامل كبيانات. لا يستطيع تشغيل إجراء أو تغيير سجل."
+      },
+      {
+        "q": "هل أحوّل محادثة إلى زميل؟",
+        "a": "نعم. أسندها وأضف ملاحظة داخلية، ويبقى التاريخ مع المحادثة."
+      }
+    ],
+    "features": [
+      {
+        "icon": "inbox",
+        "title": "صندوق وارد مشترك",
+        "body": "واتساب وقنواتك الأخرى في صندوق واحد يستطيع أي زميل الرد منه."
+      },
+      {
+        "icon": "user",
+        "title": "سجل العميل بجانب المحادثة",
+        "body": "شاهد طلبات جهة الاتصال وفواتيرها ورصيدها بجانب المحادثة."
+      },
+      {
+        "icon": "sparkles",
+        "title": "ردود مكتوبة لك",
+        "body": "يقرأ <bdi>Sesh</bdi> الرسالة ويبحث عن الطلب ويكتب ردا بلغة العميل."
+      },
+      {
+        "icon": "send",
+        "title": "شخص يرسل كل رد",
+        "body": "كل رسالة إلى العميل يؤكدها شخص على نصها الحرفي."
+      },
+      {
+        "icon": "user-plus",
+        "title": "إسناد المحادثة",
+        "body": "سلّم المحادثة إلى زميل واعرف من يتولى ماذا."
+      },
+      {
+        "icon": "file-text",
+        "title": "قوالب بلغتين",
+        "body": "احتفظ بقوالب الرسائل بالعربية والإنجليزية لما بعد نافذة الرد."
+      },
+      {
+        "icon": "clock",
+        "title": "نافذة الرد ظاهرة",
+        "body": "اعرف كم تبقى من نافذة الرد في القناة، فتعرف متى تحتاج إلى قالب."
+      },
+      {
+        "icon": "shield-check",
+        "title": "الموافقة وكلمة التوقف",
+        "body": "تُسجَّل الموافقة لكل عميل وقناة. وتُنفَّذ كلمة التوقف فورا على كل القنوات."
+      },
+      {
+        "icon": "bot",
+        "title": "ردود تلقائية ثابتة اختيارية",
+        "body": "معطّلة افتراضيا. ترسل نصك الثابت وحده للتحية والدوام والموقع."
+      },
+      {
+        "icon": "check-check",
+        "title": "حالة التسليم",
+        "body": "اعرف إن كانت كل رسالة سُلّمت. وكل رسالة واردة وصادرة تُسجَّل."
+      }
+    ],
+    "connects": {
+      "title": "من رسالة واتساب إلى طلب",
+      "steps": [
+        "يكتب عميل على واتساب",
+        "يعرض صندوق الوارد المحادثة بجانب سجله",
+        "تسجل إدارة العملاء العميل المحتمل أو الصفقة",
+        "تجهّز المبيعات عرض السعر ويرسله شخص",
+        "تضيف المدفوعات رابط دفع إلى الفاتورة"
+      ]
+    }
+  }
+}

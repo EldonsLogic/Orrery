@@ -1,0 +1,111 @@
+/* Marketing site: base layer. Ported from the partner's site (partner PR 416) onto the brand tokens (ADR-0014):
+   only var(--color-*), var(--font-*), var(--radius-*), var(--text-*) and var(--space-unit) multiples. Logical properties only.
+   Values the tokens do not name are derived with color-mix() over tokens. The proposed-layer tokens (muted text, border,
+   raised surface, primary hover and label) are read with a derived fallback, so the file also works when only tokens.css is loaded. */
+:root {
+  --site-muted: var(--color-text-muted, color-mix(in srgb, var(--color-text) 70%, var(--color-background)));
+  --site-line: var(--color-border, color-mix(in srgb, var(--color-text) 14%, var(--color-background)));
+  --site-primary-hover: var(--color-primary-hover, color-mix(in srgb, var(--color-primary) 88%, var(--color-text)));
+  --site-on-primary: var(--color-primary-label, var(--color-background));
+  --site-band: color-mix(in srgb, var(--color-primary) 4%, var(--color-background));
+  --site-tint: color-mix(in srgb, var(--color-primary) 9%, transparent);
+  --site-blur: color-mix(in srgb, var(--color-background) 82%, transparent);
+  --site-shadow: 0 12px 32px color-mix(in srgb, var(--color-text) 9%, transparent);
+  --site-glow: color-mix(in srgb, var(--color-primary) 10%, transparent);
+  --s-sp-half: calc(var(--space-unit) * 0.5);
+  --s-sp-1: var(--space-unit);
+  --s-sp-1h: calc(var(--space-unit) * 1.5);
+  --s-sp-2: calc(var(--space-unit) * 2);
+  --s-sp-3: calc(var(--space-unit) * 3);
+  --s-sp-4: calc(var(--space-unit) * 4);
+  --s-sp-5: calc(var(--space-unit) * 5);
+  --s-sp-6: calc(var(--space-unit) * 6);
+  --s-sp-8: calc(var(--space-unit) * 8);
+  --s-sp-10: calc(var(--space-unit) * 10);
+  --s-sp-12: calc(var(--space-unit) * 12);
+  --site-gutter: var(--s-sp-5);
+  --site-header-h: 4.5rem;
+  --site-width: 75rem;
+  --site-ease: cubic-bezier(0.22, 0.61, 0.36, 1);
+}
+@media (max-width: 40rem) {
+  :root { --site-gutter: var(--s-sp-2); --site-header-h: 4rem; }
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+html { scroll-padding-block-start: var(--site-header-h); -webkit-text-size-adjust: 100%; }
+html.s-lock { overflow: hidden; }
+body {
+  margin: 0;
+  min-inline-size: 20rem;
+  background: var(--color-background);
+  color: var(--color-text);
+  font-family: var(--font-body);
+  font-size: var(--text-body-size);
+  line-height: var(--text-body-line);
+  -webkit-font-smoothing: antialiased;
+}
+p, h1, h2, h3, ul, ol { margin: 0; }
+ul, ol { padding: 0; list-style: none; }
+a { color: inherit; text-decoration: none; }
+img, svg { max-inline-size: 100%; }
+button { font: inherit; color: inherit; }
+:focus-visible { outline: var(--focus-ring-width) solid var(--color-primary); outline-offset: var(--focus-ring-offset); }
+[hidden] { display: none !important; }
+
+.s-skip {
+  position: fixed; inset-block-start: calc(var(--s-sp-8) * -1); inset-inline-start: var(--s-sp-2); z-index: 100;
+  padding: var(--s-sp-1h) var(--s-sp-3); border-radius: var(--radius-control);
+  background: var(--color-primary); color: var(--site-on-primary);
+}
+.s-skip:focus { inset-block-start: var(--s-sp-1); }
+.s-container { inline-size: min(var(--site-width), 100% - 2 * var(--site-gutter)); margin-inline: auto; }
+.s-icon { inline-size: 1.25rem; block-size: 1.25rem; flex-shrink: 0; }
+[dir='rtl'] .s-flip { transform: scaleX(-1); }
+
+/* Type: Cairo headings, Readex Pro body; tracking tightens in Latin and resets in Arabic. */
+.s-h1, .s-h2, .s-h3 { font-family: var(--font-heading); font-weight: 700; color: var(--color-text); }
+.s-h1 { font-size: clamp(var(--text-h1-size), 4.4vw, 3.5rem); line-height: 1.15; letter-spacing: -0.02em; text-wrap: balance; }
+.s-h2 { font-size: clamp(var(--text-h2-size), 3vw, 2.5rem); line-height: 1.25; letter-spacing: -0.015em; text-wrap: balance; }
+.s-h3 { font-size: var(--text-h3-size); line-height: var(--text-h3-line); font-weight: 600; }
+[dir='rtl'] .s-h1, [dir='rtl'] .s-h2 { letter-spacing: 0; line-height: 1.4; }
+.s-lede { font-size: 1.125rem; line-height: 1.8; color: var(--site-muted); max-inline-size: 42rem; text-wrap: pretty; }
+.s-eyebrow {
+  font-size: var(--text-caption-size); line-height: var(--text-caption-line); font-weight: 500;
+  text-transform: uppercase; letter-spacing: 0.08em; color: var(--site-muted);
+}
+[dir='rtl'] .s-eyebrow { letter-spacing: 0; }
+
+/* Buttons: one primary per view (brand 08). */
+.s-btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: var(--s-sp-1);
+  min-block-size: var(--button-height); padding-inline: var(--s-sp-3);
+  border: 1px solid transparent; border-radius: var(--radius-control);
+  font-size: var(--text-small-size); font-weight: 500; white-space: nowrap; cursor: pointer;
+  transition: background var(--motion-fast) var(--motion-ease), border-color var(--motion-fast) var(--motion-ease);
+}
+.s-btn-primary { background: var(--color-primary); color: var(--site-on-primary); }
+.s-btn-primary:hover { background: var(--site-primary-hover); }
+.s-btn-secondary { background: transparent; color: var(--color-primary); border-color: color-mix(in srgb, var(--color-primary) 40%, transparent); }
+.s-btn-secondary:hover { background: var(--site-tint); }
+
+/* Motion: Reveal (fade and rise on enter) and ambient utilities. Everything is off under reduced motion. */
+.s-reveal[data-reveal='armed'] { opacity: 0; transform: translateY(0.75rem); }
+.s-reveal[data-reveal='shown'] { animation: s-rise 0.55s var(--site-ease) var(--s-delay, 0ms) both; }
+.s-fade-in { animation: s-fade 0.4s var(--motion-ease) both; }
+.s-float { animation: s-float 6s ease-in-out infinite; }
+.s-pulse { animation: s-pulse 2s ease-in-out infinite; }
+[data-inview='false'] .s-pause-offscreen, [data-inview='false'].s-pause-offscreen { animation-play-state: paused; }
+@keyframes s-rise { from { opacity: 0; transform: translateY(0.75rem); } to { opacity: 1; transform: translateY(0); } }
+@keyframes s-fade { from { opacity: 0; } to { opacity: 1; } }
+@keyframes s-float { 50% { transform: translateY(-0.375rem); } }
+@keyframes s-pulse { 50% { opacity: 0.45; } }
+@keyframes s-panel-in { from { opacity: 0; transform: translateY(-0.375rem); } to { opacity: 1; transform: translateY(0); } }
+@keyframes s-step {
+  0%, 28% { background: var(--site-tint); border-color: var(--color-primary); }
+  34%, 100% { background: transparent; border-color: var(--site-line); }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; scroll-behavior: auto !important; }
+  .s-reveal[data-reveal] { opacity: 1 !important; transform: none !important; }
+}

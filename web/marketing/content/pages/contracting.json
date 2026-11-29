@@ -1,0 +1,288 @@
+{
+  "slug": "contracting",
+  "kind": "solution",
+  "en": {
+    "metaTitle": "Contracting software: job costing and progress billing",
+    "metaDescription": "Track cost against budget per project, bill by progress with retention, and keep subcontractors and VAT in order. Code computes; you approve.",
+    "eyebrow": "Contracting",
+    "h1": "I finish the job and only then find out whether I made money on it.",
+    "answer": "Seshna keeps every cost, timesheet and certificate against its project, so you see cost against budget while the job runs, not after handover.",
+    "blueprint": {
+      "intro": "A contractor's Blueprint is built around projects. Sesh proposes it after the interview, your team reviews it, and you change it by chat.",
+      "modules": [
+        {
+          "slug": "projects",
+          "why": "Each contract is a project with tasks, a timeline and timesheets, so site hours land on the job."
+        },
+        {
+          "slug": "purchasing",
+          "why": "Purchase orders and supplier invoices coded to a project. Delivery notes and invoices from site arrive by photo or WhatsApp and become drafts."
+        },
+        {
+          "slug": "inventory",
+          "why": "Materials received at a site store or yard, issued to a project, and counted."
+        },
+        {
+          "slug": "sales",
+          "why": "Progress certificates and invoices against the contract value, with credit notes for corrections."
+        },
+        {
+          "slug": "accounting",
+          "why": "Costs and revenue by project from the same ledger, so job profit is not a separate spreadsheet."
+        },
+        {
+          "slug": "tax",
+          "why": "VAT computed by code on every certificate and supplier bill."
+        },
+        {
+          "slug": "payroll",
+          "why": "Site staff payroll with the salary file for your bank, and hours that feed project cost."
+        },
+        {
+          "slug": "hr",
+          "why": "Keep site staff records, permit and ID expiry alerts and leave in one place."
+        }
+      ]
+    },
+    "monthInLife": [
+      {
+        "title": "Contract signed, project opened",
+        "body": "Sesh drafts the project from the contract: tasks, a budget by cost group and the billing milestones. You and the project manager review it before it goes live."
+      },
+      {
+        "title": "Materials and subcontractors",
+        "body": "A supplier delivers to site. Forward the delivery note and invoice and Seshna drafts the receipt and bill against the project. The purchasing clerk confirms, and payment waits for you."
+      },
+      {
+        "title": "Progress certificate",
+        "body": "The project manager records the work done to date. Seshna drafts the certificate, with the retention held and the amount due. The accountant checks it and you approve before it goes to the client."
+      },
+      {
+        "title": "Variations",
+        "body": "The client asks for extra work. Sesh drafts the variation against the project. Cost and billing for it stay separate until you approve the change to the contract value."
+      },
+      {
+        "title": "Month end and the crew",
+        "body": "Managers approve the site timesheets and leave. HR sees permit and ID expiries coming. Cost against budget is reviewed for every project, the accountant checks VAT, and you sign off the month."
+      }
+    ],
+    "sectorRules": [
+      "Contracts are billed by progress: each certificate shows work done to date, less what was billed before, and the amount due this time.",
+      "A retention percentage can be held back from each certificate and tracked until it is released. How VAT applies to retention follows your accountant's setup.",
+      "Costs belong to projects: materials, subcontractors, site hours and plant. Profit is revenue less those costs, per project.",
+      "VAT is computed by code on each certificate and bill: 15% in Saudi Arabia, 5% in the UAE, 14% in Egypt, none in Qatar."
+    ],
+    "beforeGoLive": [
+      "Every live contract entered as a project with its value, budget by cost group and billing milestones.",
+      "Billed-to-date and retention held loaded for each contract, so the next certificate starts from the right figure.",
+      "Subcontractor and supplier balances loaded invoice by invoice, with the approver for each limit named.",
+      "Site staff set up with roles limited to their own projects.",
+      "A month of your own project costs and invoices replayed in the simulation and signed off."
+    ],
+    "example": {
+      "title": "One progress certificate with retention (synthetic)",
+      "rows": [
+        {
+          "label": "Contract value",
+          "value": "SAR 2,000,000.00"
+        },
+        {
+          "label": "Work done to date, 40%",
+          "value": "SAR 800,000.00"
+        },
+        {
+          "label": "Billed on earlier certificates",
+          "value": "SAR 500,000.00"
+        },
+        {
+          "label": "This certificate, before retention",
+          "value": "SAR 300,000.00"
+        },
+        {
+          "label": "Retention held, 10%",
+          "value": "SAR -30,000.00"
+        },
+        {
+          "label": "Due on this certificate, before VAT",
+          "value": "SAR 270,000.00"
+        }
+      ]
+    },
+    "faq": [
+      {
+        "q": "What is the best accounting software for a contracting company?",
+        "a": "One that ties costs, hours and billing to each project. Seshna holds every purchase, timesheet and certificate against its project, so job profit comes from the ledger itself."
+      },
+      {
+        "q": "Can Seshna do progress billing?",
+        "a": "Yes. Each certificate shows work done to date, what was billed earlier and the amount due. Code computes the figures, the accountant checks them, and you approve before the client receives it."
+      },
+      {
+        "q": "How is retention handled?",
+        "a": "You set a retention percentage on the contract. Each certificate shows the amount held, and the balance is tracked until it is released. Your accountant decides how VAT applies to it."
+      },
+      {
+        "q": "Can I see cost against budget during the job?",
+        "a": "Yes. Costs post to the project as they are recorded, so you compare them with the budget while there is still time to act."
+      },
+      {
+        "q": "Can site staff send delivery notes from their phones?",
+        "a": "Yes. Staff forward a photo or a message, Seshna reads the text, including Arabic, and shows each field. A person confirms before a receipt or bill is created."
+      },
+      {
+        "q": "Does it handle subcontractors?",
+        "a": "Yes. Their bills are coded to the project like any supplier invoice, and payment always needs a person."
+      }
+    ],
+    "alsoUses": [
+      "crm",
+      "banking",
+      "payments",
+      "e-invoicing",
+      "reports",
+      "inbox"
+    ]
+  },
+  "ar": {
+    "metaTitle": "برنامج للمقاولات: تكاليف المشاريع والفوترة بالإنجاز",
+    "metaDescription": "تابع التكلفة مقابل الميزانية لكل مشروع، وافوتر بالإنجاز مع الاستقطاع، ورتب المقاولين من الباطن والضريبة. الكود يحسب وأنت تعتمد.",
+    "eyebrow": "المقاولات",
+    "h1": "أنهي المشروع ثم أكتشف بعدها هل ربحت أم لا.",
+    "answer": "يحفظ <bdi>Seshna</bdi> كل تكلفة وكشف ساعات ومستخلص على مشروعه، فترى التكلفة مقابل الميزانية أثناء العمل لا بعد التسليم.",
+    "blueprint": {
+      "intro": "مخطط المقاول مبني حول المشاريع. يقترحه <bdi>Sesh</bdi> بعد المقابلة، ويراجعه فريقنا، وتعدله بالمحادثة.",
+      "modules": [
+        {
+          "slug": "projects",
+          "why": "كل عقد مشروع بمهام وجدول زمني وكشوف ساعات، فتصل ساعات الموقع إلى المشروع."
+        },
+        {
+          "slug": "purchasing",
+          "why": "أوامر شراء وفواتير موردين مرمزة على المشروع. وإشعارات الاستلام والفواتير من الموقع تصل بصورة أو واتساب وتتحول إلى مسودات."
+        },
+        {
+          "slug": "inventory",
+          "why": "مواد تستلم في مخزن الموقع أو الساحة، وتصرف على المشروع، وتجرد."
+        },
+        {
+          "slug": "sales",
+          "why": "مستخلصات وفواتير بالإنجاز على قيمة العقد، مع إشعارات دائنة للتصحيح."
+        },
+        {
+          "slug": "accounting",
+          "why": "التكاليف والإيرادات لكل مشروع من الدفتر نفسه، فلا يكون ربح المشروع جدولا منفصلا."
+        },
+        {
+          "slug": "tax",
+          "why": "الكود يحسب ضريبة القيمة المضافة على كل مستخلص وفاتورة مورد."
+        },
+        {
+          "slug": "payroll",
+          "why": "رواتب موظفي المواقع مع ملف الرواتب لبنكك، وساعات تغذي تكلفة المشروع."
+        },
+        {
+          "slug": "hr",
+          "why": "احتفظ بسجلات موظفي المواقع وتنبيهات انتهاء الإقامات والهويات والإجازات في مكان واحد."
+        }
+      ]
+    },
+    "monthInLife": [
+      {
+        "title": "توقيع العقد وفتح المشروع",
+        "body": "يجهز <bdi>Sesh</bdi> المشروع من العقد: المهام وميزانية لكل مجموعة تكلفة ومراحل الفوترة. تراجعه أنت ومدير المشروع قبل أن يبدأ العمل به."
+      },
+      {
+        "title": "المواد والمقاولون من الباطن",
+        "body": "يورد مورد إلى الموقع. أرسل إشعار الاستلام والفاتورة فيجهز <bdi>Seshna</bdi> الاستلام والفاتورة على المشروع. يؤكد موظف المشتريات، والدفع ينتظر موافقتك."
+      },
+      {
+        "title": "مستخلص الإنجاز",
+        "body": "يسجل مدير المشروع الأعمال المنفذة حتى تاريخه. يجهز <bdi>Seshna</bdi> المستخلص مع الاستقطاع المحجوز والمبلغ المستحق. يراجعه المحاسب وتعتمده أنت قبل أن يصل العميل."
+      },
+      {
+        "title": "أوامر التغيير",
+        "body": "يطلب العميل أعمالا إضافية. يجهز <bdi>Sesh</bdi> أمر التغيير على المشروع. تبقى تكلفته وفوترته منفصلتين حتى تعتمد تعديل قيمة العقد."
+      },
+      {
+        "title": "نهاية الشهر والطاقم",
+        "body": "يعتمد المديرون سجلات وقت المواقع والإجازات. وترى الموارد البشرية انتهاء الإقامات والهويات القادم. تُراجع التكلفة مقابل الميزانية لكل مشروع، ويفحص المحاسب الضريبة، وتوقّع أنت إقفال الشهر."
+      }
+    ],
+    "sectorRules": [
+      "العقود تفوتر بالإنجاز: كل مستخلص يعرض الأعمال المنفذة حتى تاريخه، مطروحا منها ما فوتر سابقا، والمبلغ المستحق هذه المرة.",
+      "يمكن حجز نسبة استقطاع من كل مستخلص وتتبعها حتى الإفراج عنها. وكيفية تطبيق الضريبة على الاستقطاع تتبع إعداد محاسبك.",
+      "التكاليف تنتمي إلى المشاريع: مواد ومقاولون من الباطن وساعات موقع ومعدات. والربح هو الإيراد ناقص هذه التكاليف لكل مشروع.",
+      "الكود يحسب الضريبة على كل مستخلص وفاتورة: 15% في السعودية، و5% في الإمارات، و14% في مصر، ولا ضريبة في قطر."
+    ],
+    "beforeGoLive": [
+      "كل عقد قائم مدخل كمشروع بقيمته وميزانيته لكل مجموعة تكلفة ومراحل فوترته.",
+      "المفوتر حتى تاريخه والاستقطاع المحجوز محملان لكل عقد، ليبدأ المستخلص التالي من الرقم الصحيح.",
+      "أرصدة المقاولين من الباطن والموردين محملة فاتورة بفاتورة، مع اسم معتمد كل حد.",
+      "موظفو المواقع لهم أدوار محصورة في مشاريعهم.",
+      "شهر من تكاليف مشاريعك وفواتيرها معاد تشغيله في المحاكاة ومعتمد."
+    ],
+    "example": {
+      "title": "مستخلص إنجاز واحد مع استقطاع (بيانات تجريبية)",
+      "rows": [
+        {
+          "label": "قيمة العقد",
+          "value": "2,000,000.00 ريال"
+        },
+        {
+          "label": "الأعمال المنفذة حتى تاريخه 40%",
+          "value": "800,000.00 ريال"
+        },
+        {
+          "label": "المفوتر في مستخلصات سابقة",
+          "value": "500,000.00 ريال"
+        },
+        {
+          "label": "هذا المستخلص قبل الاستقطاع",
+          "value": "300,000.00 ريال"
+        },
+        {
+          "label": "الاستقطاع المحجوز 10%",
+          "value": "-30,000.00 ريال"
+        },
+        {
+          "label": "المستحق في هذا المستخلص قبل الضريبة",
+          "value": "270,000.00 ريال"
+        }
+      ]
+    },
+    "faq": [
+      {
+        "q": "ما أفضل برنامج محاسبة لشركة مقاولات؟",
+        "a": "هو الذي يربط التكاليف والساعات والفوترة بكل مشروع. يحفظ <bdi>Seshna</bdi> كل مشترى وكشف ساعات ومستخلص على مشروعه، فيأتي ربح المشروع من الدفتر نفسه."
+      },
+      {
+        "q": "هل يدعم <bdi>Seshna</bdi> الفوترة بالإنجاز؟",
+        "a": "نعم. يعرض كل مستخلص الأعمال المنفذة حتى تاريخه وما فوتر سابقا والمبلغ المستحق. الكود يحسب الأرقام، ويراجعها المحاسب، وتعتمدها أنت قبل أن يستلمها العميل."
+      },
+      {
+        "q": "كيف يعالج الاستقطاع؟",
+        "a": "تحدد نسبة الاستقطاع في العقد. يعرض كل مستخلص المبلغ المحجوز، ويتتبع الرصيد حتى الإفراج عنه. ويقرر محاسبك كيف تنطبق الضريبة عليه."
+      },
+      {
+        "q": "هل أرى التكلفة مقابل الميزانية أثناء المشروع؟",
+        "a": "نعم. ترحل التكاليف على المشروع فور تسجيلها، فتقارنها بالميزانية والوقت ما زال متاحا للتصرف."
+      },
+      {
+        "q": "هل يرسل موظفو الموقع إشعارات الاستلام من هواتفهم؟",
+        "a": "نعم. يرسل الموظف صورة أو رسالة، فيقرأ <bdi>Seshna</bdi> النص، ومنه العربي، ويعرض كل حقل. ويؤكد شخص قبل إنشاء الاستلام أو الفاتورة."
+      },
+      {
+        "q": "هل يتعامل مع المقاولين من الباطن؟",
+        "a": "نعم. ترمز فواتيرهم على المشروع كأي فاتورة مورد، والدفع يحتاج شخصا دائما."
+      }
+    ],
+    "alsoUses": [
+      "crm",
+      "banking",
+      "payments",
+      "e-invoicing",
+      "reports",
+      "inbox"
+    ]
+  }
+}

@@ -1,0 +1,351 @@
+{
+  "slug": "manufacturing",
+  "en": {
+    "metaTitle": "Manufacturing software: bills of materials and costs",
+    "metaDescription": "Plan a production run, see what material you are short of and know the cost per unit. Code does the stock and cost maths; you approve.",
+    "eyebrow": "Manufacturing",
+    "h1": "What does it cost to make this, and do I have the material?",
+    "answer": "Seshna turns a bill of materials into a production order, checks the material you hold and works out the cost per unit with code.",
+    "seshDemo": {
+      "request": "Make 200 gift boxes. What do I need, and is anything short?",
+      "reply": "You are 40 metres short of ribbon. I drafted a production order and a purchase request for the ribbon. Cost comes to SAR 4.85 a box.",
+      "draft": [
+        {
+          "label": "Board: 100 sheets x 3.00",
+          "value": "300.00"
+        },
+        {
+          "label": "Ribbon: 240 m x 0.50",
+          "value": "120.00"
+        },
+        {
+          "label": "Inserts: 200 x 1.25",
+          "value": "250.00"
+        },
+        {
+          "label": "Labour: 4 hours x 75.00",
+          "value": "300.00"
+        },
+        {
+          "label": "Total cost for 200 boxes",
+          "value": "970.00"
+        }
+      ],
+      "approves": "You approve the production order and the ribbon purchase request. Stock and ledger post only after that."
+    },
+    "threeSteps": {
+      "aiDrafts": "Sesh drafts the production order from your sentence and proposes a purchase request for any shortage.",
+      "codeComputes": "Code explodes the bill of materials, reserves stock and calculates material, labour and cost per unit.",
+      "personApproves": "You approve the order, material issues and the finished-goods receipt before stock and ledger move."
+    },
+    "countries": {
+      "SA": "Finished goods sell with 15% VAT and e-invoices prepared for ZATCA; costs post to the Saudi ledger.",
+      "AE": "Finished goods sell with 5% VAT and e-invoices prepared through your UAE provider.",
+      "EG": "Finished goods sell with 14% VAT and e-invoices prepared for the ETA.",
+      "QA": "Finished goods sell with no VAT; costs and stock post to the Qatar ledger."
+    },
+    "worksWith": [
+      "inventory",
+      "purchasing",
+      "sales",
+      "accounting",
+      "reports"
+    ],
+    "sampleOutput": {
+      "title": "Production order PO-0014, gift boxes (synthetic)",
+      "rows": [
+        {
+          "label": "Quantity",
+          "value": "200 boxes"
+        },
+        {
+          "label": "Material cost",
+          "value": "670.00"
+        },
+        {
+          "label": "Labour cost",
+          "value": "300.00"
+        },
+        {
+          "label": "Total cost",
+          "value": "970.00"
+        },
+        {
+          "label": "Cost per box",
+          "value": "4.85"
+        },
+        {
+          "label": "Shortage",
+          "value": "40 m ribbon"
+        }
+      ]
+    },
+    "controls": [
+      "Each production order records who issued material, who finished it and the quantities.",
+      "Planners draft orders; only roles you pick can issue material or receive finished goods.",
+      "Stock and ledger postings wait for approval, and cost changes are logged."
+    ],
+    "faq": [
+      {
+        "q": "What is a bill of materials?",
+        "a": "It is the list of materials and quantities needed to make one unit. Seshna multiplies it by the quantity you plan to make."
+      },
+      {
+        "q": "Can Seshna tell me if I am short of material?",
+        "a": "Yes. It compares the bill of materials with stock and drafts a purchase request for the gap."
+      },
+      {
+        "q": "How is the cost per unit worked out?",
+        "a": "Code adds material and labour and divides by the quantity. The AI never calculates the cost."
+      },
+      {
+        "q": "Is this suitable for a small factory?",
+        "a": "Yes, for owner-led companies that make to order or to stock, with bills of materials and simple routings."
+      },
+      {
+        "q": "Does finished stock update automatically?",
+        "a": "When you approve the receipt, finished goods enter stock and material leaves it in the same step."
+      },
+      {
+        "q": "Can I make products with sub-assemblies?",
+        "a": "Yes. A sub-assembly has its own bill of materials and can be produced and stocked on its own."
+      }
+    ],
+    "features": [
+      {
+        "icon": "list-tree",
+        "title": "Bills of materials",
+        "body": "List the materials and quantities for one unit. Seshna scales it to the quantity you plan."
+      },
+      {
+        "icon": "factory",
+        "title": "Production orders",
+        "body": "Turn an order into a production order, with dates, quantities and who is responsible."
+      },
+      {
+        "icon": "package-search",
+        "title": "Shortage check",
+        "body": "Compare the bill of materials with stock and see what is missing before you start."
+      },
+      {
+        "icon": "shopping-cart",
+        "title": "Purchase request for gaps",
+        "body": "Sesh drafts a purchase request for each shortage, for a person to review."
+      },
+      {
+        "icon": "layers",
+        "title": "Sub-assemblies",
+        "body": "A sub-assembly has its own bill of materials and can be made and stocked on its own."
+      },
+      {
+        "icon": "timer",
+        "title": "Job cards and time",
+        "body": "Operators log time on job cards, so labour cost reaches the unit cost."
+      },
+      {
+        "icon": "calculator",
+        "title": "Cost per unit by code",
+        "body": "Code adds material and labour and divides by the quantity. The AI never calculates it."
+      },
+      {
+        "icon": "warehouse",
+        "title": "Work-in-progress and scrap",
+        "body": "Work in progress, finished goods and scrap each have their own warehouse."
+      },
+      {
+        "icon": "check-check",
+        "title": "Finished goods in one step",
+        "body": "Approving the receipt moves finished goods into stock and material out in the same step."
+      },
+      {
+        "icon": "layout-dashboard",
+        "title": "Production dashboard",
+        "body": "Orders by status, planned against produced, shortages and job-card hours."
+      }
+    ],
+    "connects": {
+      "title": "From a customer order to finished stock",
+      "steps": [
+        "Sales confirms a customer order",
+        "Manufacturing checks the bill of materials against stock",
+        "Purchasing buys the missing material",
+        "Inventory moves material into work in progress",
+        "Finished goods enter stock and Sales invoices the order"
+      ]
+    }
+  },
+  "ar": {
+    "metaTitle": "برنامج تصنيع: قوائم المواد والتكاليف",
+    "metaDescription": "خطّط لدفعة إنتاج، وشاهد ما ينقصك من مواد، واعرف تكلفة الوحدة. الكود يحسب المخزون والتكلفة، وأنت تعتمد.",
+    "eyebrow": "التصنيع",
+    "h1": "كم تكلّفني صناعة هذا المنتج، وهل عندي المواد؟",
+    "answer": "يحوّل <bdi>Seshna</bdi> قائمة المواد إلى أمر إنتاج، ويفحص ما عندك من مواد، ويحسب تكلفة الوحدة بالكود.",
+    "seshDemo": {
+      "request": "أريد تصنيع 200 علبة هدايا. ماذا أحتاج، وهل ينقصني شيء؟",
+      "reply": "ينقصك 40 مترًا من الشريط. جهّزت أمر إنتاج وطلب شراء للشريط. التكلفة 4.85 ريال للعلبة.",
+      "draft": [
+        {
+          "label": "كرتون: 100 لوح × 3.00",
+          "value": "300.00"
+        },
+        {
+          "label": "شريط: 240 م × 0.50",
+          "value": "120.00"
+        },
+        {
+          "label": "حشوات: 200 × 1.25",
+          "value": "250.00"
+        },
+        {
+          "label": "عمالة: 4 ساعات × 75.00",
+          "value": "300.00"
+        },
+        {
+          "label": "إجمالي تكلفة 200 علبة",
+          "value": "970.00"
+        }
+      ],
+      "approves": "تعتمد أمر الإنتاج وطلب شراء الشريط. المخزون والدفتر لا يتحركان إلا بعد ذلك."
+    },
+    "threeSteps": {
+      "aiDrafts": "يجهّز <bdi>Sesh</bdi> أمر الإنتاج من جملتك ويقترح طلب شراء لأي نقص.",
+      "codeComputes": "الكود يفكّك قائمة المواد ويحجز المخزون ويحسب تكلفة المواد والعمالة والوحدة.",
+      "personApproves": "تعتمد الأمر وصرف المواد واستلام المنتج التام قبل أن يتحرك المخزون والدفتر."
+    },
+    "countries": {
+      "SA": "المنتج التام يُباع بضريبة 15% وفواتير مجهّزة لـ ZATCA، والتكاليف تُرحَّل للدفتر السعودي.",
+      "AE": "المنتج التام يُباع بضريبة 5% وفواتير مجهّزة عبر مزوّدك الإماراتي.",
+      "EG": "المنتج التام يُباع بضريبة 14% وفواتير مجهّزة لمصلحة الضرائب.",
+      "QA": "المنتج التام يُباع بلا ضريبة، والتكاليف والمخزون تُرحَّل للدفتر القطري."
+    },
+    "worksWith": [
+      "inventory",
+      "purchasing",
+      "sales",
+      "accounting",
+      "reports"
+    ],
+    "sampleOutput": {
+      "title": "أمر الإنتاج PO-0014 لعلب الهدايا (بيانات تجريبية)",
+      "rows": [
+        {
+          "label": "الكمية",
+          "value": "200 علبة"
+        },
+        {
+          "label": "تكلفة المواد",
+          "value": "670.00"
+        },
+        {
+          "label": "تكلفة العمالة",
+          "value": "300.00"
+        },
+        {
+          "label": "إجمالي التكلفة",
+          "value": "970.00"
+        },
+        {
+          "label": "تكلفة العلبة",
+          "value": "4.85"
+        },
+        {
+          "label": "النقص",
+          "value": "40 م شريط"
+        }
+      ]
+    },
+    "controls": [
+      "كل أمر إنتاج يسجّل من صرف المواد ومن أنهى الإنتاج والكميات.",
+      "المخططون يجهّزون الأوامر، والأدوار التي تختارها وحدها تصرف المواد أو تستلم المنتج التام.",
+      "ترحيل المخزون والدفتر ينتظر الاعتماد، وتغييرات التكلفة مسجَّلة."
+    ],
+    "faq": [
+      {
+        "q": "ما هي قائمة المواد؟",
+        "a": "هي المواد والكميات اللازمة لصناعة وحدة واحدة. يضربها <bdi>Seshna</bdi> في الكمية التي تخطط لإنتاجها."
+      },
+      {
+        "q": "هل ينبّهني <bdi>Seshna</bdi> إلى نقص المواد؟",
+        "a": "نعم. يقارن قائمة المواد بالمخزون ويجهّز طلب شراء للفجوة."
+      },
+      {
+        "q": "كيف تُحسب تكلفة الوحدة؟",
+        "a": "الكود يجمع المواد والعمالة ويقسم على الكمية. الذكاء الاصطناعي لا يحسب التكلفة."
+      },
+      {
+        "q": "هل يناسب مصنعًا صغيرًا؟",
+        "a": "نعم، للشركات التي يديرها مالكها وتصنّع حسب الطلب أو للمخزون، بقوائم مواد ومسارات بسيطة."
+      },
+      {
+        "q": "هل يتحدّث المخزون التام تلقائيًا؟",
+        "a": "عند اعتماد الاستلام يدخل المنتج التام المخزون وتخرج المواد في الخطوة نفسها."
+      },
+      {
+        "q": "هل أصنع منتجات بمكوّنات فرعية؟",
+        "a": "نعم. للمكوّن الفرعي قائمة مواد خاصة ويمكن إنتاجه وتخزينه مستقلًا."
+      }
+    ],
+    "features": [
+      {
+        "icon": "list-tree",
+        "title": "قوائم المواد",
+        "body": "سجّل المواد والكميات لوحدة واحدة، ويضربها <bdi>Seshna</bdi> في الكمية التي تخطط لها."
+      },
+      {
+        "icon": "factory",
+        "title": "أوامر الإنتاج",
+        "body": "حوّل الطلب إلى أمر إنتاج بتواريخ وكميات ومسؤول."
+      },
+      {
+        "icon": "package-search",
+        "title": "فحص النقص",
+        "body": "قارن قائمة المواد بالمخزون واعرف ما ينقص قبل أن تبدأ."
+      },
+      {
+        "icon": "shopping-cart",
+        "title": "طلب شراء للنقص",
+        "body": "يجهّز <bdi>Sesh</bdi> طلب شراء لكل نقص ليراجعه شخص."
+      },
+      {
+        "icon": "layers",
+        "title": "مجمّعات فرعية",
+        "body": "للمجمّع الفرعي قائمة مواد خاصة ويمكن إنتاجه وتخزينه مستقلا."
+      },
+      {
+        "icon": "timer",
+        "title": "بطاقات العمل والوقت",
+        "body": "يسجل المشغّلون الوقت على بطاقات العمل، فتصل تكلفة العمالة إلى تكلفة الوحدة."
+      },
+      {
+        "icon": "calculator",
+        "title": "تكلفة الوحدة بالكود",
+        "body": "يجمع الكود المواد والعمالة ويقسمها على الكمية. والذكاء الاصطناعي لا يحسبها."
+      },
+      {
+        "icon": "warehouse",
+        "title": "قيد التشغيل والهالك",
+        "body": "لكل من قيد التشغيل والمنتج التام والهالك مستودعه."
+      },
+      {
+        "icon": "check-check",
+        "title": "المنتج التام بخطوة واحدة",
+        "body": "اعتماد الاستلام يُدخل المنتج التام إلى المخزون ويُخرج المواد في الخطوة نفسها."
+      },
+      {
+        "icon": "layout-dashboard",
+        "title": "لوحة الإنتاج",
+        "body": "الأوامر حسب الحالة، والمخطط مقابل المنتَج، والنقص، وساعات بطاقات العمل."
+      }
+    ],
+    "connects": {
+      "title": "من طلب العميل إلى مخزون منتَج",
+      "steps": [
+        "تؤكد المبيعات طلب العميل",
+        "يفحص التصنيع قائمة المواد مقابل المخزون",
+        "تشتري المشتريات المادة الناقصة",
+        "ينقل المخزون المواد إلى قيد التشغيل",
+        "يدخل المنتج التام المخزون وتفوتر المبيعات الطلب"
+      ]
+    }
+  }
+}

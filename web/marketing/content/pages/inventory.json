@@ -1,0 +1,345 @@
+{
+  "slug": "inventory",
+  "en": {
+    "metaTitle": "Inventory management software for warehouses",
+    "metaDescription": "Know what is on hand, reserved and available in every warehouse. Move stock by chat; code keeps the counts and values exact.",
+    "eyebrow": "Inventory",
+    "h1": "Where is my stock, and what can I actually sell?",
+    "answer": "Seshna shows on-hand, reserved and available stock for every item in every warehouse, and values it with code, not guesses.",
+    "seshDemo": {
+      "request": "Riyadh is short of item A. Move 60 from Jeddah.",
+      "reply": "Transfer drafted. Jeddah keeps 140 and Riyadh goes to 180. Total stock stays at 320 units, worth SAR 13,440.",
+      "draft": [
+        {
+          "label": "Jeddah: 200 to 140",
+          "value": "-60"
+        },
+        {
+          "label": "Riyadh: 120 to 180",
+          "value": "+60"
+        },
+        {
+          "label": "Total stock (unchanged)",
+          "value": "320 units"
+        },
+        {
+          "label": "Value moved at 42.00 each",
+          "value": "2,520.00"
+        }
+      ],
+      "approves": "You approve the transfer, and it posts between the two warehouses."
+    },
+    "threeSteps": {
+      "aiDrafts": "Sesh proposes transfers and reorders from your sales and stock levels, and explains a count difference.",
+      "codeComputes": "Code keeps every quantity and cost. Sales reserve stock; receipts and transfers move it; values follow your costing.",
+      "personApproves": "You approve transfers, stock adjustments and stock-count differences before they post."
+    },
+    "countries": {
+      "SA": "Stock moves feed the Saudi ledger; sales invoices from stock carry 15% VAT.",
+      "AE": "Stock moves feed the UAE ledger; sales invoices from stock carry 5% VAT.",
+      "EG": "Stock moves feed the Egypt ledger; sales invoices from stock carry 14% VAT.",
+      "QA": "Stock moves feed the Qatar ledger; sales invoices from stock carry no VAT."
+    },
+    "worksWith": [
+      "sales",
+      "purchasing",
+      "manufacturing",
+      "pos",
+      "storefront",
+      "accounting"
+    ],
+    "sampleOutput": {
+      "title": "Stock position, item A (synthetic)",
+      "rows": [
+        {
+          "label": "On hand, Jeddah",
+          "value": "200"
+        },
+        {
+          "label": "On hand, Riyadh",
+          "value": "120"
+        },
+        {
+          "label": "Total on hand",
+          "value": "320"
+        },
+        {
+          "label": "Reserved for open orders",
+          "value": "90"
+        },
+        {
+          "label": "Available to sell",
+          "value": "230"
+        },
+        {
+          "label": "Stock value at 42.00",
+          "value": "13,440.00"
+        }
+      ]
+    },
+    "controls": [
+      "Every movement records who did it, from where, to where and why.",
+      "Warehouse staff move stock; only roles you name can adjust counts or write off.",
+      "Adjustments and write-offs wait for approval and post to the ledger only after it."
+    ],
+    "faq": [
+      {
+        "q": "How do I track inventory across several warehouses?",
+        "a": "Each warehouse holds its own quantity per item. Seshna shows the total, what is reserved and what is available."
+      },
+      {
+        "q": "Can I move stock between branches by chat?",
+        "a": "Yes. Tell Sesh the item, quantity and branches. It drafts the transfer and you approve it."
+      },
+      {
+        "q": "How is stock valued?",
+        "a": "Code values stock with the costing method you choose, and the value is the same in reports and in the ledger."
+      },
+      {
+        "q": "What happens when stock is counted?",
+        "a": "You enter the count, Seshna shows the difference and its value, and an approver confirms the adjustment."
+      },
+      {
+        "q": "Can it warn me before I run out?",
+        "a": "Yes. Set a reorder point per item and Sesh drafts the purchase order for you to approve."
+      },
+      {
+        "q": "Does it work with batches or serial numbers?",
+        "a": "Yes, where you switch them on for an item; the movement history keeps them traceable."
+      }
+    ],
+    "features": [
+      {
+        "icon": "warehouse",
+        "title": "Stock by warehouse",
+        "body": "On-hand, reserved and available quantity for every item in every warehouse."
+      },
+      {
+        "icon": "arrow-left-right",
+        "title": "Transfers between sites",
+        "body": "Move stock between warehouses and branches. Totals stay equal, and both ends confirm."
+      },
+      {
+        "icon": "package-open",
+        "title": "Receive and issue",
+        "body": "Record receipts against purchase orders and deliveries against sales orders."
+      },
+      {
+        "icon": "clipboard-check",
+        "title": "Count days",
+        "body": "Staff enter counts, Seshna shows each difference with its value, and an approver confirms before it posts."
+      },
+      {
+        "icon": "bell-ring",
+        "title": "Reorder points",
+        "body": "Set a reorder level per item. Sesh drafts the purchase order when stock reaches it."
+      },
+      {
+        "icon": "calculator",
+        "title": "Valuation by code",
+        "body": "Stock value is computed by code per item and warehouse, never estimated."
+      },
+      {
+        "icon": "lock",
+        "title": "Reserved for the order",
+        "body": "A confirmed order reserves stock, so two salespeople cannot promise the same pallet."
+      },
+      {
+        "icon": "scan-barcode",
+        "title": "Items and units",
+        "body": "Keep items with codes, units and Arabic and English names."
+      },
+      {
+        "icon": "building-2",
+        "title": "Limit by warehouse",
+        "body": "Limit each storekeeper to their own warehouse or branch."
+      },
+      {
+        "icon": "layout-dashboard",
+        "title": "Warehouse dashboard",
+        "body": "Receipts due, deliveries to pick, low stock, counts and stock value on one screen."
+      }
+    ],
+    "connects": {
+      "title": "From an order to a delivered parcel",
+      "steps": [
+        "Sales confirms an order",
+        "Inventory reserves the stock",
+        "The storekeeper picks and records the delivery",
+        "The invoice is drafted and an e-invoice prepared",
+        "Purchasing reorders the items that ran low"
+      ]
+    }
+  },
+  "ar": {
+    "metaTitle": "برنامج إدارة المخزون والمستودعات",
+    "metaDescription": "اعرف ما هو متوفر ومحجوز ومتاح في كل مستودع. انقل البضاعة بمحادثة، والكود يحفظ الكميات والقيم بدقة.",
+    "eyebrow": "المخزون",
+    "h1": "أين بضاعتي، وما الذي أستطيع بيعه فعلًا؟",
+    "answer": "يعرض <bdi>Seshna</bdi> الكمية المتوفرة والمحجوزة والمتاحة لكل صنف في كل مستودع، ويقيّمها بالكود وليس بالتخمين.",
+    "seshDemo": {
+      "request": "الرياض ينقصه الصنف A. انقل 60 من جدة.",
+      "reply": "جهّزت التحويل. جدة تبقى 140 والرياض تصبح 180. إجمالي المخزون يبقى 320 وحدة بقيمة 13,440 ريالًا.",
+      "draft": [
+        {
+          "label": "جدة: من 200 إلى 140",
+          "value": "-60"
+        },
+        {
+          "label": "الرياض: من 120 إلى 180",
+          "value": "+60"
+        },
+        {
+          "label": "إجمالي المخزون (دون تغيير)",
+          "value": "320 وحدة"
+        },
+        {
+          "label": "قيمة المنقول بسعر 42.00 للوحدة",
+          "value": "2,520.00"
+        }
+      ],
+      "approves": "تعتمد التحويل، فيُرحَّل بين المستودعين."
+    },
+    "threeSteps": {
+      "aiDrafts": "يقترح <bdi>Sesh</bdi> التحويلات وإعادة الطلب من مبيعاتك ومستويات المخزون، ويشرح فرق الجرد.",
+      "codeComputes": "الكود يحفظ كل كمية وتكلفة. المبيعات تحجز، والاستلام والتحويل ينقلان، والقيم تتبع طريقة التكلفة عندك.",
+      "personApproves": "تعتمد التحويلات وتعديلات المخزون وفروق الجرد قبل ترحيلها."
+    },
+    "countries": {
+      "SA": "حركات المخزون تغذّي الدفتر السعودي، وفواتير المبيعات من المخزون بضريبة 15%.",
+      "AE": "حركات المخزون تغذّي الدفتر الإماراتي، وفواتير المبيعات من المخزون بضريبة 5%.",
+      "EG": "حركات المخزون تغذّي الدفتر المصري، وفواتير المبيعات من المخزون بضريبة 14%.",
+      "QA": "حركات المخزون تغذّي الدفتر القطري، وفواتير المبيعات من المخزون بلا ضريبة."
+    },
+    "worksWith": [
+      "sales",
+      "purchasing",
+      "manufacturing",
+      "pos",
+      "storefront",
+      "accounting"
+    ],
+    "sampleOutput": {
+      "title": "وضع المخزون للصنف A (بيانات تجريبية)",
+      "rows": [
+        {
+          "label": "المتوفر في جدة",
+          "value": "200"
+        },
+        {
+          "label": "المتوفر في الرياض",
+          "value": "120"
+        },
+        {
+          "label": "إجمالي المتوفر",
+          "value": "320"
+        },
+        {
+          "label": "محجوز لطلبات مفتوحة",
+          "value": "90"
+        },
+        {
+          "label": "متاح للبيع",
+          "value": "230"
+        },
+        {
+          "label": "قيمة المخزون بسعر 42.00",
+          "value": "13,440.00"
+        }
+      ]
+    },
+    "controls": [
+      "كل حركة تسجّل من نفذها ومن أين وإلى أين ولماذا.",
+      "موظفو المستودع ينقلون البضاعة، والأدوار التي تسميها وحدها تعدّل الجرد أو تشطب.",
+      "التعديلات والشطب تنتظر الاعتماد ولا تُرحَّل إلى الدفتر إلا بعده."
+    ],
+    "faq": [
+      {
+        "q": "كيف أتابع المخزون في عدة مستودعات؟",
+        "a": "كل مستودع يحمل كميته لكل صنف. ويعرض <bdi>Seshna</bdi> الإجمالي والمحجوز والمتاح."
+      },
+      {
+        "q": "هل أنقل بضاعة بين الفروع بمحادثة؟",
+        "a": "نعم. قل لـ <bdi>Sesh</bdi> الصنف والكمية والفرعين، فيجهّز التحويل وتعتمده."
+      },
+      {
+        "q": "كيف يُقيَّم المخزون؟",
+        "a": "الكود يقيّمه بطريقة التكلفة التي تختارها، والقيمة نفسها في التقارير وفي الدفتر."
+      },
+      {
+        "q": "ماذا يحدث عند الجرد؟",
+        "a": "تدخل الكمية المعدودة، فيُظهر <bdi>Seshna</bdi> الفرق وقيمته، ويؤكد معتمِد التعديل."
+      },
+      {
+        "q": "هل ينبّهني قبل نفاد الصنف؟",
+        "a": "نعم. حدد حد إعادة الطلب لكل صنف، فيجهّز <bdi>Sesh</bdi> أمر الشراء لتعتمده."
+      },
+      {
+        "q": "هل يدعم الدفعات والأرقام التسلسلية؟",
+        "a": "نعم، حيث تفعّلها للصنف، وسجل الحركة يُبقيها قابلة للتتبع."
+      }
+    ],
+    "features": [
+      {
+        "icon": "warehouse",
+        "title": "المخزون حسب المستودع",
+        "body": "الكمية الموجودة والمحجوزة والمتاحة لكل صنف في كل مستودع."
+      },
+      {
+        "icon": "arrow-left-right",
+        "title": "تحويلات بين المواقع",
+        "body": "انقل المخزون بين المستودعات والفروع. تبقى الإجماليات متساوية ويؤكد الطرفان."
+      },
+      {
+        "icon": "package-open",
+        "title": "استلام وصرف",
+        "body": "سجّل الاستلام مقابل أوامر الشراء والتسليم مقابل أوامر البيع."
+      },
+      {
+        "icon": "clipboard-check",
+        "title": "أيام الجرد",
+        "body": "يدخل الموظفون الكميات ويعرض <bdi>Seshna</bdi> كل فرق بقيمته، ويؤكده معتمد قبل الترحيل."
+      },
+      {
+        "icon": "bell-ring",
+        "title": "حدود إعادة الطلب",
+        "body": "حدد مستوى إعادة الطلب لكل صنف، فيجهّز <bdi>Sesh</bdi> أمر الشراء حين يبلغه المخزون."
+      },
+      {
+        "icon": "calculator",
+        "title": "تقييم بالكود",
+        "body": "تُحسب قيمة المخزون بالكود لكل صنف ومستودع، ولا تُقدَّر."
+      },
+      {
+        "icon": "lock",
+        "title": "محجوز للأمر",
+        "body": "الأمر المؤكد يحجز المخزون، فلا يَعِد بائعان بالكمية نفسها."
+      },
+      {
+        "icon": "scan-barcode",
+        "title": "أصناف ووحدات",
+        "body": "احتفظ بالأصناف برموزها ووحداتها وأسمائها بالعربية والإنجليزية."
+      },
+      {
+        "icon": "building-2",
+        "title": "تقييد بالمستودع",
+        "body": "قيّد كل أمين مستودع بمستودعه أو فرعه."
+      },
+      {
+        "icon": "layout-dashboard",
+        "title": "لوحة المستودع",
+        "body": "الاستلامات المنتظرة والتسليمات المطلوب تجهيزها والمخزون المنخفض والجرد وقيمة المخزون في شاشة واحدة."
+      }
+    ],
+    "connects": {
+      "title": "من الطلب إلى شحنة مسلَّمة",
+      "steps": [
+        "تؤكد المبيعات الأمر",
+        "يحجز المخزون الكمية",
+        "يجهّز أمين المستودع الطلب ويسجل التسليم",
+        "تُجهَّز الفاتورة وتُعدّ الفاتورة الإلكترونية",
+        "تعيد المشتريات طلب الأصناف التي نقصت"
+      ]
+    }
+  }
+}

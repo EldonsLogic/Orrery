@@ -1,0 +1,288 @@
+{
+  "slug": "accountants",
+  "kind": "solution",
+  "en": {
+    "metaTitle": "Seshna for accountants: review and sign off",
+    "metaDescription": "See your client's finance setup, review it section by section, sign off or ask for changes. Every number comes from code you can trace.",
+    "eyebrow": "For accountants",
+    "h1": "My client changes systems and I'm blamed when the VAT or the books go wrong.",
+    "answer": "In Seshna, the accountant reviews the finance setup in six sections, signs off or asks for changes with a note, and works from numbers that code computes and documents you can trace.",
+    "blueprint": {
+      "intro": "An accountant is part of every Seshna Blueprint. The owner builds it, you review the finance parts, and nothing goes live on your section without your answer.",
+      "modules": [
+        {
+          "slug": "accounting",
+          "why": "Review the chart of accounts, posting rules and document numbering, and see every entry's document."
+        },
+        {
+          "slug": "tax",
+          "why": "Review tax codes and VAT setup, and read draft figures that list the documents behind each box."
+        },
+        {
+          "slug": "e-invoicing",
+          "why": "Review how invoices are sent, and see exact messages when one is rejected."
+        },
+        {
+          "slug": "banking",
+          "why": "Match statements to invoices and bills, and decide each exception."
+        },
+        {
+          "slug": "payroll",
+          "why": "Review each payroll run before the owner approves it, with the rate tables behind it."
+        },
+        {
+          "slug": "reports",
+          "why": "Ageing, trial balance and stock value from the same records, without exports."
+        },
+        {
+          "slug": "purchasing",
+          "why": "Confirm fields on supplier invoices read from photos or email before a bill exists."
+        },
+        {
+          "slug": "hr",
+          "why": "Your client's staff records and leave feed the payroll run you review."
+        }
+      ]
+    },
+    "monthInLife": [
+      {
+        "title": "The Blueprint is drafted",
+        "body": "The owner describes the business and Sesh drafts the Blueprint. The accountant opens a read-only review of six sections: accounts, tax, e-invoicing, approval limits, posting rules and numbering."
+      },
+      {
+        "title": "Your decision",
+        "body": "For each section you sign off or request changes with a note. A rejection always beats a sign-off. You never edit the Blueprint, and the owner makes the changes."
+      },
+      {
+        "title": "A change after sign-off",
+        "body": "If the Blueprint changes, earlier sign-offs no longer count. An open objection stays visible, so a small edit cannot hide it. The same person cannot sign as both owner and accountant."
+      },
+      {
+        "title": "Month-end work across the company",
+        "body": "You match the bank, post and review entries, and read the ageing and the VAT worksheet. You also see what sits behind the numbers: the payroll run from HR, point-of-sale days posted against stock, and online orders. Each figure lists its documents."
+      },
+      {
+        "title": "Close and file",
+        "body": "You sign off the month. The company files its VAT and zakat returns itself. Seshna prepares the worksheets from the same books and never files for the company."
+      }
+    ],
+    "sectorRules": [
+      "The accountant's review is recorded against the exact version of the Blueprint, so what you signed is what runs.",
+      "The accountant never edits the Blueprint. The owner changes it, and you review again.",
+      "Seshna prepares worksheets and files, and never files a VAT, zakat or other tax return on the company's behalf.",
+      "A person who works with several companies can use one login, with a separate role in each company, and every company stays its own separate system."
+    ],
+    "beforeGoLive": [
+      "The finance lead has reviewed all six sections and each has a sign-off or a recorded objection.",
+      "Opening balances agreed invoice by invoice with the old system.",
+      "Approval thresholds checked: who approves what, and where a second person is required.",
+      "E-invoicing onboarding finished for every invoicing unit, with sample invoices reviewed.",
+      "The simulated month read by the accountant, every warning acknowledged, and the totals signed off."
+    ],
+    "example": {
+      "title": "Setup review for one client (synthetic)",
+      "rows": [
+        {
+          "label": "Chart of accounts",
+          "value": "Signed off"
+        },
+        {
+          "label": "Tax and VAT",
+          "value": "Signed off"
+        },
+        {
+          "label": "E-invoicing",
+          "value": "Changes requested, with a note"
+        },
+        {
+          "label": "Approval thresholds",
+          "value": "Signed off"
+        },
+        {
+          "label": "Posting rules",
+          "value": "Waiting for review"
+        },
+        {
+          "label": "Document numbering",
+          "value": "Waiting for review"
+        }
+      ]
+    },
+    "faq": [
+      {
+        "q": "What does an accountant see in a client's Seshna?",
+        "a": "A read-only review of the finance setup in six sections: chart of accounts, tax and VAT, e-invoicing, approval thresholds, posting rules and document numbering. Month-end tools such as bank matching and reports follow your role."
+      },
+      {
+        "q": "Can I stop a setup I disagree with?",
+        "a": "Your objection is recorded against the exact version of the Blueprint and stays visible until it is resolved. A rejection always beats a sign-off, and a later edit does not hide it."
+      },
+      {
+        "q": "Does the AI post entries or compute VAT?",
+        "a": "No. Code computes the numbers, and posting to the ledger is always done by a person. Sesh can draft or explain, and it never writes ledger, tax or payroll logic."
+      },
+      {
+        "q": "Can I work with several client companies?",
+        "a": "A person who works with several companies can use one login, with a separate role in each. Each company stays its own separate system."
+      },
+      {
+        "q": "Does Seshna file my client's returns?",
+        "a": "No. It prepares worksheets and data, such as the VAT worksheet with every figure traced to its documents, and the client files through its own accounts."
+      },
+      {
+        "q": "How do I become a Seshna accountant partner?",
+        "a": "Write to hello@seshna.com with your firm's name and the markets you serve, and we will walk you through how it works for your clients."
+      }
+    ],
+    "alsoUses": [
+      "sales",
+      "inventory",
+      "pos",
+      "storefront",
+      "projects",
+      "crm"
+    ]
+  },
+  "ar": {
+    "metaTitle": "Seshna للمحاسبين: المراجعة والاعتماد",
+    "metaDescription": "اطلع على إعداد المالية عند عميلك وراجعه قسما قسما، ثم اعتمده أو اطلب تعديلات. كل رقم يأتي من كود يمكنك تتبعه.",
+    "eyebrow": "للمحاسبين",
+    "h1": "عميلي يغير الأنظمة وألوم أنا إذا اختلت الضريبة أو الدفاتر.",
+    "answer": "في <bdi>Seshna</bdi> يراجع المحاسب إعداد المالية في ستة أقسام، ويعتمد أو يطلب تعديلات بملاحظة، ويعمل على أرقام يحسبها الكود ومستندات يمكن تتبعها.",
+    "blueprint": {
+      "intro": "المحاسب جزء من كل مخطط في <bdi>Seshna</bdi>. يبنيه المالك وتراجع أنت الأجزاء المالية، ولا يبدأ العمل بقسمك قبل جوابك.",
+      "modules": [
+        {
+          "slug": "accounting",
+          "why": "راجع دليل الحسابات وقواعد الترحيل وترقيم المستندات، وشاهد مستند كل قيد."
+        },
+        {
+          "slug": "tax",
+          "why": "راجع رموز الضريبة وإعداد القيمة المضافة، واقرأ أرقاما مسودة تسرد المستندات خلف كل خانة."
+        },
+        {
+          "slug": "e-invoicing",
+          "why": "راجع طريقة إرسال الفواتير، وشاهد رسالة دقيقة عند رفض أي فاتورة."
+        },
+        {
+          "slug": "banking",
+          "why": "طابق الكشوف مع الفواتير والمشتريات، وقرر في كل استثناء."
+        },
+        {
+          "slug": "payroll",
+          "why": "راجع كل تشغيل رواتب قبل أن يعتمده المالك، مع جداول النسب خلفه."
+        },
+        {
+          "slug": "reports",
+          "why": "أعمار الديون وميزان المراجعة وقيمة المخزون من السجلات نفسها، دون تصدير."
+        },
+        {
+          "slug": "purchasing",
+          "why": "أكد حقول فواتير الموردين المقروءة من الصور أو البريد قبل أن تنشأ الفاتورة."
+        },
+        {
+          "slug": "hr",
+          "why": "سجلات موظفي عميلك وإجازاتهم تغذي دورة الرواتب التي تراجعها."
+        }
+      ]
+    },
+    "monthInLife": [
+      {
+        "title": "صياغة المخطط",
+        "body": "يصف المالك نشاطه ويصيغ <bdi>Sesh</bdi> المخطط. يفتح المحاسب مراجعة للقراءة فقط لستة أقسام: الحسابات والضريبة والفوترة الإلكترونية وحدود الموافقة وقواعد الترحيل والترقيم."
+      },
+      {
+        "title": "قرارك",
+        "body": "في كل قسم تعتمد أو تطلب تعديلات بملاحظة. والرفض يغلب الاعتماد دائما. لا تعدل المخطط بنفسك، والمالك هو من يجري التعديلات."
+      },
+      {
+        "title": "تغيير بعد الاعتماد",
+        "body": "إذا تغير المخطط فلا يعتد باعتمادات سابقة. ويبقى الاعتراض المفتوح ظاهرا، فلا يخفيه تعديل بسيط. ولا يمكن لشخص واحد أن يوقع مالكا ومحاسبا معا."
+      },
+      {
+        "title": "عمل نهاية الشهر عبر الشركة",
+        "body": "تطابق البنك وترحّل القيود وتراجعها وتقرأ الأعمار وورقة الضريبة. وترى أيضا ما وراء الأرقام: دورة الرواتب من الموارد البشرية وأيام نقاط البيع المرحّلة على المخزون والطلبات الإلكترونية. وكل رقم يسرد مستنداته."
+      },
+      {
+        "title": "الإقفال والتقديم",
+        "body": "تعتمد إقفال الشهر. وتقدم الشركة إقراري الضريبة والزكاة بنفسها. يجهز <bdi>Seshna</bdi> الأوراق من الدفاتر نفسها ولا يقدم عن الشركة أبدا."
+      }
+    ],
+    "sectorRules": [
+      "مراجعة المحاسب تسجل على النسخة نفسها من المخطط، فما وقعته هو ما يعمل.",
+      "لا يعدل المحاسب المخطط. يغيره المالك وتراجع أنت مجددا.",
+      "يجهز <bdi>Seshna</bdi> الأوراق والملفات، ولا يقدم إقرار ضريبة قيمة مضافة أو زكاة أو أي ضريبة أخرى نيابة عن الشركة.",
+      "يستطيع من يعمل مع عدة شركات استخدام دخول واحد بدور مستقل في كل شركة، وتبقى كل شركة نظاما مستقلا بذاتها."
+    ],
+    "beforeGoLive": [
+      "راجع المدير المالي الأقسام الستة كلها، ولكل قسم اعتماد أو اعتراض مسجل.",
+      "الأرصدة الافتتاحية متفق عليها فاتورة بفاتورة مع النظام القديم.",
+      "حدود الموافقة مفحوصة: من يعتمد ماذا، وأين يلزم شخص ثان.",
+      "ربط الفوترة الإلكترونية منته لكل وحدة إصدار، مع مراجعة فواتير تجريبية.",
+      "قرأ المحاسب الشهر المحاكى، وأقر بكل تحذير، واعتمدت المجاميع."
+    ],
+    "example": {
+      "title": "مراجعة إعداد عميل واحد (بيانات تجريبية)",
+      "rows": [
+        {
+          "label": "دليل الحسابات",
+          "value": "معتمد"
+        },
+        {
+          "label": "الضريبة والقيمة المضافة",
+          "value": "معتمدة"
+        },
+        {
+          "label": "الفوترة الإلكترونية",
+          "value": "طلبت تعديلات بملاحظة"
+        },
+        {
+          "label": "حدود الموافقة",
+          "value": "معتمدة"
+        },
+        {
+          "label": "قواعد الترحيل",
+          "value": "بانتظار المراجعة"
+        },
+        {
+          "label": "ترقيم المستندات",
+          "value": "بانتظار المراجعة"
+        }
+      ]
+    },
+    "faq": [
+      {
+        "q": "ماذا يرى المحاسب في <bdi>Seshna</bdi> عند العميل؟",
+        "a": "مراجعة للقراءة فقط لإعداد المالية في ستة أقسام: دليل الحسابات والضريبة والقيمة المضافة والفوترة الإلكترونية وحدود الموافقة وقواعد الترحيل وترقيم المستندات. وأدوات نهاية الشهر كمطابقة البنك والتقارير تتبع دورك."
+      },
+      {
+        "q": "هل أستطيع إيقاف إعداد لا أوافق عليه؟",
+        "a": "يسجل اعتراضك على النسخة نفسها من المخطط ويبقى ظاهرا حتى يحل. والرفض يغلب الاعتماد دائما، ولا يخفيه تعديل لاحق."
+      },
+      {
+        "q": "هل يرحل الذكاء الاصطناعي قيودا أو يحسب الضريبة؟",
+        "a": "لا. الكود يحسب الأرقام، والترحيل إلى الدفتر يقوم به شخص دائما. يستطيع <bdi>Sesh</bdi> أن يجهز ويشرح، ولا يكتب منطق الدفتر ولا الضريبة ولا الرواتب."
+      },
+      {
+        "q": "هل أعمل مع عدة شركات عملاء؟",
+        "a": "يستطيع من يعمل مع عدة شركات استخدام دخول واحد بدور مستقل في كل شركة. وتبقى كل شركة نظاما مستقلا بذاتها."
+      },
+      {
+        "q": "هل يقدم <bdi>Seshna</bdi> إقرارات عميلي؟",
+        "a": "لا. يجهز أوراقا وبيانات، مثل ورقة الضريبة بكل رقم مرتبط بمستنداته، ويقدم العميل عبر حساباته."
+      },
+      {
+        "q": "كيف أصبح محاسبا شريكا مع <bdi>Seshna</bdi>؟",
+        "a": "اكتب إلى hello@seshna.com باسم مكتبك والأسواق التي تخدمها، وسنشرح لك كيف يعمل الأمر لعملائك."
+      }
+    ],
+    "alsoUses": [
+      "sales",
+      "inventory",
+      "pos",
+      "storefront",
+      "projects",
+      "crm"
+    ]
+  }
+}

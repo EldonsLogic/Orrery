@@ -1,0 +1,288 @@
+{
+  "slug": "professional-services",
+  "kind": "solution",
+  "en": {
+    "metaTitle": "Software for service firms: time, billing, payroll",
+    "metaDescription": "Log billable hours on projects, invoice them with VAT, and run payroll for your team in one system. Code computes; a partner approves the invoice.",
+    "eyebrow": "Professional services",
+    "h1": "My team works hard all month, but half the hours never reach an invoice.",
+    "answer": "Seshna records time on projects, turns confirmed billable hours into a draft invoice, and shows what each project earned against what the team cost.",
+    "blueprint": {
+      "intro": "A service firm's Blueprint joins projects, time, invoicing and payroll. Sesh proposes it after the interview, and you change it by chat.",
+      "modules": [
+        {
+          "slug": "projects",
+          "why": "Clients, projects, tasks and timesheets, in board, timeline or list views, with billable and non-billable hours kept apart."
+        },
+        {
+          "slug": "sales",
+          "why": "Draft invoices from confirmed timesheets and fixed fees, with the client's rates applied by code."
+        },
+        {
+          "slug": "crm",
+          "why": "Leads and proposals on the same client records you invoice, so a won deal opens a project."
+        },
+        {
+          "slug": "payroll",
+          "why": "Monthly payroll for your team with the salary file for your bank, and hours that show project cost."
+        },
+        {
+          "slug": "hr",
+          "why": "Staff records and leave, so you know who is available before you promise a start date."
+        },
+        {
+          "slug": "tax",
+          "why": "VAT computed by code on every invoice."
+        },
+        {
+          "slug": "reports",
+          "why": "Hours, billing and utilisation by project and by person, from the same records as the invoices."
+        },
+        {
+          "slug": "inbox",
+          "why": "Client messages on WhatsApp sit beside the client's projects, invoices and balance."
+        }
+      ]
+    },
+    "monthInLife": [
+      {
+        "title": "Proposal won",
+        "body": "The deal is marked won in the pipeline. Sesh drafts the project with tasks, a team and the agreed rates or fixed fee. The partner reviews it before work starts."
+      },
+      {
+        "title": "Time is logged",
+        "body": "The team logs hours on tasks during the month. Seshna keeps billable and non-billable hours apart. Each manager approves their team's timesheets before any hour can be billed."
+      },
+      {
+        "title": "Month-end billing",
+        "body": "Seshna drafts an invoice for each client from confirmed hours at the agreed rates, and code adds VAT. The partner reviews every invoice, and the accountant submits it to e-invoicing."
+      },
+      {
+        "title": "Payroll",
+        "body": "HR prepares the month's payroll and the accountant reviews it. You approve the run, and Seshna produces the salary file. You submit it through your own bank."
+      },
+      {
+        "title": "Review the month",
+        "body": "See billed hours against logged hours, utilisation per person and profit per project. You choose where to chase unbilled work, and the accountant signs off the VAT figures."
+      }
+    ],
+    "sectorRules": [
+      "Time is the product. Hours are logged against a project and a task, split into billable and non-billable, and only confirmed hours can reach an invoice.",
+      "Billing can be hourly at a rate per person or role, a fixed fee, or a mix. Code applies the rate and works out the total.",
+      "Payroll is monthly and the same people are on projects, so staff cost and project time sit side by side.",
+      "VAT is computed by code on each invoice: 15% in Saudi Arabia, 5% in the UAE, 14% in Egypt, none in Qatar."
+    ],
+    "beforeGoLive": [
+      "Clients, projects and agreed rates or fixed fees loaded, with a rate card per role.",
+      "Each person assigned a manager who approves their timesheets.",
+      "Open work in progress and unbilled hours listed, so the first invoice starts from the right figure.",
+      "Payroll records checked against contracts, and the salary file format agreed with your bank.",
+      "A month of your own time, invoices and payroll replayed in the simulation and signed off."
+    ],
+    "example": {
+      "title": "One client invoice from confirmed hours (synthetic)",
+      "rows": [
+        {
+          "label": "Consultant, 120 hours at 300.00",
+          "value": "SAR 36,000.00"
+        },
+        {
+          "label": "Senior consultant, 20 hours at 500.00",
+          "value": "SAR 10,000.00"
+        },
+        {
+          "label": "Fees before VAT",
+          "value": "SAR 46,000.00"
+        },
+        {
+          "label": "VAT, 15%",
+          "value": "SAR 6,900.00"
+        },
+        {
+          "label": "Invoice total",
+          "value": "SAR 52,900.00"
+        },
+        {
+          "label": "Internal hours, not billed",
+          "value": "14 hours"
+        }
+      ]
+    },
+    "faq": [
+      {
+        "q": "How do I make sure all billable hours are invoiced?",
+        "a": "Hours are logged on projects, confirmed by a manager, and then offered to a draft invoice. Seshna shows billed against logged hours, so unbilled work is visible before the month closes."
+      },
+      {
+        "q": "Can I bill hourly and by fixed fee?",
+        "a": "Yes. Set an hourly rate per person or role, a fixed fee, or both on one project. Code applies the rates and computes the totals."
+      },
+      {
+        "q": "Can the same system run payroll for my team?",
+        "a": "Yes. Payroll sits beside projects and time. HR prepares it, the accountant reviews it, you approve it, and Seshna produces the salary file for your bank."
+      },
+      {
+        "q": "Who sees the rates and profit per project?",
+        "a": "Only the roles you choose. Staff see their own tasks and timesheets. Rates and profit show to the partners or managers you name."
+      },
+      {
+        "q": "Can clients pay through a link?",
+        "a": "Yes, through your own payment gateway on its hosted page. Seshna holds no card data and no money."
+      },
+      {
+        "q": "Can I track leads and proposals too?",
+        "a": "Yes. The CRM works on the same client records as invoicing, so a won deal opens a project and the invoices follow from it."
+      }
+    ],
+    "alsoUses": [
+      "accounting",
+      "banking",
+      "payments",
+      "e-invoicing",
+      "email-campaigns",
+      "marketing-automation"
+    ]
+  },
+  "ar": {
+    "metaTitle": "نظام لشركات الخدمات: الوقت والفوترة والرواتب",
+    "metaDescription": "سجّل الساعات القابلة للفوترة على المشاريع، وأصدر فواتيرها مع ضريبة القيمة المضافة، وأدِر رواتب فريقك في نظام واحد. يحسب الكود، ويعتمد الشريك الفاتورة.",
+    "eyebrow": "الخدمات المهنية",
+    "h1": "فريقي يعمل بجد طوال الشهر، لكن نصف الساعات لا تصل أبدا إلى فاتورة.",
+    "answer": "يسجل <bdi>Seshna</bdi> الوقت على المشاريع، ويحوّل الساعات المؤكدة القابلة للفوترة إلى مسودة فاتورة، ويعرض ما حققه كل مشروع مقابل تكلفة الفريق.",
+    "blueprint": {
+      "intro": "يربط مخطط شركة الخدمات المشاريع والوقت والفوترة والرواتب. يقترحه <bdi>Sesh</bdi> بعد المقابلة، وتعدّله أنت بالمحادثة.",
+      "modules": [
+        {
+          "slug": "projects",
+          "why": "العملاء والمشاريع والمهام وكشوف الساعات، بعرض لوحة أو جدول زمني أو قائمة، مع فصل الساعات القابلة للفوترة عن غيرها."
+        },
+        {
+          "slug": "sales",
+          "why": "مسودات فواتير من كشوف الساعات المؤكدة والأتعاب الثابتة، ويطبق الكود أسعار العميل."
+        },
+        {
+          "slug": "crm",
+          "why": "العملاء المحتملون والعروض على سجلات العملاء نفسها التي تصدر لها الفواتير، فتفتح الصفقة الرابحة مشروعا."
+        },
+        {
+          "slug": "payroll",
+          "why": "مسير رواتب شهري لفريقك مع ملف الرواتب لبنكك، وساعات تُظهر تكلفة المشروع."
+        },
+        {
+          "slug": "hr",
+          "why": "ملفات الموظفين والإجازات، لتعرف من المتاح قبل أن تلتزم بموعد بدء."
+        },
+        {
+          "slug": "tax",
+          "why": "يحسب الكود ضريبة القيمة المضافة على كل فاتورة."
+        },
+        {
+          "slug": "reports",
+          "why": "الساعات والفوترة ونسبة الاستغلال لكل مشروع ولكل شخص، من السجلات نفسها التي تقوم عليها الفواتير."
+        },
+        {
+          "slug": "inbox",
+          "why": "تظهر رسائل العملاء عبر واتساب بجانب مشاريعهم وفواتيرهم ورصيدهم."
+        }
+      ]
+    },
+    "monthInLife": [
+      {
+        "title": "الفوز بعرض",
+        "body": "تُعلَّم الصفقة رابحة في مسار المبيعات. يُعدّ <bdi>Sesh</bdi> مسودة المشروع بمهامه وفريقه والأسعار المتفق عليها أو الأتعاب الثابتة. ويراجعها الشريك قبل بدء العمل."
+      },
+      {
+        "title": "تسجيل الوقت",
+        "body": "يسجل الفريق ساعاته على المهام خلال الشهر. ويفصل <bdi>Seshna</bdi> الساعات القابلة للفوترة عن غيرها. ويعتمد كل مدير كشوف ساعات فريقه قبل أن تُفوتر أي ساعة."
+      },
+      {
+        "title": "فوترة نهاية الشهر",
+        "body": "يُعدّ <bdi>Seshna</bdi> مسودة فاتورة لكل عميل من الساعات المؤكدة بالأسعار المتفق عليها، ويضيف الكود ضريبة القيمة المضافة. يراجع الشريك كل فاتورة، ويرسلها المحاسب عبر الفوترة الإلكترونية."
+      },
+      {
+        "title": "الرواتب",
+        "body": "تُعدّ الموارد البشرية مسير رواتب الشهر، ويراجعه المحاسب. ثم تعتمد أنت المسير، فيُنتج <bdi>Seshna</bdi> ملف الرواتب. وترسله أنت عبر بنكك."
+      },
+      {
+        "title": "مراجعة الشهر",
+        "body": "اطّلع على الساعات المفوترة مقابل الساعات المسجلة، ونسبة الاستغلال لكل شخص، والربح لكل مشروع. وتختار أنت أين تتابع العمل غير المفوتر، ويعتمد المحاسب أرقام ضريبة القيمة المضافة."
+      }
+    ],
+    "sectorRules": [
+      "الوقت هو المنتج. تُسجَّل الساعات على مشروع ومهمة، وتُقسم إلى قابلة للفوترة وغير قابلة لها، ولا يصل إلى الفاتورة إلا الساعات المؤكدة.",
+      "يمكن أن تكون الفوترة بالساعة بسعر لكل شخص أو دور، أو بأتعاب ثابتة، أو بمزيج منهما. ويطبق الكود السعر ويحسب الإجمالي.",
+      "الرواتب شهرية، والأشخاص أنفسهم يعملون على المشاريع، فتظهر تكلفة الموظفين ووقت المشاريع جنبا إلى جنب.",
+      "يحسب الكود ضريبة القيمة المضافة على كل فاتورة: 15% في السعودية، و5% في الإمارات، و14% في مصر، ولا توجد ضريبة قيمة مضافة في قطر."
+    ],
+    "beforeGoLive": [
+      "تحميل العملاء والمشاريع والأسعار أو الأتعاب الثابتة المتفق عليها، مع جدول أسعار لكل دور.",
+      "تعيين مدير لكل شخص يعتمد كشوف ساعاته.",
+      "حصر الأعمال الجارية والساعات غير المفوترة، لتبدأ أول فاتورة من الرقم الصحيح.",
+      "فحص سجلات الرواتب مقابل العقود، والاتفاق مع بنكك على صيغة ملف الرواتب.",
+      "إعادة تشغيل شهر من ساعاتك وفواتيرك ورواتبك في المحاكاة، واعتماد النتيجة."
+    ],
+    "example": {
+      "title": "فاتورة عميل واحدة من ساعات مؤكدة (بيانات توضيحية)",
+      "rows": [
+        {
+          "label": "مستشار: 120 ساعة بسعر 300.00",
+          "value": "36,000.00 ريال"
+        },
+        {
+          "label": "مستشار أول: 20 ساعة بسعر 500.00",
+          "value": "10,000.00 ريال"
+        },
+        {
+          "label": "الأتعاب قبل ضريبة القيمة المضافة",
+          "value": "46,000.00 ريال"
+        },
+        {
+          "label": "ضريبة القيمة المضافة 15%",
+          "value": "6,900.00 ريال"
+        },
+        {
+          "label": "إجمالي الفاتورة",
+          "value": "52,900.00 ريال"
+        },
+        {
+          "label": "ساعات داخلية غير مفوترة",
+          "value": "14 ساعة"
+        }
+      ]
+    },
+    "faq": [
+      {
+        "q": "كيف أضمن فوترة كل الساعات القابلة للفوترة؟",
+        "a": "تُسجَّل الساعات على المشاريع، ويؤكدها المدير، ثم تُعرض لإدراجها في مسودة الفاتورة. ويعرض <bdi>Seshna</bdi> الساعات المفوترة مقابل المسجلة، فيظهر العمل غير المفوتر قبل إقفال الشهر."
+      },
+      {
+        "q": "هل يمكنني الفوترة بالساعة وبأتعاب ثابتة؟",
+        "a": "نعم. حدّد سعر ساعة لكل شخص أو دور، أو أتعابا ثابتة، أو الاثنين معا في مشروع واحد. ويطبق الكود الأسعار ويحسب الإجماليات."
+      },
+      {
+        "q": "هل يستطيع النظام نفسه إدارة رواتب فريقي؟",
+        "a": "نعم. الرواتب بجانب المشاريع والوقت. تُعدّها الموارد البشرية، ويراجعها المحاسب، وتعتمدها أنت، ثم يُنتج <bdi>Seshna</bdi> ملف الرواتب لبنكك."
+      },
+      {
+        "q": "من يرى الأسعار والربح لكل مشروع؟",
+        "a": "الأدوار التي تختارها فقط. يرى الموظفون مهامهم وكشوف ساعاتهم. ولا تظهر الأسعار والأرباح إلا للشركاء أو المديرين الذين تحددهم."
+      },
+      {
+        "q": "هل يستطيع العملاء الدفع عبر رابط؟",
+        "a": "نعم، عبر بوابة الدفع الخاصة بك على صفحتها المستضافة. ولا يحتفظ <bdi>Seshna</bdi> بأي بيانات بطاقات أو أموال."
+      },
+      {
+        "q": "هل يمكنني متابعة العملاء المحتملين والعروض أيضا؟",
+        "a": "نعم. تعمل إدارة علاقات العملاء (CRM) على سجلات العملاء نفسها التي تصدر لها الفواتير، فتفتح الصفقة الرابحة مشروعا وتتبعه الفواتير."
+      }
+    ],
+    "alsoUses": [
+      "accounting",
+      "banking",
+      "payments",
+      "e-invoicing",
+      "email-campaigns",
+      "marketing-automation"
+    ]
+  }
+}

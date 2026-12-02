@@ -1,0 +1,351 @@
+{
+  "slug": "projects",
+  "en": {
+    "metaTitle": "Project management with timesheets and billing",
+    "metaDescription": "Plan tasks on boards, a timeline and a calendar, log timesheets and bill approved hours. Code prices the invoice; you approve.",
+    "eyebrow": "Projects",
+    "h1": "How do I run a job and bill every hour we worked?",
+    "answer": "Seshna plans tasks on boards, a timeline and a calendar, records timesheets, and turns approved hours into an invoice that code prices.",
+    "seshDemo": {
+      "request": "Create a project for the Marina fit-out with three phases, and bill the hours logged so far.",
+      "reply": "Project and phases created. 32 approved hours so far, drafted as one invoice of AED 5,040 including VAT.",
+      "draft": [
+        {
+          "label": "Ahmed: 20 h x 150.00",
+          "value": "3,000.00"
+        },
+        {
+          "label": "Lina: 12 h x 150.00",
+          "value": "1,800.00"
+        },
+        {
+          "label": "Subtotal (32 h)",
+          "value": "4,800.00"
+        },
+        {
+          "label": "VAT 5%",
+          "value": "240.00"
+        },
+        {
+          "label": "Invoice total",
+          "value": "5,040.00"
+        }
+      ],
+      "approves": "You approve the invoice. Hours not yet approved by their manager stay out of it."
+    },
+    "threeSteps": {
+      "aiDrafts": "Sesh sets up the project, splits a goal into tasks and drafts the invoice from approved timesheets.",
+      "codeComputes": "Code totals hours, applies the rates, adds VAT and checks the invoice against the project budget.",
+      "personApproves": "Managers approve timesheets, and you approve the invoice before it is issued."
+    },
+    "countries": {
+      "SA": "Project invoices carry 15% VAT and are prepared for ZATCA e-invoicing.",
+      "AE": "Project invoices carry 5% VAT and are prepared through your UAE e-invoicing provider.",
+      "EG": "Project invoices carry 14% VAT and are prepared for the ETA e-invoice.",
+      "QA": "Project invoices carry no VAT; the week and calendar follow your workdays."
+    },
+    "worksWith": [
+      "sales",
+      "hr",
+      "accounting",
+      "crm",
+      "reports"
+    ],
+    "sampleOutput": {
+      "title": "Marina fit-out, billing draft (synthetic)",
+      "rows": [
+        {
+          "label": "Ahmed, 20 h at 150.00",
+          "value": "3,000.00"
+        },
+        {
+          "label": "Lina, 12 h at 150.00",
+          "value": "1,800.00"
+        },
+        {
+          "label": "Subtotal",
+          "value": "4,800.00"
+        },
+        {
+          "label": "VAT 5%",
+          "value": "240.00"
+        },
+        {
+          "label": "Invoice total",
+          "value": "5,040.00"
+        },
+        {
+          "label": "Budget used",
+          "value": "32 of 120 hours"
+        }
+      ]
+    },
+    "controls": [
+      "Every task, timesheet and invoice change shows who made it and when.",
+      "Project staff see their own projects; rates and profit show only to roles you choose.",
+      "Timesheets and invoices wait for manager and owner approval."
+    ],
+    "faq": [
+      {
+        "q": "What is the best project management tool for a service company?",
+        "a": "One that joins tasks, time and billing. Seshna bills approved timesheets, so no hour is lost between the board and the invoice."
+      },
+      {
+        "q": "Can I see tasks as a board, a timeline and a calendar?",
+        "a": "Yes. The same tasks show in all three views."
+      },
+      {
+        "q": "How do timesheets become an invoice?",
+        "a": "Staff log hours, managers approve them, and code prices them into a draft invoice you approve."
+      },
+      {
+        "q": "Can I set a budget for a project?",
+        "a": "Yes. Seshna shows hours and cost used against the budget as work is logged."
+      },
+      {
+        "q": "Can clients see their project?",
+        "a": "Only if you invite them, and only to what you choose to share."
+      },
+      {
+        "q": "Does it work with the HR module?",
+        "a": "Yes. Staff, leave and holidays flow into planning so you see who is available."
+      }
+    ],
+    "features": [
+      {
+        "icon": "kanban-square",
+        "title": "Board view",
+        "body": "Drag a card between columns to change its status, in your own words for each stage."
+      },
+      {
+        "icon": "gantt-chart",
+        "title": "Timeline view",
+        "body": "See dates and dependencies on a timeline, and spot what blocks what."
+      },
+      {
+        "icon": "calendar",
+        "title": "Calendar view",
+        "body": "The same tasks on a calendar, so deadlines sit beside holidays and leave."
+      },
+      {
+        "icon": "list-tree",
+        "title": "Tasks and sub-tasks",
+        "body": "Parent tasks, dependencies, priorities and start and end dates for each task."
+      },
+      {
+        "icon": "timer",
+        "title": "Timesheets",
+        "body": "Staff log hours on tasks. Billable and non-billable time stay apart."
+      },
+      {
+        "icon": "badge-check",
+        "title": "Manager approves hours",
+        "body": "A manager approves the team's timesheets before any hour can be billed."
+      },
+      {
+        "icon": "file-text",
+        "title": "Invoice from approved hours",
+        "body": "Code prices approved hours into a draft invoice you review."
+      },
+      {
+        "icon": "piggy-bank",
+        "title": "Budget against actual",
+        "body": "Hours and cost used against the project budget, updated as work is logged."
+      },
+      {
+        "icon": "users",
+        "title": "Team availability",
+        "body": "Staff, leave and holidays from HR show who is available when you plan."
+      },
+      {
+        "icon": "sparkles",
+        "title": "Goal to tasks",
+        "body": "Describe the goal and Sesh drafts the tasks and sets up the project for you to review."
+      }
+    ],
+    "connects": {
+      "title": "From a won deal to a billed project",
+      "steps": [
+        "A deal is won in CRM",
+        "Projects opens the project with tasks and a team",
+        "The team logs hours and managers approve them",
+        "Sales drafts the invoice from approved hours",
+        "Payments sends the link and Reports shows profit per project"
+      ]
+    }
+  },
+  "ar": {
+    "metaTitle": "إدارة مشاريع مع سجلات الوقت والفوترة",
+    "metaDescription": "خطّط المهام على لوحات وجدول زمني وتقويم، وسجّل ساعات العمل، وأصدر فواتير الساعات المعتمدة. الكود يسعّر الفاتورة، وأنت تعتمد.",
+    "eyebrow": "المشاريع",
+    "h1": "كيف أدير مشروعا وأصدر فاتورة بكل ساعة عملناها؟",
+    "answer": "يخطط <bdi>Seshna</bdi> المهام على لوحات وجدول زمني وتقويم، ويسجّل ساعات العمل، ويحوّل الساعات المعتمدة إلى فاتورة يسعّرها الكود.",
+    "seshDemo": {
+      "request": "أنشئ مشروع تجهيز المارينا بثلاث مراحل، وأصدر فاتورة بالساعات المسجّلة حتى الآن.",
+      "reply": "أنشأت المشروع ومراحله. هناك 32 ساعة معتمدة حتى الآن، وأعددت لها مسودة فاتورة واحدة بقيمة 5,040 درهما شاملة الضريبة.",
+      "draft": [
+        {
+          "label": "أحمد: 20 ساعة × 150.00",
+          "value": "3,000.00"
+        },
+        {
+          "label": "لينا: 12 ساعة × 150.00",
+          "value": "1,800.00"
+        },
+        {
+          "label": "المجموع قبل الضريبة (32 ساعة)",
+          "value": "4,800.00"
+        },
+        {
+          "label": "ضريبة القيمة المضافة 5%",
+          "value": "240.00"
+        },
+        {
+          "label": "إجمالي الفاتورة",
+          "value": "5,040.00"
+        }
+      ],
+      "approves": "تعتمد أنت الفاتورة. الساعات التي لم يعتمدها المدير بعد لا تدخل فيها."
+    },
+    "threeSteps": {
+      "aiDrafts": "يجهّز <bdi>Sesh</bdi> المشروع، ويقسّم الهدف إلى مهام، ويُعدّ مسودة الفاتورة من سجلات الوقت المعتمدة.",
+      "codeComputes": "يجمع الكود الساعات، ويطبّق الأسعار، ويضيف الضريبة، ويقارن الفاتورة بميزانية المشروع.",
+      "personApproves": "يعتمد المديرون سجلات الوقت، وتعتمد أنت الفاتورة قبل إصدارها."
+    },
+    "countries": {
+      "SA": "فواتير المشاريع تحمل ضريبة القيمة المضافة 15%، وتُجهَّز للفوترة الإلكترونية لدى ZATCA.",
+      "AE": "فواتير المشاريع تحمل ضريبة القيمة المضافة 5%، وتُجهَّز عبر مزوّد الفوترة الإلكترونية في الإمارات.",
+      "EG": "فواتير المشاريع تحمل ضريبة القيمة المضافة 14%، وتُجهَّز للفاتورة الإلكترونية لدى مصلحة الضرائب.",
+      "QA": "فواتير المشاريع بلا ضريبة قيمة مضافة، والأسبوع والتقويم يتبعان أيام عملك."
+    },
+    "worksWith": [
+      "sales",
+      "hr",
+      "accounting",
+      "crm",
+      "reports"
+    ],
+    "sampleOutput": {
+      "title": "تجهيز المارينا، مسودة الفاتورة (بيانات توضيحية)",
+      "rows": [
+        {
+          "label": "أحمد، 20 ساعة × 150.00",
+          "value": "3,000.00"
+        },
+        {
+          "label": "لينا، 12 ساعة × 150.00",
+          "value": "1,800.00"
+        },
+        {
+          "label": "المجموع قبل الضريبة",
+          "value": "4,800.00"
+        },
+        {
+          "label": "ضريبة القيمة المضافة 5%",
+          "value": "240.00"
+        },
+        {
+          "label": "إجمالي الفاتورة",
+          "value": "5,040.00"
+        },
+        {
+          "label": "الميزانية المستهلكة",
+          "value": "32 من 120 ساعة"
+        }
+      ]
+    },
+    "controls": [
+      "كل تغيير في مهمة أو سجل وقت أو فاتورة يُظهر من أجراه ومتى.",
+      "يرى فريق المشروع مشاريعه فقط، وتظهر الأسعار والأرباح للأدوار التي تختارها.",
+      "سجلات الوقت والفواتير تنتظر اعتماد المدير والمالك."
+    ],
+    "faq": [
+      {
+        "q": "ما أفضل أداة إدارة مشاريع لشركة خدمات؟",
+        "a": "الأداة التي تجمع المهام والوقت والفوترة. يحوّل <bdi>Seshna</bdi> سجلات الوقت المعتمدة إلى فواتير، فلا تضيع ساعة بين اللوحة والفاتورة."
+      },
+      {
+        "q": "هل يمكنني عرض المهام كلوحة وجدول زمني وتقويم؟",
+        "a": "نعم. تظهر المهام نفسها في العروض الثلاثة."
+      },
+      {
+        "q": "كيف تتحول سجلات الوقت إلى فاتورة؟",
+        "a": "يسجّل الموظفون الساعات، ويعتمدها المديرون، ثم يسعّرها الكود في مسودة فاتورة تعتمدها أنت."
+      },
+      {
+        "q": "هل يمكنني تحديد ميزانية للمشروع؟",
+        "a": "نعم. يعرض <bdi>Seshna</bdi> الساعات والتكلفة المستهلكة مقابل الميزانية أثناء تسجيل العمل."
+      },
+      {
+        "q": "هل يرى العملاء مشروعهم؟",
+        "a": "فقط إذا دعوتهم، ولا يرون إلا ما تختار مشاركته."
+      },
+      {
+        "q": "هل يعمل مع وحدة الموارد البشرية؟",
+        "a": "نعم. يصل الموظفون والإجازات والعطل إلى التخطيط، فترى من المتاح."
+      }
+    ],
+    "features": [
+      {
+        "icon": "kanban-square",
+        "title": "عرض اللوحة",
+        "body": "اسحب البطاقة بين الأعمدة لتغيير حالتها، بالمسميات التي تختارها لكل مرحلة."
+      },
+      {
+        "icon": "gantt-chart",
+        "title": "عرض الجدول الزمني",
+        "body": "اطّلع على التواريخ والتبعيات في جدول زمني، واعرف أي مهمة تعطّل غيرها."
+      },
+      {
+        "icon": "calendar",
+        "title": "عرض التقويم",
+        "body": "المهام نفسها على تقويم، فتظهر المواعيد النهائية بجانب العطل والإجازات."
+      },
+      {
+        "icon": "list-tree",
+        "title": "مهام ومهام فرعية",
+        "body": "مهام رئيسية وتبعيات وأولويات، وتاريخ بداية ونهاية لكل مهمة."
+      },
+      {
+        "icon": "timer",
+        "title": "سجلات الوقت",
+        "body": "يسجّل الموظفون الساعات على المهام، ويبقى الوقت القابل للفوترة منفصلا عن غيره."
+      },
+      {
+        "icon": "badge-check",
+        "title": "المدير يعتمد الساعات",
+        "body": "يعتمد المدير سجلات وقت فريقه قبل فوترة أي ساعة."
+      },
+      {
+        "icon": "file-text",
+        "title": "فاتورة من الساعات المعتمدة",
+        "body": "يسعّر الكود الساعات المعتمدة في مسودة فاتورة تراجعها أنت."
+      },
+      {
+        "icon": "piggy-bank",
+        "title": "الميزانية مقابل الفعلي",
+        "body": "الساعات والتكلفة المستهلكة مقابل ميزانية المشروع، وتتحدّث مع كل تسجيل للعمل."
+      },
+      {
+        "icon": "users",
+        "title": "توفّر الفريق",
+        "body": "تُظهر لك بيانات الموظفين والإجازات والعطل من الموارد البشرية من المتاح عند التخطيط."
+      },
+      {
+        "icon": "sparkles",
+        "title": "من الهدف إلى المهام",
+        "body": "صف الهدف، فيُعدّ <bdi>Sesh</bdi> مسودة المهام ويجهّز المشروع لتراجعه."
+      }
+    ],
+    "connects": {
+      "title": "من صفقة ناجحة إلى مشروع مفوتر",
+      "steps": [
+        "تُكسب صفقة في إدارة علاقات العملاء (CRM)",
+        "تفتح وحدة المشاريع المشروع بمهامه وفريقه",
+        "يسجّل الفريق الساعات ويعتمدها المديرون",
+        "تُعدّ المبيعات مسودة الفاتورة من الساعات المعتمدة",
+        "ترسل المدفوعات رابط الدفع، وتعرض التقارير الربح لكل مشروع"
+      ]
+    }
+  }
+}

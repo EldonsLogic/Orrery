@@ -19,7 +19,7 @@ Part of contract 1 ([blueprint.schema.json](blueprint.schema.json), `$defs/modul
 Engine record names below are internal (ADR-0016): they never appear in anything a customer sees. Every one is UNVERIFIED until a bench run on the pinned set; names were read from the pinned ERPNext v15.124.5 source on 2026-11-27 (https://github.com/frappe/erpnext/tree/v15.124.5).
 
 ## Module `crm`
-Core CRM records plus framework records (Contact, Event, ToDo, Communication) (ADR-0076 item 5). Never the separate CRM app or its integration settings.
+Core CRM records plus framework records (Contact, Event, ToDo, Communication) (ADR-0076 item 20). Never the separate CRM app or its integration settings.
 
 | Concept | Required | Implemented by | Engine record (internal) |
 |---|---|---|---|

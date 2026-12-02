@@ -12,7 +12,7 @@ SCRIPT = ROOT / "scripts" / "check_licences.py"
 POLICY = ROOT / "scripts" / "licence_policy.json"
 
 
-def run(files=None, npm=None, register="| sharp-libvips | ... |\n"):
+def run(files=None, npm=None, register="| Register key | x |\n|---|---|\n| sharp-libvips | ... |\n"):
     """Build a temp repo with the real policy, optional files and npm output, then run the check."""
     with tempfile.TemporaryDirectory() as temp:
         t = Path(temp)
@@ -54,6 +54,27 @@ class LicenceCheckTests(unittest.TestCase):
     def test_and_expression_needs_every_part(self):
         code, out = run(npm={"MIT AND AGPL-3.0": [pkg("mixed")]})
         self.assertEqual(code, 1)
+
+    def test_nested_expression_cannot_hide_a_forbidden_licence(self):
+        code, out = run(npm={"(MIT OR Apache-2.0) AND GPL-3.0": [pkg("sneaky")]})
+        self.assertEqual(code, 1)
+        self.assertIn("never allowed", out)
+        self.assertEqual(run(npm={"(MIT OR GPL-3.0) AND Apache-2.0": [pkg("fine")]})[0], 0)
+
+    def test_malformed_expression_fails_closed(self):
+        code, out = run(npm={"(MIT OR": [pkg("broken")]})
+        self.assertEqual(code, 1)
+        self.assertIn("malformed", out)
+
+    def test_register_key_must_be_a_table_row(self):
+        npm = {"LGPL-3.0-or-later": [pkg("@img/sharp-libvips-linux-x64")]}
+        self.assertEqual(run(npm=npm, register="We once discussed sharp-libvips in prose.\n")[0], 1)
+
+    def test_dependency_groups_read(self):
+        toml = '[project]\nname = "a"\n[dependency-groups]\ndev = ["mystery>=1"]\n'
+        code, out = run(files={"apps/a/pyproject.toml": toml})
+        self.assertEqual(code, 1)
+        self.assertIn("mystery", out)
 
     def test_ofl_only_for_font_packages(self):
         self.assertEqual(run(npm={"OFL-1.1": [pkg("@fontsource/cairo")]})[0], 0)

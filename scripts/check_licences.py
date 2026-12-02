@@ -9,9 +9,10 @@ its GPL apps come from the pinned bench and are never a declared dependency (ADR
 
 Checks:
 - Python: every requirement in requirements*.txt files and in pyproject.toml (dependencies,
-  optional dependencies and build requirements) is listed in
+  optional dependencies, dependency groups and build requirements) is listed in
   the policy's "python" map with an allowed licence (declared dependencies only; transitive
-  Python dependencies are not checked).
+  Python dependencies, setup.cfg and pip installs inside Dockerfiles or workflows are not checked,
+  and the licences in the map are recorded by hand from package metadata).
 - npm (with --npm FILE): the output of `pnpm licenses list --json`, run in web/ after install.
 Prints one line per problem and exits 1, or prints OK.
 Usage: check_licences.py [--root DIR] [--npm FILE]
@@ -35,14 +36,68 @@ def matches(name, patterns):
     return any(fnmatch.fnmatchcase(name, p) for p in patterns)
 
 
-def terms(expr):
-    """Split an SPDX expression into (operator, [ids]); parentheses are flattened."""
-    e = (expr or "").replace("(", " ").replace(")", " ").strip()
-    if not e:
-        return "AND", []
-    if re.search(r"\sOR\s", e):
-        return "OR", [t.strip() for t in re.split(r"\sOR\s", e)]
-    return "AND", [t.strip() for t in re.split(r"\sAND\s", e)]
+def parse(expr):
+    """Parse an SPDX expression into a tree: ("ID", id), ("AND", [..]) or ("OR", [..]).
+
+    AND binds tighter than OR and parentheses nest. Raises ValueError on a malformed expression,
+    so the caller fails closed.
+    """
+    tokens = re.findall(r"\(|\)|[^\s()]+", expr or "")
+    pos = 0
+
+    def peek():
+        return tokens[pos] if pos < len(tokens) else None
+
+    def take():
+        nonlocal pos
+        pos += 1
+        return tokens[pos - 1]
+
+    def atom():
+        tok = peek()
+        if tok is None or tok in (")", "AND", "OR"):
+            raise ValueError("malformed licence expression")
+        take()
+        if tok == "(":
+            node = disjunction()
+            if peek() != ")":
+                raise ValueError("unbalanced parentheses")
+            take()
+            return node
+        if peek() == "WITH":  # a licence exception (for example GPL-2.0 WITH Classpath-exception-2.0)
+            take()
+            take()
+        return ("ID", tok)
+
+    def conjunction():
+        parts = [atom()]
+        while peek() == "AND":
+            take()
+            parts.append(atom())
+        return parts[0] if len(parts) == 1 else ("AND", parts)
+
+    def disjunction():
+        parts = [conjunction()]
+        while peek() == "OR":
+            take()
+            parts.append(conjunction())
+        return parts[0] if len(parts) == 1 else ("OR", parts)
+
+    if not tokens:
+        return None
+    tree = disjunction()
+    if pos != len(tokens):
+        raise ValueError("malformed licence expression")
+    return tree
+
+
+def register_keys(register_text):
+    """First-column values of the licence register's table rows."""
+    keys = set()
+    for line in register_text.splitlines():
+        if line.startswith("|") and not line.startswith("|---"):
+            keys.add(line.strip("|").split("|")[0].strip().strip("*`"))
+    return keys
 
 
 def licence_ok(package, licence_id, policy, register_text):
@@ -55,21 +110,31 @@ def licence_ok(package, licence_id, policy, register_text):
         return None
     for ex in policy["exceptions"]:
         if ex["licence"] == licence_id and fnmatch.fnmatchcase(package, ex["package"]):
-            if ex.get("register") and ex["register"] in register_text:
+            if ex.get("register") and ex["register"] in register_keys(register_text):
                 return None
             return f"exception for {licence_id} has no matching row in the licence register"
     return f"{licence_id} is not on the allow-list and has no exception"
 
 
 def expression_problem(package, expr, policy, register_text):
-    op, ids = terms(expr)
-    if not ids:
+    try:
+        tree = parse(expr)
+    except ValueError as err:
+        return f"{err}: {expr!r}"
+    if tree is None:
         return "no licence declared"
-    reasons = [licence_ok(package, i, policy, register_text) for i in ids]
-    if op == "OR":
-        return None if any(r is None for r in reasons) else "; ".join(r for r in reasons if r)
-    bad = [r for r in reasons if r]
-    return "; ".join(bad) if bad else None
+
+    def walk(node):
+        kind, value = node
+        if kind == "ID":
+            return licence_ok(package, value, policy, register_text)
+        reasons = [walk(child) for child in value]
+        if kind == "OR":
+            return None if any(r is None for r in reasons) else "; ".join(r for r in reasons if r)
+        bad = [r for r in reasons if r]
+        return "; ".join(bad) if bad else None
+
+    return walk(tree)
 
 
 def tracked(root, pattern):
@@ -98,6 +163,8 @@ def python_requirements(root):
         for extra in project.get("optional-dependencies", {}).values():
             items += extra
         items += data.get("build-system", {}).get("requires", [])
+        for group in data.get("dependency-groups", {}).values():
+            items += [i for i in group if isinstance(i, str)]  # include-group tables are skipped
         for item in items:
             m = REQ_NAME.match(item)
             if m:

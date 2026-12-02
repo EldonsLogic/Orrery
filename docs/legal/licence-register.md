@@ -45,6 +45,17 @@ Recorded ahead of first use under ADR-0044 (Proposed). Not in any lockfile yet; 
 | **ag-ui-protocol** (planned) | [github.com/ag-ui-protocol/ag-ui](https://github.com/ag-ui-protocol/ag-ui), PyPI [`ag-ui-protocol`](https://pypi.org/project/ag-ui-protocol/) (accessed 2026-11-18) | Not installed; latest seen 1.0.0 (2026-09-17) | MIT (PyPI `license_expression`, accessed 2026-11-18) | Python event types and SSE encoder for the agent stream endpoint (ADR-0044). | Owned by CopilotKit; single-vendor risk, fallback in ADR-0044 item 8. Transport only; no CopilotKit runtime or integrations (advisory GHSA-chx5-hp6j-gv92 hit `ag-ui-adk`, which we do not use). Transitive dependencies UNVERIFIED until installed. |
 | **@ag-ui/client** (planned) | [github.com/ag-ui-protocol/ag-ui](https://github.com/ag-ui-protocol/ag-ui), npm [`@ag-ui/client`](https://www.npmjs.com/package/@ag-ui/client) (accessed 2026-11-18) | Not installed; latest seen 1.0.5 (release 2026-11-17) | MIT (repo `packages/client/package.json`, accessed 2026-11-18) | Browser client for the agent stream in `web/app` (ADR-0044). | Owned by CopilotKit; no CopilotKit UI components. Keep the licence text in the third-party notices of the web bundle. Transitive dependencies UNVERIFIED until installed. |
 
+### 1d. Licence exceptions enforced in CI (QA-031)
+
+The allow-list is MIT, Apache-2.0, BSD (0BSD, 2-Clause, 3-Clause), ISC and MPL-2.0, plus OFL-1.1 for font packages (ADR-0076 item 9, Proposed). `scripts/check_licences.py` reads `scripts/licence_policy.json` and fails any dependency outside it. A package may use another licence only through an exception in that file whose `register` key matches a row here. LGPL is allowed only this way, unmodified and dynamically linked. AGPL, SSPL, BUSL, source-available licences and GPL dependencies are never allowed, exception or not. Licences below are from `pnpm licenses list` on `web/` (package metadata, read 2026-12-02).
+
+| Register key | Packages | Licence | Where it is used | Why it is acceptable |
+|---|---|---|---|---|
+| sharp-libvips | `@img/sharp-libvips-*` (platform builds) | LGPL-3.0-or-later | Native image library loaded by `sharp`, an optional dependency of Next.js image tooling in `web/` | Unmodified, dynamically loaded, never statically linked; we ship no modified copy. |
+| BlueOak-1.0.0 packages | `minimatch`, `@isaacs/*` | BlueOak-1.0.0 | Build and lint tooling in `web/` | Permissive, notice-only; not shipped to browsers. |
+| argparse (npm) | `argparse` | Python-2.0 (PSF) | ESLint's YAML loader in `web/` | Permissive; dev tooling only. |
+| caniuse-lite | `caniuse-lite` | CC-BY-4.0 | Browser-support data read at build time | Data with attribution only; not shipped. |
+
 ## 2. Forbidden components
 
 | Component | Upstream / source | Licence | Status | Reason |

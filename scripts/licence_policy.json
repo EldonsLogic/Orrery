@@ -1,0 +1,25 @@
+{
+  "_doc": "QA-031 licence allow-list (ADR-0076 item 9, Proposed). Read by scripts/check_licences.py. Change it only through a PR that also updates docs/legal/licence-register.md.",
+  "allowed": ["MIT", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "0BSD", "ISC", "MPL-2.0"],
+  "fonts": {
+    "licences": ["OFL-1.1"],
+    "packages": ["@fontsource/*"]
+  },
+  "neverAllowed": ["AGPL-1.0", "AGPL-3.0", "AGPL-3.0-only", "AGPL-3.0-or-later", "SSPL-1.0", "BUSL-1.1", "Elastic-2.0", "Commons-Clause", "PolyForm-*", "GPL-*"],
+  "exceptions": [
+    {"package": "@img/sharp-libvips-*", "licence": "LGPL-3.0-or-later", "register": "sharp-libvips", "why": "Unmodified native library, dynamically loaded by sharp (Next.js image tooling); never modified or statically linked."},
+    {"package": "minimatch", "licence": "BlueOak-1.0.0", "register": "BlueOak-1.0.0 packages", "why": "Permissive notice-only licence; build tooling only."},
+    {"package": "@isaacs/*", "licence": "BlueOak-1.0.0", "register": "BlueOak-1.0.0 packages", "why": "Permissive notice-only licence; build tooling only."},
+    {"package": "argparse", "licence": "Python-2.0", "register": "argparse (npm)", "why": "PSF licence, permissive; lint tooling only, not shipped."},
+    {"package": "caniuse-lite", "licence": "CC-BY-4.0", "register": "caniuse-lite", "why": "Browser-support data used at build time; attribution only, not shipped."}
+  ],
+  "python": {
+    "_doc": "Declared Python dependencies of our own code and their licences (package metadata). The engine, ERPNext and HRMS come from the pinned bench and are never declared here.",
+    "jsonschema": "MIT",
+    "pytest": "MIT",
+    "hijridate": "MIT",
+    "pydantic": "MIT",
+    "pymysql": "MIT",
+    "flit_core": "BSD-3-Clause"
+  }
+}

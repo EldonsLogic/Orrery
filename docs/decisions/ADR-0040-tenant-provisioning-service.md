@@ -1,6 +1,8 @@
 # ADR-0040: Tenant provisioning is a durable, resumable step machine that observes before it acts and never duplicates a site or a secret
 
-Status: Proposed
+Status: Accepted
+
+Accepted: Eldon, 2026-12-02 ("Accept all four", in his session with Claude Code, after a summary of ADR-0038, 0039, 0040 and 0042). Partner acceptance: Sam (sayegh9) on the GOV-082 PR.
 Owner: partner
 Approved by: pending (cross-model review, then both founders; security review required by RULES 42 because it touches tenancy and secrets)
 

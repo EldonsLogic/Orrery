@@ -1,6 +1,8 @@
 # ADR-0042: ZATCA Phase 2: vendor the ERPGulf app's pure core, rebuild everything that touches state
 
-Status: Proposed
+Status: Accepted
+
+Accepted: Eldon, 2026-12-02 ("Accept all four", in his session with Claude Code, after a summary of ADR-0038, 0039, 0040 and 0042). Partner acceptance: Sam (sayegh9) on the GOV-082 PR.
 Owner: partner
 Approved by: pending (Tier 3 content — rigid-zone e-invoicing, hash chain and key custody — awaiting founder line-by-line review from Eldon and partner sign-off; blocked on `ADR-0038` in PR `#128`)
 Depends on: `ADR-0038` (PR `#128`, Proposed) — explicit precondition before `ADR-0042` moves from `Proposed` to `Accepted`

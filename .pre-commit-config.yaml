@@ -26,7 +26,7 @@ repos:
         language: system
         pass_filenames: false
       - id: no-engine-imports
-        name: no engine imports under services/
+        name: no engine imports under services/ or connectors/
         entry: python3 scripts/check_no_engine_imports.py
         language: system
         pass_filenames: false

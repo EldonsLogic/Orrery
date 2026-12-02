@@ -1,0 +1,327 @@
+{
+  "slug": "e-invoicing",
+  "en": {
+    "metaTitle": "E-invoicing software: ZATCA, UAE and Egypt ETA",
+    "metaDescription": "Issue e-invoices in Saudi Arabia, the UAE and Egypt from one place. Code builds and submits through your connection. Ready when your country requires it.",
+    "eyebrow": "E-invoicing",
+    "h1": "How do I send e-invoices my tax authority will accept?",
+    "answer": "Seshna generates each invoice to your country's e-invoicing specification and submits it through your own connection, then shows which ones went through and why one did not.",
+    "seshDemo": {
+      "request": "Submit today's invoices.",
+      "reply": "12 invoices checked, 11 ready. INV-0418 is held: the buyer's VAT number has 14 digits, not 15. Fix it and I will resubmit.",
+      "draft": [
+        {
+          "label": "Invoices issued today",
+          "value": "12"
+        },
+        {
+          "label": "Passed validation and submitted",
+          "value": "11"
+        },
+        {
+          "label": "Held: buyer VAT number invalid",
+          "value": "1 (INV-0418)"
+        },
+        {
+          "label": "Credit notes",
+          "value": "0"
+        }
+      ],
+      "approves": "You fix the buyer record and approve the resubmission. The AI never edits an invoice's tax content."
+    },
+    "threeSteps": {
+      "aiDrafts": "Sesh reads a rejection in plain words and drafts the fix, for example a corrected buyer record.",
+      "codeComputes": "Code builds the invoice file, its totals, its tax lines and its identifiers. None of it is written by the AI.",
+      "personApproves": "You approve the corrected invoice or credit note before it is sent again."
+    },
+    "countries": {
+      "SA": "Invoices are prepared to ZATCA's Phase 2 specification and sent through your connection as your wave requires.",
+      "AE": "Invoices are prepared for the UAE system and sent through the accredited service provider your company appoints.",
+      "EG": "Invoices are prepared for the ETA e-invoice, and e-receipts for retail sales, and sent through your ETA connection.",
+      "QA": "No e-invoicing mandate is in force that we have verified. Seshna is ready when Qatar requires it."
+    },
+    "worksWith": [
+      "sales",
+      "tax",
+      "accounting",
+      "pos",
+      "storefront",
+      "reports"
+    ],
+    "sampleOutput": {
+      "title": "E-invoice status, today (synthetic)",
+      "rows": [
+        {
+          "label": "Issued",
+          "value": "12"
+        },
+        {
+          "label": "Accepted by the authority",
+          "value": "10"
+        },
+        {
+          "label": "Submitted, waiting",
+          "value": "1"
+        },
+        {
+          "label": "Rejected",
+          "value": "1 (INV-0418, buyer VAT number)"
+        },
+        {
+          "label": "Resubmitted after fix",
+          "value": "0"
+        }
+      ]
+    },
+    "controls": [
+      "Every submission keeps the invoice file, the response and the person who approved it.",
+      "Only roles you name can issue, cancel or credit an invoice.",
+      "A posted invoice is never edited; corrections go through a credit or debit note that waits for approval."
+    ],
+    "faq": [
+      {
+        "q": "What is e-invoicing in Saudi Arabia?",
+        "a": "ZATCA requires VAT-registered businesses to issue structured electronic invoices in phases. Seshna prepares invoices to its specification and sends them through your connection."
+      },
+      {
+        "q": "Does Seshna work with the UAE e-invoicing system?",
+        "a": "Yes. Seshna prepares the invoice data and sends it through the service provider your company appoints."
+      },
+      {
+        "q": "What about Egypt's e-invoice and e-receipt?",
+        "a": "Seshna prepares both: the e-invoice for business sales and the e-receipt for retail sales, sent through your ETA connection."
+      },
+      {
+        "q": "Is e-invoicing required in Qatar?",
+        "a": "We have not verified an e-invoicing mandate in force in Qatar. Seshna will be ready when your country requires it."
+      },
+      {
+        "q": "What happens when an invoice is rejected?",
+        "a": "You see the reason in plain words, fix the source data and resubmit. The original attempt stays in the record."
+      },
+      {
+        "q": "Can the AI change an invoice?",
+        "a": "No. The AI can explain a rejection and draft a fix. Code builds the invoice and a person approves it."
+      }
+    ],
+    "features": [
+      {
+        "icon": "file-check",
+        "title": "Built to your country's format",
+        "body": "Invoices are prepared to the specification your country's authority publishes, inside the invoice step."
+      },
+      {
+        "icon": "qr-code",
+        "title": "QR code on simplified invoices",
+        "body": "Simplified invoices carry their QR code, with Arabic content and mandatory fields kept in place."
+      },
+      {
+        "icon": "hash",
+        "title": "Sequential numbering",
+        "body": "Invoice numbers run in sequence without gaps, and an issued invoice cannot be edited."
+      },
+      {
+        "icon": "send",
+        "title": "Submit through your connection",
+        "body": "Invoices go through your company's own connection or the provider you appoint."
+      },
+      {
+        "icon": "activity",
+        "title": "Status for every invoice",
+        "body": "See which invoices went through, which wait and which were rejected, in one list."
+      },
+      {
+        "icon": "message-square-warning",
+        "title": "Rejections in plain words",
+        "body": "A rejection reads like \"the buyer's tax number has 14 digits, not 15\", with the fix beside it."
+      },
+      {
+        "icon": "wifi-off",
+        "title": "Retries and offline queue",
+        "body": "If the authority is unreachable, the invoice is saved and retried automatically."
+      },
+      {
+        "icon": "receipt-text",
+        "title": "Credit and debit notes",
+        "body": "Corrections go through credit or debit notes that wait for approval, never through edits."
+      },
+      {
+        "icon": "store",
+        "title": "Receipts from the counter",
+        "body": "Point-of-sale and online sales produce invoice or receipt data the same way."
+      }
+    ],
+    "connects": {
+      "title": "From a delivery to a submitted invoice",
+      "steps": [
+        "The warehouse records the delivery in Inventory",
+        "Sales drafts the invoice and code adds VAT",
+        "A person approves it",
+        "E-invoicing submits it through your connection",
+        "Tax and Reports pick up the posted invoice"
+      ]
+    }
+  },
+  "ar": {
+    "metaTitle": "برنامج الفوترة الإلكترونية: ZATCA والإمارات ومصر (ETA)",
+    "metaDescription": "أصدر الفواتير الإلكترونية في السعودية والإمارات ومصر من مكان واحد. يبني الكود الفواتير ويرسلها عبر اتصالك. جاهز عندما تطلبها دولتك.",
+    "eyebrow": "الفوترة الإلكترونية",
+    "h1": "كيف أرسل فواتير إلكترونية تقبلها الجهة الضريبية في بلدي؟",
+    "answer": "يُنشئ <bdi>Seshna</bdi> كل فاتورة وفق مواصفات الفوترة الإلكترونية في بلدك، ويرسلها عبر اتصالك الخاص، ثم يعرض لك الفواتير التي قُبلت وسبب تعثّر أي فاتورة.",
+    "seshDemo": {
+      "request": "أرسل فواتير اليوم.",
+      "reply": "فحصت 12 فاتورة، و11 منها جاهزة. الفاتورة INV-0418 موقوفة: الرقم الضريبي للمشتري من 14 رقما بدلا من 15. صحّحه، وسأعيد إرسالها.",
+      "draft": [
+        {
+          "label": "الفواتير الصادرة اليوم",
+          "value": "12"
+        },
+        {
+          "label": "اجتازت الفحص وأُرسلت",
+          "value": "11"
+        },
+        {
+          "label": "موقوفة: الرقم الضريبي للمشتري غير صحيح",
+          "value": "1 (INV-0418)"
+        },
+        {
+          "label": "إشعارات دائنة",
+          "value": "0"
+        }
+      ],
+      "approves": "تصحّح بيانات المشتري، وتعتمد إعادة الإرسال. لا يعدّل الذكاء الاصطناعي المحتوى الضريبي للفاتورة أبدا."
+    },
+    "threeSteps": {
+      "aiDrafts": "يشرح <bdi>Sesh</bdi> سبب الرفض بكلمات واضحة، ويُعدّ مسودة التصحيح، مثل تعديل بيانات المشتري.",
+      "codeComputes": "يبني الكود ملف الفاتورة ومجاميعها وبنودها الضريبية ومعرّفاتها. ولا يكتب الذكاء الاصطناعي أي جزء منها.",
+      "personApproves": "تعتمد الفاتورة المصحّحة أو الإشعار الدائن قبل إرساله من جديد."
+    },
+    "countries": {
+      "SA": "يجهّز الفواتير وفق مواصفات المرحلة الثانية لهيئة الزكاة والضريبة والجمارك (ZATCA)، ويرسلها عبر اتصالك حسب الموجة التي تشمل شركتك.",
+      "AE": "يجهّز الفواتير للنظام الإماراتي، ويرسلها عبر مزوّد الخدمة المعتمد الذي تعيّنه شركتك.",
+      "EG": "يجهّز الفاتورة الإلكترونية لمصلحة الضرائب المصرية (ETA)، والإيصال الإلكتروني لمبيعات التجزئة، ويرسلهما عبر اتصالك بالمصلحة.",
+      "QA": "لم نتحقق من وجود إلزام بالفوترة الإلكترونية ساري المفعول في قطر. سيكون <bdi>Seshna</bdi> جاهزا عندما تطلبها قطر."
+    },
+    "worksWith": [
+      "sales",
+      "tax",
+      "accounting",
+      "pos",
+      "storefront",
+      "reports"
+    ],
+    "sampleOutput": {
+      "title": "حالة الفواتير الإلكترونية اليوم (بيانات توضيحية)",
+      "rows": [
+        {
+          "label": "الصادرة",
+          "value": "12"
+        },
+        {
+          "label": "المقبولة لدى الهيئة",
+          "value": "10"
+        },
+        {
+          "label": "أُرسلت وبانتظار الرد",
+          "value": "1"
+        },
+        {
+          "label": "المرفوضة",
+          "value": "1 (INV-0418، الرقم الضريبي للمشتري)"
+        },
+        {
+          "label": "أُعيد إرسالها بعد التصحيح",
+          "value": "0"
+        }
+      ]
+    },
+    "controls": [
+      "يُحفظ مع كل إرسال ملف الفاتورة والرد واسم من اعتمده.",
+      "لا يصدر الفاتورة أو يلغيها أو يصدر لها إشعارا دائنا إلا الأدوار التي تحددها.",
+      "لا تُعدَّل الفاتورة المرحّلة أبدا. يتم التصحيح بإشعار دائن أو مدين ينتظر الاعتماد."
+    ],
+    "faq": [
+      {
+        "q": "ما هي الفوترة الإلكترونية في السعودية؟",
+        "a": "تُلزم هيئة الزكاة والضريبة والجمارك (ZATCA) المنشآت المسجلة في ضريبة القيمة المضافة بإصدار فواتير إلكترونية منظمة على مراحل. يجهّز <bdi>Seshna</bdi> الفواتير وفق مواصفات الهيئة، ويرسلها عبر اتصالك."
+      },
+      {
+        "q": "هل يعمل <bdi>Seshna</bdi> مع نظام الفوترة الإلكترونية في الإمارات؟",
+        "a": "نعم. يجهّز <bdi>Seshna</bdi> بيانات الفاتورة، ويرسلها عبر مزوّد الخدمة الذي تعيّنه شركتك."
+      },
+      {
+        "q": "وماذا عن الفاتورة الإلكترونية والإيصال الإلكتروني في مصر؟",
+        "a": "يجهّز <bdi>Seshna</bdi> الاثنين: الفاتورة الإلكترونية لمبيعات الشركات، والإيصال الإلكتروني لمبيعات التجزئة، ويرسلهما عبر اتصالك بمصلحة الضرائب المصرية."
+      },
+      {
+        "q": "هل الفوترة الإلكترونية إلزامية في قطر؟",
+        "a": "لم نتحقق من وجود إلزام ساري المفعول في قطر. سيكون <bdi>Seshna</bdi> جاهزا عندما تطلبه دولتك."
+      },
+      {
+        "q": "ماذا يحدث عند رفض فاتورة؟",
+        "a": "ترى السبب بكلمات واضحة، وتصحّح البيانات المصدر، ثم تعيد الإرسال. وتبقى المحاولة الأولى في السجل."
+      },
+      {
+        "q": "هل يمكن للذكاء الاصطناعي تغيير الفاتورة؟",
+        "a": "لا. يمكن للذكاء الاصطناعي أن يشرح سبب الرفض ويُعدّ مسودة التصحيح. يبني الكود الفاتورة، ويعتمدها شخص."
+      }
+    ],
+    "features": [
+      {
+        "icon": "file-check",
+        "title": "وفق صيغة بلدك",
+        "body": "يجهّز الفواتير وفق المواصفات التي تنشرها الجهة المختصة في بلدك، ضمن خطوة إصدار الفاتورة نفسها."
+      },
+      {
+        "icon": "qr-code",
+        "title": "رمز QR على الفاتورة المبسطة",
+        "body": "تحمل الفواتير المبسطة رمز QR الخاص بها، مع بقاء المحتوى العربي والحقول الإلزامية في مكانها."
+      },
+      {
+        "icon": "hash",
+        "title": "ترقيم متسلسل",
+        "body": "تتسلسل أرقام الفواتير بلا فجوات، ولا تُعدَّل الفاتورة بعد إصدارها."
+      },
+      {
+        "icon": "send",
+        "title": "الإرسال عبر اتصالك",
+        "body": "تُرسَل الفواتير عبر اتصال شركتك الخاص أو عبر المزوّد الذي تعيّنه."
+      },
+      {
+        "icon": "activity",
+        "title": "حالة كل فاتورة",
+        "body": "اطّلع في قائمة واحدة على الفواتير المقبولة والمنتظرة والمرفوضة."
+      },
+      {
+        "icon": "message-square-warning",
+        "title": "رفض بكلمات واضحة",
+        "body": "يظهر الرفض بعبارة واضحة مثل: «الرقم الضريبي للمشتري من 14 رقما بدلا من 15»، ومعه التصحيح المطلوب."
+      },
+      {
+        "icon": "wifi-off",
+        "title": "إعادة المحاولة وقائمة انتظار عند انقطاع الاتصال",
+        "body": "إذا تعذّر الوصول إلى الجهة المختصة، تُحفظ الفاتورة ويعيد النظام إرسالها تلقائيا."
+      },
+      {
+        "icon": "receipt-text",
+        "title": "إشعارات دائنة ومدينة",
+        "body": "تتم التصحيحات بإشعارات دائنة أو مدينة تنتظر الاعتماد، ولا تتم بالتعديل أبدا."
+      },
+      {
+        "icon": "store",
+        "title": "إيصالات من نقطة البيع",
+        "body": "تنتج مبيعات نقاط البيع والمتجر الإلكتروني بيانات الفاتورة أو الإيصال بالطريقة نفسها."
+      }
+    ],
+    "connects": {
+      "title": "من التسليم إلى فاتورة مرسلة",
+      "steps": [
+        "يسجل المستودع التسليم في المخزون",
+        "تُعدّ المبيعات مسودة الفاتورة، ويضيف الكود الضريبة",
+        "يعتمدها شخص",
+        "ترسلها الفوترة الإلكترونية عبر اتصالك",
+        "تستقبل الضرائب والتقارير الفاتورة المرحّلة"
+      ]
+    }
+  }
+}

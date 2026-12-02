@@ -14,7 +14,7 @@ Rewrote 101 Arabic strings on the home page, the shared messages and the platfor
 - web/marketing/content/pages/{platform,how-it-works,sesh}.json: "ar" blocks only, 35 strings
 
 ## Decisions
-- "Code computes" is now "البرمجيات تحسب" everywhere (the pages said "الكود").
+- "Code computes" stays "الكود" (masculine agreement) everywhere; added to the glossary in docs/brand/13-arabic-style.md.
 - The five home chapter headlines from #433 are kept.
 
 ## Checks

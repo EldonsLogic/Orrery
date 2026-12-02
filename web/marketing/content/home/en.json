@@ -26,11 +26,28 @@
   "chapter": {
     "nav": "Chapters",
     "next": "Next",
-    "problem": { "label": "The problem", "next": "Set it up in one conversation" },
-    "setup": { "label": "Set up", "next": "Run your day from one place" },
-    "daily": { "label": "Run", "next": "Explore every module" },
-    "platform": { "label": "Modules", "lead": "Every part of your company, connected in one system.", "next": "See who stays in control" },
-    "trust": { "label": "Control", "lead": "AI prepares the work. People decide, and every step is recorded." }
+    "problem": {
+      "label": "Why change",
+      "next": "Set it up in one conversation"
+    },
+    "setup": {
+      "label": "Set it up",
+      "next": "Run your day from one place"
+    },
+    "daily": {
+      "label": "Run your day",
+      "next": "Explore every module"
+    },
+    "platform": {
+      "label": "Every module",
+      "lead": "Every part of your company, connected in one system.",
+      "next": "See who stays in control"
+    },
+    "trust": {
+      "label": "Stay in control",
+      "lead": "AI prepares the work. People decide, and every step is recorded."
+    },
+    "title": "How Seshna works"
   },
   "hero": {
     "eyebrow": "The AI transformation platform for the Middle East",
@@ -54,7 +71,7 @@
     }
   },
   "problem": {
-    "title": "Business software should make the work easier.",
+    "title": "Your tools don't talk\nto each other.",
     "description": "When your tools do not fit the way you work, the gaps end up in spreadsheets, messages, and extra work for your team.",
     "pain1": {
       "title": "Setup becomes a project",
@@ -74,15 +91,15 @@
     "description": "Seshna brings the conversation, the business plan, and the connected workspace into one product. Sales, purchasing, stock, and accounts share the same picture."
   },
   "setup": {
-    "title": "Tell it how you work.\nSee your system take shape.",
+    "title": "Tell it how you work.",
     "description": "Start with a short conversation. Seshna drafts your Blueprint, shows how work will flow, and names what is still missing. Choose a request to watch the screens build."
   },
   "daily": {
-    "title": "A clearer view.\nA better way through the day.",
+    "title": "Run your day\nfrom one place.",
     "description": "Ask, review and approve from one place. These are Seshna screens shown with sample data."
   },
   "platform": {
-    "title": "One platform for\nthe whole company.",
+    "title": "Every module.\nOne system.",
     "description": "A vetted library of business modules, assembled around your needs. Explore the core, the AI experience, and regional capabilities."
   },
   "group": {
@@ -100,7 +117,7 @@
     }
   },
   "trust": {
-    "title": "AI prepares the work.\nPeople make the decisions.",
+    "title": "AI prepares.\nYou decide.",
     "description": "Clear review points, defined permissions, and bilingual working belong in the product from the start.",
     "review": {
       "title": "Review before it changes",
@@ -302,123 +319,1135 @@
   "visuals": {
     "accounting": {
       "prompt": "How do our books look this month?",
-      "blocks": [{"k":"kpis","items":[{"label":"Receivables","value":"216,480","unit":"SAR"},{"label":"Payables","value":"94,200","unit":"SAR"},{"label":"Cash in bank","value":"1,204,880","unit":"SAR"}]},{"k":"table","cols":["Account","Debit","Credit"],"rows":[["Sales revenue","—","482,350.00"],["Cost of goods sold","301,900.00","—"],["Output VAT","—","72,352.50"]]}]
+      "blocks": [
+        {
+          "k": "kpis",
+          "items": [
+            {
+              "label": "Receivables",
+              "value": "216,480",
+              "unit": "SAR"
+            },
+            {
+              "label": "Payables",
+              "value": "94,200",
+              "unit": "SAR"
+            },
+            {
+              "label": "Cash in bank",
+              "value": "1,204,880",
+              "unit": "SAR"
+            }
+          ]
+        },
+        {
+          "k": "table",
+          "cols": [
+            "Account",
+            "Debit",
+            "Credit"
+          ],
+          "rows": [
+            [
+              "Sales revenue",
+              "—",
+              "482,350.00"
+            ],
+            [
+              "Cost of goods sold",
+              "301,900.00",
+              "—"
+            ],
+            [
+              "Output VAT",
+              "—",
+              "72,352.50"
+            ]
+          ]
+        }
+      ]
     },
     "sales": {
       "prompt": "Where do our deals stand?",
-      "blocks": [{"k":"kpis","items":[{"label":"Leads","value":"14"},{"label":"Quotations","value":"8"},{"label":"Orders","value":"5"}]},{"k":"table","cols":["Customer","Stage","Value"],"rows":[["Al Noor Trading","Quotation","38,500.00"],["Gulf Star Foods","Order","64,200.00"],["Riyadh Office Supply","Lead","12,000.00"]]}]
+      "blocks": [
+        {
+          "k": "kpis",
+          "items": [
+            {
+              "label": "Leads",
+              "value": "14"
+            },
+            {
+              "label": "Quotations",
+              "value": "8"
+            },
+            {
+              "label": "Orders",
+              "value": "5"
+            }
+          ]
+        },
+        {
+          "k": "table",
+          "cols": [
+            "Customer",
+            "Stage",
+            "Value"
+          ],
+          "rows": [
+            [
+              "Al Noor Trading",
+              "Quotation",
+              "38,500.00"
+            ],
+            [
+              "Gulf Star Foods",
+              "Order",
+              "64,200.00"
+            ],
+            [
+              "Riyadh Office Supply",
+              "Lead",
+              "12,000.00"
+            ]
+          ]
+        }
+      ]
     },
     "purchasing": {
       "prompt": "Which purchase orders are open?",
-      "blocks": [{"k":"flow","steps":["Request","Approved","Ordered","Received","Invoiced"],"active":2},{"k":"table","cols":["Order","Supplier","Total"],"rows":[["PO-0142","Desert Packaging","12,075.00"],["PO-0143","Coastal Metals","8,050.00"]]}]
+      "blocks": [
+        {
+          "k": "flow",
+          "steps": [
+            "Request",
+            "Approved",
+            "Ordered",
+            "Received",
+            "Invoiced"
+          ],
+          "active": 2
+        },
+        {
+          "k": "table",
+          "cols": [
+            "Order",
+            "Supplier",
+            "Total"
+          ],
+          "rows": [
+            [
+              "PO-0142",
+              "Desert Packaging",
+              "12,075.00"
+            ],
+            [
+              "PO-0143",
+              "Coastal Metals",
+              "8,050.00"
+            ]
+          ]
+        }
+      ]
     },
     "inventory": {
       "prompt": "What is running low?",
-      "blocks": [{"k":"levels","items":[{"label":"Cartons, large","value":40,"max":100,"note":"Below reorder level","low":true},{"label":"Packing tape","value":180,"max":200},{"label":"Shipping labels","value":60,"max":100,"note":"Close to reorder level","low":true}]},{"k":"checks","items":[{"text":"Reorder drafted for large cartons · waiting for approval","state":"review"}]}]
+      "blocks": [
+        {
+          "k": "levels",
+          "items": [
+            {
+              "label": "Cartons, large",
+              "value": 40,
+              "max": 100,
+              "note": "Below reorder level",
+              "low": true
+            },
+            {
+              "label": "Packing tape",
+              "value": 180,
+              "max": 200
+            },
+            {
+              "label": "Shipping labels",
+              "value": 60,
+              "max": 100,
+              "note": "Close to reorder level",
+              "low": true
+            }
+          ]
+        },
+        {
+          "k": "checks",
+          "items": [
+            {
+              "text": "Reorder drafted for large cartons · waiting for approval",
+              "state": "review"
+            }
+          ]
+        }
+      ]
     },
     "pos": {
       "prompt": "How is the shop doing today?",
-      "blocks": [{"k":"kpis","items":[{"label":"Sales today","value":"8,640.00","unit":"SAR"},{"label":"Receipts","value":"57"},{"label":"Average basket","value":"151.58","unit":"SAR"}]},{"k":"table","cols":["Time","Items","Total"],"rows":[["10:42","3","126.50"],["10:47","1","45.00"],["10:55","5","310.25"]]}]
+      "blocks": [
+        {
+          "k": "kpis",
+          "items": [
+            {
+              "label": "Sales today",
+              "value": "8,640.00",
+              "unit": "SAR"
+            },
+            {
+              "label": "Receipts",
+              "value": "57"
+            },
+            {
+              "label": "Average basket",
+              "value": "151.58",
+              "unit": "SAR"
+            }
+          ]
+        },
+        {
+          "k": "table",
+          "cols": [
+            "Time",
+            "Items",
+            "Total"
+          ],
+          "rows": [
+            [
+              "10:42",
+              "3",
+              "126.50"
+            ],
+            [
+              "10:47",
+              "1",
+              "45.00"
+            ],
+            [
+              "10:55",
+              "5",
+              "310.25"
+            ]
+          ]
+        }
+      ]
     },
     "manufacturing": {
       "prompt": "What is on the production line this week?",
-      "blocks": [{"k":"flow","steps":["Materials","In production","Quality check","Finished"],"active":1},{"k":"levels","items":[{"label":"WO-031 · Steel shelves","value":120,"max":200,"note":"120 of 200 made"},{"label":"WO-032 · Filing cabinets","value":40,"max":60,"note":"40 of 60 made"}]}]
+      "blocks": [
+        {
+          "k": "flow",
+          "steps": [
+            "Materials",
+            "In production",
+            "Quality check",
+            "Finished"
+          ],
+          "active": 1
+        },
+        {
+          "k": "levels",
+          "items": [
+            {
+              "label": "WO-031 · Steel shelves",
+              "value": 120,
+              "max": 200,
+              "note": "120 of 200 made"
+            },
+            {
+              "label": "WO-032 · Filing cabinets",
+              "value": 40,
+              "max": 60,
+              "note": "40 of 60 made"
+            }
+          ]
+        }
+      ]
     },
     "projects": {
       "prompt": "How profitable is the office fit-out project?",
-      "blocks": [{"k":"kpis","items":[{"label":"Billed","value":"145,000","unit":"SAR"},{"label":"Cost","value":"98,600","unit":"SAR"},{"label":"Margin","value":"32%"}]},{"k":"checks","items":[{"text":"Design approved","state":"done"},{"text":"Materials delivered","state":"done"},{"text":"Final handover","state":"todo"}]}]
+      "blocks": [
+        {
+          "k": "kpis",
+          "items": [
+            {
+              "label": "Billed",
+              "value": "145,000",
+              "unit": "SAR"
+            },
+            {
+              "label": "Cost",
+              "value": "98,600",
+              "unit": "SAR"
+            },
+            {
+              "label": "Margin",
+              "value": "32%"
+            }
+          ]
+        },
+        {
+          "k": "checks",
+          "items": [
+            {
+              "text": "Design approved",
+              "state": "done"
+            },
+            {
+              "text": "Materials delivered",
+              "state": "done"
+            },
+            {
+              "text": "Final handover",
+              "state": "todo"
+            }
+          ]
+        }
+      ]
     },
     "hr": {
       "prompt": "Who is on leave next week?",
-      "blocks": [{"k":"table","cols":["Employee","Leave","Days"],"rows":[["Sara A.","Annual","3"],["Omar K.","Sick","1"]]},{"k":"checks","items":[{"text":"Payroll run prepared · waiting for HR review","state":"review"}]}]
+      "blocks": [
+        {
+          "k": "table",
+          "cols": [
+            "Employee",
+            "Leave",
+            "Days"
+          ],
+          "rows": [
+            [
+              "Sara A.",
+              "Annual",
+              "3"
+            ],
+            [
+              "Omar K.",
+              "Sick",
+              "1"
+            ]
+          ]
+        },
+        {
+          "k": "checks",
+          "items": [
+            {
+              "text": "Payroll run prepared · waiting for HR review",
+              "state": "review"
+            }
+          ]
+        }
+      ]
     },
     "assets": {
       "prompt": "Show me the delivery van as an asset.",
-      "blocks": [{"k":"fields","items":[{"label":"Purchase value","value":"96,000.00 SAR"},{"label":"Depreciation","value":"Straight line, 5 years"},{"label":"Next service","value":"In 12 days"}]},{"k":"bars","caption":"Book value by year (thousand SAR)","labels":["0","1","2","3","4","5"],"values":[96,76.8,57.6,38.4,19.2,0]}]
+      "blocks": [
+        {
+          "k": "fields",
+          "items": [
+            {
+              "label": "Purchase value",
+              "value": "96,000.00 SAR"
+            },
+            {
+              "label": "Depreciation",
+              "value": "Straight line, 5 years"
+            },
+            {
+              "label": "Next service",
+              "value": "In 12 days"
+            }
+          ]
+        },
+        {
+          "k": "bars",
+          "caption": "Book value by year (thousand SAR)",
+          "labels": [
+            "0",
+            "1",
+            "2",
+            "3",
+            "4",
+            "5"
+          ],
+          "values": [
+            96,
+            76.8,
+            57.6,
+            38.4,
+            19.2,
+            0
+          ]
+        }
+      ]
     },
     "quality": {
       "prompt": "Any failed inspections this month?",
-      "blocks": [{"k":"kpis","items":[{"label":"Inspections","value":"64"},{"label":"Passed","value":"61"},{"label":"Open issues","value":"3"}]},{"k":"table","cols":["Batch","Check","Result"],"rows":[["B-2207","Weight","Pass"],["B-2211","Seal","Fail"],["B-2214","Label","Pass"]]}]
+      "blocks": [
+        {
+          "k": "kpis",
+          "items": [
+            {
+              "label": "Inspections",
+              "value": "64"
+            },
+            {
+              "label": "Passed",
+              "value": "61"
+            },
+            {
+              "label": "Open issues",
+              "value": "3"
+            }
+          ]
+        },
+        {
+          "k": "table",
+          "cols": [
+            "Batch",
+            "Check",
+            "Result"
+          ],
+          "rows": [
+            [
+              "B-2207",
+              "Weight",
+              "Pass"
+            ],
+            [
+              "B-2211",
+              "Seal",
+              "Fail"
+            ],
+            [
+              "B-2214",
+              "Label",
+              "Pass"
+            ]
+          ]
+        }
+      ]
     },
     "support": {
       "prompt": "Which tickets are close to their deadline?",
-      "blocks": [{"k":"kpis","items":[{"label":"Open tickets","value":"9"},{"label":"Within service level","value":"94%"}]},{"k":"table","cols":["Ticket","Customer","Due in"],"rows":[["T-118","Gulf Star Foods","2 hours"],["T-121","Al Noor Trading","5 hours"]]}]
+      "blocks": [
+        {
+          "k": "kpis",
+          "items": [
+            {
+              "label": "Open tickets",
+              "value": "9"
+            },
+            {
+              "label": "Within service level",
+              "value": "94%"
+            }
+          ]
+        },
+        {
+          "k": "table",
+          "cols": [
+            "Ticket",
+            "Customer",
+            "Due in"
+          ],
+          "rows": [
+            [
+              "T-118",
+              "Gulf Star Foods",
+              "2 hours"
+            ],
+            [
+              "T-121",
+              "Al Noor Trading",
+              "5 hours"
+            ]
+          ]
+        }
+      ]
     },
     "discovery": {
       "prompt": "Set up a system for my company.",
-      "blocks": [{"k":"chat","turns":[{"text":"We import office furniture and sell to companies."},{"ai":true,"text":"Got it. Who approves large orders, and how many warehouses do you run?"},{"text":"The owner approves. Two warehouses, Riyadh and Jeddah."}]},{"k":"checks","items":[{"text":"Products and customers","state":"done"},{"text":"Approvals","state":"done"},{"text":"Payment terms · next question","state":"todo"}]}]
+      "blocks": [
+        {
+          "k": "chat",
+          "turns": [
+            {
+              "text": "We import office furniture and sell to companies."
+            },
+            {
+              "ai": true,
+              "text": "Got it. Who approves large orders, and how many warehouses do you run?"
+            },
+            {
+              "text": "The owner approves. Two warehouses, Riyadh and Jeddah."
+            }
+          ]
+        },
+        {
+          "k": "checks",
+          "items": [
+            {
+              "text": "Products and customers",
+              "state": "done"
+            },
+            {
+              "text": "Approvals",
+              "state": "done"
+            },
+            {
+              "text": "Payment terms · next question",
+              "state": "todo"
+            }
+          ]
+        }
+      ]
     },
     "blueprint": {
       "prompt": "Draft the plan for my company.",
-      "blocks": [{"k":"table","cols":["Module","Status"],"rows":[["Sales & invoicing","Approved by you"],["Stock & warehouses","Drafted"],["Purchasing","Drafted"]]},{"k":"fields","items":[{"label":"Proposed price","value":"Ready for your review"},{"label":"Goes live","value":"Only after you approve"}]}]
+      "blocks": [
+        {
+          "k": "table",
+          "cols": [
+            "Module",
+            "Status"
+          ],
+          "rows": [
+            [
+              "Sales & invoicing",
+              "Approved by you"
+            ],
+            [
+              "Stock & warehouses",
+              "Drafted"
+            ],
+            [
+              "Purchasing",
+              "Drafted"
+            ]
+          ]
+        },
+        {
+          "k": "fields",
+          "items": [
+            {
+              "label": "Proposed price",
+              "value": "Ready for your review"
+            },
+            {
+              "label": "Goes live",
+              "value": "Only after you approve"
+            }
+          ]
+        }
+      ]
     },
     "test-month": {
       "prompt": "Run a test month before we go live.",
-      "blocks": [{"k":"levels","items":[{"label":"Sales orders","value":120,"max":120,"note":"120 simulated"},{"label":"Purchase orders","value":46,"max":46,"note":"46 simulated"},{"label":"Payments","value":88,"max":96,"note":"88 of 96 matched"}]},{"k":"checks","items":[{"text":"Stock never went negative","state":"done"},{"text":"8 payments need a reference","state":"review"}]}]
+      "blocks": [
+        {
+          "k": "levels",
+          "items": [
+            {
+              "label": "Sales orders",
+              "value": 120,
+              "max": 120,
+              "note": "120 simulated"
+            },
+            {
+              "label": "Purchase orders",
+              "value": 46,
+              "max": 46,
+              "note": "46 simulated"
+            },
+            {
+              "label": "Payments",
+              "value": 88,
+              "max": 96,
+              "note": "88 of 96 matched"
+            }
+          ]
+        },
+        {
+          "k": "checks",
+          "items": [
+            {
+              "text": "Stock never went negative",
+              "state": "done"
+            },
+            {
+              "text": "8 payments need a reference",
+              "state": "review"
+            }
+          ]
+        }
+      ]
     },
     "assistant": {
       "prompt": "Which customer owes us the most?",
-      "blocks": [{"k":"chat","turns":[{"text":"Which customer owes us the most?"},{"ai":true,"text":"Gulf Star Foods: 64,200.00 SAR across 3 invoices, the oldest 18 days overdue."}]},{"k":"checks","items":[{"text":"Sources: 3 open invoices","state":"done"},{"text":"Answered within your permissions","state":"done"}]}]
+      "blocks": [
+        {
+          "k": "chat",
+          "turns": [
+            {
+              "text": "Which customer owes us the most?"
+            },
+            {
+              "ai": true,
+              "text": "Gulf Star Foods: 64,200.00 SAR across 3 invoices, the oldest 18 days overdue."
+            }
+          ]
+        },
+        {
+          "k": "checks",
+          "items": [
+            {
+              "text": "Sources: 3 open invoices",
+              "state": "done"
+            },
+            {
+              "text": "Answered within your permissions",
+              "state": "done"
+            }
+          ]
+        }
+      ]
     },
     "approvals": {
       "prompt": "What is waiting for my approval?",
-      "blocks": [{"k":"kpis","items":[{"label":"Waiting for you","value":"3"}]},{"k":"checks","items":[{"text":"Purchase order PO-0143 · 8,050.00 SAR","state":"review"},{"text":"12% discount for Al Noor Trading","state":"review"},{"text":"Annual leave · Sara A. · 3 days","state":"review"}]}]
+      "blocks": [
+        {
+          "k": "kpis",
+          "items": [
+            {
+              "label": "Waiting for you",
+              "value": "3"
+            }
+          ]
+        },
+        {
+          "k": "checks",
+          "items": [
+            {
+              "text": "Purchase order PO-0143 · 8,050.00 SAR",
+              "state": "review"
+            },
+            {
+              "text": "12% discount for Al Noor Trading",
+              "state": "review"
+            },
+            {
+              "text": "Annual leave · Sara A. · 3 days",
+              "state": "review"
+            }
+          ]
+        }
+      ]
     },
     "agents": {
       "prompt": "What do the scheduled agents prepare?",
-      "blocks": [{"k":"table","cols":["When","Task","Prepared"],"rows":[["Every morning","Reorder check","2 drafts"],["Every Sunday","Overdue invoices","4 reminders"],["Month end","Closing checklist","Ready"]]},{"k":"checks","items":[{"text":"Nothing is sent until a person approves","state":"done"}]}]
+      "blocks": [
+        {
+          "k": "table",
+          "cols": [
+            "When",
+            "Task",
+            "Prepared"
+          ],
+          "rows": [
+            [
+              "Every morning",
+              "Reorder check",
+              "2 drafts"
+            ],
+            [
+              "Every Sunday",
+              "Overdue invoices",
+              "4 reminders"
+            ],
+            [
+              "Month end",
+              "Closing checklist",
+              "Ready"
+            ]
+          ]
+        },
+        {
+          "k": "checks",
+          "items": [
+            {
+              "text": "Nothing is sent until a person approves",
+              "state": "done"
+            }
+          ]
+        }
+      ]
     },
     "reports": {
       "prompt": "Show sales and margin by month.",
-      "blocks": [{"k":"kpis","items":[{"label":"Sales this month","value":"482,350","unit":"SAR"},{"label":"Gross margin","value":"37.4%"}]},{"k":"bars","caption":"Sales by month (thousand SAR)","labels":["Jan","Feb","Mar","Apr"],"values":[312,356,401,482]}]
+      "blocks": [
+        {
+          "k": "kpis",
+          "items": [
+            {
+              "label": "Sales this month",
+              "value": "482,350",
+              "unit": "SAR"
+            },
+            {
+              "label": "Gross margin",
+              "value": "37.4%"
+            }
+          ]
+        },
+        {
+          "k": "bars",
+          "caption": "Sales by month (thousand SAR)",
+          "labels": [
+            "Jan",
+            "Feb",
+            "Mar",
+            "Apr"
+          ],
+          "values": [
+            312,
+            356,
+            401,
+            482
+          ]
+        }
+      ]
     },
     "changes": {
       "prompt": "Lower the purchase approval limit to 25,000.",
-      "blocks": [{"k":"diff","label":"Approval needed for purchase orders above","before":"50,000 SAR","after":"25,000 SAR"},{"k":"checks","items":[{"text":"Preview ready","state":"done"},{"text":"Owner approves","state":"review"},{"text":"Applied and logged","state":"todo"}]}]
+      "blocks": [
+        {
+          "k": "diff",
+          "label": "Approval needed for purchase orders above",
+          "before": "50,000 SAR",
+          "after": "25,000 SAR"
+        },
+        {
+          "k": "checks",
+          "items": [
+            {
+              "text": "Preview ready",
+              "state": "done"
+            },
+            {
+              "text": "Owner approves",
+              "state": "review"
+            },
+            {
+              "text": "Applied and logged",
+              "state": "todo"
+            }
+          ]
+        }
+      ]
     },
     "saudi-einvoice": {
       "prompt": "Prepare the invoice for Gulf Star Foods.",
-      "blocks": [{"k":"fields","items":[{"label":"Invoice","value":"INV-0418"},{"label":"Seller VAT number","value":"300000000000003"}]},{"k":"table","cols":["","Amount"],"rows":[["Subtotal","10,500.00 SAR"],["VAT 15%","1,575.00 SAR"],["Total","12,075.00 SAR"]]},{"k":"checks","items":[{"text":"Required invoice fields complete","state":"done"},{"text":"Submission step set up during onboarding","state":"todo"}]}]
+      "blocks": [
+        {
+          "k": "fields",
+          "items": [
+            {
+              "label": "Invoice",
+              "value": "INV-0418"
+            },
+            {
+              "label": "Seller VAT number",
+              "value": "300000000000003"
+            }
+          ]
+        },
+        {
+          "k": "table",
+          "cols": [
+            "",
+            "Amount"
+          ],
+          "rows": [
+            [
+              "Subtotal",
+              "10,500.00 SAR"
+            ],
+            [
+              "VAT 15%",
+              "1,575.00 SAR"
+            ],
+            [
+              "Total",
+              "12,075.00 SAR"
+            ]
+          ]
+        },
+        {
+          "k": "checks",
+          "items": [
+            {
+              "text": "Required invoice fields complete",
+              "state": "done"
+            },
+            {
+              "text": "Submission step set up during onboarding",
+              "state": "todo"
+            }
+          ]
+        }
+      ]
     },
     "uae-einvoice": {
       "prompt": "Prepare the invoice for our Dubai customer.",
-      "blocks": [{"k":"fields","items":[{"label":"Invoice","value":"INV-0419"},{"label":"Customer","value":"Marina Office Hub"}]},{"k":"table","cols":["","Amount"],"rows":[["Subtotal","4,000.00 AED"],["VAT 5%","200.00 AED"],["Total","4,200.00 AED"]]},{"k":"checks","items":[{"text":"Required invoice fields complete","state":"done"},{"text":"Electronic delivery set up during onboarding","state":"todo"}]}]
+      "blocks": [
+        {
+          "k": "fields",
+          "items": [
+            {
+              "label": "Invoice",
+              "value": "INV-0419"
+            },
+            {
+              "label": "Customer",
+              "value": "Marina Office Hub"
+            }
+          ]
+        },
+        {
+          "k": "table",
+          "cols": [
+            "",
+            "Amount"
+          ],
+          "rows": [
+            [
+              "Subtotal",
+              "4,000.00 AED"
+            ],
+            [
+              "VAT 5%",
+              "200.00 AED"
+            ],
+            [
+              "Total",
+              "4,200.00 AED"
+            ]
+          ]
+        },
+        {
+          "k": "checks",
+          "items": [
+            {
+              "text": "Required invoice fields complete",
+              "state": "done"
+            },
+            {
+              "text": "Electronic delivery set up during onboarding",
+              "state": "todo"
+            }
+          ]
+        }
+      ]
     },
     "vat": {
       "prompt": "How is VAT set up for us?",
-      "blocks": [{"k":"table","cols":["Tax code","Rate","Used for"],"rows":[["Standard","15%","Most sales and purchases"],["Zero-rated","0%","Exports"],["Exempt","—","Selected services"]]},{"k":"checks","items":[{"text":"Every invoice line carries a tax code","state":"done"}]}]
+      "blocks": [
+        {
+          "k": "table",
+          "cols": [
+            "Tax code",
+            "Rate",
+            "Used for"
+          ],
+          "rows": [
+            [
+              "Standard",
+              "15%",
+              "Most sales and purchases"
+            ],
+            [
+              "Zero-rated",
+              "0%",
+              "Exports"
+            ],
+            [
+              "Exempt",
+              "—",
+              "Selected services"
+            ]
+          ]
+        },
+        {
+          "k": "checks",
+          "items": [
+            {
+              "text": "Every invoice line carries a tax code",
+              "state": "done"
+            }
+          ]
+        }
+      ]
     },
     "vat-return": {
       "prompt": "Prepare the VAT worksheet for this period.",
-      "blocks": [{"k":"table","cols":["","Amount"],"rows":[["VAT on sales","72,352.50 SAR"],["VAT on purchases","45,285.00 SAR"],["Net VAT due","27,067.50 SAR"]]},{"k":"checks","items":[{"text":"Draft for your accountant to review","state":"review"}]}]
+      "blocks": [
+        {
+          "k": "table",
+          "cols": [
+            "",
+            "Amount"
+          ],
+          "rows": [
+            [
+              "VAT on sales",
+              "72,352.50 SAR"
+            ],
+            [
+              "VAT on purchases",
+              "45,285.00 SAR"
+            ],
+            [
+              "Net VAT due",
+              "27,067.50 SAR"
+            ]
+          ]
+        },
+        {
+          "k": "checks",
+          "items": [
+            {
+              "text": "Draft for your accountant to review",
+              "state": "review"
+            }
+          ]
+        }
+      ]
     },
     "calendars": {
       "prompt": "Show our company calendar.",
-      "blocks": [{"k":"fields","items":[{"label":"Today","value":{"date":"gregory"}},{"label":"Hijri","value":{"date":"islamic-umalqura"}},{"label":"Company weekend","value":"Friday and Saturday (your setting)"},{"label":"Working hours","value":"08:00–17:00"}]}]
+      "blocks": [
+        {
+          "k": "fields",
+          "items": [
+            {
+              "label": "Today",
+              "value": {
+                "date": "gregory"
+              }
+            },
+            {
+              "label": "Hijri",
+              "value": {
+                "date": "islamic-umalqura"
+              }
+            },
+            {
+              "label": "Company weekend",
+              "value": "Friday and Saturday (your setting)"
+            },
+            {
+              "label": "Working hours",
+              "value": "08:00–17:00"
+            }
+          ]
+        }
+      ]
     },
     "residency": {
       "prompt": "Where will our data be hosted?",
-      "blocks": [{"k":"fields","items":[{"label":"Hosting location","value":"Agreed before go-live"},{"label":"Who decides","value":"You, in your agreement"}]},{"k":"checks","items":[{"text":"Location confirmed in writing","state":"todo"},{"text":"Access limited by role","state":"done"}]}]
+      "blocks": [
+        {
+          "k": "fields",
+          "items": [
+            {
+              "label": "Hosting location",
+              "value": "Agreed before go-live"
+            },
+            {
+              "label": "Who decides",
+              "value": "You, in your agreement"
+            }
+          ]
+        },
+        {
+          "k": "checks",
+          "items": [
+            {
+              "text": "Location confirmed in writing",
+              "state": "todo"
+            },
+            {
+              "text": "Access limited by role",
+              "state": "done"
+            }
+          ]
+        }
+      ]
     },
     "migration": {
       "prompt": "Bring in our spreadsheets.",
-      "blocks": [{"k":"levels","items":[{"label":"Customers","value":412,"max":412,"note":"412 of 412"},{"label":"Items","value":1286,"max":1300,"note":"1,286 of 1,300"},{"label":"Opening balances","value":58,"max":58,"note":"58 of 58"}]},{"k":"checks","items":[{"text":"14 items need a unit of measure","state":"review"}]}]
+      "blocks": [
+        {
+          "k": "levels",
+          "items": [
+            {
+              "label": "Customers",
+              "value": 412,
+              "max": 412,
+              "note": "412 of 412"
+            },
+            {
+              "label": "Items",
+              "value": 1286,
+              "max": 1300,
+              "note": "1,286 of 1,300"
+            },
+            {
+              "label": "Opening balances",
+              "value": 58,
+              "max": 58,
+              "note": "58 of 58"
+            }
+          ]
+        },
+        {
+          "k": "checks",
+          "items": [
+            {
+              "text": "14 items need a unit of measure",
+              "state": "review"
+            }
+          ]
+        }
+      ]
     },
     "migration-systems": {
       "prompt": "Move us from our old system.",
-      "blocks": [{"k":"flow","steps":["Export","Map fields","Test import","Review"],"active":2},{"k":"table","cols":["Old field","Seshna field"],"rows":[["CustName","Customer"],["ItemCode","Item"],["OpenBal","Opening balance"]]}]
+      "blocks": [
+        {
+          "k": "flow",
+          "steps": [
+            "Export",
+            "Map fields",
+            "Test import",
+            "Review"
+          ],
+          "active": 2
+        },
+        {
+          "k": "table",
+          "cols": [
+            "Old field",
+            "Seshna field"
+          ],
+          "rows": [
+            [
+              "CustName",
+              "Customer"
+            ],
+            [
+              "ItemCode",
+              "Item"
+            ],
+            [
+              "OpenBal",
+              "Opening balance"
+            ]
+          ]
+        }
+      ]
     },
     "branding": {
       "prompt": "Put our brand on every document.",
-      "blocks": [{"k":"doc"},{"k":"checks","items":[{"text":"Invoices","state":"done"},{"text":"Quotations","state":"done"},{"text":"Delivery notes","state":"done"}]}]
+      "blocks": [
+        {
+          "k": "doc"
+        },
+        {
+          "k": "checks",
+          "items": [
+            {
+              "text": "Invoices",
+              "state": "done"
+            },
+            {
+              "text": "Quotations",
+              "state": "done"
+            },
+            {
+              "text": "Delivery notes",
+              "state": "done"
+            }
+          ]
+        }
+      ]
     },
     "roles": {
       "prompt": "Who can approve what?",
-      "blocks": [{"k":"table","cols":["Role","Can approve","Limit"],"rows":[["Owner","Everything","—"],["Sales manager","Discounts","Up to 10%"],["Warehouse lead","Receipts","—"]]}]
+      "blocks": [
+        {
+          "k": "table",
+          "cols": [
+            "Role",
+            "Can approve",
+            "Limit"
+          ],
+          "rows": [
+            [
+              "Owner",
+              "Everything",
+              "—"
+            ],
+            [
+              "Sales manager",
+              "Discounts",
+              "Up to 10%"
+            ],
+            [
+              "Warehouse lead",
+              "Receipts",
+              "—"
+            ]
+          ]
+        }
+      ]
     },
     "integrations": {
       "prompt": "What can we connect?",
-      "blocks": [{"k":"flow","steps":["Bank","Seshna","Payments"],"active":1},{"k":"checks","items":[{"text":"Bank statements","state":"todo"},{"text":"Payment links","state":"todo"},{"text":"Customer messages","state":"todo"}]}]
+      "blocks": [
+        {
+          "k": "flow",
+          "steps": [
+            "Bank",
+            "Seshna",
+            "Payments"
+          ],
+          "active": 1
+        },
+        {
+          "k": "checks",
+          "items": [
+            {
+              "text": "Bank statements",
+              "state": "todo"
+            },
+            {
+              "text": "Payment links",
+              "state": "todo"
+            },
+            {
+              "text": "Customer messages",
+              "state": "todo"
+            }
+          ]
+        }
+      ]
     }
   },
   "chrome": {
@@ -436,16 +1465,417 @@
   },
   "screens": {
     "setup": {
-      "talk": {"label":"Talk","prompt":"Set up a system for my trading company.","description":"A short conversation about what you sell, how you buy, who approves and how you get paid.","title":"Setting up your business","active":"ask","highlight":0,"blocks":[{"k":"chat","turns":[{"text":"We import office furniture and sell to companies."},{"ai":true,"text":"Got it. Who approves large orders, and how many warehouses do you run?"},{"text":"The owner approves. Two warehouses, Riyadh and Jeddah."}]},{"k":"checks","items":[{"text":"What you sell and to whom","state":"done"},{"text":"Who approves","state":"done"},{"text":"Warehouses","state":"done"},{"text":"How you get paid · next question","state":"todo"}]}]},
-      "blueprint": {"label":"Review the Blueprint","prompt":"Show me the plan for my business.","description":"Modules, roles and settings drafted from your answers, in plain words, before anything is built.","title":"Your Blueprint","active":"blueprint","highlight":1,"blocks":[{"k":"kpis","items":[{"label":"Modules","value":"6"},{"label":"Roles","value":"4"},{"label":"Warehouses","value":"2"}]},{"k":"table","cols":["Module","Status"],"rows":[["Sales & invoicing","Drafted"],["Stock & warehouses","Drafted"],["Purchasing","Drafted"],["Accounting & finance","Drafted"]]},{"k":"fields","items":[{"label":"Proposed price","value":"Ready for your review"},{"label":"Goes live","value":"Only after you approve"}]}]},
-      "flows": {"label":"See how work flows","prompt":"How will a sales order move through the company?","description":"Every step, who moves it and which rules apply, drawn from how you said you work.","title":"Sales order flow","active":"blueprint","highlight":0,"blocks":[{"k":"flow","steps":["Quotation","Approval","Delivery","Invoice","Payment"],"active":1},{"k":"table","cols":["Step","Who moves it","Rule"],"rows":[["Approval","Owner","Orders above 50,000"],["Delivery","Warehouse lead","Stock must be available"],["Invoice","Accounts","Made from the order"]]}]},
-      "approve": {"label":"Close the gaps","prompt":"What does the plan not cover yet?","description":"Seshna names what is missing instead of guessing. Nothing goes live until you approve.","title":"Open questions","active":"blueprint","highlight":0,"blocks":[{"k":"checks","items":[{"text":"Payment terms for new customers are not set","state":"review"},{"text":"Returns process: who approves refunds?","state":"review"},{"text":"Opening stock for the Jeddah warehouse","state":"todo"},{"text":"Sales, purchasing and stock covered","state":"done"}]},{"k":"fields","items":[{"label":"Open questions","value":"3"},{"label":"Goes live","value":"Only after you approve"}]}]}
+      "talk": {
+        "label": "Talk",
+        "prompt": "Set up a system for my trading company.",
+        "description": "A short conversation about what you sell, how you buy, who approves and how you get paid.",
+        "title": "Setting up your business",
+        "active": "ask",
+        "highlight": 0,
+        "blocks": [
+          {
+            "k": "chat",
+            "turns": [
+              {
+                "text": "We import office furniture and sell to companies."
+              },
+              {
+                "ai": true,
+                "text": "Got it. Who approves large orders, and how many warehouses do you run?"
+              },
+              {
+                "text": "The owner approves. Two warehouses, Riyadh and Jeddah."
+              }
+            ]
+          },
+          {
+            "k": "checks",
+            "items": [
+              {
+                "text": "What you sell and to whom",
+                "state": "done"
+              },
+              {
+                "text": "Who approves",
+                "state": "done"
+              },
+              {
+                "text": "Warehouses",
+                "state": "done"
+              },
+              {
+                "text": "How you get paid · next question",
+                "state": "todo"
+              }
+            ]
+          }
+        ]
+      },
+      "blueprint": {
+        "label": "Review the Blueprint",
+        "prompt": "Show me the plan for my business.",
+        "description": "Modules, roles and settings drafted from your answers, in plain words, before anything is built.",
+        "title": "Your Blueprint",
+        "active": "blueprint",
+        "highlight": 1,
+        "blocks": [
+          {
+            "k": "kpis",
+            "items": [
+              {
+                "label": "Modules",
+                "value": "6"
+              },
+              {
+                "label": "Roles",
+                "value": "4"
+              },
+              {
+                "label": "Warehouses",
+                "value": "2"
+              }
+            ]
+          },
+          {
+            "k": "table",
+            "cols": [
+              "Module",
+              "Status"
+            ],
+            "rows": [
+              [
+                "Sales & invoicing",
+                "Drafted"
+              ],
+              [
+                "Stock & warehouses",
+                "Drafted"
+              ],
+              [
+                "Purchasing",
+                "Drafted"
+              ],
+              [
+                "Accounting & finance",
+                "Drafted"
+              ]
+            ]
+          },
+          {
+            "k": "fields",
+            "items": [
+              {
+                "label": "Proposed price",
+                "value": "Ready for your review"
+              },
+              {
+                "label": "Goes live",
+                "value": "Only after you approve"
+              }
+            ]
+          }
+        ]
+      },
+      "flows": {
+        "label": "See how work flows",
+        "prompt": "How will a sales order move through the company?",
+        "description": "Every step, who moves it and which rules apply, drawn from how you said you work.",
+        "title": "Sales order flow",
+        "active": "blueprint",
+        "highlight": 0,
+        "blocks": [
+          {
+            "k": "flow",
+            "steps": [
+              "Quotation",
+              "Approval",
+              "Delivery",
+              "Invoice",
+              "Payment"
+            ],
+            "active": 1
+          },
+          {
+            "k": "table",
+            "cols": [
+              "Step",
+              "Who moves it",
+              "Rule"
+            ],
+            "rows": [
+              [
+                "Approval",
+                "Owner",
+                "Orders above 50,000"
+              ],
+              [
+                "Delivery",
+                "Warehouse lead",
+                "Stock must be available"
+              ],
+              [
+                "Invoice",
+                "Accounts",
+                "Made from the order"
+              ]
+            ]
+          }
+        ]
+      },
+      "approve": {
+        "label": "Close the gaps",
+        "prompt": "What does the plan not cover yet?",
+        "description": "Seshna names what is missing instead of guessing. Nothing goes live until you approve.",
+        "title": "Open questions",
+        "active": "blueprint",
+        "highlight": 0,
+        "blocks": [
+          {
+            "k": "checks",
+            "items": [
+              {
+                "text": "Payment terms for new customers are not set",
+                "state": "review"
+              },
+              {
+                "text": "Returns process: who approves refunds?",
+                "state": "review"
+              },
+              {
+                "text": "Opening stock for the Jeddah warehouse",
+                "state": "todo"
+              },
+              {
+                "text": "Sales, purchasing and stock covered",
+                "state": "done"
+              }
+            ]
+          },
+          {
+            "k": "fields",
+            "items": [
+              {
+                "label": "Open questions",
+                "value": "3"
+              },
+              {
+                "label": "Goes live",
+                "value": "Only after you approve"
+              }
+            ]
+          }
+        ]
+      }
     },
     "daily": {
-      "overview": {"label":"See the month","prompt":"How is the business doing this month?","description":"Sales, money owed, cash and what waits for you, on one home screen.","title":"This month","active":"home","highlight":1,"blocks":[{"k":"kpis","items":[{"label":"Sales this month","value":"482,350","unit":"SAR"},{"label":"Owed to you","value":"216,480","unit":"SAR"},{"label":"Cash in bank","value":"1,204,880","unit":"SAR"}]},{"k":"bars","caption":"Sales by month (thousand SAR)","labels":["Jan","Feb","Mar","Apr"],"values":[312,356,401,482]},{"k":"checks","items":[{"text":"3 approvals waiting for you","state":"review"},{"text":"2 items below reorder level","state":"review"}]}]},
-      "answer": {"label":"Ask a question","prompt":"How are our open sales orders?","description":"Answers come from your records, with the sources one tap away.","title":"Ask Seshna","active":"ask","highlight":1,"blocks":[{"k":"chat","turns":[{"text":"How are our open sales orders?"},{"ai":true,"text":"5 open orders worth 178,400.00 SAR. 2 are ready to deliver, 1 waits for approval."}]},{"k":"table","cols":["Order","Customer","Total"],"rows":[["SO-00004","Al Noor Trading","38,500.00"],["SO-00005","Gulf Star Foods","64,200.00"],["SO-00006","Riyadh Office Supply","12,000.00"]]},{"k":"checks","items":[{"text":"Sources: 5 open sales orders","state":"done"}]}]},
-      "approval": {"label":"Review approvals","prompt":"What is waiting for my approval?","description":"Seshna drafts the work. Nothing posts until a person approves it.","title":"Approvals","active":"approvals","highlight":1,"blocks":[{"k":"kpis","items":[{"label":"Waiting for you","value":"3"}]},{"k":"checks","items":[{"text":"Purchase order PO-0143 · 8,050.00 SAR","state":"review"},{"text":"12% discount for Al Noor Trading","state":"review"},{"text":"Annual leave · Sara A. · 3 days","state":"review"}]},{"k":"fields","items":[{"label":"Posts to the books","value":"Only after approval"}]}]},
-      "change": {"label":"Change a record","prompt":"Move order SO-00006 to March 9 and make it 450.","description":"See exactly what will change, before and after, then confirm.","title":"Change order SO-00006","active":"sales","highlight":1,"blocks":[{"k":"fields","items":[{"label":"Order","value":"SO-00006"},{"label":"Customer","value":"Riyadh Office Supply"}]},{"k":"diff","label":"Delivery date","before":"March 2","after":"March 9"},{"k":"diff","label":"Order value","before":"400.00 SAR","after":"450.00 SAR"},{"k":"checks","items":[{"text":"Preview ready","state":"done"},{"text":"You confirm","state":"review"}]}]}
+      "overview": {
+        "label": "See the month",
+        "prompt": "How is the business doing this month?",
+        "description": "Sales, money owed, cash and what waits for you, on one home screen.",
+        "title": "This month",
+        "active": "home",
+        "highlight": 1,
+        "blocks": [
+          {
+            "k": "kpis",
+            "items": [
+              {
+                "label": "Sales this month",
+                "value": "482,350",
+                "unit": "SAR"
+              },
+              {
+                "label": "Owed to you",
+                "value": "216,480",
+                "unit": "SAR"
+              },
+              {
+                "label": "Cash in bank",
+                "value": "1,204,880",
+                "unit": "SAR"
+              }
+            ]
+          },
+          {
+            "k": "bars",
+            "caption": "Sales by month (thousand SAR)",
+            "labels": [
+              "Jan",
+              "Feb",
+              "Mar",
+              "Apr"
+            ],
+            "values": [
+              312,
+              356,
+              401,
+              482
+            ]
+          },
+          {
+            "k": "checks",
+            "items": [
+              {
+                "text": "3 approvals waiting for you",
+                "state": "review"
+              },
+              {
+                "text": "2 items below reorder level",
+                "state": "review"
+              }
+            ]
+          }
+        ]
+      },
+      "answer": {
+        "label": "Ask a question",
+        "prompt": "How are our open sales orders?",
+        "description": "Answers come from your records, with the sources one tap away.",
+        "title": "Ask Seshna",
+        "active": "ask",
+        "highlight": 1,
+        "blocks": [
+          {
+            "k": "chat",
+            "turns": [
+              {
+                "text": "How are our open sales orders?"
+              },
+              {
+                "ai": true,
+                "text": "5 open orders worth 178,400.00 SAR. 2 are ready to deliver, 1 waits for approval."
+              }
+            ]
+          },
+          {
+            "k": "table",
+            "cols": [
+              "Order",
+              "Customer",
+              "Total"
+            ],
+            "rows": [
+              [
+                "SO-00004",
+                "Al Noor Trading",
+                "38,500.00"
+              ],
+              [
+                "SO-00005",
+                "Gulf Star Foods",
+                "64,200.00"
+              ],
+              [
+                "SO-00006",
+                "Riyadh Office Supply",
+                "12,000.00"
+              ]
+            ]
+          },
+          {
+            "k": "checks",
+            "items": [
+              {
+                "text": "Sources: 5 open sales orders",
+                "state": "done"
+              }
+            ]
+          }
+        ]
+      },
+      "approval": {
+        "label": "Review approvals",
+        "prompt": "What is waiting for my approval?",
+        "description": "Seshna drafts the work. Nothing posts until a person approves it.",
+        "title": "Approvals",
+        "active": "approvals",
+        "highlight": 1,
+        "blocks": [
+          {
+            "k": "kpis",
+            "items": [
+              {
+                "label": "Waiting for you",
+                "value": "3"
+              }
+            ]
+          },
+          {
+            "k": "checks",
+            "items": [
+              {
+                "text": "Purchase order PO-0143 · 8,050.00 SAR",
+                "state": "review"
+              },
+              {
+                "text": "12% discount for Al Noor Trading",
+                "state": "review"
+              },
+              {
+                "text": "Annual leave · Sara A. · 3 days",
+                "state": "review"
+              }
+            ]
+          },
+          {
+            "k": "fields",
+            "items": [
+              {
+                "label": "Posts to the books",
+                "value": "Only after approval"
+              }
+            ]
+          }
+        ]
+      },
+      "change": {
+        "label": "Change a record",
+        "prompt": "Move order SO-00006 to March 9 and make it 450.",
+        "description": "See exactly what will change, before and after, then confirm.",
+        "title": "Change order SO-00006",
+        "active": "sales",
+        "highlight": 1,
+        "blocks": [
+          {
+            "k": "fields",
+            "items": [
+              {
+                "label": "Order",
+                "value": "SO-00006"
+              },
+              {
+                "label": "Customer",
+                "value": "Riyadh Office Supply"
+              }
+            ]
+          },
+          {
+            "k": "diff",
+            "label": "Delivery date",
+            "before": "March 2",
+            "after": "March 9"
+          },
+          {
+            "k": "diff",
+            "label": "Order value",
+            "before": "400.00 SAR",
+            "after": "450.00 SAR"
+          },
+          {
+            "k": "checks",
+            "items": [
+              {
+                "text": "Preview ready",
+                "state": "done"
+              },
+              {
+                "text": "You confirm",
+                "state": "review"
+              }
+            ]
+          }
+        ]
+      }
     }
   }
 }

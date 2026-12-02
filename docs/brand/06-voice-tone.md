@@ -12,7 +12,7 @@ Seshna speaks like a capable operations lead: direct, confident, exact. It leads
 | Error | Invoice INV-0418 was rejected: the buyer's VAT number has 14 digits, not 15. Fix it and resend. | We're sorry, an error occurred. Please try again later. |
 | Arabic, task done | تمّ. المخزون يعمل الآن ومربوط بالمبيعات. هل نشغّل محاكاة الشهر الآن؟ | تم بنجاح إعداد وحدة المخزون الرائعة الخاصة بك! |
 
-- **Arabic.** Modern Standard Arabic, Gulf-friendly, addressing the owner directly as أنت. Avoid stiff passive constructions and heavy dialect.
+- **Arabic.** Clear, neutral Modern Standard Arabic ("white Arabic") that reads the same in Saudi Arabia, the UAE, Egypt and Qatar, addressing the owner directly as أنت. No dialect words and no stiff passive constructions. Rules and glossary: [13-arabic-style.md](13-arabic-style.md).
 - **Words to avoid.** AI-powered, magic, seamless, revolutionary, leverage, enterprise-grade. Talk about the business, not the technology.
 - **Words to use.** Your business (not organisation), set up (not implement), simulation / محاكاة, ZATCA in English and هيئة الزكاة والضريبة والجمارك on first mention in Arabic.
 

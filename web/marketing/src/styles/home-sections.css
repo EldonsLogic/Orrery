@@ -2,10 +2,10 @@
 .h-problem { background: var(--h-bg); }
 .h-section.h-problem { padding-block: 6.5rem 5.9375rem; }
 .h-problem-intro { display: grid; grid-template-columns: 1fr 1fr; gap: 5.625rem; align-items: start; }
-.h-root .h-problem-intro h2 { max-inline-size: 28.75rem; font-size: 2.1rem; line-height: 1.35; font-weight: 500; letter-spacing: -0.05em; }
-.h-root .h-pains h3 { font-size: 1rem; line-height: 1.6; font-weight: 500; letter-spacing: -0.025em; }
+.h-root .h-problem-intro h2 { max-inline-size: none; font-size: clamp(2.4rem, 4.4vw, 4rem); line-height: 1.2; font-weight: 600; letter-spacing: -0.05em; }
+.h-root .h-pains h3 { font-size: 1.15rem; line-height: 1.5; font-weight: 700; letter-spacing: -0.01em; }
 .h-root .h-shift h3 { font-size: 1.45rem; line-height: 1.5; font-weight: 500; letter-spacing: -0.04em; }
-.h-root .h-trust-items h3 { font-size: 1.1rem; line-height: 1.6; font-weight: 500; letter-spacing: -0.035em; }
+.h-root .h-trust-items h3 { font-size: 1.2rem; line-height: 1.5; font-weight: 700; letter-spacing: -0.01em; }
 .h-root .h-faq-layout > h3 { font-size: 1.55rem; line-height: 1.55; font-weight: 500; letter-spacing: -0.04em; }
 .h-root .h-closing h2 { font-size: clamp(2rem, 3.5vw, 3rem); line-height: 1.35; font-weight: 500; letter-spacing: -0.03em; }
 [dir='rtl'] .h-root :is(h1, h2, h3) { letter-spacing: -0.025em; line-height: 1.5; }
@@ -21,7 +21,7 @@
 .h-converge, .h-pipeline { border: 1px solid var(--h-line); border-radius: 14px; background: var(--h-surface); box-shadow: var(--h-lift); }
 .h-converge { margin-block-start: 3rem; padding: 1.5rem 1.625rem 1.25rem; }
 .h-converge-head, .h-pair { display: grid; grid-template-columns: minmax(0, 1fr) 6rem minmax(0, 1fr); align-items: center; gap: 14px; }
-.h-converge-head { padding-block-end: var(--h-sp-1h); border-block-end: 1px solid var(--h-line); font-size: var(--h-tag-size); font-weight: 500; line-height: 1; letter-spacing: 0.04em; text-transform: uppercase; color: var(--h-muted); }
+.h-converge-head { padding-block-end: var(--h-sp-1h); border-block-end: 1px solid var(--h-line); font-size: var(--h-tag-size); font-weight: 500; line-height: 1; letter-spacing: 0.04em; color: var(--h-muted); }
 .h-converge-head span:last-child { display: flex; align-items: center; gap: 6px; color: var(--h-brand); }
 .h-converge-rows { margin: 0; padding: 0; list-style: none; }
 .h-pair { padding-block: 14px; border-block-end: 1px dashed var(--h-line); }
@@ -165,13 +165,23 @@
 .h-chapters { display: none; }
 @media (min-width: 850px) {
   .h-chapters { display: block; position: sticky; inset-block-start: var(--site-header-h); z-index: 30; block-size: 0; }
-  .h-chapters-bar { position: absolute; inset-inline: 0; inset-block-start: 0; block-size: 2.5rem; display: flex; align-items: center; justify-content: center; background: color-mix(in srgb, var(--h-bg) 94%, transparent); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); border-block-end: 1px solid var(--h-line); opacity: 0; visibility: hidden; transition: opacity var(--motion-slow) var(--motion-ease), visibility var(--motion-slow); }
+  .h-chapters-bar { position: absolute; inset-inline: 0; inset-block-start: 0; block-size: 3.25rem; display: flex; align-items: center; justify-content: center; gap: var(--h-sp-4); background: color-mix(in srgb, var(--h-bg) 94%, transparent); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); border-block-end: 1px solid var(--h-line); opacity: 0; visibility: hidden; transition: opacity var(--motion-slow) var(--motion-ease), visibility var(--motion-slow); }
   .h-chapters[data-on='true'] .h-chapters-bar { opacity: 1; visibility: visible; }
-  .h-chapters ol { display: flex; gap: var(--h-sp-3); margin: 0; padding: 0; list-style: none; }
-  .h-chapters a { display: inline-flex; gap: var(--h-sp-1); padding-block: var(--h-sp-1); font-size: 0.78rem; color: var(--h-muted); text-decoration: none; }
-  .h-chapters a span { font-variant-numeric: tabular-nums; opacity: 0.7; }
-  .h-chapters a:hover, .h-chapters a[aria-current='true'] { color: var(--h-brand); }
-  .h-chapters-line { position: absolute; inset-inline-start: 0; inset-block-end: -1px; block-size: 2px; background: var(--h-brand); inline-size: calc(var(--p, 0) * 100%); }
-  .h-root :is(#problem, #setup, #daily, #platform, #trust) { scroll-margin-block-start: 2.5rem; }
+  .h-chapters-title { padding-inline-end: var(--h-sp-3); border-inline-end: 1px solid var(--h-line); font-size: 0.8rem; font-weight: 600; color: var(--h-muted); white-space: nowrap; } /* no uppercase: the name Seshna is never set in capitals */
+  [dir='rtl'] .h-chapters-title { letter-spacing: 0; }
+  .h-chapters ol { display: flex; align-items: center; margin: 0; padding: 0; list-style: none; }
+  .h-chapters li { display: flex; align-items: center; }
+  .h-chapters li + li::before { content: ''; inline-size: 2.25rem; block-size: 2px; margin-inline: var(--h-sp-1); border-radius: 2px; background: var(--h-line); transition: background var(--motion-slow) var(--motion-ease); }
+  .h-chapters li[data-state='done'] + li::before, .h-chapters li[data-state='active']::before, .h-chapters li[data-state='done']::before { background: var(--h-brand); }
+  .h-chapters a { display: inline-flex; align-items: center; gap: var(--h-sp-1); padding-block: var(--h-sp-1); font-size: 0.85rem; font-weight: 500; color: var(--h-muted); text-decoration: none; white-space: nowrap; }
+  .h-chapters-node { display: inline-grid; place-items: center; inline-size: 1.5rem; block-size: 1.5rem; border: 1.5px solid var(--h-line); border-radius: 50%; font-size: 0.72rem; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--h-muted); background: var(--h-bg); transition: background var(--motion-slow) var(--motion-ease), border-color var(--motion-slow) var(--motion-ease), color var(--motion-slow) var(--motion-ease); }
+  .h-chapters li[data-state='done'] a { color: var(--color-text); }
+  .h-chapters li[data-state='done'] .h-chapters-node { border-color: var(--h-brand); color: var(--h-brand); }
+  .h-chapters li[data-state='active'] a { color: var(--color-text); }
+  .h-chapters li[data-state='active'] .h-chapters-node { border-color: var(--h-brand); background: var(--h-brand); color: var(--color-primary-label, var(--h-bg)); box-shadow: 0 0 0 4px color-mix(in srgb, var(--h-brand) 22%, transparent); }
+  .h-chapters a:hover .h-chapters-label { color: var(--h-brand); }
+  .h-chapters a:focus-visible { outline: var(--focus-ring-width) solid var(--color-primary); outline-offset: 2px; border-radius: 6px; }
+  .h-root :is(#problem, #setup, #daily, #platform, #trust) { scroll-margin-block-start: 3.25rem; }
+  @media (max-width: 68.75rem) { .h-chapters-title { display: none; } .h-chapters li + li::before { inline-size: 1.25rem; } }
 }
 @media (prefers-reduced-motion: reduce) { .h-chapters-bar, .h-bridge { transition: none; } }

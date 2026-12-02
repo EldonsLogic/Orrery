@@ -1,18 +1,17 @@
 'use client';
 
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
-import { ArrowDown } from 'lucide-react';
+import { ArrowDown, Check } from 'lucide-react';
 import { useT } from './HomeContext';
 
 /** The story in order: chapter id, section anchor. Ids match the section `id`s on the page. */
 export const CHAPTERS = ['problem', 'setup', 'daily', 'platform', 'trust'] as const;
 export type Chapter = (typeof CHAPTERS)[number];
-const num = (id: Chapter) => String(CHAPTERS.indexOf(id) + 1).padStart(2, '0');
 
-/** Chapter label above a section heading: "02 · Set up". Plain text, so it is in the server HTML. */
+/** Chapter label above a section heading: "(2) Set up". Plain text, so it is in the server HTML. */
 export function ChapterTag({ id }: { id: Chapter }) {
   const t = useT();
-  return <span className="h-chapter-tag"><span dir="ltr">{num(id)}</span> · {t(`chapter.${id}.label`)}</span>;
+  return <span className="h-chapter-tag"><span className="h-chapter-num" dir="ltr" aria-hidden="true">{CHAPTERS.indexOf(id) + 1}</span><span>{t(`chapter.${id}.label`)}</span></span>;
 }
 
 /** Subtle link at the end of a chapter that leads into the next one. */
@@ -52,13 +51,22 @@ export function ChapterBar() {
     return () => { removeEventListener('scroll', update); removeEventListener('resize', update); observer.disconnect(); };
   }, []);
 
+  const at = CHAPTERS.indexOf(active);
   return (
     <div className="h-chapters" data-on={on}>
       <nav ref={bar} className="h-chapters-bar" aria-label={t('chapter.nav')} style={{ '--p': 0 } as CSSProperties}>
-        <ol>{CHAPTERS.map((id) => (
-          <li key={id}><a href={`#${id}`} aria-current={active === id ? 'true' : undefined}><span dir="ltr">{num(id)}</span>{t(`chapter.${id}.label`)}</a></li>
-        ))}</ol>
-        <span className="h-chapters-line" aria-hidden="true" />
+        <span className="h-chapters-title">{t('chapter.title')}</span>
+        <ol>{CHAPTERS.map((id, i) => {
+          const state = i < at ? 'done' : i === at ? 'active' : 'next';
+          return (
+            <li key={id} data-state={state}>
+              <a href={`#${id}`} aria-current={state === 'active' ? 'step' : undefined}>
+                <span className="h-chapters-node" dir="ltr" aria-hidden="true">{state === 'done' ? <Check size={12} strokeWidth={3} /> : i + 1}</span>
+                <span className="h-chapters-label">{t(`chapter.${id}.label`)}</span>
+              </a>
+            </li>
+          );
+        })}</ol>
       </nav>
     </div>
   );

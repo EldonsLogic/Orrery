@@ -5,11 +5,12 @@ import Link from 'next/link';
 import type { MenuPanel } from '../../site/menu';
 import { Icon } from './Icon';
 import { LocaleSwitch } from './LocaleSwitch';
+import { ThemeToggle } from './ThemeToggle';
 import { MegaPanel, type StepLabels } from './MegaPanel';
 
 export interface HeaderLabels {
   nav: string; logo: string; openMenu: string; closeMenu: string; bookDemo: string; signIn: string;
-  pricing: string; switchTo: string; switchLabel: string;
+  pricing: string; switchTo: string; switchLabel: string; themeToLight: string; themeToDark: string;
 }
 export interface HeaderProps {
   locale: 'ar' | 'en';
@@ -159,6 +160,7 @@ export function SiteHeader({ locale, menu, labels, steps, hrefs }: HeaderProps) 
             </ul>
           </nav>
           <div className="s-actions">
+            <ThemeToggle toLight={labels.themeToLight} toDark={labels.themeToDark} />
             <LocaleSwitch locale={locale} label={labels.switchTo} ariaLabel={labels.switchLabel} />
             <a className="s-signin" href={hrefs.signIn}>{labels.signIn}</a>
             <Link className="s-btn s-btn-primary" href={hrefs.demo}>{labels.bookDemo}</Link>

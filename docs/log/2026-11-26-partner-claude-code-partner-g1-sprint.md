@@ -115,6 +115,12 @@ Live coordinator log for the partner lane's G1 finishing sprint (RULES 51), cont
 
 - Thread reset, 2026-11-29 (context budget, coordinator-ops): handoff written outside the repo for the fresh coordinator thread, which continues this live log. No new work started. Since coordination-31: #407 was retitled to option C after the partner's comment (re-review owed); #381 and #402 stay drafts, waiting on #391.
 
+- Fresh coordinator thread, 2026-12-02 (continues this log after the 2026-11-29 reset). Partner decisions, 2026-12-02 (verbatim): "1- Yes start" (seven reviews), "2- yes" (QA-028 and QA-029 are partner rows), "3-yes agree, close my draft" (#416), "4- do the needful" (batch 1 from 2026-11-26).
+  - Applied: #416 closed with the agreement to Eldon's Q-734 port into web/marketing; branch `web-030-website` kept. Ownership of QA-028 and QA-029 confirmed on #407. BPL-032 set `doing` (partner) on this branch.
+  - Dispatched (results outside the repo; posted reviews will be logged): R #391 round 2 (Codex GPT-6.2 Sol high; delta 4fb365aa..7b758898); R #435 QA-031 (GPT-6.2 Sol high); R #413 QA-022 (GPT-6.2 Sol high); R #400 GOV-079 (GPT-6.2 Sol high); R #436 GOV-080 (GPT-6.2 Sol medium); R #407 round 2 and R #388 round 2 (Antigravity Gemini Orchestrator Argon high). All read-only, no git, no posting.
+  - Dispatched: BPL-032 implementation (Claude Opus 5.5 high, own worktree from main baa4731e; allowed paths apps/engine/change_engine/** and contracts/engine-mapping/**; no git; the coordinator commits and opens the PR; a non-Claude review follows).
+  - Dispatched: batch-1 decisions brief (Claude Sonnet 5.5 high, read-only): ADR-0038/0039/0040/0042 acceptance conditions, CE-SEC-011 split, BPL-027/SEC-004/CMP-023 row calls, ZATCA sandbox credentials, 50-tenant spike host, INF-001, GOV-073. ADR acceptance and credentials still need the partner's explicit word or action.
+
 ## Files touched
 - docs/log/2026-11-26-partner-claude-code-partner-g1-sprint.md: this live log.
 - docs/PLAN.md: BPL-046 and BPL-044 claimed (#378); BPL-048 added (coordination-22); BPL-044 and ERP-035 done, CE-SEC-020 and CE-SEC-011 text (coordination-24); BPL-050 added (coordination-25); CMP-039 done and CMP-043 text (coordination-28); PLT-037 added and BPL-033 text (coordination-29); BPL-050 text (coordination-30); BPL-032 Depends (coordination-31).

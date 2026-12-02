@@ -132,6 +132,8 @@ Live coordinator log for the partner lane's G1 finishing sprint (RULES 51), cont
   - #444 (BPL-032 test_06 tightening) MERGED 2026-12-02 at caba5534 (Eldon approved; Codex round-1 finding fixed). #446 (INF-017) opened; needs a non-Claude review and Eldon's review (shared path).
   - Partner, 2026-12-02 latest (verbatim): "claude run it in parallel with next tasks" (security reviews of ADR-0038/0039/0040/0042 on Claude, labelled same-family, results to both founders and onto #443); "yes dismiss it" (#391: both our CHANGES_REQUESTED reviews dismissed 2026-12-02); "yes" (draft an ADR-0051 amendment for per-field read-only, BPL-032, for Eldon).
 
+  - New row SEC-028 (partner, doing) for the four ADR security reviews (SEC-026 and SEC-027 are taken in open #371). Reviews run on Claude Fable 5.2 high, a different Claude model from the authors (Opus 5.5; Sonnet 5.5 also on ADR-0040), labelled same-family. Review files only in `docs/security/`; the conditions are not written into the four ADRs while #443 (Eldon, GOV-082) edits the same files.
+
 ## Files touched
 - docs/log/2026-11-26-partner-claude-code-partner-g1-sprint.md: this live log.
 - docs/PLAN.md: BPL-046 and BPL-044 claimed (#378); BPL-048 added (coordination-22); BPL-044 and ERP-035 done, CE-SEC-020 and CE-SEC-011 text (coordination-24); BPL-050 added (coordination-25); CMP-039 done and CMP-043 text (coordination-28); PLT-037 added and BPL-033 text (coordination-29); BPL-050 text (coordination-30); BPL-032 Depends (coordination-31). (coordination-32: batch-1 row calls, BPL-032 text, INF research row)

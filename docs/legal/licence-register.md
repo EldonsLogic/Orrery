@@ -47,7 +47,7 @@ Recorded ahead of first use under ADR-0044 (Proposed). Not in any lockfile yet; 
 
 ## 2. Forbidden components
 
-Never installed in the engine image, vendored, or used as a base. AGPL-3.0 section 13 requires offering source to every user who interacts with a modified version over a network, which conflicts with our SaaS architecture, the invisible engine (ADR-0016) and our proprietary services (ADR-0080). Source for the list: `docs/research/gpl-saas-boundary.md` rule 7 (branch `leg-006-gpl-saas-research`). Each licence was re-checked with the GitHub licence API (`https://api.github.com/repos/<owner>/<repo>/license`) on the access date shown; all ten returned `AGPL-3.0`, so none is UNVERIFIED.
+Never installed in the engine image, vendored, or used as a base. AGPL-3.0 section 13 ([licence text, upstream copy](https://raw.githubusercontent.com/frappe/crm/develop/LICENSE), accessed 2026-12-02) requires offering source to every user who interacts with a modified version over a network, which conflicts with our SaaS architecture, the invisible engine (ADR-0016) and our proprietary services (ADR-0080). Source for the list: `docs/research/gpl-saas-boundary.md` rule 7 (branch `leg-006-gpl-saas-research`). Each licence was re-checked with the GitHub licence API (`https://api.github.com/repos/<owner>/<repo>/license`) on the access date shown; all ten returned `AGPL-3.0`, so none is UNVERIFIED.
 
 | App | Licence | SPDX | Source (licence file) | Accessed |
 |---|---|---|---|---|
@@ -85,4 +85,4 @@ accessed 2026-11-19. No source is copied into this repository.
 1. Version pins are tested in `infra/dev/docker` (ERP-001) before promotion to production.
 2. Any newly adopted Frappe app or Python/Node library must be added to this register before merging to `main`.
 3. GPL boundaries are reviewed by counsel under LEG-006 to ensure SaaS API boundaries remain clean and non-derivative.
-4. Re-check licences at every engine bump: re-read the licence files of Frappe, ERPNext, HRMS and every added app with the GitHub licence API, and record the date here. A move of any of them to AGPL blocks the bump until a new ADR decides. Frappe has already moved its newer apps to AGPL.
+4. Re-check licences at every engine bump: re-read the licence files of Frappe, ERPNext, HRMS and every added app with the GitHub licence API, and record the date here. A move of any of them to AGPL blocks the bump until a new ADR decides. The Frappe apps in section 2 are already AGPL (GitHub licence API, accessed 2026-11-27).

@@ -20,3 +20,10 @@ Unknown.
 
 ## Next step
 - QA-022 script (PR #413) widened to `connectors/`; QA-031 licence check in its own PR.
+
+## Review fixes (partner's review at a513d615, same session)
+- engine-adapter.md: valuation stays with the engine; ZATCA keeps the ERPGulf path; import wording covers connectors/ and other out-of-process code; output qualification for copied covered material; dumps or images to providers and contractors added to the counsel list.
+- ADR-0080 point 1: what moves (statutory payroll, end-of-service, zakat and tax worksheets, our own e-invoicing orchestration) and what does not (engine ledger, stock, valuation and invoice tax; ZATCA via ERPGulf, ADR-0002); ADR-0031 authorship and authority unchanged; postings keep human approval (RULES 21, ADR-0027).
+- Legal claims narrowed to the FSF view with sources, sale of the company split into share sale vs copy transfer, counsel questions (ADR-0074, LEG-021) named; the four points marked as Eldon's summary for the partner to confirm; additions attributed to #392, #388 and #407.
+- Point 4: HRMS master is ADR-0076 item 8's exception, with its dependency; ERP-038 hold lives in #392.
+- Register: AGPL section 13 source; the "newer apps" claim limited to the listed apps. NOTICE links section 2.

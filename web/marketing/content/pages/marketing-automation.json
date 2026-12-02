@@ -1,0 +1,343 @@
+{
+  "slug": "marketing-automation",
+  "en": {
+    "metaTitle": "Marketing automation: journeys, triggers, consent",
+    "metaDescription": "Set up follow-up journeys that start when a customer buys or signs up. Waits and exits are built in; a person approves every message.",
+    "eyebrow": "Marketing automation",
+    "h1": "How do I follow up with every new customer without doing it by hand?",
+    "answer": "Seshna runs journeys that start on a trigger, such as a first order, wait, send the messages your team approved and stop when the customer acts or opts out.",
+    "seshDemo": {
+      "request": "Explain how my welcome journey is set up and who it will reach.",
+      "reply": "It starts on a first paid order. Step 1 waits 3 days, step 2 waits 14 days, and an open support case ends it. Today 420 people entered; 38 left early.",
+      "draft": [
+        {
+          "label": "Trigger",
+          "value": "First paid order"
+        },
+        {
+          "label": "Step 1: after 3 days",
+          "value": "Care tips, WhatsApp"
+        },
+        {
+          "label": "Step 2: after 14 days",
+          "value": "Review request, email"
+        },
+        {
+          "label": "Exit rule",
+          "value": "Open support case, or opt-out"
+        }
+      ],
+      "approves": "Your team built the journey. A person approves the exact messages, with a fresh identity check, before anything reaches a customer."
+    },
+    "threeSteps": {
+      "aiDrafts": "Sesh explains a journey and its results in plain words and flags contacts without consent. It never writes the campaign, picks recipients or sends.",
+      "codeComputes": "Code watches the trigger, applies the waits and exit rules, checks consent per channel and counts who entered, who got each step and who left.",
+      "personApproves": "Your team builds the journey and messages. A person approves the exact messages, and a changed message needs approval again."
+    },
+    "countries": {
+      "SA": "Offers show SAR with 15% VAT; a marketing message goes only to a contact with consent for that channel.",
+      "AE": "Offers show AED with 5% VAT; a marketing message goes only to a contact with consent for that channel.",
+      "EG": "Offers show EGP with 14% VAT; a marketing message goes only to a contact with consent for that channel.",
+      "QA": "Offers show QAR with no VAT; a marketing message goes only to a contact with consent for that channel."
+    },
+    "worksWith": [
+      "email-campaigns",
+      "crm",
+      "inbox",
+      "storefront",
+      "sales"
+    ],
+    "sampleOutput": {
+      "title": "Journey: welcome after first order (synthetic)",
+      "rows": [
+        {
+          "label": "Entered the journey",
+          "value": "420"
+        },
+        {
+          "label": "Got step 1",
+          "value": "410"
+        },
+        {
+          "label": "Left before step 1: opened a support case",
+          "value": "10"
+        },
+        {
+          "label": "Got step 2",
+          "value": "372"
+        },
+        {
+          "label": "Left before step 2: bought again",
+          "value": "24"
+        },
+        {
+          "label": "Left before step 2: opted out",
+          "value": "14"
+        }
+      ]
+    },
+    "controls": [
+      "Every journey version and message shows who built it, who approved it and when.",
+      "Marketing builds journeys; only roles you name can approve, start or pause one.",
+      "A changed message needs approval again, and a customer's STOP ends marketing to them on every channel."
+    ],
+    "faq": [
+      {
+        "q": "What is marketing automation?",
+        "a": "It is a set of follow-ups that start by themselves when something happens, such as a first order. Seshna runs them from your own sales records."
+      },
+      {
+        "q": "What can start a journey?",
+        "a": "Events such as a first order, a signup or a date. Triggers come from your Seshna records."
+      },
+      {
+        "q": "Can the AI create or send the messages?",
+        "a": "No. Your team writes the messages and a person approves them. Sesh explains results and flags problems."
+      },
+      {
+        "q": "Who receives the messages?",
+        "a": "Only contacts with granted marketing consent for that channel. A STOP ends marketing to that person everywhere."
+      },
+      {
+        "q": "Can I change a journey that is running?",
+        "a": "Yes. Edit it and approve the new version before it takes effect."
+      },
+      {
+        "q": "Does it work with WhatsApp and email together?",
+        "a": "Yes. A journey can mix channels, and each step uses the channel you set."
+      }
+    ],
+    "features": [
+      {
+        "icon": "workflow",
+        "title": "Journeys with triggers",
+        "body": "Start a journey from an event such as a first order, a signup or a date."
+      },
+      {
+        "icon": "timer",
+        "title": "Wait steps",
+        "body": "Add waits of hours or days between messages, so follow-ups arrive at the right time."
+      },
+      {
+        "icon": "git-branch",
+        "title": "Branches on customer action",
+        "body": "Split a journey by what the customer did, such as opened, paid or ignored."
+      },
+      {
+        "icon": "message-circle",
+        "title": "WhatsApp and email together",
+        "body": "One journey can mix channels, and each step uses the channel you set."
+      },
+      {
+        "icon": "square",
+        "title": "Stops when they act",
+        "body": "A journey ends for a customer who buys or opts out."
+      },
+      {
+        "icon": "shield-check",
+        "title": "Consent checked every step",
+        "body": "Only contacts with granted marketing consent receive a message, and a STOP ends it everywhere."
+      },
+      {
+        "icon": "badge-check",
+        "title": "Approve before it starts",
+        "body": "Only roles you name can approve, start or pause a journey."
+      },
+      {
+        "icon": "git-compare",
+        "title": "Versions with an approval trail",
+        "body": "A changed message needs approval again, and every version shows who built and approved it."
+      },
+      {
+        "icon": "bar-chart-3",
+        "title": "Results per step",
+        "body": "See who entered, who replied and who dropped off, with Sesh explaining the result."
+      },
+      {
+        "icon": "alert-triangle",
+        "title": "Contacts without consent flagged",
+        "body": "Sesh flags contacts that lack consent before a journey starts. It never writes or sends a message."
+      }
+    ],
+    "connects": {
+      "title": "From a first order to a repeat order",
+      "steps": [
+        "Storefront records a customer's first order",
+        "The journey starts on that trigger",
+        "Your team's approved message goes out on the channel they opted in to",
+        "The customer replies in the Inbox",
+        "CRM and Reports show the repeat order"
+      ]
+    }
+  },
+  "ar": {
+    "metaTitle": "أتمتة التسويق: رحلات ومحفّزات وموافقة العميل",
+    "metaDescription": "جهّز رحلات متابعة تبدأ عندما يشتري العميل أو يسجّل. الانتظار وقواعد الخروج جاهزة، وشخص يعتمد كل رسالة.",
+    "eyebrow": "أتمتة التسويق",
+    "h1": "كيف أتابع كل عميل جديد دون أن أفعل ذلك بيدي؟",
+    "answer": "يشغّل <bdi>Seshna</bdi> رحلات تبدأ بمحفّز، مثل أول طلب، فتنتظر، ثم ترسل الرسائل التي اعتمدها فريقك، وتتوقف عندما يتفاعل العميل أو يلغي اشتراكه.",
+    "seshDemo": {
+      "request": "اشرح لي إعداد رحلة الترحيب، ومن ستصل إليه.",
+      "reply": "تبدأ مع أول طلب مدفوع. الخطوة 1 تنتظر 3 أيام، والخطوة 2 تنتظر 14 يوما، وتنتهي الرحلة إذا فُتح بلاغ دعم. دخلها اليوم 420 شخصا، وخرج 38 مبكرا.",
+      "draft": [
+        {
+          "label": "المحفّز",
+          "value": "أول طلب مدفوع"
+        },
+        {
+          "label": "الخطوة 1: بعد 3 أيام",
+          "value": "نصائح عناية، واتساب"
+        },
+        {
+          "label": "الخطوة 2: بعد 14 يوما",
+          "value": "طلب تقييم، بريد إلكتروني"
+        },
+        {
+          "label": "قاعدة الخروج",
+          "value": "بلاغ دعم مفتوح أو إلغاء الاشتراك"
+        }
+      ],
+      "approves": "بنى فريقك الرحلة. ويعتمد شخص نص الرسائل كما هو، بعد تحقق جديد من الهوية، قبل أن يصل أي شيء إلى عميل."
+    },
+    "threeSteps": {
+      "aiDrafts": "يشرح <bdi>Sesh</bdi> الرحلة ونتائجها بكلمات بسيطة، وينبّه إلى جهات الاتصال التي لم تمنح موافقتها. لا يكتب الحملة، ولا يختار المستلمين، ولا يرسل أبدا.",
+      "codeComputes": "يراقب الكود المحفّز، ويطبّق الانتظار وقواعد الخروج، ويتحقق من الموافقة لكل قناة، ويعدّ من دخل ومن وصلته كل خطوة ومن خرج.",
+      "personApproves": "يبني فريقك الرحلة والرسائل. ويعتمد شخص نص الرسائل كما هو، وأي رسالة معدّلة تحتاج إلى اعتماد جديد."
+    },
+    "countries": {
+      "SA": "تظهر العروض بالريال مع ضريبة القيمة المضافة 15%، ولا تصل الرسالة التسويقية إلا إلى من منح موافقته على تلك القناة.",
+      "AE": "تظهر العروض بالدرهم مع ضريبة القيمة المضافة 5%، ولا تصل الرسالة التسويقية إلا إلى من منح موافقته على تلك القناة.",
+      "EG": "تظهر العروض بالجنيه مع ضريبة القيمة المضافة 14%، ولا تصل الرسالة التسويقية إلا إلى من منح موافقته على تلك القناة.",
+      "QA": "تظهر العروض بالريال القطري دون ضريبة قيمة مضافة، ولا تصل الرسالة التسويقية إلا إلى من منح موافقته على تلك القناة."
+    },
+    "worksWith": [
+      "email-campaigns",
+      "crm",
+      "inbox",
+      "storefront",
+      "sales"
+    ],
+    "sampleOutput": {
+      "title": "رحلة الترحيب بعد أول طلب (بيانات توضيحية)",
+      "rows": [
+        {
+          "label": "دخلوا الرحلة",
+          "value": "420"
+        },
+        {
+          "label": "وصلتهم الخطوة 1",
+          "value": "410"
+        },
+        {
+          "label": "خرجوا قبل الخطوة 1: فتحوا بلاغ دعم",
+          "value": "10"
+        },
+        {
+          "label": "وصلتهم الخطوة 2",
+          "value": "372"
+        },
+        {
+          "label": "خرجوا قبل الخطوة 2: اشتروا مجددا",
+          "value": "24"
+        },
+        {
+          "label": "خرجوا قبل الخطوة 2: ألغوا الاشتراك",
+          "value": "14"
+        }
+      ]
+    },
+    "controls": [
+      "تُظهر كل نسخة من الرحلة وكل رسالة من بناها ومن اعتمدها ومتى.",
+      "يبني فريق التسويق الرحلات، ولا يعتمد الرحلة أو يبدأها أو يوقفها إلا الأدوار التي تحددها.",
+      "الرسالة المعدّلة تحتاج إلى اعتماد جديد، وكلمة الإيقاف (STOP) من العميل تنهي التسويق إليه على كل القنوات."
+    ],
+    "faq": [
+      {
+        "q": "ما هي أتمتة التسويق؟",
+        "a": "هي متابعات تبدأ تلقائيا عند حدوث أمر ما، مثل أول طلب. يشغّلها <bdi>Seshna</bdi> من سجلات مبيعاتك."
+      },
+      {
+        "q": "ما الذي يبدأ الرحلة؟",
+        "a": "أحداث مثل أول طلب أو تسجيل أو تاريخ. والمحفّزات تأتي من سجلاتك في <bdi>Seshna</bdi>."
+      },
+      {
+        "q": "هل ينشئ الذكاء الاصطناعي الرسائل أو يرسلها؟",
+        "a": "لا. فريقك يكتب الرسائل وشخص يعتمدها. <bdi>Sesh</bdi> يشرح النتائج وينبّه إلى المشكلات."
+      },
+      {
+        "q": "من يتلقى الرسائل؟",
+        "a": "جهات الاتصال التي منحت موافقة تسويقية على تلك القناة فقط. وكلمة الإيقاف (STOP) تنهي التسويق إلى هذا الشخص في كل القنوات."
+      },
+      {
+        "q": "هل يمكنني تغيير رحلة قيد التشغيل؟",
+        "a": "نعم. عدّلها، ثم اعتمد النسخة الجديدة قبل أن تُطبَّق."
+      },
+      {
+        "q": "هل تعمل مع واتساب والبريد الإلكتروني معا؟",
+        "a": "نعم. يمكن للرحلة أن تجمع بين القنوات، وكل خطوة تستخدم القناة التي تحددها."
+      }
+    ],
+    "features": [
+      {
+        "icon": "workflow",
+        "title": "رحلات بمحفّزات",
+        "body": "ابدأ رحلة من حدث مثل أول طلب أو تسجيل أو تاريخ."
+      },
+      {
+        "icon": "timer",
+        "title": "خطوات انتظار",
+        "body": "أضف فترات انتظار بالساعات أو الأيام بين الرسائل، فتصل المتابعات في وقتها."
+      },
+      {
+        "icon": "git-branch",
+        "title": "تفرّع حسب فعل العميل",
+        "body": "قسّم الرحلة بحسب ما فعله العميل، مثل الفتح أو الدفع أو التجاهل."
+      },
+      {
+        "icon": "message-circle",
+        "title": "واتساب والبريد معا",
+        "body": "يمكن لرحلة واحدة أن تجمع القنوات، وكل خطوة تستخدم القناة التي تحددها."
+      },
+      {
+        "icon": "square",
+        "title": "تتوقف عندما يتفاعل العميل",
+        "body": "تنتهي الرحلة للعميل الذي يشتري أو يلغي الاشتراك."
+      },
+      {
+        "icon": "shield-check",
+        "title": "التحقق من الموافقة في كل خطوة",
+        "body": "لا تصل الرسائل إلا إلى من منح موافقة تسويقية، وكلمة الإيقاف (STOP) توقفها في كل القنوات."
+      },
+      {
+        "icon": "badge-check",
+        "title": "اعتماد قبل البدء",
+        "body": "الأدوار التي تسميها وحدها تعتمد الرحلة أو تبدأها أو توقفها."
+      },
+      {
+        "icon": "git-compare",
+        "title": "إصدارات بسجل اعتماد",
+        "body": "الرسالة المعدّلة تحتاج إلى اعتماد جديد، وكل إصدار يُظهر من بناه ومن اعتمده."
+      },
+      {
+        "icon": "bar-chart-3",
+        "title": "نتائج كل خطوة",
+        "body": "اطّلع على من دخل ومن ردّ ومن انسحب، مع شرح من <bdi>Sesh</bdi> للنتيجة."
+      },
+      {
+        "icon": "alert-triangle",
+        "title": "تنبيه إلى جهات بلا موافقة",
+        "body": "ينبّه <bdi>Sesh</bdi> إلى جهات الاتصال التي لم تمنح موافقتها قبل بدء الرحلة. ولا يكتب أي رسالة ولا يرسلها."
+      }
+    ],
+    "connects": {
+      "title": "من الطلب الأول إلى طلب متكرر",
+      "steps": [
+        "يسجّل المتجر الإلكتروني أول طلب للعميل",
+        "تبدأ الرحلة بهذا المحفّز",
+        "تخرج رسالة فريقك المعتمدة على القناة التي وافق عليها العميل",
+        "يرد العميل في صندوق الوارد",
+        "تعرض إدارة علاقات العملاء والتقارير الطلب المتكرر"
+      ]
+    }
+  }
+}

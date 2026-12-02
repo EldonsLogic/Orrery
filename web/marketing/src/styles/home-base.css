@@ -1,0 +1,105 @@
+/* Home page (WEB-039): base layer ported from the partner's site. Tokens only (ADR-0014), logical properties only.
+   Short --h-* aliases keep the ported rules readable; every one resolves to a brand token or a mix over tokens.
+   The partner's literal colours map: surface, ink, brand, accent are exact tokens; muted, line, hover come from the
+   proposed layer; the band and soft-brand tints are color-mix() over tokens (see site-base.css). */
+.h-root {
+  --h-bg: var(--color-background); --h-surface: var(--color-surface); --h-band: var(--site-band);
+  --h-ink: var(--color-text); --h-muted: var(--site-muted); --h-line: var(--site-line);
+  --h-brand: var(--color-primary); --h-hover: var(--site-primary-hover); --h-on: var(--site-on-primary);
+  --h-ok: var(--color-success); --h-accent: var(--color-accent);
+  /* Accent as text: mixed toward the ink so small labels keep their contrast. */
+  --h-warn: color-mix(in srgb, var(--color-accent) 70%, var(--color-text));
+  --h-tint: var(--site-tint); --h-radius: var(--radius-card);
+  --h-ring: color-mix(in srgb, var(--color-primary) 14%, transparent);
+  --h-dash: color-mix(in srgb, var(--color-primary) 40%, var(--site-line));
+  --h-lift: 0 10px 34px color-mix(in srgb, var(--color-primary) 6%, transparent);
+  --h-tag-size: 0.66rem;
+  /* Partner's body line-height is 1.6 (the site default is 1.5); home only. */
+  line-height: 1.6;
+  /* Spacing scale matching the partner's original px values: sp-1 = 8px. The brand --space-unit token is 8px. */
+  --h-sp-1: calc(var(--space-unit) * 1); --h-sp-1h: calc(var(--space-unit) * 1.5); --h-sp-2: calc(var(--space-unit) * 2);
+  --h-sp-2h: calc(var(--space-unit) * 2.5); --h-sp-3: calc(var(--space-unit) * 3); --h-sp-4: calc(var(--space-unit) * 4);
+  --h-sp-5: calc(var(--space-unit) * 5); --h-sp-6: calc(var(--space-unit) * 6); --h-sp-7: calc(var(--space-unit) * 7);
+  --h-sp-8: calc(var(--space-unit) * 8); --h-sp-10: calc(var(--space-unit) * 10); --h-sp-12: calc(var(--space-unit) * 12);
+}
+.h-sr-only { position: absolute; inline-size: 1px; block-size: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.h-mark-dark { display: none; }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) .h-mark-light { display: none; }
+  :root:not([data-theme='light']) .h-mark-dark { display: inline-block; }
+}
+:root[data-theme='dark'] .h-mark-light { display: none; }
+:root[data-theme='dark'] .h-mark-dark { display: inline-block; }
+:root:has(.h-root) { scroll-behavior: smooth; }
+@media (prefers-reduced-motion: reduce) { :root:has(.h-root) { scroll-behavior: auto; } }
+
+.h-section { padding-block: 6rem; border-block-start: 1px solid var(--h-line); }
+/* Partner's container: min(1200px, 100% - 96px), narrowing at his 1100, 850 and 520 breakpoints. */
+.h-root .s-container { inline-size: min(75rem, 100% - 6rem); }
+/* Headings: the partner's sizes, weights, leading and tracking, scoped under .h-root so internal pages keep .s-h1/.s-h2.
+   Each rule below is (0,2,1) so the RTL reset that follows the base rules and the media overrides after it win in his order. */
+.h-root :is(h1, h2, h3) { text-wrap: wrap; }
+.h-heading { margin-block-end: 3rem; max-inline-size: 55rem; }
+.h-root .h-heading h2 { font-size: clamp(2.4rem, 4.4vw, 4rem); line-height: 1.15; font-weight: 600; letter-spacing: -0.03em; white-space: pre-line; }
+.h-heading > p { margin-block-start: 1.125rem; max-inline-size: 45rem; font-size: 1rem; line-height: 1.9; color: var(--h-muted); }
+.h-spin { animation: h-spin 1s linear infinite; }
+.h-caret { display: inline-block; inline-size: 2px; block-size: 1.05em; margin-inline-start: 2px; vertical-align: -2px; background: var(--h-brand); animation: h-pulse 0.8s steps(1) infinite; }
+.h-caption { display: block; margin-block-end: 0.875rem; font-size: var(--h-tag-size); font-weight: 500; letter-spacing: 0.04em; color: var(--h-muted); }
+.h-send { flex: none; inline-size: 2rem; block-size: 2rem; border-radius: 50%; display: grid; place-items: center; background: color-mix(in srgb, var(--h-brand) 35%, var(--h-line)); color: var(--h-on); transition: background 0.2s, transform 0.2s; }
+.h-send.armed { background: var(--h-brand); transform: scale(1.08); }
+.h-root .s-btn-secondary { background: var(--h-surface); }
+@keyframes h-spin { to { transform: rotate(360deg); } }
+@keyframes h-pulse { 50% { opacity: 0.3; } }
+@keyframes h-skeleton { 50% { opacity: 0.5; } }
+@keyframes h-appear { from { opacity: 0.3; transform: translateY(0.625rem); } to { opacity: 1; transform: translateY(0); } }
+@keyframes h-fade { from { opacity: 0; } }
+
+/* Generated feel: section text streams in word by word once, as if Seshna were writing it. Without JS (and under reduced
+   motion) every word is simply visible: the hiding class is only added after mount. */
+.h-chapter-tag { display: flex; align-items: center; gap: 0.625rem; margin-block-end: 1.25rem; font-size: 0.82rem; font-weight: 600; line-height: 1.4; letter-spacing: 0.06em; text-transform: uppercase; color: var(--h-brand); }
+/* The number matches the step tracker's filled node, tying each section to the bar at the top. */
+.h-chapter-num { display: inline-grid; place-items: center; flex: none; inline-size: 1.5rem; block-size: 1.5rem; border-radius: 50%; background: var(--h-brand); color: var(--color-primary-label, var(--h-bg)); font-size: 0.72rem; font-weight: 600; letter-spacing: 0; font-variant-numeric: tabular-nums; }
+.h-heading > .h-lead { color: var(--h-ink); font-size: 1.125rem; font-weight: 500; }
+.composing-dot, .h-ready-dot { display: inline-block; block-size: 4px; inline-size: 4px; border-radius: 50%; background: currentcolor; }
+.composing-dot { animation: h-pulse 1s infinite; }
+.gen-word { display: inline; }
+.js-gen .gen-word { opacity: 0; }
+.js-gen :is(h1, h2) .gen-word { filter: blur(5px); }
+.js-gen.revealed .gen-word { animation: h-gen-word 0.4s ease both; animation-delay: calc(var(--i) * var(--step, 22ms) + var(--base, 0ms)); }
+.js-gen.revealed :is(h1, h2) .gen-word { --step: 40ms; animation-name: h-gen-head; }
+.js-gen.gen-done .gen-word, .js-gen.gen-done :is(h1, h2) .gen-word { opacity: 1; filter: none; animation: none; }
+.js-gen .gen-card { position: relative; }
+.js-gen .gen-card::after { content: ''; position: absolute; inset: 0; border-radius: var(--radius-control); background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--h-brand) 10%, transparent), transparent) 150% 0 / 200% 100%; opacity: 0; pointer-events: none; }
+.js-gen.revealed .gen-card::after { animation: h-gen-sweep 1.1s ease var(--base, 0ms) 1 both; }
+/* A thin brand line sweeps along whatever Seshna is composing. */
+.h-frame-bar::after, .h-mv-top::after { content: ''; position: absolute; inset-inline: 0; inset-block-end: -3px; block-size: 1px; background: linear-gradient(90deg, transparent, var(--h-brand), var(--h-accent), transparent) 0 0 / 40% 100% no-repeat; opacity: 0; pointer-events: none; }
+.h-frame-bar::after, .h-mv-top::after { inset-block-end: -1px; block-size: 2px; }
+.js-gen.revealed:not(.gen-done) .h-screen-frame:is([data-phase='typing'], [data-phase='building']) .h-frame-bar::after, .h-module-visual[data-ready='false'] .h-mv-top::after { opacity: 1; animation: h-sweep 1.3s linear infinite; }
+[dir='rtl'] [dir='rtl'] .h-frame-bar::after, [dir='rtl'] .h-mv-top::after { animation-direction: reverse; }
+@keyframes h-gen-head { from { opacity: 0; filter: blur(5px); } to { opacity: 1; filter: none; } }
+@keyframes h-gen-word { from { opacity: 0; } to { opacity: 1; } }
+@keyframes h-gen-sweep { 0% { opacity: 1; background-position: 150% 0; } 100% { opacity: 0; background-position: -50% 0; } }
+@keyframes h-sweep { from { background-position: -60% 0; } to { background-position: 160% 0; } }
+@media (prefers-reduced-motion: reduce) {
+  .js-gen .gen-word, .js-gen.revealed .gen-word { opacity: 1; filter: none; animation: none; }
+  .js-gen.revealed .gen-card::after, .h-frame-bar::after, .h-mv-top::after { animation: none; display: none; }
+}
+
+/* RTL: the partner resets heading tracking and leading for Arabic; the home tags drop their tracking. */
+[dir='rtl'] .h-root :is(h1, h2, h3) { letter-spacing: -0.025em; line-height: 1.5; }
+[dir='rtl'] :is(.h-hero-eyebrow, .h-intent-label, .h-converge-head, .h-converge-foot, .h-mv-top) { letter-spacing: 0; }
+
+/* The partner's 1100px and 850px breakpoints (section widths and spacing; the 960 and 520 ones live beside their rules). */
+@media (max-width: 68.75rem) { .h-root .s-container { inline-size: calc(100% - 4.5rem); } }
+@media (max-width: 53.125rem) {
+  .h-root .s-container { inline-size: calc(100% - 3rem); }
+  .h-root .h-section.h-problem, .h-root .h-section.h-platform, .h-root .h-section.h-trust { padding-block: 4.125rem; }
+  .h-root .h-section.h-showcase { padding-block: 4.125rem 1.75rem; }
+  .h-root .h-heading h2 { font-size: 2.6rem; }
+}
+@media (max-width: 32.5rem) {
+  .h-root .s-container { inline-size: calc(100% - 2.5rem); }
+  .h-heading { margin-block-end: 1.875rem; }
+  .h-root .h-heading h2 { font-size: 2.1rem; line-height: 1.25; }
+  .h-heading > p { margin-block-start: 1rem; }
+}

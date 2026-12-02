@@ -3,9 +3,9 @@
 Status: draft
 Owner: eldon
 
-MVP = trading and distribution firms, 10-100 staff ([../strategy/02-niche-and-launch-country.md](../strategy/02-niche-and-launch-country.md)). Modules are delivered as engine core plus certified components; none are written per client. Phase 1 adds ten modules on top of the core ([ADR-0076](../decisions/ADR-0076-phase-1-module-scope.md), Proposed); each is a Blueprint component behind our own UI, with the engine invisible (ADR-0016).
+MVP = trading and distribution firms, 10-100 staff ([../strategy/02-niche-and-launch-country.md](../strategy/02-niche-and-launch-country.md)). Modules are delivered as engine core plus certified components; none are written per client. Phase 1 is one launch of the full suite: the core plus the modules below ([ADR-0076](../decisions/ADR-0076-phase-1-module-scope.md), Proposed). Egypt and Qatar are finished first; Saudi Arabia and the UAE follow one notch behind and are excluded from the sold scope until each market's release criteria pass. Each module is a Blueprint component behind our own UI, with the engine invisible (ADR-0016). The signed capability matrix (M0) is the source of truth per module and market; this table is its starting proposal.
 
-Status key for the phase-1 additions: **contracts now** (Blueprint or connector contract and ADR may start; builds are blocked until G2, or both founders' written agreement); **build after GPL** (no add-on engine app is pinned, installed or used until ADR-0074, PR #388, is Accepted); **deferred** (no contract or build yet); **rigid zone** (deterministic code, Tier 3, accountant sign-off before real use; agent-written code only under ADR-0031's four conditions, ADR-0076 item 9). Manufacturing's stock and ledger postings and the web shop's invoices, VAT and e-invoicing are rigid zone too (Tier 3), computed by the engine (ADR-0076 item 10).
+Status key for the phase-1 additions: **contracts now** (contract and ADR may start); **build** rows start only when their matrix cell is signed and, for engine writes, M1's exit is recorded (ADR-0076 item 18); **after GPL** (no HRMS function is used until ADR-0074 is accepted by both founders in writing, counsel's narrow check is done and ERP-038 passes, ADR-0076 item 8); **rigid zone** (deterministic code, Tier 3, accountant sign-off before real data, ADR-0031; ADR-0076 item 21); **excluded in writing** (out of the launch).
 
 | Module | Release | Engine basis | Notes |
 |---|---|---|---|
@@ -19,18 +19,19 @@ Status key for the phase-1 additions: **contracts now** (Blueprint or connector 
 | Reports library and basic builder | MVP | Operate | Numbers from code via semantic layer |
 | Tenant branding, light/dark themes | MVP | Platform | [theming-and-tenant-branding.md](theming-and-tenant-branding.md) |
 | Document intake (Arabic OCR) for supplier invoices and receipts | MVP (basic), later (depth) | Discovery/Operate | Content is untrusted input |
-| CRM (leads, opportunities, contacts, pipeline) | Phase 1: contracts now | ERPNext core CRM doctypes | Never the AGPL CRM, Helpdesk, Insights or Gameplan apps. BPL-052, BPL-056, WEB-031 |
-| Projects and boards (board, timeline and calendar views) | Phase 1: contracts now | ERPNext core Task and Timesheet | Job costing follows; contracting is the second niche candidate. BPL-053, BPL-057, WEB-032 |
-| Manufacturing (BOM, work orders, batches) | Phase 1: contracts now | ERPNext core | Stock and ledger postings rigid zone (Tier 3). BPL-054, BPL-058, WEB-033 |
-| Marketing (campaigns, segments, consent) | Phase 1: contracts now | ERPNext core plus messaging connector | Sends need opt-in. BPL-055, BPL-059, WEB-034 |
-| Omnichannel inbox (WhatsApp, Instagram, Facebook) | Phase 1: contracts now | Messaging connector (Meta's business platform), SMS | Inbound text is untrusted; Meta verification and templates are the customer's go-live items. Separate from the chat channel [opr-015-messaging-channel.md](opr-015-messaging-channel.md). DSC-022, DSC-024, WEB-035 |
-| Payments (bring your own gateway) | Phase 1: contracts now | Payments connector | Hosted checkout or tokens, no card data, no Seshna merchant account; the gateway account is the customer's go-live item. DSC-021, DSC-023 |
-| HR basics (employee records, leave) | Phase 1: build after GPL | HRMS functions | HRMS is in the pinned image but unused for this until ADR-0074; Arabic coverage of HRMS is low (UNVERIFIED, [../strategy/04-architecture-and-seed.md](../strategy/04-architecture-and-seed.md)). ERP-043 |
-| Payroll with WPS/Mudad (KSA) and SIF (UAE) file export, GOSI rate tables | Phase 1: build after GPL; rigid zone, built last | Our own service on country packs, outside the engine (ADR-0080, Proposed) | Needs verified rules; see [../compliance/country-matrix.md](../compliance/country-matrix.md). CMP-048 (CMP-015 is its WPS slice) |
-| E-commerce (web shop) | Phase 1: build after GPL | Webshop app (GPL-3.0) | Behind our UI; Webshop pages and assets never reach customers. Invoices and VAT rigid zone (Tier 3). ERP-042 |
-| Zakat worksheet and base | Phase 1: rigid zone, built last | Reports plus country pack | Seshna prepares, the company files. CMP-049 (CMP-013 is its report slice) |
-| Point of sale | Phase 1: deferred | Saudi POS app (not yet named; claim UNVERIFIED) | Receipts are rigid zone. Waits for the ZATCA claim review CMP-050; build CMP-051 |
-| CIT worksheet exports | Later | Reports | Export only, no filing |
+| CRM (leads, opportunities, contacts, pipeline, web-to-lead forms) | Phase 1: contracts now | ERPNext core CRM doctypes | Never the AGPL CRM, Helpdesk, Insights or Gameplan apps. Gmail sync deferred. BPL-052, BPL-056, WEB-031 |
+| Projects (board, calendar and timeline views, billable timesheets) | Phase 1: contracts now | ERPNext core Task and Timesheet | Timesheets can't be invoiced twice. BPL-053, BPL-057, WEB-032 |
+| Manufacturing (BOM, work orders, job cards, stock entries) | Phase 1: contracts now | ERPNext core | Stock and valuation postings rigid zone (Tier 3), computed by the engine. BPL-054, BPL-058, WEB-033 |
+| Marketing (email through the tenant's own provider, simple triggers, segments with consent) | Phase 1: contracts now | Email and messaging connectors | Sends and tracking need consent. BPL-055, BPL-066, BPL-059, WEB-034, WEB-037 |
+| Omnichannel inbox (WhatsApp, Instagram, Messenger, SMS) | Phase 1: contracts now | Messaging connector (Meta's business platform), local SMS | Inbound text is untrusted; the tenant's own Meta account pays. DSC-022, DSC-024, WEB-035 |
+| Payments (hosted pay links, bring your own gateway) | Phase 1: contracts now | Payments connector, one adapter per gateway | No card data, no Seshna merchant account; Tier 3. Pausing money uses a kill (ADR-0076 item 12). DSC-021, DSC-023 |
+| HR and expenses (employee master, documents and expiry dates, leave, attendance, claims) | Phase 1: after GPL | HRMS | Salary and ID fields hidden by field-level permissions. ERP-038, ERP-043 |
+| Payroll (Egypt social insurance and salary tax; Qatar WPS file, gratuity; Saudi Mudad and GOSI and UAE WPS one notch behind) | Phase 1: rigid zone, built last | Our own service per market outside the engine (ADR-0080), reading HRMS | The one writer for salary amounts. Pilot bank must accept the WPS file. CMP-015, CMP-048 |
+| Corporate tax and withholding worksheets | Phase 1: rigid zone | Our own deterministic worksheets per market | We prepare, the company files |
+| E-commerce (our own storefront, paid add-on) | Phase 1: contracts now | Separate service on its own instance | Catalogue, cart, hosted checkout, cash on delivery, couriers through one shipping contract; only real orders touch the books; Egypt needs a named e-receipt issuer. Not the Webshop engine app |
+| Point of sale (connector to an existing POS vendor) | Phase 1: connector | POS vendor per market | Vendor-issued receipts imported as already reported; in Egypt the vendor must be on ETA's approved list. CMP-050, CMP-051 |
+| Click-to-accept for low-risk documents | Phase 1 | Our own audited flow | Regulated e-signature excluded in writing |
+| Zakat worksheet | Saudi market-release criterion | Reports plus country pack | Excluded in writing for Egypt and Qatar. CMP-049 (CMP-013 is its report slice) |
 | Multi-entity, consolidation | Later (Scale plan) | | |
 | Direct integrations (Mudad, GOSI, Qiwa APIs, banks) | Later | Connectors | May need partner status (UNVERIFIED) |
 | Financing | Later (revenue line idea) | | Investor story, not scope |
@@ -38,7 +39,7 @@ Status key for the phase-1 additions: **contracts now** (Blueprint or connector 
 ## Explicit not-doing list (v1)
 - No custom ledger, tax engine or payroll maths written or altered by AI.
 - No per-client code or forks; a need no component covers becomes a candidate component.
-- No POS-first retail or F&B, clinics, manufacturers or e-commerce platforms as customer segments (rejected for now, [../strategy/02-niche-and-launch-country.md](../strategy/02-niche-and-launch-country.md)). ADR-0076 adds point of sale (deferred), manufacturing and e-commerce as modules for the trading niche; it does not change the segment.
+- No POS-first retail or F&B, clinics, manufacturers or e-commerce platforms as customer segments (rejected for now, [../strategy/02-niche-and-launch-country.md](../strategy/02-niche-and-launch-country.md)). ADR-0076 adds a point-of-sale connector, manufacturing and e-commerce as modules for the trading niche; it does not change the segment.
 - No on-premise or hybrid delivery; no VPS per client.
 - No tax or zakat filing on the customer's behalf; we provide data and worksheets only.
 - No native mobile apps; responsive web only.

@@ -1,0 +1,356 @@
+{
+  "slug": "egypt",
+  "kind": "country",
+  "en": {
+    "metaTitle": "Accounting software for Egypt | Seshna",
+    "metaDescription": "Books in EGP, Arabic and English invoices, electronic tax invoices prepared for the Egyptian Tax Authority, and VAT worksheets your accountant reviews.",
+    "eyebrow": "Egypt",
+    "h1": "What does a company in Egypt need to run its books?",
+    "answer": "Books in EGP, electronic tax invoice data for the Egyptian Tax Authority, and VAT and income tax worksheets: Seshna prepares them in Arabic or English, and your company files and pays.",
+    "taxes": [
+      {
+        "name": "VAT",
+        "what": "Charged on goods and services. Seshna keeps VAT on every invoice and bill and drafts the return worksheet from the ledger. Seshna sets a rate only where an official source backs it."
+      },
+      {
+        "name": "Income tax",
+        "what": "Seshna drafts a taxable profit worksheet from your ledger; your accountant reviews it and your company files with the Egyptian Tax Authority."
+      },
+      {
+        "name": "Social insurance",
+        "what": "Employers and employees pay social insurance. Seshna calculates contributions in payroll from the rules you set with your accountant."
+      },
+      {
+        "name": "Electronic invoices and receipts",
+        "what": "The Egyptian Tax Authority runs electronic tax invoices and an e-receipt system. Seshna prepares the data for both."
+      }
+    ],
+    "obligations": [
+      {
+        "item": "Electronic tax invoices for services and goods across all taxpayers",
+        "authority": "Egyptian Tax Authority",
+        "date": "In force since 15 December 2022",
+        "sourceUrl": "https://www.eta.gov.eg/en/home",
+        "verifiedOn": "2026-11-29"
+      },
+      {
+        "item": "An e-receipt system for business-to-consumer sales at the point of sale",
+        "authority": "Egyptian Tax Authority",
+        "date": "",
+        "sourceUrl": "https://www.eta.gov.eg/en/home",
+        "verifiedOn": "2026-11-29"
+      },
+      {
+        "item": "Tax registration, returns and payments filed with the authority by your company",
+        "authority": "Egyptian Tax Authority",
+        "date": "",
+        "sourceUrl": "https://www.eta.gov.eg/en/home",
+        "verifiedOn": "2026-11-29"
+      }
+    ],
+    "covers": [
+      {
+        "module": "accounting",
+        "text": "Ledger in EGP with Arabic and English names side by side."
+      },
+      {
+        "module": "e-invoicing",
+        "text": "Invoice data prepared for submission through your company's own connection to the Egyptian Tax Authority."
+      },
+      {
+        "module": "tax",
+        "text": "VAT and income tax worksheets drafted from the ledger, with every figure traceable to its entries."
+      },
+      {
+        "module": "pos",
+        "text": "Point-of-sale sales recorded with receipt data, designed for Egypt's e-receipt system."
+      },
+      {
+        "module": "payroll",
+        "text": "Payroll and contribution figures calculated by code from each employee's contract."
+      },
+      {
+        "module": "sales",
+        "text": "Quotes, orders and invoices in Arabic or English."
+      }
+    ],
+    "youDo": [
+      "Register with the Egyptian Tax Authority and keep your e-invoicing access active.",
+      "Review and file your tax returns, and pay what is due.",
+      "Submit invoices and receipts through your own authority connection.",
+      "Approve every invoice, posting and payment that Sesh drafts.",
+      "Keep your accountant in the loop on tax positions."
+    ],
+    "setup": [
+      {
+        "title": "Describe your business",
+        "body": "Tell Sesh in Arabic or English what you sell, how many branches and staff you have, and how you invoice. Sesh drafts your first setup from your answers."
+      },
+      {
+        "title": "Review the Egypt setup",
+        "body": "Seshna proposes your chart of accounts, VAT settings and payroll rules. You review each part and approve it before anything is used."
+      },
+      {
+        "title": "Bring your data",
+        "body": "Import customers, suppliers, products and opening balances from your current system. Seshna shows every row it could not read, so nothing is dropped silently."
+      },
+      {
+        "title": "Run a simulated month",
+        "body": "Run one month of your own transactions through the new books. Code computes every figure and every difference from your old numbers is listed for you to check."
+      },
+      {
+        "title": "Connect your own accounts",
+        "body": "Link your bank and your authority access. Seshna submits only through the connections your company owns."
+      }
+    ],
+    "goLive": [
+      "Your authority access for electronic invoicing is active and linked by your company.",
+      "Your tax settings are entered and reviewed with your accountant.",
+      "Opening balances match your last trial balance.",
+      "A person has reviewed the simulated month and signed it off.",
+      "Roles are set: who drafts, who approves, who files."
+    ],
+    "faq": [
+      {
+        "q": "Is e-invoicing mandatory in Egypt?",
+        "a": "The Egyptian Tax Authority states that electronic tax invoices are required for all taxpayers' services and goods, in force since 15 December 2022."
+      },
+      {
+        "q": "Does Egypt have an e-receipt system?",
+        "a": "Yes. The authority describes an e-receipt as an electronic document for business-to-consumer sales at the point of sale. Ask your accountant whether it applies to you."
+      },
+      {
+        "q": "Does Seshna submit invoices to the authority for me?",
+        "a": "Seshna prepares the invoice data. Your company submits it through its own connection to the Egyptian Tax Authority."
+      },
+      {
+        "q": "Does Seshna file my tax returns?",
+        "a": "No. Seshna provides the data, draft worksheets and exports. Your company or its accountant files and pays."
+      },
+      {
+        "q": "Can I work in Arabic?",
+        "a": "Yes. Seshna runs in Arabic and English, and stores Arabic and English names and addresses as separate fields."
+      },
+      {
+        "q": "Where do the rules in Seshna come from?",
+        "a": "Each rate and rule ships as versioned code with an official source, or it stays switched off until one exists. Check the authority's site for current rules."
+      }
+    ],
+    "runHere": {
+      "title": "Running a business in Egypt, beyond tax",
+      "items": [
+        {
+          "icon": "wallet",
+          "title": "Get paid locally",
+          "body": "Send a pay link from any invoice through your company's own gateway, in EGP. The customer pays on the gateway's page and Seshna never holds the money."
+        },
+        {
+          "icon": "message-circle",
+          "title": "WhatsApp and SMS with customers",
+          "body": "One shared inbox for WhatsApp and SMS, with consent recorded per customer. A STOP ends marketing at once, and a person sends every reply."
+        },
+        {
+          "icon": "truck",
+          "title": "Online store, couriers and cash on delivery",
+          "body": "Sell online against live stock and set delivery rules for your couriers. Cash on delivery stays a receivable until the courier's settlement arrives."
+        },
+        {
+          "icon": "store",
+          "title": "Shops through your own POS",
+          "body": "Connect the POS your branches already use. Each day's sales reach your books and stock without retyping."
+        },
+        {
+          "icon": "calendar-days",
+          "title": "Work week and holidays",
+          "body": "Set your weekend, public holidays and Ramadan hours in the company calendar. Leave balances and deadlines follow it, with Hijri dates beside Gregorian where you want them."
+        },
+        {
+          "icon": "languages",
+          "title": "Arabic and English documents",
+          "body": "Quotes, invoices and statements in Arabic, English or both, right to left, with your logo. Tax documents keep their legal layout."
+        },
+        {
+          "icon": "users",
+          "title": "HR and payroll basics",
+          "body": "Employee records, contracts, document expiry alerts and leave in one place. Payroll is computed by code from rules you set with your accountant."
+        }
+      ]
+    }
+  },
+  "ar": {
+    "metaTitle": "نظام محاسبة للشركات في مصر | Seshna",
+    "metaDescription": "دفاتر بالجنيه المصري، وفواتير بالعربية والإنجليزية، وفواتير ضريبية إلكترونية جاهزة لمصلحة الضرائب المصرية، وأوراق عمل ضريبية يراجعها محاسبك.",
+    "eyebrow": "مصر",
+    "h1": "ماذا تحتاج الشركة في مصر لإدارة دفاترها؟",
+    "answer": "دفاتر بالجنيه المصري، وبيانات الفواتير الضريبية الإلكترونية لمصلحة الضرائب المصرية، وأوراق عمل ضريبة القيمة المضافة وضريبة الدخل: يُعدّها <bdi>Seshna</bdi> بالعربية أو الإنجليزية، وتقدّمها شركتك وتسدّد المستحق.",
+    "taxes": [
+      {
+        "name": "ضريبة القيمة المضافة",
+        "what": "تُفرض على السلع والخدمات. يسجل <bdi>Seshna</bdi> ضريبة القيمة المضافة على كل فاتورة مبيعات وفاتورة شراء، ويُعدّ مسودة ورقة عمل الإقرار من الدفتر. ولا يحدد <bdi>Seshna</bdi> أي نسبة إلا إذا كان لها مصدر رسمي."
+      },
+      {
+        "name": "ضريبة الدخل",
+        "what": "يُعدّ <bdi>Seshna</bdi> مسودة ورقة عمل الربح الخاضع للضريبة من دفترك، ويراجعها محاسبك، وتقدّم شركتك الإقرار إلى مصلحة الضرائب المصرية."
+      },
+      {
+        "name": "التأمينات الاجتماعية",
+        "what": "يدفع أصحاب العمل والعاملون اشتراكات التأمينات الاجتماعية. ويحسبها <bdi>Seshna</bdi> في مسير الرواتب وفق القواعد التي تضعها مع محاسبك."
+      },
+      {
+        "name": "الفواتير والإيصالات الإلكترونية",
+        "what": "تدير مصلحة الضرائب المصرية منظومة الفواتير الضريبية الإلكترونية ومنظومة الإيصال الإلكتروني. ويُعدّ <bdi>Seshna</bdi> البيانات للمنظومتين."
+      }
+    ],
+    "obligations": [
+      {
+        "item": "الفواتير الضريبية الإلكترونية للخدمات والسلع لجميع دافعي الضرائب",
+        "authority": "مصلحة الضرائب المصرية",
+        "date": "سارية منذ 15 ديسمبر 2022",
+        "sourceUrl": "https://www.eta.gov.eg/en/home",
+        "verifiedOn": "2026-11-29"
+      },
+      {
+        "item": "منظومة الإيصال الإلكتروني لمبيعات المستهلكين الأفراد في نقاط البيع",
+        "authority": "مصلحة الضرائب المصرية",
+        "date": "",
+        "sourceUrl": "https://www.eta.gov.eg/en/home",
+        "verifiedOn": "2026-11-29"
+      },
+      {
+        "item": "التسجيل الضريبي وتقديم الإقرارات والسداد، وتتولاها شركتك لدى المصلحة",
+        "authority": "مصلحة الضرائب المصرية",
+        "date": "",
+        "sourceUrl": "https://www.eta.gov.eg/en/home",
+        "verifiedOn": "2026-11-29"
+      }
+    ],
+    "covers": [
+      {
+        "module": "accounting",
+        "text": "دفتر بالجنيه المصري، مع حفظ الأسماء العربية والإنجليزية جنبا إلى جنب."
+      },
+      {
+        "module": "e-invoicing",
+        "text": "إعداد بيانات الفواتير لإرسالها عبر ربط شركتك الخاص مع مصلحة الضرائب المصرية."
+      },
+      {
+        "module": "tax",
+        "text": "مسودات أوراق عمل ضريبة القيمة المضافة وضريبة الدخل من الدفتر، ويمكن تتبع كل رقم إلى قيوده."
+      },
+      {
+        "module": "pos",
+        "text": "تسجيل مبيعات نقاط البيع مع بيانات الإيصال، بتصميم يناسب منظومة الإيصال الإلكتروني في مصر."
+      },
+      {
+        "module": "payroll",
+        "text": "أرقام الرواتب والاشتراكات، يحسبها الكود من عقد كل موظف."
+      },
+      {
+        "module": "sales",
+        "text": "عروض أسعار وأوامر بيع وفواتير بالعربية أو الإنجليزية."
+      }
+    ],
+    "youDo": [
+      "التسجيل لدى مصلحة الضرائب المصرية، والحفاظ على صلاحية دخولك إلى منظومة الفوترة الإلكترونية.",
+      "مراجعة إقراراتك الضريبية وتقديمها، وسداد المستحق.",
+      "إرسال الفواتير والإيصالات عبر ربطك الخاص مع المصلحة.",
+      "اعتماد كل فاتورة وقيد ودفعة يُعدّ <bdi>Sesh</bdi> مسودتها.",
+      "إطلاع محاسبك أولا بأول على المسائل الضريبية."
+    ],
+    "setup": [
+      {
+        "title": "صِف نشاطك",
+        "body": "أخبر <bdi>Sesh</bdi> بالعربية أو الإنجليزية بما تبيعه، وعدد فروعك وموظفيك، وطريقة إصدار فواتيرك. ويُعدّ <bdi>Sesh</bdi> مسودة إعدادك الأول من إجاباتك."
+      },
+      {
+        "title": "راجع الإعداد المصري",
+        "body": "يقترح <bdi>Seshna</bdi> دليل الحسابات، وإعدادات ضريبة القيمة المضافة، وقواعد الرواتب. وتراجع أنت كل جزء وتعتمده قبل استخدام أي شيء."
+      },
+      {
+        "title": "أحضر بياناتك",
+        "body": "استورد العملاء والموردين والمنتجات والأرصدة الافتتاحية من نظامك الحالي. ويعرض <bdi>Seshna</bdi> كل صف لم يتمكن من قراءته، فلا يسقط أي شيء دون علمك."
+      },
+      {
+        "title": "محاكاة شهر",
+        "body": "شغّل شهرا من معاملاتك الفعلية على الدفاتر الجديدة. يحسب الكود كل رقم، وتظهر لك قائمة بكل فرق عن أرقامك القديمة لتراجعه."
+      },
+      {
+        "title": "اربط حساباتك",
+        "body": "اربط حسابك البنكي وحساب دخولك إلى المصلحة. ولا يرسل <bdi>Seshna</bdi> أي شيء إلا عبر الحسابات التي تملكها شركتك."
+      }
+    ],
+    "goLive": [
+      "حساب دخولك إلى منظومة الفوترة الإلكترونية لدى المصلحة مفعّل، وقد ربطته شركتك.",
+      "إدخال إعداداتك الضريبية ومراجعتها مع محاسبك.",
+      "الأرصدة الافتتاحية تطابق آخر ميزان مراجعة لديك.",
+      "راجع شخص نتيجة محاكاة الشهر واعتمدها.",
+      "الأدوار محددة: من يُعدّ، ومن يعتمد، ومن يقدّم."
+    ],
+    "faq": [
+      {
+        "q": "هل الفوترة الإلكترونية إلزامية في مصر؟",
+        "a": "تذكر مصلحة الضرائب المصرية أن الفواتير الضريبية الإلكترونية مطلوبة لخدمات وسلع جميع دافعي الضرائب، وهي سارية منذ 15 ديسمبر 2022."
+      },
+      {
+        "q": "هل يوجد في مصر نظام للإيصال الإلكتروني؟",
+        "a": "نعم. تصف المصلحة الإيصال الإلكتروني بأنه مستند إلكتروني لمبيعات المستهلكين الأفراد في نقاط البيع. اسأل محاسبك إن كان ينطبق عليك."
+      },
+      {
+        "q": "هل يرسل <bdi>Seshna</bdi> الفواتير إلى المصلحة نيابة عني؟",
+        "a": "يُعدّ <bdi>Seshna</bdi> بيانات الفواتير، وترسلها شركتك عبر ربطها الخاص مع مصلحة الضرائب المصرية."
+      },
+      {
+        "q": "هل يقدّم <bdi>Seshna</bdi> إقراراتي الضريبية؟",
+        "a": "لا. يوفّر <bdi>Seshna</bdi> البيانات ومسودات أوراق العمل وملفات التصدير. وتقدّم شركتك أو محاسبها الإقرارات وتسدّد المستحق."
+      },
+      {
+        "q": "هل يمكنني العمل بالعربية؟",
+        "a": "نعم. يعمل <bdi>Seshna</bdi> بالعربية والإنجليزية، ويحفظ الأسماء والعناوين بالعربية والإنجليزية في حقول منفصلة."
+      },
+      {
+        "q": "من أين تأتي القواعد في <bdi>Seshna</bdi>؟",
+        "a": "تأتي كل نسبة وقاعدة ككود له رقم إصدار ومصدر رسمي، أو تبقى معطلة حتى يتوفر هذا المصدر. راجع موقع الجهة الرسمية لمعرفة القواعد الحالية."
+      }
+    ],
+    "runHere": {
+      "title": "إدارة الأعمال في مصر، أبعد من الضرائب",
+      "items": [
+        {
+          "icon": "wallet",
+          "title": "التحصيل محليا",
+          "body": "أرسل رابط دفع من أي فاتورة عبر بوابة الدفع الخاصة بشركتك، بالجنيه المصري. يدفع العميل على صفحة البوابة، ولا يحتفظ <bdi>Seshna</bdi> بالأموال أبدا."
+        },
+        {
+          "icon": "message-circle",
+          "title": "واتساب والرسائل النصية مع العملاء",
+          "body": "صندوق وارد مشترك لواتساب والرسائل النصية، مع تسجيل موافقة كل عميل على التواصل. وكلمة STOP توقف الرسائل التسويقية فورا، ويرسل شخص كل رد."
+        },
+        {
+          "icon": "truck",
+          "title": "المتجر الإلكتروني وشركات الشحن والدفع عند الاستلام",
+          "body": "بِع عبر الإنترنت من المخزون الفعلي، وحدد قواعد التوصيل لشركات الشحن التي تتعامل معها. ويبقى مبلغ الدفع عند الاستلام ذمة مدينة حتى تصل تسوية شركة الشحن."
+        },
+        {
+          "icon": "store",
+          "title": "المتاجر عبر نظام نقاط البيع الخاص بك",
+          "body": "اربط نظام نقاط البيع الذي تستخدمه فروعك حاليا. وتصل مبيعات كل يوم إلى دفاترك ومخزونك دون إعادة إدخال."
+        },
+        {
+          "icon": "calendar-days",
+          "title": "أسبوع العمل والعطلات",
+          "body": "حدد العطلة الأسبوعية والعطلات الرسمية وساعات العمل في رمضان في تقويم الشركة. وتتبعه أرصدة الإجازات والمواعيد النهائية، مع التاريخ الهجري بجانب الميلادي حيث تريد."
+        },
+        {
+          "icon": "languages",
+          "title": "مستندات بالعربية والإنجليزية",
+          "body": "عروض أسعار وفواتير وكشوف حساب بالعربية أو الإنجليزية أو باللغتين، من اليمين إلى اليسار، وبشعارك. وتحتفظ المستندات الضريبية بتنسيقها النظامي."
+        },
+        {
+          "icon": "users",
+          "title": "أساسيات الموارد البشرية والرواتب",
+          "body": "ملفات الموظفين والعقود وتنبيهات انتهاء الوثائق والإجازات في مكان واحد. ويحسب الكود الرواتب وفق قواعد تضعها مع محاسبك."
+        }
+      ]
+    }
+  }
+}

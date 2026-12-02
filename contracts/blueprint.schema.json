@@ -120,7 +120,7 @@
     },
     "crmModule": {
       "type": "object",
-      "description": "CRM on the engine's core CRM records plus framework records (Contact, Event, ToDo, Communication) (ADR-0076 item 5): leads, opportunities, customers, contacts, activities and the campaign link. Never the separate CRM app.",
+      "description": "CRM on the engine's core CRM records plus framework records (Contact, Event, ToDo, Communication) (ADR-0076 item 20): leads, opportunities, customers, contacts, activities and the campaign link. Never the separate CRM app.",
       "required": ["component", "entities", "roles", "pipeline", "provenance"],
       "additionalProperties": false,
       "properties": {

@@ -24,3 +24,7 @@ Unknown.
 ## Next step
 - Partner: GOV-037 (condition 4), the G2 mixed-load benchmark with HRMS, M0 rows in his lane, Egypt and Qatar G1 evidence.
 - Eldon: the ADR-0080 valuation fix (PR #400), the CI licence check (QA-031), foundation rows in Eldon's lane; rebase the stacked contract PRs (#393 to #398) on this text, since item numbers changed.
+
+## Later in the session
+- Sonnet cross-model review fixes: header lists the open PRs this depends on; external facts sourced or UNVERIFIED; row consequences corrected (ERP-042 withdrawn, Eldon's rows in PR #436).
+- Item 3 now lists every Saudi or UAE row on main that is not done (from G0 to G3), and names the partner's gate-dependency row as a new ID, since GOV-037 is already done.

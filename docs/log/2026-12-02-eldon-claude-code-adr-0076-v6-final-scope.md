@@ -23,4 +23,4 @@ Unknown.
 
 ## Next step
 - Partner: GOV-037 (condition 4), the G2 mixed-load benchmark with HRMS, M0 rows in his lane, Egypt and Qatar G1 evidence.
-- Eldon: the ADR-0080 valuation fix (PR #400), the CI licence check (QA-026), foundation rows in Eldon's lane; rebase the stacked contract PRs (#393 to #398) on this text, since item numbers changed.
+- Eldon: the ADR-0080 valuation fix (PR #400), the CI licence check (QA-031), foundation rows in Eldon's lane; rebase the stacked contract PRs (#393 to #398) on this text, since item numbers changed.

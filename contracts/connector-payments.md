@@ -200,7 +200,7 @@ Tool API codes stay as in [tool-api](tool-api.md) section 7; payment failures ad
 
 ## 9. Test mode and sandbox
 - Each connection has `environment` `sandbox` or `live`, declared and proven at connect (section 4.4) and fixed. Every call takes it from the connection, never from the request. Sandbox and live credentials, webhook secrets and endpoint ids are separate. A sandbox webhook on a live connection, or the reverse, is `PAY-ENV-001`.
-- Dev and preview hosts accept only sandbox connections and synthetic data (RULES 46): code reads the host class from deployment config and refuses a `live` connection there (`PAY-ENV-001`). Live connections exist only on production tenants after the customer's own gateway account is approved (a go-live item, ADR-0076 item 11).
+- Dev and preview hosts accept only sandbox connections and synthetic data (RULES 46): code reads the host class from deployment config and refuses a `live` connection there (`PAY-ENV-001`). Live connections exist only on production tenants after the customer's own gateway account is approved (a go-live item, ADR-0076 item 23).
 - Sandbox payments never post to a live ledger; their events carry `environment: "sandbox"`.
 
 ## 10. Reconciliation

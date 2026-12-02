@@ -21,7 +21,8 @@ Open questions (conservative reading taken; to move to docs/open-questions.md):
    names its workflow (phase 8), workflow transitions name approvals (phase 9), and entities and locations reference
    each other within one phase. plan_view reports these as forwardRefs; the adapter must resolve them. Link
    fields between new custom entities added in phase 4 are no longer among them: entity.add runs in Link-target order,
-   and a cycle moves its closing Link to a phase 5 field.add (BPL-051, ADR-0075). A relation dropped on a cycle and a
+   and a cycle moves its closing Link to a phase 5 field.add (BPL-051, ADR-0075) when the target adapter states
+   features.splitLinkCycles (adapter_features), else CMP-ART-007. A relation dropped on a cycle and a
    link into a built-in type (its engine type already exists) can still appear here.
 6. The artifact has no field for the engine mapping id or version, so two different mappings that both pass give
    the same artifact (compiler identity rule in the schema). Record the mapping in the artifact?

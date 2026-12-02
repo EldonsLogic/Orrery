@@ -97,6 +97,7 @@ def steps_from_ops(ops: list[dict]) -> tuple[list[dict], list[dict], list[Issue]
 
 
 @lru_cache(maxsize=1)
+@lru_cache(maxsize=1)
 def builtin_entities() -> frozenset[str]:
     """Entities that map to a document type the engine ships with (contracts/engine-builtin-entities.json, Q-722): the
     type exists before any step, so a Link into one needs no order."""
@@ -158,18 +159,83 @@ def _graph(by_id: dict, hard: list[tuple], soft: list[tuple]) -> dict[str, set[s
     return after
 
 
+def _cycles(edges: list[tuple]) -> list[set[str]]:
+    """Strongly connected components of more than one entity (Tarjan, iterative) of the edges (pointer, target,
+    entity, element id), target -> entity: an edge is on a cycle exactly when both its ends are in one of them."""
+    adj: dict[str, list[str]] = {}
+    for _, t, e, _ in edges:
+        adj.setdefault(t, []).append(e)
+        adj.setdefault(e, [])
+    index: dict[str, int] = {}
+    low: dict[str, int] = {}
+    stack: list[str] = []
+    on: set[str] = set()
+    out = []
+    for root in sorted(adj):
+        if root in index:
+            continue
+        index[root] = low[root] = len(index)
+        stack.append(root)
+        on.add(root)
+        work = [(root, iter(adj[root]))]
+        while work:
+            v, it = work[-1]
+            for w in it:
+                if w not in index:
+                    index[w] = low[w] = len(index)
+                    stack.append(w)
+                    on.add(w)
+                    work.append((w, iter(adj[w])))
+                    break
+                if w in on:
+                    low[v] = min(low[v], index[w])
+            else:
+                work.pop()
+                if work:
+                    low[work[-1][0]] = min(low[work[-1][0]], low[v])
+                if low[v] == index[v]:
+                    comp = set()
+                    while True:
+                        w = stack.pop()
+                        on.discard(w)
+                        comp.add(w)
+                        if w == v:
+                            break
+                    if len(comp) > 1:
+                        out.append(comp)
+    return out
+
+
 def _closing_links(by_id: dict) -> list[tuple]:
     """The hard edges to move out of their entity.add so no hard cycle remains: while one does, the edge on a cycle with
-    the smallest pointer (deterministic; one per cycle unless cycles share it)."""
+    the smallest pointer (deterministic; one per cycle unless cycles share it). Removing an edge changes only the cycles
+    of its own component, so each component is solved on its own: O(V + E) per moved Link, not per edge (#391 review)."""
     hard, _ = _edges(by_id)
-    out = []
-    while True:
-        after = _graph(by_id, hard, [])
-        on_cycle = [edge for edge in hard if _reaches(after, edge[2], edge[1])]
-        if not on_cycle:
-            return out
-        out.append(on_cycle[0])
-        hard.remove(on_cycle[0])
+    out, todo = [], [hard]
+    while todo:
+        edges = todo.pop()
+        for comp in _cycles(edges):
+            inner = [x for x in edges if x[1] in comp and x[2] in comp]  # sorted: edges is sorted
+            out.append(inner[0])
+            todo.append(inner[1:])
+    return sorted(out)
+
+
+def split_links(steps: list[dict]) -> list[str]:
+    """Pointers of the Links a split moved (ADR-0075): a field.add on an entity the same steps add. A diff never makes
+    one (an added entity carries its fields), so only order_by_links does."""
+    added = {s["pointer"] for s in steps if s["kind"] == "entity.add"}
+    return sorted(s["pointer"] for s in steps
+                  if s["kind"] == "field.add" and s["pointer"].rsplit("/fields/", 1)[0] in added)
+
+
+def split_gate(steps: list[dict], adapter_features: Any) -> list[Issue]:
+    """CMP-ART-007 per split Link unless the target adapter states `features.splitLinkCycles` (contract 5.1, 0.2.1,
+    ADR-0075): plan in step order, restore a split entity and compensate a split. Absent or not true: refuse."""
+    if isinstance(adapter_features, dict) and adapter_features.get("splitLinkCycles") is True:
+        return []
+    return [Issue("CMP-ART-007", p, "a Link cycle among new entities needs an adapter that states "
+                  "features.splitLinkCycles (ADR-0075)") for p in split_links(steps)]
 
 
 def _split(step: dict, links: list[tuple]) -> list[dict]:

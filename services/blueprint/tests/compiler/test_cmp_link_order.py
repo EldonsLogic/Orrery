@@ -10,6 +10,7 @@ from compiler.artifact import content_hash
 from compiler.steps import _step, builtin_entities, link_targets, order_by_links
 
 REPO = H.REPO
+SPLIT = {"splitLinkCycles": True}  # the target adapter's features (ADR-0075); the fake states it
 
 
 def _ent(eid, *targets, kind="entity.add", rels=()):
@@ -208,7 +209,7 @@ def test_removing_a_link_cycle_compiles_and_rolls_back_on_the_fake_adapter():
 
 def test_an_incremental_cycle_among_new_entities_is_split_and_its_inverse_quarantines_both():
     t, base = _revision(_new("aa_new", "bb_new"), _new("bb_new", "aa_new"))
-    r = compile_blueprint(t, H.registry(), H.mapping(), environment="sandbox", base=base)
+    r = compile_blueprint(t, H.registry(), H.mapping(), environment="sandbox", base=base, adapter_features=SPLIT)
     assert r.ok, [str(i) for i in r.errors]
     assert [s["pointer"] for s in r.artifact["steps"] if s["kind"] in ("field.add", "field.reorder")] == \
         ["/entities/aa_new/fields/ref", "/entities/aa_new/fields"]
@@ -296,7 +297,9 @@ def test_medium_an_initial_compile_with_a_link_cycle_succeeds_and_applies_on_the
     h, tk, adapter_id = _fake()
     bp, reg, mp = _inputs(adapter_id)
     bp["entities"] += [_cyc2("bb_cyc", "aa_cyc"), _cyc2("aa_cyc", "bb_cyc")]
-    a = _compile(bp, None, reg, mp)
+    r = compile_blueprint(bp, reg, mp, environment="sandbox", adapter_features=SPLIT)
+    assert r.ok, [str(i) for i in r.errors]
+    a = r.artifact
     assert not list(H.ARTIFACT_VALIDATOR.iter_errors(a))
     extra = [(s["kind"], s["pointer"], s["phase"]) for s in a["steps"] if s["pointer"].startswith("/entities/aa_cyc/")]
     assert extra == [("field.add", "/entities/aa_cyc/fields/to_bb_cyc", 5), ("field.reorder", "/entities/aa_cyc/fields", 6)]

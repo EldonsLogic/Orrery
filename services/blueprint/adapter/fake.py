@@ -19,8 +19,12 @@ from .contract import CONTRACTS, artifact_hashes, canon, response_validator, sch
 
 ADAPTER_ID = "frappe"  # internal id; the sample artifacts name it in engineTarget.adapter (contract open question 12)
 ADAPTER_VERSION = "0.1.0"
-CONTRACT_VERSIONS = ["0.1.4"]  # 0.1.4: plan judges each step after the earlier ones (5.3, ADR-0075)
+CONTRACT_VERSIONS = ["0.1.3"]  # merged with main: ["0.1.3", "0.2.1"] (0.2.1: features.splitLinkCycles, ADR-0075)
 ARTIFACT_SCHEMA_VERSIONS = ["0.1.0"]
+# Contract 5.1 features.splitLinkCycles (0.2.1, ADR-0075): plan in step order (5.3), restore a split entity and
+# compensate a split (5.6.3). The compiler splits a Link cycle only for an adapter that states it. Passed to the
+# compiler by callers until capabilities.schema.json lists the feature (then capabilities().features carries it).
+COMPILER_FEATURES = {"splitLinkCycles": True}
 VERSION_SETS = ["set-example", "set-example-2"]
 PLAN_TOKEN_TTL = 900
 MAX_REQUEST_BYTES = 2 * 1024 * 1024
@@ -529,12 +533,13 @@ class FakeAdapter:
 
     def _evaluate(self, site: _Site, artifact: dict) -> dict:
         steps, additive, semantic = [], 0, 0
-        # Contract 5.3 (0.1.4, ADR-0075): each step is judged against the site as the steps before it leave it, so a
+        # Contract 5.3 (0.2.1, features.splitLinkCycles, ADR-0075): each step is judged against the site as the steps before it leave it, so a
         # field.add on an entity this artifact adds (a split Link cycle) is not subject_missing.
         proj = copy.copy(site)
         proj.config, proj.retained = copy.deepcopy(site.config), copy.deepcopy(site.retained)
+        split = _split_view(artifact)
         for step in artifact["steps"]:
-            disp, reason, ddl = self._judge(proj, step)
+            disp, reason, ddl = self._judge(proj, step, split)
             if disp not in ("blocked", "unsupported"):
                 try:
                     self._exec(proj, step)
@@ -554,7 +559,10 @@ class FakeAdapter:
         verdict = "rejected" if kinds & {"blocked", "unsupported"} else "needs_gate_approval" if "gated" in kinds else "auto_approved"
         return {"steps": steps, "verdict": verdict, "storage": {"additive": additive, "semantic": semantic, "statementCount": additive + semantic}}
 
-    def _judge(self, site: _Site, step: dict) -> tuple[str, str | None, str]:
+    def _judge(self, site: _Site, step: dict, split: tuple[dict, set] = ({}, set())) -> tuple[str, str | None, str]:
+        """One step against `site`. `split` (_split_view): an entity.add restores a retained entity when the retained
+        definition equals the full intended one, and a split field.add whose field that restore brought back with the
+        same definition is a no-op (5.6.3, ADR-0075)."""
         kind, pointer, params = step["kind"], step["pointer"], step["params"]
         ddl = step["ddlImpact"]
         support = STEP_KINDS.get(kind, "unsupported")
@@ -575,9 +583,9 @@ class FakeAdapter:
                 return "blocked", "subject_missing", ddl
             held = site.retained.get(pointer)
             if held is not None:
-                if held["definition"] != defn:
+                if held["definition"] != split[0].get(pointer, defn):
                     return "blocked", "definition_conflict", ddl
-            elif elem is not _MISSING and kind.endswith(".add"):
+            elif elem is not _MISSING and kind.endswith(".add") and not (pointer in split[1] and elem == defn):
                 return "blocked", "subject_exists", ddl
             reason = self._storage_reason(defn) if ddl != "none" or kind in ("field.add", "entity.add") else None
             if reason and reason[0] == "blocked":
@@ -942,6 +950,7 @@ class FakeAdapter:
         """Undo the journaled steps newest first by running their inverse steps; then check the active export equals the
         pre-apply export. Quarantined leftovers of compensated additions stay in `retained` (section 5.6)."""
         used: set = set()
+        made = {e["step"]["pointer"] + "/" for e in journal if e["executed"] and e["step"]["kind"] == "entity.add"}
         try:
             for entry in reversed(journal):
                 if comp_fault:
@@ -949,6 +958,11 @@ class FakeAdapter:
                 status = next(s for s in steps if s["seq"] == entry["seq"])
                 if entry["executed"]:
                     self._exec_log.append({"artifactId": entry["artifactId"], "seq": entry["seq"], "phase": "compensate"})
+                    if entry["step"]["kind"] in ("field.add", "field.reorder") and entry["step"]["pointer"].startswith(tuple(made)):
+                        # 5.6.3 (ADR-0075): a split step on an entity this run added is undone with that entity, whose
+                        # entity.quarantine (run later, newest first) retains it with every field, in order.
+                        status["status"] = "compensated"
+                        continue
                     self._exec(site, self._undo_for(entry, counterpart, used))
                     status["status"] = "compensated"
                 else:
@@ -998,6 +1012,26 @@ class FakeAdapter:
         result = {"syncVersion": site.sync_version, "created": created, "updated": updated, "disabled": disabled, "unchanged": unchanged}
         self._idem_store(site, "sync_members", inp, result)
         return result, False
+
+
+def _split_view(artifact: dict) -> tuple[dict, set]:
+    """(intended, deferred) of a split Link cycle (ADR-0075): deferred holds the pointers of the field.add steps on an
+    entity the same artifact adds; intended maps that entity.add's pointer to its full definition: its own fields, the
+    deferred ones in step order, then in the order of the artifact's field.reorder of that entity, if any."""
+    adds = {s["pointer"]: s for s in artifact["steps"] if s["kind"] == "entity.add"}
+    intended, deferred = {}, set()
+    for s in artifact["steps"]:
+        owner = s["pointer"].rsplit("/fields", 1)[0]
+        if owner not in adds or s["kind"] not in ("field.add", "field.reorder"):
+            continue
+        defn = intended.setdefault(owner, copy.deepcopy(adds[owner]["params"]["definition"]))
+        if s["kind"] == "field.add":
+            deferred.add(s["pointer"])
+            defn.setdefault("fields", []).append(copy.deepcopy(s["params"]["definition"]))
+        elif s["pointer"] == owner + "/fields":
+            order = s["params"]["order"]
+            defn["fields"].sort(key=lambda f: order.index(f.get("id")) if f.get("id") in order else len(order))
+    return intended, deferred
 
 
 def _cfg_segs(pointer: str) -> list[str]:

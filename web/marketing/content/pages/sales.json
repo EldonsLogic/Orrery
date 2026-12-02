@@ -1,0 +1,353 @@
+{
+  "slug": "sales",
+  "en": {
+    "metaTitle": "Quotation and invoicing software for the Gulf, Egypt",
+    "metaDescription": "Write a quote in one sentence, turn it into an order and an invoice. Code prices and adds VAT; you approve before it goes out.",
+    "eyebrow": "Sales",
+    "h1": "How do I quote a customer and invoice the same day?",
+    "answer": "Seshna turns a sentence into a priced quotation, then into an order and a tax invoice, with discounts and VAT calculated by code.",
+    "seshDemo": {
+      "request": "Quote Al Noor 40 cartons of item A at 85 and 10 of item B at 120, with 5% off item A.",
+      "reply": "Quote drafted for SAR 5,094.50 including VAT. The discount is applied to item A only. Ready to send after your approval.",
+      "draft": [
+        {
+          "label": "Item A: 40 x 85.00 less 5%",
+          "value": "3,230.00"
+        },
+        {
+          "label": "Item B: 10 x 120.00",
+          "value": "1,200.00"
+        },
+        {
+          "label": "Subtotal",
+          "value": "4,430.00"
+        },
+        {
+          "label": "VAT 15%",
+          "value": "664.50"
+        },
+        {
+          "label": "Total",
+          "value": "5,094.50"
+        }
+      ],
+      "approves": "You approve the quotation. Sesh sends it, and the customer's acceptance turns it into an order."
+    },
+    "threeSteps": {
+      "aiDrafts": "Sesh reads your sentence or the customer's email and drafts the quotation, the order or the invoice.",
+      "codeComputes": "Code takes prices from your price list, applies discounts and VAT, and checks stock before it confirms.",
+      "personApproves": "You approve quotations, discounts above your limit and every invoice before it is issued."
+    },
+    "countries": {
+      "SA": "Invoices carry 15% VAT and are prepared for ZATCA e-invoicing; Arabic and English print together.",
+      "AE": "Invoices carry 5% VAT and are prepared for the UAE e-invoicing system through your provider.",
+      "EG": "Invoices carry 14% VAT and are prepared for the ETA e-invoice; retail sales can issue e-receipts.",
+      "QA": "Invoices carry no VAT because Qatar has none; layouts print in Arabic, English or both."
+    },
+    "worksWith": [
+      "inventory",
+      "e-invoicing",
+      "payments",
+      "crm",
+      "tax",
+      "accounting"
+    ],
+    "sampleOutput": {
+      "title": "Quotation Q-0231 for Al Noor (synthetic)",
+      "rows": [
+        {
+          "label": "Item A, 40 cartons, 5% discount",
+          "value": "3,230.00"
+        },
+        {
+          "label": "Item B, 10 cartons",
+          "value": "1,200.00"
+        },
+        {
+          "label": "Subtotal",
+          "value": "4,430.00"
+        },
+        {
+          "label": "VAT 15%",
+          "value": "664.50"
+        },
+        {
+          "label": "Total",
+          "value": "5,094.50"
+        },
+        {
+          "label": "Status",
+          "value": "Waiting for your approval"
+        }
+      ]
+    },
+    "controls": [
+      "Every quote, price change and discount shows who made it and who approved it.",
+      "Sales staff can quote; only roles you pick can approve big discounts or issue invoices.",
+      "Issued invoices are never edited; credit notes wait for approval."
+    ],
+    "faq": [
+      {
+        "q": "What is the best invoicing software for a trading company?",
+        "a": "One that links quotes, stock and VAT invoices. Seshna checks stock when you quote and issues the invoice from the same order."
+      },
+      {
+        "q": "Can I make a quotation by chat?",
+        "a": "Yes. Describe the items and the discount in Arabic or English, and Sesh drafts the quotation from your price list."
+      },
+      {
+        "q": "Who calculates the discount and the VAT?",
+        "a": "Code. The AI proposes the lines, but prices, discounts and VAT are computed by the system."
+      },
+      {
+        "q": "Can I send invoices in Arabic and English?",
+        "a": "Yes. Documents print bilingual with your branding, and the legal layout on tax invoices stays locked."
+      },
+      {
+        "q": "What happens when a customer returns goods?",
+        "a": "You raise a credit note. It adjusts stock and the customer's balance, and it waits for approval."
+      },
+      {
+        "q": "Can I limit who gives discounts?",
+        "a": "Yes. You set a discount limit per role. A bigger discount goes to an approver first."
+      }
+    ],
+    "features": [
+      {
+        "icon": "file-text",
+        "title": "Quotes in a sentence",
+        "body": "Describe the deal in a sentence and Sesh drafts the quote, with prices from your price list."
+      },
+      {
+        "icon": "list-ordered",
+        "title": "Quote, order, invoice",
+        "body": "One record moves from quote to order to tax invoice without retyping."
+      },
+      {
+        "icon": "tags",
+        "title": "Price lists and tiers",
+        "body": "Price lists per customer group and volume tiers apply on every quote."
+      },
+      {
+        "icon": "badge-percent",
+        "title": "Discount rules",
+        "body": "A discount above your threshold goes to the approver before the quote goes out."
+      },
+      {
+        "icon": "wallet",
+        "title": "Balance and limit on screen",
+        "body": "See the customer's balance and credit limit while you quote. An order over the limit waits."
+      },
+      {
+        "icon": "package-check",
+        "title": "Live stock while quoting",
+        "body": "Available stock per warehouse shows beside each line, so you never promise what you lack."
+      },
+      {
+        "icon": "languages",
+        "title": "Arabic and English documents",
+        "body": "Quotes and invoices in Arabic, English or both, with your logo and wording."
+      },
+      {
+        "icon": "link",
+        "title": "Pay link on the invoice",
+        "body": "Add a payment link to the invoice, paid through your own gateway."
+      },
+      {
+        "icon": "layout-dashboard",
+        "title": "Sales dashboard",
+        "body": "Pipeline, open quotes and orders, customer balances and overdue invoices in one view."
+      },
+      {
+        "icon": "user-lock",
+        "title": "Salespeople see their own",
+        "body": "A salesperson sees their own documents. Company-wide figures show only to roles you choose."
+      }
+    ],
+    "connects": {
+      "title": "From a quote to cash",
+      "steps": [
+        "A deal is won in CRM",
+        "Sales turns it into a quote and an order",
+        "Inventory reserves the stock",
+        "The invoice is issued and an e-invoice prepared",
+        "A pay link goes out by WhatsApp and Banking matches the payment"
+      ]
+    }
+  },
+  "ar": {
+    "metaTitle": "برنامج عروض أسعار وفواتير للخليج ومصر",
+    "metaDescription": "اكتب عرض السعر في جملة واحدة وحوّله إلى أمر بيع وفاتورة. الكود يسعّر ويضيف ضريبة القيمة المضافة، وأنت تعتمد قبل الإرسال.",
+    "eyebrow": "المبيعات",
+    "h1": "كيف أُعدّ عرض سعر لعميل وأصدر فاتورته في اليوم نفسه؟",
+    "answer": "يحوّل <bdi>Seshna</bdi> جملة واحدة إلى عرض سعر مسعّر، ثم إلى أمر بيع وفاتورة ضريبية، ويحسب الكود الخصومات وضريبة القيمة المضافة.",
+    "seshDemo": {
+      "request": "أعدّ عرض سعر لشركة النور: 40 كرتونة من الصنف A بسعر 85 و10 من الصنف B بسعر 120، مع خصم 5% على الصنف A.",
+      "reply": "أعددت مسودة العرض بقيمة 5,094.50 ريال شاملة الضريبة. الخصم على الصنف A فقط. سيُرسل بعد اعتمادك.",
+      "draft": [
+        {
+          "label": "الصنف A: 40 × 85.00 بعد خصم 5%",
+          "value": "3,230.00"
+        },
+        {
+          "label": "الصنف B: 10 × 120.00",
+          "value": "1,200.00"
+        },
+        {
+          "label": "المجموع قبل الضريبة",
+          "value": "4,430.00"
+        },
+        {
+          "label": "ضريبة القيمة المضافة 15%",
+          "value": "664.50"
+        },
+        {
+          "label": "الإجمالي",
+          "value": "5,094.50"
+        }
+      ],
+      "approves": "تعتمد عرض السعر فيرسله <bdi>Sesh</bdi>، وعندما يقبله العميل يتحوّل إلى أمر بيع."
+    },
+    "threeSteps": {
+      "aiDrafts": "يقرأ <bdi>Sesh</bdi> جملتك أو رسالة العميل، ويُعدّ مسودة عرض السعر أو أمر البيع أو الفاتورة.",
+      "codeComputes": "يأخذ الكود الأسعار من قائمة أسعارك، ويطبّق الخصومات والضريبة، ويفحص المخزون قبل التأكيد.",
+      "personApproves": "تعتمد أنت عروض الأسعار، والخصومات التي تتجاوز حدّك، وكل فاتورة قبل إصدارها."
+    },
+    "countries": {
+      "SA": "تحمل الفواتير ضريبة 15% وتُجهَّز للفوترة الإلكترونية لدى ZATCA، وتُطبع بالعربية والإنجليزية معا.",
+      "AE": "تحمل الفواتير ضريبة 5% وتُجهَّز لنظام الفوترة الإلكترونية في الإمارات عبر مزوّدك.",
+      "EG": "تحمل الفواتير ضريبة 14% وتُجهَّز للفاتورة الإلكترونية لمصلحة الضرائب المصرية، ويمكن لمبيعات التجزئة إصدار إيصالات إلكترونية.",
+      "QA": "لا تحمل الفواتير ضريبة لأن قطر لا تطبّق ضريبة القيمة المضافة، وتُطبع بالعربية أو الإنجليزية أو بهما معا."
+    },
+    "worksWith": [
+      "inventory",
+      "e-invoicing",
+      "payments",
+      "crm",
+      "tax",
+      "accounting"
+    ],
+    "sampleOutput": {
+      "title": "عرض السعر Q-0231 لشركة النور (بيانات توضيحية)",
+      "rows": [
+        {
+          "label": "الصنف A، 40 كرتونة، خصم 5%",
+          "value": "3,230.00"
+        },
+        {
+          "label": "الصنف B، 10 كراتين",
+          "value": "1,200.00"
+        },
+        {
+          "label": "المجموع قبل الضريبة",
+          "value": "4,430.00"
+        },
+        {
+          "label": "ضريبة القيمة المضافة 15%",
+          "value": "664.50"
+        },
+        {
+          "label": "الإجمالي",
+          "value": "5,094.50"
+        },
+        {
+          "label": "الحالة",
+          "value": "بانتظار اعتمادك"
+        }
+      ]
+    },
+    "controls": [
+      "كل عرض سعر وتغيير في السعر وخصم يُظهر من أجراه ومن اعتمده.",
+      "يُعدّ موظفو المبيعات عروض الأسعار، أما اعتماد الخصومات الكبيرة أو إصدار الفواتير فللأدوار التي تختارها فقط.",
+      "لا تُعدَّل الفواتير الصادرة أبدا، والإشعارات الدائنة تنتظر الاعتماد."
+    ],
+    "faq": [
+      {
+        "q": "ما أفضل برنامج فواتير لشركة تجارية؟",
+        "a": "برنامج يربط عروض الأسعار والمخزون وفواتير ضريبة القيمة المضافة. يفحص <bdi>Seshna</bdi> المخزون عند إعداد العرض، ويصدر الفاتورة من أمر البيع نفسه."
+      },
+      {
+        "q": "هل يمكنني إنشاء عرض سعر عبر المحادثة؟",
+        "a": "نعم. صف الأصناف والخصم بالعربية أو الإنجليزية، فيُعدّ <bdi>Sesh</bdi> مسودة العرض من قائمة أسعارك."
+      },
+      {
+        "q": "من يحسب الخصم والضريبة؟",
+        "a": "الكود. يقترح الذكاء الاصطناعي البنود، أما الأسعار والخصومات والضريبة فيحسبها النظام."
+      },
+      {
+        "q": "هل يمكنني إرسال الفواتير بالعربية والإنجليزية؟",
+        "a": "نعم. تُطبع المستندات بلغتين وبهوية شركتك، ويبقى التخطيط القانوني للفاتورة الضريبية مقفلا."
+      },
+      {
+        "q": "ماذا يحدث عندما يُرجع العميل بضاعة؟",
+        "a": "تُصدر إشعارا دائنا يعدّل المخزون ورصيد العميل، وينتظر الاعتماد."
+      },
+      {
+        "q": "هل يمكنني تحديد من يمنح الخصومات؟",
+        "a": "نعم. تضع حدّا للخصم لكل دور، والخصم الأكبر يذهب أولا إلى معتمِد."
+      }
+    ],
+    "features": [
+      {
+        "icon": "file-text",
+        "title": "عرض سعر بجملة",
+        "body": "صف الصفقة في جملة، فيُعدّ <bdi>Sesh</bdi> مسودة العرض بأسعار من قائمة أسعارك."
+      },
+      {
+        "icon": "list-ordered",
+        "title": "عرض سعر، ثم أمر بيع، ثم فاتورة",
+        "body": "سجل واحد ينتقل من عرض السعر إلى أمر البيع إلى الفاتورة الضريبية دون إعادة إدخال."
+      },
+      {
+        "icon": "tags",
+        "title": "قوائم أسعار وشرائح",
+        "body": "تُطبَّق قوائم الأسعار لكل مجموعة عملاء وشرائح الكميات على كل عرض."
+      },
+      {
+        "icon": "badge-percent",
+        "title": "قواعد الخصم",
+        "body": "الخصم الذي يتجاوز حدّك يذهب إلى المعتمِد قبل إرسال العرض."
+      },
+      {
+        "icon": "wallet",
+        "title": "الرصيد والحد على الشاشة",
+        "body": "ترى رصيد العميل وحدّه الائتماني وأنت تُعدّ العرض، والأمر الذي يتجاوز الحد ينتظر."
+      },
+      {
+        "icon": "package-check",
+        "title": "المخزون المتاح أثناء التسعير",
+        "body": "يظهر المتاح في كل مستودع بجانب كل سطر، فلا تَعِد بما لا تملك."
+      },
+      {
+        "icon": "languages",
+        "title": "مستندات بالعربية والإنجليزية",
+        "body": "عروض وفواتير بالعربية أو الإنجليزية أو بهما، بشعارك وصياغتك."
+      },
+      {
+        "icon": "link",
+        "title": "رابط دفع في الفاتورة",
+        "body": "أضف إلى الفاتورة رابط دفع يُسدَّد عبر بوابة الدفع الخاصة بك."
+      },
+      {
+        "icon": "layout-dashboard",
+        "title": "لوحة متابعة المبيعات",
+        "body": "الصفقات المحتملة والعروض والأوامر المفتوحة وأرصدة العملاء والفواتير المتأخرة في شاشة واحدة."
+      },
+      {
+        "icon": "user-lock",
+        "title": "كل بائع يرى ما يخصه",
+        "body": "يرى البائع مستنداته فقط، ولا تظهر أرقام الشركة كلها إلا للأدوار التي تختارها."
+      }
+    ],
+    "connects": {
+      "title": "من عرض السعر إلى التحصيل",
+      "steps": [
+        "تُكسب صفقة في إدارة علاقات العملاء (CRM)",
+        "تحوّلها المبيعات إلى عرض سعر وأمر بيع",
+        "يحجز المخزون الكمية",
+        "تصدر الفاتورة وتُجهَّز الفاتورة الإلكترونية",
+        "يُرسَل رابط الدفع عبر واتساب، ويطابق البنك الدفعة"
+      ]
+    }
+  }
+}

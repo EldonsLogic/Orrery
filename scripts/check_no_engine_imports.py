@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""QA-022: no Python file under services/ imports frappe, erpnext or hrms (ADR-0080 point 3).
+"""QA-022: no Python file under services/ or connectors/ imports frappe, erpnext or hrms (ADR-0080 point 3).
 
 Parses with ast, so strings and comments never count. Catches import, from-import, and dynamic
 importlib.import_module("frappe...") / __import__("frappe") with a literal argument.
 Prints path:line: forbidden engine import <name> (ADR-0080) and exits 1 on a hit; otherwise prints OK.
-Usage: check_no_engine_imports.py [--root <dir containing services/>]
+Usage: check_no_engine_imports.py [--root <dir containing services/ and connectors/>]
 """
 import argparse
 import ast
@@ -12,6 +12,7 @@ import sys
 from pathlib import Path
 
 FORBIDDEN = {"frappe", "erpnext", "hrms"}
+SCANNED = ("services", "connectors")  # code outside the engine process (ADR-0080 point 3)
 
 
 def forbidden_name(module):
@@ -42,7 +43,8 @@ def main():
     ap.add_argument("--root", default=str(Path(__file__).resolve().parent.parent))
     root = Path(ap.parse_args().root)
     problems = []
-    for path in sorted((root / "services").rglob("*.py")):
+    paths = [p for d in SCANNED for p in (root / d).rglob("*.py")]
+    for path in sorted(paths):
         rel = path.relative_to(root).as_posix()
         try:
             tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))

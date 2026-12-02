@@ -9,6 +9,7 @@ on:
       - ".github/workflows/web.yml"
       - "scripts/check_licences.py"
       - "scripts/licence_policy.json"
+      - "docs/legal/licence-register.md"
 
 permissions:
   contents: read
@@ -36,7 +37,7 @@ jobs:
         working-directory: web
         run: |
           pnpm licenses list --json > "$RUNNER_TEMP/npm-licences.json"
-          python3 ../scripts/check_licences.py --npm "$RUNNER_TEMP/npm-licences.json"
+          python3 ../scripts/check_licences.py --npm "$RUNNER_TEMP/npm-licences.json" --lockfile pnpm-lock.yaml
       - name: Lint
         working-directory: web
         run: pnpm lint

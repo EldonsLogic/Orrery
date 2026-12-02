@@ -1,25 +1,44 @@
 {
-  "_doc": "QA-031 licence allow-list (ADR-0076 item 9, Proposed). Read by scripts/check_licences.py. Change it only through a PR that also updates docs/legal/licence-register.md.",
+  "_doc": "QA-031 licence allow-list (ADR-0076 item 9, Proposed). Read by scripts/check_licences.py. Change it only through a PR that also updates docs/legal/licence-register.md. Every SPDX id seen must be reviewed: in allowed, fonts (font packages only), a matching exception, neverAllowed or blockedAnywhere. blockedAnywhere fails wherever it appears (OR alternative, WITH operand, with an exception). neverAllowed fails as the chosen licence but may appear as an unchosen OR alternative. WITH operands must be in withExceptions.",
   "allowed": ["MIT", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "0BSD", "ISC", "MPL-2.0"],
   "fonts": {
     "licences": ["OFL-1.1"],
     "packages": ["@fontsource/*"]
   },
-  "neverAllowed": ["AGPL-1.0", "AGPL-3.0", "AGPL-3.0-only", "AGPL-3.0-or-later", "SSPL-1.0", "BUSL-1.1", "Elastic-2.0", "Commons-Clause", "PolyForm-*", "GPL-*"],
+  "neverAllowed": ["GPL-*"],
+  "blockedAnywhere": ["AGPL-*", "SSPL-*", "BUSL-*", "Elastic-*", "PolyForm-*", "Commons-Clause"],
+  "withExceptions": ["LLVM-exception", "Classpath-exception-2.0"],
   "exceptions": [
     {"package": "@img/sharp-libvips-*", "licence": "LGPL-3.0-or-later", "register": "sharp-libvips", "why": "Unmodified native library, dynamically loaded by sharp (Next.js image tooling); never modified or statically linked."},
-    {"package": "minimatch", "licence": "BlueOak-1.0.0", "register": "BlueOak-1.0.0 packages", "why": "Permissive notice-only licence; build tooling only."},
-    {"package": "@isaacs/*", "licence": "BlueOak-1.0.0", "register": "BlueOak-1.0.0 packages", "why": "Permissive notice-only licence; build tooling only."},
+    {"package": "@img/sharp-win32-*", "licence": "LGPL-3.0-or-later", "register": "sharp-win32", "why": "Windows prebuilds of sharp ship libvips inside the package; not installed on Linux CI or macOS, optional dependency only."},
+    {"package": "@img/sharp-wasm32", "licence": "LGPL-3.0-or-later", "register": "sharp-wasm32", "why": "WebAssembly prebuild of sharp with libvips inside the package; optional, never installed on our targets."},
+    {"package": "minimatch", "licence": "BlueOak-1.0.0", "register": "minimatch", "why": "Permissive notice-only licence; build tooling only."},
+    {"package": "@isaacs/*", "licence": "BlueOak-1.0.0", "register": "isaacs", "why": "Permissive notice-only licence; build tooling only."},
     {"package": "argparse", "licence": "Python-2.0", "register": "argparse (npm)", "why": "PSF licence, permissive; lint tooling only, not shipped."},
     {"package": "caniuse-lite", "licence": "CC-BY-4.0", "register": "caniuse-lite", "why": "Browser-support data used at build time; attribution only, not shipped."}
   ],
+  "platformPackages": [
+    {"package": "@img/sharp-libvips-*", "licence": "LGPL-3.0-or-later"},
+    {"package": "@img/sharp-win32-*", "licence": "Apache-2.0 AND LGPL-3.0-or-later"},
+    {"package": "@img/sharp-wasm32", "licence": "Apache-2.0 AND LGPL-3.0-or-later AND MIT"},
+    {"package": "@img/sharp-*", "licence": "Apache-2.0"},
+    {"package": "@next/swc-*", "licence": "MIT"},
+    {"package": "@parcel/watcher-*", "licence": "MIT"},
+    {"package": "@rolldown/binding-*", "licence": "MIT"},
+    {"package": "@swc/core-*", "licence": "Apache-2.0 AND MIT"},
+    {"package": "lightningcss-*", "licence": "MPL-2.0"},
+    {"package": "fsevents", "licence": "MIT"},
+    {"package": "@emnapi/*", "licence": "MIT"},
+    {"package": "@napi-rs/wasm-runtime", "licence": "MIT"},
+    {"package": "@tybys/wasm-util", "licence": "MIT"}
+  ],
   "python": {
-    "_doc": "Declared Python dependencies of our own code and their licences (package metadata). The engine, ERPNext and HRMS come from the pinned bench and are never declared here.",
-    "jsonschema": "MIT",
-    "pytest": "MIT",
-    "hijridate": "MIT",
-    "pydantic": "MIT",
-    "pymysql": "MIT",
-    "flit_core": "BSD-3-Clause"
+    "_doc": "Declared Python dependencies of our own code. The licence is recorded per package name from package metadata. An exact pin (==X) must be one of the recorded versions; a non-exact spec is allowed and inherits the per-name licence (not re-checked per release). The engine, ERPNext and HRMS come from the pinned bench and are never declared here.",
+    "jsonschema": {"licence": "MIT", "versions": ["4.26.0"]},
+    "pytest": {"licence": "MIT", "versions": ["9.2.0"]},
+    "hijridate": {"licence": "MIT", "versions": ["2.6.0"]},
+    "pydantic": {"licence": "MIT", "versions": []},
+    "pymysql": {"licence": "MIT", "versions": []},
+    "flit_core": {"licence": "BSD-3-Clause", "versions": []}
   }
 }

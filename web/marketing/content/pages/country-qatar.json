@@ -1,0 +1,348 @@
+{
+  "slug": "qatar",
+  "kind": "country",
+  "en": {
+    "metaTitle": "Accounting software for Qatar | Seshna",
+    "metaDescription": "Books in QAR, Arabic and English invoices, income tax worksheets and payroll and bank files for companies in Qatar. Seshna prepares; you file.",
+    "eyebrow": "Qatar",
+    "h1": "What does a company in Qatar need to run its books?",
+    "answer": "Books in QAR, Arabic and English invoices, income tax worksheets and payroll and bank files: Seshna prepares them, applies VAT only where your country requires it, and your company files and pays.",
+    "taxes": [
+      {
+        "name": "Income tax",
+        "what": "Administered by the General Tax Authority (GTA). Seshna drafts a taxable profit worksheet from your ledger, including each owner's share; your accountant reviews it and you file."
+      },
+      {
+        "name": "Other taxes on the GTA list",
+        "what": "The GTA lists income tax and other taxes, among them capital gains tax, withholding tax and excise tax. Seshna keeps the ledger entries each one needs."
+      },
+      {
+        "name": "VAT",
+        "what": "Seshna applies VAT only where your country requires it. You and your accountant decide in your tax settings, and every VAT figure traces to its entries."
+      }
+    ],
+    "obligations": [
+      {
+        "item": "Income tax at 10% on taxable income, including the foreign owners' share of company profit; companies wholly owned by Qatari or GCC nationals are exempt",
+        "authority": "General Tax Authority",
+        "date": "Returns within four months after the tax year ends, through the Dhareeba portal",
+        "sourceUrl": "https://gta.gov.qa/en/investors-guide",
+        "verifiedOn": "2026-11-29"
+      },
+      {
+        "item": "Income Tax Law No. 24 of 2018, with 2024 executive regulations",
+        "authority": "General Tax Authority",
+        "date": "",
+        "sourceUrl": "https://gta.gov.qa/en/laws",
+        "verifiedOn": "2026-11-29"
+      },
+      {
+        "item": "Other taxes on the GTA list: Global Minimum Tax, Capital Gains Tax, Withholding Tax and Excise Tax",
+        "authority": "General Tax Authority",
+        "date": "",
+        "sourceUrl": "https://gta.gov.qa/en/taxes-info",
+        "verifiedOn": "2026-11-29"
+      }
+    ],
+    "covers": [
+      {
+        "module": "accounting",
+        "text": "Ledger in QAR with Arabic and English names side by side."
+      },
+      {
+        "module": "tax",
+        "text": "Income tax worksheets drafted from the ledger, with every figure traceable to its entries."
+      },
+      {
+        "module": "payroll",
+        "text": "Payroll figures and salary files for your bank, calculated by code from each contract."
+      },
+      {
+        "module": "banking",
+        "text": "Bank feeds matched to invoices and bills, with the differences shown."
+      },
+      {
+        "module": "hr",
+        "text": "Employee records, contracts and leave in Arabic or English."
+      },
+      {
+        "module": "reports",
+        "text": "Reports and exports your accountant can open, in Arabic or English."
+      }
+    ],
+    "youDo": [
+      "Register with the General Tax Authority and file your returns through its portal.",
+      "Review your tax worksheets with your accountant and pay what is due.",
+      "Submit salary files through your own bank.",
+      "Approve every invoice, posting and payment that Sesh drafts.",
+      "Check the authority's site for current rules."
+    ],
+    "setup": [
+      {
+        "title": "Describe your business",
+        "body": "Tell Sesh in Arabic or English what you sell, how many branches and staff you have, and how you invoice. Sesh drafts your first setup from your answers."
+      },
+      {
+        "title": "Review the Qatar setup",
+        "body": "Seshna proposes your chart of accounts, tax settings and payroll rules. You review each part and approve it before anything is used."
+      },
+      {
+        "title": "Bring your data",
+        "body": "Import customers, suppliers, products and opening balances from your current system. Seshna shows every row it could not read, so nothing is dropped silently."
+      },
+      {
+        "title": "Run a simulated month",
+        "body": "Run one month of your own transactions through the new books. Code computes every figure and every difference from your old numbers is listed for you to check."
+      },
+      {
+        "title": "Connect your bank",
+        "body": "Link your bank accounts. Seshna submits only through the connections your company owns."
+      }
+    ],
+    "goLive": [
+      "Your tax settings are entered and reviewed with your accountant.",
+      "Owner shares are recorded, so the income tax worksheet reflects them.",
+      "Opening balances match your last trial balance.",
+      "A person has reviewed the simulated month and signed it off.",
+      "Roles are set: who drafts, who approves, who files."
+    ],
+    "faq": [
+      {
+        "q": "Does Qatar have VAT?",
+        "a": "The General Tax Authority's list of Qatari taxes shows income tax and other taxes. Seshna applies VAT only where your country requires it, so you and your accountant set it in your tax settings."
+      },
+      {
+        "q": "How is income tax worked out in Seshna?",
+        "a": "Code computes the figures from your ledger and shows each owner's share. Seshna drafts the worksheet; your accountant reviews it and your company files."
+      },
+      {
+        "q": "Does Seshna file my tax return?",
+        "a": "No. Seshna provides the data, draft worksheets and exports. Your company or its accountant files and pays through the GTA's portal."
+      },
+      {
+        "q": "Can I issue invoices in Arabic and English?",
+        "a": "Yes. Seshna issues Arabic and bilingual invoices, and stores Arabic and English names and addresses as separate fields."
+      },
+      {
+        "q": "How does payroll work?",
+        "a": "Code calculates pay from each contract. Seshna generates the salary data and files for your bank, and your company submits them."
+      },
+      {
+        "q": "Where do the rules in Seshna come from?",
+        "a": "Each rate and rule ships as versioned code with an official source, or it stays switched off until one exists. Check the authority's site for current rules."
+      }
+    ],
+    "runHere": {
+      "title": "Running a business in Qatar, beyond tax",
+      "items": [
+        {
+          "icon": "wallet",
+          "title": "Get paid locally",
+          "body": "Send a pay link from any invoice through your company's own gateway, in QAR. The customer pays on the gateway's page and Seshna never holds the money."
+        },
+        {
+          "icon": "message-circle",
+          "title": "WhatsApp and SMS with customers",
+          "body": "One shared inbox for WhatsApp and SMS, with consent recorded per customer. A STOP ends marketing at once, and a person sends every reply."
+        },
+        {
+          "icon": "shopping-bag",
+          "title": "Online store and couriers",
+          "body": "Sell online against live stock, set delivery areas and fees for your couriers, and take cash on delivery as a receivable until settlement."
+        },
+        {
+          "icon": "store",
+          "title": "Shops through your own POS",
+          "body": "Connect the POS your branches already use. Each day's sales reach your books and stock without retyping."
+        },
+        {
+          "icon": "calendar-days",
+          "title": "Work week and holidays",
+          "body": "Set your weekend, public holidays and Ramadan hours in the company calendar. Leave balances and deadlines follow it, with Hijri dates beside Gregorian where you want them."
+        },
+        {
+          "icon": "languages",
+          "title": "Arabic and English documents",
+          "body": "Quotes, invoices and statements in Arabic, English or both, right to left, with your logo. Tax documents keep their legal layout."
+        },
+        {
+          "icon": "users",
+          "title": "HR and payroll basics",
+          "body": "Employee records, contracts, document expiry alerts and leave in one place. Payroll is computed by code from rules you set with your accountant."
+        }
+      ]
+    }
+  },
+  "ar": {
+    "metaTitle": "نظام محاسبة للشركات في قطر | Seshna",
+    "metaDescription": "دفاتر بالريال القطري، وفواتير بالعربية والإنجليزية، وأوراق عمل ضريبة الدخل، وملفات الرواتب والبنك للشركات في قطر. يُعدّها Seshna وتقدّمها أنت.",
+    "eyebrow": "قطر",
+    "h1": "ماذا تحتاج الشركة في قطر لإدارة دفاترها؟",
+    "answer": "دفاتر بالريال القطري، وفواتير بالعربية والإنجليزية، وأوراق عمل ضريبة الدخل، وملفات الرواتب والبنك: يُعدّها <bdi>Seshna</bdi>، ولا يطبّق ضريبة القيمة المضافة إلا حيث يشترطها بلدك، وتقدّم شركتك الإقرارات وتسدّد المستحق.",
+    "taxes": [
+      {
+        "name": "ضريبة الدخل",
+        "what": "تديرها الهيئة العامة للضرائب (GTA). يُعدّ <bdi>Seshna</bdi> مسودة ورقة عمل الربح الخاضع للضريبة من دفترك، بما فيها حصة كل شريك، ويراجعها محاسبك، وتقدّم أنت الإقرار."
+      },
+      {
+        "name": "ضرائب أخرى في قائمة GTA",
+        "what": "تُدرج GTA ضريبة الدخل وضرائب أخرى، منها ضريبة أرباح رأس المال وضريبة الاستقطاع والضريبة الانتقائية. ويحفظ <bdi>Seshna</bdi> القيود التي تحتاجها كل منها."
+      },
+      {
+        "name": "ضريبة القيمة المضافة",
+        "what": "لا يطبّق <bdi>Seshna</bdi> ضريبة القيمة المضافة إلا حيث يشترطها بلدك. وتقرر أنت ومحاسبك ذلك في إعداداتك الضريبية، ويمكن تتبع كل رقم ضريبي إلى قيوده."
+      }
+    ],
+    "obligations": [
+      {
+        "item": "ضريبة الدخل بنسبة 10% على الدخل الخاضع للضريبة، بما فيه حصة الشركاء الأجانب من أرباح الشركة، وتُعفى الشركات المملوكة بالكامل لقطريين أو لمواطني دول مجلس التعاون الخليجي",
+        "authority": "الهيئة العامة للضرائب",
+        "date": "تُقدَّم الإقرارات خلال أربعة أشهر من انتهاء السنة الضريبية، عبر بوابة ضريبة",
+        "sourceUrl": "https://gta.gov.qa/en/investors-guide",
+        "verifiedOn": "2026-11-29"
+      },
+      {
+        "item": "قانون ضريبة الدخل رقم 24 لسنة 2018 ولائحته التنفيذية الصادرة في 2024",
+        "authority": "الهيئة العامة للضرائب",
+        "date": "",
+        "sourceUrl": "https://gta.gov.qa/en/laws",
+        "verifiedOn": "2026-11-29"
+      },
+      {
+        "item": "ضرائب أخرى في قائمة GTA: الضريبة الدنيا العالمية، وضريبة أرباح رأس المال، وضريبة الاستقطاع، والضريبة الانتقائية",
+        "authority": "الهيئة العامة للضرائب",
+        "date": "",
+        "sourceUrl": "https://gta.gov.qa/en/taxes-info",
+        "verifiedOn": "2026-11-29"
+      }
+    ],
+    "covers": [
+      {
+        "module": "accounting",
+        "text": "دفتر بالريال القطري، مع حفظ الأسماء العربية والإنجليزية جنبا إلى جنب."
+      },
+      {
+        "module": "tax",
+        "text": "مسودات أوراق عمل ضريبة الدخل من الدفتر، ويمكن تتبع كل رقم إلى قيوده."
+      },
+      {
+        "module": "payroll",
+        "text": "أرقام الرواتب وملفات الرواتب لبنكك، يحسبها الكود من كل عقد."
+      },
+      {
+        "module": "banking",
+        "text": "مطابقة حركات البنك مع فواتير المبيعات والمشتريات، مع عرض الفروق."
+      },
+      {
+        "module": "hr",
+        "text": "ملفات الموظفين والعقود والإجازات بالعربية أو الإنجليزية."
+      },
+      {
+        "module": "reports",
+        "text": "تقارير وملفات تصدير يستطيع محاسبك فتحها، بالعربية أو الإنجليزية."
+      }
+    ],
+    "youDo": [
+      "التسجيل لدى الهيئة العامة للضرائب، وتقديم إقراراتك عبر بوابتها.",
+      "مراجعة أوراق العمل الضريبية مع محاسبك، وسداد المستحق.",
+      "رفع ملفات الرواتب عبر بنكك.",
+      "اعتماد كل فاتورة وقيد ودفعة يُعدّ <bdi>Sesh</bdi> مسودتها.",
+      "مراجعة موقع الجهة الرسمية لمعرفة القواعد الحالية."
+    ],
+    "setup": [
+      {
+        "title": "صِف نشاطك",
+        "body": "أخبر <bdi>Sesh</bdi> بالعربية أو الإنجليزية بما تبيعه، وعدد فروعك وموظفيك، وطريقة إصدار فواتيرك. ويُعدّ <bdi>Sesh</bdi> مسودة إعدادك الأول من إجاباتك."
+      },
+      {
+        "title": "راجع الإعداد القطري",
+        "body": "يقترح <bdi>Seshna</bdi> دليل الحسابات، والإعدادات الضريبية، وقواعد الرواتب. وتراجع أنت كل جزء وتعتمده قبل استخدام أي شيء."
+      },
+      {
+        "title": "أحضر بياناتك",
+        "body": "استورد العملاء والموردين والمنتجات والأرصدة الافتتاحية من نظامك الحالي. ويعرض <bdi>Seshna</bdi> كل صف لم يتمكن من قراءته، فلا يسقط أي شيء دون علمك."
+      },
+      {
+        "title": "محاكاة شهر",
+        "body": "شغّل شهرا من معاملاتك الفعلية على الدفاتر الجديدة. يحسب الكود كل رقم، وتظهر لك قائمة بكل فرق عن أرقامك القديمة لتراجعه."
+      },
+      {
+        "title": "اربط بنكك",
+        "body": "اربط حساباتك البنكية. ولا يرسل <bdi>Seshna</bdi> أي شيء إلا عبر الحسابات التي تملكها شركتك."
+      }
+    ],
+    "goLive": [
+      "إدخال إعداداتك الضريبية ومراجعتها مع محاسبك.",
+      "تسجيل حصص الشركاء، لتظهر في ورقة عمل ضريبة الدخل.",
+      "الأرصدة الافتتاحية تطابق آخر ميزان مراجعة لديك.",
+      "راجع شخص نتيجة محاكاة الشهر واعتمدها.",
+      "الأدوار محددة: من يُعدّ، ومن يعتمد، ومن يقدّم."
+    ],
+    "faq": [
+      {
+        "q": "هل توجد ضريبة قيمة مضافة في قطر؟",
+        "a": "تُظهر قائمة الهيئة العامة للضرائب للضرائب القطرية ضريبة الدخل وضرائب أخرى. ولا يطبّق <bdi>Seshna</bdi> ضريبة القيمة المضافة إلا حيث يشترطها بلدك، لذلك تحددها أنت ومحاسبك في إعداداتك الضريبية."
+      },
+      {
+        "q": "كيف تُحسب ضريبة الدخل في <bdi>Seshna</bdi>؟",
+        "a": "يحسب الكود الأرقام من دفترك ويعرض حصة كل شريك. ويُعدّ <bdi>Seshna</bdi> مسودة ورقة العمل، ويراجعها محاسبك، وتقدّم شركتك الإقرار."
+      },
+      {
+        "q": "هل يقدّم <bdi>Seshna</bdi> إقراري الضريبي؟",
+        "a": "لا. يوفّر <bdi>Seshna</bdi> البيانات ومسودات أوراق العمل وملفات التصدير. وتقدّم شركتك أو محاسبها الإقرار وتسدّد المستحق عبر بوابة GTA."
+      },
+      {
+        "q": "هل يمكنني إصدار فواتير بالعربية والإنجليزية؟",
+        "a": "نعم. يُصدر <bdi>Seshna</bdi> فواتير بالعربية أو باللغتين، ويحفظ الأسماء والعناوين بالعربية والإنجليزية في حقول منفصلة."
+      },
+      {
+        "q": "كيف يعمل مسير الرواتب؟",
+        "a": "يحسب الكود الأجور من كل عقد. ويُنشئ <bdi>Seshna</bdi> بيانات الرواتب وملفاتها لبنكك، وترفعها شركتك."
+      },
+      {
+        "q": "من أين تأتي القواعد في <bdi>Seshna</bdi>؟",
+        "a": "تأتي كل نسبة وقاعدة ككود له رقم إصدار ومصدر رسمي، أو تبقى معطلة حتى يتوفر هذا المصدر. راجع موقع الجهة الرسمية لمعرفة القواعد الحالية."
+      }
+    ],
+    "runHere": {
+      "title": "إدارة الأعمال في قطر، أبعد من الضرائب",
+      "items": [
+        {
+          "icon": "wallet",
+          "title": "التحصيل محليا",
+          "body": "أرسل رابط دفع من أي فاتورة عبر بوابة الدفع الخاصة بشركتك، بالريال القطري. يدفع العميل على صفحة البوابة، ولا يحتفظ <bdi>Seshna</bdi> بالأموال أبدا."
+        },
+        {
+          "icon": "message-circle",
+          "title": "واتساب والرسائل النصية مع العملاء",
+          "body": "صندوق وارد مشترك لواتساب والرسائل النصية، مع تسجيل موافقة كل عميل على التواصل. وكلمة STOP توقف الرسائل التسويقية فورا، ويرسل شخص كل رد."
+        },
+        {
+          "icon": "shopping-bag",
+          "title": "المتجر الإلكتروني وشركات الشحن",
+          "body": "بِع عبر الإنترنت من المخزون الفعلي، وحدد مناطق التوصيل ورسومها لشركات الشحن التي تتعامل معها، وسجّل مبالغ الدفع عند الاستلام كذمم مدينة حتى التسوية."
+        },
+        {
+          "icon": "store",
+          "title": "المتاجر عبر نظام نقاط البيع الخاص بك",
+          "body": "اربط نظام نقاط البيع الذي تستخدمه فروعك حاليا. وتصل مبيعات كل يوم إلى دفاترك ومخزونك دون إعادة إدخال."
+        },
+        {
+          "icon": "calendar-days",
+          "title": "أسبوع العمل والعطلات",
+          "body": "حدد العطلة الأسبوعية والعطلات الرسمية وساعات العمل في رمضان في تقويم الشركة. وتتبعه أرصدة الإجازات والمواعيد النهائية، مع التاريخ الهجري بجانب الميلادي حيث تريد."
+        },
+        {
+          "icon": "languages",
+          "title": "مستندات بالعربية والإنجليزية",
+          "body": "عروض أسعار وفواتير وكشوف حساب بالعربية أو الإنجليزية أو باللغتين، من اليمين إلى اليسار، وبشعارك. وتحتفظ المستندات الضريبية بتنسيقها النظامي."
+        },
+        {
+          "icon": "users",
+          "title": "أساسيات الموارد البشرية والرواتب",
+          "body": "ملفات الموظفين والعقود وتنبيهات انتهاء الوثائق والإجازات في مكان واحد. ويحسب الكود الرواتب وفق قواعد تضعها مع محاسبك."
+        }
+      ]
+    }
+  }
+}

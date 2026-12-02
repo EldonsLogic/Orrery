@@ -1,0 +1,343 @@
+{
+  "slug": "crm",
+  "en": {
+    "metaTitle": "CRM software with WhatsApp for Gulf and Egypt sales",
+    "metaDescription": "Track leads, deals and follow-ups in one pipeline linked to quotes and invoices. Sesh drafts the follow-up; you approve every send.",
+    "eyebrow": "CRM",
+    "h1": "Which deals are stuck, and who should I call today?",
+    "answer": "Seshna tracks every lead and deal in one pipeline, shows what has gone quiet, and links each deal to its quotation and invoice.",
+    "seshDemo": {
+      "request": "Show deals with no activity for 14 days and draft a follow-up for each.",
+      "reply": "4 deals have been quiet for 14 days or more, worth SAR 138,000 together. I drafted a follow-up for each. Nothing is sent until you approve.",
+      "draft": [
+        {
+          "label": "Lead: 12 deals",
+          "value": "96,000.00"
+        },
+        {
+          "label": "Quote sent: 6 deals",
+          "value": "210,000.00"
+        },
+        {
+          "label": "Negotiation: 3 deals",
+          "value": "150,000.00"
+        },
+        {
+          "label": "Open pipeline",
+          "value": "456,000.00"
+        }
+      ],
+      "approves": "You approve each follow-up message before it is sent from your account."
+    },
+    "threeSteps": {
+      "aiDrafts": "Sesh finds quiet deals, summarises a customer's history and drafts the follow-up message.",
+      "codeComputes": "Code totals pipeline values by stage and counts days without activity. Quotation prices come from Sales.",
+      "personApproves": "You approve every message and any change of deal stage that moves a forecast."
+    },
+    "countries": {
+      "SA": "Works in Arabic and English; won deals flow into quotes with 15% VAT and ZATCA e-invoices.",
+      "AE": "Works in Arabic and English; won deals flow into quotes with 5% VAT and UAE e-invoices.",
+      "EG": "Works in Arabic and English; won deals flow into quotes with 14% VAT and ETA e-invoices.",
+      "QA": "Works in Arabic and English; won deals flow into quotes with no VAT."
+    },
+    "worksWith": [
+      "sales",
+      "inbox",
+      "email-campaigns",
+      "marketing-automation",
+      "projects"
+    ],
+    "sampleOutput": {
+      "title": "Pipeline by stage (synthetic)",
+      "rows": [
+        {
+          "label": "Lead, 12 deals",
+          "value": "96,000.00"
+        },
+        {
+          "label": "Quote sent, 6 deals",
+          "value": "210,000.00"
+        },
+        {
+          "label": "Negotiation, 3 deals",
+          "value": "150,000.00"
+        },
+        {
+          "label": "Open pipeline",
+          "value": "456,000.00"
+        },
+        {
+          "label": "Won this month, 2 deals",
+          "value": "78,000.00"
+        },
+        {
+          "label": "Quiet 14+ days",
+          "value": "4 deals"
+        }
+      ]
+    },
+    "controls": [
+      "Every contact change, note and stage move shows who made it and when.",
+      "Salespeople see their own deals; managers see the team; export rights are limited to roles you choose.",
+      "Messages and bulk changes to contacts wait for approval."
+    ],
+    "faq": [
+      {
+        "q": "What is the best CRM for a small company in Saudi Arabia?",
+        "a": "One your sales team will actually use, linked to quotes and invoices. Seshna keeps deals, WhatsApp chats and invoices in one place."
+      },
+      {
+        "q": "Is there a CRM with WhatsApp?",
+        "a": "Yes. Conversations from the inbox attach to the contact and the deal, so the history is in one timeline."
+      },
+      {
+        "q": "Can the AI write to my customers by itself?",
+        "a": "No. Sesh drafts the message and a person approves the send."
+      },
+      {
+        "q": "How do I see which deals are stuck?",
+        "a": "The pipeline shows days without activity per deal, and Sesh can list and draft follow-ups for them."
+      },
+      {
+        "q": "Does a won deal become an invoice?",
+        "a": "A won deal becomes a quotation, an order and an invoice from the Sales module, with prices and VAT set by code."
+      },
+      {
+        "q": "Can I import my contacts?",
+        "a": "Yes. You preview the import first, and nothing is written until you confirm."
+      }
+    ],
+    "features": [
+      {
+        "icon": "kanban-square",
+        "title": "Pipeline stages",
+        "body": "Set your own stages, with a win chance for each. One stage is won and one is lost."
+      },
+      {
+        "icon": "bell-ring",
+        "title": "Follow-up reminders",
+        "body": "Every deal shows its next step and days without activity, with a reminder when it goes quiet."
+      },
+      {
+        "icon": "message-circle",
+        "title": "WhatsApp and email history",
+        "body": "Conversations from the inbox attach to the contact and the deal in one timeline."
+      },
+      {
+        "icon": "file-text",
+        "title": "Quote from a deal",
+        "body": "Turn a deal into a quote, order and invoice from Sales, with prices set by code."
+      },
+      {
+        "icon": "map-pin",
+        "title": "Lead sources",
+        "body": "Track where leads come from, from your own list of sources."
+      },
+      {
+        "icon": "x-circle",
+        "title": "Lost reasons",
+        "body": "Record why a deal was lost, from your own list, and see the pattern."
+      },
+      {
+        "icon": "copy",
+        "title": "Merge duplicates",
+        "body": "Spot duplicate contacts and merge them. Preview the import first, and nothing is written until you confirm."
+      },
+      {
+        "icon": "target",
+        "title": "Sales targets",
+        "body": "Set targets per person or team and watch pipeline value, weighted value and win rate against them."
+      },
+      {
+        "icon": "history",
+        "title": "Activity timeline",
+        "body": "Notes, calls, meetings, visits and messages in order, each showing who made it and when."
+      },
+      {
+        "icon": "users",
+        "title": "Same customer as invoicing",
+        "body": "The CRM contact is the invoicing customer. There is no second tool to sync."
+      }
+    ],
+    "connects": {
+      "title": "From a lead to a collected payment",
+      "steps": [
+        "A lead writes on WhatsApp and lands in the Inbox",
+        "CRM creates the deal and tracks follow-ups",
+        "Sales turns the won deal into a quote and order",
+        "The invoice is issued and an e-invoice prepared",
+        "A pay link goes out and Banking matches the payment"
+      ]
+    }
+  },
+  "ar": {
+    "metaTitle": "برنامج CRM مع واتساب للمبيعات في الخليج ومصر",
+    "metaDescription": "تابع العملاء المحتملين والصفقات والمتابعات في مسار مبيعات واحد مرتبط بعروض الأسعار والفواتير. Sesh يُعدّ مسودة المتابعة، وأنت تعتمد كل إرسال.",
+    "eyebrow": "إدارة علاقات العملاء",
+    "h1": "أي الصفقات متعثرة، ومن يجب أن أتصل به اليوم؟",
+    "answer": "يتابع <bdi>Seshna</bdi> كل عميل محتمل وكل صفقة في مسار مبيعات واحد، ويُظهر لك ما توقف نشاطه، ويربط كل صفقة بعرض السعر والفاتورة الخاصين بها.",
+    "seshDemo": {
+      "request": "اعرض الصفقات التي لا نشاط عليها منذ 14 يوما، وأعدّ مسودة متابعة لكل منها.",
+      "reply": "هناك 4 صفقات متوقفة منذ 14 يوما أو أكثر، قيمتها معا 138,000 ريال. أعددت مسودة متابعة لكل منها. لن يُرسل شيء قبل اعتمادك.",
+      "draft": [
+        {
+          "label": "عملاء محتملون: 12 صفقة",
+          "value": "96,000.00"
+        },
+        {
+          "label": "عرض سعر مرسل: 6 صفقات",
+          "value": "210,000.00"
+        },
+        {
+          "label": "تفاوض: 3 صفقات",
+          "value": "150,000.00"
+        },
+        {
+          "label": "إجمالي المسار المفتوح",
+          "value": "456,000.00"
+        }
+      ],
+      "approves": "تعتمد كل رسالة متابعة قبل أن تُرسل من حسابك."
+    },
+    "threeSteps": {
+      "aiDrafts": "يجد <bdi>Sesh</bdi> الصفقات المتوقفة، ويلخّص تاريخ العميل، ويُعدّ مسودة رسالة المتابعة.",
+      "codeComputes": "يجمع الكود قيم المسار حسب المرحلة، ويحسب الأيام بلا نشاط. وأسعار العروض تأتي من وحدة المبيعات.",
+      "personApproves": "تعتمد أنت كل رسالة، وأي نقل لصفقة بين المراحل يغيّر التوقعات."
+    },
+    "countries": {
+      "SA": "يعمل بالعربية والإنجليزية، وتتحول الصفقات الناجحة إلى عروض أسعار بضريبة القيمة المضافة 15% وفواتير إلكترونية وفق ZATCA.",
+      "AE": "يعمل بالعربية والإنجليزية، وتتحول الصفقات الناجحة إلى عروض أسعار بضريبة القيمة المضافة 5% وفواتير إلكترونية إماراتية.",
+      "EG": "يعمل بالعربية والإنجليزية، وتتحول الصفقات الناجحة إلى عروض أسعار بضريبة القيمة المضافة 14% وفواتير إلكترونية لمصلحة الضرائب.",
+      "QA": "يعمل بالعربية والإنجليزية، وتتحول الصفقات الناجحة إلى عروض أسعار بلا ضريبة قيمة مضافة."
+    },
+    "worksWith": [
+      "sales",
+      "inbox",
+      "email-campaigns",
+      "marketing-automation",
+      "projects"
+    ],
+    "sampleOutput": {
+      "title": "المسار حسب المرحلة (بيانات توضيحية)",
+      "rows": [
+        {
+          "label": "عملاء محتملون، 12 صفقة",
+          "value": "96,000.00"
+        },
+        {
+          "label": "عرض سعر مرسل، 6 صفقات",
+          "value": "210,000.00"
+        },
+        {
+          "label": "تفاوض، 3 صفقات",
+          "value": "150,000.00"
+        },
+        {
+          "label": "إجمالي المسار المفتوح",
+          "value": "456,000.00"
+        },
+        {
+          "label": "ناجحة هذا الشهر، صفقتان",
+          "value": "78,000.00"
+        },
+        {
+          "label": "متوقفة 14 يوما فأكثر",
+          "value": "4 صفقات"
+        }
+      ]
+    },
+    "controls": [
+      "كل تغيير في جهة اتصال أو ملاحظة أو مرحلة يُظهر من أجراه ومتى.",
+      "يرى مندوب المبيعات صفقاته، ويرى المدير صفقات الفريق، وصلاحية التصدير للأدوار التي تختارها فقط.",
+      "الرسائل والتعديلات الجماعية على جهات الاتصال تنتظر الاعتماد."
+    ],
+    "faq": [
+      {
+        "q": "ما أفضل برنامج CRM لشركة صغيرة في السعودية؟",
+        "a": "البرنامج الذي يستخدمه فريق مبيعاتك فعلا، ويرتبط بعروض الأسعار والفواتير. يجمع <bdi>Seshna</bdi> الصفقات ومحادثات واتساب والفواتير في مكان واحد."
+      },
+      {
+        "q": "هل يوجد برنامج CRM مرتبط بواتساب؟",
+        "a": "نعم. تُرفق المحادثات من صندوق الوارد بجهة الاتصال والصفقة، فيبقى التاريخ كله في خط زمني واحد."
+      },
+      {
+        "q": "هل يراسل الذكاء الاصطناعي عملائي من تلقاء نفسه؟",
+        "a": "لا. يُعدّ <bdi>Sesh</bdi> مسودة الرسالة، ويعتمد شخص الإرسال."
+      },
+      {
+        "q": "كيف أعرف الصفقات المتعثرة؟",
+        "a": "يعرض مسار المبيعات عدد الأيام بلا نشاط لكل صفقة، ويستطيع <bdi>Sesh</bdi> سردها وإعداد مسودة متابعة لكل منها."
+      },
+      {
+        "q": "هل تتحول الصفقة الرابحة إلى فاتورة؟",
+        "a": "تصبح الصفقة الناجحة عرض سعر ثم أمر بيع ثم فاتورة في وحدة المبيعات، ويحدد الكود الأسعار والضريبة."
+      },
+      {
+        "q": "هل يمكنني استيراد جهات الاتصال؟",
+        "a": "نعم. تعاين الاستيراد أولا، ولا يُحفظ شيء قبل أن تؤكد."
+      }
+    ],
+    "features": [
+      {
+        "icon": "kanban-square",
+        "title": "مراحل المسار",
+        "body": "حدّد مراحلك بنفسك، مع نسبة فوز لكل مرحلة. مرحلة واحدة للصفقات الناجحة وأخرى للخاسرة."
+      },
+      {
+        "icon": "bell-ring",
+        "title": "تذكيرات المتابعة",
+        "body": "تعرض كل صفقة خطوتها التالية وعدد الأيام بلا نشاط، مع تذكير حين يتوقف نشاطها."
+      },
+      {
+        "icon": "message-circle",
+        "title": "سجل واتساب والبريد الإلكتروني",
+        "body": "تُرفق المحادثات من صندوق الوارد بجهة الاتصال والصفقة في خط زمني واحد."
+      },
+      {
+        "icon": "file-text",
+        "title": "عرض سعر من الصفقة",
+        "body": "حوّل الصفقة إلى عرض سعر وأمر بيع وفاتورة في وحدة المبيعات، بأسعار يحددها الكود."
+      },
+      {
+        "icon": "map-pin",
+        "title": "مصادر العملاء المحتملين",
+        "body": "تتبّع مصدر كل عميل محتمل من قائمة المصادر التي تحددها أنت."
+      },
+      {
+        "icon": "x-circle",
+        "title": "أسباب الخسارة",
+        "body": "سجّل سبب خسارة الصفقة من قائمتك، وتعرّف على الأنماط المتكررة."
+      },
+      {
+        "icon": "copy",
+        "title": "دمج جهات الاتصال المكررة",
+        "body": "اكتشف جهات الاتصال المكررة وادمجها. وعاين الاستيراد أولا، فلا يُحفظ شيء قبل تأكيدك."
+      },
+      {
+        "icon": "target",
+        "title": "أهداف المبيعات",
+        "body": "حدّد أهدافا لكل شخص أو فريق، وقارن بها قيمة المسار والقيمة المرجّحة ونسبة الفوز."
+      },
+      {
+        "icon": "history",
+        "title": "الخط الزمني للنشاط",
+        "body": "الملاحظات والمكالمات والاجتماعات والزيارات والرسائل بالترتيب، ويُظهر كل منها من أضافه ومتى."
+      },
+      {
+        "icon": "users",
+        "title": "العميل نفسه في الفوترة",
+        "body": "جهة الاتصال في إدارة علاقات العملاء هي العميل نفسه في الفوترة، فلا تحتاج إلى أداة ثانية للمزامنة."
+      }
+    ],
+    "connects": {
+      "title": "من عميل محتمل إلى دفعة محصّلة",
+      "steps": [
+        "يكتب عميل محتمل على واتساب فيصل إلى صندوق الوارد",
+        "تنشئ إدارة علاقات العملاء الصفقة وتتابع خطواتها",
+        "تحوّل المبيعات الصفقة الناجحة إلى عرض سعر وأمر بيع",
+        "تصدر الفاتورة وتُجهَّز الفاتورة الإلكترونية",
+        "يُرسل رابط الدفع، وتطابق وحدة البنوك الدفعة"
+      ]
+    }
+  }
+}

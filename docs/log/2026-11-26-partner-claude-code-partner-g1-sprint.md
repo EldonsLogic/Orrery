@@ -134,6 +134,8 @@ Live coordinator log for the partner lane's G1 finishing sprint (RULES 51), cont
 
   - New row SEC-028 (partner, doing) for the four ADR security reviews (SEC-026 and SEC-027 are taken in open #371). Reviews run on Claude Fable 5.2 high, a different Claude model from the authors (Opus 5.5; Sonnet 5.5 also on ADR-0040), labelled same-family. Review files only in `docs/security/`; the conditions are not written into the four ADRs while #443 (Eldon, GOV-082) edits the same files.
 
+  - Dispatched 2026-12-02 (all read-only, no git, results outside the repo): SEC-028 security reviews of ADR-0038, ADR-0039, ADR-0040 and ADR-0042, one Claude Fable 5.2 high child each, pinned at 27b9df9e, on the ADR-0060 review recipe; the four #443 hold reasons are given as questions to test, not as findings; the ADR-0042 review states it does not replace the Tier 3 line-by-line review. BPL-032: ADR-0051 per-field read-only amendment drafted by a Claude Opus 5.5 high child on its own branch `bpl-032-adr-0051-per-field-read-only` (ADR file only; amended in place, as items 6 to 8 were while Proposed; any `contracts/` change becomes an ask to Eldon); a non-Claude review and Eldon's line-by-line review follow.
+
 ## Files touched
 - docs/log/2026-11-26-partner-claude-code-partner-g1-sprint.md: this live log.
 - docs/PLAN.md: BPL-046 and BPL-044 claimed (#378); BPL-048 added (coordination-22); BPL-044 and ERP-035 done, CE-SEC-020 and CE-SEC-011 text (coordination-24); BPL-050 added (coordination-25); CMP-039 done and CMP-043 text (coordination-28); PLT-037 added and BPL-033 text (coordination-29); BPL-050 text (coordination-30); BPL-032 Depends (coordination-31). (coordination-32: batch-1 row calls, BPL-032 text, INF research row)

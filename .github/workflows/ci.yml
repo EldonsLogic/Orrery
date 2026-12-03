@@ -47,6 +47,8 @@ jobs:
         run: python3 scripts/check_component_reviewers.py
       - name: Licence allow-list, Python dependencies (QA-031, ADR-0076 item 9)
         run: python3 scripts/check_licences.py
+      - name: Export allowlist check (ADR-0074 rule 5, QA-030)
+        run: python3 scripts/check_export_allowlist.py
 
   pr-log-gate:
     if: github.event_name == 'pull_request' && github.actor != 'dependabot[bot]'

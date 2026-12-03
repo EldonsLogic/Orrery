@@ -292,10 +292,11 @@ Prefixes: GOV governance and workflow, LEG legal and company, SEC security, DAT 
 | FND-001 | Investor shortlist from research/05, re-verified | Fundraising | G1 | - | eldon | done |
 | FND-002 | Accelerator evaluation (Hub71+, Antler) after the spike | Fundraising | G2 | ERP-001 | eldon | done |
 | FND-003 | Financial model | Fundraising | G2 | GTM-007 | eldon | todo |
-| FND-004 | Pitch deck | Fundraising | G2 | GTM-006 | eldon | todo |
+| FND-004 | Pitch deck | Fundraising | G2 | GTM-006,FND-008 | eldon | todo |
 | FND-005 | Data room | Fundraising | G2 | LEG-010 | eldon | todo |
 | FND-006 | Autonomy and reuse chart for investors | Fundraising | G3 | BPL-022,GTM-006 | eldon | todo |
 | FND-007 | Cap table and funding terms with counsel | Fundraising | G3 | LEG-010 | eldon | todo |
+| FND-008 | Investor narrative, built by Eldon and his Claude session: a one-page thesis and story (problem, why now, wedge market, how the product works, moat and trust work, proof plan from the first pilot, business model, the ask), refreshed at each gate exit. The narrative lives outside the repo (AGENTS.md: no investor documents in the repo); this row tracks the work, and FND-004 builds the deck from it | Fundraising | G1 | - | eldon | todo |
 | FND-009 | Remove the investor shortlist from the public repo (AGENTS.md: no investor documents; ADR-0021): delete `docs/fundraising/investor-shortlist.md` and keep it in the founders' private notes. Git history still holds the earlier versions | Fundraising | G1 | - | eldon | done |
 | CMP-021 | Country pack framework: pack contents, selection by company profile, allowed overrides (ADR-0015) | Compliance | G1 | BPL-002,BPL-009 | partner | done |
 | CMP-022 | Calendar and Hijri (Umm al-Qura) conversion library choice, licence and tests | Compliance | G1 | CMP-005 | partner | done |
@@ -416,7 +417,7 @@ Prefixes: GOV governance and workflow, LEG legal and company, SEC security, DAT 
 | GOV-058 | Gateway lane decision (Q-127): PLT-009, PLT-010, PLT-011, PLT-021 move to the partner; Eldon rows depend on the PLT-026 contract instead | Governance | G0 | - | eldon | done |
 | GOV-059 | Triage docs/open-questions.md: close questions answered by merged ADRs, contracts or code (with evidence), flag partner-owned ones, list the founder decisions per gate | Governance | G0 | - | eldon | done |
 | GOV-060 | Design-confirmation batch 2: settle open questions answered by code (ADR-0058) | Governance | G1 | - | eldon | done |
-| BPL-039 | Incremental compile: base-to-target artifact with an embedded inverse; Studio uses it to show a real rollback (Q-61, Q-76, ADR-0058); split when picked | Blueprint | G1 | BPL-004 | eldon | doing |
+| BPL-039 | Incremental compile: base-to-target artifact with an embedded inverse; Studio uses it to show a real rollback (Q-61, Q-76, ADR-0058); split when picked | Blueprint | G1 | BPL-004 | eldon | done |
 | SEC-023 | Name contact-detail changes (email, phone, notify-to, webhook) in the R4 row of docs/security/action-policy-table.md and in prompt-injection-defence.md 5.1, matching the Tool API (Q-139, ADR-0058) | Security | G2 | GOV-060 | eldon | doing |
 | WEB-028 | Self-host Cairo and Readex Pro (subset WOFF2 with OFL text and PROVENANCE.md, @font-face, font-display swap) in web/app, and remove the Studio's runtime Google Fonts link and CSP allowance (Q-119, ADR-0058) | Web | G1 | BRD-011 | eldon | todo |
 | WEB-038 | Marketing site information architecture: page map, mega menu, footer, URL scheme, templates and content rules (docs/product/website-information-architecture.md), with the competitor benchmark and keyword and AI-search research in docs/research/ | Web | G2 | - | eldon | done |

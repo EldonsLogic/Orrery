@@ -1,0 +1,351 @@
+{
+  "slug": "email-campaigns",
+  "en": {
+    "metaTitle": "Email campaign builder with A/B tests and consent",
+    "metaDescription": "Build an email campaign, send only to contacts who opted in, test two subject lines and read the results. Sends through your own email provider.",
+    "eyebrow": "Email campaigns",
+    "h1": "How do I send an offer to the right customers and learn what works?",
+    "answer": "Seshna lets your team build the email, choose an opted-in audience, test two subject lines and send through your own email provider, with every send approved by a person.",
+    "seshDemo": {
+      "request": "Check my Eid campaign before I send it.",
+      "reply": "Audience is 1,840 contacts with email consent; 62 unsubscribed are already out. The sender domain passes its checks. The test sends each subject line to 92 people, then the winner goes to the other 1,656.",
+      "draft": [
+        {
+          "label": "Contacts matching your filters",
+          "value": "1,902"
+        },
+        {
+          "label": "Removed: unsubscribed or no consent",
+          "value": "62"
+        },
+        {
+          "label": "Audience",
+          "value": "1,840"
+        },
+        {
+          "label": "Test: subject A and B, 92 each",
+          "value": "184"
+        },
+        {
+          "label": "Winner to the rest",
+          "value": "1,656"
+        }
+      ],
+      "approves": "You approve the exact messages and the send, and confirm your identity again. Sesh checks and explains; it never writes the campaign, picks recipients or sends."
+    },
+    "threeSteps": {
+      "aiDrafts": "Sesh checks your campaign before it goes, explains the results in plain words and answers questions about the audience. It does not write, pick recipients or send.",
+      "codeComputes": "Code builds the audience from your saved filters, removes unsubscribed and no-consent contacts, splits the test and counts delivery, unsubscribes and, where allowed, opens and clicks.",
+      "personApproves": "Your team builds the email and audience. A person approves the exact messages and the send, with a fresh identity check."
+    },
+    "countries": {
+      "SA": "Emails read right to left in Arabic; prices in SAR show 15% VAT; opt-in is required.",
+      "AE": "Emails read right to left in Arabic; prices in AED show 5% VAT; opt-in is required.",
+      "EG": "Emails read right to left in Arabic; prices in EGP show 14% VAT; opt-in is required.",
+      "QA": "Emails read right to left in Arabic; prices in QAR show no VAT; opt-in is required."
+    },
+    "worksWith": [
+      "crm",
+      "marketing-automation",
+      "storefront",
+      "sales",
+      "inbox"
+    ],
+    "sampleOutput": {
+      "title": "Eid offer, results (synthetic)",
+      "rows": [
+        {
+          "label": "Sent",
+          "value": "1,840"
+        },
+        {
+          "label": "Delivered",
+          "value": "1,812"
+        },
+        {
+          "label": "Bounced",
+          "value": "28"
+        },
+        {
+          "label": "Unsubscribed",
+          "value": "9"
+        },
+        {
+          "label": "Winning subject line",
+          "value": "A"
+        },
+        {
+          "label": "Tracking",
+          "value": "Off unless consent allows it"
+        }
+      ]
+    },
+    "controls": [
+      "Each campaign records who built it, who approved it and the exact audience and messages sent.",
+      "Marketing builds; only roles you name can approve a send or export contact lists.",
+      "Every send needs approval and a fresh identity check; unsubscribes are honoured automatically."
+    ],
+    "faq": [
+      {
+        "q": "How do I send an email campaign from my own email provider?",
+        "a": "Connect your provider once and set up your sending domain. Seshna sends through it, so your sender reputation stays yours."
+      },
+      {
+        "q": "Who can I send marketing emails to?",
+        "a": "Only contacts with granted marketing consent. An import or a spreadsheet never creates consent, and an unsubscribe route is always included."
+      },
+      {
+        "q": "What is an A/B test?",
+        "a": "You send two versions to small groups and the better one goes to everyone else. Seshna counts the result and you approve the winner."
+      },
+      {
+        "q": "Can the AI write the campaign or choose the audience?",
+        "a": "No. Your team writes it and chooses the audience from saved filters. Sesh checks the setup and explains the results."
+      },
+      {
+        "q": "Can I see who opened or clicked?",
+        "a": "Open and click tracking is off by default and used only where consent allows. Delivery and unsubscribes are always counted."
+      },
+      {
+        "q": "Does Seshna send my invoices by email too?",
+        "a": "Yes, as transactional email through your provider. It carries no tracking and no campaign content."
+      }
+    ],
+    "features": [
+      {
+        "icon": "mail",
+        "title": "Email builder",
+        "body": "Your team builds campaign emails from templates, in Arabic and English."
+      },
+      {
+        "icon": "filter",
+        "title": "Saved audiences",
+        "body": "Save an audience over leads, contacts or customers with up to ten filters."
+      },
+      {
+        "icon": "shield-check",
+        "title": "Only opted-in contacts",
+        "body": "A campaign reaches only contacts with marketing consent for that channel and country."
+      },
+      {
+        "icon": "user-minus",
+        "title": "Unsubscribe built in",
+        "body": "One-click unsubscribe on every marketing email, and a STOP ends marketing everywhere."
+      },
+      {
+        "icon": "split",
+        "title": "Test two subject lines",
+        "body": "Test two subject lines on part of the audience before the rest."
+      },
+      {
+        "icon": "calendar-clock",
+        "title": "Schedule the send",
+        "body": "Choose when it goes out. A person approves the exact list of messages first."
+      },
+      {
+        "icon": "badge-check",
+        "title": "Domain checks before sending",
+        "body": "Your sending domain must pass SPF, DKIM and DMARC checks before anything goes out."
+      },
+      {
+        "icon": "ban",
+        "title": "Suppression list",
+        "body": "People who opted out stay suppressed, kept as keyed hashes, never re-added by an import."
+      },
+      {
+        "icon": "bar-chart-3",
+        "title": "Results in plain words",
+        "body": "Reach, opt-in rate, unsubscribes, delivery and leads from campaigns, explained by Sesh."
+      },
+      {
+        "icon": "send",
+        "title": "Your own email provider",
+        "body": "Campaigns send through your own provider. Seshna holds no sending account for you."
+      }
+    ],
+    "connects": {
+      "title": "From an audience to new leads",
+      "steps": [
+        "CRM holds the contacts and their consent",
+        "Your team builds an email and picks a saved audience",
+        "Sesh checks the campaign and a person approves the send",
+        "The email goes out through your own provider",
+        "Replies reach the Inbox and new leads enter CRM"
+      ]
+    }
+  },
+  "ar": {
+    "metaTitle": "حملات البريد الإلكتروني: اختبار A/B وموافقة العملاء",
+    "metaDescription": "أنشئ حملتك، وأرسلها لمن وافق على استلامها فقط، وجرّب عنوانين، وتابع النتائج. يتم الإرسال من مزوّد بريدك أنت.",
+    "eyebrow": "حملات البريد الإلكتروني",
+    "h1": "كيف أوصل عرضي للعملاء المناسبين وأعرف ما ينجح؟",
+    "answer": "يبني فريقك الرسالة في <bdi>Seshna</bdi>، ويختار جمهورا وافق على استلام التسويق، ويجرّب عنوانين، ثم يرسل من مزوّد بريدك أنت. ولا تخرج أي حملة قبل أن يعتمدها شخص.",
+    "seshDemo": {
+      "request": "راجع حملة العيد قبل أن أرسلها.",
+      "reply": "جمهور الحملة 1,840 جهة اتصال وافقت على استلام البريد، بعد استبعاد 62 ألغوا اشتراكهم. نطاق الإرسال اجتاز الفحوص. سيصل كل عنوان إلى 92 شخصا في الاختبار، ثم يُرسل العنوان الفائز إلى الـ 1,656 الباقين.",
+      "draft": [
+        {
+          "label": "جهات الاتصال المطابقة لعوامل التصفية",
+          "value": "1,902"
+        },
+        {
+          "label": "المستبعدون: ألغوا الاشتراك أو لم يوافقوا",
+          "value": "62"
+        },
+        {
+          "label": "جمهور الحملة",
+          "value": "1,840"
+        },
+        {
+          "label": "الاختبار: العنوانان A وB، 92 شخصا لكل عنوان",
+          "value": "184"
+        },
+        {
+          "label": "العنوان الفائز يصل إلى الباقين",
+          "value": "1,656"
+        }
+      ],
+      "approves": "أنت من يعتمد نص الرسائل كما ستصل إلى العملاء، وأنت من يعتمد الإرسال بعد تأكيد هويتك من جديد. يراجع <bdi>Sesh</bdi> ويشرح لك، أما كتابة الحملة واختيار المستلمين والإرسال فليست من عمله أبدا."
+    },
+    "threeSteps": {
+      "aiDrafts": "يراجع <bdi>Sesh</bdi> حملتك قبل الإرسال، ويشرح لك النتائج بلغة بسيطة، ويجيب عن أسئلتك حول الجمهور. لا يكتب الحملة، ولا يختار المستلمين، ولا يرسل.",
+      "codeComputes": "يبني الكود الجمهور من عوامل التصفية التي حفظتها، ويستبعد من ألغوا الاشتراك ومن لم يوافقوا، ويقسّم الاختبار، ثم يحسب التسليم وإلغاءات الاشتراك، ويحسب الفتح والنقر أيضا حيث يُسمح بذلك.",
+      "personApproves": "يبني فريقك الرسالة والجمهور، ثم يعتمد شخص نص الرسائل كما ستُرسل وقرار الإرسال، بعد تحقق جديد من هويته."
+    },
+    "countries": {
+      "SA": "تصل الرسائل العربية مرتبة من اليمين إلى اليسار، وتظهر الأسعار بالريال (SAR) مع ضريبة القيمة المضافة 15%، ولا إرسال دون موافقة مسبقة.",
+      "AE": "تصل الرسائل العربية مرتبة من اليمين إلى اليسار، وتظهر الأسعار بالدرهم (AED) مع ضريبة القيمة المضافة 5%، ولا إرسال دون موافقة مسبقة.",
+      "EG": "تصل الرسائل العربية مرتبة من اليمين إلى اليسار، وتظهر الأسعار بالجنيه (EGP) مع ضريبة القيمة المضافة 14%، ولا إرسال دون موافقة مسبقة.",
+      "QA": "تصل الرسائل العربية مرتبة من اليمين إلى اليسار، وتظهر الأسعار بالريال القطري (QAR) دون ضريبة قيمة مضافة، ولا إرسال دون موافقة مسبقة."
+    },
+    "worksWith": [
+      "crm",
+      "marketing-automation",
+      "storefront",
+      "sales",
+      "inbox"
+    ],
+    "sampleOutput": {
+      "title": "نتائج عرض العيد (بيانات توضيحية)",
+      "rows": [
+        {
+          "label": "رسائل مرسلة",
+          "value": "1,840"
+        },
+        {
+          "label": "رسائل وصلت",
+          "value": "1,812"
+        },
+        {
+          "label": "رسائل مرتدة",
+          "value": "28"
+        },
+        {
+          "label": "إلغاءات الاشتراك",
+          "value": "9"
+        },
+        {
+          "label": "العنوان الفائز",
+          "value": "A"
+        },
+        {
+          "label": "التتبع",
+          "value": "متوقف ما لم تسمح به الموافقة"
+        }
+      ]
+    },
+    "controls": [
+      "تسجّل كل حملة من أنشأها ومن اعتمدها، مع الجمهور والرسائل كما أُرسلت تماما.",
+      "فريق التسويق يبني الحملات، أما اعتماد الإرسال وتصدير قوائم جهات الاتصال فمقصوران على الأدوار التي تحددها.",
+      "لا يخرج أي إرسال دون اعتماد وتحقق جديد من الهوية، ويُنفَّذ إلغاء الاشتراك تلقائيا."
+    ],
+    "faq": [
+      {
+        "q": "هل أستطيع إرسال حملاتي من مزوّد البريد الذي أستخدمه؟",
+        "a": "نعم. اربط مزوّدك مرة واحدة، وجهّز نطاق الإرسال. يرسل <bdi>Seshna</bdi> من خلاله، فتبقى سمعة إرسالك ملكا لك."
+      },
+      {
+        "q": "من يحق لي أن أراسله بالعروض التسويقية؟",
+        "a": "كل من منح موافقة تسويقية فقط. استيراد القوائم أو رفع جدول بيانات لا ينشئ موافقة، وفي كل رسالة رابط لإلغاء الاشتراك."
+      },
+      {
+        "q": "ما هو اختبار A/B؟",
+        "a": "ترسل نسختين إلى مجموعتين صغيرتين، فتصل النسخة الأفضل أداء إلى بقية الجمهور. يحسب <bdi>Seshna</bdi> النتيجة، وتعتمد أنت النسخة الفائزة."
+      },
+      {
+        "q": "هل يكتب الذكاء الاصطناعي حملتي ويختار جمهورها؟",
+        "a": "لا. فريقك يكتب الحملة ويختار الجمهور من عوامل التصفية المحفوظة. ودور <bdi>Sesh</bdi> أن يراجع الإعداد ويشرح النتائج."
+      },
+      {
+        "q": "هل أعرف من فتح الرسالة ومن نقر على رابط فيها؟",
+        "a": "تتبّع الفتح والنقر متوقف في الأصل، ولا يعمل إلا حيث تسمح الموافقة. أما التسليم وإلغاءات الاشتراك فتُحسب دائما."
+      },
+      {
+        "q": "هل يرسل <bdi>Seshna</bdi> فواتيري بالبريد أيضا؟",
+        "a": "نعم، كرسائل معاملات عبر مزوّدك، دون تتبع ودون أي محتوى تسويقي."
+      }
+    ],
+    "features": [
+      {
+        "icon": "mail",
+        "title": "إنشاء الرسائل",
+        "body": "يصمّم فريقك رسائل الحملات من قوالب جاهزة، بالعربية والإنجليزية."
+      },
+      {
+        "icon": "filter",
+        "title": "جماهير محفوظة",
+        "body": "احفظ جمهورا من العملاء المحتملين أو جهات الاتصال أو العملاء، وحدّد له ما يصل إلى عشرة عوامل تصفية."
+      },
+      {
+        "icon": "shield-check",
+        "title": "لمن وافق فقط",
+        "body": "لا تصل الحملة إلا إلى من وافق على التسويق في هذه القناة وهذه الدولة."
+      },
+      {
+        "icon": "user-minus",
+        "title": "إلغاء الاشتراك مدمج",
+        "body": "في كل رسالة تسويقية رابط إلغاء اشتراك بنقرة واحدة، وكلمة الإيقاف (STOP) تنهي التسويق في كل القنوات."
+      },
+      {
+        "icon": "split",
+        "title": "اختبار عنوانين",
+        "body": "جرّب عنوانين على جزء من الجمهور، ثم أرسل الأفضل إلى البقية."
+      },
+      {
+        "icon": "calendar-clock",
+        "title": "جدولة الإرسال",
+        "body": "حدّد موعد الإرسال. وقبل ذلك يعتمد شخص قائمة الرسائل كما ستُرسل."
+      },
+      {
+        "icon": "badge-check",
+        "title": "فحص النطاق قبل الإرسال",
+        "body": "لا تخرج أي رسالة قبل أن يجتاز نطاق الإرسال فحوص SPF وDKIM وDMARC."
+      },
+      {
+        "icon": "ban",
+        "title": "قائمة الاستبعاد",
+        "body": "من ألغى اشتراكه يبقى مستبعدا. نحفظ بياناته كقيم تجزئة بمفتاح (keyed hash)، ولا يعيده أي استيراد إلى القائمة."
+      },
+      {
+        "icon": "bar-chart-3",
+        "title": "نتائج بلغة واضحة",
+        "body": "الوصول، ونسبة الموافقة، وإلغاءات الاشتراك، والتسليم، والعملاء المحتملون القادمون من الحملات، ويشرحها لك <bdi>Sesh</bdi>."
+      },
+      {
+        "icon": "send",
+        "title": "مزوّد بريدك أنت",
+        "body": "تُرسل الحملات من مزوّدك أنت، ولا يحتفظ <bdi>Seshna</bdi> بحساب إرسال باسمك."
+      }
+    ],
+    "connects": {
+      "title": "من الجمهور إلى عملاء محتملين جدد",
+      "steps": [
+        "تحفظ إدارة علاقات العملاء (CRM) جهات الاتصال وموافقاتهم",
+        "يبني فريقك الرسالة ويختار جمهورا محفوظا",
+        "يراجع <bdi>Sesh</bdi> الحملة، ويعتمد شخص الإرسال",
+        "تخرج الرسالة من مزوّد بريدك أنت",
+        "تصل الردود إلى صندوق الوارد، ويدخل العملاء المحتملون الجدد إلى إدارة علاقات العملاء"
+      ]
+    }
+  }
+}

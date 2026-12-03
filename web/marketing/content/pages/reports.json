@@ -1,0 +1,345 @@
+{
+  "slug": "reports",
+  "en": {
+    "metaTitle": "Owner dashboard: cash, sales and dues at a glance",
+    "metaDescription": "See cash, sales, overdue invoices and stock value in one screen. Every figure comes from code and opens the entries behind it.",
+    "eyebrow": "Reports",
+    "h1": "How is my business doing right now?",
+    "answer": "Seshna shows cash, sales, overdue invoices, bills due and stock value on one owner dashboard, and every number opens the entries behind it.",
+    "seshDemo": {
+      "request": "How is cash this month compared with last month, and who owes me the most?",
+      "reply": "Cash is up SAR 34,600. Overdue invoices total SAR 126,900, and 3 customers make up most of it. Want a reminder drafted for each?",
+      "draft": [
+        {
+          "label": "Cash on hand",
+          "value": "214,600.00"
+        },
+        {
+          "label": "Cash last month",
+          "value": "180,000.00"
+        },
+        {
+          "label": "Change",
+          "value": "+34,600.00"
+        },
+        {
+          "label": "Overdue receivables",
+          "value": "126,900.00"
+        }
+      ],
+      "approves": "You approve the reminders Sesh drafts. The figures above come from the ledger, not from the AI."
+    },
+    "threeSteps": {
+      "aiDrafts": "Sesh explains a number in plain words, spots what moved and drafts the follow-up.",
+      "codeComputes": "Every figure is calculated by code from posted entries through one metric list, so the same number reads the same everywhere.",
+      "personApproves": "You decide what to act on. Reminders and exports go out only after approval."
+    },
+    "countries": {
+      "SA": "Dashboards show SAR with VAT at 15% separated; zakat figures sit with the accountant view.",
+      "AE": "Dashboards show AED with VAT at 5% separated; corporate tax figures sit with the accountant view.",
+      "EG": "Dashboards show EGP with VAT at 14% separated, and read right to left in Arabic.",
+      "QA": "Dashboards show QAR with no VAT line; the layout works the same in Arabic and English."
+    },
+    "worksWith": [
+      "accounting",
+      "sales",
+      "purchasing",
+      "inventory",
+      "payments",
+      "banking"
+    ],
+    "sampleOutput": {
+      "title": "Owner dashboard, 15 March (synthetic)",
+      "rows": [
+        {
+          "label": "Cash on hand",
+          "value": "214,600.00"
+        },
+        {
+          "label": "Sales this month",
+          "value": "318,400.00"
+        },
+        {
+          "label": "Overdue receivables",
+          "value": "126,900.00"
+        },
+        {
+          "label": "Bills due in 7 days",
+          "value": "41,250.00"
+        },
+        {
+          "label": "Stock value",
+          "value": "402,150.00"
+        },
+        {
+          "label": "Approvals waiting",
+          "value": "5"
+        }
+      ]
+    },
+    "controls": [
+      "Each figure links to its source entries and keeps a log of who opened or exported it.",
+      "Role views limit who sees profit, payroll or a single branch.",
+      "Exports and scheduled reports are logged, and scheduled sends wait for approval."
+    ],
+    "faq": [
+      {
+        "q": "What should an owner dashboard show?",
+        "a": "Cash, sales, overdue invoices, bills due, stock value and what waits for your approval. Seshna puts these on one screen."
+      },
+      {
+        "q": "Where do the numbers come from?",
+        "a": "From code reading your posted entries. The AI explains a figure but never calculates it."
+      },
+      {
+        "q": "Can I see a single branch or company?",
+        "a": "Yes. Roles and scopes decide what each person sees, so a branch manager sees only their branch."
+      },
+      {
+        "q": "Can I ask questions in plain language?",
+        "a": "Yes, in Arabic or English. Sesh answers from the same figures and links to the entries behind them."
+      },
+      {
+        "q": "Can my accountant see more than I do?",
+        "a": "If you choose, yes. The accountant view adds ageing, VAT and bank status, and your role view stays simpler."
+      },
+      {
+        "q": "Can I export or schedule reports?",
+        "a": "Yes. Exports are logged, and a scheduled report to someone outside the company waits for your approval."
+      }
+    ],
+    "features": [
+      {
+        "icon": "layout-dashboard",
+        "title": "Owner dashboard",
+        "body": "Cash, sales, overdue invoices, bills due, stock value and waiting approvals on one screen."
+      },
+      {
+        "icon": "message-circle-question",
+        "title": "Ask in plain language",
+        "body": "Ask \"how much do customers owe me?\" in Arabic or English and get the figure with its source."
+      },
+      {
+        "icon": "search",
+        "title": "Every number opens its entries",
+        "body": "Click a figure to see the entries behind it. Nothing is a black box."
+      },
+      {
+        "icon": "users",
+        "title": "Dashboards by role",
+        "body": "Sales, purchasing, warehouse, HR and accounting each get a view of their own."
+      },
+      {
+        "icon": "download",
+        "title": "Export and schedule",
+        "body": "Run, export and schedule reports. A scheduled send outside the company waits for approval."
+      },
+      {
+        "icon": "pie-chart",
+        "title": "Sales and margin",
+        "body": "Sales and margin by customer, item, branch and month, from the same records as the ledger."
+      },
+      {
+        "icon": "clock",
+        "title": "Ageing of dues",
+        "body": "Receivables and payables by age, with the oldest items first."
+      },
+      {
+        "icon": "table",
+        "title": "View as table",
+        "body": "Every chart has a table view, and colour is never the only cue."
+      },
+      {
+        "icon": "lock",
+        "title": "Role and branch scopes",
+        "body": "A branch manager sees their branch. Profit and payroll show only to the roles you choose."
+      },
+      {
+        "icon": "building-2",
+        "title": "One branch or the company",
+        "body": "Switch between a single branch and the whole company when your role allows."
+      }
+    ],
+    "connects": {
+      "title": "From every module to one view",
+      "steps": [
+        "Sales, Purchasing and Inventory post their documents",
+        "HR and Projects add hours and payroll cost",
+        "Accounting totals the entries",
+        "Reports turns them into the owner dashboard",
+        "You ask Sesh a question and open the entries behind the answer"
+      ]
+    }
+  },
+  "ar": {
+    "metaTitle": "لوحة متابعة المالك: النقد والمبيعات والمستحقات في شاشة واحدة",
+    "metaDescription": "تابع النقد والمبيعات والفواتير المتأخرة وقيمة المخزون من شاشة واحدة. الكود يحسب كل رقم، ويمكنك فتح القيود التي بُني عليها.",
+    "eyebrow": "التقارير",
+    "h1": "كيف حال شركتك اليوم؟",
+    "answer": "في لوحة واحدة للمالك يجد صاحب العمل النقد والمبيعات والفواتير المتأخرة ومستحقات الموردين وقيمة المخزون. ويفتح <bdi>Seshna</bdi> أمامك القيود التي يقوم عليها كل رقم.",
+    "seshDemo": {
+      "request": "كيف حال النقد هذا الشهر مقارنة بالماضي، ومن أكثر عميل متأخر في السداد؟",
+      "reply": "ارتفع النقد بمقدار 34,600 ريال. والفواتير المتأخرة تبلغ 126,900 ريال، ومعظمها على 3 عملاء. هل أُعدّ لك مسودة تذكير لكل واحد منهم؟",
+      "draft": [
+        {
+          "label": "النقد المتوفر",
+          "value": "214,600.00"
+        },
+        {
+          "label": "النقد في الشهر الماضي",
+          "value": "180,000.00"
+        },
+        {
+          "label": "التغيّر",
+          "value": "+34,600.00"
+        },
+        {
+          "label": "ذمم مدينة متأخرة",
+          "value": "126,900.00"
+        }
+      ],
+      "approves": "أنت تعتمد التذكيرات التي يُعدّ <bdi>Sesh</bdi> مسوداتها. أما الأرقام أعلاه فمصدرها الدفتر، لا الذكاء الاصطناعي."
+    },
+    "threeSteps": {
+      "aiDrafts": "يشرح لك <bdi>Sesh</bdi> أي رقم بكلمات واضحة، وينبّهك إلى ما تغيّر، ويُعدّ مسودة المتابعة.",
+      "codeComputes": "يحسب الكود كل رقم من القيود المرحّلة وفق قائمة مقاييس واحدة، فتجد الرقم نفسه في كل شاشة.",
+      "personApproves": "القرار لك. لا يخرج تذكير ولا تصدير إلا بعد اعتمادك."
+    },
+    "countries": {
+      "SA": "تعرض اللوحات المبالغ بالريال السعودي مع بند مستقل لضريبة القيمة المضافة 15%، وتجد أرقام الزكاة في عرض المحاسب.",
+      "AE": "تعرض اللوحات المبالغ بالدرهم مع بند مستقل لضريبة القيمة المضافة 5%، وتجد أرقام ضريبة الشركات في عرض المحاسب.",
+      "EG": "تعرض اللوحات المبالغ بالجنيه مع بند مستقل لضريبة القيمة المضافة 14%، وتُعرض بالعربية من اليمين إلى اليسار.",
+      "QA": "تعرض اللوحات المبالغ بالريال القطري دون بند ضريبة، ويبقى التصميم نفسه بالعربية والإنجليزية."
+    },
+    "worksWith": [
+      "accounting",
+      "sales",
+      "purchasing",
+      "inventory",
+      "payments",
+      "banking"
+    ],
+    "sampleOutput": {
+      "title": "لوحة متابعة المالك في 15 مارس (بيانات توضيحية)",
+      "rows": [
+        {
+          "label": "النقد المتوفر",
+          "value": "214,600.00"
+        },
+        {
+          "label": "مبيعات الشهر",
+          "value": "318,400.00"
+        },
+        {
+          "label": "ذمم مدينة متأخرة",
+          "value": "126,900.00"
+        },
+        {
+          "label": "مستحقات موردين خلال 7 أيام",
+          "value": "41,250.00"
+        },
+        {
+          "label": "قيمة المخزون",
+          "value": "402,150.00"
+        },
+        {
+          "label": "اعتمادات في الانتظار",
+          "value": "5"
+        }
+      ]
+    },
+    "controls": [
+      "كل رقم مرتبط بقيوده الأصلية، ويُسجَّل من فتحه أو صدّره.",
+      "تحدد عروض الأدوار من يطّلع على الأرباح أو الرواتب أو على فرع بعينه.",
+      "يُسجَّل كل تصدير وكل تقرير مجدول، ولا يُرسَل التقرير المجدول إلا بعد الاعتماد."
+    ],
+    "faq": [
+      {
+        "q": "ما الذي يجب أن أجده في لوحة المالك؟",
+        "a": "النقد، والمبيعات، والفواتير المتأخرة، ومستحقات الموردين، وقيمة المخزون، وما ينتظر اعتمادك. يجمعها <bdi>Seshna</bdi> في شاشة واحدة."
+      },
+      {
+        "q": "من أين تأتي هذه الأرقام؟",
+        "a": "يحسبها الكود من قيودك المرحّلة. أما الذكاء الاصطناعي فيشرح الرقم فقط، ولا يحسبه أبدا."
+      },
+      {
+        "q": "هل أستطيع رؤية فرع واحد أو شركة واحدة فقط؟",
+        "a": "نعم. الأدوار والنطاقات تحدد ما يراه كل شخص، فمدير الفرع لا يرى إلا فرعه."
+      },
+      {
+        "q": "هل أسأل بلغتي العادية؟",
+        "a": "نعم، بالعربية أو الإنجليزية. يجيبك <bdi>Sesh</bdi> من الأرقام نفسها، ويرشدك إلى القيود التي تقوم عليها."
+      },
+      {
+        "q": "هل يرى المحاسب أكثر مما أراه؟",
+        "a": "إذا أردت ذلك، نعم. يضيف عرض المحاسب أعمار الديون والضريبة وحالة البنك، ويبقى عرضك أنت أبسط."
+      },
+      {
+        "q": "هل أصدّر التقارير أو أجدول إرسالها؟",
+        "a": "نعم. يُسجَّل كل تصدير، وأي تقرير مجدول يُرسل إلى شخص خارج الشركة ينتظر اعتمادك."
+      }
+    ],
+    "features": [
+      {
+        "icon": "layout-dashboard",
+        "title": "لوحة متابعة المالك",
+        "body": "النقد والمبيعات والفواتير المتأخرة ومستحقات الموردين وقيمة المخزون والاعتمادات المنتظرة، كلها في شاشة واحدة."
+      },
+      {
+        "icon": "message-circle-question",
+        "title": "اسأل بلغتك",
+        "body": "اسأل «كم يدين لي العملاء؟» بالعربية أو الإنجليزية، فتصلك الإجابة بالرقم ومصدره."
+      },
+      {
+        "icon": "search",
+        "title": "كل رقم يفتح قيوده",
+        "body": "اضغط على أي رقم لترى القيود التي بُني عليها. لا شيء مخفي عنك."
+      },
+      {
+        "icon": "users",
+        "title": "لوحات متابعة حسب الدور",
+        "body": "لكل قسم عرضه الخاص: المبيعات، والمشتريات، والمستودع، والموارد البشرية، والمحاسبة."
+      },
+      {
+        "icon": "download",
+        "title": "تصدير وجدولة",
+        "body": "شغّل التقارير وصدّرها وجدول إرسالها. وأي إرسال مجدول إلى خارج الشركة ينتظر اعتمادك."
+      },
+      {
+        "icon": "pie-chart",
+        "title": "المبيعات والهامش",
+        "body": "المبيعات والهامش حسب العميل والصنف والفرع والشهر، من السجلات نفسها التي يقوم عليها الدفتر."
+      },
+      {
+        "icon": "clock",
+        "title": "أعمار الذمم",
+        "body": "الذمم المدينة والدائنة مرتبة حسب مدة التأخر، وفي أولها الأقدم."
+      },
+      {
+        "icon": "table",
+        "title": "عرض في جدول",
+        "body": "لكل رسم بياني عرض في جدول، ولا يقتصر المعنى على اللون وحده."
+      },
+      {
+        "icon": "lock",
+        "title": "نطاقات الدور والفرع",
+        "body": "يرى مدير الفرع فرعه فقط، ولا تظهر الأرباح والرواتب إلا للأدوار التي تختارها."
+      },
+      {
+        "icon": "building-2",
+        "title": "فرع واحد أو الشركة كلها",
+        "body": "انتقل بين فرع واحد والشركة بأكملها متى سمح بذلك دورك."
+      }
+    ],
+    "connects": {
+      "title": "من كل وحدة إلى شاشة واحدة",
+      "steps": [
+        "ترحّل المبيعات والمشتريات والمخزون مستنداتها",
+        "تضيف الموارد البشرية والمشاريع الساعات وتكلفة الرواتب",
+        "تجمع المحاسبة القيود",
+        "تحوّلها التقارير إلى لوحة متابعة المالك",
+        "تسأل <bdi>Sesh</bdi> وتفتح القيود التي بُني عليها الجواب"
+      ]
+    }
+  }
+}

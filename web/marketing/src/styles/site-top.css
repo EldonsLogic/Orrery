@@ -1,0 +1,16 @@
+/* Back-to-top button: round, quiet, brand-tinted; sits above page content at the inline-end bottom corner. */
+.s-top {
+  position: fixed; z-index: 40; inset-block-end: 1.5rem; inset-inline-end: 1.5rem;
+  inline-size: 2.75rem; block-size: 2.75rem; display: grid; place-items: center;
+  border: 1px solid color-mix(in srgb, var(--color-primary) 30%, var(--site-line, var(--color-text))); border-radius: 50%;
+  background: color-mix(in srgb, var(--color-surface) 88%, transparent); color: var(--color-primary);
+  backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
+  box-shadow: 0 8px 24px color-mix(in srgb, var(--color-primary) 14%, transparent);
+  cursor: pointer; opacity: 0; transform: translateY(0.5rem); pointer-events: none;
+  transition: opacity var(--motion-slow) var(--motion-ease), transform var(--motion-slow) var(--motion-ease), background var(--motion-fast) var(--motion-ease);
+}
+.s-top[data-shown='true'] { opacity: 1; transform: none; pointer-events: auto; }
+.s-top:hover { background: var(--color-primary); color: var(--color-primary-label, var(--color-surface)); }
+.s-top:focus-visible { outline: var(--focus-ring-width) solid var(--color-primary); outline-offset: var(--focus-ring-offset); }
+@media (max-width: 40rem) { .s-top { inset-block-end: 1rem; inset-inline-end: 1rem; inline-size: 2.5rem; block-size: 2.5rem; } }
+@media (prefers-reduced-motion: reduce) { .s-top { transition: none; transform: none; } }

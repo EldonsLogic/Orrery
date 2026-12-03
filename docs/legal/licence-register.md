@@ -64,6 +64,7 @@ npm completeness: the `pnpm licenses list --json` report is checked against `web
 | isaacs | `@isaacs/*` | `BlueOak-1.0.0` | Build and lint tooling in `web/` | Permissive, notice-only; not shipped to browsers. |
 | argparse (npm) | `argparse` | `Python-2.0` (PSF) | ESLint's YAML loader in `web/` | Permissive; dev tooling only. |
 | caniuse-lite | `caniuse-lite` | `CC-BY-4.0` | Browser-support data read at build time | Data with attribution only; not shipped. |
+| csstools-color-helpers | `@csstools/color-helpers` | `MIT-0` | Transitive dependency of `jsdom` (web unit tests, WEB-027) | MIT-0 is MIT without the attribution condition, so it is more permissive than MIT; dev and test tooling only, not shipped. |
 
 ### 1e. Python packages recorded for the licence scanner (QA-027)
 

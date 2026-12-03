@@ -16,7 +16,7 @@ from html import escape
 from pathlib import Path
 
 CATALOG_PATH = Path(__file__).resolve().parents[3] / "contracts" / "tool-api-error-catalog.json"
-CLASSES = {"guard_failed", "conflict", "engine_error", "invalid_arguments", "permission_denied"}
+CLASSES = {"guard_failed", "conflict", "engine_error", "invalid_arguments", "permission_denied", "chat"}
 SLOT_TYPES = {"string", "integer", "decimal_string", "id", "date"}
 LOCALES = ("en", "ar")
 ID_RE = re.compile(r"^[a-z][a-z0-9_]{2,47}$")
@@ -127,6 +127,8 @@ def build_error(code, params, catalog: dict, correlation_id: str | None = None) 
     """Contract error object with a `domain` block, or `internal_error` if code or params are not valid."""
     entry = _entry(catalog, code) if isinstance(code, str) else None
     if entry is None or not isinstance(params, dict):
+        return internal_error(correlation_id)
+    if entry["class"] == "chat":  # chat-level codes (catalog 0.3.0) are not Tool API domain errors; chat renders them
         return internal_error(correlation_id)
     slots = entry["params"]
     if set(params) != set(slots) or not all(_valid_value(slots[k], v) for k, v in params.items()):

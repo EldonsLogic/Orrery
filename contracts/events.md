@@ -1,6 +1,6 @@
 # Event stream
 
-Version: 0.1.0
+Version: 0.2.0
 Status: draft
 Owner: eldon
 
@@ -66,7 +66,18 @@ Naming `<domain>.<past_tense_verb>`.
 | `data.exported`, `data.deleted`, `tenant.state_changed` | Tenant lifecycle |
 
 ### Agent events
-`agent.run_started`, `agent.tool_proposed`, `agent.run_completed`, `agent.run_failed`, `agent.budget_exceeded`, `agent.output_flagged` (injection or policy filter hit), `chat.turn_completed` (data: mode discover/ask/act/change, latency, token counts, no content), `memory.written`, `memory.expired`, `eval.regression_detected` (platform-level, not tenant).
+`agent.run_started`, `agent.tool_proposed`, `agent.run_completed`, `agent.run_failed`, `agent.budget_exceeded`, `agent.output_flagged` (injection or policy filter hit), `chat.turn_completed` (data: mode discover/ask/act/change, latency, token counts, no content), `chat.message_received` and `chat.message_sent` (data: hash and length only, never the body), `chat.rate_limited` (data: kind, reason, `retry_after_s`; first refusal per key only), `memory.written`, `memory.expired`, `memory.read`, `memory.listed`, `memory.confirmed`, `memory.deleted`, `memory.erased`, `memory.tenant_erased`, `memory.write_quarantined` (memory events carry ids, counts and reason codes, never memory content; every memory action is an event, 0.2.0, Q-262, Q-390), `eval.regression_detected` (platform-level, not tenant).
+
+### Component request events (0.2.0, Q-424)
+Tenant-scoped audit events for the component-request lifecycle (the platform-level `component.request_created` and `component.request_reviewed` below stay for the library queue). Data carries the request id, the record digest and reason codes, never request text.
+| Type | When |
+|---|---|
+| `component_request.created` | A gap analysis stored a request |
+| `component_request.approved`, `component_request.rejected` | A reviewer decided (the approval record is re-verified by digest before use) |
+| `component_request.superseded` | A later gap-analysis run found the component in the library; `data.superseded_by` is the component id and version. Nobody edits the record |
+
+### Amendment relationship (0.2.0, Q-308)
+There is no `amended` type. The replacement of a cancelled record is `<entity>.created` with `data.amended_from_id` set to the cancelled record's surrogate subject id (`rec_` plus a ULID). It is never an engine record name (ADR-0016). The mapping from engine record to surrogate id stays internal to the adapter.
 
 ### Metering events
 Cheap, high-volume, aggregated by Part 5 into usage records.

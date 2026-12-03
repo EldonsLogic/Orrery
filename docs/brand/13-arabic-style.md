@@ -40,6 +40,7 @@ All Seshna Arabic (website, product, emails, documents) is written in **clear, s
 |---|---|
 | Blueprint | المخطط |
 | module | وحدة (pl. وحدات) |
+| code (as in "code computes the numbers") | الكود (masculine: يحسب الكود، الكود يحسب) |
 | set up | يُجهّز / إعداد |
 | draft (noun / verb) | مسودة / يُعدّ مسودة |
 | approve, approval | يعتمد، اعتماد |

@@ -25,7 +25,7 @@ ADD_KIND = {"locations": "location.upsert", "components": "component.enable", "e
             "roles": "role.upsert", "workflows": "workflow.upsert", "approvals": "approval.upsert",
             "reports": "report.upsert"}
 SETTINGS_SECTIONS = ("company", "compliance")
-I18N_SETTINGS = ("defaultLocale", "labelOverrides")  # labelOverrides: open question 3
+I18N_SETTINGS = ("defaultLocale", "labelOverrides")  # contract 9.3 (ADR-0057 Q-52)
 # Contract 9.3 "Skipped": first pointer segment -> reason.
 SKIP = {"meta": "meta", "branding": "branding", "integrations": "integration", "provenance": "provenance"}
 KEYED_COLLECTIONS = tuple(ADD_KIND) + ("integrations",)
@@ -81,8 +81,9 @@ def steps_from_ops(ops: list[dict]) -> tuple[list[dict], list[dict], list[Issue]
         else:
             issues.append(Issue("CMP-ART-001", pointer, "no compile rule covers this Blueprint operation"))
     # Contract 9.4 orders by (phase, pointer, kind); several settings.set steps share one subject pointer, so the
-    # property breaks the tie (open question 2).
-    steps.sort(key=lambda s: (s["phase"], s["pointer"], s["kind"], s["params"].get("property", "")))
+    # property breaks the tie (ADR-0057 Q-51).
+    steps.sort(key=lambda s: (s["phase"], s["pointer"], s["kind"],
+                              s["params"]["property"] if s["kind"] == "settings.set" else ""))
     for i, s in enumerate(steps, 1):
         s["seq"] = i
     skipped.sort(key=lambda s: s["pointer"])
@@ -92,7 +93,8 @@ def steps_from_ops(ops: list[dict]) -> tuple[list[dict], list[dict], list[Issue]
 def post_conditions(steps: list[dict], target: dict) -> list[dict]:
     """At least one check per step subject (9.7), using only ids and counts, never properties the adapter may not
     export (15.2): `exists` per subject (`quarantined` or `disabled` for a removal), `count_equals` per top-level
-    collection, `order_equals` for the fields and states of entities and workflows a step touches."""
+    collection, `order_equals` for the fields and states of entities and workflows a step touches, and for the options
+    of a field an option step touches."""
     rows: dict[tuple, dict] = {}
     for s in steps:
         check = "quarantined" if s["kind"].endswith(".quarantine") else "disabled" if s["kind"].endswith(".disable") \
@@ -109,10 +111,28 @@ def post_conditions(steps: list[dict], target: dict) -> list[dict]:
             if keys and any(s["pointer"] == own or s["pointer"].startswith(own + "/") for s in steps):
                 pointer = f"/{section}/{_esc(node['id'])}/{child}"
                 rows[(pointer, "order_equals")] = {"check": "order_equals", "pointer": pointer, "expected": keys}
+    for s in steps:  # option order (keyed by `value`) for every option list an option step touches
+        if s["kind"].startswith("option."):
+            pointer = s["pointer"] if s["kind"] == "option.reorder" else s["pointer"].rsplit("/", 1)[0]
+            node = _options(target, pointer)
+            if node is not None:
+                rows[(pointer, "order_equals")] = {"check": "order_equals", "pointer": pointer,
+                                                   "expected": [o["value"] for o in node]}
     out = []
     for i, key in enumerate(sorted(rows), 1):
         out.append({"id": f"pc_{i:03d}", **rows[key]})
     return out
+
+
+def _options(doc: dict, pointer: str) -> list | None:
+    """The option list at /entities/{e}/fields/{f}/options in `doc`, or None."""
+    segs = [p.replace("~1", "/").replace("~0", "~") for p in pointer.split("/")[1:]]
+    if len(segs) != 5 or segs[0] != "entities" or segs[2] != "fields" or segs[4] != "options":
+        return None
+    ent = next((e for e in doc.get("entities", []) if e.get("id") == segs[1]), {})
+    fld = next((f for f in ent.get("fields", []) if f.get("id") == segs[3]), {})
+    opts = fld.get("options")
+    return opts if isinstance(opts, list) else None
 
 
 def ledger_or_tax_subjects(steps: list[dict], resolved: dict[str, dict]) -> bool:
@@ -136,3 +156,14 @@ def risk(diff_risk: dict, steps: list[dict], ledger_or_tax: bool) -> dict:
     out["requiresTeamReview"] = bool(out["touchesCompliance"]) or ledger_or_tax
     out["irreversibleSteps"] = sum(1 for s in steps if not s["reversible"])
     return out
+
+
+def duplicate_step_keys(steps: list[dict]) -> list[tuple]:
+    """Uniqueness keys used by more than one step (contract 9.4): (kind, pointer); settings.set adds params.property."""
+    seen, dup = set(), []
+    for s in steps:
+        key = (s["kind"], s["pointer"]) + ((s["params"].get("property"),) if s["kind"] == "settings.set" else ())
+        if key in seen and key not in dup:
+            dup.append(key)
+        seen.add(key)
+    return dup

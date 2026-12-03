@@ -10,7 +10,8 @@
     "check:rtl": "node scripts/check-rtl-css.mjs",
     "typecheck": "pnpm tokens && pnpm -r typecheck",
     "test": "node --test scripts/ && vitest run",
-    "build": "pnpm tokens && pnpm -r build"
+    "build": "pnpm tokens && pnpm -r build",
+    "check:bundles": "node scripts/check-bundle-engine-gpl.mjs"
   },
   "devDependencies": {
     "@eslint/js": "9.39.5",

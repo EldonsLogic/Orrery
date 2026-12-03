@@ -1,6 +1,6 @@
 # Country pack store: publish record, index and pin
 
-Version: 0.4.0
+Version: 0.5.0
 Status: draft (ADR-0071 Proposed, PR #344 under review)
 Owner: eldon (publisher, CMP-038); consumer: partner (loader, CMP-039)
 
@@ -12,9 +12,11 @@ The shared formats between the staff pack publishing workflow (CMP-038) and the 
 | Country index (payload of a `cpi1.` envelope, `typ: country_pack_index`) | [country-pack-index.schema.json](country-pack-index.schema.json) | CMP-038 | loader |
 | Change record (withdrawal, floor raise, follow-up closure; listed in the index by id, kind and sha256) | [country-pack-change-record.schema.json](country-pack-change-record.schema.json) | CMP-038 | loader (CMP-039 must read it) |
 | Tenant pin (`typ: country_pack_pin`) | [country-pack-pin.schema.json](country-pack-pin.schema.json) | tenant registry (control plane) | loader, through `PinSource` |
+| Tenant registry row (`typ: country_pack_registry_row`): site class, rollout cohort, current pin | [country-pack-registry-row.schema.json](country-pack-registry-row.schema.json) | control plane (CMP-047) | loader, through `PinSource` |
+| Country floor (`typ: country_pack_floor`): the registry's `minIndexSeq` | [country-pack-floor.schema.json](country-pack-floor.schema.json) | control plane (CMP-047) | loader, through `PinSource` |
 | Shared field formats | [country-pack-common.schema.json](country-pack-common.schema.json) | - | - |
 
-Examples: `examples/country-pack-{record,index,pin}-*.json` must validate; `examples/invalid/country-pack-*.json` must fail (both checked by `scripts/check_contracts.py`). Rules JSON Schema cannot express are listed in each schema's `x-validator-rules`; the record-local ones have a reference check in [tests/test_country_pack_contracts.py](tests/test_country_pack_contracts.py). All data is fictional.
+Examples: `examples/country-pack-{record,index,pin,registry-row,floor}-*.json` must validate; `examples/invalid/country-pack-*.json` must fail (both checked by `scripts/check_contracts.py`). Rules JSON Schema cannot express are listed in each schema's `x-validator-rules`; the record-local ones have a reference check in [tests/test_country_pack_contracts.py](tests/test_country_pack_contracts.py). All data is fictional.
 
 ## What the schemas fix
 - **Digests:** `sha256:` plus 64 lowercase hex everywhere. `contentDigest` is over the RFC 8785 canonical JSON of `{countryCode, packId, version, files}`, each file hashed over its exact stored bytes (ADR-0071 1.2).
@@ -42,7 +44,9 @@ Examples: `examples/country-pack-{record,index,pin}-*.json` must validate; `exam
 13. **Owners (#344 re-review L3):** `minIndexSeq`, the repo pin, the cohort and the `check_upgrade` caller belong to Eldon's lane (control-plane), under the tenant version pin row (Q-677), plan row CMP-047. The loader (CMP-039) reads them; it does not write them.
 
 ## Changelog
+- 0.5.0 (CMP-047): adds the registry row and floor schemas (`country-pack-registry-row`, `country-pack-floor`, both 0.1.0) that hold the pin-side fields `siteClass`, `cohort` and `minIndexSeq`, with examples, negative examples and reference rules in the tests; assumption 14 (control-plane ownership and the `check_upgrade` caller). Additive; the record, index, pin and change record schemas are unchanged.
 - 0.4.0 (CMP-038 slice 4): assumption 12 (republish of an urgent version with an open follow-up is refused, PP-063) and assumption 13 (owners of the pin fields); no schema change, backward compatible. Adds the change record examples (`examples/country-pack-change-record-*.json`) and moves the urgent production example to the 0.3.0 domain-separated challenge (#362 review).
 - 0.3.0 (CMP-038 slice 4): adopts the partner's domain-separated WebAuthn challenge (Eldon's #344 answer, Q-656); not backward compatible for any `signerSignature` made over the raw digest (none exist, major is 0). Documents `predecessorDigest` as the chain a behind loader walks. Schema `$id`s stay at 0.1.0 (description-only change).
 - 0.2.0 (CMP-038 slice 4): change record body and schema (assumption 5 replaced); minor, backward compatible for existing records, indexes and pins.
 - 0.1.0 (CMP-038 slice 1): first draft of the record, index, pin and common schemas, with examples and negative examples.
+14. **Pin-side fields (CMP-047, under Q-677):** the control plane owns and writes three things the loader only reads through `PinSource` (`{siteClass, pin, minIndexSeq, cohort}`): the tenant registry row (`siteClass`, `cohort`, the current `pinSeq`; the repo pin is a `country_pack_pin` with `source: repo` that the row may name only for `sandbox` and `test`), and the per-country floor (`minIndexSeq` with the digest of that index, never lowered, written after the index). None of these is a pin field and the pin schema refuses them. `check_upgrade` is called only by the registry's own scheduler or a founder-approved staff action, never by the loader, a tenant or a caller argument; each call carries the CMP-038 schedule ref, runs the full ADR-0071 item 2 checks live from the store, and moves the pin only on a pass with the audit write done first (`auditId`). Every write of a row, a floor or a pin goes through one SEC-008 audit entry and the platform security stream for the actor; a failed audit write refuses the change (fail closed). A tenant member can never write any of these. The cross-record rules are listed in each schema's `x-validator-rules` and have reference checks in the tests; the service that enforces them is CMP-053/CMP-054.

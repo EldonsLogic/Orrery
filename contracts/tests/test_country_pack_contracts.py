@@ -18,7 +18,7 @@ from jsonschema import Draft202012Validator
 from referencing import Registry, Resource
 
 C = Path(__file__).resolve().parent.parent
-KINDS = ("record", "index", "pin", "change-record")
+KINDS = ("record", "index", "pin", "change-record", "registry-row", "floor")
 
 
 def _registry():
@@ -212,3 +212,66 @@ def test_trailing_newline_refused_for_digest_and_id():
     rec = _dev_record()
     rec["packId"] = rec["packId"] + "\n"
     assert not validator("record").is_valid(rec)
+
+
+# CMP-047: pin-side fields owned by the control plane (registry row, floor). Reference rules for CMP-053/054.
+def row_rule_errors(row, pin=None):
+    """Registry row rules that need the current pin (contract 0.5.0 assumption 14)."""
+    errs = []
+    if "pinSeq" not in row:
+        return errs
+    if pin is None or pin["pinSeq"] != row["pinSeq"] or pin["countryCode"] != row["countryCode"] \
+            or pin["tenantId"] != row["tenantId"]:
+        errs.append("row_pin_mismatch")
+        return errs
+    if pin["source"] == "repo" and row["siteClass"] == "production":
+        errs.append("unsigned_repo_pack")
+    return errs
+
+
+def floor_rule_errors(old, new, newest_index_seq):
+    """Floor rules: never lowers, plus one per change, never above the newest index the store holds."""
+    errs = []
+    if old is not None:
+        if new["minIndexSeq"] < old["minIndexSeq"]:
+            errs.append("floor_lowered")
+        if new["floorSeq"] != old["floorSeq"] + 1:
+            errs.append("floor_seq_not_plus_one")
+    if new["minIndexSeq"] > newest_index_seq:
+        errs.append("floor_above_newest_index")
+    return errs
+
+
+def test_row_names_current_pin_only():
+    row = load(C / "examples" / "country-pack-registry-row-sa-production-canary.json")
+    pin = load(C / "examples" / "country-pack-pin-store-upgrade.json")
+    assert row_rule_errors(row, pin) == []
+    assert row_rule_errors({k: v for k, v in row.items() if k != "pinSeq"}) == []
+    assert "row_pin_mismatch" in row_rule_errors(row, dict(pin, pinSeq=3))
+    assert "row_pin_mismatch" in row_rule_errors(row, dict(pin, tenantId="tenant-other"))
+    assert "row_pin_mismatch" in row_rule_errors(row, None)
+
+
+def test_repo_pin_on_production_row_refused_but_fine_in_sandbox():
+    pin = load(C / "examples" / "country-pack-pin-repo-sandbox.json")
+    row = dict(load(C / "examples" / "country-pack-registry-row-sa-sandbox-general.json"),
+               tenantId=pin["tenantId"], countryCode=pin["countryCode"], pinSeq=pin["pinSeq"])
+    assert row_rule_errors(row, pin) == []
+    assert "unsigned_repo_pack" in row_rule_errors(dict(row, siteClass="production"), pin)
+
+
+def test_floor_never_lowers_and_steps_by_one():
+    old = load(C / "examples" / "country-pack-floor-sa-production.json")
+    ok = dict(old, minIndexSeq=4, floorSeq=old["floorSeq"] + 1)
+    assert floor_rule_errors(old, ok, 4) == []
+    assert floor_rule_errors(None, old, 3) == []
+    assert "floor_lowered" in floor_rule_errors(ok, dict(old, floorSeq=ok["floorSeq"] + 1), 4)
+    assert "floor_seq_not_plus_one" in floor_rule_errors(old, dict(ok, floorSeq=old["floorSeq"] + 2), 4)
+    assert "floor_above_newest_index" in floor_rule_errors(old, ok, 3)
+
+
+def test_caller_cohort_and_floor_are_not_pin_fields():
+    # The pin refuses the registry-owned fields (assumption 13 and 14): they live on the row and the floor.
+    pin = load(C / "examples" / "country-pack-pin-store-upgrade.json")
+    for k, v in (("cohort", "canary"), ("minIndexSeq", 3), ("siteClass", "production")):
+        assert not validator("pin").is_valid(dict(pin, **{k: v}))

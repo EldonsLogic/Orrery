@@ -1,0 +1,81 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:platform:contract:country-pack-floor:0.1.0",
+  "version": "0.1.0",
+  "title": "Country index floor in the registry (minIndexSeq)",
+  "description": "Draft. Per country and key environment, the lowest country index sequence the loader may accept: the registry's minIndexSeq (ADR-0071 1.6, 3.1; CMP39-T34). It is advanced on every publish, republish, withdrawal, floor raise and follow-up closure, after the index is written (index-then-registry order). It never goes down. The control plane (CMP-047) writes it; the loader reads it through PinSource and never writes it. Unknown keys are refused. Rules JSON Schema cannot express are in x-validator-rules.",
+  "x-validator-rules": [
+    "minIndexSeq never decreases for a countryCode and keyEnv; a write that lowers it is refused",
+    "floorSeq goes up by one on every change for the countryCode and keyEnv",
+    "minIndexSeq is at most the indexSeq of the newest index the store holds for the country and keyEnv, and indexDigest is the digest of the exact payload bytes of the index at minIndexSeq as the registry verified it; the registry writes the row only after the index is written",
+    "the row is read per call, never cached across calls by the loader (registry_unavailable, CMP39-T29)",
+    "changedBy is a staff or service subject: platform security stream only, never a tenant audit (#316 decisions 2 and 6)",
+    "auditId is the one audit id of the floor change, the same in the registry and the SEC-008 AuditStore entry; the write is refused when the audit write fails"
+  ],
+  "type": "object",
+  "required": [
+    "v",
+    "typ",
+    "countryCode",
+    "keyEnv",
+    "minIndexSeq",
+    "indexDigest",
+    "floorSeq",
+    "changedBy",
+    "changedAt",
+    "auditId"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "v": {
+      "const": 1
+    },
+    "typ": {
+      "const": "country_pack_floor"
+    },
+    "countryCode": {
+      "$ref": "urn:platform:contract:country-pack-common:0.1.0#/$defs/countryCode"
+    },
+    "keyEnv": {
+      "$ref": "urn:platform:contract:country-pack-common:0.1.0#/$defs/keyEnv"
+    },
+    "minIndexSeq": {
+      "$ref": "urn:platform:contract:country-pack-common:0.1.0#/$defs/posInt"
+    },
+    "indexDigest": {
+      "$ref": "urn:platform:contract:country-pack-common:0.1.0#/$defs/digest"
+    },
+    "floorSeq": {
+      "$ref": "urn:platform:contract:country-pack-common:0.1.0#/$defs/posInt"
+    },
+    "changedBy": {
+      "type": "object",
+      "required": [
+        "actorKind",
+        "subject",
+        "tokenId"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "actorKind": {
+          "enum": [
+            "staff",
+            "service"
+          ]
+        },
+        "subject": {
+          "$ref": "urn:platform:contract:country-pack-common:0.1.0#/$defs/staffSubject"
+        },
+        "tokenId": {
+          "$ref": "urn:platform:contract:country-pack-common:0.1.0#/$defs/ref"
+        }
+      }
+    },
+    "changedAt": {
+      "$ref": "urn:platform:contract:country-pack-common:0.1.0#/$defs/utcTime"
+    },
+    "auditId": {
+      "$ref": "urn:platform:contract:country-pack-common:0.1.0#/$defs/ref"
+    }
+  }
+}

@@ -486,3 +486,107 @@ def test_service_token_expiry_is_capped_by_the_workload_credential(w):
     assert pair.expires_at <= w.clock() + 60
     c = w.idn.verify_staff_token(pair.access_token)
     assert c.expires_at <= w.clock() + 60
+
+
+# -- delta review round 3 --------------------------------------------
+def test_inactive_sole_founder_does_not_reopen_bootstrap(w):
+    admin = admin_world(w)
+    cid = w.idn.request_founder_change(admin, "s-2", True)
+    w.idn.approve_staff_change(second_admin(w), cid)  # true bootstrap: no founder ever existed
+    w.repo.put_staff(dataclasses.replace(w.repo.get_staff("s-2"), active=False))
+    assert w.repo.founder_ids() == ()
+    cid = w.idn.request_founder_change(admin, "s-3", True)
+    assert code(lambda: w.idn.approve_staff_change(second_admin(w), cid)) == "IDN-071"
+    assert not w.idn.is_founder("s-3")
+    assert w.repo.get_change(cid).status.name == "PENDING"
+
+
+def test_stale_second_approver_cannot_reapply_after_unlink(w):
+    admin = admin_world(w)
+    cid = w.idn.request_staff_link(admin, "s-2", "s-3")
+    stale = w.repo.get_change(cid)  # what a slow second approver read
+    w.idn.approve_staff_change(second_admin(w), cid)
+    cid2 = w.idn.request_staff_unlink(admin, "s-2", "s-3")
+    w.idn.approve_staff_change(second_admin(w), cid2)
+    assert w.idn.linked_staff_ids("s-2") == frozenset()
+    real = w.repo.get_change
+    w.repo.get_change = lambda i: stale if i == cid else real(i)
+    try:
+        assert code(lambda: w.idn.approve_staff_change(second_admin(w), cid)) == "IDN-073"
+    finally:
+        w.repo.get_change = real
+    assert w.idn.linked_staff_ids("s-2") == frozenset()
+    assert w.idn.linked_staff_ids("s-3") == frozenset()
+
+
+def test_failed_apply_reverts_applying_to_pending(w):
+    admin = admin_world(w)
+    cid = w.idn.request_staff_link(admin, "s-2", "s-3")
+    real = w.repo.put_staff_pair
+    w.repo.put_staff_pair = lambda a, b: (_ for _ in ()).throw(RuntimeError("down"))
+    with pytest.raises(Exception):
+        w.idn.approve_staff_change(second_admin(w), cid)
+    w.repo.put_staff_pair = real
+    assert w.repo.get_change(cid).status.name == "PENDING"
+
+
+def test_concurrent_approvals_apply_once(w):
+    import threading
+    admin = admin_world(w)
+    cid = w.idn.request_staff_link(admin, "s-2", "s-3")
+    staff(w, "s-admin3")
+    w.idn.staff_roles = Roles({"s-admin": frozenset({"platform_admin"}),
+                               "s-admin2": frozenset({"platform_admin"}),
+                               "s-admin3": frozenset({"platform_admin"})})
+    real, calls, gate = w.repo.put_staff_pair, [], threading.Event()
+
+    def slow(a, b):
+        calls.append(1)
+        gate.wait(0.3)
+        real(a, b)
+
+    w.repo.put_staff_pair = slow
+    results = []
+
+    def go(sid):
+        try:
+            w.idn.approve_staff_change(w.staff_claims(sid), cid)
+            results.append("ok")
+        except IdentityError as e:
+            results.append(e.code)
+
+    ts = [threading.Thread(target=go, args=(s,)) for s in ("s-admin2", "s-admin3")]
+    [t.start() for t in ts]
+    [t.join() for t in ts]
+    assert sorted(results) == ["IDN-073", "ok"] and len(calls) == 1
+    assert w.repo.get_change(cid).status.name == "APPLIED"
+
+
+def test_concurrent_unfounds_never_leave_zero_founders(w):
+    import threading
+    admin = admin_world(w)
+    for sid in ("s-2", "s-3"):
+        w.repo.put_staff_audited(dataclasses.replace(w.repo.get_staff(sid), founder=True), AUDITED)
+    c_x = w.idn.request_founder_change(admin, "s-2", False)
+    c_y = w.idn.request_founder_change(admin, "s-3", False)
+    real, gate = w.repo.put_staff_audited, threading.Event()
+
+    def slow(s, a):
+        gate.wait(0.3)
+        real(s, a)
+
+    w.repo.put_staff_audited = slow
+    results = []
+
+    def go(sid, cid):
+        try:
+            w.idn.approve_staff_change(w.staff_claims(sid), cid)
+            results.append("ok")
+        except IdentityError as e:
+            results.append(e.code)
+
+    ts = [threading.Thread(target=go, args=("s-3", c_x)),
+          threading.Thread(target=go, args=("s-2", c_y))]
+    [t.start() for t in ts]
+    [t.join() for t in ts]
+    assert len(w.repo.founder_ids()) == 1 and results.count("ok") == 1

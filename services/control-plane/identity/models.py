@@ -102,6 +102,7 @@ class VerifiedWorkload:
 
 class StaffChangeStatus(str, Enum):
     PENDING = "pending"
+    APPLYING = "applying"  # claimed by one approver while the change is written
     APPLIED = "applied"
 
 

@@ -6,6 +6,7 @@ end user's request. Every decision is audited; every failure denies."""
 
 import hashlib
 import secrets
+import threading
 from contextlib import contextmanager
 from dataclasses import replace
 
@@ -56,6 +57,7 @@ class IdentityService:
         # Called with a dict on each staff change request and apply, so the founders
         # hear about it; a failure is audited and never blocks the change.
         self.notifier = notifier
+        self._apply_lock = threading.Lock()  # serialises staff change applies (one process)
 
     # -- shared helpers -------------------------------------------------
     def now(self) -> int:
@@ -437,29 +439,44 @@ class IdentityService:
     def approve_staff_change(self, caller, change_id) -> None:
         with self.decision("staff.change.approve", Realm.STAFF,
                            getattr(caller, "subject", None), None, str(change_id)):
-            me = self._restricted_caller(caller, founder_ok=True)
-            change = self.repo.get_change(change_id) if isinstance(change_id, str) else None
-            if (change is None or change.status is not StaffChangeStatus.PENDING
-                    or change.expires_at <= self.now()):
-                raise IdentityError("IDN-073")
-            if caller.subject == change.requested_by:
-                raise IdentityError("IDN-071", "approver_is_requester")
-            if caller.subject in (change.staff_a, change.staff_b):
-                raise IdentityError("IDN-071", "approver_is_target")
-            self._validate_change(change.action, change.staff_a, change.staff_b, change.flag,
-                                  change.requested_by)
-            if change.action == "founder" and self._founder_ids() and me.founder is not True:
-                # once a founder exists only a founder may make another (Q-451);
-                # the very first one is the bootstrap case (ADR-0085)
-                raise IdentityError("IDN-071", "founder_needs_founder_approval")
-            # Apply first (idempotent writes), then spend the request: if the apply
-            # raises, the request stays pending and nothing is marked applied.
-            self._apply_change(change)
-            done = self.repo.transition_change(
-                change_id, StaffChangeStatus.PENDING,
-                {"status": StaffChangeStatus.APPLIED, "approved_by": caller.subject})
-            if done is None:  # another approver won the race (same idempotent change)
-                raise IdentityError("IDN-073")
+            # One apply at a time: every check below is repeated inside the lock, so a
+            # stale approver or a concurrent un-found cannot act on old state.
+            with self._apply_lock:
+                me = self._restricted_caller(caller, founder_ok=True)
+                change = self.repo.get_change(change_id) if isinstance(change_id, str) else None
+                if (change is None or change.status is not StaffChangeStatus.PENDING
+                        or change.expires_at <= self.now()):
+                    raise IdentityError("IDN-073")
+                if caller.subject == change.requested_by:
+                    raise IdentityError("IDN-071", "approver_is_requester")
+                if caller.subject in (change.staff_a, change.staff_b):
+                    raise IdentityError("IDN-071", "approver_is_target")
+                self._validate_change(change.action, change.staff_a, change.staff_b,
+                                      change.flag, change.requested_by)
+                if (change.action == "founder" and self.repo.any_founder_ever()
+                        and me.founder is not True):
+                    # Once a founder has ever existed (active or not) only an active
+                    # founder may make or remove one (Q-451). Bootstrap is only the
+                    # case where no founder row exists at all (ADR-0085).
+                    raise IdentityError("IDN-071", "founder_needs_founder_approval")
+                # Claim: PENDING -> APPLYING (compare-and-set), apply, then APPLIED.
+                # The loser of a race, or a stale approver, gets IDN-073 and applies nothing.
+                if self.repo.transition_change(
+                        change_id, StaffChangeStatus.PENDING,
+                        {"status": StaffChangeStatus.APPLYING}) is None:
+                    raise IdentityError("IDN-073")
+                try:
+                    self._apply_change(change)
+                except BaseException:
+                    self.repo.transition_change(
+                        change_id, StaffChangeStatus.APPLYING,
+                        {"status": StaffChangeStatus.PENDING})
+                    raise
+                done = self.repo.transition_change(
+                    change_id, StaffChangeStatus.APPLYING,
+                    {"status": StaffChangeStatus.APPLIED, "approved_by": caller.subject})
+                if done is None:
+                    raise IdentityError("IDN-073")
             self._notify(done, "applied")
 
     def _apply_change(self, c: StaffChange) -> None:

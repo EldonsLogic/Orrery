@@ -17,7 +17,10 @@ membership removal and never go down. `put_staff` refuses to change `kind` or
 through `put_staff_audited`. A real store should also enforce this in the database
 (a column rule or trigger), since this guard is in the shared base class. The two
 staff rows of a link or unlink are written by `put_staff_pair` in one transaction.
-`transition_change` is an atomic compare-and-set like `transition_grant`."""
+`transition_change` is an atomic compare-and-set like `transition_grant`. A real store
+must also make the service's apply section serial across processes (a row lock or
+serialisable transaction over the staff rows and the change); the service lock only
+covers one process."""
 
 from abc import ABC, abstractmethod
 from dataclasses import replace
@@ -77,6 +80,10 @@ class Repository(ABC):
     @abstractmethod
     def founder_ids(self) -> tuple:
         """Ids of active staff whose founder flag is set (for notices)."""
+    @abstractmethod
+    def any_founder_ever(self) -> bool:
+        """True if any staff row, active or not, has the founder flag set. Bootstrap of
+        the first founder is allowed only while this is False (ADR-0085)."""
     @abstractmethod
     def put_change(self, change: StaffChange) -> None: ...
     @abstractmethod
@@ -181,6 +188,9 @@ class InMemoryRepository(Repository):
 
     def founder_ids(self):
         return tuple(sorted(s.staff_id for s in self._staff.values() if s.active and s.founder))
+
+    def any_founder_ever(self):
+        return any(s.founder for s in self._staff.values())
 
     def put_change(self, change):
         self._changes[change.change_id] = change

@@ -1,0 +1,353 @@
+{
+  "slug": "pos",
+  "en": {
+    "metaTitle": "POS integration: connect your tills to your books",
+    "metaDescription": "Connect the point-of-sale system you already use. Daily sales, cash and card totals post to the ledger and stock. We do not make tills.",
+    "eyebrow": "Point of sale",
+    "h1": "How do my till sales reach my books and stock?",
+    "answer": "Seshna connects to the POS system your branches already use and brings each day's sales into the ledger and stock, with VAT split by code.",
+    "seshDemo": {
+      "request": "Connect the Jeddah branch till and pull in yesterday's sales.",
+      "reply": "63 receipts imported for SAR 19,400. VAT is split out. Cash and card totals are ready to post as one daily entry.",
+      "draft": [
+        {
+          "label": "Cash",
+          "value": "7,420.00"
+        },
+        {
+          "label": "Card",
+          "value": "11,980.00"
+        },
+        {
+          "label": "Sales before VAT",
+          "value": "16,869.57"
+        },
+        {
+          "label": "VAT 15%",
+          "value": "2,530.43"
+        },
+        {
+          "label": "Total takings",
+          "value": "19,400.00"
+        }
+      ],
+      "approves": "You approve the daily sales entry. It posts to the ledger and reduces stock per item."
+    },
+    "threeSteps": {
+      "aiDrafts": "Sesh explains a gap between till and bank, and drafts the daily entry with the cash and card split.",
+      "codeComputes": "Code imports the receipts, splits VAT, reduces stock per item and totals each payment method.",
+      "personApproves": "You or your cashier-in-charge approve the day's entry before it posts."
+    },
+    "countries": {
+      "SA": "Connects to the POS systems used in Saudi Arabia; receipts follow ZATCA simplified invoice rules at 15% VAT.",
+      "AE": "Connects to the POS systems used in the UAE; takings carry 5% VAT.",
+      "EG": "Connects to the POS systems used in Egypt; retail sales can issue e-receipts to the ETA at 14% VAT.",
+      "QA": "Connects to the POS systems used in Qatar; takings carry no VAT."
+    },
+    "worksWith": [
+      "inventory",
+      "e-invoicing",
+      "accounting",
+      "banking",
+      "sales",
+      "reports"
+    ],
+    "sampleOutput": {
+      "title": "Daily POS summary, Jeddah (synthetic)",
+      "rows": [
+        {
+          "label": "Receipts",
+          "value": "63"
+        },
+        {
+          "label": "Cash",
+          "value": "7,420.00"
+        },
+        {
+          "label": "Card",
+          "value": "11,980.00"
+        },
+        {
+          "label": "Sales before VAT",
+          "value": "16,869.57"
+        },
+        {
+          "label": "VAT 15%",
+          "value": "2,530.43"
+        },
+        {
+          "label": "Total takings",
+          "value": "19,400.00"
+        }
+      ]
+    },
+    "controls": [
+      "Each import logs the till, the date range and who approved the posting.",
+      "Branch managers see their own branch; the owner and accountant see all branches.",
+      "Daily entries wait for approval; a corrected import creates a reversal, never an overwrite."
+    ],
+    "faq": [
+      {
+        "q": "Does Seshna replace my cashier system?",
+        "a": "No. We do not make tills. Seshna connects to the POS system you already use and brings its sales into your books."
+      },
+      {
+        "q": "How do POS sales reach my accounting?",
+        "a": "Seshna imports receipts, splits VAT and posts one daily entry per branch after you approve."
+      },
+      {
+        "q": "Does stock update when I sell at the counter?",
+        "a": "Yes. Imported receipts reduce stock per item in that branch's warehouse."
+      },
+      {
+        "q": "Which POS systems can I connect?",
+        "a": "Seshna connects through adapters per market. The list of supported systems is on the integrations page."
+      },
+      {
+        "q": "What if my cash count differs from the till?",
+        "a": "Seshna shows the difference per day, and you approve an entry for it or investigate first."
+      },
+      {
+        "q": "Can I connect several branches?",
+        "a": "Yes. Each branch has its own till connection, warehouse and daily entry."
+      }
+    ],
+    "features": [
+      {
+        "icon": "plug",
+        "title": "Connect your existing POS",
+        "body": "Seshna connects to the POS system your branches already use. It does not replace your tills."
+      },
+      {
+        "icon": "receipt",
+        "title": "Daily sales imported",
+        "body": "Each day's receipts come in per branch, with the date range shown."
+      },
+      {
+        "icon": "percent",
+        "title": "VAT split by code",
+        "body": "Sales are split into net and VAT by code, never by hand."
+      },
+      {
+        "icon": "book-open",
+        "title": "One daily entry per branch",
+        "body": "One entry per branch per day posts to the ledger after approval."
+      },
+      {
+        "icon": "package",
+        "title": "Stock falls as you sell",
+        "body": "Imported receipts reduce stock per item in that branch's warehouse."
+      },
+      {
+        "icon": "banknote",
+        "title": "Cash and card split",
+        "body": "See cash and card takings per day, ready to match against the bank."
+      },
+      {
+        "icon": "scale",
+        "title": "Till difference shown",
+        "body": "The gap between the counted cash and the till shows per day. You approve an entry or investigate."
+      },
+      {
+        "icon": "store",
+        "title": "Several branches",
+        "body": "Each branch has its own till connection, warehouse and daily entry."
+      },
+      {
+        "icon": "qr-code",
+        "title": "Receipt data for e-receipts",
+        "body": "Receipt data is prepared for your country's e-receipt or e-invoice path where one applies."
+      },
+      {
+        "icon": "undo-2",
+        "title": "Corrections as reversals",
+        "body": "A corrected import creates a reversal and never overwrites the first one."
+      }
+    ],
+    "connects": {
+      "title": "From the counter to the ledger",
+      "steps": [
+        "A cashier sells in your existing POS",
+        "Seshna imports the day's receipts for the branch",
+        "Inventory reduces stock in that branch's warehouse",
+        "Accounting posts the daily entry after approval",
+        "Banking matches the card settlement"
+      ]
+    }
+  },
+  "ar": {
+    "metaTitle": "ربط نقاط البيع (POS) بدفاترك ومخزونك",
+    "metaDescription": "اربط نظام نقاط البيع الذي تستخدمه اليوم، فتنتقل مبيعات اليوم وإجماليات النقد والبطاقات إلى الدفاتر والمخزون. نحن لا نصنع أجهزة الكاشير.",
+    "eyebrow": "نقاط البيع",
+    "h1": "كيف تصل مبيعات الكاشير إلى دفاتري ومخزوني؟",
+    "answer": "يتصل <bdi>Seshna</bdi> بنظام نقاط البيع (POS) الذي تعمل عليه فروعك، وينقل مبيعات كل يوم إلى الدفاتر والمخزون، ويفصل الكود ضريبة القيمة المضافة.",
+    "seshDemo": {
+      "request": "اربط كاشير فرع جدة، واستورد مبيعات أمس.",
+      "reply": "استوردتُ 63 إيصالا بقيمة 19,400 ريال وفصلتُ الضريبة. إجمالي النقد وإجمالي البطاقات جاهزان للترحيل في قيد يومي واحد.",
+      "draft": [
+        {
+          "label": "النقد",
+          "value": "7,420.00"
+        },
+        {
+          "label": "البطاقات",
+          "value": "11,980.00"
+        },
+        {
+          "label": "المبيعات قبل الضريبة",
+          "value": "16,869.57"
+        },
+        {
+          "label": "ضريبة القيمة المضافة 15%",
+          "value": "2,530.43"
+        },
+        {
+          "label": "إجمالي المقبوضات",
+          "value": "19,400.00"
+        }
+      ],
+      "approves": "تعتمد قيد المبيعات اليومي، فيُرحَّل إلى الدفتر ويُخصم المخزون لكل صنف."
+    },
+    "threeSteps": {
+      "aiDrafts": "يشرح <bdi>Sesh</bdi> سبب أي فرق بين الكاشير والبنك، ويُعدّ مسودة القيد اليومي مقسّمة بين النقد والبطاقات.",
+      "codeComputes": "يستورد الكود الإيصالات، ويفصل الضريبة، ويخصم المخزون لكل صنف، ويجمع كل وسيلة دفع على حدة.",
+      "personApproves": "تعتمد أنت أو مسؤول الصندوق قيد اليوم قبل ترحيله."
+    },
+    "countries": {
+      "SA": "يتصل بأنظمة نقاط البيع المستخدمة في السعودية، وتتبع الإيصالات قواعد الفاتورة المبسطة لدى ZATCA بضريبة 15%.",
+      "AE": "يتصل بأنظمة نقاط البيع المستخدمة في الإمارات، وتُحسب على المقبوضات ضريبة 5%.",
+      "EG": "يتصل بأنظمة نقاط البيع المستخدمة في مصر، ويمكن لمبيعات التجزئة إصدار إيصالات إلكترونية لمصلحة الضرائب بضريبة 14%.",
+      "QA": "يتصل بأنظمة نقاط البيع المستخدمة في قطر، ولا تُحسب على المقبوضات ضريبة."
+    },
+    "worksWith": [
+      "inventory",
+      "e-invoicing",
+      "accounting",
+      "banking",
+      "sales",
+      "reports"
+    ],
+    "sampleOutput": {
+      "title": "ملخص نقاط البيع اليومي، جدة (بيانات توضيحية)",
+      "rows": [
+        {
+          "label": "عدد الإيصالات",
+          "value": "63"
+        },
+        {
+          "label": "النقد",
+          "value": "7,420.00"
+        },
+        {
+          "label": "البطاقات",
+          "value": "11,980.00"
+        },
+        {
+          "label": "المبيعات قبل الضريبة",
+          "value": "16,869.57"
+        },
+        {
+          "label": "ضريبة القيمة المضافة 15%",
+          "value": "2,530.43"
+        },
+        {
+          "label": "إجمالي المقبوضات",
+          "value": "19,400.00"
+        }
+      ]
+    },
+    "controls": [
+      "يسجّل كل استيراد جهاز الكاشير والفترة الزمنية واسم من اعتمد الترحيل.",
+      "يرى مدير الفرع فرعه وحده، ويرى المالك والمحاسب جميع الفروع.",
+      "تنتظر القيود اليومية الاعتماد. وإذا صُحّح الاستيراد، يُنشأ قيد عكسي بدل الكتابة فوق القيد القديم."
+    ],
+    "faq": [
+      {
+        "q": "هل يحل <bdi>Seshna</bdi> محل نظام الكاشير عندي؟",
+        "a": "لا، فنحن لا نصنع أجهزة الكاشير. يتصل <bdi>Seshna</bdi> بنظام نقاط البيع الذي تستخدمه اليوم، وينقل مبيعاته إلى دفاترك."
+      },
+      {
+        "q": "كيف تنتقل مبيعات نقاط البيع إلى حساباتي؟",
+        "a": "يستورد <bdi>Seshna</bdi> الإيصالات، ويفصل الضريبة، ويرحّل قيدا يوميا واحدا لكل فرع بعد أن تعتمده."
+      },
+      {
+        "q": "هل ينقص المخزون تلقائيا عندما أبيع في المحل؟",
+        "a": "نعم. تخصم الإيصالات المستوردة الكميات المباعة لكل صنف من مستودع ذلك الفرع."
+      },
+      {
+        "q": "ما أنظمة نقاط البيع التي يمكن ربطها؟",
+        "a": "يتصل <bdi>Seshna</bdi> عبر موصّلات خاصة بكل سوق. وتجد قائمة الأنظمة المدعومة في صفحة التكاملات."
+      },
+      {
+        "q": "ماذا أفعل إذا اختلف النقد الذي عددته عن رقم الكاشير؟",
+        "a": "يعرض <bdi>Seshna</bdi> الفرق لكل يوم، فتعتمد له قيدا أو تتحقق من سببه أولا."
+      },
+      {
+        "q": "هل أستطيع ربط أكثر من فرع؟",
+        "a": "نعم. لكل فرع اتصاله بالكاشير ومستودعه وقيده اليومي."
+      }
+    ],
+    "features": [
+      {
+        "icon": "plug",
+        "title": "اربط نظام نقاط البيع الذي تستخدمه",
+        "body": "يتصل <bdi>Seshna</bdi> بنظام نقاط البيع الذي تعمل عليه فروعك، ولا يستبدل أجهزة الكاشير."
+      },
+      {
+        "icon": "receipt",
+        "title": "استيراد مبيعات اليوم",
+        "body": "تصل إيصالات كل يوم لكل فرع، مع بيان الفترة الزمنية."
+      },
+      {
+        "icon": "percent",
+        "title": "الكود يفصل الضريبة",
+        "body": "يفصل الكود المبيعات إلى صافٍ وضريبة، دون تدخل يدوي."
+      },
+      {
+        "icon": "book-open",
+        "title": "قيد يومي لكل فرع",
+        "body": "بعد الاعتماد، يُرحَّل إلى الدفتر قيد واحد لكل فرع في اليوم."
+      },
+      {
+        "icon": "package",
+        "title": "المخزون ينقص مع كل عملية بيع",
+        "body": "تخصم الإيصالات المستوردة الكميات المباعة لكل صنف من مستودع ذلك الفرع."
+      },
+      {
+        "icon": "banknote",
+        "title": "النقد والبطاقات منفصلان",
+        "body": "اطّلع على مقبوضات النقد والبطاقات لكل يوم، جاهزة للمطابقة مع البنك."
+      },
+      {
+        "icon": "scale",
+        "title": "فرق الكاشير ظاهر",
+        "body": "يظهر كل يوم الفرق بين النقد المعدود ورقم الكاشير. فتعتمد قيدا له أو تتحقق من سببه."
+      },
+      {
+        "icon": "store",
+        "title": "عدة فروع",
+        "body": "لكل فرع اتصاله بالكاشير ومستودعه وقيده اليومي."
+      },
+      {
+        "icon": "qr-code",
+        "title": "بيانات جاهزة للإيصال الإلكتروني",
+        "body": "تُجهَّز بيانات الإيصال لمسار الإيصال الإلكتروني أو الفاتورة الإلكترونية في بلدك، حيثما كان مطلوبا."
+      },
+      {
+        "icon": "undo-2",
+        "title": "التصحيح بقيد عكسي",
+        "body": "الاستيراد المصحَّح ينشئ قيدا عكسيا، ولا يحل محل القيد الأول."
+      }
+    ],
+    "connects": {
+      "title": "من نقطة البيع إلى الدفتر",
+      "steps": [
+        "يبيع الكاشير عبر نظام نقاط البيع الحالي",
+        "يستورد <bdi>Seshna</bdi> إيصالات اليوم لكل فرع",
+        "يخصم المخزون الكميات من مستودع الفرع",
+        "ترحّل المحاسبة القيد اليومي بعد الاعتماد",
+        "يطابق البنك تسوية البطاقات"
+      ]
+    }
+  }
+}

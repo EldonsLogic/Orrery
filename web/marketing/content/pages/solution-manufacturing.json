@@ -1,0 +1,290 @@
+{
+  "slug": "manufacturing",
+  "kind": "solution",
+  "en": {
+    "metaTitle": "Manufacturing ERP: BOMs, work orders and costs",
+    "metaDescription": "Bills of materials, work orders, shop-floor time and stock in one system with your books. Code computes every cost; a person confirms each movement.",
+    "eyebrow": "Manufacturing",
+    "h1": "I don't know what a finished unit really costs, or whether we have the material to make the next order.",
+    "answer": "Seshna links bills of materials, work orders and stock to your ledger, so each finished unit carries a cost computed by code, and shortages show before production starts.",
+    "blueprint": {
+      "intro": "A small manufacturer's Blueprint joins production to purchasing, stock and the books. Sesh proposes it after the interview, and you change it by chat.",
+      "modules": [
+        {
+          "slug": "manufacturing",
+          "why": "Bills of materials, work orders, operations and job cards, with separate locations for work in progress, finished goods and scrap."
+        },
+        {
+          "slug": "inventory",
+          "why": "Raw materials and finished goods by warehouse, with batches where you switch them on."
+        },
+        {
+          "slug": "purchasing",
+          "why": "Purchase orders for shortages, receipts and supplier invoices, including subcontracting orders."
+        },
+        {
+          "slug": "sales",
+          "why": "Customer orders that tell production what to make, and invoices when goods ship."
+        },
+        {
+          "slug": "accounting",
+          "why": "Material, time and operating cost flow into the ledger, so the cost of goods is not a separate calculation."
+        },
+        {
+          "slug": "tax",
+          "why": "VAT computed by code on sales and purchases."
+        },
+        {
+          "slug": "hr",
+          "why": "Staff records and leave, with the hours of shop-floor staff feeding job cards."
+        },
+        {
+          "slug": "inbox",
+          "why": "Customer messages about orders and delivery dates land beside the order itself."
+        }
+      ]
+    },
+    "monthInLife": [
+      {
+        "title": "A customer order",
+        "body": "An order arrives on WhatsApp and sits in the inbox beside the customer's record. Sesh drafts the reply for a person to send. Seshna checks the bill of materials against stock and lists the shortages, and the production manager sets the work order."
+      },
+      {
+        "title": "Shortages are bought",
+        "body": "Sesh drafts purchase orders for the missing materials from your supplier price history. The purchasing clerk checks them, and orders above your limit wait for you."
+      },
+      {
+        "title": "Production runs",
+        "body": "The storekeeper moves materials to work in progress. Operators log time on job cards. Each material transfer and finished batch is a stock movement that a person submits."
+      },
+      {
+        "title": "Finished goods",
+        "body": "Finished units go to the finished-goods warehouse and scrap to its own. Code computes the cost per unit from materials and time. The accountant reviews the cost before it posts."
+      },
+      {
+        "title": "Month end and the shift team",
+        "body": "Count raw materials and finished goods, and an approver confirms each difference. Managers approve leave, and HR prepares payroll. The accountant reviews cost and VAT, and you sign off the month."
+      }
+    ],
+    "sectorRules": [
+      "Work in progress, finished goods and scrap sit in three separate locations, so what is on the floor and what is ready to ship are never mixed.",
+      "The cost of a finished unit comes from the materials issued, the operation time and your operating cost, all computed by code, never estimated by the assistant.",
+      "A subcontracting order sends materials out and receives finished work back, with its own record of what is still with the subcontractor.",
+      "VAT is computed by code on sales and purchases: 15% in Saudi Arabia, 5% in the UAE, 14% in Egypt, none in Qatar."
+    ],
+    "beforeGoLive": [
+      "Every bill of materials entered and checked against a real production run.",
+      "Opening stock counted for raw materials, work in progress and finished goods, each in its own location.",
+      "Workstations, operations and routings set up for the products you make.",
+      "Costing method agreed with your accountant, and the named approver for stock adjustments and write-offs.",
+      "A month of your own production, purchases and sales replayed in the simulation and signed off."
+    ],
+    "example": {
+      "title": "One work order and its cost (synthetic)",
+      "rows": [
+        {
+          "label": "Finished units in the work order",
+          "value": "100"
+        },
+        {
+          "label": "Materials issued",
+          "value": "AED 5,000.00"
+        },
+        {
+          "label": "Operation time, 40 hours at 50.00",
+          "value": "AED 2,000.00"
+        },
+        {
+          "label": "Total cost of the work order",
+          "value": "AED 7,000.00"
+        },
+        {
+          "label": "Cost per finished unit",
+          "value": "AED 70.00"
+        },
+        {
+          "label": "Units received into finished goods",
+          "value": "100"
+        }
+      ]
+    },
+    "faq": [
+      {
+        "q": "Can Seshna run my production with my accounts?",
+        "a": "Yes. Bills of materials, work orders and job cards sit on the same stock and ledger as purchasing and sales. Costs reach the books without a second system."
+      },
+      {
+        "q": "How is the cost of a finished product calculated?",
+        "a": "Code computes it from the materials issued, the operation time and your operating cost, using the costing method you choose with your accountant. The assistant never sets or adjusts a figure."
+      },
+      {
+        "q": "Can I see material shortages before I start production?",
+        "a": "Yes. Seshna compares the bill of materials with stock and lists what is missing, and Sesh can draft the purchase orders for a person to check."
+      },
+      {
+        "q": "Does it handle subcontracting?",
+        "a": "Yes. A subcontracting order sends materials out and receives finished work back, with the balance still held by the subcontractor kept on record."
+      },
+      {
+        "q": "Is Seshna a full factory planning system?",
+        "a": "No. It is built for owner-led companies that make, assemble or pack goods and want production, stock and accounts together. Heavy scheduling and machine integration are outside it."
+      },
+      {
+        "q": "Who approves stock adjustments and scrap write-offs?",
+        "a": "The people you name. A difference or write-off waits for an approver, and only then does it post to the ledger."
+      }
+    ],
+    "alsoUses": [
+      "crm",
+      "banking",
+      "payments",
+      "e-invoicing",
+      "reports",
+      "payroll",
+      "projects"
+    ]
+  },
+  "ar": {
+    "metaTitle": "نظام ERP للتصنيع: قوائم المواد وأوامر التصنيع والتكاليف",
+    "metaDescription": "قوائم المواد وأوامر التصنيع وساعات أرضية المصنع والمخزون في نظام واحد مع دفاترك. الكود يحسب كل تكلفة، وشخص يؤكد كل حركة.",
+    "eyebrow": "التصنيع",
+    "h1": "لا أعرف كم تكلّفني الوحدة المنتجة فعلا، ولا هل عندي من المواد ما يكفي للطلب القادم.",
+    "answer": "يربط <bdi>Seshna</bdi> قوائم المواد وأوامر التصنيع والمخزون بدفترك، فتحمل كل وحدة منتجة تكلفة يحسبها الكود، ويظهر النقص في المواد قبل أن يبدأ الإنتاج.",
+    "blueprint": {
+      "intro": "يربط مخطط المصنع الصغير الإنتاج بالمشتريات والمخزون والدفاتر. يقترحه <bdi>Sesh</bdi> بعد المقابلة، وتعدّله أنت بالمحادثة.",
+      "modules": [
+        {
+          "slug": "manufacturing",
+          "why": "قوائم المواد وأوامر التصنيع والعمليات وبطاقات العمل، مع مواقع منفصلة للإنتاج تحت التشغيل والبضاعة التامة والتالف."
+        },
+        {
+          "slug": "inventory",
+          "why": "المواد الخام والبضاعة التامة لكل مستودع، مع الدفعات للأصناف التي تفعّلها لها."
+        },
+        {
+          "slug": "purchasing",
+          "why": "أوامر شراء لتغطية النقص، واستلامات وفواتير موردين، ومعها أوامر التصنيع لدى الغير."
+        },
+        {
+          "slug": "sales",
+          "why": "طلبات العملاء تبلّغ الإنتاج بما يجب تصنيعه، وتصدر الفواتير عند شحن البضاعة."
+        },
+        {
+          "slug": "accounting",
+          "why": "تدخل تكلفة المواد والوقت والتشغيل في الدفتر، فلا يحتاج حساب تكلفة البضاعة إلى حساب منفصل."
+        },
+        {
+          "slug": "tax",
+          "why": "يحسب الكود ضريبة القيمة المضافة على المبيعات والمشتريات."
+        },
+        {
+          "slug": "hr",
+          "why": "سجلات الموظفين وإجازاتهم، وساعات عاملي أرضية المصنع تغذّي بطاقات العمل."
+        },
+        {
+          "slug": "inbox",
+          "why": "رسائل العملاء عن الطلبات ومواعيد التسليم تصل بجانب الطلب نفسه."
+        }
+      ]
+    },
+    "monthInLife": [
+      {
+        "title": "طلب من عميل",
+        "body": "يصل الطلب عبر واتساب ويظهر في صندوق الوارد بجانب سجل العميل، ويُعدّ <bdi>Sesh</bdi> مسودة الرد ليرسلها شخص. ويقارن <bdi>Seshna</bdi> قائمة المواد بالمخزون ويعرض النقص، ويضع مدير الإنتاج أمر التصنيع."
+      },
+      {
+        "title": "شراء ما ينقص",
+        "body": "يُعدّ <bdi>Sesh</bdi> أوامر شراء للمواد الناقصة بناء على تاريخ أسعار مورديك. يراجعها موظف المشتريات، وما زاد عن حدك ينتظر موافقتك."
+      },
+      {
+        "title": "سير الإنتاج",
+        "body": "ينقل أمين المستودع المواد إلى الإنتاج تحت التشغيل، ويسجّل المشغّلون وقتهم على بطاقات العمل. وكل نقل للمواد وكل دفعة منتَجة حركة مخزون يرفعها شخص."
+      },
+      {
+        "title": "البضاعة التامة",
+        "body": "تنتقل الوحدات المنتَجة إلى مستودع البضاعة التامة، ويذهب التالف إلى مستودعه. يحسب الكود تكلفة الوحدة من المواد والوقت، ويراجعها المحاسب قبل الترحيل."
+      },
+      {
+        "title": "نهاية الشهر وفريق الورديات",
+        "body": "اجرد المواد الخام والبضاعة التامة، ويؤكد معتمد كل فرق. يعتمد المديرون الإجازات، وتُعدّ الموارد البشرية الرواتب. ويراجع المحاسب التكلفة والضريبة، وتعتمد أنت إقفال الشهر."
+      }
+    ],
+    "sectorRules": [
+      "الإنتاج تحت التشغيل والبضاعة التامة والتالف في ثلاثة مواقع منفصلة، فلا يختلط ما على الأرضية بما هو جاهز للشحن.",
+      "تكلفة الوحدة المنتَجة تأتي من المواد المصروفة ووقت العمليات وتكلفة التشغيل، والكود يحسبها كلها. والمساعد لا يقدّر منها شيئا.",
+      "أمر التصنيع لدى الغير يخرج المواد ويستلم العمل المنتهي، مع سجل خاص بما بقي عند المقاول.",
+      "يحسب الكود ضريبة القيمة المضافة على المبيعات والمشتريات: 15% في السعودية، و5% في الإمارات، و14% في مصر، ولا ضريبة في قطر."
+    ],
+    "beforeGoLive": [
+      "أدخل كل قائمة مواد، وتحقق منها بدورة إنتاج فعلية.",
+      "اجرد المخزون الافتتاحي للمواد الخام والإنتاج تحت التشغيل والبضاعة التامة، كلٌّ في موقعه.",
+      "أعدّ محطات العمل والعمليات ومسارات التصنيع للمنتجات التي تصنعها.",
+      "اتفق مع محاسبك على طريقة احتساب التكلفة، وسمِّ معتمد تسويات المخزون وعمليات الشطب.",
+      "أعد تشغيل شهر من إنتاجك ومشترياتك ومبيعاتك في المحاكاة، ثم اعتمده."
+    ],
+    "example": {
+      "title": "أمر تصنيع واحد وتكلفته (بيانات توضيحية)",
+      "rows": [
+        {
+          "label": "الوحدات المنتَجة في أمر التصنيع",
+          "value": "100"
+        },
+        {
+          "label": "المواد المصروفة",
+          "value": "5,000.00 درهم"
+        },
+        {
+          "label": "وقت العمليات، 40 ساعة بسعر 50.00",
+          "value": "2,000.00 درهم"
+        },
+        {
+          "label": "إجمالي تكلفة أمر التصنيع",
+          "value": "7,000.00 درهم"
+        },
+        {
+          "label": "تكلفة الوحدة المنتَجة",
+          "value": "70.00 درهم"
+        },
+        {
+          "label": "الوحدات المستلمة في مستودع البضاعة التامة",
+          "value": "100"
+        }
+      ]
+    },
+    "faq": [
+      {
+        "q": "هل يدير <bdi>Seshna</bdi> إنتاجي مع حساباتي؟",
+        "a": "نعم. قوائم المواد وأوامر التصنيع وبطاقات العمل على المخزون والدفتر نفسيهما اللذين تقوم عليهما المشتريات والمبيعات. وتصل التكاليف إلى الدفاتر دون نظام ثان."
+      },
+      {
+        "q": "كيف تُحسب تكلفة المنتج التام؟",
+        "a": "يحسبها الكود من المواد المصروفة ووقت العمليات وتكلفة التشغيل، بطريقة التكلفة التي تختارها مع محاسبك. والمساعد لا يضع رقما ولا يعدّله."
+      },
+      {
+        "q": "هل أرى نقص المواد قبل أن أبدأ الإنتاج؟",
+        "a": "نعم. يقارن <bdi>Seshna</bdi> قائمة المواد بالمخزون ويعرض ما ينقص، ويستطيع <bdi>Sesh</bdi> أن يُعدّ أوامر الشراء ليراجعها شخص."
+      },
+      {
+        "q": "هل يدعم التصنيع لدى الغير؟",
+        "a": "نعم. يخرج أمر التصنيع لدى الغير المواد ويستلم العمل المنتهي، ويحتفظ بسجل للرصيد الذي بقي عند المقاول."
+      },
+      {
+        "q": "هل <bdi>Seshna</bdi> نظام متكامل لتخطيط المصانع؟",
+        "a": "لا. صُمّم للشركات التي يديرها أصحابها وتصنّع البضاعة أو تجمّعها أو تعبّئها وتريد الإنتاج والمخزون والحسابات معا. أما الجدولة المعقدة وربط الآلات فخارج نطاقه."
+      },
+      {
+        "q": "من يعتمد تسويات المخزون وشطب التالف؟",
+        "a": "من تسمّيهم أنت. ينتظر كل فرق أو شطب معتمدا، وبعدها فقط يُرحَّل إلى الدفتر."
+      }
+    ],
+    "alsoUses": [
+      "crm",
+      "banking",
+      "payments",
+      "e-invoicing",
+      "reports",
+      "payroll",
+      "projects"
+    ]
+  }
+}

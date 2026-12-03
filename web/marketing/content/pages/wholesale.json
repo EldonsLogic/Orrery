@@ -1,0 +1,282 @@
+{
+  "slug": "wholesale",
+  "kind": "solution",
+  "en": {
+    "metaTitle": "Wholesale ERP: price lists, credit and stock",
+    "metaDescription": "Customer price lists, bulk orders, credit terms and stock across warehouses for wholesalers. Code computes every price; you approve exceptions.",
+    "eyebrow": "Wholesale",
+    "h1": "Every customer has a different price, and I can't tell if a big order is still profitable.",
+    "answer": "Seshna keeps price lists per customer group, applies them to every quote with code, and sends any price outside the list to you before the order is confirmed.",
+    "blueprint": {
+      "intro": "A wholesaler's Blueprint centres on price lists, big orders and stock. Sesh proposes it after the interview, and you change it by chat.",
+      "modules": [
+        {
+          "slug": "sales",
+          "why": "Price lists per customer group and volume tiers apply on every quote. A discount beyond the tier waits for you."
+        },
+        {
+          "slug": "inventory",
+          "why": "Stock by warehouse with reserved and available quantities, so two big orders cannot promise the same pallet."
+        },
+        {
+          "slug": "purchasing",
+          "why": "Purchase orders, goods receipts and supplier invoices, with the cost of each batch kept for margin."
+        },
+        {
+          "slug": "payments",
+          "why": "Send a payment link on a large invoice through your own gateway. Seshna never holds the money."
+        },
+        {
+          "slug": "tax",
+          "why": "Code adds VAT to each line at your country's rate."
+        },
+        {
+          "slug": "reports",
+          "why": "Sales and margin by customer and by item, from the same records as the ledger."
+        },
+        {
+          "slug": "crm",
+          "why": "Track the buyers you are courting, from first quote to repeat order, on the same customer records you invoice."
+        },
+        {
+          "slug": "inbox",
+          "why": "Buyers reorder by WhatsApp. The chat sits beside their price list, balance and last order."
+        }
+      ]
+    },
+    "monthInLife": [
+      {
+        "title": "A big order comes in",
+        "body": "A buyer sends a 400-carton order. Sesh drafts the quote from the buyer's price list and volume tier. The salesperson checks it, and any extra discount waits for you."
+      },
+      {
+        "title": "A buyer reorders on WhatsApp",
+        "body": "A regular buyer writes in the inbox. Sesh finds the last order and drafts the reply and the quote. The salesperson sends it, and the confirmed order reserves stock for the storekeeper to pick."
+      },
+      {
+        "title": "Supplier prices change",
+        "body": "A supplier invoice shows a higher cost. Sesh points out the items whose margin has fallen. You decide on a new price list. Your team then builds a message to buyers who opted in, and a person approves it."
+      },
+      {
+        "title": "Credit and collection",
+        "body": "Seshna flags buyers past their terms and drafts a statement. The accountant sends it. A payment link on the invoice lets the buyer pay through your gateway."
+      },
+      {
+        "title": "Month end",
+        "body": "Count the stock, and an approver confirms each difference. The accountant reviews the margin report and the VAT figures, and you sign off the month."
+      }
+    ],
+    "sectorRules": [
+      "Prices come from price lists per customer group, with volume tiers. The price on the quote is what the list says, and a price outside it needs an approver.",
+      "Large orders reserve stock when confirmed, so available quantity is never counted twice.",
+      "Credit terms and limits are set per customer. Overdue balances are shown by age: 1 to 30, 31 to 60, 61 to 90 and over 90 days.",
+      "VAT is computed by code on each line: 15% in Saudi Arabia, 5% in the UAE, 14% in Egypt, none in Qatar."
+    ],
+    "beforeGoLive": [
+      "Price lists loaded for every customer group, with volume tiers checked on sample items.",
+      "Opening stock counted per warehouse, with the cost of each item.",
+      "Customer terms, credit limits and discount thresholds set, with the named approver for each.",
+      "E-invoicing onboarding finished for each invoicing unit.",
+      "A month of your own sales replayed in the simulation, and the totals signed off by you and your accountant."
+    ],
+    "example": {
+      "title": "One bulk invoice with a volume tier (synthetic)",
+      "rows": [
+        {
+          "label": "400 cartons at 25.00",
+          "value": "AED 10,000.00"
+        },
+        {
+          "label": "Volume tier discount, 4%",
+          "value": "AED -400.00"
+        },
+        {
+          "label": "Net before VAT",
+          "value": "AED 9,600.00"
+        },
+        {
+          "label": "VAT, 5%",
+          "value": "AED 480.00"
+        },
+        {
+          "label": "Invoice total",
+          "value": "AED 10,080.00"
+        }
+      ]
+    },
+    "faq": [
+      {
+        "q": "How do I manage different prices for different customers?",
+        "a": "Set a price list per customer group, with volume tiers. Every quote takes its price from the list. A price outside the list goes to an approver before the order is confirmed."
+      },
+      {
+        "q": "Can Seshna stop two orders promising the same stock?",
+        "a": "Yes. A confirmed order reserves its quantity, and the available quantity drops straight away for everyone quoting after it."
+      },
+      {
+        "q": "Can I see my margin by customer?",
+        "a": "Yes. The reports module shows sales and margin by customer and by item. Code computes the figures from the same records as the ledger."
+      },
+      {
+        "q": "Can buyers order by WhatsApp or by email?",
+        "a": "Yes. Messages reach the inbox next to the customer's account, and Sesh drafts the quote for a salesperson to check and send."
+      },
+      {
+        "q": "How does credit work for wholesale buyers?",
+        "a": "Each buyer has terms and a limit. The quote shows the balance, and an order that crosses the limit waits for you."
+      },
+      {
+        "q": "Does Seshna file my VAT return?",
+        "a": "No. Seshna prepares the figures and you file. Code computes the VAT on every document, and each figure traces back to its documents."
+      }
+    ],
+    "alsoUses": [
+      "accounting",
+      "banking",
+      "e-invoicing",
+      "email-campaigns",
+      "storefront",
+      "hr",
+      "payroll"
+    ]
+  },
+  "ar": {
+    "metaTitle": "نظام ERP للجملة: قوائم الأسعار والائتمان والمخزون",
+    "metaDescription": "قوائم أسعار لكل مجموعة عملاء، وطلبات بالجملة، وشروط ائتمان، ومخزون في عدة مستودعات، لتجار الجملة. الكود يحسب كل سعر، وأنت تعتمد الاستثناءات.",
+    "eyebrow": "تجارة الجملة",
+    "h1": "لكل عميل سعره، ولا أستطيع أن أحكم هل ما زال الطلب الكبير مربحا.",
+    "answer": "يحتفظ <bdi>Seshna</bdi> بقوائم أسعار لكل مجموعة عملاء، ويطبّقها الكود على كل عرض، ويرسل إليك أي سعر خارج القائمة قبل تأكيد الطلب.",
+    "blueprint": {
+      "intro": "يقوم مخطط تاجر الجملة على قوائم الأسعار والطلبات الكبيرة والمخزون. يقترحه <bdi>Sesh</bdi> بعد المقابلة، وتعدّله أنت بالمحادثة.",
+      "modules": [
+        {
+          "slug": "sales",
+          "why": "قوائم أسعار لكل مجموعة عملاء وشرائح كميات تُطبَّق على كل عرض. والخصم الذي يتجاوز الشريحة ينتظر موافقتك."
+        },
+        {
+          "slug": "inventory",
+          "why": "مخزون كل مستودع بكمياته المحجوزة والمتاحة، فلا يَعِد طلبان كبيران بالطبلية نفسها."
+        },
+        {
+          "slug": "purchasing",
+          "why": "أوامر الشراء واستلام البضاعة وفواتير الموردين، مع حفظ تكلفة كل دفعة لحساب الهامش."
+        },
+        {
+          "slug": "payments",
+          "why": "أرسل رابط دفع على الفاتورة الكبيرة عبر بوابتك أنت. ولا يحتفظ <bdi>Seshna</bdi> بالمال أبدا."
+        },
+        {
+          "slug": "tax",
+          "why": "يضيف الكود ضريبة القيمة المضافة على كل بند بمعدل بلدك."
+        },
+        {
+          "slug": "reports",
+          "why": "المبيعات والهامش لكل عميل ولكل صنف، من السجلات نفسها التي يقوم عليها الدفتر."
+        },
+        {
+          "slug": "crm",
+          "why": "تابع المشترين الذين تسعى إلى كسبهم، من أول عرض إلى تكرار الطلب، على سجلات العملاء نفسها التي تُصدر لها الفواتير."
+        },
+        {
+          "slug": "inbox",
+          "why": "يعيد المشترون الطلب عبر واتساب، وتظهر المحادثة بجانب قائمة أسعارهم ورصيدهم وآخر طلب لهم."
+        }
+      ]
+    },
+    "monthInLife": [
+      {
+        "title": "وصول طلب كبير",
+        "body": "يرسل مشترٍ طلبا بـ400 كرتون. يُعدّ <bdi>Sesh</bdi> العرض من قائمة أسعاره وشريحة كميته، ويراجعه المندوب. وأي خصم إضافي ينتظر موافقتك."
+      },
+      {
+        "title": "مشترٍ يعيد الطلب عبر واتساب",
+        "body": "يكتب مشترٍ معتاد في صندوق الوارد. يجد <bdi>Sesh</bdi> آخر طلب له ويُعدّ الرد وعرض السعر، ويرسلهما المندوب. وبعد تأكيد الطلب يُحجز المخزون ليجهّزه أمين المستودع."
+      },
+      {
+        "title": "تغيّر أسعار الموردين",
+        "body": "تُظهر فاتورة مورد تكلفة أعلى، فينبّهك <bdi>Sesh</bdi> إلى الأصناف التي نزل هامشها. وتقرر أنت قائمة أسعار جديدة. بعدها يكتب فريقك رسالة إلى المشترين الذين وافقوا على التواصل، ويعتمدها شخص."
+      },
+      {
+        "title": "الائتمان والتحصيل",
+        "body": "ينبّه <bdi>Seshna</bdi> إلى المشترين الذين تجاوزوا مدة السداد، ويُعدّ كشف حساب يرسله المحاسب. ويتيح رابط الدفع على الفاتورة للمشتري أن يسدد عبر بوابتك."
+      },
+      {
+        "title": "نهاية الشهر",
+        "body": "اجرد المخزون، ويؤكد معتمد كل فرق. ويراجع المحاسب تقرير الهامش وأرقام الضريبة، وتعتمد أنت إقفال الشهر."
+      }
+    ],
+    "sectorRules": [
+      "الأسعار تأتي من قوائم أسعار لكل مجموعة عملاء، بشرائح كميات. فسعر العرض هو ما تقوله القائمة، وأي سعر خارجها يحتاج إلى معتمد.",
+      "تحجز الطلبات الكبيرة المخزون عند تأكيدها، فلا تُحسب الكمية المتاحة مرتين.",
+      "تُحدَّد شروط الائتمان وحدوده لكل عميل. وتُعرض الأرصدة المتأخرة بحسب عمرها: من 1 إلى 30، ومن 31 إلى 60، ومن 61 إلى 90، وأكثر من 90 يوما.",
+      "يحسب الكود ضريبة القيمة المضافة على كل بند: 15% في السعودية، و5% في الإمارات، و14% في مصر، ولا ضريبة في قطر."
+    ],
+    "beforeGoLive": [
+      "حمّل قوائم الأسعار لكل مجموعة عملاء، وتحقق من شرائح الكميات على أصناف تجريبية.",
+      "اجرد المخزون الافتتاحي في كل مستودع، مع تكلفة كل صنف.",
+      "حدّد شروط العملاء وحدودهم الائتمانية وحدود الخصم، وسمِّ من يعتمد كل حد.",
+      "أكمل تسجيل الفوترة الإلكترونية لكل وحدة تُصدر فواتير.",
+      "أعد تشغيل شهر من مبيعاتك في المحاكاة، واعتمد الإجماليات أنت ومحاسبك."
+    ],
+    "example": {
+      "title": "فاتورة واحدة بالجملة بشريحة كمية (بيانات توضيحية)",
+      "rows": [
+        {
+          "label": "400 كرتون بسعر 25.00",
+          "value": "10,000.00 درهم"
+        },
+        {
+          "label": "خصم شريحة الكمية، 4%",
+          "value": "-400.00 درهم"
+        },
+        {
+          "label": "الصافي قبل ضريبة القيمة المضافة",
+          "value": "9,600.00 درهم"
+        },
+        {
+          "label": "ضريبة القيمة المضافة، 5%",
+          "value": "480.00 درهم"
+        },
+        {
+          "label": "إجمالي الفاتورة",
+          "value": "10,080.00 درهم"
+        }
+      ]
+    },
+    "faq": [
+      {
+        "q": "كيف أدير أسعارا مختلفة لعملاء مختلفين؟",
+        "a": "ضع قائمة أسعار لكل مجموعة عملاء، بشرائح كميات. يأخذ كل عرض سعره من القائمة، وأي سعر خارجها يذهب إلى معتمد قبل تأكيد الطلب."
+      },
+      {
+        "q": "هل يمنع <bdi>Seshna</bdi> أن يَعِد طلبان بالمخزون نفسه؟",
+        "a": "نعم. يحجز الطلب المؤكد كميته، فتنقص الكمية المتاحة فورا لكل من يُعدّ عرضا بعده."
+      },
+      {
+        "q": "هل أرى هامشي لكل عميل؟",
+        "a": "نعم. تعرض وحدة التقارير المبيعات والهامش لكل عميل ولكل صنف. ويحسب الكود الأرقام من السجلات نفسها التي يقوم عليها الدفتر."
+      },
+      {
+        "q": "هل يطلب المشترون عبر واتساب أو البريد الإلكتروني؟",
+        "a": "نعم. تصل الرسائل إلى صندوق الوارد بجانب حساب العميل، ويُعدّ <bdi>Sesh</bdi> عرض السعر ليراجعه المندوب ويرسله."
+      },
+      {
+        "q": "كيف يعمل الائتمان مع مشتري الجملة؟",
+        "a": "لكل مشترٍ شروطه وحده الائتماني. يعرض العرض الرصيد، والطلب الذي يتجاوز الحد ينتظر موافقتك."
+      },
+      {
+        "q": "هل يقدّم <bdi>Seshna</bdi> إقرار ضريبة القيمة المضافة؟",
+        "a": "لا. يجهّز <bdi>Seshna</bdi> الأرقام وتقدّم أنت الإقرار. يحسب الكود الضريبة على كل مستند، ويرتبط كل رقم بمستنداته."
+      }
+    ],
+    "alsoUses": [
+      "accounting",
+      "banking",
+      "e-invoicing",
+      "email-campaigns",
+      "storefront",
+      "hr",
+      "payroll"
+    ]
+  }
+}

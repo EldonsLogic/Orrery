@@ -27,7 +27,8 @@ export function parseChatEvent(raw: unknown): ChatEvent | null {
         if (typeof o !== 'object' || o === null || !str(o.label) || typeof o.before !== 'string' || typeof o.after !== 'string') return null;
         changes.push({ label: o.label, before: o.before, after: o.after });
       }
-      return { type: 'confirm_required', confirmId: e.confirmId, tool: e.tool, risk: e.risk, changes };
+      if (e.target !== undefined && !str(e.target, 200)) return null;
+      return { type: 'confirm_required', confirmId: e.confirmId, tool: e.tool, risk: e.risk, ...(e.target !== undefined ? { target: e.target as string } : {}), changes };
     }
     case 'approval_pending':
       return str(e.approvalId) && str(e.tool) && risk(e.risk) ? { type: 'approval_pending', approvalId: e.approvalId, tool: e.tool, risk: e.risk } : null;

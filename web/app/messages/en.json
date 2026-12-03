@@ -141,6 +141,7 @@
   "auth": {
     "backToLogin": "Back to sign in",
     "login": {
+      "platformName": "The platform",
       "title": "Sign in",
       "intro": "Use your work email and password.",
       "email": "Email",
@@ -1453,5 +1454,14 @@
       }
     },
     "loading": "Working"
+  },
+  "metrics": {
+    "sales": {
+      "revenue": "Revenue",
+      "order_count": "Invoices issued"
+    },
+    "finance": {
+      "receivables_outstanding": "Outstanding receivables"
+    }
   }
 }

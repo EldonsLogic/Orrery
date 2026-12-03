@@ -1,0 +1,333 @@
+{
+  "slug": "banking",
+  "en": {
+    "metaTitle": "Bank reconciliation software, matched in minutes",
+    "metaDescription": "Upload a bank statement and Seshna matches lines to invoices and bills. Code finds the difference, Sesh drafts the fixes, you approve. Arabic and English.",
+    "eyebrow": "Banking",
+    "h1": "Why doesn't my bank balance match my books?",
+    "answer": "Seshna matches each statement line to an invoice, bill or payment, and shows the exact difference, down to the last riyal, dirham or pound.",
+    "seshDemo": {
+      "request": "Match this week's bank statement against my books.",
+      "reply": "18 lines read. 15 matched exactly, 2 look like part payments, 1 has no match. Review the 3 and I will draft the entries.",
+      "draft": [
+        {
+          "label": "Statement lines",
+          "value": "18"
+        },
+        {
+          "label": "Matched by amount and reference",
+          "value": "15"
+        },
+        {
+          "label": "Suggested: part payments",
+          "value": "2"
+        },
+        {
+          "label": "No match: bank charge",
+          "value": "SAR 25.00"
+        }
+      ],
+      "approves": "You confirm the 2 suggestions and approve the bank-charge entry."
+    },
+    "threeSteps": {
+      "aiDrafts": "Sesh reads the statement, suggests matches for unclear lines and drafts entries for charges and interest.",
+      "codeComputes": "Code matches exact amounts and references, and calculates the difference between statement and ledger.",
+      "personApproves": "You confirm each suggested match and approve the new entries. Nothing posts on its own."
+    },
+    "countries": {
+      "SA": "Import statements from Saudi banks as files; amounts show in SAR with VAT on bank charges where it applies.",
+      "AE": "Import statements from UAE banks as files; bank charges carry 5% VAT where the bank charges it.",
+      "EG": "Import statements from Egyptian banks as files; EGP and USD accounts reconcile side by side.",
+      "QA": "Import statements from Qatari banks as files; QAR accounts reconcile with no VAT on charges."
+    },
+    "worksWith": [
+      "accounting",
+      "payments",
+      "reports",
+      "sales",
+      "purchasing"
+    ],
+    "sampleOutput": {
+      "title": "Bank reconciliation, 31 March (synthetic)",
+      "rows": [
+        {
+          "label": "Bank statement closing balance",
+          "value": "138,420.00"
+        },
+        {
+          "label": "Add: deposits in transit",
+          "value": "6,000.00"
+        },
+        {
+          "label": "Less: unpresented cheques",
+          "value": "1,315.00"
+        },
+        {
+          "label": "Adjusted bank balance",
+          "value": "143,105.00"
+        },
+        {
+          "label": "Ledger balance",
+          "value": "143,105.00"
+        },
+        {
+          "label": "Difference",
+          "value": "0.00"
+        }
+      ]
+    },
+    "controls": [
+      "Every match records who confirmed it and which statement line it used.",
+      "Only roles you choose can import statements or post bank entries.",
+      "Bank-charge and adjustment entries wait for approval; a reconciliation can be reopened, never silently edited."
+    ],
+    "faq": [
+      {
+        "q": "What is bank reconciliation?",
+        "a": "It is the check that your bank statement and your books agree. Seshna lists every line that does not match and the amount of the difference."
+      },
+      {
+        "q": "How do I do a bank reconciliation in Seshna?",
+        "a": "Upload the statement, review the suggested matches, approve the entries for charges and interest, and close. The difference should read zero."
+      },
+      {
+        "q": "Does Seshna connect directly to my bank?",
+        "a": "You import your bank's statement file. Seshna does not hold your bank login or move money from this module."
+      },
+      {
+        "q": "Can the AI match a line wrongly?",
+        "a": "Exact matches come from code. Unclear ones are only suggestions, and you confirm each before it counts."
+      },
+      {
+        "q": "What happens to cheques that have not cleared?",
+        "a": "They stay as unpresented items until they appear on a statement, so the difference stays explained."
+      },
+      {
+        "q": "Can I reconcile several accounts?",
+        "a": "Yes. Each bank and currency account has its own reconciliation and its own closing balance."
+      }
+    ],
+    "features": [
+      {
+        "icon": "upload",
+        "title": "Import statement files",
+        "body": "Upload your bank's statement file for each account and currency. Seshna never holds your bank login."
+      },
+      {
+        "icon": "arrow-left-right",
+        "title": "Automatic exact matches",
+        "body": "Lines that match an invoice, bill or payment exactly are matched by code and listed for review."
+      },
+      {
+        "icon": "lightbulb",
+        "title": "Suggested matches",
+        "body": "For unclear lines Sesh suggests a match. Nothing counts until you confirm it."
+      },
+      {
+        "icon": "receipt",
+        "title": "Charges and interest",
+        "body": "Draft entries for bank charges and interest from the statement line, posted after approval."
+      },
+      {
+        "icon": "scale",
+        "title": "Difference shown exactly",
+        "body": "The gap between statement and books is shown to the last riyal, dirham or pound."
+      },
+      {
+        "icon": "file-clock",
+        "title": "Unpresented cheques",
+        "body": "Cheques not yet cleared stay listed until they appear on a statement, so the difference stays explained."
+      },
+      {
+        "icon": "wallet",
+        "title": "Several accounts",
+        "body": "Each bank and currency account has its own reconciliation and closing balance."
+      },
+      {
+        "icon": "lock",
+        "title": "Reopen, never overwrite",
+        "body": "A closed reconciliation can be reopened by the right role, and every change stays on record."
+      },
+      {
+        "icon": "trending-up",
+        "title": "Cash position",
+        "body": "See today's balance per account and what is expected in and out in the coming weeks."
+      }
+    ],
+    "connects": {
+      "title": "From a bank line to a closed invoice",
+      "steps": [
+        "The statement is imported into Banking",
+        "A line is matched to an open invoice or bill",
+        "Payments marks the pay-link invoice as paid",
+        "Accounting updates the receivable and the bank balance",
+        "Reports show cash and what is still due"
+      ]
+    }
+  },
+  "ar": {
+    "metaTitle": "التسوية البنكية: طابق كشف الحساب في دقائق",
+    "metaDescription": "ارفع كشف الحساب، فيطابق Seshna أسطره مع الفواتير وفواتير الموردين. يحسب الكود الفرق، ويُعدّ Sesh مسودات التصحيح، وتعتمد أنت. بالعربية والإنجليزية.",
+    "eyebrow": "البنوك",
+    "h1": "لماذا يختلف رصيد البنك عن دفاترك؟",
+    "answer": "يطابق <bdi>Seshna</bdi> كل سطر في كشف الحساب مع فاتورة أو دفعة، ويُظهر لك الفرق بالضبط، حتى آخر ريال أو درهم أو جنيه.",
+    "seshDemo": {
+      "request": "طابق كشف البنك لهذا الأسبوع مع دفاتري.",
+      "reply": "قرأت 18 سطرا: تطابق 15 منها تماما، ويبدو أن 2 دفعات جزئية، وسطر واحد بلا مقابل. راجع الأسطر الثلاثة، وأُعدّ لك مسودات القيود.",
+      "draft": [
+        {
+          "label": "أسطر الكشف",
+          "value": "18"
+        },
+        {
+          "label": "مطابقة بالمبلغ والمرجع",
+          "value": "15"
+        },
+        {
+          "label": "مقترح: دفعات جزئية",
+          "value": "2"
+        },
+        {
+          "label": "بلا مقابل: رسوم بنكية",
+          "value": "25.00 ريال"
+        }
+      ],
+      "approves": "تؤكد المطابقتين المقترحتين، وتعتمد قيد الرسوم البنكية."
+    },
+    "threeSteps": {
+      "aiDrafts": "يقرأ <bdi>Sesh</bdi> الكشف، ويقترح مطابقة للأسطر غير الواضحة، ويُعدّ مسودات قيود الرسوم والفوائد.",
+      "codeComputes": "يطابق الكود المبالغ والمراجع المتطابقة تماما، ويحسب الفرق بين الكشف والدفتر.",
+      "personApproves": "تؤكد كل مطابقة مقترحة وتعتمد القيود الجديدة. ولا يُرحَّل شيء من تلقاء نفسه."
+    },
+    "countries": {
+      "SA": "استورد كشوف البنوك السعودية كملفات. تظهر المبالغ بالريال، وتُضاف ضريبة القيمة المضافة على الرسوم البنكية حيثما تنطبق.",
+      "AE": "استورد كشوف البنوك الإماراتية كملفات. وتحمل الرسوم البنكية ضريبة 5% إذا احتسبها البنك.",
+      "EG": "استورد كشوف البنوك المصرية كملفات، وسوِّ حسابات الجنيه والدولار جنبا إلى جنب.",
+      "QA": "استورد كشوف البنوك القطرية كملفات، وسوِّ حسابات الريال القطري دون ضريبة على الرسوم."
+    },
+    "worksWith": [
+      "accounting",
+      "payments",
+      "reports",
+      "sales",
+      "purchasing"
+    ],
+    "sampleOutput": {
+      "title": "التسوية البنكية في 31 مارس (بيانات توضيحية)",
+      "rows": [
+        {
+          "label": "الرصيد الختامي في كشف البنك",
+          "value": "138,420.00"
+        },
+        {
+          "label": "يُضاف: إيداعات قيد التحصيل",
+          "value": "6,000.00"
+        },
+        {
+          "label": "يُخصم: شيكات لم تُصرف بعد",
+          "value": "1,315.00"
+        },
+        {
+          "label": "الرصيد البنكي المعدّل",
+          "value": "143,105.00"
+        },
+        {
+          "label": "رصيد الدفتر",
+          "value": "143,105.00"
+        },
+        {
+          "label": "الفرق",
+          "value": "0.00"
+        }
+      ]
+    },
+    "controls": [
+      "كل مطابقة تسجّل من أكدها وأي سطر من الكشف استندت إليه.",
+      "لا يستورد الكشوف ولا يرحّل قيود البنك إلا الأدوار التي تختارها.",
+      "قيود الرسوم البنكية والتعديلات تنتظر اعتمادك. ويمكن إعادة فتح التسوية، لكن لا تُعدَّل أبدا دون أثر."
+    ],
+    "faq": [
+      {
+        "q": "ما هي التسوية البنكية؟",
+        "a": "هي التأكد من أن كشف البنك يتفق مع دفاترك. ويعرض لك <bdi>Seshna</bdi> كل سطر لا يتطابق ومبلغ الفرق."
+      },
+      {
+        "q": "كيف أجري التسوية البنكية في <bdi>Seshna</bdi>؟",
+        "a": "ارفع الكشف وراجع المطابقات المقترحة، ثم اعتمد قيود الرسوم والفوائد وأقفل التسوية. والمفترض أن يصبح الفرق صفرا."
+      },
+      {
+        "q": "هل يتصل <bdi>Seshna</bdi> ببنكي مباشرة؟",
+        "a": "أنت تستورد ملف كشف الحساب من بنكك. ولا يحتفظ <bdi>Seshna</bdi> ببيانات دخولك إلى البنك، ولا ينقل أموالا من هذه الوحدة."
+      },
+      {
+        "q": "هل قد يخطئ الذكاء الاصطناعي في مطابقة سطر؟",
+        "a": "المطابقات التامة يجريها الكود. أما الأسطر غير الواضحة فمجرد اقتراحات، ولا يُحتسب أي منها قبل أن تؤكده أنت."
+      },
+      {
+        "q": "ماذا يحدث للشيكات التي لم تُصرف بعد؟",
+        "a": "تبقى بنودا معلّقة إلى أن تظهر في كشف لاحق، فيظل سبب الفرق معروفا."
+      },
+      {
+        "q": "هل أستطيع تسوية أكثر من حساب؟",
+        "a": "نعم. لكل حساب بنكي ولكل عملة تسويته ورصيده الختامي."
+      }
+    ],
+    "features": [
+      {
+        "icon": "upload",
+        "title": "استيراد كشوف الحساب",
+        "body": "ارفع ملف كشف الحساب من بنكك لكل حساب وعملة. ولا يحتفظ <bdi>Seshna</bdi> ببيانات دخولك إلى البنك."
+      },
+      {
+        "icon": "arrow-left-right",
+        "title": "مطابقة تلقائية للمبالغ المتطابقة",
+        "body": "الأسطر المطابقة تماما لفاتورة أو دفعة يطابقها الكود، ثم يعرضها لك للمراجعة."
+      },
+      {
+        "icon": "lightbulb",
+        "title": "مطابقات مقترحة",
+        "body": "يقترح <bdi>Sesh</bdi> مطابقة للأسطر غير الواضحة، ولا يُحتسب اقتراح قبل أن تؤكده."
+      },
+      {
+        "icon": "receipt",
+        "title": "رسوم وفوائد",
+        "body": "تُعدّ مسودات قيود الرسوم البنكية والفوائد من سطر الكشف، وتُرحَّل بعد اعتمادك."
+      },
+      {
+        "icon": "scale",
+        "title": "فرق ظاهر بدقة",
+        "body": "ترى الفرق بين الكشف والدفاتر حتى آخر ريال أو درهم أو جنيه."
+      },
+      {
+        "icon": "file-clock",
+        "title": "شيكات لم تُصرف",
+        "body": "الشيكات التي لم تُصرف بعد تبقى في القائمة حتى تظهر في كشف الحساب، فيظل سبب الفرق معروفا."
+      },
+      {
+        "icon": "wallet",
+        "title": "حسابات متعددة",
+        "body": "لكل حساب بنكي ولكل عملة تسويته ورصيده الختامي."
+      },
+      {
+        "icon": "lock",
+        "title": "إعادة فتح دون استبدال",
+        "body": "يستطيع صاحب الدور المناسب إعادة فتح تسوية مقفلة، ويبقى كل تغيير في السجل."
+      },
+      {
+        "icon": "trending-up",
+        "title": "وضع السيولة",
+        "body": "اطّلع على رصيد كل حساب اليوم، وعلى ما يُتوقع دخوله وخروجه في الأسابيع القادمة."
+      }
+    ],
+    "connects": {
+      "title": "من سطر في الكشف إلى فاتورة مسددة",
+      "steps": [
+        "يُستورد الكشف إلى البنوك",
+        "يُطابَق السطر مع فاتورة أو فاتورة مورد مفتوحة",
+        "تضع المدفوعات حالة «مدفوعة» على فاتورة رابط الدفع",
+        "تحدّث المحاسبة الذمة المدينة ورصيد البنك",
+        "تعرض التقارير السيولة وما لا يزال مستحقا"
+      ]
+    }
+  }
+}

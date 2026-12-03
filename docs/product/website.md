@@ -6,6 +6,8 @@ Owner: eldon
 Brand: follow [../brand/](../brand/) (tokens, voice, bilingual rules). Logo is a placeholder until the name is cleared. Voice rules: lead with the result, numbers not adjectives; avoid the words listed in [../brand/06-voice-tone.md](../brand/06-voice-tone.md). Code lives in `web/marketing` (empty until gate G1+; see [../PLAN.md](../PLAN.md)).
 
 ## Sitemap and content blocks
+The full page map, mega menu, footer, URL scheme and page templates are in [website-information-architecture.md](website-information-architecture.md) (WEB-038).
+
 | Page | Purpose | Content blocks |
 |---|---|---|
 | Home | Explain the outcome in 10 seconds | Hero (one outcome line + Start / Book demo), "Describe it. We build it. You run it." flow in 3 steps, compliance strip (ZATCA, UAE e-invoicing status labelled accurately), one-month simulation explainer, proof (pilot stories only when real), pricing teaser, FAQ, footer |

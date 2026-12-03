@@ -12,14 +12,29 @@ current row; support grant approve and revoke rely on it. `put_grant_if_under_ca
 must count the live pending requests and insert in one atomic step (a single
 transaction or conditional insert), or concurrent requests bypass the cap. A real
 store should take `now` from the database clock for these. The session high-water mark per person and tenant must survive
-membership removal and never go down."""
+membership removal and never go down. `put_staff` refuses to change `kind` or
+`founder` of an existing staff record; only the service's audited methods may,
+through `put_staff_audited`. A real store should also enforce this in the database
+(a column rule or trigger), since this guard is in the shared base class. The two
+staff rows of a link or unlink are written by `put_staff_pair` in one transaction.
+`transition_change` is an atomic compare-and-set like `transition_grant`."""
 
 from abc import ABC, abstractmethod
 from dataclasses import replace
 from typing import Optional
 
-from .models import (GrantStatus, Invite, Membership, Person, RefreshRecord,
-                     StaffIdentity, SupportGrant, TenantState)
+from .errors import IdentityError
+from .models import (GrantStatus, Invite, Membership, Person, PrincipalKind, RefreshRecord,
+                     StaffChange, StaffIdentity, SupportGrant, TenantState)
+
+
+class _AuditedAuthority:
+    """Proof that a change to a restricted staff field came through an audited
+    service method. Held by the service; not a security boundary against code in
+    the same process, a guard against accidental writes."""
+
+
+AUDITED = _AuditedAuthority()
 
 
 class Repository(ABC):
@@ -30,10 +45,48 @@ class Repository(ABC):
     @abstractmethod
     def get_staff(self, staff_id: str) -> Optional[StaffIdentity]: ...
     @abstractmethod
-    def put_staff(self, staff: StaffIdentity) -> None: ...
+    def _store_staff(self, staff: StaffIdentity) -> None: ...
+    @abstractmethod
+    def _store_staff_pair(self, first: StaffIdentity, second: StaffIdentity) -> None:
+        """Write both rows in one transaction: both or neither."""
+
+    def put_staff(self, staff: StaffIdentity) -> None:
+        """Create a staff record, or change an existing one except `kind` and
+        `founder`, which only `put_staff_audited` may change. A new record may not
+        start as founder."""
+        cur = self.get_staff(staff.staff_id)
+        if (cur is None and staff.founder) or (
+                cur is not None and (cur.kind is not staff.kind or cur.founder != staff.founder)):
+            raise IdentityError("IDN-071", "repository_restricted_field")
+        self._store_staff(staff)
+
+    def put_staff_audited(self, staff: StaffIdentity, authority) -> None:
+        if authority is not AUDITED:
+            raise IdentityError("IDN-071", "repository_restricted_field")
+        self._store_staff(staff)
+
+    def put_staff_pair(self, first: StaffIdentity, second: StaffIdentity) -> None:
+        for new in (first, second):
+            cur = self.get_staff(new.staff_id)
+            if cur is None or cur.kind is not new.kind or cur.founder != new.founder:
+                raise IdentityError("IDN-071", "repository_restricted_field")
+        self._store_staff_pair(first, second)
+
+    @abstractmethod
+    def founder_ids(self) -> tuple:
+        """Ids of active staff whose founder flag is set (for notices)."""
+    @abstractmethod
+    def put_change(self, change: StaffChange) -> None: ...
+    @abstractmethod
+    def get_change(self, change_id: str) -> Optional[StaffChange]: ...
+    @abstractmethod
+    def transition_change(self, change_id: str, from_status, changes: dict) -> Optional[StaffChange]:
+        """Atomically apply `changes` (status and approved_by only) if the current
+        status equals `from_status`; return the new row or None."""
     @abstractmethod
     def staff_by_channel(self, channel) -> tuple:
-        """Ids of staff whose verified channels include this normalised channel (Q-444)."""
+        """Ids of staff whose verified channels include this channel. The repository
+        normalises the channel itself (Q-444); callers need not."""
     @abstractmethod
     def get_tenant(self, tenant_id: str) -> Optional[TenantState]: ...
     @abstractmethod
@@ -106,6 +159,7 @@ class InMemoryRepository(Repository):
         self._persons, self._staff, self._tenants = {}, {}, {}
         self._members, self._invites, self._refresh, self._grants = {}, {}, {}, {}
         self._revoked_families, self._high_water = set(), {}
+        self._changes = {}
 
     def get_person(self, person_id):
         return self._persons.get(person_id)
@@ -116,10 +170,33 @@ class InMemoryRepository(Repository):
     def get_staff(self, staff_id):
         return self._staff.get(staff_id)
 
-    def put_staff(self, staff):
+    def _store_staff(self, staff):
         self._staff[staff.staff_id] = staff
 
+    def _store_staff_pair(self, first, second):
+        self._staff[first.staff_id] = first
+        self._staff[second.staff_id] = second
+
+    def founder_ids(self):
+        return tuple(sorted(s.staff_id for s in self._staff.values() if s.active and s.founder))
+
+    def put_change(self, change):
+        self._changes[change.change_id] = change
+
+    def get_change(self, change_id):
+        return self._changes.get(change_id)
+
+    def transition_change(self, change_id, from_status, changes):
+        cur = self._changes.get(change_id)
+        if (cur is None or cur.status is not from_status or "status" not in changes
+                or not set(changes) <= {"status", "approved_by"}):
+            return None
+        new = replace(cur, **changes)
+        self._changes[change_id] = new
+        return new
+
     def staff_by_channel(self, channel):
+        channel = channel.normalised()
         return tuple(sorted(s.staff_id for s in self._staff.values()
                             if channel in {c.normalised() for c in s.verified_channels}))
 

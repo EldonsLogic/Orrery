@@ -195,7 +195,9 @@ def encode(cfg: RealmConfig, *, subject: str, tenant: Optional[str], session_ver
     """Return (token, expires_at). Callers have already made every policy check."""
     if (cfg.realm is Realm.CUSTOMER) != bool(tenant):
         raise IdentityError("IDN-051")
-    if not _kind_allowed(cfg.realm, kind) or not _is_str(session_id):
+    if not _is_str(session_id):  # a token without a stable session id is never minted
+        raise IdentityError("IDN-051", "empty_session_id")
+    if not _kind_allowed(cfg.realm, kind):
         raise IdentityError("IDN-070")
     exp = now + cfg.access_ttl
     claims = {"iss": cfg.issuer, "aud": cfg.audience_for(tenant), "sub": subject,

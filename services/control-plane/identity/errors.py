@@ -38,15 +38,41 @@ MESSAGES = {
     "IDN-050": "unknown realm",
     "IDN-070": "principal kind not allowed for this action",
     "IDN-071": "restricted staff change refused",
+    "IDN-072": "contact channel not valid",
+    "IDN-073": "staff change request unknown, expired or already decided",
     "IDN-051": "identity configuration invalid",
 }
 
 
-class IdentityError(Exception):
-    """Every identity failure. `code` is stable; the message is generic."""
+# Plain words for the gateway to show (Q-431). Codes stay internal; these name what
+# to do next. Codes without an entry fall back to a generic line.
+PUBLIC_TEXT = {
+    "IDN-070": "This action needs a signed-in person, not a service or an agent. "
+               "Sign in again with your own staff account.",
+    "IDN-071": "Your account may not make this staff change. Ask a platform admin to "
+               "do it, or to approve it.",
+    "IDN-072": "The contact address or phone number is not valid. Check it and try again.",
+    "IDN-073": "This staff change request is no longer open. Ask a platform admin to "
+               "send a new request.",
+}
+GENERIC_PUBLIC_TEXT = "That did not work. Sign in again, or ask a platform admin."
 
-    def __init__(self, code: str):
+
+def public_text(code: str) -> str:
+    return PUBLIC_TEXT.get(code, GENERIC_PUBLIC_TEXT)
+
+
+class IdentityError(Exception):
+    """Every identity failure. `code` is stable; the message is generic. `reason` is
+    an internal sub-reason for the audit detail only (never shown to a user)."""
+
+    def __init__(self, code: str, reason: str = ""):
         if code not in MESSAGES:
             code = "IDN-051"
         self.code = code
+        self.reason = reason
         super().__init__(f"{code}: {MESSAGES[code]}")
+
+    @property
+    def public_message(self) -> str:
+        return public_text(self.code)

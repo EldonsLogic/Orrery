@@ -15,6 +15,7 @@
     {"package": "minimatch", "licence": "BlueOak-1.0.0", "register": "minimatch", "why": "Permissive notice-only licence; build tooling only."},
     {"package": "@isaacs/*", "licence": "BlueOak-1.0.0", "register": "isaacs", "why": "Permissive notice-only licence; build tooling only."},
     {"package": "argparse", "licence": "Python-2.0", "register": "argparse (npm)", "why": "PSF licence, permissive; lint tooling only, not shipped."},
+    {"package": "typing_extensions", "licence": "PSF-2.0", "register": "typing-extensions", "why": "PSF licence, permissive; transitive dependency of pydantic, library only."},
     {"package": "caniuse-lite", "licence": "CC-BY-4.0", "register": "caniuse-lite", "why": "Browser-support data used at build time; attribution only, not shipped."}
   ],
   "platformPackages": [
@@ -39,6 +40,9 @@
     "hijridate": {"licence": "MIT", "versions": ["2.6.0"]},
     "pydantic": {"licence": "MIT", "versions": []},
     "pymysql": {"licence": "MIT", "versions": []},
-    "flit_core": {"licence": "BSD-3-Clause", "versions": []}
+    "flit_core": {"licence": "BSD-3-Clause", "versions": ["3.12.0"]},
+    "werkzeug": {"licence": "BSD-3-Clause", "versions": ["3.1.3"]},
+    "referencing": {"licence": "MIT", "versions": []},
+    "pip-audit": {"licence": "Apache-2.0", "versions": ["2.9.0"]}
   }
 }

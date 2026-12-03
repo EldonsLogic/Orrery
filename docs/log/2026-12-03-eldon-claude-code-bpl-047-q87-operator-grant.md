@@ -3,19 +3,19 @@
 Date: 2026-12-03
 Author: eldon
 Tool and model: Claude Code / Sonnet 5.5
-Plan IDs: BPL-047, BPL-052, BPL-053
+Plan IDs: BPL-047, BPL-070, BPL-071
 
 ## Summary
-BPL-047 split by Eldon: this PR builds Q-87 only (migrating a frozen Blueprint needs a control-plane `OperatorGrant`), and the plan now has BPL-052 and BPL-053 for the parts that need an ADR and the partner's review. Stacked on PR 371.
+BPL-047 split by Eldon: this PR builds Q-87 only (migrating a frozen Blueprint needs a control-plane `OperatorGrant`), and the plan now has BPL-070 and BPL-071 for the parts that need an ADR and the partner's review. Stacked on PR 371.
 
 ## Files touched
 - services/blueprint/migrate/core.py, __init__.py, __main__.py: `OperatorGrant`, `MIG-STATE-002`, `requires_reapproval`; the CLI flag is removed
 - services/blueprint/tests/migrate/: new test_migrate_control_plane_only.py; test_migrate.py uses a grant
 - services/blueprint/README.md, docs/architecture/blueprint-versioning.md: the rule in words
-- docs/PLAN.md: BPL-047 narrowed and set doing; BPL-052 and BPL-053 added as todo
+- docs/PLAN.md: BPL-047 narrowed and set doing; BPL-070 and BPL-071 added as todo
 
 ## Decisions
-- No ADR in this PR: it does not touch `contracts/`. Q-53 and Q-54 (contract edits, re-sealing the sample artifacts) are held for a second PR with a Proposed ADR. BPL-052 and BPL-053 each need their own.
+- No ADR in this PR: it does not touch `contracts/`. Q-53 and Q-54 (contract edits, re-sealing the sample artifacts) are held for a second PR with a Proposed ADR. BPL-070 and BPL-071 each need their own.
 - Not rigid-zone logic: no ledger, tax, e-invoicing, payroll or audit code is touched.
 
 ## Tokens or cost

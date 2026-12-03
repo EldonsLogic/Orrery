@@ -1,0 +1,245 @@
+{
+  "slug": "qoyod",
+  "en": {
+    "name": "Qoyod",
+    "metaTitle": "Seshna compared with Qoyod: a sourced side-by-side",
+    "metaDescription": "What Qoyod's own pages say and what Seshna plans, side by side, with a source and a date for every row. Seshna is pre-launch.",
+    "h1": "How does Seshna compare with Qoyod?",
+    "answer": "Qoyod is a product you can buy today; Seshna is pre-launch. Here is what each side says about itself, row by row, with the page we read and the date.",
+    "basis": "Every row for Qoyod links the page we read on 2026-12-03. Where a page does not say, we write that.",
+    "reviewed": "2026-12-03",
+    "whoFor": "Owners and accountants in Saudi Arabia, the UAE, Egypt and Qatar who are choosing between Qoyod and a system set up by chat.",
+    "rows": [
+      {
+        "label": "Plans and price",
+        "seshna": "Not published yet. Seshna is pre-launch.",
+        "other": "Basic 1,200 a year, Pro 1,800, Advanced 2,211, QEnterprise by quote, billed yearly. The page shows no currency symbol.",
+        "source": {
+          "label": "pricing page",
+          "url": "https://www.qoyod.com/en/pricing/",
+          "accessed": "2026-12-03"
+        }
+      },
+      {
+        "label": "Free trial",
+        "seshna": "None yet. You can book a demo.",
+        "other": "The pricing page offers none. It states a 30-day money-back period on annual plans.",
+        "source": {
+          "label": "pricing page",
+          "url": "https://www.qoyod.com/en/pricing/",
+          "accessed": "2026-12-03"
+        }
+      },
+      {
+        "label": "Arabic and right to left",
+        "seshna": "Arabic and English, right to left, on every screen and document.",
+        "other": "The site switches between Arabic and English. We did not find a statement about the product screens or right to left.",
+        "source": {
+          "label": "home page",
+          "url": "https://www.qoyod.com/en/",
+          "accessed": "2026-12-03"
+        }
+      },
+      {
+        "label": "Saudi e-invoicing, phase 2",
+        "seshna": "Planned. Passing the authority's test environment is a plan item and is not done yet.",
+        "other": "Qoyod says it is ready for phase 2. Phase 2 starts on the Pro plan; Basic is phase 1 only.",
+        "source": {
+          "label": "pricing page",
+          "url": "https://www.qoyod.com/en/pricing/",
+          "accessed": "2026-12-03"
+        }
+      },
+      {
+        "label": "UAE e-invoicing",
+        "seshna": "Planned through an accredited service provider. Not live yet.",
+        "other": "The UAE is marked \"Soon\" in the country selector. No e-invoicing claim.",
+        "source": {
+          "label": "home page",
+          "url": "https://www.qoyod.com/en/",
+          "accessed": "2026-12-03"
+        }
+      },
+      {
+        "label": "Beyond accounting",
+        "seshna": "19 modules on one set of books: accounting, banking, tax, sales, stock, HR, payroll, CRM and more.",
+        "other": "Inventory from Pro; manufacturing and fixed assets on Advanced; POS as a paid add-on. The home page also lists HR and CRM.",
+        "source": {
+          "label": "pricing page",
+          "url": "https://www.qoyod.com/en/pricing/",
+          "accessed": "2026-12-03"
+        }
+      },
+      {
+        "label": "AI",
+        "seshna": "<bdi>Sesh</bdi> drafts, code computes every amount, a person approves anything that moves money.",
+        "other": "\"Qoyod AI\": a setup wizard, data creation from a business description, and column matching on Excel and CSV import. Which plans include it is unclear.",
+        "source": {
+          "label": "pricing page",
+          "url": "https://www.qoyod.com/en/pricing/",
+          "accessed": "2026-12-03"
+        }
+      },
+      {
+        "label": "Data export",
+        "seshna": "You can export your data and leave.",
+        "other": "Not described on the pricing page. Import from Excel or CSV and a migration service are stated.",
+        "source": {
+          "label": "pricing page",
+          "url": "https://www.qoyod.com/en/pricing/",
+          "accessed": "2026-12-03"
+        }
+      }
+    ],
+    "pricing": "On 2026-12-03 the Qoyod pricing page listed four plans billed yearly: Basic, Pro, Advanced and a quote-based enterprise plan, with add-ons for extra users, locations and POS. The page showed no currency symbol, so check the currency. Seshna has not published prices, so we do not compare them. Prices change: read the vendor's page.",
+    "fitSeshna": [
+      "You want one system for accounting, stock, HR, payroll and customers, set up from a conversation.",
+      "You are comfortable starting with a product that is still pre-launch."
+    ],
+    "fitOther": [
+      "You mainly need accounting and Saudi e-invoicing today.",
+      "You want a product that is already selling in Saudi Arabia."
+    ],
+    "moving": [
+      "Ask Qoyod for an export of your chart of accounts, customers, suppliers, open invoices and stock. We did not find export steps on the pages we read.",
+      "Describe your company to Sesh. It drafts a plan, called a Blueprint, and you change and approve it.",
+      "Load your opening balances. Your accountant checks them against your last closed period.",
+      "Simulate a month on the new system before you switch, then go live."
+    ],
+    "faq": [
+      {
+        "q": "Is this comparison neutral?",
+        "a": "We state only what we read on Qoyod's own pages on the date shown, and say \"not found\" where a page is silent. We are a competitor, so check the sources yourself."
+      },
+      {
+        "q": "Why is there no Seshna price?",
+        "a": "Seshna is pre-launch and has not published prices. We would rather show nothing than guess."
+      },
+      {
+        "q": "Can I move from Qoyod to Seshna?",
+        "a": "Yes in principle: you export your records and your accountant checks the opening balances. We do not promise a fixed time."
+      }
+    ]
+  },
+  "ar": {
+    "name": "<bdi>Qoyod</bdi>",
+    "metaTitle": "مقارنة بين Seshna وQoyod مع المصادر",
+    "metaDescription": "ما تقوله صفحات Qoyod نفسها وما تخطط له Seshna، جنبا إلى جنب، مع مصدر وتاريخ لكل صف. Seshna في مرحلة ما قبل الإطلاق.",
+    "h1": "كيف تقارَن <bdi>Seshna</bdi> مع <bdi>Qoyod</bdi>؟",
+    "answer": "<bdi>Qoyod</bdi> منتج يمكنك شراؤه اليوم، أما <bdi>Seshna</bdi> فما زالت في مرحلة ما قبل الإطلاق. هذا ما يقوله كل طرف عن نفسه، صفا بصف، مع الصفحة التي قرأناها وتاريخها.",
+    "basis": "لكل صف يخص <bdi>Qoyod</bdi> رابط للصفحة التي قرأناها في 2026-12-03. وحيث لا تذكر الصفحة شيئا نكتب ذلك.",
+    "reviewed": "2026-12-03",
+    "whoFor": "أصحاب الشركات والمحاسبون في السعودية والإمارات ومصر وقطر الذين يختارون بين <bdi>Qoyod</bdi> ونظام يُجهّز بمحادثة.",
+    "rows": [
+      {
+        "label": "الخطط والسعر",
+        "seshna": "لم يُنشر بعد. <bdi>Seshna</bdi> في مرحلة ما قبل الإطلاق.",
+        "other": "Basic ‏1,200 في السنة، وPro ‏1,800، وAdvanced ‏2,211، وQEnterprise بحسب العرض، وتُدفع سنويا. لا تعرض الصفحة رمز عملة.",
+        "source": {
+          "label": "صفحة الأسعار",
+          "url": "https://www.qoyod.com/en/pricing/",
+          "accessed": "2026-12-03"
+        }
+      },
+      {
+        "label": "تجربة مجانية",
+        "seshna": "لا توجد بعد. يمكنك حجز عرض توضيحي.",
+        "other": "لا تعرض صفحة الأسعار تجربة مجانية. وتذكر مهلة استرداد 30 يوما للخطط السنوية.",
+        "source": {
+          "label": "صفحة الأسعار",
+          "url": "https://www.qoyod.com/en/pricing/",
+          "accessed": "2026-12-03"
+        }
+      },
+      {
+        "label": "العربية والكتابة من اليمين إلى اليسار",
+        "seshna": "العربية والإنجليزية، من اليمين إلى اليسار، في كل شاشة ومستند.",
+        "other": "يتبدل الموقع بين العربية والإنجليزية. لم نجد بيانا عن شاشات المنتج أو الكتابة من اليمين إلى اليسار.",
+        "source": {
+          "label": "الصفحة الرئيسية",
+          "url": "https://www.qoyod.com/en/",
+          "accessed": "2026-12-03"
+        }
+      },
+      {
+        "label": "الفوترة الإلكترونية في السعودية، المرحلة الثانية",
+        "seshna": "مخطط له. اجتياز بيئة الاختبار لدى الهيئة بند في الخطة ولم يُنجز بعد.",
+        "other": "تقول <bdi>Qoyod</bdi> إنها جاهزة للمرحلة الثانية. تبدأ المرحلة الثانية من خطة Pro، وخطة Basic للمرحلة الأولى فقط.",
+        "source": {
+          "label": "صفحة الأسعار",
+          "url": "https://www.qoyod.com/en/pricing/",
+          "accessed": "2026-12-03"
+        }
+      },
+      {
+        "label": "الفوترة الإلكترونية في الإمارات",
+        "seshna": "مخطط له عبر مزود خدمة معتمد. غير متاح بعد.",
+        "other": "الإمارات مكتوبة «قريبا» في قائمة الدول. ولا يوجد ادعاء بالفوترة الإلكترونية.",
+        "source": {
+          "label": "الصفحة الرئيسية",
+          "url": "https://www.qoyod.com/en/",
+          "accessed": "2026-12-03"
+        }
+      },
+      {
+        "label": "ما بعد المحاسبة",
+        "seshna": "19 وحدة على دفاتر واحدة: المحاسبة والبنوك والضرائب والمبيعات والمخزون والموارد البشرية والرواتب وإدارة العملاء وغيرها.",
+        "other": "المخزون من خطة Pro، والتصنيع والأصول الثابتة في Advanced، ونقطة البيع إضافة مدفوعة. وتذكر الصفحة الرئيسية الموارد البشرية وإدارة العملاء أيضا.",
+        "source": {
+          "label": "صفحة الأسعار",
+          "url": "https://www.qoyod.com/en/pricing/",
+          "accessed": "2026-12-03"
+        }
+      },
+      {
+        "label": "الذكاء الاصطناعي",
+        "seshna": "يجهّز <bdi>Sesh</bdi> المسودات، ويحسب الكود كل مبلغ، ويعتمد شخص كل ما يحرّك المال.",
+        "other": "«Qoyod AI»: معالج إعداد، وإنشاء بيانات من وصف النشاط، ومطابقة الأعمدة عند استيراد Excel وCSV. ولم يتضح أي الخطط تتضمنه.",
+        "source": {
+          "label": "صفحة الأسعار",
+          "url": "https://www.qoyod.com/en/pricing/",
+          "accessed": "2026-12-03"
+        }
+      },
+      {
+        "label": "تصدير البيانات",
+        "seshna": "يمكنك تصدير بياناتك والمغادرة.",
+        "other": "غير موضح في صفحة الأسعار. وتُذكر إمكانية الاستيراد من Excel وCSV وخدمة ترحيل.",
+        "source": {
+          "label": "صفحة الأسعار",
+          "url": "https://www.qoyod.com/en/pricing/",
+          "accessed": "2026-12-03"
+        }
+      }
+    ],
+    "pricing": "في 2026-12-03 عرضت صفحة أسعار <bdi>Qoyod</bdi> أربع خطط تُدفع سنويا: Basic وPro وAdvanced وخطة مؤسسات بحسب العرض، مع إضافات لمستخدمين ومواقع ونقاط بيع إضافية. ولم تعرض الصفحة رمز عملة، فتحقق من العملة. لم تنشر <bdi>Seshna</bdi> أسعارها بعد، لذلك لا نقارنها. الأسعار تتغير، فاقرأ صفحة المزود.",
+    "fitSeshna": [
+      "تريد نظاما واحدا للمحاسبة والمخزون والموارد البشرية والرواتب والعملاء، يُجهّز من محادثة.",
+      "ترتاح إلى البدء بمنتج ما زال في مرحلة ما قبل الإطلاق."
+    ],
+    "fitOther": [
+      "تحتاج اليوم إلى المحاسبة والفوترة الإلكترونية السعودية بالدرجة الأولى.",
+      "تريد منتجا يُباع فعلا في السعودية."
+    ],
+    "moving": [
+      "اطلب من <bdi>Qoyod</bdi> تصديرا لدليل الحسابات والعملاء والموردين والفواتير المفتوحة والمخزون. لم نجد خطوات التصدير في الصفحات التي قرأناها.",
+      "صِف شركتك لـ<bdi>Sesh</bdi>. يُعدّ لك خطة تسمى المخطط، وتعدّلها وتعتمدها أنت.",
+      "حمّل الأرصدة الافتتاحية. ويراجعها محاسبك مقابل آخر فترة مقفلة.",
+      "حاكِ شهرا على النظام الجديد قبل أن تنتقل، ثم ابدأ التشغيل الفعلي."
+    ],
+    "faq": [
+      {
+        "q": "هل هذه المقارنة محايدة؟",
+        "a": "نذكر فقط ما قرأناه في صفحات <bdi>Qoyod</bdi> نفسها بالتاريخ المعروض، ونكتب «لم نجد» حيث تصمت الصفحة. نحن منافس، فتحقق من المصادر بنفسك."
+      },
+      {
+        "q": "لماذا لا يوجد سعر لـ<bdi>Seshna</bdi>؟",
+        "a": "<bdi>Seshna</bdi> في مرحلة ما قبل الإطلاق ولم تنشر أسعارها. نفضّل ألا نعرض شيئا على أن نخمّن."
+      },
+      {
+        "q": "هل يمكنني الانتقال من <bdi>Qoyod</bdi> إلى <bdi>Seshna</bdi>؟",
+        "a": "نعم من حيث المبدأ: تصدّر سجلاتك ويراجع محاسبك الأرصدة الافتتاحية. ولا نعد بمدة محددة."
+      }
+    ]
+  }
+}

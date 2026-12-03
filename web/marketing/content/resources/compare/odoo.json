@@ -1,0 +1,245 @@
+{
+  "slug": "odoo",
+  "en": {
+    "name": "Odoo",
+    "metaTitle": "Seshna compared with Odoo: a sourced side-by-side",
+    "metaDescription": "What Odoo's own pages say and what Seshna plans, side by side, with a source and a date for every row. Seshna is pre-launch.",
+    "h1": "How does Seshna compare with Odoo?",
+    "answer": "Odoo is a product you can buy today; Seshna is pre-launch. Here is what each side says about itself, row by row, with the page we read and the date.",
+    "basis": "Every row for Odoo links the page we read on 2026-12-03. Where a page does not say, we write that.",
+    "reviewed": "2026-12-03",
+    "whoFor": "Owners and accountants in Saudi Arabia, the UAE, Egypt and Qatar who are choosing between Odoo and a system set up by chat.",
+    "rows": [
+      {
+        "label": "Plans and price",
+        "seshna": "Not published yet. Seshna is pre-launch.",
+        "other": "Per user per month. The page we read showed Canadian dollars: a free one-app plan, Standard and Custom, and a lower-priced light user. Some figures on it are unlabelled.",
+        "source": {
+          "label": "pricing page",
+          "url": "https://www.odoo.com/pricing",
+          "accessed": "2026-12-03"
+        }
+      },
+      {
+        "label": "Free trial",
+        "seshna": "None yet. You can book a demo.",
+        "other": "Trial buttons on Standard and Custom. The length is not stated.",
+        "source": {
+          "label": "pricing page",
+          "url": "https://www.odoo.com/pricing",
+          "accessed": "2026-12-03"
+        }
+      },
+      {
+        "label": "Arabic and right to left",
+        "seshna": "Arabic and English, right to left, on every screen and document.",
+        "other": "Arabic is a site language. We did not find a statement about the product screens or right to left on that page.",
+        "source": {
+          "label": "pricing page",
+          "url": "https://www.odoo.com/pricing",
+          "accessed": "2026-12-03"
+        }
+      },
+      {
+        "label": "Saudi e-invoicing, phase 2",
+        "seshna": "Planned. Passing the authority's test environment is a plan item and is not done yet.",
+        "other": "Odoo's documentation lists a Saudi module that enables phase 2 integration.",
+        "source": {
+          "label": "documentation",
+          "url": "https://www.odoo.com/documentation/19.0/applications/finance/fiscal_localizations/saudi_arabia.html",
+          "accessed": "2026-12-03"
+        }
+      },
+      {
+        "label": "UAE e-invoicing",
+        "seshna": "Planned through an accredited service provider. Not live yet.",
+        "other": "We did not find e-invoicing text in the part of the UAE documentation we read. Odoo itself did not appear on the Ministry of Finance list under that name; a partner may.",
+        "source": {
+          "label": "Ministry of Finance list",
+          "url": "https://mof.gov.ae/en/about-us/initiatives/einvoicing/einvoicing-accredited-service-providers-asps/",
+          "accessed": "2026-12-03"
+        }
+      },
+      {
+        "label": "Beyond accounting",
+        "seshna": "19 modules on one set of books: accounting, banking, tax, sales, stock, HR, payroll, CRM and more.",
+        "other": "Standard and Custom include all apps for one fee. The free plan gives one app.",
+        "source": {
+          "label": "pricing page",
+          "url": "https://www.odoo.com/pricing",
+          "accessed": "2026-12-03"
+        }
+      },
+      {
+        "label": "AI",
+        "seshna": "<bdi>Sesh</bdi> drafts, code computes every amount, a person approves anything that moves money.",
+        "other": "The Custom plan lists agentic AI. AI credits for bill and expense scanning are an extra purchase.",
+        "source": {
+          "label": "pricing page",
+          "url": "https://www.odoo.com/pricing",
+          "accessed": "2026-12-03"
+        }
+      },
+      {
+        "label": "Data export",
+        "seshna": "You can export your data and leave.",
+        "other": "Not stated on the pricing page.",
+        "source": {
+          "label": "pricing page",
+          "url": "https://www.odoo.com/pricing",
+          "accessed": "2026-12-03"
+        }
+      }
+    ],
+    "pricing": "On 2026-12-03 the Odoo pricing page showed prices per user per month in Canadian dollars for the plans we read, with some unlabelled figures. Odoo also involves a partner for setup in many cases; that cost is separate and we did not find it on the page. Seshna has not published prices, so we do not compare them. Read the vendor's page for today's prices.",
+    "fitSeshna": [
+      "You want one system for accounting, stock, HR, payroll and customers, set up from a conversation.",
+      "You are comfortable starting with a product that is still pre-launch."
+    ],
+    "fitOther": [
+      "You want to pick and mix apps and have a partner who knows Odoo.",
+      "You are comfortable with a project-style setup."
+    ],
+    "moving": [
+      "Ask Odoo for an export of your chart of accounts, customers, suppliers, open invoices and stock. We did not find export steps on the pages we read.",
+      "Describe your company to Sesh. It drafts a plan, called a Blueprint, and you change and approve it.",
+      "Load your opening balances. Your accountant checks them against your last closed period.",
+      "Simulate a month on the new system before you switch, then go live."
+    ],
+    "faq": [
+      {
+        "q": "Is this comparison neutral?",
+        "a": "We state only what we read on Odoo's own pages on the date shown, and say \"not found\" where a page is silent. We are a competitor, so check the sources yourself."
+      },
+      {
+        "q": "Why is there no Seshna price?",
+        "a": "Seshna is pre-launch and has not published prices. We would rather show nothing than guess."
+      },
+      {
+        "q": "Can I move from Odoo to Seshna?",
+        "a": "Yes in principle: you export your records and your accountant checks the opening balances. We do not promise a fixed time."
+      }
+    ]
+  },
+  "ar": {
+    "name": "<bdi>Odoo</bdi>",
+    "metaTitle": "مقارنة بين Seshna وOdoo مع المصادر",
+    "metaDescription": "ما تقوله صفحات Odoo نفسها وما تخطط له Seshna، جنبا إلى جنب، مع مصدر وتاريخ لكل صف. Seshna في مرحلة ما قبل الإطلاق.",
+    "h1": "كيف تقارَن <bdi>Seshna</bdi> مع <bdi>Odoo</bdi>؟",
+    "answer": "<bdi>Odoo</bdi> منتج يمكنك شراؤه اليوم، أما <bdi>Seshna</bdi> فما زالت في مرحلة ما قبل الإطلاق. هذا ما يقوله كل طرف عن نفسه، صفا بصف، مع الصفحة التي قرأناها وتاريخها.",
+    "basis": "لكل صف يخص <bdi>Odoo</bdi> رابط للصفحة التي قرأناها في 2026-12-03. وحيث لا تذكر الصفحة شيئا نكتب ذلك.",
+    "reviewed": "2026-12-03",
+    "whoFor": "أصحاب الشركات والمحاسبون في السعودية والإمارات ومصر وقطر الذين يختارون بين <bdi>Odoo</bdi> ونظام يُجهّز بمحادثة.",
+    "rows": [
+      {
+        "label": "الخطط والسعر",
+        "seshna": "لم يُنشر بعد. <bdi>Seshna</bdi> في مرحلة ما قبل الإطلاق.",
+        "other": "لكل مستخدم شهريا. عرضت الصفحة التي قرأناها الدولار الكندي: خطة مجانية بتطبيق واحد، وStandard وCustom، ومستخدم خفيف بسعر أقل. وبعض الأرقام فيها بلا تسمية.",
+        "source": {
+          "label": "صفحة الأسعار",
+          "url": "https://www.odoo.com/pricing",
+          "accessed": "2026-12-03"
+        }
+      },
+      {
+        "label": "تجربة مجانية",
+        "seshna": "لا توجد بعد. يمكنك حجز عرض توضيحي.",
+        "other": "أزرار تجربة في Standard وCustom. ولا تُذكر المدة.",
+        "source": {
+          "label": "صفحة الأسعار",
+          "url": "https://www.odoo.com/pricing",
+          "accessed": "2026-12-03"
+        }
+      },
+      {
+        "label": "العربية والكتابة من اليمين إلى اليسار",
+        "seshna": "العربية والإنجليزية، من اليمين إلى اليسار، في كل شاشة ومستند.",
+        "other": "العربية لغة متاحة في الموقع. ولم نجد في تلك الصفحة بيانا عن شاشات المنتج أو الكتابة من اليمين إلى اليسار.",
+        "source": {
+          "label": "صفحة الأسعار",
+          "url": "https://www.odoo.com/pricing",
+          "accessed": "2026-12-03"
+        }
+      },
+      {
+        "label": "الفوترة الإلكترونية في السعودية، المرحلة الثانية",
+        "seshna": "مخطط له. اجتياز بيئة الاختبار لدى الهيئة بند في الخطة ولم يُنجز بعد.",
+        "other": "يذكر دليل <bdi>Odoo</bdi> وحدة سعودية تتيح الربط في المرحلة الثانية.",
+        "source": {
+          "label": "الدليل",
+          "url": "https://www.odoo.com/documentation/19.0/applications/finance/fiscal_localizations/saudi_arabia.html",
+          "accessed": "2026-12-03"
+        }
+      },
+      {
+        "label": "الفوترة الإلكترونية في الإمارات",
+        "seshna": "مخطط له عبر مزود خدمة معتمد. غير متاح بعد.",
+        "other": "لم نجد نصا عن الفوترة الإلكترونية في الجزء الذي قرأناه من دليل الإمارات. ولم تظهر <bdi>Odoo</bdi> نفسها في قائمة وزارة المالية بهذا الاسم؛ وقد يظهر شريك لها.",
+        "source": {
+          "label": "قائمة وزارة المالية",
+          "url": "https://mof.gov.ae/en/about-us/initiatives/einvoicing/einvoicing-accredited-service-providers-asps/",
+          "accessed": "2026-12-03"
+        }
+      },
+      {
+        "label": "ما بعد المحاسبة",
+        "seshna": "19 وحدة على دفاتر واحدة: المحاسبة والبنوك والضرائب والمبيعات والمخزون والموارد البشرية والرواتب وإدارة العملاء وغيرها.",
+        "other": "تشمل Standard وCustom كل التطبيقات برسم واحد. وتتيح الخطة المجانية تطبيقا واحدا.",
+        "source": {
+          "label": "صفحة الأسعار",
+          "url": "https://www.odoo.com/pricing",
+          "accessed": "2026-12-03"
+        }
+      },
+      {
+        "label": "الذكاء الاصطناعي",
+        "seshna": "يجهّز <bdi>Sesh</bdi> المسودات، ويحسب الكود كل مبلغ، ويعتمد شخص كل ما يحرّك المال.",
+        "other": "تذكر خطة Custom ذكاء اصطناعيا وكيليا. وأرصدة الذكاء الاصطناعي لمسح الفواتير والمصروفات شراء إضافي.",
+        "source": {
+          "label": "صفحة الأسعار",
+          "url": "https://www.odoo.com/pricing",
+          "accessed": "2026-12-03"
+        }
+      },
+      {
+        "label": "تصدير البيانات",
+        "seshna": "يمكنك تصدير بياناتك والمغادرة.",
+        "other": "غير مذكور في صفحة الأسعار.",
+        "source": {
+          "label": "صفحة الأسعار",
+          "url": "https://www.odoo.com/pricing",
+          "accessed": "2026-12-03"
+        }
+      }
+    ],
+    "pricing": "في 2026-12-03 عرضت صفحة أسعار <bdi>Odoo</bdi> أسعارا لكل مستخدم شهريا بالدولار الكندي للخطط التي قرأناها، مع بعض الأرقام غير المسماة. وفي حالات كثيرة يُستعان بشريك للإعداد، وتكلفته منفصلة ولم نجدها في الصفحة. لم تنشر <bdi>Seshna</bdi> أسعارها بعد، لذلك لا نقارنها. اقرأ صفحة المزود لمعرفة أسعار اليوم.",
+    "fitSeshna": [
+      "تريد نظاما واحدا للمحاسبة والمخزون والموارد البشرية والرواتب والعملاء، يُجهّز من محادثة.",
+      "ترتاح إلى البدء بمنتج ما زال في مرحلة ما قبل الإطلاق."
+    ],
+    "fitOther": [
+      "تريد اختيار التطبيقات بنفسك ولديك شريك يعرف <bdi>Odoo</bdi>.",
+      "ترتاح إلى إعداد على شكل مشروع."
+    ],
+    "moving": [
+      "اطلب من <bdi>Odoo</bdi> تصديرا لدليل الحسابات والعملاء والموردين والفواتير المفتوحة والمخزون. لم نجد خطوات التصدير في الصفحات التي قرأناها.",
+      "صِف شركتك لـ<bdi>Sesh</bdi>. يُعدّ لك خطة تسمى المخطط، وتعدّلها وتعتمدها أنت.",
+      "حمّل الأرصدة الافتتاحية. ويراجعها محاسبك مقابل آخر فترة مقفلة.",
+      "حاكِ شهرا على النظام الجديد قبل أن تنتقل، ثم ابدأ التشغيل الفعلي."
+    ],
+    "faq": [
+      {
+        "q": "هل هذه المقارنة محايدة؟",
+        "a": "نذكر فقط ما قرأناه في صفحات <bdi>Odoo</bdi> نفسها بالتاريخ المعروض، ونكتب «لم نجد» حيث تصمت الصفحة. نحن منافس، فتحقق من المصادر بنفسك."
+      },
+      {
+        "q": "لماذا لا يوجد سعر لـ<bdi>Seshna</bdi>؟",
+        "a": "<bdi>Seshna</bdi> في مرحلة ما قبل الإطلاق ولم تنشر أسعارها. نفضّل ألا نعرض شيئا على أن نخمّن."
+      },
+      {
+        "q": "هل يمكنني الانتقال من <bdi>Odoo</bdi> إلى <bdi>Seshna</bdi>؟",
+        "a": "نعم من حيث المبدأ: تصدّر سجلاتك ويراجع محاسبك الأرصدة الافتتاحية. ولا نعد بمدة محددة."
+      }
+    ]
+  }
+}

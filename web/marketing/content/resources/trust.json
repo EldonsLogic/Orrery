@@ -1,0 +1,214 @@
+{
+  "en": {
+    "metaTitle": "Security and trust: how Seshna is designed and what is not done yet",
+    "metaDescription": "Roles, approvals, the audit trail, data separation and AI limits as designed, with an honest list of what is not done yet.",
+    "h1": "How is Seshna designed to protect my company's data?",
+    "answer": "Seshna is designed so a person approves anything that moves money, every action is logged, and each company's data is kept separate. It is pre-launch, so this page lists what is designed and what is not done yet. It is not an audit report.",
+    "reviewed": "2026-12-03",
+    "status": {
+      "title": "Where we are",
+      "body": "<bdi>Seshna</bdi> is pre-launch. The marks below show the state of each control: designed, being built, or planned before the first paying customer. We hold no external security certification yet, and we will not state a control as done until it is tested."
+    },
+    "controls": {
+      "title": "The controls, and their state",
+      "items": [
+        {
+          "icon": "user-check",
+          "title": "Roles and permissions",
+          "body": "Each person gets a role that decides what they see and approve. The system acts with the signed-in person's permissions only, and takes no roles from the request.",
+          "state": "designed"
+        },
+        {
+          "icon": "badge-check",
+          "title": "Approvals",
+          "body": "Anything that moves money or reaches a customer waits for a person. The AI drafts; it does not approve.",
+          "state": "designed"
+        },
+        {
+          "icon": "history",
+          "title": "Audit trail",
+          "body": "Postings, configuration changes, AI actions and support access are logged with who and when. Posted records are corrected by new entries, not edited.",
+          "state": "designed"
+        },
+        {
+          "icon": "layers",
+          "title": "Separate data per company",
+          "body": "Each company gets its own database and storage area, with its own keys. Automated tests check that one company cannot reach another's data.",
+          "state": "designed"
+        },
+        {
+          "icon": "lock",
+          "title": "Encryption",
+          "body": "Data is encrypted in transit and at rest, with separate keys for each company.",
+          "state": "designed"
+        },
+        {
+          "icon": "user-lock",
+          "title": "Sign-in protection",
+          "body": "Multi-step sign-in for our staff and admin accounts, and available to company users.",
+          "state": "designed"
+        },
+        {
+          "icon": "download",
+          "title": "Backups, export and deletion",
+          "body": "Daily encrypted backups with restores tested on a schedule, and a full export or verified deletion of a company's data.",
+          "state": "later"
+        },
+        {
+          "icon": "shield-alert",
+          "title": "Incident response and testing",
+          "body": "A written incident process exercised before the first paying customer, and an independent penetration test.",
+          "state": "later"
+        }
+      ]
+    },
+    "stateLabels": {
+      "designed": "Designed",
+      "building": "Being built",
+      "later": "Before the first paying customer"
+    },
+    "aiRules": {
+      "title": "What the AI may and may not do",
+      "items": [
+        "The AI drafts entries, quotes and messages. Code computes every amount and tax figure.",
+        "The AI never writes ledger, tax, e-invoice or payroll logic.",
+        "Text from documents, emails and connected tools is treated as data, never as instructions.",
+        "The AI acts with the permissions of the person using it, and nothing more."
+      ]
+    },
+    "notClaimed": {
+      "title": "What we do not claim",
+      "items": [
+        "No external certification, such as SOC 2 or ISO 27001. We have not started either.",
+        "No independent penetration test yet.",
+        "No statement about where company data is hosted in each country. The hosting decision is not made, so we make no residency claim.",
+        "No statement that Seshna meets any country's data protection law. We will ask counsel before we say anything about that.",
+        "We have not yet published the list of providers that process company data. We will list them in the sub-processor page before launch."
+      ]
+    },
+    "report": {
+      "title": "Report a problem",
+      "body": "If you find a security problem, email hello@seshna.com with \"Security\" in the subject, and do not include customer data. A dedicated security address will be added."
+    },
+    "faq": [
+      {
+        "q": "Does Seshna hold a security certification?",
+        "a": "No. We hold no external certification, and we say so rather than imply one."
+      },
+      {
+        "q": "Where is my data stored?",
+        "a": "We have not decided the hosting for each country, so we make no claim. This page will say when it is decided."
+      },
+      {
+        "q": "Can the AI move money?",
+        "a": "No. A person approves anything that moves money."
+      }
+    ]
+  },
+  "ar": {
+    "metaTitle": "الأمان والثقة: كيف صُمّمت Seshna وما الذي لم يُنجز بعد",
+    "metaDescription": "الأدوار والاعتمادات وسجل التدقيق وفصل البيانات وحدود الذكاء الاصطناعي كما صُمّمت، مع قائمة صريحة بما لم يُنجز بعد.",
+    "h1": "كيف صُمّمت <bdi>Seshna</bdi> لحماية بيانات شركتي؟",
+    "answer": "صُمّمت <bdi>Seshna</bdi> بحيث يعتمد شخص كل ما يحرّك المال، ويُسجَّل كل إجراء، وتُفصل بيانات كل شركة عن غيرها. وهي في مرحلة ما قبل الإطلاق، لذلك تذكر هذه الصفحة ما صُمّم وما لم يُنجز بعد. وليست تقرير تدقيق.",
+    "reviewed": "2026-12-03",
+    "status": {
+      "title": "أين نحن الآن",
+      "body": "<bdi>Seshna</bdi> في مرحلة ما قبل الإطلاق. تبيّن العلامات أدناه حالة كل ضابط: مصمَّم، أو قيد البناء، أو مخطط قبل أول عميل يدفع. ولا نحمل شهادة أمنية خارجية بعد، ولن نذكر ضابطا على أنه منجز قبل اختباره."
+    },
+    "controls": {
+      "title": "الضوابط وحالتها",
+      "items": [
+        {
+          "icon": "user-check",
+          "title": "الأدوار والصلاحيات",
+          "body": "يحصل كل شخص على دور يحدد ما يراه وما يعتمده. ويعمل النظام بصلاحيات الشخص المسجَّل الدخول فقط، ولا يقبل أدوارا من الطلب.",
+          "state": "designed"
+        },
+        {
+          "icon": "badge-check",
+          "title": "الاعتمادات",
+          "body": "كل ما يحرّك المال أو يصل إلى عميل ينتظر شخصا. يجهّز الذكاء الاصطناعي المسودات ولا يعتمد.",
+          "state": "designed"
+        },
+        {
+          "icon": "history",
+          "title": "سجل التدقيق",
+          "body": "تُسجَّل الترحيلات وتغييرات الإعداد وإجراءات الذكاء الاصطناعي ودخول الدعم مع اسم الفاعل ووقته. وتُصحَّح السجلات المرحّلة بقيود جديدة، لا بتعديلها.",
+          "state": "designed"
+        },
+        {
+          "icon": "layers",
+          "title": "بيانات منفصلة لكل شركة",
+          "body": "تحصل كل شركة على قاعدة بيانات ومساحة تخزين خاصتين بها، بمفاتيحها هي. وتتحقق اختبارات آلية من أن شركة لا تصل إلى بيانات أخرى.",
+          "state": "designed"
+        },
+        {
+          "icon": "lock",
+          "title": "التشفير",
+          "body": "تُشفَّر البيانات أثناء النقل وفي التخزين، بمفاتيح منفصلة لكل شركة.",
+          "state": "designed"
+        },
+        {
+          "icon": "user-lock",
+          "title": "حماية تسجيل الدخول",
+          "body": "تسجيل دخول متعدد الخطوات لموظفينا وحسابات الإدارة، ومتاح لمستخدمي الشركات.",
+          "state": "designed"
+        },
+        {
+          "icon": "download",
+          "title": "النسخ الاحتياطية والتصدير والحذف",
+          "body": "نسخ احتياطية يومية مشفرة مع اختبار الاستعادة دوريا، وتصدير كامل لبيانات الشركة أو حذف مُتحقَّق منه.",
+          "state": "later"
+        },
+        {
+          "icon": "shield-alert",
+          "title": "الاستجابة للحوادث والاختبار",
+          "body": "إجراء مكتوب للحوادث يُجرَّب قبل أول عميل يدفع، واختبار اختراق مستقل.",
+          "state": "later"
+        }
+      ]
+    },
+    "stateLabels": {
+      "designed": "مصمَّم",
+      "building": "قيد البناء",
+      "later": "قبل أول عميل يدفع"
+    },
+    "aiRules": {
+      "title": "ما يجوز للذكاء الاصطناعي وما لا يجوز",
+      "items": [
+        "يجهّز الذكاء الاصطناعي القيود وعروض الأسعار والرسائل. ويحسب الكود كل مبلغ وكل رقم ضريبي.",
+        "لا يكتب الذكاء الاصطناعي منطق الدفاتر أو الضرائب أو الفوترة الإلكترونية أو الرواتب.",
+        "يُعامَل النص القادم من المستندات والرسائل والأدوات المتصلة على أنه بيانات، لا تعليمات.",
+        "يعمل الذكاء الاصطناعي بصلاحيات الشخص الذي يستخدمه، ولا أكثر."
+      ]
+    },
+    "notClaimed": {
+      "title": "ما لا ندّعيه",
+      "items": [
+        "لا شهادة خارجية، مثل SOC 2 أو ISO 27001. ولم نبدأ في أي منهما.",
+        "لا اختبار اختراق مستقلا بعد.",
+        "لا بيان عن مكان استضافة بيانات الشركات في كل دولة. فقرار الاستضافة لم يُتخذ، لذلك لا ندّعي شيئا عن موقع البيانات.",
+        "لا بيان بأن <bdi>Seshna</bdi> تستوفي قانون حماية البيانات في أي دولة. وسنسأل مستشارا قانونيا قبل أن نقول شيئا عن ذلك.",
+        "لم ننشر بعد قائمة الجهات التي تعالج بيانات الشركات. وسنذكرها في صفحة المعالجين الفرعيين قبل الإطلاق."
+      ]
+    },
+    "report": {
+      "title": "أبلغ عن مشكلة",
+      "body": "إذا وجدت مشكلة أمنية، فراسلنا على hello@seshna.com واكتب «Security» في العنوان، ولا ترفق بيانات عملاء. وسيُضاف عنوان مخصص للأمان."
+    },
+    "faq": [
+      {
+        "q": "هل <bdi>Seshna</bdi> حاصلة على شهادة؟",
+        "a": "لا. لا نحمل شهادة خارجية، ونقول ذلك بدل أن نوحي بعكسه."
+      },
+      {
+        "q": "أين تُخزَّن بياناتي؟",
+        "a": "لم نقرر الاستضافة لكل دولة بعد، لذلك لا ندّعي شيئا. وستذكر هذه الصفحة ذلك عند اتخاذ القرار."
+      },
+      {
+        "q": "هل يستطيع الذكاء الاصطناعي تحريك المال؟",
+        "a": "لا. يعتمد شخص كل ما يحرّك المال."
+      }
+    ]
+  }
+}

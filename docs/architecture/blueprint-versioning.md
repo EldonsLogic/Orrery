@@ -27,7 +27,7 @@ These are independent. A schema migration changes the encoding of a document, no
 A migration does not bump `meta.revision`. The revision counts approved business changes; a re-encoding is not one, and bumping it would make the diff between revisions show a change nobody decided. The cost is that two byte-different documents can share a revision, so anything that needs to detect the difference compares `schemaVersion` as well as the revision. ADR-0057 confirms this (Q-86); a control-plane migration marker can be added later without changing the rule.
 
 ### Build state decision
-Only a `draft` is migrated by default. After `owner_approved` the revision is frozen and the owner approved what they saw; changing its bytes silently would break that approval. A non-draft migration needs an explicit flag (`allow_non_draft`) and is meant for the control plane, which must then decide whether approvals reset (Q-87). Open drafts are cheap to migrate and are re-approved anyway.
+Only a `draft` is migrated by default. After `owner_approved` the revision is frozen and the owner approved what they saw; changing its bytes silently would break that approval. A non-draft migration is allowed only to the control plane: it passes an `OperatorGrant` (staff operator, passed step-up, audit reference) as `allow_non_draft`; a plain flag is refused (`MIG-STATE-002`) and the CLI has no such option (Q-87, BPL-047). A migrated frozen revision keeps no approval for building: the result says `requires_reapproval`, and a person approves again before it is built. Open drafts are cheap to migrate and are re-approved anyway.
 
 ## Compatibility policy
 

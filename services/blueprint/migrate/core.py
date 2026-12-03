@@ -7,6 +7,8 @@ MIG-REG-001 bad registration (malformed, not upward)      MIG-REG-002 duplicate 
 MIG-STATE-001 buildState is not draft and no flag         MIG-STEP-001 step raised or returned a non-object
 MIG-STEP-002 step touched meta.revision, id or buildState MIG-STEP-003 step set meta.schemaVersion itself
 MIG-VALID-001 migrated document fails the validator at the schema's current version
+MIG-STATE-002 allow_non_draft is not an OperatorGrant (BPL-047, Q-87)
+MIG-GRANT-001 (ValueError) an OperatorGrant is missing its operator, step-up or audit reference
 """
 from __future__ import annotations
 
@@ -19,6 +21,22 @@ CURRENT_SCHEMA_VERSION = "0.1.0"  # equals contracts/blueprint.schema.json meta.
 _VER = re.compile(r"^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$")
 _PROTECTED = ("revision", "id", "buildState")
 MAX_DEPTH = 64
+
+
+@dataclass(frozen=True)
+class OperatorGrant:
+    """Permission to migrate a frozen (non-draft) revision (Q-87, BPL-047). Only the control plane builds one, for a
+    staff operator who passed step-up sign-in, with the audit record already written (`audit_ref`). A caller of the
+    migration cannot pass a plain flag. Approvals bind to content: the migrated revision keeps no approval for
+    building, so a person re-approves before it is built (MigrationResult.requires_reapproval)."""
+    operator: str
+    step_up: bool
+    audit_ref: str
+
+    def __post_init__(self) -> None:
+        if not (isinstance(self.operator, str) and self.operator and isinstance(self.audit_ref, str)
+                and self.audit_ref and self.step_up is True):
+            raise ValueError("MIG-GRANT-001 an operator grant needs an operator, a passed step-up and an audit reference")
 
 
 @dataclass(frozen=True, order=True)
@@ -45,6 +63,8 @@ class MigrationResult:
     to_version: str | None = None
     steps: list = field(default_factory=list)
     errors: list = field(default_factory=list)
+    grant: "OperatorGrant | None" = None  # who migrated a frozen revision, for the audit trail
+    requires_reapproval: bool = False  # a migrated frozen revision must be approved again before it is built
 
     @property
     def ok(self) -> bool:
@@ -146,7 +166,7 @@ def _fail(*issues: Issue) -> MigrationResult:
     return MigrationResult(errors=sorted(issues))
 
 
-def migrate(blueprint: Any, target_version: str | None = None, *, allow_non_draft: bool = False,
+def migrate(blueprint: Any, target_version: str | None = None, *, allow_non_draft: "OperatorGrant | None" = None,
             registry: Registry | None = None, validate_result: bool = True) -> MigrationResult:
     """Migrate a copy of `blueprint` to `target_version` (default: latest). Never mutates the input, never raises."""
     reg = registry or REGISTRY
@@ -159,6 +179,8 @@ def migrate(blueprint: Any, target_version: str | None = None, *, allow_non_draf
 
 
 def _migrate(blueprint, target, allow_non_draft, reg, validate_result) -> MigrationResult:
+    if allow_non_draft is not None and not isinstance(allow_non_draft, OperatorGrant):
+        return _fail(Issue("MIG-STATE-002", "/", "allow_non_draft must be an OperatorGrant issued by the control plane"))
     meta = blueprint.get("meta") if isinstance(blueprint, dict) else None
     if not isinstance(meta, dict) or "schemaVersion" not in meta:
         return _fail(Issue("MIG-INPUT-001", "/meta/schemaVersion", "document has no meta.schemaVersion"))
@@ -182,9 +204,11 @@ def _migrate(blueprint, target, allow_non_draft, reg, validate_result) -> Migrat
         return _fail(Issue("MIG-VER-004", "/", f"downgrade {start} to {target} is not supported"))
     if start == target:  # already there: no-op, still a copy
         return MigrationResult(copy.deepcopy(blueprint), start, target, [], [])
-    if meta.get("buildState") != "draft" and not allow_non_draft:
+    frozen = meta.get("buildState") != "draft"
+    if frozen and allow_non_draft is None:
         return _fail(Issue("MIG-STATE-001", "/meta/buildState",
-                           "only a draft is migrated by default; a frozen revision must not change silently (pass allow_non_draft)"))
+                           "only a draft is migrated by default; a frozen revision is migrated only by the control plane "
+                           "with an OperatorGrant"))
     chain = reg.path(start, target)
     if isinstance(chain, Issue):
         return _fail(chain)
@@ -214,4 +238,4 @@ def _migrate(blueprint, target, allow_non_draft, reg, validate_result) -> Migrat
             return _fail(Issue("MIG-VALID-001", "/", f"validator could not run ({type(exc).__name__})"))
         if not rep.ok:
             return _fail(*[Issue("MIG-VALID-001", i.path, f"{i.code}: {i.message}") for i in rep.errors])
-    return MigrationResult(doc, start, target, records, [])
+    return MigrationResult(doc, start, target, records, [], allow_non_draft if frozen else None, frozen)

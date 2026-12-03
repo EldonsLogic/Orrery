@@ -80,6 +80,12 @@ One row per package named in `scripts/licence_policy.json` (`python`), checked b
 | **referencing** | JSON Schema reference resolution in tests | MIT | Test and tool use. |
 | **pip-audit** | Dependency vulnerability audit in CI | Apache-2.0 | CI only, pinned 2.9.0. |
 
+### 1a. Approved `app_license` values for our in-process engine apps (ADR-0074 rule 8, LEG-021)
+
+| Value | Applies to | Status |
+|---|---|---|
+| `GPL-3.0-or-later` | Every app of ours that loads into the engine process (`apps/engine/*`, `components/*`) | Approved by Eldon 2026-12-03, [ADR-0083](../decisions/ADR-0083-in-process-app-licence-gpl-3-or-later.md). A label only until LEG-001 and LEG-002 close; the change engine module above stays "Proprietary / Founder contribution" until then. No licence file in code changes yet. "TBD" is never allowed (QA-029). |
+
 ## 2. Forbidden components
 
 | Component | Upstream / source | Licence | Status | Reason |

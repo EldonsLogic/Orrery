@@ -50,10 +50,10 @@
     "title": "How Seshna works"
   },
   "hero": {
-    "eyebrow": "The AI transformation platform for the Middle East",
+    "eyebrow": "The AI-native business operating system for the Middle East",
     "line1": "Your whole business.",
     "line2": "One intelligent system.",
-    "description": "Tell Seshna how your company works, in Arabic or English. Explore how it plans your ERP, tests the setup, and brings your business together.",
+    "description": "Tell Seshna how your company works, in Arabic or English. It plans your system, tests it before go-live, and runs your whole business in one place.",
     "note": "An interactive look at the product. Sample data, real possibilities.",
     "benefit1": "Arabic & English",
     "benefit2": "People stay in control",
@@ -72,35 +72,35 @@
   },
   "problem": {
     "title": "Your tools don't talk\nto each other.",
-    "description": "When your tools do not fit the way you work, the gaps end up in spreadsheets, messages, and extra work for your team.",
+    "description": "So the gaps end up in spreadsheets, chat groups and your team's evenings.",
     "pain1": {
       "title": "Setup becomes a project",
-      "description": "Workshops, changes, and disconnected decisions can get between your team and the system they need."
+      "description": "Months of workshops, consultants and change requests before anyone sees a working system."
     },
     "pain2": {
-      "title": "The business adapts to the software",
-      "description": "Complicated screens and unfamiliar workflows can pull people away from the way the business actually runs."
+      "title": "The business bends to the software",
+      "description": "Rigid screens and foreign workflows make your team work around the system instead of with it."
     },
     "pain3": {
-      "title": "Local needs arrive late",
-      "description": "Language, documents, and country requirements should be part of the setup conversation from the start."
+      "title": "Local needs come last",
+      "description": "Arabic, e-invoicing and country rules arrive late, as add-ons."
     }
   },
   "shift": {
-    "title": "AI belongs in the way your business runs.",
-    "description": "Seshna brings the conversation, the business plan, and the connected workspace into one product. Sales, purchasing, stock, and accounts share the same picture."
+    "title": "One conversation. One connected company.",
+    "description": "Sales, purchasing, stock, people and accounts share one picture, and you change it by asking."
   },
   "setup": {
     "title": "Tell it how you work.",
-    "description": "Start with a short conversation. Seshna drafts your Blueprint, shows how work will flow, and names what is still missing. Choose a request to watch the screens build."
+    "description": "A short conversation. Seshna drafts your Blueprint, maps how work flows and flags what is missing before anything goes live. Pick a request to watch it build."
   },
   "daily": {
     "title": "Run your day\nfrom one place.",
-    "description": "Ask, review and approve from one place. These are Seshna screens shown with sample data."
+    "description": "Ask for the numbers, approve what is waiting and change how things work, all in one place."
   },
   "platform": {
     "title": "Every module.\nOne system.",
-    "description": "A vetted library of business modules, assembled around your needs. Explore the core, the AI experience, and regional capabilities."
+    "description": "From accounting to payroll, vetted modules assembled around your business. Nothing to stitch together."
   },
   "group": {
     "core": {
@@ -118,18 +118,18 @@
   },
   "trust": {
     "title": "AI prepares.\nYou decide.",
-    "description": "Clear review points, defined permissions, and bilingual working belong in the product from the start.",
+    "description": "Every change is previewed, approved by a person and recorded. The numbers come from code, never from the AI.",
     "review": {
-      "title": "Review before it changes",
-      "description": "Important proposed changes stay subject to human review. Accounting, tax, and payroll calculations belong to deterministic systems, not model-written logic."
+      "title": "Nothing changes without a yes",
+      "description": "Proposed changes wait for a person to approve them. Accounting, tax and payroll are calculated by fixed rules, never written by AI."
     },
     "permissions": {
-      "title": "Access follows your role",
-      "description": "People and automated actions work within the permissions assigned to them. The right work reaches the right person."
+      "title": "Access follows each role",
+      "description": "People and AI agents see and do only what their role allows."
     },
     "language": {
-      "title": "Arabic and English, from the start",
-      "description": "A bilingual product with right-to-left Arabic layouts and familiar business screens for the team."
+      "title": "Arabic and English, built in",
+      "description": "Right-to-left Arabic from day one, with business screens your team already knows."
     }
   },
   "faq": {
@@ -153,7 +153,7 @@
   },
   "cta": {
     "title": "See your company\ncome together on Seshna.",
-    "description": "Explore the setup, the daily work, and the modules behind it. Choose the part that matters to you."
+    "description": "Explore the setup, the daily work and the modules behind it."
   },
   "visual": {
     "before": "Today",

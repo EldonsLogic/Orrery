@@ -207,7 +207,7 @@ def test_name_findings_owner_only():
     rep = P.prevalidate(rows)
     f = [x for x in rep.findings if x["code"] == "PRE-801"][0]
     assert f["severity"] == "needs_owner" and not f["quarantined"] and f["params"]["canonical"] == "أحمد"
-    assert rep.summary["accepted"] == 2 and rep.name_groups["party"][0]["canonical"] == "أحمد"
+    assert rep.summary["accepted"] == 0 and rep.summary["held"] == 2 and rep.name_groups["party"][0]["canonical"] == "أحمد"
     assert rows[1]["party"] == "احمد"  # never merged
 
 
@@ -295,3 +295,74 @@ def test_hygiene_no_engine_names_no_dates_no_io():
     sec = readme.split("## Pre-validation and quarantine (DSC-019)")[1]
     assert not re.search(r"\b(19|20)\d\d-\d\d-\d\d\b", sec)
     assert not any(b in sec.lower() for b in banned)
+
+
+# ---- DSC-020: Q-130 hold back needs_owner rows, Q-132 unsupported cases are never accepted silently
+def test_q130_needs_owner_rows_are_held_not_accepted():
+    rows = [row(1, "quotation", "2024-01-01", price="0"), row(2, "quotation", "2024-01-02", item="gadget")]
+    rep = P.prevalidate(rows)
+    assert [r["row"] for r in rep.owner_review] == [1]
+    assert [h["pointer"]["row"] for h in rep.held] == [1]
+    assert rep.held[0]["finding_codes"] == ["PRE-603"] and rep.held[0]["row"] == rows[0]
+    assert rep.held[0]["sha256"] == P.row_hash(rows[0])
+    assert [a["row"] for a in rep.accepted] == [2]
+    assert rep.summary["held"] == 1 and rep.summary["accepted"] == 1 and rep.summary["quarantined"] == 0
+    assert rep.to_dict()["held"] == rep.held
+
+
+def test_q130_blocking_row_is_quarantined_not_held():
+    rep = P.prevalidate([row(1, "quotation", "2024-01-01", price="0", qty="-1")])
+    assert [q["pointer"]["row"] for q in rep.quarantine] == [1] and rep.held == [] and rep.owner_review == []
+
+
+def test_q130_only_held_means_nothing_quarantined():
+    rep = P.prevalidate([row(1, "quotation", "2024-01-01", price="0")])
+    assert rep.quarantine == [] and len(rep.held) == 1
+
+
+def _only(rep, code):
+    return [[p["row"] for p in f["rows"]] for f in rep.findings if f["code"] == code]
+
+
+def test_q132_returns_and_transfers_are_flagged_needs_owner():
+    rows = [row(1, "credit_note", "2024-01-01"), row(2, "sales_return", "2024-01-01", item="b"),
+            row(3, "stock_transfer", "2024-01-01", item="c"), row(4, "quotation", "2024-01-01", item="d")]
+    rep = P.prevalidate(rows)
+    assert _only(rep, "PRE-901") == [[1], [2]] and _only(rep, "PRE-902") == [[3]]
+    assert all(f["severity"] == "needs_owner" for f in rep.findings if f["code"] in ("PRE-901", "PRE-902"))
+    assert sorted(h["pointer"]["row"] for h in rep.held) == [1, 2, 3]
+    assert [a["row"] for a in rep.accepted] == [4]
+
+
+def test_q132_type_lists_are_config():
+    rep = P.prevalidate([row(1, "refund", "2024-01-01")], {"return_types": ["refund"]})
+    assert _only(rep, "PRE-901") == [[1]]
+
+
+def test_q132_currency_conversion_needs_base_currency_match():
+    rows = [row(1, "quotation", "2024-01-01", currency="SAR"), row(2, "quotation", "2024-01-01", item="b", currency="usd"),
+            row(3, "quotation", "2024-01-01", item="c")]
+    rep = P.prevalidate(rows, {"base_currency": "sar"})
+    assert _only(rep, "PRE-702") == [[2]]
+    assert [a["row"] for a in rep.accepted] == [1, 3]
+    assert _only(P.prevalidate(rows), "PRE-702") == []  # nothing to compare with
+
+
+def test_q132_vat_rate_unverified_or_mismatch():
+    r1 = row(1, "quotation", "2024-01-01", qty="2", price="100", vat="30")
+    r2 = row(2, "quotation", "2024-01-01", item="b", qty="2", price="100", vat="20")
+    r3 = row(3, "quotation", "2024-01-01", item="c", qty="2", price="100")
+    unset = P.prevalidate([r1, r3])
+    f = [x for x in unset.findings if x["code"] == "PRE-903"]
+    assert [[p["row"] for p in x["rows"]] for x in f] == [[1]] and f[0]["params"]["reason"] == "rate_not_configured"
+    rep = P.prevalidate([r1, r2, r3], {"vat_rate": "0.15"})
+    f = [x for x in rep.findings if x["code"] == "PRE-903"]
+    assert [[p["row"] for p in x["rows"]] for x in f] == [[2]]
+    assert f[0]["params"] == {"reason": "rate_mismatch", "expected": "30.00", "stated": "20"}
+
+
+@pytest.mark.parametrize("cfg", [{"base_currency": "SA"}, {"base_currency": 5}, {"vat_rate": "x"}, {"vat_rate": "-0.1"},
+                                 {"vat_rate": "2"}, {"return_types": "refund"}, {"transfer_types": [1]}])
+def test_q132_new_config_keys_validated(cfg):
+    with pytest.raises(P.PrevalidationError):
+        P.prevalidate([], cfg)

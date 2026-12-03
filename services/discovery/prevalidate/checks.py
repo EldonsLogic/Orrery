@@ -30,6 +30,10 @@ CODES = {
     "PRE-602": ("price_negative", "blocking"),
     "PRE-603": ("price_zero", "needs_owner"),
     "PRE-701": ("currency_mismatch", "blocking"),
+    "PRE-702": ("currency_conversion_unsupported", "needs_owner"),
+    "PRE-901": ("signed_stock_unsupported", "needs_owner"),
+    "PRE-902": ("warehouse_transfer_unsupported", "needs_owner"),
+    "PRE-903": ("vat_rate_unverified", "needs_owner"),
     "PRE-801": ("duplicate_party_names", "needs_owner"),
     "PRE-802": ("duplicate_item_names", "needs_owner"),
 }
@@ -269,6 +273,34 @@ def check_currency(recs):
         cur = {r.currency for r in rows if r.currency}
         if len(cur) > 1:
             out.append(Finding("PRE-701", [r.idx for r in rows], params={"currencies": sorted(cur)}))
+    return out
+
+
+def check_unsupported(recs, cfg):
+    """Q-132: cases no check covers are flagged for the owner, never accepted silently.
+
+    Returns and credit notes (signed stock), warehouse transfers, a currency other than the configured
+    base currency (no conversion is done), and VAT amounts (rate checked only when `vat_rate` is configured).
+    """
+    out = []
+    for r in recs:
+        if r.type in cfg.return_types:
+            out.append(Finding("PRE-901", [r.idx], params={"type": r.type}))
+        if r.type in cfg.transfer_types:
+            out.append(Finding("PRE-902", [r.idx], params={"type": r.type}))
+        if cfg.base_currency and r.currency and r.currency != cfg.base_currency:
+            out.append(Finding("PRE-702", [r.idx], params={"currency": r.currency, "base": cfg.base_currency}))
+        if r.vat is not None:
+            if cfg.vat_rate is None:
+                out.append(Finding("PRE-903", [r.idx], params={"reason": "rate_not_configured"}))
+            elif r.qty is not None and r.unit_price is not None:
+                net = q(r.qty * r.unit_price, cfg.decimals) - (r.discount or Decimal(0))
+                exp = q(net * cfg.vat_rate, cfg.decimals)
+                if abs(exp - r.vat) > cfg.tolerance:
+                    out.append(Finding("PRE-903", [r.idx], params={
+                        "reason": "rate_mismatch", "expected": str(exp), "stated": str(r.vat)}))
+            else:
+                out.append(Finding("PRE-903", [r.idx], params={"reason": "rate_not_checkable"}))
     return out
 
 

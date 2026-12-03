@@ -22,7 +22,7 @@ ACCENT_VAR = "--color-accent"
 
 THEME_MODES = ("light", "dark", "system")
 ALLOWED_FIELDS = frozenset({
-    "displayName", "primaryColour", "accentColour", "primary", "accent", "logo", "favicon", "loginPage", "documentHeader",
+    "displayName", "primaryColour", "accentColour", "logo", "favicon", "loginPage", "documentHeader",
     "poweredBy", "provenance", "version", "themeAlgo", "resolved", "tokens",
 })
 # Field names that are recognisably locked categories (refused with a specific code instead of the generic unknown-field one).
@@ -111,6 +111,12 @@ def _pref(pref: Any, findings: List[Finding]) -> str:
     return value
 
 
+def _bad_char(ch: str) -> bool:
+    """Control, format (Cf: bidi controls, zero-width) and surrogate characters are refused (Q-69). U+200C (ZWNJ) is allowed
+    because Persian and Urdu words need it; it cannot reorder text."""
+    return unicodedata.category(ch) in ("Cc", "Cf", "Cs") and ch != "\u200c"
+
+
 def _display_name(v: Any, findings: List[Finding]) -> Optional[Dict[str, str]]:
     path = "/branding/displayName"
     if not isinstance(v, Mapping) or not v:
@@ -120,7 +126,7 @@ def _display_name(v: Any, findings: List[Finding]) -> Optional[Dict[str, str]]:
     for loc, text in v.items():
         if not (isinstance(loc, str) and LOCALE.fullmatch(loc) and isinstance(text, str)):
             ok = False
-        elif not (1 <= len(text) <= NAME_MAX) or not text.strip() or any(unicodedata.category(ch) in ("Cc", "Cs") for ch in text):
+        elif not (1 <= len(text) <= NAME_MAX) or not text.strip() or any(_bad_char(ch) for ch in text):
             ok = False
     if not ok:
         findings.append(Finding(C.NAME_INVALID, C.REFUSAL, path, {"maxLength": NAME_MAX}))
@@ -160,22 +166,6 @@ def _value_ok(v: Any) -> bool:
     return bool(m) and (m.group(1) is None or all(int(m.group(i)) <= 255 for i in (1, 2, 3)))
 
 
-def _stored(branding: Mapping, findings: List[Finding]) -> Optional[Dict[str, Dict[str, str]]]:
-    """Validate a stored `resolved` block ({"light": {...}, "dark": {...}}); None (and a refusal) when it is not safe to use."""
-    path = "/branding/resolved"
-    r = branding["resolved"]
-    ok = isinstance(r, Mapping) and set(r) == {"light", "dark"} and isinstance(branding.get("themeAlgo"), int) and not isinstance(branding.get("themeAlgo"), bool)
-    if ok:
-        for m in ("light", "dark"):
-            sec = r[m]
-            if not (isinstance(sec, Mapping) and sec and all(k in TENANT_TOKENS and _value_ok(val) for k, val in sec.items())):
-                ok = False
-    if not ok:
-        findings.append(Finding(C.RESOLVED_INVALID, C.REFUSAL, path, {}))
-        return None
-    return {m: {k: r[m][k] for k in sorted(r[m])} for m in ("light", "dark")}
-
-
 def _render(slug: str, tokens: Mapping[str, Mapping[str, str]]) -> str:
     def block(theme: str, ind: str) -> str:
         return "".join(f"{ind}{k}: {tokens[theme][k]};\n" for k in sorted(tokens[theme]))
@@ -198,7 +188,7 @@ def resolve_tokens(
     """Resolve the four token layers. Pure and deterministic; never raises for bad input (it refuses and falls back).
 
     base_tokens / product_theme_tokens: token sets {"shared"|"light"|"dark": {"--var": "value"}} (layers 0 and 1).
-    tenant_branding: the Blueprint `branding` section (contract names primaryColour/accentColour; primary/accent accepted as aliases).
+    tenant_branding: the Blueprint `branding` section (contract names primaryColour/accentColour only; `resolved` is ignored and recomputed).
     user_preference: None, "light" | "dark" | "system", or {"theme": ...}; anything else is refused.
     algo_version: the derivation algorithm to use for a tenant whose branding does not pin one (`themeAlgo`).
     tenant_slug: lands in a CSS selector, so it is validated strictly; required when the tenant overrides colours.
@@ -244,13 +234,9 @@ def resolve_tokens(
 
     # ---- colours ----
     colours: Dict[str, Optional[str]] = {}
-    for canon, alias in (("primaryColour", "primary"), ("accentColour", "accent")):
-        if canon in b and alias in b:
-            findings.append(Finding(C.FIELD_CONFLICT, C.REFUSAL, f"/branding/{canon}", {}))
-            colours[canon] = None
-            colours["_bad"] = "1"
-        elif canon in b or alias in b:
-            raw = b[canon] if canon in b else b[alias]
+    for canon in ("primaryColour", "accentColour"):
+        if canon in b:
+            raw = b[canon]
             if raw is None and canon == "accentColour":
                 colours[canon] = None
             else:
@@ -259,8 +245,10 @@ def resolve_tokens(
                 if v is None:
                     colours["_bad"] = "1"
     primary, accent = colours.get("primaryColour"), colours.get("accentColour")
-    has_resolved = "resolved" in b
-    wants_tokens = (primary is not None or has_resolved) and "_bad" not in colours
+    if "resolved" in b:
+        # Q-73: `resolved` is server output, never author input. Ignore whatever was supplied and recompute below.
+        findings.append(Finding(C.NOTICE_RESOLVED_DISCARDED, C.NOTICE, "/branding/resolved", {}))
+    wants_tokens = primary is not None and "_bad" not in colours
 
     if wants_tokens:
         if tenant_slug is None:
@@ -271,37 +259,30 @@ def resolve_tokens(
             slug_out = tenant_slug
     if wants_tokens and slug_out is not None:
         stored_algo = b.get("themeAlgo")
-        if has_resolved:
-            got = _stored(b, findings)
-            if got is not None:
-                tenant, theme_algo = got, stored_algo
-                if stored_algo != algo_version:
-                    findings.append(Finding(C.NOTICE_ALGO_PINNED, C.NOTICE, "/branding/themeAlgo", {"stored": stored_algo, "current": algo_version}))
-        else:
-            effective: Any = stored_algo if stored_algo is not None else algo_version
-            if not isinstance(effective, int) or isinstance(effective, bool):
-                findings.append(Finding(C.ALGO_INVALID if stored_algo is not None else C.ALGO_UNSUPPORTED, C.REFUSAL,
-                                        "/branding/themeAlgo" if stored_algo is not None else "/algoVersion", {}))
-                effective = None
-            elif effective not in algos:
-                findings.append(Finding(C.ALGO_UNSUPPORTED, C.REFUSAL, "/branding/themeAlgo" if stored_algo is not None else "/algoVersion", {"version": effective}))
-                effective = None
-            if effective is not None and stored_algo is not None and stored_algo != algo_version:
-                findings.append(Finding(C.NOTICE_ALGO_PINNED, C.NOTICE, "/branding/themeAlgo", {"stored": stored_algo, "current": algo_version}))
-            if effective is not None:
-                bm = _base_mismatch(merged)
-                if bm:
-                    findings.append(Finding(C.BASE_MISMATCH, C.REFUSAL, "/layers", {"names": bm}))
-                else:
-                    d = algos[effective](primary, accent)
-                    findings.extend(d.findings)
-                    if d.ok:
-                        for m in ("light", "dark"):
-                            vals = {k: d.vars[m][k] for k in TENANT_TOKENS if k in d.vars[m]}
-                            if accent is None and vals.get(ACCENT_VAR, "").upper() == merged[m].get(ACCENT_VAR, "").upper():
-                                vals.pop(ACCENT_VAR, None)  # Coral stays: nothing to override
-                            tenant[m] = dict(sorted(vals.items()))
-                        theme_algo = effective
+        effective: Any = stored_algo if stored_algo is not None else algo_version
+        if not isinstance(effective, int) or isinstance(effective, bool):
+            findings.append(Finding(C.ALGO_INVALID if stored_algo is not None else C.ALGO_UNSUPPORTED, C.REFUSAL,
+                                    "/branding/themeAlgo" if stored_algo is not None else "/algoVersion", {}))
+            effective = None
+        elif effective not in algos:
+            findings.append(Finding(C.ALGO_UNSUPPORTED, C.REFUSAL, "/branding/themeAlgo" if stored_algo is not None else "/algoVersion", {"version": effective}))
+            effective = None
+        if effective is not None and stored_algo is not None and stored_algo != algo_version:
+            findings.append(Finding(C.NOTICE_ALGO_PINNED, C.NOTICE, "/branding/themeAlgo", {"stored": stored_algo, "current": algo_version}))
+        if effective is not None:
+            bm = _base_mismatch(merged)
+            if bm:
+                findings.append(Finding(C.BASE_MISMATCH, C.REFUSAL, "/layers", {"names": bm}))
+            else:
+                d = algos[effective](primary, accent)
+                findings.extend(d.findings)
+                if d.ok:
+                    for m in ("light", "dark"):
+                        vals = {k: d.vars[m][k] for k in TENANT_TOKENS if k in d.vars[m]}
+                        if accent is None and vals.get(ACCENT_VAR, "").upper() == merged[m].get(ACCENT_VAR, "").upper():
+                            vals.pop(ACCENT_VAR, None)  # Coral stays: nothing to override
+                        tenant[m] = dict(sorted(vals.items()))
+                    theme_algo = effective
 
     # ---- last line of defence: only allow-listed names and strictly shaped values reach the output ----
     if any(k not in TENANT_TOKENS or not _value_ok(v) for m in tenant for k, v in tenant[m].items()):

@@ -359,7 +359,7 @@ class FakeModelCallPort:
                 led["spent"] += cost
                 if overrun:
                     led["overrun"][me] = led["overrun"].get(me, 0) + overrun
-                if before <= self.budgets[k] < led["spent"]:   # only the commit that crosses the cap alerts
+                if overrun and before <= self.budgets[k] < led["spent"]:   # only an overrunning commit that crosses the cap alerts
                     self.alerts.append({"kind": "platform_over_cap", "overrun": overrun})
             else:
                 self.spent[k] += cost
@@ -445,7 +445,7 @@ class FakeModelCallPort:
                     "trust": "untrusted", "tainted": tainted,
                     "usage": {"input_tokens": inp, "output_tokens": out, "cached_tokens": 0, "cost_micro_usd": cost},
                     "attempts": attempt, "fallback_used": attempt > 1, "meter_event_id": event_id, "replayed": False, "cache_hit": False}
-            if self._cacheable(r) and reply["stop_reason"] == "end":    # a budget-truncated reply is never cached
+            if self._cacheable(r) and reply["stop_reason"] == "end" and attempt == 1:   # truncated or fallback replies are never cached
                 self.cache_store[self._cache_key(r, prompt, entry.name)] = text
             return reply
         raise ModelCallRefused(call_id, "model_unavailable", "chain_exhausted", reservation_released=not charged)
@@ -475,9 +475,10 @@ class FakeModelCallPort:
         if self._flagged(text):
             del self.cache_store[key]
             raise ModelCallRefused(r["call_id"], "filter_blocked", "flagged")
-        event_id = self._meter(r, Entry("response_cache", r["tier"]), 0, 0, 0, cache_hit=True)
+        tier = self._chain(r["tier"])[0].tier                 # the serving entry's tier (the head of the eligible chain)
+        event_id = self._meter(r, Entry("response_cache", tier), 0, 0, 0, cache_hit=True)
         return {"kind": "reply", "call_id": r["call_id"], "idempotency_key": r["idempotency_key"],
-                "tier": r["tier"], "text": text, "tool_calls": [], "stop_reason": "end", "trust": "untrusted",
+                "tier": tier, "text": text, "tool_calls": [], "stop_reason": "end", "trust": "untrusted",
                 "tainted": False,
                 "usage": {"input_tokens": 0, "output_tokens": 0, "cached_tokens": 0, "cost_micro_usd": 0},
                 "attempts": 1, "fallback_used": False, "meter_event_id": event_id, "replayed": False,

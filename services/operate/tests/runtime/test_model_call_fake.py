@@ -813,6 +813,31 @@ def test_n2_platform_over_cap_alerts_only_on_the_crossing_call():
     assert not over(d) and any(x["kind"] == "budget_overrun" for x in d.alerts)
 
 
+def test_r3_platform_over_cap_never_fires_with_zero_overrun_on_a_normal_commit():
+    shared, hold = ledger(), hold_of("t_a")
+    inp = (99_999 - 15) // 3                                 # A leaves the layer at or under the cap, overrunning its hold
+    a = tenant_port("t_a", shared, CAP, 10**9, actual_input=lambda e: inp)
+    a.complete(tenant_req("t_a"))
+    b = tenant_port("t_b", shared, CAP, 10**9)
+    b.complete(tenant_req("t_b"))                            # B's normal charge takes gross spend above the cap
+    assert shared["spent"] > CAP
+    assert not [x for x in b.alerts if x["kind"] == "platform_over_cap"]
+
+
+def test_r3_a_cached_fallback_is_not_served_to_a_caller_with_another_eligible_chain():
+    cache = {}
+    a = port(response_cache=True, cache_store=cache, timeouts={"mid-primary", "mid-secondary"})
+    first = a.complete(l0_only(call_id="c_f1", idempotency_key="idem_fb_0001"))
+    assert first["fallback_used"] is True and first["tier"] == "frontier" and not cache   # never stored
+    chains = {t: [Entry(f"{t}-primary", t, region_ok=(t != "mid"))] for t in ("small", "mid", "frontier")}
+    b = port(response_cache=True, cache_store=cache, chains=chains)       # B's region policy excludes the mid entries
+    second = b.complete(l0_only(call_id="c_f2", idempotency_key="idem_fb_0002"))
+    assert second["cache_hit"] is False and second["tier"] == "frontier"
+    hit = b.complete(l0_only(call_id="c_f3", idempotency_key="idem_fb_0003"))
+    assert hit["cache_hit"] is True and hit["tier"] == "frontier"          # the serving tier, in reply and meter event
+    assert b.events[-1]["data"]["tier"] == "frontier"
+
+
 def test_n3_cache_key_covers_model_id_and_routing_table_version():
     p = port(response_cache=True)
     p.complete(l0_only(call_id="c_m1", idempotency_key="idem_model_1"))

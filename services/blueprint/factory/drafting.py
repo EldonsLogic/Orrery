@@ -394,8 +394,8 @@ class Drafter:
         p, key = self.principal, f"factory:{req['request_id']}:{rec['request_sha256'][:16]}"
         rec["call_id"] = key
         caller = {k: p[k] for k in ("tenant_id", "actor_kind", "actor_id", "session_id", "on_behalf_of", "agent_id",
-                                    "run_id", "thread_id") if p.get(k) is not None}
-        body = {"kind": "request", "contract_version": "0.2.1", "call_id": key, "idempotency_key": key,
+                                    "run_id", "thread_id", "token_id") if p.get(k) is not None}
+        body = {"kind": "request", "contract_version": "0.3.0", "call_id": key, "idempotency_key": key,
                 "caller": dict(caller, correlation_id=req["request_id"], role_ids=list(p.get("role_ids", []))),
                 "tier": TIER, "purpose": PURPOSE, "prompt_version": PROMPT_VERSION,
                 "blocks": [{"content_id": PROMPT_BLOCK, "trust": "platform", "data_class": "C0"},

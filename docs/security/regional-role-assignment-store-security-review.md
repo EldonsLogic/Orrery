@@ -7,7 +7,7 @@ Reviewer: Claude Opus (subagent, a different model from the author, Claude Sonne
 Plan ID: SEC-024. Required by [ADR-0060](../decisions/ADR-0060-role-assignments-in-regional-store.md) item 15, RULES 42 and [ADR-0035](../decisions/ADR-0035-risk-tiered-review.md) Tier 3. Reviews [ADR-0087](../decisions/ADR-0087-regional-role-assignment-store-design.md) against ADR-0060 items 6 to 14, which come from [adr-0060-security-review.md](adr-0060-security-review.md).
 
 ## Verdict
-**First draft: REJECT. After the fixes below were written into ADR-0087: ACCEPT WITH CONDITIONS** (the fixes close the five High findings in text; the reviewer was not asked to re-read the revised ADR, so a founder or a second model must confirm that before Accept). The direction was never in question; every finding has a bounded fix. 5 High, 8 Medium, 6 Low.
+**First draft: REJECT. After the fixes below were written into ADR-0087: ACCEPT WITH CONDITIONS** (the fixes close the five High findings in text). A founder re-read the revised ADR on 2026-12-03 (the date of this review) in a line-by-line review and requested the follow-ups below, now written into the ADR; ADR-0087 stays Proposed until that founder confirms them. Follow-ups: field encryption and uniqueness of `member_binding` and `assignment_history`; first-owner step-up check and provisioning-identity residual risk; gateway row (PLT-031) for the latency budget and the gateway epoch-floor store; sink commit order, "head matches" and the sink writer secret; adapter response-signing key and first-owner login waiting for the first confirmed sync; full deprovisioning row list; two new tests; secrets rows before implementation. The direction was never in question; every finding has a bounded fix. 5 High, 8 Medium, 6 Low.
 
 ## Scope and method
 Design review of a text; no store exists and nothing was tested. Read: ADR-0087, ADR-0060 and its review, action-policy-table (AP-PERM-01), secrets-management, hosting-rules, threat-model, `contracts/engine-adapter.md` `sync_members`, ADR-0039, ADR-0040, ADR-0073. Technology choices, latency and uptime numbers, and legal points per market are UNVERIFIED. No external source was consulted.
@@ -53,6 +53,7 @@ Design review of a text; no store exists and nothing was tested. Read: ADR-0087,
 
 ## Residual risk
 - A regional store is still a high-value target; compromise of `assignment-write` or the signing keys changes roles for a country. Re-rate T53 and add rows for the identity binding and the high-water mark when ADR-0087 is Accepted.
+- Compromise of the provisioning identity: through `bootstrap_owner` it can create the first owner of a tenant that has none. Mitigation: the first owner's WebAuthn enrolment is checked by `assignment-write` before the owner row is effective; the risk remains until that check is tested.
 - Two founders mean weak separation for break-glass and reconciliation (T52).
 - A forced failover or restore denies a country until humans reconcile (L4).
 - Latency and uptime of a per-request primary read are unmeasured (UNVERIFIED).

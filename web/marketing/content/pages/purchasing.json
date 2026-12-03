@@ -1,0 +1,351 @@
+{
+  "slug": "purchasing",
+  "en": {
+    "metaTitle": "Purchase order software with three-way matching",
+    "metaDescription": "Reorder what you are short of, send purchase orders and match the bill to what arrived. Code checks quantities and prices; you approve.",
+    "eyebrow": "Purchasing",
+    "h1": "What do I need to reorder, and am I paying the right bill?",
+    "answer": "Seshna drafts purchase orders from your stock levels, then matches each supplier bill to the order and the goods received before you pay.",
+    "seshDemo": {
+      "request": "Reorder what we are short of from Gulf Packaging.",
+      "reply": "Two items are below their reorder point. I drafted one purchase order for SAR 1,897.50 including VAT. Review the quantities.",
+      "draft": [
+        {
+          "label": "Cartons: 500 x 2.40",
+          "value": "1,200.00"
+        },
+        {
+          "label": "Packing tape: 100 x 4.50",
+          "value": "450.00"
+        },
+        {
+          "label": "Subtotal",
+          "value": "1,650.00"
+        },
+        {
+          "label": "VAT 15%",
+          "value": "247.50"
+        },
+        {
+          "label": "Order total",
+          "value": "1,897.50"
+        }
+      ],
+      "approves": "You approve the order. It goes to the supplier, and approval limits apply to larger amounts."
+    },
+    "threeSteps": {
+      "aiDrafts": "Sesh proposes what to reorder, drafts the purchase order and explains a bill that does not match.",
+      "codeComputes": "Code compares ordered, received and billed quantities and prices, and shows each difference.",
+      "personApproves": "You approve purchase orders and any bill that differs from the order before it is paid."
+    },
+    "countries": {
+      "SA": "Supplier bills record 15% input VAT; bills from suppliers without a VAT number are flagged.",
+      "AE": "Supplier bills record 5% input VAT; imports and local purchases are tracked separately.",
+      "EG": "Supplier bills record 14% input VAT, and supplier tax details are checked against the bill.",
+      "QA": "Supplier bills carry no VAT; import costs can still be added to the item cost."
+    },
+    "worksWith": [
+      "inventory",
+      "accounting",
+      "banking",
+      "manufacturing",
+      "tax"
+    ],
+    "sampleOutput": {
+      "title": "Three-way match, PO-0087 (synthetic)",
+      "rows": [
+        {
+          "label": "Ordered",
+          "value": "500 cartons at 2.40"
+        },
+        {
+          "label": "Received and billed",
+          "value": "480 cartons"
+        },
+        {
+          "label": "Bill subtotal",
+          "value": "1,152.00"
+        },
+        {
+          "label": "VAT 15%",
+          "value": "172.80"
+        },
+        {
+          "label": "Bill total",
+          "value": "1,324.80"
+        },
+        {
+          "label": "Still open on the order",
+          "value": "20 cartons"
+        }
+      ]
+    },
+    "controls": [
+      "Each order and bill records who raised, approved and paid it.",
+      "Buyers raise orders; approval limits send bigger amounts to an approver.",
+      "A bill that differs from the order or the receipt cannot be paid without approval."
+    ],
+    "faq": [
+      {
+        "q": "What is three-way matching?",
+        "a": "It compares the purchase order, the goods received and the supplier bill. Seshna shows any difference before you pay."
+      },
+      {
+        "q": "Can Seshna reorder stock for me?",
+        "a": "It drafts the order from your reorder points. A person approves it before it goes to the supplier."
+      },
+      {
+        "q": "How do I stop paying a wrong supplier bill?",
+        "a": "Match it to the order and the receipt. If quantity or price differs, the bill is held for approval."
+      },
+      {
+        "q": "Can I set approval limits for purchases?",
+        "a": "Yes. You set a limit per role, and orders above it go to a named approver."
+      },
+      {
+        "q": "Does it handle partial deliveries?",
+        "a": "Yes. The order stays open for the quantity still to arrive, and each receipt updates stock."
+      },
+      {
+        "q": "Can I ask for supplier quotes?",
+        "a": "You can record supplier quotes and compare them, then turn the chosen one into an order."
+      }
+    ],
+    "features": [
+      {
+        "icon": "clipboard-list",
+        "title": "Purchase requests",
+        "body": "Staff or Sesh raise a request for what is low, and the right person turns it into an order."
+      },
+      {
+        "icon": "shopping-cart",
+        "title": "Purchase orders",
+        "body": "Draft orders from your stock levels and supplier price history, with approval above your limit."
+      },
+      {
+        "icon": "scan-text",
+        "title": "Read supplier invoices",
+        "body": "Forward or photograph a supplier invoice. Seshna reads the Arabic text and shows each field with its confidence."
+      },
+      {
+        "icon": "package-open",
+        "title": "Goods receipts",
+        "body": "Record what arrived against the order. A shortfall stays open until it is delivered."
+      },
+      {
+        "icon": "git-compare",
+        "title": "Three-way match",
+        "body": "Each supplier bill is checked against the order and the goods received before you pay."
+      },
+      {
+        "icon": "shield-alert",
+        "title": "Untrusted text flagged",
+        "body": "Text inside a supplier document can never instruct the system. Suspicious text is flagged."
+      },
+      {
+        "icon": "coins",
+        "title": "Purchases in other currencies",
+        "body": "Buy in foreign currencies and keep the rate on each document."
+      },
+      {
+        "icon": "trending-down",
+        "title": "Price change alerts",
+        "body": "See when a supplier's price rises, and which items lose margin because of it."
+      },
+      {
+        "icon": "user-check",
+        "title": "Payments wait for a person",
+        "body": "Seshna never pays a supplier by itself. Each payment waits for the role you named."
+      },
+      {
+        "icon": "layout-dashboard",
+        "title": "Purchasing dashboard",
+        "body": "Open requests and orders, receipts due and supplier balances in one view."
+      }
+    ],
+    "connects": {
+      "title": "From a low-stock item to a paid supplier",
+      "steps": [
+        "Inventory shows an item at its reorder point",
+        "Purchasing drafts the order and an approver checks it",
+        "The goods arrive and the warehouse records the receipt",
+        "The supplier bill is read and matched",
+        "Banking records the payment you approved"
+      ]
+    }
+  },
+  "ar": {
+    "metaTitle": "برنامج أوامر الشراء مع المطابقة الثلاثية للفواتير",
+    "metaDescription": "اعرف ما ينقصك وأعد طلبه، وأرسل أوامر الشراء، وطابق فاتورة المورد مع ما وصلك فعلا. الكود يفحص الكميات والأسعار، والقرار لك.",
+    "eyebrow": "المشتريات",
+    "h1": "ماذا تطلب، وهل تدفع الفاتورة الصحيحة؟",
+    "answer": "يبني <bdi>Seshna</bdi> مسودات أوامر الشراء من مستويات مخزونك، ثم يقابل كل فاتورة مورد بأمر الشراء وبما استلمته فعلا، قبل أن تدفع.",
+    "seshDemo": {
+      "request": "أعد طلب الأصناف الناقصة من شركة الخليج للتغليف.",
+      "reply": "وصل صنفان إلى حد إعادة الطلب، فأعددت لك مسودة أمر شراء واحد بقيمة 1,897.50 ريال شاملة الضريبة. راجع الكميات قبل الاعتماد.",
+      "draft": [
+        {
+          "label": "كراتين: 500 × 2.40",
+          "value": "1,200.00"
+        },
+        {
+          "label": "شريط لاصق: 100 × 4.50",
+          "value": "450.00"
+        },
+        {
+          "label": "المجموع قبل الضريبة",
+          "value": "1,650.00"
+        },
+        {
+          "label": "ضريبة القيمة المضافة 15%",
+          "value": "247.50"
+        },
+        {
+          "label": "إجمالي الأمر",
+          "value": "1,897.50"
+        }
+      ],
+      "approves": "اعتمد الأمر فيصل إلى المورد. وإذا زاد المبلغ عن حدك، ينتقل إلى من يملك صلاحية أعلى."
+    },
+    "threeSteps": {
+      "aiDrafts": "يقترح <bdi>Sesh</bdi> ما يجب طلبه، ويُعدّ مسودة أمر الشراء، ويشرح لك سبب أي فاتورة لا تطابق الأمر.",
+      "codeComputes": "يقارن الكود الكميات والأسعار بين ما طلبته وما استلمته وما فوترك به المورد، ويعرض كل فرق بالأرقام.",
+      "personApproves": "أنت من يعتمد أوامر الشراء، وكل فاتورة تختلف عن الأمر، ولا يخرج دفع قبل اعتمادك."
+    },
+    "countries": {
+      "SA": "تسجّل فواتير الموردين ضريبة مدخلات بنسبة 15%، وينبّهك النظام إلى أي فاتورة من مورد بلا رقم ضريبي.",
+      "AE": "تسجّل فواتير الموردين ضريبة مدخلات بنسبة 5%، ويتابع النظام الاستيراد والشراء المحلي كلا على حدة.",
+      "EG": "تسجّل فواتير الموردين ضريبة مدخلات بنسبة 14%، وتُقارَن البيانات الضريبية للمورد بما في الفاتورة.",
+      "QA": "فواتير الموردين في قطر بلا ضريبة قيمة مضافة، ويمكنك مع ذلك إضافة تكاليف الاستيراد إلى تكلفة الصنف."
+    },
+    "worksWith": [
+      "inventory",
+      "accounting",
+      "banking",
+      "manufacturing",
+      "tax"
+    ],
+    "sampleOutput": {
+      "title": "المطابقة الثلاثية لأمر الشراء PO-0087 (بيانات توضيحية)",
+      "rows": [
+        {
+          "label": "الكمية المطلوبة",
+          "value": "500 كرتونة بسعر 2.40"
+        },
+        {
+          "label": "المستلم والمفوتَر",
+          "value": "480 كرتونة"
+        },
+        {
+          "label": "مجموع الفاتورة قبل الضريبة",
+          "value": "1,152.00"
+        },
+        {
+          "label": "ضريبة القيمة المضافة 15%",
+          "value": "172.80"
+        },
+        {
+          "label": "إجمالي الفاتورة",
+          "value": "1,324.80"
+        },
+        {
+          "label": "المتبقي على الأمر",
+          "value": "20 كرتونة"
+        }
+      ]
+    },
+    "controls": [
+      "يسجّل النظام على كل أمر وفاتورة من أنشأها ومن اعتمدها ومن دفعها.",
+      "ينشئ المشترون الأوامر، وتحوّل حدود الاعتماد المبالغ الكبيرة إلى من يعتمدها.",
+      "لا تُدفع فاتورة تختلف عن الأمر أو عن الاستلام إلا بعد اعتمادها."
+    ],
+    "faq": [
+      {
+        "q": "ما المقصود بالمطابقة الثلاثية؟",
+        "a": "هي مقابلة ثلاثة مستندات: أمر الشراء، والبضاعة المستلمة، وفاتورة المورد. يُظهر <bdi>Seshna</bdi> أي فرق بينها قبل أن تدفع."
+      },
+      {
+        "q": "هل يطلب <bdi>Seshna</bdi> المخزون الناقص نيابة عني؟",
+        "a": "يُعدّ مسودة الأمر بناء على حدود إعادة الطلب التي حددتها، ولا يصل الأمر إلى المورد حتى يعتمده شخص."
+      },
+      {
+        "q": "كيف أمنع دفع فاتورة خاطئة لمورد؟",
+        "a": "قابل الفاتورة بالأمر وبالاستلام. إذا اختلفت الكمية أو السعر، تتوقف الفاتورة إلى أن يعتمدها المسؤول."
+      },
+      {
+        "q": "هل أحدد حد اعتماد للمشتريات؟",
+        "a": "نعم. تضع حدا لكل دور، وكل أمر يتجاوزه يذهب إلى معتمِد تسميه بنفسك."
+      },
+      {
+        "q": "ماذا لو وصلت البضاعة على دفعات؟",
+        "a": "يبقى الأمر مفتوحا على الكمية التي لم تصل، ويُحدَّث المخزون مع كل استلام."
+      },
+      {
+        "q": "هل أطلب عروض أسعار من الموردين؟",
+        "a": "نعم. سجّل عروض الموردين وقارن بينها، ثم حوّل العرض الذي تختاره إلى أمر شراء."
+      }
+    ],
+    "features": [
+      {
+        "icon": "clipboard-list",
+        "title": "طلبات الشراء",
+        "body": "يرفع الموظف أو <bdi>Sesh</bdi> طلبا بالأصناف التي قاربت على النفاد، ويحوّله الشخص المسؤول إلى أمر شراء."
+      },
+      {
+        "icon": "shopping-cart",
+        "title": "أوامر الشراء",
+        "body": "مسودات أوامر مبنية على مخزونك وسجل أسعار الموردين، ويلزم اعتماد إضافي لما يتجاوز حدك."
+      },
+      {
+        "icon": "scan-text",
+        "title": "قراءة فواتير الموردين",
+        "body": "أرسل فاتورة المورد أو صوّرها، فيقرأ <bdi>Seshna</bdi> النص العربي ويعرض كل حقل مع درجة الثقة في قراءته."
+      },
+      {
+        "icon": "package-open",
+        "title": "استلام البضاعة",
+        "body": "سجّل ما وصل فعلا مقابل الأمر. وما نقص يبقى مفتوحا حتى يُسلَّم."
+      },
+      {
+        "icon": "git-compare",
+        "title": "مطابقة ثلاثية",
+        "body": "تُفحص كل فاتورة مورد مقابل الأمر والبضاعة المستلمة قبل أن تدفع."
+      },
+      {
+        "icon": "shield-alert",
+        "title": "تعليم النص غير الموثوق",
+        "body": "لا يملك أي نص داخل مستند المورد أن يوجّه النظام. ويعلّم النظام كل نص مشبوه."
+      },
+      {
+        "icon": "coins",
+        "title": "مشتريات بعملات أجنبية",
+        "body": "اشترِ بعملات أجنبية، ويحتفظ كل مستند بسعر الصرف الذي تمت به الصفقة."
+      },
+      {
+        "icon": "trending-down",
+        "title": "تنبيه بتغيّر الأسعار",
+        "body": "اعرف متى يرفع المورد سعره، وأي الأصناف ينخفض هامش ربحها بسبب ذلك."
+      },
+      {
+        "icon": "user-check",
+        "title": "لا دفع قبل موافقة شخص",
+        "body": "لا يدفع <bdi>Seshna</bdi> لأي مورد من تلقاء نفسه. تنتظر كل دفعة الدور الذي حددته."
+      },
+      {
+        "icon": "layout-dashboard",
+        "title": "لوحة متابعة المشتريات",
+        "body": "الطلبات والأوامر المفتوحة، والاستلامات المنتظرة، وأرصدة الموردين، كلها في شاشة واحدة."
+      }
+    ],
+    "connects": {
+      "title": "من صنف قارب على النفاد إلى مورد قبض مستحقاته",
+      "steps": [
+        "يُنبّهك المخزون إلى صنف بلغ حد إعادة الطلب",
+        "تُعدّ المشتريات مسودة الأمر، ويراجعها المعتمِد",
+        "تصل البضاعة، ويسجّل المستودع الاستلام",
+        "تُقرأ فاتورة المورد وتُطابَق مع الأمر والاستلام",
+        "يسجّل البنك الدفعة التي اعتمدتها"
+      ]
+    }
+  }
+}

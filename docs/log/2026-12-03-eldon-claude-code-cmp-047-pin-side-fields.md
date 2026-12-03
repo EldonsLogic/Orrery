@@ -11,7 +11,7 @@ CMP-047: contract 0.5.0 adds registry row and floor schemas (siteClass, cohort, 
 ## Files touched
 - contracts/country-pack-registry-row.schema.json, country-pack-floor.schema.json: new
 - contracts/country-pack-store.md: 0.5.0, assumption 14
-- contracts/examples (5 valid, 9 invalid), contracts/tests: examples and reference rules
+- contracts/examples (5 valid, 10 invalid), contracts/tests: examples and reference rules
 - docs/decisions/ADR-0084-*.md, INDEX.md; docs/PLAN.md CMP-047 doing
 
 ## Decisions

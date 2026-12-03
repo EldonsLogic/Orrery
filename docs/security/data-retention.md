@@ -190,7 +190,7 @@ Nothing else is kept. No "soft-deleted" tenant survives the grace period.
 | # | Decision | Note |
 |---|---|---|
 | D-1 | Offboarding time limits: suspension-to-export, export availability, grace period, deletion deadline, backup purge, and the period of no activity after which an abandoned trial's deletion starts (ADR-0040 item 17). The trial grace period is decided: 30 days after the trial ends (ADR-0040 item 17) | Needed for hosting-rules SLAs and the contract (LEG-013, LEG-015) |
-| D-2 | Offer a paid read-only archive after exit, or export-and-delete only | Affects KSA in-Kingdom storage duty and pricing |
+| D-2 | Offer a paid read-only archive after exit, or export-and-delete only | Affects KSA in-Kingdom storage duty and pricing. Overlaps answer 4d (ADR-0040 item 16): the platform already keeps compliance-store and archive data for the statutory period. D-2 stays open and tracked |
 | D-3 | For an active tenant, purge statutory records past their period automatically, on request only, or never | Proposed: on request only |
 | D-4 | Audit-log retention: longest statutory period in the market, or a single platform-wide figure | Proposed: per market, from the pack |
 | D-5 | Backup retention period, and length of the recovery window before key destruction | Shorter is safer for deletion, riskier for recovery |

@@ -83,6 +83,9 @@ Eldon gave this in his Tier 3 line-by-line review of #453 on 2026-12-03. It is h
 
 - **Fence, signing worker:** item 20. This answers part of the item 20 point that the block above lists as open; the `recovery_required` case and other fence reasons stay open.
 
+## Drain corrections role (partner, 2026-12-03, for Eldon to confirm)
+25. **The `drain corrections` role (ADR-0040 item 16, answer 4a).** During a tenant's e-invoice drain, the one named person at the customer, the owner or the accountant, holds this role on the narrow login of ADR-0040 item 16. It can post only corrections and credit or debit notes. Every posting is a human posting with the usual proof (ADR-0038 items 3 and 12) and its action-policy row. An agent never holds or triggers it. It ends when that login ends (ADR-0040 item 16, answer 3). Its engine mapping is not set here. Eldon confirms the role before this ADR is accepted.
+
 ## Alternatives rejected
 - **Map Blueprint roles onto built-in engine roles** (for example a finance role onto the engine's accounts roles): their permissions change with engine upgrades and are wider than the Blueprint says; contradicts contracts/engine-mapping.md.
 - **One role profile per member role combination:** propagation is uncertain, and it multiplies objects without adding control.

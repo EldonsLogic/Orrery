@@ -75,12 +75,14 @@ RISK = {
               "cancel": "R2", "delete": "R3", "advance": "R1", "approve": "R2", "reject": "R1",
               "cancel_draft": "R1", "reversal": "R2", **_PROTECTED},
     "stock": {"get": "R0", "list": "R0", "export": "R1", "create": "R1", "update": "R1", "submit": "R2",
-              "cancel": "R4", "delete": "R4", "advance": "R2", "approve": "R3", "reject": "R2",
+              "cancel": "R4", "delete": "R4", "advance": "R3", "approve": "R3", "reject": "R3",
               "cancel_draft": "R1", "reversal": "R4", **_PROTECTED},
     "ledger": {"get": "R0", "list": "R0", "export": "R2", "create": "R1", "update": "R1", "submit": "R3",
-               "cancel": "R4", "delete": "R4", "advance": "R3", "approve": "R3", "reject": "R2",
+               "cancel": "R4", "delete": "R4", "advance": "R3", "approve": "R3", "reject": "R3",
                "cancel_draft": "R1", "reversal": "R4", **_PROTECTED},
 }
+# Q-107 (OPR-021): cross-entity posting effects of a workflow transition are not modelled, so on stock and ledger entities
+# every transition kind except cancel_draft (a draft discard posts nothing) is at least R3.
 # Single source for platform tool risk; the generator and the checker both read it.
 PLATFORM_RISK = {"report.run": "R0", "metric.query": "R0", "approval.list_mine": "R0",
                  "approval.decide": "R3", "blueprint.propose_change": "R4"}

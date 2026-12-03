@@ -171,7 +171,8 @@ def test_t3_approval_rule_on_ledger_transition_is_approve(bp):
 
 def test_t3_stock_receive_from_non_initial_is_r4(bp):
     tr = trans(generate_tool_api(bp), "stock_transfer.transition")
-    assert tr["dispatch_transfer"]["risk_class"] == "R2" and tr["dispatch_transfer"]["agent_creatable"] is True
+    # Q-107: a stock transition is never below R3 until its cross-entity effects are modelled
+    assert tr["dispatch_transfer"]["risk_class"] == "R3" and tr["dispatch_transfer"]["agent_creatable"] is True
     assert tr["receive_transfer"]["risk_class"] == "R4" and tr["receive_transfer"]["agent_creatable"] is False
 
 
@@ -392,3 +393,11 @@ def test_t10_platform_risk_from_policy(bp):
     res = generate_tool_api(bp)
     for n, r in P.PLATFORM_RISK.items():
         assert tool(res, n)["risk_class"] == r
+
+
+def test_q107_posting_entities_never_rate_below_r3_except_draft_discard():
+    import toolapi.policy as P
+    for cls in ("stock", "ledger"):
+        for kind in ("advance", "approve", "reject", "cancel", "reversal"):
+            assert P.RISK[cls][kind] in ("R3", "R4"), (cls, kind)
+        assert P.RISK[cls]["cancel_draft"] == "R1"

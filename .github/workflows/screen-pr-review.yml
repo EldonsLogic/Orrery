@@ -1,0 +1,55 @@
+name: Screen PR first-pass review
+
+# QA-025 (ADR-0076 item 22). Deterministic checks (screen-only path allow-list, i18n, tokens)
+# plus a model review by a different model.
+# SECRET: the model step reads the repository secret QA025_REVIEW_API_KEY (Settings > Secrets
+# and variables > Actions). When it is absent the step skips with a visible notice and only the
+# deterministic checks run. The key is never printed or written. Optional repository variable
+# QA025_REVIEW_MODEL picks the model (default in scripts/screen_pr_review.py).
+# Security: trigger is pull_request (no secrets for forks, read-only token). The script is run from
+# the BASE commit, never from PR code, so a PR cannot rewrite its own reviewer. PR text and diff are
+# passed to the model as untrusted data.
+on:
+  pull_request:
+    paths:
+      - "web/**"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: screen-pr-review-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  first-pass:
+    name: screen-pr-first-pass
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout PR (merge commit, full history)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Checkout trusted reviewer script from the base commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: trusted
+          persist-credentials: false
+
+      - name: Run first-pass review
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+          QA025_REVIEW_API_KEY: ${{ secrets.QA025_REVIEW_API_KEY }}
+          QA025_REVIEW_MODEL: ${{ vars.QA025_REVIEW_MODEL }}
+        run: |
+          if [ ! -f trusted/scripts/screen_pr_review.py ]; then
+            echo "::notice::scripts/screen_pr_review.py is not on the base branch yet; first-pass review skipped"
+            exit 0
+          fi
+          python3 trusted/scripts/screen_pr_review.py --base "$BASE_SHA" --head "$HEAD_SHA" --repo-dir .

@@ -46,11 +46,62 @@ Recorded ahead of first use under ADR-0044 (Proposed). Not in any lockfile yet; 
 | **ag-ui-protocol** (planned) | [github.com/ag-ui-protocol/ag-ui](https://github.com/ag-ui-protocol/ag-ui), PyPI [`ag-ui-protocol`](https://pypi.org/project/ag-ui-protocol/) (accessed 2026-11-18) | Not installed; latest seen 1.0.0 (2026-09-17) | MIT (PyPI `license_expression`, accessed 2026-11-18) | Python event types and SSE encoder for the agent stream endpoint (ADR-0044). | Owned by CopilotKit; single-vendor risk, fallback in ADR-0044 item 8. Transport only; no CopilotKit runtime or integrations (advisory GHSA-chx5-hp6j-gv92 hit `ag-ui-adk`, which we do not use). Transitive dependencies UNVERIFIED until installed. |
 | **@ag-ui/client** (planned) | [github.com/ag-ui-protocol/ag-ui](https://github.com/ag-ui-protocol/ag-ui), npm [`@ag-ui/client`](https://www.npmjs.com/package/@ag-ui/client) (accessed 2026-11-18) | Not installed; latest seen 1.0.5 (release 2026-11-17) | MIT (repo `packages/client/package.json`, accessed 2026-11-18) | Browser client for the agent stream in `web/app` (ADR-0044). | Owned by CopilotKit; no CopilotKit UI components. Keep the licence text in the third-party notices of the web bundle. Transitive dependencies UNVERIFIED until installed. |
 
+### 1d. Licence exceptions enforced in CI (QA-031)
+
+The allow-list is MIT, Apache-2.0, BSD (0BSD, 2-Clause, 3-Clause), ISC and MPL-2.0, plus OFL-1.1 for font packages (ADR-0076 item 9, Proposed). `scripts/check_licences.py` reads `scripts/licence_policy.json` and fails any dependency outside it. Every SPDX id in an expression must be reviewed: an unknown id, `NOASSERTION` or a made-up id fails even inside an `OR`. AGPL (all versions), SSPL, BUSL, Elastic, PolyForm and Commons-Clause fail wherever they appear (also as an `OR` alternative, inside `WITH`, or with an exception). GPL is not acceptable as the chosen licence but is allowed as an unchosen `OR` alternative (`MIT OR GPL-3.0-or-later` passes). `WITH` operands must be in the policy's `withExceptions`. A package may use another licence only through an exception in the policy whose `register` key is the first column of a row in this table; the row must name the exception's package pattern and licence in backticks, and a key found only elsewhere in this file (for example in section 2) does not count. LGPL is allowed only this way. Licences below are from the packages' own metadata (`npm view <name>@<version> license`, read 2026-12-02).
+
+npm completeness: the `pnpm licenses list --json` report is checked against `web/pnpm-lock.yaml`. A lockfile package missing from the report fails unless it is platform-restricted (`os`, `cpu`, `libc` or optional) and matches a `platformPackages` entry in the policy, whose licence is then checked like any other. Python: an exact pin (`==X`) must be one of the versions recorded in the policy; a non-exact spec (`>=X`) is allowed and the licence is recorded per package name, not re-checked per release. Options, local paths, archives and direct URLs in requirements fail as unsupported.
+
+**Not covered by `check_licences.py`:** transitive Python dependencies (no Python lockfile yet; `scripts/check_licence_inventory.py` (QA-027) checks the resolved inventory in CI instead; a `uv.lock`, `poetry.lock`, `Pipfile.lock` or `pylock*.toml` fails the check until supported), Python packages installed by `pip` inside Dockerfiles or workflows, and the apps inside the engine image (QA-028). Licences in the policy are recorded by hand.
+
+| Register key | Packages | Licence | Where it is used | Why it is acceptable |
+|---|---|---|---|---|
+| sharp-libvips | `@img/sharp-libvips-*` (platform builds) | `LGPL-3.0-or-later` | Native image library loaded by `sharp`, an optional dependency of Next.js image tooling in `web/` | Unmodified, dynamically loaded, never statically linked; we ship no modified copy. |
+| sharp-win32 | `@img/sharp-win32-*` | `LGPL-3.0-or-later` (with Apache-2.0) | Windows prebuilds of `sharp`, optional; not installed on Linux CI or macOS | libvips is shipped inside the package (how it is linked is UNVERIFIED); we never install, modify or redistribute it. Review before any Windows build is shipped. |
+| sharp-wasm32 | `@img/sharp-wasm32` | `LGPL-3.0-or-later` (with Apache-2.0 and MIT) | WebAssembly prebuild of `sharp`, optional; not installed on our targets | Same as sharp-win32: unmodified, optional, UNVERIFIED linkage; review before use. |
+| typing-extensions | `typing_extensions` | `PSF-2.0` | Transitive Python dependency of pydantic (QA-027 resolved inventory) | PSF-2.0 is a permissive licence with no copyleft; library only, not modified. |
+| minimatch | `minimatch` | `BlueOak-1.0.0` | Build and lint tooling in `web/` | Permissive, notice-only; not shipped to browsers. |
+| isaacs | `@isaacs/*` | `BlueOak-1.0.0` | Build and lint tooling in `web/` | Permissive, notice-only; not shipped to browsers. |
+| argparse (npm) | `argparse` | `Python-2.0` (PSF) | ESLint's YAML loader in `web/` | Permissive; dev tooling only. |
+| caniuse-lite | `caniuse-lite` | `CC-BY-4.0` | Browser-support data read at build time | Data with attribution only; not shipped. |
+
+### 1e. Python packages recorded for the licence scanner (QA-027)
+
+One row per package named in `scripts/licence_policy.json` (`python`), checked by `scripts/check_licence_inventory.py` (ADR-0074 rule 7). Licences are from package metadata on the PyPI project page or the installed distribution (Werkzeug and flit_core: BSD-3-Clause per the rows in section 4; the others read from `License-Expression` of the installed release, 2026-12-03; pip-audit's Apache-2.0 is from memory of its PyPI page, UNVERIFIED until re-read). Packages already rows elsewhere in this register are listed again so the scanner finds one row per name.
+
+| Package | Role | Licence | Boundary notes |
+|---|---|---|---|
+| **jsonschema** | Contract validation in services and evals | MIT | Library, not distributed with customer exports. |
+| **pytest** | Test runner in CI | MIT | Test only. |
+| **pydantic** | Models in services | MIT | Library. |
+| **pymysql** | Engine database client in tests and tools | MIT | Library. |
+| **flit_core** | Build backend for the headless engine image (ERP-020) | BSD-3-Clause | Pinned 3.12.0 by wheel hash in `infra/dev/docker/Dockerfile`. |
+| **werkzeug** | Engine guard tests (ERP-020) | BSD-3-Clause | Pinned 3.1.3. |
+| **referencing** | JSON Schema reference resolution in tests | MIT | Test and tool use. |
+| **pip-audit** | Dependency vulnerability audit in CI | Apache-2.0 | CI only, pinned 2.9.0. |
+
+### 1a. Approved `app_license` values for our in-process engine apps (ADR-0074 rule 8, LEG-021)
+
+| Value | Applies to | Status |
+|---|---|---|
+| `GPL-3.0-or-later` | Every app of ours that loads into the engine process (`apps/engine/*`, `components/*`) | Approved by Eldon 2026-12-03, [ADR-0083](../decisions/ADR-0083-in-process-app-licence-gpl-3-or-later.md). A label only until LEG-001 and LEG-002 close; the change engine module above stays "Proprietary / Founder contribution" until then. No licence file in code changes yet. "TBD" is never allowed (QA-029). |
+
 ## 2. Forbidden components
 
-| Component | Upstream / source | Licence | Status | Reason |
+Never installed in the engine image, vendored, or used as a base. AGPL-3.0 section 13 ([licence text, upstream copy](https://raw.githubusercontent.com/frappe/crm/develop/LICENSE), accessed 2026-12-02) requires offering source to every user who interacts with a modified version over a network, which conflicts with our SaaS architecture, the invisible engine (ADR-0016) and our proprietary services (ADR-0080). Source for the list: `docs/research/gpl-saas-boundary.md` rule 7 (branch `leg-006-gpl-saas-research`). Each licence was re-checked with the GitHub licence API (`https://api.github.com/repos/<owner>/<repo>/license`) on the access date shown; all ten returned `AGPL-3.0`, so none is UNVERIFIED.
+
+| App | Licence | SPDX | Source (licence file) | Accessed |
 |---|---|---|---|---|
-| **Lavaloon ZATCA app** | Upstream Frappe marketplace | GNU AGPL v3.0 | Rejected / Forbidden | AGPL-3.0 network copyleft conflicts with our SaaS architecture and proprietary service boundary. |
+| **Frappe CRM** | GNU Affero GPL v3.0 | AGPL-3.0 | [github.com/frappe/crm](https://github.com/frappe/crm/blob/develop/LICENSE) | 2026-11-27 |
+| **Frappe Helpdesk** | GNU Affero GPL v3.0 | AGPL-3.0 | [github.com/frappe/helpdesk](https://github.com/frappe/helpdesk/blob/develop/LICENSE) | 2026-11-27 |
+| **Frappe Insights** | GNU Affero GPL v3.0 | AGPL-3.0 | [github.com/frappe/insights](https://github.com/frappe/insights/blob/develop/license.txt) | 2026-11-27 |
+| **Frappe Gameplan** | GNU Affero GPL v3.0 | AGPL-3.0 | [github.com/frappe/gameplan](https://github.com/frappe/gameplan/blob/develop/LICENSE) | 2026-11-27 |
+| **Frappe LMS** | GNU Affero GPL v3.0 | AGPL-3.0 | [github.com/frappe/lms](https://github.com/frappe/lms/blob/develop/license.txt) | 2026-11-27 |
+| **Frappe Drive** | GNU Affero GPL v3.0 | AGPL-3.0 | [github.com/frappe/drive](https://github.com/frappe/drive/blob/develop/LICENSE) | 2026-11-27 |
+| **Frappe Print Designer** | GNU Affero GPL v3.0 | AGPL-3.0 | [github.com/frappe/print_designer](https://github.com/frappe/print_designer/blob/develop/license.txt) | 2026-11-27 |
+| **Frappe Books** | GNU Affero GPL v3.0 | AGPL-3.0 | [github.com/frappe/books](https://github.com/frappe/books/blob/master/LICENSE) | 2026-11-27 |
+| **Frappe Press (the code behind Frappe Cloud)** | GNU Affero GPL v3.0 | AGPL-3.0 | [github.com/frappe/press](https://github.com/frappe/press/blob/develop/license.txt) | 2026-11-27 |
+| **lavaloon ZATCA app (`ksa_compliance`)** | GNU Affero GPL v3.0 | AGPL-3.0 | [github.com/lavaloon-eg/ksa_compliance](https://github.com/lavaloon-eg/ksa_compliance/blob/master/LICENSE) | 2026-11-27 |
 
 ## 3. Infrastructure base containers
 
@@ -75,3 +126,4 @@ accessed 2026-11-19. No source is copied into this repository.
 1. Version pins are tested in `infra/dev/docker` (ERP-001) before promotion to production.
 2. Any newly adopted Frappe app or Python/Node library must be added to this register before merging to `main`.
 3. GPL boundaries: for SaaS-only delivery they are answered by [gpl-saas-boundary.md](../research/gpl-saas-boundary.md) plus counsel's written answer on [ADR-0074](../decisions/ADR-0074-gpl-boundary-research-and-narrow-counsel.md) uncertainties 3 to 6 (LEG-006), with its rules enforced. ADR-0074 rule 7 makes this register the allowlist for apps, pip and npm packages and container images, beside a blocklist (AGPL, unknown licences), checked by QA-027 and QA-028. Counsel reviews before anything that conveys a copy (LEG-017).
+4. Re-check licences at every engine bump: re-read the licence files of Frappe, ERPNext, HRMS and every added app with the GitHub licence API, and record the date here. A move of any of them to AGPL blocks the bump until a new ADR decides. The Frappe apps in section 2 are already AGPL (GitHub licence API, accessed 2026-11-27).

@@ -7,6 +7,9 @@ on:
       - "web/**"
       - "docs/brand/tokens/**"
       - ".github/workflows/web.yml"
+      - "scripts/check_licences.py"
+      - "scripts/licence_policy.json"
+      - "docs/legal/licence-register.md"
 
 permissions:
   contents: read
@@ -30,6 +33,11 @@ jobs:
       - name: Install (frozen lockfile)
         working-directory: web
         run: pnpm install --frozen-lockfile
+      - name: Licence allow-list, npm dependencies (QA-031, ADR-0076 item 9)
+        working-directory: web
+        run: |
+          pnpm licenses list --json > "$RUNNER_TEMP/npm-licences.json"
+          python3 ../scripts/check_licences.py --npm "$RUNNER_TEMP/npm-licences.json" --lockfile pnpm-lock.yaml
       - name: Lint
         working-directory: web
         run: pnpm lint

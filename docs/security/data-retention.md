@@ -138,7 +138,7 @@ Lifecycle states come from PLT-004 (trial, active, suspended, exported, deleted)
 | 7. Verify and certify | Automated checks that no store answers for the tenant ID; certificate issued (DAT-007) | Decision D-1 |
 
 - **Who keeps the statutory records after exit?** By default the tenant, using the export. The platform does not keep a copy "for the tenant's tax duty" unless the tenant buys an archive service (D-2). KR-3 and KR-6 matter here: Saudi records must stay reachable in the Kingdom, so the export must be storable there by the tenant.
-- **Trials** that never went live hold no statutory records and are deleted after the trial grace period (D-1).
+- **Trials** are treated as live (ADR-0040 item 16, answers 4c and 4d): they get the minimal final export and the normal deletion path, and are deleted after the trial grace period (D-1). Any statutory records they hold stay in the compliance store for each country's retention period.
 - **Sub-processors** (model providers, email, scanning) are told to delete, and their confirmation or their documented expiry is recorded in the certificate.
 
 ## 8. Backups, deletion propagation and crypto-shredding

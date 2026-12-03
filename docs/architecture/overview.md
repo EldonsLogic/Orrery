@@ -47,6 +47,10 @@ Five parts, four contracts, one engine behind an adapter. Decision: ADR-0003. St
 
 - **Always viewable** (ADR-0018, Proposed): per-PR web previews and one shared dev server for the engine and services, synthetic data only.
 
+- **Module expansion** (ADR-0076, Proposed): the full module suite follows the same Blueprint-component path; its new contracts, writers and connectors are in [module-expansion.md](module-expansion.md).
+
+- **Module expansion** (ADR-0076, Proposed): the full module suite follows the same Blueprint-component path; its new contracts, writers and connectors are in [module-expansion.md](module-expansion.md).
+
 ## Built versus planned
 Built: contracts (specifications), the change-engine apply layer, the design system, docs, CI and checks. Planned (not built): engine bench and tenant creation, validator, compiler, Discovery, Operate, Platform services, web app, connectors, components, evals, infrastructure. The ordered path is in [../00-START-HERE.md](../00-START-HERE.md) and [../PLAN.md](../PLAN.md).
 

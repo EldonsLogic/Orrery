@@ -1,0 +1,292 @@
+{
+  "slug": "owners",
+  "kind": "solution",
+  "en": {
+    "metaTitle": "ERP for business owners: cash, sales and stock",
+    "metaDescription": "See cash, what customers owe you, stock and pending approvals in one place. Ask in Arabic or English; code computes the answer and you approve.",
+    "eyebrow": "For owners",
+    "h1": "I'm running the business from WhatsApp and spreadsheets, and I can't trust any number I'm given.",
+    "answer": "Seshna gives an owner one place for cash, what customers owe, what you owe, stock and every pending approval, with each figure computed by code from the record behind it.",
+    "blueprint": {
+      "intro": "An owner's Blueprint starts from the questions you ask every week. Sesh proposes the modules after the interview, and you change them by chat.",
+      "modules": [
+        {
+          "slug": "reports",
+          "why": "A dashboard for the owner: cash, receivables, payables, sales and stock, every number traceable to its record."
+        },
+        {
+          "slug": "sales",
+          "why": "Customer balances and overdue invoices, with discounts and credit limits sent to you for approval."
+        },
+        {
+          "slug": "purchasing",
+          "why": "What you owe suppliers and which payments are waiting, with supplier invoices read from photos or email."
+        },
+        {
+          "slug": "accounting",
+          "why": "The books behind the dashboard, so the answer to a question is the ledger's answer."
+        },
+        {
+          "slug": "banking",
+          "why": "Bank statements matched to invoices and bills, with the differences listed for you."
+        },
+        {
+          "slug": "inbox",
+          "why": "Customer messages from WhatsApp next to their accounts, with replies drafted for a person to send."
+        },
+        {
+          "slug": "tax",
+          "why": "VAT computed by code, with figures traced to the documents behind them."
+        },
+        {
+          "slug": "crm",
+          "why": "See the pipeline and which deals have gone quiet, without asking anyone for a report."
+        }
+      ]
+    },
+    "monthInLife": [
+      {
+        "title": "Monday morning",
+        "body": "You ask Sesh in Arabic or English how much customers owe you. It answers with the figure from the ledger and the list of overdue invoices behind it. You decide whom to chase."
+      },
+      {
+        "title": "Approvals",
+        "body": "One inbox holds every request: a discount, a purchase order, a supplier payment, a leave request. Each card shows the exact change, the amount and the rule. You approve or send it back."
+      },
+      {
+        "title": "Cash",
+        "body": "Seshna matches the bank statement to invoices and bills and lists what does not match. Supplier payments wait for you. You see cash today and what is due in the coming weeks."
+      },
+      {
+        "title": "Leads and campaigns",
+        "body": "New leads arrive on WhatsApp and appear in the inbox and CRM, with a reply drafted for a person to send. A campaign your team built for opted-in customers waits for your approval before it goes."
+      },
+      {
+        "title": "Month end",
+        "body": "Your accountant reviews the figures and the VAT. You read the owner's summary of sales, margin and cash, and sign off the month."
+      }
+    ],
+    "sectorRules": [
+      "Anyone in the company can ask the chat, but it acts with that person's own permissions. A salesperson cannot read company-wide profit unless you give the role that right.",
+      "Some actions always need a person, whatever any setting says: posting to the ledger, tax returns, payments, role changes and bank-detail changes.",
+      "If you are the only person who can approve, you may approve your own routine items. They are flagged as self-approvals and listed in a periodic review.",
+      "Numbers come from code and words come from the model. The assistant never adds, rounds or adjusts a figure."
+    ],
+    "beforeGoLive": [
+      "The questions you ask every week written down, so the dashboard answers them on day one.",
+      "Approval limits set for discounts, orders and payments, with the person who approves each.",
+      "Roles and scopes set per person, so each person sees only what their job needs.",
+      "Your accountant has reviewed the finance setup and signed it off.",
+      "A month of your own records replayed in the simulation, and you have read the result."
+    ],
+    "example": {
+      "title": "Your Monday snapshot (synthetic)",
+      "rows": [
+        {
+          "label": "Cash in bank",
+          "value": "SAR 212,300.00"
+        },
+        {
+          "label": "Customers owe you",
+          "value": "SAR 184,000.00"
+        },
+        {
+          "label": "You owe suppliers",
+          "value": "SAR -97,500.00"
+        },
+        {
+          "label": "Cash plus receivables, less payables",
+          "value": "SAR 298,800.00"
+        },
+        {
+          "label": "Of the receivables, overdue",
+          "value": "SAR 46,000.00"
+        },
+        {
+          "label": "Waiting for your approval",
+          "value": "3 items"
+        }
+      ]
+    },
+    "faq": [
+      {
+        "q": "How can I see how much customers owe me?",
+        "a": "Ask Sesh in Arabic or English. Code computes the figure from the ledger, and the answer shows the overdue invoices behind it. The assistant never calculates it."
+      },
+      {
+        "q": "Do I have to learn accounting to use Seshna?",
+        "a": "No. You describe your business, review the setup your accountant has checked, and approve what needs you. Posting, tax and numbering are done by code."
+      },
+      {
+        "q": "What can the AI do without asking me?",
+        "a": "It reads and drafts. Anything that posts to the books, sends a financial document, moves money or changes permissions needs a person. The most sensitive actions need a second person."
+      },
+      {
+        "q": "Can my staff use it without seeing my profit?",
+        "a": "Yes. Each person sees only the screens and records their role and scope allow, and the chat respects the same limits."
+      },
+      {
+        "q": "What if I'm the only one who can approve?",
+        "a": "You can approve your own routine items. They carry a self-approval flag and need you to confirm your identity again. Role changes and cancelling a posted invoice need a second eligible person."
+      },
+      {
+        "q": "Who owns my data?",
+        "a": "You do. Each company is its own separate system, and you can take your records with you if you leave."
+      }
+    ],
+    "alsoUses": [
+      "inventory",
+      "hr",
+      "payroll",
+      "projects",
+      "payments",
+      "email-campaigns",
+      "storefront",
+      "e-invoicing"
+    ]
+  },
+  "ar": {
+    "metaTitle": "نظام ERP لصاحب العمل: النقد والمبيعات والمخزون",
+    "metaDescription": "النقد، وما يستحق لك عند العملاء، والمخزون، وكل ما ينتظر اعتمادك، في مكان واحد. اسأل بالعربية أو الإنجليزية، يحسب الكود الجواب وتعتمده أنت.",
+    "eyebrow": "لأصحاب الأعمال",
+    "h1": "أرقام شركتي موزعة بين واتساب والجداول، ولا أثق بأي منها.",
+    "answer": "يجمع لك <bdi>Seshna</bdi> في مكان واحد النقد، وما لك عند العملاء، وما عليك للموردين، والمخزون، وكل طلب ينتظر اعتمادك. ويحسب الكود كل رقم من السجل الذي يقف خلفه.",
+    "blueprint": {
+      "intro": "يبدأ مخطط صاحب العمل مما تسأل عنه كل أسبوع. بعد المقابلة يقترح <bdi>Sesh</bdi> الوحدات، وتعدّلها أنت بالمحادثة.",
+      "modules": [
+        {
+          "slug": "reports",
+          "why": "لوحة متابعة لك: النقد، والذمم المدينة والدائنة، والمبيعات، والمخزون. ويمكنك تتبّع كل رقم إلى سجله."
+        },
+        {
+          "slug": "sales",
+          "why": "أرصدة العملاء والفواتير المتأخرة. وما يحتاج إلى موافقتك من خصومات وحدود ائتمان يصلك لتعتمده."
+        },
+        {
+          "slug": "purchasing",
+          "why": "ما عليك للموردين والدفعات المنتظرة، مع قراءة فواتير الموردين من الصور أو البريد الإلكتروني."
+        },
+        {
+          "slug": "accounting",
+          "why": "الدفاتر التي تقف خلف لوحة المتابعة، فجواب أي سؤال هو جواب الدفتر نفسه."
+        },
+        {
+          "slug": "banking",
+          "why": "تسوية كشوف البنك مع فواتير المبيعات والمشتريات، وتصلك الفروق مرتبة أمامك."
+        },
+        {
+          "slug": "inbox",
+          "why": "رسائل العملاء على واتساب بجانب حساباتهم. يُعدّ <bdi>Sesh</bdi> مسودات الرد، ويرسلها شخص من فريقك."
+        },
+        {
+          "slug": "tax",
+          "why": "يحسب الكود ضريبة القيمة المضافة، وكل رقم فيها يعود إلى المستندات التي بُني عليها."
+        },
+        {
+          "slug": "crm",
+          "why": "مسار المبيعات والصفقات التي توقفت أمامك دائما، دون أن تطلب تقريرا من أحد."
+        }
+      ]
+    },
+    "monthInLife": [
+      {
+        "title": "صباح الإثنين",
+        "body": "تسأل <bdi>Sesh</bdi>، بالعربية أو الإنجليزية: كم لنا عند العملاء؟ فيجيبك بالرقم من الدفتر، ومعه الفواتير المتأخرة التي يتكوّن منها. وأنت تقرر من تتصل به."
+      },
+      {
+        "title": "الاعتمادات",
+        "body": "صندوق واحد لكل الطلبات: خصم، أمر شراء، دفعة لمورد، إجازة موظف. تعرض كل بطاقة ما سيتغير بالضبط، والمبلغ، والقاعدة المنطبقة. وتقرر أنت: اعتماد أو إعادة."
+      },
+      {
+        "title": "النقد",
+        "body": "يسوّي <bdi>Seshna</bdi> كشف البنك مع فواتير المبيعات والمشتريات، ويضع أمامك ما لم يتطابق. تنتظر دفعات الموردين موافقتك، وترى رصيدك اليوم وما يستحق خلال الأسابيع القادمة."
+      },
+      {
+        "title": "العملاء المحتملون والحملات",
+        "body": "يصل عميل محتمل جديد عبر واتساب، فيظهر في صندوق الوارد وفي إدارة علاقات العملاء (CRM) مع مسودة رد يرسلها شخص من فريقك. وحملة أعدّها فريقك للعملاء الذين وافقوا على التواصل لا تنطلق إلا بعد اعتمادك."
+      },
+      {
+        "title": "نهاية الشهر",
+        "body": "يراجع محاسبك الأرقام وضريبة القيمة المضافة. وتقرأ أنت ملخص المبيعات والهامش والنقد، ثم تعتمد إقفال الشهر."
+      }
+    ],
+    "sectorRules": [
+      "يستطيع أي موظف أن يسأل في المحادثة، لكنه يحصل على ما تتيحه صلاحياته هو فقط. فمندوب المبيعات لا يرى أرباح الشركة ما لم تمنح دوره هذا الحق.",
+      "بعض الإجراءات لا تتم إلا بشخص، مهما كانت الإعدادات: الترحيل إلى الدفتر، والإقرارات الضريبية، والدفعات، وتغيير الأدوار، وتغيير بيانات البنك.",
+      "إذا كنت الوحيد الذي يملك صلاحية الاعتماد، فيمكنك اعتماد بنودك الاعتيادية بنفسك. تُوسم هذه البنود بأنها اعتماد ذاتي، وتدخل في مراجعة دورية.",
+      "الأرقام يحسبها الكود، والكلمات يكتبها النموذج. فالمساعد لا يجمع رقما ولا يقرّبه ولا يعدّله."
+    ],
+    "beforeGoLive": [
+      "اكتب الأسئلة التي تطرحها كل أسبوع، لتجيب عنها لوحة المتابعة منذ اليوم الأول.",
+      "حدّد حدود الاعتماد للخصومات والطلبات والدفعات، ومن يعتمد كل واحد منها.",
+      "حدّد دور كل شخص ونطاقه، فلا يرى الموظف إلا ما تتطلبه وظيفته.",
+      "يراجع محاسبك إعداد الحسابات المالية ويعتمده.",
+      "أعد تشغيل شهر من سجلاتك في المحاكاة، واقرأ نتيجته."
+    ],
+    "example": {
+      "title": "ملخص صباح الإثنين (بيانات توضيحية)",
+      "rows": [
+        {
+          "label": "النقد في البنك",
+          "value": "212,300.00 ريال"
+        },
+        {
+          "label": "مستحق لك عند العملاء",
+          "value": "184,000.00 ريال"
+        },
+        {
+          "label": "مستحق عليك للموردين",
+          "value": "-97,500.00 ريال"
+        },
+        {
+          "label": "النقد والذمم المدينة، بعد خصم الذمم الدائنة",
+          "value": "298,800.00 ريال"
+        },
+        {
+          "label": "المتأخر من الذمم المدينة",
+          "value": "46,000.00 ريال"
+        },
+        {
+          "label": "بانتظار اعتمادك",
+          "value": "3 بنود"
+        }
+      ]
+    },
+    "faq": [
+      {
+        "q": "كيف أعرف كم يدين لي العملاء؟",
+        "a": "اسأل <bdi>Sesh</bdi> بالعربية أو الإنجليزية. يحسب الكود الرقم من الدفتر، ويعرض لك الجواب الفواتير المتأخرة التي يتكوّن منها. أما المساعد فلا يحسبه أبدا."
+      },
+      {
+        "q": "هل يجب أن أتعلم المحاسبة لأستخدم <bdi>Seshna</bdi>؟",
+        "a": "لا. تصف عملك، وتراجع الإعداد الذي فحصه محاسبك، وتعتمد ما يحتاج إلى قرارك. أما الترحيل والضريبة والترقيم فيتولاها الكود."
+      },
+      {
+        "q": "ماذا يفعل الذكاء الاصطناعي دون الرجوع إليّ؟",
+        "a": "يقرأ ويُعدّ المسودات فقط. وأي إجراء يرحّل إلى الدفاتر، أو يرسل مستندا ماليا، أو ينقل مالا، أو يغيّر الصلاحيات، لا يتم إلا بشخص. والإجراءات الأشد حساسية تتطلب شخصا ثانيا."
+      },
+      {
+        "q": "هل يعمل موظفوني على النظام دون أن يطّلعوا على أرباحي؟",
+        "a": "نعم. لا يرى كل موظف إلا الشاشات والسجلات التي يسمح بها دوره ونطاقه، وتلتزم المحادثة بالحدود نفسها."
+      },
+      {
+        "q": "ماذا لو كنت الوحيد الذي يملك صلاحية الاعتماد؟",
+        "a": "يمكنك اعتماد بنودك الاعتيادية بنفسك. تحمل هذه البنود علامة اعتماد ذاتي، ويُطلب منك تأكيد هويتك مرة أخرى. أما تغيير الأدوار أو إلغاء فاتورة مرحّلة فيتطلب شخصا ثانيا مخوّلا."
+      },
+      {
+        "q": "لمن تعود بياناتي؟",
+        "a": "لك وحدك. لكل شركة نظامها المستقل، ويمكنك أن تأخذ سجلاتك معك إن غادرت."
+      }
+    ],
+    "alsoUses": [
+      "inventory",
+      "hr",
+      "payroll",
+      "projects",
+      "payments",
+      "email-campaigns",
+      "storefront",
+      "e-invoicing"
+    ]
+  }
+}

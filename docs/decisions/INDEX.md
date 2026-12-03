@@ -8,7 +8,7 @@ One file per architecture, security, contract or product-shaping decision. Copy 
 | ADR | Title | Status |
 |---|---|---|
 | [ADR-0001-working-codename.md](ADR-0001-working-codename.md) | Working codename Orrery, not cleared | Accepted; superseded by ADR-0066 (working-name rule) |
-| [ADR-0002-seed-engine-frappe-erpnext.md](ADR-0002-seed-engine-frappe-erpnext.md) | Seed engine is Frappe + ERPNext, behind an adapter | Accepted |
+| [ADR-0002-seed-engine-frappe-erpnext.md](ADR-0002-seed-engine-frappe-erpnext.md) | Seed engine is Frappe + ERPNext, behind an adapter | Accepted; line 19 (counsel reviews the GPL boundary) to be superseded by ADR-0074 (research plus narrow counsel opinion) once accepted |
 | [ADR-0003-five-parts-four-contracts.md](ADR-0003-five-parts-four-contracts.md) | Five parts and four contracts | Accepted |
 | [ADR-0004-one-chat-role-based-views.md](ADR-0004-one-chat-role-based-views.md) | One chat, anyone chats, role-based views | Accepted |
 | [ADR-0005-human-review-gate-free-first.md](ADR-0005-human-review-gate-free-first.md) | Human review gate for first clients; free-first with entitlements built in | Accepted |
@@ -59,6 +59,7 @@ One file per architecture, security, contract or product-shaping decision. Copy 
 | [ADR-0050-build-state-machine.md](ADR-0050-build-state-machine.md) | Build state machine, draft to live, with the human gates | Proposed |
 | [ADR-0051-adapter-role-and-state-namespacing.md](ADR-0051-adapter-role-and-state-namespacing.md) | Adapter-owned engine roles and workflow states carry a reserved prefix, collisions are refused, role.upsert writes the mapped grants | Proposed |
 | [ADR-0052-isolated-browser-runner-placement.md](ADR-0052-isolated-browser-runner-placement.md) | Isolated browser runner placement (Tier 5 connector) | Proposed |
+| [ADR-0053-model-gateway.md](ADR-0053-model-gateway.md) | Model gateway home, routing, budgets, caching and residency (PLT-009); original author Eldon (#232) | Proposed |
 | [ADR-0057-compiler-and-studio-design-confirmations.md](ADR-0057-compiler-and-studio-design-confirmations.md) | Compiler, token-resolver and Studio design confirmations from open questions | Accepted |
 | [ADR-0056-golden-path-mapping-gaps.md](ADR-0056-golden-path-mapping-gaps.md) | Golden-path engine mapping: complete unmapped list, computed fields engine-authoritative | Proposed |
 | [ADR-0054-model-call-contract.md](ADR-0054-model-call-contract.md) | Model-call interface contract | Proposed |
@@ -72,3 +73,8 @@ One file per architecture, security, contract or product-shaping decision. Copy 
 | [ADR-0067-country-pack-production-blockers-and-product-choice.md](ADR-0067-country-pack-production-blockers-and-product-choice.md) | Country pack production rules: per-market product-choice list for PLATFORM-DEFAULT, open blockers refuse production, record checks (CMP-036); amends ADR-0063 and ADR-0059 | Proposed |
 | [ADR-0068-ddl-gate-approval-pass-through.md](ADR-0068-ddl-gate-approval-pass-through.md) | A signed, single-use DDL-gate grant lets one audited path add a unique constraint to a new adapter-owned custom field on an allow-listed built-in engine type (BPL-040, Q-603) | Proposed |
 | [ADR-0069-gateway-live-binding-audit-spool.md](ADR-0069-gateway-live-binding-audit-spool.md) | Gateway live binding: durable audit spool, identity-bound audit records, request and response size caps (PLT-027) | Proposed |
+| [ADR-0070-change-engine-deployment-journal-and-recovery.md](ADR-0070-change-engine-deployment-journal-and-recovery.md) | Change engine deployment journal tables, keyed evidence MAC, legacy-row migration and the locked recovery entry point (CE-SEC-009, CE-SEC-010) | Proposed |
+| [ADR-0071-country-pack-store-and-signed-loader.md](ADR-0071-country-pack-store-and-signed-loader.md) | Country pack loader reads signed, published pack versions from the pack store, pinned per tenant, fail closed (CMP-039); interface with CMP-038; proposes the production path that ADR-0059, ADR-0063 and ADR-0067 lead to | Proposed |
+| [ADR-0072-derived-reorder-step.md](ADR-0072-derived-reorder-step.md) | Derived reorder step: `sourceOps` empty, `derivedFrom` names the add or remove ops it reconciles; compiled-artifact schema 0.2.0 (BPL-045, Q-627) | Proposed |
+| [ADR-0073-change-engine-tenant-identity-from-durable-config.md](ADR-0073-change-engine-tenant-identity-from-durable-config.md) | Change engine tenant identity from a durable site binding, and a dedicated deployment connection (CE-SEC-011 slice 2) | Proposed |
+| [ADR-0074-gpl-boundary-research-and-narrow-counsel.md](ADR-0074-gpl-boundary-research-and-narrow-counsel.md) | GPL boundary for SaaS-only delivery answered by research plus a narrow counsel opinion on uncertainties 3 to 6 and the cited statute texts (option C), with its rules enforced; counsel before anything that conveys a copy (LEG-006) | Proposed |

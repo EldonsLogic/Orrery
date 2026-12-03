@@ -1,0 +1,292 @@
+{
+  "slug": "ecommerce",
+  "kind": "solution",
+  "en": {
+    "metaTitle": "Ecommerce back office: orders, stock and VAT",
+    "metaDescription": "Online orders, cash on delivery, returns and stock in one system with your books. Code computes tax and totals; a person approves refunds.",
+    "eyebrow": "Ecommerce",
+    "h1": "Orders come in online, but stock, cash on delivery and returns live in different sheets.",
+    "answer": "Seshna turns each online order into a sales order against live stock, tracks cash on delivery until the courier pays you, and records returns as credit notes.",
+    "blueprint": {
+      "intro": "An online seller's Blueprint joins the shop to stock, payments and the books. Sesh proposes it after the interview, and you change it by chat.",
+      "modules": [
+        {
+          "slug": "storefront",
+          "why": "Your own web shop. Each online order lands as a sales order, so there is no re-keying."
+        },
+        {
+          "slug": "inventory",
+          "why": "One stock count for the shop, the warehouse and any physical branch, with reserved and available quantities."
+        },
+        {
+          "slug": "payments",
+          "why": "Online payment through your own gateway's hosted page. Card details never touch Seshna."
+        },
+        {
+          "slug": "sales",
+          "why": "Orders, invoices and credit notes in one place, with the customer's history beside them."
+        },
+        {
+          "slug": "tax",
+          "why": "VAT is computed by code on every order, at your country's rate."
+        },
+        {
+          "slug": "inbox",
+          "why": "Customer messages from WhatsApp and other channels next to their orders, with replies drafted by Sesh for a person to send."
+        },
+        {
+          "slug": "accounting",
+          "why": "Courier settlements, refunds and sales land in the ledger from the same records."
+        },
+        {
+          "slug": "email-campaigns",
+          "why": "Your team builds offers for customers who opted in, and a person approves every send."
+        }
+      ]
+    },
+    "monthInLife": [
+      {
+        "title": "Orders arrive",
+        "body": "Online orders land as sales orders and reserve stock. A customer asking about delivery on WhatsApp appears next to the order, and Sesh drafts the reply for a person to send."
+      },
+      {
+        "title": "Packing and dispatch",
+        "body": "The warehouse packs the order and records the delivery. Seshna drafts the invoice with VAT computed by code, and the accountant submits it where e-invoicing applies."
+      },
+      {
+        "title": "Cash on delivery",
+        "body": "The courier collects cash. Each order stays open as a receivable until the courier's settlement arrives. The accountant matches it to the bank, and differences wait for confirmation."
+      },
+      {
+        "title": "Returns",
+        "body": "A customer returns an item. The warehouse receives it, Sesh drafts the credit note, and a person confirms it. A refund is never drafted or sent by Sesh."
+      },
+      {
+        "title": "A campaign, then month end",
+        "body": "Your team builds an offer for customers who opted in, and a person approves it before it goes. Then the warehouse counts stock, the accountant reviews sales, returns and VAT, and you sign off the month."
+      }
+    ],
+    "sectorRules": [
+      "Cash on delivery is money the courier holds. Until the settlement reaches your bank, the order is a receivable, and the courier's fee is a cost.",
+      "A return is a credit note against the original invoice, so stock and VAT both reverse. Refunds to the customer are always done by a person.",
+      "Online payments happen on your gateway's hosted page. Seshna holds no card data and no money.",
+      "VAT is computed by code on each order: 15% in Saudi Arabia, 5% in the UAE, 14% in Egypt, none in Qatar."
+    ],
+    "beforeGoLive": [
+      "Catalogue, prices and stock loaded, with reserved quantities for open orders.",
+      "Your payment gateway account connected by the owner, and each courier's settlement format agreed with your accountant.",
+      "Return and refund rules written down, with the named person who confirms refunds.",
+      "E-invoicing onboarding finished where your country requires it.",
+      "A month of your own orders replayed in the simulation and signed off."
+    ],
+    "example": {
+      "title": "One cash-on-delivery order with a return (synthetic)",
+      "rows": [
+        {
+          "label": "Order, 1,000.00 plus 14% VAT",
+          "value": "EGP 1,140.00"
+        },
+        {
+          "label": "Collected by courier at the door",
+          "value": "EGP 1,140.00"
+        },
+        {
+          "label": "Courier fee",
+          "value": "EGP -60.00"
+        },
+        {
+          "label": "Remitted by courier",
+          "value": "EGP 1,080.00"
+        },
+        {
+          "label": "Item returned, 250.00 plus VAT, credit note",
+          "value": "EGP -285.00"
+        },
+        {
+          "label": "Net sale after the return",
+          "value": "EGP 855.00"
+        }
+      ]
+    },
+    "faq": [
+      {
+        "q": "Can I run my online shop and my accounts in one system?",
+        "a": "Yes. The storefront module sends each order into sales and stock, and the books follow from the same records. There is no export and re-import between the shop and the ledger."
+      },
+      {
+        "q": "How does Seshna handle cash on delivery?",
+        "a": "Each cash-on-delivery order stays an open receivable until the courier settles with you. Your accountant matches the settlement to the bank, and any difference is shown and confirmed."
+      },
+      {
+        "q": "How are returns and refunds handled?",
+        "a": "A return becomes a credit note against the original invoice, so stock and VAT reverse. A refund to the customer always needs a person, and Sesh never drafts or sends one."
+      },
+      {
+        "q": "Does Seshna replace my online store platform?",
+        "a": "No. It runs your own web shop and the back office behind it. If you already sell on another platform, check which connections are available for your setup."
+      },
+      {
+        "q": "Do card details go through Seshna?",
+        "a": "No. Customers pay on your payment gateway's own page. Seshna holds no card data and no money, and it re-checks the status with the gateway before marking an order paid."
+      },
+      {
+        "q": "Can customers ask about their order on WhatsApp?",
+        "a": "Yes. The message appears in the inbox next to the order. Sesh drafts a reply and a person sends it."
+      }
+    ],
+    "alsoUses": [
+      "crm",
+      "marketing-automation",
+      "banking",
+      "e-invoicing",
+      "reports",
+      "purchasing",
+      "pos",
+      "hr"
+    ]
+  },
+  "ar": {
+    "metaTitle": "الإدارة الخلفية للمتجر الإلكتروني: الطلبات والمخزون والضريبة",
+    "metaDescription": "الطلبات الإلكترونية والدفع عند الاستلام والمرتجعات والمخزون في نظام واحد مع دفاترك. يحسب الكود الضريبة والمجاميع، ويعتمد شخص كل مبلغ مسترد.",
+    "eyebrow": "التجارة الإلكترونية",
+    "h1": "طلباتك عبر الإنترنت، ومخزونك ومرتجعاتك في جداول متفرقة؟",
+    "answer": "يحوّل <bdi>Seshna</bdi> كل طلب إلكتروني إلى أمر بيع على المخزون الفعلي، ويتابع مبالغ الدفع عند الاستلام إلى أن تسدّدها لك شركة الشحن، ويسجّل كل مرتجع كإشعار دائن.",
+    "blueprint": {
+      "intro": "مخطط البائع عبر الإنترنت يربط المتجر بالمخزون والمدفوعات والدفاتر. يقترحه <bdi>Sesh</bdi> بعد المقابلة، وتعدّله أنت بالمحادثة.",
+      "modules": [
+        {
+          "slug": "storefront",
+          "why": "متجرك الإلكتروني الخاص. كل طلب يصل كأمر بيع جاهز، فلا تعيد إدخاله."
+        },
+        {
+          "slug": "inventory",
+          "why": "مخزون واحد للمتجر والمستودع وأي فرع فعلي، مع الكميات المحجوزة والمتاحة."
+        },
+        {
+          "slug": "payments",
+          "why": "يدفع العميل عبر الصفحة المستضافة لدى بوابة الدفع الخاصة بك. وبيانات البطاقات لا تمر عبر <bdi>Seshna</bdi> أبدا."
+        },
+        {
+          "slug": "sales",
+          "why": "الطلبات والفواتير والإشعارات الدائنة في مكان واحد، وبجانبها سجل العميل."
+        },
+        {
+          "slug": "tax",
+          "why": "يحسب الكود ضريبة القيمة المضافة على كل طلب بنسبة بلدك."
+        },
+        {
+          "slug": "inbox",
+          "why": "رسائل العملاء من واتساب وغيره تظهر بجانب طلباتهم. يكتب <bdi>Sesh</bdi> مسودات الردود، ويرسلها شخص."
+        },
+        {
+          "slug": "accounting",
+          "why": "تسويات شركات الشحن والمبالغ المستردة والمبيعات تصل إلى الدفتر من السجلات نفسها."
+        },
+        {
+          "slug": "email-campaigns",
+          "why": "يجهّز فريقك العروض للعملاء الذين وافقوا على التواصل، ويعتمد شخص كل إرسال."
+        }
+      ]
+    },
+    "monthInLife": [
+      {
+        "title": "وصول الطلبات",
+        "body": "تصل الطلبات الإلكترونية كأوامر بيع وتحجز المخزون. وإذا سأل عميل عن التوصيل على واتساب، ظهرت رسالته بجانب طلبه، وجهّز <bdi>Sesh</bdi> مسودة الرد ليرسلها شخص."
+      },
+      {
+        "title": "التغليف والشحن",
+        "body": "يغلّف المستودع الطلب ويسجّل التسليم. ثم يجهّز <bdi>Seshna</bdi> مسودة الفاتورة، والكود هو الذي يحسب ضريبة القيمة المضافة. ويرسلها المحاسب عبر الفوترة الإلكترونية حيثما تنطبق."
+      },
+      {
+        "title": "الدفع عند الاستلام",
+        "body": "يحصّل مندوب الشحن المبلغ نقدا. ويبقى كل طلب ذمة مدينة مفتوحة إلى أن تصل تسوية شركة الشحن. بعدها يطابقها المحاسب مع البنك، وتنتظر أي فروق تأكيدك."
+      },
+      {
+        "title": "المرتجعات",
+        "body": "يعيد عميل صنفا، فيستلمه المستودع، ويجهّز <bdi>Sesh</bdi> مسودة الإشعار الدائن، ويؤكدها شخص. أما رد المبلغ فلا يجهّزه <bdi>Sesh</bdi> ولا يرسله أبدا."
+      },
+      {
+        "title": "حملة، ثم نهاية الشهر",
+        "body": "يجهّز فريقك عرضا للعملاء الذين وافقوا على التواصل، ويعتمده شخص قبل إرساله. ثم يجرد المستودع المخزون، ويراجع المحاسب المبيعات والمرتجعات وضريبة القيمة المضافة، وتعتمد أنت إقفال الشهر."
+      }
+    ],
+    "sectorRules": [
+      "مبالغ الدفع عند الاستلام تحتفظ بها شركة الشحن، فيبقى الطلب ذمة مدينة إلى أن تصل التسوية إلى بنكك، وتُسجَّل رسوم الشحن كتكلفة.",
+      "المرتجع إشعار دائن على الفاتورة الأصلية، فيُعكس المخزون وضريبة القيمة المضافة معا. أما رد المبلغ إلى العميل فيتولاه شخص دائما.",
+      "تتم المدفوعات الإلكترونية على الصفحة المستضافة لدى بوابة الدفع الخاصة بك. ولا يحتفظ <bdi>Seshna</bdi> بأي بيانات بطاقات ولا بأي أموال.",
+      "يحسب الكود ضريبة القيمة المضافة على كل طلب: 15% في السعودية، و5% في الإمارات، و14% في مصر، ولا ضريبة في قطر."
+    ],
+    "beforeGoLive": [
+      "تحميل الكتالوج والأسعار والمخزون، مع حجز الكميات للطلبات المفتوحة.",
+      "ربط حساب بوابة الدفع من صاحب العمل، والاتفاق مع محاسبك على صيغة تسوية كل شركة شحن.",
+      "كتابة قواعد المرتجعات ورد المبالغ، وتسمية الشخص الذي يؤكد المبالغ المستردة.",
+      "إنهاء التسجيل في الفوترة الإلكترونية حيث يشترطها بلدك.",
+      "تجربة شهر من طلباتك الفعلية في المحاكاة، ثم اعتماد النتيجة."
+    ],
+    "example": {
+      "title": "طلب واحد بالدفع عند الاستلام مع مرتجع (بيانات توضيحية)",
+      "rows": [
+        {
+          "label": "الطلب: 1,000.00 + ضريبة القيمة المضافة 14%",
+          "value": "1,140.00 جنيه"
+        },
+        {
+          "label": "المبلغ الذي حصّله المندوب عند التسليم",
+          "value": "1,140.00 جنيه"
+        },
+        {
+          "label": "رسوم الشحن",
+          "value": "-60.00 جنيه"
+        },
+        {
+          "label": "المبلغ الذي حوّلته شركة الشحن",
+          "value": "1,080.00 جنيه"
+        },
+        {
+          "label": "صنف مرتجع: 250.00 + ضريبة القيمة المضافة، بإشعار دائن",
+          "value": "-285.00 جنيه"
+        },
+        {
+          "label": "صافي المبيعات بعد المرتجع",
+          "value": "855.00 جنيه"
+        }
+      ]
+    },
+    "faq": [
+      {
+        "q": "هل أستطيع إدارة متجري الإلكتروني وحساباتي في نظام واحد؟",
+        "a": "نعم. ترسل وحدة المتجر الإلكتروني كل طلب إلى المبيعات والمخزون، وتُبنى الدفاتر من السجلات نفسها. فلا تصدّر ولا تعيد الاستيراد بين المتجر والدفتر."
+      },
+      {
+        "q": "كيف يتعامل <bdi>Seshna</bdi> مع الدفع عند الاستلام؟",
+        "a": "يبقى كل طلب بالدفع عند الاستلام ذمة مدينة مفتوحة إلى أن تسدّد لك شركة الشحن. ويطابق محاسبك التسوية مع البنك، ويظهر لك أي فرق لتؤكده."
+      },
+      {
+        "q": "كيف أتعامل مع المرتجعات ورد المبالغ؟",
+        "a": "يصبح المرتجع إشعارا دائنا على الفاتورة الأصلية، فيُعكس المخزون وضريبة القيمة المضافة. أما رد المبلغ إلى العميل فيتولاه شخص دائما، ولا يجهّزه <bdi>Sesh</bdi> ولا يرسله أبدا."
+      },
+      {
+        "q": "هل يغنيني <bdi>Seshna</bdi> عن منصة متجري الإلكتروني؟",
+        "a": "لا. فهو يشغّل متجرك الإلكتروني الخاص والإدارة الخلفية التي تقف وراءه. وإن كنت تبيع حاليا على منصة أخرى، فاسأل عن الربط المتاح لحالتك."
+      },
+      {
+        "q": "هل تمر بيانات بطاقات العملاء عبر <bdi>Seshna</bdi>؟",
+        "a": "لا. يدفع العملاء على صفحة بوابة الدفع الخاصة بك. ولا يحتفظ <bdi>Seshna</bdi> بأي بيانات بطاقات ولا بأي أموال، ويتحقق من الحالة لدى البوابة مرة أخرى قبل أن يسجّل الطلب مدفوعا."
+      },
+      {
+        "q": "هل يستطيع العملاء السؤال عن طلباتهم على واتساب؟",
+        "a": "نعم. تظهر الرسالة في صندوق الوارد بجانب الطلب. يكتب <bdi>Sesh</bdi> مسودة الرد، ويرسلها شخص."
+      }
+    ],
+    "alsoUses": [
+      "crm",
+      "marketing-automation",
+      "banking",
+      "e-invoicing",
+      "reports",
+      "purchasing",
+      "pos",
+      "hr"
+    ]
+  }
+}

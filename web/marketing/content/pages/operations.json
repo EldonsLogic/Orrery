@@ -1,0 +1,288 @@
+{
+  "slug": "operations",
+  "kind": "solution",
+  "en": {
+    "metaTitle": "Warehouse and purchasing software for operations",
+    "metaDescription": "Receive, issue and count stock, and scan supplier documents into drafts. Stock on screen matches the shelf; a person approves every difference.",
+    "eyebrow": "For operations",
+    "h1": "The stock on screen says one thing and the shelf says another, and I spend my day chasing suppliers.",
+    "answer": "Seshna records every receipt, delivery, transfer and count against live stock, so what is on screen is what should be on the shelf, and each gap is shown with its value.",
+    "blueprint": {
+      "intro": "An operations Blueprint puts stock and purchasing first. Sesh proposes it after the interview, and you change it by chat.",
+      "modules": [
+        {
+          "slug": "inventory",
+          "why": "On-hand, reserved and available stock for every item and warehouse, with transfers, counts and adjustments."
+        },
+        {
+          "slug": "purchasing",
+          "why": "Purchase requests, orders, goods receipts and supplier invoices, with Arabic text recognition on supplier documents."
+        },
+        {
+          "slug": "sales",
+          "why": "Orders reserve stock as they are confirmed, so the warehouse sees what to pick."
+        },
+        {
+          "slug": "manufacturing",
+          "why": "Work orders and material transfers for the items you assemble, pack or process."
+        },
+        {
+          "slug": "inbox",
+          "why": "Supplier and customer messages from WhatsApp in one place, with replies drafted for a person to send."
+        },
+        {
+          "slug": "projects",
+          "why": "Tasks and boards for receiving days, inspections and jobs, in the company's own status words."
+        },
+        {
+          "slug": "reports",
+          "why": "Receipts due, low stock, stock value and open orders on the warehouse dashboard."
+        },
+        {
+          "slug": "storefront",
+          "why": "Online orders reserve the same stock and go out with the same deliveries."
+        }
+      ]
+    },
+    "monthInLife": [
+      {
+        "title": "Morning: what is due",
+        "body": "The warehouse dashboard lists receipts due, deliveries to pick and items low on stock. Sesh drafts a purchase order for each item at its reorder point, and a person checks it."
+      },
+      {
+        "title": "Goods arrive",
+        "body": "The storekeeper records the receipt against the purchase order. If the supplier delivers less, the shortfall stays open. Forward the supplier invoice and Seshna drafts the bill for the clerk to confirm."
+      },
+      {
+        "title": "Deliveries and online orders go out",
+        "body": "Confirmed orders, including online store orders, reserve stock. The storekeeper picks, records the delivery and stock falls. A person submits the movement, and an approver is needed above your company limit."
+      },
+      {
+        "title": "A job runs on the board",
+        "body": "A site job or installation sits on a project board with tasks and dates. Staff log hours as timesheets, a manager approves them, and billable hours reach the invoice."
+      },
+      {
+        "title": "Count day",
+        "body": "Staff enter what they count. Seshna shows each difference and its value. An approver confirms the adjustment, and only then does it post to the ledger."
+      }
+    ],
+    "sectorRules": [
+      "Stock is held per item and warehouse, with on-hand, reserved and available quantities kept apart.",
+      "A user can be limited to one warehouse or branch, so each storekeeper works on their own stock.",
+      "Every movement records who did it, from where, to where and why. Nothing is adjusted without a trace.",
+      "Valuation is computed by code with the costing method you choose. The assistant never sets a value or a rate."
+    ],
+    "beforeGoLive": [
+      "Item list and units agreed, with opening quantities counted per warehouse.",
+      "Reorder points set for the items you buy regularly.",
+      "Each storekeeper limited to their warehouse, with the approver for adjustments and write-offs named.",
+      "Supplier list, payment terms and currencies loaded.",
+      "A month of your own receipts, deliveries and counts replayed in the simulation, with negative stock and duplicate numbers resolved."
+    ],
+    "example": {
+      "title": "One receipt and one count (synthetic)",
+      "rows": [
+        {
+          "label": "Ordered on the purchase order",
+          "value": "200 units"
+        },
+        {
+          "label": "Received so far",
+          "value": "180 units"
+        },
+        {
+          "label": "Still due from the supplier",
+          "value": "20 units"
+        },
+        {
+          "label": "Stock on the system",
+          "value": "480 units"
+        },
+        {
+          "label": "Stock counted on the shelf",
+          "value": "472 units"
+        },
+        {
+          "label": "Difference, 8 units at 35.00",
+          "value": "-280.00"
+        }
+      ]
+    },
+    "faq": [
+      {
+        "q": "How do I keep stock on screen matching the shelf?",
+        "a": "Record every receipt, delivery and transfer in Seshna, and count regularly. Each count shows the difference and its value, and an approver confirms it before anything posts."
+      },
+      {
+        "q": "Can I enter supplier invoices without typing them?",
+        "a": "Yes. Forward or upload the invoice or a photo. Seshna reads the Arabic or English text, shows each field with its confidence, and a person confirms before a bill is created."
+      },
+      {
+        "q": "What happens when a supplier delivers less than ordered?",
+        "a": "The receipt records what arrived, and the shortfall stays open on the purchase order, so you can see what is still due."
+      },
+      {
+        "q": "Can the system reorder for me?",
+        "a": "It can draft the purchase order when an item hits its reorder point. A person checks it, and orders above your limit wait for you."
+      },
+      {
+        "q": "Can a storekeeper see only their own warehouse?",
+        "a": "Yes. Roles and scopes limit a user to one warehouse or branch."
+      },
+      {
+        "q": "Does it support batches?",
+        "a": "Yes, where you switch them on for an item. The movement history keeps each batch traceable."
+      }
+    ],
+    "alsoUses": [
+      "accounting",
+      "payments",
+      "crm",
+      "hr",
+      "pos",
+      "email-campaigns"
+    ]
+  },
+  "ar": {
+    "metaTitle": "برنامج المستودعات والمشتريات للعمليات",
+    "metaDescription": "استلم المخزون واصرفه واجرده، وحوّل مستندات الموردين الممسوحة إلى مسودات. المخزون على الشاشة يطابق الرف، وكل فرق يعتمده شخص.",
+    "eyebrow": "للعمليات",
+    "h1": "الشاشة تقول شيئا والرف يقول غيره، ويومي يضيع في ملاحقة الموردين.",
+    "answer": "يسجّل <bdi>Seshna</bdi> كل استلام وتسليم ونقل وجرد على المخزون الحي، فما على الشاشة هو ما يجب أن يكون على الرف، ويظهر كل فرق مع قيمته.",
+    "blueprint": {
+      "intro": "يضع مخطط العمليات المخزون والمشتريات في المقدمة. يقترحه <bdi>Sesh</bdi> بعد المقابلة، وتعدّله أنت بالمحادثة.",
+      "modules": [
+        {
+          "slug": "inventory",
+          "why": "المتوفر والمحجوز والمتاح لكل صنف وكل مستودع، مع النقل والجرد والتسويات."
+        },
+        {
+          "slug": "purchasing",
+          "why": "طلبات الشراء وأوامره واستلام البضاعة وفواتير الموردين، مع التعرّف على النص العربي في مستندات الموردين."
+        },
+        {
+          "slug": "sales",
+          "why": "تحجز الطلبات المخزون بمجرد تأكيدها، فيرى المستودع ما يجب تجهيزه."
+        },
+        {
+          "slug": "manufacturing",
+          "why": "أوامر التصنيع ونقل المواد للأصناف التي تجمّعها أو تعبّئها أو تعالجها."
+        },
+        {
+          "slug": "inbox",
+          "why": "رسائل الموردين والعملاء على واتساب في مكان واحد، وتُعدّ مسودات الردود ليرسلها شخص."
+        },
+        {
+          "slug": "projects",
+          "why": "مهام ولوحات لأيام الاستلام والمعاينات والأعمال، بمسميات الحالات التي تستخدمها شركتك."
+        },
+        {
+          "slug": "reports",
+          "why": "على لوحة المستودع: الاستلامات المنتظرة، والأصناف الناقصة، وقيمة المخزون، والأوامر المفتوحة."
+        },
+        {
+          "slug": "storefront",
+          "why": "تحجز الطلبات الإلكترونية من المخزون نفسه، وتخرج مع التسليمات نفسها."
+        }
+      ]
+    },
+    "monthInLife": [
+      {
+        "title": "الصباح: ما هو مستحق اليوم",
+        "body": "تعرض لوحة المستودع الاستلامات المنتظرة والتسليمات الواجب تجهيزها والأصناف التي نقص مخزونها. ويُعدّ <bdi>Sesh</bdi> أمر شراء لكل صنف وصل إلى حد إعادة الطلب، ويراجعه شخص."
+      },
+      {
+        "title": "وصول البضاعة",
+        "body": "يسجّل أمين المستودع الاستلام على أمر الشراء. وإن سلّم المورد كمية أقل بقي النقص مفتوحا. أرسل فاتورة المورد، فيُعدّ <bdi>Seshna</bdi> مسودة الفاتورة ليؤكدها الموظف."
+      },
+      {
+        "title": "خروج التسليمات والطلبات الإلكترونية",
+        "body": "الطلبات المؤكدة، ومنها طلبات المتجر الإلكتروني، تحجز المخزون. يجهّز أمين المستودع الطلب ويسجّل التسليم، فينقص المخزون. يرفع الحركة شخص، وما زاد عن حد شركتك يحتاج إلى معتمد."
+      },
+      {
+        "title": "عمل يسير على اللوحة",
+        "body": "عمل في موقع أو تركيب يظهر على لوحة مشروع بمهامه ومواعيده. يسجّل الموظفون ساعاتهم، ويعتمدها المدير، وتصل الساعات القابلة للفوترة إلى الفاتورة."
+      },
+      {
+        "title": "يوم الجرد",
+        "body": "يُدخل الموظفون ما عدّوه، فيُظهر <bdi>Seshna</bdi> كل فرق وقيمته. يؤكد المعتمد التسوية، وعندها فقط تُرحَّل إلى الدفتر."
+      }
+    ],
+    "sectorRules": [
+      "يُحفظ المخزون لكل صنف ولكل مستودع، وتبقى الكميات المتوفرة والمحجوزة والمتاحة منفصلة.",
+      "يمكن حصر المستخدم في مستودع واحد أو فرع واحد، فيعمل كل أمين على مخزونه هو.",
+      "تسجّل كل حركة من نفذها، ومن أين، وإلى أين، ولماذا. ولا تتم أي تسوية دون أثر.",
+      "يحسب الكود التقييم بطريقة التكلفة التي تختارها. والمساعد لا يضع قيمة ولا سعرا."
+    ],
+    "beforeGoLive": [
+      "الاتفاق على قائمة الأصناف ووحداتها، وجرد الكميات الافتتاحية في كل مستودع.",
+      "ضبط حدود إعادة الطلب للأصناف التي تشتريها باستمرار.",
+      "حصر كل أمين مستودع في مستودعه، وتسمية معتمد التسويات والشطب.",
+      "تحميل قائمة الموردين وشروط الدفع والعملات.",
+      "إعادة تشغيل شهر من استلاماتك وتسليماتك وعمليات جردك في المحاكاة، مع معالجة المخزون السالب والأرقام المكررة."
+    ],
+    "example": {
+      "title": "استلام واحد وجرد واحد (بيانات توضيحية)",
+      "rows": [
+        {
+          "label": "المطلوب في أمر الشراء",
+          "value": "200 وحدة"
+        },
+        {
+          "label": "المستلم حتى الآن",
+          "value": "180 وحدة"
+        },
+        {
+          "label": "المتبقي على المورد",
+          "value": "20 وحدة"
+        },
+        {
+          "label": "المخزون في النظام",
+          "value": "480 وحدة"
+        },
+        {
+          "label": "المخزون المعدود على الرف",
+          "value": "472 وحدة"
+        },
+        {
+          "label": "الفرق، 8 وحدات بسعر 35.00",
+          "value": "-280.00"
+        }
+      ]
+    },
+    "faq": [
+      {
+        "q": "كيف أجعل المخزون على الشاشة مطابقا للرف؟",
+        "a": "سجّل كل استلام وتسليم ونقل في <bdi>Seshna</bdi>، وأجرِ الجرد بانتظام. يُظهر كل جرد الفرق وقيمته، ويؤكده المعتمد قبل أن يُرحَّل أي شيء."
+      },
+      {
+        "q": "هل أستطيع إدخال فواتير الموردين دون كتابتها؟",
+        "a": "نعم. أرسل الفاتورة أو صورتها أو ارفعها. يقرأ <bdi>Seshna</bdi> النص العربي أو الإنجليزي، ويعرض كل حقل مع درجة الثقة فيه، ويؤكده شخص قبل إنشاء الفاتورة."
+      },
+      {
+        "q": "ماذا يحدث إذا سلّم المورد أقل من المطلوب؟",
+        "a": "يسجّل الاستلام ما وصل فعلا، ويبقى النقص مفتوحا على أمر الشراء، فترى ما لم يُسلَّم بعد."
+      },
+      {
+        "q": "هل يعيد النظام الطلب عني؟",
+        "a": "يُعدّ مسودة أمر الشراء حين يصل الصنف إلى حد إعادة الطلب. يراجعها شخص، وما تجاوز حدك ينتظر موافقتك."
+      },
+      {
+        "q": "هل يرى أمين المستودع مستودعه فقط؟",
+        "a": "نعم. تحصر الأدوار والنطاقات المستخدم في مستودع واحد أو فرع واحد."
+      },
+      {
+        "q": "هل يدعم الدفعات؟",
+        "a": "نعم، للأصناف التي تفعّله لها. ويبقى كل دفعة قابلة للتتبع في سجل الحركة."
+      }
+    ],
+    "alsoUses": [
+      "accounting",
+      "payments",
+      "crm",
+      "hr",
+      "pos",
+      "email-campaigns"
+    ]
+  }
+}

@@ -53,3 +53,6 @@ jobs:
       - name: Build (both apps, static export)
         working-directory: web
         run: pnpm build
+      - name: No engine code and no GPL or AGPL licence in shipped bundles (ADR-0074 rule 2, QA-026)
+        working-directory: web
+        run: node scripts/check-bundle-engine-gpl.mjs

@@ -6,7 +6,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
-CONTRACT_VERSION = "0.2.1"
+CONTRACT_VERSION = "0.3.0"
 PROMPT_VERSION = "blueprint.factory.v1"
 RULES_BLOCK = "factory_codegen_rules"      # platform content, resolved by the gateway release manifest
 TIER, PURPOSE = "mid", "build"

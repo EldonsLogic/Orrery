@@ -1,8 +1,9 @@
 """Per-tenant memory (OPR-014): scoped, data-only, audited. Needs `services/operate` and `services/` on the path."""
 from .errors import MemoryRefused
+from .messages import user_message
 from .models import KINDS, MemoryEntry, Scope
-from .service import AgentMemoryTool, Erasure, MemoryConfig, MemoryService
+from .service import AdminClaims, AgentMemoryTool, Erasure, MemoryConfig, MemoryService
 from .store import InMemoryStore, MemoryStore
 
-__all__ = ["AgentMemoryTool", "Erasure", "MemoryRefused", "KINDS", "MemoryEntry", "Scope", "MemoryConfig", "MemoryService", "InMemoryStore",
+__all__ = ["AdminClaims", "user_message", "AgentMemoryTool", "Erasure", "MemoryRefused", "KINDS", "MemoryEntry", "Scope", "MemoryConfig", "MemoryService", "InMemoryStore",
            "MemoryStore"]

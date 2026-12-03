@@ -12,6 +12,7 @@ Rules this module enforces (design: docs/architecture/tenant-memory.md):
 from __future__ import annotations
 
 import dataclasses
+import logging
 import math
 import re
 import threading
@@ -22,6 +23,8 @@ from runtime.untrusted import _san as _sanitise
 from .errors import MemoryRefused
 from .models import AUTHORS, KINDS, UNVERIFIED, VERIFIED, MemoryEntry, Scope, check_id
 from .redact import redact
+
+_LOG = logging.getLogger(__name__)
 
 DAY = 86400.0
 MAX_EPOCH = 4102444800.0  # year 2100: a larger clock reading is a fault, not a time
@@ -48,7 +51,41 @@ class MemoryConfig:
     clock_skew_s: float = 300.0              # the service clock and the store clock must agree within this to purge
     purge_cap_share: float = 0.5             # a run that would purge more than this share of a tenant's rows halts
     purge_cap_floor: int = 10                # ...unless it purges at most this many rows (small tenants)
+    purge_cap_window_s: float = DAY          # the cap counts rows purged within this window, not per run
     admin_list_max: int = 500
+    admin_reveal_limit: int = 20             # reveals per admin per window; more is refused and alerted
+    admin_reveal_window_s: float = 3600.0
+    admin_stepup_max_age_s: float = 300.0    # a step-up older than this no longer counts
+
+    def __post_init__(self):
+        def num(name, ok):
+            v = getattr(self, name)
+            if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) or not ok(v):
+                raise ValueError(f"MemoryConfig.{name} is not valid: {v!r}. {_RULES[name]}")
+        _RULES = {"clock_skew_s": "It must be greater than 0.", "purge_cap_share": "It must be above 0 and at most 1.",
+                  "purge_cap_floor": "It must be 0 or more.", "admin_list_max": "It must be 1 or more.",
+                  "purge_cap_window_s": "It must be greater than 0.", "admin_reveal_limit": "It must be 1 or more.",
+                  "admin_reveal_window_s": "It must be greater than 0.",
+                  "admin_stepup_max_age_s": "It must be greater than 0."}
+        num("clock_skew_s", lambda v: v > 0)
+        num("purge_cap_share", lambda v: 0 < v <= 1)
+        num("purge_cap_floor", lambda v: v >= 0)
+        num("admin_list_max", lambda v: v >= 1)
+        num("purge_cap_window_s", lambda v: v > 0)
+        num("admin_reveal_limit", lambda v: v >= 1)
+        num("admin_reveal_window_s", lambda v: v > 0)
+        num("admin_stepup_max_age_s", lambda v: v > 0)
+
+
+@dataclasses.dataclass(frozen=True)
+class AdminClaims:
+    """Verified claims the host builds from the human session after step-up (never from a request field). The
+    service checks tenant, actor, role and step-up age, so one object cannot be reused for another tenant.
+    `role` is `admin` (owner or tenant admin) or `operator` (platform operator, needed for `allow_one_purge`)."""
+    tenant_id: str
+    actor_user_id: str
+    step_up_at: float
+    role: str = "admin"
 
 
 @dataclasses.dataclass(frozen=True)
@@ -68,6 +105,17 @@ class MemoryService:
         self._cfg, self._salt = config or MemoryConfig(), salt  # salt: bytes, or a callable tenant_id -> bytes|None
         self._lock = threading.RLock()
         self._pending: dict = {}  # tenant -> {entry_id: first reading at which it was seen expired}
+        self._halted: dict = {}   # tenant -> reason of the halt already alerted (cleared when the halt clears)
+        self._purged: dict = {}   # tenant -> [(time, count)] rows hard-deleted inside the cap window
+        self._override: dict = {}  # tenant -> actor who allowed exactly one over-cap purge run
+        self._reveals: dict = {}  # (tenant, actor) -> [times of reveals inside the window]
+        if store_clock is None:
+            _LOG.warning("memory: no store clock is wired, so expired rows are hidden but never hard-deleted")
+            try:
+                if sink is not None:
+                    sink.emit("platform", "system", "memory.store_clock_missing", {}, None)
+            except Exception:
+                pass  # startup visibility only; never a startup failure
 
     # ---- helpers -------------------------------------------------------------------------------------------
     def _now(self) -> float:
@@ -108,38 +156,53 @@ class MemoryService:
         exp = self._store_call(self._store.expired_ids, tenant_id, now)
         pend = {i: t for i, t in self._pending.get(tenant_id, {}).items() if i in exp}
         ready = {i for i, t in pend.items() if now - t >= self._cfg.purge_gap_s}
-        if ready and not self._purge_allowed(tenant_id, now, len(ready)):
+        if not ready:
+            self._halted.pop(tenant_id, None)
+        elif not self._purge_allowed(tenant_id, now, len(ready)):
             ready = set()  # hidden, kept, and still marked: an operator looks before anything is deleted
         if ready:
             self._store_call(self._store.delete_expired, tenant_id, now, ready)
+            self._purged.setdefault(tenant_id, []).append((now, len(ready)))
         for i in exp - set(pend):
             pend[i] = now
         self._pending[tenant_id] = {i: t for i, t in pend.items() if i not in ready}
 
+    def _halt(self, tenant_id, reason, n):
+        """Alert once per tenant and reason; the next alert comes only after the halt has cleared."""
+        if self._halted.get(tenant_id) == reason:
+            return False
+        self._halted[tenant_id] = reason
+        try:
+            self._audit(Scope(tenant_id, "system"), "memory.purge_halted", reason=reason, count=n)
+        except MemoryRefused:
+            pass  # a failing sink never turns the hidden-only outcome into an error
+        return False
+
     def _purge_allowed(self, tenant_id, now, n) -> bool:
-        """Q-395: hard delete needs (1) a second time source, the store's clock, agreeing with ours, and (2) a run
-        that stays under the cap share of the tenant's rows. Otherwise nothing is deleted and an alert is audited
-        (ids and counts only; a failing sink never turns the hidden-only outcome into an error)."""
-        reason = None
+        """Q-395: hard delete needs (1) a second time source, the store's clock, agreeing with ours, and (2) the rows
+        purged inside the cap window (this run included) to stay under the cap share of the tenant's rows. A cap halt
+        is sticky: it stays until an operator calls `allow_one_purge`, and `count_rows` is not asked while halted."""
         try:
             other = self._store_clock() if self._store_clock is not None else None
         except Exception:
             other = None
         if isinstance(other, bool) or not isinstance(other, (int, float)) or not math.isfinite(other):
-            reason = "no_second_clock"
-        elif abs(other - now) > self._cfg.clock_skew_s:
-            reason = "clock_mismatch"
-        else:
-            total = self._store_call(self._store.count_rows, tenant_id)
-            if n > self._cfg.purge_cap_floor and n > self._cfg.purge_cap_share * total:
-                reason = "cap_exceeded"
-        if reason is None:
-            return True
-        try:
-            self._audit(Scope(tenant_id, "system"), "memory.purge_halted", reason=reason, count=n)
-        except MemoryRefused:
-            pass
-        return False
+            return self._halt(tenant_id, "no_second_clock", n)
+        if abs(other - now) > self._cfg.clock_skew_s:
+            return self._halt(tenant_id, "clock_mismatch", n)
+        if self._override.pop(tenant_id, None) is not None:
+            self._halted.pop(tenant_id, None)
+            return True  # one run, consumed even if it purges nothing more
+        if self._halted.get(tenant_id) == "cap_exceeded":
+            return False
+        win = [(t, c) for t, c in self._purged.get(tenant_id, []) if now - t < self._cfg.purge_cap_window_s]
+        self._purged[tenant_id] = win
+        done = sum(c for _, c in win)
+        total = self._store_call(self._store.count_rows, tenant_id) + done  # rows at the start of the window
+        if done + n > self._cfg.purge_cap_floor and done + n > self._cfg.purge_cap_share * total:
+            return self._halt(tenant_id, "cap_exceeded", n)
+        self._halted.pop(tenant_id, None)
+        return True
 
     def _live(self, scope, now):
         self._purge(scope.tenant_id, now)  # retention is real deletion
@@ -273,37 +336,78 @@ class MemoryService:
             self._audit(scope, "memory.listed", count=len(rows))
             return rows
 
-    # ---- tenant-admin (verified owner or admin with step-up; the host checks both and passes `admin_verified`) --
-    def admin_list(self, tenant_id: str, actor_user_id: str, admin_verified: bool) -> list:
-        """Q-394: every unexpired entry of the tenant across users, TEXT WITHHELD (metadata only: ids, user, kind,
-        status, flags, times, length). Audited. Showing text needs `admin_reveal`."""
+    # ---- tenant-admin (verified owner or admin with step-up; the host builds `AdminClaims` from the session) ----
+    def admin_list(self, tenant_id: str, claims, offset: int = 0) -> dict:
+        """Q-394: the tenant's unexpired entries across users, newest first, TEXT WITHHELD (metadata only: ids, user,
+        kind, status, flags, times, length). At most `admin_list_max` per page; `truncated` and `next_offset` say when
+        there is more, so a short list is never mistaken for the whole list. Audited."""
         with self._lock:
-            scope = self._admin_scope(tenant_id, actor_user_id, admin_verified)
             now = self._now()
+            scope = self._admin_scope(tenant_id, claims, now, "admin", "operator")
+            if isinstance(offset, bool) or not isinstance(offset, int) or offset < 0:
+                raise MemoryRefused("invalid_input")
             rows = sorted((e for e in self._store_call(self._store.list_tenant, tenant_id) if e.expires_at > now),
-                          key=lambda e: (e.created_at, e.entry_id))[: self._cfg.admin_list_max]
-            self._audit(scope, "memory.admin_listed", count=len(rows))
-            return [{"entry_id": e.entry_id, "user_id": e.user_id, "kind": e.kind, "status": e.status,
-                     "flags": e.flags, "created_at": e.created_at, "expires_at": e.expires_at,
-                     "length": len(e.text)} for e in rows]
+                          key=lambda e: (-e.created_at, e.entry_id))
+            page = rows[offset: offset + self._cfg.admin_list_max]
+            truncated = offset + len(page) < len(rows)
+            self._audit(scope, "memory.admin_listed", count=len(page), truncated=truncated)
+            return {"entries": [{"entry_id": e.entry_id, "user_id": e.user_id, "kind": e.kind, "status": e.status,
+                                 "flags": e.flags, "created_at": e.created_at, "expires_at": e.expires_at,
+                                 "length": len(e.text)} for e in page],
+                    "truncated": truncated, "next_offset": offset + len(page) if truncated else None}
 
-    def admin_reveal(self, tenant_id: str, actor_user_id: str, admin_verified: bool, user_id: str,
-                     entry_id: str) -> str:
-        """Q-394: the text of one entry, audited BEFORE it is returned (an audit fault refuses the reveal)."""
+    def admin_reveal(self, tenant_id: str, claims, user_id: str, entry_id: str, reason: str) -> str:
+        """Q-394: the text of one entry. Needs a short reason (kept in the audit record), is limited per admin per
+        window (over the limit: refused and alerted), and is audited BEFORE it is returned (audit fault: refused)."""
         with self._lock:
-            scope = self._admin_scope(tenant_id, actor_user_id, admin_verified)
             now = self._now()
+            scope = self._admin_scope(tenant_id, claims, now, "admin", "operator")
+            if not isinstance(reason, str) or not 3 <= len(reason.strip()) <= 200:
+                raise MemoryRefused("invalid_input")
+            reason, _ = redact(reason.strip())  # a secret in the reason is refused, an id is masked
+            key = (tenant_id, scope.user_id)
+            seen = [t for t in self._reveals.get(key, []) if now - t < self._cfg.admin_reveal_window_s]
+            self._reveals[key] = seen
+            if len(seen) >= self._cfg.admin_reveal_limit:
+                try:
+                    self._audit(scope, "memory.admin_reveal_limited", limit=self._cfg.admin_reveal_limit)
+                except MemoryRefused:
+                    pass
+                raise MemoryRefused("reveal_limit")
             e = self._store_call(self._store.get, Scope(tenant_id, check_id(user_id)), entry_id) \
                 if isinstance(entry_id, str) else None
             if e is None or e.expires_at <= now:
                 raise MemoryRefused("not_found")
-            self._audit(scope, "memory.admin_revealed", entry_id=e.entry_id, user_id=e.user_id, length=len(e.text))
+            self._audit(scope, "memory.admin_revealed", entry_id=e.entry_id, user_id=e.user_id, length=len(e.text),
+                        reason=reason)
+            seen.append(now)
             return e.text
 
-    def _admin_scope(self, tenant_id, actor_user_id, admin_verified) -> Scope:
-        if admin_verified is not True:
-            raise MemoryRefused("not_admin")  # host: verified owner/admin principal of THIS tenant, step-up done
-        return Scope(tenant_id, actor_user_id)
+    def allow_one_purge(self, tenant_id: str, claims, reason: str) -> None:
+        """Operator override for a legitimate cap halt: the next purge run of this tenant skips the cap (the clock
+        checks still apply), then the override is gone. Needs an operator with a fresh step-up; audited first."""
+        with self._lock:
+            now = self._now()
+            scope = self._admin_scope(tenant_id, claims, now, "operator")
+            if not isinstance(reason, str) or not 3 <= len(reason.strip()) <= 200:
+                raise MemoryRefused("invalid_input")
+            reason, _ = redact(reason.strip())
+            self._audit(scope, "memory.purge_override", reason=reason)
+            self._override[tenant_id] = scope.user_id
+
+    def _admin_scope(self, tenant_id, claims, now, *roles) -> Scope:
+        """The claims must be an `AdminClaims` for THIS tenant, with a role in `roles` and a step-up that is recent
+        and not in the future. Anything else is `not_admin`."""
+        try:
+            ok = (isinstance(claims, AdminClaims) and claims.role in roles and isinstance(tenant_id, str)
+                  and claims.tenant_id == tenant_id and isinstance(claims.step_up_at, (int, float))
+                  and not isinstance(claims.step_up_at, bool) and math.isfinite(claims.step_up_at)
+                  and 0 <= now - claims.step_up_at <= self._cfg.admin_stepup_max_age_s)
+            if not ok:
+                raise MemoryRefused("not_admin")
+            return Scope(tenant_id, claims.actor_user_id)
+        except MemoryRefused:
+            raise MemoryRefused("not_admin") from None
 
     def confirm(self, scope, entry_id: str, expected_hash: str, actor_user_id: str):
         """The owner confirms the exact stored text (by hash) of an unverified entry. `actor_user_id` is the verified

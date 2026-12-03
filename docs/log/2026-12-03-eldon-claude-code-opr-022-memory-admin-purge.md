@@ -10,15 +10,18 @@ Part of OPR-022 (Tier 3): memory service admin listing with text withheld and au
 
 ## Files touched
 - services/operate/memory/service.py, store.py, errors.py: `admin_list`, `admin_reveal`, `store_clock`, purge guards
-- services/operate/memory/tests/: fixture passes `store_clock`; 8 new test cases
-- docs/architecture/tenant-memory.md: rules updated
+- services/operate/memory/tests/: fixture passes `store_clock`; memory suite is now 140 tests, all passing
+- services/operate/memory/messages.py: plain-language text per refusal code
+- docs/architecture/tenant-memory.md: rules updated (halt behaviour, host route requirements, limits)
 - docs/PLAN.md: OPR-022 set to doing
 
 ## Decisions
-- None, or link to ADR / strategy decision.
+- Review of PR 472 (13 changes) applied. Admin calls take an `AdminClaims` object (tenant, actor, role, step-up time) instead of a flag; the service checks tenant and step-up age.
+- Purge cap counts rows per 24 hour window; a cap halt is sticky until an operator uses the audited, step-up, one-run `allow_one_purge`. Window totals are in process memory (accepted limit, durable store later).
+- Halt alert once per tenant and reason; `MemoryConfig` validates its fields; reveal needs a reason and is limited to 20 per admin per hour; `admin_list` is newest first with `truncated` and `next_offset`; plain messages in `messages.py`. No ADR: all inside the OPR-022 row.
 
 ## Tokens or cost
-Unknown or approximate, if known.
+Not measured (one Sonnet 5.5 session for the review changes).
 
 ## Next step
 Remaining OPR-022 parts, not built: validator checks for assistant text, instructions key and export confirm, department retention (Q-163, Q-164, Q-165; blueprint validator is partner-lane or contract territory, check lanes); durable shared pending and proposal stores (Q-321); durable tenant-scoped idempotency store (Q-613); human-only owner memory endpoint (Q-391) and a DB-backed MemoryStore whose `store_clock` is database time.

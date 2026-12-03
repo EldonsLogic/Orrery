@@ -8,7 +8,7 @@ import { getT } from '../../../site/translator';
 import { Icon } from '../Icon';
 import { JsonLd } from '../JsonLd';
 import { Rich } from '../page/Rich';
-import { CtaBand, SectionHead } from '../page/Sections';
+import { CtaBand } from '../page/Sections';
 import { ResHero, SourceLink } from './parts';
 
 export function TermView({ locale, page, copy }: { locale: Locale; page: SitePage; copy: TermCopy }) {

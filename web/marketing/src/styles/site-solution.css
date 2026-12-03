@@ -1,0 +1,59 @@
+/* Solution and country templates: Blueprint cards, rules and checklist, previous/next, tax strip, obligations.
+   Tokens only. Logical properties only. Motion is opacity and transform; reduced motion is handled below and in site-base.css. */
+.s-sr { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.s-two-col { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--s-sp-8); align-items: start; }
+.s-cards-wide { grid-template-columns: repeat(auto-fill, minmax(18rem, 1fr)); }
+
+/* Blueprint assembly: the cards start slightly apart and settle into the grid once it enters view. */
+.s-bp-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(16rem, 1fr)); gap: var(--s-sp-2); }
+.s-bp-card { display: block; }
+.s-bp-card .s-link-card { gap: var(--s-sp-1h); }
+.s-bp-open { display: inline-flex; align-items: center; gap: var(--s-sp-half); margin-block-start: var(--s-sp-1); font-size: var(--text-small-size); font-weight: 500; color: var(--color-primary); }
+.s-bp-arrow, .s-pn-arrow { inline-size: 1rem; block-size: 1rem; }
+[dir='rtl'] .s-bp-arrow, [dir='rtl'] .s-pn-arrow { transform: scaleX(-1); }
+.s-bp[data-reveal='armed'] .s-bp-card { opacity: 0; transform: translateY(1.25rem) scale(0.96); }
+.s-bp[data-reveal='shown'] .s-bp-card { animation: s-assemble 0.6s var(--site-ease) calc(var(--i, 0) * 90ms) both; }
+@keyframes s-assemble { from { opacity: 0; transform: translateY(1.25rem) scale(0.96); } to { opacity: 1; transform: none; } }
+
+.s-legend { display: flex; align-items: center; gap: var(--s-sp-1h); margin-block-end: var(--s-sp-4); font-size: var(--text-small-size); color: var(--site-muted); }
+.s-legend-mark { flex-shrink: 0; inline-size: 1.25rem; block-size: 1.25rem; color: var(--color-primary); }
+
+.s-controls-stack { grid-template-columns: minmax(0, 1fr); gap: var(--s-sp-2); }
+.s-controls-stack .s-control { border-radius: var(--radius-card); border: 1px solid var(--site-line); border-block-start: 2px solid var(--color-primary); }
+.s-checklist { display: grid; gap: var(--s-sp-1h); }
+.s-check { display: flex; align-items: flex-start; gap: var(--s-sp-1h); padding: var(--s-sp-2) var(--s-sp-3); border: 1px solid var(--site-line); border-radius: var(--radius-card); background: var(--color-surface); line-height: 1.7; }
+.s-check-box { display: grid; place-items: center; flex-shrink: 0; inline-size: 1.5rem; block-size: 1.5rem; margin-block-start: 2px; border: 1.5px solid var(--color-primary); border-radius: var(--radius-control); color: var(--color-primary); }
+.s-check-box .s-icon { inline-size: 0.875rem; block-size: 0.875rem; }
+
+.s-prevnext { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--s-sp-2); inline-size: min(56rem, 100% - 2 * var(--site-gutter)); margin-inline: auto; padding-block: var(--s-sp-6); }
+.s-pn { display: grid; gap: var(--s-sp-half); padding: var(--s-sp-3); border: 1px solid var(--site-line); border-radius: var(--radius-card); background: var(--color-surface); transition: transform var(--motion-slow) var(--motion-ease), border-color var(--motion-slow) var(--motion-ease); }
+.s-pn:hover { transform: translateY(-2px); border-color: var(--color-primary); }
+.s-pn-next { text-align: end; justify-items: end; }
+.s-pn-dir { display: inline-flex; align-items: center; gap: var(--s-sp-half); font-size: var(--text-caption-size); color: var(--site-muted); }
+.s-pn-prev .s-pn-arrow { rotate: 180deg; }
+[dir='rtl'] .s-pn-prev .s-pn-arrow { rotate: 0deg; }
+.s-pn-title { font-family: var(--font-heading); font-weight: 600; }
+
+/* Country: tax strip and obligations */
+.s-taxes { display: grid; grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr)); gap: var(--s-sp-2); }
+.s-tax { display: grid; align-content: start; gap: var(--s-sp-half); padding: var(--s-sp-3); border: 1px solid var(--site-line); border-radius: var(--radius-card); background: var(--color-surface); border-block-start: 2px solid var(--color-primary); }
+.s-tax-name { font-family: var(--font-heading); font-weight: 700; }
+.s-tax-local { font-size: var(--text-small-size); color: var(--color-primary); }
+.s-tax p { font-size: var(--text-small-size); line-height: 1.7; color: var(--site-muted); }
+.s-obl-date { justify-self: start; padding: 2px var(--s-sp-1h); border-radius: var(--radius-control); background: var(--site-tint); color: var(--color-primary); font-size: var(--text-caption-size); font-weight: 500; }
+.s-obl-meta { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-sp-1) var(--s-sp-3); font-size: var(--text-small-size); }
+.s-obl-src { display: inline-flex; align-items: center; gap: var(--s-sp-half); color: var(--color-primary); text-decoration: underline; text-underline-offset: 3px; }
+.s-obl-ext { inline-size: 0.875rem; block-size: 0.875rem; }
+[dir='rtl'] .s-obl-ext { transform: scaleX(-1); }
+
+@media (max-width: 62rem) {
+  .s-two-col { grid-template-columns: minmax(0, 1fr); gap: var(--s-sp-6); }
+}
+@media (max-width: 40rem) {
+  .s-prevnext { grid-template-columns: minmax(0, 1fr); }
+  .s-pn-next { text-align: start; justify-items: start; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .s-bp[data-reveal] .s-bp-card { opacity: 1 !important; transform: none !important; animation: none !important; }
+  .s-pn:hover { transform: none; }
+}

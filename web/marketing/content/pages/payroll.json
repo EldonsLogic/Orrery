@@ -1,0 +1,351 @@
+{
+  "slug": "payroll",
+  "en": {
+    "metaTitle": "Payroll software with WPS, GOSI and Mudad files",
+    "metaDescription": "Run monthly payroll with per-country statutory files such as WPS, GOSI and Mudad. Code does the maths; you approve and submit.",
+    "eyebrow": "Payroll",
+    "h1": "How do I run payroll and send the salary file?",
+    "answer": "Seshna calculates each salary with code, applies the country's statutory rules and generates the statutory files, such as WPS, GOSI and Mudad, for you to submit.",
+    "seshDemo": {
+      "request": "Run March payroll for the Dubai team. Two days of unpaid leave for Omar.",
+      "reply": "12 employees, net pay AED 94,500. Omar's 2 unpaid days are deducted. The WPS file is ready for your review.",
+      "draft": [
+        {
+          "label": "Basic salaries (12 employees)",
+          "value": "60,000.00"
+        },
+        {
+          "label": "Allowances",
+          "value": "36,000.00"
+        },
+        {
+          "label": "Gross pay",
+          "value": "96,000.00"
+        },
+        {
+          "label": "Unpaid leave: Omar, 2 days",
+          "value": "-1,500.00"
+        },
+        {
+          "label": "Net pay",
+          "value": "94,500.00"
+        }
+      ],
+      "approves": "HR prepares, your accountant reviews and you approve the run. Then you submit the file through your own bank or portal."
+    },
+    "threeSteps": {
+      "aiDrafts": "Sesh assembles the run from attendance, leave and changes, and explains each line to the employee.",
+      "codeComputes": "Code calculates pay, deductions and contributions from rate tables. The AI never writes or changes payroll maths.",
+      "personApproves": "Nothing is paid or submitted until a named person approves the run. You submit the files yourself."
+    },
+    "countries": {
+      "SA": "Generates the GOSI and Mudad files for you to submit; end-of-service accrual is configurable.",
+      "AE": "Generates the WPS file for your bank or exchange house; end-of-service is calculated by code.",
+      "EG": "Payroll runs with the rules set up in the Egypt pack and reviewed by your accountant before use.",
+      "QA": "Payroll runs with the rules set up in the Qatar pack and reviewed by your accountant before use."
+    },
+    "worksWith": [
+      "hr",
+      "accounting",
+      "banking",
+      "tax",
+      "reports"
+    ],
+    "sampleOutput": {
+      "title": "Payroll run, March (synthetic, UAE)",
+      "rows": [
+        {
+          "label": "Employees",
+          "value": "12"
+        },
+        {
+          "label": "Basic salaries",
+          "value": "60,000.00"
+        },
+        {
+          "label": "Allowances",
+          "value": "36,000.00"
+        },
+        {
+          "label": "Gross pay",
+          "value": "96,000.00"
+        },
+        {
+          "label": "Unpaid leave deduction",
+          "value": "1,500.00"
+        },
+        {
+          "label": "Net pay",
+          "value": "94,500.00"
+        }
+      ]
+    },
+    "controls": [
+      "Every run keeps its inputs, the rates used and the people who prepared, reviewed and approved it.",
+      "Salary data is visible only to the roles you name; employees see their own payslip.",
+      "A run cannot be paid or exported until it is approved; Seshna never submits files for you."
+    ],
+    "faq": [
+      {
+        "q": "What is WPS and does Seshna generate the file?",
+        "a": "WPS is the UAE's wage protection system. Seshna generates the salary file for you to send through your bank or exchange house."
+      },
+      {
+        "q": "Does Seshna support GOSI and Mudad in Saudi Arabia?",
+        "a": "Seshna generates the GOSI and Mudad files from the run. You submit them through your own accounts."
+      },
+      {
+        "q": "Does the AI calculate salaries?",
+        "a": "No. Code calculates every figure from rate tables. The AI explains and drafts, and a person approves."
+      },
+      {
+        "q": "Can it calculate end of service?",
+        "a": "Yes. End-of-service accrual and final settlement are calculated by code, and an accountant reviews the rules."
+      },
+      {
+        "q": "Can employees see their payslips?",
+        "a": "Yes, each employee sees their own payslip in Arabic or English."
+      },
+      {
+        "q": "What about Egypt and Qatar?",
+        "a": "Payroll runs with the rules set up in each country pack, reviewed by your accountant before you rely on them."
+      }
+    ],
+    "features": [
+      {
+        "icon": "calculator",
+        "title": "Pay computed by code",
+        "body": "Salary, allowances and deductions are computed by code from each employee's contract."
+      },
+      {
+        "icon": "table",
+        "title": "Rate tables you control",
+        "body": "Rates, ceilings and effective dates live in settings, never hard-coded."
+      },
+      {
+        "icon": "file-output",
+        "title": "Statutory files",
+        "body": "Seshna prepares the wage-protection and social-insurance files for your country. You submit them."
+      },
+      {
+        "icon": "landmark",
+        "title": "Salary file for your bank",
+        "body": "Produce the salary file in the format your bank takes, then submit it from your own bank account."
+      },
+      {
+        "icon": "calendar-days",
+        "title": "Attendance and leave",
+        "body": "Absences, leave and changes flow in from HR, so the run starts from the right days."
+      },
+      {
+        "icon": "message-square-text",
+        "title": "Explain every line",
+        "body": "Sesh explains each line of a payslip and any change from last month in plain words."
+      },
+      {
+        "icon": "flag",
+        "title": "End-of-service settlement",
+        "body": "Final settlements are calculated from the rules you configured, for HR and the accountant to review."
+      },
+      {
+        "icon": "check-check",
+        "title": "Three steps before it runs",
+        "body": "HR prepares, the accountant reviews, and the owner approves. No run goes out without all three."
+      },
+      {
+        "icon": "file-text",
+        "title": "Payslips in Arabic and English",
+        "body": "Each employee gets a payslip in Arabic, English or both."
+      },
+      {
+        "icon": "book-open",
+        "title": "Posts to the ledger",
+        "body": "The approved run posts salary cost and liabilities to the books after approval."
+      }
+    ],
+    "connects": {
+      "title": "From attendance to salaries paid",
+      "steps": [
+        "HR holds the records, leave and changes",
+        "Payroll computes pay and prepares the run",
+        "The accountant reviews and you approve",
+        "Payroll produces the salary and statutory files",
+        "Accounting posts the run, and you submit through your own bank"
+      ]
+    }
+  },
+  "ar": {
+    "metaTitle": "برنامج رواتب يجهّز ملفات حماية الأجور والتأمينات ومدد",
+    "metaDescription": "شغّل مسير الرواتب الشهري مع الملفات النظامية لكل دولة، مثل حماية الأجور والتأمينات الاجتماعية ومدد. الكود يحسب، وأنت تعتمد وترسل.",
+    "eyebrow": "الرواتب",
+    "h1": "كيف أصرف الرواتب وأرسل ملفها؟",
+    "answer": "يحسب <bdi>Seshna</bdi> كل راتب بالكود، ويطبّق الأنظمة المعمول بها في دولتك، ثم يجهّز الملفات النظامية، مثل حماية الأجور والتأمينات الاجتماعية (GOSI) ومدد، وترسلها أنت.",
+    "seshDemo": {
+      "request": "شغّل مسير رواتب مارس لفريق دبي، علما بأن عمر أخذ يومين إجازة بدون راتب.",
+      "reply": "يضم المسير 12 موظفا، وصافي الرواتب 94,500 درهم. خصمتُ من عمر يومي الإجازة بدون راتب، وملف حماية الأجور جاهز لتراجعه.",
+      "draft": [
+        {
+          "label": "الرواتب الأساسية (12 موظفا)",
+          "value": "60,000.00"
+        },
+        {
+          "label": "البدلات",
+          "value": "36,000.00"
+        },
+        {
+          "label": "إجمالي الراتب",
+          "value": "96,000.00"
+        },
+        {
+          "label": "إجازة بدون راتب: عمر، يومان",
+          "value": "-1,500.00"
+        },
+        {
+          "label": "صافي الرواتب",
+          "value": "94,500.00"
+        }
+      ],
+      "approves": "يجهّز قسم الموارد البشرية المسير، ويراجعه المحاسب، وتعتمده أنت. بعدها ترسل الملف عبر بنكك أو البوابة الحكومية."
+    },
+    "threeSteps": {
+      "aiDrafts": "يجمع <bdi>Sesh</bdi> المسير من بيانات الحضور والإجازات والتغييرات، ويشرح للموظف كل بند في كشف راتبه.",
+      "codeComputes": "يحسب الكود الراتب والاستقطاعات والاشتراكات اعتمادا على جداول النسب. أما الذكاء الاصطناعي فلا يكتب حسابات الرواتب ولا يعدّلها أبدا.",
+      "personApproves": "لا يُصرف شيء ولا يُرسل ملف حتى يعتمد المسير شخص محدد بالاسم. وترسل الملفات أنت بنفسك."
+    },
+    "countries": {
+      "SA": "يجهّز ملفي التأمينات الاجتماعية ومدد لترسلهما أنت، ويمكنك ضبط مخصص مكافأة نهاية الخدمة.",
+      "AE": "يجهّز ملف نظام حماية الأجور لبنكك أو شركة الصرافة، ويحسب الكود مكافأة نهاية الخدمة.",
+      "EG": "يعمل المسير بالقواعد المضبوطة في حزمة مصر، ويراجعها محاسبك قبل أن تبدأ باستخدامها.",
+      "QA": "يعمل المسير بالقواعد المضبوطة في حزمة قطر، ويراجعها محاسبك قبل أن تبدأ باستخدامها."
+    },
+    "worksWith": [
+      "hr",
+      "accounting",
+      "banking",
+      "tax",
+      "reports"
+    ],
+    "sampleOutput": {
+      "title": "مسير رواتب مارس (بيانات توضيحية، الإمارات)",
+      "rows": [
+        {
+          "label": "عدد الموظفين",
+          "value": "12"
+        },
+        {
+          "label": "الرواتب الأساسية",
+          "value": "60,000.00"
+        },
+        {
+          "label": "البدلات",
+          "value": "36,000.00"
+        },
+        {
+          "label": "إجمالي الراتب",
+          "value": "96,000.00"
+        },
+        {
+          "label": "خصم الإجازة بدون راتب",
+          "value": "1,500.00"
+        },
+        {
+          "label": "صافي الرواتب",
+          "value": "94,500.00"
+        }
+      ]
+    },
+    "controls": [
+      "يحفظ كل مسير مدخلاته والنسب التي استُخدمت فيه، وأسماء من جهّزه وراجعه واعتمده.",
+      "لا ترى بيانات الرواتب إلا الأدوار التي تحددها، ويطّلع كل موظف على كشف راتبه وحده.",
+      "لا يُصرف المسير ولا يُصدَّر قبل اعتماده، ولا يرسل <bdi>Seshna</bdi> الملفات نيابة عنك أبدا."
+    ],
+    "faq": [
+      {
+        "q": "ما هو نظام حماية الأجور (WPS)، وهل يجهّز <bdi>Seshna</bdi> ملفه؟",
+        "a": "WPS هو نظام حماية الأجور في الإمارات. يجهّز <bdi>Seshna</bdi> ملف الرواتب، وترسله أنت عبر بنكك أو شركة الصرافة."
+      },
+      {
+        "q": "هل يدعم <bdi>Seshna</bdi> التأمينات الاجتماعية ومدد في السعودية؟",
+        "a": "نعم، يجهّز <bdi>Seshna</bdi> ملفي التأمينات الاجتماعية ومدد من المسير، وترسلهما أنت من حساباتك."
+      },
+      {
+        "q": "هل يحسب الذكاء الاصطناعي الرواتب؟",
+        "a": "لا. الكود هو الذي يحسب كل رقم من جداول النسب. أما الذكاء الاصطناعي فيشرح ويُعدّ المسودات، وشخص هو من يعتمد."
+      },
+      {
+        "q": "هل يحسب مكافأة نهاية الخدمة؟",
+        "a": "نعم. يحسب الكود مخصص مكافأة نهاية الخدمة والتسوية النهائية، ويراجع المحاسب القواعد المطبّقة."
+      },
+      {
+        "q": "هل يطّلع الموظفون على كشوف رواتبهم؟",
+        "a": "نعم، يطّلع كل موظف على كشف راتبه بالعربية أو الإنجليزية."
+      },
+      {
+        "q": "وماذا عن مصر وقطر؟",
+        "a": "يعمل المسير بالقواعد المضبوطة في حزمة كل دولة، ويراجعها محاسبك قبل أن تعتمد عليها."
+      }
+    ],
+    "features": [
+      {
+        "icon": "calculator",
+        "title": "الكود يحسب الراتب",
+        "body": "يحسب الكود الراتب والبدلات والخصومات من عقد كل موظف."
+      },
+      {
+        "icon": "table",
+        "title": "جداول نسب بيدك",
+        "body": "النسب والحدود القصوى وتواريخ السريان محفوظة في الإعدادات، وليست مكتوبة داخل الكود."
+      },
+      {
+        "icon": "file-output",
+        "title": "الملفات النظامية",
+        "body": "يجهّز <bdi>Seshna</bdi> ملفات حماية الأجور والتأمينات الاجتماعية الخاصة ببلدك، وترسلها أنت."
+      },
+      {
+        "icon": "landmark",
+        "title": "ملف الرواتب لبنكك",
+        "body": "أنشئ ملف الرواتب بالصيغة التي يقبلها بنكك، ثم أرسله من حسابك البنكي."
+      },
+      {
+        "icon": "calendar-days",
+        "title": "الحضور والإجازات",
+        "body": "تصل الغيابات والإجازات والتغييرات من الموارد البشرية، فيبدأ المسير من أيام العمل الصحيحة."
+      },
+      {
+        "icon": "message-square-text",
+        "title": "شرح لكل بند",
+        "body": "يشرح <bdi>Sesh</bdi> بلغة واضحة كل بند في كشف الراتب، وما تغيّر عن الشهر الماضي."
+      },
+      {
+        "icon": "flag",
+        "title": "تسوية مكافأة نهاية الخدمة",
+        "body": "يحسب الكود التسويات النهائية بالقواعد التي ضبطتها، ليراجعها قسم الموارد البشرية والمحاسب."
+      },
+      {
+        "icon": "check-check",
+        "title": "ثلاث مراجعات قبل الصرف",
+        "body": "يجهّز قسم الموارد البشرية، ويراجع المحاسب، ويعتمد المالك. ولا يُصرف أي مسير قبل اكتمال هذه الخطوات."
+      },
+      {
+        "icon": "file-text",
+        "title": "كشوف رواتب بالعربية والإنجليزية",
+        "body": "يستلم كل موظف كشف راتبه بالعربية أو الإنجليزية أو باللغتين معا."
+      },
+      {
+        "icon": "book-open",
+        "title": "ترحيل إلى الدفاتر",
+        "body": "بعد اعتماد المسير، تُرحَّل تكلفة الرواتب والالتزامات إلى الدفاتر."
+      }
+    ],
+    "connects": {
+      "title": "من الحضور إلى صرف الرواتب",
+      "steps": [
+        "يحتفظ قسم الموارد البشرية بملفات الموظفين وإجازاتهم وتغييراتهم",
+        "تحسب وحدة الرواتب الأجور وتجهّز المسير",
+        "يراجع المحاسب، وتعتمد أنت",
+        "تُصدر وحدة الرواتب ملف الرواتب والملفات النظامية",
+        "ترحّل المحاسبة المسير، وترسل أنت الملفات عبر بنكك"
+      ]
+    }
+  }
+}

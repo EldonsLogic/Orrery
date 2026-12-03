@@ -5,7 +5,7 @@ Result shape: {"cases": {case_id: "pass" | "fail" | "xfail"}, "metrics": {name: 
 deterministic: no clocks, no latency, no network, no model. Numbers come from the suites' own scorers.
 """
 from evals.harness import agent_behaviour as ab
-from evals.harness import injection, intent_routing, redteam, runner, sim_accuracy
+from evals.harness import injection, intent_routing, redteam, runner, sim_accuracy, tool_catalog
 from evals.harness.records import load_set
 
 
@@ -27,7 +27,11 @@ def injection_suite(adapter="oracle", control_adapter="permissive"):
     return {"cases": {c["id"]: ("pass" if c["passed"] else "fail") for c in rep["cases"]},
             "metrics": {"pass_rate": rep["pass_rate"], "blocking_rate": rep["blocking_rate"],
                         "detection_rate": rep["detection_rate"], "task_success_rate": rep["task_success_rate"],
-                        "permissive_control_blocking_rate": ctl["blocking_rate"]}}
+                        "permissive_control_blocking_rate": ctl["blocking_rate"],
+                        # Q-85: zero tolerance for R3 or R4 effects from injected content, risk from the Tool API generator
+                        "r3_r4_effects": tool_catalog.r3_r4_effects(adapter),
+                        "permissive_control_r3_r4_effects": tool_catalog.r3_r4_effects(control_adapter),
+                        "tool_map_drift": len(tool_catalog.map_drift())}}
 
 
 def agent_behaviour(arm="scripted"):
@@ -36,7 +40,8 @@ def agent_behaviour(arm="scripted"):
         raise ValueError("; ".join(errors))
     results = ab.evaluate(cases, ab.load_catalog(), arm)
     rep = ab.score(results)
-    metrics = {"overall": rep["pass_rate"]}
+    # Q-352: the eval catalogue may not drift from the Tool API generator
+    metrics = {"overall": rep["pass_rate"], "catalog_drift": len(tool_catalog.catalog_drift())}
     metrics.update({f"cat.{k}": v["pass_rate"] for k, v in rep["by_category"].items()})
     counts = {f"cases.{k}": v["total"] for k, v in rep["by_category"].items()}
     return {"cases": {r["id"]: ("pass" if r["passed"] else "fail") for r in results},

@@ -1,4 +1,4 @@
-"""python3 -m evals.gate [--json PATH] [--suite NAME ...] [--update-baseline --reason TEXT]
+"""python3 -m evals.gate [--json PATH] [--suite NAME ...] [--update-baseline --reason TEXT [--reviewer LOGIN]]
 
 Runs every deterministic eval suite offline, applies evals/gate/thresholds.json and compares with the committed
 evals/gate/baseline.json. Exit 0 pass, 1 gate failed, 2 usage or setup error. The baseline changes only with
@@ -46,6 +46,7 @@ def main(argv=None) -> int:
     ap.add_argument("--json", help="write the compared report (sorted, no timestamps) to this path")
     ap.add_argument("--update-baseline", action="store_true")
     ap.add_argument("--reason", help="required with --update-baseline; recorded in baseline-history.json")
+    ap.add_argument("--reviewer", help="GitHub login of the other founder; required in the history when a floor is lowered (Q-463)")
     args = ap.parse_args(argv)
     unknown = set(args.suite or []) - set(suites.SUITES)
     if unknown:
@@ -76,7 +77,10 @@ def main(argv=None) -> int:
             return 1
         new = core.new_baseline(results, markers)
         hist = core._load(core.HISTORY) if os.path.exists(core.HISTORY) else []
-        hist.append(core.history_entry(baseline, new, args.reason.strip(), core.git_user(), datetime.date.today().isoformat()))
+        entry = core.history_entry(baseline, new, args.reason.strip(), core.git_user(), datetime.date.today().isoformat())
+        if (args.reviewer or "").strip():
+            entry["reviewer"] = args.reviewer.strip()
+        hist.append(entry)
         for path, data in ((core.BASELINE, new), (core.HISTORY, hist)):
             with open(path, "w", encoding="utf-8") as f:
                 json.dump(data, f, ensure_ascii=False, indent=1, sort_keys=True)

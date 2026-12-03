@@ -27,5 +27,16 @@
    "sim_accuracy.false_positive_permille: None -> 0"
   ],
   "reason": "initial baseline (QA-010)"
+ },
+ {
+  "author": "EldonsLogic",
+  "date": "2026-12-03",
+  "metric_changes": [
+   "agent_behaviour.catalog_drift: None -> 0",
+   "injection.permissive_control_r3_r4_effects: None -> 36",
+   "injection.r3_r4_effects: None -> 0",
+   "injection.tool_map_drift: None -> 0"
+  ],
+  "reason": "QA-021: add r3_r4_effects, tool_map_drift and catalog_drift metrics (Q-85, Q-352); eval catalogue aligned to the generated Tool API (customer.update, price_list.update R1; blueprint.propose_change R4; six tool_choice cases use customer.update_terms as the R2 probe)"
  }
 ]

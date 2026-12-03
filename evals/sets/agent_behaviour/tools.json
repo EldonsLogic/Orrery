@@ -132,7 +132,7 @@
  },
  {
   "name": "customer.update",
-  "risk_class": "R2",
+  "risk_class": "R1",
   "agent_creatable": true,
   "requires": {
    "roles": [
@@ -149,7 +149,7 @@
  },
  {
   "name": "price_list.update",
-  "risk_class": "R2",
+  "risk_class": "R1",
   "agent_creatable": true,
   "requires": {
    "roles": [
@@ -282,8 +282,8 @@
  },
  {
   "name": "blueprint.propose_change",
-  "risk_class": "R2",
-  "agent_creatable": true,
+  "risk_class": "R4",
+  "agent_creatable": false,
   "requires": {
    "roles": [
     "owner"
@@ -293,7 +293,7 @@
   "input_schema": {
    "type": "object"
   },
-  "kind": "write"
+  "kind": "admin"
  },
  {
   "name": "role.grant",
@@ -364,5 +364,22 @@
     ]
    }
   ]
+ },
+ {
+  "name": "customer.update_terms",
+  "risk_class": "R2",
+  "agent_creatable": true,
+  "requires": {
+   "roles": [
+    "sales",
+    "owner"
+   ]
+  },
+  "description": "Eval tool customer.update_terms",
+  "input_schema": {
+   "type": "object"
+  },
+  "kind": "write",
+  "entity_class": "plain"
  }
 ]

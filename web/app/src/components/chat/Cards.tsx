@@ -15,6 +15,17 @@ export function ConfirmCard({ confirm, onAnswer }: { confirm: PendingConfirm; on
       <Stack gap={2}>
         <h2 id="chat-confirm-title" className={styles.cardTitle}>{t('title')}</h2>
         <p>{t('intro', { tool: confirm.tool, risk: confirm.risk })}</p>
+        {/* Structured fields from the service, never parsed out of assistant text (Q-322). */}
+        <dl className={styles.facts} aria-label={t('summary')}>
+          <dt>{t('action')}</dt>
+          <dd dir="auto">{confirm.tool}</dd>
+          {confirm.target ? (
+            <>
+              <dt>{t('target')}</dt>
+              <dd dir="auto">{confirm.target}</dd>
+            </>
+          ) : null}
+        </dl>
         {confirm.changes.length ? (
           <ul className={styles.changes} aria-label={t('changes')}>
             {confirm.changes.map((c, i) => (

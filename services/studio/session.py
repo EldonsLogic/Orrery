@@ -36,6 +36,13 @@ RISK_KEYS = ("total", "maxImpact", "touchesLedgerOrTax", "touchesCompliance", "t
 SECTIONS = ("components", "locations", "entities", "roles", "workflows", "approvals", "reports")
 
 
+def require_sandbox(environment: str, path: str) -> None:
+    """Studio grants approvals itself with synthetic ids, which is only acceptable in sandbox on synthetic data (Q-79).
+    Any other target is refused; production changes go through the human review queue (ADR-0049), never an agent (ADR-0048)."""
+    if environment != "sandbox":
+        raise StudioError(403, "STUDIO-APPROVAL-SANDBOX-ONLY", path)
+
+
 class StudioError(Exception):
     """A refusal with an HTTP status, a stable code and a JSON pointer. Extra keys go into the error object."""
 
@@ -284,6 +291,7 @@ class Session:
         fail_at = body.get("failAtStep")
         if fail_at is not None and (isinstance(fail_at, bool) or not isinstance(fail_at, int) or fail_at < 1):
             raise StudioError(400, "STUDIO-FIELD-TYPE", "/failAtStep")
+        require_sandbox(ENVIRONMENT, "/site")
         with self._lock:
             r = self._compile(self.blueprint)
             if not r.ok:
@@ -323,6 +331,7 @@ class Session:
             return out
 
     def rollback(self) -> dict:
+        require_sandbox(ENVIRONMENT, "/site")
         with self._lock:
             if self.last_applied is None:
                 raise StudioError(409, "STUDIO-ROLLBACK-NOTHING-APPLIED", "/")

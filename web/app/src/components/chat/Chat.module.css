@@ -41,6 +41,9 @@
 .bar { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: calc(var(--space-unit) * 2); }
 .count { font-size: var(--text-caption-size); color: color-mix(in srgb, var(--color-text) 70%, transparent); }
 .hint { margin: 0; font-size: var(--text-small-size); color: color-mix(in srgb, var(--color-text) 70%, transparent); }
+.facts { margin: 0; display: grid; grid-template-columns: max-content 1fr; gap: calc(var(--space-unit) * 1) calc(var(--space-unit) * 3); }
+.facts dt { color: var(--color-text-muted); }
+.facts dd { margin: 0; }
 .changes { margin: 0; padding-inline-start: calc(var(--space-unit) * 3); }
 .cardTitle { margin: 0; font-family: var(--font-heading); font-size: var(--text-h3-size); }
 .typing { display: inline-flex; align-items: center; gap: var(--space-unit); color: color-mix(in srgb, var(--color-text) 70%, transparent); font-size: var(--text-small-size); }

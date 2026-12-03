@@ -1256,6 +1256,9 @@
     "confirm": {
       "title": "أكّد قبل الكتابة",
       "intro": "يريد المساعد تشغيل {tool} (الخطورة {risk}). راجع ما سيتغيّر.",
+      "summary": "ملخص التغيير",
+      "action": "الإجراء",
+      "target": "الهدف",
       "changes": "التغييرات",
       "change": "{field}: من {before} إلى {after}",
       "empty": "فارغ",

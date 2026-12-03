@@ -21,7 +21,7 @@ export type ChatEvent =
   | { type: 'text_end'; messageId: string }
   | { type: 'tool_call'; callId: string; tool: string; risk: RiskClass }
   | { type: 'tool_result'; callId: string; outcome: ToolOutcome }
-  | { type: 'confirm_required'; confirmId: string; tool: string; risk: RiskClass; changes: ReadonlyArray<ChangeLine> }
+  | { type: 'confirm_required'; confirmId: string; tool: string; risk: RiskClass; target?: string; changes: ReadonlyArray<ChangeLine> }
   | { type: 'approval_pending'; approvalId: string; tool: string; risk: RiskClass }
   | { type: 'abstain'; clarifyKey: string }
   | { type: 'run_error'; code: string }
@@ -43,7 +43,7 @@ export interface ChatPort {
 export type ChatRole = 'user' | 'assistant' | 'system';
 export type ChatMessage = { id: string; role: ChatRole; text: string; streaming: boolean };
 export type ActivityStep = { callId: string; tool: string; risk: RiskClass; outcome: ToolOutcome | 'running' };
-export type PendingConfirm = { confirmId: string; tool: string; risk: RiskClass; changes: ReadonlyArray<ChangeLine> };
+export type PendingConfirm = { confirmId: string; tool: string; risk: RiskClass; target?: string; changes: ReadonlyArray<ChangeLine> };
 export type PendingApproval = { approvalId: string; tool: string; risk: RiskClass };
 
 export type ChatState = {

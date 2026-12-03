@@ -74,10 +74,10 @@ Tenant-scoped audit events for the component-request lifecycle (the platform-lev
 |---|---|
 | `component_request.created` | A gap analysis stored a request |
 | `component_request.approved`, `component_request.rejected` | A reviewer decided (the approval record is re-verified by digest before use) |
-| `component_request.superseded` | A later gap-analysis run found the component in the library; `data.superseded_by` is the component id and version. Nobody edits the record |
+| `component_request.superseded` | A later gap-analysis run found the component in the library; data field `superseded_by` is the component id and version. Nobody edits the record |
 
 ### Amendment relationship (0.2.0, Q-308)
-There is no `amended` type. The replacement of a cancelled record is `<entity>.created` with `data.amended_from_id` set to the cancelled record's surrogate subject id (`rec_` plus a ULID). It is never an engine record name (ADR-0016). The mapping from engine record to surrogate id stays internal to the adapter.
+There is no `amended` type. The replacement of a cancelled record is `<entity>.created` with the data field `amended_from_id` set to the cancelled record's surrogate subject id (`rec_` plus a ULID). It is never an engine record name (ADR-0016). The mapping from engine record to surrogate id stays internal to the adapter.
 
 ### Metering events
 Cheap, high-volume, aggregated by Part 5 into usage records.

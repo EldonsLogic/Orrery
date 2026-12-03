@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:platform:contract:blueprint:0.4.0",
+  "$id": "urn:platform:contract:blueprint:0.5.0",
   "version": "0.5.0",
   "title": "Blueprint",
   "description": "Contract 1. The typed, versioned description of one tenant's business: entities, workflows, roles, approvals, reports, integrations, compliance, i18n, branding. The Blueprint is configuration, never code. Cross-reference rules that JSON Schema cannot express (ids resolve, locales covered, contrast passes) are enforced by the Blueprint validator in Part 2 and listed in x-validator-rules.",
@@ -551,6 +551,9 @@
       "type": "object",
       "required": ["field", "op"],
       "additionalProperties": false,
+      "not": { "required": ["value", "money"] },
+      "if": { "required": ["money"] },
+      "then": { "properties": { "op": { "enum": ["eq", "neq", "gt", "gte", "lt", "lte"] } } },
       "properties": {
         "field": { "type": "string", "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)?$", "description": "Field id on the entity, or a related field as relation.field." },
         "op": { "enum": ["eq", "neq", "gt", "gte", "lt", "lte", "in", "not_in", "is_set", "is_not_set"] },

@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:platform:contract:component-manifest:0.2.0",
+  "$id": "urn:platform:contract:component-manifest:0.3.0",
   "version": "0.3.0",
   "title": "Component manifest",
   "description": "Contract 2. Every component in the library ships a manifest.json that validates against this schema. The compiler resolves Blueprint component bindings against manifests; the registry refuses to publish a component whose manifest is invalid or whose certification evidence is missing. See docs/architecture/component-library.md.",
@@ -233,7 +233,7 @@
       "additionalProperties": false,
       "description": "Optional (ADR-0084, Q-180). What the component code may reach. The static analyser compares the code with this list and anything undeclared fails (SEC-010). A manifest without the block declares nothing, so any network, secret or file use fails.",
       "properties": {
-        "networkHosts": { "type": "array", "uniqueItems": true, "maxItems": 50, "items": { "type": "string", "pattern": "^[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?$", "description": "Exact lower-case host name, no scheme, port or wildcard." } },
+        "networkHosts": { "type": "array", "uniqueItems": true, "maxItems": 50, "items": { "type": "string", "maxLength": 253, "pattern": "^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,63}$", "description": "Exact lower-case multi-label DNS host name with an alphabetic top-level label, no scheme, port, wildcard, IP literal or localhost." } },
         "secrets": { "type": "array", "uniqueItems": true, "maxItems": 50, "items": { "type": "string", "pattern": "^[a-z][a-z0-9_]{0,63}$", "description": "Secret slot ids the component may read, never values." } },
         "filesystem": { "enum": ["none", "package_read_only", "temp_scratch"], "default": "none", "description": "none, read of the component's own package files, or a per-run temporary scratch area." }
       }

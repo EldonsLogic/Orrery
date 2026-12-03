@@ -144,6 +144,105 @@
           "maxLength": 256
         }
       }
+    },
+    "memory_audit": {
+      "type": "object",
+      "properties": {
+        "memory_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "reason_code": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "content": false,
+        "text": false,
+        "value": false
+      }
+    },
+    "chat_message": {
+      "type": "object",
+      "properties": {
+        "hash": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "length": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "body": false,
+        "content": false,
+        "text": false,
+        "message": false
+      },
+      "required": [
+        "hash",
+        "length"
+      ]
+    },
+    "chat_rate_limited": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "retry_after_s": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "kind",
+        "reason",
+        "retry_after_s"
+      ]
+    },
+    "component_request_event": {
+      "type": "object",
+      "properties": {
+        "request_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "record_digest": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "reason_code": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "superseded_by": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "text": false,
+        "content": false
+      },
+      "required": [
+        "request_id",
+        "record_digest"
+      ]
     }
   }
 }

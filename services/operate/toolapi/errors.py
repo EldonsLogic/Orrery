@@ -145,8 +145,8 @@ def render_message(error: dict, locale: str, catalog: dict) -> str:
     """Customer text for an error. Only catalog text is used; params are cleaned and escaped; falls back to English."""
     domain = error.get("domain") if isinstance(error, dict) else None
     entry = _entry(catalog, domain.get("code")) if isinstance(domain, dict) else None
-    if entry is None:
-        return ""  # caller renders the top-level message_key from its own i18n table
+    if entry is None or entry["class"] == "chat":
+        return ""  # chat-level codes are never a Tool API domain block; caller renders the top-level message_key from its own i18n table
     text = entry["messages"].get(locale) or entry["messages"]["en"]
     params = domain.get("params") if isinstance(domain.get("params"), dict) else {}
     slots = entry["params"]

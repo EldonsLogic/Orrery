@@ -10,6 +10,7 @@
   "build",
   "chat",
   "component",
+  "component_request",
   "data",
   "document",
   "engine",
@@ -541,6 +542,132 @@
    "requires_trace": false,
    "data_schema": "data.platform.schema.json#/$defs/engine_event",
    "assumed": "kind platform added; not one of the four kinds in the brief"
+  },
+  "memory.read": {
+   "schema_version": 1,
+   "data_class": "personal",
+   "kind": "agent",
+   "scope": "tenant",
+   "requires_trace": false,
+   "data_schema": "data.agent.schema.json#/$defs/memory_audit",
+   "assumed": "events.md 0.2.0 Q-262/Q-390; personal class and trace not required are assumptions (no model need take part)"
+  },
+  "memory.listed": {
+   "schema_version": 1,
+   "data_class": "personal",
+   "kind": "agent",
+   "scope": "tenant",
+   "requires_trace": false,
+   "data_schema": "data.agent.schema.json#/$defs/memory_audit",
+   "assumed": "events.md 0.2.0 Q-262/Q-390; personal class and trace not required are assumptions (no model need take part)"
+  },
+  "memory.confirmed": {
+   "schema_version": 1,
+   "data_class": "personal",
+   "kind": "agent",
+   "scope": "tenant",
+   "requires_trace": false,
+   "data_schema": "data.agent.schema.json#/$defs/memory_audit",
+   "assumed": "events.md 0.2.0 Q-262/Q-390; personal class and trace not required are assumptions (no model need take part)"
+  },
+  "memory.deleted": {
+   "schema_version": 1,
+   "data_class": "personal",
+   "kind": "agent",
+   "scope": "tenant",
+   "requires_trace": false,
+   "data_schema": "data.agent.schema.json#/$defs/memory_audit",
+   "assumed": "events.md 0.2.0 Q-262/Q-390; personal class and trace not required are assumptions (no model need take part)"
+  },
+  "memory.erased": {
+   "schema_version": 1,
+   "data_class": "personal",
+   "kind": "agent",
+   "scope": "tenant",
+   "requires_trace": false,
+   "data_schema": "data.agent.schema.json#/$defs/memory_audit",
+   "assumed": "events.md 0.2.0 Q-262/Q-390; personal class and trace not required are assumptions (no model need take part)"
+  },
+  "memory.tenant_erased": {
+   "schema_version": 1,
+   "data_class": "personal",
+   "kind": "agent",
+   "scope": "tenant",
+   "requires_trace": false,
+   "data_schema": "data.agent.schema.json#/$defs/memory_audit",
+   "assumed": "events.md 0.2.0 Q-262/Q-390; personal class and trace not required are assumptions (no model need take part)"
+  },
+  "memory.write_quarantined": {
+   "schema_version": 1,
+   "data_class": "personal",
+   "kind": "agent",
+   "scope": "tenant",
+   "requires_trace": false,
+   "data_schema": "data.agent.schema.json#/$defs/memory_audit",
+   "assumed": "events.md 0.2.0 Q-390; personal class and trace not required are assumptions"
+  },
+  "chat.message_received": {
+   "schema_version": 1,
+   "data_class": "operational",
+   "kind": "agent",
+   "scope": "tenant",
+   "requires_trace": false,
+   "data_schema": "data.agent.schema.json#/$defs/chat_message",
+   "assumed": "hash and length only, never the body (events.md); trace not required is an assumption"
+  },
+  "chat.message_sent": {
+   "schema_version": 1,
+   "data_class": "operational",
+   "kind": "agent",
+   "scope": "tenant",
+   "requires_trace": false,
+   "data_schema": "data.agent.schema.json#/$defs/chat_message",
+   "assumed": "hash and length only, never the body (events.md); trace not required is an assumption"
+  },
+  "chat.rate_limited": {
+   "schema_version": 1,
+   "data_class": "operational",
+   "kind": "agent",
+   "scope": "tenant",
+   "requires_trace": false,
+   "data_schema": "data.agent.schema.json#/$defs/chat_rate_limited",
+   "assumed": "events.md 0.2.0; trace not required is an assumption"
+  },
+  "component_request.created": {
+   "schema_version": 1,
+   "data_class": "business",
+   "kind": "audit",
+   "scope": "tenant",
+   "requires_trace": false,
+   "data_schema": "data.agent.schema.json#/$defs/component_request_event",
+   "assumed": "events.md 0.2.0 Q-424; tenant audit event, ids and digests only"
+  },
+  "component_request.approved": {
+   "schema_version": 1,
+   "data_class": "business",
+   "kind": "audit",
+   "scope": "tenant",
+   "requires_trace": false,
+   "data_schema": "data.agent.schema.json#/$defs/component_request_event",
+   "assumed": "events.md 0.2.0 Q-424; tenant audit event, ids and digests only"
+  },
+  "component_request.rejected": {
+   "schema_version": 1,
+   "data_class": "business",
+   "kind": "audit",
+   "scope": "tenant",
+   "requires_trace": false,
+   "data_schema": "data.agent.schema.json#/$defs/component_request_event",
+   "assumed": "events.md 0.2.0 Q-424; tenant audit event, ids and digests only"
+  },
+  "component_request.superseded": {
+   "schema_version": 1,
+   "data_class": "business",
+   "kind": "audit",
+   "scope": "tenant",
+   "requires_trace": false,
+   "data_schema": "data.agent.schema.json#/$defs/component_request_event",
+   "assumed": "events.md 0.2.0 Q-424; tenant audit event, ids and digests only"
   }
  }
 }

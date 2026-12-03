@@ -60,6 +60,12 @@ DATA = {
     "chat.turn_completed": {"mode": "ask", "latency_ms": 900, "input_tokens": 10, "output_tokens": 20},
     "memory.written": {"memory_id": "m_1"}, "memory.expired": {"memory_id": "m_1"},
     "eval.regression_detected": {"suite": "s1"},
+    "chat.message_received": {"hash": "h1", "length": 12}, "chat.message_sent": {"hash": "h2", "length": 30},
+    "chat.rate_limited": {"kind": "turn", "reason": "burst", "retry_after_s": 5},
+    "component_request.created": {"request_id": "cr_1", "record_digest": "d1"},
+    "component_request.approved": {"request_id": "cr_1", "record_digest": "d1"},
+    "component_request.rejected": {"request_id": "cr_1", "record_digest": "d1", "reason_code": "r1"},
+    "component_request.superseded": {"request_id": "cr_1", "record_digest": "d1", "superseded_by": "cmp_x@1.0.0"},
     "meter.ai_usage": {"model_id": "model_x", "tier": "mid", "input_tokens": 1, "output_tokens": 2,
                        "cached_tokens": 0, "cost_micro_usd": 5, "purpose": "chat", "agent_id": None},
     "meter.active_user": {"user_id": "u_1", "day": "2026-01-01"},
@@ -68,6 +74,8 @@ DATA = {
     "meter.connector_run": {"connector_id": "c1", "rows": 3, "bytes": 4, "tier": "t1"},
     "meter.simulation_run": {"records_replayed": 100, "duration_ms": 50},
 }
+for _t in ("read", "listed", "confirmed", "deleted", "erased", "tenant_erased", "write_quarantined"):
+    DATA[f"memory.{_t}"] = {"count": 1}
 # families that share a sample
 for _t in ("changed", "asset_uploaded", "asset_rejected"):
     DATA[f"branding.{_t}"] = {}

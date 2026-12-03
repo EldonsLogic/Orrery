@@ -13,5 +13,7 @@
     "name": "Sesh",
     "use": "the name of Seshna's AI assistant in the product and in marketing (ADR-0082)"
   },
-  "productNamesStatus": "Seshat and Sesh adopted by Eldon 2026-11-27 (ADR-0082); trademark search pending, as for Seshna"
+  "productNamesStatus": "Seshat and Sesh adopted by Eldon 2026-11-27 (ADR-0082); trademark search pending, as for Seshna",
+  "socialHandle": "@getseshna",
+  "publicEmail": "hello@seshna.com"
 }

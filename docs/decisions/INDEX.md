@@ -8,7 +8,7 @@ One file per architecture, security, contract or product-shaping decision. Copy 
 | ADR | Title | Status |
 |---|---|---|
 | [ADR-0001-working-codename.md](ADR-0001-working-codename.md) | Working codename Orrery, not cleared | Accepted; superseded by ADR-0066 (working-name rule) |
-| [ADR-0002-seed-engine-frappe-erpnext.md](ADR-0002-seed-engine-frappe-erpnext.md) | Seed engine is Frappe + ERPNext, behind an adapter | Accepted |
+| [ADR-0002-seed-engine-frappe-erpnext.md](ADR-0002-seed-engine-frappe-erpnext.md) | Seed engine is Frappe + ERPNext, behind an adapter | Accepted; line 19 (counsel reviews the GPL boundary) to be superseded by ADR-0074 (research plus narrow counsel opinion) once accepted |
 | [ADR-0003-five-parts-four-contracts.md](ADR-0003-five-parts-four-contracts.md) | Five parts and four contracts | Accepted |
 | [ADR-0004-one-chat-role-based-views.md](ADR-0004-one-chat-role-based-views.md) | One chat, anyone chats, role-based views | Accepted |
 | [ADR-0005-human-review-gate-free-first.md](ADR-0005-human-review-gate-free-first.md) | Human review gate for first clients; free-first with entitlements built in | Accepted |
@@ -60,11 +60,11 @@ One file per architecture, security, contract or product-shaping decision. Copy 
 | [ADR-0051-adapter-role-and-state-namespacing.md](ADR-0051-adapter-role-and-state-namespacing.md) | Adapter-owned engine roles and workflow states carry a reserved prefix, collisions are refused, role.upsert writes the mapped grants | Proposed |
 | [ADR-0052-isolated-browser-runner-placement.md](ADR-0052-isolated-browser-runner-placement.md) | Isolated browser runner placement (Tier 5 connector) | Proposed |
 | [ADR-0053-model-gateway.md](ADR-0053-model-gateway.md) | Model gateway home, routing, budgets, caching and residency (PLT-009); original author Eldon (#232) | Proposed |
-| [ADR-0057-compiler-and-studio-design-confirmations.md](ADR-0057-compiler-and-studio-design-confirmations.md) | Compiler, token-resolver and Studio design confirmations from open questions | Accepted |
-| [ADR-0056-golden-path-mapping-gaps.md](ADR-0056-golden-path-mapping-gaps.md) | Golden-path engine mapping: complete unmapped list, computed fields engine-authoritative | Proposed |
 | [ADR-0054-model-call-contract.md](ADR-0054-model-call-contract.md) | Model-call interface contract | Proposed |
-| [ADR-0058-design-confirmations-batch-2.md](ADR-0058-design-confirmations-batch-2.md) | Design confirmations batch 2: compiler scope, connector refusals, fonts, Tool API risk | Accepted |
 | [ADR-0055-purchasing-engine-mapping.md](ADR-0055-purchasing-engine-mapping.md) | Purchasing and price-list engine mapping (contract 0.2.0) | Proposed |
+| [ADR-0056-golden-path-mapping-gaps.md](ADR-0056-golden-path-mapping-gaps.md) | Golden-path engine mapping: complete unmapped list, computed fields engine-authoritative | Proposed |
+| [ADR-0057-compiler-and-studio-design-confirmations.md](ADR-0057-compiler-and-studio-design-confirmations.md) | Compiler, token-resolver and Studio design confirmations from open questions | Accepted |
+| [ADR-0058-design-confirmations-batch-2.md](ADR-0058-design-confirmations-batch-2.md) | Design confirmations batch 2: compiler scope, connector refusals, fonts, Tool API risk | Accepted |
 | [ADR-0059-draft-country-packs-in-sandbox.md](ADR-0059-draft-country-packs-in-sandbox.md) | Draft country packs may run in sandbox and test (synthetic data only); partly supersedes ADR-0034 | Accepted |
 | [ADR-0060-role-assignments-in-regional-store.md](ADR-0060-role-assignments-in-regional-store.md) | Role assignments live in a regional store outside the tenant site, under the security conditions of the GOV-066 review; supersedes ADR-0007 item 9 | Accepted |
 | [ADR-0063-country-pack-certification-record.md](ADR-0063-country-pack-certification-record.md) | Country pack certification records: market accountant sign-off, one founder, matching manifest and named reviewer (CMP-035, Q-560); amends ADR-0059 Decision 2's production requirements | Accepted |
@@ -76,6 +76,8 @@ One file per architecture, security, contract or product-shaping decision. Copy 
 | [ADR-0071-country-pack-store-and-signed-loader.md](ADR-0071-country-pack-store-and-signed-loader.md) | Country pack loader reads signed, published pack versions from the pack store, pinned per tenant, fail closed (CMP-039); interface with CMP-038; proposes the production path that ADR-0059, ADR-0063 and ADR-0067 lead to | Proposed |
 | [ADR-0072-derived-reorder-step.md](ADR-0072-derived-reorder-step.md) | Derived reorder step: `sourceOps` empty, `derivedFrom` names the add or remove ops it reconciles; compiled-artifact schema 0.2.0 (BPL-045, Q-627) | Proposed |
 | [ADR-0073-change-engine-tenant-identity-from-durable-config.md](ADR-0073-change-engine-tenant-identity-from-durable-config.md) | Change engine tenant identity from a durable site binding, and a dedicated deployment connection (CE-SEC-011 slice 2) | Proposed |
+| [ADR-0074-gpl-boundary-research-and-narrow-counsel.md](ADR-0074-gpl-boundary-research-and-narrow-counsel.md) | GPL boundary for SaaS-only delivery answered by research plus a narrow counsel opinion on uncertainties 3 to 6 and the cited statute texts (option C), with its rules enforced; counsel before anything that conveys a copy (LEG-006) | Proposed |
 | [ADR-0076-phase-1-module-scope.md](ADR-0076-phase-1-module-scope.md) | Phase-1 full module suite: Egypt and Qatar first, Saudi Arabia and the UAE one notch behind and excluded from the sold scope until their release criteria pass; signed capability matrix; HRMS as employee master on a GPL dependency; payroll our own service; licence allow-list in CI (GOV-078) | Proposed |
 | [ADR-0077-payments-connector-bring-your-own-gateway.md](ADR-0077-payments-connector-bring-your-own-gateway.md) | Payments connector: bring your own gateway, hosted checkout only, no card data, per-tenant credentials, verified idempotent webhooks, refunds and voids R4 (DSC-021) | Proposed |
 | [ADR-0078-messaging-and-sms-connector.md](ADR-0078-messaging-and-sms-connector.md) | Messaging and SMS connector: one conversation model for WhatsApp, Instagram, Messenger plus SMS; untrusted inbound, drafts by default, opt-in auto-reply gated on an action-policy row, consent per contact and country (DSC-022) | Proposed |
+| [ADR-0083-in-process-app-licence-gpl-3-or-later.md](ADR-0083-in-process-app-licence-gpl-3-or-later.md) | Our in-process engine apps are labelled GPL-3.0-or-later and kept thin; a label only until the IP assignment closes (LEG-021) | Proposed |

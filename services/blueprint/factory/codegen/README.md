@@ -22,4 +22,4 @@ The text scans are a backstop, not a proof: a determined model can write unsafe 
 
 Codes `FGN-001..013` in `codes.py` (stable, never renumber).
 
-Run: `cd services && uv run --no-project --with pytest --with jsonschema --with "pydantic>=2" --with hijridate==2.6.0 python -W ignore -m pytest blueprint/factory/codegen/tests -q -p no:cacheprovider`
+Run: `cd services && uv run --no-project --with pytest --with jsonschema --with "pydantic>=2" --with hijridate==2.6.0 python -W ignore -m pytest blueprint/tests/factory_codegen -q -p no:cacheprovider`

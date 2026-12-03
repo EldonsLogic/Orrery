@@ -2,7 +2,7 @@ import copy
 import json
 
 import pytest
-from conftest import CALLER, GOOD, T0, T1, T2, T3, AGENT, CLERK, REVIEWER, ask, build, gap, reply_of
+from codegen_support import CALLER, GOOD, T0, T1, T2, T3, AGENT, CLERK, REVIEWER, ask, build, gap, reply_of
 
 from factory import check
 from factory.codegen import codes, generate

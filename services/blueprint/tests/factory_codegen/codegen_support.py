@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-BP = Path(__file__).resolve().parents[3]
+BP = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(BP))
 sys.path.insert(0, str(BP / "tests" / "component_request"))      # cr_support: the real BPL-016 pipeline and fakes
 sys.path.insert(0, str(BP.parent / "operate" / "runtime"))       # the PLT-026 fake model port

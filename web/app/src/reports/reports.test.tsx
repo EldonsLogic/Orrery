@@ -1,0 +1,109 @@
+// WEB-006: server-render the screens in rtl and ltr (same approach as shell.test.tsx; no jsdom) plus model checks.
+import { describe, expect, it } from 'vitest';
+import { renderToString } from 'react-dom/server';
+import { NextIntlClientProvider } from 'next-intl';
+import type { ReactElement } from 'react';
+import { messages } from '../i18n';
+import { ReportsMessages, ReportsView, ResultView } from '../components/reports/ReportsView';
+import { fakePort, fixtureCurrency, fixtureDefinitions, fixturePeriods, INJECTION } from './fixture';
+import { figureText } from './format';
+import { reportMessages } from './messages';
+import type { ReportResult } from './types';
+
+const keys = (o: unknown, p = ''): string[] =>
+  Object.entries(o as Record<string, unknown>).flatMap(([k, v]) => (typeof v === 'object' && v !== null ? keys(v, `${p}${k}.`) : [`${p}${k}`]));
+const at = (o: unknown, path: string) => path.split('.').reduce<unknown>((a, k) => (a as Record<string, unknown> | undefined)?.[k], o);
+
+const render = (node: ReactElement, locale: 'ar' | 'en') =>
+  renderToString(
+    <div dir={locale === 'ar' ? 'rtl' : 'ltr'}>
+      <NextIntlClientProvider locale={locale} messages={messages[locale]} timeZone="UTC">
+        <ReportsMessages>{node}</ReportsMessages>
+      </NextIntlClientProvider>
+    </div>,
+  );
+
+const params = { period: '2026-11', as_of: '2026-11-30', currency: fixtureCurrency };
+const run = async (id: string, roles = ['owner']) => {
+  const a = await fakePort(roles).run(id, params);
+  if (!a.ok) throw new Error(a.code);
+  return a.result;
+};
+
+describe('report catalogue', () => {
+  it('has the same keys in ar and en and no empty strings', () => {
+    expect(keys(reportMessages.ar).sort()).toEqual(keys(reportMessages.en).sort());
+    for (const l of ['ar', 'en'] as const) expect(JSON.stringify(reportMessages[l])).not.toContain('""');
+  });
+  it('has a plain sentence for every builder refusal code and no code shown in it', () => {
+    for (const c of ['RPT-001', 'RPT-002', 'RPT-003', 'RPT-004', 'RPT-005', 'RPT-007'])
+      for (const l of ['ar', 'en'] as const) expect(String(at(reportMessages[l], `errors.${c}`))).not.toMatch(/RPT/);
+  });
+  it('labels every fixture figure in both languages and never names the engine', async () => {
+    for (const d of fixtureDefinitions)
+      for (const r of (await run(d.id)).rows) for (const l of ['ar', 'en'] as const) expect(typeof at(reportMessages[l], r.label_key)).toBe('string');
+    const word = new RegExp(['fra', 'ppe|erp', 'next'].join(''), 'i');
+    expect(JSON.stringify(reportMessages)).not.toMatch(word);
+  });
+});
+
+describe('fake port', () => {
+  it('lists only reports the caller role may see and refuses the rest', async () => {
+    expect((await fakePort(['accountant']).list()).map((d) => d.id)).toEqual(['monthly_sales']);
+    expect(await fakePort(['accountant']).run('owner_dashboard', params)).toEqual({ ok: false, code: 'RPT-005' });
+    expect((await fakePort(['sales_rep']).list())).toEqual([]);
+  });
+  it('answers per period and keeps money as a string', async () => {
+    const r = await run('monthly_sales');
+    expect(r.rows[0].value).toBe('184250.50');
+    expect(await fakePort().run('monthly_sales', { ...params, period: '2000-01' })).toEqual({ ok: false, code: 'RPT-007' });
+  });
+});
+
+describe('formatting', () => {
+  it('keeps every digit of a decimal string and the grouping of the locale', () => {
+    expect(figureText('184250.50', 'en', 'latn')).toBe('184,250.50');
+    expect(figureText('1204000.00', 'ar', 'latn')).toBe('1,204,000.00');
+    expect(figureText('9007199254740993.10', 'en', 'latn')).toBe('9,007,199,254,740,993.10');
+    expect(figureText(42, 'en', 'latn')).toBe('42');
+  });
+});
+
+describe('screens', () => {
+  it('renders the loading state with a heading in Arabic (rtl) and English (ltr)', () => {
+    const ar = render(<ReportsView port={fakePort()} />, 'ar');
+    expect(ar).toContain(reportMessages.ar.title);
+    expect(ar.startsWith('<div dir="rtl"')).toBe(true);
+    expect(render(<ReportsView port={fakePort()} />, 'en')).toContain(reportMessages.en.title);
+    for (const m of ar.matchAll(/style="([^"]*)"/g)) expect(m[1]).not.toMatch(/(?:^|[;\s-])(?:left|right)\s*:|text-align|float/i);
+  });
+  it('shows a report as a table with the computed figures and a dashboard as key figures', async () => {
+    const rep = render(<ResultView result={await run('monthly_sales')} kind="report" />, 'en');
+    expect(rep).toContain('<table');
+    expect(rep).toContain('<caption');
+    expect(rep).toContain('184,250.50');
+    expect(rep).toContain('Sales revenue');
+    expect(rep).toContain('Month of November 2026');
+    const dash = render(<ResultView result={await run('owner_dashboard')} kind="dashboard" />, 'ar');
+    expect(dash).not.toContain('<table');
+    expect(dash).toContain('184,250.50');
+    expect(dash).toContain(reportMessages.ar.kpi.group);
+    expect(dash).toContain('SAR');
+  });
+  it('renders untrusted report names as plain text', async () => {
+    const r: ReportResult = { ...(await run('monthly_sales')), labels: { ar: INJECTION, en: INJECTION } };
+    const out = render(<ResultView result={r} kind="report" />, 'en');
+    expect(out).not.toContain('<img');
+    expect(out).not.toContain('<script');
+    expect(out).toContain('&lt;img');
+  });
+  it('shows an unknown figure as a neutral label, never its key', async () => {
+    const r = await run('monthly_sales');
+    const out = render(<ResultView result={{ ...r, rows: [{ ...r.rows[0], label_key: 'metrics.nope' }] }} kind="report" />, 'en');
+    expect(out).toContain(reportMessages.en.state.unknownLabel);
+    expect(out).not.toContain('metrics.nope');
+  });
+  it('offers the periods of the fixture', () => {
+    expect(fixturePeriods.length).toBeGreaterThan(1);
+  });
+});

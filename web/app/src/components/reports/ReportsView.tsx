@@ -1,0 +1,160 @@
+'use client';
+
+import { useEffect, useId, useState, type ReactNode } from 'react';
+import { NextIntlClientProvider, useLocale, useMessages, useTranslations } from 'next-intl';
+import { Alert, Badge, Button, Card, Select, Spinner, Table } from '../../ui';
+import { dayText, figureText, periodText } from '../../reports/format';
+import { fixtureCurrency, fixturePeriods } from '../../reports/fixture';
+import { reportMessages } from '../../reports/messages';
+import type { Loc, PeriodOption, ReportDefinition, ReportResult, ReportsPort, ResultRow } from '../../reports/types';
+import styles from './Reports.module.css';
+
+const isolate = (v: string): string => `⁨${v}⁩`; // untrusted text must not reorder what is around it
+
+/** Merges the report catalogue under `reports` on top of the app catalogue. */
+export function ReportsMessages({ children }: { children: ReactNode }) {
+  const locale = useLocale() as 'ar' | 'en';
+  const outer = useMessages();
+  return (
+    <NextIntlClientProvider locale={locale} messages={{ ...outer, reports: reportMessages[locale] }} timeZone="UTC">
+      {children}
+    </NextIntlClientProvider>
+  );
+}
+
+/** One computed result: key-figure tiles for dashboards and non-table displays, a table for the rest. */
+export function ResultView({ result: res, kind }: { result: ReportResult; kind: ReportDefinition['kind'] }) {
+  const t = useTranslations('reports');
+  const locale = useLocale();
+  const name = (l: Loc) => isolate(locale === 'ar' ? l.ar || l.en : l.en || l.ar);
+  const label = (r: ResultRow) => (t.has(r.label_key) ? t(r.label_key) : t('state.unknownLabel'));
+  const money = (r: ResultRow) => (
+    <bdi dir="ltr">
+      {r.currency ? <span className={styles.cur}>{r.currency}</span> : null}
+      {figureText(r.value, locale, 'latn')}
+    </bdi>
+  );
+  const basis = (r: ResultRow) => (r.params.period ? t('basis.period', { date: periodText(r.params.period, locale) }) : r.params.as_of ? t('basis.asOf', { date: dayText(r.params.as_of, locale) }) : '');
+
+  const tiles = res.rows.filter((r) => kind === 'dashboard' || r.display !== 'table');
+  const tableRows = res.rows.filter((r) => !tiles.includes(r));
+  return (
+    <>
+      {tiles.length > 0 && (
+        <section aria-label={t('kpi.group')}>
+          <ul className={styles.tiles}>
+            {tiles.map((r) => (
+              <li key={r.metric_id}>
+                <Card className={styles.tile}>
+                  <h3 className={styles.muted}>{label(r)}</h3>
+                  <p className={styles.figure}>{money(r)}</p>
+                  <p className={styles.muted}>{basis(r)}</p>
+                </Card>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+      {tableRows.length > 0 && (
+        <Table
+          caption={t('table.caption', { name: name(res.labels) })}
+          columns={[
+            { key: 'metric', header: t('table.metric'), rowHeader: true, render: (r: ResultRow) => label(r) },
+            { key: 'value', header: t('table.value'), numeric: true, render: (r: ResultRow) => money(r) },
+            { key: 'basis', header: t('table.basis'), render: (r: ResultRow) => basis(r) },
+          ]}
+          rows={tableRows as unknown as Array<ResultRow & Record<string, unknown>>}
+          rowKey={(r) => r.metric_id}
+        />
+      )}
+    </>
+  );
+}
+
+type State = { kind: 'loading' } | { kind: 'ready'; result: ReportResult } | { kind: 'error'; code: string };
+
+/**
+ * Reports and dashboards (WEB-006) over the OPR-008 report builder's view model. Port-based: every figure is read from
+ * the result as given (money is a string) and only formatted for display. Report labels come from a model, so they are
+ * plain text children. Line, bar and pie metrics have a single value in v0 (no dimensions), so they show as key figures.
+ */
+export function ReportsView(props: { port: ReportsPort; periods?: ReadonlyArray<PeriodOption>; currency?: string; notice?: string }) {
+  const { port, periods = fixturePeriods, currency = fixtureCurrency, notice } = props;
+  const t = useTranslations('reports');
+  const locale = useLocale();
+  const [defs, setDefs] = useState<ReadonlyArray<ReportDefinition> | null>(null);
+  const [selected, setSelected] = useState<string | null>(null);
+  const [period, setPeriod] = useState(periods[0].period);
+  const [state, setState] = useState<State>({ kind: 'loading' });
+  const [attempt, setAttempt] = useState(0);
+  const periodId = useId();
+
+  useEffect(() => {
+    let live = true;
+    port.list().then((d) => { if (live) { setDefs(d); setSelected((s) => s ?? d[0]?.id ?? null); } });
+    return () => { live = false; };
+  }, [port]);
+
+  useEffect(() => {
+    if (!selected) return;
+    let live = true; // a late answer for an earlier choice must not replace the current one
+    setState({ kind: 'loading' });
+    const p = periods.find((x) => x.period === period) ?? periods[0];
+    port.run(selected, { period: p.period, as_of: p.as_of, currency }).then((a) => {
+      if (live) setState(a.ok ? { kind: 'ready', result: a.result } : { kind: 'error', code: a.code });
+    });
+    return () => { live = false; };
+  }, [port, selected, period, periods, currency, attempt]);
+
+  const name = (l: Loc) => isolate(locale === 'ar' ? l.ar || l.en : l.en || l.ar);
+
+  const body = () => {
+    if (state.kind === 'loading') return <p role="status" className={styles.muted}><Spinner /> {t('state.loading')}</p>;
+    if (state.kind === 'error') {
+      const known = t.has(`errors.${state.code}`);
+      return (
+        <Alert tone="danger" title={t('errors.title')}>
+          <p>{t(known ? `errors.${state.code}` : 'errors.other')}</p>
+          <Button variant="secondary" onClick={() => setAttempt((n) => n + 1)}>{t('state.retry')}</Button>
+        </Alert>
+      );
+    }
+    return <ResultView result={state.result} kind={defs?.find((d) => d.id === state.result.report_id)?.kind ?? 'report'} />;
+  };
+
+  return (
+    <section className={styles.page} aria-labelledby="reports-title">
+      {notice ? <Alert tone="info" title={notice} /> : null}
+      <div className={styles.title}>
+        <h1 id="reports-title">{t('title')}</h1>
+        <p className={styles.muted}>{t('intro')}</p>
+      </div>
+      {defs && defs.length === 0 ? (
+        <Alert tone="info" title={t('list.empty')} />
+      ) : (
+        <div className={styles.layout}>
+          <nav aria-label={t('list.label')}>
+            <ul className={styles.list}>
+              {(defs ?? []).map((d) => (
+                <li key={d.id}>
+                  <button type="button" className={styles.pick} aria-current={d.id === selected} onClick={() => setSelected(d.id)}>
+                    <span>{name(d.labels)}</span>
+                    <Badge>{t(`list.kind.${d.kind}`)}</Badge>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </nav>
+          <div className={styles.main} aria-live="polite">
+            <div className={styles.head}>
+              <Select id={periodId} label={t('controls.period')} value={period} onChange={(e) => setPeriod(e.target.value)}>
+                {periods.map((p) => <option key={p.period} value={p.period}>{periodText(p.period, locale)}</option>)}
+              </Select>
+            </div>
+            {body()}
+          </div>
+        </div>
+      )}
+    </section>
+  );
+}

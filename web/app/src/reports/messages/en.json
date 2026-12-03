@@ -1,0 +1,54 @@
+{
+  "title": "Reports and dashboards",
+  "intro": "Figures come from your business records. They are calculated by the platform, not written by the assistant.",
+  "sampleNotice": "Sample data. These screens are not connected to your records yet.",
+  "list": {
+    "label": "Reports",
+    "kind": {
+      "report": "Report",
+      "dashboard": "Dashboard"
+    },
+    "empty": "No reports are available for your role."
+  },
+  "controls": {
+    "period": "Period",
+    "currency": "Currency"
+  },
+  "table": {
+    "caption": "Figures in {name}",
+    "metric": "Figure",
+    "value": "Value",
+    "basis": "Based on"
+  },
+  "basis": {
+    "period": "Month of {date}",
+    "asOf": "As of {date}"
+  },
+  "metrics": {
+    "sales": {
+      "revenue": "Sales revenue",
+      "order_count": "Number of sales orders"
+    },
+    "finance": {
+      "receivables_outstanding": "Receivables outstanding"
+    }
+  },
+  "kpi": {
+    "group": "Key figures"
+  },
+  "state": {
+    "loading": "Loading the report",
+    "retry": "Try again",
+    "unknownLabel": "Unnamed figure"
+  },
+  "errors": {
+    "title": "This report could not be shown",
+    "RPT-001": "The report definition is not valid. Ask for it to be redrafted.",
+    "RPT-002": "No figures are available to you yet, so a report cannot be built.",
+    "RPT-003": "This report uses a figure that no longer exists.",
+    "RPT-004": "This report uses a figure your role is not allowed to see.",
+    "RPT-005": "Your role is not allowed to open this report.",
+    "RPT-007": "The figures for this period are not available right now. Choose another period or try again.",
+    "other": "Something went wrong. Try again, or come back later."
+  }
+}

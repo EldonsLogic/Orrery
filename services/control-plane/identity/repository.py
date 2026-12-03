@@ -32,6 +32,9 @@ class Repository(ABC):
     @abstractmethod
     def put_staff(self, staff: StaffIdentity) -> None: ...
     @abstractmethod
+    def staff_by_channel(self, channel) -> tuple:
+        """Ids of staff whose verified channels include this normalised channel (Q-444)."""
+    @abstractmethod
     def get_tenant(self, tenant_id: str) -> Optional[TenantState]: ...
     @abstractmethod
     def put_tenant(self, tenant: TenantState) -> None: ...
@@ -115,6 +118,10 @@ class InMemoryRepository(Repository):
 
     def put_staff(self, staff):
         self._staff[staff.staff_id] = staff
+
+    def staff_by_channel(self, channel):
+        return tuple(sorted(s.staff_id for s in self._staff.values()
+                            if channel in {c.normalised() for c in s.verified_channels}))
 
     def get_tenant(self, tenant_id):
         return self._tenants.get(tenant_id)

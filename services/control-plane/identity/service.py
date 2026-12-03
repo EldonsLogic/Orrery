@@ -11,15 +11,17 @@ from dataclasses import replace
 
 from .audit import ALLOW, DENY, AuditLog
 from .errors import IdentityError
-from .models import (OPEN_TENANT, Clock, Membership, MembershipStatus, Realm,
-                     RefreshRecord, TenantStatus, TokenPair)
+from .models import (OPEN_TENANT, Channel, Clock, Membership, MembershipStatus,
+                     PrincipalKind, Realm, RefreshRecord, TenantStatus, TokenPair)
 from .policy import RoleInfo, is_owner, mfa_required, resolve_roles, role_requires_mfa
 from .repository import Repository
-from .tokens import AccessClaims, RealmConfig, check_live, decode, encode
+from .tokens import MAX_TTL, AccessClaims, RealmConfig, check_live, decode, encode
 
 DEFAULT_REFRESH_TTL = 12 * 3600
 MAX_SESSION_AGE = 7 * 24 * 3600  # a refresh family never outlives this after sign-in
 REVOKE_REASONS = frozenset({"compromise", "logout", "admin"})
+SERVICE_ROLES = frozenset({"evidence_reader", "hold_issuer"})  # Q-490: all a service may hold
+RESTRICTED_STAFF_ROLE = "platform_admin"  # guards staff links and the founder flag (Q-450)
 STEP_UP_MAX_AGE = 300  # admin-kind changes need an MFA sign-in this recent (ADR-0007 item 6)
 
 
@@ -33,7 +35,8 @@ def _is_int(v) -> bool:
 
 class IdentityService:
     def __init__(self, *, repo: Repository, customer: RealmConfig, staff: RealmConfig,
-                 roles, audit: AuditLog, clock: Clock, refresh_ttl: int = DEFAULT_REFRESH_TTL):
+                 roles, audit: AuditLog, clock: Clock, refresh_ttl: int = DEFAULT_REFRESH_TTL,
+                 staff_roles=None):
         if (customer.realm is not Realm.CUSTOMER or staff.realm is not Realm.STAFF
                 or customer.issuer == staff.issuer or customer.audience == staff.audience
                 or not _is_int(refresh_ttl) or not 0 < refresh_ttl <= MAX_SESSION_AGE):
@@ -41,6 +44,9 @@ class IdentityService:
         self.repo, self.customer, self.staff = repo, customer, staff
         self.roles, self.audit, self.clock = roles, audit, clock
         self.refresh_ttl = refresh_ttl
+        # Staff role store: `staff_roles_for(staff_id)` -> frozenset of role names.
+        # None means restricted staff changes are refused (Q-450, fail closed).
+        self.staff_roles = staff_roles
 
     # -- shared helpers -------------------------------------------------
     def now(self) -> int:
@@ -98,23 +104,27 @@ class IdentityService:
                 raise IdentityError("IDN-013")
         return m
 
-    def _mint(self, m: Membership, mfa: bool, auth_time: int, family_id: str, now: int):
+    def _mint(self, m: Membership, mfa: bool, auth_time: int, family_id: str, now: int,
+              session_id: str):
         secret = secrets.token_urlsafe(32)
         expires = min(now + self.refresh_ttl, auth_time + MAX_SESSION_AGE)
         # Stored first and atomically refused if the family was revoked meanwhile,
         # so a rotation racing reuse detection never returns a live pair.
         if not self.repo.put_refresh(RefreshRecord(secret_hash(secret), family_id, m.person_id,
                                                    m.tenant_id, m.session_version, mfa,
-                                                   auth_time, expires)):
+                                                   auth_time, expires, session_id=session_id)):
             raise IdentityError("IDN-021")
         token, exp = encode(self.customer, subject=m.person_id, tenant=m.tenant_id,
                             session_version=m.session_version, mfa_satisfied=mfa,
-                            auth_time=auth_time, now=now)
+                            auth_time=auth_time, now=now, kind=PrincipalKind.HUMAN,
+                            session_id=session_id)
         return TokenPair(token, secret, exp)
 
     def require_step_up(self, claims: AccessClaims) -> None:
         """Fresh MFA sign-in within STEP_UP_MAX_AGE; refresh keeps the old auth_time."""
         check_live(claims, self.now())
+        if claims.kind is not PrincipalKind.HUMAN:  # a service or agent never presents one
+            raise IdentityError("IDN-070")
         if not claims.mfa_satisfied or self.now() - claims.auth_time > STEP_UP_MAX_AGE:
             raise IdentityError("IDN-013")
 
@@ -125,7 +135,8 @@ class IdentityService:
             if not _is_int(auth_time) or auth_time > now or now - auth_time > MAX_SESSION_AGE:
                 raise IdentityError("IDN-008")
             m = self._entry_check(person_id, tenant_id, mfa_satisfied)
-            return self._mint(m, mfa_satisfied is True, auth_time, secrets.token_urlsafe(16), now)
+            return self._mint(m, mfa_satisfied is True, auth_time, secrets.token_urlsafe(16), now,
+                              secrets.token_urlsafe(16))
 
     def verify_customer_token(self, token, tenant_id) -> AccessClaims:
         """`tenant_id` is the tenant this request is for (from the subdomain)."""
@@ -157,7 +168,10 @@ class IdentityService:
             if m.session_version != rec.session_version:
                 self.repo.revoke_family(rec.family_id)
                 raise IdentityError("IDN-009")
-            return self._mint(m, rec.mfa_satisfied, rec.auth_time, rec.family_id, now)
+            if not rec.session_id:  # a record without the stable id is not trusted
+                raise IdentityError("IDN-020")
+            return self._mint(m, rec.mfa_satisfied, rec.auth_time, rec.family_id, now,
+                              rec.session_id)
 
     # -- revocation (internal control-plane calls; callers authorise first) --
     def _bump(self, m: Membership, **changes) -> None:
@@ -256,11 +270,35 @@ class IdentityService:
             staff = self.repo.get_staff(staff_id)
             if staff is None or not staff.active:
                 raise IdentityError("IDN-010")
+            if staff.kind is not PrincipalKind.HUMAN:  # services use issue_service_token
+                raise IdentityError("IDN-070")
             if not (mfa_satisfied is True and staff.mfa_enrolled):
                 raise IdentityError("IDN-013")
             token, exp = encode(self.staff, subject=staff_id, tenant=None,
                                 session_version=staff.session_version, mfa_satisfied=True,
-                                auth_time=auth_time, now=now)
+                                auth_time=auth_time, now=now, kind=PrincipalKind.HUMAN,
+                                session_id=secrets.token_urlsafe(16))
+            return TokenPair(token, None, exp)
+
+    def issue_service_token(self, staff_id, *, workload_verified, auth_time) -> TokenPair:
+        """Staff-realm token for a non-human service (Q-490). `workload_verified` is the
+        outcome of a short-lived workload credential check by the authenticator, never
+        request input. No MFA, no refresh; the token is short-lived and says `service`."""
+        with self.decision("token.issue_service", Realm.STAFF, staff_id, None):
+            now = self.now()
+            if not _is_int(auth_time) or auth_time > now or now - auth_time > MAX_TTL:
+                raise IdentityError("IDN-008")
+            staff = self.repo.get_staff(staff_id)
+            if staff is None or not staff.active:
+                raise IdentityError("IDN-010")
+            if staff.kind is not PrincipalKind.SERVICE:
+                raise IdentityError("IDN-070")
+            if workload_verified is not True:
+                raise IdentityError("IDN-013")
+            token, exp = encode(self.staff, subject=staff_id, tenant=None,
+                                session_version=staff.session_version, mfa_satisfied=False,
+                                auth_time=auth_time, now=now, kind=PrincipalKind.SERVICE,
+                                session_id=secrets.token_urlsafe(16))
             return TokenPair(token, None, exp)
 
     def verify_staff_token(self, token) -> AccessClaims:
@@ -270,7 +308,11 @@ class IdentityService:
             staff = self.repo.get_staff(claims.subject)
             if staff is None or not staff.active:
                 raise IdentityError("IDN-010")
-            if staff.session_version != claims.session_version or not claims.mfa_satisfied:
+            if staff.kind is not claims.kind:
+                raise IdentityError("IDN-070")
+            if staff.session_version != claims.session_version:
+                raise IdentityError("IDN-009")
+            if claims.kind is PrincipalKind.HUMAN and not claims.mfa_satisfied:
                 raise IdentityError("IDN-009")
             return claims
 
@@ -280,3 +322,102 @@ class IdentityService:
             if staff is None:
                 raise IdentityError("IDN-010")
             self.repo.put_staff(replace(staff, session_version=staff.session_version + 1))
+
+    # -- verified kind, staff links, founder, channel lookup (PLT-034) ---------
+    def require_human(self, claims: AccessClaims) -> AccessClaims:
+        """For a human decision (Q-431, Q-450): live claims whose verified kind is
+        human. Services and agents are refused."""
+        check_live(claims, self.now())
+        if claims.kind is not PrincipalKind.HUMAN:
+            raise IdentityError("IDN-070")
+        return claims
+
+    def _restricted_caller(self, caller: AccessClaims):
+        """A live staff human with a fresh MFA step-up and the `platform_admin` role.
+        Refused when no staff role store is configured (fail closed, Q-450)."""
+        self.require_human(caller)
+        if caller.realm is not Realm.STAFF:
+            raise IdentityError("IDN-006")
+        self.require_step_up(caller)
+        me = self.repo.get_staff(caller.subject)
+        if (me is None or not me.active or me.session_version != caller.session_version
+                or me.kind is not PrincipalKind.HUMAN):
+            raise IdentityError("IDN-009")
+        if self.staff_roles is None:
+            raise IdentityError("IDN-071")
+        try:
+            names = self.staff_roles.staff_roles_for(caller.subject)
+        except Exception:
+            raise IdentityError("IDN-071") from None
+        if not isinstance(names, frozenset) or RESTRICTED_STAFF_ROLE not in names:
+            raise IdentityError("IDN-071")
+        return me
+
+    def link_staff(self, caller: AccessClaims, staff_a, staff_b) -> None:
+        """Record that two staff accounts belong to one human (Q-480, Q-456). Symmetric,
+        human-only, audited; callers never supply linkage to the consumers."""
+        with self.decision("staff.link", Realm.STAFF, getattr(caller, "subject", None), None,
+                           f"{staff_a}:{staff_b}"):
+            self._restricted_caller(caller)
+            a, b = self._linkable(staff_a, staff_b)
+            self.repo.put_staff(replace(a, linked_staff_ids=a.linked_staff_ids | {b.staff_id}))
+            self.repo.put_staff(replace(b, linked_staff_ids=b.linked_staff_ids | {a.staff_id}))
+
+    def unlink_staff(self, caller: AccessClaims, staff_a, staff_b) -> None:
+        with self.decision("staff.unlink", Realm.STAFF, getattr(caller, "subject", None), None,
+                           f"{staff_a}:{staff_b}"):
+            self._restricted_caller(caller)
+            a, b = self._linkable(staff_a, staff_b)
+            self.repo.put_staff(replace(a, linked_staff_ids=a.linked_staff_ids - {b.staff_id}))
+            self.repo.put_staff(replace(b, linked_staff_ids=b.linked_staff_ids - {a.staff_id}))
+
+    def _linkable(self, staff_a, staff_b):
+        a = self.repo.get_staff(staff_a) if isinstance(staff_a, str) else None
+        b = self.repo.get_staff(staff_b) if isinstance(staff_b, str) else None
+        if a is None or b is None:
+            raise IdentityError("IDN-010")
+        if (staff_a == staff_b or a.kind is not PrincipalKind.HUMAN
+                or b.kind is not PrincipalKind.HUMAN):
+            raise IdentityError("IDN-071")
+        return a, b
+
+    def set_founder(self, caller: AccessClaims, staff_id, founder: bool) -> None:
+        """Set the founder attribute (Q-451). A person cannot change their own."""
+        with self.decision("staff.set_founder", Realm.STAFF,
+                           getattr(caller, "subject", None), None, str(staff_id)):
+            self._restricted_caller(caller)
+            staff = self.repo.get_staff(staff_id) if isinstance(staff_id, str) else None
+            if staff is None:
+                raise IdentityError("IDN-010")
+            if (not isinstance(founder, bool) or staff_id == caller.subject
+                    or staff.kind is not PrincipalKind.HUMAN):
+                raise IdentityError("IDN-071")
+            self.repo.put_staff(replace(staff, founder=founder))
+
+    def linked_staff_ids(self, staff_id) -> frozenset:
+        """What the review-queue host reads (Q-480). Unknown staff is IDN-010: the
+        caller treats that as no decision (fail closed)."""
+        staff = self.repo.get_staff(staff_id) if isinstance(staff_id, str) else None
+        if staff is None:
+            raise IdentityError("IDN-010")
+        return staff.linked_staff_ids
+
+    def is_founder(self, staff_id) -> bool:
+        staff = self.repo.get_staff(staff_id) if isinstance(staff_id, str) else None
+        return bool(staff is not None and staff.active and staff.founder is True)
+
+    def staff_for_channel(self, channel: Channel) -> tuple:
+        """Staff ids that hold this verified channel, active or not (Q-444): an input
+        to the review-queue conflict check. Internal call; the caller authorises."""
+        if not isinstance(channel, Channel):
+            raise IdentityError("IDN-034")
+        return self.repo.staff_by_channel(channel.normalised())
+
+    def staff_sharing_channels_with_person(self, person_id) -> tuple:
+        person = self.repo.get_person(person_id) if isinstance(person_id, str) else None
+        if person is None:
+            raise IdentityError("IDN-010")
+        found = set()
+        for ch in person.verified_channels:
+            found.update(self.repo.staff_by_channel(ch.normalised()))
+        return tuple(sorted(found))

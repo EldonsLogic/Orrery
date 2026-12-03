@@ -5,7 +5,7 @@ import json
 
 import pytest
 
-from identity import IdentityError, Realm, RealmConfig, TestOnlyHmacSha256Signer
+from identity import IdentityError, PrincipalKind, Realm, RealmConfig, TestOnlyHmacSha256Signer
 from identity.tokens import decode, encode
 
 
@@ -65,9 +65,11 @@ def test_cross_realm_rejected_even_with_shared_key(w):
     cust = RealmConfig(Realm.CUSTOMER, "iss-c", "aud-c", shared)
     staff = RealmConfig(Realm.STAFF, "iss-s", "aud-s", shared)
     s_tok, _ = encode(staff, subject="s-1", tenant=None, session_version=1,
-                      mfa_satisfied=True, auth_time=w.clock(), now=w.clock())
+                      mfa_satisfied=True, auth_time=w.clock(), now=w.clock(),
+                      kind=PrincipalKind.HUMAN, session_id="sid-1")
     c_tok, _ = encode(cust, subject="p", tenant="t-a", session_version=1,
-                      mfa_satisfied=True, auth_time=w.clock(), now=w.clock())
+                      mfa_satisfied=True, auth_time=w.clock(), now=w.clock(),
+                      kind=PrincipalKind.HUMAN, session_id="sid-1")
     assert code(lambda: decode(s_tok, cust, now=w.clock(), tenant="t-a")) == "IDN-006"
     assert code(lambda: decode(c_tok, staff, now=w.clock(), tenant=None)) == "IDN-006"
 

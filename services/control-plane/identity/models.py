@@ -13,6 +13,14 @@ class Realm(str, Enum):
     STAFF = "staff"
 
 
+class PrincipalKind(str, Enum):
+    """Who is acting, verified by identity (Q-431). AGENT is reserved: no agent run
+    token exists yet (Q-150), so no token of that kind is issued or accepted."""
+    HUMAN = "human"
+    SERVICE = "service"
+    AGENT = "agent"
+
+
 class TenantStatus(str, Enum):
     TRIAL = "trial"
     ACTIVE = "active"
@@ -76,6 +84,9 @@ class StaffIdentity:
     session_version: int = 1
     verified_channels: frozenset = frozenset()
     linked_person_ids: frozenset = frozenset()  # customer persons of the same human
+    kind: PrincipalKind = PrincipalKind.HUMAN  # SERVICE = workload, no MFA (Q-490)
+    linked_staff_ids: frozenset = frozenset()  # other staff accounts of the same human (Q-480)
+    founder: bool = False  # set only by an audited staff-admin action (Q-451)
 
 
 @dataclass(frozen=True)
@@ -108,6 +119,7 @@ class RefreshRecord:
     expires_at: int
     used: bool = False
     revoked: bool = False
+    session_id: str = ""  # stable across rotation (Q-609)
 
 
 @dataclass(frozen=True)

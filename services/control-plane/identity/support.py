@@ -7,7 +7,7 @@ a grant for themselves. Every step lands in the tenant-visible audit."""
 import secrets
 
 from .errors import IdentityError
-from .models import OPEN_TENANT, GrantStatus, Realm, SupportGrant
+from .models import OPEN_TENANT, GrantStatus, PrincipalKind, Realm, SupportGrant
 from .policy import is_owner_or_admin
 from .service import STEP_UP_MAX_AGE, IdentityService  # noqa: F401 (re-exported)
 from .tokens import AccessClaims, check_live
@@ -40,6 +40,8 @@ class SupportGrantService:
         staff = self.idn.repo.get_staff(claims.subject)
         if staff is None or not staff.active:
             raise IdentityError("IDN-010")
+        if claims.kind is not PrincipalKind.HUMAN or staff.kind is not PrincipalKind.HUMAN:
+            raise IdentityError("IDN-070")  # a service never requests or approves support
         if staff.session_version != claims.session_version or claims.mfa_satisfied is not True:
             raise IdentityError("IDN-009")
         return claims

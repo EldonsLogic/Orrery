@@ -36,6 +36,8 @@ MESSAGES = {
     "IDN-063": "factor unknown",
     "IDN-064": "multi-factor service unavailable",
     "IDN-050": "unknown realm",
+    "IDN-070": "principal kind not allowed for this action",
+    "IDN-071": "restricted staff change refused",
     "IDN-051": "identity configuration invalid",
 }
 

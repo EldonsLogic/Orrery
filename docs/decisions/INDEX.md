@@ -8,7 +8,7 @@ One file per architecture, security, contract or product-shaping decision. Copy 
 | ADR | Title | Status |
 |---|---|---|
 | [ADR-0001-working-codename.md](ADR-0001-working-codename.md) | Working codename Orrery, not cleared | Accepted; superseded by ADR-0066 (working-name rule) |
-| [ADR-0002-seed-engine-frappe-erpnext.md](ADR-0002-seed-engine-frappe-erpnext.md) | Seed engine is Frappe + ERPNext, behind an adapter | Accepted |
+| [ADR-0002-seed-engine-frappe-erpnext.md](ADR-0002-seed-engine-frappe-erpnext.md) | Seed engine is Frappe + ERPNext, behind an adapter | Accepted; line 19 (counsel reviews the GPL boundary) to be superseded by ADR-0074 (research plus narrow counsel opinion) once accepted |
 | [ADR-0003-five-parts-four-contracts.md](ADR-0003-five-parts-four-contracts.md) | Five parts and four contracts | Accepted |
 | [ADR-0004-one-chat-role-based-views.md](ADR-0004-one-chat-role-based-views.md) | One chat, anyone chats, role-based views | Accepted |
 | [ADR-0005-human-review-gate-free-first.md](ADR-0005-human-review-gate-free-first.md) | Human review gate for first clients; free-first with entitlements built in | Accepted |
@@ -77,3 +77,4 @@ One file per architecture, security, contract or product-shaping decision. Copy 
 | [ADR-0072-derived-reorder-step.md](ADR-0072-derived-reorder-step.md) | Derived reorder step: `sourceOps` empty, `derivedFrom` names the add or remove ops it reconciles; compiled-artifact schema 0.2.0 (BPL-045, Q-627) | Proposed |
 | [ADR-0073-change-engine-tenant-identity-from-durable-config.md](ADR-0073-change-engine-tenant-identity-from-durable-config.md) | Change engine tenant identity from a durable site binding, and a dedicated deployment connection (CE-SEC-011 slice 2) | Proposed |
 | [ADR-0076-phase-1-module-scope.md](ADR-0076-phase-1-module-scope.md) | Phase-1 full module suite: Egypt and Qatar first, Saudi Arabia and the UAE one notch behind and excluded from the sold scope until their release criteria pass; signed capability matrix; HRMS as employee master on a GPL dependency; payroll our own service; licence allow-list in CI (GOV-078) | Proposed |
+| [ADR-0074-gpl-boundary-research-and-narrow-counsel.md](ADR-0074-gpl-boundary-research-and-narrow-counsel.md) | GPL boundary for SaaS-only delivery answered by research plus a narrow counsel opinion on uncertainties 3 to 6 and the cited statute texts (option C), with its rules enforced; counsel before anything that conveys a copy (LEG-006) | Proposed |

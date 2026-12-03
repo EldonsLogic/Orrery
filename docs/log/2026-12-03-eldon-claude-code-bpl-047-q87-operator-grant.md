@@ -23,3 +23,6 @@ Unknown.
 
 ## Next step
 BPL-047 second PR: Q-53 (`change_engine` id; re-seal of the three compiled-artifact samples needs Eldon's approval) and a Proposed ADR for Q-54 create-then-link, for the partner's review.
+
+## Correction (2026-12-03)
+Lines 18-19 above are superseded on tier: this PR is Tier 3 (policy enforcement, ADR-0035), agreed by Eldon with the partner. It still has no `contracts/` edit and no ledger, tax, e-invoicing, payroll or audit code.

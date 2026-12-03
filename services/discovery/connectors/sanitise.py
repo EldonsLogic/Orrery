@@ -4,7 +4,15 @@ from __future__ import annotations
 import re
 import unicodedata
 
-from . import confusables
+try:
+    from . import confusables
+except ImportError:  # loaded by file path (operate runtime untrusted.py), not as a package
+    import importlib.util as _ilu
+    from pathlib import Path as _Path
+
+    _spec = _ilu.spec_from_file_location("_seshna_confusables", _Path(__file__).with_name("confusables.py"))
+    confusables = _ilu.module_from_spec(_spec)
+    _spec.loader.exec_module(confusables)
 
 BIDI = set(range(0x202A, 0x202F)) | set(range(0x2066, 0x206A)) | {0x200E, 0x200F, 0x061C}
 ZERO_WIDTH = {0x200B, 0x200C, 0x200D, 0x2060, 0xFEFF, 0x180E, 0x00AD}

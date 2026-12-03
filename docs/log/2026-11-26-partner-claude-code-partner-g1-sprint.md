@@ -160,6 +160,7 @@ Live coordinator log for the partner lane's G1 finishing sprint (RULES 51), cont
 - Coordinator 4 (2026-12-03): Eldon's line-by-line review of #453 at d39e4821 is CHANGES (15 change rows, other items accepted; his item 41 keeps drain case (b) blocked until both founders record a disposition rule). Delegated: fix child (Claude Opus 5.5, high) applies the rows at 3251057c in ADR-0038/0039/0040/0042, (b) kept blocked with the partner's rule marked proposed.
   - SEC-029 added (todo, partner): align tenant-provisioning.md and data-retention.md with the SEC-028 conditions after #453 merges (batch 1 "do the needful").
   - Results (2026-12-03): #453 Eldon rows applied at 9dd2f29a (fix child Claude Opus 5.5, ran at low effort although high was set); partner agreed rows 11 and 32 and asked Eldon to adopt the partner's (b) rule; row map and gaps (row 58 B2C circularity, row 30 other workers, stale detail-doc text) posted on #453; PR body updated. Four open drain points sent to the partner with options.
+  - Partner chose 4a A, 4b A, 4c B, 4d A (posted on #453 as proposals for Eldon). Coordinator 4 hands off for the wait on Eldon (#453, #450, #446); no automatic restart.
 
 ## Files touched
 - docs/log/2026-11-26-partner-claude-code-partner-g1-sprint.md: this live log.

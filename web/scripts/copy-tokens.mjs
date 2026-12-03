@@ -37,5 +37,13 @@ for (const app of ['app', 'marketing']) {
   for (const [target, src] of Object.entries(ICONS)) copyFileSync(resolve(logo, src), resolve(dir, target));
 }
 
+// Self-hosted brand fonts (WEB-028, WEB-036): the Studio's subset WOFF2 files and fonts.css are served by marketing too,
+// so no page asks Google Fonts or a CDN for a font. Sources stay in web/app; the copies are git-ignored.
+const fontsSrc = resolve(here, '../app/public/fonts');
+const fontsDir = resolve(here, '../marketing/public/fonts');
+mkdirSync(fontsDir, { recursive: true });
+for (const f of ['Cairo-subset.woff2', 'Cairo-OFL.txt', 'ReadexPro-subset.woff2', 'ReadexPro-OFL.txt']) copyFileSync(resolve(fontsSrc, f), resolve(fontsDir, f));
+copyFileSync(resolve(here, '../app/src/styles/fonts.css'), resolve(here, '../marketing/src/styles/fonts.generated.css'));
+
 // Branding preview colour data (WEB-007), generated from the same tokens.
 writeBrandingColours();

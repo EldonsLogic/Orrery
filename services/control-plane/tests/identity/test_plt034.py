@@ -306,7 +306,7 @@ def test_set_founder_needs_approval_and_notifies_founders(w):
     cid = w.idn.request_founder_change(admin, "s-2", True)
     assert not w.idn.is_founder("s-2")
     assert notices[0]["recipients"] == ("s-3",)
-    w.idn.approve_staff_change(second_admin(w), cid)
+    w.idn.approve_staff_change(w.staff_claims("s-3"), cid)
     assert w.idn.is_founder("s-2")
     assert notices[1]["event"] == "applied" and notices[1]["recipients"] == ("s-2", "s-3")
     # not self, not a non-bool, never a service account
@@ -421,3 +421,68 @@ def test_internal_reasons_are_distinct_in_the_audit(w):
     code(lambda: w.idn.request_founder_change(admin, "s-admin", True))
     second = w.audit.events()[-1].detail
     assert "reason=link_target_not_allowed" in first and "reason=founder_target_not_allowed" in second
+
+
+# -- delta review round 2 --------------------------------------------
+def test_failed_apply_does_not_spend_the_request_or_audit_a_deny_for_applied(w):
+    admin = admin_world(w)
+    cid = w.idn.request_staff_link(admin, "s-2", "s-3")
+    real = w.idn.repo.put_staff_pair
+
+    def boom(a, b):
+        raise RuntimeError("store down")
+
+    w.idn.repo.put_staff_pair = boom
+    with pytest.raises(Exception):
+        w.idn.approve_staff_change(second_admin(w), cid)
+    w.idn.repo.put_staff_pair = real
+    assert w.repo.get_change(cid).status.name == "PENDING"
+    assert w.idn.linked_staff_ids("s-2") == frozenset()
+    w.idn.approve_staff_change(second_admin(w), cid)  # retry works, once
+    assert w.idn.linked_staff_ids("s-2") == frozenset({"s-3"})
+    assert w.repo.get_change(cid).status.name == "APPLIED"
+    assert code(lambda: w.idn.approve_staff_change(second_admin(w), cid)) == "IDN-073"
+
+
+def test_first_founder_may_be_made_by_two_admins_then_a_founder_is_required(w):
+    admin = admin_world(w)
+    cid = w.idn.request_founder_change(admin, "s-2", True)  # bootstrap: no founder yet
+    w.idn.approve_staff_change(second_admin(w), cid)
+    assert w.idn.is_founder("s-2")
+    cid = w.idn.request_founder_change(admin, "s-3", True)
+    assert code(lambda: w.idn.approve_staff_change(second_admin(w), cid)) == "IDN-071"
+    assert not w.idn.is_founder("s-3")
+    w.idn.approve_staff_change(w.staff_claims("s-2"), cid)
+    assert w.idn.is_founder("s-3")
+
+
+def test_the_last_active_founder_cannot_be_unfounded(w):
+    admin = admin_world(w)
+    w.repo.put_staff_audited(dataclasses.replace(w.repo.get_staff("s-3"), founder=True), AUDITED)
+    assert code(lambda: w.idn.request_founder_change(admin, "s-3", False)) == "IDN-071"
+    cid = w.idn.request_founder_change(admin, "s-2", True)
+    w.idn.approve_staff_change(w.staff_claims("s-3"), cid)
+    cid = w.idn.request_founder_change(admin, "s-3", False)  # two founders: fine
+    w.idn.approve_staff_change(w.staff_claims("s-2"), cid)
+    assert not w.idn.is_founder("s-3") and w.idn.is_founder("s-2")
+    assert code(lambda: w.idn.request_founder_change(admin, "s-2", False)) == "IDN-071"
+
+
+def test_repository_refuses_workload_id_change_outside_audited_path(w):
+    service(w)
+    cur = w.repo.get_staff("svc-1")
+    changed = dataclasses.replace(cur, workload_id="wl-other")
+    assert code(lambda: w.repo.put_staff(changed)) == "IDN-071"
+    assert code(lambda: w.repo.put_staff_pair(changed, w.repo.get_staff("s-1"))) == "IDN-071"
+    assert w.repo.get_staff("svc-1") == cur
+    w.repo.put_staff_audited(changed, AUDITED)
+    assert w.repo.get_staff("svc-1").workload_id == "wl-other"
+
+
+def test_service_token_expiry_is_capped_by_the_workload_credential(w):
+    service(w)
+    pair = w.idn.issue_service_token("svc-1", workload=workload(ttl=60, w=w),
+                                     auth_time=w.clock())
+    assert pair.expires_at <= w.clock() + 60
+    c = w.idn.verify_staff_token(pair.access_token)
+    assert c.expires_at <= w.clock() + 60

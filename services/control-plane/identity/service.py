@@ -319,7 +319,8 @@ class IdentityService:
             token, exp = encode(self.staff, subject=staff_id, tenant=None,
                                 session_version=staff.session_version, mfa_satisfied=False,
                                 auth_time=auth_time, now=now, kind=PrincipalKind.SERVICE,
-                                session_id=secrets.token_urlsafe(16))
+                                session_id=secrets.token_urlsafe(16),
+                                max_exp=workload.expires_at)
             return TokenPair(token, None, exp)
 
     def staff_roles_of(self, staff_id) -> frozenset:
@@ -436,7 +437,7 @@ class IdentityService:
     def approve_staff_change(self, caller, change_id) -> None:
         with self.decision("staff.change.approve", Realm.STAFF,
                            getattr(caller, "subject", None), None, str(change_id)):
-            self._restricted_caller(caller, founder_ok=True)
+            me = self._restricted_caller(caller, founder_ok=True)
             change = self.repo.get_change(change_id) if isinstance(change_id, str) else None
             if (change is None or change.status is not StaffChangeStatus.PENDING
                     or change.expires_at <= self.now()):
@@ -447,12 +448,18 @@ class IdentityService:
                 raise IdentityError("IDN-071", "approver_is_target")
             self._validate_change(change.action, change.staff_a, change.staff_b, change.flag,
                                   change.requested_by)
+            if change.action == "founder" and self._founder_ids() and me.founder is not True:
+                # once a founder exists only a founder may make another (Q-451);
+                # the very first one is the bootstrap case (ADR-0085)
+                raise IdentityError("IDN-071", "founder_needs_founder_approval")
+            # Apply first (idempotent writes), then spend the request: if the apply
+            # raises, the request stays pending and nothing is marked applied.
+            self._apply_change(change)
             done = self.repo.transition_change(
                 change_id, StaffChangeStatus.PENDING,
                 {"status": StaffChangeStatus.APPLIED, "approved_by": caller.subject})
-            if done is None:  # another approver won the race
+            if done is None:  # another approver won the race (same idempotent change)
                 raise IdentityError("IDN-073")
-            self._apply_change(change)
             self._notify(done, "applied")
 
     def _apply_change(self, c: StaffChange) -> None:
@@ -479,6 +486,8 @@ class IdentityService:
             if (not isinstance(flag, bool) or staff_a == requester
                     or staff.kind is not PrincipalKind.HUMAN):
                 raise IdentityError("IDN-071", "founder_target_not_allowed")
+            if flag is False and staff.founder and self._founder_ids() == (staff_a,):
+                raise IdentityError("IDN-071", "last_founder")
             return
         self._linkable(staff_a, staff_b)
 

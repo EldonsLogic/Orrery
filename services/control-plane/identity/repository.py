@@ -52,11 +52,12 @@ class Repository(ABC):
 
     def put_staff(self, staff: StaffIdentity) -> None:
         """Create a staff record, or change an existing one except `kind` and
-        `founder`, which only `put_staff_audited` may change. A new record may not
+        `founder` and `workload_id`, which only `put_staff_audited` may change. A new record may not
         start as founder."""
         cur = self.get_staff(staff.staff_id)
         if (cur is None and staff.founder) or (
-                cur is not None and (cur.kind is not staff.kind or cur.founder != staff.founder)):
+                cur is not None and (cur.kind is not staff.kind or cur.founder != staff.founder
+                or cur.workload_id != staff.workload_id)):
             raise IdentityError("IDN-071", "repository_restricted_field")
         self._store_staff(staff)
 
@@ -68,7 +69,8 @@ class Repository(ABC):
     def put_staff_pair(self, first: StaffIdentity, second: StaffIdentity) -> None:
         for new in (first, second):
             cur = self.get_staff(new.staff_id)
-            if cur is None or cur.kind is not new.kind or cur.founder != new.founder:
+            if (cur is None or cur.kind is not new.kind or cur.founder != new.founder
+                    or cur.workload_id != new.workload_id):
                 raise IdentityError("IDN-071", "repository_restricted_field")
         self._store_staff_pair(first, second)
 

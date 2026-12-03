@@ -191,8 +191,9 @@ def _header(cfg: RealmConfig) -> dict:
 
 def encode(cfg: RealmConfig, *, subject: str, tenant: Optional[str], session_version: int,
            mfa_satisfied: bool, auth_time: int, now: int, kind: PrincipalKind,
-           session_id: str) -> tuple:
-    """Return (token, expires_at). Callers have already made every policy check."""
+           session_id: str, max_exp: Optional[int] = None) -> tuple:
+    """Return (token, expires_at). Callers have already made every policy check.
+    `max_exp` caps the expiry (a service token never outlives its workload credential)."""
     if (cfg.realm is Realm.CUSTOMER) != bool(tenant):
         raise IdentityError("IDN-051")
     if not _is_str(session_id):  # a token without a stable session id is never minted
@@ -200,6 +201,8 @@ def encode(cfg: RealmConfig, *, subject: str, tenant: Optional[str], session_ver
     if not _kind_allowed(cfg.realm, kind):
         raise IdentityError("IDN-070")
     exp = now + cfg.access_ttl
+    if max_exp is not None:
+        exp = min(exp, max_exp)
     claims = {"iss": cfg.issuer, "aud": cfg.audience_for(tenant), "sub": subject,
               "tid": tenant, "realm": cfg.realm.value, "sv": session_version,
               "mfa": bool(mfa_satisfied), "auth_time": auth_time, "iat": now,

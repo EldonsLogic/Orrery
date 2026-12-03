@@ -1,0 +1,25 @@
+# ADR-0086: Backward-only step references, and `change_engine` as the canonical adapter id
+
+Status: Proposed
+Owner: eldon
+Approved by: pending (partner to accept; answers Q-54 and Q-53 were given by Eldon on 2026-11-26 and the sample re-seal was approved by Eldon on 2026-12-03)
+
+## Context
+The compiler (BPL-004) turns a Blueprint into an ordered list of steps. Phase order does not cover references between steps: an entity names its workflow and a workflow names its approvals, so the plan view can show forward references (Q-54). Separately, the sample artifacts, the example Blueprint and the fakes used the engine's own name as the adapter id while the fixture and mapping said `change_engine` (Q-53, Q-77). The engine is invisible to customers (ADR-0016), so its own name must not appear in an artifact. Answers are in [open-questions.md](../open-questions.md) (Q-53, Q-54, Q-77). BPL-047 carries the work.
+
+## Decision
+1. Backward-only references. The compiler orders steps so every reference points to an earlier step. A cycle is split into a create step and a later link step. The adapter gets no new duty to resolve forward references; it keeps refusing, fail closed, any step whose reference does not exist at apply time.
+2. `change_engine` is the canonical adapter id. The real adapter reports it as its `adapterId`; the fakes, the example Blueprint and the three compiled-artifact samples use it. The samples' `contentHash` and `artifactId` values were regenerated with the repo's own sealing helper (`seal` in `services/blueprint/adapter/testkit.py`), not edited by hand.
+
+## Alternatives rejected
+- Adapter resolves forward references: adds a resolution duty and a way for a step to succeed or fail depending on later steps; harder to keep deterministic and to audit.
+- Reorder phases to avoid all references: cannot remove cycles such as entity and workflow.
+- Keep the engine's own name as the adapter id: puts the engine's name into customer-visible artifacts (ADR-0016) and keeps two ids in Studio (Q-77).
+
+## Consequences
+- The compiler (BPL-004) must emit backward-only order with create-then-link for cycles; the contract text for rule 1 is added when that lands (not in this change).
+- Sealed sample hashes change, so anything pinning the old sample hashes must be re-pinned; none found in the repo.
+- Studio can show one artifact id once the real adapter reports `change_engine` (Q-77).
+
+## Supersedes
+none

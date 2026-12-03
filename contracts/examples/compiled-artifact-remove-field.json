@@ -1,15 +1,15 @@
 {
   "artifactSchema": "0.1.0",
-  "artifactId": "art_ea881a204cf79ea0dfeb31fa6832b901",
+  "artifactId": "art_4f22dd971bc3d61f1713eb190f23a6c9",
   "kind": "forward",
   "compiler": {"name": "bpl-compiler", "version": "0.1.0"},
   "blueprint": {
     "id": "example-trading-001",
-    "base": {"hash": "sha256:7016c3e9419503e7bf6b3f158aec6c156711619af52dd22c5d4d6d1837677e1e", "revision": 2},
-    "target": {"hash": "sha256:f224105b7a4804d3a1812bb4a620603921cc337920688f0d6dcb8a7945861e60", "revision": 3},
-    "diffHash": "sha256:20d62dc59195514737a1e3840ec7c32203526840c0c0a0d7e9bdb487711052fb"
+    "base": {"hash": "sha256:220d83b26d97ed024ede34c160247815d16526ed37f0944c7539df1ddaf8ddfd", "revision": 2},
+    "target": {"hash": "sha256:dc62fccda07de69ca49a59fcc9b479d0bced36c0740c8fa24b38056d35e57a49", "revision": 3},
+    "diffHash": "sha256:4411e341b91db3799f4a23132da8aacc4ab33a10017802128ccf56e92e5ec647"
   },
-  "engineTarget": {"adapter": "frappe", "versionSet": "set-example"},
+  "engineTarget": {"adapter": "change_engine", "versionSet": "set-example"},
   "components": [
     {"id": "compliance.zatca_sa", "version": "0.1.0"},
     {"id": "core.customer", "version": "0.1.0"},
@@ -57,16 +57,16 @@
   },
   "inverse": {
     "artifactSchema": "0.1.0",
-    "artifactId": "art_04125e618a4211976fdbc960131d3b6a",
+    "artifactId": "art_8715bed8faf48b495b7556aac7cb6bad",
     "kind": "inverse",
     "compiler": {"name": "bpl-compiler", "version": "0.1.0"},
     "blueprint": {
       "id": "example-trading-001",
-      "base": {"hash": "sha256:f224105b7a4804d3a1812bb4a620603921cc337920688f0d6dcb8a7945861e60", "revision": 3},
-      "target": {"hash": "sha256:7016c3e9419503e7bf6b3f158aec6c156711619af52dd22c5d4d6d1837677e1e", "revision": 2},
+      "base": {"hash": "sha256:dc62fccda07de69ca49a59fcc9b479d0bced36c0740c8fa24b38056d35e57a49", "revision": 3},
+      "target": {"hash": "sha256:220d83b26d97ed024ede34c160247815d16526ed37f0944c7539df1ddaf8ddfd", "revision": 2},
       "diffHash": "sha256:0ae26c873c90acaeb228c57cdcefc2ee5b81cd7cf282559802bfdb4f7a6f04e2"
     },
-    "engineTarget": {"adapter": "frappe", "versionSet": "set-example"},
+    "engineTarget": {"adapter": "change_engine", "versionSet": "set-example"},
     "components": [
       {"id": "compliance.zatca_sa", "version": "0.1.0"},
       {"id": "core.customer", "version": "0.1.0"},
@@ -123,13 +123,13 @@
     "inverse": null,
     "integrity": {
       "algorithm": "sha256-canonical-json-v1",
-      "contentHash": "sha256:04125e618a4211976fdbc960131d3b6a4e8136a2c36b21ede6671c2c40f9d424",
+      "contentHash": "sha256:8715bed8faf48b495b7556aac7cb6bad5b92250615b8063487e3106f2f4fa2a8",
       "signature": null
     }
   },
   "integrity": {
     "algorithm": "sha256-canonical-json-v1",
-    "contentHash": "sha256:ea881a204cf79ea0dfeb31fa6832b901a89d61e68594072166f7139e7a660c84",
+    "contentHash": "sha256:4f22dd971bc3d61f1713eb190f23a6c9febc4cae8c7d9684e3e0f8171f22f95f",
     "signature": null
   }
 }

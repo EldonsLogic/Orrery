@@ -1,0 +1,337 @@
+{
+  "slug": "accounting",
+  "en": {
+    "metaTitle": "Accounting software for Saudi, UAE, Egypt, Qatar",
+    "metaDescription": "Cloud accounting with a locked ledger. Sesh drafts the entry, code posts the numbers, you approve. Arabic and English, built for the Gulf and Egypt.",
+    "eyebrow": "Accounting",
+    "h1": "How do I keep the books without being an accountant?",
+    "answer": "Seshna keeps your general ledger, receivables, payables and period close in one place, and every posting comes from code, never from the AI.",
+    "seshDemo": {
+      "request": "Record the March rent for the Riyadh warehouse: SAR 12,000, paid from the main bank account.",
+      "reply": "Drafted. Rent plus 15% input VAT comes to SAR 13,800 out of the bank. Nothing is posted until you approve.",
+      "draft": [
+        {
+          "label": "Debit: Rent expense",
+          "value": "12,000.00"
+        },
+        {
+          "label": "Debit: Input VAT 15%",
+          "value": "1,800.00"
+        },
+        {
+          "label": "Credit: Main bank account",
+          "value": "13,800.00"
+        },
+        {
+          "label": "Period",
+          "value": "March, open"
+        }
+      ],
+      "approves": "You approve the entry. Code posts it and writes it to the audit trail."
+    },
+    "threeSteps": {
+      "aiDrafts": "Sesh reads your request or a supplier bill and proposes the journal entry with the right accounts.",
+      "codeComputes": "The ledger adds VAT, checks debits equal credits and posts. Posted entries are never edited, only reversed.",
+      "personApproves": "You or your accountant approve the entry and close each period."
+    },
+    "countries": {
+      "SA": "Chart of accounts starts from the Saudi pack; VAT at the 15% standard rate; zakat sits in the tax module.",
+      "AE": "Chart of accounts starts from the UAE pack; VAT at the 5% standard rate; corporate tax sits in the tax module.",
+      "EG": "Chart of accounts starts from the Egypt pack; VAT at the 14% standard rate; Arabic statements print right to left.",
+      "QA": "Chart of accounts starts from the Qatar pack; Qatar has no VAT, so no VAT lines appear on entries."
+    },
+    "worksWith": [
+      "banking",
+      "tax",
+      "reports",
+      "payments",
+      "sales",
+      "purchasing"
+    ],
+    "sampleOutput": {
+      "title": "Trial balance, March (synthetic)",
+      "rows": [
+        {
+          "label": "Total debits",
+          "value": "486,250.00"
+        },
+        {
+          "label": "Total credits",
+          "value": "486,250.00"
+        },
+        {
+          "label": "Difference",
+          "value": "0.00"
+        },
+        {
+          "label": "Draft entries waiting for approval",
+          "value": "3"
+        },
+        {
+          "label": "February",
+          "value": "Closed"
+        }
+      ]
+    },
+    "controls": [
+      "Every entry shows who drafted it, who approved it and when; posted entries cannot be edited, only reversed.",
+      "Roles decide who can post, who can close a period and who can only view.",
+      "Period close and reversals always wait for a named approver."
+    ],
+    "faq": [
+      {
+        "q": "What is the best accounting software for a small business in Saudi Arabia?",
+        "a": "The best fit is one that handles 15% VAT, ZATCA e-invoicing and Arabic statements without extra tools. Seshna covers all three in one ledger, and your accountant can see every entry."
+      },
+      {
+        "q": "Can I use Seshna if I am not an accountant?",
+        "a": "Yes. You describe what happened in plain Arabic or English and Sesh drafts the entry. Your accountant or you approve it before it posts."
+      },
+      {
+        "q": "Does the AI post entries by itself?",
+        "a": "No. The AI drafts, code computes and posts, and a person approves. The AI never calculates money or edits the ledger's rules."
+      },
+      {
+        "q": "Can I correct a wrong entry?",
+        "a": "Yes, with a reversing or correcting entry. Posted entries stay in the record, so the audit trail is complete."
+      },
+      {
+        "q": "Does it support more than one currency?",
+        "a": "Yes. You can record foreign-currency invoices and payments, and the ledger shows the exchange difference when you settle them."
+      },
+      {
+        "q": "Can my external accountant log in?",
+        "a": "Yes. You invite them with their own role. They see the ledger, the trial balance and the approval history."
+      }
+    ],
+    "features": [
+      {
+        "icon": "book-open",
+        "title": "Double-entry ledger",
+        "body": "Every sale, bill and payment posts to one ledger, with debits and credits balanced by code."
+      },
+      {
+        "icon": "landmark",
+        "title": "Chart of accounts",
+        "body": "Start from your country's default chart, reviewed by your accountant, with Arabic and English names side by side."
+      },
+      {
+        "icon": "users",
+        "title": "Customer and supplier accounts",
+        "body": "Receivables and payables per party, with ageing by 1 to 30, 31 to 60, 61 to 90 and over 90 days."
+      },
+      {
+        "icon": "calendar-check",
+        "title": "Period close",
+        "body": "Close and lock a month, and reopen it only with the right role. Every change is logged."
+      },
+      {
+        "icon": "undo-2",
+        "title": "Credit and debit notes",
+        "body": "Posted documents are never edited. Corrections go through credit notes, debit notes or reversing entries."
+      },
+      {
+        "icon": "coins",
+        "title": "Multiple currencies",
+        "body": "Post in foreign currencies and keep the exchange rate on each entry."
+      },
+      {
+        "icon": "shield-check",
+        "title": "Approval before posting",
+        "body": "Journal entries and corrections wait for the role you named, with the exact numbers on the approval card."
+      },
+      {
+        "icon": "search",
+        "title": "Trace any figure",
+        "body": "Open a balance and see the entries and source documents behind it, down to the line."
+      },
+      {
+        "icon": "layout-dashboard",
+        "title": "Accountant dashboard",
+        "body": "Open items, ageing, VAT summary, bank status and waiting approvals on one screen."
+      },
+      {
+        "icon": "building-2",
+        "title": "Branches and scopes",
+        "body": "Limit each person to a branch or department, so the right people see the right entries."
+      }
+    ],
+    "connects": {
+      "title": "From a sale to a closed month",
+      "steps": [
+        "Sales issues an invoice",
+        "Accounting posts the sale and the receivable",
+        "Banking matches the customer's payment",
+        "Tax collects the VAT from posted entries",
+        "Reports show the month, and you close it"
+      ]
+    }
+  },
+  "ar": {
+    "metaTitle": "برنامج محاسبة للسعودية والإمارات ومصر وقطر",
+    "metaDescription": "محاسبة سحابية بدفتر أستاذ مقفل. يُعدّ Sesh مسودة القيد، ويحسب الكود الأرقام ويرحّلها، وتعتمد أنت. بالعربية والإنجليزية، ومصمم لدول الخليج ومصر.",
+    "eyebrow": "المحاسبة",
+    "h1": "امسك حساباتك دون أن تكون محاسبا",
+    "answer": "يجمع <bdi>Seshna</bdi> دفتر الأستاذ والذمم المدينة والدائنة وإقفال الفترة في مكان واحد. الكود وحده يرحّل الأرقام، ولا يتدخل الذكاء الاصطناعي في أي مبلغ.",
+    "seshDemo": {
+      "request": "سجّل إيجار مارس لمستودع الرياض: 12,000 ريال، تُدفع من الحساب البنكي الرئيسي.",
+      "reply": "جهّزت القيد. الإيجار مع ضريبة المدخلات 15% يصبح 13,800 ريال تخرج من البنك. لن يُرحَّل شيء حتى تعتمده.",
+      "draft": [
+        {
+          "label": "مدين: مصروف الإيجار",
+          "value": "12,000.00"
+        },
+        {
+          "label": "مدين: ضريبة المدخلات 15%",
+          "value": "1,800.00"
+        },
+        {
+          "label": "دائن: الحساب البنكي الرئيسي",
+          "value": "13,800.00"
+        },
+        {
+          "label": "الفترة",
+          "value": "مارس، مفتوحة"
+        }
+      ],
+      "approves": "تعتمد القيد، فيرحّله الكود ويسجّله في سجل التدقيق."
+    },
+    "threeSteps": {
+      "aiDrafts": "يقرأ <bdi>Sesh</bdi> طلبك أو فاتورة المورد، ثم يقترح القيد بالحسابات الصحيحة.",
+      "codeComputes": "يضيف دفتر الأستاذ الضريبة ويتأكد أن المدين يساوي الدائن، ثم يرحّل القيد. القيد المرحّل لا يُعدَّل، وإنما يُعكس بقيد جديد.",
+      "personApproves": "أنت أو محاسبك تعتمدان القيد، وتقفلان كل فترة."
+    },
+    "countries": {
+      "SA": "يبدأ دليل الحسابات من حزمة السعودية، مع ضريبة القيمة المضافة بنسبتها الأساسية 15%. وتجد الزكاة في وحدة الضرائب.",
+      "AE": "يبدأ دليل الحسابات من حزمة الإمارات، مع ضريبة القيمة المضافة بنسبتها الأساسية 5%. وتجد ضريبة الشركات في وحدة الضرائب.",
+      "EG": "يبدأ دليل الحسابات من حزمة مصر، مع ضريبة القيمة المضافة بنسبتها الأساسية 14%. وتُطبع القوائم العربية من اليمين إلى اليسار.",
+      "QA": "يبدأ دليل الحسابات من حزمة قطر. ولأن قطر لا تفرض ضريبة القيمة المضافة، لن تجد بنود ضريبة في القيود."
+    },
+    "worksWith": [
+      "banking",
+      "tax",
+      "reports",
+      "payments",
+      "sales",
+      "purchasing"
+    ],
+    "sampleOutput": {
+      "title": "ميزان المراجعة لشهر مارس (بيانات توضيحية)",
+      "rows": [
+        {
+          "label": "إجمالي المدين",
+          "value": "486,250.00"
+        },
+        {
+          "label": "إجمالي الدائن",
+          "value": "486,250.00"
+        },
+        {
+          "label": "الفرق",
+          "value": "0.00"
+        },
+        {
+          "label": "مسودات قيود بانتظار اعتمادك",
+          "value": "3"
+        },
+        {
+          "label": "فبراير",
+          "value": "مقفل"
+        }
+      ]
+    },
+    "controls": [
+      "يوضح كل قيد من أعدّ مسودته ومن اعتمده ومتى. والقيد المرحّل لا يُعدَّل، بل يُعكس.",
+      "تحدد الأدوار من يرحّل القيود، ومن يقفل الفترة، ومن يكتفي بالاطلاع.",
+      "لا يتم إقفال فترة ولا عكس قيد إلا باعتماد شخص مسمّى."
+    ],
+    "faq": [
+      {
+        "q": "ما أفضل برنامج محاسبة لشركة صغيرة في السعودية؟",
+        "a": "اختر برنامجا يتعامل مع ضريبة القيمة المضافة 15% والفوترة الإلكترونية لدى هيئة الزكاة والضريبة والجمارك (ZATCA) والقوائم العربية، دون أن تحتاج إلى أدوات إضافية. هذا ما يجمعه <bdi>Seshna</bdi> في دفتر واحد، ويرى محاسبك فيه كل قيد."
+      },
+      {
+        "q": "أنا لست محاسبا، فهل أستطيع استخدام <bdi>Seshna</bdi>؟",
+        "a": "نعم. صف ما حدث بالعربية أو الإنجليزية، فيُعدّ <bdi>Sesh</bdi> مسودة القيد. ثم تعتمدها أنت أو محاسبك قبل الترحيل."
+      },
+      {
+        "q": "هل يرحّل الذكاء الاصطناعي القيود من تلقاء نفسه؟",
+        "a": "لا. يُعدّ الذكاء الاصطناعي المسودة، ويحسب الكود الأرقام ويرحّلها، ويعتمد شخص. ولا يحسب الذكاء الاصطناعي أي مبلغ، ولا يغيّر قواعد الدفتر."
+      },
+      {
+        "q": "كيف أصحّح قيدا خاطئا؟",
+        "a": "بقيد عكسي أو قيد تصحيحي. القيد المرحّل يبقى في السجل، فيظل سجل التدقيق كاملا."
+      },
+      {
+        "q": "هل أستطيع التعامل بأكثر من عملة؟",
+        "a": "نعم. سجّل الفواتير والمدفوعات بالعملات الأجنبية، وسيُظهر الدفتر فرق الصرف عند تسويتها."
+      },
+      {
+        "q": "هل يستطيع محاسبي الخارجي الدخول إلى النظام؟",
+        "a": "نعم. تدعوه بدور خاص به، فيرى الدفتر وميزان المراجعة وسجل الاعتمادات."
+      }
+    ],
+    "features": [
+      {
+        "icon": "book-open",
+        "title": "دفتر أستاذ بالقيد المزدوج",
+        "body": "كل بيع وفاتورة مورد ودفعة تُرحَّل إلى دفتر واحد، والكود هو الذي يوازن المدين والدائن."
+      },
+      {
+        "icon": "landmark",
+        "title": "دليل الحسابات",
+        "body": "ابدأ بدليل الحسابات الافتراضي لبلدك بعد أن يراجعه محاسبك، بأسماء عربية وإنجليزية جنبا إلى جنب."
+      },
+      {
+        "icon": "users",
+        "title": "حسابات العملاء والموردين",
+        "body": "الذمم المدينة والدائنة لكل عميل ومورد، مع أعمار الديون: من 1 إلى 30 يوما، ومن 31 إلى 60، ومن 61 إلى 90، وما فوق 90 يوما."
+      },
+      {
+        "icon": "calendar-check",
+        "title": "إقفال الفترة",
+        "body": "أقفل الشهر وثبّته، ولا يُعاد فتحه إلا لصاحب الدور المناسب. ويُسجَّل كل تغيير."
+      },
+      {
+        "icon": "undo-2",
+        "title": "إشعارات دائنة ومدينة",
+        "body": "المستند المرحّل لا يُعدَّل أبدا. صحّحه بإشعار دائن أو إشعار مدين أو قيد عكسي."
+      },
+      {
+        "icon": "coins",
+        "title": "عملات متعددة",
+        "body": "رحّل بعملات أجنبية، وسعر الصرف محفوظ مع كل قيد."
+      },
+      {
+        "icon": "shield-check",
+        "title": "اعتماد قبل الترحيل",
+        "body": "تنتظر القيود والتصحيحات اعتماد الدور الذي حددته، وتظهر الأرقام الدقيقة على بطاقة الاعتماد."
+      },
+      {
+        "icon": "search",
+        "title": "تتبّع أي رقم",
+        "body": "افتح أي رصيد لترى القيود والمستندات المصدر خلفه، حتى مستوى السطر."
+      },
+      {
+        "icon": "layout-dashboard",
+        "title": "لوحة متابعة المحاسب",
+        "body": "البنود المفتوحة وأعمار الديون وملخص الضريبة وحالة البنك والاعتمادات المنتظرة، كلها في شاشة واحدة."
+      },
+      {
+        "icon": "building-2",
+        "title": "فروع ونطاقات",
+        "body": "اربط كل شخص بفرع أو قسم، فلا يرى إلا القيود التي تخصه."
+      }
+    ],
+    "connects": {
+      "title": "من البيع إلى إقفال الشهر",
+      "steps": [
+        "تصدر المبيعات الفاتورة",
+        "ترحّل المحاسبة البيع والذمة المدينة",
+        "يطابق البنك دفعة العميل",
+        "تجمع الضرائب ضريبة القيمة المضافة من القيود المرحّلة",
+        "تعرض التقارير الشهر، وتقفله أنت"
+      ]
+    }
+  }
+}

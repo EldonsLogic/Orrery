@@ -24,7 +24,7 @@ class Sink:
 @pytest.fixture
 def env():
     clock, sink, store = TickClock(1000.0, 0.0), Sink(), InMemoryStore()
-    svc = MemoryService(store, clock, SequentialIds(), sink, salt=b"s")
+    svc = MemoryService(store, clock, SequentialIds(), sink, salt=b"s", store_clock=clock)
     return svc, clock, sink, store
 
 

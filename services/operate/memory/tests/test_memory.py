@@ -317,7 +317,8 @@ def test_recall_limits(env):
 
 def test_expired_rows_are_deleted_and_not_counted(env):
     svc, clock, sink, store = env
-    small = MemoryService(store, clock, svc._ids, sink, MemoryConfig(max_entries_per_tenant=3, max_entries_per_user=3))
+    small = MemoryService(store, clock, svc._ids, sink, MemoryConfig(max_entries_per_tenant=3, max_entries_per_user=3),
+                          store_clock=clock)
     for i in range(3):
         put(small, text=f"short {i}", ttl_s=10)
     assert code(put, small, A2, text="blocked") == "quota_exceeded"
@@ -432,3 +433,76 @@ def test_ordinary_digit_heavy_sentence_not_refused(env):
     svc, *_ = env
     e = put(svc, text="We have 1500 customers, 120 stores and 340 staff since 2019", kind="fact")
     assert e.status == "verified" and "1500" in e.text
+
+
+# ---- OPR-022: admin listing (Q-394) and purge safeguards (Q-395) ----------------------------------------------
+def test_admin_list_withholds_text_and_is_audited(env):
+    svc, clock, sink, store = env
+    put(svc, A, text="Prefers short answers"); put(svc, A2, text="Uses SAR", kind="fact")
+    rows = svc.admin_list("t_acme", "u_admin", True)
+    assert {r["user_id"] for r in rows} == {"u_1", "u_2"} and all("text" not in r for r in rows)
+    assert all(r["length"] > 0 for r in rows)
+    assert sink.events[-1][2:] == ("memory.admin_listed", {"count": 2})
+    put(svc, B, text="other tenant")
+    assert len(svc.admin_list("t_acme", "u_admin", True)) == 2
+
+
+@pytest.mark.parametrize("flag", [False, None, "yes", 1])
+def test_admin_needs_verified_admin(env, flag):
+    svc, *_ = env
+    assert code(svc.admin_list, "t_acme", "u_admin", flag) == "not_admin"
+    assert code(svc.admin_reveal, "t_acme", "u_admin", flag, "u_1", "mem_1") == "not_admin"
+
+
+def test_admin_reveal_audited_before_text_and_tenant_bound(env):
+    svc, clock, sink, store = env
+    e = put(svc, A, text="Prefers short answers")
+    assert svc.admin_reveal("t_acme", "u_admin", True, "u_1", e.entry_id) == e.text
+    ev = sink.events[-1]
+    assert ev[2] == "memory.admin_revealed" and e.text not in json.dumps(ev[3])
+    assert code(svc.admin_reveal, "t_beta", "u_admin", True, "u_1", e.entry_id) == "not_found"
+    sink.fail = True
+    assert code(svc.admin_reveal, "t_acme", "u_admin", True, "u_1", e.entry_id) == "audit_failed"
+    assert code(svc.admin_list, "t_acme", "u_admin", True) == "audit_failed"
+
+
+def _expire(svc, clock, n=2):
+    for i in range(n):
+        put(svc, text=f"short {i}", ttl_s=10)
+    clock.advance(11)
+    svc.sweep("t_acme")
+    clock.advance(61)
+
+
+def test_purge_needs_second_clock(env):
+    svc, clock, sink, store = env
+    no2 = MemoryService(store, clock, svc._ids, sink, salt=b"s")          # no store_clock
+    _expire(no2, clock)
+    no2.sweep("t_acme")
+    assert len(store.list(A)) == 2 and sink.events[-1][2:] == ("memory.purge_halted", {"reason": "no_second_clock", "count": 2})
+
+
+def test_purge_halts_when_clocks_disagree(env):
+    svc, clock, sink, store = env
+    _expire(svc, clock)
+    svc._store_clock = lambda: clock.now + 3600
+    svc.sweep("t_acme")
+    assert len(store.list(A)) == 2 and sink.events[-1][3]["reason"] == "clock_mismatch"
+    svc._store_clock = lambda: clock.now
+    svc.sweep("t_acme")
+    assert store.list(A) == []
+
+
+def test_purge_cap_stops_a_mass_purge_and_alerts(env):
+    svc, clock, sink, store = env
+    small = MemoryService(store, clock, svc._ids, sink, MemoryConfig(purge_cap_floor=2, purge_cap_share=0.5),
+                          salt=b"s", store_clock=clock)
+    for i in range(3):
+        put(small, text=f"short {i}", ttl_s=10)
+    put(small, text="keeper", ttl_s=10_000)
+    clock.advance(11); small.sweep("t_acme"); clock.advance(61)
+    small.sweep("t_acme")                       # 3 of 4 rows (> 50 %, > floor 2): halted
+    assert len(store.list(A)) == 4 and sink.events[-1][3] == {"reason": "cap_exceeded", "count": 3}
+    small._cfg = MemoryConfig(purge_cap_floor=3, purge_cap_share=0.5)
+    small.sweep("t_acme")                       # an operator raised the floor: the purge goes through
+    assert len(store.list(A)) == 1

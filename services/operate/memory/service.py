@@ -45,6 +45,10 @@ class MemoryConfig:
     recall_limit: int = 5
     recall_max_limit: int = 10
     recall_max_chars: int = 2000
+    clock_skew_s: float = 300.0              # the service clock and the store clock must agree within this to purge
+    purge_cap_share: float = 0.5             # a run that would purge more than this share of a tenant's rows halts
+    purge_cap_floor: int = 10                # ...unless it purges at most this many rows (small tenants)
+    admin_list_max: int = 500
 
 
 @dataclasses.dataclass(frozen=True)
@@ -54,10 +58,13 @@ class Erasure:
 
 
 class MemoryService:
-    def __init__(self, store, clock, ids, sink=None, config: MemoryConfig | None = None, salt=None):
+    def __init__(self, store, clock, ids, sink=None, config: MemoryConfig | None = None, salt=None,
+                 store_clock=None):
         """clock() returns epoch seconds; ids.new_id(prefix) returns a fresh id; sink.emit(tenant_id, subject, type,
-        data, trace) is the audit port (data is hash and length only)."""
+        data, trace) is the audit port (data is hash and length only). store_clock() is the store's own (database)
+        time, a second time source: without it nothing is hard-deleted (expired rows stay hidden), Q-395."""
         self._store, self._clock, self._ids, self._sink = store, clock, ids, sink
+        self._store_clock = store_clock
         self._cfg, self._salt = config or MemoryConfig(), salt  # salt: bytes, or a callable tenant_id -> bytes|None
         self._lock = threading.RLock()
         self._pending: dict = {}  # tenant -> {entry_id: first reading at which it was seen expired}
@@ -101,11 +108,38 @@ class MemoryService:
         exp = self._store_call(self._store.expired_ids, tenant_id, now)
         pend = {i: t for i, t in self._pending.get(tenant_id, {}).items() if i in exp}
         ready = {i for i, t in pend.items() if now - t >= self._cfg.purge_gap_s}
+        if ready and not self._purge_allowed(tenant_id, now, len(ready)):
+            ready = set()  # hidden, kept, and still marked: an operator looks before anything is deleted
         if ready:
             self._store_call(self._store.delete_expired, tenant_id, now, ready)
         for i in exp - set(pend):
             pend[i] = now
         self._pending[tenant_id] = {i: t for i, t in pend.items() if i not in ready}
+
+    def _purge_allowed(self, tenant_id, now, n) -> bool:
+        """Q-395: hard delete needs (1) a second time source, the store's clock, agreeing with ours, and (2) a run
+        that stays under the cap share of the tenant's rows. Otherwise nothing is deleted and an alert is audited
+        (ids and counts only; a failing sink never turns the hidden-only outcome into an error)."""
+        reason = None
+        try:
+            other = self._store_clock() if self._store_clock is not None else None
+        except Exception:
+            other = None
+        if isinstance(other, bool) or not isinstance(other, (int, float)) or not math.isfinite(other):
+            reason = "no_second_clock"
+        elif abs(other - now) > self._cfg.clock_skew_s:
+            reason = "clock_mismatch"
+        else:
+            total = self._store_call(self._store.count_rows, tenant_id)
+            if n > self._cfg.purge_cap_floor and n > self._cfg.purge_cap_share * total:
+                reason = "cap_exceeded"
+        if reason is None:
+            return True
+        try:
+            self._audit(Scope(tenant_id, "system"), "memory.purge_halted", reason=reason, count=n)
+        except MemoryRefused:
+            pass
+        return False
 
     def _live(self, scope, now):
         self._purge(scope.tenant_id, now)  # retention is real deletion
@@ -238,6 +272,38 @@ class MemoryService:
             rows = sorted(self._live(scope, now), key=lambda e: e.created_at)
             self._audit(scope, "memory.listed", count=len(rows))
             return rows
+
+    # ---- tenant-admin (verified owner or admin with step-up; the host checks both and passes `admin_verified`) --
+    def admin_list(self, tenant_id: str, actor_user_id: str, admin_verified: bool) -> list:
+        """Q-394: every unexpired entry of the tenant across users, TEXT WITHHELD (metadata only: ids, user, kind,
+        status, flags, times, length). Audited. Showing text needs `admin_reveal`."""
+        with self._lock:
+            scope = self._admin_scope(tenant_id, actor_user_id, admin_verified)
+            now = self._now()
+            rows = sorted((e for e in self._store_call(self._store.list_tenant, tenant_id) if e.expires_at > now),
+                          key=lambda e: (e.created_at, e.entry_id))[: self._cfg.admin_list_max]
+            self._audit(scope, "memory.admin_listed", count=len(rows))
+            return [{"entry_id": e.entry_id, "user_id": e.user_id, "kind": e.kind, "status": e.status,
+                     "flags": e.flags, "created_at": e.created_at, "expires_at": e.expires_at,
+                     "length": len(e.text)} for e in rows]
+
+    def admin_reveal(self, tenant_id: str, actor_user_id: str, admin_verified: bool, user_id: str,
+                     entry_id: str) -> str:
+        """Q-394: the text of one entry, audited BEFORE it is returned (an audit fault refuses the reveal)."""
+        with self._lock:
+            scope = self._admin_scope(tenant_id, actor_user_id, admin_verified)
+            now = self._now()
+            e = self._store_call(self._store.get, Scope(tenant_id, check_id(user_id)), entry_id) \
+                if isinstance(entry_id, str) else None
+            if e is None or e.expires_at <= now:
+                raise MemoryRefused("not_found")
+            self._audit(scope, "memory.admin_revealed", entry_id=e.entry_id, user_id=e.user_id, length=len(e.text))
+            return e.text
+
+    def _admin_scope(self, tenant_id, actor_user_id, admin_verified) -> Scope:
+        if admin_verified is not True:
+            raise MemoryRefused("not_admin")  # host: verified owner/admin principal of THIS tenant, step-up done
+        return Scope(tenant_id, actor_user_id)
 
     def confirm(self, scope, entry_id: str, expected_hash: str, actor_user_id: str):
         """The owner confirms the exact stored text (by hash) of an unverified entry. `actor_user_id` is the verified

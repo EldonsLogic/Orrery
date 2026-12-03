@@ -115,6 +115,28 @@ def test_a_verified_grant_migrates_resets_to_draft_and_requires_reapproval():
     assert r.blueprint["meta"]["revision"] == FIXTURE["meta"]["revision"] and r.blueprint["meta"]["id"] == FIXTURE["meta"]["id"]
 
 
+def test_a_failed_migration_does_not_use_up_the_grant():
+    """The verifier runs only after the steps and the result check succeed, so a failure never burns a single-use grant."""
+    calls = []
+    reg = Registry(latest="0.1.0")
+
+    @reg.register("0.1.0", "0.2.0")
+    def bad(d):
+        raise RuntimeError("boom")
+    r = migrate(_frozen(), "0.2.0", registry=reg, validate_result=False, allow_non_draft=_grant(),
+                grant_verifier=lambda g: calls.append(g) or True)
+    assert _codes(r) == ["MIG-STEP-001"] and calls == []
+
+
+def test_a_live_blueprint_is_not_migrated_by_this_grant():
+    d = _frozen()
+    d["meta"]["buildState"] = "live"
+    calls = []
+    r = migrate(d, "0.2.0", registry=_reg(), validate_result=False, allow_non_draft=_grant(),
+                grant_verifier=lambda g: calls.append(g) or True)
+    assert _codes(r) == ["MIG-STATE-004"] and calls == []
+
+
 def test_a_draft_needs_no_grant_and_does_not_require_reapproval():
     d = copy.deepcopy(FIXTURE)
     d["meta"]["buildState"] = "draft"

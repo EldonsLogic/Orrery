@@ -9,6 +9,7 @@ MIG-STEP-002 step touched meta.revision, id or buildState MIG-STEP-003 step set 
 MIG-VALID-001 migrated document fails the validator at the schema's current version
 MIG-STATE-002 allow_non_draft is not an OperatorGrant (BPL-047, Q-87)
 MIG-STATE-003 the control plane's verifier did not accept the OperatorGrant (or no verifier was supplied)
+MIG-STATE-004 a live Blueprint is not migrated with an OperatorGrant (refused; a stricter process is needed)
 MIG-GRANT-001 (ValueError) an OperatorGrant is missing its operator, step-up or audit reference
 """
 from __future__ import annotations
@@ -30,7 +31,11 @@ class OperatorGrant:
     staff operator who passed step-up sign-in, with the audit record already written (`audit_ref`). A caller of the
     migration cannot pass a plain flag. `migrate()` also asks a verifier the control plane supplies
     (`grant_verifier`) whether the operator is staff, the step-up is fresh, the audit record exists and the grant is
-    unused; without that verifier a frozen revision is refused. Approvals bind to content: the migrated revision is
+    unused; without that verifier a frozen revision is refused. The verifier is a hook the caller supplies, NOT a security
+    boundary: any caller can pass `lambda g: True` and anyone can build a grant. Until BPL-072 (the control plane's real
+    verifier) lands, the only guards are the repo-wide scan that keeps this name out of other code and code review. The
+    verifier runs after the steps and the result check, so a failed migration does not use up the grant; a live
+    Blueprint is refused (MIG-STATE-004). Approvals bind to content: the migrated revision is
     reset to `draft` (it drops out of `owner_approved`), so a person approves it again before it is built."""
     operator: str
     step_up: bool
@@ -213,14 +218,9 @@ def _migrate(blueprint, target, allow_non_draft, verifier, reg, validate_result)
         return _fail(Issue("MIG-STATE-001", "/meta/buildState",
                            "only a draft is migrated by default; a frozen revision is migrated only by the control plane "
                            "with an OperatorGrant"))
-    if frozen:
-        try:
-            accepted = verifier is not None and verifier(allow_non_draft) is True
-        except Exception:
-            accepted = False
-        if not accepted:
-            return _fail(Issue("MIG-STATE-003", "/", "the control plane did not confirm the operator grant (staff operator, fresh "
-                                                     "step-up, audit record written, not used before); pass its grant_verifier"))
+    if frozen and meta.get("buildState") == "live":
+        return _fail(Issue("MIG-STATE-004", "/meta/buildState",
+                           "a live Blueprint is not migrated with this grant; it needs a stricter process that does not exist yet"))
     chain = reg.path(start, target)
     if isinstance(chain, Issue):
         return _fail(chain)
@@ -250,6 +250,14 @@ def _migrate(blueprint, target, allow_non_draft, verifier, reg, validate_result)
             return _fail(Issue("MIG-VALID-001", "/", f"validator could not run ({type(exc).__name__})"))
         if not rep.ok:
             return _fail(*[Issue("MIG-VALID-001", i.path, f"{i.code}: {i.message}") for i in rep.errors])
+    if frozen:  # last, so a failed migration never uses up a single-use grant
+        try:
+            accepted = verifier is not None and verifier(allow_non_draft) is True
+        except Exception:
+            accepted = False
+        if not accepted:
+            return _fail(Issue("MIG-STATE-003", "/", "the control plane did not confirm the operator grant (staff operator, fresh "
+                                                     "step-up, audit record written, not used before); pass its grant_verifier"))
     previous = meta.get("buildState") if frozen else None
     if frozen:
         doc["meta"]["buildState"] = "draft"  # approval binds to content: the migrated revision needs a new approval

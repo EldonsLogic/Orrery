@@ -16,7 +16,7 @@ How the full phase-1 module suite fits the architecture: what stays the same, th
 The engine adapter ([engine-adapter.md](engine-adapter.md)) changes configuration only. Business transactions go through a **separate contract of narrow, permission-checked operations**, for example reserve stock, import a bank statement, submit an approved invoice, post a payroll journal.
 - Each operation is atomic, or records a result per item. There is **no generic batch-write call**. Batch reads are allowed where profiling shows a need.
 - It runs with the caller's permissions, like `execute` in the adapter, and every call is logged (principle 8).
-- It is a new contract to design, version and test (a contracts row, not yet in the plan; see section 8).
+- It is a new contract to design, version and test (PLAN GOV-086).
 
 ## 3. New: one writer per fact (ADR-0076 items 7 and 8)
 | Fact | Single writer |
@@ -30,7 +30,7 @@ The engine adapter ([engine-adapter.md](engine-adapter.md)) changes configuratio
 Rules that follow:
 - Events are written through an **outbox in the same transaction as the record**.
 - A timeout after submitting to a provider is an **unknown outcome**: reconcile before any retry. Reconciliation (provider fact against engine record) is a scheduled job per provider.
-- A record-owner table (fact, writer, reader, reconciliation job) is the working form of this section. It is a plan row (section 8), kept in the architecture folder once written.
+- A record-owner table (fact, writer, reader, reconciliation job) is the working form of this section. It is PLAN GOV-087, kept in the architecture folder once written.
 
 ## 4. Services and connectors
 ```
@@ -63,7 +63,7 @@ The only part we ship to a customer's machine, so it is an **architecture item w
 - Rigid-zone tracks (payroll, tax) are built last; their outside validation starts in M0.
 
 ## 8. Not decided here
-- The business-operations contract has no plan row yet; the record-owner table and reconciliation job have none either (queued in Eldon's lane: see PLAN GOV-085).
+- The business-operations contract (PLAN GOV-086) and the record-owner table with its reconciliation job (GOV-087) are todo until ADR-0076 is accepted.
 - Egypt signing route, ETA e-receipt treatment for online stores and SaaS issuing, and the PDPC licence route are open questions with outside answers (Q-740 to Q-742 in [../open-questions.md](../open-questions.md)).
 - Q-720 (risk class for message sends) and Q-722 (built-in entity list and adapter check order) stay with the partner.
 - If ADR-0076 changes in review, this file follows it.

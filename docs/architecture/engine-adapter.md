@@ -7,8 +7,6 @@ The engine (seed: Frappe + ERPNext) sits behind an adapter so it can be replaced
 
 > Module expansion (ADR-0076, Proposed): the adapter stays configuration-only; business transactions use a separate narrow contract. See [module-expansion.md](module-expansion.md) section 2.
 
-> Module expansion (ADR-0076, Proposed): the adapter stays configuration-only; business transactions use a separate narrow contract. See [module-expansion.md](module-expansion.md) section 2.
-
 ## Adapter interface
 Operations our services use. Each is idempotent where stated, takes a tenant id, and returns a structured result.
 

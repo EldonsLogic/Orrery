@@ -28,3 +28,5 @@ Unknown.
 
 ## Next step
 Human decision on Q-117 (DSC-014 document intake, no code present on this stack); then flip DSC-020 to done. Retarget the PR to main after #371 merges.
+
+Cross-lane: approved by partner (PR #464 comment, 2026-12-03)

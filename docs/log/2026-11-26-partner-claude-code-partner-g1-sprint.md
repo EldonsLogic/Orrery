@@ -163,6 +163,7 @@ Live coordinator log for the partner lane's G1 finishing sprint (RULES 51), cont
   - Partner chose 4a A, 4b A, 4c B, 4d A (posted on #453 as proposals for Eldon). Coordinator 4 hands off for the wait on Eldon (#453, #450, #446); no automatic restart.
 - Coordinator 4 (2026-12-03, later): Eldon's line-by-line review of #450 at 35fe5666 is CHANGES (seven edits; reason codes and the assignment-store boundary confirmed). Delegated: fix child (Claude Opus 5.5, high) applies the seven edits and adds DENY-49 to DENY-57 and the DENY-34 extension. BPL-069 added (todo, partner) for the gate-off write-order exposure (Eldon item 17).
   - Cross-lane: approved by eldon (#450 line-by-line review, 2026-12-03T12:41Z: "Approved (my lane): add DENY-49 to DENY-57 and extend DENY-34 in role-and-permission-mapping.md").
+- Coordinator 4 (2026-12-03): partner asked to "review" #392 (GOV-078). Delegated: Codex gpt-6.2-sol (high) round 2 of 2 at 4466df38 against our round 1 (CHANGES at fcb09638).
 
 ## Files touched
 - docs/log/2026-11-26-partner-claude-code-partner-g1-sprint.md: this live log.

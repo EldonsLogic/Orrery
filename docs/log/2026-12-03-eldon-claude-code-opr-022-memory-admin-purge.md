@@ -10,7 +10,7 @@ Part of OPR-022 (Tier 3): memory service admin listing with text withheld and au
 
 ## Files touched
 - services/operate/memory/service.py, store.py, errors.py: `admin_list`, `admin_reveal`, `store_clock`, purge guards
-- services/operate/memory/tests/: fixture passes `store_clock`; memory suite is now 140 tests, all passing
+- services/operate/memory/tests/: fixture passes `store_clock`; memory suite is now 146 tests, all passing
 - services/operate/memory/messages.py: plain-language text per refusal code
 - docs/architecture/tenant-memory.md: rules updated (halt behaviour, host route requirements, limits)
 - docs/PLAN.md: OPR-022 set to doing
@@ -19,6 +19,7 @@ Part of OPR-022 (Tier 3): memory service admin listing with text withheld and au
 - Review of PR 472 (13 changes) applied. Admin calls take an `AdminClaims` object (tenant, actor, role, step-up time) instead of a flag; the service checks tenant and step-up age.
 - Purge cap counts rows per 24 hour window; a cap halt is sticky until an operator uses the audited, step-up, one-run `allow_one_purge`. Window totals are in process memory (accepted limit, durable store later).
 - Halt alert once per tenant and reason; `MemoryConfig` validates its fields; reveal needs a reason and is limited to 20 per admin per hour; `admin_list` is newest first with `truncated` and `next_offset`; plain messages in `messages.py`. No ADR: all inside the OPR-022 row.
+- Round 2 (delta review): operator override expires after 1 hour and is consumed by exactly the next purge run; doc matches the code on how a cap halt clears; new plan rows OPR-023 (human-only host routes) and OPR-024 (durable store and safeguard state); int checks in `MemoryConfig`; doc roles aligned; the real event sink drops `memory.*` types until PLT-036 (log line is the startup signal).
 
 ## Tokens or cost
 Not measured (one Sonnet 5.5 session for the review changes).

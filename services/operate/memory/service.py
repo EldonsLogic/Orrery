@@ -56,6 +56,7 @@ class MemoryConfig:
     admin_reveal_limit: int = 20             # reveals per admin per window; more is refused and alerted
     admin_reveal_window_s: float = 3600.0
     admin_stepup_max_age_s: float = 300.0    # a step-up older than this no longer counts
+    purge_override_ttl_s: float = 3600.0     # an operator override unused for this long is dropped
 
     def __post_init__(self):
         def num(name, ok):
@@ -63,16 +64,19 @@ class MemoryConfig:
             if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) or not ok(v):
                 raise ValueError(f"MemoryConfig.{name} is not valid: {v!r}. {_RULES[name]}")
         _RULES = {"clock_skew_s": "It must be greater than 0.", "purge_cap_share": "It must be above 0 and at most 1.",
-                  "purge_cap_floor": "It must be 0 or more.", "admin_list_max": "It must be 1 or more.",
-                  "purge_cap_window_s": "It must be greater than 0.", "admin_reveal_limit": "It must be 1 or more.",
+                  "purge_cap_floor": "It must be a whole number, 0 or more.",
+                  "admin_list_max": "It must be a whole number, 1 or more.",
+                  "purge_cap_window_s": "It must be greater than 0.", "admin_reveal_limit": "It must be a whole number, 1 or more.",
                   "admin_reveal_window_s": "It must be greater than 0.",
-                  "admin_stepup_max_age_s": "It must be greater than 0."}
+                  "admin_stepup_max_age_s": "It must be greater than 0.",
+                  "purge_override_ttl_s": "It must be greater than 0."}
         num("clock_skew_s", lambda v: v > 0)
         num("purge_cap_share", lambda v: 0 < v <= 1)
-        num("purge_cap_floor", lambda v: v >= 0)
-        num("admin_list_max", lambda v: v >= 1)
+        num("purge_cap_floor", lambda v: isinstance(v, int) and v >= 0)
+        num("admin_list_max", lambda v: isinstance(v, int) and v >= 1)
         num("purge_cap_window_s", lambda v: v > 0)
-        num("admin_reveal_limit", lambda v: v >= 1)
+        num("admin_reveal_limit", lambda v: isinstance(v, int) and v >= 1)
+        num("purge_override_ttl_s", lambda v: v > 0)
         num("admin_reveal_window_s", lambda v: v > 0)
         num("admin_stepup_max_age_s", lambda v: v > 0)
 
@@ -107,7 +111,7 @@ class MemoryService:
         self._pending: dict = {}  # tenant -> {entry_id: first reading at which it was seen expired}
         self._halted: dict = {}   # tenant -> reason of the halt already alerted (cleared when the halt clears)
         self._purged: dict = {}   # tenant -> [(time, count)] rows hard-deleted inside the cap window
-        self._override: dict = {}  # tenant -> actor who allowed exactly one over-cap purge run
+        self._override: dict = {}  # tenant -> (actor, expiry) of one over-cap purge run
         self._reveals: dict = {}  # (tenant, actor) -> [times of reveals inside the window]
         if store_clock is None:
             _LOG.warning("memory: no store clock is wired, so expired rows are hidden but never hard-deleted")
@@ -190,9 +194,10 @@ class MemoryService:
             return self._halt(tenant_id, "no_second_clock", n)
         if abs(other - now) > self._cfg.clock_skew_s:
             return self._halt(tenant_id, "clock_mismatch", n)
-        if self._override.pop(tenant_id, None) is not None:
+        grant = self._override.pop(tenant_id, None)  # consumed here, by the first run that reaches the cap check
+        if grant is not None and now < grant[1]:
             self._halted.pop(tenant_id, None)
-            return True  # one run, consumed even if it purges nothing more
+            return True  # exactly this one run; a grant past its expiry is dropped and changes nothing
         if self._halted.get(tenant_id) == "cap_exceeded":
             return False
         win = [(t, c) for t, c in self._purged.get(tenant_id, []) if now - t < self._cfg.purge_cap_window_s]
@@ -385,7 +390,7 @@ class MemoryService:
 
     def allow_one_purge(self, tenant_id: str, claims, reason: str) -> None:
         """Operator override for a legitimate cap halt: the next purge run of this tenant skips the cap (the clock
-        checks still apply), then the override is gone. Needs an operator with a fresh step-up; audited first."""
+        checks still apply), then the override is gone; unused, it expires after `purge_override_ttl_s`. Needs an operator with a fresh step-up; audited first."""
         with self._lock:
             now = self._now()
             scope = self._admin_scope(tenant_id, claims, now, "operator")
@@ -393,7 +398,7 @@ class MemoryService:
                 raise MemoryRefused("invalid_input")
             reason, _ = redact(reason.strip())
             self._audit(scope, "memory.purge_override", reason=reason)
-            self._override[tenant_id] = scope.user_id
+            self._override[tenant_id] = (scope.user_id, now + self._cfg.purge_override_ttl_s)
 
     def _admin_scope(self, tenant_id, claims, now, *roles) -> Scope:
         """The claims must be an `AdminClaims` for THIS tenant, with a role in `roles` and a step-up that is recent

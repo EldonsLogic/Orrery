@@ -687,7 +687,22 @@ def test_override_audit_failure_means_no_override(env):
     assert "t_acme" not in svc._override
 
 
-@pytest.mark.parametrize("kw", [{"clock_skew_s": 0}, {"purge_cap_share": 0}, {"purge_cap_share": 1.5},
+def test_override_expires_if_no_purge_run_uses_it(env):
+    svc, clock, sink, store = env
+    small = _capped(env, purge_cap_floor=2, purge_cap_share=0.5, purge_override_ttl_s=3600)
+    for i in range(3):
+        put(small, text=f"short {i}", ttl_s=10)
+    put(small, text="keeper", ttl_s=10_000)
+    clock.advance(11); small.sweep("t_acme"); clock.advance(61); small.sweep("t_acme")
+    small.allow_one_purge("t_acme", claims(small, role="operator"), "legit tenant cleanup")
+    clock.advance(3601)                                                   # nobody ran a purge for an hour
+    small.sweep("t_acme")
+    assert len(store.list(A)) == 4                                        # the stale override did nothing
+    assert "t_acme" not in small._override
+
+
+@pytest.mark.parametrize("kw", [{"admin_list_max": 2.5}, {"purge_cap_floor": 1.5}, {"admin_reveal_limit": 2.5},
+                                {"purge_override_ttl_s": 0}, {"clock_skew_s": 0}, {"purge_cap_share": 0}, {"purge_cap_share": 1.5},
                                 {"purge_cap_floor": -1}, {"admin_list_max": 0}, {"admin_reveal_limit": 0},
                                 {"purge_cap_share": float("nan")}])
 def test_config_validates_its_fields(kw):
@@ -697,14 +712,27 @@ def test_config_validates_its_fields(kw):
     MemoryConfig(purge_cap_share=1, purge_cap_floor=0, admin_list_max=1)
 
 
-def test_not_admin_has_a_plain_message_and_no_code_reaches_the_user():
+def test_not_admin_has_a_plain_message_and_no_code_reaches_the_user(env):
     msg = user_message("not_admin")
     assert msg == ("Only a workspace owner or admin who confirmed their sign-in just now can open the memory list.")
     for c in CODES:
         m = user_message(c)
         assert m and c not in m and "_" not in m, c
     assert user_message("something_new") and "something_new" not in user_message("something_new")
-    try:
-        MemoryService(None, None, None).admin_list("t_acme", False)
-    except MemoryRefused as e:
-        assert e.code not in user_message(e.code)
+    with pytest.raises(MemoryRefused) as e:
+        env[0].admin_list("t_acme", False)
+    assert e.value.code == "not_admin" and e.value.code not in user_message(e.value.code)
+    assert "not_admin" not in str(user_message(e.value.code))
+
+
+def test_cap_halt_clears_when_nothing_is_waiting_any_more(env):
+    svc, clock, sink, store = env
+    small = _capped(env, purge_cap_floor=2, purge_cap_share=0.5)
+    for i in range(3):
+        put(small, text=f"short {i}", ttl_s=10)
+    put(small, text="keeper", ttl_s=10_000)
+    clock.advance(11); small.sweep("t_acme"); clock.advance(61); small.sweep("t_acme")
+    assert small._halted["t_acme"] == "cap_exceeded"
+    small.erase_user(A)                                                   # the rows are gone: nothing waits
+    small.sweep("t_acme")
+    assert "t_acme" not in small._halted

@@ -166,3 +166,76 @@ def test_no_approval_capability_exists():
 def test_unknown_adapter_channel_and_wrong_channel_adapter_refused():
     with pytest.raises(ValueError):
         FakeAdapter("sms")
+
+
+class _BadResult:
+    message_id = None
+    cost_units = None
+
+
+def test_bad_adapter_result_still_counts_as_sent_and_spends_budget():
+    r = Rig(whatsapp=True, budget=1)
+    r.opt_in("whatsapp")
+    r.wa.send = lambda m: _BadResult()
+    assert by_channel(r.svc.notify(note()))["whatsapp"].status == "sent"
+    assert r.spent == {"t1": 1}
+    assert by_channel(r.svc.notify(note()))["whatsapp"].reason == "budget_exhausted"
+
+
+def test_wrong_purpose_consent_refused():
+    r = Rig()
+    r.opt_in("push")
+    r.consent.grant("t1", "u1", "push", "marketing", 1.0)
+    r.consent._rows[("t1", "u1", "push", "notifications")] = r.consent._rows.pop(("t1", "u1", "push", "marketing"))
+    assert by_channel(r.svc.notify(note()))["push"].reason == "no_consent"
+
+
+def test_flag_must_be_literal_true():
+    r = Rig(whatsapp="false")
+    r.opt_in("whatsapp")
+    assert by_channel(r.svc.notify(note()))["whatsapp"].reason == "channel_disabled"
+
+
+def test_binding_and_settings_faults_fail_closed():
+    r = Rig(whatsapp=True)
+    r.opt_in("push"); r.opt_in("whatsapp")
+    r.bindings.fail = True
+    assert by_channel(r.svc.notify(note()))["push"].reason == "store_unavailable"
+    r.bindings.fail = False
+    r.settings.whatsapp_cleared = lambda t: (_ for _ in ()).throw(OSError())
+    assert by_channel(r.svc.notify(note()))["whatsapp"].reason == "store_unavailable"
+    assert r.wa.sent == []
+
+
+def test_adapter_with_wrong_channel_refused_by_service():
+    r = Rig()
+    r.opt_in("push")
+    r.svc._adapters["push"] = r.wa
+    d = by_channel(r.svc.notify(note()))["push"]
+    assert d.reason == "adapter_failed" and r.wa.sent == []
+
+
+def test_invalid_notification_is_audited_and_audit_carries_no_text_or_error_type():
+    r = Rig()
+    r.opt_in("push")
+    r.svc.notify(note(count=0))
+    assert r.audit_log[0]["outcome"] == "invalid_notification"
+    r.push.fail_with = RuntimeError("x")
+    r.svc.notify(note())
+    blob = repr(r.audit_log)
+    assert "RuntimeError" not in blob and "waiting for you" not in blob
+
+
+@pytest.mark.parametrize("text", [
+    "ERP Next", "fr​appe", "Open https://app.example.test:x@evil.com/", "x ⁨ unbalanced",
+    "zero⁠width", "https://app.example.test:8443/n/x"])
+def test_lint_rejects_more(text):
+    with pytest.raises(ChannelFailure):
+        lint_text(text, DOMAIN)
+
+
+def test_valid_link_id_with_secret_like_word_is_not_refused():
+    r = Rig()
+    r.opt_in("push")
+    d = by_channel(r.svc.notify(note(link_id="otp-code-key_sk-abcdefghij")))["push"]
+    assert d.status == "sent"

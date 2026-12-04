@@ -37,8 +37,17 @@ class ChannelService:
         try:
             self._validate(n)
         except ChannelFailure:
+            self._audit_invalid(n)
             return tuple(Delivery(c, "refused", "invalid_notification") for c in CHANNELS)
         return tuple(self._one(n, c) for c in CHANNELS)
+
+    def _audit_invalid(self, n) -> None:
+        ref = lambda v: v if isinstance(v, str) and _REF.fullmatch(v) else None  # noqa: E731
+        try:
+            self._audit({"event": "channel.notification", "direction": "out", "outcome": "invalid_notification",
+                         "tenant_id": ref(getattr(n, "tenant_id", None)), "user_id": ref(getattr(n, "user_id", None))})
+        except Exception:
+            pass
 
     def _validate(self, n) -> None:
         ok = (isinstance(n, Notification) and n.kind in KINDS and n.locale in LOCALES
@@ -57,13 +66,18 @@ class ChannelService:
                 raise ChannelFailure("adapter_failed")
             try:
                 result = adapter.send(msg)
-            except Exception as exc:  # provider detail never leaves; type only
-                self._write_audit(n, channel, msg.text, "adapter_failed", None, error=type(exc).__name__)
+            except Exception:  # provider detail never leaves, not even the exception type
+                self._write_audit(n, channel, msg.text, "adapter_failed", None)
                 raise ChannelFailure("adapter_failed") from None
+            # The message is out: nothing below may turn it into a refusal (a bad result must still count spend).
+            mid = getattr(result, "message_id", None)
+            mid = mid if isinstance(mid, str) and _REF.fullmatch(mid) else None
+            cost = getattr(result, "cost_units", None)
+            cost = cost if type(cost) is int and cost >= 1 else 1
             if channel == "whatsapp":
-                self._spend[n.tenant_id] = self._spend.get(n.tenant_id, 0) + max(1, int(result.cost_units))
-            self._write_audit(n, channel, msg.text, "sent", result.message_id)
-            return Delivery(channel, "sent", None, result.message_id)
+                self._spend[n.tenant_id] = self._spend.get(n.tenant_id, 0) + cost
+            self._write_audit(n, channel, msg.text, "sent", mid, cost=cost)
+            return Delivery(channel, "sent", None, mid)
         except ChannelFailure as f:
             if f.code not in ("adapter_failed", "audit_unavailable"):
                 self._write_audit(n, channel, "", f.code, None)
@@ -73,12 +87,14 @@ class ChannelService:
 
     def _prepare(self, n: Notification, channel: str) -> Outbound:
         if channel == "whatsapp":
-            if not self._cfg.whatsapp_enabled:
+            if self._cfg.whatsapp_enabled is not True:
                 raise ChannelFailure("channel_disabled")
             if self._guard(lambda: self._settings.whatsapp_cleared(n.tenant_id)) is not True:
                 raise ChannelFailure("tenant_not_cleared")
         consent = self._guard(lambda: self._consent.latest(n.tenant_id, n.user_id, channel, PURPOSE))
         if consent is None or (consent.tenant_id, consent.user_id, consent.channel) != (n.tenant_id, n.user_id, channel):
+            raise ChannelFailure("no_consent")
+        if consent.purpose != PURPOSE:
             raise ChannelFailure("no_consent")
         if consent.revoked_at is not None:
             raise ChannelFailure("consent_revoked")
@@ -101,12 +117,12 @@ class ChannelService:
         except Exception:
             raise ChannelFailure("store_unavailable") from None
 
-    def _write_audit(self, n, channel, text, outcome, message_id, strict=False, error=None):
-        event = {"event": "channel.notification", "tenant_id": n.tenant_id, "user_id": n.user_id, "channel": channel,
-                 "template_id": n.kind, "locale": n.locale, "outcome": outcome, "message_id": message_id,
+    def _write_audit(self, n, channel, text, outcome, message_id, strict=False, cost=None):
+        event = {"event": "channel.notification", "direction": "out", "tenant_id": n.tenant_id, "user_id": n.user_id,
+                 "channel": channel, "template_id": n.kind, "locale": n.locale, "outcome": outcome, "message_id": message_id,
                  "content_sha256": hashlib.sha256(text.encode()).hexdigest()}
-        if error:
-            event["error_type"] = error
+        if cost is not None:
+            event["cost_units"] = cost
         try:
             self._audit(event)
         except Exception:

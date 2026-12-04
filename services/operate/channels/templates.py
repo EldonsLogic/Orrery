@@ -6,6 +6,8 @@ written in Latin letters and isolated for bidi (ADR-0066)."""
 from __future__ import annotations
 
 import re
+import unicodedata
+from urllib.parse import urlsplit
 
 from .errors import ChannelFailure
 
@@ -21,9 +23,10 @@ TEMPLATES = {
 }
 BRAND = "Seshna"
 _FORBIDDEN = re.compile(r"frappe|erpnext", re.I)  # engine invisibility (ADR-0016)
-_CONTROL = re.compile("[‪-‮⁦⁧‎‏\u0000-\u0008\u000b-\u001f\u007f]")
+_CONTROL = re.compile("[\u202a-\u202e\u2066\u2067\u200b-\u200f\u2060\ufeff\u061c\u0000-\u0008\u000b-\u001f\u007f]")
+_INVISIBLE = re.compile("[\u200b-\u200f\u2060\ufeff\u061c\u00ad\u202a-\u202e\u2066-\u2069\\s_.\\-]")
 _URL = re.compile(r"\b(?:https?://|www\.)[^\s/?#]*[^\s]*", re.I)
-_SECRET = re.compile(r"\b(?:sk|pk|rk|tok|key)[-_][A-Za-z0-9]{8,}|\b\d{6}\b(?=\D*$)|password|otp|\bcode\b", re.I)
+_SECRET = re.compile(r"\b(?:sk|pk|rk|tok)[-_][A-Za-z0-9]{8,}|password", re.I)
 
 
 def render_template(kind: str, locale: str, count: int, link: str) -> str:
@@ -34,12 +37,22 @@ def render_template(kind: str, locale: str, count: int, link: str) -> str:
 
 
 def lint_text(text: str, platform_domain: str) -> None:
-    """Raise ChannelFailure('lint_failed') for an engine name, a control or bidi override character, a URL off the
-    platform domain, or anything shaped like a secret. Our own isolates (U+2068, U+2069) are allowed."""
-    if _FORBIDDEN.search(text) or _CONTROL.search(text) or _SECRET.search(text):
+    """Raise ChannelFailure('lint_failed') for an engine name (also split by spaces or invisible characters), a
+    control, zero-width or bidi override character, a URL off the platform domain (userinfo refused), or a secret
+    shape. Our own isolates (U+2068, U+2069) are allowed only balanced and around our brand and link."""
+    flat = _INVISIBLE.sub("", unicodedata.normalize("NFKC", text))
+    if _FORBIDDEN.search(flat) or _CONTROL.search(text) or text.count(FSI) != text.count(PDI):
+        raise ChannelFailure("lint_failed")
+    bare = _URL.sub(" ", text)
+    if _SECRET.search(bare):
         raise ChannelFailure("lint_failed")
     for m in _URL.finditer(text):
         url = m.group(0).strip(FSI + PDI)
-        host = re.match(r"(?:https?://)?([^/?#:]+)", url, re.I)
-        if not host or host.group(1).lower() != platform_domain.lower() or not url.lower().startswith("https://"):
+        try:
+            parts = urlsplit(url)
+            host, port = parts.hostname, parts.port
+        except ValueError:
+            raise ChannelFailure("lint_failed") from None
+        if (parts.scheme != "https" or "@" in parts.netloc or port is not None
+                or host != platform_domain.lower()):
             raise ChannelFailure("lint_failed")

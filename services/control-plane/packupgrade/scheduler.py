@@ -10,9 +10,13 @@ the registry rows, never from the caller (CMP39-T49). Every state change and eve
 before it happens; a failed audit write refuses it (Q-656). Any move that fails, a cohort window that closes with
 tenants left, a registry row that does not match, a tenant already above the target, or a target that is no
 longer allowed holds the schedule (audited, service actor). Step-ups are verified through the StepUpVerifier port
-(the verified authTime, never the caller's). Pins are written only by the registry's pin mover (CMP-047,
-`check_upgrade`); this module never writes a pin, a registry row or the floor. Contract:
-contracts/country-pack-store.md assumption 14."""
+(the verified authTime, never the caller's); the accountant's approval step-up is bound to the exact schedule it
+approves (a statement digest) and is single use. A target whose publish id has an open follow-up stops at the canary
+cohort (ADR-0071 section 4, Q-657). Audit entries of tenant moves go to the platform security stream only; this
+port never writes a tenant audit. Pins are written only by the registry's pin mover (CMP-047,
+`check_upgrade`); this module never writes a pin, a registry row or the floor. Design: ADR-0071 section 3.2
+(Proposed) and contracts/country-pack-store.md assumption 14 of CMP-047 (check_upgrade); the scheduling rules
+themselves still need their own ADR (open, see README)."""
 from __future__ import annotations
 
 import copy
@@ -42,6 +46,8 @@ UNREAD = object()
 
 @dataclass(frozen=True)
 class Actor:
+    """Who acts. It must be built from verified claims (the caller's authenticated session or service credential);
+    no port here re-verifies `kind` or `token_id`."""
     subject: str  # staff-realm or service subject (never an email)
     token_id: str
     kind: str = "staff"  # "staff" or "service"
@@ -251,14 +257,22 @@ class UpgradeScheduler:
         self._fresh(approval["stepUp"], approval["signerId"], not_theirs="PU-011")
         hit, idx = self._target_entry(country, target_version)
         _check(hit is not None, "PU-021")
+        # a target with an open follow-up stops at the canary cohort (ADR-0071 section 4, Q-657)
+        _check(hit["publishId"] not in idx["followUpOpen"] or all(w["cohort"] == "canary" for w in windows), "PU-002")
         self._no_tenant_above(country, target_version)
         now = self.clock()
         _check(_port("PU-031", self.store.open_schedule, country) is None, "PU-023")
+        # last, so a refused create never uses the step-up up: it approves this schedule only, once
+        statement = digest(canonical({"op": "upgrade_approval", "country": country, "target": target_version,
+                                      "contentDigest": hit["contentDigest"], "publishId": hit["publishId"],
+                                      "cohorts": windows, "approvalRef": approval["ref"], "requestId": request_id}))
+        _check(_port("PU-011", self.stepups.consume, approval["stepUp"]["ref"], approval["signerId"], statement) is True,
+               "PU-011")
         s = {"v": 1, "typ": "country_pack_upgrade_schedule", "id": "upgrade:" + _derive_id(request_id, "upgrade"),
              "countryCode": country, "targetVersion": target_version, "contentDigest": hit["contentDigest"],
              "publishId": hit["publishId"], "indexSeqAtSchedule": idx["indexSeq"], "cohorts": windows,
              "approval": {"kind": "accountant_boundary", "ref": approval["ref"], "approvedBy": approval["signerId"],
-                          "stepUpRef": approval["stepUp"]["ref"]},
+                          "stepUpRef": approval["stepUp"]["ref"], "statementDigest": statement},
              "createdBy": _who(actor), "createdAt": _stamp(now), "state": None, "holdReason": None, "heldFrom": None,
              "rollback": None, "moves": {}, "rosters": {}, "lateJoiners": {}, "auditIds": [], "seq": 0}
         audit_id = self._transition(s, request_id, actor, "scheduled", "schedule",
@@ -368,7 +382,7 @@ class UpgradeScheduler:
 
     def _forward_step(self, s, request_id, actor, ids, moved):
         country = s["countryCode"]
-        hit, _ = self._target_entry(country, s["targetVersion"])
+        hit, idx = self._target_entry(country, s["targetVersion"])
         if hit is None or (hit["contentDigest"], hit["publishId"]) != (s["contentDigest"], s["publishId"]):
             return self._auto_hold(s, request_id, actor, "target_not_allowed", ids)
         now = self.clock()
@@ -376,6 +390,8 @@ class UpgradeScheduler:
             start, end = _secs(c["start"]), _secs(c["end"])
             if now < start:
                 return None  # earlier cohorts are complete; nothing is due yet
+            if c["cohort"] != "canary" and hit["publishId"] in idx["followUpOpen"]:
+                return self._auto_hold(s, request_id, actor, "follow_up_open", ids)  # stops at canary
             rows = _port("PU-031", self.registry.cohort_rows, country, c["cohort"])
             if not self._rows_ok(rows, country, c["cohort"]):
                 return self._auto_hold(s, request_id, actor, "registry_mismatch", ids)
@@ -462,6 +478,8 @@ class UpgradeScheduler:
             r = None
         status = r.get("status") if isinstance(r, dict) else None
         entry = s["moves"][tenant]
+        if status == "current" and entry["fromVersion"] != s["targetVersion"]:
+            status = "moved"  # a lost answer was retried: the pin is on the target because of this schedule
         if status in DONE:
             entry.update(status=status, pinSeq=r.get("pinSeq"), pinAuditId=r.get("auditId"))
             if status == "moved":

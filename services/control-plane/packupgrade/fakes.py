@@ -66,7 +66,7 @@ class FakeStepUps:
     """Step-ups the identity service verified: ref -> (subject, authTime)."""
 
     def __init__(self):
-        self.refs, self.boom = {}, False
+        self.refs, self.boom, self.used = {}, False, {}
 
     def add(self, ref, subject, auth_time):
         self.refs[ref] = (subject, auth_time)
@@ -76,6 +76,19 @@ class FakeStepUps:
             raise OSError("identity down")
         hit = self.refs.get(ref)
         return hit[1] if hit is not None and hit[0] == subject else None
+
+    def consume(self, ref, subject, statement):
+        """Single use: the first statement a verified step-up is used for is the only one it can ever approve
+        (the same statement again, a retry, is fine)."""
+        if self.boom:
+            raise OSError("identity down")
+        hit = self.refs.get(ref)
+        if hit is None or hit[0] != subject:
+            return False
+        if ref in self.used:
+            return self.used[ref] == statement
+        self.used[ref] = statement
+        return True
 
 
 class FakePinMover:

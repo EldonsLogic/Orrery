@@ -37,6 +37,11 @@ class StepUpVerifier(Protocol):
         that step-up belongs to `subject`; None when the ref is unknown or belongs to someone else. The caller's own
         `authTime` is never trusted."""
 
+    def consume(self, ref: str, subject: str, statement: str) -> bool:
+        """Bind the step-up `ref` to `statement` (a digest of the exact schedule it approves) and spend it: True the
+        first time, and again for the same `statement` (a retry); False when `ref` was already spent on a different
+        statement, is unknown or belongs to someone else. Atomic."""
+
 
 class PinMover(Protocol):
     """The registry's own pin writer (CMP-047). It re-runs the ADR-0071 item 2 checks live, writes its own audit

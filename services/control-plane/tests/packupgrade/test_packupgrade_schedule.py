@@ -16,7 +16,8 @@ def test_create_binds_the_published_version_and_is_audited():
     assert s["state"] == "scheduled" and s["countryCode"] == "SA" and s["targetVersion"] == "0.3.0"
     assert s["contentDigest"] == D3 and s["indexSeqAtSchedule"] == 3 and s["moves"] == {}
     assert s["approval"] == {"kind": "accountant_boundary", "ref": "approval:boundary-01", "approvedBy": ACC,
-                             "stepUpRef": s["approval"]["stepUpRef"]}
+                             "stepUpRef": s["approval"]["stepUpRef"],
+                                 "statementDigest": s["approval"]["statementDigest"]}
     e = w.audit.entries[out["auditId"]]
     assert e["action"] == "country_pack.upgrade.schedule" and e["targetVersion"] == "0.3.0"
     assert w.store.schedules[s["id"]]["seq"] == 1

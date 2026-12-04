@@ -10,6 +10,7 @@ The compiler (BPL-004) turns a Blueprint into an ordered list of steps. Phase or
 ## Decision
 1. Backward-only references. The compiler orders steps so every reference points to an earlier step. A cycle is split into a create step and a later link step. The adapter gets no new duty to resolve forward references; it keeps refusing, fail closed, any step whose reference does not exist at apply time.
 2. `change_engine` is the canonical adapter id. The real adapter reports it as its `adapterId`; the fakes, the example Blueprint and the three compiled-artifact samples use it. The samples' `contentHash` and `artifactId` values were regenerated with the repo's own sealing helper (`seal` in `services/blueprint/adapter/testkit.py`), not edited by hand.
+3. Legacy alias. The engine adapter keeps accepting `frappe` as an `engineTarget.adapter` value (`LEGACY_ADAPTER_IDS` in `apps/engine/change_engine/change_engine/adapter/engine.py`) so older artifacts and stored state still load. It always reports `change_engine`. Drop the alias in the change that accepts this ADR, once no stored artifact or fixture uses `frappe`.
 
 ## Alternatives rejected
 - Adapter resolves forward references: adds a resolution duty and a way for a step to succeed or fail depending on later steps; harder to keep deterministic and to audit.

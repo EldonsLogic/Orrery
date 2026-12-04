@@ -8,7 +8,7 @@ Plan IDs: BPL-047
 ## Summary
 Applied Eldon's line-by-line review changes (items 2, 3, 4, 6, 9, 12) on PR #476.
 
-Cross-lane: approved by eldon (2026-12-04, typed in session fix-476)
+Cross-lane: approved by eldon (2026-12-04, chosen in session fix-476; Sam asked on the PR, reply pending)
 
 ## Files touched
 - apps/engine/change_engine/change_engine/adapter/engine.py: `provision_site` stores and returns the canonical `change_engine` id, never `frappe`

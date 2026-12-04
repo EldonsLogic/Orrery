@@ -9,7 +9,7 @@ Plan IDs: BPL-047
 Fixed python-tests on #476 (option B, chosen by Eldon): `change_engine` is now the canonical adapter id and `frappe` stays accepted as a legacy alias until ADR-0086 is Accepted. The pymysql ModuleNotFound in the CI log was a cascade from the earlier failure, not a defect.
 
 Cross-lane: approved by eldon (2026-12-04, typed in this session)
-Cross-lane: approved by partner (relayed by eldon, 2026-12-04; Sam not yet asked)
+Cross-lane: approved by partner (2026-12-04, PR #476 comment)
 
 ## Files touched
 - apps/engine/change_engine/change_engine/adapter/engine.py: ADAPTER_ID change_engine, LEGACY_ADAPTER_IDS frappe, both accepted

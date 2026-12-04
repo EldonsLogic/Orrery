@@ -9,6 +9,7 @@ Plan IDs: BPL-047
 Applied Eldon's line-by-line review changes (items 2, 3, 4, 6, 9, 12) on PR #476.
 
 Cross-lane: approved by eldon (2026-12-04, chosen in session fix-476; Sam asked on the PR, reply pending)
+Cross-lane: approved by partner (2026-12-04, PR #476 comment)
 
 ## Files touched
 - apps/engine/change_engine/change_engine/adapter/engine.py: `provision_site` stores and returns the canonical `change_engine` id, never `frappe`
@@ -24,4 +25,4 @@ Cross-lane: approved by eldon (2026-12-04, chosen in session fix-476; Sam asked 
 Unknown.
 
 ## Next step
-Sam comments approval on #476 (engine.py, ADR-0086); then update the other Cross-lane line with where and when (BPL-047).
+Sam's round-1 findings 2 (inverse diffHash), 4 (diffHash recompute test), fake adapter alias and 5 (ADR wording) remain; tracked as separate plan rows (BPL-047).

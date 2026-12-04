@@ -11,6 +11,8 @@ name: Screen PR first-pass review
 #   tree) and run with `python3 -I`, so PR code in the tree is never executed.
 # - The key QA025_REVIEW_API_KEY lives in the GitHub Environment `qa025-review` (required reviewer,
 #   dedicated spend-capped key), not in repository secrets. Fork PRs get no secrets: tier1=no.
+# - The non-screen case exits 0 with tier1=no: merge tooling must read the tier1 output for the head
+#   SHA (tier1_sha), never the check colour.
 # - Optional variable QA025_REVIEW_MODEL picks the model; empty falls back to the script default.
 on:
   pull_request:
@@ -31,6 +33,7 @@ jobs:
     environment: qa025-review
     outputs:
       tier1: ${{ steps.review.outputs.tier1 }}
+      tier1_sha: ${{ steps.review.outputs.tier1_sha }}
     steps:
       - name: Checkout PR (merge commit, full history)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

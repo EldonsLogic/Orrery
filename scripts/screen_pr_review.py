@@ -22,6 +22,7 @@ import os
 import re
 import subprocess
 import sys
+import unicodedata
 import urllib.request
 
 SECRET_ENV = "QA025_REVIEW_API_KEY"
@@ -53,15 +54,26 @@ DENY_SUBSTR = (
 # Short words that would hit innocent names as substrings: whole path segments only.
 DENY_SEGMENT = re.compile(
     r"(^|/)(api|access|roles?|money|vat|wps|zatca|tax|actions?|route|env|config)(/|\.|$)|\.env", re.I)
+# Matched per added line; bare identifiers (not just calls) so `const f = fetch` or a call split over
+# lines is still caught. A blacklist can never be complete: it narrows what reaches the model.
 CONTENT_DENY = [
     ("use-server", re.compile(r"""['"]use server['"]""")),
-    ("server-only", re.compile(r"""['"](server-only|next/headers)['"]""")),
-    ("process-env", re.compile(r"\bprocess\.env\b|\bimport\.meta\.env\b")),
-    ("cookies", re.compile(r"\bcookies\s*\(")),
-    ("network", re.compile(r"\bfetch\s*\(|\bXMLHttpRequest\b|\bWebSocket\b|\bsendBeacon\b")),
-    ("raw-html", re.compile(r"dangerouslySetInnerHTML")),
-    ("eval", re.compile(r"\beval\s*\(|\bnew\s+Function\s*\(")),
+    ("server-module", re.compile(
+        r"""['"](server-only|next/headers|next/server|(node:)?(child_process|fs|fs/promises|net|tls|dgram|http|https|"""
+        r"""os|vm|worker_threads|cluster|process))['"]|['"]node:""")),
+    ("dynamic-import", re.compile(r"\bimport\s*\(|\brequire\s*\(")),
+    ("process-env", re.compile(r"\bprocess\b|\bimport\.meta\.env\b|\bglobalThis\b")),
+    ("cookies", re.compile(r"\bcookies\b|document\s*\.\s*cookie")),
+    ("network", re.compile(r"\bfetch\b|\bXMLHttpRequest\b|\bWebSocket\b|\bsendBeacon\b|\bEventSource\b|"
+                           r"\bserviceWorker\b|\bnew\s+Image\b|<\s*(form|script|iframe|object|embed)\b", re.I)),
+    ("raw-html", re.compile(r"dangerouslySetInnerHTML|\binnerHTML\b|\bouterHTML\b")),
+    ("eval", re.compile(r"\beval\b|\bFunction\s*\(")),
+    ("css-remote", re.compile(r"@import\b|\burl\s*\(\s*['\"]?\s*(https?:|//|\\\\)", re.I)),
 ]
+# A removed line that mentions access control or routing changes behaviour a screen PR must not touch.
+REMOVED_DENY = re.compile(
+    r"auth|session|tenant|role(?!\s*=)|permission|guard|login|logout|redirect|notfound|cookie|"
+    r"\bheaders\s*\(|middleware|allowed|forbidden|unauthori[sz]ed|\bcan(Edit|View|Access|Manage|Delete)", re.I)
 
 
 def classify(entries):
@@ -99,6 +111,13 @@ def check_content(files):
     return out
 
 
+def check_removed(removed):
+    """removed: {path: [(old_line_no, text)]}. Removing access or routing logic is never screen-only."""
+    return [finding(f, n, "removed-access-logic", "removes auth, session, role or redirect logic; stays Tier 2")
+            for f, lines in removed.items() if not f.startswith("docs/log/")
+            for n, t in lines if REMOVED_DENY.search(t)]
+
+
 # --- diff parsing ---------------------------------------------------------------------
 def parse_raw(z):
     """Parse `git diff --raw -z --no-renames`: ':old new osha nsha S\\0path\\0'."""
@@ -115,14 +134,15 @@ def binary_paths(z):
     return [rec.split("\t", 2)[2] for rec in z.split("\0") if rec.startswith("-\t-\t")]
 
 
-HUNK = re.compile(r"^@@ -\d+(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
+HUNK = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 
 
-def parse_hunks(diff):
+def parse_hunks(diff, removed=None):
     """Return hunks [(start_line, [added lines in order with line numbers])] of one file's -U0 diff.
     Tracks hunk state: inside a hunk the old/new line counts decide which lines are content, so a
-    content line starting with '++', '+++' or '---' is never read as a header."""
-    hunks, old_left, new_left, cur, n = [], 0, 0, None, 0
+    content line starting with '++', '+++' or '---' is never read as a header. When `removed` is a
+    list, removed lines are appended to it as (old_line_no, text)."""
+    hunks, old_left, new_left, cur, n, o = [], 0, 0, None, 0, 0
     for raw in diff.split("\n"):
         if old_left > 0 or new_left > 0:
             tag, text = raw[:1], raw[1:]
@@ -131,9 +151,13 @@ def parse_hunks(diff):
                 new_left -= 1
                 cur.append((n, text))
             elif tag == "-":
+                o += 1
                 old_left -= 1
+                if removed is not None:
+                    removed.append((o, text))
             elif tag == " ":
                 n += 1
+                o += 1
                 old_left -= 1
                 new_left -= 1
             elif tag == "\\":
@@ -141,9 +165,10 @@ def parse_hunks(diff):
             continue
         m = HUNK.match(raw)
         if m:
-            old_left = int(m.group(1) if m.group(1) is not None else 1)
-            new_left = int(m.group(3) if m.group(3) is not None else 1)
-            n = int(m.group(2)) - 1 if new_left else int(m.group(2))
+            old_left = int(m.group(2) if m.group(2) is not None else 1)
+            new_left = int(m.group(4) if m.group(4) is not None else 1)
+            n = int(m.group(3)) - 1 if new_left else int(m.group(3))
+            o = int(m.group(1)) - 1 if old_left else int(m.group(1))
             cur = []
             hunks.append(cur)
     return hunks
@@ -230,7 +255,8 @@ SYSTEM_PROMPT = (
 
 def sanitize(text):
     """Defang our own delimiter so PR text cannot close the untrusted block."""
-    return re.sub(r"</?\s*untrusted_pr[^>]*>", "[removed-delimiter]", text, flags=re.I)
+    text = unicodedata.normalize("NFKC", text)
+    return re.sub(r"<\s*/?\s*untrusted[\s_-]*pr[^>]*>", "[removed-delimiter]", text, flags=re.I)
 
 
 def build_prompt(title, body, diff):
@@ -298,7 +324,9 @@ def model_review(title, body, diff, env, call=gemini_call):
 # --- driver -------------------------------------------------------------------------------
 def clean(value):
     """Make any text safe for stdout and the summary: one line, no workflow commands, no markup."""
-    s = re.sub(r"\s+", " ", str(value)).strip()
+    s = "".join(c for c in str(value) if unicodedata.category(c) not in ("Cf", "Cc") or c in "\t\n")
+    s = re.sub(r"\s+", " ", s).strip()
+    s = re.sub(r"(?i)\b(h)tt(ps?):", r"\1xx\2:", s).replace("www.", "www[.]")  # no auto-links
     s = s.replace("::", ": :").replace("`", "").replace("<", "&lt;").replace(">", "&gt;")
     return s.replace("[", "\\[").replace("]", "\\]")
 
@@ -335,12 +363,13 @@ def review(a, env):
         return False, reasons, [], None, "no"
     findings = [finding(p, 0, "binary", "binary file; cannot be reviewed")
                 for p in binary_paths(git(["diff", "--numstat", "-z", *DIFF_OPTS, rng], a.repo_dir))]
-    files, diff = {}, ""
+    files, removed, diff = {}, {}, ""
     for _, _, _, p in entries:
         d = git(["diff", "-U0", *DIFF_OPTS, rng, "--", f":(literal){p}"], a.repo_dir)
-        files[p] = parse_hunks(d)
+        removed[p] = []
+        files[p] = parse_hunks(d, removed[p])
         diff += d
-    findings += check_content(files) + check_i18n(files) + check_tokens(files)
+    findings += check_content(files) + check_removed(removed) + check_i18n(files) + check_tokens(files)
     notice, ran = None, False
     if any(f["blocking"] for f in findings):
         notice = "Model review not run: deterministic checks already block (saves spend). tier1=no."
@@ -376,7 +405,8 @@ def main(argv=None, env=None):
             fh.write(text + "\n")
     if a.output:
         with open(a.output, "a", encoding="utf-8") as fh:
-            fh.write(f"tier1={tier1}\n")
+            sha = a.head if re.fullmatch(r"[0-9a-f]{7,64}", a.head) else "unknown"
+            fh.write(f"tier1={tier1}\ntier1_sha={sha}\n")
     if tier1 == "ok":
         return 0
     return 1 if eligible else 0

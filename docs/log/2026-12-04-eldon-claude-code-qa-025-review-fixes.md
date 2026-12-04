@@ -15,6 +15,8 @@ Applied Eldon's line-by-line (items 1-4, 7-17) and the partner's 15-point review
 - docs/PLAN.md: QA-025 row wording (summary and output, not "posts"; `tier1=ok` on the head commit; workflow PRs Tier 3).
 - docs/decisions/ADR-0076-phase-1-module-scope.md: item 22 (Proposed) says the pass means `tier1=ok` on the head commit.
 
+- Follow-up after an independent fail-open review: content denies widened (node modules, dynamic import, bare `fetch`/`process`/`eval`/`globalThis`, `document.cookie`, `new Image`, `<form>`/`<script>`/`<iframe>`, remote CSS `url()` and `@import`); removed lines that touch auth, session, role or redirect logic block; delimiter defang normalises Unicode and spacing; summary strips format characters and defangs links; job output `tier1_sha`. 93 tests.
+
 ## Decisions
 - Stricter reading where the reviews differ: eligible but not ok (model skipped, failed or blocking) exits 1; not screen-only exits 0 with `tier1=no` (stays Tier 2).
 - Default model `gemini-3.8-pro` follows agents/model-registry.md (API id UNVERIFIED).

@@ -19,7 +19,7 @@ def _migrated(content, meta_only=False):
     content = copy.deepcopy(content)
     content["meta"].update(buildState="owner_approved", schemaVersion="0.1.0")
     r = migrate(content, "0.2.0", registry=reg, validate_result=False,
-                allow_non_draft=OperatorGrant("op_1", True, "aud_1"), grant_verifier=lambda g: True)
+                allow_non_draft=OperatorGrant("op_1", True, "aud_1", content["meta"]["id"], content["meta"]["revision"], "0.2.0"), grant_verifier=lambda g: True)
     assert r.ok and r.blueprint["meta"]["buildState"] == "draft"
     return r.blueprint
 

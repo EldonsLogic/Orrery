@@ -10,18 +10,41 @@ MIG-VALID-001 migrated document fails the validator at the schema's current vers
 MIG-STATE-002 allow_non_draft is not an OperatorGrant (BPL-047, Q-87)
 MIG-STATE-003 the control plane's verifier did not accept the OperatorGrant (or no verifier was supplied)
 MIG-STATE-004 a live Blueprint is not migrated with an OperatorGrant (refused; a stricter process is needed)
-MIG-GRANT-001 (ValueError) an OperatorGrant is missing its operator, step-up or audit reference
+MIG-STATE-005 the frozen buildState is not one of the known pre-live states (missing, malformed or a future state)
+MIG-STATE-002 also covers a grant that fails its checks when migrate() re-validates it (e.g. built with object.__new__) or
+  that is bound to another Blueprint id, revision or target version than the one being migrated
+MIG-GRANT-001 (ValueError) an OperatorGrant is missing or has a malformed operator, step-up, audit reference or binding
 """
 from __future__ import annotations
 
 import copy
 import re
+import unicodedata
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
 CURRENT_SCHEMA_VERSION = "0.1.0"  # equals contracts/blueprint.schema.json meta.schemaVersion const
 _VER = re.compile(r"^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$")
 _PROTECTED = ("revision", "id", "buildState")
+# Pre-live frozen states (contracts/blueprint.schema.json meta.buildState minus draft and live). Anything else that is
+# not "draft" is refused, never treated as a known frozen state.
+PRE_LIVE_FROZEN = frozenset({"owner_approved", "team_reviewed", "built_in_sandbox", "simulated"})
+_GRANT_STRINGS = ("operator", "audit_ref", "blueprint_id", "target_version")
+
+
+def _grant_problem(g: Any) -> str | None:
+    """Why a grant is not well formed, or None. Shared by OperatorGrant.__post_init__ and migrate(), so a grant built
+    around __post_init__ (object.__new__, a subclass) fails the same checks."""
+    for name in _GRANT_STRINGS:
+        v = getattr(g, name, None)
+        if type(v) is not str or not v.strip() or any(unicodedata.category(c) == "Cc" for c in v):
+            return f"{name} must be a non-blank string without control characters"
+    if getattr(g, "step_up", None) is not True:
+        return "step_up must be True"
+    rev = getattr(g, "revision", None)
+    if type(rev) is not int or rev < 1:
+        return "revision must be an integer of at least 1"
+    return None
 MAX_DEPTH = 64
 
 
@@ -35,16 +58,21 @@ class OperatorGrant:
     boundary: any caller can pass `lambda g: True` and anyone can build a grant. Until BPL-072 (the control plane's real
     verifier) lands, the only guards are the repo-wide scan that keeps this name out of other code and code review. The
     verifier runs after the steps and the result check, so a failed migration does not use up the grant; a live
-    Blueprint is refused (MIG-STATE-004). Approvals bind to content: the migrated revision is
+    Blueprint is refused (MIG-STATE-004). The grant is bound to one Blueprint id, revision and target version (ADR-0047 action
+    binding): migrate() refuses it for any other (MIG-STATE-002); tenant binding is BPL-072. Approvals bind to content: the migrated revision is
     reset to `draft` (it drops out of `owner_approved`), so a person approves it again before it is built."""
     operator: str
     step_up: bool
     audit_ref: str
+    blueprint_id: str  # bound to the one revision and target it was issued for; migrate() refuses any other
+    revision: int
+    target_version: str
 
     def __post_init__(self) -> None:
-        if not (isinstance(self.operator, str) and self.operator and isinstance(self.audit_ref, str)
-                and self.audit_ref and self.step_up is True):
-            raise ValueError("MIG-GRANT-001 an operator grant needs an operator, a passed step-up and an audit reference")
+        problem = _grant_problem(self)
+        if problem:
+            raise ValueError(f"MIG-GRANT-001 an operator grant needs an operator, a passed step-up, an audit reference "
+                             f"and its binding (Blueprint id, revision, target version): {problem}")
 
 
 @dataclass(frozen=True, order=True)
@@ -188,8 +216,9 @@ def migrate(blueprint: Any, target_version: str | None = None, *, allow_non_draf
 
 
 def _migrate(blueprint, target, allow_non_draft, verifier, reg, validate_result) -> MigrationResult:
-    if allow_non_draft is not None and type(allow_non_draft) is not OperatorGrant:  # exact type: a subclass could skip the checks
-        return _fail(Issue("MIG-STATE-002", "/", "allow_non_draft must be an OperatorGrant issued by the control plane"))
+    if allow_non_draft is not None and (type(allow_non_draft) is not OperatorGrant  # exact type: a subclass could skip the checks
+                                          or _grant_problem(allow_non_draft)):  # re-validated: __post_init__ can be skipped
+        return _fail(Issue("MIG-STATE-002", "/", "allow_non_draft must be a well-formed OperatorGrant issued by the control plane"))
     meta = blueprint.get("meta") if isinstance(blueprint, dict) else None
     if not isinstance(meta, dict) or "schemaVersion" not in meta:
         return _fail(Issue("MIG-INPUT-001", "/meta/schemaVersion", "document has no meta.schemaVersion"))
@@ -221,6 +250,11 @@ def _migrate(blueprint, target, allow_non_draft, verifier, reg, validate_result)
     if frozen and meta.get("buildState") == "live":
         return _fail(Issue("MIG-STATE-004", "/meta/buildState",
                            "a live Blueprint is not migrated with this grant; it needs a stricter process that does not exist yet"))
+    if frozen and not (isinstance(meta.get("buildState"), str) and meta["buildState"] in PRE_LIVE_FROZEN):
+        return _fail(Issue("MIG-STATE-005", "/meta/buildState", "a frozen Blueprint must be in a known pre-live build state"))
+    if frozen and (type(meta.get("revision")) is not int or (meta.get("id"), meta.get("revision"), target) != (
+            allow_non_draft.blueprint_id, allow_non_draft.revision, allow_non_draft.target_version)):
+        return _fail(Issue("MIG-STATE-002", "/", "the operator grant is bound to another Blueprint id, revision or target version"))
     chain = reg.path(start, target)
     if isinstance(chain, Issue):
         return _fail(chain)

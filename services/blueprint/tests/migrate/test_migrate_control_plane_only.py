@@ -46,8 +46,15 @@ class _LooseGrant(OperatorGrant):
         pass
 
 
-def _grant():
-    return OperatorGrant(operator="op_1", step_up=True, audit_ref="aud_1")
+def _grant(**kw):
+    base = dict(operator="op_1", step_up=True, audit_ref="aud_1", blueprint_id=FIXTURE["meta"]["id"],
+                revision=FIXTURE["meta"]["revision"], target_version="0.2.0")
+    return OperatorGrant(**{**base, **kw})
+
+
+def _migrate_with(grant, doc=None):
+    return migrate(doc or _frozen(), "0.2.0", registry=_reg(), validate_result=False, allow_non_draft=grant,
+                   grant_verifier=_ok)
 
 
 @pytest.mark.parametrize("flag", [True, False, 1, 0, "yes", {"operator": "x"}, object()])
@@ -57,7 +64,7 @@ def test_a_plain_flag_never_unlocks_a_frozen_revision(flag):
 
 
 def test_a_subclass_grant_is_refused():
-    loose = _LooseGrant(operator="", step_up=False, audit_ref="")
+    loose = _LooseGrant(operator="", step_up=False, audit_ref="", blueprint_id="", revision=0, target_version="")
     r = migrate(_frozen(), "0.2.0", registry=_reg(), validate_result=False, allow_non_draft=loose, grant_verifier=_ok)
     assert _codes(r) == ["MIG-STATE-002"]
 
@@ -66,11 +73,71 @@ def test_no_grant_still_refuses_with_the_state_code():
     assert _codes(migrate(_frozen(), "0.2.0", registry=_reg(), validate_result=False)) == ["MIG-STATE-001"]
 
 
-@pytest.mark.parametrize("kw", [{"operator": ""}, {"audit_ref": ""}, {"step_up": False}, {"operator": 5}])
-def test_an_incomplete_grant_is_refused_at_construction(kw):
-    base = {"operator": "op_1", "step_up": True, "audit_ref": "aud_1"}
+class _Str(str):
+    pass
+
+
+_BAD = [{"operator": ""}, {"audit_ref": ""}, {"step_up": False}, {"operator": 5}, {"operator": "   "},
+        {"audit_ref": "\t "}, {"operator": "op\n1"}, {"audit_ref": "aud\x001"}, {"operator": _Str("op_1")},
+        {"audit_ref": _Str("aud_1")}, {"blueprint_id": ""}, {"target_version": " "}, {"revision": 0}, {"revision": True},
+        {"revision": "1"}, {"step_up": 1}]
+
+
+@pytest.mark.parametrize("kw", _BAD)
+def test_an_incomplete_or_malformed_grant_is_refused_at_construction(kw):
     with pytest.raises(ValueError, match="MIG-GRANT-001"):
-        OperatorGrant(**{**base, **kw})
+        _grant(**kw)
+
+
+@pytest.mark.parametrize("kw", _BAD)
+def test_migrate_revalidates_a_grant_built_around_post_init(kw):
+    """object.__new__ skips __post_init__; migrate() runs the same checks and refuses (MIG-STATE-002)."""
+    g = object.__new__(OperatorGrant)
+    for k, v in {**dict(operator="op_1", step_up=True, audit_ref="aud_1", blueprint_id=FIXTURE["meta"]["id"],
+                        revision=FIXTURE["meta"]["revision"], target_version="0.2.0"), **kw}.items():
+        object.__setattr__(g, k, v)
+    assert _codes(_migrate_with(g)) == ["MIG-STATE-002"]
+
+
+def test_a_grant_with_missing_fields_is_refused():
+    assert _codes(_migrate_with(object.__new__(OperatorGrant))) == ["MIG-STATE-002"]
+
+
+@pytest.mark.parametrize("kw", [{"blueprint_id": "other-blueprint"}, {"revision": 99}, {"target_version": "0.3.0"}])
+def test_a_grant_for_another_blueprint_revision_or_target_is_refused(kw):
+    calls = []
+    r = migrate(_frozen(), "0.2.0", registry=_reg(), validate_result=False, allow_non_draft=_grant(**kw),
+                grant_verifier=lambda g: calls.append(g) or True)
+    assert _codes(r) == ["MIG-STATE-002"] and calls == []
+
+
+def test_a_grant_cannot_be_replayed_on_another_blueprint():
+    other = _frozen()
+    other["meta"]["id"] = "another-blueprint"
+    assert _codes(_migrate_with(_grant(), other)) == ["MIG-STATE-002"]
+
+
+@pytest.mark.parametrize("state", ["LIVE", "Owner_Approved", "archived", "", None, 5, ["live"], {"a": 1}])
+def test_an_unknown_frozen_build_state_is_refused_not_reset(state):
+    d = _frozen()
+    d["meta"]["buildState"] = state
+    for validate in (True, False):  # also with a target other than the schema's current version
+        r = migrate(d, "0.2.0", registry=_reg(), validate_result=validate, allow_non_draft=_grant(), grant_verifier=_ok)
+        assert _codes(r) == ["MIG-STATE-005"]
+
+
+def test_a_missing_build_state_is_refused():
+    d = _frozen()
+    del d["meta"]["buildState"]
+    assert _codes(_migrate_with(_grant(), d)) == ["MIG-STATE-005"]
+
+
+@pytest.mark.parametrize("state", ["owner_approved", "team_reviewed", "built_in_sandbox", "simulated"])
+def test_every_pre_live_frozen_state_migrates_with_a_bound_grant(state):
+    d = _frozen()
+    d["meta"]["buildState"] = state
+    r = _migrate_with(_grant(), d)
+    assert r.ok and r.previous_build_state == state and r.blueprint["meta"]["buildState"] == "draft"
 
 
 def test_a_grant_without_a_verifier_is_refused():

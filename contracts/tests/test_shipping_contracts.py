@@ -1,0 +1,134 @@
+"""Conformance tests for the shipping connector contract (DSC-028, contracts/shipping-connector.md, ADR-0090).
+
+Valid fixtures in connectors/shipping/fixtures/ must pass. Every fixture in fixtures/invalid/ must fail for its stated
+reason: EXPECTED pairs each file with the JSON Schema keyword and the property that must appear in a failing error's
+path or message (checked against the object's own $defs subschema, so an unrelated failure cannot keep it green) and,
+where the runtime refuses it with a catalog code, that code. Also checks that the Markdown and JSON agree, that no
+fixture carries a secret or a clear-text address, and that money is integer minor units only.
+Run: python3 -m pytest contracts/tests -q
+"""
+import json
+import re
+from pathlib import Path
+
+import pytest
+from jsonschema import Draft202012Validator
+
+C = Path(__file__).resolve().parent.parent
+ROOT = C.parent
+FIX = ROOT / "connectors" / "shipping" / "fixtures"
+SCHEMA = json.loads((C / "shipping-connector.schema.json").read_text(encoding="utf-8"))
+DOC = (C / "shipping-connector.md").read_text(encoding="utf-8")
+V = Draft202012Validator(SCHEMA, format_checker=Draft202012Validator.FORMAT_CHECKER)
+VALID = sorted(FIX.glob("shipping-*.json"))
+INVALID = sorted((FIX / "invalid").glob("shipping-*.json"))
+DEFS = {"capability": "capability", "connect_request": "connectRequest", "shipment_request": "shipmentRequest",
+        "shipment": "shipment", "tracking_event": "trackingEvent", "cod_remittance": "codRemittance"}
+
+# file stem (after shipping-) -> (keyword, property in the error path or message, runtime code or None)
+EXPECTED = {
+    "capability-live-unverified": ("const", "sandboxVerified", "SHP-010"),
+    "capability-dedup-in-memory": ("const", "dedupStore", None),
+    "capability-qatar": ("enum", "country", "SHP-011"),
+    "capability-unknown-courier": ("enum", "connectorId", "SHP-011"),
+    "connect-not-r4": ("const", "riskClass", None),
+    "connect-secret-in-request": ("additionalProperties", "apiKey", None),
+    "create-no-idempotency-key": ("required", "idempotencyKey", "SHP-002"),
+    "create-address-in-clear": ("additionalProperties", "address", None),
+    "create-cod-float": ("type", "amountMinor", None),
+    "create-cod-wrong-currency": ("const", "currency", "SHP-005"),
+    "create-cod-risk-r2": ("const", "riskClass", None),
+    "create-by-agent-unconfirmed": ("required", "confirmationId", None),
+    "shipment-label-not-pdf": ("const", "format", None),
+    "event-trusted": ("const", "trust", None),
+    "event-unverified-webhook": ("const", "signatureVerified", "SHP-001"),
+    "event-unknown-status": ("enum", "status", "SHP-003"),
+    "event-free-text": ("additionalProperties", "note", None),
+    "event-no-dedup-key": ("required", "dedupKey", "SHP-004"),
+    "remittance-posts-ledger": ("const", "ledgerEffect", None),
+    "remittance-trusted": ("const", "trust", None),
+}
+
+
+def load(p):
+    return json.loads(p.read_text(encoding="utf-8"))
+
+
+def stem(p):
+    return p.stem.removeprefix("shipping-")
+
+
+def leaves(errors):
+    for e in errors:
+        yield e
+        yield from leaves(e.context or [])
+
+
+def walk(obj, path=()):
+    if isinstance(obj, dict):
+        for k, v in obj.items():
+            yield path + (k,), v
+            yield from walk(v, path + (k,))
+    elif isinstance(obj, list):
+        for i, v in enumerate(obj):
+            yield from walk(v, path + (i,))
+
+
+def test_fixture_sets_exist():
+    assert len(VALID) >= 8, "need valid fixtures for every object kind"
+    assert {load(p)["kind"] for p in VALID} == set(DEFS), "every kind needs at least one valid fixture"
+    assert {stem(p) for p in INVALID} == set(EXPECTED), "invalid fixtures and EXPECTED must match one to one"
+
+
+@pytest.mark.parametrize("p", VALID, ids=lambda p: p.name)
+def test_valid_fixture_passes(p):
+    errs = [e.message for e in V.iter_errors(load(p))]
+    assert not errs, errs
+
+
+@pytest.mark.parametrize("p", INVALID, ids=lambda p: p.name)
+def test_invalid_fixture_fails_for_its_reason(p):
+    obj = load(p)
+    keyword, prop, code = EXPECTED[stem(p)]
+    assert list(V.iter_errors(obj)), f"{p.name} should fail the schema"
+    sub = dict(SCHEMA["$defs"][DEFS[obj["kind"]]])
+    sub["$defs"] = SCHEMA["$defs"]
+    found = [e for e in leaves(Draft202012Validator(sub).iter_errors(obj))
+             if e.validator == keyword and (prop in [str(x) for x in e.absolute_path] or prop in e.message)]
+    assert found, f"{p.name}: no '{keyword}' error naming '{prop}'"
+    if code:
+        assert code in DOC, f"{code} is not in the catalog of shipping-connector.md"
+
+
+def test_markdown_and_schema_agree():
+    assert SCHEMA["version"] in DOC and SCHEMA["$id"] in DOC
+    for kind in DEFS:
+        assert f"`{kind}`" in DOC, f"object {kind} not described in the Markdown"
+    rule_codes = set(re.findall(r"SHP-\d{3}", " ".join(SCHEMA["x-validator-rules"])))
+    doc_codes = set(re.findall(r"SHP-\d{3}", DOC))
+    assert rule_codes <= doc_codes, f"codes in rules but not in the doc: {rule_codes - doc_codes}"
+    for status in SCHEMA["$defs"]["trackingEvent"]["properties"]["status"]["enum"]:
+        assert f"`{status}`" in DOC, f"tracking status {status} not described"
+    for t in SCHEMA["x-event-types"]:
+        assert f"`{t}`" in DOC
+
+
+SECRETISH = re.compile(r"(?i)(api[_-]?key|secret|token|password|authorization)$")
+
+
+@pytest.mark.parametrize("p", VALID, ids=lambda p: p.name)
+def test_no_secret_address_or_float_money(p):
+    for path, v in walk(load(p)):
+        key = str(path[-1])
+        if SECRETISH.search(key):
+            assert isinstance(v, str) and v.startswith("secret://"), f"{p.name}: {key} must be a secret ref"
+        assert key not in ("address", "phone", "name", "street"), f"{p.name}: personal data in clear at {path}"
+        if key.endswith("Minor"):
+            assert isinstance(v, int) and not isinstance(v, bool), f"{p.name}: {key} must be integer minor units"
+        assert not isinstance(v, float), f"{p.name}: float at {path}"
+
+
+def test_couriers_are_marked_unverified():
+    for courier in ("Bosta", "Aramex"):
+        line = next((ln for ln in DOC.splitlines() if courier in ln and "UNVERIFIED" in ln), None)
+        assert line, f"{courier} must be marked UNVERIFIED in the contract until sandbox access"

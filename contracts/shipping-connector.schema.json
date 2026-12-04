@@ -1,0 +1,156 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:platform:contract:shipping-connector:0.1.0",
+  "version": "0.1.0",
+  "title": "Shipping connector objects",
+  "description": "Draft (ADR-0090 Proposed, DSC-028). The six objects of shipping-connector.md, told apart by kind. Unknown keys are refused. Rules JSON Schema cannot express are in x-validator-rules. Courier behaviour (Bosta, Aramex) is UNVERIFIED until sandbox access.",
+  "x-event-types": ["shipping.shipment_requested", "shipping.shipment_created", "shipping.status_changed", "shipping.cod_remitted", "shipping.webhook_rejected", "shipping.reconciliation_mismatch"],
+  "x-validator-rules": [
+    "tenantId is set by the platform from the verified connection binding (webhooks: from the endpoint id in the URL path, then the verified signature), never from payload text (SHP-001)",
+    "the tenant segment of apiKeyRef and webhookSecretRef equals tenantId and the two refs differ; every ref in a request resolves inside the request's tenantId, a ref to another tenant is refused, never followed (SHP-012)",
+    "a shipment_request is refused without idempotencyKey; a repeat with the same key and the same payloadHash returns the first result; the same key with a different payloadHash is refused (SHP-002); a courier timeout is an unknown outcome, resolved by looking the shipment up by our reference before any retry, never by creating again",
+    "cod.amountMinor equals the order's outstanding amount computed by platform code from the engine record at execution, in integer minor units; a mismatch refuses the request (SHP-005); the model never supplies or edits the figure",
+    "payloadHash is the sha256 of the canonical shipment_request (UTF-8 JSON, sorted keys, no whitespace) without payloadHash, confirmationId and requestedBy; recomputed at confirmation and at execution; a mismatch voids the confirmation",
+    "a verified tracking_event whose status is not in the status list is acknowledged, dropped, alerted and audited, and becomes no object (SHP-003); the courier code is mapped to a status by a per-courier table in platform code, never by a model",
+    "dedupKey is sha256 of connectorId, connectionRef and providerEventId (or, for a polled event, of trackingNumber, providerStatusCode and providerOccurredAt); a repeat is acknowledged and dropped; keys are kept durably for dedupRetentionHours; loss of the store stops inbound processing (SHP-004)",
+    "status changes only move forward in the order of the status list, except delivery_failed and exception, which may be followed by out_for_delivery or returning; an older or backward event is stored for audit and does not change the shipment state",
+    "a capability with environment live is refused unless sandboxVerified is true, recorded after the DSC-028 sandbox checks for that courier ran and passed (SHP-010)",
+    "a cod_remittance is untrusted: it is matched to shipments and to the courier statement by platform code; only a human-approved posting through the business-operations contract (DSC-027) touches the ledger; a mismatch raises shipping.reconciliation_mismatch (SHP-006)",
+    "labels are fetched by platform code, size-capped at 2 MB, checked to be PDF, hashed and stored; the label is never rendered or read by a model"
+  ],
+  "type": "object",
+  "required": ["kind", "tenantId"],
+  "properties": {"kind": {"enum": ["capability", "connect_request", "shipment_request", "shipment", "tracking_event", "cod_remittance"]}},
+  "oneOf": [
+    {"$ref": "#/$defs/capability"}, {"$ref": "#/$defs/connectRequest"}, {"$ref": "#/$defs/shipmentRequest"},
+    {"$ref": "#/$defs/shipment"}, {"$ref": "#/$defs/trackingEvent"}, {"$ref": "#/$defs/codRemittance"}
+  ],
+  "$defs": {
+    "tenantId": {"type": "string", "pattern": "^t_[a-z0-9_]{1,40}$"},
+    "ref": {"type": "string", "pattern": "^[a-z]{2,4}_[A-Za-z0-9_-]{1,64}$"},
+    "humanRef": {"type": "string", "pattern": "^usr_[A-Za-z0-9_-]{1,64}$"},
+    "providerId": {"type": "string", "pattern": "^[A-Za-z0-9_.:-]{1,80}$"},
+    "connectorId": {"enum": ["shipping.bosta", "shipping.aramex"]},
+    "time": {"type": "string", "format": "date-time"},
+    "hash": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
+    "secretRef": {"type": "string", "pattern": "^secret://tenant/t_[a-z0-9_]{1,40}/shipping/[a-z0-9_-]+/(api_key|webhook)$"},
+    "money": {
+      "type": "object", "additionalProperties": false, "required": ["amountMinor", "currency"],
+      "properties": {"amountMinor": {"type": "integer", "minimum": 0}, "currency": {"const": "EGP"}}
+    },
+    "capability": {
+      "type": "object", "additionalProperties": false,
+      "required": ["kind", "tenantId", "connectorId", "connectorVersion", "connectionRef", "country", "environment", "sandboxVerified", "apiKeyRef", "codSupported", "webhook"],
+      "properties": {
+        "kind": {"const": "capability"}, "tenantId": {"$ref": "#/$defs/tenantId"},
+        "connectorId": {"$ref": "#/$defs/connectorId"},
+        "connectorVersion": {"type": "string", "pattern": "^\\d+\\.\\d+\\.\\d+$"},
+        "connectionRef": {"$ref": "#/$defs/ref"},
+        "country": {"enum": ["EG"], "description": "0.1.0 is Egypt only; Qatar couriers need research and a contract change first."},
+        "environment": {"enum": ["sandbox", "live"]},
+        "sandboxVerified": {"type": "boolean"},
+        "apiKeyRef": {"allOf": [{"$ref": "#/$defs/secretRef"}, {"pattern": "/api_key$"}]},
+        "webhookSecretRef": {"allOf": [{"$ref": "#/$defs/secretRef"}, {"pattern": "/webhook$"}]},
+        "codSupported": {"type": "boolean"},
+        "webhook": {
+          "type": "object", "additionalProperties": false,
+          "required": ["mode", "dedupRetentionHours", "dedupStore"],
+          "properties": {
+            "mode": {"enum": ["push_shared_secret", "poll"], "description": "Which one each courier supports is UNVERIFIED until sandbox."},
+            "pollIntervalMinutes": {"type": "integer", "minimum": 15, "maximum": 240},
+            "dedupRetentionHours": {"type": "integer", "minimum": 168, "maximum": 2160},
+            "dedupStore": {"const": "durable"}
+          }
+        }
+      },
+      "allOf": [
+        {"if": {"properties": {"environment": {"const": "live"}}}, "then": {"properties": {"sandboxVerified": {"const": true}}}},
+        {"if": {"properties": {"webhook": {"properties": {"mode": {"const": "push_shared_secret"}}}}}, "then": {"required": ["webhookSecretRef"]}},
+        {"if": {"properties": {"webhook": {"properties": {"mode": {"const": "poll"}}}}}, "then": {"properties": {"webhook": {"required": ["pollIntervalMinutes"]}}}}
+      ]
+    },
+    "connectRequest": {
+      "type": "object", "additionalProperties": false,
+      "required": ["kind", "tenantId", "connectorId", "connectionRef", "riskClass", "approvalId", "stagedSecrets"],
+      "properties": {
+        "kind": {"const": "connect_request"}, "tenantId": {"$ref": "#/$defs/tenantId"},
+        "connectorId": {"$ref": "#/$defs/connectorId"}, "connectionRef": {"$ref": "#/$defs/ref"},
+        "riskClass": {"const": "R4"}, "approvalId": {"$ref": "#/$defs/ref"},
+        "stagedSecrets": {
+          "type": "array", "minItems": 1, "maxItems": 2,
+          "items": {"type": "object", "additionalProperties": false, "required": ["slot", "fingerprint"],
+                    "properties": {"slot": {"enum": ["api_key", "webhook"]}, "fingerprint": {"$ref": "#/$defs/hash"}}}
+        }
+      }
+    },
+    "shipmentRequest": {
+      "type": "object", "additionalProperties": false,
+      "required": ["kind", "tenantId", "connectionRef", "orderRef", "idempotencyKey", "origin", "riskClass", "consigneeRef", "deliveryAddressRef", "parcel", "cod", "payloadHash", "requestedBy"],
+      "properties": {
+        "kind": {"const": "shipment_request"}, "tenantId": {"$ref": "#/$defs/tenantId"},
+        "connectionRef": {"$ref": "#/$defs/ref"}, "orderRef": {"$ref": "#/$defs/ref"},
+        "idempotencyKey": {"type": "string", "pattern": "^idk_[A-Za-z0-9_-]{16,64}$"},
+        "origin": {"enum": ["human", "agent_draft", "approved_rule"]},
+        "riskClass": {"enum": ["R2", "R3"]},
+        "consigneeRef": {"$ref": "#/$defs/ref"}, "deliveryAddressRef": {"$ref": "#/$defs/ref"},
+        "parcel": {"type": "object", "additionalProperties": false, "required": ["pieces", "weightGrams"],
+                   "properties": {"pieces": {"type": "integer", "minimum": 1, "maximum": 50}, "weightGrams": {"type": "integer", "minimum": 1, "maximum": 100000}}},
+        "cod": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/money"}]},
+        "payloadHash": {"$ref": "#/$defs/hash"},
+        "confirmationId": {"$ref": "#/$defs/ref"},
+        "requestedBy": {"type": "string", "pattern": "^(usr|rul)_[A-Za-z0-9_-]{1,64}$"}
+      },
+      "allOf": [
+        {"if": {"properties": {"cod": {"type": "object"}}}, "then": {"properties": {"riskClass": {"const": "R3"}}}},
+        {"if": {"properties": {"origin": {"const": "agent_draft"}}}, "then": {"required": ["confirmationId"], "properties": {"requestedBy": {"$ref": "#/$defs/humanRef"}}}}
+      ]
+    },
+    "shipment": {
+      "type": "object", "additionalProperties": false,
+      "required": ["kind", "tenantId", "shipmentId", "connectionRef", "orderRef", "idempotencyKey", "providerShipmentId", "trackingNumber", "status", "label", "createdAt"],
+      "properties": {
+        "kind": {"const": "shipment"}, "tenantId": {"$ref": "#/$defs/tenantId"},
+        "shipmentId": {"$ref": "#/$defs/ref"}, "connectionRef": {"$ref": "#/$defs/ref"}, "orderRef": {"$ref": "#/$defs/ref"},
+        "idempotencyKey": {"type": "string", "pattern": "^idk_[A-Za-z0-9_-]{16,64}$"},
+        "providerShipmentId": {"$ref": "#/$defs/providerId"}, "trackingNumber": {"$ref": "#/$defs/providerId"},
+        "status": {"$ref": "#/$defs/trackingEvent/properties/status"},
+        "label": {"type": "object", "additionalProperties": false, "required": ["documentRef", "format", "sha256", "bytes"],
+                  "properties": {"documentRef": {"$ref": "#/$defs/ref"}, "format": {"const": "pdf"}, "sha256": {"$ref": "#/$defs/hash"},
+                                 "bytes": {"type": "integer", "minimum": 1, "maximum": 2097152}}},
+        "createdAt": {"$ref": "#/$defs/time"}
+      }
+    },
+    "trackingEvent": {
+      "type": "object", "additionalProperties": false,
+      "required": ["kind", "tenantId", "connectionRef", "shipmentId", "source", "trust", "signatureVerified", "dedupKey", "providerEventId", "providerStatusCode", "status", "providerOccurredAt", "receivedAt"],
+      "properties": {
+        "kind": {"const": "tracking_event"}, "tenantId": {"$ref": "#/$defs/tenantId"},
+        "connectionRef": {"$ref": "#/$defs/ref"}, "shipmentId": {"$ref": "#/$defs/ref"},
+        "source": {"enum": ["webhook", "poll"]},
+        "trust": {"const": "untrusted"},
+        "signatureVerified": {"const": true, "description": "Webhook: the shared secret matched in constant time. Poll: our own authenticated call returned it."},
+        "dedupKey": {"$ref": "#/$defs/hash"},
+        "providerEventId": {"$ref": "#/$defs/providerId"},
+        "providerStatusCode": {"type": "string", "pattern": "^[A-Za-z0-9_.-]{1,40}$"},
+        "status": {"enum": ["created", "picked_up", "in_transit", "out_for_delivery", "delivered", "delivery_failed", "returning", "returned", "cancelled", "exception"]},
+        "providerOccurredAt": {"$ref": "#/$defs/time"}, "receivedAt": {"$ref": "#/$defs/time"}
+      }
+    },
+    "codRemittance": {
+      "type": "object", "additionalProperties": false,
+      "required": ["kind", "tenantId", "connectionRef", "providerRemittanceId", "trust", "ledgerEffect", "lines", "total", "reportedAt", "reconciliation"],
+      "properties": {
+        "kind": {"const": "cod_remittance"}, "tenantId": {"$ref": "#/$defs/tenantId"},
+        "connectionRef": {"$ref": "#/$defs/ref"}, "providerRemittanceId": {"$ref": "#/$defs/providerId"},
+        "trust": {"const": "untrusted"},
+        "ledgerEffect": {"const": "none", "description": "A remittance never posts; DSC-027 does, after human approval."},
+        "lines": {"type": "array", "minItems": 1, "maxItems": 5000,
+                  "items": {"type": "object", "additionalProperties": false, "required": ["shipmentId", "collected", "courierFee"],
+                            "properties": {"shipmentId": {"$ref": "#/$defs/ref"}, "collected": {"$ref": "#/$defs/money"}, "courierFee": {"$ref": "#/$defs/money"}}}},
+        "total": {"$ref": "#/$defs/money"},
+        "reportedAt": {"$ref": "#/$defs/time"},
+        "reconciliation": {"enum": ["pending", "matched", "mismatch"]}
+      }
+    }
+  }
+}

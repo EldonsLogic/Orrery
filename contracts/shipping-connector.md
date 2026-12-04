@@ -1,0 +1,76 @@
+# Shipping connector contract
+
+Status: draft (contract `urn:platform:contract:shipping-connector:0.1.0`, version 0.1.0)
+Owner: eldon
+Plan row: DSC-028. Decision: [ADR-0090](../docs/decisions/ADR-0090-shipping-connector.md) (Proposed).
+Schema: [shipping-connector.schema.json](shipping-connector.schema.json). Fixtures: [connectors/shipping/fixtures/](../connectors/shipping/fixtures/). Tests: [test_shipping_contracts.py](tests/test_shipping_contracts.py).
+
+One contract for couriers: create a shipment, fetch its label, receive tracking, and report cash on delivery (COD) remittances. Each courier gets one small adapter that maps its API to these objects; nothing courier-specific leaks above the adapter. Contract only: no adapter code, no sandbox calls.
+
+## 1. Scope and couriers
+- **Egypt first.** 0.1.0 accepts `country` `EG` only and currency `EGP` only.
+- **Bosta**: documented public API with webhooks, per the row. Endpoints, webhook authentication, status codes, label format and COD remittance reporting are all UNVERIFIED until sandbox access; nothing below is based on a call we made.
+- **Aramex**: documented shipping, label and tracking services, per the row. Whether it pushes tracking webhooks or must be polled, its status codes and its COD reporting are UNVERIFIED until sandbox access; the Aramex fixture uses `poll` as an assumption only.
+- **Qatar** couriers are not in 0.1.0 (`SHP-011`); they need research and a contract change.
+- The courier account is the customer's go-live item: the tenant signs its own courier contract and connects its own account. Seshna holds no courier account.
+
+## 2. Objects
+Every object has `kind` and `tenantId`. Unknown keys are refused. `tenantId` is set by the platform, never read from payload text.
+
+| Object | What it is |
+|---|---|
+| `capability` | One tenant connection to one courier: environment, `sandboxVerified`, secret refs, COD support, tracking mode (`push_shared_secret` or `poll`), durable dedup. |
+| `connect_request` | R4: connect a courier account. Secrets are staged into write-once slots and bound to the approval by fingerprint, as in the payments connector (DSC-021); the request never carries a secret. |
+| `shipment_request` | Create one shipment for one order: idempotency key, parcel, consignee and address by reference only (no address, name or phone in clear), COD or `null`, payload hash, who requested it. |
+| `shipment` | The result: our id, the courier's id and tracking number, current status, and the label stored as a hashed, size-capped PDF document. |
+| `tracking_event` | One status change, from a webhook or a poll. Always `untrusted`, always verified, always deduplicated, no free text. |
+| `cod_remittance` | The courier's report of COD collected and fees deducted. Untrusted; never posts to the ledger. |
+
+## 3. Risk and approval (proposed for SEC)
+| Action | Risk | Rule |
+|---|---|---|
+| Connect a courier account | R4 | Second, different human approver; never agent-creatable. |
+| Create a prepaid shipment (`cod` null) | R2 | Human submits, or an approved tenant rule (`approved_rule`) fires from an approved order. An agent may draft (`agent_draft`); a human confirms (`confirmationId`, `requestedBy` is `usr_`). |
+| Create a COD shipment | R3 | The courier will collect the tenant's money. The COD figure comes from platform code, never from a model. |
+| Cancel a shipment | R2 | Same as create without COD. |
+
+These rows (AP-SHP-01 to AP-SHP-04) are proposed; the action-policy table is not changed by this PR.
+
+## 4. Idempotency and unknown outcomes
+A `shipment_request` without `idempotencyKey` is refused (`SHP-002`). The same key and same `payloadHash` returns the first result; the same key with a different hash is refused. A courier timeout is an **unknown outcome**: before any retry, the adapter looks the shipment up by our reference; it never creates again blind. Whether each courier supports lookup by our reference is UNVERIFIED (Bosta, Aramex); if one does not, a timed-out request waits for a human.
+
+## 5. Inbound data is untrusted
+Webhook bodies, polled tracking, labels and remittance reports are L3 data (prompt-injection defence):
+- **Verify first.** A webhook is accepted only if its shared secret matches in constant time (`SHP-001`); the tenant comes from the endpoint id in the URL, then the secret. The signing scheme each courier offers is UNVERIFIED; if a courier offers only a static header, we also require HTTPS and keep the secret in its own write-once slot (S13 class).
+- **Enumerate, do not copy.** Only the fields in the schema survive. Courier notes, addresses, names and phone numbers are dropped. `providerStatusCode` is a short code, mapped to `status` by a per-courier table in platform code.
+- **Statuses**: `created`, `picked_up`, `in_transit`, `out_for_delivery`, `delivered`, `delivery_failed`, `returning`, `returned`, `cancelled`, `exception`. An unknown courier code is acknowledged, dropped, alerted and audited (`SHP-003`).
+- **Idempotent.** `dedupKey` is kept in a durable store for at least 7 days; a repeat is acknowledged and dropped; losing the store stops inbound processing (`SHP-004`). Older or backward events are stored for audit and do not move the shipment back.
+- **Labels** are fetched by platform code, capped at 2 MB, checked to be PDF, hashed and stored; no model reads them.
+- Nothing inbound reaches a model.
+
+## 6. Cash on delivery
+COD amounts are integer minor units in `EGP`; floats are refused by the schema. At execution, platform code checks `cod.amountMinor` against the order's outstanding amount from the engine record (`SHP-005`). A `cod_remittance` has `ledgerEffect` `none`: platform code matches it line by line to shipments, checks that `total` equals collected minus fees, and flags any gap (`SHP-006`, event `shipping.reconciliation_mismatch`). Posting the receipt and the fee is a separate human-approved action through the business-operations contract (DSC-027), never through this connector.
+
+## 7. Sandbox before live
+`environment` `live` is refused unless `sandboxVerified` is true (`SHP-010`), recorded after these checks pass in the courier's sandbox: create, duplicate create with the same key, label fetch, a webhook or poll for each status, a forged webhook rejected, and a COD remittance report. Until then both couriers stay UNVERIFIED.
+
+## 8. Catalog
+| Code | Meaning (plain message to the user is written in i18n, codes stay internal) |
+|---|---|
+| `SHP-001` | Webhook failed verification or did not match a connection; refused and audited. |
+| `SHP-002` | Shipment request has no idempotency key, or reuses one with a different payload. |
+| `SHP-003` | Courier status code not in the mapping table; dropped and alerted. |
+| `SHP-004` | Dedup key missing or dedup store unavailable; inbound processing stopped. |
+| `SHP-005` | COD amount or currency does not match the order. |
+| `SHP-006` | COD remittance does not reconcile with shipments or its own total. |
+| `SHP-010` | Live connection without a passed sandbox check. |
+| `SHP-011` | Courier or country not supported in this contract version. |
+| `SHP-012` | A reference or secret ref points outside the tenant. |
+
+## 9. Events (proposed)
+`shipping.shipment_requested`, `shipping.shipment_created`, `shipping.status_changed`, `shipping.cod_remitted`, `shipping.webhook_rejected`, `shipping.reconciliation_mismatch`. Event data carries refs and statuses only, no address or name. Registration in `contracts/events.md` follows when the adapter row (G2) starts.
+
+## 10. Open points
+- Each courier's webhook authentication, status codes, label format, lookup by our reference and COD report: UNVERIFIED until sandbox (Bosta, Aramex).
+- Qatar couriers: research before a contract change.
+- AP-SHP rows need SEC acceptance.

@@ -77,6 +77,21 @@ def test_chat_turn_forbids_content():
     assert not validate_event(stamp(ev, 1)).ok
 
 
+@pytest.mark.parametrize("key,extra", [
+    ("chat.message_received", {"session_id": "s1", "message_id": "m1", "run_id": "r1", "locale": "ar", "mixed": False,
+                               "mode": "ask"}),
+    ("chat.message_sent", {"session_id": "s1", "message_id": "m2", "in_reply_to": "m1", "run_id": "r1", "locale": "ar",
+                           "outcome": "done"}),
+])
+def test_chat_message_accepts_the_fields_chat_service_emits(key, extra):
+    # Sam round 2: ChatService emits text_sha256 and text_len, not hash and length
+    ev = make(key)
+    ev["data"] = {"text_sha256": "sha256:ab", "text_len": 12, **extra}
+    assert validate_event(stamp(ev, 1)).ok
+    ev["data"] = {"hash": "h", "length": 1}
+    assert not validate_event(stamp(ev, 1)).ok
+
+
 def test_support_access_needs_reason_and_expiry():
     ev = make("support.access_requested")
     del ev["data"]["expires_at"]

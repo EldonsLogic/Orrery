@@ -170,12 +170,12 @@
     "chat_message": {
       "type": "object",
       "properties": {
-        "hash": {
+        "text_sha256": {
           "type": "string",
           "minLength": 1,
           "maxLength": 256
         },
-        "length": {
+        "text_len": {
           "type": "integer",
           "minimum": 0
         },
@@ -185,8 +185,8 @@
         "message": false
       },
       "required": [
-        "hash",
-        "length"
+        "text_sha256",
+        "text_len"
       ]
     },
     "chat_rate_limited": {

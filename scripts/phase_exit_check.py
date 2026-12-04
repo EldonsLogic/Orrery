@@ -7,7 +7,8 @@ A phase or gate closes only after an exit run is recorded. This script:
      (for a gate, every plan row in that gate) and the evidence items;
      A plan row whose Item says `Market release: <SA|AE|EG|QA>[, ...]` is a market-release row (ADR-0076,
      GOV-088): it does not block a gate when every market it names is excluded from the sold scope in writing
-     (`excluded_markets` in the criteria file, each with the ADR that excludes it). A gate row may not depend
+     (`excluded_markets` in the criteria file: key SA, AE, EG or QA, citing an ADR that exists in docs/decisions;
+     any other entry is ignored and reported). Skipped rows are printed. A gate row may not depend
      on such a row. A phase with `"market": "SA"` is that market's release: every row tagged with it must be done.
   3. finds a session log whose header (first lines) says `Phase exit: <name>`, records every evidence
      item as `- <evidence-id>: PASS <note or link>`, and has `Reviewed by: <name> (<model>)` where the
@@ -32,6 +33,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from plan_lib import ROOT, parse_plan, log_files
 
 CRITERIA = ROOT / "docs" / "specs" / "phase-exit-criteria.json"
+DECISIONS = ROOT / "docs" / "decisions"
+MARKETS = ("SA", "AE", "EG", "QA")
 FOUNDERS = ("eldon", "partner")
 CHECKS = [
     ("docs gate", ["scripts/check_docs.py"]),
@@ -63,27 +66,49 @@ def _raw_excluded_markets(path):
         return {}
 
 
-def load_excluded_markets(path=CRITERIA):
+def _exclusion_problem(key, value, decisions):
+    """Why an excluded_markets entry is not valid, or None if it is."""
+    if key not in MARKETS:
+        return f"excluded market {key} is not one of {', '.join(MARKETS)}; its rows are not skipped"
+    m = ADR_REF.search(value) if isinstance(value, str) else None
+    if not m:
+        return f"excluded market {key} has no ADR reference; its rows are not skipped"
+    if not any(Path(decisions).glob(f"{m.group(0)}-*.md")):
+        return f"excluded market {key} cites {m.group(0)}, which has no file in docs/decisions; its rows are not skipped"
+    return None
+
+
+def load_excluded_markets(path=CRITERIA, decisions=DECISIONS):
     """Markets excluded from the sold scope in writing: {code: ADR reference}.
-    An entry without an ADR reference is ignored (its rows keep blocking)."""
+    An entry is kept only if its key is SA, AE, EG or QA and it cites an ADR that exists in docs/decisions;
+    any other entry is ignored (its rows keep blocking) and reported by excluded_market_problems."""
     raw = _raw_excluded_markets(path)
     if not isinstance(raw, dict):
         return {}
-    return {k: v for k, v in raw.items() if isinstance(v, str) and ADR_REF.search(v)}
+    return {k: v for k, v in raw.items() if _exclusion_problem(k, v, decisions) is None}
 
 
-def excluded_market_problems(path=CRITERIA):
+def excluded_market_problems(path=CRITERIA, decisions=DECISIONS):
     raw = _raw_excluded_markets(path)
     if not isinstance(raw, dict):
         return ["excluded_markets must be an object of market code to ADR reference"] if raw else []
-    ok = load_excluded_markets(path)
-    return [f"excluded market {k} has no ADR reference; its rows are not skipped" for k in raw if k not in ok]
+    return [x for x in (_exclusion_problem(k, v, decisions) for k, v in raw.items()) if x]
 
 
 def release_markets(row):
     """Markets a row is a release criterion for, from its `Market release:` tag; empty if untagged."""
     m = MARKET_TAG.search(row.get("Item", ""))
     return {c.strip() for c in m.group(1).split(",")} if m else set()
+
+
+def _skipped(row, excluded):
+    mk = release_markets(row)
+    return bool(mk) and mk <= set(excluded)
+
+
+def skipped_release_rows(rows, gate, excluded):
+    """IDs of the gate's market-release rows that the exit check skips because every market they name is excluded."""
+    return [r["ID"] for r in rows if gate and r["Gate"] == gate and _skipped(r, excluded)]
 
 
 def plan_rows_problems(rows, wanted, gate=None, excluded=(), market=None):
@@ -99,8 +124,7 @@ def plan_rows_problems(rows, wanted, gate=None, excluded=(), market=None):
             out.append(f"plan row {pid} is {r['Status']}, must be done")
     if gate:
         def skipped(r):
-            mk = release_markets(r)
-            return bool(mk) and mk <= set(excluded)
+            return _skipped(r, excluded)
         for r in rows:
             if r["Gate"] != gate or skipped(r):
                 continue
@@ -195,7 +219,7 @@ def main():
     ap.add_argument("--list", action="store_true")
     ap.add_argument("--skip-run", action="store_true", help="dry run: skip checks and tests; never closes a phase")
     a = ap.parse_args()
-    phases, err = load_criteria()
+    phases, err = load_criteria(CRITERIA)
     if err:
         print("FAIL  " + err)
         return 1
@@ -210,9 +234,12 @@ def main():
     problems = [] if a.skip_run else run_checks()
     rows, perrs = parse_plan()
     problems += perrs
-    problems += excluded_market_problems()
-    problems += plan_rows_problems(rows, spec.get("plan_rows", []), spec.get("gate"),
-                                   load_excluded_markets(), spec.get("market"))
+    problems += excluded_market_problems(CRITERIA, DECISIONS)
+    excluded = load_excluded_markets(CRITERIA, DECISIONS)
+    problems += plan_rows_problems(rows, spec.get("plan_rows", []), spec.get("gate"), excluded, spec.get("market"))
+    skipped = skipped_release_rows(rows, spec.get("gate"), excluded)
+    if skipped:
+        print("skipped market-release rows (market excluded): " + ", ".join(skipped))
     ids = [e["id"] for e in spec.get("evidence", [])]
     log = find_exit_log(a.phase, log_files())
     if not log:

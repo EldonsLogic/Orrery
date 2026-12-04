@@ -332,6 +332,10 @@
       "plan_rows": [],
       "evidence": [
         {
+          "id": "SA-release-0",
+          "text": "Every plan row tagged `Market release: SA` (alone or with another market) is done."
+        },
+        {
           "id": "SA-release-1",
           "text": "A ZATCA Phase 2 invoice passes the ZATCA sandbox (signing, hash chain, clearance and reporting) (CMP-004)."
         },
@@ -354,6 +358,10 @@
       "market": "AE",
       "plan_rows": [],
       "evidence": [
+        {
+          "id": "AE-release-0",
+          "text": "Every plan row tagged `Market release: AE` (alone or with another market) is done."
+        },
         {
           "id": "AE-release-1",
           "text": "E-invoicing and payroll for the UAE (UAE e-invoicing through the chosen provider, WPS) shipped (CMP-011, CMP-012, CMP-057, CMP-058), as GATES.md G3 asks per sold market."

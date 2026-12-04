@@ -119,3 +119,54 @@ def test_an_excluded_market_without_an_adr_is_ignored_and_reported(tmp_path):
         assert p.excluded_market_problems(f)
     f.write_text('{"phases": {}, "excluded_markets": {"SA": "ADR-0076 item 2"}}')
     assert p.excluded_market_problems(f) == []
+
+
+def test_an_excluded_market_needs_a_known_code_and_an_existing_adr_file(tmp_path):
+    dec = tmp_path / "decisions"
+    dec.mkdir()
+    (dec / "ADR-0076-phase-1-module-scope.md").write_text("x")
+    f = tmp_path / "c.json"
+    f.write_text('{"phases": {}, "excluded_markets": {"SA": "ADR-0076 item 2", "KW": "ADR-0076", "AE": "ADR-0999"}}')
+    assert p.load_excluded_markets(f, dec) == {"SA": "ADR-0076 item 2"}
+    out = p.excluded_market_problems(f, dec)
+    assert len(out) == 2
+    assert any("KW is not one of SA, AE, EG, QA" in o for o in out)
+    assert any("AE cites ADR-0999, which has no file" in o for o in out)
+
+
+def test_skipped_market_release_rows_are_listed():
+    r = [{"ID": "CMP-001", "Status": "done", "Gate": "G1", "Item": "x"},
+         {"ID": "CMP-004", "Status": "todo", "Gate": "G1", "Item": "a; Market release: SA."},
+         {"ID": "CMP-057", "Status": "todo", "Gate": "G1", "Item": "b; Market release: SA, AE."},
+         {"ID": "CMP-099", "Status": "todo", "Gate": "G3", "Item": "c; Market release: SA."}]
+    assert p.skipped_release_rows(r, "G1", {"SA": "ADR-0076"}) == ["CMP-004"]
+    assert p.skipped_release_rows(r, "G1", {"SA": "ADR-0076", "AE": "ADR-0076"}) == ["CMP-004", "CMP-057"]
+    assert p.skipped_release_rows(r, "G1", {}) == []
+    assert p.skipped_release_rows(r, None, {"SA": "ADR-0076"}) == []
+
+
+def test_main_skips_an_excluded_market_row_and_prints_it(tmp_path, monkeypatch, capsys):
+    dec = tmp_path / "decisions"
+    dec.mkdir()
+    (dec / "ADR-0076-phase-1-module-scope.md").write_text("x")
+    crit = tmp_path / "criteria.json"
+    log = tmp_path / "exit.md"
+    log.write_text(HEAD.replace("1A", "G1") + "- G1-1: PASS sandbox ok\nReviewed by: partner (codex-5)\n")
+    r = [{"ID": "CMP-001", "Status": "done", "Gate": "G1", "Item": "x", "Depends": "-"},
+         {"ID": "CMP-004", "Status": "todo", "Gate": "G1", "Item": "ZATCA; Market release: SA.", "Depends": "-"}]
+    monkeypatch.setattr(p, "CRITERIA", crit)
+    monkeypatch.setattr(p, "DECISIONS", dec)
+    monkeypatch.setattr(p, "parse_plan", lambda: (r, []))
+    monkeypatch.setattr(p, "log_files", lambda: [log])
+    monkeypatch.setattr(sys, "argv", ["phase_exit_check.py", "--phase", "G1", "--skip-run"])
+    phases = '"phases": {"G1": {"gate": "G1", "evidence": [{"id": "G1-1", "text": "t"}]}}'
+    crit.write_text('{%s, "excluded_markets": {"SA": "ADR-0076 item 2"}}' % phases)
+    assert p.main() == 2
+    out = capsys.readouterr().out
+    assert "skipped market-release rows (market excluded): CMP-004" in out
+    assert "NOT CLOSED" not in out
+    crit.write_text('{%s, "excluded_markets": {}}' % phases)
+    assert p.main() == 1
+    out = capsys.readouterr().out
+    assert "skipped market-release rows" not in out
+    assert "plan row CMP-004 (gate G1) is todo, must be done" in out

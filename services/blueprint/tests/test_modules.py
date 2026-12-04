@@ -470,3 +470,17 @@ def test_segment_filter_literal_on_a_plain_field_passes():
     bp = example()
     bp["modules"]["marketing"]["segments"][1]["filters"][0] = {"field": "campaign", "op": "eq", "value": "spring"}
     assert "BP-MOD-006" not in codes(bp)
+
+
+@pytest.mark.parametrize("flt", [
+    {"field": "mobile", "op": "is_set", "value": "+966500000000"},
+    {"field": "mobile", "op": "is_set", "value": ["+966500000000", "+966500000001"]},
+    {"field": "mobile", "op": "is_not_set", "value": ["+9665000%05d" % n for n in range(20)]},
+    {"field": "mobile", "op": "is_set", "value": ""},
+    {"field": "campaign", "op": "eq"},
+])
+def test_segment_presence_ops_carry_no_value_and_other_ops_need_one(flt):
+    """#398 round-2 fix-check M1: a value on is_set or is_not_set would keep personal data at rest in the Blueprint."""
+    bp = example()
+    bp["modules"]["marketing"]["segments"][0]["filters"][0] = flt
+    assert "BP-SCHEMA-001" in validate(bp).codes()

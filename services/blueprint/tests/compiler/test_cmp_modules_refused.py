@@ -55,3 +55,16 @@ def test_full_compile_with_modules_is_refused():
     r = H.compile_fixture(bp=_with_modules(H.blueprint()))
     assert not r.ok and r.artifact is None
     assert [(i.code, i.path) for i in r.errors] == [("CMP-ART-001", "/modules")]
+
+
+def test_a_manufacturing_only_modules_block_is_refused():
+    """#397 round-2 fix-check (optional item): the pin is not CRM-only. Stock-shaping modules never compile yet."""
+    mod = json.loads((H.REPO / "contracts" / "examples" / "blueprint-modules-minimal.json").read_text(
+        encoding="utf-8"))["modules"]["manufacturing"]
+    target = copy.deepcopy(H.blueprint())
+    target["meta"]["revision"] += 1
+    target["modules"] = {"manufacturing": mod}
+    ops = [o for o in diff(skeleton(target), target)["ops"] if o["path"][:1] == ["modules"]]
+    steps, skipped, issues = steps_from_ops(ops)
+    assert ops and steps == [] and skipped == []
+    assert _module_issues(issues) == [("CMP-ART-001", "/modules")]

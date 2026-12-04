@@ -1,0 +1,348 @@
+"""Conformance tests for the business-operations contract (DSC-027, contracts/business-operations.md, ADR-0089).
+
+Three layers:
+1. Schema: valid examples pass, every examples/invalid/business-operations-*.json fails.
+2. Sync: the operation and error tables in the Markdown match the schema enums; no generic write exists.
+3. Behaviour: every vector in contracts/business-operations-conformance.json runs against `ReferenceEngine`,
+   a small in-memory reference of the rules (idempotency, natural-key dedupe, unknown outcome reconciled
+   before any retry, permissions, approvals, atomic or per-item results). The engine side (the partner's row)
+   must pass the same vectors; this fake is a reference, not an implementation, and holds no tax or ledger logic.
+Run: uv run --with jsonschema --with referencing --with pytest python3 -m pytest contracts/tests -q
+"""
+import copy
+import hashlib
+import json
+import re
+from decimal import Decimal
+from pathlib import Path
+
+import pytest
+from jsonschema import Draft202012Validator
+
+C = Path(__file__).resolve().parent.parent
+SCHEMA = json.loads((C / "business-operations.schema.json").read_text(encoding="utf-8"))
+DOC = (C / "business-operations.md").read_text(encoding="utf-8")
+VECTORS = json.loads((C / "business-operations-conformance.json").read_text(encoding="utf-8"))
+V = Draft202012Validator(SCHEMA)
+REQUEST = Draft202012Validator({"$schema": SCHEMA["$schema"], "$defs": SCHEMA["$defs"], "$ref": "#/$defs/request"})
+RESPONSE = Draft202012Validator({"$schema": SCHEMA["$schema"], "$defs": SCHEMA["$defs"], "$ref": "#/$defs/response"})
+
+WRITES = ("reserve_stock", "release_stock", "import_bank_statement", "submit_approved_invoice",
+          "post_payroll_journal", "record_payment")
+LOOKUPS = ("get_outcome", "reconcile_unknown")
+RETRYABLE = {"engine_unavailable", "in_progress"}
+
+
+# ---------------------------------------------------------------- 1. schema
+
+def _examples(folder):
+    return sorted((C / folder).glob("business-operations-*.json"))
+
+
+def test_there_are_examples():
+    assert _examples("examples") and _examples("examples/invalid")
+
+
+@pytest.mark.parametrize("path", _examples("examples"), ids=lambda p: p.name)
+def test_valid_example(path):
+    errs = [e.message for e in V.iter_errors(json.loads(path.read_text(encoding="utf-8")))]
+    assert not errs, errs
+
+
+@pytest.mark.parametrize("path", _examples("examples/invalid"), ids=lambda p: p.name)
+def test_invalid_example_fails(path):
+    assert not V.is_valid(json.loads(path.read_text(encoding="utf-8")))
+
+
+def test_schema_is_valid_and_versioned():
+    Draft202012Validator.check_schema(SCHEMA)
+    assert SCHEMA["version"] == VECTORS["contractVersion"]
+    assert re.search(rf"^Version: {re.escape(SCHEMA['version'])}$", DOC, re.M)
+
+
+# ---------------------------------------------------------------- 2. sync
+
+def _doc_codes(heading):
+    part = DOC.split(heading, 1)[1].split("\n## ", 1)[0]
+    return {m for m in re.findall(r"^\| `([a-z_]+)` \|", part, re.M)}
+
+
+def test_operations_match_doc_and_no_generic_write():
+    ops = set(SCHEMA["$defs"]["operation"]["enum"])
+    assert ops == set(WRITES) | set(LOOKUPS)
+    assert ops == _doc_codes("## 5. Operations")
+    banned = re.compile(r"batch|bulk|generic|write|execute|raw|doctype|sql|any", re.I)
+    assert not [o for o in ops if banned.search(o)]
+
+
+def test_errors_match_doc():
+    codes = set(SCHEMA["$defs"]["error"]["properties"]["code"]["enum"])
+    assert codes == _doc_codes("## 8. Errors")
+
+
+def test_no_input_carries_tenant_caller_or_roles():
+    for name, d in SCHEMA["$defs"].items():
+        if name.startswith("input_"):
+            props = set(d.get("properties", {}))
+            assert not props & {"tenantId", "tenant", "caller", "roleIds", "roles", "userId"}, name
+            assert d.get("additionalProperties") is False, name
+
+
+def test_every_write_requires_idempotency_key():
+    for op in WRITES:
+        assert "idempotencyKey" in SCHEMA["$defs"][f"input_{op}"]["required"], op
+
+
+# ---------------------------------------------------------------- 3. behaviour
+
+def canonical(obj):
+    return json.dumps(obj, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+
+
+def input_hash(op, inp):
+    body = {k: v for k, v in inp.items() if k != "idempotencyKey"}
+    return "sha256:" + hashlib.sha256(canonical({"operation": op, "input": body})).hexdigest()
+
+
+class ReferenceEngine:
+    """In-memory reference of contracts/business-operations.md sections 4 to 9. One tenant per instance."""
+
+    def __init__(self, state, permissions):
+        self.stock = {(s["itemRef"], s["locationRef"]): Decimal(s["available"]) for s in state.get("stock", [])}
+        self.approvals = {a["approvalId"]: a for a in state.get("approvals", [])}
+        self.accounts = {a["bankAccountRef"]: a["currency"] for a in state.get("bankAccounts", [])}
+        self.perm = permissions
+        self.records = {}      # idempotencyKey -> {op, hash, status, result, natural}
+        self.effects = {}      # natural key -> result (the engine's own truth)
+        self.locked = {}       # natural key -> idempotencyKey of an unknown outcome
+        self.reservations = {}
+        self.statement_lines = set()
+        self.n = 0
+
+    def _id(self, prefix):
+        self.n += 1
+        return f"{prefix}_{self.n:08d}ref"
+
+    def _err(self, code, retryable=False, **details):
+        e = {"code": code, "retryable": retryable, "message": code.replace("_", " ")}
+        if details:
+            e["details"] = details
+        return {"ok": False, "error": e, "auditId": self._id("aud")}
+
+    def _ok(self, result, replayed=False):
+        return {"ok": True, "result": result, "auditId": self._id("aud"), "replayed": replayed}
+
+    @staticmethod
+    def natural(op, inp):
+        return {"reserve_stock": lambda: ("hold", inp["holdRef"]),
+                "release_stock": lambda: ("release", inp["reservationId"]),
+                "import_bank_statement": lambda: ("statement", inp["bankAccountRef"], inp["statementRef"]),
+                "submit_approved_invoice": lambda: ("invoice", inp["invoiceRef"]),
+                "post_payroll_journal": lambda: ("payroll", inp["payrollRunRef"]),
+                "record_payment": lambda: ("payment", inp["providerRef"], inp["providerPaymentId"])}[op]()
+
+    def handle(self, req, inject=None):
+        if not REQUEST.is_valid(req):
+            return self._err("invalid_request")
+        ctx, op, inp = req["context"], req["operation"], req["input"]
+        if ctx["contractVersion"].split(".")[:2] != SCHEMA["version"].split(".")[:2]:
+            return self._err("unsupported_contract_version", supported=[SCHEMA["version"]])
+        rule = self.perm[op]
+        if ctx["caller"]["service"] not in rule["services"] or ctx["caller"]["onBehalfOf"]["kind"] not in rule["onBehalfOf"]:
+            return self._err("permission_denied")
+        if op == "get_outcome":
+            return self._lookup(inp)
+        if op == "reconcile_unknown":
+            return self._reconcile(inp)
+        if inject == "unavailable":
+            return self._err("engine_unavailable", retryable=True)
+        if inject == "drop_request":
+            return None
+        return self._write(op, inp, inject)
+
+    def _lookup(self, inp):
+        rec = self.records.get(inp["idempotencyKey"])
+        if rec is None or rec["op"] != inp["operation"]:
+            return self._ok({"operation": inp["operation"], "idempotencyKey": inp["idempotencyKey"], "status": "not_found"})
+        return self._ok(copy.deepcopy(rec["result"]), replayed=True)
+
+    def _reconcile(self, inp):
+        key = inp["idempotencyKey"]
+        rec = self.records.get(key)
+        if rec is None or rec["op"] != inp["operation"]:
+            return self._ok({"operation": inp["operation"], "idempotencyKey": key, "status": "not_found"})
+        if rec["status"] != "unknown":
+            return self._ok(copy.deepcopy(rec["result"]), replayed=True)
+        nat = rec["natural"]
+        self.locked.pop(nat, None)
+        if nat in self.effects:
+            result = copy.deepcopy(self.effects[nat])
+            rec.update(status="completed", result=result)
+        else:
+            result = {"operation": rec["op"], "idempotencyKey": key, "operationId": rec["result"]["operationId"],
+                      "status": "not_applied"}
+            rec.update(status="not_applied", result=result)
+        return self._ok(copy.deepcopy(result))
+
+    def _write(self, op, inp, inject):
+        key, h = inp["idempotencyKey"], input_hash(op, inp)
+        rec = self.records.get(key)
+        if rec is not None:
+            if rec["op"] != op or rec["hash"] != h:
+                return self._err("idempotency_conflict")
+            if rec["status"] == "completed":
+                return self._ok(copy.deepcopy(rec["result"]), replayed=True)
+            if rec["status"] == "unknown":
+                return self._err("reconcile_required", operationId=rec["result"]["operationId"])
+            if rec["status"] == "in_progress":
+                return self._err("in_progress", retryable=True)
+            del self.records[key]  # not_applied: the key is free for the same input
+        nat = self.natural(op, inp)
+        if nat in self.locked:
+            return self._err("reconcile_required")
+        if op in ("submit_approved_invoice", "post_payroll_journal"):
+            subject = inp.get("invoiceRef") or inp.get("payrollRunRef")
+            digest = inp.get("expectedDigest") or inp.get("sourceDigest")
+            a = self.approvals.get(inp["approvalId"])
+            if not a or a["status"] != "approved" or a["subjectRef"] != subject or a["digest"] != digest:
+                return self._err("approval_required")
+        if nat in self.effects and op != "import_bank_statement":
+            return self._err("duplicate_effect", effectRef=self.effects[nat]["effectRefs"][0])
+        refusal = self._check(op, inp)
+        if refusal:
+            return refusal
+        op_id = self._id("bop")
+        if inject == "fail_unknown":
+            result = {"operation": op, "idempotencyKey": key, "operationId": op_id, "status": "unknown"}
+            self.records[key] = {"op": op, "hash": h, "status": "unknown", "result": result, "natural": nat}
+            self.locked[nat] = key
+            return self._ok(copy.deepcopy(result))
+        result = self._apply(op, inp, op_id)
+        self.effects[nat] = copy.deepcopy(result)
+        if inject == "commit_unknown":
+            shown = {"operation": op, "idempotencyKey": key, "operationId": op_id, "status": "unknown"}
+            self.records[key] = {"op": op, "hash": h, "status": "unknown", "result": shown, "natural": nat}
+            self.locked[nat] = key
+            return self._ok(copy.deepcopy(shown))
+        self.records[key] = {"op": op, "hash": h, "status": "completed", "result": result, "natural": nat}
+        if inject == "lose_response":
+            return None
+        return self._ok(copy.deepcopy(result))
+
+    def _check(self, op, inp):
+        if op == "reserve_stock":
+            need = {}
+            for ln in inp["lines"]:
+                k = (ln["itemRef"], ln["locationRef"])
+                need[k] = need.get(k, Decimal(0)) + Decimal(ln["quantity"])
+            short = [ln["lineRef"] for ln in inp["lines"]
+                     if need[(ln["itemRef"], ln["locationRef"])] > self.stock.get((ln["itemRef"], ln["locationRef"]), Decimal(0))]
+            if short:
+                return self._err("insufficient_stock", lineRefs=short)
+        if op == "release_stock":
+            if inp["reservationId"] not in self.reservations:
+                return self._err("not_found")
+        if op == "import_bank_statement" and inp["bankAccountRef"] not in self.accounts:
+            return self._err("not_found")
+        if op == "post_payroll_journal":
+            dr = sum(Decimal(ln["debit"]) for ln in inp["lines"])
+            cr = sum(Decimal(ln["credit"]) for ln in inp["lines"])
+            one_sided = all((Decimal(ln["debit"]) > 0) != (Decimal(ln["credit"]) > 0) for ln in inp["lines"])
+            if dr != cr or not one_sided:
+                return self._err("unbalanced_journal")
+        return None
+
+    def _apply(self, op, inp, op_id):
+        base = {"operation": op, "idempotencyKey": inp["idempotencyKey"], "operationId": op_id, "status": "completed"}
+        if op == "reserve_stock":
+            rid = self._id("res")
+            for ln in inp["lines"]:
+                self.stock[(ln["itemRef"], ln["locationRef"])] -= Decimal(ln["quantity"])
+            self.reservations[rid] = inp["lines"]
+            return {**base, "effectRefs": [rid], "reservationId": rid, "expiresAt": inp["expiresAt"]}
+        if op == "release_stock":
+            for ln in self.reservations.pop(inp["reservationId"]):
+                self.stock[(ln["itemRef"], ln["locationRef"])] += Decimal(ln["quantity"])
+            return {**base, "effectRefs": [inp["reservationId"]]}
+        if op == "import_bank_statement":
+            cur, items, refs = self.accounts[inp["bankAccountRef"]], [], []
+            for ln in inp["lines"]:
+                lk = (inp["bankAccountRef"], ln["bankTransactionId"])
+                if ln["currency"] != cur:
+                    items.append({"lineRef": ln["lineRef"], "status": "rejected", "reason": "currency_mismatch"})
+                elif lk in self.statement_lines:
+                    items.append({"lineRef": ln["lineRef"], "status": "duplicate"})
+                else:
+                    self.statement_lines.add(lk)
+                    ref = self._id("bsl")
+                    refs.append(ref)
+                    items.append({"lineRef": ln["lineRef"], "status": "imported", "effectRef": ref})
+            return {**base, "effectRefs": refs or [self._id("bst")], "items": items}
+        prefix = {"submit_approved_invoice": "inv", "post_payroll_journal": "jnl", "record_payment": "pay"}[op]
+        return {**base, "effectRefs": [self._id(prefix)]}
+
+
+def _build(step, vec_file, ctx_n):
+    caller = vec_file["callers"][step.get("as", "user")]
+    ctx = copy.deepcopy(vec_file["context"])
+    ctx["caller"] = copy.deepcopy(caller)
+    ctx["requestId"] = f"01JQ0000000000000000{ctx_n:06d}"
+    if "contractVersion" in step:
+        ctx["contractVersion"] = step["contractVersion"]
+    inp = copy.deepcopy(step["input"])
+    return {"context": ctx, "operation": step["op"], "input": inp}
+
+
+def _subset(expected, actual, path="$"):
+    if isinstance(expected, dict):
+        assert isinstance(actual, dict), f"{path}: expected object, got {actual!r}"
+        for k, v in expected.items():
+            assert k in actual, f"{path}.{k} missing in {actual!r}"
+            _subset(v, actual[k], f"{path}.{k}")
+    elif isinstance(expected, list):
+        assert isinstance(actual, list) and len(actual) == len(expected), f"{path}: {actual!r}"
+        for i, (e, a) in enumerate(zip(expected, actual)):
+            _subset(e, a, f"{path}[{i}]")
+    else:
+        assert expected == actual, f"{path}: expected {expected!r}, got {actual!r}"
+
+
+def test_vectors_have_unique_ids_and_cover_the_rules():
+    ids = [v["id"] for v in VECTORS["vectors"]]
+    assert len(ids) == len(set(ids))
+    injects = {s.get("inject") for v in VECTORS["vectors"] for s in v["steps"]}
+    assert {"lose_response", "drop_request", "commit_unknown", "fail_unknown", "unavailable"} <= injects
+    ops = {s["op"] for v in VECTORS["vectors"] for s in v["steps"]}
+    assert set(WRITES) | set(LOOKUPS) <= ops
+    for vid in ids:
+        assert vid in DOC, f"{vid} not listed in business-operations.md section 10"
+
+
+@pytest.mark.parametrize("vec", VECTORS["vectors"], ids=lambda v: v["id"])
+def test_vector(vec):
+    state = copy.deepcopy(VECTORS["state"])
+    state.update(copy.deepcopy(vec.get("state", {})))
+    eng = ReferenceEngine(state, VECTORS["permissions"])
+    saved = {}
+    for i, step in enumerate(vec["steps"]):
+        step = json.loads(re.sub(r'"\$([a-zA-Z]+)"', lambda m: json.dumps(saved[m.group(1)]), json.dumps(step)))
+        req = _build(step, VECTORS, i)
+        exp = step["expect"]
+        if exp != "transport_lost" and exp.get("error", {}).get("code") != "invalid_request":
+            errs = [e.message for e in REQUEST.iter_errors(req)]
+            assert not errs, f"{vec['id']} step {i} request invalid: {errs}"
+        resp = eng.handle(req, step.get("inject"))
+        if exp == "transport_lost":
+            assert resp is None, f"{vec['id']} step {i}: expected a lost response"
+            continue
+        assert resp is not None
+        errs = [e.message for e in RESPONSE.iter_errors(resp)]
+        assert not errs, f"{vec['id']} step {i} response invalid: {errs}"
+        _subset(exp, resp, f"{vec['id']}[{i}]")
+        if not resp["ok"]:
+            assert resp["error"]["retryable"] == (resp["error"]["code"] in RETRYABLE)
+        for name, ptr in step.get("save", {}).items():
+            cur = resp
+            for part in ptr.strip("/").split("/"):
+                cur = cur[int(part)] if isinstance(cur, list) else cur[part]
+            saved[name] = cur

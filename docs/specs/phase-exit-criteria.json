@@ -333,7 +333,7 @@
       "evidence": [
         {
           "id": "SA-release-1",
-          "text": "A ZATCA Phase 2 invoice passes the ZATCA sandbox (signing, hash chain, clearance and reporting)."
+          "text": "A ZATCA Phase 2 invoice passes the ZATCA sandbox (signing, hash chain, clearance and reporting) (CMP-004)."
         },
         {
           "id": "SA-release-2",
@@ -341,7 +341,7 @@
         },
         {
           "id": "SA-release-3",
-          "text": "E-invoicing and payroll for Saudi Arabia (ZATCA, Mudad and WPS, GOSI) shipped, as GATES.md G3 asks per sold market."
+          "text": "E-invoicing and payroll for Saudi Arabia (ZATCA, Mudad and WPS, GOSI) shipped (CMP-007, CMP-008, CMP-016, CMP-057), as GATES.md G3 asks per sold market."
         },
         {
           "id": "SA-release-4",
@@ -356,7 +356,7 @@
       "evidence": [
         {
           "id": "AE-release-1",
-          "text": "E-invoicing and payroll for the UAE (UAE e-invoicing through the chosen provider, WPS) shipped, as GATES.md G3 asks per sold market."
+          "text": "E-invoicing and payroll for the UAE (UAE e-invoicing through the chosen provider, WPS) shipped (CMP-011, CMP-012, CMP-057, CMP-058), as GATES.md G3 asks per sold market."
         },
         {
           "id": "AE-release-2",

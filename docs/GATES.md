@@ -11,7 +11,7 @@ Gates replace dates. Work for a later gate may start early, but nothing counts a
 
 ## Phase and gate exit check
 Every gate, and every delivery phase described in [architecture/](architecture/), closes only after a recorded exit run (RULES 48). Nothing from the next stage counts as passed before that.
-1. Run `python3 scripts/phase_exit_check.py --phase <name>` (`--list` shows the names). It runs the repo checks, the lane guard and the test suites that exist, checks that the plan rows are `done` (for a gate, every plan row in that gate), and reads the evidence list in `docs/specs/phase-exit-criteria.json`, which has an entry for each gate G0 to G5 (transcribed from this file; this file wins) and for the delivery phases. `--skip-run` is a dry run and never closes anything.
+1. Run `python3 scripts/phase_exit_check.py --phase <name>` (`--list` shows the names). It runs the repo checks, the lane guard and the test suites that exist, checks that the plan rows are `done` (for a gate, every plan row in that gate, except market-release rows whose markets are excluded, see below), and reads the evidence list in `docs/specs/phase-exit-criteria.json`, which has an entry for each gate G0 to G5 (transcribed from this file; this file wins) and for the delivery phases. `--skip-run` is a dry run and never closes anything.
 2. Record the run in a session log whose header has the line `Phase exit: <name>`, one line `- <evidence-id>: PASS <note or link>` per evidence item, and `Reviewed by: <name> (<model>)`.
 3. The reviewer line must name the other founder or a different model than the log's author; the other founder's review of the pull request is the real control, since a log is only a record. A failed item keeps the phase open; fix it and run again.
 4. Closing a gate also needs the founders' written agreement and an ADR, as above.
@@ -24,13 +24,13 @@ Saudi Arabia and the UAE are phase-one markets, one notch behind Egypt and Qatar
 - Adding or removing a market in `excluded_markets` is a criteria change (RULES 48): both founders in writing.
 
 SA-release evidence:
-- A ZATCA Phase 2 invoice passes the ZATCA sandbox (signing, hash chain, clearance and reporting).
+- A ZATCA Phase 2 invoice passes the ZATCA sandbox (signing, hash chain, clearance and reporting) (CMP-004).
 - Counsel has answered in writing whether vendor certification is needed to sell ZATCA-compliant software (LEG-007).
-- E-invoicing and payroll for Saudi Arabia (ZATCA, Mudad and WPS, GOSI) shipped, as G3 asks per sold market.
+- E-invoicing and payroll for Saudi Arabia (ZATCA, Mudad and WPS, GOSI) shipped (CMP-007, CMP-008, CMP-016, CMP-057), as G3 asks per sold market.
 - The founders agree in writing, with an ADR, to remove SA from `excluded_markets` and add Saudi Arabia to the sold scope.
 
 AE-release evidence:
-- E-invoicing and payroll for the UAE (UAE e-invoicing through the chosen provider, WPS) shipped, as G3 asks per sold market.
+- E-invoicing and payroll for the UAE (UAE e-invoicing through the chosen provider, WPS) shipped (CMP-011, CMP-012, CMP-057, CMP-058), as G3 asks per sold market.
 - The founders agree in writing, with an ADR, to remove AE from `excluded_markets` and add the UAE to the sold scope.
 
 ## G0 Foundation

@@ -64,4 +64,11 @@ check_docs, check_repo_hygiene, check_plan_independence, scan_secrets PASS; scri
 Unknown.
 
 ## Next step
-Partner reviews (Tier 3, line by line); decide CMP-020's dependency on CMP-008 and CMP-033's market status; mark GOV-088 done after merge.
+Partner reviews (Tier 3, line by line); CMP-020's dependency on CMP-008 and CMP-033's market status need the partner's written answer; GOV-088 stays `doing` after merge and closes only once both are answered. The partner is also asked to confirm in writing that they own the new rows CMP-056, CMP-057, CMP-058 and PLT-044.
+
+## Review fixes (independent Opus review, 3 Medium, 3 Low)
+- M1: the `Market release:` tag must end the Item and name whole codes (anchored regex); tests added.
+- M2: an `excluded_markets` entry without an ADR reference is ignored (its rows keep blocking) and reported; tests added.
+- M3: GOV-088 stays `doing` after merge until the partner answers on CMP-020 and CMP-033 (Next step updated).
+- L1: GATES.md step 1 names the market-release exception. L2: release evidence names its plan rows. L3: ownership of CMP-056, CMP-057, CMP-058 and PLT-044 is asked of the partner on the PR.
+- scripts/tests 167 passed; check_docs, check_repo_hygiene, check_plan_independence PASS.

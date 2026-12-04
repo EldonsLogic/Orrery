@@ -101,3 +101,21 @@ def test_excluded_markets_come_from_the_criteria_file(tmp_path):
     f.write_text('{"phases": {}, "excluded_markets": {"SA": "ADR-0076 item 2"}}')
     assert p.load_excluded_markets(f) == {"SA": "ADR-0076 item 2"}
     assert p.load_excluded_markets(tmp_path / "none.json") == {}
+
+
+def test_the_market_tag_must_end_the_item_and_name_whole_codes():
+    def mk(item):
+        return p.release_markets({"Item": item})
+    assert mk("x; Market release: SA, AE.") == {"SA", "AE"}
+    assert mk("Egypt work; see Market release: SA rows later") == set()
+    assert mk("Market release: SAUDI") == set()
+
+
+def test_an_excluded_market_without_an_adr_is_ignored_and_reported(tmp_path):
+    f = tmp_path / "c.json"
+    for body in ('{"SA": ""}', '["SA"]', '{"SA": "no reference"}'):
+        f.write_text('{"phases": {}, "excluded_markets": %s}' % body)
+        assert p.load_excluded_markets(f) == {}
+        assert p.excluded_market_problems(f)
+    f.write_text('{"phases": {}, "excluded_markets": {"SA": "ADR-0076 item 2"}}')
+    assert p.excluded_market_problems(f) == []

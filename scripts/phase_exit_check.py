@@ -42,7 +42,8 @@ CHECKS = [
 SUITES = [("services/blueprint/tests", "blueprint tests"), ("evals/tests", "eval tests"),
           ("services/discovery/tests", "discovery tests"), ("scripts/tests", "script tests")]
 HEADER_LINES = 14
-MARKET_TAG = re.compile(r"Market release:\s*((?:SA|AE|EG|QA)(?:\s*,\s*(?:SA|AE|EG|QA))*)")
+MARKET_TAG = re.compile(r"Market release:\s*((?:SA|AE|EG|QA)\b(?:\s*,\s*(?:SA|AE|EG|QA)\b)*)\.?\s*$")
+ADR_REF = re.compile(r"\bADR-\d{4}\b")
 
 
 def load_criteria(path=CRITERIA):
@@ -55,12 +56,28 @@ def load_criteria(path=CRITERIA):
     return data.get("phases", {}), None
 
 
-def load_excluded_markets(path=CRITERIA):
-    """Markets excluded from the sold scope in writing: {code: ADR reference}."""
+def _raw_excluded_markets(path):
     try:
         return json.loads(path.read_text(encoding="utf-8")).get("excluded_markets", {})
-    except (OSError, json.JSONDecodeError):
+    except (OSError, json.JSONDecodeError, AttributeError):
         return {}
+
+
+def load_excluded_markets(path=CRITERIA):
+    """Markets excluded from the sold scope in writing: {code: ADR reference}.
+    An entry without an ADR reference is ignored (its rows keep blocking)."""
+    raw = _raw_excluded_markets(path)
+    if not isinstance(raw, dict):
+        return {}
+    return {k: v for k, v in raw.items() if isinstance(v, str) and ADR_REF.search(v)}
+
+
+def excluded_market_problems(path=CRITERIA):
+    raw = _raw_excluded_markets(path)
+    if not isinstance(raw, dict):
+        return ["excluded_markets must be an object of market code to ADR reference"] if raw else []
+    ok = load_excluded_markets(path)
+    return [f"excluded market {k} has no ADR reference; its rows are not skipped" for k in raw if k not in ok]
 
 
 def release_markets(row):
@@ -193,6 +210,7 @@ def main():
     problems = [] if a.skip_run else run_checks()
     rows, perrs = parse_plan()
     problems += perrs
+    problems += excluded_market_problems()
     problems += plan_rows_problems(rows, spec.get("plan_rows", []), spec.get("gate"),
                                    load_excluded_markets(), spec.get("market"))
     ids = [e["id"] for e in spec.get("evidence", [])]

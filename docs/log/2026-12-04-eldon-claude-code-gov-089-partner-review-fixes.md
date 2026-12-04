@@ -24,3 +24,6 @@ Unknown.
 
 ## Next step
 Eldon: the break-glass rule. Follow-up outside this row: a deploy runbook line saying a promotion into `money` ships in its own release. The launch drill waits on DSC-023.
+
+## Eldon's decision (later the same day)
+- Break-glass: adopted the partner's sentence as written (Eldon in chat, 2026-12-04). It is rule 9 of `docs/security/money-kill-release.md` and part of the GOV-089 row, enforced by role provisioning (honest limit added).

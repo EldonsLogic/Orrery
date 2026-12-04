@@ -16,7 +16,10 @@ Plan ID: GOV-089. Source rule: [ADR-0076](../decisions/ADR-0076-phase-1-module-s
 7. Every release proposal (platform, tenant, money flag) is a sealed audit record (`kill.release.proposed`), so a proposal that expires or is voided still leaves a trace. If that record cannot be written the proposal is withdrawn (`FLG-050`). Neither event record appears in a tenant's audit view.
 8. All kill-release proposals (platform, tenant, money flag) use the store's reserved release bucket (`MAX_RELEASE_PROPOSALS` = 5), with at most `MAX_RELEASE_PER_PROPOSER` = 2 open per proposer, so ordinary proposals cannot crowd them out and one role holder cannot fill the bucket.
 
+9. Break-glass (decision by Eldon in chat, 2026-12-04, the partner's wording): break-glass accounts never hold the role and never propose or approve a kill release, and if the second role holder is unreachable the kill stays engaged. The code enforces this through the role: a break-glass account is never given `restricted_role`, so `propose` and `approve` refuse it (`FLG-013`). This stays consistent with the break-glass rules in ADR-0040 and ADR-0042 (both founders hold break-glass, and the other founder reviews a break-glass recording within 24 hours).
+
 ## 2. Honest limits
+- `StaffIdentity` has no break-glass marker, so the code cannot tell a break-glass account from another staff account; rule 9 holds only as long as role provisioning never gives a break-glass account `restricted_role`.
 - Decided: one role (`restricted_role`) for both levels. The plan row names "the restricted-flag role" for the flag level and "the approve role" for the tenant level; the code has one configured role, so both levels use it.
 - Releasing a tenant or money kill needs two role holders reachable on call. With only one, the kill cannot be released.
 - A flag pinned as `money` stays `money` for good. A wrong pin blocks startup (`FLG-001`) until the flag's definition says `money` again.

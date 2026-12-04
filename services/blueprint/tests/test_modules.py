@@ -445,3 +445,28 @@ def test_template_without_unsubscribe_block_is_refused():
     bp = example()
     del _variant(bp)["unsubscribe"]
     assert not validate(bp).ok
+
+
+@pytest.mark.parametrize("flt", [
+    {"field": "mobile", "op": "eq", "value": "+966500000000"},
+    {"field": "mobile", "op": "in", "value": ["+966500000000"]},
+    {"field": "mobile", "op": "neq", "value": "+966500000000"},
+])
+def test_segment_filter_on_identifier_field_allows_only_presence(flt):
+    """#398 round-2 review M2: a literal value on a phone or email field would keep personal data in the Blueprint."""
+    bp = example()
+    bp["modules"]["marketing"]["segments"][0]["filters"][0] = flt
+    assert "BP-MOD-006" in codes(bp)
+
+
+@pytest.mark.parametrize("op", ["is_set", "is_not_set"])
+def test_segment_filter_presence_on_identifier_field_passes(op):
+    bp = example()
+    bp["modules"]["marketing"]["segments"][0]["filters"][0] = {"field": "mobile", "op": op}
+    assert "BP-MOD-006" not in codes(bp)
+
+
+def test_segment_filter_literal_on_a_plain_field_passes():
+    bp = example()
+    bp["modules"]["marketing"]["segments"][1]["filters"][0] = {"field": "campaign", "op": "eq", "value": "spring"}
+    assert "BP-MOD-006" not in codes(bp)

@@ -5,6 +5,10 @@ A phase or gate closes only after an exit run is recorded. This script:
   1. runs the automated repo checks and the test suites that exist (all required, none skipped);
   2. reads docs/specs/phase-exit-criteria.json for the phase or gate: plan rows that must be `done`
      (for a gate, every plan row in that gate) and the evidence items;
+     A plan row whose Item says `Market release: <SA|AE|EG|QA>[, ...]` is a market-release row (ADR-0076,
+     GOV-088): it does not block a gate when every market it names is excluded from the sold scope in writing
+     (`excluded_markets` in the criteria file, each with the ADR that excludes it). A gate row may not depend
+     on such a row. A phase with `"market": "SA"` is that market's release: every row tagged with it must be done.
   3. finds a session log whose header (first lines) says `Phase exit: <name>`, records every evidence
      item as `- <evidence-id>: PASS <note or link>`, and has `Reviewed by: <name> (<model>)` where the
      reviewer is the other founder or used a different model than the log's author.
@@ -38,6 +42,7 @@ CHECKS = [
 SUITES = [("services/blueprint/tests", "blueprint tests"), ("evals/tests", "eval tests"),
           ("services/discovery/tests", "discovery tests"), ("scripts/tests", "script tests")]
 HEADER_LINES = 14
+MARKET_TAG = re.compile(r"Market release:\s*((?:SA|AE|EG|QA)(?:\s*,\s*(?:SA|AE|EG|QA))*)")
 
 
 def load_criteria(path=CRITERIA):
@@ -50,9 +55,25 @@ def load_criteria(path=CRITERIA):
     return data.get("phases", {}), None
 
 
-def plan_rows_problems(rows, wanted, gate=None):
+def load_excluded_markets(path=CRITERIA):
+    """Markets excluded from the sold scope in writing: {code: ADR reference}."""
+    try:
+        return json.loads(path.read_text(encoding="utf-8")).get("excluded_markets", {})
+    except (OSError, json.JSONDecodeError):
+        return {}
+
+
+def release_markets(row):
+    """Markets a row is a release criterion for, from its `Market release:` tag; empty if untagged."""
+    m = MARKET_TAG.search(row.get("Item", ""))
+    return {c.strip() for c in m.group(1).split(",")} if m else set()
+
+
+def plan_rows_problems(rows, wanted, gate=None, excluded=(), market=None):
     by = {r["ID"]: r for r in rows}
     out = []
+    if market:
+        wanted = list(wanted) + [r["ID"] for r in rows if market in release_markets(r) and r["ID"] not in wanted]
     for pid in wanted:
         r = by.get(pid)
         if not r:
@@ -60,9 +81,17 @@ def plan_rows_problems(rows, wanted, gate=None):
         elif r["Status"] != "done":
             out.append(f"plan row {pid} is {r['Status']}, must be done")
     if gate:
+        def skipped(r):
+            mk = release_markets(r)
+            return bool(mk) and mk <= set(excluded)
         for r in rows:
-            if r["Gate"] == gate and r["Status"] != "done":
+            if r["Gate"] != gate or skipped(r):
+                continue
+            if r["Status"] != "done":
                 out.append(f"plan row {r['ID']} (gate {gate}) is {r['Status']}, must be done")
+            for d in (x.strip() for x in r.get("Depends", "").split(",")):
+                if d in by and skipped(by[d]):
+                    out.append(f"plan row {r['ID']} (gate {gate}) depends on market-release row {d}; re-point it")
     return out
 
 
@@ -164,7 +193,8 @@ def main():
     problems = [] if a.skip_run else run_checks()
     rows, perrs = parse_plan()
     problems += perrs
-    problems += plan_rows_problems(rows, spec.get("plan_rows", []), spec.get("gate"))
+    problems += plan_rows_problems(rows, spec.get("plan_rows", []), spec.get("gate"),
+                                   load_excluded_markets(), spec.get("market"))
     ids = [e["id"] for e in spec.get("evidence", [])]
     log = find_exit_log(a.phase, log_files())
     if not log:

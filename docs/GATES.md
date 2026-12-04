@@ -16,6 +16,23 @@ Every gate, and every delivery phase described in [architecture/](architecture/)
 3. The reviewer line must name the other founder or a different model than the log's author; the other founder's review of the pull request is the real control, since a log is only a record. A failed item keeps the phase open; fix it and run again.
 4. Closing a gate also needs the founders' written agreement and an ADR, as above.
 
+## Market release (ADR-0076, GOV-088)
+Saudi Arabia and the UAE are phase-one markets, one notch behind Egypt and Qatar, and excluded from the sold scope until their release passes (ADR-0076 item 2). Their rows keep a gate as a work target but do not block it:
+- A plan row whose Item ends `Market release: SA`, `Market release: AE` or `Market release: SA, AE` is a market-release row. It does not block its gate's exit when every market it names is listed under `excluded_markets` in `docs/specs/phase-exit-criteria.json` with the ADR that excludes it in writing. A row that also serves Egypt or Qatar is split, never tagged.
+- A gate row may not depend on a market-release row; the exit check reports it.
+- Each excluded market has a release entry, `SA-release` and `AE-release`, closed with the same exit run: every row tagged with that market done, its evidence below recorded as PASS, and the founders' written agreement with an ADR that removes the market from `excluded_markets`.
+- Adding or removing a market in `excluded_markets` is a criteria change (RULES 48): both founders in writing.
+
+SA-release evidence:
+- A ZATCA Phase 2 invoice passes the ZATCA sandbox (signing, hash chain, clearance and reporting).
+- Counsel has answered in writing whether vendor certification is needed to sell ZATCA-compliant software (LEG-007).
+- E-invoicing and payroll for Saudi Arabia (ZATCA, Mudad and WPS, GOSI) shipped, as G3 asks per sold market.
+- The founders agree in writing, with an ADR, to remove SA from `excluded_markets` and add Saudi Arabia to the sold scope.
+
+AE-release evidence:
+- E-invoicing and payroll for the UAE (UAE e-invoicing through the chosen provider, WPS) shipped, as G3 asks per sold market.
+- The founders agree in writing, with an ADR, to remove AE from `excluded_markets` and add the UAE to the sold scope.
+
 ## G0 Foundation
 - Private org repo with branch protection, CI green, pre-commit installed on both machines.
 - Rules, roles and logs in place (AGENTS.md, agents/, docs/log, docs/PLAN.md).
@@ -25,10 +42,10 @@ Every gate, and every delivery phase described in [architecture/](architecture/)
 
 ## G1 Spine proven
 - A hand-written Blueprint compiles to a fresh tenant, applies and diffs, and a failed or unwanted apply is recoverable (ADR-0028), on a real bench.
-- Compliance for the first pilot market is proven in its own sandbox or checklist. For Saudi Arabia that is a ZATCA Phase 2 invoice passing the ZATCA sandbox, a Saudi release criterion that does not block a pilot in another market (ADR-0026).
+- Compliance for the first pilot market is proven in its own sandbox or checklist. For Saudi Arabia that is a ZATCA Phase 2 invoice passing the ZATCA sandbox, evidence SA-release-1, which does not block a pilot in another market (ADR-0026, ADR-0076).
 - Arabic bilingual tax invoice PDF reviewed by an Arabic-speaking accountant.
 - Tenant creation is one scripted command; the 50-tenant spike has a written result.
-- The GPL boundary for SaaS-only delivery is answered in writing by [gpl-saas-boundary.md](research/gpl-saas-boundary.md) and by counsel's written answer on [ADR-0074](decisions/ADR-0074-gpl-boundary-research-and-narrow-counsel.md) uncertainties 3 to 6, and its compliance rules are enforced as ADR-0074 defines; counsel has answered the vendor-certification questions in writing.
+- The GPL boundary for SaaS-only delivery is answered in writing by [gpl-saas-boundary.md](research/gpl-saas-boundary.md) and by counsel's written answer on [ADR-0074](decisions/ADR-0074-gpl-boundary-research-and-narrow-counsel.md) uncertainties 3 to 6, and its compliance rules are enforced as ADR-0074 defines; counsel has answered the vendor-certification questions in writing for each market in the sold scope (the ZATCA question, LEG-007, is evidence SA-release-2).
 - Arabic eval set v0 and the model bake-off are done; a model tier list exists.
 
 ## G2 Pilot-ready

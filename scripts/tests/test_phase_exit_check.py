@@ -68,3 +68,36 @@ def test_missing_or_bad_criteria_file(tmp_path):
     ok = tmp_path / "ok.json"
     ok.write_text('{"phases": {"0": {"title": "t"}}}')
     assert p.load_criteria(ok)[0] == {"0": {"title": "t"}}
+
+
+def test_market_release_rows_skip_a_gate_only_when_their_market_is_excluded():
+    r = [{"ID": "CMP-001", "Status": "done", "Gate": "G1", "Item": "x", "Depends": "-"},
+         {"ID": "CMP-004", "Status": "todo", "Gate": "G1", "Item": "ZATCA; Market release: SA.", "Depends": "-"},
+         {"ID": "CMP-057", "Status": "todo", "Gate": "G1", "Item": "y; Market release: SA, AE.", "Depends": "-"}]
+    assert p.plan_rows_problems(r, [], gate="G1", excluded={"SA": "ADR-0076", "AE": "ADR-0076"}) == []
+    only_sa = p.plan_rows_problems(r, [], gate="G1", excluded={"SA": "ADR-0076"})
+    assert len(only_sa) == 1 and "CMP-057" in only_sa[0]
+    assert len(p.plan_rows_problems(r, [], gate="G1")) == 2
+
+
+def test_a_gate_row_may_not_depend_on_a_market_release_row():
+    r = [{"ID": "INF-001", "Status": "done", "Gate": "G1", "Item": "x", "Depends": "CMP-055"},
+         {"ID": "CMP-055", "Status": "todo", "Gate": "G0", "Item": "y; Market release: SA.", "Depends": "-"}]
+    out = p.plan_rows_problems(r, [], gate="G1", excluded={"SA": "ADR-0076"})
+    assert any("depends on market-release row CMP-055" in o for o in out)
+
+
+def test_a_market_release_phase_needs_every_row_tagged_with_it():
+    r = [{"ID": "CMP-004", "Status": "done", "Gate": "G1", "Item": "a; Market release: SA."},
+         {"ID": "CMP-011", "Status": "todo", "Gate": "G3", "Item": "b; Market release: AE."},
+         {"ID": "CMP-057", "Status": "todo", "Gate": "G3", "Item": "c; Market release: SA, AE."}]
+    sa = p.plan_rows_problems(r, [], market="SA")
+    assert len(sa) == 1 and "CMP-057" in sa[0]
+    assert len(p.plan_rows_problems(r, [], market="AE")) == 2
+
+
+def test_excluded_markets_come_from_the_criteria_file(tmp_path):
+    f = tmp_path / "c.json"
+    f.write_text('{"phases": {}, "excluded_markets": {"SA": "ADR-0076 item 2"}}')
+    assert p.load_excluded_markets(f) == {"SA": "ADR-0076 item 2"}
+    assert p.load_excluded_markets(tmp_path / "none.json") == {}

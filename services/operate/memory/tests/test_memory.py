@@ -320,7 +320,7 @@ def test_recall_limits(env):
 
 def test_expired_rows_are_deleted_and_not_counted(env):
     svc, clock, sink, store = env
-    small = MemoryService(store, clock, svc._ids, sink, MemoryConfig(max_entries_per_tenant=3, max_entries_per_user=3),
+    small = MemoryService(store, clock, svc._ids, sink, MemoryConfig(max_entries_per_tenant=3, max_entries_per_user=3, purge_cap_floor=10),
                           store_clock=clock)
     for i in range(3):
         put(small, text=f"short {i}", ttl_s=10)
@@ -701,6 +701,16 @@ def test_purge_cap_stops_a_mass_purge_and_alerts(env):
     assert len(store.list(A)) == 4 and sink.events[-1][3] == {"reason": "cap_exceeded", "count": 3}
     small.sweep("t_acme")                       # still halted until an operator acts
     assert len(store.list(A)) == 4
+
+
+def test_purge_cap_floor_defaults_to_zero_and_fails_closed(env):
+    assert MemoryConfig().purge_cap_floor == 0
+    svc, clock, sink, store = env
+    tiny = _capped(env)                          # default config: no floor
+    put(tiny, text="only row", ttl_s=10)
+    clock.advance(11); tiny.sweep("t_acme"); clock.advance(61)
+    tiny.sweep("t_acme")                         # 1 of 1 row (> 50 %): a floor of 0 allows nothing extra
+    assert len(store.list(A)) == 1 and sink.events[-1][3] == {"reason": "cap_exceeded", "count": 1}
 
 
 def test_cap_counts_purged_per_window_not_per_run(env):

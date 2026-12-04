@@ -50,7 +50,7 @@ class MemoryConfig:
     recall_max_chars: int = 2000
     clock_skew_s: float = 300.0              # the service clock and the store clock must agree within this to purge
     purge_cap_share: float = 0.5             # a run that would purge more than this share of a tenant's rows halts
-    purge_cap_floor: int = 10                # ...unless it purges at most this many rows (small tenants)
+    purge_cap_floor: int = 0                 # ...unless it purges at most this many rows; 0 until approved in writing by both founders
     purge_cap_window_s: float = DAY          # the cap counts rows purged within this window, not per run
     admin_list_max: int = 500
     admin_reveal_limit: int = 20             # reveals per admin per window; more is refused and alerted

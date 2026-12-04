@@ -203,6 +203,7 @@ Live coordinator log for the partner lane's G1 finishing sprint (RULES 51), cont
   - #468 round 2 of 2 (Gemini 4 Neon high): all eight round-1 findings fixed; one new Medium (chat.message_* event schema requires hash/length while ChatService emits text_sha256/text_len, so real chat events are rejected; verified by the coordinator at 2fb833d1). Posted CHANGES_REQUESTED (our second review). Next findings go to both founders.
   - #493 PLT-042 round 1 (Haiku, same-family): COMMENT posted; one Low to fix before merge (log Decisions line is template text); ADR-0054 is Proposed so the in-place edit is allowed; Tier 2 needs a different-model review than the author's (the partner chose Claude reviewers). Dispatched #476 BPL-047 re-seal round 1 (Sonnet high).
   - #494 PLT-041 round 1 (Claude Opus, same-family): CHANGES posted at 3139591270. Redaction is deterministic and fails closed (231 + 192 tests pass); Medium: contract 0.4.0 with no ADR record (ADR-0054:33 still says redact is not in the contract); Medium for the partner: the contract binds the gateway to a redact design ahead of PLT-033 (partner row), no partner-lane gateway row; Lows: contracts/README version, profile refuses common numbers (fails safe), PR size.
+  - #495 plan flips (Haiku): COMMENT posted; QA-031, WEB-039/040/041 fine; QA-027 asked of Eldon (Python-only reading: record it in open-questions; pip and npm reading: back to doing). Dispatched #480 BPL-017 round 1 (Sonnet high).
 
 ## Files touched
 - docs/log/2026-11-26-partner-claude-code-partner-g1-sprint.md: this live log.

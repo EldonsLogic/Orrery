@@ -9,7 +9,13 @@ from packpublish.canon import canonical
 class FakeUpgradeStore:
     def __init__(self):
         self.schedules, self.requests, self.fail_put, self.on_put, self.puts = {}, {}, False, None, 0
-        self.fail_request_puts = False
+        self.fail_request_puts, self.fail_open = False, False
+
+    def open_schedule(self, country):
+        if self.fail_open:
+            raise OSError("store down")
+        return next((i for i, s in self.schedules.items()
+                     if s["countryCode"] == country and s["state"] in ("scheduled", "held", "rolling_back")), None)
 
     def get_schedule(self, schedule_id):
         s = self.schedules.get(schedule_id)
@@ -26,6 +32,10 @@ class FakeUpgradeStore:
         cur = self.schedules.get(schedule_id)
         if self.fail_put or (self.fail_request_puts and request_id is not None) or (cur["seq"] if cur else 0) != expected_seq or request_id in self.requests:
             raise RuntimeError("conflict")
+        if schedule["state"] in ("scheduled", "held", "rolling_back") and any(
+                i != schedule_id and s["countryCode"] == schedule["countryCode"]
+                and s["state"] in ("scheduled", "held", "rolling_back") for i, s in self.schedules.items()):
+            raise RuntimeError("another open schedule")  # one open schedule per market, inside the same write
         self.schedules[schedule_id] = copy.deepcopy(schedule)
         self.puts += 1
         if request_id is not None:

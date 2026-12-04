@@ -145,15 +145,16 @@ def test_rollback_tenant_move_not_attempted_when_its_audit_fails():
     assert w.store.schedules[sid]["state"] == "rolling_back"
 
 
-def test_rollback_failure_is_recorded_and_retried_not_hidden():
+def test_rollback_failure_is_recorded_held_and_retried_after_release_not_hidden():
     w, sid = _running()
     w.rollback(sid)
     w.mover.fail.add("tenant-c2")
     s = w.advance(sid)["schedule"]
-    assert s["state"] == "rolling_back"
+    assert s["state"] == "held" and s["holdReason"] == "rollback_failed"
     assert s["moves"]["tenant-c1"]["status"] == "rolled_back"
     assert s["moves"]["tenant-c2"]["status"] == "rollback_failed"
     w.mover.fail.clear()
+    w.release(sid)
     assert w.advance(sid)["schedule"]["state"] == "rolled_back"
 
 
@@ -170,8 +171,20 @@ def test_rolled_back_schedule_is_final():
 def test_rollback_never_undoes_a_newer_move():
     w, sid = _running()
     w.rollback(sid)
-    w.mover.pins["tenant-c1"] = "0.4.0"  # a later schedule moved it on
+    real = w.mover.current_version
+
+    def moved_on_after_the_check(tenant, country):  # a newer move lands between the check and the mover call
+        v = real(tenant, country)
+        if tenant == "tenant-c1":
+            w.mover.pins["tenant-c1"] = "0.4.0"
+        return v
+
+    w.mover.current_version = moved_on_after_the_check
     s = w.advance(sid)["schedule"]
-    assert w.mover.pins["tenant-c1"] == "0.4.0"
-    assert s["moves"]["tenant-c1"]["status"] == "rollback_failed" and s["state"] == "rolling_back"
+    assert w.mover.pins["tenant-c1"] == "0.4.0"  # the mover's expected-version guard refused it
+    assert s["moves"]["tenant-c1"]["status"] == "rollback_failed" and s["state"] == "held"
     assert all(c["expected"] == "0.3.0" for c in w.mover.calls if c["op"] == "rollback")
+    w.mover.current_version = real
+    w.release(sid)
+    s = w.advance(sid)["schedule"]  # the next attempt sees the newer pin and ends as superseded
+    assert s["moves"]["tenant-c1"]["status"] == "rollback_superseded" and s["state"] == "rolled_back"

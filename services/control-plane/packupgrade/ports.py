@@ -10,10 +10,13 @@ class UpgradeStore(Protocol):
     def get_schedule(self, schedule_id: str) -> Optional[dict]: ...
     def get_request(self, request_id: str) -> Optional[tuple]:
         """(fingerprint, result) of an earlier request id, or None."""
+    def open_schedule(self, country: str) -> Optional[str]:
+        """The id of the market's open schedule (state scheduled, held or rolling_back), or None."""
     def put_schedule(self, schedule_id: str, expected_seq: int, schedule: dict,
                      request_id: str, fingerprint: str, result: dict) -> None:
         """Atomic compare-and-set on the schedule's `seq` (0 for a new schedule); stores the request with it.
-        Raise on a conflict or a reused request id."""
+        Raise on a conflict, a reused request id, or a write that would leave two open schedules for one market
+        (checked inside the same atomic write)."""
 
 
 class IndexSource(Protocol):
@@ -43,5 +46,7 @@ class PinMover(Protocol):
     def rollback(self, request_id: str, *, tenant_id: str, country: str, to_version: str, expected_version: str,
                  schedule_ref: str, approval: dict, actor: dict) -> dict:
         """`approval` is the pin's `founderRollback`. Moves the pin to `to_version` only when it is on
-        `expected_version` (so a newer move is never undone). Returns {"status": "moved" | "current", "pinSeq",
+        `expected_version` (so a newer move is never undone). It need not check that `to_version` is still
+        allowed: the scheduler checks the published index (present, not withdrawn, at or above the floor) before
+        each roll-back move and never asks for one that is not. Returns {"status": "moved" | "current", "pinSeq",
         "auditId"}, "current" when the pin is already on `to_version`; raise or any other status is a refusal."""

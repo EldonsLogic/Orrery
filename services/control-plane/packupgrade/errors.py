@@ -8,6 +8,7 @@ CODES = {
     "PU-020": "the schedule's state does not allow this action",
     "PU-021": "target version is not allowed",
     "PU-022": "schedule not found",
+    "PU-023": "another schedule for this market is still open",
     "PU-030": "audit write failed, nothing was changed",
     "PU-031": "store or registry error, nothing was changed",
     "PU-040": "request id was already used for a different request",

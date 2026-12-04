@@ -258,7 +258,19 @@ class FlagAdmin:
         p = Proposal(secrets.token_urlsafe(16), kind, key, tenant_id, user_id, value, reason,
                      staff.subject, now + PROPOSAL_TTL, self._state_of(kind, key))
         self.store.put_proposal(p, now)
+        if two_person_release:  # a sealed trace even if it later expires or is voided
+            try:
+                self._event("kill.release.proposed", staff.subject, reason, key, tenant_id)
+            except Exception:
+                self.store.take_proposal(p.proposal_id, now)  # unrecorded: withdraw it
+                raise FlagError("FLG-050") from None
         return p
+
+    def _event(self, action, staff_id, reason, key, tenant):
+        """Sealed record of something that changed no state (store.record_event)."""
+        return self.store.record_event(dict(at=self._now(), staff_id=staff_id, action=action,
+                                            flag_key=key, tenant_id=tenant, user_id=None,
+                                            old=True, new=True, reason=reason))
 
     def _state_of(self, kind, key):
         """What a proposal is bound to: the flag's rules and the kill epoch (every
@@ -280,10 +292,10 @@ class FlagAdmin:
             raise FlagError("FLG-015")
         self._spend_step_up(staff, action)
         self._validate(p.kind, p.flag_key, p.tenant_id, p.user_id, p.value)
+        version = self.store.version()  # before the bound check: a change in between fails the commit
         if p.bound != self._state_of(p.kind, p.flag_key):
             self._deny(claims, action, "FLG-015")
             raise FlagError("FLG-015")  # the world changed since it was proposed
-        version = self.store.version()
         plan = self._plan(p.kind, p.flag_key, p.tenant_id, p.user_id, p.value)
         if plan is None:
             return None
@@ -309,7 +321,8 @@ class FlagAdmin:
         tenant kill and a kill on a `money` flag are released only through
         propose/approve (kinds release_platform_kill, release_kill_tenant,
         release_kill_flag); a single operator is refused here and the refusal is
-        noted, whatever their role and even if nothing is engaged."""
+        noted, whatever their role and even if nothing is engaged (sealed in the
+        audit chain when the target kill is engaged)."""
         self._kill_args(level, key, tenant_id)
         target = {"level": level, "flag_key": key, "tenant_id": tenant_id}
         if level == "platform":
@@ -318,6 +331,10 @@ class FlagAdmin:
         staff = self._staff(claims, "kill.release")
         if self._two_person_release(level, key):
             self._deny(staff, "kill.release", "FLG-014", **target)
+            _, engaged = self._kill_change(self.store.kill_state(), level, key, tenant_id, False)
+            if engaged:  # sealed, never evicted; moves no version, so it voids no approval
+                self._event("kill.release.refused", staff.subject, "single operator (FLG-014)",
+                            key, tenant_id)
             raise FlagError("FLG-014")
         if level == "flag" and self._restricted(self.registry.get(key)):
             self._require_role(staff, "kill.release")

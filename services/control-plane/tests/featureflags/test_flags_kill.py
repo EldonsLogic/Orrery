@@ -89,8 +89,14 @@ def test_single_operator_release_of_money_and_tenant_kill_is_refused_and_audited
     for d in w.store.denials()[-2:]:  # the denial says what was refused
         assert d["action"] == "kill.release"
         assert {f: d[f] for f in target} == target
+    # sealed refusal records (review 498 round 2 item 1): not evicted, state unchanged
     audit = w.store.audit()
-    assert len(audit) == 1 and audit[0].action == f"kill.engage.{level}"  # nothing was released
+    assert [r.action for r in audit] == [f"kill.engage.{level}", "kill.release.refused",
+                                         "kill.release.refused"]
+    assert [r.staff_id for r in audit[1:]] == ["s-1", "s-3"]
+    assert all((r.old, r.new, r.flag_key, r.tenant_id) == (True, True, kw.get("key"), kw.get("tenant_id"))
+               for r in audit[1:])
+    assert w.store.version() == 1  # a refusal never moves the state version
 
 
 @pytest.mark.parametrize("level,kw,kind", [
@@ -253,3 +259,89 @@ def test_pin_categories_is_all_or_nothing(w):
     assert e.value.code == "FLG-001"
     assert w.store.pinned_category(new) is None
     assert w.store.pinned_category(MONEY) == "money"
+
+
+@pytest.mark.parametrize("level,kw", [("flag", {"key": MONEY}), ("tenant", {"tenant_id": "t-a"})])
+def test_sealed_refusal_survives_denial_log_eviction(w, level, kw):
+    """Review 498 round 2 item 1: 1000 later refusals elsewhere cannot erase the
+    record of a single-operator release attempt on an engaged kill."""
+    from featureflags.store import MAX_DENIALS
+    w.admin.engage_kill(w.staff(), level, "incident", **kw)
+    assert code(lambda: w.admin.release_kill(w.fresh("s-1"), level, "all clear", **kw)) == "FLG-014"
+    for i in range(MAX_DENIALS):  # nothing engaged on these: no sealed record, denial log only
+        code(lambda: w.admin.release_kill(w.staff("s-3"), "tenant", "x", tenant_id=f"t-n{i}"))
+    assert all(d.get("tenant_id") != "t-a" and d.get("flag_key") != MONEY for d in w.store.denials())
+    refused = [r for r in w.store.audit() if r.action == "kill.release.refused"]
+    assert [(r.staff_id, r.flag_key, r.tenant_id) for r in refused] == [
+        ("s-1", kw.get("key"), kw.get("tenant_id"))]
+    assert w.store.verify_chain()
+
+
+def test_refusal_record_does_not_fail_an_in_flight_approve(w):
+    """A refusal by anyone (no role needed) must not bump the version and so
+    void a pending two-person release."""
+    w.admin.engage_kill(w.staff(), "tenant", "incident", tenant_id="t-a")
+    p = w.admin.propose(w.fresh("s-1"), "release_kill_tenant", "reviewed, clear", tenant_id="t-a")
+    code(lambda: w.admin.release_kill(w.fresh("s-3"), "tenant", "me alone", tenant_id="t-a"))
+    rec = w.admin.approve(w.fresh("s-2"), p.proposal_id)
+    assert (rec.action, rec.approved_by) == ("kill.release.tenant", "s-2")
+
+
+def test_tenant_view_hides_refusals_and_proposals(w):
+    w.admin.engage_kill(w.staff(), "tenant", "incident", tenant_id="t-a")
+    code(lambda: w.admin.release_kill(w.fresh("s-3"), "tenant", "me alone", tenant_id="t-a"))
+    w.admin.propose(w.fresh("s-1"), "release_kill_tenant", "reviewed", tenant_id="t-a")
+    assert [v.action for v in w.store.audit_for_tenant("t-a")] == ["kill.engage.tenant"]
+
+
+@pytest.mark.parametrize("level,kw,kind", [
+    ("flag", {"key": MONEY}, "release_kill_flag"),
+    ("tenant", {"tenant_id": "t-a"}, "release_kill_tenant"),
+    ("platform", {}, "release_platform_kill"),
+])
+def test_release_proposal_is_a_sealed_record(w, level, kw, kind):
+    """An expired or voided release proposal still leaves a trace."""
+    w.admin.engage_kill(w.staff(), level, "incident", **kw)
+    w.admin.propose(w.fresh("s-1"), kind, "reviewed, clear", **kw)
+    r = w.store.audit()[-1]
+    assert (r.action, r.staff_id, r.flag_key, r.tenant_id, r.reason) == (
+        "kill.release.proposed", "s-1", kw.get("key"), kw.get("tenant_id"), "reviewed, clear")
+    assert w.store.version() == 1
+
+
+def test_kill_releases_share_the_reserved_bucket_not_the_general_cap(w):
+    """Review 498 round 2 item 2: general proposals cannot crowd out a kill
+    release, and one role holder cannot fill the release bucket."""
+    from featureflags.store import MAX_RELEASE_PER_PROPOSER, MAX_PER_PROPOSER
+    from featureflags.model import Proposal
+    far = w.clock() + 10_000
+    for i in range(MAX_PER_PROPOSER):  # s-1 fills its general cap
+        w.store.put_proposal(Proposal(f"g{i}", "global", K, None, None, True, "r", "s-1", far, None),
+                             w.clock())
+    w.admin.engage_kill(w.staff(), "tenant", "incident", tenant_id="t-a")
+    w.admin.propose(w.fresh("s-1"), "release_kill_tenant", "clear", tenant_id="t-a")  # not blocked
+    for i in range(1, MAX_RELEASE_PER_PROPOSER):
+        w.store.put_proposal(Proposal(f"r{i}", "release_kill_tenant", None, f"t-{i}", None, True, "r",
+                                      "s-1", far, None), w.clock())
+    p = Proposal("over", "release_kill_flag", MONEY, None, None, True, "r", "s-1", far, None)
+    with pytest.raises(FlagError) as e:
+        w.store.put_proposal(p, w.clock())
+    assert e.value.code == "FLG-003"
+    w.admin.engage_kill(w.staff(), "platform", "incident")
+    assert w.admin.propose(w.fresh("s-2"), "release_platform_kill", "clear")  # another holder still can
+
+
+def test_approve_reads_the_version_before_the_epoch_check(w, monkeypatch):
+    """Review 498 round 2 item 5: a kill engaged between the epoch check and the
+    version read must make the approval fail, never slip through."""
+    w.admin.engage_kill(w.staff(), "tenant", "incident", tenant_id="t-a")
+    p = w.admin.propose(w.fresh("s-1"), "release_kill_tenant", "reviewed", tenant_id="t-a")
+    real = w.admin._state_of
+    def racing(kind, key):
+        bound = real(kind, key)
+        monkeypatch.setattr(w.admin, "_state_of", real)
+        w.admin.engage_kill(w.staff("s-3"), "tenant", "other incident", tenant_id="t-b")
+        return bound
+    monkeypatch.setattr(w.admin, "_state_of", racing)
+    assert code(lambda: w.admin.approve(w.fresh("s-2"), p.proposal_id)) == "FLG-040"
+    assert "t-a" in w.store.kill_state().tenants

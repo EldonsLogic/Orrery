@@ -9,6 +9,7 @@ Plan IDs: WEB-029
 Fixed python-tests on #366: the brand tokens now quote multi-word fallback fonts, which the engine font validator rejected. The validator drops one surrounding pair of double quotes (the name inside is still checked strictly), the token snapshot is regenerated, and two ERP-016 tests expect the unquoted stack.
 
 Cross-lane: approved by eldon (2026-12-04, typed in this session)
+Cross-lane: approved by partner (relayed by eldon, 2026-12-04; Sam not yet asked)
 
 ## Files touched
 - apps/engine/change_engine/change_engine/print_formats/document_tokens.py: unquote one pair of quotes per fallback name

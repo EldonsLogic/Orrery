@@ -49,10 +49,10 @@ The service is authenticated by the gateway (mechanism shared with the engine ad
 | submit_approved_invoice | operate_gateway | user, system | `approvalId` for this invoice and this digest |
 | post_payroll_journal | payroll_service | user, system | `approvalId` for this run and this digest |
 | record_payment | payments_connector | system | none (the provider's fact, ADR-0076 item 7) |
-| get_outcome | any listed service | user, system, support | none |
+| get_outcome | a service allowed the target write, or reconciliation_job, control_plane | user, system, support | none |
 | reconcile_unknown | reconciliation_job, control_plane | user, system | none |
 
-`agent` and `support` are refused for every write with `permission_denied`. A user's `roleIds` are checked by the engine side against the tenant's applied roles for the business permission the operation needs (for example submit on invoices); the role-to-operation map is configuration, not this contract. Service names are proposed and UNVERIFIED until each service exists.
+A lookup names its target `operation`; a caller that may not make that write (for example the storefront asking about a payroll journal) gets `permission_denied`. `agent` and `support` are refused for every write with `permission_denied`. A user's `roleIds` are checked by the engine side against the tenant's applied roles for the business permission the operation needs (for example submit on invoices); the role-to-operation map is configuration, not this contract. Service names are proposed and UNVERIFIED until each service exists.
 
 An approval matches when the approval store holds it as `approved`, its subject is the `invoiceRef` or `payrollRunRef` in the input, and its digest equals `expectedDigest` or `sourceDigest`. A draft changed after approval therefore fails with `approval_required`. Who may approve (and that the approver is not the requester) is the approval store's rule, not this contract's.
 
@@ -70,14 +70,14 @@ Every write needs `idempotencyKey`. Inputs are in the schema (`$defs.input_<oper
 | `get_outcome` | `operation` | - | the stored result (`replayed: true`), or `status: not_found` | read only |
 | `reconcile_unknown` | `operation`, `reason` | - | the reconciled result (section 7) | yes |
 
-Limits (200, 1000, 2000 lines) are first guesses, UNVERIFIED until profiled on the engine. `bankTransactionId` is required in 0.1.0; banks that give no transaction id need a fingerprint rule first (open question, section 11).
+`lineRef` is unique within a call, else `invalid_request` (JSON Schema cannot state uniqueness by key, so the engine side checks it). A payment `amount` is above zero. Limits (200, 1000, 2000 lines) are first guesses, UNVERIFIED until profiled on the engine. `bankTransactionId` is required in 0.1.0; banks that give no transaction id need a fingerprint rule first (open question, section 11).
 
 ## 6. Idempotency and natural keys
 1. The caller picks one key per intended effect (UUID or ULID) and keeps it across every retry of that effect. A new key means a new intent.
-2. The engine side binds the key, per tenant, to the operation and the input hash: SHA-256 over the canonical JSON (RFC 8785) of `{"operation", "input"}` with `idempotencyKey` left out.
-3. The same key and input returns the stored result with `replayed: true` and changes nothing. The same key with another operation or input is `idempotency_conflict`, also after a `not_applied` outcome.
+2. The engine side binds the key, per tenant, to the operation and the input hash: SHA-256 over the canonical JSON (RFC 8785; plain sorted-key JSON is equivalent here because every number is a string) of `{"operation", "input"}` with `idempotencyKey` left out.
+3. The same key and input returns the stored result with `replayed: true` and changes nothing; while that outcome is `unknown` it returns `reconcile_required` instead. The same key with another operation or input is `idempotency_conflict`, also after a `not_applied` outcome.
 4. A key is stored only once the operation record exists (the call passed validation, version, permission and approval checks). Refusals before that store nothing, so the caller may fix the input and resend under the same key.
-5. Natural keys (section 5) are the second guard: a new key for an effect that already exists is `duplicate_effect` with `details.effectRef`, never a second effect. A natural key held by an unknown outcome is `reconcile_required`. Bank lines that already exist come back as `duplicate` items instead.
+5. Natural keys (section 5) are the second guard. The engine side MUST enforce each natural key atomically in the effect's own transaction (a unique constraint or an equivalent lock), never by a check before the write, so two concurrent calls with different keys cannot both commit. The sequential vectors cannot prove this; the engine-side row needs its own concurrency test. a new key for an effect that already exists is `duplicate_effect` with `details.effectRef`, never a second effect. A natural key held by an unknown outcome is `reconcile_required`; for a statement import the unknown outcome also holds every bank line it carried, so another statement with an overlapping line is refused the same way. Bank lines that already exist come back as `duplicate` items instead.
 6. Keys and results are kept at least as long as any caller may retry: proposed 30 days, UNVERIFIED.
 
 ## 7. Outcomes and the unknown outcome
@@ -99,7 +99,7 @@ Caller rules (ADR-0076 item 7: a timeout after submitting is an unknown outcome,
 Engine-side rules:
 1. `engine_unavailable` is returned only when nothing was started; nothing is stored under the key.
 2. When the engine side loses track of a commit, it stores `unknown` and returns it; it never guesses `completed` or `not_applied`.
-3. `reconcile_unknown` looks for the effect by its natural key in the engine's own records: found gives `completed` with its `effectRefs`; proved absent gives `not_applied` and frees the key and the natural key. When it can decide neither, the outcome stays `unknown` and a human is alerted (PLT-038 owns the alert and the aged-discrepancy report). Reconciling a settled key returns its stored result and changes nothing.
+3. `reconcile_unknown` looks for the effect by its natural key in the engine's own records: found gives `completed` with its `effectRefs`; proved absent gives `not_applied` and frees the key and the natural key. Before it answers `not_applied` it writes a fence on the lost attempt's `operationId`, in the same transaction as the lookup; the attempt's own commit checks that fence and aborts when it is set. So an attempt that was still in flight can never commit after reconciliation called it absent, and the resend runs exactly once. When it can decide neither, the outcome stays `unknown` and a human is alerted (PLT-038 owns the alert and the aged-discrepancy report). Reconciling a settled key returns its stored result and changes nothing.
 4. Every result is written in the same engine transaction as the effect; events go through an outbox in that transaction (ADR-0076 item 7; event names are left to PLT-038 and `events.md`).
 
 ## 8. Errors
@@ -128,6 +128,8 @@ Messages are plain and name the field and the fix; codes stay internal. No messa
 | `commit_unknown` | The effect committed but the engine side lost track | `unknown`; reconciliation finds it |
 | `fail_unknown` | The effect did not commit and the engine side lost track | `unknown`; reconciliation proves it absent |
 | `unavailable` | The engine is down before anything starts | `engine_unavailable`, retryable, nothing stored |
+| `pending_unknown` | The attempt is still in flight and the engine side lost track | `unknown`; it commits or aborts at the next `late_commit` |
+| `late_commit` | Every in-flight attempt finishes now (applied to the step it is on) | a fenced attempt aborts; an unfenced one commits |
 
 ## 10. Conformance
 An engine side conforms when every vector in `business-operations-conformance.json` passes with its own fault injection hooks. The vectors:
@@ -140,11 +142,14 @@ An engine side conforms when every vector in `business-operations-conformance.js
 - BO-C-010 lost response: look up, never a new key; BO-C-011 lost request: not found, resend the same key.
 - BO-C-012 unknown that committed: retries blocked until reconciliation finds it; BO-C-013 unknown that did not commit: proved absent, then runs once.
 - BO-C-014 engine unavailable stores nothing; BO-C-015 a provider payment is recorded once.
+- BO-C-019 a late commit after `not_applied` is fenced off; BO-C-020 a late commit before reconciliation is found by it.
+- BO-C-021 lookups need the target write's service; BO-C-022 an unknown import holds its bank lines; BO-C-023 unique line refs, payments above zero.
 - BO-C-016 no generic or batch write, no tenant in input, no missing key; BO-C-017 other contract minor refused; BO-C-018 reconciling a settled or unseen key changes nothing.
 
 ## 11. Open questions (UNVERIFIED)
 1. Statement lines without a bank transaction id: which fingerprint (date, amount, reference, occurrence) is safe against both duplicates and false merges.
 2. Retention of keys and results (proposed 30 days) against the longest retry window of any connector.
 3. Whether `reserve_stock` needs partial reservation for point-of-sale use; 0.1.0 is all or nothing.
-4. Whether the engine can hold the idempotency record in the same transaction as the effect for every operation; the partner's engine-side row must show this before any money operation goes live.
+4. Whether the engine can hold the idempotency record, the natural-key constraint and the reconciliation fence in the same transaction as the effect for every operation; the partner's engine-side row must show this, with a concurrency test, before any money operation goes live.
+6. Per-role checks for user callers (4.2) and the approval store's own rules (approver is not the requester) are not in these vectors; they belong to the engine side and the approval store.
 5. Line limits and deadlines (section 5) once measured.

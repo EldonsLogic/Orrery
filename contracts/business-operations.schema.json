@@ -29,6 +29,12 @@
       "maxLength": 32,
       "description": "Non-negative decimal as a string; never a float."
     },
+    "positiveAmount": {
+      "type": "string",
+      "pattern": "^(0\\.[0-9]{0,5}[1-9]|[1-9][0-9]{0,14}(\\.[0-9]{1,6})?)$",
+      "maxLength": 32,
+      "description": "Positive decimal as a string; never a float."
+    },
     "signedAmount": {
       "type": "string",
       "pattern": "^-?(0|[1-9][0-9]{0,14})(\\.[0-9]{1,6})?$",
@@ -234,7 +240,7 @@
         "providerRef": {"$ref": "#/$defs/ref"},
         "providerPaymentId": {"type": "string", "minLength": 1, "maxLength": 128},
         "partyRef": {"$ref": "#/$defs/ref"},
-        "amount": {"$ref": "#/$defs/amount"},
+        "amount": {"$ref": "#/$defs/positiveAmount"},
         "currency": {"$ref": "#/$defs/currency"},
         "receivedAt": {"$ref": "#/$defs/timestamp"},
         "invoiceRef": {"$ref": "#/$defs/ref"}
@@ -308,7 +314,7 @@
         "lineRef": {"$ref": "#/$defs/ref"},
         "status": {"enum": ["imported", "duplicate", "rejected"]},
         "effectRef": {"$ref": "#/$defs/ref"},
-        "reason": {"enum": ["currency_mismatch", "invalid_line"]}
+        "reason": {"enum": ["currency_mismatch"]}
       },
       "allOf": [
         {"if": {"properties": {"status": {"const": "imported"}}}, "then": {"required": ["effectRef"]}},
@@ -337,6 +343,14 @@
         {
           "if": {"properties": {"status": {"enum": ["unknown", "not_applied", "in_progress"]}}},
           "then": {"required": ["operationId"], "not": {"required": ["effectRefs"]}}
+        },
+        {
+          "if": {"properties": {"status": {"const": "completed"}, "operation": {"const": "reserve_stock"}}},
+          "then": {"required": ["reservationId", "expiresAt"]}
+        },
+        {
+          "if": {"properties": {"status": {"const": "completed"}, "operation": {"const": "import_bank_statement"}}},
+          "then": {"required": ["items"]}
         },
         {
           "if": {"properties": {"status": {"const": "not_found"}}},

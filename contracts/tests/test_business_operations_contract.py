@@ -31,6 +31,7 @@ WRITES = ("reserve_stock", "release_stock", "import_bank_statement", "submit_app
           "post_payroll_journal", "record_payment")
 LOOKUPS = ("get_outcome", "reconcile_unknown")
 RETRYABLE = {"engine_unavailable", "in_progress"}
+FAULTS = {"lose_response", "drop_request", "commit_unknown", "fail_unknown", "pending_unknown", "late_commit", "unavailable"}
 
 
 # ---------------------------------------------------------------- 1. schema
@@ -115,6 +116,8 @@ class ReferenceEngine:
         self.records = {}      # idempotencyKey -> {op, hash, status, result, natural}
         self.effects = {}      # natural key -> result (the engine's own truth)
         self.locked = {}       # natural key -> idempotencyKey of an unknown outcome
+        self.pending = {}      # operationId -> (natural key, line keys, would-be result): an attempt still in flight
+        self.fenced = set()    # operationIds reconciliation declared not applied; they may never commit
         self.reservations = {}
         self.statement_lines = set()
         self.n = 0
@@ -150,6 +153,12 @@ class ReferenceEngine:
         rule = self.perm[op]
         if ctx["caller"]["service"] not in rule["services"] or ctx["caller"]["onBehalfOf"]["kind"] not in rule["onBehalfOf"]:
             return self._err("permission_denied")
+        if op in LOOKUPS:
+            target = self.perm[inp["operation"]]["services"] + self.perm[op].get("alwaysServices", [])
+            if ctx["caller"]["service"] not in target:
+                return self._err("permission_denied")
+        if inject == "late_commit":
+            self._late_commit()
         if op == "get_outcome":
             return self._lookup(inp)
         if op == "reconcile_unknown":
@@ -159,6 +168,14 @@ class ReferenceEngine:
         if inject == "drop_request":
             return None
         return self._write(op, inp, inject)
+
+    def _late_commit(self):
+        """The in-flight attempts finish now. A fenced attempt aborts; an unfenced one commits (section 7, rule 3)."""
+        for op_id, (nat, lines, result) in list(self.pending.items()):
+            del self.pending[op_id]
+            if op_id not in self.fenced:
+                self.effects[nat] = result
+                self.statement_lines |= lines
 
     def _lookup(self, inp):
         rec = self.records.get(inp["idempotencyKey"])
@@ -175,6 +192,10 @@ class ReferenceEngine:
             return self._ok(copy.deepcopy(rec["result"]), replayed=True)
         nat = rec["natural"]
         self.locked.pop(nat, None)
+        for lk in rec.get("lines", ()):
+            self.locked.pop(lk, None)
+        if nat not in self.effects:
+            self.fenced.add(rec["result"]["operationId"])  # written with the lookup, checked by the attempt's commit
         if nat in self.effects:
             result = copy.deepcopy(self.effects[nat])
             rec.update(status="completed", result=result)
@@ -197,8 +218,13 @@ class ReferenceEngine:
             if rec["status"] == "in_progress":
                 return self._err("in_progress", retryable=True)
             del self.records[key]  # not_applied: the key is free for the same input
+        refs = [ln["lineRef"] for ln in inp.get("lines", []) if "lineRef" in ln]
+        if len(refs) != len(set(refs)):
+            return self._err("invalid_request")
         nat = self.natural(op, inp)
-        if nat in self.locked:
+        line_keys = {("line", inp["bankAccountRef"], ln["bankTransactionId"]) for ln in inp["lines"]} \
+            if op == "import_bank_statement" else set()
+        if nat in self.locked or line_keys & set(self.locked):
             return self._err("reconcile_required")
         if op in ("submit_approved_invoice", "post_payroll_journal"):
             subject = inp.get("invoiceRef") or inp.get("payrollRunRef")
@@ -212,18 +238,25 @@ class ReferenceEngine:
         if refusal:
             return refusal
         op_id = self._id("bop")
-        if inject == "fail_unknown":
-            result = {"operation": op, "idempotencyKey": key, "operationId": op_id, "status": "unknown"}
-            self.records[key] = {"op": op, "hash": h, "status": "unknown", "result": result, "natural": nat}
+        if inject in ("fail_unknown", "commit_unknown", "pending_unknown"):
+            shown = {"operation": op, "idempotencyKey": key, "operationId": op_id, "status": "unknown"}
+            self.records[key] = {"op": op, "hash": h, "status": "unknown", "result": shown, "natural": nat,
+                                 "lines": sorted(line_keys)}
             self.locked[nat] = key
-            return self._ok(copy.deepcopy(result))
+            for lk in line_keys:
+                self.locked[lk] = key
+            if inject == "fail_unknown":
+                return self._ok(copy.deepcopy(shown))
+            before = set(self.statement_lines)
+            result = self._apply(op, inp, op_id)
+            if inject == "pending_unknown":  # still in flight: undo the in-memory apply, park it as pending
+                added, self.statement_lines = self.statement_lines - before, before
+                self.pending[op_id] = (nat, added, copy.deepcopy(result))
+            else:
+                self.effects[nat] = copy.deepcopy(result)
+            return self._ok(copy.deepcopy(shown))
         result = self._apply(op, inp, op_id)
         self.effects[nat] = copy.deepcopy(result)
-        if inject == "commit_unknown":
-            shown = {"operation": op, "idempotencyKey": key, "operationId": op_id, "status": "unknown"}
-            self.records[key] = {"op": op, "hash": h, "status": "unknown", "result": shown, "natural": nat}
-            self.locked[nat] = key
-            return self._ok(copy.deepcopy(shown))
         self.records[key] = {"op": op, "hash": h, "status": "completed", "result": result, "natural": nat}
         if inject == "lose_response":
             return None
@@ -311,7 +344,11 @@ def test_vectors_have_unique_ids_and_cover_the_rules():
     ids = [v["id"] for v in VECTORS["vectors"]]
     assert len(ids) == len(set(ids))
     injects = {s.get("inject") for v in VECTORS["vectors"] for s in v["steps"]}
-    assert {"lose_response", "drop_request", "commit_unknown", "fail_unknown", "unavailable"} <= injects
+    assert FAULTS <= injects and injects - {None} <= FAULTS
+    for v in VECTORS["vectors"]:
+        for s in v["steps"]:
+            if s.get("inject") == "pending_unknown":
+                assert s["op"] not in ("reserve_stock", "release_stock"), "the reference parks only non-stock attempts"
     ops = {s["op"] for v in VECTORS["vectors"] for s in v["steps"]}
     assert set(WRITES) | set(LOOKUPS) <= ops
     for vid in ids:

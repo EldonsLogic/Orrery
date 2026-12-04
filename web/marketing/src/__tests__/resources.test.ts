@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { PAGES } from '../site/pages';
 import {
-  GUIDE_SLUGS, METHOD_SLUGS, TERM_SLUGS, VENDOR_SLUGS, RESOURCE_DIR, readResource,
+  GUIDE_SLUGS, METHOD_SLUGS, TERM_SLUGS, VENDOR_SLUGS, RESOURCE_DIR, readResource, compareReviewed, glossaryReviewed, guidesReviewed,
   type CompareCopy, type FactsCopy, type GuideCopy, type TermCopy, type TrustCopy,
 } from '../site/resources';
 import { CONTENT_ICONS } from '../site/content-icons';
@@ -95,5 +95,26 @@ describe('resource content files', () => {
     const t = readResource<TrustCopy>('trust')!;
     for (const c of t.en.controls.items) expect(CONTENT_ICONS[c.icon], c.icon).toBeDefined();
     expect(readResource<FactsCopy>('facts')!.en.groups.length).toBeGreaterThan(3);
+  });
+});
+
+describe('hub review dates and honest wording', () => {
+  it('hub dates come from the newest page, not a hard-coded string', () => {
+    for (const l of ['en', 'ar'] as const) for (const d of [compareReviewed(l), guidesReviewed(l), glossaryReviewed(l)]) expect(d).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+  });
+  it('compare pages do not state unlaunched features as present fact', () => {
+    for (const slug of VENDOR_SLUGS) {
+      const en = readResource<CompareCopy>(`compare/${slug}`)!.en;
+      const txt = JSON.stringify(en.rows);
+      expect(txt).not.toContain('You can export your data and leave');
+      expect(txt).toContain('Planned: a full export');
+      expect(txt).toContain('Planned: 19 modules');
+    }
+  });
+  it('the Qatar line says it is unverified, not that no mandate exists', () => {
+    for (const slug of GUIDE_SLUGS) {
+      const raw = JSON.stringify(readResource<GuideCopy>(`guides/${slug}`)!.en);
+      expect(raw).not.toContain('We found no published e-invoicing mandate');
+    }
   });
 });

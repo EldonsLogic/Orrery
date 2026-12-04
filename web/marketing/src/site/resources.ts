@@ -57,7 +57,8 @@ export interface Pair<T> { en: T; ar: T }
 export const RESOURCE_DIR = ['content', 'marketing/content', 'web/marketing/content'].map((d) => path.join(process.cwd(), d, 'resources'))
   .find((d) => existsSync(d)) ?? path.join(process.cwd(), 'content', 'resources');
 
-export { VENDOR_SLUGS, METHOD_SLUGS, GUIDE_SLUGS, TERM_SLUGS } from './resource-slugs';
+import { VENDOR_SLUGS, METHOD_SLUGS, GUIDE_SLUGS, TERM_SLUGS } from './resource-slugs';
+export { VENDOR_SLUGS, METHOD_SLUGS, GUIDE_SLUGS, TERM_SLUGS };
 
 const cache = new Map<string, unknown>();
 export function readResource<T>(rel: string): Pair<T> | undefined {
@@ -74,5 +75,11 @@ export const compareCopy = (slug: string, l: Locale) => readResource<CompareCopy
 export const guideCopy = (slug: string, l: Locale) => readResource<GuideCopy>(`guides/${slug}`)?.[l];
 export const factsCopy = (l: Locale) => readResource<FactsCopy>('facts')?.[l];
 export const trustCopy = (l: Locale) => readResource<TrustCopy>('trust')?.[l];
+/** Newest review date among a hub's pages (so a hub hero never shows a stale hard-coded date). */
+const newest = (dates: (string | undefined)[]) => dates.filter((d): d is string => !!d).sort().at(-1) ?? '';
+export const compareReviewed = (l: Locale) => newest([...VENDOR_SLUGS, ...METHOD_SLUGS].map((s) => compareCopy(s, l)?.reviewed));
+export const guidesReviewed = (l: Locale) => newest(GUIDE_SLUGS.map((s) => guideCopy(s, l)?.reviewed));
+export const glossaryReviewed = (l: Locale) => newest(TERM_SLUGS.map((s) => termCopy(s, l)?.source?.accessed));
+
 export const termCopy = (slug: string, l: Locale): TermCopy | undefined =>
   readResource<Record<string, TermCopy>>('glossary')?.[l]?.[slug];

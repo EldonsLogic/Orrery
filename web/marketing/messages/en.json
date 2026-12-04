@@ -495,7 +495,7 @@
   },
   "resKit": {
     "reviewed": "Last reviewed",
-    "accessed": "Read on",
+    "accessed": "Read on (re-check pending)",
     "sources": "Sources",
     "sourcesNote": "Each link opens the page we read, with the date we read it. Check the page for anything newer.",
     "whoFor": "Who this is for",

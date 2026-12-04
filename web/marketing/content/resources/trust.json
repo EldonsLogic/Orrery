@@ -33,7 +33,7 @@
         {
           "icon": "layers",
           "title": "Separate data per company",
-          "body": "Each company gets its own database and storage area, with its own keys. Automated tests check that one company cannot reach another's data.",
+          "body": "Each company gets its own database and storage area, with its own keys. Automated tests are planned to check that one company cannot reach another's data.",
           "state": "designed"
         },
         {
@@ -139,7 +139,7 @@
         {
           "icon": "layers",
           "title": "بيانات منفصلة لكل شركة",
-          "body": "تحصل كل شركة على قاعدة بيانات ومساحة تخزين خاصتين بها، بمفاتيحها هي. وتتحقق اختبارات آلية من أن شركة لا تصل إلى بيانات أخرى.",
+          "body": "تحصل كل شركة على قاعدة بيانات ومساحة تخزين خاصتين بها، بمفاتيحها هي. ومن المخطط أن تتحقق اختبارات آلية من أن شركة لا تصل إلى بيانات أخرى.",
           "state": "designed"
         },
         {

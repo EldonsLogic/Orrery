@@ -32,7 +32,7 @@
       },
       {
         "label": "Arabic and right to left",
-        "seshna": "Arabic and English, right to left, on every screen and document.",
+        "seshna": "Designed for Arabic and English, right to left, on every screen and document.",
         "other": "Arabic is a site language. We did not find a statement about the product screens or right to left on that page.",
         "source": {
           "label": "pricing page",
@@ -62,7 +62,7 @@
       },
       {
         "label": "Beyond accounting",
-        "seshna": "19 modules on one set of books: accounting, banking, tax, sales, stock, HR, payroll, CRM and more.",
+        "seshna": "Planned: 19 modules on one set of books: accounting, banking, tax, sales, stock, HR, payroll, CRM and more.",
         "other": "Standard and Custom include all apps for one fee. The free plan gives one app.",
         "source": {
           "label": "pricing page",
@@ -82,7 +82,7 @@
       },
       {
         "label": "Data export",
-        "seshna": "You can export your data and leave.",
+        "seshna": "Planned: a full export of your data is part of the design and is not live yet.",
         "other": "Not stated on the pricing page.",
         "source": {
           "label": "pricing page",
@@ -153,7 +153,7 @@
       },
       {
         "label": "العربية والكتابة من اليمين إلى اليسار",
-        "seshna": "العربية والإنجليزية، من اليمين إلى اليسار، في كل شاشة ومستند.",
+        "seshna": "مصمَّم للعربية والإنجليزية، من اليمين إلى اليسار، في كل شاشة ومستند.",
         "other": "العربية لغة متاحة في الموقع. ولم نجد في تلك الصفحة بيانا عن شاشات المنتج أو الكتابة من اليمين إلى اليسار.",
         "source": {
           "label": "صفحة الأسعار",
@@ -183,7 +183,7 @@
       },
       {
         "label": "ما بعد المحاسبة",
-        "seshna": "19 وحدة على دفاتر واحدة: المحاسبة والبنوك والضرائب والمبيعات والمخزون والموارد البشرية والرواتب وإدارة العملاء وغيرها.",
+        "seshna": "مخطط له: 19 وحدة على دفاتر واحدة: المحاسبة والبنوك والضرائب والمبيعات والمخزون والموارد البشرية والرواتب وإدارة العملاء وغيرها.",
         "other": "تشمل Standard وCustom كل التطبيقات برسم واحد. وتتيح الخطة المجانية تطبيقا واحدا.",
         "source": {
           "label": "صفحة الأسعار",
@@ -203,7 +203,7 @@
       },
       {
         "label": "تصدير البيانات",
-        "seshna": "يمكنك تصدير بياناتك والمغادرة.",
+        "seshna": "مخطط له: التصدير الكامل لبياناتك جزء من التصميم وهو غير متاح بعد.",
         "other": "غير مذكور في صفحة الأسعار.",
         "source": {
           "label": "صفحة الأسعار",

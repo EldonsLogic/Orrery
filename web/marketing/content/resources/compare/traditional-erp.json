@@ -17,7 +17,7 @@
       },
       {
         "label": "Who does the setup",
-        "seshna": "You and Sesh, with a person from our team reviewing every plan for the first clients.",
+        "seshna": "You and Sesh. For the first clients, a person from our team is planned to review every plan.",
         "other": "A consultant or implementation partner, so the cost and timing depend on the scope you agree."
       },
       {
@@ -32,7 +32,7 @@
       },
       {
         "label": "Arabic and right to left",
-        "seshna": "Every screen and document, in Arabic and English.",
+        "seshna": "Designed for every screen and document, in Arabic and English.",
         "other": "Depends on the product and the localisation you buy."
       },
       {
@@ -94,7 +94,7 @@
       },
       {
         "label": "من ينفذ الإعداد",
-        "seshna": "أنت و<bdi>Sesh</bdi>، ويراجع شخص من فريقنا كل خطة للعملاء الأوائل.",
+        "seshna": "أنت و<bdi>Sesh</bdi>. ومن المخطط للعملاء الأوائل أن يراجع شخص من فريقنا كل خطة.",
         "other": "مستشار أو شريك تنفيذ، فتعتمد التكلفة والمدة على النطاق الذي تتفقان عليه."
       },
       {
@@ -109,7 +109,7 @@
       },
       {
         "label": "العربية والكتابة من اليمين إلى اليسار",
-        "seshna": "في كل شاشة ومستند، بالعربية والإنجليزية.",
+        "seshna": "مصمَّم لكل شاشة ومستند، بالعربية والإنجليزية.",
         "other": "يعتمد على المنتج وعلى التعريب الذي تشتريه."
       },
       {

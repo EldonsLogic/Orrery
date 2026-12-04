@@ -32,7 +32,7 @@
       },
       {
         "label": "Arabic and right to left",
-        "seshna": "Arabic and English, right to left, on every screen and document.",
+        "seshna": "Designed for Arabic and English, right to left, on every screen and document.",
         "other": "Arabic is listed for Saudi Arabia, Bahrain, Kuwait, Oman, Qatar and the UAE. We did not find a statement about right to left.",
         "source": {
           "label": "pricing page",
@@ -62,7 +62,7 @@
       },
       {
         "label": "Beyond accounting",
-        "seshna": "19 modules on one set of books: accounting, banking, tax, sales, stock, HR, payroll, CRM and more.",
+        "seshna": "Planned: 19 modules on one set of books: accounting, banking, tax, sales, stock, HR, payroll, CRM and more.",
         "other": "Inventory from Professional; warehouses and serial or batch tracking on Elite; projects, fixed assets and budgets by plan. Payroll, HR, CRM and POS are not on that page.",
         "source": {
           "label": "pricing page",
@@ -82,7 +82,7 @@
       },
       {
         "label": "Data export",
-        "seshna": "You can export your data and leave.",
+        "seshna": "Planned: a full export of your data is part of the design and is not live yet.",
         "other": "Export limits are stated: PDF up to 5,000 records; CSV or spreadsheet up to 20,000 instantly, more in the background.",
         "source": {
           "label": "pricing page",
@@ -153,7 +153,7 @@
       },
       {
         "label": "العربية والكتابة من اليمين إلى اليسار",
-        "seshna": "العربية والإنجليزية، من اليمين إلى اليسار، في كل شاشة ومستند.",
+        "seshna": "مصمَّم للعربية والإنجليزية، من اليمين إلى اليسار، في كل شاشة ومستند.",
         "other": "العربية مدرجة للسعودية والبحرين والكويت وعُمان وقطر والإمارات. ولم نجد بيانا عن الكتابة من اليمين إلى اليسار.",
         "source": {
           "label": "صفحة الأسعار",
@@ -183,7 +183,7 @@
       },
       {
         "label": "ما بعد المحاسبة",
-        "seshna": "19 وحدة على دفاتر واحدة: المحاسبة والبنوك والضرائب والمبيعات والمخزون والموارد البشرية والرواتب وإدارة العملاء وغيرها.",
+        "seshna": "مخطط له: 19 وحدة على دفاتر واحدة: المحاسبة والبنوك والضرائب والمبيعات والمخزون والموارد البشرية والرواتب وإدارة العملاء وغيرها.",
         "other": "المخزون من خطة Professional، والمستودعات وتتبع الأرقام التسلسلية أو الدفعات في Elite، والمشاريع والأصول الثابتة والموازنات بحسب الخطة. ولا تذكر تلك الصفحة الرواتب والموارد البشرية وإدارة العملاء ونقطة البيع.",
         "source": {
           "label": "صفحة الأسعار",
@@ -203,7 +203,7 @@
       },
       {
         "label": "تصدير البيانات",
-        "seshna": "يمكنك تصدير بياناتك والمغادرة.",
+        "seshna": "مخطط له: التصدير الكامل لبياناتك جزء من التصميم وهو غير متاح بعد.",
         "other": "حدود التصدير مذكورة: PDF حتى 5,000 سجل، وCSV أو جدول بيانات حتى 20,000 فورا، وأكثر في الخلفية.",
         "source": {
           "label": "صفحة الأسعار",

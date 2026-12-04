@@ -1,7 +1,7 @@
 import Link from 'next/link';
 import type { Locale } from '../../../i18n';
 import type { SitePage } from '../../../site/pages';
-import { GUIDE_SLUGS, METHOD_SLUGS, TERM_SLUGS, VENDOR_SLUGS, termCopy } from '../../../site/resources';
+import { GUIDE_SLUGS, METHOD_SLUGS, TERM_SLUGS, VENDOR_SLUGS, compareReviewed, glossaryReviewed, guidesReviewed, termCopy } from '../../../site/resources';
 import { breadcrumbLd, pathFor } from '../../../site/seo';
 import { getT } from '../../../site/translator';
 import { JsonLd } from '../JsonLd';
@@ -16,7 +16,7 @@ export function CompareHub({ locale, page }: { locale: Locale; page: SitePage })
   return (
     <main id="main" className="s-main">
       <JsonLd data={breadcrumbLd(locale, page)} />
-      <ResHero locale={locale} page={page} h1={pages('compare.title')} answer={r('compareLede')} reviewed="2026-12-03" />
+      <ResHero locale={locale} page={page} h1={pages('compare.title')} answer={r('compareLede')} reviewed={compareReviewed(locale)} />
       <section className="s-section" aria-labelledby="h-methods">
         <div className="s-container">
           <SectionHead id="h-methods" title={r('compareMethods')} />
@@ -40,7 +40,7 @@ export function GuidesHub({ locale, page }: { locale: Locale; page: SitePage }) 
   return (
     <main id="main" className="s-main">
       <JsonLd data={breadcrumbLd(locale, page)} />
-      <ResHero locale={locale} page={page} h1={pages('guides.title')} answer={r('guidesLede')} reviewed="2026-12-03" />
+      <ResHero locale={locale} page={page} h1={pages('guides.title')} answer={r('guidesLede')} reviewed={guidesReviewed(locale)} />
       <section className="s-section" aria-labelledby="h-guides">
         <div className="s-container">
           <SectionHead id="h-guides" title={r('guidesFirst')} />
@@ -61,7 +61,7 @@ export function GlossaryHub({ locale, page }: { locale: Locale; page: SitePage }
   return (
     <main id="main" className="s-main">
       <JsonLd data={breadcrumbLd(locale, page)} />
-      <ResHero locale={locale} page={page} h1={pages('glossary.title')} answer={r('glossaryLede')} reviewed="2026-12-03" />
+      <ResHero locale={locale} page={page} h1={pages('glossary.title')} answer={r('glossaryLede')} reviewed={glossaryReviewed(locale)} />
       <section className="s-section" aria-labelledby="h-terms">
         <div className="s-container s-res-col s-res-col-wide">
           <SectionHead id="h-terms" title={r('glossaryTerms')} />

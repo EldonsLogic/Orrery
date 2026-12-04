@@ -242,3 +242,20 @@ def test_rules_stand_without_the_unmerged_contracts():
     """#409 Medium 8: consent and staged-secret rules are stated in this contract, not only by link."""
     assert "### 6.1 Consent record (normative here)" in DOC
     assert "normative here" in DOC.split("## 3.", 1)[1].split("## 4.", 1)[0]
+
+
+def test_marketing_approver_differs_from_sender_and_steps_up():
+    """AP-EML-02, decided by Eldon 2026-12-04: SOD-DIFF plus step-up at approval."""
+    rules = [r for r in SCHEMA["x-validator-rules"] if "approvalId" in r and "sentBy" in r]
+    assert any("different human" in r and "step-up" in r and "SOD-DIFF" in r for r in rules)
+    row = next(ln for ln in DOC.splitlines() if "AP-EML-02" in ln and "marketing campaign" in ln)
+    assert "SOD-DIFF" in row and "proposed: the approver" not in row
+
+
+def test_tracking_pixel_reading_is_decided():
+    """Q-765 (was Q-756), decided by Eldon 2026-12-04: option A."""
+    section = DOC.split("## 9.", 1)[1].split("\n## ", 1)[0]
+    assert "Q-765" in section and "Q-756" not in DOC and "Q-755" not in DOC
+    assert "until DSC-026 implements" in section
+    pid = (ROOT / "docs/security/prompt-injection-defence.md").read_text(encoding="utf-8")
+    assert "platform-inserted tracking pixel" in pid

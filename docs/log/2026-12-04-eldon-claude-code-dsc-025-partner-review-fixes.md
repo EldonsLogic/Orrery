@@ -13,13 +13,18 @@ Fixed the partner's CHANGES on PR #409 (head `64350f5d`): 1 High, 7 Medium and 8
 - contracts/examples/connector-email-*.json: template revision, `listUnsubscribeHost` and `addressHashKeyId`; payload hashes recomputed; eight new negative examples.
 - contracts/tests/test_email_contracts.py, services/blueprint/tests/events/test_ev_schemas.py, ev_helpers.py: tests written first.
 - services/blueprint/events/schemas/data.email.schema.json: template revision, `lifted_by` and `tenant_user`, `webhook_rejected` limited to EML-001.
-- contracts/events.md 0.2.0 (README row updated). docs/open-questions.md: Q-755 (tracking consent) and Q-756 (pixel against the no-remote-images rule).
+- contracts/events.md 0.2.0 (README row updated). docs/open-questions.md: Q-764 (tracking consent) and Q-765 (pixel against the no-remote-images rule).
 
 ## Decisions
-- None by the founders. Fail-closed choices, each reversible: `account_notice` is out of 0.1.0, and open tracking stays off until Q-756 is answered.
+- None by the founders. Fail-closed choices, each reversible: `account_notice` is out of 0.1.0, and open tracking stays off until Q-765 is answered.
 
 ## Tokens or cost
 Unknown.
 
 ## Next step
-Eldon: Q-756 and the AP-EML-02 proposal (SOD-DIFF plus step-up). Follow-ups: a secret class for the per-tenant address-hash key in secrets-management; if #393 merges first, events.md becomes 0.3.0 here. Owed: Eldon's line-by-line and a different-vendor security review.
+Eldon: Q-765 and the AP-EML-02 proposal (SOD-DIFF plus step-up). Follow-ups: a secret class for the per-tenant address-hash key in secrets-management; if #393 merges first, events.md becomes 0.3.0 here. Owed: Eldon's line-by-line and a different-vendor security review.
+
+## Eldon's decisions and renumber (later the same day)
+- Q-765 (was Q-756), option A (Eldon in chat, 2026-12-04): a platform-inserted, consent-gated pixel is allowed. The prompt-injection-defence 5.2 wording is narrowed. Open tracking stays off until DSC-026 implements it.
+- AP-EML-02 accepted (Eldon in chat, 2026-12-04): the approver differs from `sentBy` (SOD-DIFF) and passes step-up; added as a validator rule.
+- Q-755 and Q-756 were taken on other open branches (SEC-030, CMP-047), so they are now Q-764 and Q-765. Q-763 to Q-765 were free on main and on every open branch.

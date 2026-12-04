@@ -48,7 +48,10 @@ EXPECTED = {
     "remittance-posts-ledger": ("const", "ledgerEffect", None),
     "remittance-trusted": ("const", "trust", None),
     "remittance-no-dedup-key": ("required", "dedupKey", "SHP-007"),
-    "connect-same-approver-agent": ("pattern", "requestedBy", None),
+    "connect-agent-requester": ("pattern", "requestedBy", None),
+    "cancel-no-shipment-id": ("required", "shipmentId", "SHP-013"),
+    "create-cod-zero": ("minimum", "amountMinor", "SHP-005"),
+    "remittance-no-content-hash": ("required", "contentHash", "SHP-007"),
     "connect-duplicate-slot": ("maxContains", "stagedSecrets", None),
     "create-cod-by-rule": ("enum", "origin", None),
     "create-human-as-rule": ("pattern", "requestedBy", None),
@@ -106,6 +109,26 @@ def test_invalid_fixture_fails_for_its_reason(p):
     if code:
         assert f"| `{code}` |" in DOC, f"{code} has no catalog row in shipping-connector.md"
         assert code in " ".join(SCHEMA["x-validator-rules"]) or code in DOC.split("## 8. Catalog")[0], f"{code} names no rule"
+
+
+def self_approved(obj):
+    """Runtime-only rule (SHP-012): the schema cannot compare two fields, so a validator helper does."""
+    return obj.get("kind") == "connect_request" and obj.get("requestedBy") == obj.get("approvedBy")
+
+
+def test_self_approval_is_flagged_by_helper():
+    ok = load(FIX / "shipping-connect-bosta.json")
+    assert not self_approved(ok)
+    assert self_approved({**ok, "approvedBy": ok["requestedBy"]})
+    assert not list(V.iter_errors({**ok, "approvedBy": ok["requestedBy"]})), "schema alone cannot catch it"
+
+
+def test_cancel_forbids_create_fields():
+    c = load(FIX / "shipping-cancel.json")
+    assert not list(V.iter_errors(c))
+    for extra in ({"cod": None}, {"parcel": {"pieces": 1, "weightGrams": 1}}, {"consigneeRef": "ctc_1"}, {"deliveryAddressRef": "adr_1"}):
+        assert list(V.iter_errors({**c, **extra})), extra
+    assert list(V.iter_errors({**c, "riskClass": "R3"}))
 
 
 def test_markdown_and_schema_agree():

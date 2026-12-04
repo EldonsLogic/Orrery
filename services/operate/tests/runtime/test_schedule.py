@@ -110,7 +110,7 @@ def test_run_drafts_only_reserves_and_settles_through_the_port():
     assert 0 < rec.cost == sum(e["data"]["cost_micro_usd"] for e in p.events) <= 2_000
     assert s.period_spent(OWNER, sch.id) == rec.cost and s.period_held(OWNER, sch.id) == 0
     types = [e["type"] for e in events]
-    assert types == ["agent_schedule.created", "agent.run_started", "agent.tool_proposed", "agent.run_completed"]
+    assert types == ["agent.schedule_created", "agent.run_started", "agent.tool_proposed", "agent.run_completed"]
     assert all(e["tenant_id"] == "t_acme" and e["data"]["owner_id"] == "u_1" and e["data"]["on_behalf_of"] == "u_1"
                for e in events)
     assert all(e["data"]["slot"] == 0 and e["data"]["at"] == 1000 for e in events[1:])
@@ -126,7 +126,7 @@ def test_budget_exhaustion_pauses_until_the_owner_resumes():
         outcomes += [r.code or r.outcome for r in s.tick(digest_agent)]
     assert outcomes == ["completed", "completed", "budget_exhausted"]  # then paused: no further run (Q-598)
     assert [e for e in events if e["type"] == "agent.budget_exceeded"][0]["data"]["scope"] == "period"
-    paused = [e for e in events if e["type"] == "agent_schedule.suspended"]
+    paused = [e for e in events if e["type"] == "agent.schedule_suspended"]
     assert [e["data"]["reason"] for e in paused] == ["budget_exhausted"] and not s.get(OWNER, sch.id).active
     refused("budget_exhausted", s.resume, OWNER, sch.id)               # still exhausted: stays paused
     assert not s.get(OWNER, sch.id).active
@@ -297,7 +297,7 @@ def test_owner_losing_the_role_suspends_the_schedule_with_an_audit():
     roles["now"] = ("viewer",)
     assert first_run(s, clock).code == "owner_permission_lost"
     assert not s.get(OWNER, sch.id).active
-    assert [e["type"] for e in events[-2:]] == ["agent_schedule.suspended", "agent.run_refused"]
+    assert [e["type"] for e in events[-2:]] == ["agent.schedule_suspended", "agent.run_refused"]
     clock.t = 1000 + DAY
     assert s.tick(digest_agent) == []
 
@@ -379,7 +379,7 @@ def test_clock_edges():
     for bad in (1000 + DAY, math.nan, math.inf, None, True, S.MAX_EPOCH_S + 1):
         clock.t = bad
         refused("clock_fault", s.tick, digest_agent)
-    assert events[-1]["type"] == "platform_scheduler.clock_fault"
+    assert events[-1]["type"] == "agent.scheduler_clock_fault"
     clock.t = 1000 + 6 * DAY                                       # rejected readings were not stored
     assert len(s.tick(digest_agent)) == 1
     s2, clock2, _, _ = make()
@@ -413,7 +413,7 @@ def test_agent_errors_keep_spend_and_repeated_failures_suspend():
         codes.append(rec.code)
         assert rec.cost > 0 and rec.drafts == ()
     assert codes == ["run_failed"] * S.MAX_FAILURES and not s.get(OWNER, sch.id).active
-    assert events[-1]["type"] == "agent_schedule.suspended" and events[-1]["data"]["reason"] == "repeated_failures"
+    assert events[-1]["type"] == "agent.schedule_suspended" and events[-1]["data"]["reason"] == "repeated_failures"
 
 
 def test_keyboard_interrupt_still_settles_spend():
@@ -474,13 +474,13 @@ def test_every_schedule_change_is_logged_and_invalid_specs_refuse():
     s.disable(OWNER, sch.id)
     assert sch2.version == 2 and not s.get(OWNER, sch.id).active
     log = [(e["type"], e["data"].get("changed_fields")) for e in events]
-    assert log == [("agent_schedule.created", None), ("agent_schedule.updated", ["cadence_s"]), ("agent_schedule.disabled", None)]
+    assert log == [("agent.schedule_created", None), ("agent.schedule_updated", ["cadence_s"]), ("agent.schedule_disabled", None)]
     assert all(e["data"]["actor_id"] == "u_1" for e in events)
     for bad in ({"cadence_s": 60}, {"run_cap": 0}, {"run_cap": 6_000}, {"period_s": 3600}, {"tools": ()},
                 {"cadence_s": True}, {"tools": ("sales_order.list", "sales_order.list")},
                 {"cadence_s": 300, "period_s": 3600}):                    # window at least a day
         refused("invalid_schedule", s.create, OWNER, **(SPEC | bad))
-    assert events[-1]["type"] == "agent_schedule.change_refused"
+    assert events[-1]["type"] == "agent.schedule_change_refused"
 
 
 def test_deadline_counts_from_the_claim_not_the_tick():
@@ -560,7 +560,7 @@ def test_owner_resume_keeps_the_ledger_and_is_audited():
     refused("owner_mismatch", s.resume, Principal("t_acme", "u_2", ("sales",)), sch.id)
     refused("role_escalation", s.resume, Principal("t_acme", "u_1", ("viewer",)), sch.id)
     resumed = s.resume(OWNER, sch.id)
-    assert resumed.active and events[-1]["type"] == "agent_schedule.resumed"
+    assert resumed.active and events[-1]["type"] == "agent.schedule_resumed"
     assert s.period_spent(OWNER, sch.id) == spent
     clock.t = 1000 + S.MAX_FAILURES * DAY
     assert s.tick(boom)[0].code == "run_failed" and s.get(OWNER, sch.id).active   # resume resets the count
@@ -619,7 +619,7 @@ def test_long_gap_is_a_fresh_start_that_keeps_the_ledger():
     first_run(s, clock)
     spent = s.period_spent(OWNER, sch.id)
     clock.t = 1000 + S.MAX_STEP_S + 2 * DAY
-    assert len(s.tick(digest_agent)) == 1 and any(e["type"] == "platform_scheduler.clock_gap" for e in events)
+    assert len(s.tick(digest_agent)) == 1 and any(e["type"] == "agent.scheduler_clock_gap" for e in events)
     assert s.period_spent(OWNER, sch.id) > spent                    # the earlier run still counts after the gap
 
 
@@ -636,7 +636,7 @@ def test_far_future_first_reading_recovers_ticking_without_replay():
         except ScheduleRefused as exc:
             outs.append(exc.code)
     assert outs[:-1] == ["clock_fault"] * (S.REBASE_AFTER - 1) and outs[-1] == 0
-    assert any(e["type"] == "platform_scheduler.clock_rebase" for e in events)
+    assert any(e["type"] == "agent.scheduler_clock_rebase" for e in events)
     clock.t = 1000 + DAY
     assert s.tick(digest_agent) == []                                # ticks again; no slot below the mark runs
     assert s.period_spent(OWNER, sch.id) > 0                         # the later row keeps counting (fail closed)
@@ -659,7 +659,7 @@ def test_rebase_keeps_the_cap_and_never_replays_a_slot():
             recs += s.tick(digest_agent)
         except ScheduleRefused:
             pass
-    assert any(e["type"] == "platform_scheduler.clock_rebase" for e in events)
+    assert any(e["type"] == "agent.scheduler_clock_rebase" for e in events)
     clock.t = t0 - 2 * DAY + 2.1 * DAY                               # forward again, under the gap rule
     recs += s.tick(digest_agent)
     assert [r.outcome for r in recs if r.outcome == "completed"] == ["completed"]   # the cap still binds
@@ -757,8 +757,8 @@ def test_emitted_types_are_in_the_event_contract():
     contract = (Path(__file__).resolve().parents[4] / "contracts/events.md").read_text(encoding="utf-8")
     import re
     src = Path(S.__file__).read_text(encoding="utf-8")
-    emitted = set(re.findall(r'"((?:agent_schedule|platform_scheduler|agent)\.[a-z_]+)"', src))
-    assert {"agent_schedule.created", "agent_schedule.resumed", "platform_scheduler.clock_rebase", "agent.run_refused"} <= emitted
+    emitted = set(re.findall(r'"(agent\.[a-z_]+)"', src))
+    assert {"agent.schedule_created", "agent.schedule_resumed", "agent.scheduler_clock_rebase", "agent.run_refused"} <= emitted
     missing = sorted(t for t in emitted if f"`{t}`" not in contract)
     assert not missing, missing
 
@@ -767,7 +767,7 @@ def test_clock_events_are_platform_events():
     s, clock, events, _ = make()
     clock.t = math.nan
     refused("clock_fault", s.tick, digest_agent)
-    assert events[-1]["type"] == "platform_scheduler.clock_fault" and events[-1]["tenant_id"] == "platform"
+    assert events[-1]["type"] == "agent.scheduler_clock_fault" and events[-1]["tenant_id"] == "platform"
 
 
 # -- PR #286 review round (partner, Fable 5.2): fixes, each written as a failing test first ---------------------------
@@ -816,20 +816,33 @@ def test_forward_step_past_the_owner_window_is_a_clock_gap_event():
     first_run(s, clock)
     clock.t = 1000 + 6 * DAY
     s.tick(digest_agent)
-    assert not [e for e in events if e["type"] == "platform_scheduler.clock_gap"]
+    assert not [e for e in events if e["type"] == "agent.scheduler_clock_gap"]
     clock.t += 8 * DAY                                             # more than the window, less than MAX_STEP_S
     s.tick(digest_agent)
-    gaps = [e for e in events if e["type"] == "platform_scheduler.clock_gap"]
+    gaps = [e for e in events if e["type"] == "agent.scheduler_clock_gap"]
     assert len(gaps) == 1 and gaps[0]["tenant_id"] == "platform" and gaps[0]["data"]["last_accepted"] == iso(1000 + 6 * DAY)
 
 
-def test_spend_rows_carry_the_slot_time_not_the_tick_time():
-    s, clock, _, _ = make()
-    sch = s.create(OWNER, **(SPEC | {"period_s": DAY, "period_cap": 2_000, "run_cap": 2_000}))
+def test_owner_window_counts_real_time_so_a_late_slot_then_an_on_time_tick_cannot_double_spend():
+    cls = type("B", (BadMeter,), {"bad": None})                    # an invalid meter settles at the 2,000 hold
+    s, clock, _, _ = make(factory=lambda p, b: fake_port(p, b, cls=cls))
+    sch = s.create(OWNER, **(SPEC | {"period_s": DAY, "period_cap": 2_500, "run_cap": 2_000}))
+    clock.t = 1000 + 1                                             # the slot's first second would be 1000; run late
+    assert s.tick(digest_agent)[0].outcome == "completed"          # settles 2,000 against a 2,500 cap
+    clock.t = 1000 + DAY                                           # next slot, on time: only DAY - 1 s after the charge
+    out = s.tick(digest_agent)
+    assert [r.outcome for r in out] == ["refused"] and out[0].code == "budget_exhausted", s.get(OWNER, sch.id)
+    assert s.period_spent(OWNER, sch.id) <= 2_500
+
+
+def test_jitter_with_a_cap_that_covers_two_runs_keeps_the_schedule_running():
+    cls = type("B", (BadMeter,), {"bad": None})
+    s, clock, _, _ = make(factory=lambda p, b: fake_port(p, b, cls=cls))
+    s.create(OWNER, **(SPEC | {"period_s": DAY, "period_cap": 4_000, "run_cap": 2_000}))
     clock.t = 1025                                                 # 25 s of jitter after the slot
     assert s.tick(digest_agent)[0].outcome == "completed"
-    clock.t = 1000 + DAY                                           # the next slot, on time
-    assert [r.outcome for r in s.tick(digest_agent)] == ["completed"], s.get(OWNER, sch.id)
+    clock.t = 1000 + DAY
+    assert [r.outcome for r in s.tick(digest_agent)] == ["completed"]
 
 
 def test_a_refused_disable_is_audited():
@@ -839,7 +852,7 @@ def test_a_refused_disable_is_audited():
     refused("owner_mismatch", s.disable, other, sch.id)
     refused("not_found", s.disable, Principal("t_beta", "u_1", ("sales",)), sch.id)
     refused("not_found", s.disable, OWNER, "sch_99")
-    refused_ev = [e for e in events if e["type"] == "agent_schedule.change_refused"]
+    refused_ev = [e for e in events if e["type"] == "agent.schedule_change_refused"]
     assert [e["data"]["code"] for e in refused_ev] == ["owner_mismatch", "not_found", "not_found"]
     assert s.get(OWNER, sch.id).active
 
@@ -897,10 +910,10 @@ def test_producer_records_match_the_event_registry_values():
     reg = json.loads((root / "types.json").read_text(encoding="utf-8"))["types"]
     events = _all_events()
     seen = {e["type"] for e in events}
-    assert {"agent_schedule.created", "agent_schedule.updated", "agent_schedule.disabled", "agent_schedule.resumed",
-            "agent_schedule.suspended", "agent_schedule.change_refused", "agent.run_started", "agent.run_failed",
+    assert {"agent.schedule_created", "agent.schedule_updated", "agent.schedule_disabled", "agent.schedule_resumed",
+            "agent.schedule_suspended", "agent.schedule_change_refused", "agent.run_started", "agent.run_failed",
             "agent.run_refused", "agent.run_completed", "agent.tool_proposed", "agent.budget_exceeded",
-            "platform_scheduler.clock_fault", "platform_scheduler.clock_gap", "platform_scheduler.clock_rebase"} <= seen
+            "agent.scheduler_clock_fault", "agent.scheduler_clock_gap", "agent.scheduler_clock_rebase"} <= seen
     for e in events:
         info = reg[e["type"]]                                              # an unregistered type is a KeyError
         file, ref = info["data_schema"].split("#")
@@ -910,11 +923,11 @@ def test_producer_records_match_the_event_registry_values():
         assert (e["tenant_id"] == "platform") == (info["scope"] == "platform"), e["type"]
         if info["requires_trace"]:
             assert e.get("trace"), e["type"]                               # an AI took part: trace is required
-    upd = [e for e in events if e["type"] == "agent_schedule.updated"]
+    upd = [e for e in events if e["type"] == "agent.schedule_updated"]
     assert upd[0]["data"]["changed_fields"] == ["cadence_s"] and "changed" not in upd[0]["data"]
-    clocks = [e for e in events if e["type"].startswith("platform_scheduler.")]
+    clocks = [e for e in events if e["type"].startswith("agent.scheduler_")]
     assert all("last" not in e["data"] for e in clocks)
     assert next(e for e in clocks if e["type"].endswith("clock_gap"))["data"]["last_accepted"] == iso(1000 + 4 * DAY)
     for e in events:
-        if e["type"] == "agent_schedule.suspended":
+        if e["type"] == "agent.schedule_suspended":
             assert e["data"]["reason"] in ("owner_permission_lost", "budget_exhausted", "repeated_failures")

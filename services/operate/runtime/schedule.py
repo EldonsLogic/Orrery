@@ -233,7 +233,7 @@ class Scheduler:
             except ScheduleRefused as exc:
                 self._refused_change(who, None, exc)
                 raise
-            self._audit("agent_schedule.created", sch, who)
+            self._audit("agent.schedule_created", sch, who)
             self._s[sch.id] = sch
             self._widen(sch)
             return sch
@@ -250,7 +250,7 @@ class Scheduler:
                 self._refused_change(who, schedule_id, exc)
                 raise
             changed = sorted(k for k in changes if changes[k] != getattr(old, k))
-            self._audit("agent_schedule.updated", sch, who, changed_fields=changed)
+            self._audit("agent.schedule_updated", sch, who, changed_fields=changed)
             self._s[sch.id] = sch
             if {"cadence_s", "start_at"} & set(changed):
                 self._rekey(sch)
@@ -264,7 +264,7 @@ class Scheduler:
             except ScheduleRefused as exc:
                 self._refused_change(who, schedule_id, exc)       # ADR-0064 item 8: a refused change is audited
                 raise
-            self._audit("agent_schedule.disabled", sch, who)
+            self._audit("agent.schedule_disabled", sch, who)
             self._s[sch.id] = sch
             return sch
 
@@ -296,7 +296,7 @@ class Scheduler:
             except ScheduleRefused as exc:
                 self._refused_change(who, schedule_id, exc)
                 raise
-            self._audit("agent_schedule.resumed", sch, who, spent=self._spent(_owner(sch), self._last_now))
+            self._audit("agent.schedule_resumed", sch, who, spent=self._spent(_owner(sch), self._last_now))
             self._s[sch.id] = sch
             self._fails.pop(sch.id, None)
             return sch
@@ -397,7 +397,7 @@ class Scheduler:
         if exc.code == "audit_unavailable" or not isinstance(who, Principal):
             return
         try:
-            self._record("agent_schedule.change_refused", who.tenant_id, schedule_id,
+            self._record("agent.schedule_change_refused", who.tenant_id, schedule_id,
                          {"actor_id": who.user_id, "code": exc.code, "at": self._last_now})
         except ScheduleRefused:
             log.error("schedule change refusal not audited: %s", exc.code)
@@ -409,21 +409,21 @@ class Scheduler:
             last = self._last_now
             if not (isinstance(now, (int, float)) and not isinstance(now, bool) and math.isfinite(now)
                     and 0 <= now <= MAX_EPOCH_S):
-                self._clock_event("platform_scheduler.clock_fault", last)
+                self._clock_event("agent.scheduler_clock_fault", last)
                 raise ScheduleRefused("clock_fault")              # the rejected reading is not stored
             if last is not None and now < last:
                 self._backward = (self._backward if self._backward and now >= self._backward[-1] else []) + [now]
                 if len(self._backward) < REBASE_AFTER:
-                    self._clock_event("platform_scheduler.clock_fault", last)
+                    self._clock_event("agent.scheduler_clock_fault", last)
                     raise ScheduleRefused("clock_fault")
                 self._rebase(now, last)                           # the clock is consistently earlier: follow it
                 return []
             self._backward = []
             if last is not None and now - last > MAX_STEP_S:      # a long gap: fresh start, spend still counts
-                self._clock_event("platform_scheduler.clock_gap", last)
+                self._clock_event("agent.scheduler_clock_gap", last)
                 self._shift_ledger(now - last)
             elif last is not None and any(now - last > w for w in self._window.values()):
-                self._clock_event("platform_scheduler.clock_gap", last)   # spend ages out of an owner's window
+                self._clock_event("agent.scheduler_clock_gap", last)   # spend ages out of an owner's window
             self._last_now = now
             ids = list(self._s)
         out = []
@@ -455,7 +455,7 @@ class Scheduler:
     def _rebase(self, now, last) -> None:
         """Follow a clock that is consistently earlier. Spend rows are kept as they are (a row ahead of now keeps
         counting) and slot marks only ever rise, so no slot runs twice and the cap still binds."""
-        self._clock_event("platform_scheduler.clock_rebase", last)
+        self._clock_event("agent.scheduler_clock_rebase", last)
         self._backward, self._last_now = [], now
         for sid, sch in self._s.items():
             cur = int((now - sch.start_at) // sch.cadence_s) if now >= sch.start_at else -1
@@ -491,7 +491,7 @@ class Scheduler:
     def _suspend(self, sid: str, reason: str) -> None:
         cur = self._s[sid]
         try:
-            self._audit("agent_schedule.suspended", cur, None, reason=reason)
+            self._audit("agent.schedule_suspended", cur, None, reason=reason)
         finally:                                                  # suspend even if the audit fails
             self._s[sid] = replace(self._s[sid], active=False)
 
@@ -581,6 +581,6 @@ class Scheduler:
             if meter is not None and cost == 0:
                 cost = meter.settled()
             with self._lock:
-                self._ledger.setdefault(_owner(sch), []).append((sch.start_at + slot * sch.cadence_s, max(0, cost)))  # slot time, not tick time
+                self._ledger.setdefault(_owner(sch), []).append((now, max(0, cost)))  # trusted tick time of the claim: the owner window is real time; the slot number is only the run identity
                 self._held.pop(sid, None)
                 self._inflight.discard(sid)

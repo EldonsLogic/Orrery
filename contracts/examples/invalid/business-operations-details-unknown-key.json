@@ -1,0 +1,13 @@
+{
+  "ok": false,
+  "error": {
+    "code": "not_found",
+    "retryable": false,
+    "messageKey": "bo.error.not_found",
+    "message": "not found",
+    "details": {
+      "table": "x"
+    }
+  },
+  "auditId": "aud_00000001ref"
+}

@@ -36,7 +36,13 @@ FAULTS = {"lose_response", "drop_request", "commit_unknown", "fail_unknown", "pe
           "slow_commit", "grace_elapsed", "clock_advance"}
 PARKED = {"pending_unknown", "slow_commit"}   # the reference parks only attempts that touch no stock or bank lines
 MAX_HOLD = timedelta(hours=24)                # section 5: proposed maximum stock hold, UNVERIFIED
-ENGINE_NAMES = re.compile(r"frappe|erpnext|doctype", re.I)
+ENGINE_NAMES = re.compile("|".join(VECTORS["forbiddenInErrors"]), re.I)
+DETAILS_KEYS = set(VECTORS["detailsKeys"])
+ENVELOPE = Draft202012Validator({
+    "$schema": SCHEMA["$schema"], "$defs": SCHEMA["$defs"], "type": "object", "required": ["context", "operation", "input"],
+    "additionalProperties": False,
+    "properties": {"context": {"$ref": "#/$defs/context"}, "operation": {"$ref": "#/$defs/operation"}, "input": {"type": "object"}}})
+DATE_FIELDS = set(re.findall(r'"(\w+)": \{"\$ref": "#/\$defs/(?:date|timestamp)"\}', json.dumps(SCHEMA)))
 
 
 # ---------------------------------------------------------------- 1. schema
@@ -101,8 +107,23 @@ def test_every_write_requires_idempotency_key():
 
 # ---------------------------------------------------------------- 3. behaviour
 
+def _jcs(obj):
+    """RFC 8785 (JSON Canonicalization Scheme): keys ordered by UTF-16 code units, numbers as ECMAScript prints them.
+    The engine side must use a real RFC 8785 library (section 4.2); this small version covers the types in the fixtures."""
+    if isinstance(obj, dict):
+        return "{" + ",".join(json.dumps(k, ensure_ascii=False) + ":" + _jcs(obj[k])
+                              for k in sorted(obj, key=lambda k: k.encode("utf-16-be"))) + "}"
+    if isinstance(obj, list):
+        return "[" + ",".join(_jcs(v) for v in obj) + "]"
+    if isinstance(obj, float):
+        if obj.is_integer() and abs(obj) < 1e21:
+            return str(int(obj))
+        return re.sub(r"e([+-])0*(\d)", r"e\1\2", repr(obj))
+    return json.dumps(obj, ensure_ascii=False)
+
+
 def canonical(obj):
-    return json.dumps(obj, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    return _jcs(obj).encode("utf-8")
 
 
 def input_hash(op, inp):
@@ -132,7 +153,7 @@ class ReferenceEngine:
         self.security_log = []  # refusals for unserved tenants go here, never into any tenant's store
 
     def handle(self, req, inject=None):
-        if not REQUEST.is_valid(req):
+        if not ENVELOPE.is_valid(req):  # context only: the input of an unknown caller is never read (section 4.3)
             return _error("invalid_request", self._sec_id())
         ctx = req["context"]
         if ctx["contractVersion"].split(".")[:2] != SCHEMA["version"].split(".")[:2]:
@@ -156,6 +177,7 @@ class TenantEngine:
         self.drafts = {d["invoiceRef"]: d["draft"] for d in state.get("drafts", [])}  # draft invoices the engine holds
         self.accounts = {a["bankAccountRef"]: a["currency"] for a in state.get("bankAccounts", [])}
         self.perm = permissions
+        self.grants = {g["grantId"]: g for g in state.get("supportGrants", [])}  # this tenant's support grants only
         self.records = {}      # idempotencyKey -> {op, hash, status, result, natural}
         self.effects = {}      # natural key -> result (the engine's own truth)
         self.locked = {}       # natural key -> idempotencyKey of an unknown outcome
@@ -190,17 +212,23 @@ class TenantEngine:
                 "record_payment": lambda: ("payment", inp["providerRef"], inp["providerPaymentId"])}[op]()
 
     def handle(self, req, inject=None):
-        if not REQUEST.is_valid(req):
-            return self._err("invalid_request")
         ctx, op, inp = req["context"], req["operation"], req["input"]
         self.svc = ctx["caller"]["service"]
         rule = self.perm[op]
-        if ctx["caller"]["service"] not in rule["services"] or ctx["caller"]["onBehalfOf"]["kind"] not in rule["onBehalfOf"]:
+        who = ctx["caller"]["onBehalfOf"]
+        if ctx["caller"]["service"] not in rule["services"] or who["kind"] not in rule["onBehalfOf"]:
             return self._err("permission_denied")
-        if op in LOOKUPS:
-            target = self.perm[inp["operation"]]["services"] + self.perm[op].get("alwaysServices", [])
+        if who["kind"] == "support":  # the grant must exist in this tenant, be active and cover the lookup (section 4.2)
+            grant = self.grants.get(who["supportGrantId"])
+            if not grant or grant["status"] != "active" or op not in grant["covers"]:
+                return self._err("permission_denied")
+        target_op = inp.get("operation")
+        if op in LOOKUPS and target_op in self.perm:  # a missing or unknown target fails the input schema just below
+            target = self.perm[target_op]["services"] + self.perm[op].get("alwaysServices", [])
             if ctx["caller"]["service"] not in target:
                 return self._err("permission_denied")
+        if not REQUEST.is_valid(req) or not self._calendar_ok(inp):  # only now is the input read
+            return self._err("invalid_request", params=self._bad_field(req, inp))
         if inject == "late_commit":
             self._late_commit()
         if inject == "grace_elapsed":
@@ -215,7 +243,38 @@ class TenantEngine:
             return self._err("engine_unavailable", retryable=True)
         if inject == "drop_request":
             return None
-        return self._write(op, inp, inject)
+        try:
+            return self._write(op, inp, inject)
+        except ValueError:  # a timestamp that cannot be read is invalid input, never a crash (section 5)
+            return self._err("invalid_request")
+
+    @staticmethod
+    def _calendar_ok(inp):
+        """Dates and timestamps must exist, not only match the pattern (section 5)."""
+        return TenantEngine._bad_calendar(inp) is None
+
+    @staticmethod
+    def _bad_calendar(node):
+        if isinstance(node, dict):
+            for k, v in node.items():
+                if k in DATE_FIELDS and isinstance(v, str):
+                    try:
+                        _ts(v + "T00:00:00Z" if len(v) == 10 else v)
+                    except ValueError:
+                        return k
+                bad = TenantEngine._bad_calendar(v)
+                if bad:
+                    return bad
+        elif isinstance(node, list):
+            for v in node:
+                bad = TenantEngine._bad_calendar(v)
+                if bad:
+                    return bad
+        return None
+
+    def _bad_field(self, req, inp):
+        field = self._bad_calendar(inp)
+        return {"field": field} if field else None
 
     def _late_commit(self):
         """The in-flight attempts finish now. A fenced attempt aborts; an unfenced one commits (section 7, rule 3)."""
@@ -302,6 +361,8 @@ class TenantEngine:
             a = self.approvals.get(inp["approvalId"])
             if not a or a["status"] != "approved" or a["subjectRef"] != subject or a["digest"] != digest:
                 return self._err("approval_required")
+            if op == "submit_approved_invoice" and inp["invoiceRef"] not in self.drafts:
+                return self._err("approval_required")  # no draft held: nothing to recompute from, never hash an empty draft
             if digest != self._digest(op, inp):  # the engine recomputes from what it will post (section 4.2)
                 return self._err("approval_required")
         if nat in self.effects and op != "import_bank_statement":
@@ -442,6 +503,19 @@ def _build(step, vec_file, ctx_n):
     return {"context": ctx, "operation": step["op"], "input": inp}
 
 
+def _strings(node):
+    """Every string in a value: keys, text and nested values."""
+    if isinstance(node, str):
+        yield node
+    elif isinstance(node, dict):
+        for k, v in node.items():
+            yield k
+            yield from _strings(v)
+    elif isinstance(node, list):
+        for v in node:
+            yield from _strings(v)
+
+
 def _subset(expected, actual, path="$"):
     if isinstance(expected, dict):
         assert isinstance(actual, dict), f"{path}: expected object, got {actual!r}"
@@ -486,7 +560,7 @@ def test_vector(vec):
         step = json.loads(re.sub(r'"\$([a-zA-Z]+)"', lambda m: json.dumps(saved[m.group(1)]), json.dumps(step)))
         req = _build(step, VECTORS, i)
         exp = step["expect"]
-        if exp != "transport_lost" and exp.get("error", {}).get("code") != "invalid_request":
+        if exp != "transport_lost" and exp.get("error", {}).get("code") != "invalid_request" and not step.get("inputInvalid"):
             errs = [e.message for e in REQUEST.iter_errors(req)]
             assert not errs, f"{vec['id']} step {i} request invalid: {errs}"
         resp = eng.handle(req, step.get("inject"))
@@ -501,13 +575,68 @@ def test_vector(vec):
             err = resp["error"]
             assert err["retryable"] == (err["code"] in RETRYABLE)
             assert err["messageKey"] == f"bo.error.{err['code']}"
-            assert not ENGINE_NAMES.search(json.dumps(err)), "an error names the engine"
+            assert not [t for t in _strings(err) if ENGINE_NAMES.search(t)], "an error string or detail names the engine"
+            assert set(err.get("details", {})) <= DETAILS_KEYS, "details holds only the documented keys"
             if err["code"] == "tenant_not_served":
                 assert eng.security_log, "an unserved tenant is logged on the engine side's security log"
             if "field" in err.get("params", {}):
                 assert err["params"]["field"] in json.dumps(step["input"]), "params.field names an input field"
+        if "auditIn" in step:  # tenant audit ids are aud_<n>ref, the security log's are aud_sec<n> (section 4.3)
+            assert resp["auditId"].startswith("aud_sec") == (step["auditIn"] == "security"), f"{vec['id']} step {i}: wrong audit store"
         for name, ptr in step.get("save", {}).items():
             cur = resp
             for part in ptr.strip("/").split("/"):
                 cur = cur[int(part)] if isinstance(cur, list) else cur[part]
             saved[name] = cur
+
+
+# ---------------------------------------------------------------- 4. drift, canonical form, schema rules
+
+def _doc_permissions():
+    """Parse the section 4.2 table of the Markdown into {operation: (services, kinds)}."""
+    part = DOC.split("### 4.2 Authorisation", 1)[1].split("\n### ", 1)[0]
+    rows = re.findall(r"^\| ([a-z_, ]+) \| ([^|]+) \| ([^|]+) \| ([^|]+) \|$", part, re.M)
+    out = {}
+    for ops, services, kinds, approval in rows:
+        for op in (o.strip() for o in ops.split(",")):
+            out[op] = (services.strip(), {k.strip() for k in kinds.split(",")}, approval.strip())
+    return out
+
+
+def test_permission_table_in_doc_matches_the_vector_file():
+    doc, perm = _doc_permissions(), VECTORS["permissions"]
+    assert set(doc) == set(perm) == set(WRITES) | set(LOOKUPS), "the doc and the vectors list different operations"
+    writes = {op: set(perm[op]["services"]) for op in WRITES}
+    for op, (services, kinds, approval) in doc.items():
+        assert kinds == set(perm[op]["onBehalfOf"]), f"{op}: onBehalfOf differs between doc and vectors"
+        if op in WRITES:
+            assert {x.strip() for x in services.split(",")} == writes[op], f"{op}: services differ between doc and vectors"
+        else:
+            named = {x.strip() for x in services.replace("a service allowed the target write, or", "").split(",")}
+            always = set(perm[op].get("alwaysServices", []))
+            assert named == always, f"{op}: the services named in the doc differ from alwaysServices"
+            expected = set().union(*writes.values()) | always if services.startswith("a service allowed") else always
+            assert set(perm[op]["services"]) == expected, f"{op}: services differ between doc and vectors"
+        assert ("approvalId" in approval) == (op in ("submit_approved_invoice", "post_payroll_journal")), f"{op}: approval column"
+
+
+def test_idempotency_key_is_a_ulid_or_uuid():
+    key = SCHEMA["$defs"]["idempotencyKey"]
+    pat = re.compile(key["pattern"])
+    assert pat.match("01JQ0000000000000000000KEY") and pat.match("3f2b8c1e-4d5a-4b6c-8d7e-9f0a1b2c3d4e")
+    assert not pat.match("attempt-0001-aaaaaaaa") and not pat.match("1234567890123456")
+
+
+def test_canonical_form_is_rfc_8785_not_a_sorted_dump():
+    draft = next(d["draft"] for d in VECTORS["state"]["drafts"] if d["invoiceRef"] == "INV-3")
+    naive = json.dumps(draft, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    assert canonical(draft).decode() != naive, "BO-C-037 must tell an RFC 8785 digest from a sorted-key dump"
+    assert canonical({"n": 100.0, "\U0001F600": 1, "\uff5a": 2}).decode() == '{"n":100,"\U0001F600":1,"\uff5a":2}'
+
+
+def test_calendar_check_finds_nonexistent_dates():
+    assert TenantEngine._bad_calendar({"postingDate": "2026-02-30"}) == "postingDate"
+    assert TenantEngine._bad_calendar({"lines": [{"bookingDate": "2026-13-45"}]}) == "bookingDate"
+    assert TenantEngine._bad_calendar({"expiresAt": "2026-12-04T25:00:00Z"}) == "expiresAt"
+    assert TenantEngine._bad_calendar({"postingDate": "2024-02-29", "expiresAt": "2026-12-04T10:15:00Z"}) is None
+    assert DATE_FIELDS == {"expiresAt", "postingDate", "receivedAt", "bookingDate", "valueDate"}

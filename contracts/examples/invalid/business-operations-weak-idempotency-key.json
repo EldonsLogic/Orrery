@@ -1,0 +1,31 @@
+{
+  "context": {
+    "contractVersion": "0.1.0",
+    "requestId": "01JQ00000000000000000000A1",
+    "correlationId": "corr-fixture-1",
+    "tenantId": "t_demo_trading",
+    "caller": {
+      "service": "operate_gateway",
+      "onBehalfOf": {
+        "kind": "support",
+        "id": "sup_fixture_1"
+      }
+    },
+    "deadlineMs": 10000
+  },
+  "operation": "reserve_stock",
+  "input": {
+    "idempotencyKey": "attempt-0001-aaaaaaaa",
+    "holdRef": "CART-1001",
+    "expiresAt": "2026-12-04T10:15:00Z",
+    "lines": [
+      {
+        "lineRef": "L1",
+        "itemRef": "ITEM-A",
+        "locationRef": "LOC-1",
+        "quantity": "3",
+        "unit": "Nos"
+      }
+    ]
+  }
+}

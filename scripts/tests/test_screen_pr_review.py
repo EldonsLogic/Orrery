@@ -76,6 +76,28 @@ def test_bypass_content_denies_block(line):
     assert out and out[0]["blocking"]
 
 
+# --- review 463d items 6, 7, 8 ---------------------------------------------------------
+def test_bypass_non_ascii_style_filename_not_screen_only():
+    assert s.classify([entry("web/app/src/styles/brand.css")])[0]
+    p = "web/app/src/styles/br\u0430nd.css"  # Cyrillic a
+    ok, why = s.classify([entry("web/app/src/components/crm/Ok.tsx"), entry(p)])
+    assert not ok and p in why[0]
+
+
+@pytest.mark.parametrize("line", [
+    "localStorage.setItem('k', v)", "sessionStorage.k = v", "indexedDB.open('x')", "location.href = u",
+    "window.open(u)", "parent.postMessage(x, '*')", "navigator.clipboard.writeText(x)", "window.opener = null",
+])
+def test_bypass_browser_state_blocks(line):
+    out = s.check_content(files("web/app/src/components/crm/A.tsx", line))
+    assert out and out[0]["rule"] == "content-browser-state" and out[0]["blocking"]
+
+
+def test_log_only_change_not_screen_only():
+    ok, why = s.classify([entry("docs/log/2026-12-04-eldon-claude-code-x.md")])
+    assert not ok and why == ["no screen file changed"]
+
+
 def test_relative_css_url_allowed():
     assert s.check_content(files("web/app/src/components/A.module.css", "a { background: url(./x.svg); }")) == []
 

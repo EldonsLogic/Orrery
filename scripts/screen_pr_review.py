@@ -32,7 +32,7 @@ MAX_DIFF = 60000
 ALLOW = re.compile(
     r"^web/(app|marketing)/("
     r"src/(app|components|ui)/[A-Za-z0-9_.()\[\]@/-]*\.(tsx|ts|css)"  # ASCII only: no homoglyphs
-    r"|src/styles/[^/]+\.css"
+    r"|src/styles/[A-Za-z0-9_.-]+\.css"
     r"|messages/(ar|en)\.json"
     r")$"
 )
@@ -63,6 +63,8 @@ CONTENT_DENY = [
     ("raw-html", re.compile(r"dangerouslySetInnerHTML|\binnerHTML\b|\bouterHTML\b")),
     ("eval", re.compile(r"\beval\b|\bFunction\s*\(")),
     ("css-remote", re.compile(r"@import\b|\burl\s*\(\s*['\"]?\s*(https?:|//|\\\\)", re.I)),
+    ("browser-state", re.compile(
+        r"localStorage|sessionStorage|indexedDB|\blocation\b|window\.open|postMessage|\bnavigator\b|\bopener\b")),
 ]
 # A removed line that mentions access control or routing changes behaviour a screen PR must not touch.
 REMOVED_DENY = re.compile(
@@ -91,6 +93,8 @@ def classify(entries):
             reasons.append(f"{p}: sensitive path (auth, session, tenancy, contracts, money, connectors or server code)")
     if not entries:
         reasons.append("empty change")
+    elif not any(ALLOW.match(p) for _s, _o, _n, p in entries):
+        reasons.append("no screen file changed")
     return (not reasons, reasons)
 
 

@@ -200,6 +200,7 @@ Live coordinator log for the partner lane's G1 finishing sprint (RULES 51), cont
 - Coordinator 13 (2026-12-04, started at the partner's word): pr-status catch-up. The queued wave-6 reruns (#468, #464, #371/#372/#374 re-check) were already done by coordinator 7; not repeated. Since the last handoff: Eldon pushed round-1 fixes on #468 (3aebc768) and round-2 fixes on #391 (partner: leave #391 to Eldon); only CI or log commits on #285, #286, #320, #366, #371, #464. New unreviewed: #476, #479, #480, #488, #493, #494, #495.
   - #468 round 2 of 2 (Gemini 4 Neon high, security, Tier 3) dispatched at head 2fb833d1, under the partner's 2026-12-03 Gemini approval.
   - Partner (2026-12-04, verbatim): "yes review it, use claude sonnet or haiku or even opus instead of antigravity and gemini models". Dispatched round 1 (Claude, same-family, labelled): #494 PLT-041 and #479 SEC-024 on Opus high (Tier 3 security), #493 PLT-042 and #495 plan flips on Haiku. Queued: #476, #480 (Sonnet high), #488 (Sonnet medium).
+  - #468 round 2 of 2 (Gemini 4 Neon high): all eight round-1 findings fixed; one new Medium (chat.message_* event schema requires hash/length while ChatService emits text_sha256/text_len, so real chat events are rejected; verified by the coordinator at 2fb833d1). Posted CHANGES_REQUESTED (our second review). Next findings go to both founders.
 
 ## Files touched
 - docs/log/2026-11-26-partner-claude-code-partner-g1-sprint.md: this live log.

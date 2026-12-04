@@ -132,6 +132,21 @@ def test_a_restored_entity_with_a_different_definition_still_conflicts():
     assert "definition_conflict" in {s.get("reasonCode") for s in p["result"]["steps"]}
 
 
+def test_a_link_field_id_that_starts_with_fields_is_re_planned_after_rollback():
+    """Round 3 Low 2: the fake split the pointer on "/fields", so a field id like `fieldset_bb` was cut in the middle."""
+    h, tk, rev1, rev2, reg, mp = _revs()
+    for e in rev2["entities"]:
+        if e["id"] == "aa_cyc":
+            e["fields"][0]["id"] = "fieldset_bb"  # the field the split moves (smallest pointer)
+    a1, a2 = _compile(rev1, None, reg, mp), _compile(rev2, rev1, reg, mp)
+    assert any(s["kind"] == "field.add" and s["pointer"].endswith("/fields/fieldset_bb") for s in a2["steps"])
+    _start(h, tk, rev1, a1)
+    assert _ok(tk.apply_artifact(h, a1)) and _ok(tk.apply_artifact(h, a2))
+    assert _ok(tk.rollback(h, a2))
+    p = tk.plan(h, a2)
+    assert p["ok"] and p["result"]["verdict"] != "rejected", p["result"]
+
+
 # ------------------------------------------------------------------ finding 3: bounded work on a dense graph
 def _old_closing_links(by_id):
     """The round-1 algorithm, kept as the reference: the smallest-pointer edge on any cycle, one at a time."""

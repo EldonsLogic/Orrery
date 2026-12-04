@@ -1039,8 +1039,13 @@ def _split_view(artifact: dict) -> tuple[dict, set]:
     adds = {s["pointer"]: s for s in artifact["steps"] if s["kind"] == "entity.add"}
     intended, deferred = {}, set()
     for s in artifact["steps"]:
-        owner = s["pointer"].rsplit("/fields", 1)[0]
-        if owner not in adds or s["kind"] not in ("field.add", "field.reorder"):
+        if s["kind"] not in ("field.add", "field.reorder"):
+            continue
+        # field.add points at <entity>/fields/<id>; field.reorder at <entity>/fields. Cutting at the bare
+        # "/fields" would split a field id that starts with "fields" in the middle (#391 round 3 Low 2).
+        ptr = s["pointer"]
+        owner = ptr.rsplit("/fields/", 1)[0] if s["kind"] == "field.add" else ptr.removesuffix("/fields")
+        if owner not in adds:
             continue
         defn = intended.setdefault(owner, copy.deepcopy(adds[owner]["params"]["definition"]))
         if s["kind"] == "field.add":

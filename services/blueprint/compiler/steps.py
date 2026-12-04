@@ -97,7 +97,6 @@ def steps_from_ops(ops: list[dict]) -> tuple[list[dict], list[dict], list[Issue]
 
 
 @lru_cache(maxsize=1)
-@lru_cache(maxsize=1)
 def builtin_entities() -> frozenset[str]:
     """Entities that map to a document type the engine ships with (contracts/engine-builtin-entities.json, Q-722): the
     type exists before any step, so a Link into one needs no order."""

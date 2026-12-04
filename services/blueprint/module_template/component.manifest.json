@@ -1,0 +1,26 @@
+{
+  "$schema": "../../../contracts/component.manifest.schema.json",
+  "id": "template.module",
+  "version": "0.1.0",
+  "kind": "configurable",
+  "name": { "ar": "قالب الوحدة", "en": "Module template" },
+  "description": "Template manifest for a new module. Copy it, rename the id, and replace the entity, the tests and the owner. It describes no real component and ships no code.",
+  "provides": [
+    {
+      "capability": "template.module.entities",
+      "artifacts": [{ "type": "entity", "ref": "template_record" }]
+    }
+  ],
+  "requires": [],
+  "parameters": [],
+  "tests": [
+    { "id": "isolation", "kind": "unit", "path": "tests/isolation.py", "blocking": true },
+    { "id": "field_permissions", "kind": "unit", "path": "tests/field_permissions.py", "blocking": true }
+  ],
+  "certification": { "level": "tested", "touchesLedgerOrTax": false },
+  "engineCompatibility": { "adapter": "change_engine", "engineRange": ">=0.1.0 <1.0.0", "testedAgainst": ["set-example"] },
+  "licence": { "spdx": "LicenseRef-Proprietary" },
+  "owner": { "github": "example-owner" },
+  "i18n": { "locales": ["ar", "en"], "rtlVerified": false },
+  "dataHandling": { "storesPersonalData": false, "sendsDataToModels": false, "promotableToLibrary": false }
+}

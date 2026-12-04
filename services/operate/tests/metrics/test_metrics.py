@@ -206,3 +206,24 @@ def test_catalog_declares_dimensions():
     assert c["sales.revenue"]["dimensions"] == ["customer_id", "branch_id"]
     assert c["finance.receivables_outstanding"]["dimensions"] == []
     assert len(c) == 4
+
+
+def test_filtered_query_refuses_credit_note_without_the_dimension():
+    # An unattributed credit note cannot be dropped: filtered revenue would be overstated (fail closed).
+    cn = ev(6, "document.issued", "2026-11-07T10:00:00Z", document_id="CN-6", document_type="credit_note",
+            total="11.50", tax_total="1.50", currency="SAR")
+    s = svc(SLICED[:4] + [cn])
+    for metric, params in (("sales.revenue", dict(P, customer_id="C1")),
+                           ("sales.revenue_net", dict(P, branch_id="B1")),
+                           ("sales.revenue", dict(P, customer_id="C1", branch_id="B1"))):
+        with pytest.raises(MetricError) as e:
+            s.get(OWNER, metric, params)
+        assert e.value.code == "MET-006"
+    assert s.get(OWNER, "sales.revenue", P)["value"] == "379.50"  # unfiltered still answers
+
+
+def test_filtered_query_ignores_credit_note_outside_the_window():
+    cn = ev(6, "document.issued", "2026-10-07T10:00:00Z", document_id="CN-6", document_type="credit_note",
+            total="11.50", currency="SAR")
+    s = svc(SLICED[:4] + [cn])
+    assert s.get(OWNER, "sales.revenue", dict(P, customer_id="C1"))["value"] == "161.00"

@@ -67,13 +67,17 @@ def parse_window(grain: str, params: dict):
 
 def _documents(events, window, filters=None):
     """Issued invoices and credit notes in the window. A filter keeps only documents whose data carries
-    exactly that value; a document without the field is excluded."""
+    exactly that value; an invoice without the field is excluded, but a credit note without it refuses
+    (MET-006), because dropping it would overstate filtered revenue."""
     filters = filters or {}
     for e in events:
         if e["type"] == "document.issued" and window[0] <= _when(e) < window[1]:
             d = e.get("data") or {}
-            if d.get("document_type") in ("invoice", "credit_note") and all(
-                    d.get(k) == v for k, v in filters.items()):
+            if d.get("document_type") not in ("invoice", "credit_note"):
+                continue
+            if d["document_type"] == "credit_note" and any(k not in d for k in filters):
+                raise MetricError("MET-006")
+            if all(d.get(k) == v for k, v in filters.items()):
                 yield d
 
 

@@ -59,16 +59,92 @@ def test_engage_needs_staff_but_no_step_up_or_role(w):
     assert w.admin.engage_kill(old, "platform", "incident").new is True
 
 
-def test_release_needs_a_fresh_step_up_spent_once(w):
+def test_non_money_flag_release_still_needs_a_fresh_step_up_spent_once(w):
     s = w.staff()
     w.admin.engage_kill(s, "flag", "incident", key=K)
-    w.admin.engage_kill(s, "tenant", "incident", tenant_id="t-a")
+    w.admin.engage_kill(s, "flag", "incident", key="ui.dark_default")
     w.clock.advance(1000)
     old = w.staff(auth_time=w.clock() - 900)
     assert code(lambda: w.admin.release_kill(old, "flag", "all clear", key=K)) == "FLG-011"
     fresh = w.fresh()
     assert w.admin.release_kill(fresh, "flag", "all clear", key=K).new is False
-    assert code(lambda: w.admin.release_kill(fresh, "tenant", "clear", tenant_id="t-a")) == "FLG-011"
+    assert code(lambda: w.admin.release_kill(fresh, "flag", "clear", key="ui.dark_default")) == "FLG-011"
+
+
+MONEY = "pay.run_batching"
+
+
+@pytest.mark.parametrize("level,kw,kind", [
+    ("flag", {"key": MONEY}, "release_kill_flag"),
+    ("tenant", {"tenant_id": "t-a"}, "release_kill_tenant"),
+])
+def test_single_operator_release_of_money_and_tenant_kill_is_refused_and_audited(w, level, kw, kind):
+    w.admin.engage_kill(w.staff(), level, "incident", **kw)
+    for sid in ("s-1", "s-3"):  # with or without the role, one person is never enough
+        assert code(lambda: w.admin.release_kill(w.fresh(sid), level, "all clear", **kw)) == "FLG-014"
+    k = w.store.kill_state()
+    assert (MONEY in k.flags) if level == "flag" else ("t-a" in k.tenants)
+    assert [d["code"] for d in w.store.denials()[-2:]] == ["FLG-014", "FLG-014"]
+    assert all(d["action"] == "kill.release" for d in w.store.denials()[-2:])
+    assert w.store.audit()[0].action == f"kill.engage.{level}"  # nothing was released
+
+
+@pytest.mark.parametrize("level,kw,kind", [
+    ("flag", {"key": MONEY}, "release_kill_flag"),
+    ("tenant", {"tenant_id": "t-a"}, "release_kill_tenant"),
+])
+def test_money_and_tenant_release_is_propose_approve_bound_and_single_use(w, level, kw, kind):
+    w.admin.engage_kill(w.staff(), level, "incident", **kw)
+    p = w.admin.propose(w.fresh("s-1"), kind, "reviewed, clear", **kw)
+    assert code(lambda: w.admin.approve(w.fresh("s-1"), p.proposal_id)) == "FLG-015"  # self
+    assert code(lambda: w.admin.approve(w.fresh("s-3"), p.proposal_id)) == "FLG-013"  # no role
+    p = w.admin.propose(w.fresh("s-1"), kind, "reviewed, clear", **kw)
+    rec = w.admin.approve(w.fresh("s-2"), p.proposal_id)
+    assert (rec.staff_id, rec.approved_by, rec.new, rec.action) == (
+        "s-1", "s-2", False, f"kill.release.{level}")
+    k = w.store.kill_state()
+    assert not k.flags and not k.tenants
+    assert code(lambda: w.admin.approve(w.fresh("s-2"), p.proposal_id)) == "FLG-015"  # single use
+    # an approval does not carry over to the next incident
+    w.admin.engage_kill(w.staff(), level, "again", **kw)
+    assert code(lambda: w.admin.approve(w.fresh("s-2"), p.proposal_id)) == "FLG-015"
+    assert w.store.kill_state().flags or w.store.kill_state().tenants
+
+
+@pytest.mark.parametrize("level,kw,kind", [
+    ("flag", {"key": MONEY}, "release_kill_flag"),
+    ("tenant", {"tenant_id": "t-a"}, "release_kill_tenant"),
+])
+def test_release_proposal_fails_closed(w, level, kw, kind):
+    # nothing to release
+    assert code(lambda: w.admin.propose(w.fresh("s-1"), kind, "clear", **kw)) == "FLG-003"
+    w.admin.engage_kill(w.staff(), level, "incident", **kw)
+    # proposer needs the role
+    assert code(lambda: w.admin.propose(w.fresh("s-3"), kind, "clear", **kw)) == "FLG-013"
+    # a stale step-up cannot propose or approve
+    w.clock.advance(1000)
+    old = w.staff("s-1", auth_time=w.clock() - 900)
+    assert code(lambda: w.admin.propose(old, kind, "clear", **kw)) == "FLG-011"
+    p = w.admin.propose(w.fresh("s-1"), kind, "clear", **kw)
+    old2 = w.staff("s-2", auth_time=w.clock() - 900)
+    assert code(lambda: w.admin.approve(old2, p.proposal_id)) == "FLG-011"
+    assert w.store.kill_state().flags or w.store.kill_state().tenants
+    # agents and customers cannot propose
+    assert code(lambda: w.admin.propose("agent:x", kind, "clear", **kw)) == "FLG-010"
+    assert code(lambda: w.admin.propose(w.customer(), kind, "clear", **kw)) == "FLG-010"
+
+
+def test_flag_release_proposal_only_for_money_flags(w):
+    w.admin.engage_kill(w.staff(), "flag", "incident", key=K)
+    assert code(lambda: w.admin.propose(w.fresh("s-1"), "release_kill_flag", "clear", key=K)) == "FLG-003"
+
+
+def test_release_proposal_args_validated(w):
+    s = w.fresh("s-1")
+    for kind, kw in [("release_kill_flag", {}), ("release_kill_flag", {"key": MONEY, "tenant_id": "t-a"}),
+                     ("release_kill_tenant", {}), ("release_kill_tenant", {"tenant_id": "t-a", "key": MONEY})]:
+        assert code(lambda: w.admin.propose(s, kind, "clear", **kw)) == "FLG-003"
+    assert code(lambda: w.admin.propose(s, "release_kill_tenant", "clear", tenant_id="t-a", value=False)) == "FLG-003"
 
 
 def test_platform_release_is_propose_approve_bound_and_single_use(w):
@@ -120,3 +196,5 @@ def test_kill_args_validated(w, kw):
 def test_kill_by_agent_refused(w):
     assert code(lambda: w.admin.engage_kill("agent:x", "platform", "incident")) == "FLG-010"
     assert code(lambda: w.admin.release_kill(w.customer(), "flag", "clear", key=K)) == "FLG-010"
+    assert code(lambda: w.admin.release_kill(w.customer(), "flag", "clear", key=MONEY)) == "FLG-010"
+    assert code(lambda: w.admin.release_kill("agent:x", "tenant", "clear", tenant_id="t-a")) == "FLG-010"

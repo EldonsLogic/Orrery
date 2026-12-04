@@ -1,7 +1,9 @@
 # Counsel question pack: ZATCA vendor duties, entity choice, PDPL and LLM providers (LEG-023)
 
-Status: draft for counsel. Owner: eldon. Plan row: LEG-023 ([PLAN.md](../PLAN.md)). Gate: G1 (LEG-007), G2 (LEG-010, LEG-012).
-Not legal advice. We are not lawyers. **Every legal conclusion below is UNVERIFIED and counsel-owned**; nothing here is a finding or a new legal position. Internal document, sent with the engagement terms of [counsel-scope-of-work.md](counsel-scope-of-work.md) (the "scope"). The format follows `counsel-brief-open-source-notice.md` (PR #501, LEG-018). It lets counsel start on LEG-007, LEG-010 and LEG-012 while the engagement itself (LEG-003) is open.
+Status: draft for counsel. Owner: eldon. Plan row: LEG-023 ([PLAN.md](../PLAN.md)). Gate: G1 (LEG-007), G2 (LEG-010, LEG-012). Within LEG-012, the scope tags Q21, Q22 and Q23 as G1; they sit under the G2 heading here only because the row is G2, and counsel may answer them first.
+Not legal advice. We are not lawyers. **Every legal conclusion below is UNVERIFIED and counsel-owned**; nothing here is a finding or a new legal position. Every "Our reading" line is a working assumption for counsel to correct, not a position we hold. Sent with the engagement terms of [counsel-scope-of-work.md](counsel-scope-of-work.md) (the "scope"). It lets counsel start on LEG-007, LEG-010 and LEG-012 while the engagement itself (LEG-003) is open.
+
+**What goes to counsel:** this file as a PDF without section 7, plus the scope. Links to our internal files (ADRs, research notes) are for our own team; counsel cannot open them, so every fact counsel needs is restated in section 1 with its public URL. On request we send an internal file as a PDF.
 
 Question numbers are the scope's numbers, copied unchanged. Where the answer can differ, ask per market; each question is placed under one heading below and appears once.
 
@@ -19,14 +21,14 @@ We are an early-stage company: no entity, no customer, no customer data yet. We 
 
 | # | Fact | Source (URL) | Label |
 |---|---|---|---|
-| E1 | ZATCA Phase 2 (integration, clearance and reporting, CSID onboarding) applies to taxpayers by wave. | https://zatca.gov.sa/en/E-Invoicing/Introduction/Pages/Roll-out-phases.aspx (2026-11-04) | VERIFIED-OFFICIAL (wave mechanics) |
+| E1 | ZATCA Phase 2 (the integration phase) applies to taxpayers in waves. Clearance, reporting and CSID onboarding are our own summary of the technical rules, not stated on this page. | https://zatca.gov.sa/en/E-Invoicing/Introduction/Pages/Roll-out-phases.aspx (2026-11-04) | VERIFIED-OFFICIAL (wave mechanics) |
 | E2 | ZATCA publishes a developer SDK, sandbox and validator and a Solution Providers Directory. A search snippet says listing is not required and any solution meeting the requirements is compliant. No vendor certification confirmed. | https://zatca.gov.sa/en/E-Invoicing/SolutionProviders/Pages/SolutionProvidersDirectory.aspx (2026-11-04) | SECONDARY (snippet) / UNVERIFIED |
 | E3 | UAE: Ministerial Decisions 243 and 244 of 2025 set the e-invoicing system (Peppol-based, five-corner, PINT-AE format) via accredited service providers (ASPs); MD 66 of 2026 amends MD 244 Art. 5(1)(a). B2C-only suppliers outside the system for now. Official ASP list not found. | https://mof.gov.ae/wp-content/uploads/2025/09/Ministerial-Decision-no.-243-of-2025-on-the-Electronic-Invoicing-System.pdf ; https://mof.gov.ae/wp-content/uploads/2025/09/Ministerial-Decision-No.-244-of-2025-on-the-Implementation-of-the-Electronic-Invoicing-System.pdf (2026-11-04; PDFs not parsed) | SECONDARY / UNVERIFIED |
-| E4 | KSA PDPL (Royal Decree M/19 of 2021, amended M/148 of 2023): transfers outside the Kingdom rest on adequacy or safeguards (clauses, rules, certifications) with minimum data and a risk assessment; sources conflict on regulation versions (2023 original, 2024 revised); no adequacy list per one source. | https://sdaia.gov.sa ; https://www.dentons.com/en/insights/alerts/2025/may/15/saudi-arabias-framework-for-cross-border-data-transfers (2026-11-04; not read officially) | SECONDARY / UNVERIFIED |
-| E5 | UAE PDPL is Federal Decree-Law 45 of 2021; one source reports executive regulations not yet issued. DIFC and ADGM have their own regimes. No general UAE localisation law confirmed. | https://uaelegislation.gov.ae ; https://www.difc.ae ; https://www.adgm.com (2026-11-04; not fetched) | UNVERIFIED |
+| E4 | KSA PDPL (Royal Decree M/19 of 2021, amended M/148 of 2023): transfers outside the Kingdom rest on adequacy or safeguards (clauses, rules, certifications) with minimum data and a risk assessment; sources conflict on regulation versions (2023 original, 2024 revised); no adequacy list per one source. | https://www.dentons.com/en/insights/alerts/2025/may/15/saudi-arabias-framework-for-cross-border-data-transfers (2026-11-04). Official: no page found; we hold only the portal home https://dgp.sdaia.gov.sa (not fetched) | SECONDARY / UNVERIFIED |
+| E5 | UAE PDPL is Federal Decree-Law 45 of 2021; one source reports executive regulations not yet issued. DIFC and ADGM have their own regimes. No general UAE localisation law confirmed. | No page found for any of the three. We hold only site homes (https://uaelegislation.gov.ae ; https://www.difc.ae ; https://www.adgm.com), none fetched; the executive-regulations status is from one secondary source (2026-11-04) | UNVERIFIED |
 | E6 | Egypt PDPL is Law 151 of 2020. Executive regulations reported issued 2025-11-01 (Ministerial Decision 816/2025) with a one-year compliance period. Regulator is the Personal Data Protection Centre (PDPC). Transfers abroad, including to cloud, reportedly need a prior PDPC permit; controllers and processors reportedly need a licence and a DPO; breach notice 72 hours. | https://cms.law/en/are/legal-updates/egypt-s-pdpl-executive-regulations-issued-one-year-compliance-countdown-begins ; https://www.legal500.com/guides/hot-topic/strategic-challenges-and-opportunities-in-cross-border-data-transfers-under-egypts-personal-data-protection-regime (2026-11-18) | UNVERIFIED |
-| E7 | Qatar: Law 13 of 2016 (personal data privacy). Cross-border: one summary says transfers rely on consent or lawful purpose and no general localisation rule. Regulator NCSA. Breach: 72 hours where damage is likely (one summary; unconfirmed against the text). QFC has its own regulations. | see sources in [qatar-research.md](../compliance/qatar-research.md) (2026-11-18) | UNVERIFIED |
-| E8 | Egypt ETA e-invoicing needs each ERP registered with credentials and an eSeal certificate; Ministerial Decision 188 of 2020 cited. Qatar: a draft e-invoicing law was reportedly approved by Cabinet 2026-05-06; enactment unknown. | https://sdk.invoicing.eta.gov.eg/ (2026-11-18) | VERIFIED (ETA SDK); Qatar draft UNVERIFIED |
+| E7 | Qatar: Law 13 of 2016 (personal data privacy). Cross-border: one summary says transfers rely on consent or lawful purpose and no general localisation rule. Regulator NCSA. Breach: 72 hours where damage is likely (one summary; unconfirmed against the text). QFC has its own regulations. | https://www.dlapiperdataprotection.com/index.html?c=QA&t=law ; https://www.thepeninsulaqatar.com/article/18/04/2026/explainer-ncsa-issues-guidelines-on-individuals-personal-data-privacy-protection-law-in-qatar ; QFC: https://www.qfc.qa/media/xp3pqif3/qfc_data_protection_regulations_and_rules_2021_guidance_-_v31.pdf (all 2026-11-18) | UNVERIFIED |
+| E8 | Egypt ETA e-invoicing needs each taxpayer's ERP registered with API credentials and an eSeal certificate (ETA SDK "start" page). Ministerial Decision 188 of 2020 is named as the binding decision in a search snippet of an ETA guide page; we have not read it. Qatar: a draft e-invoicing law was reportedly approved by Cabinet 2026-05-06; enactment unknown. | Egypt: https://sdk.invoicing.eta.gov.eg/start/ ; Decision 188: https://eta.gov.eg/en/content/guides-dealing-electronic-invoices-system (snippet only). Qatar: https://www.ey.com/en_gl/technical/tax-alerts/qatar-approves-draft-e-invoicing-law-and-implementing-regulations (all 2026-11-18) | Egypt registration and eSeal: VERIFIED (SDK start page); Decision 188: PRIMARY-SNIPPET / UNVERIFIED; Qatar draft: UNVERIFIED |
 
 Statute texts are unofficial English or secondary summaries; **counsel should work from the official Arabic texts** and tell us where we mis-describe them.
 
@@ -70,13 +72,13 @@ May a UAE entity contract and invoice Saudi customers cross-border without a Sau
 
 ### Q4 (Egypt, Qatar)
 Same question for Egypt and Qatar customers served from a UAE (or other) entity.
-- Rests on: Egyptian and Qatari tax and company law; Qatar withholding on payments to non-residents (5% on services, per [qatar-research.md](../compliance/qatar-research.md), UNVERIFIED).
+- Rests on: Egyptian and Qatari tax and company law; Qatar withholding on payments to non-residents (5% on services, UNVERIFIED; https://taxsummaries.pwc.com/qatar/corporate/withholding-taxes, 2026-11-18).
 - Our reading: none.
 - Changes: local entity or reseller in Egypt and Qatar, and gross-up or withholding in price lists.
 
 ### Q5 (all markets)
 Tax position of our own subscription and setup invoices: VAT, withholding, reverse charge, invoice format and currency in each market.
-- Rests on: Egypt VAT 14% and reverse charge on non-resident services (UNVERIFIED, [egypt-research.md](../compliance/egypt-research.md) 2.1); KSA and UAE VAT; Qatar has no VAT per one source (UNVERIFIED).
+- Rests on: Egypt VAT 14% and reverse charge on non-resident services (UNVERIFIED; https://taxsummaries.pwc.com/egypt/corporate/other-taxes, 2026-11-18); KSA and UAE VAT; Qatar has no VAT per one source (UNVERIFIED; https://taxsummaries.pwc.com/qatar/corporate/other-taxes, 2026-11-18; the tax authority's list of taxes at https://www.gta.gov.qa/en names no VAT).
 - Our reading: none.
 - Changes: price display, invoice templates for our own billing (LEG-013) and our own e-invoicing duty as a seller.
 
@@ -86,7 +88,7 @@ Facts: A2, A3. Our design sends tenant content (which can include personal data 
 ### Q18 (KSA)
 Which transfer mechanism is acceptable for hosting outside the Kingdom and for sending prompts or documents to an LLM provider abroad? Is in-Kingdom hosting mandatory for ERP data? Must we register as a processor with the regulator, and appoint a DPO?
 - Rests on: E4 (PDPL and its transfer regulations; counsel to confirm which version is in force).
-- Our reading (UNVERIFIED): a safeguard-based transfer with minimum data is possible; in-Kingdom hosting is not mandatory for private-sector ERP data.
+- Our reading (UNVERIFIED, working assumption): a safeguard-based transfer with minimum data appears possible (E4); we found no localisation rule for private-sector ERP data in the sources we hold, which is not the same as there being none.
 - Changes: KSA region policy in the gateway (allowed endpoints, data class), hosting region (INF-001), DPO and registration work (CMP-019).
 
 ### Q20 (UAE)
@@ -133,8 +135,8 @@ Each question is placed under one heading; markets are named in the heading or a
 - Q8 to Q12 (open source, trademarks): LEG-006, LEG-018, LEG-009, LEG-017, LEG-004.
 - Name clearance (LEG-008) and contracts (LEG-013).
 
-## 7. Open items for us (not counsel)
+## 7. Open items for us (not counsel; remove this section before sending)
 - Re-read every URL on the day this goes to counsel; dates above are 2026-11-04 and 2026-11-18.
 - Counsel's answers should be written, per market, cite official Arabic texts, and say what needs a regulator's written answer ([scope](counsel-scope-of-work.md) section 4).
 - Per row, an answer is recorded by a founders' log and, where it changes a design, an ADR.
-- Deviation from the plan row text: the row asks for one file per market; this task asked for one file with market-tagged questions. Counsel can still split it by market. LEG-023's row is edited to match.
+- Deviation from the plan row text: the row asked for one file per market; this pack is one file with market-tagged questions. Counsel can still split it by market. LEG-023's row is edited to match; Eldon to confirm that change (review on PR #506, item 4).

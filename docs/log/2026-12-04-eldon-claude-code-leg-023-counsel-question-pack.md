@@ -16,7 +16,13 @@ Wrote one counsel question pack for LEG-007, LEG-010 and LEG-012 (scope Q1-5, Q1
 - None. No legal position taken; all conclusions UNVERIFIED and counsel-owned. No source re-fetched; access dates are those of the repo research files.
 
 ## Tokens or cost
-Unknown or approximate, if known.
+Not measured.
+
+## Review fixes (Sam's review on PR #506)
+- Section 7 marked remove-before-sending; dropped the PR #501 reference; header says what goes to counsel and that readings are working assumptions; Q21-Q23 G1 noted.
+- Egypt and Qatar facts (E7, E8, Q4, Q5) now carry their URLs and the 2026-11-18 access date from the research files; E4 and E5 say no page was found; E1 no longer claims clearance and CSID from the roll-out page; E8 cites the SDK start page and labels Decision 188 a snippet.
+- Q18 reading restated as no localisation rule found in the sources we hold.
+- Open for Eldon: confirm the LEG-023 acceptance-test change (one file instead of one per market).
 
 ## Next step
 Review by a different model; flip LEG-023 done on merge; re-verify URLs before sending to counsel.

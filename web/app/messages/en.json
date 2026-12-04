@@ -1386,5 +1386,27 @@
     "finance": {
       "receivables_outstanding": "Outstanding receivables"
     }
+  },
+  "channels": {
+    "errors": {
+      "channel_disabled": "This channel is switched off.",
+      "tenant_not_cleared": "This channel is not available for your company yet.",
+      "no_consent": "This person has not agreed to receive messages here.",
+      "consent_revoked": "This person stopped messages on this channel.",
+      "no_binding": "This channel is not linked to this person.",
+      "binding_expired": "The link to this channel expired. It must be verified again.",
+      "budget_exhausted": "The message budget for this period is used up.",
+      "lint_failed": "The message did not pass the content check and was not sent.",
+      "template_unavailable": "The message text could not be loaded, so nothing was sent.",
+      "adapter_failed": "The message could not be delivered.",
+      "store_unavailable": "Messages are paused while we recover. Nothing was sent.",
+      "audit_unavailable": "Messages are paused while we recover. Nothing was sent.",
+      "invalid_notification": "The notification was not valid and was not sent."
+    },
+    "templates": {
+      "approval_waiting": "You have {count, plural, one {# item} other {# items}} waiting for you in {brand}. Open the app to review: {link}",
+      "report_ready": "{count, plural, one {# report is} other {# reports are}} ready in {brand}. Open the app to view: {link}",
+      "run_failed": "{count, plural, one {# task} other {# tasks}} in {brand} did not finish. Open the app for details: {link}"
+    }
   }
 }

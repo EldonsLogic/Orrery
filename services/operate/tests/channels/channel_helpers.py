@@ -1,27 +1,33 @@
-from channels import (ChannelConfig, ChannelService, FakeAdapter, MemoryBindingStore, MemoryConsentStore,
-                      MemoryTenantSettings, Notification)
+from fakes import FakeAdapter, MemoryBindingStore, MemoryBudgetStore, MemoryConsentStore, MemoryTenantSettings
+
+from channels import ChannelConfig, ChannelService, Notification
 
 DOMAIN = "app.example.test"
 LINK_ID = "Abc123_-Abc123_-Abc123"
 
 
 class Rig:
-    def __init__(self, whatsapp=False, cleared=True, budget=10, **kw):
+    def __init__(self, whatsapp=False, cleared=True, budget=10, tenants=("t1",), catalog_dir=None, **kw):
         self.push, self.wa = FakeAdapter("push"), FakeAdapter("whatsapp")
         self.consent, self.bindings = MemoryConsentStore(), MemoryBindingStore()
-        self.settings = MemoryTenantSettings(whatsapp_cleared={"t1"} if cleared else set())
+        self.settings = MemoryTenantSettings(whatsapp_cleared=set(tenants) if cleared else set())
         self.audit_log, self.now = [], [1000.0]
-        self.spent = {}
-        self.svc = ChannelService(
-            config=ChannelConfig(platform_domain=DOMAIN, whatsapp_enabled=whatsapp, tenant_whatsapp_budget=budget,
-                                 binding_max_age=90 * 86400),
+        self.budget = MemoryBudgetStore({t: budget for t in tenants})
+        args = dict(
+            config=ChannelConfig(platform_domain=DOMAIN, whatsapp_enabled=whatsapp, binding_max_age=90 * 86400,
+                                 catalog_dir=catalog_dir),
             adapters={"push": self.push, "whatsapp": self.wa}, consent=self.consent, bindings=self.bindings,
             settings=self.settings, audit=lambda e: self.audit_log.append(e), clock=lambda: self.now[0],
-            spend=self.spent, **kw)
+            spend=self.budget)
+        args.update(kw)
+        self.svc = ChannelService(**args)
 
     def opt_in(self, channel, user="u1", tenant="t1", address=None):
         self.consent.grant(tenant, user, channel, "notifications", 1.0)
         self.bindings.bind(tenant, user, channel, address or f"{channel}-addr-{user}", self.now[0])
+
+    def outcomes(self, channel):
+        return [e["outcome"] for e in self.audit_log if e.get("channel") == channel]
 
 
 def note(**kw):

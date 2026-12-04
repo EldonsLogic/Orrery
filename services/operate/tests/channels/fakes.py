@@ -1,7 +1,8 @@
-"""In-memory fakes for tests and local runs (OPR-015). No network, no secrets."""
+"""In-memory test doubles of the channel ports (OPR-015). Test-only: they live outside the `channels` package so no
+production wiring can import them. No network, no secrets."""
 from __future__ import annotations
 
-from .models import CHANNELS, Binding, Consent, Outbound, SendResult
+from channels.models import CHANNELS, Binding, Consent, Outbound, SendResult
 
 
 class FakeAdapter:
@@ -71,3 +72,27 @@ class MemoryTenantSettings:
 
     def whatsapp_cleared(self, tenant_id: str) -> bool:
         return tenant_id in self._cleared
+
+
+class MemoryBudgetStore:
+    """Per-tenant WhatsApp units. `reserve` refuses when used + units would pass the tenant's limit (no limit = 0)."""
+
+    def __init__(self, limits: dict[str, int] | None = None):
+        self.limits = dict(limits or {})
+        self.used: dict[str, int] = {}
+        self.fail_reserve = False
+        self.fail_charge = False
+
+    def reserve(self, tenant_id: str, units: int) -> bool:
+        if self.fail_reserve:
+            raise OSError("budget store down")
+        used = self.used.get(tenant_id, 0)
+        if used + units > self.limits.get(tenant_id, 0):
+            return False
+        self.used[tenant_id] = used + units
+        return True
+
+    def charge(self, tenant_id: str, units: int) -> None:
+        if self.fail_charge:
+            raise OSError("budget store down")
+        self.used[tenant_id] = self.used.get(tenant_id, 0) + units

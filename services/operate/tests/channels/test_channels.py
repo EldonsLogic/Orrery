@@ -2,7 +2,9 @@
 import pytest
 from channel_helpers import DOMAIN, LINK_ID, Rig, by_channel, note
 
-from channels import TEMPLATES, ChannelFailure, FakeAdapter, lint_text, render_template
+from fakes import FakeAdapter
+
+from channels import KINDS as TEMPLATES, ChannelFailure, lint_text, render_template
 
 
 def test_push_sent_with_consent_and_binding_and_content_free():
@@ -142,12 +144,12 @@ def test_every_template_exists_in_both_languages_and_passes_lint():
 
 def test_arabic_brand_and_link_use_bidi_isolates_and_brand_is_latin():
     text = render_template("report_ready", "ar", 1, f"https://{DOMAIN}/n/{LINK_ID}")
-    assert "Seshna" in text and "⁨" in text and "⁩" in text
+    assert "Seshna" in text and "\u2068" in text and "\u2069" in text
 
 
 @pytest.mark.parametrize("text", [
     "Open Frappe now", "see ERPNext", "go to https://evil.example/x", "http://app.example.test.evil.com/x",
-    "bad ‮ override", "token sk-abcdefghijklmnop"])
+    "bad \u202e override", "token sk-abcdefghijklmnop"])
 def test_lint_rejects(text):
     with pytest.raises(ChannelFailure):
         lint_text(text, DOMAIN)
@@ -163,7 +165,7 @@ def test_no_approval_capability_exists():
     assert not any(hasattr(FakeAdapter("push"), n) for n in ("approve", "receive"))
 
 
-def test_unknown_adapter_channel_and_wrong_channel_adapter_refused():
+def test_unknown_adapter_channel_refused():
     with pytest.raises(ValueError):
         FakeAdapter("sms")
 
@@ -178,7 +180,7 @@ def test_bad_adapter_result_still_counts_as_sent_and_spends_budget():
     r.opt_in("whatsapp")
     r.wa.send = lambda m: _BadResult()
     assert by_channel(r.svc.notify(note()))["whatsapp"].status == "sent"
-    assert r.spent == {"t1": 1}
+    assert r.budget.used == {"t1": 1}
     assert by_channel(r.svc.notify(note()))["whatsapp"].reason == "budget_exhausted"
 
 
@@ -227,8 +229,8 @@ def test_invalid_notification_is_audited_and_audit_carries_no_text_or_error_type
 
 
 @pytest.mark.parametrize("text", [
-    "ERP Next", "fr​appe", "Open https://app.example.test:x@evil.com/", "x ⁨ unbalanced",
-    "zero⁠width", "https://app.example.test:8443/n/x"])
+    "ERP Next", "fr\u200bappe", "Open https://app.example.test:x@evil.com/", "x \u2068 unbalanced",
+    "zero\u2060width", "https://app.example.test:8443/n/x"])
 def test_lint_rejects_more(text):
     with pytest.raises(ChannelFailure):
         lint_text(text, DOMAIN)

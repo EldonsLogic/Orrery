@@ -1,47 +1,114 @@
-"""Template registry and outbound lint (OPR-015, design sections 4 and 7).
+"""Template rendering and outbound lint (OPR-015, design sections 4 and 7).
 
-Text is a fixed i18n string plus a count and a deep link on the platform's own domain: no names, amounts or document
-numbers. Keys are `channels.templates.<kind>` for the web catalog. Arabic is UNREVIEWED (ADR-0033). The brand is
-written in Latin letters and isolated for bidi (ADR-0066)."""
+Text is a fixed catalog string plus a count and a deep link on the platform's own domain: no names, amounts or
+document numbers. The text lives only in the web catalog under `channels.templates.<kind>`
+(web/app/messages/{en,ar}.json) with ICU plural forms; this module renders it. Arabic is UNREVIEWED (ADR-0033). The
+brand is written in Latin letters and, in Arabic, wrapped in bidi isolates together with the link (ADR-0066). Every
+invisible character in this file is written as a \\u escape."""
 from __future__ import annotations
 
+import json
 import re
 import unicodedata
+from functools import lru_cache
+from pathlib import Path
 from urllib.parse import urlsplit
 
 from .errors import ChannelFailure
+from .models import KINDS, LOCALES
 
-FSI, PDI = "⁨", "⁩"
-# kind -> (en, ar)
-TEMPLATES = {
-    "approval_waiting": ("You have {count} item(s) waiting for you in {brand}. Open the app to review: {link}",
-                         "لديك {count} عنصر بانتظارك في {brand}. افتح التطبيق للمراجعة: {link}"),
-    "report_ready": ("{count} report(s) are ready in {brand}. Open the app to view: {link}",
-                     "{count} تقرير جاهز في {brand}. افتح التطبيق للاطلاع: {link}"),
-    "run_failed": ("{count} task(s) in {brand} did not finish. Open the app for details: {link}",
-                   "{count} مهمة في {brand} لم تكتمل. افتح التطبيق للتفاصيل: {link}"),
-}
+FSI, PDI = "\u2068", "\u2069"  # FIRST STRONG ISOLATE, POP DIRECTIONAL ISOLATE
 BRAND = "Seshna"
+DEFAULT_CATALOG_DIR = Path(__file__).resolve().parents[3] / "web" / "app" / "messages"
 _FORBIDDEN = re.compile(r"frappe|erpnext", re.I)  # engine invisibility (ADR-0016)
 _CONTROL = re.compile("[\u202a-\u202e\u2066\u2067\u200b-\u200f\u2060\ufeff\u061c\u0000-\u0008\u000b-\u001f\u007f]")
 _INVISIBLE = re.compile("[\u200b-\u200f\u2060\ufeff\u061c\u00ad\u202a-\u202e\u2066-\u2069\\s_.\\-]")
 _URL = re.compile(r"\b(?:https?://|www\.)[^\s/?#]*[^\s]*", re.I)
 _SECRET = re.compile(r"\b(?:sk|pk|rk|tok)[-_][A-Za-z0-9]{8,}|password", re.I)
+_PLURAL = "{count, plural,"
+_SELECTOR = re.compile(r"\s*(=\d+|zero|one|two|few|many|other)\s*\{([^{}]*)\}")
 
 
-def render_template(kind: str, locale: str, count: int, link: str) -> str:
-    en, ar = TEMPLATES[kind]
+@lru_cache(maxsize=4)
+def load_catalog(catalog_dir: str | None = None) -> dict:
+    """Return {locale: catalog["channels"]} for every locale; any missing file, key or kind refuses."""
+    base = Path(catalog_dir) if catalog_dir else DEFAULT_CATALOG_DIR
+    try:
+        out = {}
+        for loc in LOCALES:
+            section = json.loads((base / f"{loc}.json").read_text(encoding="utf-8"))["channels"]
+            if not all(isinstance(section["templates"].get(k), str) for k in KINDS):
+                raise KeyError("template")
+            out[loc] = section
+        return out
+    except Exception:
+        raise ChannelFailure("template_unavailable") from None
+
+
+def _category(locale: str, n: int) -> str:
+    """CLDR cardinal plural category for the two supported locales."""
     if locale == "ar":
-        return ar.format(count=count, brand=f"{FSI}{BRAND}{PDI}", link=f"{FSI}{link}{PDI}")
-    return en.format(count=count, brand=BRAND, link=link)
+        if n == 0:
+            return "zero"
+        if n == 1:
+            return "one"
+        if n == 2:
+            return "two"
+        if 3 <= n % 100 <= 10:
+            return "few"
+        if 11 <= n % 100 <= 99:
+            return "many"
+        return "other"
+    return "one" if n == 1 else "other"
+
+
+def _plural(message: str, locale: str, n: int) -> str:
+    """Resolve the one `{count, plural, ...}` block (flat option bodies, `#` is the count); other ICU is refused."""
+    start = message.find(_PLURAL)
+    if start < 0:
+        return message
+    i, options = start + len(_PLURAL), {}
+    while (m := _SELECTOR.match(message, i)) is not None:
+        options[m.group(1)] = m.group(2)
+        i = m.end()
+    rest = message[i:].lstrip()
+    if not rest.startswith("}") or "other" not in options:
+        raise ChannelFailure("template_unavailable")
+    body = options.get(f"={n}", options.get(_category(locale, n), options["other"]))
+    return message[:start] + body.replace("#", str(n)) + rest[1:]
+
+
+def render_template(kind: str, locale: str, count: int, link: str, catalog_dir: str | None = None) -> str:
+    message = load_catalog(catalog_dir)[locale]["templates"][kind]
+    text = _plural(message, locale, count)
+    if locale == "ar":
+        text = text.replace("{brand}", f"{FSI}{BRAND}{PDI}").replace("{link}", f"{FSI}{link}{PDI}")
+    else:
+        text = text.replace("{brand}", BRAND).replace("{link}", link)
+    if "{" in text or "}" in text:
+        raise ChannelFailure("template_unavailable")
+    return text
+
+
+def _isolates_nest(text: str) -> bool:
+    depth = 0
+    for c in text:
+        if c == FSI:
+            depth += 1
+        elif c == PDI:
+            depth -= 1
+            if depth < 0:
+                return False
+    return depth == 0
 
 
 def lint_text(text: str, platform_domain: str) -> None:
     """Raise ChannelFailure('lint_failed') for an engine name (also split by spaces or invisible characters), a
     control, zero-width or bidi override character, a URL off the platform domain (userinfo refused), or a secret
-    shape. Our own isolates (U+2068, U+2069) are allowed only balanced and around our brand and link."""
+    shape. Our own isolates (U+2068, U+2069) must nest in order: reading left to right, the open-isolate depth never
+    goes below zero and is zero at the end."""
     flat = _INVISIBLE.sub("", unicodedata.normalize("NFKC", text))
-    if _FORBIDDEN.search(flat) or _CONTROL.search(text) or text.count(FSI) != text.count(PDI):
+    if _FORBIDDEN.search(flat) or _CONTROL.search(text) or not _isolates_nest(text):
         raise ChannelFailure("lint_failed")
     bare = _URL.sub(" ", text)
     if _SECRET.search(bare):

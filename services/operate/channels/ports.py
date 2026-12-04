@@ -22,3 +22,15 @@ class BindingStore(Protocol):
 
 class TenantSettings(Protocol):
     def whatsapp_cleared(self, tenant_id: str) -> bool: ...  # counsel cleared the country and the tenant enabled it
+
+
+class BudgetStore(Protocol):
+    """Per-tenant WhatsApp spend for the current budget period, shared and durable in production.
+
+    `reserve` is atomic: it adds `units` and returns True only when spent + units stays within the tenant's budget;
+    otherwise it changes nothing and returns False. `charge` adds units already spent (the actual cost above a
+    reservation) without a limit check, because the message is already out."""
+
+    def reserve(self, tenant_id: str, units: int) -> bool: ...
+
+    def charge(self, tenant_id: str, units: int) -> None: ...

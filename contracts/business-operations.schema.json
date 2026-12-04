@@ -1,0 +1,402 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:platform:contract:business-operations:0.1.0",
+  "version": "0.1.0",
+  "title": "Business operations: narrow business transactions on the tenant's engine",
+  "description": "Request and response shapes for contracts/business-operations.md (DSC-027, ADR-0089). Separate from the engine adapter, which changes configuration only (ADR-0076 item 6). A document is either a request or a response.",
+  "oneOf": [{"$ref": "#/$defs/request"}, {"$ref": "#/$defs/response"}],
+  "$defs": {
+    "semver": {"type": "string", "pattern": "^(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)$"},
+    "sha256": {"type": "string", "pattern": "^sha256:[a-f0-9]{64}$"},
+    "ulid": {"type": "string", "pattern": "^[0-9A-HJKMNP-TV-Z]{26}$"},
+    "tenantId": {"type": "string", "pattern": "^t_[a-z0-9_]{3,63}$"},
+    "auditId": {"type": "string", "pattern": "^aud_[A-Za-z0-9]{8,64}$"},
+    "operationId": {"type": "string", "pattern": "^bop_[A-Za-z0-9]{8,64}$"},
+    "idempotencyKey": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{16,128}$",
+      "description": "UUID or ULID chosen by the caller once per intended effect and kept across every retry of that effect. Never derived from a timestamp or a retry counter."
+    },
+    "ref": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$",
+      "description": "Opaque neutral reference. Never an engine record name or type."
+    },
+    "currency": {"type": "string", "pattern": "^[A-Z]{3}$", "description": "ISO 4217 code."},
+    "amount": {
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]{0,14})(\\.[0-9]{1,6})?$",
+      "maxLength": 32,
+      "description": "Non-negative decimal as a string; never a float."
+    },
+    "signedAmount": {
+      "type": "string",
+      "pattern": "^-?(0|[1-9][0-9]{0,14})(\\.[0-9]{1,6})?$",
+      "maxLength": 32,
+      "description": "Signed decimal as a string (bank lines: credit positive, debit negative)."
+    },
+    "quantity": {
+      "type": "string",
+      "pattern": "^(0\\.[0-9]{0,5}[1-9]|[1-9][0-9]{0,11}(\\.[0-9]{1,6})?)$",
+      "maxLength": 32,
+      "description": "Positive decimal quantity as a string."
+    },
+    "date": {"type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$"},
+    "timestamp": {"type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,6})?Z$"},
+    "operation": {
+      "enum": [
+        "reserve_stock",
+        "release_stock",
+        "import_bank_statement",
+        "submit_approved_invoice",
+        "post_payroll_journal",
+        "record_payment",
+        "get_outcome",
+        "reconcile_unknown"
+      ],
+      "description": "The closed list of operations. There is no generic or batch write; a new business operation needs a minor version and an ADR."
+    },
+    "writeOperation": {
+      "enum": [
+        "reserve_stock",
+        "release_stock",
+        "import_bank_statement",
+        "submit_approved_invoice",
+        "post_payroll_journal",
+        "record_payment"
+      ]
+    },
+    "serviceId": {
+      "enum": [
+        "operate_gateway",
+        "storefront",
+        "pos_connector",
+        "banking_connector",
+        "payments_connector",
+        "payroll_service",
+        "reconciliation_job",
+        "control_plane"
+      ],
+      "description": "Calling service, authenticated by the gateway. Names are proposed in 0.1.0 (UNVERIFIED until the services exist)."
+    },
+    "context": {
+      "type": "object",
+      "required": ["contractVersion", "requestId", "correlationId", "tenantId", "caller", "deadlineMs"],
+      "additionalProperties": false,
+      "properties": {
+        "contractVersion": {"$ref": "#/$defs/semver"},
+        "requestId": {"$ref": "#/$defs/ulid"},
+        "correlationId": {"type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[A-Za-z0-9_.:-]+$"},
+        "tenantId": {"$ref": "#/$defs/tenantId"},
+        "caller": {
+          "type": "object",
+          "required": ["service", "onBehalfOf"],
+          "additionalProperties": false,
+          "properties": {
+            "service": {"$ref": "#/$defs/serviceId"},
+            "onBehalfOf": {
+              "type": "object",
+              "required": ["kind", "id"],
+              "additionalProperties": false,
+              "properties": {
+                "kind": {"enum": ["user", "agent", "support", "system"]},
+                "id": {"type": "string", "minLength": 1, "maxLength": 128},
+                "roleIds": {"type": "array", "maxItems": 64, "items": {"type": "string", "pattern": "^[a-z][a-z0-9_]{1,63}$"}},
+                "supportGrantId": {"type": "string", "minLength": 1, "maxLength": 128}
+              }
+            }
+          }
+        },
+        "deadlineMs": {"type": "integer", "minimum": 100, "maximum": 120000}
+      },
+      "description": "Stamped by the internal gateway from the authenticated service and session; nothing in input may set tenant, caller or roles."
+    },
+    "input_reserve_stock": {
+      "type": "object",
+      "required": ["idempotencyKey", "holdRef", "expiresAt", "lines"],
+      "additionalProperties": false,
+      "properties": {
+        "idempotencyKey": {"$ref": "#/$defs/idempotencyKey"},
+        "holdRef": {"$ref": "#/$defs/ref"},
+        "expiresAt": {"$ref": "#/$defs/timestamp"},
+        "lines": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 200,
+          "items": {
+            "type": "object",
+            "required": ["lineRef", "itemRef", "locationRef", "quantity", "unit"],
+            "additionalProperties": false,
+            "properties": {
+              "lineRef": {"$ref": "#/$defs/ref"},
+              "itemRef": {"$ref": "#/$defs/ref"},
+              "locationRef": {"$ref": "#/$defs/ref"},
+              "quantity": {"$ref": "#/$defs/quantity"},
+              "unit": {"type": "string", "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,15}$"}
+            }
+          }
+        }
+      }
+    },
+    "input_release_stock": {
+      "type": "object",
+      "required": ["idempotencyKey", "reservationId", "reason"],
+      "additionalProperties": false,
+      "properties": {
+        "idempotencyKey": {"$ref": "#/$defs/idempotencyKey"},
+        "reservationId": {"$ref": "#/$defs/ref"},
+        "reason": {"enum": ["expired", "cancelled", "fulfilled", "operator"]}
+      }
+    },
+    "input_import_bank_statement": {
+      "type": "object",
+      "required": ["idempotencyKey", "bankAccountRef", "statementRef", "fileDigest", "lines"],
+      "additionalProperties": false,
+      "properties": {
+        "idempotencyKey": {"$ref": "#/$defs/idempotencyKey"},
+        "bankAccountRef": {"$ref": "#/$defs/ref"},
+        "statementRef": {"$ref": "#/$defs/ref"},
+        "fileDigest": {"$ref": "#/$defs/sha256"},
+        "lines": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 1000,
+          "items": {
+            "type": "object",
+            "required": ["lineRef", "bankTransactionId", "bookingDate", "amount", "currency"],
+            "additionalProperties": false,
+            "properties": {
+              "lineRef": {"$ref": "#/$defs/ref"},
+              "bankTransactionId": {"type": "string", "minLength": 1, "maxLength": 128},
+              "bookingDate": {"$ref": "#/$defs/date"},
+              "valueDate": {"$ref": "#/$defs/date"},
+              "amount": {"$ref": "#/$defs/signedAmount"},
+              "currency": {"$ref": "#/$defs/currency"},
+              "description": {"type": "string", "maxLength": 500}
+            }
+          }
+        }
+      }
+    },
+    "input_submit_approved_invoice": {
+      "type": "object",
+      "required": ["idempotencyKey", "invoiceRef", "approvalId", "expectedDigest"],
+      "additionalProperties": false,
+      "properties": {
+        "idempotencyKey": {"$ref": "#/$defs/idempotencyKey"},
+        "invoiceRef": {"$ref": "#/$defs/ref"},
+        "approvalId": {"$ref": "#/$defs/ref"},
+        "expectedDigest": {
+          "$ref": "#/$defs/sha256",
+          "description": "Digest of the draft as approved; a draft changed after approval is refused."
+        }
+      }
+    },
+    "input_post_payroll_journal": {
+      "type": "object",
+      "required": ["idempotencyKey", "payrollRunRef", "approvalId", "sourceDigest", "postingDate", "currency", "lines"],
+      "additionalProperties": false,
+      "properties": {
+        "idempotencyKey": {"$ref": "#/$defs/idempotencyKey"},
+        "payrollRunRef": {"$ref": "#/$defs/ref"},
+        "approvalId": {"$ref": "#/$defs/ref"},
+        "sourceDigest": {
+          "$ref": "#/$defs/sha256",
+          "description": "Digest of the approved payroll run output the lines come from (the market's payroll calculator, never a model)."
+        },
+        "postingDate": {"$ref": "#/$defs/date"},
+        "currency": {"$ref": "#/$defs/currency"},
+        "lines": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 2000,
+          "items": {
+            "type": "object",
+            "required": ["accountRef", "debit", "credit"],
+            "additionalProperties": false,
+            "properties": {
+              "accountRef": {"$ref": "#/$defs/ref"},
+              "debit": {"$ref": "#/$defs/amount"},
+              "credit": {"$ref": "#/$defs/amount"},
+              "costCentreRef": {"$ref": "#/$defs/ref"},
+              "employeeRef": {"$ref": "#/$defs/ref"}
+            }
+          }
+        }
+      }
+    },
+    "input_record_payment": {
+      "type": "object",
+      "required": ["idempotencyKey", "providerRef", "providerPaymentId", "partyRef", "amount", "currency", "receivedAt"],
+      "additionalProperties": false,
+      "properties": {
+        "idempotencyKey": {"$ref": "#/$defs/idempotencyKey"},
+        "providerRef": {"$ref": "#/$defs/ref"},
+        "providerPaymentId": {"type": "string", "minLength": 1, "maxLength": 128},
+        "partyRef": {"$ref": "#/$defs/ref"},
+        "amount": {"$ref": "#/$defs/amount"},
+        "currency": {"$ref": "#/$defs/currency"},
+        "receivedAt": {"$ref": "#/$defs/timestamp"},
+        "invoiceRef": {"$ref": "#/$defs/ref"}
+      }
+    },
+    "input_get_outcome": {
+      "type": "object",
+      "required": ["idempotencyKey", "operation"],
+      "additionalProperties": false,
+      "properties": {"idempotencyKey": {"$ref": "#/$defs/idempotencyKey"}, "operation": {"$ref": "#/$defs/writeOperation"}}
+    },
+    "input_reconcile_unknown": {
+      "type": "object",
+      "required": ["idempotencyKey", "operation", "reason"],
+      "additionalProperties": false,
+      "properties": {
+        "idempotencyKey": {"$ref": "#/$defs/idempotencyKey"},
+        "operation": {"$ref": "#/$defs/writeOperation"},
+        "reason": {"type": "string", "minLength": 1, "maxLength": 500}
+      }
+    },
+    "request": {
+      "type": "object",
+      "required": ["context", "operation", "input"],
+      "additionalProperties": false,
+      "properties": {
+        "context": {"$ref": "#/$defs/context"},
+        "operation": {"$ref": "#/$defs/operation"},
+        "input": {"type": "object"}
+      },
+      "allOf": [
+        {
+          "if": {"properties": {"operation": {"const": "reserve_stock"}}},
+          "then": {"properties": {"input": {"$ref": "#/$defs/input_reserve_stock"}}}
+        },
+        {
+          "if": {"properties": {"operation": {"const": "release_stock"}}},
+          "then": {"properties": {"input": {"$ref": "#/$defs/input_release_stock"}}}
+        },
+        {
+          "if": {"properties": {"operation": {"const": "import_bank_statement"}}},
+          "then": {"properties": {"input": {"$ref": "#/$defs/input_import_bank_statement"}}}
+        },
+        {
+          "if": {"properties": {"operation": {"const": "submit_approved_invoice"}}},
+          "then": {"properties": {"input": {"$ref": "#/$defs/input_submit_approved_invoice"}}}
+        },
+        {
+          "if": {"properties": {"operation": {"const": "post_payroll_journal"}}},
+          "then": {"properties": {"input": {"$ref": "#/$defs/input_post_payroll_journal"}}}
+        },
+        {
+          "if": {"properties": {"operation": {"const": "record_payment"}}},
+          "then": {"properties": {"input": {"$ref": "#/$defs/input_record_payment"}}}
+        },
+        {
+          "if": {"properties": {"operation": {"const": "get_outcome"}}},
+          "then": {"properties": {"input": {"$ref": "#/$defs/input_get_outcome"}}}
+        },
+        {
+          "if": {"properties": {"operation": {"const": "reconcile_unknown"}}},
+          "then": {"properties": {"input": {"$ref": "#/$defs/input_reconcile_unknown"}}}
+        }
+      ]
+    },
+    "item": {
+      "type": "object",
+      "required": ["lineRef", "status"],
+      "additionalProperties": false,
+      "properties": {
+        "lineRef": {"$ref": "#/$defs/ref"},
+        "status": {"enum": ["imported", "duplicate", "rejected"]},
+        "effectRef": {"$ref": "#/$defs/ref"},
+        "reason": {"enum": ["currency_mismatch", "invalid_line"]}
+      },
+      "allOf": [
+        {"if": {"properties": {"status": {"const": "imported"}}}, "then": {"required": ["effectRef"]}},
+        {"if": {"properties": {"status": {"const": "rejected"}}}, "then": {"required": ["reason"]}}
+      ]
+    },
+    "result": {
+      "type": "object",
+      "required": ["operation", "idempotencyKey", "status"],
+      "additionalProperties": false,
+      "properties": {
+        "operation": {"$ref": "#/$defs/writeOperation"},
+        "idempotencyKey": {"$ref": "#/$defs/idempotencyKey"},
+        "operationId": {"$ref": "#/$defs/operationId"},
+        "status": {"enum": ["completed", "unknown", "not_applied", "in_progress", "not_found"]},
+        "effectRefs": {"type": "array", "minItems": 1, "maxItems": 1000, "items": {"$ref": "#/$defs/ref"}},
+        "reservationId": {"$ref": "#/$defs/ref"},
+        "expiresAt": {"$ref": "#/$defs/timestamp"},
+        "items": {"type": "array", "minItems": 1, "maxItems": 1000, "items": {"$ref": "#/$defs/item"}}
+      },
+      "allOf": [
+        {
+          "if": {"properties": {"status": {"const": "completed"}}},
+          "then": {"required": ["operationId", "effectRefs"]}
+        },
+        {
+          "if": {"properties": {"status": {"enum": ["unknown", "not_applied", "in_progress"]}}},
+          "then": {"required": ["operationId"], "not": {"required": ["effectRefs"]}}
+        },
+        {
+          "if": {"properties": {"status": {"const": "not_found"}}},
+          "then": {"not": {"anyOf": [{"required": ["operationId"]}, {"required": ["effectRefs"]}]}}
+        }
+      ]
+    },
+    "error": {
+      "type": "object",
+      "required": ["code", "retryable", "message"],
+      "additionalProperties": false,
+      "properties": {
+        "code": {
+          "enum": [
+            "invalid_request",
+            "unsupported_contract_version",
+            "permission_denied",
+            "approval_required",
+            "idempotency_conflict",
+            "in_progress",
+            "reconcile_required",
+            "duplicate_effect",
+            "not_found",
+            "insufficient_stock",
+            "unbalanced_journal",
+            "engine_unavailable"
+          ]
+        },
+        "retryable": {"type": "boolean"},
+        "message": {"type": "string", "maxLength": 500},
+        "details": {"type": "object"}
+      },
+      "allOf": [
+        {
+          "if": {"properties": {"code": {"enum": ["engine_unavailable", "in_progress"]}}},
+          "then": {"properties": {"retryable": {"const": true}}},
+          "else": {"properties": {"retryable": {"const": false}}}
+        }
+      ]
+    },
+    "response": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": ["ok", "result", "auditId", "replayed"],
+          "additionalProperties": false,
+          "properties": {
+            "ok": {"const": true},
+            "result": {"$ref": "#/$defs/result"},
+            "auditId": {"$ref": "#/$defs/auditId"},
+            "replayed": {"type": "boolean"}
+          }
+        },
+        {
+          "type": "object",
+          "required": ["ok", "error", "auditId"],
+          "additionalProperties": false,
+          "properties": {"ok": {"const": false}, "error": {"$ref": "#/$defs/error"}, "auditId": {"$ref": "#/$defs/auditId"}}
+        }
+      ]
+    }
+  }
+}

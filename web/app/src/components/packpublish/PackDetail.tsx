@@ -1,11 +1,11 @@
 'use client';
 
 import { useState } from 'react';
-import { useTranslations } from 'next-intl';
+import { useMessages, useTranslations } from 'next-intl';
 import { Alert, Badge, Button } from '../../ui';
-import { countClasses, publishState, slots, stageOf, stageTone, type Slot } from '../../packpublish/model';
+import { countClasses, outcomeMessageKey, performAction, publishState, slots, stageIcon, stageOf, stageTone, type Outcome, type PendingAction, type Slot } from '../../packpublish/model';
 import type { PackPublishPort } from '../../packpublish/port';
-import type { Me, PackDraft, SignRole } from '../../packpublish/types';
+import type { Me, PackDraft } from '../../packpublish/types';
 import { plainText } from '../../factory/text';
 import styles from './PackPublish.module.css';
 
@@ -17,7 +17,18 @@ const Code = ({ v }: { v: unknown }) => (
   <bdi dir="ltr" className={styles.code}>{plainText(v, 200)}</bdi>
 );
 
-type Pending = { kind: 'sign'; role: SignRole } | { kind: 'publish' };
+type Pending = PendingAction;
+
+/** The result of the last confirmed action: a sentence for a refusal (never the code), a success line only for a success. */
+export function OutcomeAlert({ outcome }: { outcome: Outcome | null }) {
+  const t = useTranslations('console.packs');
+  const te = useTranslations('console.packs.errors');
+  const errors = useMessages() as { console: { packs: { errors: Record<string, string> } } };
+  if (!outcome) return null;
+  if (outcome.kind === 'signed') return <Alert tone="success">{t('done.signed')}</Alert>;
+  if (outcome.kind === 'published') return <Alert tone="success">{t('done.published')}</Alert>;
+  return <Alert tone="danger" title={t('refusedTitle')}>{te(outcomeMessageKey(outcome.code, errors.console.packs.errors))}</Alert>;
+}
 
 type Props = { draft: PackDraft; me: Me; port: PackPublishPort; locale: 'ar' | 'en'; onDone: () => void };
 
@@ -25,10 +36,9 @@ type Props = { draft: PackDraft; me: Me; port: PackPublishPort; locale: 'ar' | '
  *  a button that is off says why, and a refusal from the server is shown as a sentence that names the field and the fix. */
 export function PackDetail({ draft, me, port, locale, onDone }: Props) {
   const t = useTranslations('console.packs');
-  const te = useTranslations('console.packs.errors');
   const [pending, setPending] = useState<Pending | null>(null);
   const [busy, setBusy] = useState(false);
-  const [outcome, setOutcome] = useState<'signed' | 'published' | string | null>(null);
+  const [outcome, setOutcome] = useState<Outcome | null>(null);
 
   const fmt = (iso: string) =>
     new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short', timeZone: 'UTC' }).format(new Date(iso));
@@ -39,20 +49,11 @@ export function PackDetail({ draft, me, port, locale, onDone }: Props) {
   const confirm = async () => {
     if (!pending || busy) return;
     setBusy(true);
-    let code: string | null = null;
-    try {
-      const res = pending.kind === 'sign' ? await port.signOff(draft.id, pending.role) : await port.publish(draft.id);
-      code = res.ok ? null : String(res.code);
-    } catch {
-      code = 'unavailable';
-    }
+    const result = await performAction(port, draft.id, pending);
     setBusy(false);
-    const kind = pending.kind;
     setPending(null);
-    if (code === null) {
-      setOutcome(kind === 'sign' ? 'signed' : 'published');
-      onDone();
-    } else setOutcome(code);
+    setOutcome(result);
+    if (result.kind !== 'error') onDone();
   };
 
   const slotCard = (s: Slot) => {
@@ -62,13 +63,13 @@ export function PackDetail({ draft, me, port, locale, onDone }: Props) {
         <span className={styles.slotRole}>{t(`roles.${s.role}`)}</span>
         {s.signedBy ? (
           <>
-            <Badge tone="success">{t('slot.signed')}</Badge>
+            <Badge tone="success" icon="✓">{t('slot.signed')}</Badge>
             <span><P v={s.signedBy} max={80} /></span>
             <span className={styles.note}>{s.signedAt ? fmt(s.signedAt) : ''}</span>
           </>
         ) : (
           <>
-            <Badge tone="neutral">{t('slot.waiting')}</Badge>
+            <Badge tone="neutral" icon="○">{t('slot.waiting')}</Badge>
             <Button variant="secondary" disabled={!s.canSign || pending !== null} aria-describedby={s.canSign ? undefined : id} onClick={() => { setOutcome(null); setPending({ kind: 'sign', role: s.role }); }}>
               {t('slot.sign', { role: t(`roles.${s.role}`) })}
             </Button>
@@ -85,14 +86,14 @@ export function PackDetail({ draft, me, port, locale, onDone }: Props) {
       <header className={styles.block}>
         <div className={styles.head}>
           <h2>{t('detail.heading', { country: t(`countries.${draft.country}`), version: draft.version })}</h2>
-          <Badge tone={stageTone(stage)}>{t(`stage.${stage}`)}</Badge>
-          {draft.changeKind === 'urgent' ? <Badge tone="danger">{t('kind.urgent')}</Badge> : null}
+          <Badge tone={stageTone(stage)} icon={stageIcon(stage)}>{t(`stage.${stage}`)}</Badge>
+          {draft.changeKind === 'urgent' ? <Badge tone="danger" icon="!">{t('kind.urgent')}</Badge> : null}
         </div>
         <dl className={styles.facts}>
           <dt>{t('detail.pack')}</dt>
           <dd><Code v={draft.packId} /></dd>
           <dt>{t('detail.from')}</dt>
-          <dd><Code v={draft.baseVersion} /> → <Code v={draft.version} /></dd>
+          <dd><Code v={draft.baseVersion} /> <span aria-hidden="true" className={styles.arrow}>→</span> <Code v={draft.version} /></dd>
           <dt>{t('detail.kind')}</dt>
           <dd>{t(`kind.${draft.changeKind}`)}</dd>
           {draft.publishedAt ? (<><dt>{t('detail.publishedAt')}</dt><dd>{fmt(draft.publishedAt)}</dd></>) : null}
@@ -134,7 +135,7 @@ export function PackDetail({ draft, me, port, locale, onDone }: Props) {
                   <th scope="row"><Code v={c.field} /><br /><span className={styles.note}><Code v={c.path} /></span></th>
                   <td className={styles.before}><Code v={c.before} /></td>
                   <td className={styles.after}><Code v={c.after} /></td>
-                  <td><Badge tone={c.class === 'statutory' ? 'warning' : 'neutral'}>{t(`diff.classes.${c.class}`)}</Badge></td>
+                  <td><Badge tone={c.class === 'statutory' ? 'warning' : 'neutral'} icon={c.class === 'statutory' ? '§' : '·'}>{t(`diff.classes.${c.class}`)}</Badge></td>
                 </tr>
               ))}
             </tbody>
@@ -174,11 +175,7 @@ export function PackDetail({ draft, me, port, locale, onDone }: Props) {
         {pub.enabled ? null : <p id={publishWhyId} className={styles.why}>{t(`publishWhy.${pub.reason}`)}</p>}
       </div>
 
-      {outcome === 'signed' ? <Alert tone="success">{t('done.signed')}</Alert> : null}
-      {outcome === 'published' ? <Alert tone="success">{t('done.published')}</Alert> : null}
-      {outcome && outcome !== 'signed' && outcome !== 'published' ? (
-        <Alert tone="danger" title={t('refusedTitle')}>{te.has(outcome) ? te(outcome) : te('other')}</Alert>
-      ) : null}
+      <OutcomeAlert outcome={outcome} />
     </div>
   );
 }

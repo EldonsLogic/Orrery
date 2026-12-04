@@ -11,6 +11,7 @@ import { fixturePort } from '../../packpublish/port';
 import { ConsoleProvider } from '../console/ConsoleProvider';
 import { PackDetail } from './PackDetail';
 import { PackPublishScreen } from './PackPublishScreen';
+import { OutcomeAlert } from './PackDetail';
 
 const claims = (roles: string[]): StaffClaims => ({ realm: 'staff', staffId: 'staff-fixture-1', roles, mfaSatisfied: true, sessionVersion: 1 });
 const wrap = (node: ReactElement, locale: Locale = 'en', roles = ['owner']) =>
@@ -53,5 +54,30 @@ describe('pack publishing screen', () => {
     expect(out).not.toContain('<script>');
     expect(out).toContain('&lt;script&gt;');
     expect(out).toContain('&lt;U+202E&gt;');
+  });
+});
+
+describe('outcome of a confirmed action (partner review of PR 504)', () => {
+  it.each(['en', 'ar'] as const)('shows the PP-012 refusal as a sentence, not a code, in %s', (l) => {
+    const m = messages[l].console.packs;
+    const out = wrap(<OutcomeAlert outcome={{ kind: 'error', code: 'PP-012' }} />, l);
+    expect(out).toContain(m.refusedTitle);
+    expect(out).toContain(m.errors['PP-012'].replace(/'/g, '&#x27;'));
+    expect(out).not.toContain('PP-012');
+  });
+  it.each(['en', 'ar'] as const)('shows an unreachable service as "unavailable" in %s and a success only for success', (l) => {
+    const m = messages[l].console.packs;
+    expect(wrap(<OutcomeAlert outcome={{ kind: 'error', code: 'unavailable' }} />, l)).toContain(m.errors.unavailable);
+    expect(wrap(<OutcomeAlert outcome={{ kind: 'published' }} />, l)).toContain(m.done.published);
+    expect(wrap(<OutcomeAlert outcome={{ kind: 'signed' }} />, l)).toContain(m.done.signed);
+    expect(wrap(<OutcomeAlert outcome={{ kind: 'error', code: 'published' }} />, l)).not.toContain(m.done.published);
+  });
+  it('the range arrow is a decorative mirrored element, not a literal arrow character', () => {
+    const out = detail('PD-sample-sa-240', 'ar');
+    expect(out).toMatch(/<span aria-hidden="true" class="[^"]*arrow[^"]*">→<\/span>/);
+  });
+  it('status badges carry an icon as well as text', () => {
+    const out = detail('PD-sample-qa-120');
+    expect(out).toMatch(/<span aria-hidden="true"[^>]*>✓<\/span>/);
   });
 });

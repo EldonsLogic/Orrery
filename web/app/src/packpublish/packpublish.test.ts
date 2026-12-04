@@ -70,3 +70,56 @@ describe('messages', () => {
     expect(JSON.stringify(messages[l].console.packs)).not.toMatch(ENGINE);
   });
 });
+
+
+// partner review of PR 504: running the confirm action (items 3, 6, 9)
+import { performAction, outcomeMessageKey } from './model';
+import type { PackPublishPort } from './port';
+
+const stub = (r: unknown): PackPublishPort => ({
+  list: async () => ({ ok: false, code: 'x' }),
+  signOff: async () => r as never,
+  publish: async () => r as never,
+});
+
+describe('performAction', () => {
+  it('returns the refusal code of the port as an error outcome, for sign-off and publish', async () => {
+    const refusal = { ok: false, code: 'PP-012' };
+    expect(await performAction(stub(refusal), 'd1', { kind: 'sign', role: 'founder' })).toEqual({ kind: 'error', code: 'PP-012' });
+    expect(await performAction(stub(refusal), 'd1', { kind: 'publish' })).toEqual({ kind: 'error', code: 'PP-012' });
+  });
+  it('turns a thrown or rejected call into the "unavailable" error, never a success', async () => {
+    const boom: PackPublishPort = { list: async () => ({ ok: false, code: 'x' }), signOff: async () => { throw new Error('down'); }, publish: () => Promise.reject(new Error('down')) };
+    expect(await performAction(boom, 'd1', { kind: 'sign', role: 'founder' })).toEqual({ kind: 'error', code: 'unavailable' });
+    expect(await performAction(boom, 'd1', { kind: 'publish' })).toEqual({ kind: 'error', code: 'unavailable' });
+  });
+  it('treats anything but an explicit ok as a refusal (fails closed)', async () => {
+    expect(await performAction(stub(undefined), 'd1', { kind: 'publish' })).toEqual({ kind: 'error', code: 'unavailable' });
+    expect(await performAction(stub({ ok: 'yes' }), 'd1', { kind: 'publish' })).toEqual({ kind: 'error', code: 'unavailable' });
+  });
+  it('a success is its own outcome kind, so an error code can never look like one', async () => {
+    expect(await performAction(stub({ ok: true }), 'd1', { kind: 'sign', role: 'founder' })).toEqual({ kind: 'signed' });
+    expect(await performAction(stub({ ok: true }), 'd1', { kind: 'publish' })).toEqual({ kind: 'published' });
+    expect(await performAction(stub({ ok: false, code: 'signed' }), 'd1', { kind: 'publish' })).toEqual({ kind: 'error', code: 'signed' });
+  });
+});
+
+describe('outcomeMessageKey', () => {
+  it.each(['en', 'ar'] as const)('maps PP-012, unavailable and unknown codes to a sentence in %s', (l) => {
+    const e = messages[l].console.packs.errors as Record<string, string>;
+    for (const c of ['PP-012', 'unavailable', 'PP-002', 'PP-003', 'PP-040', 'PP-063']) expect(e[outcomeMessageKey(c, e)], c).toBeTruthy();
+    for (const c of ['PP-012', 'PP-002', 'PP-003', 'PP-040', 'PP-063']) expect(outcomeMessageKey(c, e), c).toBe(c);
+    expect(outcomeMessageKey('PP-999', e)).toBe('other');
+    expect(outcomeMessageKey('signed', e)).toBe('other');
+  });
+});
+
+describe('fake port sample signer names', () => {
+  it('does not put English words in a signer name', async () => {
+    const f = createFakePort({ staffId: 'staff-fixture-9', roles: ['founder'] });
+    expect(await f.signOff('PD-sample-sa-240', 'founder')).toEqual({ ok: true });
+    const r = await f.list();
+    const d = r.ok ? r.drafts.find((x) => x.id === 'PD-sample-sa-240') : undefined;
+    expect(d?.signOffs.some((x) => /you/i.test(x.signerName))).toBe(false);
+  });
+});

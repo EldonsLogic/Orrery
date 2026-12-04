@@ -8,6 +8,13 @@ import type { Me, PackDraft, SignRole } from './types';
  * The SERVER enforces the roster, two different people, MFA freshness, the signatures and the audit write. The screen
  * only guesses the outcome so that a person is not offered a button that is certain to fail.
  * Error codes are internal; the screen shows a sentence per code (`console.packs.errors`).
+ *
+ * WIRING NOTES (the real input shapes are not in this port yet; WEB-050 stays `doing` until they are):
+ * `PackPublisher.sign_off(draft, role, signer_id, mfa, signature)` needs `mfa` = {assertionRef, method, authTime} from a
+ * fresh WebAuthn step-up and, in production, the signer's own WebAuthn signature over the statement digest;
+ * `PackPublisher.publish(request_id, draft, sign_offs, actor)` needs a stable `request_id` (one per confirm click, reused
+ * on retry) and the sign-off list. `me.roles` must come only from the server's signer roster, never from the browser.
+ * Wiring touches authentication and MFA: it needs an ADR and a security review first.
  */
 export type PackCode = string;
 export type ListResult = { ok: true; me: Me; drafts: ReadonlyArray<PackDraft> } | { ok: false; code: PackCode };
@@ -36,7 +43,7 @@ export function createFakePort(me: Me = FIXTURE_ME, seed: ReadonlyArray<PackDraf
       if (d.signOffs.some((s) => s.role === role)) return { ok: false, code: 'PP-012' };
       update(id, (x) => ({
         ...x,
-        signOffs: [...x.signOffs, { role, signerId: me.staffId, signerName: role === 'founder' ? 'Founder (you)' : 'Accountant (you)', signedAt: FIXTURE_NOW_ISO }],
+        signOffs: [...x.signOffs, { role, signerId: me.staffId, signerName: me.staffId, signedAt: FIXTURE_NOW_ISO }],
       }));
       return { ok: true };
     },

@@ -1289,7 +1289,7 @@
         "PP-003": "That edit is not allowed. Statutory values change only through a new version.",
         "PP-010": "You are not on the signer list for this role. Ask a founder to add you for this country, then try again.",
         "PP-011": "The accountant and founder sign-offs must come from two different people. Ask the other person to sign.",
-        "PP-012": "Publishing needs exactly one market accountant sign-off and one founder sign-off. Collect the missing one first.",
+        "PP-012": "Publishing needs one market accountant sign-off and one founder sign-off, and you must be one of the two signers. Collect the missing sign-off, or ask one of the signers to publish.",
         "PP-013": "Your authenticator check is missing or older than five minutes. Confirm with your authenticator again, then sign.",
         "PP-014": "Your signature did not verify. Use your own security key and try again.",
         "PP-015": "This sign-off was made for a different draft. Review the changes and sign again.",

@@ -1,4 +1,29 @@
+import type { PackPublishPort } from './port';
 import { SIGN_ROLES, type Me, type PackDraft, type SignRole } from './types';
+
+/** What the confirm step did. A success is its own kind, so an error code can never be mistaken for one. */
+export type PendingAction = { kind: 'sign'; role: SignRole } | { kind: 'publish' };
+export type Outcome = { kind: 'signed' } | { kind: 'published' } | { kind: 'error'; code: string };
+
+/** Runs one confirmed action through the port. Fails closed: only an explicit `ok: true` is a success; a refusal keeps
+ *  its code, anything else (a throw, a rejection, a malformed answer) is `unavailable`. */
+export async function performAction(port: PackPublishPort, draftId: string, action: PendingAction): Promise<Outcome> {
+  try {
+    const res = action.kind === 'sign' ? await port.signOff(draftId, action.role) : await port.publish(draftId);
+    if (res && res.ok === true) return { kind: action.kind === 'sign' ? 'signed' : 'published' };
+    if (res && res.ok === false && typeof res.code === 'string' && res.code) return { kind: 'error', code: res.code };
+  } catch {
+    /* falls through to unavailable */
+  }
+  return { kind: 'error', code: 'unavailable' };
+}
+
+/** The message key for an error code: the code itself when the messages have a sentence for it, else `other`. */
+export const outcomeMessageKey = (code: string, errors: Record<string, string>): string =>
+  Object.prototype.hasOwnProperty.call(errors, code) && code !== 'other' && /^(PP-\d+|unavailable)$/.test(code) ? code : 'other';
+
+export const stageIcon = (s: 'published' | 'ready' | 'needs_one' | 'needs_two'): string =>
+  s === 'published' ? '✓' : s === 'ready' ? '●' : s === 'needs_one' ? '◐' : '○';
 
 export type SlotWhy = 'signed' | 'published' | 'not_your_role' | 'same_person';
 export type Slot = { role: SignRole; signedBy: string | null; signedAt: string | null; canSign: boolean; why: SlotWhy | null };

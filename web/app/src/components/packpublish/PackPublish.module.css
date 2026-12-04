@@ -109,6 +109,14 @@
   margin: 0;
 }
 
+.arrow {
+  display: inline-block;
+}
+
+[dir='rtl'] .arrow {
+  transform: scaleX(-1); /* rtl-ok: the range arrow points from the old version to the new one in reading direction */
+}
+
 .code {
   font-family: var(--font-mono, var(--font-body));
   overflow-wrap: anywhere;

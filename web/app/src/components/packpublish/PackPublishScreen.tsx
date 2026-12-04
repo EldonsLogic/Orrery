@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useLocale, useTranslations } from 'next-intl';
 import { Alert, Badge, Button } from '../../ui';
 import { useConsole } from '../console/ConsoleProvider';
@@ -8,7 +8,7 @@ import { AuditGate } from '../console/AuditGate';
 import { useViewAudit } from '../console/useViewAudit';
 import { LoadingMark } from '../marks/LoadingMark';
 import { can } from '../../console/access';
-import { stageOf, stageTone } from '../../packpublish/model';
+import { stageIcon, stageOf, stageTone } from '../../packpublish/model';
 import { fixturePort, type ListResult, type PackPublishPort } from '../../packpublish/port';
 import { plainText } from '../../factory/text';
 import { PackDetail } from './PackDetail';
@@ -29,14 +29,16 @@ export function PackPublishScreen({ port = fixturePort }: { port?: PackPublishPo
   const [load, setLoad] = useState<'loading' | ListResult>('loading');
   const [selected, setSelected] = useState<string | null>(null);
 
+  // Only the newest list call may set state, and none after unmount (also for reloads started from a button or onDone).
+  const latest = useRef(0);
   const reload = useCallback(() => {
-    let live = true;
-    port.list().then((r) => live && setLoad(r)).catch(() => live && setLoad({ ok: false, code: 'unavailable' }));
-    return () => { live = false; };
+    const mine = ++latest.current;
+    port.list().then((r) => mine === latest.current && setLoad(r)).catch(() => mine === latest.current && setLoad({ ok: false, code: 'unavailable' }));
   }, [port]);
   useEffect(() => {
     if (!allowed || gate !== 'ok') return;
-    return reload();
+    reload();
+    return () => { latest.current += 1; };
   }, [allowed, gate, reload]);
 
   if (session.status !== 'ready') return null;
@@ -68,9 +70,9 @@ export function PackPublishScreen({ port = fixturePort }: { port?: PackPublishPo
                       <span className={styles.itemTop}>
                         <span className={styles.itemTitle}>{t(`countries.${d.country}`)}</span>
                         <bdi dir="ltr" className={styles.code}>{plainText(d.version, 40)}</bdi>
-                        {d.changeKind === 'urgent' ? <Badge tone="danger">{t('kind.urgent')}</Badge> : null}
+                        {d.changeKind === 'urgent' ? <Badge tone="danger" icon="!">{t('kind.urgent')}</Badge> : null}
                       </span>
-                      <Badge tone={stageTone(stage)}>{t(`stage.${stage}`)}</Badge>
+                      <Badge tone={stageTone(stage)} icon={stageIcon(stage)}>{t(`stage.${stage}`)}</Badge>
                       <span className={styles.note}>{t('list.changes', { n: d.changes.length })}</span>
                     </button>
                   </li>

@@ -146,7 +146,7 @@ def test_a_request_for_a_missing_named_component_is_accepted_and_stays_unpriced(
 
 
 # ----- review round 1 (PR #505): an unknown or case-variant kind fails closed, never priced as configurable -----
-@pytest.mark.parametrize("kind", ("VAT", "Payroll", "zakat", "e_invoicing", "integration", "", None, 7))
+@pytest.mark.parametrize("kind", ("VAT", "Payroll", "zakat", "e_invoicing", "integration", "", None, 7, ["vat"]))
 @pytest.mark.parametrize("hint", ("configurable", "rigid"))
 def test_unknown_or_case_variant_kind_is_refused(kind, hint):
     r = {"id": f"{kind}:x.sa", "kind": kind, "ref": "x.sa", "status": "uncovered", "match": None}

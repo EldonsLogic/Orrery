@@ -223,11 +223,13 @@ def gaps_section(gap: dict) -> dict:
         counts = {k: sum(1 for r in reqs if r["status"] == k) for k in GAP_STATUSES}
         if sum(counts.values()) != len(reqs):
             raise OwnerApprovalError("OA-012", "gap")
+        if any(r["kind"] not in GAP_KINDS for r in reqs):
+            raise OwnerApprovalError("OA-012", "gap")   # an unknown or misspelt kind is refused, never relabelled (BPL-071)
         blocks = blocks_production(gap)
         rows = []
         for r in reqs:
             if r["status"] != "covered" and len(rows) < MAX_ITEMS * 2:
-                kind = r["kind"] if r["kind"] in GAP_KINDS else "other"
+                kind = r["kind"]
                 rows.append({"kindKey": f"oa.gap.kind.{kind}", "status": r["status"], "statusKey": f"oa.gap.status.{r['status']}",
                              "ref": clean(r.get("ref"), 120), "untrustedText": True})
         return {"id": "gaps", "labelKey": "oa.section.gaps", "counts": counts, "items": rows,

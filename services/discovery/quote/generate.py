@@ -25,6 +25,8 @@ MAX_REQUESTS = 5000
 STATUSES = ("covered", "partial", "uncovered", "not_analysed")
 # statutory areas are rigid-zone (RULES 21, 30): a build for them is never priced as configurable (BPL-071)
 RIGID_KINDS = frozenset({"compliance", "vat", "payroll", "wps"})
+# the gap analysis kinds (DSC-020); any other kind, a case variant included, is refused, never priced (fail closed)
+KINDS = frozenset({"component", "entity", "workflow", "report"}) | RIGID_KINDS
 _LABELS = json.loads(Path(__file__).with_name("labels.json").read_text(encoding="utf-8"))
 _PH = re.compile(r"\{([a-z_]+)\}")
 _ID_LIKE = re.compile(r"^[A-Za-z0-9._:/#\[\]-]{1,200}$")
@@ -174,7 +176,8 @@ def generate_quote(blueprint: Any, gap_report: Any, price_book: Any, *, now: dat
     uncovered_open = {}
     not_analysed = {}   # an area with no capability id yet: never requested, never priced, always blocks (Q-340)
     for r in gap_report["requirements"]:
-        if not isinstance(r, dict) or r.get("status") not in STATUSES:
+        if not isinstance(r, dict) or r.get("status") not in STATUSES \
+                or not isinstance(r.get("kind"), str) or r["kind"] not in KINDS:
             raise QuoteError("QTE-GAP-001", "requirement")
         rid = _id(r.get("id"), "requirement id")
         if r["status"] == "not_analysed":

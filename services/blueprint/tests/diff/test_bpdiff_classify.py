@@ -126,6 +126,10 @@ def test_classification_table(name):
     ("add", "modules/projects/views/*", "config"),
     ("add", "modules/projects/timesheets", "compliance"),
     ("replace", "modules/projects/timesheets", "compliance"),
+    ("add", "modules/projects", "compliance"),      # whole module with billing on: one op, no values
+    ("replace", "modules/projects", "compliance"),
+    ("remove", "modules/projects", "destructive"),
+    ("add", "modules/crm", "access"),               # other modules have no billing: unchanged
     ("replace", "modules/projects/taskStatuses/*/engineStatus", "destructive"),
 ])
 def test_impact_rules(kind, path, expected):
@@ -284,3 +288,14 @@ def test_adding_the_timesheets_block_with_billing_on_is_compliance():
     a["modules"]["projects"].pop("timesheets")
     d = diff(a, b)
     assert "compliance" in {o["impact"] for o in d["ops"]}, [(o["pointer"], o["impact"]) for o in d["ops"]]
+
+
+def test_adding_the_whole_projects_module_with_billing_on_is_compliance():
+    """#396 round-2 fix-check Low 3: one `add` for the whole module may switch billing on."""
+    b = _modules_example()
+    b["modules"]["projects"]["timesheets"].update(enabled=True, billable=True, invoicingComponent="core.sales_invoice")
+    a = json.loads(json.dumps(b))
+    a["modules"].pop("projects")
+    d = diff(a, b)
+    assert {o["impact"] for o in d["ops"]} == {"compliance"}, [(o["pointer"], o["impact"]) for o in d["ops"]]
+    assert d["risk"]["touchesCompliance"] is True

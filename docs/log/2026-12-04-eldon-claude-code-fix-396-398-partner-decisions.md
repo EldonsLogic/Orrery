@@ -16,7 +16,7 @@ Records the partner's decisions of 2026-12-04 on PRs #396, #397 and #398 and fix
 ## Fixes
 - #396: adding or replacing the `timesheets` block is `compliance` (bpdiff classify, diff README rule 2); a task status `engineStatus` change is `destructive` (rule 6); tests added.
 - #397: WEB-037 row restored to the main wording from GOV-078; the example lists a purchase-order component for subcontracting.
-- #398: DSC-023 go-live clause (GOV-089) restored; segment filters get their own value shape; identifier fields allow only is_set and is_not_set; add and change of outbound integration mappings are `compliance`; tests added.
+- #398: DSC-023 go-live clause (GOV-089) restored; segment filters get their own value shape; identifier fields allow only is_set and is_not_set; tests added. Adding or changing an outbound integration mapping stays `config` here (it changes compiler golden files outside this PR); follow-up, see #398 review.
 
 ## Files touched
 See each PR's diff; no file outside the three PRs' existing set plus this log.

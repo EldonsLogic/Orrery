@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import pytest
 
-from auditstore import AuditStoreError, AuditWriteError, FakeAuditStore
+from auditstore import AuditInputError, AuditStoreError, AuditWriteError, FakeAuditStore
 from auditstore.conformance import AuditStoreConformance
 from auditstore.fake import FakeTamperer
 
@@ -27,3 +27,13 @@ def test_injected_write_failure_refuses_and_leaves_no_trace():
 
 def test_errors_share_one_base():
     assert issubclass(AuditWriteError, AuditStoreError)
+
+
+def test_armed_fault_applies_to_exactly_one_append():
+    # A refused append (bad input) still consumes the armed fault, so it never fires on a later call.
+    store = FakeAuditStore()
+    store.fail_next_write()
+    with pytest.raises(AuditInputError):
+        store.append("t-a", {"x": float("nan")})
+    assert store.append("t-b", {"n": 1}).seq == 0
+    assert store.verify("t-b") == 1

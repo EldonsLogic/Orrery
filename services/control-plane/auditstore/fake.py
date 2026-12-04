@@ -30,9 +30,12 @@ class FakeAuditStore:
         anchor). Either way it raises `AuditWriteError` and rolls back, as a real store's transaction must."""
         if point not in ("before_row", "after_row"):
             raise ValueError(f"unknown fault point {point!r}")
-        self._fail_next = point
+        with self._lock:
+            self._fail_next = point
 
     def append(self, tenant_id: str, payload: Mapping[str, Any]) -> AuditEvent:
+        with self._lock:  # an armed fault applies to exactly this call, whatever happens next
+            fault, self._fail_next = self._fail_next, None
         tenant_id = check_tenant_id(tenant_id)
         body = canonical_payload(payload)
         with self._lock:
@@ -41,7 +44,6 @@ class FakeAuditStore:
             count = verify_chain(tenant_id, events, head)
             prev = head[1] if head is not None else GENESIS_HASH
             event = AuditEvent(tenant_id, count, prev, body, event_hash(tenant_id, count, prev, body))
-            fault, self._fail_next = self._fail_next, None
             if fault == "before_row":
                 raise AuditWriteError("the audit write did not complete")
             self._events[tenant_id] = [*events, event]
@@ -85,6 +87,12 @@ class FakeTamperer:
 
     def move(self, from_tenant: str, index: int, to_tenant: str) -> None:
         self._list(to_tenant).append(self._list(from_tenant).pop(index))
+
+    def append_row(self, tenant_id: str, event: AuditEvent) -> None:
+        self._list(tenant_id).append(event)
+
+    def drop_anchor(self, tenant_id: str) -> None:
+        self._store._heads.pop(tenant_id, None)
 
     def fail_next_append(self, point: str) -> None:
         self._store.fail_next_write(point)

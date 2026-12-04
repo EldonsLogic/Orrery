@@ -1,0 +1,34 @@
+# ADR-0084: Model-call 0.4.0, the `redact` transform
+
+Status: Proposed
+Owner: eldon
+Approved by: partner accepted the redact design as the gateway contract ("i agree", sayegh9, PR 494 comment, 2026-12-04); Tier 3 line-by-line review by Eldon (PR 494, 2026-12-04); security review by a different model pending (RULES 42)
+
+## Context
+[ADR-0054](ADR-0054-model-call-contract.md) (Proposed) froze model-call 0.3.0 and said the `redact` transform "is not in 0.3.0; PLT-033 designs it". Q-674 (founder answer, 2026-11-26) says only a deterministic, reviewed step, never a model, may clear a personal-data (PD) tag. PLT-041 builds that step. The change touches [contracts/model-call.md](../../contracts/model-call.md) and its schema, so contracts/README.md rule 2 and RULES 19 require a record. ADR-0054 is also being edited by another open PR (PLT-042), so this is a separate ADR that extends it rather than a second in-place edit of the same file. Review: PR 494 (partner review of 2026-12-04, Medium 1).
+
+## Decision
+1. Contract version 0.4.0 of `model-call` adds `transform: "redact"` to conversation items. The schema accepts `contract_version` `0.3.0` and `0.4.0` side by side; `redact` is valid only under `0.4.0`. The schema `$id` is `urn:platform:contract:model-call:0.4.0`.
+2. A `redact` item must carry `parents` (the source item) and `pd_none`, and must not carry `pd`. Its `source` ends with `redact:<profile id>`; `data_class` and `trust` are unchanged (redacting clears the PD tag only, and redacted output of untrusted content stays untrusted).
+3. Tightening of 0.3.0, a deliberate break allowed while the major is 0: an item with `parents` and `pd_none` now needs `transform: redact`. A 0.3.0 request that relied on the old rule fails the schema with `invalid_request`. A contract test pins this under both versions.
+4. The step is `services/operate/runtime/redact.py`: plain deterministic code, no model, no network, no randomness; it denies by default.
+   - Reviewed per-tool profiles in a read-only registry (`PROFILES`); the caller never supplies a field list. Adding or widening a profile is a Tier 3 change with fixtures.
+   - Typed fields only (number, bool, ISO date, internal reference, closed string set); no arrays; keys outside the profile are not kept.
+   - Every number token in the raw document is scanned, including in dropped fields; anything shaped like an identifier (8 or more digits, phone, IBAN, email, Arabic-Indic and fullwidth digits) refuses the whole item.
+   - The output is rebuilt from a fixed field list and re-checked by the same verifier; any refusal, parse failure or doubt leaves the item PD.
+5. `pd_none` after redaction means "no direct identifier found by a reviewed deterministic step". It does not mean anonymised: a combination of kept fields can still identify a person, and values split across two kept fields are scanned per field. Legal sufficiency under KSA PDPL, UAE PDPL and Egypt Law 151/2020 is UNVERIFIED.
+6. The gateway must treat a `redact` item it cannot verify as PD. The partner accepted this design as the gateway contract and adds a partner-lane plan row for the gateway's own check, including how it gets the reviewed profiles (shared file, or a copy with a parity test). Until then only the fake port in `services/operate/runtime/model_call_fake.py` enforces it.
+
+## Alternatives rejected
+- Edit ADR-0054 in place: it is Proposed and fits, but PLT-042 edits it in parallel; two writers on one file cause a conflict and blur which PR decided what.
+- Let a caller send its own field list: a forged list defeats the review.
+- A model-assisted redactor: Q-674 forbids it; its output cannot be Tier 3 reviewed line by line.
+- Keep 0.3.0 as it was: it allowed `pd_none` on a derived item with no verified step.
+
+## Consequences
+- Callers that need to send derived data without PD use `redact` under 0.4.0 with a reviewed profile; one profile exists (`order_summary.v1`).
+- Known limit (PR 494 Low 4, open for Eldon): the scan refuses real data such as `123456.78` and 8-digit ids or epoch timestamps, so large totals can never be cleared. It fails closed; whether money fields are scanned on the integer part only is a later decision with a large-total fixture.
+- Needed: partner row for gateway-side `redact` verification; ADR-0054 wording about `redact` ("not in 0.3.0") is superseded by this ADR for 0.4.0 and can be updated when PLT-042 lands; security review by a different model.
+
+## Supersedes
+none (extends [ADR-0054](ADR-0054-model-call-contract.md))

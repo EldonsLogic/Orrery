@@ -176,7 +176,7 @@
          "then": {"required": ["error_code"], "properties": {"error_code": {"enum": ["PAY-AMT-002", "PAY-RECON-001", "PAY-DATA-001"]}}}},
         {"if": {"properties": {"type": {"enum": ["payment.webhook_rejected", "payment.reconciliation_mismatch"]}}},
          "else": {"required": ["payment_id", "checkout_id", "links", "amount"], "not": {"required": ["error_code"]}}},
-        {"if": {"properties": {"type": {"enum": ["payment.webhook_rejected", "payment.reconciliation_mismatch", "payment.checkout_created", "payment.checkout_cancelled"]}}},
+        {"if": {"properties": {"type": {"enum": ["payment.webhook_rejected", "payment.reconciliation_mismatch", "payment.checkout_created", "payment.checkout_cancelled", "payment.expired"]}}},
          "else": {"required": ["gateway_payment_ref"]}},
         {"if": {"properties": {"type": {"enum": ["payment.refund_requested", "payment.refunded", "payment.refund_failed"]}}},
          "then": {"required": ["refund_id"]}, "else": {"not": {"required": ["refund_id"]}}},

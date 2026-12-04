@@ -227,3 +227,23 @@ def test_payment_error_codes_are_tied_to_their_event_type(key, field, bad):
     ev = make(key)
     ev["data"] = {**ev["data"], field: bad}
     assert not validate_event(stamp(ev, 1)).ok
+
+
+@pytest.mark.parametrize("key", sorted(payment_types()))
+def test_payment_event_data_is_closed(key):
+    """#393 round 2 Low 4: no payer name or other extra field on the bus."""
+    ev = make(key)
+    assert validate_event(stamp(ev, 1)).ok
+    ev["data"] = {**ev["data"], "payer_name": "Synthetic Payer"}
+    assert not validate_event(stamp(ev, 1)).ok
+    if "amount" in ev["data"]:
+        ev = make(key)
+        ev["data"] = {**ev["data"], "amount": {**ev["data"]["amount"], "note": "x"}}
+        assert not validate_event(stamp(ev, 1)).ok
+
+
+def test_payment_expired_needs_no_gateway_ref():
+    """#393 round 2 Low 8: a session nobody tried to pay has no gateway ref."""
+    ev = make("payment.expired")
+    ev["data"] = {k: v for k, v in ev["data"].items() if k != "gateway_payment_ref"}
+    assert validate_event(stamp(ev, 1)).ok

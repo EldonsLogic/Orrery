@@ -311,3 +311,32 @@ def test_posting_risk_class_is_documented():
     table = (C.parent / "docs" / "security" / "action-policy-table.md").read_text(encoding="utf-8")
     row = next(line for line in table.splitlines() if line.startswith("| AP-PAY-05"))
     assert "R3 exact match" in row and "R4 otherwise" in row and "risk class open" not in row
+
+
+def test_expired_needs_no_gateway_ref_but_capture_does():
+    """#393 round 2 Low 8: a session nobody tried to pay expires with no gateway ref."""
+    ev = load(C / "examples" / "payments-event-expired-no-ref.json")
+    assert ev["type"] == "payment.expired" and "gateway_payment_ref" not in ev
+    assert not errors_for(ev)
+    assert errors_for({**ev, "type": "payment.captured"})
+
+
+def test_error_codes_have_catalog_ids():
+    """#393 round 2 Low 5: every PAY-* code in section 7 has a snake_case catalog id."""
+    text = (C / "connector-payments.md").read_text(encoding="utf-8")
+    section = text.split("## 7. Error codes", 1)[1].split("\n## ", 1)[0]
+    rows = [r for r in section.splitlines() if r.startswith("| `PAY-")]
+    assert rows
+    catalog_id = re.compile(r"^[a-z][a-z0-9_]{2,47}$")
+    ids = set()
+    for r in rows:
+        cells = [c.strip().strip("`") for c in r.strip("|").split("|")]
+        assert catalog_id.match(cells[1]), r
+        ids.add(cells[1])
+    assert len(ids) == len(rows)
+
+
+def test_probe_account_change_is_refused_with_its_own_code():
+    """#393 round 2 Medium 2: a key for another account is a new connection."""
+    text = (C / "connector-payments.md").read_text(encoding="utf-8")
+    assert "| `PAY-CRED-003` |" in text

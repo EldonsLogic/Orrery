@@ -31,7 +31,10 @@ from .draft import DraftingPort, classify_draft, digest, validate_draft
 from .text import clean, injection, per_client, personal_data, scope_hits
 
 SCHEMA_VERSION = "1"
-KINDS = {"compliance", "component", "entity", "workflow", "report"}
+# `vat`, `payroll` and `wps` come from the gap analysis (DSC-020, Q-340); with `compliance` they are rigid-zone (RULES 21,
+# 30): accepted, recorded and refused for drafting whatever the request's `kind_hint` says (BPL-071)
+RIGID_KINDS = frozenset({"compliance", "vat", "payroll", "wps"})
+KINDS = {"component", "entity", "workflow", "report"} | RIGID_KINDS
 LIBRARY_KINDS = {"entity", "workflow", "report"}
 LIBRARY_LEVELS = {"certified", "regulated"}
 RISK_CLASSES = ("plain", "stock", "ledger", "tax", "permission")
@@ -300,7 +303,7 @@ class ComponentRequests:
     @staticmethod
     def _scope_code(kind: str, hint: str, ref: str) -> tuple[str | None, dict]:
         """None (proven plain), a refusal code, or "unproven" (a human must classify). Default is not plain."""
-        if kind == "compliance" or hint == "rigid":
+        if kind in RIGID_KINDS or hint == "rigid":
             return codes.FORBIDDEN_SCOPE, {"why": "rigid_or_compliance", "kind": kind}
         if scope_hits(ref):
             return codes.FORBIDDEN_SCOPE, {"why": "scope_word", "kind": kind}

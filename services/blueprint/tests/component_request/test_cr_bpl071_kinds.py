@@ -17,7 +17,8 @@ def test_statutory_kinds_are_accepted_and_refused_for_drafting(kind, hint):
     assert out["outcome"] == "refused"
     rec = out["request"]
     assert rec["need"]["kind"] == kind and rec["status"] == codes.REFUSED
-    assert rec["refusal"]["code"] == codes.FORBIDDEN_SCOPE and rec["refusal"]["detail"]["why"] == "rigid_or_compliance"
+    assert rec["refusal"]["code"] == codes.FORBIDDEN_SCOPE and rec["refusal"]["route"] == "human_built"
+    assert rec["history"][-1]["detail"] == {"why": "rigid_or_compliance", "kind": kind}
     assert d.briefs == []                                  # the model never saw it
 
 

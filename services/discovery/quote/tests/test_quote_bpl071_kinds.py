@@ -128,3 +128,18 @@ def test_a_gap_report_without_blocks_production_is_still_judged():
     del g["summary"]["blocks_production"], g["summary"]["not_analysed"]
     r = run(g)
     assert r["blocks_production"] is True and r["production_eligible"] is False
+
+
+def test_a_request_for_a_missing_named_component_is_accepted_and_stays_unpriced():
+    """DSC-020 (PR #464) emits a request for an uncovered named component too (Q-403, Q-423); without accepting it the
+    quote refused every Blueprint with a missing component, statutory kinds included. Q-403: no build price is invented."""
+    g = gap([req("component", "ksa.payroll_extra", "uncovered"), req("vat", "vat.sa", "uncovered")])
+    g["component_requests"].append({"request_key": "key-c", "requirement_id": "component:ksa.payroll_extra",
+                                    "kind": "component", "ref": "ksa.payroll_extra", "kind_hint": "configurable"})
+    r = run(g)
+    assert "build:key-c" not in {x["id"] for x in r["lines"]["one_off"]}
+    assert "component:ksa.payroll_extra" in [u["requirement"] for u in r["unpriced"]] and r["complete"] is False
+    g["component_requests"].append(dict(g["component_requests"][-1], request_key="key-d"))   # a second request: refused
+    with pytest.raises(QuoteError) as e:
+        run(g)
+    assert e.value.code == "QTE-GAP-003"

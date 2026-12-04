@@ -1,14 +1,17 @@
 name: Screen PR first-pass review
 
-# QA-025 (ADR-0076 item 22). Deterministic checks (screen-only path allow-list, i18n, tokens)
-# plus a model review by a different model.
-# SECRET: the model step reads the repository secret QA025_REVIEW_API_KEY (Settings > Secrets
-# and variables > Actions). When it is absent the step skips with a visible notice and only the
-# deterministic checks run. The key is never printed or written. Optional repository variable
-# QA025_REVIEW_MODEL picks the model (default in scripts/screen_pr_review.py).
-# Security: trigger is pull_request (no secrets for forks, read-only token). The script is run from
-# the BASE commit, never from PR code, so a PR cannot rewrite its own reviewer. PR text and diff are
-# passed to the model as untrusted data.
+# QA-025 (ADR-0076 item 22). Decides whether a web PR may be Tier 1. The only result that counts is
+# the job output and summary line `tier1=ok|no`. A PR is Tier 1 only when this job ran on its head
+# commit and reported tier1=ok; a green or missing check alone never makes a PR Tier 1.
+# Trust model, read before editing:
+# - On pull_request this workflow FILE is taken from the PR's merge commit, so a same-repo branch can
+#   change it. Any PR touching .github/workflows/ is Tier 3 and never Tier 1, and the qa025-review
+#   environment reviewer must not approve a run for such a PR.
+# - The reviewer SCRIPT is read from the base commit with `git show` into $RUNNER_TEMP (outside the PR
+#   tree) and run with `python3 -I`, so PR code in the tree is never executed.
+# - The key QA025_REVIEW_API_KEY lives in the GitHub Environment `qa025-review` (required reviewer,
+#   dedicated spend-capped key), not in repository secrets. Fork PRs get no secrets: tier1=no.
+# - Optional variable QA025_REVIEW_MODEL picks the model; empty falls back to the script default.
 on:
   pull_request:
     paths:
@@ -25,6 +28,9 @@ jobs:
   first-pass:
     name: screen-pr-first-pass
     runs-on: ubuntu-latest
+    environment: qa025-review
+    outputs:
+      tier1: ${{ steps.review.outputs.tier1 }}
     steps:
       - name: Checkout PR (merge commit, full history)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -32,14 +38,8 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Checkout trusted reviewer script from the base commit
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ github.event.pull_request.base.sha }}
-          path: trusted
-          persist-credentials: false
-
-      - name: Run first-pass review
+      - name: Run first-pass review (script from the base commit)
+        id: review
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
@@ -48,8 +48,18 @@ jobs:
           QA025_REVIEW_API_KEY: ${{ secrets.QA025_REVIEW_API_KEY }}
           QA025_REVIEW_MODEL: ${{ vars.QA025_REVIEW_MODEL }}
         run: |
-          if [ ! -f trusted/scripts/screen_pr_review.py ]; then
-            echo "::notice::scripts/screen_pr_review.py is not on the base branch yet; first-pass review skipped"
-            exit 0
+          script="$RUNNER_TEMP/review.py"
+          if ! git show "$BASE_SHA":scripts/screen_pr_review.py > "$script" 2>/dev/null; then
+            echo "tier1=no" >> "$GITHUB_OUTPUT"
+            printf '## QA-025 first-pass review\n\n**tier1=no**: scripts/screen_pr_review.py is not on the base commit.\n' >> "$GITHUB_STEP_SUMMARY"
+            echo "::error::scripts/screen_pr_review.py is not on the base commit; tier1=no"
+            exit 1
           fi
-          python3 trusted/scripts/screen_pr_review.py --base "$BASE_SHA" --head "$HEAD_SHA" --repo-dir .
+          rc=0
+          python3 -I "$script" --base "$BASE_SHA" --head "$HEAD_SHA" --repo-dir "$GITHUB_WORKSPACE" || rc=$?
+          if ! grep -q '^tier1=' "$GITHUB_OUTPUT"; then
+            echo "tier1=no" >> "$GITHUB_OUTPUT"
+            echo "**tier1=no**: the review script ended without a result." >> "$GITHUB_STEP_SUMMARY"
+            [ "$rc" -ne 0 ] || rc=1
+          fi
+          exit "$rc"

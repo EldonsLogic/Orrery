@@ -3,7 +3,9 @@
 Date: 2026-12-04
 Author: eldon
 Tool and model: claude-code / opus-5.5
-Plan IDs: OPR-022
+Plan IDs: OPR-014
+
+Task row OPR-022 (PR #472) is not on main yet (it is added by #371), so the task trail names OPR-014, the per-tenant memory row the admin calls extend.
 
 ## Summary
 Drafted ADR-0091 (Proposed): the trust boundary for `AdminClaims` used by the memory admin calls in PR #472 (Sam's round-2 point 5), as Eldon decided on 2026-12-04 (own small PR, ADR Proposed).

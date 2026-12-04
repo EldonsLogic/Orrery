@@ -196,6 +196,7 @@ Live coordinator log for the partner lane's G1 finishing sprint (RULES 51), cont
   - #392 re-check result: APPROVE STANDS at 5dfe6ffd (all five points fixed; two Lows: module-map.md:32 ETA list needs UNVERIFIED, GOV-089 to name the tenant approver permission at implementation). Posted comment 7389526830.
   - #368 fix-check result: all four FIXED at 2c5c7c16 (over-cap alert only on an overrunning crossing; fallback never cached, cached replies report the serving tier; PLT-041 redact and PLT-042 ADR-0054 wording rows added; no conflict markers, scope PLT-026 only); 165 tests pass. Posted as comment 7389543252; formal approval waits on the partner's Tier 3 acceptance.
   - #490 round 1 (Gemini 4 Neon high, security class): CHANGES at 022a7d64 (High: scheduleRef required on every check_upgrade contradicts the pin schema and ADR-0071 3.2 founder_rollback; Mediums: floor fail-closed and indexDigest boundary, pinSeq rewind not forbidden, assumption 14 under Changelog and README still 0.4.0, cross-record rules untested, store.md:19 claims check_contracts covers the new schemas). #489 consistent. Posted review CHANGES_REQUESTED. Coordinator 12 hands off at the soft limit, waiting on the partner (#368 Tier 3 acceptance).
+  - Partner (2026-12-04, verbatim): "yes" (#368 Tier 3 acceptance). Eldon had already merged #368 at 2c5c7c16 (2026-12-03 19:32Z), the verified head; acceptance recorded in a comment on #368.
 
 ## Files touched
 - docs/log/2026-11-26-partner-claude-code-partner-g1-sprint.md: this live log.

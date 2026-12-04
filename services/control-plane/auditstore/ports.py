@@ -6,14 +6,26 @@ Contract for every implementation:
 - Append-only. There is no update, delete or truncate operation; an event, once appended, never changes.
 - Tenant-scoped. Each tenant has its own chain starting at seq 0 from `GENESIS_HASH`; the tenant id is inside
   every hash, so an event copied or moved to another tenant breaks both chains. A read returns one tenant only.
-- Hash chain. `event_hash = sha256(domain | tenant_id | seq | prev_hash | payload_json)` (length-prefixed fields),
-  where `payload_json` is the canonical JSON of the payload (sorted keys, no NaN or infinity, UTF-8).
+- Tenant ids are exact strings: no case folding or trimming; `T-A` and `t-a` are different tenants.
+- Hash chain, format `seshna.audit.v1` (provisional until the founders settle it in an ADR before SEC-008):
+  `event_hash = sha256(len8|domain, len8|tenant_id, len8|seq, len8|prev_hash, len8|payload_json)`, each field
+  prefixed by its byte length as 8 bytes big-endian; domain `seshna.audit.v1`; tenant_id and payload_json
+  UTF-8; seq as ASCII decimal; prev_hash as 64 lowercase hex. `payload_json` is Python
+  `json.dumps(sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)`: keys sorted by
+  code point, no whitespace, non-ASCII kept as UTF-8, floats in Python `repr` form. This is not RFC 8785
+  (JCS). `conformance.KNOWN_ANSWERS` pins the bytes; an off-box verifier must reproduce them.
 - Head anchor. The store keeps the tenant's count and head hash apart from the event rows, so removing the
   newest event (which the chain alone cannot show) also fails verification.
 - Fail closed. Bad input raises `AuditInputError`; a write that does not complete raises `AuditWriteError` and
   leaves nothing behind; a gap, reorder, rewrite, foreign event or anchor mismatch raises `AuditIntegrityError`
   from `verify`, `read` and `append` (no append onto a broken chain). Callers refuse the audited change on any
   `AuditStoreError`.
+
+Known limits (for SEC-008): the anchor only stops a writer who cannot also rewrite the anchor; the service role
+or break-glass can rewrite both, so real evidence needs SEC-008's off-box signed head (a `head()` seam on this
+port). An append whose commit outcome is unknown (timeout after the write) is not covered yet; SEC-008 should
+add an idempotency key as `packpublish/ports.py` does. `read` is unpaged and `append` verifies the full chain,
+both O(n) per tenant: fine for the fake, not for a lifetime log.
 """
 from __future__ import annotations
 
@@ -26,6 +38,7 @@ from typing import Any, Mapping, Optional, Protocol, Sequence
 
 GENESIS_HASH = "0" * 64
 MAX_PAYLOAD_BYTES = 64 * 1024
+MAX_INT_BITS = 64 * 8  # integers wider than this are refused on every Python version
 _DOMAIN = b"seshna.audit.v1"
 _TENANT_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}")
 _HASH_RE = re.compile(r"[0-9a-f]{64}")
@@ -85,7 +98,11 @@ def check_tenant_id(tenant_id: object) -> str:
 def _check_json(value: Any, depth: int = 0) -> None:
     if depth > 32:
         raise AuditInputError("payload nests too deeply")
-    if value is None or type(value) in (bool, int, str):
+    if value is None or type(value) in (bool, str):
+        return
+    if type(value) is int:
+        if value.bit_length() > MAX_INT_BITS:
+            raise AuditInputError("payload holds an integer that is too large")
         return
     if type(value) is float:
         if not math.isfinite(value):
@@ -110,8 +127,12 @@ def canonical_payload(payload: object) -> str:
         raise AuditInputError("payload must be a mapping")
     payload = dict(payload)
     _check_json(payload)
-    text = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
-    if len(text.encode("utf-8")) > MAX_PAYLOAD_BYTES:
+    try:
+        text = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
+        size = len(text.encode("utf-8"))  # a lone surrogate raises UnicodeEncodeError here
+    except (ValueError, TypeError, RecursionError) as err:  # UnicodeEncodeError is a ValueError
+        raise AuditInputError("payload cannot be encoded as canonical JSON") from err
+    if size > MAX_PAYLOAD_BYTES:
         raise AuditInputError("payload is too large")
     return text
 

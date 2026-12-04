@@ -23,11 +23,14 @@ class FakeAuditStore:
         self._lock = threading.Lock()
         self._events: dict[str, list[AuditEvent]] = {}
         self._heads: dict[str, tuple[int, str]] = {}  # tenant -> (count, head hash), the anchor
-        self._fail_next = False
+        self._fail_next: str | None = None
 
-    def fail_next_write(self) -> None:
-        """Test hook: the next append raises `AuditWriteError` before anything is stored."""
-        self._fail_next = True
+    def fail_next_write(self, point: str = "before_row") -> None:
+        """Test hook: the next append fails at `point` ("before_row" or "after_row", the row written but not the
+        anchor). Either way it raises `AuditWriteError` and rolls back, as a real store's transaction must."""
+        if point not in ("before_row", "after_row"):
+            raise ValueError(f"unknown fault point {point!r}")
+        self._fail_next = point
 
     def append(self, tenant_id: str, payload: Mapping[str, Any]) -> AuditEvent:
         tenant_id = check_tenant_id(tenant_id)
@@ -38,10 +41,13 @@ class FakeAuditStore:
             count = verify_chain(tenant_id, events, head)
             prev = head[1] if head is not None else GENESIS_HASH
             event = AuditEvent(tenant_id, count, prev, body, event_hash(tenant_id, count, prev, body))
-            if self._fail_next:
-                self._fail_next = False
+            fault, self._fail_next = self._fail_next, None
+            if fault == "before_row":
                 raise AuditWriteError("the audit write did not complete")
             self._events[tenant_id] = [*events, event]
+            if fault == "after_row":
+                self._events[tenant_id] = events  # roll back the row: nothing is left behind
+                raise AuditWriteError("the audit write did not complete")
             self._heads[tenant_id] = (count + 1, event.event_hash)
             return event
 
@@ -79,3 +85,6 @@ class FakeTamperer:
 
     def move(self, from_tenant: str, index: int, to_tenant: str) -> None:
         self._list(to_tenant).append(self._list(from_tenant).pop(index))
+
+    def fail_next_append(self, point: str) -> None:
+        self._store.fail_next_write(point)

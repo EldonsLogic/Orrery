@@ -7,7 +7,8 @@ Standard library only, so it ships with the package. Use it from pytest by subcl
             return MyStore(...), MyTamperer(...)
 
 `make_store` returns a fresh, empty store and a `Tamperer` that edits the store's event storage directly,
-the way an attacker or a bad migration with database access would, without touching the head anchor.
+the way an attacker or a bad migration with database access would, without touching the head anchor. The
+tamperer also injects write faults at the two points a real store can fail mid-append (`WRITE_FAULT_POINTS`).
 """
 from __future__ import annotations
 
@@ -16,11 +17,13 @@ from typing import Callable, Protocol
 
 from .ports import (
     GENESIS_HASH,
+    AuditWriteError,
     AuditEvent,
     AuditInputError,
     AuditIntegrityError,
     AuditStore,
     AuditStoreError,
+    canonical_payload,
     event_hash,
 )
 
@@ -33,6 +36,23 @@ class Tamperer(Protocol):
     def swap(self, tenant_id: str, i: int, j: int) -> None: ...
     def move(self, from_tenant: str, index: int, to_tenant: str) -> None:
         """Remove the event from one tenant's storage and append it, unchanged, to another's."""
+    def fail_next_append(self, point: str) -> None:
+        """Make the next append fail at `point` (one of `WRITE_FAULT_POINTS`), as a crash or I/O error would."""
+
+
+# "before_row": nothing written yet. "after_row": the event row is written, the head anchor not yet.
+WRITE_FAULT_POINTS = ("before_row", "after_row")
+
+# Known-answer vectors for seshna.audit.v1 (see `ports.py`). The off-box verifier must reproduce these bytes.
+# Each: (tenant_id, seq, prev_hash, payload as given, canonical payload_json, event_hash).
+KNOWN_ANSWERS = (
+    ("t-a", 0, GENESIS_HASH, {"b": 1, "a": "x"}, '{"a":"x","b":1}',
+     "75421b5e3c6cc025bebd0e0e2098b72377d08c91e3f27b48871fec711bce4dab"),
+    ("tenant.sa:01", 7, "ab" * 32, {"ملاحظة": "فاتورة ١٢", "amount": 1.5, "z": [True, None], "A": {"y": 2, "x": 1}},
+     '{"A":{"x":1,"y":2},"amount":1.5,"z":[true,null],"ملاحظة":"فاتورة ١٢"}',
+     "52a2048356c110c7cd2f054620be971c2e6d384af59ef130fa7ae7f720542dc8"),
+    ("T-A", 1, "0" * 63 + "1", {}, "{}", "6039c0a2877dc8b973f463d47687ec9cfcee2c6ab5131d29b1aee8c25c698ecf"),
+)
 
 
 def _raises(exc: type[BaseException], fn: Callable[[], object]) -> BaseException:
@@ -150,6 +170,7 @@ class AuditStoreConformance:
             {"x": float("nan")}, {"x": float("inf")},
             {1: "non-string key"}, {"x": object()}, {"x": {1, 2}}, {"x": b"bytes"},
             {"x": "y" * 70_000},
+            {"x": "\ud800"}, {"\udfff": 1}, {"x": 10 ** 5000}, {"x": -(10 ** 5000)},
         )
         for bad in bad_payloads:
             _raises(AuditInputError, lambda bad=bad: store.append("t-a", bad))
@@ -210,6 +231,60 @@ class AuditStoreConformance:
         tamper.remove("t-a", 1)
         assert store.verify("t-b") == 1
         assert store.append("t-b", {"x": 2}).seq == 1
+
+    def test_removed_last_event_refuses_read_and_append_and_stays_broken(self):
+        store, tamper = self._filled()
+        tamper.remove("t-a", 3)
+        _raises(AuditIntegrityError, lambda: store.read("t-a"))
+        _raises(AuditIntegrityError, lambda: store.append("t-a", {"after": "truncate"}))
+        _raises(AuditIntegrityError, lambda: store.verify("t-a"))
+
+    def test_rewritten_last_event_with_valid_link_and_hash_fails_against_head_hash(self):
+        store, tamper = self._filled()
+        old = store.read("t-a")[-1]
+        body = '{"action":"test.event","n":999}'
+        tamper.replace("t-a", old.seq, AuditEvent(old.tenant_id, old.seq, old.prev_hash, body,
+                                                  event_hash(old.tenant_id, old.seq, old.prev_hash, body)))
+        _raises(AuditIntegrityError, lambda: store.verify("t-a"))
+        _raises(AuditIntegrityError, lambda: store.read("t-a"))
+        _raises(AuditIntegrityError, lambda: store.append("t-a", {"after": "rewrite"}))
+
+    # --- write failures: refuse and leave nothing behind ------------------------------------------------
+
+    def test_write_fault_refuses_and_leaves_no_trace(self):
+        for point in WRITE_FAULT_POINTS:
+            store, tamper = self._filled(n=2)
+            before = store.read("t-a")
+            tamper.fail_next_append(point)
+            _raises(AuditWriteError, lambda: store.append("t-a", {"n": "lost"}))
+            assert store.read("t-a") == before, point
+            assert store.verify("t-a") == 2, point
+            nxt = store.append("t-a", {"n": "next"})
+            assert (nxt.seq, nxt.prev_hash) == (2, before[-1].event_hash), point
+            assert store.verify("t-a") == 3, point
+
+    # --- tenant ids are exact ---------------------------------------------------------------------------
+
+    def test_tenant_ids_differing_by_case_or_suffix_are_separate(self):
+        store, _ = self.make_store()
+        store.append("t-a", {"who": "lower"})
+        for other in ("T-A", "t-A", "t-a.", "t-a-1", "t-"):
+            assert store.read(other) == (), other
+            assert store.verify(other) == 0, other
+        assert [e.payload()["who"] for e in store.read("t-a")] == ["lower"]
+
+    # --- pinned hash format (seshna.audit.v1) -----------------------------------------------------------
+
+    def test_known_answer_vectors(self):
+        for tenant, seq, prev, payload, canonical, digest in KNOWN_ANSWERS:
+            assert canonical_payload(payload) == canonical
+            assert event_hash(tenant, seq, prev, canonical) == digest
+
+    def test_store_emits_known_answer_hashes(self):
+        store, _ = self.make_store()
+        tenant, _, _, payload, canonical, digest = KNOWN_ANSWERS[0]
+        event = store.append(tenant, payload)
+        assert (event.payload_json, event.event_hash) == (canonical, digest)
 
     # --- concurrency -----------------------------------------------------------------------------------
 

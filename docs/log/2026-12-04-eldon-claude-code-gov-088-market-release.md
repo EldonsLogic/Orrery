@@ -47,7 +47,7 @@ Agreement basis (RULES 48): partner's written agreement on PR #392, 2026-12-03 (
 
 Exit evidence: G1-2 and G1-5 (GATES.md and the criteria JSON) point the ZATCA sandbox and the ZATCA vendor-certification answer at SA-release-1 and SA-release-2; G3-4 already reads per sold market and is unchanged.
 
-Left out, needs the partner's agreement: CMP-020 (partner, G4, regulation change watcher) depends on CMP-008 (SA release); the exit check now reports it at G4. It is not in the recorded agreement, so it is unchanged.
+Left out, needs the partner's agreement: CMP-020 (partner, G4, regulation change watcher) depends on CMP-008 (SA release); the exit check now reports it at G4. It is not in the recorded agreement, so it is unchanged. CMP-033 (partner, G1, doing: wrap, fork or rebuild the ZATCA app) is ZATCA-only and untagged, so it still blocks G1 for Egypt and Qatar; not in ADR-0076 item 3's list or the recorded agreement, so unchanged; proposal: tag it `Market release: SA`.
 
 ## Files touched
 - docs/PLAN.md: rows above, GOV-088 doing
@@ -57,10 +57,11 @@ Left out, needs the partner's agreement: CMP-020 (partner, G4, regulation change
 - scripts/tests/test_phase_exit_check.py: four tests
 
 ## Checks
+Advisor (Opus, read-only) review: no blocking findings; flagged CMP-033.
 check_docs, check_repo_hygiene, check_plan_independence, scan_secrets PASS; scripts/tests 165 passed.
 
 ## Tokens or cost
 Unknown.
 
 ## Next step
-Partner reviews (Tier 3, line by line); decide CMP-020's dependency on CMP-008; mark GOV-088 done after merge.
+Partner reviews (Tier 3, line by line); decide CMP-020's dependency on CMP-008 and CMP-033's market status; mark GOV-088 done after merge.

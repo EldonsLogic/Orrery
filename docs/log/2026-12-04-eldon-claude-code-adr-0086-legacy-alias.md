@@ -12,10 +12,10 @@ ADR-0086 (still Proposed) now states the frappe legacy alias and when to drop it
 - docs/decisions/ADR-0086-backward-only-step-references-and-canonical-adapter-id.md: decision 3, legacy alias
 
 ## Decisions
-- None, or link to ADR / strategy decision.
+- [ADR-0086](../decisions/ADR-0086-backward-only-step-references-and-canonical-adapter-id.md) (Proposed): the `frappe` legacy alias and its removal condition.
 
 ## Tokens or cost
-Unknown or approximate, if known.
+Unknown.
 
 ## Next step
-None.
+Sam accepts ADR-0086; then drop the legacy alias (BPL-047).

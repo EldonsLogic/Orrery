@@ -20,7 +20,7 @@ Cross-lane: approved by partner (relayed by eldon, 2026-12-04; Sam not yet asked
 - Alias recorded in code; ADR-0086 (Proposed) should state when to drop the legacy id.
 
 ## Tokens or cost
-Unknown or approximate, if known.
+Unknown.
 
 ## Next step
 Add the alias and its removal condition to ADR-0086 (BPL-047). Tier 3: line-by-line review by Eldon.

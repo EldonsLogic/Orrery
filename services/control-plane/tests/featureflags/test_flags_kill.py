@@ -242,3 +242,14 @@ def test_flag_counts_as_money_through_the_pin_alone(w):
     assert code(lambda: w.admin.release_kill(w.fresh("s-1"), "flag", "clear", key=tax)) == "FLG-014"
     p = w.admin.propose(w.fresh("s-1"), "release_kill_flag", "reviewed, clear", key=tax)
     assert w.admin.approve(w.fresh("s-2"), p.proposal_id).approved_by == "s-2"
+
+
+def test_pin_categories_is_all_or_nothing(w):
+    """Review 498 item 17: one refused entry must leave the other flag unpinned."""
+    new = "tax.unpinned_new_flag"
+    assert w.store.pinned_category(new) is None
+    with pytest.raises(FlagError) as e:
+        w.store.pin_categories({new: "rollout", MONEY: "rollout"})
+    assert e.value.code == "FLG-001"
+    assert w.store.pinned_category(new) is None
+    assert w.store.pinned_category(MONEY) == "money"

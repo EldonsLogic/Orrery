@@ -25,7 +25,7 @@ def _valid_name_group(group) -> bool:
 
 
 def check_report(report, source_rows, *, allow_name_groups: bool = False, bounded_fn=None, canonical_fn=None, fail_fn=None):
-    """Consume DSC-019 v1 without adopting suggestions or dropping quarantine.
+    """Consume DSC-019 v2 without adopting suggestions or dropping quarantine.
 
     Matching row multisets detect a report reused for different data, including
     missing quarantined rows. When allow_name_groups is True, unblocked PRE-801/
@@ -37,7 +37,7 @@ def check_report(report, source_rows, *, allow_name_groups: bool = False, bounde
             report = json_loads_decimal(report)
         required = {"version", "summary", "counts", "findings", "accepted", "quarantine", "owner_review", "held", "name_groups"}
         if (not isinstance(report, dict) or set(report) != required
-                or type(report["version"]) is not int or report["version"] != 1):
+                or type(report["version"]) is not int or report["version"] != 2):
             fail_fn("IMP-REPORT")
         bounded_fn(report)
         for key in ("findings", "accepted", "quarantine", "owner_review", "held"):
@@ -109,7 +109,7 @@ def verify_upstream(datasets, meta, *, bounded_fn, canonical_fn, fail_fn):
                 if len(raw) > MAX_PREVALIDATION_ROWS:
                     fail_fn("IMP-LIMIT")
                 config = {"required": {"*": []}, "fields": {"date": "posting_date", **mappings.get(entity, {})},
-                          "max_rows": MAX_PREVALIDATION_ROWS}
+                          "max_rows": MAX_PREVALIDATION_ROWS, "base_currency": meta["currency"]}
                 # Upper-bound pairwise edit-distance work before the upstream API
                 # allocates groups/findings. Raw name lengths are conservative.
                 work = 0

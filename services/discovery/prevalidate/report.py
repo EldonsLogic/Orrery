@@ -22,7 +22,7 @@ from .config import load_config
 from .duplicates import group_duplicates
 from .errors import PrevalidationError
 
-VERSION = 1
+VERSION = 2
 
 
 @dataclass

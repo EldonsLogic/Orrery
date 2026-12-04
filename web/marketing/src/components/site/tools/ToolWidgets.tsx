@@ -7,7 +7,7 @@ import { calcEndOfService, type EosbReason } from '../../../site/tools/eosb';
 import { formatMinor, parseMinor, parseRateBp, parseWhole } from '../../../site/tools/money';
 import { assess, itemsFor, type DatedMilestone, type ItemId, type ReadinessCountry } from '../../../site/tools/readiness';
 import { calcVat, type VatMode } from '../../../site/tools/vat';
-import { calcZakat } from '../../../site/tools/zakat';
+import { calcZakat, type YearBasis } from '../../../site/tools/zakat';
 import { VAT } from '../../../site/tools/rules';
 import { Choice, NumberField, Result, Rows } from './fields';
 
@@ -91,12 +91,14 @@ export function ZakatWidget({ copy, common }: { copy: ZakatCopy; common: CommonC
   const [ded, setDed] = useState('');
   const [profit, setProfit] = useState('');
   const [share, setShare] = useState('100');
+  const [basis, setBasis] = useState<YearBasis>('hijri');
   const a = check(add, parseMinor, common.invalidAmount);
   const d = check(ded, parseMinor, common.invalidAmount);
   const p = check(profit, parseMinor, common.invalidAmount);
   const s = check(share, parseRateBp, common.invalidRate);
-  const res = useMemo(() => (a.value !== null && p.value !== null && s.value !== null
-    ? calcZakat({ additionsMinor: a.value, deductionsMinor: d.value ?? 0n, adjustedProfitMinor: p.value, ownerShareBp: s.value }) : null), [a.value, d.value, p.value, s.value]);
+  // An invalid deductions entry must not read as zero: it would show a higher figure beside the field error. Empty still means zero.
+  const res = useMemo(() => (a.value !== null && p.value !== null && s.value !== null && !d.error
+    ? calcZakat({ additionsMinor: a.value, deductionsMinor: d.value ?? 0n, adjustedProfitMinor: p.value, ownerShareBp: s.value, yearBasis: basis }) : null), [a.value, d.value, d.error, p.value, s.value, basis]);
   return (
     <div className="t-grid">
       <form className="t-card" onSubmit={(e) => e.preventDefault()} noValidate aria-label={common.inputsTitle}>
@@ -104,7 +106,8 @@ export function ZakatWidget({ copy, common }: { copy: ZakatCopy; common: CommonC
         <NumberField id="z-ded" label={`${copy.deductionsLabel} (SAR)`} hint={copy.deductionsHint} value={ded} onChange={setDed} error={d.error} optional optionalLabel={common.optional} />
         <NumberField id="z-profit" label={`${copy.profitLabel} (SAR)`} hint={copy.profitHint} value={profit} onChange={setProfit} error={p.error} />
         <NumberField id="z-share" label={copy.shareLabel} hint={copy.shareHint} value={share} onChange={setShare} error={s.error} />
-        <button type="button" className="s-btn s-btn-secondary" onClick={() => { setAdd(''); setDed(''); setProfit(''); setShare('100'); }}>{common.reset}</button>
+        <Choice name="z-year" legend={copy.yearLabel} value={basis} onChange={setBasis} options={[{ value: 'hijri', label: copy.years.hijri }, { value: 'gregorian', label: copy.years.gregorian }]} />
+        <button type="button" className="s-btn s-btn-secondary" onClick={() => { setAdd(''); setDed(''); setProfit(''); setShare('100'); setBasis('hijri'); }}>{common.reset}</button>
       </form>
       <Result title={common.resultTitle}>
         {res ? (<>

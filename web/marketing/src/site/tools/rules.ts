@@ -30,7 +30,10 @@ export const EOSB = {
 export type EosbCountry = keyof typeof EOSB;
 
 export const ZAKAT = {
-  rateBp: 250, // 2.5%
+  rateBp: 250, // 2.5% for a Hijri year
+  // A Gregorian year is longer than a Hijri year, so the rate is scaled by days: 2.5% x 365/354 (about 2.57%). The exact
+  // ZATCA and KPMG figures were read in secondary sources and are UNVERIFIED; checked at the accountant sign-off.
+  gregorianDays: 365n, hijriDays: 354n,
   source: { ref: 'ZATCA, Zakat implementing regulations', url: 'https://zatca.gov.sa/en/RulesRegulations/Documents/ZAKAT%20COLLECTION.pdf', confidence: 'recheck', checkedOn: CHECKED_ON } as Source,
   // The base layout (additions less deductions, never below adjusted net profit) is a simplification we chose.
   baseModel: { ref: 'Seshna estimate layout', url: '', confidence: 'assumption', checkedOn: CHECKED_ON } as Source,

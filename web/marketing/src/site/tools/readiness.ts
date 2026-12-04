@@ -4,8 +4,8 @@ export type ReadinessCountry = 'SA' | 'AE' | 'EG' | 'QA';
 export type ItemId = 'taxIds' | 'numbering' | 'structured' | 'provider' | 'testing' | 'owner';
 export type MilestoneState = 'passed' | 'upcoming' | 'today';
 export interface DatedMilestone { id: string; date: string; kind: Milestone['kind']; state: MilestoneState; daysAway: number }
-/** none_published: no mandate found. band_not_listed: revenue below every published SA wave band. */
-export type Applicability = 'in_force' | 'dated' | 'none_published' | 'band_not_listed';
+/** none_published: no mandate found. band_not_listed: revenue below every published SA wave band. earlier_waves: revenue above the Wave 24 line, where earlier waves covered larger firms, so no single date is shown. */
+export type Applicability = 'in_force' | 'dated' | 'none_published' | 'band_not_listed' | 'earlier_waves';
 export interface Obligation { applicability: Applicability; milestones: DatedMilestone[] }
 export interface Readiness { obligation: Obligation; items: ItemId[]; checked: number; total: number; percent: number; band: 'early' | 'partway' | 'ready' }
 
@@ -24,7 +24,7 @@ export function obligationFor(country: ReadinessCountry, revenueMinor: bigint | 
     case 'SA': {
       const r = EINVOICE.SA;
       if (revenueMinor === null) return { applicability: 'dated', milestones: [] };
-      if (revenueMinor > r.thresholdWave24Minor) return dated([r.wave24]);
+      if (revenueMinor > r.thresholdWave24Minor) return { applicability: 'earlier_waves', milestones: [] };
       if (revenueMinor > r.thresholdWave25Minor) return dated([r.wave25]);
       return { applicability: 'band_not_listed', milestones: [] };
     }

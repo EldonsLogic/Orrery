@@ -113,6 +113,11 @@ describe('zakat estimate', () => {
     const r = z('1000000', '400000', '100000');
     expect([d(r.baseMinor), d(r.zakatMinor), r.floorApplied]).toEqual(['700000.00', '17500.00', false]);
   });
+  it('scales the rate by 365/354 for a Gregorian year', () => {
+    const r = calcZakat({ additionsMinor: m('1000000'), deductionsMinor: m('400000'), adjustedProfitMinor: m('100000'), ownerShareBp: 10000, yearBasis: 'gregorian' });
+    expect(d(r.zakatMinor)).toBe('18043.79'); // 700000 x 2.5% x 365/354
+    expect(d(calcZakat({ additionsMinor: m('1000000'), deductionsMinor: m('400000'), adjustedProfitMinor: m('100000'), ownerShareBp: 10000, yearBasis: 'hijri' }).zakatMinor)).toBe('17500.00');
+  });
   it('never lets the base fall below adjusted net profit', () => {
     const r = z('0', '500000', '100000');
     expect([d(r.baseMinor), d(r.zakatMinor), r.floorApplied]).toEqual(['100000.00', '2500.00', true]);
@@ -130,11 +135,12 @@ describe('zakat estimate', () => {
 describe('e-invoicing readiness', () => {
   const today = '2026-12-03';
   it('Saudi Arabia: wave by revenue band', () => {
-    const big = obligationFor('SA', m('500000'), today);
-    expect(big.milestones).toMatchObject([{ id: 'wave24', date: '2026-06-30', state: 'passed' }]);
+    // Above the Wave 24 line larger firms were in earlier waves: no Wave 24 date is shown.
+    expect(obligationFor('SA', m('500000'), today)).toEqual({ applicability: 'earlier_waves', milestones: [] });
     const mid = obligationFor('SA', m('200000'), today);
     expect(mid.milestones).toMatchObject([{ id: 'wave25', date: '2027-02-01', state: 'upcoming', daysAway: 60 }]);
     expect(obligationFor('SA', m('375000'), today).milestones[0].id).toBe('wave25'); // threshold is "above"
+    expect(obligationFor('SA', m('375000.01'), today).applicability).toBe('earlier_waves');
     expect(obligationFor('SA', m('187500'), today).applicability).toBe('band_not_listed');
     expect(obligationFor('SA', null, today)).toEqual({ applicability: 'dated', milestones: [] });
   });

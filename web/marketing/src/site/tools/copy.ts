@@ -30,7 +30,7 @@ export interface EosbCopy extends ToolBase {
 }
 export interface ZakatCopy extends ToolBase {
   additionsLabel: string; additionsHint: string; deductionsLabel: string; deductionsHint: string; profitLabel: string; profitHint: string;
-  shareLabel: string; shareHint: string; base: string; zakatable: string; zakat: string; floorApplied: string;
+  shareLabel: string; shareHint: string; yearLabel: string; years: { hijri: string; gregorian: string }; base: string; zakatable: string; zakat: string; floorApplied: string;
   ruleRows: { rate: string; rateValue: string; layout: string; layoutValue: string; owners: string; ownersValue: string };
 }
 export interface ReadinessCopy extends ToolBase {
@@ -39,7 +39,7 @@ export interface ReadinessCopy extends ToolBase {
   scoreLabel: string; scoreValue: string; bands: { early: string; partway: string; ready: string }; datesTitle: string;
   kinds: { integrate: string; appoint: string; implement: string; inForce: string };
   states: { passed: string; upcoming: string; today: string }; needRevenue: string;
-  applicability: { in_force: string; none_published: string; band_not_listed: string };
+  applicability: { in_force: string; none_published: string; band_not_listed: string; earlier_waves: string };
   noteSA: string; noteAE: string; todayNote: string;
   ruleRows: { SA1: string; SA2: string; AE1: string; AE2: string; EG: string; QA: string; values: { SA1: string; SA2: string; AE1: string; AE2: string; EG: string; QA: string } };
 }

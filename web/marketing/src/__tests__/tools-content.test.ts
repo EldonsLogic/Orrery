@@ -60,7 +60,8 @@ describe('tools and integrations copy', () => {
     expect(e.eosb.ruleRows.values.AE2).toBe(`${EOSB.AE.laterTierDays} days`);
     expect(e.eosb.ruleRows.values.AE4).toBe('2 years of wage');
     expect(EOSB.AE.capMonths).toBe(24);
-    expect(e.zakat.ruleRows.rateValue).toBe(`${ZAKAT.rateBp / 100}%`);
+    expect(e.zakat.ruleRows.rateValue).toContain(`${ZAKAT.rateBp / 100}%`);
+    expect(e.zakat.ruleRows.rateValue).toContain(`${ZAKAT.gregorianDays}/${ZAKAT.hijriDays}`);
     expect(e.readiness.ruleRows.values.SA1).toContain(EINVOICE.SA.wave24.date.slice(0, 4));
     expect(e.readiness.ruleRows.values.SA2).toContain('1 February 2027');
     expect(EINVOICE.SA.wave25.date).toBe('2027-02-01');

@@ -10,13 +10,14 @@ Re-ran the glyph check (Arabic-Indic digits, tnum, riyal sign) with fontTools on
 
 ## Files touched
 - docs/brand/font-glyph-check.md: new, results and method
+- docs/open-questions.md: Q-119 row, update appended (marked as superseding, with tracked item)
 - docs/log/2026-12-04-eldon-claude-code-brd-011-glyph-check.md: this log
 
 ## Decisions
-- None. Arial stays an open founder decision. docs/open-questions.md not edited, to avoid a conflict with #320 and #366, which both edit it.
+- Q-119 (print-format fonts), option A: drop Arial, bundle Cairo and Readex Pro for PDFs, write the riyal as text "SAR". Source: Eldon's choice of option A as relayed by the coordinator session on 2026-12-04; there is no primary message in the repo. Recorded in `docs/open-questions.md` (Q-119 row, append only). An earlier version of this log said no decision was made; that was written before the answer came and is corrected here.
 
 ## Tokens or cost
 Small.
 
 ## Next step
-Eldon decides Arial. Merge #320 or #366, then close BRD-011.
+Merge #320 or #366, then close BRD-011. The print-format font stack change (ERP-007, ERP-016; its test still expects Alexandria and Arial) is a later row. Check U+20C1 on unicode.org and fix U+20C3 in #320's files.

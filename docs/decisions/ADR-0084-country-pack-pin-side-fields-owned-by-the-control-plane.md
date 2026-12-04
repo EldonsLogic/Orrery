@@ -25,7 +25,7 @@ Approved by: pending (Tier 3: contract and security review, line by line; the ot
 - Easier: CMP-053 and CMP-054 build against fixed formats; CMP-044's `PinSource` fake can be checked against the schemas.
 - Harder: any later change to these formats is a contract version bump with security review.
 - `scripts/check_contracts.py` now pairs the registry row, floor and change record example globs with their schemas.
-- Open: whether `PinSource` should also return the floor's `indexDigest` so the loader refuses `index_equivocation` on a mismatch; this ADR keeps ADR-0071's shape and verifies the digest at write time (assumption 14). Who may call the scheduler is enforced in CMP-053, not here. UNVERIFIED: how SEC-008 records a service actor (same as ADR-0071).
+- Decided (Eldon, chat, 2026-12-04): `PinSource` also returns the floor's `indexDigest`, so the loader refuses `index_equivocation` when the index it verified at `minIndexSeq` has another digest; a missing value refuses `registry_unavailable`. The digest is still verified at write time (assumption 14). This changes the `PinSource` shape of ADR-0071 (Proposed); the wording change in ADR-0071 is proposed in Q-755 and agreed with Sam before it lands. Who may call the scheduler is enforced in CMP-053, not here. UNVERIFIED: how SEC-008 records a service actor (same as ADR-0071).
 
 ## Supersedes
 none

@@ -67,6 +67,14 @@ def main():
         for ex in matches:
             if validator.is_valid(json.loads(ex.read_text(encoding="utf-8"))):
                 errors.append(f"{ex.relative_to(ROOT)}: invalid example unexpectedly validates")
+    # Q-755: PinSource returns the floor's indexDigest and the loader refuses index_equivocation; the floor schema and
+    # the store doc must both say so (a drift back to "minIndexSeq only" fails here).
+    floor_rules = " ".join(json.loads((C / "country-pack-floor.schema.json").read_text(encoding="utf-8")).get("x-validator-rules", []))
+    store_doc = (C / "country-pack-store.md").read_text(encoding="utf-8")
+    if "PinSource returns minIndexSeq and indexDigest" not in floor_rules or "index_equivocation" not in floor_rules:
+        errors.append("country-pack-floor.schema.json: x-validator-rules must say PinSource returns minIndexSeq and indexDigest and the loader refuses index_equivocation")
+    if "`{siteClass, pin, minIndexSeq, indexDigest, cohort}`" not in store_doc:
+        errors.append("country-pack-store.md: PinSource result must be {siteClass, pin, minIndexSeq, indexDigest, cohort}")
     for e in errors:
         print(e)
     print(f"Contracts OK ({len(schemas)} schemas)" if not errors else f"Contracts FAILED ({len(errors)})")

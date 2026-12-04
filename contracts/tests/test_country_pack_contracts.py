@@ -267,6 +267,39 @@ def floor_rule_errors(old, new, newest_index_seq):
     return errs
 
 
+PIN_SOURCE_KEYS = {"siteClass", "pin", "minIndexSeq", "indexDigest", "cohort"}
+
+
+def pin_source_result_errors(result):
+    """PinSource result shape (ADR-0071 1.10, 3.1 as amended by Q-755): exactly {siteClass, pin, minIndexSeq,
+    indexDigest, cohort}. A store-pinned load with a missing or malformed floor value refuses registry_unavailable
+    (fail closed; the loader never defaults minIndexSeq or indexDigest)."""
+    errs = []
+    if not isinstance(result, dict) or set(result) != PIN_SOURCE_KEYS:
+        return ["registry_unavailable"]
+    if not isinstance(result["minIndexSeq"], int) or isinstance(result["minIndexSeq"], bool) or result["minIndexSeq"] < 1:
+        errs.append("registry_unavailable")
+    d = result["indexDigest"]
+    if not (isinstance(d, str) and len(d) == 71 and d.startswith("sha256:")
+            and all(c in "0123456789abcdef" for c in d[7:])):
+        errs.append("registry_unavailable")
+    return errs
+
+
+def loader_floor_errors(result, verified_index_digests):
+    """Loader-side check of the floor (reference for CMP-043/CMP-044). verified_index_digests maps indexSeq to the
+    digest of the payload of the index the loader itself verified on the signed chain. If the loader holds an index at
+    minIndexSeq and its digest differs from the registry's indexDigest, refuse index_equivocation (the store and the
+    registry disagree about which index is the floor). A missing PinSource value fails closed first."""
+    errs = pin_source_result_errors(result)
+    if errs:
+        return errs
+    seen = verified_index_digests.get(result["minIndexSeq"])
+    if seen is not None and seen != result["indexDigest"]:
+        errs.append("index_equivocation")
+    return errs
+
+
 def test_row_names_current_pin_only():
     row = load(C / "examples" / "country-pack-registry-row-sa-production-canary.json")
     pin = load(C / "examples" / "country-pack-pin-store-upgrade.json")
@@ -358,3 +391,39 @@ def test_check_contracts_script_covers_new_example_globs():
     for kind in ("change-record", "registry-row", "floor"):
         assert f"examples/country-pack-{kind}-*.json" in src
         assert f"examples/invalid/country-pack-{kind}-*.json" in src
+
+
+def _pin_source(floor):
+    return {"siteClass": "production", "pin": {}, "cohort": "general",
+            "minIndexSeq": floor["minIndexSeq"], "indexDigest": floor["indexDigest"]}
+
+
+def test_pin_source_returns_floor_index_digest_and_loader_refuses_equivocation():
+    floor = load(C / "examples" / "country-pack-floor-sa-production.json")
+    res = _pin_source(floor)
+    chain = {floor["minIndexSeq"]: floor["indexDigest"], floor["minIndexSeq"] + 1: "sha256:" + "c" * 64}
+    assert loader_floor_errors(res, chain) == []
+    # the store's index at the floor differs from the registry's digest
+    assert loader_floor_errors(res, {floor["minIndexSeq"]: "sha256:" + "b" * 64}) == ["index_equivocation"]
+    # a higher index only: nothing at the floor to compare, no refusal here (chain walk checks it)
+    assert loader_floor_errors(res, {floor["minIndexSeq"] + 1: "sha256:" + "c" * 64}) == []
+
+
+def test_pin_source_missing_or_bad_floor_values_fail_closed():
+    floor = load(C / "examples" / "country-pack-floor-sa-production.json")
+    res = _pin_source(floor)
+    for bad in ({k: v for k, v in res.items() if k != "indexDigest"},
+                dict(res, indexDigest="sha256:xyz"), dict(res, indexDigest=None),
+                dict(res, minIndexSeq=0), dict(res, minIndexSeq=True),
+                dict(res, extra=1), None, {}):
+        assert loader_floor_errors(bad, {}) == ["registry_unavailable"] or \
+            loader_floor_errors(bad, {}) == ["registry_unavailable"] * 2
+
+
+def test_floor_documents_say_pin_source_returns_index_digest():
+    floor_schema = json.loads((C / "country-pack-floor.schema.json").read_text(encoding="utf-8"))
+    rules = " ".join(floor_schema["x-validator-rules"])
+    assert "PinSource returns minIndexSeq and indexDigest" in rules and "index_equivocation" in rules
+    doc = (C / "country-pack-store.md").read_text(encoding="utf-8")
+    assert "`{siteClass, pin, minIndexSeq, indexDigest, cohort}`" in doc
+    assert "Open for review: whether `PinSource` should also return" not in doc

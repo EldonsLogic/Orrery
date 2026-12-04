@@ -12,7 +12,6 @@ import { APP_URL, SITE_PUBLIC } from '../../site/config';
 import { buildMenu } from '../../site/menu';
 import { organizationLd, pathFor } from '../../site/seo';
 import { getT } from '../../site/translator';
-import '../../styles/fonts.generated.css';
 import '../../styles/tokens.generated.css';
 import '../../styles/tokens.proposed.generated.css';
 import '../../styles/site-base.css';
@@ -53,6 +52,8 @@ export default async function LocaleLayout({ children, params }: { children: Rea
   return (
     <html lang={locale} dir={directionOf(locale)} suppressHydrationWarning>
       <head>
+        {/* Self-hosted Cairo and Readex Pro faces (WEB-036); copied to /fonts/ by scripts/copy-tokens.mjs. */}
+        <link rel="stylesheet" href="/fonts/fonts.css" />
         {!SITE_PUBLIC && <meta name="robots" content="noindex,nofollow" />}
         {/* Apply a saved light/dark choice before first paint, so the page never flashes the other theme. */}
         <script dangerouslySetInnerHTML={{ __html: "try{var t=localStorage.getItem('seshna-theme');if(t==='light'||t==='dark')document.documentElement.setAttribute('data-theme',t)}catch(e){}" }} />

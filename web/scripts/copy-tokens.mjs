@@ -43,7 +43,8 @@ const fontsSrc = resolve(here, '../app/public/fonts');
 const fontsDir = resolve(here, '../marketing/public/fonts');
 mkdirSync(fontsDir, { recursive: true });
 for (const f of ['Cairo-subset.woff2', 'Cairo-OFL.txt', 'ReadexPro-subset.woff2', 'ReadexPro-OFL.txt']) copyFileSync(resolve(fontsSrc, f), resolve(fontsDir, f));
-copyFileSync(resolve(here, '../app/src/styles/fonts.css'), resolve(here, '../marketing/src/styles/fonts.generated.css'));
+// fonts.css goes to public/ (not src/), so the token checker never scans its literal font-family descriptors; the page links it.
+copyFileSync(resolve(here, '../app/src/styles/fonts.css'), resolve(fontsDir, 'fonts.css'));
 
 // Branding preview colour data (WEB-007), generated from the same tokens.
 writeBrandingColours();

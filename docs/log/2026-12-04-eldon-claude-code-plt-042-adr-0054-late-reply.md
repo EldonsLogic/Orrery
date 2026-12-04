@@ -13,7 +13,7 @@ PLT-042: ADR-0054 decision 4 now lists a late reply separately: hold stays relea
 - docs/PLAN.md: PLT-042 done
 
 ## Decisions
-- None, or link to ADR / strategy decision.
+- ADR-0054 decision 4: a late reply is listed separately; its hold stays released and its cost is committed and metered as an overrun, not under committed reservations.
 
 ## Tokens or cost
 Unknown.

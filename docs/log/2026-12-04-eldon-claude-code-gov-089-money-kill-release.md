@@ -22,7 +22,7 @@ Releasing a tenant kill or a kill on a `money` flag now needs a proposer and a d
 - One configured role (`restricted_role`) serves both the flag and the tenant level; the row names two role names. Flagged in the security note, not decided.
 
 ## Tests
-- `python -m pytest services/control-plane/tests -q` (Python 3.12, pytest via uv): 499 passed.
+- `python -m pytest services/control-plane/tests -q` (Python 3.12, pytest via uv): 501 passed (after the Opus re-check added a clean epoch-void test).
 
 ## Tokens or cost
 Unknown.

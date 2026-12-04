@@ -134,6 +134,19 @@ def test_release_proposal_fails_closed(w, level, kw, kind):
     assert code(lambda: w.admin.propose(w.customer(), kind, "clear", **kw)) == "FLG-010"
 
 
+@pytest.mark.parametrize("level,kw,kind", [
+    ("flag", {"key": MONEY}, "release_kill_flag"),
+    ("tenant", {"tenant_id": "t-a"}, "release_kill_tenant"),
+])
+def test_unused_release_proposal_is_void_after_any_kill_change(w, level, kw, kind):
+    w.admin.engage_kill(w.staff(), level, "incident", **kw)
+    p = w.admin.propose(w.fresh("s-1"), kind, "reviewed, clear", **kw)
+    w.admin.engage_kill(w.staff(), "tenant", "other incident", tenant_id="t-b")  # bumps the epoch
+    assert code(lambda: w.admin.approve(w.fresh("s-2"), p.proposal_id)) == "FLG-015"
+    k = w.store.kill_state()
+    assert (MONEY in k.flags) if level == "flag" else ("t-a" in k.tenants)
+
+
 def test_flag_release_proposal_only_for_money_flags(w):
     w.admin.engage_kill(w.staff(), "flag", "incident", key=K)
     assert code(lambda: w.admin.propose(w.fresh("s-1"), "release_kill_flag", "clear", key=K)) == "FLG-003"

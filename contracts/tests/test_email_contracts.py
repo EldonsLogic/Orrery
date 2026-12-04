@@ -51,7 +51,15 @@ EXPECTED = {
     "event-unverified-webhook": ("const", "signatureVerified", "EML-001"),
     "marketing-bad-unsubscribe-post": ("const", "listUnsubscribePost", "EML-006"),
     "marketing-by-agent": ("const", "origin", None),
-    "marketing-http-unsubscribe": ("pattern", "listUnsubscribe", "EML-006"),
+    "marketing-http-unsubscribe": ("pattern", "listUnsubscribeHost", "EML-006"),
+    "marketing-unsubscribe-token-in-request": ("additionalProperties", "listUnsubscribe", None),
+    "send-param-crlf": ("pattern", "params", "EML-009"),
+    "send-no-template-hash": ("required", "templateHash", "EML-017"),
+    "transactional-account-notice": ("enum", "noticeType", None),
+    "capability-tracking-beyond-support": ("const", "opens", None),
+    "suppression-manual-lift-as-contact": ("pattern", "liftedBy", None),
+    "suppression-hard-bounce-lifted-by-contact": ("pattern", "liftedBy", None),
+    "suppression-no-hash-key-id": ("required", "addressHashKeyId", None),
     "marketing-no-body-link": ("const", "bodyUnsubscribeLink", "EML-006"),
     "marketing-no-unsubscribe-headers": ("required", "headers", "EML-006"),
     "marketing-null-approval": ("type", "approvalId", None),
@@ -130,7 +138,7 @@ def test_versions_agree():
 
 def test_error_codes_in_catalog():
     catalog = set(re.findall(r"^\| `(EML-\d{3})` \|", DOC, re.M))
-    assert len(catalog) == 16
+    assert len(catalog) == 18
     used = {code for _, _, code in EXPECTED.values() if code}
     assert used <= catalog
     assert set(re.findall(r"EML-\d{3}", json.dumps(SCHEMA["x-validator-rules"]))) <= catalog
@@ -183,7 +191,7 @@ def test_marketing_examples_carry_rfc8058_headers():
         o = load(p)
         if o["kind"] == "send_request" and o["purpose"] == "marketing":
             assert o["headers"]["listUnsubscribePost"] == "List-Unsubscribe=One-Click"
-            assert o["headers"]["listUnsubscribe"].startswith("https://")
+            assert set(o["headers"]) >= {"listUnsubscribeHost"} and "listUnsubscribe" not in o["headers"]
             assert o["origin"] == "human" and o["approvalId"]
 
 
@@ -197,3 +205,40 @@ def test_event_types_registered_and_listed():
     registered = {k for k in types["types"] if k.startswith("email.")}
     assert set(SCHEMA["x-event-types"]) == listed == registered == named
     assert "email" in types["reserved_domains"]
+
+
+def test_send_pins_the_template_revision_inside_the_payload_hash():
+    """#409 High 1: templateVersion and templateHash are required and covered by payloadHash."""
+    req = SCHEMA["$defs"]["sendRequest"]["required"]
+    assert {"templateVersion", "templateHash"} <= set(req)
+    assert not {"templateVersion", "templateHash"} & set(HASH_EXCLUDED)
+    assert any("EML-017" in r and "templateHash" in r for r in SCHEMA["x-validator-rules"])
+
+
+@pytest.mark.parametrize("bad", ["Ahmed\r\nBcc: x", "a\x00b", "line\u2028sep", "tab\there", "c1\x85"])
+def test_params_refuse_control_characters(bad):
+    """#409 Medium 6: no CR, LF or other control characters in params."""
+    obj = load(C / "examples" / "connector-email-send-transactional-invoice.json")
+    obj["params"] = [bad]
+    assert any(e.validator == "pattern" for e in sub_errors(obj))
+
+
+@pytest.mark.parametrize("needle", [
+    "template category equals purpose",
+    "party is contactRef",
+    "reason, scope and addressHash equal the superseded entry",
+    "predates the contact's latest granted consent",
+    "sendRef is a send on the same connection",
+    "minted per recipient at execution",
+    "never in a header",
+    "clicks",
+    "replyToRef",
+])
+def test_validator_rules_cover_review_findings(needle):
+    assert any(needle in r for r in SCHEMA["x-validator-rules"]), needle
+
+
+def test_rules_stand_without_the_unmerged_contracts():
+    """#409 Medium 8: consent and staged-secret rules are stated in this contract, not only by link."""
+    assert "### 6.1 Consent record (normative here)" in DOC
+    assert "normative here" in DOC.split("## 3.", 1)[1].split("## 4.", 1)[0]

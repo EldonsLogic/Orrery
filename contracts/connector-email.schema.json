@@ -8,7 +8,7 @@
   "x-validator-rules": [
     "tenantId is set by the platform from the verified connection binding (webhooks: from the endpoint id in the URL path, then the verified signature), never from payload text (section 8)",
     "the tenant segment of apiKeyRef and webhookSecretRef equals tenantId, and the two refs differ (EML-014)",
-    "connectionRef, senderDomainRef, contactRef, consentRef, segmentRef, templateId, documentRef, trackingPolicyRef and testAllowlistRef of a send resolve inside the send's tenantId; a ref to another tenant is refused, never followed (EML-014)",
+    "connectionRef, senderDomainRef, replyToRef, contactRef, consentRef, segmentRef, templateId, documentRef, trackingPolicyRef and testAllowlistRef of a send resolve inside the send's tenantId; a ref to another tenant is refused, never followed (EML-014)",
     "a send is refused unless senderDomainRef is a sender_domain of the tenant in state verified, and fromDomain equals that domain (EML-003)",
     "a marketing send is refused unless, for each recipient, the latest DSC-022 consent_record by recordedAt for (tenant, contactRef, channel email, country, purpose marketing) is granted (EML-004); for a batch the check runs per recipient at execution and a refused recipient is skipped and counted, never sent",
     "a send is refused for a recipient with an active suppression_entry whose scope covers the send's purpose (EML-005), checked at execution, not only at approval",
@@ -16,12 +16,22 @@
     "payloadHash is the sha256 of the canonical send_request (UTF-8 JSON, sorted keys, no whitespace) without payloadHash, confirmationId, approvalId and sentBy; recomputed at confirmation and at execution; a mismatch voids both (action-policy section 5)",
     "sentBy resolves to a human user of the tenant who made the confirmation gesture over that payloadHash; for agent_draft it is disjoint from draftedBy by id prefix (usr_ against agt_)",
     "a recipient list is resolved by platform code from segmentRef at execution; recipientCount and recipientSetHash are recomputed and a mismatch with the approved values voids the approval",
-    "tracking.opens is true only if the tenant's trackingPolicyRef enables it and, per recipient, the country pack does not require consent for tracking or the contact holds a granted tracking consent; until LEG-012 answers, every phase-1 country counts as consent-required, so no pixel is inserted without that consent (EML-010)",
+    "tracking.opens or tracking.clicks is true only if the tenant's trackingPolicyRef enables it and, per recipient (opens and clicks alike), the country pack does not require consent for tracking or the contact holds a granted tracking consent; until LEG-012 answers, every phase-1 country counts as consent-required, so no pixel and no click rewrite is applied without that consent (EML-010)",
+    "templateVersion and templateHash name one immutable template revision (the sha256 of its canonical source for that language); both are inside payloadHash; at execution the service renders exactly that revision and refuses the send, voiding confirmation and approval, if the stored revision's hash differs from templateHash (EML-017)",
+    "the template category equals purpose (a transactional send uses a transactional template of the same noticeType; a marketing template never goes out as a transactional send) (EML-018)",
+    "a transactional send's documentRef resolves to a real document of the tenant, of its noticeType, whose party is contactRef; otherwise the send is refused (EML-018)",
+    "params fill only labelled body slots of the template, never in a header (subject, From, Reply-To, List-Unsubscribe) or a link target; the schema refuses control characters (C0, DEL, C1, U+2028, U+2029); the fully rendered message, headers and attachment metadata included, passes the prompt-injection-defence 5.3 output filter and the ADR-0016 engine-marker check before it is handed to the provider (EML-009)",
+    "List-Unsubscribe tokens are minted per recipient at execution (at least 128 random bits) and stored hashed only; the send_request carries only listUnsubscribeHost, never a token or a full URL",
+    "a verified delivery_event is applied only if its sendRef is a send on the same connection (EML-002 otherwise); the recipient address and contactRef are taken from Seshna's own send record for that sendRef and recipient, never from the webhook body",
+    "a complaint or unsubscribe whose providerOccurredAt predates the contact's latest granted consent (recordedAt) for the same tenant, channel email, country and purpose writes neither a consent revoke nor a suppression entry; it is dropped and audited (a late or replayed revoke never cancels a newer opt-in)",
+    "a suppression lift (state lifted) names in supersedes the active entry it lifts; its reason, scope and addressHash equal the superseded entry's, and liftBasis is the one the table allows for that reason (contact_opt_in for complaint and unsubscribe, address_reverified for bounces, tenant_user for manual only)",
+    "addressHash is HMAC-SHA256 with the tenant's current address-hash key named by addressHashKeyId; lookups check every key version still held; on rotation entries with a contactRef are rehashed from the contact's address under the new key, entries without one keep their key version, and a key version is destroyed only when no entry uses it",
+    "trackingEnabled.opens or trackingEnabled.clicks is true only where trackingSupport has the same capability true (schema)",
     "a verified webhook event carrying bounceType hard, or eventType complained or unsubscribed, creates its suppression_entry before the webhook is acknowledged; a store failure returns 5xx so the provider retries (section 7)",
     "dedupKey is sha256 of connectorId, connectionRef and providerEventId; a repeat is acknowledged and dropped; keys are kept durably for dedupRetentionHours; loss of the store stops inbound processing (fail closed)",
     "a delivery_event whose providerOccurredAt is older than webhook.maxEventAgeHours, or more than 300 seconds ahead of receivedAt, is dropped, alerted and audited, unless it is bounced, complained or unsubscribed: those are always applied (a replay can only suppress again)",
     "Mailgun: the signature token is cached for dedupRetentionHours and a seen token is refused (EML-001); SendGrid: the signed timestamp must be inside replayWindowSeconds",
-    "a suppression lift (state lifted) for reason complaint or unsubscribe names a consentRef whose record has capturedBy contact and capturedAt after the suppression's createdAt; a tenant user can never lift it",
+    "a suppression lift (state lifted) for reason complaint or unsubscribe names a liftConsentRef whose record has capturedBy contact and capturedAt after the suppression's createdAt; a tenant user can never lift it",
     "a send under a capability with environment sandbox is refused unless every recipient is on the tenant test allowlist named by testAllowlistRef (EML-012)",
     "a verified webhook whose event type is not in the eventType list is acknowledged, dropped, alerted and audited, and becomes no object (EML-013)"
   ],
@@ -81,7 +91,9 @@
         {"if": {"properties": {"connectorId": {"const": "email.sendgrid"}}}, "then": {"properties": {"webhook": {"properties": {"scheme": {"const": "ecdsa_signed_timestamp"}, "signedTimestamp": {"const": true}}}}}},
         {"if": {"properties": {"connectorId": {"const": "email.mailgun"}}}, "then": {"properties": {"webhook": {"properties": {"scheme": {"const": "hmac_sha256_timestamp_token"}, "signedTimestamp": {"const": true}}}}}},
         {"if": {"properties": {"siteClass": {"const": "production"}}}, "then": {"properties": {"environment": {"const": "live"}}}},
-        {"if": {"properties": {"trackingEnabled": {"anyOf": [{"properties": {"opens": {"const": true}}}, {"properties": {"clicks": {"const": true}}}]}}}, "then": {"required": ["trackingPolicyRef"]}}
+        {"if": {"properties": {"trackingEnabled": {"anyOf": [{"properties": {"opens": {"const": true}}}, {"properties": {"clicks": {"const": true}}}]}}}, "then": {"required": ["trackingPolicyRef"]}},
+        {"if": {"properties": {"trackingSupport": {"properties": {"opens": {"const": false}}}}}, "then": {"properties": {"trackingEnabled": {"properties": {"opens": {"const": false}}}}}},
+        {"if": {"properties": {"trackingSupport": {"properties": {"clicks": {"const": false}}}}}, "then": {"properties": {"trackingEnabled": {"properties": {"clicks": {"const": false}}}}}}
       ]
     },
     "connectRequest": {
@@ -131,7 +143,7 @@
     },
     "sendRequest": {
       "type": "object", "additionalProperties": false,
-      "required": ["kind", "tenantId", "idempotencyKey", "connectionRef", "senderDomainRef", "fromLocalPart", "fromDomain", "purpose", "mode", "country", "templateId", "language", "origin", "sentBy", "confirmationId", "payloadHash", "riskClass", "tracking", "sandbox"],
+      "required": ["kind", "tenantId", "idempotencyKey", "connectionRef", "senderDomainRef", "fromLocalPart", "fromDomain", "purpose", "mode", "country", "templateId", "templateVersion", "templateHash", "language", "origin", "sentBy", "confirmationId", "payloadHash", "riskClass", "tracking", "sandbox"],
       "properties": {
         "kind": {"const": "send_request"}, "tenantId": {"$ref": "#/$defs/tenantId"},
         "idempotencyKey": {"type": "string", "pattern": "^[0-9A-HJKMNP-TV-Z]{26}$"},
@@ -148,12 +160,14 @@
                   "properties": {"batchId": {"$ref": "#/$defs/ref"}, "segmentRef": {"$ref": "#/$defs/ref"}, "recipientCount": {"type": "integer", "minimum": 1, "maximum": 1000000}, "recipientSetHash": {"$ref": "#/$defs/hash"}}},
         "consentRef": {"$ref": "#/$defs/ref"},
         "documentRef": {"type": "object", "additionalProperties": false, "required": ["noticeType", "id"],
-                        "properties": {"noticeType": {"enum": ["invoice", "credit_note", "statement", "payment_receipt", "order_confirmation", "account_notice"]}, "id": {"type": "string", "minLength": 1, "maxLength": 64}}},
+                        "properties": {"noticeType": {"enum": ["invoice", "credit_note", "statement", "payment_receipt", "order_confirmation"]}, "id": {"type": "string", "minLength": 1, "maxLength": 64}}},
         "templateId": {"$ref": "#/$defs/ref"},
+        "templateVersion": {"type": "integer", "minimum": 1, "description": "The immutable template revision approved (EML-017)."},
+        "templateHash": {"$ref": "#/$defs/hash", "description": "sha256 of that revision's canonical source for this language; inside payloadHash."},
         "language": {"enum": ["ar", "en"]},
-        "params": {"type": "array", "maxItems": 20, "items": {"type": "string", "maxLength": 200}},
-        "headers": {"type": "object", "additionalProperties": false, "required": ["listUnsubscribe", "listUnsubscribePost", "dkimSignsUnsubscribeHeaders"],
-                    "properties": {"listUnsubscribe": {"type": "string", "pattern": "^https://[a-z0-9.-]+/u/[A-Za-z0-9_-]{22,128}$"}, "listUnsubscribeMailto": {"type": "boolean"}, "listUnsubscribePost": {"const": "List-Unsubscribe=One-Click"}, "dkimSignsUnsubscribeHeaders": {"const": true}}},
+        "params": {"type": "array", "maxItems": 20, "items": {"type": "string", "maxLength": 200, "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f\\u2028\\u2029]*$"}, "description": "Body slot values only, never headers (EML-009)."},
+        "headers": {"type": "object", "additionalProperties": false, "required": ["listUnsubscribeHost", "listUnsubscribePost", "dkimSignsUnsubscribeHeaders"],
+                    "properties": {"listUnsubscribeHost": {"$ref": "#/$defs/domain", "description": "Host of the one-click endpoint; the per-recipient token is minted at execution and stored hashed only."}, "listUnsubscribeMailto": {"type": "boolean"}, "listUnsubscribePost": {"const": "List-Unsubscribe=One-Click"}, "dkimSignsUnsubscribeHeaders": {"const": true}}},
         "bodyUnsubscribeLink": {"type": "boolean"},
         "tracking": {"type": "object", "additionalProperties": false, "required": ["opens", "clicks"], "properties": {"opens": {"type": "boolean"}, "clicks": {"type": "boolean"}}},
         "trackingPolicyRef": {"$ref": "#/$defs/ref"},
@@ -221,11 +235,12 @@
     },
     "suppressionEntry": {
       "type": "object", "additionalProperties": false,
-      "required": ["kind", "tenantId", "suppressionId", "addressHash", "reason", "scope", "state", "createdAt", "supersedes", "providerSync"],
+      "required": ["kind", "tenantId", "suppressionId", "addressHash", "addressHashKeyId", "reason", "scope", "state", "createdAt", "supersedes", "providerSync"],
       "properties": {
         "kind": {"const": "suppression_entry"}, "tenantId": {"$ref": "#/$defs/tenantId"},
         "suppressionId": {"$ref": "#/$defs/ref"},
         "addressHash": {"$ref": "#/$defs/keyedHash", "description": "Keyed hash of the normalised address (per-tenant key), for lookup; the address itself is never in this object."},
+        "addressHashKeyId": {"$ref": "#/$defs/ref", "description": "Version of the tenant's address-hash key used for addressHash (rotation, section 7)."},
         "contactRef": {"oneOf": [{"$ref": "#/$defs/ref"}, {"type": "null"}]},
         "reason": {"enum": ["hard_bounce", "soft_bounce_repeated", "complaint", "unsubscribe", "manual"]},
         "scope": {"enum": ["all", "marketing"]},
@@ -233,7 +248,7 @@
         "sourceEventId": {"$ref": "#/$defs/ref"},
         "createdAt": {"$ref": "#/$defs/time"},
         "supersedes": {"oneOf": [{"$ref": "#/$defs/ref"}, {"type": "null"}]},
-        "liftBasis": {"enum": ["contact_opt_in", "address_reverified"]},
+        "liftBasis": {"enum": ["contact_opt_in", "address_reverified", "tenant_user"]},
         "liftConsentRef": {"$ref": "#/$defs/ref"},
         "liftedBy": {"type": "string", "pattern": "^(usr|ctc)_[A-Za-z0-9_-]{1,64}$"},
         "providerSync": {"enum": ["pending", "synced", "not_supported"]}
@@ -248,7 +263,9 @@
         {"if": {"properties": {"state": {"const": "lifted"}, "reason": {"enum": ["complaint", "unsubscribe"]}}},
          "then": {"required": ["liftConsentRef"], "properties": {"liftBasis": {"const": "contact_opt_in"}, "liftedBy": {"pattern": "^ctc_"}}}},
         {"if": {"properties": {"state": {"const": "lifted"}, "reason": {"enum": ["hard_bounce", "soft_bounce_repeated"]}}},
-         "then": {"properties": {"liftBasis": {"const": "address_reverified"}}}}
+         "then": {"properties": {"liftBasis": {"const": "address_reverified"}, "liftedBy": {"pattern": "^usr_"}}}},
+        {"if": {"properties": {"state": {"const": "lifted"}, "reason": {"const": "manual"}}},
+         "then": {"properties": {"liftBasis": {"const": "tenant_user"}, "liftedBy": {"pattern": "^usr_"}}}}
       ]
     }
   }

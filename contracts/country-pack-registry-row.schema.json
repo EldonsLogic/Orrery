@@ -6,7 +6,8 @@
   "description": "Draft. One tenant's row in the tenant registry (control plane) for one country: the site class, the rollout cohort and which pin is current. PinSource returns siteClass and cohort from here, never from the pin or the caller (ADR-0071 1.10, 3.1; CMP39-T49). The control plane (CMP-047) writes it; the loader never does. Unknown keys are refused. Rules JSON Schema cannot express are in x-validator-rules.",
   "x-validator-rules": [
     "rowSeq goes up by one on every change of the row for the tenant and country",
-    "pinSeq, when present, is the pinSeq of the tenant's current country_pack_pin for the same countryCode; a row without pinSeq has no pin and the loader refuses pin_missing",
+    "pinSeq, when present, is the pinSeq of the tenant's current country_pack_pin for the same tenantId and countryCode; a row without pinSeq has no pin and the loader refuses pin_missing",
+    "pinSeq never decreases and cannot be cleared once a production row has a pin; a rollback writes a new pin at the next pinSeq (founder_rollback), it never points the row at an older pin record",
     "a repo pin may be current only when siteClass is sandbox or test; a repo pin on a production row is refused (unsigned_repo_pack) when the row or the pin is written, as well as at load",
     "siteClass changes only by a staff action recorded in the audit store; moving a row to production needs a store pin (source store) as its current pin",
     "cohort changes only by a staff or scheduler service action with a CMP-038 schedule; a caller-supplied cohort is ignored at load (CMP39-T49)",

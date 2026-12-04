@@ -12,19 +12,20 @@ Approved by: pending (Tier 3: contract and security review, line by line; the ot
 2. The control plane writes them; the loader reads them through `PinSource` and writes none. The pin schema refuses `cohort`, `minIndexSeq` and `siteClass`, so they can never ride in on a pin.
 3. `minIndexSeq` never goes down, goes up by one `floorSeq` per change, is written only after the index it points to (index-then-registry order), and is never above the newest index the store holds.
 4. A repo pin may be current only on a `sandbox` or `test` row; a repo pin on a production row is refused when written and again at load (`unsigned_repo_pack`).
-5. `check_upgrade` is called only by the registry's own scheduler or a founder-approved staff action, with a CMP-038 schedule ref; never by the loader, a tenant or a caller argument. It runs the ADR-0071 item 2 checks live from the store, and the pin moves only on a pass after the audit write.
+5. `check_upgrade` is called only by the registry's own scheduler or a founder-approved staff action, never by the loader, a tenant or a caller argument. It runs for every pin change, including rollbacks, with the ADR-0071 item 2 and item 3.2 checks live from the store, and the pin moves only on a pass after the audit write. A CMP-038 schedule ref is required on `initial`, `upgrade` and `republish` moves only; a `founder_rollback` carries `approvedBy`, a fresh `stepUpRef` and a `reasonRef`, and no schedule ref.
 6. Every write of a row, floor or pin has one SEC-008 audit entry (staff subjects on the platform security stream only) and is refused if the audit write fails (fail closed).
 7. Reference checks for the cross-record rules sit in `contracts/tests/test_country_pack_contracts.py`; the service that enforces them is CMP-053 (scheduling) and CMP-054 (real ports).
 
 ## Alternatives rejected
-- Put `cohort` and `minIndexSeq` in the pin: a pin is per change and signed off per change; a floor moves on every withdrawal without a pin change, and ADR-0071 T49 already says the cohort is not a pin field.
+- Put `cohort` and `minIndexSeq` in the pin: a pin is per change and signed off per change; a floor moves on every withdrawal without a pin change, and ADR-0071 CMP39-T49 already says the cohort is not a pin field.
 - Let the loader keep its own floor: that is the trust-on-first-use gap T17 closes.
 - One combined registry document: the floor is per country and key environment, the row per tenant; one document would repeat the floor on every tenant row and let the two drift.
 
 ## Consequences
 - Easier: CMP-053 and CMP-054 build against fixed formats; CMP-044's `PinSource` fake can be checked against the schemas.
 - Harder: any later change to these formats is a contract version bump with security review.
-- Open: `scripts/check_contracts.py` does not yet pair the new example globs with their schemas (the tests do); needs a one-line follow-up outside CMP-047's paths. Who may call the scheduler is enforced in CMP-053, not here. UNVERIFIED: how SEC-008 records a service actor (same as ADR-0071).
+- `scripts/check_contracts.py` now pairs the registry row, floor and change record example globs with their schemas.
+- Open: whether `PinSource` should also return the floor's `indexDigest` so the loader refuses `index_equivocation` on a mismatch; this ADR keeps ADR-0071's shape and verifies the digest at write time (assumption 14). Who may call the scheduler is enforced in CMP-053, not here. UNVERIFIED: how SEC-008 records a service actor (same as ADR-0071).
 
 ## Supersedes
 none

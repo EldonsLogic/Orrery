@@ -29,8 +29,23 @@ def _hostile(text: str) -> bool:
     return injection(text) or personal_data(text)
 
 
-def parse_files(text: Any, allowed: frozenset, required: frozenset) -> dict:
-    """-> {path: content}. Raises OutputRefused. `required` paths must all be present."""
+def _check_translations(content: str, keys: frozenset) -> None:
+    """translations.json must be exactly {"ar": {...}, "en": {...}} with both locales holding exactly the declared keys."""
+    try:
+        t = json.loads(content)
+    except ValueError:
+        raise OutputRefused(codes.MALFORMED_OUTPUT, "translations.json is not JSON") from None
+    if not isinstance(t, dict) or set(t) != {"ar", "en"}:
+        raise OutputRefused(codes.MALFORMED_OUTPUT, "translations.json must hold exactly the locales ar and en")
+    for loc in ("ar", "en"):
+        v = t[loc]
+        if not isinstance(v, dict) or set(v) != keys or not all(isinstance(x, str) and x.strip() for x in v.values()):
+            raise OutputRefused(codes.MALFORMED_OUTPUT, f"translations.json {loc} must hold exactly the declared keys with text")
+
+
+def parse_files(text: Any, allowed: frozenset, required: frozenset, i18n_keys: frozenset | None = None) -> dict:
+    """-> {path: content}. Raises OutputRefused. `required` paths must all be present; when `i18n_keys` is given,
+    translations.json must cover exactly those keys in both locales."""
     if not isinstance(text, str) or not text or len(text) > MAX_REPLY_CHARS:
         raise OutputRefused(codes.MALFORMED_OUTPUT, "reply is empty or too large")
     try:
@@ -51,6 +66,8 @@ def parse_files(text: Any, allowed: frozenset, required: frozenset) -> dict:
         out[p] = it["content"]
     if not required <= set(out):
         raise OutputRefused(codes.INCOMPLETE, "a declared test file or the translations are missing")
+    if i18n_keys is not None and "translations.json" in out:
+        _check_translations(out["translations.json"], i18n_keys)
     for p, c in out.items():                     # hostile text first; scope second
         if _hostile(c) or _hostile(p):
             raise OutputRefused(codes.HOSTILE_OUTPUT, "control or bidi characters, an instruction, personal data or a secret")

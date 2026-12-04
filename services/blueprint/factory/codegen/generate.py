@@ -13,9 +13,12 @@ import hashlib
 import json
 import os
 import re
+import shutil
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Protocol
+
+from component_request.pipeline import ComponentRequests
 
 from factory.analysis import analyse_component
 
@@ -36,10 +39,6 @@ class ModelPort(Protocol):
     def complete(self, request: dict) -> dict: ...
 
 
-class RecordSource(Protocol):
-    def get(self, request_id: str) -> dict: ...      # ComponentRequests.get: seal and digest verified on every read
-
-
 @dataclass
 class Result:
     status: str                                    # "drafted" | "refused"
@@ -53,12 +52,18 @@ class Result:
     meter_event_id: str | None = None
 
     @property
+    def requires_human_review(self) -> bool:
+        """Always true: a drafted candidate is unreviewed model output. It means a named reviewer (ADR-0034) must read
+        every file before anything is run or trusted; the flag never records that a review happened."""
+        return True
+
+    @property
     def ok(self) -> bool:
         return self.status == codes.DRAFTED
 
     def as_dict(self) -> dict:
         return {k: getattr(self, k) for k in ("status", "request_id", "code", "reason", "out_dir", "files", "analysis",
-                                              "call_id", "meter_event_id")}
+                                              "call_id", "meter_event_id")} | {"requires_human_review": self.requires_human_review}
 
 
 def _caller_ok(c: Any) -> bool:
@@ -66,9 +71,11 @@ def _caller_ok(c: Any) -> bool:
             and c["actor_kind"] in ("agent", "system"))
 
 
-def generate(source: RecordSource, request_id: str, port: ModelPort, caller: dict, out_dir: str | os.PathLike,
+def generate(source: ComponentRequests, request_id: str, port: ModelPort, caller: dict, out_dir: str | os.PathLike,
              log: Callable[[dict], None], attempt: int = 1) -> Result:
-    """Never raises for a bad request, a refusal or a bad reply: each is a refused Result and an audit record.
+    """`source` must be the sealed `ComponentRequests` store: it verifies the seal and the draft digest on every read, which
+    this module never recomputes, so a look-alike object is refused (FGN-001).
+    Never raises for a bad request, a refusal or a bad reply: each is a refused Result and an audit record.
     `log` receives one record per outcome: ids, codes and hashes, never prompt or generated text."""
     def done(res: Result, **extra) -> Result:
         log({"event": "factory.codegen", "request_id": request_id, "status": res.status, "code": res.code,
@@ -80,7 +87,16 @@ def generate(source: RecordSource, request_id: str, port: ModelPort, caller: dic
 
     if not callable(log) or not isinstance(request_id, str) or not _ID.match(request_id) or not _caller_ok(caller) \
             or not isinstance(attempt, int) or attempt < 1:
-        return Result(codes.REFUSED, str(request_id)[:128], codes.BAD_CALLER, "malformed caller, request id or log sink")
+        bad = Result(codes.REFUSED, str(request_id)[:128], codes.BAD_CALLER, "malformed caller, request id or log sink")
+        if callable(log):                              # audit it when there is a sink; never log the raw request id
+            try:
+                log({"event": "factory.codegen", "request_id": request_id if isinstance(request_id, str) and _ID.match(request_id) else None,
+                     "status": bad.status, "code": bad.code, "call_id": None, "meter_event_id": None})
+            except Exception:
+                pass
+        return bad
+    if not isinstance(source, ComponentRequests):
+        return refuse(codes.NOT_APPROVED, "the record source must be the sealed ComponentRequests store")
     out = Path(out_dir)
     if out.exists() or not out.parent.is_dir():
         return refuse(codes.WRITE_FAILED, "output folder must not exist yet and its parent must")
@@ -109,7 +125,7 @@ def generate(source: RecordSource, request_id: str, port: ModelPort, caller: dic
     allowed = allowed_paths(draft)
     required = frozenset([t["path"] for t in draft["manifest"]["tests"]] + ["translations.json"])
     try:
-        files = parse_files(reply["text"], allowed, required)
+        files = parse_files(reply["text"], allowed, required, frozenset(draft["spec"]["i18n_keys"]))
     except OutputRefused as e:
         return refuse(e.code, e.reason, call_id=req["call_id"], meter_event_id=meter)
 
@@ -123,6 +139,7 @@ def generate(source: RecordSource, request_id: str, port: ModelPort, caller: dic
             p.write_text(content, encoding="utf-8")
         res = analyse_component(out, manifest)
     except OSError:
+        _remove(out)                                  # no partial, unanalysed folder is left behind
         return refuse(codes.WRITE_FAILED, "could not write the candidate", call_id=req["call_id"], meter_event_id=meter)
     if res.blocked:                                   # fail closed: the written folder is removed, not kept half-trusted
         _remove(out)
@@ -134,6 +151,4 @@ def generate(source: RecordSource, request_id: str, port: ModelPort, caller: dic
 
 
 def _remove(path: Path) -> None:
-    for p in sorted(path.rglob("*"), reverse=True):
-        p.unlink() if p.is_file() or p.is_symlink() else p.rmdir()
-    path.rmdir()
+    shutil.rmtree(path, ignore_errors=True)           # never raises: a failed clean-up must not hide the refusal

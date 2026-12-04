@@ -4,6 +4,7 @@ The record comes from `ComponentRequests.get()`, which already re-checks the sea
 not trust that alone: it re-reads status, the human decision and the structural scope of the stored draft."""
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from component_request import codes as C
@@ -12,6 +13,10 @@ from component_request.draft import MODEL_MANIFEST_KEYS, PERMISSION_ACTIONS
 from component_request.text import clean, scope_hits
 
 from . import codes
+from .brief import facts
+from .parse import _SAFE_PATH
+
+_IDENT = re.compile(r"^[A-Za-z0-9_.:-]{1,128}$")
 
 
 class GateRefused(Exception):
@@ -32,6 +37,32 @@ def _strings(node: Any, depth: int = 0):
     elif isinstance(node, list):
         for v in node:
             yield from _strings(v, depth + 1)
+
+
+def check_identifiers(draft: dict) -> None:
+    """Every string that `brief.facts` will send to the model must be a plain identifier (test paths: a safe relative
+    path). Free text, spaces, quotes or control characters refuse with FGN-014 before any model call."""
+    try:
+        f = facts(draft)
+    except (KeyError, TypeError):
+        raise GateRefused(codes.NOT_APPROVED, "draft shape") from None
+
+    def walk(node: Any, key: str = "", depth: int = 0) -> None:
+        if depth > 6:
+            raise GateRefused(codes.BAD_IDENTIFIER, "identifier block nested too deep")
+        if isinstance(node, str):
+            if not (_SAFE_PATH.match(node) if key == "path" else _IDENT.match(node)):
+                raise GateRefused(codes.BAD_IDENTIFIER, "an identifier in the approved draft is not plain")
+        elif isinstance(node, dict):
+            for k, v in node.items():
+                walk(k, "", depth + 1)
+                walk(v, k, depth + 1)
+        elif isinstance(node, list):
+            for v in node:
+                walk(v, key, depth + 1)
+        elif not isinstance(node, (bool, int, float, type(None))):
+            raise GateRefused(codes.BAD_IDENTIFIER, "an identifier in the approved draft has an unexpected type")
+    walk(f)
 
 
 def check_approved(rec: Any) -> dict:
@@ -74,4 +105,5 @@ def check_approved(rec: Any) -> dict:
             no("draft is not provably plain and has no human attestation", codes.NOT_PLAIN)
     if any(clean(x) != x for x in strings if "\n" not in x):
         no("control or bidi characters in the stored draft")
+    check_identifiers(d)
     return d

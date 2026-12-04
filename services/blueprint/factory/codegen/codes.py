@@ -11,6 +11,7 @@ FORBIDDEN_OUTPUT = "FGN-009"  # generated text reaches ledger, tax, e-invoicing,
 ANALYSIS_BLOCK = "FGN-010"    # static analysis (SEC-010) found a high-severity issue in the generated files
 INCOMPLETE = "FGN-011"        # a declared test file or the translations are missing from the reply
 BAD_CALLER = "FGN-012"        # caller identity or sink is malformed
-WRITE_FAILED = "FGN-013"      # the output folder is unusable (exists, inside the repo input, not writable)
+WRITE_FAILED = "FGN-013"      # the output folder is unusable (exists, parent missing) or the candidate could not be written
+BAD_IDENTIFIER = "FGN-014"    # an identifier in the approved draft is not plain (free text would reach the model prompt)
 
 REFUSED, DRAFTED = "refused", "drafted"

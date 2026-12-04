@@ -40,8 +40,10 @@ def build_request(record_id: str, draft_digest: str, draft: dict, caller: dict, 
         "caller": caller, "tier": TIER, "purpose": PURPOSE, "prompt_version": PROMPT_VERSION,
         "blocks": [
             {"content_id": RULES_BLOCK, "trust": "platform", "data_class": "C0"},
+            # `pd_none` (contract 0.3.0) is truthful only because the gate checks every identifier in facts() against a
+            # plain-identifier pattern before the call (gate.check_identifiers): no name, no free text, no personal data.
             {"content_id": "component_facts", "trust": "untrusted", "role": "tool", "turn": 0, "data_class": "C1",
-             "source": f"component_request:{record_id}",
+             "flags": ["pd_none"], "source": f"component_request:{record_id}",
              "text": json.dumps(facts(draft), sort_keys=True, ensure_ascii=False)},
         ],
         "max_output_tokens": MAX_OUTPUT_TOKENS, "accepts_untrusted": True, "thread_tainted": False,

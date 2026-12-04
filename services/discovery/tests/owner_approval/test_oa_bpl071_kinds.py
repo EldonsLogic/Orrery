@@ -93,3 +93,41 @@ def test_a_quote_that_claims_production_eligibility_over_a_blocked_item_is_refus
     w.quote = q
     v = svc.review(Claims(), tenant_id=T, blueprint_id=BP)
     assert v["canDecide"] is False and "quote" in [b["key"] for b in v["blockers"]]
+
+
+# ----- review round 1 (PR #505) -----
+@pytest.mark.parametrize("kind", ("VAT", "zakat", "integration", "", None))
+def test_an_unknown_gap_kind_is_refused_not_relabelled(kind):
+    bad = {"id": f"{kind}:x", "kind": kind, "ref": "x", "status": "uncovered", "match": None}
+    with pytest.raises(OwnerApprovalError) as e:
+        gaps_section(statutory_gap({"meta": {"revision": 1}}, [bad]))
+    assert e.value.code == "OA-012"
+
+
+def test_an_unknown_gap_kind_on_a_covered_row_is_refused_too():
+    bad = r("vat", "vat.sa", "covered")
+    bad["kind"] = "zakat"
+    with pytest.raises(OwnerApprovalError) as e:
+        gaps_section(statutory_gap({"meta": {"revision": 1}}, [bad]))
+    assert e.value.code == "OA-012"
+
+
+def _verify(svc, w):
+    from support import cdigest
+    return svc.verify(T, BP, cdigest(w.bp), w.quote["digest"], "owner-1")
+
+
+def test_the_port_reports_blocks_production_for_the_go_live_gate():
+    svc, w = world_with(mixed())
+    assert _verify(svc, w)["blocksProduction"] is True
+
+
+def test_the_port_reports_not_blocking_when_every_item_is_covered():
+    svc, w = world_with([r("vat", "vat.sa", "covered"), r("wps", "wps.sa", "covered")])
+    assert _verify(svc, w)["blocksProduction"] is False
+
+
+def test_the_port_fails_closed_when_the_gap_report_cannot_be_read():
+    svc, w = world_with([r("vat", "vat.sa", "covered")])
+    w.gap = {"schema": "1", "requirements": "broken"}
+    assert _verify(svc, w)["blocksProduction"] is True

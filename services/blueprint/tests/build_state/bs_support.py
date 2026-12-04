@@ -137,13 +137,14 @@ class OwnerApprovals:
     """Mimics the DSC-009 `verify` port. `by` is the owner whose sealed approval exists (set by World.approve)."""
     def __init__(self):
         self.by, self.blocked, self.quote_current, self.raises, self.patch, self.calls = None, False, True, False, {}, []
+        self.blocks_production = False
 
     def verify(self, t, bp, dg, qd, subject):
         self.calls.append((t, bp, dg, qd, subject))
         if self.raises:
             raise RuntimeError("down")
         ev = {"tenantId": t, "blueprintId": bp, "contentDigest": dg, "quoteDigest": qd, "approvedBy": subject if self.by == subject else None,
-              "blocked": self.blocked, "quoteCurrent": self.quote_current}
+              "blocked": self.blocked, "quoteCurrent": self.quote_current, "blocksProduction": self.blocks_production}
         ev.update(self.patch)
         return ev
 

@@ -143,3 +143,48 @@ def test_a_request_for_a_missing_named_component_is_accepted_and_stays_unpriced(
     with pytest.raises(QuoteError) as e:
         run(g)
     assert e.value.code == "QTE-GAP-003"
+
+
+# ----- review round 1 (PR #505): an unknown or case-variant kind fails closed, never priced as configurable -----
+@pytest.mark.parametrize("kind", ("VAT", "Payroll", "zakat", "e_invoicing", "integration", "", None, 7))
+@pytest.mark.parametrize("hint", ("configurable", "rigid"))
+def test_unknown_or_case_variant_kind_is_refused(kind, hint):
+    r = {"id": f"{kind}:x.sa", "kind": kind, "ref": "x.sa", "status": "uncovered", "match": None}
+    with pytest.raises(QuoteError) as e:
+        run(gap([r], hints={r["id"]: hint}))
+    assert e.value.code == "QTE-GAP-001"
+
+
+@pytest.mark.parametrize("status", ("covered", "partial", "not_analysed"))
+def test_unknown_kind_is_refused_whatever_the_status(status):
+    r = req("zakat", "zakat.sa", status, "comp.zakat" if status in ("covered", "partial") else None)
+    with pytest.raises(QuoteError) as e:
+        run(gap([r]))
+    assert e.value.code == "QTE-GAP-001"
+
+
+def test_kind_sets_agree_across_quote_owner_approval_and_component_request():
+    """The statutory (rigid) kinds and the known kinds are written in three modules; if they drift a statutory kind could
+    be priced as configurable or drafted by the model. Read the literals from source (no cross-service import)."""
+    import ast
+    from pathlib import Path
+
+    from quote import generate
+
+    root = Path(generate.__file__).resolve().parents[3]
+
+    def literal(path, name):
+        for node in ast.parse((root / path).read_text(encoding="utf-8")).body:
+            if isinstance(node, ast.Assign) and any(getattr(t, "id", None) == name for t in node.targets):
+                v = node.value
+                if isinstance(v, ast.Call):          # frozenset({...})
+                    v = v.args[0]
+                if isinstance(v, ast.BinOp):         # {...} | RIGID_KINDS
+                    return literal(path, v.right.id) | set(ast.literal_eval(v.left))
+                return set(ast.literal_eval(v))
+        raise AssertionError(f"{name} not found in {path}")
+
+    cr = "services/blueprint/component_request/pipeline.py"
+    oa = "services/discovery/owner_approval/sections.py"
+    assert set(generate.RIGID_KINDS) == literal(cr, "RIGID_KINDS")
+    assert set(generate.KINDS) == literal(cr, "KINDS") == literal(oa, "GAP_KINDS")

@@ -1,0 +1,79 @@
+{
+  "version": 1,
+  "note": "Synthetic tenants. Every expected value is worked out by hand in minor units (integers), from docs/specs/golden-path-trading-sale.md. Rounding is half away from zero (spec section 2), valuation is moving average. A posting row is [ref, account, debit, credit].",
+  "tenants": [
+    {
+      "id": "golden_sar", "currency": "SAR", "exponent": 2,
+      "txns": [
+        {"op": "opening_stock", "key": "OPEN-1", "item": "ITEM-001", "warehouse": "W1", "qty": "100", "unit_cost": "10.00"},
+        {"op": "deliver", "key": "DN-1", "item": "ITEM-001", "warehouse": "W1", "qty": "10"},
+        {"op": "deliver", "key": "DN-1", "item": "ITEM-001", "warehouse": "W1", "qty": "10", "expect": "duplicate"},
+        {"op": "deliver", "key": "DN-2", "item": "ITEM-001", "warehouse": "W1", "qty": "91", "expect": "rejected"},
+        {"op": "invoice", "key": "SI-1", "delivery": "DN-1", "qty": "10", "rate": "15.00", "discount_pct": "0"},
+        {"op": "invoice", "key": "SI-2", "delivery": "DN-1", "qty": "11", "rate": "15.00", "discount_pct": "0", "expect": "rejected"}
+      ],
+      "expected": {
+        "postings": [
+          ["OPEN-1", "Inventory", 100000, 0], ["OPEN-1", "Opening equity", 0, 100000],
+          ["DN-1", "Cost of goods sold", 10000, 0], ["DN-1", "Inventory", 0, 10000],
+          ["SI-1", "Accounts receivable", 15000, 0], ["SI-1", "Sales", 0, 15000]
+        ],
+        "trial_balance": {"Inventory": 90000, "Accounts receivable": 15000, "Cost of goods sold": 10000, "Sales": -15000, "Opening equity": -100000},
+        "stock": {"ITEM-001@W1": "90"}
+      }
+    },
+    {
+      "id": "discount_sar", "currency": "SAR", "exponent": 2,
+      "txns": [
+        {"op": "opening_stock", "key": "OPEN-1", "item": "ITEM-001", "warehouse": "W1", "qty": "100", "unit_cost": "10.00"},
+        {"op": "deliver", "key": "DN-1", "item": "ITEM-001", "warehouse": "W1", "qty": "10"},
+        {"op": "invoice", "key": "SI-1", "delivery": "DN-1", "qty": "10", "rate": "15.00", "discount_pct": "10"}
+      ],
+      "expected": {
+        "postings": [
+          ["OPEN-1", "Inventory", 100000, 0], ["OPEN-1", "Opening equity", 0, 100000],
+          ["DN-1", "Cost of goods sold", 10000, 0], ["DN-1", "Inventory", 0, 10000],
+          ["SI-1", "Accounts receivable", 13500, 0], ["SI-1", "Sales", 0, 13500]
+        ],
+        "trial_balance": {"Inventory": 90000, "Accounts receivable": 13500, "Cost of goods sold": 10000, "Sales": -13500, "Opening equity": -100000},
+        "stock": {"ITEM-001@W1": "90"}
+      }
+    },
+    {
+      "id": "kwd_three_decimals", "currency": "KWD", "exponent": 3,
+      "txns": [
+        {"op": "opening_stock", "key": "OPEN-1", "item": "ITEM-K", "warehouse": "W1", "qty": "40", "unit_cost": "1.250"},
+        {"op": "deliver", "key": "DN-1", "item": "ITEM-K", "warehouse": "W1", "qty": "7"},
+        {"op": "invoice", "key": "SI-1", "delivery": "DN-1", "qty": "7", "rate": "2.375", "discount_pct": "0"}
+      ],
+      "expected": {
+        "postings": [
+          ["OPEN-1", "Inventory", 50000, 0], ["OPEN-1", "Opening equity", 0, 50000],
+          ["DN-1", "Cost of goods sold", 8750, 0], ["DN-1", "Inventory", 0, 8750],
+          ["SI-1", "Accounts receivable", 16625, 0], ["SI-1", "Sales", 0, 16625]
+        ],
+        "trial_balance": {"Inventory": 41250, "Accounts receivable": 16625, "Cost of goods sold": 8750, "Sales": -16625, "Opening equity": -50000},
+        "stock": {"ITEM-K@W1": "33"}
+      }
+    },
+    {
+      "id": "half_away_and_cancel", "currency": "SAR", "exponent": 2,
+      "txns": [
+        {"op": "opening_stock", "key": "OPEN-1", "item": "ITEM-R", "warehouse": "W1", "qty": "3", "unit_cost": "3.335"},
+        {"op": "deliver", "key": "DN-1", "item": "ITEM-R", "warehouse": "W1", "qty": "1"},
+        {"op": "invoice", "key": "SI-1", "delivery": "DN-1", "qty": "1", "rate": "0.105", "discount_pct": "0"},
+        {"op": "cancel_invoice", "key": "CN-1", "ref": "SI-1"}
+      ],
+      "expected": {
+        "postings": [
+          ["OPEN-1", "Inventory", 1001, 0], ["OPEN-1", "Opening equity", 0, 1001],
+          ["DN-1", "Cost of goods sold", 334, 0], ["DN-1", "Inventory", 0, 334],
+          ["SI-1", "Accounts receivable", 11, 0], ["SI-1", "Sales", 0, 11],
+          ["CN-1", "Sales", 11, 0], ["CN-1", "Accounts receivable", 0, 11]
+        ],
+        "trial_balance": {"Inventory": 667, "Accounts receivable": 0, "Cost of goods sold": 334, "Sales": 0, "Opening equity": -1001},
+        "stock": {"ITEM-R@W1": "2"}
+      }
+    }
+  ]
+}

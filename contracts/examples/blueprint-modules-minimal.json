@@ -18,6 +18,7 @@
     { "id": "projects.core", "versionRange": "^0.1.0" },
     { "id": "core.item", "versionRange": "^0.1.0" },
     { "id": "manufacturing.core", "versionRange": "^0.1.0" },
+    { "id": "purchasing.purchase_order", "versionRange": "^0.1.0" },
     { "id": "marketing.core", "versionRange": "^0.1.0" }
   ],
   "entities": [

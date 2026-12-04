@@ -35,9 +35,14 @@ DESTRUCTIVE_NODES = {spath(p) for p in (
     "modules/projects/timesheets")}
 # ADR-0079 (#395 review M2, #396 review H2): repointing what a module record is or which stage outcome it has, or
 # switching timesheets off, orphans records.
-DESTRUCTIVE_CHANGES = {spath("modules/crm/pipeline/stages/*/kind"), spath("modules/projects/timesheets/enabled")}
+# A task status remapped to another engine status moves every task in it (#396 round-2 review M2).
+DESTRUCTIVE_CHANGES = {spath("modules/crm/pipeline/stages/*/kind"), spath("modules/projects/timesheets/enabled"),
+                       spath("modules/projects/taskStatuses/*/engineStatus")}
 # Billing hours through a sales invoice reaches the ledger (#396 review H2): any change is compliance.
 BILLING_PATHS = [spath("modules/projects/timesheets/billable"), spath("modules/projects/timesheets/invoicingComponent")]
+# bpdiff emits one op for a whole new block, with no values: adding or replacing `timesheets` may switch billing on
+# (#396 round-2 review M1), so it takes the compliance path by path. Its removal stays destructive.
+COMPLIANCE_BLOCK = spath("modules/projects/timesheets")
 DATA_FIELD_PROPS = {"type", "required", "unique", "precision", "min", "max", "maxLength", "target", "computed"}
 SECTIONS = {"meta", "company", "compliance", "i18n", "branding"}
 STEPS = spath("approvals/*/steps")
@@ -63,6 +68,8 @@ def impact_of(kind: str, sp: SPath) -> str:
     if kind == "remove" and sp[:1] == ("modules",) and len(sp) <= 2:
         return "destructive"  # a module switched off (Q-700): stricter than access, checked first
     head = sp[0] if sp else ""
+    if kind in ("add", "replace") and sp == COMPLIANCE_BLOCK:
+        return "compliance"
     if (head == "compliance" or any(_related(sp, p) for p in COMPLIANCE_COMPANY + MODULE_COMPLIANCE)
             or any(_starts(sp, p) for p in BILLING_PATHS)
             or (kind != "add" and sp in INTEGRATION_ROUTE)):

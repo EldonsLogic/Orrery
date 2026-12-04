@@ -71,6 +71,7 @@ def rule_modules(bp: dict, ctx: ValidationContext | None, rep: Report) -> None:
     _invoicing(bp, as_dict(modules.get("projects")), ctx, rep)
     _warehouses(bp, as_dict(modules.get("manufacturing")), rep)
     _messaging(bp, as_dict(modules.get("marketing")), load_schema(ctx).get("x-messaging-connectors"), rep)
+    _segment_identifiers(as_dict(modules.get("marketing")), as_dict(as_dict(modules.get("crm")).get("entities")), ents, rep)
 
 
 def _rows(eid: str, ents: dict) -> list[str]:
@@ -178,3 +179,33 @@ def _messaging(bp: dict, mkt: dict, allowed, rep: Report) -> None:
         rep.error("BP-MOD-005", path, f"integration '{ref}' does not resolve to an integration with a connector")
     elif conn not in {c for c in as_list(allowed) if isinstance(c, str)}:
         rep.error("BP-MOD-005", path, f"integration '{ref}' uses connector '{conn}', not a DSC-022 messaging connector")
+
+
+_IDENTIFIER_TYPES = {"phone", "email"}
+_PRESENCE_OPS = {"is_set", "is_not_set"}
+
+
+def _segment_identifiers(mkt: dict, crm_entities: dict, ents: dict, rep: Report) -> None:
+    """BP-MOD-006 (#398 round-2 review M2): a segment filter on a contact identifier field (a field of type phone or
+    email on the audience entity, or on the entity a one-hop relation.field points at) may only test presence
+    (is_set, is_not_set). A literal value there would keep personal data in Blueprint versions and diffs."""
+    for i, seg in items(mkt.get("segments")):
+        eid = sid(crm_entities.get(seg.get("audience")))
+        if eid not in ents:
+            continue
+        for j, flt in items(seg.get("filters")):
+            field = flt.get("field")
+            if not isinstance(field, str) or flt.get("op") in _PRESENCE_OPS:
+                continue
+            owner, _, leaf = field.rpartition(".")
+            target = ents[eid][1]
+            if owner:
+                rel = next((r for _, r in items(target.get("relations")) if r.get("id") == owner), None)
+                tid = sid(as_dict(rel).get("target")) if rel else None
+                if tid not in ents:
+                    continue
+                target = ents[tid][1]
+            fld = next((f for _, f in items(target.get("fields")) if f.get("id") == leaf), None)
+            if as_dict(fld).get("type") in _IDENTIFIER_TYPES:
+                rep.error("BP-MOD-006", ptr("modules", "marketing", "segments", i, "filters", j),
+                          f"segment filter on identifier field '{field}' may only be is_set or is_not_set")

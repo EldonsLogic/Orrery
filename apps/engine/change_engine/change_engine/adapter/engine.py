@@ -997,7 +997,7 @@ class ChangeEngineAdapter:
             site = self.store.get_site(tenant)  # re-read now that the key is ours
             if site is not None:
                 same = all(
-                    getattr(site, attr) == val
+                    (getattr(site, attr) if attr != "engine_target" else {**site.engine_target, "adapter": ADAPTER_ID}) == val
                     for attr, val in (
                         ("engine_target", stored_inp["engineTarget"]),
                         ("blueprint_id", inp["blueprintId"]),

@@ -311,6 +311,24 @@ class TestBpl012EngineAdapter(unittest.TestCase):
         status = h.call("site_status", _ctx(), {})
         self.assertEqual(status["result"]["engineTarget"]["adapter"], "change_engine")
 
+    def test_reprovision_existing_site_with_the_other_id_under_a_new_key_is_the_same_target(self):
+        h, prov = self._provision("frappe")
+        self.assertTrue(prov["ok"], prov)
+        for i, adapter_id in enumerate(("change_engine", "frappe")):
+            again = h.call(
+                "provision_site",
+                _ctx(),
+                {
+                    "idempotencyKey": f"prov_alias_other_{i:08d}",
+                    "engineTarget": {"adapter": adapter_id, "versionSet": "set-example"},
+                    "countryPack": "sa",
+                    "siteClass": "production",
+                    "blueprintId": "example-trading-001",
+                },
+            )
+            self.assertTrue(again["ok"], (adapter_id, again))
+            self.assertEqual(again["result"]["engineTarget"]["adapter"], "change_engine")
+
     def test_provision_site_refuses_an_unknown_adapter_id(self):
         _, prov = self._provision("other_engine")
         self.assertFalse(prov["ok"])

@@ -96,7 +96,7 @@ def test_a_quote_that_claims_production_eligibility_over_a_blocked_item_is_refus
 
 
 # ----- review round 1 (PR #505) -----
-@pytest.mark.parametrize("kind", ("VAT", "zakat", "integration", "", None))
+@pytest.mark.parametrize("kind", ("VAT", "zakat", "Integration", "PLATFORM", "", None))
 def test_an_unknown_gap_kind_is_refused_not_relabelled(kind):
     bad = {"id": f"{kind}:x", "kind": kind, "ref": "x", "status": "uncovered", "match": None}
     with pytest.raises(OwnerApprovalError) as e:
@@ -131,3 +131,11 @@ def test_the_port_fails_closed_when_the_gap_report_cannot_be_read():
     svc, w = world_with([r("vat", "vat.sa", "covered")])
     w.gap = {"schema": "1", "requirements": "broken"}
     assert _verify(svc, w)["blocksProduction"] is True
+
+
+@pytest.mark.parametrize("kind", ("integration", "platform"))
+def test_integration_and_platform_kinds_are_accepted_and_labelled_in_both_languages(kind):
+    """DSC-020 emits these kinds (Eldon, 2026-12-04)."""
+    g = gaps_section(statutory_gap({"meta": {"revision": 1}}, [r(kind, f"{kind}.x", "uncovered")]))
+    assert g["items"][0]["kindKey"] == f"oa.gap.kind.{kind}"
+    assert f"oa.gap.kind.{kind}" in labels("en") and f"oa.gap.kind.{kind}" in labels("ar")

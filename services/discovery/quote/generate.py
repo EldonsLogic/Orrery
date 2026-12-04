@@ -26,7 +26,7 @@ STATUSES = ("covered", "partial", "uncovered", "not_analysed")
 # statutory areas are rigid-zone (RULES 21, 30): a build for them is never priced as configurable (BPL-071)
 RIGID_KINDS = frozenset({"compliance", "vat", "payroll", "wps"})
 # the gap analysis kinds (DSC-020); any other kind, a case variant included, is refused, never priced (fail closed)
-KINDS = frozenset({"component", "entity", "workflow", "report"}) | RIGID_KINDS
+KINDS = frozenset({"component", "entity", "workflow", "report", "integration", "platform"}) | RIGID_KINDS
 _LABELS = json.loads(Path(__file__).with_name("labels.json").read_text(encoding="utf-8"))
 _PH = re.compile(r"\{([a-z_]+)\}")
 _ID_LIKE = re.compile(r"^[A-Za-z0-9._:/#\[\]-]{1,200}$")

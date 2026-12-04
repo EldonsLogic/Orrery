@@ -56,7 +56,22 @@ def test_record_check_accepts_statutory_kinds():
 
 def test_unknown_kinds_are_still_malformed():
     s, _ = build()
-    for kind in ("gosi", "tax", "integration"):
+    for kind in ("gosi", "tax", "Integration", "PLATFORM", ""):
         with pytest.raises(RequestError) as e:
             ask(s, gap(ref=f"{kind}.sa", kind=kind, hint="rigid"), T0, TEN)
         assert e.value.code == codes.MALFORMED_INTAKE
+
+
+@pytest.mark.parametrize("kind,ref", [("integration", "integration.stripe"), ("platform", "platform.roles")])
+@pytest.mark.parametrize("hint", ["rigid", "configurable"])
+def test_integration_and_platform_kinds_are_accepted_and_never_drafted(kind, ref, hint):
+    """DSC-020 emits these two kinds (Eldon, 2026-12-04): accepted and recorded, but no model drafts a connector or
+    the roles and approvals capability, so the request is parked or refused and the model never sees it."""
+    s, d = build()
+    out = ask(s, gap(ref=ref, kind=kind, hint=hint), T0, TEN)
+    assert out["request"]["need"]["kind"] == kind
+    assert out["outcome"] in ("refused", "needs_classification")
+    assert d.briefs == []
+    assert s.invalid() == []
+    with pytest.raises(RequestError):
+        s.approve(out["request"]["id"], REVIEWER, T3)

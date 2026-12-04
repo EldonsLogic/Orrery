@@ -146,7 +146,7 @@ def test_a_request_for_a_missing_named_component_is_accepted_and_stays_unpriced(
 
 
 # ----- review round 1 (PR #505): an unknown or case-variant kind fails closed, never priced as configurable -----
-@pytest.mark.parametrize("kind", ("VAT", "Payroll", "zakat", "e_invoicing", "integration", "", None, 7, ["vat"]))
+@pytest.mark.parametrize("kind", ("VAT", "Payroll", "zakat", "e_invoicing", "Integration", "PLATFORM", "", None, 7, ["vat"]))
 @pytest.mark.parametrize("hint", ("configurable", "rigid"))
 def test_unknown_or_case_variant_kind_is_refused(kind, hint):
     r = {"id": f"{kind}:x.sa", "kind": kind, "ref": "x.sa", "status": "uncovered", "match": None}
@@ -188,3 +188,15 @@ def test_kind_sets_agree_across_quote_owner_approval_and_component_request():
     oa = "services/discovery/owner_approval/sections.py"
     assert set(generate.RIGID_KINDS) == literal(cr, "RIGID_KINDS")
     assert set(generate.KINDS) == literal(cr, "KINDS") == literal(oa, "GAP_KINDS")
+
+
+@pytest.mark.parametrize("kind,ref", [("integration", "integration.stripe"), ("platform", "platform.roles")])
+def test_integration_and_platform_kinds_are_accepted_and_priced_like_configurable(kind, ref):
+    """DSC-020 emits these kinds (Eldon, 2026-12-04); they are not statutory, so a configurable request is accepted."""
+    r = run(gap([req(kind, ref, "uncovered")], hints={f"{kind}:{ref}": "configurable"}))
+    assert {x["id"]: x for x in r["lines"]["one_off"]}[f"build:key-{kind}:{ref}"]["kind"] == "build_configurable"
+    assert r["blocks_production"] is True
+    r = run(gap([req(kind, f"{kind}.unmapped", "not_analysed")]))
+    assert r["complete"] is False and r["blocks_production"] is True
+    r = run(gap([eligible(kind, ref, f"comp.{kind}")], env="production"))
+    assert r["production_eligible"] is True

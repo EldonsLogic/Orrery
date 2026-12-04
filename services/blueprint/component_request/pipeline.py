@@ -34,7 +34,9 @@ SCHEMA_VERSION = "1"
 # `vat`, `payroll` and `wps` come from the gap analysis (DSC-020, Q-340); with `compliance` they are rigid-zone (RULES 21,
 # 30): accepted, recorded and refused for drafting whatever the request's `kind_hint` says (BPL-071)
 RIGID_KINDS = frozenset({"compliance", "vat", "payroll", "wps"})
-KINDS = {"component", "entity", "workflow", "report"} | RIGID_KINDS
+# `integration` and `platform` (connector and roles/approvals capabilities, DSC-020) are configurable but not draftable by the
+# model: accepted, parked as `unclassified` for a human (BPL-071, Eldon 2026-12-04)
+KINDS = {"component", "entity", "workflow", "report", "integration", "platform"} | RIGID_KINDS
 LIBRARY_KINDS = {"entity", "workflow", "report"}
 LIBRARY_LEVELS = {"certified", "regulated"}
 RISK_CLASSES = ("plain", "stock", "ledger", "tax", "permission")
@@ -309,7 +311,7 @@ class ComponentRequests:
             return codes.FORBIDDEN_SCOPE, {"why": "scope_word", "kind": kind}
         if per_client(ref):
             return codes.PER_CLIENT, {}
-        if kind in ("component", "workflow"):
+        if kind in ("component", "workflow", "integration", "platform"):
             return codes.UNCLASSIFIED, {"why": "not_draftable", "kind": kind}
         verdict, why = policy.classify(kind, ref)
         if verdict == "refuse":

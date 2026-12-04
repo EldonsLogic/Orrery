@@ -21,7 +21,7 @@ COLLECTIONS = (("entities", "entity"), ("workflows", "workflow"), ("reports", "r
                ("approvals", "approval"), ("integrations", "integration"), ("assistants", "assistant"), ("locations", "location"))
 # Parts of the Blueprint that the approval digest covers but this screen does not list item by item (shown as a notice).
 NOT_SHOWN = ("branding", "i18n")
-GAP_KINDS = ("compliance", "component", "entity", "workflow", "report", "vat", "payroll", "wps")
+GAP_KINDS = ("compliance", "component", "entity", "workflow", "report", "vat", "payroll", "wps", "integration", "platform")
 GAP_STATUSES = ("covered", "partial", "uncovered", "not_analysed")   # not_analysed: Q-340, DSC-020
 
 

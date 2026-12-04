@@ -20,3 +20,6 @@ Not recorded.
 
 ## Next step
 Partner re-review; Eldon: pack permission, wiring ADR, native Arabic review.
+
+## Update: permission decision (Eldon, 2026-12-04)
+Decision by Eldon in chat: add a `packs.view` permission instead of reusing `factory.view` (Q-470); it is added with the wiring ADR and security review, and `factory.view` stays until then. No code change now: `can(roles, 'factory.view')` in PackPublishScreen.tsx and ConsoleShell.tsx are the two seams to switch. docs/open-questions.md is not in this PR's paths, so Q-470 is updated by the wiring ADR PR.

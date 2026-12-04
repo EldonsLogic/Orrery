@@ -22,7 +22,7 @@ This ADR records the design as built at the head of #503 after Sam's and Eldon's
 - `Actor` is built from verified claims by the caller; the package does not re-verify it.
 
 ### 2. Create
-One market, one published, non-withdrawn version at or above the floor, bound to its `contentDigest` and `publishId`. Cohort windows are `canary` then `general`, in the future, ordered, not overlapping. The package takes no tenant list and no values. It is refused when the target is below the newest version any tenant of the market is pinned to (`PU-021`). A target whose `publishId` has an open follow-up may name a canary cohort only (`PU-002` for `general`; ADR-0071 section 4, Q-657); advance holds with `follow_up_open` if a follow-up opens later. A schedule may name `general` alone, because no rule requires a canary (open question Q-756).
+One market, one published, non-withdrawn version at or above the floor, bound to its `contentDigest` and `publishId`. Cohort windows are `canary` then `general`, in the future, ordered, not overlapping. The package takes no tenant list and no values. It is refused when the target is below the newest version any tenant of the market is pinned to (`PU-021`). A target whose `publishId` has an open follow-up may name a canary cohort only (`PU-002` for `general`; ADR-0071 section 4, Q-657); advance holds with `follow_up_open` if a follow-up opens later. A schedule may name `general` alone, because no rule requires a canary (open question Q-761).
 
 ### 3. One open schedule per market
 `scheduled`, `held` and `rolling_back` are open. `create` is refused while the market has an open schedule (`PU-023`), and the store must enforce this inside the same compare-and-set write as the schedule record, so two racing creates cannot both open. A completed schedule cannot be rolled back while a newer one is open. Parallel schedules for one market are not allowed: they would move the same tenants with separate move records and make roll-back ambiguous (Sam round 1, Medium 2).
@@ -54,7 +54,7 @@ When one tenant blocks a schedule (unpinned, ahead, mismatched, late, failing), 
 The accountant may hold; only a founder may release, alone, with step-up and an audit entry. This is as built.
 - **Why:** the hold is a stop, so it has to be easy to place; a founder is accountable for the platform and the fix usually lies in the registry, which the accountant has no role in changing (UNVERIFIED; no registry permission for the accountant is defined here). Requiring the accountant to release would let one absent person freeze a market's upgrades.
 - **Rejected:** accountant releases own holds only (a single point of failure and the accountant has no registry access); two-person release (slows a fix; no rule requiring two people for a release was found, UNVERIFIED); a release that needs the accountant's fresh approval (same freeze risk).
-- **Risk accepted:** a founder can release a hold the accountant placed for a tax-content reason. Mitigation as built: the release is audited with the founder's reason ref and the hold's code (`heldFor`, which is `staff` for a manual hold); it does not carry the accountant's reason ref or any step-up ref, and neither does the hold entry. Adding both is a CMP-054 follow-up (Q-757). The accountant's boundary approval already bound the schedule's content; the accountant's boundary approval already bound the schedule's content. Whether to notify the accountant on release is Q-757.
+- **Risk accepted:** a founder can release a hold the accountant placed for a tax-content reason. Mitigation as built: the release is audited with the founder's reason ref and the hold's code (`heldFor`, which is `staff` for a manual hold); it does not carry the accountant's reason ref or any step-up ref, and neither does the hold entry. Adding both is a CMP-054 follow-up (Q-762). The accountant's boundary approval already bound the schedule's content; the accountant's boundary approval already bound the schedule's content. Whether to notify the accountant on release is Q-762.
 
 ## Alternatives rejected
 - Several open schedules per market: ambiguous roll-back, double moves (section 3).
@@ -70,7 +70,7 @@ The accountant may hold; only a founder may release, alone, with step-up and an 
 - Needs Sam's security review and Eldon's line-by-line (Tier 3). Not verified: any real store, registry or mover behaviour (UNVERIFIED).
 
 ## Open questions
-Q-755: how long a hold may last before it escalates to the other founder (UNVERIFIED need). Q-756: whether a canary cohort must be mandatory. Q-757: whether the accountant is notified when a founder releases their hold. See docs/open-questions.md.
+Q-760: how long a hold may last before it escalates to the other founder (UNVERIFIED need). Q-761: whether a canary cohort must be mandatory. Q-762: whether the accountant is notified when a founder releases their hold. See docs/open-questions.md.
 
 ## Supersedes
 none (adds detail to ADR-0071 section 3.2, which stays Proposed)

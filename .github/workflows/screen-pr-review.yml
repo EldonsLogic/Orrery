@@ -5,15 +5,14 @@ name: Screen PR first-pass review
 # commit and reported tier1=ok; a green or missing check alone never makes a PR Tier 1.
 # Trust model, read before editing:
 # - On pull_request this workflow FILE is taken from the PR's merge commit, so a same-repo branch can
-#   change it. Any PR touching .github/workflows/ is Tier 3 and never Tier 1, and the qa025-review
-#   environment reviewer must not approve a run for such a PR.
+#   change it. Any PR touching .github/workflows/ is Tier 3 and never Tier 1 (the path allow-list
+#   rejects it), so a changed copy of this file can never produce tier1=ok for its own PR.
 # - The reviewer SCRIPT is read from the base commit with `git show` into $RUNNER_TEMP (outside the PR
 #   tree) and run with `python3 -I`, so PR code in the tree is never executed.
-# - The key QA025_REVIEW_API_KEY lives in the GitHub Environment `qa025-review` (required reviewer,
-#   dedicated spend-capped key), not in repository secrets. Fork PRs get no secrets: tier1=no.
+# - Deterministic checks only: no model call, no secret, no network access and no Environment.
+#   tier1=ok means the PR is screen-only and every deterministic check passed.
 # - The non-screen case exits 0 with tier1=no: merge tooling must read the tier1 output for the head
 #   SHA (tier1_sha), never the check colour.
-# - Optional variable QA025_REVIEW_MODEL picks the model; empty falls back to the script default.
 on:
   pull_request:
     paths:
@@ -30,7 +29,6 @@ jobs:
   first-pass:
     name: screen-pr-first-pass
     runs-on: ubuntu-latest
-    environment: qa025-review
     outputs:
       tier1: ${{ steps.review.outputs.tier1 }}
       tier1_sha: ${{ steps.review.outputs.tier1_sha }}
@@ -46,10 +44,6 @@ jobs:
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          PR_TITLE: ${{ github.event.pull_request.title }}
-          PR_BODY: ${{ github.event.pull_request.body }}
-          QA025_REVIEW_API_KEY: ${{ secrets.QA025_REVIEW_API_KEY }}
-          QA025_REVIEW_MODEL: ${{ vars.QA025_REVIEW_MODEL }}
         run: |
           script="$RUNNER_TEMP/review.py"
           if ! git show "$BASE_SHA":scripts/screen_pr_review.py > "$script" 2>/dev/null; then

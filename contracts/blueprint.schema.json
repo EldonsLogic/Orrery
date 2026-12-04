@@ -942,7 +942,7 @@
       }
     },
     "segmentFilter": {
-      "description": "A guard for a marketing segment: same shape as guard, but a value is one short scalar or a flat list of at most 20 short scalars, never a nested list, an object or a long string, so a segment cannot hold a recipient list (#398 round-2 review M2).",
+      "description": "A guard for a marketing segment: same shape as guard, but a value is one short scalar or a flat list of at most 20 short scalars, never a nested list, an object or a long string, so a segment cannot hold a recipient list (#398 round-2 review M2). is_set and is_not_set take no value; every other op needs one (#398 round-2 fix-check M1).",
       "type": "object",
       "required": ["field", "op"],
       "additionalProperties": false,
@@ -955,7 +955,10 @@
             { "type": "array", "maxItems": 20, "items": { "$ref": "#/$defs/segmentScalar" } }
           ]
         }
-      }
+      },
+      "if": { "properties": { "op": { "enum": ["is_set", "is_not_set"] } } },
+      "then": { "not": { "required": ["value"] }, "description": "A presence test carries no value, so none can hide personal data (#398 round-2 fix-check M1)." },
+      "else": { "required": ["value"] }
     },
     "segmentScalar": { "type": ["string", "number", "boolean"], "maxLength": 64 },
     "workflow": {

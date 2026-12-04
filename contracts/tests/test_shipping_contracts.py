@@ -47,6 +47,13 @@ EXPECTED = {
     "event-no-dedup-key": ("required", "dedupKey", "SHP-004"),
     "remittance-posts-ledger": ("const", "ledgerEffect", None),
     "remittance-trusted": ("const", "trust", None),
+    "remittance-no-dedup-key": ("required", "dedupKey", "SHP-007"),
+    "connect-same-approver-agent": ("pattern", "requestedBy", None),
+    "connect-duplicate-slot": ("maxContains", "stagedSecrets", None),
+    "create-cod-by-rule": ("enum", "origin", None),
+    "create-human-as-rule": ("pattern", "requestedBy", None),
+    "create-prepaid-r3": ("const", "riskClass", None),
+    "event-webhook-no-event-id": ("required", "providerEventId", None),
 }
 
 
@@ -97,7 +104,8 @@ def test_invalid_fixture_fails_for_its_reason(p):
              if e.validator == keyword and (prop in [str(x) for x in e.absolute_path] or prop in e.message)]
     assert found, f"{p.name}: no '{keyword}' error naming '{prop}'"
     if code:
-        assert code in DOC, f"{code} is not in the catalog of shipping-connector.md"
+        assert f"| `{code}` |" in DOC, f"{code} has no catalog row in shipping-connector.md"
+        assert code in " ".join(SCHEMA["x-validator-rules"]) or code in DOC.split("## 8. Catalog")[0], f"{code} names no rule"
 
 
 def test_markdown_and_schema_agree():

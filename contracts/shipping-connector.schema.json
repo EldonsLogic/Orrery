@@ -6,7 +6,7 @@
   "description": "Draft (ADR-0090 Proposed, DSC-028). The six objects of shipping-connector.md, told apart by kind. Unknown keys are refused. Rules JSON Schema cannot express are in x-validator-rules. Courier behaviour (Bosta, Aramex) is UNVERIFIED until sandbox access.",
   "x-event-types": ["shipping.shipment_requested", "shipping.shipment_created", "shipping.status_changed", "shipping.cod_remitted", "shipping.webhook_rejected", "shipping.reconciliation_mismatch"],
   "x-validator-rules": [
-    "tenantId is set by the platform from the verified connection binding (webhooks: from the endpoint id in the URL path, then the verified signature), never from payload text (SHP-001)",
+    "tenantId is set by the platform from the verified connection binding (webhooks: from the endpoint id in the URL path, then the shared secret checked in constant time), never from payload text (SHP-001)",
     "the tenant segment of apiKeyRef and webhookSecretRef equals tenantId and the two refs differ; every ref in a request resolves inside the request's tenantId, a ref to another tenant is refused, never followed (SHP-012)",
     "a shipment_request is refused without idempotencyKey; a repeat with the same key and the same payloadHash returns the first result; the same key with a different payloadHash is refused (SHP-002); a courier timeout is an unknown outcome, resolved by looking the shipment up by our reference before any retry, never by creating again",
     "cod.amountMinor equals the order's outstanding amount computed by platform code from the engine record at execution, in integer minor units; a mismatch refuses the request (SHP-005); the model never supplies or edits the figure",
@@ -16,6 +16,10 @@
     "status changes only move forward in the order of the status list, except delivery_failed and exception, which may be followed by out_for_delivery or returning; an older or backward event is stored for audit and does not change the shipment state",
     "a capability with environment live is refused unless sandboxVerified is true, recorded after the DSC-028 sandbox checks for that courier ran and passed (SHP-010)",
     "a cod_remittance is untrusted: it is matched to shipments and to the courier statement by platform code; only a human-approved posting through the business-operations contract (DSC-027) touches the ledger; a mismatch raises shipping.reconciliation_mismatch (SHP-006)",
+    "connect: requestedBy and approvedBy are different humans of the tenant (R4, no self-approval); each stagedSecrets fingerprint equals sha256 of the staged write-once slot at apply, any difference refuses the apply (SHP-012)",
+    "a shipment_request with cod not null is refused when the capability of its connectionRef has codSupported false (SHP-005)",
+    "a webhook tracking_event whose providerOccurredAt is older than dedupRetentionHours minus 24 hours, or more than 300 seconds ahead of receivedAt, is dropped, alerted and audited, so a captured request cannot be replayed after its dedup key expires (SHP-004)",
+    "a cod_remittance is deduplicated on dedupKey, sha256 of connectionRef and providerRemittanceId: a repeat with the same content is acknowledged and dropped; a repeat with different content is held for a human and raises shipping.reconciliation_mismatch, never reconciled twice (SHP-007)",
     "labels are fetched by platform code, size-capped at 2 MB, checked to be PDF, hashed and stored; the label is never rendered or read by a model"
   ],
   "type": "object",
@@ -71,15 +75,18 @@
     },
     "connectRequest": {
       "type": "object", "additionalProperties": false,
-      "required": ["kind", "tenantId", "connectorId", "connectionRef", "riskClass", "approvalId", "stagedSecrets"],
+      "required": ["kind", "tenantId", "connectorId", "connectionRef", "riskClass", "approvalId", "requestedBy", "approvedBy", "stagedSecrets"],
       "properties": {
         "kind": {"const": "connect_request"}, "tenantId": {"$ref": "#/$defs/tenantId"},
         "connectorId": {"$ref": "#/$defs/connectorId"}, "connectionRef": {"$ref": "#/$defs/ref"},
         "riskClass": {"const": "R4"}, "approvalId": {"$ref": "#/$defs/ref"},
+        "requestedBy": {"$ref": "#/$defs/humanRef"}, "approvedBy": {"$ref": "#/$defs/humanRef"},
         "stagedSecrets": {
           "type": "array", "minItems": 1, "maxItems": 2,
           "items": {"type": "object", "additionalProperties": false, "required": ["slot", "fingerprint"],
-                    "properties": {"slot": {"enum": ["api_key", "webhook"]}, "fingerprint": {"$ref": "#/$defs/hash"}}}
+                    "properties": {"slot": {"enum": ["api_key", "webhook"]}, "fingerprint": {"$ref": "#/$defs/hash"}}},
+          "allOf": [{"contains": {"properties": {"slot": {"const": "api_key"}}}, "minContains": 0, "maxContains": 1},
+                    {"contains": {"properties": {"slot": {"const": "webhook"}}}, "minContains": 0, "maxContains": 1}]
         }
       }
     },
@@ -101,7 +108,10 @@
         "requestedBy": {"type": "string", "pattern": "^(usr|rul)_[A-Za-z0-9_-]{1,64}$"}
       },
       "allOf": [
-        {"if": {"properties": {"cod": {"type": "object"}}}, "then": {"properties": {"riskClass": {"const": "R3"}}}},
+        {"if": {"properties": {"cod": {"type": "object"}}}, "then": {"required": ["confirmationId"], "properties": {"riskClass": {"const": "R3"}, "origin": {"enum": ["human", "agent_draft"]}, "requestedBy": {"$ref": "#/$defs/humanRef"}}},
+         "else": {"properties": {"riskClass": {"const": "R2"}}}},
+        {"if": {"properties": {"origin": {"const": "human"}}}, "then": {"properties": {"requestedBy": {"$ref": "#/$defs/humanRef"}}}},
+        {"if": {"properties": {"origin": {"const": "approved_rule"}}}, "then": {"properties": {"requestedBy": {"pattern": "^rul_"}}}},
         {"if": {"properties": {"origin": {"const": "agent_draft"}}}, "then": {"required": ["confirmationId"], "properties": {"requestedBy": {"$ref": "#/$defs/humanRef"}}}}
       ]
     },
@@ -122,7 +132,7 @@
     },
     "trackingEvent": {
       "type": "object", "additionalProperties": false,
-      "required": ["kind", "tenantId", "connectionRef", "shipmentId", "source", "trust", "signatureVerified", "dedupKey", "providerEventId", "providerStatusCode", "status", "providerOccurredAt", "receivedAt"],
+      "required": ["kind", "tenantId", "connectionRef", "shipmentId", "source", "trust", "signatureVerified", "dedupKey", "providerStatusCode", "status", "providerOccurredAt", "receivedAt"],
       "properties": {
         "kind": {"const": "tracking_event"}, "tenantId": {"$ref": "#/$defs/tenantId"},
         "connectionRef": {"$ref": "#/$defs/ref"}, "shipmentId": {"$ref": "#/$defs/ref"},
@@ -134,14 +144,15 @@
         "providerStatusCode": {"type": "string", "pattern": "^[A-Za-z0-9_.-]{1,40}$"},
         "status": {"enum": ["created", "picked_up", "in_transit", "out_for_delivery", "delivered", "delivery_failed", "returning", "returned", "cancelled", "exception"]},
         "providerOccurredAt": {"$ref": "#/$defs/time"}, "receivedAt": {"$ref": "#/$defs/time"}
-      }
+      },
+      "if": {"properties": {"source": {"const": "webhook"}}}, "then": {"required": ["providerEventId"]}
     },
     "codRemittance": {
       "type": "object", "additionalProperties": false,
-      "required": ["kind", "tenantId", "connectionRef", "providerRemittanceId", "trust", "ledgerEffect", "lines", "total", "reportedAt", "reconciliation"],
+      "required": ["kind", "tenantId", "connectionRef", "providerRemittanceId", "dedupKey", "trust", "ledgerEffect", "lines", "total", "reportedAt", "reconciliation"],
       "properties": {
         "kind": {"const": "cod_remittance"}, "tenantId": {"$ref": "#/$defs/tenantId"},
-        "connectionRef": {"$ref": "#/$defs/ref"}, "providerRemittanceId": {"$ref": "#/$defs/providerId"},
+        "connectionRef": {"$ref": "#/$defs/ref"}, "providerRemittanceId": {"$ref": "#/$defs/providerId"}, "dedupKey": {"$ref": "#/$defs/hash"},
         "trust": {"const": "untrusted"},
         "ledgerEffect": {"const": "none", "description": "A remittance never posts; DSC-027 does, after human approval."},
         "lines": {"type": "array", "minItems": 1, "maxItems": 5000,

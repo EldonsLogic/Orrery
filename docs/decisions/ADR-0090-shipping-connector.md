@@ -7,7 +7,7 @@ Approved by: pending (Eldon proposer; partner review on this PR). Touches creden
 ## Context
 [ADR-0076](https://github.com/EldonsLogic/Orrery/blob/main/docs/decisions/ADR-0076-phase-1-module-scope.md) puts selling online in phase 1, and the storefront (WEB-046) ships orders through plan row DSC-028. In Egypt most online orders are paid by cash on delivery, so the courier collects the tenant's money and remits it later minus fees. Couriers add a new processor, credentials that can create billable shipments, webhooks from the internet that change an order's state, and a remittance that must match the books. The payments connector (DSC-021, PR #393) and the email connector (DSC-025, PR #409, ADR-0081) set the patterns reused here: bring your own account, staged write-once secrets, verified and deduplicated webhooks, fail closed.
 
-External facts: none were checked for this ADR. The plan row states that Bosta and Aramex publish APIs; their endpoints, webhook authentication, status codes, label formats, lookup by merchant reference and COD reporting are all UNVERIFIED until sandbox access. Qatar couriers were not researched.
+External facts: none were checked for this ADR. The plan row states that Bosta and Aramex publish APIs; their endpoints, webhook authentication, status codes, label formats, lookup by merchant reference and COD reporting are all UNVERIFIED until sandbox access. Qatar couriers were not researched in this PR; the row asks for it, so DSC-028 stays `doing` until a research note lands.
 
 ## Decision
 1. **One contract, one small adapter per courier** ([contracts/shipping-connector.md](../../contracts/shipping-connector.md), 0.1.0): create shipment, label, tracking events, COD remittance. Courier-specific codes stop at the adapter.
@@ -16,7 +16,7 @@ External facts: none were checked for this ADR. The plan row states that Bosta a
 4. **Idempotent create.** Every shipment request carries an idempotency key; a timeout is an unknown outcome, resolved by lookup before any retry, never by a blind second create.
 5. **Inbound is untrusted, verified and idempotent.** Webhooks are verified before anything else, the tenant comes from the endpoint binding, only enumerated fields survive (no free text, address, name or phone), courier codes map to ten statuses by a table in platform code, unknown codes are dropped and alerted, dedup keys live in a durable store, and nothing inbound reaches a model.
 6. **COD is reconciled, not posted.** COD figures are integer minor units computed by platform code from the engine record. A remittance report has no ledger effect; posting receipts and fees is a human-approved action through the business-operations contract (DSC-027). Mismatches raise an event.
-7. **Risk** (proposed AP-SHP rows): connect R4; prepaid create or cancel R2; COD create R3. Agents may draft, a human confirms.
+7. **Risk** (proposed AP-SHP rows): connect R4; prepaid create or cancel R2; COD create R3. Agents may draft, a human confirms; a COD shipment always has a human confirmation, never only an approved rule. The R4 connect needs two different humans.
 8. **Sandbox before live.** A live connection is refused until that courier's sandbox checks pass and `sandboxVerified` is recorded.
 
 ## Alternatives rejected

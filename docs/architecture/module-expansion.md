@@ -2,7 +2,7 @@
 
 Status: proposed
 Owner: eldon
-Approved by: pending. Follows [ADR-0076](../decisions/ADR-0076-phase-1-module-scope.md) (Proposed, PR #392) and [ADR-0080](../decisions/ADR-0080-ip-boundary-business-logic-outside-the-engine.md) (Proposed, PR #400). Nothing here is binding until those are accepted; each item names the ADR item it comes from, so this file adds no decision of its own.
+Approved by: pending. Follows [ADR-0076](../decisions/ADR-0076-phase-1-module-scope.md) (Proposed, merged with PR #392, not yet accepted) and [ADR-0080](../decisions/ADR-0080-ip-boundary-business-logic-outside-the-engine.md) (Proposed, merged with PR #400). Nothing here is binding until those are accepted. Each item names the ADR item it comes from. Anything with no ADR item is marked **Proposal** and needs acceptance with GOV-086 or GOV-087.
 
 How the full phase-1 module suite fits the architecture: what stays the same, the few things that are new, who writes which fact, and what has to be proven first. The scope, markets and gates are in ADR-0076; the module list is in [module-map.md](../product/module-map.md).
 
@@ -15,13 +15,13 @@ How the full phase-1 module suite fits the architecture: what stays the same, th
 ## 2. New: business-operations contract (ADR-0076 item 6)
 The engine adapter ([engine-adapter.md](engine-adapter.md)) changes configuration only. Business transactions go through a **separate contract of narrow, permission-checked operations**, for example reserve stock, import a bank statement, submit an approved invoice, post a payroll journal.
 - Each operation is atomic, or records a result per item. There is **no generic batch-write call**. Batch reads are allowed where profiling shows a need.
-- It runs with the caller's permissions, like `execute` in the adapter, and every call is logged (principle 8).
+- It runs with the calling user's permissions, never caller-supplied roles (AGENTS.md security rules; the Tool API rule in [tool-api.md](../../contracts/tool-api.md)), and every call is logged (principle 8). The adapter's authorisation rule ([4.2](../../contracts/engine-adapter.md)) checks the calling service for configuration operations only and does not cover these operations; their authorisation model is part of GOV-086.
 - It is a new contract to design, version and test (PLAN GOV-086).
 
 ## 3. New: one writer per fact (ADR-0076 items 7 and 8)
 | Fact | Single writer |
 |---|---|
-| Customers, items, stock, invoices, receivables, journals; ledger, stock and valuation calculation | The engine (ADR-0031). Our services supply policy inputs only (the ADR-0080 valuation fix, PR #400) |
+| Customers, items, stock, invoices, receivables, journals; ledger, stock and valuation calculation | The engine (ADR-0031). Our services supply approved valuation configuration only (ADR-0080 point 1, Proposed) |
 | Payment capture, payouts, deliveries, receipts a POS vendor issued | The provider that produced them |
 | Consent, approvals, workflow state, provider mappings | Seshna |
 | Employee records, documents, expiry, leave, attendance, expenses | One employee master per tenant: HRMS, **only after** ADR-0074 option C is accepted in writing, counsel's narrow check is done and ERP-038 passes |
@@ -29,8 +29,8 @@ The engine adapter ([engine-adapter.md](engine-adapter.md)) changes configuratio
 
 Rules that follow:
 - Events are written through an **outbox in the same transaction as the record**.
-- A timeout after submitting to a provider is an **unknown outcome**: reconcile before any retry. Reconciliation (provider fact against engine record) is a scheduled job per provider.
-- A record-owner table (fact, writer, reader, reconciliation job) is the working form of this section. It is PLAN GOV-087, kept in the architecture folder once written.
+- A timeout after submitting to a provider is an **unknown outcome**: reconcile before any retry. **Proposal** (not in ADR-0076, for GOV-087): reconciliation of provider fact against engine record as a scheduled job per provider.
+- **Proposal** (not in ADR-0076, for GOV-087): a record-owner table (fact, writer, reader, reconciliation job) as the working form of this section, kept in the architecture folder once written.
 
 ## 4. Services and connectors
 ```
@@ -38,10 +38,10 @@ Rules that follow:
                                   │
                                   └──> connectors/  (payments, messaging, SMS, email, shipping, UAE e-invoice provider, Egypt signing bridge, POS import)
 ```
-- **Connectors** are one contract plus a small adapter per provider, with credentials per tenant; inbound content is untrusted (principle 7). Contracts exist or are in flight: payments (DSC-021, ADR-0077), messaging and SMS (DSC-022, ADR-0078), email (DSC-025, ADR-0081).
+- **Connectors** are one contract plus a small adapter per provider, with credentials per tenant; inbound content is untrusted (principle 7). Contracts exist or are in flight: payments (DSC-021, ADR-0077, PR #393), messaging and SMS (DSC-022, ADR-0078, PR #394), email (DSC-025, ADR-0081, PR #409). Those ADRs are not in the tree until their PRs merge.
 - **Storefront** (ADR-0076 item 24): our own service on its own instance. Store traffic never reaches the tenant's engine; only real orders touch the books. Invoices and VAT come from the engine and the e-invoicing path, never from shop code.
 - **POS** (item 25): a connector to an existing vendor; receipts the vendor issued are imported as already reported. For Egypt the vendor must be on ETA's approved list (not located, UNVERIFIED) and be the named e-receipt issuer.
-- **Payroll service** (item 8): reads HRMS records through the adapter, writes the payroll journal through the business-operations contract. Statutory rates, bands and file formats are effective-dated configuration in the country packs.
+- **Payroll service** (item 8): needs HRMS employee records and writes the payroll journal through the business-operations contract. **How it reads those records is open** (section 8): the adapter is configuration-only and has no read operation, and ADR-0076 item 8 and ADR-0080 say "through the adapter". Statutory rates, bands and file formats are effective-dated configuration in the country packs.
 - **Import boundary** (item 9, ADR-0080): `services/` and anything outside the engine process never imports `frappe`, `erpnext` or `hrms`. `apps/engine/` is thin (hooks, fixtures, wiring, guards, no business logic). A CI licence check (QA-031, PR #435) enforces the licence list.
 
 ## 5. Egypt e-invoice signing bridge (ADR-0076 item 10)
@@ -53,17 +53,18 @@ The only part we ship to a customer's machine, so it is an **architecture item w
 
 ## 6. Safety and operations
 - **Per-market AI readiness** (item 11): on Egyptian tenant data the model gateway blocks foreign model calls until a PDPC transfer licence or an in-region route is approved. The core works with agents off.
-- **Kills, never a global OFF** (item 12): a tenant rule outranks a global OFF in PLT-016, so a pause is a kill. A pause on a `money` flag stops new charges, pay links and payouts only; callbacks, refunds and reconciliation keep running. Releasing it needs a proposer and a different approver. Each module has a kill that leaves the core untouched, drilled before launch.
+- **Kills, never a global OFF** (item 12): a tenant rule outranks a global OFF in PLT-016, so a pause is a kill. A pause on a `money` flag stops new charges, pay links and payouts only; callbacks, refunds and reconciliation keep running. Releasing it needs a proposer and a different approver. **This is not met today** (ADR-0076 item 12): the shipped PLT-016 flag release takes one staff subject and one step-up. GOV-089 (Tier 3) fixes it and is a go-live prerequisite of DSC-023, the payments build. Each module has a kill that leaves the core untouched, drilled before launch.
 - **Customers' own accounts** (item 23): gateway account, Meta verification, SMS sender approval, email domain, eSeal, ETA registration and bank WPS setup are the customer's go-live items. Seshna holds no merchant account and no card data.
 - **Capacity**: a G2 mixed-load benchmark including HRMS is the partner's row; INF-010 stays at G5.
 
 ## 7. Order of work (ADR-0076 items 4, 17 and 18)
-- The signed **capability matrix** (module by market: commit, proof pending, excluded in writing) is the single source of truth. A build row starts only when its cell is signed and, for rows that write to the engine, M1's exit is recorded (runtime proven: BPL-027, 032, 033, 046, ERP-028).
-- Egypt and Qatar finish first. Saudi Arabia and the UAE are phase-one rows one notch behind, market-release criteria that do not block G1 to G3 for Egypt and Qatar.
+- The signed **capability matrix** (module by market: commit, proof pending, excluded in writing) is the single source of truth. A build row starts only when its cell is signed as commit or proof pending and, for rows that write to the engine, M1's exit is recorded (runtime proven: BPL-027, 032, 033, 046, ERP-028). Until then the row stays `blocked` (item 18).
+- Egypt and Qatar finish first. Saudi Arabia and the UAE are phase-one rows one notch behind, market-release criteria (GOV-088, ADR-0076 items 2 and 3) that do not block G1 to G3 for Egypt and Qatar. Until a market's cell is signed, the written exclusion of Saudi Arabia and the UAE from the sold scope stands.
 - Rigid-zone tracks (payroll, tax) are built last; their outside validation starts in M0.
 
 ## 8. Not decided here
 - The business-operations contract (PLAN GOV-086) and the record-owner table with its reconciliation job (GOV-087) are todo until ADR-0076 is accepted.
 - Egypt signing route, ETA e-receipt treatment for online stores and SaaS issuing, and the PDPC licence route are open questions with outside answers (Q-740 to Q-742 in [../open-questions.md](../open-questions.md)).
-- Q-720 (risk class for message sends) and Q-722 (built-in entity list and adapter check order) stay with the partner.
+- Q-720 (risk class for message sends) and Q-722 (built-in entity list and adapter check order) stay with the partner; they are recorded in his session log (2026-11-26 G1 sprint), not yet in [open-questions.md](../open-questions.md).
+- **Read path for HRMS records (Q-743).** Options: (a) a read operation in the business-operations contract, which ADR-0076 item 6 already allows as a batch read where profiling shows a need; (b) a read operation added to the adapter, widening it; (c) the payroll service reads the engine directly (breaks the import and one-door rules). Recommended: (a). ADR-0076 item 8 and ADR-0080 say "through the adapter" and need the same correction when this is decided.
 - If ADR-0076 changes in review, this file follows it.

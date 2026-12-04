@@ -86,7 +86,8 @@ _EML = {"send_id": "snd_1", "connection_ref": "ecn_1", "provider": "email.mailgu
         "provider_event_id": "mgev_1", "dedup_key": "a" * 64, "scheme": "hmac_sha256_timestamp_token"}
 DATA["email.send_requested"] = {"send_id": "snd_1", "connection_ref": "ecn_1", "provider": "email.mailgun", "purpose": "marketing",
                                 "mode": "campaign_batch", "country": "AE", "batch_id": "bat_1", "segment_ref": "seg_1",
-                                "recipient_count": 10, "template_id": "etp_1", "language": "en", "origin": "human",
+                                "recipient_count": 10, "template_id": "etp_1", "template_version": 3,
+                                "template_hash": "e" * 64, "language": "en", "origin": "human",
                                 "sent_by": "usr_1", "confirmation_id": "cnf_1", "approval_id": "apr_1", "payload_hash": "b" * 64,
                                 "risk_class": "R3", "tracking_opens": False, "tracking_clicks": True, "sandbox": True}
 DATA["email.delivered"] = DATA["email.opened"] = _EML
@@ -99,7 +100,7 @@ DATA["email.suppressed"] = {"suppression_id": "sup_1", "supersedes": None, "cont
                             "reason": "hard_bounce", "scope": "all", "source_event_id": "eev_1"}
 DATA["email.suppression_lifted"] = {"suppression_id": "sup_4", "supersedes": "sup_3", "contact_ref": "ct_1", "address_hash": "d" * 64,
                                     "reason": "unsubscribe", "scope": "marketing", "lift_basis": "contact_opt_in",
-                                    "lift_consent_ref": "cns_3"}
+                                    "lift_consent_ref": "cns_3", "lifted_by": "ctc_1"}
 DATA["email.webhook_rejected"] = {"provider": "email.postmark", "endpoint_id": "whk_3QpZr8LmXv2NcTyBa7KdQe",
                                   "scheme": "basic_auth_ip_allowlist", "error_code": "EML-001"}
 

@@ -222,3 +222,33 @@ def test_email_hard_bounce_and_complaint_name_their_suppression():
         ev = make(key)
         ev["data"] = {k: v for k, v in ev["data"].items() if k != field}
         assert not validate_event(stamp(ev, 1)).ok
+
+
+@pytest.mark.parametrize("code", ["EML-002", "EML-013"])
+def test_email_webhook_rejected_is_only_a_failed_verification(code):
+    """#409 Low 12: unknown endpoints and unknown types are not 'known endpoint, failed verification'."""
+    ev = make("email.webhook_rejected")
+    ev["data"] = {**ev["data"], "error_code": code}
+    assert not validate_event(stamp(ev, 1)).ok
+
+
+def test_email_suppression_lifted_names_who_lifted_it():
+    ev = make("email.suppression_lifted")
+    assert ev["data"]["lifted_by"].startswith("ctc_")
+    assert validate_event(stamp(ev, 1)).ok
+    ev["data"] = {k: v for k, v in ev["data"].items() if k != "lifted_by"}
+    assert not validate_event(stamp(ev, 1)).ok
+    ev = make("email.suppression_lifted")
+    ev["data"] = {**ev["data"], "reason": "manual", "scope": "all", "lift_basis": "tenant_user", "lifted_by": "usr_1"}
+    ev["data"].pop("lift_consent_ref")
+    assert validate_event(stamp(ev, 1)).ok
+
+
+def test_email_send_requested_pins_the_template_revision():
+    """#409 High 1: the audit event names the exact template revision sent."""
+    ev = make("email.send_requested")
+    for field in ("template_version", "template_hash"):
+        bad = {k: v for k, v in ev["data"].items() if k != field}
+        assert not validate_event(stamp({**ev, "data": bad}, 1)).ok
+    ev["data"] = {**ev["data"], "notice_type": "account_notice"}
+    assert not validate_event(stamp(ev, 1)).ok

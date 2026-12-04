@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:platform:contract:model-call:0.3.0",
+  "$id": "urn:platform:contract:model-call:0.4.0",
   "version": "0.4.0",
   "title": "Model call",
   "description": "One model call through the gateway: a request, a reply or a refusal (contracts/model-call.md). Callers name a tier and purpose, never a model. Platform and tenant-config content travels by reference only. Rules JSON Schema cannot express are in x-validator-rules.",
@@ -101,7 +101,7 @@
         { "if": { "properties": { "role": { "enum": ["assistant", "tool"] } } }, "then": { "properties": { "trust": { "const": "untrusted" } } } },
         { "if": { "properties": { "parents": { "minItems": 1 }, "flags": { "contains": { "const": "pd_none" } } }, "required": ["parents", "flags"] },
           "then": { "required": ["transform"], "properties": { "transform": { "const": "redact" } } } },
-        { "if": { "properties": { "transform": { "const": "redact" } }, "required": ["transform"] }, "then": { "required": ["parents", "flags"], "properties": { "parents": { "minItems": 1 }, "flags": { "contains": { "const": "pd_none" } } } } }
+        { "if": { "properties": { "transform": { "const": "redact" } }, "required": ["transform"] }, "then": { "required": ["parents", "flags"], "properties": { "parents": { "minItems": 1 }, "flags": { "contains": { "const": "pd_none" }, "not": { "contains": { "const": "pd" } } } } } }
       ]
     },
     "block": {

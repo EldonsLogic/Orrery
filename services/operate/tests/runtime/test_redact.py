@@ -2,11 +2,14 @@
 Fixtures are synthetic. Every doubt must leave the item PD."""
 import copy
 import json
+from types import MappingProxyType
 
 import pytest
 
+from runtime import redact as redact_mod
+
 from runtime.model_call_fake import FakeModelCallPort, ModelCallRefused
-from runtime.redact import PROFILES, RedactionRefused, find_identifiers, redact_item, redact_json, verify_redacted
+from runtime.redact import RedactionRefused, find_identifiers, redact_item, redact_json, verify_redacted
 from test_model_call_fake import PRINCIPAL, REQ, registry, valid
 
 P = "order_summary.v1"
@@ -88,14 +91,46 @@ def test_numbers_hiding_digits_are_refused_by_raw_token():
     assert redact_json('{"line_count": 12, "total": 1234.56}', P) == '{"line_count":12,"total":1234.56}'
 
 
-def test_nested_profile_and_zero_width_split_are_handled():
-    PROFILES["t.v1"] = {"order": {"total": "number", "status": frozenset({"paid"})}}
-    try:
-        assert redact_json('{"order": {"total": 1, "name": "x"}, "n": 1}', "t.v1") == '{"order":{"total":1}}'
-        refuses('{"order": 1}', "untyped_value", profile="t.v1")
-        refuses('{"order": {"status": "pa​id"}}', "untyped_value", profile="t.v1")   # zero-width char: not in set
-    finally:
-        del PROFILES["t.v1"]
+def test_nested_profile_and_zero_width_split_are_handled(monkeypatch):
+    monkeypatch.setattr(redact_mod, "PROFILES", MappingProxyType(
+        {"t.v1": MappingProxyType({"order": MappingProxyType({"total": "number", "status": frozenset({"paid"})})})}))
+    assert redact_json('{"order": {"total": 1, "name": "x"}, "n": 1}', "t.v1") == '{"order":{"total":1}}'
+    refuses('{"order": 1}', "untyped_value", profile="t.v1")
+    refuses('{"order": {"status": "pa​id"}}', "untyped_value", profile="t.v1")   # zero-width char: not in set
+
+
+def test_profiles_are_read_only():
+    with pytest.raises(TypeError):
+        redact_mod.PROFILES["x"] = {}
+    with pytest.raises(TypeError):
+        redact_mod.PROFILES[P]["total"] = "bool"
+
+
+def test_ref_spec_accepts_internal_references_only():
+    assert redact_json('{"id_ref": "ord_1042"}', P) == '{"id_ref":"ord_1042"}'
+    refuses('{"id_ref": "paid"}', "untyped_value")
+
+
+def test_numeric_identifier_in_a_dropped_field_refuses():
+    refuses('{"status": "paid", "customer_phone": 966551234567}', "residual_identifier")   # strict parse sees dropped keys
+    refuses('{"status": "paid", "meta": {"national_id": 1012345678}}', "residual_identifier")
+
+
+def test_float_with_exponent_in_canonical_form_refuses():
+    refuses('{"total": 0.00001}', "bad_number")                       # canonical form is 1e-05
+    assert redact_json('{"total": 0.0001}', P) == '{"total":0.0001}'
+
+
+def test_non_list_or_bad_lineage_refuses_instead_of_raising():
+    for kw in ({"parents": "d_x"}, {"parents": 5}, {"parents": [1]}, {"flags": "pd"}, {"source": 7}):
+        with pytest.raises(RedactionRefused) as ei:
+            redact_item(item("{}", **kw), P, "n")
+        assert ei.value.reason == "bad_item", kw
+
+
+def test_output_has_only_the_fixed_fields():
+    out = redact_item(item('{"status":"paid"}', extra="x", model="m", content_hash="sha256:" + "0" * 64), P, "d_r")
+    assert set(out) <= set(redact_mod.ITEM_FIELDS) and "extra" not in out and "model" not in out
 
 
 def test_redact_item_rejects_bad_items_and_full_lineage():
@@ -144,14 +179,18 @@ def test_fake_port_lets_a_verified_redacted_item_leave_and_keeps_forgeries_pd():
     block = good()
     block["turn"] = 2
     assert valid(port().complete(with_item(block)))["kind"] == "reply"
-    for mut in (lambda b: b.update(text='{"total": 3, "name": "Ali"}'), lambda b: b.update(parents=[]) or b.pop("parents"),
-                lambda b: b.update(flags=["pd"])):
+    # (forgery, exact refusal): the first and the last pass the schema (a redact item with parents and pd_none, or none
+    # of pd_none), so the gateway check decides; dropping parents breaks the schema.
+    forgeries = ((lambda b: b.update(text='{"total": 3, "name": "Ali"}'), ("region_policy_refused", "pd_not_allowed")),
+                 (lambda b: b.pop("parents"), ("invalid_request", "schema")),
+                 (lambda b: b.update(flags=["pd"]), ("invalid_request", "schema")))
+    for mut, expect in forgeries:
         forged = copy.deepcopy(block)
         mut(forged)
         r = with_item(forged)
         with pytest.raises(ModelCallRefused) as ei:
             port().complete(r)
-        assert (ei.value.code, ei.value.reason) in {("region_policy_refused", "pd_not_allowed"), ("invalid_request", "schema")}
+        assert (ei.value.code, ei.value.reason) == expect
 
 
 def test_fake_port_unverifiable_redact_label_is_pd_and_0_3_0_rejects_redact():
@@ -173,10 +212,11 @@ def test_derived_item_cannot_assert_pd_none_without_the_redaction_step():
         b = item("{}", flags=["pd_none"], transform=tr, turn=2)
         with pytest.raises(ModelCallRefused) as ei:
             port().complete(with_item(b))
-        assert (ei.value.code, ei.value.reason) in {("region_policy_refused", "pd_not_allowed"), ("invalid_request", "schema")}, tr
+        assert (ei.value.code, ei.value.reason) == ("region_policy_refused", "pd_not_allowed"), tr   # no parents: passes the schema, gateway keeps it PD
     child = item("hello", flags=["pd_none"], transform="parse", parents=["d_x"], turn=2)
-    with pytest.raises(ModelCallRefused):
+    with pytest.raises(ModelCallRefused) as ei:
         port().complete(with_item(child))
+    assert (ei.value.code, ei.value.reason) == ("invalid_request", "schema")
     assert any(VALIDATOR_ERRORS(with_item(child)))
 
 

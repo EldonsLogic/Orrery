@@ -44,3 +44,30 @@ def test_redact_item_needs_parents_and_pd_none_and_unknown_versions_fail():
     r = copy.deepcopy(NEW)
     r["blocks"][3]["transform"] = "anonymise"
     assert errs(r)
+
+
+def test_parents_with_pd_none_and_no_redact_is_refused_under_0_3_0_and_0_4_0():
+    for version in ("0.3.0", "0.4.0"):
+        r = copy.deepcopy(NEW)
+        r["contract_version"] = version
+        b = r["blocks"][3]
+        b["transform"] = "parse"            # parents + pd_none without redact (the 0.4.0 tightening)
+        assert errs(r), version
+        del b["transform"]
+        assert errs(r), version
+
+
+def test_redact_item_with_both_pd_and_pd_none_is_refused():
+    r = copy.deepcopy(NEW)
+    r["blocks"][3]["flags"] = ["pd", "pd_none"]
+    assert errs(r)
+    r["blocks"][3]["flags"] = ["pd_none", "pd"]
+    assert errs(r)
+
+
+def test_0_3_0_request_with_parents_and_pd_none_and_no_redact_is_refused():
+    r = copy.deepcopy(OLD)
+    conv = next(b for b in r["blocks"] if b["trust"] in ("user", "untrusted"))
+    assert errs(r) == []
+    conv["parents"], conv["flags"] = ["d_src"], ["pd_none"]
+    assert errs(r)

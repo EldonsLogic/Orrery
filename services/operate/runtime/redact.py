@@ -6,7 +6,8 @@ gives the same output or the same refusal. Tier 3: change it only with a securit
 Posture: default deny, and when in doubt the item stays PD.
 - Free text is never cleared (a regex cannot find a name). Only a JSON tool result is handled, with a reviewed
   profile from PROFILES (never a caller-supplied field list): each kept field has a type (number, bool, ISO date or a
-  closed set of strings), so a short free string such as a first name is refused. Every other key is dropped unread.
+  closed set of strings or an `ord_`/`inv_` reference), so a short free string such as a first name is refused. Every
+  other key is not kept (a number anywhere that looks like an identifier still refuses the step).
   Arrays are refused, so an identifier cannot be split across elements.
 - If a kept value still looks like an identifier (email, IBAN, phone, national or Emirates id, card number, any long
   digit run) the step refuses; it never masks and then clears. Masked output would still be PD.
@@ -22,6 +23,8 @@ import hashlib
 import json
 import re
 import unicodedata
+from collections.abc import Mapping
+from types import MappingProxyType
 
 MAX_INPUT_CHARS = 65_536
 MAX_DEPTH = 8
@@ -32,13 +35,19 @@ MAX_SAFE_INT = 2 ** 53
 REASONS = ("not_json", "too_large", "too_deep", "too_many_values", "duplicate_key", "bad_number", "residual_identifier",
            "untyped_value", "unknown_profile", "bad_item", "lineage_full")
 
-# Reviewed profiles: profile id -> {field: spec}. spec is "number", "bool", "date" (ISO YYYY-MM-DD), a frozenset of
-# allowed strings, or a nested dict of specs. Adding or widening a profile is a Tier 3 change with fixtures.
-PROFILES = {
-    "order_summary.v1": {"id_ref": frozenset(), "status": frozenset({"draft", "open", "paid", "cancelled"}),
-                         "currency": frozenset({"SAR", "AED", "EGP", "QAR"}), "total": "number",
-                         "due_date": "date", "line_count": "number"},
-}
+# Reviewed profiles: profile id -> {field: spec}. spec is "number", "bool", "date" (ISO YYYY-MM-DD), "ref" (an
+# internal order or invoice reference such as ord_1042), a frozenset of allowed strings, or a nested mapping of specs.
+# Read-only at run time (tests swap it with monkeypatch). Adding or widening a profile is a Tier 3 change with fixtures.
+PROFILES = MappingProxyType({
+    "order_summary.v1": MappingProxyType({
+        "id_ref": "ref", "status": frozenset({"draft", "open", "paid", "cancelled"}),
+        "currency": frozenset({"SAR", "AED", "EGP", "QAR"}), "total": "number",
+        "due_date": "date", "line_count": "number"}),
+})
+_REF = re.compile(r"(?:ord|inv)_[0-9]{1,7}")
+# The only fields a redacted item may carry (contract conversation item); anything else on the input is not copied.
+ITEM_FIELDS = ("content_id", "trust", "role", "turn", "text", "data_class", "source", "parents", "transform", "flags",
+               "content_hash")
 
 # Arabic-Indic (U+0660..9) and extended Arabic-Indic (U+06F0..9) digits; NFKC does not fold them to ASCII.
 _DIGITS = {**{0x0660 + i: 0x30 + i for i in range(10)}, **{0x06F0 + i: 0x30 + i for i in range(10)}}
@@ -137,8 +146,10 @@ def _typed(v, spec) -> None:
         if not ok:
             raise RedactionRefused("untyped_value")
         return
+    elif spec == "ref":
+        ok = isinstance(v, str) and bool(_REF.fullmatch(v))
     elif isinstance(spec, frozenset):
-        ok = isinstance(v, str) and (v in spec or not spec and bool(re.fullmatch(r"(?:ord|inv)_[0-9]{1,7}", v)))
+        ok = isinstance(v, str) and v in spec
     else:
         ok = False
     if not ok:
@@ -158,7 +169,7 @@ def _walk(v, profile, depth, count):
         if k not in profile:
             continue                                       # dropped unread
         spec = profile[k]
-        if isinstance(spec, dict):
+        if isinstance(spec, Mapping):
             out[k] = _walk(x, spec, depth + 1, count)
             continue
         count[0] += 1
@@ -174,26 +185,41 @@ def _canon(doc) -> str:
 
 
 def redact_json(text: str, profile_id: str) -> str:
-    """Canonical JSON holding only the reviewed profile's fields of `text`, or RedactionRefused."""
+    """Canonical JSON holding only the reviewed profile's fields of `text`, or RedactionRefused. The output is
+    re-checked with the verify_redacted rules: it must parse back, be canonical and conform to the profile (a float
+    whose canonical form has an exponent, such as 1e-05, therefore refuses)."""
     profile = PROFILES.get(profile_id)
     if profile is None:
         raise RedactionRefused("unknown_profile")
-    return _canon(_walk(_parse(text), profile, 0, [0]))
+    out = _canon(_walk(_parse(text), profile, 0, [0]))
+    back = _parse(out)
+    if _canon(back) != out:
+        raise RedactionRefused("bad_number")
+    _conforms(back, profile)
+    return out
 
 
 def redact_item(item: dict, profile_id: str, new_content_id: str) -> dict:
     """A copy of conversation item `item` that is no longer PD, or RedactionRefused (the caller then keeps the
     original, which stays PD). The source is kept as a parent and the profile id goes in `source`."""
     if (not isinstance(item, dict) or "text" not in item or item.get("trust") not in ("user", "untrusted")
-            or not isinstance(item.get("content_id"), str) or new_content_id == item["content_id"]):
+            or not isinstance(item.get("content_id"), str) or not isinstance(new_content_id, str)
+            or new_content_id == item["content_id"]):
         raise RedactionRefused("bad_item")
-    parents = [*item.get("parents", []), item["content_id"]]
-    flags = [f for f in item.get("flags", []) if f not in ("pd", "pd_none")] + ["pd_none"]
+    for key in ("role", "turn", "data_class"):
+        if key not in item:
+            raise RedactionRefused("bad_item")
+    old_parents, old_flags, old_source = item.get("parents", []), item.get("flags", []), item.get("source", "")
+    if (not isinstance(old_parents, list) or not isinstance(old_flags, list) or not isinstance(old_source, str)
+            or not all(isinstance(x, str) for x in old_parents + old_flags)):
+        raise RedactionRefused("bad_item")
+    parents = [*old_parents, item["content_id"]]
+    flags = [f for f in old_flags if f not in ("pd", "pd_none")] + ["pd_none"]
     if len(parents) > MAX_PARENTS or len(flags) > MAX_FLAGS:
         raise RedactionRefused("lineage_full")
     text = redact_json(item["text"], profile_id)
-    source = PROFILE_SOURCE_RE.sub("", item.get("source", "")).strip()
-    out = dict(item)
+    source = PROFILE_SOURCE_RE.sub("", old_source).strip()
+    out = {k: item[k] for k in ITEM_FIELDS if k in item}
     out.update(content_id=new_content_id, text=text, transform="redact", parents=parents, flags=flags,
                source=f"{source} redact:{profile_id}".strip(),
                content_hash="sha256:" + hashlib.sha256(text.encode("utf-8")).hexdigest())
@@ -207,7 +233,7 @@ def _conforms(doc, profile) -> None:
         spec = profile.get(k)
         if spec is None:
             raise RedactionRefused("untyped_value")        # a key outside the profile: forged or widened
-        if isinstance(spec, dict):
+        if isinstance(spec, Mapping):
             _conforms(x, spec)
         else:
             _typed(x, spec)
@@ -218,7 +244,7 @@ def verify_redacted(item: dict) -> bool:
     id present, no `pd` flag, canonical JSON whose keys all belong to that profile and whose values are typed with no
     residual identifier). Any doubt is False, so the item stays PD. Labels remain caller-asserted: this is not proof."""
     try:
-        if item.get("transform") != "redact" or not item.get("parents"):
+        if (item.get("transform") != "redact" or not isinstance(item.get("parents"), list) or not item["parents"]):
             return False
         flags = item.get("flags", [])
         if "pd" in flags or "pd_none" not in flags:

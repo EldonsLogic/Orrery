@@ -111,11 +111,12 @@ class FlagAdmin:
             self._deny(claims, action, "FLG-013")
             raise FlagError("FLG-013")
 
-    def _deny(self, claims, action, code):
+    def _deny(self, claims, action, code, **target):
+        """`target` (level, flag_key, tenant_id) says what was refused."""
         try:
             subject = getattr(claims, "subject", None)
             self.store.note_denial({"at": self._now(), "action": action, "code": code,
-                                    "subject": subject if valid_id(subject) else None})
+                                    "subject": subject if valid_id(subject) else None, **target})
         except Exception:
             pass
 
@@ -126,7 +127,8 @@ class FlagAdmin:
 
     def _money(self, key) -> bool:
         """A `money` flag by the definition or by the sealed pinned category
-        (either one is enough: fail closed)."""
+        (either one is enough: fail closed). The store refuses any re-pin away
+        from `money`, so a code change cannot take a flag out of money."""
         d = self.registry.get(key)
         return (d is not None and d.category == "money") or self.store.pinned_category(key) == "money"
 
@@ -309,12 +311,13 @@ class FlagAdmin:
         release_kill_flag); a single operator is refused here and the refusal is
         noted, whatever their role and even if nothing is engaged."""
         self._kill_args(level, key, tenant_id)
+        target = {"level": level, "flag_key": key, "tenant_id": tenant_id}
         if level == "platform":
-            self._deny(claims, "kill.release", "FLG-014")
+            self._deny(claims, "kill.release", "FLG-014", **target)
             raise FlagError("FLG-014")
         staff = self._staff(claims, "kill.release")
         if self._two_person_release(level, key):
-            self._deny(staff, "kill.release", "FLG-014")
+            self._deny(staff, "kill.release", "FLG-014", **target)
             raise FlagError("FLG-014")
         if level == "flag" and self._restricted(self.registry.get(key)):
             self._require_role(staff, "kill.release")

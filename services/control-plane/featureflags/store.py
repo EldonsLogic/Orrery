@@ -198,15 +198,20 @@ class InMemoryFlagStore:
 
     def pin_categories(self, items: dict) -> None:
         """Record each flag's category, sealed. A restricted flag can never be
-        pinned back to a non-restricted category by a code change."""
+        pinned back to a non-restricted category by a code change, and a `money`
+        flag can never be moved out of `money` at all (its kill needs two people
+        to release, GOV-089). Checked for every item before any is written."""
         from .model import RESTRICTED_CATEGORIES
         with self._lock:
             self._check()
             for key, category in items.items():
                 pinned = self._pinned(key)
-                if pinned is not None and pinned in RESTRICTED_CATEGORIES \
-                        and category not in RESTRICTED_CATEGORIES:
+                if pinned is not None and (
+                        (pinned in RESTRICTED_CATEGORIES and category not in RESTRICTED_CATEGORIES)
+                        or (pinned == "money" and category != "money")):
                     raise FlagError("FLG-001")
+            for key, category in items.items():
+                pinned = self._pinned(key)
                 if pinned != category:
                     kid = self._sealer.current
                     self._pins[key] = (category, kid, self._pin_seal(kid, key, category))

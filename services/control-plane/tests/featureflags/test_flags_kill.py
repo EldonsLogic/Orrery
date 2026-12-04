@@ -85,8 +85,12 @@ def test_single_operator_release_of_money_and_tenant_kill_is_refused_and_audited
     k = w.store.kill_state()
     assert (MONEY in k.flags) if level == "flag" else ("t-a" in k.tenants)
     assert [d["code"] for d in w.store.denials()[-2:]] == ["FLG-014", "FLG-014"]
-    assert all(d["action"] == "kill.release" for d in w.store.denials()[-2:])
-    assert w.store.audit()[0].action == f"kill.engage.{level}"  # nothing was released
+    target = {"level": level, "flag_key": kw.get("key"), "tenant_id": kw.get("tenant_id")}
+    for d in w.store.denials()[-2:]:  # the denial says what was refused
+        assert d["action"] == "kill.release"
+        assert {f: d[f] for f in target} == target
+    audit = w.store.audit()
+    assert len(audit) == 1 and audit[0].action == f"kill.engage.{level}"  # nothing was released
 
 
 @pytest.mark.parametrize("level,kw,kind", [
@@ -164,6 +168,7 @@ def test_platform_release_is_propose_approve_bound_and_single_use(w):
     w.admin.engage_kill(w.staff(), "platform", "incident")
     assert code(lambda: w.admin.release_kill(w.fresh(), "platform", "clear")) == "FLG-014"
     assert w.store.kill_state().platform is True
+    assert w.store.denials()[-1]["level"] == "platform"
     p = w.admin.propose(w.fresh("s-1"), "release_platform_kill", "reviewed, clear")
     assert code(lambda: w.admin.approve(w.fresh("s-1"), p.proposal_id)) == "FLG-015"  # self
     rec = w.admin.approve(w.fresh("s-2"), p.proposal_id)
@@ -211,3 +216,29 @@ def test_kill_by_agent_refused(w):
     assert code(lambda: w.admin.release_kill(w.customer(), "flag", "clear", key=K)) == "FLG-010"
     assert code(lambda: w.admin.release_kill(w.customer(), "flag", "clear", key=MONEY)) == "FLG-010"
     assert code(lambda: w.admin.release_kill("agent:x", "tenant", "clear", tenant_id="t-a")) == "FLG-010"
+
+
+@pytest.mark.parametrize("to", ["compliance", "agent_authority", "rollout"])
+def test_money_flag_cannot_be_recategorised_out_of_money(w, to):
+    """Review 498 finding 1: a code change that moves a money flag to another
+    category (restricted or not) must not make its kill releasable by one person."""
+    from featureflags import FlagAdmin, FlagDef, Registry
+    w.admin.engage_kill(w.staff(), "flag", "incident", key=MONEY)
+    moved = Registry([d if d.key != MONEY else FlagDef(MONEY, to) for d in w.registry])
+    with pytest.raises(FlagError) as e:
+        FlagAdmin(w.idn, moved, w.store, restricted_role="platform_admin", staff_roles=w.roles)
+    assert e.value.code == "FLG-001"
+    assert w.store.pinned_category(MONEY) == "money"
+    assert code(lambda: w.admin.release_kill(w.fresh("s-1"), "flag", "clear", key=MONEY)) == "FLG-014"
+    assert MONEY in w.store.kill_state().flags
+
+
+def test_flag_counts_as_money_through_the_pin_alone(w):
+    """Definition says compliance, sealed pin says money: release needs two people."""
+    tax = "tax.new_pack_path"
+    w.store.pin_categories({tax: "money"})
+    assert w.registry.get(tax).category == "compliance"
+    w.admin.engage_kill(w.staff(), "flag", "incident", key=tax)
+    assert code(lambda: w.admin.release_kill(w.fresh("s-1"), "flag", "clear", key=tax)) == "FLG-014"
+    p = w.admin.propose(w.fresh("s-1"), "release_kill_flag", "reviewed, clear", key=tax)
+    assert w.admin.approve(w.fresh("s-2"), p.proposal_id).approved_by == "s-2"

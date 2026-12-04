@@ -35,6 +35,7 @@ DONE = ("moved", "current")
 ROLL_BACK = ("moved", "moving", "unknown", "rollback_failed", "rollback_unknown")
 # at most one schedule per market is in one of these states (the store enforces it on every write)
 OPEN = ("scheduled", "held", "rolling_back")
+UNREAD = object()
 
 
 @dataclass(frozen=True)
@@ -425,9 +426,10 @@ class UpgradeScheduler:
         return "move_failed"
 
     def _roll_back_step(self, s, request_id, actor, ids, moved):
-        """Each tenant ends rolled_back, rollback_superseded (its pin is on neither version: something newer moved
-        it) or rollback_blocked (the earlier version is no longer allowed). A refusal or a lost answer holds the
-        schedule, so a roll-back never retries without a person (a founder's release resumes it)."""
+        """Each tenant ends rolled_back, rollback_superseded (its pin is on neither version, or it has no pin:
+        something else moved it) or rollback_blocked (the earlier version is no longer allowed). A refusal or a lost
+        answer holds the schedule, so a roll-back never retries without a person (a founder's release resumes it).
+        The schedule ends rolled_back, or rollback_blocked (final, visible) when any tenant stayed on the target."""
         todo = [t for t, m in sorted(s["moves"].items()) if m["status"] in ROLL_BACK]
         allowed, failed = {}, False
         for tenant in todo[:self.batch]:
@@ -436,7 +438,9 @@ class UpgradeScheduler:
                 m["rollbackAttempt"] = m.get("rollbackAttempt", 0) + 1  # a new attempt only after a known refusal
             attempt, back_to = m["rollbackAttempt"], m["fromVersion"]
             if back_to not in allowed:  # the earlier version may have been withdrawn or fallen below the floor
-                allowed[back_to] = self._target_entry(s["countryCode"], back_to)[0] is not None
+                hit, idx = self._target_entry(s["countryCode"], back_to)
+                _check(idx is not None, "PU-031")  # no index is an outage, never a reason to block for good
+                allowed[back_to] = hit is not None
             if not allowed[back_to]:
                 audit_id = self._tenant_audit(s, request_id, actor, tenant, "tenant_rollback_blocked", attempt,
                                               fromVersion=s["targetVersion"], toVersion=back_to,
@@ -444,11 +448,11 @@ class UpgradeScheduler:
                 ids.append(audit_id)
                 m.update(status="rollback_blocked", rollbackAuditId=audit_id)
                 continue
-            try:  # unreadable: the mover's own expected-version guard still decides
+            try:
                 pin = self.mover.current_version(tenant, s["countryCode"])
             except Exception:
-                pin = None
-            if isinstance(pin, str) and pin not in (s["targetVersion"], back_to):
+                pin = UNREAD  # the mover's own expected-version guard still decides
+            if pin is None or (isinstance(pin, str) and pin not in (s["targetVersion"], back_to)):
                 audit_id = self._tenant_audit(s, request_id, actor, tenant, "tenant_rollback_superseded", attempt,
                                               fromVersion=s["targetVersion"], toVersion=back_to, pinVersion=pin)
                 ids.append(audit_id)
@@ -458,6 +462,8 @@ class UpgradeScheduler:
                                           fromVersion=s["targetVersion"], toVersion=back_to,
                                           approvalRef=s["rollback"]["ref"])
             ids.append(audit_id)
+            m["rollbackAuditId"] = audit_id
+            self._save(s)  # intent first, like a forward move: a hold that lands meanwhile stops the next one
             try:
                 r = self.mover.rollback(self._mover_id(s, tenant, "back", attempt), tenant_id=tenant,
                                         country=s["countryCode"], to_version=back_to,
@@ -475,5 +481,7 @@ class UpgradeScheduler:
         if failed:
             return self._auto_hold(s, request_id, actor, "rollback_failed", ids)
         if not any(m["status"] in ROLL_BACK for m in s["moves"].values()):
-            ids.append(self._transition(s, request_id, actor, "rolled_back", "rolled_back"))
+            blocked = any(m["status"] == "rollback_blocked" for m in s["moves"].values())
+            end = "rollback_blocked" if blocked else "rolled_back"
+            ids.append(self._transition(s, request_id, actor, end, end))
         return None

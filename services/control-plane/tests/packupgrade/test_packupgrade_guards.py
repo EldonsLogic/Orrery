@@ -154,7 +154,7 @@ def test_rollback_to_a_withdrawn_version_is_blocked_not_re_pinned():
     assert not [c for c in w.mover.calls if c["op"] == "rollback"]
     assert {t: m["status"] for t, m in s["moves"].items()} == {"tenant-c1": "rollback_blocked",
                                                               "tenant-c2": "rollback_blocked"}
-    assert s["state"] == "rolled_back"  # final: the founders pick a new target with a new schedule
+    assert s["state"] == "rollback_blocked"  # final: the founders pick a new target with a new schedule
     blocked = [e for e in w.audit.entries.values() if e["action"] == "country_pack.upgrade.tenant_rollback_blocked"]
     assert sorted(e["tenantId"] for e in blocked) == ["tenant-c1", "tenant-c2"]
     assert all(e["toVersion"] == "0.2.0" and e["reasonCode"] == "rollback_target_not_allowed" for e in blocked)
@@ -241,3 +241,48 @@ def test_unreadable_pin_during_rollback_falls_back_to_the_mover_guard():
     w.mover.current_version = down
     s = w.advance(sid)["schedule"]
     assert s["state"] == "rolled_back" and w.mover.pins["tenant-c1"] == "0.2.0"
+
+
+# --- second-look review --------------------------------------------------------------------------------------
+def test_hold_landing_during_a_rollback_stops_the_next_rollback_move():
+    w, sid = _running()
+    w.rollback(sid)
+    real = w.mover.rollback
+
+    def hold_then_back(*a, **k):
+        w.mover.rollback = real
+        w.hold(sid)  # commits while the first roll-back move is in flight
+        return real(*a, **k)
+
+    w.mover.rollback = hold_then_back
+    assert refused(w.advance, sid) == "PU-031"
+    assert w.mover.pins["tenant-c1"] == "0.2.0" and w.mover.pins["tenant-c2"] == "0.3.0"  # c2 never tried
+    assert w.store.schedules[sid]["state"] == "held"
+
+
+def test_tenant_with_no_pin_left_ends_superseded_not_a_hold_loop():
+    w, sid = _running()
+    w.rollback(sid)
+    del w.mover.pins["tenant-c1"]  # offboarded
+    s = w.advance(sid)["schedule"]
+    assert s["moves"]["tenant-c1"]["status"] == "rollback_superseded" and s["state"] == "rolled_back"
+
+
+def test_blocked_rollback_ends_in_its_own_final_state_not_rolled_back():
+    w, sid = _running()
+    w.index.indexes["SA"] = index(seq=4, withdrawn=("0.2.0",))
+    w.rollback(sid)
+    s = w.advance(sid)["schedule"]
+    assert s["state"] == "rollback_blocked"
+    assert w.audit.entries[s["auditIds"][-1]]["toState"] == "rollback_blocked"
+    for fn in (w.advance, w.hold, w.release, w.rollback):
+        assert refused(fn, sid) == "PU-020"
+    assert w.create(cohorts=w.cohorts(canary=(2, 3)))["schedule"]["state"] == "scheduled"  # market not stuck
+
+
+def test_missing_index_during_rollback_refuses_instead_of_blocking_for_good():
+    w, sid = _running()
+    w.rollback(sid)
+    del w.index.indexes["SA"]
+    assert refused(w.advance, sid) == "PU-031"
+    assert set(_statuses(w, sid).values()) == {"moved"}

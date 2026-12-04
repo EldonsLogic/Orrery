@@ -1,5 +1,6 @@
 """Ports of tenant upgrade scheduling. Real implementations come with CMP-047 (registry rows and the pin mover,
-which is the `check_upgrade` caller) and CMP-054 (SEC-008 AuditStore, versioned pack store); `fakes.py` holds
+which is the `check_upgrade` caller) and CMP-054 (SEC-008 AuditStore, versioned pack store, step-up
+verification); `fakes.py` holds
 in-memory stand-ins for tests. `TrustedSigners` and `AuditStore` are the packpublish ports, reused as they are."""
 from __future__ import annotations
 
@@ -30,6 +31,13 @@ class Registry(Protocol):
         is the registry's, never the caller's (CMP39-T49)."""
 
 
+class StepUpVerifier(Protocol):
+    def verify(self, ref: str, subject: str) -> Optional[str]:
+        """The verified authTime (`YYYY-MM-DDTHH:MM:SSZ`) of the step-up `ref`, read from the identity service, when
+        that step-up belongs to `subject`; None when the ref is unknown or belongs to someone else. The caller's own
+        `authTime` is never trusted."""
+
+
 class PinMover(Protocol):
     """The registry's own pin writer (CMP-047). It re-runs the ADR-0071 item 2 checks live, writes its own audit
     entry first and is idempotent on `request_id`."""
@@ -41,12 +49,13 @@ class PinMover(Protocol):
                       content_digest: str, publish_id: str, schedule_ref: str, actor: dict, approval: dict) -> dict:
         """`approval` is the pin's `accountantBoundary` ({kind, ref, scheduleRef}). Returns {"status": "moved" |
         "current", "fromVersion", "pinSeq", "auditId"}; raise or any other status is a refusal. A refusal must mean
-        the pin did not move."""
+        the pin did not move. It refuses a `target_version` lower than the tenant's current pin (never a downgrade);
+        the scheduler also holds with `tenant_ahead` before asking."""
 
     def rollback(self, request_id: str, *, tenant_id: str, country: str, to_version: str, expected_version: str,
                  schedule_ref: str, approval: dict, actor: dict) -> dict:
         """`approval` is the pin's `founderRollback`. Moves the pin to `to_version` only when it is on
-        `expected_version` (so a newer move is never undone). It need not check that `to_version` is still
-        allowed: the scheduler checks the published index (present, not withdrawn, at or above the floor) before
-        each roll-back move and never asks for one that is not. Returns {"status": "moved" | "current", "pinSeq",
+        `expected_version` (so a newer move is never undone). It refuses a `to_version` that is withdrawn or below
+        the floor of the published index, as its own check; the scheduler checks the same before each roll-back
+        move and never asks for one that is not allowed. Returns {"status": "moved" | "current", "pinSeq",
         "auditId"}, "current" when the pin is already on `to_version`; raise or any other status is a refusal."""

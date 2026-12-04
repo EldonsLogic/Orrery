@@ -8,9 +8,11 @@ while that version is still allowed. At most one schedule per market is open at 
 Rules: a schedule names a market and a published version only, never a tenant list or a value; cohorts come from
 the registry rows, never from the caller (CMP39-T49). Every state change and every tenant pin move is audited
 before it happens; a failed audit write refuses it (Q-656). Any move that fails, a cohort window that closes with
-tenants left, a registry row that does not match, or a target that is no longer allowed holds the schedule
-(audited, service actor). Pins are written only by the registry's pin mover (CMP-047, `check_upgrade`); this
-module never writes a pin, a registry row or the floor. Contract: contracts/country-pack-store.md assumption 14."""
+tenants left, a registry row that does not match, a tenant already above the target, or a target that is no
+longer allowed holds the schedule (audited, service actor). Step-ups are verified through the StepUpVerifier port
+(the verified authTime, never the caller's). Pins are written only by the registry's pin mover (CMP-047,
+`check_upgrade`); this module never writes a pin, a registry row or the floor. Contract:
+contracts/country-pack-store.md assumption 14."""
 from __future__ import annotations
 
 import copy
@@ -101,9 +103,9 @@ def _who(a: Actor) -> dict:
 
 
 class UpgradeScheduler:
-    def __init__(self, *, trusted, audit, store, index, registry, mover, clock: Callable[[], int],
-                 service_subjects=("svc:pack-scheduler",), batch: int = 50):
-        self.trusted, self.audit, self.store, self.index = trusted, audit, store, index
+    def __init__(self, *, trusted, audit, store, index, registry, mover, stepups,
+                 clock: Callable[[], int], service_subjects=("svc:pack-scheduler",), batch: int = 50):
+        self.trusted, self.audit, self.store, self.index, self.stepups = trusted, audit, store, index, stepups
         self.registry, self.mover, self.clock = registry, mover, clock
         self.services, self.batch = frozenset(service_subjects), batch
 
@@ -126,11 +128,15 @@ class UpgradeScheduler:
         name = _port("PU-031", self.trusted.accountant_name, market, subject)
         return isinstance(name, str) and bool(name.strip()) and not _port("PU-031", self.trusted.founder_login, subject)
 
-    def _fresh(self, step_up):
+    def _fresh(self, step_up, subject, not_theirs="PU-012"):
+        """The step-up must be one the identity service verified for `subject` (else `not_theirs`), and its verified
+        authTime, never the caller's, must be at most 300 s old (else PU-012)."""
         _check(isinstance(step_up, dict) and set(step_up) == {"ref", "authTime"} and _ref(step_up["ref"])
                and isinstance(step_up["authTime"], str) and TIME_RE.match(step_up["authTime"]), "PU-012")
+        verified = _port("PU-012", self.stepups.verify, step_up["ref"], subject)
+        _check(isinstance(verified, str) and TIME_RE.match(verified), not_theirs)
         try:
-            age = self.clock() - _secs(step_up["authTime"])
+            age = self.clock() - _secs(verified)
         except UpgradeError:
             raise UpgradeError("PU-012") from None
         _check(0 <= age <= STEP_UP_SECONDS, "PU-012")
@@ -155,6 +161,17 @@ class UpgradeScheduler:
                 or semver(version) < semver(idx["floor"]):
             return None, idx
         return hit, idx
+
+    def _no_tenant_above(self, country, target_version):
+        """Refuse (PU-021) a target below the newest version any tenant of the market is pinned to."""
+        top = semver(target_version)
+        for c in COHORTS:
+            rows = _port("PU-031", self.registry.cohort_rows, country, c)
+            _check(self._rows_ok(rows, country, c), "PU-031")
+            for r in rows:
+                cur = _port("PU-031", self.mover.current_version, r["tenantId"], country)
+                if cur is not None:
+                    _check(_port("PU-031", semver, cur) <= top, "PU-021")
 
     def _cohorts(self, cohorts) -> list:
         _check(isinstance(cohorts, list) and 0 < len(cohorts) <= len(COHORTS), "PU-002")
@@ -213,7 +230,8 @@ class UpgradeScheduler:
     @_closed
     def create(self, request_id: str, *, country: str, target_version: str, cohorts: list, actor: Actor,
                approval: dict) -> dict:
-        """approval: {signerId, ref, stepUp: {ref, authTime}} from the market accountant (Q-657). The actor is a
+        """approval: {signerId, ref, stepUp: {ref, authTime}} from the market accountant (Q-657); the step-up must be
+        verified as the signer's own (else PU-011), so a founder cannot sign for the accountant. The actor is a
         founder or that accountant. Returns {schedule, auditId, replayed}."""
         self._request(request_id, actor)
         _check(country in MARKETS and isinstance(target_version, str), "PU-001")
@@ -229,9 +247,11 @@ class UpgradeScheduler:
         windows = self._cohorts(cohorts)
         _check(self._accountant(country, approval["signerId"]), "PU-011")
         _check(self._founder(actor) or (actor.kind == "staff" and self._accountant(country, actor.subject)), "PU-011")
-        self._fresh(approval["stepUp"])
+        _check(approval["signerId"] != actor.subject or not self._founder(actor), "PU-011")
+        self._fresh(approval["stepUp"], approval["signerId"], not_theirs="PU-011")
         hit, idx = self._target_entry(country, target_version)
         _check(hit is not None, "PU-021")
+        self._no_tenant_above(country, target_version)
         now = self.clock()
         _check(_port("PU-031", self.store.open_schedule, country) is None, "PU-023")
         s = {"v": 1, "typ": "country_pack_upgrade_schedule", "id": "upgrade:" + _derive_id(request_id, "upgrade"),
@@ -240,7 +260,7 @@ class UpgradeScheduler:
              "approval": {"kind": "accountant_boundary", "ref": approval["ref"], "approvedBy": approval["signerId"],
                           "stepUpRef": approval["stepUp"]["ref"]},
              "createdBy": _who(actor), "createdAt": _stamp(now), "state": None, "holdReason": None, "heldFrom": None,
-             "rollback": None, "moves": {}, "auditIds": [], "seq": 0}
+             "rollback": None, "moves": {}, "rosters": {}, "lateJoiners": {}, "auditIds": [], "seq": 0}
         audit_id = self._transition(s, request_id, actor, "scheduled", "schedule",
                                     cohorts=copy.deepcopy(windows), approvalRef=approval["ref"])
         s["seq"] = 1
@@ -257,7 +277,7 @@ class UpgradeScheduler:
         s = self._load(schedule_id)
         _check(s["state"] in allowed_states, "PU-020")
         _check(who(s), "PU-011")
-        self._fresh(step_up)
+        self._fresh(step_up, actor.subject)
         return s, fp
 
     @_closed
@@ -359,7 +379,8 @@ class UpgradeScheduler:
             rows = _port("PU-031", self.registry.cohort_rows, country, c["cohort"])
             if not self._rows_ok(rows, country, c["cohort"]):
                 return self._auto_hold(s, request_id, actor, "registry_mismatch", ids)
-            pending = [r["tenantId"] for r in rows if s["moves"].get(r["tenantId"], {}).get("status") not in DONE]
+            pending = self._cohort_pending(s, request_id, actor, c["cohort"], [r["tenantId"] for r in rows],
+                                           closed=now >= end, ids=ids)
             if now >= end:
                 if pending:  # a closed window is not reopened; roll-back or a new schedule is the way out
                     return self._auto_hold(s, request_id, actor, "cohort_incomplete", ids)
@@ -371,6 +392,28 @@ class UpgradeScheduler:
             return None
         ids.append(self._transition(s, request_id, actor, "completed", "complete"))
         return None
+
+    def _cohort_pending(self, s, request_id, actor, cohort, tenants, *, closed, ids) -> list:
+        """While the window is open, every tenant seen in the cohort joins its roster. The first advance after the
+        window ends closes the roster (when the window was never seen open, the current rows are the roster, so they
+        count as left). After that only roster tenants count as left; a tenant that joined later is audited once
+        (`tenant_joined_after_window`) and left for the next schedule."""
+        r = s["rosters"].get(cohort)
+        if r is None or not r["closed"]:
+            if closed:
+                seen = set(tenants) if r is None else set(r["tenants"])
+            else:
+                seen = set(tenants) | set(r["tenants"] if r else ())
+            r = s["rosters"][cohort] = {"tenants": sorted(seen), "closed": closed}
+        roster = set(r["tenants"])
+        if closed:
+            for t in tenants:
+                if t not in roster and t not in s["lateJoiners"]:
+                    audit_id = self._tenant_audit(s, request_id, actor, t, "tenant_joined_after_window", 1,
+                                                  cohort=cohort, toVersion=s["targetVersion"])
+                    ids.append(audit_id)
+                    s["lateJoiners"][t] = audit_id
+        return [t for t in tenants if t in roster and s["moves"].get(t, {}).get("status") not in DONE]
 
     @staticmethod
     def _rows_ok(rows, country, cohort) -> bool:
@@ -400,6 +443,8 @@ class UpgradeScheduler:
             if cur is None:
                 return "tenant_unpinned"  # nothing to move from: a person decides, never a guess
             _check(isinstance(cur, str), "PU-031")
+            if _port("PU-031", semver, cur) > semver(s["targetVersion"]):
+                return "tenant_ahead"  # never a downgrade: the mover is not asked
             m = {"cohort": cohort, "fromVersion": cur, "attempt": (m["attempt"] + 1) if m else 1}
         audit_id = self._tenant_audit(s, request_id, actor, tenant, "tenant_move", m["attempt"],
                                       fromVersion=m["fromVersion"], toVersion=s["targetVersion"], cohort=cohort)

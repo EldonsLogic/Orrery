@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import copy
 
-from packpublish.canon import canonical
+from packpublish.canon import canonical, semver
 
 
 class FakeUpgradeStore:
@@ -62,10 +62,29 @@ class FakeRegistry:
         return [{**r, **self.lie.get(r["tenantId"], {})} for r in out]
 
 
+class FakeStepUps:
+    """Step-ups the identity service verified: ref -> (subject, authTime)."""
+
+    def __init__(self):
+        self.refs, self.boom = {}, False
+
+    def add(self, ref, subject, auth_time):
+        self.refs[ref] = (subject, auth_time)
+
+    def verify(self, ref, subject):
+        if self.boom:
+            raise OSError("identity down")
+        hit = self.refs.get(ref)
+        return hit[1] if hit is not None and hit[0] == subject else None
+
+
 class FakePinMover:
+    """Like the real mover: `check_upgrade` refuses a target below the current pin, `rollback` refuses a version in
+    `disallowed` (withdrawn or below the floor) and a pin that is not on `expected_version`."""
+
     def __init__(self, pins: dict):
         self.pins, self.fail, self.boom, self.boom_after = dict(pins), set(), False, set()
-        self.calls, self.done, self.moves_applied, self.seq = [], {}, 0, {}
+        self.calls, self.done, self.moves_applied, self.seq, self.disallowed = [], {}, 0, {}, set()
 
     def current_version(self, tenant_id, country):
         return self.pins.get(tenant_id)
@@ -81,6 +100,10 @@ class FakePinMover:
         prev = self.pins.get(tenant_id)
         if expected is not None and prev not in (expected, version):
             return {"status": "refused"}  # a newer move is never undone
+        if op == "upgrade" and prev is not None and semver(prev) > semver(version):
+            return {"status": "refused"}  # never a downgrade
+        if op == "rollback" and version in self.disallowed:
+            return {"status": "refused"}  # withdrawn or below the floor
         if prev == version:
             out = {"status": "current", "fromVersion": prev, "pinSeq": self.seq.get(tenant_id, 1), "auditId": "audit:x"}
         else:

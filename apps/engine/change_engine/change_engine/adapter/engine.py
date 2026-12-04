@@ -987,6 +987,8 @@ class ChangeEngineAdapter:
             raise AdapterError("invalid_request", {"fields": ["/context/tenantId"]})
         if inp["engineTarget"]["adapter"] not in ACCEPTED_ADAPTER_IDS or inp["engineTarget"]["versionSet"] not in VERSION_SETS:
             raise AdapterError("unsupported_engine_target")
+        # ADR-0086: a site always holds the canonical id; the legacy `frappe` input id is never stored or echoed back.
+        stored_inp = {**inp, "engineTarget": {**inp["engineTarget"], "adapter": ADAPTER_ID}}
         op_id = self._new_id("op")
         status, stored = self._acquire(tenant, "provision_site", inp, op_id)
         if status == "replay":
@@ -997,7 +999,7 @@ class ChangeEngineAdapter:
                 same = all(
                     getattr(site, attr) == val
                     for attr, val in (
-                        ("engine_target", inp["engineTarget"]),
+                        ("engine_target", stored_inp["engineTarget"]),
                         ("blueprint_id", inp["blueprintId"]),
                         ("site_class", inp["siteClass"]),
                         ("country_pack", inp["countryPack"]),
@@ -1009,11 +1011,11 @@ class ChangeEngineAdapter:
                 self._complete_or_refuse(tenant, "provision_site", inp, op_id, result)
                 return result, False
 
-            candidate = SiteRecord(tenant, inp)
+            candidate = SiteRecord(tenant, stored_inp)
             if self.frappe_backend is not None:
-                self.frappe_backend.provision_tenant_site(tenant, inp, self._site_snapshot(candidate))
+                self.frappe_backend.provision_tenant_site(tenant, stored_inp, self._site_snapshot(candidate))
             with self.store.transaction():
-                site = self.store.create_site(tenant, inp)
+                site = self.store.create_site(tenant, stored_inp)
                 result = site.status()
                 self._complete_or_refuse(tenant, "provision_site", inp, op_id, result)
             return result, False

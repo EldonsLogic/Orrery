@@ -289,6 +289,47 @@ class TestBpl012EngineAdapter(unittest.TestCase):
             self.assertGreaterEqual(len(tables), 1)
             a2.store.conn.close()
 
+    def _provision(self, adapter_id: str) -> tuple[ChangeEngineHarness, dict]:
+        h = make_harness()
+        prov = h.call(
+            "provision_site",
+            _ctx(),
+            {
+                "idempotencyKey": "prov_alias_00000001",
+                "engineTarget": {"adapter": adapter_id, "versionSet": "set-example"},
+                "countryPack": "sa",
+                "siteClass": "production",
+                "blueprintId": "example-trading-001",
+            },
+        )
+        return h, prov
+
+    def test_provision_site_with_legacy_frappe_id_stores_and_returns_change_engine(self):
+        h, prov = self._provision("frappe")
+        self.assertTrue(prov["ok"], prov)
+        self.assertEqual(prov["result"]["engineTarget"]["adapter"], "change_engine")
+        status = h.call("site_status", _ctx(), {})
+        self.assertEqual(status["result"]["engineTarget"]["adapter"], "change_engine")
+
+    def test_provision_site_refuses_an_unknown_adapter_id(self):
+        _, prov = self._provision("other_engine")
+        self.assertFalse(prov["ok"])
+        self.assertEqual(prov["error"]["code"], "unsupported_engine_target")
+
+    def test_artifact_with_legacy_frappe_adapter_is_accepted_and_other_engine_is_refused(self):
+        h, prov = self._provision("change_engine")
+        self.assertTrue(prov["ok"], prov)
+        for adapter_id, accepted in (("change_engine", True), ("frappe", True), ("other_engine", False)):
+            art = _make_initial_build()
+            art["engineTarget"]["adapter"] = adapter_id
+            art = _seal(art)
+            res = h.call("plan", _ctx(), {"artifact": art})
+            if accepted:
+                self.assertTrue(res["ok"], (adapter_id, res))
+            else:
+                self.assertFalse(res["ok"], (adapter_id, res))
+                self.assertEqual(res["error"]["code"], "unsupported_engine_target")
+
     def test_production_without_test_hooks_blocks_all_hooks(self):
         h = make_harness().without_test_hooks()
         for fn in (

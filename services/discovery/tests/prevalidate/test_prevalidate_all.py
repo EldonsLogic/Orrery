@@ -395,3 +395,13 @@ def test_review464_quarantined_issue_does_not_use_up_stock():
             row(3, "sales_invoice", "2024-01-03", qty="4", number="D3")]
     rep = P.prevalidate(rows)
     assert "PRE-101" not in codes(rep) and [a["row"] for a in rep.accepted] == [1, 3]
+
+
+def test_review464_round2_every_dependent_issue_is_flagged():
+    rows = [row(1, "purchase_receipt", "2024-01-01", qty="5", vat="1.00"),   # held, so not simulated
+            row(2, "sales_invoice", "2024-01-02", qty="3", number="D2"),
+            row(3, "sales_invoice", "2024-01-03", qty="3", number="D3")]
+    rep = P.prevalidate(rows)
+    f = [x for x in rep.findings if x["code"] == "PRE-101"]
+    assert [[p["row"] for p in x["rows"]] for x in f] == [[2], [3]]
+    assert [a["row"] for a in rep.accepted] == []

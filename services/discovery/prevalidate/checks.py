@@ -300,7 +300,7 @@ def check_stock(recs, cfg, excluded=frozenset()):
 
     Order: date, then receipts before issues on the same date, then input order.
     Rows with unusable date, item, quantity or an unlisted type are skipped.
-    Flags the first row where the balance would go below zero, per (item, warehouse);
+    Flags every stock-out row that leaves the balance below zero, per (item, warehouse);
     related = the receipts that came before it. The row is not removed from the simulation.
     `excluded` = indexes of rows already quarantined or held by another check: they are not simulated (a held
     receipt must not make a later issue look fine, a quarantined issue must not use up stock). A finding for an
@@ -333,6 +333,5 @@ def check_stock(recs, cfg, excluded=frozenset()):
                 params = {"item": item, "warehouse": wh, "balance": str(bal), "date": date.isoformat()}
                 if skipped.get((item, wh)):
                     params["excluded_rows"] = len(skipped[(item, wh)])
-                out.append(Finding("PRE-101", [idx], ins, params))
-                break
+                out.append(Finding("PRE-101", [idx], list(ins), params))
     return out

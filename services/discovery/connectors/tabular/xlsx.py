@@ -417,6 +417,8 @@ def _sheet(pkg: Package, target: str, name: str, state: str, shared, date_xf, hi
                     # fail closed: a range that cannot be read fully hides the whole sheet, never nothing
                     parsed = [(1, MAX_COL, 1, MAX_ROW)]
                 cf_ranges.extend(parsed)
+                if len(cf_ranges) > MAX_CF_TOKENS:  # cap the total per sheet: past it, one whole-sheet range
+                    cf_ranges = [(1, MAX_COL, 1, MAX_ROW)]
         elif n == "row":
             el.clear()
         elif n == "c":

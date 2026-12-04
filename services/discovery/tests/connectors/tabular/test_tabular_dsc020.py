@@ -170,3 +170,13 @@ def test_review464_hidden_sheet_title_with_an_apostrophe_is_matched_in_doubled_f
     sheets = [{"name": "Open", "rows": [["a"]]}, {"name": "O'Brien pay", "rows": [["b"]], "state": "hidden"}]
     out, _ = run(build(sheets, names=[("Pay", "'O''Brien pay'!$A$1")]))
     assert "Brien" not in facing_text(out)
+
+
+def test_review464_many_one_cell_rules_are_capped_and_hide_the_whole_sheet():
+    # 5,000 separate one-cell rules: past the per-sheet cap the list becomes one whole-sheet range
+    rules = "".join(_cf(f"Z{i}") for i in range(1, 5001))
+    st = styles_xml(fonts=FONTS, xfs=XFS).replace("</styleSheet>", HIDE_DXF)
+    sheet = sheet_xml('<row r="1">' + cell("A1", "top", 0) + cell("C5", "deep", 0) + '</row>', cols_after=rules)
+    f, out = hidden_case(sheet, st)
+    assert f["s1!A1"]["hidden_reason"] == f["s1!C5"]["hidden_reason"] == "conditional_format_hidden"
+    assert "top" not in facing_text(out) and "deep" not in facing_text(out)

@@ -5,6 +5,10 @@ never mutated; quarantined rows are deep-copied intact as evidence with a SHA-25
 canonical JSON. A row is quarantined when any blocking finding names it as a primary row.
 Rows with only needs_owner findings are HELD BACK (Q-130): copied intact into `held` with a SHA-256 and
 listed in `owner_review`; they join `accepted` only after the owner confirms them.
+The engine imports held name-group rows (PRE-801, PRE-802) after IMP-CONFIRM; held rows with any other code
+stop the import.
+A PRE-101 stock shortfall that depends on rows excluded from the simulation (held or quarantined, `excluded_rows`
+in its params) is needs_owner and its row is held; one that does not is blocking.
 """
 from __future__ import annotations
 
@@ -73,6 +77,9 @@ def prevalidate(dataset, config=None) -> PrevalidationReport:
     cfg = load_config(config)
     rows, sheet = _rows(dataset, cfg)
     recs = [checks.build_rec(i, r, cfg, sheet) for i, r in enumerate(rows)]
+    if not cfg.base_currency and any(r.currency for r in recs):
+        # rows carry a currency but there is nothing to compare it with: refuse, never guess (item 42)
+        raise PrevalidationError("PRE-E03", "base_currency")
     found = []
     found += checks.check_required(recs, cfg)
     found += checks.check_amounts_and_signs(recs)
@@ -99,7 +106,7 @@ def prevalidate(dataset, config=None) -> PrevalidationReport:
     found.sort(key=lambda f: (checks.SEV[f.severity], f.code, min(f.rows) if f.rows else -1, f.rows))
     out, q_idx, owner_idx, held_codes = [], {}, set(), {}
     for n, f in enumerate(found, 1):
-        name, sev = checks.CODES[f.code]
+        name, sev = checks.CODES[f.code][0], f.severity
         blocking = sev == "blocking"
         out.append({
             "id": f"F{n:04d}", "code": f.code, "severity": sev, "reason_key": f"pre.{name}",

@@ -408,6 +408,9 @@ def test_q340_unmappable_area_is_not_analysed_blocks_production_and_is_not_skipp
     assert {r["kind"] for r in na} == {"integration", "vat"}
     assert rep["summary"]["not_analysed"] == 2
     assert rep["summary"]["blocks_production"] is True
+    vat = next(r for r in na if r["kind"] == "vat")["reasons"][0]  # the label names the translated kind, not "vat"
+    assert vat["params"]["area"] == "vat" and "ضريبة القيمة المضافة" in vat["labels"]["ar"]
+    assert vat["labels"]["en"].startswith("Area VAT ")
     assert rep["summary"]["total"] == sum(rep["summary"][s] for s in ("covered", "partial", "uncovered", "not_analysed"))
     assert all(q["requirement_id"] not in {r["id"] for r in na} for q in rep["component_requests"])
 

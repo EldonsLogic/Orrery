@@ -127,10 +127,11 @@ class Finding:
     rows: list  # primary row indexes (quarantined when blocking)
     related: list = field(default_factory=list)  # evidence row indexes
     params: dict = field(default_factory=dict)
+    sev: str = ""  # per-finding override of the code's default severity (PRE-101 with excluded rows)
 
     @property
     def severity(self):
-        return CODES[self.code][1]
+        return self.sev or CODES[self.code][1]
 
 
 def build_rec(idx, row, cfg, sheet_default):
@@ -333,5 +334,7 @@ def check_stock(recs, cfg, excluded=frozenset()):
                 params = {"item": item, "warehouse": wh, "balance": str(bal), "date": date.isoformat()}
                 if skipped.get((item, wh)):
                     params["excluded_rows"] = len(skipped[(item, wh)])
-                out.append(Finding("PRE-101", [idx], list(ins), params))
+                # a shortfall that depends on held or quarantined rows is a question for the owner, not a block (Q-C)
+                out.append(Finding("PRE-101", [idx], list(ins), params,
+                                   "needs_owner" if params.get("excluded_rows") else ""))
     return out

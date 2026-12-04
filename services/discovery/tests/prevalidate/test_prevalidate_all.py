@@ -191,7 +191,7 @@ def test_required_signs_currency():
             row(5, "sales_invoice", "2024-01-01", price="0"),
             row(6, "sales_invoice", "2024-01-01", number="C", currency="SAR"),
             row(7, "sales_invoice", "2024-01-01", number="C", currency="aed", item="other")]
-    rep = P.prevalidate(rows)
+    rep = P.prevalidate(rows, {"base_currency": "SAR"})
     by = {}
     for f in rep.findings:
         by.setdefault(f["code"], []).append([p["row"] for p in f["rows"]])
@@ -347,7 +347,10 @@ def test_q132_currency_conversion_needs_base_currency_match():
     rep = P.prevalidate(rows, {"base_currency": "sar"})
     assert _only(rep, "PRE-702") == [[2]]
     assert [a["row"] for a in rep.accepted] == [1, 3]
-    assert _only(P.prevalidate(rows), "PRE-702") == []  # nothing to compare with
+    with pytest.raises(P.PrevalidationError) as e:  # currencies but no base currency: refuse (review item 42)
+        P.prevalidate(rows)
+    assert e.value.code == "PRE-E03" and e.value.detail == "base_currency"
+    assert _only(P.prevalidate([rows[2]]), "PRE-702") == []  # no currency on the row, nothing to refuse
 
 
 def test_q132_every_vat_amount_is_held_and_no_rate_is_computed():
@@ -379,7 +382,8 @@ def test_review464_held_receipt_does_not_cover_a_later_issue():
     rep = P.prevalidate(rows)
     f = [x for x in rep.findings if x["code"] == "PRE-101"]
     assert [[p["row"] for p in x["rows"]] for x in f] == [[2]] and f[0]["params"]["excluded_rows"] == 1
-    assert [a["row"] for a in rep.accepted] == [] and [h["pointer"]["row"] for h in rep.held] == [1]
+    assert f[0]["severity"] == "needs_owner" and f[0]["quarantined"] is False  # depends on a held row: ask the owner
+    assert [a["row"] for a in rep.accepted] == [] and [h["pointer"]["row"] for h in rep.held] == [1, 2]
 
 
 def test_review464_quarantined_receipt_does_not_cover_a_later_issue():
@@ -404,4 +408,5 @@ def test_review464_round2_every_dependent_issue_is_flagged():
     rep = P.prevalidate(rows)
     f = [x for x in rep.findings if x["code"] == "PRE-101"]
     assert [[p["row"] for p in x["rows"]] for x in f] == [[2], [3]]
-    assert [a["row"] for a in rep.accepted] == []
+    assert {x["severity"] for x in f} == {"needs_owner"}  # both depend on the held receipt
+    assert [a["row"] for a in rep.accepted] == [] and [h["pointer"]["row"] for h in rep.held] == [1, 2, 3]

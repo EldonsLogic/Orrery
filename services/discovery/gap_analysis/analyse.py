@@ -369,10 +369,13 @@ def analyse(blueprint: Any, library: Any, environment: str = "sandbox") -> dict:
         add(kind, cap, pointer, item, cands, [(kind, cap)], _reason("no_provider", ref=cap))
 
     def add_na(kind: str, ref: str, pointer: str):
+        reason = _reason("area_not_mapped", area=kind)  # params keep the kind id; the labels name the translated kind
+        reason["labels"] = {lg: render("gap.reason.area_not_mapped", {"area": render(f"gap.kind.{kind}", None, lg)}, lg)
+                            for lg in ("ar", "en")}
         reqs.append({
             "id": f"{kind}:{ref}", "kind": kind, "kind_key": f"gap.kind.{kind}", "kind_labels": _lab(f"gap.kind.{kind}"),
             "ref": ref, "subject_labels": {}, "status": "not_analysed", "status_key": "gap.status.not_analysed",
-            "status_labels": _lab("gap.status.not_analysed"), "reasons": [_reason("area_not_mapped", area=kind)],
+            "status_labels": _lab("gap.status.not_analysed"), "reasons": [reason],
             "match": None, "alternatives": [], "evidence": [{"kind": "blueprint", "id": pointer}],
         })
 

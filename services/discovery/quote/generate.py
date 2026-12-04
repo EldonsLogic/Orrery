@@ -238,7 +238,7 @@ def generate_quote(blueprint: Any, gap_report: Any, price_book: Any, *, now: dat
         ref = _clean(not_analysed[rid].get("ref"))
         unpriced.append({"requirement": rid, "label_key": "quote.unpriced.requirement", "params": {"ref": ref},
                          "labels": _lab("quote.unpriced.requirement", {"ref": ref})})
-    for r in gap_report["requirements"]:   # an uncovered component binding has no request by design (Q-403)
+    for r in gap_report["requirements"]:   # an uncovered component may have a request but is never priced (Q-403)
         if r["status"] == "uncovered" and r.get("kind") == "component":
             ref = _clean(r.get("ref"))
             unpriced.append({"requirement": r["id"], "label_key": "quote.unpriced.requirement", "params": {"ref": ref},

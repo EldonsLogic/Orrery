@@ -27,7 +27,7 @@ Approved by: partner accepted the redact design as the gateway contract ("i agre
 
 ## Consequences
 - Callers that need to send derived data without PD use `redact` under 0.4.0 with a reviewed profile; one profile exists (`order_summary.v1`).
-- Known limit (PR 494 Low 4, open for Eldon): the scan refuses real data such as `123456.78` and 8-digit ids or epoch timestamps, so large totals can never be cleared. It fails closed; whether money fields are scanned on the integer part only is a later decision with a large-total fixture.
+- Known limit, decided by Eldon 2026-12-04 (PR 494 Low 4): numbers of 8 or more digits, including large money totals (such as `123456.78`) and epoch timestamps, are refused and the item stays PD until a reviewed money profile exists. The scan is not changed.
 - Needed: partner row for gateway-side `redact` verification; ADR-0054 wording about `redact` ("not in 0.3.0") is superseded by this ADR for 0.4.0 and can be updated when PLT-042 lands; security review by a different model.
 
 ## Supersedes

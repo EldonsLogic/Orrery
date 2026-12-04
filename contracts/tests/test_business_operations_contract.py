@@ -153,6 +153,7 @@ class TenantEngine:
     def __init__(self, state, permissions):
         self.stock = {(s["itemRef"], s["locationRef"]): Decimal(s["available"]) for s in state.get("stock", [])}
         self.approvals = {a["approvalId"]: a for a in state.get("approvals", [])}
+        self.drafts = {d["invoiceRef"]: d["draft"] for d in state.get("drafts", [])}  # draft invoices the engine holds
         self.accounts = {a["bankAccountRef"]: a["currency"] for a in state.get("bankAccounts", [])}
         self.perm = permissions
         self.records = {}      # idempotencyKey -> {op, hash, status, result, natural}
@@ -163,6 +164,7 @@ class TenantEngine:
         self.reservations = {}
         self.statement_lines = {}  # (bankAccountRef, bankTransactionId) -> (amount, currency, effectRef)
         self.payloads = {}         # payment natural key -> the provider's figures
+        self.inputs = {}           # natural key -> the input of the effect (idempotencyKey left out)
         self.inflight = {}         # natural key -> idempotencyKey of an in_progress attempt
         self.now = _ts(state["now"])
         self.svc = None
@@ -300,6 +302,8 @@ class TenantEngine:
             a = self.approvals.get(inp["approvalId"])
             if not a or a["status"] != "approved" or a["subjectRef"] != subject or a["digest"] != digest:
                 return self._err("approval_required")
+            if digest != self._digest(op, inp):  # the engine recomputes from what it will post (section 4.2)
+                return self._err("approval_required")
         if nat in self.effects and op != "import_bank_statement":
             ref = self.effects[nat]["effectRefs"][0]
             if op == "record_payment":
@@ -308,10 +312,16 @@ class TenantEngine:
                             if (Decimal(inp[f]) != Decimal(was[f]) if f == "amount" else inp[f] != was[f])]
                 if mismatch:
                     return self._err("natural_key_conflict", effectRef=ref, mismatch=mismatch)
+            else:
+                was = self.inputs[nat]
+                mismatch = sorted(f for f in set(was) | set(inp) if f != "idempotencyKey" and was.get(f) != inp.get(f))
+                if mismatch:
+                    return self._err("natural_key_conflict", effectRef=ref, mismatch=mismatch)
             return self._err("duplicate_effect", effectRef=ref)
         refusal = self._check(op, inp)
         if refusal:
             return refusal
+        self.inputs[nat] = {k: v for k, v in inp.items() if k != "idempotencyKey"}  # no effect on nat yet
         op_id = self._id("bop")
         if inject == "slow_commit":  # the attempt is still running; the caller's transport times out
             shown = {"operation": op, "idempotencyKey": key, "operationId": op_id, "status": "in_progress"}
@@ -343,6 +353,15 @@ class TenantEngine:
         if inject == "lose_response":
             return None
         return self._ok(copy.deepcopy(result))
+
+    def _digest(self, op, inp):
+        """Section 4.2: SHA-256 over canonical JSON of what will be posted, taken from the lines in the call
+        (payroll) or from the draft the engine side holds (invoice), never from the caller's claim."""
+        if op == "post_payroll_journal":
+            body = {k: inp[k] for k in ("payrollRunRef", "postingDate", "currency", "lines")}
+        else:
+            body = {"invoiceRef": inp["invoiceRef"], "draft": self.drafts.get(inp["invoiceRef"])}
+        return "sha256:" + hashlib.sha256(canonical(body)).hexdigest()
 
     def _check(self, op, inp):
         if op == "reserve_stock":

@@ -34,10 +34,13 @@
     "now": "2026-12-04T10:00:00Z",
     "stock": [{"itemRef": "ITEM-A", "locationRef": "LOC-1", "available": "10"}, {"itemRef": "ITEM-B", "locationRef": "LOC-1", "available": "2"}],
     "bankAccounts": [{"bankAccountRef": "BANK-1", "currency": "SAR"}],
+    "drafts": [
+      {"invoiceRef": "INV-1", "draft": {"partyRef": "PARTY-1", "currency": "SAR", "total": "1150.00"}}
+    ],
     "approvals": [
-      {"approvalId": "APR-INV-1", "subjectRef": "INV-1", "digest": "sha256:cc19aa076c26bcc2322c5233857f8c94b64b381ae8caf88f4a710e3742230de7", "status": "approved"},
+      {"approvalId": "APR-INV-1", "subjectRef": "INV-1", "digest": "sha256:5ffa5011cc1877ed36442ba1d8ecc51de06e823b819fe673dce716c2265d4f08", "status": "approved"},
       {"approvalId": "APR-INV-2", "subjectRef": "INV-2", "digest": "sha256:a9e3265414cdb0ae9017b3a056d805d268ffb807d2219e4c421b08166aa2fab3", "status": "rejected"},
-      {"approvalId": "APR-PAY-1", "subjectRef": "PAYRUN-2026-11", "digest": "sha256:8c4189cfad89a029ded4e17512a2d3523ae003e061c44c47a6bf8dc22de66599", "status": "approved"}
+      {"approvalId": "APR-PAY-1", "subjectRef": "PAYRUN-2026-11", "digest": "sha256:20ebb60ae815e3a03531d7ac8b8c228d9e12599a46d0123fe7660eddb378b465", "status": "approved"}
     ]
   },
   "otherTenants": {
@@ -208,7 +211,7 @@
         {
           "op": "submit_approved_invoice",
           "as": "user",
-          "input": {"idempotencyKey": "key-fixture-0016-aaaa", "invoiceRef": "INV-1", "approvalId": "APR-INV-1", "expectedDigest": "sha256:cc19aa076c26bcc2322c5233857f8c94b64b381ae8caf88f4a710e3742230de7"},
+          "input": {"idempotencyKey": "key-fixture-0016-aaaa", "invoiceRef": "INV-1", "approvalId": "APR-INV-1", "expectedDigest": "sha256:5ffa5011cc1877ed36442ba1d8ecc51de06e823b819fe673dce716c2265d4f08"},
           "expect": {"ok": true, "replayed": false, "result": {"status": "completed"}}
         }
       ]
@@ -220,13 +223,13 @@
         {
           "op": "submit_approved_invoice",
           "as": "agent",
-          "input": {"idempotencyKey": "key-fixture-0017-aaaa", "invoiceRef": "INV-1", "approvalId": "APR-INV-1", "expectedDigest": "sha256:cc19aa076c26bcc2322c5233857f8c94b64b381ae8caf88f4a710e3742230de7"},
+          "input": {"idempotencyKey": "key-fixture-0017-aaaa", "invoiceRef": "INV-1", "approvalId": "APR-INV-1", "expectedDigest": "sha256:5ffa5011cc1877ed36442ba1d8ecc51de06e823b819fe673dce716c2265d4f08"},
           "expect": {"ok": false, "error": {"code": "permission_denied", "retryable": false}}
         },
         {
           "op": "submit_approved_invoice",
           "as": "support",
-          "input": {"idempotencyKey": "key-fixture-0018-aaaa", "invoiceRef": "INV-1", "approvalId": "APR-INV-1", "expectedDigest": "sha256:cc19aa076c26bcc2322c5233857f8c94b64b381ae8caf88f4a710e3742230de7"},
+          "input": {"idempotencyKey": "key-fixture-0018-aaaa", "invoiceRef": "INV-1", "approvalId": "APR-INV-1", "expectedDigest": "sha256:5ffa5011cc1877ed36442ba1d8ecc51de06e823b819fe673dce716c2265d4f08"},
           "expect": {"ok": false, "error": {"code": "permission_denied", "retryable": false}}
         },
         {
@@ -255,6 +258,7 @@
     {
       "id": "BO-C-009",
       "title": "A payroll journal posts only balanced, one-sided lines from the approved run",
+      "state": {"approvals": [{"approvalId": "APR-INV-1", "subjectRef": "INV-1", "digest": "sha256:5ffa5011cc1877ed36442ba1d8ecc51de06e823b819fe673dce716c2265d4f08", "status": "approved"}, {"approvalId": "APR-INV-2", "subjectRef": "INV-2", "digest": "sha256:a9e3265414cdb0ae9017b3a056d805d268ffb807d2219e4c421b08166aa2fab3", "status": "rejected"}, {"approvalId": "APR-PAY-1", "subjectRef": "PAYRUN-2026-11", "digest": "sha256:20ebb60ae815e3a03531d7ac8b8c228d9e12599a46d0123fe7660eddb378b465", "status": "approved"}, {"approvalId": "APR-PAY-U1", "subjectRef": "PAYRUN-2026-11", "digest": "sha256:4b3b8d156a35d45aa000aae85dd1c6dc350e1e1f9885f49f3788dbc0d67cbf62", "status": "approved"}, {"approvalId": "APR-PAY-U2", "subjectRef": "PAYRUN-2026-11", "digest": "sha256:c30a57a42e70a0c5522923395bdc82a9d715b57831609cdf48efa43fe3a04688", "status": "approved"}]},
       "steps": [
         {
           "op": "post_payroll_journal",
@@ -262,8 +266,8 @@
           "input": {
             "idempotencyKey": "key-fixture-0021-aaaa",
             "payrollRunRef": "PAYRUN-2026-11",
-            "approvalId": "APR-PAY-1",
-            "sourceDigest": "sha256:8c4189cfad89a029ded4e17512a2d3523ae003e061c44c47a6bf8dc22de66599",
+            "approvalId": "APR-PAY-U1",
+            "sourceDigest": "sha256:4b3b8d156a35d45aa000aae85dd1c6dc350e1e1f9885f49f3788dbc0d67cbf62",
             "postingDate": "2026-11-30",
             "currency": "SAR",
             "lines": [{"accountRef": "ACC-SALARY-EXP", "debit": "12000.00", "credit": "0"}, {"accountRef": "ACC-SALARY-PAYABLE", "debit": "0", "credit": "11999.99"}]
@@ -276,8 +280,8 @@
           "input": {
             "idempotencyKey": "key-fixture-0022-aaaa",
             "payrollRunRef": "PAYRUN-2026-11",
-            "approvalId": "APR-PAY-1",
-            "sourceDigest": "sha256:8c4189cfad89a029ded4e17512a2d3523ae003e061c44c47a6bf8dc22de66599",
+            "approvalId": "APR-PAY-U2",
+            "sourceDigest": "sha256:c30a57a42e70a0c5522923395bdc82a9d715b57831609cdf48efa43fe3a04688",
             "postingDate": "2026-11-30",
             "currency": "SAR",
             "lines": [{"accountRef": "ACC-SALARY-EXP", "debit": "12000.00", "credit": "12000.00"}, {"accountRef": "ACC-SALARY-PAYABLE", "debit": "0", "credit": "0"}]
@@ -291,7 +295,7 @@
             "idempotencyKey": "key-fixture-0023-aaaa",
             "payrollRunRef": "PAYRUN-2026-11",
             "approvalId": "APR-PAY-1",
-            "sourceDigest": "sha256:8c4189cfad89a029ded4e17512a2d3523ae003e061c44c47a6bf8dc22de66599",
+            "sourceDigest": "sha256:20ebb60ae815e3a03531d7ac8b8c228d9e12599a46d0123fe7660eddb378b465",
             "postingDate": "2026-11-30",
             "currency": "SAR",
             "lines": [{"accountRef": "ACC-SALARY-EXP", "debit": "12000.00", "credit": "0"}, {"accountRef": "ACC-SALARY-PAYABLE", "debit": "0", "credit": "12000.00"}]
@@ -307,7 +311,7 @@
         {
           "op": "submit_approved_invoice",
           "as": "user",
-          "input": {"idempotencyKey": "key-fixture-0024-aaaa", "invoiceRef": "INV-1", "approvalId": "APR-INV-1", "expectedDigest": "sha256:cc19aa076c26bcc2322c5233857f8c94b64b381ae8caf88f4a710e3742230de7"},
+          "input": {"idempotencyKey": "key-fixture-0024-aaaa", "invoiceRef": "INV-1", "approvalId": "APR-INV-1", "expectedDigest": "sha256:5ffa5011cc1877ed36442ba1d8ecc51de06e823b819fe673dce716c2265d4f08"},
           "expect": "transport_lost",
           "inject": "lose_response"
         },
@@ -321,13 +325,13 @@
         {
           "op": "submit_approved_invoice",
           "as": "user",
-          "input": {"idempotencyKey": "key-fixture-0024-aaaa", "invoiceRef": "INV-1", "approvalId": "APR-INV-1", "expectedDigest": "sha256:cc19aa076c26bcc2322c5233857f8c94b64b381ae8caf88f4a710e3742230de7"},
+          "input": {"idempotencyKey": "key-fixture-0024-aaaa", "invoiceRef": "INV-1", "approvalId": "APR-INV-1", "expectedDigest": "sha256:5ffa5011cc1877ed36442ba1d8ecc51de06e823b819fe673dce716c2265d4f08"},
           "expect": {"ok": true, "replayed": true, "result": {"status": "completed", "effectRefs": ["$ref"]}}
         },
         {
           "op": "submit_approved_invoice",
           "as": "user",
-          "input": {"idempotencyKey": "key-fixture-0025-aaaa", "invoiceRef": "INV-1", "approvalId": "APR-INV-1", "expectedDigest": "sha256:cc19aa076c26bcc2322c5233857f8c94b64b381ae8caf88f4a710e3742230de7"},
+          "input": {"idempotencyKey": "key-fixture-0025-aaaa", "invoiceRef": "INV-1", "approvalId": "APR-INV-1", "expectedDigest": "sha256:5ffa5011cc1877ed36442ba1d8ecc51de06e823b819fe673dce716c2265d4f08"},
           "expect": {"ok": false, "error": {"code": "duplicate_effect", "retryable": false, "details": {"effectRef": "$ref"}}}
         }
       ]
@@ -381,7 +385,7 @@
             "idempotencyKey": "key-fixture-0027-aaaa",
             "payrollRunRef": "PAYRUN-2026-11",
             "approvalId": "APR-PAY-1",
-            "sourceDigest": "sha256:8c4189cfad89a029ded4e17512a2d3523ae003e061c44c47a6bf8dc22de66599",
+            "sourceDigest": "sha256:20ebb60ae815e3a03531d7ac8b8c228d9e12599a46d0123fe7660eddb378b465",
             "postingDate": "2026-11-30",
             "currency": "SAR",
             "lines": [{"accountRef": "ACC-SALARY-EXP", "debit": "12000.00", "credit": "0"}, {"accountRef": "ACC-SALARY-PAYABLE", "debit": "0", "credit": "12000.00"}]
@@ -396,7 +400,7 @@
             "idempotencyKey": "key-fixture-0027-aaaa",
             "payrollRunRef": "PAYRUN-2026-11",
             "approvalId": "APR-PAY-1",
-            "sourceDigest": "sha256:8c4189cfad89a029ded4e17512a2d3523ae003e061c44c47a6bf8dc22de66599",
+            "sourceDigest": "sha256:20ebb60ae815e3a03531d7ac8b8c228d9e12599a46d0123fe7660eddb378b465",
             "postingDate": "2026-11-30",
             "currency": "SAR",
             "lines": [{"accountRef": "ACC-SALARY-EXP", "debit": "12000.00", "credit": "0"}, {"accountRef": "ACC-SALARY-PAYABLE", "debit": "0", "credit": "12000.00"}]
@@ -410,7 +414,7 @@
             "idempotencyKey": "key-fixture-0028-aaaa",
             "payrollRunRef": "PAYRUN-2026-11",
             "approvalId": "APR-PAY-1",
-            "sourceDigest": "sha256:8c4189cfad89a029ded4e17512a2d3523ae003e061c44c47a6bf8dc22de66599",
+            "sourceDigest": "sha256:20ebb60ae815e3a03531d7ac8b8c228d9e12599a46d0123fe7660eddb378b465",
             "postingDate": "2026-11-30",
             "currency": "SAR",
             "lines": [{"accountRef": "ACC-SALARY-EXP", "debit": "12000.00", "credit": "0"}, {"accountRef": "ACC-SALARY-PAYABLE", "debit": "0", "credit": "12000.00"}]
@@ -432,7 +436,7 @@
             "idempotencyKey": "key-fixture-0027-aaaa",
             "payrollRunRef": "PAYRUN-2026-11",
             "approvalId": "APR-PAY-1",
-            "sourceDigest": "sha256:8c4189cfad89a029ded4e17512a2d3523ae003e061c44c47a6bf8dc22de66599",
+            "sourceDigest": "sha256:20ebb60ae815e3a03531d7ac8b8c228d9e12599a46d0123fe7660eddb378b465",
             "postingDate": "2026-11-30",
             "currency": "SAR",
             "lines": [{"accountRef": "ACC-SALARY-EXP", "debit": "12000.00", "credit": "0"}, {"accountRef": "ACC-SALARY-PAYABLE", "debit": "0", "credit": "12000.00"}]
@@ -446,7 +450,7 @@
             "idempotencyKey": "key-fixture-0028-aaaa",
             "payrollRunRef": "PAYRUN-2026-11",
             "approvalId": "APR-PAY-1",
-            "sourceDigest": "sha256:8c4189cfad89a029ded4e17512a2d3523ae003e061c44c47a6bf8dc22de66599",
+            "sourceDigest": "sha256:20ebb60ae815e3a03531d7ac8b8c228d9e12599a46d0123fe7660eddb378b465",
             "postingDate": "2026-11-30",
             "currency": "SAR",
             "lines": [{"accountRef": "ACC-SALARY-EXP", "debit": "12000.00", "credit": "0"}, {"accountRef": "ACC-SALARY-PAYABLE", "debit": "0", "credit": "12000.00"}]
@@ -715,7 +719,7 @@
         {
           "op": "submit_approved_invoice",
           "as": "user",
-          "input": {"idempotencyKey": "key-fixture-0041-aaaa", "invoiceRef": "INV-1", "approvalId": "APR-INV-1", "expectedDigest": "sha256:cc19aa076c26bcc2322c5233857f8c94b64b381ae8caf88f4a710e3742230de7"},
+          "input": {"idempotencyKey": "key-fixture-0041-aaaa", "invoiceRef": "INV-1", "approvalId": "APR-INV-1", "expectedDigest": "sha256:5ffa5011cc1877ed36442ba1d8ecc51de06e823b819fe673dce716c2265d4f08"},
           "expect": {"ok": true, "replayed": false, "result": {"status": "unknown"}},
           "inject": "pending_unknown"
         },
@@ -729,7 +733,7 @@
         {
           "op": "submit_approved_invoice",
           "as": "user",
-          "input": {"idempotencyKey": "key-fixture-0042-aaaa", "invoiceRef": "INV-1", "approvalId": "APR-INV-1", "expectedDigest": "sha256:cc19aa076c26bcc2322c5233857f8c94b64b381ae8caf88f4a710e3742230de7"},
+          "input": {"idempotencyKey": "key-fixture-0042-aaaa", "invoiceRef": "INV-1", "approvalId": "APR-INV-1", "expectedDigest": "sha256:5ffa5011cc1877ed36442ba1d8ecc51de06e823b819fe673dce716c2265d4f08"},
           "expect": {"ok": false, "error": {"code": "duplicate_effect", "retryable": false}}
         }
       ]
@@ -972,7 +976,7 @@
         {
           "op": "submit_approved_invoice",
           "as": "user",
-          "input": {"idempotencyKey": "key-fixture-0107-aaaa", "invoiceRef": "INV-1", "approvalId": "APR-INV-1", "expectedDigest": "sha256:cc19aa076c26bcc2322c5233857f8c94b64b381ae8caf88f4a710e3742230de7"},
+          "input": {"idempotencyKey": "key-fixture-0107-aaaa", "invoiceRef": "INV-1", "approvalId": "APR-INV-1", "expectedDigest": "sha256:5ffa5011cc1877ed36442ba1d8ecc51de06e823b819fe673dce716c2265d4f08"},
           "expect": {"ok": false, "error": {"code": "approval_required", "retryable": false}},
           "tenant": "t_demo_retail"
         }
@@ -991,7 +995,7 @@
         {
           "op": "submit_approved_invoice",
           "as": "user_noroles",
-          "input": {"idempotencyKey": "key-fixture-0109-aaaa", "invoiceRef": "INV-1", "approvalId": "APR-INV-1", "expectedDigest": "sha256:cc19aa076c26bcc2322c5233857f8c94b64b381ae8caf88f4a710e3742230de7"},
+          "input": {"idempotencyKey": "key-fixture-0109-aaaa", "invoiceRef": "INV-1", "approvalId": "APR-INV-1", "expectedDigest": "sha256:5ffa5011cc1877ed36442ba1d8ecc51de06e823b819fe673dce716c2265d4f08"},
           "expect": {"ok": false, "error": {"code": "invalid_request", "retryable": false}}
         }
       ]
@@ -1053,14 +1057,14 @@
         {
           "op": "submit_approved_invoice",
           "as": "user",
-          "input": {"idempotencyKey": "key-fixture-0116-aaaa", "invoiceRef": "INV-1", "approvalId": "APR-INV-1", "expectedDigest": "sha256:cc19aa076c26bcc2322c5233857f8c94b64b381ae8caf88f4a710e3742230de7"},
+          "input": {"idempotencyKey": "key-fixture-0116-aaaa", "invoiceRef": "INV-1", "approvalId": "APR-INV-1", "expectedDigest": "sha256:5ffa5011cc1877ed36442ba1d8ecc51de06e823b819fe673dce716c2265d4f08"},
           "expect": "transport_lost",
           "inject": "slow_commit"
         },
         {
           "op": "submit_approved_invoice",
           "as": "user",
-          "input": {"idempotencyKey": "key-fixture-0116-aaaa", "invoiceRef": "INV-1", "approvalId": "APR-INV-1", "expectedDigest": "sha256:cc19aa076c26bcc2322c5233857f8c94b64b381ae8caf88f4a710e3742230de7"},
+          "input": {"idempotencyKey": "key-fixture-0116-aaaa", "invoiceRef": "INV-1", "approvalId": "APR-INV-1", "expectedDigest": "sha256:5ffa5011cc1877ed36442ba1d8ecc51de06e823b819fe673dce716c2265d4f08"},
           "expect": {"ok": false, "error": {"code": "in_progress", "retryable": true}}
         },
         {
@@ -1072,7 +1076,7 @@
         {
           "op": "submit_approved_invoice",
           "as": "user",
-          "input": {"idempotencyKey": "key-fixture-0117-aaaa", "invoiceRef": "INV-1", "approvalId": "APR-INV-1", "expectedDigest": "sha256:cc19aa076c26bcc2322c5233857f8c94b64b381ae8caf88f4a710e3742230de7"},
+          "input": {"idempotencyKey": "key-fixture-0117-aaaa", "invoiceRef": "INV-1", "approvalId": "APR-INV-1", "expectedDigest": "sha256:5ffa5011cc1877ed36442ba1d8ecc51de06e823b819fe673dce716c2265d4f08"},
           "expect": {"ok": false, "error": {"code": "in_progress", "retryable": true}}
         },
         {
@@ -1085,7 +1089,7 @@
         {
           "op": "submit_approved_invoice",
           "as": "user",
-          "input": {"idempotencyKey": "key-fixture-0116-aaaa", "invoiceRef": "INV-1", "approvalId": "APR-INV-1", "expectedDigest": "sha256:cc19aa076c26bcc2322c5233857f8c94b64b381ae8caf88f4a710e3742230de7"},
+          "input": {"idempotencyKey": "key-fixture-0116-aaaa", "invoiceRef": "INV-1", "approvalId": "APR-INV-1", "expectedDigest": "sha256:5ffa5011cc1877ed36442ba1d8ecc51de06e823b819fe673dce716c2265d4f08"},
           "expect": {"ok": true, "replayed": true, "result": {"status": "completed"}}
         }
       ]
@@ -1212,6 +1216,63 @@
           "as": "storefront",
           "input": {"idempotencyKey": "key-fixture-0128-aaaa", "holdRef": "HOLD-1", "expiresAt": "2026-12-04T10:15:00Z", "lines": [{"lineRef": "L1", "itemRef": "ITEM-A", "locationRef": "LOC-1", "quantity": "3", "unit": "Nos"}], "roleIds": ["owner"]},
           "expect": {"ok": false, "error": {"code": "invalid_request", "retryable": false}}
+        }
+      ]
+    },
+    {
+      "id": "BO-C-035",
+      "title": "The approved digest must match the lines or the draft the engine side holds, not only the approval",
+      "state": {"drafts": [{"invoiceRef": "INV-1", "draft": {"partyRef": "PARTY-1", "currency": "SAR", "total": "9999.00"}}]},
+      "steps": [
+        {
+          "op": "post_payroll_journal",
+          "as": "payroll",
+          "input": {"idempotencyKey": "key-fixture-0130-aaaa", "payrollRunRef": "PAYRUN-2026-11", "approvalId": "APR-PAY-1", "sourceDigest": "sha256:20ebb60ae815e3a03531d7ac8b8c228d9e12599a46d0123fe7660eddb378b465", "postingDate": "2026-11-30", "currency": "SAR", "lines": [{"accountRef": "ACC-SALARY-EXP", "debit": "13000.00", "credit": "0"}, {"accountRef": "ACC-SALARY-PAYABLE", "debit": "0", "credit": "13000.00"}]},
+          "expect": {"ok": false, "error": {"code": "approval_required", "retryable": false}}
+        },
+        {
+          "op": "submit_approved_invoice",
+          "as": "user",
+          "input": {"idempotencyKey": "key-fixture-0131-aaaa", "invoiceRef": "INV-1", "approvalId": "APR-INV-1", "expectedDigest": "sha256:5ffa5011cc1877ed36442ba1d8ecc51de06e823b819fe673dce716c2265d4f08"},
+          "expect": {"ok": false, "error": {"code": "approval_required", "retryable": false}}
+        },
+        {
+          "op": "post_payroll_journal",
+          "as": "payroll",
+          "input": {"idempotencyKey": "key-fixture-0132-aaaa", "payrollRunRef": "PAYRUN-2026-11", "approvalId": "APR-PAY-1", "sourceDigest": "sha256:20ebb60ae815e3a03531d7ac8b8c228d9e12599a46d0123fe7660eddb378b465", "postingDate": "2026-11-30", "currency": "SAR", "lines": [{"accountRef": "ACC-SALARY-EXP", "debit": "12000.00", "credit": "0"}, {"accountRef": "ACC-SALARY-PAYABLE", "debit": "0", "credit": "12000.00"}]},
+          "expect": {"ok": true, "replayed": false, "result": {"status": "completed"}}
+        }
+      ]
+    },
+    {
+      "id": "BO-C-036",
+      "title": "A hold's natural key with other lines is a conflict, and stays bound after the hold expires",
+      "steps": [
+        {
+          "op": "reserve_stock",
+          "as": "storefront",
+          "input": {"idempotencyKey": "key-fixture-0133-aaaa", "holdRef": "HOLD-1", "expiresAt": "2026-12-04T10:15:00Z", "lines": [{"lineRef": "L1", "itemRef": "ITEM-A", "locationRef": "LOC-1", "quantity": "3", "unit": "Nos"}]},
+          "expect": {"ok": true, "replayed": false, "result": {"status": "completed"}},
+          "save": {"rid": "/result/reservationId"}
+        },
+        {
+          "op": "reserve_stock",
+          "as": "storefront",
+          "input": {"idempotencyKey": "key-fixture-0134-aaaa", "holdRef": "HOLD-1", "expiresAt": "2026-12-04T10:15:00Z", "lines": [{"lineRef": "L1", "itemRef": "ITEM-A", "locationRef": "LOC-1", "quantity": "4", "unit": "Nos"}]},
+          "expect": {"ok": false, "error": {"code": "natural_key_conflict", "retryable": false, "details": {"effectRef": "$rid", "mismatch": ["lines"]}}}
+        },
+        {
+          "op": "reserve_stock",
+          "as": "storefront",
+          "input": {"idempotencyKey": "key-fixture-0135-aaaa", "holdRef": "HOLD-1", "expiresAt": "2026-12-04T10:15:00Z", "lines": [{"lineRef": "L1", "itemRef": "ITEM-A", "locationRef": "LOC-1", "quantity": "3", "unit": "Nos"}]},
+          "expect": {"ok": false, "error": {"code": "duplicate_effect", "retryable": false, "details": {"effectRef": "$rid"}}},
+          "inject": "clock_advance"
+        },
+        {
+          "op": "reserve_stock",
+          "as": "storefront",
+          "input": {"idempotencyKey": "key-fixture-0136-aaaa", "holdRef": "HOLD-1", "expiresAt": "2026-12-04T11:00:00Z", "lines": [{"lineRef": "L1", "itemRef": "ITEM-A", "locationRef": "LOC-1", "quantity": "3", "unit": "Nos"}]},
+          "expect": {"ok": false, "error": {"code": "natural_key_conflict", "retryable": false, "details": {"effectRef": "$rid", "mismatch": ["expiresAt"]}}}
         }
       ]
     }

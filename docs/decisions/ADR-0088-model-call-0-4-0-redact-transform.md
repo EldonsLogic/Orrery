@@ -1,4 +1,4 @@
-# ADR-0084: Model-call 0.4.0, the `redact` transform
+# ADR-0088: Model-call 0.4.0, the `redact` transform
 
 Status: Proposed
 Owner: eldon

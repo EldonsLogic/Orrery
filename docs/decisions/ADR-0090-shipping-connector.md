@@ -16,8 +16,9 @@ External facts: none were checked for this ADR. The plan row states that Bosta a
 4. **Idempotent create.** Every shipment request carries an idempotency key; a timeout is an unknown outcome, resolved by lookup before any retry, never by a blind second create.
 5. **Inbound is untrusted, verified and idempotent.** Webhooks are verified before anything else, the tenant comes from the endpoint binding, only enumerated fields survive (no free text, address, name or phone), courier codes map to ten statuses by a table in platform code, unknown codes are dropped and alerted, dedup keys live in a durable store, and nothing inbound reaches a model.
 6. **COD is reconciled, not posted.** COD figures are integer minor units computed by platform code from the engine record. A remittance report has no ledger effect; posting receipts and fees is a human-approved action through the business-operations contract (DSC-027). Mismatches raise an event.
-7. **Risk** (proposed AP-SHP rows): connect R4; prepaid create or cancel R2; COD create R3. Agents may draft, a human confirms; a COD shipment always has a human confirmation, never only an approved rule. The R4 connect needs two different humans.
+7. **Risk** (proposed AP-SHP rows): connect R4; prepaid create or cancel R2 (past `created`, only a human cancels); COD create R3. Agents may draft, a human confirms; a COD shipment always has a human confirmation, never only an approved rule. The R4 connect needs two different humans.
 8. **Sandbox before live.** A live connection is refused until that courier's sandbox checks pass and `sandboxVerified` is recorded.
+9. **A static shared secret cannot finalise a shipment.** A webhook under a static shared secret cannot by itself move shipment state to a final status (delivered, returned, cancelled or delivery_failed; SHP-008); HMAC-signed webhooks preferred if a courier offers them.
 
 ## Alternatives rejected
 - A Seshna-held courier account reselling shipping: makes us a party to every delivery and to COD cash flows.

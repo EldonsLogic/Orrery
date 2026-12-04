@@ -41,7 +41,7 @@ EXPECTED = {
     "create-by-agent-unconfirmed": ("required", "confirmationId", None),
     "shipment-label-not-pdf": ("const", "format", None),
     "event-trusted": ("const", "trust", None),
-    "event-unverified-webhook": ("const", "signatureVerified", "SHP-001"),
+    "event-unverified-webhook": ("const", "sourceVerified", "SHP-001"),
     "event-unknown-status": ("enum", "status", "SHP-003"),
     "event-free-text": ("additionalProperties", "note", None),
     "event-no-dedup-key": ("required", "dedupKey", "SHP-004"),
@@ -57,6 +57,13 @@ EXPECTED = {
     "create-human-as-rule": ("pattern", "requestedBy", None),
     "create-prepaid-r3": ("const", "riskClass", None),
     "event-webhook-no-event-id": ("required", "providerEventId", None),
+    "connect-no-api-key": ("contains", "stagedSecrets", None),
+    "event-transition-from-terminal": ("const", "stateEffect", None),
+    "event-transition-backward": ("enum", "status", None),
+    "remittance-duplicate-cod-line": ("uniqueItems", "lines", "SHP-006"),
+    "cancel-past-created-by-rule": ("enum", "origin", "SHP-013"),
+    "event-webhook-final-applied": ("const", "stateEffect", "SHP-008"),
+    "connect-sandbox-verified-in-request": ("additionalProperties", "sandboxVerified", "SHP-010"),
 }
 
 
@@ -138,7 +145,7 @@ def test_markdown_and_schema_agree():
     rule_codes = set(re.findall(r"SHP-\d{3}", " ".join(SCHEMA["x-validator-rules"])))
     doc_codes = set(re.findall(r"SHP-\d{3}", DOC))
     assert rule_codes <= doc_codes, f"codes in rules but not in the doc: {rule_codes - doc_codes}"
-    for status in SCHEMA["$defs"]["trackingEvent"]["properties"]["status"]["enum"]:
+    for status in SCHEMA["$defs"]["status"]["enum"]:
         assert f"`{status}`" in DOC, f"tracking status {status} not described"
     for t in SCHEMA["x-event-types"]:
         assert f"`{t}`" in DOC
@@ -163,3 +170,79 @@ def test_couriers_are_marked_unverified():
     for courier in ("Bosta", "Aramex"):
         line = next((ln for ln in DOC.splitlines() if courier in ln and "UNVERIFIED" in ln), None)
         assert line, f"{courier} must be marked UNVERIFIED in the contract until sandbox access"
+
+
+TERMINAL = ("delivered", "returned", "cancelled")
+
+
+def transition_table():
+    """The allowed-transition table in section 5 of the Markdown: {from: set(next)}."""
+    table = {}
+    for ln in DOC.split("**Allowed transitions.**")[1].split("## 6.")[0].splitlines():
+        m = re.match(r"^\| `(\w+)` \| (.+) \|$", ln)
+        if m:
+            table[m.group(1)] = set(re.findall(r"`(\w+)`", m.group(2)))
+    return table
+
+
+def test_transition_table_matches_schema():
+    event = load(FIX / "shipping-event-poll-out-for-delivery.json")
+    statuses = SCHEMA["$defs"]["status"]["enum"]
+    table = transition_table()
+    assert set(table) == set(statuses), "every status needs a row in the transition table"
+    for t in TERMINAL:
+        assert table[t] == set(), f"{t} must be terminal"
+    for prior in statuses:
+        for nxt in statuses:
+            obj = {**event, "priorStatus": prior, "status": nxt, "stateEffect": "applied"}
+            ok = not list(V.iter_errors(obj))
+            assert ok == (nxt in table[prior]), f"{prior} -> {nxt}: schema {'accepts' if ok else 'refuses'}, table disagrees"
+            assert not list(V.iter_errors({**obj, "stateEffect": "audit_only"})), "audit_only events are always storable"
+
+
+def test_verification_matches_source():
+    poll = load(FIX / "shipping-event-poll-out-for-delivery.json")
+    hook = load(FIX / "shipping-event-webhook-delivered.json")
+    assert list(V.iter_errors({**poll, "verification": "shared_secret"}))
+    assert list(V.iter_errors({**hook, "verification": "authenticated_poll"}))
+    for obj in (poll, hook):
+        assert "signatureVerified" not in obj
+        assert list(V.iter_errors({k: v for k, v in obj.items() if k != "trackingNumber"})), "trackingNumber is required"
+
+
+def test_cancel_past_created_needs_a_human():
+    c = load(FIX / "shipping-cancel.json")
+    rule = {**c, "origin": "approved_rule", "requestedBy": "rul_auto_cancel"}
+    assert not list(V.iter_errors(rule)), "a rule may cancel while the shipment is created"
+    assert list(V.iter_errors({**rule, "shipmentStatus": "in_transit"}))
+    assert not list(V.iter_errors({**c, "shipmentStatus": "in_transit"})), "a human may cancel past created"
+    assert list(V.iter_errors({k: v for k, v in c.items() if k != "shipmentStatus"})), "cancel needs shipmentStatus"
+
+
+def duplicate_cod_lines(remittances):
+    """Runtime rule (SHP-006): one COD line per shipmentId across remittances; the schema only refuses identical lines."""
+    seen, dup = set(), []
+    for r in remittances:
+        for ln in r["lines"]:
+            if ln["shipmentId"] in seen:
+                dup.append(ln["shipmentId"])
+            seen.add(ln["shipmentId"])
+    return dup
+
+
+def test_duplicate_cod_line_is_flagged_by_helper():
+    r = load(FIX / "shipping-remittance-pending.json")
+    other = {**r["lines"][0], "collected": {"amountMinor": 1, "currency": "EGP"}}
+    second = {**r, "lines": [other]}
+    assert not list(V.iter_errors(second)), "schema alone cannot compare shipmentId across lines"
+    assert duplicate_cod_lines([r, second]) == [r["lines"][0]["shipmentId"]]
+    assert duplicate_cod_lines([r]) == []
+    assert "| `SHP-009` | Reserved. |" in DOC
+
+
+def test_platform_set_and_tenant_scoped_rules_present():
+    rules = " ".join(SCHEMA["x-validator-rules"])
+    assert "sandboxVerified and environment are set by platform code" in rules and "never accepted from a request" in rules
+    assert "unique per tenant and connection" in rules and "unique per tenant and connection" in DOC
+    assert "second line for the same shipmentId" in rules
+    assert "can only be cancelled by a human" in rules

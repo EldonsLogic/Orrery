@@ -3,7 +3,7 @@
 Date: 2026-12-02
 Author: eldon
 Tool and model: claude-code / opus-5.5
-Plan IDs: GOV-080, GOV-081, LEG-022, DSC-027, DSC-028, DSC-029, BPL-067, PLT-038, PLT-039, OPR-023, OPR-024, OPR-025, WEB-048, WEB-046, WEB-047, GTM-005
+Plan IDs: GOV-080, GOV-081, LEG-022, DSC-027, DSC-028, DSC-029, BPL-067, PLT-038, PLT-039, OPR-026, OPR-027, OPR-025, WEB-048, WEB-046, WEB-047, GTM-005
 
 ## Summary
 Eldon's proposed plan rows for the module expansion (ADR-0076, PR #392): the M0 capability matrix, the outside-party questions, the shared-foundation pieces in Eldon's lane (v6 review section 7), the storefront, the payroll screens and the UAE provider connector.

@@ -1,4 +1,4 @@
-# ADR-0092: Tenant upgrade scheduling moves tenants to a published country pack version in audited cohort windows, holds itself on any doubt, and rolls back to explicit final states
+# ADR-0093: Tenant upgrade scheduling moves tenants to a published country pack version in audited cohort windows, holds itself on any doubt, and rolls back to explicit final states
 
 Status: Proposed
 Owner: eldon

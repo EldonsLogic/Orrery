@@ -9,7 +9,7 @@ import { fixtureSession, type SessionState } from '../../../lib/session';
 import { SessionProvider } from '../../shell/SessionProvider';
 import { createDocumentTemplatesController } from '../../../settings/documents/controller';
 import { canEditDocumentTemplates } from '../../../settings/documents/access';
-import { DEFAULT_TEMPLATES, LOCKED_REGIONS, TEMPLATE_KINDS, checkTemplate, createFakeDocumentTemplatesPort } from '../../../settings/documents/port';
+import { DEFAULT_TEMPLATES, LOCKED_REGIONS, TEMPLATE_KINDS, checkTemplate, createFakeDocumentTemplatesPort, toStored } from '../../../settings/documents/port';
 import { DocumentTemplatesEditor, DocumentTemplatesScreen } from './DocumentTemplatesScreen';
 
 const ENGINE = new RegExp(['fra' + 'ppe', 'ERP' + 'Next'].join('|'), 'i');
@@ -113,6 +113,15 @@ describe('document templates screen with a session', () => {
     expect(out).not.toContain(messages.en.documents.save);
     expect(out).not.toContain('data-locked-region');
   });
+  it('a denied caller gets no port at all, so nothing can be loaded or saved', () => {
+    const asked: string[] = [];
+    const spy = createFakeDocumentTemplatesPort();
+    const calls: string[] = [];
+    const guarded = { load: () => (calls.push('load'), spy.load()), save: (x: Parameters<typeof spy.save>[0]) => (calls.push('save'), spy.save(x)) };
+    mount(as('tenant-fixture-a', ['sales_rep']), (id) => (asked.push(id), guarded as never));
+    expect(asked).toEqual([]);
+    expect(calls).toEqual([]);
+  });
   it('an administrator gets the editor', () => {
     const out = mount(as('tenant-fixture-a', ['owner']), () => createFakeDocumentTemplatesPort());
     expect(out).toContain(messages.en.documents.locked.title);
@@ -174,5 +183,24 @@ describe('document templates access, port and controller', () => {
     expect(c.get().loaded).toBe('failed');
     await c.save();
     expect(c.get().status).toBe('idle');
+  });
+});
+
+describe('stored shape and accent scope', () => {
+  it('omits footerText when both languages are empty and keeps it when filled', async () => {
+    expect(toStored(DEFAULT_TEMPLATES)).toEqual({ logoPosition: 'start', accentOnDocuments: false });
+    expect('footerText' in toStored({ ...DEFAULT_TEMPLATES, logoPosition: 'center' })).toBe(false);
+    expect(toStored({ ...DEFAULT_TEMPLATES, footerText: { ar: 'مرحبا', en: 'Hello' } }).footerText).toEqual({ ar: 'مرحبا', en: 'Hello' });
+    const port = createFakeDocumentTemplatesPort({ ...DEFAULT_TEMPLATES, footerText: { ar: 'مرحبا', en: 'Hello' } });
+    await port.save({ ...DEFAULT_TEMPLATES, logoPosition: 'end' });                 // footers cleared
+    expect('footerText' in port.saved[0]).toBe(false);
+    expect(await port.load()).toEqual({ ...DEFAULT_TEMPLATES, logoPosition: 'end' });
+  });
+  it('the accent never styles the locked lines of a tax invoice, only an eligible table header', () => {
+    const on = { ...DEFAULT_TEMPLATES, accentOnDocuments: true };
+    expect(view('en', 'tax_invoice', on)).toContain('data-accent="off"');
+    expect(view('en', 'tax_invoice', on)).toContain(messages.en.documents.preview.accentLocked);
+    for (const kind of ['quote', 'purchase_order'] as const) expect(view('en', kind, on)).toContain('data-accent="on"');
+    expect(view('ar', 'tax_invoice', on)).toContain(messages.ar.documents.preview.accentLocked);
   });
 });

@@ -22,11 +22,14 @@ export const FOOTER_MAX = 200;
 export const FOOTER_LOCALES = ['ar', 'en'] as const;
 export type FooterText = { ar: string; en: string };
 
+/** What is stored and sent to the gateway: the contract's `branding.documentHeader` subset. `footerText` is omitted when empty in both languages (the schema needs at least one character per locale when present). */
+export type StoredDocumentTemplates = { logoPosition: LogoPlacement; accentOnDocuments: boolean; footerText?: FooterText };
 export type DocumentTemplatesSettings = { logoPosition: LogoPlacement; accentOnDocuments: boolean; footerText: FooterText };
 export type SaveResult = { ok: true } | { ok: false; code: 'forbidden' | 'invalid' | 'failed' };
 
 export interface DocumentTemplatesPort {
   load(): Promise<DocumentTemplatesSettings>;
+  /** An adapter sends `toStored(settings)`: the footer is omitted when both languages are empty. */
   save(settings: DocumentTemplatesSettings): Promise<SaveResult>;
 }
 
@@ -58,17 +61,24 @@ export function checkTemplate(t: DocumentTemplatesSettings): boolean {
   );
 }
 
+/** The persisted shape of the editor's settings: no `footerText` at all when both inputs are empty. */
+export const toStored = (s: DocumentTemplatesSettings): StoredDocumentTemplates => {
+  const { footerText, ...rest } = s;
+  return footerText.ar === '' && footerText.en === '' ? rest : { ...rest, footerText: { ar: footerText.ar, en: footerText.en } };
+};
+export const fromStored = (s: StoredDocumentTemplates): DocumentTemplatesSettings => ({ ...s, footerText: s.footerText ?? { ar: '', en: '' } });
+
 /** In-memory fake for tests and the fixture screen. Nothing leaves the browser. */
-export function createFakeDocumentTemplatesPort(initial: DocumentTemplatesSettings = DEFAULT_TEMPLATES): DocumentTemplatesPort & { saved: DocumentTemplatesSettings[] } {
-  let current = initial;
-  const saved: DocumentTemplatesSettings[] = [];
+export function createFakeDocumentTemplatesPort(initial: DocumentTemplatesSettings = DEFAULT_TEMPLATES): DocumentTemplatesPort & { saved: StoredDocumentTemplates[] } {
+  let current = toStored(initial);
+  const saved: StoredDocumentTemplates[] = [];
   return {
     saved,
-    load: async () => current,
+    load: async () => fromStored(current),
     save: async (s) => {
       if (!checkTemplate(s)) return { ok: false, code: 'invalid' };
-      current = s;
-      saved.push(s);
+      current = toStored(s);
+      saved.push(current);
       return { ok: true };
     },
   };

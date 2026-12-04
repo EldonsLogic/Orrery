@@ -544,7 +544,8 @@
         "supplier": "Supplier name",
         "delivery": "Delivery address",
         "footer": "Document reference, page number"
-      }
+      },
+      "accentLocked": "The accent is not applied to legally required elements. The lines of a tax invoice are locked, so choose a quote or a purchase order to see it on a table header."
     },
     "noAccess": {
       "title": "Not available",

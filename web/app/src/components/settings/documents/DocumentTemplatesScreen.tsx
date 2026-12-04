@@ -29,10 +29,11 @@ export function DocumentTemplatesScreen({ portFor }: { portFor?: (tenantId: stri
   const { session } = useSession();
   const t = useTranslations('documents');
   const tenantId = session.status === 'ready' ? session.claims.tenantId : null;
-  // One port per workspace: nothing loaded or saved for one tenant can reach another.
-  const port = useMemo(() => (tenantId === null ? null : (portFor ?? (() => createFakeDocumentTemplatesPort()))(tenantId)), [tenantId, portFor]);
-  if (session.status !== 'ready' || !port || tenantId === null) return null;
-  if (!canEditDocumentTemplates(fixtureBlueprint, callerOf(session.claims))) {
+  const allowed = session.status === 'ready' && canEditDocumentTemplates(fixtureBlueprint, callerOf(session.claims));
+  // One port per workspace, and only for an administrator: a denied caller never gets a port to load or save with.
+  const port = useMemo(() => (tenantId === null || !allowed ? null : (portFor ?? (() => createFakeDocumentTemplatesPort()))(tenantId)), [tenantId, allowed, portFor]);
+  if (session.status !== 'ready' || tenantId === null) return null;
+  if (!allowed || !port) {
     return (
       <section aria-labelledby="documents-title">
         <h1 id="documents-title">{t('title')}</h1>
@@ -118,7 +119,7 @@ export function DocumentTemplatesEditor({ port, initial, initialKind = 'tax_invo
         <section aria-labelledby="documents-preview">
           <h2 id="documents-preview">{t('preview.title')}</h2>
           <p>{t('preview.note')}</p>
-          <div className={styles.paper} data-accent={cur.accentOnDocuments ? 'on' : 'off'} role="group" aria-label={t(`kinds.${kind}`)}>
+          <div className={styles.paper} data-accent={cur.accentOnDocuments && kind !== 'tax_invoice' ? 'on' : 'off'} role="group" aria-label={t(`kinds.${kind}`)}>
             {regions.map((r) => (
               <div key={r} data-locked-region={r} className={r === 'header' ? styles.header : r === 'lines' ? styles.lines : styles.region}>
                 {r === 'header' ? (
@@ -134,6 +135,7 @@ export function DocumentTemplatesEditor({ port, initial, initialKind = 'tax_invo
           </div>
         </section>
       </div>
+      {cur.accentOnDocuments && kind === 'tax_invoice' ? <p>{t('preview.accentLocked')}</p> : null}
       <VisuallyHidden role="status">{status === 'saved' ? t('saved') : ''}</VisuallyHidden>
       {loaded === 'loading' ? <Alert tone="info">{t('loading')}</Alert> : null}
       {loaded === 'failed' ? <Alert tone="danger">{t('loadFailed')}</Alert> : null}

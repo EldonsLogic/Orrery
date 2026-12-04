@@ -17,6 +17,7 @@ MINOR_UNITS = {"SAR": 2, "AED": 2, "EGP": 2, "QAR": 2}  # exponent per currency;
 _AMOUNT = re.compile(r"^-?[0-9]{1,18}(\.[0-9]{1,6})?$")
 _PERIOD = re.compile(r"^[0-9]{4}-(0[1-9]|1[0-2])$")
 _DAY = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
+_DIM_VALUE = re.compile(r"^[A-Za-z0-9._:-]{1,64}$")
 _MIN = datetime.min.replace(tzinfo=timezone.utc)
 
 
@@ -27,9 +28,9 @@ class MetricDef:
     unit: str  # "money" or "count"
     grain: str  # "month" (param period=YYYY-MM) or "as_of" (param as_of=YYYY-MM-DD)
     sources: tuple  # event types read
-    dimensions: tuple  # declared dimensions; none are sliceable in v0
+    dimensions: tuple  # declared dimensions: optional equality filters on event data
     roles: frozenset  # any-of roles allowed to read it
-    formula: Callable  # (events, (start, end), currency) -> Decimal | int; end is exclusive
+    formula: Callable  # (events, (start, end), currency, filters) -> Decimal | int; end is exclusive
 
 
 def amount(v) -> Decimal:
@@ -64,32 +65,48 @@ def parse_window(grain: str, params: dict):
         raise MetricError("MET-003") from None
 
 
-def _documents(events, window):
+def _documents(events, window, filters=None):
+    """Issued invoices and credit notes in the window. A filter keeps only documents whose data carries
+    exactly that value; a document without the field is excluded."""
+    filters = filters or {}
     for e in events:
         if e["type"] == "document.issued" and window[0] <= _when(e) < window[1]:
             d = e.get("data") or {}
-            if d.get("document_type") in ("invoice", "credit_note"):
+            if d.get("document_type") in ("invoice", "credit_note") and all(
+                    d.get(k) == v for k, v in filters.items()):
                 yield d
 
 
-def _signed_total(events, window, currency):
+def _signed_total(events, window, currency, filters=None, net=False):
+    """Sum of totals, credit notes negative. net=True removes `tax_total`, which must be present and not
+    above the total (tax-exclusive revenue); the default stays tax-inclusive."""
     total = Decimal(0)
-    for d in _documents(events, window):
+    for d in _documents(events, window, filters):
         if d.get("currency") != currency:
             raise MetricError("MET-005")
-        total += amount(d.get("total")) * (1 if d["document_type"] == "invoice" else -1)
+        value = amount(d.get("total"))
+        if net:
+            tax = amount(d.get("tax_total"))
+            if tax < 0 or tax > value:
+                raise MetricError("MET-006")
+            value -= tax
+        total += value * (1 if d["document_type"] == "invoice" else -1)
     return total
 
 
-def revenue(events, window, currency):
-    return _signed_total(events, window, currency)
+def revenue(events, window, currency, filters=None):
+    return _signed_total(events, window, currency, filters)
 
 
-def invoice_count(events, window, currency):
-    return sum(1 for d in _documents(events, window) if d["document_type"] == "invoice")
+def net_revenue(events, window, currency, filters=None):
+    return _signed_total(events, window, currency, filters, net=True)
 
 
-def receivables(events, window, currency):
+def invoice_count(events, window, currency, filters=None):
+    return sum(1 for d in _documents(events, window, filters) if d["document_type"] == "invoice")
+
+
+def receivables(events, window, currency, filters=None):
     total = _signed_total(events, window, currency)
     for e in events:
         if e["type"] == "payment.created" and _when(e) < window[1]:
@@ -107,11 +124,14 @@ def quantize(value: Decimal, currency: str) -> str:
 def default_registry() -> dict:
     # ids from the example Blueprint's roles; sales_rep gets no company-wide metrics (Eldon, 2026-11-26)
     sales = frozenset({"owner", "accountant"})
+    dims = ("customer_id", "branch_id")
     defs = (
         MetricDef("sales.revenue", "metrics.sales.revenue", "money", "month",
-                  ("document.issued",), (), sales, revenue),
+                  ("document.issued",), dims, sales, revenue),
+        MetricDef("sales.revenue_net", "metrics.sales.revenue_net", "money", "month",
+                  ("document.issued",), dims, sales, net_revenue),
         MetricDef("sales.order_count", "metrics.sales.order_count", "count", "month",
-                  ("document.issued",), (), sales, invoice_count),
+                  ("document.issued",), dims, sales, invoice_count),
         MetricDef("finance.receivables_outstanding", "metrics.finance.receivables_outstanding", "money",
                   "as_of", ("document.issued", "payment.created"), (), frozenset({"owner", "accountant"}),
                   receivables),

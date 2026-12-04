@@ -124,4 +124,85 @@ def test_cache_does_not_cross_tenants():
 
 def test_catalog_lists_only_permitted():
     assert svc().catalog(CLERK) == []
-    assert len(svc().catalog(OWNER)) == 3
+    assert len(svc().catalog(OWNER)) == 4
+
+
+# --- slice 4: dimensions (customer_id, branch_id) and net revenue ---
+def sliced(seq, when, total, tax, cust, branch, doc="invoice"):
+    return ev(seq, "document.issued", when, document_id=f"INV-{seq}", document_type=doc, total=total,
+              tax_total=tax, currency="SAR", customer_id=cust, branch_id=branch)
+
+
+SLICED = [
+    sliced(1, "2026-11-02T10:00:00Z", "115.00", "15.00", "C1", "B1"),
+    sliced(2, "2026-11-03T10:00:00Z", "230.00", "30.00", "C2", "B1"),
+    sliced(3, "2026-11-04T10:00:00Z", "57.50", "7.50", "C1", "B2"),
+    sliced(4, "2026-11-05T10:00:00Z", "11.50", "1.50", "C1", "B1", doc="credit_note"),
+    inv(5, "2026-11-06T10:00:00Z", "40.00"),  # no customer, branch or tax data
+]
+P = {"period": "2026-11", "currency": "SAR"}
+
+
+def test_revenue_tax_inclusive_stays_default():
+    assert svc(SLICED).get(OWNER, "sales.revenue", P)["value"] == "431.00"  # 115+230+57.5-11.5+40
+
+
+def test_net_revenue_excludes_tax_and_credit_note_tax():
+    ok = SLICED[:4]
+    assert svc(ok).get(OWNER, "sales.revenue_net", P)["value"] == "340.00"  # 100+200+50-10
+
+
+def test_net_revenue_missing_tax_total_refused():
+    with pytest.raises(MetricError) as e:
+        svc(SLICED).get(OWNER, "sales.revenue_net", P)
+    assert e.value.code == "MET-006"
+
+
+def test_net_revenue_tax_greater_than_total_refused():
+    bad = [sliced(1, "2026-11-02T10:00:00Z", "10.00", "11.00", "C1", "B1")]
+    with pytest.raises(MetricError) as e:
+        svc(bad).get(OWNER, "sales.revenue_net", P)
+    assert e.value.code == "MET-006"
+
+
+def test_filter_by_customer_and_branch():
+    s = svc(SLICED)
+    assert s.get(OWNER, "sales.revenue", dict(P, customer_id="C1"))["value"] == "161.00"  # 115+57.5-11.5
+    assert s.get(OWNER, "sales.revenue", dict(P, branch_id="B1"))["value"] == "333.50"  # 115+230-11.5
+    r = s.get(OWNER, "sales.revenue", dict(P, customer_id="C1", branch_id="B1"))
+    assert r["value"] == "103.50" and r["params"]["customer_id"] == "C1"
+    assert s.get(OWNER, "sales.order_count", dict({"period": "2026-11"}, customer_id="C1"))["value"] == 2
+    assert s.get(OWNER, "sales.revenue_net", dict(P, branch_id="B2"))["value"] == "50.00"
+
+
+def test_filtered_events_without_the_dimension_are_excluded_and_unknown_value_is_zero():
+    s = svc(SLICED[:4] + [inv(5, "2026-11-06T10:00:00Z", "40.00")])
+    assert s.get(OWNER, "sales.revenue", dict(P, customer_id="C9"))["value"] == "0.00"
+    assert s.get(OWNER, "sales.order_count", {"period": "2026-11", "branch_id": "B1"})["value"] == 2
+
+
+def test_bad_dimension_values_and_undeclared_dimensions_refused():
+    for mid, params in [
+        ("sales.revenue", dict(P, customer_id="")),
+        ("sales.revenue", dict(P, customer_id=5)),
+        ("sales.revenue", dict(P, branch_id="x" * 65)),
+        ("sales.revenue", dict(P, branch_id="B 1")),
+        ("finance.receivables_outstanding", {"as_of": "2026-11-30", "currency": "SAR", "customer_id": "C1"}),
+    ]:
+        with pytest.raises(MetricError) as e:
+            svc(SLICED).get(OWNER, mid, params)
+        assert e.value.code == "MET-003"
+
+
+def test_cache_key_includes_dimension_filters():
+    s = svc(SLICED)
+    a = s.get(OWNER, "sales.revenue", dict(P, customer_id="C1"))
+    b = s.get(OWNER, "sales.revenue", dict(P, customer_id="C2"))
+    assert a["value"] != b["value"] and b["cached"] is False
+
+
+def test_catalog_declares_dimensions():
+    c = {m["id"]: m for m in svc().catalog(OWNER)}
+    assert c["sales.revenue"]["dimensions"] == ["customer_id", "branch_id"]
+    assert c["finance.receivables_outstanding"]["dimensions"] == []
+    assert len(c) == 4

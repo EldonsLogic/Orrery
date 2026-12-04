@@ -1,6 +1,6 @@
 # OPR-015: Messaging channel for the chat (WhatsApp and push)
 
-Status: draft (design only, no code)
+Status: draft (design; slice 1 outbound port built, see section 13)
 Owner: eldon
 Approved by: pending (touches identity, agent authority and PDPL: Tier 3, needs partner review and a security review by a different model)
 
@@ -110,3 +110,7 @@ Tests use synthetic data only, a WhatsApp test number, and no live Meta spend un
 6. Do we allow figures in WhatsApp (opt-in, masked) at all, or notifications only?
 7. Quiet hours and weekend norms per market (Friday and Saturday in Egypt and Gulf variants) as defaults?
 8. Should a tenant owner be able to disable WhatsApp for staff while keeping it for themselves? (Recommendation: yes.)
+
+## 13. Implementation status (slice 1: outbound channel port)
+Built in `services/operate/channels/` (tests: `PYTHONPATH=services/operate python3 -m pytest services/operate/tests/channels -q`). It covers outbound notifications only: a `ChannelService.notify` that tries push first, then WhatsApp, each behind the same fail-closed chain (valid notification, flag, tenant clearance, consent not revoked, verified unexpired binding, WhatsApp budget, template render and lint, mandatory audit, send). Adapters, consent, binding and tenant-setting stores are injected ports; only a fake adapter and in-memory stores exist, so there are no provider calls and no secrets. The WhatsApp flag (`whatsapp_enabled`) defaults off. Templates exist in Arabic and English (Arabic UNREVIEWED), carry a count and a deep link on the platform domain only, and pass the engine-name, bidi and off-domain-URL lint (T10, T15 in spirit). Covered checks: T12 (budget), T13 (revoked consent), T14 (no clearance), T16 (store, audit or adapter down), T3 (revoked or expired binding, outbound side).
+Not built here (later slices, each its own plan step): real Web Push and WhatsApp adapters, the in-app opt-in and binding flow with one-time code (section 5), inbound webhook, signature check and Q&A (T1, T2, T4 to T7), STOP handling, deep link minting and expiry (T8, T9), inbox fallback when both channels refuse, per-user and per-tenant rate limits, hourly digests, event-stream wiring, metering events (section 8.5) and the web i18n catalog entries for the keys `channels.templates.*` and `channels.errors.*`. The Tier 3 reviews named at the top still apply to this slice.

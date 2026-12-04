@@ -53,9 +53,10 @@ class TabularConnector:
                 fields = []
                 for ni, nm in enumerate(item["names"], start=1):
                     st["defined_names"] += 1
-                    f = {"path": f"name:{ni}", "text": f"{nm['name']} = {nm['text']}", "kind": "metadata"}
+                    text = f"{nm['name']} = {nm['text']}" if not nm["sheet_hidden"] else nm["name"]
+                    f = {"path": f"name:{ni}", "text": text, "kind": "metadata"}
                     if nm["hidden"]:
-                        f.update(visible=False, hidden_reason="hidden_name")
+                        f.update(visible=False, hidden_reason="hidden_sheet" if nm["sheet_hidden"] else "hidden_name")
                     fields.append(f)
                 if fields:
                     entities.append({"name": "workbook", "kind": "workbook", "fields": fields})

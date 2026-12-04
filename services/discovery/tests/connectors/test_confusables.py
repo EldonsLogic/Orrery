@@ -73,3 +73,15 @@ def test_display_copy_is_never_changed_by_the_comparison_copy():
     s = "ﷲ ｉｇｎｏｒｅ"
     comparison_copy(s)
     assert s == "ﷲ ｉｇｎｏｒｅ"
+
+
+def test_review464_all_cyrillic_and_case_variants_are_flagged():
+    assert "confusable" in script_flags("АСМЕ", ("acme",))  # all Cyrillic upper-case look-alike
+    assert "confusable" in script_flags("іnvoice", ("Invoice",))
+    assert script_flags("acme", ("acme", "ACME")) == []  # the real name is never flagged
+
+
+def test_review464_colliding_protected_skeletons_are_all_kept():
+    # "rn" and "m" share a skeleton; the second protected name must not overwrite the first
+    assert script_flags("rn", ("m", "rn")) == [] and script_flags("m", ("m", "rn")) == []
+    assert "confusable" in script_flags("rn", ("m",))

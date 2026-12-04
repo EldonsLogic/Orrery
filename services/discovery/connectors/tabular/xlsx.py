@@ -12,7 +12,7 @@ from datetime import datetime, timedelta
 from posixpath import normpath
 
 from ..model import Budget, BudgetExceeded
-from .common import detect_header_row, idx_to_col, split_ref
+from .common import MAX_COL, MAX_ROW, detect_header_row, idx_to_col, parse_range, split_ref
 from .errors import (Tab001UnsupportedFormat, Tab002Encrypted, Tab003UnsafeArchive, Tab004DtdRefused,
                      Tab005MacroRefused, Tab006Malformed)
 
@@ -25,6 +25,7 @@ MAX_SHARED_STRINGS = 200_000
 MAX_SHARED_CHARS = 5_000_000
 MAX_SHEET_NAME = 31  # Excel's own limit
 MAX_DEFINED_NAME = 255
+MAX_CF_TOKENS = 1000  # sqref tokens read per rule; more than this hides the whole sheet
 MAX_LIST = 20  # row/column numbers listed per hidden report
 ARCHIVE_EXT = (".zip", ".jar", ".7z", ".rar", ".gz", ".tar", ".xlsx", ".xlsm", ".docx", ".pptx")
 ARCHIVE_MAGIC = (b"PK\x03\x04", b"PK\x05\x06", b"\xd0\xcf\x11\xe0", b"\x1f\x8b", b"7z\xbc\xaf", b"Rar!")
@@ -214,6 +215,27 @@ def _white(color) -> bool:
     return rgb in _WHITE or (color.get("theme") == "0" and not color.get("tint"))
 
 
+def _mask_names(names: list, sheets: list) -> None:
+    """Q-111: a defined name tied to a hidden sheet (localSheetId), or whose formula mentions a hidden sheet's
+    title, must not carry that text to the model. Such a name is marked hidden with its text withheld. An
+    unreadable or out-of-range localSheetId is treated as hidden (fail closed)."""
+    hidden_titles = [t for n, st, _ in sheets if st != "visible" and n
+                     for t in (n.casefold(), n.casefold().replace("'", "''"))]  # formulas double an apostrophe
+    for nm in names:
+        ls, sheet_hidden = nm.pop("local_sheet"), False
+        if ls is not None:
+            if ls.isdigit() and int(ls) < len(sheets):
+                sheet_hidden = sheets[int(ls)][1] != "visible"
+            else:
+                sheet_hidden = True
+        if not sheet_hidden:
+            low = nm["text"].casefold()
+            sheet_hidden = any(t in low for t in hidden_titles)
+        nm["sheet_hidden"] = sheet_hidden
+        if sheet_hidden:
+            nm["hidden"], nm["text"] = True, ""
+
+
 def _styles(pkg: Package):
     """cellXfs index -> date kind, and index -> hidden reason (blank number format, tiny or
     background-coloured font). Returns (date_xf, hide_xf, hide_dxf); hide_dxf is the set of conditional-format
@@ -229,7 +251,7 @@ def _styles(pkg: Package):
             for di, dx in enumerate(ch):
                 dark_fill = any(_ln(f.tag) == "fill" and any(
                     _ln(c.tag) in ("bgColor", "fgColor") and not _white(c) and (c.get("rgb") or c.get("theme") or c.get("indexed"))
-                    for pf in f for c in pf) for f in dx)
+                    for pf in f if pf.get("patternType", "solid") == "solid" for c in pf) for f in dx)
                 for a in dx:
                     an = _ln(a.tag)
                     if an == "numFmt" and _fmt_blank(a.get("formatCode", "")):
@@ -389,11 +411,12 @@ def _sheet(pkg: Package, target: str, name: str, state: str, shared, date_xf, hi
         elif n == "conditionalFormatting":  # a rule whose format hides text flags its whole range (Q-137)
             if any(_ln(r.tag) == "cfRule" and (r.get("dxfId") or "").isdigit() and int(r.get("dxfId")) in hide_dxf
                    for r in el):
-                for tok in (el.get("sqref") or "").split()[:MAX_LIST * 5]:
-                    a, _, b = tok.partition(":")
-                    pa, pb = split_ref(a), split_ref(b or a)
-                    if pa and pb:
-                        cf_ranges.append((min(pa[0], pb[0]), max(pa[0], pb[0]), min(pa[1], pb[1]), max(pa[1], pb[1])))
+                toks = (el.get("sqref") or "").split()
+                parsed = [parse_range(t) for t in toks[:MAX_CF_TOKENS]]
+                if not toks or len(toks) > MAX_CF_TOKENS or None in parsed:
+                    # fail closed: a range that cannot be read fully hides the whole sheet, never nothing
+                    parsed = [(1, MAX_COL, 1, MAX_ROW)]
+                cf_ranges.extend(parsed)
         elif n == "row":
             el.clear()
         elif n == "c":
@@ -503,10 +526,11 @@ def read_xlsx(data: bytes, budget: Budget, max_rows: int, max_cols: int, max_cel
             for d in ch:
                 if len(d.get("name", "")) > MAX_DEFINED_NAME:
                     raise Tab006Malformed("defined name longer than 255 characters")
-                names.append({"name": d.get("name", ""), "text": d.text or "",
+                names.append({"name": d.get("name", ""), "text": d.text or "", "local_sheet": d.get("localSheetId"),
                               "hidden": d.get("hidden", "") in ("1", "true")})
     if len(sheets) > max_sheets:
         raise BudgetExceeded("sheets", max_sheets)
+    _mask_names(names, sheets)
     out = [{"type": "workbook", "names": names, "external_links": external, "date1904": date1904}]
     for idx, (name, state, rid) in enumerate(sheets, start=1):
         if len(name) > MAX_SHEET_NAME:

@@ -264,7 +264,9 @@ def test_field_mapping():
     cfg = {"fields": {"number": "No", "date": "Dt", "type": "Kind", "party": "Cust", "item": "Prod",
                       "warehouse": "Wh", "qty": "Q", "unit_price": "Pr", "total": "Sum"}}
     codes_ = codes(P.prevalidate([r], cfg))
-    assert "PRE-301" in codes_ and "PRE-101" in codes_
+    assert "PRE-301" in codes_ and "PRE-101" not in codes_  # quarantined by the total, so not simulated for stock
+    ok = dict(r, Sum="1")
+    assert "PRE-101" in codes(P.prevalidate([ok], cfg))
 
 
 def test_cli(tmp_path):
@@ -348,21 +350,48 @@ def test_q132_currency_conversion_needs_base_currency_match():
     assert _only(P.prevalidate(rows), "PRE-702") == []  # nothing to compare with
 
 
-def test_q132_vat_rate_unverified_or_mismatch():
+def test_q132_every_vat_amount_is_held_and_no_rate_is_computed():
+    # a stated VAT that matches 15% and one that does not are both held; no expected amount is ever emitted
     r1 = row(1, "quotation", "2024-01-01", qty="2", price="100", vat="30")
     r2 = row(2, "quotation", "2024-01-01", item="b", qty="2", price="100", vat="20")
     r3 = row(3, "quotation", "2024-01-01", item="c", qty="2", price="100")
-    unset = P.prevalidate([r1, r3])
-    f = [x for x in unset.findings if x["code"] == "PRE-903"]
-    assert [[p["row"] for p in x["rows"]] for x in f] == [[1]] and f[0]["params"]["reason"] == "rate_not_configured"
-    rep = P.prevalidate([r1, r2, r3], {"vat_rate": "0.15"})
+    rep = P.prevalidate([r1, r2, r3])
     f = [x for x in rep.findings if x["code"] == "PRE-903"]
-    assert [[p["row"] for p in x["rows"]] for x in f] == [[2]]
-    assert f[0]["params"] == {"reason": "rate_mismatch", "expected": "30.00", "stated": "20"}
+    assert [[p["row"] for p in x["rows"]] for x in f] == [[1], [2]]
+    assert all(x["params"] == {"reason": "vat_needs_owner"} for x in f)
+    assert [a["row"] for a in rep.accepted] == [3] and [h["pointer"]["row"] for h in rep.held] == [1, 2]
 
 
-@pytest.mark.parametrize("cfg", [{"base_currency": "SA"}, {"base_currency": 5}, {"vat_rate": "x"}, {"vat_rate": "-0.1"},
-                                 {"vat_rate": "2"}, {"return_types": "refund"}, {"transfer_types": [1]}])
+def test_q132_vat_rate_config_key_is_gone():
+    with pytest.raises(P.PrevalidationError):
+        P.prevalidate([], {"vat_rate": "0.15"})
+
+
+@pytest.mark.parametrize("cfg", [{"base_currency": "SA"}, {"base_currency": 5}, {"return_types": "refund"}, {"transfer_types": [1]}])
 def test_q132_new_config_keys_validated(cfg):
     with pytest.raises(P.PrevalidationError):
         P.prevalidate([], cfg)
+
+
+def test_review464_held_receipt_does_not_cover_a_later_issue():
+    rows = [row(1, "purchase_receipt", "2024-01-01", qty="5", vat="1.00"),   # held (VAT needs a human)
+            row(2, "sales_invoice", "2024-01-02", qty="3", number="D2")]
+    rep = P.prevalidate(rows)
+    f = [x for x in rep.findings if x["code"] == "PRE-101"]
+    assert [[p["row"] for p in x["rows"]] for x in f] == [[2]] and f[0]["params"]["excluded_rows"] == 1
+    assert [a["row"] for a in rep.accepted] == [] and [h["pointer"]["row"] for h in rep.held] == [1]
+
+
+def test_review464_quarantined_receipt_does_not_cover_a_later_issue():
+    rows = [row(1, "purchase_receipt", "2024-01-01", qty="5", price="-1"),  # PRE-602 quarantined
+            row(2, "sales_invoice", "2024-01-02", qty="3", number="D2")]
+    rep = P.prevalidate(rows)
+    assert "PRE-101" in codes(rep) and [a["row"] for a in rep.accepted] == []
+
+
+def test_review464_quarantined_issue_does_not_use_up_stock():
+    rows = [row(1, "purchase_receipt", "2024-01-01", qty="5"),
+            row(2, "sales_invoice", "2024-01-02", qty="4", price="-1", number="D2"),  # quarantined
+            row(3, "sales_invoice", "2024-01-03", qty="4", number="D3")]
+    rep = P.prevalidate(rows)
+    assert "PRE-101" not in codes(rep) and [a["row"] for a in rep.accepted] == [1, 3]

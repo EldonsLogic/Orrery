@@ -415,3 +415,35 @@ def test_q340_unmappable_area_is_not_analysed_blocks_production_and_is_not_skipp
 def test_q340_blocks_production_false_when_all_covered():
     rep = analyse(bp(["a"]), [mk(arts=(("entity", "a"),), cid="sales.a")])
     assert rep["summary"]["not_analysed"] == 0 and rep["summary"]["blocks_production"] is False
+
+
+def test_review464_statutory_requests_are_rigid():
+    b = area_bp()
+    b["compliance"] = {"country": "SA", "vat": {"registered": True},
+                       "payroll": {"wpsEnabled": True, "socialInsurance": "gosi"}}
+    b["integrations"] = [{"id": "up", "connector": "file.excel_upload"}]
+    hints = {q["kind"]: q["kind_hint"] for q in analyse(b, [])["component_requests"]}
+    assert hints["vat"] == hints["payroll"] == hints["wps"] == "rigid"
+    assert hints["integration"] == "configurable"
+
+
+def test_review464_hyphenated_connector_maps_to_underscore_capability():
+    b = area_bp(integrations=[{"id": "x", "connector": "odoo-rpc.sync"}])
+    ok = by_id(analyse(b, cap_lib("integration.odoo_rpc.sync")))
+    assert ok["integration:integration.odoo_rpc.sync"]["status"] == "covered"
+
+
+def test_review464_hyphenated_connector_without_a_library_match_is_not_analysed_never_a_request():
+    b = area_bp(integrations=[{"id": "x", "connector": "odoo-rpc.sync"}])
+    rep = analyse(b, [], "production")
+    r = by_id(rep)["integration:integration.odoo-rpc.sync"]
+    assert r["status"] == "not_analysed" and rep["component_requests"] == []
+    assert rep["summary"]["blocks_production"] is True
+
+
+def test_review464_hyphen_and_underscore_connector_are_one_requirement():
+    b = area_bp(integrations=[{"id": "x", "connector": "odoo-rpc"}, {"id": "y", "connector": "odoo_rpc"}])
+    rep = analyse(b, [])
+    assert len([r for r in rep["requirements"] if r["kind"] == "integration"]) == 1
+    ok = analyse(b, cap_lib("integration.odoo_rpc"))
+    assert [r["id"] for r in ok["requirements"] if r["kind"] == "integration"] == ["integration:integration.odoo_rpc"]

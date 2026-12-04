@@ -25,6 +25,8 @@ from validator import semver  # noqa: E402
 SCHEMA_VERSION = "1"
 KIND_ORDER = {"compliance": 0, "component": 1, "entity": 2, "workflow": 3, "report": 4, "integration": 5, "vat": 6,
               "payroll": 7, "wps": 8, "platform": 9}
+# statutory areas are rigid-zone (RULES 21, 30): a request for them is never "configurable"
+RIGID_KINDS = frozenset({"compliance", "vat", "payroll", "wps"})
 STATUSES = ("covered", "partial", "uncovered", "not_analysed")
 _CONNECTOR = re.compile(r"^[a-z][a-z0-9_-]*(\.[a-z][a-z0-9_-]*){0,2}$")
 _COUNTRY = re.compile(r"^[A-Za-z]{2}$")
@@ -382,9 +384,17 @@ def analyse(blueprint: Any, library: Any, environment: str = "sandbox") -> dict:
             malformed += 1
         elif not isinstance(conn, str) or not _CONNECTOR.match(conn):
             add_na("integration", f"integration.unmapped.{i}", f"/integrations/{i}")
-        elif conn not in seen_caps:
-            seen_caps.add(conn)
-            add_cap("integration", f"integration.{conn}", f"/integrations/{i}", it)
+        else:
+            # the blueprint schema allows hyphens in a connector id, a manifest capability id does not: map
+            # through the library index, and when nothing maps, say so (never ask for an unfulfillable id)
+            cap = "integration." + conn.replace("-", "_")
+            if cap in seen_caps:  # "a-b" and "a_b" are one requirement
+                continue
+            seen_caps.add(cap)
+            if "-" in conn and not lib.reg.provides(cap):
+                add_na("integration", f"integration.{conn}", f"/integrations/{i}")
+            else:
+                add_cap("integration", cap, f"/integrations/{i}", it)
     country = comp.get("country")
     cc = country.lower() if isinstance(country, str) and _COUNTRY.match(country) else None
     vat = comp.get("vat")
@@ -408,7 +418,7 @@ def analyse(blueprint: Any, library: Any, environment: str = "sandbox") -> dict:
             requests.append({
                 "request_key": hashlib.sha256(r["id"].encode("utf-8")).hexdigest()[:16],
                 "requirement_id": r["id"], "kind": r["kind"], "ref": r["ref"],
-                "kind_hint": "rigid" if r["kind"] == "compliance" else "configurable",
+                "kind_hint": "rigid" if r["kind"] in RIGID_KINDS else "configurable",
                 "reason_codes": [x["code"] for x in r["reasons"]], "evidence": [e for e in r["evidence"] if e["kind"] != "manifest"],
             })
     return {

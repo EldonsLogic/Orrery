@@ -92,18 +92,35 @@ def skeleton(token: str) -> str:
     return unicodedata.normalize("NFD", t).casefold()
 
 
+def _variants(text: str):
+    """Case variants: the confusables table maps lower- and upper-case letters differently (UTS #39), so a
+    skeleton taken from one casing can miss the other ("АСМЕ" vs "acme")."""
+    return {text, text.casefold(), text.upper(), text.lower()}
+
+
+def _confusable(text: str, prot: dict) -> bool:
+    """True when some case variant of `text` has the skeleton of a protected name and `text` is not that name."""
+    names = set()
+    for v in _variants(text):
+        names |= prot.get(skeleton(v), set())
+    return bool(names) and text.casefold() not in names
+
+
 def script_flags(text: str, protected: tuple) -> list:
     """`mixed_script` for tokens mixing scripts; `confusable` when a token's skeleton equals a
     protected name but the token itself does not."""
     flags = set()
-    prot = {skeleton(p): p.casefold() for p in protected}  # both sides go through the same skeleton
+    prot: dict = {}  # skeleton -> every protected name (casefolded) with it; no overwrite on collision
+    for p in protected:
+        for v in _variants(p):
+            prot.setdefault(skeleton(v), set()).add(p.casefold())
     for tok in _TOKEN.findall(text):
         scripts = {_script(c) for c in tok} - {""}
         if len(scripts) > 1:
             flags.add("mixed_script")
-        if prot.get(skeleton(tok), tok.casefold()) != tok.casefold():
+        if _confusable(tok, prot):
             flags.add("confusable")
     whole = text.strip()
-    if whole and prot.get(skeleton(whole), whole.casefold()) != whole.casefold():
+    if whole and _confusable(whole, prot):
         flags.add("confusable")
     return sorted(flags)

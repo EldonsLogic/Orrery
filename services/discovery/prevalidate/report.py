@@ -80,7 +80,6 @@ def prevalidate(dataset, config=None) -> PrevalidationReport:
     found += checks.check_totals(recs, cfg)
     found += checks.check_duplicates(recs, cfg)
     found += checks.check_currency(recs)
-    found += checks.check_stock(recs, cfg)
     found += checks.check_unsupported(recs, cfg)
     groups = {}
     for code, key, fld in (("PRE-801", "party", "party"), ("PRE-802", "item", "item")):
@@ -93,6 +92,9 @@ def prevalidate(dataset, config=None) -> PrevalidationReport:
             idxs = [i for i, n in enumerate(names) if n in members]
             found.append(checks.Finding(code, idxs, params={"canonical": grp["canonical"], "rule": grp["rule"],
                                                             "variants": [m["name"] for m in grp["members"]]}))
+    # stock is simulated last, over rows no other check quarantined or held (finding 9 of the #464 review)
+    unusable = {i for f in found if checks.CODES[f.code][1] in ("blocking", "needs_owner") for i in f.rows}
+    found += checks.check_stock(recs, cfg, frozenset(unusable))
     ptr = lambda i: recs[i].ptr
     found.sort(key=lambda f: (checks.SEV[f.severity], f.code, min(f.rows) if f.rows else -1, f.rows))
     out, q_idx, owner_idx, held_codes = [], {}, set(), {}

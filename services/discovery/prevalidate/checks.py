@@ -280,7 +280,7 @@ def check_unsupported(recs, cfg):
     """Q-132: cases no check covers are flagged for the owner, never accepted silently.
 
     Returns and credit notes (signed stock), warehouse transfers, a currency other than the configured
-    base currency (no conversion is done), and VAT amounts (rate checked only when `vat_rate` is configured).
+    base currency (no conversion is done), and any VAT amount (always held for a human; no rate is computed).
     """
     out = []
     for r in recs:
@@ -290,30 +290,28 @@ def check_unsupported(recs, cfg):
             out.append(Finding("PRE-902", [r.idx], params={"type": r.type}))
         if cfg.base_currency and r.currency and r.currency != cfg.base_currency:
             out.append(Finding("PRE-702", [r.idx], params={"currency": r.currency, "base": cfg.base_currency}))
-        if r.vat is not None:
-            if cfg.vat_rate is None:
-                out.append(Finding("PRE-903", [r.idx], params={"reason": "rate_not_configured"}))
-            elif r.qty is not None and r.unit_price is not None:
-                net = q(r.qty * r.unit_price, cfg.decimals) - (r.discount or Decimal(0))
-                exp = q(net * cfg.vat_rate, cfg.decimals)
-                if abs(exp - r.vat) > cfg.tolerance:
-                    out.append(Finding("PRE-903", [r.idx], params={
-                        "reason": "rate_mismatch", "expected": str(exp), "stated": str(r.vat)}))
-            else:
-                out.append(Finding("PRE-903", [r.idx], params={"reason": "rate_not_checkable"}))
+        if r.vat is not None:  # no rate is computed or accepted here: tax maths is rigid-zone (RULES 21, 30)
+            out.append(Finding("PRE-903", [r.idx], params={"reason": "vat_needs_owner"}))
     return out
 
 
-def check_stock(recs, cfg):
+def check_stock(recs, cfg, excluded=frozenset()):
     """Chronological simulation per (item, warehouse), Decimal quantities.
 
     Order: date, then receipts before issues on the same date, then input order.
     Rows with unusable date, item, quantity or an unlisted type are skipped.
     Flags the first row where the balance would go below zero, per (item, warehouse);
     related = the receipts that came before it. The row is not removed from the simulation.
+    `excluded` = indexes of rows already quarantined or held by another check: they are not simulated (a held
+    receipt must not make a later issue look fine, a quarantined issue must not use up stock). A finding for an
+    (item, warehouse) that had excluded stock rows says how many (`excluded_rows`) so a reader sees it depends on them.
     """
-    items = {}
+    items, skipped = {}, {}
     for r in recs:
+        if r.idx in excluded:
+            if r.item and (r.type in cfg.stock_in or r.type in cfg.stock_out):
+                skipped.setdefault((r.item, r.warehouse), set()).add(r.idx)
+            continue
         if r.date_status != "ok" or not r.item or r.qty is None or r.qty <= 0:
             continue
         if r.type in cfg.stock_in:
@@ -332,7 +330,9 @@ def check_stock(recs, cfg):
                 ins.append(idx)
             bal += sign * r.qty
             if bal < 0:
-                out.append(Finding("PRE-101", [idx], ins, {
-                    "item": item, "warehouse": wh, "balance": str(bal), "date": date.isoformat()}))
+                params = {"item": item, "warehouse": wh, "balance": str(bal), "date": date.isoformat()}
+                if skipped.get((item, wh)):
+                    params["excluded_rows"] = len(skipped[(item, wh)])
+                out.append(Finding("PRE-101", [idx], ins, params))
                 break
     return out

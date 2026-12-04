@@ -20,7 +20,7 @@ DEFAULT_REQUIRED = {
 DEFAULT_RETURN_TYPES = ["credit_note", "debit_note", "sales_return", "purchase_return", "return"]
 DEFAULT_TRANSFER_TYPES = ["stock_transfer", "warehouse_transfer", "transfer"]
 _KEYS = {"fields", "period", "today", "decimals", "tolerance", "stock_in_types", "stock_out_types",
-         "required", "name_threshold", "max_rows", "base_currency", "vat_rate", "return_types",
+         "required", "name_threshold", "max_rows", "base_currency", "return_types",
          "transfer_types"}
 
 
@@ -51,7 +51,6 @@ class Config:
     name_threshold: int
     max_rows: int
     base_currency: str = ""
-    vat_rate: object = None
     return_types: frozenset = frozenset()
     transfer_types: frozenset = frozenset()
 
@@ -113,14 +112,6 @@ def load_config(raw) -> Config:
     bc = raw.get("base_currency", "")
     if not isinstance(bc, str) or (bc and not (len(bc) == 3 and bc.isalpha() and bc.isascii())):
         raise _bad("base_currency")
-    vr = raw.get("vat_rate")
-    if vr is not None:
-        try:
-            vr = Decimal(str(vr)) if not isinstance(vr, bool) else None
-            if vr is None or not vr.is_finite() or not 0 <= vr <= 1:
-                raise InvalidOperation
-        except InvalidOperation:
-            raise _bad("vat_rate")
     rt = _types(raw.get("return_types"), "return_types", DEFAULT_RETURN_TYPES)
     tt = _types(raw.get("transfer_types"), "transfer_types", DEFAULT_TRANSFER_TYPES)
-    return Config(fields, start, end, today, dec, tol, sin, sout, req, nt, mr, bc.upper(), vr, rt, tt)
+    return Config(fields, start, end, today, dec, tol, sin, sout, req, nt, mr, bc.upper(), rt, tt)

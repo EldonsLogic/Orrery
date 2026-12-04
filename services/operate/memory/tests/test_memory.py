@@ -595,8 +595,64 @@ def test_sink_failure_during_halt_keeps_rows_without_error(env):
     _expire(svc, clock)
     svc._store_clock = lambda: clock.now + 3600
     sink.fail = True
-    assert svc.sweep("t_acme") == 2                                    # no exception
+    r = svc.sweep("t_acme")                                            # no exception
+    assert (r.pending, r.halted, r.alert_failed) == (2, "clock_mismatch", True)
     assert len(store.list(A)) == 2
+
+
+def test_failed_halt_alert_is_logged_and_retried_when_the_sink_recovers(env, caplog):
+    svc, clock, sink, store = env
+    _expire(svc, clock)
+    svc._store_clock = lambda: clock.now + 3600
+    sink.fail = True
+    with caplog.at_level(logging.ERROR):
+        svc.sweep("t_acme")
+    assert "alert could not be recorded" in caplog.text
+    assert [e for e in sink.events if e[2] == "memory.purge_halted"] == []
+    sink.fail = False
+    r = svc.sweep("t_acme")                                            # the alert was never delivered: it is sent now
+    assert r.alert_failed is False and r.halted == "clock_mismatch"
+    assert [e[3]["reason"] for e in sink.events if e[2] == "memory.purge_halted"] == ["clock_mismatch"]
+    svc.sweep("t_acme")                                                # delivered once: not repeated
+    assert [e[2] for e in sink.events].count("memory.purge_halted") == 1
+    assert len(store.list(A)) == 2                                     # rows kept and hidden throughout
+
+
+def test_sweep_reports_no_halt_when_all_is_well(env):
+    svc, clock, sink, store = env
+    _expire(svc, clock)
+    r = svc.sweep("t_acme")
+    assert (r.halted, r.alert_failed) == (None, False) and store.list(A) == []
+
+
+def test_store_clock_must_also_call_a_row_expired_before_it_is_deleted(env):
+    svc, clock, sink, store = env
+    e = put(svc, ttl_s=100)
+    clock.advance(101); svc.sweep("t_acme"); clock.advance(61)         # service clock: expired at two readings
+    svc._store_clock = lambda: e.expires_at - 5                        # store clock, within skew, still calls it live
+    svc.sweep("t_acme")
+    assert store.get(A, e.entry_id) is not None                        # kept: cutoff is the earlier of the two readings
+    svc._store_clock = lambda: clock.now                               # clocks agree again; two readings needed again
+    clock.advance(1); svc.sweep("t_acme"); clock.advance(61); svc.sweep("t_acme")
+    assert store.get(A, e.entry_id) is None
+
+
+def test_admin_list_and_reveal_refuse_an_operator(env):
+    svc, *_ = env
+    e = put(svc)
+    assert code(svc.admin_list, "t_acme", claims(svc, role="operator")) == "not_admin"
+    assert code(svc.admin_reveal, "t_acme", claims(svc, role="operator"), "u_1", e.entry_id, "support ticket 9") == "not_admin"
+    assert svc.admin_list("t_acme", claims(svc))["entries"]
+
+
+def test_messages_exist_in_english_and_arabic_and_never_show_a_code():
+    for c in CODES:
+        en, ar = user_message(c), user_message(c, "ar")
+        assert en and ar and en != ar and c not in en and c not in ar and "_" not in ar, c
+        assert any("؀" <= ch <= "ۿ" for ch in ar) and not any("a" <= ch.lower() <= "z" for ch in ar), c
+    assert user_message("not_admin", "ar-SA") == user_message("not_admin", "AR")
+    assert user_message("not_admin", "fr") == user_message("not_admin")
+    assert user_message("something_new", "ar") != user_message("something_new")
 
 
 def test_halt_alert_is_emitted_once_per_reason_until_it_clears(env):

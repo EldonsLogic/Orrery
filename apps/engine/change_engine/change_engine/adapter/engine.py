@@ -40,7 +40,11 @@ from change_engine.adapter.store_api import AdapterStore, StoreRefused, assert_s
 from change_engine.guarded_apply.action_policy_enforcer import ActionPolicyEnforcer, ActionRequest, AuthorizedAction
 from change_engine.guarded_apply.safety_guardrails import is_locked_doctype
 
-ADAPTER_ID = "frappe"
+ADAPTER_ID = "change_engine"
+# Q-53 / ADR-0086 (Proposed): "frappe" is the legacy target id. It is still accepted so old
+# artifacts and stored state keep working; remove it when ADR-0086 is Accepted.
+LEGACY_ADAPTER_IDS = frozenset({"frappe"})
+ACCEPTED_ADAPTER_IDS = frozenset({ADAPTER_ID}) | LEGACY_ADAPTER_IDS
 ADAPTER_VERSION = "0.1.0"
 CONTRACT_VERSIONS = ["0.1.2"]
 ARTIFACT_SCHEMA_VERSIONS = ["0.1.0"]
@@ -836,7 +840,7 @@ class ChangeEngineAdapter:
     def _check_target(self, artifact: dict[str, Any], site: SiteRecord | None) -> None:
         target = artifact["engineTarget"]
         if (
-            target["adapter"] != ADAPTER_ID
+            target["adapter"] not in ACCEPTED_ADAPTER_IDS
             or target["versionSet"] not in VERSION_SETS
             or (site is not None and site.engine_target["versionSet"] != target["versionSet"])
         ):
@@ -981,7 +985,7 @@ class ChangeEngineAdapter:
         tenant = context["tenantId"]
         if tenant == "platform":
             raise AdapterError("invalid_request", {"fields": ["/context/tenantId"]})
-        if inp["engineTarget"]["adapter"] != ADAPTER_ID or inp["engineTarget"]["versionSet"] not in VERSION_SETS:
+        if inp["engineTarget"]["adapter"] not in ACCEPTED_ADAPTER_IDS or inp["engineTarget"]["versionSet"] not in VERSION_SETS:
             raise AdapterError("unsupported_engine_target")
         op_id = self._new_id("op")
         status, stored = self._acquire(tenant, "provision_site", inp, op_id)

@@ -113,7 +113,7 @@ class TestBpl012EngineAdapter(unittest.TestCase):
         self.assertIsInstance(h, ChangeEngineHarness)
         caps = h.call("capabilities", _ctx("platform"), {})
         self.assertTrue(caps["ok"])
-        self.assertEqual(caps["result"]["adapterId"], "frappe")
+        self.assertEqual(caps["result"]["adapterId"], "change_engine")
         self.assertEqual(caps["result"]["versionSets"], ["set-example", "set-example-2"])
         self.assertTrue(caps["result"]["features"]["previewPredictsExport"])
 

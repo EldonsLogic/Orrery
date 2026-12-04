@@ -127,7 +127,7 @@ function ApprovalScreen({ view, port, initialChoice = null }: { view: ReviewMode
             <Card as="article" className={styles.card}>
               <h3>
                 <bdi className={styles.name}>{loc(it.labels)}</bdi> <span className={styles.muted}>({say(it.kindKey)})</span>
-                <span className={styles.muted}> {t('ui.itemId')}: </span><bdi dir="ltr" className={styles.num}>{it.id}</bdi>
+                <span className={styles.muted}> {t('ui.itemId')}: </span><bdi dir="ltr" className={styles.itemId}>{it.id}</bdi>
               </h3>
               {it.details ? detail(it.details) : null}
             </Card>

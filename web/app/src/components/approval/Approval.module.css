@@ -63,6 +63,12 @@
   font-variant-numeric: tabular-nums;
 }
 
+.itemId {
+  unicode-bidi: isolate;
+  overflow-wrap: anywhere;
+  word-break: break-all;
+}
+
 .total {
   font-weight: var(--text-h3-weight);
 }

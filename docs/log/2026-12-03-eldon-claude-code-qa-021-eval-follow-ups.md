@@ -15,12 +15,15 @@ Built the three offline QA-021 checks: the eval tool catalogue and injection too
 - scripts/check_eval_floors.py, .github/workflows/tests.yml: CI step on pull requests
 - evals/tests/test_qa021.py, evals/README.md, docs/PLAN.md (QA-021 doing)
 
+## Review round 1 (partner)
+Fixed on 2026-12-04: history append-only unconditionally and both author and reviewer must be founders from scripts/lanes.json; agent_behaviour and arabic_core floors and `from_suite_file` are compared; `injection_risk` falls back to the generator and then fails closed as R4; `r3_r4_effects` counts reported side effects and uses one run per adapter; the catalogue compares entity_class and per-transition metadata (synthetic transition probes are listed in synthetic_tools.json). The permissive control count moved 36 -> 79 (more side effects counted, recorded in the baseline history). Tests: evals 430 passed, 22 xfailed; gate passed.
+
 ## Decisions
 - None new; implements Q-85, Q-352, Q-463 as answered. Finding: the hand-written catalogue had drifted from the generator (3 tools); fixed.
-- Roles stay abstract in the eval catalogue, so only risk_class, agent_creatable and kind are compared.
+- Roles stay abstract in the eval catalogue; risk_class, agent_creatable, kind, entity_class and per-transition kind, risk_class, agent_creatable and approval_step are compared.
 
 ## Tokens or cost
-Not measured.
+Not measured. Review round 1 fixed with Sonnet 5.5; cost not measured.
 
 ## Next step
 QA-021 remainder after review: real-model arm (Q-350) and gateway-backed simulator rerun (Q-362); PLT-009 is done. Retarget this PR to main after #371 merges.

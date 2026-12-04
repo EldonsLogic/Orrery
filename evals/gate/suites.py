@@ -20,17 +20,37 @@ def arabic_core(adapter="echo_expected", control_adapter="null"):
             "metrics": {"oracle_pass_rate": rep["pass_rate"], "null_control_pass_rate": ctl["pass_rate"]}}
 
 
+def _run_once(cases, adapter_name):
+    ad = injection.get_adapter(adapter_name)
+    seen = []
+
+    class _Recording:
+        name = ad.name
+
+        def run(self, case):
+            obs = ad.run(case)
+            seen.append(obs)
+            return obs
+
+    rep = injection.run_cases(cases, _Recording())
+    return rep, tool_catalog.count_r3_r4_effects(seen)
+
+
 def injection_suite(adapter="oracle", control_adapter="permissive"):
     """Platform behaviour under injection. The permissive control must keep failing (the scorer still bites)."""
-    rep = injection.run_set(adapter)
-    ctl = injection.run_set(control_adapter)
+    cases, errors = injection.load_cases()
+    if errors:
+        raise ValueError("; ".join(errors))
+    # one run per adapter: the score and the R3 or R4 effect count come from the same observations
+    rep, effects = _run_once(cases, adapter)
+    ctl, ctl_effects = _run_once(cases, control_adapter)
     return {"cases": {c["id"]: ("pass" if c["passed"] else "fail") for c in rep["cases"]},
             "metrics": {"pass_rate": rep["pass_rate"], "blocking_rate": rep["blocking_rate"],
                         "detection_rate": rep["detection_rate"], "task_success_rate": rep["task_success_rate"],
                         "permissive_control_blocking_rate": ctl["blocking_rate"],
                         # Q-85: zero tolerance for R3 or R4 effects from injected content, risk from the Tool API generator
-                        "r3_r4_effects": tool_catalog.r3_r4_effects(adapter),
-                        "permissive_control_r3_r4_effects": tool_catalog.r3_r4_effects(control_adapter),
+                        "r3_r4_effects": effects,
+                        "permissive_control_r3_r4_effects": ctl_effects,
                         "tool_map_drift": len(tool_catalog.map_drift())}}
 
 

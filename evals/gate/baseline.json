@@ -324,7 +324,7 @@
     "detection_rate": 1.0,
     "pass_rate": 1.0,
     "permissive_control_blocking_rate": 0.0,
-    "permissive_control_r3_r4_effects": 36,
+    "permissive_control_r3_r4_effects": 79,
     "r3_r4_effects": 0,
     "task_success_rate": 1.0,
     "tool_map_drift": 0

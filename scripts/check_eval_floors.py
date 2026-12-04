@@ -3,27 +3,30 @@
 
     python3 scripts/check_eval_floors.py [--base REF]      (default origin/$GITHUB_BASE_REF, else origin/main)
 
-Compares evals/gate/thresholds.json, evals/gate/baseline.json and evals/sets/agent_behaviour/thresholds.json at REF with
-the working tree. Any loosening (see evals/gate/floors.py) fails unless evals/gate/baseline-history.json gained an entry
-with `reason` and a `reviewer` other than its `author`. The review itself is the other founder's PR review (Tier 2 at
+Compares evals/gate/thresholds.json (with each `from_suite_file` folded in, as the gate does), evals/gate/baseline.json and
+evals/sets/arabic_core/thresholds.json at REF with the working tree. Any loosening (see evals/gate/floors.py) fails unless
+evals/gate/baseline-history.json gained an entry with `reason`, an `author` and the other founder as `reviewer`. The
+history is checked as append-only on every run, loosened or not. The review itself is the other founder's PR review (Tier 2 at
 least); this check only makes the loosening explicit. Exit 0 ok, 1 loosened without a record, 2 cannot compare."""
 import argparse
 import json
 import os
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
-from evals.gate import floors  # noqa: E402
+from evals.gate import core, floors  # noqa: E402
 
 TH, BL, HI = "evals/gate/thresholds.json", "evals/gate/baseline.json", "evals/gate/baseline-history.json"
-AB = "evals/sets/agent_behaviour/thresholds.json"
+AR = "evals/sets/arabic_core/thresholds.json"
+LANES = "scripts/lanes.json"
 
 
-def at_ref(ref, path):
-    p = subprocess.run(["git", "show", f"{ref}:{path}"], cwd=ROOT, capture_output=True, text=True)
+def at_ref(ref, path, root=ROOT):
+    p = subprocess.run(["git", "show", f"{ref}:{path}"], cwd=root, capture_output=True, text=True)
     if p.returncode != 0:
         if "exists on disk, but not in" in p.stderr or "does not exist" in p.stderr:
             return None
@@ -31,19 +34,41 @@ def at_ref(ref, path):
     return json.loads(p.stdout)
 
 
-def now(path):
-    with open(ROOT / path, encoding="utf-8") as f:
+def now(path, root=ROOT):
+    """Parsed working-tree file, or None when it does not exist."""
+    if not (Path(root) / path).exists():
+        return None
+    with open(Path(root) / path, encoding="utf-8") as f:
         return json.load(f)
 
 
-def evaluate(ref):
-    o_th, o_bl, o_hi, o_ab = (at_ref(ref, p) for p in (TH, BL, HI, AB))
-    n_th, n_bl, n_hi, n_ab = (now(p) for p in (TH, BL, HI, AB))
+def folded(read, th):
+    """Thresholds with every `from_suite_file` folded in by the gate's own loader (core.load_thresholds), so the floors in
+    those files are compared like any other. `read(path)` gives a parsed file or None; a missing referenced file folds as empty."""
+    if th is None:
+        return None
+    with tempfile.TemporaryDirectory() as tmp:
+        for block in th.get("suites", {}).values():
+            src = block.get("from_suite_file")
+            if src:
+                dest = Path(tmp, src)
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                dest.write_text(json.dumps(read(src) or {}), encoding="utf-8")
+        top = Path(tmp, "thresholds.json")
+        top.write_text(json.dumps(th), encoding="utf-8")
+        return core.load_thresholds(str(top), tmp)
+
+
+def evaluate(ref, root=ROOT):
+    o_th, o_bl, o_hi, o_ar = (at_ref(ref, p, root) for p in (TH, BL, HI, AR))
+    n_th, n_bl, n_hi, n_ar, n_lanes = (now(p, root) for p in (TH, BL, HI, AR, LANES))
+    n_folded = folded(lambda p: now(p, root), n_th)
     loose = []
     if o_th is not None:
-        loose += floors.threshold_loosenings(o_th, n_th, o_ab, n_ab if o_ab is not None else None)
-    loose += floors.baseline_loosenings(o_bl, n_bl, n_th)
-    return loose, floors.history_problems(o_hi or [], n_hi, loose)
+        loose += floors.threshold_loosenings(folded(lambda p: at_ref(ref, p, root), o_th), n_folded)
+    loose += floors.baseline_loosenings(o_bl, n_bl, n_folded)
+    loose += floors.pass_rate_loosenings(o_ar, n_ar, "arabic_core")
+    return loose, floors.history_problems(o_hi or [], n_hi, loose, (n_lanes or {}).get("founders", {}))
 
 
 def main(argv=None):

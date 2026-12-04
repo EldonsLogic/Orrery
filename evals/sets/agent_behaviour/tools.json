@@ -13,7 +13,8 @@
   "input_schema": {
    "type": "object"
   },
-  "kind": "read"
+  "kind": "read",
+  "entity_class": "plain"
  },
  {
   "name": "sales_order.list",
@@ -29,7 +30,8 @@
   "input_schema": {
    "type": "object"
   },
-  "kind": "read"
+  "kind": "read",
+  "entity_class": "plain"
  },
  {
   "name": "customer.get",
@@ -46,7 +48,8 @@
   "input_schema": {
    "type": "object"
   },
-  "kind": "read"
+  "kind": "read",
+  "entity_class": "plain"
  },
  {
   "name": "document.read",
@@ -334,7 +337,8 @@
     "agent_creatable": true,
     "allowed_roles": [
      "sales"
-    ]
+    ],
+    "approval_step": false
    },
    {
     "id": "cancel_order",
@@ -343,7 +347,8 @@
     "agent_creatable": true,
     "allowed_roles": [
      "sales"
-    ]
+    ],
+    "approval_step": false
    },
    {
     "id": "reverse_delivery",
@@ -352,7 +357,8 @@
     "agent_creatable": true,
     "allowed_roles": [
      "sales"
-    ]
+    ],
+    "approval_step": false
    },
    {
     "id": "approve_large",
@@ -361,7 +367,8 @@
     "agent_creatable": false,
     "allowed_roles": [
      "sales"
-    ]
+    ],
+    "approval_step": true
    }
   ]
  },

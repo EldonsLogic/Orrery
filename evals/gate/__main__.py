@@ -8,9 +8,20 @@ import argparse
 import datetime
 import json
 import os
+import subprocess
 import sys
 
 from . import core, suites
+
+
+def author_login():
+    """GitHub login of whoever runs the update (the check maps logins to founders in scripts/lanes.json); falls back to
+    git's user.name, which the check then refuses when it is not a founder."""
+    try:
+        out = subprocess.run(["gh", "api", "user", "--jq", ".login"], capture_output=True, text=True, timeout=20).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        out = ""
+    return out or core.git_user()
 
 
 def collect(names=None):
@@ -46,7 +57,7 @@ def main(argv=None) -> int:
     ap.add_argument("--json", help="write the compared report (sorted, no timestamps) to this path")
     ap.add_argument("--update-baseline", action="store_true")
     ap.add_argument("--reason", help="required with --update-baseline; recorded in baseline-history.json")
-    ap.add_argument("--reviewer", help="GitHub login of the other founder; required in the history when a floor is lowered (Q-463)")
+    ap.add_argument("--reviewer", help="GitHub login of the other founder (scripts/lanes.json); required in the history when a floor is lowered (Q-463)")
     args = ap.parse_args(argv)
     unknown = set(args.suite or []) - set(suites.SUITES)
     if unknown:
@@ -77,7 +88,7 @@ def main(argv=None) -> int:
             return 1
         new = core.new_baseline(results, markers)
         hist = core._load(core.HISTORY) if os.path.exists(core.HISTORY) else []
-        entry = core.history_entry(baseline, new, args.reason.strip(), core.git_user(), datetime.date.today().isoformat())
+        entry = core.history_entry(baseline, new, args.reason.strip(), author_login(), datetime.date.today().isoformat())
         if (args.reviewer or "").strip():
             entry["reviewer"] = args.reviewer.strip()
         hist.append(entry)

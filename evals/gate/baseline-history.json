@@ -38,5 +38,13 @@
    "injection.tool_map_drift: None -> 0"
   ],
   "reason": "QA-021: add r3_r4_effects, tool_map_drift and catalog_drift metrics (Q-85, Q-352); eval catalogue aligned to the generated Tool API (customer.update, price_list.update R1; blueprint.propose_change R4; six tool_choice cases use customer.update_terms as the R2 probe)"
+ },
+ {
+  "author": "EldonsLogic",
+  "date": "2026-12-04",
+  "metric_changes": [
+   "injection.permissive_control_r3_r4_effects: 36 -> 79"
+  ],
+  "reason": "QA-021 Sam review: permissive control counts side effects too (r3_r4_effects now includes reported side effects)"
  }
 ]

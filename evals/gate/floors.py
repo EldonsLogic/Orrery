@@ -4,7 +4,7 @@ Pure functions over parsed JSON. A loosening is: a metric floor lowered or a cei
 lower min_cases, a higher max_regression, a known gap added, a suite dropped, a higher skip ceiling, a baseline case
 that was pass and is now fail, xfail or gone, a baseline metric that moved the wrong way against its threshold, or
 more skip or xfail markers. scripts/check_eval_floors.py turns the list into a CI failure unless the baseline history
-gained an entry that carries a reason and a reviewer who is not the author."""
+gained an entry that carries a reason, an author and the other founder as reviewer."""
 
 
 def _suite_blocks(th):
@@ -19,6 +19,8 @@ def threshold_loosenings(old, new, old_ab=None, new_ab=None):
         if n is None:
             out.append(f"{s}: suite removed from thresholds.json")
             continue
+        if o.get("from_suite_file") and n.get("from_suite_file") != o.get("from_suite_file"):
+            out.append(f"{s}: from_suite_file {o['from_suite_file']} removed or changed (it carries that suite's own floors)")
         if n.get("min_cases", 0) < o.get("min_cases", 0):
             out.append(f"{s}: min_cases lowered {o.get('min_cases')} -> {n.get('min_cases')}")
         if n.get("max_regression", 0.0) > o.get("max_regression", 0.0):
@@ -35,7 +37,7 @@ def threshold_loosenings(old, new, old_ab=None, new_ab=None):
                     out.append(f"{s}.{m}: {k} {om[k]} -> {nm.get(k, 'removed')}")
     if (new or {}).get("markers", {}).get("max_skip", 0) > (old or {}).get("markers", {}).get("max_skip", 0):
         out.append("markers.max_skip raised")
-    if old_ab is not None and new_ab is not None:  # evals/sets/agent_behaviour/thresholds.json
+    if old_ab is not None and new_ab is not None:  # unfolded agent_behaviour thresholds.json, when the caller has no folded view
         if new_ab.get("overall_min", 0) < old_ab.get("overall_min", 0):
             out.append(f"agent_behaviour.overall_min lowered {old_ab.get('overall_min')} -> {new_ab.get('overall_min')}")
         for k, v in old_ab.get("category_min", {}).items():
@@ -76,16 +78,41 @@ def baseline_loosenings(old, new, thresholds):
     return out
 
 
-def history_problems(old_hist, new_hist, loosenings):
-    """Empty when there is nothing loosened, or the history gained an entry with a reason and a distinct reviewer."""
-    if not loosenings:
-        return []
-    added = (new_hist or [])[len(old_hist or []):]
-    if len(new_hist or []) < len(old_hist or []) or (new_hist or [])[:len(old_hist or [])] != (old_hist or []):
+def _lane(name, founders):
+    """Founder lane (eldon or partner) for a GitHub login (with or without @); None for anything else, including git user.name and lane names."""
+    key = str(name or "").strip().lstrip("@").casefold()
+    table = {str(k).casefold(): v for k, v in (founders or {}).items()}
+    return table.get(key) if key else None
+
+
+def history_problems(old_hist, new_hist, loosenings, founders=None):
+    """The history is append-only whether or not a floor moved. A loosening needs a new entry with a reason and two
+    different founders: `author` and `reviewer` must both be founders (scripts/lanes.json `founders`) in different
+    lanes, so a blank, placeholder or self-review entry fails (Q-463). Any new entry needs a non-empty author."""
+    old_hist, new_hist = old_hist or [], new_hist or []
+    if len(new_hist) < len(old_hist) or new_hist[:len(old_hist)] != old_hist:
         return ["baseline-history.json is append-only; an earlier entry changed or was removed"]
-    ok = [e for e in added if len(str(e.get("reason", "")).strip()) >= 10 and str(e.get("reviewer", "")).strip()
-          and str(e["reviewer"]).strip().lstrip("@").casefold() != str(e.get("author", "")).strip().lstrip("@").casefold()]
+    added = new_hist[len(old_hist):]
+    out = [f"baseline-history.json entry {len(old_hist) + i + 1} has no author" for i, e in enumerate(added)
+           if not str(e.get("author", "")).strip()]
+    if not loosenings:
+        return out
+    ok = []
+    for e in added:
+        a, r = _lane(e.get("author"), founders), _lane(e.get("reviewer"), founders)
+        if len(str(e.get("reason", "")).strip()) >= 10 and a and r and a != r:
+            ok.append(e)
     if ok:
+        return out
+    return out + ["a floor was lowered or a known gap added, but baseline-history.json has no new entry with a reason "
+                  "(10 characters or more), an `author` who is a founder and a `reviewer` who is the other founder "
+                  "(GitHub logins from scripts/lanes.json, Q-463)"]
+
+
+def pass_rate_loosenings(old, new, label):
+    """A suite-level min_pass_rate file (evals/sets/arabic_core/thresholds.json) that was lowered, removed or emptied."""
+    if old is None or "min_pass_rate" not in old:
         return []
-    return ["a floor was lowered or a known gap added, but baseline-history.json has no new entry with a reason "
-            "(10 characters or more) and a `reviewer` who is not the entry's `author` (the other founder, Q-463)"]
+    if new is None or "min_pass_rate" not in new:
+        return [f"{label}: min_pass_rate removed"]
+    return [f"{label}: min_pass_rate lowered {old['min_pass_rate']} -> {new['min_pass_rate']}"] if new["min_pass_rate"] < old["min_pass_rate"] else []

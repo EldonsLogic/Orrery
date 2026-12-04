@@ -9,7 +9,7 @@ from validator import validate
 
 EXAMPLE = REPO / "contracts" / "examples" / "blueprint-modules-minimal.json"
 TRADING = REPO / "services" / "blueprint" / "fixtures" / "trading-distribution.blueprint.json"
-MOD_CODES = {f"BP-MOD-{n:03d}" for n in range(1, 10)}
+MOD_CODES = {f"BP-MOD-{n:03d}" for n in range(1, 11)}
 
 
 def example():
@@ -350,19 +350,19 @@ def _variant(bp, locale="ar"):
 def test_email_channel_needs_a_dsc025_connector(connector):
     bp = example()
     next(i for i in bp["integrations"] if i["id"] == _email(bp)["integration"])["connector"] = connector
-    assert codes(bp) == {"BP-MOD-006"}
+    assert codes(bp) == {"BP-MOD-007"}
 
 
 def test_email_integration_must_resolve():
     bp = example()
     _email(bp)["integration"] = "no_such_integration"
-    assert codes(bp) == {"BP-MOD-006"}
+    assert codes(bp) == {"BP-MOD-007"}
 
 
 def test_ab_variants_must_sum_to_100():
     bp = example()
     _ab(bp)["variants"][0]["sharePercent"] = 60
-    assert codes(bp) == {"BP-MOD-008"}
+    assert codes(bp) == {"BP-MOD-009"}
 
 
 @pytest.mark.parametrize("metric,tracking", [("opens", {"opens": False, "clicks": True}),
@@ -372,7 +372,7 @@ def test_ab_winner_metric_needs_its_tracking(metric, tracking):
     bp = example()
     _email(bp)["tracking"] = tracking
     _ab(bp)["winnerRule"]["metric"] = metric
-    assert codes(bp) == {"BP-MOD-008"}
+    assert codes(bp) == {"BP-MOD-009"}
 
 
 @pytest.mark.parametrize("metric,tracking", [("opens", {"opens": True}), ("conversions", {})])
@@ -386,7 +386,7 @@ def test_ab_winner_metric_with_its_tracking_passes(metric, tracking):
 def test_ab_template_must_resolve():
     bp = example()
     _ab(bp)["templateId"] = "no_such_template"
-    assert codes(bp) == {"BP-MOD-008"}
+    assert codes(bp) == {"BP-MOD-009"}
 
 
 def test_ab_content_variant_template_must_resolve():
@@ -399,31 +399,31 @@ def test_ab_content_variant_template_must_resolve():
         v["templateId"] = "monthly_offer"
     assert codes(bp) == set()
     ab["variants"][1]["templateId"] = "no_such_template"
-    assert codes(bp) == {"BP-MOD-008"}
+    assert codes(bp) == {"BP-MOD-009"}
 
 
 def test_saved_block_must_resolve_in_the_same_locale():
     bp = example()
     saved = next(b for b in _variant(bp)["blocks"] if b["type"] == "saved")
     saved["ref"] = "no_such_block"
-    assert codes(bp) == {"BP-MOD-007"}
+    assert codes(bp) == {"BP-MOD-008"}
     bp = example()
     _variant(bp, "en")["blocks"].append({"id": "header", "type": "saved", "ref": "brand_header"})  # an ar block
-    assert codes(bp) == {"BP-MOD-007"}
+    assert codes(bp) == {"BP-MOD-008"}
 
 
 @pytest.mark.parametrize("edit", [lambda b: b.update(entity="no_such_entity"), lambda b: b.update(fields=["no_such_field"])])
 def test_product_block_entity_and_fields_resolve(edit):
     bp = example()
     edit(next(b for b in _variant(bp)["blocks"] if b["type"] == "product"))
-    assert codes(bp) == {"BP-MOD-007"}
+    assert codes(bp) == {"BP-MOD-008"}
 
 
 def test_template_has_one_variant_per_locale():
     bp = example()
     variants = _mkt(bp)["emailTemplates"][0]["variants"]
     variants.append(copy.deepcopy(variants[0]))
-    assert "BP-MOD-007" in codes(bp)
+    assert "BP-MOD-008" in codes(bp)
 
 
 @pytest.mark.parametrize("window", [{"country": "SA", "from": "20:00", "to": "10:00"},
@@ -431,13 +431,13 @@ def test_template_has_one_variant_per_locale():
 def test_send_window_runs_forward(window):
     bp = example()
     _email(bp)["sendWindows"] = [window]
-    assert codes(bp) == {"BP-MOD-009"}
+    assert codes(bp) == {"BP-MOD-010"}
 
 
 def test_send_window_one_per_country():
     bp = example()
     _email(bp)["sendWindows"].append(dict(_email(bp)["sendWindows"][0]))
-    assert codes(bp) == {"BP-MOD-009"}
+    assert codes(bp) == {"BP-MOD-010"}
 
 
 def test_template_without_unsubscribe_block_is_refused():

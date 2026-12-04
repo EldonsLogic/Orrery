@@ -88,7 +88,7 @@ def _recompute_entity_tool(t, verb, cls, policy, add, p) -> None:
         if bad and verb in ("create", "update"):
             add("TAPI-ARG-002", p, f"status-like field(s) {bad} must not be writable")
     elif verb == "transition":
-        kind, risk = "write", _recompute_transitions(t, cls, add, p)
+        kind, risk = "write", _recompute_transitions(t, cls, add, p, policy.effects(ent, cls, True)["ledger"])
     else:
         add("TAPI-RISK-003", p, f"unknown entity verb {verb!r}; cannot recompute its risk")
         return
@@ -106,7 +106,7 @@ def _recompute_entity_tool(t, verb, cls, policy, add, p) -> None:
         _check_hidden_filters(t, add, p)
 
 
-def _recompute_transitions(t, cls, add, p) -> str:
+def _recompute_transitions(t, cls, add, p, ledger) -> str:
     worst = "R0"
     for j, tr in enumerate(t.get("transitions") or []):
         tp = f"{p}/transitions/{tr.get('id', j)}"
@@ -116,7 +116,7 @@ def _recompute_transitions(t, cls, add, p) -> str:
             declared = None
         kind, forbidden = C.transition_kind(str(tr.get("id")), cls, tr.get("from_state_kind"), str(tr.get("to")),
                                             tr.get("to_state_kind"), tr.get("approval_step") is True, declared)
-        risk = P.RISK[cls][kind]
+        risk = C.transition_risk(cls, kind, ledger, str(tr.get("id")), str(tr.get("to")))
         agent = _RANK[risk] <= _RANK[P.MAX_AGENT_RISK] and not forbidden
         got = (tr.get("kind"), tr.get("risk_class"), tr.get("agent_creatable"))
         if got != (kind, risk, agent):

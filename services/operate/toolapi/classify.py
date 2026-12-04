@@ -129,6 +129,21 @@ def transition_kind(tid: str, cls: str, from_kind: str | None, to_id: str, to_ki
     return kind, bool(cands & P.AGENT_FORBIDDEN_KINDS)
 
 
+def transition_risk(cls: str, kind: str, ledger: bool, tid: str = "", to_id: str = "") -> str:
+    """Risk of one workflow transition: the class table, floored to R3 when it can post (Q-107).
+
+    `ledger` is the effective ledger effect (class stock or ledger, or declared by the registry). A posting-named
+    transition (id or target state) is floored too. A draft discard (cancel_draft) keeps its class risk.
+    Shared by the generator and the checker so the two never disagree.
+    """
+    risk = P.RISK[cls][kind]
+    names = set(tokens(tid)) | set(tokens(to_id))
+    posting = kind != "cancel_draft" and (ledger or bool(names & P.POSTING_TRANSITION_TOKENS))
+    if posting and _RANK[risk] < _RANK[P.RISK_FLOOR]:
+        return P.RISK_FLOOR
+    return risk
+
+
 # ---- policy with an optional L0 registry -----------------------------------------------------------------------------
 class Policy:
     """Built-in classes and effects merged with an optional L0 registry, which may only raise them."""

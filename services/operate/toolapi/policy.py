@@ -81,8 +81,19 @@ RISK = {
                "cancel": "R4", "delete": "R4", "advance": "R3", "approve": "R3", "reject": "R3",
                "cancel_draft": "R1", "reversal": "R4", **_PROTECTED},
 }
-# Q-107 (OPR-021): cross-entity posting effects of a workflow transition are not modelled, so on stock and ledger entities
-# every transition kind except cancel_draft (a draft discard posts nothing) is at least R3.
+# Q-107 (OPR-021): cross-entity posting effects of a workflow transition are not modelled, so every transition that can
+# post (stock or ledger class, an effective ledger effect from the registry, or a posting-named transition) is at least
+# R3, except cancel_draft (Eldon accepted: a draft discard posts nothing). Sam's round-1 finding 3 asks for reviewed
+# evidence before that exception applies; no such evidence source exists yet, so it is a founder decision (PR #467).
+# Reviewed posting transition names: a plain-entity transition with one of these tokens (in its id or its target state)
+# stands for a cross-entity posting (a sales order's delivery posts a delivery note) and gets the R3 floor.
+POSTING_TRANSITION_TOKENS = {
+    "deliver", "delivers", "delivered", "delivery", "ship", "shipped", "shipment", "dispatch", "dispatched",
+    "receive", "received", "invoice", "invoiced", "bill", "billed", "pay", "paid", "payment", "settle", "settled",
+    "post", "posted", "consume", "consumed", "issue", "issued", "fulfil", "fulfill", "fulfilled", "fulfilment",
+    "fulfillment",
+}
+RISK_FLOOR = "R3"
 # Single source for platform tool risk; the generator and the checker both read it.
 PLATFORM_RISK = {"report.run": "R0", "metric.query": "R0", "approval.list_mine": "R0",
                  "approval.decide": "R3", "blueprint.propose_change": "R4"}

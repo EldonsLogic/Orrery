@@ -180,6 +180,8 @@ def test_t3_tokens_on_plain_entity_add_restriction(bp):
     so = trans(generate_tool_api(bp), "sales_order.transition")
     assert so["cancel_approved"]["agent_creatable"] is False  # "approved" token adds the approve restriction
     assert so["deliver"]["kind"] == "advance" and so["deliver"]["agent_creatable"] is True
+    # Q-107 (Sam round 1, finding 1): a delivery posts a delivery note, so it is R3 with a mandatory agent approval
+    assert so["deliver"]["risk_class"] == "R3" and so["deliver"]["approval"]["agent_required"] is True
 
 
 def test_t3_explicit_kind(bp):
@@ -401,3 +403,16 @@ def test_q107_posting_entities_never_rate_below_r3_except_draft_discard():
         for kind in ("advance", "approve", "reject", "cancel", "reversal"):
             assert P.RISK[cls][kind] in ("R3", "R4"), (cls, kind)
         assert P.RISK[cls]["cancel_draft"] == "R1"
+
+
+def test_q107_registry_ledger_effect_floors_plain_transition(bp):
+    reg = {"source": L0, "entity_effects": {"sales_order": {"ledger": True}}}
+    res = generate_tool_api(bp, reg)
+    tr = trans(res, "sales_order.transition")
+    assert all(t["risk_class"] in ("R3", "R4") for t in tr.values() if t["kind"] != "cancel_draft")
+    d = res.definition_set()
+    assert check_tool_api(d, reg) == []
+    t = next(t for t in d["tools"] if t["name"] == "sales_order.transition")  # relabel one move as a cheap advance
+    x = next(x for x in t["transitions"] if x["kind"] == "advance")
+    x["risk_class"] = "R1"
+    assert "TAPI-RISK-003" in {i.code for i in check_tool_api(d, reg)}

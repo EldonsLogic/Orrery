@@ -124,7 +124,9 @@ def test_classification_table(name):
     ("replace", "modules/projects/timesheets/invoicingComponent", "compliance"),
     ("add", "modules/projects/taskStatuses/*", "config"),
     ("add", "modules/projects/views/*", "config"),
-    ("add", "modules/projects/timesheets", "config"),
+    ("add", "modules/projects/timesheets", "compliance"),
+    ("replace", "modules/projects/timesheets", "compliance"),
+    ("replace", "modules/projects/taskStatuses/*/engineStatus", "destructive"),
 ])
 def test_impact_rules(kind, path, expected):
     assert impact_of(kind, spath(path)) == expected
@@ -243,6 +245,9 @@ def test_destructive_crm_changes_take_the_ddl_gate(name, edit):
     ("timesheets switched off", lambda p: p["timesheets"].update(enabled=False), "destructive"),
     ("billing switched on", lambda p: p["timesheets"].update(billable=True, invoicingComponent="core.sales_invoice"),
      "compliance"),
+    ("status remapped to another engine status", lambda p: p["taskStatuses"][0].update(
+        engineStatus="cancelled" if p["taskStatuses"][0]["engineStatus"] != "cancelled" else "completed"),
+     "destructive"),
 ])
 def test_project_changes_that_lose_data_or_touch_billing(name, edit, impact):
     """#396 review H2: removals that orphan tasks or hours are destructive; billing on or off is compliance."""
@@ -269,3 +274,13 @@ def test_stock_shaping_manufacturing_changes_need_review(name, edit, impact):
     edit(b["modules"]["manufacturing"])
     impacts = {o["impact"] for o in diff(a, b)["ops"]}
     assert impact in impacts and "config" not in impacts, (name, impacts)
+
+
+def test_adding_the_timesheets_block_with_billing_on_is_compliance():
+    """#396 round-2 review M1: one `add` for a whole new block carries no values, so it takes the compliance path."""
+    b = _modules_example()
+    b["modules"]["projects"]["timesheets"].update(enabled=True, billable=True, invoicingComponent="core.sales_invoice")
+    a = json.loads(json.dumps(b))
+    a["modules"]["projects"].pop("timesheets")
+    d = diff(a, b)
+    assert "compliance" in {o["impact"] for o in d["ops"]}, [(o["pointer"], o["impact"]) for o in d["ops"]]

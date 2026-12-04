@@ -60,7 +60,7 @@ Prefixes: GOV governance and workflow, LEG legal and company, SEC security, DAT 
 | LEG-015 | Terms of service, privacy policy, data processing agreement | Legal | G3 | LEG-012,LEG-013 | eldon | todo |
 | LEG-016 | Insurance: professional indemnity and cyber | Legal | G3 | LEG-010 | eldon | todo |
 | LEG-017 | Hybrid or on-prem distribution legal review (GPL) | Legal | G5 | LEG-006 | eldon | todo |
-| LEG-018 | Counsel: is any customer-visible open-source notice required for the engine in a SaaS (single allowed exception to ADR-0016)? | Legal | G1 | LEG-006 | eldon | todo |
+| LEG-018 | Counsel: is any customer-visible open-source notice required for the engine in a SaaS (single allowed exception to ADR-0016)? Counsel question brief written: docs/legal/counsel-brief-open-source-notice.md; stays doing until counsel's written answer | Legal | G1 | LEG-006 | eldon | doing |
 | CE-SEC-001 | Change engine: stop accepting caller-supplied roles from request kwargs on whitelisted endpoints | Security | G0 | BPL-001 | partner | done |
 | CE-SEC-002 | Change engine: role lookup must fail closed, never fall back to System Manager on error | Security | G0 | BPL-001 | partner | done |
 | CE-SEC-003 | Change engine: permission check on runtime-policy registration; persist policies per site, not in process memory | Security | G0 | BPL-001 | partner | done |

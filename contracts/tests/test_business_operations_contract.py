@@ -13,6 +13,7 @@ import copy
 import hashlib
 import json
 import re
+from datetime import datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 
@@ -31,7 +32,11 @@ WRITES = ("reserve_stock", "release_stock", "import_bank_statement", "submit_app
           "post_payroll_journal", "record_payment")
 LOOKUPS = ("get_outcome", "reconcile_unknown")
 RETRYABLE = {"engine_unavailable", "in_progress"}
-FAULTS = {"lose_response", "drop_request", "commit_unknown", "fail_unknown", "pending_unknown", "late_commit", "unavailable"}
+FAULTS = {"lose_response", "drop_request", "commit_unknown", "fail_unknown", "pending_unknown", "late_commit", "unavailable",
+          "slow_commit", "grace_elapsed", "clock_advance"}
+PARKED = {"pending_unknown", "slow_commit"}   # the reference parks only attempts that touch no stock or bank lines
+MAX_HOLD = timedelta(hours=24)                # section 5: proposed maximum stock hold, UNVERIFIED
+ENGINE_NAMES = re.compile(r"frappe|erpnext|doctype", re.I)
 
 
 # ---------------------------------------------------------------- 1. schema
@@ -105,8 +110,45 @@ def input_hash(op, inp):
     return "sha256:" + hashlib.sha256(canonical({"operation": op, "input": body})).hexdigest()
 
 
+def _ts(value):
+    return datetime.fromisoformat(value.replace("Z", "+00:00"))
+
+
+def _error(code, audit_id, retryable=False, params=None, **details):
+    e = {"code": code, "retryable": retryable, "messageKey": f"bo.error.{code}", "message": code.replace("_", " ")}
+    if params:
+        e["params"] = params
+    if details:
+        e["details"] = details
+    return {"ok": False, "error": e, "auditId": audit_id}
+
+
 class ReferenceEngine:
-    """In-memory reference of contracts/business-operations.md sections 4 to 9. One tenant per instance."""
+    """The engine side as one site serving a set of tenants (section 4.3). Each tenant has its own store;
+    nothing (keys, natural keys, line locks, fences, reservations, approvals, lookups) is shared."""
+
+    def __init__(self, tenants, permissions):
+        self.tenants = {tid: TenantEngine(state, permissions) for tid, state in tenants.items()}
+        self.security_log = []  # refusals for unserved tenants go here, never into any tenant's store
+
+    def handle(self, req, inject=None):
+        if not REQUEST.is_valid(req):
+            return _error("invalid_request", self._sec_id())
+        ctx = req["context"]
+        if ctx["contractVersion"].split(".")[:2] != SCHEMA["version"].split(".")[:2]:
+            return _error("unsupported_contract_version", self._sec_id(), supported=[SCHEMA["version"]])
+        store = self.tenants.get(ctx["tenantId"])
+        if store is None:
+            self.security_log.append(ctx["tenantId"])
+            return _error("tenant_not_served", self._sec_id())
+        return store.handle(req, inject)
+
+    def _sec_id(self):
+        return f"aud_sec{len(self.security_log) + 1:08d}"
+
+
+class TenantEngine:
+    """In-memory reference of contracts/business-operations.md sections 4 to 9 for one tenant's store."""
 
     def __init__(self, state, permissions):
         self.stock = {(s["itemRef"], s["locationRef"]): Decimal(s["available"]) for s in state.get("stock", [])}
@@ -119,18 +161,19 @@ class ReferenceEngine:
         self.pending = {}      # operationId -> (natural key, line keys, would-be result): an attempt still in flight
         self.fenced = set()    # operationIds reconciliation declared not applied; they may never commit
         self.reservations = {}
-        self.statement_lines = set()
+        self.statement_lines = {}  # (bankAccountRef, bankTransactionId) -> (amount, currency, effectRef)
+        self.payloads = {}         # payment natural key -> the provider's figures
+        self.inflight = {}         # natural key -> idempotencyKey of an in_progress attempt
+        self.now = _ts(state["now"])
+        self.svc = None
         self.n = 0
 
     def _id(self, prefix):
         self.n += 1
         return f"{prefix}_{self.n:08d}ref"
 
-    def _err(self, code, retryable=False, **details):
-        e = {"code": code, "retryable": retryable, "message": code.replace("_", " ")}
-        if details:
-            e["details"] = details
-        return {"ok": False, "error": e, "auditId": self._id("aud")}
+    def _err(self, code, retryable=False, params=None, **details):
+        return _error(code, self._id("aud"), retryable, params, **details)
 
     def _ok(self, result, replayed=False):
         return {"ok": True, "result": result, "auditId": self._id("aud"), "replayed": replayed}
@@ -148,8 +191,7 @@ class ReferenceEngine:
         if not REQUEST.is_valid(req):
             return self._err("invalid_request")
         ctx, op, inp = req["context"], req["operation"], req["input"]
-        if ctx["contractVersion"].split(".")[:2] != SCHEMA["version"].split(".")[:2]:
-            return self._err("unsupported_contract_version", supported=[SCHEMA["version"]])
+        self.svc = ctx["caller"]["service"]
         rule = self.perm[op]
         if ctx["caller"]["service"] not in rule["services"] or ctx["caller"]["onBehalfOf"]["kind"] not in rule["onBehalfOf"]:
             return self._err("permission_denied")
@@ -159,6 +201,10 @@ class ReferenceEngine:
                 return self._err("permission_denied")
         if inject == "late_commit":
             self._late_commit()
+        if inject == "grace_elapsed":
+            self._grace_elapsed()
+        if inject == "clock_advance":
+            self._clock_advance()
         if op == "get_outcome":
             return self._lookup(inp)
         if op == "reconcile_unknown":
@@ -171,11 +217,31 @@ class ReferenceEngine:
 
     def _late_commit(self):
         """The in-flight attempts finish now. A fenced attempt aborts; an unfenced one commits (section 7, rule 3)."""
-        for op_id, (nat, lines, result) in list(self.pending.items()):
+        for op_id, (nat, lines, result, key) in list(self.pending.items()):
             del self.pending[op_id]
+            self.inflight.pop(nat, None)
             if op_id not in self.fenced:
                 self.effects[nat] = result
-                self.statement_lines |= lines
+                self.statement_lines.update(lines)
+                rec = self.records.get(key)
+                if rec and rec["status"] == "in_progress":
+                    rec.update(status="completed", result=copy.deepcopy(result))
+
+    def _grace_elapsed(self):
+        """deadlineMs plus the grace passed with no commit or abort: in_progress becomes unknown (section 7)."""
+        for key, rec in self.records.items():
+            if rec["status"] == "in_progress":
+                rec.update(status="unknown", result={**rec["result"], "status": "unknown"})
+                self.inflight.pop(rec["natural"], None)
+                self.locked[rec["natural"]] = key
+
+    def _clock_advance(self):
+        """Thirty minutes pass; the engine side releases every expired hold itself (section 5)."""
+        self.now += timedelta(minutes=30)
+        for rid, res in list(self.reservations.items()):
+            if _ts(res["expiresAt"]) <= self.now:
+                for ln in self.reservations.pop(rid)["lines"]:
+                    self.stock[(ln["itemRef"], ln["locationRef"])] += Decimal(ln["quantity"])
 
     def _lookup(self, inp):
         rec = self.records.get(inp["idempotencyKey"])
@@ -216,7 +282,7 @@ class ReferenceEngine:
             if rec["status"] == "unknown":
                 return self._err("reconcile_required", operationId=rec["result"]["operationId"])
             if rec["status"] == "in_progress":
-                return self._err("in_progress", retryable=True)
+                return self._err("in_progress", retryable=True, operationId=rec["result"]["operationId"])
             del self.records[key]  # not_applied: the key is free for the same input
         refs = [ln["lineRef"] for ln in inp.get("lines", []) if "lineRef" in ln]
         if len(refs) != len(set(refs)):
@@ -226,6 +292,8 @@ class ReferenceEngine:
             if op == "import_bank_statement" else set()
         if nat in self.locked or line_keys & set(self.locked):
             return self._err("reconcile_required")
+        if nat in self.inflight:
+            return self._err("in_progress", retryable=True)
         if op in ("submit_approved_invoice", "post_payroll_journal"):
             subject = inp.get("invoiceRef") or inp.get("payrollRunRef")
             digest = inp.get("expectedDigest") or inp.get("sourceDigest")
@@ -233,11 +301,24 @@ class ReferenceEngine:
             if not a or a["status"] != "approved" or a["subjectRef"] != subject or a["digest"] != digest:
                 return self._err("approval_required")
         if nat in self.effects and op != "import_bank_statement":
-            return self._err("duplicate_effect", effectRef=self.effects[nat]["effectRefs"][0])
+            ref = self.effects[nat]["effectRefs"][0]
+            if op == "record_payment":
+                was = self.payloads[nat]
+                mismatch = [f for f in ("amount", "currency", "partyRef")
+                            if (Decimal(inp[f]) != Decimal(was[f]) if f == "amount" else inp[f] != was[f])]
+                if mismatch:
+                    return self._err("natural_key_conflict", effectRef=ref, mismatch=mismatch)
+            return self._err("duplicate_effect", effectRef=ref)
         refusal = self._check(op, inp)
         if refusal:
             return refusal
         op_id = self._id("bop")
+        if inject == "slow_commit":  # the attempt is still running; the caller's transport times out
+            shown = {"operation": op, "idempotencyKey": key, "operationId": op_id, "status": "in_progress"}
+            self.records[key] = {"op": op, "hash": h, "status": "in_progress", "result": shown, "natural": nat, "lines": []}
+            self.inflight[nat] = key
+            self.pending[op_id] = (nat, {}, copy.deepcopy(self._apply(op, inp, op_id)), key)
+            return None
         if inject in ("fail_unknown", "commit_unknown", "pending_unknown"):
             shown = {"operation": op, "idempotencyKey": key, "operationId": op_id, "status": "unknown"}
             self.records[key] = {"op": op, "hash": h, "status": "unknown", "result": shown, "natural": nat,
@@ -247,11 +328,12 @@ class ReferenceEngine:
                 self.locked[lk] = key
             if inject == "fail_unknown":
                 return self._ok(copy.deepcopy(shown))
-            before = set(self.statement_lines)
+            before = dict(self.statement_lines)
             result = self._apply(op, inp, op_id)
             if inject == "pending_unknown":  # still in flight: undo the in-memory apply, park it as pending
-                added, self.statement_lines = self.statement_lines - before, before
-                self.pending[op_id] = (nat, added, copy.deepcopy(result))
+                added = {k: v for k, v in self.statement_lines.items() if k not in before}
+                self.statement_lines = before
+                self.pending[op_id] = (nat, added, copy.deepcopy(result), key)
             else:
                 self.effects[nat] = copy.deepcopy(result)
             return self._ok(copy.deepcopy(shown))
@@ -272,11 +354,17 @@ class ReferenceEngine:
                      if need[(ln["itemRef"], ln["locationRef"])] > self.stock.get((ln["itemRef"], ln["locationRef"]), Decimal(0))]
             if short:
                 return self._err("insufficient_stock", lineRefs=short)
+            expires = _ts(inp["expiresAt"])
+            if expires <= self.now or expires - self.now > MAX_HOLD:
+                return self._err("invalid_request", params={"field": "expiresAt"})
         if op == "release_stock":
-            if inp["reservationId"] not in self.reservations:
-                return self._err("not_found")
+            res = self.reservations.get(inp["reservationId"])
+            if res is None:
+                return self._err("not_found", params={"field": "reservationId"})
+            if self.svc not in (res["by"], "operate_gateway"):
+                return self._err("permission_denied")
         if op == "import_bank_statement" and inp["bankAccountRef"] not in self.accounts:
-            return self._err("not_found")
+            return self._err("not_found", params={"field": "bankAccountRef"})
         if op == "post_payroll_journal":
             dr = sum(Decimal(ln["debit"]) for ln in inp["lines"])
             cr = sum(Decimal(ln["credit"]) for ln in inp["lines"])
@@ -291,10 +379,10 @@ class ReferenceEngine:
             rid = self._id("res")
             for ln in inp["lines"]:
                 self.stock[(ln["itemRef"], ln["locationRef"])] -= Decimal(ln["quantity"])
-            self.reservations[rid] = inp["lines"]
+            self.reservations[rid] = {"lines": inp["lines"], "expiresAt": inp["expiresAt"], "by": self.svc}
             return {**base, "effectRefs": [rid], "reservationId": rid, "expiresAt": inp["expiresAt"]}
         if op == "release_stock":
-            for ln in self.reservations.pop(inp["reservationId"]):
+            for ln in self.reservations.pop(inp["reservationId"])["lines"]:
                 self.stock[(ln["itemRef"], ln["locationRef"])] += Decimal(ln["quantity"])
             return {**base, "effectRefs": [inp["reservationId"]]}
         if op == "import_bank_statement":
@@ -304,13 +392,20 @@ class ReferenceEngine:
                 if ln["currency"] != cur:
                     items.append({"lineRef": ln["lineRef"], "status": "rejected", "reason": "currency_mismatch"})
                 elif lk in self.statement_lines:
-                    items.append({"lineRef": ln["lineRef"], "status": "duplicate"})
+                    amount, currency, first = self.statement_lines[lk]
+                    mismatch = [f for f, same in (("amount", Decimal(ln["amount"]) == amount),
+                                                  ("currency", ln["currency"] == currency)) if not same]
+                    items.append({"lineRef": ln["lineRef"], "status": "conflict", "reason": "figures_differ",
+                                  "effectRef": first, "mismatch": mismatch} if mismatch
+                                 else {"lineRef": ln["lineRef"], "status": "duplicate"})
                 else:
-                    self.statement_lines.add(lk)
                     ref = self._id("bsl")
+                    self.statement_lines[lk] = (Decimal(ln["amount"]), ln["currency"], ref)
                     refs.append(ref)
                     items.append({"lineRef": ln["lineRef"], "status": "imported", "effectRef": ref})
             return {**base, "effectRefs": refs or [self._id("bst")], "items": items}
+        if op == "record_payment":
+            self.payloads[self.natural(op, inp)] = {f: inp[f] for f in ("amount", "currency", "partyRef")}
         prefix = {"submit_approved_invoice": "inv", "post_payroll_journal": "jnl", "record_payment": "pay"}[op]
         return {**base, "effectRefs": [self._id(prefix)]}
 
@@ -320,6 +415,8 @@ def _build(step, vec_file, ctx_n):
     ctx = copy.deepcopy(vec_file["context"])
     ctx["caller"] = copy.deepcopy(caller)
     ctx["requestId"] = f"01JQ0000000000000000{ctx_n:06d}"
+    if "tenant" in step:
+        ctx["tenantId"] = step["tenant"]
     if "contractVersion" in step:
         ctx["contractVersion"] = step["contractVersion"]
     inp = copy.deepcopy(step["input"])
@@ -347,8 +444,10 @@ def test_vectors_have_unique_ids_and_cover_the_rules():
     assert FAULTS <= injects and injects - {None} <= FAULTS
     for v in VECTORS["vectors"]:
         for s in v["steps"]:
-            if s.get("inject") == "pending_unknown":
-                assert s["op"] not in ("reserve_stock", "release_stock"), "the reference parks only non-stock attempts"
+            if s.get("inject") in PARKED:
+                assert s["op"] not in ("reserve_stock", "release_stock") and \
+                    not (s["inject"] == "slow_commit" and s["op"] == "import_bank_statement"), \
+                    "the reference parks only attempts that touch no stock (or, for slow_commit, no bank lines)"
     ops = {s["op"] for v in VECTORS["vectors"] for s in v["steps"]}
     assert set(WRITES) | set(LOOKUPS) <= ops
     for vid in ids:
@@ -359,7 +458,10 @@ def test_vectors_have_unique_ids_and_cover_the_rules():
 def test_vector(vec):
     state = copy.deepcopy(VECTORS["state"])
     state.update(copy.deepcopy(vec.get("state", {})))
-    eng = ReferenceEngine(state, VECTORS["permissions"])
+    tenants = {VECTORS["context"]["tenantId"]: state}
+    for tid, other in VECTORS["otherTenants"].items():
+        tenants[tid] = {"now": state["now"], **copy.deepcopy(other)}
+    eng = ReferenceEngine(tenants, VECTORS["permissions"])
     saved = {}
     for i, step in enumerate(vec["steps"]):
         step = json.loads(re.sub(r'"\$([a-zA-Z]+)"', lambda m: json.dumps(saved[m.group(1)]), json.dumps(step)))
@@ -377,7 +479,14 @@ def test_vector(vec):
         assert not errs, f"{vec['id']} step {i} response invalid: {errs}"
         _subset(exp, resp, f"{vec['id']}[{i}]")
         if not resp["ok"]:
-            assert resp["error"]["retryable"] == (resp["error"]["code"] in RETRYABLE)
+            err = resp["error"]
+            assert err["retryable"] == (err["code"] in RETRYABLE)
+            assert err["messageKey"] == f"bo.error.{err['code']}"
+            assert not ENGINE_NAMES.search(json.dumps(err)), "an error names the engine"
+            if err["code"] == "tenant_not_served":
+                assert eng.security_log, "an unserved tenant is logged on the engine side's security log"
+            if "field" in err.get("params", {}):
+                assert err["params"]["field"] in json.dumps(step["input"]), "params.field names an input field"
         for name, ptr in step.get("save", {}).items():
             cur = resp
             for part in ptr.strip("/").split("/"):

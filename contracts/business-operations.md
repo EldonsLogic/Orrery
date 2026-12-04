@@ -10,7 +10,7 @@ The narrow interface the platform uses to make business transactions on a tenant
 ## 1. Scope
 In scope for 0.1.0: the six writes and two lookups in section 5, their idempotency, their outcomes (including the unknown outcome) and the conformance vectors.
 
-Out of scope: how the engine computes anything. The engine stays the only calculation authority for ledger, stock and valuation (ADR-0031, ADR-0076 item 7). Payroll figures come from the market's payroll calculator, never from a model. Tax and e-invoice submission to a tax authority are not here: `submit_approved_invoice` makes a draft final inside the engine; clearance or reporting goes through the approved e-invoicing path (ADR-0076 item 21). Batch reads, record events (the outbox, PLT-038) and the engine-side implementation are later work.
+Out of scope: how the engine computes anything. The engine stays the only calculation authority for ledger, stock and valuation (ADR-0031, ADR-0076 item 7). Payroll figures come from the market's payroll calculator, never from a model. Tax and e-invoice submission to a tax authority are not here: `submit_approved_invoice` makes a draft final inside the engine; clearance or reporting goes through the approved e-invoicing path (ADR-0076 item 21). Batch reads, record events (the outbox, PLT-038) and the engine-side implementation are later work. Not offered in 0.1.0, so no caller may assume them: reversing or cancelling a posted journal, voiding or cancelling a submitted invoice (a credit note goes through the approved e-invoicing path), refunds and payment reversals, and changing or extending a reservation (release it and reserve again). Each needs a minor version and an ADR.
 
 ## 2. Files
 | File | Content |
@@ -26,7 +26,7 @@ All data is fictional. References (`itemRef`, `invoiceRef` and the rest) are opa
 ## 3. Principles
 1. **Narrow.** Each operation does one business thing. There is no generic, batch or record-level write; a new business operation needs a minor version and an ADR. Batch reads may be added where profiling shows a need.
 2. **Atomic or per item.** A call either applies fully or changes nothing, except `import_bank_statement`, which records a result for every line (section 5).
-3. **Tenant and caller from context only.** `context` is stamped by the internal gateway. No input carries a tenant, user or role.
+3. **Tenant and caller from context only.** `context` is stamped by the internal gateway. No input carries a tenant, user or role. Every record lives inside one tenant (section 4.3).
 4. **Permission-checked.** The calling service and the kind of principal it acts for are checked against section 4.2. Agents never run a business write in 0.1.0; they draft, humans approve.
 5. **Exactly one effect per intent.** An idempotency key and a natural key (section 6) both stop a second effect.
 6. **Unknown is a real outcome.** A timeout after a submission may have committed. It is reconciled before any retry (section 7, ADR-0076 item 7).
@@ -37,7 +37,7 @@ All data is fictional. References (`itemRef`, `invoiceRef` and the rest) are opa
 ### 4.1 Envelope
 Request: `{"context": {...}, "operation": "<name>", "input": {...}}`. Response: `{"ok": true, "result": {...}, "auditId": "aud_...", "replayed": false}` or `{"ok": false, "error": {...}, "auditId": "aud_..."}`. Transport is not fixed (internal HTTP or RPC on the private network); the JSON shapes are.
 
-`context`: `contractVersion`, `requestId` (ULID), `correlationId`, `tenantId`, `caller.service`, `caller.onBehalfOf` (`kind` user, agent, support or system; `id`; `roleIds`; `supportGrantId`), `deadlineMs`. Version rule as in the engine adapter: major and minor must match while the major is 0, else `unsupported_contract_version` with `details.supported`.
+`context`: `contractVersion`, `requestId` (ULID), `correlationId`, `tenantId`, `caller.service`, `caller.onBehalfOf` (`kind` user, agent, support or system; `id`; `roleIds`, required with at least one role for `user`; `supportGrantId`, required for `support`), `deadlineMs`. A principal missing what its kind needs fails the schema (`invalid_request`). Version rule as in the engine adapter: major and minor must match while the major is 0, else `unsupported_contract_version` with `details.supported`.
 
 ### 4.2 Authorisation
 The service is authenticated by the gateway (mechanism shared with the engine adapter, its open question 16.3). Then:
@@ -54,21 +54,34 @@ The service is authenticated by the gateway (mechanism shared with the engine ad
 
 A lookup names its target `operation`; a caller that may not make that write (for example the storefront asking about a payroll journal) gets `permission_denied`. `agent` and `support` are refused for every write with `permission_denied`. A user's `roleIds` are checked by the engine side against the tenant's applied roles for the business permission the operation needs (for example submit on invoices); the role-to-operation map is configuration, not this contract. Service names are proposed and UNVERIFIED until each service exists.
 
+`release_stock` is allowed only to the service that made the reservation, or to `operate_gateway` (a user's action, for example reason `operator`); any other service gets `permission_denied`, so one channel cannot free another channel's hold.
+
 An approval matches when the approval store holds it as `approved`, its subject is the `invoiceRef` or `payrollRunRef` in the input, and its digest equals `expectedDigest` or `sourceDigest`. A draft changed after approval therefore fails with `approval_required`. Who may approve (and that the approver is not the requester) is the approval store's rule, not this contract's.
+
+### 4.3 Tenancy
+1. An engine site serves a set of tenants it was provisioned for (a set of one is valid: one site per tenant). Checks run in this order: envelope and context schema (`invalid_request`), contract version, tenant, then input, permission, approval and idempotency.
+2. A request whose `context.tenantId` is not in that set is refused with `tenant_not_served`, not retryable. Nothing is stored and no engine call is made (the check uses local configuration only, so it can never turn into `engine_unavailable`). The audit record goes to the engine side's own security log, flagged as a security event, never into any tenant's audit store. It is a routing or provisioning fault and pages an operator.
+3. Every idempotency record, natural key, bank-line lock, in-progress marker, reconciliation fence, reservation, bank account, approval lookup, `effectRef`, role check (`roleIds` against that tenant's applied roles) and support grant is keyed by the context tenant. The same idempotency key or natural key in two tenants names two independent effects.
+4. A record held by another tenant is unseen: `get_outcome` and `reconcile_unknown` answer `not_found`, `release_stock` answers `not_found`, another tenant's approval answers `approval_required`. This is the true answer (each tenant has its own key namespace), so "send again with the same key" stays safe, and the owner tenant's outcome is unchanged.
+5. The reference in the tests keeps one store per tenant and cannot prove isolation in a real store. The engine-side row must prove it with its own test against the real store, like the natural-key concurrency test (section 6).
 
 ## 5. Operations
 Every write needs `idempotencyKey`. Inputs are in the schema (`$defs.input_<operation>`).
 
 | Operation | Input (beyond the key) | Natural key | Result | Atomic |
 |---|---|---|---|---|
-| `reserve_stock` | `holdRef`, `expiresAt`, 1 to 200 `lines` (`lineRef`, `itemRef`, `locationRef`, `quantity`, `unit`) | `holdRef` | `reservationId`, `expiresAt` | yes: one short line refuses the call with `insufficient_stock` and `details.lineRefs` |
+| `reserve_stock` | `holdRef`, `expiresAt` (in the future and at most 24 hours ahead), 1 to 200 `lines` (`lineRef`, `itemRef`, `locationRef`, `quantity`, `unit`) | `holdRef` | `reservationId`, `expiresAt` | yes: one short line refuses the call with `insufficient_stock` and `details.lineRefs` |
 | `release_stock` | `reservationId`, `reason` | `reservationId` | the released reservation | yes |
-| `import_bank_statement` | `bankAccountRef`, `statementRef`, `fileDigest`, 1 to 1000 `lines` (`lineRef`, `bankTransactionId`, dates, signed `amount`, `currency`) | per line: `bankAccountRef` + `bankTransactionId` | `items`: one per line, `imported` (with `effectRef`), `duplicate` or `rejected` (with `reason`) | per item; a call with every line duplicate or rejected still completes |
+| `import_bank_statement` | `bankAccountRef`, `statementRef`, `fileDigest`, 1 to 1000 `lines` (`lineRef`, `bankTransactionId`, dates, signed `amount`, `currency`) | per line: `bankAccountRef` + `bankTransactionId` | `items`: one per line, `imported` (with `effectRef`), `duplicate`, `rejected` (with `reason`) or `conflict` (with `reason`, `effectRef`, `mismatch`) | per item; a call with no line imported still completes |
 | `submit_approved_invoice` | `invoiceRef`, `approvalId`, `expectedDigest` | `invoiceRef` | the final invoice ref | yes |
 | `post_payroll_journal` | `payrollRunRef`, `approvalId`, `sourceDigest`, `postingDate`, `currency`, 2 to 2000 `lines` (`accountRef`, `debit`, `credit`) | `payrollRunRef` | the journal ref | yes: debits must equal credits and every line has exactly one side above zero, else `unbalanced_journal` |
 | `record_payment` | `providerRef`, `providerPaymentId`, `partyRef`, `amount`, `currency`, `receivedAt`, optional `invoiceRef` | `providerRef` + `providerPaymentId` | the payment ref | yes |
 | `get_outcome` | `operation` | - | the stored result (`replayed: true`), or `status: not_found` | read only |
 | `reconcile_unknown` | `operation`, `reason` | - | the reconciled result (section 7) | yes |
+
+Item outcomes: `rejected` with reason `currency_mismatch` when the line's currency differs from the bank account's currency (nothing is imported for that line); `duplicate` when the bank line already exists with the same figures; `conflict` with reason `figures_differ` when it exists with another `amount` or `currency` (`mismatch` names the fields, `effectRef` the line already imported; nothing changes and PLT-038 raises a discrepancy alert).
+
+Stock holds: `expiresAt` must be later than the engine side's clock at receipt and at most 24 hours ahead (UNVERIFIED), else `invalid_request` with `params.field` `expiresAt`. The engine side releases an expired hold itself (reason `expired`); the caller need not be alive. A later `release_stock` of it is `not_found`.
 
 `lineRef` is unique within a call, else `invalid_request` (JSON Schema cannot state uniqueness by key, so the engine side checks it). A payment `amount` is above zero. Limits (200, 1000, 2000 lines) are first guesses, UNVERIFIED until profiled on the engine. `bankTransactionId` is required in 0.1.0; banks that give no transaction id need a fingerprint rule first (open question, section 11).
 
@@ -77,7 +90,7 @@ Every write needs `idempotencyKey`. Inputs are in the schema (`$defs.input_<oper
 2. The engine side binds the key, per tenant, to the operation and the input hash: SHA-256 over the canonical JSON (RFC 8785; plain sorted-key JSON is equivalent here because every number is a string) of `{"operation", "input"}` with `idempotencyKey` left out.
 3. The same key and input returns the stored result with `replayed: true` and changes nothing; while that outcome is `unknown` it returns `reconcile_required` instead. The same key with another operation or input is `idempotency_conflict`, also after a `not_applied` outcome.
 4. A key is stored only once the operation record exists (the call passed validation, version, permission and approval checks). Refusals before that store nothing, so the caller may fix the input and resend under the same key.
-5. Natural keys (section 5) are the second guard. The engine side MUST enforce each natural key atomically in the effect's own transaction (a unique constraint or an equivalent lock), never by a check before the write, so two concurrent calls with different keys cannot both commit. The sequential vectors cannot prove this; the engine-side row needs its own concurrency test. a new key for an effect that already exists is `duplicate_effect` with `details.effectRef`, never a second effect. A natural key held by an unknown outcome is `reconcile_required`; for a statement import the unknown outcome also holds every bank line it carried, so another statement with an overlapping line is refused the same way. Bank lines that already exist come back as `duplicate` items instead.
+5. Natural keys (section 5) are the second guard. The engine side MUST enforce each natural key atomically in the effect's own transaction (a unique constraint or an equivalent lock), never by a check before the write, so two concurrent calls with different keys cannot both commit. The sequential vectors cannot prove this; the engine-side row needs its own concurrency test. A new key for an effect that already exists is `duplicate_effect` with `details.effectRef`, never a second effect. For `record_payment`, a new key whose `amount`, `currency` or `partyRef` differs from the recorded payment is `natural_key_conflict` with `details.effectRef` and `details.mismatch` (the fields): the provider changed a figure under the same id, which is a money discrepancy, so nothing is recorded and PLT-038 raises an alert. A natural key held by an attempt still `in_progress` is `in_progress`. A natural key held by an unknown outcome is `reconcile_required`; for a statement import the unknown outcome also holds every bank line it carried, so another statement with an overlapping line is refused the same way. Bank lines that already exist come back as `duplicate` items instead.
 6. Keys and results are kept at least as long as any caller may retry: proposed 30 days, UNVERIFIED.
 
 ## 7. Outcomes and the unknown outcome
@@ -88,7 +101,7 @@ Result `status`:
 | completed | The effect exists; `effectRefs` name it | nothing more |
 | unknown | The engine side cannot tell whether the effect committed; key and natural key are blocked | call `reconcile_unknown`; never retry before it settles |
 | not_applied | Reconciliation proved no effect exists | the same key with the same input may be sent again; it then runs once |
-| in_progress | The first attempt is still running | wait, then `get_outcome` |
+| in_progress | The first attempt is still running; key and natural key are held | wait, then `get_outcome`; it settles or turns `unknown` (engine-side rule 4) |
 | not_found | A lookup found no record for that key and operation | the request never arrived: send it again with the same key |
 
 Caller rules (ADR-0076 item 7: a timeout after submitting is an unknown outcome, reconciled before any retry):
@@ -100,25 +113,28 @@ Engine-side rules:
 1. `engine_unavailable` is returned only when nothing was started; nothing is stored under the key.
 2. When the engine side loses track of a commit, it stores `unknown` and returns it; it never guesses `completed` or `not_applied`.
 3. `reconcile_unknown` looks for the effect by its natural key in the engine's own records: found gives `completed` with its `effectRefs`; proved absent gives `not_applied` and frees the key and the natural key. Before it answers `not_applied` it writes a fence on the lost attempt's `operationId`, in the same transaction as the lookup; the attempt's own commit checks that fence and aborts when it is set. So an attempt that was still in flight can never commit after reconciliation called it absent, and the resend runs exactly once. When it can decide neither, the outcome stays `unknown` and a human is alerted (PLT-038 owns the alert and the aged-discrepancy report). Reconciling a settled key returns its stored result and changes nothing.
-4. Every result is written in the same engine transaction as the effect; events go through an outbox in that transaction (ADR-0076 item 7; event names are left to PLT-038 and `events.md`).
+4. An attempt that has neither committed nor aborted once its `deadlineMs` plus a grace of 30 seconds (UNVERIFIED) has passed is stored as `unknown`; from then on rule 3 applies, and the fence stops it committing after reconciliation calls it absent. `in_progress` never lasts past that point.
+5. Every result is written in the same engine transaction as the effect; events go through an outbox in that transaction (ADR-0076 item 7; event names are left to PLT-038 and `events.md`).
 
 ## 8. Errors
 | Code | When | Retryable |
 |---|---|---|
-| `invalid_request` | Schema failure, unknown operation (including any generic or batch write), tenant or roles in input | no |
+| `invalid_request` | Schema failure, unknown operation (including any generic or batch write), tenant or roles in input, principal without its roles or grant, hold expiry outside the window | no |
 | `unsupported_contract_version` | Contract major or minor differs | no |
-| `permission_denied` | Service or principal kind not allowed (4.2) | no |
+| `tenant_not_served` | `context.tenantId` is not a tenant this engine site serves (4.3); nothing stored, security event | no |
+| `permission_denied` | Service or principal kind not allowed (4.2), or the service may not release that reservation | no |
 | `approval_required` | No matching approval for this subject and digest | no |
 | `idempotency_conflict` | Key reused with another operation or input | no |
 | `in_progress` | The first attempt under this key still runs | yes, same key |
 | `reconcile_required` | The key or the natural key has an unknown outcome | no: call `reconcile_unknown` |
-| `duplicate_effect` | The natural key already has an effect; `details.effectRef` | no |
+| `duplicate_effect` | The natural key already has an effect with the same figures; `details.effectRef` | no |
+| `natural_key_conflict` | A payment's natural key already has an effect with other figures; `details.effectRef`, `details.mismatch` | no |
 | `not_found` | A referenced reservation or bank account does not exist | no |
 | `insufficient_stock` | A reserve line cannot be covered; `details.lineRefs`; nothing reserved | no |
 | `unbalanced_journal` | Debits differ from credits, or a line has both or neither side | no |
 | `engine_unavailable` | The engine could not be reached and nothing was started | yes, same key |
 
-Messages are plain and name the field and the fix; codes stay internal. No message names the engine.
+Every error carries `messageKey` (`bo.error.<code>`) and, where one field is at fault, `params.field` (the input path). The caller renders the user-facing text from that key in the user's language, Arabic first, from its own i18n catalogues. `message` is internal only (operators and logs, plain English, never shown to a user). Codes stay internal. Neither the message nor any detail names the engine.
 
 ## 9. Faults simulated in the vectors
 | Inject | Simulates | Expected behaviour |
@@ -130,6 +146,9 @@ Messages are plain and name the field and the fix; codes stay internal. No messa
 | `unavailable` | The engine is down before anything starts | `engine_unavailable`, retryable, nothing stored |
 | `pending_unknown` | The attempt is still in flight and the engine side lost track | `unknown`; it commits or aborts at the next `late_commit` |
 | `late_commit` | Every in-flight attempt finishes now (applied to the step it is on) | a fenced attempt aborts; an unfenced one commits |
+| `slow_commit` | The attempt is still running when the caller's transport times out | caller sees no response; retries and other keys for the same natural key get `in_progress` |
+| `grace_elapsed` | `deadlineMs` plus the grace passed for every running attempt (applied to the step it is on) | each `in_progress` becomes `unknown` |
+| `clock_advance` | Thirty minutes pass on the engine side's clock (applied to the step it is on) | expired holds are released by the engine side |
 
 ## 10. Conformance
 An engine side conforms when every vector in `business-operations-conformance.json` passes with its own fault injection hooks. The vectors:
@@ -144,6 +163,9 @@ An engine side conforms when every vector in `business-operations-conformance.js
 - BO-C-014 engine unavailable stores nothing; BO-C-015 a provider payment is recorded once.
 - BO-C-019 a late commit after `not_applied` is fenced off; BO-C-020 a late commit before reconciliation is found by it.
 - BO-C-021 lookups need the target write's service; BO-C-022 an unknown import holds its bank lines; BO-C-023 unique line refs, payments above zero.
+- BO-C-024 an unserved tenant is refused and nothing is stored; BO-C-025 the same keys in two tenants are two effects; BO-C-026 another tenant's lookup or reconciliation sees nothing and settles nothing; BO-C-027 reservations and approvals do not cross tenants.
+- BO-C-028 a support principal without a grant or a user without roles fails closed; BO-C-029 a payment redelivered with other figures is a conflict; BO-C-030 a bank line with another amount is a conflict item.
+- BO-C-031 a running attempt answers `in_progress`, then its result; BO-C-032 past deadline and grace it turns unknown and is reconciled; BO-C-033 hold expiry window, owner-only release, engine-side expiry; BO-C-034 unknown bank account, payroll digest mismatch, roles in input.
 - BO-C-016 no generic or batch write, no tenant in input, no missing key; BO-C-017 other contract minor refused; BO-C-018 reconciling a settled or unseen key changes nothing.
 
 ## 11. Open questions (UNVERIFIED)
@@ -151,5 +173,6 @@ An engine side conforms when every vector in `business-operations-conformance.js
 2. Retention of keys and results (proposed 30 days) against the longest retry window of any connector.
 3. Whether `reserve_stock` needs partial reservation for point-of-sale use; 0.1.0 is all or nothing.
 4. Whether the engine can hold the idempotency record, the natural-key constraint and the reconciliation fence in the same transaction as the effect for every operation; the partner's engine-side row must show this, with a concurrency test, before any money operation goes live.
+5. Line limits and deadlines (section 5) once measured, with the 24-hour maximum hold and the 30-second grace (section 7).
 6. Per-role checks for user callers (4.2) and the approval store's own rules (approver is not the requester) are not in these vectors; they belong to the engine side and the approval store.
-5. Line limits and deadlines (section 5) once measured.
+7. Tenant isolation in the real store (4.3): the engine-side row must show it with its own test.

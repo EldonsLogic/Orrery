@@ -109,7 +109,18 @@
                 "id": {"type": "string", "minLength": 1, "maxLength": 128},
                 "roleIds": {"type": "array", "maxItems": 64, "items": {"type": "string", "pattern": "^[a-z][a-z0-9_]{1,63}$"}},
                 "supportGrantId": {"type": "string", "minLength": 1, "maxLength": 128}
-              }
+              },
+              "allOf": [
+                {
+                  "if": {"properties": {"kind": {"const": "user"}}},
+                  "then": {"required": ["roleIds"], "properties": {"roleIds": {"minItems": 1}}}
+                },
+                {
+                  "if": {"properties": {"kind": {"const": "support"}}},
+                  "then": {"required": ["supportGrantId"]}
+                }
+              ],
+              "description": "Fails closed: a user principal carries at least one role, a support principal carries its support grant."
             }
           }
         },
@@ -312,13 +323,16 @@
       "additionalProperties": false,
       "properties": {
         "lineRef": {"$ref": "#/$defs/ref"},
-        "status": {"enum": ["imported", "duplicate", "rejected"]},
+        "status": {"enum": ["imported", "duplicate", "rejected", "conflict"]},
         "effectRef": {"$ref": "#/$defs/ref"},
-        "reason": {"enum": ["currency_mismatch"]}
+        "reason": {"enum": ["currency_mismatch", "figures_differ"]},
+        "mismatch": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"enum": ["amount", "currency"]}}
       },
       "allOf": [
         {"if": {"properties": {"status": {"const": "imported"}}}, "then": {"required": ["effectRef"]}},
-        {"if": {"properties": {"status": {"const": "rejected"}}}, "then": {"required": ["reason"]}}
+        {"if": {"properties": {"status": {"const": "rejected"}}}, "then": {"required": ["reason"], "properties": {"reason": {"const": "currency_mismatch"}}}},
+        {"if": {"properties": {"status": {"const": "conflict"}}}, "then": {"required": ["reason", "effectRef", "mismatch"], "properties": {"reason": {"const": "figures_differ"}}}},
+        {"if": {"properties": {"status": {"enum": ["imported", "duplicate", "rejected"]}}}, "then": {"not": {"required": ["mismatch"]}}}
       ]
     },
     "result": {
@@ -360,19 +374,21 @@
     },
     "error": {
       "type": "object",
-      "required": ["code", "retryable", "message"],
+      "required": ["code", "retryable", "messageKey", "message"],
       "additionalProperties": false,
       "properties": {
         "code": {
           "enum": [
             "invalid_request",
             "unsupported_contract_version",
+            "tenant_not_served",
             "permission_denied",
             "approval_required",
             "idempotency_conflict",
             "in_progress",
             "reconcile_required",
             "duplicate_effect",
+            "natural_key_conflict",
             "not_found",
             "insufficient_stock",
             "unbalanced_journal",
@@ -380,7 +396,14 @@
           ]
         },
         "retryable": {"type": "boolean"},
-        "message": {"type": "string", "maxLength": 500},
+        "messageKey": {"type": "string", "pattern": "^bo\\.error\\.[a-z_]+(\\.[a-z_]+)?$", "description": "i18n key the caller renders in the user's language (Arabic first); the text lives in the caller's catalogues, not here."},
+        "params": {
+          "type": "object",
+          "maxProperties": 8,
+          "additionalProperties": {"type": "string", "maxLength": 200},
+          "description": "Values for the messageKey placeholders, such as field (the input path at fault)."
+        },
+        "message": {"type": "string", "maxLength": 500, "description": "Internal only: plain English for operators and logs, never shown to a user."},
         "details": {"type": "object"}
       },
       "allOf": [

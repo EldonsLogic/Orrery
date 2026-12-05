@@ -35,7 +35,8 @@ SCHEMA_VERSION = "1"
 # 30): accepted, recorded and refused for drafting whatever the request's `kind_hint` says (BPL-071)
 RIGID_KINDS = frozenset({"compliance", "vat", "payroll", "wps"})
 # `integration` and `platform` (connector and roles/approvals capabilities, DSC-020) are configurable but not draftable by the
-# model: accepted, parked as `unclassified` for a human (BPL-071, Eldon 2026-12-04)
+# model: accepted, recorded and refused at once (`unclassified`, or `forbidden_scope` when hinted rigid), route human_built
+# (BPL-071, Eldon 2026-12-04)
 KINDS = {"component", "entity", "workflow", "report", "integration", "platform"} | RIGID_KINDS
 LIBRARY_KINDS = {"entity", "workflow", "report"}
 LIBRARY_LEVELS = {"certified", "regulated"}

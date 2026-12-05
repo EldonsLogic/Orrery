@@ -16,6 +16,10 @@ MAX_DENIALS = 1000
 MAX_PROPOSALS = 100
 MAX_PER_PROPOSER = 10
 MAX_RELEASE_PROPOSALS = 5  # reserved, so incident recovery never competes with spam
+MAX_RELEASE_PER_PROPOSER = 2  # so one role holder cannot fill the reserved bucket
+RELEASE_KINDS = frozenset({"release_platform_kill", "release_kill_flag", "release_kill_tenant"})
+# Sealed records that change no state: shown to staff, never in a tenant's view.
+EVENT_ACTIONS = frozenset({"kill.release.refused", "kill.release.proposed"})
 _BODY = [f for f in AuditRecord.__dataclass_fields__ if f != "seal"]
 
 
@@ -69,6 +73,7 @@ class InMemoryFlagStore:
         self._pins: dict = {}
         self._proposals: dict = {}
         self._stepups: dict = {}
+        self._once: set = set()  # sealed-event keys already written
         self.fail = False  # tests: simulate an outage
 
     def _check(self):
@@ -125,6 +130,34 @@ class InMemoryFlagStore:
             self._version += 1
             return record
 
+    def record_event(self, entry, once_key=None):
+        """Append a sealed record that changes no state and does not move the
+        version (a refused release, a release proposal), so it can never void an
+        in-flight approval. Fails closed like `commit`. With `once_key`, only the
+        first call per key writes (returns None for the rest), so a loop of
+        refusals cannot grow the chain."""
+        if entry.get("action") not in EVENT_ACTIONS:
+            raise FlagError("FLG-050")
+        with self._lock:
+            self._check()
+            if once_key is not None and once_key in self._once:
+                return None
+            prev = self._audit[-1].seal if self._audit else GENESIS
+            if self._anchor.length != len(self._audit) or self._anchor.head != prev:
+                raise FlagError("FLG-050")
+            if any(not self._sealer.has(r.key_id) for r in self._audit):
+                raise FlagError("FLG-050")
+            at = max(entry["at"], self._audit[-1].at if self._audit else 0)
+            body = dict(entry, at=at, seq=len(self._audit) + 1, prev_seal=prev,
+                        key_id=self._sealer.current)
+            body.setdefault("approved_by", None)
+            record = AuditRecord(seal=self._sealer.seal(self._sealer.current, body), **body)
+            self._audit.append(record)
+            self._anchor.set(len(self._audit), record.seal)
+            if once_key is not None:
+                self._once.add(once_key)
+            return record
+
     def audit(self) -> list:
         """Whole log for staff. Verifies the chain and anchor first; fails closed."""
         with self._lock:
@@ -139,7 +172,7 @@ class InMemoryFlagStore:
         with self._lock:
             self._verified()
             return [TenantAuditView(r.seq, r.at, r.action, r.flag_key, r.old, r.new)
-                    for r in self._audit if r.tenant_id == tenant_id]
+                    for r in self._audit if r.tenant_id == tenant_id and r.action not in EVENT_ACTIONS]
 
     def verify_chain(self) -> bool:
         try:
@@ -159,11 +192,14 @@ class InMemoryFlagStore:
     def put_proposal(self, p: Proposal, now: int) -> None:
         with self._lock:
             self._check()
-            self._proposals = {k: v for k, v in self._proposals.items() if v.expires_at > now}
-            release = [q for q in self._proposals.values() if q.kind == "release_platform_kill"]
-            others = [q for q in self._proposals.values() if q.kind != "release_platform_kill"]
-            if p.kind == "release_platform_kill":
-                full = len(release) >= MAX_RELEASE_PROPOSALS
+            epoch = self._kill.epoch  # a kill change voids every release proposal: drop them
+            self._proposals = {k: v for k, v in self._proposals.items() if v.expires_at > now
+                               and not (v.kind in RELEASE_KINDS and (v.bound is None or v.bound[1] != epoch))}
+            release = [q for q in self._proposals.values() if q.kind in RELEASE_KINDS]
+            others = [q for q in self._proposals.values() if q.kind not in RELEASE_KINDS]
+            if p.kind in RELEASE_KINDS:  # every kill release: platform, tenant, money flag
+                full = (len(release) >= MAX_RELEASE_PROPOSALS
+                        or sum(q.proposer == p.proposer for q in release) >= MAX_RELEASE_PER_PROPOSER)
             else:
                 full = (len(others) >= MAX_PROPOSALS
                         or sum(q.proposer == p.proposer for q in others) >= MAX_PER_PROPOSER)
@@ -182,6 +218,13 @@ class InMemoryFlagStore:
             del self._proposals[proposal_id]
             return p if p.expires_at > now else None
 
+    def discard_proposal(self, proposal_id) -> None:
+        """Withdraw a proposal whatever the store's state. It only removes an
+        entry, so it needs no outage check; used when the sealed record that must
+        accompany a proposal could not be written."""
+        with self._lock:
+            self._proposals.pop(proposal_id, None)
+
     def consume_step_up(self, subject, auth_time, now, ttl) -> bool:
         """A step-up (subject and sign-in time) pays for one change only."""
         with self._lock:
@@ -198,15 +241,20 @@ class InMemoryFlagStore:
 
     def pin_categories(self, items: dict) -> None:
         """Record each flag's category, sealed. A restricted flag can never be
-        pinned back to a non-restricted category by a code change."""
+        pinned back to a non-restricted category by a code change, and a `money`
+        flag can never be moved out of `money` at all (its kill needs two people
+        to release, GOV-089). Checked for every item before any is written."""
         from .model import RESTRICTED_CATEGORIES
         with self._lock:
             self._check()
             for key, category in items.items():
                 pinned = self._pinned(key)
-                if pinned is not None and pinned in RESTRICTED_CATEGORIES \
-                        and category not in RESTRICTED_CATEGORIES:
+                if pinned is not None and (
+                        (pinned in RESTRICTED_CATEGORIES and category not in RESTRICTED_CATEGORIES)
+                        or (pinned == "money" and category != "money")):
                     raise FlagError("FLG-001")
+            for key, category in items.items():
+                pinned = self._pinned(key)
                 if pinned != category:
                     kid = self._sealer.current
                     self._pins[key] = (category, kid, self._pin_seal(kid, key, category))

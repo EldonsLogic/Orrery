@@ -31,7 +31,7 @@
     "the webhook.verification of an inbound_message or delivery_status is fixed by its channel (schema verificationByChannel: WhatsApp and Messenger meta_hmac_sha256 only; SMS provider_signature or secret_path_ip_allowlist) and equals the webhook.verification of the capability of its channel account (for an inbound message, the conversation's channelAccountRef); any other method is dropped, alerted and audited (MSG-001)",
     "a consent record's providerSentAt is null only on a revoke whose sourceMessageId names an SMS inbound message with providerSentAt null, and then compares as that message's webhook.receivedAt; when the source message is on WhatsApp or Messenger it equals that message's providerSentAt (a string), also on the cross-channel copies",
     "capturedBy follows the state: a granted record is captured by contact or tenant_user; a contact_keyword or contact_request revoke by contact; a tenant_user revoke by tenant_user; a provider_block revoke by provider with method provider_report, and provider_report is used for nothing else (schema-forced)",
-    "all times are UTC with a Z suffix (schema pattern) and format date-time is enforced (rfc3339-validator installed in CI), so text comparison of times orders them correctly",
+    "all times are UTC with a Z suffix (schema pattern) and format date-time is enforced (rfc3339-validator installed in CI); platform code compares times as parsed UTC instants, never as text (a fractional second sorts wrongly as text)",
     "a delivery_status is deduplicated on the hash of channel, channelAccountRef, providerMessageId, status and providerTimestampRaw (webhook.dedupKey), so a replay is dropped and a later status of the same message is kept; meter.message_sent is emitted once per messageId",
     "dedup keys are stored durably (dedupStore durable) for dedupRetentionHours; loss of the dedup store fails closed: inbound processing stops until it is restored",
     "an auto_reply send has no text field: the platform resolves approvedTextId to the tenant-approved text of autoReplyPolicyRef for classifiedIntent, byte for byte; it names inboundMessageId, the message it answers, in the same conversation; it is refused unless that message has no flags, confidenceThreshold equals the policy's threshold and confidence >= it, and no other auto-reply exists for the conversation in the same service window (section 5)",
@@ -59,7 +59,7 @@
     "verification": {"enum": ["meta_hmac_sha256", "provider_signature", "secret_path_ip_allowlist"]},
     "rawTimestamp": {"oneOf": [{"type": "string", "pattern": "^([0-9]{10}|[0-9]{13})$"}, {"type": "integer", "minimum": 1000000000000, "maximum": 9999999999999}]},
     "country": {"enum": ["SA", "AE", "EG", "QA"]},
-    "time": {"type": "string", "format": "date-time", "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,6})?Z$", "description": "UTC only (Z), so times compare correctly as text; format date-time is enforced when rfc3339-validator is installed (CI installs it)."},
+    "time": {"type": "string", "format": "date-time", "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,6})?Z$", "description": "UTC only (Z); compared as parsed instants, never as text; format date-time is enforced when rfc3339-validator is installed (CI installs it)."},
     "hash": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
     "contactRevokedBy": {"enum": ["contact_keyword", "contact_request", "provider_block"]},
     "capability": {

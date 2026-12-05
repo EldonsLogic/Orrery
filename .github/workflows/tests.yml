@@ -478,7 +478,7 @@ jobs:
         # Any contracts/ change selects every suite, so the scripts flag is true here.
         if: steps.filter.outputs.scripts == 'true' && !cancelled()
         run: |
-          pip install jsonschema referencing pytest
+          pip install jsonschema referencing pytest rfc3339-validator
           python3 -m pytest contracts/tests -q
 
       # --- infra ---

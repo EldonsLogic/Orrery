@@ -268,23 +268,24 @@ def test_auto_reply_has_no_risk_class_until_its_row():
 KEY = ("tenantId", "contactRef", "channel", "country", "purpose")
 
 
-def chain_refusal(history, new):
-    """Why platform code refuses to append `new` to `history`, or None when it is accepted."""
+def chain_refusal(history, new, sources=None):
+    """Why platform code refuses to append `new` to `history`, or None when it is accepted. `sources` maps a
+    messageId to its inbound message, for a STOP whose providerSentAt is null (an SMS with no provider time)."""
     if not V.is_valid(new):
         return "schema"
     same_key = [r for r in history if all(r[k] == new[k] for k in KEY)]
     if not same_key:
         return None if new["supersedes"] is None else "supersedes a record that does not exist"
-    head = max(same_key, key=lambda r: r["recordedAt"])
+    head = max(same_key, key=lambda r: instant(r["recordedAt"]))
     if new["supersedes"] != head["consentId"]:
         return "supersedes is not the latest record"
-    if new["recordedAt"] <= head["recordedAt"]:
+    if instant(new["recordedAt"]) <= instant(head["recordedAt"]):
         return "recordedAt not after the latest record"
     if new["state"] == "revoked":
         if head["state"] == "revoked" and new["revokedBy"] == "tenant_user":
             return "a tenant revoke cannot supersede a revoke"
         if (new["revokedBy"] == "contact_keyword" and head["state"] == "granted"
-                and new["providerSentAt"] < head["recordedAt"]):
+                and instant(stop_time(new, sources)) < instant(head["recordedAt"])):
             return "stop older than the grant"
         return None
     standing = standing_revoke(same_key)
@@ -296,10 +297,23 @@ def chain_refusal(history, new):
     return None
 
 
+def instant(t):
+    """Times are compared as UTC instants, never as text: '...01Z' sorts after '...01.500Z' as text."""
+    from datetime import datetime
+    return datetime.fromisoformat(t.replace("Z", "+00:00"))
+
+
+def stop_time(revoke, sources):
+    """A STOP's time: its providerSentAt, or when null, its source message's webhook.receivedAt (#394, 28f898fb H2)."""
+    if revoke["providerSentAt"] is not None:
+        return revoke["providerSentAt"]
+    return (sources or {})[revoke["sourceMessageId"]]["webhook"]["receivedAt"]
+
+
 def standing_revoke(records):
     """The latest contact or provider revoke not yet lifted by the contact's own opt-in (H1, #394 review 3)."""
     standing = None
-    for r in sorted(records, key=lambda r: r["recordedAt"]):
+    for r in sorted(records, key=lambda r: instant(r["recordedAt"])):
         if r["state"] == "revoked" and r["revokedBy"] in CONTACT_REVOKE:
             standing = r
         elif (r["state"] == "granted" and standing is not None and r["capturedBy"] == "contact"

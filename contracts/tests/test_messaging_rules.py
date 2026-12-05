@@ -324,3 +324,98 @@ def test_production_needs_legal_clearance_ref_and_stays_held():
     assert capability_refusal({**prod, "legalClearanceRef": "lgc_t_demo_wa_1"}) == "production hold"
     assert capability_refusal(CAP) is None
     assert "legalClearanceRef" in RULES and "Eldon, 2026-11-27" in DOC.split("**Production hold:**", 1)[1].split("\n", 1)[0]
+
+
+# Review by Eldon at 28f898fb.
+SMS_STOP = load(C / "examples/connector-messaging-consent-sms-stop-no-provider-time.json")
+SMS_CAP = load(C / "examples/connector-messaging-capability-sms.json")
+
+
+def sms_inbound(received_at):
+    return {**INBOUND, "messageId": SMS_STOP["sourceMessageId"], "conversationId": "conv_0010", "channel": "sms",
+            "providerSentAt": None, **{"webhook": {**INBOUND["webhook"], "verification": "provider_signature",
+                                                   "receivedAt": received_at}}}
+
+
+# H1: a live account cannot be declared in a sandbox site, so it cannot skip the production hold.
+def test_h1_live_account_in_sandbox_site_is_refused():
+    assert not V.is_valid({**CAP, "sandbox": False})
+    assert capability_refusal({**CAP, "sandbox": False, "siteClass": "production",
+                               "legalClearanceRef": "lgc_t_demo_wa_1"}) == "production hold"
+    assert "siteClass sandbox has sandbox true" in RULES
+
+
+# H2: an SMS STOP with no provider time is recorded; its time compares as the source message's receivedAt.
+def test_h2_sms_stop_without_provider_time_is_recorded():
+    src = {k: v for k, v in sms_inbound("2026-01-03T09:00:01Z").items() if k != "providerTimestampRaw"}
+    assert V.is_valid(src) and V.is_valid(SMS_STOP) and SMS_STOP["providerSentAt"] is None
+    grant = {**GRANT, "consentId": "cns_0045_sms_mkt_g1", "contactRef": "ct_0045", "channel": "sms",
+             "evidenceHash": sha("sms grant ct_0045"), "recordedAt": "2026-01-02T10:00:00Z"}
+    stop = {**SMS_STOP, "supersedes": grant["consentId"]}
+    assert chain_refusal([grant], stop, {src["messageId"]: src}) is None
+    late = {**grant, "recordedAt": "2026-01-03T09:00:01.500Z"}  # a grant recorded after the STOP arrived
+    assert chain_refusal([late], {**stop, "recordedAt": "2026-01-03T09:00:02Z"}, {src["messageId"]: src}) \
+        == "stop older than the grant"
+    # the same STOP's cross-channel copy onto WhatsApp marketing also carries the null time
+    copy = {**SMS_STOP, "consentId": "cns_0045_wa_mkt_r1", "channel": "whatsapp", "evidenceHash": sha("copy")}
+    assert V.is_valid(copy)
+    # a grant never carries a null provider time
+    assert not V.is_valid({**GRANT, "providerSentAt": None})
+    assert "compares as that message's webhook.receivedAt" in RULES
+
+
+# M3: the verification method is fixed by the channel, on inbound messages and statuses.
+@pytest.mark.parametrize("obj,ok", [
+    (INBOUND, True),
+    ({**INBOUND, "webhook": {**INBOUND["webhook"], "verification": "secret_path_ip_allowlist", "signatureVerified": False}}, False),
+    ({**INBOUND, "webhook": {**INBOUND["webhook"], "verification": "provider_signature"}}, False),
+    (STATUS, True),
+    ({**STATUS, "webhook": {**STATUS["webhook"], "verification": "secret_path_ip_allowlist", "signatureVerified": False}}, False),
+])
+def test_m3_verification_by_channel(obj, ok):
+    assert V.is_valid(obj) is ok
+    assert SMS_CAP["webhook"]["verification"] in ("provider_signature", "secret_path_ip_allowlist")
+
+
+# M4: UTC Z times only, and format date-time enforced (rfc3339-validator must be installed, as in CI).
+def test_m4_times_are_utc_z_and_format_is_enforced():
+    from jsonschema import Draft202012Validator
+    assert "date-time" in Draft202012Validator.FORMAT_CHECKER.checkers, "install rfc3339-validator"
+    for bad in ("2026-01-01T14:00:02+03:00", "2026-01-01T11:00:02", "not-a-date", "2026-13-45T25:61:00Z"):
+        assert not V.is_valid({**STOP, "recordedAt": bad}), bad
+    for good in ("2026-01-01T11:00:02Z", "2026-01-01T11:00:02.123456Z"):
+        assert V.is_valid({**STOP, "recordedAt": good}), good
+
+
+# Low 7: capturedBy follows the state; provider_report is the provider block's method only.
+@pytest.mark.parametrize("change,ok", [
+    ({}, True),
+    ({"revokedBy": "provider_block", "capturedBy": "provider", "method": "provider_report"}, True),
+    ({"revokedBy": "provider_block", "capturedBy": "contact", "method": "provider_report"}, False),
+    ({"revokedBy": "provider_block", "capturedBy": "provider", "method": "chat_keyword"}, False),
+    ({"revokedBy": "contact_request", "capturedBy": "tenant_user", "method": "web_form"}, False),
+    ({"revokedBy": "tenant_user", "capturedBy": "contact", "method": "web_form"}, False),
+    ({"revokedBy": "tenant_user", "capturedBy": "tenant_user", "method": "provider_report"}, False),
+])
+def test_low7_captured_by_follows_state(change, ok):
+    rec = {**STOP, **change}
+    if rec["revokedBy"] != "contact_keyword":
+        rec = {k: v for k, v in rec.items() if k not in ("sourceMessageId", "providerSentAt")} \
+            if rec["method"] not in ("chat_keyword", "sms_keyword") else rec
+    assert V.is_valid(rec) is ok
+    assert V.is_valid({**GRANT, "capturedBy": "tenant_user", "method": "in_person"})
+    assert not V.is_valid({**GRANT, "capturedBy": "provider"})
+
+
+# Low 8 and 9: fixed Meta values; status timestamps typed per channel.
+def test_low8_low9_meta_fixed_values_and_status_timestamps():
+    assert not V.is_valid({**CAP, "templatesRequiredOutsideWindow": False})
+    assert V.is_valid(SMS_CAP)
+    assert not V.is_valid({**STATUS, "webhook": {**STATUS["webhook"], "providerTimestampRaw": None}})
+    assert not V.is_valid({**STATUS, "webhook": {**STATUS["webhook"], "providerTimestampRaw": 1767261600000}})
+    msgr = {**STATUS, "channel": "messenger", "webhook": {**STATUS["webhook"], "providerTimestampRaw": 1767261600000}}
+    assert V.is_valid(msgr)
+    assert not V.is_valid({**msgr, "webhook": {**msgr["webhook"], "providerTimestampRaw": None}})
+    sms = {**STATUS, "channel": "sms", "channelAccountRef": "ca_sms_test_1",
+           "webhook": {**STATUS["webhook"], "verification": "provider_signature", "providerTimestampRaw": None}}
+    assert V.is_valid(sms)

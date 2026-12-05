@@ -583,7 +583,7 @@
    "kind": "record",
    "scope": "tenant",
    "requires_trace": false,
-   "data_schema": "data.payment.schema.json#/$defs/payment_status"
+   "data_schema": "data.payment.schema.json#/$defs/payment_expired"
   },
   "payment.failed": {
    "schema_version": 1,

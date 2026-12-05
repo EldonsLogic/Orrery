@@ -4,7 +4,7 @@ Version: 0.1.0
 Status: draft
 Owner: eldon
 
-How Seshna talks to a company's own payment gateway. Decision: [ADR-0077](../docs/decisions/ADR-0077-payments-connector-bring-your-own-gateway.md) (Proposed). It extends the [connector interface](connector-interface.md): a payments connector is a tier 1 connector with `writes: true`, and every rule of that interface's section 3 applies. Schema: [connector-payments.schema.json](connector-payments.schema.json); examples `examples/payments-*.json`, negative examples `examples/invalid/payments-*.json`.
+How Seshna talks to a company's own payment gateway. Decision: [ADR-0077](../docs/decisions/ADR-0077-payments-connector-bring-your-own-gateway.md) (Proposed). It extends the [connector interface](connector-interface.md): a payments connector is a tier 1 connector with `writes: true`, and every rule of that interface's section 3 applies. Its write-back rule ("always goes through an approval") is replaced here by the AP-PAY rows of the action-policy table: a checkout under the tenant limit (AP-PAY-01) is submitted by one human with no second approver; refunds, voids, connections and postings (AP-PAY-02 to 05) need the approvals those rows state. Schema: [connector-payments.schema.json](connector-payments.schema.json); examples `examples/payments-*.json`, negative examples `examples/invalid/payments-*.json`.
 
 Gateways named here are the ones whose webhook schemes this contract models (section 5.2), each with its source and access date. That they operate in the four markets, and the payment methods they offer, are UNVERIFIED and decided per adapter (Q-693). The `capabilities-*-shape` examples model only the webhook scheme; their other fields are illustrative.
 
@@ -91,7 +91,7 @@ Tool `payment.connect_gateway`, R4 (`AP-PAY-04`), bound as in 4.3. The environme
 1. **Stage.** The Owner types the gateway API key, and the webhook secret where the scheme uses one, into a write-only field. Each value goes straight into a write-once staging slot in the secret store (`.../payments/staged/<staged_id>`), which can never be updated; a new value is a new staged id. The service returns the staged id and the fingerprint (`sha256:` over the value). For `body_secret_token` Seshna generates the token (at least 128 random bits) and the Owner pastes it into the gateway's dashboard.
 2. **Probe.** The payments job uses the staged key to call the provider's account endpoint, read-only. The probe record (`probe_id`) holds the account id and, where reported, the key mode. `merchant_ref` is copied from the probe, never typed. A mode that differs from the declared `environment`, an unknown key format or a failed probe refuses the connection (`PAY-ENV-001`).
 3. **Ownership.** Only after the probe has proven that the key controls the account does the service check that the account is not connected to another tenant (`PAY-CRED-002`). An unproven `merchant_ref` can never block another tenant. A proven duplicate also alerts the platform security on-call: two tenants holding keys to one account is a shared or leaked key.
-4. **Approve and apply.** The approval binds the staged ids and fingerprints. At apply the service checks each staged slot is unmodified and still matches its approved fingerprint, re-runs the probe and compares the account id. It then moves the secrets to their live paths (section 8) and deletes the staging slots. Any difference refuses the apply; nothing can be swapped between approval and apply.
+4. **Approve and apply.** The approval binds the staged ids and fingerprints. At apply the service checks each staged slot is unmodified and still matches its approved fingerprint, re-runs the probe and compares the account id. On an existing connection (a reconnect or a key rotation), the probed account id must also equal the connection's stored `merchant_ref`; a key for a different account is refused (`PAY-CRED-003`), because a different account is a new connection with its own approval. It then moves the secrets to their live paths (section 8) and deletes the staging slots. Any difference refuses the apply; nothing can be swapped between approval and apply.
 
 ## 5. Webhook verification (in this order, all before using the body as data)
 ### 5.1 Ingress and tenant binding
@@ -115,7 +115,9 @@ Only `hmac_sha256_signed_timestamp` has the timestamp inside the signed material
 
 ### 5.4 Status re-read
 Before every status change (any state), the service re-reads the payment and its refunds and disputes from the gateway API with the tenant's key. It applies the re-read status, never the webhook's, and checks amount, currency, the `checkout_id` it issued and the environment. A dedupe marker never skips the re-read. If the re-read fails, nothing changes and no marker is written (`PAY-GW-001`); the receiver answers 5xx so the gateway retries, and the sweep (5.7) also covers it.
-- **Mismatch with money captured** (amount, currency, checkout or another tenant's metadata, `PAY-AMT-002`): the payment moves to `unallocated` (`payment.held_unallocated`, reason `amount_mismatch`) and Finance and the Owner are alerted. Nothing is applied to the links.
+- **Tap (`verifier: payments_job`).** The receiver cannot verify, so it answers 2xx once the raw body is durably queued after ingress and binding (5.1), and the 5xx rule above does not apply. A failed hashstring check is `PAY-HOOK-001` in the job and changes nothing. A failed re-read leaves the queued body for the job to retry with backoff, and the sweep (5.7) covers it, because the gateway does not retry a delivery it saw acknowledged. Queued unverified bodies count against the per-endpoint rate limit (5.1), and the queue holds at most a fixed number per endpoint (a design value); beyond that the receiver answers 429. Whether Tap retries after a 2xx or a 429 is UNVERIFIED.
+- **Payments Seshna did not create.** The company's gateway account also carries its other sales. A verified webhook or settlement line whose re-read carries no `checkout_id` that Seshna issued on this connection is ignored: a platform counter only, no payment record, no event, no alert. It can never become `unallocated`, never be refunded through Seshna and never be posted. Only Seshna-originated payments are re-read, swept and reconciled.
+- **Mismatch with money captured** on a Seshna-issued checkout (amount, currency, checkout or another tenant's metadata, `PAY-AMT-002`): the payment moves to `unallocated` (`payment.held_unallocated`, reason `amount_mismatch`) and Finance and the Owner are alerted. Nothing is applied to the links.
 - **Mismatch with no money captured:** the payment stays in its last verified state and `payment.reconciliation_mismatch` (`PAY-AMT-002`) alerts a human. A mismatch never becomes `payment.failed`.
 
 ### 5.5 Dedupe and idempotent apply
@@ -137,7 +139,8 @@ States: `created`, `authorised`, `captured`, `unallocated`, `refunded_partial`, 
 | `captured`, `refunded_partial` | `unallocated` | Code: a linked sales order is cancelled before it is invoiced (`order_cancelled`) |
 | `captured`, `refunded_partial` | `refunded_partial`, `refunded` | Each new gateway refund id (5.5) |
 | `unallocated` | `unallocated`, `refunded` | Each new gateway refund id; `refunded` when the unallocated balance reaches zero |
-| `unallocated` | `captured` | Human: the balance is allocated to open links and posted (AP-PAY-05, section 11) |
+| `unallocated` | `captured` | Human: the whole unallocated balance is allocated to open links and posted (AP-PAY-05, section 11) |
+| `unallocated` | `unallocated` | Human: part of the balance is allocated and posted (AP-PAY-05); the remainder stays `unallocated` and refundable (basis `unallocated`) |
 
 - **Refunds and voids made in the gateway dashboard** are found by the re-read, the sweep or reconciliation. The money has already moved, so they are applied with `origin: "external"`. Finance and the Owner are alerted; the ledger effect (a credit note or adjustment) is posted by a human through the normal finance path, never automatically.
 - **Chargebacks and disputes.** `payment.disputed` (`opened`, `won`, `lost`) alerts Finance and the Owner at once. While a dispute is open, refunds and voids are refused. A lost dispute's reversal is applied like a refund, keyed by the gateway's dispute id, with `origin: "chargeback"`; its ledger effect is posted by a human.
@@ -151,12 +154,13 @@ A deterministic poller re-reads, with the same rules as 5.4 to 5.6:
 After that, settlement reconciliation (section 10) catches the rest. These intervals are design values for the partner to accept.
 
 ## 6. Payment-status events
-Contract 4 types, `data_class: "financial"`, emitted by the gateway service only after section 5 passed. `data`: `payment_id`, `checkout_id`, `links`, `amount`, `provider`, `environment`, `gateway_payment_ref` (namespaced, opaque; optional only on the two checkout events, before the gateway has one). Never payer names, card fragments or gateway free text. Shape: `kind: "payment_event"` in the schema; registered in `services/blueprint/events/schemas/types.json` with the `payment` domain reserved, so no engine record event can claim it.
+Contract 4 types, `data_class: "financial"`, emitted by the gateway service only after section 5 passed. `data`: `payment_id`, `checkout_id`, `links`, `amount`, `provider`, `environment`, `gateway_payment_ref` (namespaced, opaque; optional only on the two checkout events and on `payment.expired`, where no one may have tried to pay). Never payer names, card fragments or gateway free text. Shape: `kind: "payment_event"` in the schema; registered in `services/blueprint/events/schemas/types.json` with the `payment` domain reserved, so no engine record event can claim it.
 
 | Type | Extra data | Error codes allowed |
 |---|---|---|
 | `payment.checkout_created`, `payment.checkout_cancelled` | - | - |
-| `payment.authorised`, `payment.captured`, `payment.expired` | - | - |
+| `payment.authorised`, `payment.captured` | - | - |
+| `payment.expired` | `gateway_payment_ref` optional | - |
 | `payment.failed` | `failure_code` | `PAY-GW-002` (declined) |
 | `payment.held_unallocated` | `unallocated_reason` (`amount_mismatch`, `over_collected`, `order_cancelled`) | - |
 | `payment.refund_requested` | `refund_id`; `gateway_refund_ref` once known | - |
@@ -168,27 +172,28 @@ Contract 4 types, `data_class: "financial"`, emitted by the gateway service only
 | `payment.reconciliation_mismatch` | `error_code`; optional `payment_id`, `gateway_payment_ref`, `amount` | `PAY-AMT-002`, `PAY-RECON-001`, `PAY-DATA-001` |
 
 ## 7. Error codes
-Tool API codes stay as in [tool-api](tool-api.md) section 7; payment failures add a `domain` block with these codes.
+Tool API codes stay as in [tool-api](tool-api.md) section 7. Each payment failure is a catalog domain code under its snake_case catalog id (the catalog id pattern refuses `PAY-*`, and tool-api turns an uncatalogued code into `internal_error`); the `PAY-*` code is kept as its alias in the `domain` block, in logs and in this contract. DSC-023 adds each id to `contracts/tool-api-error-catalog.json` with its English and Arabic text.
 
-| Code | Meaning | Retryable |
-|---|---|---|
-| `PAY-CAP-001` | Adapter capability record invalid or not card-data-free | no |
-| `PAY-CRED-001` | No gateway credential for this tenant and environment, or the connection is disabled | no |
-| `PAY-CRED-002` | Probe-proven gateway account already connected to another tenant | no |
-| `PAY-CHK-001` | An older open checkout on this link could not be cancelled | no |
-| `PAY-DATA-001` | A card-number-shaped value reached the service | no |
-| `PAY-AMT-001` | Caller amount or currency differs from the computed one | no |
-| `PAY-AMT-002` | Gateway amount, currency, checkout, environment or refund amount differs | no (human) |
-| `PAY-AMT-003` | A decimal source amount has more precision than the currency's exponent | no |
-| `PAY-HOOK-001` | Webhook signature, tag or token missing or invalid | no |
-| `PAY-HOOK-002` | Signed webhook timestamp outside the replay window | no |
-| `PAY-HOOK-003` | Webhook already processed, and its re-read showed nothing new (acknowledged) | no |
-| `PAY-STATE-001` | Status move not allowed from the current state, or refused while a dispute is open | no |
-| `PAY-REFUND-001` | Refund exceeds the refundable balance | no |
-| `PAY-GW-001` | Gateway timeout or 5xx; the payment stays in its last verified state | yes, with backoff |
-| `PAY-GW-002` | Gateway declined (reason code kept, gateway text untrusted) | no |
-| `PAY-ENV-001` | Sandbox and live mixed, or key mode not proven (section 9) | no |
-| `PAY-RECON-001` | Settlement line unmatched (section 10) | no (human) |
+| Code | Catalog id | Meaning | Retryable |
+|---|---|---|---|
+| `PAY-CAP-001` | `payment_capability_invalid` | Adapter capability record invalid or not card-data-free | no |
+| `PAY-CRED-001` | `payment_credential_missing` | No gateway credential for this tenant and environment, or the connection is disabled | no |
+| `PAY-CRED-002` | `payment_account_taken` | Probe-proven gateway account already connected to another tenant | no |
+| `PAY-CRED-003` | `payment_account_changed` | The probed account differs from the connection's stored account (a different account is a new connection) | no |
+| `PAY-CHK-001` | `payment_checkout_not_cancelled` | An older open checkout on this link could not be cancelled | no |
+| `PAY-DATA-001` | `payment_card_data_refused` | A card-number-shaped value reached the service | no |
+| `PAY-AMT-001` | `payment_amount_differs` | Caller amount or currency differs from the computed one | no |
+| `PAY-AMT-002` | `payment_gateway_mismatch` | Gateway amount, currency, checkout, environment or refund amount differs | no (human) |
+| `PAY-AMT-003` | `payment_amount_precision` | A decimal source amount has more precision than the currency's exponent | no |
+| `PAY-HOOK-001` | `payment_webhook_invalid` | Webhook signature, tag or token missing or invalid | no |
+| `PAY-HOOK-002` | `payment_webhook_stale` | Signed webhook timestamp outside the replay window | no |
+| `PAY-HOOK-003` | `payment_webhook_duplicate` | Webhook already processed, and its re-read showed nothing new (acknowledged) | no |
+| `PAY-STATE-001` | `payment_state_refused` | Status move not allowed from the current state, or refused while a dispute is open | no |
+| `PAY-REFUND-001` | `payment_refund_exceeds_balance` | Refund exceeds the refundable balance | no |
+| `PAY-GW-001` | `payment_gateway_unavailable` | Gateway timeout or 5xx; the payment stays in its last verified state | yes, with backoff |
+| `PAY-GW-002` | `payment_gateway_declined` | Gateway declined (reason code kept, gateway text untrusted) | no |
+| `PAY-ENV-001` | `payment_environment_mismatch` | Sandbox and live mixed, or key mode not proven (section 9) | no |
+| `PAY-RECON-001` | `payment_settlement_unmatched` | Settlement line unmatched (section 10) | no (human) |
 
 ## 8. Tenancy binding, secrets and audit
 - Tenant id comes from the authenticated session or, for webhooks, from the endpoint id map; never from a request or webhook body ([tenancy](../docs/architecture/tenancy-and-identity.md)). A gateway payment whose metadata names another tenant's checkout is `PAY-AMT-002`.
@@ -204,13 +209,13 @@ Tool API codes stay as in [tool-api](tool-api.md) section 7; payment failures ad
 - Sandbox payments never post to a live ledger; their events carry `environment: "sandbox"`.
 
 ## 10. Reconciliation
-Deterministic code matches gateway settlement lines (payments, refunds, fees, chargebacks) to payment records and ledger entries by `gateway_payment_ref` and amount. Anything unmatched raises `payment.reconciliation_mismatch` (`PAY-RECON-001`) for a human; nothing is auto-posted to close a gap. Fee and payout posting is open (Q-694).
+Deterministic code matches gateway settlement lines (payments, refunds, fees, chargebacks) to payment records and ledger entries by `gateway_payment_ref` and amount. Only lines of Seshna-originated payments are reconciled; lines for the company's other sales on the same account are ignored (5.4). Anything unmatched raises `payment.reconciliation_mismatch` (`PAY-RECON-001`) for a human; nothing is auto-posted to close a gap. Fee and payout posting is open (Q-694).
 
 ## 11. Ledger posting (rigid zone)
 - **A capture never posts to the ledger by itself.** No webhook, re-read, sweep or reconciliation run posts anything (human floor, [ADR-0027](../docs/decisions/ADR-0027-human-floor-action-policy-and-agent-authority.md)).
 - **Draft.** After `payment.captured`, deterministic rigid-zone code (ledger, RULES 21 and 30; never model-written) prepares a draft receipt that allocates the captured amount to the links' outstanding balances. The model never computes or proposes an allocation.
 - **Approval.** A human posts it under `AP-PAY-05` (proposed); the risk class is set by deterministic code from the draft (Q-723, Eldon 2026-11-27, partner to confirm):
-  - **R3, exact match.** A receipt that exactly matches one open invoice: same tenant, same currency, one sales invoice, allocated in full (not partial), and the allocated amount equals the net captured amount. A human submits it, the same class as posting a sales invoice (`AP-FIN-01`), and it stays human-originated (an agent may not draft it).
+  - **R3, exact match.** A receipt that exactly matches one open invoice: same tenant, same currency, one sales invoice, allocated in full (not partial), and the allocated amount equals the net captured amount. **Net captured** is the captured amount minus every refund (Seshna, external and chargeback), gross of gateway fees (fees are Q-694). A human submits it, the same class as posting a sales invoice (`AP-FIN-01`), and it stays human-originated (an agent may not draft it).
   - **R4, anything else.** A partial allocation, several invoices or an order, an over or under payment, an `unallocated` or held payment, or any currency difference: a second, different human approver, step-up, one hour.
   - In both classes a capture never posts by itself; only a human submit posts.
 - **Currency.** The payment currency must equal each linked document's currency; any difference refuses the draft (`PAY-AMT-001`). There is no currency conversion in v1. The allocated total equals captured minus refunded, in minor units (section 1.3).

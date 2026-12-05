@@ -84,7 +84,7 @@ No message body, phone number or handle in any of them: `contentHash` and opaque
 Cheap, high-volume, aggregated by Part 5 into usage records.
 | Type | Data |
 |---|---|
-| `meter.ai_usage` | model_id, tier, input_tokens, output_tokens, cached_tokens, cost_micro_usd, purpose (chat/agent/build/simulation), agent_id |
+| `meter.ai_usage` | model_id, tier, input_tokens, output_tokens, cached_tokens, cost_micro_usd, purpose (chat/agent/build/simulation), agent_id, cache_hit (optional boolean, true only on a model-call response-cache hit; absent means not a hit) |
 | `meter.active_user` | user_id, day |
 | `meter.storage` | bytes by class (records, files, backups) |
 | `meter.documents_issued` | doc type, count (for e-invoicing volumes) |
@@ -93,7 +93,7 @@ Cheap, high-volume, aggregated by Part 5 into usage records.
 | `meter.message_sent` | channel, template category or `session`, country, provider, cost_micro_usd; once per message ([connector-messaging](connector-messaging.md) section 4) |
 
 ### Payment events (proposed, [ADR-0077](../docs/decisions/ADR-0077-payments-connector-bring-your-own-gateway.md); additive, since 0.2.0)
-Emitted by the payments gateway service only after webhook verification and a status re-read ([connector-payments.md](connector-payments.md) sections 5 and 6). `data_class: "financial"` (`operational` for the rejected-webhook audit); `subject` is the payment record. `data`: `payment_id`, `checkout_id`, `links` (invoices or orders; credit notes on refund events), `amount` (`minor` integer, ISO 4217 `currency`), `provider`, `environment` (`sandbox` or `live`), `gateway_payment_ref` (`<provider>:<id>`, optional only on the two checkout events); never card data, payer names or gateway free text. The `payment` domain is reserved: record events of an engine entity never use it. Extra fields and allowed error codes per type: connector-payments section 6.
+Emitted by the payments gateway service only after webhook verification and a status re-read ([connector-payments.md](connector-payments.md) sections 5 and 6). `data_class: "financial"` (`operational` for the rejected-webhook audit); `subject` is the payment record. `data`: `payment_id`, `checkout_id`, `links` (invoices or orders; credit notes on refund events), `amount` (`minor` integer, ISO 4217 `currency`), `provider`, `environment` (`sandbox` or `live`), `gateway_payment_ref` (`<provider>:<id>`, optional only on the two checkout events and on `payment.expired`); never card data, payer names or gateway free text. The `payment` domain is reserved: record events of an engine entity never use it. Extra fields and allowed error codes per type: connector-payments section 6.
 | Type | When |
 |---|---|
 | `payment.checkout_created`, `payment.checkout_cancelled` | A hosted checkout session was created, or cancelled because a newer one replaced it |

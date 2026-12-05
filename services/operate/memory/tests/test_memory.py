@@ -871,3 +871,55 @@ def test_cap_halt_clears_when_nothing_is_waiting_any_more(env):
     small.erase_user(A)                                                   # the rows are gone: nothing waits
     small.sweep("t_acme")
     assert "t_acme" not in small._halted
+
+
+def test_clock_fault_never_replaces_a_standing_cap_halt(env):
+    svc, clock, sink, store = env
+    small = _cap_halted(env)
+    small.sweep("t_acme")                                                 # cap halt: 3 of 4 rows
+    small._store_clock = lambda: clock.now + 3600
+    r = small.sweep("t_acme")                                             # a clock fault while the cap halt stands
+    assert (r.halted, r.alert_failed) == ("cap_exceeded", False)
+    assert [e[3]["reason"] for e in sink.events if e[2] == "memory.purge_halted"] == ["cap_exceeded", "clock_mismatch"]
+    small._store_clock = lambda: clock.now
+    clock.advance(small._cfg.purge_cap_window_s + 1)                     # clocks agree, the cap window has expired
+    r = small.sweep("t_acme")
+    assert r.halted == "cap_exceeded" and len(store.list(A)) == 4        # still no purge without an override
+    small.allow_one_purge("t_acme", claims(small, role="operator"), "legit tenant cleanup")   # still a cap halt
+    small.sweep("t_acme")
+    assert "t_acme" not in small._halted and len(store.list(A)) < 4
+
+
+def test_cap_and_override_count_only_rows_expired_at_the_cutoff(env):
+    svc, clock, sink, store = env
+    small = _capped(env, purge_cap_floor=2, purge_cap_share=0.5)
+    for i in range(3):
+        put(small, text=f"early {i}", ttl_s=10)
+    late = put(small, text="late row", ttl_s=50)
+    put(small, text="keeper", ttl_s=10_000)
+    small._store_clock = lambda: clock.now - 67                          # within skew, behind the service clock
+    clock.advance(51); small.sweep("t_acme"); clock.advance(61)
+    small.sweep("t_acme")                                                 # 4 ready on our clock, 3 at the cutoff
+    assert sink.events[-1][2:] == ("memory.purge_halted", {"reason": "cap_exceeded", "count": 3})
+    small.allow_one_purge("t_acme", claims(small, role="operator"), "legit tenant cleanup")
+    small._store_clock = lambda: clock.now - 290                          # nothing is expired at this cutoff
+    small.sweep("t_acme")
+    assert "t_acme" in small._override and len(store.list(A)) == 5        # the grant is not spent on an empty run
+    small._store_clock = lambda: clock.now - 67
+    small.sweep("t_acme")
+    used = [e for e in sink.events if e[2] == "memory.purge_override_used"]
+    assert len(used) == 1 and used[0][3] == {"count": 3}                  # only the rows actually deleted
+    assert store.get(A, late.entry_id) is not None and late.entry_id in small._pending["t_acme"]
+
+
+def test_rows_not_yet_expired_at_the_cutoff_do_not_count_toward_the_cap(env):
+    svc, clock, sink, store = env
+    small = _capped(env, purge_cap_floor=1, purge_cap_share=0.5)
+    early = put(small, text="early row", ttl_s=10)
+    late = [put(small, text=f"late {i}", ttl_s=100) for i in range(2)]
+    put(small, text="keeper", ttl_s=10_000)
+    clock.advance(101); small.sweep("t_acme"); clock.advance(61)
+    small._store_clock = lambda: late[0].expires_at - 5                   # only the early row is expired at the cutoff
+    r = small.sweep("t_acme")                                             # 1 due (not 3): within the floor of 1
+    assert r.halted is None and store.get(A, early.entry_id) is None
+    assert all(store.get(A, e.entry_id) is not None for e in late)

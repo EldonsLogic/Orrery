@@ -10,5 +10,3 @@ Eldon decided 2026-12-04: `purge_cap_floor` defaults to 0 until a number is appr
 
 ## Files touched
 - services/operate/memory/service.py, tests/test_memory.py; docs/architecture/tenant-memory.md; docs/PLAN.md
-
-Review round (PR 472): a standing cap halt now retries an undelivered alert on each sweep; `allow_one_purge` is refused (`no_cap_halt`, English and Arabic message) unless a cap halt stands, and the run that uses the override is audited (`memory.purge_override_used`); `AdminClaims.role` is required. Decision: the strict `memory.*` audit sink in `services/operate/runtime/memory.py` stays out of this PR and is built in its own PR after PLT-036 (#468) lands, as OPR-023's dependency already requires.

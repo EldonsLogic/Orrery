@@ -26,7 +26,7 @@ export type DepartmentHome = {
   recent: ReadonlyArray<RecentRecord>;
 };
 
-export type HomeAnswer = { ok: true; home: DepartmentHome } | { ok: false; code: 'DEP-001' | 'DEP-002' };
+export type HomeAnswer = { ok: true; home: DepartmentHome } | { ok: false; code: 'DEP-001' | 'DEP-002' | 'network' };
 
 /** The only way the screens reach a department home. The live adapter is a follow-up; no engine call happens here. */
 export interface DepartmentsPort {

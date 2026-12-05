@@ -374,8 +374,8 @@ def standing_revoke(records):
 
 GRANT = {"kind": "consent_record", "tenantId": "t_demo_trading", "consentId": "cns_0042_mkt", "contactRef": "ct_0042",
          "channel": "whatsapp", "country": "SA", "purpose": "marketing", "state": "granted",
-         "capturedAt": "2025-12-01T10:00:00Z", "recordedAt": "2025-12-01T10:00:03Z", "capturedBy": "contact",
-         "method": "web_form", "textVersion": "mkt-ar-1", "language": "ar",
+         "capturedAt": "2025-12-01T10:00:00Z", "recordedAt": "2025-12-01T10:00:03Z", "capturedBy": "tenant_user",
+         "method": "in_person", "textVersion": "mkt-ar-1", "language": "ar",
          "evidenceHash": "sha256:" + "1" * 64, "supersedes": None}
 STOP = load(C / "examples/connector-messaging-consent-revoked.json")
 REGRANT = load(C / "examples/connector-messaging-consent-regrant-by-contact.json")

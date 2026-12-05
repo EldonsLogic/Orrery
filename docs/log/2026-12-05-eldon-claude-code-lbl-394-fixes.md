@@ -21,6 +21,7 @@ Applied the fixes from Eldon's Tier 3 line-by-line review of PR #394 (items 5, 7
 - `services/blueprint/tests/events/test_ev_schemas.py`: event flags equal the contract's inbound flags; an opt-in event validates.
 - `docs/decisions/ADR-0078-messaging-and-sms-connector.md` item 4: at most one auto-reply per conversation per service window (items 9 and 38; ADR still Proposed).
 - `docs/PLAN.md` DSC-024: acceptance line, every `x-validator-rules` entry and every MSG-001 to MSG-016 refusal implemented and tested against both test files (item 16).
+- Advisor pass (Opus): stale-STOP wording aligned in the schema (`providerSentAt` description, undated-STOP and dedup rules), contract sections 5 and 6 and ADR-0078 item 8 ("cannot end the contact's own later opt-in"); `capturedBy: contact` only through a bound keyword message in 0.1.0; the reference `GRANT` is now tenant-captured (`in_person`) and the contact opt-in cases use keyword grants; the Messenger side effect (a STOP there cannot be lifted in v1) is stated in section 6 and asked as Q-797 in `docs/open-questions.md`.
 - Merge of `dsc-021-payments-connector`: conflicts in `docs/PLAN.md`, `docs/open-questions.md` and `test_ev_schemas.py` resolved by keeping both sides.
 
 ## Decisions
@@ -32,6 +33,9 @@ Unknown.
 
 ## Open
 - `contracts/tests/test_payments_contract.py::test_ref_accepts_random_uuids_and_ulids` (from #393) failed once on a random ULID with a long digit run; it passed on three reruns. Flaky, belongs to DSC-021.
+
+- Residual, fails safe: staleness compares with the head record only, so after STOP, the contact's opt-in, then a tenant revoke and grant, a replay of the first STOP re-locks the contact. Comparing with the latest contact grant in the chain is left to DSC-024.
+- The payments ULID test failed a second time in this session; DSC-021 should make it deterministic.
 
 ## Next step
 Partner re-review of #394 at the new head; ADR-0078 acceptance; DSC-024 builds every validator rule.

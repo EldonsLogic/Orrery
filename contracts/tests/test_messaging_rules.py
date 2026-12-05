@@ -354,8 +354,12 @@ def test_h2_sms_stop_without_provider_time_is_recorded():
              "evidenceHash": sha("sms grant ct_0045"), "recordedAt": "2026-01-02T10:00:00Z"}
     stop = {**SMS_STOP, "supersedes": grant["consentId"]}
     assert chain_refusal([grant], stop, {src["messageId"]: src}) is None
-    late = {**grant, "recordedAt": "2026-01-03T09:00:01.500Z"}  # a grant recorded after the STOP arrived
-    assert chain_refusal([late], {**stop, "recordedAt": "2026-01-03T09:00:02Z"}, {src["messageId"]: src}) \
+    late = {**grant, "recordedAt": "2026-01-03T09:00:01.500Z"}  # a tenant grant recorded after the STOP arrived
+    assert chain_refusal([late], {**stop, "recordedAt": "2026-01-03T09:00:02Z"}, {src["messageId"]: src}) is None
+    own = {**late, "capturedBy": "contact", "method": "sms_keyword", "sourceMessageId": "msg_sms_0099",
+           "capturedAt": "2026-01-03T09:00:01.400Z", "providerSentAt": "2026-01-03T09:00:01.400Z"}  # #394 lbl item 10
+    assert V.is_valid(own)
+    assert chain_refusal([own], {**stop, "recordedAt": "2026-01-03T09:00:02Z"}, {src["messageId"]: src}) \
         == "stop older than the grant"
     # the same STOP's cross-channel copy onto WhatsApp marketing also carries the null time
     copy = {**SMS_STOP, "consentId": "cns_0045_wa_mkt_r1", "channel": "whatsapp", "evidenceHash": sha("copy")}
@@ -723,7 +727,11 @@ def test_lbl10_tenant_grant_never_makes_a_late_stop_stale():
             "recordedAt": "2026-03-01T10:05:00Z"}
     assert instant(late["providerSentAt"]) < instant(tg["recordedAt"])
     assert chain_refusal([tg], late) is None
-    contact_opt_in = {**tg, "capturedBy": "contact", "method": "web_form"}  # the contact's own later opt-in still wins
+    # the contact's own later opt-in (a bound keyword grant, as REGRANT) still makes an older STOP stale
+    contact_opt_in = {k: v for k, v in REGRANT.items() if k != "afterRevocation"}
+    contact_opt_in.update(consentId=tg["consentId"], supersedes=None, capturedAt="2026-03-01T10:00:00Z",
+                          providerSentAt="2026-03-01T10:00:00Z", recordedAt="2026-03-01T10:00:02Z")
+    assert V.is_valid(contact_opt_in)
     assert chain_refusal([contact_opt_in], late) == "stop older than the grant"
     assert "a grant captured by a tenant user never makes a STOP stale" in RULES and "never makes a STOP stale" in DOC
 

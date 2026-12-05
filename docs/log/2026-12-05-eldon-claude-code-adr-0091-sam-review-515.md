@@ -12,10 +12,11 @@ OPR-022 (not on main yet, so the trail uses OPR-014). Round 2 (same day): the in
 - docs/decisions/ADR-0091-adminclaims-trust-boundary.md, docs/open-questions.md
 
 ## Decisions
-- None taken; Q-791 holds the two open choices with recommendations.
+- None taken in rounds 1 and 2; Q-791 held the open choices.
+- Round 3 (2026-12-05): Eldon answered Q-791 (1) to (4), all recommended: keep owner or admin with company scope and land the Blueprint contract change first (new row BPL-070, not implemented here); no second approver for the override; a workspace switch never refreshes step-up; users see reveals of their own entries, counsel to confirm. Recorded in docs/open-questions.md, ADR-0091 (still Proposed) and docs/PLAN.md. For #518, the independent review already posted there counts for the same-family-review question.
 
 ## Tokens or cost
 Unknown.
 
 ## Next step
-Eldon answers Q-791 and re-checks the changed ADR line by line; security review; #472 applies the OPR-022 items (operator removal, reveal refused in the service).
+Eldon re-checks the changed ADR line by line; security review; #472 applies the OPR-022 items (operator removal, reveal refused in the service).

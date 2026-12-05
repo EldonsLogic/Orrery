@@ -11,6 +11,8 @@ _MESSAGES = {
                   "يمكنك تأكيد الذاكرة التي تخصك فقط. سجّل الدخول بحساب صاحبها وحاول مرة أخرى."),
     "reveal_limit": ("You have opened the maximum number of memory entries for this hour. Wait an hour or ask another admin.",
                      "وصلت إلى الحد الأقصى لعدد الإدخالات المفتوحة في هذه الساعة. انتظر ساعة أو اطلب من مدير آخر."),
+    "no_cap_halt": ("This workspace has no purge held back by the safety cap, so there is nothing to override. Refresh and check the halt first.",
+                    "لا توجد عملية حذف موقوفة بسبب حد الأمان في مساحة العمل هذه، فلا شيء لتجاوزه. حدّث الصفحة وتحقق من الإيقاف أولًا."),
     "invalid_scope": ("The workspace or user in this request is not valid. Reload the page and try again.",
                       "مساحة العمل أو المستخدم في هذا الطلب غير صالح. أعد تحميل الصفحة وحاول مرة أخرى."),
     "invalid_input": ("One of the fields is empty, too long or not in the expected form. Check the reason and the entry, then try again.",

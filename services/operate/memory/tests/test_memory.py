@@ -470,8 +470,8 @@ def test_claims_for_another_tenant_or_stale_stepup_refused(env):
     assert code(svc.admin_reveal, "t_acme", other, "u_1", e.entry_id, "support ticket 12") == "not_admin"
     assert code(svc.admin_list, "t_acme", claims(svc, age=10_000)) == "not_admin"       # step-up too old
     assert code(svc.admin_list, "t_acme", claims(svc, age=-500)) == "not_admin"         # step-up in the future
-    assert code(svc.admin_list, "t_acme", AdminClaims("t_acme", "u_admin", float("nan"))) == "not_admin"
-    assert code(svc.admin_list, "t_acme", AdminClaims("bad id", "u_admin", clock())) == "not_admin"
+    assert code(svc.admin_list, "t_acme", AdminClaims("t_acme", "u_admin", float("nan"), "admin")) == "not_admin"
+    assert code(svc.admin_list, "t_acme", AdminClaims("bad id", "u_admin", clock(), "admin")) == "not_admin"
     assert code(svc.admin_list, "t_acme", AdminClaims("t_acme", "u_admin", clock(), "owner")) == "not_admin"
 
 
@@ -748,6 +748,7 @@ def test_operator_override_is_audited_step_up_and_one_run(env):
 
 def test_override_audit_failure_means_no_override(env):
     svc, clock, sink, store = env
+    svc._halted["t_acme"] = "cap_exceeded"
     sink.fail = True
     assert code(svc.allow_one_purge, "t_acme", claims(svc, role="operator"), "legit tenant cleanup") == "audit_failed"
     assert "t_acme" not in svc._override
@@ -765,6 +766,74 @@ def test_override_expires_if_no_purge_run_uses_it(env):
     small.sweep("t_acme")
     assert len(store.list(A)) == 4                                        # the stale override did nothing
     assert "t_acme" not in small._override
+
+
+def _cap_halted(env):
+    svc, clock, sink, store = env
+    small = _capped(env, purge_cap_floor=2, purge_cap_share=0.5)
+    for i in range(3):
+        put(small, text=f"short {i}", ttl_s=10)
+    put(small, text="keeper", ttl_s=10_000)
+    clock.advance(11); small.sweep("t_acme"); clock.advance(61)
+    return small
+
+
+def test_admin_claims_role_is_required():
+    with pytest.raises(TypeError):
+        AdminClaims("t_acme", "u_admin", 1.0)
+
+
+def test_failed_cap_alert_is_retried_while_halt_stands(env):
+    svc, clock, sink, store = env
+    small = _cap_halted(env)
+    sink.fail = True
+    r = small.sweep("t_acme")                   # cap halt; alert cannot be recorded
+    assert r.halted == "cap_exceeded" and r.alert_failed
+    r = small.sweep("t_acme")                   # still failing, still reported
+    assert r.alert_failed
+    sink.fail = False
+    r = small.sweep("t_acme")                   # sink back: the standing halt's alert is delivered
+    assert r.halted == "cap_exceeded" and not r.alert_failed
+    assert [e[2] for e in sink.events].count("memory.purge_halted") == 1
+    small.sweep("t_acme")
+    assert [e[2] for e in sink.events].count("memory.purge_halted") == 1   # not repeated once delivered
+    assert len(store.list(A)) == 4
+
+
+def test_override_refused_when_no_cap_halt_stands(env):
+    svc, clock, sink, store = env
+    assert code(svc.allow_one_purge, "t_acme", claims(svc, role="operator"), "legit tenant cleanup") == "no_cap_halt"
+    assert "t_acme" not in svc._override
+    assert not [e for e in sink.events if e[2] == "memory.purge_override"]
+    svc._halted["t_acme"] = "clock_mismatch"     # another halt reason does not qualify either
+    assert code(svc.allow_one_purge, "t_acme", claims(svc, role="operator"), "legit tenant cleanup") == "no_cap_halt"
+    for loc in ("en", "ar"):
+        assert user_message("no_cap_halt", loc) != user_message("something_new", loc)
+
+
+def test_override_use_is_audited_when_the_run_consumes_it(env):
+    svc, clock, sink, store = env
+    small = _cap_halted(env)
+    small.sweep("t_acme")
+    small.allow_one_purge("t_acme", claims(small, role="operator"), "legit tenant cleanup")
+    assert not [e for e in sink.events if e[2] == "memory.purge_override_used"]
+    small.sweep("t_acme")
+    used = [e for e in sink.events if e[2] == "memory.purge_override_used"]
+    assert len(used) == 1 and used[0][3] == {"count": 3} and used[0][1] == "u_admin"
+    assert len(store.list(A)) == 1
+
+
+def test_override_not_consumed_if_its_use_cannot_be_audited(env):
+    svc, clock, sink, store = env
+    small = _cap_halted(env)
+    small.sweep("t_acme")
+    small.allow_one_purge("t_acme", claims(small, role="operator"), "legit tenant cleanup")
+    sink.fail = True
+    small.sweep("t_acme")
+    assert len(store.list(A)) == 4 and "t_acme" in small._override       # nothing purged, grant kept
+    sink.fail = False
+    small.sweep("t_acme")
+    assert len(store.list(A)) == 1
 
 
 @pytest.mark.parametrize("kw", [{"admin_list_max": 2.5}, {"purge_cap_floor": 1.5}, {"admin_reveal_limit": 2.5},

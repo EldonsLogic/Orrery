@@ -90,7 +90,7 @@ class AdminClaims:
     tenant_id: str
     actor_user_id: str
     step_up_at: float
-    role: str = "admin"
+    role: str
 
 
 @dataclasses.dataclass(frozen=True)
@@ -188,6 +188,7 @@ class MemoryService:
     def _clear_halt(self, tenant_id):
         self._halted.pop(tenant_id, None)
         self._alerted.pop(tenant_id, None)
+        self._override.pop(tenant_id, None)  # an override only exists for a standing cap halt
 
     def _halt(self, tenant_id, reason, n):
         """The halt stands until it clears. The alert is emitted once per tenant and reason, but only a DELIVERED alert
@@ -219,10 +220,16 @@ class MemoryService:
         cutoff = min(now, float(other))
         grant = self._override.pop(tenant_id, None)  # consumed here, by the first run that reaches the cap check
         if grant is not None and now < grant[1]:
+            try:  # the run that USES the override is audited, under the operator who granted it
+                self._audit(Scope(tenant_id, grant[0]), "memory.purge_override_used", count=n)
+            except MemoryRefused:
+                self._override[tenant_id] = grant  # not used: no audit, no purge; the next run tries again
+                _LOG.error("memory: purge override for tenant %s could not be audited; no purge, will retry", tenant_id)
+                return None
             self._clear_halt(tenant_id)
             return cutoff  # exactly this one run; a grant past its expiry is dropped and changes nothing
         if self._halted.get(tenant_id) == "cap_exceeded":
-            return None
+            return self._halt(tenant_id, "cap_exceeded", n)  # retries a cap alert that failed; no cap recalculation
         win = [(t, c) for t, c in self._purged.get(tenant_id, []) if now - t < self._cfg.purge_cap_window_s]
         self._purged[tenant_id] = win
         done = sum(c for _, c in win)
@@ -416,12 +423,15 @@ class MemoryService:
 
     def allow_one_purge(self, tenant_id: str, claims, reason: str) -> None:
         """Operator override for a legitimate cap halt: the next purge run of this tenant skips the cap (the clock
-        checks still apply), then the override is gone; unused, it expires after `purge_override_ttl_s`. Needs an operator with a fresh step-up; audited first."""
+        checks still apply), then the override is gone; unused, it expires after `purge_override_ttl_s`. Needs an operator with a fresh step-up and a standing cap halt (else `no_cap_halt`); audited first, and the run
+        that uses it is audited as `memory.purge_override_used`."""
         with self._lock:
             now = self._now()
             scope = self._admin_scope(tenant_id, claims, now, "operator")
             if not isinstance(reason, str) or not 3 <= len(reason.strip()) <= 200:
                 raise MemoryRefused("invalid_input")
+            if self._halted.get(tenant_id) != "cap_exceeded":
+                raise MemoryRefused("no_cap_halt")  # an override is only for a standing cap halt
             reason, _ = redact(reason.strip())
             self._audit(scope, "memory.purge_override", reason=reason)
             self._override[tenant_id] = (scope.user_id, now + self._cfg.purge_override_ttl_s)

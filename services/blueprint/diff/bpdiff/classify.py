@@ -89,7 +89,8 @@ def impact_of(kind: str, sp: SPath) -> str:
 
 
 def _module_roles(sp: SPath) -> bool:
-    """modules/<key>/roles, or a whole module or the modules object replaced (they carry role lists)."""
+    """modules/<key>/roles, or a whole module replaced (it carries role lists). Rule 2 is checked first, so a whole
+    projects or manufacturing module and the whole modules object are compliance (#397 line-by-line item 48)."""
     return sp[:1] == ("modules",) and (len(sp) <= 2 or sp[2] == "roles")
 
 

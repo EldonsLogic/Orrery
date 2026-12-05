@@ -309,3 +309,20 @@ def test_engine_manufacturing_settings_are_listed_with_value(setting, value):
 def test_subcontracting_names_its_purchase_order_source():
     """#397 review M5: the engine's Subcontracting Order requires a purchase order."""
     assert re.search(r"Subcontracting Order requires a `purchase_order`.*`purchasing\.purchase_order`", DOC)
+
+
+def test_subcontracting_receipt_role_grant_is_the_human_floor():
+    """#397 line-by-line review item 6, rule (a): Blueprint roles may hold submit and cancel on the Subcontracting
+    Receipt; that grant is the human floor and the component posts. Doc, schema rule, example and BPL-060 agree."""
+    rule = next(r for r in SCHEMA["x-validator-rules"] if r.startswith("Manufacturing ("))
+    assert "Blueprint roles may hold submit and cancel" in rule and "human floor" in rule
+    assert "the subcontracting receipt is the same" not in rule
+    line = next(l for l in DOC.splitlines() if l.startswith("- **Subcontracting Receipt"))
+    assert "`submit` and `cancel`" in line and "human floor" in line and "BPL-060" in line
+    ex = json.loads((C / "examples" / "blueprint-modules-minimal.json").read_text(encoding="utf-8"))
+    owner = next(r for r in ex["roles"] if r["function"] == "owner")
+    grant = next(p for p in owner["permissions"] if p["entity"] == "subcontracting_receipt")
+    assert {"submit", "cancel"} <= set(grant["actions"])
+    plan = (C.parent / "docs" / "PLAN.md").read_text(encoding="utf-8")
+    row = next(l for l in plan.splitlines() if l.startswith("| BPL-060 |"))
+    assert "CRM, projects and manufacturing modules" in row and "`subcontracting_receipt`" in row

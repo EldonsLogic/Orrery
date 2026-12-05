@@ -38,8 +38,8 @@ refuse_engine_module() (in the first file) before importing.
 Prints path:line: message and exits 1 on a hit; otherwise prints OK.
 
 Not covered (known gaps, by design of a static check; review and the runtime guard cover them):
-- the repo-owned-loader marker accepts any path: spec_from_file_location(path) with that marker can load an EXEMPT
-  file by path (closed by QA-036);
+- in a file listed in MARKER_SITES, the repo-owned-loader marker accepts any path: spec_from_file_location(path)
+  with that marker can load an EXEMPT file by path (closed by QA-036);
 - extensionless Python scripts, sourceless .pyc files, sys.modules lookups of an EXEMPT module, and Python outside SCANNED (see the scope decision below);
 - subprocess, os.system, os.exec* or any other child-process or shell call that starts the engine;
 - an import API passed around without being called here (map(importlib.import_module, names), a dict of loaders,

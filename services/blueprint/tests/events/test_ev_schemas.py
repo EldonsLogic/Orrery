@@ -272,3 +272,15 @@ def test_payment_expired_needs_no_gateway_ref():
     ev = make("payment.expired")
     ev["data"] = {k: v for k, v in ev["data"].items() if k != "gateway_payment_ref"}
     assert validate_event(stamp(ev, 1)).ok
+
+
+@pytest.mark.parametrize("key", ["consent.recorded", "consent.revoked"])
+def test_consent_events_accept_instagram(key):
+    """#394 review at 28f898fb, Medium 5: the Q-725 cross-channel STOP appends an Instagram marketing revoke."""
+    ev = make(key)
+    ev["data"] = {**ev["data"], "channel": "instagram", "purpose": "marketing"}
+    assert validate_event(stamp(ev, 1)).ok
+    for other in ("message.received", "message.send_requested", "message.status_changed"):
+        ev = make(other)
+        ev["data"] = {**ev["data"], "channel": "instagram"}
+        assert not validate_event(stamp(ev, 1)).ok  # Instagram carries no traffic in 0.1.0 (Q-724)

@@ -83,6 +83,32 @@ EXPECTED = {
     "batch-send-no-approval": ("required", "approvalId", None),
     # founder decision (Eldon, 2026-11-27): a production capability needs an explicit legal clearance ref
     "capability-production-no-legal-clearance": ("required", "legalClearanceRef", None),
+    # review by Eldon at 28f898fb: one example per rule clause that had none
+    "capability-live-in-sandbox-site": ("const", "sandbox", None),
+    "inbound-whatsapp-path-secret": ("const", "verification", "MSG-001"),
+    "status-whatsapp-provider-signature": ("const", "verification", "MSG-001"),
+    "inbound-sms-meta-verification": ("enum", "verification", "MSG-001"),
+    "consent-offset-time": ("pattern", "recordedAt", None),
+    "human-send-auto-reply-fields": ("not", "classifiedIntent", None),
+    "template-send-with-text": ("not", "text", None),
+    "session-reply-with-consent": ("not", "consentRef", None),
+    "session-reply-with-template": ("not", "template", None),
+    "agent-draft-no-drafter": ("required", "draftedBy", None),
+    "human-send-with-drafter": ("not", "draftedBy", None),
+    "batch-send-by-agent": ("const", "origin", None),
+    "live-send-with-allowlist": ("not", "testAllowlistRef", None),
+    "capability-sms-meta-verification": ("enum", "verification", None),
+    "capability-sms-with-window": ("type", "serviceWindowHours", None),
+    "capability-messenger-wrong-format": ("const", "timestampFormat", None),
+    "capability-messenger-long-retry": ("const", "providerRetryHours", None),
+    "consent-granted-with-revoked-by": ("not", "revokedBy", None),
+    "inbound-unsupported-with-text": ("not", "text", None),
+    "status-delivered-with-code": ("not", "errorCode", None),
+    "consent-provider-block-by-contact": ("const", "capturedBy", None),
+    "consent-provider-report-on-grant": ("not", "method", None),
+    "capability-whatsapp-templates-optional": ("const", "templatesRequiredOutsideWindow", None),
+    "status-whatsapp-null-timestamp": ("type", "providerTimestampRaw", None),
+    "consent-grant-null-provider-time": ("type", "providerSentAt", None),
 }
 HASH_EXCLUDED = ("payloadHash", "confirmationId", "approvalId", "sentBy", "batch")
 

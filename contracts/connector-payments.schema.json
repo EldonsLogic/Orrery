@@ -99,7 +99,7 @@
             "properties": {
               "slot": {"enum": ["api_key", "webhook_secret"]},
               "staged_id": {"$ref": "#/$defs/ref"},
-              "fingerprint": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"}
+              "fingerprint": {"type": "string", "pattern": "^hmac-sha256:[0-9a-f]{64}$"}
             }
           }
         },

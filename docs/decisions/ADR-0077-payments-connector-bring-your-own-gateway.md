@@ -33,6 +33,7 @@ Approved by: Eldon 2026-11-27 (proposer); partner pending (review on this PR)
 - Easier: no card data, no funds held, one contract that new gateways implement.
 - Harder: one adapter per gateway, each with its own signing scheme and sandbox; each customer must open and get approval for a gateway account before go-live.
 - Must do: DSC-023 builds the first adapter against this contract (sandbox only); a security review of the contract by a different model (Tier 3: money and tenancy).
+- Must do: no live gateway connection on any tenant before Q-763 (QSA scoping opinion) is answered and its outcome recorded in an ADR or this one's successor.
 
 ## Open questions
 Q-763 (QSA scoping opinion), Q-693 (which gateway first), Q-694 (fees and payouts in reconciliation), Q-723 (posting row risk class, answered by Eldon 2026-11-27; partner to confirm).

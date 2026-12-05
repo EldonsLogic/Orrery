@@ -64,6 +64,7 @@ EXPECTED = {
     "refund-unallocated-with-credit-note": ("not", ""),
     "connect-secret-in-request": ("additionalProperties", ""),
     "connect-no-fingerprint": ("required", "staged_secrets/0"),
+    "checkout-dated-engine-name-link": ("not", "links/0/id"),
 }
 
 # capability shapes of the gateways the contract models (section 5.2); provider -> scheme
@@ -89,7 +90,7 @@ def errors_for(doc):
 
 
 def card_like(s):
-    """PAY-DATA-001: after removing spaces and - : . _, a 13 to 19 digit run that starts 2 to 6 and passes Luhn.
+    """PAY-DATA-001: after removing spaces and - : . _, a 13 to 19 digit run that passes Luhn, whatever its first digit.
 
     A validated UUID is checked with its dashes kept (section 1.2), so its 8-4-4-4-12 groups never merge."""
     if UUID_RE.fullmatch(s):
@@ -97,7 +98,7 @@ def card_like(s):
     else:
         runs = re.findall(r"[0-9]+", re.sub(r"[\s\-:._]", "", s))
     for run in runs:
-        if 13 <= len(run) <= 19 and run[0] in "23456":
+        if 13 <= len(run) <= 19:
             total = sum((n - 9 if n > 9 else n) for n in (int(d) * (2 if i % 2 else 1) for i, d in enumerate(reversed(run))))
             if total % 10 == 0:
                 return True
@@ -184,7 +185,7 @@ def test_card_guard_reference():
     for pan in ("4111111111111111", "4111-1111-1111-1111", "4111:1111:1111:1111", "4111--1111--1111--1111",
                 "examplepay:4111111111111111"):
         assert card_like(pan), pan
-    for ok in ("4111111111111112", "SINV-00042", "examplepay:1234567890123", "chk_01J9A7Q2"):
+    for ok in ("4111111111111112", "01J9C4M8ZQ2RTVWXYAB3C5D7EF", "examplepay:1234567890123", "chk_01J9A7Q2"):
         assert not card_like(ok), ok
 
 
@@ -340,3 +341,80 @@ def test_probe_account_change_is_refused_with_its_own_code():
     """#393 round 2 Medium 2: a key for another account is a new connection."""
     text = (C / "connector-payments.md").read_text(encoding="utf-8")
     assert "| `PAY-CRED-003` |" in text
+
+
+def _luhn_complete(body):
+    """Append the Luhn check digit to a digit string (test helper)."""
+    for d in "0123456789":
+        run = body + d
+        if sum((n - 9 if n > 9 else n) for n in (int(x) * (2 if i % 2 else 1) for i, x in enumerate(reversed(run)))) % 10 == 0:
+            return run
+    raise AssertionError
+
+
+def test_card_guard_any_first_digit():
+    """#393 line-by-line item 2: PAY-DATA-001 refuses a Luhn-valid 13 to 19 digit run whatever its first digit."""
+    for first in "0123456789":
+        for length in (13, 16, 19):
+            pan = _luhn_complete(first + "6" * (length - 2))
+            assert card_like(pan), pan
+            assert card_like("examplepay:" + pan), pan
+    md = (C / "connector-payments.md").read_text(encoding="utf-8")
+    assert "whatever its first digit" in md and "BIN-shaped" not in md
+
+
+ULID_RE = re.compile(r"^[0-9A-HJKMNP-TV-Z]{26}$")
+
+
+def _link_ids(node):
+    if isinstance(node, dict):
+        for k, v in node.items():
+            if k == "links" and isinstance(v, list):
+                yield from (item["id"] for item in v if isinstance(item, dict) and "id" in item)
+            else:
+                yield from _link_ids(v)
+    elif isinstance(node, list):
+        for v in node:
+            yield from _link_ids(v)
+
+
+def test_link_ids_are_seshna_record_ids():
+    """#393 line-by-line item 10: links[].id is a Seshna record id (UUID or ULID), never an engine document name."""
+    seen = 0
+    for p in VALID + INVALID:
+        for link_id in _link_ids(load(p)):
+            if p.stem == "payments-checkout-dated-engine-name-link":
+                continue
+            seen += 1
+            assert UUID_RE.fullmatch(link_id) or ULID_RE.fullmatch(link_id), (p.name, link_id)
+    assert seen
+    md = (C / "connector-payments.md").read_text(encoding="utf-8")
+    assert "is a Seshna record id (UUID or ULID), never an engine document name" in md
+
+
+def test_dated_engine_name_is_refused_as_a_link_id():
+    """#393 line-by-line item 10: a date-based document name has 13 or more digits and is refused by `ref`."""
+    ref = Draft202012Validator({"$defs": SCHEMA["$defs"], "$ref": "#/$defs/ref"})
+    for name in ("SINV-20261205-00042", "SINV-2026-12-05-0000042"):
+        assert not ref.is_valid(name), name
+    assert ref.is_valid("01J9C4M8ZQ2RTVWXYAB3C5D7EF")
+
+
+def test_fingerprint_is_keyed():
+    """#393 line-by-line items 4 and 12: the staged-secret fingerprint is a keyed HMAC, never a plain sha256."""
+    item = SCHEMA["$defs"]["connect_request"]["properties"]["staged_secrets"]["items"]
+    assert item["properties"]["fingerprint"]["pattern"] == "^hmac-sha256:[0-9a-f]{64}$"
+    md = (C / "connector-payments.md").read_text(encoding="utf-8")
+    assert "`hmac-sha256:`" in md and "(`sha256:` over the value)" not in md
+
+
+def test_sweep_and_reconciliation_cadence():
+    """#393 line-by-line items 7 and 9: authorised payments are swept until terminal; captured ones weekly to 180 days;
+    reconciliation runs at least daily."""
+    md = (C / "connector-payments.md").read_text(encoding="utf-8")
+    sweep = md.split("### 5.7 Sweep for missed webhooks", 1)[1].split("\n## ", 1)[0]
+    assert "every `authorised` payment once a day until it reaches a terminal state" in sweep
+    assert "still `authorised` 72 hours after authorisation" in sweep
+    assert "then once a week until 180 days after capture" in sweep
+    recon = md.split("## 10. Reconciliation", 1)[1].split("\n## ", 1)[0]
+    assert "at least once a day for every connection whose provider offers a settlement report" in recon

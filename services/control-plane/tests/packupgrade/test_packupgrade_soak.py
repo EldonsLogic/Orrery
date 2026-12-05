@@ -34,6 +34,11 @@ def test_exact_limits_are_accepted():
     assert w.create(cohorts=_c(24 * HOUR, (72 * HOUR,)))["schedule"]["state"] == "scheduled"
 
 
+def test_one_second_above_each_limit_is_accepted():
+    w = World()
+    assert w.create(cohorts=_c(24 * HOUR + 1, (72 * HOUR + 1,)))["schedule"]["state"] == "scheduled"
+
+
 def test_a_move_at_the_last_second_still_has_72_hours_before_general():
     w = World()
     sid = w.create(cohorts=_c(24 * HOUR, (72 * HOUR,)))["schedule"]["id"]

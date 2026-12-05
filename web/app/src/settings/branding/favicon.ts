@@ -6,13 +6,28 @@
  */
 import type { BrandingSettings } from './port';
 
-export type FaviconWarning = 'monogram_fallback' | 'logo_pending_scan';
+export type FaviconWarning =
+  | 'monogram_fallback'
+  | 'logo_pending_scan'
+  | 'mark_unreadable'
+  | 'fine_detail_small'
+  | 'label_low_contrast';
+
+/** Message catalogue key per warning code (EN and AR entries under branding.favicon.warning are a follow-up, see the BRD-008 log). */
+export const FAVICON_WARNING_KEY: Record<FaviconWarning, string> = {
+  monogram_fallback: 'branding.favicon.warning.monogramFallback',
+  logo_pending_scan: 'branding.favicon.warning.logoPendingScan',
+  mark_unreadable: 'branding.favicon.warning.markUnreadable',
+  fine_detail_small: 'branding.favicon.warning.fineDetailSmall',
+  label_low_contrast: 'branding.favicon.warning.labelLowContrast',
+};
 export type FaviconPlan = { source: 'mark' | 'monogram'; letter: string; warnings: FaviconWarning[] };
 
-/** First letter of the display name, upper-cased (Arabic letters unchanged); '?' for an empty name. Matches the Python builder. */
+/** First letter of the display name, upper-cased (Arabic letters unchanged); '?' for an empty name. Matches the Python builder.
+ * toUpperCase() can return two characters (sharp s gives SS): keep the first one only. */
 export function monogramLetter(displayName: string): string {
   const first = Array.from(displayName.trim())[0];
-  return first ? first.toUpperCase() : '?';
+  return first ? Array.from(first.toUpperCase())[0] : '?';
 }
 
 export function faviconPlan(input: { displayName: string; logo: BrandingSettings['logo'] }): FaviconPlan {

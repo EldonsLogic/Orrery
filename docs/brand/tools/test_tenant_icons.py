@@ -98,4 +98,32 @@ try:
 except ValueError:
     pass
 
+# 13. Geometry budget: huge, infinite, NaN coordinates and too many points are refused (monogram + mark_unreadable)
+many = '<svg viewBox="0 0 100 100"><path d="M0 0' + " L1 1 L2 2" * 12000 + ' Z" fill="#000"/></svg>'   # 24,001 points, under 200 KB
+assert len(many) < 200 * 1024
+huge = '<svg viewBox="0 0 100 100"><rect x="0" y="0" width="99999999" height="10" fill="#000"/></svg>'
+inf = '<svg viewBox="0 0 100 100"><rect x="0" y="0" width="1e999" height="10" fill="#000"/></svg>'
+bigarc = '<svg viewBox="0 0 100 100"><path d="M0 0 A 9000000 9000000 0 0 1 10 10 Z" fill="#000"/></svg>'
+for bad in (many, huge, inf, bigarc):
+    _, r5 = T.build_tenant_icons("Nile Foods", PRIMARY, mark_svg=bad, glyph=fake_glyph)
+    assert r5["source"] == "monogram" and "mark_unreadable" in r5["warnings"], (bad[:60], r5)
+nan = float("nan")
+orig_parse = T.B.parse
+T.B.parse = lambda svg: ([0, 0, 100, 100], [("#000", [[(0, 0), (nan, 1), (2, 2)]])])
+try:
+    assert T._mark_polys(SQUARE_MARK) is None, "NaN coordinates must be refused"
+finally:
+    T.B.parse = orig_parse
+assert T._mark_polys(SQUARE_MARK), "a normal mark still reads"
+
+# 14. Label contrast: a mid grey primary cannot reach 4.5:1 with white or Carbon, so the builder warns
+_, r6 = T.build_tenant_icons("Nile", "#7A7A7A", glyph=fake_glyph)
+assert "label_low_contrast" in r6["warnings"], r6
+assert "label_low_contrast" not in rep["warnings"] and "label_low_contrast" not in light_rep["warnings"]
+
+# 15. Monogram letter is one character: upper() of a sharp s is "SS", keep the first character only
+seen = []
+T.build_tenant_icons("\u00dfeta", PRIMARY, glyph=spy)
+assert seen[-1] == "S" and len(seen[-1]) == 1, seen
+
 print("all tenant icon tests passed")

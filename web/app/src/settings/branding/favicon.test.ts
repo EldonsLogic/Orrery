@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { faviconPlan, monogramLetter } from './favicon';
+import { FAVICON_WARNING_KEY, faviconPlan, monogramLetter } from './favicon';
 
 describe('faviconPlan (BRD-008)', () => {
   it('uses the monogram and says so when there is no logo', () => {
@@ -17,5 +17,13 @@ describe('faviconPlan (BRD-008)', () => {
     expect(monogramLetter('  nile')).toBe('N');
     expect(monogramLetter('مطعم النيل')).toBe('م');
     expect(monogramLetter('')).toBe('?');
+  });
+  it('keeps one character when upper-casing expands it (sharp s)', () => {
+    expect(monogramLetter('\u00dfeta')).toBe('S');
+  });
+  it('has a message key for every builder warning code', () => {
+    expect(Object.keys(FAVICON_WARNING_KEY).sort()).toEqual(
+      ['fine_detail_small', 'label_low_contrast', 'logo_pending_scan', 'mark_unreadable', 'monogram_fallback'],
+    );
   });
 });

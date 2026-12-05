@@ -13,6 +13,7 @@ Output (name -> bytes): favicon.ico (16, 32, 48), apple-touch-icon.png 180, icon
   monogram_fallback   no usable square mark was supplied
   mark_unreadable     a mark was supplied but is not in the safe subset; the monogram was used instead
   fine_detail_small   many separate shapes; may not read at 16 px (heuristic, UNVERIFIED threshold)
+  label_low_contrast  neither white nor Carbon reaches 4.5:1 on the primary (best available label is used)
 
   python3 tools/build_tenant_icons.py --name "Nile Foods" --primary "#0F766E" [--mark mark.svg] --out DIR
 """
@@ -24,7 +25,11 @@ import themelib as L
 T = 64                      # tile units, as in build_logo.py
 TILE_RX = 14                # rounded app icon, about 22%
 GLYPH_SHARE, MASKABLE_SHARE = 0.62, 0.5
+MAX_COORD = 10000           # largest absolute coordinate or size accepted in a mark (viewBox units)
+MAX_POINTS = 20000          # total polygon points accepted before rasterising (budget, not a quality rule)
 FINE_DETAIL_SHAPES = 6      # more separate shapes than this: warn (UNVERIFIED threshold)
+GEOM_ATTR = re.compile(r'\b(?:d|x|y|width|height|rx|viewBox)="([^"]*)"')
+GEOM_NUM = re.compile(r"[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?")
 SAFE_D = re.compile(r"^[MLAZ0-9eE.,\s+-]+$")
 UNSAFE = re.compile(r"<\s*(script|style|image|use|foreignObject|a|animate|set)\b|\bhref\s*=|\bon\w+\s*=|<!DOCTYPE|<!ENTITY|url\(", re.I)
 HEX = re.compile(r"^#[0-9A-Fa-f]{6}$")
@@ -35,9 +40,9 @@ class MonogramUnavailable(RuntimeError):
 
 
 def label_for(primary):
-    """White or Carbon, whichever has the higher contrast on the primary (both are checked against 4.5:1)."""
+    """White or Carbon, whichever has the higher contrast on the primary. Returns (colour, meets_4_5)."""
     best = max((L.WHITE, L.CARBON_DEEP), key=lambda c: L.ratio(c, primary))
-    return best
+    return best, L.ratio(best, primary) >= 4.5
 
 
 def _mark_polys(svg):
@@ -48,10 +53,18 @@ def _mark_polys(svg):
         for d in re.findall(r'\bd="([^"]*)"', svg):
             if not SAFE_D.match(d):
                 return None
+        for attr in GEOM_ATTR.findall(svg):       # before parse: a huge radius would make the arc sampler allocate millions
+            for num in GEOM_NUM.findall(attr):
+                if not math.isfinite(float(num)) or abs(float(num)) > MAX_COORD:
+                    return None
         _, layers = B.parse(svg)
     except Exception:
         return None
     polys = [p for _, ps in layers for p in ps if len(p) >= 3]
+    if sum(len(p) for p in polys) > MAX_POINTS:
+        return None
+    if not all(math.isfinite(x) and math.isfinite(y) and abs(x) <= MAX_COORD and abs(y) <= MAX_COORD for p in polys for x, y in p):
+        return None
     return polys or None
 
 
@@ -140,13 +153,15 @@ def build_tenant_icons(name, primary, mark_svg=None, glyph=None):
         source = "monogram"
         if "mark_unreadable" not in warnings:
             warnings.append("monogram_fallback")
-        letter = (name or "").strip()[:1].upper() or "?"
-        polys = (glyph or _font_glyph)(letter)
+        letter = ((name or "").strip()[:1].upper() or "?")[:1]   # upper() can give two characters (sharp s -> SS): keep the first
+        polys = (glyph or _font_glyph)(letter) or (glyph or _font_glyph)("?")
         if not polys:
             raise MonogramUnavailable("no mark and no glyph source (set SESHNA_FONT_CAIRO)")
     elif len(polys) > FINE_DETAIL_SHAPES:
         warnings.append("fine_detail_small")
-    label = label_for(primary)
+    label, label_ok = label_for(primary)
+    if not label_ok:
+        warnings.append("label_low_contrast")
     files = {}
     ico = [(px, render_tile(px, primary, label, polys, TILE_RX, GLYPH_SHARE)) for px in (16, 32, 48)]
     head = struct.pack("<HHH", 0, 1, len(ico)); offset = 6 + 16 * len(ico); body = b""; table = b""

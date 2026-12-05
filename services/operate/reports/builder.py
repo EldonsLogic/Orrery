@@ -11,6 +11,7 @@ import re
 import unicodedata
 
 from metrics import MetricError, Principal
+from metrics.registry import MINOR_UNITS
 
 from .errors import ReportError
 
@@ -33,12 +34,17 @@ billion half double doubled triple tripled twice thrice dozen percent
 صفر اثنان اثنين ثلاثة ثلاث اربعة أربعة اربع أربع خمسة خمس ستة ست سبعة سبع ثمانية ثماني تسعة تسع عشرة عشر مئة مائة
 ألف الف آلاف مليون ملايين نصف ضعف أضعاف اضعاف بالمئة بالمائة""".split())
 _LABEL_NUM = re.compile(r"[0-9]+(?:[.,][0-9]+)*")
+_CODE_BEFORE = re.compile(r"(?<![A-Za-z])([A-Z]{3})\s*$")
+_CODE_AFTER = re.compile(r"^\s*([A-Z]{3})(?![A-Za-z])")
+_SYMBOLS = "$€£¥﷼"
 
 
 def _text(v) -> bool:
     """A model-written label: bounded, and no figures. Small whole numbers ("Top 10") are fine; anything
     larger, decimal, grouped or a percentage could pass for a computed figure and is refused."""
     if not (isinstance(v, str) and 1 <= len(v) <= 200):
+        return False
+    if any(w in _NUMBER_WORDS for w in _WORDS.findall(v.lower())):  # same number-word policy as narratives
         return False
     d = _digits(v)
     for m in _LABEL_NUM.finditer(d):
@@ -127,9 +133,14 @@ class ReportBuilder:
         if not isinstance(result, dict) or not isinstance(text, str):
             raise ReportError("RPT-008")
         try:
-            figures, dates = set(), set()
-            for row in result["rows"]:
-                figures.add(_canon(str(row["value"])))
+            rows = result["rows"]
+            if not isinstance(rows, list) or not rows:
+                raise ValueError("rows")
+            figures, dates = {}, set()  # canonical figure -> [(unit, currency)] of the rows that hold it
+            for row in rows:
+                if not isinstance(row, dict) or not isinstance(row["params"], dict):
+                    raise ValueError("row")
+                figures.setdefault(_canon(str(row["value"])), []).append((row.get("unit"), row.get("currency")))
                 for v in row["params"].values():
                     if isinstance(v, str) and _DATE.fullmatch(v):
                         dates.add(v)
@@ -143,10 +154,19 @@ class ReportBuilder:
         for w in _WORDS.findall(body.lower()):
             if w in _NUMBER_WORDS:
                 raise ReportError("RPT-008")
-        for sign, whole, frac in _NUM.findall(body):
-            tok = ("-" if sign else "") + whole.replace(",", "") + ("." + frac if frac else "")
-            if tok not in figures:
+        spans = []
+        for m in _NUM.finditer(body):
+            tok = ("-" if m.group(1) else "") + m.group(2).replace(",", "") + ("." + m.group(3) if m.group(3) else "")
+            if tok not in figures or not _unit_ok(body, m.start(), m.end(), figures[tok]):
                 raise ReportError("RPT-008")
+            spans.append((m.start(), m.end()))
+        # every digit must belong to a checked figure or date: digits glued to letters ("x150", "2invoices")
+        # are unparsed spans and are refused, not skipped
+        rest = list(body)
+        for a, b in spans:
+            rest[a:b] = " " * (b - a)
+        if any(ch.isdigit() for ch in rest):
+            raise ReportError("RPT-008")
         return True
 
     # ---- helpers -----------------------------------------------------------------------------------------
@@ -206,3 +226,25 @@ def _canon(value: str) -> str:
     if not re.fullmatch(r"-?[0-9]+(\.[0-9]+)?", v):
         raise ValueError("figure")
     return v
+
+
+def _unit_ok(body: str, start: int, end: int, holders) -> bool:
+    """The unit written next to a figure must fit the computed row(s) that hold it. Metrics have units money
+    and count only: a percent sign is never right; a currency (ISO code or symbol) is right only on a money
+    row, and an ISO code must be that row's currency. No unit written: accepted (prose is human-reviewed)."""
+    before, after = body[:start], body[end:]
+    if after[:1] in ("%", "٪") or before.rstrip()[-1:] in ("%", "٪") or after.lstrip()[:1] in ("%", "٪"):
+        return False
+    code = None
+    for rx, part in ((_CODE_AFTER, after), (_CODE_BEFORE, before)):
+        m = rx.search(part)
+        if m:
+            code = m.group(1)
+            break
+    nxt, prv = after.lstrip()[:1], before.rstrip()[-1:]
+    symbol = bool((nxt and nxt in _SYMBOLS) or (prv and prv in _SYMBOLS))
+    if code is None and not symbol:
+        return True
+    if code is not None and code not in MINOR_UNITS:
+        return False  # an unknown three-letter unit next to a figure: fail closed
+    return any(u == "money" and (code is None or c == code) for u, c in holders)

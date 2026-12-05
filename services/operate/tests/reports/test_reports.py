@@ -170,7 +170,9 @@ def test_error_messages_carry_no_data():
 
 def test_draft_validates_against_blueprint_report_schema():
     import json
-    jsonschema = pytest.importorskip("jsonschema")
+    import os
+    # In CI a missing jsonschema is a failure, not a skip; locally the test skips when it is not installed.
+    jsonschema = __import__("jsonschema") if os.environ.get("CI") else pytest.importorskip("jsonschema")
     schema = json.loads((OPERATE_ROOT / "contracts" / "blueprint.schema.json").read_text())
     sub = {"$schema": schema.get("$schema"), "$defs": schema["$defs"], "$ref": "#/$defs/report"}
     jsonschema.validate(builder().draft(OWNER, "x"), sub)
@@ -331,3 +333,59 @@ def test_narrative_malformed_result_is_rpt_008():
         assert e.value.code == "RPT-008"
     with pytest.raises(ReportError):
         b.check_narrative({"rows": []}, 5)
+
+
+# ---- Sam's cross-vendor review of c0d5f760 -----------------------------------------------------------------
+@pytest.mark.parametrize("text", [
+    "Revenue was x150.50 SAR",          # digits joined to a word character are not skipped
+    "from 2invoices",
+    "SAR150.50 in revenue",
+    "ref A2 and 2026-11x",
+    "Revenue was 150.50% of target",    # no metric has a percent unit
+    "from 2% of invoices",
+    "Revenue was 150.50 USD",           # figure matches, currency does not
+    "from 2 SAR invoices",              # a count is not money
+    "from 2 $ of invoices",
+])
+def test_narrative_refuses_unparsed_spans_and_wrong_units(text):
+    b, out = _out()
+    with pytest.raises(ReportError) as e:
+        b.check_narrative(out, text)
+    assert e.value.code == "RPT-008"
+
+
+def test_narrative_accepts_matching_unit_and_currency():
+    b, out = _out()
+    assert b.check_narrative(out, "Revenue was 150.50 SAR (SAR 150.50) from 2 invoices.") is True
+
+
+@pytest.mark.parametrize("labels", [
+    {"ar": "x", "en": "Sales ten million target"},
+    {"ar": "مبيعات مليون", "en": "Sales"},
+    {"ar": "x", "en": "Doubled sales"},
+])
+def test_labels_with_spelled_out_figures_are_refused(labels):
+    with pytest.raises(ReportError) as e:
+        builder(lambda p, t, c: {**GOOD, "labels": labels}).draft(OWNER, "x")
+    assert e.value.code == "RPT-001"
+
+
+@pytest.mark.parametrize("rows", ["", {}, [], None, ["x"], [{"value": "1", "params": "x"}], [{"value": "1"}]])
+def test_narrative_refuses_malformed_row_containers_even_without_digits(rows):
+    with pytest.raises(ReportError) as e:
+        ReportBuilder.check_narrative({"rows": rows}, "Sales were fine")
+    assert e.value.code == "RPT-008"
+
+
+def test_run_maps_met_002_raised_by_get_after_catalog_lookup():
+    from metrics import MetricError
+    svc = MetricService(default_registry(), lambda t: list(EVENTS))
+    b = ReportBuilder(svc, lambda p, t, c: GOOD)
+    report = b.draft(OWNER, "x")
+
+    def get(*a, **k):
+        raise MetricError("MET-002")
+    svc.get = get  # catalog() succeeds, get() refuses: the mapping at the get call is what is exercised
+    with pytest.raises(ReportError) as e:
+        b.run(OWNER, report, {"period": "2026-11", "currency": "SAR"})
+    assert e.value.code == "RPT-004"

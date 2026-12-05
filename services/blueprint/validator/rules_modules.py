@@ -257,9 +257,7 @@ _IDENTIFIER_TYPES = {"phone", "email"}
 _NUMERIC_TYPES = {"integer", "decimal", "money", "percent"}
 _PRESENCE_OPS = {"is_set", "is_not_set"}
 _DATE_TYPES = {"date", "datetime"}
-_PHONE = re.compile(r"\+?[0-9]{8,15}")
-_PHONE_SEPARATORS = re.compile(r"[\s\-()./_,*\u00b7]")
-_PHONE_SCHEME = re.compile(r"^(tel|sms|callto):(//)?", re.IGNORECASE)
+_PHONE_DIGITS = range(8, 16)  # 8 to 15 digits (E.164 allows 15) is phone-shaped
 _ISO_DATE = re.compile(r"([0-9]{4})-([0-9]{2})-([0-9]{2})"
                        r"([T ]([0-9]{2}):([0-9]{2})(:([0-9]{2})(\.[0-9]+)?)?(Z|[+-]([0-9]{2}):?([0-9]{2}))?)?")
 _ISO_YEARS = range(1900, 2101)  # a real business date; outside it a date-shaped literal is treated as a number
@@ -323,12 +321,12 @@ def _resolve_field(field: str, ent: dict, ents: dict) -> tuple[str | None, str]:
 
 
 def _identifier_literal(value: object, ftype: str) -> bool:
-    """A literal that looks like a phone number (E.164-like after dropping Unicode format characters such as direction marks, reading every dash as '-',
-    mapping any Unicode digit to ASCII, dropping a
-    'tel:', 'sms:' or 'callto:' prefix and removing spaces, '-', '(', ')', '.' and '/') or contains '@', or a whole
-    number of 8 digits or more on a field that is not numeric, or of 9 digits or more on a numeric one. A real ISO
-    date or datetime (calendar-valid, year 1900 to 2100) on a date or datetime field is not a phone number; any other
-    date-shaped literal is refused (fail closed)."""
+    """A literal that looks like a phone number or contains '@', or a whole number of 8 digits or more on a field
+    that is not numeric, or of 9 digits or more on a numeric one. Phone check, fail closed: after NFKC and dropping
+    Unicode format characters (direction marks and the like), every character that is not a digit of any script is
+    a separator (a leading '+', 'tel:', 'ext', dashes, minus, '~', ':' and the rest all count for nothing), and the
+    string is refused when it holds 8 to 15 digits. A real ISO date or datetime (calendar-valid, year 1900 to 2100)
+    on a date or datetime field is not a phone number; any other date-shaped literal is refused."""
     for v in value if isinstance(value, list) else [value]:
         if isinstance(v, bool):
             continue
@@ -340,7 +338,7 @@ def _identifier_literal(value: object, ftype: str) -> bool:
                 if ftype in _DATE_TYPES and _is_real_iso_date(s):
                     continue
                 return True  # date-shaped but not a real date on a date field: its 8 digits are phone-shaped
-            if _PHONE.fullmatch(_PHONE_SEPARATORS.sub("", _PHONE_SCHEME.sub("", s, count=1))):
+            if sum(c.isdecimal() for c in s) in _PHONE_DIGITS:  # s is already ASCII-digit normalised
                 return True
         elif isinstance(v, (int, float)) and float(v).is_integer() \
                 and abs(v) >= (_LONG_WHOLE_NUMERIC if ftype in _NUMERIC_TYPES else _LONG_WHOLE_NUMBER):

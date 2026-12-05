@@ -741,3 +741,28 @@ def test_bp_mod_006_iso_dates_are_not_phone_numbers(ftype, value):
     entity(bp, "lead")["fields"].append(field("created_on", ftype))
     _seg(bp, 1)["filters"][0] = {"field": "created_on", "op": "gt", "value": value}
     assert "BP-MOD-006" not in codes(bp)
+
+
+@pytest.mark.parametrize("value", [
+    "050−1234567", "050−123−4567",  # U+2212 minus sign (category Sm, not a dash)
+    "050~1234567", "050:1234567", "050#1234567", "050;1234567", "050|1234567", "050=1234567", "050'1234567",
+    "050・1234567", "050•1234567", "050·1234567", "050⋅1234567",  # middle dots and bullets
+    "050 ext 1234567", "050 ext. 1234567", "0501234567 x", "phone 050 1234567", "+966 (0) 50 123 4567 ext",
+])
+def test_bp_mod_006_any_non_digit_character_is_a_separator(value):
+    """Eldon re-check on #398: a separator list cannot be complete, so every non-digit character is dropped and the
+    digits are counted (fail closed)."""
+    bp = example()
+    _seg(bp, 1)["filters"][0] = {"field": "lead_name", "op": "eq", "value": value}
+    assert "BP-MOD-006" in codes(bp)
+
+
+@pytest.mark.parametrize("value", [
+    "spring_launch", "Riyadh branch 2", "VIP 100", "ID 1234567", "A-1234-B", "1234567", "10 20 30 4",
+    "1234567890123456", "Q4 2026", "", "+966",
+])
+def test_bp_mod_006_short_numbers_and_prose_with_few_digits_pass(value):
+    """Strings with fewer than 8 digits (or more than 15) are not phone-shaped and stay allowed."""
+    bp = example()
+    _seg(bp, 1)["filters"][0] = {"field": "lead_name", "op": "eq", "value": value}
+    assert "BP-MOD-006" not in codes(bp)

@@ -115,6 +115,8 @@ def test_classification_table(name):
     ("replace", "modules/projects", "compliance"),
     ("remove", "modules/projects", "destructive"),
     ("add", "modules/crm", "access"),               # other modules have no billing: unchanged
+    ("add", "modules", "compliance"),               # whole object may carry projects with billing on (#396 item 39)
+    ("replace", "modules", "compliance"),
     ("replace", "modules/projects/taskStatuses/*/engineStatus", "destructive"),
 ])
 def test_impact_rules(kind, path, expected):
@@ -254,4 +256,16 @@ def test_adding_the_whole_projects_module_with_billing_on_is_compliance():
     a["modules"].pop("projects")
     d = diff(a, b)
     assert {o["impact"] for o in d["ops"]} == {"compliance"}, [(o["pointer"], o["impact"]) for o in d["ops"]]
+    assert d["risk"]["touchesCompliance"] is True
+
+
+def test_adding_the_whole_modules_object_with_billing_on_is_compliance():
+    """#396 line-by-line review item 39: a Blueprint without `modules` against the example with billing on is one
+    `add` of the whole object, with no values."""
+    b = _modules_example()
+    b["modules"]["projects"]["timesheets"].update(enabled=True, billable=True, invoicingComponent="core.sales_invoice")
+    a = json.loads(json.dumps(b))
+    a.pop("modules")
+    d = diff(a, b)
+    assert "compliance" in {o["impact"] for o in d["ops"]}, [(o["pointer"], o["impact"]) for o in d["ops"]]
     assert d["risk"]["touchesCompliance"] is True

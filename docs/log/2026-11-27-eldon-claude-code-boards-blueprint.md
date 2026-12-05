@@ -44,3 +44,6 @@ BPL-054 (manufacturing, 0.7.0) stacked on this branch.
 - L4: `BP-MOD-003` fails closed when the registry is known and the component is absent from it.
 - Q-700 low: bpdiff now classes removing `modules.<key>` or `modules` as `destructive` (stricter than access); code, diff README, contract doc and Q-700 agree.
 - Checks: contracts tests and services/blueprint tests pass (venv Python 3.11).
+
+## Correction (2026-12-05, #396 line-by-line review item 31)
+- The negative-case count above ("14") was stale: `blueprint-modules-projects-cases.json` has 16 cases. Q-700 in `docs/open-questions.md` now says that bpdiff classes removing `modules.<key>` as destructive (BPL-053) and that the projects cross-rules are in BPL-060, so the Q-700 line above is true.

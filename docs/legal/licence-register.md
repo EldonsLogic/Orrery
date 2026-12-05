@@ -64,6 +64,7 @@ npm completeness: the `pnpm licenses list --json` report is checked against `web
 | isaacs | `@isaacs/*` | `BlueOak-1.0.0` | Build and lint tooling in `web/` | Permissive, notice-only; not shipped to browsers. |
 | argparse (npm) | `argparse` | `Python-2.0` (PSF) | ESLint's YAML loader in `web/` | Permissive; dev tooling only. |
 | caniuse-lite | `caniuse-lite` | `CC-BY-4.0` | Browser-support data read at build time | Data with attribution only; not shipped. |
+| csstools-color-helpers | `@csstools/color-helpers` | `MIT-0` | Transitive dependency of `jsdom` (web unit tests, WEB-027) | MIT-0 is MIT without the attribution condition, so it is more permissive than MIT; dev and test tooling only, not shipped. |
 
 ### 1e. Python packages recorded for the licence scanner (QA-027)
 
@@ -127,3 +128,5 @@ accessed 2026-11-19. No source is copied into this repository.
 2. Any newly adopted Frappe app or Python/Node library must be added to this register before merging to `main`.
 3. GPL boundaries: for SaaS-only delivery they are answered by [gpl-saas-boundary.md](../research/gpl-saas-boundary.md) plus counsel's written answer on [ADR-0074](../decisions/ADR-0074-gpl-boundary-research-and-narrow-counsel.md) uncertainties 3 to 6 (LEG-006), with its rules enforced. ADR-0074 rule 7 makes this register the allowlist for apps, pip and npm packages and container images, beside a blocklist (AGPL, unknown licences), checked by QA-027 and QA-028. Counsel reviews before anything that conveys a copy (LEG-017).
 4. Re-check licences at every engine bump: re-read the licence files of Frappe, ERPNext, HRMS and every added app with the GitHub licence API, and record the date here. A move of any of them to AGPL blocks the bump until a new ADR decides. The Frappe apps in section 2 are already AGPL (GitHub licence API, accessed 2026-11-27).
+
+WEB-027 test dependency: `jsdom` 26.1.0, MIT, pinned in `web/package.json` devDependencies. Source and licence: [npm package metadata](https://registry.npmjs.org/jsdom/26.1.0) and [github.com/jsdom/jsdom](https://github.com/jsdom/jsdom/blob/main/LICENSE.txt), accessed 2026-12-04. Boundary: unit tests only (it renders components in Vitest); never imported by app code and not shipped to browsers. Its transitive `@csstools/color-helpers` is recorded in section 1d. No source is copied into this repository.

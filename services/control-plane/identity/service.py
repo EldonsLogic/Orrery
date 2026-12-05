@@ -6,20 +6,26 @@ end user's request. Every decision is audited; every failure denies."""
 
 import hashlib
 import secrets
+import threading
 from contextlib import contextmanager
 from dataclasses import replace
 
 from .audit import ALLOW, DENY, AuditLog
 from .errors import IdentityError
-from .models import (OPEN_TENANT, Clock, Membership, MembershipStatus, Realm,
-                     RefreshRecord, TenantStatus, TokenPair)
+from .models import (OPEN_TENANT, Channel, Clock, Membership, MembershipStatus,
+                     PrincipalKind, Realm, RefreshRecord, StaffChange, StaffChangeStatus,
+                     TenantStatus, TokenPair, VerifiedWorkload)
 from .policy import RoleInfo, is_owner, mfa_required, resolve_roles, role_requires_mfa
-from .repository import Repository
-from .tokens import AccessClaims, RealmConfig, check_live, decode, encode
+from .repository import AUDITED, Repository
+from .tokens import MAX_TTL, AccessClaims, RealmConfig, check_live, decode, encode
 
 DEFAULT_REFRESH_TTL = 12 * 3600
 MAX_SESSION_AGE = 7 * 24 * 3600  # a refresh family never outlives this after sign-in
 REVOKE_REASONS = frozenset({"compromise", "logout", "admin"})
+SERVICE_ROLES = frozenset({"evidence_reader", "hold_issuer"})  # Q-490: all a service may hold
+STAFF_CHANGE_TTL = 24 * 3600  # a pending staff change expires after a day
+STAFF_CHANGE_ACTIONS = frozenset({"link", "unlink", "founder"})
+RESTRICTED_STAFF_ROLE = "platform_admin"  # guards staff links and the founder flag (Q-450)
 STEP_UP_MAX_AGE = 300  # admin-kind changes need an MFA sign-in this recent (ADR-0007 item 6)
 
 
@@ -33,7 +39,8 @@ def _is_int(v) -> bool:
 
 class IdentityService:
     def __init__(self, *, repo: Repository, customer: RealmConfig, staff: RealmConfig,
-                 roles, audit: AuditLog, clock: Clock, refresh_ttl: int = DEFAULT_REFRESH_TTL):
+                 roles, audit: AuditLog, clock: Clock, refresh_ttl: int = DEFAULT_REFRESH_TTL,
+                 staff_roles=None, workload_issuers=frozenset(), notifier=None):
         if (customer.realm is not Realm.CUSTOMER or staff.realm is not Realm.STAFF
                 or customer.issuer == staff.issuer or customer.audience == staff.audience
                 or not _is_int(refresh_ttl) or not 0 < refresh_ttl <= MAX_SESSION_AGE):
@@ -41,6 +48,16 @@ class IdentityService:
         self.repo, self.customer, self.staff = repo, customer, staff
         self.roles, self.audit, self.clock = roles, audit, clock
         self.refresh_ttl = refresh_ttl
+        # Staff role store: `staff_roles_for(staff_id)` -> frozenset of role names.
+        # None means restricted staff changes are refused (Q-450, fail closed).
+        self.staff_roles = staff_roles
+        # Issuers whose workload credentials are trusted for service tokens (Q-490).
+        # Empty means no service token can be issued (fail closed).
+        self.workload_issuers = frozenset(workload_issuers)
+        # Called with a dict on each staff change request and apply, so the founders
+        # hear about it; a failure is audited and never blocks the change.
+        self.notifier = notifier
+        self._apply_lock = threading.Lock()  # serialises staff change applies (one process)
 
     # -- shared helpers -------------------------------------------------
     def now(self) -> int:
@@ -58,8 +75,10 @@ class IdentityService:
         except Exception as err:
             subject = ctx.get("subject", subject)
             code = err.code if isinstance(err, IdentityError) else "ERROR"
+            why = getattr(err, "reason", "")
+            shown = f"{detail} reason={why}" if why else detail
             self.audit.record(at=self.clock(), action=action, decision=DENY, code=code,
-                              realm=realm.value, subject=subject, tenant=tenant, detail=detail)
+                              realm=realm.value, subject=subject, tenant=tenant, detail=shown)
             raise
         self.audit.record(at=self.clock(), action=action, decision=ALLOW, code="OK",
                           realm=realm.value, subject=ctx.get("subject", subject), tenant=tenant, detail=detail)
@@ -98,23 +117,27 @@ class IdentityService:
                 raise IdentityError("IDN-013")
         return m
 
-    def _mint(self, m: Membership, mfa: bool, auth_time: int, family_id: str, now: int):
+    def _mint(self, m: Membership, mfa: bool, auth_time: int, family_id: str, now: int,
+              session_id: str):
         secret = secrets.token_urlsafe(32)
         expires = min(now + self.refresh_ttl, auth_time + MAX_SESSION_AGE)
         # Stored first and atomically refused if the family was revoked meanwhile,
         # so a rotation racing reuse detection never returns a live pair.
         if not self.repo.put_refresh(RefreshRecord(secret_hash(secret), family_id, m.person_id,
                                                    m.tenant_id, m.session_version, mfa,
-                                                   auth_time, expires)):
+                                                   auth_time, expires, session_id=session_id)):
             raise IdentityError("IDN-021")
         token, exp = encode(self.customer, subject=m.person_id, tenant=m.tenant_id,
                             session_version=m.session_version, mfa_satisfied=mfa,
-                            auth_time=auth_time, now=now)
+                            auth_time=auth_time, now=now, kind=PrincipalKind.HUMAN,
+                            session_id=session_id)
         return TokenPair(token, secret, exp)
 
     def require_step_up(self, claims: AccessClaims) -> None:
         """Fresh MFA sign-in within STEP_UP_MAX_AGE; refresh keeps the old auth_time."""
         check_live(claims, self.now())
+        if claims.kind is not PrincipalKind.HUMAN:  # a service or agent never presents one
+            raise IdentityError("IDN-070")
         if not claims.mfa_satisfied or self.now() - claims.auth_time > STEP_UP_MAX_AGE:
             raise IdentityError("IDN-013")
 
@@ -125,7 +148,8 @@ class IdentityService:
             if not _is_int(auth_time) or auth_time > now or now - auth_time > MAX_SESSION_AGE:
                 raise IdentityError("IDN-008")
             m = self._entry_check(person_id, tenant_id, mfa_satisfied)
-            return self._mint(m, mfa_satisfied is True, auth_time, secrets.token_urlsafe(16), now)
+            return self._mint(m, mfa_satisfied is True, auth_time, secrets.token_urlsafe(16), now,
+                              secrets.token_urlsafe(16))
 
     def verify_customer_token(self, token, tenant_id) -> AccessClaims:
         """`tenant_id` is the tenant this request is for (from the subdomain)."""
@@ -157,7 +181,10 @@ class IdentityService:
             if m.session_version != rec.session_version:
                 self.repo.revoke_family(rec.family_id)
                 raise IdentityError("IDN-009")
-            return self._mint(m, rec.mfa_satisfied, rec.auth_time, rec.family_id, now)
+            if not rec.session_id:  # a record without the stable id is not trusted
+                raise IdentityError("IDN-020")
+            return self._mint(m, rec.mfa_satisfied, rec.auth_time, rec.family_id, now,
+                              rec.session_id)
 
     # -- revocation (internal control-plane calls; callers authorise first) --
     def _bump(self, m: Membership, **changes) -> None:
@@ -256,27 +283,334 @@ class IdentityService:
             staff = self.repo.get_staff(staff_id)
             if staff is None or not staff.active:
                 raise IdentityError("IDN-010")
+            if staff.kind is not PrincipalKind.HUMAN:  # services use issue_service_token
+                raise IdentityError("IDN-070")
             if not (mfa_satisfied is True and staff.mfa_enrolled):
                 raise IdentityError("IDN-013")
             token, exp = encode(self.staff, subject=staff_id, tenant=None,
                                 session_version=staff.session_version, mfa_satisfied=True,
-                                auth_time=auth_time, now=now)
+                                auth_time=auth_time, now=now, kind=PrincipalKind.HUMAN,
+                                session_id=secrets.token_urlsafe(16))
             return TokenPair(token, None, exp)
 
-    def verify_staff_token(self, token) -> AccessClaims:
+    def issue_service_token(self, staff_id, *, workload: VerifiedWorkload, auth_time) -> TokenPair:
+        """Staff-realm token for a non-human service (Q-490). `workload` is the outcome
+        of the authenticator's workload-credential check, never request input: it must
+        name this account's workload, come from a trusted issuer and not be expired.
+        No MFA, no refresh; short-lived, kind `service`. Every issue is audited with
+        the workload id."""
+        wid = getattr(workload, "workload_id", None)
+        with self.decision("token.issue_service", Realm.STAFF, staff_id, None,
+                           f"workload={wid if isinstance(wid, str) else '-'}"):
+            now = self.now()
+            if not _is_int(auth_time) or auth_time > now or now - auth_time > MAX_TTL:
+                raise IdentityError("IDN-008")
+            staff = self.repo.get_staff(staff_id)
+            if staff is None or not staff.active:
+                raise IdentityError("IDN-010")
+            if staff.kind is not PrincipalKind.SERVICE:
+                raise IdentityError("IDN-070")
+            if (not isinstance(workload, VerifiedWorkload) or not _is_int(workload.expires_at)
+                    or not isinstance(workload.workload_id, str) or not workload.workload_id
+                    or workload.issuer not in self.workload_issuers):
+                raise IdentityError("IDN-013", "workload_not_trusted")
+            if workload.expires_at <= now:
+                raise IdentityError("IDN-013", "workload_expired")
+            if not staff.workload_id or workload.workload_id != staff.workload_id:
+                raise IdentityError("IDN-013", "workload_not_this_account")
+            token, exp = encode(self.staff, subject=staff_id, tenant=None,
+                                session_version=staff.session_version, mfa_satisfied=False,
+                                auth_time=auth_time, now=now, kind=PrincipalKind.SERVICE,
+                                session_id=secrets.token_urlsafe(16),
+                                max_exp=workload.expires_at)
+            return TokenPair(token, None, exp)
+
+    def staff_roles_of(self, staff_id) -> frozenset:
+        """Staff roles from the role store. A service account may hold only
+        SERVICE_ROLES: any other role is refused (Q-490), fail closed."""
+        if self.staff_roles is None:
+            raise IdentityError("IDN-071", "no_staff_role_store")
+        try:
+            names = self.staff_roles.staff_roles_for(staff_id)
+        except Exception:
+            raise IdentityError("IDN-071", "staff_role_store_error") from None
+        if not isinstance(names, frozenset):
+            raise IdentityError("IDN-071", "staff_role_store_bad_value")
+        staff = self.repo.get_staff(staff_id)
+        if staff is None:
+            raise IdentityError("IDN-071", "staff_record_missing")  # roles of no account: fail closed
+        if staff.kind is PrincipalKind.SERVICE and not names <= SERVICE_ROLES:
+            raise IdentityError("IDN-071", "service_role_not_allowed")
+        return names
+
+    def _verify_staff_any(self, token, kind: PrincipalKind) -> AccessClaims:
+        """A staff-realm token of the expected kind. The kind is checked inside the
+        same audited decision, so a wrong-kind token records one deny and no allow.
+        Gateway routes use `verify_staff_human_token`; services use `verify_service_token`."""
         with self.decision("token.verify", Realm.STAFF, None, None) as ctx:
             claims = decode(token, self.staff, now=self.now(), tenant=None)
             ctx["subject"] = claims.subject
             staff = self.repo.get_staff(claims.subject)
             if staff is None or not staff.active:
                 raise IdentityError("IDN-010")
-            if staff.session_version != claims.session_version or not claims.mfa_satisfied:
+            if staff.kind is not claims.kind:
+                raise IdentityError("IDN-070")
+            if staff.session_version != claims.session_version:
                 raise IdentityError("IDN-009")
+            if claims.kind is PrincipalKind.HUMAN and not claims.mfa_satisfied:
+                raise IdentityError("IDN-009")
+            if claims.kind is not kind:
+                raise IdentityError("IDN-070", "service_token_on_human_route"
+                                    if kind is PrincipalKind.HUMAN else "human_token_on_service_route")
             return claims
+
+    def verify_staff_human_token(self, token) -> AccessClaims:
+        """What the gateway uses by default for staff routes: a verified staff token
+        whose kind is human. A service token is refused here (IDN-070)."""
+        return self._verify_staff_any(token, PrincipalKind.HUMAN)
+
+    def verify_service_token(self, token) -> AccessClaims:
+        """For service-to-service calls only: a verified staff token whose kind is
+        service. A human token is refused (IDN-070)."""
+        return self._verify_staff_any(token, PrincipalKind.SERVICE)
 
     def revoke_staff_sessions(self, staff_id) -> None:
         with self.decision("session.revoke", Realm.STAFF, staff_id, None):
-            staff = self.repo.get_staff(staff_id)
+            # one field on the current row: a concurrent staff change cannot undo it
+            if not self.repo.bump_staff_session(staff_id):
+                raise IdentityError("IDN-010")
+
+    # -- verified kind, staff links, founder, channel lookup (PLT-034) ---------
+    def require_human(self, claims: AccessClaims) -> AccessClaims:
+        """For a human decision (Q-431, Q-450): live claims whose verified kind is
+        human. Services and agents are refused."""
+        check_live(claims, self.now())
+        if claims.kind is not PrincipalKind.HUMAN:
+            raise IdentityError("IDN-070")
+        return claims
+
+    def _restricted_caller(self, caller: AccessClaims, *, founder_ok: bool = False):
+        """A live staff human with a fresh MFA step-up and the `platform_admin` role
+        (or, when `founder_ok`, an active founder). Refused when no staff role store
+        is configured (fail closed, Q-450)."""
+        self.require_human(caller)
+        if caller.realm is not Realm.STAFF:
+            raise IdentityError("IDN-006")
+        self.require_step_up(caller)
+        me = self.repo.get_staff(caller.subject)
+        if (me is None or not me.active or me.session_version != caller.session_version
+                or me.kind is not PrincipalKind.HUMAN):
+            raise IdentityError("IDN-009")
+        if founder_ok and me.founder is True:
+            return me
+        if RESTRICTED_STAFF_ROLE not in self.staff_roles_of(caller.subject):
+            raise IdentityError("IDN-071", "not_platform_admin")
+        return me
+
+    # Restricted staff changes use dual control (Q-450, Q-451, Q-456): a platform_admin
+    # requests, a different platform_admin or an active founder approves, and the
+    # founders are told on request and on apply.
+    def request_staff_link(self, caller, staff_a, staff_b) -> str:
+        return self._request_change(caller, "link", staff_a, staff_b, False)
+
+    def request_staff_unlink(self, caller, staff_a, staff_b) -> str:
+        return self._request_change(caller, "unlink", staff_a, staff_b, False)
+
+    def request_founder_change(self, caller, staff_id, founder: bool) -> str:
+        return self._request_change(caller, "founder", staff_id, "", founder)
+
+    def _request_change(self, caller, action, staff_a, staff_b, flag) -> str:
+        with self.decision(f"staff.{action}.request", Realm.STAFF,
+                           getattr(caller, "subject", None), None,
+                           f"action={action} staff_a={staff_a} staff_b={staff_b} flag={flag}"):
+            self._restricted_caller(caller)
+            self._validate_change(action, staff_a, staff_b, flag, caller.subject)
+            now = self.now()
+            change = StaffChange(secrets.token_urlsafe(16), action, staff_a, staff_b, flag,
+                                 caller.subject, now, now + STAFF_CHANGE_TTL)
+            self.repo.put_change(change)
+            self._notify(change, "requested")
+            return change.change_id
+
+    def approve_staff_change(self, caller, change_id) -> None:
+        with self.decision("staff.change.approve", Realm.STAFF,
+                           getattr(caller, "subject", None), None, str(change_id)):
+            # One apply at a time: every check below is repeated inside the lock, so a
+            # stale approver or a concurrent un-found cannot act on old state.
+            with self._apply_lock:
+                me = self._restricted_caller(caller, founder_ok=True)
+                change = self.repo.get_change(change_id) if isinstance(change_id, str) else None
+                if (change is None or change.status is not StaffChangeStatus.PENDING
+                        or change.expires_at <= self.now()):
+                    raise IdentityError("IDN-073")
+                if caller.subject == change.requested_by:
+                    raise IdentityError("IDN-071", "approver_is_requester")
+                if caller.subject in (change.staff_a, change.staff_b):
+                    raise IdentityError("IDN-071", "approver_is_target")
+                # An account of the same person (linked in either direction, through a
+                # chain, or sharing a verified channel) is not a second approver: not for
+                # the requester, not for either party. A lookup failure fails closed.
+                if any(self._same_person(caller.subject, other) for other in
+                       (change.requested_by, change.staff_a, change.staff_b)):
+                    raise IdentityError("IDN-071", "approver_linked_to_party")
+                self._validate_change(change.action, change.staff_a, change.staff_b,
+                                      change.flag, change.requested_by)
+                if (change.action == "founder" and self.repo.any_founder_ever()
+                        and me.founder is not True):
+                    # Once a founder has ever existed (active or not) only an active
+                    # founder may make or remove one (Q-451). Bootstrap is only the
+                    # case where no founder row exists at all (ADR-0085).
+                    raise IdentityError("IDN-071", "founder_needs_founder_approval")
+                # Claim: PENDING -> APPLYING (compare-and-set), apply, then APPLIED.
+                # The loser of a race, or a stale approver, gets IDN-073 and applies nothing.
+                if self.repo.transition_change(
+                        change_id, StaffChangeStatus.PENDING,
+                        {"status": StaffChangeStatus.APPLYING}) is None:
+                    raise IdentityError("IDN-073")
+                try:
+                    # audited before the state changes: if the record cannot be
+                    # written, nothing is applied and the request stays pending
+                    self.audit.record(at=self.clock(), action="staff.change.apply_intent",
+                                      decision=ALLOW, code="OK", realm=Realm.STAFF.value,
+                                      subject=caller.subject, tenant=None,
+                                      detail=self._change_detail(change, caller.subject))
+                    self._apply_change(change)
+                except BaseException as err:
+                    self.audit.record(at=self.clock(), action="staff.change.apply_failed",
+                                      decision=DENY,
+                                      code=err.code if isinstance(err, IdentityError) else "ERROR",
+                                      realm=Realm.STAFF.value, subject=caller.subject, tenant=None,
+                                      detail=f"change={change.change_id}")
+                    self.repo.transition_change(
+                        change_id, StaffChangeStatus.APPLYING,
+                        {"status": StaffChangeStatus.PENDING})
+                    raise
+                done = self.repo.transition_change(
+                    change_id, StaffChangeStatus.APPLYING,
+                    {"status": StaffChangeStatus.APPLIED, "approved_by": caller.subject})
+                if done is None:
+                    raise IdentityError("IDN-073")
+            self._notify(done, "applied")
+
+    def _link_group(self, start) -> tuple:
+        """All accounts of one person: links walked in both directions (a record that
+        lists this one counts too), transitively, and their verified channels. A linked
+        record that cannot be read fails closed."""
+        seen, channels, todo = set(), set(), [start]
+        while todo:
+            cur = todo.pop()
+            if cur in seen:
+                continue
+            row = self.repo.get_staff(cur) if isinstance(cur, str) and cur else None
+            if row is None:
+                raise IdentityError("IDN-071", "link_lookup_failed")
+            seen.add(cur)
+            channels.update(c.normalised() for c in row.verified_channels)
+            todo.extend(row.linked_staff_ids)
+            todo.extend(self.repo.staff_linking_to(cur))
+        return frozenset(seen), frozenset(channels)
+
+    def _same_person(self, x, y) -> bool:
+        """True when x and y may be one human: their link groups meet or share a
+        verified channel."""
+        if not y:
+            return False
+        (ids_x, ch_x), (ids_y, ch_y) = self._link_group(x), self._link_group(y)
+        return bool(ids_x & ids_y or ch_x & ch_y)
+
+    def _change_detail(self, c: StaffChange, approver) -> str:
+        """Structured audit detail: action, parties, requester, approver and, for a
+        founder change, the transition."""
+        parts = [f"action={c.action}", f"change={c.change_id}", f"staff_a={c.staff_a}"]
+        if c.action == "founder":
+            cur = self.repo.get_staff(c.staff_a)
+            parts.append(f"founder={bool(cur and cur.founder)}->{c.flag}")
+        else:
+            parts.append(f"staff_b={c.staff_b}")
+        parts += [f"requested_by={c.requested_by}", f"approved_by={approver}"]
+        return " ".join(parts)
+
+    def _apply_change(self, c: StaffChange) -> None:
+        # only the changed field, on the current rows: a concurrent revocation or
+        # other write is kept, never overwritten by a stale row
+        if c.action == "founder":
+            self.repo.set_staff_founder(c.staff_a, c.flag, AUDITED)
+            return
+        # both sides in one transaction: never a one-way link
+        self.repo.change_staff_link(c.staff_a, c.staff_b, c.action == "link", AUDITED)
+
+    def _validate_change(self, action, staff_a, staff_b, flag, requester) -> None:
+        if action not in STAFF_CHANGE_ACTIONS:
+            raise IdentityError("IDN-071", "unknown_action")
+        if action == "founder":
+            staff = self.repo.get_staff(staff_a) if isinstance(staff_a, str) else None
             if staff is None:
                 raise IdentityError("IDN-010")
-            self.repo.put_staff(replace(staff, session_version=staff.session_version + 1))
+            if (not isinstance(flag, bool) or self._same_person(requester, staff_a)
+                    or staff.kind is not PrincipalKind.HUMAN
+                    or (flag is True and not staff.active)):
+                raise IdentityError("IDN-071", "founder_target_not_allowed")
+            if flag is False and staff.founder and self._founder_ids() == (staff_a,):
+                raise IdentityError("IDN-071", "last_founder")
+            return
+        self._linkable(staff_a, staff_b)
+
+    def _notify(self, change: StaffChange, event: str) -> None:
+        founders = tuple(sorted(s for s in self._founder_ids()))
+        try:
+            if self.notifier is not None:
+                self.notifier({"event": event, "action": change.action,
+                               "change_id": change.change_id, "staff_a": change.staff_a,
+                               "staff_b": change.staff_b, "requested_by": change.requested_by,
+                               "approved_by": change.approved_by, "recipients": founders})
+        except Exception:
+            self.audit.record(at=self.clock(), action="staff.change.notify", decision=DENY,
+                              code="ERROR", realm=Realm.STAFF.value, subject=None, tenant=None,
+                              detail=change.change_id)
+
+    def _founder_ids(self):
+        return self.repo.founder_ids()
+
+    def _linkable(self, staff_a, staff_b):
+        a = self.repo.get_staff(staff_a) if isinstance(staff_a, str) else None
+        b = self.repo.get_staff(staff_b) if isinstance(staff_b, str) else None
+        if a is None or b is None:
+            raise IdentityError("IDN-010")
+        if (staff_a == staff_b or a.kind is not PrincipalKind.HUMAN
+                or b.kind is not PrincipalKind.HUMAN):
+            raise IdentityError("IDN-071", "link_target_not_allowed")
+        return a, b
+
+    def linked_staff_ids(self, staff_id) -> frozenset:
+        """What the review-queue host reads (Q-480). Unknown staff is IDN-010: the
+        caller treats that as no decision (fail closed)."""
+        staff = self.repo.get_staff(staff_id) if isinstance(staff_id, str) else None
+        if staff is None:
+            raise IdentityError("IDN-010")
+        return staff.linked_staff_ids
+
+    def is_founder(self, staff_id) -> bool:
+        staff = self.repo.get_staff(staff_id) if isinstance(staff_id, str) else None
+        return bool(staff is not None and staff.active and staff.founder is True)
+
+    def staff_for_channel(self, channel: Channel) -> tuple:
+        """Staff ids that hold this verified channel, active or not (Q-444): an input
+        to the review-queue conflict check. Internal call; the caller authorises.
+        Every lookup is audited (kind of channel and hit count, never the address)."""
+        kind = getattr(channel, "kind", None)
+        with self.decision("staff.channel_lookup", Realm.STAFF, None, None,
+                           f"channel={kind if isinstance(kind, str) else '-'}"):
+            if not isinstance(channel, Channel):
+                raise IdentityError("IDN-072")
+            return self.repo.staff_by_channel(channel.normalised())
+
+    def staff_sharing_channels_with_person(self, person_id) -> tuple:
+        with self.decision("staff.channel_lookup_person", Realm.STAFF, None, None,
+                           f"person={person_id if isinstance(person_id, str) else '-'}"):
+            person = self.repo.get_person(person_id) if isinstance(person_id, str) else None
+            if person is None:
+                raise IdentityError("IDN-010")
+            found = set()
+            for ch in person.verified_channels:
+                found.update(self.repo.staff_by_channel(ch.normalised()))
+            return tuple(sorted(found))

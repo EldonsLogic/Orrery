@@ -1,0 +1,62 @@
+name: Screen PR first-pass review
+
+# QA-025 (ADR-0076 item 22). Decides whether a web PR may be Tier 1. The only result that counts is
+# the job output and summary line `tier1=ok|no`. A PR is Tier 1 only when this job ran on its head
+# commit and reported tier1=ok; a green or missing check alone never makes a PR Tier 1.
+# Trust model, read before editing:
+# - On pull_request this workflow FILE is taken from the PR's merge commit, so a same-repo branch can
+#   change it. Any PR touching .github/workflows/ is Tier 3 and never Tier 1 (the path allow-list
+#   rejects it), so a changed copy of this file can never produce tier1=ok for its own PR.
+# - The reviewer SCRIPT is read from the base commit with `git show` into $RUNNER_TEMP (outside the PR
+#   tree) and run with `python3 -I`, so PR code in the tree is never executed.
+# - Deterministic checks only: no model call, no secret, no network access and no Environment.
+#   tier1=ok means the PR is screen-only and every deterministic check passed.
+# - The non-screen case exits 0 with tier1=no: merge tooling must read the tier1 output for the head
+#   SHA (tier1_sha), never the check colour.
+on:
+  pull_request:
+    paths:
+      - "web/**"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: screen-pr-review-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  first-pass:
+    name: screen-pr-first-pass
+    runs-on: ubuntu-latest
+    outputs:
+      tier1: ${{ steps.review.outputs.tier1 }}
+      tier1_sha: ${{ steps.review.outputs.tier1_sha }}
+    steps:
+      - name: Checkout PR (merge commit, full history)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Run first-pass review (script from the base commit)
+        id: review
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          script="$RUNNER_TEMP/review.py"
+          if ! git show "$BASE_SHA":scripts/screen_pr_review.py > "$script" 2>/dev/null; then
+            echo "tier1=no" >> "$GITHUB_OUTPUT"
+            printf '## QA-025 first-pass review\n\n**tier1=no**: scripts/screen_pr_review.py is not on the base commit.\n' >> "$GITHUB_STEP_SUMMARY"
+            echo "::error::scripts/screen_pr_review.py is not on the base commit; tier1=no"
+            exit 1
+          fi
+          rc=0
+          python3 -I "$script" --base "$BASE_SHA" --head "$HEAD_SHA" --repo-dir "$GITHUB_WORKSPACE" || rc=$?
+          if ! grep -q '^tier1=' "$GITHUB_OUTPUT"; then
+            echo "tier1=no" >> "$GITHUB_OUTPUT"
+            echo "**tier1=no**: the review script ended without a result." >> "$GITHUB_STEP_SUMMARY"
+            [ "$rc" -ne 0 ] || rc=1
+          fi
+          exit "$rc"

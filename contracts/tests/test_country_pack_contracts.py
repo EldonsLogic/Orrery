@@ -18,7 +18,7 @@ from jsonschema import Draft202012Validator
 from referencing import Registry, Resource
 
 C = Path(__file__).resolve().parent.parent
-KINDS = ("record", "index", "pin", "change-record")
+KINDS = ("record", "index", "pin", "change-record", "registry-row", "floor")
 
 
 def _registry():
@@ -212,3 +212,292 @@ def test_trailing_newline_refused_for_digest_and_id():
     rec = _dev_record()
     rec["packId"] = rec["packId"] + "\n"
     assert not validator("record").is_valid(rec)
+
+
+# CMP-047: pin-side fields owned by the control plane (registry row, floor). Reference rules for CMP-053/054.
+def row_rule_errors(row, pin=None, old=None, floor=None):
+    """Registry row rules (contract 0.5.0 assumption 14): current pin match, repo pin only off production,
+    rowSeq +1, pinSeq never down or cleared on production, siteClass change by staff, a move to production needs a store pin,
+    the pin was taken at or above the floor, a cohort change (or a first canary row) carries scheduleRef, tenant and
+    country never change, and a production row never leaves production."""
+    errs = []
+    if (old is None and row["rowSeq"] == 1 and row["cohort"] == "canary") or (
+            old is not None and row["cohort"] != old["cohort"]):
+        if "scheduleRef" not in row:
+            errs.append("cohort_change_needs_schedule")   # the CMP-038 schedule that moved the cohort (item 4)
+    if old is not None:
+        if (row["tenantId"], row["countryCode"]) != (old["tenantId"], old["countryCode"]):
+            errs.append("row_identity_changed")
+        if old["siteClass"] == "production" and row["siteClass"] != "production":
+            errs.append("production_site_class_locked")   # a downgrade would allow an unsigned repo pin (item 2)
+        if row["rowSeq"] != old["rowSeq"] + 1:
+            errs.append("row_seq_not_plus_one")
+        if "pinSeq" in old and "pinSeq" not in row and (old["siteClass"] == "production" or row["siteClass"] == "production"):
+            errs.append("pin_seq_cleared")
+        if "pinSeq" in old and "pinSeq" in row and row["pinSeq"] < old["pinSeq"]:
+            errs.append("pin_seq_lowered")
+        if row["siteClass"] != old["siteClass"] and row["changedBy"]["actorKind"] != "staff":
+            errs.append("site_class_change_needs_staff")
+    moved_to_production = old is not None and old["siteClass"] != "production" and row["siteClass"] == "production"
+    if moved_to_production and "pinSeq" not in row:
+        errs.append("production_needs_store_pin")   # a new production row may wait for its first pin (pin_missing)
+    if "pinSeq" not in row:
+        return errs
+    if pin is None or pin["pinSeq"] != row["pinSeq"] or pin["countryCode"] != row["countryCode"] \
+            or pin["tenantId"] != row["tenantId"]:
+        errs.append("row_pin_mismatch")
+        return errs
+    if pin["source"] == "repo" and row["siteClass"] == "production":
+        errs.append("unsigned_repo_pack")
+    if row["siteClass"] == "production" and pin["source"] != "store":
+        errs.append("production_needs_store_pin")
+    if floor is not None and pin["source"] == "store" and pin["indexSeqAtPin"] < floor["minIndexSeq"]:
+        errs.append("pin_below_floor")
+    return errs
+
+
+def floor_rule_errors(old, new, newest_index_seq, store_index_digest=None):
+    """Floor rules: same country and key env, first row floorSeq 1, +1 per change, never lowers, same minIndexSeq
+    needs the same indexDigest (no equivocation), never above the newest index the store holds."""
+    errs = []
+    if old is None:
+        if new["floorSeq"] != 1:
+            errs.append("floor_seq_not_one_on_first")
+    else:
+        if (old["countryCode"], old["keyEnv"]) != (new["countryCode"], new["keyEnv"]):
+            errs.append("floor_identity_changed")
+        if new["minIndexSeq"] < old["minIndexSeq"]:
+            errs.append("floor_lowered")
+        if new["minIndexSeq"] == old["minIndexSeq"] and new["indexDigest"] != old["indexDigest"]:
+            errs.append("floor_equivocation")
+        if new["floorSeq"] != old["floorSeq"] + 1:
+            errs.append("floor_seq_not_plus_one")
+    if new["minIndexSeq"] > newest_index_seq:
+        errs.append("floor_above_newest_index")
+    if store_index_digest is not None and new["indexDigest"] != store_index_digest:
+        errs.append("floor_digest_mismatch")             # write time: the digest of the store's index at minIndexSeq
+    return errs
+
+
+PIN_SOURCE_KEYS = {"siteClass", "pin", "minIndexSeq", "indexDigest", "cohort"}
+
+
+def pin_source_result_errors(result):
+    """PinSource result shape (ADR-0071 1.10, 3.1 as amended by Q-755): exactly {siteClass, pin, minIndexSeq,
+    indexDigest, cohort}. A store-pinned load with a missing or malformed floor value refuses registry_unavailable
+    (fail closed; the loader never defaults minIndexSeq or indexDigest)."""
+    errs = []
+    if not isinstance(result, dict) or set(result) != PIN_SOURCE_KEYS:
+        return ["registry_unavailable"]
+    if not isinstance(result["minIndexSeq"], int) or isinstance(result["minIndexSeq"], bool) or result["minIndexSeq"] < 1:
+        errs.append("registry_unavailable")
+    d = result["indexDigest"]
+    if not (isinstance(d, str) and len(d) == 71 and d.startswith("sha256:")
+            and all(c in "0123456789abcdef" for c in d[7:])):
+        errs.append("registry_unavailable")
+    return errs
+
+
+def loader_floor_errors(result, verified_index_digests, high_water=0):
+    """Loader-side check of the floor (reference for CMP-043/CMP-044). verified_index_digests maps indexSeq to the
+    digest of the payload of each index the loader itself verified on the signed chain; high_water is its verified
+    high-water indexSeq (0 on a seed). When minIndexSeq is at or above high_water (always on a seed) the loader walks
+    predecessorDigest from the latest index down to minIndexSeq and must hold that index: if not, index_chain_broken.
+    Below high_water its own compare-and-set chain is the anchor and the compare runs only if it holds the index.
+    A different digest at minIndexSeq is index_equivocation. A missing PinSource value fails closed first."""
+    errs = pin_source_result_errors(result)
+    if errs:
+        return errs
+    seen = verified_index_digests.get(result["minIndexSeq"])
+    if seen is None:
+        if result["minIndexSeq"] >= high_water:
+            errs.append("index_chain_broken")
+    elif seen != result["indexDigest"]:
+        errs.append("index_equivocation")
+    return errs
+
+
+def test_row_names_current_pin_only():
+    row = load(C / "examples" / "country-pack-registry-row-sa-production-canary.json")
+    pin = load(C / "examples" / "country-pack-pin-store-upgrade.json")
+    assert row_rule_errors(row, pin) == []
+    assert row_rule_errors({k: v for k, v in dict(row, siteClass="sandbox").items() if k != "pinSeq"}) == []
+    assert "row_pin_mismatch" in row_rule_errors(row, dict(pin, pinSeq=3))
+    assert "row_pin_mismatch" in row_rule_errors(row, dict(pin, tenantId="tenant-other"))
+    assert "row_pin_mismatch" in row_rule_errors(row, None)
+
+
+def test_repo_pin_on_production_row_refused_but_fine_in_sandbox():
+    pin = load(C / "examples" / "country-pack-pin-repo-sandbox.json")
+    row = dict(load(C / "examples" / "country-pack-registry-row-sa-sandbox-general.json"),
+               tenantId=pin["tenantId"], countryCode=pin["countryCode"], pinSeq=pin["pinSeq"])
+    assert row_rule_errors(row, pin) == []
+    assert "unsigned_repo_pack" in row_rule_errors(dict(row, siteClass="production"), pin)
+
+
+def test_floor_never_lowers_and_steps_by_one():
+    old = load(C / "examples" / "country-pack-floor-sa-production.json")
+    ok = dict(old, minIndexSeq=4, floorSeq=old["floorSeq"] + 1)
+    assert floor_rule_errors(old, ok, 4) == []
+    assert floor_rule_errors(None, dict(old, floorSeq=1), 3) == []
+    assert "floor_lowered" in floor_rule_errors(ok, dict(old, floorSeq=ok["floorSeq"] + 1), 4)
+    assert "floor_seq_not_plus_one" in floor_rule_errors(old, dict(ok, floorSeq=old["floorSeq"] + 2), 4)
+    assert "floor_above_newest_index" in floor_rule_errors(old, ok, 3)
+
+
+def test_caller_cohort_and_floor_are_not_pin_fields():
+    # The pin refuses the registry-owned fields (assumption 13 and 14): they live on the row and the floor.
+    pin = load(C / "examples" / "country-pack-pin-store-upgrade.json")
+    for k, v in (("cohort", "canary"), ("minIndexSeq", 3), ("siteClass", "production")):
+        assert not validator("pin").is_valid(dict(pin, **{k: v}))
+
+
+def test_floor_first_row_and_identity_and_equivocation():
+    old = load(C / "examples" / "country-pack-floor-sa-production.json")
+    assert "floor_seq_not_one_on_first" in floor_rule_errors(None, old, 3)  # example has floorSeq 3
+    nxt = dict(old, floorSeq=old["floorSeq"] + 1)
+    assert floor_rule_errors(old, nxt, 3) == []  # same minIndexSeq, same digest
+    assert "floor_equivocation" in floor_rule_errors(old, dict(nxt, indexDigest="sha256:" + "b" * 64), 3)
+    assert "floor_identity_changed" in floor_rule_errors(old, dict(nxt, keyEnv="staging"), 3)
+    assert "floor_identity_changed" in floor_rule_errors(old, dict(nxt, countryCode="AE"), 3)
+
+
+def test_row_seq_pin_seq_site_class_and_production_rules():
+    row = load(C / "examples" / "country-pack-registry-row-sa-production-canary.json")
+    pin = load(C / "examples" / "country-pack-pin-store-upgrade.json")
+    old = dict(row, rowSeq=row["rowSeq"] - 1) if row["rowSeq"] > 1 else None
+    if old is not None:
+        assert row_rule_errors(row, pin, old) == []
+        assert "row_seq_not_plus_one" in row_rule_errors(dict(row, rowSeq=row["rowSeq"] + 1), pin, old)
+    old = dict(row, rowSeq=row["rowSeq"] - 1 if row["rowSeq"] > 1 else 1)
+    row2 = dict(row, rowSeq=old["rowSeq"] + 1)
+    assert "pin_seq_lowered" in row_rule_errors(dict(row2, pinSeq=pin["pinSeq"] - 1), dict(pin, pinSeq=pin["pinSeq"] - 1), dict(old, pinSeq=pin["pinSeq"]))
+    no_pin = {k: v for k, v in row2.items() if k != "pinSeq"}
+    assert "pin_seq_cleared" in row_rule_errors(no_pin, None, dict(old, pinSeq=pin["pinSeq"]))
+    assert row_rule_errors(no_pin, None, None) == []          # new production row before its first pin (item 5)
+    assert "production_needs_store_pin" in row_rule_errors(no_pin, None, dict(old, siteClass="test", pinSeq=pin["pinSeq"]))
+    staffless = dict(row2, siteClass="test", changedBy=dict(row["changedBy"], actorKind="service"))
+    assert "site_class_change_needs_staff" in row_rule_errors(staffless, pin, dict(old, pinSeq=pin["pinSeq"]))
+    repo = load(C / "examples" / "country-pack-pin-repo-sandbox.json")
+    prod_repo_row = dict(row2, tenantId=repo["tenantId"], countryCode=repo["countryCode"], pinSeq=repo["pinSeq"])
+    assert "production_needs_store_pin" in row_rule_errors(prod_repo_row, repo)
+
+
+def test_pin_at_or_above_floor():
+    row = load(C / "examples" / "country-pack-registry-row-sa-production-canary.json")
+    pin = load(C / "examples" / "country-pack-pin-store-upgrade.json")
+    floor = load(C / "examples" / "country-pack-floor-sa-production.json")
+    assert "pin_below_floor" not in row_rule_errors(row, pin, None, dict(floor, minIndexSeq=pin["indexSeqAtPin"]))
+    assert "pin_below_floor" in row_rule_errors(row, pin, None, dict(floor, minIndexSeq=pin["indexSeqAtPin"] + 1))
+
+
+def test_tenant_actor_and_pin_side_fields_refused_by_schemas():
+    row = load(C / "examples" / "country-pack-registry-row-sa-production-canary.json")
+    floor = load(C / "examples" / "country-pack-floor-sa-production.json")
+    pin = load(C / "examples" / "country-pack-pin-store-upgrade.json")
+    for doc, kind in ((row, "registry-row"), (floor, "floor")):
+        for actor in ("member", "tenant"):
+            bad = copy.deepcopy(doc)
+            bad["changedBy"]["actorKind"] = actor
+            assert not validator(kind).is_valid(bad)
+    for k in ("rowSeq", "floorSeq"):
+        assert not validator("pin").is_valid(dict(pin, **{k: 1}))
+
+
+def test_check_contracts_script_covers_new_example_globs():
+    src = (C.parent / "scripts" / "check_contracts.py").read_text(encoding="utf-8")
+    for kind in ("change-record", "registry-row", "floor"):
+        assert f"examples/country-pack-{kind}-*.json" in src
+        assert f"examples/invalid/country-pack-{kind}-*.json" in src
+
+
+def _pin_source(floor):
+    return {"siteClass": "production", "pin": {}, "cohort": "general",
+            "minIndexSeq": floor["minIndexSeq"], "indexDigest": floor["indexDigest"]}
+
+
+def test_pin_source_returns_floor_index_digest_and_loader_refuses_equivocation():
+    floor = load(C / "examples" / "country-pack-floor-sa-production.json")
+    res = _pin_source(floor)
+    chain = {floor["minIndexSeq"]: floor["indexDigest"], floor["minIndexSeq"] + 1: "sha256:" + "c" * 64}
+    assert loader_floor_errors(res, chain) == []
+    # the store's index at the floor differs from the registry's digest
+    assert loader_floor_errors(res, {floor["minIndexSeq"]: "sha256:" + "b" * 64}) == ["index_equivocation"]
+
+
+def test_pin_source_missing_or_bad_floor_values_fail_closed():
+    floor = load(C / "examples" / "country-pack-floor-sa-production.json")
+    res = _pin_source(floor)
+    for bad in ({k: v for k, v in res.items() if k != "indexDigest"},
+                dict(res, indexDigest="sha256:xyz"), dict(res, indexDigest=None),
+                dict(res, minIndexSeq=0), dict(res, minIndexSeq=True),
+                dict(res, extra=1), None, {}):
+        assert loader_floor_errors(bad, {}) == ["registry_unavailable"] or \
+            loader_floor_errors(bad, {}) == ["registry_unavailable"] * 2
+
+
+def test_floor_documents_say_pin_source_returns_index_digest():
+    floor_schema = json.loads((C / "country-pack-floor.schema.json").read_text(encoding="utf-8"))
+    rules = " ".join(floor_schema["x-validator-rules"])
+    assert "PinSource returns minIndexSeq and indexDigest" in rules and "index_equivocation" in rules
+    doc = (C / "country-pack-store.md").read_text(encoding="utf-8")
+    assert "`{siteClass, pin, minIndexSeq, indexDigest, cohort}`" in doc
+    assert "Open for review: whether `PinSource` should also return" not in doc
+
+
+def test_new_production_row_without_pin_is_allowed_and_loader_refuses_pin_missing():
+    # #490 line-by-line item 5: the no-pin example is a valid onboarding row; only a move to production needs a pin.
+    row = load(C / "examples" / "country-pack-registry-row-sa-no-pin.json")
+    assert validator("registry-row").is_valid(row)
+    assert row_rule_errors(row) == []
+    moved_from = dict(row, siteClass="sandbox", rowSeq=row["rowSeq"])
+    moved = dict(row, rowSeq=row["rowSeq"] + 1, changedBy=dict(row["changedBy"], actorKind="staff"))
+    assert "production_needs_store_pin" in row_rule_errors(moved, None, moved_from)
+
+
+
+def test_loader_floor_compare_mandatory_at_or_above_high_water():
+    # #490 line-by-line item 3 (Fable): at or above the high-water mark (and on a seed, high-water 0) the loader must
+    # hold the floor index on its walked chain; a missing digest there is index_chain_broken. Below it, the loader's
+    # own compare-and-set chain is the anchor.
+    floor = load(C / "examples" / "country-pack-floor-sa-production.json")
+    res, m = _pin_source(floor), floor["minIndexSeq"]
+    higher = {m + 1: "sha256:" + "c" * 64}
+    assert loader_floor_errors(res, higher, high_water=0) == ["index_chain_broken"]          # seed, latest > floor
+    assert loader_floor_errors(res, higher, high_water=m) == ["index_chain_broken"]
+    assert loader_floor_errors(res, higher, high_water=m + 1) == []                          # floor below high-water
+    assert loader_floor_errors(res, {m: floor["indexDigest"]}, high_water=0) == []
+    assert loader_floor_errors(res, {m: "sha256:" + "b" * 64}, high_water=m + 5) == ["index_equivocation"]
+
+
+def test_floor_write_digest_must_match_store_index():
+    old = load(C / "examples" / "country-pack-floor-sa-production.json")
+    new = dict(old, minIndexSeq=4, floorSeq=old["floorSeq"] + 1)
+    assert floor_rule_errors(old, new, 4, store_index_digest=new["indexDigest"]) == []
+    assert "floor_digest_mismatch" in floor_rule_errors(old, new, 4, store_index_digest="sha256:" + "d" * 64)
+
+
+def test_cohort_change_or_first_canary_row_needs_schedule_ref():
+    # #490 line-by-line item 4 (Fable, option B): optional scheduleRef on the row.
+    row = load(C / "examples" / "country-pack-registry-row-sa-production-canary.json")
+    pin = load(C / "examples" / "country-pack-pin-store-upgrade.json")
+    old = dict(row, rowSeq=row["rowSeq"] - 1, cohort="general")
+    assert "cohort_change_needs_schedule" in row_rule_errors(row, pin, old)
+    assert row_rule_errors(dict(row, scheduleRef="sched:01JD00000000000000000000SC"), pin, old) == []
+    assert validator("registry-row").is_valid(dict(row, scheduleRef="sched:01JD00000000000000000000SC"))
+    first = load(C / "examples" / "country-pack-registry-row-sa-no-pin.json")
+    assert first["rowSeq"] == 1 and first["cohort"] == "canary" and "scheduleRef" in first
+    assert "cohort_change_needs_schedule" in row_rule_errors({k: v for k, v in first.items() if k != "scheduleRef"})
+
+
+def test_production_row_never_changes_site_class_or_identity():
+    # #490 line-by-line item 2 (Fable): a downgrade from production would allow an unsigned repo pin.
+    row = load(C / "examples" / "country-pack-registry-row-sa-production-canary.json")
+    pin = load(C / "examples" / "country-pack-pin-store-upgrade.json")
+    old = dict(row, rowSeq=row["rowSeq"] - 1)
+    staff = dict(row["changedBy"], actorKind="staff")
+    assert "production_site_class_locked" in row_rule_errors(dict(row, siteClass="test", changedBy=staff), pin, old)
+    assert "row_identity_changed" in row_rule_errors(dict(row, tenantId="tenant-other"), None, old)
+    assert "row_identity_changed" in row_rule_errors(dict(row, countryCode="AE"), None, old)
+    rules = " ".join(load(C / "country-pack-registry-row.schema.json")["x-validator-rules"])
+    assert "never changes siteClass" in rules and "tenantId and countryCode" in rules

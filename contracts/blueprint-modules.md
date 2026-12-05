@@ -41,5 +41,5 @@ Core CRM records plus framework records (Contact, Event, ToDo, Communication) (A
 Metrics: `crm.pipeline_value`, `crm.weighted_pipeline_value`, `crm.win_rate`, `crm.stage_conversion`, `crm.leads_by_source`, `crm.lost_by_reason`, `crm.activities_due`
 
 ## Changelog
-- 0.6.0 (BPL-081): role `isAdmin` description also covers tenant memory admin with company scope (ADR-0095); additive, no shape change, modules unchanged
+- 0.6.0 (BPL-081): role `isAdmin` description also covers tenant memory admin with company scope (ADR-0095); grants a power to existing company-scoped `isAdmin: true` roles, no shape change, modules unchanged
 - 0.5.0 (BPL-052): optional `modules` with `crm` (an empty `modules` is refused); shared `moduleRoles` and `moduleOption`; `x-module-shared-concepts` for concepts another component may implement (#395 review). Additive: every 0.4.0 Blueprint stays valid; `meta.schemaVersion` stays `0.1.0` (Q-141).

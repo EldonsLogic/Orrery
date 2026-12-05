@@ -48,7 +48,7 @@ ADR = C.parent / "docs" / "decisions" / "ADR-0095-blueprint-0-6-0-isadmin-covers
 
 def test_adr_records_the_change():
     text = ADR.read_text(encoding="utf-8")
-    assert "BPL-081" in text and "BPL-070" not in text
+    assert "BPL-081" in text and STALE not in text
     assert re.search(r"0\.5\.0.*0\.6\.0", text, re.S) and "ADR-0091" in text and "Q-791" in text
 
 
@@ -56,9 +56,24 @@ def test_adr_names_the_scope_guard_owner_wording_row_and_link():
     text = ADR.read_text(encoding="utf-8")
     assert "OPR-023" in text and "branch-scoped" in text and "scope.type" in text
     assert "BPL-082" in text and "owner approval" in text.lower()
-    assert "pull/532" in text
+    assert re.search(r"github\.com/EldonsLogic/Orrery/pull/\d+", text)
+    assert "OPR-028" in text
+
+
+STALE = "BPL" + "-070"  # the old row id; it is now the diffHash row
 
 
 def test_no_stale_row_id_in_this_change():
-    assert "BPL-070" not in ROLE["description"]
-    assert "BPL-070" not in (C / "blueprint-modules.md").read_text(encoding="utf-8")
+    assert STALE not in ROLE["description"]
+    assert STALE not in (C / "blueprint-modules.md").read_text(encoding="utf-8")
+
+
+def test_changelog_says_it_grants_a_power():
+    line = next(l for l in (C / "blueprint-modules.md").read_text(encoding="utf-8").splitlines() if "0.6.0 (BPL-081)" in l)
+    assert "grants a power" in line and "additive" not in line
+
+
+def test_guard_row_in_plan():
+    plan = (C.parent / "docs" / "PLAN.md").read_text(encoding="utf-8")
+    row = next(l for l in plan.splitlines() if l.startswith("| OPR-028 "))
+    assert "scope.type" in row and "company" in row and "BPL-081" in row and row.rstrip().endswith("| eldon | todo |")

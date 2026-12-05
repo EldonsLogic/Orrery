@@ -64,7 +64,7 @@ export function AppShell({ children, brand }: { children: ReactNode; brand?: Rea
   useEffect(() => {
     const vv = window.visualViewport;
     if (!vv) return;
-    const onVv = () => setKeyboard(keyboardOpen(window.innerHeight, vv.height));
+    const onVv = () => setKeyboard(keyboardOpen(window.innerHeight, vv.height, vv.scale));
     vv.addEventListener('resize', onVv);
     return () => vv.removeEventListener('resize', onVv);
   }, []);

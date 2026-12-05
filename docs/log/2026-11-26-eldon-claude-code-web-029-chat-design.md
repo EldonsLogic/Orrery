@@ -42,3 +42,7 @@ WEB-029 follow-ups: the AG-UI mapper (WEB-026) must emit `sources` from the serv
 - Composer focus: one 2px ring over the field's own border.
 - Open question renumbered Q-681 (Q-629 is the partner's in #335).
 - Screenshots: chat at 375/768/1024/1440, EN and AR, light and dark (round 4); no horizontal overflow.
+
+## Review fixes (2026-12-05)
+- Chat page height uses --shell-bar-offset, set on the shell root (0rem fallback so the per-file CSS-variable check passes); was the stale --topbar-height.
+- Pinch-zoom no longer counts as the keyboard: keyboardOpen takes the visual viewport scale (dock.test.ts case added).

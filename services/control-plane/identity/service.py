@@ -484,10 +484,21 @@ class IdentityService:
                     raise IdentityError("IDN-073")
             self._notify(done, "applied")
 
+    def _link_group(self, start) -> frozenset:
+        """All accounts of one person: transitive closure over links (stored symmetric)."""
+        seen, todo = set(), [start]
+        while todo:
+            cur = todo.pop()
+            if not cur or cur in seen:
+                continue
+            seen.add(cur)
+            row = self.repo.get_staff(cur)
+            if row is not None:
+                todo.extend(row.linked_staff_ids)
+        return frozenset(seen)
+
     def _same_person(self, x, y) -> bool:
-        sx, sy = self.repo.get_staff(x), self.repo.get_staff(y) if y else None
-        return bool(sx is not None and sy is not None
-                    and (y in sx.linked_staff_ids or x in sy.linked_staff_ids))
+        return bool(y) and y in self._link_group(x)
 
     def _apply_change(self, c: StaffChange) -> None:
         a = self.repo.get_staff(c.staff_a)
@@ -501,7 +512,7 @@ class IdentityService:
             ids = (a.linked_staff_ids - {b.staff_id}, b.linked_staff_ids - {a.staff_id})
         # both sides in one transaction: never a one-way link
         self.repo.put_staff_pair(replace(a, linked_staff_ids=ids[0]),
-                                 replace(b, linked_staff_ids=ids[1]))
+                                 replace(b, linked_staff_ids=ids[1]), AUDITED)
 
     def _validate_change(self, action, staff_a, staff_b, flag, requester) -> None:
         if action not in STAFF_CHANGE_ACTIONS:

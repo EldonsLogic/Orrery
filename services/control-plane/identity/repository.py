@@ -74,7 +74,20 @@ class Repository(ABC):
             raise IdentityError("IDN-071", "inactive_founder")  # no founder flag on an inactive row
         self._store_staff(staff)
 
-    def put_staff_pair(self, first: StaffIdentity, second: StaffIdentity) -> None:
+    def put_staff_pair(self, first: StaffIdentity, second: StaffIdentity, authority) -> None:
+        if authority is not AUDITED:
+            raise IdentityError("IDN-071", "repository_restricted_field")
+        # a link is symmetric: each side lists the other or neither does, and nothing
+        # else in either link set changes
+        cur_a, cur_b = self.get_staff(first.staff_id), self.get_staff(second.staff_id)
+        if (cur_a is None or cur_b is None
+                or (second.staff_id in first.linked_staff_ids)
+                != (first.staff_id in second.linked_staff_ids)
+                or first.linked_staff_ids - {second.staff_id}
+                != cur_a.linked_staff_ids - {second.staff_id}
+                or second.linked_staff_ids - {first.staff_id}
+                != cur_b.linked_staff_ids - {first.staff_id}):
+            raise IdentityError("IDN-071", "repository_restricted_field")
         for new in (first, second):
             cur = self.get_staff(new.staff_id)
             if (cur is None or cur.kind is not new.kind or cur.founder != new.founder

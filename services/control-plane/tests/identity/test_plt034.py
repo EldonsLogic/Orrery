@@ -335,12 +335,13 @@ def test_notifier_failure_does_not_block_the_change(w):
 # -- repository guards -----------------------------------------------
 def test_repository_refuses_kind_and_founder_changes_outside_the_service(w):
     staff(w, "s-2")
+    staff(w, "s-3")
     cur = w.repo.get_staff("s-2")
     for changed in (dataclasses.replace(cur, kind=PrincipalKind.SERVICE),
                     dataclasses.replace(cur, founder=True)):
         assert code(lambda: w.repo.put_staff(changed)) == "IDN-071"
         assert code(lambda: w.repo.put_staff_audited(changed, object())) == "IDN-071"
-        assert code(lambda: w.repo.put_staff_pair(changed, w.repo.get_staff("s-3"))) == "IDN-071"
+        assert code(lambda: w.repo.put_staff_pair(changed, w.repo.get_staff("s-3"), AUDITED)) == "IDN-071"
     assert code(lambda: w.repo.put_staff(StaffIdentity("s-new", "x", founder=True))) == "IDN-071"
     assert w.repo.get_staff("s-2") == cur
     w.repo.put_staff(dataclasses.replace(cur, display_name="renamed"))  # other fields are fine
@@ -429,7 +430,7 @@ def test_failed_apply_does_not_spend_the_request_or_audit_a_deny_for_applied(w):
     cid = w.idn.request_staff_link(admin, "s-2", "s-3")
     real = w.idn.repo.put_staff_pair
 
-    def boom(a, b):
+    def boom(a, b, auth):
         raise RuntimeError("store down")
 
     w.idn.repo.put_staff_pair = boom
@@ -473,7 +474,7 @@ def test_repository_refuses_workload_id_change_outside_audited_path(w):
     cur = w.repo.get_staff("svc-1")
     changed = dataclasses.replace(cur, workload_id="wl-other")
     assert code(lambda: w.repo.put_staff(changed)) == "IDN-071"
-    assert code(lambda: w.repo.put_staff_pair(changed, w.repo.get_staff("s-1"))) == "IDN-071"
+    assert code(lambda: w.repo.put_staff_pair(changed, w.repo.get_staff("s-1"), AUDITED)) == "IDN-071"
     assert w.repo.get_staff("svc-1") == cur
     w.repo.put_staff_audited(changed, AUDITED)
     assert w.repo.get_staff("svc-1").workload_id == "wl-other"
@@ -523,7 +524,7 @@ def test_failed_apply_reverts_applying_to_pending(w):
     admin = admin_world(w)
     cid = w.idn.request_staff_link(admin, "s-2", "s-3")
     real = w.repo.put_staff_pair
-    w.repo.put_staff_pair = lambda a, b: (_ for _ in ()).throw(RuntimeError("down"))
+    w.repo.put_staff_pair = lambda a, b, auth: (_ for _ in ()).throw(RuntimeError("down"))
     with pytest.raises(Exception):
         w.idn.approve_staff_change(second_admin(w), cid)
     w.repo.put_staff_pair = real
@@ -540,10 +541,10 @@ def test_concurrent_approvals_apply_once(w):
                                "s-admin3": frozenset({"platform_admin"})})
     real, calls, gate = w.repo.put_staff_pair, [], threading.Event()
 
-    def slow(a, b):
+    def slow(a, b, auth):
         calls.append(1)
         gate.wait(0.3)
-        real(a, b)
+        real(a, b, auth)
 
     w.repo.put_staff_pair = slow
     results = []
@@ -596,8 +597,9 @@ def test_concurrent_unfounds_never_leave_zero_founders(w):
 def _same_person(w, a, b):
     """Link two staff accounts directly in the store (test setup only)."""
     w.repo.put_staff_pair(
-        dataclasses.replace(w.repo.get_staff(a), linked_staff_ids=frozenset({b})),
-        dataclasses.replace(w.repo.get_staff(b), linked_staff_ids=frozenset({a})))
+        dataclasses.replace(w.repo.get_staff(a), linked_staff_ids=w.repo.get_staff(a).linked_staff_ids | {b}),
+        dataclasses.replace(w.repo.get_staff(b),
+                            linked_staff_ids=w.repo.get_staff(b).linked_staff_ids | {a}), AUDITED)
 
 
 def _third_admin(w):
@@ -647,7 +649,7 @@ def test_put_staff_refuses_direct_link_and_active_changes(w):
                     dataclasses.replace(cur, active=False)):
         assert code(lambda: w.repo.put_staff(changed)) == "IDN-071"
     assert code(lambda: w.repo.put_staff_pair(
-        dataclasses.replace(cur, active=False), w.repo.get_staff("s-3"))) == "IDN-071"
+        dataclasses.replace(cur, active=False), w.repo.get_staff("s-3"), AUDITED)) == "IDN-071"
     assert code(lambda: w.repo.put_staff(
         StaffIdentity("s-new", "x", linked_staff_ids=frozenset({"s-3"})))) == "IDN-071"
     assert w.repo.get_staff("s-2") == cur
@@ -673,3 +675,28 @@ def test_support_entry_points_refuse_a_service_token(w):
     assert code(lambda: w.support.request(svc, "t-a", "why", frozenset({"read:invoices"}),
                                           60)) == "IDN-070"
     assert code(lambda: w.support.check_access(svc, "g", "t-a", "read:invoices")) == "IDN-070"
+
+
+def test_put_staff_pair_needs_marker_and_symmetric_link(w):
+    staff(w, "s-2")
+    staff(w, "s-3")
+    a, b = w.repo.get_staff("s-2"), w.repo.get_staff("s-3")
+    la = dataclasses.replace(a, linked_staff_ids=frozenset({"s-3"}))
+    lb = dataclasses.replace(b, linked_staff_ids=frozenset({"s-2"}))
+    assert code(lambda: w.repo.put_staff_pair(la, lb, object())) == "IDN-071"
+    assert code(lambda: w.repo.put_staff_pair(la, b, AUDITED)) == "IDN-071"  # one-way
+    assert code(lambda: w.repo.put_staff_pair(a, lb, AUDITED)) == "IDN-071"  # one-way
+    assert w.repo.get_staff("s-2") == a and w.repo.get_staff("s-3") == b
+    w.repo.put_staff_pair(la, lb, AUDITED)
+    assert w.repo.get_staff("s-2") == la
+
+
+def test_transitive_link_chain_blocks_approver(w):
+    admin = admin_world(w)
+    third = _third_admin(w)
+    staff(w, "s-x")
+    _same_person(w, "s-admin", "s-x")
+    _same_person(w, "s-x", "s-admin2")
+    cid = w.idn.request_staff_link(admin, "s-2", "s-3")
+    assert code(lambda: w.idn.approve_staff_change(second_admin(w), cid)) == "IDN-071"
+    w.idn.approve_staff_change(third, cid)

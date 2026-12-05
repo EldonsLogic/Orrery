@@ -126,4 +126,15 @@ seen = []
 T.build_tenant_icons("\u00dfeta", PRIMARY, glyph=spy)
 assert seen[-1] == "S" and len(seen[-1]) == 1, seen
 
+# 16. Arc sampling budget is enforced inside the sampler, on the effective radius, so none of these costs real time
+import time
+rects = '<svg viewBox="0 0 100 100">' + '<rect x="0" y="0" width="9000" height="9000" rx="4500" fill="#000"/>' * 200 + '</svg>'
+bigr = '<svg viewBox="0 0 100 100"><path d="M-10000 0' + " A 1 1 0 0 1 10000 0 A 1 1 0 0 1 -10000 0" * 30 + ' Z" fill="#000"/></svg>'   # declared radius 1, effective 10000
+manyarcs = '<svg viewBox="0 0 100 100"><path d="M0 0' + " A 1000 1000 0 1 1 1 1 A 1000 1000 0 1 1 0 0" * 300 + ' Z" fill="#000"/></svg>'
+for bad in (rects, bigr, manyarcs):
+    t0 = time.time()
+    assert T._mark_polys(bad) is None, bad[:60]
+    assert time.time() - t0 < 0.5, ("budget too slow", bad[:60], time.time() - t0)
+assert T.B.arc_points.__module__ == "build_icons" and T._mark_polys(SQUARE_MARK), "sampler restored after a refusal"
+
 print("all tenant icon tests passed")

@@ -17,7 +17,7 @@ Output (name -> bytes): favicon.ico (16, 32, 48), apple-touch-icon.png 180, icon
 
   python3 tools/build_tenant_icons.py --name "Nile Foods" --primary "#0F766E" [--mark mark.svg] --out DIR
 """
-import argparse, json, math, os, pathlib, re, struct, sys
+import argparse, json, math, os, pathlib, re, struct, sys, threading
 
 import build_icons as B
 import themelib as L
@@ -45,6 +45,32 @@ def label_for(primary):
     return best, L.ratio(best, primary) >= 4.5
 
 
+class _OverBudget(Exception):
+    pass
+
+
+_SAMPLER_LOCK = threading.Lock()
+
+
+def _parse_budgeted(svg):
+    """B.parse with the point budget enforced inside the arc sampler, on the radius it really uses (a path arc's
+    radius is raised to half its chord), so an over-budget mark is refused before the points are allocated."""
+    with _SAMPLER_LOCK:
+        real, spent = B.arc_points, [0]
+
+        def counted(cx, cy, r, a0, a1):
+            spent[0] += max(8, math.ceil(abs(a1 - a0) * r / 0.25))
+            if spent[0] > MAX_POINTS:
+                raise _OverBudget()
+            return real(cx, cy, r, a0, a1)
+
+        B.arc_points = counted
+        try:
+            return B.parse(svg)
+        finally:
+            B.arc_points = real
+
+
 def _mark_polys(svg):
     """Flat polygons of a safe-subset SVG, or None when it is not readable."""
     if len(svg) > 200 * 1024 or UNSAFE.search(svg):
@@ -57,7 +83,7 @@ def _mark_polys(svg):
             for num in GEOM_NUM.findall(attr):
                 if not math.isfinite(float(num)) or abs(float(num)) > MAX_COORD:
                     return None
-        _, layers = B.parse(svg)
+        _, layers = _parse_budgeted(svg)
     except Exception:
         return None
     polys = [p for _, ps in layers for p in ps if len(p) >= 3]

@@ -10,8 +10,12 @@ describe('faviconPlan (BRD-008)', () => {
     expect(p.source).toBe('monogram');
     expect(p.warnings).toEqual(['monogram_fallback', 'logo_pending_scan']);
   });
-  it('uses the logo once clean, and adds no warning', () => {
-    expect(faviconPlan({ displayName: 'Nile', logo: { assetId: 'a', fileName: 'l.png', status: 'clean' } })).toEqual({ source: 'mark', letter: 'N', warnings: [] });
+  it('does not promise the logo for a clean PNG or JPEG: the builder reads only an SVG mark', () => {
+    expect(faviconPlan({ displayName: 'Nile', logo: { assetId: 'a', fileName: 'l.png', status: 'clean' } })).toEqual({ source: 'monogram', letter: 'N', warnings: ['mark_unreadable'] });
+  });
+  it("uses the builder's own report once the server supplies it", () => {
+    const logo = { assetId: 'a', fileName: 'l.png', status: 'clean' as const };
+    expect(faviconPlan({ displayName: 'Nile', logo, report: { source: 'mark', warnings: ['fine_detail_small'] } })).toEqual({ source: 'mark', letter: 'N', warnings: ['fine_detail_small'] });
   });
   it('takes the first letter, Arabic included, and falls back to ?', () => {
     expect(monogramLetter('  nile')).toBe('N');

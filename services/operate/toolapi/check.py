@@ -88,7 +88,7 @@ def _recompute_entity_tool(t, verb, cls, policy, add, p) -> None:
         if bad and verb in ("create", "update"):
             add("TAPI-ARG-002", p, f"status-like field(s) {bad} must not be writable")
     elif verb == "transition":
-        kind, risk = "write", _recompute_transitions(t, cls, add, p, policy.effects(ent, cls, True)["ledger"])
+        kind, risk = "write", _recompute_transitions(t, cls, add, p, policy.effects(ent, cls, True))
     else:
         add("TAPI-RISK-003", p, f"unknown entity verb {verb!r}; cannot recompute its risk")
         return
@@ -106,8 +106,19 @@ def _recompute_entity_tool(t, verb, cls, policy, add, p) -> None:
         _check_hidden_filters(t, add, p)
 
 
-def _recompute_transitions(t, cls, add, p, ledger) -> str:
-    worst = "R0"
+def _recompute_transitions(t, cls, add, p, eff) -> str:
+    """`eff` is the entity's effective write effects, the same dict the generator gives `approval_for`. The state
+    kinds, targets and approval rules are read from the stored set itself: without the Blueprint the checker cannot
+    prove them, only that they agree with each other (a hash is not a signature; signed sets are OPR-021)."""
+    worst, ids, kinds = "R0", set(), {}
+    for j, tr in enumerate(t.get("transitions") or []):
+        tp = f"{p}/transitions/{tr.get('id', j)}"
+        if str(tr.get("id")) in ids:
+            add("TAPI-TRANS-002", tp, "duplicate transition id")
+        ids.add(str(tr.get("id")))
+        for state, k in ((tr.get("from"), tr.get("from_state_kind")), (tr.get("to"), tr.get("to_state_kind"))):
+            if kinds.setdefault(str(state), k) != k:
+                add("TAPI-TRANS-002", tp, f"state {state!r} has two different kinds in this tool")
     for j, tr in enumerate(t.get("transitions") or []):
         tp = f"{p}/transitions/{tr.get('id', j)}"
         declared = tr.get("declared_kind")
@@ -116,11 +127,18 @@ def _recompute_transitions(t, cls, add, p, ledger) -> str:
             declared = None
         kind, forbidden = C.transition_kind(str(tr.get("id")), cls, tr.get("from_state_kind"), str(tr.get("to")),
                                             tr.get("to_state_kind"), tr.get("approval_step") is True, declared)
-        risk = C.transition_risk(cls, kind, ledger, str(tr.get("id")), str(tr.get("to")))
+        risk = C.transition_risk(cls, kind, eff["ledger"], str(tr.get("id")), str(tr.get("to")))
         agent = _RANK[risk] <= _RANK[P.MAX_AGENT_RISK] and not forbidden
         got = (tr.get("kind"), tr.get("risk_class"), tr.get("agent_creatable"))
         if got != (kind, risk, agent):
             add("TAPI-RISK-003", tp, f"stored transition kind/risk/agent flag {got} differ from policy {(kind, risk, agent)}")
+        ap = tr.get("approval") if isinstance(tr.get("approval"), dict) else {}
+        if ap.get("required") is not (bool(ap.get("rules")) or ap.get("rule") is not None) or (
+                tr.get("approval_step") is True and ap.get("required") is not True):
+            add("TAPI-APPROVAL-002", tp, "transition approval.required disagrees with its approval rules or approval step")
+        need = bool(ap.get("rules")) or ap.get("rule") is not None or any(eff.values()) or _RANK[risk] >= _RANK["R3"]
+        if ap.get("agent_required") is not need:  # the generator's own formula (approval_for), not a lower bound
+            add("TAPI-APPROVAL-001", tp, "transition approval.agent_required differs from its rules, effects and risk")
         worst = max(worst, risk, key=_RANK.get)
     return worst
 

@@ -26,3 +26,4 @@ Unknown.
 
 ## Next step
 - Partner review of #510; the G2 adapter row (cancel re-read rule) and SEC acceptance of AP-SHP-01 to 04; Q-776.
+- Advisor follow-up: idempotent repeat answered from the stored result before schema or SHP-013 checks (schema rule and section 10), so a retried cancel replays.

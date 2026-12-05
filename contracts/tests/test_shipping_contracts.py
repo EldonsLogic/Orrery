@@ -293,6 +293,9 @@ def test_payload_hash_excludes_the_platform_set_shipment_status():
         assert obj["payloadHash"] == canonical_hash(obj, PAYLOAD_DROP), p.name
     c = load(FIX / "shipping-cancel.json")
     assert canonical_hash({**c, "shipmentStatus": "cancelled"}, PAYLOAD_DROP) == c["payloadHash"]   # a retry replays
+    rules = " ".join(SCHEMA["x-validator-rules"])
+    assert "answered from the stored result before schema or SHP-013 checks" in rules       # replay precedes the
+    assert "answered from the stored result before schema or `SHP-013` checks" in DOC       # terminal-cancel refusal
 
 
 def test_remittance_content_hashes_match_the_canonical_rule():

@@ -12,7 +12,6 @@ import unittest
 from unittest import mock
 
 from change_engine.adapter import ChangeEngineAdapter, FrappeBackendError, FrappeRuntimeBackend, FrappeSiteResolver
-from change_engine.adapter.mapping import ADAPTER_DOCTYPE_MODULE
 from change_engine.api.endpoints import FrappeDeploymentAdapter
 from change_engine.guarded_apply.ddl_plan_gate import DDLPlanInspection
 from change_engine.tests import test_bpl_027_fixture_real_adapter as bpl027
@@ -114,13 +113,12 @@ class TestCleanFieldRefusalIsSideEffectFree(unittest.TestCase):
 
 
 def fixture_engine() -> CaseInsensitiveEngine:
-    """The contract's built-in types, plus Sales Quote as an adapter-owned type: step 57 links it before step 59 creates it
-    (Q-691), which check_ready now refuses up front; with the type present the apply gets past step 57."""
+    """The contract's built-in types. Sales Quote is not seeded: the compiler adds a Link target before the type that links it
+    (BPL-051, ADR-0075), so the apply creates it before the sales_order step needs it."""
     eng = CaseInsensitiveEngine("bpl033.localhost")
     for dt in sorted(set(contract_doctypes().values())):
         if not eng.db.exists("DocType", dt):
             eng.add_doctype(dt, module="Selling", custom=0)
-    eng.add_doctype("Sales Quote", module=ADAPTER_DOCTYPE_MODULE, custom=1)
     real = eng.make_property_setter
 
     def make_property_setter(args=None, **kwargs):
@@ -139,46 +137,51 @@ def fixture_engine() -> CaseInsensitiveEngine:
     return eng
 
 
-# The bench cases: the first new field of step 56 (DDL gate, before BPL-046's index sync) and of step 57 (the engine's Link
-# validation). Step 56 holds required fields, so undoing it after the step 57 refusal exercises the quarantine order.
-REFUSED_AT = {56: ("Sales Invoice Item", "custom_item"), 57: ("Sales Order", "custom_sales_quote")}
+# The bench cases: the first new field of the sales_invoice_line step (DDL gate, before BPL-046's index sync) and of the
+# sales_order step (the engine's Link validation). The first holds required fields, so undoing it after the second refusal
+# exercises the quarantine order. Keyed by entity pointer, not step number: the compiler orders the steps (BPL-051, ADR-0075:
+# Link targets first), so the bench's 56 and 57 are no longer the same steps.
+REFUSED_AT = {"/entities/sales_invoice_line": ("Sales Invoice Item", "custom_item"),
+              "/entities/sales_order": ("Sales Order", "custom_sales_quote")}
 
 
 class TestFixtureRollbackAfterACleanRefusal(unittest.TestCase):
-    """The BPL-027 trading fixture through the adapter: step 56 or 57 is refused cleanly after the steps before it applied.
-    Every earlier step is undone and the export is the pre-apply one."""
+    """The BPL-027 trading fixture through the adapter: the sales_invoice_line or the sales_order step is refused cleanly after
+    the steps before it applied. Every earlier step is undone and the export is the pre-apply one."""
 
-    def run_fixture(self, eng, how: str | None, seq: int = 56) -> tuple[dict, str]:
+    def run_fixture(self, eng, how: str | None, pointer: str = "/entities/sales_invoice_line") -> tuple[dict, str, int]:
         backend = FrappeRuntimeBackend(site_resolver=FrappeSiteResolver(site_map={bpl027.TENANT: "bpl033.localhost"}),
                                        frappe_factory=lambda: eng, offline_ddl_simulator=True)
         adapter = ChangeEngineAdapter(test_hooks=False, frappe_backend=backend)
         art = bpl027.compile_for_adapter(bpl027.apply_ready(bpl027.load_fixture()))
-        self.assertEqual([s["pointer"] for s in art["steps"] if s["seq"] == 56], ["/entities/sales_invoice_line"])
+        seqs = [s["seq"] for s in art["steps"] if s["pointer"] == pointer]
+        self.assertEqual(len(seqs), 1, pointer)
+        seq = seqs[0]
         prov = adapter.call("provision_site", bpl027.ctx(), {"idempotencyKey": "idemp_bpl033s1_prov", "engineTarget": art["engineTarget"],
                             "blueprintId": art["blueprint"]["id"], "siteClass": "sandbox", "countryPack": "sa"})
         self.assertTrue(prov["ok"], prov)
         pre = adapter.call("export_config", bpl027.ctx(), {})["result"]["exportHash"]
         plan = adapter.call("plan", bpl027.ctx(), {"artifact": art})["result"]
-        ctx = REFUSALS[how](eng, *REFUSED_AT[seq]) if how else contextlib.nullcontext()
+        ctx = REFUSALS[how](eng, *REFUSED_AT[pointer]) if how else contextlib.nullcontext()
         with ctx:
             out = adapter.call("apply", bpl027.ctx(), {"idempotencyKey": "idemp_bpl033s1_apply", "artifact": art,
                                                        "planToken": plan["planToken"], "approvals": APPROVALS})
         self.assertTrue(out["ok"], out)
         after = adapter.call("export_config", bpl027.ctx(), {})["result"]["exportHash"]
-        return out["result"], pre if after == pre else f"{pre} != {after}"
+        return out["result"], pre if after == pre else f"{pre} != {after}", seq
 
     def test_the_fixture_applies_offline(self) -> None:  # the refusal below is the only difference
-        out, _ = self.run_fixture(fixture_engine(), None)
+        out, _, _ = self.run_fixture(fixture_engine(), None)
         self.assertEqual(out["status"], "applied", out.get("error"))
 
-    def test_a_clean_refusal_at_step_56_or_57_compensates_every_earlier_step(self) -> None:
-        for how, seq in ((how, seq) for how in REFUSALS for seq in REFUSED_AT):
-            with self.subTest(how=how, seq=seq):
-                self.assert_compensated(how, seq)
+    def test_a_clean_refusal_of_a_field_step_compensates_every_earlier_step(self) -> None:
+        for how, pointer in ((how, pointer) for how in REFUSALS for pointer in REFUSED_AT):
+            with self.subTest(how=how, pointer=pointer):
+                self.assert_compensated(how, pointer)
 
-    def assert_compensated(self, how: str, seq: int) -> None:
+    def assert_compensated(self, how: str, pointer: str) -> None:
         eng = fixture_engine()
-        out, pre = self.run_fixture(eng, how, seq)
+        out, pre, seq = self.run_fixture(eng, how, pointer)
         self.assertEqual(out["status"], "compensated", (how, out.get("error"), out["stages"]))
         self.assertEqual(out["site"]["state"], "ready", how)
         self.assertEqual(out["exportHash"], pre, how)
@@ -188,7 +191,7 @@ class TestFixtureRollbackAfterACleanRefusal(unittest.TestCase):
         self.assertEqual((out["error"]["code"], out["error"]["details"]), (EXPECTED_ERROR[how][0], {"stepSeq": seq, **EXPECTED_ERROR[how][1]}))
         # engine side: nothing of the refused step, and every field the earlier entity steps added is hidden (quarantined)
         fields = {(r["dt"], r["fieldname"]): r for r in eng.rows("Custom Field")}
-        self.assertNotIn(REFUSED_AT[seq], fields, how)
+        self.assertNotIn(REFUSED_AT[pointer], fields, how)
         hidden = {(r["doc_type"], r["field_name"]) for r in eng.rows("Property Setter")
                   if r.get("property") == "hidden" and str(r.get("value")) == "1"}
         added = {k for k in fields if k[1].startswith("custom_")}

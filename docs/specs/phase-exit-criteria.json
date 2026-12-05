@@ -1,5 +1,9 @@
 {
-  "_note": "Evidence items per phase or gate. Phases 0 to 4 apply once ADR-0026 is accepted. Gate entries G0 to G5 are transcribed from docs/GATES.md, which wins if they differ; a gate also needs every plan row in that gate to be done. plan_rows are filled in as phase rows exist. Edited only by founder decision, never to make a failing run pass (docs/RULES.md rule 48).",
+  "_note": "Evidence items per phase or gate. Phases 0 to 4 apply once ADR-0026 is accepted. Gate entries G0 to G5 are transcribed from docs/GATES.md, which wins if they differ; a gate also needs every plan row in that gate to be done. plan_rows are filled in as phase rows exist. Edited only by founder decision, never to make a failing run pass (docs/RULES.md rule 48). A plan row tagged `Market release: <markets>` does not block a gate when every market it names is in excluded_markets (excluded from the sold scope in writing, with the ADR); each such market has its own release entry (SA-release, AE-release) that needs every row tagged with it done (ADR-0076 item 3, GOV-088).",
+  "excluded_markets": {
+    "SA": "ADR-0076 item 2: excluded from the sold scope until SA-release passes",
+    "AE": "ADR-0076 item 2: excluded from the sold scope until AE-release passes"
+  },
   "phases": {
     "0": {
       "title": "Engine proof",
@@ -214,7 +218,7 @@
         },
         {
           "id": "G1-2",
-          "text": "Compliance for the first pilot market is proven in its own sandbox or checklist. For Saudi Arabia that is a ZATCA Phase 2 invoice passing the ZATCA sandbox, a Saudi release criterion that does not block a pilot in another market (ADR-0026)."
+          "text": "Compliance for the first pilot market is proven in its own sandbox or checklist. For Saudi Arabia that is a ZATCA Phase 2 invoice passing the ZATCA sandbox, evidence SA-release-1, which does not block a pilot in another market (ADR-0026, ADR-0076)."
         },
         {
           "id": "G1-3",
@@ -226,7 +230,7 @@
         },
         {
           "id": "G1-5",
-          "text": "The GPL boundary for SaaS-only delivery is answered in writing by gpl-saas-boundary.md and by counsel's written answer on ADR-0074 uncertainties 3 to 6, and its compliance rules are enforced as ADR-0074 defines; counsel has answered the vendor-certification questions in writing."
+          "text": "The GPL boundary for SaaS-only delivery is answered in writing by gpl-saas-boundary.md and by counsel's written answer on ADR-0074 uncertainties 3 to 6, and its compliance rules are enforced as ADR-0074 defines; counsel has answered the vendor-certification questions in writing for each market in the sold scope (the ZATCA question, LEG-007, is evidence SA-release-2)."
         },
         {
           "id": "G1-6",
@@ -319,6 +323,52 @@
         {
           "id": "G5-3",
           "text": "Hosting capacity plan proven at volume; custom domains available."
+        }
+      ]
+    },
+    "SA-release": {
+      "title": "Saudi Arabia market release (ADR-0076)",
+      "market": "SA",
+      "plan_rows": [],
+      "evidence": [
+        {
+          "id": "SA-release-0",
+          "text": "Every plan row tagged `Market release: SA` (alone or with another market) is done."
+        },
+        {
+          "id": "SA-release-1",
+          "text": "A ZATCA Phase 2 invoice passes the ZATCA sandbox (signing, hash chain, clearance and reporting) (CMP-004)."
+        },
+        {
+          "id": "SA-release-2",
+          "text": "Counsel has answered in writing whether vendor certification is needed to sell ZATCA-compliant software (LEG-007)."
+        },
+        {
+          "id": "SA-release-3",
+          "text": "E-invoicing and payroll for Saudi Arabia (ZATCA, Mudad and WPS, GOSI) shipped (CMP-007, CMP-008, CMP-016, CMP-057, CMP-058), as GATES.md G3 asks per sold market."
+        },
+        {
+          "id": "SA-release-4",
+          "text": "The founders agree in writing, with an ADR, to remove SA from excluded_markets and add Saudi Arabia to the sold scope."
+        }
+      ]
+    },
+    "AE-release": {
+      "title": "UAE market release (ADR-0076)",
+      "market": "AE",
+      "plan_rows": [],
+      "evidence": [
+        {
+          "id": "AE-release-0",
+          "text": "Every plan row tagged `Market release: AE` (alone or with another market) is done."
+        },
+        {
+          "id": "AE-release-1",
+          "text": "E-invoicing and payroll for the UAE (UAE e-invoicing through the chosen provider, WPS) shipped (CMP-011, CMP-012, CMP-060, CMP-061), as GATES.md G3 asks per sold market."
+        },
+        {
+          "id": "AE-release-2",
+          "text": "The founders agree in writing, with an ADR, to remove AE from excluded_markets and add the UAE to the sold scope."
         }
       ]
     }

@@ -10,7 +10,7 @@ NOT legal or tax advice. **No vendor is named in product docs until it passes** 
 - Subagent-reported FETCHED rows were not all re-read by me; re-check before any outside use.
 
 ## 1. Headline findings
-1. ETA **does** publish a list: a PDF titled "statement of POS supplier companies approved to date". I confirmed the page and the PDF exist. **The PDF text could not be decoded, so no vendor can be named from the official list yet.** This corrects the "no official list found" wording in ADR-0076 item 25 (that item should be superseded by a later ADR or note, not edited).
+1. ETA **does** publish a list: a PDF titled "statement of POS supplier companies approved to date". I confirmed the page and the PDF exist. **The PDF text could not be decoded, so no vendor can be named from the official list yet.** This confirms that a list exists; ADR-0076 item 25 already said it was unverified whether one does (not edited; a later ADR or note supersedes it).
 2. The list is about **hardware POS device suppliers**. No ETA material seen approves software or ERP vendors. Whether ERP software needs approval is UNVERIFIED.
 3. Under ETA's documented model the **taxpayer (by tax registration number) is the issuer**, with its own registered POS or ERP system and credentials. A vendor is not the legal issuer in that model, which challenges the "named e-receipt issuer" wording in the CMP-050 row.
 4. Qatar: no POS certification or approved-vendor regime found; e-invoicing law still draft. Vendor API and licence evidence is thin.

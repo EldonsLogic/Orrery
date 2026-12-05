@@ -1,15 +1,25 @@
-# Open-source tools for module gaps (LEG-006 research)
+# Open-source tools for module gaps (GOV-078 research)
 
 Status: draft
 Owner: eldon
+Plan ID: GOV-078 (related: LEG-006 for the licence rules)
 
 Research only, not legal advice. Access date for every source: **2026-11-27**. Sources are numbered `[Sn]` and listed in section 14 with full URLs. Labels: **CONFIRMED** (read from the primary source or the GitHub API today), **WIDELY HELD** (commonly reported, not re-read today), **INFERENCE** (our reasoning), **UNVERIFIED** (not checked or could not be checked). GitHub numbers are API snapshots from 2026-11-27. Contributor counts were not measured (the API returns them only in headers that this tool cannot read): UNVERIFIED for every row.
-
-Inputs not read: ADR-0076 (module list, branch `gov-078-module-scope`), ADR-0080 and the AGPL forbidden table (PR #400) and `docs/research/gpl-saas-boundary.md` are not in this checkout, and this session had no git access. The rules below are applied as the brief states them: AGPL, SSPL, BSL and source-available licences rejected by default; GPL only inside the engine, never conveyed, never for payroll or zakat logic; our business logic lives in our own services. Gaps are the ten in the brief, not checked against ADR-0076.
 
 ## 1. Bottom line
 
 Four gaps have a good permissive pick: **Chatwoot** (MIT core) as a separate inbox service, **MJML + GrapesJS** (MIT, BSD-3) for email rendering and editing, **dnd-kit + FullCalendar standard + SVAR React Gantt core** (MIT) for boards, calendars and Gantt, and **Apache Superset** (Apache-2.0) if we need a BI layer. Payments orchestration is weak: **Juspay Hyperswitch** (Apache-2.0) has no Moyasar, Tap, HyperPay or PayTabs connector in its source tree today, so we would write those adapters ourselves either way; thin Python adapters in our own service are the cheaper path. **We found no open-source corporate zakat engine** (ZATCA zakat base) that meets our rules; the only Frappe zakat app is AGPL. **We found no permissive Gulf payroll library** (GOSI, Mudad, UAE SIF); the free options are Odoo modules (AGPL or LGPL) or paid apps. Zakat and payroll file logic stay ours to build, deterministic and in our services. Marketing automation has no clean pick: Mautic is GPL-3.0 (PHP), listmonk is AGPL, Dittofeed's multi-tenancy is closed source. For POS, every Frappe POS front end we checked is GPL-3.0 inside the engine. "Not found in our search" is not proof that none exists.
+
+## 1a. Checked against ADR-0076, ADR-0080 and the licence rules (2026-12-05)
+
+Read on `main` (commit `c7068b54`, 2026-12-05): [ADR-0076](../decisions/ADR-0076-phase-1-module-scope.md) (Proposed), [ADR-0080](../decisions/ADR-0080-ip-boundary-business-logic-outside-the-engine.md) (Proposed), the AGPL forbidden table in [licence-register.md](../legal/licence-register.md) section 2, and [gpl-saas-boundary.md](gpl-saas-boundary.md). Both ADRs are still Proposed, so the verdicts below hold only if they are accepted. What changed:
+
+- **Licence rule (ADR-0076 item 9, CONFIRMED).** Allowed: MIT, Apache-2.0, BSD, ISC, MPL-2.0, OFL. GPL only for the engine and its apps, run as services. Never AGPL, SSPL, BUSL or source-available, and no premium or enterprise tiers. This is stricter than the brief used earlier in two places: (a) a separate unmodified GPL service (Mautic) is not allowed, which answers decision 2 below; (b) repositories that ship a source-available `enterprise/` folder (Chatwoot, GrowthBook) need the community build with that folder off and the CI licence check (QA-031) to accept them: OPEN, not yet tested.
+- **Statutory logic (ADR-0080 point 1, CONFIRMED).** Payroll, end-of-service and gratuity, zakat, corporate tax and withholding worksheets are our own services outside the engine process; services never import `frappe`, `erpnext` or `hrms`. Gaps 6 and 7 (build ourselves) are confirmed. Changed: the earlier idea of reusing HRMS Gratuity Rules for UAE end of service is dropped, because ADR-0076 item 8 and ADR-0080 say HRMS functions are never used for statutory logic and its salary structures and slips are not used.
+- **Zakat scope (ADR-0076 items 3 and 5, CONFIRMED).** The Saudi zakat worksheet (CMP-049) is a Saudi release criterion; advisory zakat in Egypt and Qatar is deferred in writing. Gap 6 is Saudi only for now.
+- **Inbox, marketing, payments (ADR-0076 item 1 and 23, CONFIRMED).** The inbox covers WhatsApp, Instagram and Messenger through Meta's business platform plus SMS; marketing email goes through the tenant's own provider; payments are hosted pay links on each customer's own gateway account, and Seshna holds no merchant account. So bring-your-own email (gap 3) is the decided path, not only a recommendation, and Hyperswitch (gap 4) stays rejected: it would make us run a payments orchestrator.
+- **POS (ADR-0076 item 25, CONFIRMED).** POS is a connector to an existing vendor in each market, not a front end we host. Gap 8 is therefore moot: no POS Awesome fork is adopted (they are GPL inside the engine anyway).
+- **Not covered by the ten gaps but in ADR-0076:** e-commerce (own storefront, the Webshop app is not used), manufacturing, CRM on the engine's core doctypes (the AGPL apps are never used), audited click-to-accept, and the Egypt eSeal signing bridge. Not researched here (UNVERIFIED).
 
 ## 2. Summary table
 
@@ -23,8 +33,8 @@ Build time saved is a rough INFERENCE in engineer-weeks, against building the sa
 | 4 | Payments orchestration | Own thin adapters; Hyperswitch as option | Hyperswitch Apache-2.0; gateway SDKs MIT or none | Rust service vs Python adapters | Reject Hyperswitch for now | 0 to 2 wk |
 | 5 | Boards, timeline, calendar | dnd-kit, FullCalendar standard, SVAR React Gantt core | MIT; FullCalendar premium is commercial | Embedded React | Adopt | 6 to 10 wk |
 | 6 | Zakat | None found that meets rules | (frappe-zakat AGPL) | n/a | Build ourselves | 0 |
-| 7 | Gulf payroll files | None found that meets rules; HRMS gratuity rules for UAE EOS | HRMS GPL-3.0 (in engine) | Our service for files and maths | Build ourselves | 0 to 1 wk |
-| 8 | POS front end | Deferred; POS Awesome forks are GPL-3.0 | GPL-3.0 | Inside engine (Vue) | Reject for now (CMP-050 open) | n/a |
+| 7 | Gulf payroll files | None found that meets rules; HRMS functions are not used for statutory logic (ADR-0076 item 8, ADR-0080) | HRMS GPL-3.0 (in engine) | Our service for files and maths | Build ourselves | 0 |
+| 8 | POS front end | Deferred; POS Awesome forks are GPL-3.0 | GPL-3.0 | Inside engine (Vue) | Moot: POS is a vendor connector (ADR-0076 item 25); CMP-050 reviews vendors | n/a |
 | 9 | ZATCA and UAE helpers | ERPGulf (already used); phax peppol-uae for PINT AE checks | MIT; Apache-2.0 | Java service for validation | Consider phax for tests | 1 to 3 wk |
 | 10 | Marketing automation | None clean; GrowthBook core for A/B | GrowthBook MIT outside `enterprise/` | TS service | Consider GrowthBook; reject Mautic, listmonk | 2 to 4 wk (A/B only) |
 | 11 | Other: BI, e-sign, rich text | Superset; Tiptap; e-sign none | Apache-2.0; MIT; Documenso and DocuSeal AGPL | Service; embedded | Consider; adopt; reject | varies |
@@ -118,11 +128,11 @@ Found: no permissive standalone library for GOSI, Mudad or UAE SIF. Odoo modules
 - ERPGulf POS-Awesome-KSA: GPL-3.0, 2 stars, last push 2026-01-14; README claims Saudi integration and ZATCA Phase 2 [S52] CONFIRMED (claim is the vendor's, not tested). ERPGulf also lists GPos, an offline POS backend [S53] UNVERIFIED.
 - Offline QR before clearance is a forum claim [S54] UNVERIFIED.
 
-**Verdict: reject for now.** POS is deferred; all options are GPL Vue apps inside the engine, outside our React stack. When CMP-050 starts, identify the Saudi POS app and check ZATCA simplified-invoice rules from ZATCA directly.
+**Verdict: moot, no POS front end adopted.** ADR-0076 item 25 makes POS a connector to an existing vendor in each market; all options here are GPL Vue apps inside the engine, outside our React stack. CMP-050 reviews the vendors per market; check ZATCA simplified-invoice rules from ZATCA directly there.
 
 ## 11. Gap 9: ZATCA and UAE e-invoicing helpers
 
-- ERPGulf `zatca_erpgulf`: MIT, already in the register.
+- ERPGulf `zatca_erpgulf`: MIT, already in the register ([licence-register.md](../legal/licence-register.md) section 1, accessed 2026-11-14 there; ADR-0002 and ADR-0080 keep it inside the engine) CONFIRMED from the register, not re-read on GitHub today.
 - `mqqz/fatoority`: Apache-2.0, Rust, 5 stars, pushed 2026-11-18, ZATCA Phase 1 and 2 toolkit [S55] CONFIRMED. Too small to depend on; consider as a cross-check in tests.
 - `fatoora-einvoice` (PyPI): last release 2023-08-19, licence unconfirmed [S56] UNVERIFIED: reject.
 - UAE: PINT AE Billing v1.0.4 is published by the UAE Peppol Authority [S57] CONFIRMED. `phax/peppol-uae` is Apache-2.0, Java 17, with Schematron validation for TDD documents [S58] (secondary index, UNVERIFIED on the repo); `phax/phive-rules` reports NOASSERTION [S59]. **Verdict: consider** as a validation service in CI and pre-submission checks, not in the ledger path. Odoo UAE validator is proprietary [S58].
@@ -145,7 +155,7 @@ Still to build: segments (queries over ERP data in our service), journeys (a ste
 - **BI and dashboards:** Apache Superset, Apache-2.0, 75,715 stars [S68] CONFIRMED: consider as a separate service; RTL and tenancy UNVERIFIED. Metabase is AGPL (WIDELY HELD): reject. Frappe Insights is AGPL (04-open-source.md).
 - **E-signature:** Documenso AGPL-3.0 [S69], DocuSeal AGPL-3.0 [S70] CONFIRMED: reject; use a provider API or build.
 - **Rich text (notes, email body, comments):** Tiptap core MIT, 39,155 stars [S71] CONFIRMED: adopt; paid cloud extensions not used (WIDELY HELD).
-- Module items in ADR-0076 not listed here: not checked (UNVERIFIED).
+- Module items in ADR-0076 not listed here: see section 1a (not researched, UNVERIFIED). E-signature: ADR-0076 plans audited click-to-accept for low-risk documents on our own pages; regulated e-signature in Egypt and Qatar is deferred, so the provider-API option applies only to a later regulated case.
 
 ## 14. Sources (all accessed 2026-11-27)
 
@@ -164,9 +174,9 @@ Still to build: segments (queries over ERP data in our service), journeys (a ste
 - S13 https://raw.githubusercontent.com/GrapesJS/grapesjs/dev/packages/core/LICENSE ; S14 https://api.github.com/repos/GrapesJS/grapesjs/releases
 - S15 https://api.github.com/repos/resend/react-email
 - S16 https://api.github.com/repos/zalify/easy-email-editor ; S17 https://api.github.com/repos/zalify/easy-email-editor/releases
-- S18 https://api.github.com/repos/postalserver/postal ; S19 .../postal/releases ; S20 .../postal/security-advisories
+- S18 https://api.github.com/repos/postalserver/postal ; S19 https://api.github.com/repos/postalserver/postal/releases ; S20 https://api.github.com/repos/postalserver/postal/security-advisories
 - S21 https://api.github.com/repos/KumoCorp/kumomta ; S22 https://api.github.com/repos/stalwartlabs/stalwart
-- S23 https://api.github.com/repos/juspay/hyperswitch ; S24 .../hyperswitch/releases ; S25 .../hyperswitch/security-advisories
+- S23 https://api.github.com/repos/juspay/hyperswitch ; S24 https://api.github.com/repos/juspay/hyperswitch/releases ; S25 https://api.github.com/repos/juspay/hyperswitch/security-advisories
 - S26 https://api.github.com/repos/juspay/hyperswitch/contents/crates/hyperswitch_connectors/src/connectors
 - S27 https://hyperswitch.io/integrations/hyperpay
 - S28 https://api.github.com/orgs/moyasar/repos ; S28a https://api.github.com/orgs/Tap-Payments/repos ; S28b https://api.github.com/orgs/paytabscom/repos (404)
@@ -194,9 +204,9 @@ Still to build: segments (queries over ERP data in our service), journeys (a ste
 ## 15. Decisions for the founders
 
 1. **Inbox:** adopt Chatwoot community as a separate service (one install per region, `enterprise/` off), or build our own inbox? Also: our own React UI on its API (more work, fully hidden) or its dashboard re-skinned?
-2. **Mautic and other GPL services:** keep the rule "GPL only inside the engine" for separate services too, or ask counsel (LEG-006) whether an unmodified GPL service over the network is acceptable? Default here: reject.
+2. **Mautic and other GPL services:** answered by ADR-0076 item 9 (GPL only for the engine and its apps): reject. Counsel (LEG-006) may still be asked to relax it; nothing here depends on that.
 3. **Payments:** confirm own Python adapters per Gulf gateway over Hyperswitch; open a security review for webhook verification and card-data scope.
 4. **Email sending:** confirm bring-your-own provider for v1; does any market's data-residency rule force in-region sending?
 5. **Zakat and payroll:** confirm build-ourselves in our services, and fund a Saudi accountant and a payroll specialist for test cases and official file specs.
 6. **Calendar and Gantt:** accept the rule "FullCalendar standard only, no premium plugins" and SVAR core only; record both in the licence register when installed.
-7. **Before any adoption:** read ADR-0076, ADR-0080 and #400 against this note (not read in this session) and add register rows.
+7. **Before any adoption:** add register rows, and confirm the CI licence check (QA-031) accepts the community builds of Chatwoot and GrowthBook with `enterprise/` off. ADR-0076 and ADR-0080 were read on 2026-12-05 (section 1a); both are still Proposed.

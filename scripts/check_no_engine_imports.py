@@ -45,8 +45,9 @@ Scope decision (Q-736, resolved yes by Eldon 2026-12-05, done in QA-033): SCANNE
 and infra/ (evals/ and infra/ ship or run beside the product). scripts/ (our tooling may name the engine in tests and
 checks) and web/ (no Python product code) stay out. The missing-tree rule still needs services/ or connectors/;
 evals/ or infra/ alone fails closed. EXEMPT lists the few infra/ files that run inside the engine bench, each with
-its reason and the hit kinds it may carry (any other hit in the file is reported); an entry whose file no longer
-has an allowed hit fails as a stale exemption.
+its reason and the exact number of hits per kind it may carry (any further hit is reported); an entry with fewer
+hits, or whose file is missing, fails as a stale exemption. Symlinks in scanned trees are refused, and no scanned
+file may import an EXEMPT file (a module path match), so an exempt file is not a re-export point for the engine.
 Usage: check_no_engine_imports.py [--root <dir containing services/ and connectors/>]
 """
 import argparse
@@ -60,23 +61,25 @@ FORBIDDEN = {"frappe", "erpnext", "hrms"}
 PRODUCT = ("services", "connectors")  # code outside the engine process (ADR-0080 point 3); one must exist
 SCANNED = PRODUCT + ("evals", "infra")  # QA-033 (Q-736): they ship or run beside the product
 # QA-033: files under evals/ or infra/ that run inside the engine bench (its container or its own test runner),
-# so ADR-0080 point 3 does not bind them. Each entry allows only the listed kinds (a forbidden module name, or
-# "dynamic" for an unresolved import target); any other hit in the same file is still reported, and an entry whose
-# file no longer has any allowed hit fails as a stale exemption. Never add services/ or connectors/ files here.
+# so ADR-0080 point 3 does not bind them. Each entry pins the exact number of hits per kind (a forbidden module
+# name, or "dynamic" for an unresolved import target): a further hit of any kind is reported, and fewer hits than
+# listed, or a file that no longer exists, fails as a stale exemption (QA-033 review, Medium 1 and 2). Never add
+# services/ or connectors/ files here, and no services/ or connectors/ code may import an EXEMPT file.
 EXEMPT = {
     "infra/dev/docker/isolation/raw_engine_wsgi.py": (
-        frozenset({"frappe"}),
+        {"frappe": 2},
         "SEC-004 throwaway-bench WSGI entry: runs in the engine process, mounted only by "
-        "docker-compose.isolation.yml, refuses to start outside a sec004 project"),
+        "docker-compose.isolation.yml, refuses to start outside a sec004 project; every form of the engine "
+        "name is allowed in this file, the two current hits are pinned"),
     "infra/dev/docker/tests/test_erp_014_accounting_properties.py": (
-        frozenset({"dynamic"}),
+        {"dynamic": 1},
         "load_tests shim: spec_from_file_location on a fixed repo path, the engine app's own ERP-014 suite"),
     "infra/dev/docker/tests/test_erp_031_real_bench_valuation.py": (
-        frozenset({"dynamic"}),
+        {"dynamic": 1},
         "imports the engine app's own change_engine.tests live classes named in run_real_bench_ci.VALUATION_LAYERS "
         "to compare test counts"),
     "infra/dev/docker/tests/test_inf_015_redis_hardening.py": (
-        frozenset({"dynamic"}),
+        {"dynamic": 2},
         "spec_from_file_location on the repo's isolation/run_isolation_suite.py and exec of the repo-constant "
         "smoke REACH_PROBE source"),
 }
@@ -473,8 +476,36 @@ def scan_paths(root):
     for d in SCANNED:
         base = root / d
         if base.is_dir():
-            out.extend(p for p in base.rglob("*") if p.is_file() and p.suffix.lower() in SUFFIXES)
+            out.extend(p for p in base.rglob("*") if (p.is_file() or p.is_symlink())
+                       and p.suffix.lower() in SUFFIXES)
     return sorted(out)
+
+
+def exempt_modules():
+    """Dotted module path of each EXEMPT file (infra/a/b.py -> infra.a.b)."""
+    return {rel: rel[:-3].replace("/", ".") for rel in EXEMPT}
+
+
+def exempt_import(tree):
+    """(line, module) for each import of an EXEMPT file as a module: product code must not re-export the engine."""
+    mods = exempt_modules()
+    found = []
+
+    def hit(mod):
+        return next((m for m in mods.values() if mod == m or mod.startswith(m + ".")), None)
+
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            names = [a.name for a in node.names]
+        elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
+            names = [node.module] + [f"{node.module}.{a.name}" for a in node.names]
+        else:
+            continue
+        for n in names:
+            if hit(n):
+                found.append((node.lineno, hit(n)))
+                break
+    return found
 
 
 def main():
@@ -486,8 +517,15 @@ def main():
               "(ADR-0080)")
         return 1
     problems = []
+    if any((root / d).is_dir() for d in SCANNED if d not in PRODUCT):
+        for rel in sorted(EXEMPT):
+            if not (root / rel).is_file():
+                problems.append(f"{rel}: stale exemption (file missing); remove it from EXEMPT (QA-033)")
     for path in scan_paths(root):
         rel = path.relative_to(root).as_posix()
+        if path.is_symlink():
+            problems.append(f"{rel}: symlink refused; fail closed (ADR-0080, QA-033)")
+            continue
         try:
             data = path.read_bytes()
             tree = ast.parse(data, filename=str(path))
@@ -495,21 +533,27 @@ def main():
             line = (getattr(e, "lineno", None) or 1) if isinstance(e, SyntaxError) else 1
             problems.append(f"{rel}:{line}: cannot parse ({e.__class__.__name__}); fail closed (ADR-0080)")
             continue
-        allowed = EXEMPT[rel][0] if rel in EXEMPT else frozenset()
-        exempted = False
+        allowed = EXEMPT[rel][0] if rel in EXEMPT else {}
+        seen = {}
+        for line, mod in exempt_import(tree):
+            problems.append(f"{rel}:{line}: imports exempt engine-bench file {mod}; product code must not "
+                            "re-export the engine (ADR-0080)")
         for line, kind, name in sorted(set(hits_in(tree, comments_by_line(data))), key=lambda h: (h[0], h[1])):
-            if (name if kind == "forbidden" else "dynamic") in allowed:
-                exempted = True
-                continue
+            key = name if kind == "forbidden" else "dynamic"
+            if key in allowed:
+                seen[key] = seen.get(key, 0) + 1
+                if seen[key] <= allowed[key]:
+                    continue
             if kind == "forbidden":
                 problems.append(f"{rel}:{line}: forbidden engine import {name} (ADR-0080)")
             else:
                 problems.append(f"{rel}:{line}: dynamic import target cannot be checked (ADR-0080); add "
                                 "'# engine-import-check: validated-loader <reason>' (a function that calls refuse_engine_module) or "
                                 "'# engine-import-check: repo-owned-loader <reason>' (file-path loader, repo-owned input)")
-        if allowed and not exempted:
-            problems.append(f"{rel}: stale exemption (no {', '.join(sorted(allowed))} hit left); remove it from "
-                            "EXEMPT (QA-033)")
+        for key, count in sorted(allowed.items()):
+            if seen.get(key, 0) < count:
+                problems.append(f"{rel}: stale exemption ({seen.get(key, 0)} {key} hit(s), EXEMPT pins {count}); "
+                                "update EXEMPT (QA-033)")
     if problems:
         print("\n".join(problems))
         return 1

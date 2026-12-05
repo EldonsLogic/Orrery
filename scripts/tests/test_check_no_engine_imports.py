@@ -9,6 +9,14 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "scripts" / "check_no_engine_imports.py"
 
+SPEC = "import importlib.util\nimportlib.util.spec_from_file_location('m', p)\n"
+EXEMPT_FILES = {  # minimal valid content for each real EXEMPT entry (QA-033)
+    "infra/dev/docker/isolation/raw_engine_wsgi.py": "import frappe\nimport frappe.utils\n",
+    "infra/dev/docker/tests/test_erp_014_accounting_properties.py": SPEC,
+    "infra/dev/docker/tests/test_erp_031_real_bench_valuation.py": "import importlib\nimportlib.import_module(n)\n",
+    "infra/dev/docker/tests/test_inf_015_redis_hardening.py": SPEC + "exec(src)\n",
+}
+
 
 def run_check(files, top="services"):
     """Write {relative path: source} under a temp <top>/ tree and run the check on it."""
@@ -21,8 +29,11 @@ def run_check(files, top="services"):
         return r.returncode, r.stdout
 
 
-def run_tree(files):
-    """Write {path relative to the root: source} under a temp root and run the check on it."""
+def run_tree(files, fill=True):
+    """Write {path relative to the root: source} under a temp root and run the check on it. With fill, any
+    EXEMPT file the test does not give is added with valid content, so only the tested effect shows."""
+    if fill:
+        files = {**EXEMPT_FILES, **files}
     with tempfile.TemporaryDirectory() as temp:
         for rel, src in files.items():
             path = Path(temp) / rel
@@ -80,11 +91,11 @@ class NoEngineImportsTests(unittest.TestCase):
         loader = "infra/dev/docker/tests/test_erp_014_accounting_properties.py"
         base = {"services/ok.py": "import os\n"}
         # the allowed kind passes
-        self.assertEqual(run_tree({**base, wsgi: "import frappe\n"})[0], 0)
+        self.assertEqual(run_tree({**base, wsgi: "import frappe\nimport frappe.utils\n"})[0], 0)
         self.assertEqual(run_tree({**base, loader: "import importlib.util\n"
                                    "importlib.util.spec_from_file_location('m', p)\n"})[0], 0)
         # any other kind in the same file is still flagged
-        code, out = run_tree({**base, wsgi: "import frappe\nimport erpnext\n"})
+        code, out = run_tree({**base, wsgi: "import frappe\nimport erpnext\nimport frappe.utils\n"})
         self.assertEqual(code, 1)
         self.assertIn(f"{wsgi}:2: forbidden engine import erpnext", out)
         self.assertNotIn(f"{wsgi}:1:", out)
@@ -94,6 +105,55 @@ class NoEngineImportsTests(unittest.TestCase):
         code, out = run_tree({**base, "infra/dev/docker/isolation/other.py": "import frappe\n"})
         self.assertEqual(code, 1)
         self.assertIn("infra/dev/docker/isolation/other.py:1: forbidden engine import frappe", out)
+
+    def test_second_hit_in_exempt_file_fails(self):
+        # QA-033 review, Medium 1: the exemption pins the hit count, not just the kind
+        wsgi = "infra/dev/docker/isolation/raw_engine_wsgi.py"
+        loader = "infra/dev/docker/tests/test_erp_014_accounting_properties.py"
+        base = {"services/ok.py": "import os\n"}
+        code, out = run_tree({**base, wsgi: "import frappe\nimport frappe.utils\nimport frappe.core\n"})
+        self.assertEqual(code, 1)
+        self.assertIn(f"{wsgi}:3: forbidden engine import frappe", out)
+        self.assertNotIn(f"{wsgi}:1:", out)
+        one = "import importlib.util\nimportlib.util.spec_from_file_location('m', p)\n"
+        self.assertEqual(run_tree({**base, loader: one})[0], 0)
+        code, out = run_tree({**base, loader: one + "importlib.util.spec_from_file_location('n', q)\n"})
+        self.assertEqual(code, 1)
+        self.assertIn(f"{loader}:3: dynamic import target", out)
+        # fewer hits than pinned is stale too (wsgi pins two)
+        code, out = run_tree({**base, wsgi: "import frappe\n"})
+        self.assertEqual(code, 1)
+        self.assertIn(f"{wsgi}: stale exemption (1 frappe hit(s), EXEMPT pins 2)", out)
+
+    def test_missing_exempt_file_is_stale(self):
+        # QA-033 review, Medium 2: a deleted or moved exempt file must not leave its entry live
+        code, out = run_tree({"services/ok.py": "import os\n", "infra/other.py": "import os\n"}, fill=False)
+        self.assertEqual(code, 1)
+        self.assertIn("infra/dev/docker/isolation/raw_engine_wsgi.py: stale exemption (file missing)", out)
+
+    def test_product_code_cannot_import_exempt_file(self):
+        # QA-033 review, Medium 1 (Fable): an exempt file is not a re-export point for the engine
+        wsgi = "infra/dev/docker/isolation/raw_engine_wsgi.py"
+        pkg = "infra.dev.docker.isolation"
+        full = {"services/ok.py": "import os\n"}
+        self.assertEqual(run_tree(full)[0], 0)
+        for src in (f"from {pkg}.raw_engine_wsgi import frappe\n", f"import {pkg}.raw_engine_wsgi as w\n",
+                    f"from {pkg} import raw_engine_wsgi\n"):
+            for top in ("services", "connectors"):
+                code, out = run_tree({**full, f"{top}/a.py": src})
+                self.assertEqual(code, 1, src)
+                self.assertIn(f"{top}/a.py:1: imports exempt engine-bench file {pkg}.raw_engine_wsgi", out)
+
+    def test_symlink_refused(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / "services").mkdir()
+            (root / "services" / "ok.py").write_text("import os\n", encoding="utf-8")
+            (root / "target.txt").write_text("import os\n", encoding="utf-8")
+            (root / "services" / "link.py").symlink_to(root / "target.txt")
+            r = subprocess.run([sys.executable, str(SCRIPT), "--root", temp], capture_output=True, text=True)
+            self.assertEqual(r.returncode, 1)
+            self.assertIn("services/link.py: symlink refused", r.stdout)
 
     def test_stale_exemption_fails(self):
         wsgi = "infra/dev/docker/isolation/raw_engine_wsgi.py"
@@ -112,7 +172,8 @@ class NoEngineImportsTests(unittest.TestCase):
             self.assertTrue((ROOT / rel).is_file(), rel)
             self.assertFalse(rel.startswith(("services/", "connectors/")), rel)
             self.assertTrue(rel.startswith(("evals/", "infra/")), rel)
-            self.assertTrue(kinds and kinds <= {"frappe", "erpnext", "hrms", "dynamic"}, rel)
+            self.assertTrue(kinds and set(kinds) <= {"frappe", "erpnext", "hrms", "dynamic"}, rel)
+            self.assertTrue(all(isinstance(n, int) and n > 0 for n in kinds.values()), rel)
             self.assertGreater(len(reason), 40, rel)
 
     def test_plain_import_flagged_with_file_and_line(self):

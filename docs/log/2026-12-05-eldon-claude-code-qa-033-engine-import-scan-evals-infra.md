@@ -33,3 +33,11 @@ Unknown.
 
 ## Next step
 Tier 3: Opus or different-model security review and Eldon's line-by-line review of the PR. Possible follow-up: move the three infra test loaders to `repo-owned-loader` markers where they qualify (needs a row; the `exec` in INF-015 and the ERP-031 engine import cannot use markers). `check_no_engine_imports.py` is now about 510 lines, above the ~500 guideline.
+
+## Review fixes (round 1: Sonnet 5.5 and Fable 5.2 comments, Tier 3)
+- Exemptions pin the exact hit count per kind (`{"frappe": 2}`, `{"dynamic": 1}` ...): a further hit fails, fewer hits is stale (Sonnet Medium 1 and 2).
+- A missing exempt file is a stale exemption whenever evals/ or infra/ exists under the root (Fable Medium 2).
+- Any scanned file that imports an EXEMPT file by module path (`import`, `from x import y`, `from x.y import z`) is reported, so the wsgi file is not a re-export point (Fable Medium 1).
+- Symlinks in scanned trees are refused (Fable Low); wsgi reason text now says every form of the name is allowed there (Fable Low).
+- Tests first: 4 new tests (second hit, missing file, product import of exempt file, symlink); `run_tree` fills valid exempt files so each test shows one effect. 52 tests OK.
+- Not changed: file size is now about 565 lines (guideline 500); a split into a helper module needs its own plan row. Relative imports from product code into infra are not resolved (they cannot reach it across top-level trees).

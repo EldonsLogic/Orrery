@@ -535,3 +535,13 @@ def test_approval_required_check_fires_once_base_has_the_key():
     out = floors.catalog_loosenings(tm, tm, syn, syn, old_tools=base, new_tools=head)
     assert any("role.grant" in x and "approval.required" in x for x in out)
     assert floors.catalog_loosenings(tm, tm, None, syn, old_tools=base, new_tools=head) == []
+
+
+def test_synthetic_tool_any_other_key_change_is_flagged():
+    """Advisor point: approval.rules, approval_step or any other key of a synthetic tool fails closed."""
+    tools, syn, tm = _real()
+    head = copy.deepcopy(tools)
+    t = next(x for x in head if x["name"] == "owner_only.get")
+    t["approval_step"] = "none"
+    out = floors.catalog_loosenings(tm, tm, syn, syn, old_tools=tools, new_tools=head)
+    assert any("owner_only.get" in x and "approval_step" in x for x in out)

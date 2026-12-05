@@ -168,7 +168,10 @@ def catalog_loosenings(old_map, new_map, old_syn, new_syn, old_tools=None, new_t
                 out.append(f"tools.json: synthetic tool {name} agent_creatable flipped to true")
             if (o.get("approval") or {}).get("required") and not (n.get("approval") or {}).get("required"):
                 out.append(f"tools.json: synthetic tool {name} approval.required turned off")
-            for k in ("kind", "requires"):
+            handled = {"name", "risk_class", "agent_creatable"}
+            for k in sorted((set(o) | set(n)) - handled):   # fail closed: any other change to the entry is a loosening
+                if k == "approval" and (o.get(k) or {}).get("required") and not (n.get(k) or {}).get("required"):
+                    continue   # already reported as approval.required turned off
                 if n.get(k) != o.get(k):
                     out.append(f"tools.json: synthetic tool {name} {k} changed {o.get(k)} -> {n.get(k)}")
         for name in sorted(syn_names - set(old_syn.get("tools", {}))):

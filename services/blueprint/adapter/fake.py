@@ -572,8 +572,9 @@ class FakeAdapter:
 
     def _judge(self, site: _Site, step: dict, split: tuple[dict, set] = ({}, set())) -> tuple[str, str | None, str]:
         """One step against `site`. `split` (_split_view): an entity.add restores a retained entity when the retained
-        definition equals the full intended one, and a split field.add whose field that restore brought back with the
-        same definition is a no-op (5.6.3, ADR-0075)."""
+        definition is one the split can leave behind (the full intended one, or the entity.add definition plus a
+        leading part of its split field.add definitions, after a fault inside the split), and a split field.add whose
+        field that restore brought back with the same definition is a no-op (5.6.3, ADR-0075)."""
         kind, pointer, params = step["kind"], step["pointer"], step["params"]
         ddl = step["ddlImpact"]
         support = STEP_KINDS.get(kind, "unsupported")
@@ -594,7 +595,7 @@ class FakeAdapter:
                 return "blocked", "subject_missing", ddl
             held = site.retained.get(pointer)
             if held is not None:
-                if held["definition"] != split[0].get(pointer, defn):
+                if held["definition"] not in split[0].get(pointer, [defn]):
                     return "blocked", "definition_conflict", ddl
             elif elem is not _MISSING and kind.endswith(".add") and not (pointer in split[1] and elem == defn):
                 return "blocked", "subject_exists", ddl
@@ -1033,11 +1034,13 @@ class FakeAdapter:
 
 
 def _split_view(artifact: dict) -> tuple[dict, set]:
-    """(intended, deferred) of a split Link cycle (ADR-0075): deferred holds the pointers of the field.add steps on an
-    entity the same artifact adds; intended maps that entity.add's pointer to its full definition: its own fields, the
-    deferred ones in step order, then in the order of the artifact's field.reorder of that entity, if any."""
+    """(accepted, deferred) of a split Link cycle (ADR-0075): deferred holds the pointers of the field.add steps on an
+    entity the same artifact adds; accepted maps that entity.add's pointer to every definition a retained copy may
+    hold and still be restored (5.6.3): the full intended one (its own fields, the deferred ones in step order, then
+    in the order of the artifact's field.reorder of that entity, if any), and the entity.add definition plus each
+    leading part of the deferred fields in step order (what a fault at a split field.add or at the reorder leaves)."""
     adds = {s["pointer"]: s for s in artifact["steps"] if s["kind"] == "entity.add"}
-    intended, deferred = {}, set()
+    intended, deferred, partial = {}, set(), {}
     for s in artifact["steps"]:
         if s["kind"] not in ("field.add", "field.reorder"):
             continue
@@ -1048,13 +1051,15 @@ def _split_view(artifact: dict) -> tuple[dict, set]:
         if owner not in adds:
             continue
         defn = intended.setdefault(owner, copy.deepcopy(adds[owner]["params"]["definition"]))
+        steps = partial.setdefault(owner, [copy.deepcopy(defn)])
         if s["kind"] == "field.add":
             deferred.add(s["pointer"])
             defn.setdefault("fields", []).append(copy.deepcopy(s["params"]["definition"]))
+            steps.append(copy.deepcopy(defn))
         elif s["pointer"] == owner + "/fields":
             order = s["params"]["order"]
             defn["fields"].sort(key=lambda f: order.index(f.get("id")) if f.get("id") in order else len(order))
-    return intended, deferred
+    return {p: [d] + [x for x in partial[p] if x != d] for p, d in intended.items()}, deferred
 
 
 def _cfg_segs(pointer: str) -> list[str]:

@@ -84,6 +84,44 @@ def test_a_fault_after_an_incremental_split_compensates():
     assert _ok(tk.apply_artifact(h, a2))  # the compensated leftovers restore cleanly
 
 
+def test_a_fault_inside_a_split_compensates_and_the_retry_restores():
+    # #391 line-by-line item 6: a fault at a split field.add or at its field.reorder retains a partial entity (no
+    # closing Link, or the Link in appended order); the same artifact must still restore it (5.6.3, ADP-C-073).
+    for kind in ("field.add", "field.reorder"):
+        h, tk, rev1, rev2, reg, mp = _revs()
+        a1, a2 = _compile(rev1, None, reg, mp), _compile(rev2, rev1, reg, mp)
+        adds = {s["pointer"] for s in a2["steps"] if s["kind"] == "entity.add"}
+        seq = next(s["seq"] for s in a2["steps"] if s["kind"] == kind
+                   and s["pointer"].rsplit("/fields", 1)[0] in adds)
+        _start(h, tk, rev1, a1)
+        assert _ok(tk.apply_artifact(h, a1))
+        before = tk.export(h)["exportHash"]
+        h.fault("execute", seq)
+        out = tk.apply_artifact(h, a2)
+        assert out["result"]["status"] == "compensated", (kind, out["result"].get("error"))
+        assert tk.export(h)["exportHash"] == before
+        p = tk.plan(h, a2)
+        assert p["ok"] and p["result"]["verdict"] != "rejected", (kind, p["result"])
+        assert _ok(tk.apply_artifact(h, a2)), kind
+
+
+def test_a_partial_split_entity_with_a_different_definition_still_conflicts():
+    # A retained entity that is not a leading part of the split (here: a changed head field) is still refused.
+    h, tk, rev1, rev2, reg, mp = _revs()
+    a1, a2 = _compile(rev1, None, reg, mp), _compile(rev2, rev1, reg, mp)
+    adds = {s["pointer"] for s in a2["steps"] if s["kind"] == "entity.add"}
+    seq = next(s["seq"] for s in a2["steps"] if s["kind"] == "field.add" and s["pointer"].rsplit("/fields", 1)[0] in adds)
+    _start(h, tk, rev1, a1)
+    assert _ok(tk.apply_artifact(h, a1))
+    h.fault("execute", seq)
+    assert tk.apply_artifact(h, a2)["result"]["status"] == "compensated"
+    other = copy.deepcopy(rev2)
+    next(e for e in other["entities"] if e["id"] == "aa_cyc")["fields"][1]["labels"]["en"] = "Other"  # [0] is the split Link
+    p = tk.plan(h, _compile(other, rev1, reg, mp))
+    assert p["ok"] and p["result"]["verdict"] == "rejected"
+    assert "definition_conflict" in {s.get("reasonCode") for s in p["result"]["steps"]}
+
+
 # ------------------------------------------------------------------ finding 2: re-add after quarantine or rollback
 def test_an_identical_cycle_is_re_added_after_quarantine():
     h, tk, rev1, rev2, reg, mp = _revs()

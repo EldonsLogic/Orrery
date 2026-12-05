@@ -73,6 +73,7 @@ class InMemoryFlagStore:
         self._pins: dict = {}
         self._proposals: dict = {}
         self._stepups: dict = {}
+        self._once: set = set()  # sealed-event keys already written
         self.fail = False  # tests: simulate an outage
 
     def _check(self):
@@ -129,14 +130,18 @@ class InMemoryFlagStore:
             self._version += 1
             return record
 
-    def record_event(self, entry) -> AuditRecord:
+    def record_event(self, entry, once_key=None):
         """Append a sealed record that changes no state and does not move the
         version (a refused release, a release proposal), so it can never void an
-        in-flight approval. Fails closed like `commit`."""
+        in-flight approval. Fails closed like `commit`. With `once_key`, only the
+        first call per key writes (returns None for the rest), so a loop of
+        refusals cannot grow the chain."""
         if entry.get("action") not in EVENT_ACTIONS:
             raise FlagError("FLG-050")
         with self._lock:
             self._check()
+            if once_key is not None and once_key in self._once:
+                return None
             prev = self._audit[-1].seal if self._audit else GENESIS
             if self._anchor.length != len(self._audit) or self._anchor.head != prev:
                 raise FlagError("FLG-050")
@@ -149,6 +154,8 @@ class InMemoryFlagStore:
             record = AuditRecord(seal=self._sealer.seal(self._sealer.current, body), **body)
             self._audit.append(record)
             self._anchor.set(len(self._audit), record.seal)
+            if once_key is not None:
+                self._once.add(once_key)
             return record
 
     def audit(self) -> list:
@@ -185,7 +192,9 @@ class InMemoryFlagStore:
     def put_proposal(self, p: Proposal, now: int) -> None:
         with self._lock:
             self._check()
-            self._proposals = {k: v for k, v in self._proposals.items() if v.expires_at > now}
+            epoch = self._kill.epoch  # a kill change voids every release proposal: drop them
+            self._proposals = {k: v for k, v in self._proposals.items() if v.expires_at > now
+                               and not (v.kind in RELEASE_KINDS and (v.bound is None or v.bound[1] != epoch))}
             release = [q for q in self._proposals.values() if q.kind in RELEASE_KINDS]
             others = [q for q in self._proposals.values() if q.kind not in RELEASE_KINDS]
             if p.kind in RELEASE_KINDS:  # every kill release: platform, tenant, money flag

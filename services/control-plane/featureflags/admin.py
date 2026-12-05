@@ -266,11 +266,11 @@ class FlagAdmin:
                 raise FlagError("FLG-050") from None
         return p
 
-    def _event(self, action, staff_id, reason, key, tenant):
+    def _event(self, action, staff_id, reason, key, tenant, once_key=None):
         """Sealed record of something that changed no state (store.record_event)."""
         return self.store.record_event(dict(at=self._now(), staff_id=staff_id, action=action,
                                             flag_key=key, tenant_id=tenant, user_id=None,
-                                            old=True, new=True, reason=reason))
+                                            old=True, new=True, reason=reason), once_key)
 
     def _state_of(self, kind, key):
         """What a proposal is bound to: the flag's rules and the kill epoch (every
@@ -333,8 +333,11 @@ class FlagAdmin:
             self._deny(staff, "kill.release", "FLG-014", **target)
             _, engaged = self._kill_change(self.store.kill_state(), level, key, tenant_id, False)
             if engaged:  # sealed, never evicted; moves no version, so it voids no approval
+                # one sealed record per staff id, target and kill epoch; the rest go
+                # to the denial log only (a loop cannot grow the chain)
+                epoch = self.store.kill_state().epoch
                 self._event("kill.release.refused", staff.subject, "single operator (FLG-014)",
-                            key, tenant_id)
+                            key, tenant_id, once_key=(staff.subject, level, key, tenant_id, epoch))
             raise FlagError("FLG-014")
         if level == "flag" and self._restricted(self.registry.get(key)):
             self._require_role(staff, "kill.release")

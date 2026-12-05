@@ -322,8 +322,9 @@ def test_kill_releases_share_the_reserved_bucket_not_the_general_cap(w):
     w.admin.propose(w.fresh("s-1"), "release_kill_tenant", "clear", tenant_id="t-a")  # not blocked
     for i in range(1, MAX_RELEASE_PER_PROPOSER):
         w.store.put_proposal(Proposal(f"r{i}", "release_kill_tenant", None, f"t-{i}", None, True, "r",
-                                      "s-1", far, None), w.clock())
-    p = Proposal("over", "release_kill_flag", MONEY, None, None, True, "r", "s-1", far, None)
+                                      "s-1", far, (None, w.store.kill_state().epoch)), w.clock())
+    p = Proposal("over", "release_kill_flag", MONEY, None, None, True, "r", "s-1", far,
+                 (None, w.store.kill_state().epoch))
     with pytest.raises(FlagError) as e:
         w.store.put_proposal(p, w.clock())
     assert e.value.code == "FLG-003"
@@ -345,3 +346,45 @@ def test_approve_reads_the_version_before_the_epoch_check(w, monkeypatch):
     monkeypatch.setattr(w.admin, "_state_of", racing)
     assert code(lambda: w.admin.approve(w.fresh("s-2"), p.proposal_id)) == "FLG-040"
     assert "t-a" in w.store.kill_state().tenants
+
+
+def test_voided_release_proposals_do_not_hold_their_slots(w):
+    """Re-check 498 (Medium): a kill engaged elsewhere voids every pending release
+    proposal; a voided one must not count toward the per-proposer cap or the
+    reserved bucket, or two role holders can be locked out for the whole TTL."""
+    from featureflags.store import MAX_RELEASE_PER_PROPOSER
+    w.admin.engage_kill(w.staff(), "tenant", "incident", tenant_id="t-a")
+    for i in range(MAX_RELEASE_PER_PROPOSER * 4):
+        who = "s-1" if i % 2 == 0 else "s-2"
+        w.admin.propose(w.fresh(who), "release_kill_tenant", "reviewed, clear", tenant_id="t-a")
+        w.admin.engage_kill(w.staff("s-3"), "tenant", "noise", tenant_id=f"t-n{i}")  # voids it
+    p = w.admin.propose(w.fresh("s-1"), "release_kill_tenant", "reviewed, clear", tenant_id="t-a")
+    assert w.admin.approve(w.fresh("s-2"), p.proposal_id).action == "kill.release.tenant"
+
+
+def test_a_live_release_proposal_still_counts_toward_the_cap(w):
+    from featureflags.store import MAX_RELEASE_PER_PROPOSER
+    w.admin.engage_kill(w.staff(), "tenant", "incident", tenant_id="t-a")
+    for _ in range(MAX_RELEASE_PER_PROPOSER):
+        w.admin.propose(w.fresh("s-1"), "release_kill_tenant", "reviewed, clear", tenant_id="t-a")
+    assert code(lambda: w.admin.propose(w.fresh("s-1"), "release_kill_tenant", "again",
+                                        tenant_id="t-a")) == "FLG-003"
+
+
+def test_one_sealed_refusal_per_staff_target_and_kill_epoch(w):
+    """Re-check 498 (Medium): a loop of single-operator releases adds one sealed
+    record, not one per call; the denial log still gets every call."""
+    w.admin.engage_kill(w.staff(), "tenant", "incident", tenant_id="t-a")
+    for _ in range(25):
+        assert code(lambda: w.admin.release_kill(w.fresh("s-3"), "tenant", "x", tenant_id="t-a")) == "FLG-014"
+    n = lambda: [r for r in w.store.audit() if r.action == "kill.release.refused"]
+    assert len(n()) == 1
+    assert len([d for d in w.store.denials() if d.get("tenant_id") == "t-a"]) == 25
+    code(lambda: w.admin.release_kill(w.fresh("s-1"), "tenant", "x", tenant_id="t-a"))  # other staff
+    assert len(n()) == 2
+    code(lambda: w.admin.release_kill(w.fresh("s-1"), "tenant", "x", tenant_id="t-a"))
+    assert len(n()) == 2
+    w.admin.engage_kill(w.staff(), "tenant", "later", tenant_id="t-b")  # new epoch: one more
+    code(lambda: w.admin.release_kill(w.fresh("s-1"), "tenant", "x", tenant_id="t-a"))
+    assert len(n()) == 3
+    assert w.store.verify_chain()

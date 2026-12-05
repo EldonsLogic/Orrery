@@ -428,15 +428,15 @@ def test_internal_reasons_are_distinct_in_the_audit(w):
 def test_failed_apply_does_not_spend_the_request_or_audit_a_deny_for_applied(w):
     admin = admin_world(w)
     cid = w.idn.request_staff_link(admin, "s-2", "s-3")
-    real = w.idn.repo.put_staff_pair
+    real = w.idn.repo.change_staff_link
 
-    def boom(a, b, auth):
+    def boom(a, b, add, auth):
         raise RuntimeError("store down")
 
-    w.idn.repo.put_staff_pair = boom
+    w.idn.repo.change_staff_link = boom
     with pytest.raises(Exception):
         w.idn.approve_staff_change(second_admin(w), cid)
-    w.idn.repo.put_staff_pair = real
+    w.idn.repo.change_staff_link = real
     assert w.repo.get_change(cid).status.name == "PENDING"
     assert w.idn.linked_staff_ids("s-2") == frozenset()
     w.idn.approve_staff_change(second_admin(w), cid)  # retry works, once
@@ -523,11 +523,11 @@ def test_stale_second_approver_cannot_reapply_after_unlink(w):
 def test_failed_apply_reverts_applying_to_pending(w):
     admin = admin_world(w)
     cid = w.idn.request_staff_link(admin, "s-2", "s-3")
-    real = w.repo.put_staff_pair
-    w.repo.put_staff_pair = lambda a, b, auth: (_ for _ in ()).throw(RuntimeError("down"))
+    real = w.repo.change_staff_link
+    w.repo.change_staff_link = lambda a, b, add, auth: (_ for _ in ()).throw(RuntimeError("down"))
     with pytest.raises(Exception):
         w.idn.approve_staff_change(second_admin(w), cid)
-    w.repo.put_staff_pair = real
+    w.repo.change_staff_link = real
     assert w.repo.get_change(cid).status.name == "PENDING"
 
 
@@ -539,14 +539,14 @@ def test_concurrent_approvals_apply_once(w):
     w.idn.staff_roles = Roles({"s-admin": frozenset({"platform_admin"}),
                                "s-admin2": frozenset({"platform_admin"}),
                                "s-admin3": frozenset({"platform_admin"})})
-    real, calls, gate = w.repo.put_staff_pair, [], threading.Event()
+    real, calls, gate = w.repo.change_staff_link, [], threading.Event()
 
-    def slow(a, b, auth):
+    def slow(a, b, add, auth):
         calls.append(1)
         gate.wait(0.3)
-        real(a, b, auth)
+        real(a, b, add, auth)
 
-    w.repo.put_staff_pair = slow
+    w.repo.change_staff_link = slow
     results = []
 
     def go(sid):

@@ -337,13 +337,16 @@ class IdentityService:
         if not isinstance(names, frozenset):
             raise IdentityError("IDN-071", "staff_role_store_bad_value")
         staff = self.repo.get_staff(staff_id)
-        if staff is not None and staff.kind is PrincipalKind.SERVICE and not names <= SERVICE_ROLES:
+        if staff is None:
+            raise IdentityError("IDN-071", "staff_record_missing")  # roles of no account: fail closed
+        if staff.kind is PrincipalKind.SERVICE and not names <= SERVICE_ROLES:
             raise IdentityError("IDN-071", "service_role_not_allowed")
         return names
 
-    def _verify_staff_any(self, token) -> AccessClaims:
-        """Any staff-realm token, human or service. Gateway routes use
-        `verify_staff_human_token`; services use `verify_service_token`."""
+    def _verify_staff_any(self, token, kind: PrincipalKind) -> AccessClaims:
+        """A staff-realm token of the expected kind. The kind is checked inside the
+        same audited decision, so a wrong-kind token records one deny and no allow.
+        Gateway routes use `verify_staff_human_token`; services use `verify_service_token`."""
         with self.decision("token.verify", Realm.STAFF, None, None) as ctx:
             claims = decode(token, self.staff, now=self.now(), tenant=None)
             ctx["subject"] = claims.subject
@@ -356,34 +359,26 @@ class IdentityService:
                 raise IdentityError("IDN-009")
             if claims.kind is PrincipalKind.HUMAN and not claims.mfa_satisfied:
                 raise IdentityError("IDN-009")
+            if claims.kind is not kind:
+                raise IdentityError("IDN-070", "service_token_on_human_route"
+                                    if kind is PrincipalKind.HUMAN else "human_token_on_service_route")
             return claims
 
     def verify_staff_human_token(self, token) -> AccessClaims:
         """What the gateway uses by default for staff routes: a verified staff token
         whose kind is human. A service token is refused here (IDN-070)."""
-        claims = self._verify_staff_any(token)
-        if claims.kind is not PrincipalKind.HUMAN:
-            with self.decision("token.verify", Realm.STAFF, claims.subject, None,
-                               "service token on a human route"):
-                raise IdentityError("IDN-070", "service_token_on_human_route")
-        return claims
+        return self._verify_staff_any(token, PrincipalKind.HUMAN)
 
     def verify_service_token(self, token) -> AccessClaims:
         """For service-to-service calls only: a verified staff token whose kind is
         service. A human token is refused (IDN-070)."""
-        claims = self._verify_staff_any(token)
-        if claims.kind is not PrincipalKind.SERVICE:
-            with self.decision("token.verify", Realm.STAFF, claims.subject, None,
-                               "human token on a service route"):
-                raise IdentityError("IDN-070", "human_token_on_service_route")
-        return claims
+        return self._verify_staff_any(token, PrincipalKind.SERVICE)
 
     def revoke_staff_sessions(self, staff_id) -> None:
         with self.decision("session.revoke", Realm.STAFF, staff_id, None):
-            staff = self.repo.get_staff(staff_id)
-            if staff is None:
+            # one field on the current row: a concurrent staff change cannot undo it
+            if not self.repo.bump_staff_session(staff_id):
                 raise IdentityError("IDN-010")
-            self.repo.put_staff(replace(staff, session_version=staff.session_version + 1))
 
     # -- verified kind, staff links, founder, channel lookup (PLT-034) ---------
     def require_human(self, claims: AccessClaims) -> AccessClaims:
@@ -426,7 +421,8 @@ class IdentityService:
 
     def _request_change(self, caller, action, staff_a, staff_b, flag) -> str:
         with self.decision(f"staff.{action}.request", Realm.STAFF,
-                           getattr(caller, "subject", None), None, f"{staff_a}:{staff_b}"):
+                           getattr(caller, "subject", None), None,
+                           f"action={action} staff_a={staff_a} staff_b={staff_b} flag={flag}"):
             self._restricted_caller(caller)
             self._validate_change(action, staff_a, staff_b, flag, caller.subject)
             now = self.now()
@@ -472,6 +468,12 @@ class IdentityService:
                         {"status": StaffChangeStatus.APPLYING}) is None:
                     raise IdentityError("IDN-073")
                 try:
+                    # audited before the state changes: if the record cannot be
+                    # written, nothing is applied and the request stays pending
+                    self.audit.record(at=self.clock(), action="staff.change.apply",
+                                      decision=ALLOW, code="OK", realm=Realm.STAFF.value,
+                                      subject=caller.subject, tenant=None,
+                                      detail=self._change_detail(change, caller.subject))
                     self._apply_change(change)
                 except BaseException:
                     self.repo.transition_change(
@@ -511,19 +513,26 @@ class IdentityService:
         (ids_x, ch_x), (ids_y, ch_y) = self._link_group(x), self._link_group(y)
         return bool(ids_x & ids_y or ch_x & ch_y)
 
-    def _apply_change(self, c: StaffChange) -> None:
-        a = self.repo.get_staff(c.staff_a)
+    def _change_detail(self, c: StaffChange, approver) -> str:
+        """Structured audit detail: action, parties, requester, approver and, for a
+        founder change, the transition."""
+        parts = [f"action={c.action}", f"change={c.change_id}", f"staff_a={c.staff_a}"]
         if c.action == "founder":
-            self.repo.put_staff_audited(replace(a, founder=c.flag), AUDITED)
-            return
-        b = self.repo.get_staff(c.staff_b)
-        if c.action == "link":
-            ids = (a.linked_staff_ids | {b.staff_id}, b.linked_staff_ids | {a.staff_id})
+            cur = self.repo.get_staff(c.staff_a)
+            parts.append(f"founder={bool(cur and cur.founder)}->{c.flag}")
         else:
-            ids = (a.linked_staff_ids - {b.staff_id}, b.linked_staff_ids - {a.staff_id})
+            parts.append(f"staff_b={c.staff_b}")
+        parts += [f"requested_by={c.requested_by}", f"approved_by={approver}"]
+        return " ".join(parts)
+
+    def _apply_change(self, c: StaffChange) -> None:
+        # only the changed field, on the current rows: a concurrent revocation or
+        # other write is kept, never overwritten by a stale row
+        if c.action == "founder":
+            self.repo.set_staff_founder(c.staff_a, c.flag, AUDITED)
+            return
         # both sides in one transaction: never a one-way link
-        self.repo.put_staff_pair(replace(a, linked_staff_ids=ids[0]),
-                                 replace(b, linked_staff_ids=ids[1]), AUDITED)
+        self.repo.change_staff_link(c.staff_a, c.staff_b, c.action == "link", AUDITED)
 
     def _validate_change(self, action, staff_a, staff_b, flag, requester) -> None:
         if action not in STAFF_CHANGE_ACTIONS:

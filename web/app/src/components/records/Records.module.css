@@ -33,6 +33,7 @@
 }
 
 .title {
+  white-space: nowrap;
   margin: 0;
   font-family: var(--font-heading);
   font-size: var(--text-h2-size);
@@ -227,10 +228,11 @@
 
 /* ---- Table view ---- */
 .tableView {
-  max-block-size: calc(100dvh - var(--topbar-height) - var(--space-8) * 3);
+  max-block-size: calc(100dvh - var(--shell-bar-offset, 0rem) - var(--space-8) * 3);
 }
 
 .rowLink {
+  white-space: nowrap; /* a document number stays on one line without changing its characters */
   color: var(--color-text);
   font-weight: var(--text-label-weight);
   text-decoration: none;
@@ -529,7 +531,7 @@ a.card:active {
 
   .detailSide {
     position: sticky;
-    inset-block-start: calc(var(--topbar-height) + var(--space-3));
+    inset-block-start: calc(var(--shell-bar-offset, 0rem) + var(--space-3));
   }
 }
 

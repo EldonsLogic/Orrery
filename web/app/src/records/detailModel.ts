@@ -61,7 +61,7 @@ export function buildLines(data: RecordsData, entityId: string, caller: Caller, 
           const target = data.entities.find((e) => e.id === f.target);
           const nameField = target?.fields.find((x) => x.type === 'string' && x.id.endsWith('_name')) ?? target?.fields.find((x) => x.type === 'string');
           const name = may && nameField ? data.rows[f.target]?.find((r) => r.id === s)?.[nameField.id] : undefined;
-          return { columnId: f.id, kind, text: typeof name === 'string' && name ? name : s, href: may ? `/records/${f.target}/${s}/` : undefined };
+          return { columnId: f.id, kind, text: typeof name === 'string' && name ? name : s, href: may ? `/records/${f.target}/${encodeURIComponent(s)}/` : undefined };
         }
         if (f.type === 'select') return { columnId: f.id, kind, text: pick(f.options?.find((o) => o.value === s)?.labels, locale, s) };
         return { columnId: f.id, kind, text: s };

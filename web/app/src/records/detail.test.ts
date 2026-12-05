@@ -76,3 +76,18 @@ describe('buildActivity', () => {
     expect(buildActivity(D, 'sales_order', owner, 'en')).toEqual([]);
   });
 });
+
+describe('record links are encoded (WEB-029 review)', () => {
+  const odd = {
+    ...D,
+    rows: {
+      ...D.rows,
+      sales_order: D.rows.sales_order!.map((r) =>
+        r.id === 'SO-00001' ? { ...r, items: [{ item: '../x?a', qty: '1', rate: { value: '1.00', currency: 'SAR' }, amount: { value: '1.00', currency: 'SAR' } }] } : r),
+    },
+  };
+  it('puts a value with a slash or a question mark into the link path encoded', () => {
+    const [items] = buildLines(odd, 'sales_order', owner, 'en', 'SO-00001');
+    expect(items!.rows[0]!.cells[0]!.href).toBe('/records/item/..%2Fx%3Fa/');
+  });
+});

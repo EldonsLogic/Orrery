@@ -7,7 +7,7 @@ import { cx } from '../../ui/cx';
 import button from '../../ui/Button.module.css';
 import { buildListModel, defaultQuery, type ListModel, type ListQuery, type ListRow } from '../../records/listModel';
 import type { Caller, RecordsData } from '../../records/types';
-import { CellView, keep } from './Cells';
+import { CellView } from './Cells';
 import styles from './Records.module.css';
 
 export type RecordListProps = { data: RecordsData; entityId: string; caller: Caller; initialQuery?: Partial<ListQuery> };
@@ -31,7 +31,7 @@ function Cards({ model }: { model: ListModel }) {
         const body = (
           <>
             <span className={styles.cardTop}>
-              <span className={styles.cardId}>{keep(row.id)}</span>
+              <span className={styles.cardId}>{row.id}</span>
               {status ? <CellView cell={cell(row, status.id)} /> : null}
             </span>
             <span className={styles.cardBottom}>
@@ -96,7 +96,7 @@ export function RecordList({ data, entityId, caller, initialQuery }: RecordListP
   const secondary = new Set(amounts.slice(0, -1));
 
   const columns: TableColumn<ListRow>[] = [
-    { key: '_id', header: t('id'), rowHeader: true, render: (r) => (r.href ? <a className={styles.rowLink} href={r.href}>{keep(r.id)}</a> : keep(r.id)) },
+    { key: '_id', header: t('id'), rowHeader: true, render: (r) => (r.href ? <a className={styles.rowLink} href={r.href}>{r.id}</a> : r.id) },
     ...model.columns.map((c): TableColumn<ListRow> => {
       const dir = sortOf(c.id);
       return {
@@ -181,7 +181,7 @@ export function RecordList({ data, entityId, caller, initialQuery }: RecordListP
       )}
 
       <footer className={styles.pager}>
-        <span className={styles.range}>{t.rich('range', { from: first, to: last, count: model.total, n: (c) => <bdi dir="ltr" className={styles.num}>{c}</bdi> })}</span>
+        <span>{t.rich('range', { from: first, to: last, count: model.total, n: (c) => <bdi dir="ltr" className={styles.num}>{c}</bdi> })}</span>
         {model.pageCount > 1 ? (
           <nav className={styles.pages} aria-label={t('pages')}>
             <span>{t('pageOf', { page: model.page, pageCount: model.pageCount })}</span>

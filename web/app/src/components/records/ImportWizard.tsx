@@ -20,6 +20,9 @@ import { StatusBadge } from './StatusBadge';
 import { downloadCsv } from './download';
 import styles from './Records.module.css';
 
+/** Only CSV files are read; the picker's accept filter does not apply to a dropped file. */
+export const isCsvFile = (f: { name: string; type: string }): boolean => /\.csv$/i.test(f.name) || f.type === 'text/csv';
+
 export type ImportWizardProps = { data: RecordsData; entityId: string; caller: Caller };
 type Step = 'upload' | 'map' | 'preview' | 'confirm';
 const STEPS: Step[] = ['upload', 'map', 'preview', 'confirm'];
@@ -64,7 +67,8 @@ export function ImportWizard({ data, entityId, caller }: ImportWizardProps) {
   async function readFile(file: File | undefined) {
     setFileError(null); setResult(null);
     if (!file) return;
-    if (/\.xlsx?$/i.test(file.name)) return setFileError('excel'); // TODO(Q-179): parse Excel on the server (DSC-011), not here
+    if (/\.xlsx?$/i.test(file.name)) return setFileError('excel');
+    if (!isCsvFile(file)) return setFileError('unreadable'); // TODO(Q-179): parse Excel on the server (DSC-011), not here
     if (file.size > MAX_IMPORT_BYTES) return setFileError('tooBig');
     let text: string;
     try { text = await file.text(); } catch { return setFileError('unreadable'); }

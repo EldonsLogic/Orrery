@@ -98,6 +98,20 @@ def test_advance_holds_when_no_canary_tenant_was_moved():
     w.at(5)  # the window was never seen open: the roster is the current rows, none moved
     out = w.advance(sid)
     assert out["schedule"]["state"] == "held"
+    assert out["schedule"]["holdReason"] == "cohort_incomplete"
+
+
+def test_release_after_canary_empty_never_starts_general():
+    w = World()
+    sid = w.create()["schedule"]["id"]
+    _no_canary_rows(w)
+    w.at(5)
+    assert w.advance(sid)["schedule"]["holdReason"] == "canary_empty"
+    w.release(sid)
+    w.at(5.5)
+    out = w.advance(sid)
+    assert out["schedule"]["state"] == "held" and out["moved"] == []
+    assert not any(c["tenantId"] in ("tenant-g1", "tenant-g2") for c in w.mover.calls)
 
 
 def test_one_second_canary_is_refused():
@@ -146,6 +160,7 @@ def test_general_does_not_run_when_canary_moves_failed_and_the_tenants_left_the_
     w.at(5)
     out = w.advance(sid)
     assert out["schedule"]["state"] == "held" and out["moved"] == []
+    assert out["schedule"]["holdReason"] == "registry_mismatch"
     assert not any(c["tenantId"] in ("tenant-g1", "tenant-g2") for c in w.mover.calls)
 
 
@@ -160,6 +175,7 @@ def test_general_does_not_run_when_canary_moves_failed_and_the_tenants_were_remo
     w.at(5)
     out = w.advance(sid)
     assert out["schedule"]["state"] == "held" and out["moved"] == []
+    assert out["schedule"]["holdReason"] in ("registry_mismatch", "canary_empty")
     assert not any(c["tenantId"] in ("tenant-g1", "tenant-g2") for c in w.mover.calls)
 
 

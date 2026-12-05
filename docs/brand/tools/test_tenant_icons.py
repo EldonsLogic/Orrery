@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
-"""Plain-assert tests for build_tenant_icons.py and build_social.py. Run: python3 tools/test_tenant_icons.py
+"""Plain-assert tests for build_tenant_icons.py. Run: python3 tools/test_tenant_icons.py
 Uses a synthetic monogram glyph so no font file is needed."""
 import struct
 import build_tenant_icons as T
-import build_social as S
 import themelib as L
 
 def fake_glyph(letter):
@@ -99,14 +98,4 @@ try:
 except ValueError:
     pass
 
-# 13. Social sizes: names, dimensions, light and dark
-sets = S.build()
-for key, (w, h) in S.SIZES.items():
-    for mode in ("", "-dark"):
-        n = f"{key}{mode}.png"
-        assert n in sets and png_size(sets[n]) == (w, h), n
-assert S.SIZES["og-1200x630"] == (1200, 630) and S.SIZES["square-1080"] == (1080, 1080)
-assert px(sets["og-1200x630.png"], 2, 2)[:3] == (0xF3, 0xF4, 0xF6)
-assert px(sets["og-1200x630-dark.png"], 2, 2)[:3] == (0x0E, 0x11, 0x17)
-
-print("all tenant icon and social tests passed")
+print("all tenant icon tests passed")

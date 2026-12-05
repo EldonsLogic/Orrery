@@ -103,6 +103,8 @@ POSTING_TRANSITION_TOKENS = POSTING_ACTION_TOKENS | {
 # Arabic equivalents (posting, transfer, refund, journal entry, collection, deduction). Arabic carries prefixes and
 # suffixes (للترحيل, التحويل), so these match as substrings of an Arabic word part, never as exact words.
 POSTING_TRANSITION_ARABIC = ("ترحيل", "تحويل", "استرداد", "قيد", "تحصيل", "خصم")
+# Arabic reversal stems (return, returned goods, reverse; إلغاء الترحيل is covered by ترحيل). Substring match as above.
+REVERSAL_ARABIC = ("إرجاع", "ارجاع", "مرتجع", "عكس")
 # The registry ledger and stock flags (and the stock and ledger classes) are the guarantee that a transition posts;
 # the name lists above and below are a fail-closed backstop for plain entities whose posting effect is not modelled.
 # A draft discard (cancel_draft) is exempt only when no id or target word is a posting or reversal word.
@@ -128,7 +130,7 @@ APPROVE_PHRASES = (("sign", "off"),)
 REJECT_TOKENS = {"reject", "rejected", "decline", "declined", "deny", "denied"}
 CANCEL_TOKENS = {"cancel", "cancelled", "canceled"}
 REVERSAL_TOKENS = {"void", "voided", "reverse", "reversed", "reversal", "refund", "refunded", "return", "returned",
-                   "amend", "amended", "writeoff", "unpost", "reopen", "undo", "rollback"}
+                   "amend", "amended", "writeoff", "unpost", "reopen", "undo", "rollback", "creditnote"}
 REVERSAL_PHRASES = (("write", "off"), ("written", "off"))
 # A state whose id has one of these tokens is a cancel-named state.
 CANCEL_STATE_TOKENS = CANCEL_TOKENS | REVERSAL_TOKENS | {"discarded", "deleted", "closed_lost"}

@@ -99,13 +99,13 @@ def transition_kind(tid: str, cls: str, from_kind: str | None, to_id: str, to_ki
     toks = tokens(tid)
     ts = set(toks)
     from_initial = from_kind == "initial"
-    to_cancel = bool(set(tokens(to_id)) & P.CANCEL_STATE_TOKENS)
+    to_cancel = bool(set(tokens(to_id)) & P.CANCEL_STATE_TOKENS) or _arabic_reversal(to_id)
     cands: set[str] = set()
     if ts & P.APPROVE_TOKENS or _has_phrase(toks, P.APPROVE_PHRASES):
         cands.add("approve")
     if ts & P.REJECT_TOKENS:
         cands.add("reject")
-    rev = bool(ts & P.REVERSAL_TOKENS) or _has_phrase(toks, P.REVERSAL_PHRASES)
+    rev = bool(ts & P.REVERSAL_TOKENS) or _has_phrase(toks, P.REVERSAL_PHRASES) or _arabic_reversal(tid)
     if ts & P.CANCEL_TOKENS or rev or to_cancel:
         if from_initial and to_cancel:
             cands.add("cancel_draft")
@@ -137,11 +137,15 @@ def name_words(name) -> list[str]:
     return [w for w in _WORDS.split(_CAMEL.sub(r"\1_\2", str(name)).lower()) if w]
 
 
+def _arabic_reversal(name) -> bool:
+    return any(a in w for w in name_words(name) for a in P.REVERSAL_ARABIC)
+
+
 def _posting_named(*names, tokens_=None) -> bool:
     tokens_ = P.POSTING_TRANSITION_TOKENS if tokens_ is None else tokens_
     for n in names:
         for w in name_words(n):
-            if w in tokens_ or any(a in w for a in P.POSTING_TRANSITION_ARABIC):
+            if w in tokens_ or any(a in w for a in P.POSTING_TRANSITION_ARABIC + P.REVERSAL_ARABIC):
                 return True
     return False
 

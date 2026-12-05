@@ -125,6 +125,8 @@ def _recompute_transitions(t, cls, add, p, ledger) -> str:
         if ap.get("required") is not (bool(ap.get("rules")) or ap.get("rule") is not None) or (
                 tr.get("approval_step") is True and ap.get("required") is not True):
             add("TAPI-APPROVAL-002", tp, "transition approval.required disagrees with its approval rules or approval step")
+        if (_RANK[risk] >= _RANK["R3"] or ap.get("rules") or ap.get("rule") is not None) and ap.get("agent_required") is not True:
+            add("TAPI-APPROVAL-001", tp, "this transition must require approval for agent callers")
         worst = max(worst, risk, key=_RANK.get)
     return worst
 

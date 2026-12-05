@@ -455,3 +455,40 @@ def test_checker_compares_transition_approval_required_flag(bp):
     x = next(x for x in t["transitions"] if x["approval"]["required"])
     x["approval"]["required"] = False
     assert "TAPI-APPROVAL-002" in {i.code for i in check_tool_api(d, reg)}
+
+
+# ---- advisor round: Arabic return and reversal words, English credit note ------------------------------------------
+@pytest.mark.parametrize("cls", ["stock", "ledger"])
+@pytest.mark.parametrize("tid,to", [("return_goods", "مرتجع"), ("go", "مرتجعات"), ("إرجاع", "cancelled"), ("عكس", "cancelled"),
+                                    ("إلغاء_الترحيل", "cancelled"), ("credit_note", "cancelled"), ("reversed", "cancelled"),
+                                    ("reverse", "cancelled")])
+def test_draft_move_with_arabic_or_english_reversal_word_is_a_reversal(cls, tid, to):
+    kind, _ = C.transition_kind(tid, cls, "initial", to, None, False, None)
+    assert C.transition_risk(cls, kind, True, tid, to) == "R4"
+
+
+@pytest.mark.parametrize("word", ["مرتجع", "مرتجعات", "إرجاع", "عكس", "عكس_القيد"])
+def test_arabic_reversal_words_floor_plain_and_set_kind(word):
+    assert C.transition_risk("plain", "advance", False, "go", word) == "R3"
+    kind, _ = C.transition_kind(word, "plain", "open", "x", None, False, None)
+    assert kind == "reversal"
+
+
+def test_checker_requires_approval_and_agent_flag_for_high_risk_transition_even_if_all_tampered(bp):
+    reg = {"source": L0, "entity_effects": {"sales_order": {"ledger": True}}}
+    d = generate_tool_api(bp, reg).definition_set()
+    t = next(t for t in d["tools"] if t["name"] == "sales_order.transition")
+    hi = [x for x in t["transitions"] if x["risk_class"] in ("R3", "R4")]
+    assert hi and all(x["approval"]["agent_required"] is True for x in hi)
+    x = hi[0]
+    x["approval"].update(required=False, rules=[], rule=None, agent_required=False)
+    assert "TAPI-APPROVAL-001" in {i.code for i in check_tool_api(d, reg)}
+
+
+def test_checker_flags_agent_required_false_alone_on_transition(bp):
+    reg = {"source": L0, "entity_effects": {"sales_order": {"ledger": True}}}
+    d = generate_tool_api(bp, reg).definition_set()
+    t = next(t for t in d["tools"] if t["name"] == "sales_order.transition")
+    x = next(x for x in t["transitions"] if x["risk_class"] in ("R3", "R4"))
+    x["approval"]["agent_required"] = False
+    assert "TAPI-APPROVAL-001" in {i.code for i in check_tool_api(d, reg)}

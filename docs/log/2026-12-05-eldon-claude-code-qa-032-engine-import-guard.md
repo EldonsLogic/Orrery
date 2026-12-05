@@ -12,14 +12,20 @@ Hardened the QA-022 engine-import check against the nine demonstrated bypasses p
 - scripts/check_no_engine_imports.py: alias, star-import, getattr, subscript, exec/eval/compile, runpy, pkgutil, importlib.util loader tracking; relative-import segment check; `.pyi`/`.pyw`; fail on missing trees; full gap list and scope decision in the docstring
 - scripts/tests/test_check_no_engine_imports.py: failing-first planted tests for every bypass
 - services/blueprint/adapter/harness.py, services/studio/engine.py: shared `refuse_engine_module` guard in both marked loaders, with tests in services/blueprint/tests/adapter/test_engine_guard.py and services/studio/tests/test_studio_security.py
-- Marker-only comments (no code change) on four existing loader or eval lines the stricter check now reports: services/blueprint/tokens/brand_tools.py, services/discovery/interview/catalog.py, services/operate/runtime/untrusted.py, services/blueprint/tests/test_engine_mapping.py. A bare compile() of a non-constant source is not flagged (inert; its exec or eval is), which keeps partner-lane services/gateway/tests untouched. These are outside the brief's path list; Eldon to confirm.
+- Marker-only comments (no code change, now the `repo-owned-loader` marker, see Review fixes) on four existing loader or eval lines the stricter check now reports: services/blueprint/tokens/brand_tools.py, services/discovery/interview/catalog.py, services/operate/runtime/untrusted.py, services/blueprint/tests/test_engine_mapping.py. A bare compile() of a non-constant source is not flagged (inert; its exec or eval is), which keeps partner-lane services/gateway/tests untouched. These are outside the brief's path list; Eldon to confirm.
 - docs/PLAN.md (QA-032), docs/open-questions.md (Q-736)
 
 ## Decisions
-- Q-736 (scope of scripts/, evals/, web/, infra/) left open for Eldon; SCANNED not widened.
+- Q-736 resolved yes (Eldon, line-by-line): evals/ and infra/ will be scanned via new row QA-033; SCANNED not widened in this PR.
 
 ## Tokens or cost
 Unknown.
 
+## Review fixes (independent review comment 7436574300, Eldon's line-by-line accepted)
+- Medium 1: `validated-loader` now exempts only importlib.import_module or __import__, and only when the enclosing function calls `refuse_engine_module`; never exec, eval, loaders, runpy or a name outside a call.
+- Medium 2: the four repo-owned loaders and the test eval use the new `repo-owned-loader` marker, valid only for spec_from_file_location, spec_from_loader and eval.
+- Tests first in scripts/tests/test_check_no_engine_imports.py (guard needed, only import calls, repo-owned scope, real files use the right marker).
+- Added row QA-033 (depends QA-032); resolved Q-736.
+
 ## Next step
-Eldon line-by-line review (Tier 3); decide Q-736; partner cross-model review.
+Partner cross-model review; QA-033.

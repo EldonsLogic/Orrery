@@ -18,9 +18,12 @@ The target is the first positional argument or name=; constant strings are evalu
 in the same function or at module level, + concatenation, f-strings of constants). A relative target is checked
 against package= (positional or keyword) and its own segments. Unrelated functions or methods that merely share the
 name import_module are not flagged.
-A call to a real import API whose target cannot be evaluated fails closed; the marker comment
-'# engine-import-check: validated-loader <reason>' on the call's line exempts it (only that case, never a literal
-forbidden name). The two real loaders that use it (services/blueprint/adapter/harness.py make_harness and
+A call to a real import API whose target cannot be evaluated fails closed. Two marker comments on the call's line
+exempt it (only that case, never a literal forbidden name): '# engine-import-check: validated-loader <reason>' for
+importlib.import_module or __import__, and only when the enclosing function itself calls refuse_engine_module();
+'# engine-import-check: repo-owned-loader <reason>' for importlib.util.spec_from_file_location/spec_from_loader or
+eval, never for exec, runpy, machinery loaders or a name-based import (QA-032 review, Medium 1 and 2). A name
+that cannot be evaluated outside a call is never exempt. The two real engine loaders that use the first (services/blueprint/adapter/harness.py make_harness and
 services/studio/engine.py load_engine) call refuse_engine_module() (in the first file) before importing.
 Prints path:line: message and exits 1 on a hit; otherwise prints OK.
 
@@ -37,10 +40,10 @@ Not covered (known gaps, by design of a static check; review and the runtime gua
 - code generated or written to disk at run time, and non-Python files that run Python (notebooks, templates);
 - webshop is not in FORBIDDEN here (QA-026 checks it in shipped bundles; ADR-0080 names frappe, erpnext, hrms);
 - names bound only in a scope the flow-insensitive alias pass cannot tell apart (it errs towards flagging).
-Scope decision (proposed, awaiting Eldon, Q-736): SCANNED stays services/ and connectors/. Python under scripts/,
-evals/, web/ and infra/ is NOT scanned. Proposal: scan evals/ and infra/ too (they ship or run beside the product),
-leave scripts/ (our tooling may name the engine in tests and checks) and web/ (no Python product code) out. Not
-widened here without Eldon's word.
+Scope decision (Q-736, resolved yes by Eldon 2026-12-05): SCANNED is services/ and connectors/ today. Python under
+scripts/, evals/, web/ and infra/ is NOT scanned yet. Decided: scan evals/ and infra/ too (they ship or run beside
+the product), done in row QA-033; leave scripts/ (our tooling may name the engine in tests and checks) and web/ (no
+Python product code) out.
 Usage: check_no_engine_imports.py [--root <dir containing services/ and connectors/>]
 """
 import argparse
@@ -53,7 +56,9 @@ from pathlib import Path
 FORBIDDEN = {"frappe", "erpnext", "hrms"}
 SCANNED = ("services", "connectors")  # code outside the engine process (ADR-0080 point 3)
 SUFFIXES = {".py", ".pyi", ".pyw"}
-MARKER = "engine-import-check: validated-loader"
+MARKER = "engine-import-check: validated-loader"  # import_module/__import__ in a function that calls the guard
+OWNED_MARKER = "engine-import-check: repo-owned-loader"  # a file-path loader or an eval over repo-owned input
+GUARD = "refuse_engine_module"
 IMPORT_APIS = {"importlib.import_module", "importlib.__import__", "builtins.__import__"}
 EXEC_APIS = {"builtins.exec", "builtins.eval", "builtins.compile"}
 NAME_APIS = {"importlib.util.find_spec", "importlib.util.resolve_name", "pkgutil.resolve_name",
@@ -387,13 +392,24 @@ def hits_in(tree, comments=None, depth=0):
     module_vars = scope_vars(tree)
     found = []
 
-    def report(node, kind, name):
+    def report(node, kind, name, api=None, guarded=False):
         end = getattr(node, "end_lineno", node.lineno) or node.lineno
-        exempt = any(MARKER in comments.get(n, "") for n in range(node.lineno, end + 1))
+        text = " ".join(comments.get(n, "") for n in range(node.lineno, end + 1))
+        exempt = False
+        if api is not None:  # only a resolved import-API call can carry a marker
+            if MARKER in text:
+                exempt = classify(api) == "import" and guarded
+            elif OWNED_MARKER in text:
+                exempt = api in LOADER_APIS or api == "builtins.eval"
         if kind == "forbidden" or not exempt:
             found.append((node.lineno, kind, name))
 
-    def visit(node, scopes):
+    def calls_guard(fn):
+        return any(isinstance(n, ast.Call) and (getattr(n.func, "id", None) == GUARD
+                                                or getattr(n.func, "attr", None) == GUARD)
+                   for n in ast.walk(fn))
+
+    def visit(node, scopes, guarded=False):
         if isinstance(node, ast.Import):
             for alias in node.names:
                 if forbidden_name(alias.name):
@@ -413,14 +429,15 @@ def hits_in(tree, comments=None, depth=0):
             if full:
                 result = check_call(node, full, classify(full), scopes, depth)
                 if result:
-                    report(node, *result)
+                    report(node, *result, api=full, guarded=guarded)
         if env.unresolved(node):
             report(node, "dynamic", None)
         inner = scopes
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             inner = [scope_vars(node)] + scopes
+            guarded = calls_guard(node)
         for child in ast.iter_child_nodes(node):
-            visit(child, inner)
+            visit(child, inner, guarded)
 
     visit(tree, [module_vars])
     return found
@@ -458,7 +475,8 @@ def main():
                 problems.append(f"{rel}:{line}: forbidden engine import {name} (ADR-0080)")
             else:
                 problems.append(f"{rel}:{line}: dynamic import target cannot be checked (ADR-0080); add "
-                                "'# engine-import-check: validated-loader <reason>' if this loader validates its input")
+                                "'# engine-import-check: validated-loader <reason>' (a function that calls refuse_engine_module) or "
+                                "'# engine-import-check: repo-owned-loader <reason>' (file-path loader, repo-owned input)")
     if problems:
         print("\n".join(problems))
         return 1

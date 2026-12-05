@@ -82,6 +82,11 @@ class NoEngineImportsTests(unittest.TestCase):
         if line:
             self.assertIn(f"m.py:{line}: forbidden engine import {name}", out)
 
+    def dynamic(self, src, line):
+        code, out = run_check({"m.py": src})
+        self.assertEqual(code, 1, src)
+        self.assertIn(f"m.py:{line}: dynamic import target cannot be checked", out)
+
     def clean(self, src):
         code, out = run_check({"m.py": src})
         self.assertEqual((code, out.strip()), (0, "OK"), src)
@@ -129,7 +134,8 @@ class NoEngineImportsTests(unittest.TestCase):
         code, out = run_check({"m.py": "import importlib\ndef f(n):\n    return importlib.import_module(n)\n"})
         self.assertEqual(code, 1)
         self.assertIn("m.py:3: dynamic import target cannot be checked (ADR-0080); add "
-                      "'# engine-import-check: validated-loader <reason>' if this loader validates its input", out)
+                      "'# engine-import-check: validated-loader <reason>' (a function that calls refuse_engine_module) or "
+                      "'# engine-import-check: repo-owned-loader <reason>' (file-path loader, repo-owned input)", out)
         for src in ("__import__(x)\n", "import importlib\nimportlib.import_module(name=a.b)\n",
                     "import importlib\nN = 'a'\nN = 'b'\nimportlib.import_module(N)\n",
                     "import importlib\nimportlib.import_module('.x', package=pkg)\n",
@@ -139,7 +145,7 @@ class NoEngineImportsTests(unittest.TestCase):
             self.assertIn("dynamic import target cannot be checked", out)
 
     def test_validated_loader_marker_exempts_dynamic_only(self):
-        self.clean("import importlib\ndef f(n):\n"
+        self.clean("import importlib\nfrom a import refuse_engine_module\ndef f(n):\n    refuse_engine_module(n)\n"
                    "    return importlib.import_module(n)  # engine-import-check: validated-loader spec regex\n")
         self.flagged("import importlib\nimportlib.import_module('frappe')  # engine-import-check: validated-loader x\n",
                      line=2)
@@ -147,6 +153,38 @@ class NoEngineImportsTests(unittest.TestCase):
         code, _ = run_check({"m.py": "import importlib\ns = '# engine-import-check: validated-loader x'\n"
                                      "importlib.import_module(s2)\n"})
         self.assertEqual(code, 1)
+
+    def test_validated_loader_needs_the_guard_in_the_same_function(self):
+        mark = "  # engine-import-check: validated-loader x\n"
+        # QA-032 review Medium 1: no guard call in the function, so the marker is refused
+        self.dynamic("import importlib\ndef f(n):\n    return importlib.import_module(n)" + mark, line=3)
+        self.dynamic("import importlib\nimportlib.import_module(x)" + mark, line=2)
+        # a guard in another function does not count
+        self.dynamic("import importlib\ndef g(n):\n    refuse_engine_module(n)\ndef f(n):\n"
+                     "    return importlib.import_module(n)" + mark, line=5)
+        # multi-line call, guard present: fine; guard as an attribute call: fine
+        self.clean("import importlib\ndef f(n):\n    h.refuse_engine_module(n)\n    return importlib.import_module(\n"
+                   "        n)" + mark)
+
+    def test_validated_loader_marker_only_for_import_calls(self):
+        mark = "  # engine-import-check: validated-loader x\n"
+        guard = "def f(n):\n    refuse_engine_module(n)\n    "
+        for call in ("exec(n)", "eval(n)", "importlib.util.spec_from_file_location('m', n)",
+                     "importlib.machinery.SourceFileLoader('m', n)", "runpy.run_path(n)"):
+            self.dynamic("import importlib\nimport importlib.util\nimport importlib.machinery\nimport runpy\n"
+                         + guard + call + mark, line=7)
+
+    def test_repo_owned_loader_marker_scope(self):
+        mark = "  # engine-import-check: repo-owned-loader fixed path\n"
+        self.clean("import importlib.util\nimportlib.util.spec_from_file_location('m', p)" + mark)
+        self.clean("eval(expr, {'__builtins__': {}})" + mark)
+        # never for a name-based import, exec, a literal engine name, or the other marker's job
+        for call in ("importlib.import_module(n)", "__import__(n)", "exec(n)", "runpy.run_path(n)",
+                     "importlib.machinery.SourceFileLoader('m', n)"):
+            self.dynamic("import importlib\nimport runpy\nimport importlib.machinery\ndef f(n):\n    " + call + mark,
+                         line=5)
+        self.flagged("import importlib\nimportlib.import_module('frappe')" + mark, line=2)
+        self.flagged("eval('import frappe')" + mark, line=1)
 
     def test_bom_and_coding_declaration_pass(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -273,13 +311,14 @@ class NoEngineImportsTests(unittest.TestCase):
         self.clean("import importlib.util\nimportlib.util.find_spec('json')\n")
         self.clean("import importlib.util\nimportlib.util.module_from_spec(s)\n")
         self.clean("import importlib.util\nimportlib.util.spec_from_file_location('m', p)  "
-                   "# engine-import-check: validated-loader repo-owned path\n")
+                   "# engine-import-check: repo-owned-loader repo-owned path\n")
 
     def test_marker_never_exempts_new_literal_forbidden_forms(self):
         for src in ("exec('import frappe')", "import runpy\nrunpy.run_module('frappe')",
                     "import importlib\nim = importlib.import_module\nim('frappe')",
                     "import pkgutil\npkgutil.resolve_name('frappe:x')"):
-            self.flagged(src + "  # engine-import-check: validated-loader x\n", line=src.count("\n") + 1)
+            for marker in ("validated-loader", "repo-owned-loader"):
+                self.flagged(src + f"  # engine-import-check: {marker} x\n", line=src.count("\n") + 1)
 
     def test_relative_import_with_engine_segment_flagged(self):
         self.flagged("from .frappe import x\n", line=1)
@@ -318,6 +357,13 @@ class NoEngineImportsTests(unittest.TestCase):
         for word in ("Not covered", "subprocess", "extensionless", "scripts/", "evals/", "web/", "infra/",
                      "scope decision", "webshop", "Q-736"):
             self.assertIn(word, doc)
+
+    def test_real_non_engine_loaders_use_the_repo_owned_marker(self):
+        for rel in ("services/blueprint/tokens/brand_tools.py", "services/discovery/interview/catalog.py",
+                    "services/operate/runtime/untrusted.py", "services/blueprint/tests/test_engine_mapping.py"):
+            src = (ROOT / rel).read_text(encoding="utf-8")
+            self.assertIn("engine-import-check: repo-owned-loader", src, rel)
+            self.assertNotIn("validated-loader", src, rel)
 
     def test_real_loaders_carry_the_marker_and_the_guard(self):
         for rel in ("services/blueprint/adapter/harness.py", "services/studio/engine.py"):

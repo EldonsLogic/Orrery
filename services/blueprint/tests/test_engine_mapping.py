@@ -125,7 +125,7 @@ def _q(x):
 
 
 def _evaluate(expr, **values):
-    return eval(expr, {"__builtins__": {}}, {k: Decimal(str(v)) for k, v in values.items()})  # engine-import-check: validated-loader test-only expression from our own fixtures, empty builtins
+    return eval(expr, {"__builtins__": {}}, {k: Decimal(str(v)) for k, v in values.items()})  # engine-import-check: repo-owned-loader test-only expression from our own fixtures, empty builtins
 
 
 def _computed(entity, field):

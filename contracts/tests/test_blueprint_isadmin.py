@@ -76,4 +76,37 @@ def test_changelog_says_it_grants_a_power():
 def test_guard_row_in_plan():
     plan = (C.parent / "docs" / "PLAN.md").read_text(encoding="utf-8")
     row = next(l for l in plan.splitlines() if l.startswith("| OPR-030 "))
-    assert "scope.type" in row and "company" in row and "BPL-081" in row and row.rstrip().endswith("| eldon | todo |")
+    # identity and durable criteria only: the status moves from todo to doing to done and must not fail this test
+    assert "scope.type" in row and "company" in row and "BPL-081" in row
+    assert row.rstrip().split("|")[-2].strip() in ("todo", "doing", "done")
+
+
+def _row(plan_id):
+    plan = (C.parent / "docs" / "PLAN.md").read_text(encoding="utf-8")
+    return next(l for l in plan.splitlines() if l.startswith(f"| {plan_id} "))
+
+
+ADR_TEXT = (C.parent / "docs" / "decisions" / "ADR-0095-blueprint-0-6-0-isadmin-covers-memory-admin.md").read_text(encoding="utf-8")
+
+
+def test_old_admin_grants_need_a_recorded_owner_approval():
+    """Sam M1: widened rights are a permission change (RULES 21, ADR-0027); an old grant is denied until approved."""
+    adr = ADR_TEXT.lower()
+    assert "recorded owner approval" in adr and "pending approval" in adr
+    assert "0.6.0" in adr and "denied" in adr
+    row = _row("OPR-030")
+    assert "pending approval" in row and "approval" in row and "0.6.0" in row
+    assert "denied" in row and "pre-0.6.0" in row
+
+
+def test_adr_no_longer_says_old_admins_gain_the_power_without_consent():
+    assert "without a fresh owner consent" not in ADR_TEXT
+
+
+def test_owner_approval_view_names_the_purge_override_and_gated_reveal():
+    """Sam M2: ADR-0091 items 3 and 11. The approval view describes the override and that reveal is step-up gated."""
+    row = _row("BPL-082").lower()
+    assert "purge" in row and "override" in row and "deletion cap" in row
+    assert "reveal" in row and "step-up" in row and "action-bound" in row
+    assert "arabic and english" in row
+    assert "ADR-0091" in _row("BPL-082")

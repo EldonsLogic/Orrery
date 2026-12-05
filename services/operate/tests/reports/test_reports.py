@@ -389,3 +389,15 @@ def test_run_maps_met_002_raised_by_get_after_catalog_lookup():
     with pytest.raises(ReportError) as e:
         b.run(OWNER, report, {"period": "2026-11", "currency": "SAR"})
     assert e.value.code == "RPT-004"
+
+
+def test_every_rpt_code_has_a_plain_catalog_entry():
+    import json
+    from reports.errors import CODES
+    cat = json.loads((OPERATE_ROOT / "contracts" / "tool-api-error-catalog.json").read_text(encoding="utf-8"))
+    entries = {e["id"]: e for e in cat["entries"]}
+    for code, reason in CODES.items():
+        e = entries[f"report_{reason}"]
+        assert e["message_key"] == f"errors.domain.report_{reason}" and e["params"] == {}
+        assert e["messages"]["en"].strip() and e["messages"]["ar"].strip()
+        assert code not in e["messages"]["en"] and "RPT" not in e["messages"]["en"]  # codes stay internal

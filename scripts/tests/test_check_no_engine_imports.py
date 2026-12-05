@@ -242,11 +242,25 @@ class NoEngineImportsTests(unittest.TestCase):
             "__import__ positional fromlist": "__import__('isolation', {}, {}, ['raw_engine_wsgi'])\n",
             "star import of the parent": "from %s import *\n" % pkg,
             "star import by bare parent": "from isolation import *\n",
+            "resolve_name colon form": "import pkgutil\npkgutil.resolve_name('%s.raw_engine_wsgi:application')\n" % pkg,
+            "resolve_name colon form bare": "import pkgutil\npkgutil.resolve_name('raw_engine_wsgi:application')\n",
+            "__import__ variable fromlist": "fl = ['raw_engine_wsgi']\n__import__('isolation', fromlist=fl)\n",
+            "__import__ positional variable fromlist": "fl = ['x']\n__import__('isolation', {}, {}, fl)\n",
         }
         for name, src in cases.items():
             code, out = run_tree({"services/ok.py": "import os\n", "services/deep/pkg/a.py": src})
             self.assertEqual(code, 1, name)
             self.assertIn("imports exempt engine-bench file", out, name)
+
+    def test_colon_form_and_variable_fromlist_of_clean_targets_pass(self):
+        src = "import pkgutil\npkgutil.resolve_name('os.path:join')\n__import__('os', fromlist=['path'])\n"
+        code, out = run_tree({"services/ok.py": src})
+        self.assertEqual(code, 0, out)
+
+    def test_colon_form_of_engine_is_reported(self):
+        code, out = run_tree({"services/a.py": "import pkgutil\npkgutil.resolve_name('frappe.utils:now')\n"})
+        self.assertEqual(code, 1)
+        self.assertIn("frappe", out)
 
     def test_form_feed_cannot_shift_the_pinned_line(self):
         # advisor: str.splitlines splits on characters ast does not count, so a pin could be matched by other code

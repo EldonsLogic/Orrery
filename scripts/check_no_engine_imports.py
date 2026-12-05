@@ -29,6 +29,8 @@ services/studio/engine.py load_engine) call refuse_engine_module() (in the first
 Prints path:line: message and exits 1 on a hit; otherwise prints OK.
 
 Not covered (known gaps, by design of a static check; review and the runtime guard cover them):
+- the repo-owned-loader marker accepts any path: spec_from_file_location(path) with that marker can load an EXEMPT
+  file by path (closed by QA-036);
 - extensionless Python scripts, sourceless .pyc files, sys.modules lookups of an EXEMPT module, and Python outside SCANNED (see the scope decision below);
 - subprocess, os.system, os.exec* or any other child-process or shell call that starts the engine;
 - an import API passed around without being called here (map(importlib.import_module, names), a dict of loaders,
@@ -429,15 +431,25 @@ def check_call(node, api, kind, scopes, depth=0, targets=None):
     name = evaluate(target, scopes)
     if name is DYNAMIC:
         return ("dynamic", None)
+    if ":" in name:  # pkgutil.resolve_name("pkg.mod:attr"): the module is the part before the colon
+        mod, _, attr = name.partition(":")
+        if targets is not None and attr:
+            targets.append((node.lineno, f"{mod.lstrip('.')}.{attr.split('.')[0]}"))
+        name = mod
     if targets is not None:
         targets.append((node.lineno, name.lstrip(".")))
         if api.endswith("__import__"):  # __import__("pkg", fromlist=["module"]) reaches pkg.module
             fl = node.args[3] if len(node.args) > 3 else kw.get("fromlist")
+            base = name.lstrip(".")
             if isinstance(fl, (ast.List, ast.Tuple)):
                 for item in fl.elts:
                     sub = evaluate(item, scopes)
                     if isinstance(sub, str):
-                        targets.append((node.lineno, f"{name.lstrip('.')}.{sub}"))
+                        targets.append((node.lineno, f"{base}.{sub}"))
+                    else:  # an element that cannot be read: fail closed like a variable fromlist
+                        targets.append((node.lineno, f"{base}.*"))
+            elif fl is not None and not (isinstance(fl, ast.Constant) and not fl.value):
+                targets.append((node.lineno, f"{base}.*"))  # variable fromlist: any submodule may be named
     if kind == "import" and api == "importlib.import_module" or api == "importlib.util.resolve_name":
         pkg_node = node.args[1] if len(node.args) > 1 else kw.get("package")
         pkg = evaluate(pkg_node, scopes) if pkg_node is not None else None

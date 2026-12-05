@@ -33,6 +33,11 @@ from .errors import UpgradeError
 
 STEP_UP_SECONDS = 300
 MARKETS = ("SA", "AE", "EG", "QA")
+# Minimum soak (CMP-059, Fable review of #527). PLACEHOLDER VALUES: the real minimum canary length and the minimum
+# gap between canary end and general start are Eldon's call (open question; ADR-0093 amendment). Chosen only so
+# that a 1-second canary followed at once by general is refused.
+MIN_CANARY_SECONDS = 3600
+MIN_CANARY_GAP_SECONDS = 1800
 COHORTS = ("canary", "general")  # rollout order; the registry row schema's cohort enum
 TIME_RE = re.compile(r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ\Z")
 TENANT_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}\Z")
@@ -191,6 +196,9 @@ class UpgradeScheduler:
         names = [c["cohort"] for c in out]
         _check(len(set(names)) == len(names) and names == sorted(names, key=COHORTS.index), "PU-002")
         _check(names[0] == "canary", "PU-002")  # a canary cohort is mandatory (ADR-0093 section 2, Q-761, CMP-059)
+        # a canary that is too short, or followed at once by general, tests nothing (MIN_* are Eldon's call)
+        _check(_secs(out[0]["end"]) - _secs(out[0]["start"]) >= MIN_CANARY_SECONDS, "PU-002")
+        _check(len(out) < 2 or _secs(out[1]["start"]) - _secs(out[0]["end"]) >= MIN_CANARY_GAP_SECONDS, "PU-002")
         return out
 
     # writes -------------------------------------------------------------------------------------------------
@@ -258,6 +266,10 @@ class UpgradeScheduler:
         self._fresh(approval["stepUp"], approval["signerId"], not_theirs="PU-011")
         hit, idx = self._target_entry(country, target_version)
         _check(hit is not None, "PU-021")
+        # an empty canary cohort would pass vacuously and let `general` move every tenant untested
+        canary_rows = _port("PU-031", self.registry.cohort_rows, country, "canary")
+        _check(self._rows_ok(canary_rows, country, "canary"), "PU-031")
+        _check(len(canary_rows) > 0, "PU-002")
         # canary, then general; a target with an open follow-up names canary only (ADR-0093 section 2,
         # ADR-0071 section 4, Q-657, Q-761, CMP-059)
         wanted = ["canary"] if hit["publishId"] in idx["followUpOpen"] else list(COHORTS)
@@ -389,6 +401,8 @@ class UpgradeScheduler:
         if hit is None or (hit["contentDigest"], hit["publishId"]) != (s["contentDigest"], s["publishId"]):
             return self._auto_hold(s, request_id, actor, "target_not_allowed", ids)
         now = self.clock()
+        if not s["cohorts"] or s["cohorts"][0]["cohort"] != "canary":  # a schedule stored before CMP-059
+            return self._auto_hold(s, request_id, actor, "canary_missing", ids)
         for c in s["cohorts"]:
             start, end = _secs(c["start"]), _secs(c["end"])
             if now < start:
@@ -401,6 +415,8 @@ class UpgradeScheduler:
             pending = self._cohort_pending(s, request_id, actor, c["cohort"], [r["tenantId"] for r in rows],
                                            closed=now >= end, ids=ids)
             if now >= end:
+                if c["cohort"] == "canary" and not s["rosters"]["canary"]["tenants"]:
+                    return self._auto_hold(s, request_id, actor, "canary_empty", ids)  # nobody was upgraded first
                 if pending:  # a closed window is not reopened; roll-back or a new schedule is the way out
                     return self._auto_hold(s, request_id, actor, "cohort_incomplete", ids)
                 continue

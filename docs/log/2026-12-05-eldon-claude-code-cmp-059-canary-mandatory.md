@@ -25,3 +25,9 @@ Unknown.
 
 ## Next step
 Opus review (rigid-adjacent, Tier 3 package); merge after #503 and #520; set CMP-059 done on merge.
+
+## Fix round: Fable review of #527 (fix-fable-a)
+- Medium-High 1 (empty canary passes): `create` refuses (`PU-002`) a market with no canary tenant in the registry; `advance` auto-holds `canary_empty` when the closed canary roster is empty, so `general` never moves; a stored schedule whose first cohort is not `canary` holds `canary_missing` (closes Fable's Low). A roster that has tenants but none moved already holds `cohort_incomplete`.
+- Medium 2 (no soak): `MIN_CANARY_SECONDS` (3600) and `MIN_CANARY_GAP_SECONDS` (1800), checked in `_cohorts`. THE VALUES ARE PLACEHOLDERS; Eldon decides the real minimum (open question to record with the ADR-0093 amendment; `docs/open-questions.md` is outside this PR's files).
+- Not decided here: whether a market with no canary tenant may ever be upgraded (needs an explicit audited waiver; refused for now).
+- Tests: 6 new (empty canary at create, empty roster at advance, no canary moved, 1-second canary, no gap, stored general-first); one existing guards test moved its windows to respect the minimum. 110 passed, 1 skipped.

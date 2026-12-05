@@ -124,12 +124,12 @@ def test_race_two_creates_the_store_refuses_the_second_open_schedule():
 
 def test_rollback_of_a_completed_schedule_refused_while_a_newer_one_is_open():
     w = World()
-    sid = w.create(cohorts=w.cohorts(canary=(1, 2), general=(2, 3)))["schedule"]["id"]
+    sid = w.create(cohorts=w.cohorts(canary=(1, 2), general=(2.5, 3.5)))["schedule"]["id"]
     w.at(1.5)
     w.advance(sid)
-    w.at(2.5)
+    w.at(3)
     w.advance(sid)
-    w.at(3.5)
+    w.at(4)
     assert w.advance(sid)["schedule"]["state"] == "completed"
     w.index.indexes["SA"] = index(seq=4)
     w.create(version="0.3.0", cohorts=w.cohorts(canary=(5, 6), general=(7, 8)))

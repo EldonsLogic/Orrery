@@ -13,7 +13,8 @@ BPL-081 (Tier 3, stacked on #515): Blueprint 0.5.0 to 0.6.0, the role `isAdmin` 
 - contracts/README.md, contracts/blueprint-modules.md: version and changelog line (the contract test requires the match; the row does not name them)
 - contracts/tests/test_blueprint_isadmin.py: new tests
 - docs/decisions/ADR-0095-*.md, docs/decisions/INDEX.md: new ADR (Proposed)
-- docs/PLAN.md: BPL-081 set to doing
+- docs/PLAN.md: BPL-081 set to doing (renamed from BPL-070, #515 head merged); new row BPL-082 (owner approval wording)
+- ADR-0095 after Eldon's review: OPR-023 company-scope acceptance, merge order, PR reference; no status text in the schema
 
 ## Decisions
 - ADR-0095 (Proposed): 0.6.0 minor bump, description only; company-scope stays a gateway rule.

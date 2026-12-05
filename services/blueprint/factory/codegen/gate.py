@@ -10,13 +10,16 @@ from typing import Any
 from component_request import codes as C
 from component_request import policy
 from component_request.draft import MODEL_MANIFEST_KEYS, PERMISSION_ACTIONS
-from component_request.text import clean, scope_hits
+from component_request.text import clean, personal_data, scope_hits
 
 from . import codes
 from .brief import facts
 from .parse import _SAFE_PATH
 
 _IDENT = re.compile(r"[A-Za-z0-9_.:-]{1,128}")
+# The stored manifest is the model-authored keys plus the pipeline's fixed ones (component_request.draft.validate_draft).
+_MANIFEST_KEYS = frozenset(MODEL_MANIFEST_KEYS | {"owner", "licence", "origin", "certification"})
+_CERTIFICATION = {"level": "draft", "touchesLedgerOrTax": False}
 
 
 class GateRefused(Exception):
@@ -51,7 +54,8 @@ def check_identifiers(draft: dict) -> None:
         if depth > 6:
             raise GateRefused(codes.BAD_IDENTIFIER, "identifier block nested too deep")
         if isinstance(node, str):
-            if not (_SAFE_PATH.fullmatch(node) if key == "path" else _IDENT.fullmatch(node)):
+            ok = (_SAFE_PATH.fullmatch(node) and node.startswith("tests/")) if key == "path" else _IDENT.fullmatch(node)
+            if not ok or personal_data(node):
                 raise GateRefused(codes.BAD_IDENTIFIER, "an identifier in the approved draft is not plain")
         elif isinstance(node, dict):
             for k, v in node.items():
@@ -60,7 +64,7 @@ def check_identifiers(draft: dict) -> None:
         elif isinstance(node, list):
             for v in node:
                 walk(v, key, depth + 1)
-        elif not isinstance(node, (bool, int, float, type(None))):
+        elif not isinstance(node, (bool, type(None))):     # numbers are not identifiers (a digit run can be personal data)
             raise GateRefused(codes.BAD_IDENTIFIER, "an identifier in the approved draft has an unexpected type")
     walk(f)
 
@@ -81,8 +85,12 @@ def check_approved(rec: Any) -> dict:
     m, s = d.get("manifest"), d.get("spec")
     if not isinstance(m, dict) or not isinstance(s, dict):
         no("draft shape")
+    if not set(m) <= _MANIFEST_KEYS:
+        no("the stored manifest has keys outside the drafted and fixed sets")
     if m.get("kind") != "configurable" or (m.get("certification") or {}).get("level") != "draft":
         no("only a configurable draft-level component can be built")
+    if m.get("certification") != _CERTIFICATION:
+        no("certification must be draft level and never touch ledger or tax", codes.FORBIDDEN_SCOPE)
     if (m.get("dataHandling") or {}).get("sendsDataToModels") is True:
         no("component sends tenant data to models")
     # model-authored parts only: the pipeline's own fixed fields (certification.touchesLedgerOrTax ...) are not scanned

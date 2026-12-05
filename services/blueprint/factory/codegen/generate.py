@@ -130,9 +130,13 @@ def generate(source: ComponentRequests, request_id: str, port: ModelPort, caller
         return refuse(e.code, e.reason, call_id=req["call_id"], meter_event_id=meter)
 
     manifest = copy.deepcopy(draft["manifest"])
-    files = {"manifest.json": json.dumps(manifest, indent=2, sort_keys=True, ensure_ascii=False) + "\n", **files}
+    files = {**files, "manifest.json": json.dumps(manifest, indent=2, sort_keys=True, ensure_ascii=False) + "\n"}
     try:
-        out.mkdir()
+        out.mkdir()                                   # FileExistsError if anything created it meanwhile: never ours to remove
+    except OSError:
+        return refuse(codes.WRITE_FAILED, "output folder must not exist yet and its parent must", call_id=req["call_id"],
+                      meter_event_id=meter)
+    try:
         for rel, content in files.items():
             p = out / rel
             p.parent.mkdir(parents=True, exist_ok=True)
@@ -146,8 +150,12 @@ def generate(source: ComponentRequests, request_id: str, port: ModelPort, caller
         return refuse(codes.ANALYSIS_BLOCK, f"static analysis blocked the output ({len(res.issues)} issues)",
                       analysis=res.as_dict(), call_id=req["call_id"], meter_event_id=meter)
     digest = hashlib.sha256(json.dumps(files, sort_keys=True).encode()).hexdigest()
-    return done(Result(codes.DRAFTED, rec["id"], out_dir=str(out), files=sorted(files), analysis=res.as_dict(),
-                       call_id=req["call_id"], meter_event_id=meter), files_sha256=digest)
+    try:
+        return done(Result(codes.DRAFTED, rec["id"], out_dir=str(out), files=sorted(files), analysis=res.as_dict(),
+                           call_id=req["call_id"], meter_event_id=meter), files_sha256=digest)
+    except Exception:
+        _remove(out)                                  # an unaudited candidate is not kept
+        raise
 
 
 def _remove(path: Path) -> None:

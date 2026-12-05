@@ -301,7 +301,7 @@ def test_identifier_with_a_trailing_newline_is_refused(approved, port, tmp_path)
     p = port()
     edit = lambda r: r["draft"]["spec"]["i18n_keys"].append("abc\n")
     res = generate(_forged(approved, edit), approved[1], p, CALLER, tmp_path / "o", lambda r: None)
-    assert res.status == "refused" and not p.attempt_log
+    assert res.status == "refused" and res.code == codes.NOT_APPROVED and not p.attempt_log
 
 
 def test_identifier_gate_itself_refuses_a_trailing_newline(approved):
@@ -392,3 +392,61 @@ def test_optional_root_files_are_accepted_when_the_model_sends_them(approved, po
 def test_a_drafted_result_always_asks_for_a_named_human_review(approved, port, tmp_path):
     res, *_ = run(approved, port, tmp_path)
     assert res.requires_human_review is True and res.as_dict()["requires_human_review"] is True
+
+
+# ---- Eldon's line-by-line review (PR 480) ----
+
+@pytest.mark.parametrize("edit,code", [
+    (lambda r: r["draft"]["manifest"]["certification"].update(touchesLedgerOrTax=True), codes.FORBIDDEN_SCOPE),
+    (lambda r: r["draft"]["manifest"]["certification"].pop("touchesLedgerOrTax"), codes.FORBIDDEN_SCOPE),
+    (lambda r: r["draft"]["manifest"]["certification"].update(extra="x"), codes.FORBIDDEN_SCOPE),
+    (lambda r: r["draft"]["manifest"].update(hooks={"on_submit": "x"}), codes.NOT_APPROVED),
+])
+def test_certification_and_manifest_keys_are_closed(approved, port, tmp_path, edit, code):
+    p = port()
+    res = generate(_forged(approved, edit), approved[1], p, CALLER, tmp_path / "o", lambda r: None)
+    assert res.status == "refused" and res.code == code, res
+    assert not p.attempt_log and not (tmp_path / "o").exists()
+
+
+@pytest.mark.parametrize("edit", [
+    lambda r: r["draft"]["spec"]["i18n_keys"].append("0501234567"),
+    lambda r: r["draft"]["spec"]["fields"].append({"entity": "visit_checklist", "name": "n", "type": "int", "required": False, "options": [5]}),
+    lambda r: r["draft"]["spec"]["fields"].append({"entity": "visit_checklist", "name": "n", "type": "int", "required": False, "options": [1.5]}),
+])
+def test_numbers_and_personal_data_never_pass_as_identifiers(approved, port, tmp_path, edit):
+    p = port()
+    res = generate(_forged(approved, edit), approved[1], p, CALLER, tmp_path / "o", lambda r: None)
+    assert res.code == codes.BAD_IDENTIFIER and not p.attempt_log
+
+
+def test_folder_created_during_the_model_call_is_never_deleted(approved, port, tmp_path):
+    s, rid = approved
+    inner = port()
+    out = tmp_path / "out"
+
+    class Racer:
+        def complete(self, r):
+            out.mkdir()
+            (out / "theirs.txt").write_text("keep", encoding="utf-8")
+            return inner.complete(r)
+    res = generate(s, rid, Racer(), CALLER, out, lambda r: None)
+    assert res.code == codes.WRITE_FAILED
+    assert (out / "theirs.txt").read_text(encoding="utf-8") == "keep"
+
+
+def test_a_failing_log_sink_on_success_leaves_no_folder(approved, port, tmp_path):
+    s, rid = approved
+
+    def boom(_):
+        raise RuntimeError("sink down")
+    with pytest.raises(RuntimeError):
+        generate(s, rid, port(), CALLER, tmp_path / "o", boom)
+    assert not (tmp_path / "o").exists()
+
+
+def test_manifest_json_is_never_a_model_path(approved, port, tmp_path):
+    edit = lambda r: r["draft"]["manifest"]["tests"][0].update(path="manifest.json")
+    p = port()
+    res = generate(_forged(approved, edit), approved[1], p, CALLER, tmp_path / "o", lambda r: None)
+    assert res.code == codes.BAD_IDENTIFIER and not p.attempt_log

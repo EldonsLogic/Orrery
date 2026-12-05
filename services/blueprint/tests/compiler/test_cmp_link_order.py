@@ -341,8 +341,10 @@ def test_medium_an_initial_compile_with_a_link_cycle_succeeds_and_applies_on_the
 
 def test_high_soft_relations_alone_keep_the_golden_order_of_4fb365aa(monkeypatch):
     """With the built-in list switched off, only the relation change applies: the fixture has no relation cycle, so every
-    preference is kept and the artifact hash is the one #391 had at 4fb365aa. The built-in list moves it (ADR-0075)."""
+    preference is kept and the artifact equals the one #391 had at 4fb365aa (sha256:028eba82...), except the risk counts
+    of #398 line-by-line item 43 (each integration added is compliance: 2 ops move from config). The built-in list
+    moves it (ADR-0075)."""
     import compiler.steps as st
     monkeypatch.setattr(st, "builtin_entities", lambda: frozenset())
     a = H.compile_fixture().artifact
-    assert a["integrity"]["contentHash"] == "sha256:028eba8229bc8a564c26cb7b65b43b007823b880ccf7ab68440496c67ab59427"
+    assert a["integrity"]["contentHash"] == "sha256:2896fc15979431616a81aa3f6a70d335e85b08bb37d70e6ef790f536d5d47f86"

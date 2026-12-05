@@ -1,0 +1,24 @@
+{
+  "$schema": "../../../../contracts/component.manifest.schema.json",
+  "id": "marketing.core",
+  "version": "0.1.0",
+  "kind": "configurable",
+  "name": { "ar": "التسويق (تجريبي)", "en": "Marketing (fixture)" },
+  "description": "Fictional component manifest used only by the modules contract tests (#398 line-by-line item 26). It describes no real component and ships no code.",
+  "provides": [
+    { "capability": "marketing.module", "artifacts": [{ "type": "entity", "ref": "campaign" }] },
+    { "capability": "marketing.campaign", "artifacts": [{ "type": "entity", "ref": "campaign" }] },
+    { "capability": "marketing.messaging_campaign", "artifacts": [{ "type": "entity", "ref": "messaging_campaign" }] }
+  ],
+  "requires": [],
+  "parameters": [],
+  "tests": [
+    { "id": "fixture_unit", "kind": "unit", "path": "tests/fixture_unit.py", "blocking": true }
+  ],
+  "certification": { "level": "tested", "touchesLedgerOrTax": false },
+  "engineCompatibility": { "adapter": "change_engine", "engineRange": ">=0.1.0 <1.0.0", "testedAgainst": ["set-example"] },
+  "licence": { "spdx": "LicenseRef-Proprietary" },
+  "owner": { "github": "example-owner" },
+  "i18n": { "locales": ["ar", "en"], "rtlVerified": false },
+  "dataHandling": { "storesPersonalData": true, "sendsDataToModels": false, "promotableToLibrary": false }
+}

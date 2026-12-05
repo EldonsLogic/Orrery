@@ -1,5 +1,5 @@
 {
- "artifactId": "art_e61c15860aa4e441ec823f50dc96a68a",
+ "artifactId": "art_f51a4995501a66d83d3cf9a5765616ba",
  "artifactSchema": "0.1.0",
  "blueprint": {"base": null, "diffHash": null, "id": "trading-distribution-fixture", "target": {"hash": "$blueprintHash", "revision": 1}},
  "compiler": {"name": "bpl-compiler", "version": "0.1.0"},
@@ -22,7 +22,7 @@
   {"id": "stock.transfer", "version": "0.1.0"}
  ],
  "engineTarget": {"adapter": "change_engine", "versionSet": "set-example"},
- "integrity": {"algorithm": "sha256-canonical-json-v1", "contentHash": "sha256:e61c15860aa4e441ec823f50dc96a68a5ad94211a2f425eb62dc0f1645e94df9", "signature": null},
+ "integrity": {"algorithm": "sha256-canonical-json-v1", "contentHash": "sha256:f51a4995501a66d83d3cf9a5765616ba08fd55227e7a38fe589bde42624829ad", "signature": null},
  "inverse": null,
  "kind": "forward",
  "postConditions": [
@@ -132,7 +132,7 @@
   {"check": "exists", "id": "pc_104", "pointer": "/workflows/stock_transfer_flow"},
   {"check": "order_equals", "expected": ["draft", "in_transit", "received"], "id": "pc_105", "pointer": "/workflows/stock_transfer_flow/states"}
  ],
- "risk": {"counts": {"access": 12, "branding": 1, "compliance": 11, "config": 40, "cosmetic": 2, "data_shape": 24, "destructive": 0}, "irreversibleSteps": 0, "maxImpact": "data_shape", "needsDdlPlanGate": true, "requiresTeamReview": true, "total": 90, "touchesAccess": true, "touchesCompliance": true, "touchesLedgerOrTax": true},
+ "risk": {"counts": {"access": 12, "branding": 1, "compliance": 13, "config": 38, "cosmetic": 2, "data_shape": 24, "destructive": 0}, "irreversibleSteps": 0, "maxImpact": "data_shape", "needsDdlPlanGate": true, "requiresTeamReview": true, "total": 90, "touchesAccess": true, "touchesCompliance": true, "touchesLedgerOrTax": true},
  "skippedOps": [
   {"pointer": "/branding", "reason": "branding"},
   {"pointer": "/i18n/glossary", "reason": "i18n_glossary"},

@@ -13,7 +13,9 @@ Answered the partner's round-2 fix-check on #398 (CHANGES): `segmentFilter` now 
 - services/blueprint/tests/test_modules.py, merged files from #396 and #397
 
 ## Decisions
-- None. Open for Eldon: #398 must not merge before #394 has both STOP fixes (Q-703, Q-720); integration add and mapping change as `compliance` is a follow-up.
+- Partner, second #398 decision (sayegh9, 2026-12-04, "Accept it."): the text this PR adds to the partner's BPL-059 row ("Not certified before Eldon's BPL-060 to BPL-062") is accepted, closing review Low 4. Moved here from the partner-decisions log by Eldon's #398 line-by-line review (item 38).
+- BP-MOD-006 limits as of this fix-check: it found identifier fields by type only and skipped unresolved audiences and fields (fail open). Eldon's #398 line-by-line review (items 53 and 57) made it fail closed and refuse phone- or email-shaped literals; see the 2026-12-05 log.
+- Open for Eldon: #398 must not merge before #394 has both STOP fixes (Q-703, Q-720); integration add and mapping change as `compliance` is a follow-up.
 
 ## Tokens or cost
 Unknown.

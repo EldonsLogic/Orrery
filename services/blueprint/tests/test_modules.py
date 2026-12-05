@@ -522,3 +522,149 @@ def test_segment_presence_ops_carry_no_value_and_other_ops_need_one(flt):
     bp = example()
     bp["modules"]["marketing"]["segments"][0]["filters"][0] = flt
     assert "BP-SCHEMA-001" in validate(bp).codes()
+
+
+# --- #398 line-by-line review (Eldon), items 15, 53, 56, 57 ---
+
+def _messaging_integration(bp):
+    ref = bp["modules"]["marketing"]["channels"]["messaging"]["integration"]
+    return next(i for i in bp["integrations"] if i["id"] == ref)
+
+
+def test_marketing_messaging_instagram_is_blocked_until_q724():
+    """Item 3 and 9: msg.meta_instagram is out of x-messaging-connectors until DSC-022 Q-724 closes."""
+    bp = example()
+    _messaging_integration(bp)["connector"] = "msg.meta_instagram"
+    assert "BP-MOD-005" in codes(bp)
+
+
+def test_marketing_messaging_integration_must_send_out():
+    """Items 15 and 56: an inbound-only integration cannot carry a marketing send."""
+    bp = example()
+    _messaging_integration(bp)["direction"] = "in"
+    assert "BP-MOD-005" in codes(bp)
+
+
+@pytest.mark.parametrize("direction", ["out", "both"])
+def test_marketing_messaging_outbound_directions_pass(direction):
+    bp = example()
+    _messaging_integration(bp)["direction"] = direction
+    assert "BP-MOD-005" not in codes(bp)
+
+
+def test_marketing_messaging_enabled_without_integration_is_refused_by_the_rule_too():
+    """Item 56: the rule does not lean on the schema step for a missing integration."""
+    bp = example()
+    del bp["modules"]["marketing"]["channels"]["messaging"]["integration"]
+    assert "BP-MOD-005" in codes(bp)
+
+
+def _seg(bp, i):
+    return bp["modules"]["marketing"]["segments"][i]
+
+
+PHONE = "+966500000000"
+
+
+@pytest.mark.parametrize("name,edit", [
+    ("crm module removed", lambda bp: bp["modules"].pop("crm")),
+    ("audience concept unbound", lambda bp: bp["modules"]["crm"]["entities"].pop("contact")),
+    ("audience entity missing", lambda bp: bp["modules"]["crm"]["entities"].__setitem__("contact", "no_such_entity")),
+])
+def test_bp_mod_006_fails_closed_when_the_audience_does_not_resolve(name, edit):
+    """Items 53 and 57: an unresolved audience no longer skips the identifier check."""
+    bp = example()
+    _seg(bp, 0)["filters"][0] = {"field": "mobile", "op": "in", "value": [PHONE]}
+    edit(bp)
+    assert "BP-MOD-006" in codes(bp), name
+
+
+def test_bp_mod_006_fails_closed_when_the_field_is_not_declared():
+    bp = example()
+    _seg(bp, 0)["filters"][0] = {"field": "mobile_no", "op": "eq", "value": "x1"}
+    assert "BP-MOD-006" in codes(bp)
+
+
+@pytest.mark.parametrize("field", ["no_such_relation.mobile", "campaign.no_such_field"])
+def test_bp_mod_006_fails_closed_when_the_hop_does_not_resolve(field):
+    bp = example()
+    _seg(bp, 1)["filters"][0] = {"field": field, "op": "eq", "value": "x1"}
+    assert "BP-MOD-006" in codes(bp)
+
+
+def _lead_links_contact(bp, as_relation=False):
+    lead = entity(bp, "lead")
+    if as_relation:
+        lead.setdefault("relations", []).append(
+            {"id": "contact", "target": "contact", "cardinality": "one", "kind": "reference"})
+    else:
+        lead["fields"].append(dict(field("contact", "link"), target="contact"))
+
+
+@pytest.mark.parametrize("as_relation", [False, True])
+def test_bp_mod_006_follows_link_fields_and_relations(as_relation):
+    """Item 57: contact.mobile through a link field (or a relation) is an identifier field one hop away."""
+    bp = example()
+    _lead_links_contact(bp, as_relation)
+    _seg(bp, 1)["filters"][0] = {"field": "contact.mobile", "op": "eq", "value": "x1"}
+    assert "BP-MOD-006" in codes(bp)
+
+
+def test_bp_mod_006_link_field_with_a_missing_target_fails_closed():
+    bp = example()
+    entity(bp, "lead")["fields"].append(dict(field("contact", "link"), target="no_such_entity"))
+    _seg(bp, 1)["filters"][0] = {"field": "contact.full_name", "op": "eq", "value": "x1"}
+    assert "BP-MOD-006" in codes(bp)
+
+
+def test_bp_mod_006_presence_on_an_identifier_one_hop_away_passes():
+    bp = example()
+    _lead_links_contact(bp)
+    _seg(bp, 1)["filters"][0] = {"field": "contact.mobile", "op": "is_set"}
+    assert "BP-MOD-006" not in codes(bp)
+
+
+def test_bp_mod_006_plain_value_one_hop_away_passes():
+    bp = example()
+    _seg(bp, 1)["filters"][0] = {"field": "campaign.campaign_name", "op": "eq", "value": "spring_launch"}
+    assert "BP-MOD-006" not in codes(bp)
+
+
+@pytest.mark.parametrize("value", [
+    PHONE, "966500000000", "+966 50 123 4567", "(050) 123-4567", "050.123.4567", "a@example.com",
+    ["spring", PHONE], ["+9665000%05d" % n for n in range(20)],
+])
+def test_bp_mod_006_refuses_phone_or_email_literals_on_any_field(value):
+    """Items 24 and 57: a phone- or email-shaped literal is refused whatever the field type (closes the string gap)."""
+    bp = example()
+    _seg(bp, 1)["filters"][0] = {"field": "lead_name", "op": "in" if isinstance(value, list) else "eq", "value": value}
+    assert "BP-MOD-006" in codes(bp)
+
+
+def test_bp_mod_006_refuses_a_long_whole_number_on_a_non_numeric_field():
+    bp = example()
+    _seg(bp, 1)["filters"][0] = {"field": "lead_name", "op": "eq", "value": 500000000}
+    assert "BP-MOD-006" in codes(bp)
+
+
+@pytest.mark.parametrize("ftype,value", [("money", 500000000), ("decimal", 12500000.5), ("integer", 1234567)])
+def test_bp_mod_006_numbers_on_numeric_fields_pass(ftype, value):
+    bp = example()
+    entity(bp, "lead")["fields"].append(field("amount", ftype))
+    _seg(bp, 1)["filters"][0] = {"field": "amount", "op": "gte", "value": value}
+    assert "BP-MOD-006" not in codes(bp)
+
+
+@pytest.mark.parametrize("value", ["spring", "2026", 1234567, True, ["spring", "summer"]])
+def test_bp_mod_006_short_plain_literals_pass(value):
+    bp = example()
+    _seg(bp, 1)["filters"][0] = {"field": "lead_name", "op": "in" if isinstance(value, list) else "eq", "value": value}
+    assert "BP-MOD-006" not in codes(bp)
+
+
+def test_bp_mod_006_presence_on_an_undeclared_field_carries_no_data_and_passes():
+    """Deliberate: a presence test has no value, so an engine field the Blueprint may not declare (BP-MOD-001) can
+    still be tested for presence."""
+    bp = example()
+    _seg(bp, 1)["filters"][0] = {"field": "company", "op": "is_set"}
+    assert "BP-MOD-006" not in codes(bp)

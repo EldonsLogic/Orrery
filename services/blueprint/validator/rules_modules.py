@@ -1,6 +1,6 @@
 """Module rules (ADR-0079, contracts/blueprint-modules.md): engine rigid-zone fields on bound entities, view date
-fields, the timesheet invoicing component, manufacturing warehouses, the marketing messaging connector. The other
-module cross-reference rules are contract text for now (Q-700)."""
+fields, the timesheet invoicing component, manufacturing warehouses, the marketing messaging connector and segment
+filter values. The other module cross-reference rules are contract text for now (Q-700)."""
 from __future__ import annotations
 
 import json
@@ -91,7 +91,7 @@ def rule_modules(bp: dict, ctx: ValidationContext | None, rep: Report) -> None:
     _invoicing(bp, as_dict(modules.get("projects")), ctx, rep)
     _warehouses(bp, as_dict(modules.get("manufacturing")), rep)
     _messaging(bp, as_dict(modules.get("marketing")), load_schema(ctx).get("x-messaging-connectors"), rep)
-    _segment_identifiers(as_dict(modules.get("marketing")), as_dict(as_dict(modules.get("crm")).get("entities")), ents, rep)
+    _segment_identifiers(as_dict(modules.get("marketing")), as_dict(modules.get("crm")), ents, rep)
 
 
 def _rows(eid: str, ents: dict) -> list[str]:
@@ -230,43 +230,112 @@ def _warehouses(bp: dict, mfg: dict, rep: Report) -> None:
 
 
 def _messaging(bp: dict, mkt: dict, allowed, rep: Report) -> None:
-    """BP-MOD-005: channels.messaging.integration resolves to an integration on a DSC-022 messaging connector."""
-    ref = sid(as_dict(as_dict(mkt.get("channels")).get("messaging")).get("integration"))
-    if not ref:
-        return
+    """BP-MOD-005: an enabled messaging channel names an integration that resolves, sends out (direction out or
+    both) and uses a DSC-022 messaging connector (#398 line-by-line items 15 and 56). It does not lean on the schema
+    step for a missing integration."""
+    msg = as_dict(as_dict(mkt.get("channels")).get("messaging"))
+    ref = sid(msg.get("integration"))
     path = ptr("modules", "marketing", "channels", "messaging", "integration")
-    conn = next((sid(it.get("connector")) for _, it in items(bp.get("integrations")) if it.get("id") == ref), None)
-    if conn is None:
+    if not ref:
+        if msg.get("enabled") is True:
+            rep.error("BP-MOD-005", ptr("modules", "marketing", "channels", "messaging"),
+                      "messaging is enabled but names no integration")
+        return
+    it = next((it for _, it in items(bp.get("integrations")) if it.get("id") == ref), None)
+    conn = sid(as_dict(it).get("connector"))
+    if not conn:
         rep.error("BP-MOD-005", path, f"integration '{ref}' does not resolve to an integration with a connector")
     elif conn not in {c for c in as_list(allowed) if isinstance(c, str)}:
         rep.error("BP-MOD-005", path, f"integration '{ref}' uses connector '{conn}', not a DSC-022 messaging connector")
+    elif it.get("direction") not in ("out", "both"):
+        rep.error("BP-MOD-005", path, f"integration '{ref}' does not send out (direction must be out or both)")
 
 
 _IDENTIFIER_TYPES = {"phone", "email"}
+_NUMERIC_TYPES = {"integer", "decimal", "money", "percent"}
 _PRESENCE_OPS = {"is_set", "is_not_set"}
+_PHONE = re.compile(r"\+?[0-9]{8,15}")
+_PHONE_SEPARATORS = re.compile(r"[\s\-().]")
+_LONG_WHOLE_NUMBER = 10_000_000  # 8 digits or more; the schema caps numbers at 1e9
 
 
-def _segment_identifiers(mkt: dict, crm_entities: dict, ents: dict, rep: Report) -> None:
-    """BP-MOD-006 (#398 round-2 review M2): a segment filter on a contact identifier field (a field of type phone or
-    email on the audience entity, or on the entity a one-hop relation.field points at) may only test presence
-    (is_set, is_not_set). A literal value there would keep personal data in Blueprint versions and diffs."""
-    for i, seg in items(mkt.get("segments")):
-        eid = sid(crm_entities.get(seg.get("audience")))
-        if eid not in ents:
+def _resolve_field(field: str, ent: dict, ents: dict) -> tuple[str | None, str]:
+    """(field type, '') for `leaf` on the audience entity or `owner.leaf` one hop away, where owner is a relation id
+    (checked first) or a link field with a target; (None, reason) when any step does not resolve. A bare relation
+    id resolves as type 'relation'."""
+    owner, _, leaf = field.rpartition(".")
+    target = ent
+    if owner:
+        rel = next((r for _, r in items(ent.get("relations")) if r.get("id") == owner), None)
+        if rel is None:
+            link = next((f for _, f in items(ent.get("fields")) if f.get("id") == owner and f.get("type") == "link"), None)
+            tid = sid(as_dict(link).get("target")) if link else None
+            if link is None:
+                return None, f"'{owner}' is not a relation or link field of entity '{ent.get('id')}'"
+        else:
+            tid = sid(rel.get("target"))
+        if tid not in ents:
+            return None, f"'{owner}' points at entity '{tid}', which does not exist"
+        target = ents[tid][1]
+    fld = next((f for _, f in items(target.get("fields")) if f.get("id") == leaf), None)
+    if fld is not None:
+        return str(fld.get("type")), ""
+    if not owner and any(r.get("id") == leaf for _, r in items(target.get("relations"))):
+        return "relation", ""
+    return None, f"'{leaf}' is not a declared field of entity '{target.get('id')}'"
+
+
+def _identifier_literal(value: object, ftype: str) -> bool:
+    """A literal that looks like a phone number (E.164-like after removing spaces, '-', '(', ')' and '.') or contains
+    '@', or a whole number of 8 digits or more on a field that is not numeric."""
+    for v in value if isinstance(value, list) else [value]:
+        if isinstance(v, bool):
             continue
-        for j, flt in items(seg.get("filters")):
+        if isinstance(v, str):
+            s = v.strip()
+            if "@" in s or _PHONE.fullmatch(_PHONE_SEPARATORS.sub("", s)):
+                return True
+        elif isinstance(v, (int, float)) and ftype not in _NUMERIC_TYPES and float(v).is_integer() \
+                and abs(v) >= _LONG_WHOLE_NUMBER:
+            return True
+    return False
+
+
+def _segment_identifiers(mkt: dict, crm: dict, ents: dict, rep: Report) -> None:
+    """BP-MOD-006 (#398 round-2 review M2, line-by-line items 53 and 57), fail closed. A filter with a value (any op
+    other than is_set and is_not_set) is refused when its audience, relation hop or field does not resolve, when the
+    field is a contact identifier (type phone or email, on the audience entity or one hop away through a relation or
+    a link field), or when the value looks like a phone number or an email address (or is a long whole number on a
+    non-numeric field) whatever the field type. A presence test carries no value and passes, even on an engine field
+    the Blueprint may not declare (BP-MOD-001). Literal values there would keep personal data in Blueprint versions
+    and diffs. Unresolved audience: one error per segment, at its audience."""
+    bound = as_dict(crm.get("entities"))
+    for i, seg in items(mkt.get("segments")):
+        filters = [(j, f) for j, f in items(seg.get("filters")) if f.get("op") not in _PRESENCE_OPS]
+        if not filters:
+            continue
+        concept = seg.get("audience")
+        eid = sid(bound.get(concept))
+        if not crm:
+            why = "modules.crm is not on"
+        elif not eid:
+            why = f"CRM concept '{concept}' is not bound"
+        elif eid not in ents:
+            why = f"CRM concept '{concept}' names entity '{eid}', which does not exist"
+        else:
+            why = ""
+        if why:
+            rep.error("BP-MOD-006", ptr("modules", "marketing", "segments", i, "audience"),
+                      f"segment audience does not resolve ({why}), so its filter values cannot be checked")
+            continue
+        for j, flt in filters:
             field = flt.get("field")
-            if not isinstance(field, str) or flt.get("op") in _PRESENCE_OPS:
-                continue
-            owner, _, leaf = field.rpartition(".")
-            target = ents[eid][1]
-            if owner:
-                rel = next((r for _, r in items(target.get("relations")) if r.get("id") == owner), None)
-                tid = sid(as_dict(rel).get("target")) if rel else None
-                if tid not in ents:
-                    continue
-                target = ents[tid][1]
-            fld = next((f for _, f in items(target.get("fields")) if f.get("id") == leaf), None)
-            if as_dict(fld).get("type") in _IDENTIFIER_TYPES:
-                rep.error("BP-MOD-006", ptr("modules", "marketing", "segments", i, "filters", j),
-                          f"segment filter on identifier field '{field}' may only be is_set or is_not_set")
+            path = ptr("modules", "marketing", "segments", i, "filters", j)
+            ftype, why = _resolve_field(field, ents[eid][1], ents) if isinstance(field, str) else (None, "no field")
+            if ftype is None:
+                rep.error("BP-MOD-006", path, f"segment filter field '{field}' does not resolve: {why}")
+            elif ftype in _IDENTIFIER_TYPES:
+                rep.error("BP-MOD-006", path, f"segment filter on identifier field '{field}' may only be is_set or is_not_set")
+            elif _identifier_literal(flt.get("value"), ftype):
+                rep.error("BP-MOD-006", path, f"segment filter on '{field}' has a value that looks like a phone number "
+                                              "or email address; personal data never sits in a Blueprint")

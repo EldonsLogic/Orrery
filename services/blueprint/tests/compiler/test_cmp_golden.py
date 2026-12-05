@@ -11,7 +11,8 @@ separate script written from the contract, without importing the compiler, then 
   *.add/upsert/enable per top-level element with the Blueprint node verbatim, "$fromBlueprint" pointers here),
   9.4 phases and order, 9.5 ddlImpact (entity.add additive, the rest none), impacts from the bpdiff classification
   table in services/blueprint/diff/README.md (entities data_shape; roles, approvals access; company country, crNumber,
-  vatNumber, locale and all of compliance: compliance; i18n except defaultLocale cosmetic; the rest config).
+  vatNumber, locale and all of compliance, and each integration added (#398 line-by-line item 43): compliance; i18n
+  except defaultLocale cosmetic; the rest config).
 - skippedOps: 9.3 Skipped list (meta, branding, i18n glossary, each integration).
 - postConditions: 9.7 (exists per step subject, count_equals per collection, order_equals for entity fields and
   workflow states, ids numbered in pointer order).

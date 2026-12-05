@@ -1,8 +1,9 @@
 {
-  "version": "0.1.0",
+  "version": "0.2.0",
   "status": "UNVERIFIED",
   "visibility": "internal",
-  "description": "Engine rigid-zone fields per engine record type (AGENTS.md principle 3, ADR-0079 item 5, contracts/blueprint-modules.md). These are the pinned engine's own valuation, costing, posting, tax and ledger fields. A Blueprint may not declare, override, rename, or set a default or options on any of them on an entity it binds through a module concept, on that entity's child_table rows, or through that entity's component parameters (validator BP-MOD-001). Internal only (ADR-0016): never shown to a customer. UNVERIFIED until a bench run on the pinned set confirms the names, in each module's component build: CRM BPL-056, projects BPL-057, manufacturing BPL-058, marketing BPL-059. Billing selectors count as posting fields: Timesheet Detail is_billable and the Timesheet and Project customer pick what goes onto a sales invoice (erpnext/projects/doctype/timesheet/timesheet.py at the tag), and the Timesheet currency and company are ledger fields. Stock-shaping fields count as posting fields (#397 review): Work Order skip_transfer, from_wip_warehouse and use_multi_level_bom, BOM transfer_material_against and is_default, and the subcontracting warehouses decide which materials move and from where (stock_entry.py at the tag).",
+  "description": "Engine rigid-zone fields per engine record type (AGENTS.md principle 3, ADR-0079 item 5, contracts/blueprint-modules.md). These are the pinned engine's own valuation, costing, posting, tax and ledger fields. A Blueprint may not declare, override, rename, or set a default or options on any of them on an entity it binds through a module concept, on that entity's child_table rows, or through that entity's component parameters (validator BP-MOD-001). Internal only (ADR-0016): never shown to a customer. UNVERIFIED until a bench run on the pinned set confirms the names, in each module's component build: CRM BPL-056, projects BPL-057, marketing BPL-059; the manufacturing record types live in the manufacturing Blueprint PR (BPL-054, BPL-058). Billing selectors count as posting fields: Timesheet Detail is_billable and billing_hours, the Timesheet and Project customer and the Project sales_order pick what goes onto a sales invoice (erpnext/projects/doctype/timesheet/timesheet.py at the tag), and the Timesheet currency and company are ledger fields, and so are the Project, Task and Opportunity company, the Opportunity currency and conversion_rate and the Customer credit_limits and default_bank_account. Customer default_price_list, payment_terms and default_commission_rate are posting fields: they set prices, terms and commission on the documents the engine posts. All additions confirmed as fields in the pinned erpnext doctype JSON on 2026-12-05. Stock-shaping fields count as posting fields (#397 review): Work Order skip_transfer, from_wip_warehouse and use_multi_level_bom, BOM transfer_material_against and is_default, and the subcontracting warehouses decide which materials move and from where (stock_entry.py at the tag).",
+
   "source": {
     "engines": [
       { "app": "erpnext", "tag": "v15.124.5", "commit": "e5cde8c4b9e3f7f567a92ca3e65fd411402b89ce", "url": "https://github.com/frappe/erpnext/tree/v15.124.5" },
@@ -39,11 +40,12 @@
   },
   "recordTypes": {
     "Lead": { "fields": {} },
-    "Opportunity": { "fields": {}, "rows": { "Opportunity Item": {} } },
+    "Opportunity": { "fields": { "ledger": ["currency", "conversion_rate", "company"] }, "rows": { "Opportunity Item": {} } },
     "Customer": {
       "fields": {
         "tax": ["tax_category", "tax_withholding_category"],
-        "ledger": ["accounts", "default_currency", "is_internal_customer", "represents_company"]
+        "posting": ["default_price_list", "payment_terms", "default_commission_rate"],
+        "ledger": ["accounts", "default_currency", "is_internal_customer", "represents_company", "credit_limits", "default_bank_account"]
       },
       "rows": { "Party Account": { "ledger": ["account", "advance_account"] } }
     },
@@ -57,11 +59,11 @@
     "Project": {
       "fields": {
         "costing": ["estimated_costing", "total_costing_amount", "total_purchase_cost", "total_sales_amount", "total_billable_amount", "total_billed_amount", "total_consumed_material_cost", "gross_margin", "per_gross_margin"],
-        "posting": ["customer"],
-        "ledger": ["cost_center"]
+        "posting": ["customer", "sales_order"],
+        "ledger": ["cost_center", "company"]
       }
     },
-    "Task": { "fields": { "costing": ["total_costing_amount", "total_billing_amount"] } },
+    "Task": { "fields": { "costing": ["total_costing_amount", "total_billing_amount"], "ledger": ["company"] } },
     "Timesheet": {
       "fields": {
         "costing": ["total_costing_amount", "total_billable_amount", "total_billed_amount", "base_total_costing_amount", "base_total_billable_amount", "base_total_billed_amount", "per_billed", "exchange_rate"],
@@ -71,7 +73,7 @@
       "rows": {
         "Timesheet Detail": {
           "costing": ["billing_rate", "billing_amount", "costing_rate", "costing_amount", "base_billing_rate", "base_billing_amount", "base_costing_rate", "base_costing_amount"],
-          "posting": ["sales_invoice", "is_billable"]
+          "posting": ["sales_invoice", "is_billable", "billing_hours"]
         }
       }
     },

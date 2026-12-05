@@ -106,8 +106,25 @@ def m_project_customer(bp):
     entity(bp, "project")["fields"].append(field("customer", "link"))
 
 
+def m_timesheet_billing_hours(bp):         # item 5, 44: Timesheet Detail row field declared inline
+    entity(bp, "timesheet")["fields"].append(field("billing_hours", "decimal"))
+
+
+def m_timesheet_line_billing_hours(bp):    # item 44: and on a child_table row entity
+    bind_child(bp, "timesheet", "timesheet_line", [field("billing_hours", "decimal")])
+
+
+def m_project_sales_order(bp):
+    entity(bp, "project")["fields"].append(field("sales_order", "link"))
+
+
+def m_customer_accounts_child_table(bp):   # item 44: the relation id is the engine's `accounts` table field
+    bind_child(bp, "customer", "customer_account", [field("note", "string")], rel_id="accounts")
+
+
 @pytest.mark.parametrize("mutate", [m_timesheet_line_is_billable, m_timesheet_customer, m_timesheet_currency,
-                                    m_timesheet_company, m_project_customer])
+                                    m_timesheet_company, m_project_customer, m_timesheet_billing_hours,
+                                    m_timesheet_line_billing_hours, m_project_sales_order])
 def test_engine_billing_field_on_bound_entity_is_refused(mutate):
     bp = example()
     mutate(bp)
@@ -140,9 +157,9 @@ def test_child_row_error_points_at_the_child_field():
 
 # Custom fields with any name stay plain data (they never feed posting, valuation or tax), money-typed included.
 @pytest.mark.parametrize("ent,fid,ftype", [
-    ("customer", "account_manager", "string"), ("customer", "tax_id", "string"), ("customer", "rate_limit", "integer"),
+    ("customer", "relationship_owner", "string"), ("customer", "tax_id", "string"), ("customer", "rate_limit", "integer"),
     ("customer", "accountability", "string"), ("customer", "taxonomy", "string"), ("opportunity", "amount", "money"),
-    ("opportunity", "opportunity_amount", "money"), ("opportunity", "rated", "boolean"),
+    ("opportunity", "deal_value", "money"), ("opportunity", "rated", "boolean"),
     ("crm_activity", "tax_template", "string"), ("opportunity", "posting_account", "string"),
     ("timesheet", "amount", "money"), ("timesheet", "billed_value", "money"), ("project", "budget_amount", "money"),
 ])
@@ -214,7 +231,7 @@ def test_billable_needs_listed_invoicing_component():
     bp["modules"]["projects"]["timesheets"] = {"enabled": True, "billable": True, "invoicingComponent": "core.sales_invoice"}
     assert "BP-MOD-003" in codes(bp)
     bp["components"].append({"id": "core.sales_invoice", "versionRange": "^0.1.0"})
-    assert "BP-MOD-003" not in codes(bp)
+    assert "BP-MOD-003" not in {e.code for e in validate(bp).errors}
 
 
 def test_invoicing_component_missing_from_known_registry_fails_closed():
@@ -224,6 +241,145 @@ def test_invoicing_component_missing_from_known_registry_fails_closed():
     bp["components"].append({"id": "core.sales_invoice", "versionRange": "^0.1.0"})
     errs = [e for e in validate(bp, ValidationContext(registry={})).errors if e.code == "BP-MOD-003"]
     assert errs and "not in the component registry" in errs[0].message
+
+
+# Item 17 (#396 line-by-line review): billing, company, price, terms and commission selectors are rigid too.
+# Names confirmed in the pinned erpnext doctype JSON (v15.124.5) on 2026-12-05.
+@pytest.mark.parametrize("ent,fid", [
+    ("project", "sales_order"), ("project", "company"), ("task", "company"),
+    ("customer", "default_price_list"), ("customer", "payment_terms"), ("customer", "credit_limits"),
+    ("customer", "default_commission_rate"), ("customer", "default_bank_account"),
+    ("opportunity", "currency"), ("opportunity", "conversion_rate"), ("opportunity", "company"),
+    ("timesheet", "billing_hours"),
+])
+def test_item_17_rigid_field_additions_are_refused(ent, fid):
+    bp = example()
+    entity(bp, ent)["fields"].append(field(fid, "string"))
+    assert "BP-MOD-001" in codes(bp)
+
+
+@pytest.mark.parametrize("name", ["billingHours", "Billing_Hours", "BILLINGHOURS"])
+def test_rigid_names_match_in_any_case_style(name):
+    bp = example()
+    entity(bp, "timesheet")["fields"].append(field(name, "decimal"))
+    assert "BP-MOD-001" in codes(bp)
+
+
+# Item 44, 48: a relation id equal to a rigid field is refused on the bound entity and on its rows.
+def test_child_table_relation_named_accounts_on_bound_customer_is_refused():
+    bp = example()
+    m_customer_accounts_child_table(bp)
+    errs = [e for e in validate(bp).errors if e.code == "BP-MOD-001"]
+    ci = next(k for k, e in enumerate(bp["entities"]) if e["id"] == "customer")
+    assert any(e.path == f"/entities/{ci}/relations/0/id" for e in errs), [e.path for e in errs]
+
+
+def test_reference_relation_named_like_a_rigid_field_is_refused_too():
+    bp = example()
+    entity(bp, "customer").setdefault("relations", []).append(
+        {"id": "default_price_list", "target": "contact", "cardinality": "one", "kind": "reference"})
+    assert "BP-MOD-001" in codes(bp)
+
+
+def test_relation_id_on_a_row_entity_is_refused():
+    bp = example()
+    bind_child(bp, "timesheet", "timesheet_line", [field("hours", "decimal")])
+    bind_child(bp, "timesheet_line", "timesheet_line_split", [field("hours", "decimal")], "base_billing_rate")
+    assert "BP-MOD-001" in codes(bp)
+
+
+def test_relation_with_a_custom_id_on_a_bound_entity_passes():
+    bp = example()
+    bind_child(bp, "customer", "customer_note", [field("note", "string")], rel_id="notes_list")
+    assert "BP-MOD-001" not in codes(bp)
+
+
+# Item 48: an entity that implements the module component is checked even with no named binding.
+def test_unbound_entity_implementing_the_module_component_is_checked():
+    bp = example()
+    bp["entities"].append({"id": "project_extra", "labels": {"ar": "إضافة", "en": "Extra"},
+                           "fields": [field("billing_rate", "money")],
+                           "components": [{"component": "projects.core", "mode": "implements"}],
+                           "provenance": copy.deepcopy(entity(bp, "timesheet")["provenance"])})
+    assert "BP-MOD-001" in codes(bp)
+
+
+def test_unbound_implementer_with_a_custom_field_passes():
+    bp = example()
+    bp["entities"].append({"id": "project_extra", "labels": {"ar": "إضافة", "en": "Extra"},
+                           "fields": [field("site_notes", "string")],
+                           "components": [{"component": "projects.core", "mode": "implements"}],
+                           "provenance": copy.deepcopy(entity(bp, "timesheet")["provenance"])})
+    assert "BP-MOD-001" not in codes(bp)
+
+
+# Item 47: rigid_set fails closed on a malformed list.
+@pytest.mark.parametrize("patch", [
+    lambda d: d["recordTypes"]["Project"].update(fields=["customer"]),
+    lambda d: d["recordTypes"]["Project"]["fields"].update(posting="customer"),
+    lambda d: d["recordTypes"]["Project"]["fields"].update(posting=[1]),
+    lambda d: d["recordTypes"]["Timesheet"]["rows"].update({"Timesheet Detail": ["billing_rate"]}),
+    lambda d: d["recordTypes"]["Timesheet"].update(rows=["Timesheet Detail"]),
+])
+def test_rigid_set_returns_none_on_malformed_list(patch):
+    import validator.rules_modules as rm
+    data = json.loads(rm.RIGID_FIELDS_PATH.read_text(encoding="utf-8"))
+    assert rm.rigid_set(data, "projects", "project") is not None
+    patch(data)
+    assert rm.rigid_set(data, "projects", "project") is None or rm.rigid_set(data, "projects", "timesheet") is None
+
+
+def test_malformed_rigid_list_fails_closed(monkeypatch):
+    import validator.rules_modules as rm
+    data = json.loads(rm.RIGID_FIELDS_PATH.read_text(encoding="utf-8"))
+    data["recordTypes"]["Project"]["fields"] = ["customer"]
+    monkeypatch.setattr(rm, "load_rigid_fields", lambda ctx=None: data)
+    assert "BP-MOD-001" in codes(example())
+
+
+def test_rigid_list_path_follows_ctx_schema_path(tmp_path):
+    import shutil
+    from validator.report import ValidationContext
+    import validator.rules_modules as rm
+    rm._load.cache_clear()
+    shutil.copy(REPO / "contracts" / "blueprint.schema.json", tmp_path / "blueprint.schema.json")
+    ctx = ValidationContext(schema_path=tmp_path / "blueprint.schema.json")   # no engine-rigid-fields.json beside it
+    assert rm.load_rigid_fields(ctx) is None
+    assert "BP-MOD-001" in {e.code for e in validate(example(), ctx).errors}
+    assert rm.load_rigid_fields(None) is not None
+
+
+# Item 49, 36: BP-MOD-003 needs an invoicing capability and warns when no registry was supplied.
+def _billable(bp, comp="core.sales_invoice"):
+    bp["modules"]["projects"]["timesheets"] = {"enabled": True, "billable": True, "invoicingComponent": comp}
+    bp["components"].append({"id": comp, "versionRange": "^0.1.0"})
+
+
+def test_invoicing_component_not_checked_without_registry_warns():
+    bp = example()
+    _billable(bp)
+    rep = validate(bp)
+    assert [w.message for w in rep.warnings if w.code == "BP-MOD-003"] == ["invoicing component not checked: no registry"]
+    assert not [e for e in rep.errors if e.code == "BP-MOD-003"]
+
+
+def test_invoicing_component_must_provide_an_invoicing_capability():
+    from validator.report import ValidationContext
+    bp = example()
+    _billable(bp, "core.customer")                      # rigid, but provides no invoicing capability
+    reg = {"core.customer": [{"id": "core.customer", "kind": "rigid", "provides": [{"capability": "core.customer.entities"}]}]}
+    errs = [e for e in validate(bp, ValidationContext(registry=reg)).errors if e.code == "BP-MOD-003"]
+    assert errs and "invoicing capability" in errs[0].message
+    reg["core.customer"][0]["provides"].append({"capability": "core.sales_invoice.entities"})
+    assert not [e for e in validate(bp, ValidationContext(registry=reg)).errors if e.code == "BP-MOD-003"]
+
+
+def test_invoicing_component_with_no_provides_is_refused():
+    from validator.report import ValidationContext
+    bp = example()
+    _billable(bp)
+    reg = {"core.sales_invoice": [{"id": "core.sales_invoice", "kind": "rigid"}]}
+    assert "BP-MOD-003" in {e.code for e in validate(bp, ValidationContext(registry=reg)).errors}
 
 
 # Manufacturing (#397 re-review): the engine's own valuation, costing, tax and ledger fields on item, BOM and every

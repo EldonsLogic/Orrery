@@ -229,6 +229,31 @@ def test_payment_error_codes_are_tied_to_their_event_type(key, field, bad):
     assert not validate_event(stamp(ev, 1)).ok
 
 
+MESSAGING_TYPES = {"message.received", "message.send_requested", "message.status_changed", "consent.recorded",
+                   "consent.revoked"}
+
+
+def test_messaging_types_registered_and_domains_reserved():
+    """DSC-022: every messaging type in contracts/events.md is registered; record patterns cannot claim the domains."""
+    reg = default_registry()
+    assert {k for k in reg.keys() if k.split(".")[0] in ("message", "consent")} == MESSAGING_TYPES
+    assert MESSAGING_TYPES | {"meter.message_sent"} <= contract_types()
+    for verb in ("created", "updated", "transitioned", "deleted"):
+        assert reg.lookup(f"message.{verb}") is None and reg.lookup(f"consent.{verb}") is None
+    for key in MESSAGING_TYPES:
+        assert reg.lookup(key).data_class == "personal"
+    assert reg.lookup("meter.message_sent").kind == "meter"
+
+
+@pytest.mark.parametrize("key,field", [("message.received", "text"), ("message.send_requested", "text"),
+                                       ("message.send_requested", "params"), ("consent.recorded", "phone")])
+def test_message_events_carry_no_body_or_number(key, field):
+    ev = make(key)
+    assert validate_event(stamp(ev, 1)).ok
+    ev["data"] = {**ev["data"], field: "x"}
+    assert not validate_event(stamp(ev, 1)).ok
+
+
 @pytest.mark.parametrize("key", sorted(payment_types()))
 def test_payment_event_data_is_closed(key):
     """#393 round 2 Low 4: no payer name or other extra field on the bus."""
@@ -249,6 +274,18 @@ def test_payment_expired_needs_no_gateway_ref():
     assert validate_event(stamp(ev, 1)).ok
 
 
+@pytest.mark.parametrize("key", ["consent.recorded", "consent.revoked"])
+def test_consent_events_accept_instagram(key):
+    """#394 review at 28f898fb, Medium 5: the Q-725 cross-channel STOP appends an Instagram marketing revoke."""
+    ev = make(key)
+    ev["data"] = {**ev["data"], "channel": "instagram", "purpose": "marketing"}
+    assert validate_event(stamp(ev, 1)).ok
+    for other in ("message.received", "message.send_requested", "message.status_changed"):
+        ev = make(other)
+        ev["data"] = {**ev["data"], "channel": "instagram"}
+        assert not validate_event(stamp(ev, 1)).ok  # Instagram carries no traffic in 0.1.0 (Q-724)
+
+
 def test_payment_data_shared_fields_do_not_drift():
     """#393 line-by-line item 29: the registry builds each validator from its own $defs node, so an internal $ref
     would not resolve and the shared fields are copied; every copy must equal the checkout_event one."""
@@ -259,3 +296,15 @@ def test_payment_data_shared_fields_do_not_drift():
         for field, spec in node["properties"].items():
             if field in base:
                 assert spec == base[field], (name, field)
+
+
+def test_message_received_flags_match_the_contract():
+    """#394 line-by-line item 25: every inbound flag, opt_in_keyword included, can reach message.received."""
+    root = Path(__file__).resolve().parents[4]
+    contract = json.loads((root / "contracts/connector-messaging.schema.json").read_text(encoding="utf-8"))
+    inbound = contract["$defs"]["inboundMessage"]["properties"]["content"]["properties"]["flags"]["items"]["enum"]
+    events = json.loads((Path(SCHEMA_DIR) / "data.message.schema.json").read_text(encoding="utf-8"))
+    assert sorted(events["$defs"]["received"]["properties"]["flags"]["items"]["enum"]) == sorted(inbound)
+    ev = make("message.received")
+    ev["data"] = {**ev["data"], "flags": ["opt_in_keyword"]}
+    assert validate_event(stamp(ev, 1)).ok

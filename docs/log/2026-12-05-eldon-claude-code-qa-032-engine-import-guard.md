@@ -39,3 +39,4 @@ Partner cross-model review; QA-033.
   - item 13: markers count only at the six files in `MARKER_SITES`;
   - item 21: Q-795 (is the real adapter in-process?).
 - Other: lambda parameters, class-body names and global/nonlocal names never evaluate to a constant; only module-level imports shadow eval/exec/compile/__import__; an absolute `services.`/`connectors.` path to a vendored engine copy is flagged; remaining alias and private-path forms, `pydoc.locate` and `importlib.resources` added to the gap list.
+- Advisor (different model) NO-GO fixed: any dict method on a module namespace dict other than a called `.get`/`.__getitem__` fails closed; `from builtins import getattr as g` is a getattr alias; type-level `__getattribute__` and `__import__(..., fromlist=[...])` added to the gap list.

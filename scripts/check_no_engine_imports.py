@@ -15,9 +15,9 @@ Catches:
   An API is resolved through import bindings, star imports from importlib, builtins, runpy and pkgutil, aliases by
   assignment (im = importlib.import_module, also through other names, tuples, := and class or instance attributes),
   a module held on an attribute (self.il = importlib; self.il.import_module(...)), getattr(<import module>, 'name')
-  with or without a default (also as builtins.getattr or an alias of getattr), <module>.__getattribute__('name'),
+  with or without a default (also as builtins.getattr, from builtins import getattr as g, or g = getattr), <module>.__getattribute__('name'),
   __builtins__['__import__'], builtins.__dict__[...] and vars(builtins)[...], .get() or .__getitem__() on any of those
-  namespace dicts, and a submodule reached the same way (getattr(importlib, 'util'), vars(importlib)['util']).
+  namespace dicts (any other dict method on them is dynamic), and a submodule reached the same way (getattr(importlib, 'util'), vars(importlib)['util']).
   A getattr, __getattribute__, subscript or .get on those modules with a name that cannot be evaluated is itself an
   unresolved dynamic target, and so is any other use of a module namespace dict (d = builtins.__dict__, f(vars(m))).
 The target is the first positional argument or name=; constant strings are evaluated (literals, names assigned once
@@ -46,7 +46,9 @@ Not covered (known gaps, by design of a static check; review and the runtime gua
   .pth file or sitecustomize, an import hook installed by a dependency, pydoc.locate, importlib.resources);
 - alias forms other than plain assignment (a conditional expression, starred unpacking, a for-loop target), and
   re-exports or private paths on the tracked modules (pkgutil.importlib, importlib._bootstrap._gcd_import,
-  import_module.__call__, __import__('importlib').import_module);
+  import_module.__call__, __import__('importlib').import_module), getattr reached through a type
+  (object.__getattribute__(importlib, ...), types.ModuleType.__getattribute__), and __import__ of a package with
+  fromlist naming a vendored copy (__import__('services.vendor', fromlist=['frappe']));
 - an absolute import of a vendored copy under another name (a copied frappe renamed to something else) or a
   module whose name differs only by letter case on a case-insensitive file system;
 - code generated or written to disk at run time, and non-Python files that run Python (notebooks, templates);
@@ -98,6 +100,7 @@ STAR_NAMES = {  # names a star import from each module binds that are import API
     "importlib.machinery": ["SourceFileLoader", "SourcelessFileLoader", "ExtensionFileLoader", "PathFinder",
                             "FileFinder", "BuiltinImporter", "FrozenImporter", "WindowsRegistryFinder"],
 }
+DICT_METHODS = frozenset(dir(dict))
 DYNAMIC = object()  # a target that cannot be evaluated
 
 
@@ -215,6 +218,8 @@ class Env:
                         self.mods[a.asname or a.name] = full
                     elif classify(full):
                         self.funcs[a.asname or a.name] = full
+                    elif full == "builtins.getattr":
+                        self.getattrs.add(a.asname or a.name)
                     elif a.name in ("exec", "eval", "compile", "__import__") and id(node) in top_level:
                         self.shadow.add(a.asname or a.name)  # module level only: a local import shadows locally
                     elif a.name == "getattr" and id(node) in top_level:
@@ -514,11 +519,18 @@ def hits_in(tree, comments=None, depth=0, rel=None):
     site = MARKER_SITES.get(rel)
     found = []
     dict_ok = set()  # namespace-dict nodes read with a constant name, or reached through an attribute
+    call_funcs = {id(n.func) for n in ast.walk(tree) if isinstance(n, ast.Call)}
     for n in ast.walk(tree):
         if isinstance(n, ast.Subscript) and env.module_dict(n.value):
             dict_ok.add(id(n.value))
         elif isinstance(n, ast.Attribute):
-            dict_ok.add(id(n.value))  # m.__dict__, __builtins__.x: the attribute itself is judged
+            if env.module_dict(n.value) and n.attr in DICT_METHODS:
+                # only a called .get or .__getitem__ is judged (named_reach, unresolved); .copy(), .pop() and the
+                # rest, or .get passed on uncalled, leave the namespace dict unchecked (#523 advisor)
+                if n.attr in ("get", "__getitem__") and id(n) in call_funcs:
+                    dict_ok.add(id(n.value))
+            else:
+                dict_ok.add(id(n.value))  # m.__dict__, __builtins__.x: the attribute itself is judged
         elif isinstance(n, ast.Call) and n.args and env.module_of(n.args[0]) and env.is_getattr(n.func):
             dict_ok.add(id(n.args[0]))
         elif isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id == "vars":

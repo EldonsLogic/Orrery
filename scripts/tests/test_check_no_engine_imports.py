@@ -310,6 +310,23 @@ class NoEngineImportsTests(unittest.TestCase):
         self.dynamic("import importlib\ndef f(n):\n    return importlib.__getattribute__(n)\n", line=3)
         self.clean("import builtins\nx = builtins.__dict__['len']\ny = getattr(obj, 'a', None)\n")
 
+    def test_other_namespace_dict_methods_fail_closed(self):
+        # #523 advisor: methods other than a called .get or .__getitem__ on a module namespace dict
+        for src in ("import builtins\nbuiltins.__dict__.copy()['__import__']('frappe')\n",
+                    "import builtins\nvars(builtins).copy()['__import__']('frappe')\n",
+                    "import importlib\nimportlib.__dict__.copy()['import_module']('frappe')\n",
+                    "import builtins\nbuiltins.__dict__.setdefault('__import__')('frappe')\n",
+                    "import builtins\nbuiltins.__dict__.pop('__import__')('frappe')\n",
+                    "import builtins\nx = list(builtins.__dict__.values())\n",
+                    "import builtins\nbuiltins.__dict__.get.__call__('__import__')('frappe')\n"):
+            self.dynamic(src, line=2)
+        self.dynamic("__builtins__.copy()['__import__']('frappe')\n", line=1)
+        self.clean("import builtins\nbuiltins.__dict__.get('len')\n__builtins__.__dict__['len']\n")
+
+    def test_getattr_import_alias_flagged(self):
+        self.flagged("import importlib\nfrom builtins import getattr as ga\nga(importlib, 'import_module')('frappe')\n",
+                     line=3)
+
     def test_scope_confusion_fails_closed(self):
         # #523 Other: class bodies, lambda parameters and global declarations never evaluate to a constant
         head = "import importlib\nn = 'os'\n"

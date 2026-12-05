@@ -16,7 +16,8 @@
     {"package": "@isaacs/*", "licence": "BlueOak-1.0.0", "register": "isaacs", "why": "Permissive notice-only licence; build tooling only."},
     {"package": "argparse", "licence": "Python-2.0", "register": "argparse (npm)", "why": "PSF licence, permissive; lint tooling only, not shipped."},
     {"package": "typing_extensions", "licence": "PSF-2.0", "register": "typing-extensions", "why": "PSF licence, permissive; transitive dependency of pydantic, library only."},
-    {"package": "caniuse-lite", "licence": "CC-BY-4.0", "register": "caniuse-lite", "why": "Browser-support data used at build time; attribution only, not shipped."}
+    {"package": "caniuse-lite", "licence": "CC-BY-4.0", "register": "caniuse-lite", "why": "Browser-support data used at build time; attribution only, not shipped."},
+    {"package": "@csstools/color-helpers", "licence": "MIT-0", "register": "csstools-color-helpers", "why": "MIT with the attribution condition removed (more permissive than MIT); transitive dependency of jsdom, dev and test tooling only, not shipped."}
   ],
   "platformPackages": [
     {"package": "@img/sharp-libvips-*", "licence": "LGPL-3.0-or-later"},

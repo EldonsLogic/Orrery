@@ -13,7 +13,6 @@ ADR-0091 item 2 lets the gateway mint a tenant-admin claim for an actor whose ro
 - The company-scope rule is not a schema rule. It stays in the gateway (ADR-0091 item 2), because the role and its scope are read from the assignment store at request time.
 - `contracts/README.md` and `contracts/blueprint-modules.md` carry the new version and a changelog line (contract tests require the match).
 - Tests: `contracts/tests/test_blueprint_isadmin.py`.
-
 - Status (not schema text): nothing is active before ADR-0039 and ADR-0047 are Accepted; the schema description states the rule only.
 - Merge order: this PR is description-only and goes first. Blueprint 0.6.0 is also claimed by #396 (BPL-053); #396, #397, #398 and #412 renumber their `$id`, version, changelog line and ADR title when they land after this one. If Eldon prefers another order, renumber here instead; the file name hard-codes "0-6-0".
 
@@ -26,7 +25,7 @@ The scope rule lives in the gateway, and the existing helper `is_owner_or_admin`
 - A schema-level scope constraint on `isAdmin`: would reject valid branch-scoped admins who keep their branding powers.
 
 ## Consequences
-Every existing `isAdmin: true` role gains memory admin (list now, reveal later) without a fresh owner consent. The owner approval screen (`services/discovery/owner_approval/sections.py`, WEB-027) still shows a bare admin flag, so plan row BPL-082 changes that wording to say the admin role also manages tenant memory, and it lands before OPR-023 mints any claim. OPR-023 may mint only after this lands. Existing admins gain no live access until ADR-0039 and ADR-0047 are Accepted and OPR-023 ships.
+Every existing company-scoped `isAdmin: true` role gains memory admin (list now, reveal later) without a fresh owner consent. The owner approval screen (`services/discovery/owner_approval/sections.py`, WEB-027) still shows a bare admin flag, so plan row BPL-082 changes that wording to say the admin role also manages tenant memory, and it lands before OPR-023 mints any claim. OPR-023 may mint only after this lands. Existing admins gain no live access until ADR-0039 and ADR-0047 are Accepted and OPR-023 ships.
 
 ## Supersedes
 none

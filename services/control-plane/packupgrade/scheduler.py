@@ -33,11 +33,11 @@ from .errors import UpgradeError
 
 STEP_UP_SECONDS = 300
 MARKETS = ("SA", "AE", "EG", "QA")
-# Minimum soak (CMP-059, Fable review of #527). PLACEHOLDER VALUES: the real minimum canary length and the minimum
-# gap between canary end and general start are Eldon's call (open question; ADR-0093 amendment). Chosen only so
-# that a 1-second canary followed at once by general is refused.
-MIN_CANARY_SECONDS = 3600
-MIN_CANARY_GAP_SECONDS = 1800
+# Minimum soak (ADR-0093 section 2.1, CMP-059). The canary window lasts at least 24 h. `general` starts at least 72 h
+# after it ends: a move can only land while the canary window is open, so every canary move is then at least 72 h
+# old when general starts (3 days always contain a working day in every market). A change needs an ADR amendment.
+MIN_CANARY_SECONDS = 86400
+MIN_CANARY_GAP_SECONDS = 259200
 COHORTS = ("canary", "general")  # rollout order; the registry row schema's cohort enum
 TIME_RE = re.compile(r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ\Z")
 TENANT_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}\Z")
@@ -196,7 +196,7 @@ class UpgradeScheduler:
         names = [c["cohort"] for c in out]
         _check(len(set(names)) == len(names) and names == sorted(names, key=COHORTS.index), "PU-002")
         _check(names[0] == "canary", "PU-002")  # a canary cohort is mandatory (ADR-0093 section 2, Q-761, CMP-059)
-        # a canary that is too short, or followed at once by general, tests nothing (MIN_* are Eldon's call)
+        # a canary that is too short, or followed at once by general, tests nothing (ADR-0093 section 2.1)
         _check(_secs(out[0]["end"]) - _secs(out[0]["start"]) >= MIN_CANARY_SECONDS, "PU-002")
         _check(len(out) < 2 or _secs(out[1]["start"]) - _secs(out[0]["end"]) >= MIN_CANARY_GAP_SECONDS, "PU-002")
         return out

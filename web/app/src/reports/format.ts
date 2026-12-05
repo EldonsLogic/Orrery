@@ -1,4 +1,6 @@
-// Display formatting only. Intl formats the decimal string exactly (no Number conversion, no arithmetic).
+// Display formatting only. Minimum browser: Intl.NumberFormat v3 (Chrome 106, Safari 15.4, Firefox 116); older engines
+// convert the decimal string to a float and can lose digits past about 15, so v3 is required for exact figures.
+// Intl formats the decimal string exactly (no Number conversion, no arithmetic).
 export const decimals = (s: string): number => (s.split('.')[1] ?? '').length;
 
 export function figureText(value: string | number, locale: string, system: 'latn' | 'arab'): string {

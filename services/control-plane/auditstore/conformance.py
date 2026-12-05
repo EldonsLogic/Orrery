@@ -42,6 +42,8 @@ class Tamperer(Protocol):
         """Add an event row after the last stored row, without moving the head anchor."""
     def drop_anchor(self, tenant_id: str) -> None:
         """Delete the tenant's head anchor, leaving its event rows in place."""
+    def set_anchor(self, tenant_id: str, count: int, head_hash: str) -> None:
+        """Rewrite the tenant's head anchor, as an attacker who also controls it would."""
     def fail_next_append(self, point: str) -> None:
         """Make the next append fail at `point` (one of `WRITE_FAULT_POINTS`), as a crash or I/O error would."""
 
@@ -51,6 +53,14 @@ WRITE_FAULT_POINTS = ("before_row", "after_row")
 
 # Known-answer vectors for seshna.audit.v1 (see `ports.py`). The off-box verifier must reproduce these bytes.
 # Each: (tenant_id, seq, prev_hash, payload as given, canonical payload_json, event_hash).
+def _nested(levels: int) -> dict:
+    """`levels` objects deep below the root: the root plus `levels - 1` more, the innermost holding {"v": 0}."""
+    node: dict = {"v": 0}
+    for _ in range(levels - 1):
+        node = {"n": node}
+    return node
+
+
 KNOWN_ANSWERS = (
     ("t-a", 0, GENESIS_HASH, {"b": 1, "a": "x"}, '{"a":"x","b":1}',
      "75421b5e3c6cc025bebd0e0e2098b72377d08c91e3f27b48871fec711bce4dab"),
@@ -58,6 +68,20 @@ KNOWN_ANSWERS = (
      '{"A":{"x":1,"y":2},"amount":"1.5","z":[true,null],"ملاحظة":"فاتورة ١٢"}',
      "c848cd4fcc47388f1c4ea1f4fb727db0b01716d4b7b81d9c98f472b349ff055e"),
     ("T-A", 1, "0" * 63 + "1", {}, "{}", "6039c0a2877dc8b973f463d47687ec9cfcee2c6ab5131d29b1aee8c25c698ecf"),
+    # ADR-0092 2.6: the five vectors for the cases 2.4 and 2.5 name (written with escapes, no raw special characters).
+    ("T-A", 0, GENESIS_HASH, {"\U0001F600": "astral", "\uffff": "bmp", "a": 1},
+     '{"a":1,"\uffff":"bmp","\U0001F600":"astral"}',
+     "9f6e688503a4f5a2daf4245495a4099d9f2776f529955be3b8f7374e1ed54b99"),
+    ("T-A", 1, "cd" * 32, {"big": 2**53 + 1, "neg": -(2**63)}, '{"big":9007199254740993,"neg":-9223372036854775808}',
+     "f75ec02ae7f575e8dc98d02a06e402b74bc80c880ae05b653f7b091f2d1e1fe1"),
+    ("T-A", 2, "ef" * 32, {"k": "\b\t\n\f\r\x00\x1f\x7f/\u2028\"\\"},
+     '{"k":"\\b\\t\\n\\f\\r\\u0000\\u001f\x7f/\u2028\\"\\\\"}',
+     "fe7fc627dc25dd00e634eebc543c95496abf55183eddb774d74e5261368f7af2"),
+    ("T-A", 10, "01" * 32, {"k": "\uff5e", "\U00010000": 1, "\uff5e": 2},
+     '{"k":"\uff5e","\uff5e":2,"\U00010000":1}',
+     "25e1773edbf28eb4867081f5bbf26f02368307bc496e217740e57d7a73584508"),
+    ("T-A", 11, "02" * 32, _nested(32), "{" + '"n":{' * 31 + '"v":0' + "}" * 32,
+     "6fd759823bf2b370606439804497665dac9ca3b102b44cf5bb26dcce42237216"),
 )
 
 
@@ -311,9 +335,11 @@ class AuditStoreConformance:
         _raises(AuditIntegrityError, lambda: store.append(tenant, {"after": "tamper"}))
 
     def _replace_last_body(self, store: AuditStore, tamper: Tamperer, body: str) -> None:
+        # Recompute the row hash AND move the anchor to it, so only the body check can refuse the row.
         old = store.read("t-a")[-1]
-        tamper.replace("t-a", old.seq, AuditEvent(old.tenant_id, old.seq, old.prev_hash, body,
-                                                  event_hash(old.tenant_id, old.seq, old.prev_hash, body)))
+        new_hash = event_hash(old.tenant_id, old.seq, old.prev_hash, body)
+        tamper.replace("t-a", old.seq, AuditEvent(old.tenant_id, old.seq, old.prev_hash, body, new_hash))
+        tamper.set_anchor("t-a", old.seq + 1, new_hash)
 
     def test_valid_extra_row_past_the_anchor_fails(self):
         store, tamper = self._filled()

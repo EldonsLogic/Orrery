@@ -760,7 +760,7 @@
           }
         },
         "canUseChatActions": { "type": "boolean", "default": true, "description": "Whether the chat may act for this role. Chat always acts with the user's own permissions; this can only restrict." },
-        "isAdmin": { "type": "boolean", "default": false, "description": "May change branding and request Blueprint changes. Also counts as tenant memory admin (ADR-0091 item 2, BPL-070), but only when the role scope.type is company; the gateway checks owner or isAdmin, company scope and a fresh MFA step-up at request time, and nothing is active before ADR-0039 and ADR-0047 are Accepted. Maps to no engine role (ADR-0039 item 6). At least one role must be admin." },
+        "isAdmin": { "type": "boolean", "default": false, "description": "May change branding and request Blueprint changes. Also counts as tenant memory admin (ADR-0091 item 2, BPL-081), but only when the role scope.type is company; the gateway checks owner or isAdmin, company scope and a fresh MFA step-up at request time. Maps to no engine role (ADR-0039 item 6). At least one role must be admin." },
         "provenance": { "$ref": "#/$defs/provenance" }
       }
     },

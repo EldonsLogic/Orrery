@@ -11,7 +11,7 @@ Closed the one open point from Eldon's line-by-line re-check of PR #473 at `0bc6
 ## Files touched
 - services/control-plane/identity/service.py: `_link_group` returns ids and channels and fails closed on an unreadable record; `_same_person` compares both groups; a founder request for the requester's own linked account is refused.
 - services/control-plane/identity/repository.py: `put_staff_audited` refuses link changes (links only through `put_staff_pair`); new `staff_linking_to` reverse lookup so the link walk is undirected.
-- services/control-plane/tests/identity/test_plt034.py: six tests (one-way link, links meeting at a shared account, shared channel, dangling link, founder for own linked account, audited write cannot change links, a third account listing both); sub-reasons asserted.
+- services/control-plane/tests/identity/test_plt034.py: seven tests (one-way link, links meeting at a shared account, shared channel, dangling link, founder for own linked account, audited write cannot change links, a third account listing both); sub-reasons asserted.
 - docs/decisions/ADR-0085-token-kind-and-session-id-claims.md: names `active`, links and the same-person approver rule (Eldon's note on line 15).
 
 ## Decisions

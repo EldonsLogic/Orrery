@@ -22,3 +22,8 @@ Unknown.
 
 ## Next step
 Eldon re-checks #520 and confirms the 48-hour value; CMP-059 after #503 merges; partner review.
+
+## Fixes for Eldon's review at 9e87e010 (appended 2026-12-05)
+- High 1: option (a) chosen (Eldon to confirm): roll-back step-up freshness judged once at `rollback` commit; mover checks stored approval presence and binding (ADR-0093 section 6, CMP-047 row). Permanent mover refusals (`compatibilityRange`, `migrationRequired`, target not allowed) end the tenant `rollback_blocked` (option b). Q-792 asks the partner to confirm CMP-044 reads ADR-0071 3.2 freshness at approval.
+- Medium 2: `canary_empty` hold (sections 2 and 4, CMP-059 row). Medium 3: section 10 retry only while the window is open, else roll back then a new schedule; cost added to Consequences. Medium 4: compare-and-set on `expected_version` with a race test (section 6, CMP-047, Consequences).
+- Lows: 48-hour proposal clause removed (section 10, Q-760); tenant-side `country_pack.pin_changed` from the mover (section 9, CMP-047); alert on `PU-030`/`PU-031` and PLT-015 named in CMP-054 (Item and Depends).

@@ -54,9 +54,9 @@ WRITE_FAULT_POINTS = ("before_row", "after_row")
 KNOWN_ANSWERS = (
     ("t-a", 0, GENESIS_HASH, {"b": 1, "a": "x"}, '{"a":"x","b":1}',
      "75421b5e3c6cc025bebd0e0e2098b72377d08c91e3f27b48871fec711bce4dab"),
-    ("tenant.sa:01", 7, "ab" * 32, {"ملاحظة": "فاتورة ١٢", "amount": 1.5, "z": [True, None], "A": {"y": 2, "x": 1}},
-     '{"A":{"x":1,"y":2},"amount":1.5,"z":[true,null],"ملاحظة":"فاتورة ١٢"}',
-     "52a2048356c110c7cd2f054620be971c2e6d384af59ef130fa7ae7f720542dc8"),
+    ("tenant.sa:01", 7, "ab" * 32, {"ملاحظة": "فاتورة ١٢", "amount": "1.5", "z": [True, None], "A": {"y": 2, "x": 1}},
+     '{"A":{"x":1,"y":2},"amount":"1.5","z":[true,null],"ملاحظة":"فاتورة ١٢"}',
+     "c848cd4fcc47388f1c4ea1f4fb727db0b01716d4b7b81d9c98f472b349ff055e"),
     ("T-A", 1, "0" * 63 + "1", {}, "{}", "6039c0a2877dc8b973f463d47687ec9cfcee2c6ab5131d29b1aee8c25c698ecf"),
 )
 
@@ -68,16 +68,20 @@ KNOWN_CHAIN = (
     ({"حدث": "إنشاء فاتورة", "رقم": "١٢٣"},
      '{"حدث":"إنشاء فاتورة","رقم":"١٢٣"}',
      "d454a6fbe612d4d5bb1c63eba84848672352e65e0aa93bd394f9424384d28e5f"),
-    ({"حدث": "اعتماد", "المبلغ": 250.75, "ملاحظات": ["نعم", None]},
-     '{"المبلغ":250.75,"حدث":"اعتماد","ملاحظات":["نعم",null]}',
-     "5c2988cd3bc11ff2510ab96715d18084a95ef4e379a7e810db5120c91eab1a00"),
+    ({"حدث": "اعتماد", "المبلغ": "250.75", "ملاحظات": ["نعم", None]},
+     '{"المبلغ":"250.75","حدث":"اعتماد","ملاحظات":["نعم",null]}',
+     "9d013fbad9914ca698d7e04c516b31f61824df20be119be7cbeb0a5adc3eb3a3"),
     ({"حدث": "إرسال", "إلى": {"اسم": "شركة", "بلد": "SA"}},
      '{"إلى":{"اسم":"شركة","بلد":"SA"},"حدث":"إرسال"}',
-     "93c7dacfe2278430fccbc819369f34f9960346dab5547bbef0a2bc6d79227edb"),
+     "edd6f4a040d8d9c5c59571ef630a095b15f600e1ed4e333c4d839d856c75679c"),
 )
 
 # Stored body nested far past any recursion limit (SEC-030 review item 7).
 DEEP_BODY = "[" * 100_000 + "]" * 100_000
+
+
+class _FloatSub(float):
+    """A float subclass: refused like a float."""
 
 
 class HostileMapping(Mapping):
@@ -205,7 +209,8 @@ class AuditStoreConformance:
         store, _ = self.make_store()
         bad_payloads = (
             None, [], "text", 3,
-            {"x": float("nan")}, {"x": float("inf")},
+            {"x": float("nan")}, {"x": float("inf")}, {"x": -float("inf")},
+            {"x": 1.5}, {"x": 0.0}, {"x": [1.0]}, {"x": {"y": 2.5}}, {"x": _FloatSub(1.5)},
             {1: "non-string key"}, {"x": object()}, {"x": {1, 2}}, {"x": b"bytes"},
             {"x": "y" * 70_000},
             {"x": "\ud800"}, {"\udfff": 1}, {"x": 10 ** 5000}, {"x": -(10 ** 5000)},
@@ -215,6 +220,18 @@ class AuditStoreConformance:
             _raises(AuditInputError, lambda bad=bad: store.append("t-a", bad))
         assert store.read("t-a") == ()
         assert store.append("t-a", {"ok": True}).seq == 0
+
+    def test_float_refusal_names_the_fix(self):
+        store, _ = self.make_store()
+        err = _raises(AuditInputError, lambda: store.append("t-a", {"amount": 1.5}))
+        assert "decimal strings or integer minor units" in str(err)
+        assert store.append("t-a", {"amount": "1.5", "minor": 150}).seq == 0
+
+    def test_stored_body_with_a_float_fails_as_integrity_error(self):
+        # A row whose canonical-looking text holds a float is refused even with a recomputed hash (ADR-0092 2.2, 2.3).
+        store, tamper = self._filled()
+        self._replace_last_body(store, tamper, '{"amount":1.5}')
+        self._refused_everywhere(store)
 
     def test_errors_share_the_port_base(self):
         assert issubclass(AuditInputError, AuditStoreError)

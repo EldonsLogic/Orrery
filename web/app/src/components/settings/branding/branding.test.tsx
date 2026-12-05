@@ -232,3 +232,11 @@ describe('branding review fixes: workspace switch', () => {
     expect(asked).toEqual(['tenant-fixture-a', 'tenant-fixture-b']);
   });
 });
+
+describe('branding review fixes: pair lists are not announced twice', () => {
+  it('each theme says its "pairs pass" sentence once (summary), not again in the table caption', () => {
+    const out = view('en', DEFAULT_PRIMARY);
+    expect(out).toContain('<table');
+    expect(out.match(/pairs pass in the/g)).toHaveLength(2); // one summary per theme
+  });
+});

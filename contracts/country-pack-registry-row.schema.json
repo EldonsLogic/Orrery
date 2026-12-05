@@ -10,7 +10,8 @@
     "pinSeq never decreases and cannot be cleared once a production row has a pin; a rollback writes a new pin at the next pinSeq (founder_rollback), it never points the row at an older pin record",
     "a repo pin may be current only when siteClass is sandbox or test; a repo pin on a production row is refused (unsigned_repo_pack) when the row or the pin is written, as well as at load",
     "siteClass changes only by a staff action recorded in the audit store; moving a row to production needs a store pin (source store) as its current pin",
-    "cohort changes only by a staff or scheduler service action with a CMP-038 schedule; a caller-supplied cohort is ignored at load (CMP39-T49)",
+    "a row never changes tenantId and countryCode (row_identity_changed), and a production row never changes siteClass (production_site_class_locked): a downgrade would let an unsigned repo pin become current",
+    "cohort changes only by a staff or scheduler service action with a CMP-038 schedule: a row whose cohort differs from the prior row's, or a first row (rowSeq 1) with cohort canary, carries that schedule's scheduleRef (cohort_change_needs_schedule otherwise); a caller-supplied cohort is ignored at load (CMP39-T49)",
     "changedBy is a staff or service subject: it goes to the platform security stream, never to a tenant audit; the tenant audit entry carries auditId only (#316 decisions 2 and 6)",
     "auditId is the one audit id of the row change, the same in the registry and the SEC-008 AuditStore entry; the write is refused when the audit write fails"
   ],
@@ -57,6 +58,9 @@
     },
     "pinSeq": {
       "$ref": "urn:platform:contract:country-pack-common:0.1.0#/$defs/posInt"
+    },
+    "scheduleRef": {
+      "$ref": "urn:platform:contract:country-pack-common:0.1.0#/$defs/ref"
     },
     "rowSeq": {
       "$ref": "urn:platform:contract:country-pack-common:0.1.0#/$defs/posInt"

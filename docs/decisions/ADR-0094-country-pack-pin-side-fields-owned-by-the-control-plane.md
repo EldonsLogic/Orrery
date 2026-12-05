@@ -26,6 +26,7 @@ Approved by: pending (Tier 3: contract and security review, line by line; the ot
 - Harder: any later change to these formats is a contract version bump with security review.
 - `scripts/check_contracts.py` now pairs the registry row, floor and change record example globs with their schemas.
 - Decided (Eldon, chat, 2026-12-04): `PinSource` also returns the floor's `indexDigest`, so the loader refuses `index_equivocation` when the index it verified at `minIndexSeq` has another digest; a missing value refuses `registry_unavailable`. The digest is still verified at write time (assumption 14). This changes the `PinSource` shape of ADR-0071 (Proposed); the wording change in ADR-0071 is proposed in Q-755 and agreed with Sam before it lands. Who may call the scheduler is enforced in CMP-053, not here. UNVERIFIED: how SEC-008 records a service actor (same as ADR-0071).
+- Decided (Eldon's line-by-line review of #490, 2026-12-05): the floor compare is mandatory at or above the loader's high-water mark and on every seed (`index_chain_broken` when the floor index is not on the walked chain); a cohort change or a first `canary` row carries `scheduleRef` on the row; a row never changes tenant or country and a production row never leaves production; a new production row may wait for its first pin (`pin_missing`). Q-791 asks whether one tenant may mix site classes.
 
 ## Supersedes
 none

@@ -6,6 +6,7 @@
   "siteClass": "production",
   "cohort": "canary",
   "rowSeq": 1,
+  "scheduleRef": "sched:01JD00000000000000000000SC",
   "changedBy": {
     "actorKind": "service",
     "subject": "svc:pack-scheduler",

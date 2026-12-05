@@ -29,3 +29,11 @@ Unknown.
 ## Next step
 - Follow-up row: run `phase_exit_check.py --tag-guard` in CI (ci.yml, base = PR base SHA). While this PR is stacked on #512 the guard against origin/main lists #512's 20 new tags; it passes against #512's head and will pass once #512 merges.
 - Tier 3: Eldon's line-by-line review and the partner's review.
+
+## Fix round: Fable review of #530 (fix-fable-a)
+- Medium 1: `--base` now accepts only the merge base with origin/main (resolved with `rev-parse`); `--base HEAD` fails, and every PASS line prints the full resolved SHA. Test with fake git answers.
+- Medium 2: the cited ADR must be `Status: Accepted` and name the row ID or a market of the change (whole word); log lines inside fenced code blocks (``` or ~~~, unclosed counts to the end) and HTML comments are ignored. Tests for Superseded, unrelated, fenced and commented lines.
+- Medium 3: `market_tag_changes` also reports a tagged row whose Item text changed under a kept tag, and an untagged row that was deleted; both need the same log line. Cost: any wording edit to a tagged row now needs a line and an Accepted ADR (intended; flag in line-by-line if too heavy). A digest pin in `TAGGED_ROWS` was the alternative and was not chosen.
+- CI wiring: new row GOV-093 (todo) holds the `ci.yml` step with `fetch-depth: 0`. Not wired in this PR (ci.yml is outside it).
+- Not changed (Low): file names with spaces and non-UTF-8 logs still fail closed.
+- Tests: scripts/tests 182 passed.

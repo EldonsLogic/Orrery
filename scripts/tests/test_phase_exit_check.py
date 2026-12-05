@@ -255,16 +255,20 @@ def test_market_tag_changes_compares_base_and_head():
     base = [{"ID": "CMP-001", "Item": "a; Market release: SA."}, {"ID": "CMP-002", "Item": "b"},
             {"ID": "CMP-003", "Item": "c; Market release: SA."}, {"ID": "CMP-004", "Item": "d; Market release: AE."},
             {"ID": "CMP-005", "Item": "e; Market release: SA."}]
+    base.append({"ID": "CMP-008", "Item": "h"})  # an untagged row deleted in the same diff counts
     head = [{"ID": "CMP-001", "Item": "a reworded; Market release: SA."}, {"ID": "CMP-002", "Item": "b; Market release: SA."},
             {"ID": "CMP-003", "Item": "c"}, {"ID": "CMP-004", "Item": "d; Market release: SA, AE."},
             {"ID": "CMP-006", "Item": "f; Market release: AE."}, {"ID": "CMP-007", "Item": "g"}]
     assert p.market_tag_changes(base, head) == {
+        "CMP-001": ({"SA"}, {"SA"}),  # a kept tag does not cover a rewritten Item (Fable review of #530)
         "CMP-002": (set(), {"SA"}), "CMP-003": ({"SA"}, set()), "CMP-004": ({"AE"}, {"SA", "AE"}),
+        "CMP-008": (set(), set()),
         "CMP-005": ({"SA"}, set()), "CMP-006": (set(), {"AE"})}
 
 
 def test_a_tag_change_needs_a_log_line_citing_an_existing_adr(tmp_path):
     dec = accepted_decisions(tmp_path)
+    (dec / "ADR-0076-phase-1-module-scope.md").write_text("# ADR\n\nStatus: Accepted\n\nCMP-004 and CMP-057 are SA rows.\n")
     ch = {"CMP-004": (set(), {"SA"}), "CMP-057": ({"SA"}, {"SA", "AE"})}
     assert len(p.tag_change_problems(ch, [], dec)) == 2
     ok = "Market tag change: CMP-004, CMP-057 (ADR-0076 item 3)\n"
@@ -286,6 +290,50 @@ def _git(cwd, *args):
                         "GIT_COMMITTER_EMAIL": "t@example.invalid", "PATH": __import__("os").environ["PATH"]})
 
 
+def _adr(dec, n, status, body=""):
+    (dec / f"ADR-{n}-x.md").write_text(f"# ADR\n\nStatus: {status}\n\n{body}\n")
+
+
+def test_the_cited_adr_must_be_accepted_and_name_the_row_or_the_market(tmp_path):
+    dec = tmp_path / "decisions"
+    dec.mkdir()
+    _adr(dec, "0001", "Superseded", "CMP-004 SA")
+    _adr(dec, "0002", "Accepted", "nothing relevant here")
+    _adr(dec, "0003", "Accepted", "Row CMP-004 moves to the Saudi release.")
+    _adr(dec, "0004", "Accepted", "Only the market SA is named.")
+    ch = {"CMP-004": (set(), {"SA"})}
+    line = "Market tag change: CMP-004 (ADR-%s)\n"
+    assert p.tag_change_problems(ch, [line % "0001"], dec)   # Superseded
+    assert p.tag_change_problems(ch, [line % "0002"], dec)   # unrelated
+    assert p.tag_change_problems(ch, [line % "0003"], dec) == []   # row id named
+    assert p.tag_change_problems(ch, [line % "0004"], dec) == []   # market code named
+
+
+def test_a_log_line_inside_a_code_fence_or_comment_does_not_count(tmp_path):
+    dec = tmp_path / "decisions"
+    dec.mkdir()
+    _adr(dec, "0003", "Accepted", "CMP-004")
+    ch = {"CMP-004": (set(), {"SA"})}
+    line = "Market tag change: CMP-004 (ADR-0003)\n"
+    for text in ("```\n" + line + "```\n", "~~~text\n" + line + "~~~\n", "<!--\n" + line + "-->\n",
+                 "<!-- " + line.strip() + " -->\n", "```\n" + line):  # an unclosed fence hides the rest
+        assert p.tag_change_problems(ch, [text], dec), text
+    assert p.tag_change_problems(ch, ["```\ncode\n```\n" + line], dec) == []
+
+
+def test_tag_guard_main_refuses_a_base_that_is_not_the_merge_base(monkeypatch, capsys):
+    shas = {"git merge-base origin/main HEAD": "a" * 40, "git rev-parse --verify HEAD^{commit}": "b" * 40,
+            "git rev-parse --verify GOOD^{commit}": "a" * 40}
+    monkeypatch.setattr(p, "run", lambda cmd: (0, shas.get(" ".join(cmd), "")) if " ".join(cmd) in shas else (1, ""))
+    monkeypatch.setattr(p, "tag_guard", lambda base: [])
+    assert p.tag_guard_main("HEAD") == 1
+    assert "merge base" in capsys.readouterr().out
+    assert p.tag_guard_main("GOOD") == 0
+    assert "a" * 40 in capsys.readouterr().out  # the PASS line prints the full resolved base
+    assert p.tag_guard_main(None) == 0
+    assert "a" * 40 in capsys.readouterr().out
+
+
 PLAN_HEAD = "| ID | Item | Part | Gate | Depends | Owner | Status |\n|---|---|---|---|---|---|---|\n"
 
 
@@ -293,7 +341,7 @@ def test_tag_guard_compares_the_plan_with_a_git_base(tmp_path):
     root = tmp_path / "repo"
     (root / "docs" / "log").mkdir(parents=True)
     (root / "docs" / "decisions").mkdir()
-    (root / "docs" / "decisions" / "ADR-0076-x.md").write_text("Status: Proposed\n")
+    (root / "docs" / "decisions" / "ADR-0076-x.md").write_text("Status: Accepted\n\nCMP-004 and CMP-009 move to the SA release.\n")
     plan = root / "docs" / "PLAN.md"
     plan.write_text(PLAN_HEAD + "| CMP-004 | ZATCA; Market release: SA. | Compliance | G1 | - | partner | todo |\n"
                     "| CMP-009 | Egypt e-invoicing | Compliance | G1 | - | partner | todo |\n")
@@ -317,7 +365,7 @@ def test_tag_guard_counts_only_logs_added_since_the_base(tmp_path):
     root = tmp_path / "repo"
     (root / "docs" / "log").mkdir(parents=True)
     (root / "docs" / "decisions").mkdir()
-    (root / "docs" / "decisions" / "ADR-0076-x.md").write_text("Status: Proposed\n")
+    (root / "docs" / "decisions" / "ADR-0076-x.md").write_text("Status: Accepted\n\nCMP-004 and CMP-009 move to the SA release.\n")
     old = root / "docs" / "log" / "2026-12-01-eldon-old.md"
     old.write_text("old log\n")
     plan = root / "docs" / "PLAN.md"

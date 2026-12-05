@@ -16,9 +16,11 @@ A phase or gate closes only after an exit run is recorded. This script:
      item as `- <evidence-id>: PASS <note or link>`, and has `Reviewed by: <name> (<model>)` where the
      reviewer is the other founder or used a different model than the log's author.
 `--tag-guard` (GOV-092, also run as one of the checks in step 1) compares every row's tag in docs/PLAN.md with
-`--base` (default, and oldest allowed: the merge base with origin/main). Each added, removed or changed tag needs a line
-`Market tag change: <ID>[, <ID> ...] (ADR-nnnn ...)` in a session log added since the base, citing an ADR file
-in docs/decisions. A base that cannot be read fails.
+`--base` (only the merge base with origin/main is accepted; the PASS line prints its full SHA).
+Each added, removed or changed tag, each tagged row whose Item text changed and each untagged row deleted needs a
+line `Market tag change: <ID>[, <ID> ...] (ADR-nnnn ...)` in a session log added since the base (not inside a code
+fence or comment), citing an ADR file in docs/decisions that is Status: Accepted and names the row ID or the
+market. A base that cannot be read fails.
 Exit 0 only if every part passes. The log is a record, not proof: the other founder's review of it is the
 real control. Never edit the criteria or the log to make a failing run pass.
 
@@ -138,25 +140,64 @@ def malformed_tag_problems(rows):
     return out
 
 
+def _item_body(item):
+    """The Item without its trailing tag, for spotting a rewritten row."""
+    return re.sub(r"[\s;.]+$", "", MARKET_TAG.sub("", item)).strip()
+
+
 def market_tag_changes(base_rows, head_rows):
-    """{ID: (base markets, head markets)} for every row whose tag was added, removed or changed (a deleted
-    tagged row counts as removed)."""
-    base = {r["ID"]: release_markets(r) for r in base_rows}
-    head = {r["ID"]: release_markets(r) for r in head_rows}
-    return {i: (base.get(i, set()), head.get(i, set())) for i in sorted(set(base) | set(head))
-            if base.get(i, set()) != head.get(i, set())}
+    """{ID: (base markets, head markets)} for every row that needs a `Market tag change` line: a tag added, removed
+    or changed (a deleted tagged row counts as removed), a tagged row whose Item text changed under a kept tag
+    (it could absorb work another market's gate needs), and an untagged row deleted (its work could move under a
+    tagged row). Status and other columns are not compared."""
+    base = {r["ID"]: r for r in base_rows}
+    head = {r["ID"]: r for r in head_rows}
+    out = {}
+    for i in sorted(set(base) | set(head)):
+        a = release_markets(base[i]) if i in base else set()
+        b = release_markets(head[i]) if i in head else set()
+        rewritten = bool(a and b) and _item_body(base[i].get("Item", "")) != _item_body(head[i].get("Item", ""))
+        deleted_untagged = i in base and i not in head and not a
+        if a != b or rewritten or deleted_untagged:
+            out[i] = (a, b)
+    return out
+
+
+FENCE = re.compile(r"^[ \t]*(`{3,}|~{3,}).*?(?:^[ \t]*\1[`~]*[ \t]*$|\Z)", re.MULTILINE | re.DOTALL)
+HTML_COMMENT = re.compile(r"<!--.*?(?:-->|\Z)", re.DOTALL)
+
+
+def _live_text(text):
+    """Log text without fenced code blocks and HTML comments (an unclosed one hides the rest), so only a line the
+    reader sees counts."""
+    return HTML_COMMENT.sub("", FENCE.sub("", text))
+
+
+def _adr_names(adr_path, row_id, markets):
+    """True when the ADR text names the row ID or one of the markets (whole word)."""
+    try:
+        text = Path(adr_path).read_text(encoding="utf-8")
+    except OSError:
+        return False
+    return bool(re.search(rf"(?<![\w-]){re.escape(row_id)}(?![\w-])", text)) or any(
+        re.search(rf"(?<!\w){m}(?!\w)", text) for m in markets)
 
 
 def tag_change_problems(changes, log_texts, decisions=DECISIONS):
-    """Each changed tag needs a `Market tag change: <IDs> (ADR-nnnn ...)` line citing an ADR file that exists."""
-    covered = set()
+    """Each changed row needs a `Market tag change: <IDs> (ADR-nnnn ...)` line, outside code fences and comments,
+    citing an ADR file in docs/decisions that is Status: Accepted and names the row ID or a market of the change."""
+    cited = []
     for text in log_texts:
-        for ids, adr in TAG_CHANGE_LINE.findall(text):
-            if sorted(Path(decisions).glob(f"{adr}-*.md")):
-                covered |= {x.strip() for x in ids.split(",")}
+        for ids, adr in TAG_CHANGE_LINE.findall(_live_text(text)):
+            cited.append(({x.strip() for x in ids.split(",")}, sorted(Path(decisions).glob(f"{adr}-*.md"))))
+
+    def covered(i, markets):
+        return any(i in ids and any(_adr_accepted(f) and _adr_names(f, i, markets) for f in files)
+                   for ids, files in cited)
     return [f"plan row {i} market-release tag changed ({','.join(sorted(a)) or 'none'} -> "
-            f"{','.join(sorted(b)) or 'none'}) without a 'Market tag change: {i} (ADR-nnnn)' line in a new session log"
-            for i, (a, b) in changes.items() if i not in covered]
+            f"{','.join(sorted(b)) or 'none'}) or its row changed under a kept tag, without a 'Market tag change: {i} "
+            "(ADR-nnnn)' line in a new session log citing an Accepted ADR that names the row or the market"
+            for i, (a, b) in changes.items() if not covered(i, a | b)]
 
 
 def tag_guard(base, root=ROOT):
@@ -187,16 +228,19 @@ def tag_guard_main(base):
     if rc != 0 or not mb:
         print("FAIL  market tag guard: cannot find the merge base with origin/main (run git fetch)")
         return 1
-    if base and run(["git", "merge-base", "--is-ancestor", mb, base])[0] != 0:
-        # an older base would let logs from other merged PRs cover this branch's tag edits
-        print(f"FAIL  market tag guard: --base {base} is older than the merge base with origin/main")
-        return 1
-    base = base or mb
+    if base:
+        # only the merge base itself: any newer ref (HEAD) compares the plan with itself and always passes, and an
+        # older one lets logs from other merged PRs cover this branch's tag edits
+        rc, resolved = run(["git", "rev-parse", "--verify", f"{base}^{{commit}}"])
+        if rc != 0 or resolved != mb:
+            print(f"FAIL  market tag guard: --base {base} is not the merge base with origin/main ({mb})")
+            return 1
+    base = mb
     problems = tag_guard(base)
     for x in problems:
         print("FAIL  " + x)
     if not problems:
-        print(f"PASS  market tag guard (base {base[:12] if re.fullmatch(r'[0-9a-f]{40}', base) else base})")
+        print(f"PASS  market tag guard (base {base})")
     return 1 if problems else 0
 
 

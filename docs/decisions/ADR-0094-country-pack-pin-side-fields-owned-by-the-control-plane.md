@@ -1,4 +1,4 @@
-# ADR-0084: Country pack pin-side fields are owned and written by the control plane
+# ADR-0094: Country pack pin-side fields are owned and written by the control plane
 
 Status: Proposed
 Owner: eldon

@@ -86,9 +86,25 @@ def test_chat_turn_forbids_content():
 def test_chat_message_accepts_the_fields_chat_service_emits(key, extra):
     # Sam round 2: ChatService emits text_sha256 and text_len, not hash and length
     ev = make(key)
-    ev["data"] = {"text_sha256": "sha256:ab", "text_len": 12, **extra}
+    ev["data"] = {"text_sha256": "a" * 64, "text_len": 12, **extra}
     assert validate_event(stamp(ev, 1)).ok
     ev["data"] = {"hash": "h", "length": 1}
+    assert not validate_event(stamp(ev, 1)).ok
+
+
+@pytest.mark.parametrize("key", ["chat.message_received", "chat.message_sent"])
+@pytest.mark.parametrize("bad", ["hello", "h1", "sha256:ab", "A" * 64, "a" * 63, "a" * 65, "g" * 64])
+def test_chat_message_text_sha256_must_be_64_lowercase_hex(key, bad):
+    ev = make(key)
+    ev["data"] = {"text_sha256": bad, "text_len": 5}
+    assert not validate_event(stamp(ev, 1)).ok
+
+
+@pytest.mark.parametrize("key", ["chat.message_received", "chat.message_sent"])
+@pytest.mark.parametrize("extra", ["text", "body", "content", "message", "raw", "anything_else"])
+def test_chat_message_data_is_closed(key, extra):
+    ev = make(key)
+    ev["data"] = {"text_sha256": "0f" * 32, "text_len": 5, extra: "x"}
     assert not validate_event(stamp(ev, 1)).ok
 
 

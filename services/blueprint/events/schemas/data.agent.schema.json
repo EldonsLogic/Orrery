@@ -172,12 +172,49 @@
       "properties": {
         "text_sha256": {
           "type": "string",
-          "minLength": 1,
-          "maxLength": 256
+          "pattern": "^[0-9a-f]{64}$"
         },
         "text_len": {
           "type": "integer",
           "minimum": 0
+        },
+        "session_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "message_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "in_reply_to": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "run_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "locale": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "mode": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "outcome": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "mixed": {
+          "type": "boolean"
         },
         "body": false,
         "content": false,
@@ -187,7 +224,8 @@
       "required": [
         "text_sha256",
         "text_len"
-      ]
+      ],
+      "additionalProperties": false
     },
     "chat_rate_limited": {
       "type": "object",

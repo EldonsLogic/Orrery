@@ -136,6 +136,18 @@ class Repository(ABC):
                 return True
         raise IdentityError("IDN-071", "staff_row_busy")
 
+    def set_staff_mfa(self, staff_id: str, enrolled: bool) -> bool:
+        """The factor set changed: set only `mfa_enrolled` and end every session (one
+        session-version step) on the current row. False if there is no row."""
+        for _ in range(self._CAS_TRIES):
+            cur = self.get_staff(staff_id)
+            if cur is None:
+                return False
+            new = replace(cur, mfa_enrolled=enrolled, session_version=cur.session_version + 1)
+            if self._cas_staff(cur, new):
+                return True
+        raise IdentityError("IDN-071", "staff_row_busy")
+
     def set_staff_founder(self, staff_id: str, flag: bool, authority) -> StaffIdentity:
         """Set only the founder flag on the current row (audited service methods only)."""
         if authority is not AUDITED:

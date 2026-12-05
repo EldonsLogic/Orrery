@@ -470,12 +470,17 @@ class IdentityService:
                 try:
                     # audited before the state changes: if the record cannot be
                     # written, nothing is applied and the request stays pending
-                    self.audit.record(at=self.clock(), action="staff.change.apply",
+                    self.audit.record(at=self.clock(), action="staff.change.apply_intent",
                                       decision=ALLOW, code="OK", realm=Realm.STAFF.value,
                                       subject=caller.subject, tenant=None,
                                       detail=self._change_detail(change, caller.subject))
                     self._apply_change(change)
-                except BaseException:
+                except BaseException as err:
+                    self.audit.record(at=self.clock(), action="staff.change.apply_failed",
+                                      decision=DENY,
+                                      code=err.code if isinstance(err, IdentityError) else "ERROR",
+                                      realm=Realm.STAFF.value, subject=caller.subject, tenant=None,
+                                      detail=f"change={change.change_id}")
                     self.repo.transition_change(
                         change_id, StaffChangeStatus.APPLYING,
                         {"status": StaffChangeStatus.PENDING})

@@ -129,7 +129,7 @@ class FailingApplyAudit:
         self.inner = inner
 
     def record(self, **kw):
-        if kw["action"] == "staff.change.apply":
+        if kw["action"] == "staff.change.apply_intent":
             raise RuntimeError("audit store down")
         return self.inner.record(**kw)
 
@@ -154,7 +154,7 @@ def test_apply_audit_names_action_parties_and_founder_transition(w):
     admin = admin_world(w)
     cid = w.idn.request_founder_change(admin, "s-2", True)
     w.idn.approve_staff_change(second_admin(w), cid)
-    applied = [e for e in w.audit.events() if e.action == "staff.change.apply"]
+    applied = [e for e in w.audit.events() if e.action == "staff.change.apply_intent"]
     assert len(applied) == 1 and applied[0].decision == "allow"
     d = applied[0].detail
     for part in ("action=founder", "staff_a=s-2", "founder=False->True",
@@ -162,3 +162,27 @@ def test_apply_audit_names_action_parties_and_founder_transition(w):
         assert part in d, d
     req = [e for e in w.audit.events() if e.action == "staff.founder.request"]
     assert req and "action=founder" in req[-1].detail
+
+
+def test_staff_mfa_change_racing_a_revocation_counts_both(w):
+    from identity import Realm
+    from mfa_helpers import MfaWorld
+    m = MfaWorld(w)
+    staff(w, "s-2")
+    racing = _swap_repo(w, RevokeDuringApply)
+    before = racing.get_staff("s-2").session_version
+    racing.target, racing.armed = "s-2", True
+    m.svc._after_change(Realm.STAFF, "s-2")  # factor set changed: re-derive and end sessions
+    row = racing.get_staff("s-2")
+    assert racing.fired and row.session_version == before + 2 and row.mfa_enrolled is False
+
+
+def test_apply_intent_and_failure_are_audited_apart(w):
+    admin = admin_world(w)
+    cid = w.idn.request_staff_link(admin, "s-2", "s-3")
+    real = w.repo.change_staff_link
+    w.repo.change_staff_link = lambda a, b, add, auth: (_ for _ in ()).throw(IdentityError("IDN-071", "staff_row_busy"))
+    assert code(lambda: w.idn.approve_staff_change(second_admin(w), cid)) == "IDN-071"
+    w.repo.change_staff_link = real
+    names = [(e.action, e.decision) for e in w.audit.events() if e.action.startswith("staff.change.apply")]
+    assert names == [("staff.change.apply_intent", "allow"), ("staff.change.apply_failed", "deny")]

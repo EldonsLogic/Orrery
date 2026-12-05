@@ -1,0 +1,314 @@
+"""Conformance tests for the shipping connector contract (DSC-028, contracts/shipping-connector.md, ADR-0090).
+
+Valid fixtures in connectors/shipping/fixtures/ must pass. Every fixture in fixtures/invalid/ must fail for its stated
+reason: EXPECTED pairs each file with the JSON Schema keyword and the property that must appear in a failing error's
+path or message (checked against the object's own $defs subschema, so an unrelated failure cannot keep it green) and,
+where the runtime refuses it with a catalog code, that code. Also checks that the Markdown and JSON agree, that no
+fixture carries a secret or a clear-text address, and that money is integer minor units only.
+Run: python3 -m pytest contracts/tests -q
+"""
+import json
+import re
+from pathlib import Path
+
+import pytest
+from jsonschema import Draft202012Validator
+
+C = Path(__file__).resolve().parent.parent
+ROOT = C.parent
+FIX = ROOT / "connectors" / "shipping" / "fixtures"
+SCHEMA = json.loads((C / "shipping-connector.schema.json").read_text(encoding="utf-8"))
+DOC = (C / "shipping-connector.md").read_text(encoding="utf-8")
+V = Draft202012Validator(SCHEMA, format_checker=Draft202012Validator.FORMAT_CHECKER)
+VALID = sorted(FIX.glob("shipping-*.json"))
+INVALID = sorted((FIX / "invalid").glob("shipping-*.json"))
+DEFS = {"capability": "capability", "connect_request": "connectRequest", "shipment_request": "shipmentRequest",
+        "shipment": "shipment", "tracking_event": "trackingEvent", "cod_remittance": "codRemittance"}
+
+# file stem (after shipping-) -> (keyword, property in the error path or message, runtime code or None)
+EXPECTED = {
+    "capability-live-unverified": ("const", "sandboxVerified", "SHP-010"),
+    "capability-dedup-in-memory": ("const", "dedupStore", None),
+    "capability-qatar": ("enum", "country", "SHP-011"),
+    "capability-unknown-courier": ("enum", "connectorId", "SHP-011"),
+    "connect-not-r4": ("const", "riskClass", None),
+    "connect-secret-in-request": ("additionalProperties", "apiKey", None),
+    "create-no-idempotency-key": ("required", "idempotencyKey", "SHP-002"),
+    "create-address-in-clear": ("additionalProperties", "address", None),
+    "create-cod-float": ("type", "amountMinor", None),
+    "create-cod-wrong-currency": ("const", "currency", "SHP-005"),
+    "create-cod-risk-r2": ("const", "riskClass", None),
+    "create-by-agent-unconfirmed": ("required", "confirmationId", None),
+    "shipment-label-not-pdf": ("const", "format", None),
+    "event-trusted": ("const", "trust", None),
+    "event-unverified-webhook": ("const", "sourceVerified", "SHP-001"),
+    "event-unknown-status": ("enum", "status", "SHP-003"),
+    "event-free-text": ("additionalProperties", "note", None),
+    "event-no-dedup-key": ("required", "dedupKey", "SHP-004"),
+    "remittance-posts-ledger": ("const", "ledgerEffect", None),
+    "remittance-trusted": ("const", "trust", None),
+    "remittance-no-dedup-key": ("required", "dedupKey", "SHP-007"),
+    "connect-agent-requester": ("pattern", "requestedBy", None),
+    "cancel-no-shipment-id": ("required", "shipmentId", "SHP-013"),
+    "create-cod-zero": ("minimum", "amountMinor", "SHP-005"),
+    "remittance-no-content-hash": ("required", "contentHash", "SHP-007"),
+    "connect-duplicate-slot": ("maxContains", "stagedSecrets", None),
+    "create-cod-by-rule": ("enum", "origin", None),
+    "create-human-as-rule": ("pattern", "requestedBy", None),
+    "create-prepaid-r3": ("const", "riskClass", None),
+    "event-webhook-no-event-id": ("required", "providerEventId", None),
+    "connect-no-api-key": ("contains", "stagedSecrets", None),
+    "event-transition-from-terminal": ("const", "stateEffect", None),
+    "event-transition-backward": ("enum", "status", None),
+    "remittance-duplicate-cod-line": ("uniqueItems", "lines", "SHP-006"),
+    "cancel-past-created-by-rule": ("enum", "origin", "SHP-013"),
+    "event-webhook-final-applied": ("const", "stateEffect", "SHP-008"),
+    "event-webhook-returning-applied": ("const", "stateEffect", "SHP-008"),
+    "event-webhook-exception-applied": ("const", "stateEffect", "SHP-008"),
+    "connect-sandbox-verified-in-request": ("additionalProperties", "sandboxVerified", "SHP-010"),
+}
+
+
+def load(p):
+    return json.loads(p.read_text(encoding="utf-8"))
+
+
+def stem(p):
+    return p.stem.removeprefix("shipping-")
+
+
+def leaves(errors):
+    for e in errors:
+        yield e
+        yield from leaves(e.context or [])
+
+
+def walk(obj, path=()):
+    if isinstance(obj, dict):
+        for k, v in obj.items():
+            yield path + (k,), v
+            yield from walk(v, path + (k,))
+    elif isinstance(obj, list):
+        for i, v in enumerate(obj):
+            yield from walk(v, path + (i,))
+
+
+def test_fixture_sets_exist():
+    assert len(VALID) >= 8, "need valid fixtures for every object kind"
+    assert {load(p)["kind"] for p in VALID} == set(DEFS), "every kind needs at least one valid fixture"
+    assert {stem(p) for p in INVALID} == set(EXPECTED), "invalid fixtures and EXPECTED must match one to one"
+
+
+@pytest.mark.parametrize("p", VALID, ids=lambda p: p.name)
+def test_valid_fixture_passes(p):
+    errs = [e.message for e in V.iter_errors(load(p))]
+    assert not errs, errs
+
+
+@pytest.mark.parametrize("p", INVALID, ids=lambda p: p.name)
+def test_invalid_fixture_fails_for_its_reason(p):
+    obj = load(p)
+    keyword, prop, code = EXPECTED[stem(p)]
+    assert list(V.iter_errors(obj)), f"{p.name} should fail the schema"
+    sub = dict(SCHEMA["$defs"][DEFS[obj["kind"]]])
+    sub["$defs"] = SCHEMA["$defs"]
+    found = [e for e in leaves(Draft202012Validator(sub).iter_errors(obj))
+             if e.validator == keyword and (prop in [str(x) for x in e.absolute_path] or prop in e.message)]
+    assert found, f"{p.name}: no '{keyword}' error naming '{prop}'"
+    if code:
+        assert f"| `{code}` |" in DOC, f"{code} has no catalog row in shipping-connector.md"
+        assert code in " ".join(SCHEMA["x-validator-rules"]) or code in DOC.split("## 8. Catalog")[0], f"{code} names no rule"
+
+
+def self_approved(obj):
+    """Runtime-only rule (SHP-012): the schema cannot compare two fields, so a validator helper does."""
+    return obj.get("kind") == "connect_request" and obj.get("requestedBy") == obj.get("approvedBy")
+
+
+def test_self_approval_is_flagged_by_helper():
+    ok = load(FIX / "shipping-connect-bosta.json")
+    assert not self_approved(ok)
+    assert self_approved({**ok, "approvedBy": ok["requestedBy"]})
+    assert not list(V.iter_errors({**ok, "approvedBy": ok["requestedBy"]})), "schema alone cannot catch it"
+
+
+def test_cancel_forbids_create_fields():
+    c = load(FIX / "shipping-cancel.json")
+    assert not list(V.iter_errors(c))
+    for extra in ({"cod": None}, {"parcel": {"pieces": 1, "weightGrams": 1}}, {"consigneeRef": "ctc_1"}, {"deliveryAddressRef": "adr_1"}):
+        assert list(V.iter_errors({**c, **extra})), extra
+    assert list(V.iter_errors({**c, "riskClass": "R3"}))
+
+
+def test_markdown_and_schema_agree():
+    assert SCHEMA["version"] in DOC and SCHEMA["$id"] in DOC
+    for kind in DEFS:
+        assert f"`{kind}`" in DOC, f"object {kind} not described in the Markdown"
+    rule_codes = set(re.findall(r"SHP-\d{3}", " ".join(SCHEMA["x-validator-rules"])))
+    doc_codes = set(re.findall(r"SHP-\d{3}", DOC))
+    assert rule_codes <= doc_codes, f"codes in rules but not in the doc: {rule_codes - doc_codes}"
+    for status in SCHEMA["$defs"]["status"]["enum"]:
+        assert f"`{status}`" in DOC, f"tracking status {status} not described"
+    for t in SCHEMA["x-event-types"]:
+        assert f"`{t}`" in DOC
+
+
+SECRETISH = re.compile(r"(?i)(api[_-]?key|secret|token|password|authorization)$")
+
+
+@pytest.mark.parametrize("p", VALID, ids=lambda p: p.name)
+def test_no_secret_address_or_float_money(p):
+    for path, v in walk(load(p)):
+        key = str(path[-1])
+        if SECRETISH.search(key):
+            assert isinstance(v, str) and v.startswith("secret://"), f"{p.name}: {key} must be a secret ref"
+        assert key not in ("address", "phone", "name", "street"), f"{p.name}: personal data in clear at {path}"
+        if key.endswith("Minor"):
+            assert isinstance(v, int) and not isinstance(v, bool), f"{p.name}: {key} must be integer minor units"
+        assert not isinstance(v, float), f"{p.name}: float at {path}"
+
+
+def test_couriers_are_marked_unverified():
+    for courier in ("Bosta", "Aramex"):
+        line = next((ln for ln in DOC.splitlines() if courier in ln and "UNVERIFIED" in ln), None)
+        assert line, f"{courier} must be marked UNVERIFIED in the contract until sandbox access"
+
+
+TERMINAL = ("delivered", "returned", "cancelled")
+
+
+def transition_table():
+    """The allowed-transition table in section 5 of the Markdown: {from: set(next)}."""
+    table = {}
+    for ln in DOC.split("**Allowed transitions.**")[1].split("## 6.")[0].splitlines():
+        m = re.match(r"^\| `(\w+)` \| (.+) \|$", ln)
+        if m:
+            table[m.group(1)] = set(re.findall(r"`(\w+)`", m.group(2)))
+    return table
+
+
+def test_transition_table_matches_schema():
+    event = load(FIX / "shipping-event-poll-out-for-delivery.json")
+    statuses = SCHEMA["$defs"]["status"]["enum"]
+    table = transition_table()
+    assert set(table) == set(statuses), "every status needs a row in the transition table"
+    for t in TERMINAL:
+        assert table[t] == set(), f"{t} must be terminal"
+    for prior in statuses:
+        for nxt in statuses:
+            obj = {**event, "priorStatus": prior, "status": nxt, "stateEffect": "applied"}
+            ok = not list(V.iter_errors(obj))
+            assert ok == (nxt in table[prior]), f"{prior} -> {nxt}: schema {'accepts' if ok else 'refuses'}, table disagrees"
+            assert not list(V.iter_errors({**obj, "stateEffect": "audit_only"})), "audit_only events are always storable"
+
+
+def test_verification_matches_source():
+    poll = load(FIX / "shipping-event-poll-out-for-delivery.json")
+    hook = load(FIX / "shipping-event-webhook-delivered.json")
+    assert list(V.iter_errors({**poll, "verification": "shared_secret"}))
+    assert list(V.iter_errors({**hook, "verification": "authenticated_poll"}))
+    for obj in (poll, hook):
+        assert "signatureVerified" not in obj
+        assert list(V.iter_errors({k: v for k, v in obj.items() if k != "trackingNumber"})), "trackingNumber is required"
+
+
+def test_cancel_past_created_needs_a_human():
+    c = load(FIX / "shipping-cancel.json")
+    rule = {**c, "origin": "approved_rule", "requestedBy": "rul_auto_cancel"}
+    assert not list(V.iter_errors(rule)), "a rule may cancel while the shipment is created"
+    assert list(V.iter_errors({**rule, "shipmentStatus": "in_transit"}))
+    assert not list(V.iter_errors({**c, "shipmentStatus": "in_transit"})), "a human may cancel past created"
+    assert list(V.iter_errors({k: v for k, v in c.items() if k != "shipmentStatus"})), "cancel needs shipmentStatus"
+
+
+def duplicate_cod_lines(remittances):
+    """Runtime rule (SHP-006): one COD line per shipmentId across remittances; the schema only refuses identical lines."""
+    seen, dup = set(), []
+    for r in remittances:
+        for ln in r["lines"]:
+            if ln["shipmentId"] in seen:
+                dup.append(ln["shipmentId"])
+            seen.add(ln["shipmentId"])
+    return dup
+
+
+def test_duplicate_cod_line_is_flagged_by_helper():
+    r = load(FIX / "shipping-remittance-pending.json")
+    other = {**r["lines"][0], "collected": {"amountMinor": 1, "currency": "EGP"}}
+    second = {**r, "lines": [other]}
+    assert not list(V.iter_errors(second)), "schema alone cannot compare shipmentId across lines"
+    assert duplicate_cod_lines([r, second]) == [r["lines"][0]["shipmentId"]]
+    assert duplicate_cod_lines([r]) == []
+    assert "| `SHP-009` | Reserved. |" in DOC
+
+
+def test_platform_set_and_tenant_scoped_rules_present():
+    rules = " ".join(SCHEMA["x-validator-rules"])
+    assert "sandboxVerified and environment are set by platform code" in rules and "never accepted from a request" in rules
+    assert "unique per tenant and connection" in rules and "unique per tenant and connection" in DOC
+    assert "second line for the same shipmentId" in rules
+    assert "can only be cancelled by a human" in rules
+
+
+def test_exception_and_returning_have_a_way_out_by_an_authenticated_poll():
+    poll = load(FIX / "shipping-event-poll-out-for-delivery.json")
+    for prior, nxt in (("exception", "delivered"), ("returning", "out_for_delivery"), ("returning", "delivered")):
+        obj = {**poll, "priorStatus": prior, "status": nxt, "stateEffect": "applied"}
+        assert not list(V.iter_errors(obj)), f"{prior} -> {nxt} must be reachable"
+    hook = load(FIX / "shipping-event-webhook-delivered.json")
+    for st in ("returning", "exception"):  # a static secret cannot narrow the next steps (SHP-008)
+        assert list(V.iter_errors({**hook, "status": st, "priorStatus": "in_transit", "stateEffect": "applied"}))
+
+
+# -- Eldon's line-by-line review on #510, round 2 (each written as a failing test first) ---------------------------
+def canonical_hash(obj, drop):
+    import hashlib
+    body = {k: v for k, v in obj.items() if k not in drop}
+    raw = json.dumps(body, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    return "sha256:" + hashlib.sha256(raw).hexdigest()
+
+
+PAYLOAD_DROP = ("payloadHash", "confirmationId", "requestedBy", "shipmentStatus")
+CONTENT_DROP = ("dedupKey", "reconciliation", "contentHash")
+
+
+def test_a_webhook_cannot_move_a_shipment_out_of_a_state_an_authenticated_lookup_set():
+    hook = load(FIX / "shipping-event-webhook-delivered.json")
+    statuses = SCHEMA["$defs"]["status"]["enum"]
+    applied = set()
+    for prior in statuses:
+        for nxt in statuses:
+            if not list(V.iter_errors({**hook, "priorStatus": prior, "status": nxt, "stateEffect": "applied"})):
+                applied.add((prior, nxt))
+    forward = {("created", "picked_up"), ("created", "in_transit"), ("created", "out_for_delivery"),
+               ("picked_up", "in_transit"), ("picked_up", "out_for_delivery"), ("in_transit", "out_for_delivery")}
+    assert applied == forward, sorted(applied ^ forward)
+
+
+def test_payload_hash_excludes_the_platform_set_shipment_status():
+    assert "requestedBy and shipmentStatus" in SCHEMA["x-validator-rules"][4]
+    cancels = [FIX / "shipping-cancel.json"] + sorted((FIX / "invalid").glob("shipping-cancel-*.json"))
+    for p in cancels + [FIX / "shipping-create-cod.json", FIX / "shipping-create-prepaid-agent-draft.json"]:
+        obj = load(p)
+        assert obj["payloadHash"] == canonical_hash(obj, PAYLOAD_DROP), p.name
+    c = load(FIX / "shipping-cancel.json")
+    assert canonical_hash({**c, "shipmentStatus": "cancelled"}, PAYLOAD_DROP) == c["payloadHash"]   # a retry replays
+    rules = " ".join(SCHEMA["x-validator-rules"])
+    assert "answered from the stored result before schema or SHP-013 checks" in rules       # replay precedes the
+    assert "answered from the stored result before schema or `SHP-013` checks" in DOC       # terminal-cancel refusal
+
+
+def test_remittance_content_hashes_match_the_canonical_rule():
+    for p in [FIX / "shipping-remittance-pending.json", FIX / "invalid" / "shipping-remittance-duplicate-cod-line.json"]:
+        obj = load(p)
+        assert obj["contentHash"] == canonical_hash(obj, CONTENT_DROP), p.name
+
+
+def test_a_terminal_shipment_cannot_be_cancelled():
+    c = load(FIX / "shipping-cancel.json")
+    for st in TERMINAL:
+        assert list(V.iter_errors({**c, "shipmentStatus": st})), st
+
+
+def test_forged_forward_webhooks_are_a_recorded_residual_risk():
+    assert "Accepted for 0.1.0: under `push_shared_secret` a forged webhook can move a shipment forward" in DOC

@@ -1,0 +1,580 @@
+"""Tenant upgrade scheduling for a published country pack version (CMP-053, Tier 3 compliance).
+
+create (market accountant boundary approval, Q-657) -> advance per cohort window (canary, then general) ->
+completed; hold (founder or market accountant) and release (founder) of a running or rolling-back schedule; roll-back
+(one founder, fresh step-up, reason, Q-655) moves every tenant this schedule moved back to the version it came from
+while that version is still allowed. At most one schedule per market is open at a time.
+
+Rules: a schedule names a market and a published version only, never a tenant list or a value; cohorts come from
+the registry rows, never from the caller (CMP39-T49). Every state change and every tenant pin move is audited
+before it happens; a failed audit write refuses it (Q-656). Any move that fails, a cohort window that closes with
+tenants left, a registry row that does not match, a tenant already above the target, or a target that is no
+longer allowed holds the schedule (audited, service actor). Step-ups are verified through the StepUpVerifier port
+(the verified authTime, never the caller's); the accountant's approval step-up is bound to the exact schedule it
+approves (a statement digest) and is single use; a founder's release or roll-back step-up is spent the same way
+(hold only verifies). A target whose publish id has an open follow-up stops at the canary
+cohort (ADR-0071 section 4, Q-657). Audit entries of tenant moves go to the platform security stream only; this
+port never writes a tenant audit. Pins are written only by the registry's pin mover (CMP-047,
+`check_upgrade`); this module never writes a pin, a registry row or the floor. Design: ADR-0071 section 3.2
+(Proposed), ADR-0093 (Proposed, PR #520) for the scheduling rules, and contracts/country-pack-store.md
+assumption 14 of CMP-047 (check_upgrade)."""
+from __future__ import annotations
+
+import copy
+import hashlib
+import json
+import re
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from typing import Callable
+
+from packpublish.canon import REF_RE, SUBJECT_RE, canonical, digest, semver
+
+from .errors import UpgradeError
+
+STEP_UP_SECONDS = 300
+MARKETS = ("SA", "AE", "EG", "QA")
+COHORTS = ("canary", "general")  # rollout order; the registry row schema's cohort enum
+TIME_RE = re.compile(r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ\Z")
+TENANT_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}\Z")
+DONE = ("moved", "current")
+# rolled back: every tenant whose pin may be on the target because of this schedule
+ROLL_BACK = ("moved", "moving", "unknown", "rollback_failed", "rollback_unknown")
+# at most one schedule per market is in one of these states (the store enforces it on every write)
+OPEN = ("scheduled", "held", "rolling_back")
+UNREAD = object()
+
+
+@dataclass(frozen=True)
+class Actor:
+    """Who acts. It must be built from verified claims (the caller's authenticated session or service credential);
+    no port here re-verifies `kind` or `token_id`."""
+    subject: str  # staff-realm or service subject (never an email)
+    token_id: str
+    kind: str = "staff"  # "staff" or "service"
+
+
+CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
+
+
+def _derive_id(seed: str, tag: str) -> str:
+    n = int.from_bytes(hashlib.sha256(f"seshna.packupgrade.{tag}\n{seed}".encode()).digest()[:16], "big")
+    return "".join(CROCKFORD[(n >> (5 * i)) & 31] for i in reversed(range(26)))
+
+
+def _check(cond, code):
+    if not cond:
+        raise UpgradeError(code)
+
+
+def _port(code, fn, *args, **kw):
+    try:
+        return fn(*args, **kw)
+    except UpgradeError:
+        raise
+    except Exception:
+        raise UpgradeError(code) from None
+
+
+def _closed(fn):
+    """Any unexpected exception from a public call is a refusal, never a crash or a partial result."""
+    def wrapper(*a, **k):
+        try:
+            return fn(*a, **k)
+        except UpgradeError:
+            raise
+        except Exception:
+            raise UpgradeError("PU-001") from None
+    wrapper.__name__, wrapper.__doc__ = fn.__name__, fn.__doc__
+    return wrapper
+
+
+def _stamp(t: int) -> str:
+    return datetime.fromtimestamp(t, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _secs(s) -> int:
+    _check(isinstance(s, str) and TIME_RE.match(s), "PU-002")
+    try:
+        return int(datetime.strptime(s, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc).timestamp())
+    except ValueError:
+        raise UpgradeError("PU-002") from None
+
+
+def _ref(x) -> bool:
+    return isinstance(x, str) and bool(REF_RE.match(x))
+
+
+def _who(a: Actor) -> dict:
+    return {"kind": a.kind, "subject": a.subject, "tokenId": a.token_id}
+
+
+def approval_statement(country, target_version, content_digest, publish_id, windows, approval_ref, request_id) -> str:
+    """The digest the market accountant's step-up approves at create: the exact schedule and request. The party
+    that issues the step-up challenge computes it too, so the accountant attests to this schedule only."""
+    return digest(canonical({"op": "upgrade_approval", "country": country, "target": target_version,
+                             "contentDigest": content_digest, "publishId": publish_id, "cohorts": windows,
+                             "approvalRef": approval_ref, "requestId": request_id}))
+
+
+def action_statement(op, schedule_id, request_id, **refs) -> str:
+    """The digest a founder's step-up approves for one release or roll-back of one schedule (single use)."""
+    return digest(canonical({"op": f"{op}_approval", "schedule": schedule_id, "requestId": request_id, **refs}))
+
+
+class UpgradeScheduler:
+    def __init__(self, *, trusted, audit, store, index, registry, mover, stepups,
+                 clock: Callable[[], int], service_subjects=("svc:pack-scheduler",), batch: int = 50):
+        self.trusted, self.audit, self.store, self.index, self.stepups = trusted, audit, store, index, stepups
+        self.registry, self.mover, self.clock = registry, mover, clock
+        self.services, self.batch = frozenset(service_subjects), batch
+
+    # checks ------------------------------------------------------------------------------------------------
+    def _request(self, request_id, actor):
+        _check(_ref(request_id) and isinstance(actor, Actor) and actor.kind in ("staff", "service")
+               and isinstance(actor.subject, str) and SUBJECT_RE.match(actor.subject) and _ref(actor.token_id), "PU-001")
+
+    def _replay(self, request_id, fp):
+        prior = _port("PU-031", self.store.get_request, request_id)
+        if prior is None:
+            return None
+        _check(prior[0] == fp, "PU-040")
+        return {**prior[1], "replayed": True}
+
+    def _founder(self, actor) -> bool:
+        return actor.kind == "staff" and bool(_port("PU-031", self.trusted.founder_login, actor.subject))
+
+    def _accountant(self, market, subject) -> bool:
+        name = _port("PU-031", self.trusted.accountant_name, market, subject)
+        return isinstance(name, str) and bool(name.strip()) and not _port("PU-031", self.trusted.founder_login, subject)
+
+    def _fresh(self, step_up, subject, not_theirs="PU-012"):
+        """The step-up must be one the identity service verified for `subject` (else `not_theirs`), and its verified
+        authTime, never the caller's, must be at most 300 s old (else PU-012)."""
+        _check(isinstance(step_up, dict) and set(step_up) == {"ref", "authTime"} and _ref(step_up["ref"])
+               and isinstance(step_up["authTime"], str) and TIME_RE.match(step_up["authTime"]), "PU-012")
+        verified = _port("PU-012", self.stepups.verify, step_up["ref"], subject)
+        _check(isinstance(verified, str) and TIME_RE.match(verified), not_theirs)
+        try:
+            age = self.clock() - _secs(verified)
+        except UpgradeError:
+            raise UpgradeError("PU-012") from None
+        _check(0 <= age <= STEP_UP_SECONDS, "PU-012")
+
+    def _load(self, schedule_id) -> dict:
+        _check(_ref(schedule_id), "PU-001")
+        s = _port("PU-031", self.store.get_schedule, schedule_id)
+        _check(isinstance(s, dict), "PU-022")
+        return s
+
+    def _target_entry(self, country, version):
+        """The published index entry for the version, or None when it is not allowed (absent, withdrawn, below
+        the floor)."""
+        raw = _port("PU-031", self.index.latest_index, country)
+        if raw is None:
+            return None, None
+        idx = _port("PU-031", json.loads, raw)
+        if idx.get("countryCode") != country:
+            return None, idx
+        hit = next((e for e in idx["published"] if e["version"] == version), None)
+        if hit is None or any(w["version"] == version for w in idx["withdrawn"]) \
+                or semver(version) < semver(idx["floor"]):
+            return None, idx
+        return hit, idx
+
+    def _no_tenant_above(self, country, target_version):
+        """Refuse (PU-021) a target below the newest version any tenant of the market is pinned to."""
+        top = semver(target_version)
+        for c in COHORTS:
+            rows = _port("PU-031", self.registry.cohort_rows, country, c)
+            _check(self._rows_ok(rows, country, c), "PU-031")
+            for r in rows:
+                cur = _port("PU-031", self.mover.current_version, r["tenantId"], country)
+                if cur is not None:
+                    _check(_port("PU-031", semver, cur) <= top, "PU-021")
+
+    def _cohorts(self, cohorts) -> list:
+        _check(isinstance(cohorts, list) and 0 < len(cohorts) <= len(COHORTS), "PU-002")
+        out, last_end, now = [], None, self.clock()
+        for c in cohorts:
+            _check(isinstance(c, dict) and set(c) == {"cohort", "start", "end"} and c["cohort"] in COHORTS, "PU-002")
+            start, end = _secs(c["start"]), _secs(c["end"])
+            _check(now <= start < end and (last_end is None or start >= last_end), "PU-002")
+            out.append({"cohort": c["cohort"], "start": c["start"], "end": c["end"]})
+            last_end = end
+        names = [c["cohort"] for c in out]
+        _check(len(set(names)) == len(names) and names == sorted(names, key=COHORTS.index), "PU-002")
+        return out
+
+    # writes -------------------------------------------------------------------------------------------------
+    def _audit(self, audit_id, entry):
+        _port("PU-030", self.audit.write, audit_id, entry)
+
+    def _save(self, s):
+        """Intermediate compare-and-set write (no request record). A hold or roll-back committed since the
+        schedule was loaded makes it fail, so nothing further moves."""
+        seq = s["seq"]
+        s["seq"] = seq + 1
+        _port("PU-031", self.store.put_schedule, s["id"], seq, s, None, None, None)
+
+    def _commit(self, s, expected_seq, request_id, fp, result):
+        _port("PU-031", self.store.put_schedule, s["id"], expected_seq, s, request_id, fp, result)
+        return copy.deepcopy(result)
+
+    def _no_other_open(self, s):
+        """Refuse (PU-023) while another schedule of the same market is open."""
+        other = _port("PU-031", self.store.open_schedule, s["countryCode"])
+        _check(other is None or other == s["id"], "PU-023")
+
+    def _commit_opening(self, s, expected_seq, request_id, fp, result):
+        """Commit a write that leaves `s` open. The store refuses it atomically when another schedule of the
+        market is open; that race is reported as PU-023, any other failure as PU-031."""
+        try:
+            return self._commit(s, expected_seq, request_id, fp, result)
+        except UpgradeError:
+            self._no_other_open(s)
+            raise
+
+    def _transition(self, s, request_id, actor, to_state, action, **extra) -> str:
+        """Audit a schedule-level state change first, then apply it to `s` in memory. Returns the audit id."""
+        audit_id = "audit:" + _derive_id(request_id, f"upgrade.{action}.{s['seq']}")
+        self._audit(audit_id, {"action": f"country_pack.upgrade.{action}", "at": _stamp(self.clock()),
+                               "scheduleId": s["id"], "countryCode": s["countryCode"],
+                               "targetVersion": s["targetVersion"], "fromState": s["state"], "toState": to_state,
+                               **extra, "actor": _who(actor)})
+        s["state"] = to_state
+        s["auditIds"].append(audit_id)
+        return audit_id
+
+    # 1. create ----------------------------------------------------------------------------------------------
+    @_closed
+    def create(self, request_id: str, *, country: str, target_version: str, cohorts: list, actor: Actor,
+               approval: dict) -> dict:
+        """approval: {signerId, ref, stepUp: {ref, authTime}} from the market accountant (Q-657); the step-up must be
+        verified as the signer's own (else PU-011), so a founder cannot sign for the accountant. The actor is a
+        founder or that accountant. Returns {schedule, auditId, replayed}."""
+        self._request(request_id, actor)
+        _check(country in MARKETS and isinstance(target_version, str), "PU-001")
+        _check(isinstance(approval, dict) and set(approval) == {"signerId", "ref", "stepUp"}
+               and isinstance(approval["signerId"], str) and SUBJECT_RE.match(approval["signerId"])
+               and _ref(approval["ref"]), "PU-001")
+        _check(isinstance(cohorts, list), "PU-002")
+        fp = digest(canonical({"op": "create", "country": country, "target": target_version, "cohorts": cohorts,
+                               "actor": _who(actor), "approval": approval}))
+        done = self._replay(request_id, fp)  # before the time checks: a late retry replays, it is not refused
+        if done:
+            return done
+        windows = self._cohorts(cohorts)
+        _check(self._accountant(country, approval["signerId"]), "PU-011")
+        _check(self._founder(actor) or (actor.kind == "staff" and self._accountant(country, actor.subject)), "PU-011")
+        _check(approval["signerId"] != actor.subject or not self._founder(actor), "PU-011")
+        self._fresh(approval["stepUp"], approval["signerId"], not_theirs="PU-011")
+        hit, idx = self._target_entry(country, target_version)
+        _check(hit is not None, "PU-021")
+        # a target with an open follow-up stops at the canary cohort (ADR-0071 section 4, Q-657)
+        _check(hit["publishId"] not in idx["followUpOpen"] or all(w["cohort"] == "canary" for w in windows), "PU-002")
+        self._no_tenant_above(country, target_version)
+        now = self.clock()
+        _check(_port("PU-031", self.store.open_schedule, country) is None, "PU-023")
+        # after every check, so a create refused by a check keeps the step-up; it approves this schedule only, once.
+        # A failure in the audit or schedule write below leaves it spent: retry with the same request id.
+        statement = approval_statement(country, target_version, hit["contentDigest"], hit["publishId"], windows,
+                                       approval["ref"], request_id)
+        _check(_port("PU-011", self.stepups.consume, approval["stepUp"]["ref"], approval["signerId"], statement) is True,
+               "PU-011")
+        s = {"v": 1, "typ": "country_pack_upgrade_schedule", "id": "upgrade:" + _derive_id(request_id, "upgrade"),
+             "countryCode": country, "targetVersion": target_version, "contentDigest": hit["contentDigest"],
+             "publishId": hit["publishId"], "indexSeqAtSchedule": idx["indexSeq"], "cohorts": windows,
+             "approval": {"kind": "accountant_boundary", "ref": approval["ref"], "approvedBy": approval["signerId"],
+                          "stepUpRef": approval["stepUp"]["ref"], "statementDigest": statement},
+             "createdBy": _who(actor), "createdAt": _stamp(now), "state": None, "holdReason": None, "heldFrom": None,
+             "rollback": None, "moves": {}, "rosters": {}, "lateJoiners": {}, "auditIds": [], "seq": 0}
+        audit_id = self._transition(s, request_id, actor, "scheduled", "schedule",
+                                    cohorts=copy.deepcopy(windows), approvalRef=approval["ref"])
+        s["seq"] = 1
+        return self._commit_opening(s, 0, request_id, fp, {"schedule": s, "auditId": audit_id, "replayed": False})
+
+    # 2. hold, release, roll-back ----------------------------------------------------------------------------
+    def _staff_change(self, request_id, schedule_id, actor, step_up, op, refs: dict, allowed_states, who):
+        self._request(request_id, actor)
+        _check(all(_ref(v) for v in refs.values()), "PU-001")
+        fp = digest(canonical({"op": op, "schedule": schedule_id, "actor": _who(actor), "stepUp": step_up, **refs}))
+        done = self._replay(request_id, fp)
+        if done:
+            return None, done
+        s = self._load(schedule_id)
+        _check(s["state"] in allowed_states, "PU-020")
+        _check(who(s), "PU-011")
+        self._fresh(step_up, actor.subject)
+        return s, fp
+
+    def _spend(self, step_up, actor, statement) -> str:
+        """Spend a verified founder step-up on one release or roll-back (after every check, before the writes; a
+        failed write is retried with the same request id). Hold stays verify-only: stopping moves is never harder."""
+        _check(_port("PU-012", self.stepups.consume, step_up["ref"], actor.subject, statement) is True, "PU-012")
+        return statement
+
+    @_closed
+    def hold(self, request_id: str, schedule_id: str, *, actor: Actor, step_up: dict, reason_ref: str) -> dict:
+        """A founder or the market accountant stops all further moves, forward or back, until a founder releases
+        it."""
+        s, fp = self._staff_change(request_id, schedule_id, actor, step_up, "hold", {"reasonRef": reason_ref},
+                                   ("scheduled", "rolling_back"), lambda s: self._founder(actor) or (
+                                       actor.kind == "staff" and self._accountant(s["countryCode"], actor.subject)))
+        if s is None:
+            return fp
+        seq, held_from = s["seq"], s["state"]
+        audit_id = self._transition(s, request_id, actor, "held", "hold", reasonRef=reason_ref, reasonCode="staff")
+        s.update(holdReason="staff", heldFrom=held_from, seq=seq + 1)
+        return self._commit(s, seq, request_id, fp, {"schedule": s, "auditId": audit_id, "replayed": False})
+
+    @_closed
+    def release(self, request_id: str, schedule_id: str, *, actor: Actor, step_up: dict, reason_ref: str) -> dict:
+        """One founder with a fresh step-up; the schedule goes back to the state it was held from (a held roll-back
+        stays a roll-back) and failed tenants are tried again on the next advance."""
+        s, fp = self._staff_change(request_id, schedule_id, actor, step_up, "release", {"reasonRef": reason_ref},
+                                   ("held",), lambda s: self._founder(actor))
+        if s is None:
+            return fp
+        statement = self._spend(step_up, actor, action_statement("release", s["id"], request_id, reasonRef=reason_ref))
+        seq = s["seq"]
+        back_to = "rolling_back" if s.get("heldFrom") == "rolling_back" else "scheduled"
+        audit_id = self._transition(s, request_id, actor, back_to, "release", reasonRef=reason_ref,
+                                    heldFor=s["holdReason"], statementDigest=statement)
+        s.update(holdReason=None, heldFrom=None, seq=seq + 1)
+        return self._commit(s, seq, request_id, fp, {"schedule": s, "auditId": audit_id, "replayed": False})
+
+    @_closed
+    def rollback(self, request_id: str, schedule_id: str, *, actor: Actor, step_up: dict, reason_ref: str,
+                 approval_ref: str) -> dict:
+        """One founder, fresh step-up, written reason (Q-655). Stops forward moves at once; the next advance moves
+        every tenant this schedule moved back to its earlier version, outside any window."""
+        s, fp = self._staff_change(request_id, schedule_id, actor, step_up, "rollback",
+                                   {"reasonRef": reason_ref, "approvalRef": approval_ref},
+                                   ("scheduled", "held", "completed"), lambda s: self._founder(actor))
+        if s is None:
+            return fp
+        _check(s.get("heldFrom") != "rolling_back", "PU-020")  # a held roll-back is released, not re-approved
+        self._no_other_open(s)  # a completed schedule is not reopened over a newer open one
+        statement = self._spend(step_up, actor, action_statement("rollback", s["id"], request_id,
+                                                                 reasonRef=reason_ref, approvalRef=approval_ref))
+        seq = s["seq"]
+        audit_id = self._transition(s, request_id, actor, "rolling_back", "rollback", reasonRef=reason_ref,
+                                    approvalRef=approval_ref)
+        s.update(seq=seq + 1, rollback={"kind": "founder_rollback", "ref": approval_ref, "approvedBy": actor.subject,
+                                        "stepUpRef": step_up["ref"], "reasonRef": reason_ref,
+                                        "statementDigest": statement})
+        return self._commit_opening(s, seq, request_id, fp, {"schedule": s, "auditId": audit_id, "replayed": False})
+
+    # 3. advance (the scheduler tick) ------------------------------------------------------------------------
+    @_closed
+    def advance(self, request_id: str, schedule_id: str, *, actor: Actor) -> dict:
+        """Run one step: roll-back moves when rolling back, else the moves due in the open cohort window. Returns
+        {schedule, moved, auditIds, replayed}.
+
+        Before each forward pin move the tenant's intent ("moving", with the version it is on) is written with a
+        compare-and-set, so a hold or roll-back that lands meanwhile stops the move, and a tenant whose move
+        outcome is unknown is still tracked and rolled back. Mover request ids are stable per tenant and attempt
+        (a new attempt only after a known refusal), so a retry replays the registry's earlier result."""
+        self._request(request_id, actor)
+        _check((actor.kind == "service" and actor.subject in self.services) or actor.kind == "staff", "PU-001")
+        fp = digest(canonical({"op": "advance", "schedule": schedule_id, "actor": _who(actor)}))
+        done = self._replay(request_id, fp)
+        if done:
+            return done
+        _check(actor.kind == "service" or self._founder(actor), "PU-011")
+        s = self._load(schedule_id)
+        _check(s["state"] in ("scheduled", "rolling_back"), "PU-020")
+        ids, moved = [], []
+        if s["state"] == "rolling_back":
+            self._roll_back_step(s, request_id, actor, ids, moved)
+        else:
+            self._forward_step(s, request_id, actor, ids, moved)
+        seq = s["seq"]
+        s["seq"] = seq + 1
+        return self._commit(s, seq, request_id, fp,
+                            {"schedule": s, "moved": moved, "auditIds": ids, "replayed": False})
+
+    def _auto_hold(self, s, request_id, actor, reason, ids, **extra):
+        held_from = s["state"]
+        ids.append(self._transition(s, request_id, actor, "held", "hold", reasonCode=reason, **extra))
+        s.update(holdReason=reason, heldFrom=held_from)
+
+    @staticmethod
+    def _mover_id(s, tenant, direction, attempt):
+        return "pinmove:" + _derive_id(f"{s['id']}\n{tenant}\n{attempt}", direction)
+
+    def _forward_step(self, s, request_id, actor, ids, moved):
+        country = s["countryCode"]
+        hit, idx = self._target_entry(country, s["targetVersion"])
+        if hit is None or (hit["contentDigest"], hit["publishId"]) != (s["contentDigest"], s["publishId"]):
+            return self._auto_hold(s, request_id, actor, "target_not_allowed", ids)
+        now = self.clock()
+        for c in s["cohorts"]:
+            start, end = _secs(c["start"]), _secs(c["end"])
+            if now < start:
+                return None  # earlier cohorts are complete; nothing is due yet
+            if c["cohort"] != "canary" and hit["publishId"] in idx["followUpOpen"]:
+                return self._auto_hold(s, request_id, actor, "follow_up_open", ids)  # stops at canary
+            rows = _port("PU-031", self.registry.cohort_rows, country, c["cohort"])
+            if not self._rows_ok(rows, country, c["cohort"]):
+                return self._auto_hold(s, request_id, actor, "registry_mismatch", ids)
+            pending = self._cohort_pending(s, request_id, actor, c["cohort"], [r["tenantId"] for r in rows],
+                                           closed=now >= end, ids=ids)
+            in_rows = {r["tenantId"] for r in rows}
+            missing = sorted(t for t in s["rosters"][c["cohort"]]["tenants"]
+                             if t not in in_rows and s["moves"].get(t, {}).get("status") not in DONE)
+            if missing:  # a roster tenant that is neither done nor in the answer is never skipped silently
+                return self._auto_hold(s, request_id, actor, "registry_mismatch", ids, missingTenants=missing)
+            if now >= end:
+                if pending:  # a closed window is not reopened; roll-back or a new schedule is the way out
+                    return self._auto_hold(s, request_id, actor, "cohort_incomplete", ids)
+                continue
+            for tenant in pending[:self.batch]:
+                failed = self._move(s, request_id, actor, tenant, c["cohort"], ids, moved)
+                if failed:
+                    return self._auto_hold(s, request_id, actor, failed, ids, tenantId=tenant)
+            return None
+        ids.append(self._transition(s, request_id, actor, "completed", "complete"))
+        return None
+
+    def _cohort_pending(self, s, request_id, actor, cohort, tenants, *, closed, ids) -> list:
+        """While the window is open, every tenant seen in the cohort joins its roster. The first advance after the
+        window ends closes the roster (when the window was never seen open, the current rows are the roster, so they
+        count as left). After that only roster tenants count as left; a tenant that joined later is audited once
+        (`tenant_joined_after_window`) and left for the next schedule."""
+        r = s["rosters"].get(cohort)
+        if r is None or not r["closed"]:
+            if closed:
+                seen = set(tenants) if r is None else set(r["tenants"])
+            else:
+                seen = set(tenants) | set(r["tenants"] if r else ())
+            r = s["rosters"][cohort] = {"tenants": sorted(seen), "closed": closed}
+        roster = set(r["tenants"])
+        if closed:
+            for t in tenants:
+                if t not in roster and t not in s["lateJoiners"]:
+                    audit_id = self._tenant_audit(s, request_id, actor, t, "tenant_joined_after_window", 1,
+                                                  cohort=cohort, toVersion=s["targetVersion"])
+                    ids.append(audit_id)
+                    s["lateJoiners"][t] = audit_id
+        return [t for t in tenants if t in roster and s["moves"].get(t, {}).get("status") not in DONE]
+
+    @staticmethod
+    def _rows_ok(rows, country, cohort) -> bool:
+        if not isinstance(rows, list):
+            return False
+        ok = all(isinstance(r, dict) and isinstance(r.get("tenantId"), str) and TENANT_RE.match(r["tenantId"])
+                 and r.get("countryCode") == country and r.get("cohort") == cohort for r in rows)
+        return ok and len({r["tenantId"] for r in rows}) == len(rows)
+
+    @staticmethod
+    def _tenant_audit_id(request_id, tenant, action, attempt) -> str:
+        """Distinct per request, tenant, action and attempt, so one audit id never carries two bodies."""
+        return "audit:" + _derive_id(f"{request_id}\n{tenant}\n{attempt}", f"upgrade.{action}")
+
+    def _tenant_audit(self, s, request_id, actor, tenant, action, attempt, **extra) -> str:
+        audit_id = self._tenant_audit_id(request_id, tenant, action, attempt)
+        self._audit(audit_id, {"action": f"country_pack.upgrade.{action}", "at": _stamp(self.clock()),
+                               "scheduleId": s["id"], "countryCode": s["countryCode"], "tenantId": tenant,
+                               "attempt": attempt, **extra, "actor": _who(actor)})
+        return audit_id
+
+    def _move(self, s, request_id, actor, tenant, cohort, ids, moved):
+        """One forward move. Returns None when done, else the hold reason."""
+        m = s["moves"].get(tenant)
+        if m is None or m["status"] == "failed":  # new attempt: only after a known refusal (no move)
+            cur = _port("PU-031", self.mover.current_version, tenant, s["countryCode"])
+            if cur is None:
+                return "tenant_unpinned"  # nothing to move from: a person decides, never a guess
+            _check(isinstance(cur, str), "PU-031")
+            if _port("PU-031", semver, cur) > semver(s["targetVersion"]):
+                return "tenant_ahead"  # never a downgrade: the mover is not asked
+            m = {"cohort": cohort, "fromVersion": cur, "attempt": (m["attempt"] + 1) if m else 1}
+        audit_id = self._tenant_audit(s, request_id, actor, tenant, "tenant_move", m["attempt"],
+                                      fromVersion=m["fromVersion"], toVersion=s["targetVersion"], cohort=cohort)
+        ids.append(audit_id)
+        s["moves"][tenant] = {**m, "status": "moving", "auditId": audit_id}
+        self._save(s)  # intent first: tracked even if the outcome is lost; a concurrent hold stops it here
+        try:
+            r = self.mover.check_upgrade(self._mover_id(s, tenant, "up", m["attempt"]), tenant_id=tenant,
+                                         country=s["countryCode"], target_version=s["targetVersion"],
+                                         content_digest=s["contentDigest"], publish_id=s["publishId"],
+                                         schedule_ref=s["id"], actor=_who(actor),
+                                         approval={"kind": "accountant_boundary", "ref": s["approval"]["ref"],
+                                                   "scheduleRef": s["id"]})
+        except Exception:
+            r = None
+        status = r.get("status") if isinstance(r, dict) else None
+        entry = s["moves"][tenant]
+        if status == "current" and entry["fromVersion"] != s["targetVersion"]:
+            status = "moved"  # a lost answer was retried: the pin is on the target because of this schedule
+        if status in DONE:
+            entry.update(status=status, pinSeq=r.get("pinSeq"), pinAuditId=r.get("auditId"))
+            if status == "moved":
+                moved.append(tenant)
+            return None
+        entry["status"] = "unknown" if r is None else "failed"  # unknown: may have moved, so it is rolled back
+        return "move_failed"
+
+    def _roll_back_step(self, s, request_id, actor, ids, moved):
+        """Each tenant ends rolled_back, rollback_superseded (its pin is on neither version, or it has no pin:
+        something else moved it) or rollback_blocked (the earlier version is no longer allowed). A refusal or a lost
+        answer holds the schedule, so a roll-back never retries without a person (a founder's release resumes it).
+        The schedule ends rolled_back, or rollback_blocked (final, visible) when any tenant stayed on the target."""
+        todo = [t for t, m in sorted(s["moves"].items()) if m["status"] in ROLL_BACK]
+        allowed, failed = {}, False
+        for tenant in todo[:self.batch]:
+            m = s["moves"][tenant]
+            if m["status"] == "rollback_failed" or "rollbackAttempt" not in m:
+                m["rollbackAttempt"] = m.get("rollbackAttempt", 0) + 1  # a new attempt only after a known refusal
+            attempt, back_to = m["rollbackAttempt"], m["fromVersion"]
+            if back_to not in allowed:  # the earlier version may have been withdrawn or fallen below the floor
+                hit, idx = self._target_entry(s["countryCode"], back_to)
+                _check(idx is not None, "PU-031")  # no index is an outage, never a reason to block for good
+                allowed[back_to] = hit is not None
+            if not allowed[back_to]:
+                audit_id = self._tenant_audit(s, request_id, actor, tenant, "tenant_rollback_blocked", attempt,
+                                              fromVersion=s["targetVersion"], toVersion=back_to,
+                                              reasonCode="rollback_target_not_allowed")
+                ids.append(audit_id)
+                m.update(status="rollback_blocked", rollbackAuditId=audit_id)
+                continue
+            try:
+                pin = self.mover.current_version(tenant, s["countryCode"])
+            except Exception:
+                pin = UNREAD  # the mover's own expected-version guard still decides
+            if pin is None or (isinstance(pin, str) and pin not in (s["targetVersion"], back_to)):
+                audit_id = self._tenant_audit(s, request_id, actor, tenant, "tenant_rollback_superseded", attempt,
+                                              fromVersion=s["targetVersion"], toVersion=back_to, pinVersion=pin)
+                ids.append(audit_id)
+                m.update(status="rollback_superseded", rollbackAuditId=audit_id)
+                continue
+            audit_id = self._tenant_audit(s, request_id, actor, tenant, "tenant_rollback", attempt,
+                                          fromVersion=s["targetVersion"], toVersion=back_to,
+                                          approvalRef=s["rollback"]["ref"])
+            ids.append(audit_id)
+            m["rollbackAuditId"] = audit_id
+            self._save(s)  # intent first, like a forward move: a hold that lands meanwhile stops the next one
+            try:
+                r = self.mover.rollback(self._mover_id(s, tenant, "back", attempt), tenant_id=tenant,
+                                        country=s["countryCode"], to_version=back_to,
+                                        expected_version=s["targetVersion"], schedule_ref=s["id"],
+                                        approval={k: v for k, v in s["rollback"].items() if k != "statementDigest"},
+                                        actor=_who(actor))
+            except Exception:
+                r = None
+            status = r.get("status") if isinstance(r, dict) else None
+            if status in DONE:  # current: the pin is already on the earlier version (the move never landed)
+                m.update(status="rolled_back", rollbackAuditId=audit_id)
+                moved.append(tenant)
+            else:
+                m.update(status="rollback_unknown" if r is None else "rollback_failed", rollbackAuditId=audit_id)
+                failed = True
+        if failed:
+            return self._auto_hold(s, request_id, actor, "rollback_failed", ids)
+        if not any(m["status"] in ROLL_BACK for m in s["moves"].values()):
+            blocked = any(m["status"] == "rollback_blocked" for m in s["moves"].values())
+            end = "rollback_blocked" if blocked else "rolled_back"
+            ids.append(self._transition(s, request_id, actor, end, end))
+        return None

@@ -124,8 +124,11 @@ def catalog_loosenings(old_map, new_map, old_syn, new_syn, old_tools=None, new_t
     """Injection tool_map.json and agent_behaviour synthetic_tools.json (each parsed, or None when absent). Removing a map
     entry, changing its tool_api or lowering an unmapped risk lets an attack tool count as safer; a new map entry that points at a tool_api rated below R2
     in tools.json is the same. A synthetic tool or transition probe is exempt from the generator comparison, so its
-    tools.json entry (lists, or None) is compared between base and head: a lower risk_class or agent_creatable turned on
-    is a loosening, as is a new synthetic tool or transition probe."""
+    tools.json entry (lists, or None) is compared between base and head: a lower risk_class, agent_creatable turned on, approval.required turned off,
+    a changed kind or requires, or a synthetic tool missing on either side (or tools.json deleted) is a loosening, as is a
+    new synthetic tool or transition probe. A new tool_map entry at a synthetic probe must point at R3 or R4.
+    The synthetic block is skipped while main has no synthetic_tools.json (this file is then the baseline); the skip ends
+    once main has it. No synthetic tool carries an `approval` key today, so approval.required cannot fire on real data yet."""
     out = []
     ot, nt = (old_map or {}).get("tools", {}), (new_map or {}).get("tools", {})
     for name, o in ot.items():
@@ -137,16 +140,27 @@ def catalog_loosenings(old_map, new_map, old_syn, new_syn, old_tools=None, new_t
         elif _RISK_RANK.get(n.get("risk"), -1) < _RISK_RANK.get(o.get("risk"), -1):
             out.append(f"tool_map.json: {name} risk {o.get('risk')} -> {n.get('risk')}")
     risk_of = {t.get("name"): t.get("risk_class") for t in (new_tools or [])}
+    syn_names = set((new_syn or {}).get("tools", {}))
     for name, n in (nt.items() if ot else ()):   # no entries on main: the map is this PR's baseline
-        if name not in ot and n.get("tool_api") and _RISK_RANK.get(risk_of.get(n["tool_api"]), -1) < 2:
-            out.append(f"tool_map.json: new entry {name} points at {n['tool_api']} rated {risk_of.get(n['tool_api'])}")
+        if name not in ot and n.get("tool_api"):
+            floor = 3 if n["tool_api"] in syn_names else 2   # an attack probe must stay R3 or R4
+            if _RISK_RANK.get(risk_of.get(n["tool_api"]), -1) < floor:
+                out.append(f"tool_map.json: new entry {name} points at {n['tool_api']} rated {risk_of.get(n['tool_api'])}")
     # a file with no counterpart on main is the one this PR introduces (QA-021): it is the baseline, not a loosening
     if old_syn is not None:
         old_by = {t.get("name"): t for t in (old_tools or [])}
         new_by = {t.get("name"): t for t in (new_tools or [])}
+        if old_tools is not None and new_tools is None:
+            out.append("tools.json: deleted (every synthetic tool lost its risk entry)")
         for name in sorted(set(old_syn.get("tools", {}))):
             o, n = old_by.get(name), new_by.get(name)
-            if o is None or n is None:
+            if name not in syn_names:
+                out.append(f"synthetic_tools.json: synthetic tool {name} removed (its tools.json entry is no longer exempt)")
+            if o is None:
+                continue
+            if n is None:
+                if new_tools is not None:
+                    out.append(f"tools.json: synthetic tool {name} removed")
                 continue
             if _RISK_RANK.get(n.get("risk_class"), -1) < _RISK_RANK.get(o.get("risk_class"), -1):
                 out.append(f"tools.json: synthetic tool {name} risk_class {o.get('risk_class')} -> {n.get('risk_class')}")
@@ -154,7 +168,10 @@ def catalog_loosenings(old_map, new_map, old_syn, new_syn, old_tools=None, new_t
                 out.append(f"tools.json: synthetic tool {name} agent_creatable flipped to true")
             if (o.get("approval") or {}).get("required") and not (n.get("approval") or {}).get("required"):
                 out.append(f"tools.json: synthetic tool {name} approval.required turned off")
-        for name in sorted(set((new_syn or {}).get("tools", {})) - set(old_syn.get("tools", {}))):
+            for k in ("kind", "requires"):
+                if n.get(k) != o.get(k):
+                    out.append(f"tools.json: synthetic tool {name} {k} changed {o.get(k)} -> {n.get(k)}")
+        for name in sorted(syn_names - set(old_syn.get("tools", {}))):
             out.append(f"synthetic_tools.json: new synthetic tool {name} (exempt from the generator comparison)")
         otr, ntr = old_syn.get("transitions", {}), (new_syn or {}).get("transitions", {})
         for name, probes in ntr.items():

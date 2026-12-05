@@ -17,10 +17,10 @@ Advisor findings on #470: synthetic transition risk floored (reverse_delivery no
 - scripts/check_eval_floors.py
 
 ## Decisions
-- None, or link to ADR / strategy decision.
+- A synthetic_tools.json with no counterpart on main is this PR's own baseline, so its synthetic block is not flagged until main has the file. Synthetic transition risk is floored at R3 for posting or reversal probes (safest for security and correctness). No ADR; the PR touches none.
 
 ## Tokens or cost
-Unknown or approximate, if known.
+Not measured.
 
 ## Next step
-What the next session should pick up, with plan IDs.
+QA-021: round 3 compares synthetic tools in the floor check (see fix-470-recheck-f); re-point `_policy_risk` when #467 lands.

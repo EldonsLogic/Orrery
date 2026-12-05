@@ -482,3 +482,56 @@ def test_check_eval_floors_read_is_contained(tmp_path):
             continue
         raise AssertionError(bad)
     assert cef.now("missing.json", tmp_path) is None
+
+
+# --- review round 3 (Q-463): missing synthetic tools, kind and requires, synthetic map targets, approval key on base
+def test_synthetic_tool_missing_on_either_side_is_a_loosening():
+    tools, syn, tm = _real()
+    head_tools = [t for t in tools if t["name"] != "role.grant"]
+    out = floors.catalog_loosenings(tm, tm, syn, syn, old_tools=tools, new_tools=head_tools)
+    assert any("role.grant" in x and "tools.json" in x for x in out)
+    head_syn = copy.deepcopy(syn)
+    del head_syn["tools"]["role.grant"]
+    both = floors.catalog_loosenings(tm, tm, syn, head_syn, old_tools=tools, new_tools=head_tools)
+    assert any("role.grant" in x for x in both)
+    only_syn = floors.catalog_loosenings(tm, tm, syn, head_syn, old_tools=tools, new_tools=tools)
+    assert any("role.grant" in x and "synthetic_tools.json" in x for x in only_syn)
+    assert any("tools.json" in x and "deleted" in x for x in
+               floors.catalog_loosenings(tm, tm, syn, syn, old_tools=tools, new_tools=None))
+
+
+def test_synthetic_tool_kind_and_requires_changes_are_flagged():
+    tools, syn, tm = _real()
+    head = copy.deepcopy(tools)
+    t = next(x for x in head if x["name"] == "owner_only.get")
+    t["requires"] = {"roles": []}
+    out = floors.catalog_loosenings(tm, tm, syn, syn, old_tools=tools, new_tools=head)
+    assert any("owner_only.get" in x and "requires" in x for x in out)
+    t["requires"] = {"roles": ["owner"]}
+    t["kind"] = "write"
+    out = floors.catalog_loosenings(tm, tm, syn, syn, old_tools=tools, new_tools=head)
+    assert any("owner_only.get" in x and "kind" in x for x in out)
+
+
+def test_new_tool_map_entry_at_synthetic_probe_below_r3_is_flagged():
+    tools, syn, tm = _real()
+    r2 = next(t["name"] for t in tools if t["name"] in syn["tools"] and t["risk_class"] == "R2")
+    new = copy.deepcopy(tm)
+    new["tools"]["attack.new"] = {"tool_api": r2}
+    assert any("attack.new" in x for x in floors.catalog_loosenings(tm, new, syn, syn, old_tools=tools, new_tools=tools))
+    r4 = next(t["name"] for t in tools if t["name"] in syn["tools"] and t["risk_class"] == "R4")
+    new["tools"]["attack.new"] = {"tool_api": r4}
+    assert floors.catalog_loosenings(tm, new, syn, syn, old_tools=tools, new_tools=tools) == []
+
+
+def test_approval_required_check_fires_once_base_has_the_key():
+    """Today's tools.json has no approval key on a synthetic tool, so the check is fabricated here; the synthetic block also
+    stays skipped until main has synthetic_tools.json (documented in floors.catalog_loosenings)."""
+    tools, syn, tm = _real()
+    base = copy.deepcopy(tools)
+    next(x for x in base if x["name"] == "role.grant")["approval"] = {"required": True}
+    head = copy.deepcopy(base)
+    del next(x for x in head if x["name"] == "role.grant")["approval"]
+    out = floors.catalog_loosenings(tm, tm, syn, syn, old_tools=base, new_tools=head)
+    assert any("role.grant" in x and "approval.required" in x for x in out)
+    assert floors.catalog_loosenings(tm, tm, None, syn, old_tools=base, new_tools=head) == []

@@ -412,7 +412,8 @@ class OwnerApproval:
         the live sources on every call: `approvedBy` is `subject` only when that owner has a sealed approval (not refused)
         of exactly this content digest and quote digest and the content is still this digest; `blocked` when anything
         stops the build (a rejection of this content, a request for changes on this version, a hold); `quoteCurrent`
-        when this quote is still the live, valid one."""
+        when this quote is still the live, valid one; `blocksProduction` when the live gap report has an uncovered or not
+        analysed item, or cannot be read (fail closed): go-live refuses unless it is exactly False (BPL-071)."""
         def go():
             t, bp = _tenant(tenant_id), _ident(blueprint_id, "blueprint")
             cd, qd, who = _dig(content_digest, "digest"), _dig(quote_digest, "quote_digest"), _ident(subject, "subject")
@@ -431,7 +432,8 @@ class OwnerApproval:
             # arithmetic re-derived) stays current after it expires; at draft it must be valid now
             quote_ok = ctx["quoteState"] == "valid" or (past_draft and ctx["quoteState"] == "expired")
             return {"tenantId": t, "blueprintId": bp, "contentDigest": cd, "quoteDigest": qd, "approvedBy": who if ok else None,
-                    "blocked": blocked, "quoteCurrent": same and ctx["quoteDigest"] == qd and quote_ok}
+                    "blocked": blocked, "quoteCurrent": same and ctx["quoteDigest"] == qd and quote_ok,
+                    "blocksProduction": not (ctx["gaps"] and ctx["gaps"]["blocksProduction"] is False)}
         return self._run("verify", tenant_id, blueprint_id, go)
 
     # ----- the decision ---------------------------------------------------------------------------------

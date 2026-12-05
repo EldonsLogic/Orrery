@@ -155,9 +155,25 @@ class EnginePort:
         return "unknown"
 
 
+SYNTHETIC_REPORT_CAPABILITY = "synthetic.e2e_reports"   # test-only: no real component provides these reports yet
+
+
+def manifests_with_synthetic_reports(blueprint):
+    """SYNTHETIC STUB, test only. The fixture registry provides no report artifacts, so every report of the template is
+    `uncovered` and blocks production (BPL-071). To rehearse the full path to live, a copy of one fixture manifest also
+    claims each report of this Blueprint under an obviously synthetic capability. Nothing outside this test sees it."""
+    mans = copy.deepcopy(cmp.manifests())
+    host = next(m for m in mans if m["id"] == "core.customer")
+    host["provides"].append({"capability": SYNTHETIC_REPORT_CAPABILITY,
+                             "artifacts": [{"type": "report", "ref": r["id"]} for r in blueprint.get("reports", [])]})
+    return mans
+
+
 class Rehearsal:
-    """The interview fixture drives a draft; the real machine and approval flow run behind fake identity and review ports."""
-    def __init__(self, monkeypatch):
+    """The interview fixture drives a draft; the real machine and approval flow run behind fake identity and review ports.
+    `cover_reports` (default) adds the synthetic report stubs so nothing blocks production; without it the template's
+    reports stay uncovered and go-live must be refused (BPL-071)."""
+    def __init__(self, monkeypatch, cover_reports=True):
         # Open questions Q-53 (canonical adapter id) and Q-77 (Studio drops the attachment field for the fake): the
         # fake names the engine "frappe" and lacks "attachment", the compiler output targets "change_engine".
         monkeypatch.setattr(adapter_fake, "ADAPTER_ID", "change_engine")
@@ -173,7 +189,7 @@ class Rehearsal:
         tmpl = os.path.join(REPO, "services/discovery/templates/trading-distribution/blueprint.template.json")
         self.bps = Store(instantiate(tmpl, self.draft_input["answers"], now="2026-11-22T09:00:00Z"))
         self.bp, self.bp_id = self.bps.v, self.bps.v["meta"]["id"]
-        self.gap = analyse(self.bp, cmp.manifests())
+        self.gap = analyse(self.bp, manifests_with_synthetic_reports(self.bp) if cover_reports else cmp.manifests())
         self.quote = generate_quote(self.bp, self.gap, default_price_book(), now=NOW)
         self.rev, self.sims, self.engine = bs.Reviews(), bs.Sims(), EnginePort(self.bps, self.bp_id)
         self.rev.patch = {"subjectRef": self.bp_id}
@@ -290,6 +306,7 @@ def test_e2e_discovery_to_simulated_month_with_golden_sale_to_live(w):
     assert w.m.status(T, w.bp_id)["owner"]["digest"] == content_digest(w.bp)
     ev = w.oa.verify(T, w.bp_id, content_digest(w.bp), v["quoteDigest"], "u-owner")
     assert ev["approvedBy"] == "u-owner" and ev["blocked"] is False and ev["quoteCurrent"] is True
+    assert ev["blocksProduction"] is False and w.gap["summary"]["uncovered"] == 0   # synthetic report stubs (see above)
     # 5 team review, then compile + apply in the fake sandbox (the port compiles what the host holds)
     assert w.team_review()["state"] == "team_reviewed"
     assert w.m.build_sandbox("runner", **w.args())["state"] == "built_in_sandbox"
@@ -424,6 +441,21 @@ def test_a_stale_quote_cannot_be_approved(w):
         w.oa.decide("owner", **w.args(decision="approve", reason="agree", note="", seen_blueprint_digest=v["blueprintDigest"],
                                       seen_quote_digest=v["quoteDigest"], confirmations=CONFIRM))
     assert w.m.status(T, w.bp_id)["state"] == "draft"
+
+
+def test_uncovered_items_block_go_live_but_not_the_steps_before_it(monkeypatch):
+    """BPL-071 (PR #505 review): without the synthetic stubs the template's reports are uncovered. The owner may still
+    approve the draft and the build reaches cutover and sign-off, but go-live is refused and nothing is applied live."""
+    w = Rehearsal(monkeypatch, cover_reports=False)
+    assert w.gap["summary"]["uncovered"] > 0 and {r["kind"] for r in w.gap["requirements"] if r["status"] == "uncovered"} == {"report"}
+    assert w.quote["blocks_production"] is True and w.quote["production_eligible"] is False
+    to_cutover(w)
+    assert w.oa.verify(T, w.bp_id, content_digest(w.bp), w.quote["digest"], "u-owner")["blocksProduction"] is True
+    with pytest.raises(BuildStateError) as e:
+        w.m.go_live("owner", **w.args())
+    assert (e.value.code, e.value.detail) == ("BS-006", "blocks_production")
+    assert [c[0] for c in w.engine.calls] == ["sandbox"] and "live" not in w.engine.artifacts
+    assert w.m.status(T, w.bp_id)["state"] == "simulated"
 
 
 def test_content_changed_between_sandbox_and_live_never_goes_live(w):

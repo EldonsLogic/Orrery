@@ -22,6 +22,11 @@ SCHEMA_VERSION = "1"
 GAP_SCHEMA = "1"
 MAX_LINES = 2000
 MAX_REQUESTS = 5000
+STATUSES = ("covered", "partial", "uncovered", "not_analysed")
+# statutory areas are rigid-zone (RULES 21, 30): a build for them is never priced as configurable (BPL-071)
+RIGID_KINDS = frozenset({"compliance", "vat", "payroll", "wps"})
+# the gap analysis kinds (DSC-020); any other kind, a case variant included, is refused, never priced (fail closed)
+KINDS = frozenset({"component", "entity", "workflow", "report", "integration", "platform"}) | RIGID_KINDS
 _LABELS = json.loads(Path(__file__).with_name("labels.json").read_text(encoding="utf-8"))
 _PH = re.compile(r"\{([a-z_]+)\}")
 _ID_LIKE = re.compile(r"^[A-Za-z0-9._:/#\[\]-]{1,200}$")
@@ -93,8 +98,11 @@ def _line(lid: str, section: str, kind: str, key: str, params: dict, unit: int, 
             "quantity": qty, "unit": money(unit, cur), "total": money(total, cur), "requirements": sources}
 
 
-def _check_gap(gap: Any, blueprint: dict) -> bool:
-    """Validate the gap report against the Blueprint. Returns True when it is bound by content digest."""
+def _check_gap(gap: Any, blueprint: dict) -> tuple[bool, bool]:
+    """Validate the gap report against the Blueprint. Returns (bound by content digest, blocks production).
+
+    Blocks production when any requirement is uncovered or not analysed (Q-340). A summary `blocks_production` flag
+    (DSC-020) must agree with the requirements; an older report without it is judged the same way."""
     bp_id, bp_rev = blueprint["meta"].get("id"), blueprint["meta"].get("revision")
     if not isinstance(gap, dict) or gap.get("schema") != GAP_SCHEMA:
         raise QuoteError("QTE-GAP-001", "gap analysis schema")
@@ -114,11 +122,17 @@ def _check_gap(gap: Any, blueprint: dict) -> bool:
         raise QuoteError("QTE-GAP-001", "summary")
     _count(s.get("malformed_blueprint_items"), "malformed_blueprint_items")
     _count(s.get("library_entries_rejected"), "library_entries_rejected")
-    counts = {k: sum(1 for r in gap["requirements"] if isinstance(r, dict) and r.get("status") == k)
-              for k in ("covered", "partial", "uncovered")}
-    if any(s.get(k) != v for k, v in counts.items()) or s.get("total") != len(gap["requirements"]):
+    counts = {k: sum(1 for r in gap["requirements"] if isinstance(r, dict) and r.get("status") == k) for k in STATUSES}
+    claimed = {k: s.get(k, 0) if k == "not_analysed" else s.get(k) for k in STATUSES}   # absent in reports before DSC-020
+    if claimed != counts or s.get("total") != len(gap["requirements"]):
         raise QuoteError("QTE-GAP-003", "summary does not match the requirements (tampered or inconsistent)")
-    return bound
+    blocks = counts["uncovered"] + counts["not_analysed"] > 0
+    if "blocks_production" in s:
+        if type(s["blocks_production"]) is not bool:
+            raise QuoteError("QTE-GAP-001", "blocks_production")
+        if s["blocks_production"] != blocks:
+            raise QuoteError("QTE-GAP-003", "blocks_production does not match the requirements")
+    return bound, blocks
 
 
 def generate_quote(blueprint: Any, gap_report: Any, price_book: Any, *, now: datetime,
@@ -143,7 +157,7 @@ def generate_quote(blueprint: Any, gap_report: Any, price_book: Any, *, now: dat
     cur = market["currency"]
     prices = pb["currencies"][cur]
     bp_meta = blueprint["meta"]
-    bound = _check_gap(gap_report, blueprint)
+    bound, blocks = _check_gap(gap_report, blueprint)
     if not is_int(discount_bp) or not 0 <= discount_bp <= 10000:
         raise QuoteError("QTE-ARG-001", "discount_bp")
     days = pb["validity_days"]
@@ -160,10 +174,15 @@ def generate_quote(blueprint: Any, gap_report: Any, price_book: Any, *, now: dat
     modules: dict[str, dict] = {}
     eligible: list[bool] = []
     uncovered_open = {}
+    not_analysed = {}   # an area with no capability id yet: never requested, never priced, always blocks (Q-340)
     for r in gap_report["requirements"]:
-        if not isinstance(r, dict) or r.get("status") not in ("covered", "partial", "uncovered"):
+        if not isinstance(r, dict) or r.get("status") not in STATUSES \
+                or not isinstance(r.get("kind"), str) or r["kind"] not in KINDS:
             raise QuoteError("QTE-GAP-001", "requirement")
         rid = _id(r.get("id"), "requirement id")
+        if r["status"] == "not_analysed":
+            not_analysed[rid] = r
+            continue
         if r["status"] == "uncovered":
             if r.get("kind") != "component":
                 uncovered_open[rid] = r
@@ -192,15 +211,21 @@ def generate_quote(blueprint: Any, gap_report: Any, price_book: Any, *, now: dat
     # A request for a covered or unknown requirement, or a second request for the same one, would add a charge the
     # gap analysis does not support: refused. An uncovered requirement without a request is listed for manual pricing.
     requested: set[str] = set()
+    missing_components = {r["id"] for r in gap_report["requirements"] if r["status"] == "uncovered" and r.get("kind") == "component"}
     for q in gap_report["component_requests"]:
         if not isinstance(q, dict) or q.get("kind_hint") not in ("rigid", "configurable"):
             raise QuoteError("QTE-GAP-001", "component request")
         key = _id(q.get("request_key"), "request key")
         rid = q.get("requirement_id")
+        if isinstance(rid, str) and rid in missing_components and rid not in requested:
+            requested.add(rid)   # DSC-020 requests a missing named component too; it stays unpriced (Q-403), listed below
+            continue
         if not isinstance(rid, str) or rid not in uncovered_open or rid in requested:
             raise QuoteError("QTE-GAP-003", "component request does not match exactly one uncovered requirement")
         requested.add(rid)
         kind = q["kind_hint"]
+        if uncovered_open[rid].get("kind") in RIGID_KINDS and kind != "rigid":
+            raise QuoteError("QTE-GAP-001", "a statutory component request must be rigid")
         params = {"ref": _clean(uncovered_open[rid].get("ref"))}
         one_off.append(_line(f"build:{key}", "one_off", f"build_{kind}", f"quote.line.build.{kind}", params,
                              prices["build_one_off"][kind], 1, cur, [rid]))
@@ -209,7 +234,11 @@ def generate_quote(blueprint: Any, gap_report: Any, price_book: Any, *, now: dat
             ref = _clean(uncovered_open[rid].get("ref"))
             unpriced.append({"requirement": rid, "label_key": "quote.unpriced.requirement", "params": {"ref": ref},
                              "labels": _lab("quote.unpriced.requirement", {"ref": ref})})
-    for r in gap_report["requirements"]:   # an uncovered component binding has no request by design (Q-403)
+    for rid in sorted(not_analysed):
+        ref = _clean(not_analysed[rid].get("ref"))
+        unpriced.append({"requirement": rid, "label_key": "quote.unpriced.requirement", "params": {"ref": ref},
+                         "labels": _lab("quote.unpriced.requirement", {"ref": ref})})
+    for r in gap_report["requirements"]:   # an uncovered component may have a request but is never priced (Q-403)
         if r["status"] == "uncovered" and r.get("kind") == "component":
             ref = _clean(r.get("ref"))
             unpriced.append({"requirement": r["id"], "label_key": "quote.unpriced.requirement", "params": {"ref": ref},
@@ -247,10 +276,12 @@ def generate_quote(blueprint: Any, gap_report: Any, price_book: Any, *, now: dat
     gsum = gap_report["summary"]
     incomplete = (["unpriced_items"] if unpriced else []) + (["malformed_blueprint_items"] if gsum["malformed_blueprint_items"] else []) \
         + (["library_entries_rejected"] if gsum["library_entries_rejected"] else [])
-    prod_ok = gap_report["environment"] == "production" and all(eligible)
+    prod_ok = gap_report["environment"] == "production" and all(eligible) and not blocks
     warnings = ["quote.warning.draft_not_binding"]
     if not prod_ok:
         warnings.append("quote.warning.not_production_eligible")
+    if blocks:
+        warnings.append("quote.warning.blocks_production")
     if not bound:
         warnings.append("quote.warning.gap_not_content_bound")
     if gsum["malformed_blueprint_items"] or gsum["library_entries_rejected"]:
@@ -262,7 +293,7 @@ def generate_quote(blueprint: Any, gap_report: Any, price_book: Any, *, now: dat
     a = prices["allowances"]
     body = {
         "schema": SCHEMA_VERSION, "status": "draft", "binding": False, "requires_human_approval": True,
-        "complete": not incomplete, "incomplete_reasons": incomplete, "production_eligible": prod_ok, "tenant_blueprint": {"id": bp_meta.get("id"), "revision": bp_meta.get("revision")},
+        "complete": not incomplete, "incomplete_reasons": incomplete, "production_eligible": prod_ok, "blocks_production": blocks, "tenant_blueprint": {"id": bp_meta.get("id"), "revision": bp_meta.get("revision")},
         "market": country, "currency": cur,
         "issued_at": _iso(issued), "valid_until": _iso(issued + timedelta(days=days)), "validity_days": days,
         "price_book": {"id": pb["id"], "status": pb["status"], "digest": pb_digest},

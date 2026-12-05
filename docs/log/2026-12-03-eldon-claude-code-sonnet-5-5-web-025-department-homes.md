@@ -22,3 +22,6 @@ Unknown or approximate, if known.
 
 ## Next step
 Add a nav link and the live port adapter (PLT-009); flip WEB-025 to done after merge. Checks: vitest 402 passed, lint and typecheck clean. `node --test scripts/` fails on this machine independent of this change (module path error).
+
+## Review fixes 2026-12-05
+Rejected port.list/port.home now show an error with Retry (loadHome, listDepartments; errors.network and listError in EN and AR); record titles use plain bdi (automatic direction) instead of forced ltr.

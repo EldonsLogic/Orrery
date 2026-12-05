@@ -6,10 +6,9 @@ import { NextIntlClientProvider, useLocale, useMessages, useTranslations } from 
 import { Alert, Badge, Button, Card, Spinner, Table } from '../../ui';
 import { dayText, figureText, periodText } from '../../departments/format';
 import { departmentMessages } from '../../departments/messages';
-import type { DepartmentHome, DepartmentId, DepartmentsPort, HomeFigure, RecentRecord } from '../../departments/types';
+import type { DepartmentHome, DepartmentId, DepartmentsPort, HomeAnswer, HomeFigure, RecentRecord } from '../../departments/types';
 import styles from './Departments.module.css';
 
-const isolate = (v: string): string => `⁨${v}⁩`; // untrusted text must not reorder what is around it
 const listHref = (entity: string) => `/records/${entity}/`;
 
 /** Merges the department catalogue under `departments` on top of the app catalogue. */
@@ -96,7 +95,7 @@ export function HomeView({ home, linkable }: { home: DepartmentHome; linkable: R
           caption={t('recent.caption', { name })}
           captionHidden
           columns={[
-            { key: 'record', header: t('recent.record'), rowHeader: true, render: (r: RecentRecord) => <bdi dir="ltr">{isolate(r.title)}</bdi> },
+            { key: 'record', header: t('recent.record'), rowHeader: true, render: (r: RecentRecord) => <bdi>{r.title}</bdi> },
             { key: 'kind', header: t('recent.kind'), render: (r: RecentRecord) => kind(r) },
             { key: 'state', header: t('recent.state'), render: (r: RecentRecord) => status(r) },
           ]}
@@ -108,6 +107,14 @@ export function HomeView({ home, linkable }: { home: DepartmentHome; linkable: R
     </>
   );
 }
+
+/** A rejected call (network error, timeout) becomes the plain network error, so the screen never stays on loading. */
+export const loadHome = (port: DepartmentsPort, id: DepartmentId): Promise<HomeAnswer> =>
+  port.home(id).catch((): HomeAnswer => ({ ok: false, code: 'network' }));
+
+/** Null means the list could not be read. */
+export const listDepartments = (port: DepartmentsPort): Promise<ReadonlyArray<DepartmentId> | null> =>
+  port.list().catch(() => null);
 
 type State = { kind: 'loading' } | { kind: 'ready'; home: DepartmentHome } | { kind: 'error'; code: string };
 
@@ -122,18 +129,26 @@ export function DepartmentsView(props: { port: DepartmentsPort; department?: Dep
   const [selected, setSelected] = useState<DepartmentId | null>(department ?? null);
   const [state, setState] = useState<State>({ kind: 'loading' });
   const [attempt, setAttempt] = useState(0);
+  const [listFailed, setListFailed] = useState(false);
+  const [listAttempt, setListAttempt] = useState(0);
 
   useEffect(() => {
     let live = true;
-    port.list().then((l) => { if (live) { setIds(l); setSelected((s) => s ?? l[0] ?? null); } });
+    setListFailed(false);
+    listDepartments(port).then((l) => {
+      if (!live) return;
+      if (l === null) { setListFailed(true); return; }
+      setIds(l);
+      setSelected((s) => s ?? l[0] ?? null);
+    });
     return () => { live = false; };
-  }, [port]);
+  }, [port, listAttempt]);
 
   useEffect(() => {
     if (!selected) return;
     let live = true; // a late answer for an earlier choice must not replace the current one
     setState({ kind: 'loading' });
-    port.home(selected).then((a) => { if (live) setState(a.ok ? { kind: 'ready', home: a.home } : { kind: 'error', code: a.code }); });
+    loadHome(port, selected).then((a) => { if (live) setState(a.ok ? { kind: 'ready', home: a.home } : { kind: 'error', code: a.code }); });
     return () => { live = false; };
   }, [port, selected, attempt]);
 
@@ -154,7 +169,12 @@ export function DepartmentsView(props: { port: DepartmentsPort; department?: Dep
   return (
     <section className={styles.page} aria-labelledby="departments-title">
       {notice ? <Alert tone="info" title={notice} /> : null}
-      {ids && ids.length === 0 ? (
+      {listFailed ? (
+        <Alert tone="danger" title={t('errors.title')}>
+          <p>{t('listError')}</p>
+          <Button variant="secondary" onClick={() => setListAttempt((n) => n + 1)}>{t('state.retry')}</Button>
+        </Alert>
+      ) : ids && ids.length === 0 ? (
         <Alert tone="info" title={t('empty')} />
       ) : (
         <>

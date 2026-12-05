@@ -4,10 +4,10 @@ import { renderToString } from 'react-dom/server';
 import { NextIntlClientProvider } from 'next-intl';
 import type { ReactElement } from 'react';
 import { messages } from '../i18n';
-import { DepartmentsMessages, DepartmentsView, HomeView } from '../components/departments/DepartmentsView';
+import { DepartmentsMessages, DepartmentsView, HomeView, listDepartments, loadHome } from '../components/departments/DepartmentsView';
 import { fakePort, fixtureHomes, INJECTION } from './fixture';
 import { departmentMessages } from './messages';
-import type { DepartmentHome, DepartmentId } from './types';
+import type { DepartmentHome, DepartmentId, DepartmentsPort } from './types';
 
 const keys = (o: unknown, p = ''): string[] =>
   Object.entries(o as Record<string, unknown>).flatMap(([k, v]) => (typeof v === 'object' && v !== null ? keys(v, `${p}${k}.`) : [`${p}${k}`]));
@@ -116,5 +116,31 @@ describe('department home screens', () => {
     expect(ar).toContain(departmentMessages.ar.state.loading);
     expect(ar.startsWith('<div dir="rtl"')).toBe(true);
     expect(render(<DepartmentsView port={fakePort()} department="inventory" />, 'en')).toContain(departmentMessages.en.names.inventory);
+  });
+});
+
+describe('record titles', () => {
+  it('use automatic direction (bdi), never a forced left-to-right', () => {
+    const out = render(<HomeView home={home('sales')} linkable={linkable} />, 'ar');
+    const first = home('sales').recent[0].title;
+    expect(out).toMatch(new RegExp(`<bdi>[^<]*${first.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`));
+    for (const m of out.matchAll(/<th scope="row"[^>]*>(.*?)<\/th>/g)) expect(m[1]).not.toContain('dir=');
+  });
+});
+
+describe('a failing port', () => {
+  const broken: DepartmentsPort = { list: () => Promise.reject(new Error('offline')), home: () => Promise.reject(new Error('offline')) };
+  it('turns a rejected home call into the network error answer instead of staying on loading', async () => {
+    expect(await loadHome(broken, 'sales')).toEqual({ ok: false, code: 'network' });
+  });
+  it('turns a rejected list into null so the screen can show an error with Retry', async () => {
+    expect(await listDepartments(broken)).toBeNull();
+    expect((await listDepartments(fakePort())) ?? []).not.toHaveLength(0);
+  });
+  it('has plain messages for both failures in both languages', () => {
+    for (const l of ['ar', 'en'] as const) {
+      expect(String(at(departmentMessages[l], 'errors.network')).length).toBeGreaterThan(10);
+      expect(String(at(departmentMessages[l], 'listError')).length).toBeGreaterThan(10);
+    }
   });
 });

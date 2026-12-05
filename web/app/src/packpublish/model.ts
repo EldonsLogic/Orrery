@@ -1,0 +1,106 @@
+import type { ListResult, PackPublishPort } from './port';
+import { SIGN_ROLES, type Me, type PackDraft, type SignRole } from './types';
+
+/** What the confirm step did. A success is its own kind, so an error code can never be mistaken for one. */
+export type PendingAction = { kind: 'sign'; role: SignRole } | { kind: 'publish' };
+export type Outcome = { kind: 'signed' } | { kind: 'published' } | { kind: 'error'; code: string };
+
+/** Runs one confirmed action through the port. Fails closed: only an explicit `ok: true` is a success; a refusal keeps
+ *  its code, anything else (a throw, a rejection, a malformed answer) is `unavailable`. */
+export async function performAction(port: PackPublishPort, draftId: string, action: PendingAction): Promise<Outcome> {
+  try {
+    const res = action.kind === 'sign' ? await port.signOff(draftId, action.role) : await port.publish(draftId);
+    if (res && res.ok === true) return { kind: action.kind === 'sign' ? 'signed' : 'published' };
+    if (res && res.ok === false && typeof res.code === 'string' && res.code) return { kind: 'error', code: res.code };
+  } catch {
+    /* falls through to unavailable */
+  }
+  return { kind: 'error', code: 'unavailable' };
+}
+
+type ConfirmDeps = {
+  port: PackPublishPort; draftId: string; pending: PendingAction | null; busy: boolean;
+  /** False once the screen was cleaned up: nothing is set and nothing is reloaded after that. */
+  isActive: () => boolean;
+  setBusy: (b: boolean) => void; setPending: (p: PendingAction | null) => void; setOutcome: (o: Outcome) => void;
+  onDone: () => void;
+};
+
+/** What the confirm button does. A refusal clears the pending action and skips the success reload; a confirm that
+ *  finishes after cleanup changes nothing and reloads nothing. */
+export async function runConfirm(d: ConfirmDeps): Promise<void> {
+  if (!d.pending || d.busy) return;
+  d.setBusy(true);
+  const result = await performAction(d.port, d.draftId, d.pending);
+  if (!d.isActive()) return;
+  d.setBusy(false);
+  d.setPending(null);
+  d.setOutcome(result);
+  if (result.kind !== 'error') d.onDone();
+}
+
+/** Loads the list. Only the newest call may deliver, none after `stop`, and none starts after `stop`. */
+export function createReloader(list: () => Promise<ListResult>, deliver: (r: ListResult) => void) {
+  let latest = 0;
+  let active = false;
+  const reload = () => {
+    if (!active) return;
+    const mine = ++latest;
+    const give = (r: ListResult) => { if (active && mine === latest) deliver(r); };
+    list().then(give).catch(() => give({ ok: false, code: 'unavailable' }));
+  };
+  return {
+    reload,
+    start: () => { active = true; reload(); },
+    stop: () => { active = false; latest += 1; },
+  };
+}
+
+/** The message key for an error code: the code itself when the messages have a sentence for it, else `other`. */
+export const outcomeMessageKey = (code: string, errors: Record<string, string>): string =>
+  Object.prototype.hasOwnProperty.call(errors, code) && code !== 'other' && /^(PP-\d+|unavailable)$/.test(code) ? code : 'other';
+
+export const stageIcon = (s: 'published' | 'ready' | 'needs_one' | 'needs_two'): string =>
+  s === 'published' ? '✓' : s === 'ready' ? '●' : s === 'needs_one' ? '◐' : '○';
+
+export type SlotWhy = 'signed' | 'published' | 'not_your_role' | 'same_person';
+export type Slot = { role: SignRole; signedBy: string | null; signedAt: string | null; canSign: boolean; why: SlotWhy | null };
+
+/** One slot per required sign-off. canSign mirrors the server's visible rules; the server still decides. Deny by default. */
+export function slots(draft: PackDraft, me: Me): Slot[] {
+  return SIGN_ROLES.map((role) => {
+    const done = draft.signOffs.find((s) => s.role === role);
+    const base = { role, signedBy: done?.signerName ?? null, signedAt: done?.signedAt ?? null };
+    if (done) return { ...base, canSign: false, why: 'signed' as const };
+    if (draft.status !== 'draft') return { ...base, canSign: false, why: 'published' as const };
+    if (!me.roles.includes(role)) return { ...base, canSign: false, why: 'not_your_role' as const };
+    if (draft.signOffs.some((s) => s.signerId === me.staffId)) return { ...base, canSign: false, why: 'same_person' as const };
+    return { ...base, canSign: true, why: null };
+  });
+}
+
+export type PublishWhy = 'published' | 'missing_signoff' | 'same_person' | 'not_signer';
+export type PublishState = { enabled: true } | { enabled: false; reason: PublishWhy };
+
+/** Publish is offered only when both roles signed, by two different people, and the user is one of the signers
+ *  (the server requires the publishing actor to be one of the two). */
+export function publishState(draft: PackDraft, me: Me): PublishState {
+  if (draft.status !== 'draft') return { enabled: false, reason: 'published' };
+  const roles = draft.signOffs.map((s) => s.role).sort().join();
+  if (draft.signOffs.length !== 2 || roles !== [...SIGN_ROLES].sort().join()) return { enabled: false, reason: 'missing_signoff' };
+  if (draft.signOffs[0].signerId === draft.signOffs[1].signerId) return { enabled: false, reason: 'same_person' };
+  if (!draft.signOffs.some((s) => s.signerId === me.staffId)) return { enabled: false, reason: 'not_signer' };
+  return { enabled: true };
+}
+
+export type DraftStage = 'published' | 'ready' | 'needs_one' | 'needs_two';
+export const stageOf = (d: PackDraft): DraftStage =>
+  d.status === 'published' ? 'published' : d.signOffs.length >= 2 ? 'ready' : d.signOffs.length === 1 ? 'needs_one' : 'needs_two';
+
+export const stageTone = (s: DraftStage): 'success' | 'warning' | 'neutral' =>
+  s === 'published' ? 'success' : s === 'ready' ? 'warning' : 'neutral';
+
+export const countClasses = (d: PackDraft) => ({
+  statutory: d.changes.filter((c) => c.class === 'statutory').length,
+  productChoice: d.changes.filter((c) => c.class === 'product_choice').length,
+});

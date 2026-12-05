@@ -13,6 +13,9 @@ Wrote the changes from Eldon's line-by-line review of #479 (items 5, 6, 7, 17, 2
 - docs/security/regional-role-assignment-store-security-review.md: verdict says a different-model re-read of the later text is still owed (item 27).
 - docs/log/2026-12-04-eldon-claude-code-sec-024-479-round1-fixes.md: Summary and Files touched filled (item 30; that log is not on main).
 
+## Advisor follow-ups
+- Every fence goes through `bump_epoch` (new epoch per episode, so old founder evidence cannot lift a later fence; the section 6 engine-removal fence is now defined); the per-member signed set covers the `member_binding` row; `deprovision_tenant` checks the requester is a human Owner in the effective set.
+
 ## Decisions
 - None new; the review's recommended options are applied.
 

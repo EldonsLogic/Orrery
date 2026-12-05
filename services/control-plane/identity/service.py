@@ -341,7 +341,7 @@ class IdentityService:
             raise IdentityError("IDN-071", "service_role_not_allowed")
         return names
 
-    def verify_staff_token(self, token) -> AccessClaims:
+    def _verify_staff_any(self, token) -> AccessClaims:
         """Any staff-realm token, human or service. Gateway routes use
         `verify_staff_human_token`; services use `verify_service_token`."""
         with self.decision("token.verify", Realm.STAFF, None, None) as ctx:
@@ -361,7 +361,7 @@ class IdentityService:
     def verify_staff_human_token(self, token) -> AccessClaims:
         """What the gateway uses by default for staff routes: a verified staff token
         whose kind is human. A service token is refused here (IDN-070)."""
-        claims = self.verify_staff_token(token)
+        claims = self._verify_staff_any(token)
         if claims.kind is not PrincipalKind.HUMAN:
             with self.decision("token.verify", Realm.STAFF, claims.subject, None,
                                "service token on a human route"):
@@ -371,7 +371,7 @@ class IdentityService:
     def verify_service_token(self, token) -> AccessClaims:
         """For service-to-service calls only: a verified staff token whose kind is
         service. A human token is refused (IDN-070)."""
-        claims = self.verify_staff_token(token)
+        claims = self._verify_staff_any(token)
         if claims.kind is not PrincipalKind.SERVICE:
             with self.decision("token.verify", Realm.STAFF, claims.subject, None,
                                "human token on a service route"):
@@ -451,6 +451,11 @@ class IdentityService:
                     raise IdentityError("IDN-071", "approver_is_requester")
                 if caller.subject in (change.staff_a, change.staff_b):
                     raise IdentityError("IDN-071", "approver_is_target")
+                # An account of the same person (linked, either direction) is not a
+                # second approver: not for the requester, not for either party.
+                if any(self._same_person(caller.subject, other) for other in
+                       (change.requested_by, change.staff_a, change.staff_b)):
+                    raise IdentityError("IDN-071", "approver_linked_to_party")
                 self._validate_change(change.action, change.staff_a, change.staff_b,
                                       change.flag, change.requested_by)
                 if (change.action == "founder" and self.repo.any_founder_ever()
@@ -479,6 +484,11 @@ class IdentityService:
                     raise IdentityError("IDN-073")
             self._notify(done, "applied")
 
+    def _same_person(self, x, y) -> bool:
+        sx, sy = self.repo.get_staff(x), self.repo.get_staff(y) if y else None
+        return bool(sx is not None and sy is not None
+                    and (y in sx.linked_staff_ids or x in sy.linked_staff_ids))
+
     def _apply_change(self, c: StaffChange) -> None:
         a = self.repo.get_staff(c.staff_a)
         if c.action == "founder":
@@ -501,7 +511,8 @@ class IdentityService:
             if staff is None:
                 raise IdentityError("IDN-010")
             if (not isinstance(flag, bool) or staff_a == requester
-                    or staff.kind is not PrincipalKind.HUMAN):
+                    or staff.kind is not PrincipalKind.HUMAN
+                    or (flag is True and not staff.active)):
                 raise IdentityError("IDN-071", "founder_target_not_allowed")
             if flag is False and staff.founder and self._founder_ids() == (staff_a,):
                 raise IdentityError("IDN-071", "last_founder")

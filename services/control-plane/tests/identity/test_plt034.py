@@ -106,7 +106,7 @@ def test_service_token_flow(w):
                                                   auth_time=w.clock())) == "IDN-070"
     pair = w.idn.issue_service_token("svc-1", workload=workload(w=w), auth_time=w.clock())
     assert pair.refresh_token is None
-    c = w.idn.verify_staff_token(pair.access_token)
+    c = w.idn.verify_service_token(pair.access_token)
     assert c.kind is PrincipalKind.SERVICE and c.mfa_satisfied is False
     # never a human decision, never a step-up, never support grants
     assert code(lambda: w.idn.require_human(c)) == "IDN-070"
@@ -149,7 +149,7 @@ def test_service_token_dies_when_staff_kind_changes(w):
     tok = w.idn.issue_service_token("svc-1", workload=workload(w=w), auth_time=w.clock())
     w.repo.put_staff_audited(dataclasses.replace(w.repo.get_staff("svc-1"),
                                                  kind=PrincipalKind.HUMAN), AUDITED)
-    assert code(lambda: w.idn.verify_staff_token(tok.access_token)) == "IDN-070"
+    assert code(lambda: w.idn.verify_staff_human_token(tok.access_token)) == "IDN-070"
 
 
 def test_gateway_and_service_verify_split(w):
@@ -291,7 +291,7 @@ def test_customer_and_service_cannot_change_staff(w):
     admin_world(w)
     assert code(lambda: w.idn.request_staff_link(w.claims("p-owner"), "s-2", "s-3")) == "IDN-006"
     service(w)
-    svc = w.idn.verify_staff_token(
+    svc = w.idn.verify_service_token(
         w.idn.issue_service_token("svc-1", workload=workload(w=w), auth_time=w.clock()).access_token)
     assert code(lambda: w.idn.request_staff_link(svc, "s-2", "s-3")) == "IDN-070"
     assert code(lambda: w.idn.approve_staff_change(svc, "x")) == "IDN-070"
@@ -314,7 +314,7 @@ def test_set_founder_needs_approval_and_notifies_founders(w):
     assert code(lambda: w.idn.request_founder_change(admin, "s-2", "yes")) == "IDN-071"
     service(w)
     assert code(lambda: w.idn.request_founder_change(admin, "svc-1", True)) == "IDN-071"
-    w.repo.put_staff(dataclasses.replace(w.repo.get_staff("s-2"), active=False))
+    w.repo.put_staff_audited(dataclasses.replace(w.repo.get_staff("s-2"), active=False), AUDITED)
     assert not w.idn.is_founder("s-2")
     assert not w.idn.is_founder("unknown")
 
@@ -484,7 +484,7 @@ def test_service_token_expiry_is_capped_by_the_workload_credential(w):
     pair = w.idn.issue_service_token("svc-1", workload=workload(ttl=60, w=w),
                                      auth_time=w.clock())
     assert pair.expires_at <= w.clock() + 60
-    c = w.idn.verify_staff_token(pair.access_token)
+    c = w.idn.verify_service_token(pair.access_token)
     assert c.expires_at <= w.clock() + 60
 
 
@@ -493,7 +493,7 @@ def test_inactive_sole_founder_does_not_reopen_bootstrap(w):
     admin = admin_world(w)
     cid = w.idn.request_founder_change(admin, "s-2", True)
     w.idn.approve_staff_change(second_admin(w), cid)  # true bootstrap: no founder ever existed
-    w.repo.put_staff(dataclasses.replace(w.repo.get_staff("s-2"), active=False))
+    w.repo.put_staff_audited(dataclasses.replace(w.repo.get_staff("s-2"), active=False), AUDITED)
     assert w.repo.founder_ids() == ()
     cid = w.idn.request_founder_change(admin, "s-3", True)
     assert code(lambda: w.idn.approve_staff_change(second_admin(w), cid)) == "IDN-071"
@@ -590,3 +590,86 @@ def test_concurrent_unfounds_never_leave_zero_founders(w):
     [t.start() for t in ts]
     [t.join() for t in ts]
     assert len(w.repo.founder_ids()) == 1 and results.count("ok") == 1
+
+
+# -- review fixes: linked approvers, direct field changes, service tokens at support ---
+def _same_person(w, a, b):
+    """Link two staff accounts directly in the store (test setup only)."""
+    w.repo.put_staff_pair(
+        dataclasses.replace(w.repo.get_staff(a), linked_staff_ids=frozenset({b})),
+        dataclasses.replace(w.repo.get_staff(b), linked_staff_ids=frozenset({a})))
+
+
+def _third_admin(w):
+    staff(w, "s-admin3")
+    w.idn.staff_roles = Roles({"s-admin": frozenset({"platform_admin"}),
+                               "s-admin2": frozenset({"platform_admin"}),
+                               "s-admin3": frozenset({"platform_admin"})})
+    return w.staff_claims("s-admin3")
+
+
+def test_approver_linked_to_requester_is_refused_unlinked_accepted(w):
+    admin = admin_world(w)
+    third = _third_admin(w)
+    _same_person(w, "s-admin", "s-admin2")
+    cid = w.idn.request_staff_link(admin, "s-2", "s-3")
+    assert code(lambda: w.idn.approve_staff_change(second_admin(w), cid)) == "IDN-071"
+    w.idn.approve_staff_change(third, cid)
+    assert w.idn.linked_staff_ids("s-2") == frozenset({"s-3"})
+
+
+def test_approver_linked_to_a_party_is_refused(w):
+    admin = admin_world(w)
+    third = _third_admin(w)
+    _same_person(w, "s-3", "s-admin2")
+    cid = w.idn.request_staff_link(admin, "s-2", "s-3")
+    assert code(lambda: w.idn.approve_staff_change(second_admin(w), cid)) == "IDN-071"
+    w.idn.approve_staff_change(third, cid)
+
+
+def test_founder_bootstrap_refuses_linked_approver(w):
+    admin = admin_world(w)
+    third = _third_admin(w)
+    _same_person(w, "s-admin", "s-admin2")
+    assert not w.repo.any_founder_ever()
+    cid = w.idn.request_founder_change(admin, "s-2", True)
+    assert code(lambda: w.idn.approve_staff_change(second_admin(w), cid)) == "IDN-071"
+    assert not w.idn.is_founder("s-2")
+    w.idn.approve_staff_change(third, cid)
+    assert w.idn.is_founder("s-2")
+
+
+def test_put_staff_refuses_direct_link_and_active_changes(w):
+    staff(w, "s-2")
+    staff(w, "s-3")
+    cur = w.repo.get_staff("s-2")
+    for changed in (dataclasses.replace(cur, linked_staff_ids=frozenset({"s-3"})),
+                    dataclasses.replace(cur, active=False)):
+        assert code(lambda: w.repo.put_staff(changed)) == "IDN-071"
+    assert code(lambda: w.repo.put_staff_pair(
+        dataclasses.replace(cur, active=False), w.repo.get_staff("s-3"))) == "IDN-071"
+    assert code(lambda: w.repo.put_staff(
+        StaffIdentity("s-new", "x", linked_staff_ids=frozenset({"s-3"})))) == "IDN-071"
+    assert w.repo.get_staff("s-2") == cur
+
+
+def test_inactive_founder_cannot_be_reactivated_or_made_founder_directly(w):
+    staff(w, "s-2")
+    w.repo.put_staff_audited(dataclasses.replace(w.repo.get_staff("s-2"), founder=True), AUDITED)
+    w.repo.put_staff_audited(dataclasses.replace(w.repo.get_staff("s-2"), active=False), AUDITED)
+    off = w.repo.get_staff("s-2")
+    assert code(lambda: w.repo.put_staff(dataclasses.replace(off, active=True))) == "IDN-071"
+    staff(w, "s-3", active=False)
+    assert code(lambda: w.repo.put_staff_audited(
+        dataclasses.replace(w.repo.get_staff("s-3"), founder=True), AUDITED)) == "IDN-071"
+    assert not w.repo.get_staff("s-3").founder
+
+
+def test_support_entry_points_refuse_a_service_token(w):
+    service(w)
+    svc = w.idn.verify_service_token(
+        w.idn.issue_service_token("svc-1", workload=workload(w=w), auth_time=w.clock()).access_token)
+    assert not hasattr(w.idn, "verify_staff_token")
+    assert code(lambda: w.support.request(svc, "t-a", "why", frozenset({"read:invoices"}),
+                                          60)) == "IDN-070"
+    assert code(lambda: w.support.check_access(svc, "g", "t-a", "read:invoices")) == "IDN-070"

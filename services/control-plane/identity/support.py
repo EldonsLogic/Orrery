@@ -34,7 +34,7 @@ class SupportGrantService:
         self.idn = identity
 
     def _live_staff(self, claims) -> AccessClaims:
-        """Re-check the staff identity on every call, even after verify_staff_token:
+        """Re-check the staff identity on every call, even after verify_staff_human_token:
         active, current session version, MFA."""
         claims = _staff_claims(claims, self.idn.now())
         staff = self.idn.repo.get_staff(claims.subject)
@@ -137,7 +137,7 @@ class SupportGrantService:
 
     def check_access(self, staff: AccessClaims, grant_id: str, tenant_id: str,
                      scope_item: str) -> SupportGrant:
-        """Call on every staff request to tenant data, after verify_staff_token."""
+        """Call on every staff request to tenant data, after verify_staff_human_token."""
         with self.idn.decision("support.access", Realm.STAFF, None, tenant_id,
                                grant_id) as ctx:
             staff = self._live_staff(staff)

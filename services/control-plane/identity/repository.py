@@ -55,25 +55,30 @@ class Repository(ABC):
 
     def put_staff(self, staff: StaffIdentity) -> None:
         """Create a staff record, or change an existing one except `kind` and
-        `founder` and `workload_id`, which only `put_staff_audited` may change. A new record may not
-        start as founder."""
+        `founder`, `workload_id`, `active` and `linked_staff_ids`, which only
+        `put_staff_audited` (or the two-person link flow) may change. A new record may
+        not start as founder or with links."""
         cur = self.get_staff(staff.staff_id)
-        if (cur is None and staff.founder) or (
+        if (cur is None and (staff.founder or staff.linked_staff_ids)) or (
                 cur is not None and (cur.kind is not staff.kind or cur.founder != staff.founder
-                or cur.workload_id != staff.workload_id)):
+                or cur.workload_id != staff.workload_id or cur.active != staff.active
+                or cur.linked_staff_ids != staff.linked_staff_ids)):
             raise IdentityError("IDN-071", "repository_restricted_field")
         self._store_staff(staff)
 
     def put_staff_audited(self, staff: StaffIdentity, authority) -> None:
         if authority is not AUDITED:
             raise IdentityError("IDN-071", "repository_restricted_field")
+        cur = self.get_staff(staff.staff_id)
+        if staff.founder and not staff.active and (cur is None or not cur.founder):
+            raise IdentityError("IDN-071", "inactive_founder")  # no founder flag on an inactive row
         self._store_staff(staff)
 
     def put_staff_pair(self, first: StaffIdentity, second: StaffIdentity) -> None:
         for new in (first, second):
             cur = self.get_staff(new.staff_id)
             if (cur is None or cur.kind is not new.kind or cur.founder != new.founder
-                    or cur.workload_id != new.workload_id):
+                    or cur.workload_id != new.workload_id or cur.active != new.active):
                 raise IdentityError("IDN-071", "repository_restricted_field")
         self._store_staff_pair(first, second)
 

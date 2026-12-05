@@ -76,7 +76,7 @@ def test_cross_realm_rejected_even_with_shared_key(w):
 
 def test_customer_token_not_accepted_as_staff(w):
     tok = w.login("p-owner").access_token
-    assert code(lambda: w.idn.verify_staff_token(tok)) == "IDN-002"
+    assert code(lambda: w.idn.verify_staff_human_token(tok)) == "IDN-002"
 
 
 def test_unknown_realm_rejected(w):

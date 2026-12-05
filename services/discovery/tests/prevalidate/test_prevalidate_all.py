@@ -448,4 +448,5 @@ def test_review464_round4_stock_evidence_is_bounded_per_finding():
     for x in f:
         assert len(x["related_rows"]) == checks.MAX_STOCK_EVIDENCE
         assert x["params"]["related_omitted"] == n - checks.MAX_STOCK_EVIDENCE
-        assert x["related_rows"][-1]["row"] == n  # the latest receipts are the ones kept
+        kept = set(range(n - checks.MAX_STOCK_EVIDENCE + 1, n + 1))  # the latest receipts are the ones kept
+        assert {p["row"] for p in x["related_rows"]} == kept

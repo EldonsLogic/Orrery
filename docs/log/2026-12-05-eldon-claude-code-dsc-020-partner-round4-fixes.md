@@ -11,7 +11,7 @@ Fixes for the partner's round-4 review of #464 (findings 2, 3 and 4), found open
 ## Files touched
 - services/discovery/prevalidate/checks.py: `check_stock` flags stock-out rows only; `excluded_rows` counts only excluded receipts dated on or before the shortfall (or undated); `MAX_STOCK_EVIDENCE` (20) latest receipts per finding, `related_omitted` counts the rest.
 - services/discovery/prevalidate/report.py: docstring follows.
-- services/discovery/tests/prevalidate/test_prevalidate_all.py: receipt under a deficit not flagged; excluded issue and later held receipt do not downgrade; bounded evidence.
+- services/discovery/tests/prevalidate/test_prevalidate_all.py: receipt under a deficit not flagged; excluded issue and later held receipt do not downgrade; bounded evidence (asserts the exact kept set of the latest receipts).
 - services/discovery/gap_analysis/tests/test_gap_to_requests_e2e.py: kinds missing before #505 are xfail, not skipped; once any new kind is in `pipeline.KINDS`, a missing kind fails; vat, payroll and wps must be refused CRQ-001, integration and platform refused CRQ-018.
 
 ## Decisions

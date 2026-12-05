@@ -119,8 +119,8 @@ def test_a_block_that_names_no_item_stays_bs_006():
     assert code(w.live) == "BS-006" and w.state() == "simulated"
 
 
-@pytest.mark.parametrize("bad", ("vat:vat.sa", ("vat:vat.sa",), [None], [1], [""], ["vat sa"], ["<b>x</b>"],
-                                 ["x" * 81], ["vat:vat.sa", "vat:vat.sa"], [f"vat:v{i}" for i in range(201)]))
+@pytest.mark.parametrize("bad", ("vat:vat.sa", ("vat:vat.sa",), [None], [1],
+                                 ["vat:vat.sa", "vat:vat.sa"], [f"vat:v{i}" for i in range(201)]))
 def test_malformed_uncovered_items_fail_closed(bad):
     w = at_cutover(blocks=True)
     w.oa.uncovered_items = bad
@@ -141,7 +141,37 @@ def test_items_named_while_nothing_blocks_is_a_contradiction_and_fails_closed():
 @pytest.mark.parametrize("items", (["vat:" + "x" * 120], [f"vat:v{i}" for i in range(201)], [None]))
 def test_items_the_machine_cannot_name_never_close_the_earlier_gates(items):
     w = at_cutover(blocks=True, items=items)           # long ids or too many: earlier gates open, go-live refused
-    assert w.state() == "simulated" and "cutover" in str(w.status()) and code(w.live) == "BS-006"
+    assert w.state() == "simulated" and "cutover" in str(w.status()) and code(w.live) in ("BS-006", "BS-018")
+
+
+@pytest.mark.parametrize("items,named", (
+    (["vat:vat.sa", "component:" + "x" * 150], ("vat:vat.sa",)),          # long ref: the other id is still named
+    (["component:Café ledger 1", "vat:vat.sa", "wps:a/b"], ("vat:vat.sa",)),  # characters outside the id set
+    (["component:<b>x</b>"], ()), (["x" * 81], ()), ([""], ())))
+def test_one_unnameable_id_is_bs_018_partial_not_bs_006(items, named):
+    w = at_cutover(blocks=True, items=items)
+    e = err(w.live)
+    assert e.code == "BS-018" and e.detail == "blocks_production_partial" and e.items == named
+    assert all(i not in str(e) for i in items if i) and w.state() == "simulated"
+
+
+@pytest.mark.parametrize("bad", ([None], [1], ["vat:vat.sa", None], [f"vat:v{i}" for i in range(201)]))
+def test_wrong_types_and_too_many_stay_bs_006(bad):
+    assert code(at_cutover(blocks=True, items=bad).live) == "BS-006"
+
+
+def test_a_real_gap_report_with_a_long_odd_id_goes_through_the_port_to_bs_018():
+    """The ids come from `owner_approval.sections.uncovered_items` over a report shaped as `analyse` builds it
+    (`f"{kind}:{ref}"`, ref a Blueprint component id up to 200 characters, no character rule)."""
+    import sys
+    sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "discovery"))
+    from owner_approval.sections import uncovered_items
+    ref = "ledger café " + "z" * 188
+    gap = {"requirements": [{"id": "vat:vat.sa", "status": "uncovered"}, {"id": f"component:{ref}", "status": "not_analysed"},
+                            {"id": "wps:wps.sa", "status": "covered"}]}
+    w = at_cutover(blocks=True, items=uncovered_items(gap))
+    e = err(w.live)
+    assert e.code == "BS-018" and e.items == ("vat:vat.sa",) and e.detail == "blocks_production_partial"
 
 
 def test_a_missing_uncovered_items_key_fails_closed():

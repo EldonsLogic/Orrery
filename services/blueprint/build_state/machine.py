@@ -480,14 +480,19 @@ class BuildStateMachine:
             raise BuildStateError("BS-006", "owner_approval")
         if not production:
             return                       # earlier gates stay open while an item blocks production (BPL-071)
-        items = ev["uncoveredItems"]     # BPL-074: ids only, unique, bounded; named items while nothing blocks is a contradiction
-        if type(items) is not list or len(items) > MAX_UNCOVERED or not all(ID_RE_OK(i) for i in items) \
+        items = ev["uncoveredItems"]     # BPL-074: a list of unique strings, bounded; named items while nothing blocks is a contradiction
+        if type(items) is not list or len(items) > MAX_UNCOVERED or not all(type(i) is str for i in items) \
                 or len(set(items)) != len(items) or (items and ev["blocksProduction"] is not True):
             raise BuildStateError("BS-006", "owner_approval")
         if ev["blocksProduction"] is not False:
             if not items:                # blocked but nothing named (the gap report cannot be read): evidence, fail closed
                 raise BuildStateError("BS-006", "blocks_production")
-            raise BuildStateError("BS-018", "blocks_production", tuple(items))
+            nameable = tuple(i for i in items if ID_RE_OK(i))
+            # Real gap ids are `kind:ref` with a free-form ref up to 200 characters; one the machine cannot name must
+            # not turn the answer into "evidence invalid". It is still refused (BS-018), naming the ids it can and a
+            # distinct detail so support can tell it from tampering. The ids that cannot be named are never echoed.
+            raise BuildStateError("BS-018", "blocks_production" if len(nameable) == len(items)
+                                  else "blocks_production_partial", nameable)
 
     def _upstream(self, t, bp, b, content, dg, through, production=False):
         """Re-derive every approval below `through` that the current state implies (owner, team review). `production`:

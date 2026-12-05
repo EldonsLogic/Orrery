@@ -12,7 +12,8 @@ Contract for every implementation:
   prefixed by its byte length as 8 bytes big-endian; domain `seshna.audit.v1`; tenant_id and payload_json
   UTF-8; seq as ASCII decimal; prev_hash as 64 lowercase hex. `payload_json` is Python
   `json.dumps(sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)`: keys sorted by
-  code point, no whitespace, non-ASCII kept as UTF-8, floats in Python `repr` form. This is not RFC 8785
+  code point, no whitespace, non-ASCII kept as UTF-8. Floats, finite or not, are refused (ADR-0092 2.2): amounts are decimal strings or integer
+  minor units. This is not RFC 8785
   (JCS). `conformance.KNOWN_ANSWERS` pins the bytes; an off-box verifier must reproduce them.
 - Head anchor. The store keeps the tenant's count and head hash apart from the event rows, so removing the
   newest event (which the chain alone cannot show) also fails verification.
@@ -31,7 +32,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import math
 import re
 from dataclasses import dataclass
 from typing import Any, Mapping, Optional, Protocol, Sequence
@@ -104,10 +104,8 @@ def _check_json(value: Any, depth: int = 0) -> None:
         if value.bit_length() > MAX_INT_BITS:
             raise AuditInputError("payload holds an integer that is too large")
         return
-    if type(value) is float:
-        if not math.isfinite(value):
-            raise AuditInputError("payload holds a non-finite number")
-        return
+    if isinstance(value, float):  # also float subclasses; ADR-0092 2.2: finite or not, never accepted
+        raise AuditInputError("payload holds a float; write amounts as decimal strings or integer minor units")
     if type(value) in (list, tuple):
         for item in value:
             _check_json(item, depth + 1)

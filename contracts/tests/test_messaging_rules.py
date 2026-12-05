@@ -9,7 +9,7 @@ Run: python3 -m pytest contracts/tests -q
 """
 import pytest
 
-from test_messaging_contracts import (C, CONTACT_REVOKE, DOC, GRANT, REGRANT, SCHEMA, STOP, V, chain_refusal, load,
+from test_messaging_contracts import (C, CONTACT_REVOKE, DOC, GRANT, REGRANT, SCHEMA, STOP, V, chain_refusal, instant, load,
                                       sha, standing_revoke, tenant_grant)
 
 RULES = " ".join(SCHEMA["x-validator-rules"])
@@ -319,7 +319,8 @@ def capability_refusal(cap, open_legal=("LEG-003", "LEG-012")):
 
 
 def test_production_needs_legal_clearance_ref_and_stays_held():
-    prod = {**CAP, "sandbox": False, "siteClass": "production"}
+    prod = {**CAP, "sandbox": False, "siteClass": "production",
+            "credentialCheck": {**CAP["credentialCheck"], "accountClass": "live"}}
     assert capability_refusal(prod) == "schema"
     assert capability_refusal({**prod, "legalClearanceRef": "lgc_t_demo_wa_1"}) == "production hold"
     assert capability_refusal(CAP) is None
@@ -340,8 +341,8 @@ def sms_inbound(received_at):
 # H1: a live account cannot be declared in a sandbox site, so it cannot skip the production hold.
 def test_h1_live_account_in_sandbox_site_is_refused():
     assert not V.is_valid({**CAP, "sandbox": False})
-    assert capability_refusal({**CAP, "sandbox": False, "siteClass": "production",
-                               "legalClearanceRef": "lgc_t_demo_wa_1"}) == "production hold"
+    assert capability_refusal({**CAP, "sandbox": False, "siteClass": "production", "legalClearanceRef": "lgc_t_demo_wa_1",
+                               "credentialCheck": {**CAP["credentialCheck"], "accountClass": "live"}}) == "production hold"
     assert "siteClass sandbox has sandbox true" in RULES
 
 
@@ -419,3 +420,238 @@ def test_low8_low9_meta_fixed_values_and_status_timestamps():
     sms = {**STATUS, "channel": "sms", "channelAccountRef": "ca_sms_test_1",
            "webhook": {**STATUS["webhook"], "verification": "provider_signature", "providerTimestampRaw": None}}
     assert V.is_valid(sms)
+
+
+# Review at a4fae58e (round 2, findings 2 to 10 and the new Medium).
+MSGR_CAP = load(C / "examples/connector-messaging-capability-messenger.json")
+CHECK_MAX_AGE_HOURS = SCHEMA["$defs"]["capability"]["properties"]["credentialCheck"]["properties"]["maxAgeHours"]["const"]
+
+
+def credential_refusal(cap, store, now, tenant_supplied=False):
+    """High 2 reference: the platform reads the provider account behind tokenRef itself (store maps tokenRef to the
+    secret-store version and the account the provider reports for it, or None when the adapter cannot read the
+    class) and compares it with the capability's platform-written credentialCheck."""
+    if tenant_supplied:
+        return "credentialCheck is platform-written"
+    if not V.is_valid(cap):
+        return "schema"
+    seen = store.get(cap["tokenRef"])
+    chk = cap["credentialCheck"]
+    if seen is None or seen["accountClass"] is None:
+        return "MSG-016"  # the adapter cannot tell test from live: fail closed
+    if seen["tokenVersion"] != chk["tokenVersion"]:
+        return "token rotated: re-check"
+    if (seen["providerAccountId"], seen["accountClass"]) != (chk["providerAccountId"], chk["accountClass"]):
+        return "MSG-016"
+    if (instant(now) - instant(chk["checkedAt"])).total_seconds() > CHECK_MAX_AGE_HOURS * 3600:
+        return "check too old: re-check"
+    return None
+
+
+def provider_view(cap, **kw):
+    chk = cap["credentialCheck"]
+    return {cap["tokenRef"]: {"tokenVersion": chk["tokenVersion"], "providerAccountId": chk["providerAccountId"],
+                              "accountClass": chk["accountClass"], **kw}}
+
+
+NOW = "2026-01-01T12:00:00Z"
+
+
+@pytest.mark.parametrize("cap,store,now,tenant,reason", [
+    (CAP, provider_view(CAP), NOW, False, None),
+    (CAP, provider_view(CAP, accountClass="live"), NOW, False, "MSG-016"),  # live credential on a sandbox capability
+    (CAP, provider_view(CAP, providerAccountId="999000111"), NOW, False, "MSG-016"),
+    (CAP, provider_view(CAP, accountClass=None), NOW, False, "MSG-016"),
+    (CAP, {}, NOW, False, "MSG-016"),
+    (CAP, provider_view(CAP, tokenVersion="v9"), NOW, False, "token rotated: re-check"),
+    (CAP, provider_view(CAP), "2026-01-03T12:00:00Z", False, "check too old: re-check"),
+    (CAP, provider_view(CAP), NOW, True, "credentialCheck is platform-written"),
+    ({**CAP, "credentialCheck": {**CAP["credentialCheck"], "accountClass": "live"}}, provider_view(CAP), NOW, False, "schema"),
+    ({**CAP, "credentialCheck": {**CAP["credentialCheck"], "accountClass": "unknown"}}, provider_view(CAP), NOW, False, "schema"),
+    ({k: v for k, v in CAP.items() if k != "credentialCheck"}, provider_view(CAP), NOW, False, "schema"),
+])
+def test_r2_high2_sandbox_credentials_resolve_to_a_test_account(cap, store, now, tenant, reason):
+    assert credential_refusal(cap, store, now, tenant) == reason
+
+
+def inbound_account_refusal(cap, payload_account_id):
+    return None if payload_account_id == cap["credentialCheck"]["providerAccountId"] else "MSG-016"
+
+
+def test_r2_high2_inbound_from_another_account_is_dropped_and_rules_recorded():
+    assert inbound_account_refusal(CAP, CAP["credentialCheck"]["providerAccountId"]) is None
+    assert inbound_account_refusal(CAP, "999000111") == "MSG-016"
+    assert "credentialCheck is written only by platform code" in RULES
+    assert "`MSG-016`" in DOC and "UNVERIFIED" in DOC.split("## 12. Sandbox rules", 1)[1]
+
+
+# Medium 3: a send without a conversation is still bound to its capability's channel.
+def capability_binding_refusal(send, cap):
+    if send["channelAccountRef"] != cap["channelAccountRef"] or send["sandbox"] != cap["sandbox"]:
+        return "sender or sandbox mismatch"
+    if send["channel"] != cap["channel"]:
+        return "channel is not the capability's"
+    return None
+
+
+@pytest.mark.parametrize("send,cap,reason", [
+    (MKT, CAP, None),
+    ({**MKT, "channel": "messenger"}, CAP, "channel is not the capability's"),
+    ({**MKT, "channelAccountRef": MSGR_CAP["channelAccountRef"]}, MSGR_CAP, "channel is not the capability's"),
+])
+def test_r2_m3_template_send_channel_equals_capability_channel(send, cap, reason):
+    assert V.is_valid(send)
+    assert capability_binding_refusal(send, cap) == reason
+    assert "channel equals the channel of that capability" in RULES
+
+
+# Medium 4: a cross-channel marketing revoke does not block a service reply; a revoke covering utility does.
+def reply_blocked(send, records):
+    keys = {(r["tenantId"], r["contactRef"], r["channel"], r["country"], r["purpose"]) for r in records}
+    for key in keys:
+        if key[:3] != (send["tenantId"], send["contactRef"], send["channel"]) or key[4] != "utility":
+            continue
+        if standing_revoke([r for r in records if (r["tenantId"], r["contactRef"], r["channel"], r["country"],
+                                                    r["purpose"]) == key]) is not None:
+            return "MSG-006"
+    return None
+
+
+def test_r2_m4_session_reply_blocked_only_by_a_revoke_covering_utility():
+    reply = {**DRAFT, "contactRef": "ct_0044"}  # a WhatsApp reply to the contact of the cross-channel copy
+    assert V.is_valid(reply)
+    copy = {**CROSS_STOP, "consentId": "cns_0044_wa_mkt_r1", "channel": "whatsapp", "supersedes": None,
+            "evidenceHash": sha("sms stop copied onto whatsapp marketing")}  # an SMS STOP's marketing copy
+    assert V.is_valid(copy)
+    assert reply_blocked(reply, [copy]) is None
+    own = {**copy, "consentId": "cns_0044_wa_utl_r1", "purpose": "utility", "evidenceHash": sha("own stop utility")}
+    assert reply_blocked(reply, [copy, own]) == "MSG-006"
+    assert "standing contact or provider revoke of the utility purpose" in RULES
+
+
+# Medium 5: a keyword opt-in is bound to its source message: tenant, contact, channel, keyword and signed time.
+def keyword_binding_refusal(grant, inbound, conv):
+    if grant["state"] != "granted" or grant["method"] not in ("chat_keyword", "sms_keyword"):
+        return None
+    if inbound["tenantId"] != grant["tenantId"] or inbound["channel"] != grant["channel"]:
+        return "source message of another tenant or channel"
+    if conv["conversationId"] != inbound["conversationId"] or conv["contactRef"] != grant["contactRef"]:
+        return "source message of another contact"
+    if "opt_in_keyword" not in inbound["content"]["flags"]:
+        return "source message is not an opt-in keyword"
+    if grant["providerSentAt"] != inbound["providerSentAt"] or grant["capturedAt"] != inbound["providerSentAt"]:
+        return "grant time is not the signed event time"
+    after = grant.get("afterRevocation")
+    if after and instant(inbound["providerSentAt"]) <= instant(after["revokedAt"]):
+        return "opt-in is not after the standing revoke"
+    return None
+
+
+OPT_IN = {**CLEAN, "messageId": REGRANT["sourceMessageId"], "providerSentAt": REGRANT["capturedAt"],
+          "content": {**CLEAN["content"], "flags": ["opt_in_keyword"]}}
+OPT_CONV = {**CONV, "contactRef": REGRANT["contactRef"]}
+
+
+@pytest.mark.parametrize("grant,inbound,conv,reason", [
+    (REGRANT, OPT_IN, OPT_CONV, None),
+    (REGRANT, {**OPT_IN, "tenantId": "t_other"}, OPT_CONV, "source message of another tenant or channel"),
+    (REGRANT, OPT_IN, {**OPT_CONV, "contactRef": "ct_0099"}, "source message of another contact"),
+    (REGRANT, {**OPT_IN, "content": {**OPT_IN["content"], "flags": []}}, OPT_CONV, "source message is not an opt-in keyword"),
+    ({**REGRANT, "capturedAt": "2026-02-02T10:00:00Z"}, OPT_IN, OPT_CONV, "grant time is not the signed event time"),
+    ({**REGRANT, "afterRevocation": {**REGRANT["afterRevocation"], "revokedAt": "2026-02-01T10:00:01Z"}}, OPT_IN,
+     OPT_CONV, "opt-in is not after the standing revoke"),
+])
+def test_r2_m5_keyword_grant_is_bound_to_its_opt_in_message(grant, inbound, conv, reason):
+    assert V.is_valid(OPT_IN)
+    assert keyword_binding_refusal(grant, inbound, conv) == reason
+    assert not V.is_valid({k: v for k, v in REGRANT.items() if k != "providerSentAt"})  # keyword grants carry the time
+    assert "only in the country of the contact's verified number" in RULES
+
+
+# Medium 6: a status is accepted only for the outbound send it belongs to.
+SENT = {STATUS["messageId"]: {"tenantId": STATUS["tenantId"], "channel": STATUS["channel"],
+                              "channelAccountRef": STATUS["channelAccountRef"],
+                              "providerMessageId": STATUS["providerMessageId"]}}
+
+
+def status_binding_refusal(st, sent):
+    send = sent.get(st["messageId"])
+    if send is None:
+        return "MSG-013"
+    if any(send[k] != st[k] for k in ("tenantId", "channel", "channelAccountRef", "providerMessageId")):
+        return "MSG-013"
+    return None
+
+
+@pytest.mark.parametrize("change,reason", [
+    ({}, None), ({"tenantId": "t_other"}, "MSG-013"), ({"channelAccountRef": "ca_wa_other"}, "MSG-013"),
+    ({"providerMessageId": "wamid.OTHER"}, "MSG-013"), ({"messageId": "msg_9999"}, "MSG-013"),
+])
+def test_r2_m6_status_bound_to_its_send(change, reason):
+    assert status_binding_refusal({**STATUS, **change}, SENT) == reason
+    assert "providerMessageId the provider returned when it accepted that send" in RULES
+
+
+# Medium 7: the action-policy table states the interim exception and the step-up for marketing to one contact.
+def test_r2_m7_interim_exception_is_reconciled_in_the_policy_table():
+    apt = (C.parent / "docs/security/action-policy-table.md").read_text(encoding="utf-8")
+    assert "Interim exception to the R3 minimum (Q-720)" in apt
+    assert "even for an audience of one" in apt
+    assert "even for an audience of one" in DOC.split("**Step-up while R3 is interim", 1)[1].split("\n", 1)[0]
+
+
+# New Medium: an undated STOP keeps its first-receipt evidence as long as the consent records.
+def undated_stop_time(inbound, first_receipts):
+    """A replay of an undated STOP after dedup expiry resolves to the first receipt of its durable event identity."""
+    return first_receipts.setdefault(inbound["webhook"]["dedupKey"], inbound["webhook"]["receivedAt"])
+
+
+def test_r2_new_medium_undated_stop_replay_after_dedup_expiry_stays_stale():
+    first = sms_inbound("2026-01-03T09:00:01Z")
+    evidence = {}
+    assert undated_stop_time(first, evidence) == "2026-01-03T09:00:01Z"
+    regrant_at = "2026-02-01T10:00:04Z"
+    replay = sms_inbound("2026-03-01T09:00:00Z")  # same provider event, long after dedupRetentionHours
+    assert replay["webhook"]["dedupKey"] == first["webhook"]["dedupKey"]
+    assert instant(undated_stop_time(replay, evidence)) < instant(regrant_at)  # compares old: stale, grant stands
+    assert "kept as long as the contact's consent records" in RULES
+
+
+# Low 8: ADR item 8 states 193 hours and the per-channel timestamp types.
+def test_r2_low8_adr_item_8():
+    adr = (C.parent / "docs/decisions/ADR-0078-messaging-and-sms-connector.md").read_text(encoding="utf-8")
+    item = next(l for l in adr.splitlines() if l.startswith("8. "))
+    assert "193 hours" in item and "192 hours" not in item.split("age limit")[0]
+    assert "Messenger" in item and "integer" in item and "parsed as a string" not in item
+
+
+# Low 9: batch membership is platform-derived from the job, never from the caller.
+def batch_refusal(send, job):
+    if job["kind"] in ("campaign", "batch"):
+        if "batch" not in send:
+            return "campaign send without batch"
+        if (send["batch"]["batchId"], send["batch"]["manifestHash"]) != (job["batchId"], job["approvedManifestHash"]):
+            return "manifest is not the job's approved manifest"
+        return None
+    return "caller-supplied batch" if "batch" in send else None
+
+
+JOB = {"kind": "campaign", "batchId": MKT["batch"]["batchId"], "approvedManifestHash": MKT["batch"]["manifestHash"]}
+
+
+@pytest.mark.parametrize("send,job,reason", [
+    (MKT, JOB, None),
+    ({k: v for k, v in MKT.items() if k != "batch"}, JOB, "campaign send without batch"),
+    ({**MKT, "batch": {**MKT["batch"], "manifestHash": sha("other")}}, JOB, "manifest is not the job's approved manifest"),
+    (MKT, {"kind": "single"}, "caller-supplied batch"),
+])
+def test_r2_low9_batch_membership_from_the_job(send, job, reason):
+    assert batch_refusal(send, job) == reason
+    assert "batch is set by platform code from the job" in RULES
+
+
+# Low 10: GOV-078 dependency handling and the size exception are recorded on the DSC-022 row.
+def test_r2_low10_plan_row_records_dependency_and_size():
+    plan = (C.parent / "docs/PLAN.md").read_text(encoding="utf-8")
+    row = next(l for l in plan.splitlines() if l.startswith("| DSC-022 "))
+    assert "GOV-078 is still `doing`" in row and "size exception" in row

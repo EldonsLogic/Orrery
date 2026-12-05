@@ -700,3 +700,66 @@ def test_transitive_link_chain_blocks_approver(w):
     cid = w.idn.request_staff_link(admin, "s-2", "s-3")
     assert code(lambda: w.idn.approve_staff_change(second_admin(w), cid)) == "IDN-071"
     w.idn.approve_staff_change(third, cid)
+
+
+def _one_way(w, a, b):
+    """A one-way link, as a partial write in a real store could leave it."""
+    w.repo._store_staff(dataclasses.replace(w.repo.get_staff(a),
+                                            linked_staff_ids=w.repo.get_staff(a).linked_staff_ids | {b}))
+
+
+def test_one_way_link_from_requester_blocks_approver(w):
+    admin = admin_world(w)
+    third = _third_admin(w)
+    _one_way(w, "s-admin", "s-admin2")  # requester lists the approver, not the reverse
+    cid = w.idn.request_staff_link(admin, "s-2", "s-3")
+    assert code(lambda: w.idn.approve_staff_change(second_admin(w), cid)) == "IDN-071"
+    w.idn.approve_staff_change(third, cid)
+
+
+def test_one_way_links_into_a_shared_account_block_approver(w):
+    admin = admin_world(w)
+    third = _third_admin(w)
+    staff(w, "s-x")
+    _one_way(w, "s-admin", "s-x")
+    _one_way(w, "s-admin2", "s-x")
+    cid = w.idn.request_staff_link(admin, "s-2", "s-3")
+    assert code(lambda: w.idn.approve_staff_change(second_admin(w), cid)) == "IDN-071"
+    w.idn.approve_staff_change(third, cid)
+
+
+def test_shared_verified_channel_blocks_approver(w):
+    admin = admin_world(w)
+    third = _third_admin(w)
+    phone = frozenset({Channel("phone", "+10000000077")})
+    for sid in ("s-admin", "s-admin2"):
+        w.repo.put_staff(dataclasses.replace(w.repo.get_staff(sid), verified_channels=phone))
+    cid = w.idn.request_staff_link(admin, "s-2", "s-3")
+    assert code(lambda: w.idn.approve_staff_change(second_admin(w), cid)) == "IDN-071"
+    w.idn.approve_staff_change(third, cid)
+
+
+def test_dangling_link_fails_closed(w):
+    admin = admin_world(w)
+    third = _third_admin(w)
+    _one_way(w, "s-admin2", "s-gone")  # links to a record that does not exist
+    cid = w.idn.request_staff_link(admin, "s-2", "s-3")
+    assert code(lambda: w.idn.approve_staff_change(second_admin(w), cid)) == "IDN-071"
+    w.idn.approve_staff_change(third, cid)
+
+
+def test_founder_request_for_own_linked_account_is_refused(w):
+    admin = admin_world(w)
+    _same_person(w, "s-admin", "s-2")
+    assert code(lambda: w.idn.request_founder_change(admin, "s-2", True)) == "IDN-071"
+    _one_way(w, "s-3", "s-admin")
+    assert code(lambda: w.idn.request_founder_change(admin, "s-3", True)) == "IDN-071"
+
+
+def test_put_staff_audited_cannot_change_links(w):
+    staff(w, "s-2")
+    staff(w, "s-3")
+    cur = w.repo.get_staff("s-2")
+    assert code(lambda: w.repo.put_staff_audited(
+        dataclasses.replace(cur, linked_staff_ids=frozenset({"s-3"})), AUDITED)) == "IDN-071"
+    assert w.repo.get_staff("s-2") == cur

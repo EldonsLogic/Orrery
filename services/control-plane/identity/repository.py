@@ -56,7 +56,7 @@ class Repository(ABC):
     def put_staff(self, staff: StaffIdentity) -> None:
         """Create a staff record, or change an existing one except `kind` and
         `founder`, `workload_id`, `active` and `linked_staff_ids`, which only
-        `put_staff_audited` (or the two-person link flow) may change. A new record may
+        `put_staff_audited` (or, for links, only the two-person link flow) may change. A new record may
         not start as founder or with links."""
         cur = self.get_staff(staff.staff_id)
         if (cur is None and (staff.founder or staff.linked_staff_ids)) or (
@@ -70,6 +70,9 @@ class Repository(ABC):
         if authority is not AUDITED:
             raise IdentityError("IDN-071", "repository_restricted_field")
         cur = self.get_staff(staff.staff_id)
+        if (cur.linked_staff_ids if cur is not None else frozenset()) != staff.linked_staff_ids:
+            # links change only through put_staff_pair, so a link is never one-way
+            raise IdentityError("IDN-071", "repository_restricted_field")
         if staff.founder and not staff.active and (cur is None or not cur.founder):
             raise IdentityError("IDN-071", "inactive_founder")  # no founder flag on an inactive row
         self._store_staff(staff)

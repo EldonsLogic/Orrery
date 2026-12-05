@@ -451,8 +451,9 @@ class IdentityService:
                     raise IdentityError("IDN-071", "approver_is_requester")
                 if caller.subject in (change.staff_a, change.staff_b):
                     raise IdentityError("IDN-071", "approver_is_target")
-                # An account of the same person (linked, either direction) is not a
-                # second approver: not for the requester, not for either party.
+                # An account of the same person (linked in either direction, through a
+                # chain, or sharing a verified channel) is not a second approver: not for
+                # the requester, not for either party. A lookup failure fails closed.
                 if any(self._same_person(caller.subject, other) for other in
                        (change.requested_by, change.staff_a, change.staff_b)):
                     raise IdentityError("IDN-071", "approver_linked_to_party")
@@ -484,21 +485,29 @@ class IdentityService:
                     raise IdentityError("IDN-073")
             self._notify(done, "applied")
 
-    def _link_group(self, start) -> frozenset:
-        """All accounts of one person: transitive closure over links (stored symmetric)."""
-        seen, todo = set(), [start]
+    def _link_group(self, start) -> tuple:
+        """All accounts of one person reachable over links from `start` (transitive),
+        and their verified channels. A linked record that cannot be read fails closed."""
+        seen, channels, todo = set(), set(), [start]
         while todo:
             cur = todo.pop()
-            if not cur or cur in seen:
+            if cur in seen:
                 continue
+            row = self.repo.get_staff(cur) if isinstance(cur, str) and cur else None
+            if row is None:
+                raise IdentityError("IDN-071", "link_lookup_failed")
             seen.add(cur)
-            row = self.repo.get_staff(cur)
-            if row is not None:
-                todo.extend(row.linked_staff_ids)
-        return frozenset(seen)
+            channels.update(c.normalised() for c in row.verified_channels)
+            todo.extend(row.linked_staff_ids)
+        return frozenset(seen), frozenset(channels)
 
     def _same_person(self, x, y) -> bool:
-        return bool(y) and y in self._link_group(x)
+        """True when x and y may be one human: their link groups meet (so a one-way
+        link in either direction counts) or the groups share a verified channel."""
+        if not y:
+            return False
+        (ids_x, ch_x), (ids_y, ch_y) = self._link_group(x), self._link_group(y)
+        return bool(ids_x & ids_y or ch_x & ch_y)
 
     def _apply_change(self, c: StaffChange) -> None:
         a = self.repo.get_staff(c.staff_a)
@@ -521,7 +530,7 @@ class IdentityService:
             staff = self.repo.get_staff(staff_a) if isinstance(staff_a, str) else None
             if staff is None:
                 raise IdentityError("IDN-010")
-            if (not isinstance(flag, bool) or staff_a == requester
+            if (not isinstance(flag, bool) or self._same_person(requester, staff_a)
                     or staff.kind is not PrincipalKind.HUMAN
                     or (flag is True and not staff.active)):
                 raise IdentityError("IDN-071", "founder_target_not_allowed")

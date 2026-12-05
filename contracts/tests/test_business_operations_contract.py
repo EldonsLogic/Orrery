@@ -34,10 +34,11 @@ LOOKUPS = ("get_outcome", "reconcile_unknown")
 RETRYABLE = {"engine_unavailable", "in_progress"}
 FAULTS = {"lose_response", "drop_request", "commit_unknown", "fail_unknown", "pending_unknown", "late_commit", "unavailable",
           "slow_commit", "grace_elapsed", "clock_advance"}
-PARKED = {"pending_unknown", "slow_commit"}   # the reference parks only attempts that touch no stock or bank lines
+PARKED = {"pending_unknown", "slow_commit"}   # the reference parks only attempts that touch no stock
 MAX_HOLD = timedelta(hours=24)                # section 5: proposed maximum stock hold, UNVERIFIED
 ENGINE_NAMES = re.compile("|".join(VECTORS["forbiddenInErrors"]), re.I)
 DETAILS_KEYS = set(VECTORS["detailsKeys"])
+MINOR_UNITS = VECTORS["minorUnits"]          # section 5: ISO 4217 minor-unit digits per currency
 ENVELOPE = Draft202012Validator({
     "$schema": SCHEMA["$schema"], "$defs": SCHEMA["$defs"], "type": "object", "required": ["context", "operation", "input"],
     "additionalProperties": False,
@@ -136,7 +137,7 @@ def _ts(value):
 
 
 def _error(code, audit_id, retryable=False, params=None, **details):
-    e = {"code": code, "retryable": retryable, "messageKey": f"bo.error.{code}", "message": code.replace("_", " ")}
+    e = {"code": code, "retryable": retryable, "messageKey": f"bo.error.{code}"}  # no free text (section 8)
     if params:
         e["params"] = params
     if details:
@@ -178,6 +179,8 @@ class TenantEngine:
         self.accounts = {a["bankAccountRef"]: a["currency"] for a in state.get("bankAccounts", [])}
         self.perm = permissions
         self.grants = {g["grantId"]: g for g in state.get("supportGrants", [])}  # this tenant's support grants only
+        self.roles = state.get("roles", {})              # role -> writes it grants, this tenant only; deny by default
+        self.assigned = state.get("roleAssignments", {})  # user id -> roles identity assigned in this tenant
         self.records = {}      # idempotencyKey -> {op, hash, status, result, natural}
         self.effects = {}      # natural key -> result (the engine's own truth)
         self.locked = {}       # natural key -> idempotencyKey of an unknown outcome
@@ -206,7 +209,7 @@ class TenantEngine:
     def natural(op, inp):
         return {"reserve_stock": lambda: ("hold", inp["holdRef"]),
                 "release_stock": lambda: ("release", inp["reservationId"]),
-                "import_bank_statement": lambda: ("statement", inp["bankAccountRef"], inp["statementRef"]),
+                "import_bank_statement": lambda: ("statement", inp["idempotencyKey"]),  # per attempt; lines are the natural keys
                 "submit_approved_invoice": lambda: ("invoice", inp["invoiceRef"]),
                 "post_payroll_journal": lambda: ("payroll", inp["payrollRunRef"]),
                 "record_payment": lambda: ("payment", inp["providerRef"], inp["providerPaymentId"])}[op]()
@@ -217,6 +220,10 @@ class TenantEngine:
         rule = self.perm[op]
         who = ctx["caller"]["onBehalfOf"]
         if ctx["caller"]["service"] not in rule["services"] or who["kind"] not in rule["onBehalfOf"]:
+            return self._err("permission_denied")
+        if ctx["caller"]["service"] == "operate_gateway" and who["kind"] == "system":
+            return self._err("permission_denied")  # the gateway acts only for a person (section 4.2)
+        if who["kind"] == "user" and not self._roles_allow(who, inp.get("operation") if op in LOOKUPS else op):
             return self._err("permission_denied")
         if who["kind"] == "support":  # the grant must exist in this tenant, be active and cover the lookup (section 4.2)
             grant = self.grants.get(who["supportGrantId"])
@@ -229,6 +236,9 @@ class TenantEngine:
                 return self._err("permission_denied")
         if not REQUEST.is_valid(req) or not self._calendar_ok(inp):  # only now is the input read
             return self._err("invalid_request", params=self._bad_field(req, inp))
+        bad = self._bad_amount(op, inp)
+        if bad:
+            return self._err("invalid_request", params={"field": bad})
         if inject == "late_commit":
             self._late_commit()
         if inject == "grace_elapsed":
@@ -248,26 +258,57 @@ class TenantEngine:
         except ValueError:  # a timestamp that cannot be read is invalid input, never a crash (section 5)
             return self._err("invalid_request")
 
+    def _roles_allow(self, who, target):
+        """Section 4.2: every claimed role must be assigned to this user in this tenant (identity), and one of them
+        must grant the target write in this tenant's role map. Unknown roles grant nothing."""
+        held = set(self.assigned.get(who["id"], []))
+        claimed = set(who.get("roleIds", []))
+        return bool(claimed) and claimed <= held and any(target in self.roles.get(r, []) for r in claimed)
+
+    @staticmethod
+    def _bad_amount(op, inp):
+        """Section 5: an amount carries exactly its currency's minor-unit digits; an unknown currency is refused.
+        Returns the JSON Pointer of the first field at fault, or None. Nothing is ever rounded."""
+        def digits(v):
+            return len(v.split(".", 1)[1]) if "." in v else 0
+        checks = []
+        if op == "record_payment":
+            checks.append(("/amount", inp["amount"], inp["currency"], "/currency"))
+        if op == "post_payroll_journal":
+            for i, ln in enumerate(inp["lines"]):
+                checks += [(f"/lines/{i}/debit", ln["debit"], inp["currency"], "/currency"),
+                           (f"/lines/{i}/credit", ln["credit"], inp["currency"], "/currency")]
+        if op == "import_bank_statement":
+            checks += [(f"/lines/{i}/amount", ln["amount"], ln["currency"], f"/lines/{i}/currency")
+                       for i, ln in enumerate(inp["lines"])]
+        for ptr, value, cur, cur_ptr in checks:
+            if cur not in MINOR_UNITS:
+                return cur_ptr
+            if digits(value) != MINOR_UNITS[cur]:
+                return ptr
+        return None
+
     @staticmethod
     def _calendar_ok(inp):
         """Dates and timestamps must exist, not only match the pattern (section 5)."""
         return TenantEngine._bad_calendar(inp) is None
 
     @staticmethod
-    def _bad_calendar(node):
+    def _bad_calendar(node, path=""):
+        """The JSON Pointer of the first date or timestamp that does not exist, or None."""
         if isinstance(node, dict):
             for k, v in node.items():
                 if k in DATE_FIELDS and isinstance(v, str):
                     try:
                         _ts(v + "T00:00:00Z" if len(v) == 10 else v)
                     except ValueError:
-                        return k
-                bad = TenantEngine._bad_calendar(v)
+                        return f"{path}/{k}"
+                bad = TenantEngine._bad_calendar(v, f"{path}/{k}")
                 if bad:
                     return bad
         elif isinstance(node, list):
-            for v in node:
-                bad = TenantEngine._bad_calendar(v)
+            for i, v in enumerate(node):
+                bad = TenantEngine._bad_calendar(v, f"{path}/{i}")
                 if bad:
                     return bad
         return None
@@ -281,6 +322,8 @@ class TenantEngine:
         for op_id, (nat, lines, result, key) in list(self.pending.items()):
             del self.pending[op_id]
             self.inflight.pop(nat, None)
+            for lk in [lk for lk, holder in self.inflight.items() if holder == key]:
+                del self.inflight[lk]
             if op_id not in self.fenced:
                 self.effects[nat] = result
                 self.statement_lines.update(lines)
@@ -293,8 +336,9 @@ class TenantEngine:
         for key, rec in self.records.items():
             if rec["status"] == "in_progress":
                 rec.update(status="unknown", result={**rec["result"], "status": "unknown"})
-                self.inflight.pop(rec["natural"], None)
-                self.locked[rec["natural"]] = key
+                for held in [nk for nk, holder in self.inflight.items() if holder == key]:
+                    del self.inflight[held]
+                    self.locked[held] = key
 
     def _clock_advance(self):
         """Thirty minutes pass; the engine side releases every expired hold itself (section 5)."""
@@ -321,9 +365,11 @@ class TenantEngine:
         self.locked.pop(nat, None)
         for lk in rec.get("lines", ()):
             self.locked.pop(lk, None)
-        if nat not in self.effects:
-            self.fenced.add(rec["result"]["operationId"])  # written with the lookup, checked by the attempt's commit
-        if nat in self.effects:
+        op_id = rec["result"]["operationId"]
+        own = nat in self.effects and self.effects[nat]["operationId"] == op_id  # written by this attempt, nobody else
+        if not own:
+            self.fenced.add(op_id)  # written with the lookup, checked by the attempt's commit
+        if own:
             result = copy.deepcopy(self.effects[nat])
             rec.update(status="completed", result=result)
         else:
@@ -353,7 +399,7 @@ class TenantEngine:
             if op == "import_bank_statement" else set()
         if nat in self.locked or line_keys & set(self.locked):
             return self._err("reconcile_required")
-        if nat in self.inflight:
+        if nat in self.inflight or line_keys & set(self.inflight):
             return self._err("in_progress", retryable=True)
         if op in ("submit_approved_invoice", "post_payroll_journal"):
             subject = inp.get("invoiceRef") or inp.get("payrollRunRef")
@@ -386,9 +432,16 @@ class TenantEngine:
         op_id = self._id("bop")
         if inject == "slow_commit":  # the attempt is still running; the caller's transport times out
             shown = {"operation": op, "idempotencyKey": key, "operationId": op_id, "status": "in_progress"}
-            self.records[key] = {"op": op, "hash": h, "status": "in_progress", "result": shown, "natural": nat, "lines": []}
+            self.records[key] = {"op": op, "hash": h, "status": "in_progress", "result": shown, "natural": nat,
+                                 "lines": sorted(line_keys)}
             self.inflight[nat] = key
-            self.pending[op_id] = (nat, {}, copy.deepcopy(self._apply(op, inp, op_id)), key)
+            for lk in line_keys:  # a running import holds its bank lines too
+                self.inflight[lk] = key
+            before = dict(self.statement_lines)
+            result = self._apply(op, inp, op_id)
+            added = {k: v for k, v in self.statement_lines.items() if k not in before}
+            self.statement_lines = before  # not committed yet: park it
+            self.pending[op_id] = (nat, added, copy.deepcopy(result), key)
             return None
         if inject in ("fail_unknown", "commit_unknown", "pending_unknown"):
             shown = {"operation": op, "idempotencyKey": key, "operationId": op_id, "status": "unknown"}
@@ -436,15 +489,15 @@ class TenantEngine:
                 return self._err("insufficient_stock", lineRefs=short)
             expires = _ts(inp["expiresAt"])
             if expires <= self.now or expires - self.now > MAX_HOLD:
-                return self._err("invalid_request", params={"field": "expiresAt"})
+                return self._err("invalid_request", params={"field": "/expiresAt"})
         if op == "release_stock":
             res = self.reservations.get(inp["reservationId"])
             if res is None:
-                return self._err("not_found", params={"field": "reservationId"})
+                return self._err("not_found", params={"field": "/reservationId"})
             if self.svc not in (res["by"], "operate_gateway"):
                 return self._err("permission_denied")
         if op == "import_bank_statement" and inp["bankAccountRef"] not in self.accounts:
-            return self._err("not_found", params={"field": "bankAccountRef"})
+            return self._err("not_found", params={"field": "/bankAccountRef"})
         if op == "post_payroll_journal":
             dr = sum(Decimal(ln["debit"]) for ln in inp["lines"])
             cr = sum(Decimal(ln["credit"]) for ln in inp["lines"])
@@ -538,9 +591,7 @@ def test_vectors_have_unique_ids_and_cover_the_rules():
     for v in VECTORS["vectors"]:
         for s in v["steps"]:
             if s.get("inject") in PARKED:
-                assert s["op"] not in ("reserve_stock", "release_stock") and \
-                    not (s["inject"] == "slow_commit" and s["op"] == "import_bank_statement"), \
-                    "the reference parks only attempts that touch no stock (or, for slow_commit, no bank lines)"
+                assert s["op"] not in ("reserve_stock", "release_stock"), "the reference parks only attempts that touch no stock"
     ops = {s["op"] for v in VECTORS["vectors"] for s in v["steps"]}
     assert set(WRITES) | set(LOOKUPS) <= ops
     for vid in ids:
@@ -580,7 +631,9 @@ def test_vector(vec):
             if err["code"] == "tenant_not_served":
                 assert eng.security_log, "an unserved tenant is logged on the engine side's security log"
             if "field" in err.get("params", {}):
-                assert err["params"]["field"] in json.dumps(step["input"]), "params.field names an input field"
+                cur = step["input"]
+                for part in err["params"]["field"].strip("/").split("/"):  # params.field is a JSON Pointer into the input
+                    cur = cur[int(part)] if isinstance(cur, list) else cur[part]
         if "auditIn" in step:  # tenant audit ids are aud_<n>ref, the security log's are aud_sec<n> (section 4.3)
             assert resp["auditId"].startswith("aud_sec") == (step["auditIn"] == "security"), f"{vec['id']} step {i}: wrong audit store"
         for name, ptr in step.get("save", {}).items():
@@ -635,8 +688,39 @@ def test_canonical_form_is_rfc_8785_not_a_sorted_dump():
 
 
 def test_calendar_check_finds_nonexistent_dates():
-    assert TenantEngine._bad_calendar({"postingDate": "2026-02-30"}) == "postingDate"
-    assert TenantEngine._bad_calendar({"lines": [{"bookingDate": "2026-13-45"}]}) == "bookingDate"
-    assert TenantEngine._bad_calendar({"expiresAt": "2026-12-04T25:00:00Z"}) == "expiresAt"
+    assert TenantEngine._bad_calendar({"postingDate": "2026-02-30"}) == "/postingDate"
+    assert TenantEngine._bad_calendar({"lines": [{"bookingDate": "2026-13-45"}]}) == "/lines/0/bookingDate"
+    assert TenantEngine._bad_calendar({"expiresAt": "2026-12-04T25:00:00Z"}) == "/expiresAt"
     assert TenantEngine._bad_calendar({"postingDate": "2024-02-29", "expiresAt": "2026-12-04T10:15:00Z"}) is None
     assert DATE_FIELDS == {"expiresAt", "postingDate", "receivedAt", "bookingDate", "valueDate"}
+
+
+def test_error_has_no_free_text_and_binds_the_message_key():
+    err = SCHEMA["$defs"]["error"]
+    assert "message" not in err["properties"], "free text stays in the internal log under the auditId (section 8)"
+    assert err["properties"]["params"]["additionalProperties"] is False and set(err["properties"]["params"]["properties"]) == {"field"}
+    bound = {e["if"]["properties"]["code"]["const"] for e in err["allOf"] if "const" in e["if"]["properties"]["code"]}
+    assert bound == set(err["properties"]["code"]["enum"]), "every code binds its messageKey"
+    bad = {"ok": False, "auditId": "aud_fixture0001", "error": {"code": "not_found", "retryable": False, "messageKey": "bo.error.in_progress"}}
+    assert not RESPONSE.is_valid(bad)
+
+
+def test_mismatch_names_only_input_fields():
+    enum = set(SCHEMA["$defs"]["error"]["properties"]["details"]["properties"]["mismatch"]["items"]["enum"])
+    natural = {"reserve_stock": {"holdRef"}, "release_stock": {"reservationId"}, "submit_approved_invoice": {"invoiceRef"},
+               "post_payroll_journal": {"payrollRunRef"}}
+    for op, nat in natural.items():
+        assert set(SCHEMA["$defs"][f"input_{op}"]["properties"]) - {"idempotencyKey"} - nat <= enum, op
+    assert {"amount", "currency", "partyRef"} <= enum
+
+
+def test_decimal_normal_forms():
+    d = SCHEMA["$defs"]
+    signed, qty = re.compile(d["signedAmount"]["pattern"]), re.compile(d["quantity"]["pattern"])
+    assert all(signed.match(v) for v in ("0.00", "-20.00", "500.00", "-0.01", "7"))
+    assert not any(signed.match(v) for v in ("-0.00", "-0", "007.00", ".5", "1e3", "1.0000"))
+    assert all(qty.match(v) for v in ("1", "1.5", "0.25"))
+    assert not any(qty.match(v) for v in ("1.0", "1.50", "0", "01"))
+    assert TenantEngine._bad_amount("record_payment", {"amount": "10.0", "currency": "SAR"}) == "/amount"
+    assert TenantEngine._bad_amount("record_payment", {"amount": "10.000", "currency": "KWD"}) is None
+    assert TenantEngine._bad_amount("record_payment", {"amount": "10.00", "currency": "ZZZ"}) == "/currency"

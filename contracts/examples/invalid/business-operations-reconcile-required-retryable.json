@@ -4,7 +4,6 @@
   "error": {
     "code": "reconcile_required",
     "retryable": true,
-    "message": "The earlier attempt has an unknown outcome. Reconcile it before any retry.",
     "details": {
       "operationId": "bop_fixture0001"
     }

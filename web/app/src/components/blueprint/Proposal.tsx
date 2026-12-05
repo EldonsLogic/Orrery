@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import Link from 'next/link';
 import { useTranslations } from 'next-intl';
 import { Alert, Badge, Button, Card, Checkbox, Icon } from '../../ui';
@@ -129,6 +129,16 @@ export function DecisionPanel({ p, port = notWiredDecision }: { p: ProposalView;
   const t = useTranslations('blueprint.proposal');
   const [mode, setMode] = useState<'idle' | 'confirm' | 'sending' | 'not_recorded'>('idle');
   const [confirmed, setConfirmed] = useState<ReadonlySet<string>>(new Set());
+  const [failed, setFailed] = useState(false);
+  const legendRef = useRef<HTMLLegendElement>(null);
+  const approveRef = useRef<HTMLButtonElement>(null);
+  const wasConfirming = useRef(false);
+  // The block that holds focus is swapped for another, so focus follows: into the confirm step, back to Approve on cancel.
+  useEffect(() => {
+    if (mode === 'confirm' && !wasConfirming.current) legendRef.current?.focus();
+    if (mode === 'idle' && wasConfirming.current) approveRef.current?.focus();
+    wasConfirming.current = mode === 'confirm' || mode === 'sending';
+  }, [mode]);
   const toggle = (c: string, on: boolean) => {
     const next = new Set(confirmed);
     if (on) next.add(c);
@@ -136,8 +146,13 @@ export function DecisionPanel({ p, port = notWiredDecision }: { p: ProposalView;
     setConfirmed(next);
   };
   const approve = () => {
+    setFailed(false);
     setMode('sending');
-    void port.approve().then(() => setMode('not_recorded'));
+    void port.approve().then(() => setMode('not_recorded'), () => {
+      setFailed(true);
+      setMode('confirm');
+      legendRef.current?.focus();
+    });
   };
   return (
     <Card as="section" id="bp-decision" aria-labelledby="bp-decision-h" className={styles.decision}>
@@ -157,7 +172,7 @@ export function DecisionPanel({ p, port = notWiredDecision }: { p: ProposalView;
       ) : null}
       {mode === 'idle' ? (
         <div className={styles.decisionActions}>
-          <Button size="lg" onClick={() => setMode('confirm')} disabled={!p.price}>
+          <Button ref={approveRef} size="lg" onClick={() => setMode('confirm')} disabled={!p.price}>
             {t('decision.approve')}
           </Button>
           <Link href="/chat/" className={cx(button.root, button.secondary, button.lg)}>
@@ -170,7 +185,8 @@ export function DecisionPanel({ p, port = notWiredDecision }: { p: ProposalView;
       {mode === 'confirm' || mode === 'sending' ? (
         <div className={styles.confirm}>
         <fieldset className={styles.confirmSet}>
-          <legend className={styles.confirmTitle}>{t('decision.confirmTitle')}</legend>
+          <legend ref={legendRef} tabIndex={-1} className={styles.confirmTitle}>{t('decision.confirmTitle')}</legend>
+          {failed ? <Alert tone="danger">{t('decision.failed')}</Alert> : null}
           {CONFIRMATIONS.map((c) => (
             <Checkbox key={c} label={t(`decision.confirm.${c}`)} checked={confirmed.has(c)} onChange={(e) => toggle(c, e.target.checked)} />
           ))}

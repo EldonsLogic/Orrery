@@ -67,6 +67,9 @@ for (const [bn, backdrop] of [['white', '#ffffff'], ['black', '#000000']]) {
   // WCAG 2.2 SC 1.4.11: the current item's icon and its start-edge indicator are primary graphics on that same tint.
   add(`glass-current-nav-icon/${bn}`, `current nav icon and indicator (primary) on 14% primary tint over glass over a ${bn} backdrop`, 'components/shell/Shell.module.css', ".navLink[aria-current='page'] .navIcon", (c) => c.primary, (c) => mix(c.primary, 0.14, glass(c)), UI);
 }
+for (const [bn, base] of [['surface', S], ['background', B]]) {
+  add(`stage-upcoming/${bn}`, `upcoming build-stage name (muted text) on ${bn}`, 'components/marks/Marks.module.css', 'color: var(--color-text-muted)', (c) => c['text-muted'], base, N);
+}
 add('muted/surface', 'muted text on surface (popover, panel, footer)', 'components/shell/Shell.module.css', 'color: var(--color-text-muted)', (c) => c['text-muted'], S, N);
 add('border-control/surface', 'control border (select, active language) on surface', 'components/shell/Shell.module.css', 'var(--color-border-control)', (c) => c['border-control'], S, UI);
 add('option-active-ring/hover', 'active option ring (primary) on hover tint over surface', 'components/shell/Shell.module.css', ".option[data-active='true']", (c) => c.primary, (c) => mix(c.text, 0.06, c.surface), UI);

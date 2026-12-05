@@ -29,6 +29,15 @@ test('every pair is traceable to a CSS module snippet', () => {
   for (const p of PAIRS_ALL) assert.ok(readSource(p.file).includes(p.snippet), `${p.id}: "${p.snippet}" not found in ${p.file}`);
 });
 
+test('the upcoming build-stage name is on the contrast list (muted text, not dimmed text)', () => {
+  for (const bn of ['surface', 'background']) {
+    const p = PAIRS_ALL.find((x) => x.id === `stage-upcoming/${bn}`);
+    assert.ok(p, `stage-upcoming/${bn} missing`);
+    assert.equal(p.file, 'components/marks/Marks.module.css');
+    assert.equal(p.min, 4.5);
+  }
+});
+
 for (const r of evaluate(themes)) {
   const key = `${r.mode} ${r.id}`;
   const name = `${key}: ${r.label} >= ${r.min}:1`;

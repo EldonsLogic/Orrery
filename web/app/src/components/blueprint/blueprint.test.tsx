@@ -1,5 +1,7 @@
 // DSC-007: server-render the viewer in both languages (same approach as shell.test.tsx; no jsdom).
 import { describe, expect, it } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { renderToString } from 'react-dom/server';
 import { NextIntlClientProvider } from 'next-intl';
 import type { ReactElement } from 'react';
@@ -112,5 +114,26 @@ describe('blueprint viewer', () => {
     const out = shell(<BlueprintView />);
     expect(out.match(/<main/g)).toHaveLength(1);
     expect(out).toContain('href="/blueprint"'); // a sales rep has a role the Blueprint knows, so the department view is linked
+  });
+});
+
+describe('decision panel review fixes (WEB-029)', () => {
+  const src = readFileSync(join(__dirname, 'Proposal.tsx'), 'utf8');
+  it('a failed approval returns to the confirm step with a plain message in both languages', () => {
+    expect(src).toMatch(/port\.approve\(\)\.then\(\(\) => setMode\('not_recorded'\), \(\) => \{[^}]*setMode\('confirm'\)/);
+    for (const l of ['en', 'ar'] as const) {
+      const msg = messages[l].blueprint.proposal.decision.failed;
+      expect(msg.length).toBeGreaterThan(10);
+      expect(msg).not.toMatch(/error|exception|[A-Z]{3,}_/i);
+    }
+  });
+  it('moves focus into the confirm step and back to Approve on cancel', () => {
+    expect(src).toMatch(/<legend[^>]*tabIndex=\{-1\}/);
+    expect(src).toContain('legendRef.current?.focus()');
+    expect(src).toContain('approveRef.current?.focus()');
+  });
+  it('uses the shell bar offset, not the stale top bar token', () => {
+    expect(readFileSync(join(__dirname, 'Blueprint.module.css'), 'utf8')).not.toContain('--topbar-height');
+    expect(readFileSync(join(__dirname, '../onboarding/Onboarding.module.css'), 'utf8')).not.toContain('--topbar-height');
   });
 });

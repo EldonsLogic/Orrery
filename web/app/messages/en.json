@@ -860,6 +860,7 @@
         "submit": "Approve blueprint",
         "cancel": "Cancel",
         "notLive": "Approving does not start your business on the system. Our team still reviews and tests it first.",
+        "failed": "We could not send your approval. Nothing was changed. Please try again.",
         "notRecordedTitle": "Not recorded yet",
         "notRecordedBody": "Approving from this page opens soon. Nothing has changed and nothing goes live."
       }

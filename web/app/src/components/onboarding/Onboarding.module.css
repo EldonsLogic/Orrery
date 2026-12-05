@@ -95,7 +95,7 @@
     display: grid;
     gap: var(--space-0_5);
     position: sticky;
-    inset-block-start: calc(var(--topbar-height) + var(--space-3));
+    inset-block-start: calc(var(--shell-bar-offset, 0rem) + var(--space-3));
   }
 }
 

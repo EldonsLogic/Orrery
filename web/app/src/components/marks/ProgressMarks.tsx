@@ -31,7 +31,7 @@ export function ProgressMarks({ buildState, size = 24 }: { buildState: string | 
         return (
           <li key={stage} className={styles.stage} data-state={state} aria-current={state === 'current' ? 'step' : undefined}>
             <Mark upper={STEP_FILL[i][0]} lower={STEP_FILL[i][1]} size={size} />
-            <span>{t(`stage.${stage}`)}</span>
+            <span className={styles.stageName}>{t(`stage.${stage}`)}</span>
             <span className={styles.stageState}>{t(`state.${state}`)}</span>
           </li>
         );

@@ -190,7 +190,7 @@
   /* The contents list scrolls away; the decision stays in view for the whole document. */
   .rail > .decision {
     position: sticky;
-    inset-block-start: calc(var(--topbar-height) + var(--space-3));
+    inset-block-start: calc(var(--shell-bar-offset, 0rem) + var(--space-3));
   }
 }
 
@@ -275,7 +275,7 @@
   min-inline-size: 0;
   padding-block-start: var(--space-3);
   border-block-start: var(--hairline);
-  scroll-margin-block-start: calc(var(--topbar-height) + var(--space-2));
+  scroll-margin-block-start: calc(var(--shell-bar-offset, 0rem) + var(--space-2));
 }
 
 .doc > .section:first-child {

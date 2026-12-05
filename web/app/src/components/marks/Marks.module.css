@@ -56,9 +56,14 @@
   font-weight: var(--text-body-weight);
 }
 
-/* Steps after the current one are muted; done and current steps are full strength. */
-.stage[data-state='upcoming'] > :not(.stageState) {
+/* Steps after the current one are muted; done and current steps are full strength. The mark is dimmed; the name is text
+   (information, not a disabled control), so it keeps a solid muted colour that meets 4.5:1 instead of opacity. */
+.stage[data-state='upcoming'] > :not(.stageState):not(.stageName) {
   opacity: 0.55;
+}
+
+.stage[data-state='upcoming'] .stageName {
+  color: var(--color-text-muted);
 }
 
 .stage[data-state='current'] .stageState {

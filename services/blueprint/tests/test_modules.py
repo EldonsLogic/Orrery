@@ -668,3 +668,13 @@ def test_bp_mod_006_presence_on_an_undeclared_field_carries_no_data_and_passes()
     bp = example()
     _seg(bp, 1)["filters"][0] = {"field": "company", "op": "is_set"}
     assert "BP-MOD-006" not in codes(bp)
+
+
+@pytest.mark.parametrize("ftype,value", [("date", "2026-01-01"), ("datetime", "2026-01-01T09:30:00Z"),
+                                         ("string", "2026-01-01"), ("datetime", "2026-01-01 09:30")])
+def test_bp_mod_006_iso_dates_are_not_phone_numbers(ftype, value):
+    """Advisor check on the line-by-line fix: removing separators must not turn an ISO date into a phone number."""
+    bp = example()
+    entity(bp, "lead")["fields"].append(field("created_on", ftype))
+    _seg(bp, 1)["filters"][0] = {"field": "created_on", "op": "gt", "value": value}
+    assert "BP-MOD-006" not in codes(bp)

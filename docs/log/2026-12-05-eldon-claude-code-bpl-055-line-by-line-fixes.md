@@ -22,6 +22,7 @@ Applied the 27 changes in Eldon's Tier 3 line-by-line review of #398 (at 6dc98e1
 - Numbers are not checked against the phone pattern on numeric fields (integer, decimal, money, percent). Elsewhere a whole number of 8 digits or more is refused. The schema bounds numbers to ±1e9, so a 9-digit local number in a numeric field is still a gap, owned by BPL-060.
 - origin/main was not merged into #398. The base #397 is 39 commits behind main too, and merging main here would put main's changes into #398's diff against its base. #397 should take main first.
 - Advisor (Opus) consulted once before the BP-MOD-006 approach; its points (fullmatch, separators, bool before int, per-segment audience error, op-shaped schema branches) were adopted.
+- Advisor pre-done check found one defect: removing separators made an ISO date look like a phone number; ISO dates and datetimes are now exempt (tests added).
 
 ## Tokens or cost
 Unknown.

@@ -256,6 +256,7 @@ _NUMERIC_TYPES = {"integer", "decimal", "money", "percent"}
 _PRESENCE_OPS = {"is_set", "is_not_set"}
 _PHONE = re.compile(r"\+?[0-9]{8,15}")
 _PHONE_SEPARATORS = re.compile(r"[\s\-().]")
+_ISO_DATE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}([T ][0-9]{2}:[0-9]{2}(:[0-9]{2}(\.[0-9]+)?)?(Z|[+-][0-9]{2}:?[0-9]{2})?)?")
 _LONG_WHOLE_NUMBER = 10_000_000  # 8 digits or more; the schema caps numbers at 1e9
 
 
@@ -287,13 +288,14 @@ def _resolve_field(field: str, ent: dict, ents: dict) -> tuple[str | None, str]:
 
 def _identifier_literal(value: object, ftype: str) -> bool:
     """A literal that looks like a phone number (E.164-like after removing spaces, '-', '(', ')' and '.') or contains
-    '@', or a whole number of 8 digits or more on a field that is not numeric."""
+    '@', or a whole number of 8 digits or more on a field that is not numeric. An ISO date or datetime is not a phone
+    number."""
     for v in value if isinstance(value, list) else [value]:
         if isinstance(v, bool):
             continue
         if isinstance(v, str):
             s = v.strip()
-            if "@" in s or _PHONE.fullmatch(_PHONE_SEPARATORS.sub("", s)):
+            if "@" in s or (not _ISO_DATE.fullmatch(s) and _PHONE.fullmatch(_PHONE_SEPARATORS.sub("", s))):
                 return True
         elif isinstance(v, (int, float)) and ftype not in _NUMERIC_TYPES and float(v).is_integer() \
                 and abs(v) >= _LONG_WHOLE_NUMBER:

@@ -21,3 +21,6 @@ Not measured.
 
 ## Next step
 QA-009: real-bench golden-path sale once ERP-022 bench access exists; then flip `done`.
+
+## Review fixes (2026-12-05)
+Chat-leg tests tightened per review: events built from the simulated invoices; role test asserts tool not offered, no TOOL_CALL_RESULT, RUN_FINISHED; other-tenant test asserts the positive 0.00; seen() scans the whole request. Mutation-checked (crash, role leak, tenant filter, ignored sim events): each fails the named test.

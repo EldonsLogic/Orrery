@@ -502,7 +502,19 @@ def chat_turn(w, roles, tenant=T, events=None):
 
 
 def seen(model):
-    return json.dumps([[d.text for d in r.data] for r in model.requests], default=str)
+    """Everything that reached the model: the whole request (instructions, user turn, steps, data, tools), not just L3 data."""
+    import dataclasses
+    return json.dumps([dataclasses.asdict(r) for r in model.requests], default=str)
+
+
+def sim_events(port):
+    """The month's posted sales invoices as document.issued events, so the chat reads what the simulation produced."""
+    docs = [d for d in port.docs.values() if d["kind"] == "sales_invoice" and d["status"] == "posted"]
+    assert docs
+    return [{"event_id": f"E{n}", "type": "document.issued", "tenant_id": T, "sequence": n, "occurred_at": "2026-03-02T10:00:00Z",
+             "data": {"document_id": d["number"], "document_type": "invoice", "currency": d["currency"],
+                      "total": minor_to_str(sum(ln.get("net_minor", 0) + ln.get("tax_minor", 0) for ln in d["lines"]), d["currency"])}}
+            for n, d in enumerate(docs, 1)]
 
 
 def go_live(w):
@@ -523,17 +535,25 @@ def test_chat_leg_matches_the_simulated_month_net_sales(w):
     port = w.simulate_month()
     approve_held(w.report, port)
     sim = port.report_totals(T, dict(sa.CALLER), sa.PERIOD)["sales_net"]["SAR"]
-    model, _ = chat_turn(w, ("owner",))
-    assert sim in seen(model) and sim == minor_to_str(GOLDEN_EXPECTED["sales_net"], "SAR")
+    events = sim_events(port)
+    assert sum(float(e["data"]["total"]) for e in events) == float(sim)   # the feed is built from the simulated invoices
+    model, out = chat_turn(w, ("owner",), events=events)
+    assert sim in seen(model) and out[-1]["type"] == "RUN_FINISHED"
 
 
 def test_chat_leg_a_role_without_the_metric_never_gets_a_value(w):
     go_live(w)
-    model, _ = chat_turn(w, ("sales_rep",))
+    model, out = chat_turn(w, ("sales_rep",))
     assert "150.00" not in seen(model)
+    # not a crashed turn: the tool was never offered, no tool ran, and the run finished
+    assert "metric.query" not in json.dumps([[t.name for t in r.tools] for r in model.requests])
+    assert not [e for e in out if e["type"] == "TOOL_CALL_RESULT"] and out[-1]["type"] == "RUN_FINISHED"
 
 
 def test_chat_leg_another_tenants_principal_never_sees_this_tenants_sale(w):
     go_live(w)
-    model, _ = chat_turn(w, ("owner",), tenant="t_other")
+    model, out = chat_turn(w, ("owner",), tenant="t_other")
     assert "150.00" not in seen(model) and "SI-1" not in seen(model)
+    # the positive result: the other tenant's own total is 0.00. The event_loader filters by tenant; tool wiring is not
+    # per tenant in this rehearsal (one Blueprint serves the call), so tenant isolation of the data comes from that loader.
+    assert "0.00" in seen(model) and out[-1]["type"] == "RUN_FINISHED"

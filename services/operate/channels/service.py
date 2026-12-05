@@ -9,7 +9,7 @@ message the result is always "sent": a failed spend update is audited as `spend_
 refusal. A reservation is released when the attempt audit fails (nothing was sent); a unit reserved for a send that
 then fails at the provider stays spent (the cap errs low, never high). A claim is released when the channel refuses
 before the send (nothing went out, so a redelivery may try again) and kept once a send was attempted, so a redelivered
-event is sent at most once per channel. Push has its own literal-true flag (`push_enabled`, default off). Push is always tried
+event is sent at most once per channel. Push has its own literal-true flag (`push_enabled`, default off) and a per-tenant switch (`TenantSettings.push_enabled`, literal True only). Push is always tried
 first and is not blocked by a WhatsApp refusal; whether WhatsApp should go only when push is refused is design
 section 12 question 9, and the flag stays off until it is answered. There is no approve, decide or inbound path
 here; inbound Q&A is a later row. `tenant_id` must come from the verified event envelope (design section 13)."""
@@ -163,8 +163,11 @@ class ChannelService:
         now = self._guard(self._clock)
         if not _finite(now):
             raise ChannelFailure("store_unavailable")
-        if channel == "push" and self._cfg.push_enabled is not True:
-            raise ChannelFailure("channel_disabled")
+        if channel == "push":
+            if self._cfg.push_enabled is not True:
+                raise ChannelFailure("channel_disabled")
+            if self._guard(lambda: self._settings.push_enabled(n.tenant_id)) is not True:
+                raise ChannelFailure("channel_disabled")  # per-tenant switch (Eldon, 2026-12-05); an error fails closed
         if channel == "whatsapp":
             if self._cfg.whatsapp_enabled is not True:
                 raise ChannelFailure("channel_disabled")

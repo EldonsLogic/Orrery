@@ -11,7 +11,7 @@ class Rig:
     def __init__(self, whatsapp=False, cleared=True, push=True, budget=10, tenants=("t1",), catalog_dir=None, **kw):
         self.push, self.wa = FakeAdapter("push"), FakeAdapter("whatsapp")
         self.consent, self.bindings = MemoryConsentStore(), MemoryBindingStore()
-        self.settings = MemoryTenantSettings(whatsapp_cleared=set(tenants) if cleared else set())
+        self.settings = MemoryTenantSettings(whatsapp_cleared=set(tenants) if cleared else set(), push_tenants=set(tenants))
         self.audit_log, self.now = [], [1000.0]
         self.budget = MemoryBudgetStore({t: budget for t in tenants})
         self.claims = MemoryClaimStore()

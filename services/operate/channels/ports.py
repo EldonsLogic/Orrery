@@ -23,6 +23,8 @@ class BindingStore(Protocol):
 class TenantSettings(Protocol):
     def whatsapp_cleared(self, tenant_id: str) -> bool: ...  # counsel cleared the country and the tenant enabled it
 
+    def push_enabled(self, tenant_id: str) -> bool: ...  # the tenant's own push switch; only literal True allows push
+
 
 class BudgetStore(Protocol):
     """Per-tenant WhatsApp spend for the current budget period, shared and durable in production.

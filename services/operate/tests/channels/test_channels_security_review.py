@@ -191,7 +191,7 @@ def test_lint_refuses_any_link_but_the_one_rendered(text):
 
 
 @pytest.mark.parametrize("text", [f"You have 2 items waiting in Seshna. Open the app to review: {LINK}",
-                                  f"افتح: ⁨{LINK}⁩"])
+                                  f"افتح: \u2068{LINK}\u2069"])
 def test_lint_accepts_the_rendered_link_once(text):
     lint_text(text, DOMAIN, link=LINK)
 
@@ -266,7 +266,7 @@ def test_claim_kept_after_a_send_attempt_even_if_the_provider_fails():
     assert _push(r).reason == "duplicate" and r.push.sent == []
 
 
-@pytest.mark.parametrize("token", ["evil．example/x", "evil。com/x", "evil｡com", "evil.­com/x",
+@pytest.mark.parametrize("token", ["evil．example/x", "evil。com/x", "evil｡com", "evil.\u00adcom/x",
                                    "1.2.3.4/x", "10.0.0.1"])
 def test_lint_refuses_disguised_hosts(token):
     with pytest.raises(ChannelFailure):
@@ -316,3 +316,36 @@ def test_push_consent_does_not_allow_whatsapp_and_address_never_in_audit():
     d = by_channel(r.svc.notify(note()))
     assert d["push"].status == "sent" and d["whatsapp"].reason == "no_consent"
     assert "addr" not in repr(r.audit_log)
+
+
+# Eldon's decision (2026-12-05, Recommended): a per-tenant push switch on top of the global flag. A tenant with push off,
+# or a settings store that fails or answers anything but literal True, gets no push and no adapter call.
+@pytest.mark.parametrize("answer", [False, None, 1, "yes"])
+def test_push_needs_the_tenant_switch(answer):
+    r = Rig()
+    r.opt_in("push")
+    r.settings.push_enabled = lambda tenant_id: answer
+    d = _push(r)
+    assert (d.status, d.reason) == ("refused", "channel_disabled") and r.push.sent == []
+
+
+def test_push_refuses_when_the_tenant_switch_cannot_be_read():
+    r = Rig()
+    r.opt_in("push")
+
+    def broken(tenant_id):
+        raise RuntimeError("settings down")
+
+    r.settings.push_enabled = broken
+    d = _push(r)
+    assert (d.status, d.reason) == ("refused", "store_unavailable") and r.push.sent == []
+
+
+def test_push_switch_is_per_tenant():
+    r = Rig(tenants=("t1", "t2"))
+    r.settings._push.discard("t2")
+    r.opt_in("push", tenant="t1")
+    r.opt_in("push", tenant="t2")
+    assert _push(r).status == "sent"
+    d = _push(r, note(tenant_id="t2", event_id="evt-0002"))
+    assert (d.status, d.reason) == ("refused", "channel_disabled")

@@ -70,11 +70,15 @@ class MemoryBindingStore:
 
 
 class MemoryTenantSettings:
-    def __init__(self, whatsapp_cleared: set[str] | None = None):
+    def __init__(self, whatsapp_cleared: set[str] | None = None, push_tenants: set[str] | None = None):
         self._cleared = set(whatsapp_cleared or ())
+        self._push = set(push_tenants or ())
 
     def whatsapp_cleared(self, tenant_id: str) -> bool:
         return tenant_id in self._cleared
+
+    def push_enabled(self, tenant_id: str) -> bool:
+        return tenant_id in self._push
 
 
 class MemoryBudgetStore:

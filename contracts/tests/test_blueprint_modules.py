@@ -189,8 +189,8 @@ POLICY = (C.parent / "docs" / "architecture" / "engine-version-policy.md").read_
 
 
 def test_rigid_field_list_is_internal_unverified_and_pinned():
-    """The list is data from the pinned engine source, internal (ADR-0016) and UNVERIFIED until a bench run."""
-    assert RIGID["status"] == "UNVERIFIED" and RIGID["visibility"] == "internal"
+    """The list is data from the pinned engine source, internal (ADR-0016), UNVERIFIED until a bench run, then VERIFIED."""
+    assert RIGID["status"] in ("UNVERIFIED", "VERIFIED") and RIGID["visibility"] == "internal"
     assert re.fullmatch(r"\d+\.\d+\.\d+", RIGID["version"]) and re.fullmatch(r"\d{4}-\d{2}-\d{2}", RIGID["source"]["accessed"])
     for eng in RIGID["source"]["engines"]:
         assert f"`{eng['tag']}`" in POLICY and re.fullmatch(r"[0-9a-f]{40}", eng["commit"]), eng
@@ -206,7 +206,7 @@ def test_every_module_concept_has_an_engine_rigid_field_entry():
             assert all(r in RIGID["recordTypes"] for r in records), (module, concept, records)
 
 
-def test_rigid_field_names_are_engine_field_names():
+def test_rigid_field_names_are_snake_case_in_known_categories():
     cats = set(RIGID["categories"])
     for name, rec in RIGID["recordTypes"].items():
         groups = [rec["fields"], *rec.get("rows", {}).values()]
@@ -288,6 +288,22 @@ def test_adr_states_the_default_break():
     when the ADR says so."""
     adr = next((C.parent / "docs" / "decisions").glob("ADR-0079-*.md")).read_text(encoding="utf-8")
     assert re.search(r"0\.6\.0 is not purely additive.*`eval:`", adr, re.S)
+
+
+def test_field_computation_keys_fail_on_property_names_alone():
+    """#396 line-by-line review item 22: with `additionalProperties` removed from `field`, the `propertyNames` guard
+    alone must still refuse the five computation keys, so the guard is really tested."""
+    schema = copy.deepcopy(SCHEMA)
+    del schema["$defs"]["field"]["additionalProperties"]
+    v = Draft202012Validator(schema)
+    spec = json.loads((C / "examples" / "invalid" / "blueprint-modules-field-computation-cases.json").read_text(encoding="utf-8"))
+    key_cases = [c for c in spec["cases"] if c["name"] not in ("field-default-eval", "field-default-equals")]
+    assert len(key_cases) == 5, [c["name"] for c in key_cases]
+    base = load(spec["base"])
+    assert not list(v.iter_errors(base))
+    for c in key_cases:
+        errors = list(v.iter_errors(apply(base, c)))
+        assert any("/".join(map(str, e.absolute_path)).startswith(c["expect"]) for e in errors), c["name"]
 
 
 def test_stock_entry_is_component_only():
@@ -379,3 +395,20 @@ def test_marketing_send_rules_are_stated():
         assert phrase in text, phrase
     rule = next(r for r in SCHEMA["x-validator-rules"] if r.startswith("Marketing ("))
     assert "contract text until BPL-060" in rule and "BP-MOD-005" in rule
+
+
+def test_subcontracting_receipt_role_grant_is_the_human_floor():
+    """#397 line-by-line review item 6, rule (a): Blueprint roles may hold submit and cancel on the Subcontracting
+    Receipt; that grant is the human floor and the component posts. Doc, schema rule, example and BPL-060 agree."""
+    rule = next(r for r in SCHEMA["x-validator-rules"] if r.startswith("Manufacturing ("))
+    assert "Blueprint roles may hold submit and cancel" in rule and "human floor" in rule
+    assert "the subcontracting receipt is the same" not in rule
+    line = next(l for l in DOC.splitlines() if l.startswith("- **Subcontracting Receipt"))
+    assert "`submit` and `cancel`" in line and "human floor" in line and "BPL-060" in line
+    ex = json.loads((C / "examples" / "blueprint-modules-minimal.json").read_text(encoding="utf-8"))
+    owner = next(r for r in ex["roles"] if r["function"] == "owner")
+    grant = next(p for p in owner["permissions"] if p["entity"] == "subcontracting_receipt")
+    assert {"submit", "cancel"} <= set(grant["actions"])
+    plan = (C.parent / "docs" / "PLAN.md").read_text(encoding="utf-8")
+    row = next(l for l in plan.splitlines() if l.startswith("| BPL-060 |"))
+    assert "CRM, projects and manufacturing modules" in row and "`subcontracting_receipt`" in row

@@ -122,7 +122,7 @@
         { "entity": "work_order", "actions": ["read", "create", "update", "submit"] },
         { "entity": "job_card", "actions": ["read", "create", "update", "submit"] },
         { "entity": "subcontracting_order", "actions": ["read", "create", "update", "submit"] },
-        { "entity": "subcontracting_receipt", "actions": ["read", "create", "update", "submit"] }
+        { "entity": "subcontracting_receipt", "actions": ["read", "create", "update", "submit", "cancel"] }
       ],
       "homeView": { "layout": "owner_overview", "reports": ["pipeline_overview", "project_status"] },
       "provenance": { "source": "template", "humanEdited": false }

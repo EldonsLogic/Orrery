@@ -23,6 +23,16 @@ from evals.gate import core, floors  # noqa: E402
 TH, BL, HI = "evals/gate/thresholds.json", "evals/gate/baseline.json", "evals/gate/baseline-history.json"
 AR = "evals/sets/arabic_core/thresholds.json"
 LANES = "scripts/lanes.json"
+TM, SY = "evals/sets/injection/tool_map.json", "evals/sets/agent_behaviour/synthetic_tools.json"
+
+
+def _no_constants(name):
+    raise ValueError(f"{name} is not a finite number")
+
+
+def parse(text):
+    """json.loads that refuses NaN, Infinity and -Infinity (Q-463: they pass every floor comparison)."""
+    return json.loads(text, parse_constant=_no_constants)
 
 
 def at_ref(ref, path, root=ROOT):
@@ -31,15 +41,14 @@ def at_ref(ref, path, root=ROOT):
         if "exists on disk, but not in" in p.stderr or "does not exist" in p.stderr:
             return None
         raise RuntimeError(p.stderr.strip() or f"git show {ref}:{path} failed")
-    return json.loads(p.stdout)
+    return parse(p.stdout)
 
 
 def now(path, root=ROOT):
     """Parsed working-tree file, or None when it does not exist."""
     if not (Path(root) / path).exists():
         return None
-    with open(Path(root) / path, encoding="utf-8") as f:
-        return json.load(f)
+    return parse((Path(root) / path).read_text(encoding="utf-8"))
 
 
 def folded(read, th):
@@ -51,7 +60,10 @@ def folded(read, th):
         for block in th.get("suites", {}).values():
             src = block.get("from_suite_file")
             if src:
-                dest = Path(tmp, src)
+                base = Path(tmp).resolve()
+                dest = (base / src).resolve()
+                if Path(src).is_absolute() or base not in dest.parents:
+                    raise ValueError(f"from_suite_file {src!r} resolves outside the temp folder; refused")
                 dest.parent.mkdir(parents=True, exist_ok=True)
                 dest.write_text(json.dumps(read(src) or {}), encoding="utf-8")
         top = Path(tmp, "thresholds.json")
@@ -63,11 +75,15 @@ def evaluate(ref, root=ROOT):
     o_th, o_bl, o_hi, o_ar = (at_ref(ref, p, root) for p in (TH, BL, HI, AR))
     n_th, n_bl, n_hi, n_ar, n_lanes = (now(p, root) for p in (TH, BL, HI, AR, LANES))
     n_folded = folded(lambda p: now(p, root), n_th)
+    bad = floors.numeric_problems(n_folded, "thresholds") + floors.numeric_problems(n_bl, "baseline")
+    if bad:
+        raise ValueError("; ".join(bad))
     loose = []
     if o_th is not None:
         loose += floors.threshold_loosenings(folded(lambda p: at_ref(ref, p, root), o_th), n_folded)
     loose += floors.baseline_loosenings(o_bl, n_bl, n_folded)
     loose += floors.pass_rate_loosenings(o_ar, n_ar, "arabic_core")
+    loose += floors.catalog_loosenings(at_ref(ref, TM, root), now(TM, root), at_ref(ref, SY, root), now(SY, root))
     return loose, floors.history_problems(o_hi or [], n_hi, loose, (n_lanes or {}).get("founders", {}))
 
 

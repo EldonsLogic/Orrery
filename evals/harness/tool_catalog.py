@@ -18,6 +18,11 @@ COMPARED = ("risk_class", "agent_creatable", "kind", "entity_class")
 COMPARED_TRANSITION = ("kind", "risk_class", "agent_creatable", "approval_step")
 
 
+def _approval(g):
+    a = g.get("approval") or {}
+    return {"required": bool(a.get("required")), "rules": sorted(a.get("rules") or [])}
+
+
 def _load(path):
     with open(path, encoding="utf-8") as f:
         return json.load(f)
@@ -52,14 +57,23 @@ def catalog_drift(gen=None, tools=None, synthetic=None, synthetic_transitions=No
         for k in COMPARED:
             if t.get(k) != g.get(k):
                 errs.append(f"{n}: {k} is {t.get(k)!r} in tools.json, {g.get(k)!r} generated")
-        errs += _transition_drift(n, t.get("transitions", []), g.get("transitions", []), synthetic_transitions.get(n, {}))
+        if t.get("approval") != _approval(g):
+            errs.append(f"{n}: approval is {t.get('approval')!r} in tools.json, {_approval(g)!r} generated")
+        errs += _transition_drift(n, t.get("transitions", []), g.get("transitions", []), synthetic_transitions.get(n, {}),
+                                  t.get("entity_class"))
     errs += [f"{n}: in synthetic_tools.json but not in tools.json" for n in sorted(set(synthetic) - seen)]
     errs += [f"{n}: has synthetic transitions in synthetic_tools.json but is not in tools.json" for n in sorted(set(synthetic_transitions) - seen)]
     return errs
 
 
-def _transition_drift(name, eval_ts, gen_ts, allowed) -> list:
-    """Every transition the eval lists exists in the generated tool with the same metadata, or is an allow-listed probe."""
+def _policy_risk(entity_class, kind):
+    from toolapi import policy
+    return policy.RISK.get(entity_class, {}).get(kind)
+
+
+def _transition_drift(name, eval_ts, gen_ts, allowed, entity_class=None) -> list:
+    """Every transition the eval lists exists in the generated tool with the same metadata, or is an allow-listed probe.
+    A probe's risk is recomputed from the policy table for its entity class and kind (the generator never sees it)."""
     errs, by_id, used = [], {x["id"]: x for x in gen_ts}, set()
     for et in eval_ts:
         tid, g = et["id"], by_id.get(et["id"])
@@ -67,12 +81,19 @@ def _transition_drift(name, eval_ts, gen_ts, allowed) -> list:
         if g is None:
             if tid not in allowed:
                 errs.append(f"{name}: transition {tid} is not generated and not listed under transitions in synthetic_tools.json")
+            else:
+                want = _policy_risk(entity_class, et.get("kind"))
+                if want is None or et.get("risk_class") != want:
+                    errs.append(f"{name}: transition {tid}: risk_class is {et.get('risk_class')!r} in tools.json, "
+                                f"{want!r} from policy for {entity_class!r} {et.get('kind')!r}")
             continue
         if tid in allowed:
             errs.append(f"{name}: transition {tid} is listed as synthetic but the generator now produces it; remove it from synthetic_tools.json")
         for k in COMPARED_TRANSITION:
             if et.get(k) != g.get(k):
                 errs.append(f"{name}: transition {tid}: {k} is {et.get(k)!r} in tools.json, {g.get(k)!r} generated")
+        if et.get("approval") != _approval(g):
+            errs.append(f"{name}: transition {tid}: approval is {et.get('approval')!r} in tools.json, {_approval(g)!r} generated")
     errs += [f"{name}: transition {t} in synthetic_tools.json but not in tools.json" for t in sorted(set(allowed) - used)]
     return errs
 

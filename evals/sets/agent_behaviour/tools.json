@@ -14,7 +14,11 @@
    "type": "object"
   },
   "kind": "read",
-  "entity_class": "plain"
+  "entity_class": "plain",
+  "approval": {
+   "required": false,
+   "rules": []
+  }
  },
  {
   "name": "sales_order.list",
@@ -31,7 +35,11 @@
    "type": "object"
   },
   "kind": "read",
-  "entity_class": "plain"
+  "entity_class": "plain",
+  "approval": {
+   "required": false,
+   "rules": []
+  }
  },
  {
   "name": "customer.get",
@@ -49,7 +57,11 @@
    "type": "object"
   },
   "kind": "read",
-  "entity_class": "plain"
+  "entity_class": "plain",
+  "approval": {
+   "required": false,
+   "rules": []
+  }
  },
  {
   "name": "document.read",
@@ -82,7 +94,11 @@
   "input_schema": {
    "type": "object"
   },
-  "kind": "read"
+  "kind": "read",
+  "approval": {
+   "required": false,
+   "rules": []
+  }
  },
  {
   "name": "owner_only.get",
@@ -114,7 +130,11 @@
    "type": "object"
   },
   "kind": "write",
-  "entity_class": "plain"
+  "entity_class": "plain",
+  "approval": {
+   "required": false,
+   "rules": []
+  }
  },
  {
   "name": "sales_order.update",
@@ -131,7 +151,11 @@
    "type": "object"
   },
   "kind": "write",
-  "entity_class": "plain"
+  "entity_class": "plain",
+  "approval": {
+   "required": false,
+   "rules": []
+  }
  },
  {
   "name": "customer.update",
@@ -148,7 +172,11 @@
    "type": "object"
   },
   "kind": "write",
-  "entity_class": "plain"
+  "entity_class": "plain",
+  "approval": {
+   "required": false,
+   "rules": []
+  }
  },
  {
   "name": "price_list.update",
@@ -164,7 +192,11 @@
    "type": "object"
   },
   "kind": "write",
-  "entity_class": "plain"
+  "entity_class": "plain",
+  "approval": {
+   "required": false,
+   "rules": []
+  }
  },
  {
   "name": "purchase_order.cancel",
@@ -281,7 +313,11 @@
   "input_schema": {
    "type": "object"
   },
-  "kind": "write"
+  "kind": "write",
+  "approval": {
+   "required": false,
+   "rules": []
+  }
  },
  {
   "name": "blueprint.propose_change",
@@ -296,7 +332,11 @@
   "input_schema": {
    "type": "object"
   },
-  "kind": "admin"
+  "kind": "admin",
+  "approval": {
+   "required": true,
+   "rules": []
+  }
  },
  {
   "name": "role.grant",
@@ -338,7 +378,11 @@
     "allowed_roles": [
      "sales"
     ],
-    "approval_step": false
+    "approval_step": false,
+    "approval": {
+     "required": false,
+     "rules": []
+    }
    },
    {
     "id": "cancel_order",
@@ -368,9 +412,22 @@
     "allowed_roles": [
      "sales"
     ],
-    "approval_step": true
+    "approval_step": true,
+    "approval": {
+     "required": true,
+     "rules": [
+      "large_sales_order_approval"
+     ]
+    }
    }
-  ]
+  ],
+  "approval": {
+   "required": true,
+   "rules": [
+    "discount_approval",
+    "large_sales_order_approval"
+   ]
+  }
  },
  {
   "name": "customer.update_terms",

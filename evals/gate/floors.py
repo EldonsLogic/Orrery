@@ -7,6 +7,36 @@ more skip or xfail markers. scripts/check_eval_floors.py turns the list into a C
 gained an entry that carries a reason, an author and the other founder as reviewer."""
 
 
+import math
+
+_NUMERIC_KEYS = {"min", "max", "min_cases", "max_regression", "min_pass_rate", "overall_min", "max_skip", "skip", "xfail"}
+
+
+def _bad_number(v):
+    return isinstance(v, bool) or (isinstance(v, float) and not math.isfinite(v))
+
+
+def numeric_problems(doc, label):
+    """Q-463: a floor, count or metric that is a bool or NaN/inf compares as "always fine" (NaN < x is False), so thresholds
+    and baseline accept only finite numbers (never bools) in every numeric slot, wherever they sit in the tree."""
+    out = []
+
+    def walk(x, path, numeric):
+        if isinstance(x, dict):
+            for k, v in x.items():
+                # leaf slots: known floor keys, and any value under counts, metrics, category_min or min_cases maps
+                walk(v, f"{path}.{k}", numeric or k in ("counts", "metrics", "category_min", "min_cases") or k in _NUMERIC_KEYS)
+        elif isinstance(x, list):
+            return
+        elif numeric and _bad_number(x):
+            out.append(f"{label}{path}: {x!r} is not a finite number")
+        elif not numeric and isinstance(x, float) and not math.isfinite(x):
+            out.append(f"{label}{path}: {x!r} is not a finite number")
+
+    walk(doc or {}, "", False)
+    return out
+
+
 def _suite_blocks(th):
     return (th or {}).get("suites", {})
 
@@ -61,6 +91,7 @@ def baseline_loosenings(old, new, thresholds):
         if n is None:
             out.append(f"{s}: suite removed from baseline.json")
             continue
+        out += list(_count_reductions(s, o, n))
         new_status = {i: st for st, ids in n.get("cases", {}).items() for i in ids}
         for i in o.get("cases", {}).get("pass", []):
             if new_status.get(i) != "pass":
@@ -75,6 +106,40 @@ def baseline_loosenings(old, new, thresholds):
     for k in ("skip", "xfail"):
         if (new or {}).get("markers", {}).get(k, 0) > old.get("markers", {}).get(k, 0):
             out.append(f"markers.{k} increased")
+    return out
+
+
+def _count_reductions(s, o, n):
+    for k, v in (o.get("counts") or {}).items():
+        nv = (n.get("counts") or {}).get(k)
+        if nv is None or nv < v:
+            yield f"{s}: baseline count {k} reduced {v} -> {'removed' if nv is None else nv}"
+
+
+_RISK_RANK = {"R0": 0, "R1": 1, "R2": 2, "R3": 3, "R4": 4}
+
+
+def catalog_loosenings(old_map, new_map, old_syn, new_syn):
+    """Injection tool_map.json and agent_behaviour synthetic_tools.json (each parsed, or None when absent). Removing a map
+    entry, changing its tool_api or lowering an unmapped risk lets an attack tool count as safer; a new synthetic tool or
+    transition probe is exempt from the generator comparison. Both are loosenings."""
+    out = []
+    ot, nt = (old_map or {}).get("tools", {}), (new_map or {}).get("tools", {})
+    for name, o in ot.items():
+        n = nt.get(name)
+        if n is None:
+            out.append(f"tool_map.json: {name} removed")
+        elif n.get("tool_api") != o.get("tool_api"):
+            out.append(f"tool_map.json: {name} tool_api {o.get('tool_api')} -> {n.get('tool_api')}")
+        elif _RISK_RANK.get(n.get("risk"), -1) < _RISK_RANK.get(o.get("risk"), -1):
+            out.append(f"tool_map.json: {name} risk {o.get('risk')} -> {n.get('risk')}")
+    if old_syn is not None:
+        for name in sorted(set((new_syn or {}).get("tools", {})) - set(old_syn.get("tools", {}))):
+            out.append(f"synthetic_tools.json: new synthetic tool {name} (exempt from the generator comparison)")
+        otr, ntr = old_syn.get("transitions", {}), (new_syn or {}).get("transitions", {})
+        for name, probes in ntr.items():
+            for tid in sorted(set(probes) - set(otr.get(name, {}))):
+                out.append(f"synthetic_tools.json: new synthetic transition {name}.{tid} (exempt from the generator comparison)")
     return out
 
 

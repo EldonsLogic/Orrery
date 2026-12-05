@@ -11,7 +11,7 @@ import os
 import subprocess
 import sys
 
-from . import core, suites
+from . import core, floors, suites
 
 
 def author_login():
@@ -41,6 +41,8 @@ def run(results, errors, args, thresholds=None, baseline=None, markers=None):
     if baseline is None and os.path.exists(core.BASELINE):
         baseline = core._load(core.BASELINE)
     markers = markers or core.scan_markers()
+    bad = floors.numeric_problems(thresholds, "thresholds") + floors.numeric_problems(baseline, "baseline")
+    errors = list(errors) + [f"{b}; floors and baselines must be finite numbers" for b in bad]
     results = core.apply_known_gaps(results, thresholds)
     if args.suite:  # a partial run cannot be compared as a whole
         thresholds = dict(thresholds, suites={k: v for k, v in thresholds["suites"].items() if k in args.suite})

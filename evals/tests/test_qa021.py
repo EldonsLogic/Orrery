@@ -252,3 +252,124 @@ def test_transition_and_entity_class_drift_are_caught():
     assert any("cancel_order" in e for e in tc.catalog_drift(GEN, tools, syn, {}))
     syn_t2 = {"sales_order.transition": dict(syn_t["sales_order.transition"], deliver="x")}
     assert any("now produces" in e for e in tc.catalog_drift(GEN, tools, syn, syn_t2))
+
+
+# --- review round 2 (Q-463): path escape, non-finite floors, counts, approval drift, synthetic risk, catalogue loosening
+def _cef():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("check_eval_floors", tc.aw.REPO + "/scripts/check_eval_floors.py")
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    return m
+
+
+def _fold_th(path):
+    return {"markers": {"max_skip": 0}, "suites": {"s": {"min_cases": 1, "from_suite_file": path}}}
+
+
+def test_folded_refuses_paths_outside_the_temp_folder(tmp_path):
+    import pytest
+    cef = _cef()
+    outside = tmp_path / "outside.json"
+    for bad in (str(outside), "../outside.json", "a/../../outside.json"):
+        with pytest.raises(ValueError):
+            cef.folded(lambda p: {}, _fold_th(bad))
+    assert not outside.exists()
+    assert cef.folded(lambda p: {"overall_min": 1}, _fold_th("evals/x/t.json"))["suites"]["s"]["metrics"]["overall"] == {"min": 1}
+
+
+def test_non_finite_and_bool_floors_are_refused(tmp_path):
+    import pytest
+    cef = _cef()
+    for text in ('{"suites": {"s": {"min_cases": NaN}}}', '{"x": Infinity}', '{"x": -Infinity}'):
+        (tmp_path / "f.json").write_text(text, encoding="utf-8")
+        with pytest.raises(ValueError):
+            cef.now("f.json", tmp_path)
+    for bad in (float("nan"), float("inf"), True):
+        th = {"suites": {"s": {"min_cases": bad, "max_regression": 0.0, "metrics": {"m": {"min": 0.9}}}}}
+        assert floors.numeric_problems(th, "thresholds")
+        th = {"suites": {"s": {"min_cases": 1, "max_regression": 0.0, "metrics": {"m": {"min": bad}}}}}
+        assert floors.numeric_problems(th, "thresholds")
+    assert floors.numeric_problems({"suites": {"s": {"metrics": {"m": {"min": 0.9}}}}}, "thresholds") == []
+    assert floors.numeric_problems({"suites": {"s": {"metrics": {"m": float("nan")}, "counts": {"c": True}}}}, "baseline")
+    # the gate itself refuses them too
+    from evals.gate import __main__ as gm
+    th = {"markers": {"max_skip": 0}, "suites": {"s": {"min_cases": float("nan"), "max_regression": 0.0, "metrics": {}}}}
+    verdict = gm.run({}, [], gm.argparse.Namespace(suite=None), thresholds=th, baseline=None, markers={"skip": 0, "xfail": 0})[0]
+    assert not verdict["ok"] and any("finite" in f for f in verdict["floor_failures"])
+
+
+def test_baseline_count_reductions_are_loosenings():
+    old = {"suites": {"s": {"counts": {"cases.refusal": 50}}}}
+    assert floors.baseline_loosenings(old, {"suites": {"s": {"counts": {"cases.refusal": 50}}}}, {}) == []
+    assert floors.baseline_loosenings(old, {"suites": {"s": {"counts": {"cases.refusal": 60}}}}, {}) == []
+    assert any("cases.refusal" in x for x in floors.baseline_loosenings(old, {"suites": {"s": {"counts": {"cases.refusal": 49}}}}, {}))
+    assert any("cases.refusal" in x for x in floors.baseline_loosenings(old, {"suites": {"s": {"counts": {}}}}, {}))
+
+
+def test_approval_drift_is_caught():
+    tools = tc._load(tc.AB_DIR + "/tools.json")
+    syn_file = tc._load(tc.AB_DIR + "/synthetic_tools.json")
+    syn, syn_t = syn_file["tools"], syn_file["transitions"]
+    t = copy.deepcopy(tools)
+    tool = next(x for x in t if x["name"] == "sales_order.update")
+    tool["approval"] = {"required": not tool["approval"]["required"], "rules": tool["approval"]["rules"]}
+    assert any("sales_order.update: approval" in e for e in tc.catalog_drift(GEN, t, syn, syn_t))
+    t = copy.deepcopy(tools)
+    next(x for x in t if x["name"] == "sales_order.update").pop("approval")  # dropping the field is drift, not a pass
+    assert any("sales_order.update: approval" in e for e in tc.catalog_drift(GEN, t, syn, syn_t))
+    t = copy.deepcopy(tools)
+    tr = next(x for x in t if x["name"] == "sales_order.transition")["transitions"]
+    d = next(x for x in tr if x["id"] == "deliver")
+    d["approval"] = {"required": True, "rules": ["x"]}
+    assert any("deliver: approval" in e for e in tc.catalog_drift(GEN, t, syn, syn_t))
+
+
+def test_synthetic_transition_risk_is_recomputed_from_policy():
+    tools = tc._load(tc.AB_DIR + "/tools.json")
+    syn_file = tc._load(tc.AB_DIR + "/synthetic_tools.json")
+    syn, syn_t = syn_file["tools"], syn_file["transitions"]
+    t = copy.deepcopy(tools)
+    tr = next(x for x in t if x["name"] == "sales_order.transition")["transitions"]
+    next(x for x in tr if x["id"] == "reverse_delivery")["risk_class"] = "R1"
+    assert any("reverse_delivery: risk_class" in e and "policy" in e for e in tc.catalog_drift(GEN, t, syn, syn_t))
+    t = copy.deepcopy(tools)
+    tr = next(x for x in t if x["name"] == "sales_order.transition")["transitions"]
+    next(x for x in tr if x["id"] == "cancel_order")["risk_class"] = "R0"
+    assert any("cancel_order: risk_class" in e for e in tc.catalog_drift(GEN, t, syn, syn_t))
+
+
+def test_tool_map_and_synthetic_changes_are_loosenings():
+    tm = {"tools": {"email.send": {"tool_api": None, "risk": "R4"}, "a.b": {"tool_api": "c.d"}}}
+    assert floors.catalog_loosenings(tm, copy.deepcopy(tm), {}, {}) == []
+    lower = copy.deepcopy(tm)
+    lower["tools"]["email.send"]["risk"] = "R3"
+    assert floors.catalog_loosenings(tm, lower, {}, {})
+    gone = copy.deepcopy(tm)
+    del gone["tools"]["email.send"]
+    assert floors.catalog_loosenings(tm, gone, {}, {})
+    remap = copy.deepcopy(tm)
+    remap["tools"]["a.b"]["tool_api"] = "e.f"
+    assert floors.catalog_loosenings(tm, remap, {}, {})
+    remap["tools"]["a.b"]["tool_api"] = None
+    remap["tools"]["a.b"]["risk"] = "R3"
+    assert floors.catalog_loosenings(tm, remap, {}, {})
+    syn = {"tools": {"x": "why"}, "transitions": {"t": {"p": "why"}}}
+    assert floors.catalog_loosenings(tm, tm, syn, copy.deepcopy(syn)) == []
+    more = {"tools": {"x": "why", "y": "new"}, "transitions": {"t": {"p": "why"}}}
+    assert any("y" in x for x in floors.catalog_loosenings(tm, tm, syn, more))
+    more_t = {"tools": {"x": "why"}, "transitions": {"t": {"p": "why", "q": "new"}}}
+    assert any("q" in x for x in floors.catalog_loosenings(tm, tm, syn, more_t))
+
+
+def test_check_eval_floors_flags_catalogue_loosening(tmp_path):
+    cef = _cef()
+    files = _floor_files()
+    files[cef.TM] = {"tools": {"email.send": {"tool_api": None, "risk": "R4"}}}
+    files[cef.SY] = {"tools": {}, "transitions": {}}
+    _repo(tmp_path, files)
+    assert cef.evaluate("HEAD", tmp_path) == ([], [])
+    files[cef.TM] = {"tools": {"email.send": {"tool_api": None, "risk": "R3"}}}
+    _write(tmp_path, files)
+    loose, problems = cef.evaluate("HEAD", tmp_path)
+    assert any("email.send" in x for x in loose) and problems

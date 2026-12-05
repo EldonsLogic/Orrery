@@ -1,0 +1,157 @@
+{
+  "slug": "traditional-erp",
+  "en": {
+    "name": "A traditional ERP",
+    "metaTitle": "Seshna compared with a traditional ERP: a project versus a conversation",
+    "metaDescription": "A plain comparison of setting up a traditional ERP through a project with setting up Seshna through a chat. Seshna is pre-launch.",
+    "h1": "How is setting up Seshna different from a traditional ERP project?",
+    "answer": "A traditional ERP is set up through a project led by a supplier or partner. Seshna is set up through a conversation, with a plan you approve. Seshna is pre-launch, so we promise no timing.",
+    "basis": "This is a method comparison. Each row is our view, not a sourced fact about a product.",
+    "reviewed": "2026-12-03",
+    "whoFor": "Owners who have been quoted an implementation project and want to understand the alternative.",
+    "rows": [
+      {
+        "label": "Setup model",
+        "seshna": "A conversation: you describe the company, Sesh drafts a plan, you approve it.",
+        "other": "A project: requirements, configuration, data migration and testing, usually led by a supplier or partner."
+      },
+      {
+        "label": "Who does the setup",
+        "seshna": "You and Sesh. For the first clients, a person from our team is planned to review every plan.",
+        "other": "A consultant or implementation partner, so the cost and timing depend on the scope you agree."
+      },
+      {
+        "label": "Time to a working system",
+        "seshna": "We do not promise a time. Seshna is pre-launch.",
+        "other": "Ask for a written plan with dates before you sign. The length depends on the supplier and your scope."
+      },
+      {
+        "label": "Changes after go-live",
+        "seshna": "Change the plan; Sesh drafts the change and a person approves it.",
+        "other": "Often a change request to the partner."
+      },
+      {
+        "label": "Arabic and right to left",
+        "seshna": "Designed for every screen and document, in Arabic and English.",
+        "other": "Depends on the product and the localisation you buy."
+      },
+      {
+        "label": "Tax and e-invoicing",
+        "seshna": "Code computes tax. E-invoicing is planned and not live yet.",
+        "other": "Depends on the product and the local add-ons; ask which version and which markets."
+      },
+      {
+        "label": "Control of AI",
+        "seshna": "Sesh drafts; code computes; a person approves.",
+        "other": "Depends on the product."
+      },
+      {
+        "label": "Fit",
+        "seshna": "Owner-led companies with 10 to 100 staff in four Middle East markets.",
+        "other": "Larger companies, or those with complex needs and an internal team."
+      }
+    ],
+    "pricing": "ERP costs vary widely with the product, the number of users and the partner. Seshna has not published prices yet, so we do not compare cost. Ask any supplier for a written quote that includes setup. (Re-check pending: a person has yet to re-read this page.)",
+    "fitSeshna": [
+      "You are an owner-led company with 10 to 100 staff.",
+      "You want to approve a plan in plain words instead of a specification."
+    ],
+    "fitOther": [
+      "You are a larger company with an internal team and complex needs.",
+      "You need a product that is already proven in your industry today."
+    ],
+    "moving": [
+      "List the processes you run today and who approves what.",
+      "Describe them to Sesh. It drafts a plan, called a Blueprint, and you change and approve it.",
+      "Load your lists and opening balances. Your accountant checks them.",
+      "Simulate a month on the new system, then go live."
+    ],
+    "faq": [
+      {
+        "q": "Is this comparison neutral?",
+        "a": "These are method comparisons, not sourced vendor facts, so each row is our own view and says so. Check it against your own situation and your accountant's advice. (Re-check pending: a person has yet to re-read this page.)"
+      },
+      {
+        "q": "Why is there no Seshna price?",
+        "a": "Seshna is pre-launch and has not published prices."
+      }
+    ]
+  },
+  "ar": {
+    "name": "نظام ERP تقليدي",
+    "metaTitle": "مقارنة بين Seshna ونظام ERP تقليدي: مشروع أم محادثة",
+    "metaDescription": "مقارنة بسيطة بين إعداد نظام ERP تقليدي بمشروع وإعداد Seshna بمحادثة. Seshna في مرحلة ما قبل الإطلاق.",
+    "h1": "بماذا يختلف إعداد <bdi>Seshna</bdi> عن مشروع ERP تقليدي؟",
+    "answer": "يُعدّ نظام ERP التقليدي بمشروع يقوده مورد أو شريك. أما <bdi>Seshna</bdi> فتُعدّ بمحادثة وخطة تعتمدها أنت. و<bdi>Seshna</bdi> في مرحلة ما قبل الإطلاق، لذلك لا نعد بمدة.",
+    "basis": "هذه مقارنة بين أساليب. كل صف رأينا نحن، وليس حقيقة موثقة عن منتج.",
+    "reviewed": "2026-12-03",
+    "whoFor": "أصحاب الشركات الذين عُرض عليهم مشروع تنفيذ ويريدون فهم البديل.",
+    "rows": [
+      {
+        "label": "نموذج الإعداد",
+        "seshna": "محادثة: تصف الشركة، فيُعدّ <bdi>Sesh</bdi> خطة، وتعتمدها أنت.",
+        "other": "مشروع: متطلبات وضبط وترحيل بيانات واختبار، يقوده عادة مورد أو شريك."
+      },
+      {
+        "label": "من ينفذ الإعداد",
+        "seshna": "أنت و<bdi>Sesh</bdi>. ومن المخطط للعملاء الأوائل أن يراجع شخص من فريقنا كل خطة.",
+        "other": "مستشار أو شريك تنفيذ، فتعتمد التكلفة والمدة على النطاق الذي تتفقان عليه."
+      },
+      {
+        "label": "المدة حتى نظام يعمل",
+        "seshna": "لا نعد بمدة. <bdi>Seshna</bdi> في مرحلة ما قبل الإطلاق.",
+        "other": "اطلب خطة مكتوبة بتواريخ قبل التوقيع. وتعتمد المدة على المورد وعلى نطاقك."
+      },
+      {
+        "label": "التغييرات بعد التشغيل",
+        "seshna": "تغيّر الخطة؛ فيُعدّ <bdi>Sesh</bdi> التغيير ويعتمده شخص.",
+        "other": "غالبا طلب تغيير يُرسل إلى الشريك."
+      },
+      {
+        "label": "العربية والكتابة من اليمين إلى اليسار",
+        "seshna": "مصمَّم لكل شاشة ومستند، بالعربية والإنجليزية.",
+        "other": "يعتمد على المنتج وعلى التعريب الذي تشتريه."
+      },
+      {
+        "label": "الضريبة والفوترة الإلكترونية",
+        "seshna": "يحسب الكود الضريبة. والفوترة الإلكترونية مخطط لها وغير متاحة بعد.",
+        "other": "يعتمد على المنتج وعلى الإضافات المحلية؛ اسأل عن النسخة وعن الأسواق."
+      },
+      {
+        "label": "ضبط الذكاء الاصطناعي",
+        "seshna": "يجهّز <bdi>Sesh</bdi>، ويحسب الكود، ويعتمد شخص.",
+        "other": "يعتمد على المنتج."
+      },
+      {
+        "label": "الملاءمة",
+        "seshna": "الشركات التي يديرها أصحابها وفيها من 10 إلى 100 موظف في أربعة أسواق بالشرق الأوسط.",
+        "other": "الشركات الأكبر، أو التي لها احتياجات معقدة وفريق داخلي."
+      }
+    ],
+    "pricing": "تتفاوت تكاليف أنظمة ERP كثيرا بحسب المنتج وعدد المستخدمين والشريك. ولم تنشر <bdi>Seshna</bdi> أسعارها بعد، لذلك لا نقارن التكلفة. اطلب من أي مورد عرضا مكتوبا يشمل الإعداد. (المراجعة اليدوية معلّقة: لم يعد شخص قراءة هذه الصفحة بعد.)",
+    "fitSeshna": [
+      "شركتك يديرها صاحبها وفيها من 10 إلى 100 موظف.",
+      "تريد اعتماد خطة بكلمات واضحة بدل وثيقة مواصفات."
+    ],
+    "fitOther": [
+      "شركتك أكبر ولها فريق داخلي واحتياجات معقدة.",
+      "تحتاج إلى منتج مجرّب في قطاعك اليوم."
+    ],
+    "moving": [
+      "اكتب العمليات التي تجريها اليوم ومن يعتمد ماذا.",
+      "صِفها لـ<bdi>Sesh</bdi>. يُعدّ لك خطة تسمى المخطط، وتعدّلها وتعتمدها أنت.",
+      "حمّل قوائمك وأرصدتك الافتتاحية. ويراجعها محاسبك.",
+      "حاكِ شهرا على النظام الجديد، ثم ابدأ التشغيل الفعلي."
+    ],
+    "faq": [
+      {
+        "q": "هل هذه المقارنة محايدة؟",
+        "a": "هذه مقارنة بين أساليب، وليست حقائق موثقة عن مزودين، لذلك كل صف رأينا نحن ويُذكر ذلك. قارنه بحالتك وبمشورة محاسبك. (المراجعة اليدوية معلّقة: لم يعد شخص قراءة هذه الصفحة بعد.)"
+      },
+      {
+        "q": "لماذا لا يوجد سعر لـ<bdi>Seshna</bdi>؟",
+        "a": "<bdi>Seshna</bdi> في مرحلة ما قبل الإطلاق ولم تنشر أسعارها."
+      }
+    ]
+  }
+}

@@ -8,10 +8,10 @@ import pytest
 BP = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(BP))
 sys.path.insert(0, str(BP / "tests" / "component_request"))      # cr_support: the real BPL-016 pipeline and fakes
-sys.path.insert(0, str(BP.parent / "operate" / "runtime"))       # the PLT-026 fake model port
+sys.path.append(str(BP.parent / "operate"))   # the PLT-026 fake model port; appended so blueprint packages (metrics) win
 
 from cr_support import AGENT, CLERK, REVIEWER, T0, T1, T2, T3, ask, build, gap  # noqa: E402
-from model_call_fake import FakeModelCallPort  # noqa: E402
+from runtime.model_call_fake import FakeModelCallPort  # noqa: E402
 
 from factory.codegen.brief import PROMPT_VERSION, RULES_BLOCK  # noqa: E402
 

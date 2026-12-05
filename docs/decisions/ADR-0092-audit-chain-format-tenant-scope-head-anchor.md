@@ -28,7 +28,7 @@ Audit is in the rigid zone (RULES 21): hashing and verification are deterministi
 
 | seq | prev_hash | payload | `payload_json` | `event_hash` |
 |---|---|---|---|---|
-| 0 | `GENESIS_HASH` | keys U+1F600 (`"astral"`), U+FFFF (`"bmp"`), `a` (`1`) | `{"a":1,"\uffff"...}` with the U+FFFF key before the U+1F600 key (code-point order; UTF-16 order is the reverse) | `9f6e688503a4f5a2daf4245495a4099d9f2776f529955be3b8f7374e1ed54b99` |
+| 0 | `GENESIS_HASH` | keys U+1F600 (`"astral"`), U+FFFF (`"bmp"`), `a` (`1`) | `{"a":1,` then the U+FFFF key (raw UTF-8 bytes EF BF BF, no escape) with `"bmp"`, then the U+1F600 key (raw F0 9F 98 80) with `"astral"`: code-point order; UTF-16 order is the reverse | `9f6e688503a4f5a2daf4245495a4099d9f2776f529955be3b8f7374e1ed54b99` |
 | 1 | `cd` × 32 | `{"big": 2^53 + 1, "neg": -2^63}` | `{"big":9007199254740993,"neg":-9223372036854775808}` | `f75ec02ae7f575e8dc98d02a06e402b74bc80c880ae05b653f7b091f2d1e1fe1` |
 | 2 | `ef` × 32 | `{"k": U+0008 U+0009 U+000A U+000C U+000D U+0000 U+001F U+007F "/" U+2028 '"' '\'}` | `{"k":"\b\t\n\f\r\u0000\u001f` then DEL, `/` and U+2028 raw, then `\"\\"}` | `fe7fc627dc25dd00e634eebc543c95496abf55183eddb774d74e5261368f7af2` |
 

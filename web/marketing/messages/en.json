@@ -363,6 +363,78 @@
     "status": {
       "title": "Status",
       "description": "Live service status."
+    },
+    "guides-zatca-phase-2": {
+      "title": "ZATCA phase 2 e-invoicing",
+      "description": "Phase 1 and phase 2 of Saudi e-invoicing, the waves and their dates, and a checklist."
+    },
+    "guides-uae-e-invoicing": {
+      "title": "UAE e-invoicing",
+      "description": "How UAE e-invoicing works through accredited providers, who is in scope and the dates."
+    },
+    "guides-egypt-e-invoice-and-e-receipt": {
+      "title": "Egypt e-invoice and e-receipt",
+      "description": "The two Egyptian systems, for business sales and for consumer sales."
+    },
+    "guides-moving-from-spreadsheets": {
+      "title": "Moving from spreadsheets",
+      "description": "A step-by-step guide to moving customers, stock and opening balances into one system."
+    },
+    "glossary-zatca": {
+      "title": "ZATCA",
+      "description": "The Zakat, Tax and Customs Authority, the Saudi body that administers zakat, tax and customs."
+    },
+    "glossary-fatoora": {
+      "title": "Fatoora",
+      "description": "ZATCA's e-invoicing platform. Phase 2 of Saudi e-invoicing means connecting your invoicing system to it."
+    },
+    "glossary-vat": {
+      "title": "Value added tax (VAT)",
+      "description": "A tax added to the price of goods and services at each sale. A business collects it from customers and pays the authority the difference between what it collected and what it paid on purchases."
+    },
+    "glossary-e-invoice": {
+      "title": "E-invoice",
+      "description": "An invoice issued as structured data that a tax authority's system can read, instead of a paper or PDF document alone."
+    },
+    "glossary-e-receipt": {
+      "title": "E-receipt",
+      "description": "In Egypt, an electronic record of a sale to a consumer at a point of sale, separate from the e-invoice used for business sales."
+    },
+    "glossary-peppol": {
+      "title": "Peppol",
+      "description": "An international network for exchanging electronic invoices between businesses through accredited providers, using a common format."
+    },
+    "glossary-accredited-service-provider": {
+      "title": "Accredited service provider (ASP)",
+      "description": "A company the UAE Ministry of Finance has accredited to send and receive e-invoices for businesses on the Peppol network."
+    },
+    "glossary-wage-protection-system": {
+      "title": "Wage Protection System (WPS)",
+      "description": "A government system that makes employers pay wages through banks or authorised channels, so payment can be checked."
+    },
+    "glossary-mudad": {
+      "title": "Mudad",
+      "description": "The Saudi platform where private employers submit wage files under the Wage Protection Program."
+    },
+    "glossary-end-of-service": {
+      "title": "End-of-service benefit",
+      "description": "The payment an employer owes an employee when employment ends, based on the years of service."
+    },
+    "glossary-gosi": {
+      "title": "GOSI",
+      "description": "The General Organization for Social Insurance, the Saudi body that collects insurance contributions for employees."
+    },
+    "glossary-egyptian-tax-authority": {
+      "title": "Egyptian Tax Authority (ETA)",
+      "description": "The Egyptian body that administers tax and runs the e-invoice and e-receipt systems."
+    },
+    "glossary-pdpl": {
+      "title": "Personal data protection law (PDPL)",
+      "description": "The law in each country that sets how a company may collect, store and share information about people."
+    },
+    "glossary-corporate-tax": {
+      "title": "Corporate tax",
+      "description": "A tax on a company's taxable profit, separate from VAT."
     }
   },
   "pageKit": {
@@ -420,5 +492,46 @@
     "goLiveTitle": "Go-live checklist",
     "countriesHubLede": "Pick a market to see the taxes, the deadlines and what Seshna covers.",
     "viewCountry": "Open the country page"
+  },
+  "resKit": {
+    "reviewed": "Last reviewed",
+    "accessed": "Read on (re-check pending)",
+    "sources": "Sources",
+    "sourcesNote": "Each link opens the page we read, with the date we read it. Check the page for anything newer.",
+    "whoFor": "Who this is for",
+    "sideBySide": "Side by side",
+    "topic": "Topic",
+    "source": "Source",
+    "ourView": "Our view",
+    "tableNote": "A row marked with a source says what that page stated on the date shown. Where a page is silent we write that, and we draw no conclusion from silence.",
+    "pricing": "Pricing as of the date shown",
+    "fitTitle": "Which fits you",
+    "fitIf": "a fit if",
+    "moving": "How moving over works",
+    "contents": "Contents",
+    "countryNotes": "Country notes",
+    "note": "Note",
+    "workedExample": "Worked example",
+    "related": "Related modules and guides",
+    "inArabic": "In Arabic:",
+    "inEnglish": "In English:",
+    "term_why": "Why it matters",
+    "term_rule": "The rule",
+    "term_example": "Example",
+    "term_countries": "In other countries",
+    "term_appears": "Where it appears in Seshna",
+    "allTerms": "All glossary terms",
+    "compareLede": "How Seshna compares with other products and with doing it by hand. Every vendor row links the page we read and the date we read it. Seshna is pre-launch and we are a competitor, so check the sources.",
+    "compareMethods": "Other ways of working",
+    "compareVendors": "Other products",
+    "compareVendorsLede": "Five accounting and business products used in our markets.",
+    "guidesLede": "Practical guides on e-invoicing and moving to a system, with sources and dates. They are not legal or tax advice.",
+    "guidesFirst": "The first guides",
+    "guidesSoon": "More guides follow: VAT returns for each country, zakat for companies, wage files and end of service.",
+    "glossaryLede": "Business and tax terms used in Saudi Arabia, the UAE, Egypt and Qatar, in Arabic and English, each with a source and the date we read it.",
+    "glossaryTerms": "Terms",
+    "glossaryMore": "This is a first set. We add terms as we verify them against the authority's own pages.",
+    "factsNote": "Facts about the rules come from the authority's own pages, dated. They are not legal or tax advice; check the authority's site for current rules.",
+    "stateKey": "The mark shows the state: full means designed, half means being built, outline means planned before the first paying customer."
   }
 }

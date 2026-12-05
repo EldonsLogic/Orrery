@@ -1,0 +1,245 @@
+{
+  "slug": "wafeq",
+  "en": {
+    "name": "Wafeq",
+    "metaTitle": "Seshna compared with Wafeq: a sourced side-by-side",
+    "metaDescription": "What Wafeq's own pages say and what Seshna plans, side by side, with a source and a date for every row. Seshna is pre-launch.",
+    "h1": "How does Seshna compare with Wafeq?",
+    "answer": "Wafeq is a product you can buy today; Seshna is pre-launch. Here is what each side says about itself, row by row, with the page we read and the date.",
+    "basis": "Every row for Wafeq links the page we read on 2026-12-03. Where a page does not say, we write that.",
+    "reviewed": "2026-12-03",
+    "whoFor": "Owners and accountants in Saudi Arabia, the UAE, Egypt and Qatar who are choosing between Wafeq and a system set up by chat.",
+    "rows": [
+      {
+        "label": "Plans and price",
+        "seshna": "Not published yet. Seshna is pre-launch.",
+        "other": "US dollars on the page we read: Starter 32 a month, Plus 39, Premium 67, Enterprise by quote. Yearly billing is lower.",
+        "source": {
+          "label": "pricing page",
+          "url": "https://www.wafeq.com/en/pricing",
+          "accessed": "2026-12-03"
+        }
+      },
+      {
+        "label": "Free trial",
+        "seshna": "None yet. You can book a demo.",
+        "other": "14 days, no card.",
+        "source": {
+          "label": "pricing page",
+          "url": "https://www.wafeq.com/en/pricing",
+          "accessed": "2026-12-03"
+        }
+      },
+      {
+        "label": "Arabic and right to left",
+        "seshna": "Designed for Arabic and English, right to left, on every screen and document.",
+        "other": "An Arabic version is linked. We did not find a statement about right to left.",
+        "source": {
+          "label": "home page",
+          "url": "https://www.wafeq.com/en",
+          "accessed": "2026-12-03"
+        }
+      },
+      {
+        "label": "Saudi e-invoicing, phase 2",
+        "seshna": "Planned. Passing the authority's test environment is a plan item and is not done yet.",
+        "other": "Not stated on the pricing or home page we read.",
+        "source": {
+          "label": "home page",
+          "url": "https://www.wafeq.com/en",
+          "accessed": "2026-12-03"
+        }
+      },
+      {
+        "label": "UAE e-invoicing",
+        "seshna": "Planned through an accredited service provider. Not live yet.",
+        "other": "The Ministry of Finance list of accredited providers includes an entity named Wafeq FZ-LLC. We did not find a statement on Wafeq's own pages.",
+        "source": {
+          "label": "Ministry of Finance list",
+          "url": "https://mof.gov.ae/en/about-us/initiatives/einvoicing/einvoicing-accredited-service-providers-asps/",
+          "accessed": "2026-12-03"
+        }
+      },
+      {
+        "label": "Beyond accounting",
+        "seshna": "Planned: 19 modules on one set of books: accounting, banking, tax, sales, stock, HR, payroll, CRM and more.",
+        "other": "Inventory and payroll alongside invoices, quotes, purchase orders and reports. CRM and POS are not mentioned.",
+        "source": {
+          "label": "home page",
+          "url": "https://www.wafeq.com/en",
+          "accessed": "2026-12-03"
+        }
+      },
+      {
+        "label": "AI",
+        "seshna": "<bdi>Sesh</bdi> drafts, code computes every amount, a person approves anything that moves money.",
+        "other": "Not mentioned on the pages we read.",
+        "source": {
+          "label": "home page",
+          "url": "https://www.wafeq.com/en",
+          "accessed": "2026-12-03"
+        }
+      },
+      {
+        "label": "Data export",
+        "seshna": "Planned: a full export of your data is part of the design and is not live yet.",
+        "other": "Not mentioned on the pages we read.",
+        "source": {
+          "label": "home page",
+          "url": "https://www.wafeq.com/en",
+          "accessed": "2026-12-03"
+        }
+      }
+    ],
+    "pricing": "On 2026-12-03 the Wafeq pricing page (global, in US dollars) listed Starter, Plus, Premium and a quote-based Enterprise plan, with a lower yearly price and a 14-day trial. Wafeq may show other currencies by country. Seshna has not published prices, so we do not compare them. Read the vendor's page for today's prices. (Re-check pending: a person has yet to re-read this page.)",
+    "fitSeshna": [
+      "You want one system for accounting, stock, HR, payroll and customers, set up from a conversation.",
+      "You are comfortable starting with a product that is still pre-launch."
+    ],
+    "fitOther": [
+      "You mainly need accounting with inventory and payroll.",
+      "You want a short free trial with no card."
+    ],
+    "moving": [
+      "Ask Wafeq for an export of your chart of accounts, customers, suppliers, open invoices and stock. We did not find export steps on the pages we read.",
+      "Describe your company to Sesh. It drafts a plan, called a Blueprint, and you change and approve it.",
+      "Load your opening balances. Your accountant checks them against your last closed period.",
+      "Simulate a month on the new system before you switch, then go live."
+    ],
+    "faq": [
+      {
+        "q": "Is this comparison neutral?",
+        "a": "We state only what we read on Wafeq's own pages on the date shown, and say \"not found\" where a page is silent. We are a competitor, so check the sources yourself. (Re-check pending: a person has yet to re-read this page.)"
+      },
+      {
+        "q": "Why is there no Seshna price?",
+        "a": "Seshna is pre-launch and has not published prices. We would rather show nothing than guess."
+      },
+      {
+        "q": "Can I move from Wafeq to Seshna?",
+        "a": "Yes in principle: you export your records and your accountant checks the opening balances. We do not promise a fixed time."
+      }
+    ]
+  },
+  "ar": {
+    "name": "<bdi>Wafeq</bdi>",
+    "metaTitle": "مقارنة بين Seshna وWafeq مع المصادر",
+    "metaDescription": "ما تقوله صفحات Wafeq نفسها وما تخطط له Seshna، جنبا إلى جنب، مع مصدر وتاريخ لكل صف. Seshna في مرحلة ما قبل الإطلاق.",
+    "h1": "كيف تقارَن <bdi>Seshna</bdi> مع <bdi>Wafeq</bdi>؟",
+    "answer": "<bdi>Wafeq</bdi> منتج يمكنك شراؤه اليوم، أما <bdi>Seshna</bdi> فما زالت في مرحلة ما قبل الإطلاق. هذا ما يقوله كل طرف عن نفسه، صفا بصف، مع الصفحة التي قرأناها وتاريخها.",
+    "basis": "لكل صف يخص <bdi>Wafeq</bdi> رابط للصفحة التي قرأناها في 2026-12-03. وحيث لا تذكر الصفحة شيئا نكتب ذلك.",
+    "reviewed": "2026-12-03",
+    "whoFor": "أصحاب الشركات والمحاسبون في السعودية والإمارات ومصر وقطر الذين يختارون بين <bdi>Wafeq</bdi> ونظام يُجهّز بمحادثة.",
+    "rows": [
+      {
+        "label": "الخطط والسعر",
+        "seshna": "لم يُنشر بعد. <bdi>Seshna</bdi> في مرحلة ما قبل الإطلاق.",
+        "other": "بالدولار الأمريكي في الصفحة التي قرأناها: Starter ‏32 شهريا، وPlus ‏39، وPremium ‏67، وEnterprise بحسب العرض. والدفع السنوي أقل.",
+        "source": {
+          "label": "صفحة الأسعار",
+          "url": "https://www.wafeq.com/en/pricing",
+          "accessed": "2026-12-03"
+        }
+      },
+      {
+        "label": "تجربة مجانية",
+        "seshna": "لا توجد بعد. يمكنك حجز عرض توضيحي.",
+        "other": "14 يوما بلا بطاقة.",
+        "source": {
+          "label": "صفحة الأسعار",
+          "url": "https://www.wafeq.com/en/pricing",
+          "accessed": "2026-12-03"
+        }
+      },
+      {
+        "label": "العربية والكتابة من اليمين إلى اليسار",
+        "seshna": "مصمَّم للعربية والإنجليزية، من اليمين إلى اليسار، في كل شاشة ومستند.",
+        "other": "توجد نسخة عربية مرتبطة. لم نجد بيانا عن الكتابة من اليمين إلى اليسار.",
+        "source": {
+          "label": "الصفحة الرئيسية",
+          "url": "https://www.wafeq.com/en",
+          "accessed": "2026-12-03"
+        }
+      },
+      {
+        "label": "الفوترة الإلكترونية في السعودية، المرحلة الثانية",
+        "seshna": "مخطط له. اجتياز بيئة الاختبار لدى الهيئة بند في الخطة ولم يُنجز بعد.",
+        "other": "غير مذكور في صفحة الأسعار ولا الصفحة الرئيسية اللتين قرأناهما.",
+        "source": {
+          "label": "الصفحة الرئيسية",
+          "url": "https://www.wafeq.com/en",
+          "accessed": "2026-12-03"
+        }
+      },
+      {
+        "label": "الفوترة الإلكترونية في الإمارات",
+        "seshna": "مخطط له عبر مزود خدمة معتمد. غير متاح بعد.",
+        "other": "تضم قائمة وزارة المالية للمزودين المعتمدين جهة باسم Wafeq FZ-LLC. ولم نجد بيانا في صفحات <bdi>Wafeq</bdi> نفسها.",
+        "source": {
+          "label": "قائمة وزارة المالية",
+          "url": "https://mof.gov.ae/en/about-us/initiatives/einvoicing/einvoicing-accredited-service-providers-asps/",
+          "accessed": "2026-12-03"
+        }
+      },
+      {
+        "label": "ما بعد المحاسبة",
+        "seshna": "مخطط له: 19 وحدة على دفاتر واحدة: المحاسبة والبنوك والضرائب والمبيعات والمخزون والموارد البشرية والرواتب وإدارة العملاء وغيرها.",
+        "other": "المخزون والرواتب إلى جانب الفواتير وعروض الأسعار وأوامر الشراء والتقارير. ولا تُذكر إدارة العملاء ونقطة البيع.",
+        "source": {
+          "label": "الصفحة الرئيسية",
+          "url": "https://www.wafeq.com/en",
+          "accessed": "2026-12-03"
+        }
+      },
+      {
+        "label": "الذكاء الاصطناعي",
+        "seshna": "يجهّز <bdi>Sesh</bdi> المسودات، ويحسب الكود كل مبلغ، ويعتمد شخص كل ما يحرّك المال.",
+        "other": "غير مذكور في الصفحات التي قرأناها.",
+        "source": {
+          "label": "الصفحة الرئيسية",
+          "url": "https://www.wafeq.com/en",
+          "accessed": "2026-12-03"
+        }
+      },
+      {
+        "label": "تصدير البيانات",
+        "seshna": "مخطط له: التصدير الكامل لبياناتك جزء من التصميم وهو غير متاح بعد.",
+        "other": "غير مذكور في الصفحات التي قرأناها.",
+        "source": {
+          "label": "الصفحة الرئيسية",
+          "url": "https://www.wafeq.com/en",
+          "accessed": "2026-12-03"
+        }
+      }
+    ],
+    "pricing": "في 2026-12-03 عرضت صفحة أسعار <bdi>Wafeq</bdi> (النسخة العالمية بالدولار الأمريكي) خطط Starter وPlus وPremium وخطة Enterprise بحسب العرض، مع سعر سنوي أقل وتجربة 14 يوما. وقد تعرض <bdi>Wafeq</bdi> عملات أخرى بحسب الدولة. لم تنشر <bdi>Seshna</bdi> أسعارها بعد، لذلك لا نقارنها. اقرأ صفحة المزود لمعرفة أسعار اليوم. (المراجعة اليدوية معلّقة: لم يعد شخص قراءة هذه الصفحة بعد.)",
+    "fitSeshna": [
+      "تريد نظاما واحدا للمحاسبة والمخزون والموارد البشرية والرواتب والعملاء، يُجهّز من محادثة.",
+      "ترتاح إلى البدء بمنتج ما زال في مرحلة ما قبل الإطلاق."
+    ],
+    "fitOther": [
+      "تحتاج المحاسبة بالدرجة الأولى مع المخزون والرواتب.",
+      "تريد تجربة مجانية قصيرة بلا بطاقة."
+    ],
+    "moving": [
+      "اطلب من <bdi>Wafeq</bdi> تصديرا لدليل الحسابات والعملاء والموردين والفواتير المفتوحة والمخزون. لم نجد خطوات التصدير في الصفحات التي قرأناها.",
+      "صِف شركتك لـ<bdi>Sesh</bdi>. يُعدّ لك خطة تسمى المخطط، وتعدّلها وتعتمدها أنت.",
+      "حمّل الأرصدة الافتتاحية. ويراجعها محاسبك مقابل آخر فترة مقفلة.",
+      "حاكِ شهرا على النظام الجديد قبل أن تنتقل، ثم ابدأ التشغيل الفعلي."
+    ],
+    "faq": [
+      {
+        "q": "هل هذه المقارنة محايدة؟",
+        "a": "نذكر فقط ما قرأناه في صفحات <bdi>Wafeq</bdi> نفسها بالتاريخ المعروض، ونكتب «لم نجد» حيث تصمت الصفحة. نحن منافس، فتحقق من المصادر بنفسك. (المراجعة اليدوية معلّقة: لم يعد شخص قراءة هذه الصفحة بعد.)"
+      },
+      {
+        "q": "لماذا لا يوجد سعر لـ<bdi>Seshna</bdi>؟",
+        "a": "<bdi>Seshna</bdi> في مرحلة ما قبل الإطلاق ولم تنشر أسعارها. نفضّل ألا نعرض شيئا على أن نخمّن."
+      },
+      {
+        "q": "هل يمكنني الانتقال من <bdi>Wafeq</bdi> إلى <bdi>Seshna</bdi>؟",
+        "a": "نعم من حيث المبدأ: تصدّر سجلاتك ويراجع محاسبك الأرصدة الافتتاحية. ولا نعد بمدة محددة."
+      }
+    ]
+  }
+}

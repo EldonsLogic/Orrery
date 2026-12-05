@@ -388,3 +388,24 @@ def test_one_sealed_refusal_per_staff_target_and_kill_epoch(w):
     code(lambda: w.admin.release_kill(w.fresh("s-1"), "tenant", "x", tenant_id="t-a"))
     assert len(n()) == 3
     assert w.store.verify_chain()
+
+
+def test_release_proposal_is_withdrawn_when_its_record_fails_in_an_outage(w, monkeypatch):
+    """Fable review of 498 item 5: the store is down when the sealed
+    `kill.release.proposed` record is written, so the withdrawal must not depend
+    on the store being up. Once it is back, nothing is approvable."""
+    w.admin.engage_kill(w.staff(), "tenant", "incident", tenant_id="t-a")
+    seen = {}
+    real_put = w.store.put_proposal
+
+    def put_then_outage(p, now):
+        real_put(p, now)
+        seen["id"] = p.proposal_id
+        w.store.fail = True  # the outage starts right after the proposal is stored
+
+    monkeypatch.setattr(w.store, "put_proposal", put_then_outage)
+    assert code(lambda: w.admin.propose(w.fresh("s-1"), "release_kill_tenant", "clear",
+                                        tenant_id="t-a")) == "FLG-050"
+    w.store.fail = False
+    assert code(lambda: w.admin.approve(w.fresh("s-2"), seen["id"])) == "FLG-015"
+    assert w.store.kill_state().tenants  # still engaged

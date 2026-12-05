@@ -218,6 +218,13 @@ class InMemoryFlagStore:
             del self._proposals[proposal_id]
             return p if p.expires_at > now else None
 
+    def discard_proposal(self, proposal_id) -> None:
+        """Withdraw a proposal whatever the store's state. It only removes an
+        entry, so it needs no outage check; used when the sealed record that must
+        accompany a proposal could not be written."""
+        with self._lock:
+            self._proposals.pop(proposal_id, None)
+
     def consume_step_up(self, subject, auth_time, now, ttl) -> bool:
         """A step-up (subject and sign-in time) pays for one change only."""
         with self._lock:

@@ -261,8 +261,11 @@ class FlagAdmin:
         if two_person_release:  # a sealed trace even if it later expires or is voided
             try:
                 self._event("kill.release.proposed", staff.subject, reason, key, tenant_id)
-            except Exception:
-                self.store.take_proposal(p.proposal_id, now)  # unrecorded: withdraw it
+            except Exception as exc:
+                # unrecorded: withdraw it without needing the store (it may be the
+                # reason the record failed), and keep the cause in the denial log
+                self.store.discard_proposal(p.proposal_id)
+                self._deny(staff, action, "FLG-050", error=type(exc).__name__)
                 raise FlagError("FLG-050") from None
         return p
 

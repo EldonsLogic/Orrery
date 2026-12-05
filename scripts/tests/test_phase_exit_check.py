@@ -294,19 +294,21 @@ def _adr(dec, n, status, body=""):
     (dec / f"ADR-{n}-x.md").write_text(f"# ADR\n\nStatus: {status}\n\n{body}\n")
 
 
-def test_the_cited_adr_must_be_accepted_and_name_the_row_or_the_market(tmp_path):
+def test_the_cited_adr_must_be_accepted_and_name_the_row(tmp_path):
     dec = tmp_path / "decisions"
     dec.mkdir()
     _adr(dec, "0001", "Superseded", "CMP-004 SA")
     _adr(dec, "0002", "Accepted", "nothing relevant here")
     _adr(dec, "0003", "Accepted", "Row CMP-004 moves to the Saudi release.")
     _adr(dec, "0004", "Accepted", "Only the market SA is named.")
+    _adr(dec, "0005", "Accepted", "SA and AE rows move; CMP-0044 is another row.")
     ch = {"CMP-004": (set(), {"SA"})}
     line = "Market tag change: CMP-004 (ADR-%s)\n"
     assert p.tag_change_problems(ch, [line % "0001"], dec)   # Superseded
     assert p.tag_change_problems(ch, [line % "0002"], dec)   # unrelated
     assert p.tag_change_problems(ch, [line % "0003"], dec) == []   # row id named
-    assert p.tag_change_problems(ch, [line % "0004"], dec) == []   # market code named
+    assert p.tag_change_problems(ch, [line % "0004"], dec)   # only the market code named: not enough
+    assert p.tag_change_problems(ch, [line % "0005"], dec)   # markets and a longer ID only
 
 
 def test_a_log_line_inside_a_code_fence_or_comment_does_not_count(tmp_path):

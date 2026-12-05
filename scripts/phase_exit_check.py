@@ -19,8 +19,8 @@ A phase or gate closes only after an exit run is recorded. This script:
 `--base` (only the merge base with origin/main is accepted; the PASS line prints its full SHA).
 Each added, removed or changed tag, each tagged row whose Item text changed and each untagged row deleted needs a
 line `Market tag change: <ID>[, <ID> ...] (ADR-nnnn ...)` in a session log added since the base (not inside a code
-fence or comment), citing an ADR file in docs/decisions that is Status: Accepted and names the row ID or the
-market. A base that cannot be read fails.
+fence or comment), citing an ADR file in docs/decisions that is Status: Accepted and names the row ID (naming
+only the market is not enough). A base that cannot be read fails.
 Exit 0 only if every part passes. The log is a record, not proof: the other founder's review of it is the
 real control. Never edit the criteria or the log to make a failing run pass.
 
@@ -173,31 +173,29 @@ def _live_text(text):
     return HTML_COMMENT.sub("", FENCE.sub("", text))
 
 
-def _adr_names(adr_path, row_id, markets):
-    """True when the ADR text names the row ID or one of the markets (whole word)."""
+def _adr_names(adr_path, row_id):
+    """True when the ADR text names the row ID (whole ID); naming only a market does not count."""
     try:
         text = Path(adr_path).read_text(encoding="utf-8")
     except OSError:
         return False
-    return bool(re.search(rf"(?<![\w-]){re.escape(row_id)}(?![\w-])", text)) or any(
-        re.search(rf"(?<!\w){m}(?!\w)", text) for m in markets)
+    return bool(re.search(rf"(?<![\w-]){re.escape(row_id)}(?![\w-])", text))
 
 
 def tag_change_problems(changes, log_texts, decisions=DECISIONS):
     """Each changed row needs a `Market tag change: <IDs> (ADR-nnnn ...)` line, outside code fences and comments,
-    citing an ADR file in docs/decisions that is Status: Accepted and names the row ID or a market of the change."""
+    citing an ADR file in docs/decisions that is Status: Accepted and names the row ID."""
     cited = []
     for text in log_texts:
         for ids, adr in TAG_CHANGE_LINE.findall(_live_text(text)):
             cited.append(({x.strip() for x in ids.split(",")}, sorted(Path(decisions).glob(f"{adr}-*.md"))))
 
-    def covered(i, markets):
-        return any(i in ids and any(_adr_accepted(f) and _adr_names(f, i, markets) for f in files)
-                   for ids, files in cited)
+    def covered(i):
+        return any(i in ids and any(_adr_accepted(f) and _adr_names(f, i) for f in files) for ids, files in cited)
     return [f"plan row {i} market-release tag changed ({','.join(sorted(a)) or 'none'} -> "
             f"{','.join(sorted(b)) or 'none'}) or its row changed under a kept tag, without a 'Market tag change: {i} "
-            "(ADR-nnnn)' line in a new session log citing an Accepted ADR that names the row or the market"
-            for i, (a, b) in changes.items() if not covered(i, a | b)]
+            "(ADR-nnnn)' line in a new session log citing an Accepted ADR that names the row"
+            for i, (a, b) in changes.items() if not covered(i)]
 
 
 def tag_guard(base, root=ROOT):

@@ -6,7 +6,7 @@ Tool and model: claude-code (Claude Opus 5.5, subagent)
 Plan IDs: GOV-065
 
 ## Summary
-Wrote ADR-0062 and changed Tool API section 4 step 2 to load a member caller's roles from the regional assignment store (ADR-0060), fail closed on any lookup failure or empty set, as a patch bump 0.3.1 to 0.3.3. Fable 5.2's security review (PR #276) was ACCEPT WITH CONDITIONS; C1 (re-read on approved execution, lagging replica counts as a cache, no fallback switch) and Lows L1-L5 are applied, and ADR-0062 is Accepted on Eldon's decision with the partner's review as the second founder's record.
+Wrote ADR-0062 and changed Tool API section 4 step 2 to load a member caller's roles from the regional assignment store (ADR-0060), fail closed on any lookup failure or empty set, as a patch bump 0.3.2 to 0.3.3. Fable 5.2's security review (PR #276) was ACCEPT WITH CONDITIONS; C1 (re-read on approved execution, lagging replica counts as a cache, no fallback switch) and Lows L1-L5 are applied, and ADR-0062 is Proposed until the partner approves and a different model reviews the fence and sync rules, then Accepted in the merge commit.
 
 ## Files touched
 - docs/decisions/ADR-0062-tool-api-roles-from-assignment-store.md: new ADR (number 0062; 0061 left for SEC-024).
@@ -14,11 +14,11 @@ Wrote ADR-0062 and changed Tool API section 4 step 2 to load a member caller's r
 - contracts/tool-api.md: Version 0.3.3; section 4 step 2 wording and deny cases.
 - contracts/README.md: Tool API version in the table (was stale at 0.3.0) now 0.3.3.
 - docs/security/threat-model-contracts.md: trust-table row now names the regional store.
-- docs/PLAN.md: GOV-065 done after the review conditions were applied.
+- docs/PLAN.md: GOV-065 doing (done on merge).
 - docs/open-questions.md: Q-584 (error code for a role-store outage).
 
 ## Decisions
-- [ADR-0062](../decisions/ADR-0062-tool-api-roles-from-assignment-store.md) (Accepted with review conditions): patch bump, no wire change; outage error code left to the gateway ADR (Q-584).
+- [ADR-0062](../decisions/ADR-0062-tool-api-roles-from-assignment-store.md) (Proposed; review conditions applied): patch bump, no wire change; outage error code left to the gateway ADR (Q-584).
 
 ## Tokens or cost
 Unknown.

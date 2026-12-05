@@ -1,0 +1,168 @@
+# Record ownership, outbox and reconciliation
+
+Status: draft
+Owner: eldon
+Approved by: pending (ADR-0096, Proposed; partner review; Tier 3 line-by-line because it governs ledger and money paths)
+
+Plan ID: GOV-087. Requirement source: [ADR-0076](../decisions/ADR-0076-phase-1-module-scope.md) item 7 (Proposed) and [module-expansion](module-expansion.md) section 3. Decision record: [ADR-0096](../decisions/ADR-0096-record-ownership-outbox-and-provider-reconciliation.md). Internal documentation; it may name the engine (ADR-0016). Design only: no code, no contract change. Engine and provider behaviour below is UNVERIFIED unless a source or test is named.
+
+## 1. The requirement (ADR-0076 item 7, unchanged)
+1. Every fact has one writer. The engine owns customers, items, stock, invoices, receivables and journals and is the only calculation authority for ledger, stock and valuation (ADR-0031). Each provider owns its own facts. Seshna owns consent, approvals, workflow state and provider mappings. One employee master per tenant, one payroll calculator per market.
+2. Events are written through an outbox in the same transaction as the record.
+3. A timeout after submitting to a provider is an unknown outcome, reconciled before any retry.
+
+This document adds the two proposals the ADR left open (GOV-087): the record-owner table (section 2) and a scheduled reconciliation job per provider (section 6). Sections 3 to 5 say how rules 2 and 3 are met.
+
+## 2. Record-owner table
+"Writer" is the only system that may create or change the fact. Everyone else reads it, or holds a copy that the named job checks. "Reader" lists the main consumers, not every one. A copy is never a second writer: a reader that finds its copy differs raises a reconciliation item; it never edits the owner's fact.
+
+### 2.1 Engine facts (ledger, stock, documents)
+| # | Fact | Writer | Readers | Reconciliation job |
+|---|---|---|---|---|
+| E1 | Chart of accounts, journal entries, general ledger balances | Engine, through business-operations postings (GOV-086) only; humans or a certified component initiate (ADR-0027) | Reports, owner dashboards, tax worksheets, accountant view, agents (through tools) | None across stores (single store). Engine integrity is the engine's; trial-balance checks belong to the accountant view |
+| E2 | Customers, suppliers, contacts, CRM leads and opportunities (engine core CRM doctypes, ADR-0076 item 20) | Engine | Operate, inbox, marketing segments, storefront (customer link) | R-MAP (section 6.4): Seshna provider mappings that point at a party |
+| E3 | Items, price lists, BOMs, routings | Engine | Storefront catalogue copy, POS connector, manufacturing views | R-CAT: storefront and POS catalogue copies against the engine item (copy differs: re-publish the copy; never edit the item from the copy) |
+| E4 | Stock ledger, stock balances, valuation | Engine (only calculation authority, ADR-0031) | Storefront availability, reports, manufacturing | R-STOCK: storefront orders (S6) against engine reservations (S6a) and stock; expired reservations released |
+| E5 | Sales and purchase invoices, credit notes, delivery notes, orders | Engine | E-invoicing path, payments, storefront order view, agents | R-EINV (A1), R-PAY (P1 to P4), R-POS (P7) |
+| E6 | Receivables, payables, payment entries in the ledger | Engine | Dashboards, payment reminders, bank reconciliation | R-PAY, R-BANK |
+| E7 | Projects, tasks, timesheets | Engine | Board, calendar and timeline views; billing | None (single store) |
+| E8 | Work orders, stock entries from manufacturing | Engine (rigid zone, ADR-0076 item 21) | Manufacturing views, costing reports | R-STOCK where a storefront or POS copy exists |
+
+### 2.2 Provider facts (each provider owns its own)
+| # | Fact | Writer | Readers | Reconciliation job |
+|---|---|---|---|---|
+| P1 | Payment capture, authorisation, decline, its amount, presentment and settlement currency, FX rate and fee | The customer's payment gateway (bring your own, DSC-021) | Seshna payment mapping (S4, S5), engine payment entry (E6) through a posting | R-PAY |
+| P2 | Refunds (full, partial, several per capture), each with the provider's refund id | The gateway | Same as P1 | R-PAY |
+| P2a | Disputes and chargebacks, their fees and outcome | The gateway | Same as P1, owner alerts | R-PAY |
+| P3 | Payouts and settlements to the tenant's bank, net of fees | The gateway | Bank reconciliation, engine clearing account | R-PAY (payout leg) and R-BANK |
+| P4 | Pay link status (open, paid, expired) | The gateway | Seshna pay-link record (S5), reminders | R-PAY |
+| P5 | Shipment, pickup and delivery status | The courier, through the shipping contract | Storefront order view, delivery notes | R-SHIP |
+| P6 | Message, SMS and email delivery and read status | Meta's business platform, the SMS provider, the tenant's email provider (DSC-022, DSC-025) | Inbox, marketing reports | R-MSG (reporting only; no ledger effect) |
+| P7 | Receipts a POS vendor issued (already reported to the authority where the market requires it) | The POS vendor (ADR-0076 item 25, CMP-050) | Engine postings through business-operations imports (CMP-051) | R-POS |
+| P8 | Bank statement lines | The bank (imported file or feed) | Bank reconciliation (trading core) | R-BANK |
+| P9 | WPS salary-file acceptance or rejection | The bank or the authority's WPS channel | Payroll service, HR | R-WPS |
+
+### 2.3 Authority facts
+| # | Fact | Writer | Readers | Reconciliation job |
+|---|---|---|---|---|
+| A1 | E-invoice and e-receipt acceptance, rejection, clearance id, UUID | The tax authority (ETA in Egypt; ZATCA in Saudi Arabia; the UAE accredited provider), never Seshna | Engine invoice status field (a copy), owner alerts | R-EINV |
+| A2 | Authority registration of the tenant (ETA registration, ZATCA onboarding) | The authority; held as the customer's go-live item (ADR-0076 item 23) | Country pack configuration | None (checked at go-live) |
+
+### 2.4 Seshna facts
+| # | Fact | Writer | Readers | Reconciliation job |
+|---|---|---|---|---|
+| S1 | Consent and opt-in (marketing, messaging, tracking) | Seshna consent service | Marketing sends, inbox, storefront | None (single store; every send reads it at send time) |
+| S2 | Approvals (request, decision, binding to action, revision, amount, approver, expiry; ADR-0027) | Seshna approval service (OPR-007) | Business-operations calls, audit | None (single store) |
+| S3 | Seshna workflow state (where a business process stands in Seshna's own flow; the engine document status stays engine-owned) | Seshna Operate | Screens, agents | R-WF: Seshna workflow state against engine document status |
+| S4 | Provider mappings (engine record id to provider id, for every provider in 2.2) | Seshna | Every reconciliation job | R-MAP |
+| S5 | Provider submission attempts and their outcome state (section 5) | Seshna | Reconciliation jobs, approval inbox | The job of the matching provider |
+| S6 | Storefront carts and orders, until the order is handed to the engine (ADR-0076 item 24) | Storefront service | Checkout, R-STOCK | R-STOCK |
+| S6a | Stock reservations with expiry | Engine, through the reserve-stock business operation (GOV-086); the storefront asks for and releases a reservation but never holds its own count, so there is no second writer of stock | Storefront availability, checkout | R-STOCK |
+| S7 | Engine action admissions and outcomes (ERP-023, ERP-029) | Change engine guarded apply | ERP-029 reconciler | ERP-029 (exists) |
+| S8 | Event stream and audit store ([events](../../contracts/events.md)) | Event store, appended only by the outbox relay (section 4) and the audit writers | Audit, agents, metering | R-OUTBOX (section 4.4) |
+
+### 2.5 People and pay
+| # | Fact | Writer | Readers | Reconciliation job |
+|---|---|---|---|---|
+| H1 | Employee records, documents, expiry dates, leave, attendance, expenses | One employee master per tenant: HRMS, only after ADR-0076 item 8's three conditions hold; until then no production writer is chosen | Payroll service through a business-operations read (GOV-091), HR screens | None (single store) |
+| H2 | Salary amounts and components, statutory payroll results | The payroll service, one calculator per market (ADR-0080) | Payroll journal posting (E1, through GOV-086), WPS file, payslips | R-WPS; payroll journal against engine journal through R-POST (section 6.4) |
+| H3 | Corporate tax and withholding worksheets | Our own tax service (ADR-0080, rigid zone) | Owner, accountant | None across stores; ledger figures are read from E1, never copied in as a second ledger |
+
+### 2.6 Rules for the table
+- A new fact, module or provider adds its row here in the same PR that introduces it. A fact with no row has no writer and may not be built.
+- Two rows never name the same writer for overlapping facts, and no fact has two writers. A copy (engine invoice status of A1, catalogue copies of E3) is refreshed from its owner, never edited in place.
+- Engine facts reach other systems only through events (section 3) or business-operations reads; provider and authority facts reach the engine only through business-operations postings (GOV-086), initiated or approved as ADR-0027 requires.
+
+## 3. Outbox: one transaction with the record
+### 3.1 Engine facts: extend the ERP-009 outbox
+The engine already has the outbox ADR-0076 item 7 asks for. ERP-009 (`apps/engine/change_engine/change_engine/adapter/record_events.py`) writes an event row to `tabChange Engine Event Outbox` from the record's document hooks (`after_insert`, `on_update`, `on_submit`, `on_cancel`, `on_update_after_submit`, `on_trash`, `after_rename`) "with the same connection and no commit", so the row commits or rolls back with the record. `publish_pending` relays committed rows in `position` order from the scheduler and the event store acknowledges each one. Tests: `tests/test_erp_009_record_events.py` (including rollback); real-bench run: [ERP-009 bench log](../log/2026-11-20-partner-antigravity-erp-009-real-bench-evstream-fix.md). This design extends it; it does not add a second engine outbox.
+
+Rules:
+1. **Hooks, not operation code.** The outbox row is written by the document hook, so desk edits, engine background jobs and engine-generated documents are covered the same way as business-operations calls. A business operation never writes its own event row beside the hook.
+2. **Extend the entity list before a module writes.** `RECORD_ENTITIES` today covers the ERP-005 G1 trading aggregates (customer, sales order, sales invoice, delivery note, item, item price, price list, warehouse, stock entry, stock entry type, stock reconciliation, account, journal entry, fiscal year, company, address, contact). Before a phase-1 module's first engine write, its documents join the list, at least: Payment Entry, Purchase Invoice, Purchase Order, Purchase Receipt, Bank Transaction, POS Invoice (if the POS import uses it), Work Order, BOM, Project, Task, Timesheet, Lead, Opportunity. Each addition is a row in the plan of the module that needs it.
+3. **Derived ledger rows have no events.** GL Entry and Stock Ledger Entry rows are written by the engine from a submitted document and carry no hooks (the code says so). Their facts are covered by the parent document's event and by reconciliation (R-POST, section 6.4), never by events of their own. Engine background reposting (for example item valuation reposts) changes derived rows without a document event; reports read balances from the engine, never from summed events.
+4. **No commit inside a business operation.** A business operation runs in one engine transaction from start to finish. It never calls `frappe.db.commit()` part way; the guarded-apply configuration engines do commit part way today (for example `guarded_apply/workflow_engine.py` and `guarded_apply/property_setter_engine.py`), and that pattern is forbidden for GOV-086 operations. The GOV-086 contract tests prove it on the pinned bench: a failure injected after the record and before the end of the operation leaves neither record nor outbox row. That a hook runs inside the request transaction is shown for the ERP-009 entities; for each added doctype it is UNVERIFIED until the same rollback test passes. The engine's framework documents that request writes commit at the end of a successful request and that an uncaught exception rolls the transaction back ([Frappe database API](https://docs.frappe.io/framework/user/en/api/database), accessed 2026-12-05); it does not say whether document hooks share that transaction, hence the test.
+5. **Dead letters are reconciliation items.** ERP-009 dead-letters a row only for a property of the event (for example an invalid payload) after its attempt limit, never for a sink outage. A dead-lettered row is an alert and an R-OUTBOX item (section 4.4), never silently dropped.
+
+### 3.2 Seshna facts: one outbox per service store
+Every Seshna service that owns a fact in section 2 (consent, approvals, workflow state, mappings, submission attempts, storefront orders, payroll results) writes its events to an outbox table in its own database, in the same transaction as the record. Production stores are the tenant database (ADR-0041) or the control-plane database as [data](data.md) assigns them. The pattern is the transactional outbox: the message is stored as part of the transaction that changes the record and a separate relay sends it, with no two-phase commit ([microservices.io, Transactional outbox](https://microservices.io/patterns/data/transactional-outbox.html), accessed 2026-12-05).
+
+Rejected: writing the event after the commit (lost on a crash between the two), writing it before (published for a record that rolled back), and two-phase commit across stores.
+
+## 4. Relay and the event store
+1. **Event id at write time, sequence at append time.** The outbox row holds the ULID `event_id`, `occurred_at` (the source transaction's time, never the append time) and the envelope. The event store assigns the per-tenant `sequence` when it appends ([events](../../contracts/events.md) section 1; `services/blueprint/events/evstream/store.py` assigns it today). This is necessary, not a choice: one tenant has an engine outbox and several service outboxes, and no single writer can number them in one transaction.
+2. **Idempotent append.** The store appends idempotently on `event_id` (as `evstream/store.py` does): a relay that crashes after the append and before marking the row sent re-sends it, and the store returns the stored event without a second sequence. Delivery to consumers stays at least once; consumers de-duplicate on `event_id` (events contract; microservices.io, above).
+3. **No high-water mark.** A relay selects rows still pending and marks or deletes each one only after the store acknowledged it, as ERP-009 does. It never reads "rows after the last id or position I sent", because a transaction can commit late with a lower position or ULID and would be skipped.
+4. **Ordering, stated plainly.** Order is kept per source store and, inside it, per record. Across the engine and a service store, or between concurrent transactions, there is no order, and ULID order is not commit order. A consumer that needs a cross-source order reads the owner's current fact (business-operations read) instead of inferring it from event order.
+5. **R-OUTBOX.** A scheduled check per tenant and source: oldest pending row age, dead-lettered rows, and gaps in the event store's sequence (the contract's alert). Thresholds are founder decisions (section 8).
+6. **Restore epoch.** A tenant database restored to an earlier point loses outbox rows and records that the event store already holds, and the engine may re-use document names. The tenant record carries a restore epoch, bumped by the restore runbook, and every event carries it; consumers treat events of an older epoch for a re-used subject as history, not as the current record. The event store itself is not rolled back (its events stay true history). Exact field placement is a contract change for the events contract owner (section 8).
+
+## 5. Provider submissions and the unknown outcome
+Applies to every call that asks a provider or authority to create a fact in section 2.2 or 2.3: a charge, a refund, a pay link, a payout request, a shipment, an e-invoice or e-receipt submission, a WPS file, a message send. It mirrors the engine-side rule already built in ERP-029 ([action-outcome-reconciliation](action-outcome-reconciliation.md)): states `applied`, `failed`, `unknown`; nothing is retried while `unknown`; stuck outcomes go to a human.
+
+1. **Attempt first.** Before the call, commit a submission attempt (S5) with the tenant, the provider account, the business record, the amount in integer minor units and currency, and the merchant reference, in the service store (with its outbox event). No call is made without a committed attempt.
+2. **Deterministic reference.** The merchant reference (and the provider idempotency key, where the provider has one) is derived from the business record and the attempt number (for example the invoice id and attempt 1), never a random key. After a restore that lost the attempt row, the provider can still be searched by a reference rebuilt from the record. For e-invoices the document UUID (ETA) or UUID and hash (ZATCA) are generated locally before submission so the authority can be asked about that exact document.
+3. **Unknown.** A timeout, connection reset, 5xx, or any answer that does not prove the result makes the attempt `unknown`. A retry with the same key is not a resolution: some providers replay the first saved response, including a server error, and prune keys after a time, after which the same key is processed as a new request; Stripe documents both, with keys pruned once at least 24 hours old ([Stripe idempotent requests](https://docs.stripe.com/api/idempotent_requests), accessed 2026-12-05). Each other provider's semantics are UNVERIFIED until its connector contract (DSC-021, DSC-022, DSC-025 and the shipping and e-invoice contracts) records them with a source.
+4. **Resolve by reading, never by resending.** The provider's reconciliation job (section 6) looks the attempt up by reference: found with matching amount and currency is `applied`; `failed` only when the provider proves no such operation exists and none can still complete under that reference (an expired pay link, a documented terminal decline); anything else stays `unknown`. A new attempt (attempt number plus one, new reference) is allowed only after the previous attempt is final.
+5. **Per-fact policy where the provider cannot be searched.** Some message, SMS and email providers cannot be looked up by reference (UNVERIFIED per provider). Each fact type in the connector contract states its policy: `human` (stuck to the approval inbox) for anything with money, tax or legal effect; `accept_duplicate` only for low-harm sends the owner has allowed (for example a duplicate reminder message). Money, e-invoice and WPS attempts are always `human`.
+6. **Chained submissions.** ZATCA phase 2 chains each invoice to the previous invoice's hash and a counter (PIH and ICV, listed in [e-invoicing](../compliance/e-invoicing.md); the exact rule for a submission whose outcome is unknown is UNVERIFIED). One `unknown` submission may therefore block the invoices after it until it is resolved. The Saudi e-invoicing rows decide the procedure (section 8). Whether any Egypt or Qatar channel chains submissions the same way is UNVERIFIED.
+7. **Stuck.** An attempt still `unknown` after a threshold goes to the OPR-007 approval inbox for the floor role (ADR-0027). The human repairs or inspects the provider side; a later read decides the state, as in ERP-029 section 4. Whether an audited human closing entry may close it follows ERP-032 (Q-558 (d)).
+
+### 5.1 Inbound callbacks (webhooks)
+1. The tenant comes from the endpoint and that tenant's own provider credential, never from the payload. The signature is checked with that tenant's secret, with a timestamp tolerance; test-mode events never reach a live tenant, and on platform or sub-merchant accounts the connected account id must match the mapping.
+2. The callback is stored in an inbox table, unique on `(tenant, provider, provider event id)`, or on a hash of the signed body when the provider has no event id, in the same transaction as the state change it causes and its outbox event. A duplicate does nothing.
+3. Callbacks are untrusted data and hints. They can arrive late, twice or out of order (a refund before its capture): state only moves forward, and a callback that does not fit is held for the reconciliation job. The reconciliation read of the provider, not the callback, is the source for postings.
+
+## 6. Scheduled reconciliation, one job per provider
+### 6.1 What a job does
+For one tenant and one provider account, the job reads the provider's facts for a time window, the Seshna mappings and attempts (S4, S5), and the engine records, and classifies each item. It is deterministic code in the rigid zone (ADR-0031) because it decides what is proposed for the ledger.
+
+| Result | Meaning | Action |
+|---|---|---|
+| `matched` | Provider fact, mapping and engine record agree on reference, amount in minor units, currency and state | Journal it; resolve `unknown` attempts to `applied` |
+| `missing_in_engine` | The provider fact exists, the engine record does not | A posting proposal in the approval inbox; posting only through a business operation, by a human or a certified component under the tenant's action policy (ADR-0027). Never an automatic posting by the job |
+| `missing_at_provider` | The engine or mapping has it, the provider does not, after the grace period | Alert and approval-inbox item. Never an automatic reversal; a provider late to report looks the same until the grace period ends |
+| `mismatch` | Amount, currency, state or account differ, or a mapping points at an engine record that does not exist (for example after a restore) | Stuck, to a human. Never an automatic correction or creation |
+| `pending` | Inside the grace period | Nothing; re-read next run |
+
+### 6.2 Money rules (R-PAY, R-BANK)
+- Amounts are integer minor units with an explicit currency; presentment and settlement currency are kept apart, and the FX rate is the provider's fact (P1), never recomputed.
+- Each refund matches on the provider's refund id; the sum of refunds and chargebacks on a capture never exceeds the capture.
+- Each payout is reconciled as its lines from the provider's settlement report (gross captures less fees, refunds, chargebacks, reserves and FX), then the payout total against the bank statement line (P8) and the engine clearing account.
+- Windows overlap the previous run by at least the provider's settlement lag, in the provider's settlement time zone; "missing" is called only after the grace period. Both values are per provider and UNVERIFIED until the connector contract sources them.
+
+### 6.3 Journal, isolation and the kill
+- Each job writes an append-only, HMAC-chained journal of its classifications in the tenant database (ADR-0041), with the external head anchor that ERP-029 section 7 item 6 requires. Same tamper rules as ERP-029 section 5.
+- A job is bound to one tenant and one provider account and reads only with that tenant's credential. Provider data is untrusted content (principle 7): it is parsed into typed fields, never shown to a model as instructions.
+- During a money kill (ADR-0076 item 12) jobs keep running, as callbacks and refunds do, but only read and queue proposals.
+- A job never retries a provider call, never posts, and never edits a provider fact.
+- **After a tenant restore,** every provider job runs over the window from the restore point before new money attempts are allowed for that tenant; a restore never rolls back a capture, payout or clearance.
+
+### 6.4 Jobs named in the table
+| Job | Compares | Notes |
+|---|---|---|
+| R-PAY | Gateway captures, refunds, disputes, pay links and payouts (P1 to P4) against attempts and mappings (S4, S5) and engine payment entries (E6) | One per gateway account; resolves `unknown` money attempts |
+| R-BANK | Bank statement lines (P8) against engine payment entries and payouts | Part of the trading core's bank reconciliation |
+| R-EINV | Authority status (A1) against engine invoices (E5) and submission attempts | One per market's authority channel; resolves `unknown` submissions |
+| R-POS | Vendor receipts (P7) against imported engine documents | Waits on CMP-051's sign-off |
+| R-SHIP | Courier status (P5) against storefront orders and delivery notes | No ledger effect by itself |
+| R-MSG | Delivery status (P6) against sends | Reporting only |
+| R-WPS | Bank or authority WPS answer (P9) against payroll runs (H2) | Payroll service owns the run |
+| R-STOCK | Storefront orders (S6) against engine reservations (S6a) and stock | Releases expired reservations through the business operation |
+| R-CAT | Storefront and POS catalogue copies against engine items (E3) | Re-publishes the copy |
+| R-MAP | Mappings (S4) against the engine records and provider objects they name | Finds orphans after restores or deletions |
+| R-WF | Seshna workflow state (S3) against engine document status | Engine status wins; Seshna flow is corrected by a new step, audited |
+| R-POST | Payroll results (H2) and other service-computed postings against the engine journal they produced | Totals and references only; the engine stays the calculation authority for the ledger |
+| R-OUTBOX | Outbox age, dead letters, sequence gaps (section 4.5) | Per tenant and source |
+
+## 7. What this changes and what it does not
+- Adds: the table as the working form of ADR-0076 item 7; the extension rules for the ERP-009 outbox; the submission-attempt and inbox rules; one reconciliation job per provider.
+- Does not change: ERP-029 (engine action outcomes), the human floor (ADR-0027), the rigid zone (ADR-0031), the events contract's version (the restore epoch field is proposed, not added), or any lane or gate.
+- Builds on it, each in its own plan row: GOV-086 (business operations: no mid-operation commit, rollback tests), DSC-021 and DSC-023 (payments: attempts, callbacks, R-PAY), DSC-022 and DSC-025 (messaging and email policies), CMP-051 (R-POS), the payroll and WPS rows (R-WPS), and OPR-007 (stuck items).
+
+## 8. Open points (founder decisions, not guessed here)
+1. Thresholds: when an `unknown` attempt is stuck, outbox age alert, grace periods and job cadence per provider.
+2. Who receives stuck money items for each tenant role set (with Q-558).
+3. Restore epoch: field name and where it sits in the events contract (events contract owner).
+4. ZATCA chain: whether one unknown submission blocks later invoices, and the procedure if it does (Saudi e-invoicing rows; UNVERIFIED).
+5. Which low-harm sends may use `accept_duplicate`, per market.

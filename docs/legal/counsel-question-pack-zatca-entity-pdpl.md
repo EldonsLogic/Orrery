@@ -3,17 +3,17 @@
 Status: draft for counsel. Owner: eldon. Plan row: LEG-023 ([PLAN.md](../PLAN.md)). Gate: G1 (LEG-007), G2 (LEG-010, LEG-012). Within LEG-012, the scope tags Q21, Q22 and Q23 as G1; they sit under the G2 heading here only because the row is G2, and counsel may answer them first.
 Not legal advice. We are not lawyers. **Every legal conclusion below is UNVERIFIED and counsel-owned**; nothing here is a finding or a new legal position. Every "Our reading" line is a working assumption for counsel to correct, not a position we hold. Sent with the engagement terms of [counsel-scope-of-work.md](counsel-scope-of-work.md) (the "scope"). It lets counsel start on LEG-007, LEG-010 and LEG-012 while the engagement itself (LEG-003) is open.
 
-**What goes to counsel:** this file as a PDF without section 7, plus the counsel-facing scope: [counsel-scope-of-work.md](counsel-scope-of-work.md) as a PDF without its section 6 (firm selection checklist, founders only) and section 8 (notes for the founders). Nothing goes out before a signed non-disclosure agreement or engagement letter (scope section 7). Links to our internal files (ADRs, research notes) are for our own team; counsel cannot open them, so every fact counsel needs is restated in section 1 with its public URL. On request we send an internal file as a PDF.
+**What goes to counsel:** this file as a PDF, plus the counsel-facing scope: [counsel-scope-of-work.md](counsel-scope-of-work.md) as a PDF without its section 6 (firm selection checklist, founders only) and section 8 (notes for the founders). Nothing goes out before a signed non-disclosure agreement or engagement letter (scope section 7). Links to our internal files (ADRs, research notes) are for our own team; counsel cannot open them, so every fact counsel needs is restated in section 1 with its public URL. On request we send an internal file as a PDF. Before sending, re-fetch every URL in sections 1 to 4, and update its access date and label.
 
 Question numbers are the scope's numbers, copied unchanged. Where the answer can differ, ask per market; each question is placed under one heading below and appears once.
 
-## 1. Facts counsel can rely on
+## 1. Our facts and planned design
 We are an early-stage company: no entity, no customer, no customer data yet. We sell a chat-driven business platform (software as a service, SaaS) to owner-led companies of 10 to 100 staff in KSA, UAE, Egypt and Qatar, in Arabic and English. Ledger, tax, e-invoice and payroll maths are deterministic code; AI drafts and a human approves. ([scope](counsel-scope-of-work.md) section 1; [ADR-0024](../decisions/ADR-0024-four-phase-1-markets.md))
 
-| # | Fact (internal) | Source |
+| # | Fact or planned design (internal) | Source |
 |---|---|---|
 | A1 | Our software would generate e-invoices on behalf of each customer (the taxpayer). Each customer, not us, is the taxpayer. | [ADR-0042](../decisions/ADR-0042-zatca-phase-2-vendor-core-rebuild-state.md) |
-| A2 | All model calls go through one internal gateway. It routes by market, tier and a per-market region policy; keys are held by the gateway only; customers see no provider or model name. Until counsel and a licence allow it, Egypt refuses personal data to endpoints outside Egypt. Content logging is off by default. | [ADR-0010](../decisions/ADR-0010-model-strategy.md), [ADR-0053](../decisions/ADR-0053-model-gateway.md) (Proposed), [model-gateway.md](../architecture/model-gateway.md) |
+| A2 | Planned design (ADR-0053 is Proposed; the region policy below is not built or in force): all model calls would go through one internal gateway. It would route by market, tier and a per-market region policy; keys would be held by the gateway only; customers would see no provider or model name. For Egypt, the design keeps all tenant content in Egypt until our contract can mark personal data, then refuses personal data to endpoints outside Egypt until counsel and a licence allow it. KSA, UAE and Qatar tenants would get no model call on their own content until each market's safeguard files are on file (transfer clauses and risk assessment for KSA and UAE, plus a records-of-processing entry for UAE; a data protection impact assessment for Qatar). Content logging would be off by default. | [ADR-0010](../decisions/ADR-0010-model-strategy.md), [ADR-0053](../decisions/ADR-0053-model-gateway.md) (Proposed), [model-gateway.md](../architecture/model-gateway.md) |
 | A3 | LLM providers are not yet chosen in a final set; the routing table lists provider, model and endpoint region per tier and market. Pilots may use model calls on a customer's own data only with the customer's written consent (Q-680). Counsel is asked for the clauses that consent needs (Q24). | ADR-0053; [open-questions.md](../open-questions.md) Q-10, Q-680 |
 | A4 | Hosting region per tenant is open (INF-001). A fact sheet of in-country providers exists and chooses nothing. | [inf-017-in-country-hosting-fact-sheet.md](../compliance/inf-017-in-country-hosting-fact-sheet.md) |
 
@@ -89,7 +89,7 @@ Facts: A2, A3. Our design sends tenant content (which can include personal data 
 ### Q18 (KSA)
 Which transfer mechanism is acceptable for hosting outside the Kingdom and for sending prompts or documents to an LLM provider abroad? Is in-Kingdom hosting mandatory for ERP data? Must we register as a processor with the regulator, and appoint a DPO?
 - Rests on: E4 (PDPL and its transfer regulations; counsel to confirm which version is in force).
-- Our reading (UNVERIFIED, working assumption): a safeguard-based transfer with minimum data appears possible (E4); we found no localisation rule for private-sector ERP data in the sources we hold, which is not the same as there being none.
+- Reading: none. E4 reports safeguard-based transfers with minimum data; the sources we hold name no localisation rule for private-sector ERP data (absence in our sources is not absence in law).
 - Changes: KSA region policy in the gateway (allowed endpoints, data class), hosting region (INF-001), DPO and registration work (CMP-019).
 
 ### Q20 (UAE)
@@ -101,13 +101,13 @@ PDPL status and executive regulations, free-zone regimes (DIFC, ADGM) if we or c
 ### Q21 (Egypt)
 Does hosting abroad or calling a foreign AI model need a data-protection centre permit? Do we need a processor licence and a DPO? When is Law 151 of 2020 enforced in practice?
 - Rests on: E6 (Law 151 of 2020 and its executive regulations; the reported Decision number is itself unconfirmed: one source gave 81).
-- Our reading (UNVERIFIED): yes, a PDPC permit is probably needed for transfers; the gateway already refuses personal data outside Egypt until one exists (A2).
+- Reading: none. E6 reports a prior PDPC permit for transfers abroad (UNVERIFIED). Our design (ADR-0053, Proposed, not built or in force) would keep tenant content in Egypt until counsel and a permit allow otherwise.
 - Changes: whether Egypt tenants may use foreign-region models at all, the licence and permit lead time before an Egyptian pilot, and whether we host in Egypt.
 
 ### Q22 (Qatar)
 Data localisation, the 72-hour breach clock, and processor duties for a SaaS holding HR data.
 - Rests on: E7 (Law 13 of 2016); sensitive-data authorisation for HR data such as medical leave is an open risk in our research.
-- Our reading (UNVERIFIED): no general localisation rule; 72 hours is unconfirmed against the text.
+- Reading: none. E7 reports no general localisation rule; 72 hours unconfirmed.
 - Changes: Qatar region policy, breach timer parameter, and a sensitive-data flag on HR fields.
 
 ### Q23 (all markets)
@@ -135,9 +135,3 @@ Each question is placed under one heading; markets are named in the heading or a
 - Q6 and Q15 to Q17 (regulated-service status, Egypt and Qatar e-invoicing, retention): tagged CMP-001.
 - Q8 to Q12 (open source, trademarks): LEG-006, LEG-018, LEG-009, LEG-017, LEG-004.
 - Name clearance (LEG-008) and contracts (LEG-013).
-
-## 7. Open items for us (not counsel; remove this section before sending)
-- Re-read every URL on the day this goes to counsel; dates above are 2026-11-04 and 2026-11-18.
-- Counsel's answers should be written, per market, cite official Arabic texts, and say what needs a regulator's written answer ([scope](counsel-scope-of-work.md) section 4).
-- Per row, an answer is recorded by a founders' log and, where it changes a design, an ADR.
-- Deviation from the plan row text: the row asked for one file per market; this pack is one file with market-tagged questions. Counsel can still split it by market. LEG-023's row is edited to match; Eldon accepted this on 2026-12-04 (re-check on PR #506, item 4).

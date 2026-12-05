@@ -207,3 +207,73 @@ def test_platform_scope():
     assert validate_event(stamp(ev, 1)).ok
     ev["tenant_id"] = "t_acme"
     assert any(i.code == "EVS-TENANT-002" for i in validate_event(stamp(ev, 1)).errors)
+
+
+# Eldon line-by-line item 16: memory, rate-limit and component-request data are allowlists, shaped by the real emitters
+_HMAC = "hmac-sha256:" + "ab" * 32
+_HASH_GAP = pytest.mark.xfail(strict=True, reason=(
+    "the service's keyed hash is 76 characters, over the 64-character cap for strings in personal data "
+    "(EVS-DATA-006); the emitter or the cap must change in a follow-up row, the schema allows the format"))
+MEMORY_EMITTED = [  # services/operate/memory/service.py payloads, key for key
+    pytest.param("memory.read", {"count": 2, "length": 40, "hash": _HMAC, "entry_ids": ["mem_mem_1", "mem_mem_2"]},
+                 marks=_HASH_GAP),
+    ("memory.read", {"count": 0, "length": 0, "hash": None, "entry_ids": []}),
+    ("memory.listed", {"count": 3}),
+    pytest.param("memory.confirmed", {"entry_id": "mem_1", "length": 12, "hash": _HMAC}, marks=_HASH_GAP),
+    ("memory.confirmed", {"entry_id": "mem_1", "length": 12, "hash": None}),
+    ("memory.deleted", {"entry_id": "mem_1", "count": 1}),
+    ("memory.erased", {"count": 4}),
+    ("memory.tenant_erased", {"count": 9}),
+    ("memory.write_quarantined", {"entry_id": "mem_1", "kind": "preference", "length": 12, "hash": None,
+                                  "author": "agent", "source_turn": "t_1", "expires_at": 1767225600.5}),
+]
+
+
+@pytest.mark.parametrize("key,data", MEMORY_EMITTED)
+def test_memory_audit_accepts_what_the_memory_service_emits(key, data):
+    ev = make(key)
+    ev["data"] = data
+    r = validate_event(stamp(ev, 1))
+    assert r.ok, [i.code for i in r.errors]
+
+
+@pytest.mark.parametrize("key,data", [
+    ("memory.read", {"count": 1, "memory_text": "x"}), ("memory.read", {"count": 1, "note": "x"}),
+    ("memory.confirmed", {"entry_id": "mem_1", "payload": "x"}), ("memory.listed", {"count": 1, "text": "x"}),
+    ("memory.read", {"count": 1, "hash": "plain-sha"}), ("memory.read", {"entry_ids": ["a"] * 101}),
+])
+def test_memory_audit_data_is_closed(key, data):
+    ev = make(key)
+    ev["data"] = data
+    assert not validate_event(stamp(ev, 1)).ok
+
+
+@pytest.mark.parametrize("key,base", [
+    ("chat.rate_limited", {"kind": "turn", "reason": "user_limit", "retry_after_s": 30}),
+    ("component_request.created", {"request_id": "cr_1", "record_digest": "d1"}),
+])
+@pytest.mark.parametrize("extra", ["text", "content", "note", "payload"])
+def test_rate_limited_and_component_request_data_are_closed(key, base, extra):
+    ev = make(key)
+    ev["data"] = base
+    assert validate_event(stamp(ev, 1)).ok
+    ev["data"] = {**base, extra: "x"}
+    assert not validate_event(stamp(ev, 1)).ok
+
+
+@pytest.mark.parametrize("mid", ["m" * 128, "123456789012", "AB12CDEFGHIJKLMNO"])
+def test_chat_message_accepts_every_client_message_id_the_chat_service_allows(mid):
+    # Eldon line-by-line item 17: chat ids are up to 128 chars and may be all digits; a personal class would refuse them
+    for key, field in (("chat.message_received", "message_id"), ("chat.message_sent", "in_reply_to")):
+        ev = make(key)
+        ev["data"] = {"text_sha256": "a" * 64, "text_len": 5, field: mid}
+        r = validate_event(stamp(ev, 1))
+        assert r.ok, [i.code for i in r.errors]
+
+
+def test_entity_created_accepts_amended_from_id():
+    # Eldon line-by-line item 6: events.md documents data.amended_from_id on <entity>.created
+    ev = make("<entity>.created")
+    ev["data"] = {**ev.get("data", {}), "amended_from_id": "rec_01JDQ8Z5V2K3M4N5P6Q7R8S9TA"}
+    r = validate_event(stamp(ev, 1))
+    assert r.ok, [i.code for i in r.errors]

@@ -55,6 +55,7 @@
                 "fields": {
                   "type": "array",
                   "minItems": 1,
+                  "maxItems": 500,
                   "uniqueItems": true,
                   "items": { "type": "string", "pattern": "^[a-z][a-z0-9_]{0,63}$" },
                   "description": "Entity artifacts only, optional (ADR-0084, Q-341). The complete set of field ids the entity artifact carries. The compiler compares Blueprint fields against it and reports unmapped fields. An entity artifact without it can only be reported partial with reason fields_unverified, never covered."

@@ -74,7 +74,7 @@ def test_build_error_happy(cat):
     ("stale_approval_state", {"changed": "not_in_enum"}),
     ("currency_rate_missing", {"currency": "SAR", "date": "2026-13-45"}),
     ("duplicate_tax_id", "not a dict"),
-    ("chat_rate_limited", {}),
+    ("chat_rate_limited", {"minutes": 5}),
     ("chat_limit_unavailable", {}),
 ])
 def test_build_error_fails_closed(cat, code, params):

@@ -147,25 +147,63 @@
     },
     "memory_audit": {
       "type": "object",
+      "description": "Closed allowlist of the fields services/operate/memory/service.py emits (Eldon line-by-line item 16). Ids, counts, lengths and keyed hashes only, never memory content. hash is the keyed HMAC, or null when the service has no salt or no query.",
       "properties": {
-        "memory_id": {
+        "entry_id": {
           "type": "string",
           "minLength": 1,
           "maxLength": 256
         },
+        "entry_ids": {
+          "type": "array",
+          "maxItems": 100,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          }
+        },
         "count": {
           "type": "integer",
+          "minimum": 0
+        },
+        "length": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "hash": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^hmac-sha256:[0-9a-f]{64}$"
+        },
+        "kind": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "author": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "source_turn": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "expires_at": {
+          "type": "number",
           "minimum": 0
         },
         "reason_code": {
           "type": "string",
           "minLength": 1,
           "maxLength": 256
-        },
-        "content": false,
-        "text": false,
-        "value": false
-      }
+        }
+      },
+      "additionalProperties": false
     },
     "chat_message": {
       "type": "object",
@@ -249,7 +287,8 @@
         "kind",
         "reason",
         "retry_after_s"
-      ]
+      ],
+      "additionalProperties": false
     },
     "component_request_event": {
       "type": "object",
@@ -280,7 +319,8 @@
       "required": [
         "request_id",
         "record_digest"
-      ]
+      ],
+      "additionalProperties": false
     }
   }
 }

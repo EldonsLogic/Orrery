@@ -613,7 +613,7 @@
    "scope": "tenant",
    "requires_trace": false,
    "data_schema": "data.agent.schema.json#/$defs/chat_message",
-   "assumed": "hash and length only, never the body (events.md); trace not required is an assumption"
+   "assumed": "hash and length only, never the body (events.md); operational, not personal, because client message ids (up to 128 characters, may be all digits) would fail the personal-data string checks; reclassify only with the chat id rules (Eldon line-by-line item 17); trace not required is an assumption"
   },
   "chat.message_sent": {
    "schema_version": 1,
@@ -622,7 +622,7 @@
    "scope": "tenant",
    "requires_trace": false,
    "data_schema": "data.agent.schema.json#/$defs/chat_message",
-   "assumed": "hash and length only, never the body (events.md); trace not required is an assumption"
+   "assumed": "hash and length only, never the body (events.md); operational, not personal, because client message ids (up to 128 characters, may be all digits) would fail the personal-data string checks; reclassify only with the chat id rules (Eldon line-by-line item 17); trace not required is an assumption"
   },
   "chat.rate_limited": {
    "schema_version": 1,

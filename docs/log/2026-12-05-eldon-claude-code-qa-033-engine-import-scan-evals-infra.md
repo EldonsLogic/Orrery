@@ -49,3 +49,8 @@ Items 4, 6, 7, 8, 9, 10, 11, 14, 15, 16 applied (item 4 reworded after the code;
 - The exempt-file import guard matches relative imports (resolved against the file path), bare stems by dotted suffix, literal import_module, __import__, run_module, exec or eval of an import and star imports of the parent package; sys.modules stays a known gap.
 - Tests first: the new vectors fail on the old checker (11 failures), pass now (60 tests).
 - Advisor (Opus) pass: fixed a fromlist route to an exempt file, line-splitting that let a pin match other code, a FIFO that would hang the walk, and deep nesting that crashed with a traceback. Older QA-032 gaps it found (no-op guard function, repo-owned-loader accepting any path, class-body or global rebinds of a constant, match-capture binds, a module returned by `__import__("importlib")`) are not part of #525 and are listed in the PR reply for a QA-032 follow-up row.
+
+## Round 3: Eldon's line-by-line at 08616ede (pipe-525)
+- Merged the updated #523 base (six checker conflicts, both sides kept: exec/eval always dynamic, MARKER_SITES, `rel` threaded into `hits_in`, absolute vendored paths under all SCANNED trees).
+- Independent review fixes, tests first (3 new tests, each failed before): the pin text is decoded with the file's coding cookie (a utf-7 cookie let a pin match another call); match-case captures are never constant; a star import makes every module-level name dynamic.
+- Docs: EXEMPT comment says dynamic pins bind call text, not data; gap list adds a validated-loader spec naming an EXEMPT module, an already-loaded EXEMPT module reached by attribute, and globals() rebinding; QA-034 adds MARKER_SITES entries and drops the empty ERP-014 entry; QA-036 widened.

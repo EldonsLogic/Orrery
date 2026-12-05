@@ -40,6 +40,10 @@ Prints path:line: message and exits 1 on a hit; otherwise prints OK.
 Not covered (known gaps, by design of a static check; review and the runtime guard cover them):
 - in a file listed in MARKER_SITES, the repo-owned-loader marker accepts any path: spec_from_file_location(path)
   with that marker can load an EXEMPT file by path (closed by QA-036);
+- a validated-loader spec naming an EXEMPT module (STUDIO_ENGINE=infra.dev.docker.isolation.raw_engine_wsgi:x):
+  neither this check nor refuse_engine_module refuses it; a package attribute or pkgutil.resolve_name("pkg:mod")
+  reaching an EXEMPT module already loaded (QA-036);
+- a name rebound through globals()[...] or vars() assignment;
 - extensionless Python scripts, sourceless .pyc files, sys.modules lookups of an EXEMPT module, and Python outside SCANNED (see the scope decision below);
 - subprocess, os.system, os.exec* or any other child-process or shell call that starts the engine;
 - an import API passed around without being called here (map(importlib.import_module, names), a dict of loaders,
@@ -95,7 +99,9 @@ SCANNED = PRODUCT + ("evals", "infra")  # QA-033 (Q-736): they ship or run besid
 # None, import API or statement, and the source text of the statement or call, QA-033 line-by-line review, items
 # 6 and 11): a hit whose identity is not pinned is reported (swapping a target or an API changes the identity),
 # the same identity more often than pinned is reported (stacking), and a pin no hit matches fails as a stale
-# exemption. Never add services/ or connectors/ files here, and no services/ or connectors/ code may import an
+# exemption. A dynamic pin binds the call's text, not its data: changing a variable the pinned call reads (a path
+# or a module list defined elsewhere in the file) is not detected, so review every diff to an EXEMPT file.
+# Never add services/ or connectors/ files here, and no services/ or connectors/ code may import an
 # EXEMPT file.
 EXEMPT = {
     "infra/dev/docker/isolation/raw_engine_wsgi.py": (
@@ -191,7 +197,7 @@ def module_level_imports(tree):
 
 def unsafe_names(tree):
     """Names whose constant value the scope tables cannot pin down: lambda parameters, names bound in a class
-    body, and names declared global or nonlocal anywhere. Evaluating them is DYNAMIC (fail closed)."""
+    body or by a match-case capture, and names declared global or nonlocal anywhere. Evaluating them is DYNAMIC (fail closed)."""
     out = set()
     for n in ast.walk(tree):
         if isinstance(n, ast.Lambda):
@@ -199,6 +205,10 @@ def unsafe_names(tree):
             out.update(x.arg for x in a.posonlyargs + a.args + a.kwonlyargs + [y for y in (a.vararg, a.kwarg) if y])
         elif isinstance(n, (ast.Global, ast.Nonlocal)):
             out.update(n.names)
+        elif isinstance(n, (ast.MatchAs, ast.MatchStar)) and n.name:
+            out.add(n.name)  # a case capture rebinds the name (#525 line-by-line)
+        elif isinstance(n, ast.MatchMapping) and n.rest:
+            out.add(n.rest)
         elif isinstance(n, ast.ClassDef):
             for st in n.body:
                 for x in ast.walk(st):
@@ -492,6 +502,8 @@ def evaluate(node, scopes, depth=0):
         return "".join(parts)
     if isinstance(node, ast.Name):
         for i, table in enumerate(scopes):
+            if "*" in table:
+                return DYNAMIC
             if node.id in table:
                 values = table[node.id]
                 if len(values) != 1 or values[0] is None:
@@ -597,6 +609,8 @@ def hits_in(tree, comments=None, depth=0, targets=None, pkg=(), rel=None):
         return table
 
     module_vars = scope_table(tree)
+    if any(isinstance(n, ast.ImportFrom) and any(a.name == "*" for a in n.names) for n in ast.walk(tree)):
+        module_vars["*"] = [None]  # a star import may rebind any module-level name: none is constant
     site = MARKER_SITES.get(rel)
     found = []
     dict_ok = set()  # namespace-dict nodes read with a constant name, or reached through an attribute
@@ -797,7 +811,8 @@ def main():
             line = (getattr(e, "lineno", None) or 1) if isinstance(e, SyntaxError) else 1
             problems.append(f"{rel}:{line}: cannot parse ({e.__class__.__name__}); fail closed (ADR-0080)")
             continue
-        lines = re.split(r"\r\n|\r|\n", data.decode("utf-8", errors="replace"))  # the lines ast counts
+        encoding = tokenize.detect_encoding(io.BytesIO(data).readline)[0]  # the cookie ast honours (#525)
+        lines = re.split(r"\r\n|\r|\n", data.decode(encoding, errors="replace"))  # the lines ast counts
         pins = Counter(tuple(p) for p in EXEMPT[rel][0]) if rel in EXEMPT else Counter()
         for line, mod in exempt_hits:  # exempt files run in the bench and are not checked
             problems.append(f"{rel}:{line}: imports exempt engine-bench file {mod}; product code must not "

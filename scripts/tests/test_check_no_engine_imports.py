@@ -762,6 +762,34 @@ class NoEngineImportsTests(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stdout)
 
 
+class Round3Fixes(unittest.TestCase):
+    """#525 line-by-line (independent review): coding cookie desync, match-case captures, star-import rebinding."""
+
+    def test_coding_cookie_does_not_desync_pins(self):
+        src = '# coding: utf-7\nimport importlib, os; names = os.environ.get(+ACI-M+ACI-, +ACI-hrms+ACI-).split()+AAo-mods = +AFs-importlib.import_module(n) for n in names+AF0ACg-doc = """\nreal = unittest.defaultTestLoader.loadTestsFromTestCase(getattr(importlib.import_module(module), cls))\n"""\n'
+        code, out = run_tree({"services/ok.py": "import os\n",
+                              "infra/dev/docker/tests/test_erp_031_real_bench_valuation.py": src})
+        self.assertEqual(code, 1, out)
+        self.assertIn("stale exemption", out)
+
+    def test_match_case_capture_is_never_constant(self):
+        for src in ('import importlib\nT = "os"\nmatch "frappe":\n    case T:\n        pass\nimportlib.import_module(T)\n',
+                    'import importlib\nT = "os"\nmatch x:\n    case [*T]:\n        pass\nimportlib.import_module(T)\n',
+                    'import importlib\nT = "os"\nmatch x:\n    case {**T}:\n        pass\nimportlib.import_module(T)\n'):
+            code, out = run_check({"m.py": src})
+            self.assertEqual(code, 1, src)
+            self.assertIn("m.py:6: dynamic import target cannot be checked", out)
+
+    def test_star_import_makes_module_names_dynamic(self):
+        code, out = run_check({"m.py": 'import importlib\nT = "os"\nfrom services.consts import *\n'
+                                       'importlib.import_module(T)\n'})
+        self.assertEqual(code, 1, out)
+        self.assertIn("m.py:4: dynamic import target cannot be checked", out)
+        code, out = run_check({"m.py": 'import importlib\nfrom x import *\ndef f():\n    T = "os"\n'
+                                       '    return importlib.import_module(T)\n'})
+        self.assertEqual((code, out.strip()), (0, "OK"))
+
+
 class NestedExecContext(unittest.TestCase):
     """QA-033 re-review (Sam, 4 and 5): nested exec analysis keeps the caller's package and the call's line."""
 

@@ -37,6 +37,22 @@ Not bundled yet. The rows record licence and the boundary for self-hosting; the 
 
 Arial is also named in the print format stack. It is a Microsoft font, not licensed by this register, and is not bundled; the licence position is UNVERIFIED and it should be removed from the stack or replaced with a bundled fallback before print formats ship (see the check file).
 
+### 1b-iii. Web dependencies (WEB-030, Q-121)
+
+Every direct dependency in `web/package.json`, `web/app/package.json` and `web/marketing/package.json`, with the licence read from the installed package's own `package.json` on 2026-12-03. Versions equal the lockfile pins. The transitive tree is UNVERIFIED; the dependency licence scan (LEG-004) covers it. Add a row here in the PR that adds a dependency.
+
+| Component | Pinned version | Licence | Where | Notes |
+|---|---|---|---|---|
+| **next** | 16.4.6 | MIT | app, marketing (runtime) | Static export only (ADR-0022). |
+| **next-intl** | 4.15.1 | MIT | app, marketing (runtime) | Every user-facing string goes through it. |
+| **react**, **react-dom** | 19.3.1 | MIT | app, marketing (runtime) | |
+| **lucide-react** | 1.84.0 | ISC | marketing (runtime) | The Lucide row in section 1b says 1.75.0; the installed pin is 1.84.0 and that row should be updated by whoever next edits it. Keep the Lucide and Feather (MIT) notices in the shipped bundle. |
+| **@fontsource/cairo**, **@fontsource/readex-pro** | 5.3.0 | OFL-1.1 (package metadata) | marketing (runtime) | The font files carry the SIL Open Font Licence; see section 1b-ii and docs/brand/font-licence-check.md. |
+| **typescript** | 5.9.3 | Apache-2.0 | all (dev) | Build time only; not shipped. |
+| **vitest** | 4.1.12 | MIT | root, marketing (dev) | Build time only. |
+| **eslint**, **@eslint/js**, **typescript-eslint** | 9.39.5, 9.39.5, 8.73.0 | MIT | root (dev) | Build time only. |
+| **@types/node**, **@types/react**, **@types/react-dom** | 20.19.43, 19.3.0, 19.3.0 | MIT | app, marketing (dev) | Type declarations; not shipped. |
+
 ### 1c. Planned libraries (not installed)
 
 Recorded ahead of first use under ADR-0044 (Proposed). Not in any lockfile yet; the exact pin is set and this row updated by the PR that installs it (OPR-020, WEB-026).

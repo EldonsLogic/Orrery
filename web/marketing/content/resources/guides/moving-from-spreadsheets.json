@@ -1,0 +1,203 @@
+{
+  "slug": "moving-from-spreadsheets",
+  "en": {
+    "metaTitle": "Moving from spreadsheets to a business system: a practical guide",
+    "metaDescription": "A step-by-step guide to moving customers, stock and opening balances out of spreadsheets without losing track.",
+    "h1": "How do I move my company from spreadsheets to one system?",
+    "answer": "List what each file holds, clean the lists, agree one opening balance with your accountant, then run the new system beside the old one for a month before you switch. Do it in that order and nothing is typed twice or lost.",
+    "reviewed": "2026-12-03",
+    "sections": [
+      {
+        "id": "s-list",
+        "heading": "What do my files hold?",
+        "body": "Write one line per file: what it tracks, who updates it and how often. Most owner-led companies find the same few lists: customers, suppliers, products, prices and open invoices. Each becomes one list in the new system."
+      },
+      {
+        "id": "s-clean",
+        "heading": "How do I clean the lists first?",
+        "body": "Fix duplicates and missing fields before you move anything. Moving a messy list only moves the mess.",
+        "steps": [
+          "Merge customers with two spellings and different phone numbers.",
+          "Give every product one code and one unit.",
+          "Delete suppliers you have not used for years, or mark them inactive.",
+          "Check that each open invoice has a customer and a date."
+        ]
+      },
+      {
+        "id": "s-balance",
+        "heading": "How do I agree the opening balances?",
+        "body": "Pick a closing date, ideally the end of a month or a tax period. Ask your accountant to confirm the balances on that date: what customers owe you, what you owe suppliers, cash and bank, and stock value. These become the opening balances."
+      },
+      {
+        "id": "s-parallel",
+        "heading": "Why run both systems for a month?",
+        "body": "Enter the same month in the old and the new system. The totals should match. Where they do not, you have found a mistake in the old files or in the setup, while it is cheap to fix. Then switch and archive the files; do not delete them."
+      }
+    ],
+    "example": {
+      "title": "Worked example: checking opening stock",
+      "intro": "You count stock on the closing date and compare it with the spreadsheet.",
+      "rows": [
+        {
+          "label": "Units in the spreadsheet",
+          "value": "340"
+        },
+        {
+          "label": "Units counted",
+          "value": "332"
+        },
+        {
+          "label": "Difference",
+          "value": "8 units"
+        },
+        {
+          "label": "Cost per unit",
+          "value": "SAR 25.00"
+        },
+        {
+          "label": "Stock value to correct",
+          "value": "SAR 200.00"
+        }
+      ],
+      "note": "Your accountant decides how to record the difference. The system's code computes the value; a person approves the entry."
+    },
+    "countryNotes": [
+      {
+        "country": "Saudi Arabia",
+        "text": "If ZATCA has named your wave, plan the move before its deadline. See the ZATCA guide."
+      },
+      {
+        "country": "United Arab Emirates",
+        "text": "If you must appoint an accredited provider, do it alongside the move. See the UAE guide."
+      },
+      {
+        "country": "Egypt",
+        "text": "Check whether the e-invoice and e-receipt apply to you. See the Egypt guide."
+      },
+      {
+        "country": "Qatar",
+        "text": "We have not verified whether Qatar has an e-invoicing mandate. Ask an adviser before you rely on this."
+      }
+    ],
+    "sources": [],
+    "faq": [
+      {
+        "q": "How long does the move take?",
+        "a": "It depends on how clean your lists are and how many you have. We promise no fixed time."
+      },
+      {
+        "q": "Do I lose my old files?",
+        "a": "No. Keep them as an archive. The system keeps its own record of every change."
+      },
+      {
+        "q": "Can I move in the middle of a tax period?",
+        "a": "You can, but ending at a month or period end makes the opening balances easier to check. Ask your accountant."
+      }
+    ],
+    "related": [
+      "accounting",
+      "inventory",
+      "sales"
+    ]
+  },
+  "ar": {
+    "metaTitle": "الانتقال من جداول البيانات إلى نظام أعمال: دليل عملي",
+    "metaDescription": "دليل خطوة بخطوة لنقل العملاء والمخزون والأرصدة الافتتاحية من جداول البيانات دون أن تفقد شيئا.",
+    "h1": "كيف أنقل شركتي من جداول البيانات إلى نظام واحد؟",
+    "answer": "اكتب ما يحتويه كل ملف، ونظّف القوائم، واتفق مع محاسبك على رصيد افتتاحي واحد، ثم شغّل النظام الجديد بجانب القديم شهرا قبل أن تنتقل. بهذا الترتيب لا يُدخل رقم مرتين ولا يضيع شيء.",
+    "reviewed": "2026-12-03",
+    "sections": [
+      {
+        "id": "s-list",
+        "heading": "ماذا تحتوي ملفاتي؟",
+        "body": "اكتب سطرا لكل ملف: ما الذي يتتبعه ومن يحدّثه وكم مرة. تجد معظم الشركات التي يديرها أصحابها القوائم نفسها: العملاء والموردون والمنتجات والأسعار والفواتير المفتوحة. وتصبح كل منها قائمة في النظام الجديد."
+      },
+      {
+        "id": "s-clean",
+        "heading": "كيف أنظّف القوائم أولا؟",
+        "body": "أصلح التكرار والحقول الناقصة قبل أن تنقل أي شيء. فنقل قائمة مضطربة ينقل الاضطراب معها.",
+        "steps": [
+          "ادمج العملاء المكتوبين بإملاءين وبأرقام هاتف مختلفة.",
+          "أعطِ كل منتج رمزا واحدا ووحدة واحدة.",
+          "احذف الموردين الذين لم تتعامل معهم منذ سنوات أو اجعلهم غير نشطين.",
+          "تأكد أن لكل فاتورة مفتوحة عميلا وتاريخا."
+        ]
+      },
+      {
+        "id": "s-balance",
+        "heading": "كيف أتفق على الأرصدة الافتتاحية؟",
+        "body": "اختر تاريخ إقفال، والأفضل نهاية شهر أو فترة ضريبية. اطلب من محاسبك تأكيد الأرصدة في ذلك التاريخ: ما يدين به العملاء لك، وما تدين به للموردين، والنقد والبنك، وقيمة المخزون. وهذه تصبح الأرصدة الافتتاحية."
+      },
+      {
+        "id": "s-parallel",
+        "heading": "لماذا أشغّل النظامين شهرا؟",
+        "body": "أدخل الشهر نفسه في النظام القديم والجديد. يجب أن تتطابق المجاميع. وحيث لا تتطابق تكون قد وجدت خطأ في الملفات القديمة أو في الإعداد، وإصلاحه الآن رخيص. ثم انتقل وأرشف الملفات؛ ولا تحذفها."
+      }
+    ],
+    "example": {
+      "title": "مثال محسوب: التحقق من المخزون الافتتاحي",
+      "intro": "تجرد المخزون في تاريخ الإقفال وتقارنه بجدول البيانات.",
+      "rows": [
+        {
+          "label": "الوحدات في جدول البيانات",
+          "value": "340"
+        },
+        {
+          "label": "الوحدات المعدودة",
+          "value": "332"
+        },
+        {
+          "label": "الفرق",
+          "value": "8 وحدات"
+        },
+        {
+          "label": "تكلفة الوحدة",
+          "value": "SAR 25.00"
+        },
+        {
+          "label": "قيمة المخزون المطلوب تصحيحها",
+          "value": "SAR 200.00"
+        }
+      ],
+      "note": "يقرر محاسبك كيف يُسجَّل الفرق. ويحسب كود النظام القيمة، ويعتمد شخص القيد."
+    },
+    "countryNotes": [
+      {
+        "country": "السعودية",
+        "text": "إذا ذكرت ZATCA موجتك، فخطط للانتقال قبل موعدها. انظر دليل ZATCA."
+      },
+      {
+        "country": "الإمارات",
+        "text": "إذا كان عليك تعيين مزود معتمد، فافعل ذلك بالتوازي مع الانتقال. انظر دليل الإمارات."
+      },
+      {
+        "country": "مصر",
+        "text": "تحقق هل تنطبق عليك الفاتورة والإيصال الإلكترونيان. انظر دليل مصر."
+      },
+      {
+        "country": "قطر",
+        "text": "لم نتحقق مما إذا كانت قطر تفرض الفوترة الإلكترونية. اسأل مستشارًا قبل الاعتماد على ذلك."
+      }
+    ],
+    "sources": [],
+    "faq": [
+      {
+        "q": "كم يستغرق الانتقال؟",
+        "a": "يعتمد على مدى نظافة قوائمك وعددها. ولا نعد بمدة محددة."
+      },
+      {
+        "q": "هل أفقد ملفاتي القديمة؟",
+        "a": "لا. احتفظ بها أرشيفا. ويحتفظ النظام بسجله الخاص لكل تغيير."
+      },
+      {
+        "q": "هل أنتقل في منتصف فترة ضريبية؟",
+        "a": "يمكنك، لكن الانتهاء عند نهاية شهر أو فترة يسهّل مراجعة الأرصدة الافتتاحية. اسأل محاسبك."
+      }
+    ],
+    "related": [
+      "accounting",
+      "inventory",
+      "sales"
+    ]
+  }
+}

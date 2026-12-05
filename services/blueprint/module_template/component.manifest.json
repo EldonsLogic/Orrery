@@ -17,7 +17,7 @@
     { "id": "isolation", "kind": "unit", "path": "tests/isolation.py", "blocking": true },
     { "id": "field_permissions", "kind": "unit", "path": "tests/field_permissions.py", "blocking": true }
   ],
-  "certification": { "level": "tested", "touchesLedgerOrTax": false },
+  "certification": { "level": "draft", "touchesLedgerOrTax": false },
   "engineCompatibility": { "adapter": "change_engine", "engineRange": ">=0.1.0 <1.0.0", "testedAgainst": ["set-example"] },
   "licence": { "spdx": "LicenseRef-Proprietary" },
   "owner": { "github": "example-owner" },

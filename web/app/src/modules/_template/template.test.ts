@@ -44,3 +44,11 @@ describe('module template tokens and names', () => {
     for (const n of names) expect(all.toLowerCase()).not.toContain(n);
   });
 });
+
+describe('module template screen', () => {
+  it('isolates tenant data with bdi and does not promise a loading state', () => {
+    const tsx = readFileSync(join(dir, 'Screen.tsx'), 'utf8');
+    expect(tsx).toContain('<bdi>{r.name}</bdi>');
+    expect(tsx).not.toMatch(/loading, empty/);
+  });
+});

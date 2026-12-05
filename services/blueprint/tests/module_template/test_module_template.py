@@ -14,6 +14,12 @@ def test_manifest_valid_against_contract():
     jsonschema.validate({k: v for k, v in manifest.items() if k != "$schema"}, schema)
 
 
+def test_template_certification_level_is_draft():
+    # "tested" means all blocking tests pass in CI; the template's own tests do not exist yet, so a copy must start as draft.
+    manifest = json.loads((TPL / "component.manifest.json").read_text())
+    assert manifest["certification"]["level"] == "draft"
+
+
 def test_manifest_is_bilingual_and_names_isolation_and_field_tests():
     m = json.loads((TPL / "component.manifest.json").read_text())
     assert m["name"]["ar"] and m["name"]["en"]

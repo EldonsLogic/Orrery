@@ -13,7 +13,7 @@ export type TemplateScreenProps = {
   rows?: readonly TemplateRow[];
 };
 
-/** Skeleton list screen: loading, empty, denied and filled states on fixtures. Copy it, rename it, replace the fixture. */
+/** Skeleton list screen: empty, denied and filled states on fixtures (add a loading state when the module reads from a live source, as the reports screens do). Copy it, rename it, replace the fixture. */
 export function TemplateScreen({ t, allowed, rows = templateRows }: TemplateScreenProps) {
   if (!allowed) return <Alert tone="warning">{t('denied')}</Alert>;
   return (
@@ -35,7 +35,7 @@ export function TemplateScreen({ t, allowed, rows = templateRows }: TemplateScre
             {rows.map((r) => (
               <tr key={r.id}>
                 <td>{r.id}</td>
-                <td>{r.name}</td>
+                <td><bdi>{r.name}</bdi></td>
                 <td>{t(`status.${r.status}`)}</td>
               </tr>
             ))}

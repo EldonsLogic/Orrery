@@ -24,3 +24,6 @@ Unknown.
 
 ## Next step
 Review, then set BPL-067 to done on merge. Load budget figure and native-speaker review of the eval stub are filled in per module, not here. Modules copy the folders and rename.
+
+## Review fixes (2026-12-05)
+Manifest certification level set to draft (blocking tests do not exist yet) with a test; Screen comment no longer promises a loading state; tenant name rendered in bdi; thresholds note says the 1.0 is for unreviewed stub cases.

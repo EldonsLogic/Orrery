@@ -1,4 +1,4 @@
 {
   "min_pass_rate": 1.0,
-  "note": "stub set from the module template (BPL-067); copy and set a real threshold per module"
+  "note": "stub set from the module template (BPL-067); 1.0 is only safe for two unreviewed stub cases; copy, add real cases, get native-speaker review (exit checklist) and set a real threshold per module"
 }

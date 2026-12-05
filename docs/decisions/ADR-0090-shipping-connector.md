@@ -18,7 +18,7 @@ External facts: none were checked for this ADR. The plan row states that Bosta a
 6. **COD is reconciled, not posted.** COD figures are integer minor units computed by platform code from the engine record. A remittance report has no ledger effect; posting receipts and fees is a human-approved action through the business-operations contract (DSC-027). Mismatches raise an event.
 7. **Risk** (proposed AP-SHP rows): connect R4; prepaid create or cancel R2 (past `created`, only a human cancels); COD create R3. Agents may draft, a human confirms; a COD shipment always has a human confirmation, never only an approved rule. The R4 connect needs two different humans.
 8. **Sandbox before live.** A live connection is refused until that courier's sandbox checks pass and `sandboxVerified` is recorded.
-9. **A static shared secret cannot finalise a shipment.** A webhook under a static shared secret cannot by itself move shipment state to a final status (delivered, returned, cancelled or delivery_failed; SHP-008); HMAC-signed webhooks preferred if a courier offers them.
+9. **A static shared secret cannot finalise a shipment.** A webhook under a static shared secret cannot by itself move shipment state to a final status (delivered, returned, cancelled, delivery_failed, returning or exception; SHP-008: the last two narrow the next steps, so a forged one could block the real delivery); `returning` and `exception` have exits in the transition table (applied by an authenticated poll); HMAC-signed webhooks preferred if a courier offers them.
 
 ## Alternatives rejected
 - A Seshna-held courier account reselling shipping: makes us a party to every delivery and to COD cash flows.
@@ -28,7 +28,7 @@ External facts: none were checked for this ADR. The plan row states that Bosta a
 - Including Qatar in 0.1.0: no researched courier yet.
 
 ## Consequences
-- An adapter row at G2 builds Bosta and Aramex adapters against this contract, sandbox first, with a security review by a different model; it also registers the events in `contracts/events.md`.
+- An adapter row at G2 builds Bosta and Aramex adapters against this contract, sandbox first, with a security review by a different model; it also registers the events in `contracts/events.md`. The row must say that a rule-driven cancel re-reads the shipment status at execution (the `shipmentStatus` on the request is a claim) and tests a stale or claimed `created`.
 - WEB-046 ships orders through this contract; DSC-027 carries the COD posting; PLT-038 reconciles per provider.
 - SEC must accept AP-SHP-01 to AP-SHP-04. The customer must sign its own courier contract before go-live.
 

@@ -63,6 +63,8 @@ EXPECTED = {
     "remittance-duplicate-cod-line": ("uniqueItems", "lines", "SHP-006"),
     "cancel-past-created-by-rule": ("enum", "origin", "SHP-013"),
     "event-webhook-final-applied": ("const", "stateEffect", "SHP-008"),
+    "event-webhook-returning-applied": ("const", "stateEffect", "SHP-008"),
+    "event-webhook-exception-applied": ("const", "stateEffect", "SHP-008"),
     "connect-sandbox-verified-in-request": ("additionalProperties", "sandboxVerified", "SHP-010"),
 }
 
@@ -246,3 +248,13 @@ def test_platform_set_and_tenant_scoped_rules_present():
     assert "unique per tenant and connection" in rules and "unique per tenant and connection" in DOC
     assert "second line for the same shipmentId" in rules
     assert "can only be cancelled by a human" in rules
+
+
+def test_exception_and_returning_have_a_way_out_by_an_authenticated_poll():
+    poll = load(FIX / "shipping-event-poll-out-for-delivery.json")
+    for prior, nxt in (("exception", "delivered"), ("returning", "out_for_delivery"), ("returning", "delivered")):
+        obj = {**poll, "priorStatus": prior, "status": nxt, "stateEffect": "applied"}
+        assert not list(V.iter_errors(obj)), f"{prior} -> {nxt} must be reachable"
+    hook = load(FIX / "shipping-event-webhook-delivered.json")
+    for st in ("returning", "exception"):  # a static secret cannot narrow the next steps (SHP-008)
+        assert list(V.iter_errors({**hook, "status": st, "priorStatus": "in_transit", "stateEffect": "applied"}))

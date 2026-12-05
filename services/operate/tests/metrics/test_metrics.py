@@ -125,3 +125,24 @@ def test_cache_does_not_cross_tenants():
 def test_catalog_lists_only_permitted():
     assert svc().catalog(CLERK) == []
     assert len(svc().catalog(OWNER)) == 3
+
+
+def test_definition_public_accessor_is_permission_checked_and_read_only():
+    d = svc().definition(OWNER, "sales.revenue")
+    assert d["id"] == "sales.revenue" and d["unit"] == "money" and d["grain"] == "month"
+    assert d["roles"] == frozenset({"owner", "accountant"}) and d["dimensions"] == ()
+    assert "formula" not in d and "sources" not in d
+    d["roles"] = frozenset({"x"})  # a copy: the registry is untouched
+    assert svc().definition(OWNER, "sales.revenue")["roles"] == frozenset({"owner", "accountant"})
+
+
+@pytest.mark.parametrize("who,mid,code", [
+    (OWNER, "nope.x", "MET-001"),
+    (OWNER, None, "MET-001"),
+    (CLERK, "sales.revenue", "MET-001"),  # unreadable looks like unknown: no oracle on metric ids
+    (None, "sales.revenue", "MET-007"),
+])
+def test_definition_refusals(who, mid, code):
+    with pytest.raises(MetricError) as e:
+        svc().definition(who, mid)
+    assert e.value.code == code

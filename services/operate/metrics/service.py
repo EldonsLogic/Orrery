@@ -74,6 +74,18 @@ class MetricService:
             raise MetricError("MET-007")
         return principal
 
+    def definition(self, principal, metric_id) -> dict:
+        """Read-only view of one metric the caller may read (no formula, no event sources).
+
+        Unknown and unreadable both refuse MET-001, so a caller cannot probe which metric ids exist.
+        """
+        p = self._principal(principal)
+        m = self._reg.get(metric_id) if isinstance(metric_id, str) else None
+        if m is None or not (m.roles & p.role_ids):
+            raise MetricError("MET-001")
+        return {"id": m.id, "label_key": m.label_key, "unit": m.unit, "grain": m.grain,
+                "dimensions": tuple(m.dimensions), "roles": frozenset(m.roles)}
+
     @staticmethod
     def _check_params(m, params) -> dict:
         allowed = {"period" if m.grain == "month" else "as_of"}

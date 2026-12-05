@@ -257,6 +257,22 @@ class NoEngineImportsTests(unittest.TestCase):
         code, out = run_tree({"services/ok.py": src})
         self.assertEqual(code, 0, out)
 
+    def test_variable_none_and_empty_fromlist_of_clean_targets_pass(self):
+        cases = {
+            "variable fromlist os": "fl = ['path']\n__import__('os', fromlist=fl)\n",
+            "variable fromlist json": "fl = ['decoder']\n__import__('json', fromlist=fl)\n",
+            "positional variable fromlist": "fl = ['path']\n__import__('os', {}, {}, fl)\n",
+            "None fromlist": "__import__('os', fromlist=None)\n",
+            "empty list fromlist": "__import__('json', fromlist=[])\n",
+            "empty tuple fromlist": "__import__('os', fromlist=())\n",
+            "positional None": "__import__('os', {}, {}, None)\n",
+            "colon form of clean target": "import pkgutil\npkgutil.resolve_name('os.path:join')\n",
+            "colon form via variable-free json": "import pkgutil\npkgutil.resolve_name('json:dumps')\n",
+        }
+        for name, src in cases.items():
+            code, out = run_tree({"services/ok.py": src})
+            self.assertEqual(code, 0, "%s: %s" % (name, out))
+
     def test_colon_form_of_engine_is_reported(self):
         code, out = run_tree({"services/a.py": "import pkgutil\npkgutil.resolve_name('frappe.utils:now')\n"})
         self.assertEqual(code, 1)

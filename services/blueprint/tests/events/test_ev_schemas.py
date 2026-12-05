@@ -234,7 +234,7 @@ def test_email_webhook_rejected_is_only_a_failed_verification(code):
 
 def test_email_suppression_lifted_names_who_lifted_it():
     ev = make("email.suppression_lifted")
-    assert ev["data"]["lifted_by"].startswith("ctc_")
+    assert ev["data"]["lifted_by"].startswith("ct_")
     assert validate_event(stamp(ev, 1)).ok
     ev["data"] = {k: v for k, v in ev["data"].items() if k != "lifted_by"}
     assert not validate_event(stamp(ev, 1)).ok
@@ -251,4 +251,39 @@ def test_email_send_requested_pins_the_template_revision():
         bad = {k: v for k, v in ev["data"].items() if k != field}
         assert not validate_event(stamp({**ev, "data": bad}, 1)).ok
     ev["data"] = {**ev["data"], "notice_type": "account_notice"}
+    assert not validate_event(stamp(ev, 1)).ok
+
+
+@pytest.mark.parametrize("patch", [
+    {"lift_consent_ref": None},
+    {"lifted_by": "usr_1"},
+    {"supersedes": None},
+])
+def test_email_contact_opt_in_lift_needs_consent_contact_and_target(patch):
+    ev = make("email.suppression_lifted")
+    data = {**ev["data"], **patch}
+    ev["data"] = {k: v for k, v in data.items() if v is not None or k == "supersedes"}
+    assert not validate_event(stamp(ev, 1)).ok
+
+
+def test_email_tenant_or_reverified_lift_needs_a_user():
+    ev = make("email.suppression_lifted")
+    ev["data"] = {**ev["data"], "lift_basis": "tenant_user", "lifted_by": "ct_1"}
+    assert not validate_event(stamp(ev, 1)).ok
+
+
+@pytest.mark.parametrize("patch", [{"approval_id": None}, {"origin": "agent_draft"}])
+def test_email_marketing_send_needs_human_origin_and_approval(patch):
+    ev = make("email.send_requested")
+    ev["data"] = {**ev["data"], **patch}
+    assert not validate_event(stamp(ev, 1)).ok
+
+
+@pytest.mark.parametrize("patch", [
+    {"lift_basis": "address_reverified", "lifted_by": "usr_1"},
+    {"contact_ref": None},
+])
+def test_email_unsubscribe_lift_basis_and_contact_are_fixed(patch):
+    ev = make("email.suppression_lifted")
+    ev["data"] = {**ev["data"], **patch}
     assert not validate_event(stamp(ev, 1)).ok

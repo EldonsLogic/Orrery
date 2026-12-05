@@ -259,3 +259,17 @@ def test_tracking_pixel_reading_is_decided():
     assert "until DSC-026 implements" in section
     pid = (ROOT / "docs/security/prompt-injection-defence.md").read_text(encoding="utf-8")
     assert "platform-inserted tracking pixel" in pid
+
+
+def test_lift_is_bound_to_the_suppressed_contact():
+    """#409 line-by-line item 25: a lift names the same contact and that contact's own granted opt-in."""
+    rules = [r for r in SCHEMA["x-validator-rules"] if "liftConsentRef" in r and "same" in r]
+    assert any("contactRef is not null" in r and "liftedBy names that same contact" in r
+               and "status granted, channel email, purpose marketing" in r and "no later revoke" in r
+               and "contactRef null cannot be lifted" in r for r in rules)
+    assert "Same contact (validator)" in DOC
+
+
+def test_contact_ids_use_one_prefix_and_idn_domains_are_valid():
+    assert "ctc_" not in json.dumps(SCHEMA) and "ctc_" not in DOC
+    assert V.is_valid(json.load(open(C / "examples" / "connector-email-domain-idn-tld.json")))

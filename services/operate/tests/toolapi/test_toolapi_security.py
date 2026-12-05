@@ -492,3 +492,71 @@ def test_checker_flags_agent_required_false_alone_on_transition(bp):
     x = next(x for x in t["transitions"] if x["risk_class"] in ("R3", "R4"))
     x["approval"]["agent_required"] = False
     assert "TAPI-APPROVAL-001" in {i.code for i in check_tool_api(d, reg)}
+
+
+# ---- OPR-021 line-by-line at 38733b43: one name test for both branches, stems, phrases, checker mirrors generator ----
+@pytest.mark.parametrize("tid", ["return_goods", "write_off", "written_off", "creditnote", "roll_back", "returns",
+                                 "refunding", "reversing", "voiding", "reopened"])
+def test_reversal_named_move_after_draft_is_floored_on_plain(tid):
+    kind, _ = C.transition_kind(tid, "plain", "normal", "closed", "normal", False, None)
+    assert C.transition_risk("plain", kind, False, tid, "closed") == "R3"
+
+
+@pytest.mark.parametrize("tid", ["shipping", "record_payments2", "goods_receipt", "invoicing", "payout", "settlement",
+                                 "billing", "delivering", "dispatching", "shipments", "issuing", "posts", "ship2",
+                                 "chargeback", "payments", "receipt"])
+def test_plain_floor_matches_inflections_by_stem(tid):
+    assert C.transition_risk("plain", "advance", False, tid, "open") == "R3"
+    assert C.transition_risk("plain", "advance", False, "go", tid) == "R3"
+
+
+@pytest.mark.parametrize("cls", ["stock", "ledger"])
+@pytest.mark.parametrize("tid,to", [("write_off", "cancelled"), ("written_off", "cancelled"), ("pay", "cancelled"),
+                                    ("settle_and_close", "cancelled"), ("ship", "cancelled"), ("dispatch", "cancelled"),
+                                    ("issue", "cancelled"), ("consume", "cancelled"), ("shipping", "cancelled"),
+                                    ("close", "cancelled_paid"), ("close", "shipped_cancelled"), ("roll_back", "cancelled")])
+def test_draft_discard_exemption_needs_a_pure_discard_name(cls, tid, to):
+    kind, _ = C.transition_kind(tid, cls, "initial", to, None, False, None)
+    assert kind == "cancel_draft"
+    assert C.transition_risk(cls, kind, True, tid, to) == "R4"
+    assert C.transition_risk("plain", kind, False, tid, to) == "R3"
+
+
+@pytest.mark.parametrize("cls", ["stock", "ledger"])
+@pytest.mark.parametrize("tid", ["cancel_invoice_draft", "cancel_po_draft", "discard_bill", "cancel_payment_draft",
+                                 "cancel_delivery", "delete_shipment", "discard_receipt"])
+def test_draft_discard_named_after_its_document_stays_exempt(cls, tid):
+    assert C.transition_risk(cls, "cancel_draft", True, tid, "cancelled") == "R1"
+
+
+def test_ordinary_plain_names_stay_below_the_floor():
+    for tid, to in (("start", "in_progress"), ("submit_small", "submitted"), ("assign", "assigned"), ("close", "closed")):
+        assert C.transition_risk("plain", "advance", False, tid, to) == "R1"
+    assert C.transition_risk("plain", "cancel", False, "cancel_order", "cancelled") == P.RISK["plain"]["cancel"]
+
+
+def _invoice_draft_discard(bp):
+    d = generate_tool_api(bp).definition_set()
+    t = next(t for t in d["tools"] if t["name"] == "sales_invoice.transition")
+    return d, next(x for x in t["transitions"] if x["id"] == "cancel_invoice_draft")
+
+
+def test_checker_requires_agent_flag_when_only_effects_demand_it(bp):
+    d, x = _invoice_draft_discard(bp)
+    assert check_tool_api(d) == []
+    assert x["risk_class"] == "R1" and not x["approval"]["rules"] and x["approval"]["agent_required"] is True
+    x["approval"]["agent_required"] = False
+    d["contentHash"] = hash_tools(d["tools"])
+    assert "TAPI-APPROVAL-001" in {i.code for i in check_tool_api(d)}
+
+
+def test_checker_refuses_duplicate_transition_ids_and_mixed_state_kinds(bp):
+    d, x = _invoice_draft_discard(bp)
+    t = next(t for t in d["tools"] if t["name"] == "sales_invoice.transition")
+    t["transitions"].append(copy.deepcopy(x))
+    assert "TAPI-TRANS-002" in {i.code for i in check_tool_api(d)}
+    d, _ = _invoice_draft_discard(bp)
+    t = next(t for t in d["tools"] if t["name"] == "sales_invoice.transition")
+    y = next(y for y in t["transitions"] if y["from_state_kind"] != "initial")
+    y["from_state_kind"] = "initial"  # the same state would be initial for one move and not for another
+    assert "TAPI-TRANS-002" in {i.code for i in check_tool_api(d)}

@@ -141,32 +141,44 @@ def _arabic_reversal(name) -> bool:
     return any(a in w for w in name_words(name) for a in P.REVERSAL_ARABIC)
 
 
-def _posting_named(*names, tokens_=None) -> bool:
-    tokens_ = P.POSTING_TRANSITION_TOKENS if tokens_ is None else tokens_
+def _stemmed(word: str, stems) -> bool:
+    w = word.rstrip("0123456789")
+    return bool(w) and w.startswith(stems)
+
+
+def _names(names) -> tuple[bool, bool]:
+    """-> (named, action) over a transition id and its target state. `named`: some word is a posting or reversal
+    word (by stem), a reversal phrase or an Arabic stem. `action`: the same, not counting document nouns, so
+    cancel_invoice_draft is named but carries no action."""
+    named = action = False
     for n in names:
-        for w in name_words(n):
-            if w in tokens_ or any(a in w for a in P.POSTING_TRANSITION_ARABIC + P.REVERSAL_ARABIC):
-                return True
-    return False
+        words = name_words(n)
+        if _has_phrase(words, P.REVERSAL_PHRASES) or any(
+                a in w for w in words for a in P.POSTING_TRANSITION_ARABIC + P.REVERSAL_ARABIC):
+            return True, True
+        for w in words:
+            if _stemmed(w, P.POSTING_STEMS + P.REVERSAL_STEMS):
+                named = True
+                action = action or w not in P.DOCUMENT_NOUNS
+    return named, action
 
 
 def transition_risk(cls: str, kind: str, ledger: bool, tid: str = "", to_id: str = "") -> str:
     """Risk of one workflow transition: the class table, floored to R3 when it can post (Q-107).
 
-    `ledger` is the effective ledger effect (class stock or ledger, or declared by the registry). A posting-named
-    transition (id or target state, normalised word-part match, Arabic included) is floored too. A draft discard
-    (cancel_draft) keeps its class risk only when no id or target word is a posting or reversal word; otherwise it is
-    rated as a reversal (a refund or return out of draft is not a discard). Shared by generator and checker.
+    `ledger` is the effective ledger effect (class stock or ledger, or declared by the registry). One name test serves
+    every kind: a posting or reversal word in the id or the target state (by stem, phrases and Arabic included), or a
+    reversal kind, floors the move too. A draft discard (cancel_draft) keeps its class risk only when its names carry
+    no posting or reversal action (the document's own noun is allowed); otherwise it is rated as a reversal (a refund,
+    a write-off or a payment out of draft is not a discard). Shared by generator and checker.
     """
-    names = (tid, to_id)
-    named = _posting_named(*names, tokens_=P.POSTING_ACTION_TOKENS | P.REVERSAL_TOKENS)
-    if kind == "cancel_draft" and named:
+    named, action = _names((tid, to_id))
+    if kind == "cancel_draft":
+        if not action:
+            return P.RISK[cls][kind]
         kind = "reversal"
-        risk = P.RISK[cls][kind]
-        return P.RISK_FLOOR if _RANK[risk] < _RANK[P.RISK_FLOOR] else risk
     risk = P.RISK[cls][kind]
-    posting = kind != "cancel_draft" and (ledger or _posting_named(*names))
-    if posting and _RANK[risk] < _RANK[P.RISK_FLOOR]:
+    if (ledger or named or kind == "reversal") and _RANK[risk] < _RANK[P.RISK_FLOOR]:
         return P.RISK_FLOOR
     return risk
 

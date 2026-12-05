@@ -255,3 +255,46 @@ def test_bpdiff_end_to_end_on_assistant_edits():
     assert label_ops and all(o["impact"] == "cosmetic" for o in label_ops)
     rest = [o for o in ops if o not in label_ops]
     assert len(rest) >= 4 and all(o["impact"] == "access" for o in rest), ops
+
+
+# OPR-021 line-by-line at 38733b43: ids are snake_case, so a credit note move is spelled credit_note; it must be
+# refused by name even when no tool set is supplied (the static refusals are then the only gate).
+@pytest.mark.parametrize("tid", ["credit_note", "issue_credit_note", "creditnote", "write_off", "sign_off"])
+def test_never_transition_catches_two_word_reversal_names(tid):
+    from validator.rules_assistants import never_transition
+    assert never_transition(tid) is True
+
+
+def test_never_transition_lets_plain_moves_through():
+    from validator.rules_assistants import never_transition
+    assert never_transition("submit_small") is False and never_transition("add_note") is False
+
+
+def _so_tool(ts):
+    return next(t for t in ts["tools"] if t["name"] == "sales_order.transition")
+
+
+def errors_of(a, tool_set):
+    return codes(validate(bp_with(a), ctx(tool_set=tool_set)))
+
+
+def test_gate_refuses_a_tool_set_with_duplicate_transition_ids():
+    ts = copy.deepcopy(TOOL_SET)
+    t = _so_tool(ts)
+    low = copy.deepcopy(next(x for x in t["transitions"] if x["id"] == "deliver"))
+    low["risk_class"] = "R1"
+    t["transitions"].append(low)  # a lower-risk copy placed last must not win
+    assert "BP-AST-007" in errors_of(tr("deliver"), tool_set=ts)
+
+
+@pytest.mark.parametrize("risk", [None, "R9", "r1"])
+def test_gate_still_checks_the_tool_level_risk(risk):
+    ts = copy.deepcopy(TOOL_SET)
+    _so_tool(ts)["risk_class"] = risk
+    assert "BP-AST-007" in errors_of(tr("submit_small"), tool_set=ts)
+
+
+def test_gate_refuses_tool_risk_below_a_listed_move():
+    ts = copy.deepcopy(TOOL_SET)
+    _so_tool(ts)["risk_class"] = "R0"
+    assert "BP-AST-007" in errors_of(tr("submit_small"), tool_set=ts)

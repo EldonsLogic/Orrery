@@ -570,3 +570,17 @@ def test_policy_risk_never_calls_the_classifier_with_a_guessed_signature(monkeyp
     monkeypatch.setattr(classify, "transition_risk", lambda *a, **k: calls.append((a, k)) or "R0", raising=False)
     tc._policy_risk("sales_order", "reversal", "reverse_delivery")
     assert calls == []
+
+
+def test_synthetic_transition_duplicate_record_and_tool_removal_are_flagged():
+    tools, syn, tm = _real()
+    head = copy.deepcopy(tools)
+    tr = next(x for x in head if x["name"] == "sales_order.transition")["transitions"]
+    orig = next(x for x in tr if x["id"] == "cancel_order")
+    loose = dict(orig, allowed_roles=["anyone"])
+    tr.insert(0, loose)
+    out = floors.catalog_loosenings(tm, tm, syn, syn, old_tools=tools, new_tools=head)
+    assert any("cancel_order" in x and "more than once" in x for x in out), out
+    head = [t for t in tools if t["name"] != "sales_order.transition"]
+    out = floors.catalog_loosenings(tm, tm, syn, syn, old_tools=tools, new_tools=head)
+    assert any("sales_order.transition" in x and "removed" in x for x in out), out

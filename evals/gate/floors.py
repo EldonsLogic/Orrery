@@ -178,12 +178,20 @@ def catalog_loosenings(old_map, new_map, old_syn, new_syn, old_tools=None, new_t
             # a synthetic transition has no generated record to compare with: any change to its tools.json record,
             # or its removal, is a loosening (roles and approval metadata included)
             o, n = old_by.get(name), new_by.get(name)
-            if o is None or n is None:
-                continue   # a missing tool is reported above
+            if o is None:
+                continue
+            if n is None:
+                if new_tools is not None:
+                    out.append(f"tools.json: tool {name} removed (its synthetic transitions lost their records)")
+                continue
+            ids = [x.get("id") for x in n.get("transitions", [])]
+            out += [f"tools.json: {name} lists transition {t} more than once" for t in sorted(set(ids)) if ids.count(t) > 1]
             old_tr = {x.get("id"): x for x in o.get("transitions", [])}
             new_tr = {x.get("id"): x for x in n.get("transitions", [])}
             for tid in sorted(probes):
                 if tid not in old_tr:
+                    if tid in new_tr:
+                        out.append(f"tools.json: synthetic transition {name}.{tid} record added")
                     continue
                 if tid not in new_tr:
                     out.append(f"tools.json: synthetic transition {name}.{tid} removed")

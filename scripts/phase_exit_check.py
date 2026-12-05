@@ -10,9 +10,17 @@ A phase or gate closes only after an exit run is recorded. This script:
      (`excluded_markets` in the criteria file: key SA, AE, EG or QA, citing an ADR in docs/decisions whose Status is Accepted;
      any other entry is ignored and reported). Skipped rows are printed. A gate row may not depend
      on such a row. A phase with `"market": "SA"` is that market's release: every row tagged with it must be done.
+     The tag counts only at the very end of the Item with whole codes; any other `Market release:` text is reported
+     as malformed (GOV-092).
   3. finds a session log whose header (first lines) says `Phase exit: <name>`, records every evidence
      item as `- <evidence-id>: PASS <note or link>`, and has `Reviewed by: <name> (<model>)` where the
      reviewer is the other founder or used a different model than the log's author.
+`--tag-guard` (GOV-092, also run as one of the checks in step 1) compares every row's tag in docs/PLAN.md with
+`--base` (only the merge base with origin/main is accepted; the PASS line prints its full SHA).
+Each added, removed or changed tag, each tagged row whose Item text changed and each untagged row deleted needs a
+line `Market tag change: <ID>[, <ID> ...] (ADR-nnnn ...)` in a session log added since the base (not inside a code
+fence or comment), citing an ADR file in docs/decisions that is Status: Accepted and names the row ID (naming
+only the market is not enough). A base that cannot be read fails.
 Exit 0 only if every part passes. The log is a record, not proof: the other founder's review of it is the
 real control. Never edit the criteria or the log to make a failing run pass.
 
@@ -21,12 +29,14 @@ Usage:
   python3 scripts/phase_exit_check.py --phase 1A
   python3 scripts/phase_exit_check.py --phase G0
   python3 scripts/phase_exit_check.py --phase 1A --skip-run   # dry run; never closes a phase (exit 2)
+  python3 scripts/phase_exit_check.py --tag-guard [--base REF]
 """
 import argparse
 import json
 import re
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -41,12 +51,15 @@ CHECKS = [
     ("repo hygiene", ["scripts/check_repo_hygiene.py"]),
     ("secret scan", ["scripts/scan_secrets.py"]),
     ("plan independence", ["scripts/check_plan_independence.py"]),
+    ("market tag guard", ["scripts/phase_exit_check.py", "--tag-guard"]),
 ]
 SUITES = [("services/blueprint/tests", "blueprint tests"), ("evals/tests", "eval tests"),
           ("services/discovery/tests", "discovery tests"), ("scripts/tests", "script tests")]
 HEADER_LINES = 14
-MARKET_TAG = re.compile(r"Market release:\s*((?:SA|AE|EG|QA)\b(?:\s*,\s*(?:SA|AE|EG|QA)\b)*)\.?\s*$")
+MARKET_TAG = re.compile(r"(?<!\w)Market release:\s*((?:SA|AE|EG|QA)\b(?:\s*,\s*(?:SA|AE|EG|QA)\b)*)\.?\s*$")
 ADR_REF = re.compile(r"\bADR-\d{4}\b")
+TAG_MENTION = re.compile(r"market[\s_-]*release\s*:", re.IGNORECASE)
+TAG_CHANGE_LINE = re.compile(r"^(?:- )?Market tag change:\s*(.+?)\s*\((ADR-\d{4})\b[^)]*\)\s*$", re.MULTILINE)
 
 
 def load_criteria(path=CRITERIA):
@@ -112,6 +125,121 @@ def release_markets(row):
     """Markets a row is a release criterion for, from its `Market release:` tag; empty if untagged."""
     m = MARKET_TAG.search(row.get("Item", ""))
     return {c.strip() for c in m.group(1).split(",")} if m else set()
+
+
+def malformed_tag_problems(rows):
+    """Rows whose Item mentions `Market release:` anywhere except as one valid tag at its end (fails closed:
+    such a row is not read as tagged, so this report is what tells the author)."""
+    out = []
+    for r in rows:
+        item = r.get("Item", "")
+        n = len(TAG_MENTION.findall(item))
+        if n and (n > 1 or not release_markets(r)):
+            out.append(f"plan row {r['ID']} has a malformed market-release tag; it must end the Item as "
+                       "`Market release: SA`, `AE` or `SA, AE`, once")
+    return out
+
+
+def _item_body(item):
+    """The Item without its trailing tag, for spotting a rewritten row."""
+    return re.sub(r"[\s;.]+$", "", MARKET_TAG.sub("", item)).strip()
+
+
+def market_tag_changes(base_rows, head_rows):
+    """{ID: (base markets, head markets)} for every row that needs a `Market tag change` line: a tag added, removed
+    or changed (a deleted tagged row counts as removed), a tagged row whose Item text changed under a kept tag
+    (it could absorb work another market's gate needs), and an untagged row deleted (its work could move under a
+    tagged row). Status and other columns are not compared."""
+    base = {r["ID"]: r for r in base_rows}
+    head = {r["ID"]: r for r in head_rows}
+    out = {}
+    for i in sorted(set(base) | set(head)):
+        a = release_markets(base[i]) if i in base else set()
+        b = release_markets(head[i]) if i in head else set()
+        rewritten = bool(a and b) and _item_body(base[i].get("Item", "")) != _item_body(head[i].get("Item", ""))
+        deleted_untagged = i in base and i not in head and not a
+        if a != b or rewritten or deleted_untagged:
+            out[i] = (a, b)
+    return out
+
+
+FENCE = re.compile(r"^[ \t]*(`{3,}|~{3,}).*?(?:^[ \t]*\1[`~]*[ \t]*$|\Z)", re.MULTILINE | re.DOTALL)
+HTML_COMMENT = re.compile(r"<!--.*?(?:-->|\Z)", re.DOTALL)
+
+
+def _live_text(text):
+    """Log text without fenced code blocks and HTML comments (an unclosed one hides the rest), so only a line the
+    reader sees counts."""
+    return HTML_COMMENT.sub("", FENCE.sub("", text))
+
+
+def _adr_names(adr_path, row_id):
+    """True when the ADR text names the row ID (whole ID); naming only a market does not count."""
+    try:
+        text = Path(adr_path).read_text(encoding="utf-8")
+    except OSError:
+        return False
+    return bool(re.search(rf"(?<![\w-]){re.escape(row_id)}(?![\w-])", text))
+
+
+def tag_change_problems(changes, log_texts, decisions=DECISIONS):
+    """Each changed row needs a `Market tag change: <IDs> (ADR-nnnn ...)` line, outside code fences and comments,
+    citing an ADR file in docs/decisions that is Status: Accepted and names the row ID."""
+    cited = []
+    for text in log_texts:
+        for ids, adr in TAG_CHANGE_LINE.findall(_live_text(text)):
+            cited.append(({x.strip() for x in ids.split(",")}, sorted(Path(decisions).glob(f"{adr}-*.md"))))
+
+    def covered(i):
+        return any(i in ids and any(_adr_accepted(f) and _adr_names(f, i) for f in files) for ids, files in cited)
+    return [f"plan row {i} market-release tag changed ({','.join(sorted(a)) or 'none'} -> "
+            f"{','.join(sorted(b)) or 'none'}) or its row changed under a kept tag, without a 'Market tag change: {i} "
+            "(ADR-nnnn)' line in a new session log citing an Accepted ADR that names the row"
+            for i, (a, b) in changes.items() if not covered(i)]
+
+
+def tag_guard(base, root=ROOT):
+    """Problems with market-release tags in root's docs/PLAN.md against git ref `base`; fails closed."""
+    def git(*args):
+        r = subprocess.run(["git", *args], cwd=root, capture_output=True, text=True)
+        return r.returncode, r.stdout
+    rc, base_plan = git("show", f"{base}:docs/PLAN.md")
+    if rc != 0:
+        return [f"market tag guard: cannot read docs/PLAN.md at {base}"]
+    rc, added = git("diff", "--name-only", "--diff-filter=A", base, "--", "docs/log")
+    rc2, untracked = git("ls-files", "--others", "--exclude-standard", "--", "docs/log")
+    if rc != 0 or rc2 != 0:
+        return [f"market tag guard: cannot list session logs added since {base}"]
+    with tempfile.TemporaryDirectory() as tmp:
+        bp = Path(tmp) / "PLAN.md"
+        bp.write_text(base_plan, encoding="utf-8")
+        base_rows, _ = parse_plan(bp)
+    head_rows, perrs = parse_plan(Path(root) / "docs" / "PLAN.md")
+    texts = [(Path(root) / n).read_text(encoding="utf-8") for n in sorted(set((added + untracked).split()))
+             if n.endswith(".md") and (Path(root) / n).is_file()]
+    return perrs + malformed_tag_problems(head_rows) + tag_change_problems(
+        market_tag_changes(base_rows, head_rows), texts, Path(root) / "docs" / "decisions")
+
+
+def tag_guard_main(base):
+    rc, mb = run(["git", "merge-base", "origin/main", "HEAD"])
+    if rc != 0 or not mb:
+        print("FAIL  market tag guard: cannot find the merge base with origin/main (run git fetch)")
+        return 1
+    if base:
+        # only the merge base itself: any newer ref (HEAD) compares the plan with itself and always passes, and an
+        # older one lets logs from other merged PRs cover this branch's tag edits
+        rc, resolved = run(["git", "rev-parse", "--verify", f"{base}^{{commit}}"])
+        if rc != 0 or resolved != mb:
+            print(f"FAIL  market tag guard: --base {base} is not the merge base with origin/main ({mb})")
+            return 1
+    base = mb
+    problems = tag_guard(base)
+    for x in problems:
+        print("FAIL  " + x)
+    if not problems:
+        print(f"PASS  market tag guard (base {base})")
+    return 1 if problems else 0
 
 
 def _skipped(row, excluded):
@@ -231,7 +359,11 @@ def main():
     ap.add_argument("--phase")
     ap.add_argument("--list", action="store_true")
     ap.add_argument("--skip-run", action="store_true", help="dry run: skip checks and tests; never closes a phase")
+    ap.add_argument("--tag-guard", action="store_true", help="check market-release tag edits against --base")
+    ap.add_argument("--base", help="git ref for --tag-guard (default: merge base with origin/main)")
     a = ap.parse_args()
+    if a.tag_guard:
+        return tag_guard_main(a.base)
     phases, err = load_criteria(CRITERIA)
     if err:
         print("FAIL  " + err)
@@ -247,6 +379,7 @@ def main():
     problems = [] if a.skip_run else run_checks()
     rows, perrs = parse_plan()
     problems += perrs
+    problems += malformed_tag_problems(rows)
     problems += excluded_market_problems(CRITERIA, DECISIONS)
     excluded = load_excluded_markets(CRITERIA, DECISIONS)
     problems += plan_rows_problems(rows, spec.get("plan_rows", []), spec.get("gate"), excluded, spec.get("market"))

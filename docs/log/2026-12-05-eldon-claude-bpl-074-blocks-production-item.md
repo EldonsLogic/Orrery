@@ -37,3 +37,4 @@ Tier 3: Opus review (production gate). WEB-052 shows the message (consider bidi 
 - Medium 2: WEB-052 row now says to map `kind` to `oa.gap.kind.*` and show the ref isolated, never the raw id in the sentence.
 - Low: deploy order (ship both services together) added to the owner_approval README. Not done: item ids in the refusal audit entry (needs an audit-shape change in machine `_run`; left as a follow-up for Eldon to decide).
 - Tests: build_state 228 passed, owner_approval 186 passed.
+- CI fix: `evals/tests/test_e2e_rehearsal.py::test_uncovered_items_block_go_live_but_not_the_steps_before_it` still expected BS-006 for a blocked item; it now expects BS-018 with the `report:` ids (one assertion line, outside the PR's earlier files, same behaviour). 17 passed.

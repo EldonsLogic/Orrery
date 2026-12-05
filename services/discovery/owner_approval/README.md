@@ -32,3 +32,5 @@ Rules, each with a test in `services/discovery/tests/owner_approval/`:
 Not done here (follow-up WEB-027, Q-526): the web screen. Neither it nor the Q-505 host adapters go live before Q-544 (a non-consuming step-up proof before any decision is sealed) is settled. It should follow the DSC-007 viewer pattern: tenant realm, design tokens only, RTL, plain-text rendering of untrusted fields, port-based with fixtures. Open questions: Q-521, Q-523 to Q-526, Q-540 to Q-542 (Q-520 and Q-522 resolved).
 
 Run: `python -m pytest services/discovery/tests/owner_approval -q`.
+
+BPL-074 notes: ship the discovery adapter and the build state machine together, because the machine requires the `uncoveredItems` key at every gate (a missing key is BS-006). Gap ids are `kind:ref` with a free-form ref; the machine names only ids matching `[A-Za-z0-9_.:-]{1,80}`, and when a well-formed list holds others it answers BS-018 with detail `blocks_production_partial` and the nameable ids (not BS-006). A row with no id still gives BS-006.

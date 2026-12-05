@@ -31,3 +31,10 @@ Unknown.
 
 ## Next step
 Tier 3: Opus review (production gate). WEB-052 shows the message (consider bidi isolation of `{item}` in Arabic there).
+
+## Fix round: Fable review of #529 (fix-fable-a)
+- Medium 1: an id the machine cannot name (outside `[A-Za-z0-9_.:-]{1,80}`, strings only) no longer turns the answer into BS-006 `owner_approval`. It is BS-018 with detail `blocks_production_partial` and the nameable ids in `items` (the others are never echoed). Wrong types, duplicates, more than 200, and the contradiction stay BS-006; the gate itself is unchanged (production still refuses). New tests: partial cases, wrong types, and a cross-service test that runs `owner_approval.sections.uncovered_items` over a report shaped as `analyse` builds it (long ref with non-ASCII) into the machine. This uses a hand-built report, not a full `analyse` run.
+- Medium 2: WEB-052 row now says to map `kind` to `oa.gap.kind.*` and show the ref isolated, never the raw id in the sentence.
+- Low: deploy order (ship both services together) added to the owner_approval README. Not done: item ids in the refusal audit entry (needs an audit-shape change in machine `_run`; left as a follow-up for Eldon to decide).
+- Tests: build_state 228 passed, owner_approval 186 passed.
+- CI fix: `evals/tests/test_e2e_rehearsal.py::test_uncovered_items_block_go_live_but_not_the_steps_before_it` still expected BS-006 for a blocked item; it now expects BS-018 with the `report:` ids (one assertion line, outside the PR's earlier files, same behaviour). 17 passed.

@@ -453,7 +453,8 @@ def test_uncovered_items_block_go_live_but_not_the_steps_before_it(monkeypatch):
     assert w.oa.verify(T, w.bp_id, content_digest(w.bp), w.quote["digest"], "u-owner")["blocksProduction"] is True
     with pytest.raises(BuildStateError) as e:
         w.m.go_live("owner", **w.args())
-    assert (e.value.code, e.value.detail) == ("BS-006", "blocks_production")
+    assert (e.value.code, e.value.detail) == ("BS-018", "blocks_production")  # BPL-074: named items, not BS-006
+    assert e.value.items and all(i.startswith("report:") for i in e.value.items)
     assert [c[0] for c in w.engine.calls] == ["sandbox"] and "live" not in w.engine.artifacts
     assert w.m.status(T, w.bp_id)["state"] == "simulated"
 

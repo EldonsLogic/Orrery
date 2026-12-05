@@ -62,3 +62,18 @@ def test_every_canary_tenant_already_current_is_not_a_test():
     out = w.advance(sid)
     assert out["schedule"]["state"] == "held" and out["schedule"]["holdReason"] == "canary_untested"
     assert out["moved"] == [] and w.mover.pins["tenant-g1"] == "0.2.0"
+
+
+def test_release_after_canary_untested_holds_again():
+    w = World()
+    w.mover.pins.update({"tenant-c1": "0.3.0", "tenant-c2": "0.3.0"})
+    sid = w.create(cohorts=_c(24 * HOUR, (72 * HOUR,)))["schedule"]["id"]
+    w.now = T0 + 2 * HOUR
+    w.advance(sid)
+    w.now = T0 + (1 + 24 + 72) * HOUR
+    assert w.advance(sid)["schedule"]["holdReason"] == "canary_untested"
+    w.release(sid)
+    w.now += HOUR
+    out = w.advance(sid)
+    assert out["schedule"]["state"] == "held" and out["schedule"]["holdReason"] == "canary_untested"
+    assert out["moved"] == [] and w.mover.pins["tenant-g1"] == "0.2.0"

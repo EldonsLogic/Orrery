@@ -136,7 +136,7 @@ def make_harness() -> AdapterHarness:
     if not spec:
         return FakeHarness()
     module, _, name = spec.partition(":")
-    return getattr(importlib.import_module(module), name)()  # engine-import-check: validated-loader operator-set ADAPTER_HARNESS spec, not caller input
+    return getattr(importlib.import_module(module), name)()
 
 
 __all__ = ["AdapterHarness", "FakeHarness", "HooksDisabled", "make_harness"]

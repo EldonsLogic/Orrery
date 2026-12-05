@@ -1,5 +1,5 @@
-import { BrandedLogin } from '../../components/login/BrandedLogin';
+import { LoginForm } from '../../components/auth/LoginForm';
 
 export default function LoginPage() {
-  return <BrandedLogin />;
+  return <LoginForm />;
 }

@@ -16,7 +16,7 @@ cohort (ADR-0071 section 4, Q-657); every other schedule names canary, then gene
 of tenant moves go to the platform security stream only; this port never writes a tenant audit. Pins are written
 only by the registry's pin mover (CMP-047, `check_upgrade`); this module never writes a pin, a registry row or
 the floor. Design: ADR-0071 section 3.2 (Proposed) and contracts/country-pack-store.md assumption 14 of
-CMP-047 (check_upgrade); the scheduling rules themselves still need their own ADR (open, see README)."""
+CMP-047 (check_upgrade); the scheduling rules are in ADR-0093 (Proposed, #520)."""
 from __future__ import annotations
 
 import copy

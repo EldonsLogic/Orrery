@@ -47,7 +47,7 @@ def load_engine(spec: str | None = None) -> Engine:
         raise EngineUnavailable(f"{ENV_VAR} must be 'fake' or 'module:factory'")
     module, _, name = spec.partition(":")
     try:
-        factory = getattr(importlib.import_module(module), name)  # engine-import-check: validated-loader module:factory spec checked by _SPEC
+        factory = getattr(importlib.import_module(module), name)
     except (ImportError, AttributeError) as exc:
         raise EngineUnavailable(f"{ENV_VAR}={spec} cannot be imported ({type(exc).__name__})") from None
     if not callable(factory):

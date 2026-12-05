@@ -135,10 +135,10 @@ Lifecycle states come from PLT-004 (trial, active, suspended, exported, deleted)
 | 4. Confirm | Tenant owner confirms receipt and integrity (hash manifest). Without confirmation the tenant stays in "exported" for the grace period | Decision D-1 |
 | 5. Delete | Live site and database, storage prefix, search indexes, caches, memory, transcripts, embeddings and gateway logs removed; tenant keys scheduled for destruction | Decision D-1 |
 | 6. Backups | Expire on schedule or are crypto-shredded (section 8) | Decision D-1 |
-| 7. Verify and certify | Automated checks that no store answers for the tenant ID, except the compliance-store and archive data kept for the statutory period (ADR-0040 item 16, answer 4d); certificate issued (DAT-007), listing that data as an exception (ADR-0040 item 16, answer 4) | Decision D-1 |
+| 7. Verify and certify | Automated checks that no store answers for the tenant ID; certificate issued (DAT-007) | Decision D-1 |
 
-- **Who keeps the statutory records after exit?** By default the tenant, using the export. The platform also keeps the tenant's compliance-store and archive data for each country's statutory period, then destroys it and logs the destruction (ADR-0040 item 16, answer 4d). That data stays readable after `crypto_shred` because it sits in the separate compliance store under its own key, and the deletion certificate lists it as an exception (answer 4). Apart from that data, the platform does not keep a copy "for the tenant's tax duty" unless the tenant buys an archive service (D-2). KR-3 and KR-6 matter here: Saudi records must stay reachable in the Kingdom, so the export must be storable there by the tenant.
-- **Trials** are treated as live (ADR-0040 item 16, answer 4c): a minimal, possibly empty, final export and the normal deletion path. A trial is deleted 30 days after the trial ends with no second approval, and the owner is notified at trial end, 7 days before deletion and 1 day before deletion (ADR-0040 item 17). Any compliance-store and archive data a trial holds is kept for the statutory period like any tenant's (ADR-0040 item 16, answer 4d).
+- **Who keeps the statutory records after exit?** By default the tenant, using the export. The platform does not keep a copy "for the tenant's tax duty" unless the tenant buys an archive service (D-2). KR-3 and KR-6 matter here: Saudi records must stay reachable in the Kingdom, so the export must be storable there by the tenant.
+- **Trials** that never went live hold no statutory records and are deleted after the trial grace period (D-1).
 - **Sub-processors** (model providers, email, scanning) are told to delete, and their confirmation or their documented expiry is recorded in the certificate.
 
 ## 8. Backups, deletion propagation and crypto-shredding
@@ -177,20 +177,19 @@ Lifecycle states come from PLT-004 (trial, active, suspended, exported, deleted)
 ## 11. What survives deletion, and why
 | Kept | Content | Why |
 |---|---|---|
-| Deletion certificate | Tenant ID, scope, dates, store checklist, hash of the export manifest, sub-processor confirmations, and the compliance-store and archive data kept under ADR-0040 item 16 (answer 4d), listed as an exception | Proof to the tenant and to a regulator that deletion happened |
+| Deletion certificate | Tenant ID, scope, dates, store checklist, hash of the export manifest, sub-processor confirmations | Proof to the tenant and to a regulator that deletion happened |
 | Tombstone | Tenant ID and deletion date, erased-subject pseudonymous ID | Stops a restore or a replay from resurrecting data |
 | Our commercial records | Contract, invoices we issued, payments | Our own statutory duty as a company |
 | Platform audit events about the tenant | Staff access, support sessions, the deletion events themselves; no tenant business content | Accountability for our own actions |
 | Anonymised patterns already promoted | Output of DAT-008, class C1 | Not tenant data once anonymised under the contract clause; cannot be traced back |
-| Compliance-store and archive data | The tenant's compliance-store and archive data, under the compliance store's own key, readable after `crypto_shred` | Each country's statutory retention period (counsel confirms the periods, UNVERIFIED until then); then destroyed and the destruction logged (ADR-0040 item 16, answers 4 and 4d) |
 
 Nothing else is kept. No "soft-deleted" tenant survives the grace period.
 
 ## 12. Decisions needed
 | # | Decision | Note |
 |---|---|---|
-| D-1 | Offboarding time limits: suspension-to-export, export availability, grace period, deletion deadline, backup purge, and the period of no activity after which an abandoned trial's deletion starts (ADR-0040 item 17). The trial grace period is decided: 30 days after the trial ends (ADR-0040 item 17) | Needed for hosting-rules SLAs and the contract (LEG-013, LEG-015) |
-| D-2 | Offer a paid read-only archive after exit, or export-and-delete only | Affects KSA in-Kingdom storage duty and pricing. Overlaps answer 4d (ADR-0040 item 16): the platform already keeps compliance-store and archive data for the statutory period. D-2 stays open and tracked |
+| D-1 | Offboarding time limits: suspension-to-export, export availability, grace period, deletion deadline, backup purge, trial grace | Needed for hosting-rules SLAs and the contract (LEG-013, LEG-015) |
+| D-2 | Offer a paid read-only archive after exit, or export-and-delete only | Affects KSA in-Kingdom storage duty and pricing |
 | D-3 | For an active tenant, purge statutory records past their period automatically, on request only, or never | Proposed: on request only |
 | D-4 | Audit-log retention: longest statutory period in the market, or a single platform-wide figure | Proposed: per market, from the pack |
 | D-5 | Backup retention period, and length of the recovery window before key destruction | Shorter is safer for deletion, riskier for recovery |

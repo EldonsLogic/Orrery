@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from decimal import Decimal
 
 from .errors import MetricError
-from .registry import _DIM_VALUE, MINOR_UNITS, parse_window, quantize
+from .registry import MINOR_UNITS, parse_window, quantize
 
 
 @dataclass(frozen=True)
@@ -29,8 +29,7 @@ class MetricService:
     def catalog(self, principal) -> list:
         """Metric ids and label keys the caller may read (what the model is shown)."""
         p = self._principal(principal)
-        return [{"id": m.id, "label_key": m.label_key, "unit": m.unit, "grain": m.grain,
-                 "dimensions": list(m.dimensions)}
+        return [{"id": m.id, "label_key": m.label_key, "unit": m.unit, "grain": m.grain}
                 for m in self._reg.values() if m.roles & p.role_ids]
 
     def get(self, principal, metric_id, params=None) -> dict:
@@ -61,8 +60,7 @@ class MetricService:
         if hit and hit[0] == watermark:
             return dict(hit[1], cached=True)
 
-        filters = {k: params[k] for k in m.dimensions if k in params}
-        raw = m.formula(events, window, params.get("currency"), filters)
+        raw = m.formula(events, window, params.get("currency"))
         result = {"metric_id": m.id, "label_key": m.label_key, "unit": m.unit, "grain": m.grain,
                   "params": params, "currency": params.get("currency"),
                   "value": quantize(raw, params["currency"]) if m.unit == "money" else int(raw),
@@ -82,11 +80,8 @@ class MetricService:
         if m.unit == "money":
             allowed.add("currency")
         params = {} if params is None else params
-        if not isinstance(params, dict) or not allowed <= set(params) <= allowed | set(m.dimensions):
+        if not isinstance(params, dict) or set(params) != allowed:
             raise MetricError("MET-003")
-        for k in m.dimensions:
-            if k in params and not (isinstance(params[k], str) and _DIM_VALUE.fullmatch(params[k])):
-                raise MetricError("MET-003")
         if m.unit == "money" and params["currency"] not in MINOR_UNITS:
             raise MetricError("MET-003")
         return dict(params)

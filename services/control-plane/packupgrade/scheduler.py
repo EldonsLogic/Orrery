@@ -36,7 +36,7 @@ STEP_UP_SECONDS = 300
 MARKETS = ("SA", "AE", "EG", "QA")
 # Minimum soak (ADR-0093 section 2.1, CMP-059). The canary window lasts at least 24 h. `general` starts at least 72 h
 # after it ends: a move can only land while the canary window is open, so every canary move is then at least 72 h
-# old when general starts (3 days always contain a working day in every market). A change needs an ADR amendment.
+# old when general starts (3 days always contain a working day in every market, public holidays aside). A change needs an ADR amendment.
 MIN_CANARY_SECONDS = 86400
 MIN_CANARY_GAP_SECONDS = 259200
 COHORTS = ("canary", "general")  # rollout order; the registry row schema's cohort enum
@@ -427,6 +427,10 @@ class UpgradeScheduler:
         now = self.clock()
         if not s["cohorts"] or s["cohorts"][0]["cohort"] != "canary":  # a schedule stored before CMP-059
             return self._auto_hold(s, request_id, actor, "canary_missing", ids)
+        w = s["cohorts"]  # a stored schedule is re-checked against the soak values too (ADR-0093 section 2.1)
+        if _secs(w[0]["end"]) - _secs(w[0]["start"]) < MIN_CANARY_SECONDS or (
+                len(w) > 1 and _secs(w[1]["start"]) - _secs(w[0]["end"]) < MIN_CANARY_GAP_SECONDS):
+            return self._auto_hold(s, request_id, actor, "soak_too_short", ids)
         for c in s["cohorts"]:
             start, end = _secs(c["start"]), _secs(c["end"])
             if now < start:
@@ -452,6 +456,8 @@ class UpgradeScheduler:
                     return self._auto_hold(s, request_id, actor, "canary_untested", ids)  # nothing was moved first
                 continue
             for tenant in pending[:self.batch]:
+                if self.clock() >= end:  # a slow batch never starts a move after its window ends (soak)
+                    return None
                 failed = self._move(s, request_id, actor, tenant, c["cohort"], ids, moved)
                 if failed:
                     return self._auto_hold(s, request_id, actor, failed, ids, tenantId=tenant)
@@ -462,10 +468,13 @@ class UpgradeScheduler:
     @staticmethod
     def _canary_tested(s) -> bool:
         """`general` may start only when every canary roster tenant is done and at least one was moved by this
-        schedule (ADR-0093 section 2). A tenant already on the target (`current`) tested nothing."""
+        schedule (ADR-0093 section 2). A tenant already on the target (`current`), or a move this schedule cannot
+        confirm (`confirmed` False), tested nothing."""
         tenants = s["rosters"]["canary"]["tenants"]
         statuses = [s["moves"].get(t, {}).get("status") for t in tenants]
-        return bool(tenants) and all(x in DONE for x in statuses) and "moved" in statuses
+        confirmed = any(s["moves"].get(t, {}).get("status") == "moved" and s["moves"][t].get("confirmed", True)
+                        for t in tenants)
+        return bool(tenants) and all(x in DONE for x in statuses) and confirmed
 
     def _cohort_pending(self, s, request_id, actor, cohort, tenants, *, closed, ids) -> list:
         """While the window is open, every tenant seen in the cohort joins its roster. The first advance after the
@@ -536,11 +545,19 @@ class UpgradeScheduler:
             r = None
         status = r.get("status") if isinstance(r, dict) else None
         entry = s["moves"][tenant]
-        if status == "current" and entry["fromVersion"] != s["targetVersion"]:
-            status = "moved"  # a lost answer was retried: the pin is on the target because of this schedule
+        unconfirmed = status == "current" and entry["fromVersion"] != s["targetVersion"]
+        if unconfirmed:
+            # the pin reached the target after this schedule recorded it on an older version: a lost answer, or a
+            # move by someone else. Track it as moved so a roll-back covers it, but never count it as a canary test.
+            ids.append(self._tenant_audit(s, request_id, actor, tenant, "tenant_move_unconfirmed", entry["attempt"],
+                                          fromVersion=entry["fromVersion"], toVersion=s["targetVersion"],
+                                          cohort=cohort))
+            status = "moved"
         if status in DONE:
             entry.update(status=status, pinSeq=r.get("pinSeq"), pinAuditId=r.get("auditId"))
-            if status == "moved":
+            if unconfirmed:
+                entry["confirmed"] = False
+            elif status == "moved":
                 moved.append(tenant)
             return None
         entry["status"] = "unknown" if r is None else "failed"  # unknown: may have moved, so it is rolled back

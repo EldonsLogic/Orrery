@@ -11,12 +11,13 @@ before it happens; a failed audit write refuses it (Q-656). Any move that fails,
 tenants left, a registry row that does not match, a tenant already above the target, or a target that is no
 longer allowed holds the schedule (audited, service actor). Step-ups are verified through the StepUpVerifier port
 (the verified authTime, never the caller's); the accountant's approval step-up is bound to the exact schedule it
-approves (a statement digest) and is single use. A target whose publish id has an open follow-up stops at the canary
-cohort (ADR-0071 section 4, Q-657); every other schedule names canary, then general (CMP-059, Q-761). Audit entries
-of tenant moves go to the platform security stream only; this port never writes a tenant audit. Pins are written
-only by the registry's pin mover (CMP-047, `check_upgrade`); this module never writes a pin, a registry row or
-the floor. Design: ADR-0071 section 3.2 (Proposed) and contracts/country-pack-store.md assumption 14 of
-CMP-047 (check_upgrade); the scheduling rules are in ADR-0093 (Proposed, #520)."""
+approves (a statement digest) and is single use; a founder's release or roll-back step-up is spent the same way
+(hold only verifies). A target whose publish id has an open follow-up stops at the canary cohort (ADR-0071
+section 4, Q-657); every other schedule names canary, then general (CMP-059, Q-761). Audit entries of tenant moves
+go to the platform security stream only; this port never writes a tenant audit. Pins are written only by the
+registry's pin mover (CMP-047, `check_upgrade`); this module never writes a pin, a registry row or the floor.
+Design: ADR-0071 section 3.2 (Proposed), ADR-0093 (Proposed, PR #520) for the scheduling rules, and
+contracts/country-pack-store.md assumption 14 of CMP-047 (check_upgrade)."""
 from __future__ import annotations
 
 import copy
@@ -111,6 +112,19 @@ def _ref(x) -> bool:
 
 def _who(a: Actor) -> dict:
     return {"kind": a.kind, "subject": a.subject, "tokenId": a.token_id}
+
+
+def approval_statement(country, target_version, content_digest, publish_id, windows, approval_ref, request_id) -> str:
+    """The digest the market accountant's step-up approves at create: the exact schedule and request. The party
+    that issues the step-up challenge computes it too, so the accountant attests to this schedule only."""
+    return digest(canonical({"op": "upgrade_approval", "country": country, "target": target_version,
+                             "contentDigest": content_digest, "publishId": publish_id, "cohorts": windows,
+                             "approvalRef": approval_ref, "requestId": request_id}))
+
+
+def action_statement(op, schedule_id, request_id, **refs) -> str:
+    """The digest a founder's step-up approves for one release or roll-back of one schedule (single use)."""
+    return digest(canonical({"op": f"{op}_approval", "schedule": schedule_id, "requestId": request_id, **refs}))
 
 
 class UpgradeScheduler:
@@ -277,10 +291,10 @@ class UpgradeScheduler:
         self._no_tenant_above(country, target_version)
         now = self.clock()
         _check(_port("PU-031", self.store.open_schedule, country) is None, "PU-023")
-        # last, so a refused create never uses the step-up up: it approves this schedule only, once
-        statement = digest(canonical({"op": "upgrade_approval", "country": country, "target": target_version,
-                                      "contentDigest": hit["contentDigest"], "publishId": hit["publishId"],
-                                      "cohorts": windows, "approvalRef": approval["ref"], "requestId": request_id}))
+        # after every check, so a create refused by a check keeps the step-up; it approves this schedule only, once.
+        # A failure in the audit or schedule write below leaves it spent: retry with the same request id.
+        statement = approval_statement(country, target_version, hit["contentDigest"], hit["publishId"], windows,
+                                       approval["ref"], request_id)
         _check(_port("PU-011", self.stepups.consume, approval["stepUp"]["ref"], approval["signerId"], statement) is True,
                "PU-011")
         s = {"v": 1, "typ": "country_pack_upgrade_schedule", "id": "upgrade:" + _derive_id(request_id, "upgrade"),
@@ -309,6 +323,12 @@ class UpgradeScheduler:
         self._fresh(step_up, actor.subject)
         return s, fp
 
+    def _spend(self, step_up, actor, statement) -> str:
+        """Spend a verified founder step-up on one release or roll-back (after every check, before the writes; a
+        failed write is retried with the same request id). Hold stays verify-only: stopping moves is never harder."""
+        _check(_port("PU-012", self.stepups.consume, step_up["ref"], actor.subject, statement) is True, "PU-012")
+        return statement
+
     @_closed
     def hold(self, request_id: str, schedule_id: str, *, actor: Actor, step_up: dict, reason_ref: str) -> dict:
         """A founder or the market accountant stops all further moves, forward or back, until a founder releases
@@ -331,10 +351,11 @@ class UpgradeScheduler:
                                    ("held",), lambda s: self._founder(actor))
         if s is None:
             return fp
+        statement = self._spend(step_up, actor, action_statement("release", s["id"], request_id, reasonRef=reason_ref))
         seq = s["seq"]
         back_to = "rolling_back" if s.get("heldFrom") == "rolling_back" else "scheduled"
         audit_id = self._transition(s, request_id, actor, back_to, "release", reasonRef=reason_ref,
-                                    heldFor=s["holdReason"])
+                                    heldFor=s["holdReason"], statementDigest=statement)
         s.update(holdReason=None, heldFrom=None, seq=seq + 1)
         return self._commit(s, seq, request_id, fp, {"schedule": s, "auditId": audit_id, "replayed": False})
 
@@ -350,11 +371,14 @@ class UpgradeScheduler:
             return fp
         _check(s.get("heldFrom") != "rolling_back", "PU-020")  # a held roll-back is released, not re-approved
         self._no_other_open(s)  # a completed schedule is not reopened over a newer open one
+        statement = self._spend(step_up, actor, action_statement("rollback", s["id"], request_id,
+                                                                 reasonRef=reason_ref, approvalRef=approval_ref))
         seq = s["seq"]
         audit_id = self._transition(s, request_id, actor, "rolling_back", "rollback", reasonRef=reason_ref,
                                     approvalRef=approval_ref)
         s.update(seq=seq + 1, rollback={"kind": "founder_rollback", "ref": approval_ref, "approvedBy": actor.subject,
-                                        "stepUpRef": step_up["ref"], "reasonRef": reason_ref})
+                                        "stepUpRef": step_up["ref"], "reasonRef": reason_ref,
+                                        "statementDigest": statement})
         return self._commit_opening(s, seq, request_id, fp, {"schedule": s, "auditId": audit_id, "replayed": False})
 
     # 3. advance (the scheduler tick) ------------------------------------------------------------------------
@@ -565,7 +589,8 @@ class UpgradeScheduler:
                 r = self.mover.rollback(self._mover_id(s, tenant, "back", attempt), tenant_id=tenant,
                                         country=s["countryCode"], to_version=back_to,
                                         expected_version=s["targetVersion"], schedule_ref=s["id"],
-                                        approval=copy.deepcopy(s["rollback"]), actor=_who(actor))
+                                        approval={k: v for k, v in s["rollback"].items() if k != "statementDigest"},
+                                        actor=_who(actor))
             except Exception:
                 r = None
             status = r.get("status") if isinstance(r, dict) else None

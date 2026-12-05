@@ -66,10 +66,14 @@ class FakeStepUps:
     """Step-ups the identity service verified: ref -> (subject, authTime)."""
 
     def __init__(self):
-        self.refs, self.boom, self.used = {}, False, {}
+        self.refs, self.boom, self.used, self.issued = {}, False, {}, {}
 
-    def add(self, ref, subject, auth_time):
+    def add(self, ref, subject, auth_time, statement=None):
+        """`statement`: the digest bound into the challenge when the step-up was issued (the real verifier always
+        has one); None models the older first-use binding."""
         self.refs[ref] = (subject, auth_time)
+        if statement is not None:
+            self.issued[ref] = statement
 
     def verify(self, ref, subject):
         if self.boom:
@@ -85,6 +89,8 @@ class FakeStepUps:
         hit = self.refs.get(ref)
         if hit is None or hit[0] != subject:
             return False
+        if ref in self.issued and self.issued[ref] != statement:
+            return False  # the step-up approves only the statement it was issued for, and stays unspent
         if ref in self.used:
             return self.used[ref] == statement
         self.used[ref] = statement

@@ -36,3 +36,8 @@ Unknown.
 
 ## Next step
 Partner confirms the BPL-058 wording on #397 (item 23); QA-022 follow-up PR (items 41-55 subset) runs in its own session.
+
+## Re-check fixes (2026-12-05, later)
+- Partner round-3 Medium (R4/R2): the Subcontracting Receipt role grant authorizes initiation only; `blueprint-modules.md`, the schema Manufacturing rule and BPL-058 now say the action-policy table applies on top (submit R2, cancel of a posted receipt R4 with a second eligible human and step-up). Pinned by `test_subcontracting_receipt_role_grant_is_not_the_whole_posting_policy`.
+- `engine-rigid-fields.json` description now says the manufacturing record types are in the file (BPL-058 confirms on a bench). Pinned by a test.
+- Item 23: BPL-058 wording stated on the PR for the partner's confirmation; still open.

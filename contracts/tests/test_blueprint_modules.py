@@ -383,3 +383,23 @@ def test_subcontracting_receipt_role_grant_is_the_human_floor():
     plan = (C.parent / "docs" / "PLAN.md").read_text(encoding="utf-8")
     row = next(l for l in plan.splitlines() if l.startswith("| BPL-060 |"))
     assert "CRM, projects, manufacturing and marketing modules" in row and "`subcontracting_receipt`" in row
+
+
+def test_subcontracting_receipt_role_grant_is_not_the_whole_posting_policy():
+    """#397 partner review 2026-12-05 Medium: the role grant only authorizes initiation. Submit is R2 (approval
+    above a tenant limit) and cancelling a posted receipt is R4 (second eligible human, step-up) in the
+    action-policy table; doc, schema rule and BPL-058 must say so."""
+    rule = next(r for r in SCHEMA["x-validator-rules"] if r.startswith("Manufacturing ("))
+    line = next(l for l in DOC.splitlines() if l.startswith("- **Subcontracting Receipt"))
+    plan = (C.parent / "docs" / "PLAN.md").read_text(encoding="utf-8")
+    bpl058 = next(l for l in plan.splitlines() if l.startswith("| BPL-058 |"))
+    for text in (rule, line, bpl058):
+        assert "R2" in text and "R4" in text and "action-policy table" in text
+        assert "second" in text and "step-up" in text
+
+
+def test_rigid_fields_description_says_manufacturing_types_are_in_the_file():
+    """#397 re-check: the manufacturing record types are in engine-rigid-fields.json on this PR."""
+    rigid = json.loads((C / "engine-rigid-fields.json").read_text(encoding="utf-8"))
+    assert "live in the manufacturing Blueprint PR" not in rigid["description"]
+    assert "manufacturing BPL-058" in rigid["description"]

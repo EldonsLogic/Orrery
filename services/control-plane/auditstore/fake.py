@@ -94,5 +94,8 @@ class FakeTamperer:
     def drop_anchor(self, tenant_id: str) -> None:
         self._store._heads.pop(tenant_id, None)
 
+    def set_anchor(self, tenant_id: str, count: int, head_hash: str) -> None:
+        self._store._heads[tenant_id] = (count, head_hash)
+
     def fail_next_append(self, point: str) -> None:
         self._store.fail_next_write(point)

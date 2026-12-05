@@ -16,7 +16,7 @@ from . import codes
 from .brief import facts
 from .parse import _SAFE_PATH
 
-_IDENT = re.compile(r"^[A-Za-z0-9_.:-]{1,128}$")
+_IDENT = re.compile(r"[A-Za-z0-9_.:-]{1,128}")
 
 
 class GateRefused(Exception):
@@ -51,7 +51,7 @@ def check_identifiers(draft: dict) -> None:
         if depth > 6:
             raise GateRefused(codes.BAD_IDENTIFIER, "identifier block nested too deep")
         if isinstance(node, str):
-            if not (_SAFE_PATH.match(node) if key == "path" else _IDENT.match(node)):
+            if not (_SAFE_PATH.fullmatch(node) if key == "path" else _IDENT.fullmatch(node)):
                 raise GateRefused(codes.BAD_IDENTIFIER, "an identifier in the approved draft is not plain")
         elif isinstance(node, dict):
             for k, v in node.items():
@@ -103,7 +103,7 @@ def check_approved(rec: Any) -> dict:
     if not cls.get("proven"):
         if cls.get("has_money_field") or (rec.get("classification") or {}).get("draft_attested_digest") != rec.get("draft_digest"):
             no("draft is not provably plain and has no human attestation", codes.NOT_PLAIN)
-    if any(clean(x) != x for x in strings if "\n" not in x):
+    if any(clean(x) != x for x in strings):
         no("control or bidi characters in the stored draft")
     check_identifiers(d)
     return d

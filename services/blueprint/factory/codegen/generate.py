@@ -29,7 +29,7 @@ from .parse import OutputRefused, parse_files
 
 _CALLER_KEYS = {"tenant_id", "actor_kind", "actor_id", "correlation_id", "role_ids", "session_id", "on_behalf_of",
                 "agent_id", "run_id", "thread_id"}
-_ID = re.compile(r"^[A-Za-z0-9_.:-]{1,128}$")
+_ID = re.compile(r"[A-Za-z0-9_.:-]{1,128}")
 
 
 class ModelPort(Protocol):
@@ -85,12 +85,12 @@ def generate(source: ComponentRequests, request_id: str, port: ModelPort, caller
     def refuse(code, reason, **kw) -> Result:
         return done(Result(codes.REFUSED, str(request_id), code, reason, **kw))
 
-    if not callable(log) or not isinstance(request_id, str) or not _ID.match(request_id) or not _caller_ok(caller) \
+    if not callable(log) or not isinstance(request_id, str) or not _ID.fullmatch(request_id) or not _caller_ok(caller) \
             or not isinstance(attempt, int) or attempt < 1:
         bad = Result(codes.REFUSED, str(request_id)[:128], codes.BAD_CALLER, "malformed caller, request id or log sink")
         if callable(log):                              # audit it when there is a sink; never log the raw request id
             try:
-                log({"event": "factory.codegen", "request_id": request_id if isinstance(request_id, str) and _ID.match(request_id) else None,
+                log({"event": "factory.codegen", "request_id": request_id if isinstance(request_id, str) and _ID.fullmatch(request_id) else None,
                      "status": bad.status, "code": bad.code, "call_id": None, "meter_event_id": None})
             except Exception:
                 pass

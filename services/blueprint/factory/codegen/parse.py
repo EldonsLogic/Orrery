@@ -14,7 +14,7 @@ from . import codes
 MAX_FILES, MAX_FILE_CHARS, MAX_REPLY_CHARS = 12, 20_000, 120_000
 _BAD = {"Cc", "Cf", "Cs", "Co", "Cn", "Zl", "Zp"}
 _OK_CTRL = {"\n", "\t"}
-_SAFE_PATH = re.compile(r"^(?:[a-z0-9_]+/)*[a-z0-9_]+\.(?:py|json)$")
+_SAFE_PATH = re.compile(r"(?:[a-z0-9_]+/)*[a-z0-9_]+\.(?:py|json)")
 
 
 class OutputRefused(Exception):
@@ -61,7 +61,7 @@ def parse_files(text: Any, allowed: frozenset, required: frozenset, i18n_keys: f
                 or not isinstance(it["content"], str) or len(it["content"]) > MAX_FILE_CHARS:
             raise OutputRefused(codes.MALFORMED_OUTPUT, "each file is exactly {path, content} within size limits")
         p = it["path"]
-        if not _SAFE_PATH.match(p) or ".." in p.split("/") or p in out or p not in allowed:
+        if not _SAFE_PATH.fullmatch(p) or ".." in p.split("/") or p in out or p not in allowed:
             raise OutputRefused(codes.BAD_PATH, "a file path is unsafe, repeated or not on the allow-list")
         out[p] = it["content"]
     if not required <= set(out):

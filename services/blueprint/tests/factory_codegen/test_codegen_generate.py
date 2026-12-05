@@ -297,7 +297,30 @@ def test_control_characters_in_the_stored_draft_are_refused(approved, port, tmp_
     assert res.code == codes.NOT_APPROVED and not p.attempt_log
 
 
-@pytest.mark.parametrize("rid", [None, "", "a b", "x" * 200, "../x", 5])
+def test_identifier_with_a_trailing_newline_is_refused(approved, port, tmp_path):
+    p = port()
+    edit = lambda r: r["draft"]["spec"]["i18n_keys"].append("abc\n")
+    res = generate(_forged(approved, edit), approved[1], p, CALLER, tmp_path / "o", lambda r: None)
+    assert res.status == "refused" and not p.attempt_log
+
+
+def test_identifier_gate_itself_refuses_a_trailing_newline(approved):
+    from factory.codegen.gate import GateRefused, check_identifiers
+    d = copy.deepcopy(approved[0].get(approved[1])["draft"])
+    d["spec"]["i18n_keys"].append("abc\n")
+    with pytest.raises(GateRefused) as e:
+        check_identifiers(d)
+    assert e.value.code == codes.BAD_IDENTIFIER
+
+
+def test_newline_in_the_stored_draft_is_a_control_character(approved, port, tmp_path):
+    p = port()
+    edit = lambda r: r["draft"]["spec"]["capabilities"][0].update(summary="plain text\nsecond line")
+    res = generate(_forged(approved, edit), approved[1], p, CALLER, tmp_path / "o", lambda r: None)
+    assert res.code == codes.NOT_APPROVED and not p.attempt_log
+
+
+@pytest.mark.parametrize("rid", [None, "", "a b", "x" * 200, "../x", 5, "abc\n"])
 def test_bad_request_id_is_refused_and_logged_without_the_raw_id(approved, port, tmp_path, rid):
     s, _ = approved
     p, logs = port(), []

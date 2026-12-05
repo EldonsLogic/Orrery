@@ -258,3 +258,54 @@ def test_exception_and_returning_have_a_way_out_by_an_authenticated_poll():
     hook = load(FIX / "shipping-event-webhook-delivered.json")
     for st in ("returning", "exception"):  # a static secret cannot narrow the next steps (SHP-008)
         assert list(V.iter_errors({**hook, "status": st, "priorStatus": "in_transit", "stateEffect": "applied"}))
+
+
+# -- Eldon's line-by-line review on #510, round 2 (each written as a failing test first) ---------------------------
+def canonical_hash(obj, drop):
+    import hashlib
+    body = {k: v for k, v in obj.items() if k not in drop}
+    raw = json.dumps(body, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    return "sha256:" + hashlib.sha256(raw).hexdigest()
+
+
+PAYLOAD_DROP = ("payloadHash", "confirmationId", "requestedBy", "shipmentStatus")
+CONTENT_DROP = ("dedupKey", "reconciliation", "contentHash")
+
+
+def test_a_webhook_cannot_move_a_shipment_out_of_a_state_an_authenticated_lookup_set():
+    hook = load(FIX / "shipping-event-webhook-delivered.json")
+    statuses = SCHEMA["$defs"]["status"]["enum"]
+    applied = set()
+    for prior in statuses:
+        for nxt in statuses:
+            if not list(V.iter_errors({**hook, "priorStatus": prior, "status": nxt, "stateEffect": "applied"})):
+                applied.add((prior, nxt))
+    forward = {("created", "picked_up"), ("created", "in_transit"), ("created", "out_for_delivery"),
+               ("picked_up", "in_transit"), ("picked_up", "out_for_delivery"), ("in_transit", "out_for_delivery")}
+    assert applied == forward, sorted(applied ^ forward)
+
+
+def test_payload_hash_excludes_the_platform_set_shipment_status():
+    assert "requestedBy and shipmentStatus" in SCHEMA["x-validator-rules"][4]
+    cancels = [FIX / "shipping-cancel.json"] + sorted((FIX / "invalid").glob("shipping-cancel-*.json"))
+    for p in cancels + [FIX / "shipping-create-cod.json", FIX / "shipping-create-prepaid-agent-draft.json"]:
+        obj = load(p)
+        assert obj["payloadHash"] == canonical_hash(obj, PAYLOAD_DROP), p.name
+    c = load(FIX / "shipping-cancel.json")
+    assert canonical_hash({**c, "shipmentStatus": "cancelled"}, PAYLOAD_DROP) == c["payloadHash"]   # a retry replays
+
+
+def test_remittance_content_hashes_match_the_canonical_rule():
+    for p in [FIX / "shipping-remittance-pending.json", FIX / "invalid" / "shipping-remittance-duplicate-cod-line.json"]:
+        obj = load(p)
+        assert obj["contentHash"] == canonical_hash(obj, CONTENT_DROP), p.name
+
+
+def test_a_terminal_shipment_cannot_be_cancelled():
+    c = load(FIX / "shipping-cancel.json")
+    for st in TERMINAL:
+        assert list(V.iter_errors({**c, "shipmentStatus": st})), st
+
+
+def test_forged_forward_webhooks_are_a_recorded_residual_risk():
+    assert "Accepted for 0.1.0: under `push_shared_secret` a forged webhook can move a shipment forward" in DOC

@@ -100,7 +100,7 @@ DATA["email.suppressed"] = {"suppression_id": "sup_1", "supersedes": None, "cont
                             "reason": "hard_bounce", "scope": "all", "source_event_id": "eev_1"}
 DATA["email.suppression_lifted"] = {"suppression_id": "sup_4", "supersedes": "sup_3", "contact_ref": "ct_1", "address_hash": "d" * 64,
                                     "reason": "unsubscribe", "scope": "marketing", "lift_basis": "contact_opt_in",
-                                    "lift_consent_ref": "cns_3", "lifted_by": "ctc_1"}
+                                    "lift_consent_ref": "cns_3", "lifted_by": "ct_1"}
 DATA["email.webhook_rejected"] = {"provider": "email.postmark", "endpoint_id": "whk_3QpZr8LmXv2NcTyBa7KdQe",
                                   "scheme": "basic_auth_ip_allowlist", "error_code": "EML-001"}
 

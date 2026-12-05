@@ -685,6 +685,19 @@ def test_bp_mod_006_refuses_arabic_digit_tel_prefixed_and_slash_separated_phones
     assert "BP-MOD-006" in codes(bp)
 
 
+@pytest.mark.parametrize("value", [
+    "\u200f0501234567",  # right-to-left mark in front
+    "050\u200e1234567",  # left-to-right mark inside
+    "٠٥٠\u2013١٢٣\u2013٤٥٦٧",  # Arabic-Indic digits with en dashes
+    "050\u20121234567", "050\u2014123\u20144567", "+966\u200f-50-123-4567",
+])
+def test_bp_mod_006_direction_marks_and_any_dash_do_not_hide_a_phone(value):
+    """Eldon re-check on #398: Unicode format characters (Cf) are dropped and every dash (Pd) is a separator."""
+    bp = example()
+    _seg(bp, 1)["filters"][0] = {"field": "lead_name", "op": "eq", "value": value}
+    assert "BP-MOD-006" in codes(bp)
+
+
 @pytest.mark.parametrize("ftype,value", [
     ("date", "5512-34-56"), ("date", "0501-23-45"), ("date", "2026-13-01"), ("date", "2026-02-30"),
     ("date", "1066-05-12"), ("date", "2999-05-12"), ("datetime", "5512-34-56T09:30:00Z"),

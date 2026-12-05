@@ -272,6 +272,13 @@ def _ascii_digits(s: str) -> str:
     return "".join(str(unicodedata.decimal(c)) if c.isdecimal() else c for c in s)
 
 
+def _normalise_literal(s: str) -> str:
+    """Drops Unicode format characters (category Cf: direction marks, zero-width joiners and the like) and reads
+    every dash (category Pd: hyphen, en dash, em dash, minus variants) as '-', then maps digits to ASCII."""
+    out = "".join("-" if unicodedata.category(c) == "Pd" else c for c in s if unicodedata.category(c) != "Cf")
+    return _ascii_digits(out)
+
+
 def _is_real_iso_date(s: str) -> bool:
     """Strict YYYY-MM-DD with an optional time and offset, and a real calendar date and clock time in 1900-2100."""
     m = _ISO_DATE.fullmatch(s)
@@ -315,7 +322,8 @@ def _resolve_field(field: str, ent: dict, ents: dict) -> tuple[str | None, str]:
 
 
 def _identifier_literal(value: object, ftype: str) -> bool:
-    """A literal that looks like a phone number (E.164-like after mapping any Unicode digit to ASCII, dropping a
+    """A literal that looks like a phone number (E.164-like after dropping Unicode format characters such as direction marks, reading every dash as '-',
+    mapping any Unicode digit to ASCII, dropping a
     'tel:', 'sms:' or 'callto:' prefix and removing spaces, '-', '(', ')', '.' and '/') or contains '@', or a whole
     number of 8 digits or more on a field that is not numeric, or of 9 digits or more on a numeric one. A real ISO
     date or datetime (calendar-valid, year 1900 to 2100) on a date or datetime field is not a phone number; any other
@@ -324,7 +332,7 @@ def _identifier_literal(value: object, ftype: str) -> bool:
         if isinstance(v, bool):
             continue
         if isinstance(v, str):
-            s = _ascii_digits(v.strip())
+            s = _normalise_literal(v.strip())
             if "@" in s:
                 return True
             if _ISO_DATE.fullmatch(s):

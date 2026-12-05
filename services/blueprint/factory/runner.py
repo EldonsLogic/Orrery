@@ -31,6 +31,9 @@ class Report:
     declared_level: str | None = None
     level_reached: str = "none"
     trusted_source: bool = False
+    # Always true (BPL-078): a named reviewer (ADR-0034) must read every file before the component is trusted. The
+    # runner never records that a review happened; `trusted_source` is only the caller's statement that it did.
+    requires_human_review: bool = True
     tests_run: bool = False
     files: int = 0
     findings: list = field(default_factory=list)
@@ -43,7 +46,8 @@ class Report:
 
     def as_dict(self) -> dict:
         return {"component": self.component, "declaredLevel": self.declared_level, "levelReached": self.level_reached,
-                "maxGrantable": MAX_LEVEL, "trustedSource": self.trusted_source, "testsRun": self.tests_run,
+                "maxGrantable": MAX_LEVEL, "trustedSource": self.trusted_source,
+                "requiresHumanReview": self.requires_human_review, "testsRun": self.tests_run,
                 "files": self.files, "ok": self.ok, "tests": self.tests,
                 "analysis": self.analysis, "findings": [f.as_dict() for f in self.findings]}
 
@@ -119,7 +123,10 @@ def _run_tests(rep: Report, manifest: dict, workdir: Path, home: Path, timeout: 
 
 def check(candidate: str | os.PathLike, run_tests: bool = False, trusted_source: bool = False,
           timeout: float = DEFAULT_TIMEOUT, limits: Limits = Limits(), allowed: dict | None = None) -> Report:
-    """Never raises for bad input; every failure is a finding and the level stays 'none' or 'draft'."""
+    """Never raises for bad input; every failure is a finding and the level stays 'none' or 'draft'.
+
+    `trusted_source` is the caller's statement that a named reviewer read every file; only the literal True counts."""
+    trusted_source = trusted_source is True
     rep = Report(trusted_source=trusted_source)
     try:
         with tempfile.TemporaryDirectory(prefix="factory-sbx-") as tmp:

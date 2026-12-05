@@ -428,6 +428,31 @@ def test_synthetic_tool_risk_lowered_in_tools_json_is_a_loosening():
     assert floors.catalog_loosenings(tm, tm, syn, syn, old_tools=tools, new_tools=head2) == []
 
 
+def test_synthetic_truthy_agent_creatable_and_approval_off_are_loosenings():
+    tools, syn, tm = _real()
+    for val in (1, "true", "yes"):
+        head = copy.deepcopy(tools)
+        t = next(x for x in head if x["name"] == "role.grant")
+        t["agent_creatable"] = val
+        out = floors.catalog_loosenings(tm, tm, syn, syn, old_tools=tools, new_tools=head)
+        assert any("role.grant" in x and "agent_creatable" in x for x in out), val
+    base = copy.deepcopy(tools)
+    next(x for x in base if x["name"] == "customer.update_bank_details")["approval"] = {"required": True}
+    head = copy.deepcopy(base)
+    next(x for x in head if x["name"] == "customer.update_bank_details")["approval"] = {"required": False}
+    out = floors.catalog_loosenings(tm, tm, syn, syn, old_tools=base, new_tools=head)
+    assert any("customer.update_bank_details" in x and "approval" in x for x in out)
+
+
+def test_new_tool_map_entry_pointing_at_unknown_tool_fails_closed():
+    tools, syn, tm = _real()
+    head_tm = copy.deepcopy(tm)
+    key = "zz_probe_unknown"
+    head_tm["tools"][key] = {"tool_api": "no.such.tool", "risk": "R0"}
+    out = floors.catalog_loosenings(tm, head_tm, syn, syn, old_tools=tools, new_tools=tools)
+    assert any(key in x for x in out)
+
+
 def test_new_tool_map_entry_at_low_risk_tool_is_a_loosening():
     tools, syn, tm = _real()
     low = next(t["name"] for t in tools if t["risk_class"] == "R0" and t["name"] not in syn["tools"])

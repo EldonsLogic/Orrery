@@ -138,7 +138,7 @@ def catalog_loosenings(old_map, new_map, old_syn, new_syn, old_tools=None, new_t
             out.append(f"tool_map.json: {name} risk {o.get('risk')} -> {n.get('risk')}")
     risk_of = {t.get("name"): t.get("risk_class") for t in (new_tools or [])}
     for name, n in (nt.items() if ot else ()):   # no entries on main: the map is this PR's baseline
-        if name not in ot and n.get("tool_api") and _RISK_RANK.get(risk_of.get(n["tool_api"]), 4) < 2:
+        if name not in ot and n.get("tool_api") and _RISK_RANK.get(risk_of.get(n["tool_api"]), -1) < 2:
             out.append(f"tool_map.json: new entry {name} points at {n['tool_api']} rated {risk_of.get(n['tool_api'])}")
     # a file with no counterpart on main is the one this PR introduces (QA-021): it is the baseline, not a loosening
     if old_syn is not None:
@@ -150,8 +150,10 @@ def catalog_loosenings(old_map, new_map, old_syn, new_syn, old_tools=None, new_t
                 continue
             if _RISK_RANK.get(n.get("risk_class"), -1) < _RISK_RANK.get(o.get("risk_class"), -1):
                 out.append(f"tools.json: synthetic tool {name} risk_class {o.get('risk_class')} -> {n.get('risk_class')}")
-            if n.get("agent_creatable") is True and o.get("agent_creatable") is not True:
+            if bool(n.get("agent_creatable")) and not bool(o.get("agent_creatable")):   # the harness reads it as truthy
                 out.append(f"tools.json: synthetic tool {name} agent_creatable flipped to true")
+            if (o.get("approval") or {}).get("required") and not (n.get("approval") or {}).get("required"):
+                out.append(f"tools.json: synthetic tool {name} approval.required turned off")
         for name in sorted(set((new_syn or {}).get("tools", {})) - set(old_syn.get("tools", {}))):
             out.append(f"synthetic_tools.json: new synthetic tool {name} (exempt from the generator comparison)")
         otr, ntr = old_syn.get("transitions", {}), (new_syn or {}).get("transitions", {})

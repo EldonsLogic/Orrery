@@ -257,7 +257,7 @@ _IDENTIFIER_TYPES = {"phone", "email"}
 _NUMERIC_TYPES = {"integer", "decimal", "money", "percent"}
 _PRESENCE_OPS = {"is_set", "is_not_set"}
 _DATE_TYPES = {"date", "datetime"}
-_PHONE_DIGITS = range(8, 16)  # 8 to 15 digits (E.164 allows 15) is phone-shaped
+_PHONE_MIN_DIGITS = 8  # 8 digits or more, no upper bound: padding or a second number must not slip through
 _ISO_DATE = re.compile(r"([0-9]{4})-([0-9]{2})-([0-9]{2})"
                        r"([T ]([0-9]{2}):([0-9]{2})(:([0-9]{2})(\.[0-9]+)?)?(Z|[+-]([0-9]{2}):?([0-9]{2}))?)?")
 _ISO_YEARS = range(1900, 2101)  # a real business date; outside it a date-shaped literal is treated as a number
@@ -267,7 +267,7 @@ _LONG_WHOLE_NUMERIC = 100_000_000  # 9 digits or more on a numeric field (a mobi
 
 def _ascii_digits(s: str) -> str:
     """Every Unicode decimal digit (Arabic-Indic, Eastern Arabic-Indic and the rest) as its ASCII digit."""
-    return "".join(str(unicodedata.decimal(c)) if c.isdecimal() else c for c in s)
+    return "".join(str(unicodedata.digit(c)) if c.isdigit() else c for c in s)
 
 
 def _normalise_literal(s: str) -> str:
@@ -325,7 +325,7 @@ def _identifier_literal(value: object, ftype: str) -> bool:
     that is not numeric, or of 9 digits or more on a numeric one. Phone check, fail closed: after NFKC and dropping
     Unicode format characters (direction marks and the like), every character that is not a digit of any script is
     a separator (a leading '+', 'tel:', 'ext', dashes, minus, '~', ':' and the rest all count for nothing), and the
-    string is refused when it holds 8 to 15 digits. A real ISO date or datetime (calendar-valid, year 1900 to 2100)
+    string is refused when it holds 8 or more digits. A real ISO date or datetime (calendar-valid, year 1900 to 2100)
     on a date or datetime field is not a phone number; any other date-shaped literal is refused."""
     for v in value if isinstance(value, list) else [value]:
         if isinstance(v, bool):
@@ -338,7 +338,7 @@ def _identifier_literal(value: object, ftype: str) -> bool:
                 if ftype in _DATE_TYPES and _is_real_iso_date(s):
                     continue
                 return True  # date-shaped but not a real date on a date field: its 8 digits are phone-shaped
-            if sum(c.isdecimal() for c in s) in _PHONE_DIGITS:  # s is already ASCII-digit normalised
+            if sum(c.isdecimal() for c in s) >= _PHONE_MIN_DIGITS:  # s is already ASCII-digit normalised
                 return True
         elif isinstance(v, (int, float)) and float(v).is_integer() \
                 and abs(v) >= (_LONG_WHOLE_NUMERIC if ftype in _NUMERIC_TYPES else _LONG_WHOLE_NUMBER):

@@ -748,6 +748,8 @@ def test_bp_mod_006_iso_dates_are_not_phone_numbers(ftype, value):
     "050~1234567", "050:1234567", "050#1234567", "050;1234567", "050|1234567", "050=1234567", "050'1234567",
     "050・1234567", "050•1234567", "050·1234567", "050⋅1234567",  # middle dots and bullets
     "050 ext 1234567", "050 ext. 1234567", "0501234567 x", "phone 050 1234567", "+966 (0) 50 123 4567 ext",
+    "1234567890123456", "+966 50 123 4567 0000", "+966501234567,+966501234568",  # no upper bound on digits
+    "፩፪፫፬፭፮፯፰",  # Ethiopic digits (unicodedata digit but not decimal)
 ])
 def test_bp_mod_006_any_non_digit_character_is_a_separator(value):
     """Eldon re-check on #398: a separator list cannot be complete, so every non-digit character is dropped and the
@@ -759,10 +761,10 @@ def test_bp_mod_006_any_non_digit_character_is_a_separator(value):
 
 @pytest.mark.parametrize("value", [
     "spring_launch", "Riyadh branch 2", "VIP 100", "ID 1234567", "A-1234-B", "1234567", "10 20 30 4",
-    "1234567890123456", "Q4 2026", "", "+966",
+    "Q4 2026", "", "+966",
 ])
 def test_bp_mod_006_short_numbers_and_prose_with_few_digits_pass(value):
-    """Strings with fewer than 8 digits (or more than 15) are not phone-shaped and stay allowed."""
+    """Strings with fewer than 8 digits are not phone-shaped and stay allowed."""
     bp = example()
     _seg(bp, 1)["filters"][0] = {"field": "lead_name", "op": "eq", "value": value}
     assert "BP-MOD-006" not in codes(bp)

@@ -34,3 +34,19 @@ class BudgetStore(Protocol):
     def reserve(self, tenant_id: str, units: int) -> bool: ...
 
     def charge(self, tenant_id: str, units: int) -> None: ...
+
+    def release(self, tenant_id: str, units: int) -> None: ...  # undo a reservation when nothing was sent
+
+
+class ClaimStore(Protocol):
+    """Idempotency ledger, shared and durable in production. `claim` is atomic: True only for the first claim of
+    (tenant_id, event_id, channel), False for every later one. A claim is never released (at most once)."""
+
+    def claim(self, tenant_id: str, event_id: str, channel: str) -> bool: ...
+
+
+class AuditSink(Protocol):
+    """Writes one audit event. It must raise on any failure; a return value of False is also treated as a failure.
+    Any other return value means written."""
+
+    def __call__(self, event: dict) -> object: ...

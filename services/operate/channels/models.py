@@ -17,13 +17,14 @@ class Notification:
     kind: str
     count: int
     link_id: str  # one-time opaque id minted by the app; not tenant or record data
+    event_id: str  # id of the verified event envelope; one send per (tenant, event, channel) (idempotency)
     locale: str = "ar"
 
 
 @dataclass(frozen=True)
 class Outbound:
-    tenant_id: str
-    user_id: str
+    """What an adapter receives. No tenant or user id: the adapter is where data leaves for Meta, Apple or Google
+    (design sections 2 and 9), so it gets only the channel, the template, the text, the link and the address."""
     channel: str
     template_id: str
     locale: str
@@ -47,6 +48,7 @@ class Consent:
     purpose: str
     granted_at: float
     revoked_at: float | None = None
+    granted_by: str | None = None  # user who gave it; must equal user_id (design section 9), else refused
 
 
 @dataclass(frozen=True)

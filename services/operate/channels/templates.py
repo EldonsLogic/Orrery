@@ -23,7 +23,8 @@ DEFAULT_CATALOG_DIR = Path(__file__).resolve().parents[3] / "web" / "app" / "mes
 _FORBIDDEN = re.compile(r"frappe|erpnext", re.I)  # engine invisibility (ADR-0016)
 _CONTROL = re.compile("[\u202a-\u202e\u2066\u2067\u200b-\u200f\u2060\ufeff\u061c\u0000-\u0008\u000b-\u001f\u007f]")
 _INVISIBLE = re.compile("[\u200b-\u200f\u2060\ufeff\u061c\u00ad\u202a-\u202e\u2066-\u2069\\s_.\\-]")
-_URL = re.compile(r"\b(?:https?://|www\.)[^\s/?#]*[^\s]*", re.I)
+_URL = re.compile(r"(?:[a-z][a-z0-9+.-]*:(?=\S)|//|www\.)[^\s]*", re.I)  # no leading \b: a URL glued to a word counts
+_DOMAIN_LIKE = re.compile(r"(?:[^\W_][\w-]*\.)+[^\W\d_]{2,}")  # bare host such as evil.example
 _SECRET = re.compile(r"\b(?:sk|pk|rk|tok)[-_][A-Za-z0-9]{8,}|password", re.I)
 _PLURAL = "{count, plural,"
 _SELECTOR = re.compile(r"\s*(=\d+|zero|one|two|few|many|other)\s*\{([^{}]*)\}")
@@ -102,11 +103,17 @@ def _isolates_nest(text: str) -> bool:
     return depth == 0
 
 
-def lint_text(text: str, platform_domain: str) -> None:
+def lint_text(text: str, platform_domain: str, link: str | None = None) -> None:
     """Raise ChannelFailure('lint_failed') for an engine name (also split by spaces or invisible characters), a
     control, zero-width or bidi override character, a URL off the platform domain (userinfo refused), or a secret
     shape. Our own isolates (U+2068, U+2069) must nest in order: reading left to right, the open-isolate depth never
-    goes below zero and is zero at the end."""
+    goes below zero and is zero at the end. With `link` (the rendered deep link), the text must hold it exactly once
+    and, once it is removed, no other scheme (`x:` directly followed by a non-space), `//`, `www.` or domain-like
+    token may remain, even glued to a word."""
+    if link is not None:
+        rest = text.replace(link, " ")
+        if text.count(link) != 1 or _URL.search(rest) or _DOMAIN_LIKE.search(rest):
+            raise ChannelFailure("lint_failed")
     flat = _INVISIBLE.sub("", unicodedata.normalize("NFKC", text))
     if _FORBIDDEN.search(flat) or _CONTROL.search(text) or not _isolates_nest(text):
         raise ChannelFailure("lint_failed")

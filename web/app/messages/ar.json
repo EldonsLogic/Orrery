@@ -1707,7 +1707,8 @@
       "adapter_failed": "تعذر تسليم الرسالة.",
       "store_unavailable": "الرسائل متوقفة مؤقتا. لم يتم إرسال شيء.",
       "audit_unavailable": "الرسائل متوقفة مؤقتا. لم يتم إرسال شيء.",
-      "invalid_notification": "الإشعار غير صالح ولم يتم إرساله."
+      "invalid_notification": "الإشعار غير صالح ولم يتم إرساله.",
+      "duplicate": "تم إرسال هذا الإشعار على هذه القناة من قبل."
     },
     "templates": {
       "approval_waiting": "لديك {count, plural, zero {لا عناصر} one {عنصر واحد} two {عنصران} few {# عناصر} many {# عنصرًا} other {# عنصر}} بانتظارك في {brand}. افتح التطبيق للمراجعة: {link}",

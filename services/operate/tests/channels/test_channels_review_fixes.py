@@ -112,7 +112,7 @@ def test_budget_counts_the_next_message_before_sending():
     r.budget.used["t1"] = 3
     assert by_channel(r.svc.notify(note()))["whatsapp"].reason == "budget_exhausted"
     r.budget.used["t1"] = 2
-    assert by_channel(r.svc.notify(note()))["whatsapp"].status == "sent"
+    assert by_channel(r.svc.notify(note(event_id="evt-0002")))["whatsapp"].status == "sent"
     assert r.budget.used["t1"] == 3
 
 
@@ -134,7 +134,7 @@ def test_spend_is_isolated_per_tenant():
     r = Rig(whatsapp=True, budget=1, tenants=("t1", "t2"))
     r.opt_in("whatsapp", tenant="t1"); r.opt_in("whatsapp", tenant="t2")
     assert by_channel(r.svc.notify(note(tenant_id="t1")))["whatsapp"].status == "sent"
-    assert by_channel(r.svc.notify(note(tenant_id="t1")))["whatsapp"].reason == "budget_exhausted"
+    assert by_channel(r.svc.notify(note(tenant_id="t1", event_id="evt-0002")))["whatsapp"].reason == "budget_exhausted"
     assert by_channel(r.svc.notify(note(tenant_id="t2")))["whatsapp"].status == "sent"
     assert r.budget.used == {"t1": 1, "t2": 1}
 

@@ -4,6 +4,6 @@ Test doubles live in services/operate/tests/channels/fakes.py, outside this pack
 from .errors import TABLE, ChannelFailure, render
 from .models import (CHANNELS, KINDS, LOCALES, PURPOSE, Binding, Consent, Delivery, Notification, Outbound,
                      SendResult)
-from .ports import BindingStore, BudgetStore, ChannelAdapter, ConsentStore, TenantSettings
+from .ports import AuditSink, BindingStore, BudgetStore, ChannelAdapter, ClaimStore, ConsentStore, TenantSettings
 from .service import ChannelConfig, ChannelService
 from .templates import load_catalog, lint_text, render_template

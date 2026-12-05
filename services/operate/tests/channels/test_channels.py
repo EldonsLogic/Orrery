@@ -84,7 +84,7 @@ def test_budget_blocks_whatsapp_but_push_still_goes():
     r = Rig(whatsapp=True, budget=1)
     r.opt_in("push"); r.opt_in("whatsapp")
     assert by_channel(r.svc.notify(note()))["whatsapp"].status == "sent"
-    d = by_channel(r.svc.notify(note()))
+    d = by_channel(r.svc.notify(note(event_id="evt-0002")))
     assert d["whatsapp"].reason == "budget_exhausted" and d["push"].status == "sent"
     assert len(r.wa.sent) == 1 and len(r.push.sent) == 2
 
@@ -181,7 +181,7 @@ def test_bad_adapter_result_still_counts_as_sent_and_spends_budget():
     r.wa.send = lambda m: _BadResult()
     assert by_channel(r.svc.notify(note()))["whatsapp"].status == "sent"
     assert r.budget.used == {"t1": 1}
-    assert by_channel(r.svc.notify(note()))["whatsapp"].reason == "budget_exhausted"
+    assert by_channel(r.svc.notify(note(event_id="evt-0002")))["whatsapp"].reason == "budget_exhausted"
 
 
 def test_wrong_purpose_consent_refused():

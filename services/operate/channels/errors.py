@@ -8,7 +8,7 @@ from __future__ import annotations
 TABLE = frozenset({
     "channel_disabled", "tenant_not_cleared", "no_consent", "consent_revoked", "no_binding", "binding_expired",
     "budget_exhausted", "lint_failed", "template_unavailable", "adapter_failed", "store_unavailable",
-    "audit_unavailable", "invalid_notification",
+    "audit_unavailable", "invalid_notification", "duplicate",
 })
 
 

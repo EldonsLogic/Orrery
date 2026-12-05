@@ -1,4 +1,5 @@
-from fakes import FakeAdapter, MemoryBindingStore, MemoryBudgetStore, MemoryConsentStore, MemoryTenantSettings
+from fakes import (FakeAdapter, MemoryBindingStore, MemoryBudgetStore, MemoryClaimStore, MemoryConsentStore,
+                   MemoryTenantSettings)
 
 from channels import ChannelConfig, ChannelService, Notification
 
@@ -13,12 +14,13 @@ class Rig:
         self.settings = MemoryTenantSettings(whatsapp_cleared=set(tenants) if cleared else set())
         self.audit_log, self.now = [], [1000.0]
         self.budget = MemoryBudgetStore({t: budget for t in tenants})
+        self.claims = MemoryClaimStore()
         args = dict(
             config=ChannelConfig(platform_domain=DOMAIN, whatsapp_enabled=whatsapp, binding_max_age=90 * 86400,
                                  catalog_dir=catalog_dir),
             adapters={"push": self.push, "whatsapp": self.wa}, consent=self.consent, bindings=self.bindings,
             settings=self.settings, audit=lambda e: self.audit_log.append(e), clock=lambda: self.now[0],
-            spend=self.budget)
+            spend=self.budget, claims=self.claims)
         args.update(kw)
         self.svc = ChannelService(**args)
 
@@ -31,7 +33,8 @@ class Rig:
 
 
 def note(**kw):
-    base = dict(tenant_id="t1", user_id="u1", kind="approval_waiting", count=2, link_id=LINK_ID, locale="en")
+    base = dict(tenant_id="t1", user_id="u1", kind="approval_waiting", count=2, link_id=LINK_ID, event_id="evt-0001",
+                locale="en")
     base.update(kw)
     return Notification(**base)
 

@@ -1,17 +1,21 @@
 """Channel service (OPR-015): push first, WhatsApp opt-in behind a flag; notification only, never an authority.
 
-Per channel, in order: valid notification, channel flag, tenant clearance, user consent (not revoked), verified
-binding (not revoked, not expired, not verified in the future), render and lint, adapter present, WhatsApp budget
-reservation, mandatory "attempt" audit, send. Any missing fact, store fault, audit fault or adapter fault before the
+Per channel, in order: valid notification, channel flag, tenant clearance, user consent (given by the user, not
+revoked, not in the future), verified binding (literal-true active, not expired, not verified in the future), render
+and lint, adapter present, idempotency claim on (tenant, event, channel), WhatsApp budget reservation, mandatory
+"attempt" audit, send. Times from stores and the clock must be finite numbers, else the channel refuses. Any missing fact, store fault, audit fault or adapter fault before the
 send refuses, is audited when the audit is up, and nothing is sent (fail closed). Once the provider accepted the
 message the result is always "sent": a failed spend update is audited as `spend_record_failed`, never turned into a
-refusal. A unit reserved for a send that then fails stays spent (the cap errs low, never high). Push is always tried
+refusal. A reservation is released when the attempt audit fails (nothing was sent); a unit reserved for a send that
+then fails at the provider stays spent (the cap errs low, never high). A claim is never released, so a redelivered
+event is sent at most once per channel. Push is always tried
 first and is not blocked by a WhatsApp refusal; whether WhatsApp should go only when push is refused is design
 section 12 question 9, and the flag stays off until it is answered. There is no approve, decide or inbound path
 here; inbound Q&A is a later row. `tenant_id` must come from the verified event envelope (design section 13)."""
 from __future__ import annotations
 
 import hashlib
+import math
 import re
 import uuid
 from dataclasses import dataclass
@@ -25,20 +29,27 @@ _REF = re.compile(r"[A-Za-z0-9_.:-]{1,128}")
 EXPECTED_WHATSAPP_COST = 1  # units reserved before a WhatsApp send until provider rates exist
 
 
+def _finite(v) -> bool:
+    return type(v) in (int, float) and math.isfinite(v)
+
+
 @dataclass(frozen=True)
 class ChannelConfig:
     platform_domain: str
     whatsapp_enabled: bool = False  # the flag; off until founders answer design section 12
     binding_max_age: float = 90 * 86400  # placeholder from design section 5.4
     catalog_dir: str | None = None  # web catalog folder; None means web/app/messages in this repo
+    whatsapp_max_cost_units: int = 10  # placeholder cap on one provider-reported cost; above it is clamped
 
 
 class ChannelService:
-    def __init__(self, config, adapters, consent, bindings, settings, audit, clock, spend):
+    def __init__(self, config, adapters, consent, bindings, settings, audit, clock, spend, claims):
         # spend: BudgetStore port, required. Missing or faulty means every WhatsApp send is budget_exhausted.
+        # claims: ClaimStore port, required. Missing or faulty means every send is store_unavailable.
+        # audit: AuditSink; it must raise on failure, and a return of False counts as a failure.
         self._cfg, self._adapters = config, dict(adapters)
         self._consent, self._bindings, self._settings = consent, bindings, settings
-        self._audit, self._clock, self._spend = audit, clock, spend
+        self._audit, self._clock, self._spend, self._claims = audit, clock, spend, claims
 
     def notify(self, n: Notification) -> tuple[Delivery, ...]:
         try:
@@ -53,62 +64,79 @@ class ChannelService:
         try:
             self._audit({"event": "channel.notification", "direction": "out", "outcome": "invalid_notification",
                          "attempt_id": str(uuid.uuid4()), "at": self._clock(),
-                         "tenant_id": ref(getattr(n, "tenant_id", None)), "user_id": ref(getattr(n, "user_id", None))})
+                         "tenant_id": ref(getattr(n, "tenant_id", None)), "user_id": ref(getattr(n, "user_id", None)),
+                         "event_id": ref(getattr(n, "event_id", None))})
         except Exception:
             pass
 
     def _validate(self, n) -> None:
         ok = (isinstance(n, Notification) and n.kind in KINDS and n.locale in LOCALES
               and type(n.count) is int and 1 <= n.count <= 999
-              and all(isinstance(v, str) and _REF.fullmatch(v) for v in (n.tenant_id, n.user_id))
+              and all(isinstance(v, str) and _REF.fullmatch(v) for v in (n.tenant_id, n.user_id, n.event_id))
               and isinstance(n.link_id, str) and _ID.fullmatch(n.link_id))
         if not ok:
             raise ChannelFailure("invalid_notification")
 
     def _one(self, n: Notification, channel: str) -> Delivery:
-        attempt_id = str(uuid.uuid4())
+        attempt_id, consent_id, reserved = str(uuid.uuid4()), None, 0
         try:
-            msg = self._prepare(n, channel)
+            msg, consent_id = self._prepare(n, channel)
             adapter = self._adapters.get(channel)
             if adapter is None or getattr(adapter, "channel", None) != channel:
                 raise ChannelFailure("adapter_failed")
-            reserved = 0
+            if self._guard(lambda: self._claims.claim(n.tenant_id, n.event_id, channel)) is not True:
+                raise ChannelFailure("duplicate")
             if channel == "whatsapp":
-                reserved = EXPECTED_WHATSAPP_COST
-                if self._reserve(n.tenant_id, reserved) is not True:
+                if self._reserve(n.tenant_id, EXPECTED_WHATSAPP_COST) is not True:
                     raise ChannelFailure("budget_exhausted")
-            self._write_audit(n, channel, attempt_id, msg.text, "attempt", None, strict=True)
+                reserved = EXPECTED_WHATSAPP_COST
+            self._write_audit(n, channel, attempt_id, msg.text, "attempt", None, consent_id, strict=True)
         except ChannelFailure as f:
+            self._release(n.tenant_id, reserved)
             if f.code != "audit_unavailable":
-                self._write_audit(n, channel, attempt_id, "", f.code, None)
+                self._write_audit(n, channel, attempt_id, "", f.code, None, consent_id)
             return Delivery(channel, "refused", f.code)
         except Exception:
-            self._write_audit(n, channel, attempt_id, "", "store_unavailable", None)
+            self._release(n.tenant_id, reserved)
+            self._write_audit(n, channel, attempt_id, "", "store_unavailable", None, consent_id)
             return Delivery(channel, "refused", "store_unavailable")
         try:
             result = adapter.send(msg)
         except Exception:  # provider detail never leaves, not even the exception type
-            self._write_audit(n, channel, attempt_id, msg.text, "adapter_failed", None)
+            self._write_audit(n, channel, attempt_id, msg.text, "adapter_failed", None, consent_id)
             return Delivery(channel, "refused", "adapter_failed")
-        return self._record_sent(n, channel, attempt_id, msg, result, reserved)
+        return self._record_sent(n, channel, attempt_id, msg, result, reserved, consent_id)
 
-    def _record_sent(self, n, channel, attempt_id, msg, result, reserved) -> Delivery:
-        """The message is out: nothing here may raise or turn it into a refusal."""
-        mid, cost = None, max(reserved, 1)
+    def _record_sent(self, n, channel, attempt_id, msg, result, reserved, consent_id) -> Delivery:
+        """The message is out: nothing here may raise or turn it into a refusal. Push is free unless the adapter
+        reports a cost; WhatsApp costs at least 1. A reported cost above the configured maximum is clamped and
+        flagged in the audit row."""
+        floor = 1 if channel == "whatsapp" else 0
+        mid, cost, clamped = None, max(reserved, floor), False
         try:
             raw_mid, raw_cost = getattr(result, "message_id", None), getattr(result, "cost_units", None)
             mid = raw_mid if isinstance(raw_mid, str) and _REF.fullmatch(raw_mid) else None
-            cost = raw_cost if type(raw_cost) is int and raw_cost >= 1 else cost
+            cost = raw_cost if type(raw_cost) is int and raw_cost >= floor else cost
+            cap = self._cfg.whatsapp_max_cost_units
+            if cost > cap:
+                cost, clamped = cap, True
         except Exception:
             pass
-        self._write_audit(n, channel, attempt_id, msg.text, "sent", mid, cost=cost)
+        self._write_audit(n, channel, attempt_id, msg.text, "sent", mid, consent_id, cost=cost, clamped=clamped)
         extra = cost - reserved if channel == "whatsapp" else 0
         if extra > 0:
             try:
                 self._spend.charge(n.tenant_id, extra)
             except Exception:
-                self._write_audit(n, channel, attempt_id, msg.text, "spend_record_failed", mid, cost=extra)
+                self._write_audit(n, channel, attempt_id, msg.text, "spend_record_failed", mid, consent_id, cost=extra)
         return Delivery(channel, "sent", None, mid)
+
+    def _release(self, tenant_id: str, units: int) -> None:
+        if units:
+            try:
+                self._spend.release(tenant_id, units)
+            except Exception:  # a failed release keeps the unit spent: the cap errs low
+                pass
 
     def _reserve(self, tenant_id: str, units: int):
         try:
@@ -116,7 +144,10 @@ class ChannelService:
         except Exception:  # missing or faulty budget store: no WhatsApp spend without a working cap
             return False
 
-    def _prepare(self, n: Notification, channel: str) -> Outbound:
+    def _prepare(self, n: Notification, channel: str) -> tuple[Outbound, str | None]:
+        now = self._guard(self._clock)
+        if not _finite(now):
+            raise ChannelFailure("store_unavailable")
         if channel == "whatsapp":
             if self._cfg.whatsapp_enabled is not True:
                 raise ChannelFailure("channel_disabled")
@@ -125,20 +156,22 @@ class ChannelService:
         consent = self._guard(lambda: self._consent.latest(n.tenant_id, n.user_id, channel, PURPOSE))
         if consent is None or (consent.tenant_id, consent.user_id, consent.channel) != (n.tenant_id, n.user_id, channel):
             raise ChannelFailure("no_consent")
-        if consent.purpose != PURPOSE:
+        if consent.purpose != PURPOSE or consent.granted_by != n.user_id:
+            raise ChannelFailure("no_consent")  # a consent given by an admin for a staff member is refused
+        if not _finite(consent.granted_at) or consent.granted_at > now:
             raise ChannelFailure("no_consent")
         if consent.revoked_at is not None:
             raise ChannelFailure("consent_revoked")
         b = self._guard(lambda: self._bindings.get(n.tenant_id, n.user_id, channel))
-        if b is None or not b.active or (b.tenant_id, b.user_id, b.channel) != (n.tenant_id, n.user_id, channel):
+        if b is None or b.active is not True or (b.tenant_id, b.user_id, b.channel) != (n.tenant_id, n.user_id, channel):
             raise ChannelFailure("no_binding")
-        now = self._clock()
-        if b.verified_at > now or now - b.verified_at > self._cfg.binding_max_age:
+        if not _finite(b.verified_at) or b.verified_at > now or now - b.verified_at > self._cfg.binding_max_age:
             raise ChannelFailure("binding_expired")  # a binding verified in the future is bad data: re-verify
         link = f"https://{self._cfg.platform_domain}/n/{n.link_id}"
         text = render_template(n.kind, n.locale, n.count, link, self._cfg.catalog_dir)
-        lint_text(text, self._cfg.platform_domain)
-        return Outbound(n.tenant_id, n.user_id, channel, n.kind, n.locale, text, link, b.address)
+        lint_text(text, self._cfg.platform_domain, link=link)
+        consent_id = consent.consent_id if isinstance(consent.consent_id, str) and _REF.fullmatch(consent.consent_id) else None
+        return Outbound(channel, n.kind, n.locale, text, link, b.address), consent_id
 
     @staticmethod
     def _guard(fn):
@@ -147,15 +180,20 @@ class ChannelService:
         except Exception:
             raise ChannelFailure("store_unavailable") from None
 
-    def _write_audit(self, n, channel, attempt_id, text, outcome, message_id, strict=False, cost=None):
+    def _write_audit(self, n, channel, attempt_id, text, outcome, message_id, consent_id=None, strict=False,
+                     cost=None, clamped=False):
         try:
             event = {"event": "channel.notification", "direction": "out", "attempt_id": attempt_id,
-                     "at": self._clock(), "tenant_id": n.tenant_id, "user_id": n.user_id, "channel": channel,
-                     "template_id": n.kind, "locale": n.locale, "outcome": outcome, "message_id": message_id,
+                     "at": self._clock(), "tenant_id": n.tenant_id, "user_id": n.user_id, "event_id": n.event_id,
+                     "channel": channel, "consent_id": consent_id, "template_id": n.kind, "locale": n.locale,
+                     "outcome": outcome, "message_id": message_id,
                      "content_sha256": hashlib.sha256(text.encode()).hexdigest()}
             if cost is not None:
                 event["cost_units"] = cost
-            self._audit(event)
+            if clamped:
+                event["cost_clamped"] = True
+            if self._audit(event) is False:
+                raise ChannelFailure("audit_unavailable")
         except Exception:
             if strict:
                 raise ChannelFailure("audit_unavailable") from None

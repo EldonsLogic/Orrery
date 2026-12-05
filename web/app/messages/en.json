@@ -1707,7 +1707,8 @@
       "adapter_failed": "The message could not be delivered.",
       "store_unavailable": "Messages are paused while we recover. Nothing was sent.",
       "audit_unavailable": "Messages are paused while we recover. Nothing was sent.",
-      "invalid_notification": "The notification was not valid and was not sent."
+      "invalid_notification": "The notification was not valid and was not sent.",
+      "duplicate": "This notification was already sent on this channel."
     },
     "templates": {
       "approval_waiting": "You have {count, plural, one {# item} other {# items}} waiting for you in {brand}. Open the app to review: {link}",

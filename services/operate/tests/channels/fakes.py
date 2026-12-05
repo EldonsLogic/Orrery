@@ -2,6 +2,8 @@
 production wiring can import them. No network, no secrets."""
 from __future__ import annotations
 
+import dataclasses
+
 from channels.models import CHANNELS, Binding, Consent, Outbound, SendResult
 
 
@@ -12,6 +14,7 @@ class FakeAdapter:
         self.channel = channel
         self.sent: list[Outbound] = []
         self.fail_with: Exception | None = None
+        self.cost = 1
 
     def send(self, message: Outbound) -> SendResult:
         if self.fail_with is not None:
@@ -19,7 +22,7 @@ class FakeAdapter:
         if message.channel != self.channel:
             raise ValueError("wrong channel")
         self.sent.append(message)
-        return SendResult(message_id=f"fake-{self.channel}-{len(self.sent)}", cost_units=1)
+        return SendResult(message_id=f"fake-{self.channel}-{len(self.sent)}", cost_units=self.cost)
 
 
 class MemoryConsentStore:
@@ -28,7 +31,7 @@ class MemoryConsentStore:
         self.fail = False
 
     def grant(self, tenant_id, user_id, channel, purpose, now: float) -> Consent:
-        c = Consent(f"consent-{len(self._rows) + 1}", tenant_id, user_id, channel, purpose, now)
+        c = Consent(f"consent-{len(self._rows) + 1}", tenant_id, user_id, channel, purpose, now, granted_by=user_id)
         self._rows[(tenant_id, user_id, channel, purpose)] = c
         return c
 
@@ -36,7 +39,7 @@ class MemoryConsentStore:
         key = (tenant_id, user_id, channel, purpose)
         c = self._rows.get(key)
         if c is not None:
-            self._rows[key] = Consent(c.consent_id, c.tenant_id, c.user_id, c.channel, c.purpose, c.granted_at, now)
+            self._rows[key] = dataclasses.replace(c, revoked_at=now)
 
     def latest(self, tenant_id, user_id, channel, purpose):
         if self.fail:
@@ -82,6 +85,7 @@ class MemoryBudgetStore:
         self.used: dict[str, int] = {}
         self.fail_reserve = False
         self.fail_charge = False
+        self.fail_release = False
 
     def reserve(self, tenant_id: str, units: int) -> bool:
         if self.fail_reserve:
@@ -96,3 +100,25 @@ class MemoryBudgetStore:
         if self.fail_charge:
             raise OSError("budget store down")
         self.used[tenant_id] = self.used.get(tenant_id, 0) + units
+
+    def release(self, tenant_id: str, units: int) -> None:
+        if self.fail_release:
+            raise OSError("budget store down")
+        self.used[tenant_id] = max(0, self.used.get(tenant_id, 0) - units)
+
+
+class MemoryClaimStore:
+    """First claim of (tenant, event, channel) wins; later claims return False."""
+
+    def __init__(self):
+        self.claimed: set[tuple] = set()
+        self.fail = False
+
+    def claim(self, tenant_id: str, event_id: str, channel: str) -> bool:
+        if self.fail:
+            raise OSError("claim store down")
+        key = (tenant_id, event_id, channel)
+        if key in self.claimed:
+            return False
+        self.claimed.add(key)
+        return True

@@ -17,7 +17,7 @@ ADR-0091 item 2 lets the gateway mint a tenant-admin claim for an actor whose ro
 - Merge order: this PR is description-only and goes first. Blueprint 0.6.0 is also claimed by #396 (BPL-053); #396, #397, #398 and #412 renumber their `$id`, version, changelog line and ADR title when they land after this one. If Eldon prefers another order, renumber here instead; the file name hard-codes "0-6-0".
 
 ## Acceptance for OPR-023 (company-scope guard)
-The scope rule lives in the gateway, and the existing helper `is_owner_or_admin` in `services/control-plane/identity/policy.py` ignores scope (`RoleInfo` has no scope field). OPR-023 must not mint a memory-admin claim from that helper alone: a claim is minted only when the same role's `scope.type` is `company`. Acceptance: a test where an `isAdmin: true` role with branch scope (a branch-scoped admin) gets no claim. This acceptance is carried by plan row OPR-028 (Eldon's lane, depends on BPL-081 and SEC-024), which must land with or before OPR-023 minting.
+The scope rule lives in the gateway, and the existing helper `is_owner_or_admin` in `services/control-plane/identity/policy.py` ignores scope (`RoleInfo` has no scope field). OPR-023 must not mint a memory-admin claim from that helper alone: a claim is minted only when the same role's `scope.type` is `company`. Acceptance: a test where an `isAdmin: true` role with branch scope (a branch-scoped admin) gets no claim. This acceptance is carried by plan row OPR-030 (Eldon's lane, depends on BPL-081 and SEC-024), which must land with or before OPR-023 minting.
 
 ## Alternatives rejected
 - `function: "owner"` only for memory admin: drops Q-394 "tenant owner or admin" and leaves admins who run the company unable to manage memory (Q-791 (1)).

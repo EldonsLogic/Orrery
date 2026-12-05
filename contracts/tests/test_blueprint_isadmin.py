@@ -57,7 +57,7 @@ def test_adr_names_the_scope_guard_owner_wording_row_and_link():
     assert "OPR-023" in text and "branch-scoped" in text and "scope.type" in text
     assert "BPL-082" in text and "owner approval" in text.lower()
     assert re.search(r"github\.com/EldonsLogic/Orrery/pull/\d+", text)
-    assert "OPR-028" in text
+    assert "OPR-030" in text
 
 
 STALE = "BPL" + "-070"  # the old row id; it is now the diffHash row
@@ -75,5 +75,5 @@ def test_changelog_says_it_grants_a_power():
 
 def test_guard_row_in_plan():
     plan = (C.parent / "docs" / "PLAN.md").read_text(encoding="utf-8")
-    row = next(l for l in plan.splitlines() if l.startswith("| OPR-028 "))
+    row = next(l for l in plan.splitlines() if l.startswith("| OPR-030 "))
     assert "scope.type" in row and "company" in row and "BPL-081" in row and row.rstrip().endswith("| eldon | todo |")

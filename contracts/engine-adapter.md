@@ -451,7 +451,7 @@ That the other side has shipped: each tests only against the contract, the sampl
 9. Whether `settings.set` for compliance (country, VAT number, currency, fiscal year) is ever applied by this path after go-live, or only at initial build.
 10. Engine requirements for shadow users (whether the engine needs an email-like user name) are UNVERIFIED; the adapter must generate internal names that are not personal data.
 11. Whether location elements (branches, warehouses) are engine configuration or business records.
-12. Whether adapter ids should be neutral (the example Blueprint uses the engine's name as `engineTarget.adapter`); today they are internal and stripped by the gateway.
+12. RESOLVED (Q-53, BPL-047): `change_engine` is the canonical adapter id. An adapter reports it as `adapterId`, and the example Blueprint and the sample artifacts use it in `engineTarget.adapter`, so the engine's own name never appears in an artifact (ADR-0016). The id is still internal and stripped by the gateway. `frappe` is still accepted as a legacy input alias until ADR-0086 is Accepted; an adapter stores and reports only `change_engine`.
 
 ## 17. Assumptions and unverified points
 - Engine behaviour (implicit commits on storage changes, how impersonation and site context work) is UNVERIFIED until ERP-001 and CE-SEC-005.

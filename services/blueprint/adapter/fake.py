@@ -17,7 +17,7 @@ from typing import Any, Callable
 
 from .contract import CONTRACTS, artifact_hashes, canon, response_validator, schema_urn, sha, validator_for  # noqa: F401
 
-ADAPTER_ID = "frappe"  # internal id; the sample artifacts name it in engineTarget.adapter (contract open question 12)
+ADAPTER_ID = "change_engine"  # the one canonical adapter id (Q-53, contract 16.12); never the engine's own name
 ADAPTER_VERSION = "0.1.0"
 CONTRACT_VERSIONS = ["0.1.3", "0.2.0"]  # 0.2: derived reorder and the active-key check (ADR-0072)
 ARTIFACT_SCHEMA_VERSIONS = ["0.1.0", "0.2.0"]  # 0.2.0: derived reorder steps (ADR-0072)

@@ -231,12 +231,12 @@ class NoEngineImportsTests(unittest.TestCase):
         self.flagged("eval(\"__import__('hrms')\")\n", "hrms", 1)
         self.flagged("compile('import frappe', 'x', 'exec')\n", line=1)
         self.flagged("import builtins\nbuiltins.exec('import frappe')\n", line=2)
-        for src in ("exec(code)\n", "eval(expr)\n", "compile(src, 'f', 'exec')\n", "exec(b'import os')\n",
+        for src in ("exec(code)\n", "eval(expr)\n", "exec(compile(src, 'f', 'exec'))\n", "exec(b'import os')\n",
                     "exec('import (')\n", "exec(open('x').read())\n", "x = exec\nx(s)\n"):
             code, out = run_check({"m.py": src})
             self.assertEqual(code, 1, src)
             self.assertIn("dynamic import target cannot be checked", out)
-        self.clean("exec('x = 1')\neval('1 + 2')\n")
+        self.clean("exec('x = 1')\neval('1 + 2')\ncode = compile(src, 'f', 'exec')\n")
         self.clean("import re\nre.compile('x')\n")
         self.clean("from re import compile\ncompile('x')\n")
 

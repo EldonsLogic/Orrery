@@ -8,7 +8,8 @@ Catches:
   (from .frappe import x, from . import erpnext: a vendored copy inside services/ or connectors/);
 - calls that resolve to an import API: importlib.import_module, importlib.__import__, builtins.__import__ and bare
   __import__, importlib.util and importlib.machinery loaders, runpy.*, pkgutil.resolve_name, get_loader and
-  find_loader, and exec, eval and compile (a constant source string is parsed and checked; anything else is dynamic).
+  find_loader, and exec, eval and compile (a constant source string is parsed and checked; anything else is dynamic,
+  except compile, which only builds a code object: whatever executes it is flagged on its own).
   An API is resolved through import bindings, star imports from importlib, builtins, runpy and pkgutil, aliases by
   assignment (im = importlib.import_module, also through other names, tuples, := and class or instance attributes),
   getattr(<import module>, 'name'), __builtins__['__import__'], builtins.__dict__[...] and vars(builtins)[...].
@@ -348,6 +349,8 @@ def check_call(node, api, kind, scopes, depth=0):
     if kind == "exec":
         src = node.args[0] if node.args else kw.get("source")
         text = evaluate(src, scopes) if src is not None else DYNAMIC
+        if api == "builtins.compile" and text is DYNAMIC:
+            return None  # compile alone runs nothing; exec, eval and loaders of its result are flagged themselves
         if text is DYNAMIC or depth > 3:
             return ("dynamic", None)
         try:

@@ -125,3 +125,71 @@ def test_stored_general_first_schedule_is_held_not_run():
     w.at(5)
     out = w.advance(sid)
     assert out["schedule"]["holdReason"] == "canary_missing" and out["moved"] == []
+
+
+# --- Eldon's re-check of #527 (High): general never starts unless a canary tenant was moved --------------------
+def _reassign_canary_to_general(w):
+    for r in w.registry.rows:
+        if r["countryCode"] == "SA" and r["cohort"] == "canary":
+            r["cohort"] = "general"
+
+
+def test_general_does_not_run_when_canary_moves_failed_and_the_tenants_left_the_cohort():
+    w = World()
+    sid = w.create()["schedule"]["id"]
+    w.at(1.5)
+    w.mover.fail = {"tenant-c1", "tenant-c2"}
+    assert w.advance(sid)["schedule"]["holdReason"] == "move_failed"
+    _reassign_canary_to_general(w)  # the failed canary tenants now sit in general
+    w.mover.fail = set()
+    w.release(sid)
+    w.at(5)
+    out = w.advance(sid)
+    assert out["schedule"]["state"] == "held" and out["moved"] == []
+    assert not any(c["tenantId"] in ("tenant-g1", "tenant-g2") for c in w.mover.calls)
+
+
+def test_general_does_not_run_when_canary_moves_failed_and_the_tenants_were_removed():
+    w = World()
+    sid = w.create()["schedule"]["id"]
+    w.at(1.5)
+    w.mover.fail = {"tenant-c1", "tenant-c2"}
+    assert w.advance(sid)["schedule"]["holdReason"] == "move_failed"
+    _no_canary_rows(w)
+    w.release(sid)
+    w.at(5)
+    out = w.advance(sid)
+    assert out["schedule"]["state"] == "held" and out["moved"] == []
+    assert not any(c["tenantId"] in ("tenant-g1", "tenant-g2") for c in w.mover.calls)
+
+
+def test_general_does_not_run_when_every_canary_tenant_was_already_on_the_target():
+    w = World()
+    sid = w.create()["schedule"]["id"]
+    w.mover.pins.update({"tenant-c1": "0.3.0", "tenant-c2": "0.3.0"})  # `current`: nothing was tested
+    w.at(1.5)
+    w.advance(sid)
+    w.at(5)
+    out = w.advance(sid)
+    assert out["schedule"]["state"] == "held" and out["schedule"]["holdReason"] == "canary_untested"
+    assert out["moved"] == [] and not any(c["tenantId"] in ("tenant-g1", "tenant-g2") for c in w.mover.calls)
+
+
+def test_general_runs_when_one_canary_tenant_moved_and_the_other_was_already_current():
+    w = World()
+    sid = w.create()["schedule"]["id"]
+    w.mover.pins["tenant-c2"] = "0.3.0"
+    w.at(1.5)
+    w.advance(sid)
+    w.at(5)
+    out = w.advance(sid)
+    assert out["schedule"]["state"] == "scheduled" and out["moved"] == ["tenant-g1", "tenant-g2"]
+
+
+def test_general_runs_after_every_canary_tenant_moved():
+    w = World()
+    sid = w.create()["schedule"]["id"]
+    w.at(1.5)
+    assert w.advance(sid)["moved"] == ["tenant-c1", "tenant-c2"]
+    w.at(5)
+    assert w.advance(sid)["moved"] == ["tenant-g1", "tenant-g2"]

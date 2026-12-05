@@ -15,8 +15,8 @@ approves (a statement digest) and is single use. A target whose publish id has a
 cohort (ADR-0071 section 4, Q-657); every other schedule names canary, then general (CMP-059, Q-761). Audit entries
 of tenant moves go to the platform security stream only; this port never writes a tenant audit. Pins are written
 only by the registry's pin mover (CMP-047, `check_upgrade`); this module never writes a pin, a registry row or
-the floor. Design: ADR-0071 section 3.2 (Proposed) and contracts/country-pack-store.md assumption 14 of CMP-047 (check_upgrade); the scheduling rules
-themselves still need their own ADR (open, see README)."""
+the floor. Design: ADR-0071 section 3.2 (Proposed) and contracts/country-pack-store.md assumption 14 of
+CMP-047 (check_upgrade); the scheduling rules themselves still need their own ADR (open, see README)."""
 from __future__ import annotations
 
 import copy
@@ -424,6 +424,8 @@ class UpgradeScheduler:
                     return self._auto_hold(s, request_id, actor, "canary_empty", ids)  # nobody was upgraded first
                 if pending:  # a closed window is not reopened; roll-back or a new schedule is the way out
                     return self._auto_hold(s, request_id, actor, "cohort_incomplete", ids)
+                if c["cohort"] == "canary" and not self._canary_tested(s):
+                    return self._auto_hold(s, request_id, actor, "canary_untested", ids)  # nothing was moved first
                 continue
             for tenant in pending[:self.batch]:
                 failed = self._move(s, request_id, actor, tenant, c["cohort"], ids, moved)
@@ -432,6 +434,14 @@ class UpgradeScheduler:
             return None
         ids.append(self._transition(s, request_id, actor, "completed", "complete"))
         return None
+
+    @staticmethod
+    def _canary_tested(s) -> bool:
+        """`general` may start only when every canary roster tenant is done and at least one was moved by this
+        schedule (ADR-0093 section 2). A tenant already on the target (`current`) tested nothing."""
+        tenants = s["rosters"]["canary"]["tenants"]
+        statuses = [s["moves"].get(t, {}).get("status") for t in tenants]
+        return bool(tenants) and all(x in DONE for x in statuses) and "moved" in statuses
 
     def _cohort_pending(self, s, request_id, actor, cohort, tenants, *, closed, ids) -> list:
         """While the window is open, every tenant seen in the cohort joins its roster. The first advance after the

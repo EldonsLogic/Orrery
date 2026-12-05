@@ -31,3 +31,10 @@ Opus review (rigid-adjacent, Tier 3 package); merge after #503 and #520; set CMP
 - Medium 2 (no soak): `MIN_CANARY_SECONDS` (3600) and `MIN_CANARY_GAP_SECONDS` (1800), checked in `_cohorts`. THE VALUES ARE PLACEHOLDERS; Eldon decides the real minimum (open question to record with the ADR-0093 amendment; `docs/open-questions.md` is outside this PR's files).
 - Not decided here: whether a market with no canary tenant may ever be upgraded (needs an explicit audited waiver; refused for now).
 - Tests: 6 new (empty canary at create, empty roster at advance, no canary moved, 1-second canary, no gap, stored general-first); one existing guards test moved its windows to respect the minimum. 110 passed, 1 skipped.
+
+## Fix round: Eldon's re-check of #527 at d8553dab (fix-f)
+- Merged `cmp-053-adr-upgrade-scheduling` (conflicts in PLAN.md and the README resolved: its CMP-054 text, this PR's CMP-059 text and canary README text, its `registry_mismatch` sentence).
+- High (general with no canary moved): at canary close `advance` now holds `canary_untested` unless every canary roster tenant is done and at least one was `moved` by this schedule. The two probe paths (failed canary moves then tenants reassigned or removed, then release) already held `registry_mismatch` after the merge; tests added for both. New tests: all canary tenants already `current` holds; one moved plus one current runs; all moved runs.
+- Decision 2 (`current` canary): implemented the fail-closed rule "at least one moved". Eldon to confirm; ADR-0093 amendment and the real minimum/gap values are still his call.
+- Nit: scheduler.py line 18 wrapped. Low (stored schedule not re-checked for minimum length and gap at advance) left open.
+- 610 control-plane tests pass; check_docs, repo hygiene and plan independence OK.

@@ -12,7 +12,7 @@ Principle 1: Build on open source; record every licence. Every adopted open-sour
 | **Frappe Framework** | [github.com/frappe/frappe](https://github.com/frappe/frappe) | 15.126.0 | MIT | Core web framework, DocType metadata, Desk, ORM, MariaDB abstraction, auth, RBAC, REST APIs, background worker jobs. | Permissive; no copyleft restrictions. Modified or configured freely. |
 | **ERPNext** | [github.com/frappe/erpnext](https://github.com/frappe/erpnext) | 15.124.5 | GNU GPL v3.0 | Foundational enterprise ERP modules (Accounts, Selling, Buying, Stock, HR, Manufacturing). | SaaS-only runtime behind platform gateway (ADR-0002). Never distributed as client software or binaries. Invisible to end customers (ADR-0016). |
 | **Change engine module** | `apps/engine/change_engine/` (adapted from partner prototype) | 0.1.0 | Proprietary / Founder contribution | Deterministic configuration change engine: safety guardrails, DDL plan inspection gate, 6-stage deploy with advisory lock, rollback, and runtime policy engine. | Adapted from partner prototype (commit `f0ce226dd8d050fbc947caf50657e651e01792b8`). IP assignment to be formalized under LEG-001/LEG-002. Runs as an engine app. |
-| **Frappe HRMS** | [github.com/frappe/hrms](https://github.com/frappe/hrms) | 15.64.8 | GNU GPL v3.0 | Payroll and HR skeleton only for regional compliance. | SaaS-only runtime behind platform gateway (ADR-0002). Pinned for G1 dev bench under ERP-001. |
+| **Frappe HRMS** | [github.com/frappe/hrms](https://github.com/frappe/hrms) | 15.64.8 | GNU GPL v3.0 | HR skeleton now; proposed employee master (records, documents, leave, attendance, expenses) under ADR-0076 item 8. Payroll calculation stays in our own service (ADR-0080). | SaaS-only runtime behind platform gateway (ADR-0002). Pinned for G1 dev bench under ERP-001. No HRMS function is used in production until ADR-0074 is accepted by both founders, counsel's narrow check is done and ERP-038 passes. Sandbox exception: once the first two hold, the ERP-038 bench run may exercise HRMS functions in its pinned sandbox, which is how the third check can pass (ADR-0076 item 8, Proposed). |
 | **ERPGulf ZATCA app** | [github.com/ERPGulf/zatca_erpgulf](https://github.com/ERPGulf/zatca_erpgulf) (accessed 2026-11-14) | v3.0.1 (draft evaluation; tag commit `d906ba7`) | MIT | Saudi ZATCA Phase 2 e-invoicing integration. | Early draft evaluation in CMP-002 ([docs/compliance/zatca-erpgulf-evaluation.md](../compliance/zatca-erpgulf-evaluation.md)). Upstream MIT licence and checked direct/runtime deps confirmed (accessed 2026-11-14); transitive tree UNVERIFIED. PROPOSED wrapper/vendoring without Desk UI (ADR-0016) requires an ADR and, if vendored, a dedicated PR with `PROVENANCE.md`. |
 | **psycopg2** (`psycopg2-binary`) | [github.com/psycopg/psycopg2](https://github.com/psycopg/psycopg2) (LICENSE and PyPI metadata read 2026-11-27) | 2.9.x (Frappe v15.126.0 pins `psycopg2-binary~=2.9.1`; PyPI latest 2.9.13) | LGPL-3.0-or-later with a special OpenSSL linking exception (LICENSE file); optional BSD-style licence for a few adapter files. PyPI says "LGPL with exceptions"; GitHub's API reports NOASSERTION. | PostgreSQL driver pulled in by the Frappe Framework as a dependency; not used by our own services. | Unmodified library, imported dynamically, inside the engine image only; the image is never conveyed (ADR-0002), so no LGPL conveying duty arises (INFERENCE, [docs/research/gpl-saas-boundary.md](../research/gpl-saas-boundary.md)). Conveying the image would trigger the LGPL (text, source, relinking) and needs a re-check of the bundled libpq and OpenSSL. Not for use in distributed clients. The scanner reports NOASSERTION, so the build allowlist needs an explicit entry. |
 
@@ -80,6 +80,7 @@ npm completeness: the `pnpm licenses list --json` report is checked against `web
 | isaacs | `@isaacs/*` | `BlueOak-1.0.0` | Build and lint tooling in `web/` | Permissive, notice-only; not shipped to browsers. |
 | argparse (npm) | `argparse` | `Python-2.0` (PSF) | ESLint's YAML loader in `web/` | Permissive; dev tooling only. |
 | caniuse-lite | `caniuse-lite` | `CC-BY-4.0` | Browser-support data read at build time | Data with attribution only; not shipped. |
+| csstools-color-helpers | `@csstools/color-helpers` | `MIT-0` | Transitive dependency of `jsdom` (web unit tests, WEB-027) | MIT-0 is MIT without the attribution condition, so it is more permissive than MIT; dev and test tooling only, not shipped. |
 
 ### 1e. Python packages recorded for the licence scanner (QA-027)
 
@@ -104,9 +105,20 @@ One row per package named in `scripts/licence_policy.json` (`python`), checked b
 
 ## 2. Forbidden components
 
-| Component | Upstream / source | Licence | Status | Reason |
+Never installed in the engine image, vendored, or used as a base. AGPL-3.0 section 13 ([licence text, upstream copy](https://raw.githubusercontent.com/frappe/crm/develop/LICENSE), accessed 2026-12-02) requires offering source to every user who interacts with a modified version over a network, which conflicts with our SaaS architecture, the invisible engine (ADR-0016) and our proprietary services (ADR-0080). Source for the list: `docs/research/gpl-saas-boundary.md` rule 7 (branch `leg-006-gpl-saas-research`). Each licence was re-checked with the GitHub licence API (`https://api.github.com/repos/<owner>/<repo>/license`) on the access date shown; all ten returned `AGPL-3.0`, so none is UNVERIFIED.
+
+| App | Licence | SPDX | Source (licence file) | Accessed |
 |---|---|---|---|---|
-| **Lavaloon ZATCA app** | Upstream Frappe marketplace | GNU AGPL v3.0 | Rejected / Forbidden | AGPL-3.0 network copyleft conflicts with our SaaS architecture and proprietary service boundary. |
+| **Frappe CRM** | GNU Affero GPL v3.0 | AGPL-3.0 | [github.com/frappe/crm](https://github.com/frappe/crm/blob/develop/LICENSE) | 2026-11-27 |
+| **Frappe Helpdesk** | GNU Affero GPL v3.0 | AGPL-3.0 | [github.com/frappe/helpdesk](https://github.com/frappe/helpdesk/blob/develop/LICENSE) | 2026-11-27 |
+| **Frappe Insights** | GNU Affero GPL v3.0 | AGPL-3.0 | [github.com/frappe/insights](https://github.com/frappe/insights/blob/develop/license.txt) | 2026-11-27 |
+| **Frappe Gameplan** | GNU Affero GPL v3.0 | AGPL-3.0 | [github.com/frappe/gameplan](https://github.com/frappe/gameplan/blob/develop/LICENSE) | 2026-11-27 |
+| **Frappe LMS** | GNU Affero GPL v3.0 | AGPL-3.0 | [github.com/frappe/lms](https://github.com/frappe/lms/blob/develop/license.txt) | 2026-11-27 |
+| **Frappe Drive** | GNU Affero GPL v3.0 | AGPL-3.0 | [github.com/frappe/drive](https://github.com/frappe/drive/blob/develop/LICENSE) | 2026-11-27 |
+| **Frappe Print Designer** | GNU Affero GPL v3.0 | AGPL-3.0 | [github.com/frappe/print_designer](https://github.com/frappe/print_designer/blob/develop/license.txt) | 2026-11-27 |
+| **Frappe Books** | GNU Affero GPL v3.0 | AGPL-3.0 | [github.com/frappe/books](https://github.com/frappe/books/blob/master/LICENSE) | 2026-11-27 |
+| **Frappe Press (the code behind Frappe Cloud)** | GNU Affero GPL v3.0 | AGPL-3.0 | [github.com/frappe/press](https://github.com/frappe/press/blob/develop/license.txt) | 2026-11-27 |
+| **lavaloon ZATCA app (`ksa_compliance`)** | GNU Affero GPL v3.0 | AGPL-3.0 | [github.com/lavaloon-eg/ksa_compliance](https://github.com/lavaloon-eg/ksa_compliance/blob/master/LICENSE) | 2026-11-27 |
 
 ## 3. Infrastructure base containers
 
@@ -131,3 +143,6 @@ accessed 2026-11-19. No source is copied into this repository.
 1. Version pins are tested in `infra/dev/docker` (ERP-001) before promotion to production.
 2. Any newly adopted Frappe app or Python/Node library must be added to this register before merging to `main`.
 3. GPL boundaries: for SaaS-only delivery they are answered by [gpl-saas-boundary.md](../research/gpl-saas-boundary.md) plus counsel's written answer on [ADR-0074](../decisions/ADR-0074-gpl-boundary-research-and-narrow-counsel.md) uncertainties 3 to 6 (LEG-006), with its rules enforced. ADR-0074 rule 7 makes this register the allowlist for apps, pip and npm packages and container images, beside a blocklist (AGPL, unknown licences), checked by QA-027 and QA-028. Counsel reviews before anything that conveys a copy (LEG-017).
+4. Re-check licences at every engine bump: re-read the licence files of Frappe, ERPNext, HRMS and every added app with the GitHub licence API, and record the date here. A move of any of them to AGPL blocks the bump until a new ADR decides. The Frappe apps in section 2 are already AGPL (GitHub licence API, accessed 2026-11-27).
+
+WEB-027 test dependency: `jsdom` 26.1.0, MIT, pinned in `web/package.json` devDependencies. Source and licence: [npm package metadata](https://registry.npmjs.org/jsdom/26.1.0) and [github.com/jsdom/jsdom](https://github.com/jsdom/jsdom/blob/main/LICENSE.txt), accessed 2026-12-04. Boundary: unit tests only (it renders components in Vitest); never imported by app code and not shipped to browsers. Its transitive `@csstools/color-helpers` is recorded in section 1d. No source is copied into this repository.

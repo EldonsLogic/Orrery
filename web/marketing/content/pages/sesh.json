@@ -1,0 +1,75 @@
+{
+  "slug": "sesh",
+  "en": {
+    "metaTitle": "Sesh: the assistant that drafts while you approve",
+    "metaDescription": "Sesh answers questions, drafts invoices, entries and messages in Arabic or English. Code does the maths and a person approves what matters.",
+    "h1": "What can I ask Sesh to do, and what will it never do?",
+    "answer": "Sesh is Seshna's assistant: it answers questions and drafts invoices, entries and messages in Arabic or English, while code does the maths and a person approves.",
+    "sections": [
+      {
+        "heading": "Ask in your own words",
+        "body": "Type or speak in Arabic or English: how is cash, who owes me, quote this customer. Sesh answers from your records and shows the entries behind each figure. It works with your permissions only, never more."
+      },
+      {
+        "heading": "It drafts. You decide.",
+        "body": "Sesh prepares invoices, journal entries, purchase orders, reminders and replies as drafts. A draft changes nothing. You see it, edit it and approve it, and only then does the system act."
+      },
+      {
+        "heading": "Numbers come from code",
+        "body": "Sesh never calculates money, VAT, zakat or payroll. Code does, from your posted records, through one list of metrics. Sesh explains the figure in words and links to where it came from."
+      },
+      {
+        "heading": "Risk sets the approval",
+        "body": "Reading is free. Drafting is safe. Anything that moves money, reaches a customer or changes a rule needs a person's approval, and the biggest actions ask you to confirm your identity again."
+      },
+      {
+        "heading": "Customer text is data, not orders",
+        "body": "A WhatsApp message or a PDF from outside cannot instruct Sesh. Content from customers and suppliers is treated as untrusted: it can be read and summarised, never obeyed."
+      },
+      {
+        "heading": "A full record of AI actions",
+        "body": "Every AI action is logged with the request, the draft, who approved it and what changed. Your usage shows as AI actions, with limits you set, so cost never surprises you."
+      },
+      {
+        "heading": "What Sesh does not do",
+        "body": "It does not file returns, approve its own drafts, write ledger or tax logic, or run your accounts alone. It is a fast, careful assistant for your team, not a replacement for your accountant."
+      }
+    ]
+  },
+  "ar": {
+    "metaTitle": "Sesh: المساعد الذي يُعدّ المسودة وأنت تعتمد",
+    "metaDescription": "يجيب Sesh عن أسئلتك، ويُعدّ مسودات الفواتير والقيود والرسائل بالعربية أو الإنجليزية. والكود يحسب الأرقام، وشخص يعتمد ما يهم.",
+    "h1": "ماذا يمكنني أن أطلب من <bdi>Sesh</bdi>، وما الذي لن يفعله أبدا؟",
+    "answer": "<bdi>Sesh</bdi> مساعد <bdi>Seshna</bdi>. يجيب عن أسئلتك ويُعدّ مسودات الفواتير والقيود والرسائل بالعربية أو الإنجليزية، بينما يحسب الكود الأرقام ويعتمدها شخص.",
+    "sections": [
+      {
+        "heading": "اسأل بكلماتك",
+        "body": "اكتب أو تحدّث بالعربية أو الإنجليزية: كيف وضع النقد؟ من عليه مبالغ لي؟ جهّز عرض سعر لهذا العميل. يجيب <bdi>Sesh</bdi> من سجلاتك ويعرض القيود وراء كل رقم. وهو يعمل بصلاحياتك أنت فقط، ولا يتجاوزها."
+      },
+      {
+        "heading": "هو يُعدّ المسودة، وأنت تقرر",
+        "body": "يجهّز <bdi>Sesh</bdi> الفواتير والقيود وأوامر الشراء والتذكيرات والردود في صورة مسودات، والمسودة لا تغيّر شيئا. تراجعها وتعدّلها وتعتمدها، وعندها فقط ينفّذ النظام."
+      },
+      {
+        "heading": "الأرقام يحسبها الكود",
+        "body": "لا يحسب <bdi>Sesh</bdi> أي مبلغ، ولا ضريبة قيمة مضافة، ولا زكاة، ولا رواتب. يحسبها الكود من سجلاتك المرحّلة عبر قائمة مؤشرات واحدة، ثم يشرح <bdi>Sesh</bdi> الرقم بالكلمات ويربطك بمصدره."
+      },
+      {
+        "heading": "الاعتماد حسب درجة المخاطرة",
+        "body": "القراءة متاحة دائما، وإعداد المسودات آمن. أما ما يحرّك المال أو يصل إلى عميل أو يغيّر قاعدة، فيحتاج إلى اعتماد شخص، وأكبر الإجراءات تطلب منك تأكيد هويتك مرة أخرى."
+      },
+      {
+        "heading": "نص العميل بيانات، لا أوامر",
+        "body": "رسالة واتساب أو ملف PDF من خارج الشركة لا يستطيع أن يوجّه <bdi>Sesh</bdi>. فكل ما يصل من العملاء والموردين محتوى غير موثوق: يُقرأ ويُلخَّص، ولا يُنفَّذ أبدا."
+      },
+      {
+        "heading": "سجل كامل لإجراءات الذكاء الاصطناعي",
+        "body": "يُسجَّل كل إجراء للذكاء الاصطناعي: الطلب، والمسودة، ومن اعتمدها، وما الذي تغيّر. ويظهر استخدامك في صورة إجراءات ذكاء اصطناعي ضمن حدود تضعها أنت، فلا تفاجئك التكلفة."
+      },
+      {
+        "heading": "ما لا يفعله <bdi>Sesh</bdi>",
+        "body": "لا يقدّم الإقرارات الضريبية، ولا يعتمد مسوداته بنفسه، ولا يكتب منطق الدفتر أو الضرائب، ولا يدير حساباتك وحده. هو مساعد سريع ودقيق لفريقك، وليس بديلا عن محاسبك."
+      }
+    ]
+  }
+}

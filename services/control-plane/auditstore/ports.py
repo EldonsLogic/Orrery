@@ -125,7 +125,10 @@ def canonical_payload(payload: object) -> str:
     """Canonical JSON text of a payload, or `AuditInputError`."""
     if not isinstance(payload, Mapping):
         raise AuditInputError("payload must be a mapping")
-    payload = dict(payload)
+    try:
+        payload = dict(payload)  # a hostile Mapping may raise anything here; refuse it as input
+    except Exception as err:
+        raise AuditInputError("payload cannot be read as a mapping") from err
     _check_json(payload)
     try:
         text = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
@@ -164,7 +167,7 @@ def verify_chain(tenant_id: str, events: Sequence[AuditEvent], head: Optional[tu
             raise AuditIntegrityError(f"malformed hash at seq {expected_seq}")
         try:
             body_ok = canonical_payload(json.loads(ev.payload_json)) == ev.payload_json
-        except (AuditInputError, ValueError, TypeError):
+        except (AuditInputError, ValueError, TypeError, RecursionError):  # stored rows are untrusted
             body_ok = False
         if not body_ok or event_hash(tenant_id, ev.seq, ev.prev_hash, ev.payload_json) != ev.event_hash:
             raise AuditIntegrityError(f"content does not match its hash at seq {expected_seq}")

@@ -13,6 +13,7 @@ import copy
 import hashlib
 import json
 import re
+import unicodedata
 from datetime import datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -36,7 +37,7 @@ FAULTS = {"lose_response", "drop_request", "commit_unknown", "fail_unknown", "pe
           "slow_commit", "grace_elapsed", "clock_advance"}
 PARKED = {"pending_unknown", "slow_commit"}   # the reference parks only attempts that touch no stock
 MAX_HOLD = timedelta(hours=24)                # section 5: proposed maximum stock hold, UNVERIFIED
-ENGINE_NAMES = re.compile("|".join(VECTORS["forbiddenInErrors"]), re.I)
+ENGINE_NAMES = re.compile("|".join(VECTORS["forbiddenInResponses"]), re.I)
 DETAILS_KEYS = set(VECTORS["detailsKeys"])
 MINOR_UNITS = VECTORS["minorUnits"]          # section 5: ISO 4217 minor-unit digits per currency
 ENVELOPE = Draft202012Validator({
@@ -206,8 +207,8 @@ class TenantEngine:
         return {"ok": True, "result": result, "auditId": self._id("aud"), "replayed": replayed}
 
     @staticmethod
-    def natural(op, inp):
-        return {"reserve_stock": lambda: ("hold", inp["holdRef"]),
+    def natural(op, inp, service=None):
+        return {"reserve_stock": lambda: ("hold", service, inp["holdRef"]),  # per calling service (section 5)
                 "release_stock": lambda: ("release", inp["reservationId"]),
                 "import_bank_statement": lambda: ("statement", inp["idempotencyKey"]),  # per attempt; lines are the natural keys
                 "submit_approved_invoice": lambda: ("invoice", inp["invoiceRef"]),
@@ -236,7 +237,7 @@ class TenantEngine:
                 return self._err("permission_denied")
         if not REQUEST.is_valid(req) or not self._calendar_ok(inp):  # only now is the input read
             return self._err("invalid_request", params=self._bad_field(req, inp))
-        bad = self._bad_amount(op, inp)
+        bad = self._bad_amount(op, inp) or self._bad_text(inp)
         if bad:
             return self._err("invalid_request", params={"field": bad})
         if inject == "late_commit":
@@ -264,6 +265,17 @@ class TenantEngine:
         held = set(self.assigned.get(who["id"], []))
         claimed = set(who.get("roleIds", []))
         return bool(claimed) and claimed <= held and any(target in self.roles.get(r, []) for r in claimed)
+
+    @staticmethod
+    def _bad_text(inp):
+        """Section 5: untrusted text holds no Unicode format (Cf) character, Unicode tag characters
+        (U+E0000 to U+E007F) included; the schema already refuses the listed controls, bidi marks and separators."""
+        fields = [(f"/lines/{i}/description", ln.get("description", "")) for i, ln in enumerate(inp.get("lines", []))]
+        fields.append(("/note", inp.get("note", "")))
+        for ptr, text in fields:
+            if any(unicodedata.category(c) == "Cf" for c in text):
+                return ptr
+        return None
 
     @staticmethod
     def _bad_amount(op, inp):
@@ -394,7 +406,7 @@ class TenantEngine:
         refs = [ln["lineRef"] for ln in inp.get("lines", []) if "lineRef" in ln]
         if len(refs) != len(set(refs)):
             return self._err("invalid_request")
-        nat = self.natural(op, inp)
+        nat = self.natural(op, inp, self.svc)
         line_keys = {("line", inp["bankAccountRef"], ln["bankTransactionId"]) for ln in inp["lines"]} \
             if op == "import_bank_statement" else set()
         if nat in self.locked or line_keys & set(self.locked):
@@ -537,15 +549,15 @@ class TenantEngine:
             cur, items, refs = self.accounts[inp["bankAccountRef"]], [], []
             for ln in inp["lines"]:
                 lk = (inp["bankAccountRef"], ln["bankTransactionId"])
-                if ln["currency"] != cur:
-                    items.append({"lineRef": ln["lineRef"], "status": "rejected", "reason": "currency_mismatch"})
-                elif lk in self.statement_lines:
+                if lk in self.statement_lines:  # a known line first, so a changed currency is a conflict (section 5)
                     amount, currency, first = self.statement_lines[lk]
                     mismatch = [f for f, same in (("amount", Decimal(ln["amount"]) == amount),
                                                   ("currency", ln["currency"] == currency)) if not same]
                     items.append({"lineRef": ln["lineRef"], "status": "conflict", "reason": "figures_differ",
                                   "effectRef": first, "mismatch": mismatch} if mismatch
                                  else {"lineRef": ln["lineRef"], "status": "duplicate"})
+                elif ln["currency"] != cur:
+                    items.append({"lineRef": ln["lineRef"], "status": "rejected", "reason": "currency_mismatch"})
                 else:
                     ref = self._id("bsl")
                     self.statement_lines[lk] = (Decimal(ln["amount"]), ln["currency"], ref)
@@ -637,11 +649,11 @@ def test_vector(vec):
         errs = [e.message for e in RESPONSE.iter_errors(resp)]
         assert not errs, f"{vec['id']} step {i} response invalid: {errs}"
         _subset(exp, resp, f"{vec['id']}[{i}]")
+        assert not [t for t in _strings(resp) if ENGINE_NAMES.search(t)], "a response string names the engine (section 8)"
         if not resp["ok"]:
             err = resp["error"]
             assert err["retryable"] == (err["code"] in RETRYABLE)
             assert err["messageKey"] == f"bo.error.{err['code']}"
-            assert not [t for t in _strings(err) if ENGINE_NAMES.search(t)], "an error string or detail names the engine"
             assert set(err.get("details", {})) <= DETAILS_KEYS, "details holds only the documented keys"
             if err["code"] == "tenant_not_served":
                 assert eng.security_log, "an unserved tenant is logged on the engine side's security log"
@@ -686,6 +698,17 @@ def test_permission_table_in_doc_matches_the_vector_file():
             expected = set().union(*writes.values()) | always if services.startswith("a service allowed") else always
             assert set(perm[op]["services"]) == expected, f"{op}: services differ between doc and vectors"
         assert ("approvalId" in approval) == (op in ("submit_approved_invoice", "post_payroll_journal")), f"{op}: approval column"
+
+
+def test_schema_refuses_separators_in_text_and_raw_principal_ids():
+    text = re.compile(SCHEMA["$defs"]["externalText"]["not"]["pattern"])
+    assert text.search("a\u2028b") and text.search("a\u2029b"), "U+2028 and U+2029 split lines in logs (section 5)"
+    assert not text.search("Transfer ref 49 تحويل")
+    who = SCHEMA["$defs"]["context"]["properties"]["caller"]["properties"]["onBehalfOf"]["properties"]
+    for name in ("id", "supportGrantId"):
+        pat = re.compile(who[name]["pattern"])
+        assert pat.match("grant-fixture-1") and pat.match("usr_fixture_owner")
+        assert not pat.match("usr\u202efixture") and not pat.match("usr fixture") and not pat.match("usr\nfixture"), name
 
 
 def test_idempotency_key_is_a_ulid_or_uuid():

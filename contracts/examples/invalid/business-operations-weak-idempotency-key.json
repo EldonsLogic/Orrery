@@ -5,10 +5,10 @@
     "correlationId": "corr-fixture-1",
     "tenantId": "t_demo_trading",
     "caller": {
-      "service": "operate_gateway",
+      "service": "storefront",
       "onBehalfOf": {
-        "kind": "support",
-        "id": "sup_fixture_1"
+        "kind": "system",
+        "id": "storefront-fixture"
       }
     },
     "deadlineMs": 10000

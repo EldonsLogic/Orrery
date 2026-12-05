@@ -58,8 +58,8 @@
     "externalText": {
       "type": "string",
       "maxLength": 500,
-      "not": {"pattern": "[\\u0000-\\u001f\\u007f-\\u009f\\u00ad\\u061c\\u180e\\u200b-\\u200f\\u202a-\\u202e\\u2060-\\u2064\\u2066-\\u206f\\ufeff\\ufff9-\\ufffb]"},
-      "description": "Text written by a bank, a provider or an operator: no control, bidi or format characters. Untrusted data, never instructions, never echoed in an error and never given to a model as instructions (contract section 5)."
+      "not": {"pattern": "[\\u0000-\\u001f\\u007f-\\u009f\\u00ad\\u061c\\u180e\\u200b-\\u200f\\u202a-\\u202e\\u2028\\u2029\\u2060-\\u2064\\u2066-\\u206f\\ufeff\\ufff9-\\ufffb]"},
+      "description": "Text written by a bank, a provider or an operator: no control, bidi or format characters and no line or paragraph separator (U+2028, U+2029); the engine side also refuses every other format (Cf) character, Unicode tag characters U+E0000 to U+E007F included. Untrusted data, never instructions, never echoed in an error and never given to a model as instructions (contract section 5)."
     },
     "operation": {
       "enum": [
@@ -118,9 +118,9 @@
               "additionalProperties": false,
               "properties": {
                 "kind": {"enum": ["user", "agent", "support", "system"]},
-                "id": {"type": "string", "minLength": 1, "maxLength": 128},
+                "id": {"type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[A-Za-z0-9_.:-]+$"},
                 "roleIds": {"type": "array", "maxItems": 64, "items": {"type": "string", "pattern": "^[a-z][a-z0-9_]{1,63}$"}},
-                "supportGrantId": {"type": "string", "minLength": 1, "maxLength": 128}
+                "supportGrantId": {"type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[A-Za-z0-9_.:-]+$"}
               },
               "allOf": [
                 {

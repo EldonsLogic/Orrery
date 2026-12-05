@@ -8,10 +8,7 @@
       "service": "storefront",
       "onBehalfOf": {
         "kind": "system",
-        "id": "storefront-fixture",
-        "roleIds": [
-          "owner"
-        ]
+        "id": "storefront-fixture"
       }
     },
     "deadlineMs": 10000

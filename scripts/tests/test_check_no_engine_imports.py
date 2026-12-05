@@ -238,6 +238,8 @@ class NoEngineImportsTests(unittest.TestCase):
             "run_module": "import runpy\nrunpy.run_module('%s.raw_engine_wsgi')\n" % pkg,
             "exec of an import": "exec('import raw_engine_wsgi')\n",
             "eval of __import__": "eval(\"__import__('raw_engine_wsgi')\")\n",
+            "__import__ fromlist": "__import__('isolation', fromlist=['raw_engine_wsgi'])\n",
+            "__import__ positional fromlist": "__import__('isolation', {}, {}, ['raw_engine_wsgi'])\n",
             "star import of the parent": "from %s import *\n" % pkg,
             "star import by bare parent": "from isolation import *\n",
         }
@@ -245,6 +247,28 @@ class NoEngineImportsTests(unittest.TestCase):
             code, out = run_tree({"services/ok.py": "import os\n", "services/deep/pkg/a.py": src})
             self.assertEqual(code, 1, name)
             self.assertIn("imports exempt engine-bench file", out, name)
+
+    def test_form_feed_cannot_shift_the_pinned_line(self):
+        # advisor: str.splitlines splits on characters ast does not count, so a pin could be matched by other code
+        base = {"services/ok.py": "import os\n"}
+        pin = CHECK.EXEMPT[LOADER][0][0][3]
+        src = "import importlib\nimport importlib.util\n# \x1c\n" + "importlib.import_module(m)\n" + pin + "\n"
+        code, out = run_tree({**base, LOADER: src})
+        self.assertEqual(code, 1)
+        self.assertIn("dynamic import target", out)
+
+    def test_fifo_and_deep_nesting_fail_closed(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / "services").mkdir()
+            os.mkfifo(root / "services" / "pipe.py")
+            (root / "services" / "deep.py").write_text("x = " + "+".join(["a"] * 6000) + "\n", encoding="utf-8")
+            r = subprocess.run([sys.executable, str(SCRIPT), "--root", temp], capture_output=True, text=True,
+                               timeout=60)
+            self.assertEqual(r.returncode, 1, r.stdout)
+            self.assertNotIn("Traceback", r.stderr)
+            self.assertIn("services/pipe.py: not a regular file", r.stdout)
+            self.assertIn("services/deep.py: too deeply nested", r.stdout)
 
     def test_unrelated_imports_are_not_exempt_hits(self):
         src = "import importlib\nimport os.path\nfrom collections import *\nimportlib.import_module('json')\n"

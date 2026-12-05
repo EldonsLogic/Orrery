@@ -61,6 +61,8 @@ import argparse
 import ast
 import io
 import os
+import re
+import stat
 import sys
 import tokenize
 from collections import Counter
@@ -429,6 +431,13 @@ def check_call(node, api, kind, scopes, depth=0, targets=None):
         return ("dynamic", None)
     if targets is not None:
         targets.append((node.lineno, name.lstrip(".")))
+        if api.endswith("__import__"):  # __import__("pkg", fromlist=["module"]) reaches pkg.module
+            fl = node.args[3] if len(node.args) > 3 else kw.get("fromlist")
+            if isinstance(fl, (ast.List, ast.Tuple)):
+                for item in fl.elts:
+                    sub = evaluate(item, scopes)
+                    if isinstance(sub, str):
+                        targets.append((node.lineno, f"{name.lstrip('.')}.{sub}"))
     if kind == "import" and api == "importlib.import_module" or api == "importlib.util.resolve_name":
         pkg_node = node.args[1] if len(node.args) > 1 else kw.get("package")
         pkg = evaluate(pkg_node, scopes) if pkg_node is not None else None
@@ -609,8 +618,16 @@ def main():
             problems.append(f"{rel}: symlink refused; fail closed (ADR-0080, QA-033)")
             continue
         try:
+            if not stat.S_ISREG(path.lstat().st_mode):  # a FIFO or device would block or lie
+                problems.append(f"{rel}: not a regular file; fail closed (ADR-0080, QA-033)")
+                continue
             data = path.read_bytes()
             tree = ast.parse(data, filename=str(path))
+            hits = hits_in(tree, comments_by_line(data))
+            exempt_hits = [] if rel in EXEMPT else exempt_import(tree, rel)
+        except (RecursionError, MemoryError):
+            problems.append(f"{rel}: too deeply nested to check; fail closed (ADR-0080, QA-033)")
+            continue
         except OSError as e:
             problems.append(f"{rel}: cannot read file ({e.__class__.__name__}); fail closed (ADR-0080, QA-033)")
             continue
@@ -618,12 +635,12 @@ def main():
             line = (getattr(e, "lineno", None) or 1) if isinstance(e, SyntaxError) else 1
             problems.append(f"{rel}:{line}: cannot parse ({e.__class__.__name__}); fail closed (ADR-0080)")
             continue
-        lines = data.decode("utf-8", errors="replace").splitlines()
+        lines = re.split(r"\r\n|\r|\n", data.decode("utf-8", errors="replace"))  # the lines ast counts
         pins = Counter(tuple(p) for p in EXEMPT[rel][0]) if rel in EXEMPT else Counter()
-        for line, mod in ([] if rel in EXEMPT else exempt_import(tree, rel)):  # exempt files run in the bench
+        for line, mod in exempt_hits:  # exempt files run in the bench and are not checked
             problems.append(f"{rel}:{line}: imports exempt engine-bench file {mod}; product code must not "
                             "re-export the engine (ADR-0080)")
-        for line, end, _col, kind, name, api in sorted(hits_in(tree, comments_by_line(data))):
+        for line, end, _col, kind, name, api in sorted(hits):
             text = " ".join(x.strip() for x in lines[line - 1:end])
             ident = (kind, name, api, text)
             if pins[ident] > 0:

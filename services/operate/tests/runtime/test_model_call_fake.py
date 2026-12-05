@@ -72,7 +72,7 @@ def conv(trust="user", role="user", turn=2, text="hi", **kw):
 def test_examples_validate_and_fake_reply_matches_schema():
     for f in sorted((CONTRACTS / "examples").glob("model-call-*.json")):
         valid(json.loads(f.read_text(encoding="utf-8")))
-    assert REQ["contract_version"] == SCHEMA["version"] == "0.3.0"
+    assert REQ["contract_version"] == "0.3.0" and SCHEMA["version"] == "0.4.0"   # 0.4.0 accepts both
     assert REQ["blocks"][0]["content_hash"] == content_hash(P_TEXT)
     assert REQ["blocks"][1]["content_hash"] == content_hash(T_TEXT)
     p = port()
@@ -862,7 +862,6 @@ def test_q672d_no_verified_principal_records_a_security_event():
     assert q.security_events == [{"kind": "no_verified_principal", "service": None}]
 
 
-def test_redact_is_not_a_transform_in_030():
-    assert "redact" not in SCHEMA["$defs"]["conversation_block"]["properties"]["transform"]["enum"]
+def test_redact_is_not_accepted_in_a_030_request():     # PLT-041: the enum has it from 0.4.0; 0.3.0 requests still refuse it
     r = req(blocks=REQ["blocks"][:2] + [conv(transform="redact")])
     assert refused(port(), r) == ("invalid_request", "schema")

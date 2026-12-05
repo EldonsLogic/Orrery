@@ -90,6 +90,7 @@ EXPECTED = {
     "inbound-sms-meta-verification": ("enum", "verification", "MSG-001"),
     "consent-offset-time": ("pattern", "recordedAt", None),
     "consent-trailing-newline-time": ("pattern", "recordedAt", None),
+    "consent-arabic-digit-time": ("pattern", "recordedAt", None),
     "inbound-messenger-provider-signature": ("const", "verification", None),
     "status-messenger-secret-path": ("const", "verification", None),
     "agent-draft-with-approved-text": ("not", "approvedTextId", None),

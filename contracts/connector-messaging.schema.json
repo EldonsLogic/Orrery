@@ -59,7 +59,7 @@
     "verification": {"enum": ["meta_hmac_sha256", "provider_signature", "secret_path_ip_allowlist"]},
     "rawTimestamp": {"oneOf": [{"type": "string", "pattern": "^([0-9]{10}|[0-9]{13})$"}, {"type": "integer", "minimum": 1000000000000, "maximum": 9999999999999}]},
     "country": {"enum": ["SA", "AE", "EG", "QA"]},
-    "time": {"type": "string", "format": "date-time", "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,6})?Z(?!\\n)$", "description": "UTC only (Z), no trailing newline (the (?!\\n) guard is there because Python re.search lets $ match before a final newline); compared as parsed instants, never as text; format date-time is enforced when rfc3339-validator is installed (CI installs it)."},
+    "time": {"type": "string", "format": "date-time", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,6})?Z(?!\\n)$", "description": "UTC only (Z), no trailing newline (the (?!\\n) guard is there because Python re.search lets $ match before a final newline); compared as parsed instants, never as text; format date-time is enforced when rfc3339-validator is installed (CI installs it)."},
     "hash": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
     "contactRevokedBy": {"enum": ["contact_keyword", "contact_request", "provider_block"]},
     "capability": {

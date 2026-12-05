@@ -13,7 +13,7 @@ Merged origin/bpl-055-marketing-blueprint (carrying the ADR-0076 v6 rewrite) int
 - contracts/connector-email.md: ADR-0076 item 12 became item 23.
 
 ## Decisions
-- None, or link to ADR / strategy decision.
+- None.
 
 ## Tokens or cost
 Approximate, small.

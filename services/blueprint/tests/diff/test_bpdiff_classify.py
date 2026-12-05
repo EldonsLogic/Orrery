@@ -292,7 +292,7 @@ def test_email_compliance_and_template_content_changes():
     template content edits are config."""
     a = _modules_example()
     mkt = lambda b: b["modules"]["marketing"]
-    compliance = (lambda b: mkt(b)["channels"]["email"]["tracking"].update(opens=True),
+    compliance = (lambda b: mkt(b)["channels"]["email"]["tracking"].update(clicks=not mkt(b)["channels"]["email"]["tracking"]["clicks"]),
                   lambda b: mkt(b)["channels"]["email"]["sender"].update(fromLocalPart="offers"),
                   lambda b: mkt(b)["emailTemplates"][0]["variants"][0]["unsubscribe"].update(tone="accent"),
                   lambda b: mkt(b)["emailTemplates"][0]["variants"][0]["footer"].update(tone="accent"))
@@ -305,6 +305,22 @@ def test_email_compliance_and_template_content_changes():
             edit(b)
             ops = diff(a, b)["ops"]
             assert ops and {o["impact"] for o in ops} == {impact}, ops
+
+
+def test_whole_email_template_and_ab_test_arrays_are_compliance():
+    """#412 line-by-line item 32: adding, removing or replacing the whole emailTemplates array brings or drops every
+    unsubscribe and footer block, and the first abTests array may carry release preapproved_rule."""
+    a = _modules_example()
+    without = json.loads(json.dumps(a))
+    del without["modules"]["marketing"]["emailTemplates"], without["modules"]["marketing"]["abTests"]
+    del without["modules"]["marketing"]["emailBlocks"]
+    for old, new in ((without, a), (a, without)):
+        ops = [o for o in diff(old, new)["ops"] if "emailTemplates" in o["path"] or "abTests" in o["path"] and o["op"] == "add"]
+        assert ops and {o["impact"] for o in ops} == {"compliance"}, ops
+    b = json.loads(json.dumps(a))
+    b["modules"]["marketing"]["emailTemplates"] = {"not": "a list"}
+    ops = [o for o in diff(a, b)["ops"] if "emailTemplates" in o["path"]]
+    assert ops and {o["impact"] for o in ops} == {"compliance"}, ops
 
 
 def test_manufacturing_warehouse_change_is_compliance():

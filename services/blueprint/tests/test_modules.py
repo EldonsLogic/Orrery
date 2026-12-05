@@ -509,6 +509,30 @@ def test_email_channel_needs_a_dsc025_connector(connector):
     assert codes(bp) == {"BP-MOD-007"}
 
 
+@pytest.mark.parametrize("direction", ["in", None])
+def test_email_integration_must_send_out(direction):
+    """#412 line-by-line item 38: like BP-MOD-005, the email integration sends out (direction out or both)."""
+    bp = example()
+    it = next(i for i in bp["integrations"] if i["id"] == _email(bp)["integration"])
+    if direction is None:
+        it.pop("direction", None)
+    else:
+        it["direction"] = direction
+    assert "BP-MOD-007" in codes(bp)
+
+
+@pytest.mark.parametrize("block", [
+    {"type": "product", "entity": "contact", "fields": ["name"]},     # not a catalogue entity
+    {"type": "product", "entity": "item", "fields": ["no_such"]},     # field does not exist
+    {"type": "product", "entity": "no_such_entity", "fields": ["name"]},
+])
+def test_saved_email_blocks_are_checked_like_inline_ones(block):
+    """#412 line-by-line item 39: a saved emailBlocks entry gets the same BP-MOD-008 product block checks."""
+    bp = example()
+    _mkt(bp)["emailBlocks"][0]["block"] = block
+    assert "BP-MOD-008" in codes(bp)
+
+
 def test_email_integration_must_resolve():
     bp = example()
     _email(bp)["integration"] = "no_such_integration"
@@ -521,17 +545,16 @@ def test_ab_variants_must_sum_to_100():
     assert codes(bp) == {"BP-MOD-009"}
 
 
-@pytest.mark.parametrize("metric,tracking", [("opens", {"opens": False, "clicks": True}),
-                                             ("opens", {}), ("clicks", {"opens": True, "clicks": False})])
+@pytest.mark.parametrize("metric,tracking", [("clicks", {"opens": False, "clicks": False}), ("clicks", {})])
 def test_ab_winner_metric_needs_its_tracking(metric, tracking):
-    """Opens only when open tracking is on; clicks only when click tracking is on; conversions always."""
+    """Clicks only when click tracking is on; conversions always (opens is not a winner metric, Q-732)."""
     bp = example()
     _email(bp)["tracking"] = tracking
     _ab(bp)["winnerRule"]["metric"] = metric
     assert codes(bp) == {"BP-MOD-009"}
 
 
-@pytest.mark.parametrize("metric,tracking", [("opens", {"opens": True}), ("conversions", {})])
+@pytest.mark.parametrize("metric,tracking", [("clicks", {"clicks": True}), ("conversions", {})])
 def test_ab_winner_metric_with_its_tracking_passes(metric, tracking):
     bp = example()
     _email(bp)["tracking"] = tracking

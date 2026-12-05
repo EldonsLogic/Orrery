@@ -362,6 +362,17 @@ def test_tracking_text_follows_dsc025_review():
     assert SCHEMA["$defs"]["emailAbTest"]["properties"]["winnerRule"]["properties"]["metric"]["enum"] == ["clicks", "conversions"]
 
 
+def test_open_tracking_and_cross_channel_stop_wait_for_their_rows():
+    """#412 line-by-line items 6 to 8: open tracking cannot be switched on until DSC-026 builds the consent gate, and
+    the cross-channel STOP is stated as proposed (Q-725), never as an enforced rule."""
+    m = SCHEMA["$defs"]["marketingModule"]["properties"]
+    assert m["channels"]["properties"]["email"]["properties"]["tracking"]["properties"]["opens"]["const"] is False
+    consent = m["consent"]["description"]
+    assert "Proposed, not enforced yet" in consent and "Q-725" in consent
+    rule = next(r for r in SCHEMA["x-validator-rules"] if r.startswith("Marketing email"))
+    assert "winner metric opens" not in rule and "proposed, not enforced yet (Q-725)" in rule
+
+
 def test_marketing_email_follows_dsc025():
     """BPL-066: email is back in 0.9.0 on a DSC-025 connector; the engine's Email Campaign scheduler never sends."""
     props = SCHEMA["$defs"]["marketingModule"]["properties"]

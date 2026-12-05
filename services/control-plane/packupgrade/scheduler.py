@@ -414,6 +414,11 @@ class UpgradeScheduler:
                 return self._auto_hold(s, request_id, actor, "registry_mismatch", ids)
             pending = self._cohort_pending(s, request_id, actor, c["cohort"], [r["tenantId"] for r in rows],
                                            closed=now >= end, ids=ids)
+            in_rows = {r["tenantId"] for r in rows}
+            missing = sorted(t for t in s["rosters"][c["cohort"]]["tenants"]
+                             if t not in in_rows and s["moves"].get(t, {}).get("status") not in DONE)
+            if missing:  # a roster tenant that is neither done nor in the answer is never skipped silently
+                return self._auto_hold(s, request_id, actor, "registry_mismatch", ids, missingTenants=missing)
             if now >= end:
                 if c["cohort"] == "canary" and not s["rosters"]["canary"]["tenants"]:
                     return self._auto_hold(s, request_id, actor, "canary_empty", ids)  # nobody was upgraded first

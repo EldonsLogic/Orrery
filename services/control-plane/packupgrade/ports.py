@@ -38,7 +38,7 @@ class StepUpVerifier(Protocol):
         `authTime` is never trusted."""
 
     def consume(self, ref: str, subject: str, statement: str) -> bool:
-        """Bind the step-up `ref` to `statement` (a digest of the exact schedule it approves) and spend it: True the
+        """Bind the step-up `ref` to `statement` (a digest of the exact schedule it approves, or of one release or roll-back) and spend it: True the
         first time, and again for the same `statement` (a retry); False when `ref` was already spent on a different
         statement, is unknown or belongs to someone else. Atomic.
 

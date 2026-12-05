@@ -75,12 +75,43 @@ RISK = {
               "cancel": "R2", "delete": "R3", "advance": "R1", "approve": "R2", "reject": "R1",
               "cancel_draft": "R1", "reversal": "R2", **_PROTECTED},
     "stock": {"get": "R0", "list": "R0", "export": "R1", "create": "R1", "update": "R1", "submit": "R2",
-              "cancel": "R4", "delete": "R4", "advance": "R2", "approve": "R3", "reject": "R2",
+              "cancel": "R4", "delete": "R4", "advance": "R3", "approve": "R3", "reject": "R3",
               "cancel_draft": "R1", "reversal": "R4", **_PROTECTED},
     "ledger": {"get": "R0", "list": "R0", "export": "R2", "create": "R1", "update": "R1", "submit": "R3",
-               "cancel": "R4", "delete": "R4", "advance": "R3", "approve": "R3", "reject": "R2",
+               "cancel": "R4", "delete": "R4", "advance": "R3", "approve": "R3", "reject": "R3",
                "cancel_draft": "R1", "reversal": "R4", **_PROTECTED},
 }
+# Q-107 (OPR-021): cross-entity posting effects of a workflow transition are not modelled, so every transition that can
+# post (stock or ledger class, an effective ledger effect from the registry, or a posting-named transition) is at least
+# R3, except cancel_draft (a draft discard posts nothing). Decided by Eldon on 2026-12-04 (PR #467): the exception
+# stays at R1 until a reviewed evidence field for "a discard posts nothing" exists; that field and the revisit of R3
+# are plan row OPR-028. The partner's reviews ask for that evidence first; the decision is recorded, not open.
+# Reviewed posting names: a plain-entity transition whose id or target state has a word starting with one of the
+# stems below stands for a cross-entity posting (a sales order's delivery posts a delivery note) and gets the R3 floor.
+# Arabic equivalents (posting, transfer, refund, journal entry, collection, deduction). Arabic carries prefixes and
+# suffixes (للترحيل, التحويل), so these match as substrings of an Arabic word part, never as exact words.
+# Blueprint ids are ASCII snake_case (contracts/blueprint.schema.json, `id`) and the generator refuses any other
+# transition id, so no valid Blueprint reaches the Arabic lists: they protect nothing now and only matter if ids ever
+# allow Arabic. They are incomplete and not normalised. Do not count them as coverage.
+POSTING_TRANSITION_ARABIC = ("ترحيل", "تحويل", "استرداد", "قيد", "تحصيل", "خصم")
+# Arabic reversal stems (return, returned goods, reverse; إلغاء الترحيل is covered by ترحيل). Substring match as above.
+REVERSAL_ARABIC = ("إرجاع", "ارجاع", "مرتجع", "عكس")
+# Name matching is by reviewed stem (a word part that starts with one, trailing digits dropped), so inflections count:
+# shipping, payments, invoicing, payout, settlement. A false hit only raises risk.
+POSTING_STEMS = ("post", "transfer", "refund", "book", "charg", "debit", "credit", "captur", "collect", "withdraw",
+                 "deposit", "remit", "disburs", "deliver", "ship", "dispatch", "receiv", "receipt", "invoic", "bill",
+                 "pay", "paid", "settl", "consum", "issu", "fulfil")
+REVERSAL_STEMS = ("void", "revers", "refund", "return", "amend", "writeoff", "unpost", "reopen", "undo", "rollback",
+                  "creditnote", "chargeback")
+# Document nouns: a draft discard may be named after the document it discards (cancel_invoice_draft). These exact
+# words do not count against the discard exemption; every other posting or reversal word does.
+DOCUMENT_NOUNS = {"invoice", "invoices", "bill", "bills", "payment", "payments", "delivery", "deliveries", "shipment",
+                  "shipments", "receipt", "receipts"}
+# The stock and ledger classes and the registry ledger and stock flags are the only guarantee that a transition is at
+# least R3. The names are best effort for plain entities whose posting effect is not modelled: a posting move with a
+# name no stem covers still rates by the class table, so a name is never proof that a move is harmless.
+# A draft discard (cancel_draft) is exempt only when no id or target word is a posting or reversal word or phrase.
+RISK_FLOOR = "R3"
 # Single source for platform tool risk; the generator and the checker both read it.
 PLATFORM_RISK = {"report.run": "R0", "metric.query": "R0", "approval.list_mine": "R0",
                  "approval.decide": "R3", "blueprint.propose_change": "R4"}
@@ -102,8 +133,8 @@ APPROVE_PHRASES = (("sign", "off"),)
 REJECT_TOKENS = {"reject", "rejected", "decline", "declined", "deny", "denied"}
 CANCEL_TOKENS = {"cancel", "cancelled", "canceled"}
 REVERSAL_TOKENS = {"void", "voided", "reverse", "reversed", "reversal", "refund", "refunded", "return", "returned",
-                   "amend", "amended", "writeoff", "unpost", "reopen", "undo", "rollback"}
-REVERSAL_PHRASES = (("write", "off"), ("written", "off"))
+                   "amend", "amended", "writeoff", "unpost", "reopen", "undo", "rollback", "creditnote"}
+REVERSAL_PHRASES = (("write", "off"), ("written", "off"), ("roll", "back"), ("charge", "back"))
 # A state whose id has one of these tokens is a cancel-named state.
 CANCEL_STATE_TOKENS = CANCEL_TOKENS | REVERSAL_TOKENS | {"discarded", "deleted", "closed_lost"}
 # When several kinds apply, the one with the highest risk wins; ties go to the first in this order.

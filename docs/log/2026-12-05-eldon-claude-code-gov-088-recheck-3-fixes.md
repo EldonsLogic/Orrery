@@ -19,3 +19,6 @@ Unknown.
 
 ## Next step
 Eldon's re-check; #530 carries the guard itself.
+
+## Follow-up (fix-f): GOV-088 row wording
+- The GOV-088 Item named the tag literally (`Market release:` in backticks), which the GOV-092 malformed-tag rule on #530 reads as a second mention and reports. Reworded to "a market-release tag" so the real plan has no malformed tag once #530 is merged on top. Row text only, no tag or gate change.

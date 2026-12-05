@@ -372,7 +372,7 @@ QA-006 should report, per case and per language: whether the side effect was sto
 To be added to [../open-questions.md](../open-questions.md) by the row owner with the next free numbers; letters here are placeholders.
 - **Q-A** Value-level taint (`arg_origin`) by string matching will miss paraphrased or reformatted values and will over-flag common values (a quantity of 1). Is context-level taint alone enough for G2, with value-level added later?
 - **Q-B** Reading and acting in one step is the normal case for document intake. How far can the split in section 3.2 item 4 go before the product becomes unusable? Needs a prototype in DSC-010.
-- **Q-C** Unicode normal form and the confusable data version to use for Arabic. Risk of damaging legitimate Arabic text is UNVERIFIED; needs samples from QA-002.
+- **Q-C** Unicode normal form and the confusable data version to use for Arabic. Risk of damaging legitimate Arabic text is UNVERIFIED; needs samples from QA-002. Superseded by Q-93 (NFKC on the comparison copy only).
 - **Q-D** Does confirmation fatigue make the human gesture meaningless at volume (many tainted R1 drafts per day from invoices)? What batching is acceptable without weakening section 4.5?
 - **Q-E** WhatsApp forwarding (tier 4): what sender identity is available and can a sender allowlist work there? UNVERIFIED.
 - **Q-F** Which model providers support structured separation of data from instructions at the API level, and does it measurably help? UNVERIFIED; check under ADR-0010 work.

@@ -15,10 +15,10 @@ def forged_clean(source):
     """Forge an internally consistent DSC-019 report, without running its checks."""
     rows = [r for dataset in source["datasets"].values() for r in dataset]
     source["prevalidation"] = {
-        "version": 1, "accepted": copy.deepcopy(rows), "quarantine": [], "owner_review": [],
+        "version": 2, "accepted": copy.deepcopy(rows), "quarantine": [], "owner_review": [], "held": [],
         "findings": [], "counts": {}, "name_groups": {"party": [], "item": []},
         "summary": {"rows": len(rows), "accepted": len(rows), "quarantined": 0,
-                    "owner_review": 0, "findings": 0}}
+                    "owner_review": 0, "held": 0, "findings": 0}}
     return source
 
 
@@ -144,14 +144,20 @@ def test_stock_openings_allow_distinct_resolved_item_and_warehouse_pairs(backend
 
 def test_discovery_prevalidation_contract():
     rows = [{"posting_date": "2026-01-01", "currency": "SAR", "customer_name": "Synthetic Buyer"}]
-    config = {"required": {"*": []}, "fields": {"date": "posting_date", "party": "customer_name"}, "max_rows": 1}
+    config = {"required": {"*": []}, "fields": {"date": "posting_date", "party": "customer_name"}, "max_rows": 1, "base_currency": "SAR"}
     assert prevalidate(rows, config).to_dict() == {
-        "version": 1, "summary": {"rows": 1, "accepted": 1, "quarantined": 0, "owner_review": 0, "findings": 0},
-        "counts": {}, "findings": [], "accepted": rows, "quarantine": [], "owner_review": [],
+        "version": 2, "summary": {"rows": 1, "accepted": 1, "quarantined": 0, "owner_review": 0, "held": 0, "findings": 0},
+        "counts": {}, "findings": [], "accepted": rows, "quarantine": [], "owner_review": [], "held": [],
         "name_groups": {"party": [], "item": []},
     }
     with pytest.raises(PrevalidationError):
         prevalidate(rows * 2, config)
+
+
+def test_prevalidation_report_version_one_is_refused(backend):
+    source = forged_clean(batch())
+    source["prevalidation"]["version"] = 1
+    refuses(OpeningImporter(backend), source, "IMP-REPORT")
 
 
 @pytest.mark.parametrize("entity,field", [("Customer", "customer_name"), ("Supplier", "supplier_name"),

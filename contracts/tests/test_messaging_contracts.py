@@ -49,6 +49,8 @@ EXPECTED = {
     "session-reply-untainted": ("const", "tainted", None),
     "send-no-country": ("required", "country", None),
     "regrant-by-tenant-after-stop": ("const", "capturedBy", None),
+    "regrant-by-web-form-after-stop": ("enum", "method", None),  # #394 line-by-line item 23
+    "capability-sms-signature-no-time": ("const", "payloadTimestamp", None),  # #394 line-by-line item 12
     "capability-meta-replay-window": ("type", "replayWindowSeconds", None),
     "capability-dedup-retention-short": ("minimum", "dedupRetentionHours", None),
     "capability-sandbox-in-production": ("const", "sandbox", None),
@@ -332,8 +334,8 @@ def chain_refusal(history, new, sources=None):
     if new["state"] == "revoked":
         if head["state"] == "revoked" and new["revokedBy"] == "tenant_user":
             return "a tenant revoke cannot supersede a revoke"
-        if (new["revokedBy"] == "contact_keyword" and head["state"] == "granted"
-                and instant(stop_time(new, sources)) < instant(head["recordedAt"])):
+        if (new["revokedBy"] == "contact_keyword" and head["state"] == "granted" and head["capturedBy"] == "contact"
+                and instant(stop_time(new, sources)) < instant(head.get("providerSentAt") or head["recordedAt"])):
             return "stop older than the grant"
         return None
     standing = standing_revoke(same_key)

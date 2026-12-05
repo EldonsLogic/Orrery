@@ -258,7 +258,7 @@ def consent_refusal(send, records):
     same = [r for r in records if (r["tenantId"], r["contactRef"], r["channel"], r["country"], r["purpose"]) == key]
     if not same:
         return "MSG-005"
-    head = max(same, key=lambda r: r["recordedAt"])
+    head = max(same, key=lambda r: instant(r["recordedAt"]))
     if head["state"] == "revoked":
         return "MSG-006"
     return None if head["consentId"] == send["consentRef"] else "MSG-005"
@@ -655,3 +655,123 @@ def test_r2_low10_plan_row_records_dependency_and_size():
     plan = (C.parent / "docs/PLAN.md").read_text(encoding="utf-8")
     row = next(l for l in plan.splitlines() if l.startswith("| DSC-022 "))
     assert "GOV-078 is still `doing`" in row and "size exception" in row
+
+
+# Eldon's line-by-line on #394, item 35: the latest record is picked by parsed instant, never by text.
+def test_lbl35_consent_head_is_picked_by_instant_not_text():
+    grant = {**GRANT, "recordedAt": "2026-01-05T10:00:00Z"}
+    later = {**grant, "consentId": "cns_0042_mkt_rv", "state": "revoked", "revokedBy": "tenant_user",
+             "revokedAt": "2026-01-05T10:00:00Z", "recordedAt": "2026-01-05T10:00:00.5Z", "supersedes": grant["consentId"]}
+    assert later["recordedAt"] < grant["recordedAt"]  # as text the later record sorts first
+    send = {**MKT, "contactRef": grant["contactRef"], "channel": grant["channel"], "country": grant["country"],
+            "template": {**MKT["template"], "category": grant["purpose"]}, "consentRef": grant["consentId"]}
+    assert consent_refusal(send, [grant, later]) == "MSG-006"
+
+
+# Item 49: a send to a contact whose conversation on that channel account holds inbound content is tainted.
+SENDS = [load(p) for p in sorted(C.glob("examples/connector-messaging-send-*.json"))]
+CONVS = [load(p) for p in sorted(C.glob("examples/connector-messaging-conversation-*.json"))]
+INBOUNDS = [load(p) for p in sorted(C.glob("examples/connector-messaging-inbound-*.json"))]
+
+
+def must_be_tainted(send):
+    threads = {c["conversationId"] for c in CONVS if (c["tenantId"], c["channelAccountRef"], c["contactRef"]) ==
+               (send["tenantId"], send["channelAccountRef"], send["contactRef"])}
+    return any(m["conversationId"] in threads for m in INBOUNDS)
+
+
+def test_lbl49_every_send_example_to_a_thread_with_inbound_is_tainted():
+    assert must_be_tainted(MKT)
+    for send in SENDS:
+        if must_be_tainted(send):
+            assert send["tainted"] is True, send["idempotencyKey"]
+    assert "whatever the mode or template category" in DOC
+
+
+# Items 5 and 20: webhook.receivedAt is the only receive time on an inbound message.
+def test_lbl5_inbound_has_one_receive_time():
+    node = SCHEMA["$defs"]["inboundMessage"]
+    assert "receivedAt" not in node["properties"] and "receivedAt" not in node["required"]
+    assert "receivedAt" in node["properties"]["webhook"]["required"]
+    assert not V.is_valid({**INBOUND, "receivedAt": INBOUND["webhook"]["receivedAt"]})
+    for m in INBOUNDS:
+        assert "receivedAt" not in m
+
+
+# Items 9 and 38: the ADR states the same auto-reply limit as the contract.
+def test_lbl38_adr_auto_reply_limit_matches_contract():
+    adr = (C.parent / "docs/decisions/ADR-0078-messaging-and-sms-connector.md").read_text(encoding="utf-8")
+    assert "one per intent per window" not in adr
+    assert "at most one per conversation per service window" in adr
+    assert "at most one auto-reply per conversation per service window" in DOC
+
+
+# Item 16: DSC-024 must implement every validator rule.
+def test_lbl16_dsc024_acceptance_covers_every_validator_rule():
+    plan = (C.parent / "docs/PLAN.md").read_text(encoding="utf-8")
+    row = next(l for l in plan.splitlines() if l.startswith("| DSC-024 "))
+    assert "every `x-validator-rules` entry and every MSG-001 to MSG-016 refusal of connector-messaging 0.1.0" in row
+    assert "test_messaging_contracts.py" in row and "test_messaging_rules.py" in row
+
+
+# Item 10: only the contact's own later opt-in makes a STOP stale; a tenant-recorded grant never does.
+def test_lbl10_tenant_grant_never_makes_a_late_stop_stale():
+    tg = tenant_grant(supersedes=None)  # recorded while the contact's STOP was still in the provider's retry queue
+    assert V.is_valid(tg) and chain_refusal([], tg) is None
+    late = {**STOP, "consentId": "cns_0042_mkt_r3", "supersedes": tg["consentId"], "evidenceHash": sha("late stop"),
+            "providerSentAt": "2026-03-01T09:59:00Z", "revokedAt": "2026-03-01T09:59:00Z",
+            "recordedAt": "2026-03-01T10:05:00Z"}
+    assert instant(late["providerSentAt"]) < instant(tg["recordedAt"])
+    assert chain_refusal([tg], late) is None
+    contact_opt_in = {**tg, "capturedBy": "contact", "method": "web_form"}  # the contact's own later opt-in still wins
+    assert chain_refusal([contact_opt_in], late) == "stop older than the grant"
+    assert "a grant captured by a tenant user never makes a STOP stale" in RULES and "never makes a STOP stale" in DOC
+
+
+def test_lbl10_stop_after_the_contacts_signed_opt_in_is_not_stale():
+    # sent after the keyword opt-in's signed time, but before that grant was recorded
+    stop = {**STOP, "consentId": "cns_0042_mkt_r4", "supersedes": REGRANT["consentId"], "evidenceHash": sha("quick stop"),
+            "providerSentAt": "2026-02-01T10:00:02Z", "revokedAt": "2026-02-01T10:00:02Z",
+            "recordedAt": "2026-02-01T10:00:06Z"}
+    assert instant(REGRANT["providerSentAt"]) < instant(stop["providerSentAt"]) < instant(REGRANT["recordedAt"])
+    assert chain_refusal([GRANT, STOP, REGRANT], stop) is None
+
+
+def test_lbl10_messenger_keyword_opt_in_without_number_country_is_refused():
+    assert "no verified number country" in RULES and "no verified number country" in DOC
+
+
+# Item 23: capturedBy is platform-set from the capture path; only a keyword opt-in lifts a contact STOP.
+def test_lbl23_captured_by_is_platform_set_and_web_form_cannot_lift_a_stop():
+    bad = load(C / "examples/invalid/connector-messaging-regrant-by-web-form-after-stop.json")
+    assert not V.is_valid(bad)
+    assert "capturedBy is set by platform code from the authenticated capture path" in RULES
+    section = DOC.split("A contact's revoke stands across the whole chain", 1)[1].split("\n", 1)[0]
+    assert "web_form" not in section
+
+
+# Item 11: the tenancy refusals of section 7 are validator rules.
+def test_lbl11_tenancy_refusals_are_validator_rules():
+    for code in ("MSG-002", "MSG-010", "MSG-011"):
+        assert code in RULES, code
+
+
+# Item 7: taint also follows the drafting turn.
+def test_lbl7_agent_draft_from_a_tainted_turn_is_tainted():
+    assert "drafting turn is tainted" in RULES and "drafting turn is tainted" in DOC
+
+
+# Item 12: a signed SMS webhook with no time is refused; statuses obey the age limit.
+def test_lbl12_sms_signature_needs_a_time_and_statuses_have_an_age_limit():
+    bad = load(C / "examples/invalid/connector-messaging-capability-sms-signature-no-time.json")
+    assert not V.is_valid(bad)
+    assert "or a delivery_status whose provider time is older than" in RULES
+
+
+# Item 43: the interim exception names the prompt-injection rule it overrides; auto-reply config is not agent-drafted.
+def test_lbl43_policy_rows_and_exception_wording():
+    table = (C.parent / "docs/security/action-policy-table.md").read_text(encoding="utf-8")
+    row4 = next(l for l in table.splitlines() if l.startswith("| AP-MSG-04 "))
+    row3 = next(l for l in table.splitlines() if l.startswith("| AP-MSG-03 "))
+    assert "Not allowed, not even a draft" in row4 and "with step-up" in row3
+    assert "prompt-injection-defence 4.5 keeps step-up on tainted R3 drafts" in table

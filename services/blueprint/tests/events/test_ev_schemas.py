@@ -296,3 +296,15 @@ def test_payment_data_shared_fields_do_not_drift():
         for field, spec in node["properties"].items():
             if field in base:
                 assert spec == base[field], (name, field)
+
+
+def test_message_received_flags_match_the_contract():
+    """#394 line-by-line item 25: every inbound flag, opt_in_keyword included, can reach message.received."""
+    root = Path(__file__).resolve().parents[4]
+    contract = json.loads((root / "contracts/connector-messaging.schema.json").read_text(encoding="utf-8"))
+    inbound = contract["$defs"]["inboundMessage"]["properties"]["content"]["properties"]["flags"]["items"]["enum"]
+    events = json.loads((Path(SCHEMA_DIR) / "data.message.schema.json").read_text(encoding="utf-8"))
+    assert sorted(events["$defs"]["received"]["properties"]["flags"]["items"]["enum"]) == sorted(inbound)
+    ev = make("message.received")
+    ev["data"] = {**ev["data"], "flags": ["opt_in_keyword"]}
+    assert validate_event(stamp(ev, 1)).ok

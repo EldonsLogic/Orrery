@@ -1,18 +1,66 @@
 #!/usr/bin/env python3
-"""QA-022: no Python file under services/ or connectors/ imports frappe, erpnext or hrms (ADR-0080 point 3).
+"""QA-022 and QA-032: no Python file under services/ or connectors/ imports frappe, erpnext or hrms (ADR-0080 point 3).
 
 Parses source bytes with ast, so strings and comments never count and a BOM or coding declaration works.
-Catches import, from-import, and dynamic calls that resolve (per module, through import bindings) to
-importlib.import_module, importlib.__import__ or builtins.__import__ / bare __import__. The target is the
-first positional argument or name=; constant strings are evaluated (literals, names assigned once in the
-same function or at module level, + concatenation, f-strings of constants). A relative target is checked
-against package= (positional or keyword). Unrelated functions or methods that merely share the name
-import_module are not flagged. Static relative imports are our own packages and are skipped.
-A call to a real import API whose target cannot be evaluated fails closed; the marker comment
-'# engine-import-check: validated-loader <reason>' on the call's line exempts it (only that case).
+Scans *.py, *.pyi and *.pyw (any letter case). Fails when neither services/ nor connectors/ exists under --root.
+Catches:
+- import and from-import of a forbidden top-level module, and a static relative import with a forbidden segment
+  (from .frappe import x, from . import erpnext: a vendored copy inside services/ or connectors/), and the same
+  copy reached by an absolute path that starts with services. or connectors. (import services.vendor.frappe);
+- calls that resolve to an import API: importlib.import_module, importlib.__import__, builtins.__import__ and bare
+  __import__, importlib.util and importlib.machinery loaders, runpy.*, pkgutil.resolve_name, get_loader and
+  find_loader, and exec, eval and compile. A constant source is parsed and a literal engine import in it is
+  forbidden; otherwise every exec and eval is dynamic, because the inner source is read without this file's aliases
+  (#523 item 12). compile alone is not flagged: it only builds a code object, and exec or eval of it is.
+  An API is resolved through import bindings, star imports from importlib, builtins, runpy and pkgutil, aliases by
+  assignment (im = importlib.import_module, also through other names, tuples, := and class or instance attributes),
+  a module held on an attribute (self.il = importlib; self.il.import_module(...)), getattr(<import module>, 'name')
+  with or without a default (also as builtins.getattr, from builtins import getattr as g, or g = getattr), <module>.__getattribute__('name'),
+  __builtins__['__import__'], builtins.__dict__[...] and vars(builtins)[...], .get() or .__getitem__() on any of those
+  namespace dicts (any other dict method on them is dynamic), and a submodule reached the same way (getattr(importlib, 'util'), vars(importlib)['util']).
+  A getattr, __getattribute__, subscript or .get on those modules with a name that cannot be evaluated is itself an
+  unresolved dynamic target, and so is any other use of a module namespace dict (d = builtins.__dict__, f(vars(m))).
+The target is the first positional argument or name=; constant strings are evaluated (literals, names assigned once
+in the same function or at module level, + concatenation, f-strings of constants; a lambda parameter, a name bound
+in a class body and a name declared global or nonlocal are never constant). A relative target is checked
+against package= (positional or keyword) and its own segments. Unrelated functions or methods that merely share the
+name import_module are not flagged.
+A call to a real import API whose target cannot be evaluated fails closed. Two marker comments on the call's line
+exempt it (only that case, never a literal forbidden name): '# engine-import-check: validated-loader <reason>' for
+importlib.import_module or __import__, and only when the enclosing function itself calls refuse_engine_module();
+'# engine-import-check: repo-owned-loader <reason>' for importlib.util.spec_from_file_location/spec_from_loader or
+eval, never for exec, runpy, machinery loaders or a name-based import (QA-032 review, Medium 1 and 2). A marker
+counts only in a file that MARKER_SITES lists for that marker, so a new marker site fails until a reviewed diff adds
+it (#523 item 13). A name that cannot be evaluated outside a call is never exempt. The two real engine loaders that
+use the first (services/blueprint/adapter/harness.py make_harness and services/studio/engine.py load_engine) call
+refuse_engine_module() (in the first file) before importing.
 Prints path:line: message and exits 1 on a hit; otherwise prints OK.
 
-Not covered: extensionless Python scripts, and subprocess or other child-process calls to the engine.
+Not covered (known gaps, by design of a static check; review and the runtime guard cover them):
+- extensionless Python scripts, and Python outside SCANNED (see the scope decision below);
+- subprocess, os.system, os.exec* or any other child-process or shell call that starts the engine;
+- an import API passed around without being called here (map(importlib.import_module, names), a dict of loaders,
+  a default argument) and any API reached through a path this check does not resolve (a function that returns the
+  module, a module taken from sys.modules or globals(), a lambda wrapper, a decorator, contextlib or functools
+  wrappers, ctypes, cffi, zipimport, pickle or marshal loading, sys.meta_path or sys.path_hooks tricks, a
+  .pth file or sitecustomize, an import hook installed by a dependency, pydoc.locate, importlib.resources);
+- alias forms other than plain assignment (a conditional expression, starred unpacking, a for-loop target), and
+  re-exports or private paths on the tracked modules (pkgutil.importlib, importlib._bootstrap._gcd_import,
+  import_module.__call__, __import__('importlib').import_module), getattr reached through a type
+  (object.__getattribute__(importlib, ...), types.ModuleType.__getattribute__), and __import__ of a package with
+  fromlist naming a vendored copy (__import__('services.vendor', fromlist=['frappe']));
+- an absolute import of a vendored copy under another name (a copied frappe renamed to something else) or a
+  module whose name differs only by letter case on a case-insensitive file system;
+- code generated or written to disk at run time, and non-Python files that run Python (notebooks, templates);
+- webshop is not in FORBIDDEN here (QA-026 checks it in shipped bundles; ADR-0080 names frappe, erpnext, hrms);
+- names bound only in a scope the flow-insensitive alias pass cannot tell apart (it errs towards flagging);
+- a code object from compile() run by something other than exec or eval (types.FunctionType and the like);
+- the guard is recognised by name only: any call named refuse_engine_module anywhere in the enclosing function
+  (nested functions included) counts, whatever its argument; review of each marker line covers the rest.
+Scope decision (Q-736, resolved yes by Eldon 2026-12-05): SCANNED is services/ and connectors/ today. Python under
+scripts/, evals/, web/ and infra/ is NOT scanned yet. Decided: scan evals/ and infra/ too (they ship or run beside
+the product), done in row QA-033; leave scripts/ (our tooling may name the engine in tests and checks) and web/ (no
+Python product code) out.
 Usage: check_no_engine_imports.py [--root <dir containing services/ and connectors/>]
 """
 import argparse
@@ -24,14 +72,89 @@ from pathlib import Path
 
 FORBIDDEN = {"frappe", "erpnext", "hrms"}
 SCANNED = ("services", "connectors")  # code outside the engine process (ADR-0080 point 3)
-MARKER = "engine-import-check: validated-loader"
+SUFFIXES = {".py", ".pyi", ".pyw"}
+MARKER = "engine-import-check: validated-loader"  # import_module/__import__ in a function that calls the guard
+OWNED_MARKER = "engine-import-check: repo-owned-loader"  # a file-path loader or an eval over repo-owned input
+GUARD = "refuse_engine_module"
+MARKER_SITES = {  # the only files whose marker comments count (#523 item 13); a new site needs a reviewed diff here
+    "services/blueprint/adapter/harness.py": MARKER,
+    "services/studio/engine.py": MARKER,
+    "services/blueprint/tokens/brand_tools.py": OWNED_MARKER,
+    "services/discovery/interview/catalog.py": OWNED_MARKER,
+    "services/operate/runtime/untrusted.py": OWNED_MARKER,
+    "services/blueprint/tests/test_engine_mapping.py": OWNED_MARKER,
+}
 IMPORT_APIS = {"importlib.import_module", "importlib.__import__", "builtins.__import__"}
+EXEC_APIS = {"builtins.exec", "builtins.eval", "builtins.compile"}
+NAME_APIS = {"importlib.util.find_spec", "importlib.util.resolve_name", "pkgutil.resolve_name",
+             "pkgutil.get_loader", "pkgutil.find_loader", "runpy.run_module"}
+LOADER_APIS = {"importlib.util.spec_from_file_location", "importlib.util.spec_from_loader"}  # module_from_spec only
+# takes a spec these (or find_spec) already produced, so it is not flagged on its own
+MODULES = {"importlib", "importlib.util", "importlib.machinery", "builtins", "runpy", "pkgutil"}
+STAR_NAMES = {  # names a star import from each module binds that are import APIs
+    "importlib": ["import_module", "__import__"],
+    "builtins": ["__import__", "exec", "eval", "compile"],
+    "runpy": ["run_module", "run_path"],
+    "pkgutil": ["resolve_name", "get_loader", "find_loader"],
+    "importlib.util": ["find_spec", "resolve_name", "spec_from_file_location", "spec_from_loader"],
+    "importlib.machinery": ["SourceFileLoader", "SourcelessFileLoader", "ExtensionFileLoader", "PathFinder",
+                            "FileFinder", "BuiltinImporter", "FrozenImporter", "WindowsRegistryFinder"],
+}
+DICT_METHODS = frozenset(dir(dict))
 DYNAMIC = object()  # a target that cannot be evaluated
 
 
 def forbidden_name(module):
     top = (module or "").split(".")[0]
     return top if top in FORBIDDEN else None
+
+
+def forbidden_segment(module):
+    for seg in (module or "").split("."):
+        if seg in FORBIDDEN:
+            return seg
+    return None
+
+
+def absolute_hit(module):
+    """forbidden name for an absolute module: the engine itself, or a copy under services/ or connectors/."""
+    module = module or ""
+    if forbidden_name(module):
+        return forbidden_name(module)
+    return forbidden_segment(module) if module.split(".")[0] in SCANNED else None
+
+
+def module_level_imports(tree):
+    """ImportFrom statements outside any function, class or lambda."""
+    out, stack = [], list(tree.body)
+    while stack:
+        n = stack.pop()
+        if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)):
+            continue
+        if isinstance(n, ast.ImportFrom):
+            out.append(n)
+        stack.extend(ast.iter_child_nodes(n))
+    return out
+
+
+def unsafe_names(tree):
+    """Names whose constant value the scope tables cannot pin down: lambda parameters, names bound in a class
+    body, and names declared global or nonlocal anywhere. Evaluating them is DYNAMIC (fail closed)."""
+    out = set()
+    for n in ast.walk(tree):
+        if isinstance(n, ast.Lambda):
+            a = n.args
+            out.update(x.arg for x in a.posonlyargs + a.args + a.kwonlyargs + [y for y in (a.vararg, a.kwarg) if y])
+        elif isinstance(n, (ast.Global, ast.Nonlocal)):
+            out.update(n.names)
+        elif isinstance(n, ast.ClassDef):
+            for st in n.body:
+                for x in ast.walk(st):
+                    if isinstance(x, ast.Name) and isinstance(x.ctx, ast.Store):
+                        out.add(x.id)
+                    if isinstance(x, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                        out.add(x.name)
+    return out
 
 
 def comments_by_line(data):
@@ -45,22 +168,208 @@ def comments_by_line(data):
     return out
 
 
-def bindings(tree):
-    """Names bound to import modules or functions by import statements: (modules, functions)."""
-    mods, funcs = {"__builtins__": "builtins"}, {}
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Import):
-            for a in node.names:
-                if a.name in ("importlib", "builtins"):
-                    mods[a.asname or a.name] = a.name
-                elif a.asname is None and a.name.split(".")[0] == "importlib":
-                    mods["importlib"] = "importlib"
-        elif isinstance(node, ast.ImportFrom) and node.level == 0:
-            for a in node.names:
-                full = f"{node.module}.{a.name}"
-                if full in IMPORT_APIS:
-                    funcs[a.asname or a.name] = full
-    return mods, funcs
+def classify(full):
+    """The kind of an import API by its dotted name, or None."""
+    if full in IMPORT_APIS:
+        return "import"
+    if full in EXEC_APIS:
+        return "exec"
+    if full in NAME_APIS:
+        return "name"
+    if full in LOADER_APIS or full.startswith(("runpy.", "importlib.machinery.")):
+        return "always"  # file or loader based: the target is never a module name we can read
+    return None
+
+
+def star_apis(module):
+    return [f"{module}.{n}" for n in STAR_NAMES.get(module, [])]
+
+
+class Env:
+    """Flow-insensitive tables for one file: module aliases and names bound to import APIs."""
+
+    def __init__(self, tree):
+        self.mods = {"__builtins__": "builtins"}
+        self.funcs = {}  # bare name -> dotted API (imports, star imports, aliases)
+        self.attrs = {}  # attribute name -> dotted API (class or instance attribute aliases)
+        self.modattrs = {}  # attribute name -> dotted module (self.il = importlib, C.u = importlib.util)
+        self.bare = {n: "builtins." + n for n in ("__import__", "exec", "eval", "compile")}
+        self.shadow = set()  # builtin names imported from elsewhere (re.compile) are not the builtin
+        self.getattrs = {"getattr"}  # names bound to builtins.getattr
+        top_level = {id(n) for n in module_level_imports(tree)}
+        nodes = list(ast.walk(tree))
+        for node in nodes:
+            if isinstance(node, ast.Import):
+                for a in node.names:
+                    if a.asname is None:  # `import importlib.util` binds the top name only
+                        top = a.name.split(".")[0]
+                        if top in MODULES:
+                            self.mods[top] = top
+                    elif a.name in MODULES:
+                        self.mods[a.asname] = a.name
+            elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
+                for a in node.names:
+                    if a.name == "*":
+                        for full in star_apis(node.module):
+                            self.funcs[full.rsplit(".", 1)[1]] = full
+                        continue
+                    full = f"{node.module}.{a.name}"
+                    if full in MODULES:
+                        self.mods[a.asname or a.name] = full
+                    elif classify(full):
+                        self.funcs[a.asname or a.name] = full
+                    elif full == "builtins.getattr":
+                        self.getattrs.add(a.asname or a.name)
+                    elif a.name in ("exec", "eval", "compile", "__import__") and id(node) in top_level:
+                        self.shadow.add(a.asname or a.name)  # module level only: a local import shadows locally
+                    elif a.name == "getattr" and id(node) in top_level:
+                        self.getattrs.discard(a.asname or a.name)
+        for _ in range(6):  # aliases of aliases
+            size = lambda: (len(self.mods), len(self.funcs), len(self.attrs), len(self.modattrs), len(self.getattrs))
+            before = size()
+            for node in nodes:
+                self._assign(node)
+            if before == size():
+                break
+        for name in self.shadow:
+            self.bare.pop(name, None)
+
+    def _bind(self, target, value):
+        if isinstance(target, (ast.Tuple, ast.List)) and isinstance(value, (ast.Tuple, ast.List)) \
+                and len(target.elts) == len(value.elts):
+            for t, v in zip(target.elts, value.elts):
+                self._bind(t, v)
+            return
+        if isinstance(target, ast.Name) and self.is_getattr(value):
+            self.getattrs.add(target.id)
+            return
+        if isinstance(target, ast.Name):
+            key, table = target.id, self.funcs
+        elif isinstance(target, ast.Attribute):
+            key, table = target.attr, self.attrs  # class or instance attribute alias, matched by attribute name
+        else:
+            return
+        mod = self.module_of(value)
+        if mod:
+            if table is self.funcs:
+                self.mods[key] = mod
+                self.modattrs.setdefault(key, mod)  # a class-body name is also reached as C.name or self.name
+            else:
+                self.modattrs[key] = mod
+            return
+        full = self.api_of(value)
+        if full:
+            table[key] = full
+            if table is self.funcs:
+                self.attrs.setdefault(key, full)  # a class-body name is also reached as C.name or self.name
+            else:
+                self.funcs.setdefault(key, full)
+
+    def _assign(self, node):
+        if isinstance(node, ast.Assign):
+            for t in node.targets:
+                self._bind(t, node.value)
+        elif isinstance(node, ast.AnnAssign) and node.value is not None:
+            self._bind(node.target, node.value)
+        elif isinstance(node, ast.NamedExpr):
+            self._bind(node.target, node.value)
+
+    def module_of(self, node):
+        """Dotted module name when node is a Name or attribute chain naming a tracked module."""
+        if isinstance(node, ast.Name):
+            return self.mods.get(node.id)
+        if isinstance(node, ast.Attribute):
+            base = self.module_of(node.value)
+            if base and f"{base}.{node.attr}" in MODULES:
+                return f"{base}.{node.attr}"
+            return self.modattrs.get(node.attr)  # a module held on an attribute, matched by attribute name
+        reach = self.named_reach(node) if isinstance(node, ast.Call) else None
+        if reach is None and isinstance(node, ast.Subscript) and self.module_dict(node.value):
+            reach = (self.module_dict(node.value), node.slice)
+        if reach:  # getattr(importlib, "util"), vars(importlib)["util"]
+            name = self.const(reach[1])
+            if isinstance(name, str) and f"{reach[0]}.{name}" in MODULES:
+                return f"{reach[0]}.{name}"
+        return None
+
+    def is_getattr(self, node):
+        """True for builtins.getattr reached as getattr, builtins.getattr or an alias of either."""
+        if isinstance(node, ast.Name):
+            return node.id in self.getattrs
+        return isinstance(node, ast.Attribute) and node.attr == "getattr" and self.module_of(node.value) == "builtins"
+
+    def api_of(self, node):
+        """Dotted API name for an expression that is an import API (not called), or None."""
+        if isinstance(node, ast.NamedExpr):
+            return self.api_of(node.value)
+        if isinstance(node, ast.Name):
+            return self.funcs.get(node.id) or self.bare.get(node.id)
+        if isinstance(node, ast.Attribute):
+            base = self.module_of(node.value)
+            if base:
+                full = f"{base}.{node.attr}"
+                return full if classify(full) else None
+            return self.attrs.get(node.attr)
+        reach = self.named_reach(node)
+        if reach:
+            base, name_node = reach
+            name = self.const(name_node)
+            if isinstance(name, str):
+                full = f"{base}.{name}"
+                return full if classify(full) else None
+        if isinstance(node, ast.Subscript) and self.module_dict(node.value):
+            base = self.module_dict(node.value)
+            name = self.const(node.slice)
+            if isinstance(name, str):
+                full = f"{base}.{name}"
+                return full if classify(full) else None
+        return None
+
+    def module_dict(self, node):
+        """Module name when node is the namespace dict of a tracked module: __builtins__, m.__dict__, vars(m)."""
+        if isinstance(node, ast.Name) and node.id == "__builtins__":
+            return "builtins"
+        if isinstance(node, ast.Attribute) and node.attr == "__dict__":
+            return self.module_of(node.value)
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "vars" \
+                and len(node.args) == 1:
+            return self.module_of(node.args[0])
+        return None
+
+    def named_reach(self, node):
+        """(module, name node) for getattr(<module>, name[, default]) or <module dict>.get(name[, default])."""
+        if not isinstance(node, ast.Call) or node.keywords or any(isinstance(a, ast.Starred) for a in node.args):
+            return None
+        if self.is_getattr(node.func) and len(node.args) in (2, 3) and self.module_of(node.args[0]):
+            return self.module_of(node.args[0]), node.args[1]
+        if isinstance(node.func, ast.Attribute) and node.func.attr == "__getattribute__" and len(node.args) == 1 \
+                and self.module_of(node.func.value):
+            return self.module_of(node.func.value), node.args[0]
+        if isinstance(node.func, ast.Attribute) and node.func.attr in ("get", "__getitem__") \
+                and len(node.args) in (1, 2) and self.module_dict(node.func.value):
+            return self.module_dict(node.func.value), node.args[0]
+        return None
+
+    def unresolved(self, node):
+        """True when node reaches into a tracked module with a name we cannot read (getattr(importlib, n))."""
+        if isinstance(node, ast.Call) and self.is_getattr(node.func) \
+                and node.args and self.module_of(node.args[0]):
+            if len(node.args) < 2 or not isinstance(self.const(node.args[1]), str) \
+                    or any(isinstance(a, ast.Starred) for a in node.args):
+                return True
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) \
+                and (node.func.attr in ("get", "__getitem__") and self.module_dict(node.func.value)
+                     or node.func.attr == "__getattribute__" and self.module_of(node.func.value)):
+            if not node.args or isinstance(node.args[0], ast.Starred) or node.keywords \
+                    or not isinstance(self.const(node.args[0]), str):
+                return True
+        if isinstance(node, ast.Subscript) and self.module_dict(node.value):
+            return not isinstance(self.const(node.slice), str)
+        return False
+
+    def const(self, node):
+        v = evaluate(node, [{}])
+        return None if v is DYNAMIC else v
 
 
 def scope_vars(scope):
@@ -74,10 +383,7 @@ def scope_vars(scope):
         a = scope.args
         for arg in a.posonlyargs + a.args + a.kwonlyargs + [x for x in (a.vararg, a.kwarg) if x]:
             add(arg.arg, None)
-        body = scope.body
-    else:
-        body = scope.body
-    stack = list(body)
+    stack = list(scope.body)
     while stack:
         n = stack.pop()
         if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
@@ -142,81 +448,167 @@ def evaluate(node, scopes, depth=0):
     return DYNAMIC
 
 
-def resolve_api(func, mods, funcs):
-    if isinstance(func, ast.Name):
-        if func.id in funcs:
-            return funcs[func.id]
-        return "builtins.__import__" if func.id == "__import__" else None
-    if isinstance(func, ast.Attribute) and isinstance(func.value, ast.Name) and func.value.id in mods:
-        full = f"{mods[func.value.id]}.{func.attr}"
-        return full if full in IMPORT_APIS else None
-    return None
+def module_text_hit(name):
+    """forbidden top name for a module or 'module:attr' string, else None."""
+    return forbidden_name(name.split(":")[0])
 
 
-def check_call(node, api, scopes):
+def check_name_target(name):
+    if name.startswith("."):
+        seg = forbidden_segment(name)
+        return ("forbidden", seg) if seg else None
+    hit = absolute_hit(name.split(":")[0])
+    return ("forbidden", hit) if hit else None
+
+
+def check_call(node, api, kind, scopes, depth=0):
     """Return ('forbidden', name) | ('dynamic', None) | None for one resolved import-API call."""
+    if kind == "always":
+        return ("dynamic", None)
     if any(isinstance(a, ast.Starred) for a in node.args) or any(k.arg is None for k in node.keywords):
         return ("dynamic", None)
     kw = {k.arg: k.value for k in node.keywords}
-    target = node.args[0] if node.args else kw.get("name")
+    if kind == "exec":
+        src = node.args[0] if node.args else kw.get("source")
+        text = evaluate(src, scopes) if src is not None else DYNAMIC
+        if api == "builtins.compile" and text is DYNAMIC:
+            return None  # compile alone runs nothing; exec, eval and loaders of its result are flagged themselves
+        if text is DYNAMIC or depth > 3:
+            return ("dynamic", None)
+        try:
+            sub = ast.parse(text)
+        except (SyntaxError, ValueError):
+            return ("dynamic", None)
+        for _line, k, name in hits_in(sub, depth=depth + 1):
+            if k == "forbidden":
+                return ("forbidden", name)
+        # the inner source is scanned without the outer file's aliases, so exec and eval always fail closed
+        # (#523 item 12); compile alone runs nothing
+        return None if api == "builtins.compile" else ("dynamic", None)
+    first = {"runpy.run_module": "mod_name", "pkgutil.resolve_name": "name", "pkgutil.get_loader": "module_or_name",
+             "pkgutil.find_loader": "fullname", "importlib.util.find_spec": "name",
+             "importlib.util.resolve_name": "name"}.get(api, "name")
+    target = node.args[0] if node.args else kw.get(first, kw.get("name"))
     if target is None:
         return ("dynamic", None)
     name = evaluate(target, scopes)
     if name is DYNAMIC:
         return ("dynamic", None)
-    if api == "importlib.import_module":
+    if kind == "import" and api == "importlib.import_module" or api == "importlib.util.resolve_name":
         pkg_node = node.args[1] if len(node.args) > 1 else kw.get("package")
         pkg = evaluate(pkg_node, scopes) if pkg_node is not None else None
         if pkg is DYNAMIC and name.startswith("."):
             return ("dynamic", None)
-        if isinstance(pkg, str) and forbidden_name(pkg):
-            return ("forbidden", forbidden_name(pkg))
-    if not name.startswith(".") and forbidden_name(name):
-        return ("forbidden", forbidden_name(name))
-    return None
+        if isinstance(pkg, str) and absolute_hit(pkg):
+            return ("forbidden", absolute_hit(pkg))
+    return check_name_target(name)
 
 
-def hits_in(tree, comments=None):
+def hits_in(tree, comments=None, depth=0, rel=None):
     comments = comments or {}
-    mods, funcs = bindings(tree)
-    module_vars = scope_vars(tree)
-    found = []
+    env = Env(tree)
+    unsafe = unsafe_names(tree)
 
-    def visit(node, scopes):
+    def scope_table(scope):
+        table = scope_vars(scope)
+        for name in unsafe:
+            table.setdefault(name, []).append(None)  # never a single constant
+        return table
+
+    module_vars = scope_table(tree)
+    site = MARKER_SITES.get(rel)
+    found = []
+    dict_ok = set()  # namespace-dict nodes read with a constant name, or reached through an attribute
+    call_funcs = {id(n.func) for n in ast.walk(tree) if isinstance(n, ast.Call)}
+    for n in ast.walk(tree):
+        if isinstance(n, ast.Subscript) and env.module_dict(n.value):
+            dict_ok.add(id(n.value))
+        elif isinstance(n, ast.Attribute):
+            if env.module_dict(n.value) and n.attr in DICT_METHODS:
+                # only a called .get or .__getitem__ is judged (named_reach, unresolved); .copy(), .pop() and the
+                # rest, or .get passed on uncalled, leave the namespace dict unchecked (#523 advisor)
+                if n.attr in ("get", "__getitem__") and id(n) in call_funcs:
+                    dict_ok.add(id(n.value))
+            else:
+                dict_ok.add(id(n.value))  # m.__dict__, __builtins__.x: the attribute itself is judged
+        elif isinstance(n, ast.Call) and n.args and env.module_of(n.args[0]) and env.is_getattr(n.func):
+            dict_ok.add(id(n.args[0]))
+        elif isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id == "vars":
+            for a in n.args:
+                dict_ok.add(id(a))
+
+    def report(node, kind, name, api=None, guarded=False):
+        end = getattr(node, "end_lineno", node.lineno) or node.lineno
+        text = " ".join(comments.get(n, "") for n in range(node.lineno, end + 1))
+        exempt = False
+        if api is not None:  # only a resolved import-API call can carry a marker
+            if MARKER in text and site == MARKER:
+                exempt = classify(api) == "import" and guarded
+            elif OWNED_MARKER in text and site == OWNED_MARKER:
+                exempt = api in LOADER_APIS or api == "builtins.eval"
+        if kind == "forbidden" or not exempt:
+            found.append((node.lineno, kind, name))
+
+    def calls_guard(fn):
+        return any(isinstance(n, ast.Call) and (getattr(n.func, "id", None) == GUARD
+                                                or getattr(n.func, "attr", None) == GUARD)
+                   for n in ast.walk(fn))
+
+    def visit(node, scopes, guarded=False):
         if isinstance(node, ast.Import):
             for alias in node.names:
-                if forbidden_name(alias.name):
-                    found.append((node.lineno, "forbidden", forbidden_name(alias.name)))
+                if absolute_hit(alias.name):
+                    found.append((node.lineno, "forbidden", absolute_hit(alias.name)))
         elif isinstance(node, ast.ImportFrom):
-            if node.level == 0 and forbidden_name(node.module):
-                found.append((node.lineno, "forbidden", forbidden_name(node.module)))
+            if node.level == 0:
+                hit = absolute_hit(node.module) or (node.module.split(".")[0] in SCANNED and next(
+                    (a.name for a in node.names if a.name in FORBIDDEN), None))
+                if hit:
+                    found.append((node.lineno, "forbidden", hit))
+            else:  # a vendored copy named like the engine inside our own tree
+                seg = forbidden_segment(node.module)
+                if not seg:
+                    seg = next((a.name for a in node.names if a.name in FORBIDDEN), None)
+                if seg:
+                    found.append((node.lineno, "forbidden", seg))
         elif isinstance(node, ast.Call):
-            api = resolve_api(node.func, mods, funcs)
-            if api:
-                result = check_call(node, api, scopes)
+            full = env.api_of(node.func)
+            if full:
+                result = check_call(node, full, classify(full), scopes, depth)
                 if result:
-                    kind, name = result
-                    end = getattr(node, "end_lineno", node.lineno) or node.lineno
-                    exempt = any(MARKER in comments.get(n, "") for n in range(node.lineno, end + 1))
-                    if kind == "forbidden" or not exempt:
-                        found.append((node.lineno, kind, name))
+                    report(node, *result, api=full, guarded=guarded)
+        if env.unresolved(node) or (env.module_dict(node) and id(node) not in dict_ok):
+            report(node, "dynamic", None)  # any other use of a module namespace dict (d = builtins.__dict__)
         inner = scopes
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            inner = [scope_vars(node)] + scopes
+            inner = [scope_table(node)] + scopes
+            guarded = calls_guard(node)
         for child in ast.iter_child_nodes(node):
-            visit(child, inner)
+            visit(child, inner, guarded)
 
     visit(tree, [module_vars])
     return found
+
+
+def scan_paths(root):
+    out = []
+    for d in SCANNED:
+        base = root / d
+        if base.is_dir():
+            out.extend(p for p in base.rglob("*") if p.is_file() and p.suffix.lower() in SUFFIXES)
+    return sorted(out)
 
 
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--root", default=str(Path(__file__).resolve().parent.parent))
     root = Path(ap.parse_args().root)
+    if not any((root / d).is_dir() for d in SCANNED):
+        print(f"{root}: neither services/ nor connectors/ exists under --root; nothing to check, fail closed "
+              "(ADR-0080)")
+        return 1
     problems = []
-    paths = [p for d in SCANNED for p in (root / d).rglob("*.py")]
-    for path in sorted(paths):
+    for path in scan_paths(root):
         rel = path.relative_to(root).as_posix()
         try:
             data = path.read_bytes()
@@ -225,12 +617,15 @@ def main():
             line = (getattr(e, "lineno", None) or 1) if isinstance(e, SyntaxError) else 1
             problems.append(f"{rel}:{line}: cannot parse ({e.__class__.__name__}); fail closed (ADR-0080)")
             continue
-        for line, kind, name in sorted(set(hits_in(tree, comments_by_line(data))), key=lambda h: (h[0], h[1])):
+        for line, kind, name in sorted(set(hits_in(tree, comments_by_line(data), rel=rel)),
+                                       key=lambda h: (h[0], h[1])):
             if kind == "forbidden":
                 problems.append(f"{rel}:{line}: forbidden engine import {name} (ADR-0080)")
             else:
                 problems.append(f"{rel}:{line}: dynamic import target cannot be checked (ADR-0080); add "
-                                "'# engine-import-check: validated-loader <reason>' if this loader validates its input")
+                                "'# engine-import-check: validated-loader <reason>' (a function that calls refuse_engine_module) or "
+                                "'# engine-import-check: repo-owned-loader <reason>' (file-path loader, repo-owned input); "
+                                "a marker counts only in a file listed in MARKER_SITES")
     if problems:
         print("\n".join(problems))
         return 1

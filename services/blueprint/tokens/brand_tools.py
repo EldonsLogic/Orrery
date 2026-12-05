@@ -28,7 +28,7 @@ _loaded: Optional[Tuple[ModuleType, ModuleType]] = None
 
 
 def _exec(name: str, path: Path) -> ModuleType:
-    spec = importlib.util.spec_from_file_location(name, path)
+    spec = importlib.util.spec_from_file_location(name, path)  # engine-import-check: repo-owned-loader repo-owned brand tool file, path built by our code
     if spec is None or spec.loader is None:
         raise BrandToolsUnavailable(str(path))
     mod = importlib.util.module_from_spec(spec)

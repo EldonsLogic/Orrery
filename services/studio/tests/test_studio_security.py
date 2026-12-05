@@ -168,3 +168,17 @@ def test_each_server_has_its_own_session():
         for s in (a, b):
             s.shutdown()
             s.server_close()
+
+
+def test_engine_hook_refuses_the_engine_modules_without_importing_them(monkeypatch):
+    import sys
+    import types
+    touched = []
+    for top in ("frappe", "erpnext", "hrms"):
+        mod = types.ModuleType(top)
+        mod.make = lambda: touched.append(top)
+        monkeypatch.setitem(sys.modules, top, mod)
+    for spec in ("frappe:make", "erpnext.x:make", "hrms:make", "FRAPPE:make", "pkg.frappe:make"):
+        with pytest.raises(engine_mod.EngineUnavailable):
+            engine_mod.load_engine(spec)
+    assert touched == []

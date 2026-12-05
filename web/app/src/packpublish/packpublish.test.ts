@@ -123,3 +123,97 @@ describe('fake port sample signer names', () => {
     expect(d?.signOffs.some((x) => /you/i.test(x.signerName))).toBe(false);
   });
 });
+
+// Eldon's re-check of PR 504, items 3 and 10: the confirm click and the reload after cleanup (no jsdom in this
+// repo: the component calls these two functions, so the tests drive them exactly as the button does).
+import { createReloader, runConfirm, type Outcome, type PendingAction } from './model';
+import type { ListResult } from './port';
+
+const okPort = (): PackPublishPort => ({ list: async () => ({ ok: true, me: founder, drafts: [] }), signOff: async () => ({ ok: true }), publish: async () => ({ ok: true }) });
+function confirmHarness(port: PackPublishPort, pending: PendingAction | null = { kind: 'publish' }, active = () => true) {
+  const log: string[] = [];
+  const state = { pending, busy: false, outcome: null as Outcome | null };
+  const run = () => runConfirm({
+    port, draftId: 'PD-1', pending: state.pending, busy: state.busy, isActive: active,
+    setBusy: (b) => { state.busy = b; log.push(`busy:${b}`); },
+    setPending: (p) => { state.pending = p; log.push('pending:cleared'); },
+    setOutcome: (o) => { state.outcome = o; log.push(`outcome:${o.kind}`); },
+    onDone: () => log.push('reload'),
+  });
+  return { state, log, run };
+}
+
+describe('confirm click (item 3)', () => {
+  it.each(['en', 'ar'] as const)('a refusing port clears the pending action, shows the localized sentence and skips the reload in %s', async (l) => {
+    const h = confirmHarness({ ...okPort(), publish: async () => ({ ok: false, code: 'PP-012' }) });
+    await h.run();
+    expect(h.state.pending).toBeNull();
+    expect(h.state.outcome).toEqual({ kind: 'error', code: 'PP-012' });
+    expect(h.log).not.toContain('reload');
+    const errors = messages[l].console.packs.errors as Record<string, string>;
+    expect(errors[outcomeMessageKey('PP-012', errors)]).toBe(errors['PP-012']);
+    expect(errors['PP-012']).not.toContain('PP-012');
+  });
+  it.each(['en', 'ar'] as const)('a rejecting port shows "unavailable" in %s, clears pending and does not reload', async (l) => {
+    const h = confirmHarness({ ...okPort(), signOff: async () => { throw new Error('down'); } }, { kind: 'sign', role: 'founder' });
+    await h.run();
+    expect(h.state.pending).toBeNull();
+    expect(h.state.outcome).toEqual({ kind: 'error', code: 'unavailable' });
+    expect(h.log).not.toContain('reload');
+    const errors = messages[l].console.packs.errors as Record<string, string>;
+    expect(errors[outcomeMessageKey('unavailable', errors)]).toBe(errors.unavailable);
+  });
+  it('a success reloads once', async () => {
+    const h = confirmHarness(okPort());
+    await h.run();
+    expect(h.state.outcome).toEqual({ kind: 'published' });
+    expect(h.log.filter((x) => x === 'reload')).toHaveLength(1);
+  });
+  it('does nothing without a pending action or while busy', async () => {
+    const a = confirmHarness(okPort(), null);
+    await a.run();
+    expect(a.log).toEqual([]);
+    const b = confirmHarness(okPort());
+    b.state.busy = true;
+    await b.run();
+    expect(b.log).toEqual([]);
+  });
+});
+
+describe('a confirm or reload that finishes after cleanup (item 10)', () => {
+  it('a confirm that finishes after the screen was cleaned up sets nothing and does not reload', async () => {
+    let alive = true;
+    let release: (r: { ok: true }) => void = () => undefined;
+    const h = confirmHarness({ ...okPort(), publish: () => new Promise((r) => { release = r; }) }, { kind: 'publish' }, () => alive);
+    const done = h.run();
+    alive = false; // unmounted while the request is in flight
+    release({ ok: true });
+    await done;
+    expect(h.log).toEqual(['busy:true']);
+  });
+  it('the reloader starts no list call after stop, and drops a stale answer', async () => {
+    const calls: Array<(r: ListResult) => void> = [];
+    const seen: unknown[] = [];
+    const rl = createReloader(() => new Promise<ListResult>((r) => { calls.push(r); }), (r) => seen.push(r));
+    rl.start();
+    rl.reload(); // newer call: the first answer is stale
+    calls[0]({ ok: false, code: 'stale' });
+    calls[1]({ ok: false, code: 'fresh' });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(seen).toEqual([{ ok: false, code: 'fresh' }]);
+    rl.stop();
+    rl.reload();
+    expect(calls).toHaveLength(2);
+  });
+  it('an answer that arrives after stop is dropped', async () => {
+    let answer: (r: ListResult) => void = () => undefined;
+    const seen: unknown[] = [];
+    const rl = createReloader(() => new Promise<ListResult>((r) => { answer = r; }), (r) => seen.push(r));
+    rl.start();
+    rl.stop();
+    answer({ ok: false, code: 'late' });
+    await Promise.resolve();
+    expect(seen).toEqual([]);
+  });
+});

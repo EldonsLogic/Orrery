@@ -1,9 +1,9 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useMessages, useTranslations } from 'next-intl';
 import { Alert, Badge, Button } from '../../ui';
-import { countClasses, outcomeMessageKey, performAction, publishState, slots, stageIcon, stageOf, stageTone, type Outcome, type PendingAction, type Slot } from '../../packpublish/model';
+import { countClasses, outcomeMessageKey, publishState, runConfirm, slots, stageIcon, stageOf, stageTone, type Outcome, type PendingAction, type Slot } from '../../packpublish/model';
 import type { PackPublishPort } from '../../packpublish/port';
 import type { Me, PackDraft } from '../../packpublish/types';
 import { plainText } from '../../factory/text';
@@ -46,15 +46,14 @@ export function PackDetail({ draft, me, port, locale, onDone }: Props) {
   const counts = countClasses(draft);
   const pub = publishState(draft, me);
 
-  const confirm = async () => {
-    if (!pending || busy) return;
-    setBusy(true);
-    const result = await performAction(port, draft.id, pending);
-    setBusy(false);
-    setPending(null);
-    setOutcome(result);
-    if (result.kind !== 'error') onDone();
-  };
+  // No state change and no reload for a confirm that finishes after this detail was cleaned up.
+  const alive = useRef(true);
+  useEffect(() => {
+    alive.current = true;
+    return () => { alive.current = false; };
+  }, []);
+  const confirm = () =>
+    runConfirm({ port, draftId: draft.id, pending, busy, isActive: () => alive.current, setBusy, setPending, setOutcome, onDone });
 
   const slotCard = (s: Slot) => {
     const id = `why-${draft.id}-${s.role}`;

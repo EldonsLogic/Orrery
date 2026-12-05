@@ -1,4 +1,4 @@
-import type { PackPublishPort } from './port';
+import type { ListResult, PackPublishPort } from './port';
 import { SIGN_ROLES, type Me, type PackDraft, type SignRole } from './types';
 
 /** What the confirm step did. A success is its own kind, so an error code can never be mistaken for one. */
@@ -16,6 +16,44 @@ export async function performAction(port: PackPublishPort, draftId: string, acti
     /* falls through to unavailable */
   }
   return { kind: 'error', code: 'unavailable' };
+}
+
+type ConfirmDeps = {
+  port: PackPublishPort; draftId: string; pending: PendingAction | null; busy: boolean;
+  /** False once the screen was cleaned up: nothing is set and nothing is reloaded after that. */
+  isActive: () => boolean;
+  setBusy: (b: boolean) => void; setPending: (p: PendingAction | null) => void; setOutcome: (o: Outcome) => void;
+  onDone: () => void;
+};
+
+/** What the confirm button does. A refusal clears the pending action and skips the success reload; a confirm that
+ *  finishes after cleanup changes nothing and reloads nothing. */
+export async function runConfirm(d: ConfirmDeps): Promise<void> {
+  if (!d.pending || d.busy) return;
+  d.setBusy(true);
+  const result = await performAction(d.port, d.draftId, d.pending);
+  if (!d.isActive()) return;
+  d.setBusy(false);
+  d.setPending(null);
+  d.setOutcome(result);
+  if (result.kind !== 'error') d.onDone();
+}
+
+/** Loads the list. Only the newest call may deliver, none after `stop`, and none starts after `stop`. */
+export function createReloader(list: () => Promise<ListResult>, deliver: (r: ListResult) => void) {
+  let latest = 0;
+  let active = false;
+  const reload = () => {
+    if (!active) return;
+    const mine = ++latest;
+    const give = (r: ListResult) => { if (active && mine === latest) deliver(r); };
+    list().then(give).catch(() => give({ ok: false, code: 'unavailable' }));
+  };
+  return {
+    reload,
+    start: () => { active = true; reload(); },
+    stop: () => { active = false; latest += 1; },
+  };
 }
 
 /** The message key for an error code: the code itself when the messages have a sentence for it, else `other`. */

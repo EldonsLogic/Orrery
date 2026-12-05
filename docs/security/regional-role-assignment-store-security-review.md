@@ -53,7 +53,8 @@ Design review of a text; no store exists and nothing was tested. Read: ADR-0087,
 
 ## Residual risk
 - A regional store is still a high-value target; compromise of `assignment-write` or the signing keys changes roles for a country. Re-rate T53 and add rows for the identity binding and the high-water mark when ADR-0087 is Accepted.
-- Compromise of the provisioning identity: through `bootstrap_owner` it can create the first owner of a tenant that has none. Mitigation: the first owner's WebAuthn enrolment is checked by `assignment-write` before the owner row is effective; the risk remains until that check is tested.
+- Compromise of the provisioning identity together with identity's signing key (`bootstrap_owner` also checks an identity-signed signup assertion, so the provisioning identity alone is not enough): it can create the first owner of a tenant that has none. Mitigation: the first owner's WebAuthn enrolment is checked by `assignment-write` before the owner row is effective; the risk remains until that check is tested.
+- Deprovisioning deletes the bootstrap guard, so ADR-0087 section 9 keeps a tombstone (tenant id, deprovisioned-at, no personal data) in the store and the sink; it is never deleted and `bootstrap_owner` refuses a tombstoned tenant id. Secrets rows required before implementation include the per-tenant subject-HMAC key (with the blind-index and envelope keys). Untested until implementation.
 - Two founders mean weak separation for break-glass and reconciliation (T52).
 - A forced failover or restore denies a country until humans reconcile (L4).
 - Latency and uptime of a per-request primary read are unmeasured (UNVERIFIED).

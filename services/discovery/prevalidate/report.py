@@ -7,8 +7,9 @@ Rows with only needs_owner findings are HELD BACK (Q-130): copied intact into `h
 listed in `owner_review`; they join `accepted` only after the owner confirms them.
 The engine imports held name-group rows (PRE-801, PRE-802) after IMP-CONFIRM; held rows with any other code
 stop the import.
-A PRE-101 stock shortfall that depends on rows excluded from the simulation (held or quarantined, `excluded_rows`
-in its params) is needs_owner and its row is held; one that does not is blocking.
+A PRE-101 stock shortfall (stock-out rows only) that depends on an excluded earlier receipt (held or quarantined,
+`excluded_rows` in its params) is needs_owner and its row is held; one that does not is blocking. Each PRE-101 cites at
+most checks.MAX_STOCK_EVIDENCE earlier receipts in `related_rows`; `related_omitted` counts the rest.
 """
 from __future__ import annotations
 

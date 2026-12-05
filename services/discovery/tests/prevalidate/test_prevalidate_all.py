@@ -410,3 +410,42 @@ def test_review464_round2_every_dependent_issue_is_flagged():
     assert [[p["row"] for p in x["rows"]] for x in f] == [[2], [3]]
     assert {x["severity"] for x in f} == {"needs_owner"}  # both depend on the held receipt
     assert [a["row"] for a in rep.accepted] == [] and [h["pointer"]["row"] for h in rep.held] == [1, 2, 3]
+
+
+# ---- #464 partner review round 4, findings 2 and 3
+def test_review464_round4_receipt_reducing_a_deficit_is_not_flagged():
+    """PRE-101 is for stock-outs only: a receipt that leaves the balance below zero is valid and stays accepted."""
+    rows = [row(1, "sales_invoice", "2024-01-01", qty="5", number="D1"),       # stock-out: balance -5, flagged
+            row(2, "purchase_receipt", "2024-01-02", qty="2")]                 # receipt: balance -3, not flagged
+    rep = P.prevalidate(rows)
+    f = [x for x in rep.findings if x["code"] == "PRE-101"]
+    assert [[p["row"] for p in x["rows"]] for x in f] == [[1]]
+    assert 2 in [a["row"] for a in rep.accepted]
+
+
+@pytest.mark.parametrize("excluded", [
+    row(3, "sales_invoice", "2024-01-01", qty="1", price="-1", number="D3"),    # an excluded issue, not a receipt
+    row(3, "purchase_receipt", "2024-01-05", qty="9", vat="1.00"),             # a held receipt dated after the shortfall
+])
+def test_review464_round4_only_an_earlier_excluded_receipt_makes_a_shortfall_needs_owner(excluded):
+    rows = [row(1, "purchase_receipt", "2024-01-01", qty="1"),
+            row(2, "sales_invoice", "2024-01-02", qty="4", number="D2"), excluded]
+    rep = P.prevalidate(rows)
+    f = [x for x in rep.findings if x["code"] == "PRE-101"]
+    assert [[p["row"] for p in x["rows"]] for x in f] == [[2]]
+    assert f[0]["severity"] == "blocking" and "excluded_rows" not in f[0]["params"], f[0]
+
+
+def test_review464_round4_stock_evidence_is_bounded_per_finding():
+    """A shortfall cites at most MAX_STOCK_EVIDENCE earlier receipts (the latest) and counts the rest."""
+    from prevalidate import checks
+    n = checks.MAX_STOCK_EVIDENCE + 30
+    rows = [row(i, "purchase_receipt", f"2024-01-{1 + i // 40:02d}", qty="1") for i in range(1, n + 1)]
+    rows += [row(n + k, "sales_invoice", "2024-03-01", qty=str(n + 5), number=f"S{k}") for k in range(1, 4)]
+    rep = P.prevalidate(rows)
+    f = [x for x in rep.findings if x["code"] == "PRE-101"]
+    assert len(f) == 3
+    for x in f:
+        assert len(x["related_rows"]) == checks.MAX_STOCK_EVIDENCE
+        assert x["params"]["related_omitted"] == n - checks.MAX_STOCK_EVIDENCE
+        assert x["related_rows"][-1]["row"] == n  # the latest receipts are the ones kept

@@ -296,22 +296,27 @@ def check_unsupported(recs, cfg):
     return out
 
 
+MAX_STOCK_EVIDENCE = 20  # earlier receipts cited per PRE-101 finding; the rest is counted (#464 round 4, finding 3)
+
+
 def check_stock(recs, cfg, excluded=frozenset()):
     """Chronological simulation per (item, warehouse), Decimal quantities.
 
     Order: date, then receipts before issues on the same date, then input order.
     Rows with unusable date, item, quantity or an unlisted type are skipped.
-    Flags every stock-out row that leaves the balance below zero, per (item, warehouse);
-    related = the receipts that came before it. The row is not removed from the simulation.
+    Flags every stock-out row that leaves the balance below zero, per (item, warehouse); a receipt is never flagged,
+    even while the balance stays below zero (#464 round 4, finding 2). related = the latest MAX_STOCK_EVIDENCE receipts
+    before it, `related_omitted` counts the earlier ones (bounded report size). The row is not removed from the simulation.
     `excluded` = indexes of rows already quarantined or held by another check: they are not simulated (a held
-    receipt must not make a later issue look fine, a quarantined issue must not use up stock). A finding for an
-    (item, warehouse) that had excluded stock rows says how many (`excluded_rows`) so a reader sees it depends on them.
+    receipt must not make a later issue look fine, a quarantined issue must not use up stock). A shortfall becomes a
+    question for the owner (`needs_owner`, `excluded_rows` = how many) only when an excluded receipt of that
+    (item, warehouse) is dated on or before it, or has no usable date; excluded issues and later receipts do not count.
     """
-    items, skipped = {}, {}
+    items, held_in = {}, {}
     for r in recs:
         if r.idx in excluded:
-            if r.item and (r.type in cfg.stock_in or r.type in cfg.stock_out):
-                skipped.setdefault((r.item, r.warehouse), set()).add(r.idx)
+            if r.item and r.type in cfg.stock_in:
+                held_in.setdefault((r.item, r.warehouse), []).append(r.date if r.date_status == "ok" else None)
             continue
         if r.date_status != "ok" or not r.item or r.qty is None or r.qty <= 0:
             continue
@@ -330,11 +335,14 @@ def check_stock(recs, cfg, excluded=frozenset()):
             if sign > 0:
                 ins.append(idx)
             bal += sign * r.qty
-            if bal < 0:
+            if sign < 0 and bal < 0:
                 params = {"item": item, "warehouse": wh, "balance": str(bal), "date": date.isoformat()}
-                if skipped.get((item, wh)):
-                    params["excluded_rows"] = len(skipped[(item, wh)])
-                # a shortfall that depends on held or quarantined rows is a question for the owner, not a block (Q-C)
-                out.append(Finding("PRE-101", [idx], list(ins), params,
-                                   "needs_owner" if params.get("excluded_rows") else ""))
+                earlier = sum(1 for d in held_in.get((item, wh), ()) if d is None or d <= date)
+                if earlier:
+                    params["excluded_rows"] = earlier
+                if len(ins) > MAX_STOCK_EVIDENCE:
+                    params["related_omitted"] = len(ins) - MAX_STOCK_EVIDENCE
+                # a shortfall that depends on a held or quarantined earlier receipt is a question for the owner (Q-C)
+                out.append(Finding("PRE-101", [idx], ins[-MAX_STOCK_EVIDENCE:], params,
+                                   "needs_owner" if earlier else ""))
     return out

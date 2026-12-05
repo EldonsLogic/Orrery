@@ -61,6 +61,7 @@ from .sealed import SealedLog
 _WHO = contextvars.ContextVar("build_state_who", default=None)   # per-call actor for audit, never on the instance
 STATES = ("draft", "owner_approved", "team_reviewed", "built_in_sandbox", "simulated", "live")
 _IDX = {s: i for i, s in enumerate(STATES)}
+MAX_UNCOVERED = 200   # BPL-074: a longer `uncoveredItems` list is refused (BS-006), never cut short
 AUTHOR = "author"
 CONFIRMATIONS = ("gaps", "quote", "summary")
 CUTOVER_CHECKS = ("backups_verified", "compliance_onboarding", "opening_balances")
@@ -460,13 +461,15 @@ class BuildStateMachine:
         as the approving owner for exactly this content digest (computed here) and quote digest, the quote must still be
         the current one, and nothing may block it (a rejection, a request for changes or a hold). With `production`
         (go-live and any re-issue of a live apply) nothing may block production either: `blocksProduction` (an uncovered
-        or not analysed gap item, BPL-071) must be exactly False. Any error refuses."""
+        or not analysed gap item, BPL-071) must be exactly False: BS-018 naming the `uncoveredItems` ids (BPL-074), or
+        BS-006 when none is named. Any error refuses."""
         _digest(quote_digest, "quote_digest")
         try:
             ev = self._owner_ap.verify(t, bp, dg, quote_digest, subject)
         except Exception:
             raise BuildStateError("BS-006", "owner_approval_port") from None
-        keys = {"tenantId", "blueprintId", "contentDigest", "quoteDigest", "approvedBy", "blocked", "quoteCurrent", "blocksProduction"}
+        keys = {"tenantId", "blueprintId", "contentDigest", "quoteDigest", "approvedBy", "blocked", "quoteCurrent", "blocksProduction",
+                "uncoveredItems"}
         if type(ev) is not dict or set(ev) != keys or ev["tenantId"] != t or ev["blueprintId"] != bp or ev["contentDigest"] != dg \
                 or ev["quoteDigest"] != quote_digest or type(ev["blocked"]) is not bool or type(ev["quoteCurrent"]) is not bool \
                 or type(ev["blocksProduction"]) is not bool:
@@ -475,8 +478,21 @@ class BuildStateMachine:
             raise BuildStateError("BS-008", "quote")
         if ev["blocked"] is not False or type(ev["approvedBy"]) is not str or ev["approvedBy"] != subject:
             raise BuildStateError("BS-006", "owner_approval")
-        if production and ev["blocksProduction"] is not False:
-            raise BuildStateError("BS-006", "blocks_production")
+        if not production:
+            return                       # earlier gates stay open while an item blocks production (BPL-071)
+        items = ev["uncoveredItems"]     # BPL-074: a list of unique strings, bounded; named items while nothing blocks is a contradiction
+        if type(items) is not list or len(items) > MAX_UNCOVERED or not all(type(i) is str for i in items) \
+                or len(set(items)) != len(items) or (items and ev["blocksProduction"] is not True):
+            raise BuildStateError("BS-006", "owner_approval")
+        if ev["blocksProduction"] is not False:
+            if not items:                # blocked but nothing named (the gap report cannot be read): evidence, fail closed
+                raise BuildStateError("BS-006", "blocks_production")
+            nameable = tuple(i for i in items if ID_RE_OK(i))
+            # Real gap ids are `kind:ref` with a free-form ref up to 200 characters; one the machine cannot name must
+            # not turn the answer into "evidence invalid". It is still refused (BS-018), naming the ids it can and a
+            # distinct detail so support can tell it from tampering. The ids that cannot be named are never echoed.
+            raise BuildStateError("BS-018", "blocks_production" if len(nameable) == len(items)
+                                  else "blocks_production_partial", nameable)
 
     def _upstream(self, t, bp, b, content, dg, through, production=False):
         """Re-derive every approval below `through` that the current state implies (owner, team review). `production`:

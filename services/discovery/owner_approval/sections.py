@@ -32,6 +32,16 @@ def blocks_production(gap: dict) -> bool:
     if type(s) is dict and "blocks_production" in s and s["blocks_production"] is not blocks:
         raise OwnerApprovalError("OA-012", "gap")
     return blocks
+
+
+def uncovered_items(gap: dict) -> list:
+    """BPL-074: the ids of the uncovered or not analysed requirements, in report order, each once. Passed as-is to the
+    build state machine, which accepts only identifiers and refuses anything else (fail closed); never shown here."""
+    out = []
+    for r in gap["requirements"]:
+        if r["status"] in ("uncovered", "not_analysed") and r.get("id") not in out:
+            out.append(r.get("id"))
+    return out
 SIM_CHECKS = ("numbers", "tax", "approvals", "permissions", "reports", "month_end")
 
 

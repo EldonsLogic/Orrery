@@ -1,0 +1,211 @@
+{
+  "slug": "egypt-e-invoice-and-e-receipt",
+  "en": {
+    "metaTitle": "Egypt e-invoice and e-receipt: what the Egyptian Tax Authority runs",
+    "metaDescription": "The two Egyptian systems, the e-invoice for business sales and the e-receipt for consumer sales, with sources and dates.",
+    "h1": "What are Egypt's e-invoice and e-receipt, and which one do I need?",
+    "answer": "Egypt runs two systems: the e-invoice for sales between businesses, and the e-receipt for consumer sales at a till. The Egyptian Tax Authority states that electronic tax invoices have been required since 15 December 2022. We have not verified the e-receipt scope.",
+    "reviewed": "2026-12-03",
+    "sections": [
+      {
+        "id": "s-two",
+        "heading": "What are the two systems?",
+        "body": "The e-invoice covers sales between businesses, sent to the Egyptian Tax Authority through its portal. The e-receipt records a sale to a consumer at a point of sale, and the authority lists approved point-of-sale suppliers."
+      },
+      {
+        "id": "s-dates",
+        "heading": "What dates do we know?",
+        "body": "The authority's home page states that electronic tax invoices are required for all taxpayers' services and goods as of 15 December 2022, and that from 1 April 2023 entities that import, export or deal with customs must be e-invoice issuers. We state no e-receipt date, because we have not read a source for who must use it or from when."
+      },
+      {
+        "id": "s-steps",
+        "heading": "What should I do now?",
+        "body": "Work through this list with your accountant.",
+        "steps": [
+          "Register with the authority's e-invoicing system if you have not.",
+          "If you sell to consumers at a till, ask the authority or your accountant whether the e-receipt applies to you.",
+          "Ask your invoicing and till suppliers which systems they connect to.",
+          "Test before you rely on the connection, and keep the authority's response with each document.",
+          "Check the authority's site for current rules."
+        ]
+      },
+      {
+        "id": "s-flow",
+        "heading": "What does a sale look like in each system?",
+        "body": "A wholesaler issues an invoice in its system, which sends it to the authority and keeps the response. A shop sells at a till, which sends the receipt data through the e-receipt system."
+      }
+    ],
+    "example": {
+      "title": "Worked example: one invoice, with an assumed rate",
+      "intro": "This illustrates the arithmetic only. We do not publish an Egyptian VAT rate until we have read it from the authority, so we assume 10% here.",
+      "rows": [
+        {
+          "label": "50 units at EGP 200",
+          "value": "EGP 10,000.00"
+        },
+        {
+          "label": "VAT at an assumed 10%",
+          "value": "EGP 1,000.00"
+        },
+        {
+          "label": "Total",
+          "value": "EGP 11,000.00"
+        }
+      ],
+      "note": "Seshna's code computes amounts. A person approves the invoice before it is sent."
+    },
+    "countryNotes": [
+      {
+        "country": "Egypt",
+        "text": "E-invoice required for taxpayers since 15 December 2022 per the authority. E-receipt scope not verified."
+      },
+      {
+        "country": "Saudi Arabia",
+        "text": "A different system: a direct connection to ZATCA. See the ZATCA guide."
+      },
+      {
+        "country": "United Arab Emirates",
+        "text": "A different system: accredited providers on Peppol. See the UAE guide."
+      },
+      {
+        "country": "Qatar",
+        "text": "We have not verified whether Qatar has an e-invoicing mandate. Ask an adviser before you rely on this."
+      }
+    ],
+    "sources": [
+      {
+        "label": "Egyptian Tax Authority: home page",
+        "url": "https://www.eta.gov.eg/en/home",
+        "accessed": "2026-11-29"
+      },
+      {
+        "label": "Egyptian Tax Authority: invoicing portal for developers",
+        "url": "https://sdk.invoicing.eta.gov.eg/",
+        "accessed": "2026-11-29"
+      }
+    ],
+    "faq": [
+      {
+        "q": "Is the e-receipt the same as the e-invoice?",
+        "a": "No. The e-invoice is for business sales; the e-receipt is for consumer sales at a point of sale."
+      },
+      {
+        "q": "When must I use the e-receipt?",
+        "a": "We have not verified this. Ask the Egyptian Tax Authority or your accountant."
+      },
+      {
+        "q": "Does Seshna support Egypt's e-invoicing?",
+        "a": "It is planned and not live yet. We make no claim until it is built and tested."
+      }
+    ],
+    "related": [
+      "e-invoicing",
+      "pos",
+      "tax"
+    ]
+  },
+  "ar": {
+    "metaTitle": "الفاتورة الإلكترونية والإيصال الإلكتروني في مصر: ما تديره مصلحة الضرائب",
+    "metaDescription": "النظامان المصريان: الفاتورة الإلكترونية لمبيعات الشركات والإيصال الإلكتروني لمبيعات المستهلكين، مع المصادر والتواريخ.",
+    "h1": "ما الفاتورة الإلكترونية والإيصال الإلكتروني في مصر، وأيهما أحتاج؟",
+    "answer": "تدير مصر نظامين: الفاتورة الإلكترونية للمبيعات بين الشركات، والإيصال الإلكتروني لمبيعات المستهلكين عند الصندوق. وتذكر مصلحة الضرائب المصرية أن الفواتير الضريبية الإلكترونية مطلوبة منذ 15 ديسمبر 2022. ولم نتحقق من نطاق الإيصال الإلكتروني.",
+    "reviewed": "2026-12-03",
+    "sections": [
+      {
+        "id": "s-two",
+        "heading": "ما النظامان؟",
+        "body": "تشمل الفاتورة الإلكترونية المبيعات بين الشركات، وتُرسل إلى مصلحة الضرائب المصرية عبر بوابتها. ويسجل الإيصال الإلكتروني عملية بيع لمستهلك عند نقطة البيع، وتنشر المصلحة قائمة بموردي نقاط البيع المعتمدين."
+      },
+      {
+        "id": "s-dates",
+        "heading": "ما المواعيد التي نعرفها؟",
+        "body": "تذكر الصفحة الرئيسية للمصلحة أن الفواتير الضريبية الإلكترونية مطلوبة لخدمات جميع الممولين وسلعهم اعتبارا من 15 ديسمبر 2022، وأن الجهات التي تستورد أو تصدّر أو تتعامل مع الجمارك يجب أن تكون مُصدِرة للفواتير الإلكترونية اعتبارا من 1 أبريل 2023. ولا نذكر موعدا للإيصال الإلكتروني لأننا لم نقرأ مصدرا يوضح من يلزمه الاستخدام ومنذ متى."
+      },
+      {
+        "id": "s-steps",
+        "heading": "ماذا أفعل الآن؟",
+        "body": "اتبع هذه القائمة مع محاسبك.",
+        "steps": [
+          "سجّل في نظام الفوترة الإلكترونية لدى المصلحة إن لم تفعل.",
+          "إذا كنت تبيع للمستهلكين عند الصندوق، فاسأل المصلحة أو محاسبك هل ينطبق عليك الإيصال الإلكتروني.",
+          "اسأل موردي نظام الفوترة وجهاز البيع عن الأنظمة التي يتصلون بها.",
+          "اختبر قبل أن تعتمد على الربط، واحتفظ برد المصلحة مع كل مستند.",
+          "راجع موقع المصلحة لمعرفة القواعد الحالية."
+        ]
+      },
+      {
+        "id": "s-flow",
+        "heading": "كيف تبدو عملية البيع في كل نظام؟",
+        "body": "يصدر تاجر الجملة فاتورة في نظامه، فيرسلها النظام إلى المصلحة ويحفظ الرد. ويبيع المتجر عند الصندوق، فيرسل الصندوق بيانات الإيصال عبر نظام الإيصال الإلكتروني."
+      }
+    ],
+    "example": {
+      "title": "مثال محسوب: فاتورة واحدة بنسبة مفترضة",
+      "intro": "هذا توضيح للحساب فقط. لا ننشر نسبة ضريبة القيمة المضافة في مصر قبل أن نقرأها من المصلحة، لذلك افترضنا 10% هنا.",
+      "rows": [
+        {
+          "label": "50 وحدة بسعر 200 جنيه",
+          "value": "EGP 10,000.00"
+        },
+        {
+          "label": "القيمة المضافة بنسبة مفترضة 10%",
+          "value": "EGP 1,000.00"
+        },
+        {
+          "label": "الإجمالي",
+          "value": "EGP 11,000.00"
+        }
+      ],
+      "note": "يحسب الكود في <bdi>Seshna</bdi> المبالغ، ويعتمد شخص الفاتورة قبل إرسالها."
+    },
+    "countryNotes": [
+      {
+        "country": "مصر",
+        "text": "الفاتورة الإلكترونية مطلوبة من الممولين منذ 15 ديسمبر 2022 بحسب المصلحة. ونطاق الإيصال الإلكتروني لم نتحقق منه."
+      },
+      {
+        "country": "السعودية",
+        "text": "نظام مختلف: ربط مباشر بـZATCA. انظر دليل ZATCA."
+      },
+      {
+        "country": "الإمارات",
+        "text": "نظام مختلف: مزودون معتمدون على بيبول. انظر دليل الإمارات."
+      },
+      {
+        "country": "قطر",
+        "text": "لم نتحقق مما إذا كانت قطر تفرض الفوترة الإلكترونية. اسأل مستشارًا قبل الاعتماد على ذلك."
+      }
+    ],
+    "sources": [
+      {
+        "label": "مصلحة الضرائب المصرية: الصفحة الرئيسية",
+        "url": "https://www.eta.gov.eg/en/home",
+        "accessed": "2026-11-29"
+      },
+      {
+        "label": "مصلحة الضرائب المصرية: بوابة الفوترة للمطورين",
+        "url": "https://sdk.invoicing.eta.gov.eg/",
+        "accessed": "2026-11-29"
+      }
+    ],
+    "faq": [
+      {
+        "q": "هل الإيصال الإلكتروني هو الفاتورة الإلكترونية نفسها؟",
+        "a": "لا. الفاتورة الإلكترونية لمبيعات الشركات، والإيصال الإلكتروني لمبيعات المستهلكين عند نقطة البيع."
+      },
+      {
+        "q": "متى يجب أن أستخدم الإيصال الإلكتروني؟",
+        "a": "لم نتحقق من ذلك. اسأل مصلحة الضرائب المصرية أو محاسبك."
+      },
+      {
+        "q": "هل تدعم <bdi>Seshna</bdi> الفوترة الإلكترونية في مصر؟",
+        "a": "هذا مخطط له وغير متاح بعد. ولا ندّعي شيئا قبل البناء والاختبار."
+      }
+    ],
+    "related": [
+      "e-invoicing",
+      "pos",
+      "tax"
+    ]
+  }
+}

@@ -20,3 +20,8 @@ Approximate, small.
 
 ## Next step
 Review the merge; no further work on this renumbering.
+
+## Addendum 2026-12-05: fixes for the review by Eldon at 28f898fb
+- All 9 points (2 High, 4 Medium, 3 Low) fixed in `contracts/connector-messaging.schema.json` and `.md`: sandbox site needs `sandbox: true`; SMS STOP may carry `providerSentAt: null` (compares as the source `webhook.receivedAt`); `verificationByChannel` on inbound and status; Z-only time pattern plus `rfc3339-validator` in the contracts CI step; `instagram` in the consent event enums; `provider_report` and `capturedBy` tied to state; Meta `templatesRequiredOutsideWindow: true`; status `providerTimestampRaw` typed per channel.
+- 25 new invalid examples with EXPECTED rows, 3 new valid examples (Messenger and SMS capabilities, SMS STOP with no provider time), reference checks in `contracts/tests/test_messaging_rules.py`; schema mutation check run outside the repo.
+- Not changed: `services/blueprint/requirements.txt` (not in this PR's files; CI installs `rfc3339-validator` in the contracts step).

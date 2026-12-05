@@ -545,3 +545,28 @@ def test_synthetic_tool_any_other_key_change_is_flagged():
     t["approval_step"] = "none"
     out = floors.catalog_loosenings(tm, tm, syn, syn, old_tools=tools, new_tools=head)
     assert any("owner_only.get" in x and "approval_step" in x for x in out)
+
+
+# --- review round 4 (Sam): synthetic transition records are compared; the classifier is not guessed at
+def test_synthetic_transition_record_changes_and_removal_are_loosenings():
+    tools, syn, tm = _real()
+    for key, val in (("allowed_roles", ["anyone"]), ("approval_step", "none"), ("risk_class", "R0")):
+        head = copy.deepcopy(tools)
+        tr = next(x for x in head if x["name"] == "sales_order.transition")["transitions"]
+        rec = next(x for x in tr if x["id"] == "cancel_order")
+        rec[key] = val
+        out = floors.catalog_loosenings(tm, tm, syn, syn, old_tools=tools, new_tools=head)
+        assert any("sales_order.transition" in x and "cancel_order" in x and key in x for x in out), (key, out)
+    head = copy.deepcopy(tools)
+    tr = next(x for x in head if x["name"] == "sales_order.transition")["transitions"]
+    tr[:] = [x for x in tr if x["id"] != "reverse_delivery"]
+    out = floors.catalog_loosenings(tm, tm, syn, syn, old_tools=tools, new_tools=head)
+    assert any("reverse_delivery" in x and "removed" in x for x in out), out
+
+
+def test_policy_risk_never_calls_the_classifier_with_a_guessed_signature(monkeypatch):
+    from toolapi import classify
+    calls = []
+    monkeypatch.setattr(classify, "transition_risk", lambda *a, **k: calls.append((a, k)) or "R0", raising=False)
+    tc._policy_risk("sales_order", "reversal", "reverse_delivery")
+    assert calls == []

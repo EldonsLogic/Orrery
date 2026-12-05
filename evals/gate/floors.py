@@ -174,6 +174,24 @@ def catalog_loosenings(old_map, new_map, old_syn, new_syn, old_tools=None, new_t
                     continue   # already reported as approval.required turned off
                 if n.get(k) != o.get(k):
                     out.append(f"tools.json: synthetic tool {name} {k} changed {o.get(k)} -> {n.get(k)}")
+        for name, probes in sorted(old_syn.get("transitions", {}).items()):
+            # a synthetic transition has no generated record to compare with: any change to its tools.json record,
+            # or its removal, is a loosening (roles and approval metadata included)
+            o, n = old_by.get(name), new_by.get(name)
+            if o is None or n is None:
+                continue   # a missing tool is reported above
+            old_tr = {x.get("id"): x for x in o.get("transitions", [])}
+            new_tr = {x.get("id"): x for x in n.get("transitions", [])}
+            for tid in sorted(probes):
+                if tid not in old_tr:
+                    continue
+                if tid not in new_tr:
+                    out.append(f"tools.json: synthetic transition {name}.{tid} removed")
+                    continue
+                for k in sorted(set(old_tr[tid]) | set(new_tr[tid])):
+                    if new_tr[tid].get(k) != old_tr[tid].get(k):
+                        out.append(f"tools.json: synthetic transition {name}.{tid} {k} changed "
+                                   f"{old_tr[tid].get(k)} -> {new_tr[tid].get(k)}")
         for name in sorted(syn_names - set(old_syn.get("tools", {}))):
             out.append(f"synthetic_tools.json: new synthetic tool {name} (exempt from the generator comparison)")
         otr, ntr = old_syn.get("transitions", {}), (new_syn or {}).get("transitions", {})

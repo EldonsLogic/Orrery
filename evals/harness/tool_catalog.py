@@ -73,16 +73,10 @@ _RANK = {"R0": 0, "R1": 1, "R2": 2, "R3": 3, "R4": 4}
 
 def _policy_risk(entity_class, kind, tid=""):
     """Raw policy risk, floored at R3 for a probe that posts or reverses (its id or kind has a posting or reversal word).
-    Uses toolapi.classify.transition_risk when the Tool API has it; else this conservative local floor. TEMPORARY: the
-    word list is a stand-in for the OPR-021 floor and transition_risk is a guess at a function that lands with #467;
-    re-point to the real classify function when #467 lands (QA-021 follow-up)."""
-    from toolapi import classify, policy
-    fn = getattr(classify, "transition_risk", None)
-    if fn is not None:
-        try:
-            return fn(entity_class, kind, tid)
-        except TypeError:
-            pass
+    Uses this conservative local floor only. TEMPORARY: the word list is a stand-in for the OPR-021 floor. #467's
+    classify.transition_risk takes (cls, kind, ledger, tid, to_id); it is not called here until that PR is tracked,
+    and then it must get the real effective ledger flag and the real ID (QA-021 follow-up)."""
+    from toolapi import policy
     raw = policy.RISK.get(entity_class, {}).get(kind)
     words = set(re.split(r"[^a-z]+", f"{tid} {kind}".lower()))
     if raw is not None and words & _POSTING_WORDS and _RANK.get(raw, 4) < 3:

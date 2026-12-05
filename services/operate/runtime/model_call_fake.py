@@ -1,4 +1,4 @@
-"""Deterministic fake of the model-call contract (contracts/model-call.md 0.3.0, PLT-026) for tests.
+"""Deterministic fake of the model-call contract (contracts/model-call.md 0.4.0, PLT-026, PLT-041) for tests.
 
 Eldon-lane callers build against this until the real gateway (services/gateway/, PLT-009) implements the contract.
 It makes no network call and reads no key. Requests and replies are plain dicts in the contract's JSON shape;
@@ -13,7 +13,10 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
-CONTRACT_VERSION = "0.3.0"
+from .redact import verify_redacted
+
+CONTRACT_VERSION = "0.4.0"
+SUPPORTED_VERSIONS = ("0.3.0", "0.4.0")      # 0.4.0 only adds the `redact` transform, so 0.3.0 callers keep working
 SCHEMA_PATH = Path(__file__).resolve().parents[3] / "contracts" / "model-call.schema.json"
 TIERS = ("small", "mid", "frontier")                    # weakest to strongest
 TRUST_ORDER = ("platform", "tenant_config", "user", "untrusted")
@@ -26,6 +29,7 @@ IDENTITY_FIELDS = ("tenant_id", "actor_kind", "actor_id", "session_id", "on_beha
 PRINCIPAL_FIELDS = ("service", "tenant_id", "actor_kind", "actor_id")
 LAYER_ID = {"tenant": "tenant_id", "session": "session_id", "agent": "agent_id", "run": "run_id"}
 ID_RE = re.compile(r"^[A-Za-z0-9_.:-]{1,128}$")
+DERIVED_TRANSFORMS = frozenset({"summarise", "translate", "model_output", "memory_read"})
 MAX_REQUEST_BYTES = 1_048_576
 MAX_ATTEMPTS = 3
 GATEWAY_LAYERS = ("platform",)   # shared across tenants: no id in the principal, one shared ledger
@@ -316,7 +320,12 @@ class FakeModelCallPort:
             e = self.registry["tenant_config"].get((self.principal["tenant_id"], b["revision_id"], b["content_id"]), {})
             return e.get("pd") is not False
         flags = b.get("flags", [])
-        return "pd" in flags or "pd_none" not in flags
+        if "pd" in flags or "pd_none" not in flags:
+            return True
+        if b.get("transform") == "redact":   # 0.4.0: PD is cleared only by the redaction step; forged label stays PD
+            return not verify_redacted(b)
+        # derived data inherits PD (data-classification rule 3): a child or a derived transform cannot assert pd_none
+        return bool(b.get("parents")) or b.get("transform") in DERIVED_TRANSFORMS
 
     def _replay(self, call_id, reply):
         """A stored reply is returned only if it would still pass the kill switch and the output filter."""

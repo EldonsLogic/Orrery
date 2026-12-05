@@ -263,6 +263,27 @@ class NoEngineImportsTests(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("dynamic import target cannot be checked", out)
 
+    # --- #523 line-by-line items 9 and 10: bypasses found at head 6f19f6d0 ---
+    def test_getattr_with_default_flagged(self):
+        self.flagged("import importlib\ngetattr(importlib, 'import_module', None)('frappe')\n", line=2)
+        self.flagged("import builtins\nf = getattr(builtins, '__import__', None)\nf('erpnext')\n", "erpnext", 3)
+        self.dynamic("import importlib\ndef f(n):\n    return getattr(importlib, n, None)\n", line=3)
+        self.clean("import importlib\ngetattr(importlib, 'invalidate_caches', None)()\n")
+
+    def test_module_dict_get_flagged(self):
+        self.flagged("import builtins\nbuiltins.__dict__.get('__import__')('frappe')\n", line=2)
+        self.flagged("import builtins\nvars(builtins).get('__import__', None)('erpnext')\n", "erpnext", 2)
+        self.flagged("__builtins__.get('__import__')('hrms')\n", "hrms", 1)
+        self.dynamic("def f(k):\n    return __builtins__.get(k)\n", line=2)
+        self.clean("import builtins\nbuiltins.__dict__.get('len')\nd = {}\nd.get('__import__')\n")
+
+    def test_module_held_on_attribute_flagged(self):
+        self.flagged("import importlib\nclass C:\n    def __init__(self):\n        self.il = importlib\n"
+                     "    def go(self):\n        return self.il.import_module('frappe')\n", line=6)
+        self.flagged("import importlib\nclass C:\n    il = importlib\nC.il.import_module('erpnext')\n", "erpnext", 4)
+        self.flagged("import importlib.util\nO.u = importlib.util\nO.u.find_spec('hrms')\n", "hrms", 3)
+        self.clean("import importlib\nclass C:\n    il = importlib\nC.il.invalidate_caches()\n")
+
     def test_exec_eval_compile_flagged(self):
         self.flagged("exec('import frappe')\n", line=1)
         self.flagged("exec('x = 1\\nfrom erpnext import y')\n", "erpnext", 1)

@@ -12,7 +12,9 @@ Catches:
   except compile, which only builds a code object: whatever executes it is flagged on its own).
   An API is resolved through import bindings, star imports from importlib, builtins, runpy and pkgutil, aliases by
   assignment (im = importlib.import_module, also through other names, tuples, := and class or instance attributes),
-  getattr(<import module>, 'name'), __builtins__['__import__'], builtins.__dict__[...] and vars(builtins)[...].
+  a module held on an attribute (self.il = importlib; self.il.import_module(...)), getattr(<import module>, 'name')
+  with or without a default, __builtins__['__import__'], builtins.__dict__[...] and vars(builtins)[...], and .get()
+  on any of those namespace dicts.
   A getattr or subscript on those modules with a name that cannot be evaluated is itself an unresolved dynamic target.
 The target is the first positional argument or name=; constant strings are evaluated (literals, names assigned once
 in the same function or at module level, + concatenation, f-strings of constants). A relative target is checked
@@ -39,7 +41,10 @@ Not covered (known gaps, by design of a static check; review and the runtime gua
   module whose name differs only by letter case on a case-insensitive file system;
 - code generated or written to disk at run time, and non-Python files that run Python (notebooks, templates);
 - webshop is not in FORBIDDEN here (QA-026 checks it in shipped bundles; ADR-0080 names frappe, erpnext, hrms);
-- names bound only in a scope the flow-insensitive alias pass cannot tell apart (it errs towards flagging).
+- names bound only in a scope the flow-insensitive alias pass cannot tell apart (it errs towards flagging);
+- a code object from compile() run by something other than exec or eval (types.FunctionType and the like);
+- the guard is recognised by name only: any call named refuse_engine_module anywhere in the enclosing function
+  (nested functions included) counts, whatever its argument; review of each marker line covers the rest.
 Scope decision (Q-736, resolved yes by Eldon 2026-12-05): SCANNED is services/ and connectors/ today. Python under
 scripts/, evals/, web/ and infra/ is NOT scanned yet. Decided: scan evals/ and infra/ too (they ship or run beside
 the product), done in row QA-033; leave scripts/ (our tooling may name the engine in tests and checks) and web/ (no
@@ -125,6 +130,7 @@ class Env:
         self.mods = {"__builtins__": "builtins"}
         self.funcs = {}  # bare name -> dotted API (imports, star imports, aliases)
         self.attrs = {}  # attribute name -> dotted API (class or instance attribute aliases)
+        self.modattrs = {}  # attribute name -> dotted module (self.il = importlib, C.u = importlib.util)
         self.bare = {n: "builtins." + n for n in ("__import__", "exec", "eval", "compile")}
         self.shadow = set()  # builtin names imported from elsewhere (re.compile) are not the builtin
         nodes = list(ast.walk(tree))
@@ -151,10 +157,10 @@ class Env:
                     elif a.name in ("exec", "eval", "compile", "__import__"):
                         self.shadow.add(a.asname or a.name)
         for _ in range(6):  # aliases of aliases
-            before = (len(self.mods), len(self.funcs), len(self.attrs))
+            before = (len(self.mods), len(self.funcs), len(self.attrs), len(self.modattrs))
             for node in nodes:
                 self._assign(node)
-            if before == (len(self.mods), len(self.funcs), len(self.attrs)):
+            if before == (len(self.mods), len(self.funcs), len(self.attrs), len(self.modattrs)):
                 break
         for name in self.shadow:
             self.bare.pop(name, None)
@@ -173,7 +179,11 @@ class Env:
             return
         mod = self.module_of(value)
         if mod:
-            self.mods[key] = mod
+            if table is self.funcs:
+                self.mods[key] = mod
+                self.modattrs.setdefault(key, mod)  # a class-body name is also reached as C.name or self.name
+            else:
+                self.modattrs[key] = mod
             return
         full = self.api_of(value)
         if full:
@@ -200,6 +210,7 @@ class Env:
             base = self.module_of(node.value)
             if base and f"{base}.{node.attr}" in MODULES:
                 return f"{base}.{node.attr}"
+            return self.modattrs.get(node.attr)  # a module held on an attribute, matched by attribute name
         return None
 
     def api_of(self, node):
@@ -214,10 +225,10 @@ class Env:
                 full = f"{base}.{node.attr}"
                 return full if classify(full) else None
             return self.attrs.get(node.attr)
-        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "getattr" \
-                and len(node.args) == 2 and self.module_of(node.args[0]):
-            base = self.module_of(node.args[0])
-            name = self.const(node.args[1])
+        reach = self.named_reach(node)
+        if reach:
+            base, name_node = reach
+            name = self.const(name_node)
             if isinstance(name, str):
                 full = f"{base}.{name}"
                 return full if classify(full) else None
@@ -240,12 +251,29 @@ class Env:
             return self.module_of(node.args[0])
         return None
 
+    def named_reach(self, node):
+        """(module, name node) for getattr(<module>, name[, default]) or <module dict>.get(name[, default])."""
+        if not isinstance(node, ast.Call) or node.keywords or any(isinstance(a, ast.Starred) for a in node.args):
+            return None
+        if isinstance(node.func, ast.Name) and node.func.id == "getattr" and len(node.args) in (2, 3) \
+                and self.module_of(node.args[0]):
+            return self.module_of(node.args[0]), node.args[1]
+        if isinstance(node.func, ast.Attribute) and node.func.attr == "get" and len(node.args) in (1, 2) \
+                and self.module_dict(node.func.value):
+            return self.module_dict(node.func.value), node.args[0]
+        return None
+
     def unresolved(self, node):
         """True when node reaches into a tracked module with a name we cannot read (getattr(importlib, n))."""
         if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "getattr" \
                 and node.args and self.module_of(node.args[0]):
             if len(node.args) < 2 or not isinstance(self.const(node.args[1]), str) \
                     or any(isinstance(a, ast.Starred) for a in node.args):
+                return True
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "get" \
+                and self.module_dict(node.func.value):
+            if not node.args or isinstance(node.args[0], ast.Starred) or node.keywords \
+                    or not isinstance(self.const(node.args[0]), str):
                 return True
         if isinstance(node, ast.Subscript) and self.module_dict(node.value):
             return not isinstance(self.const(node.slice), str)

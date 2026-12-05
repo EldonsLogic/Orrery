@@ -29,3 +29,7 @@ Unknown.
 
 ## Next step
 Partner cross-model review; QA-033.
+
+## Line-by-line fixes (Eldon's review at head 6f19f6d0, items 4, 5, 9, 10, 12, 20)
+- Three bypasses reproduced and closed, planted tests first: `getattr(<module>, name, default)`, `.get()` on a module namespace dict (`builtins.__dict__`, `vars(builtins)`, `__builtins__`), and a module held on an attribute (`self.il = importlib`, `C.il`).
+- Docstring: the new forms listed as caught; two gaps added (compile() code run without exec or eval; the guard is matched by name only).

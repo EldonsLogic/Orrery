@@ -3,7 +3,7 @@
 Date: 2026-12-05
 Author: eldon
 Tool and model: claude-code
-Plan IDs: QA-033,QA-021
+Plan IDs: QA-033
 
 ## Summary
 Resolved the #525 conflict with its base: merged qa-032-engine-import-guard-hardening and origin/main into the QA-033 branch, keeping both sides of the added open-questions rows (Q-772 to Q-774 and Q-736); #470 size Low answered with evidence, no code change.

@@ -129,16 +129,39 @@ def transition_kind(tid: str, cls: str, from_kind: str | None, to_id: str, to_ki
     return kind, bool(cands & P.AGENT_FORBIDDEN_KINDS)
 
 
+_WORDS = re.compile(r"[\W_]+")
+
+
+def name_words(name) -> list[str]:
+    """Unicode-aware word parts of an id: lowercase, split on non-alphanumerics and camelCase (Arabic is kept)."""
+    return [w for w in _WORDS.split(_CAMEL.sub(r"\1_\2", str(name)).lower()) if w]
+
+
+def _posting_named(*names, tokens_=None) -> bool:
+    tokens_ = P.POSTING_TRANSITION_TOKENS if tokens_ is None else tokens_
+    for n in names:
+        for w in name_words(n):
+            if w in tokens_ or any(a in w for a in P.POSTING_TRANSITION_ARABIC):
+                return True
+    return False
+
+
 def transition_risk(cls: str, kind: str, ledger: bool, tid: str = "", to_id: str = "") -> str:
     """Risk of one workflow transition: the class table, floored to R3 when it can post (Q-107).
 
     `ledger` is the effective ledger effect (class stock or ledger, or declared by the registry). A posting-named
-    transition (id or target state) is floored too. A draft discard (cancel_draft) keeps its class risk.
-    Shared by the generator and the checker so the two never disagree.
+    transition (id or target state, normalised word-part match, Arabic included) is floored too. A draft discard
+    (cancel_draft) keeps its class risk only when no id or target word is a posting or reversal word; otherwise it is
+    rated as a reversal (a refund or return out of draft is not a discard). Shared by generator and checker.
     """
+    names = (tid, to_id)
+    named = _posting_named(*names, tokens_=P.POSTING_ACTION_TOKENS | P.REVERSAL_TOKENS)
+    if kind == "cancel_draft" and named:
+        kind = "reversal"
+        risk = P.RISK[cls][kind]
+        return P.RISK_FLOOR if _RANK[risk] < _RANK[P.RISK_FLOOR] else risk
     risk = P.RISK[cls][kind]
-    names = set(tokens(tid)) | set(tokens(to_id))
-    posting = kind != "cancel_draft" and (ledger or bool(names & P.POSTING_TRANSITION_TOKENS))
+    posting = kind != "cancel_draft" and (ledger or _posting_named(*names))
     if posting and _RANK[risk] < _RANK[P.RISK_FLOOR]:
         return P.RISK_FLOOR
     return risk

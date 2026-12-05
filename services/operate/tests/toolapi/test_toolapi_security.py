@@ -416,3 +416,42 @@ def test_q107_registry_ledger_effect_floors_plain_transition(bp):
     x = next(x for x in t["transitions"] if x["kind"] == "advance")
     x["risk_class"] = "R1"
     assert "TAPI-RISK-003" in {i.code for i in check_tool_api(d, reg)}
+
+
+# ---- OPR-021 round 2: transition risk floor, fail closed --------------------------------------------------------
+import toolapi.classify as C  # noqa: E402
+
+
+@pytest.mark.parametrize("cls", ["stock", "ledger"])
+@pytest.mark.parametrize("tid,to", [("refund", "refunded"), ("return_goods", "returned"), ("void", "posted_void")])
+def test_cancel_draft_with_reversal_word_is_not_exempt(cls, tid, to):
+    kind, _ = C.transition_kind(tid, cls, "initial", to, None, False, None)
+    assert kind == "cancel_draft"
+    assert C.transition_risk(cls, kind, True, tid, to) == "R4"
+
+
+@pytest.mark.parametrize("cls", ["stock", "ledger"])
+@pytest.mark.parametrize("tid,to", [("cancel", "cancelled"), ("discard", "discarded"), ("remove", "deleted")])
+def test_pure_draft_discard_stays_exempt(cls, tid, to):
+    assert C.transition_risk(cls, "cancel_draft", True, tid, to) == "R1"
+
+
+@pytest.mark.parametrize("word", ["posting", "transfer", "refund", "book", "charge", "postInvoice", "Transfer-Funds",
+                                  "ترحيل", "تحويل", "استرداد", "قيد", "تحصيل", "خصم", "ترحيل_الفاتورة", "للترحيل"])
+def test_plain_floor_catches_widened_words_in_id_and_target(word):
+    assert C.transition_risk("plain", "advance", False, word, "open") == "R3"
+    assert C.transition_risk("plain", "advance", False, "go", word) == "R3"
+
+
+def test_plain_floor_does_not_trip_on_ordinary_names():
+    assert C.transition_risk("plain", "advance", False, "start", "in_progress") == "R1"
+
+
+def test_checker_compares_transition_approval_required_flag(bp):
+    reg = {"source": L0, "entity_effects": {"sales_order": {"ledger": True}}}
+    d = generate_tool_api(bp, reg).definition_set()
+    assert check_tool_api(d, reg) == []
+    t = next(t for t in d["tools"] if t["name"] == "sales_order.transition")
+    x = next(x for x in t["transitions"] if x["approval"]["required"])
+    x["approval"]["required"] = False
+    assert "TAPI-APPROVAL-002" in {i.code for i in check_tool_api(d, reg)}

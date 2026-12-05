@@ -121,6 +121,10 @@ def _recompute_transitions(t, cls, add, p, ledger) -> str:
         got = (tr.get("kind"), tr.get("risk_class"), tr.get("agent_creatable"))
         if got != (kind, risk, agent):
             add("TAPI-RISK-003", tp, f"stored transition kind/risk/agent flag {got} differ from policy {(kind, risk, agent)}")
+        ap = tr.get("approval") if isinstance(tr.get("approval"), dict) else {}
+        if ap.get("required") is not (bool(ap.get("rules")) or ap.get("rule") is not None) or (
+                tr.get("approval_step") is True and ap.get("required") is not True):
+            add("TAPI-APPROVAL-002", tp, "transition approval.required disagrees with its approval rules or approval step")
         worst = max(worst, risk, key=_RANK.get)
     return worst
 

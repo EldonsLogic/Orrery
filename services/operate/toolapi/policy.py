@@ -87,12 +87,25 @@ RISK = {
 # evidence before that exception applies; no such evidence source exists yet, so it is a founder decision (PR #467).
 # Reviewed posting transition names: a plain-entity transition with one of these tokens (in its id or its target state)
 # stands for a cross-entity posting (a sales order's delivery posts a delivery note) and gets the R3 floor.
-POSTING_TRANSITION_TOKENS = {
+# Posting actions (verbs, not nouns like invoice): a draft discard carrying one is not a pure discard.
+POSTING_ACTION_TOKENS = {
+    "post", "posted", "posting", "postings", "transfer", "transfers", "transferred", "transferring", "refund", "refunds", "refunded",
+    "book", "books", "booked", "booking", "charge", "charges", "charged", "charging", "debit", "debited", "credit",
+    "credited", "capture", "captured", "collect", "collected", "collection", "withdraw", "withdrawn", "deposit",
+    "deposited", "remit", "remitted", "disburse", "disbursed", "disbursement",
+}
+POSTING_TRANSITION_TOKENS = POSTING_ACTION_TOKENS | {
     "deliver", "delivers", "delivered", "delivery", "ship", "shipped", "shipment", "dispatch", "dispatched",
     "receive", "received", "invoice", "invoiced", "bill", "billed", "pay", "paid", "payment", "settle", "settled",
     "post", "posted", "consume", "consumed", "issue", "issued", "fulfil", "fulfill", "fulfilled", "fulfilment",
     "fulfillment",
 }
+# Arabic equivalents (posting, transfer, refund, journal entry, collection, deduction). Arabic carries prefixes and
+# suffixes (للترحيل, التحويل), so these match as substrings of an Arabic word part, never as exact words.
+POSTING_TRANSITION_ARABIC = ("ترحيل", "تحويل", "استرداد", "قيد", "تحصيل", "خصم")
+# The registry ledger and stock flags (and the stock and ledger classes) are the guarantee that a transition posts;
+# the name lists above and below are a fail-closed backstop for plain entities whose posting effect is not modelled.
+# A draft discard (cancel_draft) is exempt only when no id or target word is a posting or reversal word.
 RISK_FLOOR = "R3"
 # Single source for platform tool risk; the generator and the checker both read it.
 PLATFORM_RISK = {"report.run": "R0", "metric.query": "R0", "approval.list_mine": "R0",

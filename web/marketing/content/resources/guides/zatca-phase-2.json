@@ -1,0 +1,237 @@
+{
+  "slug": "zatca-phase-2",
+  "en": {
+    "metaTitle": "ZATCA e-invoicing phase 2: what it means for a Saudi company",
+    "metaDescription": "Phase 1 and phase 2 of Saudi e-invoicing, the waves and their dates, and a checklist, with sources and dates.",
+    "h1": "What is ZATCA phase 2 e-invoicing, and does it apply to my company?",
+    "answer": "Phase 2 means your invoicing system connects to ZATCA's Fatoora platform and sends each invoice for the authority to receive. It rolls out in waves by revenue, and ZATCA tells each business directly. Check your wave on ZATCA's site and ask your invoicing supplier what it supports.",
+    "reviewed": "2026-12-03",
+    "sections": [
+      {
+        "id": "s-what",
+        "heading": "What are the two phases?",
+        "body": "Phase 1 (generation) has applied since 4 December 2021: invoices have to be issued electronically in the required form. Phase 2 (integration) started on 1 January 2023 and reaches businesses in waves, each with at least six months' notice from ZATCA."
+      },
+      {
+        "id": "s-waves",
+        "heading": "Which wave is my company in?",
+        "body": "ZATCA selects businesses by revenue that is subject to VAT. Wave 24 covered businesses above SAR 375,000 in 2022, 2023 or 2024, with a deadline of 30 June 2026 (this has passed). Wave 25 covers businesses above SAR 187,500 in 2022, 2023, 2024 or 2025, with a ZATCA deadline of no later than 1 February 2027. We state no later wave, because none was published when we read the site."
+      },
+      {
+        "id": "s-steps",
+        "heading": "What should I do now?",
+        "body": "Work through this list with your accountant.",
+        "steps": [
+          "Find out from ZATCA whether you have been notified and which wave you are in.",
+          "Ask your invoicing system's supplier in writing whether it supports phase 2 for your wave, and since which version.",
+          "Test in ZATCA's test environment before the deadline, not after.",
+          "Decide who in your company may issue, cancel or credit an invoice.",
+          "Keep the response ZATCA returns for each invoice with the invoice."
+        ]
+      },
+      {
+        "id": "s-rejected",
+        "heading": "What happens when an invoice is rejected?",
+        "body": "The response says why. You fix the source data and send it again; you do not edit the posted invoice. A correction goes through a credit or debit note."
+      }
+    ],
+    "example": {
+      "title": "Worked example: one invoice, with an assumed rate",
+      "intro": "This is an illustration of the arithmetic, not a statement of the Saudi VAT rate. We assume 15% so the numbers are easy to check.",
+      "rows": [
+        {
+          "label": "2 units at SAR 450",
+          "value": "SAR 900.00"
+        },
+        {
+          "label": "Delivery",
+          "value": "SAR 100.00"
+        },
+        {
+          "label": "Subtotal",
+          "value": "SAR 1,000.00"
+        },
+        {
+          "label": "VAT at an assumed 15%",
+          "value": "SAR 150.00"
+        },
+        {
+          "label": "Total",
+          "value": "SAR 1,150.00"
+        }
+      ],
+      "note": "Seshna's code computes these amounts, not the AI."
+    },
+    "countryNotes": [
+      {
+        "country": "Saudi Arabia",
+        "text": "Phase 1 since 4 December 2021. Phase 2 in waves; see above."
+      },
+      {
+        "country": "United Arab Emirates",
+        "text": "A different system: accredited providers on the Peppol network. See the UAE guide."
+      },
+      {
+        "country": "Egypt",
+        "text": "A different system run by the Egyptian Tax Authority. See the Egypt guide."
+      },
+      {
+        "country": "Qatar",
+        "text": "We have not verified whether Qatar has an e-invoicing mandate. Ask an adviser before you rely on this."
+      }
+    ],
+    "sources": [
+      {
+        "label": "ZATCA: e-invoicing roll-out phases",
+        "url": "https://zatca.gov.sa/en/E-Invoicing/Introduction/Pages/Roll-out-phases.aspx",
+        "accessed": "2026-11-29"
+      },
+      {
+        "label": "ZATCA news: wave 24",
+        "url": "https://zatca.gov.sa/en/Pages/news-1426.aspx",
+        "accessed": "2026-11-29"
+      },
+      {
+        "label": "ZATCA news: wave 25",
+        "url": "https://zatca.gov.sa/en/MediaCenter/News/Pages/Wave25-E-invoicing.aspx",
+        "accessed": "2026-11-29"
+      }
+    ],
+    "faq": [
+      {
+        "q": "Is phase 2 the same as phase 1?",
+        "a": "No. Phase 1 is about issuing invoices electronically. Phase 2 is about connecting to ZATCA and sending them."
+      },
+      {
+        "q": "Who tells me my wave?",
+        "a": "ZATCA notifies each business. Check ZATCA's site and your notices."
+      },
+      {
+        "q": "Does Seshna support phase 2?",
+        "a": "It is planned and not live yet. Passing ZATCA's test environment is a plan item, so we make no claim until it is done."
+      }
+    ],
+    "related": [
+      "e-invoicing",
+      "tax",
+      "sales"
+    ]
+  },
+  "ar": {
+    "metaTitle": "المرحلة الثانية من الفوترة الإلكترونية لدى ZATCA: ماذا تعني لشركة سعودية",
+    "metaDescription": "المرحلتان الأولى والثانية من الفوترة الإلكترونية السعودية، والموجات ومواعيدها، وقائمة تحقق، مع المصادر والتواريخ.",
+    "h1": "ما المرحلة الثانية من الفوترة الإلكترونية لدى ZATCA، وهل تنطبق على شركتي؟",
+    "answer": "تعني المرحلة الثانية أن يتصل نظام الفوترة لديك بمنصة فاتورة التابعة لـZATCA وأن يرسل كل فاتورة لتتلقاها الهيئة. وتُطبّق على موجات بحسب الإيرادات، وتبلّغ الهيئة كل منشأة مباشرة. راجع موجتك في موقع الهيئة.",
+    "reviewed": "2026-12-03",
+    "sections": [
+      {
+        "id": "s-what",
+        "heading": "ما المرحلتان؟",
+        "body": "تُطبَّق المرحلة الأولى (الإصدار) منذ 4 ديسمبر 2021: يجب إصدار الفواتير إلكترونيا بالصيغة المطلوبة. وبدأت المرحلة الثانية (الربط) في 1 يناير 2023 وتصل إلى المنشآت على موجات، مع إشعار مسبق من الهيئة لا تقل مدته عن ستة أشهر."
+      },
+      {
+        "id": "s-waves",
+        "heading": "في أي موجة شركتي؟",
+        "body": "تختار الهيئة المنشآت بحسب إيراداتها الخاضعة لضريبة القيمة المضافة. شملت الموجة 24 المنشآت التي تتجاوز 375,000 ريال في 2022 أو 2023 أو 2024، بموعد 30 يونيو 2026 (وقد انقضى). وتشمل الموجة 25 المنشآت التي تتجاوز 187,500 ريال في 2022 أو 2023 أو 2024 أو 2025، بموعد من الهيئة لا يتجاوز 1 فبراير 2027. ولا نذكر موجة لاحقة لأنه لم تُنشر موجة أخرى عند قراءتنا للموقع."
+      },
+      {
+        "id": "s-steps",
+        "heading": "ماذا أفعل الآن؟",
+        "body": "اتبع هذه القائمة مع محاسبك.",
+        "steps": [
+          "اعرف من الهيئة هل أُبلغت شركتك وفي أي موجة هي.",
+          "اسأل مورد نظام الفوترة كتابيا هل يدعم المرحلة الثانية لموجتك، ومنذ أي إصدار.",
+          "جرّب في بيئة الاختبار لدى الهيئة قبل الموعد لا بعده.",
+          "حدد من في شركتك يحق له إصدار الفاتورة أو إلغاءها أو إصدار إشعار دائن لها.",
+          "احتفظ بالرد الذي تعيده الهيئة لكل فاتورة مع الفاتورة."
+        ]
+      },
+      {
+        "id": "s-rejected",
+        "heading": "ماذا يحدث عند رفض الفاتورة؟",
+        "body": "يوضح الرد السبب. تصحح بيانات المصدر وترسلها من جديد، ولا تعدّل الفاتورة المرحّلة. ويتم التصحيح بإشعار دائن أو مدين."
+      }
+    ],
+    "example": {
+      "title": "مثال محسوب: فاتورة واحدة بنسبة مفترضة",
+      "intro": "هذا توضيح للحساب وليس بيانا بنسبة ضريبة القيمة المضافة في السعودية. افترضنا 15% لتسهيل مراجعة الأرقام.",
+      "rows": [
+        {
+          "label": "وحدتان بسعر 450 ريال",
+          "value": "SAR 900.00"
+        },
+        {
+          "label": "التوصيل",
+          "value": "SAR 100.00"
+        },
+        {
+          "label": "المجموع الفرعي",
+          "value": "SAR 1,000.00"
+        },
+        {
+          "label": "القيمة المضافة بنسبة مفترضة 15%",
+          "value": "SAR 150.00"
+        },
+        {
+          "label": "الإجمالي",
+          "value": "SAR 1,150.00"
+        }
+      ],
+      "note": "يحسب الكود في <bdi>Seshna</bdi> هذه المبالغ، لا الذكاء الاصطناعي."
+    },
+    "countryNotes": [
+      {
+        "country": "السعودية",
+        "text": "المرحلة الأولى منذ 4 ديسمبر 2021. والمرحلة الثانية على موجات؛ انظر أعلاه."
+      },
+      {
+        "country": "الإمارات",
+        "text": "نظام مختلف: مزودون معتمدون على شبكة بيبول. انظر دليل الإمارات."
+      },
+      {
+        "country": "مصر",
+        "text": "نظام مختلف تديره مصلحة الضرائب المصرية. انظر دليل مصر."
+      },
+      {
+        "country": "قطر",
+        "text": "لم نتحقق مما إذا كانت قطر تفرض الفوترة الإلكترونية. اسأل مستشارًا قبل الاعتماد على ذلك."
+      }
+    ],
+    "sources": [
+      {
+        "label": "ZATCA: مراحل تطبيق الفوترة الإلكترونية",
+        "url": "https://zatca.gov.sa/en/E-Invoicing/Introduction/Pages/Roll-out-phases.aspx",
+        "accessed": "2026-11-29"
+      },
+      {
+        "label": "ZATCA: أخبار الموجة 24",
+        "url": "https://zatca.gov.sa/en/Pages/news-1426.aspx",
+        "accessed": "2026-11-29"
+      },
+      {
+        "label": "ZATCA: أخبار الموجة 25",
+        "url": "https://zatca.gov.sa/en/MediaCenter/News/Pages/Wave25-E-invoicing.aspx",
+        "accessed": "2026-11-29"
+      }
+    ],
+    "faq": [
+      {
+        "q": "هل المرحلة الثانية هي نفسها الأولى؟",
+        "a": "لا. المرحلة الأولى تتعلق بإصدار الفواتير إلكترونيا. والثانية تتعلق بالاتصال بالهيئة وإرسالها."
+      },
+      {
+        "q": "من يخبرني بموجتي؟",
+        "a": "تبلّغ الهيئة كل منشأة. راجع موقعها وإشعاراتك."
+      },
+      {
+        "q": "هل تدعم <bdi>Seshna</bdi> المرحلة الثانية؟",
+        "a": "هي مخطط لها وغير متاحة بعد. واجتياز بيئة الاختبار لدى الهيئة بند في الخطة، لذلك لا ندّعي شيئا قبل إنجازه."
+      }
+    ],
+    "related": [
+      "e-invoicing",
+      "tax",
+      "sales"
+    ]
+  }
+}

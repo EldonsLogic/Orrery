@@ -480,3 +480,43 @@ def test_meta_sources_and_unverified_wording_are_recorded():
                 "https://developers.facebook.com/docs/whatsapp/cloud-api/webhooks/components"):
         assert url in DOC
     assert "up to 7 days" in DOC and "X-Hub-Signature-256" in DOC and "2026-11-27" in DOC
+
+
+# #394 re-check 3: every pattern refuses a trailing newline and non-ASCII digits.
+def _all_patterns(node, out):
+    if isinstance(node, dict):
+        if isinstance(node.get("pattern"), str):
+            out.append(node["pattern"])
+        for v in node.values():
+            _all_patterns(v, out)
+    elif isinstance(node, list):
+        for v in node:
+            _all_patterns(v, out)
+    return out
+
+
+def test_no_pattern_ends_in_a_bare_dollar_or_uses_backslash_d():
+    pats = _all_patterns(SCHEMA, [])
+    assert pats
+    for p in pats:
+        assert not (p.endswith("$") and not p.endswith("(?!\\n)$")), p
+        assert "\\d" not in p, p
+
+
+FIELD_CASES = [
+    ("consent-first-stop", "evidenceHash", "sha256:" + "a" * 64 + "\n"),
+    ("consent-first-stop", "sourceMessageId", "msg_0008\n"),
+    ("consent-first-stop", "contactRef", "ct_0044\n"),
+    ("consent-first-stop", "tenantId", "t_demo_trading\n"),
+    ("capability-sms", "connectorVersion", "0.1.0\n"),
+    ("capability-sms", "connectorVersion", "٠.1.0"),
+    ("capability-sms", "connectorVersion", "0.١.0"),
+]
+
+
+@pytest.mark.parametrize("name,field,bad", FIELD_CASES)
+def test_identifier_patterns_refuse_trailing_newline_and_arabic_digits(name, field, bad):
+    obj = load(C / f"examples/connector-messaging-{name}.json")
+    assert V.is_valid(obj)
+    obj[field] = bad
+    assert not V.is_valid(obj)

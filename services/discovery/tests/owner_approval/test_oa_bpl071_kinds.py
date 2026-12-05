@@ -139,3 +139,24 @@ def test_integration_and_platform_kinds_are_accepted_and_labelled_in_both_langua
     g = gaps_section(statutory_gap({"meta": {"revision": 1}}, [r(kind, f"{kind}.x", "uncovered")]))
     assert g["items"][0]["kindKey"] == f"oa.gap.kind.{kind}"
     assert f"oa.gap.kind.{kind}" in labels("en") and f"oa.gap.kind.{kind}" in labels("ar")
+
+
+# ----- BPL-074: the port names the uncovered items for the go-live refusal (BS-018) -----------------------------------
+def test_the_port_names_the_uncovered_and_not_analysed_items_in_order():
+    svc, w = world_with(mixed())
+    v = _verify(svc, w)
+    assert v["blocksProduction"] is True and v["uncoveredItems"] == ["vat:vat.sa", "payroll:payroll.unmapped"]
+
+
+def test_the_port_names_no_item_when_every_item_is_covered_or_partial():
+    partial = {**r("wps", "wps.sa", "partial"), "match": {"component": "ksa.wps", "version": "1.0.0"}}
+    svc, w = world_with([r("vat", "vat.sa", "covered"), partial])
+    v = _verify(svc, w)
+    assert v["blocksProduction"] is False and v["uncoveredItems"] == []
+
+
+def test_the_port_names_no_item_when_the_gap_report_cannot_be_read():
+    svc, w = world_with([r("vat", "vat.sa", "uncovered")])
+    w.gap = {"schema": "1", "requirements": "broken"}
+    v = _verify(svc, w)
+    assert v["blocksProduction"] is True and v["uncoveredItems"] == []      # the machine refuses with BS-006

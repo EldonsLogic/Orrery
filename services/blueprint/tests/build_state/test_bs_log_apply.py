@@ -290,7 +290,7 @@ def test_labels_both_languages_and_no_engine_name():
     for p in root.rglob("*"):
         if p.is_file() and p.suffix in (".py", ".json") and p.parent.name != "tests":
             assert not re.search(r"frappe|erpnext", p.read_text(), re.I), p
-    assert set(CODES) == {f"BS-{i:03d}" for i in range(1, 18)}
+    assert set(CODES) == {f"BS-{i:03d}" for i in range(1, 19)}   # BS-018: BPL-074
 
 
 def test_audit_records_the_verified_actor_for_allow_and_deny():

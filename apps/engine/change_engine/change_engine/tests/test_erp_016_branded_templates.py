@@ -1026,7 +1026,7 @@ class TestLayoutReadsTokenSource(unittest.TestCase):
                     self.assertEqual(root_vars[var].lower(), light[token]["hex"].lower(), var)
         body = tokens["typography"]["families"]["body"]
         font = _locked_root_vars(LOCKED_DOCUMENT_CSS)["--font-doc"]
-        self.assertEqual(font, f"'{body['family']}', {_ARABIC_STACK}, {body['fallback']}")
+        self.assertEqual(font, f"'{body['family']}', {_ARABIC_STACK}, {body['fallback'].replace('"', '')}")
 
     def test_layout_constants_follow_tokens_json(self):
         from change_engine.print_formats import document_layout
@@ -1110,7 +1110,7 @@ class TestLayoutReadsTokenSource(unittest.TestCase):
         good = _light_tokens()
         heading = good["typography"]["families"]["heading"]
         self.assertEqual(load_document_tokens(_TOKENS_JSON).heading_font_stack,
-                         f"'{heading['family']}', {_ARABIC_STACK}, {heading['fallback']}")
+                         f"'{heading['family']}', {_ARABIC_STACK}, {heading['fallback'].replace('"', '')}")
 
         def written(tmp, data) -> Path:
             path = Path(tmp) / "tokens.json"

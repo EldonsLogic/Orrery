@@ -19,7 +19,7 @@ Operations our services use. Each is idempotent where stated, takes a tenant id,
 | `snapshot(tenant)` / `restore(tenant, snapshot_id)` | Backup hooks |
 | `export_config(tenant)` | Normalised configuration export for diff and verification |
 | `execute(tenant, caller, operation, args)` | Perform a business operation with the **caller's** permissions (used by the tool API) |
-| `query(tenant, caller, query)` | Metric and configuration reads only, never business or HRMS records |
+| `query(tenant, caller, query)` | Scoped reads and metric queries for the Tool API runtime, with the **caller's** permissions, scope and field restrictions; never HRMS records (those go through the business-operations contract, ADR-0076 item 8; Q-796) |
 | `subscribe(tenant)` | Stream record events to the event stream |
 | `health(tenant)` | Site and queue health |
 | `upgrade(tenant, target_set)` / `downgrade` | Version set moves |

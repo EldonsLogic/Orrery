@@ -1,7 +1,7 @@
 # Counsel question pack: ZATCA vendor duties, entity choice, PDPL and LLM providers (LEG-023)
 
 Status: draft for counsel. Owner: eldon. Plan row: LEG-023 ([PLAN.md](../PLAN.md)). Gate: G1 (LEG-007), G2 (LEG-010, LEG-012). Within LEG-012, the scope tags Q21, Q22 and Q23 as G1; they sit under the G2 heading here only because the row is G2, and counsel may answer them first.
-Not legal advice. We are not lawyers. **Every legal conclusion below is UNVERIFIED and counsel-owned**; nothing here is a finding or a new legal position. Every "Our reading" line is a working assumption for counsel to correct, not a position we hold. Sent with the engagement terms of [counsel-scope-of-work.md](counsel-scope-of-work.md) (the "scope"). It lets counsel start on LEG-007, LEG-010 and LEG-012 while the engagement itself (LEG-003) is open.
+Not legal advice. We are not lawyers. **Every legal conclusion below is UNVERIFIED and counsel-owned**; nothing here is a finding or a new legal position. Every "Our reading" line is a working assumption for counsel to correct, not a position we hold; where a line says none, we hold no view. Sent with the engagement terms of [counsel-scope-of-work.md](counsel-scope-of-work.md) (the "scope"). It lets counsel start on LEG-007, LEG-010 and LEG-012 while the engagement itself (LEG-003) is open.
 
 **What goes to counsel:** this file as a PDF, plus the counsel-facing scope: [counsel-scope-of-work.md](counsel-scope-of-work.md) as a PDF without its section 6 (firm selection checklist, founders only) and section 8 (notes for the founders). Nothing goes out before a signed non-disclosure agreement or engagement letter (scope section 7). Links to our internal files (ADRs, research notes) are for our own team; counsel cannot open them, so every fact counsel needs is restated in section 1 with its public URL. On request we send an internal file as a PDF. Before sending, re-fetch every URL in sections 1 to 4, and update its access date and label.
 
@@ -13,7 +13,7 @@ We are an early-stage company: no entity, no customer, no customer data yet. We 
 | # | Fact or planned design (internal) | Source |
 |---|---|---|
 | A1 | Our software would generate e-invoices on behalf of each customer (the taxpayer). Each customer, not us, is the taxpayer. | [ADR-0042](../decisions/ADR-0042-zatca-phase-2-vendor-core-rebuild-state.md) |
-| A2 | Planned design (ADR-0053 is Proposed; the region policy below is not built or in force): all model calls would go through one internal gateway. It would route by market, tier and a per-market region policy; keys would be held by the gateway only; customers would see no provider or model name. For Egypt, the design keeps all tenant content in Egypt until our contract can mark personal data, then refuses personal data to endpoints outside Egypt until counsel and a licence allow it. KSA, UAE and Qatar tenants would get no model call on their own content until each market's safeguard files are on file (transfer clauses and risk assessment for KSA and UAE, plus a records-of-processing entry for UAE; a data protection impact assessment for Qatar). Content logging would be off by default. | [ADR-0010](../decisions/ADR-0010-model-strategy.md), [ADR-0053](../decisions/ADR-0053-model-gateway.md) (Proposed), [model-gateway.md](../architecture/model-gateway.md) |
+| A2 | Planned design (ADR-0053 is Proposed; the region policy below is not built or in force): all model calls would go through one internal gateway. It would route by market, tier and a per-market region policy; keys would be held by the gateway only; customers would see no provider or model name. For Egypt, the design keeps all tenant content in Egypt until our contract can mark personal data; after that, the most sensitive class (C3) and unredacted personal data would be refused for any endpoint outside Egypt until a PDPC licence exists, while lower-class content (C2) without personal data may pass. KSA, UAE and Qatar tenants would get no model call on their own content until each market's safeguard files are on file (transfer clauses and risk assessment for KSA and UAE, plus a records-of-processing entry for UAE; a data protection impact assessment for Qatar). Content logging would be off by default. The per-market values still wait on a founder decision (Q-680). | [ADR-0010](../decisions/ADR-0010-model-strategy.md), [ADR-0053](../decisions/ADR-0053-model-gateway.md) (Proposed), [model-gateway.md](../architecture/model-gateway.md) |
 | A3 | LLM providers are not yet chosen in a final set; the routing table lists provider, model and endpoint region per tier and market. Pilots may use model calls on a customer's own data only with the customer's written consent (Q-680). Counsel is asked for the clauses that consent needs (Q24). | ADR-0053; [open-questions.md](../open-questions.md) Q-10, Q-680 |
 | A4 | Hosting region per tenant is open (INF-001). A fact sheet of in-country providers exists and chooses nothing. | [inf-017-in-country-hosting-fact-sheet.md](../compliance/inf-017-in-country-hosting-fact-sheet.md) |
 
@@ -84,12 +84,12 @@ Tax position of our own subscription and setup invoices: VAT, withholding, rever
 - Changes: price display, invoice templates for our own billing (LEG-013) and our own e-invoicing duty as a seller.
 
 ## 4. LEG-012: PDPL, cross-border transfers and LLM providers (gate G2)
-Facts: A2, A3. Our design sends tenant content (which can include personal data of staff, customers and suppliers) to a model provider only through the gateway, per market region policy. Please say what must exist before the first real call carries personal data.
+Facts: A2, A3. Our planned design (ADR-0053, Proposed, not built or in force) would send tenant content (which can include personal data of staff, customers and suppliers) to a model provider only through the gateway, per market region policy. Please say what must exist before the first real call carries personal data.
 
 ### Q18 (KSA)
 Which transfer mechanism is acceptable for hosting outside the Kingdom and for sending prompts or documents to an LLM provider abroad? Is in-Kingdom hosting mandatory for ERP data? Must we register as a processor with the regulator, and appoint a DPO?
 - Rests on: E4 (PDPL and its transfer regulations; counsel to confirm which version is in force).
-- Reading: none. E4 reports safeguard-based transfers with minimum data; the sources we hold name no localisation rule for private-sector ERP data (absence in our sources is not absence in law).
+- Our reading: none. E4 reports safeguard-based transfers with minimum data; the sources we hold name no localisation rule for private-sector ERP data (absence in our sources is not absence in law).
 - Changes: KSA region policy in the gateway (allowed endpoints, data class), hosting region (INF-001), DPO and registration work (CMP-019).
 
 ### Q20 (UAE)
@@ -101,13 +101,13 @@ PDPL status and executive regulations, free-zone regimes (DIFC, ADGM) if we or c
 ### Q21 (Egypt)
 Does hosting abroad or calling a foreign AI model need a data-protection centre permit? Do we need a processor licence and a DPO? When is Law 151 of 2020 enforced in practice?
 - Rests on: E6 (Law 151 of 2020 and its executive regulations; the reported Decision number is itself unconfirmed: one source gave 81).
-- Reading: none. E6 reports a prior PDPC permit for transfers abroad (UNVERIFIED). Our design (ADR-0053, Proposed, not built or in force) would keep tenant content in Egypt until counsel and a permit allow otherwise.
+- Our reading: none. E6 reports a prior PDPC permit for transfers abroad (UNVERIFIED). Our design (ADR-0053, Proposed, not built or in force) would keep tenant content in Egypt until counsel and a permit allow otherwise.
 - Changes: whether Egypt tenants may use foreign-region models at all, the licence and permit lead time before an Egyptian pilot, and whether we host in Egypt.
 
 ### Q22 (Qatar)
 Data localisation, the 72-hour breach clock, and processor duties for a SaaS holding HR data.
 - Rests on: E7 (Law 13 of 2016); sensitive-data authorisation for HR data such as medical leave is an open risk in our research.
-- Reading: none. E7 reports no general localisation rule; 72 hours unconfirmed.
+- Our reading: none. E7 reports no general localisation rule; 72 hours unconfirmed.
 - Changes: Qatar region policy, breach timer parameter, and a sensitive-data flag on HR fields.
 
 ### Q23 (all markets)

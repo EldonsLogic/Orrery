@@ -8,7 +8,7 @@ LINK_ID = "Abc123_-Abc123_-Abc123"
 
 
 class Rig:
-    def __init__(self, whatsapp=False, cleared=True, budget=10, tenants=("t1",), catalog_dir=None, **kw):
+    def __init__(self, whatsapp=False, cleared=True, push=True, budget=10, tenants=("t1",), catalog_dir=None, **kw):
         self.push, self.wa = FakeAdapter("push"), FakeAdapter("whatsapp")
         self.consent, self.bindings = MemoryConsentStore(), MemoryBindingStore()
         self.settings = MemoryTenantSettings(whatsapp_cleared=set(tenants) if cleared else set())
@@ -16,7 +16,7 @@ class Rig:
         self.budget = MemoryBudgetStore({t: budget for t in tenants})
         self.claims = MemoryClaimStore()
         args = dict(
-            config=ChannelConfig(platform_domain=DOMAIN, whatsapp_enabled=whatsapp, binding_max_age=90 * 86400,
+            config=ChannelConfig(platform_domain=DOMAIN, push_enabled=push, whatsapp_enabled=whatsapp, binding_max_age=90 * 86400,
                                  catalog_dir=catalog_dir),
             adapters={"push": self.push, "whatsapp": self.wa}, consent=self.consent, bindings=self.bindings,
             settings=self.settings, audit=lambda e: self.audit_log.append(e), clock=lambda: self.now[0],

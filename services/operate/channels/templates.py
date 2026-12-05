@@ -25,6 +25,8 @@ _CONTROL = re.compile("[\u202a-\u202e\u2066\u2067\u200b-\u200f\u2060\ufeff\u061c
 _INVISIBLE = re.compile("[\u200b-\u200f\u2060\ufeff\u061c\u00ad\u202a-\u202e\u2066-\u2069\\s_.\\-]")
 _URL = re.compile(r"(?:[a-z][a-z0-9+.-]*:(?=\S)|//|www\.)[^\s]*", re.I)  # no leading \b: a URL glued to a word counts
 _DOMAIN_LIKE = re.compile(r"(?:[^\W_][\w-]*\.)+[^\W\d_]{2,}")  # bare host such as evil.example
+_IPV4 = re.compile(r"(?<![\w.])\d{1,3}(?:\.\d{1,3}){3}(?![\w.])")
+_DOTS = str.maketrans({"\u3002": ".", "\uff0e": ".", "\uff61": ".", "\u00ad": None})  # ideographic, fullwidth, halfwidth; soft hyphen
 _SECRET = re.compile(r"\b(?:sk|pk|rk|tok)[-_][A-Za-z0-9]{8,}|password", re.I)
 _PLURAL = "{count, plural,"
 _SELECTOR = re.compile(r"\s*(=\d+|zero|one|two|few|many|other)\s*\{([^{}]*)\}")
@@ -108,11 +110,12 @@ def lint_text(text: str, platform_domain: str, link: str | None = None) -> None:
     control, zero-width or bidi override character, a URL off the platform domain (userinfo refused), or a secret
     shape. Our own isolates (U+2068, U+2069) must nest in order: reading left to right, the open-isolate depth never
     goes below zero and is zero at the end. With `link` (the rendered deep link), the text must hold it exactly once
-    and, once it is removed, no other scheme (`x:` directly followed by a non-space), `//`, `www.` or domain-like
+    and, once it is removed and the rest NFKC-normalised (other dot forms mapped to ".", soft hyphens dropped), no
+    bare IPv4 address and no other scheme (`x:` directly followed by a non-space), `//`, `www.` or domain-like
     token may remain, even glued to a word."""
     if link is not None:
-        rest = text.replace(link, " ")
-        if text.count(link) != 1 or _URL.search(rest) or _DOMAIN_LIKE.search(rest):
+        rest = unicodedata.normalize("NFKC", text.replace(link, " ")).translate(_DOTS)
+        if text.count(link) != 1 or _URL.search(rest) or _DOMAIN_LIKE.search(rest) or _IPV4.search(rest):
             raise ChannelFailure("lint_failed")
     flat = _INVISIBLE.sub("", unicodedata.normalize("NFKC", text))
     if _FORBIDDEN.search(flat) or _CONTROL.search(text) or not _isolates_nest(text):

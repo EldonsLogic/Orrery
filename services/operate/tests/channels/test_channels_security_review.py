@@ -14,13 +14,13 @@ LINK = f"https://{DOMAIN}/n/{LINK_ID}"
 NAN = float("nan")
 
 
-def _set_binding(r, channel, **changes):
-    key = ("t1", "u1", channel)
+def _set_binding(r, ch, **changes):
+    key = ("t1", "u1", ch)
     r.bindings._rows[key] = dataclasses.replace(r.bindings._rows[key], **changes)
 
 
-def _set_consent(r, channel, **changes):
-    key = ("t1", "u1", channel, "notifications")
+def _set_consent(r, ch, **changes):
+    key = ("t1", "u1", ch, "notifications")
     r.consent._rows[key] = dataclasses.replace(r.consent._rows[key], **changes)
 
 
@@ -218,3 +218,101 @@ def test_audit_sink_returning_false_is_a_failure():
 def test_models_still_construct():
     assert Binding("t1", "u1", "push", "a", 1.0).active is True
     assert Consent("c", "t1", "u1", "push", "notifications", 1.0).granted_by is None
+
+
+# Independent review of the fixes (2026-12-05): consent id on later refusals, malformed consent id, claim release.
+@pytest.mark.parametrize("break_it,reason", [("binding", "no_binding"), ("expired", "binding_expired")])
+def test_refusals_after_consent_carry_consent_id(break_it, reason):
+    r = Rig()
+    r.opt_in("push")
+    if break_it == "binding":
+        r.bindings.revoke("t1", "u1", "push")
+    else:
+        _set_binding(r, "push", verified_at=1.0 - 365 * 86400)
+    _push(r)
+    row = [e for e in r.audit_log if e["outcome"] == reason][0]
+    assert row["consent_id"] == r.consent._rows[("t1", "u1", "push", "notifications")].consent_id
+
+
+@pytest.mark.parametrize("cid", [None, "", "bad id!", 7])
+def test_malformed_consent_id_refuses(cid):
+    r = Rig()
+    r.opt_in("push")
+    _set_consent(r, "push", consent_id=cid)
+    d = _push(r)
+    assert (d.status, d.reason) == ("refused", "no_consent") and r.push.sent == []
+
+
+def test_claim_released_when_nothing_was_sent_so_redelivery_works():
+    down = [True]
+
+    def sink(e):
+        if down[0] and e["outcome"] == "attempt":
+            raise OSError("audit down")
+    r = Rig(audit=sink)
+    r.opt_in("push")
+    assert _push(r).reason == "audit_unavailable"
+    down[0] = False
+    assert _push(r).status == "sent" and len(r.push.sent) == 1
+    assert _push(r).reason == "duplicate"
+
+
+def test_claim_kept_after_a_send_attempt_even_if_the_provider_fails():
+    r = Rig()
+    r.opt_in("push")
+    r.push.fail_with = RuntimeError("provider")
+    assert _push(r).reason == "adapter_failed"
+    r.push.fail_with = None
+    assert _push(r).reason == "duplicate" and r.push.sent == []
+
+
+@pytest.mark.parametrize("token", ["evil．example/x", "evil。com/x", "evil｡com", "evil.­com/x",
+                                   "1.2.3.4/x", "10.0.0.1"])
+def test_lint_refuses_disguised_hosts(token):
+    with pytest.raises(ChannelFailure):
+        lint_text(f"Open {token} {LINK}", DOMAIN, link=LINK)
+
+
+def test_cost_cap_applies_to_whatsapp_only():
+    r = Rig()
+    r.opt_in("push")
+    r.push.cost = 50
+    r.svc.notify(note())
+    sent = [e for e in r.audit_log if e["outcome"] == "sent"][0]
+    assert sent["cost_units"] == 50 and "cost_clamped" not in sent
+
+
+@pytest.mark.parametrize("cap", [None, 0, -1, 1.5, True, "10"])
+def test_cost_cap_config_must_be_a_positive_int(cap):
+    from channels import ChannelConfig
+    with pytest.raises(ValueError):
+        ChannelConfig(platform_domain=DOMAIN, whatsapp_max_cost_units=cap)
+
+
+# Fable review items 1 and 2: push has its own off switch; tenancy re-checks on store rows are tested.
+@pytest.mark.parametrize("flag", [False, None, 1, "yes"])
+def test_push_needs_literal_true_flag(flag):
+    r = Rig(push=flag)
+    r.opt_in("push")
+    d = _push(r)
+    assert (d.status, d.reason) == ("refused", "channel_disabled") and r.push.sent == []
+
+
+@pytest.mark.parametrize("field,value", [("tenant_id", "t2"), ("user_id", "u2"), ("channel", "whatsapp")])
+def test_store_rows_for_another_tenant_user_or_channel_are_refused(field, value):
+    for store in ("consent", "binding"):
+        r = Rig()
+        r.opt_in("push")
+        (_set_consent if store == "consent" else _set_binding)(r, "push", **{field: value})
+        d = _push(r)
+        assert d.status == "refused" and d.reason == ("no_consent" if store == "consent" else "no_binding")
+        assert r.push.sent == []
+
+
+def test_push_consent_does_not_allow_whatsapp_and_address_never_in_audit():
+    r = Rig(whatsapp=True)
+    r.opt_in("push")
+    r.bindings.bind("t1", "u1", "whatsapp", "whatsapp-addr-u1", r.now[0])
+    d = by_channel(r.svc.notify(note()))
+    assert d["push"].status == "sent" and d["whatsapp"].reason == "no_consent"
+    assert "addr" not in repr(r.audit_log)

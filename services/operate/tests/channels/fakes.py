@@ -122,3 +122,6 @@ class MemoryClaimStore:
             return False
         self.claimed.add(key)
         return True
+
+    def release(self, tenant_id: str, event_id: str, channel: str) -> None:
+        self.claimed.discard((tenant_id, event_id, channel))

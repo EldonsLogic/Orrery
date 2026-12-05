@@ -7,8 +7,9 @@ and lint, adapter present, idempotency claim on (tenant, event, channel), WhatsA
 send refuses, is audited when the audit is up, and nothing is sent (fail closed). Once the provider accepted the
 message the result is always "sent": a failed spend update is audited as `spend_record_failed`, never turned into a
 refusal. A reservation is released when the attempt audit fails (nothing was sent); a unit reserved for a send that
-then fails at the provider stays spent (the cap errs low, never high). A claim is never released, so a redelivered
-event is sent at most once per channel. Push is always tried
+then fails at the provider stays spent (the cap errs low, never high). A claim is released when the channel refuses
+before the send (nothing went out, so a redelivery may try again) and kept once a send was attempted, so a redelivered
+event is sent at most once per channel. Push has its own literal-true flag (`push_enabled`, default off). Push is always tried
 first and is not blocked by a WhatsApp refusal; whether WhatsApp should go only when push is refused is design
 section 12 question 9, and the flag stays off until it is answered. There is no approve, decide or inbound path
 here; inbound Q&A is a later row. `tenant_id` must come from the verified event envelope (design section 13)."""
@@ -37,9 +38,15 @@ def _finite(v) -> bool:
 class ChannelConfig:
     platform_domain: str
     whatsapp_enabled: bool = False  # the flag; off until founders answer design section 12
+    push_enabled: bool = False  # push has its own off switch (literal True), off until the first real adapter
     binding_max_age: float = 90 * 86400  # placeholder from design section 5.4
     catalog_dir: str | None = None  # web catalog folder; None means web/app/messages in this repo
-    whatsapp_max_cost_units: int = 10  # placeholder cap on one provider-reported cost; above it is clamped
+    whatsapp_max_cost_units: int = 10  # placeholder cap on one provider-reported WhatsApp cost; above it is clamped
+
+    def __post_init__(self):
+        cap = self.whatsapp_max_cost_units
+        if type(cap) is not int or cap < 1:
+            raise ValueError("whatsapp_max_cost_units must be a positive int")
 
 
 class ChannelService:
@@ -78,28 +85,29 @@ class ChannelService:
             raise ChannelFailure("invalid_notification")
 
     def _one(self, n: Notification, channel: str) -> Delivery:
-        attempt_id, consent_id, reserved = str(uuid.uuid4()), None, 0
+        attempt_id, reserved, claimed, ctx = str(uuid.uuid4()), 0, False, {}
         try:
-            msg, consent_id = self._prepare(n, channel)
+            msg = self._prepare(n, channel, ctx)
             adapter = self._adapters.get(channel)
             if adapter is None or getattr(adapter, "channel", None) != channel:
                 raise ChannelFailure("adapter_failed")
             if self._guard(lambda: self._claims.claim(n.tenant_id, n.event_id, channel)) is not True:
                 raise ChannelFailure("duplicate")
+            claimed = True
             if channel == "whatsapp":
                 if self._reserve(n.tenant_id, EXPECTED_WHATSAPP_COST) is not True:
                     raise ChannelFailure("budget_exhausted")
                 reserved = EXPECTED_WHATSAPP_COST
-            self._write_audit(n, channel, attempt_id, msg.text, "attempt", None, consent_id, strict=True)
-        except ChannelFailure as f:
+            self._write_audit(n, channel, attempt_id, msg.text, "attempt", None, ctx.get("consent_id"), strict=True)
+        except Exception as e:
+            code = e.code if isinstance(e, ChannelFailure) else "store_unavailable"
             self._release(n.tenant_id, reserved)
-            if f.code != "audit_unavailable":
-                self._write_audit(n, channel, attempt_id, "", f.code, None, consent_id)
-            return Delivery(channel, "refused", f.code)
-        except Exception:
-            self._release(n.tenant_id, reserved)
-            self._write_audit(n, channel, attempt_id, "", "store_unavailable", None, consent_id)
-            return Delivery(channel, "refused", "store_unavailable")
+            if claimed:  # nothing was sent, so a redelivery may try again
+                self._unclaim(n, channel)
+            if code != "audit_unavailable":
+                self._write_audit(n, channel, attempt_id, "", code, None, ctx.get("consent_id"))
+            return Delivery(channel, "refused", code)
+        consent_id = ctx.get("consent_id")
         try:
             result = adapter.send(msg)
         except Exception:  # provider detail never leaves, not even the exception type
@@ -117,9 +125,8 @@ class ChannelService:
             raw_mid, raw_cost = getattr(result, "message_id", None), getattr(result, "cost_units", None)
             mid = raw_mid if isinstance(raw_mid, str) and _REF.fullmatch(raw_mid) else None
             cost = raw_cost if type(raw_cost) is int and raw_cost >= floor else cost
-            cap = self._cfg.whatsapp_max_cost_units
-            if cost > cap:
-                cost, clamped = cap, True
+            if channel == "whatsapp" and cost > self._cfg.whatsapp_max_cost_units:
+                cost, clamped = self._cfg.whatsapp_max_cost_units, True
         except Exception:
             pass
         self._write_audit(n, channel, attempt_id, msg.text, "sent", mid, consent_id, cost=cost, clamped=clamped)
@@ -130,6 +137,12 @@ class ChannelService:
             except Exception:
                 self._write_audit(n, channel, attempt_id, msg.text, "spend_record_failed", mid, consent_id, cost=extra)
         return Delivery(channel, "sent", None, mid)
+
+    def _unclaim(self, n, channel) -> None:
+        try:
+            self._claims.release(n.tenant_id, n.event_id, channel)
+        except Exception:  # a claim that cannot be released keeps the event refused: errs towards no double send
+            pass
 
     def _release(self, tenant_id: str, units: int) -> None:
         if units:
@@ -144,10 +157,14 @@ class ChannelService:
         except Exception:  # missing or faulty budget store: no WhatsApp spend without a working cap
             return False
 
-    def _prepare(self, n: Notification, channel: str) -> tuple[Outbound, str | None]:
+    def _prepare(self, n: Notification, channel: str, ctx: dict) -> Outbound:
+        """Run the checks and build the message; sets ctx["consent_id"] as soon as consent passes, so later
+        refusals are audited with it."""
         now = self._guard(self._clock)
         if not _finite(now):
             raise ChannelFailure("store_unavailable")
+        if channel == "push" and self._cfg.push_enabled is not True:
+            raise ChannelFailure("channel_disabled")
         if channel == "whatsapp":
             if self._cfg.whatsapp_enabled is not True:
                 raise ChannelFailure("channel_disabled")
@@ -160,6 +177,9 @@ class ChannelService:
             raise ChannelFailure("no_consent")  # a consent given by an admin for a staff member is refused
         if not _finite(consent.granted_at) or consent.granted_at > now:
             raise ChannelFailure("no_consent")
+        if not (isinstance(consent.consent_id, str) and _REF.fullmatch(consent.consent_id)):
+            raise ChannelFailure("no_consent")  # no send without a consent id to link it to (PDPL accountability)
+        ctx["consent_id"] = consent.consent_id
         if consent.revoked_at is not None:
             raise ChannelFailure("consent_revoked")
         b = self._guard(lambda: self._bindings.get(n.tenant_id, n.user_id, channel))
@@ -170,8 +190,7 @@ class ChannelService:
         link = f"https://{self._cfg.platform_domain}/n/{n.link_id}"
         text = render_template(n.kind, n.locale, n.count, link, self._cfg.catalog_dir)
         lint_text(text, self._cfg.platform_domain, link=link)
-        consent_id = consent.consent_id if isinstance(consent.consent_id, str) and _REF.fullmatch(consent.consent_id) else None
-        return Outbound(channel, n.kind, n.locale, text, link, b.address), consent_id
+        return Outbound(channel, n.kind, n.locale, text, link, b.address)
 
     @staticmethod
     def _guard(fn):

@@ -40,9 +40,12 @@ class BudgetStore(Protocol):
 
 class ClaimStore(Protocol):
     """Idempotency ledger, shared and durable in production. `claim` is atomic: True only for the first claim of
-    (tenant_id, event_id, channel), False for every later one. A claim is never released (at most once)."""
+    (tenant_id, event_id, channel), False for every later one. The service releases a claim only when it refused before
+any send; once a send was attempted the claim is kept (at most once)."""
 
     def claim(self, tenant_id: str, event_id: str, channel: str) -> bool: ...
+
+    def release(self, tenant_id: str, event_id: str, channel: str) -> None: ...
 
 
 class AuditSink(Protocol):

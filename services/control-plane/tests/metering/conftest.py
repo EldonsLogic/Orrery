@@ -8,8 +8,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))  # services/control
 from identity import (AuditLog, Channel, IdentityService, InMemoryRepository,  # noqa: E402
                       Membership, Person, Realm, RealmConfig, TenantState,
                       TestOnlyHmacSha256Signer)
-from metering import (Allowance, InMemoryMeterStore, MeteringService,  # noqa: E402
-                      Plan, StaticPlanDirectory)
+from metering import (Allowance, InMemoryMeterAudit, InMemoryMeterStore,  # noqa: E402
+                      MeteringService, Plan, StaticPlanDirectory)
 
 T0 = 1_900_000_000  # inside one UTC month
 
@@ -55,7 +55,8 @@ class World:
             self.repo.put_membership(Membership(p, t))
         self.plans = StaticPlanDirectory({"t-a": STARTER, "t-b": STARTER})  # t-x: no plan
         self.store = InMemoryMeterStore()
-        self.svc = MeteringService(self.plans, self.store, self.clock)
+        self.audit = InMemoryMeterAudit()
+        self.svc = MeteringService(self.plans, self.store, self.clock, self.audit)
 
     def claims(self, pid="u-a", tenant="t-a"):
         tok = self.idn.issue_customer_token(pid, tenant, mfa_satisfied=True, auth_time=self.clock())

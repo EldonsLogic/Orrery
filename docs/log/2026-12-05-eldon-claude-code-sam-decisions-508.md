@@ -20,3 +20,9 @@ Small.
 
 ## Next step
 Answer Q-775, then PLT-039 can leave blocked.
+
+## Addendum: fixes for Eldon's review of 2026-12-05 (head e8f578fd)
+- Replay compares only (meter, units) and returns the stored period's result (month-boundary retry); clock high-water under a lock (threaded test); warning raised inside the atomic `apply` and stored with the request id; `MTR-050` from `record` documented as "retry with the same id".
+- Audit port (`InMemoryMeterAudit`): every record and denial with tenant, subject, token id, request id, units, time, outcome; a failed write refuses (`MTR-050`).
+- `remaining` on `MTR-022`, `isinstance` checks (non-Plan, non-dict allowances), request id pattern, the missing tests (62 metering tests).
+- PLAN.md PLT-039: Part back to Platform, hold sentence into Item. The partner's hold (Q-775) stands; status stays blocked.

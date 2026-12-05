@@ -7,7 +7,7 @@ tenant's own provider's charge. Tenancy comes only from verified claims."""
 from .errors import MeterError
 from .model import Allowance, Decision, Plan, Usage
 from .service import MeteringService
-from .store import InMemoryMeterStore, StaticPlanDirectory
+from .store import InMemoryMeterAudit, InMemoryMeterStore, StaticPlanDirectory
 
-__all__ = ["Allowance", "Decision", "InMemoryMeterStore", "MeterError", "MeteringService",
+__all__ = ["Allowance", "Decision", "InMemoryMeterAudit", "InMemoryMeterStore", "MeterError", "MeteringService",
            "Plan", "StaticPlanDirectory", "Usage"]

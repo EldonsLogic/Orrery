@@ -2,15 +2,17 @@
 AccessClaims; no call takes a tenant argument. Fail closed: anything unexpected is
 a refusal. This is a fixture-grade gate: no billing, no real entitlement
 enforcement (PLT-006 and PLT-004 are not built). Allowed never means permitted:
-permission checks, the human floor and the module's own flags still run."""
+permission checks, the human floor and the module's own flags still run. Every
+record and every denial is written to the audit port; a failed audit write refuses."""
 
 import datetime
+import threading
 
 from identity import IdentityError
 from identity.tokens import AccessClaims, check_live
 
 from .errors import MeterError
-from .model import Decision, Usage, valid_dims, valid_units
+from .model import Decision, Plan, Usage, valid_dims, valid_request_id, valid_units
 
 _DENIED = "denied"
 
@@ -21,22 +23,37 @@ def _period(now: int) -> int:
 
 
 class MeteringService:
-    def __init__(self, plans, store, clock):
+    def __init__(self, plans, store, clock, audit):
         self._plans = plans
         self._store = store
         self._clock = clock
+        self._audit = audit
         self._hw = 0
+        self._hw_lock = threading.Lock()
 
     # -- internals ---------------------------------------------------------
     def _now(self) -> int:
+        # Read, compare and set under one lock, so threads racing across a clock
+        # tick never see the clock go backwards.
+        with self._hw_lock:
+            try:
+                now = self._clock()
+            except Exception:
+                raise MeterError("MTR-031") from None
+            if type(now) is not int or now <= 0 or now < self._hw:
+                raise MeterError("MTR-031")
+            self._hw = now
+            return now
+
+    def _log(self, action, claims, now, dims, units, request_id, outcome):
+        """Write one audit event; any failure is MTR-050 (fail closed)."""
         try:
-            now = self._clock()
+            self._audit.record(at=now, action=action, tenant=claims.tenant, subject=claims.subject,
+                               token_id=claims.token_id, request_id=request_id,
+                               module=dims[0], category=dims[1], market=dims[2], scope=dims[3],
+                               units=units, outcome=outcome)
         except Exception:
-            raise MeterError("MTR-031") from None
-        if type(now) is not int or now <= 0 or now < self._hw:
-            raise MeterError("MTR-031")
-        self._hw = now
-        return now
+            raise MeterError("MTR-050") from None
 
     @staticmethod
     def _tenant(claims, now) -> str:
@@ -61,12 +78,16 @@ class MeteringService:
             raise MeterError("MTR-050") from None
         if plan is None:
             return None, "MTR-021"
+        if not isinstance(plan, Plan):
+            raise MeterError("MTR-050")
         a = plan.allowance(*dims)
         return (a, None) if a is not None else (None, "MTR-020")
 
     @staticmethod
-    def _denied(reason, used=0):
-        return Decision(False, _DENIED if reason != "MTR-022" else "exhausted", reason, used=used)
+    def _denied(reason, used=0, free=0):
+        if reason == "MTR-022":
+            return Decision(False, "exhausted", reason, used=used, remaining=max(free - used, 0))
+        return Decision(False, _DENIED, reason, used=used)
 
     # -- API ---------------------------------------------------------------
     def check(self, claims, module, category, market, scope=None, units=1) -> Decision:
@@ -79,10 +100,12 @@ class MeteringService:
             dims = (module, category, market, scope)
             a, why = self._allowance(tenant, dims)
             if a is None:
+                self._log("check", claims, now, dims, units, None, why)
                 return self._denied(why)
             used = self._store.used(tenant, dims, _period(now))
             if a.mode == "hard" and used + units > a.free:
-                return self._denied("MTR-022", used)
+                self._log("check", claims, now, dims, units, None, "MTR-022")
+                return self._denied("MTR-022", used, a.free)
             return self._decide(a, used, False)
         except MeterError as e:
             return self._denied(e.code)
@@ -92,30 +115,34 @@ class MeteringService:
     def record(self, claims, module, category, market, units, request_id, scope=None) -> Decision:
         """Count units against the caller's tenant. Policy outcomes (no plan, no such
         meter, allowance used up) come back as a denied Decision and count nothing;
-        bad input, bad claims and store trouble raise MeterError."""
+        bad input, bad claims and store or audit trouble raise MeterError.
+        MTR-050 means the outcome is unknown (the units may have been counted):
+        retry with the same request id, never a new one, so nothing counts twice.
+        A retry returns the first call's result, even across a month boundary."""
         now = self._now()
         tenant = self._tenant(claims, now)
         if not valid_units(units):
             raise MeterError("MTR-003")
-        if not isinstance(request_id, str) or not 1 <= len(request_id) <= 128:
+        if not valid_request_id(request_id):
             raise MeterError("MTR-003")
         dims = (module, category, market, scope)
         a, why = self._allowance(tenant, dims)
         if a is None:
+            self._log("record", claims, now, dims, units, request_id, why)
             return self._denied(why)
-        period = _period(now)
+        warn_at = -(-a.free * a.warn_bp // 10000)  # smallest used with used/free >= warn_bp
         try:
-            ok, used = self._store.apply(tenant, dims, period, request_id, units,
-                                         a.free if a.mode == "hard" else None)
-            if not ok:
-                return self._denied("MTR-022", used)
-            new = False
-            if used * 10000 >= a.free * a.warn_bp:
-                new = self._store.mark_warning(tenant, dims, period)
+            ok, used, new, replay = self._store.apply(
+                tenant, dims, _period(now), request_id, units,
+                a.free if a.mode == "hard" else None, warn_at)
         except MeterError:
             raise
         except Exception:
             raise MeterError("MTR-050") from None
+        if not ok:
+            self._log("record", claims, now, dims, units, request_id, "MTR-022")
+            return self._denied("MTR-022", used, a.free)
+        self._log("record", claims, now, dims, units, request_id, "replayed" if replay else "allowed")
         return self._decide(a, used, new)
 
     def usage(self, claims, module, category, market, scope=None) -> Usage:

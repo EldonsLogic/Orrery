@@ -21,6 +21,13 @@ def valid_dims(module, category, market, scope) -> bool:
             and (scope is None or (isinstance(scope, str) and _SCOPE.fullmatch(scope) is not None)))
 
 
+_REQUEST_ID = re.compile(r"^[A-Za-z0-9_.:-]{1,128}$")
+
+
+def valid_request_id(r) -> bool:
+    return isinstance(r, str) and _REQUEST_ID.fullmatch(r) is not None
+
+
 def valid_units(n) -> bool:
     return type(n) is int and 1 <= n <= MAX_UNITS
 
@@ -48,6 +55,8 @@ class Plan:
 
     def __post_init__(self):
         if not isinstance(self.plan_id, str) or not self.plan_id:
+            raise MeterError("MTR-001")
+        if not isinstance(self.allowances, dict):
             raise MeterError("MTR-001")
         for key, a in self.allowances.items():
             if (not isinstance(key, tuple) or len(key) != 4 or not valid_dims(*key)

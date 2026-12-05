@@ -666,5 +666,29 @@ class NoEngineImportsTests(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stdout)
 
 
+class NestedExecContext(unittest.TestCase):
+    """QA-033 re-review (Sam, 4 and 5): nested exec analysis keeps the caller's package and the call's line."""
+
+    def exempt_hits(self, src, rel):
+        import ast
+        return CHECK.exempt_import(ast.parse(src), rel)
+
+    def test_relative_star_import_in_exec_keeps_caller_package(self):
+        # services/isolation/x.py runs "from .raw_engine_wsgi import *": the parent package is infra-side, so use a
+        # file whose package makes the relative import reach the EXEMPT wsgi module
+        rel = "infra/dev/docker/isolation/other.py"
+        direct = self.exempt_hits("from . import *\n", rel)
+        nested = self.exempt_hits("exec('from . import *')\n", rel)
+        self.assertTrue(direct)
+        self.assertEqual([m for _l, m in nested], [m for _l, m in direct])
+
+    def test_nested_dynamic_target_reports_enclosing_call_line(self):
+        import ast
+        src = "x = 1\ny = 2\nz = 3\nw = 4\nexec('import os\\nimport importlib\\nimportlib.import_module(\"raw_engine_wsgi\")')\n"
+        found = CHECK.exempt_import(ast.parse(src), "services/a.py")
+        self.assertTrue(found)
+        self.assertEqual({line for line, _m in found}, {5})
+
+
 if __name__ == "__main__":
     unittest.main()

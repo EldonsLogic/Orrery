@@ -396,7 +396,7 @@ def check_name_target(name):
     return ("forbidden", module_text_hit(name)) if module_text_hit(name) else None
 
 
-def check_call(node, api, kind, scopes, depth=0, targets=None):
+def check_call(node, api, kind, scopes, depth=0, targets=None, pkg=()):
     """Return ('forbidden', name) | ('dynamic', None) | None for one resolved import-API call."""
     if kind == "always":
         return ("dynamic", None)
@@ -414,10 +414,13 @@ def check_call(node, api, kind, scopes, depth=0, targets=None):
             sub = ast.parse(text)
         except (SyntaxError, ValueError):
             return ("dynamic", None)
-        inner = hits_in(sub, depth=depth + 1)
+        inner = hits_in(sub, depth=depth + 1, pkg=pkg)
         if targets is not None:
-            targets.extend((node.lineno, n) for _l, n in module_names(sub, ()))
-            hits_in(sub, depth=depth + 1, targets=targets)
+            # the source runs in the caller's package; report every nested target at the exec call's own line
+            nested = []
+            targets.extend((node.lineno, n) for _l, n in module_names(sub, pkg))
+            hits_in(sub, depth=depth + 1, targets=nested, pkg=pkg)
+            targets.extend((node.lineno, n) for _l, n in nested)
         for h in inner:
             if h[3] == "forbidden":
                 return ("forbidden", h[4])
@@ -462,7 +465,7 @@ def check_call(node, api, kind, scopes, depth=0, targets=None):
     return check_name_target(name)
 
 
-def hits_in(tree, comments=None, depth=0, targets=None):
+def hits_in(tree, comments=None, depth=0, targets=None, pkg=()):
     """Hits as (line, end_line, col, kind, name, api); targets collects evaluated literal import targets."""
     comments = comments or {}
     env = Env(tree)
@@ -507,7 +510,7 @@ def hits_in(tree, comments=None, depth=0, targets=None):
         elif isinstance(node, ast.Call):
             full = env.api_of(node.func)
             if full:
-                result = check_call(node, full, classify(full), scopes, depth, targets)
+                result = check_call(node, full, classify(full), scopes, depth, targets, pkg)
                 if result:
                     report(node, *result, api=full, guarded=guarded)
         if env.unresolved(node):
@@ -603,7 +606,7 @@ def exempt_import(tree, rel):
     pkg = tuple(rel.split("/")[:-1])
     found = []
     seen = []
-    hits_in(tree, targets=seen)  # call targets, with nested exec sources
+    hits_in(tree, targets=seen, pkg=pkg)  # call targets, with nested exec sources
     for line, cand in module_names(tree, pkg) + seen:
         for m in mods.values():
             if matches_exempt(cand, m) and (line, m) not in found:

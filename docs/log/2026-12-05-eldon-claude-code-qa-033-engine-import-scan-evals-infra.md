@@ -41,3 +41,10 @@ Tier 3: Opus or different-model security review and Eldon's line-by-line review 
 - Symlinks in scanned trees are refused (Fable Low); wsgi reason text now says every form of the name is allowed there (Fable Low).
 - Tests first: 4 new tests (second hit, missing file, product import of exempt file, symlink); `run_tree` fills valid exempt files so each test shows one effect. 52 tests OK.
 - Not changed: file size is now about 565 lines (guideline 500); a split into a helper module needs its own plan row. Relative imports from product code into infra are not resolved (they cannot reach it across top-level trees).
+
+## Round 2: Eldon's line-by-line changes (fix-525b)
+Items 4, 6, 7, 8, 9, 10, 11, 14, 15, 16 applied (item 4 reworded after the code; items 19 and 6's infra edit became rows QA-035 and QA-034, since the infra test files are outside this PR).
+- Exemptions pin each hit by identity (kind, name, API or statement, source text), no counts and no dedupe; same-line stacking, swapped target or API all fail.
+- Symlinked files and directories of any suffix, a symlinked tree root and unreadable files or directories fail closed.
+- The exempt-file import guard matches relative imports (resolved against the file path), bare stems by dotted suffix, literal import_module, __import__, run_module, exec or eval of an import and star imports of the parent package; sys.modules stays a known gap.
+- Tests first: the new vectors fail on the old checker (11 failures), pass now (60 tests).

@@ -1,5 +1,6 @@
 """QA-022: the engine-import check flags real imports only (ADR-0080 point 3)."""
 import importlib.util
+import os
 import subprocess
 import sys
 import tempfile
@@ -9,13 +10,20 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "scripts" / "check_no_engine_imports.py"
 
-SPEC = "import importlib.util\nimportlib.util.spec_from_file_location('m', p)\n"
-EXEMPT_FILES = {  # minimal valid content for each real EXEMPT entry (QA-033)
-    "infra/dev/docker/isolation/raw_engine_wsgi.py": "import frappe\nimport frappe.utils\n",
-    "infra/dev/docker/tests/test_erp_014_accounting_properties.py": SPEC,
-    "infra/dev/docker/tests/test_erp_031_real_bench_valuation.py": "import importlib\nimportlib.import_module(n)\n",
-    "infra/dev/docker/tests/test_inf_015_redis_hardening.py": SPEC + "exec(src)\n",
-}
+_SPEC = importlib.util.spec_from_file_location("check_no_engine_imports", SCRIPT)
+CHECK = importlib.util.module_from_spec(_SPEC)
+_SPEC.loader.exec_module(CHECK)
+WSGI = "infra/dev/docker/isolation/raw_engine_wsgi.py"
+LOADER = "infra/dev/docker/tests/test_erp_014_accounting_properties.py"
+IMPORT_HEADER = "import importlib\nimport importlib.util\nimport builtins\n"
+
+
+def pinned_source(rel):
+    """Valid content for one real EXEMPT entry: exactly its pinned source lines (QA-033)."""
+    return IMPORT_HEADER + "\n".join(pin[3] for pin in CHECK.EXEMPT[rel][0]) + "\n"
+
+
+EXEMPT_FILES = {rel: pinned_source(rel) for rel in CHECK.EXEMPT}
 
 
 def run_check(files, top="services"):
@@ -87,43 +95,56 @@ class NoEngineImportsTests(unittest.TestCase):
             self.assertIn("neither services/ nor connectors/", out)
 
     def test_exemption_is_per_file_and_per_kind(self):
-        wsgi = "infra/dev/docker/isolation/raw_engine_wsgi.py"
-        loader = "infra/dev/docker/tests/test_erp_014_accounting_properties.py"
         base = {"services/ok.py": "import os\n"}
-        # the allowed kind passes
-        self.assertEqual(run_tree({**base, wsgi: "import frappe\nimport frappe.utils\n"})[0], 0)
-        self.assertEqual(run_tree({**base, loader: "import importlib.util\n"
-                                   "importlib.util.spec_from_file_location('m', p)\n"})[0], 0)
-        # any other kind in the same file is still flagged
-        code, out = run_tree({**base, wsgi: "import frappe\nimport erpnext\nimport frappe.utils\n"})
+        self.assertEqual(run_tree(base)[0], 0)  # every pinned hit passes
+        code, out = run_tree({**base, WSGI: pinned_source(WSGI) + "import erpnext\n"})
         self.assertEqual(code, 1)
-        self.assertIn(f"{wsgi}:2: forbidden engine import erpnext", out)
-        self.assertNotIn(f"{wsgi}:1:", out)
-        code, out = run_tree({**base, loader: "import frappe\n"})
-        self.assertIn(f"{loader}:1: forbidden engine import frappe", out)
-        # the same content in a file not on the list is flagged
+        self.assertIn(f"{WSGI}:6: forbidden engine import erpnext", out)
+        code, out = run_tree({**base, LOADER: pinned_source(LOADER) + "import frappe\n"})
+        self.assertIn(f"{LOADER}:5: forbidden engine import frappe", out)
         code, out = run_tree({**base, "infra/dev/docker/isolation/other.py": "import frappe\n"})
         self.assertEqual(code, 1)
         self.assertIn("infra/dev/docker/isolation/other.py:1: forbidden engine import frappe", out)
 
-    def test_second_hit_in_exempt_file_fails(self):
-        # QA-033 review, Medium 1: the exemption pins the hit count, not just the kind
-        wsgi = "infra/dev/docker/isolation/raw_engine_wsgi.py"
-        loader = "infra/dev/docker/tests/test_erp_014_accounting_properties.py"
+    def test_second_hit_and_fewer_hits_in_exempt_file_fail(self):
         base = {"services/ok.py": "import os\n"}
-        code, out = run_tree({**base, wsgi: "import frappe\nimport frappe.utils\nimport frappe.core\n"})
+        code, out = run_tree({**base, WSGI: pinned_source(WSGI) + "import frappe.core\n"})
         self.assertEqual(code, 1)
-        self.assertIn(f"{wsgi}:3: forbidden engine import frappe", out)
-        self.assertNotIn(f"{wsgi}:1:", out)
-        one = "import importlib.util\nimportlib.util.spec_from_file_location('m', p)\n"
-        self.assertEqual(run_tree({**base, loader: one})[0], 0)
-        code, out = run_tree({**base, loader: one + "importlib.util.spec_from_file_location('n', q)\n"})
+        self.assertIn(f"{WSGI}:6: forbidden engine import frappe", out)
+        code, out = run_tree({**base, WSGI: IMPORT_HEADER + "import frappe\n"})
         self.assertEqual(code, 1)
-        self.assertIn(f"{loader}:3: dynamic import target", out)
-        # fewer hits than pinned is stale too (wsgi pins two)
-        code, out = run_tree({**base, wsgi: "import frappe\n"})
+        self.assertIn(f"{WSGI}: stale exemption", out)
+
+    def test_stacked_hits_on_one_line_fail(self):
+        # review items 11 and 14: identical hits never merge, so stacking beyond the pins is reported
+        base = {"services/ok.py": "import os\n"}
+        code, out = run_tree({**base, WSGI: pinned_source(WSGI).replace("import frappe\n", "import frappe; import frappe\n", 1)})
         self.assertEqual(code, 1)
-        self.assertIn(f"{wsgi}: stale exemption (1 frappe hit(s), EXEMPT pins 2)", out)
+        self.assertIn(f"{WSGI}:4: forbidden engine import frappe", out)
+        code, out = run_tree({**base, WSGI: pinned_source(WSGI).replace("import frappe\n", "import frappe, frappe\n", 1)})
+        self.assertEqual(code, 1)
+        self.assertIn("forbidden engine import frappe", out)
+        pin = CHECK.EXEMPT[LOADER][0][0][3]
+        code, out = run_tree({**base, LOADER: IMPORT_HEADER + pin + "; " + pin.split("= ", 1)[1] + "\n"})
+        self.assertEqual(code, 1)
+        self.assertIn(f"{LOADER}:4: dynamic import target", out)
+
+    def test_swapped_target_api_or_changed_hit_fails(self):
+        # review items 6 and 14: a pin is an identity, not a count
+        base = {"services/ok.py": "import os\n"}
+        pin = CHECK.EXEMPT[LOADER][0][0][3]
+        for swapped in (pin.replace("_SUITE", "other_path"), pin.replace("spec_from_file_location", "spec_from_loader"),
+                        "spec = importlib.import_module(name)"):
+            code, out = run_tree({**base, LOADER: IMPORT_HEADER + swapped + "\n"})
+            self.assertEqual(code, 1, swapped)
+            self.assertIn("stale exemption", out, swapped)
+        code, out = run_tree({**base, WSGI: pinned_source(WSGI).replace("import frappe\n", "import erpnext\n", 1)})
+        self.assertEqual(code, 1)
+        self.assertIn("forbidden engine import erpnext", out)
+
+    def test_pinned_hit_moved_to_another_line_is_the_same_hit(self):
+        base = {"services/ok.py": "import os\n"}
+        self.assertEqual(run_tree({**base, LOADER: "\n\n" + pinned_source(LOADER)})[0], 0)
 
     def test_missing_exempt_file_is_stale(self):
         # QA-033 review, Medium 2: a deleted or moved exempt file must not leave its entry live
@@ -155,6 +176,80 @@ class NoEngineImportsTests(unittest.TestCase):
             self.assertEqual(r.returncode, 1)
             self.assertIn("services/link.py: symlink refused", r.stdout)
 
+    def test_symlinked_directory_refused(self):
+        # review items 7 and 16: a symlink to a directory (any name) hides its Python from the walk
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / "services").mkdir()
+            (root / "services" / "ok.py").write_text("import os\n", encoding="utf-8")
+            (root / "elsewhere").mkdir()
+            (root / "elsewhere" / "bad.py").write_text("import frappe\n", encoding="utf-8")
+            (root / "services" / "linked").symlink_to(root / "elsewhere", target_is_directory=True)
+            (root / "services" / "data.txt").symlink_to(root / "elsewhere" / "bad.py")
+            r = subprocess.run([sys.executable, str(SCRIPT), "--root", temp], capture_output=True, text=True)
+            self.assertEqual(r.returncode, 1, r.stdout)
+            self.assertIn("services/linked: symlink refused", r.stdout)
+            self.assertIn("services/data.txt: symlink refused", r.stdout)
+
+    def test_symlinked_tree_root_refused(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / "services").mkdir()
+            (root / "services" / "ok.py").write_text("import os\n", encoding="utf-8")
+            (root / "real_evals").mkdir()
+            (root / "real_evals" / "bad.py").write_text("import frappe\n", encoding="utf-8")
+            (root / "evals").symlink_to(root / "real_evals", target_is_directory=True)
+            r = subprocess.run([sys.executable, str(SCRIPT), "--root", temp], capture_output=True, text=True)
+            self.assertEqual(r.returncode, 1, r.stdout)
+            self.assertIn("evals: scanned tree root is a symlink", r.stdout)
+
+    @unittest.skipIf(hasattr(os, "geteuid") and os.geteuid() == 0, "root reads everything")
+    def test_unreadable_file_and_directory_fail_closed(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / "services" / "locked").mkdir(parents=True)
+            (root / "services" / "locked" / "bad.py").write_text("import frappe\n", encoding="utf-8")
+            (root / "services" / "secret.py").write_text("import frappe\n", encoding="utf-8")
+            (root / "services" / "secret.py").chmod(0)
+            (root / "services" / "locked").chmod(0)
+            try:
+                r = subprocess.run([sys.executable, str(SCRIPT), "--root", temp], capture_output=True, text=True)
+            finally:
+                (root / "services" / "locked").chmod(0o755)
+                (root / "services" / "secret.py").chmod(0o644)
+            self.assertEqual(r.returncode, 1, r.stdout)
+            self.assertNotIn("Traceback", r.stderr)
+            self.assertIn("services/secret.py: cannot read file", r.stdout)
+            self.assertIn("services: cannot read directory", r.stdout)
+
+    def test_exempt_file_reached_by_every_spelling(self):
+        # review items 8 and 15: product code must not reach an exempt file by any spelling the check can read
+        pkg = "infra.dev.docker.isolation"
+        cases = {
+            "bare stem after sys.path.insert": "import sys\nsys.path.insert(0, 'x')\nimport raw_engine_wsgi\n",
+            "from bare package": "from isolation import raw_engine_wsgi\n",
+            "relative import": "from ..infra.dev.docker.isolation import raw_engine_wsgi\n",
+            "relative with module": "from ...infra.dev.docker.isolation.raw_engine_wsgi import application\n",
+            "literal import_module": "import importlib\nimportlib.import_module('%s.raw_engine_wsgi')\n" % pkg,
+            "literal import_module bare": "import importlib\nimportlib.import_module('raw_engine_wsgi')\n",
+            "__import__": "__import__('%s.raw_engine_wsgi')\n" % pkg,
+            "relative import_module with package": "import importlib\nimportlib.import_module('.raw_engine_wsgi', "
+                                                   "package='isolation')\n",
+            "run_module": "import runpy\nrunpy.run_module('%s.raw_engine_wsgi')\n" % pkg,
+            "exec of an import": "exec('import raw_engine_wsgi')\n",
+            "eval of __import__": "eval(\"__import__('raw_engine_wsgi')\")\n",
+            "star import of the parent": "from %s import *\n" % pkg,
+            "star import by bare parent": "from isolation import *\n",
+        }
+        for name, src in cases.items():
+            code, out = run_tree({"services/ok.py": "import os\n", "services/deep/pkg/a.py": src})
+            self.assertEqual(code, 1, name)
+            self.assertIn("imports exempt engine-bench file", out, name)
+
+    def test_unrelated_imports_are_not_exempt_hits(self):
+        src = "import importlib\nimport os.path\nfrom collections import *\nimportlib.import_module('json')\n"
+        self.assertEqual(run_tree({"services/ok.py": src})[0], 0)
+
     def test_stale_exemption_fails(self):
         wsgi = "infra/dev/docker/isolation/raw_engine_wsgi.py"
         code, out = run_tree({"services/ok.py": "import os\n", wsgi: "import os\n"})
@@ -162,18 +257,19 @@ class NoEngineImportsTests(unittest.TestCase):
         self.assertIn(f"{wsgi}: stale exemption", out)
 
     def test_real_exemptions_are_documented_and_outside_product_trees(self):
-        spec = importlib.util.spec_from_file_location("check_no_engine_imports", SCRIPT)
-        mod = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(mod)
+        mod = CHECK
         self.assertEqual(set(mod.SCANNED), {"services", "connectors", "evals", "infra"})
         self.assertEqual(set(mod.PRODUCT), {"services", "connectors"})
         self.assertTrue(mod.EXEMPT)
-        for rel, (kinds, reason) in mod.EXEMPT.items():
+        for rel, (pins, reason) in mod.EXEMPT.items():
             self.assertTrue((ROOT / rel).is_file(), rel)
             self.assertFalse(rel.startswith(("services/", "connectors/")), rel)
             self.assertTrue(rel.startswith(("evals/", "infra/")), rel)
-            self.assertTrue(kinds and set(kinds) <= {"frappe", "erpnext", "hrms", "dynamic"}, rel)
-            self.assertTrue(all(isinstance(n, int) and n > 0 for n in kinds.values()), rel)
+            self.assertTrue(pins, rel)
+            for kind, _name, api, text in pins:
+                self.assertIn(kind, {"forbidden", "dynamic"}, rel)
+                self.assertTrue(api and text, rel)
+                self.assertIn(text, (ROOT / rel).read_text(encoding="utf-8"), rel)
             self.assertGreater(len(reason), 40, rel)
 
     def test_plain_import_flagged_with_file_and_line(self):

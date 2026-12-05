@@ -368,6 +368,9 @@ def grant_gaps(f, bp: dict) -> dict:
     missing = sorted((r, dt, fl) for (r, dt), e in exp.items() for fl in e["flags"] - act.get((r, dt), (set(), 0))[0])
     extra = sorted((r, dt, fl) for (r, dt), (on, _o) in act.items() for fl in on - exp.get((r, dt), {"flags": set()})["flags"])
     missing += sorted((r, dt, "if_owner") for (r, dt), e in exp.items() if (r, dt) in act and act[(r, dt)][1] != e["if_owner"])
+    # A field-level rule may only carry read, and write where the role writes the document (ADR-0039 item 3).
+    extra += sorted((r, dt, f"{fl}@{lvl}") for (r, dt, lvl), (on, _o) in rules.items() if lvl
+                    for fl in on - ({"read", "write"} & exp.get((r, dt), {"flags": set()})["flags"]))
     levels = []
     for (r, dt), e in exp.items():
         meta = f.get_meta(dt)

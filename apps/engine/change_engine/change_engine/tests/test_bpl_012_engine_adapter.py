@@ -329,6 +329,32 @@ class TestBpl012EngineAdapter(unittest.TestCase):
             self.assertTrue(again["ok"], (adapter_id, again))
             self.assertEqual(again["result"]["engineTarget"]["adapter"], "change_engine")
 
+    def test_site_row_stored_with_the_legacy_id_is_the_same_target_and_reports_change_engine(self):
+        # A site provisioned before ADR-0086 holds `frappe`: every path reports `change_engine` (contract 16.12).
+        h, prov = self._provision("change_engine")
+        self.assertTrue(prov["ok"], prov)
+        conn = h.adapter.store.conn
+        conn.execute("UPDATE adapter_sites SET engine_target_json = ?",
+                     (json.dumps({"adapter": "frappe", "versionSet": "set-example"}),))
+        conn.raw.commit()
+        for i, adapter_id in enumerate(("change_engine", "frappe")):
+            again = h.call(
+                "provision_site",
+                _ctx(),
+                {
+                    "idempotencyKey": f"prov_legacy_row_{i:08d}",
+                    "engineTarget": {"adapter": adapter_id, "versionSet": "set-example"},
+                    "countryPack": "sa",
+                    "siteClass": "production",
+                    "blueprintId": "example-trading-001",
+                },
+            )
+            self.assertTrue(again["ok"], (adapter_id, again))
+            self.assertEqual(again["result"]["engineTarget"]["adapter"], "change_engine")
+        self.assertEqual(h.call("site_status", _ctx(), {})["result"]["engineTarget"]["adapter"], "change_engine")
+        exported = h.call("export_config", _ctx(), {})["result"]["export"]
+        self.assertEqual(exported["engineTarget"]["adapter"], "change_engine")
+
     def test_provision_site_refuses_an_unknown_adapter_id(self):
         _, prov = self._provision("other_engine")
         self.assertFalse(prov["ok"])

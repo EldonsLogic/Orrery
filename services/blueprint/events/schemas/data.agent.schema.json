@@ -144,6 +144,183 @@
           "maxLength": 256
         }
       }
+    },
+    "memory_audit": {
+      "type": "object",
+      "description": "Closed allowlist of the fields services/operate/memory/service.py emits (Eldon line-by-line item 16). Ids, counts, lengths and keyed hashes only, never memory content. hash is the keyed HMAC, or null when the service has no salt or no query.",
+      "properties": {
+        "entry_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "entry_ids": {
+          "type": "array",
+          "maxItems": 100,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          }
+        },
+        "count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "length": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "hash": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^hmac-sha256:[0-9a-f]{64}$"
+        },
+        "kind": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "author": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "source_turn": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "expires_at": {
+          "type": "number",
+          "minimum": 0
+        },
+        "reason_code": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        }
+      },
+      "additionalProperties": false
+    },
+    "chat_message": {
+      "type": "object",
+      "properties": {
+        "text_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "text_len": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "session_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "message_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "in_reply_to": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "run_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "locale": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "mode": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "outcome": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "mixed": {
+          "type": "boolean"
+        },
+        "body": false,
+        "content": false,
+        "text": false,
+        "message": false
+      },
+      "required": [
+        "text_sha256",
+        "text_len"
+      ],
+      "additionalProperties": false
+    },
+    "chat_rate_limited": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "retry_after_s": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "kind",
+        "reason",
+        "retry_after_s"
+      ],
+      "additionalProperties": false
+    },
+    "component_request_event": {
+      "type": "object",
+      "properties": {
+        "request_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "record_digest": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "reason_code": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "superseded_by": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "text": false,
+        "content": false
+      },
+      "required": [
+        "request_id",
+        "record_digest"
+      ],
+      "additionalProperties": false
     }
   }
 }

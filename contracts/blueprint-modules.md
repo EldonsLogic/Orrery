@@ -2,7 +2,7 @@
 
 Status: draft
 Owner: eldon
-Version: 0.5.0
+Version: 0.6.0
 
 Part of contract 1 ([blueprint.schema.json](blueprint.schema.json), `$defs/modules`). How an engine-core module joins a tenant's Blueprint. Decision: [ADR-0079](../docs/decisions/ADR-0079-engine-core-modules-in-the-blueprint.md) (Proposed); scope: [ADR-0076](../docs/decisions/ADR-0076-phase-1-module-scope.md). Example: [examples/blueprint-modules-minimal.json](examples/blueprint-modules-minimal.json); negative cases: `examples/invalid/blueprint-modules-*-cases.json`, run by `tests/test_blueprint_modules.py`.
 
@@ -41,4 +41,5 @@ Core CRM records plus framework records (Contact, Event, ToDo, Communication) (A
 Metrics: `crm.pipeline_value`, `crm.weighted_pipeline_value`, `crm.win_rate`, `crm.stage_conversion`, `crm.leads_by_source`, `crm.lost_by_reason`, `crm.activities_due`
 
 ## Changelog
+- 0.6.0 (PLT-036, ADR-0084): the Blueprint schema adds typed `money` (decimal-string `amount` plus ISO `currency`) and an optional `money` on a guard (Q-372). `modules` is unchanged; this entry only keeps the version in step with the schema. The next module steps (BPL-053 to BPL-055) are 0.7.0 to 0.9.0.
 - 0.5.0 (BPL-052): optional `modules` with `crm` (an empty `modules` is refused); shared `moduleRoles` and `moduleOption`; `x-module-shared-concepts` for concepts another component may implement (#395 review). Additive: every 0.4.0 Blueprint stays valid; `meta.schemaVersion` stays `0.1.0` (Q-141).

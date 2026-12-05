@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:platform:contract:tool-api:error-catalog:0.1.0",
-  "version": "0.1.0",
+  "$id": "urn:platform:contract:tool-api:error-catalog:0.3.0",
+  "version": "0.3.0",
   "title": "Tool API: domain error catalog",
   "description": "Versioned catalog of business error codes carried in the optional domain block of a Tool API error (tool-api.md section 7). All customer-visible text comes from here, never from the engine.",
   "type": "object",
@@ -29,7 +29,7 @@
       "additionalProperties": false,
       "properties": {
         "id": { "type": "string", "pattern": "^[a-z][a-z0-9_]{2,47}$" },
-        "class": { "enum": ["guard_failed", "conflict", "engine_error", "invalid_arguments", "permission_denied"] },
+        "class": { "enum": ["guard_failed", "conflict", "engine_error", "invalid_arguments", "permission_denied", "chat"] },
         "retryable": { "type": "boolean" },
         "params": { "type": "object", "propertyNames": { "pattern": "^[a-z][a-z0-9_]{0,31}$" }, "additionalProperties": { "$ref": "#/$defs/slot" } },
         "message_key": { "type": "string", "pattern": "^errors\\.domain\\.[a-z][a-z0-9_]+$" },

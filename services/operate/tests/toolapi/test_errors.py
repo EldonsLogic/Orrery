@@ -20,7 +20,7 @@ def test_catalog_valid_and_schema(cat):
     schema = json.loads((CONTRACTS / "tool-api-error-catalog.schema.json").read_text(encoding="utf-8"))
     Draft202012Validator.check_schema(schema)
     assert list(Draft202012Validator(schema).iter_errors(cat)) == []
-    assert len(cat["entries"]) == 21 and cat["version"] == "0.2.0"
+    assert len(cat["entries"]) == 30 and cat["version"] == "0.3.0"
 
 
 def _bad(cat, fn):
@@ -74,12 +74,19 @@ def test_build_error_happy(cat):
     ("stale_approval_state", {"changed": "not_in_enum"}),
     ("currency_rate_missing", {"currency": "SAR", "date": "2026-13-45"}),
     ("duplicate_tax_id", "not a dict"),
+    ("chat_rate_limited", {"minutes": 5}),
+    ("chat_limit_unavailable", {}),
 ])
 def test_build_error_fails_closed(cat, code, params):
     err = build_error(code, params, cat)
     assert err["code"] == "internal_error" and "domain" not in err
     assert set(err["details"]) == {"correlation_id"}
     assert build_error(code, params, cat, correlation_id="c1") == internal_error("c1")
+
+
+def test_render_refuses_chat_class(cat):
+    forged = {"code": "guard_failed", "domain": {"code": "chat_rate_limited", "params": {}}}
+    assert render_message(forged, "en", cat) == ""
 
 
 def test_render_en_ar(cat):

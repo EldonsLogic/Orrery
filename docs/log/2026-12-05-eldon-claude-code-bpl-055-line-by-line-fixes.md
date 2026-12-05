@@ -37,6 +37,6 @@ Unknown.
 - Files: `services/blueprint/validator/rules_modules.py`, `services/blueprint/tests/test_modules.py`, `contracts/blueprint-modules.md`, `services/blueprint/README.md`.
 
 ## Re-check fixes (2026-12-05, later)
-- Item 57: the ISO date exemption in BP-MOD-006 now needs a real calendar date (strict YYYY-MM-DD, year 1900 to 2100, valid month, day, time and offset); a date-shaped literal that is not a real date is refused (fail closed).
+- Item 57: the ISO date exemption in BP-MOD-006 now needs a real calendar date (strict YYYY-MM-DD, year 1900 to 2100, valid month, day, time and offset) and holds only on a `date` or `datetime` field; any other date-shaped literal is refused (fail closed).
 - Fable findings: Unicode digits (Arabic-Indic, Eastern Arabic-Indic) read as ASCII digits, a `tel:`/`sms:`/`callto:` prefix and `/` separators are ignored, and a whole number of 9 digits or more is refused on numeric fields too (8 whole digits or a fraction still pass). Choice: a whole-number segment threshold of 100 million or more is not a real filter for a 10-100 staff company. Slash dates such as `05/12/2026` are now refused; use ISO dates.
 - Base `bpl-054-manufacturing-blueprint` (#397 fixes at 2da6dadb) merged in.

@@ -181,9 +181,9 @@ Prefixes: GOV governance and workflow, LEG legal and company, SEC security, DAT 
 | OPR-003 | Tool API generator: typed actions per tenant from the Blueprint | Operate | G2 | BPL-003 | eldon | done |
 | OPR-004 | Tool permission enforcement with the caller's own role and scope | Operate | G2 | OPR-003,ERP-008 | eldon | todo |
 | OPR-005 | Confirm-before-write previews for chat actions | Operate | G2 | OPR-004 | eldon | todo |
-| OPR-006 | Semantic layer for metrics | Operate | G2 | BPL-003,ERP-009 | eldon | doing |
+| OPR-006 | Semantic layer for metrics | Operate | G2 | BPL-003,ERP-009 | eldon | done |
 | OPR-007 | Approval inbox backend | Operate | G2 | OPR-004 | eldon | todo |
-| OPR-008 | Report builder | Operate | G2 | OPR-006 | eldon | todo |
+| OPR-008 | Report builder | Operate | G2 | OPR-006 | eldon | doing |
 | OPR-009 | Change-by-chat through the Blueprint path | Operate | G2 | OPR-002,BPL-007 | eldon | done |
 | OPR-010 | Chat service: sessions, streaming, Arabic and English | Operate | G2 | OPR-001 | eldon | done |
 | OPR-011 | Role-based view generation (screens and tools per role) | Operate | G2 | OPR-003,WEB-011 | eldon | todo |
@@ -421,6 +421,7 @@ Prefixes: GOV governance and workflow, LEG legal and company, SEC security, DAT 
 | CMP-038 | Staff pack publishing workflow (control-plane plus a staff web screen): turn a law change into a draft country pack version with its evidence, show the diff, require two people to sign off (a named accountant plus a founder, never the same person, MFA), publish the version, and schedule tenant upgrades; an urgent-change path keeps the same two-person rule but allows a short-notice publish with a mandatory follow-up review; every step audited; no per-tenant edits of locked values. Consumes the CMP-037 research and the CMP-020 watcher's flags when they exist | Compliance | G3 | - | eldon | doing |
 | CMP-039 | Country pack loader reads published pack versions from the versioned pack store, not only the repo: verify the publish record and both sign-offs, pin versions per tenant, run the go-live gate, refuse unsigned or altered versions (fail closed); interface agreed with CMP-038 by contract or ADR | Compliance | G3 | - | partner | done |
 | OPR-016 | First pilot agent (optional, draft-only), chosen with the lead; role, tools, caps and kill switch per SEC-020 | Operate | G2 | SEC-020,OPR-001 | eldon | todo |
+| OPR-029 | OPR-008 follow-up (#482 review): a public `MetricService.definition()` accessor in `services/operate/metrics/service.py` so callers stop reading the private store, and stable `RPT-` error codes for report and metric refusals in `contracts/tool-api-error-catalog.json` with plain-language text; Tier 2 | Operate | G2 | OPR-006 | eldon | todo |
 | PLT-025 | Gateway token metering from the start: count tokens and cost per tenant and per call in services/gateway, so builder session cost is measured | Platform | G1 | - | partner | done |
 | PLT-026 | Model-call interface contract in contracts/ (tier and purpose, budget reservation, refusal codes, metering event) plus a fake port, so Eldon rows build against it while the partner builds the gateway (Q-127, option A) | Platform | G2 | - | eldon | done |
 | GOV-041 | Contracts check script: every contract schema valid, examples validate, refs resolve; CI job | Governance | G0 | GOV-032 | eldon | done |

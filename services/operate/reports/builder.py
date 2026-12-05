@@ -1,0 +1,250 @@
+"""ReportBuilder. See package docstring and README.md.
+
+`drafter(principal, request_text, catalog) -> dict` is an injected port. It sees the caller's metric catalog
+(ids, label keys, units, grains) and the user's request as data, never the events. Its output is untrusted:
+it is checked against the Blueprint `report` shape and the caller's own permissions before anything is returned.
+"""
+from __future__ import annotations
+
+import copy
+import re
+import unicodedata
+
+from metrics import MetricError, Principal
+from metrics.registry import MINOR_UNITS
+
+from .errors import ReportError
+
+_ID = re.compile(r"[a-z][a-z0-9_]{1,63}")
+_REF = re.compile(r"[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*){1,3}")
+_DISPLAYS = ("table", "kpi", "line", "bar", "pie")
+_KEYS = {"id", "kind", "labels", "entity", "metrics", "filters", "visibleToRoles", "schedule", "provenance"}
+_DRAFT_KEYS = _KEYS - {"provenance"}
+_METRIC_KEYS = {"ref", "display", "groupBy"}
+MAX_REQUEST = 5000
+PROVENANCE = {"source": "interview", "ref": "report_builder", "humanEdited": False}
+# A number token: optional sign (only at a word start), then digits with comma thousands groups only, then decimals.
+_NUM = re.compile(r"(?<![\w.,])([-\u2212]?)([0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(?:\.([0-9]+))?(?![\w])")
+_DATE = re.compile(r"(?<![\w-])[0-9]{4}-[0-9]{2}(?:-[0-9]{2})?(?![\w-])")
+_WORDS = re.compile(r"[^\W\d_]+")
+# Best-effort list; "one" alone is left out (too common). The guarantee is for digits; humans review prose.
+_NUMBER_WORDS = frozenset("""zero two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen
+sixteen seventeen eighteen nineteen twenty thirty forty fifty sixty seventy eighty ninety hundred thousand million
+billion half double doubled triple tripled twice thrice dozen percent
+صفر اثنان اثنين ثلاثة ثلاث اربعة أربعة اربع أربع خمسة خمس ستة ست سبعة سبع ثمانية ثماني تسعة تسع عشرة عشر مئة مائة
+ألف الف آلاف مليون ملايين نصف ضعف أضعاف اضعاف بالمئة بالمائة""".split())
+_LABEL_NUM = re.compile(r"[0-9]+(?:[.,][0-9]+)*")
+_CODE_BEFORE = re.compile(r"(?<![A-Za-z])([A-Z]{3})\s*$")
+_CODE_AFTER = re.compile(r"^\s*([A-Z]{3})(?![A-Za-z])")
+_SYMBOLS = "$€£¥﷼"
+
+
+def _text(v) -> bool:
+    """A model-written label: bounded, and no figures. Small whole numbers ("Top 10") are fine; anything
+    larger, decimal, grouped or a percentage could pass for a computed figure and is refused."""
+    if not (isinstance(v, str) and 1 <= len(v) <= 200):
+        return False
+    if any(w in _NUMBER_WORDS for w in _WORDS.findall(v.lower())):  # same number-word policy as narratives
+        return False
+    d = _digits(v)
+    for m in _LABEL_NUM.finditer(d):
+        t = m.group()
+        if not t.isdigit() or len(t) > 2 or d[m.end():m.end() + 1] == "%":
+            return False
+    return "%" not in d and "٪" not in v
+
+
+class ReportBuilder:
+    def __init__(self, metric_service, drafter):
+        self._svc = metric_service
+        self._drafter = drafter
+
+    # ---- draft -------------------------------------------------------------------------------------------
+    def draft(self, principal, request_text) -> dict:
+        p = self._principal(principal)
+        if not isinstance(request_text, str) or not request_text.strip() or len(request_text) > MAX_REQUEST:
+            raise ReportError("RPT-001")
+        try:
+            catalog = self._svc.catalog(p)
+        except MetricError:
+            raise ReportError("RPT-007") from None
+        if not catalog:
+            raise ReportError("RPT-002")
+        try:
+            raw = self._drafter(p, request_text, copy.deepcopy(catalog))
+        except Exception:
+            raise ReportError("RPT-006") from None
+        if not isinstance(raw, dict):
+            raise ReportError("RPT-006")
+        report = {k: copy.deepcopy(v) for k, v in raw.items() if k != "provenance"}
+        self._shape(report, _DRAFT_KEYS)
+        allowed = {m["id"] for m in catalog}
+        for m in report["metrics"]:
+            # unknown and unreadable look the same, so a caller cannot probe which metric ids exist
+            if m["ref"] not in allowed:
+                raise ReportError("RPT-004")
+        # visibility may not widen access: each viewer role must be able to read every metric in the report
+        for ref in (m["ref"] for m in report["metrics"]):
+            if not set(report["visibleToRoles"]) <= self._defs()[ref].roles:
+                raise ReportError("RPT-005")
+        report["provenance"] = dict(PROVENANCE)
+        return report
+
+    # ---- run ---------------------------------------------------------------------------------------------
+    def run(self, principal, report, params) -> dict:
+        p = self._principal(principal)
+        if not isinstance(report, dict):
+            raise ReportError("RPT-001")
+        r = {k: v for k, v in report.items() if k != "provenance"}
+        self._shape(r, _DRAFT_KEYS)
+        if not isinstance(params, dict):
+            raise ReportError("RPT-001")
+        if not (p.role_ids & set(r["visibleToRoles"])):
+            raise ReportError("RPT-005")
+        try:
+            readable = {c["id"] for c in self._svc.catalog(p)}
+        except Exception:
+            raise ReportError("RPT-007") from None
+        rows = []
+        for m in r["metrics"]:
+            d = self._defs().get(m["ref"]) if m["ref"] in readable else None
+            if d is None:
+                raise ReportError("RPT-004")
+            keys = {"period" if d.grain == "month" else "as_of"} | ({"currency"} if d.unit == "money" else set())
+            try:
+                res = self._svc.get(p, m["ref"], {k: v for k, v in params.items() if k in keys})
+            except MetricError as e:
+                raise ReportError("RPT-004" if e.code in ("MET-001", "MET-002") else "RPT-007") from None
+            except Exception:  # event loader or other port failure: coded, no data in the message
+                raise ReportError("RPT-007") from None
+            rows.append({"metric_id": res["metric_id"], "label_key": res["label_key"], "unit": res["unit"],
+                         "display": m.get("display", "table"), "params": copy.deepcopy(res["params"]),
+                         "currency": res["currency"], "value": res["value"], "watermark": res["watermark"]})
+        return {"report_id": r["id"], "labels": r["labels"], "rows": rows}
+
+    # ---- narrative check ---------------------------------------------------------------------------------
+    @staticmethod
+    def check_narrative(result, text) -> bool:
+        """Every figure the model wrote must equal a computed figure of the result, sign included.
+
+        Digits are normalised (Arabic-Indic digits and separators). Commas count only as thousands groups
+        ("1,234" yes, "1,50" no). The period or as-of date is accepted only in date shape (2026-11), never as
+        loose digits. Number words (best-effort English and Arabic list) are refused. Anything else: RPT-008."""
+        if not isinstance(result, dict) or not isinstance(text, str):
+            raise ReportError("RPT-008")
+        try:
+            rows = result["rows"]
+            if not isinstance(rows, list) or not rows:
+                raise ValueError("rows")
+            figures, dates = {}, set()  # canonical figure -> [(unit, currency)] of the rows that hold it
+            for row in rows:
+                if not isinstance(row, dict) or not isinstance(row["params"], dict):
+                    raise ValueError("row")
+                figures.setdefault(_canon(str(row["value"])), []).append((row.get("unit"), row.get("currency")))
+                for v in row["params"].values():
+                    if isinstance(v, str) and _DATE.fullmatch(v):
+                        dates.add(v)
+        except (KeyError, TypeError, AttributeError, ValueError):
+            raise ReportError("RPT-008") from None
+        body = _digits(text)
+        for d in _DATE.findall(body):
+            if d not in dates:
+                raise ReportError("RPT-008")
+        body = _DATE.sub(" ", body)
+        for w in _WORDS.findall(body.lower()):
+            if w in _NUMBER_WORDS:
+                raise ReportError("RPT-008")
+        spans = []
+        for m in _NUM.finditer(body):
+            tok = ("-" if m.group(1) else "") + m.group(2).replace(",", "") + ("." + m.group(3) if m.group(3) else "")
+            if tok not in figures or not _unit_ok(body, m.start(), m.end(), figures[tok]):
+                raise ReportError("RPT-008")
+            spans.append((m.start(), m.end()))
+        # every digit must belong to a checked figure or date: digits glued to letters ("x150", "2invoices")
+        # are unparsed spans and are refused, not skipped
+        rest = list(body)
+        for a, b in spans:
+            rest[a:b] = " " * (b - a)
+        if any(ch.isdigit() for ch in rest):
+            raise ReportError("RPT-008")
+        return True
+
+    # ---- helpers -----------------------------------------------------------------------------------------
+    def _defs(self) -> dict:
+        # The only place that reads the service's registry, until MetricService has a public accessor.
+        return self._svc._reg
+
+    @staticmethod
+    def _principal(principal):
+        if not isinstance(principal, Principal) or not principal.tenant_id or not principal.user_id:
+            raise ReportError("RPT-007")
+        return principal
+
+    @staticmethod
+    def _shape(r, allowed_keys):
+        if set(r) - allowed_keys or not {"id", "kind", "labels", "metrics", "visibleToRoles"} <= set(r):
+            raise ReportError("RPT-001")
+        if not isinstance(r["id"], str) or not _ID.fullmatch(r["id"]) or r["kind"] not in ("report", "dashboard"):
+            raise ReportError("RPT-001")
+        lab = r["labels"]
+        if not isinstance(lab, dict) or set(lab) != {"ar", "en"} or not all(_text(v) for v in lab.values()):
+            raise ReportError("RPT-001")
+        ms = r["metrics"]
+        if not isinstance(ms, list) or not ms or len(ms) > 20:
+            raise ReportError("RPT-001")
+        for m in ms:
+            if not isinstance(m, dict) or set(m) - _METRIC_KEYS or not isinstance(m.get("ref"), str) \
+                    or not _REF.fullmatch(m["ref"]) or m.get("display", "table") not in _DISPLAYS:
+                raise ReportError("RPT-001")
+            if "groupBy" in m:  # no dimensions are sliceable in v0 (semantic layer), so none may be requested
+                raise ReportError("RPT-001")
+        roles = r["visibleToRoles"]
+        if not isinstance(roles, list) or not roles or not all(isinstance(x, str) and _ID.fullmatch(x) for x in roles):
+            raise ReportError("RPT-001")
+        if "filters" in r or "schedule" in r or "entity" in r:  # v0: metric refs only; filters need dimensions
+            raise ReportError("RPT-001")
+
+
+def _digits(s: str) -> str:
+    """Arabic-Indic digits and separators to ASCII. Signs and hyphens are left alone."""
+    out = []
+    for ch in s:
+        if ch == "٫":
+            out.append(".")
+        elif ch == "٬":
+            out.append(",")
+        elif ch.isdigit() and unicodedata.digit(ch, None) is not None:
+            out.append(str(unicodedata.digit(ch)))
+        else:
+            out.append(ch)
+    return "".join(out)
+
+
+def _canon(value: str) -> str:
+    """A computed figure as the exact string a narrative must use (sign kept, no thousands commas)."""
+    v = _digits(value).replace("\u2212", "-")
+    if not re.fullmatch(r"-?[0-9]+(\.[0-9]+)?", v):
+        raise ValueError("figure")
+    return v
+
+
+def _unit_ok(body: str, start: int, end: int, holders) -> bool:
+    """The unit written next to a figure must fit the computed row(s) that hold it. Metrics have units money
+    and count only: a percent sign is never right; a currency (ISO code or symbol) is right only on a money
+    row, and an ISO code must be that row's currency. No unit written: accepted (prose is human-reviewed)."""
+    before, after = body[:start], body[end:]
+    if after[:1] in ("%", "٪") or before.rstrip()[-1:] in ("%", "٪") or after.lstrip()[:1] in ("%", "٪"):
+        return False
+    code = None
+    for rx, part in ((_CODE_AFTER, after), (_CODE_BEFORE, before)):
+        m = rx.search(part)
+        if m:
+            code = m.group(1)
+            break
+    nxt, prv = after.lstrip()[:1], before.rstrip()[-1:]
+    symbol = bool((nxt and nxt in _SYMBOLS) or (prv and prv in _SYMBOLS))
+    if code is None and not symbol:
+        return True
+    if code is not None and code not in MINOR_UNITS:
+        return False  # an unknown three-letter unit next to a figure: fail closed
+    return any(u == "money" and (code is None or c == code) for u, c in holders)

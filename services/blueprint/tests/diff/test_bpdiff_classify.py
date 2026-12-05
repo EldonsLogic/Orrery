@@ -123,7 +123,12 @@ def test_classification_table(name):
     ("add", "modules/marketing/emailTemplates/*/variants/*/blocks/*", "config"),
     ("remove", "modules/marketing/emailTemplates/*/variants/*/blocks/*", "config"),
     ("reorder", "modules/marketing/emailTemplates/*/variants/*/blocks", "config"),
-    ("add", "modules/marketing/emailTemplates/*", "config"),
+    ("add", "modules/marketing/emailTemplates/*", "compliance"),      # a new template brings its own unsubscribe and footer
+    ("remove", "modules/marketing/emailTemplates/*", "compliance"),
+    ("add", "modules/marketing/emailTemplates/*/variants/*", "compliance"),
+    ("remove", "modules/marketing/emailTemplates/*/variants/*", "compliance"),
+    ("add", "modules/marketing/abTests/*", "compliance"),             # a new test may carry release: preapproved_rule
+    ("replace", "modules/marketing/abTests/*/winnerRule", "compliance"),
     ("replace", "modules/marketing/emailBlocks/*/block/text", "config"),
     ("replace", "modules/marketing/abTests/*/variants/*/sharePercent", "config"),
     ("replace", "modules/marketing/abTests/*/winnerRule/metric", "config"),

@@ -575,6 +575,40 @@ def test_product_block_entity_and_fields_resolve(edit):
     assert codes(bp) == {"BP-MOD-008"}
 
 
+@pytest.mark.parametrize("ent,fields", [("contact", ["full_name"]), ("customer", ["customer_name"]), ("lead", ["lead_name"])])
+def test_product_block_refuses_non_catalogue_entities(ent, fields):
+    """BPL-066 review M4: a product block shows catalogue records only (the entity bound to the `item` concept);
+    a person's record would put one person's data into mail sent to many recipients."""
+    bp = example()
+    block = next(b for b in _variant(bp)["blocks"] if b["type"] == "product")
+    block.update(entity=ent, fields=fields)
+    assert codes(bp) == {"BP-MOD-008"}
+
+
+@pytest.mark.parametrize("ftype", ["phone", "email"])
+def test_product_block_refuses_contact_identifier_fields(ftype):
+    bp = example()
+    entity(bp, "item")["fields"].append(field("supplier_contact", ftype))
+    next(b for b in _variant(bp)["blocks"] if b["type"] == "product")["fields"].append("supplier_contact")
+    assert codes(bp) == {"BP-MOD-008"}
+
+
+def test_product_block_without_item_concept_is_refused():
+    bp = example()
+    del bp["modules"]["manufacturing"]["entities"]["item"]
+    assert "BP-MOD-008" in codes(bp)
+
+
+def test_template_variant_locale_must_be_in_meta_locales():
+    """BPL-066 review item 9."""
+    bp = example()
+    variants = _mkt(bp)["emailTemplates"][0]["variants"]
+    extra = copy.deepcopy(variants[1])
+    extra["locale"] = "fr"
+    variants.append(extra)
+    assert "BP-MOD-008" in codes(bp)
+
+
 def test_template_has_one_variant_per_locale():
     bp = example()
     variants = _mkt(bp)["emailTemplates"][0]["variants"]

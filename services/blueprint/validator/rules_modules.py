@@ -248,6 +248,9 @@ def _messaging(bp: dict, mkt: dict, allowed, rep: Report) -> None:
         rep.error("BP-MOD-005", path, f"integration '{ref}' uses connector '{conn}', not a DSC-022 messaging connector")
 
 
+_IDENTIFIER_TYPES = {"phone", "email"}  # contact identifier field types (BP-MOD-006 segments, BP-MOD-008 product blocks)
+
+
 def _email_channel(bp: dict, mkt: dict, allowed, rep: Report) -> None:
     """BP-MOD-007: channels.email.integration resolves to an integration on a DSC-025 email connector."""
     ref = sid(as_dict(as_dict(mkt.get("channels")).get("email")).get("integration"))
@@ -266,6 +269,7 @@ def _email_templates(bp: dict, mkt: dict, ents: dict, rep: Report) -> None:
     block of the same locale; a product block names an entity and fields of it."""
     saved = {b.get("id"): b.get("locale") for _, b in items(mkt.get("emailBlocks")) if sid(b.get("id"))}
     locales = {l for l in as_list(as_dict(bp.get("meta")).get("locales")) if isinstance(l, str)}
+    catalogue = {sid(as_dict(m.get("entities")).get("item")) for m in as_dict(bp.get("modules")).values()} - {None}
     for t, tpl in items(mkt.get("emailTemplates")):
         seen: set = set()
         for v, var in items(tpl.get("variants")):
@@ -274,14 +278,16 @@ def _email_templates(bp: dict, mkt: dict, ents: dict, rep: Report) -> None:
             if loc in seen:
                 rep.error("BP-MOD-008", ptr(*vpath, "locale"), f"template '{tpl.get('id')}' has two '{loc}' variants")
             seen.add(loc)
+            if loc and loc not in locales:
+                rep.error("BP-MOD-008", ptr(*vpath, "locale"), f"variant locale '{loc}' is not in meta.locales")
             for b, block in items(var.get("blocks")):
-                _email_block(block, loc, saved, ents, ptr(*vpath, "blocks", b), rep)
+                _email_block(block, loc, saved, ents, catalogue, ptr(*vpath, "blocks", b), rep)
         for loc in sorted(locales - seen):
             rep.error("BP-MOD-008", ptr("modules", "marketing", "emailTemplates", t, "variants"),
                       f"template '{tpl.get('id')}' has no '{loc}' variant")
 
 
-def _email_block(block: dict, loc, saved: dict, ents: dict, path: str, rep: Report) -> None:
+def _email_block(block: dict, loc, saved: dict, ents: dict, catalogue: set, path: str, rep: Report) -> None:
     if block.get("type") == "saved":
         ref = sid(block.get("ref"))
         if ref not in saved:
@@ -293,10 +299,16 @@ def _email_block(block: dict, loc, saved: dict, ents: dict, path: str, rep: Repo
         if eid not in ents:
             rep.error("BP-MOD-008", path, f"product block entity '{eid}' does not resolve")
             return
-        known = {sid(f.get("id")) for _, f in items(ents[eid][1].get("fields"))}
+        if eid not in catalogue:
+            # one block goes into mail to many recipients: only catalogue records, never a person's or a document's
+            rep.error("BP-MOD-008", path, f"product block entity '{eid}' is not a catalogue entity (bound to the item concept)")
+            return
+        kinds = {sid(f.get("id")): f.get("type") for _, f in items(ents[eid][1].get("fields"))}
         for fid in as_list(block.get("fields")):
-            if not sid(fid) or fid not in known:
+            if not sid(fid) or fid not in kinds:
                 rep.error("BP-MOD-008", path, f"product block field '{fid}' is not a field of entity '{eid}'")
+            elif kinds[fid] in _IDENTIFIER_TYPES:
+                rep.error("BP-MOD-008", path, f"product block field '{fid}' is a contact identifier ({kinds[fid]})")
 
 
 _METRIC_TRACKING = {"opens": "opens", "clicks": "clicks"}  # conversions are counted by code, no tracking needed
@@ -337,7 +349,6 @@ def _send_windows(mkt: dict, rep: Report) -> None:
         seen.add(country)
 
 
-_IDENTIFIER_TYPES = {"phone", "email"}
 _PRESENCE_OPS = {"is_set", "is_not_set"}
 
 

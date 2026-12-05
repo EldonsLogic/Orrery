@@ -342,6 +342,17 @@ def _marketing_doc():
 EMAIL_CONNECTORS = {"email.ses", "email.postmark", "email.sendgrid", "email.mailgun"}
 
 
+def test_tracking_text_follows_dsc025_review():
+    """BPL-066 review M2 and M3: tracking cites Q-764 not LEG-012, covers the click rewrite, keeps open tracking off
+    until DSC-026's consent gate, and the A/B winner metric has no `opens` until Q-732 is answered."""
+    text = _marketing_doc()
+    tracking = text[text.index("- **Tracking.**"):text.index("- **Send-time scheduling.**")]
+    assert "LEG-012" not in tracking and "Q-764" in tracking
+    schema_text = json.dumps(SCHEMA["$defs"]["marketingModule"]["properties"]["channels"]["properties"]["email"])
+    assert "LEG-012" not in schema_text and "Q-764" in schema_text
+    assert SCHEMA["$defs"]["emailAbTest"]["properties"]["winnerRule"]["properties"]["metric"]["enum"] == ["clicks", "conversions"]
+
+
 def test_marketing_email_follows_dsc025():
     """BPL-066: email is back in 0.9.0 on a DSC-025 connector; the engine's Email Campaign scheduler never sends."""
     props = SCHEMA["$defs"]["marketingModule"]["properties"]
@@ -354,7 +365,7 @@ def test_marketing_email_follows_dsc025():
     assert next(i for i in bp["integrations"] if i["id"] == ref)["connector"] in EMAIL_CONNECTORS
     text = _marketing_doc()
     for phrase in ("channel `email`", "cross-channel", "EML-004", "EML-006", "RFC 8058", "never sends a marketing email",
-                   "LEG-012", "UNVERIFIED", "No model picks the winner", "quiet hours", "no AI timing"):
+                   "Q-764", "click rewrite", "DSC-026", "UNVERIFIED", "No model picks the winner", "quiet hours", "no AI timing"):
         assert phrase in text, phrase
 
 

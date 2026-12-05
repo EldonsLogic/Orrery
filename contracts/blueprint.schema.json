@@ -491,7 +491,7 @@
                 "tracking": {
                   "type": "object",
                   "additionalProperties": false,
-                  "description": "Per-tenant opt-in, off by default. Also needs the connection's trackingEnabled and trackingPolicyRef (DSC-025 section 9, AP-EML-04 proposed). No open pixel for a recipient in a consent-required country without a granted tracking consent; all four phase-1 countries count as consent-required until LEG-012 answers (UNVERIFIED, EML-010).",
+                  "description": "Per-tenant opt-in, off by default. Also needs the connection's trackingEnabled and trackingPolicyRef (DSC-025 section 9, AP-EML-04 proposed). No open pixel and no click rewrite for a recipient in a consent-required country without a granted tracking consent; all four phase-1 countries count as consent-required until counsel answers (Q-764, UNVERIFIED, EML-010; the existing counsel row does not cover it). Open tracking stays off until DSC-026 builds the consent gate.",
                   "properties": {
                     "opens": { "type": "boolean", "default": false },
                     "clicks": { "type": "boolean", "default": false }
@@ -574,7 +574,8 @@
     "emailFixedBlock": {
       "type": "object",
       "additionalProperties": false,
-      "properties": { "textStyle": { "$ref": "#/$defs/emailTextStyle" }, "tone": { "$ref": "#/$defs/emailTone" } }
+      "description": "The platform-rendered unsubscribe or footer block. Only the readable text colour and a small type size can be chosen, so the required link and address cannot be made invisible: tone is `text` only (never a background, surface or accent role), textStyle is `body` or `caption`. The renderer also checks contrast of the resolved colours (WCAG AA, 4.5:1) in both themes and refuses to send otherwise (blueprint-modules.md, Email).",
+      "properties": { "textStyle": { "enum": ["body", "caption"] }, "tone": { "const": "text" } }
     },
     "emailTemplateVariant": {
       "type": "object",
@@ -649,7 +650,7 @@
           "additionalProperties": false,
           "description": "Deterministic: decideAfterHours after the test send, code compares the metric per delivered message; the highest wins when every variant has minSamplePerVariant delivered; otherwise, or on a tie, the fallback applies.",
           "properties": {
-            "metric": { "enum": ["opens", "clicks", "conversions"], "description": "opens needs open tracking, clicks needs click tracking (BP-MOD-009). conversions are leads or orders linked to the campaign, counted by code." },
+            "metric": { "enum": ["clicks", "conversions"], "description": "clicks needs click tracking (BP-MOD-009). conversions are leads or orders linked to the campaign, counted by code. opens is not allowed until Q-732 is answered: DSC-025 section 9 says open counts never drive a deterministic decision on their own." },
             "minSamplePerVariant": { "type": "integer", "minimum": 100, "maximum": 100000, "description": "Placeholder floor (Q-732)." },
             "decideAfterHours": { "type": "integer", "minimum": 1, "maximum": 72 },
             "fallback": { "enum": ["first_variant", "hold_for_human"], "description": "first_variant: the first listed variant wins. hold_for_human: no winner send until a human picks one and approves it." },

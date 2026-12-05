@@ -45,6 +45,11 @@ BILLING_PATHS = [spath("modules/projects/timesheets/billable"), spath("modules/p
 EMAIL_COMPLIANCE = [spath("modules/marketing/emailTemplates/*/variants/*/unsubscribe"),
                     spath("modules/marketing/emailTemplates/*/variants/*/footer"),
                     spath("modules/marketing/abTests/*/winnerRule/release")]
+# Adding or removing a whole template or variant brings or drops its unsubscribe and footer blocks (one op without
+# values), and a whole new A/B test or winnerRule may carry release: preapproved_rule (BPL-066 review items 1 and 7):
+# add, remove or replace of these nodes is compliance. Removing an A/B test stays config.
+EMAIL_COMPLIANCE_NODES = {spath("modules/marketing/emailTemplates/*"), spath("modules/marketing/emailTemplates/*/variants/*")}
+EMAIL_COMPLIANCE_ADD = {spath("modules/marketing/abTests/*"), spath("modules/marketing/abTests/*/winnerRule")}
 # bpdiff emits one op for a whole new block, with no values: adding or replacing `timesheets` may switch billing on
 # (#396 round-2 review M1), so it takes the compliance path by path. Its removal stays destructive. The same holds
 # for adding or replacing the whole projects module (#396 round-2 fix-check Low 3) and the whole `modules` object,
@@ -76,6 +81,8 @@ def impact_of(kind: str, sp: SPath) -> str:
         return "destructive"  # a module switched off (Q-700): stricter than access, checked first
     head = sp[0] if sp else ""
     if kind in ("add", "replace") and sp in COMPLIANCE_BLOCKS:
+        return "compliance"
+    if sp in EMAIL_COMPLIANCE_NODES and kind in ("add", "remove") or sp in EMAIL_COMPLIANCE_ADD and kind in ("add", "replace"):
         return "compliance"
     if (head == "compliance" or any(_related(sp, p) for p in COMPLIANCE_COMPANY + MODULE_COMPLIANCE)
             or any(_starts(sp, p) for p in BILLING_PATHS + EMAIL_COMPLIANCE)

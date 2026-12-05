@@ -82,7 +82,7 @@ for _t in ("published", "deprecated", "request_created", "request_reviewed"):
 for _t in ("upgrade_canary_started", "upgrade_promoted", "upgrade_rolled_back"):
     DATA[f"engine.{_t}"] = {"canary_id": "k1"}
 # payment events (contracts/connector-payments.md section 6; fictional sandbox data)
-_PAY = {"payment_id": "pay_1", "checkout_id": "chk_1", "links": [{"entity": "sales_invoice", "id": "SINV-1"}],
+_PAY = {"payment_id": "pay_1", "checkout_id": "chk_1", "links": [{"entity": "sales_invoice", "id": "01J9C4M8ZQ2RTVWXYAB3C5D7EF"}],
         "amount": {"minor": 115000, "currency": "SAR"}, "provider": "payments.examplepay", "environment": "sandbox",
         "gateway_payment_ref": "examplepay:gw_1"}
 for _t in ("checkout_created", "checkout_cancelled", "authorised", "captured", "expired"):

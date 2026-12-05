@@ -247,3 +247,15 @@ def test_payment_expired_needs_no_gateway_ref():
     ev = make("payment.expired")
     ev["data"] = {k: v for k, v in ev["data"].items() if k != "gateway_payment_ref"}
     assert validate_event(stamp(ev, 1)).ok
+
+
+def test_payment_data_shared_fields_do_not_drift():
+    """#393 line-by-line item 29: the registry builds each validator from its own $defs node, so an internal $ref
+    would not resolve and the shared fields are copied; every copy must equal the checkout_event one."""
+    path = Path(SCHEMA_DIR) / "data.payment.schema.json"
+    defs = json.loads(path.read_text(encoding="utf-8"))["$defs"]
+    base = defs["checkout_event"]["properties"]
+    for name, node in defs.items():
+        for field, spec in node["properties"].items():
+            if field in base:
+                assert spec == base[field], (name, field)

@@ -409,14 +409,15 @@ class TenantEngine:
                 return self._err("approval_required")
             if op == "submit_approved_invoice" and inp["invoiceRef"] not in self.drafts:
                 return self._err("approval_required")  # no draft held: nothing to recompute from, never hash an empty draft
-            if digest != self._digest(op, inp):  # the engine recomputes from what it will post (section 4.2)
+            if not self._exact_numbers(self.drafts.get(inp.get("invoiceRef"))) or digest != self._digest(op, inp):
+                # numbers in the digested draft must be exact integers; the engine recomputes from what it will post (4.2)
                 return self._err("approval_required")
         if nat in self.effects and op != "import_bank_statement":
             ref = self.effects[nat]["effectRefs"][0]
             if op == "record_payment":
                 was = self.payloads[nat]
-                mismatch = [f for f in ("amount", "currency", "partyRef")
-                            if (Decimal(inp[f]) != Decimal(was[f]) if f == "amount" else inp[f] != was[f])]
+                mismatch = [f for f in ("amount", "currency", "partyRef", "invoiceRef")
+                            if (Decimal(inp[f]) != Decimal(was[f]) if f == "amount" else inp.get(f) != was.get(f))]
                 if mismatch:
                     return self._err("natural_key_conflict", effectRef=ref, mismatch=mismatch)
             else:
@@ -467,6 +468,20 @@ class TenantEngine:
         if inject == "lose_response":
             return None
         return self._ok(copy.deepcopy(result))
+
+    @staticmethod
+    def _exact_numbers(node):
+        """Section 4.2: a JSON number in the digested projection must be an integer of magnitude at most 2^53
+        (an IEEE double holds it exactly); amounts, quantities and rates are decimal strings."""
+        if isinstance(node, dict):
+            return all(TenantEngine._exact_numbers(v) for v in node.values())
+        if isinstance(node, list):
+            return all(TenantEngine._exact_numbers(v) for v in node)
+        if isinstance(node, bool) or node is None or isinstance(node, str):
+            return True
+        if isinstance(node, float):
+            return node.is_integer() and abs(node) <= 2 ** 53
+        return abs(node) <= 2 ** 53
 
     def _digest(self, op, inp):
         """Section 4.2: SHA-256 over canonical JSON of what will be posted, taken from the lines in the call
@@ -538,7 +553,7 @@ class TenantEngine:
                     items.append({"lineRef": ln["lineRef"], "status": "imported", "effectRef": ref})
             return {**base, "effectRefs": refs or [self._id("bst")], "items": items}
         if op == "record_payment":
-            self.payloads[self.natural(op, inp)] = {f: inp[f] for f in ("amount", "currency", "partyRef")}
+            self.payloads[self.natural(op, inp)] = {f: inp.get(f) for f in ("amount", "currency", "partyRef", "invoiceRef")}
         prefix = {"submit_approved_invoice": "inv", "post_payroll_journal": "jnl", "record_payment": "pay"}[op]
         return {**base, "effectRefs": [self._id(prefix)]}
 
@@ -724,3 +739,8 @@ def test_decimal_normal_forms():
     assert TenantEngine._bad_amount("record_payment", {"amount": "10.0", "currency": "SAR"}) == "/amount"
     assert TenantEngine._bad_amount("record_payment", {"amount": "10.000", "currency": "KWD"}) is None
     assert TenantEngine._bad_amount("record_payment", {"amount": "10.00", "currency": "ZZZ"}) == "/currency"
+    pos = re.compile(d["positiveAmount"]["pattern"])
+    assert all(pos.match(v) for v in ("0.50", "0.10", "0.001", "1.50", "100.00", "5"))
+    assert not any(pos.match(v) for v in ("0.00", "0", "0.000", "-1.00", "01.00"))
+    for name in ("date", "timestamp", "semver"):
+        assert not re.compile(d[name]["pattern"]).match("٢٠٢٦-٠١-٠١"), f"{name} must not accept non-ASCII digits"

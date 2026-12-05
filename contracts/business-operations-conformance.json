@@ -44,7 +44,10 @@
     "drafts": [
       {"invoiceRef": "INV-1", "draft": {"partyRef": "PARTY-1", "currency": "SAR", "total": "1150.00"}},
       {"invoiceRef": "INV-3", "draft": {"partyRef": "PARTY-3", "currency": "SAR", "total": "1150.00", "qty": 100.0, "ملاحظة": "x", "😀": "y", "ａ": "z"}},
-      {"invoiceRef": "INV-4", "draft": {"partyRef": "PARTY-3", "currency": "SAR", "total": "1150.00", "qty": 100.0, "ملاحظة": "x", "😀": "y", "ａ": "z"}}
+      {"invoiceRef": "INV-4", "draft": {"partyRef": "PARTY-3", "currency": "SAR", "total": "1150.00", "qty": 100.0, "ملاحظة": "x", "😀": "y", "ａ": "z"}},
+      {"invoiceRef": "INV-5", "draft": {"partyRef": "PARTY-5", "currency": "SAR", "total": 100.1}},
+      {"invoiceRef": "INV-6", "draft": {"partyRef": "PARTY-6", "currency": "SAR", "units": 9007199254740993}},
+      {"invoiceRef": "INV-7", "draft": {"partyRef": "PARTY-7", "currency": "SAR", "total": "100.10", "lines": 3}}
     ],
     "supportGrants": [
       {"grantId": "grant-fixture-1", "status": "active", "covers": ["get_outcome"]},
@@ -56,7 +59,10 @@
       {"approvalId": "APR-PAY-1", "subjectRef": "PAYRUN-2026-11", "digest": "sha256:0d1b98b6d14d5a728697b59b92967ba1351e6dcbbbd491e521478d9dfbe26f0e", "status": "approved"},
       {"approvalId": "APR-INV-3", "subjectRef": "INV-3", "digest": "sha256:d5eb7bc563f0789018c810fdb126ee748e413fcc7e82b88898ad50db5dc00a02", "status": "approved"},
       {"approvalId": "APR-INV-4", "subjectRef": "INV-4", "digest": "sha256:6dbd58c968dd28bcaed1388f1185829e683a728f33d15cabd5016e4729708aeb", "status": "approved"},
-      {"approvalId": "APR-INV-9", "subjectRef": "INV-9", "digest": "sha256:acd963689e46aee896db4d6f6ec22de55999e1374653af0e0d50e7fae7500d5d", "status": "approved"}
+      {"approvalId": "APR-INV-9", "subjectRef": "INV-9", "digest": "sha256:acd963689e46aee896db4d6f6ec22de55999e1374653af0e0d50e7fae7500d5d", "status": "approved"},
+      {"approvalId": "APR-INV-5", "subjectRef": "INV-5", "digest": "sha256:8f94886b937b870a84c82fe20a371ae55477eebca248b53c26582eebe5895094", "status": "approved"},
+      {"approvalId": "APR-INV-6", "subjectRef": "INV-6", "digest": "sha256:22df559f4dec7623d0b180fc77088e529893211c80cab12a3201fa93c27c0f06", "status": "approved"},
+      {"approvalId": "APR-INV-7", "subjectRef": "INV-7", "digest": "sha256:393c74a480a3a50122ae55bccd131c38654c0248cbe58f638116ac03f90b5114", "status": "approved"}
     ]
   },
   "otherTenants": {
@@ -70,14 +76,14 @@
         {
           "op": "reserve_stock",
           "as": "storefront",
-          "input": {"idempotencyKey": "01JQK000010000000000000000", "holdRef": "HOLD-1", "expiresAt": "2026-12-04T10:15:00Z", "lines": [{"lineRef": "L1", "itemRef": "ITEM-A", "locationRef": "LOC-1", "quantity": "3", "unit": "Nos"}]},
+          "input": {"idempotencyKey": "01JQK000010000000000000000", "holdRef": "HOLD-1", "expiresAt": "2026-12-04T10:15:00Z", "lines": [{"lineRef": "L1", "itemRef": "ITEM-A", "locationRef": "LOC-1", "quantity": "3", "unit": "pcs"}]},
           "expect": {"ok": true, "replayed": false, "result": {"status": "completed"}},
           "save": {"rid": "/result/reservationId"}
         },
         {
           "op": "reserve_stock",
           "as": "storefront",
-          "input": {"idempotencyKey": "01JQK000010000000000000000", "holdRef": "HOLD-1", "expiresAt": "2026-12-04T10:15:00Z", "lines": [{"lineRef": "L1", "itemRef": "ITEM-A", "locationRef": "LOC-1", "quantity": "3", "unit": "Nos"}]},
+          "input": {"idempotencyKey": "01JQK000010000000000000000", "holdRef": "HOLD-1", "expiresAt": "2026-12-04T10:15:00Z", "lines": [{"lineRef": "L1", "itemRef": "ITEM-A", "locationRef": "LOC-1", "quantity": "3", "unit": "pcs"}]},
           "expect": {"ok": true, "replayed": true, "result": {"status": "completed", "reservationId": "$rid"}}
         }
       ]
@@ -89,13 +95,13 @@
         {
           "op": "reserve_stock",
           "as": "storefront",
-          "input": {"idempotencyKey": "01JQK000020000000000000000", "holdRef": "HOLD-1", "expiresAt": "2026-12-04T10:15:00Z", "lines": [{"lineRef": "L1", "itemRef": "ITEM-A", "locationRef": "LOC-1", "quantity": "3", "unit": "Nos"}]},
+          "input": {"idempotencyKey": "01JQK000020000000000000000", "holdRef": "HOLD-1", "expiresAt": "2026-12-04T10:15:00Z", "lines": [{"lineRef": "L1", "itemRef": "ITEM-A", "locationRef": "LOC-1", "quantity": "3", "unit": "pcs"}]},
           "expect": {"ok": true, "replayed": false, "result": {"status": "completed"}}
         },
         {
           "op": "reserve_stock",
           "as": "storefront",
-          "input": {"idempotencyKey": "01JQK000020000000000000000", "holdRef": "HOLD-1", "expiresAt": "2026-12-04T10:15:00Z", "lines": [{"lineRef": "L1", "itemRef": "ITEM-A", "locationRef": "LOC-1", "quantity": "4", "unit": "Nos"}]},
+          "input": {"idempotencyKey": "01JQK000020000000000000000", "holdRef": "HOLD-1", "expiresAt": "2026-12-04T10:15:00Z", "lines": [{"lineRef": "L1", "itemRef": "ITEM-A", "locationRef": "LOC-1", "quantity": "4", "unit": "pcs"}]},
           "expect": {"ok": false, "error": {"code": "idempotency_conflict", "retryable": false}}
         }
       ]
@@ -111,14 +117,14 @@
             "idempotencyKey": "01JQK000030000000000000000",
             "holdRef": "HOLD-1",
             "expiresAt": "2026-12-04T10:15:00Z",
-            "lines": [{"lineRef": "L1", "itemRef": "ITEM-A", "locationRef": "LOC-1", "quantity": "3", "unit": "Nos"}, {"lineRef": "L2", "itemRef": "ITEM-B", "locationRef": "LOC-1", "quantity": "5", "unit": "Nos"}]
+            "lines": [{"lineRef": "L1", "itemRef": "ITEM-A", "locationRef": "LOC-1", "quantity": "3", "unit": "pcs"}, {"lineRef": "L2", "itemRef": "ITEM-B", "locationRef": "LOC-1", "quantity": "5", "unit": "pcs"}]
           },
           "expect": {"ok": false, "error": {"code": "insufficient_stock", "retryable": false, "details": {"lineRefs": ["L2"]}}}
         },
         {
           "op": "reserve_stock",
           "as": "storefront",
-          "input": {"idempotencyKey": "01JQK000040000000000000000", "holdRef": "HOLD-2", "expiresAt": "2026-12-04T10:15:00Z", "lines": [{"lineRef": "L1", "itemRef": "ITEM-A", "locationRef": "LOC-1", "quantity": "10", "unit": "Nos"}]},
+          "input": {"idempotencyKey": "01JQK000040000000000000000", "holdRef": "HOLD-2", "expiresAt": "2026-12-04T10:15:00Z", "lines": [{"lineRef": "L1", "itemRef": "ITEM-A", "locationRef": "LOC-1", "quantity": "10", "unit": "pcs"}]},
           "expect": {"ok": true, "replayed": false, "result": {"status": "completed"}}
         }
       ]
@@ -130,14 +136,14 @@
         {
           "op": "reserve_stock",
           "as": "storefront",
-          "input": {"idempotencyKey": "01JQK000050000000000000000", "holdRef": "HOLD-1", "expiresAt": "2026-12-04T10:15:00Z", "lines": [{"lineRef": "L1", "itemRef": "ITEM-A", "locationRef": "LOC-1", "quantity": "3", "unit": "Nos"}]},
+          "input": {"idempotencyKey": "01JQK000050000000000000000", "holdRef": "HOLD-1", "expiresAt": "2026-12-04T10:15:00Z", "lines": [{"lineRef": "L1", "itemRef": "ITEM-A", "locationRef": "LOC-1", "quantity": "3", "unit": "pcs"}]},
           "expect": {"ok": true, "replayed": false, "result": {"status": "completed"}},
           "save": {"rid": "/result/reservationId"}
         },
         {
           "op": "reserve_stock",
           "as": "storefront",
-          "input": {"idempotencyKey": "01JQK000060000000000000000", "holdRef": "HOLD-1", "expiresAt": "2026-12-04T10:15:00Z", "lines": [{"lineRef": "L1", "itemRef": "ITEM-A", "locationRef": "LOC-1", "quantity": "3", "unit": "Nos"}]},
+          "input": {"idempotencyKey": "01JQK000060000000000000000", "holdRef": "HOLD-1", "expiresAt": "2026-12-04T10:15:00Z", "lines": [{"lineRef": "L1", "itemRef": "ITEM-A", "locationRef": "LOC-1", "quantity": "3", "unit": "pcs"}]},
           "expect": {"ok": false, "error": {"code": "duplicate_effect", "retryable": false, "details": {"effectRef": "$rid"}}}
         }
       ]
@@ -149,7 +155,7 @@
         {
           "op": "reserve_stock",
           "as": "storefront",
-          "input": {"idempotencyKey": "01JQK000070000000000000000", "holdRef": "HOLD-1", "expiresAt": "2026-12-04T10:15:00Z", "lines": [{"lineRef": "L1", "itemRef": "ITEM-A", "locationRef": "LOC-1", "quantity": "3", "unit": "Nos"}]},
+          "input": {"idempotencyKey": "01JQK000070000000000000000", "holdRef": "HOLD-1", "expiresAt": "2026-12-04T10:15:00Z", "lines": [{"lineRef": "L1", "itemRef": "ITEM-A", "locationRef": "LOC-1", "quantity": "3", "unit": "pcs"}]},
           "expect": {"ok": true, "replayed": false, "result": {"status": "completed"}},
           "save": {"rid": "/result/reservationId"}
         },
@@ -251,7 +257,7 @@
         {
           "op": "reserve_stock",
           "as": "agent",
-          "input": {"idempotencyKey": "01JQK000190000000000000000", "holdRef": "HOLD-1", "expiresAt": "2026-12-04T10:15:00Z", "lines": [{"lineRef": "L1", "itemRef": "ITEM-A", "locationRef": "LOC-1", "quantity": "3", "unit": "Nos"}]},
+          "input": {"idempotencyKey": "01JQK000190000000000000000", "holdRef": "HOLD-1", "expiresAt": "2026-12-04T10:15:00Z", "lines": [{"lineRef": "L1", "itemRef": "ITEM-A", "locationRef": "LOC-1", "quantity": "3", "unit": "pcs"}]},
           "expect": {"ok": false, "error": {"code": "permission_denied", "retryable": false}}
         },
         {
@@ -555,7 +561,7 @@
         {
           "op": "reserve_stock",
           "as": "storefront",
-          "input": {"idempotencyKey": "01JQK000300000000000000000", "holdRef": "HOLD-1", "expiresAt": "2026-12-04T10:15:00Z", "lines": [{"lineRef": "L1", "itemRef": "ITEM-A", "locationRef": "LOC-1", "quantity": "3", "unit": "Nos"}]},
+          "input": {"idempotencyKey": "01JQK000300000000000000000", "holdRef": "HOLD-1", "expiresAt": "2026-12-04T10:15:00Z", "lines": [{"lineRef": "L1", "itemRef": "ITEM-A", "locationRef": "LOC-1", "quantity": "3", "unit": "pcs"}]},
           "expect": {"ok": false, "error": {"code": "engine_unavailable", "retryable": true}},
           "inject": "unavailable"
         },
@@ -563,7 +569,7 @@
         {
           "op": "reserve_stock",
           "as": "storefront",
-          "input": {"idempotencyKey": "01JQK000300000000000000000", "holdRef": "HOLD-1", "expiresAt": "2026-12-04T10:15:00Z", "lines": [{"lineRef": "L1", "itemRef": "ITEM-A", "locationRef": "LOC-1", "quantity": "3", "unit": "Nos"}]},
+          "input": {"idempotencyKey": "01JQK000300000000000000000", "holdRef": "HOLD-1", "expiresAt": "2026-12-04T10:15:00Z", "lines": [{"lineRef": "L1", "itemRef": "ITEM-A", "locationRef": "LOC-1", "quantity": "3", "unit": "pcs"}]},
           "expect": {"ok": true, "replayed": false, "result": {"status": "completed"}}
         }
       ]
@@ -617,7 +623,7 @@
             "idempotencyKey": "01JQK000340000000000000000",
             "holdRef": "HOLD-1",
             "expiresAt": "2026-12-04T10:15:00Z",
-            "lines": [{"lineRef": "L1", "itemRef": "ITEM-A", "locationRef": "LOC-1", "quantity": "3", "unit": "Nos"}],
+            "lines": [{"lineRef": "L1", "itemRef": "ITEM-A", "locationRef": "LOC-1", "quantity": "3", "unit": "pcs"}],
             "tenantId": "t_other_tenant"
           },
           "expect": {"ok": false, "error": {"code": "invalid_request", "retryable": false}}
@@ -625,7 +631,7 @@
         {
           "op": "reserve_stock",
           "as": "storefront",
-          "input": {"holdRef": "HOLD-1", "expiresAt": "2026-12-04T10:15:00Z", "lines": [{"lineRef": "L1", "itemRef": "ITEM-A", "locationRef": "LOC-1", "quantity": "3", "unit": "Nos"}]},
+          "input": {"holdRef": "HOLD-1", "expiresAt": "2026-12-04T10:15:00Z", "lines": [{"lineRef": "L1", "itemRef": "ITEM-A", "locationRef": "LOC-1", "quantity": "3", "unit": "pcs"}]},
           "expect": {"ok": false, "error": {"code": "invalid_request", "retryable": false}}
         }
       ]
@@ -637,7 +643,7 @@
         {
           "op": "reserve_stock",
           "as": "storefront",
-          "input": {"idempotencyKey": "01JQK000350000000000000000", "holdRef": "HOLD-1", "expiresAt": "2026-12-04T10:15:00Z", "lines": [{"lineRef": "L1", "itemRef": "ITEM-A", "locationRef": "LOC-1", "quantity": "3", "unit": "Nos"}]},
+          "input": {"idempotencyKey": "01JQK000350000000000000000", "holdRef": "HOLD-1", "expiresAt": "2026-12-04T10:15:00Z", "lines": [{"lineRef": "L1", "itemRef": "ITEM-A", "locationRef": "LOC-1", "quantity": "3", "unit": "pcs"}]},
           "expect": {"ok": false, "error": {"code": "unsupported_contract_version", "retryable": false, "details": {"supported": ["0.1.0"]}}},
           "contractVersion": "0.2.0"
         }
@@ -650,7 +656,7 @@
         {
           "op": "reserve_stock",
           "as": "storefront",
-          "input": {"idempotencyKey": "01JQK000360000000000000000", "holdRef": "HOLD-1", "expiresAt": "2026-12-04T10:15:00Z", "lines": [{"lineRef": "L1", "itemRef": "ITEM-A", "locationRef": "LOC-1", "quantity": "3", "unit": "Nos"}]},
+          "input": {"idempotencyKey": "01JQK000360000000000000000", "holdRef": "HOLD-1", "expiresAt": "2026-12-04T10:15:00Z", "lines": [{"lineRef": "L1", "itemRef": "ITEM-A", "locationRef": "LOC-1", "quantity": "3", "unit": "pcs"}]},
           "expect": {"ok": true, "replayed": false, "result": {"status": "completed"}},
           "save": {"rid": "/result/reservationId"}
         },
@@ -841,7 +847,7 @@
             "idempotencyKey": "01JQK000460000000000000000",
             "holdRef": "HOLD-1",
             "expiresAt": "2026-12-04T10:15:00Z",
-            "lines": [{"lineRef": "L1", "itemRef": "ITEM-A", "locationRef": "LOC-1", "quantity": "1", "unit": "Nos"}, {"lineRef": "L1", "itemRef": "ITEM-B", "locationRef": "LOC-1", "quantity": "1", "unit": "Nos"}]
+            "lines": [{"lineRef": "L1", "itemRef": "ITEM-A", "locationRef": "LOC-1", "quantity": "1", "unit": "pcs"}, {"lineRef": "L1", "itemRef": "ITEM-B", "locationRef": "LOC-1", "quantity": "1", "unit": "pcs"}]
           },
           "expect": {"ok": false, "error": {"code": "invalid_request", "retryable": false}}
         },
@@ -869,7 +875,7 @@
         {
           "op": "reserve_stock",
           "as": "storefront",
-          "input": {"idempotencyKey": "01JQK000480000000000000000", "holdRef": "HOLD-1", "expiresAt": "2026-12-04T10:15:00Z", "lines": [{"lineRef": "L1", "itemRef": "ITEM-A", "locationRef": "LOC-1", "quantity": "3", "unit": "Nos"}]},
+          "input": {"idempotencyKey": "01JQK000480000000000000000", "holdRef": "HOLD-1", "expiresAt": "2026-12-04T10:15:00Z", "lines": [{"lineRef": "L1", "itemRef": "ITEM-A", "locationRef": "LOC-1", "quantity": "3", "unit": "pcs"}]},
           "expect": {"ok": false, "error": {"code": "tenant_not_served", "retryable": false}},
           "tenant": "t_other_unserved"
         },
@@ -882,7 +888,7 @@
         {
           "op": "reserve_stock",
           "as": "storefront",
-          "input": {"idempotencyKey": "01JQK000480000000000000000", "holdRef": "HOLD-1", "expiresAt": "2026-12-04T10:15:00Z", "lines": [{"lineRef": "L1", "itemRef": "ITEM-A", "locationRef": "LOC-1", "quantity": "10", "unit": "Nos"}]},
+          "input": {"idempotencyKey": "01JQK000480000000000000000", "holdRef": "HOLD-1", "expiresAt": "2026-12-04T10:15:00Z", "lines": [{"lineRef": "L1", "itemRef": "ITEM-A", "locationRef": "LOC-1", "quantity": "10", "unit": "pcs"}]},
           "expect": {"ok": true, "replayed": false, "result": {"status": "completed"}}
         }
       ]
@@ -972,7 +978,7 @@
         {
           "op": "reserve_stock",
           "as": "storefront",
-          "input": {"idempotencyKey": "01JQK000510000000000000000", "holdRef": "HOLD-1", "expiresAt": "2026-12-04T10:15:00Z", "lines": [{"lineRef": "L1", "itemRef": "ITEM-A", "locationRef": "LOC-1", "quantity": "3", "unit": "Nos"}]},
+          "input": {"idempotencyKey": "01JQK000510000000000000000", "holdRef": "HOLD-1", "expiresAt": "2026-12-04T10:15:00Z", "lines": [{"lineRef": "L1", "itemRef": "ITEM-A", "locationRef": "LOC-1", "quantity": "3", "unit": "pcs"}]},
           "expect": {"ok": true, "replayed": false, "result": {"status": "completed"}},
           "save": {"rid": "/result/reservationId"}
         },
@@ -986,7 +992,7 @@
         {
           "op": "reserve_stock",
           "as": "storefront",
-          "input": {"idempotencyKey": "01JQK000530000000000000000", "holdRef": "HOLD-2", "expiresAt": "2026-12-04T10:15:00Z", "lines": [{"lineRef": "L1", "itemRef": "ITEM-A", "locationRef": "LOC-1", "quantity": "8", "unit": "Nos"}]},
+          "input": {"idempotencyKey": "01JQK000530000000000000000", "holdRef": "HOLD-2", "expiresAt": "2026-12-04T10:15:00Z", "lines": [{"lineRef": "L1", "itemRef": "ITEM-A", "locationRef": "LOC-1", "quantity": "8", "unit": "pcs"}]},
           "expect": {"ok": false, "error": {"code": "insufficient_stock", "retryable": false}}
         },
         {
@@ -1162,19 +1168,19 @@
         {
           "op": "reserve_stock",
           "as": "storefront",
-          "input": {"idempotencyKey": "01JQK000660000000000000000", "holdRef": "HOLD-1", "expiresAt": "2026-12-04T09:00:00Z", "lines": [{"lineRef": "L1", "itemRef": "ITEM-A", "locationRef": "LOC-1", "quantity": "3", "unit": "Nos"}]},
+          "input": {"idempotencyKey": "01JQK000660000000000000000", "holdRef": "HOLD-1", "expiresAt": "2026-12-04T09:00:00Z", "lines": [{"lineRef": "L1", "itemRef": "ITEM-A", "locationRef": "LOC-1", "quantity": "3", "unit": "pcs"}]},
           "expect": {"ok": false, "error": {"code": "invalid_request", "retryable": false, "params": {"field": "/expiresAt"}}}
         },
         {
           "op": "reserve_stock",
           "as": "storefront",
-          "input": {"idempotencyKey": "01JQK000670000000000000000", "holdRef": "HOLD-1", "expiresAt": "2026-12-06T10:00:00Z", "lines": [{"lineRef": "L1", "itemRef": "ITEM-A", "locationRef": "LOC-1", "quantity": "3", "unit": "Nos"}]},
+          "input": {"idempotencyKey": "01JQK000670000000000000000", "holdRef": "HOLD-1", "expiresAt": "2026-12-06T10:00:00Z", "lines": [{"lineRef": "L1", "itemRef": "ITEM-A", "locationRef": "LOC-1", "quantity": "3", "unit": "pcs"}]},
           "expect": {"ok": false, "error": {"code": "invalid_request", "retryable": false, "params": {"field": "/expiresAt"}}}
         },
         {
           "op": "reserve_stock",
           "as": "storefront",
-          "input": {"idempotencyKey": "01JQK000680000000000000000", "holdRef": "HOLD-1", "expiresAt": "2026-12-04T10:15:00Z", "lines": [{"lineRef": "L1", "itemRef": "ITEM-A", "locationRef": "LOC-1", "quantity": "10", "unit": "Nos"}]},
+          "input": {"idempotencyKey": "01JQK000680000000000000000", "holdRef": "HOLD-1", "expiresAt": "2026-12-04T10:15:00Z", "lines": [{"lineRef": "L1", "itemRef": "ITEM-A", "locationRef": "LOC-1", "quantity": "10", "unit": "pcs"}]},
           "expect": {"ok": true, "replayed": false, "result": {"status": "completed"}},
           "save": {"rid": "/result/reservationId"}
         },
@@ -1187,7 +1193,7 @@
         {
           "op": "reserve_stock",
           "as": "pos",
-          "input": {"idempotencyKey": "01JQK000700000000000000000", "holdRef": "HOLD-2", "expiresAt": "2026-12-04T10:45:00Z", "lines": [{"lineRef": "L1", "itemRef": "ITEM-A", "locationRef": "LOC-1", "quantity": "1", "unit": "Nos"}]},
+          "input": {"idempotencyKey": "01JQK000700000000000000000", "holdRef": "HOLD-2", "expiresAt": "2026-12-04T10:45:00Z", "lines": [{"lineRef": "L1", "itemRef": "ITEM-A", "locationRef": "LOC-1", "quantity": "1", "unit": "pcs"}]},
           "expect": {"ok": false, "error": {"code": "insufficient_stock", "retryable": false}}
         },
         {
@@ -1200,7 +1206,7 @@
         {
           "op": "reserve_stock",
           "as": "pos",
-          "input": {"idempotencyKey": "01JQK000710000000000000000", "holdRef": "HOLD-3", "expiresAt": "2026-12-04T10:45:00Z", "lines": [{"lineRef": "L1", "itemRef": "ITEM-A", "locationRef": "LOC-1", "quantity": "10", "unit": "Nos"}]},
+          "input": {"idempotencyKey": "01JQK000710000000000000000", "holdRef": "HOLD-3", "expiresAt": "2026-12-04T10:45:00Z", "lines": [{"lineRef": "L1", "itemRef": "ITEM-A", "locationRef": "LOC-1", "quantity": "10", "unit": "pcs"}]},
           "expect": {"ok": true, "replayed": false, "result": {"status": "completed"}}
         },
         {
@@ -1230,7 +1236,7 @@
         {
           "op": "reserve_stock",
           "as": "storefront",
-          "input": {"idempotencyKey": "01JQK000750000000000000000", "holdRef": "HOLD-1", "expiresAt": "2026-12-04T10:15:00Z", "lines": [{"lineRef": "L1", "itemRef": "ITEM-A", "locationRef": "LOC-1", "quantity": "3", "unit": "Nos"}], "roleIds": ["owner"]},
+          "input": {"idempotencyKey": "01JQK000750000000000000000", "holdRef": "HOLD-1", "expiresAt": "2026-12-04T10:15:00Z", "lines": [{"lineRef": "L1", "itemRef": "ITEM-A", "locationRef": "LOC-1", "quantity": "3", "unit": "pcs"}], "roleIds": ["owner"]},
           "expect": {"ok": false, "error": {"code": "invalid_request", "retryable": false}}
         }
       ]
@@ -1267,27 +1273,27 @@
         {
           "op": "reserve_stock",
           "as": "storefront",
-          "input": {"idempotencyKey": "01JQK000790000000000000000", "holdRef": "HOLD-1", "expiresAt": "2026-12-04T10:15:00Z", "lines": [{"lineRef": "L1", "itemRef": "ITEM-A", "locationRef": "LOC-1", "quantity": "3", "unit": "Nos"}]},
+          "input": {"idempotencyKey": "01JQK000790000000000000000", "holdRef": "HOLD-1", "expiresAt": "2026-12-04T10:15:00Z", "lines": [{"lineRef": "L1", "itemRef": "ITEM-A", "locationRef": "LOC-1", "quantity": "3", "unit": "pcs"}]},
           "expect": {"ok": true, "replayed": false, "result": {"status": "completed"}},
           "save": {"rid": "/result/reservationId"}
         },
         {
           "op": "reserve_stock",
           "as": "storefront",
-          "input": {"idempotencyKey": "01JQK000800000000000000000", "holdRef": "HOLD-1", "expiresAt": "2026-12-04T10:15:00Z", "lines": [{"lineRef": "L1", "itemRef": "ITEM-A", "locationRef": "LOC-1", "quantity": "4", "unit": "Nos"}]},
+          "input": {"idempotencyKey": "01JQK000800000000000000000", "holdRef": "HOLD-1", "expiresAt": "2026-12-04T10:15:00Z", "lines": [{"lineRef": "L1", "itemRef": "ITEM-A", "locationRef": "LOC-1", "quantity": "4", "unit": "pcs"}]},
           "expect": {"ok": false, "error": {"code": "natural_key_conflict", "retryable": false, "details": {"effectRef": "$rid", "mismatch": ["lines"]}}}
         },
         {
           "op": "reserve_stock",
           "as": "storefront",
-          "input": {"idempotencyKey": "01JQK000810000000000000000", "holdRef": "HOLD-1", "expiresAt": "2026-12-04T10:15:00Z", "lines": [{"lineRef": "L1", "itemRef": "ITEM-A", "locationRef": "LOC-1", "quantity": "3", "unit": "Nos"}]},
+          "input": {"idempotencyKey": "01JQK000810000000000000000", "holdRef": "HOLD-1", "expiresAt": "2026-12-04T10:15:00Z", "lines": [{"lineRef": "L1", "itemRef": "ITEM-A", "locationRef": "LOC-1", "quantity": "3", "unit": "pcs"}]},
           "expect": {"ok": false, "error": {"code": "duplicate_effect", "retryable": false, "details": {"effectRef": "$rid"}}},
           "inject": "clock_advance"
         },
         {
           "op": "reserve_stock",
           "as": "storefront",
-          "input": {"idempotencyKey": "01JQK000820000000000000000", "holdRef": "HOLD-1", "expiresAt": "2026-12-04T11:00:00Z", "lines": [{"lineRef": "L1", "itemRef": "ITEM-A", "locationRef": "LOC-1", "quantity": "3", "unit": "Nos"}]},
+          "input": {"idempotencyKey": "01JQK000820000000000000000", "holdRef": "HOLD-1", "expiresAt": "2026-12-04T11:00:00Z", "lines": [{"lineRef": "L1", "itemRef": "ITEM-A", "locationRef": "LOC-1", "quantity": "3", "unit": "pcs"}]},
           "expect": {"ok": false, "error": {"code": "natural_key_conflict", "retryable": false, "details": {"effectRef": "$rid", "mismatch": ["expiresAt"]}}}
         }
       ]
@@ -1354,7 +1360,7 @@
         {
           "op": "reserve_stock",
           "as": "storefront",
-          "input": {"idempotencyKey": "01JQV000070000000000000000", "holdRef": "HOLD-9", "expiresAt": "2026-12-04T25:00:00Z", "lines": [{"lineRef": "L1", "itemRef": "ITEM-A", "locationRef": "LOC-1", "quantity": "1", "unit": "Nos"}]},
+          "input": {"idempotencyKey": "01JQV000070000000000000000", "holdRef": "HOLD-9", "expiresAt": "2026-12-04T25:00:00Z", "lines": [{"lineRef": "L1", "itemRef": "ITEM-A", "locationRef": "LOC-1", "quantity": "1", "unit": "pcs"}]},
           "expect": {"ok": false, "error": {"code": "invalid_request", "retryable": false, "params": {"field": "/expiresAt"}}}
         },
         {
@@ -1384,7 +1390,7 @@
         {
           "op": "reserve_stock",
           "as": "storefront",
-          "input": {"idempotencyKey": "01JQV000100000000000000000", "holdRef": "HOLD-9", "expiresAt": "2026-12-04T10:15:00Z", "lines": [{"lineRef": "L1", "itemRef": "ITEM-A", "locationRef": "LOC-1", "quantity": "1", "unit": "Nos"}]},
+          "input": {"idempotencyKey": "01JQV000100000000000000000", "holdRef": "HOLD-9", "expiresAt": "2026-12-04T10:15:00Z", "lines": [{"lineRef": "L1", "itemRef": "ITEM-A", "locationRef": "LOC-1", "quantity": "1", "unit": "pcs"}]},
           "expect": {"ok": true, "replayed": false, "result": {"status": "completed"}}
         },
         {
@@ -1408,8 +1414,10 @@
       ]
     },
     {"id": "BO-C-042", "title": "Reconciling a statement import settles only the lost attempt's own lines, under its own key and operation id", "steps": [{"op": "import_bank_statement", "as": "bank", "input": {"idempotencyKey": "01JQW000010000000000000000", "bankAccountRef": "BANK-1", "statementRef": "STMT-X", "fileDigest": "sha256:ae20f1717de530a7a807e9b05ae256443a65680042d1d93fc435218860377a5b", "lines": [{"lineRef": "1", "bankTransactionId": "T-1", "bookingDate": "2026-12-01", "amount": "500.00", "currency": "SAR"}]}, "expect": {"ok": true, "replayed": false, "result": {"status": "completed", "idempotencyKey": "01JQW000010000000000000000", "items": [{"lineRef": "1", "status": "imported"}]}}}, {"op": "import_bank_statement", "as": "bank", "input": {"idempotencyKey": "01JQW000020000000000000000", "bankAccountRef": "BANK-1", "statementRef": "STMT-X", "fileDigest": "sha256:ae20f1717de530a7a807e9b05ae256443a65680042d1d93fc435218860377a5b", "lines": [{"lineRef": "1", "bankTransactionId": "T-1", "bookingDate": "2026-12-01", "amount": "500.00", "currency": "SAR"}, {"lineRef": "2", "bankTransactionId": "T-2", "bookingDate": "2026-12-01", "amount": "75.50", "currency": "SAR"}]}, "inject": "fail_unknown", "expect": {"ok": true, "replayed": false, "result": {"status": "unknown"}}, "save": {"opB": "/result/operationId"}}, {"op": "reconcile_unknown", "as": "recon", "input": {"idempotencyKey": "01JQW000020000000000000000", "operation": "import_bank_statement", "reason": "caller_saw_unknown"}, "expect": {"ok": true, "replayed": false, "result": {"status": "not_applied", "idempotencyKey": "01JQW000020000000000000000", "operationId": "$opB"}}}, {"op": "import_bank_statement", "as": "bank", "input": {"idempotencyKey": "01JQW000020000000000000000", "bankAccountRef": "BANK-1", "statementRef": "STMT-X", "fileDigest": "sha256:ae20f1717de530a7a807e9b05ae256443a65680042d1d93fc435218860377a5b", "lines": [{"lineRef": "1", "bankTransactionId": "T-1", "bookingDate": "2026-12-01", "amount": "500.00", "currency": "SAR"}, {"lineRef": "2", "bankTransactionId": "T-2", "bookingDate": "2026-12-01", "amount": "75.50", "currency": "SAR"}]}, "expect": {"ok": true, "replayed": false, "result": {"status": "completed", "idempotencyKey": "01JQW000020000000000000000", "items": [{"lineRef": "1", "status": "duplicate"}, {"lineRef": "2", "status": "imported"}]}}}, {"op": "import_bank_statement", "as": "bank", "input": {"idempotencyKey": "01JQW000030000000000000000", "bankAccountRef": "BANK-1", "statementRef": "STMT-X", "fileDigest": "sha256:ae20f1717de530a7a807e9b05ae256443a65680042d1d93fc435218860377a5b", "lines": [{"lineRef": "1", "bankTransactionId": "T-1", "bookingDate": "2026-12-01", "amount": "500.00", "currency": "SAR"}, {"lineRef": "2", "bankTransactionId": "T-2", "bookingDate": "2026-12-01", "amount": "75.50", "currency": "SAR"}, {"lineRef": "3", "bankTransactionId": "T-3", "bookingDate": "2026-12-01", "amount": "10.00", "currency": "SAR"}]}, "inject": "commit_unknown", "expect": {"ok": true, "replayed": false, "result": {"status": "unknown"}}, "save": {"opC": "/result/operationId"}}, {"op": "reconcile_unknown", "as": "recon", "input": {"idempotencyKey": "01JQW000030000000000000000", "operation": "import_bank_statement", "reason": "caller_saw_unknown"}, "expect": {"ok": true, "replayed": false, "result": {"status": "completed", "idempotencyKey": "01JQW000030000000000000000", "operationId": "$opC", "items": [{"lineRef": "1", "status": "duplicate"}, {"lineRef": "2", "status": "duplicate"}, {"lineRef": "3", "status": "imported"}]}}}, {"op": "get_outcome", "as": "bank", "input": {"idempotencyKey": "01JQW000010000000000000000", "operation": "import_bank_statement"}, "expect": {"ok": true, "replayed": true, "result": {"status": "completed", "idempotencyKey": "01JQW000010000000000000000", "items": [{"lineRef": "1", "status": "imported"}]}}}, {"op": "import_bank_statement", "as": "bank", "input": {"idempotencyKey": "01JQW000040000000000000000", "bankAccountRef": "BANK-1", "statementRef": "STMT-Y", "fileDigest": "sha256:ae20f1717de530a7a807e9b05ae256443a65680042d1d93fc435218860377a5b", "lines": [{"lineRef": "1", "bankTransactionId": "T-60", "bookingDate": "2026-12-01", "amount": "1.00", "currency": "SAR"}]}, "inject": "slow_commit", "expect": "transport_lost"}, {"op": "import_bank_statement", "as": "bank", "input": {"idempotencyKey": "01JQW000050000000000000000", "bankAccountRef": "BANK-1", "statementRef": "STMT-Z", "fileDigest": "sha256:ae20f1717de530a7a807e9b05ae256443a65680042d1d93fc435218860377a5b", "lines": [{"lineRef": "1", "bankTransactionId": "T-61", "bookingDate": "2026-12-01", "amount": "2.00", "currency": "SAR"}, {"lineRef": "2", "bankTransactionId": "T-60", "bookingDate": "2026-12-01", "amount": "1.00", "currency": "SAR"}]}, "expect": {"ok": false, "error": {"code": "in_progress", "retryable": true}}}, {"op": "get_outcome", "as": "bank", "input": {"idempotencyKey": "01JQW000040000000000000000", "operation": "import_bank_statement"}, "inject": "late_commit", "expect": {"ok": true, "replayed": true, "result": {"status": "completed", "idempotencyKey": "01JQW000040000000000000000", "items": [{"lineRef": "1", "status": "imported"}]}}}, {"op": "import_bank_statement", "as": "bank", "input": {"idempotencyKey": "01JQW000050000000000000000", "bankAccountRef": "BANK-1", "statementRef": "STMT-Z", "fileDigest": "sha256:ae20f1717de530a7a807e9b05ae256443a65680042d1d93fc435218860377a5b", "lines": [{"lineRef": "1", "bankTransactionId": "T-61", "bookingDate": "2026-12-01", "amount": "2.00", "currency": "SAR"}, {"lineRef": "2", "bankTransactionId": "T-60", "bookingDate": "2026-12-01", "amount": "1.00", "currency": "SAR"}]}, "expect": {"ok": true, "replayed": false, "result": {"status": "completed", "items": [{"lineRef": "1", "status": "imported"}, {"lineRef": "2", "status": "duplicate"}]}}}]},
-    {"id": "BO-C-043", "title": "A user's roles are checked against the context tenant's role map, deny by default; the gateway never writes as system", "steps": [{"op": "reserve_stock", "as": "user_storekeeper", "input": {"idempotencyKey": "01JQW000100000000000000000", "holdRef": "HOLD-R1", "expiresAt": "2026-12-04T10:15:00Z", "lines": [{"lineRef": "L1", "itemRef": "ITEM-A", "locationRef": "LOC-1", "quantity": "1", "unit": "Nos"}]}, "expect": {"ok": true, "replayed": false, "result": {"status": "completed"}}}, {"op": "submit_approved_invoice", "as": "user_storekeeper", "input": {"idempotencyKey": "01JQW000110000000000000000", "invoiceRef": "INV-1", "approvalId": "APR-INV-1", "expectedDigest": "sha256:5ffa5011cc1877ed36442ba1d8ecc51de06e823b819fe673dce716c2265d4f08"}, "expect": {"ok": false, "error": {"code": "permission_denied", "retryable": false}}, "auditIn": "tenant"}, {"op": "submit_approved_invoice", "as": "user_foreign_role", "input": {"idempotencyKey": "01JQW000120000000000000000", "invoiceRef": "INV-1", "approvalId": "APR-INV-1", "expectedDigest": "sha256:5ffa5011cc1877ed36442ba1d8ecc51de06e823b819fe673dce716c2265d4f08"}, "expect": {"ok": false, "error": {"code": "permission_denied", "retryable": false}}, "auditIn": "tenant"}, {"op": "get_outcome", "as": "user_foreign_role", "input": {"idempotencyKey": "01JQW000100000000000000000", "operation": "reserve_stock"}, "expect": {"ok": false, "error": {"code": "permission_denied", "retryable": false}}, "auditIn": "tenant"}, {"op": "reserve_stock", "as": "gateway_system", "input": {"idempotencyKey": "01JQW000130000000000000000", "holdRef": "HOLD-R2", "expiresAt": "2026-12-04T10:15:00Z", "lines": [{"lineRef": "L1", "itemRef": "ITEM-A", "locationRef": "LOC-1", "quantity": "1", "unit": "Nos"}]}, "expect": {"ok": false, "error": {"code": "permission_denied", "retryable": false}}, "auditIn": "tenant"}, {"op": "submit_approved_invoice", "as": "user_claims_owner", "input": {"idempotencyKey": "01JQW000150000000000000000", "invoiceRef": "INV-1", "approvalId": "APR-INV-1", "expectedDigest": "sha256:5ffa5011cc1877ed36442ba1d8ecc51de06e823b819fe673dce716c2265d4f08"}, "expect": {"ok": false, "error": {"code": "permission_denied", "retryable": false}}, "auditIn": "tenant"}, {"op": "submit_approved_invoice", "as": "user", "input": {"idempotencyKey": "01JQW000140000000000000000", "invoiceRef": "INV-1", "approvalId": "APR-INV-1", "expectedDigest": "sha256:5ffa5011cc1877ed36442ba1d8ecc51de06e823b819fe673dce716c2265d4f08"}, "expect": {"ok": true, "replayed": false, "result": {"status": "completed"}}}]},
-    {"id": "BO-C-044", "title": "Amounts carry exactly the currency's minor-unit digits and quantities their minimal form; nothing is rounded", "steps": [{"op": "record_payment", "as": "payments", "input": {"idempotencyKey": "01JQW000200000000000000000", "providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0700", "partyRef": "CUST-1", "amount": "10.0", "currency": "SAR", "receivedAt": "2026-12-04T09:00:00Z"}, "expect": {"ok": false, "error": {"code": "invalid_request", "retryable": false, "params": {"field": "/amount"}}}}, {"op": "record_payment", "as": "payments", "input": {"idempotencyKey": "01JQW000200000000000000000", "providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0700", "partyRef": "CUST-1", "amount": "10.001", "currency": "SAR", "receivedAt": "2026-12-04T09:00:00Z"}, "expect": {"ok": false, "error": {"code": "invalid_request", "retryable": false, "params": {"field": "/amount"}}}}, {"op": "record_payment", "as": "payments", "input": {"idempotencyKey": "01JQW000200000000000000000", "providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0700", "partyRef": "CUST-1", "amount": "100", "currency": "ZZZ", "receivedAt": "2026-12-04T09:00:00Z"}, "expect": {"ok": false, "error": {"code": "invalid_request", "retryable": false, "params": {"field": "/currency"}}}}, {"op": "record_payment", "as": "payments", "input": {"idempotencyKey": "01JQW000200000000000000000", "providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0700", "partyRef": "CUST-1", "amount": "10.00", "currency": "SAR", "receivedAt": "2026-12-04T09:00:00Z"}, "expect": {"ok": true, "replayed": false, "result": {"status": "completed"}}, "save": {"pay": "/result/effectRefs/0"}}, {"op": "record_payment", "as": "payments", "input": {"idempotencyKey": "01JQW000210000000000000000", "providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0700", "partyRef": "CUST-1", "amount": "10.00", "currency": "SAR", "receivedAt": "2026-12-04T09:00:00Z"}, "expect": {"ok": false, "error": {"code": "duplicate_effect", "retryable": false, "details": {"effectRef": "$pay"}}}}, {"op": "reserve_stock", "as": "storefront", "input": {"idempotencyKey": "01JQW000220000000000000000", "holdRef": "HOLD-D1", "expiresAt": "2026-12-04T10:15:00Z", "lines": [{"lineRef": "L1", "itemRef": "ITEM-A", "locationRef": "LOC-1", "quantity": "1", "unit": "Nos"}]}, "expect": {"ok": true, "replayed": false, "result": {"status": "completed"}}}, {"op": "reserve_stock", "as": "storefront", "input": {"idempotencyKey": "01JQW000230000000000000000", "holdRef": "HOLD-D1", "expiresAt": "2026-12-04T10:15:00Z", "lines": [{"lineRef": "L1", "itemRef": "ITEM-A", "locationRef": "LOC-1", "quantity": "1.0", "unit": "Nos"}]}, "inputInvalid": true, "expect": {"ok": false, "error": {"code": "invalid_request", "retryable": false}}}, {"op": "import_bank_statement", "as": "bank", "input": {"idempotencyKey": "01JQW000240000000000000000", "bankAccountRef": "BANK-1", "statementRef": "STMT-D", "fileDigest": "sha256:ae20f1717de530a7a807e9b05ae256443a65680042d1d93fc435218860377a5b", "lines": [{"lineRef": "1", "bankTransactionId": "T-50", "bookingDate": "2026-12-01", "amount": "5.5", "currency": "SAR"}]}, "expect": {"ok": false, "error": {"code": "invalid_request", "retryable": false, "params": {"field": "/lines/0/amount"}}}}, {"op": "record_payment", "as": "payments", "input": {"idempotencyKey": "01JQW000250000000000000000", "providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0701", "partyRef": "CUST-1", "amount": "10.00", "currency": "KWD", "receivedAt": "2026-12-04T09:00:00Z"}, "expect": {"ok": false, "error": {"code": "invalid_request", "retryable": false, "params": {"field": "/amount"}}}}, {"op": "record_payment", "as": "payments", "input": {"idempotencyKey": "01JQW000250000000000000000", "providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0701", "partyRef": "CUST-1", "amount": "10.000", "currency": "KWD", "receivedAt": "2026-12-04T09:00:00Z"}, "expect": {"ok": true, "replayed": false, "result": {"status": "completed"}}}, {"op": "record_payment", "as": "payments", "input": {"idempotencyKey": "01JQW000260000000000000000", "providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0702", "partyRef": "CUST-1", "amount": "100.00", "currency": "JPY", "receivedAt": "2026-12-04T09:00:00Z"}, "expect": {"ok": false, "error": {"code": "invalid_request", "retryable": false, "params": {"field": "/amount"}}}}, {"op": "record_payment", "as": "payments", "input": {"idempotencyKey": "01JQW000260000000000000000", "providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0702", "partyRef": "CUST-1", "amount": "100", "currency": "JPY", "receivedAt": "2026-12-04T09:00:00Z"}, "expect": {"ok": true, "replayed": false, "result": {"status": "completed"}}}, {"op": "import_bank_statement", "as": "bank", "input": {"idempotencyKey": "01JQW000270000000000000000", "bankAccountRef": "BANK-1", "statementRef": "STMT-D", "fileDigest": "sha256:ae20f1717de530a7a807e9b05ae256443a65680042d1d93fc435218860377a5b", "lines": [{"lineRef": "1", "bankTransactionId": "T-51", "bookingDate": "2026-12-01", "amount": "-0.00", "currency": "SAR"}]}, "inputInvalid": true, "expect": {"ok": false, "error": {"code": "invalid_request", "retryable": false}}}]},
-    {"id": "BO-C-045", "title": "A refusal by the operation's own checks stores nothing under the key; a fulfilled release frees the held stock", "steps": [{"op": "reserve_stock", "as": "storefront", "input": {"idempotencyKey": "01JQW000300000000000000000", "holdRef": "HOLD-F1", "expiresAt": "2026-12-04T10:15:00Z", "lines": [{"lineRef": "L1", "itemRef": "ITEM-B", "locationRef": "LOC-1", "quantity": "3", "unit": "Nos"}]}, "expect": {"ok": false, "error": {"code": "insufficient_stock", "retryable": false, "details": {"lineRefs": ["L1"]}}}}, {"op": "reserve_stock", "as": "storefront", "input": {"idempotencyKey": "01JQW000300000000000000000", "holdRef": "HOLD-F1", "expiresAt": "2026-12-04T10:15:00Z", "lines": [{"lineRef": "L1", "itemRef": "ITEM-B", "locationRef": "LOC-1", "quantity": "2", "unit": "Nos"}]}, "expect": {"ok": true, "replayed": false, "result": {"status": "completed"}}, "save": {"res": "/result/reservationId"}}, {"op": "release_stock", "as": "storefront", "input": {"idempotencyKey": "01JQW000310000000000000000", "reservationId": "$res", "reason": "fulfilled"}, "expect": {"ok": true, "replayed": false, "result": {"status": "completed"}}}, {"op": "reserve_stock", "as": "storefront", "input": {"idempotencyKey": "01JQW000320000000000000000", "holdRef": "HOLD-F2", "expiresAt": "2026-12-04T10:15:00Z", "lines": [{"lineRef": "L1", "itemRef": "ITEM-B", "locationRef": "LOC-1", "quantity": "2", "unit": "Nos"}]}, "expect": {"ok": true, "replayed": false, "result": {"status": "completed"}}}]}
+    {"id": "BO-C-043", "title": "A user's roles are checked against the context tenant's role map, deny by default; the gateway never writes as system", "steps": [{"op": "reserve_stock", "as": "user_storekeeper", "input": {"idempotencyKey": "01JQW000100000000000000000", "holdRef": "HOLD-R1", "expiresAt": "2026-12-04T10:15:00Z", "lines": [{"lineRef": "L1", "itemRef": "ITEM-A", "locationRef": "LOC-1", "quantity": "1", "unit": "pcs"}]}, "expect": {"ok": true, "replayed": false, "result": {"status": "completed"}}}, {"op": "submit_approved_invoice", "as": "user_storekeeper", "input": {"idempotencyKey": "01JQW000110000000000000000", "invoiceRef": "INV-1", "approvalId": "APR-INV-1", "expectedDigest": "sha256:5ffa5011cc1877ed36442ba1d8ecc51de06e823b819fe673dce716c2265d4f08"}, "expect": {"ok": false, "error": {"code": "permission_denied", "retryable": false}}, "auditIn": "tenant"}, {"op": "submit_approved_invoice", "as": "user_foreign_role", "input": {"idempotencyKey": "01JQW000120000000000000000", "invoiceRef": "INV-1", "approvalId": "APR-INV-1", "expectedDigest": "sha256:5ffa5011cc1877ed36442ba1d8ecc51de06e823b819fe673dce716c2265d4f08"}, "expect": {"ok": false, "error": {"code": "permission_denied", "retryable": false}}, "auditIn": "tenant"}, {"op": "get_outcome", "as": "user_foreign_role", "input": {"idempotencyKey": "01JQW000100000000000000000", "operation": "reserve_stock"}, "expect": {"ok": false, "error": {"code": "permission_denied", "retryable": false}}, "auditIn": "tenant"}, {"op": "reserve_stock", "as": "gateway_system", "input": {"idempotencyKey": "01JQW000130000000000000000", "holdRef": "HOLD-R2", "expiresAt": "2026-12-04T10:15:00Z", "lines": [{"lineRef": "L1", "itemRef": "ITEM-A", "locationRef": "LOC-1", "quantity": "1", "unit": "pcs"}]}, "expect": {"ok": false, "error": {"code": "permission_denied", "retryable": false}}, "auditIn": "tenant"}, {"op": "submit_approved_invoice", "as": "user_claims_owner", "input": {"idempotencyKey": "01JQW000150000000000000000", "invoiceRef": "INV-1", "approvalId": "APR-INV-1", "expectedDigest": "sha256:5ffa5011cc1877ed36442ba1d8ecc51de06e823b819fe673dce716c2265d4f08"}, "expect": {"ok": false, "error": {"code": "permission_denied", "retryable": false}}, "auditIn": "tenant"}, {"op": "submit_approved_invoice", "as": "user", "input": {"idempotencyKey": "01JQW000140000000000000000", "invoiceRef": "INV-1", "approvalId": "APR-INV-1", "expectedDigest": "sha256:5ffa5011cc1877ed36442ba1d8ecc51de06e823b819fe673dce716c2265d4f08"}, "expect": {"ok": true, "replayed": false, "result": {"status": "completed"}}}]},
+    {"id": "BO-C-044", "title": "Amounts carry exactly the currency's minor-unit digits and quantities their minimal form; nothing is rounded", "steps": [{"op": "record_payment", "as": "payments", "input": {"idempotencyKey": "01JQW000200000000000000000", "providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0700", "partyRef": "CUST-1", "amount": "10.0", "currency": "SAR", "receivedAt": "2026-12-04T09:00:00Z"}, "expect": {"ok": false, "error": {"code": "invalid_request", "retryable": false, "params": {"field": "/amount"}}}}, {"op": "record_payment", "as": "payments", "input": {"idempotencyKey": "01JQW000200000000000000000", "providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0700", "partyRef": "CUST-1", "amount": "10.001", "currency": "SAR", "receivedAt": "2026-12-04T09:00:00Z"}, "expect": {"ok": false, "error": {"code": "invalid_request", "retryable": false, "params": {"field": "/amount"}}}}, {"op": "record_payment", "as": "payments", "input": {"idempotencyKey": "01JQW000200000000000000000", "providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0700", "partyRef": "CUST-1", "amount": "100", "currency": "ZZZ", "receivedAt": "2026-12-04T09:00:00Z"}, "expect": {"ok": false, "error": {"code": "invalid_request", "retryable": false, "params": {"field": "/currency"}}}}, {"op": "record_payment", "as": "payments", "input": {"idempotencyKey": "01JQW000200000000000000000", "providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0700", "partyRef": "CUST-1", "amount": "10.00", "currency": "SAR", "receivedAt": "2026-12-04T09:00:00Z"}, "expect": {"ok": true, "replayed": false, "result": {"status": "completed"}}, "save": {"pay": "/result/effectRefs/0"}}, {"op": "record_payment", "as": "payments", "input": {"idempotencyKey": "01JQW000210000000000000000", "providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0700", "partyRef": "CUST-1", "amount": "10.00", "currency": "SAR", "receivedAt": "2026-12-04T09:00:00Z"}, "expect": {"ok": false, "error": {"code": "duplicate_effect", "retryable": false, "details": {"effectRef": "$pay"}}}}, {"op": "reserve_stock", "as": "storefront", "input": {"idempotencyKey": "01JQW000220000000000000000", "holdRef": "HOLD-D1", "expiresAt": "2026-12-04T10:15:00Z", "lines": [{"lineRef": "L1", "itemRef": "ITEM-A", "locationRef": "LOC-1", "quantity": "1", "unit": "pcs"}]}, "expect": {"ok": true, "replayed": false, "result": {"status": "completed"}}}, {"op": "reserve_stock", "as": "storefront", "input": {"idempotencyKey": "01JQW000230000000000000000", "holdRef": "HOLD-D1", "expiresAt": "2026-12-04T10:15:00Z", "lines": [{"lineRef": "L1", "itemRef": "ITEM-A", "locationRef": "LOC-1", "quantity": "1.0", "unit": "pcs"}]}, "inputInvalid": true, "expect": {"ok": false, "error": {"code": "invalid_request", "retryable": false}}}, {"op": "import_bank_statement", "as": "bank", "input": {"idempotencyKey": "01JQW000240000000000000000", "bankAccountRef": "BANK-1", "statementRef": "STMT-D", "fileDigest": "sha256:ae20f1717de530a7a807e9b05ae256443a65680042d1d93fc435218860377a5b", "lines": [{"lineRef": "1", "bankTransactionId": "T-50", "bookingDate": "2026-12-01", "amount": "5.5", "currency": "SAR"}]}, "expect": {"ok": false, "error": {"code": "invalid_request", "retryable": false, "params": {"field": "/lines/0/amount"}}}}, {"op": "record_payment", "as": "payments", "input": {"idempotencyKey": "01JQW000250000000000000000", "providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0701", "partyRef": "CUST-1", "amount": "10.00", "currency": "KWD", "receivedAt": "2026-12-04T09:00:00Z"}, "expect": {"ok": false, "error": {"code": "invalid_request", "retryable": false, "params": {"field": "/amount"}}}}, {"op": "record_payment", "as": "payments", "input": {"idempotencyKey": "01JQW000250000000000000000", "providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0701", "partyRef": "CUST-1", "amount": "10.000", "currency": "KWD", "receivedAt": "2026-12-04T09:00:00Z"}, "expect": {"ok": true, "replayed": false, "result": {"status": "completed"}}}, {"op": "record_payment", "as": "payments", "input": {"idempotencyKey": "01JQW000260000000000000000", "providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0702", "partyRef": "CUST-1", "amount": "100.00", "currency": "JPY", "receivedAt": "2026-12-04T09:00:00Z"}, "expect": {"ok": false, "error": {"code": "invalid_request", "retryable": false, "params": {"field": "/amount"}}}}, {"op": "record_payment", "as": "payments", "input": {"idempotencyKey": "01JQW000260000000000000000", "providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0702", "partyRef": "CUST-1", "amount": "100", "currency": "JPY", "receivedAt": "2026-12-04T09:00:00Z"}, "expect": {"ok": true, "replayed": false, "result": {"status": "completed"}}}, {"op": "import_bank_statement", "as": "bank", "input": {"idempotencyKey": "01JQW000270000000000000000", "bankAccountRef": "BANK-1", "statementRef": "STMT-D", "fileDigest": "sha256:ae20f1717de530a7a807e9b05ae256443a65680042d1d93fc435218860377a5b", "lines": [{"lineRef": "1", "bankTransactionId": "T-51", "bookingDate": "2026-12-01", "amount": "-0.00", "currency": "SAR"}]}, "inputInvalid": true, "expect": {"ok": false, "error": {"code": "invalid_request", "retryable": false}}}]},
+    {"id": "BO-C-045", "title": "A refusal by the operation's own checks stores nothing under the key; a fulfilled release frees the held stock", "steps": [{"op": "reserve_stock", "as": "storefront", "input": {"idempotencyKey": "01JQW000300000000000000000", "holdRef": "HOLD-F1", "expiresAt": "2026-12-04T10:15:00Z", "lines": [{"lineRef": "L1", "itemRef": "ITEM-B", "locationRef": "LOC-1", "quantity": "3", "unit": "pcs"}]}, "expect": {"ok": false, "error": {"code": "insufficient_stock", "retryable": false, "details": {"lineRefs": ["L1"]}}}}, {"op": "reserve_stock", "as": "storefront", "input": {"idempotencyKey": "01JQW000300000000000000000", "holdRef": "HOLD-F1", "expiresAt": "2026-12-04T10:15:00Z", "lines": [{"lineRef": "L1", "itemRef": "ITEM-B", "locationRef": "LOC-1", "quantity": "2", "unit": "pcs"}]}, "expect": {"ok": true, "replayed": false, "result": {"status": "completed"}}, "save": {"res": "/result/reservationId"}}, {"op": "release_stock", "as": "storefront", "input": {"idempotencyKey": "01JQW000310000000000000000", "reservationId": "$res", "reason": "fulfilled"}, "expect": {"ok": true, "replayed": false, "result": {"status": "completed"}}}, {"op": "reserve_stock", "as": "storefront", "input": {"idempotencyKey": "01JQW000320000000000000000", "holdRef": "HOLD-F2", "expiresAt": "2026-12-04T10:15:00Z", "lines": [{"lineRef": "L1", "itemRef": "ITEM-B", "locationRef": "LOC-1", "quantity": "2", "unit": "pcs"}]}, "expect": {"ok": true, "replayed": false, "result": {"status": "completed"}}}]},
+    {"id": "BO-C-046", "title": "Values below one are valid amounts and quantities; zero is not a payment; a redelivered payment with another invoice is a conflict", "steps": [{"op": "record_payment", "as": "payments", "input": {"idempotencyKey": "01JQW000400000000000000000", "providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0800", "partyRef": "CUST-1", "amount": "0.50", "currency": "SAR", "receivedAt": "2026-12-04T09:00:00Z", "invoiceRef": "INV-1"}, "expect": {"ok": true, "replayed": false, "result": {"status": "completed"}}, "save": {"pay": "/result/effectRefs/0"}}, {"op": "record_payment", "as": "payments", "input": {"idempotencyKey": "01JQW000410000000000000000", "providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0801", "partyRef": "CUST-1", "amount": "0.00", "currency": "SAR", "receivedAt": "2026-12-04T09:00:00Z"}, "inputInvalid": true, "expect": {"ok": false, "error": {"code": "invalid_request", "retryable": false}}}, {"op": "reserve_stock", "as": "storefront", "input": {"idempotencyKey": "01JQW000420000000000000000", "holdRef": "HOLD-S1", "expiresAt": "2026-12-04T10:15:00Z", "lines": [{"lineRef": "L1", "itemRef": "ITEM-A", "locationRef": "LOC-1", "quantity": "0.25", "unit": "pcs"}]}, "expect": {"ok": true, "replayed": false, "result": {"status": "completed"}}}, {"op": "reserve_stock", "as": "storefront", "input": {"idempotencyKey": "01JQW000430000000000000000", "holdRef": "HOLD-S2", "expiresAt": "2026-12-04T10:15:00Z", "lines": [{"lineRef": "L1", "itemRef": "ITEM-A", "locationRef": "LOC-1", "quantity": "0.250", "unit": "pcs"}]}, "inputInvalid": true, "expect": {"ok": false, "error": {"code": "invalid_request", "retryable": false}}}, {"op": "record_payment", "as": "payments", "input": {"idempotencyKey": "01JQW000440000000000000000", "providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0800", "partyRef": "CUST-1", "amount": "0.50", "currency": "SAR", "receivedAt": "2026-12-04T09:00:00Z", "invoiceRef": "INV-9"}, "expect": {"ok": false, "error": {"code": "natural_key_conflict", "retryable": false, "details": {"effectRef": "$pay", "mismatch": ["invoiceRef"]}}}}]},
+    {"id": "BO-C-047", "title": "The digested draft holds integers only as JSON numbers; a fraction or an integer beyond 2^53 is refused, a decimal string posts", "steps": [{"op": "submit_approved_invoice", "as": "user", "input": {"idempotencyKey": "01JQW000450000000000000000", "invoiceRef": "INV-5", "approvalId": "APR-INV-5", "expectedDigest": "sha256:8f94886b937b870a84c82fe20a371ae55477eebca248b53c26582eebe5895094"}, "expect": {"ok": false, "error": {"code": "approval_required", "retryable": false}}}, {"op": "submit_approved_invoice", "as": "user", "input": {"idempotencyKey": "01JQW000460000000000000000", "invoiceRef": "INV-6", "approvalId": "APR-INV-6", "expectedDigest": "sha256:22df559f4dec7623d0b180fc77088e529893211c80cab12a3201fa93c27c0f06"}, "expect": {"ok": false, "error": {"code": "approval_required", "retryable": false}}}, {"op": "submit_approved_invoice", "as": "user", "input": {"idempotencyKey": "01JQW000470000000000000000", "invoiceRef": "INV-7", "approvalId": "APR-INV-7", "expectedDigest": "sha256:393c74a480a3a50122ae55bccd131c38654c0248cbe58f638116ac03f90b5114"}, "expect": {"ok": true, "replayed": false, "result": {"status": "completed"}}}]}
   ]
 }

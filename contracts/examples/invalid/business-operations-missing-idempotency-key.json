@@ -23,7 +23,7 @@
         "itemRef": "ITEM-A",
         "locationRef": "LOC-1",
         "quantity": "3",
-        "unit": "Nos"
+        "unit": "pcs"
       }
     ]
   }

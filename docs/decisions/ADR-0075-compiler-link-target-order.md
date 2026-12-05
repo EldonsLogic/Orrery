@@ -2,7 +2,7 @@
 
 Status: Accepted
 Owner: eldon
-Approved by: the partner proposed it in Q-691 (PR #389, merged); Eldon agreed in his review of #389 and asked for BPL-051
+Approved by: the partner proposed it in Q-691 (PR #389, merged); Eldon agreed in his review of #389 and asked for BPL-051; the partner approved #391 at head 1ac635e2, which covers the split rule (5.6.3, 9.4)
 
 ## Context
 The partner's real-bench run (#381, BPL-046) failed at step 57: contract 9.4 sorted steps by (phase, pointer, kind), so `entity.add /entities/sales_order`, which has a Link field to `sales_quote`, ran before `entity.add /entities/sales_quote`, and the engine refuses a Link to a document type that does not exist yet (Q-691).

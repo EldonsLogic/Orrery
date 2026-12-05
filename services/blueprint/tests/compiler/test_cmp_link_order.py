@@ -7,10 +7,34 @@ import copy
 import cmp_helpers as H
 from compiler import compile_blueprint, plan_view
 from compiler.artifact import content_hash
-from compiler.steps import _step, builtin_entities, link_targets, order_by_links
+from compiler.steps import _step, builtin_entities, order_by_links
 
 REPO = H.REPO
 SPLIT = {"splitLinkCycles": True}  # the target adapter's features (ADR-0075); the fake states it
+ENGINE_MAPPING = REPO / "apps/engine/change_engine/change_engine/adapter/mapping.py"
+
+
+def link_targets(definition):
+    """Test helper (moved from compiler.steps, #391 line-by-line item 28): entity ids a definition links to, every
+    `link` field and every relation. The compiler's own edge rule is steps._edges (relations are soft there)."""
+    if not isinstance(definition, dict):
+        return set()
+    fields = [f for f in definition.get("fields") or [] if isinstance(f, dict) and f.get("type") == "link"]
+    relations = [r for r in definition.get("relations") or [] if isinstance(r, dict)]
+    return {el["target"] for el in fields + relations if isinstance(el.get("target"), str)}
+
+
+def test_the_builtin_list_matches_the_engine_mapping_when_present():
+    # #391 line-by-line item 11: contracts/engine-builtin-entities.json is a copy of the adapter's ENTITY_TO_DOCTYPE
+    # keys (Q-722); read the adapter file as text (ast), never import it, and skip where apps/engine is absent.
+    import ast
+    import pytest
+    if not ENGINE_MAPPING.is_file():
+        pytest.skip("apps/engine not present")
+    tree = ast.parse(ENGINE_MAPPING.read_text(encoding="utf-8"))
+    node = next(n.value for n in tree.body if isinstance(n, ast.Assign)
+                and any(isinstance(t, ast.Name) and t.id == "ENTITY_TO_DOCTYPE" for t in n.targets))
+    assert {ast.literal_eval(k) for k in node.keys} == set(builtin_entities())
 
 
 def _ent(eid, *targets, kind="entity.add", rels=()):

@@ -209,13 +209,15 @@ def test_the_split_picks_the_same_links_as_the_reference_on_random_graphs():
 
 
 def test_a_dense_mutually_linked_group_splits_fast():
-    ids = [f"e{i:02d}" for i in range(28)]
-    steps = [_ent(e, *[t for t in ids if t != e]) for e in ids]  # 756 Link fields, all on cycles
+    # 40 entities: about 0.2 s here, the round-1 algorithm about 14 s; a 10 s bound keeps that guard without
+    # flaking on a slow runner (#391 line-by-line item 36).
+    ids = [f"e{i:02d}" for i in range(40)]
+    steps = [_ent(e, *[t for t in ids if t != e]) for e in ids]  # 1560 Link fields, all on cycles
     t0 = time.perf_counter()
     out, issues = order_by_links(steps)
-    assert time.perf_counter() - t0 < 1.0 and issues == []
+    assert time.perf_counter() - t0 < 10.0 and issues == []
     adds = [s["subject"]["id"] for s in out if s["kind"] == "entity.add"]
-    assert len([s for s in out if s["kind"] == "field.add"]) == 378  # half the Links move; the rest form a DAG
+    assert len([s for s in out if s["kind"] == "field.add"]) == 780  # half the Links move; the rest form a DAG
     pos = {e: i for i, e in enumerate(adds)}
     for s in out:
         if s["kind"] == "entity.add":

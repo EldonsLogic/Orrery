@@ -104,17 +104,6 @@ def builtin_entities() -> frozenset[str]:
     return frozenset(doc["entities"])
 
 
-def link_targets(definition: Any) -> set[str]:
-    """Entity ids an entity definition links to: every field of type `link` and every relation (reference, child table
-    and many-to-many all point the engine at the target type). Other field types are excluded even if they carry a
-    `target`: the schema allows `target` only for type link, so on any other type it is no Link the engine resolves."""
-    if not isinstance(definition, dict):
-        return set()
-    fields = [f for f in definition.get("fields") or [] if isinstance(f, dict) and f.get("type") == "link"]
-    relations = [r for r in definition.get("relations") or [] if isinstance(r, dict)]
-    return {el["target"] for el in fields + relations if isinstance(el.get("target"), str)}
-
-
 def _edges(by_id: dict) -> tuple[list[tuple], list[tuple]]:
     """(hard, soft) edges among the entities of `by_id`, each (pointer, target, entity, element id): the target must
     come before the entity. Hard: a field of type `link`, which the adapter creates with the entity. Soft: a relation, an

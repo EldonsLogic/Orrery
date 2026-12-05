@@ -1,0 +1,35 @@
+# Session log: qa-033-engine-import-scan-evals-infra
+
+Date: 2026-12-05
+Author: eldon
+Tool and model: claude-code (Opus 5.5)
+Plan IDs: QA-033
+
+## Summary
+The QA-022 engine-import check now scans Python under `evals/` and `infra/` too (Q-736, Eldon: yes). `scripts/` and `web/` stay out. Four existing engine-bench files under `infra/dev/docker/` are listed in a documented per-file, per-kind `EXEMPT` table, and an exemption that is no longer needed fails as stale. Stacked on #523 (QA-032).
+
+## Files touched
+- `scripts/tests/test_check_no_engine_imports.py`: tests written first (7 new or widened): evals/ and infra/ planted forbidden and dynamic hits fail, clean files pass, web/ and scripts/ still unscanned, evals/ or infra/ alone fails closed, exemption scope per file and kind, stale exemption fails, every real exemption exists outside the product trees with a reason.
+- `scripts/check_no_engine_imports.py`: `PRODUCT` (services, connectors: the missing-tree rule), `SCANNED` adds evals and infra, `EXEMPT` with reasons, stale-exemption check, docstring scope decision updated.
+- `docs/PLAN.md`: QA-033 set to doing.
+
+## Existing hits found by the wider scan (reported, exempted with reasons, not fixed here)
+- `infra/dev/docker/isolation/raw_engine_wsgi.py:22,45`: `import frappe`. This is the SEC-004 throwaway-bench WSGI entry that runs inside the engine process (docker-compose.isolation.yml only), so ADR-0080 point 3 does not bind it. Allowed kind: frappe only.
+- `infra/dev/docker/tests/test_erp_014_accounting_properties.py:15`: `spec_from_file_location` on a fixed repo path (the engine app's own suite). Allowed kind: dynamic.
+- `infra/dev/docker/tests/test_erp_031_real_bench_valuation.py:201`: `importlib.import_module` of the engine app's own `change_engine.tests` classes. Allowed kind: dynamic.
+- `infra/dev/docker/tests/test_inf_015_redis_hardening.py:39,270`: `spec_from_file_location` on a repo file, and `exec` of a repo-constant probe. Allowed kind: dynamic.
+These files were outside this task's allowed paths. Markers could not cover them anyway: `exec` is never markable, and the ERP-031 import is an intended engine-module import.
+
+## Checks
+- `python3 -m unittest scripts.tests.test_check_no_engine_imports`: 48 tests OK (6 failed before the change).
+- `python3 scripts/check_no_engine_imports.py`: OK.
+
+## Decisions
+- The missing-tree rule keeps needing `services/` or `connectors/` (row text "still needs only one of the trees"). A root with only `evals/` or `infra/` fails closed.
+- Exemptions are per file and per hit kind, live in the checker (not in the exempted files), and fail when stale.
+
+## Tokens or cost
+Unknown.
+
+## Next step
+Tier 3: Opus or different-model security review and Eldon's line-by-line review of the PR. Possible follow-up: move the three infra test loaders to `repo-owned-loader` markers where they qualify (needs a row; the `exec` in INF-015 and the ERP-031 engine import cannot use markers). `check_no_engine_imports.py` is now about 510 lines, above the ~500 guideline.

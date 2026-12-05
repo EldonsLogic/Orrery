@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""QA-022 and QA-032: no Python file under services/ or connectors/ imports frappe, erpnext or hrms (ADR-0080 point 3).
+"""QA-022, QA-032, QA-033: no Python file under services/, connectors/, evals/ or infra/ imports frappe, erpnext or
+hrms (ADR-0080 point 3), except the documented EXEMPT engine-bench files.
 
 Parses source bytes with ast, so strings and comments never count and a BOM or coding declaration works.
 Scans *.py, *.pyi and *.pyw (any letter case). Fails when neither services/ nor connectors/ exists under --root.
@@ -40,10 +41,12 @@ Not covered (known gaps, by design of a static check; review and the runtime gua
 - code generated or written to disk at run time, and non-Python files that run Python (notebooks, templates);
 - webshop is not in FORBIDDEN here (QA-026 checks it in shipped bundles; ADR-0080 names frappe, erpnext, hrms);
 - names bound only in a scope the flow-insensitive alias pass cannot tell apart (it errs towards flagging).
-Scope decision (Q-736, resolved yes by Eldon 2026-12-05): SCANNED is services/ and connectors/ today. Python under
-scripts/, evals/, web/ and infra/ is NOT scanned yet. Decided: scan evals/ and infra/ too (they ship or run beside
-the product), done in row QA-033; leave scripts/ (our tooling may name the engine in tests and checks) and web/ (no
-Python product code) out.
+Scope decision (Q-736, resolved yes by Eldon 2026-12-05, done in QA-033): SCANNED is services/, connectors/, evals/
+and infra/ (evals/ and infra/ ship or run beside the product). scripts/ (our tooling may name the engine in tests and
+checks) and web/ (no Python product code) stay out. The missing-tree rule still needs services/ or connectors/;
+evals/ or infra/ alone fails closed. EXEMPT lists the few infra/ files that run inside the engine bench, each with
+its reason and the hit kinds it may carry (any other hit in the file is reported); an entry whose file no longer
+has an allowed hit fails as a stale exemption.
 Usage: check_no_engine_imports.py [--root <dir containing services/ and connectors/>]
 """
 import argparse
@@ -54,7 +57,29 @@ import tokenize
 from pathlib import Path
 
 FORBIDDEN = {"frappe", "erpnext", "hrms"}
-SCANNED = ("services", "connectors")  # code outside the engine process (ADR-0080 point 3)
+PRODUCT = ("services", "connectors")  # code outside the engine process (ADR-0080 point 3); one must exist
+SCANNED = PRODUCT + ("evals", "infra")  # QA-033 (Q-736): they ship or run beside the product
+# QA-033: files under evals/ or infra/ that run inside the engine bench (its container or its own test runner),
+# so ADR-0080 point 3 does not bind them. Each entry allows only the listed kinds (a forbidden module name, or
+# "dynamic" for an unresolved import target); any other hit in the same file is still reported, and an entry whose
+# file no longer has any allowed hit fails as a stale exemption. Never add services/ or connectors/ files here.
+EXEMPT = {
+    "infra/dev/docker/isolation/raw_engine_wsgi.py": (
+        frozenset({"frappe"}),
+        "SEC-004 throwaway-bench WSGI entry: runs in the engine process, mounted only by "
+        "docker-compose.isolation.yml, refuses to start outside a sec004 project"),
+    "infra/dev/docker/tests/test_erp_014_accounting_properties.py": (
+        frozenset({"dynamic"}),
+        "load_tests shim: spec_from_file_location on a fixed repo path, the engine app's own ERP-014 suite"),
+    "infra/dev/docker/tests/test_erp_031_real_bench_valuation.py": (
+        frozenset({"dynamic"}),
+        "imports the engine app's own change_engine.tests live classes named in run_real_bench_ci.VALUATION_LAYERS "
+        "to compare test counts"),
+    "infra/dev/docker/tests/test_inf_015_redis_hardening.py": (
+        frozenset({"dynamic"}),
+        "spec_from_file_location on the repo's isolation/run_isolation_suite.py and exec of the repo-constant "
+        "smoke REACH_PROBE source"),
+}
 SUFFIXES = {".py", ".pyi", ".pyw"}
 MARKER = "engine-import-check: validated-loader"  # import_module/__import__ in a function that calls the guard
 OWNED_MARKER = "engine-import-check: repo-owned-loader"  # a file-path loader or an eval over repo-owned input
@@ -456,7 +481,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--root", default=str(Path(__file__).resolve().parent.parent))
     root = Path(ap.parse_args().root)
-    if not any((root / d).is_dir() for d in SCANNED):
+    if not any((root / d).is_dir() for d in PRODUCT):
         print(f"{root}: neither services/ nor connectors/ exists under --root; nothing to check, fail closed "
               "(ADR-0080)")
         return 1
@@ -470,13 +495,21 @@ def main():
             line = (getattr(e, "lineno", None) or 1) if isinstance(e, SyntaxError) else 1
             problems.append(f"{rel}:{line}: cannot parse ({e.__class__.__name__}); fail closed (ADR-0080)")
             continue
+        allowed = EXEMPT[rel][0] if rel in EXEMPT else frozenset()
+        exempted = False
         for line, kind, name in sorted(set(hits_in(tree, comments_by_line(data))), key=lambda h: (h[0], h[1])):
+            if (name if kind == "forbidden" else "dynamic") in allowed:
+                exempted = True
+                continue
             if kind == "forbidden":
                 problems.append(f"{rel}:{line}: forbidden engine import {name} (ADR-0080)")
             else:
                 problems.append(f"{rel}:{line}: dynamic import target cannot be checked (ADR-0080); add "
                                 "'# engine-import-check: validated-loader <reason>' (a function that calls refuse_engine_module) or "
                                 "'# engine-import-check: repo-owned-loader <reason>' (file-path loader, repo-owned input)")
+        if allowed and not exempted:
+            problems.append(f"{rel}: stale exemption (no {', '.join(sorted(allowed))} hit left); remove it from "
+                            "EXEMPT (QA-033)")
     if problems:
         print("\n".join(problems))
         return 1

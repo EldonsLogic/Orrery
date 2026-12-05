@@ -1,4 +1,5 @@
 """QA-022: the engine-import check flags real imports only (ADR-0080 point 3)."""
+import importlib.util
 import subprocess
 import sys
 import tempfile
@@ -20,6 +21,17 @@ def run_check(files, top="services"):
         return r.returncode, r.stdout
 
 
+def run_tree(files):
+    """Write {path relative to the root: source} under a temp root and run the check on it."""
+    with tempfile.TemporaryDirectory() as temp:
+        for rel, src in files.items():
+            path = Path(temp) / rel
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(src, encoding="utf-8")
+        r = subprocess.run([sys.executable, str(SCRIPT), "--root", temp], capture_output=True, text=True)
+        return r.returncode, r.stdout
+
+
 class NoEngineImportsTests(unittest.TestCase):
     def test_connectors_scanned_too(self):
         code, out = run_check({"pay/adapter.py": "import erpnext\n"}, top="connectors")
@@ -29,12 +41,79 @@ class NoEngineImportsTests(unittest.TestCase):
     def test_other_trees_not_scanned(self):
         with tempfile.TemporaryDirectory() as temp:
             for rel, src in (("apps/app/hooks.py", "import erpnext\n"), ("scripts/x.py", "import frappe\n"),
-                             ("services/ok.py", "import os\n")):
+                             ("web/tool.py", "import hrms\n"), ("services/ok.py", "import os\n")):
                 path = Path(temp) / rel
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text(src, encoding="utf-8")
             r = subprocess.run([sys.executable, str(SCRIPT), "--root", temp], capture_output=True, text=True)
             self.assertEqual((r.returncode, r.stdout.strip()), (0, "OK"))
+
+    # QA-033 (Q-736): evals/ and infra/ are scanned; scripts/ and web/ stay out.
+    def test_evals_scanned(self):
+        code, out = run_tree({"services/ok.py": "import os\n",
+                              "evals/harness/x.py": "import os\nfrom erpnext.accounts import y\n"})
+        self.assertEqual(code, 1)
+        self.assertIn("evals/harness/x.py:2: forbidden engine import erpnext (ADR-0080)", out)
+
+    def test_infra_scanned(self):
+        code, out = run_tree({"services/ok.py": "import os\n",
+                              "infra/invisibility/x.py": "import frappe\n",
+                              "infra/dev/y.py": "import importlib\nimportlib.import_module(name)\n"})
+        self.assertEqual(code, 1)
+        self.assertIn("infra/invisibility/x.py:1: forbidden engine import frappe (ADR-0080)", out)
+        self.assertIn("infra/dev/y.py:2: dynamic import target cannot be checked", out)
+
+    def test_clean_evals_and_infra_pass(self):
+        code, out = run_tree({"services/ok.py": "import os\n", "evals/gate/core.py": "import json\n",
+                              "infra/invisibility/crawler.py": "import urllib.request\n# frappe\n"})
+        self.assertEqual((code, out.strip()), (0, "OK"))
+
+    def test_evals_or_infra_alone_fail_closed(self):
+        # the missing-tree rule still needs services/ or connectors/; evals/ or infra/ alone is not enough
+        for top in ("evals", "infra"):
+            code, out = run_check({"m.py": "import os\n"}, top=top)
+            self.assertEqual(code, 1, top)
+            self.assertIn("neither services/ nor connectors/", out)
+
+    def test_exemption_is_per_file_and_per_kind(self):
+        wsgi = "infra/dev/docker/isolation/raw_engine_wsgi.py"
+        loader = "infra/dev/docker/tests/test_erp_014_accounting_properties.py"
+        base = {"services/ok.py": "import os\n"}
+        # the allowed kind passes
+        self.assertEqual(run_tree({**base, wsgi: "import frappe\n"})[0], 0)
+        self.assertEqual(run_tree({**base, loader: "import importlib.util\n"
+                                   "importlib.util.spec_from_file_location('m', p)\n"})[0], 0)
+        # any other kind in the same file is still flagged
+        code, out = run_tree({**base, wsgi: "import frappe\nimport erpnext\n"})
+        self.assertEqual(code, 1)
+        self.assertIn(f"{wsgi}:2: forbidden engine import erpnext", out)
+        self.assertNotIn(f"{wsgi}:1:", out)
+        code, out = run_tree({**base, loader: "import frappe\n"})
+        self.assertIn(f"{loader}:1: forbidden engine import frappe", out)
+        # the same content in a file not on the list is flagged
+        code, out = run_tree({**base, "infra/dev/docker/isolation/other.py": "import frappe\n"})
+        self.assertEqual(code, 1)
+        self.assertIn("infra/dev/docker/isolation/other.py:1: forbidden engine import frappe", out)
+
+    def test_stale_exemption_fails(self):
+        wsgi = "infra/dev/docker/isolation/raw_engine_wsgi.py"
+        code, out = run_tree({"services/ok.py": "import os\n", wsgi: "import os\n"})
+        self.assertEqual(code, 1)
+        self.assertIn(f"{wsgi}: stale exemption", out)
+
+    def test_real_exemptions_are_documented_and_outside_product_trees(self):
+        spec = importlib.util.spec_from_file_location("check_no_engine_imports", SCRIPT)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        self.assertEqual(set(mod.SCANNED), {"services", "connectors", "evals", "infra"})
+        self.assertEqual(set(mod.PRODUCT), {"services", "connectors"})
+        self.assertTrue(mod.EXEMPT)
+        for rel, (kinds, reason) in mod.EXEMPT.items():
+            self.assertTrue((ROOT / rel).is_file(), rel)
+            self.assertFalse(rel.startswith(("services/", "connectors/")), rel)
+            self.assertTrue(rel.startswith(("evals/", "infra/")), rel)
+            self.assertTrue(kinds and kinds <= {"frappe", "erpnext", "hrms", "dynamic"}, rel)
+            self.assertGreater(len(reason), 40, rel)
 
     def test_plain_import_flagged_with_file_and_line(self):
         code, out = run_check({"a/m.py": "import os\nimport frappe\n"})
@@ -355,7 +434,7 @@ class NoEngineImportsTests(unittest.TestCase):
     def test_docstring_lists_gaps_and_scope_decision(self):
         doc = SCRIPT.read_text(encoding="utf-8").split('"""')[1]
         for word in ("Not covered", "subprocess", "extensionless", "scripts/", "evals/", "web/", "infra/",
-                     "scope decision", "webshop", "Q-736"):
+                     "scope decision", "webshop", "Q-736", "QA-033", "EXEMPT", "stale exemption"):
             self.assertIn(word, doc)
 
     def test_real_non_engine_loaders_use_the_repo_owned_marker(self):

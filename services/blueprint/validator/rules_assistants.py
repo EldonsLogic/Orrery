@@ -54,7 +54,7 @@ NEVER_TRANSITION_TOKENS = {
     "confirm", "confirmed", "release", "released", "signoff",
     "reject", "rejected", "decline", "declined", "deny", "denied",
     "void", "voided", "reverse", "reversed", "reversal", "refund", "refunded", "return", "returned", "amend",
-    "amended", "writeoff", "unpost", "reopen", "undo", "rollback",
+    "amended", "writeoff", "unpost", "reopen", "undo", "rollback", "creditnote",
 }
 NEVER_TRANSITION_PHRASES = {("sign", "off"), ("write", "off"), ("written", "off")}
 # Platform tools an assistant may name (allowlist; contracts/tool-api.md section 2). memory.* needs a memory scope.
@@ -168,6 +168,15 @@ def _check_tool(base: tuple, j: int, entry: dict, a_roles: set[str], entities: s
             rep.error("BP-AST-006", path, f"tool '{name}' is not in the tenant's generated tool set")
             return
         risk = tool.get("risk_class")
+        if verb == "transition":
+            # The tool's own risk is the max over every workflow move; an assistant gets only its allowlisted moves,
+            # each checked in _check_transitions, so rate the tool by those (R2 needs confirm).
+            by_id = {t.get("id"): t for t in as_list(tool.get("transitions")) if isinstance(t, dict)}
+            picked = [by_id[t].get("risk_class") for t in as_list(entry.get("transitions")) if t in by_id]
+            if picked and all(r in RISK_ORDER for r in picked):
+                risk = max(picked + ["R2"], key=RISK_ORDER.get)  # a transition tool is never below R2: confirm needed
+            elif as_list(entry.get("transitions")):
+                risk = "R2"  # unknown moves are reported by _check_transitions
         if risk not in RISK_ORDER or RISK_ORDER[risk] > RISK_ORDER[MAX_ASSISTANT_RISK]:
             rep.error("BP-AST-007", path, f"tool '{name}' is risk class {risk!r}; assistants allow at most {MAX_ASSISTANT_RISK}")
             return

@@ -91,6 +91,13 @@ def tr(*ids, roles=None, confirm=True):
 NO_SET = {"tool_set": None}
 
 
+def _deliver_at(risk):
+    ts = copy.deepcopy(TOOL_SET)
+    t = next(t for t in ts["tools"] if t["name"] == "sales_order.transition")
+    next(x for x in t["transitions"] if x["id"] == "deliver")["risk_class"] = risk
+    return ts
+
+
 @pytest.mark.parametrize("code,a,kw", [
     ("BP-AST-001", assistant(roles=["ghost"]), {}),
     ("BP-AST-002", assistant(department="purchasing", roles=["owner"]), {}),
@@ -124,7 +131,9 @@ NO_SET = {"tool_set": None}
     ("BP-AST-008", assistant(tools=[{"tool": "customer.list"}]), {"tool_set": tool_set_with("customer.list", agent_creatable=False)}),
     ("BP-AST-009", tr("submit_small", confirm=False), {}),
     ("BP-AST-010", assistant(tools=[{"tool": "item.create"}], roles=["sales_rep"]), {}),
-    ("BP-AST-010", tr("deliver", roles=["sales_rep"]), {}),
+    # deliver is a posting-named move: R3, refused on risk (the tool's own max risk no longer hides which move).
+    ("BP-AST-007", tr("deliver"), {}),
+    ("BP-AST-010", tr("deliver", roles=["sales_rep"]), {"tool_set": _deliver_at("R2")}),
     ("BP-AST-011", assistant(limits={"perCall": {"maxToolCalls": 8, "maxRows": 100},
                                      "perDay": {"maxToolCalls": 200, "maxWrites": 40}}),
      {"assistant_caps": {"perDay": {"maxWrites": 10}}}),

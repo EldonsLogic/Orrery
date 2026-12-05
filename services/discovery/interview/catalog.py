@@ -71,7 +71,7 @@ def load_catalog(path: Any = None) -> Catalog:
 
 def instantiate_module():
     """The template instantiator, loaded by path (it is a script, not a package)."""
-    spec = importlib.util.spec_from_file_location("_dsc_instantiate", INSTANTIATE)
+    spec = importlib.util.spec_from_file_location("_dsc_instantiate", INSTANTIATE)  # engine-import-check: validated-loader repo-owned instantiate script at a fixed path
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod

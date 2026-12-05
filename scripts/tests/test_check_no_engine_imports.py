@@ -27,8 +27,14 @@ class NoEngineImportsTests(unittest.TestCase):
         self.assertIn("connectors/pay/adapter.py:1: forbidden engine import erpnext (ADR-0080)", out)
 
     def test_other_trees_not_scanned(self):
-        code, _ = run_check({"app/hooks.py": "import erpnext\n"}, top="apps")
-        self.assertEqual(code, 0)
+        with tempfile.TemporaryDirectory() as temp:
+            for rel, src in (("apps/app/hooks.py", "import erpnext\n"), ("scripts/x.py", "import frappe\n"),
+                             ("services/ok.py", "import os\n")):
+                path = Path(temp) / rel
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(src, encoding="utf-8")
+            r = subprocess.run([sys.executable, str(SCRIPT), "--root", temp], capture_output=True, text=True)
+            self.assertEqual((r.returncode, r.stdout.strip()), (0, "OK"))
 
     def test_plain_import_flagged_with_file_and_line(self):
         code, out = run_check({"a/m.py": "import os\nimport frappe\n"})
@@ -165,6 +171,159 @@ class NoEngineImportsTests(unittest.TestCase):
             self.assertEqual(r.returncode, 1)
             self.assertIn("services/bad.py:", r.stdout)
             self.assertIn("cannot parse", r.stdout)
+
+    # --- QA-032 (PR #397 review items 41, 42, 43, 44, 45): every demonstrated bypass is planted ---
+    def test_alias_by_assignment_flagged(self):
+        self.flagged("import importlib\nim = importlib.import_module\nim('frappe')\n", line=3)
+        self.flagged("import importlib\nim = importlib.import_module\nalias = im\nalias('erpnext')\n", "erpnext", 4)
+        self.flagged("from importlib import import_module\nim = import_module\nim('hrms')\n", "hrms", 3)
+        self.flagged("im = __import__\nim('frappe')\n", line=2)
+        self.flagged("import importlib\nm = importlib\nm.import_module('frappe')\n", line=3)
+        self.flagged("import importlib\nim: object = importlib.import_module\nim('frappe')\n", line=3)
+        self.flagged("import importlib\na, b = importlib.import_module, 1\na('frappe')\n", line=3)
+        self.flagged("import importlib\n(im := importlib.import_module)('frappe')\n", line=2)
+        code, out = run_check({"m.py": "import importlib\nim = importlib.import_module\ndef f(n):\n    return im(n)\n"})
+        self.assertEqual(code, 1)
+        self.assertIn("dynamic import target cannot be checked", out)
+
+    def test_class_attribute_alias_flagged(self):
+        self.flagged("import importlib\nclass C:\n    load = importlib.import_module\nC.load('frappe')\n", line=4)
+        self.flagged("import importlib\nclass C:\n    load = importlib.import_module\n"
+                     "    def go(self):\n        return self.load('frappe')\n", line=5)
+        self.flagged("import importlib\nclass C:\n    def __init__(self):\n"
+                     "        self.load = importlib.import_module\n    def go(self):\n"
+                     "        return self.load('erpnext')\n", "erpnext", 6)
+        self.flagged("import importlib\nO.load = importlib.import_module\nO.load('hrms')\n", "hrms", 3)
+
+    def test_star_import_forms_flagged(self):
+        self.flagged("from importlib import *\nimport_module('frappe')\n", line=2)
+        self.flagged("from importlib import *\n__import__('erpnext')\n", "erpnext", 2)
+        self.flagged("from builtins import *\n__import__('hrms')\n", "hrms", 2)
+        self.flagged("from runpy import *\nrun_module('frappe')\n", line=2)
+        self.flagged("from pkgutil import *\nresolve_name('frappe.utils:now')\n", line=2)
+        self.flagged("from importlib.util import *\nfind_spec('frappe')\n", line=2)
+
+    def test_getattr_on_import_modules_flagged(self):
+        self.flagged("import importlib\ngetattr(importlib, 'import_module')('frappe')\n", line=2)
+        self.flagged("import importlib\nf = getattr(importlib, 'import_module')\nf('erpnext')\n", "erpnext", 3)
+        self.flagged("import builtins\ngetattr(builtins, '__import__')('frappe')\n", line=2)
+        self.flagged("import builtins\ngetattr(builtins, '__imp' + 'ort__')('hrms')\n", "hrms", 2)
+        for src in ("import importlib\ndef f(n):\n    return getattr(importlib, n)\n",
+                    "import builtins\ndef f(n):\n    return getattr(builtins, n)\n",
+                    "import importlib\ngetattr(importlib, *a)\n"):
+            code, out = run_check({"m.py": src})
+            self.assertEqual(code, 1, src)
+            self.assertIn("dynamic import target cannot be checked", out)
+        self.clean("import importlib\ngetattr(other, 'import_module')('frappe')\n")
+
+    def test_builtins_subscript_flagged(self):
+        self.flagged("__builtins__['__import__']('frappe')\n", line=1)
+        self.flagged("import builtins\nbuiltins.__dict__['__import__']('erpnext')\n", "erpnext", 2)
+        self.flagged("import builtins\nvars(builtins)['__import__']('hrms')\n", "hrms", 2)
+        self.flagged("__builtins__.__dict__['__import__']('frappe')\n", line=1)
+        code, out = run_check({"m.py": "def f(k):\n    return __builtins__[k]\n"})
+        self.assertEqual(code, 1)
+        self.assertIn("dynamic import target cannot be checked", out)
+
+    def test_exec_eval_compile_flagged(self):
+        self.flagged("exec('import frappe')\n", line=1)
+        self.flagged("exec('x = 1\\nfrom erpnext import y')\n", "erpnext", 1)
+        self.flagged("eval(\"__import__('hrms')\")\n", "hrms", 1)
+        self.flagged("compile('import frappe', 'x', 'exec')\n", line=1)
+        self.flagged("import builtins\nbuiltins.exec('import frappe')\n", line=2)
+        for src in ("exec(code)\n", "eval(expr)\n", "compile(src, 'f', 'exec')\n", "exec(b'import os')\n",
+                    "exec('import (')\n", "exec(open('x').read())\n", "x = exec\nx(s)\n"):
+            code, out = run_check({"m.py": src})
+            self.assertEqual(code, 1, src)
+            self.assertIn("dynamic import target cannot be checked", out)
+        self.clean("exec('x = 1')\neval('1 + 2')\n")
+        self.clean("import re\nre.compile('x')\n")
+        self.clean("from re import compile\ncompile('x')\n")
+
+    def test_runpy_and_pkgutil_flagged(self):
+        self.flagged("import runpy\nrunpy.run_module('frappe')\n", line=2)
+        self.flagged("import runpy as r\nr.run_module('erpnext.x', run_name='y')\n", "erpnext", 2)
+        self.flagged("from runpy import run_module\nrun_module(mod_name='hrms')\n", "hrms", 2)
+        self.flagged("import pkgutil\npkgutil.resolve_name('frappe.utils:now')\n", line=2)
+        self.flagged("import pkgutil\npkgutil.resolve_name('erpnext')\n", "erpnext", 2)
+        self.flagged("from pkgutil import resolve_name as rn\nrn('hrms:x')\n", "hrms", 2)
+        for src in ("import runpy\ndef f(n):\n    runpy.run_module(n)\n",
+                    "import runpy\nrunpy.run_path('/tmp/x.py')\n",
+                    "import pkgutil\ndef f(n):\n    pkgutil.resolve_name(n)\n"):
+            code, out = run_check({"m.py": src})
+            self.assertEqual(code, 1, src)
+            self.assertIn("dynamic import target cannot be checked", out)
+        self.clean("import pkgutil\npkgutil.resolve_name('json:dumps')\nimport runpy\nrunpy.run_module('json')\n")
+
+    def test_importlib_util_loaders_flagged(self):
+        self.flagged("import importlib.util\nimportlib.util.find_spec('frappe')\n", line=2)
+        self.flagged("import importlib.util as iu\niu.find_spec('erpnext.x')\n", "erpnext", 2)
+        self.flagged("from importlib import util\nutil.find_spec('hrms')\n", "hrms", 2)
+        self.flagged("from importlib.util import find_spec\nfind_spec('frappe')\n", line=2)
+        self.flagged("import importlib.util\nimportlib.util.resolve_name('frappe', None)\n", line=2)
+        for src in ("import importlib.util\nspec = importlib.util.spec_from_file_location('m', p)\n",
+                    "import importlib.util\nimportlib.util.spec_from_loader('m', loader)\n",
+                    "import importlib.util\ndef f(n):\n    return importlib.util.find_spec(n)\n",
+                    "import importlib.machinery\nimportlib.machinery.SourceFileLoader('m', p).load_module()\n",
+                    "from importlib.machinery import SourceFileLoader as S\nS('m', p)\n",
+                    "import importlib\nimportlib.util.spec_from_loader('m', l)\n"):
+            code, out = run_check({"m.py": src})
+            self.assertEqual(code, 1, src)
+            self.assertIn("dynamic import target cannot be checked", out)
+        self.clean("import importlib.util\nimportlib.util.find_spec('json')\n")
+        self.clean("import importlib.util\nimportlib.util.module_from_spec(s)\n")
+        self.clean("import importlib.util\nimportlib.util.spec_from_file_location('m', p)  "
+                   "# engine-import-check: validated-loader repo-owned path\n")
+
+    def test_marker_never_exempts_new_literal_forbidden_forms(self):
+        for src in ("exec('import frappe')", "import runpy\nrunpy.run_module('frappe')",
+                    "import importlib\nim = importlib.import_module\nim('frappe')",
+                    "import pkgutil\npkgutil.resolve_name('frappe:x')"):
+            self.flagged(src + "  # engine-import-check: validated-loader x\n", line=src.count("\n") + 1)
+
+    def test_relative_import_with_engine_segment_flagged(self):
+        self.flagged("from .frappe import x\n", line=1)
+        self.flagged("from ..erpnext.accounts import x\n", "erpnext", 1)
+        self.flagged("from .a.hrms import x\n", "hrms", 1)
+        self.flagged("from . import frappe\n", line=1)
+        self.flagged("from .. import x, erpnext as e\n", "erpnext", 1)
+        self.flagged("from . import frappe as f\n", line=1)
+        self.flagged("import importlib\nimportlib.import_module('.frappe', 'pkg')\n", line=2)
+        self.flagged("import importlib\nimportlib.import_module('..a.erpnext', package='p')\n", "erpnext", 2)
+        self.clean("from .frappe_client import x\nfrom . import hrms_skeleton\nfrom .a import b\nfrom . import x as frappe_x\n")
+
+    def test_pyi_and_pyw_scanned(self):
+        for name in ("m.pyi", "m.pyw", "sub/m.PYI"):
+            code, out = run_check({name: "import frappe\n"})
+            self.assertEqual(code, 1, name)
+            self.assertIn("forbidden engine import frappe", out)
+        code, out = run_check({"m.txt": "import frappe\n"})
+        self.assertEqual(code, 0)
+
+    def test_missing_scanned_trees_fail_closed(self):
+        with tempfile.TemporaryDirectory() as temp:
+            (Path(temp) / "other").mkdir()
+            r = subprocess.run([sys.executable, str(SCRIPT), "--root", temp], capture_output=True, text=True)
+            self.assertEqual(r.returncode, 1)
+            self.assertIn("neither services/ nor connectors/", r.stdout)
+            r = subprocess.run([sys.executable, str(SCRIPT), "--root", str(Path(temp) / "nope")],
+                               capture_output=True, text=True)
+            self.assertEqual(r.returncode, 1)
+        # one of the two present is fine
+        code, out = run_check({"m.py": "import os\n"}, top="connectors")
+        self.assertEqual((code, out.strip()), (0, "OK"))
+
+    def test_docstring_lists_gaps_and_scope_decision(self):
+        doc = SCRIPT.read_text(encoding="utf-8").split('"""')[1]
+        for word in ("Not covered", "subprocess", "extensionless", "scripts/", "evals/", "web/", "infra/",
+                     "scope decision", "webshop", "Q-736"):
+            self.assertIn(word, doc)
+
+    def test_real_loaders_carry_the_marker_and_the_guard(self):
+        for rel in ("services/blueprint/adapter/harness.py", "services/studio/engine.py"):
+            src = (ROOT / rel).read_text(encoding="utf-8")
+            self.assertIn("refuse_engine_module(", src, rel)
+            self.assertIn("engine-import-check: validated-loader", src, rel)
 
     def test_real_repo_passes(self):
         r = subprocess.run([sys.executable, str(SCRIPT)], capture_output=True, text=True)

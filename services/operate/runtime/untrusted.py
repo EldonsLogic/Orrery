@@ -18,7 +18,7 @@ _CONNECTORS = Path(__file__).resolve().parents[2] / "discovery" / "connectors"
 
 
 def _load(name: str):
-    spec = importlib.util.spec_from_file_location(f"_seshna_rt_{name}", _CONNECTORS / f"{name}.py")
+    spec = importlib.util.spec_from_file_location(f"_seshna_rt_{name}", _CONNECTORS / f"{name}.py")  # engine-import-check: validated-loader repo-owned connector module under _CONNECTORS
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod

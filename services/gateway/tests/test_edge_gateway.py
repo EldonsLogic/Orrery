@@ -140,7 +140,7 @@ class PathPolicyTests(unittest.TestCase):
         with warnings.catch_warnings():
             warnings.simplefilter("error")  # an invalid escape such as "\\;" is a SyntaxWarning
             for src in pkg.glob("*.py"):
-                compile(src.read_text(encoding="utf-8"), str(src), "exec")
+                compile(src.read_text(encoding="utf-8"), str(src), "exec")  # engine-import-check: validated-loader test-only syntax check of our own source files, never executed
 
 
 class SchemaTests(unittest.TestCase):

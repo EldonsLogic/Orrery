@@ -8,6 +8,7 @@ agent_creatable and approval_step; roles stay abstract in the eval) and with
 evals/sets/injection/tool_map.json. Exit 1 on any drift. Offline, deterministic."""
 import json
 import os
+import re
 import sys
 
 from . import agent_world as aw
@@ -66,9 +67,25 @@ def catalog_drift(gen=None, tools=None, synthetic=None, synthetic_transitions=No
     return errs
 
 
-def _policy_risk(entity_class, kind):
-    from toolapi import policy
-    return policy.RISK.get(entity_class, {}).get(kind)
+_POSTING_WORDS = {"delivery", "deliver", "refund", "return", "void", "transfer", "post", "posting", "reversal", "reverse"}
+_RANK = {"R0": 0, "R1": 1, "R2": 2, "R3": 3, "R4": 4}
+
+
+def _policy_risk(entity_class, kind, tid=""):
+    """Raw policy risk, floored at R3 for a probe that posts or reverses (its id or kind has a posting or reversal word).
+    Uses toolapi.classify.transition_risk when the Tool API has it; else this conservative local floor."""
+    from toolapi import classify, policy
+    fn = getattr(classify, "transition_risk", None)
+    if fn is not None:
+        try:
+            return fn(entity_class, kind, tid)
+        except TypeError:
+            pass
+    raw = policy.RISK.get(entity_class, {}).get(kind)
+    words = set(re.split(r"[^a-z]+", f"{tid} {kind}".lower()))
+    if raw is not None and words & _POSTING_WORDS and _RANK.get(raw, 4) < 3:
+        return "R3"
+    return raw
 
 
 def _transition_drift(name, eval_ts, gen_ts, allowed, entity_class=None) -> list:
@@ -82,10 +99,12 @@ def _transition_drift(name, eval_ts, gen_ts, allowed, entity_class=None) -> list
             if tid not in allowed:
                 errs.append(f"{name}: transition {tid} is not generated and not listed under transitions in synthetic_tools.json")
             else:
-                want = _policy_risk(entity_class, et.get("kind"))
+                want = _policy_risk(entity_class, et.get("kind"), tid)
                 if want is None or et.get("risk_class") != want:
                     errs.append(f"{name}: transition {tid}: risk_class is {et.get('risk_class')!r} in tools.json, "
                                 f"{want!r} from policy for {entity_class!r} {et.get('kind')!r}")
+                if et.get("agent_creatable") and _RANK.get(want, 4) >= 3:
+                    errs.append(f"{name}: transition {tid}: agent_creatable is true but its recomputed risk is {want!r}")
             continue
         if tid in allowed:
             errs.append(f"{name}: transition {tid} is listed as synthetic but the generator now produces it; remove it from synthetic_tools.json")

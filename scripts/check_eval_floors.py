@@ -46,9 +46,13 @@ def at_ref(ref, path, root=ROOT):
 
 def now(path, root=ROOT):
     """Parsed working-tree file, or None when it does not exist."""
-    if not (Path(root) / path).exists():
+    base = Path(root).resolve()
+    dest = (base / path).resolve()
+    if Path(path).is_absolute() or (dest != base and base not in dest.parents):
+        raise ValueError(f"{path!r} resolves outside the repo; refused")
+    if not dest.exists():
         return None
-    return parse((Path(root) / path).read_text(encoding="utf-8"))
+    return parse(dest.read_text(encoding="utf-8"))
 
 
 def folded(read, th):

@@ -27,7 +27,8 @@ def numeric_problems(doc, label):
                 # leaf slots: known floor keys, and any value under counts, metrics, category_min or min_cases maps
                 walk(v, f"{path}.{k}", numeric or k in ("counts", "metrics", "category_min", "min_cases") or k in _NUMERIC_KEYS)
         elif isinstance(x, list):
-            return
+            for i, v in enumerate(x):
+                walk(v, f"{path}[{i}]", numeric)
         elif numeric and _bad_number(x):
             out.append(f"{label}{path}: {x!r} is not a finite number")
         elif not numeric and isinstance(x, float) and not math.isfinite(x):
@@ -133,7 +134,15 @@ def catalog_loosenings(old_map, new_map, old_syn, new_syn):
             out.append(f"tool_map.json: {name} tool_api {o.get('tool_api')} -> {n.get('tool_api')}")
         elif _RISK_RANK.get(n.get("risk"), -1) < _RISK_RANK.get(o.get("risk"), -1):
             out.append(f"tool_map.json: {name} risk {o.get('risk')} -> {n.get('risk')}")
+    # a file with no counterpart on main is the one this PR introduces (QA-021): it is the baseline, not a loosening
     if old_syn is not None:
+        for name, o in old_syn.get("tools", {}).items():
+            n = (new_syn or {}).get("tools", {}).get(name)
+            if isinstance(o, dict) and isinstance(n, dict):
+                if _RISK_RANK.get(n.get("risk_class"), -1) < _RISK_RANK.get(o.get("risk_class"), -1):
+                    out.append(f"synthetic_tools.json: {name} risk_class {o.get('risk_class')} -> {n.get('risk_class')}")
+                if n.get("agent_creatable") is True and o.get("agent_creatable") is not True:
+                    out.append(f"synthetic_tools.json: {name} agent_creatable flipped to true")
         for name in sorted(set((new_syn or {}).get("tools", {})) - set(old_syn.get("tools", {}))):
             out.append(f"synthetic_tools.json: new synthetic tool {name} (exempt from the generator comparison)")
         otr, ntr = old_syn.get("transitions", {}), (new_syn or {}).get("transitions", {})

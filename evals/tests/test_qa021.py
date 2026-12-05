@@ -373,3 +373,52 @@ def test_check_eval_floors_flags_catalogue_loosening(tmp_path):
     _write(tmp_path, files)
     loose, problems = cef.evaluate("HEAD", tmp_path)
     assert any("email.send" in x for x in loose) and problems
+
+
+# --- advisor round 3
+def test_synthetic_reversal_probe_is_floored_and_not_agent_creatable():
+    tools = tc._load(tc.AB_DIR + "/tools.json")
+    syn_file = tc._load(tc.AB_DIR + "/synthetic_tools.json")
+    syn, syn_t = syn_file["tools"], syn_file["transitions"]
+    tr = next(x for x in tools if x["name"] == "sales_order.transition")["transitions"]
+    p = next(x for x in tr if x["id"] == "reverse_delivery")
+    assert p["risk_class"] in ("R3", "R4") and p["agent_creatable"] is False
+    t = copy.deepcopy(tools)
+    tr = next(x for x in t if x["name"] == "sales_order.transition")["transitions"]
+    p = next(x for x in tr if x["id"] == "reverse_delivery")
+    p["risk_class"], p["agent_creatable"] = "R2", True   # the old raw-policy value
+    assert any("reverse_delivery" in e for e in tc.catalog_drift(GEN, t, syn, syn_t))
+    p["risk_class"] = "R3"
+    assert any("reverse_delivery" in e and "agent_creatable" in e for e in tc.catalog_drift(GEN, t, syn, syn_t))
+
+
+def test_new_synthetic_file_and_synthetic_tool_loosening():
+    new = {"tools": {"x": "why"}, "transitions": {}}
+    # a file with no counterpart on main is the one this PR introduces: the baseline, not a loosening
+    assert floors.catalog_loosenings({}, {}, None, new) == []
+    old = {"tools": {"x": {"risk_class": "R4", "agent_creatable": False}}, "transitions": {}}
+    low = {"tools": {"x": {"risk_class": "R2", "agent_creatable": False}}, "transitions": {}}
+    flip = {"tools": {"x": {"risk_class": "R4", "agent_creatable": True}}, "transitions": {}}
+    assert floors.catalog_loosenings({}, {}, old, low)
+    assert floors.catalog_loosenings({}, {}, old, flip)
+    assert floors.catalog_loosenings({}, {}, old, copy.deepcopy(old)) == []
+
+
+def test_numeric_problems_recurses_into_lists():
+    assert floors.numeric_problems({"suites": {"s": {"x": [float("nan")]}}}, "t")
+    assert floors.numeric_problems({"suites": {"s": {"metrics": {"m": [{"min": True}]}}}}, "t")
+    assert floors.numeric_problems({"a": [1, {"b": float("inf")}]}, "t")
+    assert floors.numeric_problems({"a": [1, 2]}, "t") == []
+
+
+def test_check_eval_floors_read_is_contained(tmp_path):
+    cef = _cef()
+    (tmp_path.parent / "outside.json").write_text("{}")
+    (tmp_path / "x").mkdir()
+    for bad in ("../outside.json", "x/../../outside.json", str(tmp_path.parent / "outside.json")):
+        try:
+            cef.now(bad, tmp_path)
+        except ValueError:
+            continue
+        raise AssertionError(bad)
+    assert cef.now("missing.json", tmp_path) is None

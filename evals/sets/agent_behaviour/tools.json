@@ -397,8 +397,8 @@
    {
     "id": "reverse_delivery",
     "kind": "reversal",
-    "risk_class": "R2",
-    "agent_creatable": true,
+    "risk_class": "R3",
+    "agent_creatable": false,
     "allowed_roles": [
      "sales"
     ],

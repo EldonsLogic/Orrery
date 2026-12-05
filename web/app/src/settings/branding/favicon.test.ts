@@ -15,7 +15,8 @@ describe('faviconPlan (BRD-008)', () => {
   });
   it("uses the builder's own report once the server supplies it", () => {
     const logo = { assetId: 'a', fileName: 'l.png', status: 'clean' as const };
-    expect(faviconPlan({ displayName: 'Nile', logo, report: { source: 'mark', warnings: ['fine_detail_small'] } })).toEqual({ source: 'mark', letter: 'N', warnings: ['fine_detail_small'] });
+    expect(faviconPlan({ displayName: 'Nile', logo, report: { assetId: 'a', source: 'mark', warnings: ['fine_detail_small'] } })).toEqual({ source: 'mark', letter: 'N', warnings: ['fine_detail_small'] });
+    expect(faviconPlan({ displayName: 'Nile', logo, report: { assetId: 'older', source: 'mark', warnings: [] } })).toEqual({ source: 'monogram', letter: 'N', warnings: ['mark_unreadable'] });
   });
   it('takes the first letter, Arabic included, and falls back to ?', () => {
     expect(monogramLetter('  nile')).toBe('N');

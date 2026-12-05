@@ -30,14 +30,14 @@ export function monogramLetter(displayName: string): string {
   return first ? Array.from(first.toUpperCase())[0] : '?';
 }
 
-/** What the server-side builder reported for this tenant's clean logo, once the server adapter supplies it. */
-export type FaviconBuildReport = { source: 'mark' | 'monogram'; warnings: FaviconWarning[] };
+/** What the server-side builder reported for one logo asset, once the server adapter supplies it; ignored for any other asset. */
+export type FaviconBuildReport = { assetId: string; source: 'mark' | 'monogram'; warnings: FaviconWarning[] };
 
 export function faviconPlan(input: { displayName: string; logo: BrandingSettings['logo']; report?: FaviconBuildReport }): FaviconPlan {
   const letter = monogramLetter(input.displayName);
   if (!input.logo) return { source: 'monogram', letter, warnings: ['monogram_fallback'] };
   if (input.logo.status !== 'clean') return { source: 'monogram', letter, warnings: ['monogram_fallback', 'logo_pending_scan'] };
-  if (input.report) return { source: input.report.source, letter, warnings: [...input.report.warnings] };
+  if (input.report && input.report.assetId === input.logo.assetId) return { source: input.report.source, letter, warnings: [...input.report.warnings] };
   // The logo upload takes PNG or JPEG, and the builder reads only an SVG mark: never promise the mark without its report.
   return { source: 'monogram', letter, warnings: ['mark_unreadable'] };
 }

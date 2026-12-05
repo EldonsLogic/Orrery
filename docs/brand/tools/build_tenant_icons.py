@@ -83,6 +83,8 @@ def _mark_polys(svg):
             for num in GEOM_NUM.findall(attr):
                 if not math.isfinite(float(num)) or abs(float(num)) > MAX_COORD:
                     return None
+        if sum(len(re.findall(r"[ML]", d)) for d in re.findall(r'\bd="([^"]*)"', svg)) > MAX_POINTS:
+            return None                            # each M or L is one point; refuse long chains before parse copies them
         _, layers = _parse_budgeted(svg)
     except Exception:
         return None

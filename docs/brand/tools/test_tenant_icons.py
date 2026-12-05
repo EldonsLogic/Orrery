@@ -131,7 +131,9 @@ import time
 rects = '<svg viewBox="0 0 100 100">' + '<rect x="0" y="0" width="9000" height="9000" rx="4500" fill="#000"/>' * 200 + '</svg>'
 bigr = '<svg viewBox="0 0 100 100"><path d="M-10000 0' + " A 1 1 0 0 1 10000 0 A 1 1 0 0 1 -10000 0" * 30 + ' Z" fill="#000"/></svg>'   # declared radius 1, effective 10000
 manyarcs = '<svg viewBox="0 0 100 100"><path d="M0 0' + " A 1000 1000 0 1 1 1 1 A 1000 1000 0 1 1 0 0" * 300 + ' Z" fill="#000"/></svg>'
-for bad in (rects, bigr, manyarcs):
+lchain = '<svg viewBox="0 0 100 100"><path d="M0 0' + " L1 1" * 40000 + ' Z" fill="#000"/></svg>'   # copying point lists per L would cost seconds
+assert len(lchain) < 200 * 1024
+for bad in (rects, bigr, manyarcs, lchain):
     t0 = time.time()
     assert T._mark_polys(bad) is None, bad[:60]
     assert time.time() - t0 < 0.5, ("budget too slow", bad[:60], time.time() - t0)

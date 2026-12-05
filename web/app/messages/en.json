@@ -1505,6 +1505,11 @@
       "OA-011": "This is not your company.",
       "OA-012": "The price cannot be used. Ask us for a new one."
     },
+    "buildBlock": {
+      "title": "Not ready to go live",
+      "itemsHeading": "Items to cover first",
+      "BS-018": "This cannot go live yet: {item} is not covered or not checked. Ask your team to check it and cover it, then try going live again."
+    },
     "ui": {
       "actions": "Your decision",
       "reason": "Reason",

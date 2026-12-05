@@ -223,6 +223,25 @@ function ApprovalScreen({ view, port, initialChoice = null }: { view: ReviewMode
       ))}
       <section aria-labelledby="oa-decide" className={styles.section}>
         <h2 id="oa-decide">{t('ui.actions')}</h2>
+        {view.buildBlock ? (
+          <Alert tone="warning" title={t('buildBlock.title')}>
+            <p>
+              {t.has(`buildBlock.${view.buildBlock.code}`)
+                ? t(`buildBlock.${view.buildBlock.code}`, { item: list(view.buildBlock.items.map(isolate)) })
+                : t('ui.unknownLabel')}
+            </p>
+            {view.buildBlock.code === 'BS-018' ? (
+              <>
+                <p className={styles.muted}>{t('buildBlock.itemsHeading')}</p>
+                <ul className={styles.list}>
+                  {view.buildBlock.items.map((id) => (
+                    <li key={id}><bdi dir="ltr" className={styles.itemId}>{id}</bdi></li>
+                  ))}
+                </ul>
+              </>
+            ) : null}
+          </Alert>
+        ) : null}
         {view.blockers.length > 0 ? (
           <Alert tone="warning" title={t('ui.blockers')}>
             <ul className={styles.list}>

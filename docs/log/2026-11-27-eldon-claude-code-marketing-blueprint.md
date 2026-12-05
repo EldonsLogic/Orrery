@@ -44,3 +44,15 @@ Partner reviews ADR-0079 and #395 to the BPL-055 PR in stack order; when DSC-022
 - L2: bpdiff classes every change under `modules/marketing/segments` other than labels and provenance `compliance` (a segment decides who is messaged), including adds, removals, filters and `visibleToRoles` (tests); removing the whole marketing module is `destructive`.
 - L1 (#394 coupling) unchanged: Q-703 still records it.
 - Checks: contracts tests and services/blueprint tests pass (venv Python 3.11).
+
+## #398 review fixes (BPL-055, at 8d361bdf: 2 High, 6 Medium, 4 Low)
+Moved here from the CRM review-fixes log by Eldon's #398 line-by-line review (item 34).
+- Merge of BPL-054: campaign now implements the marketing component when marketing is on (shared-concept rule).
+- H1: email out of 0.8.0 (no `channels.email`, no `email_campaign` concept); it moves to BPL-066 after DSC-025; the engine scheduler never sends.
+- H2: contract states a contact's STOP stays binding and a revoke may be the first record; the fix itself belongs in #394 (Q-703); #398 stays held behind #394.
+- M3, M4: campaign records draft-only; R3 release bound to frozen recipients, content hash and schedule; no assistant create, update or send tool (validator owed, BPL-060).
+- M5: Marketing validator entry marked contract text except `BP-MOD-005`; `filters` needs at least one entry.
+- M6: bpdiff: integration `connector` or `direction` change and integration removal are `compliance`; component swap `destructive`.
+- M7: `in` lists capped at 20 values (schema); identifier-field filters refused by BP-MOD-006.
+- M8: BPL-059 duties, BPL-061 and BPL-062 marketing scope.
+- Lows: `doubleOptIn` dropped; membership computed by code, `data_class` tagging; claims marked UNVERIFIED; BPL-055 row notes DSC-022 is `todo`.

@@ -674,3 +674,249 @@ def test_segment_presence_ops_carry_no_value_and_other_ops_need_one(flt):
     bp = example()
     bp["modules"]["marketing"]["segments"][0]["filters"][0] = flt
     assert "BP-SCHEMA-001" in validate(bp).codes()
+
+
+# --- #398 line-by-line review (Eldon), items 15, 53, 56, 57 ---
+
+def _messaging_integration(bp):
+    ref = bp["modules"]["marketing"]["channels"]["messaging"]["integration"]
+    return next(i for i in bp["integrations"] if i["id"] == ref)
+
+
+def test_marketing_messaging_instagram_is_blocked_until_q724():
+    """Item 3 and 9: msg.meta_instagram is out of x-messaging-connectors until DSC-022 Q-724 closes."""
+    bp = example()
+    _messaging_integration(bp)["connector"] = "msg.meta_instagram"
+    assert "BP-MOD-005" in codes(bp)
+
+
+def test_marketing_messaging_integration_must_send_out():
+    """Items 15 and 56: an inbound-only integration cannot carry a marketing send."""
+    bp = example()
+    _messaging_integration(bp)["direction"] = "in"
+    assert "BP-MOD-005" in codes(bp)
+
+
+@pytest.mark.parametrize("direction", ["out", "both"])
+def test_marketing_messaging_outbound_directions_pass(direction):
+    bp = example()
+    _messaging_integration(bp)["direction"] = direction
+    assert "BP-MOD-005" not in codes(bp)
+
+
+def test_marketing_messaging_enabled_without_integration_is_refused_by_the_rule_too():
+    """Item 56: the rule does not lean on the schema step for a missing integration."""
+    bp = example()
+    del bp["modules"]["marketing"]["channels"]["messaging"]["integration"]
+    assert "BP-MOD-005" in codes(bp)
+
+
+def _seg(bp, i):
+    return bp["modules"]["marketing"]["segments"][i]
+
+
+PHONE = "+966500000000"
+
+
+@pytest.mark.parametrize("name,edit", [
+    ("crm module removed", lambda bp: bp["modules"].pop("crm")),
+    ("audience concept unbound", lambda bp: bp["modules"]["crm"]["entities"].pop("contact")),
+    ("audience entity missing", lambda bp: bp["modules"]["crm"]["entities"].__setitem__("contact", "no_such_entity")),
+])
+def test_bp_mod_006_fails_closed_when_the_audience_does_not_resolve(name, edit):
+    """Items 53 and 57: an unresolved audience no longer skips the identifier check."""
+    bp = example()
+    _seg(bp, 0)["filters"][0] = {"field": "mobile", "op": "in", "value": [PHONE]}
+    edit(bp)
+    assert "BP-MOD-006" in codes(bp), name
+
+
+def test_bp_mod_006_fails_closed_when_the_field_is_not_declared():
+    bp = example()
+    _seg(bp, 0)["filters"][0] = {"field": "mobile_no", "op": "eq", "value": "x1"}
+    assert "BP-MOD-006" in codes(bp)
+
+
+@pytest.mark.parametrize("field", ["no_such_relation.mobile", "campaign.no_such_field"])
+def test_bp_mod_006_fails_closed_when_the_hop_does_not_resolve(field):
+    bp = example()
+    _seg(bp, 1)["filters"][0] = {"field": field, "op": "eq", "value": "x1"}
+    assert "BP-MOD-006" in codes(bp)
+
+
+def _lead_links_contact(bp, as_relation=False):
+    lead = entity(bp, "lead")
+    if as_relation:
+        lead.setdefault("relations", []).append(
+            {"id": "contact", "target": "contact", "cardinality": "one", "kind": "reference"})
+    else:
+        lead["fields"].append(dict(field("contact", "link"), target="contact"))
+
+
+@pytest.mark.parametrize("as_relation", [False, True])
+def test_bp_mod_006_follows_link_fields_and_relations(as_relation):
+    """Item 57: contact.mobile through a link field (or a relation) is an identifier field one hop away."""
+    bp = example()
+    _lead_links_contact(bp, as_relation)
+    _seg(bp, 1)["filters"][0] = {"field": "contact.mobile", "op": "eq", "value": "x1"}
+    assert "BP-MOD-006" in codes(bp)
+
+
+def test_bp_mod_006_link_field_with_a_missing_target_fails_closed():
+    bp = example()
+    entity(bp, "lead")["fields"].append(dict(field("contact", "link"), target="no_such_entity"))
+    _seg(bp, 1)["filters"][0] = {"field": "contact.full_name", "op": "eq", "value": "x1"}
+    assert "BP-MOD-006" in codes(bp)
+
+
+def test_bp_mod_006_presence_on_an_identifier_one_hop_away_passes():
+    bp = example()
+    _lead_links_contact(bp)
+    _seg(bp, 1)["filters"][0] = {"field": "contact.mobile", "op": "is_set"}
+    assert "BP-MOD-006" not in codes(bp)
+
+
+def test_bp_mod_006_plain_value_one_hop_away_passes():
+    bp = example()
+    _seg(bp, 1)["filters"][0] = {"field": "campaign.campaign_name", "op": "eq", "value": "spring_launch"}
+    assert "BP-MOD-006" not in codes(bp)
+
+
+@pytest.mark.parametrize("value", [
+    PHONE, "966500000000", "+966 50 123 4567", "(050) 123-4567", "050.123.4567", "a@example.com",
+    ["spring", PHONE], ["+9665000%05d" % n for n in range(20)],
+])
+def test_bp_mod_006_refuses_phone_or_email_literals_on_any_field(value):
+    """Items 24 and 57: a phone- or email-shaped literal is refused whatever the field type (closes the string gap)."""
+    bp = example()
+    _seg(bp, 1)["filters"][0] = {"field": "lead_name", "op": "in" if isinstance(value, list) else "eq", "value": value}
+    assert "BP-MOD-006" in codes(bp)
+
+
+def test_bp_mod_006_refuses_a_long_whole_number_on_a_non_numeric_field():
+    bp = example()
+    _seg(bp, 1)["filters"][0] = {"field": "lead_name", "op": "eq", "value": 500000000}
+    assert "BP-MOD-006" in codes(bp)
+
+
+@pytest.mark.parametrize("ftype,value", [("money", 99999999), ("decimal", 12500000.5), ("integer", 1234567),
+                                         ("decimal", 123456789.5)])
+def test_bp_mod_006_numbers_on_numeric_fields_pass(ftype, value):
+    """Real counts and amounts up to 8 whole digits, or with a fraction, stay allowed on numeric fields."""
+    bp = example()
+    entity(bp, "lead")["fields"].append(field("amount", ftype))
+    _seg(bp, 1)["filters"][0] = {"field": "amount", "op": "gte", "value": value}
+    assert "BP-MOD-006" not in codes(bp)
+
+
+@pytest.mark.parametrize("ftype,value", [("money", 500000000), ("integer", 501234567), ("decimal", 971501234.0),
+                                         ("integer", -501234567), ("money", 999999999)])
+def test_bp_mod_006_nine_digit_whole_numbers_on_numeric_fields_are_phone_literals(ftype, value):
+    """Fable finding on #398: a 9-digit whole number (a Gulf mobile without its country code, under the schema's 1e9
+    cap) is refused even on a numeric field. Design choice: a segment threshold of 100 million or more as a whole
+    number is not a real filter for a 10-100 staff company, so the numeric exemption stops at 8 whole digits."""
+    bp = example()
+    entity(bp, "lead")["fields"].append(field("amount", ftype))
+    _seg(bp, 1)["filters"][0] = {"field": "amount", "op": "gte", "value": value}
+    assert "BP-MOD-006" in codes(bp)
+
+
+@pytest.mark.parametrize("value", [
+    "٠٥٠١٢٣٤٥٦٧",  # Arabic-Indic 0501234567
+    "+٩٦٦٥٠١٢٣٤٥٦٧",  # Arabic-Indic +966501234567
+    "۰۵۰۱۲۳۴۵۶۷",  # Eastern Arabic-Indic 0501234567
+    "٠٥٠ ١٢٣ ٤٥٦٧",  # Arabic-Indic with spaces
+    "tel:+966501234567", "TEL:+966-50-123-4567", "tel:0501234567",
+    "050/123/4567", "+966/50/123/4567", "05/12/2026",  # slash dates are not ISO, so they fail closed too
+])
+def test_bp_mod_006_refuses_arabic_digit_tel_prefixed_and_slash_separated_phones(value):
+    """Fable finding on #398: Arabic-Indic and Eastern Arabic-Indic digits, a 'tel:' prefix and '/' separators do not
+    hide a phone literal. Any Unicode decimal digit counts as its ASCII digit."""
+    bp = example()
+    _seg(bp, 1)["filters"][0] = {"field": "lead_name", "op": "eq", "value": value}
+    assert "BP-MOD-006" in codes(bp)
+
+
+@pytest.mark.parametrize("value", [
+    "\u200f0501234567",  # right-to-left mark in front
+    "050\u200e1234567",  # left-to-right mark inside
+    "٠٥٠\u2013١٢٣\u2013٤٥٦٧",  # Arabic-Indic digits with en dashes
+    "050\u20121234567", "050\u2014123\u20144567", "+966\u200f-50-123-4567",
+    "\uff0b966501234567", "lead\uff20example.com", "lead\ufe6bexample.com", "966_50_123_4567",
+    "\uff08966\uff09\uff10\uff15\uff10\uff0e123\uff0f4567", "966,50,123,4567", "966*50*123*4567",
+])
+def test_bp_mod_006_direction_marks_and_any_dash_do_not_hide_a_phone(value):
+    """Eldon re-check on #398: Unicode format characters (Cf) are dropped and every dash (Pd) is a separator."""
+    bp = example()
+    _seg(bp, 1)["filters"][0] = {"field": "lead_name", "op": "eq", "value": value}
+    assert "BP-MOD-006" in codes(bp)
+
+
+@pytest.mark.parametrize("ftype,value", [
+    ("date", "5512-34-56"), ("date", "0501-23-45"), ("date", "2026-13-01"), ("date", "2026-02-30"),
+    ("date", "1066-05-12"), ("date", "2999-05-12"), ("datetime", "5512-34-56T09:30:00Z"),
+    ("datetime", "2026-01-01T25:30:00Z"), ("string", "0501-23-4567"),
+    ("string", "2026-01-01"), ("text", "1990-05-12"), ("integer", "2026-01-01"),
+])
+def test_bp_mod_006_date_exemption_needs_a_real_date_on_a_date_field(ftype, value):
+    """#398 item 57 re-check: the ISO date exemption holds only on a date or datetime field and only for a real
+    calendar date (strict YYYY-MM-DD, year 1900 to 2100, valid month and day, valid time and offset), so a phone
+    number written in date shape is refused, and on any other field type a date-shaped literal is a phone literal."""
+    bp = example()
+    entity(bp, "lead")["fields"].append(field("created_on", ftype))
+    _seg(bp, 1)["filters"][0] = {"field": "created_on", "op": "gt", "value": value}
+    assert "BP-MOD-006" in codes(bp)
+
+
+@pytest.mark.parametrize("value", ["spring", "2026", 1234567, True, ["spring", "summer"]])
+def test_bp_mod_006_short_plain_literals_pass(value):
+    bp = example()
+    _seg(bp, 1)["filters"][0] = {"field": "lead_name", "op": "in" if isinstance(value, list) else "eq", "value": value}
+    assert "BP-MOD-006" not in codes(bp)
+
+
+def test_bp_mod_006_presence_on_an_undeclared_field_carries_no_data_and_passes():
+    """Deliberate: a presence test has no value, so an engine field the Blueprint may not declare (BP-MOD-001) can
+    still be tested for presence."""
+    bp = example()
+    _seg(bp, 1)["filters"][0] = {"field": "company", "op": "is_set"}
+    assert "BP-MOD-006" not in codes(bp)
+
+
+@pytest.mark.parametrize("ftype,value", [("date", "2026-01-01"), ("datetime", "2026-01-01T09:30:00Z"),
+                                         ("datetime", "2026-01-01 09:30"),
+                                         ("date", "2024-02-29"), ("date", "1900-01-01"), ("date", "2100-12-31"),
+                                         ("datetime", "2026-12-05T23:59:59.5+03:00")])
+def test_bp_mod_006_iso_dates_are_not_phone_numbers(ftype, value):
+    """Advisor check on the line-by-line fix: removing separators must not turn an ISO date into a phone number."""
+    bp = example()
+    entity(bp, "lead")["fields"].append(field("created_on", ftype))
+    _seg(bp, 1)["filters"][0] = {"field": "created_on", "op": "gt", "value": value}
+    assert "BP-MOD-006" not in codes(bp)
+
+
+@pytest.mark.parametrize("value", [
+    "050−1234567", "050−123−4567",  # U+2212 minus sign (category Sm, not a dash)
+    "050~1234567", "050:1234567", "050#1234567", "050;1234567", "050|1234567", "050=1234567", "050'1234567",
+    "050・1234567", "050•1234567", "050·1234567", "050⋅1234567",  # middle dots and bullets
+    "050 ext 1234567", "050 ext. 1234567", "0501234567 x", "phone 050 1234567", "+966 (0) 50 123 4567 ext",
+    "1234567890123456", "+966 50 123 4567 0000", "+966501234567,+966501234568",  # no upper bound on digits
+    "፩፪፫፬፭፮፯፰",  # Ethiopic digits (unicodedata digit but not decimal)
+])
+def test_bp_mod_006_any_non_digit_character_is_a_separator(value):
+    """Eldon re-check on #398: a separator list cannot be complete, so every non-digit character is dropped and the
+    digits are counted (fail closed)."""
+    bp = example()
+    _seg(bp, 1)["filters"][0] = {"field": "lead_name", "op": "eq", "value": value}
+    assert "BP-MOD-006" in codes(bp)
+
+
+@pytest.mark.parametrize("value", [
+    "spring_launch", "Riyadh branch 2", "VIP 100", "ID 1234567", "A-1234-B", "1234567", "10 20 30 4",
+    "Q4 2026", "", "+966",
+])
+def test_bp_mod_006_short_numbers_and_prose_with_few_digits_pass(value):
+    """Strings with fewer than 8 digits are not phone-shaped and stay allowed."""
+    bp = example()
+    _seg(bp, 1)["filters"][0] = {"field": "lead_name", "op": "eq", "value": value}
+    assert "BP-MOD-006" not in codes(bp)

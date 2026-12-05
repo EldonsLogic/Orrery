@@ -263,8 +263,8 @@
       "entities": { "campaign": "campaign", "messaging_campaign": "messaging_campaign", "email_campaign": "email_campaign" },
       "roles": { "manage": ["owner"] },
       "segments": [
-        { "id": "contacts_with_mobile", "audience": "contact", "filters": [{ "field": "mobile", "op": "is_set" }], "labels": { "ar": "جهات لديها جوال", "en": "Contacts with a mobile" } },
-        { "id": "campaign_leads", "audience": "lead", "filters": [{ "field": "campaign", "op": "is_set" }], "visibleToRoles": ["owner"], "labels": { "ar": "عملاء محتملون من حملات", "en": "Leads from campaigns" } }
+        { "id": "contacts_with_mobile", "audience": "contact", "filters": [{ "field": "mobile", "op": "is_set" }], "visibleToRoles": ["owner"], "labels": { "ar": "جهات لديها جوال", "en": "Contacts with a mobile" } },
+        { "id": "campaign_leads", "audience": "lead", "filters": [{ "field": "campaign", "op": "is_set" }, { "field": "campaign.campaign_name", "op": "neq", "value": "internal_test" }], "visibleToRoles": ["owner"], "labels": { "ar": "عملاء محتملون من حملات", "en": "Leads from campaigns" } }
       ],
       "consent": { "optInRequired": true, "unsubscribeRoute": true },
       "channels": {

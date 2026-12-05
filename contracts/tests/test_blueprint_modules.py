@@ -170,17 +170,25 @@ def test_example_messaging_integration_uses_a_dsc022_connector():
     """#398 review: channels.messaging.integration names an integration on a DSC-022 connector id."""
     bp = load("blueprint-modules-minimal.json")
     allowed = set(SCHEMA["x-messaging-connectors"])
-    assert allowed == {"msg.meta_whatsapp", "msg.meta_instagram", "msg.meta_messenger", "msg.sms"}
+    # msg.meta_instagram is held back until DSC-022 Q-724 closes (#398 line-by-line items 3 and 9). Once #394 is on
+    # main, a follow-up test asserts this list equals the DSC-022 messaging connector ids (PR #398 follow-ups).
+    assert allowed == {"msg.meta_whatsapp", "msg.meta_messenger", "msg.sms"}
+    assert "msg.meta_instagram" not in allowed
     ref = bp["modules"]["marketing"]["channels"]["messaging"]["integration"]
     assert next(i for i in bp["integrations"] if i["id"] == ref)["connector"] in allowed
 
 
-def test_marketing_consent_text_matches_dsc022():
-    """#398 review: consent per contact, channel, country and purpose marketing; R3 human sends; no consent from imports."""
+def test_marketing_consent_text_is_stated():
+    """#398 review: consent per contact, channel, country and purpose marketing; R3 human sends; no consent from imports.
+    This checks our own text only (#398 line-by-line item 25); a test reading contracts/connector-messaging.md for
+    MSG-005 and the section 6 key list follows once #394 is on main."""
     section = DOC[DOC.index("## Module `marketing`"):DOC.index("## Changelog")]
     for phrase in ("contact, channel, country and purpose `marketing`", "MSG-005", "R3", "`origin: human`", "`approvalId`",
                    "never agent-creatable", "without a `contactRef` are skipped", "never create consent",
-                   "empty `visibleToRoles` means nobody"):
+                   "empty `visibleToRoles` means nobody", "`visibleToRoles` is required",
+                   "`crm.campaign` must be rebound to the CRM component in the same change",
+                   "fails closed when the audience, relation or field does not resolve",
+                   "`msg.meta_instagram` is blocked for marketing until DSC-022 Q-724 closes"):
         assert phrase in section, phrase
 
 
@@ -220,17 +228,18 @@ def test_rigid_field_names_are_snake_case_in_known_categories():
 FIXTURE_REGISTRY = C.parent / "services" / "blueprint" / "fixtures" / "registry"
 
 
-def _capabilities(component_id, bp=None):
-    """Fixture manifest capabilities, plus <module>.<concept> for every concept of a module this component implements
-    in `bp` (the contract makes the module component provide them; module components have no fixture manifest)."""
+def _capabilities(component_id):
+    """Fixture manifest capabilities only, an independent source (#398 line-by-line item 26)."""
     f = FIXTURE_REGISTRY / f"{component_id}.json"
-    caps = set()
-    if f.exists():
-        caps = {p["capability"] for p in json.loads(f.read_text(encoding="utf-8"))["provides"]}
-    for key, mod in (bp or {}).get("modules", {}).items():
-        if mod.get("component") == component_id:
-            caps |= {f"{key}.{c}" for c in SCHEMA["$defs"][f"{key}Module"]["properties"]["entities"]["properties"]}
-    return caps
+    if not f.exists():
+        return set()
+    return {p["capability"] for p in json.loads(f.read_text(encoding="utf-8"))["provides"]}
+
+
+def test_marketing_component_fixture_provides_its_concepts():
+    """#398 line-by-line item 26: the marketing component's fixture manifest provides every marketing concept."""
+    concepts = SCHEMA["$defs"]["marketingModule"]["properties"]["entities"]["properties"]
+    assert {f"marketing.{c}" for c in concepts} <= _capabilities("marketing.core")
 
 
 def test_shared_concepts_are_declared_and_documented():
@@ -255,7 +264,7 @@ def test_example_concept_bindings_follow_the_shared_concept_rule():
         for concept, eid in mod["entities"].items():
             impl = {b["component"] for b in ents[eid].get("components", []) if b["mode"] == "implements"}
             via_module = mod["component"] in impl
-            via_shared = any(set(shared.get(f"{key}.{concept}", [])) & _capabilities(c, bp) for c in impl)
+            via_shared = any(set(shared.get(f"{key}.{concept}", [])) & _capabilities(c) for c in impl)
             assert via_module or via_shared, (key, concept, eid, impl)
             assert not (via_module and via_shared), ("one implementer per concept", concept)
     customer = ents[bp["modules"]["crm"]["entities"]["customer"]]
@@ -422,4 +431,24 @@ def test_subcontracting_receipt_role_grant_is_the_human_floor():
     assert {"submit", "cancel"} <= set(grant["actions"])
     plan = (C.parent / "docs" / "PLAN.md").read_text(encoding="utf-8")
     row = next(l for l in plan.splitlines() if l.startswith("| BPL-060 |"))
-    assert "CRM, projects and manufacturing modules" in row and "`subcontracting_receipt`" in row
+    assert "CRM, projects, manufacturing and marketing modules" in row and "`subcontracting_receipt`" in row
+
+
+def test_subcontracting_receipt_role_grant_is_not_the_whole_posting_policy():
+    """#397 partner review 2026-12-05 Medium: the role grant only authorizes initiation. Submit is R2 (approval
+    above a tenant limit) and cancelling a posted receipt is R4 (second eligible human, step-up) in the
+    action-policy table; doc, schema rule and BPL-058 must say so."""
+    rule = next(r for r in SCHEMA["x-validator-rules"] if r.startswith("Manufacturing ("))
+    line = next(l for l in DOC.splitlines() if l.startswith("- **Subcontracting Receipt"))
+    plan = (C.parent / "docs" / "PLAN.md").read_text(encoding="utf-8")
+    bpl058 = next(l for l in plan.splitlines() if l.startswith("| BPL-058 |"))
+    for text in (rule, line, bpl058):
+        assert "R2" in text and "R4" in text and "action-policy table" in text
+        assert "second" in text and "step-up" in text
+
+
+def test_rigid_fields_description_says_manufacturing_types_are_in_the_file():
+    """#397 re-check: the manufacturing record types are in engine-rigid-fields.json on this PR."""
+    rigid = json.loads((C / "engine-rigid-fields.json").read_text(encoding="utf-8"))
+    assert "live in the manufacturing Blueprint PR" not in rigid["description"]
+    assert "manufacturing BPL-058" in rigid["description"]

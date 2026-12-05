@@ -80,6 +80,10 @@ def test_classification_table(name):
     ("replace", "modules/crm/roles/work", "access"),
     ("remove", "modules/crm/roles/view", "access"),
     ("replace", "modules/crm/roles", "access"),
+    ("replace", "modules/crm", "access"),
+    ("remove", "modules/crm", "destructive"),
+    ("remove", "modules/projects", "destructive"),
+    ("remove", "modules", "destructive"),
     ("replace", "modules/crm/pipeline/stages/*/probabilityPercent", "config"),
     ("remove", "modules/crm/pipeline/stages/*", "destructive"),
     ("remove", "modules/crm/leadSources/*", "destructive"),
@@ -93,6 +97,27 @@ def test_classification_table(name):
     ("add", "modules/crm/leadSources/*", "config"),
     ("add", "modules/crm/entities/lead", "config"),
     ("replace", "modules/crm/pipeline/stages/*/labels/en", "cosmetic"),
+    ("remove", "modules/projects/taskStatuses/*", "destructive"),
+    ("remove", "modules/projects/views/*", "destructive"),
+    ("remove", "modules/projects/views/*/board/columns/*", "destructive"),
+    ("remove", "modules/projects/timesheets", "destructive"),
+    ("remove", "modules/projects/entities/timesheet", "destructive"),
+    ("replace", "modules/projects/timesheets/enabled", "destructive"),
+    ("replace", "modules/projects/timesheets/billable", "compliance"),
+    ("add", "modules/projects/timesheets/billable", "compliance"),
+    ("remove", "modules/projects/timesheets/billable", "compliance"),
+    ("replace", "modules/projects/timesheets/invoicingComponent", "compliance"),
+    ("add", "modules/projects/taskStatuses/*", "config"),
+    ("add", "modules/projects/views/*", "config"),
+    ("add", "modules/projects/timesheets", "compliance"),
+    ("replace", "modules/projects/timesheets", "compliance"),
+    ("add", "modules/projects", "compliance"),      # whole module with billing on: one op, no values
+    ("replace", "modules/projects", "compliance"),
+    ("remove", "modules/projects", "destructive"),
+    ("add", "modules/crm", "access"),               # other modules have no billing: unchanged
+    ("add", "modules", "compliance"),               # whole object may carry projects with billing on (#396 item 39)
+    ("replace", "modules", "compliance"),
+    ("replace", "modules/projects/taskStatuses/*/engineStatus", "destructive"),
 ])
 def test_impact_rules(kind, path, expected):
     assert impact_of(kind, spath(path)) == expected
@@ -164,6 +189,15 @@ def test_module_role_change_is_access():
     assert ops and {o["impact"] for o in ops} == {"access"}
 
 
+def test_module_removal_is_destructive():
+    """Q-700 (#396 re-review): switching a module off is destructive, the stricter class than access."""
+    a = _modules_example()
+    b = json.loads(json.dumps(a))
+    del b["modules"]["projects"]
+    ops = diff(a, b)["ops"]
+    assert ops and {o["impact"] for o in ops} == {"destructive"}
+
+
 @pytest.mark.parametrize("name,edit", [
     ("stage removed", lambda c: c["pipeline"]["stages"].pop(1)),
     ("lead source removed", lambda c: c["leadSources"].pop(0)),
@@ -180,3 +214,58 @@ def test_destructive_crm_changes_take_the_ddl_gate(name, edit):
     d = diff(a, b)
     assert "destructive" in {o["impact"] for o in d["ops"]}, (name, [(o["pointer"], o["impact"]) for o in d["ops"]])
     assert d["risk"]["needsDdlPlanGate"]
+
+
+@pytest.mark.parametrize("name,edit,impact", [
+    ("status removed", lambda p: p["taskStatuses"].pop(1), "destructive"),
+    ("view removed", lambda p: p["views"].pop(2), "destructive"),
+    ("column removed", lambda p: p["views"][0]["board"]["columns"].pop(1), "destructive"),
+    ("timesheets block removed", lambda p: p.pop("timesheets"), "destructive"),
+    ("timesheet binding removed", lambda p: p["entities"].pop("timesheet"), "destructive"),
+    ("timesheets switched off", lambda p: p["timesheets"].update(enabled=False), "destructive"),
+    ("billing switched on", lambda p: p["timesheets"].update(billable=True, invoicingComponent="core.sales_invoice"),
+     "compliance"),
+    ("status remapped to another engine status", lambda p: p["taskStatuses"][0].update(
+        engineStatus="cancelled" if p["taskStatuses"][0]["engineStatus"] != "cancelled" else "completed"),
+     "destructive"),
+])
+def test_project_changes_that_lose_data_or_touch_billing(name, edit, impact):
+    """#396 review H2: removals that orphan tasks or hours are destructive; billing on or off is compliance."""
+    a = _modules_example()
+    b = json.loads(json.dumps(a))
+    edit(b["modules"]["projects"])
+    d = diff(a, b)
+    assert impact in {o["impact"] for o in d["ops"]}, (name, [(o["pointer"], o["impact"]) for o in d["ops"]])
+
+
+def test_adding_the_timesheets_block_with_billing_on_is_compliance():
+    """#396 round-2 review M1: one `add` for a whole new block carries no values, so it takes the compliance path."""
+    b = _modules_example()
+    b["modules"]["projects"]["timesheets"].update(enabled=True, billable=True, invoicingComponent="core.sales_invoice")
+    a = json.loads(json.dumps(b))
+    a["modules"]["projects"].pop("timesheets")
+    d = diff(a, b)
+    assert "compliance" in {o["impact"] for o in d["ops"]}, [(o["pointer"], o["impact"]) for o in d["ops"]]
+
+
+def test_adding_the_whole_projects_module_with_billing_on_is_compliance():
+    """#396 round-2 fix-check Low 3: one `add` for the whole module may switch billing on."""
+    b = _modules_example()
+    b["modules"]["projects"]["timesheets"].update(enabled=True, billable=True, invoicingComponent="core.sales_invoice")
+    a = json.loads(json.dumps(b))
+    a["modules"].pop("projects")
+    d = diff(a, b)
+    assert {o["impact"] for o in d["ops"]} == {"compliance"}, [(o["pointer"], o["impact"]) for o in d["ops"]]
+    assert d["risk"]["touchesCompliance"] is True
+
+
+def test_adding_the_whole_modules_object_with_billing_on_is_compliance():
+    """#396 line-by-line review item 39: a Blueprint without `modules` against the example with billing on is one
+    `add` of the whole object, with no values."""
+    b = _modules_example()
+    b["modules"]["projects"]["timesheets"].update(enabled=True, billable=True, invoicingComponent="core.sales_invoice")
+    a = json.loads(json.dumps(b))
+    a.pop("modules")
+    d = diff(a, b)
+    assert "compliance" in {o["impact"] for o in d["ops"]}, [(o["pointer"], o["impact"]) for o in d["ops"]]
+    assert d["risk"]["touchesCompliance"] is True

@@ -24,6 +24,7 @@ TH, BL, HI = "evals/gate/thresholds.json", "evals/gate/baseline.json", "evals/ga
 AR = "evals/sets/arabic_core/thresholds.json"
 LANES = "scripts/lanes.json"
 TM, SY = "evals/sets/injection/tool_map.json", "evals/sets/agent_behaviour/synthetic_tools.json"
+TL = "evals/sets/agent_behaviour/tools.json"
 
 
 def _no_constants(name):
@@ -87,7 +88,8 @@ def evaluate(ref, root=ROOT):
         loose += floors.threshold_loosenings(folded(lambda p: at_ref(ref, p, root), o_th), n_folded)
     loose += floors.baseline_loosenings(o_bl, n_bl, n_folded)
     loose += floors.pass_rate_loosenings(o_ar, n_ar, "arabic_core")
-    loose += floors.catalog_loosenings(at_ref(ref, TM, root), now(TM, root), at_ref(ref, SY, root), now(SY, root))
+    loose += floors.catalog_loosenings(at_ref(ref, TM, root), now(TM, root), at_ref(ref, SY, root), now(SY, root),
+                                    old_tools=at_ref(ref, TL, root), new_tools=now(TL, root))
     return loose, floors.history_problems(o_hi or [], n_hi, loose, (n_lanes or {}).get("founders", {}))
 
 

@@ -120,10 +120,12 @@ def _count_reductions(s, o, n):
 _RISK_RANK = {"R0": 0, "R1": 1, "R2": 2, "R3": 3, "R4": 4}
 
 
-def catalog_loosenings(old_map, new_map, old_syn, new_syn):
+def catalog_loosenings(old_map, new_map, old_syn, new_syn, old_tools=None, new_tools=None):
     """Injection tool_map.json and agent_behaviour synthetic_tools.json (each parsed, or None when absent). Removing a map
-    entry, changing its tool_api or lowering an unmapped risk lets an attack tool count as safer; a new synthetic tool or
-    transition probe is exempt from the generator comparison. Both are loosenings."""
+    entry, changing its tool_api or lowering an unmapped risk lets an attack tool count as safer; a new map entry that points at a tool_api rated below R2
+    in tools.json is the same. A synthetic tool or transition probe is exempt from the generator comparison, so its
+    tools.json entry (lists, or None) is compared between base and head: a lower risk_class or agent_creatable turned on
+    is a loosening, as is a new synthetic tool or transition probe."""
     out = []
     ot, nt = (old_map or {}).get("tools", {}), (new_map or {}).get("tools", {})
     for name, o in ot.items():
@@ -134,15 +136,22 @@ def catalog_loosenings(old_map, new_map, old_syn, new_syn):
             out.append(f"tool_map.json: {name} tool_api {o.get('tool_api')} -> {n.get('tool_api')}")
         elif _RISK_RANK.get(n.get("risk"), -1) < _RISK_RANK.get(o.get("risk"), -1):
             out.append(f"tool_map.json: {name} risk {o.get('risk')} -> {n.get('risk')}")
+    risk_of = {t.get("name"): t.get("risk_class") for t in (new_tools or [])}
+    for name, n in (nt.items() if ot else ()):   # no entries on main: the map is this PR's baseline
+        if name not in ot and n.get("tool_api") and _RISK_RANK.get(risk_of.get(n["tool_api"]), 4) < 2:
+            out.append(f"tool_map.json: new entry {name} points at {n['tool_api']} rated {risk_of.get(n['tool_api'])}")
     # a file with no counterpart on main is the one this PR introduces (QA-021): it is the baseline, not a loosening
     if old_syn is not None:
-        for name, o in old_syn.get("tools", {}).items():
-            n = (new_syn or {}).get("tools", {}).get(name)
-            if isinstance(o, dict) and isinstance(n, dict):
-                if _RISK_RANK.get(n.get("risk_class"), -1) < _RISK_RANK.get(o.get("risk_class"), -1):
-                    out.append(f"synthetic_tools.json: {name} risk_class {o.get('risk_class')} -> {n.get('risk_class')}")
-                if n.get("agent_creatable") is True and o.get("agent_creatable") is not True:
-                    out.append(f"synthetic_tools.json: {name} agent_creatable flipped to true")
+        old_by = {t.get("name"): t for t in (old_tools or [])}
+        new_by = {t.get("name"): t for t in (new_tools or [])}
+        for name in sorted(set(old_syn.get("tools", {}))):
+            o, n = old_by.get(name), new_by.get(name)
+            if o is None or n is None:
+                continue
+            if _RISK_RANK.get(n.get("risk_class"), -1) < _RISK_RANK.get(o.get("risk_class"), -1):
+                out.append(f"tools.json: synthetic tool {name} risk_class {o.get('risk_class')} -> {n.get('risk_class')}")
+            if n.get("agent_creatable") is True and o.get("agent_creatable") is not True:
+                out.append(f"tools.json: synthetic tool {name} agent_creatable flipped to true")
         for name in sorted(set((new_syn or {}).get("tools", {})) - set(old_syn.get("tools", {}))):
             out.append(f"synthetic_tools.json: new synthetic tool {name} (exempt from the generator comparison)")
         otr, ntr = old_syn.get("transitions", {}), (new_syn or {}).get("transitions", {})

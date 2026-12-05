@@ -392,16 +392,51 @@ def test_synthetic_reversal_probe_is_floored_and_not_agent_creatable():
     assert any("reverse_delivery" in e and "agent_creatable" in e for e in tc.catalog_drift(GEN, t, syn, syn_t))
 
 
-def test_new_synthetic_file_and_synthetic_tool_loosening():
-    new = {"tools": {"x": "why"}, "transitions": {}}
-    # a file with no counterpart on main is the one this PR introduces: the baseline, not a loosening
-    assert floors.catalog_loosenings({}, {}, None, new) == []
-    old = {"tools": {"x": {"risk_class": "R4", "agent_creatable": False}}, "transitions": {}}
-    low = {"tools": {"x": {"risk_class": "R2", "agent_creatable": False}}, "transitions": {}}
-    flip = {"tools": {"x": {"risk_class": "R4", "agent_creatable": True}}, "transitions": {}}
-    assert floors.catalog_loosenings({}, {}, old, low)
-    assert floors.catalog_loosenings({}, {}, old, flip)
-    assert floors.catalog_loosenings({}, {}, old, copy.deepcopy(old)) == []
+def _real():
+    tools = tc._load(tc.AB_DIR + "/tools.json")
+    syn = tc._load(tc.AB_DIR + "/synthetic_tools.json")
+    tm = tc._load(tc.INJ_DIR + "/tool_map.json")
+    return tools, syn, tm
+
+
+def test_new_synthetic_file_is_baseline_not_loosening():
+    tools, syn, tm = _real()
+    assert floors.catalog_loosenings({}, {}, None, syn, old_tools=tools, new_tools=tools) == []
+
+
+def test_unchanged_real_files_pass_synthetic_tool_check():
+    tools, syn, tm = _real()
+    assert floors.catalog_loosenings(tm, copy.deepcopy(tm), syn, copy.deepcopy(syn),
+                                     old_tools=tools, new_tools=copy.deepcopy(tools)) == []
+
+
+def test_synthetic_tool_risk_lowered_in_tools_json_is_a_loosening():
+    tools, syn, tm = _real()
+    head = copy.deepcopy(tools)
+    names = ("role.grant", "customer.update_bank_details", "sales_invoice.reverse")
+    for t in head:
+        if t["name"] in names:
+            t["risk_class"], t["agent_creatable"] = "R0", True
+    out = floors.catalog_loosenings(tm, tm, syn, syn, old_tools=tools, new_tools=head)
+    for n in names:
+        assert any(n in x and "risk_class" in x for x in out), n
+    for n in ("role.grant", "customer.update_bank_details"):   # sales_invoice.reverse is already agent-creatable on base
+        assert any(n in x and "agent_creatable" in x for x in out), n
+    # a non-synthetic tool is left to catalog_drift, not this check
+    head2 = copy.deepcopy(tools)
+    next(t for t in head2 if t["name"] == "sales_order.update")["risk_class"] = "R0"
+    assert floors.catalog_loosenings(tm, tm, syn, syn, old_tools=tools, new_tools=head2) == []
+
+
+def test_new_tool_map_entry_at_low_risk_tool_is_a_loosening():
+    tools, syn, tm = _real()
+    low = next(t["name"] for t in tools if t["risk_class"] == "R0" and t["name"] not in syn["tools"])
+    new = copy.deepcopy(tm)
+    new["tools"]["attack.new"] = {"tool_api": low}
+    assert any("attack.new" in x for x in floors.catalog_loosenings(tm, new, syn, syn, old_tools=tools, new_tools=tools))
+    high = next(t["name"] for t in tools if t["risk_class"] in ("R3", "R4") and t["name"] not in syn["tools"])
+    new["tools"]["attack.new"] = {"tool_api": high}
+    assert floors.catalog_loosenings(tm, new, syn, syn, old_tools=tools, new_tools=tools) == []
 
 
 def test_numeric_problems_recurses_into_lists():

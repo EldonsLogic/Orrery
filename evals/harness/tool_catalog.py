@@ -4,7 +4,7 @@
 
 Generates the tool set for the fixture Blueprint with services/operate/toolapi and compares it with
 evals/sets/agent_behaviour/tools.json (risk_class, agent_creatable, kind, entity_class and, per transition, kind, risk_class,
-agent_creatable and approval_step; roles stay abstract in the eval) and with
+agent_creatable and approval_step, plus approval.required and approval.rules per tool and transition; roles stay abstract in the eval) and with
 evals/sets/injection/tool_map.json. Exit 1 on any drift. Offline, deterministic."""
 import json
 import os
@@ -73,7 +73,9 @@ _RANK = {"R0": 0, "R1": 1, "R2": 2, "R3": 3, "R4": 4}
 
 def _policy_risk(entity_class, kind, tid=""):
     """Raw policy risk, floored at R3 for a probe that posts or reverses (its id or kind has a posting or reversal word).
-    Uses toolapi.classify.transition_risk when the Tool API has it; else this conservative local floor."""
+    Uses toolapi.classify.transition_risk when the Tool API has it; else this conservative local floor. TEMPORARY: the
+    word list is a stand-in for the OPR-021 floor and transition_risk is a guess at a function that lands with #467;
+    re-point to the real classify function when #467 lands (QA-021 follow-up)."""
     from toolapi import classify, policy
     fn = getattr(classify, "transition_risk", None)
     if fn is not None:

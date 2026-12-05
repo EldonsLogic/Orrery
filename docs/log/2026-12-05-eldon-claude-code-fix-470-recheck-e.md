@@ -28,4 +28,4 @@ Eldon's re-check of #470: stray WEB-028 font files removed, folded() refuses pat
 Unknown or approximate, if known.
 
 ## Next step
-What the next session should pick up, with plan IDs.
+QA-021: re-point to the real classify function when #467 lands. `_policy_risk` in evals/harness/tool_catalog.py uses a local posting-word list as a stand-in for the OPR-021 floor and guesses at `classify.transition_risk`, which is not on this branch. Round 3 also compares tools.json entries of synthetic tools in the floor check.

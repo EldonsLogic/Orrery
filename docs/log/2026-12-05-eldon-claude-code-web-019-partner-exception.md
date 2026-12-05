@@ -19,3 +19,6 @@ Unknown.
 
 ## Next step
 Partner's coordinator adds the open-questions entry.
+
+## Review fixes (2026-12-05)
+Added the removal or scoping of the blanket noindex header in `web/app/vercel.json` to the WEB-044 plan row. Open for Eldon: whether the design-system pages should ship in production builds or only in previews (recommend preview-only, gate the copy on `VERCEL_ENV !== 'production'`, once the app has a real production deployment; until then the whole project is noindex).

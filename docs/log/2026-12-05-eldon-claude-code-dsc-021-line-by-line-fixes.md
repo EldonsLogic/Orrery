@@ -27,3 +27,4 @@ Unknown.
 
 ## Next step
 Partner review of #393 and acceptance of ADR-0077; DSC-023 builds from the contract.
+- Advisor GO; fingerprint HMAC input encoding fixed, KMS key inventory row added to DSC-023 acceptance.

@@ -34,14 +34,15 @@ Rules that follow:
 
 ## 4. Services and connectors
 ```
- web/app screens ──> services (Blueprint, Operate, storefront, payroll) ──> business-operations contract ──> adapter ──> engine (+ HRMS)
+ web/app screens ──> services (Blueprint, Operate, storefront, payroll) ──> business-operations contract (writes and HRMS reads) ──> engine (+ HRMS)
                                   │
+                                  ├──> engine adapter (configuration only) ──> engine
                                   └──> connectors/  (payments, messaging, SMS, email, shipping, UAE e-invoice provider, Egypt signing bridge, POS import)
 ```
 - **Connectors** are one contract plus a small adapter per provider, with credentials per tenant; inbound content is untrusted (principle 7). Contracts exist or are in flight: payments (DSC-021, ADR-0077, PR #393), messaging and SMS (DSC-022, ADR-0078, PR #394), email (DSC-025, ADR-0081, PR #409). Those ADRs are not in the tree until their PRs merge.
 - **Storefront** (ADR-0076 item 24): our own service on its own instance. Store traffic never reaches the tenant's engine; only real orders touch the books. Invoices and VAT come from the engine and the e-invoicing path, never from shop code.
 - **POS** (item 25): a connector to an existing vendor; receipts the vendor issued are imported as already reported. For Egypt the vendor must be on ETA's approved list (not located, UNVERIFIED) and be the named e-receipt issuer.
-- **Payroll service** (item 8): needs HRMS employee records and writes the payroll journal through the business-operations contract. **How it reads those records is open** (section 8): the adapter is configuration-only and has no read operation, and ADR-0076 item 8 and ADR-0080 say "through the adapter". Statutory rates, bands and file formats are effective-dated configuration in the country packs.
+- **Payroll service** (item 8): needs HRMS employee records and writes the payroll journal through the business-operations contract. It reads them through a **read operation in the business-operations contract** (Eldon's decision, Q-743 option (a), 2026-12-04), not through the adapter, which stays configuration-only. ADR-0076 item 8 and ADR-0080 still say "through the adapter" (Proposed); GOV-091 corrects them. Statutory rates, bands and file formats are effective-dated configuration in the country packs.
 - **Import boundary** (item 9, ADR-0080): `services/` and anything outside the engine process never imports `frappe`, `erpnext` or `hrms`. `apps/engine/` is thin (hooks, fixtures, wiring, guards, no business logic). A CI licence check (QA-031, PR #435) enforces the licence list.
 
 ## 5. Egypt e-invoice signing bridge (ADR-0076 item 10)
@@ -59,12 +60,12 @@ The only part we ship to a customer's machine, so it is an **architecture item w
 
 ## 7. Order of work (ADR-0076 items 4, 17 and 18)
 - The signed **capability matrix** (module by market: commit, proof pending, excluded in writing) is the single source of truth. A build row starts only when its cell is signed as commit or proof pending and, for rows that write to the engine, M1's exit is recorded (runtime proven: BPL-027, 032, 033, 046, ERP-028). Until then the row stays `blocked` (item 18).
-- Egypt and Qatar finish first. Saudi Arabia and the UAE are phase-one rows one notch behind, market-release criteria (GOV-088, ADR-0076 items 2 and 3) that do not block G1 to G3 for Egypt and Qatar. Until a market's cell is signed, the written exclusion of Saudi Arabia and the UAE from the sold scope stands.
+- Egypt and Qatar finish first. Saudi Arabia and the UAE are phase-one rows one notch behind, market-release criteria (GOV-088, ADR-0076 items 2 and 3) that do not block G1 to G3 for Egypt and Qatar. Two different conditions: a signed cell is the check that **starts a build** for that market; selling in it needs that market's recorded **release criteria** to pass (ADR-0076 item 2). Until those pass, the written exclusion of Saudi Arabia and the UAE from the sold scope stands, whatever the state of the cell.
 - Rigid-zone tracks (payroll, tax) are built last; their outside validation starts in M0.
 
 ## 8. Not decided here
 - The business-operations contract (PLAN GOV-086) and the record-owner table with its reconciliation job (GOV-087) are todo until ADR-0076 is accepted.
 - Egypt signing route, ETA e-receipt treatment for online stores and SaaS issuing, and the PDPC licence route are open questions with outside answers (Q-740 to Q-742 in [../open-questions.md](../open-questions.md)).
-- Q-720 (risk class for message sends) and Q-722 (built-in entity list and adapter check order) stay with the partner; they are recorded in his session log (2026-11-26 G1 sprint), not yet in [open-questions.md](../open-questions.md).
-- **Read path for HRMS records (Q-743).** Options: (a) a read operation in the business-operations contract, which ADR-0076 item 6 already allows as a batch read where profiling shows a need; (b) a read operation added to the adapter, widening it; (c) the payroll service reads the engine directly (breaks the import and one-door rules). Recommended: (a). ADR-0076 item 8 and ADR-0080 say "through the adapter" and need the same correction when this is decided.
+- Q-720 (risk class for message sends) and Q-722 (built-in entity list and adapter check order) stay with the partner; neither is in [open-questions.md](../open-questions.md). Q-720 appears in the partner's [2026-11-26 G1 sprint log](../log/2026-11-26-partner-claude-code-partner-g1-sprint.md); no file in this tree names Q-722, so its text is UNVERIFIED here (ask the partner to add both to open-questions).
+- **Decided, wording follow-up open (Q-743).** The payroll service reads HRMS employee records through a read operation in the business-operations contract (option (a); ADR-0076 item 6 already allows batch reads where profiling shows a need). Rejected: widening the adapter, and a direct engine read. ADR-0076 item 8 and ADR-0080 still say "through the adapter"; GOV-091 corrects both (they are Proposed and merged, so an edit or a superseding ADR once Accepted). The contract's read operation is designed in GOV-086.
 - If ADR-0076 changes in review, this file follows it.

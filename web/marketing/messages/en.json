@@ -1,7 +1,537 @@
 {
-  "home": {
-    "title": "Seshna",
-    "tagline": "Describe your business in one chat. We build and run it.",
-    "switchLanguage": "العربية"
+  "common": {
+    "skipToContent": "Skip to content",
+    "home": "Home",
+    "breadcrumb": "Breadcrumb",
+    "placeholder": "This page is being written.",
+    "demoNote": "Internal note for previews: the layout, menu and footer are final; the copy is not.",
+    "switchTo": "العربية",
+    "switchLabel": "Switch language to Arabic",
+    "backToTop": "Back to top",
+    "themeToLight": "Switch to light theme",
+    "themeToDark": "Switch to dark theme"
+  },
+  "nav": {
+    "label": "Main",
+    "product": "Product",
+    "solutions": "Solutions",
+    "countries": "Countries",
+    "resources": "Resources",
+    "bookDemo": "Book a demo",
+    "signIn": "Sign in",
+    "openMenu": "Open menu",
+    "closeMenu": "Close menu",
+    "logo": "Seshna, home",
+    "columns": {
+      "platform": "Platform",
+      "finance": "Finance",
+      "operations": "Operations",
+      "people": "People",
+      "customers": "Customers",
+      "industry": "By industry",
+      "role": "By role",
+      "accountants": "For accountants",
+      "markets": "The four markets",
+      "resources": "Learn and compare"
+    },
+    "seeAll": {
+      "product": "All modules",
+      "solutions": "All solutions",
+      "countries": "All countries",
+      "resources": "All guides"
+    },
+    "steps": {
+      "draft": "Sesh drafts",
+      "compute": "Code computes",
+      "approve": "A person approves"
+    },
+    "cards": {
+      "product": {
+        "title": "Watch Sesh build a company",
+        "body": "From one chat to a working set of books, step by step.",
+        "cta": "See how it works"
+      },
+      "solutions": {
+        "title": "A typical Blueprint for a trading company",
+        "body": "The modules, roles and approvals we would propose, and why.",
+        "cta": "See the example"
+      },
+      "countries": {
+        "title": "What changes per country",
+        "body": "Tax names, e-invoicing and payroll files side by side.",
+        "cta": "Compare countries"
+      },
+      "resources": {
+        "title": "Start with a guide",
+        "body": "Practical answers on e-invoicing, VAT, zakat and payroll files.",
+        "cta": "Browse the guides"
+      }
+    }
+  },
+  "footer": {
+    "label": "Footer",
+    "columns": {
+      "product": "Product",
+      "modules": "Modules",
+      "solutions": "Solutions",
+      "countries": "Countries",
+      "resources": "Resources",
+      "company": "Company"
+    },
+    "language": "Language",
+    "contact": "Email",
+    "social": "Social",
+    "rights": "All rights reserved."
+  },
+  "pages": {
+    "platform": {
+      "title": "Platform",
+      "description": "Everything in one chat, from setup to daily running."
+    },
+    "how-it-works": {
+      "title": "How it works",
+      "description": "Describe your business, review the Blueprint, simulate a month, go live."
+    },
+    "sesh": {
+      "title": "Sesh, the AI assistant",
+      "description": "Sesh drafts, code computes, a person approves."
+    },
+    "pricing": {
+      "title": "Pricing",
+      "description": "How pricing works for your company size."
+    },
+    "trust": {
+      "title": "Security and trust",
+      "description": "Roles, approvals, the audit trail and how your data is handled."
+    },
+    "modules": {
+      "title": "Modules",
+      "description": "Nineteen modules for finance, operations, people and customers."
+    },
+    "solutions": {
+      "title": "Solutions",
+      "description": "Set up for your industry, your role and your accountant."
+    },
+    "countries": {
+      "title": "Countries",
+      "description": "Saudi Arabia, the UAE, Egypt and Qatar."
+    },
+    "modules-accounting": {
+      "title": "Accounting",
+      "description": "Ledger, journals and closing, with every entry traceable."
+    },
+    "modules-banking": {
+      "title": "Banking",
+      "description": "Bank reconciliation from your own statements."
+    },
+    "modules-payments": {
+      "title": "Payments",
+      "description": "Collect from customers and match what arrives."
+    },
+    "modules-tax": {
+      "title": "Tax",
+      "description": "VAT, zakat and corporate tax, computed by code."
+    },
+    "modules-e-invoicing": {
+      "title": "E-invoicing",
+      "description": "Invoices in each country’s format, ready to send."
+    },
+    "modules-reports": {
+      "title": "Reports",
+      "description": "Dashboards and statements from your own numbers."
+    },
+    "modules-sales": {
+      "title": "Sales",
+      "description": "Quotes, orders and invoices in one flow."
+    },
+    "modules-purchasing": {
+      "title": "Purchasing",
+      "description": "Orders, receipts and supplier bills."
+    },
+    "modules-inventory": {
+      "title": "Inventory",
+      "description": "Stock by location, linked to sales and purchasing."
+    },
+    "modules-manufacturing": {
+      "title": "Manufacturing",
+      "description": "Bills of materials, work orders and costs."
+    },
+    "modules-pos": {
+      "title": "Point of sale",
+      "description": "Connect your till and bring its sales into the books."
+    },
+    "modules-storefront": {
+      "title": "Storefront",
+      "description": "Sell online from the same stock and prices."
+    },
+    "modules-hr": {
+      "title": "HR and expenses",
+      "description": "Employees, leave and expense claims."
+    },
+    "modules-payroll": {
+      "title": "Payroll",
+      "description": "Pay runs and payroll files, computed by code."
+    },
+    "modules-projects": {
+      "title": "Projects",
+      "description": "Budgets, time and costs for each project."
+    },
+    "modules-crm": {
+      "title": "CRM",
+      "description": "Leads, customers and the deals between them."
+    },
+    "modules-inbox": {
+      "title": "Inbox",
+      "description": "WhatsApp and other channels in one inbox."
+    },
+    "modules-email-campaigns": {
+      "title": "Email campaigns",
+      "description": "Send to your customer lists and see the results."
+    },
+    "modules-marketing-automation": {
+      "title": "Marketing automation",
+      "description": "Follow-ups that run on customer events."
+    },
+    "solutions-trading-and-distribution": {
+      "title": "Trading and distribution",
+      "description": "Stock, price lists, credit customers and delivery."
+    },
+    "solutions-wholesale": {
+      "title": "Wholesale",
+      "description": "Bulk orders, tiered prices and customer credit."
+    },
+    "solutions-retail": {
+      "title": "Retail",
+      "description": "Shops, tills and stock that agree with the books."
+    },
+    "solutions-ecommerce": {
+      "title": "E-commerce",
+      "description": "Online orders, stock and payments in one place."
+    },
+    "solutions-contracting": {
+      "title": "Contracting",
+      "description": "Projects, subcontractors, retention and cost control."
+    },
+    "solutions-manufacturing": {
+      "title": "Manufacturing",
+      "description": "Materials, production and costs from order to stock."
+    },
+    "solutions-professional-services": {
+      "title": "Professional services",
+      "description": "Time, projects and invoicing for service firms."
+    },
+    "solutions-owners": {
+      "title": "For owners",
+      "description": "See cash, sales and what needs your decision."
+    },
+    "solutions-finance-teams": {
+      "title": "For finance teams",
+      "description": "Close the month with every figure traced."
+    },
+    "solutions-operations": {
+      "title": "For operations",
+      "description": "Orders, stock and delivery without spreadsheets."
+    },
+    "solutions-hr-teams": {
+      "title": "For HR teams",
+      "description": "Staff records, leave and payroll in one place."
+    },
+    "solutions-sales-teams": {
+      "title": "For sales teams",
+      "description": "Leads, quotes and customer chats together."
+    },
+    "accountants": {
+      "title": "For accountants",
+      "description": "The partner programme and what an accountant sees."
+    },
+    "countries-saudi-arabia": {
+      "title": "Saudi Arabia",
+      "description": "ZATCA e-invoicing, VAT and zakat."
+    },
+    "countries-united-arab-emirates": {
+      "title": "United Arab Emirates",
+      "description": "VAT, corporate tax and e-invoicing."
+    },
+    "countries-egypt": {
+      "title": "Egypt",
+      "description": "E-invoice and e-receipt, VAT and payroll."
+    },
+    "countries-qatar": {
+      "title": "Qatar",
+      "description": "Tax, payroll files and local setup."
+    },
+    "integrations": {
+      "title": "Integrations",
+      "description": "Payments, couriers, online stores, WhatsApp and more."
+    },
+    "guides": {
+      "title": "Guides",
+      "description": "Practical guides on e-invoicing, VAT, zakat and payroll."
+    },
+    "glossary": {
+      "title": "Glossary",
+      "description": "Gulf and Egypt business and tax terms, in Arabic and English."
+    },
+    "tools": {
+      "title": "Tools",
+      "description": "Calculators and checks for VAT, zakat and end of service."
+    },
+    "compare": {
+      "title": "Compare",
+      "description": "How it compares with other tools and with spreadsheets."
+    },
+    "facts": {
+      "title": "Seshna at a glance",
+      "description": "What it is, who it is for, the markets, the modules and how the AI is controlled."
+    },
+    "changelog": {
+      "title": "Changelog",
+      "description": "Product updates as they ship."
+    },
+    "compare-qoyod": {
+      "title": "Compared with Qoyod",
+      "description": "Side by side, with a source and a date for every row."
+    },
+    "compare-wafeq": {
+      "title": "Compared with Wafeq",
+      "description": "Side by side, with a source and a date for every row."
+    },
+    "compare-zoho-books": {
+      "title": "Compared with Zoho Books",
+      "description": "Side by side, with a source and a date for every row."
+    },
+    "compare-odoo": {
+      "title": "Compared with Odoo",
+      "description": "Side by side, with a source and a date for every row."
+    },
+    "compare-daftra": {
+      "title": "Compared with Daftra",
+      "description": "Side by side, with a source and a date for every row."
+    },
+    "compare-spreadsheets": {
+      "title": "Compared with spreadsheets",
+      "description": "When a spreadsheet is enough and when it stops being enough."
+    },
+    "compare-traditional-erp": {
+      "title": "Compared with a traditional ERP",
+      "description": "Setting up through a project versus through a chat."
+    },
+    "about": {
+      "title": "About",
+      "description": "Who builds it and why."
+    },
+    "contact": {
+      "title": "Contact",
+      "description": "Book a demo or ask a question."
+    },
+    "partners": {
+      "title": "Partners",
+      "description": "Accountants, integrators and technology partners."
+    },
+    "press": {
+      "title": "Press and brand",
+      "description": "Logos, brand rules and the press contact."
+    },
+    "legal": {
+      "title": "Legal",
+      "description": "Terms, privacy, cookies and data processing."
+    },
+    "legal-terms": {
+      "title": "Terms of service",
+      "description": "The terms for using the service."
+    },
+    "legal-privacy": {
+      "title": "Privacy policy",
+      "description": "What data we collect and why."
+    },
+    "legal-cookies": {
+      "title": "Cookie policy",
+      "description": "The cookies this site uses."
+    },
+    "legal-dpa": {
+      "title": "Data processing summary",
+      "description": "A summary of the data processing agreement."
+    },
+    "legal-sub-processors": {
+      "title": "Sub-processors",
+      "description": "Who processes data on our behalf."
+    },
+    "legal-acceptable-use": {
+      "title": "Acceptable use",
+      "description": "What you may and may not do with the service."
+    },
+    "status": {
+      "title": "Status",
+      "description": "Live service status."
+    },
+    "guides-zatca-phase-2": {
+      "title": "ZATCA phase 2 e-invoicing",
+      "description": "Phase 1 and phase 2 of Saudi e-invoicing, the waves and their dates, and a checklist."
+    },
+    "guides-uae-e-invoicing": {
+      "title": "UAE e-invoicing",
+      "description": "How UAE e-invoicing works through accredited providers, who is in scope and the dates."
+    },
+    "guides-egypt-e-invoice-and-e-receipt": {
+      "title": "Egypt e-invoice and e-receipt",
+      "description": "The two Egyptian systems, for business sales and for consumer sales."
+    },
+    "guides-moving-from-spreadsheets": {
+      "title": "Moving from spreadsheets",
+      "description": "A step-by-step guide to moving customers, stock and opening balances into one system."
+    },
+    "glossary-zatca": {
+      "title": "ZATCA",
+      "description": "The Zakat, Tax and Customs Authority, the Saudi body that administers zakat, tax and customs."
+    },
+    "glossary-fatoora": {
+      "title": "Fatoora",
+      "description": "ZATCA's e-invoicing platform. Phase 2 of Saudi e-invoicing means connecting your invoicing system to it."
+    },
+    "glossary-vat": {
+      "title": "Value added tax (VAT)",
+      "description": "A tax added to the price of goods and services at each sale. A business collects it from customers and pays the authority the difference between what it collected and what it paid on purchases."
+    },
+    "glossary-e-invoice": {
+      "title": "E-invoice",
+      "description": "An invoice issued as structured data that a tax authority's system can read, instead of a paper or PDF document alone."
+    },
+    "glossary-e-receipt": {
+      "title": "E-receipt",
+      "description": "In Egypt, an electronic record of a sale to a consumer at a point of sale, separate from the e-invoice used for business sales."
+    },
+    "glossary-peppol": {
+      "title": "Peppol",
+      "description": "An international network for exchanging electronic invoices between businesses through accredited providers, using a common format."
+    },
+    "glossary-accredited-service-provider": {
+      "title": "Accredited service provider (ASP)",
+      "description": "A company the UAE Ministry of Finance has accredited to send and receive e-invoices for businesses on the Peppol network."
+    },
+    "glossary-wage-protection-system": {
+      "title": "Wage Protection System (WPS)",
+      "description": "A government system that makes employers pay wages through banks or authorised channels, so payment can be checked."
+    },
+    "glossary-mudad": {
+      "title": "Mudad",
+      "description": "The Saudi platform where private employers submit wage files under the Wage Protection Program."
+    },
+    "glossary-end-of-service": {
+      "title": "End-of-service benefit",
+      "description": "The payment an employer owes an employee when employment ends, based on the years of service."
+    },
+    "glossary-gosi": {
+      "title": "GOSI",
+      "description": "The General Organization for Social Insurance, the Saudi body that collects insurance contributions for employees."
+    },
+    "glossary-egyptian-tax-authority": {
+      "title": "Egyptian Tax Authority (ETA)",
+      "description": "The Egyptian body that administers tax and runs the e-invoice and e-receipt systems."
+    },
+    "glossary-pdpl": {
+      "title": "Personal data protection law (PDPL)",
+      "description": "The law in each country that sets how a company may collect, store and share information about people."
+    },
+    "glossary-corporate-tax": {
+      "title": "Corporate tax",
+      "description": "A tax on a company's taxable profit, separate from VAT."
+    }
+  },
+  "pageKit": {
+    "seshInAction": "Sesh in action",
+    "demoLabel": "An example conversation with Sesh",
+    "you": "You",
+    "sesh": "Sesh",
+    "draft": "Draft",
+    "awaiting": "Waiting for a person to approve",
+    "approved": "Approved by a person",
+    "sampleBadge": "Sample data",
+    "secondaryProduct": "See how it works",
+    "whoDoesWhat": "AI prepares. You decide",
+    "drafts": "Sesh drafts",
+    "computes": "Code computes",
+    "approves": "A person approves",
+    "countriesTitle": "Built for your country's rules",
+    "country": "Country",
+    "whatChanges": "What changes",
+    "sampleTitle": "The result, ready to review",
+    "worksWithTitle": "Works with the rest of Seshna",
+    "controlsTitle": "You stay in control",
+    "faqTitle": "Questions people ask",
+    "ctaTitle": "See it with your own business",
+    "ctaBody": "Tell us how your company works and we will show you how Seshna would set it up.",
+    "lastReviewed": "Last reviewed 2026-11-29",
+    "timelineTitle": "The six steps",
+    "modulesTitle": "The 19 modules",
+    "modulesLede": "Each module shares one set of books with the others.",
+    "viewModule": "Open the page",
+    "hubLede": "Pick a module to see what Sesh drafts, what code computes and what a person approves.",
+    "featuresTitle": "Everything it handles, in one place",
+    "connectsTitle": "Connected to the rest of your business",
+    "restTitle": "The rest of the platform",
+    "blueprintTitle": "Your system, drafted from one conversation",
+    "monthTitle": "A month with Seshna",
+    "approvalNote": "At every step, nothing changes your books until a person approves it.",
+    "rulesTitle": "The rules, built in",
+    "beforeGoLiveTitle": "Tested before you go live",
+    "previous": "Previous",
+    "next": "Next",
+    "industriesNav": "Other industries",
+    "rolesNav": "Other roles",
+    "taxesTitle": "Taxes and duties, calculated by code",
+    "obligationsTitle": "What the authorities expect",
+    "obligationsLede": "Each item links to the official page. Check the authority's site for current rules.",
+    "authority": "Authority",
+    "source": "Source",
+    "newTab": "(opens in a new tab)",
+    "verifiedOn": "Verified on",
+    "coversTitle": "What Seshna handles for you",
+    "youDoTitle": "What you still do yourself",
+    "youDoLede": "Seshna drafts and computes. These steps stay with you or your accountant.",
+    "setupTitle": "Setting up, step by step",
+    "goLiveTitle": "Go-live checklist",
+    "countriesHubLede": "Pick a market to see the taxes, the deadlines and what Seshna covers.",
+    "viewCountry": "Open the country page"
+  },
+  "resKit": {
+    "reviewed": "Last reviewed",
+    "accessed": "Read on (re-check pending)",
+    "sources": "Sources",
+    "sourcesNote": "Each link opens the page we read, with the date we read it. Check the page for anything newer.",
+    "whoFor": "Who this is for",
+    "sideBySide": "Side by side",
+    "topic": "Topic",
+    "source": "Source",
+    "ourView": "Our view",
+    "tableNote": "A row marked with a source says what that page stated on the date shown. Where a page is silent we write that, and we draw no conclusion from silence.",
+    "pricing": "Pricing as of the date shown",
+    "fitTitle": "Which fits you",
+    "fitIf": "a fit if",
+    "moving": "How moving over works",
+    "contents": "Contents",
+    "countryNotes": "Country notes",
+    "note": "Note",
+    "workedExample": "Worked example",
+    "related": "Related modules and guides",
+    "inArabic": "In Arabic:",
+    "inEnglish": "In English:",
+    "term_why": "Why it matters",
+    "term_rule": "The rule",
+    "term_example": "Example",
+    "term_countries": "In other countries",
+    "term_appears": "Where it appears in Seshna",
+    "allTerms": "All glossary terms",
+    "compareLede": "How Seshna compares with other products and with doing it by hand. Every vendor row links the page we read and the date we read it. Seshna is pre-launch and we are a competitor, so check the sources.",
+    "compareMethods": "Other ways of working",
+    "compareVendors": "Other products",
+    "compareVendorsLede": "Five accounting and business products used in our markets.",
+    "guidesLede": "Practical guides on e-invoicing and moving to a system, with sources and dates. They are not legal or tax advice.",
+    "guidesFirst": "The first guides",
+    "guidesSoon": "More guides follow: VAT returns for each country, zakat for companies, wage files and end of service.",
+    "glossaryLede": "Business and tax terms used in Saudi Arabia, the UAE, Egypt and Qatar, in Arabic and English, each with a source and the date we read it.",
+    "glossaryTerms": "Terms",
+    "glossaryMore": "This is a first set. We add terms as we verify them against the authority's own pages.",
+    "factsNote": "Facts about the rules come from the authority's own pages, dated. They are not legal or tax advice; check the authority's site for current rules.",
+    "stateKey": "The mark shows the state: full means designed, half means being built, outline means planned before the first paying customer."
   }
 }

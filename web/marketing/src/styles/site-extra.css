@@ -1,0 +1,33 @@
+/* Feature tiles, step flow, module chips. Tokens only. Logical properties only. Motion is opacity and transform;
+   Reveal handles reduced motion in site-base.css. */
+.s-tiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--s-sp-3); }
+.s-tile { display: grid; align-content: start; gap: var(--s-sp-1h); padding: var(--s-sp-3); border: 1px solid var(--site-line); border-radius: var(--radius-card); background: var(--color-surface); }
+.s-tile p { color: var(--site-muted); line-height: 1.7; }
+.s-tile-icon { display: grid; place-items: center; inline-size: 2.5rem; block-size: 2.5rem; border-radius: var(--radius-control); background: var(--site-tint); color: var(--color-primary); }
+.s-tile-icon .s-icon { inline-size: 1.25rem; block-size: 1.25rem; }
+
+/* Step flow: node, line and arrow per step; the line runs from each node to the next. */
+.s-flow { display: flex; }
+.s-flow-step { position: relative; flex: 1 1 0; min-inline-size: 0; display: grid; align-content: start; gap: var(--s-sp-1h); padding-inline-end: var(--s-sp-2); }
+.s-flow-node { display: grid; place-items: center; inline-size: 2.25rem; block-size: 2.25rem; border: 1.5px solid var(--color-primary); border-radius: 50%; background: var(--color-background); color: var(--color-primary); font-weight: 600; font-size: var(--text-small-size); font-variant-numeric: tabular-nums; }
+.s-flow-line { position: absolute; inset-block-start: 1.125rem; inset-inline: 2.5rem 0.5rem; block-size: 0; border-block-start: 1.5px solid var(--site-line); }
+.s-flow-arrow { position: absolute; inset-inline-end: -0.25rem; inset-block-start: -0.5rem; inline-size: 1rem; block-size: 1rem; color: var(--color-primary); background: var(--color-background); }
+[dir='rtl'] .s-flow-arrow { transform: scaleX(-1); }
+.s-flow-text { font-size: var(--text-small-size); line-height: 1.6; }
+
+.s-chips { display: flex; flex-wrap: wrap; gap: var(--s-sp-1h); }
+.s-mod-chip { display: inline-flex; align-items: center; gap: var(--s-sp-1); min-block-size: 2.5rem; padding-inline: var(--s-sp-2); border: 1px solid var(--site-line); border-radius: var(--radius-control); background: var(--color-surface); font-size: var(--text-small-size); font-weight: 500; transition: transform var(--motion-slow) var(--motion-ease), border-color var(--motion-slow) var(--motion-ease); }
+.s-mod-chip .s-icon { inline-size: 1rem; block-size: 1rem; color: var(--color-primary); }
+.s-mod-chip:hover { transform: translateY(-2px); border-color: var(--color-primary); }
+
+@media (max-width: 64rem) { .s-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 40rem) {
+  .s-tiles { grid-template-columns: minmax(0, 1fr); }
+  .s-flow { flex-direction: column; gap: var(--s-sp-3); }
+  .s-flow-step { grid-template-columns: 2.25rem minmax(0, 1fr); column-gap: var(--s-sp-2); align-items: start; padding-inline-end: 0; }
+  .s-flow-line { inset-block: 2.5rem calc(-1 * var(--s-sp-3) + 0.25rem); inset-inline: 1.125rem auto; inline-size: 0; block-size: auto; border-block-start: 0; border-inline-start: 1.5px solid var(--site-line); }
+  .s-flow-arrow { inset-inline-end: auto; inset-inline-start: -0.5rem; inset-block-start: auto; inset-block-end: -0.25rem; transform: rotate(90deg); }
+  [dir='rtl'] .s-flow-arrow { transform: rotate(90deg); }
+  .s-flow-text { padding-block-start: 0.4rem; }
+}
+@media (prefers-reduced-motion: reduce) { .s-mod-chip { transition: none; } .s-mod-chip:hover { transform: none; } }

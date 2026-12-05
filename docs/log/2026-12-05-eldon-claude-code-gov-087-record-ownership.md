@@ -17,7 +17,7 @@ Designed the record-owner table and the outbox and per-provider reconciliation f
 ## Delegated tasks
 - Fetch agent (web): transactional outbox pattern, the engine framework's database transaction page, Stripe idempotent requests; result: cited with access date 2026-12-05 in the design doc.
 - Advisor (Opus, read only), before the approach: found that the engine outbox already exists (ERP-009), that its entity list lacks phase-1 money doctypes, and gaps on restores, payouts, refunds, FX, webhooks and the storefront reservation owner; all folded in.
-- Advisor (Opus, read only), before done: see the PR description.
+- Advisor (Opus, read only), before done: 9 findings (certified-component posting against ADR-0027, writing jobs, ADR-0076 item 24 storefront wording, re-usable payment reference after restore, ERP-029 and event-store status overstated, dead-letter wording, journal tamper design, order owner after hand-off); all fixed.
 
 ## Decisions
 - ADR-0096 (Proposed): extend ERP-009 rather than add a second engine outbox; sequence at append; attempt-first provider calls resolved only by reading; reconciliation jobs never post or reverse on their own.

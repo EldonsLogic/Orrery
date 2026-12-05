@@ -71,6 +71,17 @@ def test_no_stale_row_id_in_this_change():
 def test_changelog_says_it_grants_a_power():
     line = next(l for l in (C / "blueprint-modules.md").read_text(encoding="utf-8").splitlines() if "0.6.0 (BPL-081)" in l)
     assert "grants a power" in line and "additive" not in line
+    assert "once the owner approves" in line
+
+
+def test_schema_description_carries_the_approval_condition():
+    assert "owner approval" in ROLE["description"].lower()
+
+
+def test_guard_row_depends_on_the_approval_wording_row():
+    row = next(l for l in (C.parent / "docs" / "PLAN.md").read_text(encoding="utf-8").splitlines() if l.startswith("| OPR-030 "))
+    deps = row.split("|")[-4].strip().split(",")
+    assert "BPL-082" in deps and "BPL-081" in deps
 
 
 def test_guard_row_in_plan():
@@ -93,9 +104,9 @@ def test_old_admin_grants_need_a_recorded_owner_approval():
     """Sam M1: widened rights are a permission change (RULES 21, ADR-0027); an old grant is denied until approved."""
     adr = ADR_TEXT.lower()
     assert "recorded owner approval" in adr and "pending approval" in adr
-    assert "0.6.0" in adr and "denied" in adr
+    assert "denied" in adr and "bpl-082" in adr and "old bare-admin screen does not count" in adr
     row = _row("OPR-030")
-    assert "pending approval" in row and "approval" in row and "0.6.0" in row
+    assert "pending approval" in row and "bpl-082 wording" in row.lower()
     assert "denied" in row and "pre-0.6.0" in row
 
 

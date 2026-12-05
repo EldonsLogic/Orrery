@@ -112,20 +112,20 @@ class MemoryBudgetStore:
 
 
 class MemoryClaimStore:
-    """First claim of (tenant, event, channel) wins; later claims return False."""
+    """First claim of (tenant, event, user, channel) wins; later claims return False."""
 
     def __init__(self):
         self.claimed: set[tuple] = set()
         self.fail = False
 
-    def claim(self, tenant_id: str, event_id: str, channel: str) -> bool:
+    def claim(self, tenant_id: str, event_id: str, user_id: str, channel: str) -> bool:
         if self.fail:
             raise OSError("claim store down")
-        key = (tenant_id, event_id, channel)
+        key = (tenant_id, event_id, user_id, channel)
         if key in self.claimed:
             return False
         self.claimed.add(key)
         return True
 
-    def release(self, tenant_id: str, event_id: str, channel: str) -> None:
-        self.claimed.discard((tenant_id, event_id, channel))
+    def release(self, tenant_id: str, event_id: str, user_id: str, channel: str) -> None:
+        self.claimed.discard((tenant_id, event_id, user_id, channel))

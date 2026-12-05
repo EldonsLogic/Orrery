@@ -17,7 +17,7 @@ class Notification:
     kind: str
     count: int
     link_id: str  # one-time opaque id minted by the app; not tenant or record data
-    event_id: str  # id of the verified event envelope; one send per (tenant, event, channel) (idempotency)
+    event_id: str  # id of the verified event envelope; one send per (tenant, event, user, channel) (idempotency)
     locale: str = "ar"
 
 

@@ -161,15 +161,17 @@ def test_release_fault_still_refuses():
     assert by_channel(r.svc.notify(note()))["whatsapp"].reason == "audit_unavailable" and r.wa.sent == []
 
 
-# Round 1 item 7: an absurd provider cost is clamped to the configured maximum and flagged.
-def test_adapter_cost_is_clamped():
+# Round 1 item 7, changed by the line-by-line review at 02302cae: an absurd provider cost is flagged and charged in
+# full, so the budget never counts less than the provider charged.
+def test_absurd_adapter_cost_is_flagged_and_charged_in_full():
     r = Rig(whatsapp=True)
     r.opt_in("whatsapp")
     r.wa.cost = 10 ** 9
     r.svc.notify(note())
     sent = [e for e in r.audit_log if e["channel"] == "whatsapp" and e["outcome"] == "sent"][0]
     cap = r.svc._cfg.whatsapp_max_cost_units
-    assert sent["cost_units"] == cap and sent["cost_clamped"] is True and r.budget.used["t1"] == cap
+    assert cap < 10 ** 9 and sent["cost_units"] == 10 ** 9 and sent["cost_clamped"] is True
+    assert r.budget.used["t1"] == 10 ** 9
 
 
 # Round 1 item 8 and security review: URL lint catches glued, other-scheme and bare-domain tokens.

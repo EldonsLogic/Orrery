@@ -9,7 +9,10 @@ from .models import Binding, Consent, Outbound, SendResult
 class ChannelAdapter(Protocol):
     channel: str
 
-    def send(self, message: Outbound) -> SendResult: ...  # raises on any failure
+    def send(self, message: Outbound) -> SendResult:
+        """Raises on any failure. It must return or raise within a bounded time (placeholder 10 seconds): the claim
+        and the caller wait on it, so a real adapter sets its own connect and read timeouts."""
+        ...
 
 
 class ConsentStore(Protocol):
@@ -42,12 +45,13 @@ class BudgetStore(Protocol):
 
 class ClaimStore(Protocol):
     """Idempotency ledger, shared and durable in production. `claim` is atomic: True only for the first claim of
-    (tenant_id, event_id, channel), False for every later one. The service releases a claim only when it refused before
+    (tenant_id, event_id, user_id, channel), False for every later one. One event may notify several users. The
+    service releases a claim only when it refused before
 any send; once a send was attempted the claim is kept (at most once)."""
 
-    def claim(self, tenant_id: str, event_id: str, channel: str) -> bool: ...
+    def claim(self, tenant_id: str, event_id: str, user_id: str, channel: str) -> bool: ...
 
-    def release(self, tenant_id: str, event_id: str, channel: str) -> None: ...
+    def release(self, tenant_id: str, event_id: str, user_id: str, channel: str) -> None: ...
 
 
 class AuditSink(Protocol):

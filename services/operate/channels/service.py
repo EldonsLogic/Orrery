@@ -2,14 +2,14 @@
 
 Per channel, in order: valid notification, channel flag, tenant clearance, user consent (given by the user, not
 revoked, not in the future), verified binding (literal-true active, not expired, not verified in the future), render
-and lint, adapter present, idempotency claim on (tenant, event, channel), WhatsApp budget reservation, mandatory
+and lint, adapter present, idempotency claim on (tenant, event, user, channel), WhatsApp budget reservation, mandatory
 "attempt" audit, send. Times from stores and the clock must be finite numbers, else the channel refuses. Any missing fact, store fault, audit fault or adapter fault before the
 send refuses, is audited when the audit is up, and nothing is sent (fail closed). Once the provider accepted the
 message the result is always "sent": a failed spend update is audited as `spend_record_failed`, never turned into a
 refusal. A reservation is released when the attempt audit fails (nothing was sent); a unit reserved for a send that
 then fails at the provider stays spent (the cap errs low, never high). A claim is released when the channel refuses
 before the send (nothing went out, so a redelivery may try again) and kept once a send was attempted, so a redelivered
-event is sent at most once per channel. Push has its own literal-true flag (`push_enabled`, default off) and a per-tenant switch (`TenantSettings.push_enabled`, literal True only). Push is always tried
+event is sent at most once per user and channel. Push has its own literal-true flag (`push_enabled`, default off) and a per-tenant switch (`TenantSettings.push_enabled`, literal True only). Push is always tried
 first and is not blocked by a WhatsApp refusal; whether WhatsApp should go only when push is refused is design
 section 12 question 9, and the flag stays off until it is answered. There is no approve, decide or inbound path
 here; inbound Q&A is a later row. `tenant_id` must come from the verified event envelope (design section 13)."""
@@ -27,6 +27,7 @@ from .templates import lint_text, render_template
 
 _ID = re.compile(r"[A-Za-z0-9_-]{16,64}")
 _REF = re.compile(r"[A-Za-z0-9_.:-]{1,128}")
+_HOST = re.compile(r"[a-z0-9-]+(?:\.[a-z0-9-]+)+")
 EXPECTED_WHATSAPP_COST = 1  # units reserved before a WhatsApp send until provider rates exist
 
 
@@ -41,12 +42,17 @@ class ChannelConfig:
     push_enabled: bool = False  # push has its own off switch (literal True), off until the first real adapter
     binding_max_age: float = 90 * 86400  # placeholder from design section 5.4
     catalog_dir: str | None = None  # web catalog folder; None means web/app/messages in this repo
-    whatsapp_max_cost_units: int = 10  # placeholder cap on one provider-reported WhatsApp cost; above it is clamped
+    whatsapp_max_cost_units: int = 10  # placeholder: a provider-reported WhatsApp cost above it is flagged, not cut
+    address_max_len: int = 2048  # placeholder limit on a binding address; each adapter adds its own format check
 
     def __post_init__(self):
         cap = self.whatsapp_max_cost_units
         if type(cap) is not int or cap < 1:
             raise ValueError("whatsapp_max_cost_units must be a positive int")
+        if type(self.address_max_len) is not int or self.address_max_len < 1:
+            raise ValueError("address_max_len must be a positive int")
+        if not (isinstance(self.platform_domain, str) and _HOST.fullmatch(self.platform_domain)):
+            raise ValueError("platform_domain must be a lower-case host name")  # fail at start-up, not per send
 
 
 class ChannelService:
@@ -91,7 +97,7 @@ class ChannelService:
             adapter = self._adapters.get(channel)
             if adapter is None or getattr(adapter, "channel", None) != channel:
                 raise ChannelFailure("adapter_failed")
-            if self._guard(lambda: self._claims.claim(n.tenant_id, n.event_id, channel)) is not True:
+            if self._guard(lambda: self._claims.claim(n.tenant_id, n.event_id, n.user_id, channel)) is not True:
                 raise ChannelFailure("duplicate")
             claimed = True
             if channel == "whatsapp":
@@ -117,16 +123,16 @@ class ChannelService:
 
     def _record_sent(self, n, channel, attempt_id, msg, result, reserved, consent_id) -> Delivery:
         """The message is out: nothing here may raise or turn it into a refusal. Push is free unless the adapter
-        reports a cost; WhatsApp costs at least 1. A reported cost above the configured maximum is clamped and
-        flagged in the audit row."""
+        reports a cost; WhatsApp costs at least 1. A reported cost above the configured maximum is charged in full
+        and flagged `cost_clamped` in the audit row, so the budget never counts less than the provider charged; a
+        wrong huge cost stops that tenant's WhatsApp for the period (push still goes) until someone looks."""
         floor = 1 if channel == "whatsapp" else 0
         mid, cost, clamped = None, max(reserved, floor), False
         try:
             raw_mid, raw_cost = getattr(result, "message_id", None), getattr(result, "cost_units", None)
             mid = raw_mid if isinstance(raw_mid, str) and _REF.fullmatch(raw_mid) else None
             cost = raw_cost if type(raw_cost) is int and raw_cost >= floor else cost
-            if channel == "whatsapp" and cost > self._cfg.whatsapp_max_cost_units:
-                cost, clamped = self._cfg.whatsapp_max_cost_units, True
+            clamped = channel == "whatsapp" and cost > self._cfg.whatsapp_max_cost_units  # alert flag only
         except Exception:
             pass
         self._write_audit(n, channel, attempt_id, msg.text, "sent", mid, consent_id, cost=cost, clamped=clamped)
@@ -140,7 +146,7 @@ class ChannelService:
 
     def _unclaim(self, n, channel) -> None:
         try:
-            self._claims.release(n.tenant_id, n.event_id, channel)
+            self._claims.release(n.tenant_id, n.event_id, n.user_id, channel)
         except Exception:  # a claim that cannot be released keeps the event refused: errs towards no double send
             pass
 
@@ -190,6 +196,9 @@ class ChannelService:
             raise ChannelFailure("no_binding")
         if not _finite(b.verified_at) or b.verified_at > now or now - b.verified_at > self._cfg.binding_max_age:
             raise ChannelFailure("binding_expired")  # a binding verified in the future is bad data: re-verify
+        a = b.address  # the one store field that leaves for the provider: bad data refuses before claim and spend
+        if not (isinstance(a, str) and 0 < len(a) <= self._cfg.address_max_len and a.isprintable() and " " not in a):
+            raise ChannelFailure("no_binding")
         link = f"https://{self._cfg.platform_domain}/n/{n.link_id}"
         text = render_template(n.kind, n.locale, n.count, link, self._cfg.catalog_dir)
         lint_text(text, self._cfg.platform_domain, link=link)

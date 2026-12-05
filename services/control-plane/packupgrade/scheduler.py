@@ -12,12 +12,12 @@ tenants left, a registry row that does not match, a tenant already above the tar
 longer allowed holds the schedule (audited, service actor). Step-ups are verified through the StepUpVerifier port
 (the verified authTime, never the caller's); the accountant's approval step-up is bound to the exact schedule it
 approves (a statement digest) and is single use; a founder's release or roll-back step-up is spent the same way
-(hold only verifies). A target whose publish id has an open follow-up stops at the canary
-cohort (ADR-0071 section 4, Q-657). Audit entries of tenant moves go to the platform security stream only; this
-port never writes a tenant audit. Pins are written only by the registry's pin mover (CMP-047,
-`check_upgrade`); this module never writes a pin, a registry row or the floor. Design: ADR-0071 section 3.2
-(Proposed), ADR-0093 (Proposed, PR #520) for the scheduling rules, and contracts/country-pack-store.md
-assumption 14 of CMP-047 (check_upgrade)."""
+(hold only verifies). A target whose publish id has an open follow-up stops at the canary cohort (ADR-0071
+section 4, Q-657); every other schedule names canary, then general (CMP-059, Q-761). Audit entries of tenant moves
+go to the platform security stream only; this port never writes a tenant audit. Pins are written only by the
+registry's pin mover (CMP-047, `check_upgrade`); this module never writes a pin, a registry row or the floor.
+Design: ADR-0071 section 3.2 (Proposed), ADR-0093 (Proposed, PR #520) for the scheduling rules, and
+contracts/country-pack-store.md assumption 14 of CMP-047 (check_upgrade)."""
 from __future__ import annotations
 
 import copy
@@ -34,6 +34,11 @@ from .errors import UpgradeError
 
 STEP_UP_SECONDS = 300
 MARKETS = ("SA", "AE", "EG", "QA")
+# Minimum soak (ADR-0093 section 2.1, CMP-059). The canary window lasts at least 24 h. `general` starts at least 72 h
+# after it ends: a move can only land while the canary window is open, so every canary move is then at least 72 h
+# old when general starts (3 days always contain a working day in every market, public holidays aside). A change needs an ADR amendment.
+MIN_CANARY_SECONDS = 86400
+MIN_CANARY_GAP_SECONDS = 259200
 COHORTS = ("canary", "general")  # rollout order; the registry row schema's cohort enum
 TIME_RE = re.compile(r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ\Z")
 TENANT_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}\Z")
@@ -204,6 +209,10 @@ class UpgradeScheduler:
             last_end = end
         names = [c["cohort"] for c in out]
         _check(len(set(names)) == len(names) and names == sorted(names, key=COHORTS.index), "PU-002")
+        _check(names[0] == "canary", "PU-002")  # a canary cohort is mandatory (ADR-0093 section 2, Q-761, CMP-059)
+        # a canary that is too short, or followed at once by general, tests nothing (ADR-0093 section 2.1)
+        _check(_secs(out[0]["end"]) - _secs(out[0]["start"]) >= MIN_CANARY_SECONDS, "PU-002")
+        _check(len(out) < 2 or _secs(out[1]["start"]) - _secs(out[0]["end"]) >= MIN_CANARY_GAP_SECONDS, "PU-002")
         return out
 
     # writes -------------------------------------------------------------------------------------------------
@@ -271,8 +280,14 @@ class UpgradeScheduler:
         self._fresh(approval["stepUp"], approval["signerId"], not_theirs="PU-011")
         hit, idx = self._target_entry(country, target_version)
         _check(hit is not None, "PU-021")
-        # a target with an open follow-up stops at the canary cohort (ADR-0071 section 4, Q-657)
-        _check(hit["publishId"] not in idx["followUpOpen"] or all(w["cohort"] == "canary" for w in windows), "PU-002")
+        # an empty canary cohort would pass vacuously and let `general` move every tenant untested
+        canary_rows = _port("PU-031", self.registry.cohort_rows, country, "canary")
+        _check(self._rows_ok(canary_rows, country, "canary"), "PU-031")
+        _check(len(canary_rows) > 0, "PU-002")
+        # canary, then general; a target with an open follow-up names canary only (ADR-0093 section 2,
+        # ADR-0071 section 4, Q-657, Q-761, CMP-059)
+        wanted = ["canary"] if hit["publishId"] in idx["followUpOpen"] else list(COHORTS)
+        _check([w["cohort"] for w in windows] == wanted, "PU-002")
         self._no_tenant_above(country, target_version)
         now = self.clock()
         _check(_port("PU-031", self.store.open_schedule, country) is None, "PU-023")
@@ -410,6 +425,12 @@ class UpgradeScheduler:
         if hit is None or (hit["contentDigest"], hit["publishId"]) != (s["contentDigest"], s["publishId"]):
             return self._auto_hold(s, request_id, actor, "target_not_allowed", ids)
         now = self.clock()
+        if not s["cohorts"] or s["cohorts"][0]["cohort"] != "canary":  # a schedule stored before CMP-059
+            return self._auto_hold(s, request_id, actor, "canary_missing", ids)
+        w = s["cohorts"]  # a stored schedule is re-checked against the soak values too (ADR-0093 section 2.1)
+        if _secs(w[0]["end"]) - _secs(w[0]["start"]) < MIN_CANARY_SECONDS or (
+                len(w) > 1 and _secs(w[1]["start"]) - _secs(w[0]["end"]) < MIN_CANARY_GAP_SECONDS):
+            return self._auto_hold(s, request_id, actor, "soak_too_short", ids)
         for c in s["cohorts"]:
             start, end = _secs(c["start"]), _secs(c["end"])
             if now < start:
@@ -427,16 +448,33 @@ class UpgradeScheduler:
             if missing:  # a roster tenant that is neither done nor in the answer is never skipped silently
                 return self._auto_hold(s, request_id, actor, "registry_mismatch", ids, missingTenants=missing)
             if now >= end:
+                if c["cohort"] == "canary" and not s["rosters"]["canary"]["tenants"]:
+                    return self._auto_hold(s, request_id, actor, "canary_empty", ids)  # nobody was upgraded first
                 if pending:  # a closed window is not reopened; roll-back or a new schedule is the way out
                     return self._auto_hold(s, request_id, actor, "cohort_incomplete", ids)
+                if c["cohort"] == "canary" and not self._canary_tested(s):
+                    return self._auto_hold(s, request_id, actor, "canary_untested", ids)  # nothing was moved first
                 continue
             for tenant in pending[:self.batch]:
+                if self.clock() >= end:  # a slow batch never starts a move after its window ends (soak)
+                    return None
                 failed = self._move(s, request_id, actor, tenant, c["cohort"], ids, moved)
                 if failed:
                     return self._auto_hold(s, request_id, actor, failed, ids, tenantId=tenant)
             return None
         ids.append(self._transition(s, request_id, actor, "completed", "complete"))
         return None
+
+    @staticmethod
+    def _canary_tested(s) -> bool:
+        """`general` may start only when every canary roster tenant is done and at least one was moved by this
+        schedule (ADR-0093 section 2). A tenant already on the target (`current`), or a move this schedule cannot
+        confirm (`confirmed` False), tested nothing."""
+        tenants = s["rosters"]["canary"]["tenants"]
+        statuses = [s["moves"].get(t, {}).get("status") for t in tenants]
+        confirmed = any(s["moves"].get(t, {}).get("status") == "moved" and s["moves"][t].get("confirmed", True)
+                        for t in tenants)
+        return bool(tenants) and all(x in DONE for x in statuses) and confirmed
 
     def _cohort_pending(self, s, request_id, actor, cohort, tenants, *, closed, ids) -> list:
         """While the window is open, every tenant seen in the cohort joins its roster. The first advance after the
@@ -507,11 +545,19 @@ class UpgradeScheduler:
             r = None
         status = r.get("status") if isinstance(r, dict) else None
         entry = s["moves"][tenant]
-        if status == "current" and entry["fromVersion"] != s["targetVersion"]:
-            status = "moved"  # a lost answer was retried: the pin is on the target because of this schedule
+        unconfirmed = status == "current" and entry["fromVersion"] != s["targetVersion"]
+        if unconfirmed:
+            # the pin reached the target after this schedule recorded it on an older version: a lost answer, or a
+            # move by someone else. Track it as moved so a roll-back covers it, but never count it as a canary test.
+            ids.append(self._tenant_audit(s, request_id, actor, tenant, "tenant_move_unconfirmed", entry["attempt"],
+                                          fromVersion=entry["fromVersion"], toVersion=s["targetVersion"],
+                                          cohort=cohort))
+            status = "moved"
         if status in DONE:
             entry.update(status=status, pinSeq=r.get("pinSeq"), pinAuditId=r.get("auditId"))
-            if status == "moved":
+            if unconfirmed:
+                entry["confirmed"] = False
+            elif status == "moved":
                 moved.append(tenant)
             return None
         entry["status"] = "unknown" if r is None else "failed"  # unknown: may have moved, so it is rolled back

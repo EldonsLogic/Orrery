@@ -38,3 +38,4 @@ Opus review (rigid-adjacent, Tier 3 package); merge after #503 and #520; set CMP
 - Decision 2 (`current` canary): implemented the fail-closed rule "at least one moved". Eldon to confirm; ADR-0093 amendment and the real minimum/gap values are still his call.
 - Nit: scheduler.py line 18 wrapped. Low (stored schedule not re-checked for minimum length and gap at advance) left open.
 - 610 control-plane tests pass; check_docs, repo hygiene and plan independence OK.
+- Advisor (Opus, read-only): one real limit found and left for Eldon, not changed: canary-only schedule then a follow-up schedule for `general` holds `canary_untested` because every canary tenant is `current`; fixing it needs an earlier-schedule move history port. Documented in the README, with the offboarded-tenant `registry_mismatch` exit.

@@ -75,7 +75,24 @@ def test_changelog_says_it_grants_a_power():
 
 
 def test_schema_description_carries_the_approval_condition():
-    assert "owner approval" in ROLE["description"].lower()
+    d = ROLE["description"].lower()
+    assert "owner approval" in d
+    # normative for implementers: the gateway control does not exist yet (Eldon's item 4)
+    assert "gateway must check" in d and "denied until then" in d
+
+
+def test_adr_fails_closed_on_missing_scope_and_needs_explicit_approval_for_new_blueprints():
+    adr = ADR_TEXT.lower()
+    assert "missing, unreadable or not exactly `company` gets no claim" in adr
+    assert "created after 0.6.0" in adr and "never defaulted, batched or inferred" in adr
+
+
+def test_opr_023_waits_for_the_scope_guard_once_both_rows_exist():
+    """Eldon's item 5: OPR-023 (carried by #472) must list OPR-030 in Depends once both rows are in one plan."""
+    rows = {l.split("|")[1].strip(): l for l in (C.parent / "docs" / "PLAN.md").read_text(encoding="utf-8").splitlines()
+            if l.startswith("| OPR-0")}
+    if "OPR-023" in rows and "OPR-030" in rows:
+        assert "OPR-030" in [x.strip() for x in rows["OPR-023"].split("|")[-4].split(",")]
 
 
 def test_guard_row_depends_on_the_approval_wording_row():

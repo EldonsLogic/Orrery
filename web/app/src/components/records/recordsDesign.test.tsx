@@ -158,6 +158,9 @@ describe('review fixes: copyable ids, encoded links, drops', () => {
   });
   it('uses the shell bar offset, not the stale top bar token', () => {
     expect(css('Records.module.css')).not.toContain('--topbar-height');
+    for (const f of ['../settings/SettingsLayout.module.css', '../settings/branding/BrandingScreen.module.css']) {
+      expect(css(f)).not.toContain('--topbar-height');
+    }
   });
 });
 

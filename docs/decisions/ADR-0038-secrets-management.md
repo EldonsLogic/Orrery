@@ -2,9 +2,9 @@
 
 Status: Accepted
 
-Accepted: Eldon, 2026-12-02 ("Accept all four", in his session with Claude Code, after a summary of ADR-0038, 0039, 0040 and 0042). Partner acceptance: Sam (sayegh9) on the GOV-082 PR.
+Accepted: Eldon, 2026-12-02 ("Accept all four", after a summary), confirmed for the text as amended by #453 (security review conditions, items 10 to 22) in his line-by-line review of the GOV-082 PR, 2026-12-05. Partner acceptance: Sam (sayegh9) on the GOV-082 PR.
 Owner: partner
-Approved by: pending (cross-model review, then both founders; security review required by RULES 42)
+Approved by: Eldon (2026-12-02; line-by-line on the GOV-082 PR, 2026-12-05); partner on the GOV-082 PR; security review (RULES 42): [adr-0038-security-review.md](../security/adr-0038-security-review.md), cross-model, ACCEPT WITH CONDITIONS, conditions written in as items 10 to 22 by #453. Item 12 stays open until ADR-0042's compliance-store design closes it.
 
 Plan ID: SEC-002. Design only; no code until this is reviewed and accepted. Detail (inventory, access matrix, rotation table, requirements SEC2-001 to SEC2-047, test cases SEC2-T01 to SEC2-T41) is in [../security/secrets-management.md](../security/secrets-management.md). References ADR-0042 (ZATCA Phase 2, CMP-033, PR #124), ADR-0039 (ERP-008, PR #129) and ADR-0040 (PLT-003, PR #144), all merged as Proposed. Tier 3 content under ADR-0035 (secrets handling; SEC-028 review L4, item 22).
 

@@ -1,8 +1,6 @@
 # ADR-0039: Blueprint roles map to adapter-owned engine roles, field levels and record scopes by a fixed table; anything unmapped or unresolved is denied
 
-Status: Accepted
-
-Accepted: Eldon, 2026-12-02 ("Accept all four", in his session with Claude Code, after a summary of ADR-0038, 0039, 0040 and 0042). Partner acceptance: Sam (sayegh9) on the GOV-082 PR.
+Status: Proposed
 Owner: partner
 Approved by: pending (cross-model review, then both founders; security review required by RULES 42 because this touches authorisation)
 

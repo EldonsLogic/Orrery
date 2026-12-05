@@ -647,12 +647,56 @@ def test_bp_mod_006_refuses_a_long_whole_number_on_a_non_numeric_field():
     assert "BP-MOD-006" in codes(bp)
 
 
-@pytest.mark.parametrize("ftype,value", [("money", 500000000), ("decimal", 12500000.5), ("integer", 1234567)])
+@pytest.mark.parametrize("ftype,value", [("money", 99999999), ("decimal", 12500000.5), ("integer", 1234567),
+                                         ("decimal", 123456789.5)])
 def test_bp_mod_006_numbers_on_numeric_fields_pass(ftype, value):
+    """Real counts and amounts up to 8 whole digits, or with a fraction, stay allowed on numeric fields."""
     bp = example()
     entity(bp, "lead")["fields"].append(field("amount", ftype))
     _seg(bp, 1)["filters"][0] = {"field": "amount", "op": "gte", "value": value}
     assert "BP-MOD-006" not in codes(bp)
+
+
+@pytest.mark.parametrize("ftype,value", [("money", 500000000), ("integer", 501234567), ("decimal", 971501234.0),
+                                         ("integer", -501234567), ("money", 999999999)])
+def test_bp_mod_006_nine_digit_whole_numbers_on_numeric_fields_are_phone_literals(ftype, value):
+    """Fable finding on #398: a 9-digit whole number (a Gulf mobile without its country code, under the schema's 1e9
+    cap) is refused even on a numeric field. Design choice: a segment threshold of 100 million or more as a whole
+    number is not a real filter for a 10-100 staff company, so the numeric exemption stops at 8 whole digits."""
+    bp = example()
+    entity(bp, "lead")["fields"].append(field("amount", ftype))
+    _seg(bp, 1)["filters"][0] = {"field": "amount", "op": "gte", "value": value}
+    assert "BP-MOD-006" in codes(bp)
+
+
+@pytest.mark.parametrize("value", [
+    "٠٥٠١٢٣٤٥٦٧",  # Arabic-Indic 0501234567
+    "+٩٦٦٥٠١٢٣٤٥٦٧",  # Arabic-Indic +966501234567
+    "۰۵۰۱۲۳۴۵۶۷",  # Eastern Arabic-Indic 0501234567
+    "٠٥٠ ١٢٣ ٤٥٦٧",  # Arabic-Indic with spaces
+    "tel:+966501234567", "TEL:+966-50-123-4567", "tel:0501234567",
+    "050/123/4567", "+966/50/123/4567", "05/12/2026",  # slash dates are not ISO, so they fail closed too
+])
+def test_bp_mod_006_refuses_arabic_digit_tel_prefixed_and_slash_separated_phones(value):
+    """Fable finding on #398: Arabic-Indic and Eastern Arabic-Indic digits, a 'tel:' prefix and '/' separators do not
+    hide a phone literal. Any Unicode decimal digit counts as its ASCII digit."""
+    bp = example()
+    _seg(bp, 1)["filters"][0] = {"field": "lead_name", "op": "eq", "value": value}
+    assert "BP-MOD-006" in codes(bp)
+
+
+@pytest.mark.parametrize("ftype,value", [
+    ("date", "5512-34-56"), ("date", "0501-23-45"), ("date", "2026-13-01"), ("date", "2026-02-30"),
+    ("date", "1066-05-12"), ("date", "2999-05-12"), ("datetime", "5512-34-56T09:30:00Z"),
+    ("datetime", "2026-01-01T25:30:00Z"), ("string", "0501-23-4567"),
+])
+def test_bp_mod_006_impossible_dates_are_not_exempt_as_iso_dates(ftype, value):
+    """#398 item 57: the ISO date exemption needs a real calendar date (strict YYYY-MM-DD, year 1900 to 2100, valid
+    month and day, valid time and offset), so a phone number written in date shape is refused."""
+    bp = example()
+    entity(bp, "lead")["fields"].append(field("created_on", ftype))
+    _seg(bp, 1)["filters"][0] = {"field": "created_on", "op": "gt", "value": value}
+    assert "BP-MOD-006" in codes(bp)
 
 
 @pytest.mark.parametrize("value", ["spring", "2026", 1234567, True, ["spring", "summer"]])
@@ -671,7 +715,9 @@ def test_bp_mod_006_presence_on_an_undeclared_field_carries_no_data_and_passes()
 
 
 @pytest.mark.parametrize("ftype,value", [("date", "2026-01-01"), ("datetime", "2026-01-01T09:30:00Z"),
-                                         ("string", "2026-01-01"), ("datetime", "2026-01-01 09:30")])
+                                         ("string", "2026-01-01"), ("datetime", "2026-01-01 09:30"),
+                                         ("date", "2024-02-29"), ("date", "1900-01-01"), ("date", "2100-12-31"),
+                                         ("datetime", "2026-12-05T23:59:59.5+03:00")])
 def test_bp_mod_006_iso_dates_are_not_phone_numbers(ftype, value):
     """Advisor check on the line-by-line fix: removing separators must not turn an ISO date into a phone number."""
     bp = example()

@@ -30,3 +30,13 @@ Unknown.
 ## Next step
 - Follow-ups once #394 is on main (#398 description): a contract test that `x-messaging-connectors` equals the DSC-022 messaging connector ids (item 9), and a test that reads `contracts/connector-messaging.md` for MSG-005 and the section 6 key list (item 25).
 - #398 merges only after #394 is merged with both STOP rules. Partner review of this round.
+
+## Re-check fixes (2026-12-05, later)
+- Item 57: the ISO date exemption in BP-MOD-006 now needs a real date (strict YYYY-MM-DD, year 1900 to 2100, calendar-valid month and day, valid time and offset). A date-shaped literal that is not a real date is refused (fail closed).
+- Fable findings: Unicode digits (Arabic-Indic, Eastern Arabic-Indic) count as digits, a `tel:`, `sms:` or `callto:` prefix and `/` separators no longer hide a phone; a whole number of 9 digits or more is refused on numeric fields too (8 whole digits and fractional amounts still pass). Design choice in the test names and docstrings. Side effect: a slash date such as 05/12/2026 is refused; write dates as ISO.
+- Files: `services/blueprint/validator/rules_modules.py`, `services/blueprint/tests/test_modules.py`, `contracts/blueprint-modules.md`, `services/blueprint/README.md`.
+
+## Re-check fixes (2026-12-05, later)
+- Item 57: the ISO date exemption in BP-MOD-006 now needs a real calendar date (strict YYYY-MM-DD, year 1900 to 2100, valid month, day, time and offset); a date-shaped literal that is not a real date is refused (fail closed).
+- Fable findings: Unicode digits (Arabic-Indic, Eastern Arabic-Indic) read as ASCII digits, a `tel:`/`sms:`/`callto:` prefix and `/` separators are ignored, and a whole number of 9 digits or more is refused on numeric fields too (8 whole digits or a fraction still pass). Choice: a whole-number segment threshold of 100 million or more is not a real filter for a 10-100 staff company. Slash dates such as `05/12/2026` are now refused; use ISO dates.
+- Base `bpl-054-manufacturing-blueprint` (#397 fixes at 2da6dadb) merged in.

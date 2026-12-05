@@ -3,8 +3,10 @@ fields, the timesheet invoicing component, manufacturing warehouses, the marketi
 filter values. The other module cross-reference rules are contract text for now (Q-700)."""
 from __future__ import annotations
 
+import datetime
 import json
 import re
+import unicodedata
 from functools import lru_cache
 from pathlib import Path
 
@@ -255,9 +257,34 @@ _IDENTIFIER_TYPES = {"phone", "email"}
 _NUMERIC_TYPES = {"integer", "decimal", "money", "percent"}
 _PRESENCE_OPS = {"is_set", "is_not_set"}
 _PHONE = re.compile(r"\+?[0-9]{8,15}")
-_PHONE_SEPARATORS = re.compile(r"[\s\-().]")
-_ISO_DATE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}([T ][0-9]{2}:[0-9]{2}(:[0-9]{2}(\.[0-9]+)?)?(Z|[+-][0-9]{2}:?[0-9]{2})?)?")
-_LONG_WHOLE_NUMBER = 10_000_000  # 8 digits or more; the schema caps numbers at 1e9
+_PHONE_SEPARATORS = re.compile(r"[\s\-()./]")
+_PHONE_SCHEME = re.compile(r"^(tel|sms|callto):(//)?", re.IGNORECASE)
+_ISO_DATE = re.compile(r"([0-9]{4})-([0-9]{2})-([0-9]{2})"
+                       r"([T ]([0-9]{2}):([0-9]{2})(:([0-9]{2})(\.[0-9]+)?)?(Z|[+-]([0-9]{2}):?([0-9]{2}))?)?")
+_ISO_YEARS = range(1900, 2101)  # a real business date; outside it a date-shaped literal is treated as a number
+_LONG_WHOLE_NUMBER = 10_000_000  # 8 digits or more on a non-numeric field
+_LONG_WHOLE_NUMERIC = 100_000_000  # 9 digits or more on a numeric field (a mobile without its country code); cap 1e9
+
+
+def _ascii_digits(s: str) -> str:
+    """Every Unicode decimal digit (Arabic-Indic, Eastern Arabic-Indic and the rest) as its ASCII digit."""
+    return "".join(str(unicodedata.decimal(c)) if c.isdecimal() else c for c in s)
+
+
+def _is_real_iso_date(s: str) -> bool:
+    """Strict YYYY-MM-DD with an optional time and offset, and a real calendar date and clock time in 1900-2100."""
+    m = _ISO_DATE.fullmatch(s)
+    if not m or int(m[1]) not in _ISO_YEARS:
+        return False
+    try:
+        datetime.date(int(m[1]), int(m[2]), int(m[3]))
+        if m[4]:
+            datetime.time(int(m[5]), int(m[6]), int(m[8] or 0))
+            if m[11] and not (int(m[11]) < 24 and int(m[12]) < 60):
+                return False
+    except ValueError:
+        return False
+    return True
 
 
 def _resolve_field(field: str, ent: dict, ents: dict) -> tuple[str | None, str]:
@@ -287,18 +314,26 @@ def _resolve_field(field: str, ent: dict, ents: dict) -> tuple[str | None, str]:
 
 
 def _identifier_literal(value: object, ftype: str) -> bool:
-    """A literal that looks like a phone number (E.164-like after removing spaces, '-', '(', ')' and '.') or contains
-    '@', or a whole number of 8 digits or more on a field that is not numeric. An ISO date or datetime is not a phone
-    number."""
+    """A literal that looks like a phone number (E.164-like after mapping any Unicode digit to ASCII, dropping a
+    'tel:', 'sms:' or 'callto:' prefix and removing spaces, '-', '(', ')', '.' and '/') or contains '@', or a whole
+    number of 8 digits or more on a field that is not numeric, or of 9 digits or more on a numeric one. A real ISO
+    date or datetime (calendar-valid, year 1900 to 2100) is not a phone number; a date-shaped literal that is not
+    a real date is refused (fail closed)."""
     for v in value if isinstance(value, list) else [value]:
         if isinstance(v, bool):
             continue
         if isinstance(v, str):
-            s = v.strip()
-            if "@" in s or (not _ISO_DATE.fullmatch(s) and _PHONE.fullmatch(_PHONE_SEPARATORS.sub("", s))):
+            s = _ascii_digits(v.strip())
+            if "@" in s:
                 return True
-        elif isinstance(v, (int, float)) and ftype not in _NUMERIC_TYPES and float(v).is_integer() \
-                and abs(v) >= _LONG_WHOLE_NUMBER:
+            if _ISO_DATE.fullmatch(s):
+                if _is_real_iso_date(s):
+                    continue
+                return True  # date-shaped but not a real date: fail closed (it may hide a number)
+            if _PHONE.fullmatch(_PHONE_SEPARATORS.sub("", _PHONE_SCHEME.sub("", s, count=1))):
+                return True
+        elif isinstance(v, (int, float)) and float(v).is_integer() \
+                and abs(v) >= (_LONG_WHOLE_NUMERIC if ftype in _NUMERIC_TYPES else _LONG_WHOLE_NUMBER):
             return True
     return False
 

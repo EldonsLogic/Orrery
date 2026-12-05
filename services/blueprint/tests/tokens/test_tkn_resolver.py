@@ -205,10 +205,12 @@ def test_lowercase_hex_accepted_and_normalised(run):
     assert run({"primaryColour": "#0f8a7e"}).tenant_tokens == run({"primaryColour": "#0F8A7E"}).tenant_tokens
 
 
-def test_hex_spelling_alias_and_conflict(run):
-    assert run({"primary": "#0F8A7E", "accent": "#B8741A"}).css == run(GOOD).css
+def test_only_contract_spellings_accepted(run):
+    """Q-63: primaryColour/accentColour are canonical; the old `primary`/`accent` spellings are refused as unknown fields."""
+    r = run({"primary": "#0F8A7E", "accent": "#B8741A"})
+    assert codes(r, C.REFUSAL) == [C.FIELD_UNKNOWN, C.FIELD_UNKNOWN] and r.css == ""
     r = run({"primaryColour": "#0F8A7E", "primary": "#2443D0"})
-    assert C.FIELD_CONFLICT in codes(r, C.REFUSAL) and r.css == ""
+    assert C.FIELD_UNKNOWN in codes(r, C.REFUSAL) and r.css == run({"primaryColour": "#0F8A7E"}).css
 
 
 def test_output_is_allowlisted_declarations_only(run):
@@ -488,34 +490,34 @@ def test_stored_theme_algo_pins_algorithm(run):
     assert r.theme_algo == 1 and calls == [] and C.NOTICE_ALGO_PINNED in codes(r) and r.css == run(GOOD).css
 
 
-def test_stored_resolved_used_verbatim(run):
-    stored = run(GOOD)
-    br = {**GOOD, "themeAlgo": 1, "resolved": stored.to_store["resolved"]}
-    # even with a "new" algorithm that would differ, and a changed current version
-    r = run(br, algo=2, algorithms={2: lambda p, a: (_ for _ in ()).throw(AssertionError("must not re-derive"))})
-    assert r.ok and r.css == stored.css and r.theme_algo == 1 and C.NOTICE_ALGO_PINNED in codes(r)
-
-
-@pytest.mark.parametrize("mut", [
-    lambda r: r["light"].update({"--color-text": "#000000"}),
-    lambda r: r["light"].update({"--color-primary": "#000000;}x{"}),
-    lambda r: r["dark"].update({"--color-primary": "url(x)"}),
-    lambda r: r["dark"].update({"--color-primary": "rgba(999,0,0,1)"}),
-    lambda r: r.pop("dark"),
-    lambda r: r.update({"extra": {}}),
-    lambda r: r["light"].clear(),
-])
-def test_stored_resolved_invalid_refused(run, mut):
+def test_client_resolved_is_discarded_and_recomputed(run):
+    """Q-73: a supplied `resolved` is never trusted; the server recomputes it so the contrast guardrail always runs."""
     import copy
-    stored = copy.deepcopy(run(GOOD).to_store["resolved"])
-    mut(stored)
-    r = run({**GOOD, "themeAlgo": 1, "resolved": stored})
-    assert C.RESOLVED_INVALID in codes(r, C.REFUSAL) and r.css == ""
+    ref = run(GOOD)
+    forged = copy.deepcopy(ref.to_store["resolved"])
+    forged["light"]["--color-primary"] = "#FFFF00"
+    r = run({**GOOD, "themeAlgo": 1, "resolved": forged})
+    assert r.ok and r.css == ref.css and r.tenant_tokens == ref.tenant_tokens
+    assert C.NOTICE_RESOLVED_DISCARDED in codes(r) and "#FFFF00" not in r.css
 
 
-def test_stored_resolved_needs_algo(run):
-    r = run({**GOOD, "resolved": run(GOOD).to_store["resolved"]})
-    assert C.RESOLVED_INVALID in codes(r, C.REFUSAL) and r.css == ""
+def test_client_resolved_cannot_bypass_guardrail(run):
+    """A grey primary is refused even when the caller ships a pre-baked `resolved` block."""
+    ref = run(GOOD)
+    r = run({"primaryColour": "#808080", "themeAlgo": 1, "resolved": ref.to_store["resolved"]})
+    assert C.COLOUR_GREY in codes(r, C.REFUSAL) and r.css == ""
+
+
+def test_resolved_without_colours_emits_nothing(run):
+    r = run({"resolved": run(GOOD).to_store["resolved"]})
+    assert r.css == "" and C.NOTICE_RESOLVED_DISCARDED in codes(r)
+
+
+@pytest.mark.parametrize("ch", ["\u202e", "\u200b", "\u200d", "\u2066", "\u200f", "\ufeff", "\u00ad"])
+def test_display_name_refuses_format_characters(run, ch):
+    """Q-69: bidi controls and zero-width characters (Cf) can spoof or reorder text."""
+    r = run({**GOOD, "displayName": {"en": f"Acme{ch}Co"}})
+    assert C.NAME_INVALID in codes(r, C.REFUSAL) and "displayName" not in r.brand
 
 
 # ---------- display name and references ----------

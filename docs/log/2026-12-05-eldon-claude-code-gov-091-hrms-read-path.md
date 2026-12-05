@@ -15,7 +15,7 @@ Corrected the HRMS read path in ADR-0076 item 8 and ADR-0080 (Q-743 option a): t
 
 ## Decisions
 - In-place amendment of Proposed ADRs, as the row and Q-743 allow. No operation name invented: PR #513 (ADR-0089) has a closed operation set with no employee read.
-- Advisor (Opus, read-only) checked the approach before editing.
+- Advisor (Opus, read-only) checked the approach before editing and the diff before done: no defects; two nits applied (ADR-0080 point 1 narrowed to HRMS records, one revision note in ADR-0076).
 
 ## Delegated tasks
 - Advisor review of approach: result folded in (Decision point 1 line, "records it needs", cite ADR-0089 without a file link, leave INDEX rows).

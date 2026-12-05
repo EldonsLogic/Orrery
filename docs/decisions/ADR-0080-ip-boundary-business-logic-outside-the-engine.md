@@ -20,7 +20,7 @@ The research note `docs/research/gpl-saas-boundary.md` (PR #388, with dated sour
 ADR-0076 (Proposed, PR #392) adds the module suite. Its item 8 already places the payroll calculator in our own service; this ADR gives the general rule behind that and the import boundary.
 
 ## Decision
-1. **Statutory and country logic outside the engine, under the existing authority rules.** Our own deterministic services hold the country-specific statutory logic that the engine does not already provide, outside the engine process. They call the engine through the engine adapter ([engine-adapter.md](../architecture/engine-adapter.md)) for configuration and through the business-operations contract (ADR-0076 item 6) for transactions and for reads of business records such as HRMS employee records. This covers:
+1. **Statutory and country logic outside the engine, under the existing authority rules.** Our own deterministic services hold the country-specific statutory logic that the engine does not already provide, outside the engine process. They call the engine through the engine adapter ([engine-adapter.md](../architecture/engine-adapter.md)) for configuration and through the business-operations contract (ADR-0076 item 6) for transactions and for reads of HRMS records. This covers:
    - payroll calculation and its statutory files per market (Egypt social insurance and salary tax, the Qatar WPS file, Saudi GOSI and Mudad, the UAE WPS file; the market list is from ADR-0076);
    - end-of-service and gratuity;
    - zakat, corporate tax and withholding worksheets (we prepare, the company files);

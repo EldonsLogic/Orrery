@@ -663,7 +663,7 @@ def test_rebase_keeps_the_cap_and_never_replays_a_slot():
     clock.t = t0 - 2 * DAY + 2.1 * DAY                               # forward again, under the gap rule
     recs += s.tick(digest_agent)
     assert [r.outcome for r in recs if r.outcome == "completed"] == ["completed"]   # the cap still binds
-    refused("budget_exhausted", s.resume, OWNER, "sch_1")            # the row from before the rebase still counts
+    refused("budget_exhausted", s.resume, OWNER, next(iter(s._s)))            # the row from before the rebase still counts
     ids = [r.run_id for r in recs]
     assert len(ids) == len(set(ids)), ids
 
@@ -931,3 +931,74 @@ def test_producer_records_match_the_event_registry_values():
     for e in events:
         if e["type"] == "agent.schedule_suspended":
             assert e["data"]["reason"] in ("owner_permission_lost", "budget_exhausted", "repeated_failures")
+
+
+# -- Line-by-line review of PR #286 (Eldon): fixes, each written as a failing test first -----------------------------
+def test_schedule_ids_do_not_reveal_other_tenants_schedules():
+    s, _, _, _ = make()
+    a = s.create(OWNER, **SPEC)
+    b = s.create(Principal("t_beta", "u_9", ("sales",)), **SPEC)
+    assert a.id != b.id and not {a.id, b.id} & {"sch_1", "sch_2"}
+    assert len(a.id) > len("sch_") + 8
+
+
+@pytest.mark.parametrize("name", ["crm.note.delete", "crm.note.approve", "crm.note.submit", "crm.contact.export"])
+def test_forbidden_verbs_are_refused_in_multi_dot_names(name):
+    s, _, _, _ = make(defs=DEFS + [tool(name, "R1", **W)])
+    refused("draft_only", s.create, OWNER, **(SPEC | {"tools": (name,)}))
+
+
+def test_budget_exceeded_carries_the_registry_budget_kind():
+    s, clock, events, _ = make()
+    s.create(OWNER, **SPEC)
+    for day in range(3):
+        clock.t = 1000 + day * DAY
+        s.tick(digest_agent)
+    ev = [e for e in events if e["type"] == "agent.budget_exceeded"][0]
+    assert ev["data"]["budget_kind"] == "period" and ev["data"]["scope"] == "period"
+
+
+@pytest.mark.parametrize("change", ["disable", "remove_tool"])
+def test_a_schedule_changed_mid_run_delivers_no_drafts(change):
+    s, clock, _, _ = make()
+    sch = s.create(OWNER, **SPEC)
+
+    def agent(ctx):
+        digest_agent(ctx)
+        if change == "disable":
+            s.disable(OWNER, sch.id)
+        else:
+            s.update(OWNER, sch.id, tools=("sales_order.list",))
+    rec = first_run(s, clock, agent)
+    assert (rec.outcome, rec.code, rec.drafts) == ("failed", "schedule_changed", ()) and rec.cost > 0
+    assert s.period_held(OWNER, sch.id) == 0 and s.period_spent(OWNER, sch.id) == rec.cost
+
+
+def test_start_at_edits_cannot_beat_the_cadence_floor():
+    s, clock, _, _ = make()
+    sch = s.create(OWNER, **(SPEC | BIG))
+    runs = 0
+    for i in range(6):
+        clock.t = 1000 + 30 * DAY + i
+        s.update(OWNER, sch.id, start_at=int(clock.t))
+        runs += len([r for r in s.tick(digest_agent) if r.outcome == "completed"])
+    assert runs == 1
+    clock.t += S.MIN_CADENCE_S
+    s.update(OWNER, sch.id, start_at=int(clock.t))
+    assert [r.outcome for r in s.tick(digest_agent)] == ["completed"]
+
+
+def test_drafts_per_run_are_capped():
+    s, clock, _, _ = make()
+    s.create(OWNER, **SPEC)
+
+    def flood(ctx):
+        for _ in range(S.MAX_DRAFTS + 1):
+            ctx.draft("customer_note.create", {})
+    rec = first_run(s, clock, flood)
+    assert (rec.outcome, rec.code, rec.drafts) == ("failed", "run_failed", ())
+    assert S.MAX_DRAFTS == 50
+    s2, c2, _, _ = make()
+    s2.create(OWNER, **SPEC)
+    assert len(first_run(s2, c2, lambda ctx: [ctx.draft("customer_note.create", {}) for _ in range(S.MAX_DRAFTS)])
+               .drafts) == S.MAX_DRAFTS

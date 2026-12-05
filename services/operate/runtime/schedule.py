@@ -30,9 +30,9 @@ CODES = frozenset({"invalid_schedule", "not_found", "tenant_mismatch", "owner_mi
                    "tool_not_allowed", "draft_only", "owner_permission_lost", "budget_exhausted", "overlap",
                    "clock_fault", "port_refused", "run_failed", "run_timeout", "audit_unavailable",
                    "tenant_budget_missing", "schedule_limit", "roles_unavailable", "platform_unavailable",
-                   "already_active"})
+                   "already_active", "schedule_changed"})
 FIELDS = ("agent_role", "tools", "cadence_s", "start_at", "run_cap", "period_s", "period_cap")
-# Platform defaults (ADR-0064 item 4; placeholders per Q-156, UNVERIFIED against real pricing).
+# Platform defaults (ADR-0064 item 6; placeholders per Q-156, UNVERIFIED against real pricing).
 MIN_CADENCE_S, MIN_PERIOD_S, MAX_PERIOD_S = 300, 86400, 366 * 86400
 MAX_CAP = 50_000_000                    # micro-USD (USD 50): per run, and per owner over the window (>= a day)
 MAX_SCHEDULES_PER_OWNER = 10            # active schedules
@@ -40,6 +40,7 @@ MAX_RUN_S = 600                         # wall clock per run
 MAX_STEP_S = 31 * 86400                 # a larger forward gap is a fresh start (ledger shifted, nothing caught up)
 REBASE_AFTER = 3                        # consecutive, mutually consistent backward readings before a rebase
 MAX_EPOCH_S = 4_102_444_800             # 2100-01-01: a larger reading is a clock fault
+MAX_DRAFTS = 50                         # proposals per run (keeps the review queue reviewable)
 MAX_FAILURES = 3                        # consecutive self-caused failed runs before the schedule is suspended
 SELF_CAUSED = frozenset({"run_failed", "tool_not_allowed", "draft_only"})  # platform outages never count
 TRACED = frozenset({"agent.run_started", "agent.run_completed", "agent.run_failed", "agent.tool_proposed",
@@ -228,7 +229,7 @@ class Scheduler:
                 if sum(1 for s in self._s.values() if s.active and s.tenant_id == who.tenant_id
                        and s.owner_id == who.user_id) >= MAX_SCHEDULES_PER_OWNER:
                     raise ScheduleRefused("schedule_limit")
-                sch = Schedule(f"sch_{len(self._s) + 1}", who.tenant_id, who.user_id, **spec)
+                sch = Schedule(f"sch_{secrets.token_hex(8)}", who.tenant_id, who.user_id, **spec)
                 self._check(who, sch)
             except ScheduleRefused as exc:
                 self._refused_change(who, None, exc)
@@ -359,9 +360,10 @@ class Scheduler:
     @staticmethod
     def _draft_only_refusal(name: str, d: dict, risk: str) -> bool:
         domain, _, verb = name.partition(".")
-        if A.tool_refusal(name, d) or risk == "R2":
+        last = name.rpartition(".")[2]                            # the verb of a multi-dot name (crm.note.delete)
+        if A.tool_refusal(name, d) or risk == "R2" or last in A.NEVER_VERBS:
             return True
-        if verb == "export":
+        if verb == "export" or last == "export":
             return True                                           # egress always needs a human (Tool API section 11)
         if name.endswith(".transition") or verb == "transition" or "transitions" in d:
             return True                                           # a move is chosen per call; never scheduled
@@ -467,8 +469,8 @@ class Scheduler:
         if sch is None or not sch.active or now < sch.start_at:
             return None, -1, None
         slot = int((now - sch.start_at) // sch.cadence_s)
-        if slot <= self._last_slot.get(sid, -1):
-            return None, -1, None
+        if slot <= self._last_slot.get(sid, -1) or now - self._claimed_at.get(sid, -math.inf) < MIN_CADENCE_S:
+            return None, -1, None                                 # real-time floor: start_at edits cannot speed it up
         if sid in self._inflight:
             return sch, slot, "overlap"
         self._last_slot[sid] = slot
@@ -505,8 +507,9 @@ class Scheduler:
                 if why in ("owner_permission_lost", "budget_exhausted"):
                     self._suspend(sid, why)       # paused until the owner resumes (ALP-026, ALP-033, Q-598)
                 kind = "agent.budget_exceeded" if why == "budget_exhausted" else "agent.run_refused"
+                extra = {"budget_kind": "period"} if why == "budget_exhausted" else {}   # registry field name
                 self._audit(kind, sch, None, run_id=run_id, slot=slot, code=why, scope="period",
-                            spent=self._spent(_owner(sch), now))
+                            spent=self._spent(_owner(sch), now), **extra)
                 return RunRecord(run_id, sid, slot, "refused", why)
         meter, drafts, cost = None, [], 0
         try:
@@ -535,6 +538,8 @@ class Scheduler:
                 meter.check_deadline()
                 if not isinstance(tool, str) or tool not in sch.tools:
                     raise ScheduleRefused("tool_not_allowed")
+                if len(drafts) >= MAX_DRAFTS:
+                    raise ScheduleRefused("run_failed", "too many drafts")
                 drafts.append({"tool": tool, "args": copy.deepcopy(args), "tainted": True})
             token = secrets.token_hex(16)
             _RUNS[token] = {"caller": caller, "complete": meter.complete, "draft": draft}
@@ -544,6 +549,10 @@ class Scheduler:
                 _RUNS.pop(token, None)
             meter.check_deadline()
             self._check_tools(sch)                                # re-check every draft at the end, too
+            with self._lock:
+                cur = self._s[sid]
+            if not cur.active or cur.version != sch.version:      # disabled, suspended or edited mid-run
+                raise ScheduleRefused("schedule_changed")
             if any(not isinstance(d, dict) or d.get("tool") not in sch.tools for d in drafts):
                 raise ScheduleRefused("tool_not_allowed")
             drafts = [{"tool": d["tool"], "args": copy.deepcopy(d.get("args")), "tainted": True} for d in drafts]

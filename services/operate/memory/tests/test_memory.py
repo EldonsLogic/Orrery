@@ -923,3 +923,88 @@ def test_rows_not_yet_expired_at_the_cutoff_do_not_count_toward_the_cap(env):
     r = small.sweep("t_acme")                                             # 1 due (not 3): within the floor of 1
     assert r.halted is None and store.get(A, early.entry_id) is None
     assert all(store.get(A, e.entry_id) is not None for e in late)
+
+
+def test_one_backward_reading_does_not_lift_a_cap_halt_or_drop_the_grant(env):
+    svc, clock, sink, store = env
+    small = _cap_halted(env)
+    small.sweep("t_acme")                                                 # cap halt
+    small.allow_one_purge("t_acme", claims(small, role="operator"), "legit tenant cleanup")
+    small._store_clock = lambda: clock.now + 3600                         # keep the grant unused for now
+    small.sweep("t_acme")
+    small._store_clock = lambda: clock.now
+    clock.advance(-1000); small.sweep("t_acme"); clock.advance(1000)      # one reading before the rows expired
+    assert small._halted["t_acme"] == "cap_exceeded" and "t_acme" in small._override
+    small._override.pop("t_acme")                                         # without the grant: still no purge
+    clock.advance(61); small.sweep("t_acme"); clock.advance(61); small.sweep("t_acme")
+    assert small._halted["t_acme"] == "cap_exceeded" and len(store.list(A)) == 4
+
+
+def test_override_granted_during_a_clock_fault_is_used_by_the_first_agreeing_run(env):
+    svc, clock, sink, store = env
+    small = _cap_halted(env)
+    small.sweep("t_acme")                                                 # cap halt
+    small._store_clock = lambda: clock.now + 3600
+    r = small.sweep("t_acme")
+    assert (r.halted, r.clock_halted) == ("cap_exceeded", "clock_mismatch")
+    small.allow_one_purge("t_acme", claims(small, role="operator"), "legit tenant cleanup")   # still a cap halt
+    small.sweep("t_acme")                                                 # clock-halted run: grant not consumed
+    assert "t_acme" in small._override and not [e for e in sink.events if e[2] == "memory.purge_override_used"]
+    small._store_clock = lambda: clock.now
+    r = small.sweep("t_acme")
+    assert len(store.list(A)) == 1 and (r.halted, r.clock_halted) == (None, None)
+    assert len([e for e in sink.events if e[2] == "memory.purge_override_used"]) == 1
+
+
+def test_undelivered_cap_alert_is_retried_during_a_clock_fault(env):
+    svc, clock, sink, store = env
+    small = _cap_halted(env)
+    sink.fail = True
+    assert small.sweep("t_acme").alert_failed                             # cap alert not delivered
+    small._store_clock = lambda: clock.now + 3600
+    r = small.sweep("t_acme")                                             # clock fault behind the cap halt
+    assert r.alert_failed and (r.halted, r.clock_halted) == ("cap_exceeded", "clock_mismatch")
+    sink.fail = False
+    r = small.sweep("t_acme")                                             # both alerts delivered, once each
+    assert not r.alert_failed
+    assert sorted(e[3]["reason"] for e in sink.events if e[2] == "memory.purge_halted") == ["cap_exceeded", "clock_mismatch"]
+    small.sweep("t_acme")
+    assert [e[2] for e in sink.events].count("memory.purge_halted") == 2
+
+
+def test_failed_delete_after_override_keeps_the_grant_and_the_halt(env):
+    svc, clock, sink, store = env
+    small = _cap_halted(env)
+    small.sweep("t_acme")
+    small.allow_one_purge("t_acme", claims(small, role="operator"), "legit tenant cleanup")
+    real = store.delete_expired
+    store.delete_expired = lambda *a: (_ for _ in ()).throw(RuntimeError("db down"))
+    assert code(small.sweep, "t_acme") == "store_failed"
+    assert "t_acme" in small._override and small._halted["t_acme"] == "cap_exceeded"
+    store.delete_expired = real
+    small.sweep("t_acme")
+    assert len(store.list(A)) == 1 and "t_acme" not in small._override
+
+
+def test_rows_marked_on_the_service_clock_are_deleted_once_the_store_clock_agrees(env):
+    svc, clock, sink, store = env
+    early = put(svc, text="early row", ttl_s=10)
+    late = put(svc, text="late row", ttl_s=100)
+    clock.advance(101); svc.sweep("t_acme"); clock.advance(61)
+    svc._store_clock = lambda: late.expires_at - 5
+    svc.sweep("t_acme")                                                   # only the early row is due at the cutoff
+    assert store.get(A, early.entry_id) is None and store.get(A, late.entry_id) is not None
+    svc._store_clock = lambda: clock.now
+    svc.sweep("t_acme")                                                   # its mark was kept: no new 60 s wait
+    assert store.get(A, late.entry_id) is None
+
+
+def test_count_rows_not_called_when_nothing_is_due_at_the_cutoff(env):
+    svc, clock, sink, store = env
+    _expire(svc, clock)
+    svc._store_clock = lambda: clock.now - 290                            # agrees within skew, nothing expired yet
+    calls = []
+    real = store.count_rows
+    store.count_rows = lambda t: calls.append(t) or real(t)
+    r = svc.sweep("t_acme")
+    assert calls == [] and r.halted is None and len(store.list(A)) == 2

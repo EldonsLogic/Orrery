@@ -96,12 +96,13 @@ class AdminClaims:
 
 @dataclasses.dataclass(frozen=True)
 class SweepResult:
-    """What `sweep` saw: rows still waiting for their second reading, the halt standing for the tenant (or None) and
-    whether any halt alert for the tenant (the standing halt's, or a clock fault's during a cap halt) could not be
-    delivered (it is retried on the next sweep)."""
+    """What `sweep` saw: rows still waiting for their second reading, the halt standing for the tenant (or None; a cap
+    halt wins), whether any standing halt's alert could not be delivered (it is retried on the next sweep), and the
+    clock fault in effect (or None), shown also behind a cap halt so the host sees why an override is not used yet."""
     pending: int
     halted: str | None = None
     alert_failed: bool = False
+    clock_halted: str | None = None
 
 
 @dataclasses.dataclass(frozen=True)
@@ -122,8 +123,9 @@ class MemoryService:
         self._lock = threading.RLock()
         self._pending: dict = {}  # tenant -> {entry_id: first reading at which it was seen expired}
         self._halted: dict = {}   # tenant -> reason of the halt standing; a cap halt is never replaced by a clock reason
-        self._alerted: dict = {}  # tenant -> {reasons whose alert was delivered}; a failed alert is retried
-        self._undelivered: dict = {}  # tenant -> {reasons whose alert failed}; `SweepResult.alert_failed`
+        self._clock_halt: dict = {}  # tenant -> clock reason in effect (also behind a cap halt); clears when clocks agree
+        self._cap_since: dict = {}  # tenant -> service reading when the cap halt was set (guards backward readings)
+        self._alerted: dict = {}  # tenant -> {standing reasons whose alert was delivered}; a failed alert is retried
         self._purged: dict = {}   # tenant -> [(time, count)] rows hard-deleted inside the cap window
         self._override: dict = {}  # tenant -> (actor, expiry) of one over-cap purge run
         self._reveals: dict = {}  # (tenant, actor) -> [times of reveals inside the window]
@@ -175,14 +177,28 @@ class MemoryService:
         pend = {i: t for i, t in self._pending.get(tenant_id, {}).items() if i in exp}
         ready = {i for i, t in pend.items() if now - t >= self._cfg.purge_gap_s}
         if not ready:
-            self._clear_halt(tenant_id)
+            self._clear_clock_halt(tenant_id)
+            # a cap halt clears only when nothing waits at a reading not earlier than the one that set it (the rows are
+            # gone, e.g. erased); one backward reading proves nothing, so the halt and any override stay
+            if now >= self._cap_since.get(tenant_id, now):
+                self._clear_halt(tenant_id)
         else:
             cutoff = self._clock_cutoff(tenant_id, now, len(ready))
             # the store's own clock must also call a row expired: the earlier of the two readings is the cutoff, and
             # the cap, the override and its audit count only the rows expired at that cutoff (the rest stay marked)
-            due = set() if cutoff is None else ready & self._store_call(self._store.expired_ids, tenant_id, cutoff)
-            if due and self._cap_allows(tenant_id, now, len(due)):
-                deleted = self._store_call(self._store.delete_expired, tenant_id, cutoff, due)
+            due = set()
+            if cutoff is not None:
+                due = ready if cutoff >= now else ready & self._store_call(self._store.expired_ids, tenant_id, cutoff)
+            allowed = self._cap_allows(tenant_id, now, len(due)) if due else False
+            if allowed:
+                try:
+                    deleted = self._store_call(self._store.delete_expired, tenant_id, cutoff, due)
+                except MemoryRefused:
+                    if allowed is not True:
+                        self._override[tenant_id] = allowed  # nothing deleted: the grant and the cap halt stay
+                    raise
+                if allowed is not True:
+                    self._clear_halt(tenant_id)  # the override run is done: exactly this one run
                 self._purged.setdefault(tenant_id, []).append((now, deleted))
                 ready = due
             else:
@@ -191,53 +207,66 @@ class MemoryService:
             pend[i] = now
         self._pending[tenant_id] = {i: t for i, t in pend.items() if i not in ready}
 
+    def _standing(self, tenant_id):
+        """Every halt reason standing for the tenant: the cap halt or a clock halt, plus a clock fault behind a cap halt."""
+        return {r for r in (self._halted.get(tenant_id), self._clock_halt.get(tenant_id)) if r is not None}
+
+    def _clear_clock_halt(self, tenant_id):
+        """The clocks agree (or nothing waits): a clock halt clears itself and a later clock fault alerts again."""
+        self._clock_halt.pop(tenant_id, None)
+        if self._halted.get(tenant_id) in _CLOCK_REASONS:
+            self._halted.pop(tenant_id)
+        self._alerted.get(tenant_id, set()).difference_update(_CLOCK_REASONS)
+
     def _clear_halt(self, tenant_id):
-        self._halted.pop(tenant_id, None)
-        self._alerted.pop(tenant_id, None)
-        self._undelivered.pop(tenant_id, None)
+        for book in (self._halted, self._clock_halt, self._cap_since, self._alerted):
+            book.pop(tenant_id, None)
         self._override.pop(tenant_id, None)  # an override only exists for a standing cap halt
 
-    def _halt(self, tenant_id, reason, n):
+    def _halt(self, tenant_id, reason, n, now):
         """The halt stands until it clears. A standing cap halt is never replaced by a clock reason, so it stays until
-        an operator override (or until nothing waits any more); the clock alert is still sent. The alert is emitted once
-        per tenant and reason, but only a DELIVERED alert counts: if the audit sink fails the failure is logged, `sweep`
-        reports `alert_failed`, and the next run tries again. Rows stay hidden and kept either way. Returns None."""
-        if self._halted.get(tenant_id) != "cap_exceeded":
+        an operator override (or until nothing waits any more); a clock fault behind it is kept apart and alerted too.
+        Each standing reason is alerted once until it clears, but only a DELIVERED alert counts: if the audit sink
+        fails the failure is logged, `sweep` reports `alert_failed`, and the next run tries again (a standing cap alert
+        is retried during a clock fault as well). Rows stay hidden and kept either way. Returns None."""
+        if reason in _CLOCK_REASONS:
+            self._alerted.get(tenant_id, set()).difference_update(_CLOCK_REASONS - {reason})  # a new clock reason alerts
+            self._clock_halt[tenant_id] = reason
+            if self._halted.get(tenant_id) != "cap_exceeded":
+                self._halted[tenant_id] = reason
+        else:
             self._halted[tenant_id] = reason
-        if reason not in self._alerted.get(tenant_id, set()):
+            self._cap_since.setdefault(tenant_id, now)
+        for r in sorted(self._standing(tenant_id) - self._alerted.get(tenant_id, set())):
             try:
-                self._audit(Scope(tenant_id, "system"), "memory.purge_halted", reason=reason, count=n)
-                self._alerted.setdefault(tenant_id, set()).add(reason)
-                self._undelivered.get(tenant_id, set()).discard(reason)
+                self._audit(Scope(tenant_id, "system"), "memory.purge_halted", reason=r, count=n)
+                self._alerted.setdefault(tenant_id, set()).add(r)
             except MemoryRefused:
-                self._undelivered.setdefault(tenant_id, set()).add(reason)
                 _LOG.error("memory: purge halted for tenant %s (%s) and the alert could not be recorded; will retry",
-                           tenant_id, reason)
+                           tenant_id, r)
         return None
 
     def _clock_cutoff(self, tenant_id, now, n):
         """Q-395 (1): hard delete needs a second time source, the store's clock, agreeing with ours. Returns the
         deletion cutoff (the earlier of the two readings) or None when the run is halted. When the clocks agree, a
-        clock halt clears itself (its alert may be sent again on a later fault); a standing cap halt stays."""
+        clock halt clears itself (a later fault alerts again); a standing cap halt stays."""
         try:
             other = self._store_clock() if self._store_clock is not None else None
         except Exception:
             other = None
         if isinstance(other, bool) or not isinstance(other, (int, float)) or not math.isfinite(other):
-            return self._halt(tenant_id, "no_second_clock", n)
+            return self._halt(tenant_id, "no_second_clock", n, now)
         if abs(other - now) > self._cfg.clock_skew_s:
-            return self._halt(tenant_id, "clock_mismatch", n)
-        if self._halted.get(tenant_id) in _CLOCK_REASONS:
-            self._halted.pop(tenant_id)
-        for book in (self._alerted, self._undelivered):
-            book.get(tenant_id, set()).difference_update(_CLOCK_REASONS)
+            return self._halt(tenant_id, "clock_mismatch", n, now)
+        self._clear_clock_halt(tenant_id)
         return min(now, float(other))
 
     def _cap_allows(self, tenant_id, now, n):
         """Q-395 (2): the rows purged inside the cap window (this run's `n` rows due at the cutoff included) stay under
         the cap share of the tenant's rows. A cap halt is sticky: it stays until an operator calls `allow_one_purge`,
-        and `count_rows` is not asked while it stands. Returns True when this run may delete."""
-        grant = self._override.pop(tenant_id, None)  # consumed here, by the first run that reaches the cap check
+        and `count_rows` is not asked while it stands. Returns True when this run may delete under the cap, the grant
+        when it may delete under an operator override (the caller clears the halt after the delete), or False."""
+        grant = self._override.pop(tenant_id, None)  # consumed here, by the first run with rows due at the cutoff
         if grant is not None and now < grant[1]:
             try:  # the run that USES the override is audited, under the operator who granted it
                 self._audit(Scope(tenant_id, grant[0]), "memory.purge_override_used", count=n)
@@ -245,16 +274,15 @@ class MemoryService:
                 self._override[tenant_id] = grant  # not used: no audit, no purge; the next run tries again
                 _LOG.error("memory: purge override for tenant %s could not be audited; no purge, will retry", tenant_id)
                 return False
-            self._clear_halt(tenant_id)
-            return True  # exactly this one run; a grant past its expiry is dropped and changes nothing
+            return grant  # exactly this one run; a grant past its expiry is dropped and changes nothing
         if self._halted.get(tenant_id) == "cap_exceeded":
-            return bool(self._halt(tenant_id, "cap_exceeded", n))  # retries a cap alert that failed; no cap recalculation
+            return bool(self._halt(tenant_id, "cap_exceeded", n, now))  # retries a failed cap alert; no recalculation
         win = [(t, c) for t, c in self._purged.get(tenant_id, []) if now - t < self._cfg.purge_cap_window_s]
         self._purged[tenant_id] = win
         done = sum(c for _, c in win)
         total = self._store_call(self._store.count_rows, tenant_id) + done  # rows at the start of the window
         if done + n > self._cfg.purge_cap_floor and done + n > self._cfg.purge_cap_share * total:
-            return bool(self._halt(tenant_id, "cap_exceeded", n))
+            return bool(self._halt(tenant_id, "cap_exceeded", n, now))
         self._clear_halt(tenant_id)
         return True
 
@@ -273,8 +301,8 @@ class MemoryService:
         with self._lock:
             tid = check_id(tenant_id)
             self._purge(tid, self._now())
-            halted = self._halted.get(tid)
-            return SweepResult(len(self._pending.get(tid, {})), halted, bool(self._undelivered.get(tid)))
+            return SweepResult(len(self._pending.get(tid, {})), self._halted.get(tid),
+                               bool(self._standing(tid) - self._alerted.get(tid, set())), self._clock_halt.get(tid))
 
     def _after_delete(self, scope, type_, **data) -> Erasure:
         """The data is already gone: an audit fault is reported beside the success, never as a failure."""

@@ -58,7 +58,7 @@
     "externalText": {
       "type": "string",
       "maxLength": 500,
-      "not": {"pattern": "[\\u0000-\\u001f\\u007f-\\u009f\\u200b-\\u200f\\u202a-\\u202e\\u2066-\\u2069]"},
+      "not": {"pattern": "[\\u0000-\\u001f\\u007f-\\u009f\\u00ad\\u061c\\u180e\\u200b-\\u200f\\u202a-\\u202e\\u2060-\\u2064\\u2066-\\u206f\\ufeff\\ufff9-\\ufffb]"},
       "description": "Text written by a bank, a provider or an operator: no control, bidi or format characters. Untrusted data, never instructions, never echoed in an error and never given to a model as instructions (contract section 5)."
     },
     "operation": {

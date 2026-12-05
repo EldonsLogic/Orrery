@@ -42,8 +42,9 @@ DESTRUCTIVE_CHANGES = {spath("modules/crm/pipeline/stages/*/kind"), spath("modul
 BILLING_PATHS = [spath("modules/projects/timesheets/billable"), spath("modules/projects/timesheets/invoicingComponent")]
 # bpdiff emits one op for a whole new block, with no values: adding or replacing `timesheets` may switch billing on
 # (#396 round-2 review M1), so it takes the compliance path by path. Its removal stays destructive. The same holds
-# for adding or replacing the whole projects module (#396 round-2 fix-check Low 3).
-COMPLIANCE_BLOCKS = {spath("modules/projects/timesheets"), spath("modules/projects")}
+# for adding or replacing the whole projects module (#396 round-2 fix-check Low 3) and the whole `modules` object,
+# which may carry projects with billing on (#396 line-by-line review item 39). Removing `modules` stays destructive.
+COMPLIANCE_BLOCKS = {spath("modules/projects/timesheets"), spath("modules/projects"), spath("modules")}
 DATA_FIELD_PROPS = {"type", "required", "unique", "precision", "min", "max", "maxLength", "target", "computed"}
 SECTIONS = {"meta", "company", "compliance", "i18n", "branding"}
 STEPS = spath("approvals/*/steps")
@@ -97,7 +98,8 @@ def impact_of(kind: str, sp: SPath) -> str:
 
 
 def _module_roles(sp: SPath) -> bool:
-    """modules/<key>/roles, or a whole module or the modules object replaced (they carry role lists)."""
+    """modules/<key>/roles, or a whole module replaced (it carries role lists). Rule 2 is checked first, so a whole
+    projects or manufacturing module and the whole modules object are compliance (#397 line-by-line item 48)."""
     return sp[:1] == ("modules",) and (len(sp) <= 2 or sp[2] == "roles")
 
 

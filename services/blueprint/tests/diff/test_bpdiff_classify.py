@@ -95,6 +95,7 @@ def test_classification_table(name):
     ("add", "modules/manufacturing/warehouses/scrap", "compliance"),
     ("replace", "modules/manufacturing/warehouses", "compliance"),
     ("replace", "modules/manufacturing", "compliance"),
+    ("add", "modules/manufacturing", "compliance"),       # whole module: stock-shaping settings in one op
     ("remove", "modules/manufacturing", "destructive"),
     ("replace", "modules/manufacturing/roles/manage", "access"),
     ("replace", "modules/marketing/consent/doubleOptIn", "compliance"),
@@ -148,6 +149,8 @@ def test_classification_table(name):
     ("replace", "modules/projects", "compliance"),
     ("remove", "modules/projects", "destructive"),
     ("add", "modules/crm", "access"),               # other modules have no billing: unchanged
+    ("add", "modules", "compliance"),               # whole object may carry projects with billing on (#396 item 39)
+    ("replace", "modules", "compliance"),
     ("replace", "modules/projects/taskStatuses/*/engineStatus", "destructive"),
 ])
 def test_impact_rules(kind, path, expected):
@@ -339,3 +342,37 @@ def test_adding_the_whole_projects_module_with_billing_on_is_compliance():
     d = diff(a, b)
     assert {o["impact"] for o in d["ops"]} == {"compliance"}, [(o["pointer"], o["impact"]) for o in d["ops"]]
     assert d["risk"]["touchesCompliance"] is True
+
+
+def test_adding_the_whole_modules_object_with_billing_on_is_compliance():
+    """#396 line-by-line review item 39: a Blueprint without `modules` against the example with billing on is one
+    `add` of the whole object, with no values."""
+    b = _modules_example()
+    b["modules"]["projects"]["timesheets"].update(enabled=True, billable=True, invoicingComponent="core.sales_invoice")
+    a = json.loads(json.dumps(b))
+    a.pop("modules")
+    d = diff(a, b)
+    assert "compliance" in {o["impact"] for o in d["ops"]}, [(o["pointer"], o["impact"]) for o in d["ops"]]
+    assert d["risk"]["touchesCompliance"] is True
+
+
+@pytest.mark.parametrize("kind", ["add", "replace"])
+def test_whole_modules_object_is_compliance_and_carries_role_lists(kind):
+    """#397 line-by-line review item 49: an add or replace of the whole `modules` object, or of a whole projects or
+    manufacturing module, is `compliance` (rule 2 wins over rule 5). The compliance review is the stricter one (team
+    review, requiresTeamReview) and sees the whole block, role lists included, so no second `access` op is emitted.
+    A whole CRM module (no stock or billing) stays `access`."""
+    for path in ("modules", "modules/projects", "modules/manufacturing"):
+        assert impact_of(kind, spath(path)) == "compliance", path
+    assert impact_of(kind, spath("modules/crm")) == "access"
+
+
+def test_adding_the_whole_modules_object_is_one_compliance_op_with_its_roles():
+    """Item 49: a Blueprint without `modules` against the example (CRM, projects and manufacturing with role lists)
+    gives one op for `/modules`, class `compliance`."""
+    b = _modules_example()
+    assert all(m.get("roles") for m in b["modules"].values())
+    a = json.loads(json.dumps(b))
+    a.pop("modules")
+    ops = [o for o in diff(a, b)["ops"] if o["pointer"].startswith("/modules")]
+    assert [(o["pointer"], o["impact"]) for o in ops] == [("/modules", "compliance")]

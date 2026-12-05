@@ -96,11 +96,19 @@ def test_a_market_release_phase_needs_every_row_tagged_with_it():
     assert len(p.plan_rows_problems(r, [], market="AE")) == 2
 
 
+def accepted_decisions(tmp_path):
+    dec = tmp_path / "decisions"
+    dec.mkdir()
+    (dec / "ADR-0076-phase-1-module-scope.md").write_text("# ADR\n\nStatus: Accepted\n")
+    return dec
+
+
 def test_excluded_markets_come_from_the_criteria_file(tmp_path):
+    dec = accepted_decisions(tmp_path)
     f = tmp_path / "c.json"
     f.write_text('{"phases": {}, "excluded_markets": {"SA": "ADR-0076 item 2"}}')
-    assert p.load_excluded_markets(f) == {"SA": "ADR-0076 item 2"}
-    assert p.load_excluded_markets(tmp_path / "none.json") == {}
+    assert p.load_excluded_markets(f, dec) == {"SA": "ADR-0076 item 2"}
+    assert p.load_excluded_markets(tmp_path / "none.json", dec) == {}
 
 
 def test_the_market_tag_must_end_the_item_and_name_whole_codes():
@@ -112,19 +120,20 @@ def test_the_market_tag_must_end_the_item_and_name_whole_codes():
 
 
 def test_an_excluded_market_without_an_adr_is_ignored_and_reported(tmp_path):
+    dec = accepted_decisions(tmp_path)
     f = tmp_path / "c.json"
     for body in ('{"SA": ""}', '["SA"]', '{"SA": "no reference"}'):
         f.write_text('{"phases": {}, "excluded_markets": %s}' % body)
-        assert p.load_excluded_markets(f) == {}
-        assert p.excluded_market_problems(f)
+        assert p.load_excluded_markets(f, dec) == {}
+        assert p.excluded_market_problems(f, dec)
     f.write_text('{"phases": {}, "excluded_markets": {"SA": "ADR-0076 item 2"}}')
-    assert p.excluded_market_problems(f) == []
+    assert p.excluded_market_problems(f, dec) == []
 
 
 def test_an_excluded_market_needs_a_known_code_and_an_existing_adr_file(tmp_path):
     dec = tmp_path / "decisions"
     dec.mkdir()
-    (dec / "ADR-0076-phase-1-module-scope.md").write_text("x")
+    (dec / "ADR-0076-phase-1-module-scope.md").write_text("# ADR\n\nStatus: Accepted\n")
     f = tmp_path / "c.json"
     f.write_text('{"phases": {}, "excluded_markets": {"SA": "ADR-0076 item 2", "KW": "ADR-0076", "AE": "ADR-0999"}}')
     assert p.load_excluded_markets(f, dec) == {"SA": "ADR-0076 item 2"}
@@ -132,6 +141,40 @@ def test_an_excluded_market_needs_a_known_code_and_an_existing_adr_file(tmp_path
     assert len(out) == 2
     assert any("KW is not one of SA, AE, EG, QA" in o for o in out)
     assert any("AE cites ADR-0999, which has no file" in o for o in out)
+
+
+def test_an_exclusion_is_honoured_only_when_the_cited_adr_is_accepted(tmp_path):
+    dec = tmp_path / "decisions"
+    dec.mkdir()
+    adr = dec / "ADR-0076-phase-1-module-scope.md"
+    f = tmp_path / "c.json"
+    f.write_text('{"phases": {}, "excluded_markets": {"SA": "ADR-0076 item 2"}}')
+    for status, ok in (("Proposed", False), ("Superseded", False), ("", False), ("accepted", True), ("Accepted", True)):
+        adr.write_text("# ADR\n\nStatus: %s\nOwner: x\n" % status)
+        assert bool(p.load_excluded_markets(f, dec)) is ok, status
+        assert bool(p.excluded_market_problems(f, dec)) is (not ok), status
+    adr.write_text("# ADR\n\nStatus: Proposed\n")
+    assert "not Status: Accepted" in p.excluded_market_problems(f, dec)[0]
+    adr.write_text("no status line here")
+    assert p.load_excluded_markets(f, dec) == {}
+
+
+TAGGED_ROWS = {
+    "SA": {"LEG-007", "LEG-011", "CMP-004", "CMP-007", "CMP-008", "CMP-010", "CMP-013", "CMP-016", "CMP-018",
+           "CMP-049", "CMP-055", "CMP-056", "CMP-057", "CMP-058", "PLT-044"},
+    "AE": {"CMP-011", "CMP-012", "CMP-014", "CMP-060", "CMP-061"},
+}
+
+
+def test_the_set_of_market_release_rows_in_the_plan_is_pinned():
+    """Adding or removing a `Market release:` tag in docs/PLAN.md changes what gates skip, so it needs this
+    list changed in the same PR (RULES 48; GOV-088 round-1 finding 2)."""
+    rows, _ = p.parse_plan()
+    found = {m: set() for m in TAGGED_ROWS}
+    for r in rows:
+        for m in p.release_markets(r):
+            found.setdefault(m, set()).add(r["ID"])
+    assert found == TAGGED_ROWS
 
 
 def test_skipped_market_release_rows_are_listed():
@@ -148,7 +191,7 @@ def test_skipped_market_release_rows_are_listed():
 def test_main_skips_an_excluded_market_row_and_prints_it(tmp_path, monkeypatch, capsys):
     dec = tmp_path / "decisions"
     dec.mkdir()
-    (dec / "ADR-0076-phase-1-module-scope.md").write_text("x")
+    (dec / "ADR-0076-phase-1-module-scope.md").write_text("# ADR\n\nStatus: Accepted\n")
     crit = tmp_path / "criteria.json"
     log = tmp_path / "exit.md"
     log.write_text(HEAD.replace("1A", "G1") + "- G1-1: PASS sandbox ok\nReviewed by: partner (codex-5)\n")

@@ -7,7 +7,7 @@ A phase or gate closes only after an exit run is recorded. This script:
      (for a gate, every plan row in that gate) and the evidence items;
      A plan row whose Item says `Market release: <SA|AE|EG|QA>[, ...]` is a market-release row (ADR-0076,
      GOV-088): it does not block a gate when every market it names is excluded from the sold scope in writing
-     (`excluded_markets` in the criteria file: key SA, AE, EG or QA, citing an ADR that exists in docs/decisions;
+     (`excluded_markets` in the criteria file: key SA, AE, EG or QA, citing an ADR in docs/decisions whose Status is Accepted;
      any other entry is ignored and reported). Skipped rows are printed. A gate row may not depend
      on such a row. A phase with `"market": "SA"` is that market's release: every row tagged with it must be done.
   3. finds a session log whose header (first lines) says `Phase exit: <name>`, records every evidence
@@ -73,9 +73,22 @@ def _exclusion_problem(key, value, decisions):
     m = ADR_REF.search(value) if isinstance(value, str) else None
     if not m:
         return f"excluded market {key} has no ADR reference; its rows are not skipped"
-    if not any(Path(decisions).glob(f"{m.group(0)}-*.md")):
+    files = sorted(Path(decisions).glob(f"{m.group(0)}-*.md"))
+    if not files:
         return f"excluded market {key} cites {m.group(0)}, which has no file in docs/decisions; its rows are not skipped"
+    if not all(_adr_accepted(f) for f in files):
+        return f"excluded market {key} cites {m.group(0)}, which is not Status: Accepted; its rows are not skipped"
     return None
+
+
+def _adr_accepted(path):
+    """True only if the ADR file has a `Status: Accepted` line (any case); unreadable or other status is False."""
+    try:
+        text = Path(path).read_text(encoding="utf-8")
+    except OSError:
+        return False
+    m = re.search(r"^Status:\s*(\S+)", text, re.MULTILINE | re.IGNORECASE)
+    return bool(m) and m.group(1).strip().rstrip(".,;").lower() == "accepted"
 
 
 def load_excluded_markets(path=CRITERIA, decisions=DECISIONS):

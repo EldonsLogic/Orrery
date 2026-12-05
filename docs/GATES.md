@@ -22,17 +22,18 @@ Saudi Arabia and the UAE are phase-one markets, one notch behind Egypt and Qatar
 - A gate row may not depend on a market-release row; the exit check reports it.
 - Each excluded market has a release entry, `SA-release` and `AE-release`, closed with the same exit run: every row tagged with that market done, its evidence below recorded as PASS, and the founders' written agreement with an ADR that removes the market from `excluded_markets`.
 - Adding or removing a market in `excluded_markets` is a criteria change (RULES 48): both founders in writing.
+- An exclusion counts only while the ADR it cites has `Status: Accepted`; with a Proposed, superseded or missing ADR the market's rows block their gates again. A test pins the exact set of tagged plan rows.
 
 SA-release evidence:
 - Every plan row tagged `Market release: SA` (alone or with another market) is done.
 - A ZATCA Phase 2 invoice passes the ZATCA sandbox (signing, hash chain, clearance and reporting) (CMP-004).
 - Counsel has answered in writing whether vendor certification is needed to sell ZATCA-compliant software (LEG-007).
-- E-invoicing and payroll for Saudi Arabia (ZATCA, Mudad and WPS, GOSI) shipped (CMP-007, CMP-008, CMP-016, CMP-057), as G3 asks per sold market.
+- E-invoicing and payroll for Saudi Arabia (ZATCA, Mudad and WPS, GOSI) shipped (CMP-007, CMP-008, CMP-016, CMP-057, CMP-058), as G3 asks per sold market.
 - The founders agree in writing, with an ADR, to remove SA from `excluded_markets` and add Saudi Arabia to the sold scope.
 
 AE-release evidence:
 - Every plan row tagged `Market release: AE` (alone or with another market) is done.
-- E-invoicing and payroll for the UAE (UAE e-invoicing through the chosen provider, WPS) shipped (CMP-011, CMP-012, CMP-057, CMP-058), as G3 asks per sold market.
+- E-invoicing and payroll for the UAE (UAE e-invoicing through the chosen provider, WPS) shipped (CMP-011, CMP-012, CMP-060, CMP-061), as G3 asks per sold market.
 - The founders agree in writing, with an ADR, to remove AE from `excluded_markets` and add the UAE to the sold scope.
 
 ## G0 Foundation

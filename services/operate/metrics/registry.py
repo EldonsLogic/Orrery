@@ -34,7 +34,7 @@ class MetricDef:
 
 
 def amount(v) -> Decimal:
-    if not isinstance(v, str) or not _AMOUNT.match(v):
+    if not isinstance(v, str) or not _AMOUNT.fullmatch(v):
         raise MetricError("MET-006")
     return Decimal(v)
 
@@ -51,13 +51,13 @@ def parse_window(grain: str, params: dict):
     try:
         if grain == "month":
             p = params["period"]
-            if not isinstance(p, str) or not _PERIOD.match(p):
+            if not isinstance(p, str) or not _PERIOD.fullmatch(p):
                 raise ValueError
             y, m = int(p[:4]), int(p[5:])
             return (datetime(y, m, 1, tzinfo=timezone.utc),
                     datetime(y + (m == 12), m % 12 + 1, 1, tzinfo=timezone.utc))
         s = params["as_of"]
-        if not isinstance(s, str) or not _DAY.match(s):
+        if not isinstance(s, str) or not _DAY.fullmatch(s):
             raise ValueError
         d = date.fromisoformat(s)
         return _MIN, datetime(d.year, d.month, d.day, tzinfo=timezone.utc) + timedelta(days=1)
@@ -77,7 +77,7 @@ def _documents(events, window, filters=None, strict=True):
             if d.get("document_type") not in ("invoice", "credit_note"):
                 continue
             if strict and d["document_type"] == "credit_note" and any(
-                    not isinstance(d.get(k), str) or not _DIM_VALUE.match(d[k]) for k in filters):
+                    not isinstance(d.get(k), str) or not _DIM_VALUE.fullmatch(d[k]) for k in filters):
                 raise MetricError("MET-006")
             if all(d.get(k) == v for k, v in filters.items()):
                 yield d
@@ -127,7 +127,8 @@ def receivables(events, window, currency, filters=None):
 
 
 def quantize(value: Decimal, currency: str) -> str:
-    return str(value.quantize(Decimal(1).scaleb(-MINOR_UNITS[currency]), rounding=ROUND_HALF_UP))
+    q = value.quantize(Decimal(1).scaleb(-MINOR_UNITS[currency]), rounding=ROUND_HALF_UP)
+    return str(q.copy_abs() if q.is_zero() else q)  # never "-0.00"
 
 
 def default_registry() -> dict:

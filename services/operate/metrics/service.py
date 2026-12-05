@@ -85,7 +85,7 @@ class MetricService:
         if not isinstance(params, dict) or not allowed <= set(params) <= allowed | set(m.dimensions):
             raise MetricError("MET-003")
         for k in m.dimensions:
-            if k in params and not (isinstance(params[k], str) and _DIM_VALUE.match(params[k])):
+            if k in params and not (isinstance(params[k], str) and _DIM_VALUE.fullmatch(params[k])):
                 raise MetricError("MET-003")
         if m.unit == "money" and params["currency"] not in MINOR_UNITS:
             raise MetricError("MET-003")

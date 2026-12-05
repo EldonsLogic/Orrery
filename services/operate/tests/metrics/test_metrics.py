@@ -258,3 +258,43 @@ def test_negative_total_refuses():
     with pytest.raises(MetricError) as e:
         s.get(OWNER, "sales.revenue", {"period": "2026-11", "currency": "SAR"})
     assert e.value.code == "MET-006"
+
+
+@pytest.mark.parametrize("filters", [{"customer_id": "C1"}, {"customer_id": "C1", "branch_id": "B1"}])
+@pytest.mark.parametrize("field,bad", [("customer_id", "C1\n"), ("branch_id", "B1\n")])
+def test_credit_note_dimension_with_trailing_newline_refuses(filters, field, bad):
+    # `$` lets "C1\n" through `match`; the guard must use fullmatch or the credit note is dropped silently.
+    if field not in filters:
+        filters = dict(filters, **{field: field[0].upper() + "1"})
+    extra = {"customer_id": "C1", "branch_id": "B1", field: bad}
+    cn = ev(6, "document.issued", "2026-11-07T10:00:00Z", document_id="CN-6", document_type="credit_note",
+            total="11.50", tax_total="1.50", currency="SAR", **extra)
+    s = svc(SLICED[:4] + [cn])
+    for metric in ("sales.revenue", "sales.revenue_net"):
+        with pytest.raises(MetricError) as e:
+            s.get(OWNER, metric, dict(P, **filters))
+        assert e.value.code == "MET-006"
+
+
+@pytest.mark.parametrize("params", [dict(P, customer_id="C1\n"), dict(P, branch_id="B1\n"),
+                                    {"period": "2026-11\n", "currency": "SAR"}])
+def test_params_with_trailing_newline_refused(params):
+    with pytest.raises(MetricError) as e:
+        svc(SLICED).get(OWNER, "sales.revenue", params)
+    assert e.value.code == "MET-003"
+
+
+def test_as_of_and_amount_with_trailing_newline_refused():
+    with pytest.raises(MetricError) as e:
+        svc().get(OWNER, "finance.receivables_outstanding", {"as_of": "2026-11-30\n", "currency": "SAR"})
+    assert e.value.code == "MET-003"
+    with pytest.raises(MetricError) as e:
+        svc([inv(1, "2026-11-02T10:00:00Z", "100.00\n")]).get(
+            OWNER, "sales.revenue", {"period": "2026-11", "currency": "SAR"})
+    assert e.value.code == "MET-006"
+
+
+def test_zero_result_is_never_negative_zero():
+    s = svc([inv(1, "2026-11-02T10:00:00Z", "1.00"),
+             inv(2, "2026-11-03T10:00:00Z", "1.004", doc="credit_note")])
+    assert s.get(OWNER, "sales.revenue", {"period": "2026-11", "currency": "SAR"})["value"] == "0.00"

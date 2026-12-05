@@ -227,3 +227,34 @@ def test_filtered_query_ignores_credit_note_outside_the_window():
             total="11.50", currency="SAR")
     s = svc(SLICED[:4] + [cn])
     assert s.get(OWNER, "sales.revenue", dict(P, customer_id="C1"))["value"] == "161.00"
+
+
+@pytest.mark.parametrize("bad", [None, "", 5, ["C1"], "bad value!"])
+@pytest.mark.parametrize("field,key", [("customer_id", "customer_id"), ("branch_id", "branch_id")])
+def test_filtered_query_refuses_credit_note_with_unusable_dimension_value(bad, field, key):
+    # Present-but-null, empty or non-string must not be dropped by the equality match (fail closed).
+    extra = {"customer_id": "C1", "branch_id": "B1", field: bad}
+    cn = ev(6, "document.issued", "2026-11-07T10:00:00Z", document_id="CN-6", document_type="credit_note",
+            total="11.50", tax_total="1.50", currency="SAR", **extra)
+    s = svc(SLICED[:4] + [cn])
+    for metric in ("sales.revenue", "sales.revenue_net"):
+        with pytest.raises(MetricError) as e:
+            s.get(OWNER, metric, dict(P, **{key: "C1" if key == "customer_id" else "B1"}))
+        assert e.value.code == "MET-006"
+
+
+def test_order_count_ignores_unattributed_credit_note():
+    cn = ev(6, "document.issued", "2026-11-07T10:00:00Z", document_id="CN-6", document_type="credit_note",
+            total="11.50", currency="SAR")
+    s = svc(SLICED[:4] + [cn])
+    q = {"period": "2026-11", "customer_id": "C1"}
+    assert s.get(OWNER, "sales.order_count", q)["value"] == \
+        svc(SLICED[:4]).get(OWNER, "sales.order_count", q)["value"]
+
+
+def test_negative_total_refuses():
+    s = svc([inv(1, "2026-11-02T10:00:00Z", "100.00"),
+             inv(2, "2026-11-03T10:00:00Z", "-100.00", doc="credit_note")])
+    with pytest.raises(MetricError) as e:
+        s.get(OWNER, "sales.revenue", {"period": "2026-11", "currency": "SAR"})
+    assert e.value.code == "MET-006"

@@ -65,17 +65,19 @@ def parse_window(grain: str, params: dict):
         raise MetricError("MET-003") from None
 
 
-def _documents(events, window, filters=None):
+def _documents(events, window, filters=None, strict=True):
     """Issued invoices and credit notes in the window. A filter keeps only documents whose data carries
-    exactly that value; an invoice without the field is excluded, but a credit note without it refuses
-    (MET-006), because dropping it would overstate filtered revenue."""
+    exactly that value; an invoice without the field is excluded, but a credit note whose filtered field is
+    missing, null, empty or not a valid string refuses (MET-006), because dropping it would overstate
+    filtered revenue. strict=False skips that guard for metrics that never count credit notes."""
     filters = filters or {}
     for e in events:
         if e["type"] == "document.issued" and window[0] <= _when(e) < window[1]:
             d = e.get("data") or {}
             if d.get("document_type") not in ("invoice", "credit_note"):
                 continue
-            if d["document_type"] == "credit_note" and any(k not in d for k in filters):
+            if strict and d["document_type"] == "credit_note" and any(
+                    not isinstance(d.get(k), str) or not _DIM_VALUE.match(d[k]) for k in filters):
                 raise MetricError("MET-006")
             if all(d.get(k) == v for k, v in filters.items()):
                 yield d
@@ -89,6 +91,8 @@ def _signed_total(events, window, currency, filters=None, net=False):
         if d.get("currency") != currency:
             raise MetricError("MET-005")
         value = amount(d.get("total"))
+        if value < 0:  # totals are positive magnitudes; the sign comes from the document type
+            raise MetricError("MET-006")
         if net:
             tax = amount(d.get("tax_total"))
             if tax < 0 or tax > value:
@@ -107,7 +111,8 @@ def net_revenue(events, window, currency, filters=None):
 
 
 def invoice_count(events, window, currency, filters=None):
-    return sum(1 for d in _documents(events, window, filters) if d["document_type"] == "invoice")
+    return sum(1 for d in _documents(events, window, filters, strict=False)
+               if d["document_type"] == "invoice")
 
 
 def receivables(events, window, currency, filters=None):

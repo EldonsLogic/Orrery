@@ -33,3 +33,9 @@ Partner cross-model review; QA-033.
 ## Line-by-line fixes (Eldon's review at head 6f19f6d0, items 4, 5, 9, 10, 12, 20)
 - Three bypasses reproduced and closed, planted tests first: `getattr(<module>, name, default)`, `.get()` on a module namespace dict (`builtins.__dict__`, `vars(builtins)`, `__builtins__`), and a module held on an attribute (`self.il = importlib`, `C.il`).
 - Docstring: the new forms listed as caught; two gaps added (compile() code run without exec or eval; the guard is matched by name only).
+- Independent review of the Risky items (different model) found more; its options were taken, tests first:
+  - item 10: every other reach into an import module fails closed or is resolved (`builtins.getattr`, a getattr alias, `__getattribute__`, `.__getitem__`, a namespace dict bound or passed on, `getattr(importlib, "util")`);
+  - item 12: every exec and eval is dynamic unless its constant source has a literal engine import (the inner source was read without the file's aliases);
+  - item 13: markers count only at the six files in `MARKER_SITES`;
+  - item 21: Q-795 (is the real adapter in-process?).
+- Other: lambda parameters, class-body names and global/nonlocal names never evaluate to a constant; only module-level imports shadow eval/exec/compile/__import__; an absolute `services.`/`connectors.` path to a vendored engine copy is flagged; remaining alias and private-path forms, `pydoc.locate` and `importlib.resources` added to the gap list.

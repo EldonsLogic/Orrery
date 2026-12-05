@@ -22,3 +22,7 @@ Unknown.
 
 ## Next step
 Eldon's line-by-line review of #533; a plan row for the contract HRMS read operation after #513 merges (permission-checked, tenant-bound, no salary or ID fields); CMP-015 wording (partner).
+
+## Advisor pass (Opus, read-only)
+- Applied: Q-743 now uses the RESOLVED ... Was: form; engine-adapter `query` row no longer says reads twice.
+- Not in scope, noted: engine-adapter.md:21 `execute` "Perform a business operation" contradicts configuration-only; PLAN.md GOV-079 (done) still says "HRMS read through the adapter"; the reconciliation job is a GOV-087 proposal (ADR-0096, Proposed).

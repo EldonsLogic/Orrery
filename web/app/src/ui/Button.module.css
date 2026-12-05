@@ -54,15 +54,15 @@
 
 .primary {
   background: var(--color-primary);
-  color: var(--color-primary-label);
+  color: var(--color-background);
 }
 
 .primary:hover:not(:disabled) {
-  background: var(--color-primary-hover);
+  background: color-mix(in srgb, var(--color-primary) 88%, var(--color-text));
 }
 
 .primary:active:not(:disabled) {
-  background: var(--color-primary-pressed);
+  background: color-mix(in srgb, var(--color-primary) 76%, var(--color-text));
 }
 
 .danger {

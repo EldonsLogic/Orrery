@@ -486,8 +486,9 @@ class IdentityService:
             self._notify(done, "applied")
 
     def _link_group(self, start) -> tuple:
-        """All accounts of one person reachable over links from `start` (transitive),
-        and their verified channels. A linked record that cannot be read fails closed."""
+        """All accounts of one person: links walked in both directions (a record that
+        lists this one counts too), transitively, and their verified channels. A linked
+        record that cannot be read fails closed."""
         seen, channels, todo = set(), set(), [start]
         while todo:
             cur = todo.pop()
@@ -499,11 +500,12 @@ class IdentityService:
             seen.add(cur)
             channels.update(c.normalised() for c in row.verified_channels)
             todo.extend(row.linked_staff_ids)
+            todo.extend(self.repo.staff_linking_to(cur))
         return frozenset(seen), frozenset(channels)
 
     def _same_person(self, x, y) -> bool:
-        """True when x and y may be one human: their link groups meet (so a one-way
-        link in either direction counts) or the groups share a verified channel."""
+        """True when x and y may be one human: their link groups meet or share a
+        verified channel."""
         if not y:
             return False
         (ids_x, ch_x), (ids_y, ch_y) = self._link_group(x), self._link_group(y)

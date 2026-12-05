@@ -702,6 +702,12 @@ def test_transitive_link_chain_blocks_approver(w):
     w.idn.approve_staff_change(third, cid)
 
 
+def reason(fn):
+    with pytest.raises(IdentityError) as e:
+        fn()
+    return e.value.code, e.value.reason
+
+
 def _one_way(w, a, b):
     """A one-way link, as a partial write in a real store could leave it."""
     w.repo._store_staff(dataclasses.replace(w.repo.get_staff(a),
@@ -713,7 +719,8 @@ def test_one_way_link_from_requester_blocks_approver(w):
     third = _third_admin(w)
     _one_way(w, "s-admin", "s-admin2")  # requester lists the approver, not the reverse
     cid = w.idn.request_staff_link(admin, "s-2", "s-3")
-    assert code(lambda: w.idn.approve_staff_change(second_admin(w), cid)) == "IDN-071"
+    assert reason(lambda: w.idn.approve_staff_change(second_admin(w), cid)) == (
+        "IDN-071", "approver_linked_to_party")
     w.idn.approve_staff_change(third, cid)
 
 
@@ -744,7 +751,8 @@ def test_dangling_link_fails_closed(w):
     third = _third_admin(w)
     _one_way(w, "s-admin2", "s-gone")  # links to a record that does not exist
     cid = w.idn.request_staff_link(admin, "s-2", "s-3")
-    assert code(lambda: w.idn.approve_staff_change(second_admin(w), cid)) == "IDN-071"
+    assert reason(lambda: w.idn.approve_staff_change(second_admin(w), cid)) == (
+        "IDN-071", "link_lookup_failed")
     w.idn.approve_staff_change(third, cid)
 
 
@@ -763,3 +771,16 @@ def test_put_staff_audited_cannot_change_links(w):
     assert code(lambda: w.repo.put_staff_audited(
         dataclasses.replace(cur, linked_staff_ids=frozenset({"s-3"})), AUDITED)) == "IDN-071"
     assert w.repo.get_staff("s-2") == cur
+
+
+def test_third_account_listing_both_blocks_approver(w):
+    admin = admin_world(w)
+    third = _third_admin(w)
+    staff(w, "s-z")
+    _one_way(w, "s-z", "s-admin")  # neither admin lists s-z back
+    _one_way(w, "s-z", "s-admin2")
+    cid = w.idn.request_staff_link(admin, "s-2", "s-3")
+    assert reason(lambda: w.idn.approve_staff_change(second_admin(w), cid)) == (
+        "IDN-071", "approver_linked_to_party")
+    w.idn.approve_staff_change(third, cid)
+    assert w.repo.staff_linking_to("s-admin") == ("s-z",)

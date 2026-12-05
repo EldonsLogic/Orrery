@@ -114,6 +114,10 @@ class Repository(ABC):
         """Atomically apply `changes` (status and approved_by only) if the current
         status equals `from_status`; return the new row or None."""
     @abstractmethod
+    def staff_linking_to(self, staff_id: str) -> tuple:
+        """Ids of staff whose `linked_staff_ids` contain `staff_id` (the reverse of a
+        link; indexed in a real store)."""
+    @abstractmethod
     def staff_by_channel(self, channel) -> tuple:
         """Ids of staff whose verified channels include this channel. The repository
         normalises the channel itself (Q-444); callers need not."""
@@ -227,6 +231,10 @@ class InMemoryRepository(Repository):
         new = replace(cur, **changes)
         self._changes[change_id] = new
         return new
+
+    def staff_linking_to(self, staff_id):
+        return tuple(sorted(s.staff_id for s in self._staff.values()
+                            if staff_id in s.linked_staff_ids))
 
     def staff_by_channel(self, channel):
         channel = channel.normalised()

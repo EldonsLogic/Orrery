@@ -60,7 +60,7 @@
       "alt": "الفاتورة الإلكترونية",
       "definition": "An invoice issued as structured data that a tax authority's system can read, instead of a paper or PDF document alone.",
       "why": "Where e-invoicing is required, the invoice has to go through the required channel. Ask your accountant how this applies to you.",
-      "rule": "Saudi Arabia, the UAE and Egypt each run a different system, with different dates. Qatar: we found no published mandate.",
+      "rule": "Saudi Arabia, the UAE and Egypt each run a different system, with different dates. Qatar: we have not verified whether there is an e-invoicing mandate.",
       "example": "A Saudi invoice carries the buyer, the lines, the tax and a signed data file, and is reported to the authority. A UAE invoice is exchanged through an accredited provider and reported to the Federal Tax Authority.",
       "appears": [
         "e-invoicing",
@@ -312,7 +312,7 @@
       "alt": "E-invoice",
       "definition": "فاتورة تُصدر على شكل بيانات منظمة يستطيع نظام الجهة الضريبية قراءتها، وليست مستندا ورقيا أو ملف PDF فقط.",
       "why": "حيث تكون الفوترة الإلكترونية مطلوبة، يجب أن تمر الفاتورة عبر القناة المطلوبة. اسأل محاسبك عن انطباق ذلك عليك.",
-      "rule": "لكل من السعودية والإمارات ومصر نظام مختلف ومواعيد مختلفة. وفي قطر لم نجد إلزاما منشورا.",
+      "rule": "لكل من السعودية والإمارات ومصر نظام مختلف ومواعيد مختلفة. وفي قطر لم نتحقق مما إذا كان هناك إلزام بالفوترة الإلكترونية.",
       "example": "تحمل الفاتورة السعودية المشتري والبنود والضريبة وملف بيانات موقعا، وتُبلَّغ إلى الهيئة. أما الفاتورة الإماراتية فتُتبادل عبر مزود معتمد وتُبلَّغ إلى الهيئة الاتحادية للضرائب.",
       "appears": [
         "e-invoicing",

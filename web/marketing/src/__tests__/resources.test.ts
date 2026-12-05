@@ -117,4 +117,21 @@ describe('hub review dates and honest wording', () => {
       expect(raw).not.toContain('We found no published e-invoicing mandate');
     }
   });
+  it('the glossary e-invoice Qatar sentence says unverified in both languages (Eldon re-check of PR 488)', () => {
+    const g = JSON.stringify(readResource<unknown>('glossary'));
+    expect(g).not.toContain('we found no published mandate');
+    expect(g).not.toContain('لم نجد إلزاما منشورا');
+    expect(g).toContain('we have not verified whether there is an e-invoicing mandate');
+    expect(g).toContain('لم نتحقق مما إذا كان هناك إلزام بالفوترة الإلكترونية');
+  });
+  it('compare pricing and the first FAQ answer carry the re-check marker in both languages', () => {
+    for (const slug of VENDOR_SLUGS) {
+      const c = readResource<CompareCopy>(`compare/${slug}`)!;
+      for (const l of ['en', 'ar'] as const) {
+        const m = l === 'en' ? 're-check pending' : 'المراجعة اليدوية معلّقة';
+        expect(c[l].pricing.toLowerCase()).toContain(m.toLowerCase());
+        expect(c[l].faq[0].a.toLowerCase()).toContain(m.toLowerCase());
+      }
+    }
+  });
 });

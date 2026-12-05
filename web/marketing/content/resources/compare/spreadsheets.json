@@ -51,7 +51,7 @@
         "other": "Often free or already paid for."
       }
     ],
-    "pricing": "Spreadsheets are often free or already paid for. Seshna has not published prices yet, so we do not compare cost.",
+    "pricing": "Spreadsheets are often free or already paid for. Seshna has not published prices yet, so we do not compare cost. (Re-check pending: a person has yet to re-read this page.)",
     "fitSeshna": [
       "Several people change the same numbers.",
       "You need e-invoicing, approvals or an audit trail.",
@@ -70,7 +70,7 @@
     "faq": [
       {
         "q": "Is this comparison neutral?",
-        "a": "These are method comparisons, not sourced vendor facts, so each row is our own view and says so. Check it against your own situation and your accountant's advice."
+        "a": "These are method comparisons, not sourced vendor facts, so each row is our own view and says so. Check it against your own situation and your accountant's advice. (Re-check pending: a person has yet to re-read this page.)"
       },
       {
         "q": "Why is there no Seshna price?",
@@ -129,7 +129,7 @@
         "other": "غالبا مجانية أو مدفوعة سلفا."
       }
     ],
-    "pricing": "الجداول غالبا مجانية أو مدفوعة سلفا. ولم تنشر <bdi>Seshna</bdi> أسعارها بعد، لذلك لا نقارن التكلفة.",
+    "pricing": "الجداول غالبا مجانية أو مدفوعة سلفا. ولم تنشر <bdi>Seshna</bdi> أسعارها بعد، لذلك لا نقارن التكلفة. (المراجعة اليدوية معلّقة: لم يعد شخص قراءة هذه الصفحة بعد.)",
     "fitSeshna": [
       "يغيّر عدة أشخاص الأرقام نفسها.",
       "تحتاج إلى الفوترة الإلكترونية أو الاعتمادات أو سجل التدقيق.",
@@ -148,7 +148,7 @@
     "faq": [
       {
         "q": "هل هذه المقارنة محايدة؟",
-        "a": "هذه مقارنة بين أساليب، وليست حقائق موثقة عن مزودين، لذلك كل صف رأينا نحن ويُذكر ذلك. قارنه بحالتك وبمشورة محاسبك."
+        "a": "هذه مقارنة بين أساليب، وليست حقائق موثقة عن مزودين، لذلك كل صف رأينا نحن ويُذكر ذلك. قارنه بحالتك وبمشورة محاسبك. (المراجعة اليدوية معلّقة: لم يعد شخص قراءة هذه الصفحة بعد.)"
       },
       {
         "q": "لماذا لا يوجد سعر لـ<bdi>Seshna</bdi>؟",

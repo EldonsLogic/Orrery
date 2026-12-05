@@ -12,10 +12,10 @@ tenants left, a registry row that does not match, a tenant already above the tar
 longer allowed holds the schedule (audited, service actor). Step-ups are verified through the StepUpVerifier port
 (the verified authTime, never the caller's); the accountant's approval step-up is bound to the exact schedule it
 approves (a statement digest) and is single use. A target whose publish id has an open follow-up stops at the canary
-cohort (ADR-0071 section 4, Q-657). Audit entries of tenant moves go to the platform security stream only; this
-port never writes a tenant audit. Pins are written only by the registry's pin mover (CMP-047,
-`check_upgrade`); this module never writes a pin, a registry row or the floor. Design: ADR-0071 section 3.2
-(Proposed) and contracts/country-pack-store.md assumption 14 of CMP-047 (check_upgrade); the scheduling rules
+cohort (ADR-0071 section 4, Q-657); every other schedule names canary, then general (CMP-059, Q-761). Audit entries
+of tenant moves go to the platform security stream only; this port never writes a tenant audit. Pins are written
+only by the registry's pin mover (CMP-047, `check_upgrade`); this module never writes a pin, a registry row or
+the floor. Design: ADR-0071 section 3.2 (Proposed) and contracts/country-pack-store.md assumption 14 of CMP-047 (check_upgrade); the scheduling rules
 themselves still need their own ADR (open, see README)."""
 from __future__ import annotations
 
@@ -190,6 +190,7 @@ class UpgradeScheduler:
             last_end = end
         names = [c["cohort"] for c in out]
         _check(len(set(names)) == len(names) and names == sorted(names, key=COHORTS.index), "PU-002")
+        _check(names[0] == "canary", "PU-002")  # a canary cohort is mandatory (ADR-0093 section 2, Q-761, CMP-059)
         return out
 
     # writes -------------------------------------------------------------------------------------------------
@@ -257,8 +258,10 @@ class UpgradeScheduler:
         self._fresh(approval["stepUp"], approval["signerId"], not_theirs="PU-011")
         hit, idx = self._target_entry(country, target_version)
         _check(hit is not None, "PU-021")
-        # a target with an open follow-up stops at the canary cohort (ADR-0071 section 4, Q-657)
-        _check(hit["publishId"] not in idx["followUpOpen"] or all(w["cohort"] == "canary" for w in windows), "PU-002")
+        # canary, then general; a target with an open follow-up names canary only (ADR-0093 section 2,
+        # ADR-0071 section 4, Q-657, Q-761, CMP-059)
+        wanted = ["canary"] if hit["publishId"] in idx["followUpOpen"] else list(COHORTS)
+        _check([w["cohort"] for w in windows] == wanted, "PU-002")
         self._no_tenant_above(country, target_version)
         now = self.clock()
         _check(_port("PU-031", self.store.open_schedule, country) is None, "PU-023")

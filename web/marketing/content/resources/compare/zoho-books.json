@@ -1,0 +1,245 @@
+{
+  "slug": "zoho-books",
+  "en": {
+    "name": "Zoho Books",
+    "metaTitle": "Seshna compared with Zoho Books: a sourced side-by-side",
+    "metaDescription": "What Zoho Books's own pages say and what Seshna plans, side by side, with a source and a date for every row. Seshna is pre-launch.",
+    "h1": "How does Seshna compare with Zoho Books?",
+    "answer": "Zoho Books is a product you can buy today; Seshna is pre-launch. Here is what each side says about itself, row by row, with the page we read and the date.",
+    "basis": "Every row for Zoho Books links the page we read on 2026-12-03. Where a page does not say, we write that.",
+    "reviewed": "2026-12-03",
+    "whoFor": "Owners and accountants in Saudi Arabia, the UAE, Egypt and Qatar who are choosing between Zoho Books and a system set up by chat.",
+    "rows": [
+      {
+        "label": "Plans and price",
+        "seshna": "Not published yet. Seshna is pre-launch.",
+        "other": "Saudi page, in riyals per organisation per month, before tax: Free, Standard 69, Professional 129, Premium 159, Elite 349, Ultimate 799. Yearly billing is lower.",
+        "source": {
+          "label": "pricing page",
+          "url": "https://www.zoho.com/sa/books/pricing/",
+          "accessed": "2026-12-03"
+        }
+      },
+      {
+        "label": "Free trial",
+        "seshna": "None yet. You can book a demo.",
+        "other": "14 days on paid plans. The free plan has no time limit while annual revenue is under SAR 200,000.",
+        "source": {
+          "label": "pricing page",
+          "url": "https://www.zoho.com/sa/books/pricing/",
+          "accessed": "2026-12-03"
+        }
+      },
+      {
+        "label": "Arabic and right to left",
+        "seshna": "Designed for Arabic and English, right to left, on every screen and document.",
+        "other": "Arabic is listed for Saudi Arabia, Bahrain, Kuwait, Oman, Qatar and the UAE. We did not find a statement about right to left.",
+        "source": {
+          "label": "pricing page",
+          "url": "https://www.zoho.com/sa/books/pricing/",
+          "accessed": "2026-12-03"
+        }
+      },
+      {
+        "label": "Saudi e-invoicing, phase 2",
+        "seshna": "Planned. Passing the authority's test environment is a plan item and is not done yet.",
+        "other": "Zoho says phase 2 e-invoicing is available from the Standard plan.",
+        "source": {
+          "label": "pricing page",
+          "url": "https://www.zoho.com/sa/books/pricing/",
+          "accessed": "2026-12-03"
+        }
+      },
+      {
+        "label": "UAE e-invoicing",
+        "seshna": "Planned through an accredited service provider. Not live yet.",
+        "other": "Zoho says it is an accredited service provider and supports Peppol. The Ministry of Finance list includes Zoho Software Trading LLC.",
+        "source": {
+          "label": "e-invoicing page",
+          "url": "https://www.zoho.com/ae/books/e-invoicing/",
+          "accessed": "2026-12-03"
+        }
+      },
+      {
+        "label": "Beyond accounting",
+        "seshna": "Planned: 19 modules on one set of books: accounting, banking, tax, sales, stock, HR, payroll, CRM and more.",
+        "other": "Inventory from Professional; warehouses and serial or batch tracking on Elite; projects, fixed assets and budgets by plan. Payroll, HR, CRM and POS are not on that page.",
+        "source": {
+          "label": "pricing page",
+          "url": "https://www.zoho.com/sa/books/pricing/",
+          "accessed": "2026-12-03"
+        }
+      },
+      {
+        "label": "AI",
+        "seshna": "<bdi>Sesh</bdi> drafts, code computes every amount, a person approves anything that moves money.",
+        "other": "Receipt scanning as a paid add-on. The page links to an AI in accounting page.",
+        "source": {
+          "label": "pricing page",
+          "url": "https://www.zoho.com/sa/books/pricing/",
+          "accessed": "2026-12-03"
+        }
+      },
+      {
+        "label": "Data export",
+        "seshna": "Planned: a full export of your data is part of the design and is not live yet.",
+        "other": "Export limits are stated: PDF up to 5,000 records; CSV or spreadsheet up to 20,000 instantly, more in the background.",
+        "source": {
+          "label": "pricing page",
+          "url": "https://www.zoho.com/sa/books/pricing/",
+          "accessed": "2026-12-03"
+        }
+      }
+    ],
+    "pricing": "On 2026-12-03 the Zoho Books Saudi pricing page listed six plans in riyals, from a free plan to Ultimate, with lower yearly prices. Zoho shows different prices by country. Seshna has not published prices, so we do not compare them. Read the vendor's page for today's prices. (Re-check pending: a person has yet to re-read this page.)",
+    "fitSeshna": [
+      "You want one system for accounting, stock, HR, payroll and customers, set up from a conversation.",
+      "You are comfortable starting with a product that is still pre-launch."
+    ],
+    "fitOther": [
+      "You want a long-established product with a free plan for small companies.",
+      "Your accountant already works in Zoho."
+    ],
+    "moving": [
+      "Ask Zoho Books for an export of your chart of accounts, customers, suppliers, open invoices and stock. We did not find export steps on the pages we read.",
+      "Describe your company to Sesh. It drafts a plan, called a Blueprint, and you change and approve it.",
+      "Load your opening balances. Your accountant checks them against your last closed period.",
+      "Simulate a month on the new system before you switch, then go live."
+    ],
+    "faq": [
+      {
+        "q": "Is this comparison neutral?",
+        "a": "We state only what we read on Zoho Books's own pages on the date shown, and say \"not found\" where a page is silent. We are a competitor, so check the sources yourself. (Re-check pending: a person has yet to re-read this page.)"
+      },
+      {
+        "q": "Why is there no Seshna price?",
+        "a": "Seshna is pre-launch and has not published prices. We would rather show nothing than guess."
+      },
+      {
+        "q": "Can I move from Zoho Books to Seshna?",
+        "a": "Yes in principle: you export your records and your accountant checks the opening balances. We do not promise a fixed time."
+      }
+    ]
+  },
+  "ar": {
+    "name": "<bdi>Zoho Books</bdi>",
+    "metaTitle": "مقارنة بين Seshna وZoho Books مع المصادر",
+    "metaDescription": "ما تقوله صفحات Zoho Books نفسها وما تخطط له Seshna، جنبا إلى جنب، مع مصدر وتاريخ لكل صف. Seshna في مرحلة ما قبل الإطلاق.",
+    "h1": "كيف تقارَن <bdi>Seshna</bdi> مع <bdi>Zoho Books</bdi>؟",
+    "answer": "<bdi>Zoho Books</bdi> منتج يمكنك شراؤه اليوم، أما <bdi>Seshna</bdi> فما زالت في مرحلة ما قبل الإطلاق. هذا ما يقوله كل طرف عن نفسه، صفا بصف، مع الصفحة التي قرأناها وتاريخها.",
+    "basis": "لكل صف يخص <bdi>Zoho Books</bdi> رابط للصفحة التي قرأناها في 2026-12-03. وحيث لا تذكر الصفحة شيئا نكتب ذلك.",
+    "reviewed": "2026-12-03",
+    "whoFor": "أصحاب الشركات والمحاسبون في السعودية والإمارات ومصر وقطر الذين يختارون بين <bdi>Zoho Books</bdi> ونظام يُجهّز بمحادثة.",
+    "rows": [
+      {
+        "label": "الخطط والسعر",
+        "seshna": "لم يُنشر بعد. <bdi>Seshna</bdi> في مرحلة ما قبل الإطلاق.",
+        "other": "في صفحة السعودية، بالريال لكل منشأة شهريا قبل الضريبة: Free، وStandard ‏69، وProfessional ‏129، وPremium ‏159، وElite ‏349، وUltimate ‏799. والدفع السنوي أقل.",
+        "source": {
+          "label": "صفحة الأسعار",
+          "url": "https://www.zoho.com/sa/books/pricing/",
+          "accessed": "2026-12-03"
+        }
+      },
+      {
+        "label": "تجربة مجانية",
+        "seshna": "لا توجد بعد. يمكنك حجز عرض توضيحي.",
+        "other": "14 يوما للخطط المدفوعة. والخطة المجانية بلا مدة محددة ما دامت الإيرادات السنوية دون 200,000 ريال.",
+        "source": {
+          "label": "صفحة الأسعار",
+          "url": "https://www.zoho.com/sa/books/pricing/",
+          "accessed": "2026-12-03"
+        }
+      },
+      {
+        "label": "العربية والكتابة من اليمين إلى اليسار",
+        "seshna": "مصمَّم للعربية والإنجليزية، من اليمين إلى اليسار، في كل شاشة ومستند.",
+        "other": "العربية مدرجة للسعودية والبحرين والكويت وعُمان وقطر والإمارات. ولم نجد بيانا عن الكتابة من اليمين إلى اليسار.",
+        "source": {
+          "label": "صفحة الأسعار",
+          "url": "https://www.zoho.com/sa/books/pricing/",
+          "accessed": "2026-12-03"
+        }
+      },
+      {
+        "label": "الفوترة الإلكترونية في السعودية، المرحلة الثانية",
+        "seshna": "مخطط له. اجتياز بيئة الاختبار لدى الهيئة بند في الخطة ولم يُنجز بعد.",
+        "other": "تقول <bdi>Zoho</bdi> إن الفوترة الإلكترونية في المرحلة الثانية متاحة من خطة Standard.",
+        "source": {
+          "label": "صفحة الأسعار",
+          "url": "https://www.zoho.com/sa/books/pricing/",
+          "accessed": "2026-12-03"
+        }
+      },
+      {
+        "label": "الفوترة الإلكترونية في الإمارات",
+        "seshna": "مخطط له عبر مزود خدمة معتمد. غير متاح بعد.",
+        "other": "تقول <bdi>Zoho</bdi> إنها مزود خدمة معتمد وتدعم بيبول. وتضم قائمة وزارة المالية Zoho Software Trading LLC.",
+        "source": {
+          "label": "صفحة الفوترة الإلكترونية",
+          "url": "https://www.zoho.com/ae/books/e-invoicing/",
+          "accessed": "2026-12-03"
+        }
+      },
+      {
+        "label": "ما بعد المحاسبة",
+        "seshna": "مخطط له: 19 وحدة على دفاتر واحدة: المحاسبة والبنوك والضرائب والمبيعات والمخزون والموارد البشرية والرواتب وإدارة العملاء وغيرها.",
+        "other": "المخزون من خطة Professional، والمستودعات وتتبع الأرقام التسلسلية أو الدفعات في Elite، والمشاريع والأصول الثابتة والموازنات بحسب الخطة. ولا تذكر تلك الصفحة الرواتب والموارد البشرية وإدارة العملاء ونقطة البيع.",
+        "source": {
+          "label": "صفحة الأسعار",
+          "url": "https://www.zoho.com/sa/books/pricing/",
+          "accessed": "2026-12-03"
+        }
+      },
+      {
+        "label": "الذكاء الاصطناعي",
+        "seshna": "يجهّز <bdi>Sesh</bdi> المسودات، ويحسب الكود كل مبلغ، ويعتمد شخص كل ما يحرّك المال.",
+        "other": "مسح الإيصالات كإضافة مدفوعة. وتربط الصفحة بصفحة عن الذكاء الاصطناعي في المحاسبة.",
+        "source": {
+          "label": "صفحة الأسعار",
+          "url": "https://www.zoho.com/sa/books/pricing/",
+          "accessed": "2026-12-03"
+        }
+      },
+      {
+        "label": "تصدير البيانات",
+        "seshna": "مخطط له: التصدير الكامل لبياناتك جزء من التصميم وهو غير متاح بعد.",
+        "other": "حدود التصدير مذكورة: PDF حتى 5,000 سجل، وCSV أو جدول بيانات حتى 20,000 فورا، وأكثر في الخلفية.",
+        "source": {
+          "label": "صفحة الأسعار",
+          "url": "https://www.zoho.com/sa/books/pricing/",
+          "accessed": "2026-12-03"
+        }
+      }
+    ],
+    "pricing": "في 2026-12-03 عرضت صفحة أسعار <bdi>Zoho Books</bdi> للسعودية ست خطط بالريال، من خطة مجانية إلى Ultimate، مع أسعار سنوية أقل. وتعرض <bdi>Zoho</bdi> أسعارا مختلفة بحسب الدولة. لم تنشر <bdi>Seshna</bdi> أسعارها بعد، لذلك لا نقارنها. اقرأ صفحة المزود لمعرفة أسعار اليوم. (المراجعة اليدوية معلّقة: لم يعد شخص قراءة هذه الصفحة بعد.)",
+    "fitSeshna": [
+      "تريد نظاما واحدا للمحاسبة والمخزون والموارد البشرية والرواتب والعملاء، يُجهّز من محادثة.",
+      "ترتاح إلى البدء بمنتج ما زال في مرحلة ما قبل الإطلاق."
+    ],
+    "fitOther": [
+      "تريد منتجا راسخا منذ سنوات مع خطة مجانية للشركات الصغيرة.",
+      "يعمل محاسبك أصلا في <bdi>Zoho</bdi>."
+    ],
+    "moving": [
+      "اطلب من <bdi>Zoho Books</bdi> تصديرا لدليل الحسابات والعملاء والموردين والفواتير المفتوحة والمخزون. لم نجد خطوات التصدير في الصفحات التي قرأناها.",
+      "صِف شركتك لـ<bdi>Sesh</bdi>. يُعدّ لك خطة تسمى المخطط، وتعدّلها وتعتمدها أنت.",
+      "حمّل الأرصدة الافتتاحية. ويراجعها محاسبك مقابل آخر فترة مقفلة.",
+      "حاكِ شهرا على النظام الجديد قبل أن تنتقل، ثم ابدأ التشغيل الفعلي."
+    ],
+    "faq": [
+      {
+        "q": "هل هذه المقارنة محايدة؟",
+        "a": "نذكر فقط ما قرأناه في صفحات <bdi>Zoho Books</bdi> نفسها بالتاريخ المعروض، ونكتب «لم نجد» حيث تصمت الصفحة. نحن منافس، فتحقق من المصادر بنفسك. (المراجعة اليدوية معلّقة: لم يعد شخص قراءة هذه الصفحة بعد.)"
+      },
+      {
+        "q": "لماذا لا يوجد سعر لـ<bdi>Seshna</bdi>؟",
+        "a": "<bdi>Seshna</bdi> في مرحلة ما قبل الإطلاق ولم تنشر أسعارها. نفضّل ألا نعرض شيئا على أن نخمّن."
+      },
+      {
+        "q": "هل يمكنني الانتقال من <bdi>Zoho Books</bdi> إلى <bdi>Seshna</bdi>؟",
+        "a": "نعم من حيث المبدأ: تصدّر سجلاتك ويراجع محاسبك الأرصدة الافتتاحية. ولا نعد بمدة محددة."
+      }
+    ]
+  }
+}

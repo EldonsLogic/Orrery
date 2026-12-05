@@ -195,6 +195,17 @@ Notes on the rows:
 - **AP-PAY-01 to AP-PAY-05** are proposed by DSC-021 (2026-11-27, [connector-payments.md](../../contracts/connector-payments.md) sections 4 and 11, [ADR-0077](../decisions/ADR-0077-payments-connector-bring-your-own-gateway.md)) for partner review on its PR. Every row binds the full section 5 fixed set (table version and initiator id included), and amounts enter the hash as decimal strings at the currency's ISO 4217 exponent (contract 1.3). AP-PAY-02 to AP-PAY-05 are stricter than section 9: an agent may not even draft them. Execution re-checks SoD, the approver's role and the step-up result.
 - The golden path roles table says Finance may not change permissions and Sales and Warehouse may not see cost or ledger; section 6 of that spec is checked by role views and QA-019, not by this table, which governs actions.
 
+### Platform rows for trials (ADR-0040 item 17; proposed for Eldon's review)
+These two rows are platform actions taken by the founders, not a tenant's business action (section 6). The risk class is not assigned yet.
+
+| Action id | Action | Effect | Risk | Floor | May initiate | May approve | Approvals | Separation | Agent | Extra binding fields | Approval expiry | Break-glass |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| AP-TRIAL-01 | Set the trial grace period and the abandoned-trial inactivity period | Configuration change | Not assigned | Not decided | A founder | Not decided (a change follows section 1) | Not decided | The founder who set each period is recorded (AP-TRIAL-02 relies on it) | Draft only | Not decided | Not decided | Not decided |
+| AP-TRIAL-02 | Approve the start of deletion of an abandoned trial (a trial that has not ended, with no owner request, past the inactivity period) | Tenant deletion start (ADR-0040 item 8) | Not assigned | Not decided | Platform, when the inactivity period passes | Any founder other than whoever set the inactivity period in AP-TRIAL-01 | 1 | This approval is the only gate (ADR-0040 item 17) | Draft only | Not decided | Not decided | Not decided |
+
+- **AP-TRIAL-01** values: trial grace period 30 days after the trial ends (partner, 2026-12-03); abandoned-trial inactivity period open (data-retention.md D-1). The grace period is set before any trial can be created; no trial is created while it is unset. An unset period means no deletion. Owner notices go by email and in-app at trial end, 7 days before deletion and 1 day before deletion; the deletion schedule is cancelled if the trial converts to a live tenant.
+- **AP-TRIAL-02** covers only a trial that has not ended. The owner is notified before deletion starts.
+
 ## 13. Open questions for the founders
 Added to [../open-questions.md](../open-questions.md) as Q-41 to Q-44 (numbers chosen after the highest number used on any open branch).
 1. **Q-41** (resolved 2026-11-22) Single-approver fallback for small tenants: may a sole owner self-approve SOD-DIFF rows with a flag and step-up, and which rows have no fallback?

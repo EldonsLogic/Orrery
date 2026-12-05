@@ -258,7 +258,7 @@ _NUMERIC_TYPES = {"integer", "decimal", "money", "percent"}
 _PRESENCE_OPS = {"is_set", "is_not_set"}
 _DATE_TYPES = {"date", "datetime"}
 _PHONE = re.compile(r"\+?[0-9]{8,15}")
-_PHONE_SEPARATORS = re.compile(r"[\s\-()./]")
+_PHONE_SEPARATORS = re.compile(r"[\s\-()./_,*\u00b7]")
 _PHONE_SCHEME = re.compile(r"^(tel|sms|callto):(//)?", re.IGNORECASE)
 _ISO_DATE = re.compile(r"([0-9]{4})-([0-9]{2})-([0-9]{2})"
                        r"([T ]([0-9]{2}):([0-9]{2})(:([0-9]{2})(\.[0-9]+)?)?(Z|[+-]([0-9]{2}):?([0-9]{2}))?)?")
@@ -275,6 +275,7 @@ def _ascii_digits(s: str) -> str:
 def _normalise_literal(s: str) -> str:
     """Drops Unicode format characters (category Cf: direction marks, zero-width joiners and the like) and reads
     every dash (category Pd: hyphen, en dash, em dash, minus variants) as '-', then maps digits to ASCII."""
+    s = unicodedata.normalize("NFKC", s)   # full-width plus, at sign, brackets, dots and slashes read as ASCII
     out = "".join("-" if unicodedata.category(c) == "Pd" else c for c in s if unicodedata.category(c) != "Cf")
     return _ascii_digits(out)
 

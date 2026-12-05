@@ -690,6 +690,8 @@ def test_bp_mod_006_refuses_arabic_digit_tel_prefixed_and_slash_separated_phones
     "050\u200e1234567",  # left-to-right mark inside
     "٠٥٠\u2013١٢٣\u2013٤٥٦٧",  # Arabic-Indic digits with en dashes
     "050\u20121234567", "050\u2014123\u20144567", "+966\u200f-50-123-4567",
+    "\uff0b966501234567", "lead\uff20example.com", "lead\ufe6bexample.com", "966_50_123_4567",
+    "\uff08966\uff09\uff10\uff15\uff10\uff0e123\uff0f4567", "966,50,123,4567", "966*50*123*4567",
 ])
 def test_bp_mod_006_direction_marks_and_any_dash_do_not_hide_a_phone(value):
     """Eldon re-check on #398: Unicode format characters (Cf) are dropped and every dash (Pd) is a separator."""

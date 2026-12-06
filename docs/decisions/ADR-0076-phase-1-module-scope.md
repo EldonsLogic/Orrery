@@ -1,6 +1,8 @@
 # ADR-0076: Phase-1 full module suite, Egypt and Qatar first, Saudi Arabia and the UAE one notch behind
 
-Status: Proposed
+Status: Accepted
+
+Accepted: Eldon, 2026-12-06 (decision recorded in the GOV-080 PR). Partner concurrence: requested from Sam (sayegh9) on that PR; it is pending, and the partner's approval there is what the Approved-by line below calls acceptance. Item 22's proposed narrowing of ADR-0035 item 1 takes effect with the partner's concurrence only.
 Owner: eldon
 Approved by: Eldon (proposer, 2026-12-02). Partner: "go, with conditions" on the v6 final review (partner's reply to Eldon, relayed in session 2026-12-02); his five conditions and four additions are folded in below. Acceptance is the partner's approval on this PR.
 Depends on open PRs: ADR-0074 (research #388, option C #407) and ADR-0080 (#400). This PR merges after them.

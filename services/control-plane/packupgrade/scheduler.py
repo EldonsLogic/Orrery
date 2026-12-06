@@ -558,10 +558,10 @@ class UpgradeScheduler:
             self._save(s)  # intent first, like a forward move: a hold that lands meanwhile stops the next one
             try:
                 r = self.mover.rollback(self._mover_id(s, tenant, "back", attempt), tenant_id=tenant,
-                                        country=s["countryCode"], to_version=back_to,
-                                        expected_version=s["targetVersion"], schedule_ref=s["id"],
-                                        approval={k: v for k, v in s["rollback"].items() if k != "statementDigest"},
-                                        actor=_who(actor))
+                                        country=s["countryCode"], to_version=back_to, schedule_ref=s["id"],
+                                        expected_version=s["targetVersion"], actor=_who(actor),
+                                        # pin schema's founderRollback exactly, as forward moves pass accountantBoundary
+                                        approval={k: v for k, v in s["rollback"].items() if k != "statementDigest"})
             except Exception:
                 r = None
             status = r.get("status") if isinstance(r, dict) else None

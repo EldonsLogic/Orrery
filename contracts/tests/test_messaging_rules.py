@@ -834,3 +834,18 @@ def test_n1_adr_names_the_send_worker_not_platform_code_as_the_credential_checke
     item = [l for l in adr.splitlines() if l.startswith("7. **Two secrets")][0]
     assert "Platform code also reads the provider account" not in item
     assert "The send worker (the only reader of `tokenRef`) also reads the provider account" in item
+
+
+@pytest.mark.parametrize("method", ("web_form", "in_person", "phone"))
+def test_a_contact_grant_comes_only_from_a_keyword_message(method):
+    """#394 re-check A1: capturedBy contact with a non-keyword method would make a late STOP look stale."""
+    bad = {**GRANT, "capturedBy": "contact", "method": method}
+    bad.pop("sourceMessageId", None)
+    assert not V.is_valid(bad)
+    assert V.is_valid({**bad, "capturedBy": "tenant_user"})
+
+
+def test_rules_say_a_contact_grant_is_keyword_only_and_staleness_uses_providersentat():
+    rules = " ".join(SCHEMA["x-validator-rules"])
+    assert "any grant method, capturedBy tenant_user or contact" not in rules
+    assert "else its recordedAt" not in rules + DOC

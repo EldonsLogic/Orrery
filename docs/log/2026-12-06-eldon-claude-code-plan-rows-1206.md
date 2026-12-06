@@ -33,3 +33,7 @@ OPR-032 to OPR-037 and OPR-041 are blocked until PR #518 (OPR-015 slice 1) merge
 
 ## Addendum: round 4 fixes (fix-r4)
 - OPR-032 to OPR-037 and OPR-041 now depend on OPR-010 (not OPR-015), blocked, each naming the OPR-015 slice it precedes. ClaimStore row renumbered OPR-040 to OPR-041 (OPR-040 is used by #542 and #552); chat-id row renumbered PLT-048 to PLT-049 (PLT-048 is used by #473). OPR-039 no longer names OPR-004 (that is tool permission enforcement); wiring row left for the founders.
+
+## Addendum: founder decisions (recommended option applied)
+- OPR-039 wiring row: new Operate row OPR-042 (runtime wiring of the `RPT-` error codes, Eldon's own, blocked until OPR-029 merges). OPR-039 now depends on OPR-042 and names it.
+- Slices confirmed: OPR-035 precedes any metering slice of OPR-015; the ClaimStore row OPR-041 precedes the first real adapter of OPR-015.

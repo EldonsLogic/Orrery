@@ -360,10 +360,21 @@ def test_location_rule_is_narrow_in_code():
 @pytest.mark.parametrize("line", [
     "import { placeholderPort } from '../../console/port';", "import { useSession } from '../../lib/session';",
     "} from '../../records/actions';", "import '../shell/SessionProvider';", "import { mayEnterTenant } from '../../console/guard';",
+    "import a from './a'; import b from '@/lib/auth/x';", "import a from './a'; import b from '@/lib/tenancy/x';",
+    "import { x } from '@/lib/tenancy/scope';", "import { r } from '@/lib/rbac';", "import c from '../../lib/csrf';",
+    "import s from '@/lib/sso';", "import o from '@/lib/oidc/client';", "import t from '@/lib/jwt';",
 ])
 def test_bypass_sensitive_import_blocks(line):
     out = s.check_content(files("web/app/src/components/crm/A.tsx", line))
     assert any(f["rule"] == "content-sensitive-import" and f["blocking"] for f in out)
+
+
+def test_sensitive_path_words_and_location_forms():
+    ok, _ = s.classify([entry("web/app/src/components/crm/TenancyBadge.tsx")])
+    assert not ok
+    for line in ["const { location } = window;", 'const l = window["location"];', "const { href, location } = document"]:
+        assert s.check_content(files("web/app/src/components/crm/A.tsx", line))[0]["rule"] == "content-browser-state", line
+    assert s.classify([entry("web/app/src/components/crm/Lessons.tsx"), entry("web/app/src/components/crm/Lead.tsx")])[0]
 
 
 def test_screen_imports_pass():

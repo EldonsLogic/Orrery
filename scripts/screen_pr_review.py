@@ -50,10 +50,11 @@ DENY_SUBSTR = (
     "password", "staff", "secret", "credential", "server", "contract", "billing", "payment",
     "invoice", "ledger", "connector", "gateway", "payroll", "grant", "permission", "/shell/",
     "generated", "console", "audit", "provider", "factory", "approv", "confirm", "export", "import",
+    "tenancy", "rbac", "csrf", "oidc", "jwt",
 )
 # Short words that would hit innocent names as substrings: whole path segments only.
 DENY_SEGMENT = re.compile(
-    r"(^|/)(api|access|roles?|money|vat|wps|zatca|tax|actions?|route|env|config)(/|\.|$)|\.env", re.I)
+    r"(^|/)(api|access|roles?|money|vat|wps|zatca|tax|actions?|route|env|config|sso)(/|\.|$)|\.env", re.I)
 # Matched per added line; bare identifiers (not just calls) so `const f = fetch` or a call split over
 # lines is still caught. A blacklist can never be complete: it narrows what reaches Tier 1.
 # A string literal that opens with a scheme or `//` loads or links off-origin (img, link, video, a,
@@ -75,7 +76,8 @@ CONTENT_DENY = [
     ("css-remote", re.compile(r"@import\b|\burl\s*\(\s*['\"]?\s*(https?:|//|\\\\)", re.I)),
     ("browser-state", re.compile(
         r"localStorage|sessionStorage|indexedDB|\b(window|document|self|top|parent)\s*\.\s*location\b|"
-        r"\blocation\s*\.\s*(href|assign|replace)\b|window\.open|postMessage|\bnavigator\b|\bopener\b")),
+        r"""\blocation\s*\.\s*(href|assign|replace)\b|\{[^}]*\blocation\b[^}]*\}\s*=\s*(window|document|self|top|parent)\b|"""
+        r"""\[\s*['"]location['"]\s*\]|window\.open|postMessage|\bnavigator\b|\bopener\b""")),
     EXTERNAL_URL,
 ]
 # Message bundles are data, not code: code words ("location", "process", "cookies") are ordinary
@@ -86,8 +88,9 @@ IMPORT_SPEC = re.compile(r"""(?:\bfrom|\bimport)\s*['"]([^'"]+)['"]""")
 
 
 def sensitive_import(text):
-    m = IMPORT_SPEC.search(text)
-    return bool(m) and (any(w in m.group(1).lower() for w in DENY_SUBSTR) or bool(DENY_SEGMENT.search(m.group(1))))
+    # every import on the line counts, not just the first
+    return any(any(w in m.group(1).lower() for w in DENY_SUBSTR) or bool(DENY_SEGMENT.search(m.group(1)))
+               for m in IMPORT_SPEC.finditer(text))
 
 # A removed line that mentions access control or routing changes behaviour a screen PR must not touch.
 REMOVED_DENY = re.compile(

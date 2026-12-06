@@ -1260,6 +1260,8 @@
                 "type": "array",
                 "minItems": 1,
                 "uniqueItems": true,
+                "contains": { "const": "read" },
+                "description": "Every permission includes read; an action without read grants nothing in the runtime, so it is refused here (Eldon, #412).",
                 "items": { "enum": ["read", "create", "update", "delete", "submit", "cancel", "approve", "export"] }
               },
               "hiddenFields": { "type": "array", "items": { "$ref": "#/$defs/id" } },

@@ -72,21 +72,31 @@ describe('shell chrome', () => {
     const at = shell.indexOf(`@media ${q} {`);
     return at < 0 ? '' : shell.slice(at, shell.indexOf('\n}\n', at));
   };
-  it('gives the language buttons a full 44px touch target, not 44 minus the borders', () => {
-    expect(shell).not.toContain('calc(var(--touch-target) - var(--border-width) * 2)');
-    expect(media('(pointer: coarse)')).toMatch(/\.langButton \{[^}]*min-block-size: var\(--touch-target\)/);
+  it('fits the language group, borders included, inside the 44px control footprint so the bar keeps its height', () => {
+    const coarse = media('(pointer: coarse)');
+    expect(coarse).toMatch(/\.lang \{[^}]*box-sizing: border-box[^}]*block-size: var\(--touch-target\)/);
+    expect(coarse).toMatch(/\.langButton \{[^}]*min-block-size: calc\(var\(--touch-target\) - 2 \* var\(--border-width\)\)/);
+    expect(coarse).toMatch(/\.langSwitchOne \{[^}]*min-block-size: var\(--touch-target\)/);
   });
-  it('on phones shows one language button that flips to the other language; the current one stays in the tree', () => {
+  it('on phones swaps the two-button group for one stable button; the hidden group leaves the tab order', () => {
     const phone = media('(max-width: 48rem)');
-    expect(shell).not.toMatch(/langButton\[aria-pressed='true'\]\s*\{\s*display:\s*none/);
-    expect(phone).toMatch(/\.langButton\[aria-pressed='true'\] \{[^}]*position: absolute[^}]*clip-path: inset\(50%\)/);
-    expect(phone).toMatch(/\.lang \{[^}]*border: 0/);
-    expect(phone).toMatch(/\.langButton \{[^}]*border-color: var\(--glass-edge\)/);
+    expect(phone).toMatch(/\.lang \{\s*display: none/);
+    expect(phone).toMatch(/\.langPhone \{\s*display: inline-flex/);
+    expect(phone).toMatch(/\.langSwitchOne \{[^}]*border-color: var\(--glass-edge\)/);
+    expect(shell).not.toMatch(/langButton\[aria-pressed='true'\]\s*\{[^}]*clip-path/); // no clipped but focusable control
+    expect(block('.langPhone')).toContain('display: none'); // hidden above the phone width
+  });
+  it('sizes the phone drawer from the shared bar offset, not the bar height plus the full safe area', () => {
+    expect(media('(max-width: 48rem)')).toMatch(/\.navWrap\[data-open='true'\] \{[^}]*padding-block-start: var\(--shell-bar-offset\)/);
+  });
+  it('styles the pending (aria-disabled) company trigger as inactive: no hover fill, default cursor', () => {
+    expect(shell).toMatch(/\.switchButton:hover:not\(:disabled\):not\(\[aria-disabled='true'\]\),[^{]*\{[^}]*background: var\(--state-hover\)/);
+    expect(shell).toMatch(/\.switchButton:disabled,\n\.switchButton\[aria-disabled='true'\] \{[^}]*cursor: default/);
   });
   it('keeps the company name visible on phones: it never shrinks below a minimum width', () => {
     expect(block('.switchName')).toMatch(/min-inline-size: var\(--space-/);
     expect(media('(max-width: 48rem)')).toMatch(/\.topBar \{[^}]*gap: var\(--space-1\)/);
-    expect(media('(max-width: 48rem)')).toMatch(/\.langButton \{[^}]*min-inline-size: var\(--touch-target\)[^}]*padding-inline: var\(--space-1\)/);
+    expect(media('(max-width: 48rem)')).toMatch(/\.langSwitchOne \{[^}]*min-inline-size: var\(--touch-target\)[^}]*padding-inline: var\(--space-1\)/);
     // 320px phones: the decorative chevron gives way so the name keeps its minimum without overflowing the button.
     expect(media('(max-width: 22.5rem)')).toMatch(/\.chevron \{\s*display: none/);
   });

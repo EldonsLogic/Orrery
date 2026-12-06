@@ -99,6 +99,8 @@ describe('shell chrome (WEB-029)', () => {
     expect(out).toContain(`role="group" aria-label="${ar.language.label}"`);
     expect(out).toMatch(/lang="ar" dir="rtl"[^>]*aria-pressed="true"[^>]*>عربي</);
     expect(out).toMatch(/lang="en" dir="ltr"[^>]*aria-pressed="false"[^>]*>English</);
+    // Phones: one stable button naming the other language, and a non-interactive current-language label.
+    expect(out).toMatch(/<span lang="ar" dir="rtl" class="[^"]*">عربي<\/span><button type="button" lang="en" dir="ltr" class="[^"]*">English<\/button>/);
   });
   it('shows the account as a round avatar with an accessible name', () => {
     const out = render(<HomeView />);

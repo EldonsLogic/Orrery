@@ -67,6 +67,10 @@ Not covered (known gaps, by design of a static check; review and the runtime gua
 - names bound only in a scope the flow-insensitive alias pass cannot tell apart (it errs towards flagging);
 - a module or API name rebound through globals()['n'] = ... or vars()/__dict__ writes (the check reads assignments
   and match, walrus and star-import bindings, not writes through a namespace dict);
+- an import API wrapped in a value the alias pass does not unwrap (second-model read of the #523 fix): a conditional
+  expression (f = importlib.import_module if c else None), a function or lambda that returns it (g()('x')), a
+  builtin passthrough (next(iter([api]))), a dict or list literal holding it ({'a': api}['a'], [api][0]), and
+  pkgutil.get_importer(...).find_spec (locates, does not run);
 - a code object from compile() run by something other than exec or eval (types.FunctionType and the like);
 - the guard is recognised by name and by straight-line dataflow only (a same-named local function in a marker file
   would pass; MARKER_SITES files are reviewed; a name declared global or nonlocal is refused) (no branches, loops or nested functions); what

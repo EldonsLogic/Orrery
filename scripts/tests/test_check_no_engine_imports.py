@@ -667,7 +667,8 @@ class NoEngineImportsTests(unittest.TestCase):
 
     def test_docstring_names_the_review_gaps(self):
         doc = SCRIPT.read_text(encoding="utf-8").split('"""')[1]
-        for word in ("methodcaller", "nullcontext", "mock.patch", "f_locals", "get_data", "importlib.abc"):
+        for word in ("methodcaller", "nullcontext", "mock.patch", "f_locals", "get_data", "importlib.abc",
+                     "conditional", "returns it", "next(iter(", "get_importer"):
             self.assertIn(word, doc)
 
 

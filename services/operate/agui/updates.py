@@ -23,14 +23,17 @@ from .notifications import SURFACES, NotificationFeed, check, message_for
 PATH = "/v1/agent/updates"
 UPDATES_CUSTOM_NAMES = frozenset({"notification.new", "live.update", "live.ping"})
 MAX_BODY_BYTES = 4 * 1024
-_CURSOR = re.compile(r"^(\d{1,18})\.([0-9a-f]{32})$")
+MIN_KEY_BYTES = 32
+_CURSOR = re.compile(r"^(\d{1,30})\.(\d{1,12})\.([0-9a-f]{32})$")  # seq.issued.mac; seq may be any size a feed uses
 
 
 @dataclass
 class UpdatesConfig:
     feed: NotificationFeed
     surface_roles: dict  # surface -> roles allowed to receive it; a surface not listed is never served
-    cursor_key: bytes  # server secret binding cursors to (tenant, subject, surfaces)
+    cursor_key: bytes  # server secret (at least 32 bytes) binding cursors to tenant, subject, surfaces and roles
+    cursor_ttl_seconds: int = 86400  # a cursor older than this is refused; the client retries with no cursor
+    now: object = time.time  # wall clock for cursor issue times (injectable for tests)
     max_streams_per_subject: int = 3
     max_streams_per_tenant: int = 10  # one tenant (any number of its users) holds at most this many slots
     max_streams_total: int = 30  # per process; the real limit is workers x this. Slots are shared worker threads
@@ -63,13 +66,17 @@ class UpdatesConfig:
                 self._open.pop(key, None)
 
 
-def _mac(cfg: UpdatesConfig, p, surfaces, seq: int) -> str:
-    msg = f"{p.tenant_id}|{p.subject}|{','.join(sorted(surfaces))}|{seq}".encode()
+def _mac(cfg: UpdatesConfig, p, surfaces, seq: int, issued: int) -> str:
+    # JSON, not a joined string, so no field can run into the next. The roles are signed: a role change makes every
+    # older cursor invalid, so a newly granted role never replays history an old cursor would have skipped.
+    msg = json.dumps([p.tenant_id, p.subject, sorted(surfaces), sorted(map(str, p.role_ids)), seq, issued],
+                     separators=(",", ":")).encode()
     return hmac.new(cfg.cursor_key, msg, hashlib.sha256).hexdigest()[:32]
 
 
 def _sign(cfg, p, surfaces, seq: int) -> str:
-    return f"{seq}.{_mac(cfg, p, surfaces, seq)}"
+    issued = int(cfg.now())
+    return f"{seq}.{issued}.{_mac(cfg, p, surfaces, seq, issued)}"
 
 
 def _parse(body: bytes):
@@ -135,7 +142,7 @@ def handle_updates_request(deps: Dependencies, *, method: str, headers: dict, ho
     if method.upper() != "POST":
         return Response(405, (("allow", "POST"),), iter([b""]))
     cfg = getattr(deps, "updates", None)
-    if cfg is None or not cfg.cursor_key:
+    if cfg is None or not cfg.cursor_key or len(cfg.cursor_key) < MIN_KEY_BYTES:
         return Response(404, (("content-type", "application/json"),), iter([b'{"error":{"code":"not_found"}}']))
     try:
         principal = authenticate(deps, headers, host)
@@ -146,8 +153,10 @@ def handle_updates_request(deps: Dependencies, *, method: str, headers: dict, ho
             raise AuthFailure(403)
         start = 0
         if cursor:
-            seq, mac = _CURSOR.match(cursor).groups()
-            if not hmac.compare_digest(mac, _mac(cfg, principal, allowed, int(seq))):
+            seq, issued, mac = _CURSOR.match(cursor).groups()
+            age = int(cfg.now()) - int(issued)
+            if (not hmac.compare_digest(mac, _mac(cfg, principal, allowed, int(seq), int(issued)))
+                    or age > cfg.cursor_ttl_seconds or age < -60):
                 raise InputRejected(400)
             start = int(seq)
     except (AuthFailure, InputRejected) as exc:
@@ -218,24 +227,27 @@ def _stream(deps, cfg, p, surfaces, seq, locale, headers, sleep, clock, max_poll
                 if nseq <= seq:
                     raise DomainFailure("limit")  # a feed that goes backwards is a fault, not data
                 seq, progressed = nseq, True  # advance past dropped items too, so one bad item never stalls the stream
-                reason, value = check(n, p.tenant_id, allowed)
-                if reason == "ok" and not _audience_ok(n, fresh):
-                    reason = "audience_mismatch"
+                try:  # one item that cannot be checked or framed is dropped, never allowed to end the stream
+                    reason, value = check(n, p.tenant_id, allowed)
+                    if reason == "ok" and not _audience_ok(n, fresh):
+                        reason = "audience_mismatch"
+                    frames = None
+                    if reason == "ok":
+                        cur = _sign(cfg, fresh, sorted(allowed), seq)
+                        msg = message_for(value["titleKey"], locale, value["params"])
+                        note = ev.custom("notification.new", dict(value, message=msg, cursor=cur))
+                        live = ev.custom("live.update", {"surface": value["surface"], "change": value["change"],
+                                                         "refType": value["refType"], "refId": value["refId"],
+                                                         "cursor": cur})
+                        frames = [_frame(note), _frame(live)]
+                        if None in frames:  # the wire gate refused it (an engine word): say so once, not silently
+                            reason = "engine_marker"
+                except Exception:
+                    reason, frames = "malformed", None
                 if reason != "ok":
                     if reason not in denied:  # once per reason per stream, under our own tenant, no foreign ids
                         denied.add(reason)
                         deps.auditor.denied(p.tenant_id, reason)
-                    continue
-                cur = _sign(cfg, fresh, sorted(allowed), seq)
-                msg = message_for(value["titleKey"], locale, value["params"])
-                note = ev.custom("notification.new", dict(value, message=msg, cursor=cur))
-                live = ev.custom("live.update", {"surface": value["surface"], "change": value["change"],
-                                                 "refType": value["refType"], "refId": value["refId"], "cursor": cur})
-                frames = [_frame(note), _frame(live)]
-                if None in frames:  # the wire gate refused it (an engine word): say so once, not silently
-                    if "engine_marker" not in denied:
-                        denied.add("engine_marker")
-                        deps.auditor.denied(p.tenant_id, "engine_marker")
                     continue
                 for f in frames:
                     yield f

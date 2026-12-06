@@ -414,7 +414,7 @@ def test_cursor_from_another_tenant_is_refused(make):
     import dataclasses
     from agui.updates import _mac
     p1, p2 = Principal("t_acme", "u_1", ("sales",), "s1"), Principal("t_other", "u_1", ("sales",), "s1")
-    assert _mac(cfg, p1, ["inbox"], 1) != _mac(cfg, p2, ["inbox"], 1)  # the tenant is part of what is signed
+    assert _mac(cfg, p1, ["inbox"], 1, 0) != _mac(cfg, p2, ["inbox"], 1, 0)  # the tenant is part of what is signed
 
 
 def test_audience_uses_the_roles_in_force_now(make):
@@ -492,3 +492,80 @@ def test_a_batch_of_only_bad_sequence_numbers_is_a_fault_not_a_loop(make):
 
     evs, _ = collect(updates(deps, AllBad(), polls=5))
     assert evs[-1]["type"] == "RUN_ERROR"
+
+
+# -- review fixes: D1 (cursor binds roles, expires), D2 (one malformed item never ends the stream), D3 (big seq) ----
+def _first_cursor(deps, items, **kw):
+    evs, _ = collect(updates(deps, FakeFeed(items), **kw))
+    return notes(evs)[0]["cursor"]
+
+
+def test_cursor_is_refused_after_a_role_change_and_backlog_stays_bounded(make):
+    deps, _ = make()
+    one = {"surfaces": ["inbox"]}  # the permitted surfaces do not change, only the roles
+    cur = _first_cursor(deps, [note(1)], data=one)
+    old_hr = [note(i, audience_roles=("hr",)) for i in range(2, 60)]
+    deps.verifier.tokens["tok-a"] = Principal("t_acme", "u_1", ("sales", "hr"), "s1")  # a role was granted since
+    res = updates(deps, FakeFeed([note(1)] + old_hr), data=dict(one, cursor=cur))
+    assert res.status == 400  # the old cursor must not replay 58 older hr items
+    evs, _ = collect(updates(deps, FakeFeed([note(1)] + old_hr), data=one))
+    assert len(notes(evs)) == 20
+
+
+def test_cursor_expires_and_future_cursor_is_refused(make):
+    deps, _ = make()
+    t = [1_000_000]
+    cfg = cfg_for(FakeFeed([note(1)]), cursor_ttl_seconds=100)
+    cfg.now = lambda: t[0]
+    evs, _ = collect(updates(deps, cfg=cfg))
+    cur = notes(evs)[0]["cursor"]
+    data = {"surfaces": ["inbox", "board", "hr"], "cursor": cur}
+    t[0] += 50
+    assert updates(deps, cfg=cfg, data=data).status == 200
+    t[0] += 100
+    assert updates(deps, cfg=cfg, data=data).status == 400
+    t[0] -= 1000
+    assert updates(deps, cfg=cfg, data=data).status == 400
+
+
+def test_short_cursor_key_is_off(make):
+    deps, _ = make()
+    cfg = UpdatesConfig(feed=FakeFeed(), surface_roles=ROLES, cursor_key=b"short")
+    assert updates(deps, cfg=cfg).status == 404
+
+
+def test_lone_surrogate_in_a_name_does_not_end_the_stream(make):
+    deps, _ = make()
+    feed = FakeFeed([note(1, params={"name": "Lay\ud83dla"}), note(2)])
+    evs, raw = collect(updates(deps, feed))
+    assert evs[-1]["type"] == "RUN_FINISHED" and not [e for e in evs if e["type"] == "RUN_ERROR"]
+    assert [n["refId"] for n in notes(evs)] == ["thr_1", "thr_2"]
+    assert notes(evs)[0]["params"]["name"] == "Layla"
+
+
+def test_unhashable_surface_is_dropped_not_fatal(make):
+    deps, store = make()
+    feed = FakeFeed([note(1, surface=["inbox"]), note(2)])
+    evs, _ = collect(updates(deps, feed))
+    assert evs[-1]["type"] == "RUN_FINISHED" and [n["refId"] for n in notes(evs)] == ["thr_2"]
+    reasons = [e["data"]["reason_code"] for e in store.read("t_acme") if e["type"] == "permission.denied"]
+    assert reasons == ["surface_not_requested"]
+
+
+def test_item_that_raises_while_framing_is_dropped_with_a_reason(make, monkeypatch):
+    import agui.updates as up
+    deps, store = make()
+    real = up.message_for
+    monkeypatch.setattr(up, "message_for", lambda k, l, p: (_ for _ in ()).throw(UnicodeEncodeError("utf-8", "x", 0, 1, "r"))
+                        if p.get("name") == "Boom" else real(k, l, p))
+    evs, _ = collect(updates(deps, FakeFeed([note(1, params={"name": "Boom"}), note(2)])))
+    assert evs[-1]["type"] == "RUN_FINISHED" and [n["refId"] for n in notes(evs)] == ["thr_2"]
+    assert [e["data"]["reason_code"] for e in store.read("t_acme") if e["type"] == "permission.denied"] == ["malformed"]
+
+
+def test_nineteen_digit_sequence_gives_a_cursor_the_server_accepts(make):
+    deps, _ = make()
+    big = 10 ** 19 + 5
+    cur = _first_cursor(deps, [note(big)])
+    res = updates(deps, FakeFeed([note(big)]), data={"surfaces": ["inbox", "board", "hr"], "cursor": cur})
+    assert res.status == 200

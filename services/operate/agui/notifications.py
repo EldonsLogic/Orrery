@@ -66,8 +66,9 @@ def _catalog() -> dict:
 
 
 def clean_text(v: str) -> str:
-    """Drop control and format (bidi override) characters and newlines. No markup escaping: see module docstring."""
-    return "".join(c for c in v if unicodedata.category(c) not in ("Cc", "Cf", "Zl", "Zp"))
+    """Drop control, format (bidi override), surrogate, private-use and unassigned characters and newlines.
+    A lone surrogate cannot be encoded as UTF-8 and would end the stream. No markup escaping: see module docstring."""
+    return "".join(c for c in v if unicodedata.category(c) not in ("Cc", "Cf", "Cs", "Co", "Cn", "Zl", "Zp"))
 
 
 def message_for(key: str, locale: str, params: dict) -> str:
@@ -83,7 +84,7 @@ def check(n, tenant_id: str, requested: frozenset) -> tuple[str, dict | None]:
         return "malformed", None
     if n.tenant_id != tenant_id:
         return "tenant_mismatch", None
-    if n.surface not in requested:
+    if not isinstance(n.surface, str) or n.surface not in requested:
         return "surface_not_requested", None
     if (n.kind not in KINDS or n.change not in CHANGES or n.severity not in SEVERITIES
             or n.ref_type not in REF_TYPES or not isinstance(n.ref_id, str) or not _REF_ID.match(n.ref_id)

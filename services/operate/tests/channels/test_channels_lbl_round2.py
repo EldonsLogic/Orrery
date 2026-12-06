@@ -97,3 +97,17 @@ def test_lint_accepts_link_before_space_newline_isolate_or_end():
 @pytest.mark.parametrize("count", [1, 2, 3, 11, 100, 999])
 def test_every_catalog_template_still_passes_the_lint(kind, locale, count):
     lint_text(render_template(kind, locale, count, LINK), DOMAIN, link=LINK)
+
+
+# Sam's fix-check at a25ce487, Low 1: a combining mark that NFKC would recompose into one letter still splits nothing.
+@pytest.mark.parametrize("word", ["ERṔNext", "fráppe", "érpnext", "frappé"])
+def test_lint_refuses_an_engine_name_with_a_composing_mark(word):
+    with pytest.raises(ChannelFailure):
+        lint_text(f"Runs on {word} {LINK}", DOMAIN, link=LINK)
+
+
+# Sam's fix-check at a25ce487, Low 2: an IPv4 address that ends a sentence is still an address.
+@pytest.mark.parametrize("text", ["1.2.3.4.", "see 192.168.1.1. now", "see 10.0.0.1, now", "(10.0.0.1)"])
+def test_lint_refuses_an_ipv4_address_before_punctuation(text):
+    with pytest.raises(ChannelFailure):
+        lint_text(f"{text} {LINK}", DOMAIN, link=LINK)

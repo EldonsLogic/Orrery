@@ -25,7 +25,7 @@ _HIDDEN = frozenset(("Cc", "Cf", "Cs", "Co", "Cn", "Zl", "Zp"))  # control, form
 _JOINERS = frozenset("_.-\u0640\u115f\u1160\u3164\uffa0")  # tatweel and the Hangul fillers (letters by category)
 _URL = re.compile(r"(?:[a-z][a-z0-9+.-]*:(?=\S)|//|www\.)[^\s]*", re.I)  # no leading \b: a URL glued to a word counts
 _DOMAIN_LIKE = re.compile(r"(?:[^\W_][\w-]*\.)+[^\W\d_]{2,}")  # bare host such as evil.example
-_IPV4 = re.compile(r"(?<![\w.])\d{1,3}(?:\.\d{1,3}){3}(?![\w.])")
+_IPV4 = re.compile(r"(?<![\w.])\d{1,3}(?:\.\d{1,3}){3}(?!\w|\.\w)")  # a sentence-ending dot still counts
 _DOTS = str.maketrans({"\u3002": ".", "\uff0e": ".", "\uff61": ".", "\u00ad": None})  # ideographic, fullwidth, halfwidth; soft hyphen
 _SECRET = re.compile(r"\b(?:sk|pk|rk|tok)[-_][A-Za-z0-9]{8,}|password", re.I)
 _PLURAL = "{count, plural,"
@@ -112,8 +112,9 @@ def _has_hidden(text: str) -> bool:
 
 
 def _flat(text: str) -> str:
-    """NFKC text without marks, spaces, hidden characters and joiners: what an engine name is searched in."""
-    return "".join(c for c in unicodedata.normalize("NFKC", text)
+    """NFKD text (so a mark never recomposes into one letter) without marks, spaces, hidden characters and joiners:
+    what an engine name is searched in."""
+    return "".join(c for c in unicodedata.normalize("NFKD", text)
                    if not (c.isspace() or c in _JOINERS or unicodedata.category(c)[0] == "M"
                            or unicodedata.category(c) in _HIDDEN))
 

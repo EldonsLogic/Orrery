@@ -1344,6 +1344,9 @@
     "confirm": {
       "title": "Confirm before it is written",
       "intro": "The assistant wants to run {tool} (risk {risk}). Check what will change.",
+      "summary": "Summary of the change",
+      "action": "Action",
+      "target": "Target",
       "changes": "Changes",
       "change": "{field}: {before} to {after}",
       "empty": "empty",

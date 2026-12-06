@@ -6,6 +6,8 @@ Owner: eldon
 
 Contract 4. What happened in a tenant, in a form that agents, the audit trail and metering can all consume. Events are facts, append-only, ordered per tenant. Business records live in the engine; events describe changes to them and everything the platform did.
 
+0.2.0 changes (additive, [ADR-0064](../docs/decisions/ADR-0064-scheduled-agent-authority-and-budgets.md), Q-597): scheduled-agent audit types `agent.schedule_*`, `agent.run_refused`, and the platform clock types `agent.scheduler_*`. All of them are verbs inside the `agent` domain, which is already reserved on main, so no entity name collides and no existing type or field changed. (Earlier drafts reserved new domains: `schedule` and `scheduler`, then `agent_schedule` and `platform_scheduler`. All four are valid entity ids, so reserving them changed how existing `<entity>.*` record types resolve; both were withdrawn after review of PR #286.)
+
 ## 1. Envelope
 Every event is one JSON object:
 
@@ -64,9 +66,10 @@ Naming `<domain>.<past_tense_verb>`.
 | `build.state_changed` (+ `build.review_passed`, `build.review_rejected`, `build.live`, see [build-states.md](build-states.md)) | Build lifecycle |
 | `support.access_requested`, `support.access_granted`, `support.access_ended`, `support.action_taken` | Just-in-time support access, always with reason and expiry |
 | `data.exported`, `data.deleted`, `tenant.state_changed` | Tenant lifecycle |
+| `agent.schedule_created`, `agent.schedule_updated` (data: changed field names), `agent.schedule_disabled`, `agent.schedule_suspended` (data: reason `owner_permission_lost`, `budget_exhausted` or `repeated_failures`), `agent.schedule_resumed`, `agent.schedule_change_refused` (data: code) | Scheduled agents (OPR-013, ADR-0064): every schedule change and refused change, with actor, owner, on-behalf-of user, version, role, tools and caps; never tool args or model text |
 
 ### Agent events
-`agent.run_started`, `agent.tool_proposed`, `agent.run_completed`, `agent.run_failed`, `agent.budget_exceeded`, `agent.output_flagged` (injection or policy filter hit), `chat.turn_completed` (data: mode discover/ask/act/change, latency, token counts, no content), `memory.written`, `memory.expired`, `eval.regression_detected` (platform-level, not tenant).
+`agent.run_started`, `agent.tool_proposed`, `agent.run_completed`, `agent.run_failed`, `agent.run_refused` (a due scheduled run not started: data code such as `overlap`, `roles_unavailable`, `owner_permission_lost`), `agent.budget_exceeded`, `agent.output_flagged` (injection or policy filter hit), `chat.turn_completed` (data: mode discover/ask/act/change, latency, token counts, no content), `memory.written`, `memory.expired`, `eval.regression_detected` (platform-level, not tenant).
 
 ### Metering events
 Cheap, high-volume, aggregated by Part 5 into usage records.
@@ -92,7 +95,7 @@ Emitted by the email connector only after webhook verification ([connector-email
 | `email.webhook_rejected` | Audit: a webhook to a known endpoint failed verification (`endpoint_id`, `error_code` `EML-001` only, no body); an unknown endpoint is a platform counter and an unknown type an audit record, neither an event |
 
 ### Platform events (no tenant data)
-`component.published`, `component.deprecated`, `component.request_created`, `component.request_reviewed`, `engine.upgrade_canary_started`, `engine.upgrade_promoted`, `engine.upgrade_rolled_back`. These carry `tenant_id: "platform"`.
+`component.published`, `component.deprecated`, `component.request_created`, `component.request_reviewed`, `engine.upgrade_canary_started`, `engine.upgrade_promoted`, `engine.upgrade_rolled_back`, and the scheduler's clock events `agent.scheduler_clock_fault` (a reading refused), `agent.scheduler_clock_gap` (a forward gap over 31 days, treated as a fresh start, or any forward step past an owner's spend window, where spend ages out), `agent.scheduler_clock_rebase` (the scheduler followed a consistently earlier clock) (data: `last_accepted`, the last accepted reading as a UTC timestamp, omitted before the first). These carry `tenant_id: "platform"`.
 
 ## 4. Consumers
 | Consumer | Needs |

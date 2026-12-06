@@ -11,7 +11,7 @@ Implemented fix B for child-entity hidden fields (partner's choice, 2026-12-06: 
 ## Files touched
 - `apps/engine/change_engine/change_engine/adapter/frappe_backend.py`: `_role_grants` taints a child type (a grant on a table type, or a hidden field whose representation is a table field) and withholds the role's grant on the child and on every granted type that embeds it, parent read included; new helpers `_embedded_children` and `_hidden_tables`; `_plan_rules(P)` adds every non-zero field level of each embedded child to `reserved`.
 - `apps/engine/change_engine/change_engine/tests/ci_engine_fake.py`: the six mapped child types are table types (`istable`), each embedded in its parent through an `items` table field; `add_field` takes `fieldtype` and `options`; `child_fields_read_through` is an independent reading of the engine rule (a child row is judged on the parent's rules and levels).
-- `apps/engine/change_engine/change_engine/tests/test_bpl_068_child_entity_grants.py`: seven tests with a child shared by two parents; all seven fail on origin/main's adapter (assertion failures) and pass after.
+- `apps/engine/change_engine/change_engine/tests/test_bpl_068_child_entity_grants.py`: eight tests with a child shared by two parents (including revocation of parent rules already written); all eight fail on origin/main's adapter (assertion failures) and pass after.
 - `docs/PLAN.md`: BPL-068 row set to `doing` (partner) with a status note.
 
 ## Delegated tasks
@@ -23,7 +23,9 @@ Implemented fix B for child-entity hidden fields (partner's choice, 2026-12-06: 
 - Not edited: ADR-0051 (amendment PR #450 is open on it). The item 3 amendment text is drafted in the coordinator's result file for both founders.
 
 ## Checks
-- Offline: the new module (7 passed) and every module that uses the simulated engine (14 modules: 282 passed, 10 skipped, 1654 subtests passed; `test_sec_022_review_followups_4` needs the repo root on `PYTHONPATH`).
+- Offline: the new module (8 passed, run from the repo root with `PYTHONPATH=apps/engine/change_engine` as CI does) and every module that uses the simulated engine (14 modules: 282 passed, 10 skipped, 1654 subtests passed; `test_sec_022_review_followups_4` needs the repo root on `PYTHONPATH`).
+- CI gap: `.github/workflows/tests.yml` runs engine test modules by name and lists neither this module nor `test_sec_022_bpl_032_roles.py`; adding them needs a workflow edit (outside this task's paths).
+- Real engine levels: in the local image (frappe 15.126.0, read 2026-12-06), no shipped child type embedded by Customer, Item, Sales Order, Sales Invoice, Delivery Note, Purchase Order/Receipt/Invoice, Supplier, Item Price or Price List has a field above level 0, so the new reserved levels change nothing on a fresh site (custom fields and property setters on a live site not checked).
 - Bench: UNVERIFIED. The only harness (`infra/dev/docker/docker-compose.dev.yml` with the BPL-027 override) needs named volumes, a read-write bind mount of the engine app and a full site install, which the task's no-writes-outside-a-throwaway-container rule excludes.
 
 ## Tokens or cost

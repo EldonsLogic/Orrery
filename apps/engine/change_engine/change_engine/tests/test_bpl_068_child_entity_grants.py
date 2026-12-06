@@ -49,6 +49,14 @@ class TestBpl068ChildEntityGrants(_Base):
         self.assertEqual(self.granted("bp-clerk", PARENT), set())
         self.assertEqual(self.rules("bp-clerk", CHILD), {})
 
+    def test_adding_a_child_grant_later_zeroes_the_parent_rules_already_written(self) -> None:
+        self.upsert(role("clerk", [grant("sales_order", "read", "update")]))
+        self.assertEqual(self.granted("bp-clerk", PARENT), {"read", "write"})
+        self.upsert(role("clerk", [grant("sales_order", "read", "update"), grant("sales_order_line", "read", hidden=("quantity",))]))
+        self.assertEqual(self.granted("bp-clerk", PARENT), set())
+        self.assertEqual(self.engine.child_fields_read_through("bp-clerk", PARENT, CHILD), set())
+        self.assertEqual(self.rules("bp-clerk", CHILD), {})
+
     def test_a_hidden_custom_child_field_lays_out_no_child_level(self) -> None:
         self.engine.add_field(CHILD, "custom_margin")
         self.upsert(role("clerk", [grant("sales_order", "read"), grant("sales_order_line", "read", hidden=("margin",))]))

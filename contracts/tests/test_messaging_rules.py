@@ -869,7 +869,9 @@ def test_rules_say_a_contact_grant_is_keyword_only_and_staleness_uses_providerse
 class StatusStore:
     """Reference for DSC-024 (section 8 item 2): durable parked rows keyed by (channel account, provider message id), a
     registrar that reads the parked rows under the same key after it registers, a callback that re-reads the registry
-    after it parks, and a sweep that expires a parked row only after a pass that began after its expiry found no send."""
+    after it parks, and a sweep that expires a parked row only after a pass that began after its expiry found no send.
+    One key can hold several parked statuses (sent, delivered, read), each with its own dedupKey; none overwrites
+    another (#394 Opus Low)."""
 
     def __init__(self, careful=True):
         self.careful, self.sent, self.parked, self.applied, self.dropped = careful, {}, {}, [], []
@@ -877,34 +879,34 @@ class StatusStore:
     def cb_lookup(self, key, ctx):
         ctx["send"] = self.sent.get(key)
         if ctx["send"] is not None:
-            self.applied.append(key)
+            self.applied.append((key, ctx.get("status", "status")))
+
+    def _release(self, key):
+        for status in self.parked.pop(key, []):
+            self.applied.append((key, status))
 
     def cb_park(self, key, ctx):
         if ctx["send"] is not None:
             return
-        self.parked[key] = "status"
+        self.parked.setdefault(key, []).append(ctx.get("status", "status"))   # a list per key: never overwrite
         if self.careful and key in self.sent:        # same transaction: re-read the registry after the insert
-            del self.parked[key]
-            self.applied.append(key)
+            self._release(key)
 
     def register(self, key, ctx):
         self.sent[key] = "send"
         if self.careful and key in self.parked:     # the registering transaction reads the parked rows under the key
-            del self.parked[key]
-            self.applied.append(key)
+            self._release(key)
 
     def sweep(self, key, ctx):
         if self.careful and key in self.parked and key in self.sent:
-            del self.parked[key]
-            self.applied.append(key)
+            self._release(key)
 
     def expire(self, key, ctx):                      # the age limit passed: runs after a sweep that began after expiry
         if key in self.parked:
             if self.careful:
                 self.sweep(key, ctx)
-            if key in self.parked:
-                del self.parked[key]
-                self.dropped.append(key)
+            for status in self.parked.pop(key, []):
+                self.dropped.append((key, status))
 
 
 def _orders(careful):
@@ -925,7 +927,26 @@ def _orders(careful):
 
 def test_every_arrival_order_applies_the_parked_status_once():
     for steps, st in _orders(careful=True):
-        assert st.applied == [("acct_1", "wamid.1")] and not st.dropped and not st.parked, steps
+        assert st.applied == [(("acct_1", "wamid.1"), "status")] and not st.dropped and not st.parked, steps
+
+
+def test_two_statuses_parked_before_registration_are_both_applied():
+    """#394 Opus Low: sent and delivered park under one key before the send registers; neither overwrites the other."""
+    key = ("acct_1", "wamid.1")
+    for careful in (True, False):
+        st = StatusStore(careful)
+        for status in ("sent", "delivered"):
+            ctx = {"status": status}
+            st.cb_lookup(key, ctx)
+            st.cb_park(key, ctx)
+        assert st.parked[key] == ["sent", "delivered"]               # both kept, in arrival order
+        st.register(key, {})
+        st.sweep(key, {})
+        st.expire(key, {})
+        if careful:
+            assert sorted(st.applied) == [(key, "delivered"), (key, "sent")] and not st.dropped and not st.parked
+        else:
+            assert sorted(st.dropped) == [(key, "delivered"), (key, "sent")]   # the model still has teeth
 
 
 def test_the_careless_version_loses_a_status_in_the_known_interleaving():
@@ -940,3 +961,11 @@ def test_the_rules_name_the_park_key_and_both_arrival_orders():
     for text in (RULES, sec):
         assert "(channelAccountRef, providerMessageId)" in text or "(channel account, provider message id)" in text
         assert "reconciliation sweep" in text
+
+
+def test_the_contract_requires_a_unique_dedup_key_and_the_sweep():
+    """#394 Opus Info: the in-transaction re-reads can miss each other under READ COMMITTED; these two are the backstop."""
+    md = (C / "connector-messaging.md").read_text(encoding="utf-8")
+    sec = md.split("## 8. Webhooks", 1)[1].split("\n## ", 1)[0]
+    assert "a unique `dedupKey` is required and the sweep is mandatory" in sec
+    assert "READ COMMITTED" in sec

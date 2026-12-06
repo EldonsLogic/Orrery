@@ -177,7 +177,7 @@ import datetime  # noqa: E402
 import threading  # noqa: E402
 import time  # noqa: E402
 
-from metering import InMemoryMeterStore, MeteringService  # noqa: E402
+from metering import InMemoryMeterAudit, InMemoryMeterStore, MeteringService  # noqa: E402
 
 T0_ = 1_900_000_000  # same instant as conftest.T0
 
@@ -270,8 +270,8 @@ def test_audit_records_who_metered_what_and_every_denial(w):
     w.svc.record(w.claims("u-x", "t-x"), units=1, request_id="r4", **ORD)  # MTR-021
     w.svc.check(c, **ORD)  # denied MTR-022
     ev = w.audit.events("t-a")
-    assert [e["outcome"] for e in ev] == ["allowed", "MTR-022", "MTR-020", "MTR-022"]
-    first = ev[0]
+    assert [e["outcome"] for e in ev] == ["attempt", "allowed", "attempt", "MTR-022", "MTR-020", "MTR-022"]
+    first = ev[1]
     assert first["subject"] == "u-a" and first["token_id"] == c.token_id
     assert first["request_id"] == "r1" and first["units"] == 100 and first["at"] == w.clock.t
     assert first["action"] == "record" and ev[-1]["action"] == "check"
@@ -401,3 +401,69 @@ def test_hard_cap_holds_under_parallel_record(w):
         t.join()
     assert results.count(True) == 14  # 14 * 7 = 98, a 15th would pass 100
     assert w.svc.usage(c, **ORD).used == 98
+
+
+# -- review of 2026-12-06 (partner, head ed0951a0) -------------------------------
+def test_replay_after_hard_cap_exhaustion_is_marked_and_returns_first_result(w):
+    c = w.claims()
+    first = w.svc.record(c, units=60, request_id="r1", **ORD)
+    assert first.allowed and not first.replayed and first.used == 60
+    assert w.svc.record(c, units=40, request_id="r2", **ORD).used == 100  # allowance now used up
+    again = w.svc.record(c, units=60, request_id="r1", **ORD)  # retry of the first unit of work
+    assert again.allowed and again.replayed
+    assert again.used == first.used == 60 and again.remaining == first.remaining  # the first call's result
+    assert w.svc.usage(c, **ORD).used == 100  # a replay counts nothing
+    assert not w.svc.record(c, units=1, request_id="r3", **ORD).allowed  # a new id is still refused
+
+
+def test_plan_allowances_are_read_only_and_detached_from_the_caller_dict():
+    src = {("m", "c", "EG", None): Allowance(free=5, mode="hard", warn_bp=100)}
+    p = Plan("p", src)
+    with pytest.raises(TypeError):
+        p.allowances[("m", "c", "EG", "x")] = Allowance(free=9, mode="hard", warn_bp=100)
+    src[("m", "c", "EG", "y")] = Allowance(free=9, mode="hard", warn_bp=100)
+    assert p.allowance("m", "c", "EG", "y") is None
+
+
+def test_attempt_is_audited_before_the_count_and_a_failed_write_counts_nothing(w):
+    c = w.claims()
+    real = w.audit.record
+    calls = []
+
+    def flaky(**ev):
+        calls.append(ev["outcome"])
+        if len(calls) == 2:  # the write after the count fails
+            raise OSError("down")
+        real(**ev)
+    w.audit.record = flaky
+    with pytest.raises(MeterError) as e:
+        w.svc.record(c, units=5, request_id="r1", **ORD)
+    assert e.value.code == "MTR-050"
+    assert [ev["outcome"] for ev in w.audit.events("t-a")] == ["attempt"]  # the first count is on record
+    w.audit.record = real
+    d = w.svc.record(c, units=5, request_id="r1", **ORD)  # retry, same id
+    assert d.allowed and d.replayed and d.used == 5
+    assert [ev["outcome"] for ev in w.audit.events("t-a")] == ["attempt", "attempt", "replayed"]
+
+
+def test_attempt_audit_failure_refuses_before_counting(w):
+    c = w.claims()
+
+    def down(**ev):
+        raise OSError("down")
+    w.audit.record = down
+    with pytest.raises(MeterError) as e:
+        w.svc.record(c, units=5, request_id="r1", **ORD)
+    assert e.value.code == "MTR-050"
+    assert w.store.used("t-a", ("storefront", "orders", "EG", None), 0) == 0
+    w.audit.record = InMemoryMeterAudit().record
+    assert w.svc.usage(c, **ORD).used == 0
+
+
+def test_request_id_conflict_is_audited(w):
+    c = w.claims()
+    w.svc.record(c, units=5, request_id="r1", **ORD)
+    with pytest.raises(MeterError) as e:
+        w.svc.record(c, units=6, request_id="r1", **ORD)
+    assert e.value.code == "MTR-030"
+    assert w.audit.events("t-a")[-1]["outcome"] == "MTR-030"

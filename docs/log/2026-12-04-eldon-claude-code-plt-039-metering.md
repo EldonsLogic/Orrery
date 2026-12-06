@@ -22,3 +22,7 @@ Unknown.
 
 ## Next step
 PLT-006 swaps the fake plan directory for real plans once PLT-004 lands; PLT-007 reuses the store port. Set PLT-039 done after review and merge.
+
+## Size exception and review fixes (2026-12-06)
+- Size exception: the package and its tests are kept in one PR (about 580 lines, over the 400-line rule) because the service, the store and audit ports, and the tests that pin their contract only make sense together; splitting would leave an untested port.
+- Partner round-4 findings fixed: `Decision.replayed` and first-result replay, replay-after-exhaustion test, read-only plan allowances, an `attempt` audit event before the count, MTR-030 audited, request-id and retention rules, denial-audit dedupe rule for the real port, plan-directory rule for non-live tenants, calling rules in the README.

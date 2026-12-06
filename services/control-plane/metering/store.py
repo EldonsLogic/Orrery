@@ -1,6 +1,12 @@
 """Meter store, audit and plan directory ports, with in-memory fakes. A real store
 must make `apply` one atomic conditional write (compare-and-set on the counter,
-the warning flag and the request record together)."""
+the warning flag and the request record together, in one transaction).
+
+Request-id retention (required of a real store): a request record is kept for at
+least 400 days (more than one billing year plus a month), so a late retry is still
+a replay and never a second count; deleting it earlier is a data-retention
+decision for PLT-007 and the founders, not a store default. The fake keeps them
+for the life of the process."""
 
 import threading
 
@@ -11,7 +17,7 @@ class InMemoryMeterStore:
     def __init__(self):
         self._lock = threading.Lock()
         self._used = {}      # (tenant, key, period) -> int
-        self._requests = {}  # (tenant, request_id) -> (key, period, units, new_warning)
+        self._requests = {}  # (tenant, request_id) -> (key, period, units, new_warning, used after the first count)
         self._warned = {}    # (tenant, key, period) -> True
 
     def apply(self, tenant, key, period, request_id, units, cap, warn_at):
@@ -19,15 +25,16 @@ class InMemoryMeterStore:
         and raise the meter's one-time warning for this period once used reaches
         warn_at. Returns (applied, used, new_warning, replay). A repeated request
         id with the same key and units is a replay: nothing is added, and it
-        returns the stored period's used and the stored new_warning, even when the
-        clock has since moved into another month. Other values are MTR-030."""
+        returns the FIRST call's used and new_warning (not the meter's current
+        state), even when the clock has since moved into another month. Other
+        values are MTR-030."""
         with self._lock:
             seen = self._requests.get((tenant, request_id))
             if seen is not None:
-                s_key, s_period, s_units, s_warn = seen
+                s_key, _s_period, s_units, s_warn, s_used = seen
                 if (s_key, s_units) != (key, units):
                     raise MeterError("MTR-030")
-                return True, self._used.get((tenant, s_key, s_period), 0), s_warn, True
+                return True, s_used, s_warn, True
             cur = self._used.get((tenant, key, period), 0)
             if cap is not None and cur + units > cap:
                 return False, cur, False, False
@@ -36,7 +43,7 @@ class InMemoryMeterStore:
             if new_warning:
                 self._warned[(tenant, key, period)] = True
             self._used[(tenant, key, period)] = used
-            self._requests[(tenant, request_id)] = (key, period, units, new_warning)
+            self._requests[(tenant, request_id)] = (key, period, units, new_warning, used)
             return True, used, new_warning, False
 
     def used(self, tenant, key, period):

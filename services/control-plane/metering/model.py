@@ -4,6 +4,7 @@ WhatsApp number, or is None. Plans are data handed in through a directory port."
 
 import dataclasses
 import re
+import types
 
 from .errors import MeterError
 
@@ -62,7 +63,7 @@ class Plan:
             if (not isinstance(key, tuple) or len(key) != 4 or not valid_dims(*key)
                     or not isinstance(a, Allowance)):
                 raise MeterError("MTR-001")
-        object.__setattr__(self, "allowances", dict(self.allowances))
+        object.__setattr__(self, "allowances", types.MappingProxyType(dict(self.allowances)))  # read-only copy
 
     def allowance(self, module, category, market, scope):
         return self.allowances.get((module, category, market, scope))
@@ -78,6 +79,8 @@ class Decision:
     beyond_free: int = 0
     new_warning: bool = False
     charged_by: str = ""  # "tenant_provider" when units past free are the tenant's own provider's
+    replayed: bool = False  # True: this request id was already counted; nothing was added now, and
+    #                         used/remaining/new_warning are the first call's, not the meter's current state
 
 
 @dataclasses.dataclass(frozen=True)

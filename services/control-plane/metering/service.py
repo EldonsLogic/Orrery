@@ -3,8 +3,14 @@ AccessClaims; no call takes a tenant argument. Fail closed: anything unexpected 
 a refusal. This is a fixture-grade gate: no billing, no real entitlement
 enforcement (PLT-006 and PLT-004 are not built). Allowed never means permitted:
 permission checks, the human floor and the module's own flags still run. Every
-record and every denial is written to the audit port; a failed audit write refuses."""
+record and every denial is written to the audit port; a failed audit write refuses.
+Audit volume (rule for the real audit port): a denial from `check` is written once per
+(tenant, subject, meter, outcome) per minute, and further identical denials in that minute
+are counted, not stored; `record` events are never dropped. The fake stores everything.
+The live plan directory must return no plan for suspended, exported and deleted tenants
+(live claims still verify after a suspension, so this is the only block; PLT-006 on PLT-004)."""
 
+import dataclasses
 import datetime
 import threading
 
@@ -118,7 +124,20 @@ class MeteringService:
         bad input, bad claims and store or audit trouble raise MeterError.
         MTR-050 means the outcome is unknown (the units may have been counted):
         retry with the same request id, never a new one, so nothing counts twice.
-        A retry returns the first call's result, even across a month boundary."""
+        A retry returns the first call's result (marked `replayed=True`), even across a month
+        boundary and even after the allowance is used up.
+
+        Calling rules (for module code; this service has no permission check of its own):
+        - `request_id` must be derived on the server from the unit of work (for example the order
+          id), never chosen by a client; a replay means "already counted", not "allowed again".
+        - Record first, then act, using the same id on every retry. There is no refund: if the act
+          fails, the units stay counted (a deliberate fixture-grade rule; any refund path is a
+          PLT-008 decision).
+        - Dimensions come from trusted state, never from caller input; any live member can reach a
+          call that passes them through, so module code authorises the caller itself.
+        - If the audit write after the count fails, MTR-050 is raised although the units were
+          counted; the "attempt" event already on record covers that, and a retry with the same id
+          adds the "replayed" event."""
         now = self._now()
         tenant = self._tenant(claims, now)
         if not valid_units(units):
@@ -131,11 +150,15 @@ class MeteringService:
             self._log("record", claims, now, dims, units, request_id, why)
             return self._denied(why)
         warn_at = -(-a.free * a.warn_bp // 10000)  # smallest used with used/free >= warn_bp
+        # The attempt is on record before anything is counted: if a later write fails, the audit still
+        # shows that this request id may have been counted. A failed write here refuses, counting nothing.
+        self._log("record", claims, now, dims, units, request_id, "attempt")
         try:
             ok, used, new, replay = self._store.apply(
                 tenant, dims, _period(now), request_id, units,
                 a.free if a.mode == "hard" else None, warn_at)
-        except MeterError:
+        except MeterError as e:
+            self._log("record", claims, now, dims, units, request_id, e.code)  # MTR-030: id reused for another count
             raise
         except Exception:
             raise MeterError("MTR-050") from None
@@ -143,7 +166,7 @@ class MeteringService:
             self._log("record", claims, now, dims, units, request_id, "MTR-022")
             return self._denied("MTR-022", used, a.free)
         self._log("record", claims, now, dims, units, request_id, "replayed" if replay else "allowed")
-        return self._decide(a, used, new)
+        return dataclasses.replace(self._decide(a, used, new), replayed=replay)
 
     def usage(self, claims, module, category, market, scope=None) -> Usage:
         now = self._now()

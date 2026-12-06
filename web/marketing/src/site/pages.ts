@@ -2,6 +2,7 @@
 // catch-all route all read this list. Copy lives in messages: pages.<id>.title and pages.<id>.description.
 import { STATUS_URL } from './config';
 import type { IconName } from './icons';
+import { GUIDE_SLUGS, TERM_SLUGS } from './resource-slugs';
 
 export type PageGroup = 'product' | 'hub' | 'module' | 'solution' | 'country' | 'integration' | 'compare' | 'resource' | 'company' | 'legal';
 export type MenuPanelId = 'product' | 'solutions' | 'countries' | 'resources';
@@ -81,6 +82,8 @@ export const PAGES: readonly SitePage[] = [
   page('facts', 'resource', 'facts', { menu: { panel: 'resources', column: 'resources' }, footer: 'resources' }),
   page('changelog', 'resource', 'changelog', { menu: { panel: 'resources', column: 'resources' }, footer: 'resources' }),
   ...[...vendors, 'spreadsheets', 'traditional-erp'].map((slug) => page(`compare/${slug}`, 'compare', 'compare', { parent: 'compare' })),
+  ...GUIDE_SLUGS.map((slug) => page(`guides/${slug}`, 'resource', 'guides', { parent: 'guides' })),
+  ...TERM_SLUGS.map((slug) => page(`glossary/${slug}`, 'resource', 'glossary', { parent: 'glossary' })),
   // Company and legal
   page('about', 'company', 'about', { footer: 'company' }),
   page('contact', 'company', 'contact', { footer: 'company' }),

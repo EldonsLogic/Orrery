@@ -90,3 +90,64 @@ def test_no_canary_move_starts_after_the_window_ends_during_a_slow_batch():
     assert w.mover.pins["tenant-c2"] == "0.2.0"
     w.mover.check_upgrade = real
     assert w.advance(sid)["schedule"]["holdReason"] == "cohort_incomplete"
+
+
+def test_slow_pin_read_never_lets_a_move_start_after_the_window_ends():
+    """Sam #527 High: the clock was read before the pin read. A pin read that ends after the window must stop the
+    move before the intent write and the mover call, and leave no 'moving' record behind."""
+    w = World()
+    sid = w.create()["schedule"]["id"]  # canary window 1 h to 3 h
+    w.at(2.9)
+    real = w.mover.current_version
+
+    def slow(tenant, country):
+        out = real(tenant, country)
+        w.now = T0 + 3 * HOUR  # the read took until the window end
+        return out
+
+    w.mover.current_version = slow
+    out = w.advance(sid)
+    assert out["moved"] == [] and w.mover.calls == []
+    assert w.mover.pins["tenant-c1"] == "0.2.0"
+    assert "moving" not in {m["status"] for m in w.store.schedules[sid]["moves"].values()}
+    w.mover.current_version = real
+    assert w.advance(sid)["schedule"]["holdReason"] == "cohort_incomplete"
+
+
+def test_clock_is_rechecked_just_before_the_mover_call():
+    """The intent audit and save can also be slow: a window that ended meanwhile cancels the move and restores the
+    tenant's earlier record, so a later advance sees no phantom 'moving' move."""
+    w = World()
+    sid = w.create()["schedule"]["id"]
+    w.at(2.9)
+    real_save = w.sched._save
+
+    def slow_save(s):
+        real_save(s)
+        w.now = T0 + 3 * HOUR
+
+    w.sched._save = slow_save
+    out = w.advance(sid)
+    w.sched._save = real_save
+    assert out["moved"] == [] and w.mover.calls == []
+    assert w.mover.pins["tenant-c1"] == "0.2.0"
+    assert w.store.schedules[sid]["moves"].get("tenant-c1") is None
+    assert "country_pack.upgrade.tenant_move_aborted" in w.actions()
+
+
+def test_legacy_moved_record_without_confirmed_is_not_a_canary_test():
+    """Sam #527 Medium: the base scheduler stored a discovered manual pin as `moved` with no `confirmed` key. Only
+    a positive `confirmed: True` counts; the record stays `moved` so a roll-back still covers it."""
+    w = World()
+    _one_canary(w)
+    sid = w.create()["schedule"]["id"]
+    w.at(1.5)
+    w.advance(sid)
+    s = w.store.schedules[sid]
+    assert s["moves"]["tenant-c1"]["confirmed"] is True  # a real move is positively confirmed
+    del s["moves"]["tenant-c1"]["confirmed"]  # the legacy record
+    w.at(5)
+    out = w.advance(sid)
+    assert out["schedule"]["state"] == "held" and out["schedule"]["holdReason"] == "canary_untested"
+    assert w.mover.pins["tenant-g1"] == "0.2.0"
+    assert w.store.schedules[sid]["moves"]["tenant-c1"]["status"] == "moved"

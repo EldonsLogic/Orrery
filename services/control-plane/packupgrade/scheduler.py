@@ -458,7 +458,7 @@ class UpgradeScheduler:
             for tenant in pending[:self.batch]:
                 if self.clock() >= end:  # a slow batch never starts a move after its window ends (soak)
                     return None
-                failed = self._move(s, request_id, actor, tenant, c["cohort"], ids, moved)
+                failed = self._move(s, request_id, actor, tenant, c["cohort"], ids, moved, end)
                 if failed:
                     return self._auto_hold(s, request_id, actor, failed, ids, tenantId=tenant)
             return None
@@ -472,7 +472,7 @@ class UpgradeScheduler:
         confirm (`confirmed` False), tested nothing."""
         tenants = s["rosters"]["canary"]["tenants"]
         statuses = [s["moves"].get(t, {}).get("status") for t in tenants]
-        confirmed = any(s["moves"].get(t, {}).get("status") == "moved" and s["moves"][t].get("confirmed", True)
+        confirmed = any(s["moves"].get(t, {}).get("status") == "moved" and s["moves"][t].get("confirmed") is True
                         for t in tenants)
         return bool(tenants) and all(x in DONE for x in statuses) and confirmed
 
@@ -518,9 +518,12 @@ class UpgradeScheduler:
                                "attempt": attempt, **extra, "actor": _who(actor)})
         return audit_id
 
-    def _move(self, s, request_id, actor, tenant, cohort, ids, moved):
-        """One forward move. Returns None when done, else the hold reason."""
+    def _move(self, s, request_id, actor, tenant, cohort, ids, moved, end):
+        """One forward move. Returns None when done, else the hold reason. The window end is checked again after
+        the pin read and again after the intent is saved, just before the mover is called: a slow read, audit or
+        save never lets a move start after the window ended (ADR-0093 section 2.1, Sam #527 High)."""
         m = s["moves"].get(tenant)
+        before = copy.deepcopy(m)
         if m is None or m["status"] == "failed":  # new attempt: only after a known refusal (no move)
             cur = _port("PU-031", self.mover.current_version, tenant, s["countryCode"])
             if cur is None:
@@ -528,12 +531,24 @@ class UpgradeScheduler:
             _check(isinstance(cur, str), "PU-031")
             if _port("PU-031", semver, cur) > semver(s["targetVersion"]):
                 return "tenant_ahead"  # never a downgrade: the mover is not asked
+            if self.clock() >= end:
+                return None  # the read ended the window: nothing is written, nothing is moved
             m = {"cohort": cohort, "fromVersion": cur, "attempt": (m["attempt"] + 1) if m else 1}
         audit_id = self._tenant_audit(s, request_id, actor, tenant, "tenant_move", m["attempt"],
                                       fromVersion=m["fromVersion"], toVersion=s["targetVersion"], cohort=cohort)
         ids.append(audit_id)
         s["moves"][tenant] = {**m, "status": "moving", "auditId": audit_id}
         self._save(s)  # intent first: tracked even if the outcome is lost; a concurrent hold stops it here
+        if self.clock() >= end:  # the audit or save ran past the window: undo the intent, never call the mover
+            if before is None:
+                del s["moves"][tenant]
+            else:
+                s["moves"][tenant] = before
+            ids.append(self._tenant_audit(s, request_id, actor, tenant, "tenant_move_aborted", m["attempt"],
+                                          fromVersion=m["fromVersion"], toVersion=s["targetVersion"],
+                                          cohort=cohort, reasonCode="window_ended"))
+            self._save(s)
+            return None
         try:
             r = self.mover.check_upgrade(self._mover_id(s, tenant, "up", m["attempt"]), tenant_id=tenant,
                                          country=s["countryCode"], target_version=s["targetVersion"],
@@ -557,8 +572,10 @@ class UpgradeScheduler:
             entry.update(status=status, pinSeq=r.get("pinSeq"), pinAuditId=r.get("auditId"))
             if unconfirmed:
                 entry["confirmed"] = False
-            elif status == "moved":
-                moved.append(tenant)
+            else:
+                entry["confirmed"] = True  # positive confirmation: the mover itself moved the pin from an older version
+                if status == "moved":
+                    moved.append(tenant)
             return None
         entry["status"] = "unknown" if r is None else "failed"  # unknown: may have moved, so it is rolled back
         return "move_failed"

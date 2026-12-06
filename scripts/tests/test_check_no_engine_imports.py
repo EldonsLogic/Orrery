@@ -375,6 +375,17 @@ class NoEngineImportsTests(unittest.TestCase):
         self.clean("import re\nre.compile('x')\n")
         self.clean("from re import compile\ncompile('x')\n")
 
+    def test_bytes_exec_source_honours_its_encoding_declaration(self):
+        """Sam #523 review 4 Low 2: a constant bytes source is parsed as Python parses it, coding declaration included."""
+        latin = "# -*- coding: latin-1 -*-\nx = '\u00e9'\nimport frappe\n".encode("latin-1")
+        self.flagged(f"exec({latin!r})\n", line=1)
+        self.flagged(f"compile({latin!r}, 'f', 'exec')\n", line=1)
+        self.clean(f"compile({latin.replace(b'import frappe', b'y = 1')!r}, 'f', 'exec')\n")
+        self.dynamic(f"exec({latin.replace(b'import frappe', b'y = 1')!r})\n", line=1)
+        self.flagged("exec(b'import ' + b'frappe')\n", line=1)
+        self.dynamic("exec(b'import ' + 'frappe')\n", line=1)  # bytes + str is not a source
+        self.dynamic("exec(f'{b\"import frappe\"}')\n", line=1)  # formats the repr, not the source
+
     def test_runpy_and_pkgutil_flagged(self):
         self.flagged("import runpy\nrunpy.run_module('frappe')\n", line=2)
         self.flagged("import runpy as r\nr.run_module('erpnext.x', run_name='y')\n", "erpnext", 2)

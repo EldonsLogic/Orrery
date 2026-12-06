@@ -130,3 +130,20 @@ def test_make_harness_refuses_a_factory_that_loads_the_engine(tmp_path, monkeypa
     finally:
         sys.modules.pop("frappe", None)
         sys.modules.pop(name, None)
+
+
+def test_make_harness_never_calls_a_factory_whose_lookup_loaded_the_engine(tmp_path, monkeypatch):
+    """Sam #523 review 4 Medium 1: a lazy module __getattr__ can load the engine while the factory is looked up, so the
+    engine check runs again between the lookup and the call."""
+    from adapter.harness import EngineLoaded
+    name = _adapter(tmp_path, monkeypatch, "adapter_lazy_engine",
+                    "def __getattr__(attr):\n    sys.modules['frappe'] = types.ModuleType('frappe')\n    return make\n",
+                    "")
+    monkeypatch.setenv("ADAPTER_HARNESS", f"{name}:lazy_make")
+    try:
+        with pytest.raises(EngineLoaded):
+            make_harness()
+        assert sys.modules[name].CALLS == []
+    finally:
+        sys.modules.pop("frappe", None)
+        sys.modules.pop(name, None)

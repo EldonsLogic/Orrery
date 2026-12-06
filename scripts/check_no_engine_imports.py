@@ -457,19 +457,19 @@ def scope_vars(scope):
 
 def evaluate(node, scopes, depth=0, raw=False):
     """A constant string for node, or DYNAMIC. scopes is the innermost-first list of variable tables. With raw, a
-    bytes constant is decoded as UTF-8 (exec, eval and compile accept bytes source)."""
+    bytes constant is returned as bytes (exec, eval and compile accept bytes source), so the caller lets the Python
+    parser decode it and honour its coding declaration (Sam #523 review 4 Low 2); bytes and str never mix."""
     if depth > 20:
         return DYNAMIC
     if isinstance(node, ast.Constant):
         if raw and isinstance(node.value, bytes):
-            try:
-                return node.value.decode("utf-8")
-            except UnicodeDecodeError:
-                return DYNAMIC
+            return node.value
         return node.value if isinstance(node.value, str) else DYNAMIC
     if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
         left, right = evaluate(node.left, scopes, depth + 1, raw), evaluate(node.right, scopes, depth + 1, raw)
-        return DYNAMIC if DYNAMIC in (left, right) else left + right
+        if DYNAMIC in (left, right) or type(left) is not type(right):
+            return DYNAMIC
+        return left + right
     if isinstance(node, ast.JoinedStr):
         parts = []
         for v in node.values:
@@ -478,7 +478,7 @@ def evaluate(node, scopes, depth=0, raw=False):
                     return DYNAMIC
                 v = v.value
             val = evaluate(v, scopes, depth + 1, raw)
-            if val is DYNAMIC:
+            if not isinstance(val, str):  # DYNAMIC, or bytes that an f-string would format as their repr
                 return DYNAMIC
             parts.append(val)
         return "".join(parts)
@@ -537,6 +537,8 @@ def check_call(node, api, kind, scopes, depth=0):
             values += [evaluate(c, scopes, raw=True) for arg in node.args + [k.value for k in node.keywords]
                        for c in ast.walk(arg) if isinstance(c, ast.Constant)]
             for path in values:
+                if isinstance(path, bytes):  # a bytes path names the same file as its file-system decoding
+                    path = path.decode("utf-8", "surrogateescape")
                 seg = path_hit(path) if isinstance(path, str) else None
                 if seg:
                     return ("forbidden", seg)

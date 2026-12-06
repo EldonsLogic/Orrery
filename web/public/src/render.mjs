@@ -1,0 +1,51 @@
+// Server-rendered HTML shells. No scripts, no cookies, tokens-only CSS, direction from the language.
+import { directionOf, t } from './i18n.mjs';
+
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+
+function shell(locale, title, body, { path, tone = '' }) {
+  const other = locale === 'ar' ? 'en' : 'ar';
+  return `<!doctype html>
+<html lang="${locale}" dir="${directionOf(locale)}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<meta name="referrer" content="no-referrer">
+<title>${esc(title)} - ${esc(t(locale, 'brand'))}</title>
+<link rel="stylesheet" href="/tokens.css">
+<link rel="stylesheet" href="/tokens.proposed.css">
+<link rel="stylesheet" href="/public.css">
+</head>
+<body>
+<main class="${tone}">
+${body}
+<p class="lang"><a href="${esc(path)}?lang=${other}" hreflang="${other}" lang="${other}">${esc(t(other, 'switchLanguage'))}</a></p>
+</main>
+</body>
+</html>`;
+}
+
+/** A confirm page: a plain POST form, so link scanners that only GET never trigger the action. */
+export function confirmPage(locale, kind, path) {
+  const body = `<h1>${esc(t(locale, `${kind}.title`))}</h1>
+<p>${esc(t(locale, `${kind}.intro`))}</p>
+<form method="post" action="${esc(path)}?lang=${locale}"><button type="submit">${esc(t(locale, `${kind}.button`))}</button></form>`;
+  return shell(locale, t(locale, `${kind}.title`), body, { path });
+}
+
+export function donePage(locale, kind, path) {
+  const body = `<h1>${esc(t(locale, `${kind}.title`))}</h1>\n<p>${esc(t(locale, `${kind}.done`))}</p>`;
+  return shell(locale, t(locale, `${kind}.title`), body, { path, tone: 'ok' });
+}
+
+export function storePage(locale, path) {
+  const body = `<h1>${esc(t(locale, 'store.title'))}</h1>\n<p>${esc(t(locale, 'store.intro'))}</p>`;
+  return shell(locale, t(locale, 'store.title'), body, { path });
+}
+
+/** errorKey is a key under errors.* so the message names the problem and the fix in plain words. */
+export function errorPage(locale, errorKey, path) {
+  const body = `<h1>${esc(t(locale, 'brand'))}</h1>\n<p>${esc(t(locale, `errors.${errorKey}`))}</p>`;
+  return shell(locale, t(locale, 'brand'), body, { path, tone: 'error' });
+}

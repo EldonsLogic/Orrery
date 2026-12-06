@@ -1,0 +1,31 @@
+# web/public
+
+Status: skeleton (WEB-048), not deployed
+Owner: eldon
+
+Public, tokenised pages for people who are not signed in: pay links, unsubscribe, click-to-accept and the storefront shell. It is a separate project from [../app](../app/README.md) with its own deploy config, so a fault or attack here cannot reach the app.
+
+Decision source: [ADR-0076](../../docs/decisions/ADR-0076-phase-1-module-scope.md). Engine stays invisible ([ADR-0016](../../docs/decisions/ADR-0016-engine-invisibility.md)).
+
+## What it is
+- One dependency-free request handler (`src/handler.mjs`, Web `Request` in, `Response` out) served by `api/index.mjs`. Plain HTML, no scripts, no cookies.
+- Routes: `/pay/:token`, `/unsubscribe/:token`, `/accept/:token` (GET shows a confirm page and never acts; POST acts, so link scanners cannot unsubscribe or accept anyone), `/store/:slug`.
+- `src/tokens.mjs`: HMAC-signed links with expiry per purpose, key rotation, a nonce for single use. A token carries only an opaque ref. It proves we issued the link and grants nothing else.
+- `src/ratelimit.mjs`: per-route limits plus a stricter limit on failed token checks.
+- Every string is in `messages/{ar,en}.json` (Arabic default, RTL). Styles use only `docs/brand/tokens` (copied by `scripts/copy-tokens.mjs`, git-ignored) and logical CSS properties.
+- Own `vercel.json`: output `static/`, rewrite to `/api/index`, noindex, no-referrer.
+
+## What it does not do
+No tenant lookup, no auth, no engine call. All of that sits behind the `port` object the gateway adapter passes in (contract in `src/handler.mjs`). Until a port and keys exist every route answers 503 (fail closed). Single-use enforcement and "which tenant owns this ref" are the port's job and need a Tier 3 review when written.
+
+## Run the tests (offline, synthetic data)
+```
+node --test web/public/src/*.test.mjs
+```
+
+## Needs before go-live (ADR-0018; nothing here is created yet)
+1. A Vercel project for `web/public` (root directory `web/public`, separate from the app project).
+2. The `PUBLIC_LINK_KEYS` environment variable: JSON `{"active":"k1","secrets":{"k1":"<32+ random chars>"}}`, set in the host dashboard, never committed.
+3. A shared rate-limit store (one counter across instances, for example a managed key-value store); the in-memory default only limits one instance.
+4. The gateway port adapter (pay start, unsubscribe, accept, storefront lookup) and its tenancy review.
+5. The public domain and DNS for these pages.

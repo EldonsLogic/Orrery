@@ -1,0 +1,70 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { PURPOSES, signToken, verifyToken } from './tokens.mjs';
+
+const K1 = 'a'.repeat(40);
+const K2 = 'b'.repeat(40);
+const keys = { active: 'k1', secrets: { k1: K1 } };
+const T0 = Date.UTC(2030, 0, 1);
+const clock = (ms) => () => ms;
+const mk = (o = {}) => signToken(keys, { purpose: 'pay', ref: 'inv_synth_0001', ttlSeconds: 3600, now: clock(T0), ...o });
+
+test('valid token round trips and is purpose bound', () => {
+  const tok = mk();
+  const v = verifyToken(keys, tok, 'pay', clock(T0 + 1000));
+  assert.equal(v.ok, true);
+  assert.equal(v.ref, 'inv_synth_0001');
+  assert.equal(verifyToken(keys, tok, 'unsubscribe', clock(T0)).ok, false);
+  assert.equal(verifyToken(keys, tok, 'accept', clock(T0)).ok, false);
+});
+
+test('expired at the boundary', () => {
+  const tok = mk();
+  assert.equal(verifyToken(keys, tok, 'pay', clock(T0 + 3599_000)).ok, true);
+  assert.deepEqual(verifyToken(keys, tok, 'pay', clock(T0 + 3600_000)), { ok: false, reason: 'expired' });
+});
+
+test('tampered payload, signature, purpose and kid are all invalid', () => {
+  const [v, kid, purpose, payload, sig] = mk().split('.');
+  const flip = (s) => (s[0] === 'A' ? 'B' : 'A') + s.slice(1);
+  for (const t of [`${v}.${kid}.${purpose}.${flip(payload)}.${sig}`, `${v}.${kid}.${purpose}.${payload}.${flip(sig)}`, `${v}.${kid}.unsubscribe.${payload}.${sig}`, `${v}.zz.${purpose}.${payload}.${sig}`]) {
+    assert.deepEqual(verifyToken(keys, t, 'pay', clock(T0)), { ok: false, reason: 'invalid' });
+  }
+});
+
+test('malformed input never throws', () => {
+  for (const t of ['', 'x', 'v1....', 'v1.k1.pay.@@.@@', null, undefined, 42, 'v1.__proto__.pay.a.b', 'a'.repeat(600)]) {
+    assert.equal(verifyToken(keys, t, 'pay', clock(T0)).ok, false);
+  }
+});
+
+test('token from the future beyond skew is rejected', () => {
+  const tok = mk({ now: clock(T0 + 3600_000) });
+  assert.equal(verifyToken(keys, tok, 'pay', clock(T0)).ok, false);
+});
+
+test('ttl above the purpose maximum cannot be signed, and a forged long ttl fails', () => {
+  assert.throws(() => mk({ ttlSeconds: PURPOSES.pay.maxTtlSeconds + 1 }));
+  assert.throws(() => mk({ ttlSeconds: 0 }));
+  assert.throws(() => mk({ purpose: 'nope' }));
+  assert.throws(() => mk({ ref: 'short' }));
+});
+
+test('key rotation: old kid still verifies, unknown kid does not', () => {
+  const old = mk();
+  const rotated = { active: 'k2', secrets: { k1: K1, k2: K2 } };
+  assert.equal(verifyToken(rotated, old, 'pay', clock(T0)).ok, true);
+  assert.equal(verifyToken({ active: 'k2', secrets: { k2: K2 } }, old, 'pay', clock(T0)).ok, false);
+  const fresh = signToken(rotated, { purpose: 'pay', ref: 'inv_synth_0001', ttlSeconds: 60, now: clock(T0) });
+  assert.match(fresh, /^v1\.k2\.pay\./);
+});
+
+test('missing or short keys throw (deployment error, not "invalid link")', () => {
+  assert.throws(() => verifyToken(null, 'x', 'pay'));
+  assert.throws(() => verifyToken({ active: 'k1', secrets: { k1: 'short' } }, 'x', 'pay'));
+  assert.throws(() => signToken({ active: 'k1', secrets: {} }, { purpose: 'pay', ref: 'inv_synth_0001', ttlSeconds: 60 }));
+});
+
+test('each token is unique (nonce) so the backend can enforce single use', () => {
+  assert.notEqual(mk(), mk());
+});

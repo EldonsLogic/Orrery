@@ -1,0 +1,63 @@
+// Signed, expiring, purpose-bound link tokens (pay, unsubscribe, accept).
+// Format: v1.<kid>.<purpose>.<payload b64url>.<hmac b64url>. The payload holds only an opaque ref and times.
+// The token proves "we issued this link"; it carries no tenant data and grants nothing by itself.
+// Single use and the tenant lookup belong to the backend port (see handler.mjs); this module fails closed.
+import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
+
+export const PURPOSES = Object.freeze({
+  pay: { maxTtlSeconds: 14 * 24 * 3600 },
+  unsubscribe: { maxTtlSeconds: 90 * 24 * 3600 },
+  accept: { maxTtlSeconds: 14 * 24 * 3600 },
+});
+const CLOCK_SKEW = 60;
+const REF = /^[A-Za-z0-9_-]{8,64}$/;
+const KID = /^[A-Za-z0-9_-]{1,16}$/;
+const b64 = (buf) => Buffer.from(buf).toString('base64url');
+
+/** keys: { active: kid, secrets: { kid: secretString } }; old kids stay verifiable during rotation. */
+function assertKeys(keys) {
+  if (!keys || !keys.secrets || !KID.test(keys.active ?? '')) throw new Error('token keys not configured');
+  const s = keys.secrets[keys.active];
+  if (typeof s !== 'string' || s.length < 32) throw new Error('token secret too short (min 32 chars)');
+}
+
+const mac = (secret, signed) => createHmac('sha256', secret).update(signed).digest();
+
+export function signToken(keys, { purpose, ref, ttlSeconds, now = () => Date.now() }) {
+  assertKeys(keys);
+  const rule = PURPOSES[purpose];
+  if (!rule) throw new Error('unknown purpose');
+  if (!REF.test(ref)) throw new Error('bad ref');
+  if (!Number.isInteger(ttlSeconds) || ttlSeconds <= 0 || ttlSeconds > rule.maxTtlSeconds) throw new Error('bad ttl');
+  const iat = Math.floor(now() / 1000);
+  const payload = b64(JSON.stringify({ r: ref, i: iat, e: iat + ttlSeconds, n: b64(randomBytes(9)) }));
+  const signed = `v1.${keys.active}.${purpose}.${payload}`;
+  return `${signed}.${b64(mac(keys.secrets[keys.active], signed))}`;
+}
+
+/** Returns { ok: true, ref, nonce, expiresAt } or { ok: false, reason: 'invalid' | 'expired' }. Never throws on bad input. */
+export function verifyToken(keys, token, expectedPurpose, now = () => Date.now()) {
+  const bad = { ok: false, reason: 'invalid' };
+  assertKeys(keys); // a misconfigured deployment throws (the handler answers 503); it is not "invalid link"
+  try {
+    if (typeof token !== 'string' || token.length > 512 || !PURPOSES[expectedPurpose]) return bad;
+    const parts = token.split('.');
+    if (parts.length !== 5 || parts[0] !== 'v1') return bad;
+    const [, kid, purpose, payload, sig] = parts;
+    const secret = Object.hasOwn(keys.secrets, kid) ? keys.secrets[kid] : undefined;
+    if (typeof secret !== 'string' || secret.length < 32) return bad;
+    const want = mac(secret, `v1.${kid}.${purpose}.${payload}`);
+    const got = Buffer.from(sig, 'base64url');
+    if (got.length !== want.length || !timingSafeEqual(got, want)) return bad;
+    if (purpose !== expectedPurpose) return bad; // a pay link never works as an unsubscribe link
+    const p = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'));
+    if (!REF.test(p.r) || !Number.isInteger(p.i) || !Number.isInteger(p.e)) return bad;
+    if (p.e - p.i > PURPOSES[purpose].maxTtlSeconds || p.e <= p.i) return bad;
+    const t = Math.floor(now() / 1000);
+    if (p.i > t + CLOCK_SKEW) return bad;
+    if (t >= p.e) return { ok: false, reason: 'expired' };
+    return { ok: true, ref: p.r, nonce: p.n, expiresAt: p.e };
+  } catch {
+    return bad;
+  }
+}

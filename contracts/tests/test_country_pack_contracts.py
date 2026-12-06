@@ -501,3 +501,18 @@ def test_production_row_never_changes_site_class_or_identity():
     assert "row_identity_changed" in row_rule_errors(dict(row, countryCode="AE"), None, old)
     rules = " ".join(load(C / "country-pack-registry-row.schema.json")["x-validator-rules"])
     assert "never changes siteClass" in rules and "tenantId and countryCode" in rules
+
+
+def test_repo_pin_rule_is_separate_from_store_pin_approvals():
+    """Partner review of 490 (Medium 1): a repo pin (sandbox and test only) uses `repo_draft`, no accountant
+    boundary, no schedule ref, no republish; a store pin never uses `repo_draft`. Both sides have fixtures."""
+    v = validator("pin")
+    for name in ("country-pack-pin-repo-sandbox.json", "country-pack-pin-repo-test-upgrade.json"):
+        assert v.is_valid(load(C / "examples" / name)), name
+    for name in ("country-pack-pin-repo-accountant-approval.json", "country-pack-pin-repo-republish.json",
+                 "country-pack-pin-repo-schedule-ref.json", "country-pack-pin-store-repo-draft.json"):
+        assert not v.is_valid(load(C / "examples" / "invalid" / name)), name
+    pin = load(C / "examples" / "country-pack-pin-repo-test-upgrade.json")
+    row = dict(load(C / "examples" / "country-pack-registry-row-sa-sandbox-general.json"),
+               tenantId=pin["tenantId"], countryCode=pin["countryCode"], pinSeq=pin["pinSeq"], siteClass="test")
+    assert row_rule_errors(row, pin) == []

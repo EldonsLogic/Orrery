@@ -4,8 +4,8 @@
 Every Python file under apps/engine/ is parsed with ast (strings and comments never count). An `erpnext` or
 `hrms` import, from-import or dynamic import (importlib.import_module, importlib.__import__, __import__ with a
 constant target; a relative target is checked against package=) fails with file and line, unless the file sits
-in a directory named tests or proofs below apps/engine/. Importing frappe is allowed here: the engine apps run
-inside the engine process (ADR-0080 point 2 limits only erpnext and hrms).
+in a directory named tests or proofs (at any depth) below apps/engine/. Importing frappe is allowed here: the
+engine apps run inside the engine process (ADR-0080 point 2 limits only erpnext and hrms).
 A loader bound to another name (`load = importlib.import_module`, tuple, chain, walrus, getattr) is followed. A
 reference to an import API that is not called or bound (passed to map, stored in a dict) cannot be followed and fails
 closed. frappe.get_attr, get_module and get_method with a constant erpnext or hrms path fail too.
@@ -18,7 +18,8 @@ Sibling of scripts/check_no_engine_imports.py (QA-022, services and connectors),
 Not covered: extensionless Python scripts, a target that is a plain name (use the marker), a configured or
 computed dotted path handed to frappe.get_attr or similar framework loaders (for example the record_event_sink
 setting: whether anything validates that path is UNVERIFIED, this check cannot see it), loaders reached through other
-objects or modules, and subprocess calls. `from importlib import import_module as load` is followed. Other in-process
+objects or modules, subprocess calls, and code run from a string by exec, eval or compile
+(`exec("import erpnext")` passes). `from importlib import import_module as load` is followed. Other in-process
 app trees (components/) are not scanned: ADR-0080 point 2 names apps/engine/ only.
 Prints path:line: message and exits 1 on a hit; otherwise prints OK.
 Usage: check_engine_app_imports.py [--root <dir containing apps/engine/>]

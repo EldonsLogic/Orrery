@@ -270,6 +270,11 @@ class FlagAdmin:
                 self.store.discard_proposal(p.proposal_id)
                 self._deny(staff, action, "FLG-050", error=type(exc).__name__)
                 raise FlagError("FLG-050") from None
+            except BaseException:
+                # an interrupt or shutdown in the record write: the proposal id is never returned, so
+                # withdraw it rather than let it hold a release slot, then let the interrupt through
+                self.store.discard_proposal(p.proposal_id)
+                raise
         return p
 
     def _event(self, action, staff_id, reason, key, tenant, once_key=None):

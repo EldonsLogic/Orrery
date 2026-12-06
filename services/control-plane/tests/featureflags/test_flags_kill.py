@@ -542,3 +542,41 @@ def test_anchor_that_took_the_write_then_raised_refuses_later_changes_and_audit_
     assert code(lambda: w.admin.engage_kill(w.staff(), "tenant", "incident", tenant_id="t-b")) == "FLG-050"
     with pytest.raises(FlagError):
         w.store.audit()
+
+
+def test_a_kill_value_that_cannot_be_built_never_moves_the_anchor(w):
+    """Partner fix-check of 498 (N2): nothing that can raise sits between the anchor write and the append, so a bad
+    kill value fails before the anchor moves and the next change still works."""
+    entry = dict(at=1, staff_id="s-1", action="x", flag_key=None, tenant_id="t-a",
+                 user_id=None, old=0, new=1, reason="bad kill value")
+    with pytest.raises(TypeError):
+        w.store.commit(w.store.version(), kill=object(), entry=entry)  # dataclasses.replace refuses it
+    assert w.store._anchor.length == 0 and not w.store.audit() and w.store.verify_chain()
+    w.admin.engage_kill(w.staff(), "tenant", "incident", tenant_id="t-a")
+    assert w.store.kill_state().tenants and w.store.verify_chain()
+
+
+def test_interrupt_in_the_proposal_record_write_withdraws_the_proposal(w, monkeypatch):
+    """Partner fix-check of 498 (N3): an interrupt while the proposal's record is written must not leave a live
+    proposal holding a release slot; the interrupt itself is not swallowed."""
+    class Boom(BaseException):
+        pass
+
+    w.admin.engage_kill(w.staff(), "tenant", "incident", tenant_id="t-a")
+    seen = {}
+    real_put = w.store.put_proposal
+
+    def put_and_remember(p, now):
+        real_put(p, now)
+        seen["id"] = p.proposal_id
+
+    def boom(*a, **k):
+        raise Boom()
+
+    monkeypatch.setattr(w.store, "put_proposal", put_and_remember)
+    monkeypatch.setattr(w.admin, "_event", boom)
+    with pytest.raises(Boom):
+        w.admin.propose(w.fresh("s-1"), "release_kill_tenant", "clear", tenant_id="t-a")
+    monkeypatch.undo()
+    assert code(lambda: w.admin.approve(w.fresh("s-2"), seen["id"])) == "FLG-015"
+    assert w.store.kill_state().tenants

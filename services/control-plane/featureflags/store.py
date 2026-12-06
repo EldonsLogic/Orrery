@@ -121,13 +121,16 @@ class InMemoryFlagStore:
             body.setdefault("approved_by", None)
             seal = self._sealer.seal(self._sealer.current, body)
             record = AuditRecord(seal=seal, **body)
+            # build the new kill value before the anchor write, so nothing between the anchor write
+            # and the append can raise and leave the anchor ahead of the log
+            new_kill = dataclasses.replace(kill, epoch=self._kill.epoch + 1) if kill is not None else None
             # the anchor takes the record first, so a failed write leaves nothing to undo
             # and no reader ever sees the new state before the log and anchor agree
             self._anchor_write(len(self._audit) + 1, seal)
             if flag_state is not None:
                 self._flags[flag_key] = flag_state
-            if kill is not None:
-                self._kill = dataclasses.replace(kill, epoch=self._kill.epoch + 1)
+            if new_kill is not None:
+                self._kill = new_kill
             self._audit.append(record)
             self._version += 1
             return record

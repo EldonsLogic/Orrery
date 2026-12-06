@@ -17,7 +17,7 @@
     "trackingNumber on a tracking_event equals the stored trackingNumber of its shipmentId within the tenant and connection; a mismatch refuses the event and audits it (SHP-001)",
     "a capability with environment live is refused unless sandboxVerified is true, recorded after the DSC-028 sandbox checks for that courier ran and passed (SHP-010)",
     "sandboxVerified and environment are set by platform code from the recorded sandbox run for that courier and connection, never accepted from a request (SHP-010)",
-    "a cod_remittance is untrusted: it is matched to shipments and to the courier statement by platform code; only a human-approved posting through the business-operations contract (DSC-027) touches the ledger; a mismatch raises shipping.reconciliation_mismatch (SHP-006)",
+    "a cod_remittance is untrusted and reconciliation is pending unless platform code set matchingRunRef (the schema refuses matched or mismatch without it); it is matched to shipments and to the courier statement by platform code; only a human-approved posting through the business-operations contract (DSC-027) touches the ledger; a mismatch raises shipping.reconciliation_mismatch (SHP-006)",
     "a shipment's COD line is reconciled once: a second line for the same shipmentId, in the same remittance or a later one, raises SHP-006 and is held for a human; the schema refuses only identical lines (uniqueItems), platform code compares shipmentId (SHP-006; SHP-009 is reserved)",
     "connect: requestedBy and approvedBy are different humans of the tenant (R4, no self-approval); each stagedSecrets fingerprint equals the keyed hmac-sha256 of the staged write-once slot at apply, any difference refuses the apply (SHP-012)",
     "a shipment_request with cod not null is refused when the capability of its connectionRef has codSupported false (SHP-005)",
@@ -178,7 +178,7 @@
       },
       "allOf": [
         {"if": {"properties": {"source": {"const": "webhook"}}}, "then": {"required": ["providerEventId"], "properties": {"verification": {"const": "shared_secret"}}}},
-        {"if": {"properties": {"source": {"const": "poll"}}}, "then": {"properties": {"verification": {"const": "authenticated_poll"}}}},
+        {"if": {"properties": {"source": {"const": "poll"}}}, "then": {"not": {"required": ["providerEventId"]}, "properties": {"verification": {"const": "authenticated_poll"}}}},
         {"if": {"properties": {"priorStatus": {"enum": ["delivered", "returned", "cancelled"]}}}, "then": {"properties": {"stateEffect": {"const": "audit_only"}}}},
         {"if": {"properties": {"verification": {"const": "shared_secret"}, "status": {"enum": ["delivered", "returned", "cancelled", "delivery_failed", "returning", "exception"]}}}, "then": {"properties": {"stateEffect": {"const": "audit_only"}}}},
         {"if": {"properties": {"verification": {"const": "shared_secret"}, "priorStatus": {"enum": ["delivery_failed", "returning", "exception"]}}}, "then": {"properties": {"stateEffect": {"const": "audit_only"}}}},
@@ -205,8 +205,11 @@
                             "properties": {"shipmentId": {"$ref": "#/$defs/ref"}, "collected": {"$ref": "#/$defs/money"}, "courierFee": {"$ref": "#/$defs/money"}}}},
         "total": {"$ref": "#/$defs/money"},
         "reportedAt": {"$ref": "#/$defs/time"},
-        "reconciliation": {"enum": ["pending", "matched", "mismatch"], "description": "Starts pending, set by platform code; matched or mismatch follow from the platform matching run."}
-      }
+        "matchingRunRef": {"$ref": "#/$defs/ref", "description": "Set by platform code only: the platform matching run that produced matched or mismatch."},
+        "reconciliation": {"enum": ["pending", "matched", "mismatch"], "description": "Starts pending, set by platform code; matched or mismatch follow from the platform matching run and need its matchingRunRef."}
+      },
+      "if": {"required": ["matchingRunRef"]},
+      "else": {"properties": {"reconciliation": {"const": "pending"}}}
     }
   }
 }

@@ -67,6 +67,8 @@ EXPECTED = {
     "event-webhook-exception-applied": ("const", "stateEffect", "SHP-008"),
     "connect-sandbox-verified-in-request": ("additionalProperties", "sandboxVerified", "SHP-010"),
     "remittance-webhook-source": ("const", "source", None),
+    "remittance-matched-without-run": ("const", "reconciliation", None),
+    "event-poll-with-provider-event-id": ("not", "providerEventId", None),
     "shipment-label-available-without-label": ("required", "label", None),
 }
 
@@ -313,7 +315,7 @@ def test_a_terminal_shipment_cannot_be_cancelled():
 
 
 def test_forged_forward_webhooks_are_a_recorded_residual_risk():
-    assert "Accepted for 0.2.0: under `push_shared_secret` a forged webhook can move a shipment forward" in DOC
+    assert "Proposed residual risk for 0.2.0, not accepted by anyone yet (SEC decides with the AP-SHP rows): under `push_shared_secret` a forged webhook can move a shipment forward" in DOC
 
 
 # -- Sam's review rounds 3 and 4 on #510, contract 0.2.0 (each written as a failing test first) -------------------
@@ -442,7 +444,7 @@ def test_f2_a_shared_secret_timestamp_never_demotes_an_authenticated_event():
     assert "a shared_secret event's timestamp never demotes an authenticated_poll event" in RULES
     assert "compared only against the last applied `authenticated_poll` event's `providerOccurredAt`" in DOC
     assert "a `shared_secret` event's timestamp never demotes an `authenticated_poll` event" in DOC
-    assert "never an `authenticated_poll` event" in DOC.split("Accepted for 0.2.0")[1]
+    assert "never an `authenticated_poll` event" in DOC.split("Proposed residual risk for 0.2.0")[1]
 
 
 def test_f3_replay_is_answered_only_from_an_executed_result_after_identity_checks():

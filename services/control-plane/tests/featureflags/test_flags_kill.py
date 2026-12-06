@@ -527,22 +527,29 @@ def test_failed_anchor_write_changes_nothing_a_reader_can_see(w):
     assert w.store.record_event(dict(entry), once_key=("s-1", "t-a", 1)) is not None
 
 
-def test_anchor_that_took_the_write_then_raised_refuses_later_changes_and_audit_reads(w):
-    """The documented limit: the anchor accepted the record and then failed, so it disagrees with the log;
-    every later change and audit read refuses (FLG-050) until staff reconcile them (a non-engage change)."""
-    real_set = w.store._anchor.set
+def test_anchor_that_took_the_write_then_raised_is_read_back_and_the_change_goes_ahead(w):
+    """Partner Medium 3 on 498: an anchor that accepted the record and then failed to answer is read back; it holds
+    exactly the sealed record, so the write succeeded and the change is applied; log and anchor agree."""
+    _scripted_anchor(w, ["took", "took"])
+    w.admin.set_global(w.staff(), K, False, "off")
+    assert w.store.get_flag(K).global_value is False
+    entry = dict(at=1, staff_id="s-1", action="kill.release.refused", flag_key=None, tenant_id="t-a",
+                 user_id=None, old=True, new=True, reason="x")
+    assert w.store.record_event(entry) is not None
+    assert w.store.verify_chain() and w.store._anchor.length == len(w.store._audit)
+    w.admin.set_global(w.staff(), K, None, "clear")
 
-    def took_then_failed(length, head):
-        real_set(length, head)
-        raise RuntimeError("no answer")
 
-    w.store._anchor.set = took_then_failed
-    assert code(lambda: w.admin.set_global(w.staff(), K, False, "off")) == "FLG-050"
-    w.store._anchor.set = real_set
-    assert w.store.get_flag(K).global_value is not False  # the refused change was not applied
-    assert code(lambda: w.admin.set_global(w.staff(), K, False, "off")) == "FLG-050"
+def test_anchor_that_holds_something_else_refuses_later_changes_and_audit_reads(w):
+    """The remaining limit: the anchor holds neither the log head nor the record just written (rewrite, foreign write,
+    unreadable): every later change and audit read refuses (FLG-050) until reconciled per the runbook."""
+    w.admin.set_global(w.staff(), K, False, "off")
+    w.store._anchor.set(len(w.store._audit) + 1, "f" * 64)
+    assert code(lambda: w.admin.set_global(w.staff(), K, None, "clear")) == "FLG-050"
+    assert w.store.get_flag(K).global_value is False
     with pytest.raises(FlagError):
         w.store.audit()
+    assert not w.store.verify_chain()
 
 
 def test_engage_never_waits_on_the_anchor_and_is_anchored_on_recovery(w):
@@ -624,3 +631,106 @@ def test_interrupt_in_the_proposal_record_write_withdraws_the_proposal(w, monkey
     monkeypatch.undo()
     assert code(lambda: w.admin.approve(w.fresh("s-2"), seen["id"])) == "FLG-015"
     assert w.store.kill_state().tenants
+
+
+def _scripted_anchor(w, script):
+    """Anchor writes follow `script`: 'ok', 'down' (nothing written, raises) or 'took' (written, then raises).
+    Once the script runs out every write is 'ok'."""
+    real_set = w.store._anchor.set
+    steps = list(script)
+
+    def set_(length, head):
+        step = steps.pop(0) if steps else "ok"
+        if step == "down":
+            raise RuntimeError("anchor flaky")
+        real_set(length, head)
+        if step == "took":
+            raise RuntimeError("no answer")
+
+    w.store._anchor.set = set_
+    return steps
+
+
+def test_flaky_anchor_never_locks_the_store_or_the_kill_switch(w):
+    """Partner fix-check of 498 (N1): outage, a half recovery inside one engage, then a new outage must not leave a
+    stale gap that turns every later read and write (engage included) into FLG-050."""
+    _scripted_anchor(w, ["down", "down", "ok", "down"])
+    for t in ("t-a", "t-b", "t-c"):
+        w.admin.engage_kill(w.staff(), "tenant", "incident", tenant_id=t)
+    assert set(w.store.kill_state().tenants) >= {"t-a", "t-b", "t-c"}
+    assert w.store.verify_chain()
+    assert w.store.audit()  # recovery: anchors the head
+    assert w.store.anchor_gap() is None and w.store._anchor.length == len(w.store._audit)
+    w.admin.engage_kill(w.staff(), "tenant", "incident", tenant_id="t-d")
+    w.admin.set_global(w.staff(), K, False, "off")
+
+
+@pytest.mark.parametrize("seed", range(40))
+def test_any_flaky_anchor_sequence_keeps_engage_reachable_and_recovers(w, seed):
+    """Partner fix-check of 498 (N1): for any mix of down, half-taken and good anchor writes, every engage lands and
+    the store recovers once the anchor is healthy."""
+    import random
+    rnd = random.Random(seed)
+    _scripted_anchor(w, [rnd.choice(["ok", "down", "down", "took"]) for _ in range(30)])
+    for i in range(12):
+        w.admin.engage_kill(w.staff(), "tenant", "incident", tenant_id=f"t-{i}")
+        assert f"t-{i}" in w.store.kill_state().tenants
+        if rnd.random() < 0.3:
+            try:
+                w.store.audit()
+            except FlagError:
+                pass
+    w.store._anchor.set = type(w.store._anchor).set.__get__(w.store._anchor)  # healthy again
+    assert w.store.audit() and w.store.verify_chain()
+    assert w.store.anchor_gap() is None and w.store._anchor.length == len(w.store._audit)
+
+
+def test_gap_records_are_verified_before_the_anchor_catches_up(w):
+    """Partner fix-check of 498 (N2): a record rewritten during the gap must never be anchored on recovery; the
+    anchor and gap stay where they were and the audit read refuses."""
+    import dataclasses
+    w.admin.engage_kill(w.staff(), "tenant", "incident", tenant_id="t-a")
+    real_set = w.store._anchor.set
+    w.store._anchor.set = lambda length, head: (_ for _ in ()).throw(RuntimeError("down"))
+    w.admin.engage_kill(w.staff(), "tenant", "incident", tenant_id="t-b")
+    gap, anchored = w.store.anchor_gap(), (w.store._anchor.length, w.store._anchor.head)
+    w.store._audit[-1] = dataclasses.replace(w.store._audit[-1], reason="forged")
+    w.store._anchor.set = real_set
+    assert code(w.store.audit) == "FLG-050"
+    assert w.store.anchor_gap() == gap and (w.store._anchor.length, w.store._anchor.head) == anchored
+    assert code(lambda: w.admin.set_global(w.staff(), K, False, "off")) == "FLG-050"
+    assert (w.store._anchor.length, w.store._anchor.head) == anchored
+
+
+def test_engage_still_lands_when_the_anchor_is_ahead_of_the_log(w):
+    """Partner fix-check of 498 (N3): while the anchor disagrees with the log the kill switch still works
+    (recorded locally, marked); other changes and audit reads still refuse until staff reconcile."""
+    w.store._anchor.set(1, "f" * 64)  # the anchor holds a write the log does not have
+    assert code(lambda: w.admin.set_global(w.staff(), K, False, "off")) == "FLG-050"
+    anchored = (w.store._anchor.length, w.store._anchor.head)
+    w.admin.engage_kill(w.staff(), "platform", "incident")
+    assert w.store.kill_state().platform
+    assert w.store._audit[-1].reason.startswith("[anchor gap] ")
+    assert (w.store._anchor.length, w.store._anchor.head) == anchored  # never written over
+    assert code(lambda: w.admin.set_global(w.staff(), K, False, "off")) == "FLG-050"
+    assert code(w.store.audit) == "FLG-050"
+
+
+def test_engage_lands_when_the_anchor_cannot_even_be_read(w):
+    """Kill switch reachability: an anchor whose read raises never blocks an engage; it opens a gap that is
+    anchored once the anchor answers again."""
+    anchor = w.store._anchor
+    class Unreadable:
+        @property
+        def length(self):
+            raise RuntimeError("unreachable")
+        head = length
+        def set(self, length, head):
+            raise RuntimeError("unreachable")
+    w.store._anchor = Unreadable()
+    w.admin.engage_kill(w.staff(), "platform", "incident")
+    w.admin.engage_kill(w.staff(), "tenant", "incident", tenant_id="t-a")
+    assert w.store.kill_state().platform and "t-a" in w.store.kill_state().tenants
+    assert code(lambda: w.admin.set_global(w.staff(), K, False, "off")) == "FLG-050"
+    w.store._anchor = anchor
+    assert w.store.audit() and w.store.anchor_gap() is None and w.store.verify_chain()

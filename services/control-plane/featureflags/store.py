@@ -95,15 +95,23 @@ class InMemoryFlagStore:
         return self._kill
 
     # --- audit ---------------------------------------------------------
-    def _verified(self):
+    def _chain_ok(self):
+        """Every record is sealed and linked to the one before it (anchor not consulted)."""
         prev = GENESIS
         for i, r in enumerate(self._audit):
+            if not isinstance(r, AuditRecord) or r.seq != i + 1 or r.prev_seal != prev:
+                return False
             body = {f: getattr(r, f) for f in _BODY}
-            if (not isinstance(r, AuditRecord) or r.seq != i + 1 or r.prev_seal != prev
-                    or not hmac.compare_digest(r.seal, self._sealer.seal(r.key_id, body))):
-                raise FlagError("FLG-050")
+            try:
+                if not hmac.compare_digest(r.seal, self._sealer.seal(r.key_id, body)):
+                    return False
+            except Exception:
+                return False  # a key in the log is gone: cannot verify
             prev = r.seal
-        if self._anchor_state() == "bad":
+        return True
+
+    def _verified(self):
+        if not self._chain_ok() or self._anchor_state() == "bad":
             raise FlagError("FLG-050")
 
     def _anchor_state(self):
@@ -111,26 +119,37 @@ class InMemoryFlagStore:
         and the anchor holds exactly the log up to the record before it. 'bad': any other
         disagreement (truncation, rewrite, a half-taken write)."""
         head = self._audit[-1].seal if self._audit else GENESIS
-        if self._anchor.length == len(self._audit) and self._anchor.head == head:
+        if self._anchor_holds(len(self._audit), head):
             return "ok"
         g = self._gap_seq
         if g is not None and 1 <= g <= len(self._audit):
             before = self._audit[g - 2].seal if g > 1 else GENESIS
-            if self._anchor.length == g - 1 and self._anchor.head == before:
+            if self._anchor_holds(g - 1, before):
                 return "gap"
-        return "bad"
+        return "bad"  # an anchor that cannot be read counts as a disagreement
 
-    def _close_gap(self):
+    def _close_gap(self, strict=True):
         """Under the lock: anchor the log up to its head after an outage. True when the
-        anchor now agrees; the gap is kept while the anchor cannot be written."""
+        anchor now agrees; the gap is kept while the anchor cannot be written. The whole
+        chain is verified first, so a record changed during the gap is never anchored
+        (partner fix-check of 498, N2). With `strict`, a log the anchor cannot accept
+        (bad chain or anchor state) raises FLG-050; otherwise it returns False."""
         if self._gap_seq is None:
             return True
-        if self._anchor_state() == "bad":
-            raise FlagError("FLG-050")
-        try:
-            self._anchor.set(len(self._audit), self._audit[-1].seal)
-        except Exception:
+        state = self._anchor_state()
+        if state == "ok":  # an earlier write took and then raised: nothing left to anchor
+            self._gap_seq = None
+            return True
+        if state == "bad" or not self._chain_ok():
+            if strict:
+                raise FlagError("FLG-050")
             return False
+        head = (len(self._audit), self._audit[-1].seal)
+        try:
+            self._anchor.set(*head)
+        except Exception:
+            if not self._anchor_holds(*head):
+                return False
         self._gap_seq = None
         return True
 
@@ -148,17 +167,27 @@ class InMemoryFlagStore:
             # an engage never waits on the anchor (GOV-089, partner decision 2026-12-06);
             # every other change, a release included, first needs the anchor to agree
             engage = str(entry.get("action", "")).startswith("kill.engage.")
-            gap_open = self._gap_seq is not None and not self._close_gap()
+            # an engage never raises here, whatever the anchor or log state (N1, N3): the
+            # kill switch stays reachable and the record is kept locally, marked
+            gap_open = self._gap_seq is not None and not self._close_gap(strict=not engage)
             prev = self._audit[-1].seal if self._audit else GENESIS
-            if self._anchor_state() == "bad" or (gap_open and not engage):
-                raise FlagError("FLG-050")  # log and anchor disagree: refuse to extend
-            if any(not self._sealer.has(r.key_id) for r in self._audit):
-                raise FlagError("FLG-050")  # a key in the log is gone: refuse to write blind
+            state = self._anchor_state()
+            if not engage:
+                if state == "bad" or gap_open:
+                    raise FlagError("FLG-050")  # log and anchor disagree: refuse to extend
+                if any(not self._sealer.has(r.key_id) for r in self._audit):
+                    raise FlagError("FLG-050")  # a key in the log is gone: refuse to write blind
+            # the anchor is written only when it agrees with the log right now; during a gap
+            # or a disagreement the engage is recorded locally and never touches the anchor
+            write_anchor = state == "ok" and not gap_open
             at = max(entry["at"], self._audit[-1].at if self._audit else 0)  # never goes back
-            if engage:
-                # gap marker, sealed into the record: the first engage with no anchor entry
-                entry = dict(entry)
-                entry["reason"] = GAP_PREFIX + str(entry.get("reason", "")) if gap_open else entry.get("reason")
+            if engage and not write_anchor:
+                # gap marker, sealed into the record: an engage with no anchor entry. The
+                # gap opens here if none is open; it only ever validates when the anchor
+                # holds exactly the log before this record, so it cannot hide a disagreement
+                entry = dict(entry, reason=GAP_PREFIX + str(entry.get("reason", "")))
+                if self._gap_seq is None:
+                    self._gap_seq = len(self._audit) + 1
             body = dict(entry, at=at, seq=len(self._audit) + 1, prev_seal=prev,
                         key_id=self._sealer.current)
             body.setdefault("approved_by", None)
@@ -170,12 +199,13 @@ class InMemoryFlagStore:
             # the anchor takes the record first, so a failed write leaves nothing to undo
             # and no reader ever sees the new state before the log and anchor agree
             if engage:
-                try:
-                    self._anchor.set(len(self._audit) + 1, seal)
-                except Exception:
-                    if (self._anchor.length, self._anchor.head) != (len(self._audit) + 1, seal):
-                        # outage: record locally, anchor on recovery (never refuse an engage)
-                        if self._gap_seq is None:
+                if write_anchor:
+                    try:
+                        self._anchor.set(len(self._audit) + 1, seal)
+                    except Exception:
+                        if not self._anchor_holds(len(self._audit) + 1, seal):
+                            # outage: record locally, anchor on recovery (never refuse an engage);
+                            # the anchor still holds the log up to the record before this one
                             self._gap_seq = len(self._audit) + 1
                             body = dict(body, reason=GAP_PREFIX + str(body.get("reason", "")))
                             seal = self._sealer.seal(self._sealer.current, body)
@@ -190,16 +220,24 @@ class InMemoryFlagStore:
             self._version += 1
             return record
 
+    def _anchor_holds(self, length, head):
+        """Read the anchor back: True only when it holds exactly (length, head)."""
+        try:
+            return (self._anchor.length, self._anchor.head) == (length, head)
+        except Exception:
+            return False
+
     def _anchor_write(self, length, head):
         """Write the anchor under the lock before anything is applied. An error that
-        is an `Exception` refuses the change (FLG-050); any other error (an
-        interrupt, a shutdown) propagates unchanged. If the anchor took the write
-        before failing it now disagrees with the log, so later changes and audit
-        reads refuse (FLG-050) until staff reconcile them."""
+        is an `Exception` refuses the change (FLG-050), unless reading the anchor back
+        shows it took exactly this record: then the write succeeded and the change goes
+        ahead (partner Medium 3 on 498). Any other error (an interrupt, a shutdown)
+        propagates unchanged."""
         try:
             self._anchor.set(length, head)
         except Exception:
-            raise FlagError("FLG-050") from None
+            if not self._anchor_holds(length, head):
+                raise FlagError("FLG-050") from None
 
     def record_event(self, entry, once_key=None):
         """Append a sealed record that changes no state and does not move the
@@ -234,8 +272,8 @@ class InMemoryFlagStore:
     def audit(self) -> list:
         """Whole log for staff. Verifies the chain and anchor first; fails closed."""
         with self._lock:
+            self._verified()  # the chain first: a changed gap record is never anchored (N2)
             self._close_gap()  # best effort: anchor an engage recorded during an outage
-            self._verified()
             return list(self._audit)
 
     def audit_for_tenant(self, tenant_id) -> list:

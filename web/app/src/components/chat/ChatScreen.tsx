@@ -9,7 +9,7 @@ import type { ChatPort } from '../../chat/types';
 import { Mark } from '../../ui';
 import { ApprovalCard, ChatError, ClarifyPrompt, ConfirmCard } from './Cards';
 import { Composer } from './Composer';
-import { ActivityList, MessageList, Thinking } from './Messages';
+import { ActivityList, brand, MessageList, Thinking } from './Messages';
 import styles from './Chat.module.css';
 
 export type ChatScreenProps = { port: ChatPort; roles: ReadonlyArray<string> };
@@ -62,7 +62,7 @@ export function ChatScreen({ port, roles }: ChatScreenProps) {
           <div className={styles.empty}>
             <Mark upper="solid" lower="solid" size={32} />
             <h2 className={styles.emptyTitle}>{t('empty.title')}</h2>
-            <p className={styles.emptyIntro}>{t('empty.intro')}</p>
+            <p className={styles.emptyIntro}>{t.rich('empty.intro', { brand })}</p>
             <ul className={styles.prompts} aria-label={t('empty.suggestions')}>
               {keys.map((k) => (
                 <li key={k}>
@@ -80,7 +80,7 @@ export function ChatScreen({ port, roles }: ChatScreenProps) {
         {state.approvals.map((a) => (
           <ApprovalCard key={a.approvalId} approval={a} />
         ))}
-        {running && !streaming ? <Thinking label={state.run === 'cancelling' ? t('stream.cancelling') : t('stream.working')} /> : null}
+        {running && !streaming ? <Thinking label={state.run === 'cancelling' ? t('stream.cancelling') : t.rich('stream.working', { brand })} /> : null}
         <ActivityList steps={state.activity} open={running} />
         {/* Persistent polite live region: a card that appears after the user acts elsewhere is announced. */}
         <div aria-live="polite" aria-atomic="false" className={styles.cards}>

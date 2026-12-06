@@ -483,7 +483,8 @@
   display: grid;
   gap: var(--space-1);
   box-sizing: border-box;
-  padding: var(--space-1_5) var(--space-1_5) var(--space-1) var(--space-2);
+  padding-block: var(--space-1_5) var(--space-1);
+  padding-inline: var(--space-2) var(--space-1_5);
   border: var(--border-width) solid var(--color-border-control);
   border-radius: var(--radius-md);
   background: var(--glass-fill);
@@ -619,6 +620,13 @@
   inline-size: var(--control-sm);
   padding-inline: 0;
   border-radius: var(--radius-pill);
+}
+
+/* Phones and tablets: the send button is as wide as it is tall, at the touch-target size (PR 373 review M2). */
+@media (pointer: coarse) {
+  .bar .sendButton {
+    inline-size: var(--touch-target);
+  }
 }
 
 .hint {

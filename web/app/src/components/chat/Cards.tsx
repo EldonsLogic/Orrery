@@ -9,7 +9,7 @@ import type { PendingApproval, PendingConfirm } from '../../chat/types';
 import { changeView, toolPhrase } from '../../chat/labels';
 import { fixtureData } from '../../records/fixture/rows';
 import { StatusMark } from '../marks/StatusMark';
-import { ActionLabel, SeshnaTurn } from './Messages';
+import { ActionLabel, brand, SeshnaTurn } from './Messages';
 import styles from './Chat.module.css';
 
 /**
@@ -36,7 +36,7 @@ export function ConfirmCard({ confirm, onAnswer, onEdit }: { confirm: PendingCon
       <h2 id="chat-confirm-title" className={styles.proposalTitle}>
         <ActionLabel tool={confirm.tool} record={confirm.record} />
       </h2>
-      <p className={styles.proposalIntro}>{nameable ? t('intro') : t('unknownAction')}</p>
+      <p className={styles.proposalIntro}>{nameable ? t.rich('intro', { brand }) : t.rich('unknownAction', { brand })}</p>
       {confirm.changes.length ? (
         <div className={styles.diff}>
           <div className={styles.diffHead} aria-hidden="true">
@@ -112,7 +112,7 @@ export function ClarifyPrompt({ clarifyKey }: { clarifyKey: string }) {
   return (
     <SeshnaTurn role="note">
       <p className={styles.text}>
-        <VisuallyHidden>{t('title')}: </VisuallyHidden>
+        <VisuallyHidden>{t.rich('title', { brand })}: </VisuallyHidden>
         {t(known.includes(clarifyKey) ? clarifyKey : 'generic')}
       </p>
     </SeshnaTurn>
@@ -125,7 +125,7 @@ export function ChatError({ code }: { code: string }) {
   const known = ['forbidden', 'rate_limited', 'unavailable', 'invalid_request', 'cancelled', 'timeout'];
   return (
     <Alert tone={code === 'cancelled' ? 'info' : 'danger'} title={t('title')} className={styles.error}>
-      {t(known.includes(code) ? code : 'unknown')}
+      {t.rich(known.includes(code) ? code : 'unknown', { brand })}
     </Alert>
   );
 }

@@ -269,3 +269,17 @@ def test_adding_the_whole_modules_object_with_billing_on_is_compliance():
     d = diff(a, b)
     assert "compliance" in {o["impact"] for o in d["ops"]}, [(o["pointer"], o["impact"]) for o in d["ops"]]
     assert d["risk"]["touchesCompliance"] is True
+
+
+def test_whole_modules_add_keeps_both_compliance_and_access_signals():
+    """#396 round-3 review Low 1: a whole module or `modules` add carries role lists, so it also touches access."""
+    b = _modules_example()
+    b["modules"]["projects"]["timesheets"].update(enabled=True, billable=True, invoicingComponent="core.sales_invoice")
+    a = json.loads(json.dumps(b))
+    a["modules"].pop("projects")
+    d = diff(a, b)
+    assert d["risk"]["touchesCompliance"] is True and d["risk"]["touchesAccess"] is True
+    a = json.loads(json.dumps(b))
+    a.pop("modules")
+    d = diff(a, b)
+    assert d["risk"]["touchesCompliance"] is True and d["risk"]["touchesAccess"] is True

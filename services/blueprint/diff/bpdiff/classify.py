@@ -213,7 +213,10 @@ def risk_of(ops: list[dict]) -> dict:
         "maxImpact": top,
         "needsDdlPlanGate": bool(counts["data_shape"] or counts["destructive"]),
         "touchesCompliance": bool(counts["compliance"]),
-        "touchesAccess": bool(counts["access"]),
+        # A whole module or `modules` object added or replaced is compliance by path but carries role lists too
+        # (#396 round-3 review Low 1), so it keeps the access signal.
+        "touchesAccess": bool(counts["access"]) or any(
+            o["op"] in ("add", "replace") and _module_roles(tuple(o["path"])) for o in ops),
     }
 
 

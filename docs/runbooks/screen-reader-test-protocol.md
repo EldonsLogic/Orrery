@@ -86,7 +86,7 @@ Also check: the password value is never spoken; the `Forgot your password?` / `�
 | Expected | English | Arabic |
 |---|---|---|
 | Heading | "Reset your password" | "إعادة تعيين كلمة المرور" |
-| Result, announced as status | "Check your email" | text of `auth.reset.sentTitle` in Arabic (record the wording heard) |
+| Result, announced as status | "Check your email" | "تحقّق من بريدك" (`auth.reset.sentTitle`; record the wording heard) |
 
 ### 5.2 Chat (`/` after sign-in)
 **CH-1 Send a message and hear the reply once** (WCAG 4.1.3; re-checks QA-014 A-05 and A-07)
@@ -128,7 +128,7 @@ Fail if the reply is read more than once, or focus is lost to the page body.
 Fail if there is no way to reach the card by keyboard or swipe, or Confirm is reachable but unnamed.
 
 ### 5.3 Approval (owner plan approval)
-**AP-1 Review and approve a plan** (1.3.1, 2.4.3, 4.1.2, 4.1.3; QA-014 A-03 for the dialog)
+**AP-1 Review and approve a plan** (1.3.1, 2.4.3, 4.1.2, 4.1.3)
 1. As the owner, open the approval screen for a draft plan.
 2. Move by headings through the sections, then reach the three decision buttons.
 3. Press Approve. If a step-up or confirmation dialog opens, check focus, Escape and focus return.
@@ -139,7 +139,7 @@ Fail if there is no way to reach the card by keyboard or swipe, or Confirm is re
 | Page heading | "Approve your plan" | "اعتمد خطتك" |
 | Notices read before the buttons | "Approving is not an order. It does not commit you to pay anything." | "الاعتماد ليس طلب شراء. ولا يلزمك بدفع أي مبلغ." |
 | Decision buttons, in this order | "Approve", "Ask for changes", "Reject" | "اعتماد"، "طلب تعديلات"، "رفض" |
-| Blocker (disabled or refused approval) is announced with its reason, not only a dimmed button | "The plan changed. It must be saved as a new version first." (example) | "توجد رسالة سبب بالعربية، سجّل الصياغة المسموعة" |
+| Blocker (disabled or refused approval) is announced with its reason, not only a dimmed button | "The plan changed. It must be saved as a new version first." (example) | "تغيرت الخطة. يجب حفظها كنسخة جديدة أولًا." (`ownerApproval.blocker.stale`; record the wording heard) |
 | Dialog | Dialog name read; focus moves in; Escape closes; focus returns to the opening button | نفس السلوك بالعربية |
 
 Fail if a blocked decision cannot be explained by the screen reader (button disabled with no reason announced).
@@ -156,7 +156,7 @@ Fail if a blocked decision cannot be explained by the screen reader (button disa
 | Result count update announced | "<n> records" or "No records match." | العدد بالصيغة العربية الصحيحة (مثل "سجلان")، أو "لا توجد سجلات مطابقة." |
 | Paging | "Page 2 of 5", Previous and Next buttons | "الصفحة 2 من 5"، "السابق"، "التالي" |
 
-**RC-2 Create a record and fix an error** (3.3.1, 3.3.2, 4.1.3; re-checks A-02)
+**RC-2 Create a record and fix an error** (3.3.1, 3.3.2, 4.1.3; re-checks A-02; QA-014 A-03 for the write-confirm dialog)
 1. Press the New button. Leave a required field empty and save.
 2. Listen for the error, fix the field, save again.
 
@@ -212,7 +212,7 @@ Fail if the diagram is the only place a fact appears, or if the keyboard focus l
 |---|---|---|
 | Table caption and headers | "Tenants" caption; Status, Region, Health headers | "المستأجرون"؛ الحالة، المنطقة، الصحة |
 | Filter default | "Any" | "الكل" |
-| Empty result | "No tenants match" text | النص العربي المقابل |
+| Empty result | "No tenants match" text | "لا يوجد مستأجرون مطابقون." (`console.tenants.empty`) |
 | Customer data | No tenant business data is spoken (metadata only); see the intro text | لا تُقرأ بيانات أعمال العميل |
 
 ## 6. Keyboard-only checks (no screen reader, every screen)

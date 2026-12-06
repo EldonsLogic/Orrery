@@ -106,7 +106,7 @@ Rows follow [data-protection-and-residency.md](data-protection-and-residency.md)
 This file supersedes the Egypt "research needed" section of the residency file; CMP-017 updates that section. The existing interim rules (minimise and redact, region routing, approved providers, no "data never leaves the country" claim) stay in force for both markets until counsel answers.
 
 ## 4. Gaps CMP-017 must close
-1. **Egypt licensing**: decide whether Seshna (as processor) and each tenant (as controller) hold PDPC licences, and who applies. Build the permit and licence status per tenant into the country pack (CMP-028). COUNSEL.
+1. **Egypt licensing**: decide whether Seshna (as processor) and each tenant (as controller) hold PDPC licences, and who applies. Record the permit and licence status per tenant in tenant configuration (CMP-017 or a new row), not in the static Egypt country pack (CMP-028, done and partner-owned, no such field). COUNSEL.
 2. **Egypt DPO and representative**: record who is our DPO and Egypt representative, or confirm not needed. COUNSEL.
 3. **Egypt transfer path**: hosting outside Egypt, support access and model API calls carrying personal data may need a licence under Art 14-16, or an Egyptian hosting option. The AI routing rule in the residency file needs an Egypt branch. COUNSEL.
 4. **Egypt consent and records**: electronic consent register and processing record fields (Art 4, 5, Regulations Art 2); Arabic notices; marketing consent kept three years.
@@ -134,8 +134,8 @@ Numbering here is local to this file; LEG-023 assigns the pack numbers.
 | C9 | Qatar | Which fields count as special-nature data in practice (employee records, children), and how is the Art 16 permit obtained? | HR module |
 | C10 | Qatar | Is there a registration, DPO or processor-specific duty not visible in Arts 1-27 or in the guidance? | Entity setup |
 | C11 | Both | Do QFC or other free-zone entities fall outside these laws for our tenants? | Scope |
-| C13 | Egypt | How far does "financial data" as sensitive data reach for ERP ledgers, invoices and payroll, and does it need a sensitive-data licence for every tenant? Do small tenants (1-10,000 records, fee-exempt per Legal500) still need a licence? | Whole product scope |
 | C12 | Both | Is a tenant's consent enough for us as processor to use its data in a sub-processor chain that includes a foreign model provider? | AI architecture |
+| C13 | Egypt | How far does "financial data" as sensitive data reach for ERP ledgers, invoices and payroll, and does it need a sensitive-data licence for every tenant? Do small tenants (1-10,000 records, fee-exempt per Legal500) still need a licence? | Whole product scope |
 
 ## Not covered
 Retention periods, sector rules (health, finance), employment law, and the Qatar official guidance texts: all research needed.

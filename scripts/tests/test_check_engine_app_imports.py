@@ -99,7 +99,7 @@ class ForbiddenTests(unittest.TestCase):
         src = "import importlib\ndef load(n):\n    return importlib.import_module(n)\n"
         code, out = run_check({"m.py": src})
         self.assertEqual(code, 1)
-        self.assertIn("m.py:3: dynamic import target cannot be checked", out)
+        self.assertIn("m.py:3: dynamic import target", out)
 
     def test_directory_named_like_exempt_only_counts_as_a_directory(self):
         # a file called tests.py is not in a tests/ folder
@@ -112,6 +112,126 @@ class ForbiddenTests(unittest.TestCase):
         code, out = run_check({"a.py": "import erpnext\n", "b.py": "import hrms\n"})
         self.assertEqual(code, 1)
         self.assertEqual(len(out.strip().splitlines()), 2)
+
+
+class LoaderBindingTests(unittest.TestCase):
+    """Review findings on #539: a loader bound to another name, and a bare or malformed exemption marker."""
+
+    def test_assigned_loader_followed(self):
+        src = "import importlib\nload = importlib.import_module\nload('hrms')\n"
+        code, out = run_check({"m.py": src})
+        self.assertEqual(code, 1)
+        self.assertIn("m.py:3: hrms import", out)
+
+    def test_assigned_from_import_alias_and_chain_followed(self):
+        src = ("from importlib import import_module\n"
+               "a = b = import_module\n"
+               "x: object = __import__\n"
+               "b('erpnext')\nx('hrms')\n")
+        code, out = run_check({"m.py": src})
+        self.assertEqual(code, 1)
+        self.assertIn("m.py:4: erpnext import", out)
+        self.assertIn("m.py:5: hrms import", out)
+
+    def test_tuple_and_walrus_binding_followed(self):
+        src = ("import importlib\n"
+               "f, g = importlib.import_module, print\n"
+               "f('erpnext')\n"
+               "if (h := importlib.import_module):\n"
+               "    h('hrms')\n")
+        code, out = run_check({"m.py": src})
+        self.assertEqual(code, 1)
+        self.assertIn("m.py:3: erpnext import", out)
+        self.assertIn("m.py:5: hrms import", out)
+
+    def test_rebinding_of_a_binding_followed(self):
+        src = "import importlib\nload = importlib.import_module\nother = load\nother('hrms')\n"
+        code, out = run_check({"m.py": src})
+        self.assertEqual(code, 1)
+        self.assertIn("m.py:4: hrms import", out)
+
+    def test_getattr_loader_followed(self):
+        src = "import importlib\ngetattr(importlib, 'import_module')('hrms')\n"
+        code, out = run_check({"m.py": src})
+        self.assertEqual(code, 1)
+        self.assertIn("m.py:2: hrms import", out)
+
+    def test_loader_passed_as_value_fails_closed(self):
+        src = "import importlib\nmods = list(map(importlib.import_module, names))\n"
+        code, out = run_check({"m.py": src})
+        self.assertEqual(code, 1)
+        self.assertIn("m.py:2: dynamic import", out)
+
+    def test_loader_stored_in_container_fails_closed(self):
+        src = "import importlib\nLOADERS = {'a': importlib.import_module}\n"
+        code, out = run_check({"m.py": src})
+        self.assertEqual(code, 1)
+        self.assertIn("m.py:2: dynamic import", out)
+
+    def test_loader_reference_with_valid_marker_allowed(self):
+        src = ("import importlib\n"
+               "LOADERS = {'a': importlib.import_module}  # engine-app-import-check: validated-loader keys fixed here\n")
+        code, out = run_check({"m.py": src})
+        self.assertEqual((code, out.strip()), (0, "OK"))
+
+    def test_assigned_loader_with_frappe_target_allowed(self):
+        src = "import importlib\nload = importlib.import_module\nload('frappe.permissions')\n"
+        code, out = run_check({"m.py": src})
+        self.assertEqual((code, out.strip()), (0, "OK"))
+
+    def test_constant_forbidden_framework_loader_flagged(self):
+        src = "import frappe\nfrappe.get_attr('erpnext.utils.thing')\nfrappe.get_module('hrms.payroll')\n"
+        code, out = run_check({"m.py": src})
+        self.assertEqual(code, 1)
+        self.assertIn("m.py:2: erpnext import", out)
+        self.assertIn("m.py:3: hrms import", out)
+
+    def test_dynamic_framework_loader_not_covered(self):
+        # documented limit: a configured dotted path is validated by its owner, not by this check
+        src = "import frappe\nappend = frappe.get_attr(sink_path)\nfrappe.get_attr('frappe.utils.nowdate')\n"
+        code, out = run_check({"m.py": src})
+        self.assertEqual((code, out.strip()), (0, "OK"))
+
+
+class MarkerTests(unittest.TestCase):
+    LOADER = "import importlib\ndef load(n):\n    return importlib.import_module(n){comment}\n"
+
+    def check(self, comment):
+        return run_check({"m.py": self.LOADER.format(comment=comment)})
+
+    def test_bare_marker_not_accepted(self):
+        code, out = self.check("  # engine-app-import-check: validated-loader")
+        self.assertEqual(code, 1)
+        self.assertIn("m.py:3: dynamic import", out)
+
+    def test_marker_with_blank_reason_not_accepted(self):
+        code, out = self.check("  # engine-app-import-check: validated-loader    ")
+        self.assertEqual(code, 1)
+
+    def test_marker_inside_unrelated_text_not_accepted(self):
+        code, out = self.check("  # todo: add engine-app-import-check: validated-loader reason later")
+        self.assertEqual(code, 1)
+
+    def test_malformed_marker_not_accepted(self):
+        for comment in ("  # engine-app-import-check validated-loader reason",
+                        "  # engine-app-import-check: validated-loaderreason",
+                        "  # engine-app-import-check: validated reason"):
+            with self.subTest(comment=comment):
+                code, out = self.check(comment)
+                self.assertEqual(code, 1)
+
+    def test_marker_with_reason_accepted_with_or_without_space_after_hash(self):
+        for comment in ("  # engine-app-import-check: validated-loader allow-list above",
+                        "  #engine-app-import-check:  validated-loader   allow-list above"):
+            with self.subTest(comment=comment):
+                code, out = self.check(comment)
+                self.assertEqual((code, out.strip()), (0, "OK"))
+
+    def test_marker_does_not_exempt_a_literal_forbidden_target(self):
+        src = "import importlib\nimportlib.import_module('hrms')  # engine-app-import-check: validated-loader because\n"
+        code, out = run_check({"m.py": src})
+        self.assertEqual(code, 1)
+        self.assertIn("m.py:2: hrms import", out)
 
 
 class FailClosedTests(unittest.TestCase):

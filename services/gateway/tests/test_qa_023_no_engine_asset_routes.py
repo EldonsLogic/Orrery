@@ -8,10 +8,12 @@ Synthetic paths only; the engine is never contacted.
 """
 from __future__ import annotations
 
+import importlib
 import json
 from pathlib import Path
 import sys
 import unittest
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
@@ -84,6 +86,33 @@ VARIANTS = [
     "/v1/%2e%2e/app", "/v1/ping/%2e%2e/%2e%2e/desk",
 ]
 
+# Engine-shaped paths below our own prefix that WOULD match a registered route if the engine-structure guard in
+# `Gateway._match` were gone: a valid parameter slot (customers max_params=1, documents max_params=2) filled with
+# a segment the guard rejects (`site-packages`, `_server_messages`, `exc_type`, `apps/frappe`, `apps/erpnext`).
+GUARDED_V1 = [
+    "/v1/customers/site-packages", "/v1/customers/_server_messages", "/v1/customers/exc_type",
+    "/v1/invoices/site-packages", "/v1/documents/site-packages", "/v1/documents/apps/frappe", "/v1/documents/apps/erpnext",
+    "/v1/documents/apps/frappe/", "/v1/documents/%61pps/frappe", "/v1/customers/%73ite-packages",
+    # Engine-route half of the guard: `~` is a legal segment character outside the guard's lookbehind class, so the
+    # engine route right after it is seen as a path start and a route with free parameters would otherwise match.
+    "/v1/items~/app", "/v1/items~/app/home", "/v1/items~/desk", "/v1/items~/printview", "/v1/items~/assets/frappe",
+    "/v1/items~/api/method", "/v1/items~/private/files",
+]
+# The same routes with an ordinary parameter: these must dispatch (the positive control for GUARDED_V1).
+SAFE_V1 = ["/v1/customers/CUST-0001", "/v1/invoices/INV-1", "/v1/documents/apps/our-app", "/v1/documents/CUST-0001/INV-1",
+           "/v1/items~/CUST-0001", "/v1/items~/our-app/home"]
+
+# Required base cases, exact paths per group: a removed `/` or `/app/` must fail, whatever else remains.
+REQUIRED_BASE = {
+    "assets": ["/assets", "/assets/"],
+    "desk": ["/app", "/app/", "/desk", "/desk/", "/login", "/printview", "/printview/", "/socket.io", "/socket.io/"],
+    "website": ["/", "/about", "/about/", "/contact", "/contact/", "/blog", "/blog/"],
+    "files": ["/files", "/files/", "/private/files", "/private/files/"],
+    "engine_api": ["/api/method", "/api/method/", "/api/resource", "/api/resource/"],
+    "templates": ["/templates", "/templates/"],
+    "well_known": ["/.well-known", "/.well-known/"],
+}
+
 GROUPS = {
     "assets": ASSETS, "desk": DESK, "website": WEBSITE, "files": FILES, "engine_api": ENGINE_API,
     "templates": TEMPLATES, "well_known": WELL_KNOWN, "variants": VARIANTS,
@@ -139,6 +168,8 @@ def make_gateway():
         "/v1/invoices": Route(handler, schema=SCHEMA, max_params=1),
         "/v1/invoices/pdf": pdf,
         "/v1/reports/sales": Route(handler, schema=SCHEMA),
+        "/v1/documents": Route(handler, schema=SCHEMA, max_params=2),
+        "/v1/items~": Route(handler, schema=SCHEMA, max_params=2),
     }
     return Gateway(routes, audit_sink=events.append), events, called
 
@@ -209,9 +240,11 @@ class NoEngineAssetRouteTests(unittest.TestCase):
     def test_every_group_has_cases_and_the_required_kinds_are_covered(self):
         every = [p for paths in GROUPS.values() for p in paths]
         self.assertEqual(len(every), len(set(every)), "duplicate path in the QA-023 lists")
-        for needle in ("/assets/", "/app", "/app/", "/desk", "/login", "/", "/about", "/contact", "/blog", "/files/", "/private/files/",
-                       "/api/method/", "/api/resource/", "/printview", "/socket.io/", "/templates/", "/.well-known/"):
-            self.assertTrue(any(p.startswith(needle) or p == needle.rstrip("/") for p in every), needle)
+        base_lists = {name: set(paths) for name, paths in BASE_GROUPS.items()}
+        for group, required in REQUIRED_BASE.items():
+            for path in required:
+                with self.subTest(group=group, path=path):
+                    self.assertIn(path, base_lists[group])  # exact membership: `/app` does not stand in for `/app/`
         for kind, test in (("js", lambda p: ".js" in p), ("css", lambda p: ".css" in p), ("image", lambda p: p.endswith((".png", ".svg", ".ico"))),
                            ("font", lambda p: ".woff" in p), ("bundle", lambda p: "bundle" in p), ("encoded", lambda p: "%" in p),
                            ("mixed case", lambda p: p != p.lower()), ("trailing slash", lambda p: len(p) > 1 and p.endswith("/")),
@@ -242,6 +275,29 @@ class NoEngineAssetRouteTests(unittest.TestCase):
         self.assertEqual([c.path for c in called][:3], ["/v1/ping", "/v1/ping", "/v1/ping"])
         self.assertEqual(sum(1 for e in events if e["phase"] == "outcome" and e["reason"] == "ok"), 13)
         self.assertEqual({e["reason"] for e in events if e["phase"] == "outcome"}, {"ok"})
+
+    def test_engine_shaped_v1_paths_that_would_match_a_route_are_denied_by_the_guard(self):
+        engine_edge = importlib.import_module("gateway.edge.gateway")
+        # Non-vacuity control: with the engine-structure guard switched off, every GUARDED_V1 path dispatches.
+        for path in GUARDED_V1:
+            with self.subTest(control="guard off", path=path), mock.patch.object(engine_edge, "contains_engine_structure", lambda p: False):
+                gw, _, called = make_gateway()
+                resp = gw.handle(request(path))
+                self.assertEqual((resp.status, len(called)), (200, 1))
+        # With the guard on, the same paths get exactly our 404 and no handler runs.
+        gw, events, called = make_gateway()
+        reference = self.reference_404s(gw)
+        events.clear()
+        for path in GUARDED_V1:
+            for method in METHODS:
+                with self.subTest(path=path, method=method):
+                    self.assert_our_404(gw, events, called, reference, path, method)
+        # Positive control: a safe sibling of the same route dispatches normally.
+        for path in SAFE_V1:
+            with self.subTest(safe=path):
+                before = len(called)
+                self.assertEqual(gw.handle(request(path)).status, 200)
+                self.assertEqual(len(called), before + 1)
 
     def test_a_denied_asset_path_never_reaches_a_registered_handler(self):
         gw, _, called = make_gateway()

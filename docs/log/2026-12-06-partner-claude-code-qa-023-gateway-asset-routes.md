@@ -20,3 +20,6 @@ Unknown.
 
 ## Next step
 Coordinator: flip QA-023 once the PR is merged. QA-016 (staging crawl) still verifies the engine marker lists, which stay UNVERIFIED until then.
+
+## Fix round 1 (review of a316d4d8)
+Test only (9 tests now: 8 pass, 1 expected failure): a guard-sensitive `/v1/` case (GUARDED_V1 with a SAFE_V1 control and an in-test guard-off control, covering both the trace and the engine-route half of the guard via a `/v1/items~` route) and exact required `/` and `/app/` base paths. edge/ unchanged. Guard disabled: the new test fails (51 subtests), the old one passed; route half dropped from the regex: 21 fail.

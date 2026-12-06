@@ -57,7 +57,7 @@ class MemoryConfig:
     admin_reveal_limit: int = 20             # reveals per admin per window; more is refused and alerted
     admin_reveal_window_s: float = 3600.0
     admin_stepup_max_age_s: float = 300.0    # a step-up older than this no longer counts
-    purge_override_ttl_s: float = 3600.0     # an operator override unused for this long is dropped
+    purge_override_ttl_s: float = 3600.0     # a purge override unused for this long is dropped
 
     def __post_init__(self):
         def num(name, ok):
@@ -86,8 +86,9 @@ class MemoryConfig:
 class AdminClaims:
     """Verified claims the host builds from the human session after step-up (never from a request field). The
     service checks tenant, actor, role and step-up age, so one object cannot be reused for another tenant.
-    `role` is `admin` (verified tenant owner or admin: the only role that may list or reveal entries, Q-394) or
-    `operator` (platform operator: only `allow_one_purge`; an operator can never read customer memory)."""
+    `role` is `admin` (verified tenant owner or admin: the only role that may list entries, Q-394). There is no
+    platform-operator role (ADR-0091 item 3). The `role` field and the per-method allow-list stay until OPR-023
+    replaces this type with `TenantAdminClaims` (ADR-0091 item 4)."""
     tenant_id: str
     actor_user_id: str
     step_up_at: float
@@ -178,9 +179,10 @@ class MemoryService:
         ready = {i for i, t in pend.items() if now - t >= self._cfg.purge_gap_s}
         if not ready:
             self._clear_clock_halt(tenant_id)
-            # a cap halt clears only when nothing waits at a reading not earlier than the one that set it (the rows are
-            # gone, e.g. erased); one backward reading proves nothing, so the halt and any override stay
-            if now >= self._cap_since.get(tenant_id, now):
+            # a cap halt clears only when no expired row is waiting at all (the rows are gone, e.g. erased) at a reading
+            # not earlier than the one that set it; a backward reading finds no expired row yet but proves nothing, and
+            # rows that wait but are not ready (marked too recently) keep the halt and any grant
+            if not exp and now >= self._cap_since.get(tenant_id, now):
                 self._clear_halt(tenant_id)
         else:
             cutoff = self._clock_cutoff(tenant_id, now, len(ready))
@@ -202,7 +204,7 @@ class MemoryService:
                 self._purged.setdefault(tenant_id, []).append((now, deleted))
                 ready = due
             else:
-                ready = set()  # hidden, kept, and still marked: an operator looks before anything is deleted
+                ready = set()  # hidden, kept, and still marked: someone looks before anything is deleted
         for i in exp - set(pend):
             pend[i] = now
         self._pending[tenant_id] = {i: t for i, t in pend.items() if i not in ready}
@@ -225,7 +227,7 @@ class MemoryService:
 
     def _halt(self, tenant_id, reason, n, now):
         """The halt stands until it clears. A standing cap halt is never replaced by a clock reason, so it stays until
-        an operator override (or until nothing waits any more); a clock fault behind it is kept apart and alerted too.
+        the (OPR-023) tenant-admin override (or until nothing waits any more); a clock fault behind it is kept apart and alerted too.
         Each standing reason is alerted once until it clears, but only a DELIVERED alert counts: if the audit sink
         fails the failure is logged, `sweep` reports `alert_failed`, and the next run tries again (a standing cap alert
         is retried during a clock fault as well). Rows stay hidden and kept either way. Returns None."""
@@ -263,12 +265,12 @@ class MemoryService:
 
     def _cap_allows(self, tenant_id, now, n):
         """Q-395 (2): the rows purged inside the cap window (this run's `n` rows due at the cutoff included) stay under
-        the cap share of the tenant's rows. A cap halt is sticky: it stays until an operator calls `allow_one_purge`,
+        the cap share of the tenant's rows. A cap halt is sticky: it stays until a tenant-admin override (OPR-023) is granted,
         and `count_rows` is not asked while it stands. Returns True when this run may delete under the cap, the grant
-        when it may delete under an operator override (the caller clears the halt after the delete), or False."""
+        when it may delete under an override (the caller clears the halt after the delete), or False."""
         grant = self._override.pop(tenant_id, None)  # consumed here, by the first run with rows due at the cutoff
         if grant is not None and now < grant[1]:
-            try:  # the run that USES the override is audited, under the operator who granted it
+            try:  # the run that USES the override is audited, under the admin who granted it
                 self._audit(Scope(tenant_id, grant[0]), "memory.purge_override_used", count=n)
             except MemoryRefused:
                 self._override[tenant_id] = grant  # not used: no audit, no purge; the next run tries again
@@ -441,46 +443,17 @@ class MemoryService:
                     "truncated": truncated, "next_offset": offset + len(page) if truncated else None}
 
     def admin_reveal(self, tenant_id: str, claims, user_id: str, entry_id: str, reason: str) -> str:
-        """Q-394: the text of one entry. Needs a short reason (kept in the audit record), is limited per admin per
-        window (over the limit: refused and alerted), and is audited BEFORE it is returned (audit fault: refused)."""
-        with self._lock:
-            now = self._now()
-            scope = self._admin_scope(tenant_id, claims, now, "admin")
-            if not isinstance(reason, str) or not 3 <= len(reason.strip()) <= 200:
-                raise MemoryRefused("invalid_input")
-            reason, _ = redact(reason.strip())  # a secret in the reason is refused, an id is masked
-            key = (tenant_id, scope.user_id)
-            seen = [t for t in self._reveals.get(key, []) if now - t < self._cfg.admin_reveal_window_s]
-            self._reveals[key] = seen
-            if len(seen) >= self._cfg.admin_reveal_limit:
-                try:
-                    self._audit(scope, "memory.admin_reveal_limited", limit=self._cfg.admin_reveal_limit)
-                except MemoryRefused:
-                    pass
-                raise MemoryRefused("reveal_limit")
-            e = self._store_call(self._store.get, Scope(tenant_id, check_id(user_id)), entry_id) \
-                if isinstance(entry_id, str) else None
-            if e is None or e.expires_at <= now:
-                raise MemoryRefused("not_found")
-            self._audit(scope, "memory.admin_revealed", entry_id=e.entry_id, user_id=e.user_id, length=len(e.text),
-                        reason=reason)
-            seen.append(now)
-            return e.text
+        """Off (ADR-0091 item 11, Q-753 B): refuses every call with `not_admin`, whatever claim it gets, and audits and
+        returns nothing, until ADR-0047 follow-up F2 (single-use step-up bound to the action and payload) exists and
+        an ADR update gives reveal its own claim type."""
+        raise MemoryRefused("not_admin")
 
     def allow_one_purge(self, tenant_id: str, claims, reason: str) -> None:
-        """Operator override for a legitimate cap halt: the next purge run of this tenant skips the cap (the clock
-        checks still apply), then the override is gone; unused, it expires after `purge_override_ttl_s`. Needs an operator with a fresh step-up and a standing cap halt (else `no_cap_halt`); audited first, and the run
-        that uses it is audited as `memory.purge_override_used`."""
-        with self._lock:
-            now = self._now()
-            scope = self._admin_scope(tenant_id, claims, now, "operator")
-            if not isinstance(reason, str) or not 3 <= len(reason.strip()) <= 200:
-                raise MemoryRefused("invalid_input")
-            if self._halted.get(tenant_id) != "cap_exceeded":
-                raise MemoryRefused("no_cap_halt")  # an override is only for a standing cap halt
-            reason, _ = redact(reason.strip())
-            self._audit(scope, "memory.purge_override", reason=reason)
-            self._override[tenant_id] = (scope.user_id, now + self._cfg.purge_override_ttl_s)
+        """Off (ADR-0091 item 3, Q-752 D): refuses every call with `not_admin` until OPR-023 builds the tenant-admin
+        override with its run binding (run id, row count, SHA-256 of the entry ids), the owner notice and the platform
+        alert; without them the override must not exist. There is no operator path. The purge still honours a grant
+        in `_override` (`_cap_allows`), which nothing can install until then."""
+        raise MemoryRefused("not_admin")
 
     def _admin_scope(self, tenant_id, claims, now, *roles) -> Scope:
         """The claims must be an `AdminClaims` for THIS tenant, with a role in `roles` and a step-up that is recent
@@ -542,7 +515,7 @@ class MemoryService:
             return self._after_delete(scope, "memory.erased", count=n)
 
     def erase_tenant(self, tenant_id: str, requested_by: str) -> Erasure:
-        """Tenant offboarding. `requested_by` must be a verified tenant admin or platform operator (host check)."""
+        """Tenant offboarding. `requested_by` must be a verified tenant admin (host check)."""
         with self._lock:
             scope = Scope(tenant_id, requested_by)
             n = self._store_call(self._store.delete_tenant, tenant_id)

@@ -491,9 +491,9 @@ def check_call(node, api, kind, scopes, depth=0):
             path = evaluate(loc, scopes) if loc is not None else DYNAMIC
             if path is not DYNAMIC:
                 seg = next((s for s in posixpath.normpath(path.replace("\\", "/")).split("/")
-                            if s.lower() in FORBIDDEN), None)
+                            if s.lower().split(".")[0] in FORBIDDEN), None)  # frappe.py is the engine's file too
                 if seg:
-                    return ("forbidden", seg.lower())
+                    return ("forbidden", seg.lower().split(".")[0])
         return ("dynamic", None)
     if kind == "exec":
         src = node.args[0] if node.args else kw.get("source")
@@ -604,6 +604,12 @@ def hits_in(tree, comments=None, depth=0, rel=None):
                         continue
                     stores = [x for x in ast.walk(fn) if isinstance(x, ast.Name) and x.id == first.id
                               and isinstance(x.ctx, (ast.Store, ast.Del))]
+                    # names bound through a string field, not an ast.Name: match captures, star and mapping-rest
+                    # patterns and `except ... as name` (independent re-check of #523)
+                    stores += [x for x in ast.walk(fn) if (isinstance(x, (ast.MatchAs, ast.MatchStar))
+                                                           and x.name == first.id)
+                               or (isinstance(x, ast.MatchMapping) and x.rest == first.id)
+                               or (isinstance(x, ast.ExceptHandler) and x.name == first.id)]
                     others = [x for x in ast.walk(fn) if isinstance(x, (ast.FunctionDef, ast.AsyncFunctionDef,
                                                                        ast.ClassDef)) and x is not fn
                               and x.name == first.id] + [

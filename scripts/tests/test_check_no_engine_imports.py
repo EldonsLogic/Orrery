@@ -494,6 +494,10 @@ class NoEngineImportsTests(unittest.TestCase):
             "target rebound by walrus": "    module, name = refuse_engine_module(spec)\n    (module := 'x')\n" + imp,
             "target rebound by a loop": "    module, name = refuse_engine_module(spec)\n    for module in ('a',):\n        pass\n" + imp,
             "guarded name is the factory name": "    module, name = refuse_engine_module(spec)\n    return importlib.import_module(name)" + self.V_MARK,
+            "target rebound by a match capture": "    module, name = refuse_engine_module(spec)\n    match spec:\n        case module:\n            pass\n" + imp,
+            "target rebound by a match mapping rest": "    module, name = refuse_engine_module(spec)\n    match spec:\n        case {**module}:\n            pass\n" + imp,
+            "target rebound by a match star": "    module, name = refuse_engine_module(spec)\n    match spec:\n        case [*module]:\n            pass\n" + imp,
+            "target rebound by an except name": "    module, name = refuse_engine_module(spec)\n    try:\n        pass\n    except Exception as module:\n        pass\n" + imp,
             "guard in a nested function only": "    def g():\n        module, name = refuse_engine_module(spec)\n        return module\n    module = g()\n" + imp,
         }
         for why, body in bad.items():
@@ -505,6 +509,12 @@ class NoEngineImportsTests(unittest.TestCase):
                    "        raise RuntimeError('x') from None\n" + imp, rel=v)
         self.dynamic(head + "    try:\n        module, name = refuse_engine_module(spec)\n    except ValueError:\n"
                      "        pass\n" + imp, line=7, rel=v)
+
+    def test_repo_owned_loader_path_with_an_engine_file_name_is_forbidden(self):
+        # #527-round check (independent re-check of #523): `frappe.py` or `frappe.so` is the engine module's file
+        for path, engine in (("/x/frappe.py", "frappe"), ("/x/erpnext.so", "erpnext"), ("a/hrms.pyc", "hrms")):
+            self.flagged("import importlib.util\nimportlib.util.spec_from_file_location('m', %r)" % path
+                         + self.O_MARK, name=engine, line=2, rel=self.OWNED)
 
     def test_item4_compile_alone_is_not_flagged_but_its_use_and_literals_are(self):
         # Sam #523 Medium 4: compile only builds a code object. exec, eval and loaders of it fail closed, and a

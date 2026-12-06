@@ -1,0 +1,245 @@
+{
+  "slug": "daftra",
+  "en": {
+    "name": "Daftra",
+    "metaTitle": "Seshna compared with Daftra: a sourced side-by-side",
+    "metaDescription": "What Daftra's own pages say and what Seshna plans, side by side, with a source and a date for every row. Seshna is pre-launch.",
+    "h1": "How does Seshna compare with Daftra?",
+    "answer": "Daftra is a product you can buy today; Seshna is pre-launch. Here is what each side says about itself, row by row, with the page we read and the date.",
+    "basis": "Every row for Daftra links the page we read on 2026-12-03. Where a page does not say, we write that.",
+    "reviewed": "2026-12-03",
+    "whoFor": "Owners and accountants in Saudi Arabia, the UAE, Egypt and Qatar who are choosing between Daftra and a system set up by chat.",
+    "rows": [
+      {
+        "label": "Plans and price",
+        "seshna": "Not published yet. Seshna is pre-launch.",
+        "other": "Egyptian pounds on the page we read: Basic, Advanced and Comprehensive, with yearly billing lower. The page does not label every figure.",
+        "source": {
+          "label": "pricing page",
+          "url": "https://www.daftra.com/plans",
+          "accessed": "2026-12-03"
+        }
+      },
+      {
+        "label": "Free trial",
+        "seshna": "None yet. You can book a demo.",
+        "other": "14 days, no card.",
+        "source": {
+          "label": "pricing page",
+          "url": "https://www.daftra.com/plans",
+          "accessed": "2026-12-03"
+        }
+      },
+      {
+        "label": "Arabic and right to left",
+        "seshna": "Designed for Arabic and English, right to left, on every screen and document.",
+        "other": "Daftra describes itself as Arabic first, with Arabic and English interfaces.",
+        "source": {
+          "label": "home page",
+          "url": "https://www.daftra.com/",
+          "accessed": "2026-12-03"
+        }
+      },
+      {
+        "label": "Saudi e-invoicing, phase 2",
+        "seshna": "Planned. Passing the authority's test environment is a plan item and is not done yet.",
+        "other": "Daftra says it has full phase 2 support.",
+        "source": {
+          "label": "home page",
+          "url": "https://www.daftra.com/",
+          "accessed": "2026-12-03"
+        }
+      },
+      {
+        "label": "UAE e-invoicing",
+        "seshna": "Planned through an accredited service provider. Not live yet.",
+        "other": "Daftra says it follows UAE VAT and tax rules. We found no e-invoicing claim, and the name did not appear on the Ministry of Finance list.",
+        "source": {
+          "label": "Ministry of Finance list",
+          "url": "https://mof.gov.ae/en/about-us/initiatives/einvoicing/einvoicing-accredited-service-providers-asps/",
+          "accessed": "2026-12-03"
+        }
+      },
+      {
+        "label": "Beyond accounting",
+        "seshna": "Planned: 19 modules on one set of books: accounting, banking, tax, sales, stock, HR, payroll, CRM and more.",
+        "other": "Sales with POS, accounting, inventory, HR with payroll and attendance, CRM, work orders and manufacturing.",
+        "source": {
+          "label": "home page",
+          "url": "https://www.daftra.com/",
+          "accessed": "2026-12-03"
+        }
+      },
+      {
+        "label": "AI",
+        "seshna": "<bdi>Sesh</bdi> drafts, code computes every amount, a person approves anything that moves money.",
+        "other": "\"Daftra AI\" reads documents and receipts and answers questions, paid from an AI balance.",
+        "source": {
+          "label": "home page",
+          "url": "https://www.daftra.com/",
+          "accessed": "2026-12-03"
+        }
+      },
+      {
+        "label": "Data export",
+        "seshna": "Planned: a full export of your data is part of the design and is not live yet.",
+        "other": "Not clearly described on the pages we read.",
+        "source": {
+          "label": "home page",
+          "url": "https://www.daftra.com/",
+          "accessed": "2026-12-03"
+        }
+      }
+    ],
+    "pricing": "On 2026-12-03 the Daftra plans page showed three plans in Egyptian pounds with lower yearly prices and caps on new customers per plan. Prices differ by country. Seshna has not published prices, so we do not compare them. Read the vendor's page for today's prices. (Re-check pending: a person has yet to re-read this page.)",
+    "fitSeshna": [
+      "You want one system for accounting, stock, HR, payroll and customers, set up from a conversation.",
+      "You are comfortable starting with a product that is still pre-launch."
+    ],
+    "fitOther": [
+      "You want an Arabic-first product with sales, stock, HR and POS together.",
+      "You are based in Egypt and want local plans in Egyptian pounds."
+    ],
+    "moving": [
+      "Ask Daftra for an export of your chart of accounts, customers, suppliers, open invoices and stock. We did not find export steps on the pages we read.",
+      "Describe your company to Sesh. It drafts a plan, called a Blueprint, and you change and approve it.",
+      "Load your opening balances. Your accountant checks them against your last closed period.",
+      "Simulate a month on the new system before you switch, then go live."
+    ],
+    "faq": [
+      {
+        "q": "Is this comparison neutral?",
+        "a": "We state only what we read on Daftra's own pages on the date shown, and say \"not found\" where a page is silent. We are a competitor, so check the sources yourself. (Re-check pending: a person has yet to re-read this page.)"
+      },
+      {
+        "q": "Why is there no Seshna price?",
+        "a": "Seshna is pre-launch and has not published prices. We would rather show nothing than guess."
+      },
+      {
+        "q": "Can I move from Daftra to Seshna?",
+        "a": "Yes in principle: you export your records and your accountant checks the opening balances. We do not promise a fixed time."
+      }
+    ]
+  },
+  "ar": {
+    "name": "<bdi>Daftra</bdi>",
+    "metaTitle": "مقارنة بين Seshna وDaftra مع المصادر",
+    "metaDescription": "ما تقوله صفحات Daftra نفسها وما تخطط له Seshna، جنبا إلى جنب، مع مصدر وتاريخ لكل صف. Seshna في مرحلة ما قبل الإطلاق.",
+    "h1": "كيف تقارَن <bdi>Seshna</bdi> مع <bdi>Daftra</bdi>؟",
+    "answer": "<bdi>Daftra</bdi> منتج يمكنك شراؤه اليوم، أما <bdi>Seshna</bdi> فما زالت في مرحلة ما قبل الإطلاق. هذا ما يقوله كل طرف عن نفسه، صفا بصف، مع الصفحة التي قرأناها وتاريخها.",
+    "basis": "لكل صف يخص <bdi>Daftra</bdi> رابط للصفحة التي قرأناها في 2026-12-03. وحيث لا تذكر الصفحة شيئا نكتب ذلك.",
+    "reviewed": "2026-12-03",
+    "whoFor": "أصحاب الشركات والمحاسبون في السعودية والإمارات ومصر وقطر الذين يختارون بين <bdi>Daftra</bdi> ونظام يُجهّز بمحادثة.",
+    "rows": [
+      {
+        "label": "الخطط والسعر",
+        "seshna": "لم يُنشر بعد. <bdi>Seshna</bdi> في مرحلة ما قبل الإطلاق.",
+        "other": "بالجنيه المصري في الصفحة التي قرأناها: Basic وAdvanced وComprehensive، والدفع السنوي أقل. ولا تسمّي الصفحة كل رقم.",
+        "source": {
+          "label": "صفحة الأسعار",
+          "url": "https://www.daftra.com/plans",
+          "accessed": "2026-12-03"
+        }
+      },
+      {
+        "label": "تجربة مجانية",
+        "seshna": "لا توجد بعد. يمكنك حجز عرض توضيحي.",
+        "other": "14 يوما بلا بطاقة.",
+        "source": {
+          "label": "صفحة الأسعار",
+          "url": "https://www.daftra.com/plans",
+          "accessed": "2026-12-03"
+        }
+      },
+      {
+        "label": "العربية والكتابة من اليمين إلى اليسار",
+        "seshna": "مصمَّم للعربية والإنجليزية، من اليمين إلى اليسار، في كل شاشة ومستند.",
+        "other": "تصف <bdi>Daftra</bdi> نفسها بأنها عربية أولا، بواجهتين عربية وإنجليزية.",
+        "source": {
+          "label": "الصفحة الرئيسية",
+          "url": "https://www.daftra.com/",
+          "accessed": "2026-12-03"
+        }
+      },
+      {
+        "label": "الفوترة الإلكترونية في السعودية، المرحلة الثانية",
+        "seshna": "مخطط له. اجتياز بيئة الاختبار لدى الهيئة بند في الخطة ولم يُنجز بعد.",
+        "other": "تقول <bdi>Daftra</bdi> إنها تدعم المرحلة الثانية كاملة.",
+        "source": {
+          "label": "الصفحة الرئيسية",
+          "url": "https://www.daftra.com/",
+          "accessed": "2026-12-03"
+        }
+      },
+      {
+        "label": "الفوترة الإلكترونية في الإمارات",
+        "seshna": "مخطط له عبر مزود خدمة معتمد. غير متاح بعد.",
+        "other": "تقول <bdi>Daftra</bdi> إنها تلتزم بقواعد القيمة المضافة والضرائب في الإمارات. ولم نجد ادعاء بالفوترة الإلكترونية، ولم يظهر الاسم في قائمة وزارة المالية.",
+        "source": {
+          "label": "قائمة وزارة المالية",
+          "url": "https://mof.gov.ae/en/about-us/initiatives/einvoicing/einvoicing-accredited-service-providers-asps/",
+          "accessed": "2026-12-03"
+        }
+      },
+      {
+        "label": "ما بعد المحاسبة",
+        "seshna": "مخطط له: 19 وحدة على دفاتر واحدة: المحاسبة والبنوك والضرائب والمبيعات والمخزون والموارد البشرية والرواتب وإدارة العملاء وغيرها.",
+        "other": "المبيعات مع نقطة البيع، والمحاسبة، والمخزون، والموارد البشرية مع الرواتب والحضور، وإدارة العملاء، وأوامر العمل، والتصنيع.",
+        "source": {
+          "label": "الصفحة الرئيسية",
+          "url": "https://www.daftra.com/",
+          "accessed": "2026-12-03"
+        }
+      },
+      {
+        "label": "الذكاء الاصطناعي",
+        "seshna": "يجهّز <bdi>Sesh</bdi> المسودات، ويحسب الكود كل مبلغ، ويعتمد شخص كل ما يحرّك المال.",
+        "other": "«Daftra AI» يقرأ المستندات والإيصالات ويجيب عن الأسئلة، ويُدفع من رصيد ذكاء اصطناعي.",
+        "source": {
+          "label": "الصفحة الرئيسية",
+          "url": "https://www.daftra.com/",
+          "accessed": "2026-12-03"
+        }
+      },
+      {
+        "label": "تصدير البيانات",
+        "seshna": "مخطط له: التصدير الكامل لبياناتك جزء من التصميم وهو غير متاح بعد.",
+        "other": "غير موضح بوضوح في الصفحات التي قرأناها.",
+        "source": {
+          "label": "الصفحة الرئيسية",
+          "url": "https://www.daftra.com/",
+          "accessed": "2026-12-03"
+        }
+      }
+    ],
+    "pricing": "في 2026-12-03 عرضت صفحة خطط <bdi>Daftra</bdi> ثلاث خطط بالجنيه المصري مع أسعار سنوية أقل وحدود لعدد العملاء الجدد في كل خطة. وتختلف الأسعار بحسب الدولة. لم تنشر <bdi>Seshna</bdi> أسعارها بعد، لذلك لا نقارنها. اقرأ صفحة المزود لمعرفة أسعار اليوم. (المراجعة اليدوية معلّقة: لم يعد شخص قراءة هذه الصفحة بعد.)",
+    "fitSeshna": [
+      "تريد نظاما واحدا للمحاسبة والمخزون والموارد البشرية والرواتب والعملاء، يُجهّز من محادثة.",
+      "ترتاح إلى البدء بمنتج ما زال في مرحلة ما قبل الإطلاق."
+    ],
+    "fitOther": [
+      "تريد منتجا عربيا أولا يجمع المبيعات والمخزون والموارد البشرية ونقطة البيع.",
+      "مقرك في مصر وتريد خططا محلية بالجنيه المصري."
+    ],
+    "moving": [
+      "اطلب من <bdi>Daftra</bdi> تصديرا لدليل الحسابات والعملاء والموردين والفواتير المفتوحة والمخزون. لم نجد خطوات التصدير في الصفحات التي قرأناها.",
+      "صِف شركتك لـ<bdi>Sesh</bdi>. يُعدّ لك خطة تسمى المخطط، وتعدّلها وتعتمدها أنت.",
+      "حمّل الأرصدة الافتتاحية. ويراجعها محاسبك مقابل آخر فترة مقفلة.",
+      "حاكِ شهرا على النظام الجديد قبل أن تنتقل، ثم ابدأ التشغيل الفعلي."
+    ],
+    "faq": [
+      {
+        "q": "هل هذه المقارنة محايدة؟",
+        "a": "نذكر فقط ما قرأناه في صفحات <bdi>Daftra</bdi> نفسها بالتاريخ المعروض، ونكتب «لم نجد» حيث تصمت الصفحة. نحن منافس، فتحقق من المصادر بنفسك. (المراجعة اليدوية معلّقة: لم يعد شخص قراءة هذه الصفحة بعد.)"
+      },
+      {
+        "q": "لماذا لا يوجد سعر لـ<bdi>Seshna</bdi>؟",
+        "a": "<bdi>Seshna</bdi> في مرحلة ما قبل الإطلاق ولم تنشر أسعارها. نفضّل ألا نعرض شيئا على أن نخمّن."
+      },
+      {
+        "q": "هل يمكنني الانتقال من <bdi>Daftra</bdi> إلى <bdi>Seshna</bdi>؟",
+        "a": "نعم من حيث المبدأ: تصدّر سجلاتك ويراجع محاسبك الأرصدة الافتتاحية. ولا نعد بمدة محددة."
+      }
+    ]
+  }
+}

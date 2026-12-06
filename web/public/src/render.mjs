@@ -3,6 +3,10 @@ import { directionOf, t } from './i18n.mjs';
 
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 
+// The Latin brand name is isolated from the surrounding Arabic (ADR-0066): <bdi> in HTML, first-strong isolates in plain-text titles.
+const brandText = (locale) => `\u2068${t(locale, 'brand')}\u2069`;
+const brandHtml = (locale) => `<bdi>${esc(t(locale, 'brand'))}</bdi>`;
+
 function shell(locale, title, body, { tone = '' }) {
   const other = locale === 'ar' ? 'en' : 'ar';
   return `<!doctype html>
@@ -12,10 +16,10 @@ function shell(locale, title, body, { tone = '' }) {
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow">
 <meta name="referrer" content="same-origin">
-<title>${esc(title)} - ${esc(t(locale, 'brand'))}</title>
-<link rel="stylesheet" href="/tokens.css">
-<link rel="stylesheet" href="/tokens.proposed.css">
-<link rel="stylesheet" href="/public.css">
+<title>${title ? `${esc(title)} - ` : ''}${brandText(locale)}</title>
+<link rel="stylesheet" href="/tokens.css" referrerpolicy="no-referrer">
+<link rel="stylesheet" href="/tokens.proposed.css" referrerpolicy="no-referrer">
+<link rel="stylesheet" href="/public.css" referrerpolicy="no-referrer">
 </head>
 <body>
 <main class="${tone}">
@@ -27,10 +31,10 @@ ${body}
 }
 
 /** A confirm page: a plain POST form, so link scanners that only GET never trigger the action. */
-export function confirmPage(locale, kind, path, doc = null) {
-  // doc (accept only): { title, version } as shown to the person; the version is posted back so the port records what was shown.
+export function confirmPage(locale, kind, path, doc = null, proof = null) {
+  // doc (accept only): { title, version } as shown to the person; the version is posted back with a confirmation (proof) tying it to this link, so only a revision this page issued is recorded.
   const docBlock = doc ? `\n<p class="doc"><strong>${esc(doc.title)}</strong><br>${esc(t(locale, 'accept.versionLabel'))}: <bdi>${esc(doc.version)}</bdi></p>` : '';
-  const hidden = doc ? `<input type="hidden" name="v" value="${esc(doc.version)}">` : '';
+  const hidden = doc ? `<input type="hidden" name="v" value="${esc(doc.version)}"><input type="hidden" name="c" value="${esc(proof)}">` : '';
   const body = `<h1>${esc(t(locale, `${kind}.title`))}</h1>
 <p>${esc(t(locale, `${kind}.intro`))}</p>${docBlock}
 <form method="post" action="?lang=${locale}">${hidden}<button type="submit">${esc(t(locale, `${kind}.button`))}</button></form>`;
@@ -49,6 +53,6 @@ export function storePage(locale, path) {
 
 /** errorKey is a key under errors.* so the message names the problem and the fix in plain words. */
 export function errorPage(locale, errorKey, path) {
-  const body = `<h1>${esc(t(locale, 'brand'))}</h1>\n<p role="alert">${esc(t(locale, `errors.${errorKey}`))}</p>`;
-  return shell(locale, t(locale, 'brand'), body, { path, tone: 'error' });
+  const body = `<h1>${brandHtml(locale)}</h1>\n<p role="alert">${esc(t(locale, `errors.${errorKey}`))}</p>`;
+  return shell(locale, null, body, { path, tone: 'error' });
 }

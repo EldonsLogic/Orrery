@@ -5,7 +5,7 @@ import { Buffer } from 'node:buffer';
 import { check, clientId, isFull, memoryStore } from './ratelimit.mjs';
 import { pickLocale } from './i18n.mjs';
 import { confirmPage, donePage, errorPage, storePage } from './render.mjs';
-import { verifyToken } from './tokens.mjs';
+import { signConfirmation, verifyConfirmation, verifyToken } from './tokens.mjs';
 
 const CSP_BASE = "default-src 'none'; style-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'";
 const SECURITY = {
@@ -63,9 +63,10 @@ const html = (status, body, extra = {}) => new Response(body, { status, headers:
  *       click does not lock the payer out); 'used' only when the invoice is already paid or a payment is in progress.
  *   unsubscribe(ref, nonce) -> { status: 'ok' | 'used' | 'unknown' }   ('used' and 'unknown' are both shown as done: a person who opts out is
  *       never told it failed; the port must log or alert on 'unknown', or a routing bug would say 'unsubscribed' when it is not)
- *   acceptDocument(ref)     -> { title, version } | null   (the document this link asks the person to accept, shown on the page)
+ *   acceptDocument(ref)     -> { title, version } | null   (the document this link asks the person to accept, shown on the page; version is an immutable revision id)
  *   accept(ref, nonce, { at, docVersion, locale }) -> { status: 'ok' | 'used' | 'unknown' | 'stale' }
- *       docVersion is the version shown on the page; the port must refuse ('stale') if it is no longer the current one.
+ *       docVersion is the immutable revision id shown on the page (a changed text is a new id, never an edit); this package has already
+ *       verified a confirmation tying it to (ref, nonce) as issued by the confirm page. The port must still refuse ('stale') if it is no longer current.
  *   storefront(slug)        -> object | null
  */
 export function createHandler(rawDeps) {
@@ -139,7 +140,7 @@ export function createHandler(rawDeps) {
       if (!bad.allowed) return limited(bad.retryAfter);
       return err(v.reason === 'expired' ? 410 : 400, v.reason === 'expired' ? 'expiredLink' : 'invalidLink');
     }
-    const perRef = await rl(kind === 'unsubscribe', () => check(store, kind, `ref:${v.ref}`, now));
+    const perRef = await rl(kind === 'unsubscribe', () => check(store, method === 'POST' ? kind : `${kind}Read`, `ref:${v.ref}`, now));
     if (perRef.error) return err(503, 'unavailable');
     if (!perRef.allowed) return limited(perRef.retryAfter);
     if (!deps.port) return err(503, 'unavailable');
@@ -150,15 +151,20 @@ export function createHandler(rawDeps) {
         try { doc = await deps.port.acceptDocument(v.ref); } catch { return err(503, 'unavailable'); }
         if (!doc || typeof doc.title !== 'string' || typeof doc.version !== 'string' || !doc.version) return err(400, 'invalidLink');
       }
-      return page(200, confirmPage(locale, kind, path, doc)); // HEAD gets the same headers; Response drops the body
+      const proof = doc ? signConfirmation(deps.keys, { ref: v.ref, nonce: v.nonce, rev: doc.version }) : null;
+      return page(200, confirmPage(locale, kind, path, doc, proof)); // HEAD gets the same headers; Response drops the body
     }
 
     let docVersion;
     if (kind === 'accept') {
       if (Number(request.headers.get('content-length') ?? 0) > MAX_BODY) return err(400, 'badRequest');
       const raw = await readLimited(request, MAX_BODY);
-      docVersion = raw === null ? null : new URLSearchParams(raw).get('v');
-      if (!docVersion) return err(400, 'badRequest');
+      const fields = raw === null ? null : new URLSearchParams(raw);
+      docVersion = fields?.get('v');
+      // The revision must carry the proof our confirm page issued for this ref and nonce; an edited or invented version is refused before the port.
+      let proven = false;
+      try { proven = Boolean(docVersion) && verifyConfirmation(deps.keys, fields.get('c'), { ref: v.ref, nonce: v.nonce, rev: docVersion }); } catch { return err(503, 'unavailable'); }
+      if (!proven) return err(400, 'badRequest');
     }
 
     try {

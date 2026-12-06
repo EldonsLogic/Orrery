@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
+import { Buffer } from 'node:buffer';
 import test from 'node:test';
 import { createHandler } from './handler.mjs';
 import { LIMITS, memoryStore } from './ratelimit.mjs';
-import { signToken } from './tokens.mjs';
+import { signConfirmation, signToken } from './tokens.mjs';
 
 const keys = { active: 'k1', secrets: { k1: 'c'.repeat(40) } };
 const T0 = Date.UTC(2030, 0, 1);
@@ -18,6 +19,8 @@ const port = {
 };
 const mkHandler = (over = {}) => createHandler({ keys, port, payHosts: ['pay.example.test'], store: memoryStore(), now, ...over });
 const tok = (purpose, ttl = 3600) => signToken(keys, { purpose, ref: 'ref_synth_0001', ttlSeconds: ttl, now });
+const proof = (t, rev = 'v7') => { const p = JSON.parse(Buffer.from(t.split('.')[3], 'base64url').toString()); return signConfirmation(keys, { ref: p.r, nonce: p.n, rev }); };
+const acceptForm = (t, rev = 'v7') => form(`v=${rev}&c=${proof(t, rev)}`);
 const get = (h, path, init = {}) => h(new Request(`https://public.test${path}`, init));
 const post = (h, path, init = {}) => h(new Request(`https://public.test${path}`, { method: 'POST', ...init }));
 const form = (body) => ({ headers: { 'content-type': 'application/x-www-form-urlencoded' }, body });
@@ -34,7 +37,8 @@ test('POST unsubscribe and accept act through the port', async () => {
   calls.length = 0;
   const h = mkHandler();
   assert.equal((await post(h, `/unsubscribe/${tok('unsubscribe')}`)).status, 200);
-  assert.equal((await post(h, `/accept/${tok('accept')}`, form('v=v7'))).status, 200);
+  const at = tok('accept');
+  assert.equal((await post(h, `/accept/${at}`, acceptForm(at))).status, 200);
   assert.deepEqual(calls.map((c) => c[0]), ['unsub', 'accept']);
   assert.equal(calls[1][2], new Date(T0).toISOString());
   assert.equal(calls[1][3], 'v7');
@@ -78,9 +82,10 @@ test('used refs: pay and accept answer plainly (never "not valid"), unsubscribe 
   const pay = await post(h, `/pay/${tok('pay')}?lang=en`);
   assert.equal(pay.status, 409);
   const payText = await pay.text();
-  assert.match(payText, /already started or completed/);
+  assert.match(payText, /already paid/);
   assert.doesNotMatch(payText, /not valid/);
-  const acc = await post(h, `/accept/${tok('accept')}?lang=en`, form('v=v7'));
+  const at = tok('accept');
+  const acc = await post(h, `/accept/${at}?lang=en`, acceptForm(at));
   assert.equal(acc.status, 409);
   assert.match(await acc.text(), /already used and your answer is recorded/);
   assert.equal((await post(h, `/unsubscribe/${tok('unsubscribe')}`)).status, 200);
@@ -110,7 +115,9 @@ test('cross-site POST is refused (Origin or Sec-Fetch-Site); other methods are 4
   const h = mkHandler();
   assert.equal((await post(h, `/accept/${tok('accept')}`, { headers: { origin: 'https://evil.test' } })).status, 403);
   assert.equal((await post(h, `/accept/${tok('accept')}`, { headers: { 'sec-fetch-site': 'cross-site' } })).status, 403);
-  assert.equal((await post(h, `/accept/${tok('accept')}`, { ...form('v=v7'), headers: { origin: 'https://public.test' } })).status, 200);
+  assert.equal((await post(h, `/accept/${tok('accept')}`, { ...acceptForm(tok('accept')), headers: { origin: 'https://public.test' } })).status, 400); // wrong nonce in the proof: refused before the port
+  const ot = tok('accept');
+  assert.equal((await post(h, `/accept/${ot}`, { ...acceptForm(ot), headers: { 'content-type': 'application/x-www-form-urlencoded', origin: 'https://public.test' } })).status, 200);
   assert.equal((await get(h, '/pay/x', { method: 'DELETE' })).status, 405);
 });
 
@@ -198,7 +205,8 @@ test('storefront shell: known slug 200, unknown 404', async () => {
 test('no cookies: never sets one, never echoes the app session cookie', async () => {
   const h = mkHandler();
   const cookie = { headers: { cookie: 'seshna_session=SYNTHETIC' } };
-  for (const r of [await get(h, `/pay/${tok('pay')}`, cookie), await post(h, `/accept/${tok('accept')}`, form('v=v7')), await get(h, '/x')]) {
+  const at0 = tok('accept');
+  for (const r of [await get(h, `/pay/${tok('pay')}`, cookie), await post(h, `/accept/${at0}`, acceptForm(at0)), await get(h, '/x')]) {
     assert.equal(r.headers.get('set-cookie'), null);
   }
   assert.doesNotMatch(await (await get(h, `/pay/${tok('pay')}`, cookie)).text(), /SYNTHETIC/);
@@ -228,7 +236,8 @@ test('language and direction: Arabic default RTL, English LTR, switch link', asy
 
 test('real browser form flow: GET page, then POST as a same-origin browser would (Origin = our origin, Referrer-Policy same-origin)', async () => {
   const h = mkHandler();
-  const page = await get(h, `/accept/${tok('accept')}?lang=en`);
+  const t = tok('accept');
+  const page = await get(h, `/accept/${t}?lang=en`);
   assert.equal(page.headers.get('referrer-policy'), 'same-origin');
   const html = await page.text();
   assert.match(html, /<meta name="referrer" content="same-origin">/);
@@ -236,7 +245,8 @@ test('real browser form flow: GET page, then POST as a same-origin browser would
   assert.match(html, /Document version: <bdi>v7<\/bdi>/);
   const action = /<form method="post" action="([^"]*)"/.exec(html)[1];
   const v = /name="v" value="([^"]*)"/.exec(html)[1];
-  const r = await post(h, `/accept/${tok('accept')}${action}`, { ...form(`v=${v}`), headers: { 'content-type': 'application/x-www-form-urlencoded', origin: 'https://public.test', 'sec-fetch-site': 'same-origin' } });
+  const c = /name="c" value="([^"]*)"/.exec(html)[1];
+  const r = await post(h, `/accept/${t}${action}`, { ...form(`v=${v}&c=${c}`), headers: { 'content-type': 'application/x-www-form-urlencoded', origin: 'https://public.test', 'sec-fetch-site': 'same-origin' } });
   assert.equal(r.status, 200);
   // no Origin at all (older browsers): still fine, nothing ambient to abuse
   assert.equal((await post(h, `/unsubscribe/${tok('unsubscribe')}`)).status, 200);
@@ -278,11 +288,71 @@ test('accept: page shows the document and version; POST needs the shown version;
   const h = mkHandler();
   assert.equal((await post(h, `/accept/${tok('accept')}`)).status, 400); // no version posted
   assert.equal(calls.length, 0);
-  const stale = await post(h, `/accept/${tok('accept')}?lang=en`, form('v=v6'));
+  const t = tok('accept');
+  // a stale but correctly proven version: the port says stale
+  const staleHandler = mkHandler({ port: { ...port, accept: async () => ({ status: 'stale' }) } });
+  const stale = await post(staleHandler, `/accept/${t}?lang=en`, acceptForm(t));
   assert.equal(stale.status, 409);
   assert.match(await stale.text(), /document changed/);
-  const big = await post(h, `/accept/${tok('accept')}`, form(`v=${'a'.repeat(5000)}`));
+  const big = await post(h, `/accept/${tok('accept')}`, form(`v=${'a'.repeat(5000)}&c=x`));
   assert.equal(big.status, 400);
   const none = mkHandler({ port: { ...port, acceptDocument: async () => null } });
   assert.equal((await get(none, `/accept/${tok('accept')}`)).status, 400);
+});
+
+test('accept: the posted version must carry a confirmation issued by our page for this ref, nonce and version', async () => {
+  calls.length = 0;
+  const h = mkHandler();
+  const t = tok('accept');
+  const url = `/accept/${t}`;
+  const other = tok('accept'); // same ref, other nonce
+  const forged = [
+    form('v=v7'), // no proof
+    form('v=v7&c='), // empty proof
+    form(`v=v7&c=${proof(other)}`), // proof from another link (nonce)
+    form(`v=v8&c=${proof(t)}`), // version edited after the page was issued
+    form(`v=v7&c=k1.${'A'.repeat(43)}`), // wrong MAC
+    form(`v=v7&c=k9.${proof(t).split('.')[1]}`), // unknown key id
+  ];
+  for (const f of forged) assert.equal((await post(h, url, f)).status, 400);
+  assert.equal(calls.length, 0, 'the port is never reached without a valid confirmation');
+  assert.equal((await post(h, url, acceptForm(t))).status, 200);
+  assert.equal(calls.length, 1);
+});
+
+test('the confirmation is bound to the revision the page showed, so a later revision cannot reuse it', async () => {
+  const h = mkHandler();
+  const t = tok('accept');
+  const page = await (await get(h, `/accept/${t}`)).text();
+  const c = /name="c" value="([^"]*)"/.exec(page)[1];
+  assert.equal(c, proof(t, 'v7'));
+  assert.notEqual(c, proof(t, 'v8'));
+});
+
+test('read and action budgets are separate: previews and scanners cannot use up the first POST', async () => {
+  const h = mkHandler();
+  const t = tok('pay');
+  const ua = { headers: { 'x-vercel-forwarded-for': '198.51.100.20' } };
+  for (let i = 0; i < LIMITS.pay.limit + 5; i++) await get(h, `/pay/${t}`, ua);
+  assert.equal((await get(h, `/pay/${t}`, ua)).status, 429, 'reads are limited among themselves');
+  const r = await post(h, `/pay/${t}`, { headers: { 'x-vercel-forwarded-for': '198.51.100.21' } });
+  assert.equal(r.status, 303, 'a state-changing POST still proceeds');
+  const un = tok('unsubscribe');
+  for (let i = 0; i < LIMITS.unsubscribe.limit + 5; i++) await get(h, `/unsubscribe/${un}`);
+  assert.equal((await post(h, `/unsubscribe/${un}`)).status, 200);
+  // HEAD counts as a read
+  for (let i = 0; i < LIMITS.pay.limit; i++) await h(new Request(`https://public.test/pay/${t}`, { method: 'HEAD' }));
+  assert.equal((await post(h, `/pay/${t}`)).status, 303);
+});
+
+test('stylesheets are fetched with no referrer, and a Latin brand name is isolated in Arabic titles and headings', async () => {
+  const h = mkHandler();
+  const ar = await (await get(h, `/pay/${tok('pay')}?lang=ar`)).text();
+  const links = ar.match(/<link rel="stylesheet"[^>]*>/g);
+  assert.equal(links.length, 3);
+  for (const l of links) assert.match(l, /referrerpolicy="no-referrer"/);
+  assert.match(ar, /<title>[^<]*\u2068Seshna\u2069<\/title>/);
+  const bad = await (await get(h, '/pay/garbage')).text();
+  assert.match(bad, /<h1><bdi>Seshna<\/bdi><\/h1>/);
+  assert.match(bad, /<title>\u2068Seshna\u2069<\/title>/);
 });

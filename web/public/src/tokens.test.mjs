@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createHmac } from 'node:crypto';
-import { PURPOSES, signToken, verifyToken } from './tokens.mjs';
+import { PURPOSES, signConfirmation, signToken, verifyConfirmation, verifyToken } from './tokens.mjs';
 
 const K1 = 'a'.repeat(40);
 const K2 = 'b'.repeat(40);
@@ -99,4 +99,19 @@ test('a payload whose ref is not a string is refused even if correctly signed (n
   const signed = `v1.k1.pay.${payload}`;
   const tk = `${signed}.${createHmac('sha256', K1).update(signed).digest('base64url')}`;
   assert.deepEqual(verifyToken(keys, tk, 'pay', clock(T0)), { ok: false, reason: 'invalid' });
+});
+
+test('confirmation proof: bound to ref, nonce and revision, key rotation works, junk is refused', () => {
+  const c = signConfirmation(keys, { ref: 'inv_synth_0001', nonce: 'AAAAAAAAAAAA', rev: 'v7' });
+  assert.equal(verifyConfirmation(keys, c, { ref: 'inv_synth_0001', nonce: 'AAAAAAAAAAAA', rev: 'v7' }), true);
+  for (const bad of [{ ref: 'inv_synth_0002' }, { nonce: 'BBBBBBBBBBBB' }, { rev: 'v8' }]) {
+    assert.equal(verifyConfirmation(keys, c, { ref: 'inv_synth_0001', nonce: 'AAAAAAAAAAAA', rev: 'v7', ...bad }), false);
+  }
+  const rotated = { active: 'k2', secrets: { k1: K1, k2: K2 } };
+  assert.equal(verifyConfirmation(rotated, c, { ref: 'inv_synth_0001', nonce: 'AAAAAAAAAAAA', rev: 'v7' }), true);
+  for (const junk of [undefined, '', 'k1', 'k1.', '__proto__.x', 'k9.abc', 42]) assert.equal(verifyConfirmation(keys, junk, { ref: 'inv_synth_0001', nonce: 'AAAAAAAAAAAA', rev: 'v7' }), false);
+  // not a token: a confirmation never verifies as a link token and the reverse
+  assert.equal(verifyToken(keys, c, 'accept', clock(T0)).ok, false);
+  assert.throws(() => signConfirmation(keys, { ref: 'x', nonce: 'AAAAAAAAAAAA', rev: 'v7' }));
+  assert.throws(() => signConfirmation(keys, { ref: 'inv_synth_0001', nonce: 'AAAAAAAAAAAA', rev: '' }));
 });

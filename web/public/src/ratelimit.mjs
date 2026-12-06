@@ -5,6 +5,11 @@ export const LIMITS = Object.freeze({
   pay: { limit: 20, windowSeconds: 60 },
   unsubscribe: { limit: 20, windowSeconds: 60 },
   accept: { limit: 20, windowSeconds: 60 },
+  // Reads (GET, HEAD: previews, link scanners) and actions (POST) have separate per-ref budgets, so previews can never use up
+  // the person's first POST.
+  payRead: { limit: 20, windowSeconds: 60 },
+  unsubscribeRead: { limit: 20, windowSeconds: 60 },
+  acceptRead: { limit: 20, windowSeconds: 60 },
   store: { limit: 120, windowSeconds: 60 },
   invalid: { limit: 10, windowSeconds: 60 }, // failed token checks per client; once full, pay and accept refuse before verifying
 });

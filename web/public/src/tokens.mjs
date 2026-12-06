@@ -67,3 +67,40 @@ export function verifyToken(keys, token, expectedPurpose, now = () => Date.now()
     return bad;
   }
 }
+
+// Accept confirmation: an integrity-protected proof that OUR confirm page issued this revision for this link. The page puts it in
+// a hidden field next to the revision; POST refuses any revision whose proof does not verify, so an edited or replayed form cannot
+// record acceptance of a version nobody was shown. It is MAC-bound to (ref, nonce, revision) under a domain tag, so it is never
+// valid as a link token. Format: <kid>.<mac b64url>. `rev` is the port's immutable revision id (a new text is a new id, never an edit).
+const REV = /^[^\u0000-\u001f\u007f]{1,128}$/;
+const NONCE = /^[A-Za-z0-9_-]{12}$/;
+const confirmationInput = ({ ref, nonce, rev }) => {
+  if (typeof ref !== 'string' || !REF.test(ref) || typeof nonce !== 'string' || !NONCE.test(nonce) || typeof rev !== 'string' || !REV.test(rev)) return null;
+  return JSON.stringify(['seshna-accept-confirmation-v1', ref, nonce, rev]); // JSON array: no field can run into the next
+};
+
+export function signConfirmation(keys, fields) {
+  assertKeys(keys);
+  const input = confirmationInput(fields);
+  if (input === null) throw new Error('bad confirmation fields');
+  return `${keys.active}.${b64(mac(keys.secrets[keys.active], input))}`;
+}
+
+/** true only for a proof made by a loaded key for exactly these fields. Never throws on bad input (a misconfigured key set throws, as verifyToken does). */
+export function verifyConfirmation(keys, proof, fields) {
+  assertKeys(keys);
+  try {
+    const input = confirmationInput(fields);
+    if (input === null || typeof proof !== 'string' || proof.length > 80) return false;
+    const dot = proof.indexOf('.');
+    const kid = proof.slice(0, dot);
+    const sig = proof.slice(dot + 1);
+    const secret = dot > 0 && KID.test(kid) && Object.hasOwn(keys.secrets, kid) ? keys.secrets[kid] : undefined;
+    if (typeof secret !== 'string' || secret.length < 32) return false;
+    const got = Buffer.from(sig, 'utf8');
+    const want = Buffer.from(b64(mac(secret, input)), 'utf8');
+    return got.length === want.length && timingSafeEqual(got, want);
+  } catch {
+    return false;
+  }
+}

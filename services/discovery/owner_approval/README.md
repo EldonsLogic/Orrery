@@ -34,3 +34,5 @@ Not done here (follow-up WEB-027, Q-526): the web screen. Neither it nor the Q-5
 Run: `python -m pytest services/discovery/tests/owner_approval -q`.
 
 BPL-074 notes: ship the discovery adapter and the build state machine together, because the machine requires the `uncoveredItems` key at every gate (a missing key is BS-006). Gap ids are `kind:ref` with a free-form ref; the machine names only ids matching `[A-Za-z0-9_.:-]{1,80}`, and when a well-formed list holds others it answers BS-018 with detail `blocks_production_partial` and the nameable ids (not BS-006). A row with no id still gives BS-006.
+
+BPL-074 cap: `uncovered_items` returns at most 201 ids (200 plus one); the machine names the first 200, and a 201st id makes it use the partial detail (`blocks_production_partial`, and the "some items" message) instead of the generic BS-006.

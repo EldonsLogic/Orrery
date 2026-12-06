@@ -297,3 +297,4 @@ Unknown.
 
 ## Next step
 Dispatch Wave 0 reviews and Wave 1 tasks; record each dispatch and result here.
+- Coordinator 39: thread 38 Codex children all failed on quota; re-dispatched #544-#552 first reviews and three W29 fix-check batches on Claude Sonnet 5.5 (same-family), #539/#540 fix-check r2 on Gemini 4 Hydrogen (cross-vendor).

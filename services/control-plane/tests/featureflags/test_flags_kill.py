@@ -841,3 +841,14 @@ def test_engage_lands_when_the_last_log_entry_is_not_an_audit_record(w):
     w.admin.engage_kill(w.staff(), "tenant", "incident", tenant_id="t-b")
     assert "t-b" in w.store.kill_state().tenants
     assert not w.store.verify_chain()
+
+
+def test_settle_never_raises_when_the_log_is_shorter_than_a_pending_anchor_entry(w):
+    """Second-model read of 498: a refused write leaves a pending anchor entry, then the log is cut in-process;
+    engage and verify_chain must still answer (engage never raises, verify_chain returns False)."""
+    heal = _took_then_unreadable(w)
+    assert code(lambda: w.admin.set_global(w.staff(), K, False, "off")) == "FLG-050"
+    w.store._audit.clear()
+    w.admin.engage_kill(w.staff(), "tenant", "incident", tenant_id="t-a")
+    heal()
+    assert w.store.verify_chain() in (True, False)

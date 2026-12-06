@@ -118,9 +118,9 @@ class InMemoryFlagStore:
         if self._ahead is None:
             return
         length, head = self._ahead
-        before = self._seal_at(length - 1)
         if len(self._audit) < length - 1 or not self._chain_ok():
             return
+        before = self._seal_at(length - 1)
         if self._anchor_holds(length - 1, before):
             self._ahead = None
         elif self._anchor_holds(length, head):

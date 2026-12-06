@@ -10,12 +10,15 @@ QA-039: added the 60-case arabic_bidi eval set (mixed direction, digit shapes, b
 
 ## Files touched
 - evals/sets/arabic_bidi/ (cases.jsonl, thresholds.json, README.md): new set
-- evals/tests/test_arabic_bidi.py: 18 tests incl. strict digit-shape echo check
+- evals/tests/test_arabic_bidi.py: 21 tests incl. strict echo, mod-97 and scorer-gap checks
 - docs/PLAN.md: QA-039 set to doing
 - docs/log/: this log
 
 ## Decisions
 - None. Finding: the harness answer scorer folds Arabic-Indic digits, so shape is not scored; a strict check lives in the test, a scorer fix needs its own harness row.
+
+## Advisor
+Opus review found: valid IBAN checksums (fixed, test added), phone ranges (dummy pattern, caveat noted), scorer limits understated (README and tests now state them), dead reversed-text guards (removed), KWD locale (set to ar).
 
 ## Tokens or cost
 Unknown.

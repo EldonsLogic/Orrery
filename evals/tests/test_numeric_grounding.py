@@ -145,3 +145,10 @@ def test_thousand_suffix_multiplies_and_nbsp_separator_folds():
     assert not score("5k units", tools=[{"q": 5}])["passed"]
     assert score("5k units", tools=[{"q": 5000}])["passed"]
     assert score("1 250 SAR", tools=[{"t": "1250"}])["passed"]
+
+
+def test_bare_m_is_million_only_next_to_a_currency_code():
+    assert score("The table is 2 m wide", user="It is 2 m wide")["passed"]
+    assert score("Revenue was SAR 2m", tools=[{"revenue": "2000000"}])["passed"]
+    assert score("Revenue was 2m SAR", tools=[{"revenue": "2000000"}])["passed"]
+    assert not score("The table is 2 m wide", tools=[{"x": "2000000"}])["passed"]

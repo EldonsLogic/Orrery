@@ -54,7 +54,7 @@ def load_criteria(path=CRITERIA):
         return None, f"missing {path.as_posix()}"
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-    except json.JSONDecodeError as e:
+    except (json.JSONDecodeError, UnicodeDecodeError) as e:
         return None, f"invalid JSON in criteria file: {e}"
     return data.get("phases", {}), None
 
@@ -62,7 +62,7 @@ def load_criteria(path=CRITERIA):
 def _raw_excluded_markets(path):
     try:
         return json.loads(path.read_text(encoding="utf-8")).get("excluded_markets", {})
-    except (OSError, json.JSONDecodeError, AttributeError):
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError, AttributeError):
         return {}
 
 
@@ -82,18 +82,20 @@ def _exclusion_problem(key, value, decisions):
 
 
 def _adr_accepted(path):
-    """True only if the ADR file has a `Status: Accepted` line (any case); unreadable or other status is False."""
+    """True only if the ADR file has at least one `Status:` line and every such line says exactly `Accepted`
+    (any case, one trailing full stop allowed). Qualified text, a second status line, an unreadable or
+    undecodable file all count as not accepted."""
     try:
         text = Path(path).read_text(encoding="utf-8")
-    except OSError:
+    except (OSError, UnicodeDecodeError):
         return False
-    m = re.search(r"^Status:\s*(\S+)", text, re.MULTILINE | re.IGNORECASE)
-    return bool(m) and m.group(1).strip().rstrip(".,;").lower() == "accepted"
+    values = re.findall(r"^Status:[ \t]*(.*)$", text, re.MULTILINE | re.IGNORECASE)
+    return bool(values) and all(v.strip().rstrip(".").strip().lower() == "accepted" for v in values)
 
 
 def load_excluded_markets(path=CRITERIA, decisions=DECISIONS):
     """Markets excluded from the sold scope in writing: {code: ADR reference}.
-    An entry is kept only if its key is SA, AE, EG or QA and it cites an ADR that exists in docs/decisions;
+    An entry is kept only if its key is SA, AE, EG or QA and it cites an ADR in docs/decisions whose Status is exactly Accepted;
     any other entry is ignored (its rows keep blocking) and reported by excluded_market_problems."""
     raw = _raw_excluded_markets(path)
     if not isinstance(raw, dict):

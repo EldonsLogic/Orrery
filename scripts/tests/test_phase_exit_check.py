@@ -1,3 +1,4 @@
+import pytest
 import sys
 from pathlib import Path
 
@@ -157,6 +158,36 @@ def test_an_exclusion_is_honoured_only_when_the_cited_adr_is_accepted(tmp_path):
     assert "not Status: Accepted" in p.excluded_market_problems(f, dec)[0]
     adr.write_text("no status line here")
     assert p.load_excluded_markets(f, dec) == {}
+
+
+@pytest.mark.parametrize("text", (
+    "Status: Accepted with conditions", "Status: Accepted (superseded by ADR-0099)", "Status: Accepted | Superseded",
+    "Status: Accepted\nStatus: Superseded by ADR-0099", "Status: Accepted was hoped for\nStatus: Proposed",
+    "Status:\nAccepted", "Status: Proposed\nStatus: Accepted", "no status", ""))
+def test_an_adr_status_other_than_exactly_accepted_is_not_accepted(tmp_path, text):
+    adr = tmp_path / "ADR-0076-x.md"
+    adr.write_text("# ADR\n\n" + text + "\n", encoding="utf-8")
+    assert p._adr_accepted(adr) is False
+
+
+@pytest.mark.parametrize("text", ("Status: Accepted", "status: accepted.", "Status:  Accepted  "))
+def test_an_adr_with_only_accepted_status_lines_is_accepted(tmp_path, text):
+    adr = tmp_path / "ADR-0076-x.md"
+    adr.write_text("# ADR\n\n" + text + "\n", encoding="utf-8")
+    assert p._adr_accepted(adr) is True
+
+
+def test_an_unreadable_adr_or_criteria_file_is_refused_not_a_crash(tmp_path):
+    dec = tmp_path / "decisions"
+    dec.mkdir()
+    (dec / "ADR-0076-x.md").write_bytes(b"Status: Accepted\n\xff\xfe")
+    f = tmp_path / "c.json"
+    f.write_text('{"phases": {}, "excluded_markets": {"SA": "ADR-0076"}}')
+    assert p.load_excluded_markets(f, dec) == {} and p.excluded_market_problems(f, dec)
+    f.write_bytes(b'{"phases": {}}\xff')
+    assert p.load_excluded_markets(f, dec) == {}
+    data, err = p.load_criteria(f)
+    assert data is None and err
 
 
 TAGGED_ROWS = {

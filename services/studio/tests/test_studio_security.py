@@ -204,3 +204,56 @@ def test_engine_hook_refuses_an_adapter_that_pulled_the_engine_in(tmp_path, monk
     finally:
         sys.modules.pop("erpnext.x", None)
         sys.modules.pop("studio_adapter_loads_engine", None)
+
+
+def _studio_adapter(tmp_path, monkeypatch, name, top_level, factory_body):
+    (tmp_path / f"{name}.py").write_text(
+        "import sys, types\nCALLS = []\n" + top_level + "def make():\n    CALLS.append(1)\n" + factory_body
+        + "    from adapter.harness import FakeHarness\n    return FakeHarness()\n", encoding="utf-8")
+    monkeypatch.syspath_prepend(str(tmp_path))
+    return name
+
+
+def test_engine_hook_never_calls_the_factory_when_the_import_loaded_the_engine(tmp_path, monkeypatch):
+    import sys
+    name = _studio_adapter(tmp_path, monkeypatch, "studio_pre_engine",
+                           "sys.modules['frappe'] = types.ModuleType('frappe')\n", "")
+    try:
+        with pytest.raises(engine_mod.EngineUnavailable, match="loaded an engine module"):
+            engine_mod.load_engine(f"{name}:make")
+        assert sys.modules[name].CALLS == []
+    finally:
+        sys.modules.pop("frappe", None)
+        sys.modules.pop(name, None)
+
+
+def test_engine_hook_refuses_a_factory_that_loads_the_engine(tmp_path, monkeypatch):
+    """lbl #523 C: the engine check runs again after the factory, in load_engine and in Engine.new_harness."""
+    import sys
+    name = _studio_adapter(tmp_path, monkeypatch, "studio_factory_engine", "",
+                           "    sys.modules['frappe'] = types.ModuleType('frappe')\n")
+    try:
+        with pytest.raises(engine_mod.EngineUnavailable, match="loaded an engine module"):
+            engine_mod.load_engine(f"{name}:make")
+        assert sys.modules[name].CALLS == [1]
+    finally:
+        sys.modules.pop("frappe", None)
+        sys.modules.pop(name, None)
+    eng = engine_mod.Engine("plugged", lambda: (sys.modules.__setitem__("frappe", object()),
+                                                engine_mod.FakeHarness())[1], ())
+    try:
+        with pytest.raises(engine_mod.EngineUnavailable, match="loaded an engine module"):
+            eng.new_harness()
+    finally:
+        sys.modules.pop("frappe", None)
+
+
+@pytest.mark.parametrize("top_level", ["raise ValueError('bad config')\n", "raise RuntimeError('boom')\n"])
+def test_engine_hook_maps_other_import_errors_to_cannot_be_imported(tmp_path, monkeypatch, top_level):
+    import sys
+    name = _studio_adapter(tmp_path, monkeypatch, "studio_import_error_" + str(len(top_level)), top_level, "")
+    try:
+        with pytest.raises(engine_mod.EngineUnavailable, match="cannot be imported"):
+            engine_mod.load_engine(f"{name}:make")
+    finally:
+        sys.modules.pop(name, None)

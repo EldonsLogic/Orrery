@@ -561,6 +561,104 @@ class NoEngineImportsTests(unittest.TestCase):
         for word in ("non-constant path", "starred", "straight-line", "sys.modules", "shadow"):
             self.assertIn(word, doc)
 
+    # --- lbl #523 delta: security-tooling review bypasses ---
+    def test_a_literal_engine_name_or_path_under_the_repo_owned_marker_is_forbidden(self):
+        head = "import importlib.util\nimport os\nfrom pathlib import Path\n"
+        for call in ("importlib.util.spec_from_loader('frappe', ld)",
+                     "importlib.util.spec_from_loader(name='erpnext.x', loader=ld)",
+                     "importlib.util.spec_from_file_location('frappe', p)",
+                     "importlib.util.spec_from_file_location('m', p, submodule_search_locations=['/srv/frappe'])",
+                     "importlib.util.spec_from_file_location('m', Path('/srv/frappe/__init__.py'))",
+                     "importlib.util.spec_from_file_location('m', os.path.join('/srv', 'frappe', 'x.py'))",
+                     "importlib.util.spec_from_file_location('m', b'/srv/frappe/x.py')"):
+            name = "erpnext" if "erpnext" in call else "frappe"
+            self.flagged(head + call + self.O_MARK, name=name, line=4, rel=self.OWNED)
+        self.clean(head + "importlib.util.spec_from_file_location('m', Path(root, 'tokens', 'x.py'))" + self.O_MARK,
+                   rel=self.OWNED)
+
+    def test_b_validated_marker_never_exempts_package_globals_fromlist_or_level(self):
+        g = self.GUARDED
+        for call in ("__import__(module, {'__package__': 'x'}, None, [], 1)",
+                     "__import__(module, None, None, fl)",
+                     "__import__(module, fromlist=['a'])",
+                     "__import__(module, globals=g)",
+                     "__import__(module, level=1)",
+                     "__import__(module, None, None, None, lvl)",
+                     "importlib.import_module(module, 'pkg')",
+                     "importlib.import_module(module, package=p)"):
+            self.dynamic(g + "return " + call + self.V_MARK, line=5, rel=self.VALIDATED)
+        self.clean(g + "return __import__(module, level=0)" + self.V_MARK, rel=self.VALIDATED)
+        # a literal engine package with a dynamic name is forbidden, marker or not
+        self.flagged(g + "return importlib.import_module(module, 'frappe')" + self.V_MARK, line=5,
+                     rel=self.VALIDATED)
+        self.flagged("import importlib\nimportlib.import_module(x, package='frappe')\n", line=2)
+
+    def test_d_marker_reason_must_be_in_the_same_comment(self):
+        src = (self.GUARDED + "return importlib.import_module(  # engine-import-check: validated-loader\n"
+               "        module)  # a long second comment that is not the reason\n")
+        self.dynamic(src, line=5, rel=self.VALIDATED)
+
+    def test_d_frame_locals_rebinding_drops_the_guard(self):
+        for mid in ("    sys._getframe().f_locals['module'] = 'frappe'\n",
+                    "    inspect.currentframe().f_locals['module'] = 'frappe'\n",
+                    "    locals()['module'] = 'frappe'\n",
+                    "    getattr(sys, '_getframe')(0)\n"):
+            src = ("import importlib, sys, inspect\ndef f(spec):\n    module, name = refuse_engine_module(spec)\n"
+                   + mid + "    return importlib.import_module(module)" + self.V_MARK)
+            self.dynamic(src, line=5, rel=self.VALIDATED)
+
+    def test_e_compile_shadow_is_not_flow_insensitive(self):
+        self.flagged("if False:\n    from re import compile\ncompile('import frappe', 'f', 'exec')\n", line=3)
+        self.flagged("from re import compile\ndel compile\ncompile('import frappe', 'f', 'exec')\n", line=3)
+        self.flagged("from re import compile\ncompile('import frappe', 'f', 'exec')\n", line=2)
+        self.flagged("from re import compile\ncompile('import frappe', 'f', mode='exec')\n", line=2)
+        self.flagged("compile(b'import frappe', 'f', 'exec')\n", line=1)
+        self.flagged("exec(b'import frappe')\n", line=1)
+        self.clean("from re import compile\ncompile('import frappe')\ncompile(p, 0)\n")
+
+    def test_f_more_pkgutil_and_importlib_abc_apis(self):
+        self.flagged("import pkgutil\npkgutil.get_data('frappe', 'x.json')\n", line=2)
+        self.dynamic("import pkgutil\npkgutil.get_data(p, 'x.json')\n", line=2)
+        self.dynamic("import pkgutil\nfor m in pkgutil.walk_packages():\n    pass\n", line=2)
+        self.dynamic("from pkgutil import walk_packages\nwalk_packages(paths)\n", line=2)
+        self.dynamic("import importlib.abc\nimportlib.abc.FileLoader('m', p)\n", line=2)
+        self.dynamic("from importlib.abc import SourceLoader\nSourceLoader()\n", line=2)
+        self.dynamic("from importlib import abc\nabc.FileLoader('m', p)\n", line=2)
+
+    def test_g_shadow_only_at_module_level_and_only_from_re_or_regex(self):
+        self.flagged("def f():\n    from re import compile\n    compile('import frappe', 'f', 'exec')\n", line=3)
+        self.flagged("from x import compile\ncompile('import frappe')\n", line=2)
+        self.clean("from regex import compile\ncompile(p)\n")
+
+    def test_g_guarded_name_must_not_be_reused(self):
+        imp = "    return importlib.import_module(module)" + self.V_MARK
+        head = "import importlib\ndef f(spec):\n    module, name = refuse_engine_module(spec)\n"
+        for mid in ("    def module():\n        pass\n", "    class module:\n        pass\n",
+                    "    g = lambda module: module\n", "    import os as module\n", "    from x import module\n"):
+            self.dynamic(head + mid + imp, line=head.count("\n") + mid.count("\n") + 1, rel=self.VALIDATED)
+
+    def test_g_guard_try_with_else_or_finally_and_tuple_targets(self):
+        imp = "    return importlib.import_module(module)" + self.V_MARK
+        head = "import importlib\ndef f(spec):\n"
+        for tail in ("    else:\n        pass\n", "    finally:\n        pass\n"):
+            body = ("    try:\n        module, name = refuse_engine_module(spec)\n    except ValueError:\n"
+                    "        raise\n" + tail)
+            self.dynamic(head + body + imp, line=head.count("\n") + body.count("\n") + 1, rel=self.VALIDATED)
+        body = "    module, self.name = refuse_engine_module(spec)\n"
+        self.dynamic(head + body + imp, line=4, rel=self.VALIDATED)
+
+    def test_g_loader_path_normalisation(self):
+        head = "import importlib.util\n"
+        self.clean(head + "importlib.util.spec_from_file_location('m', 'frappe/../x.py')" + self.O_MARK,
+                   rel=self.OWNED)
+        self.flagged(head + "importlib.util.spec_from_file_location('m', 'a\\\\frappe\\\\b.py')" + self.O_MARK,
+                     line=2, rel=self.OWNED)
+
+    def test_docstring_names_the_review_gaps(self):
+        doc = SCRIPT.read_text(encoding="utf-8").split('"""')[1]
+        for word in ("methodcaller", "nullcontext", "mock.patch", "f_locals", "get_data", "importlib.abc"):
+            self.assertIn(word, doc)
+
 
     def test_real_non_engine_loaders_use_the_repo_owned_marker(self):
         for rel in ("services/blueprint/tokens/brand_tools.py", "services/discovery/interview/catalog.py",

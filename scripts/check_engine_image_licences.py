@@ -14,14 +14,21 @@ Checks three kinds of input against docs/legal/licence-register.md and scripts/l
     --layers FILE  one image reference per line (`docker history` or `docker inspect` base images).
 Rules (each failing item prints one line):
  * a name in register section 2 (Forbidden components, the AGPL apps) fails everywhere;
- * an app or layer with no register row fails; so does a pip package whose licence is not on the policy
-   allow-list and which has no register row (a package with an allow-listed licence needs no row);
+ * an app or layer with no register row fails; so does every pip package with no register row, whatever
+   its metadata says (research rule 7: a row per package in the image);
+ * a pip licence id outside the policy allow-list passes only when that register row names the same id or a
+   policy exception covers the package; a WITH operand must be in the policy's withExceptions; metadata that
+   conflicts with the register is never replaced by the row. Only missing metadata (empty, NONE, NOASSERTION,
+   UNKNOWN) falls back to the row, and only when the row records the inventory's version;
+ * an image layer matches a register row by its canonical source (registry and path, not the basename; Docker
+   Hub names are normalised, tag and digest are dropped), and a clone or get-app URL must be a source the row
+   records; the clone's source decides the app, never its destination folder;
  * a blocklisted licence (AGPL, SSPL, BUSL, Elastic, PolyForm, Commons-Clause) fails wherever it appears;
  * GPL is allowed only for ERPNext, HRMS, Webshop and the separate MariaDB program (a register row is still
    needed; Webshop has none today, so adding it fails until the register has one); LGPL needs its register row;
    "Proprietary" only for our own change engine.
-A licence is read from the register row's Licence column (apps, layers) or from the package metadata with the
-register row as fallback (pip). Free text that names no known licence fails closed.
+A licence is read from the register row's Licence column (apps, layers) or from the package metadata (pip).
+Free text that names no known licence fails closed.
 Fail closed: a missing register, policy or infra/ folder, no input at all, an empty or unreadable input file.
 Not covered: compose or base images outside a Dockerfile FROM, apt packages, files copied into the image,
 and apps added by a script the Dockerfile only calls. Lines are checked as written; build ARGs are not expanded.
@@ -68,8 +75,17 @@ def names_of(first, links=""):
     return {n for n in out if n}
 
 
+URL_ID = re.compile(r"(?<![\w.-])([a-z0-9][a-z0-9.-]*\.[a-z]{2,})[/:]([\w.-]+)/([\w.-]+?)(?:\.git)?(?=$|[/#@?\s)\]'\"])", re.I)
+HUB = {"docker.io", "index.docker.io", "registry-1.docker.io"}
+
+
+def source_ids(text):
+    """{host/org/repo} (lowercase) for every repository URL (https://, git@host:) or bare host/org/repo in text."""
+    return {f"{h}/{o}/{r}".lower() for h, o, r in URL_ID.findall(text)}
+
+
 def register_rows(text):
-    """[{section, names, licence, forbidden}] for every table row of the register."""
+    """[{section, names, licence, forbidden, text, sources, images}] for every table row of the register."""
     rows, section, header = [], None, None
     lines = text.splitlines()
     for i, line in enumerate(lines):
@@ -88,8 +104,16 @@ def register_rows(text):
             continue
         lic = next((cells[j] for j, h in enumerate(header) if h == "licence" and j < len(cells)), "")
         links = " ".join(cells[1:]) if section == "2" else ""
-        rows.append({"section": section, "names": names_of(cells[0], links), "licence": lic, "forbidden": section == "2"})
+        src = " ".join(c for j, c in enumerate(cells) if j < len(header) and ("source" in header[j] or "upstream" in header[j]))
+        sources = source_ids(src or " ".join(cells[1:]))
+        images = {"/".join(s_.split("/")[1:3]) for s_ in sources}  # host/org/repo -> org/repo, as on Docker Hub
+        images.update(t for t in (b.strip().lower().strip("/") for b in re.findall(r"`([^`]+)`", src)) if IMAGE_TOKEN.match(t))
+        rows.append({"section": section, "names": names_of(cells[0], links), "licence": lic, "forbidden": section == "2",
+                     "text": line, "sources": sources, "images": images})
     return rows
+
+
+IMAGE_TOKEN = re.compile(r"^[a-z0-9][a-z0-9._-]*(/[a-z0-9][a-z0-9._-]*)*$")
 
 
 def find(rows, name):
@@ -110,8 +134,11 @@ def ids_from_text(text):
     return ids
 
 
-def id_problem(name, lic, policy, has_row):
-    """None when one SPDX-like id is acceptable for this item, else the reason."""
+def id_problem(name, lic, policy, has_row, authorized=True):
+    """None when one SPDX-like id is acceptable for this item, else the reason.
+
+    authorized: a register row or a policy exception names this id for the item (needed for an id that is not
+    on the allow-list)."""
     n = short(name)
     if cl.matches(lic, policy["blockedAnywhere"]):
         return f"{lic} is blocklisted"
@@ -122,7 +149,8 @@ def id_problem(name, lic, policy, has_row):
             f"{lic} is allowed only for ERPNext, HRMS, Webshop and MariaDB, each with a register row")
     if lic in policy["allowed"]:
         return None
-    return None if has_row else f"{lic} is not on the allow-list and has no licence-register row"
+    return None if has_row and authorized else (
+        f"{lic} is not on the allow-list and no licence-register row or policy exception authorizes it")
 
 
 def row_problem(name, row, policy):
@@ -134,17 +162,29 @@ def row_problem(name, row, policy):
     return "; ".join(reasons) if reasons else None
 
 
-def expr_problem(name, expr, policy, has_row):
+def row_names_id(row, lic):
+    """The row's Licence column spells this exact id, or a policy exception covers it (the caller checks that)."""
+    return row is not None and re.search(rf"(?<![\w.-]){re.escape(lic)}(?![\w.-])", row["licence"], re.I) is not None
+
+
+def expr_problem(name, expr, policy, row):
     tree = cl.parse(expr)
     if tree is None:
         raise ValueError("empty")
     blocked = [x for _, lic, op in cl.leaves(tree) for x in (lic, op) if x and cl.matches(x, policy["blockedAnywhere"])]
     if blocked:
         return f"{blocked[0]} is blocklisted"
+    unreviewed = [f"WITH operand {op} is unreviewed" for _, _, op in cl.leaves(tree)
+                  if op and op not in policy["withExceptions"]]
+    if unreviewed:
+        return "; ".join(unreviewed)
+
+    def authorized(lic):
+        return row_names_id(row, lic) or cl.exception_for(name, lic, policy) is not None
 
     def walk(node):
         if node[0] == "ID":
-            return id_problem(name, node[1], policy, has_row)
+            return id_problem(name, node[1], policy, row is not None, authorized(node[1]))
         reasons = [walk(c) for c in node[1]]
         if node[0] == "OR":
             return None if any(r is None for r in reasons) else "; ".join(reasons)
@@ -153,14 +193,54 @@ def expr_problem(name, expr, policy, has_row):
     return walk(tree)
 
 
-def check_named(kind, name, where, rows, policy):
+def check_named(kind, name, where, rows, policy, source=None):
     forbidden, row = find(rows, name)
     if forbidden:
         return [f"{where}: {kind} {name} is a forbidden component (register section 2, AGPL)"]
     if row is None:
         return [f"{where}: {kind} {name} has no row in docs/legal/licence-register.md (ADR-0074 rule 7)"]
+    if source and not (source_ids(source) & row["sources"]):
+        return [f"{where}: {kind} {name} is fetched from {source}, which is not a source recorded in its "
+                "licence-register row (ADR-0074 rule 7)"]
     why = row_problem(name, row, policy)
     return [f"{where}: {kind} {name} ({row['licence']}): {why}"] if why else []
+
+
+MISSING_METADATA = {"", "none", "noassertion", "unknown"}
+
+
+def version_recorded(row, version):
+    """The row's text records this exact version (or a `N.N.x` pattern that covers it)."""
+    if not isinstance(version, str) or not version.strip():
+        return False
+    v, text = version.strip(), row["text"]
+    if re.search(rf"(?<![\w.]){re.escape(v)}(?![\w]|\.\d)", text):
+        return True
+    return any(v.startswith(p + ".") for p in re.findall(r"(?<![\w.])(\d+(?:\.\d+)*)\.x\b", text))
+
+
+def pip_licence_problem(name, item, row, policy):
+    """Reason string, or None, for one pip inventory entry's licence against its register row (may be None)."""
+    expr = item.get("licence")
+    if expr is not None and not isinstance(expr, str):
+        return f"licence metadata {expr!r} is not a string; fail closed"
+    if (expr or "").strip().lower() in MISSING_METADATA:
+        if row is None:
+            return "licence unknown (no parseable metadata) and no licence-register row"
+        if not version_recorded(row, item.get("version")):
+            return (f"licence metadata is missing and the register row does not record version "
+                    f"{item.get('version', '?')}; record it or fix the metadata")
+        return row_problem(name, row, policy)
+    row_missing = "has no licence-register row (ADR-0074 rule 7)" if row is None else None
+    try:
+        why = expr_problem(name, expr, policy, row)
+    except ValueError:
+        ids = ids_from_text(expr)  # free text: judged by the ids it names, never replaced by the row
+        if not ids:
+            why = "licence metadata is not an SPDX expression and names no known licence; fail closed"
+        else:
+            why = "; ".join(r for r in (id_problem(name, i, policy, row is not None, row_names_id(row, i)) for i in ids) if r) or None
+    return "; ".join(r for r in (row_missing, why) if r) or None
 
 
 def check_pip(inventory, rows, policy, where):
@@ -176,18 +256,12 @@ def check_pip(inventory, rows, policy, where):
         if forbidden:
             problems.append(f"{where}: pip {label} is a forbidden component (register section 2, AGPL)")
             continue
-        expr, why = item.get("licence"), None
+        expr = item.get("licence")
         blocked = [i for pat, i in BLOCKED_TEXT if isinstance(expr, str) and re.search(pat, expr, re.I)]
         if blocked:  # free-text metadata ("AGPLv3", "GNU Affero General Public License v3") is not strict SPDX
             problems.append(f"{where}: pip {label} ({expr}): {blocked[0]} is blocklisted")
             continue
-        try:
-            why = expr_problem(name, expr, policy, row is not None)
-        except ValueError:
-            if row is None:
-                why = "licence unknown (no parseable metadata) and no licence-register row"
-            else:
-                why = row_problem(name, row, policy)
+        why = pip_licence_problem(name, item, row, policy)
         if why:
             problems.append(f"{where}: pip {label} ({expr or 'no licence'}): {why}")
     return problems
@@ -232,7 +306,7 @@ def app_name(ref):
 
 
 def dockerfile_items(text):
-    """([(line, image)], [(line, app)], [(line, unverifiable text)]) found in one Dockerfile."""
+    """([(line, image)], [(line, app, source or None)], [(line, unverifiable text)]) found in one Dockerfile."""
     images, apps, bad, stages = [], [], [], set()
     for n, line in logical_lines(text):
         head = line.strip().split(None, 1)
@@ -257,13 +331,12 @@ def dockerfile_items(text):
             for i, tok in enumerate(toks):
                 if tok == "clone" and i and toks[i - 1] == "git":
                     pos = positionals(toks[i + 1:])
-                    if pos:
-                        dest = pos[1] if len(pos) > 1 else ""
-                        apps.append((n, app_name(dest) if "/apps/" in dest else app_name(pos[0])))
+                    if pos:  # the source decides the app; the destination folder is only a name we do not trust
+                        apps.append((n, app_name(pos[0]), pos[0] if source_ids(pos[0]) else None))
                 elif tok in ("get-app", "install-app") and i and toks[i - 1] == "bench":
-                    apps += [(n, app_name(p)) for p in positionals(toks[i + 1:])]
+                    apps += [(n, app_name(p), p if source_ids(p) else None) for p in positionals(toks[i + 1:])]
             if re.search(r"\bpip3?\s+install\b", cmd):
-                apps += [(n, m) for m in re.findall(r"/apps/([A-Za-z0-9_.-]+)", cmd)]
+                apps += [(n, m, None) for m in re.findall(r"/apps/([A-Za-z0-9_.-]+)", cmd)]
     return images, apps, bad
 
 
@@ -271,10 +344,38 @@ def image_name(ref):
     return re.split(r"[@:]", ref.rsplit("/", 1)[-1])[0]
 
 
+def image_identity(ref):
+    """Canonical source of an image reference: [registry/]path without tag or digest; Docker Hub names are
+    normalised (no registry, no library/ prefix), so `docker.io/library/mariadb:11` is `mariadb`."""
+    path = ref.split("@")[0]
+    last = path.rsplit("/", 1)[-1]
+    if ":" in last:
+        path = path[: len(path) - len(last)] + last.split(":")[0]
+    parts = path.lower().split("/")
+    if len(parts) > 1 and ("." in parts[0] or ":" in parts[0] or parts[0] == "localhost"):
+        registry, parts = parts[0], parts[1:]
+    else:
+        registry = None
+    if registry in HUB:
+        registry = None
+    if registry is None and parts[0] == "library" and len(parts) > 1:
+        parts = parts[1:]
+    return "/".join(([registry] if registry else []) + parts)
+
+
 def check_image(ref, where, rows, policy):
     if "$" in ref:
         return [f"{where}: image {ref} is built from a variable and cannot be checked; fail closed"]
-    return check_named("image layer", image_name(ref), where, rows, policy)
+    name, ident = image_name(ref), image_identity(ref)
+    forbidden, _ = find(rows, name)  # a forbidden basename fails under any registry or namespace
+    if forbidden:
+        return [f"{where}: image layer {name} is a forbidden component (register section 2, AGPL)"]
+    row = next((r for r in rows if not r["forbidden"] and ident in r["images"]), None)
+    if row is None:
+        return [f"{where}: image layer {ident} has no row for this source in docs/legal/licence-register.md "
+                "(ADR-0074 rule 7)"]
+    why = row_problem(name, row, policy)
+    return [f"{where}: image layer {ident} ({row['licence']}): {why}"] if why else []
 
 
 def read_lines(path):
@@ -331,8 +432,8 @@ def main():
         problems += [f"{rel(path)}:{n}: FROM line cannot be parsed: {t}; fail closed" for n, t in bad]
         for n, ref in images:
             problems += check_image(ref, f"{rel(path)}:{n}", rows, policy)
-        for n, name in sorted(set(apps)):
-            problems += check_named("app", name, f"{rel(path)}:{n}", rows, policy)
+        for n, name, source in sorted(set(apps), key=lambda a: (a[0], a[1], a[2] or "")):
+            problems += check_named("app", name, f"{rel(path)}:{n}", rows, policy, source)
     for path in sorted(appfiles) + ([Path(args.apps)] if args.apps else []):
         try:
             names = [ln.split()[0] for ln in read_lines(path)]

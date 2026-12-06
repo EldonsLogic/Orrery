@@ -51,6 +51,20 @@ _MON_D = re.compile(rf"(?<![\w])({_MON})\.?\s+(\d{{1,2}})(?:st|nd|rd|th)?(?:,?\s
 _NUM = re.compile(r"(?<![\d.,])([-\u2212]?)(\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)"
                   r"(?:\s?(k|m|thousand|million|ألف|مليون)(?![\w]))?", re.I)
 _MULT = {"k": 1000, "thousand": 1000, "ألف": 1000, "m": 1000000, "million": 1000000, "مليون": 1000000}
+# ISO 4217 active alphabetic codes; a bare "m" is million only beside one of these (not any three capitals).
+_ISO_4217 = frozenset({
+    'AED', 'AFN', 'ALL', 'AMD', 'ANG', 'AOA', 'ARS', 'AUD', 'AWG', 'AZN', 'BAM', 'BBD', 'BDT', 'BGN', 'BHD',
+    'BIF', 'BMD', 'BND', 'BOB', 'BRL', 'BSD', 'BTN', 'BWP', 'BYN', 'BZD', 'CAD', 'CDF', 'CHF', 'CLP', 'CNY',
+    'COP', 'CRC', 'CUP', 'CVE', 'CZK', 'DJF', 'DKK', 'DOP', 'DZD', 'EGP', 'ERN', 'ETB', 'EUR', 'FJD', 'FKP',
+    'GBP', 'GEL', 'GHS', 'GIP', 'GMD', 'GNF', 'GTQ', 'GYD', 'HKD', 'HNL', 'HTG', 'HUF', 'IDR', 'ILS', 'INR',
+    'IQD', 'IRR', 'ISK', 'JMD', 'JOD', 'JPY', 'KES', 'KGS', 'KHR', 'KMF', 'KPW', 'KRW', 'KWD', 'KYD', 'KZT',
+    'LAK', 'LBP', 'LKR', 'LRD', 'LSL', 'LYD', 'MAD', 'MDL', 'MGA', 'MKD', 'MMK', 'MNT', 'MOP', 'MRU', 'MUR',
+    'MVR', 'MWK', 'MXN', 'MYR', 'MZN', 'NAD', 'NGN', 'NIO', 'NOK', 'NPR', 'NZD', 'OMR', 'PAB', 'PEN', 'PGK',
+    'PHP', 'PKR', 'PLN', 'PYG', 'QAR', 'RON', 'RSD', 'RUB', 'RWF', 'SAR', 'SBD', 'SCR', 'SDG', 'SEK', 'SGD',
+    'SHP', 'SLE', 'SOS', 'SRD', 'SSP', 'STN', 'SVC', 'SYP', 'SZL', 'THB', 'TJS', 'TMT', 'TND', 'TOP', 'TRY',
+    'TTD', 'TWD', 'TZS', 'UAH', 'UGX', 'USD', 'UYU', 'UZS', 'VES', 'VND', 'VUV', 'WST', 'XAF', 'XCD', 'XOF',
+    'XPF', 'YER', 'ZAR', 'ZMW', 'ZWL',
+})
 _CURRENCY = {"SAR", "AED", "KWD", "USD", "EGP", "QAR", "EUR", "BHD", "OMR", "GBP"}
 
 
@@ -111,9 +125,11 @@ def _dates(text):
 
 def _money_context(text, m):
     """True when a bare 'm' suffix sits in an explicit amount on the same line: a currency symbol before the
-    number ($2m) or a three-capital-letter currency code next to it (SAR 2m, 2m CAD)."""
+    number ($2m) or an ISO 4217 currency code next to it (SAR 2m, 2m CAD)."""
     after = re.match(r"[ \t]*([A-Z]{3})(?![A-Za-z])", text[m.end():])
+    after = after if after and after.group(1) in _ISO_4217 else None
     before = re.search(r"(?<![A-Za-z])([A-Z]{3})[ \t]*$", text[:m.start()])
+    before = before if before and before.group(1) in _ISO_4217 else None
     symbol = re.search(r"[$£€][ \t]*$", text[:m.start()])
     return bool(after or before or symbol)
 

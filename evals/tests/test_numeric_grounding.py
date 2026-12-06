@@ -163,3 +163,9 @@ def test_bare_m_million_in_any_explicit_currency_amount():
     for ans in ("Revenue was 2m CAD", "Budget was $2m", "Budget was \u20ac2m", "Revenue was NZD 2m"):
         assert score(ans, tools=[{"v": "2000000"}])["passed"], ans
         assert not score(ans, tools=[{"v": "2"}])["passed"], ans
+
+
+def test_bare_m_after_a_non_currency_capital_word_stays_a_length():
+    for ans in ("It weighs 2m USB cables", "Ship 2m ABC", "The 2m TAP shelf", "The FAR 2m"):
+        assert score(ans, tools=[{"v": "2"}])["passed"], ans
+        assert not score(ans, tools=[{"v": "2000000"}])["passed"], ans

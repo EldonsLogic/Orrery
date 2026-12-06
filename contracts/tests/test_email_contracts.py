@@ -228,7 +228,7 @@ def test_params_refuse_control_characters(bad):
     "template category equals purpose",
     "party is contactRef",
     "reason, scope and addressHash equal the superseded entry",
-    "predates the contact's latest granted consent",
+    "predates the contact's own latest opt-in",
     "sendRef is a send on the same connection",
     "minted per recipient at execution",
     "never in a header",
@@ -281,9 +281,9 @@ def test_stale_revoke_exception_applies_to_every_suppression_rule():
     rules = SCHEMA["x-validator-rules"]
     for needle in ("before the webhook is acknowledged", "those are always applied"):
         rule = next(r for r in rules if needle in r)
-        assert "predates the contact's latest granted consent" in rule, needle
+        assert "predates the contact's own latest opt-in" in rule, needle
     item6 = DOC.split("6. **Suppression before acknowledgement.**", 1)[1].split("\n", 1)[0]
-    assert "predates the contact's latest granted consent" in item6
+    assert "predates the contact's own latest opt-in" in item6
 
 
 def test_unsubscribe_host_comes_from_deployment_configuration():
@@ -308,3 +308,28 @@ def test_build_row_and_adr_own_the_runtime_validator_rules():
     assert "x-validator-rules" in consequence
     row = next(l for l in (ROOT / "docs" / "PLAN.md").read_text(encoding="utf-8").splitlines() if l.startswith("| DSC-026 |"))
     assert "x-validator-rules" in row
+
+
+def test_a_tenant_recorded_grant_never_makes_a_complaint_or_unsubscribe_stale():
+    """#409 re-check Medium: staleness is judged only against the contact's own opt-in, never a tenant grant by recordedAt."""
+    texts = list(SCHEMA["x-validator-rules"]) + [DOC, open(ROOT / "docs/decisions/ADR-0081-email-sending-connector.md").read()]
+    assert not any("latest granted consent" in t for t in texts)
+    rule = next(r for r in SCHEMA["x-validator-rules"] if "before the webhook is acknowledged" in r)
+    assert "capturedBy contact" in rule and "capturedAt" in rule
+    item3 = DOC.split("3. **Age.**", 1)[1].split("\n", 1)[0]
+    assert "capturedBy contact" in item3 and "a tenant-recorded grant never makes" in item3
+
+
+@pytest.mark.parametrize("field", ("fromLocalPart", "fromDomain"))
+def test_header_bound_fields_refuse_a_trailing_newline(field):
+    """#409 re-check D2: Python re.search lets `$` match before a final LF; these two values go into the From header."""
+    obj = load(C / "examples" / "connector-email-send-transactional-invoice.json")
+    assert V.is_valid(obj)
+    obj[field] += "\n"
+    assert not V.is_valid(obj)
+
+
+def test_a_stale_complaint_or_unsubscribe_becomes_no_delivery_event():
+    """#409 re-check D3: the delivery_event schema requires suppression and revoke refs a stale event never has."""
+    item3 = DOC.split("3. **Age.**", 1)[1].split("\n", 1)[0]
+    assert "no `delivery_event`" in item3 and "audit record only" in item3

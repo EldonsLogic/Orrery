@@ -259,6 +259,7 @@ def _messaging(bp: dict, mkt: dict, allowed, rep: Report) -> None:
         rep.error("BP-MOD-005", path, f"integration '{ref}' does not send out (direction must be out or both)")
 
 
+_DISPLAY_TYPES = {"string", "text", "integer", "decimal", "money", "percent", "boolean", "date", "datetime", "select"}  # product block fields (fail closed: link, attachment and unknown types refused)
 _IDENTIFIER_TYPES = {"phone", "email"}  # contact identifier field types (BP-MOD-006 segments, BP-MOD-008 product blocks)
 _NUMERIC_TYPES = {"integer", "decimal", "money", "percent"}
 
@@ -329,6 +330,8 @@ def _email_block(block: dict, loc, saved: dict, ents: dict, catalogue: set, path
                 rep.error("BP-MOD-008", path, f"product block field '{fid}' is not a field of entity '{eid}'")
             elif kinds[fid] in _IDENTIFIER_TYPES:
                 rep.error("BP-MOD-008", path, f"product block field '{fid}' is a contact identifier ({kinds[fid]})")
+            elif kinds[fid] not in _DISPLAY_TYPES:
+                rep.error("BP-MOD-008", path, f"product block field '{fid}' is a {kinds[fid]} field; only plain display types are allowed")
 
 
 _METRIC_TRACKING = {"clicks": "clicks"}  # conversions are counted by code; opens is no winner metric (Q-732)

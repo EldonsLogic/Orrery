@@ -616,6 +616,16 @@ def test_product_block_refuses_contact_identifier_fields(ftype):
     assert codes(bp) == {"BP-MOD-008"}
 
 
+@pytest.mark.parametrize("ftype", ["link", "attachment"])
+def test_product_block_refuses_link_and_attachment_fields(ftype):
+    """#412 review M1: only plain display types go into a product block; a link names another record and an
+    attachment is a file, neither is catalogue display data."""
+    bp = example()
+    entity(bp, "item")["fields"].append(field("extra", ftype))
+    next(b for b in _variant(bp)["blocks"] if b["type"] == "product")["fields"].append("extra")
+    assert "BP-MOD-008" in codes(bp)
+
+
 def test_product_block_without_item_concept_is_refused():
     bp = example()
     del bp["modules"]["manufacturing"]["entities"]["item"]

@@ -91,7 +91,7 @@ Emitted by the payments gateway service only after webhook verification and a st
 | `payment.voided` | A void (R4 or made in the gateway dashboard, `origin`) |
 | `payment.disputed` | A chargeback or dispute opened, won or lost; a person is alerted |
 | `payment.webhook_rejected` | Audit: a webhook to a known endpoint failed verification (`endpoint_id`, `error_code`, no body, no payment fields) |
-| `payment.reconciliation_mismatch` | A settlement line, or a re-read with no money captured, did not match (`error_code`) |
+| `payment.reconciliation_mismatch` | A settlement line, a re-read with no money captured, or a re-read of a payment that is already settled, did not match (`error_code`) |
 
 ### Platform events (no tenant data)
 `component.published`, `component.deprecated`, `component.request_created`, `component.request_reviewed`, `engine.upgrade_canary_started`, `engine.upgrade_promoted`, `engine.upgrade_rolled_back`. These carry `tenant_id: "platform"`.

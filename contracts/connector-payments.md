@@ -140,7 +140,7 @@ States: `created`, `authorised`, `captured`, `unallocated`, `refunded_partial`, 
 | any of the above | `unallocated` | A capture on links already settled (`over_collected`), or a mismatch with money captured (`amount_mismatch`) |
 | `captured`, `refunded_partial` | `unallocated` | Code: a linked sales order is cancelled before it is invoiced (`order_cancelled`), or the receipt draft finds the net captured amount above the links' outstanding balances (`over_collected`); the excess is then the unallocated balance |
 | `captured`, `refunded_partial` | `refunded_partial`, `refunded` | Each new gateway refund id (5.5) |
-| `unallocated` | `unallocated`, `refunded`, `refunded_partial` | Each new gateway refund id, which lowers the unallocated balance (section 11); when the balance reaches zero: `refunded` if nothing was ever allocated, `refunded_partial` when it reaches zero with money still allocated |
+| `unallocated` | `unallocated`, `refunded`, `refunded_partial` | Each new gateway refund id, which lowers the unallocated balance (section 11); when the balance reaches zero: `refunded` when net captured is then zero, `refunded_partial` when it reaches zero with money still allocated |
 | `unallocated` | `captured`, `refunded_partial` | Human: the whole unallocated balance is allocated to open links and posted (AP-PAY-05, section 11); `refunded_partial` if any refund was applied before |
 | `unallocated` | `unallocated` | Human: part of the balance is allocated and posted (AP-PAY-05); the remainder stays `unallocated` and refundable (basis `unallocated`) |
 

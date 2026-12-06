@@ -578,3 +578,18 @@ def test_record_id_uuid_is_lowercase():
     u = str(uuid.uuid4())
     assert links.is_valid([{"entity": "sales_invoice", "id": u}])
     assert not links.is_valid([{"entity": "sales_invoice", "id": u.upper()}])
+
+
+def test_zero_balance_state_rule_is_one_rule():
+    """Re-check of #393: the 5.6 row and section 11 agree: `refunded` only when net captured is zero."""
+    md = (C / "connector-payments.md").read_text(encoding="utf-8")
+    states = md.split("### 5.6 States and transitions", 1)[1].split("\n### ", 1)[0]
+    assert "`refunded` if nothing was ever allocated" not in states
+    assert "`refunded` when net captured is then zero" in states
+
+
+def test_data_rule_names_any_first_digit_and_events_row_covers_settled_mismatch():
+    assert "starting 2 to 6" not in SCHEMA["description"] + json.dumps(SCHEMA)
+    ev = (C / "events.md").read_text(encoding="utf-8")
+    row = next(l for l in ev.splitlines() if l.startswith("| `payment.reconciliation_mismatch`"))
+    assert "already settled" in row

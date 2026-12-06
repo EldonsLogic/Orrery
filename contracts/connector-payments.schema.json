@@ -5,7 +5,7 @@
   "title": "Payments connector messages (capabilities, connect, checkout, refund, payment event)",
   "description": "See contracts/connector-payments.md and ADR-0077. No field may carry card data; the schema alone does not guarantee that (section 1.2).",
   "x-validator-rules": [
-    "PAY-DATA-001 (code, every string before persist or log): after removing spaces and - : . _, a 13 to 19 digit run starting 2 to 6 that passes Luhn is refused; a validated UUID keeps its dashes.",
+    "PAY-DATA-001 (code, every string before persist or log): after removing spaces and - : . _, a 13 to 19 digit run, whatever its first digit, that passes Luhn is refused; a validated UUID keeps its dashes.",
     "JSON numbers with a fraction or exponent are never integers (`10.0` is refused); currency is checked against the ISO 4217 table and its exponent; decimal sources with excess precision are refused (PAY-AMT-003).",
     "A gateway ref's prefix equals the provider id after `payments.` (PAY-AMT-002).",
     "checkout_request.amount equals the code-computed outstanding balance of its links (PAY-AMT-001); a new checkout cancels older open sessions on the same links first (PAY-CHK-001).",

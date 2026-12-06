@@ -9,6 +9,7 @@ import { AppShell } from './AppShell';
 import { HomeView } from './HomeView';
 import { SessionProvider } from './SessionProvider';
 import { lockupMarkup } from './BrandLockup';
+import { edgeIndex } from './WorkspaceSwitcher';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -86,6 +87,12 @@ describe('shell chrome (WEB-029)', () => {
     expect(out).toMatch(/role="option" aria-selected="true"[^>]*>(?:(?!<\/li>).)*Sample Trading Co/);
     expect(out).toMatch(/aria-disabled="true"[^>]*>(?:(?!<\/li>).)*\(موقوفة\)/);
     expect(out).not.toContain('<select');
+  });
+  it('moves Home and End only to usable options (never to an index with no option)', () => {
+    expect(edgeIndex([false, true, true, false], 1, 3)).toBe(1);
+    expect(edgeIndex([false, true, true, false], -1, 0)).toBe(2);
+    expect(edgeIndex([false, false], 1, 1)).toBe(1);
+    expect(edgeIndex([false, false], -1, 0)).toBe(0);
   });
   it('has a visible language switch with Arabic pressed by default', () => {
     const out = render(<HomeView />);

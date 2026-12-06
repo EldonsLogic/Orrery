@@ -70,4 +70,111 @@ describe('tools and integrations copy', () => {
     expect(EINVOICE.AE.small[1].date).toBe('2027-07-01');
     expect(VAT.SA.rateBp + VAT.AE.rateBp).toBe(2000);
   });
+
+  describe('review fixes (PR 483 round 3)', () => {
+    const e = file.en;
+    const a = file.ar;
+    it('zakat: equity is the start-of-year figure, financing has its own capped field, profit is not counted twice (items 1, 2)', () => {
+      expect(e.zakat.equityHint).toMatch(/start of the year/i);
+      expect(a.zakat.equityHint).toContain('بداية السنة');
+      expect(e.zakat.financingLabel).toMatch(/only up to your deductions/i);
+      expect(a.zakat.financingLabel).toContain('الحسومات');
+      expect(e.zakat.notModelled.join(' ')).toMatch(/Article 28/);
+      expect(e.zakat.notModelled.join(' ')).toMatch(/Article 25/);
+      expect(e.zakat.notModelled.join(' ')).toMatch(/Article 17/);
+      expect(a.zakat.notModelled.join(' ')).toMatch(/28/);
+      expect(a.zakat.notModelled.join(' ')).toMatch(/17/);
+    });
+    it('zakat: the Gregorian rate is 2.58% (2.5777%), sourced, with leap years not modelled (item 3)', () => {
+      for (const t of [...texts(file.en.zakat), ...texts(file.ar.zakat)]) expect(t).not.toMatch(/2\.57%/);
+      expect(e.zakat.ruleRows.rateValue).toContain('2.5777%');
+      expect(a.zakat.ruleRows.rateValue).toContain('2.5777%');
+      expect(e.zakat.ruleRows.rateValue).not.toMatch(/UNVERIFIED/i);
+      expect(e.zakat.ruleRows.rateValue).toContain('15(2)');
+      expect(e.zakat.notModelled.join(' ')).toContain('366');
+      expect(a.zakat.notModelled.join(' ')).toContain('366');
+      expect(e.zakat.years.gregorian).toContain('2.58%');
+    });
+    it('zakat: the base floor is stated as general, with the Article 27(2) exception (item 4)', () => {
+      expect(e.zakat.faq[1].a).toMatch(/Article 27|lower/);
+      expect(a.zakat.faq[1].a).toMatch(/27/);
+      for (const t of texts(file.en.zakat)) expect(t).not.toMatch(/never below|no less than adjusted/i);
+      expect(e.zakat.ruleRows.layoutValue).toMatch(/generally/i);
+    });
+    it('Saudi readiness: Wave 24 and the Wave 25 case for firms above 375,000 first in 2025 (item 6)', () => {
+      expect(e.readiness.applicability.earlier_waves).toMatch(/Wave 25/);
+      expect(e.readiness.applicability.earlier_waves).toMatch(/1 February 2027/);
+      expect(e.readiness.applicability.earlier_waves).not.toMatch(/earlier wave than Wave 24/);
+      expect(a.readiness.applicability.earlier_waves).toMatch(/25/);
+      expect(a.readiness.applicability.earlier_waves).toMatch(/2027/);
+      expect(e.readiness.ruleRows.SA1).toContain('2024');
+      expect(a.readiness.ruleRows.SA1).toContain('2024');
+      expect(e.readiness.ruleRows.SA2).toContain('2025');
+      expect(a.readiness.ruleRows.SA2).toContain('2025');
+    });
+    it('Qatar: not a confirmed source, draft law reported (item 7)', () => {
+      expect(EINVOICE.QA.source.confidence).toBe('recheck');
+      expect(e.readiness.applicability.none_published).toMatch(/draft/i);
+      expect(e.readiness.applicability.none_published).toMatch(/May 2026/);
+      expect(a.readiness.applicability.none_published).toContain('مشروع قانون');
+      expect(e.readiness.ruleRows.values.QA).toMatch(/draft/i);
+      expect(a.readiness.ruleRows.values.QA).toContain('مشروع قانون');
+      expect(e.readiness.faq[1].a).toMatch(/draft/i);
+    });
+    it('UAE gratuity: nationals and our assumptions are said (item 11)', () => {
+      expect(e.eosb.notModelled.join(' ')).toMatch(/UAE nationals/);
+      expect(a.eosb.notModelled.join(' ')).toContain('مواطني الإمارات');
+      expect(EOSB.AE.dailySource.confidence).toBe('assumption');
+      expect(e.eosb.wageLabel.AE).toMatch(/last/i);
+      expect(e.eosb.capped).toMatch(/our assumption/i);
+      expect(a.eosb.capped).toContain('افتراض');
+    });
+    it('Saudi award: probation is listed and no source disagreement is claimed (item 12)', () => {
+      expect(e.eosb.notModelled.join(' ')).toMatch(/probation/i);
+      expect(a.eosb.notModelled.join(' ')).toContain('التجربة');
+      for (const t of [e.eosb.notSupported, e.eosb.faq[1].a]) expect(t).not.toMatch(/disagree|copies we read/i);
+      for (const t of [a.eosb.notSupported, a.eosb.faq[1].a]) expect(t).not.toMatch(/تعارض|النسخ التي قرأناها/);
+      expect(e.eosb.notSupported).toMatch(/accountant/i);
+      expect(e.eosb.notModelled.filter((t) => /unpaid leave/i.test(t))).toHaveLength(1);
+    });
+    it('currency labels and the required mark come from the copy, not the code (items 17, 18)', () => {
+      expect(e.common.currencies).toEqual({ SA: 'SAR', AE: 'AED' });
+      expect(a.common.currencies).toEqual({ SA: 'ريال', AE: 'درهم' });
+      expect(e.common.requiredLabel).toBeTruthy();
+      expect(a.common.requiredLabel).toBeTruthy();
+    });
+    it('integrations: the status note and answers do not overclaim (item 23)', () => {
+      expect(e.integrations.statusNote).toMatch(/payment, store, courier, bank or email/i);
+      for (const t of texts(file.en.integrations)) expect(t).not.toMatch(/never as instructions/i);
+      for (const t of texts(file.ar.integrations)) expect(t).not.toContain('لا تعليمات');
+    });
+    it('Arabic nits: no accusative after "no mandate", "ساري" with its vowel, "في موعد أقصاه" for deadlines (item 25)', () => {
+      for (const t of texts(file.ar)) {
+        expect(t).not.toContain('لا إلزام منشورًا');
+        expect(t).not.toMatch(/(^|\s)ساري(\s|$|[.،:؛])/);
+        expect(t).not.toMatch(/قبل \d/);
+      }
+      for (const k of ['integrate', 'appoint', 'implement'] as const) expect(a.readiness.kinds[k]).not.toMatch(/قبل$/);
+    });
+    it('Arabic rule values carry the same numbers and dates as the code (item 30)', () => {
+      const day = (iso: string) => String(Number(iso.slice(8)));
+      const year = (iso: string) => iso.slice(0, 4);
+      const r = a.readiness.ruleRows.values;
+      expect(r.SA1).toContain(day(EINVOICE.SA.wave24.date));
+      expect(r.SA1).toContain(year(EINVOICE.SA.wave24.date));
+      expect(r.SA2).toContain(day(EINVOICE.SA.wave25.date));
+      expect(r.SA2).toContain(year(EINVOICE.SA.wave25.date));
+      const [appL, implL] = EINVOICE.AE.large;
+      const [appS, implS] = EINVOICE.AE.small;
+      for (const m of [appL, implL]) { expect(r.AE1).toContain(day(m.date)); expect(r.AE1).toContain(year(m.date)); }
+      for (const m of [appS, implS]) { expect(r.AE2).toContain(day(m.date)); expect(r.AE2).toContain(year(m.date)); }
+      expect(r.EG).toContain(day(EINVOICE.EG.inForce.date));
+      expect(r.EG).toContain(year(EINVOICE.EG.inForce.date));
+      expect(a.eosb.ruleRows.values.AE1).toContain(String(EOSB.AE.firstTierDays));
+      expect(a.eosb.ruleRows.values.AE2).toContain(String(EOSB.AE.laterTierDays));
+      expect(a.zakat.ruleRows.rateValue).toContain(`${ZAKAT.gregorianDays}/${ZAKAT.hijriDays}`);
+      expect(a.zakat.ruleRows.rateValue).toContain(`${ZAKAT.rateBp / 100}%`);
+      expect(a.vat.ruleRows.SA).toBeTruthy();
+    });
+  });
 });

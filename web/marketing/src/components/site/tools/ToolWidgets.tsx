@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from 'react';
 import type { Locale } from '../../../i18n';
 import type { EosbCopy, ReadinessCopy, VatCopy, ZakatCopy, CommonCopy } from '../../../site/tools/copy';
 import { calcEndOfService, type EosbReason } from '../../../site/tools/eosb';
-import { formatMinor, parseMinor, parseRateBp, parseWhole } from '../../../site/tools/money';
+import { formatMinor, isIncompleteDecimal, parseMinor, parseRateBp, parseWhole } from '../../../site/tools/money';
 import { assess, itemsFor, type DatedMilestone, type ItemId, type ReadinessCountry } from '../../../site/tools/readiness';
 import { calcVat, type VatMode } from '../../../site/tools/vat';
 import { calcZakat, type YearBasis } from '../../../site/tools/zakat';
@@ -13,7 +13,8 @@ import { Choice, NumberField, Result, Rows } from './fields';
 
 type Err = string | null;
 const check = <T,>(raw: string, parse: (s: string) => T | null, msg: string): { value: T | null; error: Err } =>
-  raw.trim() === '' ? { value: null, error: null } : (() => { const v = parse(raw); return v === null ? { value: null, error: msg } : { value: v, error: null }; })();
+  raw.trim() === '' || isIncompleteDecimal(raw) ? { value: null, error: null } : // empty or a number still being typed ("1."): no error yet
+   (() => { const v = parse(raw); return v === null ? { value: null, error: msg } : { value: v, error: null }; })();
 
 export function VatWidget({ copy, common }: { copy: VatCopy; common: CommonCopy }) {
   const [mode, setMode] = useState<VatMode>('add');
@@ -24,7 +25,7 @@ export function VatWidget({ copy, common }: { copy: VatCopy; common: CommonCopy 
   const r = check(rate, parseRateBp, common.invalidRate);
   const rateBp = country === 'custom' ? r.value : VAT[country].rateBp;
   const res = a.value !== null && rateBp !== null ? calcVat(a.value, rateBp, mode) : null;
-  const code = country === 'custom' ? '' : ` ${country === 'SA' ? 'SAR' : 'AED'}`;
+  const code = country === 'custom' ? '' : ` ${common.currencies[country]}`;
   const pct = (bp: number) => `${bp / 100}%`;
   return (
     <div className="t-grid">
@@ -33,8 +34,8 @@ export function VatWidget({ copy, common }: { copy: VatCopy; common: CommonCopy 
         <Choice name="vat-country" legend={copy.countryLabel} value={country} onChange={setCountry} options={[
           { value: 'SA', label: `${copy.countries.SA} (${pct(VAT.SA.rateBp)})` }, { value: 'AE', label: `${copy.countries.AE} (${pct(VAT.AE.rateBp)})` }, { value: 'custom', label: copy.countries.custom },
         ]} />
-        {country === 'custom' && <NumberField id="vat-rate" label={copy.rateLabel} hint={copy.customHint} value={rate} onChange={setRate} error={r.error} />}
-        <NumberField id="vat-amount" label={mode === 'add' ? copy.amountLabelAdd : copy.amountLabelRemove} value={amount} onChange={setAmount} error={a.error} />
+        {country === 'custom' && <NumberField id="vat-rate" label={copy.rateLabel} hint={copy.customHint} value={rate} onChange={setRate} error={r.error} required requiredLabel={common.requiredLabel} />}
+        <NumberField id="vat-amount" label={mode === 'add' ? copy.amountLabelAdd : copy.amountLabelRemove} value={amount} onChange={setAmount} error={a.error} required requiredLabel={common.requiredLabel} />
         <button type="button" className="s-btn s-btn-secondary" onClick={() => { setAmount(''); setRate(''); }}>{common.reset}</button>
       </form>
       <Result title={common.resultTitle}>
@@ -60,12 +61,12 @@ export function EosbWidget({ copy, common }: { copy: EosbCopy; common: CommonCop
   const totalMonths = (y.value ?? 0) * 12 + (mo.value ?? 0);
   const ready = w.value !== null && hasService && !y.error && !mo.error;
   const res = ready ? calcEndOfService(country, w.value!, totalMonths, country === 'SA' ? reason : 'termination') : null;
-  const code = country === 'SA' ? 'SAR' : 'AED';
+  const code = common.currencies[country];
   return (
     <div className="t-grid">
       <form className="t-card" onSubmit={(e) => e.preventDefault()} noValidate aria-label={common.inputsTitle}>
         <Choice name="eosb-country" legend={copy.countryLabel} value={country} onChange={setCountry} options={[{ value: 'AE', label: copy.countries.AE }, { value: 'SA', label: copy.countries.SA }]} />
-        <NumberField id="eosb-wage" label={`${copy.wageLabel[country]} (${code})`} hint={copy.wageHint[country]} value={wage} onChange={setWage} error={w.error} />
+        <NumberField id="eosb-wage" label={`${copy.wageLabel[country]} (${code})`} hint={copy.wageHint[country]} value={wage} onChange={setWage} error={w.error} required requiredLabel={common.requiredLabel} />
         <div className="t-pair">
           <NumberField id="eosb-years" label={copy.yearsLabel} value={years} onChange={setYears} error={y.error} />
           <NumberField id="eosb-months" label={copy.monthsLabel} value={months} onChange={setMonths} error={mo.error} />
@@ -87,33 +88,39 @@ export function EosbWidget({ copy, common }: { copy: EosbCopy; common: CommonCop
 }
 
 export function ZakatWidget({ copy, common }: { copy: ZakatCopy; common: CommonCopy }) {
-  const [add, setAdd] = useState('');
+  const [equity, setEquity] = useState('');
+  const [fin, setFin] = useState('');
   const [ded, setDed] = useState('');
   const [profit, setProfit] = useState('');
   const [share, setShare] = useState('100');
   const [basis, setBasis] = useState<YearBasis>('hijri');
-  const a = check(add, parseMinor, common.invalidAmount);
+  const e = check(equity, parseMinor, common.invalidAmount);
+  const f = check(fin, parseMinor, common.invalidAmount);
   const d = check(ded, parseMinor, common.invalidAmount);
   const p = check(profit, parseMinor, common.invalidAmount);
   const s = check(share, parseRateBp, common.invalidRate);
-  // An invalid deductions entry must not read as zero: it would show a higher figure beside the field error. Empty still means zero.
-  const res = useMemo(() => (a.value !== null && p.value !== null && s.value !== null && !d.error
-    ? calcZakat({ additionsMinor: a.value, deductionsMinor: d.value ?? 0n, adjustedProfitMinor: p.value, ownerShareBp: s.value, yearBasis: basis }) : null), [a.value, d.value, d.error, p.value, s.value, basis]);
+  const cur = common.currencies.SA;
+  // An invalid optional entry must not read as zero: it would show a different figure beside the field error. Empty still means zero.
+  const res = useMemo(() => (e.value !== null && p.value !== null && s.value !== null && !d.error && !f.error
+    ? calcZakat({ equityMinor: e.value, financingMinor: f.value ?? 0n, deductionsMinor: d.value ?? 0n, adjustedProfitMinor: p.value, ownerShareBp: s.value, yearBasis: basis }) : null),
+  [e.value, f.value, f.error, d.value, d.error, p.value, s.value, basis]);
+  const req = { required: true, requiredLabel: common.requiredLabel };
   return (
     <div className="t-grid">
-      <form className="t-card" onSubmit={(e) => e.preventDefault()} noValidate aria-label={common.inputsTitle}>
-        <NumberField id="z-add" label={`${copy.additionsLabel} (SAR)`} hint={copy.additionsHint} value={add} onChange={setAdd} error={a.error} />
-        <NumberField id="z-ded" label={`${copy.deductionsLabel} (SAR)`} hint={copy.deductionsHint} value={ded} onChange={setDed} error={d.error} optional optionalLabel={common.optional} />
-        <NumberField id="z-profit" label={`${copy.profitLabel} (SAR)`} hint={copy.profitHint} value={profit} onChange={setProfit} error={p.error} />
-        <NumberField id="z-share" label={copy.shareLabel} hint={copy.shareHint} value={share} onChange={setShare} error={s.error} />
+      <form className="t-card" onSubmit={(ev) => ev.preventDefault()} noValidate aria-label={common.inputsTitle}>
+        <NumberField id="z-equity" label={`${copy.equityLabel} (${cur})`} hint={copy.equityHint} value={equity} onChange={setEquity} error={e.error} {...req} />
+        <NumberField id="z-fin" label={`${copy.financingLabel} (${cur})`} hint={copy.financingHint} value={fin} onChange={setFin} error={f.error} optional optionalLabel={common.optional} />
+        <NumberField id="z-ded" label={`${copy.deductionsLabel} (${cur})`} hint={copy.deductionsHint} value={ded} onChange={setDed} error={d.error} optional optionalLabel={common.optional} />
+        <NumberField id="z-profit" label={`${copy.profitLabel} (${cur})`} hint={copy.profitHint} value={profit} onChange={setProfit} error={p.error} {...req} />
+        <NumberField id="z-share" label={copy.shareLabel} hint={copy.shareHint} value={share} onChange={setShare} error={s.error} {...req} />
         <Choice name="z-year" legend={copy.yearLabel} value={basis} onChange={setBasis} options={[{ value: 'hijri', label: copy.years.hijri }, { value: 'gregorian', label: copy.years.gregorian }]} />
-        <button type="button" className="s-btn s-btn-secondary" onClick={() => { setAdd(''); setDed(''); setProfit(''); setShare('100'); setBasis('hijri'); }}>{common.reset}</button>
+        <button type="button" className="s-btn s-btn-secondary" onClick={() => { setEquity(''); setFin(''); setDed(''); setProfit(''); setShare('100'); setBasis('hijri'); }}>{common.reset}</button>
       </form>
       <Result title={common.resultTitle}>
         {res ? (<>
           <Rows rows={[
-            { label: copy.base, value: `${formatMinor(res.baseMinor)} SAR` }, { label: copy.zakatable, value: `${formatMinor(res.zakatableMinor)} SAR` },
-            { label: copy.zakat, value: `${formatMinor(res.zakatMinor)} SAR`, total: true },
+            { label: copy.base, value: `${formatMinor(res.baseMinor)} ${cur}` }, { label: copy.zakatable, value: `${formatMinor(res.zakatableMinor)} ${cur}` },
+            { label: copy.zakat, value: `${formatMinor(res.zakatMinor)} ${cur}`, total: true },
           ]} />
           {res.floorApplied && <p className="t-note">{copy.floorApplied}</p>}
         </>) : <p className="t-empty">{common.calculate}</p>}
@@ -143,7 +150,7 @@ export function ReadinessWidget({ copy, common, locale }: { copy: ReadinessCopy;
     <div className="t-grid">
       <form className="t-card" onSubmit={(e) => e.preventDefault()} noValidate aria-label={common.inputsTitle}>
         <Choice name="rd-country" legend={copy.countryLabel} value={country} onChange={setCountry} options={(['SA', 'AE', 'EG', 'QA'] as const).map((c) => ({ value: c, label: copy.countries[c] }))} />
-        {needsRevenue && <NumberField id="rd-rev" label={copy.revenueLabel[country as 'SA' | 'AE']} hint={copy.revenueHint} value={revenue} onChange={setRevenue} error={rev.error} />}
+        {needsRevenue && <NumberField id="rd-rev" label={copy.revenueLabel[country as 'SA' | 'AE']} hint={copy.revenueHint} value={revenue} onChange={setRevenue} error={rev.error} required requiredLabel={common.requiredLabel} />}
         <fieldset className="t-field t-choice">
           <legend className="t-label">{copy.checklistTitle}</legend>
           <div className="t-checks">

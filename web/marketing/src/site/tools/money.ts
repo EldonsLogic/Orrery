@@ -13,7 +13,7 @@ export function divRound(n: bigint, d: bigint): bigint {
 const ARABIC_DIGITS = '٠١٢٣٤٥٦٧٨٩';
 const PERSIAN_DIGITS = '۰۱۲۳۴۵۶۷۸۹';
 
-/** Turn Arabic-Indic and Persian digits and Arabic separators into ASCII; drops grouping marks and spaces. */
+/** Turn Arabic-Indic and Persian digits and Arabic separators into ASCII; drops spaces only. Grouping marks are kept (as ",") so a wrong comma is refused, not guessed. */
 export function normaliseNumber(input: string): string {
   let out = '';
   for (const ch of input.trim()) {
@@ -22,25 +22,44 @@ export function normaliseNumber(input: string): string {
     if (a >= 0) out += String(a);
     else if (p >= 0) out += String(p);
     else if (ch === '٫') out += '.';
-    else if (ch === '٬' || ch === ',' || ch === ' ' || ch === ' ' || ch === ' ') continue;
+    else if (ch === '٬') out += ',';
+    else if (ch === ' ' || ch === '\u00a0' || ch === '\u202f') continue;
     else out += ch;
   }
   return out;
 }
 
+/** Integer part with proper thousands groups ("1,234,567") loses its commas; any other comma makes the whole number invalid (null). */
+function stripGroups(s: string): string | null {
+  const dot = s.indexOf('.');
+  const int = dot < 0 ? s : s.slice(0, dot);
+  const rest = dot < 0 ? '' : s.slice(dot);
+  if (!int.includes(',')) return rest.includes(',') ? null : s;
+  if (!/^\d{1,3}(,\d{3})+$/.test(int) || rest.includes(',')) return null;
+  return int.replace(/,/g, '') + rest;
+}
+
+/** True for a number that is still being typed, such as "1." on the way to "1.5": not valid yet, but not an error either. */
+export function isIncompleteDecimal(input: string): boolean {
+  const s = normaliseNumber(input);
+  const int = s.endsWith('.') ? stripGroups(s.slice(0, -1)) : null;
+  return int !== null && /^\d{1,15}$/.test(int);
+}
+
 /** Parse a non-negative decimal with at most two decimals into minor units. Returns null for anything else. */
 export function parseMinor(input: string): bigint | null {
-  const s = normaliseNumber(input);
+  const s = stripGroups(normaliseNumber(input));
+  if (s === null) return null;
   const m = /^(\d{1,15})(?:\.(\d{1,2}))?$/.exec(s);
   if (!m) return null;
-  const major = BigInt(m[1]);
-  if (major > MAX_MAJOR) return null;
-  return major * 100n + BigInt((m[2] ?? '').padEnd(2, '0') || '0');
+  const minor = BigInt(m[1]) * 100n + BigInt((m[2] ?? '').padEnd(2, '0') || '0');
+  return minor > MAX_MAJOR * 100n ? null : minor;
 }
 
 /** Parse a rate in percent (up to two decimals, 0 to 100) into basis points. */
 export function parseRateBp(input: string): number | null {
-  const s = normaliseNumber(input);
+  const s = stripGroups(normaliseNumber(input));
+  if (s === null) return null;
   const m = /^(\d{1,3})(?:\.(\d{1,2}))?$/.exec(s);
   if (!m) return null;
   const bp = Number(m[1]) * 100 + Number((m[2] ?? '').padEnd(2, '0') || '0');
@@ -49,8 +68,8 @@ export function parseRateBp(input: string): number | null {
 
 /** Parse a whole number (years, months). */
 export function parseWhole(input: string, max = 100000): number | null {
-  const s = normaliseNumber(input);
-  if (!/^\d{1,6}$/.test(s)) return null;
+  const s = stripGroups(normaliseNumber(input));
+  if (s === null || !/^\d{1,6}$/.test(s)) return null;
   const n = Number(s);
   return n <= max ? n : null;
 }

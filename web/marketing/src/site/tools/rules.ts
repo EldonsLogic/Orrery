@@ -16,13 +16,15 @@ export type VatCountry = keyof typeof VAT;
 
 export const EOSB = {
   AE: {
-    // Article 51, Federal Decree-Law 33 of 2021 via u.ae: basic wage only, one year minimum, two years' wage cap.
+    // Article 51, Federal Decree-Law 33 of 2021 via u.ae: basic wage only, one year minimum, two years' wage cap. u.ae does
+    // not state the basic/30 daily rate or that the cap is on basic wage: those are our assumptions (dailySource).
     firstTierMonths: 60, firstTierDays: 21, laterTierDays: 30, minMonths: 12, capMonths: 24, daysInMonth: 30,
+    dailySource: { ref: '', url: '', confidence: 'assumption', checkedOn: CHECKED_ON } as Source,
     source: { ref: 'MoHRE via u.ae', url: 'https://u.ae/en/information-and-services/jobs/Sector-of-employment/employment-in-the-private-sector/end-of-service-benefits-for-employees-in-the-private-sector', confidence: 'confirmed', checkedOn: CHECKED_ON },
   },
   SA: {
     // Half a month's wage per year for the first five years, a month per year after. Full award (employer ends the
-    // contract or it ends on its term). The resignation scale is not modelled: our source copies disagree.
+    // contract or it ends on its term). The resignation scale (Article 85) is not modelled: not yet checked by an accountant.
     firstTierMonths: 60,
     source: { ref: 'HRSD, Labor Law', url: 'https://www.hrsd.gov.sa/sites/default/files/2023-02/Labor.pdf', confidence: 'recheck', checkedOn: CHECKED_ON },
   },
@@ -31,11 +33,12 @@ export type EosbCountry = keyof typeof EOSB;
 
 export const ZAKAT = {
   rateBp: 250, // 2.5% for a Hijri year
-  // A Gregorian year is longer than a Hijri year, so the rate is scaled by days: 2.5% x 365/354 (about 2.57%). The exact
-  // ZATCA and KPMG figures were read in secondary sources and are UNVERIFIED; checked at the accountant sign-off.
+  // A Gregorian year is longer than a Hijri year, so the rate is scaled by days: 2.5% x 365/354 = 2.5777% (ZATCA
+  // regulations Article 15(2); General Guideline). A 366-day year gives 2.5847% and is not modelled. ZATCA multiplies by the
+  // rounded 2.5777%; we use the exact fraction.
   gregorianDays: 365n, hijriDays: 354n,
   source: { ref: 'ZATCA, Zakat implementing regulations', url: 'https://zatca.gov.sa/en/RulesRegulations/Documents/ZAKAT%20COLLECTION.pdf', confidence: 'recheck', checkedOn: CHECKED_ON } as Source,
-  // The base layout (additions less deductions, never below adjusted net profit) is a simplification we chose.
+  // The base layout (equity plus capped financing plus profit, less deductions, generally not below adjusted net profit) is a simplification we chose.
   baseModel: { ref: 'Seshna estimate layout', url: '', confidence: 'assumption', checkedOn: CHECKED_ON } as Source,
 } as const;
 
@@ -59,6 +62,6 @@ export const EINVOICE = {
     source: { ref: 'ETA', url: 'https://www.eta.gov.eg/en/home', confidence: 'confirmed', checkedOn: CHECKED_ON } as Source,
   },
   QA: {
-    source: { ref: 'GTA', url: 'https://gta.gov.qa/en/laws', confidence: 'confirmed', checkedOn: CHECKED_ON } as Source,
+    source: { ref: 'GTA', url: 'https://gta.gov.qa/en/laws', confidence: 'recheck', checkedOn: CHECKED_ON } as Source,
   },
 } as const;

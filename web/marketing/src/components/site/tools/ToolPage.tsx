@@ -29,7 +29,7 @@ function rulesFor(key: ToolKey, c: ToolsCopy): RuleRow[] {
       return [
         { label: r.AE1, value: r.values.AE1, source: EOSB.AE.source }, { label: r.AE2, value: r.values.AE2, source: EOSB.AE.source },
         { label: r.AE3, value: r.values.AE3, source: EOSB.AE.source }, { label: r.AE4, value: r.values.AE4, source: EOSB.AE.source },
-        { label: r.daily, value: r.dailyValue, source: EOSB.AE.source }, { label: r.partial, value: r.partialValue, source: assumption },
+        { label: r.daily, value: r.dailyValue, source: EOSB.AE.dailySource }, { label: r.partial, value: r.partialValue, source: assumption },
         { label: r.SA1, value: r.values.SA1, source: EOSB.SA.source }, { label: r.SA2, value: r.values.SA2, source: EOSB.SA.source },
       ];
     }

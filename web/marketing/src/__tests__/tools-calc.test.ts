@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { divRound, minorToDecimal, parseMinor, parseRateBp, parseWhole } from '../site/tools/money';
+import { divRound, isIncompleteDecimal, minorToDecimal, parseMinor, parseRateBp, parseWhole } from '../site/tools/money';
 import { calcVat } from '../site/tools/vat';
 import { calcEndOfService } from '../site/tools/eosb';
 import { calcZakat } from '../site/tools/zakat';
@@ -19,6 +19,25 @@ describe('money parsing and rounding', () => {
   it('refuses bad input', () => {
     for (const bad of ['', '-5', '1.234', 'abc', '1e5', '1.', '.5', '9999999999999999']) expect(parseMinor(bad), bad).toBeNull();
     expect(parseMinor('1000000000001')).toBeNull();
+  });
+  it('stops at the upper bound without a crash (1e12 and above is refused)', () => {
+    expect(parseMinor('1000000000000.01')).toBeNull();
+    expect(parseMinor('1000000000000.99')).toBeNull();
+    expect(parseMinor('1000000000000')).toBe(100000000000000n);
+    expect(() => calcVat(parseMinor('1000000000000')!, 1500, 'add')).not.toThrow();
+  });
+  it('accepts commas only as proper thousands groups', () => {
+    for (const bad of ['2,5', '1234,56', '1,23', '12,3456', ',5', '1,,000', '1,234,56', '1,2345.00', '1,000.5,0']) expect(parseMinor(bad), bad).toBeNull();
+    expect(parseRateBp('2,5')).toBeNull();
+    expect(parseWhole('1,5')).toBeNull();
+    expect(parseWhole('1,000')).toBe(1000);
+    expect(m('1,234,567.89')).toBe(123456789n);
+    expect(m('١٬٢٣٤٫٥')).toBe(123450n);
+  });
+  it('treats a trailing decimal point as an unfinished number, not a wrong one', () => {
+    for (const s of ['1.', '12.', '١٢٫', ' 5. ']) expect(isIncompleteDecimal(s), s).toBe(true);
+    for (const s of ['', '.', '.5', '1.5', '1..', 'a.', '1,.']) expect(isIncompleteDecimal(s), s).toBe(false);
+    expect(parseMinor('1.')).toBeNull(); // still not a value
   });
   it('parses rates and whole numbers', () => {
     expect(parseRateBp('15')).toBe(1500);
@@ -107,16 +126,16 @@ describe('end of service', () => {
 });
 
 describe('zakat estimate', () => {
-  const z = (additions: string, deductions: string, profit: string, shareBp = 10000) =>
-    calcZakat({ additionsMinor: m(additions), deductionsMinor: m(deductions), adjustedProfitMinor: m(profit), ownerShareBp: shareBp });
+  const z = (equity: string, deductions: string, profit: string, shareBp = 10000, financing = '0') =>
+    calcZakat({ equityMinor: m(equity), financingMinor: m(financing), deductionsMinor: m(deductions), adjustedProfitMinor: m(profit), ownerShareBp: shareBp });
   it('takes 2.5% of additions plus profit less deductions', () => {
     const r = z('1000000', '400000', '100000');
     expect([d(r.baseMinor), d(r.zakatMinor), r.floorApplied]).toEqual(['700000.00', '17500.00', false]);
   });
   it('scales the rate by 365/354 for a Gregorian year', () => {
-    const r = calcZakat({ additionsMinor: m('1000000'), deductionsMinor: m('400000'), adjustedProfitMinor: m('100000'), ownerShareBp: 10000, yearBasis: 'gregorian' });
+    const r = calcZakat({ equityMinor: m('1000000'), financingMinor: 0n, deductionsMinor: m('400000'), adjustedProfitMinor: m('100000'), ownerShareBp: 10000, yearBasis: 'gregorian' });
     expect(d(r.zakatMinor)).toBe('18043.79'); // 700000 x 2.5% x 365/354
-    expect(d(calcZakat({ additionsMinor: m('1000000'), deductionsMinor: m('400000'), adjustedProfitMinor: m('100000'), ownerShareBp: 10000, yearBasis: 'hijri' }).zakatMinor)).toBe('17500.00');
+    expect(d(calcZakat({ equityMinor: m('1000000'), financingMinor: 0n, deductionsMinor: m('400000'), adjustedProfitMinor: m('100000'), ownerShareBp: 10000, yearBasis: 'hijri' }).zakatMinor)).toBe('17500.00');
   });
   it('never lets the base fall below adjusted net profit', () => {
     const r = z('0', '500000', '100000');
@@ -126,9 +145,17 @@ describe('zakat estimate', () => {
     expect(d(z('1000000', '400000', '100000', 6000).zakatMinor)).toBe('10500.00');
     expect(z('1000000', '0', '0', 0).zakatMinor).toBe(0n);
   });
+  it('counts long-term financing only up to the deductions (Articles 23(2) and 25(4))', () => {
+    const r = z('1000000', '1000000', '100000', 10000, '5000000');
+    expect([d(r.baseMinor), d(r.zakatMinor)]).toEqual(['1100000.00', '27500.00']);
+    const small = z('1000000', '1000000', '100000', 10000, '300000'); // below the deductions: added in full
+    expect(d(small.baseMinor)).toBe('400000.00');
+    expect(d(z('0', '1000000', '0', 10000, '5000000').baseMinor)).toBe('0.00'); // financing capped at the deductions, so nothing is left
+  });
   it('rejects bad input', () => {
+    expect(() => calcZakat({ equityMinor: 0n, financingMinor: -1n, deductionsMinor: 0n, adjustedProfitMinor: 0n, ownerShareBp: 0 })).toThrow();
     expect(() => z('1', '1', '1', 10001)).toThrow();
-    expect(() => calcZakat({ additionsMinor: -1n, deductionsMinor: 0n, adjustedProfitMinor: 0n, ownerShareBp: 0 })).toThrow();
+    expect(() => calcZakat({ equityMinor: -1n, financingMinor: 0n, deductionsMinor: 0n, adjustedProfitMinor: 0n, ownerShareBp: 0 })).toThrow();
   });
 });
 
@@ -164,6 +191,11 @@ describe('e-invoicing readiness', () => {
     expect([half.percent, half.band]).toEqual([50, 'partway']);
     const all = assess('AE', null, new Set(itemsFor('AE')), today);
     expect([all.percent, all.band]).toEqual([100, 'ready']);
+    // Ready only when no step is missing (5 of 6 is 83%, Qatar 4 of 5 is 80%)
+    const five = assess('SA', null, new Set<ItemId>(['taxIds', 'numbering', 'structured', 'provider', 'owner']), today);
+    expect([five.percent, five.band]).toEqual([83, 'partway']);
+    const qa4 = assess('QA', null, new Set<ItemId>(['taxIds', 'numbering', 'structured', 'owner']), today);
+    expect([qa4.percent, qa4.band]).toEqual([80, 'partway']);
     expect(itemsFor('QA')).not.toContain('provider');
     // an id that is not on the country's list never counts
     expect(assess('QA', null, new Set<ItemId>(['provider']), today).checked).toBe(0);

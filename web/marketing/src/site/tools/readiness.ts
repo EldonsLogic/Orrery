@@ -4,7 +4,7 @@ export type ReadinessCountry = 'SA' | 'AE' | 'EG' | 'QA';
 export type ItemId = 'taxIds' | 'numbering' | 'structured' | 'provider' | 'testing' | 'owner';
 export type MilestoneState = 'passed' | 'upcoming' | 'today';
 export interface DatedMilestone { id: string; date: string; kind: Milestone['kind']; state: MilestoneState; daysAway: number }
-/** none_published: no mandate found. band_not_listed: revenue below every published SA wave band. earlier_waves: revenue above the Wave 24 line, where earlier waves covered larger firms, so no single date is shown. */
+/** none_published: no mandate found. band_not_listed: revenue below every published SA wave band. earlier_waves: revenue above SAR 375,000 (the Wave 24 line, 2022 to 2024): Wave 24 or an earlier wave, whose dates have passed, or Wave 25 for a firm that first passed the line in 2025, so no single date is shown. */
 export type Applicability = 'in_force' | 'dated' | 'none_published' | 'band_not_listed' | 'earlier_waves';
 export interface Obligation { applicability: Applicability; milestones: DatedMilestone[] }
 export interface Readiness { obligation: Obligation; items: ItemId[]; checked: number; total: number; percent: number; band: 'early' | 'partway' | 'ready' }
@@ -46,5 +46,5 @@ export function assess(country: ReadinessCountry, revenueMinor: bigint | null, d
   const items = itemsFor(country);
   const checked = items.filter((i) => done.has(i)).length;
   const percent = Math.round((checked * 100) / items.length);
-  return { obligation: obligationFor(country, revenueMinor, todayIso), items, checked, total: items.length, percent, band: percent < 40 ? 'early' : percent < 80 ? 'partway' : 'ready' };
+  return { obligation: obligationFor(country, revenueMinor, todayIso), items, checked, total: items.length, percent, band: percent < 40 ? 'early' : checked < items.length ? 'partway' : 'ready' };
 }

@@ -11,7 +11,7 @@ export interface CommonCopy {
   rulesTitle: string; rulesLede: string; ruleCol: string; valueCol: string; sourceCol: string; checkedOn: string;
   confidence: { confirmed: string; recheck: string; assumption: string };
   notModelledTitle: string; faqTitle: string; moreTools: string; openTool: string; inputsTitle: string;
-  required: string; invalidAmount: string; invalidRate: string; invalidWhole: string; optional: string; currencyNone: string; askSesh: string;
+  required: string; invalidAmount: string; invalidRate: string; invalidWhole: string; optional: string; requiredLabel: string; currencyNone: string; currencies: { SA: string; AE: string }; askSesh: string;
 }
 interface ToolBase { metaTitle: string; metaDescription: string; h1: string; answer: string; notModelled: string[]; faq: FaqItem[] }
 export interface VatCopy extends ToolBase {
@@ -29,7 +29,7 @@ export interface EosbCopy extends ToolBase {
   };
 }
 export interface ZakatCopy extends ToolBase {
-  additionsLabel: string; additionsHint: string; deductionsLabel: string; deductionsHint: string; profitLabel: string; profitHint: string;
+  equityLabel: string; equityHint: string; financingLabel: string; financingHint: string; deductionsLabel: string; deductionsHint: string; profitLabel: string; profitHint: string;
   shareLabel: string; shareHint: string; yearLabel: string; years: { hijri: string; gregorian: string }; base: string; zakatable: string; zakat: string; floorApplied: string;
   ruleRows: { rate: string; rateValue: string; layout: string; layoutValue: string; owners: string; ownersValue: string };
 }

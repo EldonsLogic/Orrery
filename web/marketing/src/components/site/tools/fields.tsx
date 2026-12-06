@@ -4,17 +4,18 @@ import type { ReactNode } from 'react';
 
 // Small form pieces shared by the four tool widgets. Every control has a visible label, a hint tied by
 // aria-describedby, and an error that is announced and linked (WCAG 2.2: 1.3.1, 3.3.1, 3.3.2, 4.1.2).
-export function NumberField({ id, label, hint, value, onChange, error, optional, optionalLabel }: {
+export function NumberField({ id, label, hint, value, onChange, error, optional, optionalLabel, required, requiredLabel }: {
   id: string; label: string; hint?: string; value: string; onChange: (v: string) => void; error?: string | null; optional?: boolean; optionalLabel?: string;
+  required?: boolean; requiredLabel?: string;
 }) {
   const describedBy = [hint ? `${id}-hint` : '', error ? `${id}-err` : ''].filter(Boolean).join(' ') || undefined;
   return (
     <div className="t-field">
-      <label htmlFor={id} className="t-label">{label}{optional && optionalLabel ? <span className="t-opt"> ({optionalLabel})</span> : null}</label>
+      <label htmlFor={id} className="t-label">{label}{optional && optionalLabel ? <span className="t-opt"> ({optionalLabel})</span> : null}{required && requiredLabel ? <span className="t-opt"> ({requiredLabel})</span> : null}</label>
       {hint && <p id={`${id}-hint`} className="t-hint">{hint}</p>}
       <input
         id={id} className="t-input" type="text" inputMode="decimal" autoComplete="off" spellCheck={false}
-        value={value} onChange={(e) => onChange(e.target.value)} aria-invalid={error ? true : undefined} aria-describedby={describedBy}
+        value={value} onChange={(e) => onChange(e.target.value)} aria-invalid={error ? true : undefined} aria-required={required ? true : undefined} aria-describedby={describedBy}
       />
       {error && <p id={`${id}-err`} className="t-error" role="alert">{error}</p>}
     </div>

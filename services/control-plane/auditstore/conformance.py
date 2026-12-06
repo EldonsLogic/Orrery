@@ -7,8 +7,8 @@ Standard library only, so it ships with the package. Use it from pytest by subcl
             return MyStore(...), MyTamperer(...)
 
 `make_store` returns a fresh, empty store and a `Tamperer` that edits the store's event storage directly,
-the way an attacker or a bad migration with database access would, without touching the head anchor. The
-tamperer also injects write faults at the two points a real store can fail mid-append (`WRITE_FAULT_POINTS`).
+the way an attacker or a bad migration with database access would. Its edits leave the head anchor alone, except
+`set_anchor` and `drop_anchor`, which rewrite or delete it on purpose. The tamperer also injects write faults at the two points a real store can fail mid-append (`WRITE_FAULT_POINTS`).
 """
 from __future__ import annotations
 
@@ -31,7 +31,8 @@ from .ports import (
 
 
 class Tamperer(Protocol):
-    """Test-only: edits stored events below the port, never the separately kept head anchor."""
+    """Test-only: edits stored events below the port. It touches the separately kept head anchor only through
+    `set_anchor` and `drop_anchor`."""
 
     def replace(self, tenant_id: str, index: int, event: AuditEvent) -> None: ...
     def remove(self, tenant_id: str, index: int) -> None: ...
@@ -51,8 +52,6 @@ class Tamperer(Protocol):
 # "before_row": nothing written yet. "after_row": the event row is written, the head anchor not yet.
 WRITE_FAULT_POINTS = ("before_row", "after_row")
 
-# Known-answer vectors for seshna.audit.v1 (see `ports.py`). The off-box verifier must reproduce these bytes.
-# Each: (tenant_id, seq, prev_hash, payload as given, canonical payload_json, event_hash).
 def _nested(levels: int) -> dict:
     """`levels` objects deep below the root: the root plus `levels - 1` more, the innermost holding {"v": 0}."""
     node: dict = {"v": 0}
@@ -61,6 +60,8 @@ def _nested(levels: int) -> dict:
     return node
 
 
+# Known-answer vectors for seshna.audit.v1 (see `ports.py`). The off-box verifier must reproduce these bytes.
+# Each: (tenant_id, seq, prev_hash, payload as given, canonical payload_json, event_hash).
 KNOWN_ANSWERS = (
     ("t-a", 0, GENESIS_HASH, {"b": 1, "a": "x"}, '{"a":"x","b":1}',
      "75421b5e3c6cc025bebd0e0e2098b72377d08c91e3f27b48871fec711bce4dab"),
@@ -102,6 +103,9 @@ KNOWN_CHAIN = (
 
 # Stored body nested far past any recursion limit (SEC-030 review item 7).
 DEEP_BODY = "[" * 100_000 + "]" * 100_000
+# One level past the accepted 32: a mapping body in canonical form, so only the depth check can refuse it
+# (DEEP_BODY above is an array, which the body check also refuses for not being a mapping).
+TOO_DEEP_OBJECT = "{" + '"n":{' * 32 + '"v":0' + "}" * 33
 
 
 class _FloatSub(float):
@@ -361,12 +365,14 @@ class AuditStoreConformance:
 
     def test_deeply_nested_stored_body_fails_as_integrity_error(self):
         store, tamper = self._filled()
-        self._replace_last_body(store, tamper, DEEP_BODY)
-        self._refused_everywhere(store)
+        for body in (DEEP_BODY, TOO_DEEP_OBJECT):
+            store, tamper = self._filled()
+            self._replace_last_body(store, tamper, body)
+            self._refused_everywhere(store)
 
     def test_verify_chain_checks_body_form_itself(self):
         # The anchor matches, so only the body checks can catch these: non-canonical text and deep nesting.
-        for body in ('{"a": 1}', '{"b":1,"a":2}', DEEP_BODY):
+        for body in ('{"a": 1}', '{"b":1,"a":2}', DEEP_BODY, TOO_DEEP_OBJECT):
             ev = AuditEvent("t-a", 0, GENESIS_HASH, body, event_hash("t-a", 0, GENESIS_HASH, body))
             _raises(AuditIntegrityError, lambda ev=ev: verify_chain("t-a", [ev], (1, ev.event_hash)))
 

@@ -67,7 +67,8 @@ class FakeAuditStore:
 
 
 class FakeTamperer:
-    """Test-only: edits the fake's event lists below the port, leaving the head anchor alone."""
+    """Test-only: edits the fake's event lists below the port. The head anchor is left alone except through
+    `set_anchor` and `drop_anchor`."""
 
     def __init__(self, store: FakeAuditStore) -> None:
         self._store = store

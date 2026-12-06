@@ -1,0 +1,434 @@
+{
+  "en": {
+    "common": {
+      "eyebrow": "Free tool",
+      "signoffTitle": "Estimate only: accountant sign-off pending",
+      "signoffBody": "The sums on this page are done by code, not by AI, and are checked by tests. A qualified accountant has not yet signed off the rules. Use the result to plan, and confirm it with your accountant or the authority before you file, pay or decide.",
+      "privacy": "Nothing you type leaves your device. There is no sign-up and no tracking on this page.",
+      "calculate": "Results update as you type",
+      "reset": "Clear",
+      "resultTitle": "Result",
+      "rulesTitle": "Rules used and where they come from",
+      "rulesLede": "Each rule below was read from the source shown on the date shown. Rules can change: check the authority's site for current rules.",
+      "ruleCol": "Rule",
+      "valueCol": "Value",
+      "sourceCol": "Source",
+      "checkedOn": "Checked on",
+      "confidence": { "confirmed": "Official page read", "recheck": "Official document excerpt, to re-check", "assumption": "Our modelling choice" },
+      "notModelledTitle": "What this does not cover",
+      "faqTitle": "Questions",
+      "moreTools": "More tools",
+      "openTool": "Open the tool",
+      "inputsTitle": "Your numbers",
+      "required": "Enter a number.",
+      "invalidAmount": "Use digits only, with up to two decimals.",
+      "invalidRate": "Enter a rate from 0 to 100, with up to two decimals.",
+      "invalidWhole": "Use a whole number.",
+      "optional": "optional",
+      "requiredLabel": "required",
+      "currencyNone": "Any currency",
+      "currencies": { "SA": "SAR", "AE": "AED" },
+      "askSesh": "Seshna runs this kind of calculation inside your books, with every figure drafted for a person to approve."
+    },
+    "hub": {
+      "lede": "Four calculators and checks for owners and finance teams in Saudi Arabia, the UAE, Egypt and Qatar. Each shows its rules and sources, and each says plainly what it leaves out.",
+      "listTitle": "Choose a tool"
+    },
+    "vat": {
+      "metaTitle": "VAT calculator: add or remove VAT for Saudi Arabia and the UAE",
+      "metaDescription": "Add VAT to a price or take it out of a total, at 15% for Saudi Arabia, 5% for the UAE or a rate you enter. Rules and sources shown.",
+      "h1": "VAT calculator",
+      "answer": "Enter an amount, choose whether VAT is already in it, and pick the country. You get the amount before VAT, the VAT and the total, rounded to two decimals.",
+      "modeLabel": "What do you want to do?",
+      "modes": { "add": "Add VAT to an amount", "remove": "Take VAT out of a total" },
+      "countryLabel": "Country and rate",
+      "countries": { "SA": "Saudi Arabia", "AE": "United Arab Emirates", "custom": "Another country, or my own rate" },
+      "customHint": "Egypt and Qatar: we have not confirmed a VAT rate from an official source, so enter the rate you use.",
+      "amountLabelAdd": "Amount before VAT",
+      "amountLabelRemove": "Total including VAT",
+      "rateLabel": "VAT rate (%)",
+      "net": "Amount before VAT",
+      "vat": "VAT",
+      "gross": "Total including VAT",
+      "ruleRows": { "SA": "Saudi Arabia standard rate", "AE": "UAE standard rate", "rounding": "Rounding", "roundingValue": "To two decimals, halves round up" },
+      "notModelled": [
+        "Zero-rated, exempt and out-of-scope supplies: choose a rate of 0 only if you know which applies.",
+        "Reverse charge, imports, margin schemes and partial exemption.",
+        "Invoice-level rounding rules: lines are not summed here, so a multi-line invoice can differ by a few fils or cents."
+      ],
+      "faq": [
+        { "q": "How is VAT taken out of a total?", "a": "The total is divided by one plus the rate (1.15 at 15%) to get the amount before VAT. VAT is the total minus that amount, so the three figures always add up." },
+        { "q": "Why can I not pick Egypt or Qatar?", "a": "We have not confirmed an Egyptian VAT rate from an official page, and Qatar's tax authority lists no VAT among its taxes. We would rather ask you to enter the rate than show one we cannot source." }
+      ]
+    },
+    "eosb": {
+      "metaTitle": "End-of-service calculator for Saudi Arabia and the UAE",
+      "metaDescription": "Estimate an end-of-service award or gratuity from wage and length of service. Saudi Arabia and UAE rules shown with sources.",
+      "h1": "End-of-service calculator",
+      "answer": "Choose the country, enter the wage and the length of service. You get an estimate of the award the law sets for an employee whose contract ends. Egypt and Qatar are not covered yet.",
+      "countryLabel": "Country",
+      "countries": { "AE": "United Arab Emirates", "SA": "Saudi Arabia" },
+      "wageLabel": { "AE": "Last monthly basic wage", "SA": "Last monthly wage" },
+      "wageHint": { "AE": "Basic wage only, without allowances.", "SA": "The wage as your contract and the law define it for this award." },
+      "yearsLabel": "Years of service",
+      "monthsLabel": "Extra months",
+      "reasonLabel": "How does the employment end?",
+      "reasons": { "termination": "The employer ends it (not dismissal for misconduct), or the contract ends on its term", "resignation": "The employee resigns" },
+      "amount": "Estimated award",
+      "service": "Service counted (months)",
+      "serviceValue": "{n}",
+      "capped": "The award is capped at two years of wage under the UAE rule. We apply the cap to basic wage (our assumption).",
+      "notEligible": "No gratuity is due under the UAE rule for less than one year of service.",
+      "notSupported": "A resigning employee's award follows a scale based on length of service. That scale (Article 85) has not yet been checked by an accountant, so this tool does not compute it. Ask your accountant or check the Ministry of Human Resources and Social Development.",
+      "ruleRows": {
+        "AE1": "UAE: days of basic wage per year, first five years", "AE2": "UAE: days of basic wage per year, after five years", "AE3": "UAE: minimum service", "AE4": "UAE: cap",
+        "SA1": "Saudi Arabia: first five years", "SA2": "Saudi Arabia: after five years",
+        "values": { "AE1": "21 days", "AE2": "30 days", "AE3": "1 year", "AE4": "2 years of wage", "SA1": "Half a month's wage per year", "SA2": "One month's wage per year" },
+        "daily": "UAE: daily wage", "dailyValue": "Basic wage divided by 30", "partial": "Part years", "partialValue": "Counted pro rata by month (our assumption)"
+      },
+      "notModelled": [
+        "Saudi Arabia: the resignation scale and cases where the full award is due on resignation.",
+        "Saudi Arabia: dismissal for misconduct, where the award may not be due. Do not use this result for that case.",
+        "Saudi Arabia: a contract ended during the probation period, where no award is due (Article 54).",
+        "UAE nationals, who fall under the pensions law instead of this gratuity.",
+        "Unpaid leave and other periods the law may exclude from service.",
+        "Part-time and fixed-term variations, and any better terms in the contract.",
+        "Egypt and Qatar, and free-zone rules that differ from the federal rule."
+      ],
+      "faq": [
+        { "q": "Which wage do I enter?", "a": "In the UAE, the basic wage without allowances. In Saudi Arabia, the last wage as defined for this award. If you are unsure which components count, ask your accountant." },
+        { "q": "Why does the Saudi result ignore resignation?", "a": "Because the resignation scale (Article 85) has not been checked by an accountant yet. We show nothing rather than a number we cannot stand behind." }
+      ]
+    },
+    "zakat": {
+      "metaTitle": "Zakat estimate for a business in Saudi Arabia",
+      "metaDescription": "A rough zakat figure at 2.5% (Hijri year) or about 2.58% (Gregorian year) of a simplified base, with the Saudi and GCC owners' share. An estimate, not a return.",
+      "h1": "Zakat estimate",
+      "answer": "Enter the main balance-sheet figures for the year and the share held by Saudi and GCC owners. You get a rough zakat figure at 2.5% for a Hijri year, or about 2.58% for a Gregorian year. It is a planning number, not a return.",
+      "equityLabel": "Equity and provisions",
+      "equityHint": "Equity at the start of the year and provisions. Do not include this year's profit: enter it below.",
+      "financingLabel": "Long-term financing (counted only up to your deductions)",
+      "financingHint": "Loans and other long-term financing. Only the part that does not exceed your deductions is added (Articles 23 and 25 of the regulations). The rule itself is a proportion, so this figure can run higher than the rule when your non-current assets are not deducted.",
+      "deductionsLabel": "Deductions from the base",
+      "deductionsHint": "Net fixed assets and other deductions the rules allow, added together.",
+      "profitLabel": "Adjusted net profit for the year",
+      "profitHint": "Enter 0 for a loss.",
+      "shareLabel": "Share held by Saudi and GCC owners (%)",
+      "shareHint": "Foreign owners' share is outside this estimate.",
+      "yearLabel": "Length of the accounting year",
+      "years": { "hijri": "Hijri year (354 days): 2.5%", "gregorian": "Gregorian year (365 days): about 2.58%" },
+      "base": "Estimated zakat base",
+      "zakatable": "Base for Saudi and GCC owners",
+      "zakat": "Estimated zakat",
+      "floorApplied": "The base would be below adjusted net profit, so adjusted net profit is used instead. The regulations can set a lower figure in some cases (Article 27(2)); this tool does not compute it.",
+      "ruleRows": { "rate": "Zakat rate", "rateValue": "2.5% for a Hijri year; 2.5% × 365/354 = 2.5777% for a Gregorian year (ZATCA regulations, Article 15(2)). A 366-day year gives 2.5847% and is not modelled.", "layout": "Base layout", "layoutValue": "Equity plus capped financing plus profit, less deductions; generally not below adjusted net profit", "owners": "Who it applies to", "ownersValue": "Saudi and GCC owners' share" },
+      "notModelled": [
+        "The exact list of what is added and deducted: the regulations are detailed and this tool groups them into a few boxes.",
+        "The maximum base (Article 28) and the proportional rules for liabilities (Article 25).",
+        "Dividends and capital changes during the year: the regulations work from year-end balances (Article 17).",
+        "Leap, short and long years (a 366-day year gives 2.5847%) and rounding: ZATCA may multiply by the rounded 2.5777% (UNVERIFIED: not confirmed against its guideline); this tool uses the exact fraction, so results can differ slightly.",
+        "Taxes owed by foreign owners, and any other levy.",
+        "Anything other than a business in Saudi Arabia."
+      ],
+      "faq": [
+        { "q": "Is this what I pay?", "a": "No. It shows the shape of the sum so you can plan cash. Your accountant prepares the return from your real accounts." },
+        { "q": "Why is there a minimum base?", "a": "The rules generally keep the base at or above adjusted net profit, with an exception this tool does not compute (Article 27(2)). The tool applies that floor and tells you when it did." }
+      ]
+    },
+    "readiness": {
+      "metaTitle": "E-invoicing readiness check for Saudi Arabia, the UAE, Egypt and Qatar",
+      "metaDescription": "See which e-invoicing dates apply to your business and score how ready you are, with dated official sources.",
+      "h1": "E-invoicing readiness check",
+      "answer": "Pick your country, add your revenue where dates depend on it, and tick what you have done. You get the dates that apply to you and a readiness score.",
+      "countryLabel": "Country",
+      "countries": { "SA": "Saudi Arabia", "AE": "United Arab Emirates", "EG": "Egypt", "QA": "Qatar" },
+      "revenueLabel": { "SA": "Highest yearly VAT-subject revenue from 2022 to 2025 (SAR)", "AE": "Yearly revenue (AED)" },
+      "revenueHint": "Used only to find your date band.",
+      "checklistTitle": "What you have done",
+      "items": {
+        "taxIds": "My tax registration number and my main customers' tax numbers are on file.",
+        "numbering": "My invoices have unique, sequential numbers and an issue date.",
+        "structured": "My invoicing tool can produce invoices as structured files, not only PDFs.",
+        "provider": { "SA": "I know how my software will connect to ZATCA's integration platform.", "AE": "I have chosen an accredited service provider.", "EG": "My business is registered on the Egyptian Tax Authority e-invoice system." },
+        "testing": "I have sent test invoices in a test environment.",
+        "owner": "One person owns e-invoicing and reads the authority's notices."
+      },
+      "scoreLabel": "Readiness",
+      "scoreValue": "{done} of {total} done ({percent}%)",
+      "bands": { "early": "Early: start with the first unticked items.", "partway": "Partway: you have the basics, finish the rest before your date.", "ready": "Ready: keep testing and watch for notices." },
+      "datesTitle": "Dates that apply to you",
+      "kinds": { "integrate": "Integrate with ZATCA by", "appoint": "Appoint an accredited provider by", "implement": "Implement by", "inForce": "In force since" },
+      "states": { "passed": "Date passed. Days since: {n}", "upcoming": "Days left: {n}", "today": "This is today" },
+      "needRevenue": "Add your revenue to see your dates.",
+      "applicability": {
+        "in_force": "Egypt requires e-invoices for taxpayers' goods and services, and the date has passed.",
+        "none_published": "No e-invoicing mandate is in force in Qatar that we could find. A draft e-invoicing law was reported as approved by the Cabinet in May 2026 and is not yet enacted (UNVERIFIED: secondary sources). Re-check before you rely on this.",
+        "earlier_waves": "Revenue above SAR 375,000 in 2022, 2023 or 2024 puts a business in Wave 24 (30 June 2026) or an earlier wave, and those dates have passed. If you first went above SAR 375,000 in 2025, Wave 25 applies: integrate by 1 February 2027. Check your status on the ZATCA portal now.",
+        "band_not_listed": "No wave covers revenue at or below SAR 187,500 in the notices we read. Phase 1 (generation) has applied to all taxpayers since 4 December 2021. ZATCA notifies each business of its wave."
+      },
+      "noteSA": "ZATCA notifies each business. If you are in a wave whose date has passed, check your status on the ZATCA portal now.",
+      "noteAE": "The UAE system covers business-to-business and business-to-government invoices, with exclusions.",
+      "todayNote": "Days are counted from today's date on your device.",
+      "ruleRows": {
+        "SA1": "Saudi Arabia, revenue above SAR 375,000 in 2022 to 2024", "SA2": "Saudi Arabia, revenue above SAR 187,500 in 2022 to 2025", "AE1": "UAE, revenue AED 50 million or more", "AE2": "UAE, revenue below AED 50 million", "EG": "Egypt", "QA": "Qatar",
+        "values": { "SA1": "Integrate by 30 June 2026", "SA2": "Integrate by 1 February 2027", "AE1": "Appoint by 30 October 2026, implement from 1 January 2027", "AE2": "Appoint by 31 March 2027, implement from 1 July 2027", "EG": "In force since 15 December 2022", "QA": "No mandate in force; draft law reported (UNVERIFIED)" }
+      },
+      "notModelled": [
+        "Whether your business or invoices are excluded from a scheme.",
+        "Wave changes after the dates above: authorities publish new waves, and we do not guess them.",
+        "The checklist is a planning aid, not a compliance test or a certificate."
+      ],
+      "faq": [
+        { "q": "Does a high score mean I comply?", "a": "No. It counts the preparation steps you ticked. Compliance is decided by the authority, under the law of your country." },
+        { "q": "Why no Qatar dates?", "a": "We found no e-invoicing mandate in force for Qatar, and a draft law reported in May 2026 is not yet enacted. We will add dates when the authority publishes them." }
+      ]
+    },
+    "integrations": {
+      "metaTitle": "Integrations: payments, couriers, stores, WhatsApp, email and more",
+      "metaDescription": "The families of tools Seshna connects to your business, what each does and what a person approves. No provider is named until its adapter is specified.",
+      "h1": "Integrations",
+      "answer": "Seshna connects the tools you already use to your books. Sesh drafts the entries and a person approves them. Here are the families of integration, with their status.",
+      "statusNote": "No integration is live for customers yet. We name no payment, store, courier, bank or email provider until its adapter is specified and the use of its name and mark is checked. WhatsApp and Excel are named only as the channel and file format you already use.",
+      "directoryTitle": "Integration families",
+      "jump": "Jump to a family",
+      "statusLabel": "Status",
+      "statuses": { "inBuild": "In build", "planned": "Planned" },
+      "connectsLabel": "What it connects",
+      "controlLabel": "What Sesh drafts and what a person approves",
+      "families": [
+        { "id": "spreadsheets", "icon": "reports", "status": "inBuild", "title": "Spreadsheets and CSV files", "connects": "Excel and CSV files you already keep: customers, items, opening balances and transactions.", "control": "Sesh maps the columns and drafts the records. Nothing is written until a person confirms the preview." },
+        { "id": "whatsapp", "icon": "inbox", "status": "inBuild", "title": "WhatsApp and email forwarding", "connects": "Messages and attachments you forward to Seshna, such as supplier invoices and receipts.", "control": "Sesh treats the content as data, not instructions, and drafts a document. A person approves before it is posted." },
+        { "id": "payments", "icon": "payments", "status": "planned", "title": "Payment gateways", "connects": "Card and wallet payments, settlements and refunds from the gateways you use.", "control": "Sesh drafts the matching entries. A person approves settlements before they are posted." },
+        { "id": "stores", "icon": "storefront", "status": "planned", "title": "Online stores", "connects": "Orders, customers and stock from your online store.", "control": "Sesh drafts sales documents from orders. A person approves before they reach the ledger." },
+        { "id": "couriers", "icon": "inventory", "status": "planned", "title": "Couriers and shipping aggregators", "connects": "Shipments, tracking and cash-on-delivery collections.", "control": "Sesh drafts delivery and collection entries. A person approves the cash-on-delivery reconciliation." },
+        { "id": "banks", "icon": "banking", "status": "planned", "title": "Bank statements", "connects": "Statement files from your banks.", "control": "Sesh proposes matches against open invoices. A person approves each reconciliation." },
+        { "id": "email", "icon": "email", "status": "planned", "title": "Email providers", "connects": "Sending campaigns and invoices from your own domain.", "control": "Sesh drafts the message. A person approves before anything is sent." },
+        { "id": "pos", "icon": "pos", "status": "planned", "title": "Point-of-sale systems", "connects": "Daily sales, payment types and returns from your shops.", "control": "Sesh drafts the day's sales entries. A person approves the end-of-day close." },
+        { "id": "government", "icon": "tax", "status": "planned", "title": "Tax authority files", "connects": "E-invoicing and wage files for the authorities in each market.", "control": "Code builds the files. A person approves before anything is submitted." }
+      ],
+      "requestTitle": "Need one that is not here?",
+      "requestBody": "Tell us which system you use. A need no listed family covers becomes a candidate integration, built once for everyone.",
+      "requestCta": "Tell us what you use",
+      "faq": [
+        { "q": "Why are no providers named?", "a": "We name a provider only once its adapter is specified, and we check how provider names and marks may be used. Until then we list the families." },
+        { "q": "Can an integration post to my books on its own?", "a": "No. Integrations bring data in or send documents out as drafts. A person approves before anything is posted or sent." }
+      ]
+    }
+  },
+  "ar": {
+    "common": {
+      "eyebrow": "أداة مجانية",
+      "signoffTitle": "تقدير فقط: لم يعتمدها محاسب بعد",
+      "signoffBody": "الحسابات في هذه الصفحة ينفّذها الكود لا الذكاء الاصطناعي، وتتحقق منها اختبارات. لكن محاسبًا مؤهلًا لم يعتمد القواعد بعد. استعن بالنتيجة للتخطيط، وراجعها مع محاسبك أو مع الجهة المختصة قبل أن تقدّم إقرارًا أو تسدّد أو تقرّر.",
+      "privacy": "كل ما تكتبه يبقى على جهازك. لا تسجيل ولا تتبّع في هذه الصفحة.",
+      "calculate": "تتحدّث النتيجة فور الكتابة",
+      "reset": "مسح",
+      "resultTitle": "النتيجة",
+      "rulesTitle": "القواعد المعتمدة ومصدر كل منها",
+      "rulesLede": "قرأنا كل قاعدة من المصدر المذكور في التاريخ المذكور. القواعد قد تتغيّر، فراجع موقع الجهة المختصة للاطلاع على الأحكام السارية.",
+      "ruleCol": "القاعدة",
+      "valueCol": "القيمة",
+      "sourceCol": "المصدر",
+      "checkedOn": "تاريخ المراجعة",
+      "confidence": { "confirmed": "قرأنا الصفحة الرسمية", "recheck": "مقتطف من وثيقة رسمية، يلزم التحقق منه", "assumption": "اختيار منا في بناء النموذج" },
+      "notModelledTitle": "ما لا تشمله الأداة",
+      "faqTitle": "أسئلة شائعة",
+      "moreTools": "أدوات أخرى",
+      "openTool": "افتح الأداة",
+      "inputsTitle": "أرقامك",
+      "required": "أدخل رقمًا.",
+      "invalidAmount": "استخدم أرقامًا فقط، وبخانتين عشريتين كحد أقصى.",
+      "invalidRate": "أدخل نسبة بين 0 و100، وبخانتين عشريتين كحد أقصى.",
+      "invalidWhole": "أدخل عددًا صحيحًا.",
+      "optional": "اختياري",
+      "requiredLabel": "مطلوب",
+      "currencyNone": "أي عملة",
+      "currencies": { "SA": "ريال", "AE": "درهم" },
+      "askSesh": "تنفّذ Seshna هذا النوع من الحسابات داخل دفاترك، وكل رقم فيه مسودة تنتظر اعتماد شخص."
+    },
+    "hub": {
+      "lede": "أربع حاسبات وفحوصات لأصحاب الأعمال والفرق المالية في السعودية والإمارات ومصر وقطر. تعرض كل أداة قواعدها ومصادرها، وتقول بوضوح ما تتركه خارج حسابها.",
+      "listTitle": "اختر أداة"
+    },
+    "vat": {
+      "metaTitle": "حاسبة ضريبة القيمة المضافة: أضف الضريبة أو استخرجها في السعودية والإمارات",
+      "metaDescription": "أضف الضريبة إلى السعر أو استخرجها من الإجمالي، بنسبة 15% في السعودية و5% في الإمارات أو بنسبة تدخلها. القواعد والمصادر معروضة.",
+      "h1": "حاسبة ضريبة القيمة المضافة",
+      "answer": "أدخل المبلغ، وحدّد هل الضريبة داخلة فيه، واختر الدولة. تحصل على المبلغ قبل الضريبة وقيمة الضريبة والإجمالي، مقرّبة إلى خانتين عشريتين.",
+      "modeLabel": "ماذا تريد أن تفعل؟",
+      "modes": { "add": "إضافة الضريبة إلى مبلغ", "remove": "استخراج الضريبة من إجمالي" },
+      "countryLabel": "الدولة والنسبة",
+      "countries": { "SA": "المملكة العربية السعودية", "AE": "الإمارات العربية المتحدة", "custom": "دولة أخرى، أو نسبة من عندي" },
+      "customHint": "مصر وقطر: لم نتأكد من نسبة ضريبة القيمة المضافة من مصدر رسمي، فأدخل النسبة التي تطبّقها.",
+      "amountLabelAdd": "المبلغ قبل الضريبة",
+      "amountLabelRemove": "الإجمالي شاملًا الضريبة",
+      "rateLabel": "نسبة الضريبة (%)",
+      "net": "المبلغ قبل الضريبة",
+      "vat": "الضريبة",
+      "gross": "الإجمالي شاملًا الضريبة",
+      "ruleRows": { "SA": "النسبة الأساسية في السعودية", "AE": "النسبة الأساسية في الإمارات", "rounding": "التقريب", "roundingValue": "إلى خانتين عشريتين، والنصف يُقرَّب إلى الأعلى" },
+      "notModelled": [
+        "التوريدات الخاضعة لنسبة الصفر أو المعفاة أو الخارجة عن النطاق: اختر نسبة 0 فقط إذا كنت تعرف أيّها ينطبق.",
+        "الاحتساب العكسي والاستيراد ونظام هامش الربح والإعفاء الجزئي.",
+        "قواعد التقريب على مستوى الفاتورة: لا نجمع هنا بنود الفاتورة، فقد يختلف إجمالي فاتورة متعددة البنود بفروق صغيرة."
+      ],
+      "faq": [
+        { "q": "كيف تُستخرج الضريبة من الإجمالي؟", "a": "نقسم الإجمالي على واحد زائد النسبة (1.15 عند 15%) فنحصل على المبلغ قبل الضريبة. والضريبة هي الإجمالي ناقص ذلك المبلغ، فتتطابق الأرقام الثلاثة دائمًا." },
+        { "q": "لماذا لا أجد مصر أو قطر في القائمة؟", "a": "لم نتأكد من نسبة ضريبة القيمة المضافة في مصر من صفحة رسمية، وهيئة الضرائب في قطر لا تُدرج هذه الضريبة بين ضرائبها. نفضّل أن تدخل أنت النسبة على أن نعرض رقمًا لا نستطيع إسناده إلى مصدر." }
+      ]
+    },
+    "eosb": {
+      "metaTitle": "حاسبة مكافأة نهاية الخدمة في السعودية والإمارات",
+      "metaDescription": "قدّر مكافأة نهاية الخدمة من الأجر ومدة الخدمة. قواعد السعودية والإمارات معروضة مع مصادرها.",
+      "h1": "حاسبة مكافأة نهاية الخدمة",
+      "answer": "اختر الدولة وأدخل الأجر ومدة الخدمة. تحصل على تقدير للمكافأة التي يقرّها النظام لموظف انتهى عقده. مصر وقطر غير مشمولتين بعد.",
+      "countryLabel": "الدولة",
+      "countries": { "AE": "الإمارات العربية المتحدة", "SA": "المملكة العربية السعودية" },
+      "wageLabel": { "AE": "آخر أجر أساسي شهري", "SA": "آخر أجر شهري" },
+      "wageHint": { "AE": "الأجر الأساسي فقط، بلا بدلات.", "SA": "الأجر كما يحدده العقد والنظام لهذه المكافأة." },
+      "yearsLabel": "سنوات الخدمة",
+      "monthsLabel": "أشهر إضافية",
+      "reasonLabel": "كيف انتهت علاقة العمل؟",
+      "reasons": { "termination": "أنهاها صاحب العمل (لا الفصل بسبب سوء السلوك)، أو انتهى العقد بانقضاء مدته", "resignation": "استقال الموظف" },
+      "amount": "المكافأة التقديرية",
+      "service": "مدة الخدمة المحتسبة (بالأشهر)",
+      "serviceValue": "{n}",
+      "capped": "بلغت المكافأة سقفها، وهو أجر سنتين بحسب القاعدة الإماراتية. ونطبّق السقف على الأجر الأساسي (افتراض منا).",
+      "notEligible": "لا تستحق مكافأة بحسب القاعدة الإماراتية إذا قلّت مدة الخدمة عن سنة.",
+      "notSupported": "مكافأة الموظف المستقيل تُحتسب بحسب سلّم مرتبط بمدة الخدمة. ولم يراجع محاسب هذا السلّم (المادة 85) بعد، لذلك لا تحتسبه الأداة. اسأل محاسبك أو راجع وزارة الموارد البشرية والتنمية الاجتماعية.",
+      "ruleRows": {
+        "AE1": "الإمارات: أيام من الأجر الأساسي عن كل سنة، أول خمس سنوات", "AE2": "الإمارات: أيام من الأجر الأساسي عن كل سنة، بعد الخمس", "AE3": "الإمارات: الحد الأدنى للخدمة", "AE4": "الإمارات: السقف",
+        "SA1": "السعودية: أول خمس سنوات", "SA2": "السعودية: بعد الخمس",
+        "values": { "AE1": "21 يومًا", "AE2": "30 يومًا", "AE3": "سنة واحدة", "AE4": "أجر سنتين", "SA1": "نصف شهر من الأجر عن كل سنة", "SA2": "شهر من الأجر عن كل سنة" },
+        "daily": "الإمارات: الأجر اليومي", "dailyValue": "الأجر الأساسي مقسومًا على 30", "partial": "السنوات الناقصة", "partialValue": "تُحتسب بنسبة الأشهر (افتراض منا)"
+      },
+      "notModelled": [
+        "السعودية: سلّم الاستقالة، والحالات التي تستحق فيها المكافأة كاملة عند الاستقالة.",
+        "السعودية: الفصل بسبب سوء السلوك، وقد لا تستحق فيه المكافأة. لا تعتمد هذه النتيجة لتلك الحالة.",
+        "السعودية: العقد المنتهي خلال فترة التجربة، ولا تستحق فيه مكافأة (المادة 54).",
+        "الحالات الخاصة بمواطني الإمارات، فهم يخضعون لقانون المعاشات بدلًا من هذه المكافأة.",
+        "الإجازات غير المدفوعة وغيرها من الفترات التي قد يستثنيها النظام من مدة الخدمة.",
+        "العمل الجزئي والعقود محددة المدة، وأي شروط في العقد أفضل من النظام.",
+        "مصر وقطر، وقواعد المناطق الحرة المختلفة عن القاعدة الاتحادية."
+      ],
+      "faq": [
+        { "q": "أي أجر أدخل؟", "a": "في الإمارات الأجر الأساسي بلا بدلات. وفي السعودية آخر أجر كما يُحدَّد لهذه المكافأة. وإن لم تكن متأكدًا من البنود المحتسبة فاسأل محاسبك." },
+        { "q": "لماذا لا تحتسب الأداة الاستقالة في السعودية؟", "a": "لأن سلّم الاستقالة (المادة 85) لم يراجعه محاسب بعد. نمتنع عن إظهار رقم لا نطمئن إليه." }
+      ]
+    },
+    "zakat": {
+      "metaTitle": "تقدير الزكاة لمنشأة في السعودية",
+      "metaDescription": "رقم تقريبي للزكاة بنسبة 2.5% (سنة هجرية) أو نحو 2.58% (سنة ميلادية) من وعاء مبسّط، مع حصة الملّاك السعوديين والخليجيين. تقدير وليس إقرارًا.",
+      "h1": "تقدير الزكاة",
+      "answer": "أدخل أهم أرقام الميزانية للسنة وحصة الملّاك السعوديين والخليجيين. تحصل على رقم تقريبي للزكاة بنسبة 2.5% للسنة الهجرية، أو نحو 2.58% للسنة الميلادية. هو رقم للتخطيط وليس إقرارًا.",
+      "equityLabel": "حقوق الملكية والمخصصات",
+      "equityHint": "حقوق الملكية في بداية السنة والمخصصات. لا تُدخل ربح هذه السنة هنا: أدخله في الخانة أدناه.",
+      "financingLabel": "التمويل طويل الأجل (يُحتسب فقط بمقدار الحسومات)",
+      "financingHint": "القروض وغيرها من التمويل طويل الأجل. لا يُضاف منه إلا ما لا يزيد على حسوماتك (المادتان 23 و25 من اللائحة). والقاعدة نفسها نسبة وتناسب، لذا قد يزيد هذا الرقم على ما تقضي به القاعدة إذا لم تُحسم أصولك غير المتداولة.",
+      "deductionsLabel": "الحسومات من الوعاء",
+      "deductionsHint": "صافي الأصول الثابتة وغيره مما تجيز القواعد حسمه، مجموعًا.",
+      "profitLabel": "صافي الربح المعدّل للسنة",
+      "profitHint": "أدخل 0 إذا كانت النتيجة خسارة.",
+      "shareLabel": "حصة الملّاك السعوديين والخليجيين (%)",
+      "shareHint": "حصة الملّاك الأجانب خارج هذا التقدير.",
+      "yearLabel": "طول السنة المحاسبية",
+      "years": { "hijri": "سنة هجرية (354 يومًا): 2.5%", "gregorian": "سنة ميلادية (365 يومًا): نحو 2.58%" },
+      "base": "الوعاء الزكوي التقديري",
+      "zakatable": "الوعاء العائد للملّاك السعوديين والخليجيين",
+      "zakat": "الزكاة التقديرية",
+      "floorApplied": "كان الوعاء سيقل عن صافي الربح المعدّل، فاعتمدنا صافي الربح المعدّل بدلًا منه. وقد تقرّر اللائحة رقمًا أقل في بعض الحالات (المادة 27(2))، ولا تحتسبه الأداة.",
+      "ruleRows": { "rate": "نسبة الزكاة", "rateValue": "2.5% للسنة الهجرية؛ و2.5% × 365/354 = 2.5777% للسنة الميلادية (لائحة الزكاة الصادرة عن ZATCA، المادة 15(2)). وتعطي السنة من 366 يومًا 2.5847% ولا تحتسبها الأداة.", "layout": "تركيب الوعاء", "layoutValue": "حقوق الملكية والتمويل المحدود بالحسومات والربح ناقص الحسومات، على ألا يقل عادةً عن صافي الربح المعدّل", "owners": "على من تنطبق", "ownersValue": "حصة الملّاك السعوديين والخليجيين" },
+      "notModelled": [
+        "القائمة التفصيلية لما يُضاف وما يُحسم: اللوائح مفصّلة وهذه الأداة تجمعها في بضع خانات.",
+        "الحد الأقصى للوعاء (المادة 28) والقواعد النسبية للالتزامات (المادة 25).",
+        "التوزيعات وتغيّرات رأس المال خلال السنة: تعتمد اللائحة أرصدة نهاية السنة (المادة 17).",
+        "السنوات الكبيسة والقصيرة والطويلة (تعطي السنة من 366 يومًا 2.5847%) والتقريب: قد تضرب ZATCA في النسبة المقرّبة 2.5777% (غير متحقَّق منه: لم يُؤكَّد من دليلها)، وتستخدم الأداة الكسر الدقيق، فقد تختلف النتائج قليلًا.",
+        "ما يلزم الملّاك الأجانب من ضرائب، وأي رسم آخر.",
+        "أي حالة غير منشأة في السعودية."
+      ],
+      "faq": [
+        { "q": "هل هذا ما سأدفعه؟", "a": "لا. يُظهر لك شكل الحساب لتخطط لسيولتك. أما الإقرار فيعدّه محاسبك من حساباتك الفعلية." },
+        { "q": "لماذا يوجد حد أدنى للوعاء؟", "a": "تُبقي القواعد الوعاء عادةً عند صافي الربح المعدّل أو فوقه، مع استثناء لا تحتسبه الأداة (المادة 27(2)). وتطبّق الأداة هذا الحد وتنبّهك حين تفعل." }
+      ]
+    },
+    "readiness": {
+      "metaTitle": "فحص الجاهزية للفوترة الإلكترونية في السعودية والإمارات ومصر وقطر",
+      "metaDescription": "اعرف مواعيد الفوترة الإلكترونية التي تخصّ منشأتك وقِس جاهزيتك، مع مصادر رسمية مؤرخة.",
+      "h1": "فحص الجاهزية للفوترة الإلكترونية",
+      "answer": "اختر الدولة، وأدخل إيراداتك حيث يتوقف الموعد عليها، وضع علامة على ما أنجزته. تحصل على المواعيد التي تخصّك ودرجة جاهزيتك.",
+      "countryLabel": "الدولة",
+      "countries": { "SA": "المملكة العربية السعودية", "AE": "الإمارات العربية المتحدة", "EG": "مصر", "QA": "قطر" },
+      "revenueLabel": { "SA": "أعلى إيراد سنوي خاضع لضريبة القيمة المضافة بين 2022 و2025 (ريال)", "AE": "الإيراد السنوي (درهم)" },
+      "revenueHint": "نستخدمه فقط لتحديد فئة موعدك.",
+      "checklistTitle": "ما أنجزته",
+      "items": {
+        "taxIds": "رقمي الضريبي وأرقام عملائي الرئيسيين الضريبية مسجّلة لديّ.",
+        "numbering": "فواتيري ذات أرقام فريدة متسلسلة وتاريخ إصدار.",
+        "structured": "برنامج الفوترة عندي يُخرج الفواتير ملفات منظّمة، لا ملفات PDF فقط.",
+        "provider": { "SA": "أعرف كيف سيتصل برنامجي بمنصة التكامل لدى ZATCA.", "AE": "اخترت مزوّد خدمة معتمدًا.", "EG": "منشأتي مسجّلة في منظومة الفاتورة الإلكترونية لدى مصلحة الضرائب المصرية." },
+        "testing": "أرسلت فواتير تجريبية في بيئة اختبار.",
+        "owner": "شخص واحد مسؤول عن الفوترة الإلكترونية ويتابع إشعارات الجهة المختصة."
+      },
+      "scoreLabel": "الجاهزية",
+      "scoreValue": "أنجزت {done} من {total} ({percent}%)",
+      "bands": { "early": "في البداية: ابدأ بأول البنود التي لم تؤشّر عليها.", "partway": "في منتصف الطريق: أمّنت الأساسيات، فأكمل الباقي قبل موعدك.", "ready": "جاهز: واصل الاختبار وتابع الإشعارات." },
+      "datesTitle": "المواعيد التي تخصّك",
+      "kinds": { "integrate": "الربط مع ZATCA في موعد أقصاه", "appoint": "تعيين مزوّد خدمة معتمد في موعد أقصاه", "implement": "التطبيق في موعد أقصاه", "inForce": "سارٍ منذ" },
+      "states": { "passed": "انقضى الموعد. الأيام منذ انقضائه: {n}", "upcoming": "الأيام المتبقية: {n}", "today": "الموعد اليوم" },
+      "needRevenue": "أدخل إيراداتك لتظهر مواعيدك.",
+      "applicability": {
+        "in_force": "تفرض مصر الفاتورة الإلكترونية على سلع المكلفين وخدماتهم، وقد حلّ الموعد.",
+        "none_published": "لم نجد في قطر إلزامًا ساريًا بالفوترة الإلكترونية. وأُفيد بأن مجلس الوزراء أقرّ في مايو 2026 مشروع قانون للفوترة الإلكترونية، ولم يصدر بعد (غير متحقق منه: مصادر ثانوية). تحقّق مجددًا قبل أن تعتمد على هذا.",
+        "earlier_waves": "الإيرادات التي تزيد على 375,000 ريال في 2022 أو 2023 أو 2024 تضع المنشأة في الموجة 24 (30 يونيو 2026) أو في موجة أسبق، وقد انقضت مواعيدها. وإن تجاوزت إيراداتك 375,000 ريال لأول مرة في 2025 فتنطبق الموجة 25: الربط في موعد أقصاه 1 فبراير 2027. راجع وضعك في بوابة الهيئة الآن.",
+        "band_not_listed": "لا تشمل أي موجة إيرادات تبلغ 187,500 ريال أو أقل بحسب الإشعارات التي قرأناها. والمرحلة الأولى (الإصدار) سارية على جميع المكلفين منذ 4 ديسمبر 2021. وتُخطر الهيئة كل منشأة بموجتها."
+      },
+      "noteSA": "تُخطر الهيئة كل منشأة. إن كنت في موجة انقضى موعدها فراجع وضعك في بوابة الهيئة الآن.",
+      "noteAE": "يشمل النظام الإماراتي فواتير التعامل بين الشركات وبين الشركات والجهات الحكومية، مع استثناءات.",
+      "todayNote": "نحسب الأيام من تاريخ اليوم على جهازك.",
+      "ruleRows": {
+        "SA1": "السعودية، إيراد يزيد على 375,000 ريال بين 2022 و2024", "SA2": "السعودية، إيراد يزيد على 187,500 ريال بين 2022 و2025", "AE1": "الإمارات، إيراد 50 مليون درهم أو أكثر", "AE2": "الإمارات، إيراد أقل من 50 مليون درهم", "EG": "مصر", "QA": "قطر",
+        "values": { "SA1": "الربط في موعد أقصاه 30 يونيو 2026", "SA2": "الربط في موعد أقصاه 1 فبراير 2027", "AE1": "التعيين في موعد أقصاه 30 أكتوبر 2026 والتطبيق من 1 يناير 2027", "AE2": "التعيين في موعد أقصاه 31 مارس 2027 والتطبيق من 1 يوليو 2027", "EG": "سارٍ منذ 15 ديسمبر 2022", "QA": "لا إلزام ساريًا؛ أُفيد بمشروع قانون (غير متحقق منه)" }
+      },
+      "notModelled": [
+        "هل تُستثنى منشأتك أو فواتيرك من المنظومة.",
+        "الموجات التي تلي المواعيد أعلاه: تنشر الجهات موجات جديدة ولا نخمّنها.",
+        "قائمة التحقق أداة للتخطيط، وليست اختبار امتثال ولا شهادة."
+      ],
+      "faq": [
+        { "q": "هل تعني الدرجة العالية أنني ملتزم؟", "a": "لا. هي تعدّ خطوات التحضير التي أشّرت عليها. أما الالتزام فتقرّره الجهة المختصة بحسب نظام بلدك." },
+        { "q": "لماذا لا توجد مواعيد لقطر؟", "a": "لم نجد في قطر إلزامًا ساريًا بالفوترة الإلكترونية، ومشروع قانون أُفيد بإقراره في مايو 2026 لم يصدر بعد. سنضيف المواعيد حين تنشرها الجهة المختصة." }
+      ]
+    },
+    "integrations": {
+      "metaTitle": "التكاملات: المدفوعات والشحن والمتاجر وواتساب والبريد وغيرها",
+      "metaDescription": "فئات الأدوات التي تربطها Seshna بعملك، وما تفعله كل فئة وما يعتمده شخص. لا نذكر مزوّدًا بالاسم قبل تحديد محوّله.",
+      "h1": "التكاملات",
+      "answer": "تربط Seshna الأدوات التي تستخدمها بدفاترك. تُعدّ Sesh القيود مسودات ويعتمدها شخص. فيما يلي فئات التكامل وحالة كل منها.",
+      "statusNote": "لا يوجد تكامل يعمل للعملاء حتى الآن. ولا نسمّي مزوّد دفع أو متجر أو شحن أو بنك أو بريد إلكتروني إلا بعد تحديد محوّله ومراجعة كيف يجوز استخدام اسمه وشعاره. ولا يُذكر واتساب وExcel إلا بوصفهما قناة وصيغة ملفات تستخدمهما أصلًا.",
+      "directoryTitle": "فئات التكامل",
+      "jump": "انتقل إلى فئة",
+      "statusLabel": "الحالة",
+      "statuses": { "inBuild": "قيد البناء", "planned": "مخطَّط له" },
+      "connectsLabel": "ما الذي يربطه",
+      "controlLabel": "ما تُعدّه Sesh وما يعتمده شخص",
+      "families": [
+        { "id": "spreadsheets", "icon": "reports", "status": "inBuild", "title": "جداول البيانات وملفات CSV", "connects": "ملفات Excel وCSV التي تحتفظ بها أصلًا: العملاء والأصناف والأرصدة الافتتاحية والحركات.", "control": "تطابق Sesh الأعمدة وتُعدّ السجلات مسودات. ولا يُكتب شيء قبل أن يؤكد شخص المعاينة." },
+        { "id": "whatsapp", "icon": "inbox", "status": "inBuild", "title": "واتساب والبريد المُحوَّل", "connects": "الرسائل والمرفقات التي تحوّلها إلى Seshna، مثل فواتير الموردين والإيصالات.", "control": "تعامل Sesh المحتوى بوصفه بيانات وليس تعليمات، وتُعدّ منه مستندًا. ويعتمده شخص قبل ترحيله." },
+        { "id": "payments", "icon": "payments", "status": "planned", "title": "بوابات الدفع", "connects": "مدفوعات البطاقات والمحافظ والتسويات والمبالغ المستردة من البوابات التي تستخدمها.", "control": "تُعدّ Sesh القيود المطابقة مسودات. ويعتمد شخص التسويات قبل ترحيلها." },
+        { "id": "stores", "icon": "storefront", "status": "planned", "title": "المتاجر الإلكترونية", "connects": "الطلبات والعملاء والمخزون من متجرك الإلكتروني.", "control": "تُعدّ Sesh مستندات البيع من الطلبات. ويعتمدها شخص قبل أن تصل إلى دفتر الأستاذ." },
+        { "id": "couriers", "icon": "inventory", "status": "planned", "title": "شركات الشحن ومجمّعو الشحن", "connects": "الشحنات والتتبّع ومبالغ الدفع عند الاستلام.", "control": "تُعدّ Sesh قيود التسليم والتحصيل مسودات. ويعتمد شخص مطابقة الدفع عند الاستلام." },
+        { "id": "banks", "icon": "banking", "status": "planned", "title": "كشوف الحسابات البنكية", "connects": "ملفات الكشوف الواردة من بنوكك.", "control": "تقترح Sesh مطابقات مع الفواتير المفتوحة. ويعتمد شخص كل تسوية." },
+        { "id": "email", "icon": "email", "status": "planned", "title": "مزوّدو البريد الإلكتروني", "connects": "إرسال الحملات والفواتير من نطاقك الخاص.", "control": "تُعدّ Sesh الرسالة مسودة. ويعتمدها شخص قبل أن يُرسَل أي شيء." },
+        { "id": "pos", "icon": "pos", "status": "planned", "title": "أنظمة نقاط البيع", "connects": "مبيعات اليوم وأنواع الدفع والمرتجعات من محالّك.", "control": "تُعدّ Sesh قيود مبيعات اليوم مسودات. ويعتمد شخص إقفال نهاية اليوم." },
+        { "id": "government", "icon": "tax", "status": "planned", "title": "ملفات الجهات الضريبية", "connects": "ملفات الفوترة الإلكترونية والأجور المطلوبة لدى الجهات في كل سوق.", "control": "يبني الكود الملفات. ويعتمدها شخص قبل أن يُقدَّم أي شيء." }
+      ],
+      "requestTitle": "تحتاج تكاملًا غير موجود هنا؟",
+      "requestBody": "أخبرنا بالنظام الذي تستخدمه. وأي حاجة لا تغطيها الفئات المذكورة تصبح مرشّحة لتكامل يُبنى مرة واحدة للجميع.",
+      "requestCta": "أخبرنا بما تستخدمه",
+      "faq": [
+        { "q": "لماذا لا تُذكر أسماء المزوّدين؟", "a": "لا نسمّي مزوّدًا إلا بعد تحديد محوّله، ونتحقق من كيفية جواز استخدام أسماء المزوّدين وشعاراتهم. وإلى ذلك الحين نعرض الفئات." },
+        { "q": "هل يستطيع تكامل أن يرحّل إلى دفاتري من تلقاء نفسه؟", "a": "لا. تُدخل التكاملات البيانات أو تُخرج المستندات مسودات. ويعتمد شخص قبل أي ترحيل أو إرسال." }
+      ]
+    }
+  }
+}

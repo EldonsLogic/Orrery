@@ -1,0 +1,12 @@
+{
+  "ok": false,
+  "auditId": "aud_fixture0003",
+  "error": {
+    "code": "reconcile_required",
+    "retryable": false,
+    "messageKey": "bo.error.reconcile_required",
+    "details": {
+      "operationId": "bop_fixture0001"
+    }
+  }
+}

@@ -13,7 +13,7 @@ Rules (all by value, never by text):
   identifier number is not caught here; identifiers have their own checks.
 - Slash dates read as d/m/y (the phase-1 markets); a day and month with no year match any year, so a year swap
   there is not caught. Signs: an answer's minus needs a grounded negative; a plain figure matches either sign.
-  Suffixes k, thousand, million, ألف, مليون multiply; a bare m multiplies only next to an ISO currency code (SAR 2m, 2m SAR), so "2 m wide" stays 2. A glued ISO currency code (SAR9) is not an identifier.
+  Suffixes k, thousand, million, ألف, مليون multiply; a bare m multiplies only inside an explicit amount on one line: next to a three-capital-letter currency code or after $, £ or € ($2m, SAR 2m, 2m CAD), so "2 m wide" stays 2. A glued ISO currency code (SAR9) is not an identifier.
 - Not covered: numbers spelled in words, Hijri dates, minor-unit integers (tool results must carry display values),
   scientific notation and European 1.250 (read as 1.25).
   Sums, differences and roundings of grounded figures are ungrounded on purpose: arithmetic belongs to code.
@@ -110,10 +110,12 @@ def _dates(text):
 
 
 def _money_context(text, m):
-    """True when a bare 'm' suffix sits next to an ISO currency code (SAR 2m, 2m SAR)."""
-    after = re.match(r"\s*([A-Za-z]{3})(?![A-Za-z])", text[m.end():])
-    before = re.search(r"(?<![A-Za-z])([A-Za-z]{3})\s*$", text[:m.start()])
-    return any(x and x.group(1).upper() in _CURRENCY for x in (after, before))
+    """True when a bare 'm' suffix sits in an explicit amount on the same line: a currency symbol before the
+    number ($2m) or a three-capital-letter currency code next to it (SAR 2m, 2m CAD)."""
+    after = re.match(r"[ \t]*([A-Z]{3})(?![A-Za-z])", text[m.end():])
+    before = re.search(r"(?<![A-Za-z])([A-Z]{3})[ \t]*$", text[:m.start()])
+    symbol = re.search(r"[$£€][ \t]*$", text[:m.start()])
+    return bool(after or before or symbol)
 
 
 def _numbers(text):

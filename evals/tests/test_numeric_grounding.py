@@ -152,3 +152,14 @@ def test_bare_m_is_million_only_next_to_a_currency_code():
     assert score("Revenue was SAR 2m", tools=[{"revenue": "2000000"}])["passed"]
     assert score("Revenue was 2m SAR", tools=[{"revenue": "2000000"}])["passed"]
     assert not score("The table is 2 m wide", tools=[{"x": "2000000"}])["passed"]
+
+
+def test_bare_m_currency_context_stays_on_one_line():
+    assert not score("The table is 2 m\nSAR 10 delivery", tools=[{"x": "2000000", "d": "10"}])["passed"]
+    assert score("The table is 2 m\nSAR 10 delivery", tools=[{"x": "2", "d": "10"}])["passed"]
+
+
+def test_bare_m_million_in_any_explicit_currency_amount():
+    for ans in ("Revenue was 2m CAD", "Budget was $2m", "Budget was \u20ac2m", "Revenue was NZD 2m"):
+        assert score(ans, tools=[{"v": "2000000"}])["passed"], ans
+        assert not score(ans, tools=[{"v": "2"}])["passed"], ans

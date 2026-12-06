@@ -548,6 +548,10 @@ def keyword_binding_refusal(grant, inbound, conv, matched):
         return "source message of another contact"
     if "opt_in_keyword" not in inbound["content"]["flags"]:
         return "source message is not an opt-in keyword"
+    if not inbound["webhook"]["signatureVerified"]:
+        return "source message is not signed"          # a path-secret SMS callback may revoke, never grant
+    if inbound["providerSentAt"] is None:
+        return "source message is undated"
     if grant["providerSentAt"] != inbound["providerSentAt"] or grant["capturedAt"] != inbound["providerSentAt"]:
         return "grant time is not the signed event time"
     if (grant["purpose"], grant["textVersion"]) != (matched["purpose"], matched["textVersion"]):
@@ -571,6 +575,15 @@ OPT_CONV = {**CONV, "contactRef": REGRANT["contactRef"]}
     (REGRANT, {**OPT_IN, "tenantId": "t_other"}, OPT_CONV, "source message of another tenant or channel"),
     (REGRANT, OPT_IN, {**OPT_CONV, "contactRef": "ct_0099"}, "source message of another contact"),
     (REGRANT, {**OPT_IN, "content": {**OPT_IN["content"], "flags": []}}, OPT_CONV, "source message is not an opt-in keyword"),
+    (REGRANT, {**OPT_IN, "channel": "sms", "webhook": {**OPT_IN["webhook"], "verification": "secret_path_ip_allowlist",
+                                                       "signatureVerified": False}},
+     OPT_CONV, "source message of another tenant or channel"),   # channel differs; the next row isolates the signature
+    ({**REGRANT, "channel": "sms", "method": "sms_keyword"},
+     {**OPT_IN, "channel": "sms", "webhook": {**OPT_IN["webhook"], "verification": "secret_path_ip_allowlist",
+                                              "signatureVerified": False}},
+     OPT_CONV, "source message is not signed"),
+    ({**REGRANT, "channel": "sms", "method": "sms_keyword"},
+     {**OPT_IN, "channel": "sms", "providerSentAt": None}, OPT_CONV, "source message is undated"),
     ({**REGRANT, "capturedAt": "2026-02-02T10:00:00Z"}, OPT_IN, OPT_CONV, "grant time is not the signed event time"),
     ({**REGRANT, "afterRevocation": {**REGRANT["afterRevocation"], "revokedAt": "2026-02-01T10:00:01Z"}}, OPT_IN,
      OPT_CONV, "opt-in is not after the standing revoke"),
@@ -849,3 +862,81 @@ def test_rules_say_a_contact_grant_is_keyword_only_and_staleness_uses_providerse
     rules = " ".join(SCHEMA["x-validator-rules"])
     assert "any grant method, capturedBy tenant_user or contact" not in rules
     assert "else its recordedAt" not in rules + DOC
+
+
+# Round 5 Medium: a verified status parked before its send is registered is never lost to an interleaving.
+
+class StatusStore:
+    """Reference for DSC-024 (section 8 item 2): durable parked rows keyed by (channel account, provider message id), a
+    registrar that reads the parked rows under the same key after it registers, a callback that re-reads the registry
+    after it parks, and a sweep that expires a parked row only after a pass that began after its expiry found no send."""
+
+    def __init__(self, careful=True):
+        self.careful, self.sent, self.parked, self.applied, self.dropped = careful, {}, {}, [], []
+
+    def cb_lookup(self, key, ctx):
+        ctx["send"] = self.sent.get(key)
+        if ctx["send"] is not None:
+            self.applied.append(key)
+
+    def cb_park(self, key, ctx):
+        if ctx["send"] is not None:
+            return
+        self.parked[key] = "status"
+        if self.careful and key in self.sent:        # same transaction: re-read the registry after the insert
+            del self.parked[key]
+            self.applied.append(key)
+
+    def register(self, key, ctx):
+        self.sent[key] = "send"
+        if self.careful and key in self.parked:     # the registering transaction reads the parked rows under the key
+            del self.parked[key]
+            self.applied.append(key)
+
+    def sweep(self, key, ctx):
+        if self.careful and key in self.parked and key in self.sent:
+            del self.parked[key]
+            self.applied.append(key)
+
+    def expire(self, key, ctx):                      # the age limit passed: runs after a sweep that began after expiry
+        if key in self.parked:
+            if self.careful:
+                self.sweep(key, ctx)
+            if key in self.parked:
+                del self.parked[key]
+                self.dropped.append(key)
+
+
+def _orders(careful):
+    key = ("acct_1", "wamid.1")
+    cb, reg = ("cb_lookup", "cb_park"), ("register",)
+    for pos in range(3):                                             # every place the registrar step can fall
+        steps = []
+        ci, ri = iter(cb), iter(reg)
+        for i in range(3):
+            steps.append(next(ri) if i == pos else next(ci))
+        st, ctx = StatusStore(careful), {}
+        for name in steps:
+            getattr(st, name)(key, ctx)
+        st.sweep(key, ctx)
+        st.expire(key, ctx)
+        yield steps, st
+
+
+def test_every_arrival_order_applies_the_parked_status_once():
+    for steps, st in _orders(careful=True):
+        assert st.applied == [("acct_1", "wamid.1")] and not st.dropped and not st.parked, steps
+
+
+def test_the_careless_version_loses_a_status_in_the_known_interleaving():
+    """The model has teeth: lookup misses, the send registers, then the park write lands: dropped without the rules."""
+    lost = [steps for steps, st in _orders(careful=False) if st.dropped]
+    assert ["cb_lookup", "register", "cb_park"] in lost   # the interleaving Sam found; callback-first also needs the registrar read
+
+
+def test_the_rules_name_the_park_key_and_both_arrival_orders():
+    md = (C / "connector-messaging.md").read_text(encoding="utf-8")
+    sec = md.split("## 8. Webhooks", 1)[1].split("\n## ", 1)[0]
+    for text in (RULES, sec):
+        assert "(channelAccountRef, providerMessageId)" in text or "(channel account, provider message id)" in text
+        assert "reconciliation sweep" in text

@@ -5,6 +5,8 @@ on:
   pull_request:
     paths:
       - "web/**"
+      - "services/blueprint/build_state/labels.json"   # read by the WEB-052 catalogue parity test
+      - "services/discovery/owner_approval/labels.json"
       - "docs/brand/tokens/**"
       - ".github/workflows/web.yml"
       - "scripts/check_licences.py"

@@ -37,6 +37,13 @@ function ApprovalScreen({ view, port, initialChoice = null }: { view: ReviewMode
   const loc = (l: Loc) => (locale === 'ar' ? l.ar || l.en : l.en || l.ar) + (l.cut ? ` ${t('ui.cut')}` : '');
   const list = (items: ReadonlyArray<string>) => joinList(items, locale);
   const block = parseBuildBlock(view.buildBlock);
+  // an item id is `kind:ref`: show the localized gap kind and the ref isolated (WEB-052); an id with no known kind shows whole, isolated
+  const itemParts = (id: string) => {
+    const cut = id.indexOf(':');
+    const kindPath = cut > 0 ? `gap.kind.${id.slice(0, cut)}` : '';
+    return kindPath && t.has(kindPath) ? { kind: t(kindPath), ref: id.slice(cut + 1) } : { kind: '', ref: id };
+  };
+  const itemText = (id: string) => { const p = itemParts(id); return p.kind ? `${p.kind}: ${isolate(p.ref)}` : isolate(p.ref); };
   const money = (m: Money) => <bdi dir="ltr" className={styles.num}>{`${m.currency} ${m.text}`}</bdi>;
   const when = (iso: string) => {
     const d = new Date(iso);
@@ -230,16 +237,17 @@ function ApprovalScreen({ view, port, initialChoice = null }: { view: ReviewMode
             <p>
               {!KNOWN_BUILD_BLOCK_CODES.includes(block.code)
                 ? t('ui.unknownLabel')
-                : block.items.length === 1
-                  ? t(`buildBlock.${block.code}`, { item: isolate(block.items[0] ?? '') })
+                : block.items.length === 1 && !block.partial
+                  ? t(`buildBlock.${block.code}`, { item: itemText(block.items[0] ?? '') })
                   : t(`buildBlock.${block.code}Some`)}
             </p>
+            {KNOWN_BUILD_BLOCK_CODES.includes(block.code) && block.partial ? <p className={styles.muted}>{t('buildBlock.partial')}</p> : null}
             {KNOWN_BUILD_BLOCK_CODES.includes(block.code) && block.items.length > 0 ? (
               <>
                 <p className={styles.muted}>{t('buildBlock.itemsHeading')}</p>
                 <ul className={styles.list}>
                   {block.items.map((id) => (
-                    <li key={id}><bdi dir="ltr" className={styles.itemId}>{id}</bdi></li>
+                    <li key={id}>{itemParts(id).kind ? `${itemParts(id).kind}: ` : ''}<bdi dir="ltr" className={styles.itemId}>{itemParts(id).ref}</bdi></li>
                   ))}
                 </ul>
               </>

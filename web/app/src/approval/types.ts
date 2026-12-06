@@ -42,7 +42,7 @@ export type ReviewModel = {
   canDecide: boolean; blockers: ReadonlyArray<{ key: string; labelKey: string }>; noteLimit: number;
   stepUpNoticeKey: string; evidenceNoticeKey: string; commitNoticeKey: string;
   /** WEB-052: set when the Blueprint build state refused going live (BPL-074, BS-018); `items` are validated identifiers, never content. */
-  buildBlock?: { code: string; items: ReadonlyArray<string> };
+  buildBlock?: { code: string; items: ReadonlyArray<string>; /** true when the named items are not the whole list (BS-018 `blocks_production_partial`, or ids dropped here) */ partial?: boolean };
   history: ReadonlyArray<{ seq: number; decision: string; decisionKey: string; reasonKey: string; note: string; at: number | string; stale: boolean }>;
 };
 

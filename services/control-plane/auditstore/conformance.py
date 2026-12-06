@@ -353,6 +353,16 @@ class AuditStoreConformance:
                                             event_hash("t-a", last.seq + 1, last.event_hash, body)))
         self._refused_everywhere(store)
 
+    def test_a_malformed_anchor_fails_closed(self):
+        # The anchor is written below the port; a wrong type must be refused, not equal an int by Python's rules.
+        for bad_count in (1.0, True, "1", None):
+            store, tamper = self._filled(n=1)
+            tamper.set_anchor("t-a", bad_count, store.read("t-a")[-1].event_hash)
+            self._refused_everywhere(store)
+        store, tamper = self._filled(n=1)
+        tamper.set_anchor("t-a", 1, "not-a-hash")
+        self._refused_everywhere(store)
+
     def test_anchor_deleted_with_rows_present_fails(self):
         store, tamper = self._filled()
         tamper.drop_anchor("t-a")
@@ -364,7 +374,6 @@ class AuditStoreConformance:
         self._refused_everywhere(store)
 
     def test_deeply_nested_stored_body_fails_as_integrity_error(self):
-        store, tamper = self._filled()
         for body in (DEEP_BODY, TOO_DEEP_OBJECT):
             store, tamper = self._filled()
             self._replace_last_body(store, tamper, body)

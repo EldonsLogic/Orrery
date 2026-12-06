@@ -170,6 +170,9 @@ def verify_chain(tenant_id: str, events: Sequence[AuditEvent], head: Optional[tu
         if not body_ok or event_hash(tenant_id, ev.seq, ev.prev_hash, ev.payload_json) != ev.event_hash:
             raise AuditIntegrityError(f"content does not match its hash at seq {expected_seq}")
         prev = ev.event_hash
+    if head is not None and not (type(head) is tuple and len(head) == 2 and type(head[0]) is int
+                                 and isinstance(head[1], str) and _HASH_RE.fullmatch(head[1])):
+        raise AuditIntegrityError("the recorded head is malformed")  # the anchor is stored below the port: untrusted too
     count, head_hash = head if head is not None else (0, GENESIS_HASH)
     if len(events) != count or prev != head_hash:
         raise AuditIntegrityError("chain does not reach the recorded head")

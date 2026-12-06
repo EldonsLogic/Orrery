@@ -600,6 +600,7 @@ def test_released_reservation_resize_and_manual_allocation_are_documented():
     assert "a reservation released by `payment.refund_failed` (which raises the cap)" in md
     assert "a cap of zero voids it and no replacement is made" in md
     assert "so the freed amount is never left unallocated by a draft that was capped while the reservation held it" in md
+    assert "every post, reservation and release runs under the same payment lock" in md
     assert "is not re-sized by code" in md and "a released reservation returns its amount to the unallocated balance" in md
 
 

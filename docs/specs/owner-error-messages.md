@@ -28,7 +28,7 @@ It covers copy and rules. It adds no code and changes no contract. Where a class
 
 ## 3. Message catalogue
 
-Key pattern: `errors.owner.<class_id>`; classes that map to an ADR-0036 entry reuse `errors.domain.<id>`. Placeholders: `{field}` field label, `{record}` record label, `{role}` role label, `{minutes}` whole minutes, `{channel}` channel name (for example WhatsApp), `{person}` contact name, `{period}` period label, `{limit}` limit label, `{action}` the verb phrase for what was asked, `{approver_role}` the role that can do it, `{record_kind}` and `{value}` the kind and number the owner typed, `{item}` `{warehouse}` `{shortfall_qty}` `{currency}` `{date}` `{changed}` `{reset_date}` as in the catalogue, `{reference}` the support reference.
+Key pattern: `errors.owner.<class_id>` for chat-level classes, which belong to the chat error table (`services/operate/chat/errors.py`) and not to the Tool API catalogue; only classes that map to an ADR-0036 Tool API domain error reuse `errors.domain.<id>`, and those entries stay in that catalogue. Placeholders: `{field}` field label, `{record}` record label, `{role}` role label, `{minutes}` whole minutes, `{channel}` channel name (for example WhatsApp), `{person}` contact name, `{period}` period label, `{limit}` limit label, `{action}` the verb phrase for what was asked, `{approver_role}` the role that can do it, `{record_kind}` and `{value}` the kind and number the owner typed, `{item}` `{warehouse}` `{shortfall_qty}` `{currency}` `{date}` `{changed}` `{reset_date}` as in the catalogue, `{reference}` the support reference.
 
 ### E1. Not allowed for your role
 - Key: `errors.domain.metric_permission_denied` (reads) and `errors.owner.role_not_allowed` (actions)
@@ -38,19 +38,28 @@ Key pattern: `errors.owner.<class_id>`; classes that map to an ADR-0036 entry re
 - Reason code (log only): `permission_denied`, `metric_permission_denied`
 - Note: `{approver_role}` is a role the user is allowed to know exists. If naming it would leak, the message uses "the company owner".
 
-### E2. Needs a second approver
+### E2. Ready for your review
+- Key: `errors.owner.review_needed`
+- When: the runtime parked an R2 call, or a tainted R1 call, for the user to confirm (`approval_required` status; the user confirms, ADR-0043 rule 3). A human who submits an agent's draft becomes its initiator (action-policy-table).
+- English: "{record} is ready for your review. Open it, check the details, and confirm it when you are happy."
+- Arabic: "{record} جاهز لمراجعتك. افتحه وراجع التفاصيل ثم أكّده عندما تكون راضياً عنه."
+- Next step: open the record and confirm. Conditional: needs the approval inbox (OPR-007, todo); until it exists the step is to open the record from the chat.
+- Reason code (log only): `approval_required`
+
+### E2a. Needs a second approver
 - Key: `errors.owner.second_approver_needed`
+- When: chosen from the policy result (`SOD-DIFF`), never from `approval_required` alone.
 - English: "{record} is ready, but it needs a second person to approve it. Ask {approver_role} to open it and approve. Someone other than you must approve it."
 - Arabic: "{record} جاهز، لكنه يحتاج إلى موافقة شخص ثانٍ. اطلب من {approver_role} فتحه والموافقة عليه. يجب أن توافق عليه جهة غير مقدّم الطلب."
-- Next step: ask the named second person; the chat offers to send them the request. Where the sole-owner fallback applies (action-policy-table, Q-41: R1 to R3 rows, no other person holds the role), the chat instead tells the owner the approval will be recorded as self-approved and asks for step-up; this message is for every other case.
-- Reason code (log only): `approval_required`, `SOD-DIFF`
+- Next step: ask the named second person; conditional: the chat offers to send them the request once OPR-007 (todo) exists. Where the sole-owner fallback applies (action-policy-table, Q-41: R1 to R3 rows, no other person holds the role), the chat instead tells the owner the approval will be recorded as self-approved and asks for step-up; this message is for every other case.
+- Reason code (log only): `SOD-DIFF`
 
 ### E2b. No second person is available
 - Key: `errors.owner.no_second_approver`
 - English: "{record} needs a second person to approve it, and no one else in your company has that role yet. Add a person with the role {role}, then ask again."
 - Arabic: "{record} يحتاج إلى موافقة شخص ثانٍ، ولا يوجد في شركتك شخص آخر بهذا الدور حالياً. أضف شخصاً بدور {role} ثم أعد الطلب."
 - Next step: add a person with that role. Applies where the sole-owner fallback does not: R4 rows, or an initiator who is not the sole owner (action-policy-table, Q-41).
-- Reason code (log only): `no_eligible_approver`
+- Reason code (log only): `no_eligible_approver` (proposed: no producer in the repo yet)
 
 ### E2c. The record changed after approval was requested
 - Key: `errors.domain.stale_approval_state`
@@ -70,7 +79,7 @@ Key pattern: `errors.owner.<class_id>`; classes that map to an ADR-0036 entry re
 - Key: `errors.owner.record_not_found`
 - English: "I could not find {record_kind} {value}. Check the number for typing mistakes, or tell me the customer or date and I will search."
 - Arabic: "لم أجد {record_kind} رقم {value}. تحقق من الرقم، أو أخبرني باسم العميل أو التاريخ وسأبحث عنه."
-- Next step: correct the number or give another detail.
+- Next step: correct the number or give another detail. Conditional: "I will search" holds only once a chat search path exists; until then the message ends at checking the number.
 - Reason code (log only): `not_found`
 - Note: the same message is used when the record exists but the user may not read it, so the refusal never confirms existence.
 
@@ -83,17 +92,17 @@ Key pattern: `errors.owner.<class_id>`; classes that map to an ADR-0036 entry re
 
 ### E5. Channel opted out
 - Key: `errors.owner.contact_opted_out`
-- English: "{person} has opted out of messages on {channel}, so I did not send it. You can contact {person} another way, or ask them to opt in again."
-- Arabic: "تم إلغاء استلام الرسائل عبر {channel} لدى {person}، لذلك لم أرسل الرسالة. يمكنك التواصل مع {person} بطريقة أخرى، أو طلب الاشتراك من جديد."
-- Next step: use another channel, or ask the contact to opt in. The chat never offers to override the opt-out.
-- Reason code (log only): `consent_opted_out`, `consent_stop`
+- English: "{person} has opted out of messages on {channel}, so I did not send it. You can contact {person} another way."
+- Arabic: "تم إلغاء استلام الرسائل عبر {channel} لدى {person}، لذلك لم أرسل الرسالة. يمكنك التواصل مع {person} بطريقة أخرى."
+- Next step: use another channel. The chat never offers to override the opt-out and does not suggest asking the contact to opt in again: whether that is allowed under WhatsApp rules and the markets' data-protection laws is UNVERIFIED, routed to SEC-033 and the LEG-023 counsel pack before any such wording ships.
+- Reason code (log only): `consent_opted_out`, `consent_stop` (both proposed: no producer in the repo yet)
 
 ### E5b. Channel not ready to send
 - Key: `errors.owner.channel_not_ready`
 - English: "I cannot send on {channel} yet because it is not connected or the template is not approved. Open Settings, Channels, and finish the setup."
 - Arabic: "لا أستطيع الإرسال عبر {channel} حالياً لأن القناة غير موصولة أو لأن القالب غير معتمد. افتح الإعدادات ثم القنوات وأكمل الإعداد."
 - Next step: finish channel setup.
-- Reason code (log only): `channel_unavailable`, `template_not_approved`
+- Reason code (log only): `channel_unavailable`, `template_not_approved` (both proposed: no producer in the repo yet)
 
 ### E6. Service busy
 - Key: `errors.chat_rate_limited` (existing; waits in minutes) and `errors.owner.service_busy` (fallback with no wait time)
@@ -111,44 +120,60 @@ Key pattern: `errors.owner.<class_id>`; classes that map to an ADR-0036 entry re
 - Reason code (log only): `chat_run_in_progress`
 
 ### E7. Limit reached
-- Key: `errors.owner.limit_reached`, `errors.owner.budget_reached`, `errors.domain.credit_limit_exceeded`, `errors.domain.insufficient_stock`, `errors.domain.negative_valuation_blocked`
+- Key: `errors.owner.limit_reached`, `errors.owner.budget_reached` (tenant-period AI allowance only), `errors.domain.credit_limit_exceeded`, `errors.domain.insufficient_stock`, `errors.domain.negative_valuation_blocked`
 - English (plan or usage limit): "Your company has reached its {limit} for this month. Ask {approver_role} to raise it, or wait until it resets on {reset_date}." Credit: "{person} is over the credit limit, so {record} was not posted. Ask {approver_role} to approve it or record a payment first." Stock: "There is not enough {item} in {warehouse}. Short by {shortfall_qty}. Receive more stock or choose another warehouse." Negative value: "This would make the stock value of {item} negative, so it was stopped. Check the quantity and the cost."
 - Arabic (plan or usage limit): "وصلت شركتك إلى {limit} لهذا الشهر. اطلب من {approver_role} رفعه، أو انتظر حتى يُعاد ضبطه في {reset_date}." الائتمان: "{person} تجاوز حد الائتمان، لذلك لم يُسجَّل {record}. اطلب من {approver_role} الموافقة أو سجّل دفعة أولاً." المخزون: "الكمية المتوفرة من {item} في {warehouse} غير كافية، والنقص {shortfall_qty}. استلم كمية إضافية أو اختر مستودعاً آخر." القيمة السالبة: "هذا سيجعل قيمة مخزون {item} سالبة، لذلك تم إيقافه. راجع الكمية والتكلفة."
-- Budget (`budget_exceeded`): English "Your company has used this period's AI allowance, so I cannot continue. Ask {approver_role} to raise it, or wait until {reset_date}." Arabic "استهلكت شركتك حصة الذكاء الاصطناعي لهذه الفترة، لذلك لا أستطيع المتابعة. اطلب من {approver_role} رفعها، أو انتظر حتى {reset_date}."
+- Tenant-period AI allowance (proposed reason `tenant_budget_exhausted`, to be emitted by PLT-021, a partner row, todo; accept or refuse when the catalogue row is drafted): English "Your company has used this period's AI allowance, so I cannot continue. Ask {approver_role} to raise it, or wait until {reset_date}." Arabic "استهلكت شركتك حصة الذكاء الاصطناعي لهذه الفترة، لذلك لا أستطيع المتابعة. اطلب من {approver_role} رفعها، أو انتظر حتى {reset_date}." This text is used only for a tenant-period budget. The runtime's `budget_exceeded` is a per-run stop code and maps to E10, never here.
 - Next step: raise the limit, free capacity or change the request.
-- Reason code (log only): `limit_reached`, `credit_limit_exceeded`, `insufficient_stock`, `negative_valuation_blocked`, `budget_exceeded`
+- Reason code (log only): `limit_reached`, `credit_limit_exceeded`, `insufficient_stock`, `negative_valuation_blocked`, `tenant_budget_exhausted` (proposed). `limit_reached` is also proposed: no producer in the repo yet
 
 ### E8. Fallback: something went wrong on our side
-- Key: `errors.owner.something_went_wrong`, `errors.domain.unbalanced_entry`, `errors.domain.metric_bad_event_data`
-- Not retryable faults (`identity_missing`, `policy_missing`, `store_error`) use the existing `errors.chat_limit_unavailable` key with the same shape: no "try again", contact support with the reference.
+- Key: `errors.owner.something_went_wrong` (retryable faults), `errors.domain.unbalanced_entry`, `errors.domain.metric_bad_event_data`
+- Not retryable faults (`identity_missing`, `policy_missing`, `store_error`, and the catalogue entries `unbalanced_entry` and `metric_bad_event_data`) never say "try again": they use the existing `errors.chat_limit_unavailable` shape, contact support with the reference.
 - English: "Something went wrong and nothing was changed. Try again. If it happens again, contact support and give them this reference: {reference}."
 - Arabic: "حدث خطأ ولم يتم تغيير أي شيء. حاول مرة أخرى. إذا تكرر ذلك، تواصل مع الدعم وزوّدهم بهذا الرقم المرجعي: {reference}."
-- Next step: retry once, then contact support with the reference.
+- Next step: for retryable faults, retry once, then contact support with the reference; for not retryable faults, contact support with the reference.
 - Reason code (log only): `internal_error`, `engine_error`, `store_error`, `identity_missing`, `policy_missing`, `unbalanced_entry`, `metric_bad_event_data`, `metric_no_principal`, `metric_tenant_mismatch`
 - Note: `{reference}` is a short correlation reference for support, not an internal code; it carries no meaning on its own. Every error that cannot be mapped to a class above lands here. The reason is never guessed in the message.
 
 ### E9. Record already final
 - Key: `errors.domain.record_already_submitted`, `errors.domain.record_already_cancelled`, `errors.domain.document_not_submittable`, `errors.domain.linked_document_exists`
-- English: "{record} is already approved and cannot be changed. To correct it, ask me to create a correction." Cancelled: "{record} is already cancelled. Nothing more is needed; open the record to see why." Not ready: "{record} is not ready to approve. Complete the missing details first." Linked: "{record} cannot be removed because other documents depend on it. Cancel those first, or ask {approver_role}."
-- Arabic: "{record} معتمد مسبقاً ولا يمكن تعديله. لتصحيحه اطلب مني إنشاء تصحيح." الملغى: "{record} ملغى مسبقاً. لا حاجة لأي إجراء؛ افتح السجل لمعرفة السبب." غير جاهز: "{record} غير جاهز للاعتماد. أكمل البيانات الناقصة أولاً." المرتبط: "لا يمكن حذف {record} لأن مستندات أخرى تعتمد عليه. ألغِ تلك المستندات أولاً أو اسأل {approver_role}."
-- Next step: create a correction, finish the details, or clear the links.
+- English: "{record} is already final and cannot be changed. To correct it, ask me to create a correction." Cancelled: "{record} is already cancelled. Nothing more is needed; open the record to see why." Not ready: "{record} is not ready to approve. Complete the missing details first." Linked: "{record} cannot be removed because other documents depend on it. Cancel those first, or ask {approver_role}."
+- Arabic: "{record} نهائي مسبقاً ولا يمكن تعديله. لتصحيحه اطلب مني إنشاء تصحيح." الملغى: "{record} ملغى مسبقاً. لا حاجة لأي إجراء؛ افتح السجل لمعرفة السبب." غير جاهز: "{record} غير جاهز للاعتماد. أكمل البيانات الناقصة أولاً." المرتبط: "لا يمكن حذف {record} لأن مستندات أخرى تعتمد عليه. ألغِ تلك المستندات أولاً أو اسأل {approver_role}."
+- Next step: create a correction, finish the details, or clear the links. Conditional: "create a correction" holds only once a correction path exists (no plan row builds it yet).
 - Reason code (log only): `record_already_submitted`, `record_already_cancelled`, `document_not_submittable`, `linked_document_exists`
+
+### E10. This request was stopped by a per-run limit
+- Key: `errors.owner.run_stopped`
+- When: the run hit a per-run limit (steps, tokens, wall clock, cost, repeated refusals, loop guard, tool-call count, rate limiting in the run). Mapped by stop reason, not by the single `budget_exceeded` code; the adapter must send the reason class (target, a change for the row that adopts this spec).
+- English: "I stopped this request because it needed too much work in one go. Nothing was changed. Try a smaller request, or split it into steps."
+- Arabic: "أوقفت هذا الطلب لأنه يحتاج إلى عمل كثير دفعة واحدة. لم يتم تغيير أي شيء. جرّب طلباً أصغر أو قسّمه إلى خطوات."
+- Next step: send a smaller request.
+- Reason code (log only): `budget_exceeded` with its stop reason (`steps`, `tokens`, `wall_clock`, `cost`, and the others in `services/operate/runtime/loop.py`)
+
+### E11. Prepared, but I cannot post or approve it myself
+- Key: `errors.owner.prepared_not_posted` (for `errors.needs_approval` and the ADR-0043 refusal), `errors.owner.prepare_unavailable` (for `errors.propose_unavailable`)
+- When: `needs_approval` is what the owner sees when the model kept trying ledger, signing or tax-code writes and nothing was queued (`services/operate/runtime/loop.py`). The ADR-0043 refusal ("I can prepare this, but I cannot post or approve it") has the same class. Per-call refusals inside a run are worded by the model, not by this catalogue.
+- English: "I can prepare this, but I cannot post or approve it myself. Nothing was posted. Review the details and post it yourself." Unavailable: "I cannot prepare this right now. Nothing was changed. Try again in a few minutes, or create it yourself."
+- Arabic: "أستطيع تجهيز هذا، لكن لا أستطيع ترحيله أو اعتماده بنفسي. لم يتم ترحيل أي شيء. راجع التفاصيل ورحّله بنفسك." غير متاح: "لا أستطيع تجهيز هذا الآن. لم يتم تغيير أي شيء. حاول مرة أخرى بعد دقائق أو أنشئه بنفسك."
+- Next step: post it yourself, or retry later for the unavailable case.
+- Reason code (log only): `needs_approval`, `propose_unavailable`
 
 ## 4. Mapping to existing catalogue entries
 
-Existing ADR-0036 entries are reused by id, not duplicated. Wording above is a proposal; where it differs from the current catalogue text, the change goes through a catalogue version bump (minor, backward compatible) in its own plan row, not here. New entries needed in the catalogue, if the chat adopts this spec: `role_not_allowed`, `second_approver_needed`, `no_second_approver`, `record_not_found`, `contact_opted_out`, `channel_not_ready`, `service_busy`, `limit_reached`, `something_went_wrong`.
+Existing ADR-0036 entries are reused by id, not duplicated. Wording above is a proposal; where it differs from the current catalogue text, the change goes through a catalogue version bump (minor, backward compatible) in its own plan row, not here. New entries needed, if the chat adopts this spec, go to the chat error table, not the Tool API catalogue (`errors.owner.*` are chat-level classes, not ADR-0036 domain errors): `role_not_allowed`, `review_needed`, `second_approver_needed`, `no_second_approver`, `run_stopped`, `prepared_not_posted`, `prepare_unavailable`, `record_not_found`, `contact_opted_out`, `channel_not_ready`, `service_busy`, `limit_reached`, `something_went_wrong`.
 
 Not covered (no tool or chat path produces them yet): bank-detail and role-change refusals specific to a single step-up failure, and messages for the owner during the Blueprint review gate. Both need their own rows.
 
 ## 5. Where the internal reason goes
 
-The reason code, the full refusal class, the tenant, the user, the correlation reference and any engine detail go to the log and the audit trail (chat-rate-limits.md rule 6; the audit port). The reason code is never sent to the client in a message string. The client receives only the key, the validated parameters and the correlation reference. A mapping gap fails closed to E8, never to engine text (ADR-0036).
+The reason code, the full refusal class, the tenant, the user, the correlation reference and any engine detail go to the log and the audit trail (chat-rate-limits.md rule 6; the audit port). The reason code is never sent to the client in a message string. Target: the client receives only the key, the validated parameters and the correlation reference. Today `RUN_ERROR` also carries `code` (`services/operate/runtime/agui/events.py`); removing it is a change for the row that adopts this spec, not made here. A mapping gap fails closed to E8, never to engine text (ADR-0036).
 
 ## 6. Acceptance check (to run when the strings are loaded into i18n)
 
-1. Every class E1 to E9 has an English string and an Arabic string under its key.
+1. Every class E1 to E11 has an English string and an Arabic string under its key.
 2. Every message has a next step: it contains an action the owner can take (verified by the reviewer against section 3, and by a test that the string is not only a statement).
-3. No message, in either language, contains: any engine name (`Frappe`, `ERPNext`, `frappe`, `erpnext`, `engine`, `محرك`), an internal reason code from section 3 (any code listed under "Reason code"), a snake_case identifier, a status number (three digits), a file path or a stack text. A test scans the template text (not filled parameter values, which may legitimately contain digits or customer words) and fails on any match; a second test fills sample parameters and checks only for engine names and reason codes.
+3. No message, in either language, contains: any engine name (`Frappe`, `ERPNext`, `frappe`, `erpnext`, `engine`, `محرك`), an internal reason code from section 3 (any code listed under "Reason code"), a snake_case identifier, a status number (three digits), a file path or a stack text. A test scans the template text after stripping `{placeholder}` tokens such as `{approver_role}` (not filled parameter values, which may legitimately contain digits or customer words) and fails on any match; a second test fills sample parameters and checks only for engine names and reason codes.
 4. Parameters render only validated values; a parameter value containing bidi controls or markup comes out stripped (ADR-0036 rule).
 5. Seshna appears in Latin letters only, wrapped for left-to-right isolation in Arabic.
 6. Arabic strings are marked `unreviewed` until an Arabic speaker signs off; the sign-off is recorded in the catalogue `review` field, not in this file.
@@ -156,6 +181,7 @@ The reason code, the full refusal class, the tenant, the user, the correlation r
 
 ## 7. Open points
 
+- The chat keys already exist with other wording in `services/operate/chat/errors.py` (for example `chat_run_in_progress`, `chat_rate_limited`). A plan row to replace them with this catalogue does not exist yet; one is proposed and not added to PLAN.md here, the plan owner assigns the id.
 - Who reviews the Arabic copy, and the dialect target (Modern Standard with Gulf and Egyptian checks), needs a named reviewer (RULES 32).
 - The `{reset_date}` for plan limits depends on the pricing and entitlement rows; until they exist E7's first message cannot name a date and the "wait until it resets" half is dropped.
 - Whether the chat may show the name of the second approver, not only the role, needs a privacy decision (small tenants).

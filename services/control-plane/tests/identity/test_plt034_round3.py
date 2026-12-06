@@ -186,3 +186,67 @@ def test_apply_intent_and_failure_are_audited_apart(w):
     w.repo.change_staff_link = real
     names = [(e.action, e.decision) for e in w.audit.events() if e.action.startswith("staff.change.apply")]
     assert names == [("staff.change.apply_intent", "allow"), ("staff.change.apply_failed", "deny")]
+
+
+class DownApplyAudit(FailingApplyAudit):
+    """The whole audit store is down for apply records, not only the intent write."""
+
+    def record(self, **kw):
+        if kw["action"].startswith("staff.change.apply"):
+            raise RuntimeError("audit store down")
+        return self.inner.record(**kw)
+
+
+def test_request_returns_to_pending_when_both_apply_audits_fail(w):
+    # Eldon re-check on #473 at 02876fbd: the failure record raised too, so the
+    # request stayed APPLYING for good and could not be approved again
+    admin = admin_world(w)
+    cid = w.idn.request_founder_change(admin, "s-2", True)
+    real = w.idn.audit
+    w.idn.audit = DownApplyAudit(real)
+    with pytest.raises(RuntimeError):
+        w.idn.approve_staff_change(second_admin(w), cid)
+    w.idn.audit = real
+    assert not w.repo.get_staff("s-2").founder
+    w.idn.approve_staff_change(second_admin(w), cid)
+    assert w.repo.get_staff("s-2").founder
+
+
+def test_original_apply_error_is_kept_when_the_failure_audit_raises(w):
+    admin = admin_world(w)
+    cid = w.idn.request_staff_link(admin, "s-2", "s-3")
+    class FailureRecordDown(FailingApplyAudit):
+        def record(self, **kw):
+            if kw["action"] == "staff.change.apply_failed":
+                raise RuntimeError("audit store down")
+            return self.inner.record(**kw)
+    w.idn.audit = FailureRecordDown(w.idn.audit)
+    w.repo.change_staff_link = lambda a, b, add, auth: (_ for _ in ()).throw(IdentityError("IDN-071", "staff_row_busy"))
+    assert reason(lambda: w.idn.approve_staff_change(second_admin(w), cid)) == ("IDN-071", "staff_row_busy")
+
+
+def test_intent_detail_keeps_requester_and_approver_within_the_audit_cap(w):
+    from identity.audit import MAX_DETAIL
+    admin = admin_world(w)
+    cid = w.idn.request_staff_link(admin, "s-2", "s-3")
+    w.idn.approve_staff_change(second_admin(w), cid)
+    e = [x for x in w.audit.events() if x.action == "staff.change.apply_intent"][0]
+    assert len(e.detail) <= MAX_DETAIL
+    assert "requested_by=s-admin" in e.detail and "approved_by=s-admin2" in e.detail
+
+
+def test_applied_change_is_not_denied_when_marking_it_applied_fails(w):
+    admin = admin_world(w)
+    cid = w.idn.request_founder_change(admin, "s-2", True)
+    real = w.repo.transition_change
+
+    def flaky(change_id, expected, patch):
+        if patch.get("status") is not None and patch["status"].value == "applied":
+            raise RuntimeError("store down")
+        return real(change_id, expected, patch)
+    w.repo.transition_change = flaky
+    w.idn.approve_staff_change(second_admin(w), cid)  # the change is live: no deny, no raise
+    w.repo.transition_change = real
+    assert w.repo.get_staff("s-2").founder
+    assert any(e.action == "staff.change.applied_unmarked" for e in w.audit.events())
+    assert not any(e.action == "staff.change.approve" and e.decision == "deny" for e in w.audit.events())

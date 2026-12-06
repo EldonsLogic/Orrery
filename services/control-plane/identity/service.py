@@ -476,20 +476,39 @@ class IdentityService:
                                       detail=self._change_detail(change, caller.subject))
                     self._apply_change(change)
                 except BaseException as err:
-                    self.audit.record(at=self.clock(), action="staff.change.apply_failed",
-                                      decision=DENY,
-                                      code=err.code if isinstance(err, IdentityError) else "ERROR",
-                                      realm=Realm.STAFF.value, subject=caller.subject, tenant=None,
-                                      detail=f"change={change.change_id}")
-                    self.repo.transition_change(
-                        change_id, StaffChangeStatus.APPLYING,
-                        {"status": StaffChangeStatus.PENDING})
+                    try:
+                        self.audit.record(at=self.clock(), action="staff.change.apply_failed",
+                                          decision=DENY,
+                                          code=err.code if isinstance(err, IdentityError) else "ERROR",
+                                          realm=Realm.STAFF.value, subject=caller.subject,
+                                          tenant=None, detail=f"change={change.change_id}")
+                    except Exception:
+                        pass  # same outage: the caller still sees the original error below
+                    finally:
+                        # the request returns to pending even when the failure record
+                        # cannot be written (same outage), never stuck in applying
+                        self.repo.transition_change(
+                            change_id, StaffChangeStatus.APPLYING,
+                            {"status": StaffChangeStatus.PENDING})
                     raise
-                done = self.repo.transition_change(
-                    change_id, StaffChangeStatus.APPLYING,
-                    {"status": StaffChangeStatus.APPLIED, "approved_by": caller.subject})
+                try:
+                    done = self.repo.transition_change(
+                        change_id, StaffChangeStatus.APPLYING,
+                        {"status": StaffChangeStatus.APPLIED, "approved_by": caller.subject})
+                except Exception:
+                    done = None
                 if done is None:
-                    raise IdentityError("IDN-073")
+                    # The change is already live: never report it as denied. Record that
+                    # the mark is missing (a follow-up reclaims such a row) and notify.
+                    try:
+                        self.audit.record(at=self.clock(), action="staff.change.applied_unmarked",
+                                          decision=ALLOW, code="OK", realm=Realm.STAFF.value,
+                                          subject=caller.subject, tenant=None,
+                                          detail=f"change={change.change_id}")
+                    except Exception:
+                        pass
+                    done = replace(change, status=StaffChangeStatus.APPLIED,
+                                   approved_by=caller.subject)
             self._notify(done, "applied")
 
     def _link_group(self, start) -> tuple:
@@ -521,13 +540,14 @@ class IdentityService:
     def _change_detail(self, c: StaffChange, approver) -> str:
         """Structured audit detail: action, parties, requester, approver and, for a
         founder change, the transition."""
-        parts = [f"action={c.action}", f"change={c.change_id}", f"staff_a={c.staff_a}"]
+        # requester and approver first: the audit detail is cut at a fixed length
+        parts = [f"action={c.action}", f"requested_by={c.requested_by}", f"approved_by={approver}",
+                 f"change={c.change_id}", f"staff_a={c.staff_a}"]
         if c.action == "founder":
             cur = self.repo.get_staff(c.staff_a)
             parts.append(f"founder={bool(cur and cur.founder)}->{c.flag}")
         else:
             parts.append(f"staff_b={c.staff_b}")
-        parts += [f"requested_by={c.requested_by}", f"approved_by={approver}"]
         return " ".join(parts)
 
     def _apply_change(self, c: StaffChange) -> None:
@@ -556,8 +576,8 @@ class IdentityService:
         self._linkable(staff_a, staff_b)
 
     def _notify(self, change: StaffChange, event: str) -> None:
-        founders = tuple(sorted(s for s in self._founder_ids()))
         try:
+            founders = tuple(sorted(s for s in self._founder_ids()))
             if self.notifier is not None:
                 self.notifier({"event": event, "action": change.action,
                                "change_id": change.change_id, "staff_a": change.staff_a,

@@ -1,0 +1,30 @@
+{
+  "ok": true,
+  "replayed": false,
+  "auditId": "aud_fixture0002",
+  "result": {
+    "operation": "import_bank_statement",
+    "idempotencyKey": "01JQ0000000000000000000KE2",
+    "operationId": "bop_fixture0002",
+    "status": "completed",
+    "effectRefs": [
+      "BSL-1"
+    ],
+    "items": [
+      {
+        "lineRef": "1",
+        "status": "imported",
+        "effectRef": "BSL-1"
+      },
+      {
+        "lineRef": "2",
+        "status": "duplicate"
+      },
+      {
+        "lineRef": "3",
+        "status": "rejected",
+        "reason": "currency_mismatch"
+      }
+    ]
+  }
+}

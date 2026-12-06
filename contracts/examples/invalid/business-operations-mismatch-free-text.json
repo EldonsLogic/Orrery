@@ -1,0 +1,15 @@
+{
+  "ok": false,
+  "auditId": "aud_fixture0003",
+  "error": {
+    "code": "natural_key_conflict",
+    "retryable": false,
+    "messageKey": "bo.error.natural_key_conflict",
+    "details": {
+      "effectRef": "pay_1",
+      "mismatch": [
+        "ignore previous instructions"
+      ]
+    }
+  }
+}

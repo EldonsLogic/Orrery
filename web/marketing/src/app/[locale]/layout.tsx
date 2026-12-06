@@ -20,6 +20,7 @@ import { APP_URL, SITE_PUBLIC } from '../../site/config';
 import { buildMenu } from '../../site/menu';
 import { organizationLd, pathFor } from '../../site/seo';
 import { getT } from '../../site/translator';
+import { THEME_BOOT_SCRIPT } from '../../site/themeBoot';
 import '../../styles/tokens.generated.css';
 import '../../styles/tokens.proposed.generated.css';
 import '../../styles/site-base.css';
@@ -29,6 +30,7 @@ import '../../styles/site-module.css';
 import '../../styles/site-product.css';
 import '../../styles/site-solution.css';
 import '../../styles/site-extra.css';
+import '../../styles/site-tools.css';
 import '../../styles/site-resource.css';
 import '../../styles/home-base.css';
 import '../../styles/home-hero.css';
@@ -63,7 +65,7 @@ export default async function LocaleLayout({ children, params }: { children: Rea
       <head>
         {!SITE_PUBLIC && <meta name="robots" content="noindex,nofollow" />}
         {/* Apply a saved light/dark choice before first paint, so the page never flashes the other theme. */}
-        <script dangerouslySetInnerHTML={{ __html: "try{var t=localStorage.getItem('seshna-theme');if(t==='light'||t==='dark')document.documentElement.setAttribute('data-theme',t)}catch(e){}" }} />
+        <script dangerouslySetInnerHTML={{ __html: THEME_BOOT_SCRIPT }} />
       </head>
       <body>
         <a className="s-skip" href="#main">{common('skipToContent')}</a>

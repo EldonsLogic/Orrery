@@ -20,3 +20,8 @@ Unknown.
 
 ## Next step
 Arabic speaker review of every string; a catalogue version bump for the new entries (own plan row); then set OPR-040 done once reviewed.
+
+## Addendum: founder decisions (recommended option applied)
+- Finding (b): the OPR-040 row text now says Tool API domain errors come from the ADR-0036 catalogue and the chat-level `errors.owner.*` keys belong to the chat error table; ADR-0036 stays for Tool API domain errors.
+- Finding (a): the row that replaces the existing chat keys is OPR-043 (Operate, G2, depends OPR-040).
+- Finding (c): the tenant-period AI allowance reason (PLT-021) is accepted as proposed; the spec says so and the partner is asked in the thread.

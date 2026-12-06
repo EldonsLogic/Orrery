@@ -37,6 +37,17 @@ _LABEL_NUM = re.compile(r"[0-9]+(?:[.,][0-9]+)*")
 _CODE_BEFORE = re.compile(r"(?<![A-Za-z])([A-Z]{3})\s*$")
 _CODE_AFTER = re.compile(r"^\s*([A-Z]{3})(?![A-Za-z])")
 _SYMBOLS = "$€£¥﷼"
+# Currency codes we do not compute in but that must never pass as the row's unit (best effort, not the whole ISO list).
+_OTHER_CODES = frozenset("""USD EUR GBP JPY CNY CAD AUD NZD CHF HKD SGD INR PKR TRY RUB ZAR SEK NOK DKK PLN KRW BRL MXN
+EGP QAR OMR BHD KWD JOD LBP IQD YER IRR SYP MAD TND DZD LYD SDG""".split())
+# The currencies each symbol can mean; a symbol beside a figure must include the row's currency.
+_SYMBOL_CURRENCIES = {
+    "$": frozenset({"USD", "CAD", "AUD", "NZD", "HKD", "SGD"}),
+    "€": frozenset({"EUR"}),
+    "£": frozenset({"GBP", "EGP"}),
+    "¥": frozenset({"JPY", "CNY"}),
+    "﷼": frozenset({"SAR", "QAR", "OMR", "YER", "IRR"}),
+}
 
 
 def _text(v) -> bool:
@@ -238,13 +249,13 @@ def _unit_ok(body: str, start: int, end: int, holders) -> bool:
     code = None
     for rx, part in ((_CODE_AFTER, after), (_CODE_BEFORE, before)):
         m = rx.search(part)
-        if m:
+        if m and (m.group(1) in MINOR_UNITS or m.group(1) in _OTHER_CODES):  # only known currency codes are units ("2 VAT invoices" is prose)
             code = m.group(1)
             break
     nxt, prv = after.lstrip()[:1], before.rstrip()[-1:]
-    symbol = bool((nxt and nxt in _SYMBOLS) or (prv and prv in _SYMBOLS))
-    if code is None and not symbol:
+    sym = next((ch for ch in (nxt, prv) if ch and ch in _SYMBOLS), None)
+    if code is None and sym is None:
         return True
-    if code is not None and code not in MINOR_UNITS:
-        return False  # an unknown three-letter unit next to a figure: fail closed
-    return any(u == "money" and (code is None or c == code) for u, c in holders)
+    # A symbol is right only if the row currency is one the symbol can mean.
+    return any(u == "money" and (code is None or c == code) and (sym is None or c in _SYMBOL_CURRENCIES[sym])
+               for u, c in holders)

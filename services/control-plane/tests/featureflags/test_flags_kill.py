@@ -426,11 +426,12 @@ def test_anchor_write_failure_rolls_the_record_back_and_later_changes_still_work
 
     # a state change (commit path)
     monkeypatch.setattr(w.store._anchor, "set", flaky)
-    assert code(lambda: w.admin.engage_kill(w.staff(), "tenant", "incident", tenant_id="t-a")) == "FLG-050"
-    assert not w.store.kill_state().tenants  # nothing applied
+    assert code(lambda: w.admin.set_global(w.staff(), K, False, "off")) == "FLG-050"
+    assert w.store.get_flag(K).global_value is not False  # nothing applied
     assert w.store.verify_chain()
-    w.admin.engage_kill(w.staff(), "tenant", "incident", tenant_id="t-a")  # works again
-    assert w.store.kill_state().tenants and w.store.verify_chain()
+    w.admin.set_global(w.staff(), K, False, "off")  # works again
+    assert w.store.get_flag(K).global_value is False and w.store.verify_chain()
+    w.admin.engage_kill(w.staff(), "tenant", "incident", tenant_id="t-a")  # engage for the event step below
 
     # an event record (record_event path): a release proposal whose record fails
     calls["n"] = 0
@@ -509,10 +510,10 @@ def test_failed_anchor_write_changes_nothing_a_reader_can_see(w):
 
     w.store._anchor.set = spy
     epoch0, ver0 = w.store.kill_state().epoch, w.store.version()
-    assert code(lambda: w.admin.engage_kill(w.staff(), "tenant", "incident", tenant_id="t-a")) == "FLG-050"
+    assert code(lambda: w.admin.set_global(w.staff(), K, False, "off")) == "FLG-050"
     assert seen == [(epoch0, ver0)]  # nothing was applied while the anchor was being written
     assert (w.store.kill_state().epoch, w.store.version()) == (epoch0, ver0)
-    assert not w.store.kill_state().tenants
+    assert w.store.get_flag(K).global_value is not False
     w.store._anchor.set = real_set
     assert w.store.verify_chain()
     # the same failure on an event record with a once-key: the key is not burned, a retry writes the record
@@ -528,7 +529,7 @@ def test_failed_anchor_write_changes_nothing_a_reader_can_see(w):
 
 def test_anchor_that_took_the_write_then_raised_refuses_later_changes_and_audit_reads(w):
     """The documented limit: the anchor accepted the record and then failed, so it disagrees with the log;
-    every later change and audit read refuses (FLG-050) until staff reconcile them."""
+    every later change and audit read refuses (FLG-050) until staff reconcile them (a non-engage change)."""
     real_set = w.store._anchor.set
 
     def took_then_failed(length, head):
@@ -536,12 +537,55 @@ def test_anchor_that_took_the_write_then_raised_refuses_later_changes_and_audit_
         raise RuntimeError("no answer")
 
     w.store._anchor.set = took_then_failed
-    assert code(lambda: w.admin.engage_kill(w.staff(), "tenant", "incident", tenant_id="t-a")) == "FLG-050"
+    assert code(lambda: w.admin.set_global(w.staff(), K, False, "off")) == "FLG-050"
     w.store._anchor.set = real_set
-    assert not w.store.kill_state().tenants  # the refused change was not applied
-    assert code(lambda: w.admin.engage_kill(w.staff(), "tenant", "incident", tenant_id="t-b")) == "FLG-050"
+    assert w.store.get_flag(K).global_value is not False  # the refused change was not applied
+    assert code(lambda: w.admin.set_global(w.staff(), K, False, "off")) == "FLG-050"
     with pytest.raises(FlagError):
         w.store.audit()
+
+
+def test_engage_never_waits_on_the_anchor_and_is_anchored_on_recovery(w):
+    """Partner decision on 498 (N1, 2026-12-06): while the anchor is down an engage is recorded
+    locally with a gap marker and takes effect; release (and any other change) still waits for the
+    anchor; the anchor catches up on the next write or audit read."""
+    real_set = w.store._anchor.set
+
+    def down(length, head):
+        raise RuntimeError("anchor store unreachable")
+
+    w.store._anchor.set = down
+    w.admin.engage_kill(w.staff(), "tenant", "incident", tenant_id="t-a")
+    assert w.store.kill_state().tenants  # the kill took effect
+    assert w.store.anchor_gap() is not None
+    assert w.store._audit[-1].reason.startswith("[anchor gap] ")  # sealed marker
+    assert w.store.verify_chain()
+    # a second engage during the same outage also lands, and is marked
+    w.admin.engage_kill(w.staff(), "tenant", "incident", tenant_id="t-b")
+    assert set(w.store.kill_state().tenants) >= {"t-a", "t-b"}
+    # any other change waits for the anchor
+    assert code(lambda: w.admin.set_global(w.staff(), K, False, "off")) == "FLG-050"
+    # release (propose/approve) still needs the anchor: the proposal record cannot be written
+    assert code(lambda: w.admin.propose(w.fresh("s-1"), "release_kill_tenant", "clear",
+                                        tenant_id="t-a")) == "FLG-050"
+    # recovery: the next audit read anchors everything up to the head
+    w.store._anchor.set = real_set
+    assert w.store.audit()
+    assert w.store.anchor_gap() is None
+    assert w.store._anchor.length == len(w.store._audit) and w.store.verify_chain()
+    w.admin.set_global(w.staff(), K, False, "off")  # ordinary changes work again
+
+
+def test_log_rewrite_during_an_anchor_gap_is_still_detected(w):
+    real_set = w.store._anchor.set
+    w.admin.engage_kill(w.staff(), "tenant", "incident", tenant_id="t-a")
+    def down(length, head):
+        raise RuntimeError("down")
+    w.store._anchor.set = down
+    w.admin.engage_kill(w.staff(), "tenant", "incident", tenant_id="t-b")
+    w.store._audit.pop(0)  # truncate the anchored part
+    w.store._anchor.set = real_set
+    assert not w.store.verify_chain()
 
 
 def test_a_kill_value_that_cannot_be_built_never_moves_the_anchor(w):

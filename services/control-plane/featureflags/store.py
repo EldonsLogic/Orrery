@@ -13,6 +13,7 @@ from .model import AuditRecord, FlagState, KillState, Proposal, TenantAuditView,
 
 GENESIS = "0" * 64
 MAX_DENIALS = 1000
+GAP_PREFIX = "[anchor gap] "  # sealed into an engage recorded while the anchor was down
 MAX_PROPOSALS = 100
 MAX_PER_PROPOSER = 10
 MAX_RELEASE_PROPOSALS = 5  # reserved, so incident recovery never competes with spam
@@ -74,6 +75,7 @@ class InMemoryFlagStore:
         self._proposals: dict = {}
         self._stepups: dict = {}
         self._once: set = set()  # sealed-event keys already written
+        self._gap_seq = None  # first record not yet anchored (engage during an anchor outage)
         self.fail = False  # tests: simulate an outage
 
     def _check(self):
@@ -101,8 +103,41 @@ class InMemoryFlagStore:
                     or not hmac.compare_digest(r.seal, self._sealer.seal(r.key_id, body))):
                 raise FlagError("FLG-050")
             prev = r.seal
-        if self._anchor.length != len(self._audit) or self._anchor.head != prev:
+        if self._anchor_state() == "bad":
             raise FlagError("FLG-050")
+
+    def _anchor_state(self):
+        """'ok': the anchor holds the log's length and head. 'gap': a known engage gap,
+        and the anchor holds exactly the log up to the record before it. 'bad': any other
+        disagreement (truncation, rewrite, a half-taken write)."""
+        head = self._audit[-1].seal if self._audit else GENESIS
+        if self._anchor.length == len(self._audit) and self._anchor.head == head:
+            return "ok"
+        g = self._gap_seq
+        if g is not None and 1 <= g <= len(self._audit):
+            before = self._audit[g - 2].seal if g > 1 else GENESIS
+            if self._anchor.length == g - 1 and self._anchor.head == before:
+                return "gap"
+        return "bad"
+
+    def _close_gap(self):
+        """Under the lock: anchor the log up to its head after an outage. True when the
+        anchor now agrees; the gap is kept while the anchor cannot be written."""
+        if self._gap_seq is None:
+            return True
+        if self._anchor_state() == "bad":
+            raise FlagError("FLG-050")
+        try:
+            self._anchor.set(len(self._audit), self._audit[-1].seal)
+        except Exception:
+            return False
+        self._gap_seq = None
+        return True
+
+    def anchor_gap(self):
+        """Sequence number of the first record not yet anchored, or None."""
+        with self._lock:
+            return self._gap_seq
 
     def commit(self, expected_version, *, flag_key=None, flag_state=None, kill=None, entry) -> AuditRecord:
         """Apply the new state and append the audit record, or do neither."""
@@ -110,12 +145,20 @@ class InMemoryFlagStore:
             self._check()
             if expected_version != self._version:
                 raise FlagError("FLG-040")
+            # an engage never waits on the anchor (GOV-089, partner decision 2026-12-06);
+            # every other change, a release included, first needs the anchor to agree
+            engage = str(entry.get("action", "")).startswith("kill.engage.")
+            gap_open = self._gap_seq is not None and not self._close_gap()
             prev = self._audit[-1].seal if self._audit else GENESIS
-            if self._anchor.length != len(self._audit) or self._anchor.head != prev:
+            if self._anchor_state() == "bad" or (gap_open and not engage):
                 raise FlagError("FLG-050")  # log and anchor disagree: refuse to extend
             if any(not self._sealer.has(r.key_id) for r in self._audit):
                 raise FlagError("FLG-050")  # a key in the log is gone: refuse to write blind
             at = max(entry["at"], self._audit[-1].at if self._audit else 0)  # never goes back
+            if engage:
+                # gap marker, sealed into the record: the first engage with no anchor entry
+                entry = dict(entry)
+                entry["reason"] = GAP_PREFIX + str(entry.get("reason", "")) if gap_open else entry.get("reason")
             body = dict(entry, at=at, seq=len(self._audit) + 1, prev_seal=prev,
                         key_id=self._sealer.current)
             body.setdefault("approved_by", None)
@@ -126,7 +169,19 @@ class InMemoryFlagStore:
             new_kill = dataclasses.replace(kill, epoch=self._kill.epoch + 1) if kill is not None else None
             # the anchor takes the record first, so a failed write leaves nothing to undo
             # and no reader ever sees the new state before the log and anchor agree
-            self._anchor_write(len(self._audit) + 1, seal)
+            if engage:
+                try:
+                    self._anchor.set(len(self._audit) + 1, seal)
+                except Exception:
+                    if (self._anchor.length, self._anchor.head) != (len(self._audit) + 1, seal):
+                        # outage: record locally, anchor on recovery (never refuse an engage)
+                        if self._gap_seq is None:
+                            self._gap_seq = len(self._audit) + 1
+                            body = dict(body, reason=GAP_PREFIX + str(body.get("reason", "")))
+                            seal = self._sealer.seal(self._sealer.current, body)
+                            record = AuditRecord(seal=seal, **body)
+            else:
+                self._anchor_write(len(self._audit) + 1, seal)
             if flag_state is not None:
                 self._flags[flag_key] = flag_state
             if new_kill is not None:
@@ -158,8 +213,10 @@ class InMemoryFlagStore:
             self._check()
             if once_key is not None and once_key in self._once:
                 return None
+            if self._gap_seq is not None and not self._close_gap():
+                raise FlagError("FLG-050")
             prev = self._audit[-1].seal if self._audit else GENESIS
-            if self._anchor.length != len(self._audit) or self._anchor.head != prev:
+            if self._anchor_state() != "ok":
                 raise FlagError("FLG-050")
             if any(not self._sealer.has(r.key_id) for r in self._audit):
                 raise FlagError("FLG-050")
@@ -177,6 +234,7 @@ class InMemoryFlagStore:
     def audit(self) -> list:
         """Whole log for staff. Verifies the chain and anchor first; fails closed."""
         with self._lock:
+            self._close_gap()  # best effort: anchor an engage recorded during an outage
             self._verified()
             return list(self._audit)
 

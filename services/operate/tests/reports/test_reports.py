@@ -401,3 +401,36 @@ def test_every_rpt_code_has_a_plain_catalog_entry():
         assert e["message_key"] == f"errors.domain.report_{reason}" and e["params"] == {}
         assert e["messages"]["en"].strip() and e["messages"]["ar"].strip()
         assert code not in e["messages"]["en"] and "RPT" not in e["messages"]["en"]  # codes stay internal
+
+
+# ---- Sam's fix-check of 2474749d (round 3) -----------------------------------------------------------------
+@pytest.mark.parametrize("text", [
+    "Revenue was €150.50",              # N1: a symbol must fit the row currency (SAR)
+    "Revenue was $150.50",
+    "Revenue was £150.50",
+    "Revenue was 150.50 €",
+    "Revenue was 150.50 ¥",
+])
+def test_narrative_refuses_currency_symbol_that_cannot_mean_the_row_currency(text):
+    b, out = _out()
+    with pytest.raises(ReportError) as e:
+        b.check_narrative(out, text)
+    assert e.value.code == "RPT-008"
+
+
+@pytest.mark.parametrize("text", [
+    "Revenue was ﷼150.50 from 2 invoices",   # the riyal sign can mean SAR
+    "Revenue was 150.50 ﷼",
+])
+def test_narrative_accepts_the_riyal_sign_on_a_sar_row(text):
+    b, out = _out()
+    assert b.check_narrative(out, text) is True
+
+
+@pytest.mark.parametrize("text", [
+    "Revenue was 150.50 SAR from 2 VAT invoices",   # L1: only known currency codes are units
+    "Revenue was 150.50 SAR from 2 KSA customers",
+])
+def test_narrative_ignores_capital_words_that_are_not_currency_codes(text):
+    b, out = _out()
+    assert b.check_narrative(out, text) is True

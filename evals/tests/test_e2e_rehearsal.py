@@ -162,7 +162,7 @@ def manifests_with_synthetic_reports(blueprint):
     """SYNTHETIC STUB, test only. The fixture registry provides no report artifacts, so every report of the template is
     `uncovered` and blocks production (BPL-071). To rehearse the full path to live, a copy of one fixture manifest also
     claims each report of this Blueprint under an obviously synthetic capability. Nothing outside this test sees it."""
-    mans = copy.deepcopy(cmp.manifests())
+    mans = [cmp.certify(m) for m in cmp.manifests()]   # the synthetic certified copies the live compile uses (PR #505 finding 4)
     host = next(m for m in mans if m["id"] == "core.customer")
     host["provides"].append({"capability": SYNTHETIC_REPORT_CAPABILITY,
                              "artifacts": [{"type": "report", "ref": r["id"]} for r in blueprint.get("reports", [])]})
@@ -173,7 +173,8 @@ class Rehearsal:
     """The interview fixture drives a draft; the real machine and approval flow run behind fake identity and review ports.
     `cover_reports` (default) adds the synthetic report stubs so nothing blocks production; without it the template's
     reports stay uncovered and go-live must be refused (BPL-071)."""
-    def __init__(self, monkeypatch, cover_reports=True):
+    def __init__(self, monkeypatch, cover_reports=True, environment="production"):
+        self.environment = environment
         # Open questions Q-53 (canonical adapter id) and Q-77 (Studio drops the attachment field for the fake): the
         # fake names the engine "frappe" and lacks "attachment", the compiler output targets "change_engine".
         monkeypatch.setattr(adapter_fake, "ADAPTER_ID", "change_engine")
@@ -189,7 +190,8 @@ class Rehearsal:
         tmpl = os.path.join(REPO, "services/discovery/templates/trading-distribution/blueprint.template.json")
         self.bps = Store(instantiate(tmpl, self.draft_input["answers"], now="2026-11-22T09:00:00Z"))
         self.bp, self.bp_id = self.bps.v, self.bps.v["meta"]["id"]
-        self.gap = analyse(self.bp, manifests_with_synthetic_reports(self.bp) if cover_reports else cmp.manifests())
+        self.gap = analyse(self.bp, manifests_with_synthetic_reports(self.bp) if cover_reports else [cmp.certify(m) for m in cmp.manifests()],
+                           self.environment)
         self.quote = generate_quote(self.bp, self.gap, default_price_book(), now=NOW)
         self.rev, self.sims, self.engine = bs.Reviews(), bs.Sims(), EnginePort(self.bps, self.bp_id)
         self.rev.patch = {"subjectRef": self.bp_id}
@@ -457,6 +459,18 @@ def test_uncovered_items_block_go_live_but_not_the_steps_before_it(monkeypatch):
     assert e.value.items and all(i.startswith("report:") for i in e.value.items)
     assert [c[0] for c in w.engine.calls] == ["sandbox"] and "live" not in w.engine.artifacts
     assert w.m.status(T, w.bp_id)["state"] == "simulated"
+
+
+def test_a_gap_report_made_for_the_sandbox_never_goes_live(monkeypatch):
+    """PR #505 finding 4: go-live in machine.py is the single production-eligibility enforcement point. A quote that is
+    not production eligible (here: the gap analysis ran against the sandbox) reaches cutover but go-live refuses."""
+    w = Rehearsal(monkeypatch, environment="sandbox")
+    assert w.quote["blocks_production"] is False and w.quote["production_eligible"] is False
+    to_cutover(w)
+    with pytest.raises(BuildStateError) as e:
+        w.m.go_live("owner", **w.args())
+    assert (e.value.code, e.value.detail) == ("BS-006", "blocks_production")
+    assert [c[0] for c in w.engine.calls] == ["sandbox"] and "live" not in w.engine.artifacts
 
 
 def test_content_changed_between_sandbox_and_live_never_goes_live(w):

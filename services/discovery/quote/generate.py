@@ -101,7 +101,7 @@ def _line(lid: str, section: str, kind: str, key: str, params: dict, unit: int, 
 def _check_gap(gap: Any, blueprint: dict) -> tuple[bool, bool]:
     """Validate the gap report against the Blueprint. Returns (bound by content digest, blocks production).
 
-    Blocks production when any requirement is uncovered or not analysed (Q-340). A summary `blocks_production` flag
+    Blocks production when any requirement is uncovered or not analysed (Q-340), or a statutory one is only partial. A summary `blocks_production` flag
     (DSC-020) must agree with the requirements; an older report without it is judged the same way."""
     bp_id, bp_rev = blueprint["meta"].get("id"), blueprint["meta"].get("revision")
     if not isinstance(gap, dict) or gap.get("schema") != GAP_SCHEMA:
@@ -126,11 +126,14 @@ def _check_gap(gap: Any, blueprint: dict) -> tuple[bool, bool]:
     claimed = {k: s.get(k, 0) if k == "not_analysed" else s.get(k) for k in STATUSES}   # absent in reports before DSC-020
     if claimed != counts or s.get("total") != len(gap["requirements"]):
         raise QuoteError("QTE-GAP-003", "summary does not match the requirements (tampered or inconsistent)")
-    blocks = counts["uncovered"] + counts["not_analysed"] > 0
+    base = counts["uncovered"] + counts["not_analysed"] > 0   # DSC-020's definition: what the report's summary flag states
+    # A partly covered statutory requirement is not covered: it blocks production too (fail closed, PR #505 finding 3).
+    blocks = base or any(isinstance(r, dict) and r.get("status") == "partial" and r.get("kind") in RIGID_KINDS
+                         for r in gap["requirements"])
     if "blocks_production" in s:
         if type(s["blocks_production"]) is not bool:
             raise QuoteError("QTE-GAP-001", "blocks_production")
-        if s["blocks_production"] != blocks:
+        if s["blocks_production"] != base:
             raise QuoteError("QTE-GAP-003", "blocks_production does not match the requirements")
     return bound, blocks
 

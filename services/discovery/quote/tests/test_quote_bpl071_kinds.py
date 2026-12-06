@@ -21,7 +21,7 @@ def req(kind, ref, status, comp=None):
             "match": {"component": comp, "version": "1.0.0"} if comp else None}
 
 
-STATUTORY = ("vat", "payroll", "wps")
+STATUTORY = ("vat", "payroll", "wps", "compliance")
 STATUSES = ("covered", "partial", "uncovered", "not_analysed")
 
 
@@ -186,7 +186,7 @@ def test_kind_sets_agree_across_quote_owner_approval_and_component_request():
 
     cr = "services/blueprint/component_request/pipeline.py"
     oa = "services/discovery/owner_approval/sections.py"
-    assert set(generate.RIGID_KINDS) == literal(cr, "RIGID_KINDS")
+    assert set(generate.RIGID_KINDS) == literal(cr, "RIGID_KINDS") == literal(oa, "RIGID_KINDS")
     assert set(generate.KINDS) == literal(cr, "KINDS") == literal(oa, "GAP_KINDS")
 
 
@@ -200,3 +200,18 @@ def test_integration_and_platform_kinds_are_accepted_and_priced_like_configurabl
     assert r["complete"] is False and r["blocks_production"] is True
     r = run(gap([eligible(kind, ref, f"comp.{kind}")], env="production"))
     assert r["production_eligible"] is True
+
+
+@pytest.mark.parametrize("kind", STATUTORY)
+def test_partial_statutory_coverage_blocks_production(kind):
+    """PR #505 finding 3 (Eldon: Recommended option, 2026-12-06): a partly covered VAT, payroll or WPS requirement is not
+    covered. It fails closed for production, while the gap report's own summary flag keeps DSC-020's definition."""
+    r = run(gap([req(kind, f"{kind}.sa", "partial", f"ksa.{kind}")], env="production"))
+    assert r["blocks_production"] is True and r["production_eligible"] is False
+    assert "quote.warning.blocks_production" in [w["key"] for w in r["warnings"]]
+
+
+@pytest.mark.parametrize("kind", ("entity", "workflow", "report", "component", "integration", "platform"))
+def test_partial_non_statutory_coverage_still_does_not_block(kind):
+    r = run(gap([eligible(kind, f"{kind}.x", "c.x") | {"status": "partial"}], env="production"))
+    assert r["blocks_production"] is False

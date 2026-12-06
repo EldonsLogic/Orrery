@@ -401,6 +401,7 @@ class UpgradeScheduler:
         s = self._load(schedule_id)
         _check(s["state"] in ("scheduled", "rolling_back"), "PU-020")
         ids, moved = [], []
+        self._reconcile_undispatched(s, request_id, actor, ids)
         if s["state"] == "rolling_back":
             self._roll_back_step(s, request_id, actor, ids, moved)
         else:
@@ -455,6 +456,8 @@ class UpgradeScheduler:
                 if c["cohort"] == "canary" and not self._canary_tested(s):
                     return self._auto_hold(s, request_id, actor, "canary_untested", ids)  # nothing was moved first
                 continue
+            if c["cohort"] != "canary" and pending and not self._soaked(s, now):
+                return None  # a canary move landed late (a mover call in flight at the window end): wait the full soak
             for tenant in pending[:self.batch]:
                 if self.clock() >= end:  # a slow batch never starts a move after its window ends (soak)
                     return None
@@ -464,6 +467,20 @@ class UpgradeScheduler:
             return None
         ids.append(self._transition(s, request_id, actor, "completed", "complete"))
         return None
+
+    @staticmethod
+    def _soaked(s, now) -> bool:
+        """`general` may move tenants only `MIN_CANARY_GAP_SECONDS` after the latest canary landing (ADR-0093 section 2.1,
+        Sam #527 High). A landing is the time the mover answered (`landedAt`): a call still in flight at the window end
+        can land after it, so the window end alone does not bound the soak. A record from before this field counts from
+        the canary window end, as before."""
+        latest = 0
+        for t in s["rosters"]["canary"]["tenants"]:
+            m = s["moves"].get(t, {})
+            if m.get("status") == "moved":
+                at = m.get("landedAt")
+                latest = max(latest, at if type(at) is int else _secs(s["cohorts"][0]["end"]))
+        return now >= latest + MIN_CANARY_GAP_SECONDS if latest else True
 
     @staticmethod
     def _canary_tested(s) -> bool:
@@ -537,21 +554,17 @@ class UpgradeScheduler:
         audit_id = self._tenant_audit(s, request_id, actor, tenant, "tenant_move", m["attempt"],
                                       fromVersion=m["fromVersion"], toVersion=s["targetVersion"], cohort=cohort)
         ids.append(audit_id)
-        s["moves"][tenant] = {**m, "status": "moving", "auditId": audit_id}
+        # `dispatch` says whether the mover may have been called: "intent" is saved first and means it provably was
+        # not (a later advance undoes it, `_reconcile_undispatched`); "sent" is saved just before the call and means
+        # it may have been. `prior` is the earlier record, restored on an abort (Sam #527 Medium).
+        s["moves"][tenant] = {**m, "status": "moving", "auditId": audit_id, "dispatch": "intent", "prior": before}
         self._save(s)  # intent first: tracked even if the outcome is lost; a concurrent hold stops it here
         if self.clock() >= end:  # the audit or save ran past the window: undo the intent, never call the mover
-            # an earlier 'moving' or 'unknown' attempt may have landed: then nothing says the move is undone
-            doubtful = before is not None and before["status"] in ("moving", "unknown")
-            if before is None:
-                del s["moves"][tenant]
-            else:
-                s["moves"][tenant] = before
-            ids.append(self._tenant_audit(s, request_id, actor, tenant, "tenant_move_aborted", m["attempt"],
-                                          fromVersion=m["fromVersion"], toVersion=s["targetVersion"],
-                                          cohort=cohort,
-                                          reasonCode="window_ended_outcome_unknown" if doubtful else "window_ended"))
-            self._save(s)
-            return None
+            return self._abort_move(s, request_id, actor, tenant, m, before, ids, cohort)
+        s["moves"][tenant]["dispatch"] = "sent"
+        self._save(s)  # from here the mover may be called: a record that says so is rolled back like any other
+        if self.clock() >= end:  # this save ran past the window: the mover is still not called
+            return self._abort_move(s, request_id, actor, tenant, m, before, ids, cohort)
         try:
             r = self.mover.check_upgrade(self._mover_id(s, tenant, "up", m["attempt"]), tenant_id=tenant,
                                          country=s["countryCode"], target_version=s["targetVersion"],
@@ -561,6 +574,8 @@ class UpgradeScheduler:
                                                    "scheduleRef": s["id"]})
         except Exception:
             r = None
+        s["moves"][tenant].pop("prior", None)
+        landed = self.clock()  # the mover has answered: the pin landed no later than now (soak is counted from here)
         status = r.get("status") if isinstance(r, dict) else None
         entry = s["moves"][tenant]
         unconfirmed = status == "current" and entry["fromVersion"] != s["targetVersion"]
@@ -572,7 +587,8 @@ class UpgradeScheduler:
                                           cohort=cohort))
             status = "moved"
         if status in DONE:
-            entry.update(status=status, pinSeq=r.get("pinSeq"), pinAuditId=r.get("auditId"))
+            entry.update(status=status, pinSeq=r.get("pinSeq"), pinAuditId=r.get("auditId"), landedAt=landed)
+            entry.pop("prior", None)
             if unconfirmed:
                 entry["confirmed"] = False
             else:
@@ -582,6 +598,41 @@ class UpgradeScheduler:
             return None
         entry["status"] = "unknown" if r is None else "failed"  # unknown: may have moved, so it is rolled back
         return "move_failed"
+
+    def _abort_move(self, s, request_id, actor, tenant, m, before, ids, cohort):
+        """The window ended before the mover was called: restore the tenant's earlier record and audit it."""
+        # an earlier 'moving' or 'unknown' attempt may have landed: then nothing says the move is undone
+        doubtful = before is not None and before["status"] in ("moving", "unknown")
+        if before is None:
+            del s["moves"][tenant]
+        else:
+            s["moves"][tenant] = before
+        ids.append(self._tenant_audit(s, request_id, actor, tenant, "tenant_move_aborted", m["attempt"],
+                                      fromVersion=m["fromVersion"], toVersion=s["targetVersion"], cohort=cohort,
+                                      reasonCode="window_ended_outcome_unknown" if doubtful else "window_ended"))
+        self._save(s)
+        return None
+
+    def _reconcile_undispatched(self, s, request_id, actor, ids):
+        """A record still `moving` with dispatch `intent` is a move whose abort audit or restore write failed: the
+        mover was never called (the `sent` mark is saved before the call). Undo it before anything else acts on it,
+        so a hold, a roll-back or a canary test never rests on a move that did not happen. The tenant's earlier
+        record is restored, so a genuinely ambiguous earlier attempt (`moving`, `unknown`) stays eligible. A record
+        without the field is from before this check and is treated as sent."""
+        changed = False
+        for tenant, m in sorted(s["moves"].items()):
+            if m.get("status") == "moving" and m.get("dispatch") == "intent":
+                prior = m.get("prior")
+                ids.append(self._tenant_audit(s, request_id, actor, tenant, "tenant_move_aborted", m["attempt"],
+                                              fromVersion=m["fromVersion"], toVersion=s["targetVersion"],
+                                              cohort=m["cohort"], reasonCode="dispatch_not_made"))
+                if prior is None:
+                    del s["moves"][tenant]
+                else:
+                    s["moves"][tenant] = prior
+                changed = True
+        if changed:
+            self._save(s)
 
     def _roll_back_step(self, s, request_id, actor, ids, moved):
         """Each tenant ends rolled_back, rollback_superseded (its pin is on neither version, or it has no pin:

@@ -21,11 +21,12 @@ FSI, PDI = "\u2068", "\u2069"  # FIRST STRONG ISOLATE, POP DIRECTIONAL ISOLATE
 BRAND = "Seshna"
 DEFAULT_CATALOG_DIR = Path(__file__).resolve().parents[3] / "web" / "app" / "messages"
 _FORBIDDEN = re.compile(r"frappe|erpnext", re.I)  # engine invisibility (ADR-0016)
+_KEPT = frozenset(("Ll", "Lu", "Lt", "Lo", "Nd"))  # what _flat keeps
 _HIDDEN = frozenset(("Cc", "Cf", "Cs", "Co", "Cn", "Zl", "Zp"))  # control, format, surrogate, private, unassigned, separators
-_JOINERS = frozenset("_.-\u0640\u115f\u1160\u3164\uffa0")  # tatweel and the Hangul fillers (letters by category)
+_JOINERS = frozenset("\u0640\u115f\u1160\u3164\uffa0")  # tatweel and the Hangul fillers: letters by category, but invisible
 _URL = re.compile(r"(?:[a-z][a-z0-9+.-]*:(?=\S)|//|www\.)[^\s]*", re.I)  # no leading \b: a URL glued to a word counts
 _DOMAIN_LIKE = re.compile(r"(?:[^\W_][\w-]*\.)+[^\W\d_]{2,}")  # bare host such as evil.example
-_IPV4 = re.compile(r"(?<![\w.])\d{1,3}(?:\.\d{1,3}){3}(?!\w|\.\w)")  # a sentence-ending dot still counts
+_IPV4 = re.compile(r"(?<![\d.])\d{1,3}(?:\.\d{1,3}){3}(?!\d|\.\d)")  # glued letters or a sentence-ending dot still count
 _DOTS = str.maketrans({"\u3002": ".", "\uff0e": ".", "\uff61": ".", "\u00ad": None})  # ideographic, fullwidth, halfwidth; soft hyphen
 _SECRET = re.compile(r"\b(?:sk|pk|rk|tok)[-_][A-Za-z0-9]{8,}|password", re.I)
 _PLURAL = "{count, plural,"
@@ -112,11 +113,9 @@ def _has_hidden(text: str) -> bool:
 
 
 def _flat(text: str) -> str:
-    """NFKD text (so a mark never recomposes into one letter) without marks, spaces, hidden characters and joiners:
-    what an engine name is searched in."""
-    return "".join(c for c in unicodedata.normalize("NFKD", text)
-                   if not (c.isspace() or c in _JOINERS or unicodedata.category(c)[0] == "M"
-                           or unicodedata.category(c) in _HIDDEN))
+    """NFKD text (so a mark never recomposes into one letter) reduced to its letters and decimal digits (Unicode
+    categories Ll, Lu, Lt, Lo, Nd): what an engine name is searched in, whatever is placed between its letters."""
+    return "".join(c for c in unicodedata.normalize("NFKD", text) if c not in _JOINERS and unicodedata.category(c) in _KEPT)
 
 
 def lint_text(text: str, platform_domain: str, link: str | None = None) -> None:

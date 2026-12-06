@@ -111,3 +111,26 @@ def test_lint_refuses_an_engine_name_with_a_composing_mark(word):
 def test_lint_refuses_an_ipv4_address_before_punctuation(text):
     with pytest.raises(ChannelFailure):
         lint_text(f"{text} {LINK}", DOMAIN, link=LINK)
+
+
+# Delta review of #518, Low 1: any non-letter, non-digit character between the letters of the engine name hides nothing.
+_SPLIT_NAMES = ["fr\u2011appe", "fr\u2010appe", "fr\u2013appe", "fr\u00b7appe", "fr'appe", "fr/appe", "f,r,a,p,p,e",
+                "fr\u2800appe", "fr\u02c8appe",
+                "".join(chr(0x249C + ord(c) - 97) for c in "frappe")]  # parenthesised letters, NFKD "(f)(r)..."
+
+
+@pytest.mark.parametrize("word", _SPLIT_NAMES)
+def test_lint_refuses_an_engine_name_split_by_any_non_letter(word):
+    with pytest.raises(ChannelFailure):
+        lint_text(f"Runs on {word} {LINK}", DOMAIN, link=LINK)
+
+
+# Delta review of #518, Low 2: an address glued to a letter, digit, dot-word or underscore is still an address.
+@pytest.mark.parametrize("text", ["10.0.0.1\u0628", "\u062810.0.0.1", "10.0.0.1.\u0628", "10.0.0.1.x", "10.0.0.1_", "_10.0.0.1", "v1.2.3.4"])
+def test_lint_refuses_an_ipv4_address_glued_to_other_characters(text):
+    with pytest.raises(ChannelFailure):
+        lint_text(f"{text} {LINK}", DOMAIN, link=LINK)
+
+
+def test_lint_accepts_an_ordinary_number():
+    lint_text(f"You have 12 new messages, 3.5 stars, v1.2 {LINK}", DOMAIN, link=LINK)

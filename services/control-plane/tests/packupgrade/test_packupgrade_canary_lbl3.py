@@ -1,8 +1,8 @@
 """CMP-059, Sam's recheck of #527 at 000c8f08: a `moving`/`sent` record whose abort failed is never blocked or rolled
 back on a guess; when the earlier version is no longer allowed and the pin is not on the target, the roll-back holds
 `rollback_outcome_unknown` (Medium, and the second-model read of the fix); a reconciliation of an undispatched intent
-has its own audit
-action and id, so retrying the same advance never rewrites a committed audit entry (Medium). Fictional data."""
+has its own audit action and id, so retrying the same advance never rewrites a committed audit entry (Medium).
+Fictional data."""
 import copy
 
 import pytest

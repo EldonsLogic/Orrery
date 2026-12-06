@@ -551,6 +551,34 @@ def test_stale_draft_cannot_post_more_than_the_payment_holds():
         assert receipt_cap(net, 0, draft, 0, outstanding) <= net          # never more than the money held
 
 
+def draft_amount(net_captured, posted, pending, outstanding):
+    """Section 11: every draft, a first draft or a code redraft, is sized by the posting cap: net captured minus posted
+    receipts minus pending refund reservations, never more than the links' outstanding."""
+    return max(0, min(outstanding, net_captured - posted - pending))
+
+
+def test_automatic_redraft_is_sized_by_the_posting_cap():
+    """#393 fix-check a4b784f6 Medium: capture 100, draft 60, pending reservation 30, external refund 50. The posting cap
+    is 20, so the replacement draft is 20 (not min(50, 60) = 50) and it can post."""
+    replacement = draft_amount(100 - 50, posted=0, pending=30, outstanding=60)
+    assert replacement == 20
+    assert replacement <= receipt_cap(100 - 50, 0, replacement, 30, 60)       # the redraft posts
+    assert draft_amount(100, 0, 0, 60) == 60                                     # first draft unchanged
+    assert draft_amount(100 - 50, 0, 0, 60) == 50
+    assert draft_amount(100 - 100, 0, 30, 60) == 0                               # never negative
+    for net, posted, pending, outstanding in [(50, 0, 30, 60), (80, 20, 10, 100), (10, 0, 40, 60), (100, 0, 0, 60)]:
+        d = draft_amount(net, posted, pending, outstanding)
+        assert d <= receipt_cap(net, posted, d, pending, outstanding)           # a code draft is always postable
+
+
+def test_draft_sizing_rule_is_documented():
+    md = (C / "connector-payments.md").read_text(encoding="utf-8")
+    sec = md.split("## 11. Ledger posting", 1)[1].split("\n## ", 1)[0]
+    assert "The draft allocates the lesser of the net captured amount and" not in sec
+    assert "Every draft, the first and any redraft by code, allocates the lesser of the posting cap" in sec
+    assert "redrafted by code at the posting cap" in sec
+
+
 def allocation_after(captured, refunded, allocated, pending=0, post=0, refund=0):
     """Section 11 reference for DSC-023: the unallocated balance is net captured minus posted allocations; a posting
     or an `unallocated`-basis refund is capped by it. Returns (new balance, state)."""

@@ -23,4 +23,4 @@ Run with `uv run --no-project --with fonttools --with brotli python3 -I <script>
 
 ## Known glyph gaps
 
-The pinned upstream TTFs and the subsets both lack U+063B to U+063F; Readex Pro also lacks U+06F0 to U+06F9; Arabic-Indic digits are proportional in both fonts, and neither has a riyal sign. Details: `docs/brand/font-licence-check.md`. Arabic shaping in the subsets is not yet verified in a browser.
+The pinned upstream TTFs and the subsets both lack U+063B to U+063F; Readex Pro also lacks U+06F0 to U+06F9; Arabic-Indic digits are proportional in both fonts, and neither has a riyal sign. Details: `docs/brand/font-licence-check.md`. Arabic shaping in the subsets passed one agent browser check on 2026-12-06 (font-licence-check.md finding 4); a native-reader review is still owed.

@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from 'react';
 import type { Locale } from '../../../i18n';
 import type { EosbCopy, ReadinessCopy, VatCopy, ZakatCopy, CommonCopy } from '../../../site/tools/copy';
 import { calcEndOfService, type EosbReason } from '../../../site/tools/eosb';
-import { formatMinor, isIncompleteDecimal, parseMinor, parseRateBp, parseWhole } from '../../../site/tools/money';
+import { formatMinor, isIncompleteDecimal, optionalReady, parseMinor, parseRateBp, parseWhole } from '../../../site/tools/money';
 import { assess, itemsFor, type DatedMilestone, type ItemId, type ReadinessCountry } from '../../../site/tools/readiness';
 import { calcVat, type VatMode } from '../../../site/tools/vat';
 import { calcZakat, type YearBasis } from '../../../site/tools/zakat';
@@ -15,6 +15,8 @@ type Err = string | null;
 const check = <T,>(raw: string, parse: (s: string) => T | null, msg: string): { value: T | null; error: Err } =>
   raw.trim() === '' || isIncompleteDecimal(raw) ? { value: null, error: null } : // empty or a number still being typed ("1."): no error yet
    (() => { const v = parse(raw); return v === null ? { value: null, error: msg } : { value: v, error: null }; })();
+
+const optionalOk = (raw: string, v: { value: unknown; error: Err }) => optionalReady(raw, v.value);
 
 export function VatWidget({ copy, common }: { copy: VatCopy; common: CommonCopy }) {
   const [mode, setMode] = useState<VatMode>('add');
@@ -59,7 +61,7 @@ export function EosbWidget({ copy, common }: { copy: EosbCopy; common: CommonCop
   const mo = check(months, (s) => parseWhole(s, 1200), common.invalidWhole);
   const hasService = years.trim() !== '' || months.trim() !== '';
   const totalMonths = (y.value ?? 0) * 12 + (mo.value ?? 0);
-  const ready = w.value !== null && hasService && !y.error && !mo.error;
+  const ready = w.value !== null && hasService && optionalOk(years, y) && optionalOk(months, mo);
   const res = ready ? calcEndOfService(country, w.value!, totalMonths, country === 'SA' ? reason : 'termination') : null;
   const code = common.currencies[country];
   return (
@@ -100,10 +102,11 @@ export function ZakatWidget({ copy, common }: { copy: ZakatCopy; common: CommonC
   const p = check(profit, parseMinor, common.invalidAmount);
   const s = check(share, parseRateBp, common.invalidRate);
   const cur = common.currencies.SA;
-  // An invalid optional entry must not read as zero: it would show a different figure beside the field error. Empty still means zero.
-  const res = useMemo(() => (e.value !== null && p.value !== null && s.value !== null && !d.error && !f.error
+  // An invalid or half-typed optional entry ("400000.") must not read as zero: it would show a different figure with no
+  // message. Only an empty optional field means zero; otherwise no result until it parses.
+  const res = useMemo(() => (e.value !== null && p.value !== null && s.value !== null && optionalOk(fin, f) && optionalOk(ded, d)
     ? calcZakat({ equityMinor: e.value, financingMinor: f.value ?? 0n, deductionsMinor: d.value ?? 0n, adjustedProfitMinor: p.value, ownerShareBp: s.value, yearBasis: basis }) : null),
-  [e.value, f.value, f.error, d.value, d.error, p.value, s.value, basis]);
+  [e.value, f.value, f.error, fin, d.value, d.error, ded, p.value, s.value, basis]);
   const req = { required: true, requiredLabel: common.requiredLabel };
   return (
     <div className="t-grid">

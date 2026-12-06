@@ -34,8 +34,8 @@ export type EosbCountry = keyof typeof EOSB;
 export const ZAKAT = {
   rateBp: 250, // 2.5% for a Hijri year
   // A Gregorian year is longer than a Hijri year, so the rate is scaled by days: 2.5% x 365/354 = 2.5777% (ZATCA
-  // regulations Article 15(2); General Guideline). A 366-day year gives 2.5847% and is not modelled. ZATCA multiplies by the
-  // rounded 2.5777%; we use the exact fraction.
+  // regulations Article 15(2); General Guideline). A 366-day year gives 2.5847% and is not modelled. ZATCA may multiply by the
+  // rounded 2.5777% (UNVERIFIED, General Guideline not opened); we use the exact fraction.
   gregorianDays: 365n, hijriDays: 354n,
   source: { ref: 'ZATCA, Zakat implementing regulations', url: 'https://zatca.gov.sa/en/RulesRegulations/Documents/ZAKAT%20COLLECTION.pdf', confidence: 'recheck', checkedOn: CHECKED_ON } as Source,
   // The base layout (equity plus capped financing plus profit, less deductions, generally not below adjusted net profit) is a simplification we chose.

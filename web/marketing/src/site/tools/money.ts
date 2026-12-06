@@ -46,6 +46,12 @@ export function isIncompleteDecimal(input: string): boolean {
   return int !== null && /^\d{1,15}$/.test(int);
 }
 
+/** An optional field counts as zero only when it is empty. Half-typed ("400000.") or invalid, it has no value yet (parsed is
+ *  null) and the result must wait; it never reads as zero. */
+export function optionalReady(raw: string, parsed: unknown): boolean {
+  return raw.trim() === '' || parsed !== null;
+}
+
 /** Parse a non-negative decimal with at most two decimals into minor units. Returns null for anything else. */
 export function parseMinor(input: string): bigint | null {
   const s = stripGroups(normaliseNumber(input));

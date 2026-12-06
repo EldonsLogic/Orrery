@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { divRound, isIncompleteDecimal, minorToDecimal, parseMinor, parseRateBp, parseWhole } from '../site/tools/money';
+import { divRound, isIncompleteDecimal, optionalReady, minorToDecimal, parseMinor, parseRateBp, parseWhole } from '../site/tools/money';
 import { calcVat } from '../site/tools/vat';
 import { calcEndOfService } from '../site/tools/eosb';
 import { calcZakat } from '../site/tools/zakat';
@@ -8,6 +8,17 @@ import { VAT } from '../site/tools/rules';
 
 const m = (s: string) => parseMinor(s)!;
 const d = (x: bigint) => minorToDecimal(x);
+
+describe('optional fields never read as zero while half-typed', () => {
+  it('waits for an optional field that has text but no value', () => {
+    expect(optionalReady('', null)).toBe(true); // empty means zero
+    expect(optionalReady('  ', null)).toBe(true);
+    expect(optionalReady('400000.', parseMinor('400000.'))).toBe(false); // trailing dot: no result yet
+    expect(optionalReady('abc', parseMinor('abc'))).toBe(false);
+    expect(optionalReady('400000', parseMinor('400000'))).toBe(true);
+    expect(optionalReady('5.', parseWhole('5.', 100))).toBe(false);
+  });
+});
 
 describe('money parsing and rounding', () => {
   it('parses plain, grouped and Arabic-digit amounts', () => {

@@ -244,3 +244,32 @@ def test_a_production_eligible_quote_carries_no_such_note():
 def test_the_block_labels_say_partly_covered_in_both_languages():
     assert "partly" in labels("en")["oa.gaps.blocks_production"]
     assert "جزئيً" in labels("ar")["oa.gaps.blocks_production"]
+
+
+def old_rule_world():
+    """A quote saved before BPL-071 over a partly covered statutory row: partial did not block, so it claims eligible."""
+    from test_owner_approval import _redigest
+    partial = r("vat", "vat.sa", "covered") | {"status": "partial"}
+    svc, w = eligible_world(reqs=[partial, r("wps", "wps.sa", "covered")])
+    q = copy.deepcopy(w.quote)
+    q["production_eligible"] = True
+    w.quote = _redigest(q)
+    return svc, w
+
+
+def test_a_quote_saved_under_the_old_rule_needs_a_new_quote_and_a_new_approval():
+    """PR #505 Medium 2 (founder decision, recommended option applied): fail closed, no new data model. The old quote is
+    refused with the re-quote reason, the owner cannot approve on it, and a freshly issued quote approves again."""
+    svc, w = old_rule_world()
+    with pytest.raises(OwnerApprovalError) as e:
+        check_quote(w.quote, w.bp, w.gap, BP, datetime.fromtimestamp(NOW, timezone.utc))
+    assert e.value.code == "OA-012" and e.value.detail == "requote"
+    view = svc.review(Claims(), tenant_id=T, blueprint_id=BP)
+    assert view["canDecide"] is False and _verify(svc, w)["blocksProduction"] is True
+    with pytest.raises(OwnerApprovalError) as e2:
+        approve(svc)
+    assert e2.value.code == "OA-012"
+    w.quote = generate_quote(w.bp, w.gap, default_price_book(), now=datetime.fromtimestamp(w.t, timezone.utc))
+    assert w.quote["production_eligible"] is False and w.quote["blocks_production"] is True
+    approve(svc)                                           # a draft approval, never go-live
+    assert _verify(svc, w)["blocksProduction"] is True

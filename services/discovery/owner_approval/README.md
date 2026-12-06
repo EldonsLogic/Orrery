@@ -32,3 +32,4 @@ Rules, each with a test in `services/discovery/tests/owner_approval/`:
 Not done here (follow-up WEB-027, Q-526): the web screen. Neither it nor the Q-505 host adapters go live before Q-544 (a non-consuming step-up proof before any decision is sealed) is settled. It should follow the DSC-007 viewer pattern: tenant realm, design tokens only, RTL, plain-text rendering of untrusted fields, port-based with fixtures. Open questions: Q-521, Q-523 to Q-526, Q-540 to Q-542 (Q-520 and Q-522 resolved).
 
 Run: `python -m pytest services/discovery/tests/owner_approval -q`.
+- A quote saved under the earlier rule (a partly covered statutory row, claimed production eligible) is refused with OA-012 detail `requote`: the owner cannot approve on it, the quote is issued again and approved again (ADR-0098). No version field; the claim is always re-derived from the gap report.

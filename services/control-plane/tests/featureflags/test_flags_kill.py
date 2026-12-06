@@ -734,3 +734,58 @@ def test_engage_lands_when_the_anchor_cannot_even_be_read(w):
     assert code(lambda: w.admin.set_global(w.staff(), K, False, "off")) == "FLG-050"
     w.store._anchor = anchor
     assert w.store.audit() and w.store.anchor_gap() is None and w.store.verify_chain()
+
+
+def _took_then_unreadable(w):
+    """An anchor that takes the write, raises, and then cannot be read until `heal()`."""
+    real = w.store._anchor
+
+    class Flaky:
+        down = False
+
+        @property
+        def length(self):
+            if self.down:
+                raise RuntimeError("down")
+            return real.length
+
+        @property
+        def head(self):
+            if self.down:
+                raise RuntimeError("down")
+            return real.head
+
+        def set(self, length, head):
+            if self.down:
+                raise RuntimeError("down")
+            real.set(length, head)
+            self.down = True
+            raise RuntimeError("took, then lost")
+
+    def heal():
+        w.store._anchor = real
+
+    w.store._anchor = Flaky()
+    return heal
+
+
+def test_engage_whose_anchor_write_took_but_cannot_be_read_back_recovers(w):
+    """Second-model read of the 498 fix: the engage must not be re-sealed when the read-back fails, or the anchor
+    keeps a seal the log no longer has and the store locks for good."""
+    heal = _took_then_unreadable(w)
+    w.admin.engage_kill(w.staff(), "tenant", "incident", tenant_id="t-a")
+    assert "t-a" in w.store.kill_state().tenants
+    heal()
+    assert w.store.verify_chain() and w.store.audit()
+    w.admin.set_global(w.staff(), K, False, "off")
+
+
+def test_refused_change_whose_anchor_write_took_but_cannot_be_read_back_recovers(w):
+    """Second-model read of the 498 fix: a refused change whose anchor write took (and could not be read back)
+    must not leave the anchor ahead of the log once the anchor is healthy; the refused change is never applied."""
+    heal = _took_then_unreadable(w)
+    assert code(lambda: w.admin.set_global(w.staff(), K, False, "off")) == "FLG-050"
+    heal()
+    assert w.store.get_flag(K).global_value is not False
+    w.admin.set_global(w.staff(), K, False, "off")
+    assert w.store.verify_chain() and w.store._anchor.length == len(w.store._audit)

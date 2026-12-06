@@ -76,6 +76,7 @@ class InMemoryFlagStore:
         self._stepups: dict = {}
         self._once: set = set()  # sealed-event keys already written
         self._gap_seq = None  # first record not yet anchored (engage during an anchor outage)
+        self._ahead = None  # (length, head) of a refused write the anchor may hold
         self.fail = False  # tests: simulate an outage
 
     def _check(self):
@@ -110,7 +111,28 @@ class InMemoryFlagStore:
             prev = r.seal
         return True
 
+    def _settle(self):
+        """Under the lock: undo our own anchor entry for a refused write whose anchor
+        write took but could not be read back. Only that exact entry, and only when the
+        log up to it verifies; anything else stays a disagreement (reconcile procedure)."""
+        if self._ahead is None:
+            return
+        length, head = self._ahead
+        before = self._audit[length - 2].seal if length > 1 else GENESIS
+        if len(self._audit) < length - 1 or not self._chain_ok():
+            return
+        if self._anchor_holds(length - 1, before):
+            self._ahead = None
+        elif self._anchor_holds(length, head):
+            try:
+                self._anchor.set(length - 1, before)
+            except Exception:
+                pass
+            if self._anchor_holds(length - 1, before):
+                self._ahead = None
+
     def _verified(self):
+        self._settle()
         if not self._chain_ok() or self._anchor_state() == "bad":
             raise FlagError("FLG-050")
 
@@ -162,6 +184,7 @@ class InMemoryFlagStore:
         """Apply the new state and append the audit record, or do neither."""
         with self._lock:
             self._check()
+            self._settle()
             if expected_version != self._version:
                 raise FlagError("FLG-040")
             # an engage never waits on the anchor (GOV-089, partner decision 2026-12-06);
@@ -204,12 +227,15 @@ class InMemoryFlagStore:
                         self._anchor.set(len(self._audit) + 1, seal)
                     except Exception:
                         if not self._anchor_holds(len(self._audit) + 1, seal):
-                            # outage: record locally, anchor on recovery (never refuse an engage);
-                            # the anchor still holds the log up to the record before this one
+                            # outage: record locally, anchor on recovery (never refuse an engage)
                             self._gap_seq = len(self._audit) + 1
-                            body = dict(body, reason=GAP_PREFIX + str(body.get("reason", "")))
-                            seal = self._sealer.seal(self._sealer.current, body)
-                            record = AuditRecord(seal=seal, **body)
+                            if self._anchor_holds(len(self._audit), prev):
+                                # the anchor provably did not take it: seal in the gap marker
+                                body = dict(body, reason=GAP_PREFIX + str(body.get("reason", "")))
+                                seal = self._sealer.seal(self._sealer.current, body)
+                                record = AuditRecord(seal=seal, **body)
+                            # otherwise the anchor may hold this seal: keep the record as sealed,
+                            # so recovery finds either the gap or the record itself
             else:
                 self._anchor_write(len(self._audit) + 1, seal)
             if flag_state is not None:
@@ -237,6 +263,10 @@ class InMemoryFlagStore:
             self._anchor.set(length, head)
         except Exception:
             if not self._anchor_holds(length, head):
+                # the anchor may still hold this refused record if it cannot be read
+                # back: remember it, so it is undone once the anchor answers (_settle)
+                self._ahead = (length, head)
+                self._settle()
                 raise FlagError("FLG-050") from None
 
     def record_event(self, entry, once_key=None):
@@ -251,6 +281,7 @@ class InMemoryFlagStore:
             self._check()
             if once_key is not None and once_key in self._once:
                 return None
+            self._settle()
             if self._gap_seq is not None and not self._close_gap():
                 raise FlagError("FLG-050")
             prev = self._audit[-1].seal if self._audit else GENESIS

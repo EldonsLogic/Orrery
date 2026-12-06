@@ -539,7 +539,7 @@ def test_r2_m4_session_reply_blocked_only_by_a_revoke_covering_utility():
 
 
 # Medium 5: a keyword opt-in is bound to its source message: tenant, contact, channel, keyword and signed time.
-def keyword_binding_refusal(grant, inbound, conv, matched=None):
+def keyword_binding_refusal(grant, inbound, conv, matched):
     if grant["state"] != "granted" or grant["method"] not in ("chat_keyword", "sms_keyword"):
         return None
     if inbound["tenantId"] != grant["tenantId"] or inbound["channel"] != grant["channel"]:
@@ -550,7 +550,7 @@ def keyword_binding_refusal(grant, inbound, conv, matched=None):
         return "source message is not an opt-in keyword"
     if grant["providerSentAt"] != inbound["providerSentAt"] or grant["capturedAt"] != inbound["providerSentAt"]:
         return "grant time is not the signed event time"
-    if matched is not None and (grant["purpose"], grant["textVersion"]) != (matched["purpose"], matched["textVersion"]):
+    if (grant["purpose"], grant["textVersion"]) != (matched["purpose"], matched["textVersion"]):
         return "grant purpose or textVersion is not the matched keyword's"
     after = grant.get("afterRevocation")
     if after and instant(inbound["providerSentAt"]) <= instant(after["revokedAt"]):

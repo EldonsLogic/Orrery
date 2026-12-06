@@ -806,6 +806,16 @@ class NestedExecContext(unittest.TestCase):
         self.assertTrue(direct)
         self.assertEqual([m for _l, m in nested], [m for _l, m in direct])
 
+    def test_exec_with_a_globals_argument_is_refused(self):
+        # review of #525 at a62a8ad5, Low 2: exec's globals can set the package a relative import resolves against;
+        # the #523 base refuses every exec, and this pins it so a later relaxation of the exec rule fails here
+        for src in ("exec('from . import *', {'__package__': 'infra.dev.docker.isolation'})\n",
+                    "import os\nexec('from . import *', vars(os))\n",
+                    "exec('from . import *', {}, {'__package__': 'infra.dev.docker.isolation'})\n"):
+            code, out = run_check({"services/y.py": src})
+            self.assertEqual(code, 1, src)
+            self.assertIn(f"services/y.py:{src.count(chr(10))}: dynamic import target cannot be checked", out)
+
     def test_nested_dynamic_target_reports_enclosing_call_line(self):
         import ast
         src = "x = 1\ny = 2\nz = 3\nw = 4\nexec('import os\\nimport importlib\\nimportlib.import_module(\"raw_engine_wsgi\")')\n"

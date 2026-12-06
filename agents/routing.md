@@ -34,7 +34,7 @@ An advisor is a model of the orchestrator's tier run one effort level higher (fo
 | Security or tax work, and reviews of them | Two: one **before committing to an approach** (before claiming the plan row or drafting an ADR, is the approach right and is anything already decided elsewhere?) and one **before done** |
 | Any task, extra call | When the same fix has failed twice (the escalation rule above) or correctness is in doubt: is the work in the wrong place, and should it stop rather than retry? Say why in the log |
 
-The rate is reviewed at each token check-in (aim: 2 advisor calls per 100 steps or fewer, no quality loss). If the share of cost rises again, narrow the rule to security, tax and rigid-zone work (GOV-083 option B) by a new versioned PR.
+The rate is reviewed at each token check-in (aim: 2 advisor calls per 100 steps or fewer, no quality loss).
 
 Give the advisor the brief, the diff and the error, not the whole transcript. The advisor does not replace the cross-model PR review: a same-vendor advisor is a self-check, and the PR is still reviewed with a different model (AGENTS.md). Record each advisor call, what it caught and its token cost (or "unknown") in the session log.
 

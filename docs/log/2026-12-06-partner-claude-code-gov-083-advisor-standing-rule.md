@@ -19,7 +19,10 @@ Turned the GOV-073 advisor checkpoint trial into a standing rule with a cap by t
 - Open point for Eldon: agents/team-protocol.md section 9 says "promote only measured gains". The comparison shows cost and clean quality guards, not a measured benefit; the PR says so plainly.
 
 ## Tokens or cost
-Unknown for this session. Advisor calls made by this worker: see the result file (one before done).
+Unknown for this session.
+
+## Advisor calls
+- One, before done (work committed first). It caught: the log did not record the advisor call, the option B sentence went beyond the brief and was moved to the PR body, and the PR must state the tier and the open points for Eldon. Token cost unknown.
 
 ## Next step
 Eldon reviews the PR and agrees or objects; on agreement the partner sets GOV-083 `done`. Re-check the advisor rate at the next token check-in against 2 calls per 100 steps (option B is the fallback).

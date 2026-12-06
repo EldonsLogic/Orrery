@@ -134,3 +134,51 @@ def test_release_or_rollback_failing_at_the_writes_is_retried_only_with_the_same
     assert refused(act, sid, step_up=su, rid=f"req:{op}-b") == "PU-012"  # spent on request a's statement
     want = "scheduled" if op == "release" else "rolling_back"
     assert act(sid, step_up=su, rid=f"req:{op}-a")["schedule"]["state"] == want
+
+
+# Delta line-by-line of #503: the lost-race and lost compare-and-set retries, and the step-up freshness window.
+def test_rollback_that_loses_the_open_schedule_race_is_retried_only_with_the_same_request():
+    w = World()
+    sid = w.create()["schedule"]["id"]
+    for hours in (1.5, 3.5, 4.5, 8.5):  # canary window, then general window, then the close: it completes
+        w.at(hours)
+        w.advance(sid)
+    assert w.store.schedules[sid]["state"] == "completed"
+    su = w.step_up(subject=FDR)
+    rival = {"countryCode": "SA", "state": "scheduled", "seq": 1}
+    w.store.on_put = lambda: w.store.schedules.__setitem__("upgrade:rival", rival)
+    assert refused(w.rollback, sid, step_up=su, rid="req:rb-a") == "PU-023"
+    assert w.store.schedules[sid]["state"] == "completed"
+    del w.store.schedules["upgrade:rival"]
+    assert refused(w.rollback, sid, step_up=su, rid="req:rb-b") == "PU-012"  # spent on request a's statement
+    assert w.rollback(sid, step_up=su, rid="req:rb-a")["schedule"]["state"] == "rolling_back"
+
+
+@pytest.mark.parametrize("op", ["release", "rollback"])
+def test_release_or_rollback_that_loses_the_compare_and_set_is_retried_only_with_the_same_request(op):
+    w = World()
+    sid = _held(w)
+    su = w.step_up(subject=FDR)
+    act = getattr(w, op)
+    w.store.on_put = lambda: w.store.schedules[sid].__setitem__("seq", w.store.schedules[sid]["seq"] + 1)  # someone else wrote first
+    assert refused(act, sid, step_up=su, rid=f"req:{op}-a") == "PU-031"
+    assert w.store.schedules[sid]["state"] == "held"
+    assert refused(act, sid, step_up=su, rid=f"req:{op}-b") == "PU-012"
+    want = "scheduled" if op == "release" else "rolling_back"
+    assert act(sid, step_up=su, rid=f"req:{op}-a")["schedule"]["state"] == want
+
+
+@pytest.mark.parametrize("op", ["release", "rollback"])
+def test_same_request_retry_after_the_step_up_went_stale_needs_a_new_step_up(op):
+    w = World()
+    sid = _held(w)
+    su = w.step_up(subject=FDR)
+    act = getattr(w, op)
+    w.audit.fail = True
+    assert refused(act, sid, step_up=su, rid=f"req:{op}-a") == "PU-030"
+    w.audit.fail = False
+    w.now += 301  # past STEP_UP_SECONDS
+    assert refused(act, sid, step_up=su, rid=f"req:{op}-a") == "PU-012"  # no longer fresh
+    fresh = w.step_up(subject=FDR)
+    want = "scheduled" if op == "release" else "rolling_back"
+    assert act(sid, step_up=fresh, rid=f"req:{op}-a")["schedule"]["state"] == want

@@ -15,7 +15,7 @@ Wrote docs/security/threat-model-messaging.md: 52 threats (MT-01 to MT-52) acros
 
 ## Decisions
 - None. No ADR. No entry added to docs/open-questions.md (outside this row's allowed paths): the 19 open questions are local ids Q-MT-1 to Q-MT-19 inside the threat model, to be moved into open-questions.md by the founder or the next session. Eldon's decision needed on which to move.
-- Advisor 1 (before approach) added: routing by recipient account id only, one number per purpose, onboarding takeover, bot loops, outbound idempotency, STOP vs erasure. Advisor 2: see PR.
+- Advisor 1 (before approach) added: routing by recipient account id only, one number per purpose, onboarding takeover, bot loops, outbound idempotency, STOP vs erasure. Advisor 2 (before done) found false "designed" claims, wrong owner rows (SEC-013 vs SEC-002, WEB-018, SEC-004) and one contradiction; all fixed in the file.
 
 ## Tokens or cost
 Unknown.

@@ -313,7 +313,7 @@ def test_a_terminal_shipment_cannot_be_cancelled():
 
 
 def test_forged_forward_webhooks_are_a_recorded_residual_risk():
-    assert "Accepted for 0.1.0: under `push_shared_secret` a forged webhook can move a shipment forward" in DOC
+    assert "Accepted for 0.2.0: under `push_shared_secret` a forged webhook can move a shipment forward" in DOC
 
 
 # -- Sam's review rounds 3 and 4 on #510, contract 0.2.0 (each written as a failing test first) -------------------
@@ -325,6 +325,7 @@ def keyed_hash(*parts):
 
 CONNECTOR_OF = {"con_bosta1": "shipping.bosta", "con_aramex1": "shipping.aramex"}
 RULES = " ".join(SCHEMA["x-validator-rules"])
+ADR = (ROOT / "docs" / "decisions" / "ADR-0090-shipping-connector.md").read_text(encoding="utf-8")
 
 
 def test_version_is_0_2_0_with_a_version_line_and_changelog():
@@ -411,3 +412,71 @@ def test_no_rule_still_calls_the_staged_fingerprint_a_plain_sha256():
 def test_approval_expiry_fails_closed_in_doc_and_schema():
     assert "fail closed until SEC sets one" in RULES
     assert "fail closed until SEC sets one" in DOC
+
+
+# -- Independent review of #510 (lbl delta), F1 to F8 (each written as a failing test first) -----------------------
+def connect_binding(o):
+    """F1: the connect approval binding, sha256 of [tenantId, connectorId, connectionRef, sorted (slot, fingerprint), requester]."""
+    pairs = sorted([s["slot"], s["fingerprint"]] for s in o["stagedSecrets"])
+    return keyed_hash(o["tenantId"], o["connectorId"], o["connectionRef"], pairs, o["requestedBy"])
+
+
+def test_f1_connect_approval_is_bound_to_fields_that_exist_on_the_request():
+    ok = load(FIX / "shipping-connect-bosta.json")
+    b = connect_binding(ok)
+    assert b.startswith("sha256:") and len(b) == len("sha256:") + 64
+    assert connect_binding({**ok, "stagedSecrets": list(reversed(ok["stagedSecrets"]))}) == b, "slot order must not matter"
+    assert connect_binding({**ok, "requestedBy": "usr_other"}) != b
+    swapped = json.loads(json.dumps(ok))
+    swapped["stagedSecrets"][0]["fingerprint"] = "hmac-sha256:" + "0" * 64
+    assert connect_binding(swapped) != b
+    for text in (RULES, DOC):
+        assert "sha256 of the canonical JSON array [tenantId, connectorId, connectionRef, stagedSecrets as [slot, fingerprint] pairs sorted by slot, requester]" in text
+        assert "read by platform code from the stored approval record created in the approver's authenticated session, never from the request body" in text
+        assert "a request carrying a differing" in text and "or an approval whose binding differs is refused" in text
+    assert "sha256 of the canonical JSON array" in ADR and "staged-secret (slot, fingerprint) pairs" in ADR
+
+
+def test_f2_a_shared_secret_timestamp_never_demotes_an_authenticated_event():
+    assert "an authenticated_poll event is compared only against the last applied authenticated_poll event's providerOccurredAt" in RULES
+    assert "a shared_secret event's timestamp never demotes an authenticated_poll event" in RULES
+    assert "compared only against the last applied `authenticated_poll` event's `providerOccurredAt`" in DOC
+    assert "a `shared_secret` event's timestamp never demotes an `authenticated_poll` event" in DOC
+    assert "never an `authenticated_poll` event" in DOC.split("Accepted for 0.2.0")[1]
+
+
+def test_f3_replay_is_answered_only_from_an_executed_result_after_identity_checks():
+    for text in (RULES, DOC):
+        assert "only when a stored executed result exists for the key" in text
+        assert "only after tenant, permission and SHP-015 derivation pass" in text.replace("`SHP-015`", "SHP-015")
+        assert "otherwise the request goes through the full confirmation checks" in text
+
+
+def test_f4_a_confirmation_comes_from_an_authenticated_human_session():
+    for text in (RULES, DOC):
+        assert "must come from an authenticated human session of the tenant, never an agent, rule or webhook" in text
+
+
+def test_f5_approval_expiry_has_an_upper_bound_of_24_hours():
+    for text in (RULES, DOC):
+        assert "no approval or confirmation expiry interval may exceed 24 hours" in text.lower()
+        assert "a longer interval is refused as not set" in text
+    assert "payload, requester and shipment status" in ADR.split("10. **Platform-derived provenance.**")[1]
+
+
+def test_f6_rotation_and_disconnect_are_proposed_without_a_shape():
+    marker = "proposed, shape follows in the adapter row (disconnect needs the second approver)"
+    for text in (RULES, DOC, SCHEMA["description"]):
+        assert marker in text
+
+
+def test_f7_shp_001_row_covers_remittance_push_disconnect_and_tracking_mismatch():
+    row = next(ln for ln in DOC.splitlines() if ln.startswith("| `SHP-001` |"))
+    for needle in ("body pushed as a remittance", "event for a disconnected connection", "trackingNumber that does not match"):
+        assert needle in row, needle
+
+
+def test_f8_current_version_is_used_and_poll_dedup_names_tenant():
+    assert "0.1.0" not in json.dumps(SCHEMA) and "0.1.0" not in ADR
+    assert DOC.count("0.1.0") == 1 and "- 0.1.0 (DSC-028): first draft." in DOC
+    assert "their dedup key is built from tenant, connector, connection, tracking number, code and time" in DOC

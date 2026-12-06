@@ -11,7 +11,7 @@ External facts: none were checked for this ADR. The plan row states that Bosta a
 
 ## Decision
 1. **One contract, one small adapter per courier** ([contracts/shipping-connector.md](../../contracts/shipping-connector.md), 0.2.0): create shipment, label, tracking events, COD remittance. Courier-specific codes stop at the adapter.
-2. **Egypt first**: `EG` and `EGP` only in 0.1.0, couriers `shipping.bosta` and `shipping.aramex`. Qatar needs research and a contract change.
+2. **Egypt first**: `EG` and `EGP` only in 0.2.0, couriers `shipping.bosta` and `shipping.aramex`. Qatar needs research and a contract change.
 3. **The courier account is the customer's go-live item.** The tenant connects its own account (R4, staged write-once secrets, as DSC-021); Seshna holds no courier account.
 4. **Idempotent create.** Every shipment request carries an idempotency key; a timeout is an unknown outcome, resolved by lookup before any retry, never by a blind second create.
 5. **Inbound is untrusted, verified and idempotent.** Webhooks are verified before anything else, the tenant comes from the endpoint binding, only enumerated fields survive (no free text, address, name or phone), courier codes map to ten statuses by a table in platform code, unknown codes are dropped and alerted, dedup keys live in a durable store, and nothing inbound reaches a model.
@@ -20,7 +20,7 @@ External facts: none were checked for this ADR. The plan row states that Bosta a
 8. **Sandbox before live.** A live connection is refused until that courier's sandbox checks pass and `sandboxVerified` is recorded.
 9. **A static shared secret cannot finalise a shipment.** A webhook under a static shared secret cannot by itself move shipment state to a final or confirm-first status (delivered, returned, cancelled, delivery_failed, returning or exception; SHP-008: the last two narrow the next steps, so a forged one could block the real delivery); `delivery_failed`, `returning` and `exception` have exits in the transition table, applied only by an authenticated poll: a webhook cannot move a shipment out of a state that an authenticated lookup set; HMAC-signed webhooks preferred if a courier offers them.
 
-10. **Platform-derived provenance.** The requester comes from the authenticated actor, origin and risk from the action-policy table, never from request fields; approvals are bound to the payload and shipment status, expire and are single use (`SHP-014`, `SHP-015`). A remittance exists only from an authenticated fetch, starts `pending`, and a webhook never delivers one. Dedup keys start with tenant, connector and connection.
+10. **Platform-derived provenance.** The requester comes from the authenticated actor, origin and risk from the action-policy table, never from request fields; approvals are bound to the payload, requester and shipment status, expire (at most 24 hours; a confirmation comes from an authenticated human session only) and are single use (`SHP-014`, `SHP-015`); a connect approval is bound to the sha256 of the canonical JSON array of tenant, connector, connection, sorted staged-secret (slot, fingerprint) pairs and requester, and `approvedBy` is read from the stored approval record, never the request body. A remittance exists only from an authenticated fetch, starts `pending`, and a webhook never delivers one. Dedup keys start with tenant, connector and connection.
 
 ## Dependencies and merge order
 The staged write-once secret rule is restated in the contract (rotation, disconnect, keyed fingerprint) so this ADR does not rely on the payments ADR for its meaning; the pattern originates in DSC-021 (PR #393, not merged). Merge order is a founder decision: if DSC-021 changes the rule, this contract follows by a minor bump.
@@ -30,7 +30,7 @@ The staged write-once secret rule is restated in the contract (rotation, disconn
 - One integration per courier with its own objects: every module above would learn each courier.
 - Posting COD remittances straight to the ledger: the report is untrusted third-party data; ledger effects are deterministic and human-approved.
 - Polling only, for every courier: slower status and more calls; kept as a mode for couriers without verified webhooks.
-- Including Qatar in 0.1.0: no researched courier yet.
+- Including Qatar in 0.2.0: no researched courier yet.
 
 ## Consequences
 - An adapter row at G2 builds Bosta and Aramex adapters against this contract, sandbox first, with a security review by a different model; it also registers the events in `contracts/events.md`. The row must say that a rule-driven cancel re-reads the shipment status at execution (the `shipmentStatus` on the request is a claim) and tests a stale or claimed `created`.

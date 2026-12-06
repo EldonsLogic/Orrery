@@ -94,6 +94,8 @@ One row per package named in `scripts/licence_policy.json` (`python`), checked b
 | **pymysql** | Engine database client in tests and tools | MIT | Library. |
 | **flit_core** | Build backend for the headless engine image (ERP-020) | BSD-3-Clause | Pinned 3.12.0 by wheel hash in `infra/dev/docker/Dockerfile`. |
 | **werkzeug** | Engine guard tests (ERP-020) | BSD-3-Clause | Pinned 3.1.3. |
+| **fastapi** | HTTP routes of the Operate service and their tests (OPR-027) | MIT | Library; `License-Expression` of release 0.165.2, read 2026-12-06. Unpinned in CI, so the per-name licence applies. |
+| **httpx** | Test client for the Operate routes (OPR-027) | BSD-3-Clause | Test only; `License-Expression` of release 0.29.0, read 2026-12-06. |
 | **referencing** | JSON Schema reference resolution in tests | MIT | Test and tool use. |
 | **pip-audit** | Dependency vulnerability audit in CI | Apache-2.0 | CI only, pinned 2.9.0. |
 

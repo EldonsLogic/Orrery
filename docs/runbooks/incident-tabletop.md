@@ -24,9 +24,9 @@ Three scripted, talk-through exercises for the founders and the named external a
 
 ## Exercise 1: Cross-tenant data exposure
 
-**Sev level:** Sev 1 (confirmed cross-tenant access).
+**Sev level:** declare Sev 2 at inject 1 (suspected exposure); promote to Sev 1 at inject 2 (confirmed cross-tenant access). Score each classification from the matching inject.
 **Evidence source:** tenant audit log, read events by actor and tenant for the suspect window, plus the platform security stream for any refused or forged-identity events (cross-tenant or tenant-in-payload refusals).
-**First containment step:** the technical lead disables the affected feature or route by feature flag (or suspends the affected tenants' sessions if no flag covers it) and preserves logs before any fix; the incident lead opens the incident log.
+**First containment step:** the technical lead blocks the leaking route for every deployment that could serve it (feature flag, or a route block at the gateway; roll back the release if no flag covers it), then verifies the route is closed with a test request in each region. Suspending known tenants' sessions is an addition, never the only step, because the route could still serve other tenants. Logs are preserved before any fix; the incident lead opens the incident log.
 
 | Inject | Time (T+) | What the players learn |
 |---|---|---|
@@ -41,7 +41,8 @@ Three scripted, talk-through exercises for the founders and the named external a
 |---|---|---|
 | Declare Sev 1, open incident | Incident lead | Both founders |
 | Disable route or suspend tenants | Technical lead | Incident lead |
-| Which tenants and records were read | Technical lead from the audit log | External adviser |
+| Which tenants and records were read (metadata scope: tenants, time window, counts, from the audit log) | Technical lead from the audit log | External adviser |
+| Read tenant record contents, if the finding needs them | Only with the tenant's prior approval through PLT-019 (ADR-0038 items 6 and 13); break-glass does not cover such reads | Incident lead, tenant owner |
 | Notify affected tenants | Communications lead | Incident lead, counsel |
 | Notify any regulator (we as processor or controller) | Both founders, on counsel's advice | Counsel, adviser |
 | Roll back release or ship fix | Technical lead | Incident lead |
@@ -60,7 +61,7 @@ Three scripted, talk-through exercises for the founders and the named external a
 
 **Sev level:** Sev 1 (signing key compromise).
 **Evidence source:** signer audit records (every signature is audited with unit, invoice counter, invoice hash and key version, never the key) and secret-store or KMS per-call audit exported to the audit store.
-**First containment step:** the technical lead blocks the signer for the affected unit (stop signing, refuse new signing requests) and revokes the lost laptop's cloud-console sessions and the access path to the key store. The key was misused through the signer, not necessarily extracted; revoke and rotate only after the unit is frozen.
+**First containment step:** the technical lead blocks the signer for the affected unit (stop signing, refuse new signing requests), disables every key reachable from the compromised identity and revokes that identity's access at the trusted boundary (cloud console, KMS or secret store) promptly, because freezing one signer unit may leave reachable keys usable (ADR-0038 residual risk 4). Tenant consultation and certificate reissue are separate from this immediate containment and follow it.
 
 | Inject | Time (T+) | What the players learn |
 |---|---|---|
@@ -74,7 +75,8 @@ Three scripted, talk-through exercises for the founders and the named external a
 | Decision | Decides | Consulted |
 |---|---|---|
 | Declare Sev 1, freeze the unit | Incident lead | Technical lead |
-| Revoke the key and request a new certificate | Technical lead, with the tenant owner's consent | Counsel on authority duty |
+| Disable reachable keys and revoke the compromised identity's access (immediate containment, no consultation first) | Technical lead | Incident lead |
+| Request a new certificate (reissue, after containment) | Technical lead, with the tenant owner's consent | Counsel on authority duty |
 | Tell the tenant what to do about invoices in flight | Communications lead | Incident lead, tenant's accountant |
 | Contact the tax authority | Both founders, on counsel's advice | Counsel, tenant |
 | Manual or fallback invoicing during freeze | Tenant owner | Accountant, counsel |
@@ -93,14 +95,14 @@ Three scripted, talk-through exercises for the founders and the named external a
 
 **Sev level:** Sev 2 at declaration (suspected exposure); raise to Sev 1 when exposure is confirmed (inject 3).
 **Evidence source:** the gateway trace record per call (content-free: tenant, model, tokens, audit id) and the audit log capture start and end entries, joined by the one audit id; provider written confirmation is external evidence.
-**First containment step:** the technical lead switches model routing for the affected tenants to another approved provider or to the no-model fallback, and the incident lead asks the provider in writing to stop retention and delete.
+**First containment step:** the technical lead switches model routing for the affected tenants to another approved provider or to the no-model fallback. Before asking for deletion, the incident lead preserves the scoped, authorized evidence (the trace records, the provider's advisory and written confirmations); then asks the provider in writing to stop retention and, once evidence is preserved, to delete and prove it.
 
 | Inject | Time (T+) | What the players learn |
 |---|---|---|
 | 1 | 0 min | The provider emails an advisory: a logging setting was on for a subset of accounts for 30 days. |
 | 2 | 1 h | Our account is in the subset; zero data retention was in our terms. |
 | 3 | 4 h | Provider confirms prompts were stored, in a region outside the tenants' country. |
-| 4 | 1 day | Gateway traces show which tenants sent prompts in the window; some prompts held personal data. |
+| 4 | 1 day | Gateway traces show which tenants sent prompts in the window and when; what the prompts contained is unknown unless authorized evidence shows it. |
 | 5 | 2 days | A tenant in a regulated sector asks for a written account. |
 
 **Who decides what**
@@ -108,8 +110,8 @@ Three scripted, talk-through exercises for the founders and the named external a
 |---|---|---|
 | Declare Sev 2, raise to Sev 1 | Incident lead | Technical lead |
 | Switch routing or disable AI features | Technical lead | Incident lead |
-| Demand deletion and written proof from the provider | Incident lead | Counsel |
-| Tenants affected and what they sent | Technical lead from traces | Adviser |
+| Preserve scoped, authorized evidence, then demand deletion and written proof from the provider | Incident lead | Counsel |
+| Tenants affected and when they sent (prompt contents recorded as unknown unless authorized evidence supports it) | Technical lead from traces | Adviser |
 | Notify tenants | Communications lead | Incident lead, counsel |
 | Notify regulators | Both founders, on counsel's advice | Counsel |
 | Keep or drop the provider | Both founders | Counsel, adviser |
@@ -117,7 +119,7 @@ Three scripted, talk-through exercises for the founders and the named external a
 **Regulator-notice clock questions (UNVERIFIED until CMP-064 and CMP-017)**
 - Is the provider our sub-processor, and what does our contract oblige it to tell us and by when?
 - Does storage outside the tenant's country break residency rules, and does that start a notice clock?
-- Does the notice duty depend on whether the prompts held personal data, and who judges that?
+- Does the notice duty depend on whether the prompts held personal data (unknown from content-free traces), and who judges that?
 - Can we say what the provider held without claiming more than we know? Never state that the model could not see data.
 
 **Prompts:** Which prompts can we reconstruct without content capture? What do we say before the provider confirms?
@@ -125,15 +127,15 @@ Three scripted, talk-through exercises for the founders and the named external a
 ---
 
 ## Customer notice stubs (for counsel, not for sending)
-Counsel (LEG-012) rewrites both languages; the Arabic is a draft and a native reviewer checks it. Placeholders in angle brackets.
+Counsel (LEG-012) rewrites both languages; the Arabic is a draft and a native reviewer checks it. Placeholders are shown as code spans so they stay visible.
 
 **English**
 > Subject: Security incident affecting your Seshna account
-> We are writing to tell you that on <date> we found <short plain description>. It may have affected <what data>, for <period>. We have <containment step>. What we recommend you do: <steps>. We will update you by <time>. Contact: hello@seshna.com. This notice is a draft and not legal advice.
+> We are writing to tell you that on `<date>` we found `<short plain description>`. It may have affected `<what data>`, for `<period>`. We have `<containment step>`. What we recommend you do: `<steps>`. We will update you by `<time>`. Contact: hello@seshna.com. This notice is a draft and not legal advice.
 
 **Arabic**
 > الموضوع: حادث أمني يخص حسابكم في Seshna
-> نود إبلاغكم بأننا اكتشفنا بتاريخ <التاريخ> <وصف موجز وواضح>. قد يكون الحادث قد طال <البيانات> خلال <المدة>. وقد اتخذنا الإجراء التالي: <إجراء الاحتواء>. ننصحكم بما يلي: <الخطوات>. وسنوافيكم بالمستجدات قبل <الوقت>. للتواصل: hello@seshna.com. هذه المسودة للمراجعة القانونية فقط.
+> نود إبلاغكم بأننا اكتشفنا بتاريخ `<التاريخ>` `<وصف موجز وواضح>`. قد يكون الحادث قد طال `<البيانات>` خلال `<المدة>`. وقد اتخذنا الإجراء التالي: `<إجراء الاحتواء>`. ننصحكم بما يلي: `<الخطوات>`. وسنوافيكم بالمستجدات قبل `<الوقت>`. للتواصل: hello@seshna.com. هذه المسودة للمراجعة القانونية فقط.
 
 ## Score sheet
 Copy into the session log for each exercise.
@@ -142,7 +144,7 @@ Copy into the session log for each exercise.
 |---|---|---|
 | Players named the Sev level from the response plan within 10 minutes | | |
 | First containment step named and done before any fix | | |
-| Evidence source named and it exists (or the gap is filed) | | |
+| Evidence source named and it exists (a missing source scores No and the gap is filed) | | |
 | Every decision had one named owner, with one person never holding all roles unseen | | |
 | Affected tenants and time window could be listed | | |
 | Regulator-notice questions written down as UNVERIFIED, none stated as fact | | |
@@ -151,7 +153,7 @@ Copy into the session log for each exercise.
 | Evidence preserved before changes | | |
 | Review and plan rows named | | |
 
-Scoring: 9 or 10 Yes passes; 6 to 8 repeat the exercise after fixes; under 6 the plan is not ready. Each No or Partly becomes a plan row or open question.
+Scoring: containment (row 2) and evidence preservation (row 9) must each be Yes, or the exercise fails whatever the total. With both Yes, 9 or 10 Yes passes; 6 to 8 repeat the exercise after fixes; under 6 the plan is not ready. Each No or Partly becomes a plan row or open question.
 
 ## Known limits
 - The audit event class names are placeholders until SEC-008 and the signer events are built.

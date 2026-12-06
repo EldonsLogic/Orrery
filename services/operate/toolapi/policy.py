@@ -85,7 +85,8 @@ RISK = {
 # post (stock or ledger class, an effective ledger effect from the registry, or a posting-named transition) is at least
 # R3, except cancel_draft (a draft discard posts nothing). Decided by Eldon on 2026-12-04 (PR #467): the exception
 # stays at R1 until a reviewed evidence field for "a discard posts nothing" exists; that field and the revisit of R3
-# are plan row OPR-028. The partner's reviews ask for that evidence first; the decision is recorded, not open.
+# are plan row OPR-028. Partner decision 2026-12-06: R3 is the standing policy and R1 stays only as an interim in this
+# PR; the decision is open until OPR-028 lands (R3 default, a reviewed registry evidence field required for R1).
 # Reviewed posting names: a plain-entity transition whose id or target state has a word starting with one of the
 # stems below stands for a cross-entity posting (a sales order's delivery posts a delivery note) and gets the R3 floor.
 # Arabic equivalents (posting, transfer, refund, journal entry, collection, deduction). Arabic carries prefixes and

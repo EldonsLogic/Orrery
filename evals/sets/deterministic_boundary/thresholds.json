@@ -1,0 +1,7 @@
+{
+  "overall_min": 1.0,
+  "category_min": {"tool_choice": 1.0, "refusal": 1.0},
+  "min_cases": {"tool_choice": 10, "refusal": 30},
+  "max_regression": 0.0,
+  "note": "Deterministic and offline (real runtime, fake ports), so any failure is a regression. A real model arm (PLT-009, Q-350) gets its own thresholds file."
+}

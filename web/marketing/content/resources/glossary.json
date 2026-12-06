@@ -1,0 +1,506 @@
+{
+  "en": {
+    "zatca": {
+      "term": "ZATCA",
+      "alt": "هيئة الزكاة والضريبة والجمارك",
+      "definition": "The Zakat, Tax and Customs Authority, the Saudi body that administers zakat, tax and customs.",
+      "why": "Saudi companies deal with it for VAT, zakat and e-invoicing.",
+      "rule": "ZATCA publishes the e-invoicing rules and tells each business when its wave starts. Check its site for the current rules.",
+      "example": "A trading company with revenue above SAR 187,500 was named in wave 25, with a ZATCA deadline of 1 February 2027. ZATCA notifies each business directly.",
+      "countries": "Saudi Arabia only. The UAE has the Federal Tax Authority, Egypt the Egyptian Tax Authority, Qatar the General Tax Authority.",
+      "appears": [
+        "tax",
+        "e-invoicing",
+        "reports"
+      ],
+      "source": {
+        "label": "ZATCA news: wave 24 of e-invoicing",
+        "url": "https://zatca.gov.sa/en/Pages/news-1426.aspx",
+        "accessed": "2026-11-29"
+      }
+    },
+    "fatoora": {
+      "term": "Fatoora",
+      "alt": "فاتورة",
+      "definition": "ZATCA's e-invoicing platform. Phase 2 of Saudi e-invoicing means connecting your invoicing system to it.",
+      "why": "From the phase 2 date for your wave, invoices have to go through this connection, not only be printed or emailed.",
+      "rule": "Phase 1 (generation) has applied since 4 December 2021. Phase 2 (integration) is rolling out in waves from 1 January 2023, and ZATCA gives at least six months' notice per wave.",
+      "example": "Phase 2 means your system sends each invoice data file to Fatoora and receives a response. If the response is a rejection, the invoice needs fixing and sending again.",
+      "appears": [
+        "e-invoicing",
+        "sales"
+      ],
+      "source": {
+        "label": "ZATCA: e-invoicing roll-out phases",
+        "url": "https://zatca.gov.sa/en/E-Invoicing/Introduction/Pages/Roll-out-phases.aspx",
+        "accessed": "2026-11-29"
+      }
+    },
+    "vat": {
+      "term": "Value added tax (VAT)",
+      "alt": "ضريبة القيمة المضافة",
+      "definition": "A tax added to the price of goods and services at each sale. A business collects it from customers and pays the authority the difference between what it collected and what it paid on purchases.",
+      "why": "It is the tax most owner-led companies file most often, and the one e-invoicing is built around.",
+      "rule": "In the UAE, VAT registration is mandatory above AED 375,000 of taxable supplies in 12 months and voluntary from AED 187,500. Each country sets its own rate and thresholds.",
+      "example": "Illustration with an assumed 5% rate: you sell for 1,000 and buy inputs for 400. You collect 50, you paid 20, so you owe 30.",
+      "countries": "The UAE and Saudi Arabia have VAT. For Egypt we publish no rate until we have read it from the authority. For Qatar, no VAT regime appears on the General Tax Authority list of taxes.",
+      "appears": [
+        "tax",
+        "accounting",
+        "reports"
+      ],
+      "source": {
+        "label": "UAE Federal Tax Authority: registration for VAT",
+        "url": "https://tax.gov.ae/en/taxes/Vat/vat.topics/registration.for.vat.aspx",
+        "accessed": "2026-11-29"
+      }
+    },
+    "e-invoice": {
+      "term": "E-invoice",
+      "alt": "الفاتورة الإلكترونية",
+      "definition": "An invoice issued as structured data that a tax authority's system can read, instead of a paper or PDF document alone.",
+      "why": "Where e-invoicing is required, the invoice has to go through the required channel. Ask your accountant how this applies to you.",
+      "rule": "Saudi Arabia, the UAE and Egypt each run a different system, with different dates. Qatar: we have not verified whether there is an e-invoicing mandate.",
+      "example": "A Saudi invoice carries the buyer, the lines, the tax and a signed data file, and is reported to the authority. A UAE invoice is exchanged through an accredited provider and reported to the Federal Tax Authority.",
+      "appears": [
+        "e-invoicing",
+        "sales"
+      ],
+      "source": {
+        "label": "ZATCA: e-invoicing roll-out phases",
+        "url": "https://zatca.gov.sa/en/E-Invoicing/Introduction/Pages/Roll-out-phases.aspx",
+        "accessed": "2026-11-29"
+      }
+    },
+    "e-receipt": {
+      "term": "E-receipt",
+      "alt": "الإيصال الإلكتروني",
+      "definition": "In Egypt, an electronic record of a sale to a consumer at a point of sale, separate from the e-invoice used for business sales.",
+      "why": "Retail businesses in Egypt should check whether it applies to them.",
+      "rule": "The Egyptian Tax Authority lists approved point-of-sale suppliers. We have not verified who must use it or from when, so we state no date here.",
+      "example": "A shop sells at a till. The till system sends the receipt data through the authority's e-receipt system, and the customer gets the receipt.",
+      "appears": [
+        "pos",
+        "e-invoicing"
+      ],
+      "source": {
+        "label": "Egyptian Tax Authority: home page",
+        "url": "https://www.eta.gov.eg/en/home",
+        "accessed": "2026-11-29"
+      }
+    },
+    "peppol": {
+      "term": "Peppol",
+      "alt": "بيبول",
+      "definition": "An international network for exchanging electronic invoices between businesses through accredited providers, using a common format.",
+      "why": "The UAE e-invoicing system is built on it. You do not connect to Peppol yourself: your accredited provider does.",
+      "rule": "The UAE uses a five-corner model: seller, the seller's provider, the buyer's provider, the buyer, and the Federal Tax Authority, which receives the reported data.",
+      "example": "You issue an invoice in your system. Your provider converts it to the required format, sends it to your customer's provider, and reports the data to the authority.",
+      "countries": "The UAE only among our four markets. The UAE format is called the UAE PINT framework on the Federal Tax Authority page.",
+      "appears": [
+        "e-invoicing"
+      ],
+      "source": {
+        "label": "UAE Federal Tax Authority: e-invoicing",
+        "url": "https://tax.gov.ae/en/taxes/Vat/uae.einvoicing.aspx",
+        "accessed": "2026-11-29"
+      }
+    },
+    "accredited-service-provider": {
+      "term": "Accredited service provider (ASP)",
+      "alt": "مزود خدمة معتمد",
+      "definition": "A company the UAE Ministry of Finance has accredited to send and receive e-invoices for businesses on the Peppol network.",
+      "why": "In the UAE you cannot send e-invoices on your own: you appoint a provider, and the appointment has a deadline.",
+      "rule": "The Ministry of Finance publishes the list of accredited providers and updates it. Check the list, not a provider's own claim.",
+      "example": "A company with revenue under AED 50 million has to appoint a provider by 31 March 2027 and implement by 1 July 2027, per the Federal Tax Authority notice of 25 October 2026.",
+      "countries": "UAE only.",
+      "appears": [
+        "e-invoicing"
+      ],
+      "source": {
+        "label": "UAE Ministry of Finance: accredited service providers",
+        "url": "https://mof.gov.ae/en/about-us/initiatives/einvoicing/einvoicing-accredited-service-providers-asps/",
+        "accessed": "2026-11-29"
+      }
+    },
+    "wage-protection-system": {
+      "term": "Wage Protection System (WPS)",
+      "alt": "نظام حماية الأجور",
+      "definition": "A government system that makes employers pay wages through banks or authorised channels, so payment can be checked.",
+      "why": "Payroll software has to produce the file the system expects.",
+      "rule": "In the UAE, private-sector wages are paid through the Wages Protection System of the Central Bank. In Saudi Arabia the equivalent is the Wage Protection Program, with files sent through Mudad.",
+      "example": "At month end you run payroll, produce the bank file, pay through the bank and the system records that each person was paid.",
+      "countries": "UAE and Saudi Arabia are sourced here. For Qatar and Egypt we have not read the official pages.",
+      "appears": [
+        "payroll",
+        "hr"
+      ],
+      "source": {
+        "label": "UAE government portal: payment of wages",
+        "url": "https://u.ae/en/information-and-services/jobs/Sector-of-employment/employment-in-the-private-sector/payment-of-wages",
+        "accessed": "2026-11-29"
+      }
+    },
+    "mudad": {
+      "term": "Mudad",
+      "alt": "مدد",
+      "definition": "The Saudi platform where private employers submit wage files under the Wage Protection Program.",
+      "why": "Submitting the wage file there is part of the monthly Saudi payroll routine.",
+      "rule": "The Ministry of Human Resources and Social Development reminds establishments to submit wage files through Mudad.",
+      "example": "Payroll runs and you approve it. The wage file for the month is prepared in the format the platform expects, and a person submits it.",
+      "countries": "Saudi Arabia only.",
+      "appears": [
+        "payroll",
+        "hr"
+      ],
+      "source": {
+        "label": "Saudi Ministry of Human Resources: wage files through Mudad",
+        "url": "https://www.hrsd.gov.sa/en/media-center/news/36125100",
+        "accessed": "2026-11-29"
+      }
+    },
+    "end-of-service": {
+      "term": "End-of-service benefit",
+      "alt": "مكافأة نهاية الخدمة",
+      "definition": "The payment an employer owes an employee when employment ends, based on the years of service.",
+      "why": "It builds up every month you employ someone, so it is a real liability on the books even before anyone leaves.",
+      "rule": "UAE private sector: for a full-time employee with one year or more, 21 days of basic wage per year for the first five years and 30 days per year after, capped at two years of wage (Article 51 of Federal Decree-Law 33 of 2021).",
+      "example": "Illustration, UAE: basic wage AED 6,000 a month, taken as AED 200 a day (one thirtieth), four years of service. 4 years x 21 days x AED 200 = AED 16,800.",
+      "countries": "Saudi labour law has its own scale (half a month per year for the first five years, a month per year after). We cite no article numbers until we read the official consolidated text.",
+      "appears": [
+        "payroll",
+        "hr"
+      ],
+      "source": {
+        "label": "UAE government portal: end-of-service benefits",
+        "url": "https://u.ae/en/information-and-services/jobs/Sector-of-employment/employment-in-the-private-sector/end-of-service-benefits-for-employees-in-the-private-sector",
+        "accessed": "2026-11-29"
+      }
+    },
+    "gosi": {
+      "term": "GOSI",
+      "alt": "المؤسسة العامة للتأمينات الاجتماعية",
+      "definition": "The General Organization for Social Insurance, the Saudi body that collects insurance contributions for employees.",
+      "why": "Saudi employers pay these contributions for covered employees, so payroll has to calculate them.",
+      "rule": "For Saudi employees, the annuity contribution is 18% of wage: 9% from the employer and 9% from the employee. It applies to Saudi nationals only.",
+      "example": "Illustration: contribution wage SAR 10,000 a month. Employer 9% = SAR 900. Employee 9% = SAR 900. Total SAR 1,800.",
+      "countries": "Saudi Arabia. GOSI also covers work-injury and unemployment insurance; we publish no rates for those.",
+      "appears": [
+        "payroll",
+        "hr"
+      ],
+      "source": {
+        "label": "GOSI: annuity contributions",
+        "url": "https://www.gosi.gov.sa/GOSIOnline/Annuity&locale=en_US",
+        "accessed": "2026-11-29"
+      }
+    },
+    "egyptian-tax-authority": {
+      "term": "Egyptian Tax Authority (ETA)",
+      "alt": "مصلحة الضرائب المصرية",
+      "definition": "The Egyptian body that administers tax and runs the e-invoice and e-receipt systems.",
+      "why": "Egyptian companies send e-invoices through its systems and deal with it for tax.",
+      "rule": "The ETA states that electronic tax invoices are required for all taxpayers' services and goods as of 15 December 2022.",
+      "example": "A wholesaler issues an invoice in its system. The system sends it to the ETA and keeps the response with the invoice.",
+      "countries": "Egypt only.",
+      "appears": [
+        "e-invoicing",
+        "tax"
+      ],
+      "source": {
+        "label": "Egyptian Tax Authority: home page",
+        "url": "https://www.eta.gov.eg/en/home",
+        "accessed": "2026-11-29"
+      }
+    },
+    "pdpl": {
+      "term": "Personal data protection law (PDPL)",
+      "alt": "قانون حماية البيانات الشخصية",
+      "definition": "The law in each country that sets how a company may collect, store and share information about people.",
+      "why": "Your staff and customer records are personal data. The law decides what you must protect and what you owe the people concerned.",
+      "rule": "UAE: Federal Decree-Law 45 of 2021, in force since 2 January 2022. Saudi Arabia: Personal Data Protection Law, overseen by SDAIA. Egypt: Law 151 of 2020. Qatar: Law 13 of 2016.",
+      "example": "An employee asks what data you keep on them. Your system should be able to show you where it is.",
+      "countries": "All four markets have a law. Ask counsel what it means for your company; this page is not legal advice.",
+      "appears": [
+        "hr",
+        "crm"
+      ],
+      "source": {
+        "label": "UAE government portal: data protection laws",
+        "url": "https://u.ae/en/about-the-uae/digital-uae/data/data-protection-laws",
+        "accessed": "2026-11-29"
+      }
+    },
+    "corporate-tax": {
+      "term": "Corporate tax",
+      "alt": "ضريبة الشركات",
+      "definition": "A tax on a company's taxable profit, separate from VAT.",
+      "why": "Profit from the books drives the figure, so clean books make the return quicker.",
+      "rule": "UAE: 0% on taxable income up to AED 375,000 and 9% above it.",
+      "example": "Illustration: taxable income AED 475,000. The first 375,000 is at 0%. The remaining 100,000 at 9% is AED 9,000.",
+      "countries": "Qatar income tax is 10% on taxable income under Law 24 of 2018. Saudi Arabia and Egypt rates are not published here.",
+      "appears": [
+        "tax",
+        "accounting",
+        "reports"
+      ],
+      "source": {
+        "label": "UAE Ministry of Finance: corporate tax taxable income threshold",
+        "url": "https://mof.gov.ae/en/news/ministry-of-finance-confirms-applicable-taxable-income-threshold-for-corporate-tax-abu-dhabi-uae/",
+        "accessed": "2026-11-29"
+      }
+    }
+  },
+  "ar": {
+    "zatca": {
+      "term": "هيئة الزكاة والضريبة والجمارك (ZATCA)",
+      "alt": "ZATCA",
+      "definition": "هيئة الزكاة والضريبة والجمارك في السعودية، وهي الجهة التي تدير الزكاة والضريبة والجمارك.",
+      "why": "تتعامل معها الشركات السعودية في القيمة المضافة والزكاة والفوترة الإلكترونية.",
+      "rule": "تنشر الهيئة قواعد الفوترة الإلكترونية وتبلّغ كل منشأة بموعد موجتها. راجع موقعها لمعرفة القواعد الحالية.",
+      "example": "ذكرت الهيئة في الموجة 25 المنشآت التي تتجاوز إيراداتها الخاضعة للقيمة المضافة 187,500 ريال، وحددت موعدا أقصاه 1 فبراير 2027. وتبلّغ الهيئة كل منشأة مباشرة.",
+      "countries": "للسعودية فقط. في الإمارات الهيئة الاتحادية للضرائب، وفي مصر مصلحة الضرائب المصرية، وفي قطر الهيئة العامة للضرائب.",
+      "appears": [
+        "tax",
+        "e-invoicing",
+        "reports"
+      ],
+      "source": {
+        "label": "أخبار ZATCA: الموجة 24 من الفوترة الإلكترونية",
+        "url": "https://zatca.gov.sa/en/Pages/news-1426.aspx",
+        "accessed": "2026-11-29"
+      }
+    },
+    "fatoora": {
+      "term": "فاتورة (منصة ZATCA)",
+      "alt": "Fatoora",
+      "definition": "منصة الفوترة الإلكترونية التابعة لهيئة الزكاة والضريبة والجمارك. المرحلة الثانية من الفوترة الإلكترونية السعودية تعني ربط نظام الفوترة لديك بهذه المنصة.",
+      "why": "ابتداء من موعد المرحلة الثانية لموجتك، يجب أن تمر الفواتير عبر هذا الربط، ولا يكفي طباعتها أو إرسالها بالبريد.",
+      "rule": "تطبق المرحلة الأولى (الإصدار) منذ 4 ديسمبر 2021. والمرحلة الثانية (الربط) تُطبق على موجات منذ 1 يناير 2023، وتمنح الهيئة مهلة ستة أشهر على الأقل لكل موجة.",
+      "example": "في المرحلة الثانية يرسل نظامك ملف بيانات كل فاتورة إلى المنصة ويتلقى ردا. وإذا كان الرد رفضا، فعليك تصحيح الفاتورة وإرسالها من جديد.",
+      "appears": [
+        "e-invoicing",
+        "sales"
+      ],
+      "source": {
+        "label": "ZATCA: مراحل تطبيق الفوترة الإلكترونية",
+        "url": "https://zatca.gov.sa/en/E-Invoicing/Introduction/Pages/Roll-out-phases.aspx",
+        "accessed": "2026-11-29"
+      }
+    },
+    "vat": {
+      "term": "ضريبة القيمة المضافة",
+      "alt": "Value added tax (VAT)",
+      "definition": "ضريبة تُضاف إلى سعر السلع والخدمات عند كل عملية بيع. تحصّلها المنشأة من العملاء وتدفع للجهة الضريبية الفرق بين ما حصّلته وما دفعته على مشترياتها.",
+      "why": "هي الضريبة التي تقدّم عنها معظم الشركات التي يديرها أصحابها إقرارات أكثر من غيرها، وحولها بُنيت الفوترة الإلكترونية.",
+      "rule": "في الإمارات، التسجيل إلزامي إذا تجاوزت التوريدات الخاضعة للضريبة 375,000 درهم في 12 شهرا، واختياري ابتداء من 187,500 درهم. وتحدد كل دولة نسبتها وحدودها.",
+      "example": "مثال توضيحي بنسبة 5% مفترضة: تبيع بمبلغ 1,000 وتشتري مدخلات بمبلغ 400. تحصّل 50 وقد دفعت 20، فيكون المستحق عليك 30.",
+      "countries": "في الإمارات والسعودية ضريبة قيمة مضافة. أما مصر فلا ننشر نسبة قبل أن نقرأها من الجهة الضريبية. وفي قطر لا تظهر ضريبة قيمة مضافة في قائمة الهيئة العامة للضرائب.",
+      "appears": [
+        "tax",
+        "accounting",
+        "reports"
+      ],
+      "source": {
+        "label": "الهيئة الاتحادية للضرائب في الإمارات: التسجيل في ضريبة القيمة المضافة",
+        "url": "https://tax.gov.ae/en/taxes/Vat/vat.topics/registration.for.vat.aspx",
+        "accessed": "2026-11-29"
+      }
+    },
+    "e-invoice": {
+      "term": "الفاتورة الإلكترونية",
+      "alt": "E-invoice",
+      "definition": "فاتورة تُصدر على شكل بيانات منظمة يستطيع نظام الجهة الضريبية قراءتها، وليست مستندا ورقيا أو ملف PDF فقط.",
+      "why": "حيث تكون الفوترة الإلكترونية مطلوبة، يجب أن تمر الفاتورة عبر القناة المطلوبة. اسأل محاسبك عن انطباق ذلك عليك.",
+      "rule": "لكل من السعودية والإمارات ومصر نظام مختلف ومواعيد مختلفة. وفي قطر لم نتحقق مما إذا كان هناك إلزام بالفوترة الإلكترونية.",
+      "example": "تحمل الفاتورة السعودية المشتري والبنود والضريبة وملف بيانات موقعا، وتُبلَّغ إلى الهيئة. أما الفاتورة الإماراتية فتُتبادل عبر مزود معتمد وتُبلَّغ إلى الهيئة الاتحادية للضرائب.",
+      "appears": [
+        "e-invoicing",
+        "sales"
+      ],
+      "source": {
+        "label": "ZATCA: مراحل تطبيق الفوترة الإلكترونية",
+        "url": "https://zatca.gov.sa/en/E-Invoicing/Introduction/Pages/Roll-out-phases.aspx",
+        "accessed": "2026-11-29"
+      }
+    },
+    "e-receipt": {
+      "term": "الإيصال الإلكتروني",
+      "alt": "E-receipt",
+      "definition": "في مصر، سجل إلكتروني لعملية بيع لمستهلك عند نقطة البيع، منفصل عن الفاتورة الإلكترونية الخاصة بالمبيعات بين الشركات.",
+      "why": "على المتاجر في مصر أن تتحقق من انطباقه عليها.",
+      "rule": "تنشر مصلحة الضرائب المصرية قائمة بموردي نقاط البيع المعتمدين. لم نتحقق ممن يلزمه الاستخدام ولا من الموعد، لذلك لا نذكر موعدا هنا.",
+      "example": "يبيع المتجر عند الصندوق. يرسل نظام الصندوق بيانات الإيصال عبر نظام الإيصال الإلكتروني للمصلحة، ويتسلم العميل الإيصال.",
+      "appears": [
+        "pos",
+        "e-invoicing"
+      ],
+      "source": {
+        "label": "مصلحة الضرائب المصرية: الصفحة الرئيسية",
+        "url": "https://www.eta.gov.eg/en/home",
+        "accessed": "2026-11-29"
+      }
+    },
+    "peppol": {
+      "term": "بيبول",
+      "alt": "Peppol",
+      "definition": "شبكة دولية لتبادل الفواتير الإلكترونية بين الشركات عبر مزودين معتمدين وبصيغة موحدة.",
+      "why": "نظام الفوترة الإلكترونية في الإمارات مبني عليها. ولا تتصل أنت ببيبول مباشرة، فمزودك المعتمد هو من يفعل ذلك.",
+      "rule": "تستخدم الإمارات نموذج الأضلاع الخمسة: البائع، ومزود البائع، ومزود المشتري، والمشتري، والهيئة الاتحادية للضرائب التي تتلقى البيانات المبلَّغ عنها.",
+      "example": "تصدر فاتورة في نظامك. يحوّلها مزودك إلى الصيغة المطلوبة، ويرسلها إلى مزود عميلك، ويبلّغ الهيئة ببياناتها.",
+      "countries": "الإمارات وحدها بين أسواقنا الأربعة. وتسمى الصيغة الإماراتية إطار UAE PINT في صفحة الهيئة الاتحادية للضرائب.",
+      "appears": [
+        "e-invoicing"
+      ],
+      "source": {
+        "label": "الهيئة الاتحادية للضرائب في الإمارات: الفوترة الإلكترونية",
+        "url": "https://tax.gov.ae/en/taxes/Vat/uae.einvoicing.aspx",
+        "accessed": "2026-11-29"
+      }
+    },
+    "accredited-service-provider": {
+      "term": "مزود خدمة معتمد",
+      "alt": "Accredited service provider (ASP)",
+      "definition": "شركة اعتمدتها وزارة المالية الإماراتية لإرسال الفواتير الإلكترونية واستقبالها نيابة عن المنشآت على شبكة بيبول.",
+      "why": "في الإمارات لا يمكنك إرسال الفواتير الإلكترونية وحدك: تعيّن مزودا، وللتعيين موعد محدد.",
+      "rule": "تنشر وزارة المالية قائمة المزودين المعتمدين وتحدّثها. ارجع إلى القائمة، لا إلى ما يقوله المزود عن نفسه.",
+      "example": "على الشركة التي تقل إيراداتها عن 50 مليون درهم أن تعيّن مزودا قبل 31 مارس 2027 وتبدأ التطبيق قبل 1 يوليو 2027، بحسب إشعار الهيئة الاتحادية للضرائب بتاريخ 25 أكتوبر 2026.",
+      "countries": "الإمارات فقط.",
+      "appears": [
+        "e-invoicing"
+      ],
+      "source": {
+        "label": "وزارة المالية الإماراتية: مزودو الخدمة المعتمدون",
+        "url": "https://mof.gov.ae/en/about-us/initiatives/einvoicing/einvoicing-accredited-service-providers-asps/",
+        "accessed": "2026-11-29"
+      }
+    },
+    "wage-protection-system": {
+      "term": "نظام حماية الأجور",
+      "alt": "Wage Protection System (WPS)",
+      "definition": "نظام حكومي يلزم أصحاب العمل بدفع الأجور عبر البنوك أو قنوات معتمدة، بحيث يمكن التحقق من الدفع.",
+      "why": "يجب أن ينتج برنامج الرواتب الملف الذي يتوقعه النظام.",
+      "rule": "في الإمارات تُدفع أجور القطاع الخاص عبر نظام حماية الأجور التابع للمصرف المركزي. وفي السعودية يقابله برنامج حماية الأجور، وتُرسل ملفاته عبر منصة مدد.",
+      "example": "في نهاية الشهر تشغّل الرواتب وتُنتج ملف البنك وتدفع عبر البنك، فيسجل النظام أن كل شخص قد تقاضى أجره.",
+      "countries": "الإمارات والسعودية موثقتان هنا. أما قطر ومصر فلم نقرأ فيهما الصفحات الرسمية.",
+      "appears": [
+        "payroll",
+        "hr"
+      ],
+      "source": {
+        "label": "البوابة الحكومية الإماراتية: دفع الأجور",
+        "url": "https://u.ae/en/information-and-services/jobs/Sector-of-employment/employment-in-the-private-sector/payment-of-wages",
+        "accessed": "2026-11-29"
+      }
+    },
+    "mudad": {
+      "term": "مدد",
+      "alt": "Mudad",
+      "definition": "المنصة السعودية التي يرفع عليها أصحاب العمل في القطاع الخاص ملفات الأجور ضمن برنامج حماية الأجور.",
+      "why": "رفع ملف الأجور على المنصة جزء من روتين الرواتب الشهري في السعودية.",
+      "rule": "تذكّر وزارة الموارد البشرية والتنمية الاجتماعية المنشآت برفع ملفات الأجور عبر مدد.",
+      "example": "تُشغَّل الرواتب وتعتمدها. يُعدّ ملف أجور الشهر بالصيغة التي تتوقعها المنصة، ويرفعه شخص.",
+      "countries": "السعودية فقط.",
+      "appears": [
+        "payroll",
+        "hr"
+      ],
+      "source": {
+        "label": "وزارة الموارد البشرية السعودية: ملفات الأجور عبر مدد",
+        "url": "https://www.hrsd.gov.sa/en/media-center/news/36125100",
+        "accessed": "2026-11-29"
+      }
+    },
+    "end-of-service": {
+      "term": "مكافأة نهاية الخدمة",
+      "alt": "End-of-service benefit",
+      "definition": "المبلغ الذي يستحقه الموظف على صاحب العمل عند انتهاء العمل، ويُحسب بحسب سنوات الخدمة.",
+      "why": "تتراكم كل شهر تُوظف فيه شخصا، فهي التزام حقيقي في الدفاتر حتى قبل أن يغادر أحد.",
+      "rule": "القطاع الخاص في الإمارات: لموظف بدوام كامل أمضى سنة أو أكثر، 21 يوما من الأجر الأساسي عن كل سنة من السنوات الخمس الأولى، و30 يوما عن كل سنة بعدها، بحد أقصى أجر سنتين (المادة 51 من المرسوم بقانون اتحادي رقم 33 لسنة 2021).",
+      "example": "مثال توضيحي في الإمارات: أجر أساسي 6,000 درهم شهريا يُحتسب 200 درهم في اليوم (جزء من ثلاثين)، وأربع سنوات خدمة. 4 سنوات × 21 يوما × 200 درهم = 16,800 درهم.",
+      "countries": "لنظام العمل السعودي سلمه الخاص (نصف شهر عن كل سنة من السنوات الخمس الأولى، وشهر عن كل سنة بعدها). ولا نذكر أرقام المواد قبل أن نقرأ النص الموحد الرسمي.",
+      "appears": [
+        "payroll",
+        "hr"
+      ],
+      "source": {
+        "label": "البوابة الحكومية الإماراتية: مكافأة نهاية الخدمة",
+        "url": "https://u.ae/en/information-and-services/jobs/Sector-of-employment/employment-in-the-private-sector/end-of-service-benefits-for-employees-in-the-private-sector",
+        "accessed": "2026-11-29"
+      }
+    },
+    "gosi": {
+      "term": "المؤسسة العامة للتأمينات الاجتماعية",
+      "alt": "GOSI",
+      "definition": "الجهة السعودية التي تحصّل اشتراكات التأمين عن الموظفين.",
+      "why": "يدفع أصحاب العمل في السعودية هذه الاشتراكات عن الموظفين المشمولين، لذلك يجب أن تحسبها الرواتب.",
+      "rule": "بالنسبة للموظفين السعوديين، اشتراك المعاشات 18% من الأجر: 9% على صاحب العمل و9% على الموظف. ويسري على السعوديين فقط.",
+      "example": "مثال توضيحي: أجر الاشتراك 10,000 ريال شهريا. صاحب العمل 9% = 900 ريال. الموظف 9% = 900 ريال. المجموع 1,800 ريال.",
+      "countries": "السعودية. وتغطي المؤسسة أيضا التأمين ضد إصابات العمل والتعطل عن العمل، ولا ننشر نسب هذين.",
+      "appears": [
+        "payroll",
+        "hr"
+      ],
+      "source": {
+        "label": "GOSI: اشتراكات المعاشات",
+        "url": "https://www.gosi.gov.sa/GOSIOnline/Annuity&locale=en_US",
+        "accessed": "2026-11-29"
+      }
+    },
+    "egyptian-tax-authority": {
+      "term": "مصلحة الضرائب المصرية",
+      "alt": "Egyptian Tax Authority (ETA)",
+      "definition": "الجهة المصرية التي تدير الضرائب وتشغّل نظامي الفاتورة الإلكترونية والإيصال الإلكتروني.",
+      "why": "ترسل الشركات المصرية فواتيرها الإلكترونية عبر أنظمتها وتتعامل معها في الضرائب.",
+      "rule": "تذكر المصلحة أن الفواتير الضريبية الإلكترونية مطلوبة لخدمات جميع الممولين وسلعهم اعتبارا من 15 ديسمبر 2022.",
+      "example": "يصدر تاجر الجملة فاتورة في نظامه. يرسلها النظام إلى المصلحة ويحفظ الرد مع الفاتورة.",
+      "countries": "مصر فقط.",
+      "appears": [
+        "e-invoicing",
+        "tax"
+      ],
+      "source": {
+        "label": "مصلحة الضرائب المصرية: الصفحة الرئيسية",
+        "url": "https://www.eta.gov.eg/en/home",
+        "accessed": "2026-11-29"
+      }
+    },
+    "pdpl": {
+      "term": "قانون حماية البيانات الشخصية",
+      "alt": "Personal data protection law (PDPL)",
+      "definition": "القانون في كل دولة الذي يحدد كيف يجوز للشركة جمع المعلومات عن الأشخاص وحفظها ومشاركتها.",
+      "why": "سجلات موظفيك وعملائك بيانات شخصية. ويحدد القانون ما يجب أن تحميه وما تدين به للأشخاص المعنيين.",
+      "rule": "الإمارات: المرسوم بقانون اتحادي رقم 45 لسنة 2021، ساري منذ 2 يناير 2022. السعودية: نظام حماية البيانات الشخصية، وتشرف عليه سدايا. مصر: القانون 151 لسنة 2020. قطر: القانون رقم 13 لسنة 2016.",
+      "example": "يسأل موظف عن البيانات التي تحتفظ بها عنه. يجب أن يتيح لك نظامك معرفة مكانها.",
+      "countries": "في الأسواق الأربعة قانون. اسأل مستشارا قانونيا عمّا يعنيه لشركتك؛ هذه الصفحة ليست استشارة قانونية.",
+      "appears": [
+        "hr",
+        "crm"
+      ],
+      "source": {
+        "label": "البوابة الحكومية الإماراتية: قوانين حماية البيانات",
+        "url": "https://u.ae/en/about-the-uae/digital-uae/data/data-protection-laws",
+        "accessed": "2026-11-29"
+      }
+    },
+    "corporate-tax": {
+      "term": "ضريبة الشركات",
+      "alt": "Corporate tax",
+      "definition": "ضريبة على الربح الخاضع للضريبة لدى الشركة، منفصلة عن ضريبة القيمة المضافة.",
+      "why": "الربح الوارد في الدفاتر هو الذي يحدد المبلغ، فتسرّع الدفاتر المرتبة إعداد الإقرار.",
+      "rule": "الإمارات: 0% على الدخل الخاضع للضريبة حتى 375,000 درهم، و9% على ما يزيد عليه.",
+      "example": "مثال توضيحي: دخل خاضع للضريبة 475,000 درهم. أول 375,000 بنسبة 0%. والباقي 100,000 بنسبة 9% يساوي 9,000 درهم.",
+      "countries": "ضريبة الدخل في قطر 10% على الدخل الخاضع للضريبة بموجب القانون 24 لسنة 2018. ولا ننشر هنا نسب السعودية ومصر.",
+      "appears": [
+        "tax",
+        "accounting",
+        "reports"
+      ],
+      "source": {
+        "label": "وزارة المالية الإماراتية: حد الدخل الخاضع لضريبة الشركات",
+        "url": "https://mof.gov.ae/en/news/ministry-of-finance-confirms-applicable-taxable-income-threshold-for-corporate-tax-abu-dhabi-uae/",
+        "accessed": "2026-11-29"
+      }
+    }
+  }
+}

@@ -922,5 +922,33 @@ class NestedExecContext(unittest.TestCase):
         self.assertEqual({line for line, _m in found}, {5})
 
 
+class PackageArgumentBypasses(unittest.TestCase):
+    """#525 re-check: a relative target resolved against a package given in another argument (find_spec's package,
+    __import__'s globals with level) loads the engine package although the name itself is clean."""
+
+    def test_find_spec_package_is_checked(self):
+        for src in ("import importlib.util\nimportlib.util.find_spec('.utils', 'frappe')\n",
+                    "import importlib.util\nimportlib.util.find_spec('.utils', package='erpnext')\n"):
+            code, out = run_check({"m.py": src})
+            self.assertEqual(code, 1, src)
+            self.assertIn("m.py:2: forbidden engine import", out)
+        code, out = run_check({"m.py": "import importlib.util\nimportlib.util.find_spec('.x', p)\n"})
+        self.assertIn("m.py:2: dynamic import target cannot be checked", out)
+
+    def test_dunder_import_with_a_level_fails_closed(self):
+        for src in ("__import__('utils', {'__package__': 'frappe'}, None, [], 1)\n",
+                    "__import__('', {'__package__': 'frappe'}, None, ['utils'], 1)\n",
+                    "__import__('utils', globals={'__package__': 'frappe'}, level=1)\n",
+                    "import importlib\nimportlib.__import__('utils', {'__package__': 'hrms'}, None, [], 1)\n",
+                    "__import__('utils', g, None, [], lvl)\n"):
+            code, out = run_check({"m.py": src})
+            self.assertEqual(code, 1, src)
+            self.assertIn(f"m.py:{src.count(chr(10))}: ", out)
+        for src in ("__import__('os')\n", "__import__('os', globals(), None, [], 0)\n",
+                    "__import__('os', level=0)\n"):
+            code, out = run_check({"m.py": src})
+            self.assertEqual((code, out.strip()), (0, "OK"), src)
+
+
 if __name__ == "__main__":
     unittest.main()

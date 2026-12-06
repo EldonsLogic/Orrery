@@ -24,7 +24,8 @@ Catches:
 The target is the first positional argument or name=; constant strings are evaluated (literals, names assigned once
 in the same function or at module level, + concatenation, f-strings of constants; a lambda parameter, a name bound
 in a class body and a name declared global or nonlocal are never constant). A relative target is checked
-against package= (positional or keyword) and its own segments. Unrelated functions or methods that merely share the
+against package= (positional or keyword; import_module, find_spec, resolve_name) and its own segments; an __import__
+with a level other than a literal 0 is dynamic, because the package comes from its globals argument (#525 re-check). Unrelated functions or methods that merely share the
 name import_module are not flagged.
 A call to a real import API whose target cannot be evaluated fails closed. Two marker comments on the call's line
 exempt it (only that case, never a literal forbidden name): '# engine-import-check: validated-loader <reason>' for
@@ -56,7 +57,9 @@ Not covered (known gaps, by design of a static check; review and the runtime gua
   module, a module taken from sys.modules or globals(), a lambda wrapper, a decorator, contextlib or functools
   wrappers, ctypes, cffi, zipimport, pickle or marshal loading, sys.meta_path or sys.path_hooks tricks, a
   .pth file or sitecustomize, an import hook installed by a dependency, pydoc.locate, importlib.resources);
-- alias forms other than plain assignment (a conditional expression, starred unpacking, a for-loop target), and
+- alias forms other than plain assignment (a conditional expression, starred unpacking, a for-loop target, a
+  match-case, with or except capture), getattr equivalents (operator.attrgetter or methodcaller,
+  inspect.getattr_static), and
   re-exports or private paths on the tracked modules (pkgutil.importlib, importlib._bootstrap._gcd_import,
   import_module.__call__, __import__('importlib').import_module), getattr reached through a type
   (object.__getattribute__(importlib, ...), types.ModuleType.__getattribute__), and __import__ of a package with
@@ -611,7 +614,11 @@ def check_call(node, api, kind, scopes, depth=0, targets=None, pkg=()):
                         targets.append((node.lineno, f"{base}.*"))
             elif fl is not None and not (isinstance(fl, ast.Constant) and not fl.value):
                 targets.append((node.lineno, f"{base}.*"))  # variable fromlist: any submodule may be named
-    if kind == "import" and api == "importlib.import_module" or api == "importlib.util.resolve_name":
+    if api.endswith("__import__"):  # a level resolves the name against globals' __package__, which is not read
+        lvl = node.args[4] if len(node.args) > 4 else kw.get("level")
+        if lvl is not None and not (isinstance(lvl, ast.Constant) and lvl.value == 0):
+            return check_name_target(name) or ("dynamic", None)
+    if api in ("importlib.import_module", "importlib.util.resolve_name", "importlib.util.find_spec"):
         pkg_node = node.args[1] if len(node.args) > 1 else kw.get("package")
         pkg = evaluate(pkg_node, scopes) if pkg_node is not None else None
         if pkg is DYNAMIC and name.startswith("."):

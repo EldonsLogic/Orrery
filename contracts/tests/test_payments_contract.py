@@ -571,6 +571,38 @@ def test_automatic_redraft_is_sized_by_the_posting_cap():
         assert d <= receipt_cap(net, posted, d, pending, outstanding)           # a code draft is always postable
 
 
+def resize_code_draft(net_captured, posted, pending, outstanding):
+    """Section 11: after any change to net captured or the pending reservations the open code draft is replaced at
+    the lesser of the posting cap and the links' outstanding balances; zero voids it (None)."""
+    amount = draft_amount(net_captured, posted, pending, outstanding)
+    return amount or None
+
+
+def test_released_reservation_resizes_the_capped_draft_and_strands_nothing():
+    """#393 Sam 19:19Z: capture 100, 60 outstanding, reservation 30, external refund 50: redraft 20. The 30 is released
+    (`payment.refund_failed`): the cap is 50 and the draft becomes 50, so no money sits off the links."""
+    assert resize_code_draft(100 - 50, 0, 30, 60) == 20
+    assert resize_code_draft(100 - 50, 0, 0, 60) == 50           # reservation released
+    assert resize_code_draft(100, 0, 0, 60) == 60                 # capped by the links, the rest stays unallocated
+    assert resize_code_draft(100 - 100, 0, 0, 60) is None         # cap 0 voids, no replacement
+    assert resize_code_draft(100 - 50, 0, 50, 60) is None
+    for net, posted, pending, outstanding in [(50, 0, 30, 60), (50, 0, 0, 60), (80, 20, 10, 100), (10, 0, 40, 60)]:
+        d = resize_code_draft(net, posted, pending, outstanding) or 0
+        # the draft is as large as the cap allows and still postable
+        assert d == max(0, min(outstanding, net - posted - pending))
+        assert d <= receipt_cap(net, posted, d, pending, outstanding)
+        # what the draft does not hold is the unallocated balance, never negative, never lost
+        assert unallocated_balance(net, posted, d) == net - posted - d >= 0
+
+
+def test_released_reservation_resize_and_manual_allocation_are_documented():
+    md = (C / "connector-payments.md").read_text(encoding="utf-8")
+    assert "a reservation released by `payment.refund_failed` (which raises the cap)" in md
+    assert "a cap of zero voids it and no replacement is made" in md
+    assert "so the freed amount is never left unallocated by a draft that was capped while the reservation held it" in md
+    assert "is not re-sized by code" in md and "a released reservation returns its amount to the unallocated balance" in md
+
+
 def test_draft_sizing_rule_is_documented():
     md = (C / "connector-payments.md").read_text(encoding="utf-8")
     sec = md.split("## 11. Ledger posting", 1)[1].split("\n## ", 1)[0]

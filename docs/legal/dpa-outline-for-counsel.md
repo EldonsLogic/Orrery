@@ -71,7 +71,7 @@ Intent: requests go to the customer (controller); Seshna gives tools and help: f
 
 ### 2.9 Personal data breach notice
 Intent: Seshna notifies the customer without undue delay after becoming aware of a breach affecting tenant data, with the facts known and updates; the customer decides on regulator and subject notices; Seshna keeps a breach log. Content of the notice: nature, tenants and data affected, region, time window (from the audit log), measures taken and contact.
-- Source: [incident-response.md](../security/incident-response.md) (process step 4 assess and step 6 notify with pre-approved Arabic and English templates; Sev 1 definition includes confirmed data exposure and cross-tenant access); SEC-013 (PDPL breach notification process); ADR-0006 (breach log).
+- Source: [incident-response.md](../security/incident-response.md) (process step 4 assess and step 6 notify with pre-approved Arabic and English templates; Sev 1 definition includes confirmed data exposure and cross-tenant access); SEC-013 (PDPL breach notification process); [data-protection-and-residency.md](../compliance/data-protection-and-residency.md) "Product decisions already made" (breach log).
 - Open: **the customer notice period is not decided and no number appears here.** Egypt is reported at 72 hours (SECONDARY; PE-1 in data-retention.md); KSA and UAE periods are UNVERIFIED; Qatar's 72-hour clock is a scope question (item 22). **Q-K:** what is the shortest period we can commit to across markets, what counts as awareness, and must we notify a regulator directly in any market as processor? Notice to the customer's own sub-processors (the customer's connectors) is out of scope.
 
 ### 2.10 Audit and information rights
@@ -82,7 +82,7 @@ Intent: Seshna provides information to show compliance and allows audits within 
 ### 2.11 Return and deletion on termination
 Intent: on termination Seshna provides a full export in an open format, then deletes tenant data and certifies it, with named exceptions. Steps: notice, suspend, export (ledger, documents, signed e-invoice archive, payroll, attachments, audit log, Blueprint), owner confirms integrity by hash manifest, delete (live site, storage prefix, indexes, caches, memory, transcripts, embeddings, gateway logs), backups expire or are crypto-shredded, verify and certify. Sub-processors are told to delete and their confirmation or documented expiry is recorded.
 - Source: data-retention.md sections 7 and 8; DAT-006 (export); DAT-007 (deletion certificate); PLT-004; ADR-0040 items 16 and 17 (compliance-store and archive data kept for the statutory period, trial deletion 30 days after trial end with notices at trial end, 7 days and 1 day before).
-- Open: every time limit (suspend, export window, grace period, backup expiry, recovery window before key destruction) is an undecided founder decision (D-1, D-5 in data-retention.md); **no figure is proposed.** The longest a deleted item can survive is the backup retention period, which must be disclosed. Whether regulators accept crypto-shredding as deletion is UNVERIFIED.
+- Open: every time limit except the trial grace period (decided: 30 days after trial end, notices at trial end, 7 days and 1 day before; ADR-0040 item 17) (suspend, export window, grace period, backup expiry, recovery window before key destruction) is an undecided founder decision (D-1, D-5 in data-retention.md); **no figure is proposed.** The longest a deleted item can survive is the backup retention period, which must be disclosed. Whether regulators accept crypto-shredding as deletion is UNVERIFIED.
 - **Q-M:** may the addendum keep the compliance store (statutory records, per market period) after exit, and under what role (processor, or controller of that archive)? Who bears the statutory record-keeping duty, tenant or us? (research q5; checklist question 5; data-retention.md rule 5, UNVERIFIED.) How should the exception list read in the certificate?
 
 ### 2.12 Cross-border transfers, by market
@@ -99,7 +99,7 @@ Intent: tenant data is hosted in the tenant's region (ADR-0006); the addendum li
 ### 2.13 AI processing
 Intent: a short clause so the customer knows how AI is used: models draft and humans approve; prompts and outputs logged per tenant in-region; no training on tenant data by us or by approved providers; no production prompts, outputs or transcripts in evaluation sets, only anonymised patterns promoted through DAT-008; per-tenant memory is listable and deletable. The anonymised-reuse right (Blueprint patterns) belongs to the contract (LEG-013), not the addendum; counsel to align the two so that "no training" and "anonymised reuse" do not contradict.
 - Source: data-retention.md section 10; hosting-rules.md "LLM provider rules"; checklist rows 7 and 18; DAT-008; [ai-layer.md](../architecture/ai-layer.md).
-- Constraint from the founders: **do not state that the AI never accesses client data or that a layer hides data from the model.** Describe what is true: minimisation, redaction where the task allows, provider terms, logging. (Founder rule on AI data-access claims; wording is counsel's but the claim stays out.)
+- Constraint from the founders: **do not state that the AI never accesses client data or that a layer hides data from the model.** Describe what is true: minimisation, redaction where the task allows, provider terms, logging. (Founder rule on AI data-access claims, see [the 2026-12-03 log](../log/2026-12-03-eldon-claude-code-home-storytelling.md); wording is counsel's but the claim stays out.)
 - **Q-O:** is an "AI features" annex needed in each market? Does automated decision-making law apply to AI-drafted records that a human approves?
 
 ### 2.14 Records, liability, term and order of precedence
@@ -113,7 +113,7 @@ Intent: Seshna keeps a record of processing on the customer's behalf and gives i
 3. Sub-processor list and change process (2.7). Starts with categories; names are filled at G1 when the approval list is no longer empty, and the website carries the live list ([website.md](../product/website.md) "Trust and security centre").
 4. Market schedules: transfers, notice periods, registrations (2.9, 2.12).
 5. Deletion and exit timetable and certificate form (2.11).
-6. Contact points: security contact, data-protection contact, regulator contacts (incident-response.md "Contacts"; public contact is hello@seshna.com per the repo's public-site rule, a DPO address only if counsel says one is needed).
+6. Contact points: security contact, data-protection contact, regulator contacts (incident-response.md "Contacts"; public contact is hello@seshna.com per the repo's public-site rule (`publicEmail` in [brand.json](../brand/brand.json)), a DPO address only if counsel says one is needed).
 
 ## 4. Questions for counsel, in priority order
 All carry **UNVERIFIED** status. Each says what it blocks.

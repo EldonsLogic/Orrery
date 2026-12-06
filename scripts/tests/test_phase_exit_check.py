@@ -716,3 +716,73 @@ def test_a_gate_row_may_not_depend_on_a_market_release_row_through_another_row()
     rows = [row("A", "B"), row("B", "C"), row("C", "-", "Zakat; Market release: SA")]
     out = p.plan_rows_problems(rows, [], gate="G3", excluded=["SA"])
     assert len(out) == 1 and "depends on market-release row C" in out[0] and "A" in out[0]
+
+
+def _committed_repo(tmp_path, adr_files):
+    root = tmp_path / "repo"
+    (root / "docs" / "log").mkdir(parents=True)
+    (root / "docs" / "decisions").mkdir()
+    plan = root / "docs" / "PLAN.md"
+    plan.write_text(PLAN_HEAD + "| CMP-004 | ZATCA | Compliance | G1 | - | partner | todo |\n")
+    _git(root, "init", "-q")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "-m", "base")
+    _git(root, "tag", "base")
+    plan.write_text(PLAN_HEAD + "| CMP-004 | ZATCA; Market release: SA. | Compliance | G1 | - | partner | todo |\n")
+    (root / "docs" / "log" / "2026-12-05-eldon-new.md").write_text(LOGLINE)
+    for rel, text in adr_files.items():
+        f = root / "docs" / "decisions" / rel
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text(text)
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "-m", "tag")
+    return root
+
+
+GOOD_ADR = "Status: Accepted\nMarket tag: CMP-004 -> SA\n"
+
+
+def test_the_committed_reader_keeps_same_basename_files_in_two_directories(tmp_path):
+    """Review of #530 at 2aec6ceb, Medium 1: the committed reader keyed by basename, so a nested twin overwrote the file."""
+    root = _committed_repo(tmp_path, {"ADR-0003-a.md": GOOD_ADR})
+    assert p.tag_guard("base", root) == []
+    root2 = _committed_repo(tmp_path / "two", {"ADR-0003-a.md": GOOD_ADR,
+                                               "sub/ADR-0003-a.md": "Status: Accepted\nMarket tag: CMP-004 -> AE\n"})
+    assert p.tag_guard("base", root2)
+    # the working-tree reader sees the same two files
+    assert p.tag_guard("base", root2, draft=True)
+    dec = tmp_path / "d"
+    (dec / "sub").mkdir(parents=True)
+    (dec / "ADR-0003-a.md").write_text(GOOD_ADR)
+    (dec / "sub" / "ADR-0003-a.md").write_text(GOOD_ADR)
+    assert len(p._adr_texts(dec)) == 2
+    assert p.tag_change_problems(_ch(), [LOGLINE], dec)
+
+
+@pytest.mark.parametrize("wrap", ("<details>%s</details>", "<details><summary>x</summary>\n%s\n</details>",
+                                  "<div hidden>%s</div>", '<div style="display:none">\n%s\n</div>',
+                                  "<div>\n%s\n</div>", "<span>%s</span>", "<p hidden>%s", "<table><tr><td>%s</td></tr></table>",
+                                  "<!-- x -->\n<section>\n%s\n</section>", "<DETAILS open>%s</DETAILS>"))
+def test_a_record_inside_any_html_container_is_refused(tmp_path, wrap):
+    dec = _dec(tmp_path, "Market tag: CMP-004 -> SA")
+    out = p.tag_change_problems(_ch(), [wrap % LOGLINE.strip() + "\n"], dec)
+    assert out  # an inline wrapper leaves no line-start record, so nothing covers the change
+    if "\n%s\n" in wrap:
+        assert any("raw HTML block not allowed in a tag record" in o for o in out)
+    assert p.tag_change_problems(_ch(), [LOGLINE], _dec(tmp_path / "b", wrap % "Market tag: CMP-004 -> SA"))
+
+
+def test_a_record_inside_an_html_comment_does_not_count(tmp_path):
+    dec = _dec(tmp_path, "Market tag: CMP-004 -> SA")
+    assert p.tag_change_problems(_ch(), ["<!--\n" + LOGLINE + "-->\n"], dec)
+
+
+def test_html_named_in_inline_code_or_a_fence_does_not_refuse_a_valid_record(tmp_path):
+    dec = _dec(tmp_path, "Market tag: CMP-004 -> SA")
+    prose = "We never use `<details>` or ``<div hidden>`` here.\n\n```html\n<details>\nx\n</details>\n```\n"
+    assert p.tag_change_problems(_ch(), [prose + LOGLINE], dec) == []
+    adr = _dec(tmp_path / "b", "Market tag: CMP-004 -> SA\n\nNot `<pre>` or `<template>`.")
+    assert p.tag_change_problems(_ch(), [LOGLINE], adr) == []
+    # a real wrapper next to the inline-code mention still refuses
+    assert p.tag_change_problems(_ch(), [prose + "<details>\n" + LOGLINE + "</details>\n"], dec)
+    assert p.tag_change_problems(_ch(), [LOGLINE], _dec(tmp_path / "c", "`<b>` x\n<details>\nMarket tag: CMP-004 -> SA\n</details>"))

@@ -64,8 +64,16 @@ TAG_MENTION = re.compile(r"market[\s_-]*release\s*:", re.IGNORECASE)
 TAG_CHANGE_LINE = re.compile(r"^(?:- )?Market tag change:[ \t]*(.+?)[ \t]*\((ADR-\d{4})\b[^)\n]*\)[ \t]*$", re.MULTILINE)
 ADR_TAG_LINE = re.compile(r"^(?:[-*] )?Market tag:[ \t]*([A-Z][A-Z0-9]{1,5}-\d{3,4}(?:[ \t]*,[ \t]*[A-Z][A-Z0-9]{1,5}-\d{3,4})*)[ \t]*->[ \t]*"
                           r"(none|(?:SA|AE|EG|QA)(?:[ \t]*,[ \t]*(?:SA|AE|EG|QA))*)[ \t]*\.?[ \t]*$", re.MULTILINE)
-RAW_HTML = re.compile(r"<(script|style|template|textarea|title|pre|code|xmp|listing|plaintext|\?|!\[CDATA\[)", re.IGNORECASE)
+HTML_TAG = re.compile(r"<(?:/?[A-Za-z][A-Za-z0-9:-]*(?=[\s/>]|$)|[?!])")  # any element, closing tag, PI or CDATA opener
+INLINE_CODE = re.compile(r"(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)")  # one line only: an unmatched backtick hides nothing
 STATUS_LINE = re.compile(r"^[ \t>*_-]*\**Status\**[ \t]*:\**[ \t]*(.*)$", re.MULTILINE | re.IGNORECASE)
+
+def _has_html(live):
+    """True when live text (fences and comments already removed) holds any HTML tag outside inline code spans.
+    Fail closed: any element could be a hidden or preformatted wrapper around evidence."""
+    return bool(HTML_TAG.search("\n".join(INLINE_CODE.sub("", ln) for ln in live.split("\n"))))
+
+
 RAW_HTML_PROBLEM = "raw HTML block not allowed in a tag record"
 
 
@@ -241,11 +249,13 @@ def _adr_texts(decisions):
     if isinstance(decisions, dict):
         return decisions
     out = {}
-    for f in sorted(Path(decisions).glob("ADR-*.md")):
+    base = Path(decisions)
+    for f in sorted(base.rglob("ADR-*.md")):  # recursive and keyed by relative path, as the committed reader is
+        key = f.relative_to(base).as_posix()
         try:
-            out[f.name] = f.read_text(encoding="utf-8")
+            out[key] = f.read_text(encoding="utf-8")
         except (OSError, UnicodeDecodeError):
-            out[f.name] = None
+            out[key] = None
     return out
 
 
@@ -280,18 +290,18 @@ def tag_change_problems(changes, log_texts, decisions=DECISIONS):
     for text in log_texts:
         live = _live_text(text)
         found = TAG_CHANGE_LINE.findall(live)
-        if found and RAW_HTML.search(live):
+        if found and _has_html(live):
             extra.append(f"a session log with a 'Market tag change' line has a {RAW_HTML_PROBLEM}")
             continue
         for ids, adr in found:
             cited.append(({x.strip() for x in ids.split(",")},
-                          [t for n, t in sorted(adrs.items()) if n.startswith(f"{adr}-") and n.endswith(".md")]))
+                          [t for n, t in sorted(adrs.items()) if Path(n).name.startswith(f"{adr}-") and n.endswith(".md")]))
 
     def covered(i, b):
         # the citation must resolve to exactly one readable ADR file: two files under one number, or one that cannot
         # be read, is not a clear record (review of #530 at d0c74440, Medium 1)
         return any(i in ids and len(texts) == 1 and texts[0] is not None and _status_accepted(texts[0])
-                   and not RAW_HTML.search(_live_text(texts[0])) and _adr_covers(texts[0], i, b)
+                   and not _has_html(_live_text(texts[0])) and _adr_covers(texts[0], i, b)
                    for ids, texts in cited)
     return extra + [f"plan row {i} market-release tag changed ({','.join(sorted(a)) or 'none'} -> "
             f"{','.join(sorted(b)) or 'none'}) or its row changed under a kept tag, without a 'Market tag change: {i} "
@@ -354,10 +364,9 @@ def tag_guard(base, root=ROOT, draft=False):
                     return [f"market tag guard: cannot read {n} at HEAD"]
                 texts.append(t)
         for n in adr_names.split():
-            name = Path(n).name
-            if name.startswith("ADR-") and name.endswith(".md"):
+            if Path(n).name.startswith("ADR-") and n.endswith(".md"):
                 rc, t = git("show", f"HEAD:{n}")
-                adrs[name] = t if rc == 0 else None  # unreadable: kept, so a citation resolving to it is refused
+                adrs[n.removeprefix("docs/decisions/")] = t if rc == 0 else None  # unreadable: kept, so a citation resolving to it is refused
     return perrs + malformed_tag_problems(head_rows) + tag_change_problems(
         market_tag_changes(base_rows, head_rows), texts, adrs)
 

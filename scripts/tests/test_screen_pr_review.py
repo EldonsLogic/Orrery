@@ -377,6 +377,15 @@ def test_sensitive_path_words_and_location_forms():
     assert s.classify([entry("web/app/src/components/crm/Lessons.tsx"), entry("web/app/src/components/crm/Lead.tsx")])[0]
 
 
+def test_bracket_location_is_only_a_browser_global_read():
+    """Sam's #463 round-4 Low: a fixture's own `location` field read with brackets is not browser state."""
+    for line in ['const l = row["location"];', "const l = site['location'];", 'const l = lead [ "location" ];']:
+        assert s.check_content(files("web/app/src/components/crm/A.tsx", line)) == [], line
+    assert s.check_content(files("web/app/src/components/crm/A.tsx", 'const l = globalThis["location"];'))  # blocked
+    for line in ['const l = self["location"];', 'const l = top["location"];']:
+        assert s.check_content(files("web/app/src/components/crm/A.tsx", line))[0]["rule"] == "content-browser-state", line
+
+
 def test_screen_imports_pass():
     for line in ["import { useTranslations } from 'next-intl';", "import { Button } from '../../ui';",
                  "import { leads } from '../../crm/fixture';", "import styles from './Pipeline.module.css';"]:

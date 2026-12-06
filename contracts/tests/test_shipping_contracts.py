@@ -315,7 +315,12 @@ def test_a_terminal_shipment_cannot_be_cancelled():
 
 
 def test_forged_forward_webhooks_are_a_recorded_residual_risk():
-    assert "Proposed residual risk for 0.2.0, not accepted by anyone yet (SEC decides with the AP-SHP rows): under `push_shared_secret` a forged webhook can move a shipment forward" in DOC
+    assert "Residual risk for 0.2.0, accepted by the partner on 2026-12-06" in DOC
+    assert "under `push_shared_secret` a forged webhook can move a shipment forward" in DOC
+    # partner condition (#510 N1): nothing in the ledger, billing or customer notices acts on these states
+    assert "nothing in the ledger, billing or customer notices acts on these non-terminal shipment states" in DOC
+    assert "SEC-041" in DOC and "SEC-041" in ADR
+    assert "nothing in the ledger, billing or customer notices acts on the non-terminal shipment states" in ADR
 
 
 # -- Sam's review rounds 3 and 4 on #510, contract 0.2.0 (each written as a failing test first) -------------------
@@ -444,7 +449,7 @@ def test_f2_a_shared_secret_timestamp_never_demotes_an_authenticated_event():
     assert "a shared_secret event's timestamp never demotes an authenticated_poll event" in RULES
     assert "compared only against the last applied `authenticated_poll` event's `providerOccurredAt`" in DOC
     assert "a `shared_secret` event's timestamp never demotes an `authenticated_poll` event" in DOC
-    assert "never an `authenticated_poll` event" in DOC.split("Proposed residual risk for 0.2.0")[1]
+    assert "never an `authenticated_poll` event" in DOC.split("Residual risk for 0.2.0, accepted")[1]
 
 
 def test_f3_replay_is_answered_only_from_an_executed_result_after_identity_checks():

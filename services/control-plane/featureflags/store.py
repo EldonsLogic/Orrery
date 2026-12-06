@@ -129,7 +129,7 @@ class InMemoryFlagStore:
             self._audit.append(record)
             try:
                 self._anchor.set(len(self._audit), seal)
-            except Exception:
+            except BaseException:
                 # the anchor did not take the record: undo state and append so the
                 # log and anchor still agree (else every later change is refused)
                 self._audit.pop()
@@ -175,7 +175,7 @@ class InMemoryFlagStore:
             self._audit.append(record)
             try:
                 self._anchor.set(len(self._audit), record.seal)
-            except Exception:
+            except BaseException:
                 self._audit.pop()
                 self._check_anchor_after_failure()
             if once_key is not None:

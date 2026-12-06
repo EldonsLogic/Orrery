@@ -441,6 +441,47 @@ def test_anchor_write_failure_rolls_the_record_back_and_later_changes_still_work
     assert w.store.verify_chain()
 
 
+def test_anchor_failure_with_a_non_exception_error_is_also_rolled_back(w, monkeypatch):
+    """Re-check of 498: an error that is not an `Exception` raised inside the anchor
+    write must not leave the appended record and the state change in place."""
+    class Boom(BaseException):
+        pass
+
+    def boom(length, head):
+        raise Boom()
+
+    real_set = w.store._anchor.set
+    monkeypatch.setattr(w.store._anchor, "set", boom)
+    try:
+        w.admin.engage_kill(w.staff(), "tenant", "incident", tenant_id="t-a")
+    except (Boom, Exception):
+        pass
+    monkeypatch.setattr(w.store._anchor, "set", real_set)
+    assert not w.store.kill_state().tenants  # nothing applied
+    assert w.store.verify_chain()
+    w.admin.engage_kill(w.staff(), "tenant", "incident", tenant_id="t-a")
+    assert w.store.kill_state().tenants and w.store.verify_chain()
+
+
+def test_failed_release_proposal_record_leaves_no_live_proposal(w, monkeypatch):
+    """Re-check of 498: when the proposal's record fails to anchor, the proposal is
+    withdrawn (not only refused), so it cannot be approved later."""
+    w.admin.engage_kill(w.staff(), "tenant", "incident", tenant_id="t-a")
+    real_set = w.store._anchor.set
+    state = {"fail": True}
+
+    def flaky(length, head):
+        if state["fail"]:
+            raise RuntimeError("anchor store unreachable")
+        real_set(length, head)
+
+    monkeypatch.setattr(w.store._anchor, "set", flaky)
+    assert code(lambda: w.admin.propose(w.fresh("s-1"), "release_kill_tenant", "clear",
+                                        tenant_id="t-a")) == "FLG-050"
+    state["fail"] = False
+    assert not [p for p in w.store._proposals.values() if p.tenant_id == "t-a"]
+
+
 def test_admin_refuses_a_store_without_the_proposal_contract(w):
     """Partner review of 498 (Low, 66245caa): a store lacking `discard_proposal`
     would leave a proposal live when its record fails. The admin refuses to

@@ -447,10 +447,10 @@ def correlate(reread, stored, connection="con_1"):
     if not found:
         return ("ignore", None)
     if len(found) > 1:
-        return ("mismatch", sorted(found)[0])
+        return ("mismatch", sorted(found))              # a mismatch on each matched payment
     (pid,) = found
     if reread.get("checkout_id") != stored[pid]["checkout_id"]:
-        return ("mismatch", pid)
+        return ("mismatch", [pid])
     return ("apply", pid)
 
 
@@ -461,9 +461,9 @@ _STORED = {"pay_1": {"connection": "con_1", "checkout_id": "chk_1",
 @pytest.mark.parametrize("reread,expected", [
     ({"checkout_id": "chk_1", "payment_ref": "examplepay:gw_1"}, ("apply", "pay_1")),
     ({"checkout_id": "chk_1", "session_ref": "examplepay:cs_1"}, ("apply", "pay_1")),
-    ({"payment_ref": "examplepay:gw_1"}, ("mismatch", "pay_1")),  # metadata lost: never dropped silently
-    ({"checkout_id": "chk_9", "payment_ref": "examplepay:gw_1"}, ("mismatch", "pay_1")),  # conflicting metadata
-    ({"payment_ref": "examplepay:gw_7", "refund_refs": ["examplepay:re_1"]}, ("mismatch", "pay_1")),
+    ({"payment_ref": "examplepay:gw_1"}, ("mismatch", ["pay_1"])),  # metadata lost: never dropped silently
+    ({"checkout_id": "chk_9", "payment_ref": "examplepay:gw_1"}, ("mismatch", ["pay_1"])),  # conflicting metadata
+    ({"payment_ref": "examplepay:gw_7", "refund_refs": ["examplepay:re_1"]}, ("mismatch", ["pay_1"])),
     ({"checkout_id": "chk_1", "payment_ref": "examplepay:gw_7"}, ("apply", "pay_1")),  # payer retry on the session
     ({"payment_ref": "examplepay:gw_8"}, ("ignore", None)),  # the company's other sales
     ({"checkout_id": "chk_x", "payment_ref": "examplepay:gw_8"}, ("ignore", None)),
@@ -472,6 +472,12 @@ _STORED = {"pay_1": {"connection": "con_1", "checkout_id": "chk_1",
 def test_correlation_by_stored_refs(reread, expected):
     """#393 rounds 3 and 4 Medium 1: a result whose stored ref matches a Seshna payment is never ignored."""
     assert correlate(reread, _STORED) == expected
+
+
+def test_correlation_reports_every_matched_payment():
+    """#393 re-check D4: a checkout id of one payment plus a ref stored for another is a mismatch on both."""
+    stored = _STORED | {"pay_2": {"connection": "con_1", "checkout_id": "chk_2", "refs": {"examplepay:re_2"}}}
+    assert correlate({"checkout_id": "chk_1", "refund_refs": ["examplepay:re_2"]}, stored) == ("mismatch", ["pay_1", "pay_2"])
 
 
 def test_correlation_ignores_another_connections_refs():
@@ -490,7 +496,7 @@ def allocation_after(captured, refunded, allocated, pending=0, post=0, refund=0)
     """Section 11 reference for DSC-023: the unallocated balance is net captured minus posted allocations; a posting
     or an `unallocated`-basis refund is capped by it. Returns (new balance, state)."""
     available = captured - refunded - allocated
-    if post > available or refund > available - pending:
+    if post > available - pending or refund > available - pending:
         raise ValueError("PAY-REFUND-001" if refund else "PAY-AMT-001")
     balance = available - post - refund
     refunded, allocated = refunded + refund, allocated + post
@@ -514,7 +520,8 @@ def test_unallocated_balance_and_state(args, expected):
     assert allocation_after(*args) == expected
 
 
-@pytest.mark.parametrize("args", [(10000, 0, 6000, 0, 5000, 0), (10000, 0, 6000, 0, 0, 5000), (10000, 0, 6000, 1000, 0, 4000)])
+@pytest.mark.parametrize("args", [(10000, 0, 6000, 0, 5000, 0), (10000, 0, 6000, 0, 0, 5000), (10000, 0, 6000, 1000, 0, 4000),
+                                  (10000, 0, 6000, 4000, 4000, 0)])  # a receipt is capped net of pending refund reservations
 def test_unallocated_balance_caps_postings_and_refunds(args):
     with pytest.raises(ValueError):
         allocation_after(*args)
@@ -536,12 +543,14 @@ def test_fingerprint_recompute_names_the_staging_service():
     assert "the staging service recomputes each fingerprint" in sec
 
 
-def mismatch_outcome(state, money_captured):
+def mismatch_outcome(state, money_captured, money_moved=False):
     """Section 5.4 reference for DSC-023 (advisor follow-up on c8f8f5cc): where a mismatch on a known payment goes.
 
     Before money settled on it the payment moves to `unallocated` when money was captured; a payment already
     `captured`, `refunded_partial`, `unallocated`, `refunded` or `voided` keeps its state and a human is alerted."""
-    if state in ("captured", "refunded_partial", "unallocated", "refunded", "voided"):
+    if money_moved and state in ("captured", "refunded_partial", "unallocated"):
+        return (state, "refund_void_or_dispute_applied_by_its_own_key")   # the money has moved: still applied (5.5, 5.6)
+    if state in ("captured", "refunded_partial", "unallocated", "refunded", "voided", "failed", "expired", "cancelled"):
         return (state, "payment.reconciliation_mismatch")
     if money_captured:
         return ("unallocated", "payment.held_unallocated")
@@ -555,16 +564,28 @@ def mismatch_outcome(state, money_captured):
     ("captured", True, ("captured", "payment.reconciliation_mismatch")),
     ("refunded_partial", True, ("refunded_partial", "payment.reconciliation_mismatch")),
     ("unallocated", True, ("unallocated", "payment.reconciliation_mismatch")),
+    ("refunded", True, ("refunded", "payment.reconciliation_mismatch")),
+    ("voided", False, ("voided", "payment.reconciliation_mismatch")),
+    ("failed", False, ("failed", "payment.reconciliation_mismatch")),
+    ("expired", False, ("expired", "payment.reconciliation_mismatch")),
+    ("cancelled", False, ("cancelled", "payment.reconciliation_mismatch")),
 ])
 def test_mismatch_on_a_settled_payment_keeps_its_state(state, money, expected):
     assert mismatch_outcome(state, money) == expected
+
+
+@pytest.mark.parametrize("state", ("captured", "refunded_partial", "unallocated"))
+def test_a_refund_void_or_dispute_on_a_mismatched_payment_is_still_applied(state):
+    """#393 re-check D2: an `amount_mismatch` payment re-reads as a mismatch every time; the money still moved."""
+    assert mismatch_outcome(state, True, money_moved=True)[1] == "refund_void_or_dispute_applied_by_its_own_key"
 
 
 def test_mismatch_and_balance_follow_up_is_documented():
     md = (C / "connector-payments.md").read_text(encoding="utf-8")
     rr = md.split("### 5.4 Status re-read", 1)[1].split("\n### ", 1)[0]
     assert "checkout_id` of the re-read payment object" in rr
-    assert "keeps its state and nothing is applied" in rr
+    assert "keeps its state and no capture or allocation is applied" in rr
+    assert "a new gateway refund id, void or lost dispute found on it is still applied by its own key" in rr
     states = md.split("### 5.6 States and transitions", 1)[1].split("\n### ", 1)[0]
     assert "the receipt draft finds the net captured amount above the links' outstanding balances" in states
     sec = md.split("## 11. Ledger posting", 1)[1].split("\n## ", 1)[0]
@@ -578,3 +599,34 @@ def test_record_id_uuid_is_lowercase():
     u = str(uuid.uuid4())
     assert links.is_valid([{"entity": "sales_invoice", "id": u}])
     assert not links.is_valid([{"entity": "sales_invoice", "id": u.upper()}])
+
+
+def test_zero_balance_state_rule_is_one_rule():
+    """Re-check of #393: the 5.6 row and section 11 agree: `refunded` only when net captured is zero."""
+    md = (C / "connector-payments.md").read_text(encoding="utf-8")
+    states = md.split("### 5.6 States and transitions", 1)[1].split("\n### ", 1)[0]
+    assert "`refunded` if nothing was ever allocated" not in states
+    assert "`refunded` when net captured is then zero" in states
+
+
+def test_data_rule_names_any_first_digit_and_events_row_covers_settled_mismatch():
+    assert "starting 2 to 6" not in SCHEMA["description"] + json.dumps(SCHEMA)
+    ev = (C / "events.md").read_text(encoding="utf-8")
+    row = next(l for l in ev.splitlines() if l.startswith("| `payment.reconciliation_mismatch`"))
+    assert "already settled" in row
+
+
+def test_a_trailing_newline_never_passes_an_id_pattern():
+    """#393 re-check D3: Python re.search lets `$` match before a final LF, which would defeat uniqueItems on links."""
+    u = str(uuid.uuid4())
+    links = Draft202012Validator({"$defs": SCHEMA["$defs"], "$ref": "#/$defs/links"})
+    assert not links.is_valid([{"entity": "sales_invoice", "id": u + "\n"}])
+    assert not links.is_valid([{"entity": "sales_invoice", "id": ulid() + "\n"}])
+    ref = Draft202012Validator({"$defs": SCHEMA["$defs"], "$ref": "#/$defs/ref"})
+    assert ref.is_valid(u) and not ref.is_valid(u + "\n") and not ref.is_valid(ulid() + "\n")
+
+
+def test_receipt_cap_is_net_of_pending_refund_reservations_in_the_contract():
+    md = (C / "connector-payments.md").read_text(encoding="utf-8")
+    sec = md.split("## 11. Ledger posting", 1)[1].split("\n## ", 1)[0]
+    assert "A receipt allocates at most this balance minus pending refund reservations" in sec

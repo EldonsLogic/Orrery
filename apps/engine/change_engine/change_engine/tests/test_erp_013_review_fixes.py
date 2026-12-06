@@ -493,3 +493,24 @@ def test_backend_read_failure_is_sanitized_and_fails_closed(backend):
 def test_long_name_comparison_work_is_bounded_before_upstream(backend):
     source = batch({"Customer": [{"customer_name": "X" * 1020 + suffix} for suffix in ("a", "b", "c")]})
     refuses(OpeningImporter(backend), forged_clean(source), "IMP-LIMIT")
+
+
+def test_held_rows_must_match_owner_review_pointers():
+    """Sam's #464 re-check Low 4: a report may not hold rows that no owner-review pointer names."""
+    from change_engine.importer.upstream import check_report
+
+    class Refused(Exception):
+        pass
+
+    def fail(code):
+        raise Refused(code)
+
+    row = {"posting_date": "2026-01-01", "currency": "SAR", "customer_name": "Synthetic Buyer"}
+    pointer = {"entity": "Customer", "index": 0}
+    report = {
+        "version": 2, "accepted": [], "quarantine": [], "owner_review": [], "findings": [], "counts": {},
+        "held": [{"pointer": pointer, "finding_codes": ["PRE-801"], "sha256": "0" * 64, "row": row}],
+        "name_groups": {"party": [], "item": []},
+        "summary": {"rows": 1, "accepted": 0, "quarantined": 0, "owner_review": 0, "held": 1, "findings": 0}}
+    with pytest.raises(Refused):
+        check_report(report, [row], allow_name_groups=True, bounded_fn=lambda r: None, canonical_fn=canonical, fail_fn=fail)

@@ -71,6 +71,12 @@ def check_report(report, source_rows, *, allow_name_groups: bool = False, bounde
                 raise ImportFailure("IMP-REPORT", report_counts=counts_summary)
             if report["findings"] and not any(report["name_groups"].values()):
                 raise ImportFailure("IMP-REPORT", report_counts=counts_summary)
+        # Every held row is one an owner-review pointer names, and the reverse (#464 re-check Low 4).
+        if not all(isinstance(h, dict) and isinstance(h.get("pointer"), dict) for h in report["held"]):
+            fail_fn("IMP-REPORT")
+        if (Counter(canonical_fn(h["pointer"]) for h in report["held"])
+                != Counter(canonical_fn(ptr) for ptr in report["owner_review"])):
+            fail_fn("IMP-REPORT")
         expected = {"rows": len(source_rows), "accepted": len(source_rows) - len(report["held"]), "quarantined": 0,
                     "owner_review": len(report["owner_review"]), "held": len(report["held"]),
                     "findings": len(report["findings"])}

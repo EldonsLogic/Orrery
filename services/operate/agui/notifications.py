@@ -2,10 +2,17 @@
 
 A notification is DATA that tools and customers produced (a contact name, a card title). It never carries
 markup, colours or engine names: a closed `kind`, an i18n key, string params that are cleaned and escaped, and
-our own resource ids. Text comes only from the bilingual catalog in `i18n/notifications.json`."""
+our own resource ids. Text comes only from the bilingual catalog in `i18n/notifications.json`.
+
+Escaping happens in ONE place, at render time in the client: params and `message` are plain JSON text and clients
+must render them as text (never as HTML). The server does not HTML-escape, so a name like "A & B" is shown as
+typed. It still drops control and bidi characters and newlines, and the wire gate drops engine words.
+
+NotificationFeed contract for `cursor=None` (a connection with no cursor): return the newest items, oldest
+first; the stream keeps only the last `initial_backlog` of them, so a user newly given a role never receives the
+full history."""
 from __future__ import annotations
 
-import html
 import json
 import re
 import unicodedata
@@ -59,15 +66,14 @@ def _catalog() -> dict:
 
 
 def clean_text(v: str) -> str:
-    """Drop control and format (bidi override) characters and newlines, then escape markup."""
-    kept = "".join(c for c in v if unicodedata.category(c) not in ("Cc", "Cf", "Zl", "Zp"))
-    return html.escape(kept, quote=True)
+    """Drop control and format (bidi override) characters and newlines. No markup escaping: see module docstring."""
+    return "".join(c for c in v if unicodedata.category(c) not in ("Cc", "Cf", "Zl", "Zp"))
 
 
 def message_for(key: str, locale: str, params: dict) -> str:
     text = _catalog().get("ar" if locale == "ar" else "en", {}).get(key, "")
-    for k in ALLOWED_PARAMS:
-        text = text.replace("{" + k + "}", str(params.get(k, "")))
+    # one pass over the template, so a param value that looks like "{count}" is never substituted again
+    text = re.sub(r"\{(\w+)\}", lambda m: str(params.get(m.group(1), "")) if m.group(1) in ALLOWED_PARAMS else "", text)
     return text.replace("{", "").replace("}", "")
 
 

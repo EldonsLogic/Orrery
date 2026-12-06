@@ -135,7 +135,8 @@ def test_untrusted_params_are_escaped_text_and_engine_names_never_leave(make):
     evs, raw = collect(updates(deps, FakeFeed([hostile, engine])))
     vals = notes(evs)
     assert len(vals) == 1 and vals[0]["refId"] == "thr_1"
-    assert "<" not in vals[0]["params"]["name"] and "&lt;img" in vals[0]["params"]["name"]
+    assert vals[0]["params"]["name"].startswith("<img")  # text as typed: the client escapes at render time, once
+    assert "&lt;" not in raw and "&amp;" not in raw  # never escaped twice
     assert "‮" not in raw and "\\n" not in vals[0]["params"]["name"]
     assert "frappe" not in raw.lower() and "traceback" not in raw.lower()
 
@@ -335,3 +336,159 @@ def test_total_open_streams_capped(make):
     assert a.status == b.status == 200
     deps.verifier.tokens["tok-c"] = Principal("t_acme", "u_5", ("sales",), "s5")
     assert updates(deps, cfg=cfg, token="tok-c").status == 429
+
+
+def test_english_catalog_reads_as_grammatical_text():
+    for key in NOTIFICATION_KEYS:
+        en = message_for(key, "en", {"name": "X"})
+        for bad in ("New a ", "New an ", "Updated a ", "Updated an ", "Removed a ", "Removed an ", "approval, a"):
+            assert bad not in en, en
+    assert message_for("notifications.board.item_created", "en", {"name": "X"}) == "New board item: X"
+    assert message_for("notifications.hr.approval_needed", "en", {"name": "X"}) == "HR record needs your approval: X"
+
+
+def test_param_value_is_never_substituted_twice():
+    out = message_for("notifications.inbox.item_updated", "en", {"name": "{count}", "count": "9"})
+    assert out == "Inbox conversation updated: count" and "9" not in out  # braces stripped, never expanded
+
+
+def tenant_token(deps, tenant, n):
+    t = f"tok-{tenant}-{n}"
+    deps.verifier.tokens[t] = Principal(tenant, f"u_{tenant}_{n}", ("sales",), f"s_{tenant}_{n}")
+    return t
+
+
+def test_one_tenant_cannot_take_every_slot(make):
+    deps, _ = make()
+    cfg = cfg_for(FakeFeed(), max_streams_per_tenant=3, max_streams_per_subject=3, max_streams_total=6)
+    held = [updates(deps, cfg=cfg, token=tenant_token(deps, "t_acme", i)) for i in range(3)]
+    assert all(r.status == 200 for r in held)
+    res = updates(deps, cfg=cfg, token=tenant_token(deps, "t_acme", 9))  # a fourth user of the same tenant
+    assert res.status == 429
+    body_ = json.loads(b"".join(res.body))
+    assert body_ == {"error": {"code": "rate_limited", "message_key": "errors.rate_limited"}}  # plain, stable
+    deps.verifier.tokens["tok-o"] = Principal("t_other", "u_9", ("sales",), "s2")
+    other = handle_updates_request(deps, method="POST", headers={"authorization": "Bearer tok-o"},
+                                   host="other.example.test", body=b'{"surfaces":["inbox"]}')
+    assert other.status == 200  # another tenant still gets a slot
+    for r in held:
+        r.body.close()
+    assert updates(deps, cfg=cfg, token=tenant_token(deps, "t_acme", 8)).status == 200  # released
+
+
+def test_no_cursor_replay_is_bounded(make):
+    deps, _ = make()
+    feed = FakeFeed([note(i) for i in range(1, 41)])
+    cfg = cfg_for(feed, initial_backlog=5, batch=50)
+    evs, _ = collect(updates(deps, cfg=cfg, polls=1))
+    assert [n["refId"] for n in notes(evs)] == [f"thr_{i}" for i in range(36, 41)]
+
+
+def test_losing_one_role_mid_stream_keeps_the_other_surface_only(make):
+    class SurfaceFeed(FakeFeed):  # a feed that does not filter by surface, as a careless real one might
+        pass
+
+    deps, _ = make()
+    deps.verifier.tokens["tok-b2"] = Principal("t_acme", "u_7", ("sales", "hr"), "s7")
+    feed = SurfaceFeed([note(1), note(2, surface="hr", ref_type="leave_request", audience_roles=("sales", "hr"))])
+    res = updates(deps, feed, token="tok-b2", polls=3)
+    it = iter(res.body)
+    next(it)
+    deps.verifier.tokens["tok-b2"] = Principal("t_acme", "u_7", ("sales",), "s7")  # hr withdrawn, sales kept
+    rest = [json.loads(f[6:]) for f in b"".join(it).decode().split("\n\n") if f.startswith("data: ")]
+    assert [n["surface"] for n in notes(rest)] == ["inbox"]  # the hr item, though sales is in its audience, is not sent
+    assert all(c[1] == ("board", "inbox") for c in feed.calls)
+
+
+def test_cursor_from_another_tenant_is_refused(make):
+    deps, _ = make()
+    evs, _ = collect(updates(deps, FakeFeed([note(1)])))
+    cur = notes(evs)[0]["cursor"]
+    deps.verifier.tokens["tok-twin"] = Principal("t_other", "u_1", ("sales",), "s9")  # same subject id, other tenant
+    deps.updates = cfg_for(FakeFeed())
+    res = handle_updates_request(deps, method="POST", headers={"authorization": "Bearer tok-twin"},
+                                 host="other.example.test" if False else HOST,
+                                 body=json.dumps({"surfaces": ["inbox", "board", "hr"], "cursor": cur}).encode())
+    assert res.status in (400, 401, 403)
+    cfg = deps.updates
+    import dataclasses
+    from agui.updates import _mac
+    p1, p2 = Principal("t_acme", "u_1", ("sales",), "s1"), Principal("t_other", "u_1", ("sales",), "s1")
+    assert _mac(cfg, p1, ["inbox"], 1) != _mac(cfg, p2, ["inbox"], 1)  # the tenant is part of what is signed
+
+
+def test_audience_uses_the_roles_in_force_now(make):
+    deps, _ = make()
+    deps.verifier.tokens["tok-b2"] = Principal("t_acme", "u_7", ("sales", "hr"), "s7")
+    item = note(1, audience_roles=("hr",))  # inbox item for hr only
+    res = updates(deps, FakeFeed([item]), token="tok-b2", polls=2)
+    it = iter(res.body)
+    next(it)
+    deps.verifier.tokens["tok-b2"] = Principal("t_acme", "u_7", ("sales",), "s7")  # hr gone, still sales on inbox
+    rest = [json.loads(f[6:]) for f in b"".join(it).decode().split("\n\n") if f.startswith("data: ")]
+    assert notes(rest) == []
+
+
+def test_engine_word_drop_is_audited_once(make):
+    deps, store = make()
+    items = [note(1, params={"name": "report.py"}), note(2, params={"name": "frappe site"}), note(3)]
+    evs, _ = collect(updates(deps, FakeFeed(items)))
+    assert [n["refId"] for n in notes(evs)] == ["thr_3"]
+    reasons = [e["data"]["reason_code"] for e in store.read("t_acme") if e["type"] == "permission.denied"]
+    assert reasons == ["engine_marker"]
+
+
+def test_bad_sequence_number_does_not_break_the_stream(make):
+    deps, store = make()
+    bad = note(1)
+    object.__setattr__(bad, "seq", "7")
+
+    class BadSeqFeed(FakeFeed):
+        def read(self, principal, surfaces, cursor, limit):
+            rest = [n for n in self.items if n.seq > (int(cursor) if cursor else 0)]
+            return ([bad] if not cursor else []) + rest
+
+    feed = BadSeqFeed([note(2)])
+    evs, _ = collect(updates(deps, feed, polls=2))
+    assert evs[-1]["type"] == "RUN_FINISHED"  # not RUN_ERROR, so a reconnect does not fail either
+    assert [n["refId"] for n in notes(evs)] == ["thr_2"]
+    reasons = [e["data"]["reason_code"] for e in store.read("t_acme") if e["type"] == "permission.denied"]
+    assert reasons == ["bad_sequence"]
+
+
+def test_updates_route_runs_through_the_app_when_fastapi_is_present(make):
+    pytest.importorskip("fastapi")
+    pytest.importorskip("httpx")
+    from fastapi.testclient import TestClient
+    from agui.app import create_app
+    deps, _ = make()
+    deps.updates = cfg_for(FakeFeed([note(1)]), max_polls=1)
+    c = TestClient(create_app(deps))
+    r = c.post("/v1/agent/updates", json={"surfaces": ["inbox"]}, headers={"authorization": "Bearer tok-a", "host": HOST})
+    assert r.status_code == 200 and "notification.new" in r.text
+    assert c.get("/v1/agent/updates").status_code == 405
+
+
+def test_from_the_beginning_feed_cannot_replay_history(make):
+    deps, _ = make()
+    feed = FakeFeed([note(i) for i in range(1, 201)])  # cursor=None means "from seq 0" here: the worst case
+    cfg = cfg_for(feed, initial_backlog=5, batch=10, max_drain_reads=50)
+    evs, _ = collect(updates(deps, cfg=cfg, polls=3, max_events=1000))
+    assert [n["refId"] for n in notes(evs)] == [f"thr_{i}" for i in range(196, 201)]
+    deps2, _ = make()
+    short = cfg_for(FakeFeed([note(i) for i in range(1, 201)]), initial_backlog=5, batch=10, max_drain_reads=3)
+    evs, _ = collect(updates(deps2, cfg=short, polls=3))
+    assert notes(evs) == [] and evs[-1]["type"] == "RUN_ERROR"  # head not reached: nothing replayed
+
+
+def test_a_batch_of_only_bad_sequence_numbers_is_a_fault_not_a_loop(make):
+    deps, store = make()
+    bad = note(1)
+    object.__setattr__(bad, "seq", "x")
+
+    class AllBad(FakeFeed):
+        def read(self, principal, surfaces, cursor, limit):
+            return [bad]
+
+    evs, _ = collect(updates(deps, AllBad(), polls=5))
+    assert evs[-1]["type"] == "RUN_ERROR"

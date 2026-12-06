@@ -25,3 +25,13 @@ Unknown.
 
 ## Next step
 Feed adapter over outbox events for board, inbox and HR (ADR-0076 item 7) and the web client for `notification.new` and `live.update`; set the surface role map from real roles; a gateway check that SSE is unbuffered on `/v1/agent/updates`.
+
+## Review round 1 fixes (Opus review of PR #559, three Mediums and the Lows)
+- Row OPR-027 set back to `doing` with "service side on fakes"; follow-up row OPR-028 (real feed, client, FastAPI run, gateway SSE check, contracts) added. The `app.py` route is still never run here (FastAPI not installed): a test runs it when FastAPI and httpx exist and is skipped otherwise.
+- Stream caps: new per-tenant cap (10) next to the per-subject (3) and process (30) caps; the 429 body is the same stable `rate_limited` key. Counts live in process memory, so the real limit is workers x 30. Each stream holds a sync worker thread for up to 300 s (the generator sleeps), shared with the chat stream: a thread-per-stream design, to be measured in OPR-028 before real use.
+- English catalog grammar fixed (both languages go through the catalog; Arabic unchanged). Template filled in one pass, so a param like "{count}" is never expanded twice.
+- No cursor: the stream keeps only the newest `initial_backlog` (20) items; the feed contract says `None` returns the newest items.
+- Escaping: moved to one place, the client at render time. The server no longer HTML-escapes (it showed `&amp;` in text clients); control and bidi characters and engine words are still dropped. Decision for Eldon's line-by-line: if clients may ever use innerHTML, put escaping back server side.
+- Audit: items dropped for engine words are audited once per stream (`engine_marker`). A non-integer `seq` is skipped and audited (`bad_sequence`) instead of ending the stream on every reconnect.
+- New tests: per-tenant cap, partial role loss, other-tenant cursor and the signed tenant, fresh roles for audience, engine audit, bad seq, backlog bound, catalog grammar, single-pass template, route (skipped without FastAPI). 895 operate tests pass, 2 skipped.
+- Advisor (Opus) pass on the fixes found two gaps, both fixed: a batch of only bad-seq items would repeat forever (now a fault, audited as an error end), and the no-cursor bound relied on the feed's contract (now the stream reads to the head itself, up to `max_drain_reads`, keeps the newest 20, and fails closed if the head is not reached). Known and left: braces in a name are stripped ("A {B}" shows "A B"); three tenants can fill one process's 30 slots with defaults.

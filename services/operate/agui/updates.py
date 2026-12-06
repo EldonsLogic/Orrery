@@ -32,7 +32,10 @@ class UpdatesConfig:
     surface_roles: dict  # surface -> roles allowed to receive it; a surface not listed is never served
     cursor_key: bytes  # server secret binding cursors to (tenant, subject, surfaces)
     max_streams_per_subject: int = 3
-    max_streams_total: int = 30  # shared worker threads also serve the chat stream; one tenant cannot take them all
+    max_streams_per_tenant: int = 10  # one tenant (any number of its users) holds at most this many slots
+    max_streams_total: int = 30  # per process; the real limit is workers x this. Slots are shared worker threads
+    initial_backlog: int = 20  # with no cursor, at most this many of the newest items are replayed
+    max_drain_reads: int = 20  # reads allowed to reach the head of the feed when there is no cursor
     poll_seconds: float = 2.0
     max_polls: int = 150
     deadline_seconds: float = 300.0
@@ -42,8 +45,11 @@ class UpdatesConfig:
     _lock: threading.Lock = field(default_factory=threading.Lock)
 
     def acquire(self, key) -> bool:
+        """key is (tenant, subject). Fail closed on any of three caps: subject, tenant, whole process."""
         with self._lock:
-            if self._open.get(key, 0) >= self.max_streams_per_subject or sum(self._open.values()) >= self.max_streams_total:
+            tenant_open = sum(n for (t, _), n in self._open.items() if t == key[0])
+            if (self._open.get(key, 0) >= self.max_streams_per_subject or tenant_open >= self.max_streams_per_tenant
+                    or sum(self._open.values()) >= self.max_streams_total):
                 return False
             self._open[key] = self._open.get(key, 0) + 1
             return True
@@ -158,7 +164,7 @@ def handle_updates_request(deps: Dependencies, *, method: str, headers: dict, ho
     return Response(200, SSE_HEADERS, _Guarded(gen, lambda: cfg.release(key)))
 
 
-def _frame(out, cursor_value=None):
+def _frame(out):
     f = ev.sanitize(out, UPDATES_CUSTOM_NAMES)
     return ev.sse_frame(f) if f else None
 
@@ -184,12 +190,34 @@ def _stream(deps, cfg, p, surfaces, seq, locale, headers, sleep, clock, max_poll
             if not allowed:  # permission to every requested surface was withdrawn: end, do not idle on a slot
                 deps.auditor.denied(p.tenant_id, "surface_not_permitted")
                 raise AuthFailure(403)
-            items = list(cfg.feed.read(fresh, sorted(allowed), str(seq) if seq else None, cfg.batch))
+            if seq:
+                items = list(cfg.feed.read(fresh, sorted(allowed), str(seq), cfg.batch))
+            else:  # no position yet: read to the head and keep only the newest few, whatever the feed's cursor=None means
+                items, at = [], None
+                for _ in range(cfg.max_drain_reads):
+                    batch = list(cfg.feed.read(fresh, sorted(allowed), at, cfg.batch))
+                    if not batch:
+                        break
+                    items = (items + batch)[-cfg.initial_backlog:]
+                    last = getattr(batch[-1], "seq", None)
+                    if not isinstance(last, int) or isinstance(last, bool) or (at is not None and last <= int(at)):
+                        raise DomainFailure("limit")
+                    at = str(last)
+                    if len(batch) < cfg.batch:
+                        break
+                else:
+                    raise DomainFailure("limit")  # the head was not reached: fail closed, replay nothing
+            progressed = False
             for n in items:
                 nseq = getattr(n, "seq", None)
-                if not isinstance(nseq, int) or isinstance(nseq, bool) or nseq <= seq:
+                if not isinstance(nseq, int) or isinstance(nseq, bool):
+                    if "bad_sequence" not in denied:  # skip it: ending the stream would repeat on every reconnect
+                        denied.add("bad_sequence")
+                        deps.auditor.denied(p.tenant_id, "bad_sequence")
+                    continue
+                if nseq <= seq:
                     raise DomainFailure("limit")  # a feed that goes backwards is a fault, not data
-                seq = nseq  # advance past dropped items too, so one bad item never stalls the stream
+                seq, progressed = nseq, True  # advance past dropped items too, so one bad item never stalls the stream
                 reason, value = check(n, p.tenant_id, allowed)
                 if reason == "ok" and not _audience_ok(n, fresh):
                     reason = "audience_mismatch"
@@ -204,7 +232,10 @@ def _stream(deps, cfg, p, surfaces, seq, locale, headers, sleep, clock, max_poll
                 live = ev.custom("live.update", {"surface": value["surface"], "change": value["change"],
                                                  "refType": value["refType"], "refId": value["refId"], "cursor": cur})
                 frames = [_frame(note), _frame(live)]
-                if None in frames:
+                if None in frames:  # the wire gate refused it (an engine word): say so once, not silently
+                    if "engine_marker" not in denied:
+                        denied.add("engine_marker")
+                        deps.auditor.denied(p.tenant_id, "engine_marker")
                     continue
                 for f in frames:
                     yield f
@@ -214,6 +245,8 @@ def _stream(deps, cfg, p, surfaces, seq, locale, headers, sleep, clock, max_poll
                     break
             if sent >= max_events:
                 break
+            if items and not progressed:  # every item had a bad seq: reading on would see the same batch forever
+                raise DomainFailure("limit")
             if not emitted:
                 f = _frame(ev.custom("live.ping", {"cursor": _sign(cfg, fresh, sorted(allowed), seq)}))
                 if f:

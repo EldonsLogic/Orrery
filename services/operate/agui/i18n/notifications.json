@@ -1,20 +1,20 @@
 {
  "en": {
-  "notifications.board.item_created": "New a board item: {name}",
-  "notifications.board.item_updated": "Updated a board item: {name}",
-  "notifications.board.item_removed": "Removed a board item: {name}",
+  "notifications.board.item_created": "New board item: {name}",
+  "notifications.board.item_updated": "Board item updated: {name}",
+  "notifications.board.item_removed": "Board item removed: {name}",
   "notifications.board.mention": "You were mentioned in a board item: {name}",
-  "notifications.board.approval_needed": "Needs your approval, a board item: {name}",
-  "notifications.inbox.item_created": "New an inbox conversation: {name}",
-  "notifications.inbox.item_updated": "Updated an inbox conversation: {name}",
-  "notifications.inbox.item_removed": "Removed an inbox conversation: {name}",
+  "notifications.board.approval_needed": "Board item needs your approval: {name}",
+  "notifications.inbox.item_created": "New inbox conversation: {name}",
+  "notifications.inbox.item_updated": "Inbox conversation updated: {name}",
+  "notifications.inbox.item_removed": "Inbox conversation removed: {name}",
   "notifications.inbox.mention": "You were mentioned in an inbox conversation: {name}",
-  "notifications.inbox.approval_needed": "Needs your approval, an inbox conversation: {name}",
-  "notifications.hr.item_created": "New an HR record: {name}",
-  "notifications.hr.item_updated": "Updated an HR record: {name}",
-  "notifications.hr.item_removed": "Removed an HR record: {name}",
+  "notifications.inbox.approval_needed": "Inbox conversation needs your approval: {name}",
+  "notifications.hr.item_created": "New HR record: {name}",
+  "notifications.hr.item_updated": "HR record updated: {name}",
+  "notifications.hr.item_removed": "HR record removed: {name}",
   "notifications.hr.mention": "You were mentioned in an HR record: {name}",
-  "notifications.hr.approval_needed": "Needs your approval, an HR record: {name}"
+  "notifications.hr.approval_needed": "HR record needs your approval: {name}"
  },
  "ar": {
   "notifications.board.item_created": "جديد: عنصر في اللوحة ({name})",

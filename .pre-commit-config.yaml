@@ -30,6 +30,12 @@ repos:
         entry: python3 scripts/check_no_engine_imports.py
         language: system
         pass_filenames: false
+      - id: engine-image-licences
+        name: engine image licence gate
+        entry: python3 scripts/check_engine_image_licences.py
+        language: system
+        pass_filenames: false
+        files: (^|/)(Dockerfile[^/]*|apps\.txt)$|^docs/legal/licence-register\.md$|^scripts/(licence_policy\.json|check_engine_image_licences\.py)$
       - id: commit-message-plan-id
         name: commit message names a plan ID
         entry: python3 scripts/check_commit_msg.py

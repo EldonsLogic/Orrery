@@ -180,6 +180,7 @@ export function RecordList({ data, entityId, caller, initialQuery }: RecordListP
         </>
       )}
 
+      {model.total > 0 ? (
       <footer className={styles.pager}>
         <span>{t.rich('range', { from: first, to: last, count: model.total, n: (c) => <bdi dir="ltr" className={styles.num}>{c}</bdi> })}</span>
         {model.pageCount > 1 ? (
@@ -194,6 +195,7 @@ export function RecordList({ data, entityId, caller, initialQuery }: RecordListP
           </nav>
         ) : null}
       </footer>
+      ) : null}
     </div>
   );
 }

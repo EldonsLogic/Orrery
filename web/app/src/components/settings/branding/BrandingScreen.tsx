@@ -116,6 +116,7 @@ export function BrandingEditor({ port, initial }: { port: BrandingPort; initial:
         <Icon name="chevronDown" className={styles.foldIcon} />
         {tr('result.summary', { pass: pairs.filter((p) => p.ok).length, total: pairs.length, theme: t(`themeName.${mode}`) })}
       </summary>
+    <div className={styles.pairsScroll}>
     <table className={styles.pairs}>
       {rawPairsOfMode ? (
         <caption className={styles.pairsCaption}>{tr('result.rawSummary', { pass: rawPairsOfMode.filter((p) => p.ok).length, total: rawPairsOfMode.length })}</caption>
@@ -139,6 +140,7 @@ export function BrandingEditor({ port, initial }: { port: BrandingPort; initial:
         ))}
       </tbody>
     </table>
+    </div>
     </details>
   );
 

@@ -33,7 +33,6 @@
 }
 
 .title {
-  white-space: nowrap;
   margin: 0;
   font-family: var(--font-heading);
   font-size: var(--text-h2-size);
@@ -213,7 +212,7 @@
   }
 }
 
-@container (max-width: 35.99rem) {
+@container (width < 36rem) {
   .search {
     flex-basis: 100%;
     max-inline-size: none;
@@ -237,6 +236,11 @@
   font-weight: var(--text-label-weight);
   text-decoration: none;
   border-radius: var(--radius-sm);
+}
+
+/* A record number never breaks; the heading around it wraps (PR 376 review M2). */
+.recordNumber {
+  white-space: nowrap;
 }
 
 /* The whole row opens the record; other links in the row sit above it. */
@@ -406,7 +410,7 @@ a.card:active {
   font-weight: var(--text-label-weight);
 }
 
-@container (max-width: 35.99rem) {
+@container (width < 36rem) {
   .tableView {
     display: none;
   }
@@ -418,7 +422,7 @@ a.card:active {
   }
 }
 
-@container (min-width: 36rem) {
+@container (width >= 36rem) {
   .cards {
     display: none;
   }
@@ -654,13 +658,13 @@ a.card:active {
   line-height: var(--text-caption-line);
 }
 
-@container (max-width: 35.99rem) {
+@container (width < 36rem) {
   .linesTable {
     display: none;
   }
 }
 
-@container (min-width: 36rem) {
+@container (width >= 36rem) {
   .lineCards {
     display: none;
   }
@@ -767,6 +771,7 @@ a.card:active {
 }
 
 .stepItem {
+  position: relative;
   display: flex;
   flex: 1 1 auto;
   align-items: center;
@@ -821,7 +826,7 @@ a.card:active {
 }
 
 /* Phones: only the current step keeps its name on screen; the others stay readable to assistive technology. */
-@container (max-width: 35.99rem) {
+@container (width < 36rem) {
   .stepItem:not([data-state='current']) > span:last-child {
     position: absolute;
     inline-size: 1px;
@@ -1037,7 +1042,7 @@ a.card:active {
 }
 
 /* Phones: the totals line up with the line cards' padding, not the hidden table's. */
-@container (max-width: 35.99rem) {
+@container (width < 36rem) {
   .linesTable ~ .totals {
     margin-inline-end: 0;
   }

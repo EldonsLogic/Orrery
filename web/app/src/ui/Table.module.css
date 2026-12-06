@@ -61,7 +61,8 @@ tbody tr:last-child .cell {
 thead .cell {
   position: sticky;
   inset-block-start: 0;
-  z-index: 1;
+  /* Above the in-row links (z-index 1) that scroll beneath it (PR 376 review M1). */
+  z-index: 2;
   block-size: var(--table-header-height);
   background: var(--color-surface);
   color: var(--color-text-muted);

@@ -66,6 +66,8 @@ EXPECTED = {
     "event-webhook-returning-applied": ("const", "stateEffect", "SHP-008"),
     "event-webhook-exception-applied": ("const", "stateEffect", "SHP-008"),
     "connect-sandbox-verified-in-request": ("additionalProperties", "sandboxVerified", "SHP-010"),
+    "remittance-webhook-source": ("const", "source", None),
+    "shipment-label-available-without-label": ("required", "label", None),
 }
 
 
@@ -153,7 +155,7 @@ def test_markdown_and_schema_agree():
         assert f"`{t}`" in DOC
 
 
-SECRETISH = re.compile(r"(?i)(api[_-]?key|secret|token|password|authorization)$")
+SECRETISH = re.compile(r"(?i)(api[_-]?key|secret|token|password|authorization)(ref)?$")
 
 
 @pytest.mark.parametrize("p", VALID, ids=lambda p: p.name)
@@ -161,7 +163,7 @@ def test_no_secret_address_or_float_money(p):
     for path, v in walk(load(p)):
         key = str(path[-1])
         if SECRETISH.search(key):
-            assert isinstance(v, str) and v.startswith("secret://"), f"{p.name}: {key} must be a secret ref"
+            assert isinstance(v, str) and v.startswith("secret://tenant/"), f"{p.name}: {key} must be a secret ref"
         assert key not in ("address", "phone", "name", "street"), f"{p.name}: personal data in clear at {path}"
         if key.endswith("Minor"):
             assert isinstance(v, int) and not isinstance(v, bool), f"{p.name}: {key} must be integer minor units"
@@ -312,3 +314,90 @@ def test_a_terminal_shipment_cannot_be_cancelled():
 
 def test_forged_forward_webhooks_are_a_recorded_residual_risk():
     assert "Accepted for 0.1.0: under `push_shared_secret` a forged webhook can move a shipment forward" in DOC
+
+
+# -- Sam's review rounds 3 and 4 on #510, contract 0.2.0 (each written as a failing test first) -------------------
+def keyed_hash(*parts):
+    import hashlib
+    raw = json.dumps(list(parts), separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    return "sha256:" + hashlib.sha256(raw).hexdigest()
+
+
+CONNECTOR_OF = {"con_bosta1": "shipping.bosta", "con_aramex1": "shipping.aramex"}
+RULES = " ".join(SCHEMA["x-validator-rules"])
+
+
+def test_version_is_0_2_0_with_a_version_line_and_changelog():
+    assert SCHEMA["version"] == "0.2.0" and SCHEMA["$id"].endswith(":0.2.0")
+    assert "Version: 0.2.0" in DOC and "## Changelog" in DOC and "- 0.2.0 (DSC-028" in DOC
+
+
+def test_authenticated_poll_may_record_delivered_after_delivery_failed_a_webhook_may_not():
+    poll = load(FIX / "shipping-event-poll-out-for-delivery.json")
+    obj = {**poll, "priorStatus": "delivery_failed", "status": "delivered", "stateEffect": "applied"}
+    assert not list(V.iter_errors(obj))
+    hook = load(FIX / "shipping-event-webhook-delivered.json")
+    assert list(V.iter_errors({**hook, "priorStatus": "delivery_failed", "status": "delivered", "stateEffect": "applied"}))
+    assert "delivered" in transition_table()["delivery_failed"]
+
+
+def test_dedup_keys_are_scoped_to_tenant_and_connector_instance():
+    for p in VALID + INVALID:
+        o = load(p)
+        c = CONNECTOR_OF.get(o.get("connectionRef"))
+        if o["kind"] == "tracking_event" and "dedupKey" in o:
+            if o["source"] == "webhook" and "providerEventId" in o:
+                want = keyed_hash(o["tenantId"], c, o["connectionRef"], o["providerEventId"])
+            elif o["source"] == "poll":
+                want = keyed_hash(o["tenantId"], c, o["connectionRef"], o["trackingNumber"], o["providerStatusCode"], o["providerOccurredAt"])
+            else:
+                continue
+            assert o["dedupKey"] == want, p.name
+        if o["kind"] == "cod_remittance" and "dedupKey" in o:
+            assert o["dedupKey"] == keyed_hash(o["tenantId"], c, o["connectionRef"], o["providerRemittanceId"]), p.name
+    assert "tenantId, connectorId, connectionRef" in RULES and "set by the platform from the connection binding" in RULES
+    assert "(tenantId, connectionRef) names exactly one connector instance" in RULES and "never scoped by provider alone" in RULES
+
+
+def test_remittance_has_authenticated_provenance_and_a_platform_set_pending():
+    r = load(FIX / "shipping-remittance-pending.json")
+    assert r["source"] == "authenticated_fetch" and not list(V.iter_errors(r))
+    assert list(V.iter_errors({**r, "source": "webhook"}))
+    assert list(V.iter_errors({k: v for k, v in r.items() if k != "source"}))
+    assert "a webhook never delivers a remittance" in RULES and "initial reconciliation is pending, set by platform code" in RULES
+
+
+def test_requester_origin_and_risk_are_platform_derived_and_approvals_are_single_use():
+    for needle in ("requestedBy is set by platform code from the authenticated session user",
+                   "origin and riskClass are derived by platform code from the action-policy table",
+                   "approvedBy must hold the tenant role the action policy names for R4 and must not be the requester",
+                   "single use", "expires", "a change of the shipment's status since the confirmation needs a fresh confirmation"):
+        assert needle in RULES, needle
+    for code in ("SHP-014", "SHP-015"):
+        assert f"| `{code}` |" in DOC and code in RULES, code
+
+
+def test_replay_rule_names_the_stored_timestamp_and_limits_its_claim():
+    assert "recomputed by platform code from the request as received, never the claimed payloadHash" in RULES
+    assert "older than the last applied event's providerOccurredAt" in RULES
+    assert "copies that keep the original timestamp and `dedupKey`" in DOC
+
+
+def test_rotation_disconnect_and_keyed_fingerprint():
+    ok = load(FIX / "shipping-connect-bosta.json")
+    assert all(s["fingerprint"].startswith("hmac-sha256:") for s in ok["stagedSecrets"])
+    bad = json.loads(json.dumps(ok))
+    bad["stagedSecrets"][0]["fingerprint"] = "sha256:" + "0" * 64
+    assert list(V.iter_errors(bad))
+    assert "rotation" in RULES.lower() and "disconnect" in RULES.lower() and "keyed" in RULES
+
+
+def test_label_states_for_created_shipments():
+    s = load(FIX / "shipping-shipment-created.json")
+    assert s["labelStatus"] == "available" and not list(V.iter_errors(s))
+    pending = {k: v for k, v in s.items() if k != "label"}
+    for st in ("pending", "failed"):
+        assert not list(V.iter_errors({**pending, "labelStatus": st})), st
+        assert list(V.iter_errors({**s, "labelStatus": st})), "a label object only with available"
+    assert list(V.iter_errors({**pending, "labelStatus": "available"}))
+    assert "Content-Disposition: attachment" in DOC and "X-Content-Type-Options: nosniff" in DOC

@@ -1,18 +1,18 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:platform:contract:shipping-connector:0.1.0",
-  "version": "0.1.0",
+  "$id": "urn:platform:contract:shipping-connector:0.2.0",
+  "version": "0.2.0",
   "title": "Shipping connector objects",
-  "description": "Draft (ADR-0090 Proposed, DSC-028). The six objects of shipping-connector.md, told apart by kind. Unknown keys are refused. Rules JSON Schema cannot express are in x-validator-rules. Courier behaviour (Bosta, Aramex) is UNVERIFIED until sandbox access.",
+  "description": "Draft 0.2.0 (ADR-0090 Proposed, DSC-028). The six objects of shipping-connector.md, told apart by kind. Unknown keys are refused. Rules JSON Schema cannot express are in x-validator-rules. Courier behaviour (Bosta, Aramex) is UNVERIFIED until sandbox access.",
   "x-event-types": ["shipping.shipment_requested", "shipping.shipment_created", "shipping.status_changed", "shipping.cod_remitted", "shipping.webhook_rejected", "shipping.reconciliation_mismatch"],
   "x-validator-rules": [
     "tenantId is set by the platform from the verified connection binding (webhooks: from the endpoint id in the URL path, then the shared secret checked in constant time), never from payload text (SHP-001)",
     "the tenant segment of apiKeyRef and webhookSecretRef equals tenantId and the two refs differ; every ref in a request resolves inside the request's tenantId, a ref to another tenant is refused, never followed (SHP-012)",
     "a shipment_request is refused without idempotencyKey; a repeat with the same key and the same payloadHash returns the first result; the same key with a different payloadHash is refused (SHP-002); idempotency keys are unique per tenant and connection (tenantId, connectionRef, idempotencyKey), never global; a courier timeout is an unknown outcome, resolved by looking the shipment up by our reference before any retry, never by creating again",
     "cod.amountMinor equals the order's outstanding amount computed by platform code from the engine record at execution, in integer minor units; a mismatch refuses the request (SHP-005); the model never supplies or edits the figure",
-    "payloadHash is the sha256 of the canonical shipment_request (UTF-8 JSON, sorted keys, no whitespace) without payloadHash, confirmationId, requestedBy and shipmentStatus (platform-set state, not the requester's intent); a repeat of (tenantId, connectionRef, idempotencyKey) with the same payloadHash is answered from the stored result before schema or SHP-013 checks, so a retried cancel replays; recomputed at confirmation and at execution; a mismatch voids the confirmation",
+    "payloadHash is the sha256 of the canonical shipment_request (UTF-8 JSON, sorted keys, no whitespace) without payloadHash, confirmationId, requestedBy and shipmentStatus (platform-set state, not the requester's intent); a repeat of (tenantId, connectionRef, idempotencyKey) with the same payloadHash is answered from the stored result before schema or SHP-013 checks, so a retried cancel replays; recomputed by platform code from the request as received, never the claimed payloadHash, at confirmation and at execution; a mismatch voids the confirmation; the repeat check compares that recomputed hash",
     "a verified tracking_event whose status is not in the status list is acknowledged, dropped, alerted and audited, and becomes no object (SHP-003); the courier code is mapped to a status by a per-courier table in platform code, never by a model",
-    "dedupKey is sha256 of connectorId, connectionRef and providerEventId (or, for a polled event, of connectorId, connectionRef, trackingNumber, providerStatusCode and providerOccurredAt); a repeat is acknowledged and dropped; keys are kept durably for dedupRetentionHours; loss of the store stops inbound processing (SHP-004)",
+    "dedupKey is sha256 of the canonical JSON array (no whitespace) [tenantId, connectorId, connectionRef, providerEventId] or, for a polled event, [tenantId, connectorId, connectionRef, trackingNumber, providerStatusCode, providerOccurredAt]; tenantId, connectorId and connectionRef are set by the platform from the connection binding, never from payload text, and the store is keyed (tenantId, connectionRef, dedupKey), so an event of one tenant or connection never suppresses another and the key is never scoped by provider alone; connectionRef is assigned by the platform and unique per tenant, so (tenantId, connectionRef) names exactly one connector instance; a repeat is acknowledged and dropped; keys are kept durably for dedupRetentionHours; loss of the store stops inbound processing (SHP-004)",
     "a tracking_event changes shipment state (stateEffect applied) only along the allowed-transition table in shipping-connector.md section 5, encoded in the trackingEvent allOf; delivered, returned and cancelled are terminal and allow no transition; priorStatus and stateEffect are set by platform code from the stored shipment, never from the courier payload; any other event (older, backward, out of a terminal status, or a final status still awaiting SHP-008 confirmation) is stored with stateEffect audit_only and does not change the shipment state",
     "trackingNumber on a tracking_event equals the stored trackingNumber of its shipmentId within the tenant and connection; a mismatch refuses the event and audits it (SHP-001)",
     "a capability with environment live is refused unless sandboxVerified is true, recorded after the DSC-028 sandbox checks for that courier ran and passed (SHP-010)",
@@ -21,14 +21,20 @@
     "a shipment's COD line is reconciled once: a second line for the same shipmentId, in the same remittance or a later one, raises SHP-006 and is held for a human; the schema refuses only identical lines (uniqueItems), platform code compares shipmentId (SHP-006; SHP-009 is reserved)",
     "connect: requestedBy and approvedBy are different humans of the tenant (R4, no self-approval); each stagedSecrets fingerprint equals sha256 of the staged write-once slot at apply, any difference refuses the apply (SHP-012)",
     "a shipment_request with cod not null is refused when the capability of its connectionRef has codSupported false (SHP-005)",
-    "a webhook tracking_event whose providerOccurredAt is older than dedupRetentionHours minus 24 hours, or more than 300 seconds ahead of receivedAt, is dropped, alerted and audited, so a captured request cannot be replayed after its dedup key expires (SHP-004)",
-    "a cod_remittance is deduplicated on dedupKey, sha256 of connectionRef and providerRemittanceId: a repeat with the same dedupKey and the same contentHash is acknowledged and dropped; the same dedupKey with a different contentHash is held for a human and raises shipping.reconciliation_mismatch, never reconciled twice (SHP-007)",
+    "a webhook tracking_event whose providerOccurredAt (courier-supplied, stored on the event) is more than dedupRetentionHours minus 24 hours before receivedAt (the platform clock at receipt), or more than 300 seconds ahead of it, is dropped, alerted and audited, so a captured copy that keeps the original timestamp and dedupKey cannot be replayed after its dedup key expires; a forged event with a fresh id and timestamp is not covered by this rule but by SHP-008 (SHP-004); an event whose providerOccurredAt is older than the last applied event's providerOccurredAt for that shipment is stored audit_only",
+    "a cod_remittance is deduplicated on dedupKey, sha256 of the canonical JSON array [tenantId, connectorId, connectionRef, providerRemittanceId], stored keyed (tenantId, connectionRef, dedupKey): a repeat with the same dedupKey and the same contentHash is acknowledged and dropped; the same dedupKey with a different contentHash is held for a human and raises shipping.reconciliation_mismatch, never reconciled twice (SHP-007)",
     "contentHash is the sha256 of the canonical cod_remittance (UTF-8 JSON, sorted keys, no whitespace) without dedupKey, reconciliation and contentHash, computed by platform code (SHP-007)",
     "when webhook.mode is push_shared_secret, a webhook tracking_event whose mapped status is delivered, returned, cancelled, delivery_failed, returning or exception, or whose shipment's priorStatus is delivery_failed, returning or exception, changes shipment state only after an authenticated tracking lookup by platform code confirms it; until then it is stored and audited only (stateEffect audit_only), because a static shared secret that leaks lets anyone mint fresh events; the confirming lookup is stored as its own authenticated_poll tracking_event, and that event applies the change (SHP-008)",
     "connect: requestedBy and approvedBy must differ; this is checked at runtime only, the schema cannot compare two fields (SHP-012)",
     "a cancel shipment_request names an existing shipment of the tenant and connection by shipmentId; platform code refuses it when the courier no longer allows cancelling (SHP-013); shipmentStatus is set by platform code from the stored shipment at request and re-read at execution; a shipment whose status is past created can only be cancelled by a human (origin human, or agent_draft confirmed by a human), never by an approved rule (SHP-013)",
     "sourceVerified is true and verification names how: shared_secret for a webhook (secret matched in constant time), authenticated_poll for a poll (our own authenticated call returned it) (SHP-001)",
-    "labels are fetched by platform code, size-capped at 2 MB, checked to be PDF, hashed and stored; the label is never rendered or read by a model"
+    "labels are fetched by platform code, size-capped at 2 MB, checked to be PDF, hashed and stored; the label is never rendered or read by a model",
+    "requestedBy is set by platform code from the authenticated session user (or, for an approved_rule, the id of the tenant's active approved rule), never read from the request body or supplied by a model; origin and riskClass are derived by platform code from the action-policy table (action, cod, shipmentStatus and how the call arrived: human session, agent draft or rule run), and a request whose claimed values differ is refused (SHP-015)",
+    "a confirmationId (and a connect approvalId) is bound to the payloadHash, the requester and the shipmentStatus seen at confirmation, expires at the interval the action-policy table sets, and is single use: it is consumed at execution, and a replay of the same idempotency key does not consume or need another; an expired, reused, unbound or mismatched approval is refused (SHP-014); a change of the shipment's status since the confirmation needs a fresh confirmation, because a human who confirmed at created did not confirm what happens after the shipment moved on (SHP-014)",
+    "connect: approvedBy must hold the tenant role the action policy names for R4 and must not be the requester; an agent never approves (SHP-012, SHP-014)",
+    "a cod_remittance is created only by platform code from an authenticated fetch of the courier's report over the tenant's own connection (source authenticated_fetch); a webhook never delivers a remittance and a body pushed to the endpoint is refused (SHP-001); the initial reconciliation is pending, set by platform code, never accepted from a payload; matched or mismatch follow only from the platform matching run (SHP-006)",
+    "connect rotation and disconnect: rotating a secret is a new R4 connect_request for the same connectionRef that stages new write-once slots; applying it swaps them in one step and revokes the old secret; disconnect (R4, tenant admin, never an agent) revokes both slots and stops polling and webhooks for the connection, and later events for it are refused (SHP-001); each stagedSecrets fingerprint is a keyed hmac-sha256 under a platform key held outside the tenant store, so a weak courier credential cannot be recovered from the fingerprint; courier credential strength is UNVERIFIED",
+    "a shipment with labelStatus available carries a label object; pending and failed carry none; a failed fetch is retried by platform code and alerted; labels are served only as downloads with Content-Disposition: attachment and X-Content-Type-Options: nosniff, and PDF verification checks the %PDF- header, the %%EOF trailer and the size cap without rendering or parsing the content"
   ],
   "type": "object",
   "required": ["kind", "tenantId"],
@@ -45,6 +51,7 @@
     "connectorId": {"enum": ["shipping.bosta", "shipping.aramex"]},
     "time": {"type": "string", "format": "date-time"},
     "hash": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
+    "hmacHash": {"type": "string", "pattern": "^hmac-sha256:[0-9a-f]{64}$"},
     "status": {"enum": ["created", "picked_up", "in_transit", "out_for_delivery", "delivered", "delivery_failed", "returning", "returned", "cancelled", "exception"]},
     "secretRef": {"type": "string", "pattern": "^secret://tenant/t_[a-z0-9_]{1,40}/shipping/[a-z0-9_-]+/(api_key|webhook)$"},
     "money": {
@@ -93,7 +100,7 @@
         "stagedSecrets": {
           "type": "array", "minItems": 1, "maxItems": 2,
           "items": {"type": "object", "additionalProperties": false, "required": ["slot", "fingerprint"],
-                    "properties": {"slot": {"enum": ["api_key", "webhook"]}, "fingerprint": {"$ref": "#/$defs/hash"}}},
+                    "properties": {"slot": {"enum": ["api_key", "webhook"]}, "fingerprint": {"$ref": "#/$defs/hmacHash"}}},
           "allOf": [{"contains": {"properties": {"slot": {"const": "api_key"}}}, "minContains": 1, "maxContains": 1},
                     {"contains": {"properties": {"slot": {"const": "webhook"}}}, "minContains": 0, "maxContains": 1}]
         }
@@ -133,18 +140,22 @@
     },
     "shipment": {
       "type": "object", "additionalProperties": false,
-      "required": ["kind", "tenantId", "shipmentId", "connectionRef", "orderRef", "idempotencyKey", "providerShipmentId", "trackingNumber", "status", "label", "createdAt"],
+      "required": ["kind", "tenantId", "shipmentId", "connectionRef", "orderRef", "idempotencyKey", "providerShipmentId", "trackingNumber", "status", "labelStatus", "createdAt"],
       "properties": {
         "kind": {"const": "shipment"}, "tenantId": {"$ref": "#/$defs/tenantId"},
         "shipmentId": {"$ref": "#/$defs/ref"}, "connectionRef": {"$ref": "#/$defs/ref"}, "orderRef": {"$ref": "#/$defs/ref"},
         "idempotencyKey": {"type": "string", "pattern": "^idk_[A-Za-z0-9_-]{16,64}$"},
         "providerShipmentId": {"$ref": "#/$defs/providerId"}, "trackingNumber": {"$ref": "#/$defs/providerId"},
         "status": {"$ref": "#/$defs/status"},
+        "labelStatus": {"enum": ["pending", "available", "failed"], "description": "Label retrieval can lag or fail after the shipment exists; the label object is present only when available."},
         "label": {"type": "object", "additionalProperties": false, "required": ["documentRef", "format", "sha256", "bytes"],
                   "properties": {"documentRef": {"$ref": "#/$defs/ref"}, "format": {"const": "pdf"}, "sha256": {"$ref": "#/$defs/hash"},
                                  "bytes": {"type": "integer", "minimum": 1, "maximum": 2097152}}},
         "createdAt": {"$ref": "#/$defs/time"}
-      }
+      },
+      "allOf": [
+        {"if": {"properties": {"labelStatus": {"const": "available"}}}, "then": {"required": ["label"]}, "else": {"properties": {"label": false}}}
+      ]
     },
     "trackingEvent": {
       "type": "object", "additionalProperties": false,
@@ -174,16 +185,17 @@
         {"if": {"properties": {"stateEffect": {"const": "applied"}, "priorStatus": {"const": "picked_up"}}}, "then": {"properties": {"status": {"enum": ["in_transit", "out_for_delivery", "delivered", "delivery_failed", "returning", "returned", "cancelled", "exception"]}}}},
         {"if": {"properties": {"stateEffect": {"const": "applied"}, "priorStatus": {"const": "in_transit"}}}, "then": {"properties": {"status": {"enum": ["out_for_delivery", "delivered", "delivery_failed", "returning", "returned", "cancelled", "exception"]}}}},
         {"if": {"properties": {"stateEffect": {"const": "applied"}, "priorStatus": {"const": "out_for_delivery"}}}, "then": {"properties": {"status": {"enum": ["delivered", "delivery_failed", "returning", "returned", "cancelled", "exception"]}}}},
-        {"if": {"properties": {"stateEffect": {"const": "applied"}, "priorStatus": {"const": "delivery_failed"}}}, "then": {"properties": {"status": {"enum": ["out_for_delivery", "returning", "returned", "cancelled", "exception"]}}}},
+        {"if": {"properties": {"stateEffect": {"const": "applied"}, "priorStatus": {"const": "delivery_failed"}}}, "then": {"properties": {"status": {"enum": ["out_for_delivery", "delivered", "returning", "returned", "cancelled", "exception"]}}}},
         {"if": {"properties": {"stateEffect": {"const": "applied"}, "priorStatus": {"const": "returning"}}}, "then": {"properties": {"status": {"enum": ["out_for_delivery", "delivered", "returned", "cancelled", "exception"]}}}},
         {"if": {"properties": {"stateEffect": {"const": "applied"}, "priorStatus": {"const": "exception"}}}, "then": {"properties": {"status": {"enum": ["in_transit", "out_for_delivery", "delivered", "delivery_failed", "returning", "returned", "cancelled"]}}}}
       ]
     },
     "codRemittance": {
       "type": "object", "additionalProperties": false,
-      "required": ["kind", "tenantId", "connectionRef", "providerRemittanceId", "dedupKey", "contentHash", "trust", "ledgerEffect", "lines", "total", "reportedAt", "reconciliation"],
+      "required": ["kind", "tenantId", "connectionRef", "source", "providerRemittanceId", "dedupKey", "contentHash", "trust", "ledgerEffect", "lines", "total", "reportedAt", "reconciliation"],
       "properties": {
         "kind": {"const": "cod_remittance"}, "tenantId": {"$ref": "#/$defs/tenantId"},
+        "source": {"const": "authenticated_fetch", "description": "Our own authenticated call over the tenant connection fetched it; a webhook never delivers a remittance."},
         "connectionRef": {"$ref": "#/$defs/ref"}, "providerRemittanceId": {"$ref": "#/$defs/providerId"}, "dedupKey": {"$ref": "#/$defs/hash"}, "contentHash": {"$ref": "#/$defs/hash"},
         "trust": {"const": "untrusted"},
         "ledgerEffect": {"const": "none", "description": "A remittance never posts; DSC-027 does, after human approval."},
@@ -192,7 +204,7 @@
                             "properties": {"shipmentId": {"$ref": "#/$defs/ref"}, "collected": {"$ref": "#/$defs/money"}, "courierFee": {"$ref": "#/$defs/money"}}}},
         "total": {"$ref": "#/$defs/money"},
         "reportedAt": {"$ref": "#/$defs/time"},
-        "reconciliation": {"enum": ["pending", "matched", "mismatch"]}
+        "reconciliation": {"enum": ["pending", "matched", "mismatch"], "description": "Starts pending, set by platform code; matched or mismatch follow from the platform matching run."}
       }
     }
   }

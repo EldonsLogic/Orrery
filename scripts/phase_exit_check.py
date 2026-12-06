@@ -61,9 +61,12 @@ HEADER_LINES = 14
 MARKET_TAG = re.compile(r"(?<!\w)Market release:\s*((?:SA|AE|EG|QA)\b(?:\s*,\s*(?:SA|AE|EG|QA)\b)*)\.?\s*$")
 ADR_REF = re.compile(r"\bADR-\d{4}\b")
 TAG_MENTION = re.compile(r"market[\s_-]*release\s*:", re.IGNORECASE)
-TAG_CHANGE_LINE = re.compile(r"^(?:- )?Market tag change:\s*(.+?)\s*\((ADR-\d{4})\b[^)]*\)\s*$", re.MULTILINE)
-ADR_TAG_LINE = re.compile(r"^ {0,3}(?:[-*] )?Market tag:\s*([A-Z][A-Z0-9]{1,5}-\d{3,4}(?:\s*,\s*[A-Z][A-Z0-9]{1,5}-\d{3,4})*)\s*->\s*"
-                          r"(none|(?:SA|AE|EG|QA)(?:\s*,\s*(?:SA|AE|EG|QA))*)\s*\.?\s*$", re.MULTILINE)
+TAG_CHANGE_LINE = re.compile(r"^(?:- )?Market tag change:[ \t]*(.+?)[ \t]*\((ADR-\d{4})\b[^)\n]*\)[ \t]*$", re.MULTILINE)
+ADR_TAG_LINE = re.compile(r"^(?:[-*] )?Market tag:[ \t]*([A-Z][A-Z0-9]{1,5}-\d{3,4}(?:[ \t]*,[ \t]*[A-Z][A-Z0-9]{1,5}-\d{3,4})*)[ \t]*->[ \t]*"
+                          r"(none|(?:SA|AE|EG|QA)(?:[ \t]*,[ \t]*(?:SA|AE|EG|QA))*)[ \t]*\.?[ \t]*$", re.MULTILINE)
+RAW_HTML = re.compile(r"<(script|style|template|textarea|title|\?|!\[CDATA\[)", re.IGNORECASE)
+STATUS_LINE = re.compile(r"^[ \t>*_-]*\**Status\**[ \t]*:\**[ \t]*(.*)$", re.MULTILINE | re.IGNORECASE)
+RAW_HTML_PROBLEM = "raw HTML block not allowed in a tag record"
 
 
 def load_criteria(path=CRITERIA):
@@ -183,11 +186,15 @@ def _live_text(text):
     least as long, with nothing else after it; a fence marker inside a comment and a comment opener inside a fence are
     plain text."""
     out, fence, comment = [], None, False
-    for line in text.splitlines():
+    for line in text.replace("\r\n", "\n").replace("\r", "\n").split("\n"):
         if fence:
             m = FENCE_OPEN.match(line)
             if m and m.group(1)[0] == fence[0] and len(m.group(1)) >= len(fence) and not line[m.end():].strip():
                 fence = None
+            continue
+        m = None if comment else FENCE_OPEN.match(line)
+        if m and not (m.group(1)[0] == "`" and "`" in line[m.end():]):
+            fence = m.group(1)  # an opener is read from the raw line, so a comment in its info string is plain text
             continue
         live, rest = "", line
         while rest:
@@ -203,10 +210,6 @@ def _live_text(text):
                     live, rest = live + rest, ""
                 else:
                     live, comment, rest = live + rest[:start], True, rest[start + 4:]
-        m = FENCE_OPEN.match(live) if live == line else None  # a fence opens only on a line no comment touched
-        if m and not (m.group(1)[0] == "`" and "`" in line[m.end():]):
-            fence = m.group(1)
-            continue
         out.append(live)
     return "\n".join(out) + "\n"
 
@@ -219,7 +222,7 @@ def _adr_texts(decisions):
     for f in sorted(Path(decisions).glob("ADR-*.md")):
         try:
             out[f.name] = f.read_text(encoding="utf-8")
-        except OSError:
+        except (OSError, UnicodeDecodeError):
             continue
     return out
 
@@ -227,18 +230,23 @@ def _adr_texts(decisions):
 def _status_accepted(text):
     """True only if the text has at least one `Status:` line and every such line says exactly `Accepted`
     (any case, one trailing full stop allowed)."""
-    values = re.findall(r"^Status:[ \t]*(.*)$", text, re.MULTILINE | re.IGNORECASE)
-    return bool(values) and all(v.strip().rstrip(".").strip().lower() == "accepted" for v in values)
+    values = STATUS_LINE.findall(text)
+    return (bool(values) and bool(STATUS_LINE.search(_live_text(text)))
+            and all(v.strip().rstrip(".").strip().lower() == "accepted" for v in values))
 
 
 def _adr_covers(text, row_id, markets):
     """True when the ADR states the row's resulting tag on a `Market tag: <ID>[, <ID> ...] -> <SA[, AE] | none>`
     line outside fences, comments and indented code (at most 3 leading spaces, no tab). Naming the row or a market elsewhere does not cover the change."""
+    seen = set()
     for ids, tag in ADR_TAG_LINE.findall(_live_text(text)):
-        stated = set() if tag == "none" else {c.strip() for c in tag.split(",")}
-        if row_id in {x.strip() for x in ids.split(",")} and stated == set(markets):
-            return True
-    return False
+        if row_id not in {x.strip() for x in ids.split(",")}:
+            continue
+        codes = [] if tag == "none" else [c.strip() for c in tag.split(",")]
+        if len(codes) != len(set(codes)):
+            return False  # `SA, SA` is not a clear statement
+        seen.add(frozenset(codes))
+    return seen == {frozenset(markets)}  # one distinct stated tag, equal to the row's
 
 
 def tag_change_problems(changes, log_texts, decisions=DECISIONS):
@@ -246,16 +254,22 @@ def tag_change_problems(changes, log_texts, decisions=DECISIONS):
     citing an ADR in docs/decisions (a directory or a {file name: text} mapping) that is Status: Accepted and states
     the row's resulting tag on a `Market tag: <ID> -> <markets | none>` line."""
     adrs = _adr_texts(decisions)
-    cited = []
+    cited, extra = [], []
     for text in log_texts:
-        for ids, adr in TAG_CHANGE_LINE.findall(_live_text(text)):
+        live = _live_text(text)
+        found = TAG_CHANGE_LINE.findall(live)
+        if found and RAW_HTML.search(live):
+            extra.append(f"a session log with a 'Market tag change' line has a {RAW_HTML_PROBLEM}")
+            continue
+        for ids, adr in found:
             cited.append(({x.strip() for x in ids.split(",")},
                           [t for n, t in sorted(adrs.items()) if n.startswith(f"{adr}-") and n.endswith(".md")]))
 
     def covered(i, b):
-        return any(i in ids and any(_status_accepted(t) and _adr_covers(t, i, b) for t in texts)
+        return any(i in ids and texts and all(_status_accepted(t) and not RAW_HTML.search(_live_text(t))
+                                              for t in texts) and any(_adr_covers(t, i, b) for t in texts)
                    for ids, texts in cited)
-    return [f"plan row {i} market-release tag changed ({','.join(sorted(a)) or 'none'} -> "
+    return extra + [f"plan row {i} market-release tag changed ({','.join(sorted(a)) or 'none'} -> "
             f"{','.join(sorted(b)) or 'none'}) or its row changed under a kept tag, without a 'Market tag change: {i} "
             f"(ADR-nnnn)' line in a new session log citing an Accepted ADR that states 'Market tag: {i} -> "
             f"{', '.join(sorted(b)) or 'none'}'"
@@ -275,8 +289,11 @@ def tag_guard(base, root=ROOT, draft=False):
     HEAD, and the ADRs. draft=True reads the working tree instead (uncommitted edits and untracked logs count); its
     result is a draft and never a recorded pass."""
     def git(*args):
-        r = subprocess.run(["git", *args], cwd=root, capture_output=True, text=True)
-        return r.returncode, r.stdout
+        r = subprocess.run(["git", *args], cwd=root, capture_output=True)
+        try:
+            return r.returncode, r.stdout.decode("utf-8")
+        except UnicodeDecodeError:
+            return 1, ""  # not UTF-8: the caller treats it as unreadable
     rc, base_plan = git("show", f"{base}:docs/PLAN.md")
     if rc != 0:
         return [f"market tag guard: cannot read docs/PLAN.md at {base}"]
@@ -286,9 +303,17 @@ def tag_guard(base, root=ROOT, draft=False):
         rc2, untracked = git("ls-files", "--others", "--exclude-standard", "--", "docs/log")
         if rc != 0 or rc2 != 0:
             return [f"market tag guard: cannot list session logs added since {base}"]
-        head_rows, perrs = parse_plan(Path(root) / "docs" / "PLAN.md")
-        texts = [(Path(root) / n).read_text(encoding="utf-8") for n in sorted(set((added + untracked).split()))
-                 if n.endswith(".md") and (Path(root) / n).is_file()]
+        try:
+            head_rows, perrs = parse_plan(Path(root) / "docs" / "PLAN.md")
+        except UnicodeDecodeError:
+            return ["market tag guard: docs/PLAN.md in the working tree is not valid UTF-8"]
+        texts = []
+        for n in sorted(set((added + untracked).split())):
+            if n.endswith(".md") and (Path(root) / n).is_file():
+                try:
+                    texts.append((Path(root) / n).read_text(encoding="utf-8"))
+                except (OSError, UnicodeDecodeError):
+                    return [f"market tag guard: cannot read {n} as UTF-8"]
         adrs = Path(root) / "docs" / "decisions"
     else:
         rc, head_plan = git("show", "HEAD:docs/PLAN.md")
@@ -462,6 +487,8 @@ def main():
     ap.add_argument("--draft", action="store_true",
                     help="--tag-guard on the working tree (uncommitted edits, untracked logs); never a pass (exit 2)")
     a = ap.parse_args()
+    if a.draft and not a.tag_guard:
+        ap.error("--draft only works with --tag-guard")
     if a.tag_guard:
         return tag_guard_main(a.base, a.draft)
     phases, err = load_criteria(CRITERIA)

@@ -510,9 +510,140 @@ def test_an_indented_code_block_in_the_adr_does_not_cover(tmp_path):
     dec.mkdir()
     _adr(dec, "0020", "Accepted", "Example:\n\n    Market tag: CMP-004 -> SA\n")
     _adr(dec, "0021", "Accepted", "Example:\n\n\tMarket tag: CMP-004 -> SA\n")
-    _adr(dec, "0022", "Accepted", "   Market tag: CMP-004 -> SA\n")  # up to 3 spaces is still a line
+    _adr(dec, "0022", "Accepted", "   Market tag: CMP-004 -> SA\n")  # any indentation is not a record line
     ch = {"CMP-004": (set(), {"SA"})}
     line = "Market tag change: CMP-004 (ADR-%s)\n"
     assert p.tag_change_problems(ch, [line % "0020"], dec)
     assert p.tag_change_problems(ch, [line % "0021"], dec)
-    assert p.tag_change_problems(ch, [line % "0022"], dec) == []
+    assert p.tag_change_problems(ch, [line % "0022"], dec)
+
+
+def _ch():
+    return {"CMP-004": (set(), {"SA"})}
+
+
+LOGLINE = "Market tag change: CMP-004 (ADR-0003)\n"
+
+
+def _dec(tmp_path, body, status="Accepted"):
+    dec = tmp_path / "decisions"
+    dec.mkdir(parents=True, exist_ok=True)
+    _adr(dec, "0003", status, body)
+    return dec
+
+
+def test_a_non_utf8_committed_file_is_refused_not_a_crash(tmp_path):
+    root = tmp_path / "repo"
+    (root / "docs" / "log").mkdir(parents=True)
+    (root / "docs" / "decisions").mkdir()
+    (root / "docs" / "decisions" / "ADR-0003-x.md").write_bytes(b"Status: Accepted\nMarket tag: CMP-004 -> SA\n")
+    plan = root / "docs" / "PLAN.md"
+    plan.write_text(PLAN_HEAD + "| CMP-004 | ZATCA | Compliance | G1 | - | partner | todo |\n")
+    _git(root, "init", "-q")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "-m", "base")
+    _git(root, "tag", "base")
+    plan.write_text(PLAN_HEAD + "| CMP-004 | ZATCA; Market release: SA. | Compliance | G1 | - | partner | todo |\n")
+    (root / "docs" / "log" / "2026-12-05-eldon-new.md").write_text(LOGLINE)
+    (root / "docs" / "decisions" / "ADR-0099-bad.md").write_bytes(b"\xff\xfe Status: Accepted\n")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "-m", "head")
+    assert p.tag_guard("base", root) == []  # a bad ADR is skipped, the good one still covers
+    (root / "docs" / "log" / "2026-12-05-eldon-bad.md").write_bytes(b"\xff\xfe\n")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "-m", "badlog")
+    assert p.tag_guard("base", root)  # a bad log is a problem line, not a crash
+    assert p.tag_guard("base", root, draft=True)
+    plan.write_bytes(b"\xff\xfe")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "-m", "badplan")
+    assert p.tag_guard("base", root)
+    assert p.tag_guard("base", root, draft=True)
+    assert p._adr_texts(root / "docs" / "decisions")  # unreadable ADR skipped
+
+
+def test_draft_without_tag_guard_is_an_argument_error(monkeypatch):
+    monkeypatch.setattr(sys, "argv", ["phase_exit_check.py", "--draft"])
+    with pytest.raises(SystemExit) as e:
+        p.main()
+    assert e.value.code == 2
+
+
+@pytest.mark.parametrize("opener", ("``` <!-- -->", "~~~ <!-- x -->"))
+def test_a_fence_opener_with_a_comment_in_its_info_string_still_opens(tmp_path, opener):
+    dec = _dec(tmp_path, "Market tag: CMP-004 -> SA")
+    close = opener[:3]
+    assert p.tag_change_problems(_ch(), [opener + "\n" + LOGLINE + close + "\n"], dec)
+    assert "Market tag: CMP-004 -> SA" not in p._live_text(opener + "\nMarket tag: CMP-004 -> SA\n" + close + "\n")
+    assert p.tag_change_problems(_ch(), ["<!-- ``` -->\n" + LOGLINE], dec) == []
+
+
+@pytest.mark.parametrize("body", ("- ```\n  Market tag: CMP-004 -> SA\n  ```", "1. ```\n   Market tag: CMP-004 -> SA\n   ```"))
+def test_an_adr_tag_line_in_a_list_item_fence_does_not_cover(tmp_path, body):
+    assert p.tag_change_problems(_ch(), [LOGLINE], _dec(tmp_path, body))
+
+
+@pytest.mark.parametrize("wrap", ("<script>%s</script>", "<? %s ?>", "<![CDATA[ %s ]]>", "<style>%s</style>",
+                                  "<template>%s</template>", "<textarea>%s</textarea>", "<title>%s</title>"))
+def test_a_record_inside_a_raw_html_block_is_refused(tmp_path, wrap):
+    dec = _dec(tmp_path, "Market tag: CMP-004 -> SA")
+    out = p.tag_change_problems(_ch(), [wrap % LOGLINE.strip() + "\n", "<script>\n" + LOGLINE + "</script>\n"], dec)
+    assert out and any("raw HTML block not allowed in a tag record" in o for o in out)
+    bad_adr = _dec(tmp_path / "b", wrap % "Market tag: CMP-004 -> SA")
+    assert p.tag_change_problems(_ch(), [LOGLINE], bad_adr)
+    assert p.tag_change_problems(_ch(), [LOGLINE], dec) == []
+
+
+@pytest.mark.parametrize("text", ("**Status:** Proposed\n<!--\nStatus: Accepted\n-->", " Status: Proposed\n```\nStatus: Accepted\n```",
+                                  "Status : Superseded\n<!--\nStatus: Accepted\n-->", "Status: Proposed\n<!--\nStatus: Accepted\n-->",
+                                  "<!--\nStatus: Accepted\n-->"))
+def test_status_is_read_from_live_text_and_every_line_must_agree(text):
+    assert p._status_accepted("# ADR\n\n" + text + "\n") is False
+
+
+def test_status_accepts_markdown_decorated_accepted_lines():
+    assert p._status_accepted("**Status:** Accepted\n") is True
+    assert p._status_accepted("Status: Accepted\n") is True
+
+
+def test_every_real_adr_is_still_read_as_its_own_status():
+    import re as _re
+    files = sorted(p.DECISIONS.glob("ADR-*.md"))
+    assert len(files) >= 77
+    for f in files:
+        t = f.read_text(encoding="utf-8")
+        old = _re.findall(r"^Status:[ \t]*(.*)$", t, _re.MULTILINE | _re.IGNORECASE)  # the earlier plain reading
+        was = bool(old) and all(v.strip().rstrip(".").strip().lower() == "accepted" for v in old)
+        assert p._status_accepted(t) is was, f.name
+
+
+def test_record_lines_do_not_cross_newlines(tmp_path):
+    dec = _dec(tmp_path, "Market tag:\n\n    CMP-004 -> SA")
+    assert p.tag_change_problems(_ch(), [LOGLINE], dec)
+    dec2 = _dec(tmp_path / "x", "Market tag: CMP-004 ->\n    SA")
+    assert p.tag_change_problems(_ch(), [LOGLINE], dec2)
+    ok = _dec(tmp_path / "y", "Market tag: CMP-004 -> SA")
+    for log in ("Market tag change:\nCMP-004 (ADR-0003)\n", "Market tag change: CMP-004 (ADR-0003\n)\n",
+                "Market tag change: CMP-004 (ADR-0003 item\n more)\n"):
+        assert p.tag_change_problems(_ch(), [log], ok), log
+    for sep in ("\u2028", "\x85", "\x0c"):
+        assert p._live_text("a" + sep + "b").count("\n") == 1  # one line, not split on exotic separators
+    assert p._live_text("a\r\nb\rc\n").split("\n")[:3] == ["a", "b", "c"]
+    assert p.tag_change_problems(_ch(), ["Market tag change: CMP-004 (ADR-0003 item 3)\r\n"], ok) == []
+
+
+@pytest.mark.parametrize("body", ("Market tag: CMP-004 -> none\nMarket tag: CMP-004 -> SA", "Market tag: CMP-004 -> SA, SA",
+                                  "Market tag: CMP-004 -> SA\nMarket tag: CMP-004 -> AE"))
+def test_an_adr_stating_contradictory_tags_does_not_cover(tmp_path, body):
+    assert p.tag_change_problems(_ch(), [LOGLINE], _dec(tmp_path, body))
+    assert p.tag_change_problems(_ch(), [LOGLINE], _dec(tmp_path / "ok", "Market tag: CMP-004 -> SA\nMarket tag: CMP-004 -> SA")) == []
+
+
+def test_every_cited_adr_file_must_be_accepted(tmp_path):
+    dec = tmp_path / "decisions"
+    dec.mkdir()
+    (dec / "ADR-0003-a.md").write_text("Status: Accepted\nMarket tag: CMP-004 -> SA\n")
+    (dec / "ADR-0003-b.md").write_text("Status: Proposed\n")
+    assert p.tag_change_problems(_ch(), [LOGLINE], dec)
+    (dec / "ADR-0003-b.md").write_text("Status: Accepted\n")
+    assert p.tag_change_problems(_ch(), [LOGLINE], dec) == []

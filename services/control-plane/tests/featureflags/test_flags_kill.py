@@ -789,3 +789,55 @@ def test_refused_change_whose_anchor_write_took_but_cannot_be_read_back_recovers
     assert w.store.get_flag(K).global_value is not False
     w.admin.set_global(w.staff(), K, False, "off")
     assert w.store.verify_chain() and w.store._anchor.length == len(w.store._audit)
+
+
+def test_anchor_holding_a_later_genuine_prefix_of_the_gap_state_still_recovers(w):
+    """Sam's fix-check of 498: the anchor may hold any genuine prefix of the log at or after the gap, not only the
+    record before it (an engage whose write took, raised and could not be read back, then a second engage)."""
+    heal = _took_then_unreadable(w)
+    w.admin.engage_kill(w.staff(), "tenant", "incident", tenant_id="t-a")
+    w.admin.engage_kill(w.staff(), "tenant", "incident", tenant_id="t-b")
+    heal()
+    assert w.store.verify_chain() and w.store.audit()
+    assert w.store.anchor_gap() is None
+    assert w.store._anchor.length == len(w.store._audit)
+    w.admin.set_global(w.staff(), K, False, "off")
+
+
+def test_catch_up_write_that_took_then_went_unreadable_recovers(w):
+    """Second entry point: the gap catch-up write took, raised and could not be read back during an engage."""
+    real = w.store._anchor
+
+    class Down:
+        def set(self, length, head):
+            raise RuntimeError("down")
+
+        length = property(lambda s: (_ for _ in ()).throw(RuntimeError("down")))
+        head = length
+
+    w.store._anchor = Down()
+    w.admin.engage_kill(w.staff(), "tenant", "incident", tenant_id="t-a")  # gap opens at 1
+    w.store._anchor = real
+    heal = _took_then_unreadable(w)  # catch-up takes (length 1), then the anchor is lost
+    w.admin.engage_kill(w.staff(), "tenant", "incident", tenant_id="t-b")
+    heal()
+    assert w.store.verify_chain() and w.store.audit()
+    w.admin.set_global(w.staff(), K, False, "off")
+
+
+def test_anchor_holding_a_forged_head_in_the_gap_is_still_refused(w):
+    real_set = w.store._anchor.set
+    w.store._anchor.set = lambda length, head: (_ for _ in ()).throw(RuntimeError("down"))
+    w.admin.engage_kill(w.staff(), "tenant", "incident", tenant_id="t-a")
+    w.admin.engage_kill(w.staff(), "tenant", "incident", tenant_id="t-b")
+    w.store._anchor.set = real_set
+    w.store._anchor.set(1, "f" * 64)  # a prefix length with a head that is not the log's
+    assert code(lambda: w.admin.set_global(w.staff(), K, False, "off")) == "FLG-050"
+
+
+def test_engage_lands_when_the_last_log_entry_is_not_an_audit_record(w):
+    w.admin.engage_kill(w.staff(), "tenant", "incident", tenant_id="t-a")
+    w.store._audit.append(object())  # in-process tamper
+    w.admin.engage_kill(w.staff(), "tenant", "incident", tenant_id="t-b")
+    assert "t-b" in w.store.kill_state().tenants
+    assert not w.store.verify_chain()

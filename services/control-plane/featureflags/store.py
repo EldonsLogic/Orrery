@@ -118,7 +118,7 @@ class InMemoryFlagStore:
         if self._ahead is None:
             return
         length, head = self._ahead
-        before = self._audit[length - 2].seal if length > 1 else GENESIS
+        before = self._seal_at(length - 1)
         if len(self._audit) < length - 1 or not self._chain_ok():
             return
         if self._anchor_holds(length - 1, before):
@@ -136,18 +136,24 @@ class InMemoryFlagStore:
         if not self._chain_ok() or self._anchor_state() == "bad":
             raise FlagError("FLG-050")
 
+    def _seal_at(self, k):
+        """Seal of the first k records (GENESIS for 0); None for an entry that is not a record."""
+        return getattr(self._audit[k - 1], "seal", None) if k > 0 else GENESIS
+
     def _anchor_state(self):
         """'ok': the anchor holds the log's length and head. 'gap': a known engage gap,
         and the anchor holds exactly the log up to the record before it. 'bad': any other
         disagreement (truncation, rewrite, a half-taken write)."""
-        head = self._audit[-1].seal if self._audit else GENESIS
+        head = self._seal_at(len(self._audit))
         if self._anchor_holds(len(self._audit), head):
             return "ok"
         g = self._gap_seq
         if g is not None and 1 <= g <= len(self._audit):
-            before = self._audit[g - 2].seal if g > 1 else GENESIS
-            if self._anchor_holds(g - 1, before):
-                return "gap"
+            # the anchor may hold any genuine prefix of the log at or after the record
+            # before the gap (an earlier write that took and could not be read back)
+            for k in range(g - 1, len(self._audit)):
+                if self._anchor_holds(k, self._seal_at(k)):
+                    return "gap"
         return "bad"  # an anchor that cannot be read counts as a disagreement
 
     def _close_gap(self, strict=True):
@@ -166,7 +172,7 @@ class InMemoryFlagStore:
             if strict:
                 raise FlagError("FLG-050")
             return False
-        head = (len(self._audit), self._audit[-1].seal)
+        head = (len(self._audit), self._seal_at(len(self._audit)))
         try:
             self._anchor.set(*head)
         except Exception:
@@ -193,7 +199,7 @@ class InMemoryFlagStore:
             # an engage never raises here, whatever the anchor or log state (N1, N3): the
             # kill switch stays reachable and the record is kept locally, marked
             gap_open = self._gap_seq is not None and not self._close_gap(strict=not engage)
-            prev = self._audit[-1].seal if self._audit else GENESIS
+            prev = self._seal_at(len(self._audit))
             state = self._anchor_state()
             if not engage:
                 if state == "bad" or gap_open:
@@ -203,7 +209,7 @@ class InMemoryFlagStore:
             # the anchor is written only when it agrees with the log right now; during a gap
             # or a disagreement the engage is recorded locally and never touches the anchor
             write_anchor = state == "ok" and not gap_open
-            at = max(entry["at"], self._audit[-1].at if self._audit else 0)  # never goes back
+            at = max(entry["at"], getattr(self._audit[-1], "at", 0) if self._audit else 0)  # never goes back
             if engage and not write_anchor:
                 # gap marker, sealed into the record: an engage with no anchor entry. The
                 # gap opens here if none is open; it only ever validates when the anchor
@@ -284,12 +290,12 @@ class InMemoryFlagStore:
             self._settle()
             if self._gap_seq is not None and not self._close_gap():
                 raise FlagError("FLG-050")
-            prev = self._audit[-1].seal if self._audit else GENESIS
+            prev = self._seal_at(len(self._audit))
             if self._anchor_state() != "ok":
                 raise FlagError("FLG-050")
             if any(not self._sealer.has(r.key_id) for r in self._audit):
                 raise FlagError("FLG-050")
-            at = max(entry["at"], self._audit[-1].at if self._audit else 0)
+            at = max(entry["at"], getattr(self._audit[-1], "at", 0) if self._audit else 0)
             body = dict(entry, at=at, seq=len(self._audit) + 1, prev_seal=prev,
                         key_id=self._sealer.current)
             body.setdefault("approved_by", None)

@@ -6,6 +6,7 @@ import pytest
 
 from fixture_registry import REPO
 from validator import validate
+from validator.rules_modules import _DISPLAY_TYPES
 
 EXAMPLE = REPO / "contracts" / "examples" / "blueprint-modules-minimal.json"
 TRADING = REPO / "services" / "blueprint" / "fixtures" / "trading-distribution.blueprint.json"
@@ -953,3 +954,44 @@ def test_bp_mod_006_short_numbers_and_prose_with_few_digits_pass(value):
     bp = example()
     _seg(bp, 1)["filters"][0] = {"field": "lead_name", "op": "eq", "value": value}
     assert "BP-MOD-006" not in codes(bp)
+
+
+def _add_product_field(bp, fld):
+    entity(bp, "item")["fields"].append(fld)
+    next(b for b in _variant(bp)["blocks"] if b["type"] == "product")["fields"].append(fld["id"])
+
+
+def test_product_block_refuses_a_computed_field():
+    """#412 re-check B1: a computed field (cost, margin) is internal; a campaign mails it to every recipient."""
+    bp = example()
+    _add_product_field(bp, {**field("margin"), "computed": {"function": "pricing.margin", "inputs": []}})
+    assert codes(bp) == {"BP-MOD-008"}
+
+
+def test_product_block_refuses_a_field_any_role_hides():
+    """#412 re-check B1: a field some role may not see (selling price, credit limit) is not for every recipient."""
+    bp = example()
+    _add_product_field(bp, field("cost_price", "money"))
+    bp["roles"][0]["permissions"].append({"entity": "item", "actions": ["read"], "hiddenFields": ["cost_price"]})
+    assert codes(bp) == {"BP-MOD-008"}
+
+
+@pytest.mark.parametrize("ftype", sorted(_DISPLAY_TYPES))
+def test_product_block_allows_each_plain_display_type(ftype):
+    bp = example()
+    _add_product_field(bp, field("shown", ftype))
+    assert codes(bp) == set()
+
+
+def test_product_block_refuses_an_unknown_field_type():
+    bp = example()
+    _add_product_field(bp, field("odd", "mystery"))
+    assert codes(bp) == {"BP-MOD-008"}
+
+
+def test_product_block_rule_prose_names_display_types_computed_and_hidden():
+    """#412 re-check B2: schema rule text, README and module contract match the validator."""
+    schema = (REPO / "contracts" / "blueprint.schema.json").read_text(encoding="utf-8")
+    readme = (REPO / "services" / "blueprint" / "README.md").read_text(encoding="utf-8")
+    assert "of a plain display type" in schema and "never a computed field or one hidden from any role" in schema
+    assert "is not a plain display type" in readme and "or is hidden from any role" in readme

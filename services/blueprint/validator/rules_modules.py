@@ -288,8 +288,10 @@ def _email_templates(bp: dict, mkt: dict, ents: dict, rep: Report) -> None:
     saved = {b.get("id"): b.get("locale") for _, b in items(mkt.get("emailBlocks")) if sid(b.get("id"))}
     locales = {l for l in as_list(as_dict(bp.get("meta")).get("locales")) if isinstance(l, str)}
     catalogue = {sid(as_dict(m.get("entities")).get("item")) for m in as_dict(bp.get("modules")).values()} - {None}
+    hidden = {(sid(p.get("entity")), sid(f)) for _, r in items(bp.get("roles")) for _, p in items(r.get("permissions"))
+              for f in as_list(p.get("hiddenFields"))}                   # a field any role may not see is not for every recipient
     for i, entry in items(mkt.get("emailBlocks")):
-        _email_block(as_dict(entry.get("block")), sid(entry.get("locale")), saved, ents, catalogue,
+        _email_block(as_dict(entry.get("block")), sid(entry.get("locale")), saved, ents, catalogue, hidden,
                      ptr("modules", "marketing", "emailBlocks", i, "block"), rep)
     for t, tpl in items(mkt.get("emailTemplates")):
         seen: set = set()
@@ -302,13 +304,13 @@ def _email_templates(bp: dict, mkt: dict, ents: dict, rep: Report) -> None:
             if loc and loc not in locales:
                 rep.error("BP-MOD-008", ptr(*vpath, "locale"), f"variant locale '{loc}' is not in meta.locales")
             for b, block in items(var.get("blocks")):
-                _email_block(block, loc, saved, ents, catalogue, ptr(*vpath, "blocks", b), rep)
+                _email_block(block, loc, saved, ents, catalogue, hidden, ptr(*vpath, "blocks", b), rep)
         for loc in sorted(locales - seen):
             rep.error("BP-MOD-008", ptr("modules", "marketing", "emailTemplates", t, "variants"),
                       f"template '{tpl.get('id')}' has no '{loc}' variant")
 
 
-def _email_block(block: dict, loc, saved: dict, ents: dict, catalogue: set, path: str, rep: Report) -> None:
+def _email_block(block: dict, loc, saved: dict, ents: dict, catalogue: set, hidden: set, path: str, rep: Report) -> None:
     if block.get("type") == "saved":
         ref = sid(block.get("ref"))
         if ref not in saved:
@@ -324,12 +326,15 @@ def _email_block(block: dict, loc, saved: dict, ents: dict, catalogue: set, path
             # one block goes into mail to many recipients: only catalogue records, never a person's or a document's
             rep.error("BP-MOD-008", path, f"product block entity '{eid}' is not a catalogue entity (bound to the item concept)")
             return
-        kinds = {sid(f.get("id")): f.get("type") for _, f in items(ents[eid][1].get("fields"))}
+        fdefs = {sid(f.get("id")): f for _, f in items(ents[eid][1].get("fields"))}
+        kinds = {k: f.get("type") for k, f in fdefs.items()}
         for fid in as_list(block.get("fields")):
             if not sid(fid) or fid not in kinds:
                 rep.error("BP-MOD-008", path, f"product block field '{fid}' is not a field of entity '{eid}'")
             elif kinds[fid] in _IDENTIFIER_TYPES:
                 rep.error("BP-MOD-008", path, f"product block field '{fid}' is a contact identifier ({kinds[fid]})")
+            elif fdefs[fid].get("computed") is not None or (eid, fid) in hidden:
+                rep.error("BP-MOD-008", path, f"product block field '{fid}' is computed or hidden from a role; a campaign shows it to every recipient")
             elif kinds[fid] not in _DISPLAY_TYPES:
                 rep.error("BP-MOD-008", path, f"product block field '{fid}' is a {kinds[fid]} field; only plain display types are allowed")
 

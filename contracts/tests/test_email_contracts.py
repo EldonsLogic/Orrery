@@ -299,3 +299,12 @@ def test_contract_says_who_enforces_the_validator_rules():
     assert "DSC-026" in SCHEMA["description"] and "no validator code" in SCHEMA["description"]
     intro = DOC.split("## 1.", 1)[0]
     assert "DSC-026" in intro and "no validator code" in intro
+
+
+def test_build_row_and_adr_own_the_runtime_validator_rules():
+    """#409 round 3: 'contract-only' holds only if DSC-026 is named as the owner of x-validator-rules in the ADR and plan."""
+    adr = (ROOT / "docs" / "decisions" / "ADR-0081-email-sending-connector.md").read_text(encoding="utf-8")
+    consequence = next(l for l in adr.splitlines() if l.startswith("- DSC-026"))
+    assert "x-validator-rules" in consequence
+    row = next(l for l in (ROOT / "docs" / "PLAN.md").read_text(encoding="utf-8").splitlines() if l.startswith("| DSC-026 |"))
+    assert "x-validator-rules" in row

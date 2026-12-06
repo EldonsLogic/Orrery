@@ -35,7 +35,7 @@ External facts (all accessed 2026-11-27):
 - Tracking on by default: it reads the recipient's device and may need consent in our markets (Q-764).
 
 ## Consequences
-- DSC-026 (G2) builds the adapters for the four providers against this contract, sandbox only, with a security review by a different model.
+- DSC-026 (G2) builds the adapters for the four providers against this contract, and the runtime checks listed in the schema's `x-validator-rules` (this contract adds no validator code), sandbox only, with a security review by a different model.
 - BPL-066 adds templates, A/B rules and tracking settings on top of this contract; BPL-055 campaigns send through it.
 - SEC must accept AP-EML-01 to AP-EML-04 (Q-726); Q-764 must answer the tracking-consent point; DSC-022 gains channel `email` (Q-728).
 - Customers must set DNS records and get provider production access before go-live; Seshna's onboarding checks them.

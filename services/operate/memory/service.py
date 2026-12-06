@@ -178,7 +178,8 @@ class MemoryService:
         pend = {i: t for i, t in self._pending.get(tenant_id, {}).items() if i in exp}
         ready = {i for i, t in pend.items() if now - t >= self._cfg.purge_gap_s}
         if not ready:
-            self._clear_clock_halt(tenant_id)
+            if not exp:  # rows still expired but not ready (a backward reading) prove nothing about a broken store clock
+                self._clear_clock_halt(tenant_id)
             # a cap halt clears only when no expired row is waiting at all (the rows are gone, e.g. erased) at a reading
             # not earlier than the one that set it; a backward reading finds no expired row yet but proves nothing, and
             # rows that wait but are not ready (marked too recently) keep the halt and any grant
@@ -196,8 +197,18 @@ class MemoryService:
                 try:
                     deleted = self._store_call(self._store.delete_expired, tenant_id, cutoff, due)
                 except MemoryRefused:
+                    # the store may have committed before it errored: count the rows as purged (pessimistic), and keep
+                    # the grant and the cap halt only if a re-read shows that nothing was removed
+                    self._purged.setdefault(tenant_id, []).append((now, len(due)))
                     if allowed is not True:
-                        self._override[tenant_id] = allowed  # nothing deleted: the grant and the cap halt stay
+                        try:
+                            kept = due <= self._store_call(self._store.expired_ids, tenant_id, cutoff)
+                        except MemoryRefused:
+                            kept = False  # cannot tell: treat the grant as spent
+                        if kept:
+                            self._override[tenant_id] = allowed
+                        else:
+                            self._clear_halt(tenant_id)
                     raise
                 if allowed is not True:
                     self._clear_halt(tenant_id)  # the override run is done: exactly this one run
@@ -443,17 +454,17 @@ class MemoryService:
                     "truncated": truncated, "next_offset": offset + len(page) if truncated else None}
 
     def admin_reveal(self, tenant_id: str, claims, user_id: str, entry_id: str, reason: str) -> str:
-        """Off (ADR-0091 item 11, Q-753 B): refuses every call with `not_admin`, whatever claim it gets, and audits and
+        """Off (ADR-0091 item 11, Q-753 B): refuses every call with `not_available`, whatever claim it gets, and audits and
         returns nothing, until ADR-0047 follow-up F2 (single-use step-up bound to the action and payload) exists and
         an ADR update gives reveal its own claim type."""
-        raise MemoryRefused("not_admin")
+        raise MemoryRefused("not_available")
 
     def allow_one_purge(self, tenant_id: str, claims, reason: str) -> None:
-        """Off (ADR-0091 item 3, Q-752 D): refuses every call with `not_admin` until OPR-023 builds the tenant-admin
+        """Off (ADR-0091 item 3, Q-752 D): refuses every call with `not_available` until OPR-023 builds the tenant-admin
         override with its run binding (run id, row count, SHA-256 of the entry ids), the owner notice and the platform
         alert; without them the override must not exist. There is no operator path. The purge still honours a grant
         in `_override` (`_cap_allows`), which nothing can install until then."""
-        raise MemoryRefused("not_admin")
+        raise MemoryRefused("not_available")
 
     def _admin_scope(self, tenant_id, claims, now, *roles) -> Scope:
         """The claims must be an `AdminClaims` for THIS tenant, with a role in `roles` and a step-up that is recent

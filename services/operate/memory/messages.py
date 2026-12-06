@@ -7,6 +7,8 @@ from __future__ import annotations
 _MESSAGES = {
     "not_admin": ("Only a workspace owner or admin who confirmed their sign-in just now can open the memory list.",
                   "يمكن لمالك مساحة العمل أو مديرها فقط فتح قائمة الذاكرة، بعد أن يؤكد تسجيل دخوله قبل لحظات."),
+    "not_available": ("This action is not available yet. Nothing was changed.",
+                      "هذا الإجراء غير متاح بعد. لم يتغير شيء."),
     "not_owner": ("You can only confirm a memory that belongs to you. Sign in as its owner and try again.",
                   "يمكنك تأكيد الذاكرة التي تخصك فقط. سجّل الدخول بحساب صاحبها وحاول مرة أخرى."),
     "reveal_limit": ("You have opened the maximum number of memory entries for this hour. Wait an hour or ask another admin.",

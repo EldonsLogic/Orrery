@@ -466,7 +466,7 @@ def test_admin_list_withholds_text_and_is_audited(env):
 def test_admin_needs_verified_claims_object(env, bad):
     svc, *_ = env
     assert code(svc.admin_list, "t_acme", bad) == "not_admin"
-    assert code(svc.admin_reveal, "t_acme", bad, "u_1", "mem_1", "support ticket 12") == "not_admin"
+    assert code(svc.admin_reveal, "t_acme", bad, "u_1", "mem_1", "support ticket 12") == "not_available"
 
 
 def test_claims_for_another_tenant_or_stale_stepup_refused(env):
@@ -474,7 +474,7 @@ def test_claims_for_another_tenant_or_stale_stepup_refused(env):
     e = put(svc, A)
     other = claims(svc, tenant="t_beta")
     assert code(svc.admin_list, "t_acme", other) == "not_admin"
-    assert code(svc.admin_reveal, "t_acme", other, "u_1", e.entry_id, "support ticket 12") == "not_admin"
+    assert code(svc.admin_reveal, "t_acme", other, "u_1", e.entry_id, "support ticket 12") == "not_available"
     assert code(svc.admin_list, "t_acme", claims(svc, age=10_000)) == "not_admin"       # step-up too old
     assert code(svc.admin_list, "t_acme", claims(svc, age=-500)) == "not_admin"         # step-up in the future
     assert code(svc.admin_list, "t_acme", AdminClaims("t_acme", "u_admin", float("nan"), "admin")) == "not_admin"
@@ -623,7 +623,7 @@ def test_there_is_no_operator_role_and_reveal_refuses_every_call(env):
     assert svc.admin_list("t_acme", claims(svc))["entries"]
     n = len(sink.events)
     for c in (claims(svc), claims(svc, role="operator"), False, None):      # ADR-0091 item 11: reveal is off
-        assert code(svc.admin_reveal, "t_acme", c, "u_1", e.entry_id, "support ticket 9") == "not_admin"
+        assert code(svc.admin_reveal, "t_acme", c, "u_1", e.entry_id, "support ticket 9") == "not_available"
     assert len(sink.events) == n                                           # nothing audited, nothing returned
 
 
@@ -714,8 +714,8 @@ def test_allow_one_purge_refuses_every_call_until_opr_023(env):
     svc._halted["t_acme"] = "cap_exceeded"
     n = len(sink.events)
     for c in (claims(svc), claims(svc, role="operator"), claims(svc, age=10_000), False, None):
-        assert code(svc.allow_one_purge, "t_acme", c, "legit tenant cleanup") == "not_admin"
-    assert code(svc.allow_one_purge, "t_acme", claims(svc), "") == "not_admin"
+        assert code(svc.allow_one_purge, "t_acme", c, "legit tenant cleanup") == "not_available"
+    assert code(svc.allow_one_purge, "t_acme", claims(svc), "") == "not_available"
     assert "t_acme" not in svc._override and len(sink.events) == n
 
 
@@ -986,3 +986,61 @@ def test_count_rows_not_called_when_nothing_is_due_at_the_cutoff(env):
     store.count_rows = lambda t: calls.append(t) or real(t)
     r = svc.sweep("t_acme")
     assert calls == [] and r.halted is None and len(store.list(A)) == 2
+
+
+def _delete_then_fail(store):
+    """A store that commits the delete and then errors (a timeout after commit): the caller cannot tell it from a no-op."""
+    real = store.delete_expired
+
+    def flaky(*a):
+        real(*a)
+        raise RuntimeError("timeout after commit")
+    store.delete_expired = flaky
+    return real
+
+
+def test_delete_that_commits_then_errors_spends_the_override_grant(env):
+    svc, clock, sink, store = env
+    small = _cap_halted(env)
+    small.sweep("t_acme")
+    _grant(small)
+    _delete_then_fail(store)
+    assert code(small.sweep, "t_acme") == "store_failed"
+    assert len(store.list(A)) == 1                                        # the rows really are gone
+    assert "t_acme" not in small._override and small._halted.get("t_acme") is None
+    store.delete_expired = type(store).delete_expired.__get__(store)
+    for i in range(3):
+        put(small, text=f"again {i}", ttl_s=10)
+    clock.advance(11); small.sweep("t_acme"); clock.advance(61); small.sweep("t_acme")
+    assert len(store.list(A)) == 4                                        # one grant did not delete twice
+    assert small._halted["t_acme"] == "cap_exceeded"
+
+
+def test_delete_that_commits_then_errors_still_counts_in_the_cap_window(env):
+    svc, clock, sink, store = env
+    small = _capped(env, purge_cap_floor=2, purge_cap_share=0.1)
+    for i in range(10):
+        put(small, text=f"keeper {i}", ttl_s=10_000)
+    for i in range(2):
+        put(small, text=f"short {i}", ttl_s=10)
+    clock.advance(11); small.sweep("t_acme"); clock.advance(61)
+    _delete_then_fail(store)
+    assert code(small.sweep, "t_acme") == "store_failed"
+    store.delete_expired = type(store).delete_expired.__get__(store)
+    for i in range(2):
+        put(small, text=f"again {i}", ttl_s=10)
+    clock.advance(11); small.sweep("t_acme"); clock.advance(61)
+    assert small.sweep("t_acme").halted == "cap_exceeded"                 # the window remembers the 2 lost rows
+    assert len(store.list(A)) == 12
+
+
+def test_backward_reading_does_not_clear_a_standing_clock_halt(env):
+    svc, clock, sink, store = env
+    _expire(svc, clock)
+    svc._store_clock = lambda: clock.now + 3600
+    r = svc.sweep("t_acme")
+    assert (r.halted, r.clock_halted) == ("clock_mismatch", "clock_mismatch")
+    clock.advance(-30)                                                    # rows still expired, marks now too recent
+    r = svc.sweep("t_acme")
+    assert (r.halted, r.clock_halted) == ("clock_mismatch", "clock_mismatch")
+    assert [e[3]["reason"] for e in sink.events if e[2] == "memory.purge_halted"] == ["clock_mismatch"]

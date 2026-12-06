@@ -281,7 +281,7 @@ def test_idempotency_key_is_bound_to_tenant_blueprint_kind_digest_attempt():
 def test_labels_both_languages_and_no_engine_name():
     for lang in ("en", "ar"):
         assert all(k in build_state._LABELS[lang] and build_state._LABELS[lang][k].strip() for k in label_keys())
-    assert set(build_state._LABELS["en"]) == set(build_state._LABELS["ar"]) == label_keys()
+    assert set(build_state._LABELS["en"]) == set(build_state._LABELS["ar"]) == label_keys() | {"bs.error.BS-018.some"}  # BPL-074
     assert all(re.search("[؀-ۿ]", build_state._LABELS["ar"][k]) for k in label_keys())
     assert label("bs.state.live", "en") == "Live"
     s = World().to("draft").status()

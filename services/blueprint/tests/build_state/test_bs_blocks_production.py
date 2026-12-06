@@ -110,7 +110,8 @@ def test_the_bs_018_label_names_the_uncovered_item_in_both_languages():
 
 def test_bs_018_has_a_label_in_both_languages_like_every_code():
     for lang in ("en", "ar"):
-        assert {k for k in LABELS[lang] if k.startswith("bs.error.")} == {f"bs.error.{c}" for c in CODES}
+        # one label per code, plus the no-placeholder BS-018 wording for none or several items (Fable review, BPL-074)
+        assert {k for k in LABELS[lang] if k.startswith("bs.error.")} == {f"bs.error.{c}" for c in CODES} | {"bs.error.BS-018.some"}
 
 
 def test_a_block_that_names_no_item_stays_bs_006():
@@ -184,3 +185,34 @@ def test_a_missing_uncovered_items_key_fails_closed():
 def test_the_steps_before_production_ignore_named_items():
     w = at_cutover(blocks=True, items=["vat:vat.sa"])
     assert w.state() == "simulated" and code(w.live) == "BS-018"
+
+
+def test_the_some_label_has_no_placeholder_for_none_or_several_items_in_both_languages():
+    # A renderer shows `bs.error.BS-018` for exactly one named item and `bs.error.BS-018.some` for none or several,
+    # so a literal `{item}` never reaches the owner (e.g. a partial answer where no id could be named).
+    for lang in ("en", "ar"):
+        text = LABELS[lang]["bs.error.BS-018.some"]
+        assert "{" not in text and len(text) > 20
+    assert re.search(r"[\u0600-\u06FF]", LABELS["ar"]["bs.error.BS-018.some"])
+    e = err(at_cutover(blocks=True, items=["component:Caf\u00e9"]).live)
+    assert e.code == "BS-018" and e.items == ()          # the case the `some` label is for
+
+
+@pytest.mark.parametrize("bad", ([True], [{}], [[]], {"vat:vat.sa": 1}, {"vat:vat.sa"}, ["vat:vat.sa\n"], ["vat:vat.sa", b"x"]))
+def test_more_malformed_shapes_never_reach_live(bad):
+    w = at_cutover(blocks=True, items=bad)
+    c = code(w.live)
+    assert c in ("BS-006", "BS-018") and w.state() == "simulated"
+    if c == "BS-018":                                      # a trailing newline is not an identifier: it is never named
+        assert "vat:vat.sa\n" not in err(w.live).items
+
+
+def test_a_partial_answer_is_also_bs_018_when_a_live_apply_is_resumed():
+    w = at_cutover()
+    w.engine.script = ["unknown"]
+    assert code(w.live) == "BS-010"
+    w.oa.blocks_production, w.oa.uncovered_items = True, ["component:Caf\u00e9"]
+    w.engine.status_script = ["unknown"]
+    n = len(w.engine.calls)
+    e = err(w.m.resolve_apply, "runner", **w.args())
+    assert e.code == "BS-018" and e.items == () and e.detail == "blocks_production_partial" and len(w.engine.calls) == n

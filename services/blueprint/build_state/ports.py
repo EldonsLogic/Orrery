@@ -27,7 +27,7 @@ digest and quote, else None), blocked (a rejection, request for changes or hold)
 live one) and blocksProduction (the live gap report has an uncovered or not analysed item, or cannot be read; go-live and
 any re-issue of a live apply refuse unless it is exactly False, BPL-071) and uncoveredItems (BPL-074: the list of ids
 of the uncovered or not analysed gap items, each an identifier like `vat:vat.sa`, unique, at most 200; empty when nothing
-blocks or when the gap report cannot be read; go-live refuses with BS-018 naming them, or BS-006 when none is named); a thin adapter over services/discovery/owner_approval (DSC-009, ADR-0050 amendment). Never trusted from a caller.
+blocks or when the gap report cannot be read; go-live refuses with BS-018 naming them, or BS-006 when none is named); a renderer shows `bs.error.BS-018` for exactly one named item and `bs.error.BS-018.some` for none or several; a thin adapter over services/discovery/owner_approval (DSC-009, ADR-0050 amendment). Never trusted from a caller.
 Clock: `() -> int`, whole epoch seconds from the host clock (never the caller's).
 """
 from __future__ import annotations

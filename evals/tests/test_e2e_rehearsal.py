@@ -13,6 +13,7 @@ ledger maths. What is a stand-in is listed in the QA-009 log, not hidden here.
 """
 import copy
 import datetime as dt
+from decimal import Decimal
 import json
 import os
 import sys
@@ -21,7 +22,7 @@ import pytest
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 for sub in ("services/blueprint", "services/blueprint/tests/simulator", "services/blueprint/tests/build_state",
-            "services/blueprint/tests/compiler", "services/discovery", "services/discovery/templates", "services/operate"):
+            "services/blueprint/tests/compiler", "services/discovery", "services/discovery/templates", "services/operate", "services/blueprint/events"):
     if os.path.join(REPO, sub) not in sys.path:
         sys.path.insert(0, os.path.join(REPO, sub))
 
@@ -451,3 +452,119 @@ def test_an_invalid_draft_stays_in_draft_at_the_owner_gate(w):
 def test_an_inherited_adapter_harness_variable_cannot_switch_the_backend(monkeypatch):
     monkeypatch.setenv("ADAPTER_HARNESS", "no_such_module:factory")   # would raise if the rehearsal went through make_harness()
     assert isinstance(Rehearsal(monkeypatch).engine.h, FakeHarness)
+
+
+# ---- Operate chat leg (QA-009): the live tenant's owner asks the one chat about the golden-path sale -------------------
+# The chat, runtime loop, Tool API port and metric service are the real OPR-006 code; the model is a scripted fake and the
+# events are the synthetic golden invoice (spec section 5: net 150.00, no tax). Still open, not covered here: the golden
+# sale posted on the real bench (BPL-028; gated on ERP-022 bench access), so these events stand in for the engine's feed.
+CHAT_ARGS = {"metric": "sales.revenue", "period": "2026-03", "currency": "SAR"}
+CHAT_EVENTS = [{"event_id": "E1", "type": "document.issued", "tenant_id": T, "sequence": 1, "occurred_at": "2026-03-02T10:00:00Z",
+                "data": {"document_id": "SI-1", "document_type": "invoice", "total": "150.00", "currency": "SAR"}}]
+
+
+class _NoInner:
+    def call(self, request):
+        raise AssertionError("only metric.query is expected on this leg")
+
+
+class _AskModel:
+    """Scripted model: calls metric.query once, then answers. Records every request so the test sees what reached it."""
+    model_id, prompt_version = "fake-model", "p1"
+
+    def __init__(self):
+        self.requests = []
+
+    def complete(self, request):
+        from runtime import ModelReply, ToolCall, Usage
+        self.requests.append(request)
+        if len(self.requests) == 1:
+            return ModelReply("", (ToolCall("c1", "metric.query", CHAT_ARGS),), Usage(10, 5, 0, 1, "fake-model", "mid"))
+        return ModelReply("done", (), Usage(10, 5, 0, 1, "fake-model", "mid"))
+
+
+def chat_turn(w, roles, tenant=T, events=None):
+    """One Operate chat turn for a principal on the rehearsal's live Blueprint; returns (model, stream events)."""
+    from agui.ports import Principal
+    from chat import ChatService, MemoryChatStore, loop_runtime_factory
+    from metrics import default_registry
+    from runtime import MemoryTraceStore, SequentialIds, TickClock
+    from runtime.host import wire_metrics
+    evs = CHAT_EVENTS if events is None else events
+    defs_for, port = wire_metrics(copy.deepcopy(w.bps.v), metrics=default_registry(), event_loader=lambda t: [e for e in evs if e["tenant_id"] == t],
+                                  inner=_NoInner())
+    model, ids, clock = _AskModel(), SequentialIds(), TickClock()
+    svc = ChatService(store=MemoryChatStore(),
+                      runtime_factory=loop_runtime_factory(model=model, tools=port, tool_defs=defs_for, clock=clock, ids=ids, traces=MemoryTraceStore()),
+                      ids=ids, clock=clock)
+    p = Principal(tenant, "u-owner", roles, "tok1")
+    s = svc.open_session(p)
+    return model, list(svc.send(p, s.session_id, "msg-0000001", "what were March sales?"))
+
+
+def seen(model):
+    """Everything that reached the model: the whole request (instructions, user turn, steps, data, tools), not just L3 data."""
+    import dataclasses
+    return json.dumps([dataclasses.asdict(r) for r in model.requests], default=str)
+
+
+def metric_value(model):
+    """The `value` of the metric.query tool result the model was handed (the last request's data item), or None if none."""
+    vals = [json.loads(d.text)["value"] for r in model.requests for d in r.data if d.source == "tool:metric.query"]
+    return vals[-1] if vals else None
+
+
+def sim_events(port):
+    """The month's posted sales invoices as document.issued events, so the chat reads what the simulation produced."""
+    docs = [d for d in port.docs.values() if d["kind"] == "sales_invoice" and d["status"] == "posted"]
+    assert docs
+    return [{"event_id": f"E{n}", "type": "document.issued", "tenant_id": T, "sequence": n, "occurred_at": "2026-03-02T10:00:00Z",
+             "data": {"document_id": d["number"], "document_type": "invoice", "currency": d["currency"],
+                      "total": minor_to_str(sum(ln.get("net_minor", 0) + ln.get("tax_minor", 0) for ln in d["lines"]), d["currency"])}}
+            for n, d in enumerate(docs, 1)]
+
+
+def go_live(w):
+    to_cutover(w)
+    assert w.m.go_live("owner", **w.args())["state"] == "live"
+
+
+def test_chat_leg_owner_asks_the_live_tenant_and_gets_the_golden_sale_total(w):
+    go_live(w)
+    model, out = chat_turn(w, ("owner",))
+    # the metric result (computed by code, not the model) reaches the model; raw events never do
+    assert metric_value(model) == "150.00" and "SI-1" not in seen(model)
+    assert out and out[-1]["type"] != "RUN_ERROR"
+
+
+def test_chat_leg_matches_the_simulated_month_net_sales(w):
+    go_live(w)
+    port = w.simulate_month()
+    approve_held(w.report, port)
+    sim = port.report_totals(T, dict(sa.CALLER), sa.PERIOD)["sales_net"]["SAR"]
+    events = sim_events(port)
+    assert sum(Decimal(e["data"]["total"]) for e in events) == Decimal(sim)   # the feed is built from the simulated invoices
+    model, out = chat_turn(w, ("owner",), events=events)
+    assert metric_value(model) == sim and out[-1]["type"] == "RUN_FINISHED"
+    # the chat must read the events it is given, not the literal CHAT_EVENTS (which also total 150.00 and would hide that):
+    doubled = [dict(e, data=dict(e["data"], total=minor_to_str(2 * int(Decimal(e["data"]["total"]) * 100), "SAR"))) for e in events]
+    model2, out2 = chat_turn(w, ("owner",), events=doubled)
+    assert metric_value(model2) == str(Decimal(sim) * 2) and out2[-1]["type"] == "RUN_FINISHED"
+
+
+def test_chat_leg_a_role_without_the_metric_never_gets_a_value(w):
+    go_live(w)
+    model, out = chat_turn(w, ("sales_rep",))
+    assert "150.00" not in seen(model)
+    # not a crashed turn: the tool was never offered, no tool ran, and the run finished
+    assert "metric.query" not in json.dumps([[t.name for t in r.tools] for r in model.requests])
+    assert not [e for e in out if e["type"] == "TOOL_CALL_RESULT"] and out[-1]["type"] == "RUN_FINISHED"
+
+
+def test_chat_leg_another_tenants_principal_never_sees_this_tenants_sale(w):
+    go_live(w)
+    model, out = chat_turn(w, ("owner",), tenant="t_other")
+    assert "150.00" not in seen(model) and "SI-1" not in seen(model)
+    # the positive result: the other tenant's own total is 0.00. The event_loader filters by tenant; tool wiring is not
+    # per tenant in this rehearsal (one Blueprint serves the call), so tenant isolation of the data comes from that loader.
+    assert metric_value(model) == "0.00" and out[-1]["type"] == "RUN_FINISHED"   # the tool result itself, not a substring of the request

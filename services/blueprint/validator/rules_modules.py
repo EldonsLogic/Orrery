@@ -7,6 +7,7 @@ import re
 from functools import lru_cache
 from pathlib import Path
 
+from .rules_components import resolve_components
 from .report import Report, ValidationContext, as_dict, as_list, items, ptr, sid
 from .schema_step import DEFAULT_SCHEMA_PATH
 
@@ -196,15 +197,18 @@ def _invoicing(bp: dict, projects: dict, ctx: ValidationContext | None, rep: Rep
     if not (ctx and ctx.registry is not None):
         rep.warn("BP-MOD-003", path, "invoicing component not checked: no registry")
         return
-    manifests = [m for m in as_list(ctx.registry.get(comp)) if isinstance(m, dict)]
-    kinds = {m.get("kind") for m in manifests}
-    if not kinds:
+    if not any(isinstance(m, dict) for m in as_list(ctx.registry.get(comp))):
         rep.error("BP-MOD-003", path, f"invoicing component '{comp}' is not in the component registry")
-    elif kinds != {"rigid"}:
+        return
+    # Only the manifest the Blueprint selects counts (#396 round-3 review M1): never another registry version.
+    m = resolve_components(bp, ctx).get(comp)
+    if m is None:
+        rep.error("BP-MOD-003", path, f"no registry version of invoicing component '{comp}' satisfies its versionRange")
+    elif m.get("kind") != "rigid":
         rep.error("BP-MOD-003", path, f"invoicing component '{comp}' is not a rigid (certified) component")
     elif not any(isinstance(p, dict) and isinstance(p.get("capability"), str)
                  and p["capability"].startswith(INVOICING_CAPABILITY_PREFIXES)
-                 for m in manifests for p in as_list(m.get("provides"))):
+                 for p in as_list(m.get("provides"))):
         rep.error("BP-MOD-003", path, f"invoicing component '{comp}' does not provide an invoicing capability "
                                       f"({' or '.join(p + '*' for p in INVOICING_CAPABILITY_PREFIXES)})")
 

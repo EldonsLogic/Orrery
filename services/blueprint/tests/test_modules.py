@@ -367,7 +367,7 @@ def test_invoicing_component_must_provide_an_invoicing_capability():
     from validator.report import ValidationContext
     bp = example()
     _billable(bp, "core.customer")                      # rigid, but provides no invoicing capability
-    reg = {"core.customer": [{"id": "core.customer", "kind": "rigid", "provides": [{"capability": "core.customer.entities"}]}]}
+    reg = {"core.customer": [{"id": "core.customer", "version": "0.1.0", "kind": "rigid", "provides": [{"capability": "core.customer.entities"}]}]}
     errs = [e for e in validate(bp, ValidationContext(registry=reg)).errors if e.code == "BP-MOD-003"]
     assert errs and "invoicing capability" in errs[0].message
     reg["core.customer"][0]["provides"].append({"capability": "core.sales_invoice.entities"})
@@ -378,7 +378,7 @@ def test_invoicing_component_with_no_provides_is_refused():
     from validator.report import ValidationContext
     bp = example()
     _billable(bp)
-    reg = {"core.sales_invoice": [{"id": "core.sales_invoice", "kind": "rigid"}]}
+    reg = {"core.sales_invoice": [{"id": "core.sales_invoice", "version": "0.1.0", "kind": "rigid"}]}
     assert "BP-MOD-003" in {e.code for e in validate(bp, ValidationContext(registry=reg)).errors}
 
 
@@ -468,3 +468,18 @@ def test_distinct_scrap_warehouse_passes():
     _add_store(bp, "scrap_store")
     _wh(bp)["scrap"] = "scrap_store"
     assert codes(bp) == set()
+
+
+def test_invoicing_capability_comes_from_the_selected_version_only():
+    """#396 round-3 review M1: another registry version can neither supply the capability nor cause a rejection."""
+    from validator.report import ValidationContext
+    bp = example()
+    _billable(bp)                                        # selects ^0.1.0
+    inv = "core.sales_invoice.entities"
+    sel = {"id": "core.sales_invoice", "version": "0.1.0", "kind": "rigid", "provides": []}
+    other = {"id": "core.sales_invoice", "version": "0.2.0", "kind": "rigid", "provides": [{"capability": inv}]}
+    reg = {"core.sales_invoice": [sel, other]}
+    assert "BP-MOD-003" in {e.code for e in validate(bp, ValidationContext(registry=reg)).errors}
+    sel["provides"] = [{"capability": inv}]
+    other.update(kind="flexible", provides=[])           # an out-of-range version with another kind is ignored
+    assert "BP-MOD-003" not in {e.code for e in validate(bp, ValidationContext(registry=reg)).errors}

@@ -509,10 +509,26 @@ def test_repo_pin_rule_is_separate_from_store_pin_approvals():
     v = validator("pin")
     for name in ("country-pack-pin-repo-sandbox.json", "country-pack-pin-repo-test-upgrade.json"):
         assert v.is_valid(load(C / "examples" / name)), name
-    for name in ("country-pack-pin-repo-accountant-approval.json", "country-pack-pin-repo-republish.json",
-                 "country-pack-pin-repo-schedule-ref.json", "country-pack-pin-store-repo-draft.json"):
-        assert not v.is_valid(load(C / "examples" / "invalid" / name)), name
+
+    def reasons(errs):
+        """(path, keyword, message) of every error, including the branches of a oneOf."""
+        out = []
+        for e in errs:
+            out.append((list(e.absolute_path), e.validator, e.message))
+            out.extend(reasons(e.context or []))
+        return out
+
+    expected = {
+        "country-pack-pin-repo-accountant-approval.json": (["approval", "kind"], "const", "repo_draft"),
+        "country-pack-pin-repo-republish.json": (["changeKind"], "enum", "republish"),
+        "country-pack-pin-repo-schedule-ref.json": (["approval"], "additionalProperties", "scheduleRef"),
+        "country-pack-pin-store-repo-draft.json": (["approval", "kind"], "const", "accountant_boundary"),
+    }
+    for name, (path, keyword, text) in expected.items():
+        found = reasons(v.iter_errors(load(C / "examples" / "invalid" / name)))
+        assert any(p == path and k == keyword and text in m for p, k, m in found), (name, found)
     pin = load(C / "examples" / "country-pack-pin-repo-test-upgrade.json")
     row = dict(load(C / "examples" / "country-pack-registry-row-sa-sandbox-general.json"),
                tenantId=pin["tenantId"], countryCode=pin["countryCode"], pinSeq=pin["pinSeq"], siteClass="test")
     assert row_rule_errors(row, pin) == []
+    assert "unsigned_repo_pack" in row_rule_errors(dict(row, siteClass="production"), pin)

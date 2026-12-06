@@ -530,6 +530,15 @@ class NoEngineImportsTests(unittest.TestCase):
                          f"try:\n    from x import {name}\nexcept ImportError:\n    pass\n"):
                 self.flagged(head + call, line=head.count("\n") + 1)
 
+    def test_advisor_shadow_alias_and_global_guard_bypasses(self):
+        # `from re import compile as exec` is not a shadow of compile, and a later del brings the builtin back
+        self.flagged("from re import compile as exec\ndel exec\nexec('import frappe')\n", line=3)
+        self.dynamic("from re import compile as eval\ndel eval\neval(x)\n", line=3)
+        # a global guarded name can be changed by another function between the guard and the import
+        src = ("import importlib\ndef f(spec):\n    global mod\n    mod, n = refuse_engine_module(spec)\n    g()\n"
+               "    return importlib.import_module(mod)" + self.V_MARK + "def g():\n    global mod\n    mod = 'frappe'\n")
+        self.dynamic(src, line=6, rel=self.VALIDATED)
+
     def test_marker_needs_a_real_reason(self):
         guard = self.GUARDED
         for tail in ("", " ", " x", " ok", "    "):

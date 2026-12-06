@@ -60,7 +60,8 @@ Not covered (known gaps, by design of a static check; review and the runtime gua
 - webshop is not in FORBIDDEN here (QA-026 checks it in shipped bundles; ADR-0080 names frappe, erpnext, hrms);
 - names bound only in a scope the flow-insensitive alias pass cannot tell apart (it errs towards flagging);
 - a code object from compile() run by something other than exec or eval (types.FunctionType and the like);
-- the guard is recognised by name and by straight-line dataflow only (no branches, loops or nested functions); what
+- the guard is recognised by name and by straight-line dataflow only (a same-named local function in a marker file
+  would pass; MARKER_SITES files are reviewed; a name declared global or nonlocal is refused) (no branches, loops or nested functions); what
   refuse_engine_module itself checks is not analysed, and review of each marker line covers the rest;
 - a non-constant path under the repo-owned-loader marker, and any eval under that marker (4 reviewed MARKER_SITES);
 - the module's own package code runs when an allowed module is imported, before any check: the loaders add a
@@ -234,7 +235,8 @@ class Env:
                         self.funcs[a.asname or a.name] = full
                     elif full == "builtins.getattr":
                         self.getattrs.add(a.asname or a.name)
-                    elif a.name == "compile" and node.module in ("re", "regex") and id(node) in top_level:
+                    elif a.name == "compile" and (a.asname or a.name) == "compile" and node.module in ("re", "regex") \
+                            and id(node) in top_level:
                         self.shadow.add(a.asname or a.name)  # the only shadow: re.compile, never exec, eval or __import__
         for _ in range(6):  # aliases of aliases
             size = lambda: (len(self.mods), len(self.funcs), len(self.attrs), len(self.modattrs), len(self.getattrs))
@@ -608,7 +610,9 @@ def hits_in(tree, comments=None, depth=0, rel=None):
                         a for a in ast.walk(fn) if isinstance(a, ast.arg) and a.arg == first.id]
                     imports = [x for x in ast.walk(fn) if isinstance(x, (ast.Import, ast.ImportFrom))
                                and any((al.asname or al.name).split(".")[0] == first.id for al in x.names)]
-                    if len(stores) == 1 and not others and not imports:
+                    shared = any(isinstance(x, (ast.Global, ast.Nonlocal)) and first.id in x.names
+                                 for x in ast.walk(fn))
+                    if len(stores) == 1 and not others and not imports and not shared:
                         return first.id, c.end_lineno
         return None
 

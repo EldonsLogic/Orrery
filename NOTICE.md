@@ -7,10 +7,12 @@ This repository is proprietary. This file summarizes what we use or plan to use 
 | Frappe Framework | 15.126.0 | MIT | Engine framework | Used as the platform base. Full-stack metadata and ORM. |
 | ERPNext | 15.124.5 | GPL-3.0 | Engine, run as SaaS | Enterprise modules. Not bundled in this repository. Not distributed to customers. Our services stay separate and talk over API. |
 | Change engine module | 0.1.0 | Proprietary / Founder contribution | Engine app | Guarded apply, DDL gate, rollback, audit, runtime policies (`apps/engine/change_engine/`). |
-| Frappe HRMS | v15 (planned) | GPL-3.0 | Engine skeleton only | Not bundled here. Same SaaS-only rule. |
+| Frappe HRMS | v15 (planned) | GPL-3.0 | Engine skeleton now; proposed employee master | Not bundled here. Same SaaS-only rule. No HRMS function is used in production until ADR-0074 is accepted by both founders, counsel's narrow check is done and ERP-038 passes; the ERP-038 bench run is the sandbox exception once the first two hold (ADR-0076 item 8, Proposed). Payroll logic stays in our own service (ADR-0080). |
+| Frappe Webshop | - | GPL-3.0 (GitHub licence API, accessed 2026-11-27) | NOT used | E-commerce is our own storefront service (ADR-0076 item 24). |
 | ERPGulf ZATCA app | Planned | MIT | ZATCA e-invoicing | Planned; evaluated in the G1 spike (CMP-002). |
 | psycopg2 (`psycopg2-binary`) | 2.9.x (Frappe pin) | LGPL-3.0-or-later with OpenSSL exception | PostgreSQL driver, Frappe dependency | Unmodified, inside the engine image only, never conveyed. Conveying the image would need the LGPL text and source for it. See the register. |
 | lavaloon ZATCA app | - | AGPL-3.0 | NOT used | Rejected because of the AGPL. |
+| Frappe AGPL apps (CRM, Helpdesk, Insights, Gameplan, LMS, Drive, Print Designer, Books, Press) | - | AGPL-3.0 | NOT used | Forbidden because of the AGPL; list, sources and access dates in [licence register section 2](docs/legal/licence-register.md#2-forbidden-components) (ADR-0080). |
 
 ## Provenance
 - The change engine is a prototype written by the partner. It was adapted into `apps/engine/change_engine/` (see its `PROVENANCE.md`; source repository `sayegh9/EXRP`, commit `f0ce226dd8d050fbc947caf50657e651e01792b8`). Licence and IP assignment are to be confirmed in the founders' agreement (LEG-001). It has no LICENSE file yet (LEG-002).

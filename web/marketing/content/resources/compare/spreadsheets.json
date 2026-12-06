@@ -1,0 +1,159 @@
+{
+  "slug": "spreadsheets",
+  "en": {
+    "name": "Spreadsheets",
+    "metaTitle": "Seshna compared with spreadsheets: when a spreadsheet stops being enough",
+    "metaDescription": "A plain comparison of running a company on spreadsheets with running it on one system set up by chat. Seshna is pre-launch.",
+    "h1": "When is a spreadsheet enough, and when should I move to a system?",
+    "answer": "A spreadsheet is enough while one person owns the numbers and the tax work is simple. It stops being enough when several people change the same figures or you need e-invoicing.",
+    "basis": "This is a method comparison. Each row is our view, not a sourced fact about a product.",
+    "reviewed": "2026-12-03",
+    "whoFor": "Owners who run sales, stock or payroll in spreadsheets and wonder whether it is time to change.",
+    "rows": [
+      {
+        "label": "Where numbers live",
+        "seshna": "One set of books shared by sales, stock, payroll and tax.",
+        "other": "Often several files, one per person or topic."
+      },
+      {
+        "label": "Typing a number twice",
+        "seshna": "A sale updates stock, the ledger and the customer record in one step.",
+        "other": "Each file is updated by hand, or copied between files."
+      },
+      {
+        "label": "Who changed what",
+        "seshna": "Every draft, approval and change is logged with who and when.",
+        "other": "Depends on how the file is shared. Version history, where it exists, does not record approvals."
+      },
+      {
+        "label": "Tax and e-invoicing",
+        "seshna": "Code computes tax. E-invoicing is planned and not live yet.",
+        "other": "You compute tax with formulas you wrote. E-invoicing needs a separate tool."
+      },
+      {
+        "label": "Approvals",
+        "seshna": "Anything that moves money waits for a person.",
+        "other": "Whoever has the file can change it."
+      },
+      {
+        "label": "Arabic and right to left",
+        "seshna": "Designed for every screen and document, in Arabic and English.",
+        "other": "Depends on how you build each sheet."
+      },
+      {
+        "label": "Setting up",
+        "seshna": "Describe your company in chat; Sesh drafts a plan you approve.",
+        "other": "Nothing to set up. You build and maintain it yourself."
+      },
+      {
+        "label": "Cost today",
+        "seshna": "Not published yet. Seshna is pre-launch.",
+        "other": "Often free or already paid for."
+      }
+    ],
+    "pricing": "Spreadsheets are often free or already paid for. Seshna has not published prices yet, so we do not compare cost. (Re-check pending: a person has yet to re-read this page.)",
+    "fitSeshna": [
+      "Several people change the same numbers.",
+      "You need e-invoicing, approvals or an audit trail.",
+      "You want stock, payroll and sales to agree without retyping."
+    ],
+    "fitOther": [
+      "One person owns the numbers and the tax work is simple.",
+      "You are testing an idea and the volume is small."
+    ],
+    "moving": [
+      "List what lives in your files: customers, suppliers, products, opening balances, open invoices.",
+      "Describe your company to Sesh. It drafts a plan, called a Blueprint, and you change and approve it.",
+      "Load the lists into the new system. Your accountant checks the opening balances against your last closed period.",
+      "Simulate a month on the new system, then go live."
+    ],
+    "faq": [
+      {
+        "q": "Is this comparison neutral?",
+        "a": "These are method comparisons, not sourced vendor facts, so each row is our own view and says so. Check it against your own situation and your accountant's advice. (Re-check pending: a person has yet to re-read this page.)"
+      },
+      {
+        "q": "Why is there no Seshna price?",
+        "a": "Seshna is pre-launch and has not published prices."
+      }
+    ]
+  },
+  "ar": {
+    "name": "جداول البيانات",
+    "metaTitle": "مقارنة بين Seshna وجداول البيانات: متى لا تكفي الجداول",
+    "metaDescription": "مقارنة بسيطة بين إدارة الشركة بجداول البيانات وإدارتها بنظام واحد يُجهّز بمحادثة. Seshna في مرحلة ما قبل الإطلاق.",
+    "h1": "متى تكفي جداول البيانات، ومتى أنتقل إلى نظام؟",
+    "answer": "تكفي الجداول ما دام شخص واحد يملك الأرقام وكان العمل الضريبي بسيطا. ولا تكفي حين يغيّر عدة أشخاص الأرقام نفسها أو حين تحتاج إلى الفوترة الإلكترونية.",
+    "basis": "هذه مقارنة بين أساليب. كل صف رأينا نحن، وليس حقيقة موثقة عن منتج.",
+    "reviewed": "2026-12-03",
+    "whoFor": "أصحاب الشركات الذين يديرون المبيعات أو المخزون أو الرواتب في جداول بيانات ويتساءلون هل حان وقت التغيير.",
+    "rows": [
+      {
+        "label": "أين تعيش الأرقام",
+        "seshna": "دفاتر واحدة تشترك فيها المبيعات والمخزون والرواتب والضرائب.",
+        "other": "غالبا عدة ملفات، لكل شخص أو موضوع ملف."
+      },
+      {
+        "label": "إدخال الرقم مرتين",
+        "seshna": "تحدّث عملية البيع المخزون ودفتر الأستاذ وسجل العميل في خطوة واحدة.",
+        "other": "يُحدَّث كل ملف يدويا، أو تُنسخ البيانات بين الملفات."
+      },
+      {
+        "label": "من غيّر ماذا",
+        "seshna": "يُسجَّل كل مسودة واعتماد وتغيير مع اسم الفاعل ووقته.",
+        "other": "يعتمد على طريقة مشاركة الملف. وسجل النسخ، إن وُجد، لا يسجل الاعتمادات."
+      },
+      {
+        "label": "الضريبة والفوترة الإلكترونية",
+        "seshna": "يحسب الكود الضريبة. والفوترة الإلكترونية مخطط لها وغير متاحة بعد.",
+        "other": "تحسب الضريبة بمعادلات كتبتها بنفسك. وتحتاج الفوترة الإلكترونية إلى أداة منفصلة."
+      },
+      {
+        "label": "الاعتمادات",
+        "seshna": "كل ما يحرّك المال ينتظر اعتماد شخص.",
+        "other": "كل من لديه الملف يستطيع تعديله."
+      },
+      {
+        "label": "العربية والكتابة من اليمين إلى اليسار",
+        "seshna": "مصمَّم لكل شاشة ومستند، بالعربية والإنجليزية.",
+        "other": "يعتمد على طريقة بناء كل ورقة."
+      },
+      {
+        "label": "الإعداد",
+        "seshna": "صِف شركتك في المحادثة، فيُعدّ <bdi>Sesh</bdi> خطة تعتمدها.",
+        "other": "لا شيء يُعدّ. تبني الملف وتصونه بنفسك."
+      },
+      {
+        "label": "التكلفة اليوم",
+        "seshna": "لم تُنشر بعد. <bdi>Seshna</bdi> في مرحلة ما قبل الإطلاق.",
+        "other": "غالبا مجانية أو مدفوعة سلفا."
+      }
+    ],
+    "pricing": "الجداول غالبا مجانية أو مدفوعة سلفا. ولم تنشر <bdi>Seshna</bdi> أسعارها بعد، لذلك لا نقارن التكلفة. (المراجعة اليدوية معلّقة: لم يعد شخص قراءة هذه الصفحة بعد.)",
+    "fitSeshna": [
+      "يغيّر عدة أشخاص الأرقام نفسها.",
+      "تحتاج إلى الفوترة الإلكترونية أو الاعتمادات أو سجل التدقيق.",
+      "تريد أن تتفق المبيعات والمخزون والرواتب دون إعادة كتابة."
+    ],
+    "fitOther": [
+      "يملك شخص واحد الأرقام والعمل الضريبي بسيط.",
+      "تجرّب فكرة وحجم العمل صغير."
+    ],
+    "moving": [
+      "اكتب ما تحتويه ملفاتك: العملاء والموردون والمنتجات والأرصدة الافتتاحية والفواتير المفتوحة.",
+      "صِف شركتك لـ<bdi>Sesh</bdi>. يُعدّ لك خطة تسمى المخطط، وتعدّلها وتعتمدها أنت.",
+      "حمّل القوائم في النظام الجديد. ويراجع محاسبك الأرصدة الافتتاحية مقابل آخر فترة مقفلة.",
+      "حاكِ شهرا على النظام الجديد، ثم ابدأ التشغيل الفعلي."
+    ],
+    "faq": [
+      {
+        "q": "هل هذه المقارنة محايدة؟",
+        "a": "هذه مقارنة بين أساليب، وليست حقائق موثقة عن مزودين، لذلك كل صف رأينا نحن ويُذكر ذلك. قارنه بحالتك وبمشورة محاسبك. (المراجعة اليدوية معلّقة: لم يعد شخص قراءة هذه الصفحة بعد.)"
+      },
+      {
+        "q": "لماذا لا يوجد سعر لـ<bdi>Seshna</bdi>؟",
+        "a": "<bdi>Seshna</bdi> في مرحلة ما قبل الإطلاق ولم تنشر أسعارها."
+      }
+    ]
+  }
+}

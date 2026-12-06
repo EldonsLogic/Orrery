@@ -1,0 +1,24 @@
+# Session log: plan-rows-1206
+
+Date: 2026-12-06
+Author: eldon
+Tool and model: claude-code / sonnet-5-5
+Plan IDs: GOV-086,SEC-032,PLT-048,OPR-032,OPR-033,OPR-034,OPR-035,OPR-036,OPR-037,OPR-038,OPR-039
+
+## Summary
+Drafted plan rows for the follow-ups of Eldon's line-by-line reviews of #468, #518 and #528, and closed GOV-086 as superseded by DSC-027 (#513).
+
+## Files touched
+- docs/PLAN.md: GOV-086 marked done (superseded by DSC-027, PR #513); new rows SEC-032, PLT-048, OPR-032 to OPR-039
+- docs/log/2026-12-06-eldon-claude-code-plan-rows-1206.md: this log
+
+Already covered, no new row: #468 item 16 (PLT-044 in #468), #468 Q-261 chat cutover (OPR-022 in #468), #528 caller migration (OPR-031 in #528). Note: PLT-044 is used by three different rows in open PRs (#468, #490, #512/#530); someone must renumber before they merge.
+
+## Decisions
+- None.
+
+## Tokens or cost
+Unknown or approximate, if known.
+
+## Next step
+Eldon or an agent picks the ready rows after PLT-036 (#468) and OPR-029 (#528) merge: SEC-032, OPR-032 to OPR-037; resolve the PLT-044 duplicate ID.

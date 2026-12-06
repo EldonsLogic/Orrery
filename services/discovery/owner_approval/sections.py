@@ -229,7 +229,8 @@ def cost_section(quote: dict, state: str) -> dict:
                 "quoteState": state, "validUntil": clean(quote["valid_until"], 40), "noticeKey": "oa.cost.not_binding",
                 "placeholderPrices": any(w.get("key") == "quote.warning.placeholder_prices" for w in quote["warnings"]),
                 "notes": [k for k, on in (("oa.cost.unpriced", bool(quote["unpriced"])), ("oa.cost.incomplete", quote["complete"] is not True),
-                                          ("oa.cost.placeholder", any(w.get("key") == "quote.warning.placeholder_prices" for w in quote["warnings"]))) if on]}
+                                          ("oa.cost.placeholder", any(w.get("key") == "quote.warning.placeholder_prices" for w in quote["warnings"])),
+                                          ("oa.cost.not_production_eligible", quote.get("production_eligible") is not True)) if on]}
     except OwnerApprovalError:
         raise
     except Exception:

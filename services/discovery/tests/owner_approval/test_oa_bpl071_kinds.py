@@ -203,3 +203,44 @@ def test_a_partial_statutory_row_blocks_production_at_the_port_even_when_everyth
     svc, w = eligible_world(reqs=[partial, r("wps", "wps.sa", "covered")])
     assert w.quote["production_eligible"] is False and w.quote["blocks_production"] is True
     assert _verify(svc, w)["blocksProduction"] is True
+
+
+def test_a_partial_non_statutory_row_on_an_ineligible_component_cannot_be_claimed_eligible():
+    """Review of #505 commit 80743b19 (D3): `production_eligible` treats a partial row like a covered one."""
+    from test_owner_approval import _redigest
+    partial = r("entity", "customer", "covered") | {"status": "partial"}
+    partial["match"] = {"component": "ksa.customer", "version": "1.0.0"}
+    svc, w = eligible_world(reqs=[partial, r("wps", "wps.sa", "covered")])
+    assert w.quote["production_eligible"] is True
+    next(x for x in w.gap["requirements"] if x["kind"] == "entity")["match"]["production_eligible"] = False
+    w.quote = generate_quote(w.bp, w.gap, default_price_book(), now=datetime.fromtimestamp(w.t, timezone.utc))
+    q = copy.deepcopy(w.quote)
+    assert q["production_eligible"] is False
+    q["production_eligible"] = True
+    w.quote = _redigest(q)
+    with pytest.raises(OwnerApprovalError) as e:
+        check_quote(w.quote, w.bp, w.gap, BP, datetime.fromtimestamp(NOW, timezone.utc))
+    assert e.value.code == "OA-012"
+    assert _verify(svc, w)["blocksProduction"] is True
+
+
+@pytest.mark.parametrize("env,eligible", (("sandbox", True), ("production", False)))
+def test_the_owner_is_told_before_approval_when_the_quote_is_not_production_eligible(env, eligible):
+    """Review of #505 commit 80743b19 (D1): go-live refuses for these reasons, so the cost section says so first."""
+    from owner_approval.sections import cost_section
+    _, w = eligible_world(env, eligible)
+    assert w.quote["production_eligible"] is False
+    sec = cost_section(w.quote, "current")
+    assert "oa.cost.not_production_eligible" in sec["notes"]
+    assert labels("en")["oa.cost.not_production_eligible"] and labels("ar")["oa.cost.not_production_eligible"]
+
+
+def test_a_production_eligible_quote_carries_no_such_note():
+    from owner_approval.sections import cost_section
+    _, w = eligible_world()
+    assert "oa.cost.not_production_eligible" not in cost_section(w.quote, "current")["notes"]
+
+
+def test_the_block_labels_say_partly_covered_in_both_languages():
+    assert "partly" in labels("en")["oa.gaps.blocks_production"]
+    assert "جزئيً" in labels("ar")["oa.gaps.blocks_production"]

@@ -98,10 +98,25 @@ describe('blocked-item message (BS-018)', () => {
     }
     expect(parseBuildBlock({ code: 'BS-018', items: [''] })).toEqual({ code: 'BS-018', items: [], partial: true });
   });
+  it('an id with an empty kind or empty ref (`vat:`, `:x`) or no colon is not an item, never a blank-ref line', () => {
+    for (const bad of ['vat:', ':x', 'vat', ':']) {
+      expect(parseBuildBlock({ code: 'BS-018', items: [bad] })).toEqual({ code: 'BS-018', items: [], partial: true });
+      for (const l of ['ar', 'en'] as const) {
+        const out = page({ ...fixtureUncoveredReview, buildBlock: { code: 'BS-018', items: [bad] } }, l);
+        expect(out).toContain(labels[l]['bs.error.BS-018.some']);
+        expect(out).not.toContain(messages[l].ownerApproval.buildBlock.itemsHeading);
+      }
+    }
+    expect(parseBuildBlock({ code: 'BS-018', items: ['vat:vat.sa'] })).toEqual({ code: 'BS-018', items: ['vat:vat.sa'] });
+  });
   it('a partial answer (items cut or unnameable) keeps the indicator and points to the gaps section, for zero and one named item', () => {
     for (const l of ['ar', 'en'] as const) {
       const notice = messages[l].ownerApproval.buildBlock.partial;
       expect(notice.length).toBeGreaterThan(10);
+      // the notice must not promise the gaps section lists everything: it is a bounded preview with refs cut at 120 characters
+      // (services/discovery/owner_approval/sections.py gaps_section); it sends the owner to the full gap report instead
+      expect(notice).not.toMatch(l === 'en' ? /see all of them|to see them all/i : /لرؤيتها كاملة/);
+      expect(notice).toContain(l === 'en' ? 'full gap report' : 'تقرير الفجوات الكامل');
       for (const items of [[], ['vat:vat.sa']]) {
         const out = page({ ...fixtureUncoveredReview, buildBlock: { code: 'BS-018', items, partial: true } }, l);
         expect(out).toContain(labels[l]['bs.error.BS-018.some']);   // never the singular sentence: one named item is not the whole list

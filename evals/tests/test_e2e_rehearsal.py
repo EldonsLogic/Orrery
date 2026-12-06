@@ -13,6 +13,7 @@ ledger maths. What is a stand-in is listed in the QA-009 log, not hidden here.
 """
 import copy
 import datetime as dt
+from decimal import Decimal
 import json
 import os
 import sys
@@ -507,6 +508,12 @@ def seen(model):
     return json.dumps([dataclasses.asdict(r) for r in model.requests], default=str)
 
 
+def metric_value(model):
+    """The `value` of the metric.query tool result the model was handed (the last request's data item), or None if none."""
+    vals = [json.loads(d.text)["value"] for r in model.requests for d in r.data if d.source == "tool:metric.query"]
+    return vals[-1] if vals else None
+
+
 def sim_events(port):
     """The month's posted sales invoices as document.issued events, so the chat reads what the simulation produced."""
     docs = [d for d in port.docs.values() if d["kind"] == "sales_invoice" and d["status"] == "posted"]
@@ -526,7 +533,7 @@ def test_chat_leg_owner_asks_the_live_tenant_and_gets_the_golden_sale_total(w):
     go_live(w)
     model, out = chat_turn(w, ("owner",))
     # the metric result (computed by code, not the model) reaches the model; raw events never do
-    assert "150.00" in seen(model) and "SI-1" not in seen(model)
+    assert metric_value(model) == "150.00" and "SI-1" not in seen(model)
     assert out and out[-1]["type"] != "RUN_ERROR"
 
 
@@ -536,9 +543,13 @@ def test_chat_leg_matches_the_simulated_month_net_sales(w):
     approve_held(w.report, port)
     sim = port.report_totals(T, dict(sa.CALLER), sa.PERIOD)["sales_net"]["SAR"]
     events = sim_events(port)
-    assert sum(float(e["data"]["total"]) for e in events) == float(sim)   # the feed is built from the simulated invoices
+    assert sum(Decimal(e["data"]["total"]) for e in events) == Decimal(sim)   # the feed is built from the simulated invoices
     model, out = chat_turn(w, ("owner",), events=events)
-    assert sim in seen(model) and out[-1]["type"] == "RUN_FINISHED"
+    assert metric_value(model) == sim and out[-1]["type"] == "RUN_FINISHED"
+    # the chat must read the events it is given, not the literal CHAT_EVENTS (which also total 150.00 and would hide that):
+    doubled = [dict(e, data=dict(e["data"], total=minor_to_str(2 * int(Decimal(e["data"]["total"]) * 100), "SAR"))) for e in events]
+    model2, out2 = chat_turn(w, ("owner",), events=doubled)
+    assert metric_value(model2) == str(Decimal(sim) * 2) and out2[-1]["type"] == "RUN_FINISHED"
 
 
 def test_chat_leg_a_role_without_the_metric_never_gets_a_value(w):
@@ -556,4 +567,4 @@ def test_chat_leg_another_tenants_principal_never_sees_this_tenants_sale(w):
     assert "150.00" not in seen(model) and "SI-1" not in seen(model)
     # the positive result: the other tenant's own total is 0.00. The event_loader filters by tenant; tool wiring is not
     # per tenant in this rehearsal (one Blueprint serves the call), so tenant isolation of the data comes from that loader.
-    assert "0.00" in seen(model) and out[-1]["type"] == "RUN_FINISHED"
+    assert metric_value(model) == "0.00" and out[-1]["type"] == "RUN_FINISHED"   # the tool result itself, not a substring of the request

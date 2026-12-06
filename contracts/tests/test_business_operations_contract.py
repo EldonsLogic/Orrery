@@ -24,7 +24,28 @@ from jsonschema import Draft202012Validator
 C = Path(__file__).resolve().parent.parent
 SCHEMA = json.loads((C / "business-operations.schema.json").read_text(encoding="utf-8"))
 DOC = (C / "business-operations.md").read_text(encoding="utf-8")
-VECTORS = json.loads((C / "business-operations-conformance.json").read_text(encoding="utf-8"))
+
+
+class _Token(float):
+    """A JSON number with a fraction or exponent, read as a float but keeping its token (section 4.2)."""
+    def __new__(cls, text):
+        obj = super().__new__(cls, text)
+        obj.text = text
+        return obj
+
+
+def _no_duplicate_names(pairs):
+    names = [k for k, _ in pairs]
+    if len(names) != len(set(names)):
+        raise ValueError("duplicate member name")
+    return dict(pairs)
+
+
+def _load(text):
+    return json.loads(text, object_pairs_hook=_no_duplicate_names, parse_float=_Token)
+
+
+VECTORS = _load((C / "business-operations-conformance.json").read_text(encoding="utf-8"))
 V = Draft202012Validator(SCHEMA)
 REQUEST = Draft202012Validator({"$schema": SCHEMA["$schema"], "$defs": SCHEMA["$defs"], "$ref": "#/$defs/request"})
 RESPONSE = Draft202012Validator({"$schema": SCHEMA["$schema"], "$defs": SCHEMA["$defs"], "$ref": "#/$defs/response"})
@@ -492,6 +513,10 @@ class TenantEngine:
             return all(TenantEngine._exact_numbers(v) for v in node)
         if isinstance(node, bool) or node is None or isinstance(node, str):
             return True
+        if isinstance(node, _Token):
+            # the exact decimal value of the token, read before any binary conversion
+            value = Decimal(node.text)
+            return value == value.to_integral_value() and abs(value) < 2 ** 53
         if isinstance(node, float):
             return node.is_integer() and abs(node) < 2 ** 53
         return abs(node) < 2 ** 53
@@ -705,6 +730,7 @@ def test_schema_refuses_separators_in_text_and_raw_principal_ids():
     text = re.compile(SCHEMA["$defs"]["externalText"]["not"]["pattern"])
     assert text.search("a\u2028b") and text.search("a\u2029b"), "U+2028 and U+2029 split lines in logs (section 5)"
     assert not text.search("Transfer ref 49 تحويل")
+    assert all(text.search("a" + chr(cp) + "b") for cp in range(0x2060, 0x2070)), "U+2060 to U+206F, U+2065 (unassigned) included"
     who = SCHEMA["$defs"]["context"]["properties"]["caller"]["properties"]["onBehalfOf"]["properties"]
     for name in ("id", "supportGrantId"):
         pat = re.compile(who[name]["pattern"])
@@ -803,3 +829,13 @@ def test_engine_refuses_the_whole_tag_block():
     for cp in (0xE0000, 0xE0001, 0xE0010, 0xE0041, 0xE007F):
         assert TenantEngine._bad_text({"lines": [{"description": "ref " + chr(cp)}]}) == "/lines/0/description", hex(cp)
     assert TenantEngine._bad_text({"lines": [{"description": "Transfer ref 49 تحويل"}]}) is None
+
+
+def test_loader_refuses_a_duplicate_member_name_and_keeps_the_number_token():
+    """Section 4.2: a request or stored draft with a duplicate member name is refused; the integer check reads the
+    number token's exact decimal value, so 100.00000000000000001 is not an integer even though it parses to 100.0."""
+    with pytest.raises(ValueError):
+        _load('{"units": 1, "units": 2}')
+    assert not TenantEngine._exact_numbers(_load('{"units": 100.00000000000000001}'))
+    assert TenantEngine._exact_numbers(_load('{"units": 100.0}')) and TenantEngine._exact_numbers(_load('{"units": 9007199254740991}'))
+    assert not TenantEngine._exact_numbers(_load('{"units": -9007199254740992}'))

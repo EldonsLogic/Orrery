@@ -47,7 +47,10 @@
       {"invoiceRef": "INV-4", "draft": {"partyRef": "PARTY-3", "currency": "SAR", "total": "1150.00", "qty": 100.0, "ملاحظة": "x", "😀": "y", "ａ": "z"}},
       {"invoiceRef": "INV-5", "draft": {"partyRef": "PARTY-5", "currency": "SAR", "total": 100.1}},
       {"invoiceRef": "INV-6", "draft": {"partyRef": "PARTY-6", "currency": "SAR", "units": 9007199254740992}},
-      {"invoiceRef": "INV-7", "draft": {"partyRef": "PARTY-7", "currency": "SAR", "total": "100.10", "lines": 3}}
+      {"invoiceRef": "INV-7", "draft": {"partyRef": "PARTY-7", "currency": "SAR", "total": "100.10", "lines": 3}},
+      {"invoiceRef": "INV-8", "draft": {"partyRef": "PARTY-8", "currency": "SAR", "units": 9007199254740991}},
+      {"invoiceRef": "INV-9", "draft": {"partyRef": "PARTY-9", "currency": "SAR", "units": -9007199254740992}},
+      {"invoiceRef": "INV-10", "draft": {"partyRef": "PARTY-10", "currency": "SAR", "units": 100.00000000000000001}}
     ],
     "supportGrants": [
       {"grantId": "grant-fixture-1", "status": "active", "covers": ["get_outcome"]},
@@ -62,7 +65,10 @@
       {"approvalId": "APR-INV-9", "subjectRef": "INV-9", "digest": "sha256:acd963689e46aee896db4d6f6ec22de55999e1374653af0e0d50e7fae7500d5d", "status": "approved"},
       {"approvalId": "APR-INV-5", "subjectRef": "INV-5", "digest": "sha256:8f94886b937b870a84c82fe20a371ae55477eebca248b53c26582eebe5895094", "status": "approved"},
       {"approvalId": "APR-INV-6", "subjectRef": "INV-6", "digest": "sha256:fae3772c86454256a49216af99a9da6b7ffd0144eda151ed39a4a78d7727fa91", "status": "approved"},
-      {"approvalId": "APR-INV-7", "subjectRef": "INV-7", "digest": "sha256:393c74a480a3a50122ae55bccd131c38654c0248cbe58f638116ac03f90b5114", "status": "approved"}
+      {"approvalId": "APR-INV-7", "subjectRef": "INV-7", "digest": "sha256:393c74a480a3a50122ae55bccd131c38654c0248cbe58f638116ac03f90b5114", "status": "approved"},
+      {"approvalId": "APR-INV-8", "subjectRef": "INV-8", "digest": "sha256:ca5d84948290518109234781a03b882f6a5fced5b829d041f3dbf16bec618513", "status": "approved"},
+      {"approvalId": "APR-INV-9", "subjectRef": "INV-9", "digest": "sha256:b13b48b0fc73bef78e714b4cf0918c248bed2998f68d3dc692732f50c6775e67", "status": "approved"},
+      {"approvalId": "APR-INV-10", "subjectRef": "INV-10", "digest": "sha256:90c8f96e9525ce0f60ffd594eb53f1dfb1fb3fd16ad8dcb472cc7f151bccee1f", "status": "approved"}
     ]
   },
   "otherTenants": {
@@ -1728,6 +1734,24 @@
           "as": "user",
           "input": {"idempotencyKey": "01JQW000470000000000000000", "invoiceRef": "INV-7", "approvalId": "APR-INV-7", "expectedDigest": "sha256:393c74a480a3a50122ae55bccd131c38654c0248cbe58f638116ac03f90b5114"},
           "expect": {"ok": true, "replayed": false, "result": {"status": "completed"}}
+        },
+        {
+          "op": "submit_approved_invoice",
+          "as": "user",
+          "input": {"idempotencyKey": "01JQW000480000000000000000", "invoiceRef": "INV-8", "approvalId": "APR-INV-8", "expectedDigest": "sha256:ca5d84948290518109234781a03b882f6a5fced5b829d041f3dbf16bec618513"},
+          "expect": {"ok": true, "replayed": false, "result": {"status": "completed"}}
+        },
+        {
+          "op": "submit_approved_invoice",
+          "as": "user",
+          "input": {"idempotencyKey": "01JQW000490000000000000000", "invoiceRef": "INV-9", "approvalId": "APR-INV-9", "expectedDigest": "sha256:b13b48b0fc73bef78e714b4cf0918c248bed2998f68d3dc692732f50c6775e67"},
+          "expect": {"ok": false, "error": {"code": "approval_required", "retryable": false}}
+        },
+        {
+          "op": "submit_approved_invoice",
+          "as": "user",
+          "input": {"idempotencyKey": "01JQW000500000000000000000", "invoiceRef": "INV-10", "approvalId": "APR-INV-10", "expectedDigest": "sha256:90c8f96e9525ce0f60ffd594eb53f1dfb1fb3fd16ad8dcb472cc7f151bccee1f"},
+          "expect": {"ok": false, "error": {"code": "approval_required", "retryable": false}}
         }
       ]
     },
@@ -1773,6 +1797,12 @@
       "id": "BO-C-049",
       "title": "Untrusted bank text with a line or paragraph separator or a Unicode tag character is refused",
       "steps": [
+        {
+          "op": "import_bank_statement",
+          "as": "bank",
+          "input": {"idempotencyKey": "01JQX000080000000000000000", "bankAccountRef": "BANK-1", "statementRef": "STMT-49", "fileDigest": "sha256:ae20f1717de530a7a807e9b05ae256443a65680042d1d93fc435218860377a5b", "lines": [{"lineRef": "1", "bankTransactionId": "T-49", "bookingDate": "2026-12-01", "amount": "5.00", "currency": "SAR", "description": "Transfer\uDB40\uDC00"}]},
+          "expect": {"ok": false, "error": {"code": "invalid_request", "retryable": false, "params": {"field": "/lines/0/description"}}}
+        },
         {
           "op": "import_bank_statement",
           "as": "bank",

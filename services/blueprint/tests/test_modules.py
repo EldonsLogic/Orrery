@@ -977,9 +977,24 @@ def test_product_block_refuses_a_field_any_role_hides():
 
 
 def _readers(bp, *role_ids):
-    """Give each named role read access to the item entity (the example's own roles keep theirs)."""
+    """Give each named role read access to the item entity (the example's own roles keep theirs). Each new role is a
+    copy of an example role, so it passes the schema (labels, function, scope, homeView, provenance)."""
     for rid in role_ids:
-        bp["roles"].append({"id": rid, "name": {"en": rid, "ar": rid}, "permissions": [{"entity": "item", "actions": ["read"]}]})
+        role = copy.deepcopy(bp["roles"][0])
+        role.update(id=rid, permissions=[{"entity": "item", "actions": ["read"]}])
+        bp["roles"].append(role)
+
+
+def _schema_clean(bp):
+    """codes() keeps only module codes, so a schema error would pass unseen; the fixtures here must be valid."""
+    assert "BP-SCHEMA-001" not in validate(bp).codes()
+
+
+def test_readers_fixture_is_schema_valid():
+    """#412 Opus Low: the reader roles pass the schema, so the positive cases below do not rest on an invalid Blueprint."""
+    bp = example()
+    _readers(bp, "viewer")
+    _schema_clean(bp)
 
 
 def test_product_block_refuses_a_field_restricted_by_visible_to_roles():
@@ -1013,6 +1028,7 @@ def test_product_block_allows_visible_to_roles_that_covers_every_reader_or_is_em
     readers = [r["id"] for r in bp["roles"] if any(p.get("entity") == "item" and "read" in p.get("actions", []) for p in r.get("permissions", []))]
     _add_product_field(bp, {**field("shown", "money"), "visibleToRoles": readers})
     _add_product_field(bp, {**field("also_shown", "text"), "visibleToRoles": []})
+    _schema_clean(bp)
     assert codes(bp) == set()
 
 

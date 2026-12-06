@@ -827,3 +827,10 @@ def test_n3_early_status_is_parked_and_its_dedup_key_committed_only_on_apply():
     assert "parked" in RULES and "dedup key is committed in the same transaction that applies the status" in RULES
     sec = DOC.split("## 7.", 1)[1]
     assert "parked" in sec and "never committed while the status is only parked" in sec
+
+
+def test_n1_adr_names_the_send_worker_not_platform_code_as_the_credential_checker():
+    adr = (C.parent / "docs/decisions/ADR-0078-messaging-and-sms-connector.md").read_text(encoding="utf-8")
+    item = [l for l in adr.splitlines() if l.startswith("7. **Two secrets")][0]
+    assert "Platform code also reads the provider account" not in item
+    assert "The send worker (the only reader of `tokenRef`) also reads the provider account" in item

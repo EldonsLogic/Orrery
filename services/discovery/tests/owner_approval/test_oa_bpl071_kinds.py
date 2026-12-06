@@ -14,7 +14,7 @@ from quote import default_price_book, generate_quote
 
 from support import BP, NOW, T, Claims, approve, build
 
-STATUTORY = ("vat", "payroll", "wps")
+STATUTORY = ("vat", "payroll", "wps", "compliance")
 STATUSES = ("covered", "partial", "uncovered", "not_analysed")
 
 
@@ -122,9 +122,37 @@ def test_the_port_reports_blocks_production_for_the_go_live_gate():
     assert _verify(svc, w)["blocksProduction"] is True
 
 
-def test_the_port_reports_not_blocking_when_every_item_is_covered():
-    svc, w = world_with([r("vat", "vat.sa", "covered"), r("wps", "wps.sa", "covered")])
+def eligible_world(env="production", eligible=True, reqs=None):
+    reqs = reqs or [r("vat", "vat.sa", "covered"), r("wps", "wps.sa", "covered")]
+    for x in reqs:
+        if x["match"]:
+            x["match"]["production_eligible"] = eligible
+    svc, w = world_with(reqs)
+    w.gap["environment"] = env
+    w.quote = generate_quote(w.bp, w.gap, default_price_book(), now=datetime.fromtimestamp(w.t, timezone.utc))
+    return svc, w
+
+
+def test_the_port_reports_not_blocking_when_every_item_is_covered_and_eligible_in_production():
+    svc, w = eligible_world()
+    assert w.quote["production_eligible"] is True
     assert _verify(svc, w)["blocksProduction"] is False
+
+
+@pytest.mark.parametrize("env,eligible", (("sandbox", True), ("production", False), ("sandbox", False)))
+def test_the_port_blocks_production_when_the_quote_is_not_production_eligible(env, eligible):
+    """PR #505 finding 4 (Eldon: Recommended option, 2026-12-06): a covered statutory row over a component that is not
+    production eligible (or a gap report made for the sandbox) never reaches live: the port reports blocksProduction and
+    the build state machine's go-live refuses (machine.py `_owner_approval`, the single enforcement point)."""
+    svc, w = eligible_world(env, eligible)
+    assert w.quote["blocks_production"] is False and w.quote["production_eligible"] is False
+    assert _verify(svc, w)["blocksProduction"] is True
+
+
+def test_the_port_blocks_production_when_the_quote_does_not_check_out():
+    svc, w = eligible_world()
+    w.quote = {**w.quote, "totals": {}}   # digest no longer matches: the quote is unreadable, fail closed
+    assert _verify(svc, w)["blocksProduction"] is True
 
 
 def test_the_port_fails_closed_when_the_gap_report_cannot_be_read():
@@ -148,9 +176,8 @@ def test_the_port_names_the_uncovered_and_not_analysed_items_in_order():
     assert v["blocksProduction"] is True and v["uncoveredItems"] == ["vat:vat.sa", "payroll:payroll.unmapped"]
 
 
-def test_the_port_names_no_item_when_every_item_is_covered_or_partial():
-    partial = {**r("wps", "wps.sa", "partial"), "match": {"component": "ksa.wps", "version": "1.0.0"}}
-    svc, w = world_with([r("vat", "vat.sa", "covered"), partial])
+def test_the_port_names_no_item_when_every_item_is_covered_or_partial_non_statutory():
+    svc, w = eligible_world(reqs=[r("vat", "vat.sa", "covered"), r("entity", "customer", "covered") | {"status": "partial"}])
     v = _verify(svc, w)
     assert v["blocksProduction"] is False and v["uncoveredItems"] == []
 
@@ -158,5 +185,101 @@ def test_the_port_names_no_item_when_every_item_is_covered_or_partial():
 def test_the_port_names_no_item_when_the_gap_report_cannot_be_read():
     svc, w = world_with([r("vat", "vat.sa", "uncovered")])
     w.gap = {"schema": "1", "requirements": "broken"}
+    v = _verify(svc, w)
+    assert v["blocksProduction"] is True and v["uncoveredItems"] == []      # the machine refuses with BS-006
+
+
+@pytest.mark.parametrize("kind", STATUTORY)
+def test_partial_statutory_coverage_blocks_production_on_the_owner_screen(kind):
+    """PR #505 finding 3: partial vat, payroll or wps blocks production (fail closed); the summary flag stays as DSC-020 sets it."""
+    g = statutory_gap(build()[1].bp, [r(kind, f"{kind}.sa", "partial")])
+    assert g["summary"]["blocks_production"] is False
+    assert gaps_section(g)["blocksProduction"] is True
+
+
+def test_partial_non_statutory_coverage_does_not_block_on_the_owner_screen():
+    g = statutory_gap(build()[1].bp, [r("entity", "customer", "partial")])
+    assert gaps_section(g)["blocksProduction"] is False
+
+
+@pytest.mark.parametrize("env,eligible", (("sandbox", True), ("production", False)))
+def test_a_quote_that_claims_production_eligibility_the_gap_report_does_not_support_is_refused(env, eligible):
+    """Review of the PR #505 delta: the quote's own `production_eligible` is re-derived from the gap report (environment
+    and every match), never trusted. A flipped flag with a recomputed digest is refused (OA-012) and blocks the owner."""
+    from test_owner_approval import _redigest
+    svc, w = eligible_world(env, eligible)
+    q = copy.deepcopy(w.quote)
+    assert q["production_eligible"] is False
+    q["production_eligible"] = True
+    w.quote = _redigest(q)
+    with pytest.raises(OwnerApprovalError) as e:
+        check_quote(w.quote, w.bp, w.gap, BP, datetime.fromtimestamp(NOW, timezone.utc))
+    assert e.value.code == "OA-012"
+    assert _verify(svc, w)["blocksProduction"] is True
+
+
+def test_a_partial_statutory_row_blocks_production_at_the_port_even_when_everything_else_is_eligible():
+    partial = r("vat", "vat.sa", "covered") | {"status": "partial"}
+    svc, w = eligible_world(reqs=[partial, r("wps", "wps.sa", "covered")])
+    assert w.quote["production_eligible"] is False and w.quote["blocks_production"] is True
+    assert _verify(svc, w)["blocksProduction"] is True
+
+
+def test_a_partial_non_statutory_row_on_an_ineligible_component_cannot_be_claimed_eligible():
+    """Review of #505 commit 80743b19 (D3): `production_eligible` treats a partial row like a covered one."""
+    from test_owner_approval import _redigest
+    partial = r("entity", "customer", "covered") | {"status": "partial"}
+    partial["match"] = {"component": "ksa.customer", "version": "1.0.0"}
+    svc, w = eligible_world(reqs=[partial, r("wps", "wps.sa", "covered")])
+    assert w.quote["production_eligible"] is True
+    next(x for x in w.gap["requirements"] if x["kind"] == "entity")["match"]["production_eligible"] = False
+    w.quote = generate_quote(w.bp, w.gap, default_price_book(), now=datetime.fromtimestamp(w.t, timezone.utc))
+    q = copy.deepcopy(w.quote)
+    assert q["production_eligible"] is False
+    q["production_eligible"] = True
+    w.quote = _redigest(q)
+    with pytest.raises(OwnerApprovalError) as e:
+        check_quote(w.quote, w.bp, w.gap, BP, datetime.fromtimestamp(NOW, timezone.utc))
+    assert e.value.code == "OA-012"
+    assert _verify(svc, w)["blocksProduction"] is True
+
+
+@pytest.mark.parametrize("env,eligible", (("sandbox", True), ("production", False)))
+def test_the_owner_is_told_before_approval_when_the_quote_is_not_production_eligible(env, eligible):
+    """Review of #505 commit 80743b19 (D1): go-live refuses for these reasons, so the cost section says so first."""
+    from owner_approval.sections import cost_section
+    _, w = eligible_world(env, eligible)
+    assert w.quote["production_eligible"] is False
+    sec = cost_section(w.quote, "current")
+    assert "oa.cost.not_production_eligible" in sec["notes"]
+    assert labels("en")["oa.cost.not_production_eligible"] and labels("ar")["oa.cost.not_production_eligible"]
+
+
+def test_a_production_eligible_quote_carries_no_such_note():
+    from owner_approval.sections import cost_section
+    _, w = eligible_world()
+    assert "oa.cost.not_production_eligible" not in cost_section(w.quote, "current")["notes"]
+
+
+def test_the_block_labels_say_partly_covered_in_both_languages():
+    assert "partly" in labels("en")["oa.gaps.blocks_production"]
+    assert "جزئيً" in labels("ar")["oa.gaps.blocks_production"]
+
+
+@pytest.mark.parametrize("kind", ("vat", "payroll", "wps"))
+def test_the_port_names_a_partial_statutory_item(kind):
+    """BPL-074 on top of #505: a partial statutory row blocks production, so go-live names it (BS-018)."""
+    svc, w = eligible_world(reqs=[r(kind, f"{kind}.sa", "covered") | {"status": "partial"}])
+    v = _verify(svc, w)
+    assert v["blocksProduction"] is True and v["uncoveredItems"] == [f"{kind}:{kind}.sa"]
+
+
+def test_the_port_does_not_name_a_partial_non_statutory_item():
+    svc, w = eligible_world(reqs=[r("entity", "customer", "covered") | {"status": "partial"}, r("wps", "wps.sa", "covered")])
+    assert _verify(svc, w)["uncoveredItems"] == []
+
+
+def test_the_port_names_no_item_when_only_the_quote_is_not_production_eligible():
+    svc, w = eligible_world("sandbox", True)
     v = _verify(svc, w)
     assert v["blocksProduction"] is True and v["uncoveredItems"] == []      # the machine refuses with BS-006

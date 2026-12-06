@@ -309,6 +309,12 @@ class Session:
                 "canRollback": self.last_applied is not None and self.last_applied.get("inverse") is not None
                                and not self.last_applied["risk"].get("irreversibleSteps")}
 
+    def _require_sandbox_site(self) -> None:
+        """Ask the adapter what the bound site is, not what this module assumes: self-made approvals (Q-79) are granted
+        only on a site the adapter reports as 'sandbox'. A missing or any other class is refused (fail closed)."""
+        if self._call("site_status", {}, "/site").get("siteClass") != "sandbox":
+            raise StudioError(403, "STUDIO-APPROVAL-SANDBOX-ONLY", "/site")
+
     @staticmethod
     def _outcome(res: dict) -> dict:
         steps = res.get("steps", [])
@@ -347,6 +353,7 @@ class Session:
                                               "countryPack": self.blueprint["compliance"]["countryPack"]["id"],
                                               "siteClass": ENVIRONMENT, "blueprintId": art["blueprint"]["id"]}, "/site")
                 self.provisioned = True
+            self._require_sandbox_site()
             before = self._export()["exportHash"]
             preview = self._call("preview", {"artifact": art}, "/artifact")
             if preview["verdict"] == "rejected" and self.engine.kind == "plugged":
@@ -381,6 +388,7 @@ class Session:
         with self._lock:
             if self.last_applied is None:
                 raise StudioError(409, "STUDIO-ROLLBACK-NOTHING-APPLIED", "/")
+            self._require_sandbox_site()
             before = self._export()["exportHash"]
             approvals = {"rollbackApproved": tk.ulid()}
             inverse = self.last_applied.get("inverse")

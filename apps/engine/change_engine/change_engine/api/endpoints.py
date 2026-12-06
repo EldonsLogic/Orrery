@@ -1706,9 +1706,19 @@ class FrappeDeploymentAdapter:
     def persist_final_outcome_and_audit(
         self, deployment_id: str, outcome_record: Dict[str, Any]
     ) -> None:
+        self._persist_outcome(deployment_id, outcome_record, guarded=False)
+
+    def persist_guarded_outcome(self, deployment_id: str, outcome_record: Dict[str, Any]) -> None:
+        """``persist_final_outcome_and_audit`` for the revert's hold and final outcome: sent and committed only while
+        the session still holds every advisory lock it took, like the other guarded writes (CE-SEC-016)."""
+        self._persist_outcome(deployment_id, outcome_record, guarded=True)
+
+    def _persist_outcome(self, deployment_id: str, outcome_record: Dict[str, Any], guarded: bool) -> None:
         if self.simulate_finalize_error:
             raise RuntimeError("Final audit persistence simulated failure")
         self._require_usable_session()
+        if guarded:
+            self._require_locks_held()
         _require_main_row_id(deployment_id)
 
         outcome = outcome_record.get("outcome", {})
@@ -1722,6 +1732,8 @@ class FrappeDeploymentAdapter:
                 SET status = %s, outcome_json = %s, updated_at = NOW(6)
                 WHERE deployment_id = %s AND {_MAIN_ROWS_ONLY}
             """, (status, outcome_json, deployment_id))
+            if guarded:
+                self._require_locks_held()
             self._commit_durable()
         else:
             if deployment_id in self.audit_journal:
@@ -1937,23 +1949,23 @@ class FrappeDeploymentAdapter:
     def delete_property_setter(
         self, doctype: str, fieldname: Optional[str], property_name: str
     ) -> None:
+        # Guarded like the other non-DDL writes, and a failed delete raises: it is never reported as done (CE-SEC-016).
+        self._require_guarded_write()
         if self.in_memory:
             self.property_setters.pop((doctype, fieldname, property_name), None)
         else:
-            try:
-                if fieldname:
-                    self._frappe.db.sql(
-                        "DELETE FROM `tabProperty Setter` WHERE doc_type = %s AND field_name = %s AND property = %s",
-                        (doctype, fieldname, property_name),
-                    )
-                else:
-                    self._frappe.db.sql(
-                        "DELETE FROM `tabProperty Setter` WHERE doc_type = %s AND (field_name IS NULL OR field_name = '') AND property = %s",
-                        (doctype, property_name),
-                    )
-                self._commit_durable()
-            except Exception:
-                pass
+            if fieldname:
+                self._frappe.db.sql(
+                    "DELETE FROM `tabProperty Setter` WHERE doc_type = %s AND field_name = %s AND property = %s",
+                    (doctype, fieldname, property_name),
+                )
+            else:
+                self._frappe.db.sql(
+                    "DELETE FROM `tabProperty Setter` WHERE doc_type = %s AND (field_name IS NULL OR field_name = '') AND property = %s",
+                    (doctype, property_name),
+                )
+            self._require_guarded_write()
+            self._commit_durable()
 
     def get_deployment_record(self, deployment_id: str) -> Optional[Dict[str, Any]]:
         """The main deployment row, or ``None`` when it does not exist (also for any id inside the evidence
@@ -2151,12 +2163,14 @@ class FrappeDeploymentAdapter:
                 self._commit_durable()
 
     def set_report_disabled(self, report_name: str, disabled: int = 1) -> None:
+        self._require_guarded_write()
         if self.in_memory:
             if report_name in self.reports:
                 self.reports[report_name]["disabled"] = disabled
         else:
             if hasattr(self._frappe, "db") and hasattr(self._frappe.db, "set_value"):
                 self._frappe.db.set_value("Report", report_name, "disabled", disabled)
+                self._require_guarded_write()
                 self._commit_durable()
 
     def get_document(self, doctype: str, name: str) -> Optional[Dict[str, Any]]:
@@ -2172,6 +2186,7 @@ class FrappeDeploymentAdapter:
         return None
 
     def set_document(self, doctype: str, name: str, doc_data: Dict[str, Any]) -> None:
+        self._require_guarded_write()
         if self.in_memory:
             self.documents[(doctype, name)] = dict(doc_data)
         else:
@@ -2185,6 +2200,7 @@ class FrappeDeploymentAdapter:
                     doc_dict["doctype"] = doctype
                     doc = self._frappe.get_doc(doc_dict)
                     doc.insert(ignore_permissions=True)
+                self._require_guarded_write()
                 self._commit_durable()
 
 
@@ -3118,8 +3134,15 @@ def revert_configuration_change(
             db=db,
             **forward_kwargs,
         )
-    except (DurableEvidenceError, InvalidDeploymentIdError) as exc:
-        # The audit store could not be read (or the id is unusable): "unavailable", never "not found".
+    except Exception as exc:
+        # The audit store could not be read (or the id is unusable): "unavailable", never "not found". The engine
+        # answers every failure after its first write itself, so whatever reaches here ran before any write; any
+        # other error is answered the same way, never with its own text (CE-SEC-016). A permission refusal the caller
+        # asked to get raised (``raise_on_unauthorized``) stays raised.
+        frappe_permission_error = getattr(frappe, "PermissionError", None) if frappe else None
+        if isinstance(exc, PermissionError) or (
+                isinstance(frappe_permission_error, type) and isinstance(exc, frappe_permission_error)):
+            raise
         logger.error("rollback lookup failed for %s", deployment_id, exc_info=exc)
         return {
             "deployment_id": deployment_id if isinstance(deployment_id, str) and "#" not in deployment_id else None,

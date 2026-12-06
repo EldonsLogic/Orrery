@@ -25,6 +25,7 @@ from .schema_reconciler import (
     blocked_response,
     engine_refusal,
     release_scoped_locks,
+    settle_apply,
 )
 
 logger = logging.getLogger(__name__)
@@ -35,6 +36,39 @@ AUTHORIZED_ROLLBACK_ROLES: Set[str] = {
     "Operations Director",
     "Sales Manager",
 }
+
+
+# Only a deployment that took effect can be reverted. A FAILED_CLEAN, REJECTED or unknown one changed nothing, and its
+# "revert" would undo what was there before it (for a property setter: delete the live one), so it is refused (CE-SEC-016).
+REVERTIBLE_STATUSES = frozenset({"APPLIED"})
+
+# What the revert reads from the record, kept in its hold so the held row still says what it was (CE-SEC-016).
+_REVERT_CONTEXT_KEYS = ("deployment_type", "fieldname", "property_name", "property_type", "baseline_value",
+                        "baseline_snapshot", "report_name", "workflow_name")
+
+_HELD_REASONS = {
+    "revert_in_progress": "A revert of this deployment started and did not finish; it is held for recovery.",
+    "revert_failed": "The revert failed and its effect could not be ruled out; the deployment is held for recovery.",
+    "finalization_failed": "The revert ran but its outcome could not be recorded; the deployment is held for recovery.",
+    "session_discarded": "The database session was discarded during the revert; the deployment is held for recovery.",
+}
+
+HOLD_NOT_RECORDED: Dict[str, Any] = {
+    "status": "REJECTED",
+    "stage": "PREPARE",
+    "reason_code": "engine_unavailable",
+    "reason": "Fail-closed: the revert hold could not be recorded; nothing was reverted.",
+}
+
+
+def _revert_hold(record: Dict[str, Any], reason_code: str) -> Dict[str, Any]:
+    """The RECOVERY_REQUIRED outcome that holds a deployment whose revert started: fixed text and the record's own
+    revert inputs only, never an exception's text."""
+    prior = record.get("outcome") if isinstance(record.get("outcome"), dict) else {}
+    kept = {k: record[k] for k in _REVERT_CONTEXT_KEYS if record.get(k) is not None}
+    return {**prior, **kept, "status": "RECOVERY_REQUIRED", "success": False, "stage": "REVERT", "disposition": "REVERT_HELD",
+            "reason_code": reason_code, "reason": _HELD_REASONS[reason_code],
+            "held_from_status": record.get("status")}
 
 
 def _read_record(db: Any, deployment_id: str) -> Optional[Dict[str, Any]]:
@@ -159,6 +193,8 @@ def execute_rollback(
     # AGAIN under the lock (CE-SEC-011): the unlocked read above only finds which target to lock.
     lock_wait_seconds = int(kwargs.get("lock_wait_seconds", 5))
     held: List[str] = []
+    # "inspect" until the hold is committed, "revert" while the revert writes run, "finalize" for the final outcome.
+    progress = "inspect"
     try:
         locked = acquire_scoped_locks(db, held, site_id, doctype, None, lock_wait_seconds)
         if locked is not None:
@@ -204,7 +240,20 @@ def execute_rollback(
         finished = _already_finished(fresh, deployment_id, start_time)  # a concurrent revert finished first
         if finished is not None:
             return finished
-        record = fresh  # everything below acts on the record as seen under the lock
+        if fresh.get("status") not in REVERTIBLE_STATUSES:
+            return {
+                "deployment_id": deployment_id,
+                "status": "REJECTED",
+                "success": False,
+                "stage": "INSPECT",
+                "disposition": "DEPLOYMENT_NOT_REVERTIBLE",
+                "reason_code": "not_revertible",
+                "reason": "Only an applied deployment can be reverted; this one did not take effect.",
+                "doctype": doctype,
+                "execution_time_ms": round((time.perf_counter() - start_time) * 1000, 2),
+            }
+        # Everything below acts on the record as seen under the lock: a copy, because the hold rewrites the stored one.
+        record = dict(fresh)
 
         # Step 5: Classify deployment type (Report vs Workflow vs Property Setter vs Custom Field)
         is_report = (
@@ -227,6 +276,20 @@ def execute_rollback(
             or (isinstance(record.get("outcome"), dict) and record["outcome"].get("disposition") == "PROPERTY_SETTER_APPLIED")
             or (isinstance(record.get("baseline_snapshot"), dict) and "had_existing_property_setter" in record["baseline_snapshot"])
         )
+
+        # CE-SEC-016: the hold is committed BEFORE the first revert write, under the lock, like a deployment's
+        # intent. A revert that fails part way (also when a lost lock discards the session, and nothing more can be
+        # written) leaves it, so the deployment stays held; only a finished revert replaces it.
+        persist = getattr(db, "persist_guarded_outcome", None)
+        if not callable(persist):
+            return engine_refusal(HOLD_NOT_RECORDED, deployment_id, "ENGINE_UNAVAILABLE", start_time, doctype=doctype)
+        try:
+            persist(deployment_id, {"outcome": _revert_hold(record, "revert_in_progress")})
+        except Exception:
+            logger.exception("could not record the revert hold for %s", deployment_id)
+            settle_apply(db, failed=True)
+            return engine_refusal(HOLD_NOT_RECORDED, deployment_id, "ENGINE_UNAVAILABLE", start_time, doctype=doctype)
+        progress = "revert"
 
         if is_report:
             # --- REPORT BUILDER ROLLBACK FLOW (PRD-001, ADR-001 Rev 2.3 §10, ADR-006) ---
@@ -281,8 +344,8 @@ def execute_rollback(
             }
 
             # Marks audit status ROLLED_BACK
-            if hasattr(db, "persist_final_outcome_and_audit") and callable(getattr(db, "persist_final_outcome_and_audit", None)):
-                db.persist_final_outcome_and_audit(deployment_id, {"outcome": outcome})
+            progress = "finalize"
+            persist(deployment_id, {"outcome": outcome})
 
             return outcome
 
@@ -347,8 +410,8 @@ def execute_rollback(
             }
 
             # Marks audit status ROLLED_BACK
-            if hasattr(db, "persist_final_outcome_and_audit") and callable(getattr(db, "persist_final_outcome_and_audit", None)):
-                db.persist_final_outcome_and_audit(deployment_id, {"outcome": outcome})
+            progress = "finalize"
+            persist(deployment_id, {"outcome": outcome})
 
             return outcome
 
@@ -439,8 +502,8 @@ def execute_rollback(
             }
 
             # Marks audit status ROLLED_BACK
-            if hasattr(db, "persist_final_outcome_and_audit") and callable(getattr(db, "persist_final_outcome_and_audit", None)):
-                db.persist_final_outcome_and_audit(deployment_id, {"outcome": outcome})
+            progress = "finalize"
+            persist(deployment_id, {"outcome": outcome})
 
             return outcome
 
@@ -530,10 +593,37 @@ def execute_rollback(
             }
 
             # Marks audit status QUARANTINED
-            if hasattr(db, "persist_final_outcome_and_audit") and callable(getattr(db, "persist_final_outcome_and_audit", None)):
-                db.persist_final_outcome_and_audit(deployment_id, {"outcome": outcome})
+            progress = "finalize"
+            persist(deployment_id, {"outcome": outcome})
 
             return outcome
 
+    except Exception:
+        if progress == "inspect":
+            raise  # nothing was written: the caller answers the failed read (CE-SEC-011 shape)
+        # CE-SEC-016: the raw error stays in the log. Whatever the failed write left uncommitted is rolled back first,
+        # then the hold is updated with the reason when the session can still be relied on; when it cannot, the hold
+        # committed before the first write already holds the deployment.
+        logger.exception("revert of %s failed during %s", deployment_id, progress)
+        code = "finalization_failed" if progress == "finalize" else "revert_failed"
+        if not settle_apply(db, failed=True):
+            code = "session_discarded"
+        else:
+            try:
+                persist(deployment_id, {"outcome": _revert_hold(record, code)})
+            except Exception:
+                logger.exception("could not update the revert hold for %s", deployment_id)
+        return {
+            "deployment_id": deployment_id,
+            "status": "RECOVERY_REQUIRED",
+            "success": False,
+            "stage": "REVERT",
+            "disposition": "REVERT_HELD",
+            "reason_code": code,
+            "reason": _HELD_REASONS[code],
+            "doctype": doctype,
+            "fieldname": fieldname,
+            "execution_time_ms": round((time.perf_counter() - start_time) * 1000, 2),
+        }
     finally:
         release_scoped_locks(db, held)

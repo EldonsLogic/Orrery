@@ -521,6 +521,7 @@ def test_repo_pin_rule_is_separate_from_store_pin_approvals():
     expected = {
         "country-pack-pin-repo-accountant-approval.json": (["approval", "kind"], "const", "repo_draft"),
         "country-pack-pin-repo-republish.json": (["changeKind"], "enum", "republish"),
+        "country-pack-pin-repo-rollback.json": (["changeKind"], "enum", "rollback"),
         "country-pack-pin-repo-schedule-ref.json": (["approval"], "additionalProperties", "scheduleRef"),
         "country-pack-pin-store-repo-draft.json": (["approval", "kind"], "const", "accountant_boundary"),
     }

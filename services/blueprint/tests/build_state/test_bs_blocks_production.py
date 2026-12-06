@@ -62,6 +62,20 @@ def test_a_malformed_block_flag_fails_closed(bad):
 def test_a_missing_block_flag_fails_closed():
     w = World()
     w.create()
+    w.oa.drop = ("blocksProduction",)                   # the key is absent, not None (PR #505 review finding 6)
+    assert code(w.approve) == "BS-006" and w.state() == "draft"
+
+
+def test_a_missing_block_flag_refuses_go_live():
+    w = at_cutover()
+    w.oa.drop = ("blocksProduction",)
+    n = len(w.engine.calls)
+    assert code(w.live) == "BS-006" and w.state() == "simulated" and len(w.engine.calls) == n
+
+
+def test_a_null_block_flag_fails_closed():
+    w = World()
+    w.create()
     w.oa.patch = {"blocksProduction": None}
     assert code(w.approve) == "BS-006" and w.state() == "draft"
 

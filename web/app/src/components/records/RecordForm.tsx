@@ -172,7 +172,7 @@ export function RecordForm({ data, entityId, caller, recordId }: RecordFormProps
         <div className={styles.headText}>
           {model.recordId ? <p className={styles.eyebrow}>{model.title}</p> : null}
           <div className={styles.titleRow}>
-            <h1 className={styles.title}>{model.recordId ? model.recordId : t('titleNew', { entity: model.title })}</h1>
+            <h1 className={styles.title}>{model.recordId ? <bdi dir="ltr" className={styles.recordNumber}>{model.recordId}</bdi> : t('titleNew', { entity: model.title })}</h1>
             {model.stateLabel ? <StatusBadge label={model.stateLabel} tone={model.stateTone} /> : null}
           </div>
         </div>

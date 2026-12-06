@@ -1,6 +1,6 @@
 'use client';
 
-import { forwardRef, useState } from 'react';
+import { forwardRef, useEffect, useRef, useState } from 'react';
 import { useTranslations } from 'next-intl';
 import { Button, Icon, VisuallyHidden } from '../../ui';
 import { composerKeyAction } from '../../chat/text';
@@ -28,6 +28,14 @@ export const Composer = forwardRef<HTMLTextAreaElement, ComposerProps>(function 
   const tm = useTranslations('chat.mode');
   const [text, setText] = useState('');
   const phone = useMedia(PHONE_QUERY);
+  const area = useRef<HTMLTextAreaElement | null>(null);
+  // Browsers without CSS `field-sizing: content` (Firefox, older Safari) grow the box from its content instead (PR 373 review Low 2).
+  useEffect(() => {
+    const el = area.current;
+    if (!el || (typeof CSS !== 'undefined' && CSS.supports('field-sizing', 'content'))) return;
+    el.style.blockSize = 'auto';
+    el.style.blockSize = `${el.scrollHeight}px`;
+  }, [text]);
   const submit = () => {
     if (!running && onSend(text)) setText('');
   };
@@ -44,7 +52,11 @@ export const Composer = forwardRef<HTMLTextAreaElement, ComposerProps>(function 
           {t('label')}
         </label>
         <textarea
-          ref={ref}
+          ref={(el) => {
+            area.current = el;
+            if (typeof ref === 'function') ref(el);
+            else if (ref) ref.current = el;
+          }}
           id="chat-input"
           className={styles.textarea}
           dir="auto"

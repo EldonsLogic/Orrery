@@ -408,3 +408,14 @@
   line-height: var(--text-label-line);
   font-weight: var(--text-label-weight);
 }
+
+/* The pair table scrolls sideways inside its fold on a 375 px phone instead of widening the page (PR 376 review Low 2). */
+.pairsScroll {
+  overflow-x: auto;
+}
+
+@media (pointer: coarse) {
+  .foldSummary {
+    min-block-size: var(--touch-target);
+  }
+}

@@ -223,3 +223,39 @@ describe('review fixes (line-by-line)', () => {
     expect(followsStream({ innerHeight: 800, scrollY: 400, scrollHeight: 2000 })).toBe(false);
   });
 });
+
+describe('the product name in Arabic chat text (PR 373 review M1, ADR-0066)', () => {
+  const confirm = { confirmId: 'k1', tool: 'sales_order.update', risk: 'R2' as const, changes: [] };
+  const bdi = '<bdi>Seshna</bdi>';
+  it('isolates Seshna in the empty state, working label, activity title, clarify title and errors', () => {
+    expect(render('ar', <ChatScreen port={createFakePort(fixtureScript)} roles={['owner']} />)).toContain(bdi);
+    expect(render('ar', <Thinking label={<span>{'x'}</span>} />)).toContain('role="status"');
+    expect(render('ar', <ChatError code="unavailable" />)).toContain(bdi);
+    expect(render('ar', <ClarifyPrompt clarifyKey="generic" />)).toContain(bdi);
+    expect(render('ar', <ConfirmCard confirm={confirm} onAnswer={() => {}} onEdit={() => {}} />)).toContain(bdi);
+    const steps = [{ callId: 'c1', tool: 'sales_order.list', risk: 'R0' as const, outcome: 'running' as const }];
+    expect(render('ar', <ActivityList steps={steps} />)).toContain(bdi);
+  });
+  it('keeps the seven Arabic strings isolated in the message bundle', () => {
+    const c = messages.ar.chat;
+    for (const s of [c.empty.intro, c.stream.working, c.activity.title, c.confirm.intro, c.confirm.unknownAction, c.clarify.title, c.errors.unavailable]) {
+      expect(s).toContain('<brand>Seshna</brand>');
+    }
+  });
+});
+
+describe('touch targets and logical spacing (PR 373 review M2, Low 1)', () => {
+  it('widens the send button to the touch-target size on coarse pointers', () => {
+    expect(sheet).toMatch(/@media \(pointer: coarse\) \{\s*\.bar \.sendButton \{\s*inline-size: var\(--touch-target\)/);
+  });
+  it('sets the composer field padding with logical properties', () => {
+    expect(sheet).toMatch(/\.field \{[^}]*padding-block:[^}]*padding-inline:/);
+    expect(sheet).not.toMatch(/\.field \{[^}]*\n {2}padding: /);
+  });
+  it('bumps the tablet rail toggle and collapsed links on coarse pointers', () => {
+    const shell = readFileSync(join(__dirname, '../components/shell/Shell.module.css'), 'utf8');
+    const coarse = shell.slice(shell.lastIndexOf('@media (pointer: coarse)'));
+    expect(coarse).toMatch(/\.railToggle \{[^}]*inline-size: var\(--touch-target\)/);
+    expect(coarse).toMatch(/\.navLink \{[^}]*inline-size: var\(--touch-target\)/);
+  });
+});

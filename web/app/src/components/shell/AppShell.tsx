@@ -46,8 +46,17 @@ export function AppShell({ children, brand }: { children: ReactNode; brand?: Rea
         railToggle.current?.focus();
       }
     };
+    // A press outside the expanded tablet rail closes it too (PR 373 review Low 4); the drawer has its own scrim.
+    const onPointer = (e: PointerEvent) => {
+      if (drawer || !(e.target instanceof Node)) return;
+      if (!document.getElementById('app-nav')?.contains(e.target)) setRail(false);
+    };
     document.addEventListener('keydown', onKey);
-    return () => document.removeEventListener('keydown', onKey);
+    document.addEventListener('pointerdown', onPointer);
+    return () => {
+      document.removeEventListener('keydown', onKey);
+      document.removeEventListener('pointerdown', onPointer);
+    };
   }, [drawer, rail]);
 
   // Leaving a layout (rotate, resize) closes its drawer or rail so neither can reopen stale.

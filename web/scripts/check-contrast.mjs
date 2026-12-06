@@ -62,6 +62,12 @@ for (const [bn, backdrop] of [['white', '#ffffff'], ['black', '#000000']]) {
   add(`glass-muted/${bn}`, `muted text (nav heading, footer label, language) on glass over a ${bn} backdrop`, 'components/shell/Shell.module.css', 'color: var(--color-text-muted)', (c) => c['text-muted'], glass, N);
   add(`glass-placeholder/${bn}`, `Ask Seshna placeholder (muted) on glass over a ${bn} backdrop`, 'components/home/Home.module.css', 'var(--glass-fill)', (c) => c['text-muted'], glass, N);
   add(`glass-composer/${bn}`, `chat composer placeholder (muted) on glass over a ${bn} backdrop`, 'components/chat/Chat.module.css', 'var(--glass-fill)', (c) => c['text-muted'], glass, N);
+  // Side navigation sits on --glass-fill-tinted (the page band over the backdrop); the chat mode switch tints text 6% over the composer glass.
+  const band = (c) => mix(c.primary, 0.04, c.background);
+  const tinted = (c) => mix(band(c), glassAlpha, backdrop);
+  add(`glass-tinted-text/${bn}`, `text on tinted glass (side navigation) over a ${bn} backdrop`, 'components/shell/Shell.module.css', 'var(--glass-fill-tinted)', (c) => c.text, tinted, N);
+  add(`glass-tinted-muted/${bn}`, `muted text (nav heading, footer label) on tinted glass over a ${bn} backdrop`, 'components/shell/Shell.module.css', 'var(--glass-fill-tinted)', (c) => c['text-muted'], tinted, N);
+  add(`glass-modes-muted/${bn}`, `chat mode option (muted) on the 6% text tint over glass over a ${bn} backdrop`, 'components/chat/Chat.module.css', 'var(--color-text) 6%, transparent', (c) => c['text-muted'], (c) => mix(c.text, 0.06, glass(c)), N);
   add(`glass-icon/${bn}`, `muted icon (nav icon, chevron) on glass over a ${bn} backdrop`, 'components/shell/Shell.module.css', '.navIcon', (c) => c['text-muted'], glass, UI);
   add(`glass-on-primary-nav/${bn}`, `current nav link text on 14% primary tint over glass over a ${bn} backdrop`, 'components/shell/Shell.module.css', 'var(--color-primary) 14%', (c) => c.text, (c) => mix(c.primary, 0.14, glass(c)), N);
   // WCAG 2.2 SC 1.4.11: the current item's icon and its start-edge indicator are primary graphics on that same tint.

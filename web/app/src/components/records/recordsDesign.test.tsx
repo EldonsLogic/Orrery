@@ -60,6 +60,7 @@ describe('records list', () => {
     const none = render('en', <RecordList data={D} entityId="sales_order" caller={owner} initialQuery={{ search: 'zzz' }} />);
     expect(none).toContain('No records match');
     expect(none).toContain('Clear search and filters');
+    expect(none).not.toMatch(/0\D*of\D*0/); // PR 376 review Low 3: no "0 to 0 of 0" under an empty state
     expect(render('en', <RecordList data={{ ...D, rows: { ...D.rows, customer: [] } }} entityId="customer" caller={owner} />)).toContain('Nothing here yet');
   });
   it('has a loading skeleton that says what it is', () => {
@@ -146,10 +147,21 @@ describe('review fixes: copyable ids, encoded links, drops', () => {
     expect(list).toContain('SO-00001');
     expect(list).not.toContain('\u2011');
     const sheet = css('Records.module.css');
-    for (const cls of ['.rowLink', '.cardId', '.title']) {
+    for (const cls of ['.rowLink', '.cardId', '.recordNumber']) {
       const m = sheet.match(new RegExp(`(^|\\n)\\${cls}\\s*\\{[^}]*\\}`));
       expect(m?.[0], cls).toMatch(/white-space:\s*nowrap/);
     }
+    // PR 376 review M2: the heading itself wraps; only the record number inside it stays on one line.
+    expect(sheet.match(/(^|\n)\.title\s*\{[^}]*\}/)?.[0]).not.toMatch(/white-space/);
+    const form = render('en', <RecordForm data={D} entityId="sales_order" caller={owner} recordId="SO-00002" />);
+    expect(form).toMatch(/<bdi dir="ltr" class="[^"]*">SO-00002<\/bdi>/);
+  });
+  it('layers the sticky header above in-row links, with no container-query gap at 36rem (PR 376 review M1, Low 3)', () => {
+    expect(css('../../ui/Table.module.css')).toMatch(/thead \.cell \{[^}]*z-index: 2/);
+    const sheet = css('Records.module.css');
+    expect(sheet).not.toMatch(/35\.99rem/);
+    expect(sheet).toMatch(/@container \(width < 36rem\)/);
+    expect(sheet).toMatch(/\.stepItem \{\s*position: relative/);
   });
   it('encodes a linked value in the read-only form link', () => {
     const odd = { ...D, rows: { ...D.rows, sales_order: D.rows.sales_order!.map((r) => (r.id === 'SO-00002' ? { ...r, customer: 'a?b/c' } : r)) } };

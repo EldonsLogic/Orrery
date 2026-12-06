@@ -23,3 +23,6 @@ Unknown or approximate, if known.
 
 ## Next step
 Eldon or an agent picks the ready rows after PLT-036 (#468) and OPR-029 (#528) merge: SEC-032, OPR-032 to OPR-037; resolve the PLT-044 duplicate ID.
+
+## Addendum: DSC-030 and CMP-063
+- DSC-030 (refuse every default-ignorable code point in the business-operations contract, PR #513 delta item 7, Tier 3) and CMP-063 (PR #503 scheduler.py docstring line 12 wording, Tier 1). Checked: no row, PR or branch uses either ID or topic. Both owner eldon, Depends `-` with the start condition stated in the row text (the PRs are unmerged).

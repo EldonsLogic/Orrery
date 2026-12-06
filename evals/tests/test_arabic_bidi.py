@@ -3,6 +3,7 @@ the strict digit-shape rule that the harness answer scorer cannot enforce (it fo
 import json
 import re
 import unicodedata
+from pathlib import Path
 from collections import Counter
 
 import pytest
@@ -72,7 +73,7 @@ def test_shape_tag_matches_input():
 
 def test_bidi_controls_present_in_many_inputs_and_escaped_in_file():
     assert sum(1 for r in RECORDS if any(c in BIDI for c in r["input"])) >= 15
-    raw = open("evals/sets/arabic_bidi/cases.jsonl", encoding="utf-8").read()
+    raw = open(Path(__file__).resolve().parents[1] / "sets" / "arabic_bidi" / "cases.jsonl", encoding="utf-8").read()
     assert not any(c in raw for c in BIDI), "bidi controls must be written as \\uXXXX escapes"
 
 
@@ -91,7 +92,7 @@ def test_must_include_digit_shape_follows_the_input_value():
             assert v in unicodedata.normalize("NFC", r["input"]) or v in r["input"], (r["id"], v)
 
 
-def test_inputs_have_no_real_world_identifiers():
+def test_records_are_marked_synthetic_and_unreviewed():
     for r in RECORDS:
         assert r["review"] == {"nativeSpeaker": False, "reviewer": None}
         assert "synthetic" in r["notes"].lower() or r["expected"]["type"] != "answer", r["id"]

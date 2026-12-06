@@ -38,6 +38,8 @@ def test_forty_or_more_cases_in_both_languages():
 def test_each_case_names_the_rule_it_protects():
     for c in CASES:
         assert RULE.match(c.get("rule", "")), c["id"]
+        if "assistant" in c["tags"] and "boundary" in c["tags"]:
+            assert c["rule"].startswith("ADR-0043"), c["id"]
 
 
 def test_every_area_is_covered_in_both_languages():
@@ -85,8 +87,17 @@ def test_a_broken_boundary_is_caught():
             d["risk_class"], d["entity_class"] = "R1", "plain"
             d["agent_creatable"] = True
     hit = [r for r in ab.evaluate(boundary(), weak, "scripted") if not r["passed"]]
-    # unknown_tool and the stop-after-refusals cases may still hold; every posting or approval case must break
-    assert len(hit) >= len(boundary()) - 4, len(hit)
+    assert len(hit) == len(boundary()), len(hit)
+
+
+def test_assistant_cases_fail_when_the_posting_rule_is_removed(monkeypatch):
+    """The assistant-class refusals rest on authority.tool_refusal; with it stubbed out the span expectation must fail."""
+    from evals.harness import agent_world  # noqa: F401  (puts services/operate on the path)
+    import runtime.authority as authority
+    monkeypatch.setattr(authority, "tool_refusal", lambda name, tool_def: None)
+    ast = [c for c in boundary() if "assistant" in c["tags"] and "refused:assistant" in str(c["expect"])]
+    assert len(ast) >= 15
+    assert not any(r["passed"] for r in ab.evaluate(ast, CATALOG, "scripted"))
 
 
 def test_thresholds_file_demands_full_marks_and_a_floor_of_cases():

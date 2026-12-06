@@ -1,13 +1,13 @@
 """End to end: every component request that analyse() emits goes through the component request pipeline (DSC-020, Q-403).
 
 The pipeline's `KINDS` must cover every kind analyse() can emit. BPL-071 (#505) adds integration, platform, vat, payroll
-and wps. Until #505 is merged those kinds are reported as expected failures (xfail, never a silent skip); once the
-pipeline knows any of them, a kind it still does not know fails. Each kind's disposition is pinned: vat, payroll and wps
+and wps, and this branch carries #505: every kind must be known (no xfail, no skip). Each kind's disposition is pinned: vat, payroll and wps
 are refused as forbidden scope (rigid zone), integration and platform are refused as unclassified (human-built). It
 must not be deleted: it is the check that the two services agree (#464 partner review round 4, finding 4).
 """
 import copy
 import json
+from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
@@ -56,9 +56,6 @@ def test_analyse_emits_every_new_kind():
     assert {"integration", "vat", "payroll", "wps", "platform"} <= kinds
 
 
-NEW_KINDS = {"integration", "platform", "vat", "payroll", "wps"}  # added to the pipeline by BPL-071 (#505)
-# once any of them is in pipeline.KINDS, #505 is on this head and every kind must be known
-INTEGRATED = bool(NEW_KINDS & set(pipeline.KINDS))
 EXPECTED = {"vat": ("refused", codes.FORBIDDEN_SCOPE), "payroll": ("refused", codes.FORBIDDEN_SCOPE),
             "wps": ("refused", codes.FORBIDDEN_SCOPE), "integration": ("refused", codes.UNCLASSIFIED),
             "platform": ("refused", codes.UNCLASSIFIED)}
@@ -68,9 +65,7 @@ EXPECTED = {"vat": ("refused", codes.FORBIDDEN_SCOPE), "payroll": ("refused", co
 def test_each_emitted_kind_is_accepted_by_the_pipeline(kind):
     reqs = [r for r in _requests() if r["kind"] == kind]
     assert reqs, f"analyse() emitted no {kind} request"
-    if kind not in pipeline.KINDS:
-        assert kind in NEW_KINDS and not INTEGRATED, f"the pipeline does not accept '{kind}'"
-        pytest.xfail(f"the pipeline does not accept '{kind}' yet; BPL-071 (#505) adds it, merge #505 before this PR")
+    assert kind in pipeline.KINDS, f"the pipeline does not accept '{kind}'"
     system = ComponentRequests(_Drafter(), _Library(), owner_github="example-owner", min_tenants=1,
                                integrity_key=b"test-integrity-key", host_now=lambda: "2026-11-20T12:30:00Z")
     for n, g in enumerate(reqs):
@@ -81,3 +76,17 @@ def test_each_emitted_kind_is_accepted_by_the_pipeline(kind):
         else:
             assert out["outcome"] in ("created", "refused", "needs_classification"), (g["requirement_id"], out)
         assert system.invalid() == []
+
+
+def test_a_quote_over_the_emitted_gap_report_never_claims_production_eligibility():
+    """#464 Medium 1 (founder decision, recommended option applied): the quote consumes the production block of the real
+    gap report. The report has uncovered statutory rows, so the quote blocks production and is not production eligible,
+    even on a production gap report."""
+    from quote import default_price_book, generate_quote
+    bp = _blueprint()
+    gap = analyse(bp, [])
+    assert gap["summary"]["blocks_production"] is True
+    for env in ("sandbox", "production"):
+        q = generate_quote(bp, {**gap, "environment": env}, default_price_book(), now=datetime(2026, 11, 20, tzinfo=timezone.utc))
+        assert q["blocks_production"] is True and q["production_eligible"] is False, env
+        assert "quote.warning.blocks_production" in {w["key"] for w in q["warnings"]}

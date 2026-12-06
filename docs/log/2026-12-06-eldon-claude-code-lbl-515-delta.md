@@ -3,7 +3,7 @@
 Date: 2026-12-06
 Author: eldon
 Tool and model: claude-code / sonnet
-Plan IDs: OPR-022
+Plan IDs: OPR-014
 
 ## Summary
 Closed the review findings from the line-by-line delta of PR #515 in ADR-0091 (still Proposed).

@@ -28,7 +28,7 @@ export function fixtureScript(req: SendRequest): ReadonlyArray<ChatEvent> {
     return [
       { type: 'tool_call', callId: call, tool: 'sales_order.update', risk: 'R2' },
       { type: 'tool_result', callId: call, outcome: 'ok' },
-      { type: 'confirm_required', confirmId: id('k'), tool: 'sales_order.update', risk: 'R2', changes: [{ label: 'Status', before: 'Draft', after: 'Confirmed' }] },
+      { type: 'confirm_required', confirmId: id('k'), tool: 'sales_order.update', risk: 'R2', target: 'SO-0042', changes: [{ label: 'Status', before: 'Draft', after: 'Confirmed' }] },
       { type: 'run_finished', outcome: 'interrupt' },
     ];
   }

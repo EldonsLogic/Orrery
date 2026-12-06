@@ -64,7 +64,7 @@ EXPECTED = {
     "refund-unallocated-with-credit-note": ("not", ""),
     "connect-secret-in-request": ("additionalProperties", ""),
     "connect-no-fingerprint": ("required", "staged_secrets/0"),
-    "checkout-dated-engine-name-link": ("not", "links/0/id"),
+    "checkout-dated-engine-name-link": ("pattern", "links/0/id"),
 }
 
 # capability shapes of the gateways the contract models (section 5.2); provider -> scheme
@@ -105,7 +105,7 @@ def card_like(s):
     return False
 
 
-UUID_RE = re.compile(SCHEMA["$defs"]["ref"]["if"]["pattern"])
+UUID_RE = re.compile(SCHEMA["$defs"]["ref"]["if"]["pattern"])  # a validated UUID or ULID
 
 
 def to_decimal_string(minor, exponent):
@@ -203,7 +203,8 @@ def test_ref_accepts_random_uuids_and_ulids():
         for _ in range(20000):
             key = make()
             assert ref.is_valid(key), key
-            assert not card_like(key), key
+            # A random ULID holds a 13+ digit run about once in 270,000; PAY-DATA-001 may then refuse it (fail closed).
+            assert not card_like(key) or re.search(r"[0-9]{13}", key), key
     assert ref.is_valid(str(uuid.uuid4()).upper())
     assert not ref.is_valid("41111111-1111-1111-1111-111111111111")  # version nibble 1 but variant 1: not a UUID
 
@@ -418,3 +419,118 @@ def test_sweep_and_reconciliation_cadence():
     assert "then once a week until 180 days after capture" in sweep
     recon = md.split("## 10. Reconciliation", 1)[1].split("\n## ", 1)[0]
     assert "at least once a day for every connection whose provider offers a settlement report" in recon
+
+
+def test_link_id_schema_refuses_engine_names():
+    """#393 round 4 Low 3: the schema itself, not only a test over the examples, limits links[].id to a UUID or ULID."""
+    links = Draft202012Validator({"$defs": SCHEMA["$defs"], "$ref": "#/$defs/links"})
+    for bad in ("SINV-00042", "ACC-SINV-2026-00042", "pay_1", "01J9C4M8ZQ2RTVWXYAB3C5D7E"):
+        assert not links.is_valid([{"entity": "sales_invoice", "id": bad}]), bad
+    for good in ("01J9C4M8ZQ2RTVWXYAB3C5D7EF", str(uuid.uuid4()), uuid7(), ulid()):
+        assert links.is_valid([{"entity": "sales_invoice", "id": good}]), good
+    md = (C / "connector-payments.md").read_text(encoding="utf-8")
+    assert "the schema refuses any other `links[].id`" in md
+
+
+def correlate(reread, stored, connection="con_1"):
+    """Section 5.4 reference for DSC-023: which Seshna payment a verified webhook or settlement line belongs to.
+
+    `stored` maps each Seshna payment id to its connection, checkout id and the connection-scoped gateway refs Seshna
+    recorded (session, payment, refund and dispute refs). Returns ("ignore", None), ("apply", payment_id) or
+    ("mismatch", payment_id). Only a result that matches no Seshna payment on the connection is ignored."""
+    refs = {r for r in (reread.get("session_ref"), reread.get("payment_ref"), *reread.get("refund_refs", ()),
+                        *reread.get("dispute_refs", ())) if r}
+    by_ref = {pid for pid, p in stored.items() if p["connection"] == connection and refs & p["refs"]}
+    by_checkout = {pid for pid, p in stored.items()
+                   if p["connection"] == connection and reread.get("checkout_id") == p["checkout_id"]}
+    found = by_ref | by_checkout
+    if not found:
+        return ("ignore", None)
+    if len(found) > 1:
+        return ("mismatch", sorted(found)[0])
+    (pid,) = found
+    if reread.get("checkout_id") != stored[pid]["checkout_id"]:
+        return ("mismatch", pid)
+    return ("apply", pid)
+
+
+_STORED = {"pay_1": {"connection": "con_1", "checkout_id": "chk_1",
+                     "refs": {"examplepay:cs_1", "examplepay:gw_1", "examplepay:re_1"}}}
+
+
+@pytest.mark.parametrize("reread,expected", [
+    ({"checkout_id": "chk_1", "payment_ref": "examplepay:gw_1"}, ("apply", "pay_1")),
+    ({"checkout_id": "chk_1", "session_ref": "examplepay:cs_1"}, ("apply", "pay_1")),
+    ({"payment_ref": "examplepay:gw_1"}, ("mismatch", "pay_1")),  # metadata lost: never dropped silently
+    ({"checkout_id": "chk_9", "payment_ref": "examplepay:gw_1"}, ("mismatch", "pay_1")),  # conflicting metadata
+    ({"payment_ref": "examplepay:gw_7", "refund_refs": ["examplepay:re_1"]}, ("mismatch", "pay_1")),
+    ({"checkout_id": "chk_1", "payment_ref": "examplepay:gw_7"}, ("apply", "pay_1")),  # payer retry on the session
+    ({"payment_ref": "examplepay:gw_8"}, ("ignore", None)),  # the company's other sales
+    ({"checkout_id": "chk_x", "payment_ref": "examplepay:gw_8"}, ("ignore", None)),
+], ids=["checkout-and-ref", "session-ref", "missing-metadata", "conflicting-metadata", "known-refund-ref",
+        "checkout-with-unknown-ref", "other-sale", "unknown-checkout-unknown-ref"])
+def test_correlation_by_stored_refs(reread, expected):
+    """#393 rounds 3 and 4 Medium 1: a result whose stored ref matches a Seshna payment is never ignored."""
+    assert correlate(reread, _STORED) == expected
+
+
+def test_correlation_ignores_another_connections_refs():
+    assert correlate({"payment_ref": "examplepay:gw_1"}, _STORED, connection="con_2") == ("ignore", None)
+
+
+def test_correlation_rule_is_documented():
+    md = (C / "connector-payments.md").read_text(encoding="utf-8")
+    sec = md.split("### 5.4 Status re-read", 1)[1].split("\n### ", 1)[0]
+    assert "connection-scoped references Seshna already stored" in sec
+    assert "matches no Seshna-originated payment on this connection" in sec
+    assert "never dropped silently" in sec
+
+
+def allocation_after(captured, refunded, allocated, pending=0, post=0, refund=0):
+    """Section 11 reference for DSC-023: the unallocated balance is net captured minus posted allocations; a posting
+    or an `unallocated`-basis refund is capped by it. Returns (new balance, state)."""
+    available = captured - refunded - allocated
+    if post > available or refund > available - pending:
+        raise ValueError("PAY-REFUND-001" if refund else "PAY-AMT-001")
+    balance = available - post - refund
+    refunded, allocated = refunded + refund, allocated + post
+    if balance:
+        return balance, "unallocated"
+    if allocated == 0:
+        return 0, "refunded"
+    return 0, "refunded_partial" if refunded else "captured"
+
+
+@pytest.mark.parametrize("args,expected", [
+    ((10000, 0, 0, 0, 10000, 0), (0, "captured")),
+    ((10000, 0, 0, 0, 6000, 0), (4000, "unallocated")),
+    ((10000, 0, 6000, 0, 0, 4000), (0, "refunded_partial")),  # residual refunded, money still allocated
+    ((10000, 0, 0, 0, 0, 10000), (0, "refunded")),
+    ((10000, 3000, 0, 0, 7000, 0), (0, "refunded_partial")),
+    ((10000, 0, 6000, 0, 4000, 0), (0, "captured")),
+])
+def test_unallocated_balance_and_state(args, expected):
+    """#393 rounds 3 and 4 Medium 2: allocations reduce the balance; zero with money allocated is not `refunded`."""
+    assert allocation_after(*args) == expected
+
+
+@pytest.mark.parametrize("args", [(10000, 0, 6000, 0, 5000, 0), (10000, 0, 6000, 0, 0, 5000), (10000, 0, 6000, 1000, 0, 4000)])
+def test_unallocated_balance_caps_postings_and_refunds(args):
+    with pytest.raises(ValueError):
+        allocation_after(*args)
+
+
+def test_allocation_balance_is_documented():
+    md = (C / "connector-payments.md").read_text(encoding="utf-8")
+    assert "The allocated total equals captured minus refunded" not in md
+    sec = md.split("## 11. Ledger posting", 1)[1].split("\n## ", 1)[0]
+    assert "**Unallocated balance.**" in sec and "minus every amount already allocated by posted receipts" in sec
+    states = md.split("### 5.6 States and transitions", 1)[1].split("\n### ", 1)[0]
+    assert "`refunded_partial` when it reaches zero with money still allocated" in states
+
+
+def test_fingerprint_recompute_names_the_staging_service():
+    """#393 round 4 Low 4: only the staging service holds the fingerprint key, so it recomputes at apply."""
+    md = (C / "connector-payments.md").read_text(encoding="utf-8")
+    sec = md.split("### 4.4 Connect", 1)[1].split("\n## ", 1)[0]
+    assert "the staging service recomputes each fingerprint" in sec

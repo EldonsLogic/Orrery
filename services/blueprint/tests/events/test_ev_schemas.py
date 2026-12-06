@@ -259,3 +259,13 @@ def test_payment_data_shared_fields_do_not_drift():
         for field, spec in node["properties"].items():
             if field in base:
                 assert spec == base[field], (name, field)
+
+
+def test_payment_link_ids_are_seshna_record_ids():
+    """#393 round 4 Low 3: the bus refuses an engine document name as a link id; a ULID passes."""
+    ev = make("payment.captured")
+    assert validate_event(stamp(ev, 1)).ok
+    for bad in ("SINV-00042", "pay_1"):
+        ev = make("payment.captured")
+        ev["data"] = {**ev["data"], "links": [{"entity": "sales_invoice", "id": bad}]}
+        assert not validate_event(stamp(ev, 1)).ok, bad

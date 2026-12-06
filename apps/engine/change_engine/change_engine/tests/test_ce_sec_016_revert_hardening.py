@@ -664,5 +664,161 @@ class TestJAMalformedRecordIsNeverNotFound(unittest.TestCase):
         self.assertEqual((out["status"], out["disposition"]), ("REJECTED", "DEPLOYMENT_NOT_FOUND"), out)
 
 
+# ===========================================================================================
+# Eldon's review, item 9: the guarded outcome write is read back on the same connection, under the lock, before it
+# is committed. An UPDATE that matched no row, or a row that does not say what was written, is never taken as a hold.
+def _is_hold_update(q, values):
+    return q.startswith("UPDATE") and values and values[0] == "RECOVERY_REQUIRED"
+
+
+def _is_row_read(q):
+    return q.startswith("SELECT") and "WHERE DEPLOYMENT_ID = %S" in q
+
+
+def _tamper_after_hold_update(bench, *, swallow_update=False, read_back=None):
+    """Wraps the double's SQL: ``swallow_update`` models a hold UPDATE that matched no row (nothing is queued);
+    ``read_back(rows)`` replaces what the row read right after the hold UPDATE returns. Returns the log of
+    ``("update" | "read" | "commit")`` events after the hold UPDATE was sent."""
+    real_sql, real_commit = bench.db.sql, bench.db.commit
+    events = []
+
+    def sql(query, values=None, as_dict=False):
+        q = " ".join(query.upper().split())
+        if _is_hold_update(q, values):
+            events.append("update")
+            if swallow_update:
+                bench.db.sql_log.append(query)
+                return ()
+        rows = real_sql(query, values, as_dict)
+        if events and _is_row_read(q):
+            events.append("read")
+            if read_back is not None:
+                rows = read_back(rows)
+        return rows
+
+    def commit():
+        if events:
+            events.append("commit")
+        return real_commit()
+
+    bench.db.sql = sql
+    bench.db.commit = commit
+    return events
+
+
+_STATUS = 9  # ``status`` in ``_AUDIT_ROW_COLUMNS``; ``outcome_json`` is the next column
+
+
+def _with(rows, **changes):
+    out = []
+    for row in rows:
+        row = list(row)
+        if "status" in changes:
+            row[_STATUS] = changes["status"]
+        if "outcome_json" in changes:
+            row[_STATUS + 1] = changes["outcome_json"]
+        out.append(tuple(row))
+    return tuple(out)
+
+
+class TestKGuardedOutcomeIsReadBack(unittest.TestCase):
+    def _assert_hold_not_recorded(self, bench, out, calls, pending_at_release):
+        self.assertEqual((out["status"], out["disposition"], out["reason_code"]),
+                         ("REJECTED", "ENGINE_UNAVAILABLE", "engine_unavailable"), out)
+        self.assertIn("hold could not be recorded", out["reason"])
+        self.assertEqual(calls, [], "no revert write was sent")
+        self.assertEqual(bench.db.committed["dep_1"]["status"], "APPLIED", "no hold was committed")
+        self.assertEqual(set(pending_at_release), {0}, "the unverified UPDATE is rolled back before the release")
+        self.assertEqual(bench.db.locks, set())
+
+    def _revert_tampered(self, **tamper):
+        bench, adapter = _applied()
+        calls = _nth_setter(bench, 99, lambda: None)
+        events = _tamper_after_hold_update(bench, **tamper)
+        pending_at_release = []
+        real_release = adapter.release_advisory_lock
+
+        def release(key):
+            pending_at_release.append(bench.db.transaction_writes)
+            return real_release(key)
+
+        adapter.release_advisory_lock = release
+        return bench, _revert(adapter), calls, pending_at_release, events
+
+    def test_a_hold_update_that_matched_no_row_reverts_nothing(self):
+        bench, out, calls, pending, events = self._revert_tampered(swallow_update=True)
+        self.assertEqual(events[:2], ["update", "read"])
+        self._assert_hold_not_recorded(bench, out, calls, pending)
+
+    def test_a_read_back_that_does_not_show_the_hold_reverts_nothing(self):
+        stale = json.dumps({"status": "APPLIED", "success": True})
+        cases = {
+            "status still APPLIED": lambda rows: _with(rows, status="APPLIED"),
+            "another outcome under the hold status": lambda rows: _with(rows, outcome_json=stale),
+            "no row": lambda rows: (),
+            "two rows": lambda rows: rows + rows,
+        }
+        for name, read_back in cases.items():
+            with self.subTest(case=name):
+                bench, out, calls, pending, _ = self._revert_tampered(read_back=read_back)
+                self._assert_hold_not_recorded(bench, out, calls, pending)
+
+    def test_a_read_back_that_raises_reverts_nothing(self):
+        bench, out, calls, pending, _ = self._revert_tampered(read_back=lambda rows: _raise(_DbDown(SECRET)))
+        self.assertNotIn("SECRET", json.dumps(out))
+        self._assert_hold_not_recorded(bench, out, calls, pending)
+
+    def test_the_hold_is_read_back_before_it_is_committed_and_still_recorded(self):
+        bench, adapter = _applied()
+        seen = []
+        _nth_setter(bench, 1, lambda: seen.append(_stored(bench)))
+        events = _tamper_after_hold_update(bench)
+        out = _revert(adapter)
+        self.assertEqual(out["status"], "QUARANTINED", out)
+        self.assertEqual(events[:3], ["update", "read", "commit"], "read back on the open transaction, then commit")
+        self.assertEqual(seen[0][0], "RECOVERY_REQUIRED", "the hold is durable before the first revert write")
+        self.assertEqual(seen[0][1].get("reason_code"), "revert_in_progress")
+        self.assertEqual(_stored(bench)[0], "QUARANTINED", "the final outcome is read back and recorded too")
+
+    def test_an_unknown_deployment_is_refused_on_the_live_path(self):
+        bench, adapter = _applied()
+        events = _tamper_after_hold_update(bench)
+        with self.assertRaises(endpoints.DurableEvidenceError):
+            adapter.persist_guarded_outcome("dep_ghost", {"outcome": {"status": "RECOVERY_REQUIRED"}})
+        self.assertEqual(events, ["update", "read"], "refused on the read-back, before any commit")
+        self.assertIsNone(bench.db.row("dep_ghost"))
+
+    def test_an_unknown_deployment_is_never_inserted_in_memory(self):
+        adapter = FrappeDeploymentAdapter(in_memory=True, use_shared_state=False)
+        with self.assertRaises(endpoints.DurableEvidenceError):
+            adapter.persist_guarded_outcome("dep_ghost", {"outcome": {"status": "RECOVERY_REQUIRED"}})
+        self.assertNotIn("dep_ghost", adapter.audit_journal)
+
+    def test_a_record_gone_before_the_hold_in_memory_reverts_nothing(self):
+        adapter = FrappeDeploymentAdapter(in_memory=True, use_shared_state=False)
+        adapter.audit_journal["dep_ps"] = _memory_record("APPLIED")
+        real_lookup = adapter.is_target_in_recovery_required
+        deletes = []
+        adapter.delete_property_setter = lambda *a, **k: deletes.append(a)
+
+        def lookup_then_lose_the_record(site, doctype):
+            held = real_lookup(site, doctype)
+            del adapter.audit_journal["dep_ps"]
+            return held
+
+        adapter.is_target_in_recovery_required = lookup_then_lose_the_record
+        out = execute_rollback("dep_ps", caller_roles=ADMIN, db=adapter)
+        self.assertEqual((out["status"], out["reason_code"]), ("REJECTED", "engine_unavailable"), out)
+        self.assertIn("hold could not be recorded", out["reason"])
+        self.assertEqual(deletes, [])
+        self.assertNotIn("dep_ps", adapter.audit_journal, "no row is invented for it")
+
+    def test_a_known_deployment_in_memory_still_records_the_hold(self):
+        adapter = FrappeDeploymentAdapter(in_memory=True, use_shared_state=False)
+        adapter.audit_journal["dep_ps"] = _memory_record("APPLIED")
+        adapter.persist_guarded_outcome("dep_ps", {"outcome": {"status": "RECOVERY_REQUIRED", "success": False}})
+        self.assertEqual(adapter.audit_journal["dep_ps"]["status"], "RECOVERY_REQUIRED")
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -1485,17 +1485,33 @@ class FrappeDeploymentAdapter:
 
     def _read_audit_row(self, deployment_id: str) -> Optional[Dict[str, Any]]:
         """The main intent row, or ``None`` only when the database answered with no row. Raises on error."""
+        rows = self._read_audit_rows(deployment_id)
+        return rows[0] if rows else None
+
+    def _read_audit_rows(self, deployment_id: str) -> List[Dict[str, Any]]:
+        """Every main row of one deployment, as this connection sees it (its own uncommitted writes included)."""
         res = self._frappe.db.sql(
             f"SELECT {', '.join(_AUDIT_ROW_COLUMNS)} FROM `{self.audit_table}` "
             f"WHERE deployment_id = %s AND {_MAIN_ROWS_ONLY}",
             (deployment_id,),
         )
-        if not res:
-            return None
-        row = res[0]
-        if isinstance(row, dict):
-            return dict(row)
-        return dict(zip(_AUDIT_ROW_COLUMNS, row))
+        return [dict(row) if isinstance(row, dict) else dict(zip(_AUDIT_ROW_COLUMNS, row)) for row in res or ()]
+
+    def _require_outcome_recorded(self, deployment_id: str, status: str, outcome_json: str) -> None:
+        """The guarded outcome UPDATE, read back on the same connection, under the lock, before the commit: exactly
+        one main row must now carry the status and outcome just written. An UPDATE that matched no row, or a row
+        that says something else, raises, so the revert answers ``HOLD_NOT_RECORDED`` (or stays held) and the
+        transaction is rolled back; it is never taken as recorded (CE-SEC-016, Eldon's review item 9)."""
+        rows = self._read_audit_rows(deployment_id)
+        if len(rows) != 1:
+            raise DurableEvidenceError("the guarded outcome did not match exactly one deployment row")
+        row = rows[0]
+        try:
+            same = row.get("status") == status and json.loads(row.get("outcome_json") or "") == json.loads(outcome_json)
+        except (TypeError, ValueError):
+            same = False
+        if not same:
+            raise DurableEvidenceError("the guarded outcome read back differs from what was written")
 
     def load_durable_evidence(self, deployment_id: str) -> Dict[str, Any]:
         """What survives a crash for one deployment: the main row, the approved plan, the committed
@@ -1737,9 +1753,13 @@ class FrappeDeploymentAdapter:
                 WHERE deployment_id = %s AND {_MAIN_ROWS_ONLY}
             """, (status, outcome_json, deployment_id))
             if guarded:
+                self._require_outcome_recorded(deployment_id, status, outcome_json)
                 self._require_locks_held()
             self._commit_durable()
         else:
+            if guarded and deployment_id not in self.audit_journal:
+                # Like the live UPDATE, a guarded outcome never invents a row for an unknown deployment (item 9).
+                raise DurableEvidenceError("the guarded outcome has no deployment row to record")
             if deployment_id in self.audit_journal:
                 self.audit_journal[deployment_id]["status"] = status
                 self.audit_journal[deployment_id]["outcome"] = outcome

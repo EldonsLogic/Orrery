@@ -52,20 +52,40 @@ def test_a_move_landed_inside_the_window_does_not_delay_general():
 
 
 @pytest.mark.real_soak
-def test_a_stored_move_without_landed_at_counts_from_the_window_end():
+def test_a_legacy_confirmed_move_without_landed_at_holds_instead_of_counting_from_the_window_end():
+    """Sam #527 recheck (High): a stored `confirmed: True` canary move of the older format has no `landedAt`, so
+    when it landed is unknown; it is no proof and no soak start. The rollout holds, general never moves."""
     w, sid = _late_landing_world(0)
-    del w.store.schedules[sid]["moves"]["tenant-c1"]["landedAt"]  # a record from before this check
+    m = w.store.schedules[sid]["moves"]["tenant-c1"]
+    del m["landedAt"]  # a record from before this check
+    assert m["confirmed"] is True
     w.now = T0 + 97 * HOUR
-    assert sorted(w.advance(sid)["moved"]) == ["tenant-g1", "tenant-g2"]
+    out = w.advance(sid)
+    assert out["moved"] == [] and out["schedule"]["state"] == "held"
+    assert out["schedule"]["holdReason"] == "canary_landing_unknown"
+    assert w.mover.pins["tenant-g1"] == "0.2.0" and w.mover.pins["tenant-g2"] == "0.2.0"
+    held = [e for e in w.audit.entries.values() if e.get("reasonCode") == "canary_landing_unknown"]
+    assert held and held[-1]["tenants"] == ["tenant-c1"]
+    w.release(sid)  # a release cannot make general start: the landing time never becomes known
+    out = w.advance(sid)
+    assert out["moved"] == [] and out["schedule"]["holdReason"] == "canary_landing_unknown"
 
 
 @pytest.mark.real_soak
 def test_the_late_landing_that_never_soaked_leaves_general_window_incomplete_not_run():
-    w, sid = _late_landing_world(2)
+    """The canary move lands 9 h after its window end, so the soak ends at +106 h, after the general window closes
+    at +105 h: general never moves and the closed window holds `cohort_incomplete` (Sam #527 recheck, Low)."""
+    w, sid = _late_landing_world(9 * HOUR)
+    soak_end = w.store.schedules[sid]["moves"]["tenant-c1"]["landedAt"] + 72 * HOUR
+    assert soak_end == T0 + 106 * HOUR > T0 + 105 * HOUR
+    for hours in (97, 100, 104):  # the general window is open but the soak is not over
+        w.at(hours)
+        out = w.advance(sid)
+        assert out["moved"] == [] and out["schedule"]["state"] == "scheduled"
     w.now = T0 + 105 * HOUR  # the general window closed while the soak was still open: fail closed
     out = w.advance(sid)
     assert out["moved"] == [] and out["schedule"]["holdReason"] == "cohort_incomplete"
-    assert w.mover.pins["tenant-g1"] == "0.2.0"
+    assert w.mover.pins["tenant-g1"] == "0.2.0" and w.mover.pins["tenant-g2"] == "0.2.0"
 
 
 def _fail_abort_audit(w):
@@ -106,7 +126,7 @@ def test_a_failed_abort_audit_leaves_an_intent_that_the_next_advance_undoes():
     assert m["status"] == "moving" and m["dispatch"] == "intent"  # durable, but provably not dispatched
     out = w.advance(sid)
     assert "tenant-c1" not in w.store.schedules[sid]["moves"] or w.store.schedules[sid]["moves"]["tenant-c1"]["status"] != "moving"
-    reasons = [e["reasonCode"] for e in w.audit.entries.values() if e["action"].endswith("tenant_move_aborted")]
+    reasons = [e["reasonCode"] for e in w.audit.entries.values() if e["action"].endswith("tenant_move_reconciled")]
     assert reasons == ["dispatch_not_made"] and out["schedule"]["holdReason"] == "cohort_incomplete"
 
 

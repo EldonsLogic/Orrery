@@ -35,8 +35,9 @@ from .errors import UpgradeError
 STEP_UP_SECONDS = 300
 MARKETS = ("SA", "AE", "EG", "QA")
 # Minimum soak (ADR-0093 section 2.1, CMP-059). The canary window lasts at least 24 h. `general` starts at least 72 h
-# after it ends: a move can only land while the canary window is open, so every canary move is then at least 72 h
-# old when general starts (3 days always contain a working day in every market, public holidays aside). A change needs an ADR amendment.
+# after it ends, and moves no tenant before 72 h after the latest canary landing (`landedAt`; a call in flight at the
+# window end can land after it). 72 h always overlap working time in every market, public holidays aside.
+# A change needs an ADR amendment.
 MIN_CANARY_SECONDS = 86400
 MIN_CANARY_GAP_SECONDS = 259200
 COHORTS = ("canary", "general")  # rollout order; the registry row schema's cohort enum
@@ -453,6 +454,9 @@ class UpgradeScheduler:
                     return self._auto_hold(s, request_id, actor, "canary_empty", ids)  # nobody was upgraded first
                 if pending:  # a closed window is not reopened; roll-back or a new schedule is the way out
                     return self._auto_hold(s, request_id, actor, "cohort_incomplete", ids)
+                unknown = self._landing_unknown(s) if c["cohort"] == "canary" else []
+                if unknown:  # a moved canary tenant with no landing time: no proof and no soak start (fail closed)
+                    return self._auto_hold(s, request_id, actor, "canary_landing_unknown", ids, tenants=unknown)
                 if c["cohort"] == "canary" and not self._canary_tested(s):
                     return self._auto_hold(s, request_id, actor, "canary_untested", ids)  # nothing was moved first
                 continue
@@ -469,17 +473,29 @@ class UpgradeScheduler:
         return None
 
     @staticmethod
+    def _landing_unknown(s) -> list:
+        """Canary roster tenants stored `moved` without a `landedAt` (a record from before that field, confirmed or
+        not): when the pin landed is unknown, so the move neither proves the canary nor starts the soak (ADR-0093
+        section 2.1, Sam #527 recheck High). The schedule holds `canary_landing_unknown`; it never falls back to the
+        window end."""
+        moves = s["moves"]
+        return sorted(t for t in s["rosters"]["canary"]["tenants"]
+                      if moves.get(t, {}).get("status") == "moved" and type(moves[t].get("landedAt")) is not int)
+
+    @staticmethod
     def _soaked(s, now) -> bool:
         """`general` may move tenants only `MIN_CANARY_GAP_SECONDS` after the latest canary landing (ADR-0093 section 2.1,
         Sam #527 High). A landing is the time the mover answered (`landedAt`): a call still in flight at the window end
-        can land after it, so the window end alone does not bound the soak. A record from before this field counts from
-        the canary window end, as before."""
+        can land after it, so the window end alone does not bound the soak. A moved record without `landedAt` is held
+        before this (`_landing_unknown`); here it fails closed (never soaked)."""
         latest = 0
         for t in s["rosters"]["canary"]["tenants"]:
             m = s["moves"].get(t, {})
             if m.get("status") == "moved":
                 at = m.get("landedAt")
-                latest = max(latest, at if type(at) is int else _secs(s["cohorts"][0]["end"]))
+                if type(at) is not int:
+                    return False
+                latest = max(latest, at)
         return now >= latest + MIN_CANARY_GAP_SECONDS if latest else True
 
     @staticmethod
@@ -623,7 +639,8 @@ class UpgradeScheduler:
         for tenant, m in sorted(s["moves"].items()):
             if m.get("status") == "moving" and m.get("dispatch") == "intent":
                 prior = m.get("prior")
-                ids.append(self._tenant_audit(s, request_id, actor, tenant, "tenant_move_aborted", m["attempt"],
+                # its own action, so its audit id never equals an abort entry the same request already committed
+                ids.append(self._tenant_audit(s, request_id, actor, tenant, "tenant_move_reconciled", m["attempt"],
                                               fromVersion=m["fromVersion"], toVersion=s["targetVersion"],
                                               cohort=m["cohort"], reasonCode="dispatch_not_made"))
                 if prior is None:
@@ -650,6 +667,23 @@ class UpgradeScheduler:
                 hit, idx = self._target_entry(s["countryCode"], back_to)
                 _check(idx is not None, "PU-031")  # no index is an outage, never a reason to block for good
                 allowed[back_to] = hit is not None
+            if not allowed[back_to] and m["status"] in ("moving", "unknown"):
+                # the forward outcome was never confirmed (e.g. a `sent` record whose abort failed): ask the registry
+                # before blocking, so a tenant whose move never landed is not reported as left on the target
+                try:
+                    pin = self.mover.current_version(tenant, s["countryCode"])
+                except Exception:
+                    pin = UNREAD
+                if pin is UNREAD or not (pin is None or isinstance(pin, str)):
+                    failed = True  # unreconciled: hold (`rollback_failed`), never block on a guess
+                    continue
+                if pin == back_to:
+                    audit_id = self._tenant_audit(s, request_id, actor, tenant, "tenant_rollback_reconciled", attempt,
+                                                  fromVersion=s["targetVersion"], toVersion=back_to, pinVersion=pin,
+                                                  reasonCode="forward_move_not_landed")
+                    ids.append(audit_id)
+                    m.update(status="rolled_back", rollbackAuditId=audit_id)
+                    continue
             if not allowed[back_to]:
                 audit_id = self._tenant_audit(s, request_id, actor, tenant, "tenant_rollback_blocked", attempt,
                                               fromVersion=s["targetVersion"], toVersion=back_to,

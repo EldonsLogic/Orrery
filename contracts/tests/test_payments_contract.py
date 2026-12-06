@@ -733,6 +733,7 @@ def test_a_ulid_above_the_128_bit_ceiling_is_refused_everywhere():
     links = Draft202012Validator({"$defs": SCHEMA["$defs"], "$ref": "#/$defs/links"})
     ref_if = SCHEMA["$defs"]["ref"]["if"]["pattern"]
     assert re.search(ref_if, top) and not re.search(ref_if, big)   # the ULID branch of `ref`; other keys take the generic branch
+    assert Draft202012Validator({"$defs": SCHEMA["$defs"], "$ref": "#/$defs/ref"}).is_valid(big)   # accepted as an opaque key by intent (Eldon, #393 L1); only record_id guarantees 128 bits
     assert links.is_valid([{"entity": "sales_invoice", "id": top}]) and not links.is_valid([{"entity": "sales_invoice", "id": big}])
     ev = (C.parent / "services/blueprint/events/schemas/data.payment.schema.json").read_text(encoding="utf-8")
     assert "[0-9A-HJKMNP-TV-Z]{26}" not in ev and "[0-7][0-9A-HJKMNP-TV-Z]{25}" in ev

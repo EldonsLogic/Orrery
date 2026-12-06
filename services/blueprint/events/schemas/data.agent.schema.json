@@ -176,7 +176,8 @@
             "string",
             "null"
           ],
-          "pattern": "^hmac-sha256:[0-9a-f]{64}$"
+          "pattern": "^hmac-sha256:[0-9a-f]{64}$",
+          "maxLength": 76
         },
         "kind": {
           "type": "string",
@@ -210,7 +211,8 @@
       "properties": {
         "text_sha256": {
           "type": "string",
-          "pattern": "^[0-9a-f]{64}$"
+          "pattern": "^[0-9a-f]{64}$",
+          "maxLength": 64
         },
         "text_len": {
           "type": "integer",

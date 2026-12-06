@@ -101,6 +101,23 @@ def test_chat_message_text_sha256_must_be_64_lowercase_hex(key, bad):
 
 
 @pytest.mark.parametrize("key", ["chat.message_received", "chat.message_sent"])
+def test_chat_message_text_sha256_rejects_a_trailing_newline(key):
+    # Sam finding: Python's `$` matches before a final newline, so the pattern alone let this through
+    ev = make(key)
+    ev["data"] = {"text_sha256": "a" * 64 + "\n", "text_len": 5}
+    assert not validate_event(stamp(ev, 1)).ok
+
+
+def test_memory_hash_schema_rejects_a_trailing_newline():
+    # the sink's 64-character cap hides this at event level, so check the schema itself
+    schema = json.loads((SCHEMA_DIR / "data.agent.schema.json").read_text())
+    node = schema["$defs"]["memory_audit"]["properties"]["hash"] if "memory_audit" in schema.get("$defs", {}) else None
+    assert node is not None and node.get("maxLength") == 76
+    v = Draft202012Validator(node)
+    assert v.is_valid(_HMAC) and not v.is_valid(_HMAC + "\n")
+
+
+@pytest.mark.parametrize("key", ["chat.message_received", "chat.message_sent"])
 @pytest.mark.parametrize("extra", ["text", "body", "content", "message", "raw", "anything_else"])
 def test_chat_message_data_is_closed(key, extra):
     ev = make(key)

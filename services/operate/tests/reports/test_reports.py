@@ -313,9 +313,9 @@ def test_narrative_thousands_groups_and_150_count():
 
 
 def test_narrative_negative_figures_keep_their_sign():
-    credit = [inv(1, "2026-11-02T10:00:00Z", "-20.00")]
-    b, out = _out(events=credit)
-    assert out["rows"][0]["value"] == "-20.00"
+    # the metrics service refuses a negative total (OPR-006), so the sign rule is tested on a hand-made result row
+    b, out = _out()
+    out["rows"][0]["value"] = "-20.00"
     assert b.check_narrative(out, "Revenue was -20.00 SAR") is True
     assert b.check_narrative(out, "Revenue was \u221220.00 SAR") is True   # unicode minus
     with pytest.raises(ReportError):

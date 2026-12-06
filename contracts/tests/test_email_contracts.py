@@ -51,9 +51,9 @@ EXPECTED = {
     "event-unverified-webhook": ("const", "signatureVerified", "EML-001"),
     "marketing-bad-unsubscribe-post": ("const", "listUnsubscribePost", "EML-006"),
     "marketing-by-agent": ("const", "origin", None),
-    "marketing-http-unsubscribe": ("pattern", "listUnsubscribeHost", "EML-006"),
+    "marketing-http-unsubscribe": ("additionalProperties", "listUnsubscribeHost", None),
     "marketing-unsubscribe-token-in-request": ("additionalProperties", "listUnsubscribe", None),
-    "send-param-crlf": ("pattern", "params", "EML-009"),
+    "send-param-crlf": ("not", "params", "EML-009"),
     "send-no-template-hash": ("required", "templateHash", "EML-017"),
     "transactional-account-notice": ("enum", "noticeType", None),
     "capability-tracking-beyond-support": ("const", "opens", None),
@@ -191,7 +191,7 @@ def test_marketing_examples_carry_rfc8058_headers():
         o = load(p)
         if o["kind"] == "send_request" and o["purpose"] == "marketing":
             assert o["headers"]["listUnsubscribePost"] == "List-Unsubscribe=One-Click"
-            assert set(o["headers"]) >= {"listUnsubscribeHost"} and "listUnsubscribe" not in o["headers"]
+            assert not {"listUnsubscribe", "listUnsubscribeHost"} & set(o["headers"])
             assert o["origin"] == "human" and o["approvalId"]
 
 
@@ -215,12 +215,13 @@ def test_send_pins_the_template_revision_inside_the_payload_hash():
     assert any("EML-017" in r and "templateHash" in r for r in SCHEMA["x-validator-rules"])
 
 
-@pytest.mark.parametrize("bad", ["Ahmed\r\nBcc: x", "a\x00b", "line\u2028sep", "tab\there", "c1\x85"])
+@pytest.mark.parametrize("bad", ["Ahmed\r\nBcc: x", "a\x00b", "line\u2028sep", "tab\there", "c1\x85",
+                                 "trailing\n", "end\r", "\n"])
 def test_params_refuse_control_characters(bad):
-    """#409 Medium 6: no CR, LF or other control characters in params."""
+    """#409 Medium 6 and round-3 Low 3: no control character anywhere, a final LF included (no end anchor)."""
     obj = load(C / "examples" / "connector-email-send-transactional-invoice.json")
     obj["params"] = [bad]
-    assert any(e.validator == "pattern" for e in sub_errors(obj))
+    assert any(e.validator == "not" for e in sub_errors(obj))
 
 
 @pytest.mark.parametrize("needle", [
@@ -273,3 +274,28 @@ def test_lift_is_bound_to_the_suppressed_contact():
 def test_contact_ids_use_one_prefix_and_idn_domains_are_valid():
     assert "ctc_" not in json.dumps(SCHEMA) and "ctc_" not in DOC
     assert V.is_valid(json.load(open(C / "examples" / "connector-email-domain-idn-tld.json")))
+
+
+def test_stale_revoke_exception_applies_to_every_suppression_rule():
+    """#409 round 3 Medium 1: no rule mandates suppression for a complaint or unsubscribe older than the latest grant."""
+    rules = SCHEMA["x-validator-rules"]
+    for needle in ("before the webhook is acknowledged", "those are always applied"):
+        rule = next(r for r in rules if needle in r)
+        assert "predates the contact's latest granted consent" in rule, needle
+    item6 = DOC.split("6. **Suppression before acknowledgement.**", 1)[1].split("\n", 1)[0]
+    assert "predates the contact's latest granted consent" in item6
+
+
+def test_unsubscribe_host_comes_from_deployment_configuration():
+    """#409 round 3 Medium 2: the request never picks where the per-recipient token is sent."""
+    headers = SCHEMA["$defs"]["sendRequest"]["properties"]["headers"]
+    assert "listUnsubscribeHost" not in headers["properties"] and headers["additionalProperties"] is False
+    assert any("deployment configuration" in r and "List-Unsubscribe" in r for r in SCHEMA["x-validator-rules"])
+    assert "deployment configuration" in DOC.split("**Unsubscribe headers", 1)[1].split("\n\n", 1)[0]
+
+
+def test_contract_says_who_enforces_the_validator_rules():
+    """#409 round 3: the rules are enforced by DSC-026's runtime validator, which is not part of this contract PR."""
+    assert "DSC-026" in SCHEMA["description"] and "no validator code" in SCHEMA["description"]
+    intro = DOC.split("## 1.", 1)[0]
+    assert "DSC-026" in intro and "no validator code" in intro

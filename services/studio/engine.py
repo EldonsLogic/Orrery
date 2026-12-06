@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from typing import Callable
 
 from . import _paths  # noqa: F401  (import path setup)
-from adapter.harness import AdapterHarness, FakeHarness, refuse_engine_module  # type: ignore  # noqa: E402
+from adapter.harness import AdapterHarness, FakeHarness, refuse_engine_module, refuse_loaded_engine  # type: ignore  # noqa: E402
 
 ENV_VAR = "STUDIO_ENGINE"
 _SPEC = re.compile(r"[A-Za-z_][A-Za-z0-9_.]*:[A-Za-z_][A-Za-z0-9_]*")
@@ -50,9 +50,13 @@ def load_engine(spec: str | None = None) -> Engine:
     except ValueError:
         raise EngineUnavailable(f"{ENV_VAR} must name an adapter module as 'module:factory'") from None
     try:
-        factory = getattr(importlib.import_module(module), name)  # engine-import-check: validated-loader module:factory spec checked by _SPEC and refuse_engine_module
+        imported = importlib.import_module(module)  # engine-import-check: validated-loader module:factory spec checked by _SPEC and refuse_engine_module
+        refuse_loaded_engine()
+        factory = getattr(imported, name)
     except (ImportError, AttributeError) as exc:
         raise EngineUnavailable(f"{ENV_VAR}={spec} cannot be imported ({type(exc).__name__})") from None
+    except ValueError:
+        raise EngineUnavailable(f"{ENV_VAR}={spec} loaded an engine module in-process, which is refused") from None
     if not callable(factory):
         raise EngineUnavailable(f"{ENV_VAR}={spec} is not callable")
     engine = Engine("plugged", factory, ())

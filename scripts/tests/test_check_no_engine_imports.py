@@ -439,18 +439,18 @@ class NoEngineImportsTests(unittest.TestCase):
             self.assertIn("dynamic import target cannot be checked", out)
 
     def test_validated_loader_marker_exempts_dynamic_only(self):
-        self.clean("import importlib\nfrom a import refuse_engine_module\ndef f(n):\n    refuse_engine_module(n)\n"
+        self.clean("import importlib\nfrom a import refuse_engine_module\ndef f(spec):\n    n, _ = refuse_engine_module(spec)\n"
                    "    return importlib.import_module(n)  # engine-import-check: validated-loader spec regex\n",
                    rel=self.VALIDATED)
-        self.flagged("import importlib\nimportlib.import_module('frappe')  # engine-import-check: validated-loader x\n",
+        self.flagged("import importlib\nimportlib.import_module('frappe')  # engine-import-check: validated-loader reviewed fixed reason\n",
                      line=2, rel=self.VALIDATED)
         # the marker inside a string does not count
-        code, _ = run_check({"m.py": "import importlib\ns = '# engine-import-check: validated-loader x'\n"
+        code, _ = run_check({"m.py": "import importlib\ns = '# engine-import-check: validated-loader reviewed fixed reason'\n"
                                      "importlib.import_module(s2)\n"})
         self.assertEqual(code, 1)
 
     def test_validated_loader_needs_the_guard_in_the_same_function(self):
-        mark = "  # engine-import-check: validated-loader x\n"
+        mark = "  # engine-import-check: validated-loader reviewed fixed reason\n"
         # QA-032 review Medium 1: no guard call in the function, so the marker is refused
         v = self.VALIDATED
         self.dynamic("import importlib\ndef f(n):\n    return importlib.import_module(n)" + mark, line=3, rel=v)
@@ -459,12 +459,12 @@ class NoEngineImportsTests(unittest.TestCase):
         self.dynamic("import importlib\ndef g(n):\n    refuse_engine_module(n)\ndef f(n):\n"
                      "    return importlib.import_module(n)" + mark, line=5, rel=v)
         # multi-line call, guard present: fine; guard as an attribute call: fine
-        self.clean("import importlib\ndef f(n):\n    h.refuse_engine_module(n)\n    return importlib.import_module(\n"
+        self.clean("import importlib\ndef f(spec):\n    n, _ = h.refuse_engine_module(spec)\n    return importlib.import_module(\n"
                    "        n)" + mark, rel=v)
 
     def test_validated_loader_marker_only_for_import_calls(self):
-        mark = "  # engine-import-check: validated-loader x\n"
-        guard = "def f(n):\n    refuse_engine_module(n)\n    "
+        mark = "  # engine-import-check: validated-loader reviewed fixed reason\n"
+        guard = "def f(s):\n    n, _ = refuse_engine_module(s)\n    "
         for call in ("exec(n)", "eval(n)", "importlib.util.spec_from_file_location('m', n)",
                      "importlib.machinery.SourceFileLoader('m', n)", "runpy.run_path(n)"):
             self.dynamic("import importlib\nimport importlib.util\nimport importlib.machinery\nimport runpy\n"
@@ -485,11 +485,11 @@ class NoEngineImportsTests(unittest.TestCase):
 
     def test_marker_counts_only_at_a_listed_site(self):
         # #523 item 13: a marker in a file not listed in MARKER_SITES, or of the other kind, is ignored
-        guarded = ("import importlib\ndef f(n):\n    refuse_engine_module(n)\n"
-                   "    return importlib.import_module(n)  # engine-import-check: validated-loader x\n")
+        guarded = ("import importlib\ndef f(s):\n    n, _ = refuse_engine_module(s)\n"
+                   "    return importlib.import_module(n)  # engine-import-check: validated-loader reviewed fixed reason\n")
         self.dynamic(guarded, line=4)
         self.dynamic(guarded, line=4, rel=self.OWNED)
-        owned = "import importlib.util\nimportlib.util.spec_from_file_location('m', p)  # engine-import-check: repo-owned-loader x\n"
+        owned = "import importlib.util\nimportlib.util.spec_from_file_location('m', p)  # engine-import-check: repo-owned-loader reviewed fixed reason\n"
         self.dynamic(owned, line=2)
         self.dynamic(owned, line=2, rel=self.VALIDATED)
         self.clean(owned, rel="operate/runtime/untrusted.py")
@@ -655,7 +655,8 @@ class NoEngineImportsTests(unittest.TestCase):
             code, out = run_check({"m.py": src})
             self.assertEqual(code, 1, src)
             self.assertIn("dynamic import target cannot be checked", out)
-        self.clean("code = compile(src, 'f', 'exec')\ncompile('x = 1', 'f', 'exec')\n")
+        self.clean("compile('x = 1', 'f', 'exec')\n")
+        self.clean("code = compile(src, 'f', 'exec')\n")  # Sam #523 Medium 4: alone it runs nothing (PLAN row says so)
         # #523 item 12: a constant exec or eval source is scanned without the outer aliases, so it fails closed
         for src in ("exec('x = 1')\n", "eval('1 + 2')\n", "eval('__import__')('frappe')\n",
                     "import importlib\neval('importlib').import_module('frappe')\n",
@@ -743,6 +744,103 @@ class NoEngineImportsTests(unittest.TestCase):
         for word in ("Not covered", "subprocess", "extensionless", "scripts/", "evals/", "web/", "infra/",
                      "scope decision", "webshop", "Q-736", "QA-033", "EXEMPT", "stale exemption"):
             self.assertIn(word, doc)
+
+    # --- Sam's #523 round 3 review (b6a7a13c), items 1 to 7 and the Low on marker reasons ---
+    V_MARK = "  # engine-import-check: validated-loader reviewed fixed reason\n"
+    O_MARK = "  # engine-import-check: repo-owned-loader reviewed fixed reason\n"
+    GUARDED = "import importlib\nimport importlib.util\ndef f(spec):\n    module, name = refuse_engine_module(spec)\n    "
+
+    def test_item1_marker_never_exempts_unpacked_arguments(self):
+        for call in ("importlib.import_module(*('frappe',))", "importlib.import_module(**{'name': 'frappe'})",
+                     "importlib.import_module(module, *a)"):
+            self.dynamic(self.GUARDED + call + self.V_MARK, line=5, rel=self.VALIDATED)
+        for call in ("importlib.util.spec_from_file_location(*a)", "importlib.util.spec_from_file_location(**kw)"):
+            self.dynamic("import importlib.util\n" + call + self.O_MARK, line=2, rel=self.OWNED)
+        self.clean(self.GUARDED + "return importlib.import_module(module)" + self.V_MARK, rel=self.VALIDATED)
+
+    def test_item2_literal_loader_path_with_an_engine_segment_is_forbidden(self):
+        for path, seg in (("'/srv/frappe/app.py'", "frappe"), ("'a/ERPNext/b.py'", "erpnext"),
+                          ("'foo/../frappe/x.py'", "frappe"), ("'hrms/x.py'", "hrms")):
+            src = "import importlib.util\nimportlib.util.spec_from_file_location('m', " + path + ")"
+            self.flagged(src + self.O_MARK, seg, line=2, rel=self.OWNED)
+            self.flagged(src + "\n", seg, line=2)
+        self.flagged("import importlib.util\nimportlib.util.spec_from_file_location('m', location='x/frappe/y.py')"
+                     + self.O_MARK, line=2, rel=self.OWNED)
+        self.clean("import importlib.util\nimportlib.util.spec_from_file_location('m', 'a/frappe_client/b.py')"
+                   + self.O_MARK, rel=self.OWNED)
+
+    def test_item3_guard_must_be_a_straight_line_assignment_before_the_import(self):
+        v, imp = self.VALIDATED, "    return importlib.import_module(module)" + self.V_MARK
+        head = "import importlib\ndef f(spec):\n"
+        bad = {
+            "guard after the import": "    importlib.import_module(module)" + self.V_MARK + "    module, name = refuse_engine_module(spec)\n",
+            "guard on another variable": "    other, name = refuse_engine_module(spec)\n" + imp,
+            "guard only in an uncalled nested def": "    def g():\n        return refuse_engine_module(spec)\n" + imp,
+            "guard under if False": "    if False:\n        module, name = refuse_engine_module(spec)\n" + imp,
+            "guard under a loop": "    for _ in ():\n        module, name = refuse_engine_module(spec)\n" + imp,
+            "guard not bound": "    refuse_engine_module(spec)\n" + imp,
+            "target rebound after the guard": "    module, name = refuse_engine_module(spec)\n    module = 'frappe_x'\n" + imp,
+            "target rebound by augmented assignment": "    module, name = refuse_engine_module(spec)\n    module += 'x'\n" + imp,
+            "target rebound by walrus": "    module, name = refuse_engine_module(spec)\n    (module := 'x')\n" + imp,
+            "target rebound by a loop": "    module, name = refuse_engine_module(spec)\n    for module in ('a',):\n        pass\n" + imp,
+            "guarded name is the factory name": "    module, name = refuse_engine_module(spec)\n    return importlib.import_module(name)" + self.V_MARK,
+            "guard in a nested function only": "    def g():\n        module, name = refuse_engine_module(spec)\n        return module\n    module = g()\n" + imp,
+        }
+        for why, body in bad.items():
+            code, out = run_check({v: head + body})
+            self.assertEqual(code, 1, why)
+            self.assertIn("dynamic import target cannot be checked", out, why)
+        # the studio shape: the guard inside a try whose handlers all raise
+        self.clean(head + "    try:\n        module, name = refuse_engine_module(spec)\n    except ValueError:\n"
+                   "        raise RuntimeError('x') from None\n" + imp, rel=v)
+        self.dynamic(head + "    try:\n        module, name = refuse_engine_module(spec)\n    except ValueError:\n"
+                     "        pass\n" + imp, line=7, rel=v)
+
+    def test_item4_compile_alone_is_not_flagged_but_its_use_and_literals_are(self):
+        # Sam #523 Medium 4: compile only builds a code object. exec, eval and loaders of it fail closed, and a
+        # constant source with an engine import is forbidden. The PLAN QA-032 row now says exactly this.
+        self.clean("code = compile(src, 'f', 'exec')\n")
+        self.dynamic("code = compile(src, 'f', 'exec')\nexec(code)\n", line=2)
+        self.dynamic("eval(compile(src, 'f', 'eval'))\n", line=1)
+        self.flagged("compile('import frappe', 'f', 'exec')\n", line=1)
+        self.clean("from re import compile\ncompile(p)\n")
+        self.clean("import re\nre.compile(p)\n")
+
+    def test_item6_a_getattr_import_never_turns_the_tracking_off(self):
+        use = "getattr(importlib, 'import_module')('frappe')\n"
+        for head in ("import importlib\nif False:\n    from x import getattr\n",
+                     "import importlib\ntry:\n    from x import getattr\nexcept ImportError:\n    pass\n",
+                     "import importlib\nfrom x import getattr\n"):
+            self.flagged(head + use, line=head.count("\n") + 1)
+
+    def test_item7_a_module_level_import_never_shadows_exec_eval_or_dunder_import(self):
+        for name, call in (("__import__", "__import__('frappe')\n"), ("exec", "exec('import frappe')\n"),
+                           ("eval", "eval(\"__import__('frappe')\")\n")):
+            for head in (f"from x import {name}\n", f"if False:\n    from x import {name}\n",
+                         f"try:\n    from x import {name}\nexcept ImportError:\n    pass\n"):
+                self.flagged(head + call, line=head.count("\n") + 1)
+
+    def test_advisor_shadow_alias_and_global_guard_bypasses(self):
+        # `from re import compile as exec` is not a shadow of compile, and a later del brings the builtin back
+        self.flagged("from re import compile as exec\ndel exec\nexec('import frappe')\n", line=3)
+        self.dynamic("from re import compile as eval\ndel eval\neval(x)\n", line=3)
+        # a global guarded name can be changed by another function between the guard and the import
+        src = ("import importlib\ndef f(spec):\n    global mod\n    mod, n = refuse_engine_module(spec)\n    g()\n"
+               "    return importlib.import_module(mod)" + self.V_MARK + "def g():\n    global mod\n    mod = 'frappe'\n")
+        self.dynamic(src, line=6, rel=self.VALIDATED)
+
+    def test_marker_needs_a_real_reason(self):
+        guard = self.GUARDED
+        for tail in ("", " ", " x", " ok", "    "):
+            marker = "  # engine-import-check: validated-loader" + tail + "\n"
+            self.dynamic(guard + "return importlib.import_module(module)" + marker, line=5, rel=self.VALIDATED)
+        self.clean(guard + "return importlib.import_module(module)" + self.V_MARK, rel=self.VALIDATED)
+
+    def test_docstring_names_the_new_gaps(self):
+        doc = SCRIPT.read_text(encoding="utf-8").split('"""')[1]
+        for word in ("non-constant path", "starred", "straight-line", "sys.modules", "shadow"):
+            self.assertIn(word, doc)
+
 
     def test_real_non_engine_loaders_use_the_repo_owned_marker(self):
         for rel in ("services/blueprint/tokens/brand_tools.py", "services/discovery/interview/catalog.py",

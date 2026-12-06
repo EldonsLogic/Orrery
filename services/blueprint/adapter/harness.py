@@ -10,6 +10,7 @@ import abc
 import importlib
 import os
 import re
+import sys
 from typing import Any, Callable
 
 from .fake import FakeAdapter, HooksDisabled
@@ -150,13 +151,25 @@ def refuse_engine_module(spec: str) -> tuple[str, str]:
     return module, name
 
 
+def refuse_loaded_engine() -> None:
+    """Fail closed when an engine module is in sys.modules after an adapter import (QA-032, Q-795 default, ADR-0080
+    point 3): an allowed module that loads the engine in-process would run services code inside the engine process.
+    This detects the load; it does not stop the adapter package's top-level code from having run."""
+    loaded = sorted(n for n in list(sys.modules) if n.split(".")[0].lower() in _ENGINE_TOPS)
+    if loaded:
+        raise ValueError("the adapter loaded an engine module in-process, which is refused (ADR-0080)")
+
+
 def make_harness() -> AdapterHarness:
     """The fake, or the adapter named by ADAPTER_HARNESS=module:factory (a zero-argument callable)."""
     spec = os.environ.get("ADAPTER_HARNESS")
     if not spec:
         return FakeHarness()
     module, name = refuse_engine_module(spec)
-    return getattr(importlib.import_module(module), name)()  # engine-import-check: validated-loader operator-set ADAPTER_HARNESS spec, shape and engine names refused by refuse_engine_module
+    imported = importlib.import_module(module)  # engine-import-check: validated-loader operator-set ADAPTER_HARNESS spec, shape and engine names refused by refuse_engine_module
+    refuse_loaded_engine()
+    return getattr(imported, name)()
 
 
-__all__ = ["AdapterHarness", "FakeHarness", "HooksDisabled", "make_harness", "refuse_engine_module"]
+__all__ = ["AdapterHarness", "FakeHarness", "HooksDisabled", "make_harness", "refuse_engine_module",
+           "refuse_loaded_engine"]

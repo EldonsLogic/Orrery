@@ -28,11 +28,16 @@ against package= (positional or keyword) and its own segments. Unrelated functio
 name import_module are not flagged.
 A call to a real import API whose target cannot be evaluated fails closed. Two marker comments on the call's line
 exempt it (only that case, never a literal forbidden name): '# engine-import-check: validated-loader <reason>' for
-importlib.import_module or __import__, and only when the enclosing function itself calls refuse_engine_module();
+importlib.import_module or __import__, and only when the enclosing function binds the module name from the return value of
+refuse_engine_module() in a straight-line statement before the import (module, name = refuse_engine_module(spec); the
+statement is top level or in a top-level try whose handlers all raise, and the name is stored nowhere else in the function);
 '# engine-import-check: repo-owned-loader <reason>' for importlib.util.spec_from_file_location/spec_from_loader or
 eval, never for exec, runpy, machinery loaders or a name-based import (QA-032 review, Medium 1 and 2). A marker
 counts only in a file that MARKER_SITES lists for that marker, so a new marker site fails until a reviewed diff adds
-it (#523 item 13). A name that cannot be evaluated outside a call is never exempt. The two real engine loaders that
+it (#523 item 13). A marker needs a reason of at least 10 characters and never exempts a call with starred or
+**keyword arguments (Sam #523 round 3). A literal spec_from_file_location path with a forbidden segment (checked after
+path normalisation, any letter case) is forbidden, marker or not; a non-constant path stays exempt under the marker, a
+gap listed below. A name that cannot be evaluated outside a call is never exempt. The two real engine loaders that
 use the first (services/blueprint/adapter/harness.py make_harness and services/studio/engine.py load_engine) call
 refuse_engine_module() (in the first file) before importing.
 Prints path:line: message and exits 1 on a hit; otherwise prints OK.
@@ -62,8 +67,16 @@ Not covered (known gaps, by design of a static check; review and the runtime gua
 - webshop is not in FORBIDDEN here (QA-026 checks it in shipped bundles; ADR-0080 names frappe, erpnext, hrms);
 - names bound only in a scope the flow-insensitive alias pass cannot tell apart (it errs towards flagging);
 - a code object from compile() run by something other than exec or eval (types.FunctionType and the like);
-- the guard is recognised by name only: any call named refuse_engine_module anywhere in the enclosing function
-  (nested functions included) counts, whatever its argument; review of each marker line covers the rest.
+- the guard is recognised by name and by straight-line dataflow only (a same-named local function in a marker file
+  would pass; MARKER_SITES files are reviewed; a name declared global or nonlocal is refused) (no branches, loops or nested functions); what
+  refuse_engine_module itself checks is not analysed, and review of each marker line covers the rest;
+- a non-constant path under the repo-owned-loader marker, and any eval under that marker (4 reviewed MARKER_SITES);
+- the module's own package code runs when an allowed module is imported, before any check: the loaders add a
+  fail-closed sys.modules check after the import (an engine module loaded in-process refuses start-up), which
+  detects the load, it does not prevent the package's top-level code from running (Q-795);
+- a module-level import that rebinds __import__, exec, eval or getattr is not trusted: only `from re|regex import
+  compile` is treated as a shadow of a builtin (compile alone is not flagged), and getattr tracking is never turned off;
+  the check errs towards flagging.
 Scope decision (Q-736, resolved yes by Eldon 2026-12-05, done in QA-033): SCANNED is services/, connectors/, evals/
 and infra/ (evals/ and infra/ ship or run beside the product). scripts/ (our tooling may name the engine in tests and
 checks) and web/ (no Python product code) stay out. The missing-tree rule still needs services/ or connectors/;
@@ -84,6 +97,7 @@ import argparse
 import ast
 import io
 import os
+import posixpath
 import re
 import stat
 import sys
@@ -134,6 +148,7 @@ SUFFIXES = {".py", ".pyi", ".pyw"}
 MARKER = "engine-import-check: validated-loader"  # import_module/__import__ in a function that calls the guard
 OWNED_MARKER = "engine-import-check: repo-owned-loader"  # a file-path loader or an eval over repo-owned input
 GUARD = "refuse_engine_module"
+MIN_REASON = 10  # characters of reason a marker comment must carry
 MARKER_SITES = {  # the only files whose marker comments count (#523 item 13); a new site needs a reviewed diff here
     "services/blueprint/adapter/harness.py": MARKER,
     "services/studio/engine.py": MARKER,
@@ -282,10 +297,9 @@ class Env:
                         self.funcs[a.asname or a.name] = full
                     elif full == "builtins.getattr":
                         self.getattrs.add(a.asname or a.name)
-                    elif a.name in ("exec", "eval", "compile", "__import__") and id(node) in top_level:
-                        self.shadow.add(a.asname or a.name)  # module level only: a local import shadows locally
-                    elif a.name == "getattr" and id(node) in top_level:
-                        self.getattrs.discard(a.asname or a.name)
+                    elif a.name == "compile" and (a.asname or a.name) == "compile" and node.module in ("re", "regex") \
+                            and id(node) in top_level:
+                        self.shadow.add(a.asname or a.name)  # the only shadow: re.compile, never exec, eval or __import__
         for _ in range(6):  # aliases of aliases
             size = lambda: (len(self.mods), len(self.funcs), len(self.attrs), len(self.modattrs), len(self.getattrs))
             before = size()
@@ -525,13 +539,26 @@ def check_name_target(name):
     return ("forbidden", hit) if hit else None
 
 
+def unpacked(node):
+    """True when a call passes starred positional or **keyword arguments (its target cannot be read)."""
+    return any(isinstance(a, ast.Starred) for a in node.args) or any(k.arg is None for k in node.keywords)
+
+
 def check_call(node, api, kind, scopes, depth=0, targets=None, pkg=()):
     """Return ('forbidden', name) | ('dynamic', None) | None for one resolved import-API call."""
-    if kind == "always":
-        return ("dynamic", None)
-    if any(isinstance(a, ast.Starred) for a in node.args) or any(k.arg is None for k in node.keywords):
+    if unpacked(node):
         return ("dynamic", None)
     kw = {k.arg: k.value for k in node.keywords}
+    if kind == "always":
+        if api == "importlib.util.spec_from_file_location":  # a constant path with an engine segment is forbidden
+            loc = node.args[1] if len(node.args) > 1 else kw.get("location")
+            path = evaluate(loc, scopes) if loc is not None else DYNAMIC
+            if path is not DYNAMIC:
+                seg = next((s for s in posixpath.normpath(path.replace("\\", "/")).split("/")
+                            if s.lower() in FORBIDDEN), None)
+                if seg:
+                    return ("forbidden", seg.lower())
+        return ("dynamic", None)
     if kind == "exec":
         src = node.args[0] if node.args else kw.get("source")
         text = evaluate(src, scopes) if src is not None else DYNAMIC
@@ -554,7 +581,7 @@ def check_call(node, api, kind, scopes, depth=0, targets=None, pkg=()):
             if h[3] == "forbidden":
                 return ("forbidden", h[4])
         # the inner source is scanned without the outer file's aliases, so exec and eval always fail closed
-        # (#523 item 12); compile alone runs nothing
+        # (#523 item 12); a constant compile source with no engine import is harmless
         return None if api == "builtins.compile" else ("dynamic", None)
     first = {"runpy.run_module": "mod_name", "pkgutil.resolve_name": "name", "pkgutil.get_loader": "module_or_name",
              "pkgutil.find_loader": "fullname", "importlib.util.find_spec": "name",
@@ -632,15 +659,19 @@ def hits_in(tree, comments=None, depth=0, targets=None, pkg=(), rel=None):
             for a in n.args:
                 dict_ok.add(id(a))
 
+    def has_reason(text, marker):
+        """The marker is followed by a reason of at least MIN_REASON characters (Sam #523 Low)."""
+        return len(text.split(marker, 1)[1].strip()) >= MIN_REASON
+
     def report(node, kind, name, api=None, guarded=False):
         end = getattr(node, "end_lineno", node.lineno) or node.lineno
         text = " ".join(comments.get(n, "") for n in range(node.lineno, end + 1))
         exempt = False
-        if api is not None:  # only a resolved import-API call can carry a marker
+        if api is not None and not unpacked(node):  # only a resolved, plain-argument call can carry a marker
             if MARKER in text and site == MARKER:
-                exempt = classify(api) == "import" and guarded
+                exempt = classify(api) == "import" and guarded and has_reason(text, MARKER)
             elif OWNED_MARKER in text and site == OWNED_MARKER:
-                exempt = api in LOADER_APIS or api == "builtins.eval"
+                exempt = (api in LOADER_APIS or api == "builtins.eval") and has_reason(text, OWNED_MARKER)
         if kind == "forbidden" or not exempt:
             found.append((node.lineno, end, node.col_offset, kind, name, api or "unresolved"))
 
@@ -648,12 +679,50 @@ def hits_in(tree, comments=None, depth=0, targets=None, pkg=(), rel=None):
         found.append((node.lineno, getattr(node, "end_lineno", node.lineno) or node.lineno, node.col_offset,
                       "forbidden", name, api))
 
-    def calls_guard(fn):
-        return any(isinstance(n, ast.Call) and (getattr(n.func, "id", None) == GUARD
-                                                or getattr(n.func, "attr", None) == GUARD)
-                   for n in ast.walk(fn))
+    def is_guard_call(n):
+        return isinstance(n, ast.Call) and (getattr(n.func, "id", None) == GUARD
+                                            or getattr(n.func, "attr", None) == GUARD)
 
-    def visit(node, scopes, guarded=False):
+    def guard_binding(fn):
+        """(module name, line after which it is guarded) when the function body, in straight-line order, binds the
+        module name from the guard's return value (`module, name = refuse_engine_module(spec)`, or a single name),
+        and the name is stored nowhere else in the function; else None. The guard may sit in a top-level try whose
+        handlers all end in raise. Anything else (a branch, loop, nested def, a rebound name) gives None."""
+        for st in fn.body:
+            if isinstance(st, ast.Try) and not st.orelse and not st.finalbody and st.handlers \
+                    and all(h.body and isinstance(h.body[-1], ast.Raise) for h in st.handlers):
+                cands = st.body
+            else:
+                cands = [st]
+            for c in cands:
+                if isinstance(c, ast.Assign) and len(c.targets) == 1 and is_guard_call(c.value):
+                    tgt = c.targets[0]
+                    first = tgt.elts[0] if isinstance(tgt, ast.Tuple) and tgt.elts else tgt
+                    if not isinstance(first, ast.Name) or any(
+                            not isinstance(e, ast.Name) for e in (tgt.elts if isinstance(tgt, ast.Tuple) else [tgt])):
+                        continue
+                    stores = [x for x in ast.walk(fn) if isinstance(x, ast.Name) and x.id == first.id
+                              and isinstance(x.ctx, (ast.Store, ast.Del))]
+                    others = [x for x in ast.walk(fn) if isinstance(x, (ast.FunctionDef, ast.AsyncFunctionDef,
+                                                                       ast.ClassDef)) and x is not fn
+                              and x.name == first.id] + [
+                        a for a in ast.walk(fn) if isinstance(a, ast.arg) and a.arg == first.id]
+                    imports = [x for x in ast.walk(fn) if isinstance(x, (ast.Import, ast.ImportFrom))
+                               and any((al.asname or al.name).split(".")[0] == first.id for al in x.names)]
+                    shared = any(isinstance(x, (ast.Global, ast.Nonlocal)) and first.id in x.names
+                                 for x in ast.walk(fn))
+                    if len(stores) == 1 and not others and not imports and not shared:
+                        return first.id, c.end_lineno
+        return None
+
+    def is_guarded(call, guard):
+        """The import call comes after the guard and names the module bound from its return value."""
+        if not guard:
+            return False
+        arg = call.args[0] if call.args else next((k.value for k in call.keywords if k.arg == "name"), None)
+        return isinstance(arg, ast.Name) and arg.id == guard[0] and call.lineno > guard[1]
+
+    def visit(node, scopes, guarded=None):
         if isinstance(node, ast.Import):
             for alias in node.names:  # one hit per alias, so stacked aliases never merge
                 if absolute_hit(alias.name):
@@ -673,13 +742,13 @@ def hits_in(tree, comments=None, depth=0, targets=None, pkg=(), rel=None):
             if full:
                 result = check_call(node, full, classify(full), scopes, depth, targets, pkg)
                 if result:
-                    report(node, *result, api=full, guarded=guarded)
+                    report(node, *result, api=full, guarded=is_guarded(node, guarded))
         if env.unresolved(node) or (env.module_dict(node) and id(node) not in dict_ok):
             report(node, "dynamic", None)  # any other use of a module namespace dict (d = builtins.__dict__)
         inner = scopes
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             inner = [scope_table(node)] + scopes
-            guarded = calls_guard(node)
+            guarded = guard_binding(node)
         for child in ast.iter_child_nodes(node):
             visit(child, inner, guarded)
 

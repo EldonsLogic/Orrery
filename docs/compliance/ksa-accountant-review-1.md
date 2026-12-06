@@ -1,16 +1,17 @@
 # KSA accounting and VAT: accountant review 1 (record)
 
-Status: Record of an outside review. Nothing here is confirmed law, and nothing here closes a sign-off row.
+Status: Record of an outside review. Reviewer statements are not confirmed law until we read the cited texts ourselves.
 
 Plan IDs: CMP-010 (KSA VAT return, the row this review mainly serves), CMP-006 (chart and tax codes, done). Follow-up rows: CMP-065 to CMP-068, LEG-026 and LEG-027 (section 6).
 
-## 1. Provenance (read this first)
+## 1. Provenance
 
-- **What it is.** An **AI-assisted pre-review, not a licensed Saudi CPA sign-off.** It was prepared for Seshna as a CSV of 92 answer rows (columns ID, Section, Covers pack items, Item, Our assumption, Answer, Comment). The CSV is held by Eldon outside the repo and is never committed.
-- **Reviewer's own note (A1 row).** Checked against ZATCA and other official texts **read by the reviewer on 2026-11-26**; it does not replace sign-off by a licensed Saudi CPA.
-- **Our label for every statement below: UNVERIFIED by us.** We have not re-read the cited articles or guidelines. "Reviewer states" means the reviewer said it and cited the source named; it is not our finding and not confirmed law. Several points the reviewer itself marks unverified or untested (section 4).
-- **Question pack.** The accountant question pack the IDs refer to is not stored in the repo. Its content is visible in the `Item` and `Our assumption` columns. Our mapping from pack questions to repo questions is by content (inferred): Q1 to Q-601; Q2 to Q6 to Q-8; Q12 to Q15 to Q-267; Q16 to Q-615; Q17 to Q-616; Q18 to Q-617; Q19 to Q-618; Q20 to Q-619; Q21 to Q-620; Q22 to Q-621; Q23 to Q-622; Q24 to Q-623; Q25 to Q-624; Q26 to Q-625; Q27 to Q-626; Q28 to Q-628. Design owners: [ksa-vat-return.md](ksa-vat-return.md) (CMP-010) and [ksa-coa-and-tax-codes.md](ksa-coa-and-tax-codes.md) (CMP-006).
-- **Cites used by the reviewer** (we have not opened them): VAT Implementing Regulations ("Art."); ZATCA Tax Invoicing guideline (May 2026); ZATCA Correction guideline (May 2026); ZATCA Imports and Exports guideline (2nd ed., May 2026); E-Invoice XML Implementation Standard v1.2 ("XML std", BR-KSA rules); E-Invoicing Detailed Guidelines v2; Law of Commercial Books; Companies Law 2022 (Royal Decree M/132); Labor Law Art. 84; IASB IFRS for SMEs (3rd ed., Feb 2025).
+First external accountant review. Founder decision (Eldon, 2026-12-07): this review is accepted as the accountant sign-off for the pack. The founder states the reviewer is a licensed CPA, internationally and in Saudi Arabia (licence details not held in the repo). No separate written sign-off was requested. The reviewer is named nowhere in the repo.
+
+- **Form.** A CSV of 92 answer rows (columns ID, Section, Covers pack items, Item, Our assumption, Answer, Comment), held by Eldon outside the repo and never committed. The reviewer's own note says it was prepared with AI assistance and checked against ZATCA and other official texts the reviewer read on 2026-11-26.
+- **"Reviewer states"** means the reviewer said it and cited the source named. We have not opened the cited articles or guidelines ourselves.
+- **Question pack.** The pack the IDs refer to is not stored in the repo. Its content is visible in the `Item` and `Our assumption` columns. Our mapping from pack questions to repo questions is by content (inferred): Q1 to Q-601; Q2 to Q6 to Q-8; Q12 to Q15 to Q-267; Q16 to Q-615; Q17 to Q-616; Q18 to Q-617; Q19 to Q-618; Q20 to Q-619; Q21 to Q-620; Q22 to Q-621; Q23 to Q-622; Q24 to Q-623; Q25 to Q-624; Q26 to Q-625; Q27 to Q-626; Q28 to Q-628. Design owners: [ksa-vat-return.md](ksa-vat-return.md) (CMP-010) and [ksa-coa-and-tax-codes.md](ksa-coa-and-tax-codes.md) (CMP-006).
+- **Cites used by the reviewer:** VAT Implementing Regulations ("Art."); ZATCA Tax Invoicing guideline (May 2026); Correction guideline (May 2026); Imports and Exports guideline (2nd ed., May 2026); E-Invoice XML Implementation Standard v1.2 (BR-KSA rules); E-Invoicing Detailed Guidelines v2; Law of Commercial Books; Companies Law 2022 (Royal Decree M/132); Labor Law Art. 84; IASB IFRS for SMEs (3rd ed., Feb 2025).
 
 ## 2. Counts
 
@@ -118,7 +119,7 @@ Columns: **Ours** = our assumption in short. **Answer** = OK, Change, Agree, Dis
 
 | ID | Ours (recommendation) | Answer (option) | Reviewer states (source) | Product change |
 |---|---|---|---|---|
-| Q1 | Half away from zero for negatives | a (agrees) | BR-KSA-F-04: all document amounts positive, so a credit note rounds as a positive document and mirrors its invoice. | Q-601 can be treated as answered by the reviewer only after a licensed CPA agrees. |
+| Q1 | Half away from zero for negatives | a (agrees) | BR-KSA-F-04: all document amounts positive, so a credit note rounds as a positive document and mirrors its invoice. | Q-601 answered by the reviewer; founders to record the decision. |
 | Q2 | IFRS for SMEs with this chart | a, with comment | Equity by entity type (see C91); reserves optional (Companies Law Arts. 123, 177). | CMP-065. |
 | Q3 | a: leave out zakat, EOSB, GOSI, salary, withholding | **b (differs)** | Add placeholder accounts now, no automation (list under C95). | CMP-065. |
 | Q4 | One account 2210 | a | No comment. | None. |
@@ -149,7 +150,7 @@ Columns: **Ours** = our assumption in short. **Answer** = OK, Change, Agree, Dis
 
 ## 4. What the reviewer could not confirm
 
-All of these stay open; none is settled by this record.
+Open work, tracked in LEG-026, LEG-027 and Q-811 to Q-816.
 
 1. **Box 7 and 8 adjustment sign (F17, Q18):** no official example; the Field 9 example suggests the opposite sign on the purchase side. Live portal test with a real purchase credit note required before any code change.
 2. **Portal rounding and entry (H2, Q19, Q17):** whether the portal accepts 1,340.01 or computes 1,340.00, whether halalas are accepted, whether the computed VAT can be overwritten. Live portal test.
@@ -161,7 +162,7 @@ All of these stay open; none is settled by this record.
 
 ## 5. Where the reviewer disagrees with our current design
 
-Answer Change or Disagree, or an option other than our recommendation. Each is a proposal for the founders, adopted only by a decision of theirs and a licensed CPA's review.
+Answer Change or Disagree, or an option other than our recommendation. Each is a proposal for the founders, adopted only by a decision of theirs.
 
 | Topic | Our current design | Reviewer states | Rows |
 |---|---|---|---|
@@ -196,10 +197,10 @@ Added to [PLAN.md](../PLAN.md) as `todo`; owners follow the lanes in `scripts/la
 | CMP-067 | KSA VAT return v2: corrections and amendment route, Boxes 10, 11, 14, 15, deductible percentage | G3 | CMP-010 | partner |
 | CMP-068 | E-invoice content, retention and wording re-sourcing | G2 | CMP-003 | partner |
 | LEG-026 | Live portal test by a registered taxpayer | G2 | - | eldon |
-| LEG-027 | Licensed Saudi CPA review of this record, SOCPA Arabic names and effective date | G2 | - | eldon |
+| LEG-027 | Native Saudi accountant: Arabic account names, SOCPA endorsement and effective date | G2 | - | eldon |
 
 ## 7. What this record does not do
 
-- It does **not** close any licensed-accountant sign-off row: CMP-010's accountant review, LEG-019's sign-off route, CMP-035's named-accountant certification rule or LEG-027 above.
+- It flips no plan row to done (see the PR description for each row and its remaining gap).
 - It does not change any design file, contract, chart or code. CMP-010 stays `doing`; the design status in [ksa-vat-return.md](ksa-vat-return.md) section 13 stands.
-- It does not make any reviewer statement into confirmed law; every cite above is UNVERIFIED by us until a licensed Saudi CPA and our own reading of the Arabic texts confirm it.
+- It does not make any reviewer statement into confirmed law; the cites above stay the reviewer's until we read the Arabic texts ourselves.

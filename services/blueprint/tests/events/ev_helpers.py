@@ -57,6 +57,10 @@ DATA = {
     "agent.tool_proposed": {"run_id": "r_1", "tool": "x", "tainted": False},
     "agent.budget_exceeded": {"run_id": "r_1", "budget_kind": "calls"},
     "agent.output_flagged": {"run_id": "r_1", "reason_code": "injection"},
+    "agent.run_refused": {"code": "overlap", "schedule_id": "sch_1"},
+    "agent.schedule_created": {"schedule_id": "sch_1"}, "agent.schedule_updated": {"changed_fields": ["cron"]},
+    "agent.schedule_disabled": {"schedule_id": "sch_1"}, "agent.schedule_resumed": {"schedule_id": "sch_1"},
+    "agent.schedule_suspended": {"reason": "budget_exhausted"}, "agent.schedule_change_refused": {"code": "E1"},
     "chat.turn_completed": {"mode": "ask", "latency_ms": 900, "input_tokens": 10, "output_tokens": 20},
     "memory.written": {"memory_id": "m_1"}, "memory.expired": {"memory_id": "m_1"},
     "eval.regression_detected": {"suite": "s1"},
@@ -98,6 +102,8 @@ DATA["payment.webhook_rejected"] = {"provider": "payments.examplepay", "environm
                                     "endpoint_id": "whk_3QpZr8LmXv2NcTyBa7KdQe", "error_code": "PAY-HOOK-001"}
 DATA["payment.reconciliation_mismatch"] = {"provider": "payments.examplepay", "environment": "sandbox",
                                            "error_code": "PAY-RECON-001"}
+for _t in ("clock_fault", "clock_gap", "clock_rebase"):
+    DATA[f"agent.scheduler_{_t}"] = {"last_accepted": "2026-01-01T09:30:00Z"}
 
 
 def concrete_type(key: str) -> str:

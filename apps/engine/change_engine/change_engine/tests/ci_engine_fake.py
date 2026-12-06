@@ -37,6 +37,14 @@ ENGINE_DOCTYPES = {
     "Purchase Receipt Item": "Stock", "Purchase Invoice Item": "Accounts",
 }
 
+# BPL-068: the reviewed mapping's child entities are table types on the engine (istable=1), each embedded in its
+# parent through an `items` table field (shipped ERPNext JSON, read in the local image 2026-12-06).
+CHILD_TABLES = {
+    "Sales Order Item": "Sales Order", "Sales Invoice Item": "Sales Invoice", "Delivery Note Item": "Delivery Note",
+    "Purchase Order Item": "Purchase Order", "Purchase Receipt Item": "Purchase Receipt",
+    "Purchase Invoice Item": "Purchase Invoice",
+}
+
 
 class DuplicateEntryError(Exception):
     """Stands in for the engine's duplicate-entry error on a case-insensitive unique name."""
@@ -100,6 +108,9 @@ class CaseInsensitiveEngine(SimulatedFrappeRuntime):
             site.rows["tabDocPerm"][f"std{i}"] = {"doctype": "DocPerm", "name": f"std{i}", **perm}
         for dt, module in ENGINE_DOCTYPES.items():
             self.add_doctype(dt, module=module, custom=0)
+        self.child_tables = set(CHILD_TABLES)
+        for child, parent in CHILD_TABLES.items():
+            self.add_field(parent, "items", fieldtype="Table", options=child)
 
     def get_doc(self, arg1: Any, arg2: str | None = None) -> Any:
         if not isinstance(arg1, dict) and arg2 is not None:
@@ -112,6 +123,7 @@ class CaseInsensitiveEngine(SimulatedFrappeRuntime):
     def get_meta(self, doctype: str) -> SimulatedMeta:
         meta = super().get_meta(doctype)
         meta.is_submittable = int(doctype in self.submittable)
+        meta.istable = int(doctype in self.child_tables)
         return meta
 
     def _setup_custom_perms(self, parent: str) -> bool:
@@ -130,9 +142,23 @@ class CaseInsensitiveEngine(SimulatedFrappeRuntime):
     def rows(self, doctype: str) -> list[dict[str, Any]]:
         return [copy.deepcopy(r) for r in self.current_site_db().rows.get(f"tab{doctype}", {}).values()]
 
-    def add_field(self, doctype: str, fieldname: str, permlevel: int = 0) -> None:
+    def add_field(self, doctype: str, fieldname: str, permlevel: int = 0, *, fieldtype: str = "Data", options: str | None = None) -> None:
         spec = self.current_site_db().doctype_meta.setdefault(doctype, {"issingle": 0, "fields": [], "perms": {}})
-        spec["fields"].append({"fieldname": fieldname, "fieldtype": "Data", "permlevel": permlevel})
+        field = {"fieldname": fieldname, "fieldtype": fieldtype, "permlevel": permlevel}
+        if options is not None:
+            field["options"] = options
+        spec["fields"].append(field)
+
+    def child_fields_read_through(self, role: str, parent: str, child: str) -> set[str]:
+        """Child fields a role reads in the rows embedded in `parent` (engine rule, frappe 15.126.0: a child row is
+        judged on the parent's permission rules and levels, never the child type's own; `Document.get_permissions`
+        and `apply_fieldlevel_read_permissions`). Custom rules replace the standard ones once any exists."""
+        custom = [r for r in self.rows("Custom DocPerm") if r.get("parent") == parent]
+        rules = custom or [r for r in self.rows("DocPerm") if r.get("parent") == parent]
+        levels = {int(r.get("permlevel") or 0) for r in rules if r.get("role") == role and int(r.get("read") or 0)}
+        if 0 not in levels:
+            return set()
+        return {d.fieldname for d in self.get_meta(child).fields if int(getattr(d, "permlevel", 0) or 0) in levels}
 
     def add_doctype(self, doctype: str, *, module: str, custom: int) -> None:
         """A document type the adapter did not create (an engine one, or one made by hand in the desk)."""
@@ -142,5 +168,5 @@ class CaseInsensitiveEngine(SimulatedFrappeRuntime):
         site.rows.setdefault(f"tab{doctype}", {})
 
 
-__all__ = ["BUILTIN_ROLES", "BUILTIN_STATES", "CaseInsensitiveEngine", "DuplicateEntryError", "ENGINE_DOCTYPES", "STANDARD_PERMS",
+__all__ = ["BUILTIN_ROLES", "BUILTIN_STATES", "CHILD_TABLES", "CaseInsensitiveEngine", "DuplicateEntryError", "ENGINE_DOCTYPES", "STANDARD_PERMS",
            "SUBMITTABLE"]

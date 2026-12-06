@@ -492,8 +492,8 @@ class Scheduler:
 
     def _settled_at(self, now, meter):
         """Spend is dated when it settles, after the run's last charge, never before the tick (the owner window is real
-        time) and never after the run's deadline. An unusable, raising or out-of-range reading dates it at the deadline
-        (fail closed, bounded) and is audited as a clock fault. Returns (time, hard stop to re-raise or None)."""
+        time) and never after the run's deadline. An unusable, raising, backward or too-late reading dates it at the
+        deadline (fail closed, bounded) and is audited as a clock fault. Returns (time, hard stop to re-raise or None)."""
         if meter is None:
             return now, None                                      # nothing was charged
         hi, stop = max(now, meter.deadline), None
@@ -501,12 +501,14 @@ class Scheduler:
             t = self._clock()
         except BaseException as exc:                              # settle first; a hard stop is re-raised after
             t, stop = None, (None if isinstance(exc, Exception) else exc)
-        if isinstance(t, (int, float)) and not isinstance(t, bool) and math.isfinite(t) and t <= hi:
-            return max(t, now), stop
+        if isinstance(t, (int, float)) and not isinstance(t, bool) and math.isfinite(t) and now <= t <= hi:
+            return t, stop                                        # a reading before the tick went backwards: a fault
         try:
             self._clock_event("agent.scheduler_clock_fault", self._last_now)
-        except Exception:                                         # the audit never blocks settlement
+        except BaseException as exc:                              # the audit never blocks settlement
             log.error("settlement clock fault not audited")
+            if stop is None and not isinstance(exc, Exception):
+                stop = exc                                        # a hard stop is re-raised after settling
         return hi, stop
 
     def _suspend(self, sid: str, reason: str) -> None:

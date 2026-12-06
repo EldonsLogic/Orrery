@@ -1074,3 +1074,39 @@ def test_a_clock_raising_a_base_exception_at_settlement_still_settles_and_frees_
     state.update(armed=False)
     clock.t = 1000 + 2 * DAY
     assert [r.outcome for r in s.tick(digest_agent)] == ["completed"]   # not refused as overlap
+
+
+def test_a_backward_settlement_reading_is_held_to_the_run_deadline_and_audited():
+    s, clock, events, _ = make()
+    s.create(OWNER, **SPEC)
+
+    def steps_back(ctx):
+        digest_agent(ctx)
+        clock.t = 400                                              # earlier than the tick: real time is unknown
+    rec = first_run(s, clock, steps_back)
+    assert s._ledger[("t_acme", "u_1")] == [(1000 + S.MAX_RUN_S, rec.cost)]   # fail closed, not at the tick
+    assert "agent.scheduler_clock_fault" in [e["type"] for e in events]
+
+
+def test_a_base_exception_from_the_settlement_audit_still_settles_and_frees_the_schedule():
+    events = []
+
+    def emit(rec):
+        if rec["type"] == "agent.scheduler_clock_fault" and state["armed"]:
+            raise _Stop()
+        events.append(rec)
+    state = {"armed": True}
+    s, clock, _, _ = make(emit=emit)
+    sch = s.create(OWNER, **(SPEC | {"period_cap": 50_000}))
+
+    def clock_breaks(ctx):
+        digest_agent(ctx)
+        clock.t = math.nan
+    clock.t = 1000
+    with pytest.raises(_Stop):
+        s.tick(clock_breaks)
+    assert s._ledger[("t_acme", "u_1")][0][0] == 1000 + S.MAX_RUN_S
+    assert s.period_held(OWNER, sch.id) == 0 and sch.id not in s._inflight
+    state["armed"] = False
+    clock.t = 1000 + DAY
+    assert [r.outcome for r in s.tick(digest_agent)] == ["completed"]

@@ -1002,3 +1002,42 @@ def test_drafts_per_run_are_capped():
     s2.create(OWNER, **SPEC)
     assert len(first_run(s2, c2, lambda ctx: [ctx.draft("customer_note.create", {}) for _ in range(S.MAX_DRAFTS)])
                .drafts) == S.MAX_DRAFTS
+
+
+def test_spend_is_dated_when_it_settles_so_a_charge_after_the_tick_still_binds_the_next_day():
+    cls = type("B", (BadMeter,), {"bad": None})                    # an invalid meter settles at the 2,000 hold
+    s, clock, _, _ = make(factory=lambda p, b: fake_port(p, b, cls=cls))
+    sch = s.create(OWNER, **(SPEC | {"period_s": DAY, "period_cap": 2_500, "run_cap": 2_000}))
+
+    def slow_charge(ctx):
+        clock.t += 300                                             # the model call charges 300 s after the claim
+        digest_agent(ctx)
+    clock.t = 1000
+    assert s.tick(slow_charge)[0].outcome == "completed"
+    assert s._ledger[("t_acme", "u_1")] == [(1300, 2_000)]         # dated at settlement, not at the tick
+    clock.t = 1000 + DAY                                           # on time: only DAY - 300 s after the charge
+    out = s.tick(digest_agent)
+    assert [r.outcome for r in out] == ["refused"] and out[0].code == "budget_exhausted", s.get(OWNER, sch.id)
+
+
+def test_an_unusable_settlement_reading_dates_spend_at_the_run_deadline():
+    s, clock, _, _ = make()
+    s.create(OWNER, **SPEC)
+
+    def clock_breaks(ctx):
+        digest_agent(ctx)
+        clock.t = math.nan
+    rec = first_run(s, clock, clock_breaks)
+    assert (rec.outcome, rec.code) == ("failed", "run_timeout") and rec.cost > 0
+    assert s._ledger[("t_acme", "u_1")] == [(1000 + S.MAX_RUN_S, rec.cost)]   # fail closed: the latest it may count
+
+
+def test_a_far_forward_settlement_reading_is_bounded():
+    s, clock, _, _ = make()
+    s.create(OWNER, **SPEC)
+
+    def jumps(ctx):
+        digest_agent(ctx)
+        clock.t = 1000 + 10 * S.MAX_STEP_S
+    rec = first_run(s, clock, jumps)
+    assert s._ledger[("t_acme", "u_1")] == [(1000 + S.MAX_STEP_S, rec.cost)]

@@ -138,12 +138,12 @@ class _Meter:
     """Private wrapper around the port: forces taint, attributes committed cost to this run, enforces the deadline."""
 
     def __init__(self, port, sch: Schedule, run_id: str, clock, deadline):
-        self._port, self._sch, self._run_id, self._clock, self._deadline = port, sch, run_id, clock, deadline
+        self._port, self._sch, self._run_id, self._clock, self.deadline = port, sch, run_id, clock, deadline
         self.cost, self.unattributed, self.calls, self.last_trace = 0, False, 0, None
 
     def check_deadline(self):
         now = self._clock()
-        if not (isinstance(now, (int, float)) and math.isfinite(now) and now <= self._deadline):
+        if not (isinstance(now, (int, float)) and math.isfinite(now) and now <= self.deadline):
             raise ScheduleRefused("run_timeout")
 
     def complete(self, request: dict) -> dict:
@@ -490,6 +490,20 @@ class Scheduler:
         self._held[sid] = sch.run_cap
         return sch, slot, None
 
+    def _settled_at(self, now, meter):
+        """Spend is dated when it settles, after the run's last charge, never before the tick (the owner window is real
+        time). An unusable reading dates it at the run's deadline; a reading beyond the largest accepted forward step is
+        held to that step."""
+        if meter is None:
+            return now                                            # nothing was charged
+        try:
+            t = self._clock()
+        except Exception:
+            t = None
+        if not (isinstance(t, (int, float)) and not isinstance(t, bool) and math.isfinite(t)):
+            return max(now, meter.deadline)                       # fail closed: the latest it may count
+        return min(max(t, now), now + MAX_STEP_S)
+
     def _suspend(self, sid: str, reason: str) -> None:
         cur = self._s[sid]
         try:
@@ -589,7 +603,8 @@ class Scheduler:
         finally:
             if meter is not None and cost == 0:
                 cost = meter.settled()
+            at = self._settled_at(now, meter)
             with self._lock:
-                self._ledger.setdefault(_owner(sch), []).append((now, max(0, cost)))  # trusted tick time of the claim: the owner window is real time; the slot number is only the run identity
+                self._ledger.setdefault(_owner(sch), []).append((at, max(0, cost)))  # the slot number is only the run identity
                 self._held.pop(sid, None)
                 self._inflight.discard(sid)

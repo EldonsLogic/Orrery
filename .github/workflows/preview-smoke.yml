@@ -1,0 +1,40 @@
+name: Preview smoke
+
+# QA-017 (ADR-0016, ADR-0018): when a preview deploy succeeds, the URL must load and show no
+# engine markers (HTML, headers, cookies, titles, linked assets). Previews are protected, so the
+# repository secret VERCEL_AUTOMATION_BYPASS_SECRET (Vercel "Protection Bypass for Automation")
+# is needed; without it the check is skipped with a visible warning, never reported as passed.
+on:
+  deployment_status:
+  workflow_dispatch:
+    inputs:
+      url:
+        description: "Preview URL to check (https)"
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.deployment_status.state == 'success' &&
+       contains(github.event.deployment.environment, 'Preview'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - name: Smoke check the preview URL
+        env:
+          PREVIEW_URL: ${{ github.event.inputs.url || github.event.deployment_status.environment_url || github.event.deployment_status.target_url }}
+          VERCEL_AUTOMATION_BYPASS_SECRET: ${{ secrets.VERCEL_AUTOMATION_BYPASS_SECRET }}
+        run: |
+          set +e
+          python3 scripts/check_preview_engine_markers.py "$PREVIEW_URL"
+          code=$?
+          if [ "$code" -eq 2 ]; then
+            echo "::warning title=Preview smoke not run::Preview is protected and VERCEL_AUTOMATION_BYPASS_SECRET is not set (QA-017)."
+            exit 0
+          fi
+          exit "$code"

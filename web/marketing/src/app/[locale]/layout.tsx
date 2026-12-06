@@ -29,6 +29,7 @@ import '../../styles/site-module.css';
 import '../../styles/site-product.css';
 import '../../styles/site-solution.css';
 import '../../styles/site-extra.css';
+import '../../styles/site-resource.css';
 import '../../styles/home-base.css';
 import '../../styles/home-hero.css';
 import '../../styles/home-sections.css';

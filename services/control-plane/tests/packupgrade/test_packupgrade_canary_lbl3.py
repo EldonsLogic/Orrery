@@ -1,5 +1,7 @@
-"""CMP-059, Sam's recheck of #527 at 000c8f08: a `moving`/`sent` record whose abort failed is reconciled against the
-registry before a roll-back blocks on it (Medium); a reconciliation of an undispatched intent has its own audit
+"""CMP-059, Sam's recheck of #527 at 000c8f08: a `moving`/`sent` record whose abort failed is never blocked or rolled
+back on a guess; when the earlier version is no longer allowed and the pin is not on the target, the roll-back holds
+`rollback_outcome_unknown` (Medium, and the second-model read of the fix); a reconciliation of an undispatched intent
+has its own audit
 action and id, so retrying the same advance never rewrites a committed audit entry (Medium). Fictional data."""
 import copy
 
@@ -70,19 +72,63 @@ def _sent_record_left(w):
     return sid
 
 
-def test_a_sent_record_whose_abort_failed_is_reconciled_not_blocked_when_the_earlier_version_is_withdrawn():
+def _held_outcome_unknown(w, sid, out):
+    s = out["schedule"]
+    assert s["state"] == "held" and s["holdReason"] == "rollback_outcome_unknown"
+    assert s["moves"]["tenant-c1"]["status"] == "moving"  # never rolled_back, never blocked on a pin read alone
+    assert [c for c in w.mover.calls if c["op"] == "rollback"] == []
+    hold = [e for e in w.audit.entries.values() if e.get("reasonCode") == "rollback_outcome_unknown"]
+    assert hold and hold[-1]["tenants"] == ["tenant-c1"]
+    acts = w.actions()
+    assert not any(a.endswith(("tenant_rollback_reconciled", "tenant_rollback_blocked", "tenant_rollback_superseded"))
+                   for a in acts)
+
+
+def test_a_sent_record_whose_abort_failed_holds_for_a_founder_instead_of_blocking_or_rolling_back():
+    """Second-model read of #527: a pin read is not authoritative for a forward call that may still be in flight, and
+    the mover port has no query or cancel by request id, so the roll-back holds `rollback_outcome_unknown`."""
     w = _world()
     sid = _sent_record_left(w)
     w.index.indexes["SA"] = index(withdrawn=("0.2.0",))  # the roll-back target is no longer allowed
     w.rollback(sid)
     out = w.advance(sid)
     assert w.mover.calls == [] and w.mover.pins["tenant-c1"] == "0.2.0"
-    assert out["schedule"]["state"] == "rolled_back"  # never rollback_blocked: nothing is left on the target
-    m = out["schedule"]["moves"]["tenant-c1"]
-    assert m["status"] == "rolled_back"
-    rec = w.audit.entries[m["rollbackAuditId"]]
-    assert rec["action"] == "country_pack.upgrade.tenant_rollback_reconciled"
-    assert rec["reasonCode"] == "forward_move_not_landed" and rec["pinVersion"] == "0.2.0"
+    _held_outcome_unknown(w, sid, out)
+
+
+def test_a_forward_move_that_lands_after_the_pin_read_is_never_recorded_as_rolled_back():
+    w = _world()
+    sid = _sent_record_left(w)
+    w.index.indexes["SA"] = index(withdrawn=("0.2.0",))
+    w.rollback(sid)
+    real = w.mover.current_version
+
+    def read_then_land(tenant, country):
+        pin = real(tenant, country)
+        w.mover.pins[tenant] = "0.3.0"  # the in-flight forward call lands right after the read
+        return pin
+
+    w.mover.current_version = read_then_land
+    out = w.advance(sid)
+    w.mover.current_version = real
+    _held_outcome_unknown(w, sid, out)
+    w.release(sid)  # the next read sees the landed pin: a fact, so the tenant is blocked on the target
+    out = w.advance(sid)
+    assert out["schedule"]["state"] == "rollback_blocked"
+    assert out["schedule"]["moves"]["tenant-c1"]["status"] == "rollback_blocked"
+
+
+@pytest.mark.parametrize("pin", [None, "0.1.0"])
+def test_an_unconfirmed_record_with_no_pin_or_a_third_version_holds_not_blocked(pin):
+    w = _world()
+    sid = _sent_record_left(w)
+    if pin is None:
+        del w.mover.pins["tenant-c1"]
+    else:
+        w.mover.pins["tenant-c1"] = pin
+    w.index.indexes["SA"] = index(withdrawn=("0.2.0",))
+    w.rollback(sid)
+    _held_outcome_unknown(w, sid, w.advance(sid))
 
 
 def test_a_sent_record_that_did_land_still_ends_blocked_when_the_earlier_version_is_withdrawn():
@@ -111,8 +157,8 @@ def test_an_unreadable_pin_holds_the_roll_back_instead_of_blocking_an_unreconcil
     assert out["schedule"]["state"] == "held" and out["schedule"]["holdReason"] == "rollback_failed"
     assert out["schedule"]["moves"]["tenant-c1"]["status"] == "moving"  # still unreconciled, never blocked
     w.mover.current_version = real
-    w.release(sid)
-    assert w.advance(sid)["schedule"]["state"] == "rolled_back"
+    w.release(sid)  # readable now, but the pin is not on the target: still no fact, so a founder must reconcile
+    _held_outcome_unknown(w, sid, w.advance(sid))
 
 
 def test_retrying_the_same_advance_after_a_committed_abort_audit_and_a_failed_restore_never_reuses_its_audit_id():

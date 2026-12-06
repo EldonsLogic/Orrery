@@ -657,7 +657,7 @@ class UpgradeScheduler:
         answer holds the schedule, so a roll-back never retries without a person (a founder's release resumes it).
         The schedule ends rolled_back, or rollback_blocked (final, visible) when any tenant stayed on the target."""
         todo = [t for t, m in sorted(s["moves"].items()) if m["status"] in ROLL_BACK]
-        allowed, failed = {}, False
+        allowed, failed, outcome_unknown = {}, False, []
         for tenant in todo[:self.batch]:
             m = s["moves"][tenant]
             if m["status"] == "rollback_failed" or "rollbackAttempt" not in m:
@@ -668,21 +668,19 @@ class UpgradeScheduler:
                 _check(idx is not None, "PU-031")  # no index is an outage, never a reason to block for good
                 allowed[back_to] = hit is not None
             if not allowed[back_to] and m["status"] in ("moving", "unknown"):
-                # the forward outcome was never confirmed (e.g. a `sent` record whose abort failed): ask the registry
-                # before blocking, so a tenant whose move never landed is not reported as left on the target
+                # the forward outcome was never confirmed (e.g. a `sent` record whose abort failed) and the forward
+                # call may still be in flight. Only a pin read on the target is a fact (the move landed: blocked
+                # below). Any other pin can still change, and the mover port has no query or cancel by request id
+                # (CMP-047), so the tenant is neither rolled back nor blocked: the schedule holds for a founder.
                 try:
                     pin = self.mover.current_version(tenant, s["countryCode"])
                 except Exception:
                     pin = UNREAD
                 if pin is UNREAD or not (pin is None or isinstance(pin, str)):
-                    failed = True  # unreconciled: hold (`rollback_failed`), never block on a guess
+                    failed = True  # unreadable: hold (`rollback_failed`), a release retries the read
                     continue
-                if pin == back_to:
-                    audit_id = self._tenant_audit(s, request_id, actor, tenant, "tenant_rollback_reconciled", attempt,
-                                                  fromVersion=s["targetVersion"], toVersion=back_to, pinVersion=pin,
-                                                  reasonCode="forward_move_not_landed")
-                    ids.append(audit_id)
-                    m.update(status="rolled_back", rollbackAuditId=audit_id)
+                if pin != s["targetVersion"]:
+                    outcome_unknown.append(tenant)
                     continue
             if not allowed[back_to]:
                 audit_id = self._tenant_audit(s, request_id, actor, tenant, "tenant_rollback_blocked", attempt,
@@ -722,6 +720,8 @@ class UpgradeScheduler:
             else:
                 m.update(status="rollback_unknown" if r is None else "rollback_failed", rollbackAuditId=audit_id)
                 failed = True
+        if outcome_unknown:  # a founder reconciles with the registry; nothing is recorded as a fact before that
+            return self._auto_hold(s, request_id, actor, "rollback_outcome_unknown", ids, tenants=outcome_unknown)
         if failed:
             return self._auto_hold(s, request_id, actor, "rollback_failed", ids)
         if not any(m["status"] in ROLL_BACK for m in s["moves"].values()):

@@ -72,6 +72,22 @@ def test_a_legacy_confirmed_move_without_landed_at_holds_instead_of_counting_fro
 
 
 @pytest.mark.real_soak
+def test_release_never_clears_canary_landing_unknown_only_a_roll_back_ends_it():
+    w, sid = _late_landing_world(0)
+    del w.store.schedules[sid]["moves"]["tenant-c1"]["landedAt"]
+    w.now = T0 + 97 * HOUR
+    assert w.advance(sid)["schedule"]["holdReason"] == "canary_landing_unknown"
+    for _ in range(2):
+        assert w.release(sid)["schedule"]["state"] == "scheduled"
+        out = w.advance(sid)
+        assert out["moved"] == [] and out["schedule"]["holdReason"] == "canary_landing_unknown"
+    assert w.mover.pins["tenant-g1"] == "0.2.0" and w.mover.pins["tenant-g2"] == "0.2.0"
+    w.rollback(sid)
+    out = w.advance(sid)
+    assert out["schedule"]["state"] == "rolled_back" and w.mover.pins["tenant-c1"] == "0.2.0"
+
+
+@pytest.mark.real_soak
 def test_the_late_landing_that_never_soaked_leaves_general_window_incomplete_not_run():
     """The canary move lands 9 h after its window end, so the soak ends at +106 h, after the general window closes
     at +105 h: general never moves and the closed window holds `cohort_incomplete` (Sam #527 recheck, Low)."""

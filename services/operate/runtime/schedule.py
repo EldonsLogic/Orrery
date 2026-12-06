@@ -504,7 +504,9 @@ class Scheduler:
         if isinstance(t, (int, float)) and not isinstance(t, bool) and now <= t <= hi:   # no isfinite: it raises on a huge int; hi is finite
             return t, stop                                        # a reading before the tick went backwards: a fault
         try:
-            self._clock_event("agent.scheduler_clock_fault", self._last_now)
+            with self._lock:                                      # last_accepted is read under the lock
+                last = self._last_now
+            self._clock_event("agent.scheduler_clock_fault", last)
         except BaseException as exc:                              # the audit never blocks settlement
             log.error("settlement clock fault not audited")
             if stop is None and not isinstance(exc, Exception):

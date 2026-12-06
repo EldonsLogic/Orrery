@@ -1,6 +1,6 @@
 # KSA accounting and VAT: accountant review 1 (record)
 
-Status: Record of an outside review. Reviewer statements are not confirmed law until we read the cited texts ourselves.
+Status: Record of an outside review. UNVERIFIED: every legal claim attributed to the reviewer (articles, guidelines and thresholds named below, cited without URLs) is the reviewer's statement, not confirmed law, until we read the cited texts ourselves. Reviewed means answered by the reviewer; proposed means a plan-row change that needs founder adoption, and neither is implemented. This sign-off covers the question pack only, not later tax or payroll maths (ADR-0031 condition 3 stays).
 
 Plan IDs: CMP-010 (KSA VAT return, the row this review mainly serves), CMP-006 (chart and tax codes, done). Follow-up rows: CMP-065 to CMP-068, LEG-026 and LEG-027 (section 6).
 

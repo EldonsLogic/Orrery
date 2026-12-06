@@ -17,7 +17,7 @@ Sibling of scripts/check_no_engine_imports.py (QA-022, services and connectors),
 
 Not covered: extensionless Python scripts, a target that is a plain name (use the marker), a configured or
 computed dotted path handed to frappe.get_attr or similar framework loaders (for example the record_event_sink
-setting: its owner validates the configured path, this check cannot see it), loaders reached through other
+setting: whether anything validates that path is UNVERIFIED, this check cannot see it), loaders reached through other
 objects or modules, and subprocess calls. `from importlib import import_module as load` is followed. Other in-process
 app trees (components/) are not scanned: ADR-0080 point 2 names apps/engine/ only.
 Prints path:line: message and exits 1 on a hit; otherwise prints OK.
@@ -120,7 +120,7 @@ def is_import_ref(node, aliases):
     if isinstance(node, ast.Name):
         return node.id in aliases
     if isinstance(node, ast.Attribute):
-        return node.attr in aliases
+        return node.attr in IMPORT_APIS  # x.load is not an alias use: only Name bindings are tracked
     if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "getattr" \
             and len(node.args) >= 2 and isinstance(node.args[1], ast.Constant):
         return node.args[1].value in IMPORT_APIS

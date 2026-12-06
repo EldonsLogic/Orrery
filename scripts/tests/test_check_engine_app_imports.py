@@ -150,6 +150,11 @@ class LoaderBindingTests(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("m.py:4: hrms import", out)
 
+    def test_unrelated_attribute_with_a_bound_name_is_not_a_loader_use(self):
+        src = "import importlib, json\nload = importlib.import_module\nload('frappe')\ndata = json.load(open('x'))\n"
+        code, out = run_check({"m.py": src})
+        self.assertEqual((code, out.strip()), (0, "OK"))
+
     def test_getattr_loader_followed(self):
         src = "import importlib\ngetattr(importlib, 'import_module')('hrms')\n"
         code, out = run_check({"m.py": src})
@@ -187,7 +192,7 @@ class LoaderBindingTests(unittest.TestCase):
         self.assertIn("m.py:3: hrms import", out)
 
     def test_dynamic_framework_loader_not_covered(self):
-        # documented limit: a configured dotted path is validated by its owner, not by this check
+        # documented limit: a configured dotted path is not seen by this check (whether it is validated is UNVERIFIED)
         src = "import frappe\nappend = frappe.get_attr(sink_path)\nfrappe.get_attr('frappe.utils.nowdate')\n"
         code, out = run_check({"m.py": src})
         self.assertEqual((code, out.strip()), (0, "OK"))

@@ -372,7 +372,7 @@ jobs:
           apps/engine/change_engine/change_engine/tests/test_bpl_033_location_hardening.py
           apps/engine/change_engine/change_engine/tests/test_bpl_033_slice1_rollback_and_link_target.py
 
-      - name: Adapter role and state namespacing and mapped grants (SEC-022, BPL-032, offline)
+      - name: Adapter role and state namespacing and mapped grants (SEC-022, BPL-032, BPL-068, offline)
         if: steps.filter.outputs.engine == 'true' && !cancelled()
         env:
           PYTHONPATH: apps/engine/change_engine
@@ -385,6 +385,7 @@ jobs:
           apps/engine/change_engine/change_engine/tests/test_sec_022_review_followups_6.py
           apps/engine/change_engine/change_engine/tests/test_sec_022_review_followups_7.py
           apps/engine/change_engine/change_engine/tests/test_bpl_032_purchasing_mapping.py
+          apps/engine/change_engine/change_engine/tests/test_bpl_068_child_entity_grants.py
 
       - name: Phase 0 engine proof unit and contract tests (ERP-021)
         if: steps.filter.outputs.engine == 'true' && !cancelled()

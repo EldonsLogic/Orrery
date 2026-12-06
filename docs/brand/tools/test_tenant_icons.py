@@ -137,6 +137,29 @@ for bad in (rects, bigr, manyarcs, lchain):
     t0 = time.time()
     assert T._mark_polys(bad) is None, bad[:60]
     assert time.time() - t0 < 0.5, ("budget too slow", bad[:60], time.time() - t0)
-assert T.B.arc_points.__module__ == "build_icons" and T._mark_polys(SQUARE_MARK), "sampler restored after a refusal"
+assert T._mark_polys(SQUARE_MARK), "a normal mark still reads after refusals"
 
 print("all tenant icon tests passed")
+
+# 17. The budget is per thread: a hostile mark in one thread must not break an unrelated build in another
+import sys, threading
+errors = []
+def benign():
+    try:
+        for _ in range(300):
+            T.B.rounded_rect(0, 0, 2000, 2000, 900)      # about 22,000 points on its own: over the budget if it were shared
+            assert T._mark_polys(SQUARE_MARK)
+    except BaseException as e:
+        errors.append(repr(e))
+def hostile():
+    for _ in range(60):
+        assert T._mark_polys(manyarcs) is None
+old_switch = sys.getswitchinterval()
+sys.setswitchinterval(1e-6)
+try:
+    ts = [threading.Thread(target=benign), threading.Thread(target=hostile), threading.Thread(target=benign)]
+    for t in ts: t.start()
+    for t in ts: t.join()
+finally:
+    sys.setswitchinterval(old_switch)
+assert not errors, errors

@@ -49,26 +49,39 @@ class _OverBudget(Exception):
     pass
 
 
-_SAMPLER_LOCK = threading.Lock()
+_BUDGET = threading.local()   # per-thread running total; absent or None means no budget (other callers are untouched)
+
+
+def _install_sampler():
+    """Wrap B.arc_points once, at import. The wrapper counts points only for a thread that is inside _parse_budgeted
+    (its own thread-local total), so another thread calling B.parse, B.rounded_rect or B.render is never affected."""
+    real = B.arc_points
+    if getattr(real, "_tenant_budget", False):
+        return
+
+    def counted(cx, cy, r, a0, a1):
+        spent = getattr(_BUDGET, "spent", None)
+        if spent is not None:
+            _BUDGET.spent = spent + max(8, math.ceil(abs(a1 - a0) * r / 0.25))
+            if _BUDGET.spent > MAX_POINTS:
+                raise _OverBudget()
+        return real(cx, cy, r, a0, a1)
+
+    counted._tenant_budget = True
+    B.arc_points = counted
+
+
+_install_sampler()
 
 
 def _parse_budgeted(svg):
     """B.parse with the point budget enforced inside the arc sampler, on the radius it really uses (a path arc's
     radius is raised to half its chord), so an over-budget mark is refused before the points are allocated."""
-    with _SAMPLER_LOCK:
-        real, spent = B.arc_points, [0]
-
-        def counted(cx, cy, r, a0, a1):
-            spent[0] += max(8, math.ceil(abs(a1 - a0) * r / 0.25))
-            if spent[0] > MAX_POINTS:
-                raise _OverBudget()
-            return real(cx, cy, r, a0, a1)
-
-        B.arc_points = counted
-        try:
-            return B.parse(svg)
-        finally:
-            B.arc_points = real
+    _BUDGET.spent = 0
+    try:
+        return B.parse(svg)
+    finally:
+        _BUDGET.spent = None
 
 
 def _mark_polys(svg):

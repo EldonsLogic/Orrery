@@ -35,6 +35,7 @@ SA-release evidence:
 AE-release evidence:
 - Every plan row tagged `Market release: AE` (alone or with another market) is done.
 - E-invoicing and payroll for the UAE (UAE e-invoicing through the chosen provider, WPS) shipped (CMP-011, CMP-012, CMP-060, CMP-061), as G3 asks per sold market.
+- The CMP-017 PDPL programme review covers UAE federal data protection law (PDPL UAE) and is recorded as done for the UAE (records of processing, consent, subject requests, DPO decision).
 - The founders agree in writing, with an ADR, to remove AE from `excluded_markets` and add the UAE to the sold scope.
 
 ## G0 Foundation
@@ -72,5 +73,5 @@ AE-release evidence:
 
 ## G5 Scale
 - Self-serve signup with plan gating switched on.
-- Second market live; certifications chosen and in progress.
+- Second market live (the market chosen in GTM-015; if it is Saudi Arabia or the UAE, its release evidence, SA-release or AE-release, is recorded as PASS first); certifications chosen and in progress.
 - Hosting capacity plan proven at volume; custom domains available.

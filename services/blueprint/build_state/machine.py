@@ -61,7 +61,8 @@ from .sealed import SealedLog
 _WHO = contextvars.ContextVar("build_state_who", default=None)   # per-call actor for audit, never on the instance
 STATES = ("draft", "owner_approved", "team_reviewed", "built_in_sandbox", "simulated", "live")
 _IDX = {s: i for i, s in enumerate(STATES)}
-MAX_UNCOVERED = 200   # BPL-074: a longer `uncoveredItems` list is refused (BS-006), never cut short
+MAX_UNCOVERED = 200   # BPL-074: ids the refusal names; the port sends at most one more (MAX_UNCOVERED + 1) so the machine can tell the list was cut
+MAX_UNCOVERED_EVIDENCE = MAX_UNCOVERED + 1   # a longer list is not evidence from our port: refused (BS-006)
 AUTHOR = "author"
 CONFIRMATIONS = ("gaps", "quote", "summary")
 CUTOVER_CHECKS = ("backups_verified", "compliance_onboarding", "opening_balances")
@@ -485,17 +486,18 @@ class BuildStateMachine:
         if not production:
             return                       # earlier gates stay open while an item blocks production (BPL-071)
         items = ev["uncoveredItems"]     # BPL-074: a list of unique strings, bounded; named items while nothing blocks is a contradiction
-        if type(items) is not list or len(items) > MAX_UNCOVERED or not all(type(i) is str for i in items) \
+        if type(items) is not list or len(items) > MAX_UNCOVERED_EVIDENCE or not all(type(i) is str for i in items) \
                 or len(set(items)) != len(items) or (items and ev["blocksProduction"] is not True):
             raise BuildStateError("BS-006", "owner_approval")
         if ev["blocksProduction"] is not False:
             if not items:                # blocked but nothing named (the gap report cannot be read): evidence, fail closed
                 raise BuildStateError("BS-006", "blocks_production")
-            nameable = tuple(i for i in items if ID_RE_OK(i))
+            omitted = len(items) > MAX_UNCOVERED   # the port cut the list at one over the cap: name the first MAX_UNCOVERED, say so
+            nameable = tuple(i for i in items[:MAX_UNCOVERED] if ID_RE_OK(i))
             # Real gap ids are `kind:ref` with a free-form ref up to 200 characters; one the machine cannot name must
             # not turn the answer into "evidence invalid". It is still refused (BS-018), naming the ids it can and a
             # distinct detail so support can tell it from tampering. The ids that cannot be named are never echoed.
-            raise BuildStateError("BS-018", "blocks_production" if len(nameable) == len(items)
+            raise BuildStateError("BS-018", "blocks_production" if not omitted and len(nameable) == len(items)
                                   else "blocks_production_partial", nameable)
 
     def _upstream(self, t, bp, b, content, dg, through, production=False):

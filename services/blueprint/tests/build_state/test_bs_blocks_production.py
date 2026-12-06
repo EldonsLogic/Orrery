@@ -13,7 +13,7 @@ from pathlib import Path
 import pytest
 
 from bs_support import World, code
-from build_state import BuildStateError
+from build_state import BuildStateError, label_keys
 from build_state.errors import CODES
 
 
@@ -126,7 +126,8 @@ def test_the_bs_018_label_names_the_uncovered_item_in_both_languages():
 def test_bs_018_has_a_label_in_both_languages_like_every_code():
     for lang in ("en", "ar"):
         # one label per code, plus the no-placeholder BS-018 wording for none or several items (Fable review, BPL-074)
-        assert {k for k in LABELS[lang] if k.startswith("bs.error.")} == {f"bs.error.{c}" for c in CODES} | {"bs.error.BS-018.some"}
+        assert {k for k in LABELS[lang] if k.startswith("bs.error.")} == {k for k in label_keys() if k.startswith("bs.error.")}
+        assert "bs.error.BS-018.some" in label_keys() and set(LABELS[lang]) == label_keys()
 
 
 def test_a_block_that_names_no_item_stays_bs_006():
@@ -136,7 +137,7 @@ def test_a_block_that_names_no_item_stays_bs_006():
 
 
 @pytest.mark.parametrize("bad", ("vat:vat.sa", ("vat:vat.sa",), [None], [1],
-                                 ["vat:vat.sa", "vat:vat.sa"], [f"vat:v{i}" for i in range(201)]))
+                                 ["vat:vat.sa", "vat:vat.sa"], [f"vat:v{i}" for i in range(202)]))
 def test_malformed_uncovered_items_fail_closed(bad):
     w = at_cutover(blocks=True)
     w.oa.uncovered_items = bad
@@ -171,9 +172,32 @@ def test_one_unnameable_id_is_bs_018_partial_not_bs_006(items, named):
     assert all(i not in str(e) for i in items if i) and w.state() == "simulated"
 
 
-@pytest.mark.parametrize("bad", ([None], [1], ["vat:vat.sa", None], [f"vat:v{i}" for i in range(201)]))
+@pytest.mark.parametrize("bad", ([None], [1], ["vat:vat.sa", None], [f"vat:v{i}" for i in range(202)]))
 def test_wrong_types_and_too_many_stay_bs_006(bad):
     assert code(at_cutover(blocks=True, items=bad).live) == "BS-006"
+
+
+@pytest.mark.parametrize("n,partial", ((200, False), (201, True)))
+def test_the_cap_names_two_hundred_and_says_so_when_cut(n, partial):
+    """BPL-074 (Sam, PR #529 item 1): 200 ids are all named; the port sends at most 201, and 201 means "more than 200":
+    the first 200 are named with the partial detail, never the generic BS-006."""
+    items = [f"vat:v{i}" for i in range(n)]
+    e = err(at_cutover(blocks=True, items=items).live)
+    assert e.code == "BS-018" and e.items == tuple(items[:200])
+    assert e.detail == ("blocks_production_partial" if partial else "blocks_production")
+
+
+def test_the_port_cuts_a_long_report_at_one_over_the_cap_and_the_machine_names_the_first_200():
+    import sys
+    sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "discovery"))
+    from owner_approval.sections import uncovered_items
+    for n, partial in ((200, False), (201, True), (450, True)):
+        gap = {"requirements": [{"id": f"vat:v{i}", "status": "uncovered"} for i in range(n)]}
+        ids = uncovered_items(gap)
+        assert len(ids) == min(n, 201) and ids == [f"vat:v{i}" for i in range(len(ids))]
+        e = err(at_cutover(blocks=True, items=ids).live)
+        assert e.code == "BS-018" and len(e.items) == 200
+        assert e.detail == ("blocks_production_partial" if partial else "blocks_production")
 
 
 def test_a_real_gap_report_with_a_long_odd_id_goes_through_the_port_to_bs_018():

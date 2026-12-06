@@ -132,11 +132,13 @@ export function DecisionPanel({ p, port = notWiredDecision }: { p: ProposalView;
   const [failed, setFailed] = useState(false);
   const legendRef = useRef<HTMLLegendElement>(null);
   const approveRef = useRef<HTMLButtonElement>(null);
+  const resultRef = useRef<HTMLDivElement>(null);
   const wasConfirming = useRef(false);
   // The block that holds focus is swapped for another, so focus follows: into the confirm step, back to Approve on cancel.
   useEffect(() => {
     if (mode === 'confirm' && !wasConfirming.current) legendRef.current?.focus();
     if (mode === 'idle' && wasConfirming.current) approveRef.current?.focus();
+    if (mode === 'not_recorded') resultRef.current?.focus(); // the confirm step unmounted: focus moves to the result, not the page start
     wasConfirming.current = mode === 'confirm' || mode === 'sending';
   }, [mode]);
   const toggle = (c: string, on: boolean) => {
@@ -188,7 +190,7 @@ export function DecisionPanel({ p, port = notWiredDecision }: { p: ProposalView;
           <legend ref={legendRef} tabIndex={-1} className={styles.confirmTitle}>{t('decision.confirmTitle')}</legend>
           {failed ? <Alert tone="danger">{t('decision.failed')}</Alert> : null}
           {CONFIRMATIONS.map((c) => (
-            <Checkbox key={c} label={t(`decision.confirm.${c}`)} checked={confirmed.has(c)} onChange={(e) => toggle(c, e.target.checked)} />
+            <Checkbox key={c} label={t(`decision.confirm.${c}`)} checked={confirmed.has(c)} disabled={mode === 'sending'} onChange={(e) => toggle(c, e.target.checked)} />
           ))}
           <p className={styles.caption}>
             <Icon name="lock" />
@@ -198,18 +200,24 @@ export function DecisionPanel({ p, port = notWiredDecision }: { p: ProposalView;
             <Button size="lg" disabled={!canApprove(confirmed)} loading={mode === 'sending'} onClick={approve}>
               {t('decision.submit')}
             </Button>
-            <Button size="lg" variant="ghost" onClick={() => setMode('idle')}>
+            <Button size="lg" variant="ghost" disabled={mode === 'sending'} onClick={() => setMode('idle')}>
               {t('decision.cancel')}
             </Button>
           </div>
         </fieldset>
         </div>
       ) : null}
-      <div aria-live="polite">
+      <div ref={resultRef} tabIndex={-1} aria-live="polite" className={styles.decisionResult}>
         {mode === 'not_recorded' ? (
-          <Alert tone="info" title={t('decision.notRecordedTitle')}>
-            {t('decision.notRecordedBody')}
-          </Alert>
+          <>
+            <Alert tone="info" title={t('decision.notRecordedTitle')}>
+              {t('decision.notRecordedBody')}
+            </Alert>
+            <Link href="/chat/" className={cx(button.root, button.secondary, button.lg)}>
+              <Icon name="chat" />
+              {t('decision.askChanges')}
+            </Link>
+          </>
         ) : null}
       </div>
       <p className={styles.notLive}>

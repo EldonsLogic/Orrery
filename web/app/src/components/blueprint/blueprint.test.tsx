@@ -15,15 +15,17 @@ import { Providers } from '../Providers';
 import { AppShell } from '../shell/AppShell';
 import { SessionProvider } from '../shell/SessionProvider';
 import { BlueprintDocument, BlueprintView } from './BlueprintView';
+import { canDecideBlueprint } from '../../blueprint/access';
 
 const ENGINE = new RegExp(['fra' + 'ppe', 'ERP' + 'Next'].join('|'), 'i');
-const doc = (roles: string[], locale: 'ar' | 'en') =>
+const doc = (roles: string[], locale: 'ar' | 'en', decide = roles.includes('owner')) =>
   renderToString(
     <div dir={locale === 'ar' ? 'rtl' : 'ltr'}>
       <NextIntlClientProvider locale={locale} messages={messages[locale]}>
         <BlueprintDocument
           view={buildBlueprintView(fixtureBlueprint, { roleIds: roles }, locale, fixturePending)}
           proposal={buildProposalView(fixtureProposal, locale)}
+          canDecide={decide}
           locale={locale}
         />
       </NextIntlClientProvider>
@@ -110,6 +112,15 @@ describe('blueprint viewer', () => {
     expect(out).not.toContain('id="bp-price"');
     expect(out).not.toContain('id="bp-decision"');
   });
+  it('shows the decision card to the owner only: a general manager sees the proposal but cannot approve', () => {
+    expect(doc(['owner'], 'en')).toContain('id="bp-decision"');
+    const gm = doc(['general_manager'], 'en');
+    expect(gm).toContain('id="bp-price"');
+    expect(gm).not.toContain('id="bp-decision"');
+    expect(canDecideBlueprint(fixtureBlueprint, { roleIds: ['general_manager'] })).toBe(false);
+    expect(canDecideBlueprint(fixtureBlueprint, { roleIds: ['sales_rep', 'owner'] })).toBe(true);
+    expect(canDecideBlueprint(fixtureBlueprint, { roleIds: ['nobody'] })).toBe(false);
+  });
   it('sits inside the app shell with one main landmark and a nav item', () => {
     const out = shell(<BlueprintView />);
     expect(out.match(/<main/g)).toHaveLength(1);
@@ -131,6 +142,11 @@ describe('decision panel review fixes (WEB-029)', () => {
     expect(src).toMatch(/<legend[^>]*tabIndex=\{-1\}/);
     expect(src).toContain('legendRef.current?.focus()');
     expect(src).toContain('approveRef.current?.focus()');
+  });
+  it('keeps focus after the result, stops Cancel while sending and keeps the way back to the chat', () => {
+    expect(src).toContain('resultRef.current?.focus()');
+    expect(src).toMatch(/<div ref=\{resultRef\} tabIndex=\{-1\} aria-live="polite"/);
+    expect(src).toContain("disabled={mode === 'sending'} onClick={() => setMode('idle')}");
   });
   it('uses the shell bar offset, not the stale top bar token', () => {
     expect(readFileSync(join(__dirname, 'Blueprint.module.css'), 'utf8')).not.toContain('--topbar-height');

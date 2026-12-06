@@ -9,6 +9,7 @@ import { fixtureProposal } from '../../blueprint/fixture/proposal';
 import { buildProposalView, type ProposalView } from '../../blueprint/proposal';
 import type { Badges, BlueprintView as View, Msg, Section } from '../../blueprint/types';
 import { callerOf } from '../../lib/session';
+import { canDecideBlueprint } from '../../blueprint/access';
 import { useSession } from '../shell/SessionProvider';
 import { MoneyText } from '../records/Cells';
 import { FlowDiagram } from './FlowDiagram';
@@ -25,7 +26,7 @@ export function BlueprintView() {
   const locale = useLocale();
   if (session.status !== 'ready') return null;
   const view = buildBlueprintView(fixtureBlueprint, callerOf(session.claims), locale, fixturePending);
-  return <BlueprintDocument view={view} proposal={buildProposalView(fixtureProposal, locale)} locale={locale} />;
+  return <BlueprintDocument view={view} proposal={buildProposalView(fixtureProposal, locale)} canDecide={canDecideBlueprint(fixtureBlueprint, callerOf(session.claims))} locale={locale} />;
 }
 
 const num = (i: number) => String(i + 1).padStart(2, '0');
@@ -35,7 +36,7 @@ const num = (i: number) => String(i + 1).padStart(2, '0');
  * business as drawn, the price) beside a sticky decision card and contents list. Only the owner view (scope "all") gets
  * the modules, gaps, price and decision; a department view is the plain read-only document.
  */
-export function BlueprintDocument({ view, proposal, locale, decide }: { view: View; proposal?: ProposalView | null; locale: string; decide?: DecisionPort }) {
+export function BlueprintDocument({ view, proposal, locale, decide, canDecide = false }: { view: View; proposal?: ProposalView | null; locale: string; decide?: DecisionPort; canDecide?: boolean }) {
   const t = useTranslations('blueprint');
   const tr = t as unknown as Translate;
   const rtl = locale === 'ar';
@@ -293,7 +294,7 @@ export function BlueprintDocument({ view, proposal, locale, decide }: { view: Vi
       ) : null}
       <div className={styles.layout}>
         <div className={styles.rail}>
-          {p ? <DecisionPanel p={p} port={decide} /> : null}
+          {p && canDecide ? <DecisionPanel p={p} port={decide} /> : null}
           <nav aria-label={t('toc')} className={styles.toc}>
             <p className={styles.tocTitle}>{t('toc')}</p>
             <ul role="list">

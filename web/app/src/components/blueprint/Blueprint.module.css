@@ -880,3 +880,8 @@
   font-size: var(--text-caption-size);
   font-weight: var(--text-h3-weight);
 }
+
+.decisionResult {
+  display: grid;
+  gap: var(--space-2);
+}

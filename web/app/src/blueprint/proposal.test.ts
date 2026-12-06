@@ -43,3 +43,12 @@ describe('approval checklist', () => {
     expect(canApprove(new Set(CONFIRMATIONS))).toBe(true);
   });
 });
+
+describe('price currency (fail closed)', () => {
+  it('shows no price when the currency is not a three-letter code', () => {
+    expect(buildProposalView(fixtureProposal, 'en').price).not.toBeNull();
+    for (const currency of ['', 'sar', 'SA', 'SARX', ' SAR']) {
+      expect(buildProposalView({ ...fixtureProposal, price: { ...fixtureProposal.price, currency } }, 'en').price).toBeNull();
+    }
+  });
+});

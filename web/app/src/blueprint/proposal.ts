@@ -36,6 +36,7 @@ export type Confirmation = (typeof CONFIRMATIONS)[number];
 /** Approve stays closed until the owner ticked that they read what is built, the price and what is not covered (DSC-009). */
 export const canApprove = (confirmed: ReadonlySet<string>): boolean => CONFIRMATIONS.every((c) => confirmed.has(c));
 
+const CURRENCY = /^[A-Z]{3}$/;
 const DECIMAL = /^\d+(\.\d{1,3})?$/;
 const ORDER: Readonly<Record<GapStatus, number>> = { uncovered: 0, partial: 1 };
 
@@ -56,6 +57,6 @@ export function buildProposalView(p: Proposal, locale: string): ProposalView {
     gaps: [...p.gaps]
       .sort((a, b) => ORDER[a.status] - ORDER[b.status])
       .map((g) => ({ id: g.id, kind: g.kind, status: g.status, label: pick(g.labels, locale, ''), plan: pick(g.plan, locale, '') })),
-    price: monthly && oneOff && DECIMAL.test(p.price.vatRatePercent) ? { currency: p.price.currency, vatRate: p.price.vatRatePercent, monthly, oneOff } : null,
+    price: monthly && oneOff && DECIMAL.test(p.price.vatRatePercent) && CURRENCY.test(p.price.currency) ? { currency: p.price.currency, vatRate: p.price.vatRatePercent, monthly, oneOff } : null,
   };
 }

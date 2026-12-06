@@ -402,6 +402,10 @@ def test_run_maps_met_002_raised_by_get_after_catalog_lookup():
     "Revenue was € 150.50 ﷼",
     "Revenue was USD 150.50 SAR",       # a code before the figure counts too
     "Revenue was 150.50 USD SAR",
+    "Revenue was 150.50 usd",           # L2: a code in lower or mixed case is still a code
+    "Revenue was usd 150.50",
+    "Revenue was 150.50 Eur",
+    "Revenue was usd 150.50 SAR",
 ])
 def test_narrative_refuses_currency_symbol_that_cannot_mean_the_row_currency(text):
     b, out = _out()
@@ -415,6 +419,7 @@ def test_narrative_refuses_currency_symbol_that_cannot_mean_the_row_currency(tex
     "Revenue was 150.50 ﷼",
     "Revenue was SAR 150.50 ﷼",
     "Revenue was ﷼ 150.50 SAR",
+    "Revenue was 150.50 sar",           # L2: the row's own code in lower case is fine
 ])
 def test_narrative_accepts_the_riyal_sign_on_a_sar_row(text):
     b, out = _out()

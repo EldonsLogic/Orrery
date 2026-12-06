@@ -34,8 +34,8 @@ billion half double doubled triple tripled twice thrice dozen percent
 صفر اثنان اثنين ثلاثة ثلاث اربعة أربعة اربع أربع خمسة خمس ستة ست سبعة سبع ثمانية ثماني تسعة تسع عشرة عشر مئة مائة
 ألف الف آلاف مليون ملايين نصف ضعف أضعاف اضعاف بالمئة بالمائة""".split())
 _LABEL_NUM = re.compile(r"[0-9]+(?:[.,][0-9]+)*")
-_CODE_BEFORE = re.compile(r"(?<![A-Za-z])([A-Z]{3})\s*$")
-_CODE_AFTER = re.compile(r"^\s*([A-Z]{3})(?![A-Za-z])")
+_CODE_BEFORE = re.compile(r"(?<![A-Za-z])([A-Za-z]{3})\s*$")
+_CODE_AFTER = re.compile(r"^\s*([A-Za-z]{3})(?![A-Za-z])")
 _SYMBOLS = "$€£¥﷼"
 # Currency codes we do not compute in but that must never pass as the row's unit (best effort, not the whole ISO list).
 _OTHER_CODES = frozenset("""USD EUR GBP JPY CNY CAD AUD NZD CHF HKD SGD INR PKR TRY RUB ZAR SEK NOK DKK PLN KRW BRL MXN
@@ -251,8 +251,9 @@ def _unit_ok(body: str, start: int, end: int, holders) -> bool:
     codes = set()
     for rx, part in ((_CODE_AFTER, after), (_CODE_BEFORE, before)):
         m = rx.search(part)
-        if m and (m.group(1) in MINOR_UNITS or m.group(1) in _OTHER_CODES):  # only known currency codes are units ("2 VAT invoices" is prose)
-            codes.add(m.group(1))
+        code = m.group(1).upper() if m else ""  # any case: "usd" is a code too; only known codes are units
+        if code in MINOR_UNITS or code in _OTHER_CODES:  # "2 VAT invoices" is prose
+            codes.add(code)
     syms = {ch for ch in (after.lstrip()[:1], before.rstrip()[-1:]) if ch and ch in _SYMBOLS}
     if not codes and not syms:
         return True

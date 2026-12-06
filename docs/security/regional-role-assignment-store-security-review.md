@@ -4,6 +4,8 @@ Status: final for the first review round; independent second look still needed b
 Owner: eldon
 Reviewer: Claude Opus (subagent, a different model from the author, Claude Sonnet 5.5), 2026-12-03
 
+Frozen review text: ADR-0087 as of commit `4dcacd29` (2026-12-03); this review covers that text only. Text added since then was written by Claude Sonnet 5.5 and Claude Opus 5.5 (the session logs for #479 name the model per session) and has not been re-read by a reviewer other than its author. Security scope changed since the frozen text: the external high-water mark with prepare, commit and confirm and the one-behind fence; tombstones in the sink and store and the bootstrap refusal; every fence going through `bump_epoch`; the signed `member_binding` row sets and `rebind_subject`; the deprovisioning Owner check; subject-key retirement and Owner continuity; the fake store's test-only key. The owed re-read must be by a model other than Sonnet 5.5 and Opus 5.5, and by a founder line by line.
+
 Plan ID: SEC-024. Required by [ADR-0060](../decisions/ADR-0060-role-assignments-in-regional-store.md) item 15, RULES 42 and [ADR-0035](../decisions/ADR-0035-risk-tiered-review.md) Tier 3. Reviews [ADR-0087](../decisions/ADR-0087-regional-role-assignment-store-design.md) against ADR-0060 items 6 to 14, which come from [adr-0060-security-review.md](adr-0060-security-review.md).
 
 ## Verdict

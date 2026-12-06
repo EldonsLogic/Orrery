@@ -25,13 +25,30 @@ GAP_KINDS = ("compliance", "component", "entity", "workflow", "report", "vat", "
 GAP_STATUSES = ("covered", "partial", "uncovered", "not_analysed")   # not_analysed: Q-340, DSC-020
 
 
+RIGID_KINDS = ("compliance", "vat", "payroll", "wps")   # same set as quote.generate.RIGID_KINDS (agreement test)
+
+
 def blocks_production(gap: dict) -> bool:
-    """True when any requirement is uncovered or not analysed (Q-340). A summary flag must agree (OA-012)."""
-    blocks = any(r["status"] in ("uncovered", "not_analysed") for r in gap["requirements"])
+    """True when any requirement is uncovered or not analysed (Q-340), or a statutory one is only partial (fail closed,
+    PR #505 finding 3). The summary flag keeps DSC-020's definition (uncovered or not analysed) and must agree (OA-012)."""
+    base = any(r["status"] in ("uncovered", "not_analysed") for r in gap["requirements"])
     s = gap.get("summary")
-    if type(s) is dict and "blocks_production" in s and s["blocks_production"] is not blocks:
+    if type(s) is dict and "blocks_production" in s and s["blocks_production"] is not base:
         raise OwnerApprovalError("OA-012", "gap")
-    return blocks
+    return base or any(r["status"] == "partial" and r["kind"] in RIGID_KINDS for r in gap["requirements"])
+def production_eligible(gap: dict) -> bool:
+    """The quote's production-eligibility rule, re-derived (same as quote.generate): a production gap report, every covered
+    or partial row matched to a production-eligible component, and nothing blocking production."""
+    if gap.get("environment") != "production" or blocks_production(gap):
+        return False
+    for x in gap["requirements"]:
+        if x["status"] in ("covered", "partial"):
+            m = x.get("match")
+            if type(m) is not dict or m.get("production_eligible") is not True:
+                return False
+    return True
+
+
 SIM_CHECKS = ("numbers", "tax", "approvals", "permissions", "reports", "month_end")
 
 
@@ -168,6 +185,8 @@ def check_quote(quote, content: dict, gap: dict, bp_id: str, now_dt) -> str:
             _bad("binding")
         if quote.get("production_eligible") is not False and blocks_production(gap):
             _bad("production_eligible")   # never a production-ready claim over an uncovered or unanalysed item (BPL-071)
+        if quote.get("production_eligible") is not production_eligible(gap):
+            _bad("production_eligible")   # the claim is re-derived from the gap report, never trusted (go-live reads it)
         return quote_state(quote, now_dt)
     except OwnerApprovalError:
         raise

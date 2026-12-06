@@ -412,8 +412,9 @@ class OwnerApproval:
         the live sources on every call: `approvedBy` is `subject` only when that owner has a sealed approval (not refused)
         of exactly this content digest and quote digest and the content is still this digest; `blocked` when anything
         stops the build (a rejection of this content, a request for changes on this version, a hold); `quoteCurrent`
-        when this quote is still the live, valid one; `blocksProduction` when the live gap report has an uncovered or not
-        analysed item, or cannot be read (fail closed): go-live refuses unless it is exactly False (BPL-071)."""
+        when this quote is still the live, valid one; `blocksProduction` when the live gap report has an uncovered, not
+        analysed or partly covered statutory item, the quote is not production eligible (an ineligible component, or a gap
+        report made for the sandbox), or either cannot be read (fail closed): go-live refuses unless it is exactly False (BPL-071)."""
         def go():
             t, bp = _tenant(tenant_id), _ident(blueprint_id, "blueprint")
             cd, qd, who = _dig(content_digest, "digest"), _dig(quote_digest, "quote_digest"), _ident(subject, "subject")
@@ -431,9 +432,12 @@ class OwnerApproval:
             # validity counts at approval time only: past draft, the same quote (bound to this content and gap report,
             # arithmetic re-derived) stays current after it expires; at draft it must be valid now
             quote_ok = ctx["quoteState"] == "valid" or (past_draft and ctx["quoteState"] == "expired")
+            # the one flag go-live reads: also true unless the quote checked out AND says production eligible (production gap
+            # report, every matched component eligible, nothing blocking), so an ineligible component never goes live
+            prod_ok = ctx["quoteState"] is not None and ctx["quote"].get("production_eligible") is True
             return {"tenantId": t, "blueprintId": bp, "contentDigest": cd, "quoteDigest": qd, "approvedBy": who if ok else None,
                     "blocked": blocked, "quoteCurrent": same and ctx["quoteDigest"] == qd and quote_ok,
-                    "blocksProduction": not (ctx["gaps"] and ctx["gaps"]["blocksProduction"] is False)}
+                    "blocksProduction": not (ctx["gaps"] and ctx["gaps"]["blocksProduction"] is False and prod_ok)}
         return self._run("verify", tenant_id, blueprint_id, go)
 
     # ----- the decision ---------------------------------------------------------------------------------

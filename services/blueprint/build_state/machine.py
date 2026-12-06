@@ -459,8 +459,11 @@ class BuildStateMachine:
         """Re-derive the owner's sealed approval (DSC-009, ADR-0050 amendment) through the port. It must name `subject`
         as the approving owner for exactly this content digest (computed here) and quote digest, the quote must still be
         the current one, and nothing may block it (a rejection, a request for changes or a hold). With `production`
-        (go-live and any re-issue of a live apply) nothing may block production either: `blocksProduction` (an uncovered
-        or not analysed gap item, BPL-071) must be exactly False. Any error refuses."""
+        (go-live and any re-issue of a live apply) nothing may block production either: `blocksProduction` must be exactly
+        False. This is the SINGLE production-eligibility enforcement point (PR #505 finding 4): the port folds every
+        production condition into that one flag (an uncovered, not analysed or partly covered statutory gap item, or a
+        quote that is not production eligible, such as a component that is not eligible, BPL-071), and only this method
+        turns it into a refusal, so no other layer needs its own copy of the check. Any error refuses."""
         _digest(quote_digest, "quote_digest")
         try:
             ev = self._owner_ap.verify(t, bp, dg, quote_digest, subject)

@@ -315,6 +315,17 @@ class Session:
         if self._call("site_status", {}, "/site").get("siteClass") != "sandbox":
             raise StudioError(403, "STUDIO-APPROVAL-SANDBOX-ONLY", "/site")
 
+    def _refuse_existing_non_sandbox_site(self) -> None:
+        """Before provision_site: a site that already exists as anything but sandbox is refused first, so a first apply
+        never calls provision_site over it. An absent site answers with an error or a null class; that is fine here
+        because _require_sandbox_site runs strictly right after provisioning."""
+        try:
+            site_class = self._call("site_status", {}, "/site").get("siteClass")
+        except StudioError:
+            return   # no site yet
+        if site_class not in ("sandbox", None):
+            raise StudioError(403, "STUDIO-APPROVAL-SANDBOX-ONLY", "/site")
+
     @staticmethod
     def _outcome(res: dict) -> dict:
         steps = res.get("steps", [])
@@ -349,6 +360,7 @@ class Session:
             if fail_at is not None and fail_at > len(art["steps"]):
                 raise StudioError(400, "STUDIO-STEP-OUT-OF-RANGE", "/failAtStep", max=len(art["steps"]))
             if not self.provisioned:
+                self._refuse_existing_non_sandbox_site()
                 self._call("provision_site", {"idempotencyKey": tk.key(), "engineTarget": copy.deepcopy(art["engineTarget"]),
                                               "countryPack": self.blueprint["compliance"]["countryPack"]["id"],
                                               "siteClass": ENVIRONMENT, "blueprintId": art["blueprint"]["id"]}, "/site")

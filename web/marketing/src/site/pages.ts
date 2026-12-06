@@ -43,6 +43,9 @@ const industries: [string, IconName][] = [
 const roles: [string, IconName][] = [
   ['owners', 'owner'], ['finance-teams', 'finance'], ['operations', 'operations'], ['hr-teams', 'team'], ['sales-teams', 'growth'],
 ];
+const TOOLS: [string, IconName][] = [
+  ['vat-calculator', 'tax'], ['end-of-service-calculator', 'payroll'], ['zakat-estimate', 'accounting'], ['e-invoicing-readiness', 'invoice'],
+];
 const countries = ['saudi-arabia', 'united-arab-emirates', 'egypt', 'qatar'];
 const vendors = ['qoyod', 'wafeq', 'zoho-books', 'odoo', 'daftra'];
 const legal: [string, IconName][] = [
@@ -81,6 +84,7 @@ export const PAGES: readonly SitePage[] = [
   page('compare', 'compare', 'compare', { menu: { panel: 'resources', column: 'resources' }, footer: 'resources' }),
   page('facts', 'resource', 'facts', { menu: { panel: 'resources', column: 'resources' }, footer: 'resources' }),
   page('changelog', 'resource', 'changelog', { menu: { panel: 'resources', column: 'resources' }, footer: 'resources' }),
+  ...TOOLS.map(([slug, icon]) => page(`tools/${slug}`, 'resource', icon, { parent: 'tools' })),
   ...[...vendors, 'spreadsheets', 'traditional-erp'].map((slug) => page(`compare/${slug}`, 'compare', 'compare', { parent: 'compare' })),
   ...GUIDE_SLUGS.map((slug) => page(`guides/${slug}`, 'resource', 'guides', { parent: 'guides' })),
   ...TERM_SLUGS.map((slug) => page(`glossary/${slug}`, 'resource', 'glossary', { parent: 'glossary' })),

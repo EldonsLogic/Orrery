@@ -71,6 +71,24 @@ def test_pattern_types_match_any_entity_but_not_reserved_domains():
     assert reg.lookup("nodot") is None and reg.lookup(5) is None and reg.lookup("a.b.c") is None
 
 
+def test_scheduler_types_do_not_take_over_any_entity_domain():
+    # The scheduler types are verbs inside the already reserved `agent` domain (PR #286 review):
+    # no entity id that a Blueprint may declare resolves differently than before.
+    reg = default_registry()
+    for entity in ("schedule", "scheduler", "agent_schedule", "platform_scheduler"):
+        for verb in ("created", "updated", "deleted", "submitted", "cancelled", "transitioned", "clock_gap"):
+            info = reg.lookup(f"{entity}.{verb}")
+            if verb in ("created", "updated", "deleted", "submitted", "cancelled", "transitioned"):
+                assert info is not None and info.kind == "record" and info.data_class == "business", (entity, verb)
+            else:
+                assert info is None, (entity, verb)
+    for name in ("agent.schedule_created", "agent.schedule_updated", "agent.schedule_disabled", "agent.schedule_suspended",
+                 "agent.schedule_resumed", "agent.schedule_change_refused", "agent.scheduler_clock_fault",
+                 "agent.scheduler_clock_gap", "agent.scheduler_clock_rebase"):
+        info = reg.lookup(name)
+        assert info is not None and info.pattern is None and info.data_class == "operational", name
+
+
 def test_chat_turn_forbids_content():
     ev = make("chat.turn_completed")
     ev["data"] = {**ev["data"], "content": "hello"}

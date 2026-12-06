@@ -665,6 +665,17 @@ class NoEngineImportsTests(unittest.TestCase):
         self.clean("import re\nre.compile('x')\n")
         self.clean("from re import compile\ncompile('x')\n")
 
+    def test_bytes_exec_source_honours_its_encoding_declaration(self):
+        """Sam #523 review 4 Low 2: a constant bytes source is parsed as Python parses it, coding declaration included."""
+        latin = "# -*- coding: latin-1 -*-\nx = '\u00e9'\nimport frappe\n".encode("latin-1")
+        self.flagged(f"exec({latin!r})\n", line=1)
+        self.flagged(f"compile({latin!r}, 'f', 'exec')\n", line=1)
+        self.clean(f"compile({latin.replace(b'import frappe', b'y = 1')!r}, 'f', 'exec')\n")
+        self.dynamic(f"exec({latin.replace(b'import frappe', b'y = 1')!r})\n", line=1)
+        self.flagged("exec(b'import ' + b'frappe')\n", line=1)
+        self.dynamic("exec(b'import ' + 'frappe')\n", line=1)  # bytes + str is not a source
+        self.dynamic("exec(f'{b\"import frappe\"}')\n", line=1)  # formats the repr, not the source
+
     def test_runpy_and_pkgutil_flagged(self):
         self.flagged("import runpy\nrunpy.run_module('frappe')\n", line=2)
         self.flagged("import runpy as r\nr.run_module('erpnext.x', run_name='y')\n", "erpnext", 2)
@@ -946,9 +957,69 @@ class NoEngineImportsTests(unittest.TestCase):
 
     def test_docstring_names_the_review_gaps(self):
         doc = SCRIPT.read_text(encoding="utf-8").split('"""')[1]
-        for word in ("methodcaller", "nullcontext", "mock.patch", "f_locals", "get_data", "importlib.abc"):
+        for word in ("methodcaller", "nullcontext", "mock.patch", "f_locals", "get_data", "importlib.abc",
+                     "conditional", "returns it", "next(iter(", "get_importer"):
             self.assertIn(word, doc)
 
+
+    # --- lbl #523 at 11f7df03: items 5, 6, 7, 8, 11, 13, 14, 16 ---
+    def fails(self, src, rel="m.py"):
+        code, out = run_check({rel: src})
+        self.assertEqual(code, 1, src)
+
+    def test_i5_iter_importers_checked(self):
+        self.flagged("import pkgutil\nlist(pkgutil.iter_importers('frappe.x'))\n", line=2)
+        self.flagged("import pkgutil\nlist(pkgutil.iter_importers(fullname='frappe'))\n", line=2)
+        self.dynamic("import pkgutil\nlist(pkgutil.iter_importers(n))\n", line=2)
+        self.flagged("from pkgutil import *\niter_importers('frappe')\n", line=2)
+        self.clean("import pkgutil\nlist(pkgutil.iter_importers('os.path'))\n")
+
+    def test_i6_i11_dead_helpers_removed(self):
+        src = SCRIPT.read_text(encoding="utf-8")
+        for name in ("module_level_imports", "module_text_hit"):
+            self.assertNotIn(name, src)
+
+    def test_i7_every_binding_of_a_name_is_judged(self):
+        self.fails("import importlib\nf = importlib.import_module\nf('frappe')\nf = compile\n")
+        self.fails("import importlib\nf = importlib.import_module\ndef g(n):\n    return f(n)\nf = compile\n")
+        self.fails("import importlib\nf = importlib.import_module\ndef h():\n    f = compile\nf('frappe')\n")
+        self.fails("import importlib\nm = importlib\nm.import_module('frappe')\nm = importlib.util\n")
+        self.fails("import importlib\nm = importlib\nm = importlib.util\nm.import_module('frappe')\n")
+        # one binding, however often it is repeated, stays resolved and clean
+        self.clean("import importlib\nf = importlib.import_module\nf = importlib.import_module\nf('os')\n")
+
+    def test_i8_attribute_alias_on_a_tracked_module(self):
+        self.flagged("import importlib\nimportlib.im = importlib.import_module\nimportlib.im('frappe')\n", line=3)
+        self.dynamic("import importlib\nimportlib.im = importlib.import_module\nimportlib.im(n)\n", line=3)
+
+    def test_i13_match_walrus_and_star_bindings_are_not_constant(self):
+        head = "import importlib\nn = 'os'\n"
+        for mid in ("match 'frappe':\n    case n:\n        pass\n",
+                    "match ['a', 'frappe']:\n    case ['a', *n]:\n        pass\n",
+                    "match {'k': 1}:\n    case {'k': 1, **n}:\n        pass\n",
+                    "(lambda: (n := 'frappe'))()\n",
+                    "from x import *\n"):
+            self.dynamic(head + mid + "importlib.import_module(n)\n", line=head.count("\n") + mid.count("\n") + 1)
+        self.fails("import importlib\ndef f():\n    n = 'os'\n    match 'frappe':\n        case n:\n            pass\n"
+                   "    importlib.import_module(n)\n")
+        doc = SCRIPT.read_text(encoding="utf-8").split('"""')[1]
+        self.assertIn("globals()['n']", doc)
+
+    def test_i14_marker_needs_every_binding_of_the_callee_to_qualify(self):
+        src = ("import importlib\nf = importlib.import_module\ndef g(n):\n    return f(n)" + self.O_MARK
+               + "f = eval\n")
+        self.dynamic(src, line=4, rel=self.OWNED)
+        src = ("import importlib\nf = eval\ndef g(n):\n    return f(n)" + self.O_MARK
+               + "f = importlib.import_module\n")
+        self.dynamic(src, line=4, rel=self.OWNED)
+        self.clean("f = eval\nf('1')" + self.O_MARK, rel=self.OWNED)
+
+    def test_i16_engine_segment_in_any_absolute_import(self):
+        self.flagged("import adapter.frappe\n", line=1)
+        self.flagged("from vendor.frappe import x\n", line=1)
+        self.flagged("from adapter import erpnext\n", name="erpnext", line=1)
+        self.flagged("import importlib\nimportlib.import_module('adapter.hrms')\n", name="hrms", line=2)
+        self.clean("import os.path\nfrom adapter.harness import make_harness\nimport frappe_like\n")
 
     def test_real_non_engine_loaders_use_the_repo_owned_marker(self):
         for rel in ("services/blueprint/tokens/brand_tools.py", "services/discovery/interview/catalog.py",

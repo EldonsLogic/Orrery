@@ -79,6 +79,12 @@ Not covered (known gaps, by design of a static check; review and the runtime gua
 - code generated or written to disk at run time, and non-Python files that run Python (notebooks, templates);
 - webshop is not in FORBIDDEN here (QA-026 checks it in shipped bundles; ADR-0080 names frappe, erpnext, hrms);
 - names bound only in a scope the flow-insensitive alias pass cannot tell apart (it errs towards flagging);
+- a module or API name rebound through globals()['n'] = ... or vars()/__dict__ writes (the check reads assignments
+  and match, walrus and star-import bindings, not writes through a namespace dict);
+- an import API wrapped in a value the alias pass does not unwrap (second-model read of the #523 fix): a conditional
+  expression (f = importlib.import_module if c else None), a function or lambda that returns it (g()('x')), a
+  builtin passthrough (next(iter([api]))), a dict or list literal holding it ({'a': api}['a'], [api][0]), and
+  pkgutil.get_importer(...).find_spec (locates, does not run);
 - a code object from compile() run by something other than exec or eval (types.FunctionType and the like);
 - the guard is recognised by name and by straight-line dataflow only (a same-named local function in a marker file
   would pass; MARKER_SITES files are reviewed; a name declared global or nonlocal is refused) (no branches, loops or nested functions); what
@@ -180,7 +186,7 @@ IMPORT_APIS = {"importlib.import_module", "importlib.__import__", "builtins.__im
 EXEC_APIS = {"builtins.exec", "builtins.eval", "builtins.compile"}
 NAME_APIS = {"importlib.util.find_spec", "importlib.util.resolve_name", "pkgutil.resolve_name",
              "pkgutil.get_loader", "pkgutil.find_loader", "runpy.run_module", "pkgutil.get_data",
-             "pkgutil.walk_packages"}
+             "pkgutil.walk_packages", "pkgutil.iter_importers"}
 FINDERS = ("PathFinder", "FileFinder", "BuiltinImporter", "FrozenImporter", "WindowsRegistryFinder")
 # a machinery finder's find_spec takes a module name like importlib.util.find_spec (independent review of #525)
 FINDER_SPECS = {f"importlib.machinery.{f}.find_spec" for f in FINDERS}
@@ -192,7 +198,7 @@ STAR_NAMES = {  # names a star import from each module binds that are import API
     "importlib": ["import_module", "__import__"],
     "builtins": ["__import__", "exec", "eval", "compile"],
     "runpy": ["run_module", "run_path"],
-    "pkgutil": ["resolve_name", "get_loader", "find_loader", "get_data", "walk_packages"],
+    "pkgutil": ["resolve_name", "get_loader", "find_loader", "get_data", "walk_packages", "iter_importers"],
     "importlib.util": ["find_spec", "resolve_name", "spec_from_file_location", "spec_from_loader"],
     "importlib.machinery": ["SourceFileLoader", "SourcelessFileLoader", "ExtensionFileLoader", "PathFinder",
                             "FileFinder", "BuiltinImporter", "FrozenImporter", "WindowsRegistryFinder"],
@@ -204,11 +210,6 @@ DICT_METHODS = frozenset(dir(dict))
 DYNAMIC = object()  # a target that cannot be evaluated
 
 
-def forbidden_name(module):
-    top = (module or "").split(".")[0]
-    return top if top in FORBIDDEN else None
-
-
 def forbidden_segment(module):
     for seg in (module or "").split("."):
         if seg in FORBIDDEN:
@@ -217,24 +218,9 @@ def forbidden_segment(module):
 
 
 def absolute_hit(module):
-    """forbidden name for an absolute module: the engine itself, or a copy under services/ or connectors/."""
-    module = module or ""
-    if forbidden_name(module):
-        return forbidden_name(module)
-    return forbidden_segment(module) if module.split(".")[0] in SCANNED else None
-
-
-def module_level_imports(tree):
-    """ImportFrom statements outside any function, class or lambda."""
-    out, stack = [], list(tree.body)
-    while stack:
-        n = stack.pop()
-        if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)):
-            continue
-        if isinstance(n, ast.ImportFrom):
-            out.append(n)
-        stack.extend(ast.iter_child_nodes(n))
-    return out
+    """forbidden name for an absolute module: the engine itself, or an engine-named segment anywhere in the path
+    (adapter.frappe, vendor.frappe: service directories are import roots, lbl #523 item 16)."""
+    return forbidden_segment(module or "")
 
 
 def unsafe_names(tree):
@@ -300,6 +286,7 @@ class Env:
         self.bare = {n: "builtins." + n for n in ("__import__", "exec", "eval", "compile")}
         self.shadow = set()  # builtin names imported from elsewhere (re.compile) are not the builtin
         self.getattrs = {"getattr"}  # names bound to builtins.getattr
+        self.conflicts = set()  # names bound to two different modules or APIs: a call through one is never trusted
         top_level = {id(n) for n in tree.body if isinstance(n, ast.ImportFrom)}  # direct statements only
         nodes = list(ast.walk(tree))
         for node in nodes:
@@ -308,20 +295,20 @@ class Env:
                     if a.asname is None:  # `import importlib.util` binds the top name only
                         top = a.name.split(".")[0]
                         if top in MODULES:
-                            self.mods[top] = top
+                            self._set(self.mods, top, top)
                     elif a.name in MODULES:
-                        self.mods[a.asname] = a.name
+                        self._set(self.mods, a.asname, a.name)
             elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
                 for a in node.names:
                     if a.name == "*":
                         for full in star_apis(node.module):
-                            self.funcs[full.rsplit(".", 1)[1]] = full
+                            self._set(self.funcs, full.rsplit(".", 1)[1], full)
                         continue
                     full = f"{node.module}.{a.name}"
                     if full in MODULES:
-                        self.mods[a.asname or a.name] = full
+                        self._set(self.mods, a.asname or a.name, full)
                     elif classify(full):
-                        self.funcs[a.asname or a.name] = full
+                        self._set(self.funcs, a.asname or a.name, full)
                     elif full == "builtins.getattr":
                         self.getattrs.add(a.asname or a.name)
                     elif a.name == "compile" and (a.asname or a.name) == "compile" and node.module in ("re", "regex") \
@@ -345,6 +332,17 @@ class Env:
         for name in self.shadow:
             self.bare.pop(name, None)
 
+    def _set(self, table, key, value):
+        """Record a binding. A name ever bound to two different modules or APIs is a conflict, not last-wins: a
+        call through it fails closed and no marker exempts it (lbl #523 items 7 and 14)."""
+        if table.get(key, value) != value:
+            self.conflicts.add(key)
+        table[key] = value
+
+    def touches_conflict(self, node):
+        return any(isinstance(x, ast.Name) and x.id in self.conflicts
+                   or isinstance(x, ast.Attribute) and x.attr in self.conflicts for x in ast.walk(node))
+
     def _bind(self, target, value):
         if isinstance(target, (ast.Tuple, ast.List)) and isinstance(value, (ast.Tuple, ast.List)) \
                 and len(target.elts) == len(value.elts):
@@ -363,18 +361,18 @@ class Env:
         mod = self.module_of(value)
         if mod:
             if table is self.funcs:
-                self.mods[key] = mod
-                self.modattrs.setdefault(key, mod)  # a class-body name is also reached as C.name or self.name
+                self._set(self.mods, key, mod)
+                self._set(self.modattrs, key, mod)  # a class-body name is also reached as C.name or self.name
             else:
-                self.modattrs[key] = mod
+                self._set(self.modattrs, key, mod)
             return
         full = self.api_of(value)
         if full:
-            table[key] = full
+            self._set(table, key, full)
             if table is self.funcs:
-                self.attrs.setdefault(key, full)  # a class-body name is also reached as C.name or self.name
+                self._set(self.attrs, key, full)  # a class-body name is also reached as C.name or self.name
             else:
-                self.funcs.setdefault(key, full)
+                self._set(self.funcs, key, full)
 
     def _assign(self, node):
         if isinstance(node, ast.Assign):
@@ -423,8 +421,9 @@ class Env:
             base = self.module_of(node.value)
             if base:
                 full = f"{base}.{node.attr}"
-                return full if classify(full) else None
-            return self.attrs.get(node.attr)
+                if classify(full):
+                    return full
+            return self.attrs.get(node.attr)  # also importlib.im = importlib.import_module; importlib.im(...)
         reach = self.named_reach(node)
         if reach:
             base, name_node = reach
@@ -504,7 +503,10 @@ def scope_vars(scope):
         if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
             add(n.name, None)
             continue
-        if isinstance(n, ast.Lambda):
+        if isinstance(n, ast.Lambda):  # a walrus target inside a lambda is not a constant either
+            for x in ast.walk(n):
+                if isinstance(x, ast.NamedExpr) and isinstance(x.target, ast.Name):
+                    add(x.target.id, None)
             continue
         if isinstance(n, ast.Assign):
             for t in n.targets:
@@ -528,25 +530,29 @@ def scope_vars(scope):
                 add((a.asname or a.name).split(".")[0], None)
         elif isinstance(n, ast.ExceptHandler) and n.name:
             add(n.name, None)
+        elif isinstance(n, (ast.MatchAs, ast.MatchStar)) and n.name:  # match captures bind names too
+            add(n.name, None)
+        elif isinstance(n, ast.MatchMapping) and n.rest:
+            add(n.rest, None)
         stack.extend(ast.iter_child_nodes(n))
     return table
 
 
 def evaluate(node, scopes, depth=0, raw=False):
     """A constant string for node, or DYNAMIC. scopes is the innermost-first list of variable tables. With raw, a
-    bytes constant is decoded as UTF-8 (exec, eval and compile accept bytes source)."""
+    bytes constant is returned as bytes (exec, eval and compile accept bytes source), so the caller lets the Python
+    parser decode it and honour its coding declaration (Sam #523 review 4 Low 2); bytes and str never mix."""
     if depth > 20:
         return DYNAMIC
     if isinstance(node, ast.Constant):
         if raw and isinstance(node.value, bytes):
-            try:
-                return node.value.decode("utf-8")
-            except UnicodeDecodeError:
-                return DYNAMIC
+            return node.value
         return node.value if isinstance(node.value, str) else DYNAMIC
     if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
         left, right = evaluate(node.left, scopes, depth + 1, raw), evaluate(node.right, scopes, depth + 1, raw)
-        return DYNAMIC if DYNAMIC in (left, right) else left + right
+        if DYNAMIC in (left, right) or type(left) is not type(right):
+            return DYNAMIC
+        return left + right
     if isinstance(node, ast.JoinedStr):
         parts = []
         for v in node.values:
@@ -555,7 +561,7 @@ def evaluate(node, scopes, depth=0, raw=False):
                     return DYNAMIC
                 v = v.value
             val = evaluate(v, scopes, depth + 1, raw)
-            if val is DYNAMIC:
+            if not isinstance(val, str):  # DYNAMIC, or bytes that an f-string would format as their repr
                 return DYNAMIC
             parts.append(val)
         return "".join(parts)
@@ -569,11 +575,6 @@ def evaluate(node, scopes, depth=0, raw=False):
                     return DYNAMIC
                 return evaluate(values[0], scopes[i:], depth + 1, raw)
     return DYNAMIC
-
-
-def module_text_hit(name):
-    """forbidden top name for a module or 'module:attr' string, else None."""
-    return forbidden_name(name.split(":")[0])
 
 
 def check_name_target(name):
@@ -616,6 +617,8 @@ def check_call(node, api, kind, scopes, depth=0, targets=None, pkg=()):
             values += [evaluate(c, scopes, raw=True) for arg in node.args + [k.value for k in node.keywords]
                        for c in ast.walk(arg) if isinstance(c, ast.Constant)]
             for path in values:
+                if isinstance(path, bytes):  # a bytes path names the same file as its file-system decoding
+                    path = path.decode("utf-8", "surrogateescape")
                 seg = path_hit(path) if isinstance(path, str) else None
                 if seg:
                     return ("forbidden", seg)
@@ -647,7 +650,7 @@ def check_call(node, api, kind, scopes, depth=0, targets=None, pkg=()):
     first = {"runpy.run_module": "mod_name", "pkgutil.resolve_name": "name", "pkgutil.get_loader": "module_or_name",
              "pkgutil.find_loader": "fullname", "importlib.util.find_spec": "name", "pkgutil.get_data": "package",
              **{f: "fullname" for f in FINDER_SPECS},
-             "pkgutil.walk_packages": "path",
+             "pkgutil.walk_packages": "path", "pkgutil.iter_importers": "fullname",
              "importlib.util.resolve_name": "name"}.get(api, "name")
     target = node.args[0] if node.args else kw.get(first, kw.get("name"))
     pkg_val = None
@@ -711,8 +714,12 @@ def hits_in(tree, comments=None, depth=0, targets=None, pkg=(), rel=None):
     env = Env(tree)
     unsafe = unsafe_names(tree)
 
+    star = any(isinstance(x, ast.ImportFrom) and any(a.name == "*" for a in x.names) for x in ast.walk(tree))
+
     def scope_table(scope):
         table = scope_vars(scope)
+        if star and scope is tree:  # a module-level star import can rebind any module name; a function's own binding wins
+            table = {k: [None] for k in table}
         for name in unsafe:
             table.setdefault(name, []).append(None)  # never a single constant
         return table
@@ -837,13 +844,14 @@ def hits_in(tree, comments=None, depth=0, targets=None, pkg=(), rel=None):
             dots = "." * node.level
             for alias in node.names:
                 if node.level == 0:
-                    seg = absolute_hit(node.module) or ((node.module or "").split(".")[0] in SCANNED
-                                                        and alias.name in FORBIDDEN and alias.name or None)
+                    seg = absolute_hit(node.module) or (alias.name if alias.name in FORBIDDEN else None)
                 else:  # a vendored copy named like the engine inside our own tree
                     seg = forbidden_segment(node.module) or (alias.name if alias.name in FORBIDDEN else None)
                 if seg:
                     add_static(node, seg, f"from {dots}{node.module or ''} import {alias.name}")
         elif isinstance(node, ast.Call):
+            if env.touches_conflict(node.func):
+                report(node, "dynamic", None)  # a name bound to two different APIs or modules; never exempt
             full = env.api_of(node.func)
             if full is None and isinstance(node.func, ast.Name) and node.func.id in env.shadow \
                     and (len(node.args) >= 3 or any(k.arg in ("mode", "filename") for k in node.keywords)):

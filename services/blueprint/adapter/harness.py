@@ -159,7 +159,7 @@ def refuse_loaded_engine() -> None:
     """Fail closed when an engine module is in sys.modules after an adapter import (QA-032, Q-795 default, ADR-0080
     point 3): an allowed module that loads the engine in-process would run services code inside the engine process.
     This detects the load; it does not stop the adapter package's top-level code from having run. Loaders call it after
-    the import and again after the factory returns. Raises EngineLoaded."""
+    the import, after the factory lookup and again after the factory returns. Raises EngineLoaded."""
     loaded = sorted(n for n in list(sys.modules) if n.split(".")[0].lower() in _ENGINE_TOPS)
     if loaded:
         raise EngineLoaded("the adapter loaded an engine module in-process, which is refused (ADR-0080)")
@@ -173,7 +173,9 @@ def make_harness() -> AdapterHarness:
     module, name = refuse_engine_module(spec)
     imported = importlib.import_module(module)  # engine-import-check: validated-loader operator-set ADAPTER_HARNESS spec, shape and engine names refused by refuse_engine_module
     refuse_loaded_engine()
-    harness = getattr(imported, name)()
+    factory = getattr(imported, name)
+    refuse_loaded_engine()  # a lazy module __getattr__ may load the engine during the lookup (Sam #523 review 4 Medium 1)
+    harness = factory()
     refuse_loaded_engine()  # the factory may load the engine too (lbl #523)
     return harness
 

@@ -31,7 +31,10 @@ A licence is read from the register row's Licence column (apps, layers) or from 
 Free text that names no known licence fails closed.
 Fail closed: a missing register, policy or infra/ folder, no input at all, an empty or unreadable input file.
 Not covered: compose or base images outside a Dockerfile FROM, apt packages, files copied into the image,
-and apps added by a script the Dockerfile only calls. Lines are checked as written; build ARGs are not expanded.
+and apps added by a script the Dockerfile only calls. A Dockerfile `pip install` line is read only for an
+`/apps/<name>` path: a named package or a git+ or other URL there passes the static scan (founder decision:
+static gate only; the image's real package inventory is the --pip input, QA-043). Lines are checked as
+written; build ARGs are not expanded.
 Prints one line per problem and exits 1, or prints OK.
 Usage: check_engine_image_licences.py [--root DIR] [--dockerfile FILE]... [--apps FILE] [--pip FILE] [--layers FILE]
 """

@@ -2,11 +2,14 @@
 // Format: v1.<kid>.<purpose>.<payload b64url>.<hmac b64url>. The payload holds only an opaque ref and times.
 // The token proves "we issued this link"; it carries no tenant data and grants nothing by itself.
 // Single use and the tenant lookup belong to the backend port (see handler.mjs); this module fails closed.
+import { Buffer } from 'node:buffer';
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 
 export const PURPOSES = Object.freeze({
   pay: { maxTtlSeconds: 14 * 24 * 3600 },
-  unsubscribe: { maxTtlSeconds: 90 * 24 * 3600 },
+  // An opt-out link in an old email must keep working (one-click unsubscribe rules, PDPL objection right): ten years.
+  // Revocation is the port's job (it can refuse a ref), not expiry.
+  unsubscribe: { maxTtlSeconds: 3650 * 24 * 3600 },
   accept: { maxTtlSeconds: 14 * 24 * 3600 },
 });
 const CLOCK_SKEW = 60;

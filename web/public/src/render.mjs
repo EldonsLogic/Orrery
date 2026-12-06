@@ -3,7 +3,7 @@ import { directionOf, t } from './i18n.mjs';
 
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 
-function shell(locale, title, body, { path, tone = '' }) {
+function shell(locale, title, body, { tone = '' }) {
   const other = locale === 'ar' ? 'en' : 'ar';
   return `<!doctype html>
 <html lang="${locale}" dir="${directionOf(locale)}">
@@ -11,7 +11,7 @@ function shell(locale, title, body, { path, tone = '' }) {
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow">
-<meta name="referrer" content="no-referrer">
+<meta name="referrer" content="same-origin">
 <title>${esc(title)} - ${esc(t(locale, 'brand'))}</title>
 <link rel="stylesheet" href="/tokens.css">
 <link rel="stylesheet" href="/tokens.proposed.css">
@@ -20,17 +20,20 @@ function shell(locale, title, body, { path, tone = '' }) {
 <body>
 <main class="${tone}">
 ${body}
-<p class="lang"><a href="${esc(path)}?lang=${other}" hreflang="${other}" lang="${other}">${esc(t(other, 'switchLanguage'))}</a></p>
+<p class="lang"><a href="?lang=${other}" hreflang="${other}" lang="${other}">${esc(t(other, 'switchLanguage'))}</a></p>
 </main>
 </body>
 </html>`;
 }
 
 /** A confirm page: a plain POST form, so link scanners that only GET never trigger the action. */
-export function confirmPage(locale, kind, path) {
+export function confirmPage(locale, kind, path, doc = null) {
+  // doc (accept only): { title, version } as shown to the person; the version is posted back so the port records what was shown.
+  const docBlock = doc ? `\n<p class="doc"><strong>${esc(doc.title)}</strong><br>${esc(t(locale, 'accept.versionLabel'))}: <bdi>${esc(doc.version)}</bdi></p>` : '';
+  const hidden = doc ? `<input type="hidden" name="v" value="${esc(doc.version)}">` : '';
   const body = `<h1>${esc(t(locale, `${kind}.title`))}</h1>
-<p>${esc(t(locale, `${kind}.intro`))}</p>
-<form method="post" action="${esc(path)}?lang=${locale}"><button type="submit">${esc(t(locale, `${kind}.button`))}</button></form>`;
+<p>${esc(t(locale, `${kind}.intro`))}</p>${docBlock}
+<form method="post" action="?lang=${locale}">${hidden}<button type="submit">${esc(t(locale, `${kind}.button`))}</button></form>`;
   return shell(locale, t(locale, `${kind}.title`), body, { path });
 }
 

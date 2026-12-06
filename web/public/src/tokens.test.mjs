@@ -68,3 +68,10 @@ test('missing or short keys throw (deployment error, not "invalid link")', () =>
 test('each token is unique (nonce) so the backend can enforce single use', () => {
   assert.notEqual(mk(), mk());
 });
+
+test('unsubscribe links outlive 90 days (a year-old opt-out link still verifies); pay and accept stay at 14 days', () => {
+  const u = signToken(keys, { purpose: 'unsubscribe', ref: 'inv_synth_0001', ttlSeconds: 3 * 365 * 24 * 3600, now: clock(T0) });
+  assert.equal(verifyToken(keys, u, 'unsubscribe', clock(T0 + 400 * 24 * 3600 * 1000)).ok, true);
+  assert.equal(PURPOSES.pay.maxTtlSeconds, 14 * 24 * 3600);
+  assert.equal(PURPOSES.accept.maxTtlSeconds, 14 * 24 * 3600);
+});

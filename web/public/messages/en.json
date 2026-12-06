@@ -15,7 +15,8 @@
   },
   "accept": {
     "title": "Review and accept",
-    "intro": "Read the document you were sent, then press the button to accept it. Your acceptance is recorded with the time.",
+    "intro": "Read the document you were sent, then press the button to accept it. Your acceptance is recorded with the time and the document version shown below.",
+    "versionLabel": "Document version",
     "button": "I accept",
     "done": "Thank you. Your acceptance is recorded."
   },
@@ -29,6 +30,7 @@
     "tooManyRequests": "Too many attempts. Wait a minute and try again.",
     "notFound": "We could not find this page.",
     "unavailable": "This page is not available right now. Please try again later.",
-    "badRequest": "We could not process this request."
+    "badRequest": "We could not process this request.",
+    "staleDocument": "This document changed after you opened the page. Reload the page, read the new version and accept again."
   }
 }

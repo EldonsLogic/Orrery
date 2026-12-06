@@ -12,13 +12,15 @@ const calls = [];
 const port = {
   async payStart(ref) { calls.push(['pay', ref]); return { status: 'ok', redirectUrl: 'https://pay.example.test/checkout/abc' }; },
   async unsubscribe(ref) { calls.push(['unsub', ref]); return { status: 'ok' }; },
-  async accept(ref, nonce, ev) { calls.push(['accept', ref, ev.at]); return { status: 'ok' }; },
+  async acceptDocument() { return { title: 'Terms of supply', version: 'v7' }; },
+  async accept(ref, nonce, ev) { calls.push(['accept', ref, ev.at, ev.docVersion]); return ev.docVersion === 'v7' ? { status: 'ok' } : { status: 'stale' }; },
   async storefront(slug) { return slug === 'demo-shop' ? { slug } : null; },
 };
 const mkHandler = (over = {}) => createHandler({ keys, port, payHosts: ['pay.example.test'], store: memoryStore(), now, ...over });
 const tok = (purpose, ttl = 3600) => signToken(keys, { purpose, ref: 'ref_synth_0001', ttlSeconds: ttl, now });
 const get = (h, path, init = {}) => h(new Request(`https://public.test${path}`, init));
 const post = (h, path, init = {}) => h(new Request(`https://public.test${path}`, { method: 'POST', ...init }));
+const form = (body) => ({ headers: { 'content-type': 'application/x-www-form-urlencoded' }, body });
 
 test('GET never acts: scanner prefetch of an unsubscribe link changes nothing', async () => {
   calls.length = 0;
@@ -32,9 +34,10 @@ test('POST unsubscribe and accept act through the port', async () => {
   calls.length = 0;
   const h = mkHandler();
   assert.equal((await post(h, `/unsubscribe/${tok('unsubscribe')}`)).status, 200);
-  assert.equal((await post(h, `/accept/${tok('accept')}`)).status, 200);
+  assert.equal((await post(h, `/accept/${tok('accept')}`, form('v=v7'))).status, 200);
   assert.deepEqual(calls.map((c) => c[0]), ['unsub', 'accept']);
   assert.equal(calls[1][2], new Date(T0).toISOString());
+  assert.equal(calls[1][3], 'v7');
 });
 
 test('pay: POST redirects 303 only to an allow-listed https host', async () => {
@@ -73,7 +76,7 @@ test('used refs: pay and accept refuse, unsubscribe stays idempotent', async () 
   const used = { ...port, payStart: async () => ({ status: 'used' }), accept: async () => ({ status: 'used' }), unsubscribe: async () => ({ status: 'used' }) };
   const h = mkHandler({ port: used });
   assert.equal((await post(h, `/pay/${tok('pay')}`)).status, 400);
-  assert.equal((await post(h, `/accept/${tok('accept')}`)).status, 400);
+  assert.equal((await post(h, `/accept/${tok('accept')}`, form('v=v7'))).status, 400);
   assert.equal((await post(h, `/unsubscribe/${tok('unsubscribe')}`)).status, 200);
 });
 
@@ -81,7 +84,7 @@ test('cross-site POST is refused (Origin or Sec-Fetch-Site); other methods are 4
   const h = mkHandler();
   assert.equal((await post(h, `/accept/${tok('accept')}`, { headers: { origin: 'https://evil.test' } })).status, 403);
   assert.equal((await post(h, `/accept/${tok('accept')}`, { headers: { 'sec-fetch-site': 'cross-site' } })).status, 403);
-  assert.equal((await post(h, `/accept/${tok('accept')}`, { headers: { origin: 'https://public.test' } })).status, 200);
+  assert.equal((await post(h, `/accept/${tok('accept')}`, { ...form('v=v7'), headers: { origin: 'https://public.test' } })).status, 200);
   assert.equal((await get(h, '/pay/x', { method: 'DELETE' })).status, 405);
 });
 
@@ -114,7 +117,7 @@ test('storefront shell: known slug 200, unknown 404', async () => {
 test('no cookies: never sets one, never echoes the app session cookie', async () => {
   const h = mkHandler();
   const cookie = { headers: { cookie: 'seshna_session=SYNTHETIC' } };
-  for (const r of [await get(h, `/pay/${tok('pay')}`, cookie), await post(h, `/accept/${tok('accept')}`), await get(h, '/x')]) {
+  for (const r of [await get(h, `/pay/${tok('pay')}`, cookie), await post(h, `/accept/${tok('accept')}`, form('v=v7')), await get(h, '/x')]) {
     assert.equal(r.headers.get('set-cookie'), null);
   }
   assert.doesNotMatch(await (await get(h, `/pay/${tok('pay')}`, cookie)).text(), /SYNTHETIC/);
@@ -124,7 +127,7 @@ test('security headers on every response; engine invisible', async () => {
   const h = mkHandler();
   for (const r of [await get(h, `/pay/${tok('pay')}?lang=en`), await get(h, '/x'), await get(h, '/pay/bad')]) {
     assert.equal(r.headers.get('cache-control'), 'no-store');
-    assert.equal(r.headers.get('referrer-policy'), 'no-referrer');
+    assert.equal(r.headers.get('referrer-policy'), 'same-origin');
     assert.equal(r.headers.get('x-robots-tag'), 'noindex, nofollow');
     assert.match(r.headers.get('content-security-policy'), /default-src 'none'/);
     assert.equal(r.headers.get('x-powered-by'), null);
@@ -138,6 +141,67 @@ test('language and direction: Arabic default RTL, English LTR, switch link', asy
   assert.match(await (await get(h, `/pay/${tok('pay')}`)).text(), /<html lang="ar" dir="rtl">/);
   const en = await (await get(h, `/pay/${tok('pay')}?lang=en`)).text();
   assert.match(en, /<html lang="en" dir="ltr">/);
-  assert.match(en, /href="\/pay\/[^"]+\?lang=ar"/);
+  assert.match(en, /href="\?lang=ar"/);
   assert.match(await (await get(h, `/pay/${tok('pay')}?lang=zz`)).text(), /dir="rtl"/);
+});
+
+test('real browser form flow: GET page, then POST as a same-origin browser would (Origin = our origin, Referrer-Policy same-origin)', async () => {
+  const h = mkHandler();
+  const page = await get(h, `/accept/${tok('accept')}?lang=en`);
+  assert.equal(page.headers.get('referrer-policy'), 'same-origin');
+  const html = await page.text();
+  assert.match(html, /<meta name="referrer" content="same-origin">/);
+  assert.match(html, /Terms of supply/);
+  assert.match(html, /Document version: <bdi>v7<\/bdi>/);
+  const action = /<form method="post" action="([^"]*)"/.exec(html)[1];
+  const v = /name="v" value="([^"]*)"/.exec(html)[1];
+  const r = await post(h, `/accept/${tok('accept')}${action}`, { ...form(`v=${v}`), headers: { 'content-type': 'application/x-www-form-urlencoded', origin: 'https://public.test', 'sec-fetch-site': 'same-origin' } });
+  assert.equal(r.status, 200);
+  // no Origin at all (older browsers): still fine, nothing ambient to abuse
+  assert.equal((await post(h, `/unsubscribe/${tok('unsubscribe')}`)).status, 200);
+});
+
+test('Origin: null (opaque origin, sandboxed frame, no-referrer page) and cross-site fetch metadata are refused', async () => {
+  const h = mkHandler();
+  for (const headers of [{ origin: 'null' }, { origin: 'null', 'sec-fetch-site': 'same-origin' }, { origin: 'https://public.test', 'sec-fetch-site': 'cross-site' }, { 'sec-fetch-site': 'same-site' }]) {
+    assert.equal((await post(h, `/unsubscribe/${tok('unsubscribe')}`, { headers })).status, 403, JSON.stringify(headers));
+  }
+});
+
+test('pay CSP names only the configured provider hosts (no wildcard) and only on pay routes', async () => {
+  const h = mkHandler({ payHosts: ['pay.example.test', 'bad host', '*.evil.test', 'x'] });
+  const csp = (r) => r.headers.get('content-security-policy');
+  for (const r of [await get(h, `/pay/${tok('pay')}`), await post(h, `/pay/${tok('pay')}`)]) {
+    assert.match(csp(r), /form-action 'self' https:\/\/pay\.example\.test;/);
+    assert.doesNotMatch(csp(r), /\*|bad host|evil|https:\/\/x/);
+  }
+  assert.match(csp(await get(h, `/unsubscribe/${tok('unsubscribe')}`)), /form-action 'self';/);
+  assert.match(csp(await get(h, `/accept/${tok('accept')}`)), /form-action 'self';/);
+  assert.match(csp(await get(h, '/pay/bad')), /form-action 'self' https:\/\/pay\.example\.test;/);
+  assert.match(csp(await get(mkHandler({ payHosts: [] }), `/pay/${tok('pay')}`)), /form-action 'self';/);
+});
+
+test('language switch is a query-only relative link: never off-site, even for //evil paths', async () => {
+  const h = mkHandler();
+  for (const p of ['//evil.example', '//evil.example/x', '/\\evil.example', '/nothing']) {
+    const r = await h(new Request(`https://public.test${p}`));
+    const html = await r.text();
+    assert.equal(r.status, 404);
+    assert.match(html, /<a href="\?lang=en"/);
+    assert.doesNotMatch(html, /href="\/\/|evil/);
+  }
+});
+
+test('accept: page shows the document and version; POST needs the shown version; a changed document is refused (409)', async () => {
+  calls.length = 0;
+  const h = mkHandler();
+  assert.equal((await post(h, `/accept/${tok('accept')}`)).status, 400); // no version posted
+  assert.equal(calls.length, 0);
+  const stale = await post(h, `/accept/${tok('accept')}?lang=en`, form('v=v6'));
+  assert.equal(stale.status, 409);
+  assert.match(await stale.text(), /document changed/);
+  const big = await post(h, `/accept/${tok('accept')}`, form(`v=${'a'.repeat(5000)}`));
+  assert.equal(big.status, 400);
+  const none = mkHandler({ port: { ...port, acceptDocument: async () => null } });
+  assert.equal((await get(none, `/accept/${tok('accept')}`)).status, 400);
 });

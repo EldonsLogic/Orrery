@@ -11,19 +11,26 @@ export const LIMITS = Object.freeze({
 
 const MAX_ENTRIES = 10000;
 
-export function memoryStore() {
+/** Bounded in-memory counters. When full, the oldest entries are evicted (stale windows first), never new clients refused:
+ * a flood can only reset other clients' counters on this instance, it cannot lock them out. */
+export function memoryStore(maxEntries = MAX_ENTRIES) {
   const m = new Map();
   return {
     hit(key, windowId) {
       const k = `${key}|${windowId}`;
-      const n = (m.get(k) ?? 0) + 1;
-      if (m.size >= MAX_ENTRIES && !m.has(k)) {
-        for (const old of m.keys()) if (!old.endsWith(`|${windowId}`)) m.delete(old);
-        if (m.size >= MAX_ENTRIES) return Infinity; // full inside one window: refuse rather than grow
+      if (!m.has(k) && m.size >= maxEntries) {
+        const suffix = `|${windowId}`;
+        for (const old of m.keys()) if (!old.endsWith(suffix)) m.delete(old);
+        // batch eviction (10%) so a flood of new keys does not pay a full scan per request
+        const drop = Math.max(1, Math.floor(maxEntries / 10));
+        for (let i = 0; i < drop && m.size >= maxEntries; i++) m.delete(m.keys().next().value);
+        while (m.size >= maxEntries) m.delete(m.keys().next().value);
       }
+      const n = (m.get(k) ?? 0) + 1;
       m.set(k, n);
       return n;
     },
+    size: () => m.size,
   };
 }
 
@@ -37,9 +44,29 @@ export function check(store, bucket, clientId, now = () => Date.now()) {
   return { allowed: n <= rule.limit, retryAfter: (windowId + 1) * rule.windowSeconds - sec };
 }
 
+/** IPv6 clients are keyed on their /64 (one subscriber or attacker holds a whole /64, so exact addresses are free to rotate).
+ * IPv4-mapped IPv6 is keyed as the IPv4 address. Returns null for anything that is not an IP literal. */
+export function normaliseIp(raw) {
+  if (/^\d{1,3}(\.\d{1,3}){3}$/.test(raw)) return raw.split('.').every((o) => Number(o) <= 255) ? raw : null;
+  if (!/^[0-9a-fA-F:.]{2,45}$/.test(raw) || !raw.includes(':')) return null;
+  const mapped = /^::ffff:(\d{1,3}(?:\.\d{1,3}){3})$/i.exec(raw);
+  if (mapped) return normaliseIp(mapped[1]);
+  const hexMapped = /^(?:0{1,4}:){5}ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/i.exec(raw) ?? /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/i.exec(raw);
+  if (hexMapped) { const a = parseInt(hexMapped[1], 16); const b = parseInt(hexMapped[2], 16); return `${a >> 8}.${a & 255}.${b >> 8}.${b & 255}`; }
+  if (raw.includes('.')) return null;
+  const halves = raw.split('::');
+  if (halves.length > 2) return null;
+  const head = halves[0] ? halves[0].split(':') : [];
+  const tail = halves.length === 2 && halves[1] ? halves[1].split(':') : [];
+  if (halves.length === 1 ? head.length !== 8 : head.length + tail.length > 7) return null;
+  const groups = halves.length === 1 ? head : [...head, ...Array(8 - head.length - tail.length).fill('0'), ...tail];
+  if (!groups.every((g) => /^[0-9a-fA-F]{1,4}$/.test(g))) return null;
+  return `${groups.slice(0, 4).map((g) => parseInt(g, 16).toString(16)).join(':')}::/64`;
+}
+
 /** Client id from the header the platform sets itself (Vercel overwrites x-vercel-forwarded-for; a caller cannot choose it).
  * x-forwarded-for is not trusted. Unknown clients share one strict bucket. */
 export function clientId(request) {
   const first = (request.headers.get('x-vercel-forwarded-for') ?? '').split(',')[0].trim();
-  return /^[0-9a-fA-F:.]{3,45}$/.test(first) ? first : 'unknown';
+  return normaliseIp(first) ?? 'unknown';
 }

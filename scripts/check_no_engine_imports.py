@@ -656,7 +656,13 @@ def check_call(node, api, kind, scopes, depth=0, targets=None, pkg=()):
         pkg_node = node.args[1] if len(node.args) > 1 else kw.get("package")
         pkg_val = evaluate(pkg_node, scopes) if pkg_node is not None else None
         if isinstance(pkg_val, str) and absolute_hit(pkg_val):
-            return ("forbidden", absolute_hit(pkg_val))
+            # find_spec uses package only for a relative name (#525 review): an unused package argument next to a
+            # readable absolute name is harmless, so only a relative, unreadable or missing name is judged by it
+            absolute_name = None
+            if api == "importlib.util.find_spec" and target is not None:
+                absolute_name = evaluate(target, scopes)
+            if not (isinstance(absolute_name, str) and not absolute_name.startswith(".")):
+                return ("forbidden", absolute_hit(pkg_val))
     if target is None:
         return ("dynamic", None)
     name = evaluate(target, scopes)

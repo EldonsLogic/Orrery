@@ -1043,6 +1043,19 @@ class PackageArgumentBypasses(unittest.TestCase):
         code, out = run_check({"m.py": "import importlib.util\nimportlib.util.find_spec('.x', p)\n"})
         self.assertIn("m.py:2: dynamic import target cannot be checked", out)
 
+    def test_find_spec_ignores_package_for_a_readable_absolute_name(self):
+        """#525 Sam Low: an unused package argument next to an absolute name is safe, a relative or unreadable
+        name is still judged by it."""
+        for src in ("import importlib.util\nimportlib.util.find_spec('json', package='frappe')\n",
+                    "import importlib.util\nimportlib.util.find_spec('json', 'erpnext')\n"):
+            code, out = run_check({"m.py": src})
+            self.assertEqual(code, 0, out)
+        for src in ("import importlib.util\nimportlib.util.find_spec(n, package='frappe')\n",
+                    "import importlib.util\nimportlib.util.find_spec('.x', package='frappe')\n",
+                    "import importlib.util\nimportlib.util.find_spec(package='frappe')\n"):
+            code, out = run_check({"m.py": src})
+            self.assertEqual(code, 1, src)
+
     def test_dunder_import_with_a_level_fails_closed(self):
         for src in ("__import__('utils', {'__package__': 'frappe'}, None, [], 1)\n",
                     "__import__('', {'__package__': 'frappe'}, None, ['utils'], 1)\n",

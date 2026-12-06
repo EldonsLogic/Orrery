@@ -743,3 +743,16 @@
   margin: 0;
   padding-inline-start: var(--space-3);
 }
+
+/* Tablet rail on a touch screen: the rail toggle and the collapsed icon links reach the touch-target size (PR 373 review M2). */
+@media (pointer: coarse) {
+  .railToggle {
+    inline-size: var(--touch-target);
+    block-size: var(--touch-target);
+  }
+
+  .navWrap[data-rail='collapsed']:not(:has(.navLink:focus-visible)) .navLink {
+    inline-size: var(--touch-target);
+    min-block-size: var(--touch-target);
+  }
+}

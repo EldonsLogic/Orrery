@@ -128,10 +128,10 @@ export function ActivityList({ steps, open = false }: { steps: ReadonlyArray<Act
   const t = useTranslations('chat.activity');
   if (!steps.length) return null;
   return (
-    <details className={styles.activity} open={open || undefined} aria-label={t('title')}>
+    <details className={styles.activity} open={open || undefined}>
       <summary className={styles.activitySummary}>
         <Icon name="chevronDown" className={styles.activityChevron} />
-        <span>{t('title')}</span>
+        <span>{t.rich('title', { brand })}</span>
         <span className={styles.activityCount}>{t('summary', { count: steps.length })}</span>
       </summary>
       <ul className={styles.steps}>
@@ -149,7 +149,10 @@ export function ActivityList({ steps, open = false }: { steps: ReadonlyArray<Act
 }
 
 /** Seshna is working on a reply: a Seshna turn holding the brand loading mark with its visible label (static under reduced motion). */
-export function Thinking({ label }: { label: string }) {
+/** Isolates the Latin product name inside Arabic text (ADR-0066 item 2). Used as the `brand` tag of rich messages. */
+export const brand = (c: ReactNode) => <bdi>{c}</bdi>;
+
+export function Thinking({ label }: { label: ReactNode }) {
   // The loading mark takes the avatar's place, so the turn shows one mark, not two.
   return (
     <div className={styles.thinkingRow}>

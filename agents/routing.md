@@ -26,13 +26,17 @@ The orchestrator runs at Strongest and owns the plan row, the briefs, git, the s
 | Researcher | Reads external sources, writes findings with URLs and access dates to `docs/research/` | Mid |
 | Worker | Edits the allowed paths in its brief and runs their checks | Mid |
 
-## Advisor checkpoints (trial, GOV-073)
-An advisor is a model of the orchestrator's tier run one effort level higher (for example Opus as advisor to an Opus orchestrator). It reads and comments but never edits files or runs git. Use Fable as advisor only where Eldon's cost rule allows Fable (the first review of a Tier 3 tax, ledger or security PR). Skip the advisor on Tier 1 work. The orchestrator asks it at three moments only:
-1. **Before a plan**: before claiming a plan row or drafting an ADR, is the approach right and is anything already decided elsewhere?
-2. **On a repeated error**: when the same task fails twice (the escalation rule above), is the work in the wrong place, and should it stop rather than retry?
-3. **Before done**: before `scripts/finish_session.py` and the PR, what is missing (a test, a log entry, a rule)?
+## Advisor checkpoints (standing rule, GOV-083)
+An advisor is a model of the orchestrator's tier run one effort level higher (for example Opus as advisor to an Opus orchestrator). It reads and comments but never edits files or runs git. Use Fable as advisor only where Eldon's cost rule allows Fable (the first review of a Tier 3 tax, ledger or security PR). Skip the advisor on Tier 1 work. The number of calls is capped by task type:
+| Task type | Calls |
+|---|---|
+| Normal task | One, **before done**: before `scripts/finish_session.py` and the PR, what is missing (a test, a log entry, a rule)? |
+| Security or tax work, and reviews of them | Two: one **before committing to an approach** (before claiming the plan row or drafting an ADR, is the approach right and is anything already decided elsewhere?) and one **before done** |
+| Any task, extra call | When the same fix has failed twice (the escalation rule above) or correctness is in doubt: is the work in the wrong place, and should it stop rather than retry? Say why in the log |
 
-Give the advisor the brief, the diff and the error, not the whole transcript. The advisor does not replace the cross-model PR review: a same-vendor advisor is a self-check, and the PR is still reviewed with a different model (AGENTS.md). Record each advisor call, what it caught and its token cost (or "unknown") in the session log; the trial becomes a rule only after a comparison with a baseline (GOV-038, [team-protocol.md](team-protocol.md) section 9).
+The rate is reviewed at each token check-in (aim: 2 advisor calls per 100 steps or fewer, no quality loss). If the share of cost rises again, narrow the rule to security, tax and rigid-zone work (GOV-083 option B) by a new versioned PR.
+
+Give the advisor the brief, the diff and the error, not the whole transcript. The advisor does not replace the cross-model PR review: a same-vendor advisor is a self-check, and the PR is still reviewed with a different model (AGENTS.md). Record each advisor call, what it caught and its token cost (or "unknown") in the session log.
 
 ## Orchestrator rules
 1. Break work into small scoped tasks, each with a plan ID, goal, files in scope and acceptance criteria. Never hand out "build X".

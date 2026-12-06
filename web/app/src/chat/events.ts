@@ -2,6 +2,9 @@ import { RISKS, type ChatEvent, type RiskClass, type ToolOutcome } from './types
 
 const OUTCOMES: ReadonlyArray<ToolOutcome> = ['ok', 'denied', 'error', 'pending_approval'];
 const str = (v: unknown, max = 500): v is string => typeof v === 'string' && v.length > 0 && v.length <= max;
+// A confirm target is read by a person before they allow a write: not blank, no control characters, no bidi override or isolate
+// (U+202A-202E, U+2066-2069). LRM, RLM and ZWNJ stay allowed because real Arabic data contains them.
+const target = (v: unknown): v is string => str(v, 200) && v.trim() !== '' && !/\p{Cc}|[\u202a-\u202e\u2066-\u2069]/u.test(v);
 const risk = (v: unknown): v is RiskClass => (RISKS as ReadonlyArray<unknown>).includes(v);
 
 /** Allow-list validator for the wire shape: returns null for unknown types or bad fields (never throws). */
@@ -27,7 +30,7 @@ export function parseChatEvent(raw: unknown): ChatEvent | null {
         if (typeof o !== 'object' || o === null || !str(o.label) || typeof o.before !== 'string' || typeof o.after !== 'string') return null;
         changes.push({ label: o.label, before: o.before, after: o.after });
       }
-      if (e.target !== undefined && !str(e.target, 200)) return null;
+      if (e.target !== undefined && !target(e.target)) return null;
       return { type: 'confirm_required', confirmId: e.confirmId, tool: e.tool, risk: e.risk, ...(e.target !== undefined ? { target: e.target as string } : {}), changes };
     }
     case 'approval_pending':

@@ -197,6 +197,10 @@ describe('event allow-list', () => {
     expect(parseChatEvent({ ...base, target: 'SO-1' })).toMatchObject({ target: 'SO-1' });
     expect(parseChatEvent({ ...base, target: 5 })).toBeNull();
     expect(parseChatEvent({ ...base, target: '' })).toBeNull();
+    expect(parseChatEvent({ ...base, target: '   ' })).toBeNull();
+    expect(parseChatEvent({ ...base, target: 'SO\u202e1' })).toBeNull();
+    expect(parseChatEvent({ ...base, target: 'SO\u20661' })).toBeNull();
+    expect(parseChatEvent({ ...base, target: 'طلب\u200f 12' })).toMatchObject({ target: 'طلب\u200f 12' });
     expect(parseChatEvent({ type: 'raw', data: 1 })).toBeNull();
     expect(parseChatEvent({ type: 'html', html: '<b>' })).toBeNull();
     expect(parseChatEvent({ type: 'tool_call', callId: 'c', tool: 't', risk: 'R9' })).toBeNull();

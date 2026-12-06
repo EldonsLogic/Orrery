@@ -1,0 +1,221 @@
+{
+  "slug": "uae-e-invoicing",
+  "en": {
+    "metaTitle": "UAE e-invoicing: accredited providers, scope and dates",
+    "metaDescription": "How UAE e-invoicing works through accredited service providers on Peppol, who is in scope and the dates, with sources.",
+    "h1": "How does UAE e-invoicing work, and what do I have to do?",
+    "answer": "In the UAE you do not send e-invoices yourself. You appoint an accredited service provider, which exchanges invoices on the Peppol network and reports the data to the Federal Tax Authority. The system covers business-to-business and business-to-government invoices, with some exclusions.",
+    "reviewed": "2026-12-03",
+    "sections": [
+      {
+        "id": "s-how",
+        "heading": "How does the flow work?",
+        "body": "The UAE uses a five-corner model. Your system hands the invoice to your provider. Your provider sends it to your customer's provider, which delivers it to your customer, and the data is reported to the Federal Tax Authority."
+      },
+      {
+        "id": "s-dates",
+        "heading": "What are the dates?",
+        "body": "For businesses with revenue of AED 50 million or more, the date to appoint a provider was 30 October 2026 (this has passed) and to implement is 1 January 2027. For smaller businesses, appoint by 31 March 2027 and implement by 1 July 2027. These come from the Federal Tax Authority notice of 25 October 2026. Check the authority's site for changes."
+      },
+      {
+        "id": "s-steps",
+        "heading": "What should I do now?",
+        "body": "Work through this list with your accountant.",
+        "steps": [
+          "Check whether you are in scope: business-to-business and business-to-government invoices are covered, with exclusions.",
+          "Choose a provider from the Ministry of Finance list. Check the list, not only the provider's own claim.",
+          "Ask your invoicing system's supplier how it connects to your provider.",
+          "Run test invoices with your provider before the implementation date.",
+          "Decide who may issue and cancel invoices, and keep the provider's response with each invoice."
+        ]
+      },
+      {
+        "id": "s-provider",
+        "heading": "How do I choose a provider?",
+        "body": "The Ministry of Finance publishes the list of accredited providers and updates it, so we state no count. Ask each provider what it costs, which systems it connects to and who supports you when an invoice is rejected."
+      }
+    ],
+    "example": {
+      "title": "Worked example: one UAE invoice, with the 5% rate",
+      "intro": "UAE VAT is 5% on the Federal Tax Authority's VAT page. The amounts below show how the invoice total is built.",
+      "rows": [
+        {
+          "label": "Consulting, 20 hours at AED 500",
+          "value": "AED 10,000.00"
+        },
+        {
+          "label": "VAT at 5%",
+          "value": "AED 500.00"
+        },
+        {
+          "label": "Total",
+          "value": "AED 10,500.00"
+        }
+      ],
+      "note": "Your provider carries the invoice data in the required format. Seshna's code builds the amounts; a person approves the invoice."
+    },
+    "countryNotes": [
+      {
+        "country": "United Arab Emirates",
+        "text": "Through an accredited provider on Peppol, with reporting to the Federal Tax Authority."
+      },
+      {
+        "country": "Saudi Arabia",
+        "text": "A different system: a direct connection to ZATCA. See the ZATCA guide."
+      },
+      {
+        "country": "Egypt",
+        "text": "A different system run by the Egyptian Tax Authority. See the Egypt guide."
+      },
+      {
+        "country": "Qatar",
+        "text": "We have not verified whether Qatar has an e-invoicing mandate. Ask an adviser before you rely on this."
+      }
+    ],
+    "sources": [
+      {
+        "label": "UAE Federal Tax Authority: e-invoicing",
+        "url": "https://tax.gov.ae/en/taxes/Vat/uae.einvoicing.aspx",
+        "accessed": "2026-11-29"
+      },
+      {
+        "label": "UAE Ministry of Finance: accredited service providers",
+        "url": "https://mof.gov.ae/en/about-us/initiatives/einvoicing/einvoicing-accredited-service-providers-asps/",
+        "accessed": "2026-11-29"
+      },
+      {
+        "label": "UAE Ministry of Finance: the two ministerial decisions on scope and timelines",
+        "url": "https://mof.gov.ae/en/news/ministry-of-finance-announces-the-issuance-of-two-ministerial-decisions-on-the-scope-of-obligations-and-the-timelines-for-implementing-the-electronic-invoicing-system-2/",
+        "accessed": "2026-11-29"
+      }
+    ],
+    "faq": [
+      {
+        "q": "Do I need a provider if I am small?",
+        "a": "Smaller businesses have later dates, but the system works the same way. Check your scope with the authority."
+      },
+      {
+        "q": "Is the UAE system the same as Saudi Arabia's?",
+        "a": "No. The UAE exchanges invoices through accredited providers; Saudi Arabia uses a direct connection to ZATCA."
+      },
+      {
+        "q": "Does Seshna work with UAE e-invoicing?",
+        "a": "It is planned through an accredited provider and is not live yet."
+      }
+    ],
+    "related": [
+      "e-invoicing",
+      "tax",
+      "accounting"
+    ]
+  },
+  "ar": {
+    "metaTitle": "الفوترة الإلكترونية في الإمارات: المزودون المعتمدون والنطاق والمواعيد",
+    "metaDescription": "كيف تعمل الفوترة الإلكترونية في الإمارات عبر مزودين معتمدين على بيبول، ومن يشملهم النطاق، والمواعيد، مع المصادر.",
+    "h1": "كيف تعمل الفوترة الإلكترونية في الإمارات، وماذا عليّ أن أفعل؟",
+    "answer": "في الإمارات لا ترسل الفواتير الإلكترونية بنفسك. تعيّن مزود خدمة معتمدا، يتبادل الفواتير على شبكة بيبول ويبلّغ الهيئة الاتحادية للضرائب بالبيانات. ويشمل النظام الفواتير بين الشركات وبين الشركات والجهات الحكومية.",
+    "reviewed": "2026-12-03",
+    "sections": [
+      {
+        "id": "s-how",
+        "heading": "كيف يعمل المسار؟",
+        "body": "تستخدم الإمارات نموذج الأضلاع الخمسة. يسلّم نظامك الفاتورة إلى مزودك. يرسلها مزودك إلى مزود عميلك الذي يوصلها إلى العميل، وتُبلَّغ البيانات إلى الهيئة الاتحادية للضرائب."
+      },
+      {
+        "id": "s-dates",
+        "heading": "ما المواعيد؟",
+        "body": "للمنشآت التي تبلغ إيراداتها 50 مليون درهم أو أكثر، كان موعد تعيين المزود 30 أكتوبر 2026 (وقد انقضى)، وموعد التطبيق 1 يناير 2027. وللمنشآت الأصغر: التعيين قبل 31 مارس 2027 والتطبيق قبل 1 يوليو 2027. وهذه من إشعار الهيئة الاتحادية للضرائب بتاريخ 25 أكتوبر 2026. راجع موقع الهيئة لمعرفة أي تغيير."
+      },
+      {
+        "id": "s-steps",
+        "heading": "ماذا أفعل الآن؟",
+        "body": "اتبع هذه القائمة مع محاسبك.",
+        "steps": [
+          "تحقق هل أنت ضمن النطاق: الفواتير بين الشركات وبين الشركات والجهات الحكومية مشمولة، مع استثناءات.",
+          "اختر مزودا من قائمة وزارة المالية. ارجع إلى القائمة، لا إلى ما يقوله المزود عن نفسه فقط.",
+          "اسأل مورد نظام الفوترة كيف يتصل بمزودك.",
+          "أجرِ فواتير تجريبية مع مزودك قبل موعد التطبيق.",
+          "حدد من يحق له إصدار الفواتير وإلغاءها، واحتفظ برد المزود مع كل فاتورة."
+        ]
+      },
+      {
+        "id": "s-provider",
+        "heading": "كيف أختار مزودا؟",
+        "body": "تنشر وزارة المالية قائمة المزودين المعتمدين وتحدّثها، لذلك لا نذكر عددا. اسأل كل مزود عن تكلفته والأنظمة التي يتصل بها ومن يدعمك عند رفض فاتورة."
+      }
+    ],
+    "example": {
+      "title": "مثال محسوب: فاتورة إماراتية بنسبة 5%",
+      "intro": "ضريبة القيمة المضافة في الإمارات 5% بحسب صفحة الهيئة الاتحادية للضرائب. تُظهر المبالغ أدناه كيف يُبنى إجمالي الفاتورة.",
+      "rows": [
+        {
+          "label": "استشارات، 20 ساعة بسعر 500 درهم",
+          "value": "AED 10,000.00"
+        },
+        {
+          "label": "القيمة المضافة بنسبة 5%",
+          "value": "AED 500.00"
+        },
+        {
+          "label": "الإجمالي",
+          "value": "AED 10,500.00"
+        }
+      ],
+      "note": "ينقل مزودك بيانات الفاتورة بالصيغة المطلوبة. ويبني الكود في <bdi>Seshna</bdi> المبالغ، ويعتمد الفاتورة شخص."
+    },
+    "countryNotes": [
+      {
+        "country": "الإمارات",
+        "text": "عبر مزود معتمد على بيبول، مع إبلاغ الهيئة الاتحادية للضرائب."
+      },
+      {
+        "country": "السعودية",
+        "text": "نظام مختلف: ربط مباشر بـZATCA. انظر دليل ZATCA."
+      },
+      {
+        "country": "مصر",
+        "text": "نظام مختلف تديره مصلحة الضرائب المصرية. انظر دليل مصر."
+      },
+      {
+        "country": "قطر",
+        "text": "لم نتحقق مما إذا كانت قطر تفرض الفوترة الإلكترونية. اسأل مستشارًا قبل الاعتماد على ذلك."
+      }
+    ],
+    "sources": [
+      {
+        "label": "الهيئة الاتحادية للضرائب: الفوترة الإلكترونية",
+        "url": "https://tax.gov.ae/en/taxes/Vat/uae.einvoicing.aspx",
+        "accessed": "2026-11-29"
+      },
+      {
+        "label": "وزارة المالية: مزودو الخدمة المعتمدون",
+        "url": "https://mof.gov.ae/en/about-us/initiatives/einvoicing/einvoicing-accredited-service-providers-asps/",
+        "accessed": "2026-11-29"
+      },
+      {
+        "label": "وزارة المالية: القراران الوزاريان بشأن النطاق والمواعيد",
+        "url": "https://mof.gov.ae/en/news/ministry-of-finance-announces-the-issuance-of-two-ministerial-decisions-on-the-scope-of-obligations-and-the-timelines-for-implementing-the-electronic-invoicing-system-2/",
+        "accessed": "2026-11-29"
+      }
+    ],
+    "faq": [
+      {
+        "q": "هل أحتاج إلى مزود إذا كنت صغيرا؟",
+        "a": "للمنشآت الأصغر مواعيد أبعد، لكن النظام يعمل بالطريقة نفسها. تحقق من نطاقك مع الهيئة."
+      },
+      {
+        "q": "هل النظام الإماراتي مثل السعودي؟",
+        "a": "لا. تتبادل الإمارات الفواتير عبر مزودين معتمدين، وتعتمد السعودية ربطا مباشرا مع ZATCA."
+      },
+      {
+        "q": "هل تعمل <bdi>Seshna</bdi> مع الفوترة الإلكترونية في الإمارات؟",
+        "a": "هذا مخطط له عبر مزود معتمد وغير متاح بعد."
+      }
+    ],
+    "related": [
+      "e-invoicing",
+      "tax",
+      "accounting"
+    ]
+  }
+}

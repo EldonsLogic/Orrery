@@ -37,3 +37,7 @@ Follow-up row to feed a built image's `bench list-apps` and pip inventory into t
 - Free text naming GPL (`GPLv3`, `General Public License`) is read as GPL even beside a permissive word; a clone or get-app argument that is not a bare name must match a recorded source.
 - Tests: now 57 in the file (the 36 above plus new ones for the findings). The Decisions bullet above on allow-listed pip packages is superseded: every pip package now needs a row.
 - Not touched: the High (CI scans the Dockerfile text only) waits on a founder scope decision.
+
+## Founder decision on the review High (partner, 2026-12-06: "Proceed with the recommendations", option A)
+- This PR is the static (Dockerfile and text) gate only. CI runs `scripts/check_engine_image_licences.py` without `--apps`, `--pip` or `--layers`.
+- The real image inventory (installed apps, pip packages, layers of a built image) moves to the new plan row QA-043 (G1, partner, todo, depends on QA-028 and CE-SEC-005). QA-028 stays `done` as the gate and tests; its row text now says so.

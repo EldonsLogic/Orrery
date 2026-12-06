@@ -10,7 +10,16 @@ const FACE_FILE = /(^|\/)app\/src\/styles\/fonts\.css$/;
 const EXT = /\.(css|ts|tsx)$/;
 const SKIP_DIRS = new Set(['node_modules', '.next', 'out', 'theme']);
 
+// CSS named colours (CSS Color 4). `transparent` and `currentcolor` are keywords, not palette colours, and stay allowed.
+const NAMED = 'aliceblue antiquewhite aqua aquamarine azure beige bisque black blanchedalmond blue blueviolet brown burlywood cadetblue chartreuse chocolate coral cornflowerblue cornsilk crimson cyan darkblue darkcyan darkgoldenrod darkgray darkgreen darkgrey darkkhaki darkmagenta darkolivegreen darkorange darkorchid darkred darksalmon darkseagreen darkslateblue darkslategray darkslategrey darkturquoise darkviolet deeppink deepskyblue dimgray dimgrey dodgerblue firebrick floralwhite forestgreen fuchsia gainsboro ghostwhite gold goldenrod gray green greenyellow grey honeydew hotpink indianred indigo ivory khaki lavender lavenderblush lawngreen lemonchiffon lightblue lightcoral lightcyan lightgoldenrodyellow lightgray lightgreen lightgrey lightpink lightsalmon lightseagreen lightskyblue lightslategray lightslategrey lightsteelblue lightyellow lime limegreen linen magenta maroon mediumaquamarine mediumblue mediumorchid mediumpurple mediumseagreen mediumslateblue mediumspringgreen mediumturquoise mediumvioletred midnightblue mintcream mistyrose moccasin navajowhite navy oldlace olive olivedrab orange orangered orchid palegoldenrod palegreen paleturquoise palevioletred papayawhip peachpuff peru pink plum powderblue purple rebeccapurple red rosybrown royalblue saddlebrown salmon sandybrown seagreen seashell sienna silver skyblue slateblue slategray slategrey snow springgreen steelblue tan teal thistle tomato turquoise violet wheat white whitesmoke yellow yellowgreen';
+// Only colour-bearing properties are inspected, so ordinary words in code ("red" as a variable) are not flagged.
+const COLOUR_PROP = '(?:color|background(?:-color)?|backgroundColor|border(?:-(?:top|bottom|left|right|inline|block)(?:-(?:start|end))?)?(?:-color)?|border(?:Top|Bottom|Left|Right)?(?:Color)?|outline(?:-color)?|outlineColor|fill|stroke|box-shadow|boxShadow|text-shadow|textShadow|text-decoration(?:-color)?|textDecoration(?:Color)?|caret-color|caretColor|accent-color|accentColor)';
+const NAMED_RE = new RegExp(`(?:^|[\\s;{"'\`,])${COLOUR_PROP}["']?\\s*:\\s*[^;}\\n]*?(?<![\\w-])(?:${NAMED.split(' ').join('|')})(?![\\w-])`, 'i');
+// A file name such as url(red.png) is not a colour; blank url(...) before the named-colour test (arguments of var(), color-mix(), gradients are inspected).
+const stripUrls = (line) => line.replace(/url\([^)]*\)/gi, 'url()');
+
 const RULES = [
+  { id: 'colour-named', re: NAMED_RE, msg: 'CSS named colour; use a var(--color-*) token' },
   { id: 'colour-hex', re: /#[0-9a-fA-F]{3,8}\b/, msg: 'hex colour literal; use a var(--color-*) token' },
   { id: 'colour-fn', re: /\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\(/i, msg: 'colour function literal; use a var(--color-*) token' },
   { id: 'font-family', re: /font-family\s*:(?!\s*var\()/i, msg: 'font-family literal; use var(--font-*)' },
@@ -26,7 +35,7 @@ export function scanText(text, file = '<memory>') {
   const out = [];
   if (EXEMPT.test(file.replaceAll('\\', '/'))) return out;
   text.split('\n').forEach((line, i) => {
-    for (const r of RULES) if (!(r.id === 'font-family' && FACE_FILE.test(file.replaceAll('\\', '/'))) && r.re.test(line)) out.push({ file, line: i + 1, rule: r.id, msg: r.msg });
+    for (const r of RULES) if (!(r.id === 'font-family' && FACE_FILE.test(file.replaceAll('\\', '/'))) && r.re.test(r.id === 'colour-named' ? stripUrls(line) : line)) out.push({ file, line: i + 1, rule: r.id, msg: r.msg });
   });
   return out;
 }

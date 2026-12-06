@@ -63,10 +63,11 @@ def test_a_missing_block_flag_refuses_go_live():
     assert code(w.live) == "BS-006" and w.state() == "simulated" and len(w.engine.calls) == n
 
 
-def test_a_null_block_flag_fails_closed():
+@pytest.mark.parametrize("bad", (None, 0, 1, "false", "False", [], {}))
+def test_a_malformed_block_flag_fails_closed_at_approval(bad):
     w = World()
     w.create()
-    w.oa.patch = {"blocksProduction": None}
+    w.oa.patch = {"blocksProduction": bad}
     assert code(w.approve) == "BS-006" and w.state() == "draft"
 
 

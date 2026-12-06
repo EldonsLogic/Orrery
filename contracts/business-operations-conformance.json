@@ -46,7 +46,7 @@
       {"invoiceRef": "INV-3", "draft": {"partyRef": "PARTY-3", "currency": "SAR", "total": "1150.00", "qty": 100.0, "ملاحظة": "x", "😀": "y", "ａ": "z"}},
       {"invoiceRef": "INV-4", "draft": {"partyRef": "PARTY-3", "currency": "SAR", "total": "1150.00", "qty": 100.0, "ملاحظة": "x", "😀": "y", "ａ": "z"}},
       {"invoiceRef": "INV-5", "draft": {"partyRef": "PARTY-5", "currency": "SAR", "total": 100.1}},
-      {"invoiceRef": "INV-6", "draft": {"partyRef": "PARTY-6", "currency": "SAR", "units": 9007199254740993}},
+      {"invoiceRef": "INV-6", "draft": {"partyRef": "PARTY-6", "currency": "SAR", "units": 9007199254740992}},
       {"invoiceRef": "INV-7", "draft": {"partyRef": "PARTY-7", "currency": "SAR", "total": "100.10", "lines": 3}}
     ],
     "supportGrants": [
@@ -61,7 +61,7 @@
       {"approvalId": "APR-INV-4", "subjectRef": "INV-4", "digest": "sha256:6dbd58c968dd28bcaed1388f1185829e683a728f33d15cabd5016e4729708aeb", "status": "approved"},
       {"approvalId": "APR-INV-9", "subjectRef": "INV-9", "digest": "sha256:acd963689e46aee896db4d6f6ec22de55999e1374653af0e0d50e7fae7500d5d", "status": "approved"},
       {"approvalId": "APR-INV-5", "subjectRef": "INV-5", "digest": "sha256:8f94886b937b870a84c82fe20a371ae55477eebca248b53c26582eebe5895094", "status": "approved"},
-      {"approvalId": "APR-INV-6", "subjectRef": "INV-6", "digest": "sha256:22df559f4dec7623d0b180fc77088e529893211c80cab12a3201fa93c27c0f06", "status": "approved"},
+      {"approvalId": "APR-INV-6", "subjectRef": "INV-6", "digest": "sha256:fae3772c86454256a49216af99a9da6b7ffd0144eda151ed39a4a78d7727fa91", "status": "approved"},
       {"approvalId": "APR-INV-7", "subjectRef": "INV-7", "digest": "sha256:393c74a480a3a50122ae55bccd131c38654c0248cbe58f638116ac03f90b5114", "status": "approved"}
     ]
   },
@@ -1709,7 +1709,7 @@
     },
     {
       "id": "BO-C-047",
-      "title": "The digested draft holds integers only as JSON numbers; a fraction or an integer beyond 2^53 is refused, a decimal string posts",
+      "title": "The digested draft holds integers only as JSON numbers; a fraction or an integer of magnitude 2^53 or more is refused, a decimal string posts",
       "steps": [
         {
           "op": "submit_approved_invoice",
@@ -1720,7 +1720,7 @@
         {
           "op": "submit_approved_invoice",
           "as": "user",
-          "input": {"idempotencyKey": "01JQW000460000000000000000", "invoiceRef": "INV-6", "approvalId": "APR-INV-6", "expectedDigest": "sha256:22df559f4dec7623d0b180fc77088e529893211c80cab12a3201fa93c27c0f06"},
+          "input": {"idempotencyKey": "01JQW000460000000000000000", "invoiceRef": "INV-6", "approvalId": "APR-INV-6", "expectedDigest": "sha256:fae3772c86454256a49216af99a9da6b7ffd0144eda151ed39a4a78d7727fa91"},
           "expect": {"ok": false, "error": {"code": "approval_required", "retryable": false}}
         },
         {

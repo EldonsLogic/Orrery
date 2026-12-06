@@ -268,12 +268,12 @@ class TenantEngine:
 
     @staticmethod
     def _bad_text(inp):
-        """Section 5: untrusted text holds no Unicode format (Cf) character, Unicode tag characters
-        (U+E0000 to U+E007F) included; the schema already refuses the listed controls, bidi marks and separators."""
+        """Section 5: untrusted text holds no Unicode format (Cf) character and no character of the Tags block
+        (U+E0000 to U+E007F, assigned or not); the schema already refuses the listed controls, bidi marks and separators."""
         fields = [(f"/lines/{i}/description", ln.get("description", "")) for i, ln in enumerate(inp.get("lines", []))]
         fields.append(("/note", inp.get("note", "")))
         for ptr, text in fields:
-            if any(unicodedata.category(c) == "Cf" for c in text):
+            if any(unicodedata.category(c) == "Cf" or 0xE0000 <= ord(c) <= 0xE007F for c in text):
                 return ptr
         return None
 
@@ -483,8 +483,9 @@ class TenantEngine:
 
     @staticmethod
     def _exact_numbers(node):
-        """Section 4.2: a JSON number in the digested projection must be an integer of magnitude at most 2^53
-        (an IEEE double holds it exactly); amounts, quantities and rates are decimal strings."""
+        """Section 4.2: a JSON number in the digested projection must be an integer of magnitude at most 2^53 - 1
+        (an IEEE double holds it exactly, and no other integer parses to the same double); amounts, quantities and
+        rates are decimal strings."""
         if isinstance(node, dict):
             return all(TenantEngine._exact_numbers(v) for v in node.values())
         if isinstance(node, list):
@@ -492,8 +493,8 @@ class TenantEngine:
         if isinstance(node, bool) or node is None or isinstance(node, str):
             return True
         if isinstance(node, float):
-            return node.is_integer() and abs(node) <= 2 ** 53
-        return abs(node) <= 2 ** 53
+            return node.is_integer() and abs(node) < 2 ** 53
+        return abs(node) < 2 ** 53
 
     def _digest(self, op, inp):
         """Section 4.2: SHA-256 over canonical JSON of what will be posted, taken from the lines in the call
@@ -767,3 +768,38 @@ def test_decimal_normal_forms():
     assert not any(pos.match(v) for v in ("0.00", "0", "0.000", "-1.00", "01.00"))
     for name in ("date", "timestamp", "semver"):
         assert not re.compile(d[name]["pattern"]).match("٢٠٢٦-٠١-٠١"), f"{name} must not accept non-ASCII digits"
+
+
+def test_exact_integer_limit_is_two_to_the_53_minus_one():
+    """Section 4.2: 2^53 and 2^53 + 1 parse to the same double, so the largest exact JSON integer is 2^53 - 1."""
+    assert TenantEngine._exact_numbers({"n": 2 ** 53 - 1}) and TenantEngine._exact_numbers({"n": -(2 ** 53 - 1)})
+    assert not TenantEngine._exact_numbers({"n": 2 ** 53}) and not TenantEngine._exact_numbers({"n": float(2 ** 53)})
+
+
+def test_fixture_digests_match_a_double_parsing_rfc_8785_engine():
+    """BO-C-047: every integer in a digested draft survives a round trip through an IEEE double, so an RFC 8785
+    engine computes the same digest as this reference; INV-6's approval matches its draft, so its refusal tests
+    the integer limit, not a digest mismatch."""
+    def as_double(node):
+        if isinstance(node, dict):
+            return {k: as_double(v) for k, v in node.items()}
+        if isinstance(node, list):
+            return [as_double(v) for v in node]
+        if isinstance(node, int) and not isinstance(node, bool):
+            return float(node)
+        return node
+    for d in VECTORS["state"]["drafts"]:
+        body = {"invoiceRef": d["invoiceRef"], "draft": d["draft"]}
+        assert canonical(body) == canonical(as_double(body)), d["invoiceRef"]
+    draft = next(d["draft"] for d in VECTORS["state"]["drafts"] if d["invoiceRef"] == "INV-6")
+    approval = next(a for a in VECTORS["state"]["approvals"] if a["approvalId"] == "APR-INV-6")
+    assert approval["digest"] == "sha256:" + hashlib.sha256(canonical({"invoiceRef": "INV-6", "draft": draft})).hexdigest()
+    assert not TenantEngine._exact_numbers(draft), "INV-6 must be refused by the integer limit (section 4.2)"
+
+
+def test_engine_refuses_the_whole_tag_block():
+    """Section 5: the engine side refuses every character in the Tags block U+E0000 to U+E007F, assigned or not
+    (U+E0000 and U+E0002 to U+E001F are unassigned, so a Cf check alone misses them)."""
+    for cp in (0xE0000, 0xE0001, 0xE0010, 0xE0041, 0xE007F):
+        assert TenantEngine._bad_text({"lines": [{"description": "ref " + chr(cp)}]}) == "/lines/0/description", hex(cp)
+    assert TenantEngine._bad_text({"lines": [{"description": "Transfer ref 49 تحويل"}]}) is None

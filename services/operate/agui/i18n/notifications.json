@@ -1,0 +1,36 @@
+{
+ "en": {
+  "notifications.board.item_created": "New a board item: {name}",
+  "notifications.board.item_updated": "Updated a board item: {name}",
+  "notifications.board.item_removed": "Removed a board item: {name}",
+  "notifications.board.mention": "You were mentioned in a board item: {name}",
+  "notifications.board.approval_needed": "Needs your approval, a board item: {name}",
+  "notifications.inbox.item_created": "New an inbox conversation: {name}",
+  "notifications.inbox.item_updated": "Updated an inbox conversation: {name}",
+  "notifications.inbox.item_removed": "Removed an inbox conversation: {name}",
+  "notifications.inbox.mention": "You were mentioned in an inbox conversation: {name}",
+  "notifications.inbox.approval_needed": "Needs your approval, an inbox conversation: {name}",
+  "notifications.hr.item_created": "New an HR record: {name}",
+  "notifications.hr.item_updated": "Updated an HR record: {name}",
+  "notifications.hr.item_removed": "Removed an HR record: {name}",
+  "notifications.hr.mention": "You were mentioned in an HR record: {name}",
+  "notifications.hr.approval_needed": "Needs your approval, an HR record: {name}"
+ },
+ "ar": {
+  "notifications.board.item_created": "جديد: عنصر في اللوحة ({name})",
+  "notifications.board.item_updated": "تحديث: عنصر في اللوحة ({name})",
+  "notifications.board.item_removed": "إزالة: عنصر في اللوحة ({name})",
+  "notifications.board.mention": "تمت الإشارة إليك في عنصر في اللوحة ({name})",
+  "notifications.board.approval_needed": "بانتظار موافقتك: عنصر في اللوحة ({name})",
+  "notifications.inbox.item_created": "جديد: محادثة في صندوق الوارد ({name})",
+  "notifications.inbox.item_updated": "تحديث: محادثة في صندوق الوارد ({name})",
+  "notifications.inbox.item_removed": "إزالة: محادثة في صندوق الوارد ({name})",
+  "notifications.inbox.mention": "تمت الإشارة إليك في محادثة في صندوق الوارد ({name})",
+  "notifications.inbox.approval_needed": "بانتظار موافقتك: محادثة في صندوق الوارد ({name})",
+  "notifications.hr.item_created": "جديد: سجل في الموارد البشرية ({name})",
+  "notifications.hr.item_updated": "تحديث: سجل في الموارد البشرية ({name})",
+  "notifications.hr.item_removed": "إزالة: سجل في الموارد البشرية ({name})",
+  "notifications.hr.mention": "تمت الإشارة إليك في سجل في الموارد البشرية ({name})",
+  "notifications.hr.approval_needed": "بانتظار موافقتك: سجل في الموارد البشرية ({name})"
+ }
+}

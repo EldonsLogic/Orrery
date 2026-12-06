@@ -106,7 +106,7 @@ def test_guard_row_in_plan():
     row = next(l for l in plan.splitlines() if l.startswith("| OPR-030 "))
     # identity and durable criteria only: the status moves from todo to doing to done and must not fail this test
     assert "scope.type" in row and "company" in row and "BPL-081" in row
-    assert row.rstrip().split("|")[-2].strip() in ("todo", "doing", "done")
+    assert row.rstrip().split("|")[-2].strip() in ("todo", "doing", "blocked", "done")
 
 
 def _row(plan_id):
@@ -138,3 +138,14 @@ def test_owner_approval_view_names_the_purge_override_and_gated_reveal():
     assert "reveal" in row and "step-up" in row and "action-bound" in row
     assert "arabic and english" in row
     assert "ADR-0091" in _row("BPL-082")
+
+
+def test_guard_row_carries_the_adr_0095_scope_denial_and_per_role_approval_tests():
+    """Sam #532 Medium 1: OPR-030 names a denial test for each of missing, unreadable and non-company scope, and a
+    test that a new Blueprint's admin role is denied until its own separate explicit owner approval is recorded."""
+    row = _row("OPR-030").lower()
+    for case in ("missing scope", "unreadable scope", "non-company scope"):
+        assert case in row, case
+    assert "new blueprint" in row and "each admin role" in row
+    assert "own explicit owner approval" in row and "never defaulted, batched or inferred" in row
+    assert "approval of one admin role does not cover another" in row

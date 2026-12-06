@@ -34,3 +34,7 @@ Cross-vendor security review (Codex). Then CE-SEC-021.
 - Medium, inspection errors: `execute_rollback` answers every error before its first write with the fixed `engine_unavailable` refusal (adapter build, first read, lock wait parse, locked read). The RPC re-raises only the authorization refusal asked for with `raise_on_unauthorized`, decided by the roles, never by the exception class.
 - Low, fallbacks: the revert requires the adapter's guarded mutators for its kind before the hold and no longer writes or commits through Frappe directly; the swallowed delete is gone. `frappe.clear_cache` stays (no database write).
 - Tests: 11 new tests in test_ce_sec_016_revert_hardening.py, all failing at f41ab076 (20 failures with subtests) and passing now. The 13 rollback and durability test files: 330 passed, 16 skipped, 1 failed (test_phase4_report.py:403, the same failure as on merge base 5178fa89).
+
+## Review round 1 fixes, follow-up (child)
+- A deployment record that is not a mapping is answered with the fixed `engine_unavailable` refusal (test failed first); the endpoint imports from rollback_engine in one statement.
+- No caller of `execute_rollback` or `revert_configuration_change` outside the endpoint and its whitelist/route guard. The 13 files plus test_bpl_012 and test_erp_012: 346 passed, 16 skipped, 1 failed (test_phase4_report.py:403, pre-existing).

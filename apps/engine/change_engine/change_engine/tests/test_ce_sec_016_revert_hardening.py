@@ -486,6 +486,12 @@ class TestGInspectionFailuresAreStableCodes(unittest.TestCase):
         self._assert_stable_refusal(execute_rollback("dep_1", caller_roles=ADMIN, db=adapter))
         self.assertEqual(bench.db.locks, set(), "the lock is released")
 
+    def test_a_record_that_is_not_a_mapping_is_a_stable_refusal_from_the_engine(self):
+        bench, adapter = _applied()
+        adapter.get_deployment_record = lambda dep: ("SECRET",)
+        self._assert_stable_refusal(execute_rollback("dep_1", caller_roles=ADMIN, db=adapter))
+        self.assertEqual(bench.db.committed["dep_1"]["status"], "APPLIED")
+
     def test_an_unusable_lock_wait_is_a_stable_refusal_from_the_engine(self):
         bench, adapter = _applied()
         self._assert_stable_refusal(execute_rollback("dep_1", caller_roles=ADMIN, db=adapter,

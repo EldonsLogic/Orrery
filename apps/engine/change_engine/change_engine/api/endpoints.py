@@ -66,8 +66,11 @@ from change_engine.guarded_apply.policy_enforcer import (
 )
 
 from change_engine.guarded_apply.property_setter_engine import execute_property_setter_deployment
-from change_engine.guarded_apply.rollback_engine import AUTHORIZED_ROLLBACK_ROLES, execute_rollback
-from change_engine.guarded_apply.rollback_engine import inspection_failed as rollback_inspection_failed
+from change_engine.guarded_apply.rollback_engine import (
+    AUTHORIZED_ROLLBACK_ROLES,
+    execute_rollback,
+    inspection_failed as rollback_inspection_failed,
+)
 from change_engine.guarded_apply.workflow_engine import (
     WorkflowDefinition,
     WorkflowStateModel,

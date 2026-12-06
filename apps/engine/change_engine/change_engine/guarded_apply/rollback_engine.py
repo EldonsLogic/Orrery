@@ -201,6 +201,8 @@ def execute_rollback(
         if failed_view:
             return engine_refusal(blocked_response(failed_view), deployment_id, "ENGINE_UNAVAILABLE", start_time)
         record = _read_record(db, deployment_id)
+        if record and not isinstance(record, dict):
+            raise TypeError("the deployment record is not a mapping")
     except Exception:
         logger.exception("rollback lookup failed for %s", deployment_id)
         return inspection_failed(deployment_id, start_time)

@@ -50,7 +50,7 @@ Three scripted, talk-through exercises for the founders and the named external a
 - Are we a processor or a controller for this data, and does the answer change who must notify?
 - Which regulator in each of the affected tenants' countries, and does the clock start at discovery, confirmation or awareness by the tenant?
 - Does data of a tenant in another country trigger a second clock, and a cross-border transfer question?
-- Must we tell the tenant within a fixed time by contract (ADR and LEG-012 terms), separate from any law?
+- Must we tell the tenant within a fixed time by contract (LEG-012 terms), separate from any law?
 
 **Prompts:** Could we list every record read, per tenant, in under an hour? What if the audit log has a gap? Who talks to the second tenant, and what do they hear first?
 
@@ -60,7 +60,7 @@ Three scripted, talk-through exercises for the founders and the named external a
 
 **Sev level:** Sev 1 (signing key compromise).
 **Evidence source:** signer audit records (every signature is audited with unit, invoice counter, invoice hash and key version, never the key) and secret-store or KMS per-call audit exported to the audit store.
-**First containment step:** the technical lead blocks the signer for the affected unit (stop signing, refuse new signing requests) and revokes access to the key store path; the key itself is not exposed, so nothing is rotated before the unit is frozen.
+**First containment step:** the technical lead blocks the signer for the affected unit (stop signing, refuse new signing requests) and revokes the lost laptop's cloud-console sessions and the access path to the key store. The key was misused through the signer, not necessarily extracted; revoke and rotate only after the unit is frozen.
 
 | Inject | Time (T+) | What the players learn |
 |---|---|---|
@@ -110,7 +110,8 @@ Three scripted, talk-through exercises for the founders and the named external a
 | Switch routing or disable AI features | Technical lead | Incident lead |
 | Demand deletion and written proof from the provider | Incident lead | Counsel |
 | Tenants affected and what they sent | Technical lead from traces | Adviser |
-| Notify tenants and regulators | Communications lead and both founders, on counsel's advice | Counsel |
+| Notify tenants | Communications lead | Incident lead, counsel |
+| Notify regulators | Both founders, on counsel's advice | Counsel |
 | Keep or drop the provider | Both founders | Counsel, adviser |
 
 **Regulator-notice clock questions (UNVERIFIED until CMP-064 and CMP-017)**
@@ -131,7 +132,7 @@ Counsel (LEG-012) rewrites both languages; the Arabic is a draft and a native re
 > We are writing to tell you that on <date> we found <short plain description>. It may have affected <what data>, for <period>. We have <containment step>. What we recommend you do: <steps>. We will update you by <time>. Contact: hello@seshna.com. This notice is a draft and not legal advice.
 
 **Arabic**
-> الموضوع: حادث أمني يخص حسابكم في سشنا
+> الموضوع: حادث أمني يخص حسابكم في Seshna
 > نود إبلاغكم بأننا اكتشفنا بتاريخ <التاريخ> <وصف موجز وواضح>. قد يكون الحادث قد طال <البيانات> خلال <المدة>. وقد اتخذنا الإجراء التالي: <إجراء الاحتواء>. ننصحكم بما يلي: <الخطوات>. وسنوافيكم بالمستجدات قبل <الوقت>. للتواصل: hello@seshna.com. هذه المسودة للمراجعة القانونية فقط.
 
 ## Score sheet
@@ -145,7 +146,7 @@ Copy into the session log for each exercise.
 | Every decision had one named owner, with one person never holding all roles unseen | | |
 | Affected tenants and time window could be listed | | |
 | Regulator-notice questions written down as UNVERIFIED, none stated as fact | | |
-| Tenant notice sent first, then others, via counsel-approved text | | |
+| Tenant notice planned first, then others, via counsel-approved text | | |
 | Communication did not claim more than known | | |
 | Evidence preserved before changes | | |
 | Review and plan rows named | | |

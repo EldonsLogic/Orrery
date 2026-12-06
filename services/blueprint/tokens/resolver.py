@@ -74,10 +74,11 @@ class ResolvedTokens:
 
     @property
     def to_store(self) -> Optional[Dict[str, Any]]:
-        """What to persist on an explicit branding save so a later algorithm change never restyles the tenant."""
+        """What to persist on an explicit branding save so a later algorithm change never restyles the tenant.
+        Only the algorithm version: `resolved` is never stored as input (Q-63, Q-73); tokens are re-derived on every resolve."""
         if self.theme_algo is None:
             return None
-        return {"themeAlgo": self.theme_algo, "resolved": {m: dict(v) for m, v in self.tenant_tokens.items()}}
+        return {"themeAlgo": self.theme_algo}
 
     def to_dict(self) -> Dict[str, Any]:
         return {"ok": self.ok, "resolved": self.resolved, "tenantTokens": self.tenant_tokens, "css": self.css, "themeAlgo": self.theme_algo,
@@ -112,9 +113,9 @@ def _pref(pref: Any, findings: List[Finding]) -> str:
 
 
 def _bad_char(ch: str) -> bool:
-    """Control, format (Cf: bidi controls, zero-width) and surrogate characters are refused (Q-69). U+200C (ZWNJ) is allowed
-    because Persian and Urdu words need it; it cannot reorder text."""
-    return unicodedata.category(ch) in ("Cc", "Cf", "Cs") and ch != "\u200c"
+    """Control, format (Cf: bidi controls, zero-width, including U+200C) and surrogate characters are refused (Q-69, Q-94:
+    the phase-1 markets are Arabic and English; revisit only if a Persian-language market is added)."""
+    return unicodedata.category(ch) in ("Cc", "Cf", "Cs")
 
 
 def _display_name(v: Any, findings: List[Finding]) -> Optional[Dict[str, str]]:

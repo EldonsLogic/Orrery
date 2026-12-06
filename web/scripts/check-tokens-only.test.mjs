@@ -42,6 +42,11 @@ test('rejects CSS named colours in colour properties (Q-120)', () => {
   assert.deepEqual(rules('const s = { backgroundColor: "tomato" };'), ['colour-named']);
   assert.deepEqual(rules('const s = { color: "red" };'), ['colour-named']);
 });
+test('rejects named colours inside var() fallbacks, color-mix() and gradients', () => {
+  assert.deepEqual(rules('.a { color: var(--missing, red); }'), ['colour-named']);
+  assert.deepEqual(rules('.a { background: color-mix(in srgb, red 50%, blue); }'), ['colour-named']);
+  assert.deepEqual(rules('.a { background: linear-gradient(red, blue); }'), ['colour-named']);
+});
 test('named-colour rule has no false positives on tokens, keywords or ordinary code', () => {
   assert.deepEqual(rules('.a { color: var(--color-text); background: transparent; border-color: currentColor; fill: none; }'), []);
   assert.deepEqual(rules('.a { color: var(--red-ish); border: 1px solid var(--color-border); }'), []);

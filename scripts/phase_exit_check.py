@@ -62,7 +62,7 @@ MARKET_TAG = re.compile(r"(?<!\w)Market release:\s*((?:SA|AE|EG|QA)\b(?:\s*,\s*(
 ADR_REF = re.compile(r"\bADR-\d{4}\b")
 TAG_MENTION = re.compile(r"market[\s_-]*release\s*:", re.IGNORECASE)
 TAG_CHANGE_LINE = re.compile(r"^(?:- )?Market tag change:\s*(.+?)\s*\((ADR-\d{4})\b[^)]*\)\s*$", re.MULTILINE)
-ADR_TAG_LINE = re.compile(r"^[ \t]*(?:[-*] )?Market tag:\s*([A-Z][A-Z0-9]{1,5}-\d{3,4}(?:\s*,\s*[A-Z][A-Z0-9]{1,5}-\d{3,4})*)\s*->\s*"
+ADR_TAG_LINE = re.compile(r"^ {0,3}(?:[-*] )?Market tag:\s*([A-Z][A-Z0-9]{1,5}-\d{3,4}(?:\s*,\s*[A-Z][A-Z0-9]{1,5}-\d{3,4})*)\s*->\s*"
                           r"(none|(?:SA|AE|EG|QA)(?:\s*,\s*(?:SA|AE|EG|QA))*)\s*\.?\s*$", re.MULTILINE)
 
 
@@ -229,7 +229,7 @@ def _status_accepted(text):
 
 def _adr_covers(text, row_id, markets):
     """True when the ADR states the row's resulting tag on a `Market tag: <ID>[, <ID> ...] -> <SA[, AE] | none>`
-    line outside fences and comments. Naming the row or a market elsewhere does not cover the change."""
+    line outside fences, comments and indented code (at most 3 leading spaces, no tab). Naming the row or a market elsewhere does not cover the change."""
     for ids, tag in ADR_TAG_LINE.findall(_live_text(text)):
         stated = set() if tag == "none" else {c.strip() for c in tag.split(",")}
         if row_id in {x.strip() for x in ids.split(",")} and stated == set(markets):

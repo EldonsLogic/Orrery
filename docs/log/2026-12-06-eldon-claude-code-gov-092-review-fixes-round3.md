@@ -21,6 +21,9 @@ Fixed the partner's open #530 review findings on the market-release tag guard (r
 - `scripts/tests/test_phase_exit_check.py`: 33 passed; `scripts/tests/`: 186 passed.
 - `python3 scripts/phase_exit_check.py --tag-guard` at this head: FAIL on #512's 20 newly tagged rows (CMP-004 ... PLT-044), the same rows as the failing CI `pr-log-gate` run 47558277491; expected until #512 lands its records.
 
+## Follow-up (independent Opus read of 7a74be39)
+- `ADR_TAG_LINE` allowed any indentation, so an indented code block (4+ spaces or a tab) in an ADR counted as a live `Market tag:` line. Now at most 3 leading spaces; test `test_an_indented_code_block_in_the_adr_does_not_cover` (failed first). `test_phase_exit_check.py` 34 passed.
+
 ## Tokens or cost
 Unknown.
 

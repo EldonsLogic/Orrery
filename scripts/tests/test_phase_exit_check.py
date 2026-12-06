@@ -472,3 +472,16 @@ def test_tag_guard_reads_committed_snapshots_and_labels_the_working_tree_a_draft
     assert "DRAFT" in capsys.readouterr().out
     assert p.tag_guard_main(None) == 0
     assert "DRAFT" not in capsys.readouterr().out
+
+
+def test_an_indented_code_block_in_the_adr_does_not_cover(tmp_path):
+    dec = tmp_path / "decisions"
+    dec.mkdir()
+    _adr(dec, "0020", "Accepted", "Example:\n\n    Market tag: CMP-004 -> SA\n")
+    _adr(dec, "0021", "Accepted", "Example:\n\n\tMarket tag: CMP-004 -> SA\n")
+    _adr(dec, "0022", "Accepted", "   Market tag: CMP-004 -> SA\n")  # up to 3 spaces is still a line
+    ch = {"CMP-004": (set(), {"SA"})}
+    line = "Market tag change: CMP-004 (ADR-%s)\n"
+    assert p.tag_change_problems(ch, [line % "0020"], dec)
+    assert p.tag_change_problems(ch, [line % "0021"], dec)
+    assert p.tag_change_problems(ch, [line % "0022"], dec) == []

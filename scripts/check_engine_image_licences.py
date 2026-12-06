@@ -126,9 +126,9 @@ def find(rows, name):
 
 def ids_from_text(text):
     ids = [i for pat, i in BLOCKED_TEXT if re.search(pat, text, re.I)]
-    if re.search(r"(?<![AL])GPL\b", text):
+    if re.search(r"(?<![AL])GPL", text) or re.search(r"(?<!Lesser )(?<!Affero )General Public Licen[cs]e", text, re.I):
         ids.append("GPL-3.0")
-    if re.search(r"\bLGPL", text):
+    if re.search(r"\bLGPL|Lesser General Public", text):
         ids.append("LGPL-3.0-or-later")
     ids += [i for pat, i in PERMISSIVE_TEXT if re.search(pat, text)]
     return ids
@@ -305,6 +305,11 @@ def app_name(ref):
     return re.sub(r"\.git$", "", ref.rstrip("/").rsplit("/", 1)[-1].split("@")[0].split("#")[0])
 
 
+def source_of(arg):
+    """The argument when it is not a bare app name (a URL, path or org/repo): it must then be a recorded source."""
+    return arg if re.search(r"[/:@]", arg) else None
+
+
 def dockerfile_items(text):
     """([(line, image)], [(line, app, source or None)], [(line, unverifiable text)]) found in one Dockerfile."""
     images, apps, bad, stages = [], [], [], set()
@@ -332,9 +337,9 @@ def dockerfile_items(text):
                 if tok == "clone" and i and toks[i - 1] == "git":
                     pos = positionals(toks[i + 1:])
                     if pos:  # the source decides the app; the destination folder is only a name we do not trust
-                        apps.append((n, app_name(pos[0]), pos[0] if source_ids(pos[0]) else None))
+                        apps.append((n, app_name(pos[0]), source_of(pos[0])))
                 elif tok in ("get-app", "install-app") and i and toks[i - 1] == "bench":
-                    apps += [(n, app_name(p), p if source_ids(p) else None) for p in positionals(toks[i + 1:])]
+                    apps += [(n, app_name(p), source_of(p)) for p in positionals(toks[i + 1:])]
             if re.search(r"\bpip3?\s+install\b", cmd):
                 apps += [(n, m, None) for m in re.findall(r"/apps/([A-Za-z0-9_.-]+)", cmd)]
     return images, apps, bad

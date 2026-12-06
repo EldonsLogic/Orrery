@@ -351,6 +351,35 @@ class ReviewRoundOneTests(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("is fetched from https://github.com/other/hrms.git, which is not a source recorded", out)
 
+    def test_unparseable_or_local_clone_source_fails_closed(self):
+        for cmd in ("git clone https://10.0.0.5/other/hrms.git /bench/apps/hrms",
+                    "git clone http://localhost/x/hrms.git /bench/apps/hrms",
+                    "git clone https://evil.example/hrms.git /bench/apps/hrms",
+                    "git clone ssh://git@evil/x/hrms /bench/apps/hrms",
+                    "bench get-app ./hrms", "bench get-app frappe/hrms"):
+            with self.subTest(cmd=cmd):
+                code, out = run_check(dockerfile("FROM frappe/erpnext:v15\nRUN " + cmd + "\n"))
+                self.assertEqual(code, 1, out)
+                self.assertIn("not a source recorded", out)
+
+    def test_bare_app_name_still_needs_only_its_row(self):
+        code, out = run_check(dockerfile("FROM frappe/erpnext:v15\nRUN bench get-app hrms && bench install-app hrms\n"))
+        self.assertEqual((code, out.strip()), (0, "OK"))
+
+    def test_free_text_gpl_with_a_permissive_word_fails(self):
+        for expr in ("GNU General Public License v3 or MIT", "GPLv3, MIT", "GPLv3+", "GNU GPL v2 and Apache-2.0 text"):
+            with self.subTest(expr=expr):
+                code, out = run_check(dockerfile(GOOD_DOCKERFILE), ["--pip", "{pip}"],
+                                      extra_files={"pip": json.dumps([{"name": "flit_core", "version": "3.12.0", "licence": expr}])})
+                self.assertEqual(code, 1, out)
+                self.assertIn("GPL", out)
+
+    def test_free_text_lgpl_is_not_read_as_gpl(self):
+        code, out = run_check(dockerfile(GOOD_DOCKERFILE), ["--pip", "{pip}"],
+                              extra_files={"pip": json.dumps([{"name": "psycopg2-binary", "version": "2.9",
+                                                               "licence": "GNU Lesser General Public License v3 or later (LGPLv3+)"}])})
+        self.assertEqual((code, out.strip()), (0, "OK"))  # read as LGPL-3.0-or-later, which the row names
+
     def test_get_app_and_ssh_clone_of_the_recorded_source_pass(self):
         src = ("FROM frappe/erpnext:v15\nRUN bench get-app --branch v15 https://github.com/frappe/hrms \\\n"
                " && git clone git@github.com:frappe/hrms.git /bench/apps/hrms\n")

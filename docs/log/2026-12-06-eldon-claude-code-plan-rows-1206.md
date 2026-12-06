@@ -3,13 +3,13 @@
 Date: 2026-12-06
 Author: eldon
 Tool and model: claude-code / sonnet-5-5
-Plan IDs: GOV-086,SEC-032,PLT-048,OPR-032,OPR-033,OPR-034,OPR-035,OPR-036,OPR-037,OPR-038,OPR-039,BPL-083,WEB-054,QA-038,BPL-084,DSC-030,CMP-063,OPR-040
+Plan IDs: GOV-086,SEC-032,PLT-049,OPR-032,OPR-033,OPR-034,OPR-035,OPR-036,OPR-037,OPR-038,OPR-039,BPL-083,WEB-054,QA-038,BPL-084,DSC-030,CMP-063,OPR-041
 
 ## Summary
 Drafted plan rows for the follow-ups of Eldon's line-by-line reviews of #468, #518 and #528, and marked GOV-086 as superseded by DSC-027 (#513), blocked until that merges.
 
 ## Files touched
-- docs/PLAN.md: GOV-086 marked blocked on DSC-027 (superseded by it, PR #513); new rows SEC-032, PLT-048, OPR-032 to OPR-039
+- docs/PLAN.md: GOV-086 marked blocked on DSC-027 (superseded by it, PR #513); new rows SEC-032, PLT-049, OPR-032 to OPR-039
 - docs/PLAN.md: also BPL-083 (draft.py fullmatch, #480), WEB-054 (formModel hidden field), QA-038 (phase_exit_check), BPL-084 (build-states precondition, Tier 3, #505 finding 2)
 - docs/log/2026-12-06-eldon-claude-code-plan-rows-1206.md: this log
 
@@ -22,11 +22,14 @@ Already covered, no new row: #468 item 16 (PLT-044 in #468), #468 Q-261 chat cut
 Unknown or approximate, if known.
 
 ## Next step
-Eldon or an agent picks the ready rows after PLT-036 (#468) and OPR-029 (#528) merge: SEC-032, OPR-032 to OPR-037; resolve the PLT-044 duplicate ID.
+OPR-032 to OPR-037 and OPR-041 are blocked until PR #518 (OPR-015 slice 1) merges; SEC-032, PLT-049 wait for PLT-036 (#468); OPR-038 and OPR-039 wait for OPR-029 (#528). Resolve the PLT-044 duplicate ID. Founder decision: name the Operate runtime wiring row for OPR-039.
 
 ## Addendum: DSC-030 and CMP-063
 - DSC-030 (refuse every default-ignorable code point in the business-operations contract, PR #513 delta item 7, Tier 3) and CMP-063 (PR #503 scheduler.py docstring line 12 wording, Tier 1). Checked: no row, PR or branch uses either ID or topic. Both owner eldon, Depends `-` with the start condition stated in the row text (the PRs are unmerged).
 
 ## Addendum: partner review fixes (fix-w5)
-- Merged main (kept both sides of the PLAN conflict). GOV-086 stays blocked on DSC-027; OPR-032..037 depend on OPR-015; PLT-048, OPR-038, OPR-039, QA-038, DSC-030 blocked; BPL-084 depends on BPL-071; CMP-063 on CMP-053.
-- OPR-032 audit recovery Tier 3; OPR-035 split (OPR-040 ClaimStore, OPR-035 real store with PLT-011, partner decision 2026-12-06); OPR-039 needs ADR and security review (RULES 42), wiring row OPR-004 named provisionally.
+- Merged main (kept both sides of the PLAN conflict). GOV-086 stays blocked on DSC-027; OPR-032..037 depend on OPR-015; PLT-049, OPR-038, OPR-039, QA-038, DSC-030 blocked; BPL-084 depends on BPL-071; CMP-063 on CMP-053.
+- OPR-032 audit recovery Tier 3; OPR-035 split (OPR-041 ClaimStore, OPR-035 real store with PLT-011, partner decision 2026-12-06); OPR-039 needs ADR and security review (RULES 42), wiring row OPR-004 named provisionally.
+
+## Addendum: round 4 fixes (fix-r4)
+- OPR-032 to OPR-037 and OPR-041 now depend on OPR-010 (not OPR-015), blocked, each naming the OPR-015 slice it precedes. ClaimStore row renumbered OPR-040 to OPR-041 (OPR-040 is used by #542 and #552); chat-id row renumbered PLT-048 to PLT-049 (PLT-048 is used by #473). OPR-039 no longer names OPR-004 (that is tool permission enforcement); wiring row left for the founders.

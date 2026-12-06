@@ -577,6 +577,7 @@ def test_draft_sizing_rule_is_documented():
     assert "The draft allocates the lesser of the net captured amount and" not in sec
     assert "Every draft, the first and any redraft by code, allocates the lesser of the posting cap" in sec
     assert "redrafted by code at the posting cap" in sec
+    assert "a redraft below net captured is never an R3 exact match, so it posts as R4" in sec
 
 
 def allocation_after(captured, refunded, allocated, pending=0, post=0, refund=0):

@@ -308,3 +308,21 @@ def test_message_received_flags_match_the_contract():
     ev = make("message.received")
     ev["data"] = {**ev["data"], "flags": ["opt_in_keyword"]}
     assert validate_event(stamp(ev, 1)).ok
+
+
+def test_payment_link_ids_are_seshna_record_ids():
+    """#393 round 4 Low 3: the bus refuses an engine document name as a link id; a ULID passes."""
+    ev = make("payment.captured")
+    assert validate_event(stamp(ev, 1)).ok
+    for bad in ("SINV-00042", "pay_1"):
+        ev = make("payment.captured")
+        ev["data"] = {**ev["data"], "links": [{"entity": "sales_invoice", "id": bad}]}
+        assert not validate_event(stamp(ev, 1)).ok, bad
+
+
+def test_payment_link_id_uuid_is_lowercase():
+    ev = make("payment.captured")
+    ev["data"] = {**ev["data"], "links": [{"entity": "sales_invoice", "id": "0190F3A2-7C1B-7D4E-8A2B-3C4D5E6F7A8B"}]}
+    assert not validate_event(stamp(ev, 1)).ok
+    ev["data"]["links"] = [{"entity": "sales_invoice", "id": "0190f3a2-7c1b-7d4e-8a2b-3c4d5e6f7a8b"}]
+    assert validate_event(stamp(ev, 1)).ok

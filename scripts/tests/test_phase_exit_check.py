@@ -97,10 +97,15 @@ def test_a_market_release_phase_needs_every_row_tagged_with_it():
     assert len(p.plan_rows_problems(r, [], market="AE")) == 2
 
 
+ADR_OK = "# ADR\n\nStatus: Accepted\nApproved by: both founders (Saudi Arabia SA, UAE AE)\n\n## Context\n"
+ADR_HEAD = "# ADR\n\n"
+ADR_TAIL = "\nApproved by: both founders (Saudi Arabia SA, UAE AE)\n\n## Context\n"
+
+
 def accepted_decisions(tmp_path):
     dec = tmp_path / "decisions"
     dec.mkdir()
-    (dec / "ADR-0076-phase-1-module-scope.md").write_text("# ADR\n\nStatus: Accepted\n")
+    (dec / "ADR-0076-phase-1-module-scope.md").write_text(ADR_OK)
     return dec
 
 
@@ -134,7 +139,7 @@ def test_an_excluded_market_without_an_adr_is_ignored_and_reported(tmp_path):
 def test_an_excluded_market_needs_a_known_code_and_an_existing_adr_file(tmp_path):
     dec = tmp_path / "decisions"
     dec.mkdir()
-    (dec / "ADR-0076-phase-1-module-scope.md").write_text("# ADR\n\nStatus: Accepted\n")
+    (dec / "ADR-0076-phase-1-module-scope.md").write_text(ADR_OK)
     f = tmp_path / "c.json"
     f.write_text('{"phases": {}, "excluded_markets": {"SA": "ADR-0076 item 2", "KW": "ADR-0076", "AE": "ADR-0999"}}')
     assert p.load_excluded_markets(f, dec) == {"SA": "ADR-0076 item 2"}
@@ -150,12 +155,12 @@ def test_an_exclusion_is_honoured_only_when_the_cited_adr_is_accepted(tmp_path):
     adr = dec / "ADR-0076-phase-1-module-scope.md"
     f = tmp_path / "c.json"
     f.write_text('{"phases": {}, "excluded_markets": {"SA": "ADR-0076 item 2"}}')
-    for status, ok in (("Proposed", False), ("Superseded", False), ("", False), ("accepted", True), ("Accepted", True)):
-        adr.write_text("# ADR\n\nStatus: %s\nOwner: x\n" % status)
+    for status, ok in (("Proposed", False), ("Superseded", False), ("", False), ("accepted", True), ("Accepted", True), ("Accepted.", False)):
+        adr.write_text(ADR_HEAD + "Status: %s" % status + ADR_TAIL)
         assert bool(p.load_excluded_markets(f, dec)) is ok, status
         assert bool(p.excluded_market_problems(f, dec)) is (not ok), status
-    adr.write_text("# ADR\n\nStatus: Proposed\n")
-    assert "not Status: Accepted" in p.excluded_market_problems(f, dec)[0]
+    adr.write_text(ADR_HEAD + "Status: Proposed" + ADR_TAIL)
+    assert "not one Status: Accepted" in p.excluded_market_problems(f, dec)[0]
     adr.write_text("no status line here")
     assert p.load_excluded_markets(f, dec) == {}
 
@@ -163,17 +168,18 @@ def test_an_exclusion_is_honoured_only_when_the_cited_adr_is_accepted(tmp_path):
 @pytest.mark.parametrize("text", (
     "Status: Accepted with conditions", "Status: Accepted (superseded by ADR-0099)", "Status: Accepted | Superseded",
     "Status: Accepted\nStatus: Superseded by ADR-0099", "Status: Accepted was hoped for\nStatus: Proposed",
-    "Status:\nAccepted", "Status: Proposed\nStatus: Accepted", "no status", ""))
+    "Status:\nAccepted", "Status: Proposed\nStatus: Accepted", "no status", "",
+    "Status: Accepted\nStatus: Accepted", "Status: Accepted."))
 def test_an_adr_status_other_than_exactly_accepted_is_not_accepted(tmp_path, text):
     adr = tmp_path / "ADR-0076-x.md"
-    adr.write_text("# ADR\n\n" + text + "\n", encoding="utf-8")
+    adr.write_text(ADR_HEAD + text + ADR_TAIL, encoding="utf-8")
     assert p._adr_accepted(adr) is False
 
 
-@pytest.mark.parametrize("text", ("Status: Accepted", "status: accepted.", "Status:  Accepted  "))
+@pytest.mark.parametrize("text", ("Status: Accepted", "status: accepted", "Status:  Accepted  "))
 def test_an_adr_with_only_accepted_status_lines_is_accepted(tmp_path, text):
     adr = tmp_path / "ADR-0076-x.md"
-    adr.write_text("# ADR\n\n" + text + "\n", encoding="utf-8")
+    adr.write_text(ADR_HEAD + text + ADR_TAIL, encoding="utf-8")
     assert p._adr_accepted(adr) is True
 
 
@@ -222,7 +228,7 @@ def test_skipped_market_release_rows_are_listed():
 def test_main_skips_an_excluded_market_row_and_prints_it(tmp_path, monkeypatch, capsys):
     dec = tmp_path / "decisions"
     dec.mkdir()
-    (dec / "ADR-0076-phase-1-module-scope.md").write_text("# ADR\n\nStatus: Accepted\n")
+    (dec / "ADR-0076-phase-1-module-scope.md").write_text(ADR_OK)
     crit = tmp_path / "criteria.json"
     log = tmp_path / "exit.md"
     log.write_text(HEAD.replace("1A", "G1") + "- G1-1: PASS sandbox ok\nReviewed by: partner (codex-5)\n")
@@ -647,3 +653,27 @@ def test_every_cited_adr_file_must_be_accepted(tmp_path):
     assert p.tag_change_problems(_ch(), [LOGLINE], dec)
     (dec / "ADR-0003-b.md").write_text("Status: Accepted\n")
     assert p.tag_change_problems(_ch(), [LOGLINE], dec) == []
+
+
+def test_status_only_in_the_body_or_a_missing_approved_by_is_not_accepted(tmp_path):
+    adr = tmp_path / "ADR-0076-x.md"
+    adr.write_text("# ADR\nApproved by: both\n\n## Context\nStatus: Accepted\n", encoding="utf-8")
+    assert p._adr_accepted(adr) is False
+    adr.write_text("# ADR\n\nStatus: Accepted\n\n## Context\nApproved by: both founders\n", encoding="utf-8")
+    assert p._adr_accepted(adr) is False
+
+
+def test_the_cited_adr_must_name_the_excluded_market(tmp_path):
+    adr = tmp_path / "ADR-0076-x.md"
+    adr.write_text(ADR_HEAD + "Status: Accepted" + "\nApproved by: both founders\n\n## Context\nEgypt launch only.\n", encoding="utf-8")
+    assert p._adr_accepted(adr) is True and p._adr_accepted(adr, "SA") is False and p._adr_accepted(adr, "EG") is True
+    adr.write_text(ADR_OK, encoding="utf-8")
+    assert p._adr_accepted(adr, "SA") is True and p._adr_accepted(adr, "AE") is True and p._adr_accepted(adr, "QA") is False
+
+
+def test_a_gate_row_may_not_depend_on_a_market_release_row_through_another_row():
+    def row(i, dep, item="Work"):
+        return {"ID": i, "Gate": "G3" if i != "B" else "G9", "Status": "done", "Depends": dep, "Item": item}
+    rows = [row("A", "B"), row("B", "C"), row("C", "-", "Zakat; Market release: SA")]
+    out = p.plan_rows_problems(rows, [], gate="G3", excluded=["SA"])
+    assert len(out) == 1 and "depends on market-release row C" in out[0] and "A" in out[0]

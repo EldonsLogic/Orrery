@@ -96,19 +96,40 @@ def _exclusion_problem(key, value, decisions):
     files = sorted(Path(decisions).glob(f"{m.group(0)}-*.md"))
     if not files:
         return f"excluded market {key} cites {m.group(0)}, which has no file in docs/decisions; its rows are not skipped"
-    if not all(_adr_accepted(f) for f in files):
-        return f"excluded market {key} cites {m.group(0)}, which is not Status: Accepted; its rows are not skipped"
+    if not all(_adr_accepted(f, key) for f in files):
+        return f"excluded market {key} cites {m.group(0)}, which is not one Status: Accepted header line with an Approved by line that names this market; its rows are not skipped"
     return None
 
 
-def _adr_accepted(path):
-    """True only if the ADR file has at least one `Status:` line and every such line says exactly `Accepted`
-    (any case, one trailing full stop allowed). Qualified text, a second status line, an unreadable or
+MARKET_NAMES = {"SA": ("saudi",), "AE": ("uae", "united arab emirates"), "EG": ("egypt",), "QA": ("qatar",)}
+
+
+def _adr_accepted(path, market=None):
+    """True only if the ADR file has exactly one `Status:` line, that line is in the header (before the first
+    `## ` heading), and it says exactly `Accepted` (any case, no other punctuation or words). The header also needs
+    an `Approved by:` line, and when `market` is given the ADR text must name that market. A second status line,
+    a status only in the body, qualified text, text only in a code fence or comment, an unreadable or
     undecodable file all count as not accepted."""
     try:
-        return _status_accepted(Path(path).read_text(encoding="utf-8"))
+        text = Path(path).read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError):
         return False
+    if not _status_accepted(text):  # GOV-092: a status line only in a fence or comment does not count
+        return False
+    lines = text.splitlines()
+    end = next((i for i, l in enumerate(lines) if l.startswith("## ")), len(lines))
+    status = [i for i, l in enumerate(lines) if re.match(r"Status:", l, re.IGNORECASE)]
+    if len(status) != 1 or status[0] >= end:
+        return False
+    if lines[status[0]].split(":", 1)[1].strip().lower() != "accepted":
+        return False
+    if not any(re.match(r"Approved by:[ \t]*\S", l, re.IGNORECASE) for l in lines[:end]):
+        return False
+    if market:
+        low = text.lower()
+        if not (re.search(rf"\b{market}\b", text) or any(n in low for n in MARKET_NAMES.get(market, ()))):
+            return False
+    return True
 
 
 def load_excluded_markets(path=CRITERIA, decisions=DECISIONS):
@@ -375,6 +396,20 @@ def skipped_release_rows(rows, gate, excluded):
     return [r["ID"] for r in rows if gate and r["Gate"] == gate and _skipped(r, excluded)]
 
 
+def _skipped_ancestors(row, by, skipped):
+    """Market-release rows `row` depends on, directly or through other rows (each reported once, in order found)."""
+    found, seen, stack = [], {row["ID"]}, [row]
+    while stack:
+        for d in (x.strip() for x in stack.pop().get("Depends", "").split(",")):
+            if d in by and d not in seen:
+                seen.add(d)
+                if skipped(by[d]):
+                    found.append(d)
+                else:
+                    stack.append(by[d])
+    return found
+
+
 def plan_rows_problems(rows, wanted, gate=None, excluded=(), market=None):
     by = {r["ID"]: r for r in rows}
     out = []
@@ -394,9 +429,8 @@ def plan_rows_problems(rows, wanted, gate=None, excluded=(), market=None):
                 continue
             if r["Status"] != "done":
                 out.append(f"plan row {r['ID']} (gate {gate}) is {r['Status']}, must be done")
-            for d in (x.strip() for x in r.get("Depends", "").split(",")):
-                if d in by and skipped(by[d]):
-                    out.append(f"plan row {r['ID']} (gate {gate}) depends on market-release row {d}; re-point it")
+            for d in _skipped_ancestors(r, by, skipped):
+                out.append(f"plan row {r['ID']} (gate {gate}) depends on market-release row {d}; re-point it")
     return out
 
 

@@ -13,6 +13,16 @@ const header = (name: string): string | undefined =>
     .flatMap((h) => h.headers)
     .find((h) => h.key.toLowerCase() === name.toLowerCase())?.value;
 
+describe('marketing CSP, enforcing header', () => {
+  const csp = header('Content-Security-Policy') ?? '';
+  it('enforces the directives that cannot break hydration', () => {
+    for (const d of ["frame-ancestors 'none'", "object-src 'none'", "base-uri 'self'", "form-action 'self'"]) expect(csp).toContain(d);
+  });
+  it('leaves script-src and default-src to the Report-Only header until they can be enforced', () => {
+    expect(csp).not.toMatch(/script-src|default-src/);
+  });
+});
+
 describe('marketing CSP (static export)', () => {
   const csp = header('Content-Security-Policy-Report-Only') ?? '';
   it('lists the hash of the exact boot script text', () => {

@@ -452,7 +452,6 @@ def test_preference_invalid_mode(run, pref):
 def test_theme_algo_recorded(run):
     r = run(GOOD)
     assert r.theme_algo == 1 and r.to_store["themeAlgo"] == 1 and r.to_dict()["themeAlgo"] == 1
-    assert r.to_store["resolved"] == r.tenant_tokens
 
 
 def test_algo_version_changes_only_theme_algo(run):
@@ -494,7 +493,7 @@ def test_client_resolved_is_discarded_and_recomputed(run):
     """Q-73: a supplied `resolved` is never trusted; the server recomputes it so the contrast guardrail always runs."""
     import copy
     ref = run(GOOD)
-    forged = copy.deepcopy(ref.to_store["resolved"])
+    forged = copy.deepcopy(ref.tenant_tokens)
     forged["light"]["--color-primary"] = "#FFFF00"
     r = run({**GOOD, "themeAlgo": 1, "resolved": forged})
     assert r.ok and r.css == ref.css and r.tenant_tokens == ref.tenant_tokens
@@ -504,16 +503,16 @@ def test_client_resolved_is_discarded_and_recomputed(run):
 def test_client_resolved_cannot_bypass_guardrail(run):
     """A grey primary is refused even when the caller ships a pre-baked `resolved` block."""
     ref = run(GOOD)
-    r = run({"primaryColour": "#808080", "themeAlgo": 1, "resolved": ref.to_store["resolved"]})
+    r = run({"primaryColour": "#808080", "themeAlgo": 1, "resolved": ref.tenant_tokens})
     assert C.COLOUR_GREY in codes(r, C.REFUSAL) and r.css == ""
 
 
 def test_resolved_without_colours_emits_nothing(run):
-    r = run({"resolved": run(GOOD).to_store["resolved"]})
+    r = run({"resolved": run(GOOD).tenant_tokens})
     assert r.css == "" and C.NOTICE_RESOLVED_DISCARDED in codes(r)
 
 
-@pytest.mark.parametrize("ch", ["\u202e", "\u200b", "\u200d", "\u2066", "\u200f", "\ufeff", "\u00ad"])
+@pytest.mark.parametrize("ch", ["\u202e", "\u200b", "\u200c", "\u200d", "\u2066", "\u200f", "\ufeff", "\u00ad"])
 def test_display_name_refuses_format_characters(run, ch):
     """Q-69: bidi controls and zero-width characters (Cf) can spoof or reorder text."""
     r = run({**GOOD, "displayName": {"en": f"Acme{ch}Co"}})
@@ -521,7 +520,7 @@ def test_display_name_refuses_format_characters(run, ch):
 
 
 # ---------- display name and references ----------
-@pytest.mark.parametrize("name", [{"en": "Al Nakhla Trading", "ar": "النخلة للتجارة"}, {"ar": "شركة الواحة"}, {"en": "株式会社", "zh": "公司"}, {"fa": "نخل‌ها"}, {"en": "A" * 40}])
+@pytest.mark.parametrize("name", [{"en": "Al Nakhla Trading", "ar": "النخلة للتجارة"}, {"ar": "شركة الواحة"}, {"en": "株式会社", "zh": "公司"}, {"en": "A" * 40}])
 def test_non_latin_names_pass_through_and_stay_out_of_css(run, name):
     r = run({**GOOD, "displayName": name})
     assert r.ok and r.brand["displayName"] == name
@@ -585,3 +584,9 @@ def test_result_not_aliasing_inputs(run, base):
 def test_bad_stored_theme_algo(run, v):
     r = run({**GOOD, "themeAlgo": v})
     assert codes(r, C.REFUSAL) == [C.ALGO_INVALID] and r.css == ""
+
+
+def test_zwnj_only_display_name_is_refused(run):
+    """Q-69, Q-94: a name made only of U+200C would be invisible."""
+    r = run({**GOOD, "displayName": {"en": "\u200c"}})
+    assert C.NAME_INVALID in codes(r, C.REFUSAL) and "displayName" not in r.brand

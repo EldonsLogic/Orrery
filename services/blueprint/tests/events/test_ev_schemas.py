@@ -269,3 +269,11 @@ def test_payment_link_ids_are_seshna_record_ids():
         ev = make("payment.captured")
         ev["data"] = {**ev["data"], "links": [{"entity": "sales_invoice", "id": bad}]}
         assert not validate_event(stamp(ev, 1)).ok, bad
+
+
+def test_payment_link_id_uuid_is_lowercase():
+    ev = make("payment.captured")
+    ev["data"] = {**ev["data"], "links": [{"entity": "sales_invoice", "id": "0190F3A2-7C1B-7D4E-8A2B-3C4D5E6F7A8B"}]}
+    assert not validate_event(stamp(ev, 1)).ok
+    ev["data"]["links"] = [{"entity": "sales_invoice", "id": "0190f3a2-7c1b-7d4e-8a2b-3c4d5e6f7a8b"}]
+    assert validate_event(stamp(ev, 1)).ok

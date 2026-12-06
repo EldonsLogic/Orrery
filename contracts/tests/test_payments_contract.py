@@ -534,3 +534,47 @@ def test_fingerprint_recompute_names_the_staging_service():
     md = (C / "connector-payments.md").read_text(encoding="utf-8")
     sec = md.split("### 4.4 Connect", 1)[1].split("\n## ", 1)[0]
     assert "the staging service recomputes each fingerprint" in sec
+
+
+def mismatch_outcome(state, money_captured):
+    """Section 5.4 reference for DSC-023 (advisor follow-up on c8f8f5cc): where a mismatch on a known payment goes.
+
+    Before money settled on it the payment moves to `unallocated` when money was captured; a payment already
+    `captured`, `refunded_partial`, `unallocated`, `refunded` or `voided` keeps its state and a human is alerted."""
+    if state in ("captured", "refunded_partial", "unallocated", "refunded", "voided"):
+        return (state, "payment.reconciliation_mismatch")
+    if money_captured:
+        return ("unallocated", "payment.held_unallocated")
+    return (state, "payment.reconciliation_mismatch")
+
+
+@pytest.mark.parametrize("state,money,expected", [
+    ("created", True, ("unallocated", "payment.held_unallocated")),
+    ("authorised", True, ("unallocated", "payment.held_unallocated")),
+    ("created", False, ("created", "payment.reconciliation_mismatch")),
+    ("captured", True, ("captured", "payment.reconciliation_mismatch")),
+    ("refunded_partial", True, ("refunded_partial", "payment.reconciliation_mismatch")),
+    ("unallocated", True, ("unallocated", "payment.reconciliation_mismatch")),
+])
+def test_mismatch_on_a_settled_payment_keeps_its_state(state, money, expected):
+    assert mismatch_outcome(state, money) == expected
+
+
+def test_mismatch_and_balance_follow_up_is_documented():
+    md = (C / "connector-payments.md").read_text(encoding="utf-8")
+    rr = md.split("### 5.4 Status re-read", 1)[1].split("\n### ", 1)[0]
+    assert "checkout_id` of the re-read payment object" in rr
+    assert "keeps its state and nothing is applied" in rr
+    states = md.split("### 5.6 States and transitions", 1)[1].split("\n### ", 1)[0]
+    assert "the receipt draft finds the net captured amount above the links' outstanding balances" in states
+    sec = md.split("## 11. Ledger posting", 1)[1].split("\n## ", 1)[0]
+    assert "never below zero" in sec and "already allocated" in sec
+    assert "lowercase" in md.split("## 1. Ground rules", 1)[1].split("\n## ", 1)[0]
+
+
+def test_record_id_uuid_is_lowercase():
+    """Advisor nit: uniqueItems compares strings, so a record id UUID must be lowercase to make case duplicates visible."""
+    links = Draft202012Validator({"$defs": SCHEMA["$defs"], "$ref": "#/$defs/links"})
+    u = str(uuid.uuid4())
+    assert links.is_valid([{"entity": "sales_invoice", "id": u}])
+    assert not links.is_valid([{"entity": "sales_invoice", "id": u.upper()}])

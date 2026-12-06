@@ -8,6 +8,8 @@ Plan IDs: DSC-021
 ## Summary
 Cleared the partner's round 3 and 4 CHANGES on #393: correlation of verified results by stored connection-scoped refs (a known payment is never dropped silently), a defined unallocated balance net of posted allocations with caps and end states, a schema pattern for `links[].id` in both schemas, the staging service named as the fingerprint recomputer, and the `ref` rule now exempts validated ULIDs (the random-ULID test was flaky, about 7% of runs). Tests were written first and failed before the text and schema fixes.
 
+Follow-up after an advisor review: a mismatch on an already settled payment keeps its state and raises `payment.reconciliation_mismatch`; the checkout check reads the re-read payment object; the unallocated balance never goes below zero and a partial receipt from `captured` first moves to `unallocated`; record-id UUIDs are lowercase.
+
 ## Files touched
 - contracts/connector-payments.md: 1.2 ids, 4.2 reservation balance, 4.4 step 4, 5.4 correlation, 5.6 transitions, 7 PAY-AMT-001, 11 unallocated balance.
 - contracts/connector-payments.schema.json: `ref` exempts UUID or ULID; new `record_id` for `links[].id`.

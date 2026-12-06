@@ -24,7 +24,7 @@ Customers, investors and partners ask what powers Seshna. ADR-0016 keeps the und
 
 ## Consequences
 - brand.json lists both names (BRD-015).
-- Pre-launch copy may name (and any public launch waits for LEG-008, see Decision 6) the assistant Sesh and the platform Seshat. The i18n catalogues pick this up under the screen rows.
+- Pre-launch copy may name the assistant Sesh and the platform Seshat; any public launch waits for LEG-008 (Decision 6). The i18n catalogues pick this up under the screen rows.
 - The trademark search is to cover three names: Seshna, Seshat and Sesh. LEG-008, Q-602 and R-034 named Seshna only; this PR extends them to all three names.
 
 ## Supersedes

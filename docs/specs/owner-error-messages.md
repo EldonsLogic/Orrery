@@ -43,16 +43,16 @@ Key pattern: `errors.owner.<class_id>` for chat-level classes, which belong to t
 - When: the runtime parked an R2 call, or a tainted R1 call, for the user to confirm (`approval_required` status; the user confirms, ADR-0043 rule 3). A human who submits an agent's draft becomes its initiator (action-policy-table).
 - English: "{record} is ready for your review. Open it, check the details, and confirm it when you are happy."
 - Arabic: "{record} جاهز لمراجعتك. افتحه وراجع التفاصيل ثم أكّده عندما تكون راضياً عنه."
-- Next step: open the record and confirm. Conditional: needs the approval inbox (OPR-007, todo); until it exists the step is to open the record from the chat.
+- Next step: open the record and confirm. Conditional: needs the approval inbox (OPR-007, todo); until it exists, and while no chat action can open and confirm a parked record, the message ends at "{record} is ready for your review in your approvals" with no button, and the owner opens the record from the app. Fallback English: "{record} is ready for your review. Open it in the app, check the details, and confirm it there." Arabic: "{record} جاهز لمراجعتك. افتحه في التطبيق وراجع التفاصيل ثم أكّده هناك."
 - Reason code (log only): `approval_required`
 
 ### E2a. Needs a second approver
 - Key: `errors.owner.second_approver_needed`
-- When: chosen from the policy result (`SOD-DIFF`), never from `approval_required` alone.
+- When: chosen from the evaluated policy outcome for that action, never from `approval_required` alone. Any rule that requires a different approver qualifies: `SOD-DIFF`, and `SOD-DIFF-AUTHOR` (for example AP-FIN-01 above its limit, action-policy-table). The sole-owner fallback (Q-41) is applied first; this message is for what remains.
 - English: "{record} is ready, but it needs a second person to approve it. Ask {approver_role} to open it and approve. Someone other than you must approve it."
 - Arabic: "{record} جاهز، لكنه يحتاج إلى موافقة شخص ثانٍ. اطلب من {approver_role} فتحه والموافقة عليه. يجب أن توافق عليه جهة غير مقدّم الطلب."
 - Next step: ask the named second person; conditional: the chat offers to send them the request once OPR-007 (todo) exists. Where the sole-owner fallback applies (action-policy-table, Q-41: R1 to R3 rows, no other person holds the role), the chat instead tells the owner the approval will be recorded as self-approved and asks for step-up; this message is for every other case.
-- Reason code (log only): `SOD-DIFF`
+- Reason code (log only): the evaluated outcome, `SOD-DIFF` or `SOD-DIFF-AUTHOR`
 
 ### E2b. No second person is available
 - Key: `errors.owner.no_second_approver`
@@ -140,28 +140,28 @@ Key pattern: `errors.owner.<class_id>` for chat-level classes, which belong to t
 - Key: `errors.domain.record_already_submitted`, `errors.domain.record_already_cancelled`, `errors.domain.document_not_submittable`, `errors.domain.linked_document_exists`
 - English: "{record} is already final and cannot be changed. To correct it, ask me to create a correction." Cancelled: "{record} is already cancelled. Nothing more is needed; open the record to see why." Not ready: "{record} is not ready to approve. Complete the missing details first." Linked: "{record} cannot be removed because other documents depend on it. Cancel those first, or ask {approver_role}."
 - Arabic: "{record} نهائي مسبقاً ولا يمكن تعديله. لتصحيحه اطلب مني إنشاء تصحيح." الملغى: "{record} ملغى مسبقاً. لا حاجة لأي إجراء؛ افتح السجل لمعرفة السبب." غير جاهز: "{record} غير جاهز للاعتماد. أكمل البيانات الناقصة أولاً." المرتبط: "لا يمكن حذف {record} لأن مستندات أخرى تعتمد عليه. ألغِ تلك المستندات أولاً أو اسأل {approver_role}."
-- Next step: create a correction, finish the details, or clear the links. Conditional: "create a correction" holds only once a correction path exists (no plan row builds it yet).
+- Next step: create a correction, finish the details, or clear the links. Conditional: "create a correction" holds only once a correction path exists (no plan row builds it yet). Fallback for a final record while no correction path exists: English "{record} is already final and cannot be changed. If it is wrong, ask {approver_role} or contact support with this reference: {reference}." Arabic "{record} نهائي مسبقاً ولا يمكن تعديله. إذا كان فيه خطأ، اطلب من {approver_role} أو تواصل مع الدعم وزوّدهم بهذا الرقم المرجعي: {reference}."
 - Reason code (log only): `record_already_submitted`, `record_already_cancelled`, `document_not_submittable`, `linked_document_exists`
 
 ### E10. This request was stopped by a per-run limit
 - Key: `errors.owner.run_stopped`
 - When: the run hit a per-run limit (steps, tokens, wall clock, cost, repeated refusals, loop guard, tool-call count, rate limiting in the run). Mapped by stop reason, not by the single `budget_exceeded` code; the adapter must send the reason class (target, a change for the row that adopts this spec).
-- English: "I stopped this request because it needed too much work in one go. Nothing was changed. Try a smaller request, or split it into steps."
-- Arabic: "أوقفت هذا الطلب لأنه يحتاج إلى عمل كثير دفعة واحدة. لم يتم تغيير أي شيء. جرّب طلباً أصغر أو قسّمه إلى خطوات."
-- Next step: send a smaller request.
+- English: "I stopped this request because it needed too much work in one go. Some steps may already have been done. Check what was completed before you send it again, then try a smaller request or split it into steps."
+- Arabic: "أوقفت هذا الطلب لأنه يحتاج إلى عمل كثير دفعة واحدة. ربما تم تنفيذ بعض الخطوات بالفعل. راجع ما اكتمل قبل أن ترسل الطلب مرة أخرى، ثم جرّب طلباً أصغر أو قسّمه إلى خطوات."
+- Next step: check what completed, then send a smaller request. The loop can finish one write and stop on a later call (`services/operate/runtime/loop.py`), and a fresh run gets a new call key, so a repeat could duplicate a write. "Nothing was changed" is used only when the confirmed effect status says no write happened; until that status reaches the chat, the text above is the only one used.
 - Reason code (log only): `budget_exceeded` with its stop reason (`steps`, `tokens`, `wall_clock`, `cost`, and the others in `services/operate/runtime/loop.py`)
 
 ### E11. Prepared, but I cannot post or approve it myself
 - Key: `errors.owner.prepared_not_posted` (for `errors.needs_approval` and the ADR-0043 refusal), `errors.owner.prepare_unavailable` (for `errors.propose_unavailable`)
 - When: `needs_approval` is what the owner sees when the model kept trying ledger, signing or tax-code writes and nothing was queued (`services/operate/runtime/loop.py`). The ADR-0043 refusal ("I can prepare this, but I cannot post or approve it") has the same class. Per-call refusals inside a run are worded by the model, not by this catalogue.
-- English: "I can prepare this, but I cannot post or approve it myself. Nothing was posted. Review the details and post it yourself." Unavailable: "I cannot prepare this right now. Nothing was changed. Try again in a few minutes, or create it yourself."
-- Arabic: "أستطيع تجهيز هذا، لكن لا أستطيع ترحيله أو اعتماده بنفسي. لم يتم ترحيل أي شيء. راجع التفاصيل ورحّله بنفسك." غير متاح: "لا أستطيع تجهيز هذا الآن. لم يتم تغيير أي شيء. حاول مرة أخرى بعد دقائق أو أنشئه بنفسك."
-- Next step: post it yourself, or retry later for the unavailable case.
+- English: "I can prepare this, but I cannot post or approve it myself. Nothing was posted by me, and no approval request was created. Ask the person who is allowed to do this to review it." Unavailable: "I cannot prepare this right now. Nothing was changed. Try again in a few minutes, or create it yourself."
+- Arabic: "أستطيع تجهيز هذا، لكن لا أستطيع ترحيله أو اعتماده بنفسي. لم أرحّل أي شيء ولم يتم إنشاء طلب موافقة. اطلب من الشخص المخوّل بذلك أن يراجعه." غير متاح: "لا أستطيع تجهيز هذا الآن. لم يتم تغيير أي شيء. حاول مرة أخرى بعد دقائق أو أنشئه بنفسك."
+- Next step: human review by the person or role the policy names for that action (for example cancelling a posted invoice needs a different approver, AP-FIN-02), chosen from the policy result; the message never implies a draft exists, because this stop creates no request for that call (`services/operate/runtime/allowlist.py`, `loop.py`). For the unavailable case, retry later.
 - Reason code (log only): `needs_approval`, `propose_unavailable`
 
 ## 4. Mapping to existing catalogue entries
 
-Existing ADR-0036 entries are reused by id, not duplicated. Wording above is a proposal; where it differs from the current catalogue text, the change goes through a catalogue version bump (minor, backward compatible) in its own plan row, not here. New entries needed, if the chat adopts this spec, go to the chat error table, not the Tool API catalogue (`errors.owner.*` are chat-level classes, not ADR-0036 domain errors): `role_not_allowed`, `review_needed`, `second_approver_needed`, `no_second_approver`, `run_stopped`, `prepared_not_posted`, `prepare_unavailable`, `record_not_found`, `contact_opted_out`, `channel_not_ready`, `service_busy`, `limit_reached`, `something_went_wrong`.
+Existing ADR-0036 entries are reused by id, not duplicated. Wording above is a proposal; where it differs from the current catalogue text, the change goes through a catalogue version bump (minor, backward compatible) in its own plan row, not here. New entries needed, if the chat adopts this spec, go to the chat error table, not the Tool API catalogue (`errors.owner.*` are chat-level classes, not ADR-0036 domain errors): `role_not_allowed`, `review_needed`, `second_approver_needed`, `no_second_approver`, `run_stopped`, `budget_reached`, `prepared_not_posted`, `prepare_unavailable`, `record_not_found`, `contact_opted_out`, `channel_not_ready`, `service_busy`, `limit_reached`, `something_went_wrong`.
 
 Not covered (no tool or chat path produces them yet): bank-detail and role-change refusals specific to a single step-up failure, and messages for the owner during the Blueprint review gate. Both need their own rows.
 

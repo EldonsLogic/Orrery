@@ -56,6 +56,7 @@ Ship a release of the platform to a tenant environment (staging first, then prod
 
 ### Rollout
 - [ ] Roll out to production per tenant or per site in a stated order, one at a time. Record each tenant's version pin.
+- [ ] Flag categories: a build that moves a flag into `money` (from `rollout`, or from another restricted category such as `compliance`) cannot be rolled back, because the previous build cannot start where flags are evaluated and the store refuses to move a flag out of `money`. Ship any such promotion in its own release ([money-kill-release.md](../security/money-kill-release.md), Honest limits).
 - [ ] Watch each site's apply result. A `recovery_required` or `failed_clean` outcome stops the rollout.
 
 ### Smoke tests (production, after each site)

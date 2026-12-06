@@ -1034,6 +1034,35 @@ def test_delete_that_commits_then_errors_still_counts_in_the_cap_window(env):
     assert len(store.list(A)) == 12
 
 
+def test_failed_delete_that_removed_nothing_is_not_counted_twice(env):
+    svc, clock, sink, store = env
+    small = _capped(env, purge_cap_floor=0, purge_cap_share=0.5)
+    for i in range(6):
+        put(small, text=f"keeper {i}", ttl_s=10_000)
+    for i in range(4):
+        put(small, text=f"short {i}", ttl_s=10)
+    clock.advance(11); small.sweep("t_acme"); clock.advance(61)
+    real = store.delete_expired
+    store.delete_expired = lambda *a: (_ for _ in ()).throw(RuntimeError("db down"))
+    assert code(small.sweep, "t_acme") == "store_failed"
+    assert small._purged.get("t_acme", []) == []                          # nothing was removed: nothing counted
+    store.delete_expired = real
+    r = small.sweep("t_acme")                                             # the retry is 4 of 10, not 8
+    assert r.halted is None and len(store.list(A)) == 6
+
+
+def test_failed_override_delete_that_removed_nothing_counts_nothing(env):
+    svc, clock, sink, store = env
+    small = _cap_halted(env)
+    small.sweep("t_acme")
+    _grant(small)
+    store.delete_expired = lambda *a: (_ for _ in ()).throw(RuntimeError("db down"))
+    assert code(small.sweep, "t_acme") == "store_failed"
+    before = list(small._purged.get("t_acme", []))
+    assert code(small.sweep, "t_acme") == "store_failed"                  # retried with the kept grant
+    assert small._purged.get("t_acme", []) == before
+
+
 def test_backward_reading_does_not_clear_a_standing_clock_halt(env):
     svc, clock, sink, store = env
     _expire(svc, clock)

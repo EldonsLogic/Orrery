@@ -197,15 +197,19 @@ class MemoryService:
                 try:
                     deleted = self._store_call(self._store.delete_expired, tenant_id, cutoff, due)
                 except MemoryRefused:
-                    # the store may have committed before it errored: count the rows as purged (pessimistic), and keep
-                    # the grant and the cap halt only if a re-read shows that nothing was removed
-                    self._purged.setdefault(tenant_id, []).append((now, len(due)))
+                    # the store may have committed before it errored: re-read to see which rows are gone and count
+                    # only those (all of them if the re-read fails, pessimistic); a failure that removed nothing
+                    # counts nothing, so a retry cannot be counted twice against the cap
+                    try:
+                        still = self._store_call(self._store.expired_ids, tenant_id, cutoff)
+                    except MemoryRefused:
+                        still = None  # cannot tell
+                    removed = len(due) if still is None else len(due - still)
+                    if removed:
+                        self._purged.setdefault(tenant_id, []).append((now, removed))
                     if allowed is not True:
-                        try:
-                            kept = due <= self._store_call(self._store.expired_ids, tenant_id, cutoff)
-                        except MemoryRefused:
-                            kept = False  # cannot tell: treat the grant as spent
-                        if kept:
+                        # keep the grant and the cap halt only if the re-read shows that nothing was removed
+                        if still is not None and due <= still:
                             self._override[tenant_id] = allowed
                         else:
                             self._clear_halt(tenant_id)

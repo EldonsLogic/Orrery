@@ -1,4 +1,5 @@
 """QA-032: the shared guard refuse_engine_module and make_harness refuse the engine in-process (ADR-0080 point 3)."""
+import importlib
 import sys
 import types
 
@@ -34,10 +35,22 @@ def test_make_harness_refuses_engine_without_importing_it(monkeypatch):
     fake = types.ModuleType("frappe")
     fake.x = lambda: touched.append(1)
     monkeypatch.setitem(sys.modules, "frappe", fake)
+    imports = []
+    monkeypatch.setattr(importlib, "import_module", lambda *a, **k: imports.append(a) or fake)  # Sam #523 item 6
     monkeypatch.setenv("ADAPTER_HARNESS", "frappe:x")
     with pytest.raises(ValueError):
         make_harness()
-    assert touched == []
+    assert touched == [] and imports == []  # the import call itself is never reached
+
+
+@pytest.mark.parametrize("spec", ENGINE_SPECS + [s for s in BAD_SHAPES if s])  # "" means the fake
+def test_make_harness_never_calls_the_import_for_a_rejected_spec(spec, monkeypatch):
+    imports = []
+    monkeypatch.setattr(importlib, "import_module", lambda *a, **k: imports.append(a))
+    monkeypatch.setenv("ADAPTER_HARNESS", spec)
+    with pytest.raises(ValueError):
+        make_harness()
+    assert imports == []
 
 
 def test_make_harness_refuses_bad_shape(monkeypatch):
@@ -51,3 +64,23 @@ def test_make_harness_default_and_valid_spec(monkeypatch):
     assert make_harness() is not None
     monkeypatch.setenv("ADAPTER_HARNESS", "adapter.harness:FakeHarness")
     assert make_harness() is not None
+
+
+def _module_that_loads_the_engine(tmp_path, monkeypatch, name="adapter_loads_engine"):
+    (tmp_path / f"{name}.py").write_text(
+        "import sys, types\nsys.modules['frappe.utils'] = types.ModuleType('frappe.utils')\n"
+        "def make():\n    return object()\n", encoding="utf-8")
+    monkeypatch.syspath_prepend(str(tmp_path))
+    return name
+
+
+def test_make_harness_refuses_an_adapter_that_pulled_the_engine_in(tmp_path, monkeypatch):
+    """Sam #523 item 5 (Q-795 default): an allowed module that loads the engine in-process fails closed after import."""
+    name = _module_that_loads_the_engine(tmp_path, monkeypatch)
+    monkeypatch.setenv("ADAPTER_HARNESS", f"{name}:make")
+    try:
+        with pytest.raises(ValueError):
+            make_harness()
+    finally:
+        sys.modules.pop("frappe.utils", None)
+        sys.modules.pop(name, None)

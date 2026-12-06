@@ -178,7 +178,29 @@ def test_engine_hook_refuses_the_engine_modules_without_importing_them(monkeypat
         mod = types.ModuleType(top)
         mod.make = lambda: touched.append(top)
         monkeypatch.setitem(sys.modules, top, mod)
-    for spec in ("frappe:make", "erpnext.x:make", "hrms:make", "FRAPPE:make", "pkg.frappe:make"):
+    import importlib
+    imports, guard_calls = [], []
+    monkeypatch.setattr(importlib, "import_module", lambda *x, **k: imports.append(x))  # Sam #523 item 6
+    real_guard = engine_mod.refuse_engine_module
+    monkeypatch.setattr(engine_mod, "refuse_engine_module", lambda s: guard_calls.append(s) or real_guard(s))
+    specs = ("frappe:make", "erpnext.x:make", "hrms:make", "FRAPPE:make", "pkg.frappe:make")
+    for spec in specs:
         with pytest.raises(engine_mod.EngineUnavailable):
             engine_mod.load_engine(spec)
-    assert touched == []
+    assert touched == [] and imports == []  # the import call is never reached for a rejected spec
+    assert guard_calls == list(specs)  # the refusal came from the guard, not from a missing fixture
+
+
+def test_engine_hook_refuses_an_adapter_that_pulled_the_engine_in(tmp_path, monkeypatch):
+    """Sam #523 item 5 (Q-795 default): an allowed module that loads the engine in-process fails closed after import."""
+    import sys
+    (tmp_path / "studio_adapter_loads_engine.py").write_text(
+        "import sys, types\nsys.modules['erp' + 'next.x'] = types.ModuleType('x')\n"
+        "def make():\n    return object()\n", encoding="utf-8")
+    monkeypatch.syspath_prepend(str(tmp_path))
+    try:
+        with pytest.raises(engine_mod.EngineUnavailable):
+            engine_mod.load_engine("studio_adapter_loads_engine:make")
+    finally:
+        sys.modules.pop("erpnext.x", None)
+        sys.modules.pop("studio_adapter_loads_engine", None)

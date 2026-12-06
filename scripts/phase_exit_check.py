@@ -64,7 +64,7 @@ TAG_MENTION = re.compile(r"market[\s_-]*release\s*:", re.IGNORECASE)
 TAG_CHANGE_LINE = re.compile(r"^(?:- )?Market tag change:[ \t]*(.+?)[ \t]*\((ADR-\d{4})\b[^)\n]*\)[ \t]*$", re.MULTILINE)
 ADR_TAG_LINE = re.compile(r"^(?:[-*] )?Market tag:[ \t]*([A-Z][A-Z0-9]{1,5}-\d{3,4}(?:[ \t]*,[ \t]*[A-Z][A-Z0-9]{1,5}-\d{3,4})*)[ \t]*->[ \t]*"
                           r"(none|(?:SA|AE|EG|QA)(?:[ \t]*,[ \t]*(?:SA|AE|EG|QA))*)[ \t]*\.?[ \t]*$", re.MULTILINE)
-RAW_HTML = re.compile(r"<(script|style|template|textarea|title|\?|!\[CDATA\[)", re.IGNORECASE)
+RAW_HTML = re.compile(r"<(script|style|template|textarea|title|pre|code|xmp|listing|plaintext|\?|!\[CDATA\[)", re.IGNORECASE)
 STATUS_LINE = re.compile(r"^[ \t>*_-]*\**Status\**[ \t]*:\**[ \t]*(.*)$", re.MULTILINE | re.IGNORECASE)
 RAW_HTML_PROBLEM = "raw HTML block not allowed in a tag record"
 
@@ -236,7 +236,8 @@ def _live_text(text):
 
 
 def _adr_texts(decisions):
-    """{file name: text} for the ADR files in a docs/decisions directory (or an already built mapping)."""
+    """{file name: text} for the ADR files in a docs/decisions directory (or an already built mapping). A file that
+    cannot be read maps to None: it stays in the answer so a citation that resolves to it is refused, never skipped."""
     if isinstance(decisions, dict):
         return decisions
     out = {}
@@ -244,7 +245,7 @@ def _adr_texts(decisions):
         try:
             out[f.name] = f.read_text(encoding="utf-8")
         except (OSError, UnicodeDecodeError):
-            continue
+            out[f.name] = None
     return out
 
 
@@ -287,8 +288,10 @@ def tag_change_problems(changes, log_texts, decisions=DECISIONS):
                           [t for n, t in sorted(adrs.items()) if n.startswith(f"{adr}-") and n.endswith(".md")]))
 
     def covered(i, b):
-        return any(i in ids and texts and all(_status_accepted(t) and not RAW_HTML.search(_live_text(t))
-                                              for t in texts) and any(_adr_covers(t, i, b) for t in texts)
+        # the citation must resolve to exactly one readable ADR file: two files under one number, or one that cannot
+        # be read, is not a clear record (review of #530 at d0c74440, Medium 1)
+        return any(i in ids and len(texts) == 1 and texts[0] is not None and _status_accepted(texts[0])
+                   and not RAW_HTML.search(_live_text(texts[0])) and _adr_covers(texts[0], i, b)
                    for ids, texts in cited)
     return extra + [f"plan row {i} market-release tag changed ({','.join(sorted(a)) or 'none'} -> "
             f"{','.join(sorted(b)) or 'none'}) or its row changed under a kept tag, without a 'Market tag change: {i} "
@@ -354,8 +357,7 @@ def tag_guard(base, root=ROOT, draft=False):
             name = Path(n).name
             if name.startswith("ADR-") and name.endswith(".md"):
                 rc, t = git("show", f"HEAD:{n}")
-                if rc == 0:
-                    adrs[name] = t
+                adrs[name] = t if rc == 0 else None  # unreadable: kept, so a citation resolving to it is refused
     return perrs + malformed_tag_problems(head_rows) + tag_change_problems(
         market_tag_changes(base_rows, head_rows), texts, adrs)
 

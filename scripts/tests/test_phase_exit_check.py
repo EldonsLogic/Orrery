@@ -590,7 +590,9 @@ def test_an_adr_tag_line_in_a_list_item_fence_does_not_cover(tmp_path, body):
 
 
 @pytest.mark.parametrize("wrap", ("<script>%s</script>", "<? %s ?>", "<![CDATA[ %s ]]>", "<style>%s</style>",
-                                  "<template>%s</template>", "<textarea>%s</textarea>", "<title>%s</title>"))
+                                  "<template>%s</template>", "<textarea>%s</textarea>", "<title>%s</title>",
+                                  "<pre>%s</pre>", "<pre class=x>\n%s\n</pre>", "<code>%s</code>", "<xmp>%s</xmp>",
+                                  "<listing>%s</listing>", "<plaintext>%s", "<PRE>%s</PRE>"))
 def test_a_record_inside_a_raw_html_block_is_refused(tmp_path, wrap):
     dec = _dec(tmp_path, "Market tag: CMP-004 -> SA")
     out = p.tag_change_problems(_ch(), [wrap % LOGLINE.strip() + "\n", "<script>\n" + LOGLINE + "</script>\n"], dec)
@@ -598,6 +600,41 @@ def test_a_record_inside_a_raw_html_block_is_refused(tmp_path, wrap):
     bad_adr = _dec(tmp_path / "b", wrap % "Market tag: CMP-004 -> SA")
     assert p.tag_change_problems(_ch(), [LOGLINE], bad_adr)
     assert p.tag_change_problems(_ch(), [LOGLINE], dec) == []
+
+
+def test_a_citation_that_resolves_to_two_files_is_refused(tmp_path):
+    """Review of #530 at d0c74440, Medium 1: one ADR number, two files; one Accepted and covering, one conflicting."""
+    dec = tmp_path / "decisions"
+    dec.mkdir()
+    (dec / "ADR-0003-a.md").write_text("Status: Accepted\nMarket tag: CMP-004 -> SA\n")
+    assert p.tag_change_problems(_ch(), [LOGLINE], dec) == []
+    (dec / "ADR-0003-b.md").write_text("Status: Accepted\nMarket tag: CMP-004 -> AE\n")
+    assert p.tag_change_problems(_ch(), [LOGLINE], dec)
+    (dec / "ADR-0003-b.md").write_text("Status: Accepted\nMarket tag: CMP-004 -> SA\n")
+    assert p.tag_change_problems(_ch(), [LOGLINE], dec)  # even two agreeing files are not one resolved ADR
+    assert p.tag_change_problems(_ch(), [LOGLINE], {"ADR-0003-a.md": "Status: Accepted\nMarket tag: CMP-004 -> SA\n",
+                                                    "ADR-0003-b.md": "Status: Accepted\nMarket tag: CMP-004 -> SA\n"})
+
+
+def test_a_citation_that_resolves_to_an_unreadable_file_is_refused_not_skipped(tmp_path):
+    dec = tmp_path / "decisions"
+    dec.mkdir()
+    (dec / "ADR-0003-a.md").write_text("Status: Accepted\nMarket tag: CMP-004 -> SA\n")
+    (dec / "ADR-0003-b.md").write_bytes(b"\xff\xfe\n")  # not UTF-8: it still counts as a file under the number
+    assert p._adr_texts(dec)["ADR-0003-b.md"] is None
+    assert p.tag_change_problems(_ch(), [LOGLINE], dec)
+    (dec / "ADR-0003-b.md").unlink()
+    assert p.tag_change_problems(_ch(), [LOGLINE], dec) == []
+    (dec / "ADR-0003-a.md").write_bytes(b"\xff\xfe\n")
+    assert p.tag_change_problems(_ch(), [LOGLINE], dec)  # the only file is unreadable
+
+
+def test_the_snapshot_reading_keeps_an_unreadable_adr_so_the_citation_is_refused(tmp_path):
+    root = tmp_path / "r"
+    (root / "docs" / "decisions").mkdir(parents=True)
+    (root / "docs" / "decisions" / "ADR-0003-a.md").write_text("Status: Accepted\nMarket tag: CMP-004 -> SA\n")
+    (root / "docs" / "decisions" / "ADR-0003-b.md").write_bytes(b"\xff\xfe\n")
+    assert p._adr_texts(root / "docs" / "decisions")["ADR-0003-b.md"] is None
 
 
 @pytest.mark.parametrize("text", ("**Status:** Proposed\n<!--\nStatus: Accepted\n-->", " Status: Proposed\n```\nStatus: Accepted\n```",
@@ -645,13 +682,15 @@ def test_an_adr_stating_contradictory_tags_does_not_cover(tmp_path, body):
     assert p.tag_change_problems(_ch(), [LOGLINE], _dec(tmp_path / "ok", "Market tag: CMP-004 -> SA\nMarket tag: CMP-004 -> SA")) == []
 
 
-def test_every_cited_adr_file_must_be_accepted(tmp_path):
+def test_a_cited_adr_must_be_one_accepted_file(tmp_path):
     dec = tmp_path / "decisions"
     dec.mkdir()
     (dec / "ADR-0003-a.md").write_text("Status: Accepted\nMarket tag: CMP-004 -> SA\n")
     (dec / "ADR-0003-b.md").write_text("Status: Proposed\n")
     assert p.tag_change_problems(_ch(), [LOGLINE], dec)
     (dec / "ADR-0003-b.md").write_text("Status: Accepted\n")
+    assert p.tag_change_problems(_ch(), [LOGLINE], dec)  # two files under one number: not uniquely resolved (Sam, #530)
+    (dec / "ADR-0003-b.md").unlink()
     assert p.tag_change_problems(_ch(), [LOGLINE], dec) == []
 
 

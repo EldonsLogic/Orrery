@@ -290,8 +290,13 @@ def _email_templates(bp: dict, mkt: dict, ents: dict, rep: Report) -> None:
     catalogue = {sid(as_dict(m.get("entities")).get("item")) for m in as_dict(bp.get("modules")).values()} - {None}
     hidden = {(sid(p.get("entity")), sid(f)) for _, r in items(bp.get("roles")) for _, p in items(r.get("permissions"))
               for f in as_list(p.get("hiddenFields"))}                   # a field any role may not see is not for every recipient
+    readers: dict = {}                                              # entity -> roles that can read it (visibleToRoles is judged against these)
+    for _, r in items(bp.get("roles")):
+        for _, p in items(r.get("permissions")):
+            if "read" in as_list(p.get("actions")):
+                readers.setdefault(sid(p.get("entity")), set()).add(sid(r.get("id")))
     for i, entry in items(mkt.get("emailBlocks")):
-        _email_block(as_dict(entry.get("block")), sid(entry.get("locale")), saved, ents, catalogue, hidden,
+        _email_block(as_dict(entry.get("block")), sid(entry.get("locale")), saved, ents, catalogue, hidden, readers,
                      ptr("modules", "marketing", "emailBlocks", i, "block"), rep)
     for t, tpl in items(mkt.get("emailTemplates")):
         seen: set = set()
@@ -304,13 +309,13 @@ def _email_templates(bp: dict, mkt: dict, ents: dict, rep: Report) -> None:
             if loc and loc not in locales:
                 rep.error("BP-MOD-008", ptr(*vpath, "locale"), f"variant locale '{loc}' is not in meta.locales")
             for b, block in items(var.get("blocks")):
-                _email_block(block, loc, saved, ents, catalogue, hidden, ptr(*vpath, "blocks", b), rep)
+                _email_block(block, loc, saved, ents, catalogue, hidden, readers, ptr(*vpath, "blocks", b), rep)
         for loc in sorted(locales - seen):
             rep.error("BP-MOD-008", ptr("modules", "marketing", "emailTemplates", t, "variants"),
                       f"template '{tpl.get('id')}' has no '{loc}' variant")
 
 
-def _email_block(block: dict, loc, saved: dict, ents: dict, catalogue: set, hidden: set, path: str, rep: Report) -> None:
+def _email_block(block: dict, loc, saved: dict, ents: dict, catalogue: set, hidden: set, readers: dict, path: str, rep: Report) -> None:
     if block.get("type") == "saved":
         ref = sid(block.get("ref"))
         if ref not in saved:
@@ -333,10 +338,17 @@ def _email_block(block: dict, loc, saved: dict, ents: dict, catalogue: set, hidd
                 rep.error("BP-MOD-008", path, f"product block field '{fid}' is not a field of entity '{eid}'")
             elif kinds[fid] in _IDENTIFIER_TYPES:
                 rep.error("BP-MOD-008", path, f"product block field '{fid}' is a contact identifier ({kinds[fid]})")
-            elif fdefs[fid].get("computed") is not None or (eid, fid) in hidden:
-                rep.error("BP-MOD-008", path, f"product block field '{fid}' is computed or hidden from a role; a campaign shows it to every recipient")
+            elif fdefs[fid].get("computed") is not None or (eid, fid) in hidden or _restricted(fdefs[fid], readers.get(eid, set())):
+                rep.error("BP-MOD-008", path, f"product block field '{fid}' is computed or hidden from a role (hiddenFields or visibleToRoles); a campaign shows it to every recipient")
             elif kinds[fid] not in _DISPLAY_TYPES:
                 rep.error("BP-MOD-008", path, f"product block field '{fid}' is a {kinds[fid]} field; only plain display types are allowed")
+
+
+def _restricted(fdef: dict, readers: set) -> bool:
+    """A non-empty visibleToRoles restricts the field unless it lists every role that can read the entity; with no such
+    role it is still a restriction (fail closed). Empty or absent means every role with read access (blueprint schema)."""
+    vis = {sid(r) for r in as_list(fdef.get("visibleToRoles"))}
+    return bool(vis) and (not readers or bool(readers - vis))
 
 
 _METRIC_TRACKING = {"clicks": "clicks"}  # conversions are counted by code; opens is no winner metric (Q-732)

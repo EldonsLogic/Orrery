@@ -976,6 +976,46 @@ def test_product_block_refuses_a_field_any_role_hides():
     assert codes(bp) == {"BP-MOD-008"}
 
 
+def _readers(bp, *role_ids):
+    """Give each named role read access to the item entity (the example's own roles keep theirs)."""
+    for rid in role_ids:
+        bp["roles"].append({"id": rid, "name": {"en": rid, "ar": rid}, "permissions": [{"entity": "item", "actions": ["read"]}]})
+
+
+def test_product_block_refuses_a_field_restricted_by_visible_to_roles():
+    """#412 round 5 Medium: visibleToRoles that leaves out a role with read access to the entity restricts the field."""
+    bp = example()
+    _add_product_field(bp, {**field("cost_price", "money"), "visibleToRoles": [bp["roles"][0]["id"]]})
+    _readers(bp, "viewer")
+    assert codes(bp) == {"BP-MOD-008"}
+
+
+def test_product_block_refuses_a_restricted_field_in_a_saved_block_too():
+    bp = example()
+    entity(bp, "item")["fields"].append({**field("cost_price", "money"), "visibleToRoles": [bp["roles"][0]["id"]]})
+    _readers(bp, "viewer")
+    _mkt(bp)["emailBlocks"][0]["block"] = {"type": "product", "entity": "item", "fields": ["cost_price"]}
+    assert "BP-MOD-008" in codes(bp)
+
+
+def test_product_block_refuses_a_restricted_field_when_no_role_reads_the_entity():
+    """Fail closed: a non-empty visibleToRoles with no role that can read the entity is still a restriction."""
+    bp = example()
+    for r in bp["roles"]:
+        r["permissions"] = [p for p in r.get("permissions", []) if p.get("entity") != "item"]
+    _add_product_field(bp, {**field("cost_price", "money"), "visibleToRoles": [bp["roles"][0]["id"]]})
+    assert codes(bp) == {"BP-MOD-008"}
+
+
+def test_product_block_allows_visible_to_roles_that_covers_every_reader_or_is_empty():
+    bp = example()
+    _readers(bp, "viewer")
+    readers = [r["id"] for r in bp["roles"] if any(p.get("entity") == "item" and "read" in p.get("actions", []) for p in r.get("permissions", []))]
+    _add_product_field(bp, {**field("shown", "money"), "visibleToRoles": readers})
+    _add_product_field(bp, {**field("also_shown", "text"), "visibleToRoles": []})
+    assert codes(bp) == set()
+
+
 @pytest.mark.parametrize("ftype", sorted(_DISPLAY_TYPES))
 def test_product_block_allows_each_plain_display_type(ftype):
     bp = example()
@@ -995,3 +1035,4 @@ def test_product_block_rule_prose_names_display_types_computed_and_hidden():
     readme = (REPO / "services" / "blueprint" / "README.md").read_text(encoding="utf-8")
     assert "of a plain display type" in schema and "never a computed field or one hidden from any role" in schema
     assert "is not a plain display type" in readme and "or is hidden from any role" in readme
+    assert "hiddenFields or visibleToRoles" in schema and "visibleToRoles" in readme

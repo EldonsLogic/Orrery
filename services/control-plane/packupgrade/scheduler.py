@@ -540,13 +540,16 @@ class UpgradeScheduler:
         s["moves"][tenant] = {**m, "status": "moving", "auditId": audit_id}
         self._save(s)  # intent first: tracked even if the outcome is lost; a concurrent hold stops it here
         if self.clock() >= end:  # the audit or save ran past the window: undo the intent, never call the mover
+            # an earlier 'moving' or 'unknown' attempt may have landed: then nothing says the move is undone
+            doubtful = before is not None and before["status"] in ("moving", "unknown")
             if before is None:
                 del s["moves"][tenant]
             else:
                 s["moves"][tenant] = before
             ids.append(self._tenant_audit(s, request_id, actor, tenant, "tenant_move_aborted", m["attempt"],
                                           fromVersion=m["fromVersion"], toVersion=s["targetVersion"],
-                                          cohort=cohort, reasonCode="window_ended"))
+                                          cohort=cohort,
+                                          reasonCode="window_ended_outcome_unknown" if doubtful else "window_ended"))
             self._save(s)
             return None
         try:
@@ -573,8 +576,8 @@ class UpgradeScheduler:
             if unconfirmed:
                 entry["confirmed"] = False
             else:
-                entry["confirmed"] = True  # positive confirmation: the mover itself moved the pin from an older version
-                if status == "moved":
+                if status == "moved":  # positive confirmation: the mover itself moved the pin from an older version
+                    entry["confirmed"] = True
                     moved.append(tenant)
             return None
         entry["status"] = "unknown" if r is None else "failed"  # unknown: may have moved, so it is rolled back

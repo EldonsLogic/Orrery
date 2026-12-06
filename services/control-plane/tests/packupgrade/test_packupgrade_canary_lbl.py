@@ -1,5 +1,7 @@
 """CMP-059, Eldon's line-by-line of #527: a move this schedule cannot confirm is never a canary test; a stored
 schedule with a short canary or gap holds `soak_too_short`; no move starts after its window ends. Fictional data."""
+import copy
+
 from pu_support import HOUR, T0, World, stamp
 
 
@@ -151,3 +153,76 @@ def test_legacy_moved_record_without_confirmed_is_not_a_canary_test():
     assert out["schedule"]["state"] == "held" and out["schedule"]["holdReason"] == "canary_untested"
     assert w.mover.pins["tenant-g1"] == "0.2.0"
     assert w.store.schedules[sid]["moves"]["tenant-c1"]["status"] == "moved"
+
+
+def _slow_save_past_window(w):
+    """A save that ends after the window end, but only the one that stores a 'moving' intent."""
+    real_save = w.sched._save
+
+    def slow_save(s):
+        real_save(s)
+        if any(m["status"] == "moving" for m in s["moves"].values()):
+            w.now = T0 + 3 * HOUR
+
+    w.sched._save = slow_save
+    return real_save
+
+
+def _aborts(w):
+    return [e for e in w.audit.entries.values() if e["action"] == "country_pack.upgrade.tenant_move_aborted"]
+
+
+def test_window_end_after_a_refused_move_restores_the_failed_record():
+    """Sam #527 round 5: the undo of the intent puts back the earlier record (failed, attempt 1), and the next
+    advance holds `cohort_incomplete`."""
+    w = World()
+    sid = w.create()["schedule"]["id"]
+    w.at(1.5)
+    w.mover.fail = {"tenant-c1"}
+    assert w.advance(sid)["schedule"]["holdReason"] == "move_failed"
+    earlier = copy.deepcopy(w.store.schedules[sid]["moves"]["tenant-c1"])
+    assert earlier["status"] == "failed" and earlier["attempt"] == 1
+    w.mover.fail = set()
+    w.release(sid)
+    w.at(2.9)
+    calls = len(w.mover.calls)
+    real_save = _slow_save_past_window(w)
+    w.advance(sid)
+    w.sched._save = real_save
+    assert len(w.mover.calls) == calls  # the mover was not asked again
+    assert w.store.schedules[sid]["moves"]["tenant-c1"] == earlier
+    assert w.advance(sid)["schedule"]["holdReason"] == "cohort_incomplete"
+    assert [e["reasonCode"] for e in _aborts(w)] == ["window_ended"]
+
+
+def test_window_end_after_a_lost_answer_does_not_say_the_intent_was_undone():
+    """A 'moving' or 'unknown' earlier record may have landed: the abort audit says the outcome is unknown. The
+    state is still restored and the schedule still holds."""
+    w = World()
+    sid = w.create()["schedule"]["id"]
+    w.at(1.5)
+    w.mover.boom = True
+    assert w.advance(sid)["schedule"]["holdReason"] == "move_failed"
+    w.mover.boom = False
+    earlier = copy.deepcopy(w.store.schedules[sid]["moves"]["tenant-c1"])
+    assert earlier["status"] == "unknown"
+    w.release(sid)
+    w.at(2.9)
+    real_save = _slow_save_past_window(w)
+    w.advance(sid)
+    w.sched._save = real_save
+    assert w.store.schedules[sid]["moves"]["tenant-c1"] == earlier
+    assert [e["reasonCode"] for e in _aborts(w)] == ["window_ended_outcome_unknown"]
+    assert w.advance(sid)["schedule"]["holdReason"] == "cohort_incomplete"
+
+
+def test_only_a_moved_record_is_confirmed():
+    """Sam #527 round 5: a `current` record already on the target is not marked confirmed by the mover."""
+    w = World()
+    _one_canary(w)
+    w.mover.pins["tenant-c1"] = "0.3.0"  # already on the target when the move starts
+    sid = w.create()["schedule"]["id"]
+    w.at(1.5)
+    w.advance(sid)
+    m = w.store.schedules[sid]["moves"]["tenant-c1"]
+    assert m["status"] == "current" and m.get("confirmed") is not True

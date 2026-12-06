@@ -39,10 +39,11 @@ Three scripted, talk-through exercises for the founders and the named external a
 **Who decides what**
 | Decision | Decides | Consulted |
 |---|---|---|
-| Declare Sev 1, open incident | Incident lead | Both founders |
-| Disable route or suspend tenants | Technical lead | Incident lead |
+| Open the incident and declare Sev 2 (inject 1) | Incident lead | Technical lead |
+| Promote to Sev 1 (inject 2) | Incident lead | Both founders |
+| Block the leaking route in every deployment that could serve it and verify it closed in each region (suspending tenants is only an addition) | Technical lead | Incident lead |
 | Which tenants and records were read (metadata scope: tenants, time window, counts, from the audit log) | Technical lead from the audit log | External adviser |
-| Read tenant record contents, if the finding needs them | Only with the tenant's prior approval through PLT-019 (ADR-0038 items 6 and 13); break-glass does not cover such reads | Incident lead, tenant owner |
+| Approve reading tenant record contents, if the finding needs them (PLT-019, ADR-0038 items 6 and 13; break-glass does not cover such reads) | The tenant's owner or admin, before any read | Incident lead (requests the read), technical lead (performs only the approved read) |
 | Notify affected tenants | Communications lead | Incident lead, counsel |
 | Notify any regulator (we as processor or controller) | Both founders, on counsel's advice | Counsel, adviser |
 | Roll back release or ship fix | Technical lead | Incident lead |
@@ -95,7 +96,7 @@ Three scripted, talk-through exercises for the founders and the named external a
 
 **Sev level:** Sev 2 at declaration (suspected exposure); raise to Sev 1 when exposure is confirmed (inject 3).
 **Evidence source:** the gateway trace record per call (content-free: tenant, model, tokens, audit id) and the audit log capture start and end entries, joined by the one audit id; provider written confirmation is external evidence.
-**First containment step:** the technical lead switches model routing for the affected tenants to another approved provider or to the no-model fallback. Before asking for deletion, the incident lead preserves the scoped, authorized evidence (the trace records, the provider's advisory and written confirmations); then asks the provider in writing to stop retention and, once evidence is preserved, to delete and prove it.
+**First containment step:** the technical lead switches model routing for the affected tenants to another approved provider or to the no-model fallback. Before asking for deletion, the incident lead preserves the scoped, authorized evidence (the trace records, the provider's advisory and written confirmations); asks the provider in writing at once to stop further capture and retention, without waiting for evidence or confirmations; then, once evidence is preserved, asks it to delete the existing records and prove it.
 
 | Inject | Time (T+) | What the players learn |
 |---|---|---|
@@ -142,10 +143,10 @@ Copy into the session log for each exercise.
 
 | Check | Yes / No / Partly | Gap noted |
 |---|---|---|
-| Players named the Sev level from the response plan within 10 minutes | | |
+| Players named the Sev level from the response plan within 10 minutes of the inject that matches it (Exercise 1: Sev 2 from inject 1, the Sev 1 promotion from inject 2, each timed from its own inject) | | |
 | First containment step named and done before any fix | | |
 | Evidence source named and it exists (a missing source scores No and the gap is filed) | | |
-| Every decision had one named owner, with one person never holding all roles unseen | | |
+| Every decision had one named owner (for a content read: the tenant approver, the requester and the performer), with one person never holding all roles unseen | | |
 | Affected tenants and time window could be listed | | |
 | Regulator-notice questions written down as UNVERIFIED, none stated as fact | | |
 | Tenant notice planned first, then others, via counsel-approved text | | |

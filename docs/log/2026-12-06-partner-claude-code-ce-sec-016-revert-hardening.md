@@ -38,3 +38,8 @@ Cross-vendor security review (Codex). Then CE-SEC-021.
 ## Review round 1 fixes, follow-up (child)
 - A deployment record that is not a mapping is answered with the fixed `engine_unavailable` refusal (test failed first); the endpoint imports from rollback_engine in one statement.
 - No caller of `execute_rollback` or `revert_configuration_change` outside the endpoint and its whitelist/route guard. The 13 files plus test_bpl_012 and test_erp_012: 346 passed, 16 skipped, 1 failed (test_phase4_report.py:403, pre-existing).
+
+## Review round 2 (child, Claude Opus 5.5; Codex fix-check of 9606aab4)
+- Medium, legacy site spelling: a row recorded under the tenant site's host name is now reverted under the authoritative tenant id for both the target lock and the recovery-hold lookup (`endpoints.canonical_site_id`, the read-only inverse of the `_read_site_ids` alias, from the server-side site and resolver, never from the caller). The locked reread still compares the recorded spelling. A resolver error refuses with the fixed `engine_unavailable` code before any lock.
+- Low, malformed record: only `None` is "not found"; any other non-mapping or empty result (empty list, tuple, string, dict, 0, False) refuses with `engine_unavailable`.
+- Tests: 6 new tests in test_ce_sec_016_revert_hardening.py (both spellings for record and hold, lock key, reread, resolver error, falsey records); 10 failures at 9606aab4, all pass now (39 passed). Full offline change_engine/tests: 1932 passed, 86 skipped, 0 failed (test_phase4_report.py passed in this environment).

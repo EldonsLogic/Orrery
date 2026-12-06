@@ -26,7 +26,7 @@ if PROJECT_ROOT not in sys.path:
 from change_engine.api import endpoints  # noqa: E402
 from change_engine.api.endpoints import FrappeDeploymentAdapter  # noqa: E402
 from change_engine.guarded_apply.rollback_engine import execute_rollback  # noqa: E402
-from change_engine.guarded_apply.schema_reconciler import SessionDiscardedError  # noqa: E402
+from change_engine.guarded_apply.schema_reconciler import SessionDiscardedError, make_bounded_lock_key  # noqa: E402
 from change_engine.tests.test_ce_sec_008_deploy_path_durability import _Bench, _DbDown  # noqa: E402
 from change_engine.tests.test_ce_sec_008_review_fixes import ADMIN, SECRET  # noqa: E402
 
@@ -559,6 +559,109 @@ class TestHOnlyTheAdaptersGuardedWritesRevert(unittest.TestCase):
                 out = execute_rollback("dep_ps", caller_roles=ADMIN, db=adapter)
                 self.assertEqual(out["status"], "REJECTED", out)
                 self.assertEqual(sent, [], "nothing went around the adapter")
+
+
+
+# ===========================================================================================
+HOST = "t-alpha.example.test"  # the tenant site's host name: the legacy (pre single-identity) spelling of t_alpha
+TENANT = "t_alpha"
+
+
+def _on_tenant_site(record_site, hold_site=None):
+    """dep_1 APPLIED on the tenant site, its row under ``record_site``; with ``hold_site`` a second deployment of
+    the same DocType is held under that spelling. Returns the bench, the adapter and the lock keys it asks for."""
+    bench, adapter = _applied()
+    bench.module.local = SimpleNamespace(site=HOST)
+    bench.db.committed["dep_1"]["site_id"] = record_site
+    if hold_site is not None:
+        _hold_another_deployment_on_the_target(bench)
+        bench.db.committed["dep_2"]["site_id"] = hold_site
+    keys = []
+    real_acquire = adapter.acquire_advisory_lock
+
+    def acquire(key, **kw):
+        keys.append(key)
+        return real_acquire(key, **kw)
+
+    adapter.acquire_advisory_lock = acquire
+    return bench, adapter, keys
+
+
+class TestILegacySiteSpellingUsesTheCanonicalScope(unittest.TestCase):
+    """CE-SEC-016 review round 2: a row recorded under the host name is reverted under the tenant id's lock and
+    hold scope, the one every current operation uses; the locked reread still checks the recorded spelling."""
+
+    def test_a_hold_under_either_spelling_blocks_a_revert_recorded_under_either_spelling(self):
+        for record_site in (HOST, TENANT):
+            for hold_site in (HOST, TENANT):
+                with self.subTest(record=record_site, hold=hold_site):
+                    bench, adapter, keys = _on_tenant_site(record_site, hold_site)
+                    calls = _nth_setter(bench, 99, lambda: None)
+                    before = len(bench.db.sql_log)
+                    out = _revert(adapter)
+                    self.assertEqual((out["status"], out["disposition"], out["reason_code"]),
+                                     ("REJECTED", "TARGET_IN_RECOVERY_REQUIRED", "recovery_hold"), out)
+                    self.assertEqual(calls, [], "no revert write reached the held target")
+                    self.assertEqual(_writes(bench, before), [], "and no hold was written")
+                    self.assertEqual(bench.db.committed["dep_1"]["status"], "APPLIED")
+                    self.assertEqual(keys, [make_bounded_lock_key(TENANT, "Item")])
+                    self.assertEqual(bench.db.locks, set())
+
+    def test_an_unheld_revert_recorded_under_either_spelling_takes_the_canonical_lock(self):
+        for record_site in (HOST, TENANT):
+            with self.subTest(record=record_site):
+                bench, adapter, keys = _on_tenant_site(record_site)
+                out = _revert(adapter)
+                self.assertEqual(out["status"], "QUARANTINED", out)
+                self.assertEqual(keys, [make_bounded_lock_key(TENANT, "Item")])
+                self.assertEqual(bench.db.committed["dep_1"]["site_id"], record_site, "the row keeps its spelling")
+                self.assertEqual(bench.db.locks, set())
+
+    def test_a_locked_reread_under_the_other_spelling_is_refused(self):
+        bench, adapter, _keys = _on_tenant_site(HOST)
+        real = adapter.get_deployment_record
+        reads = []
+
+        def second_read_changed(dep):
+            reads.append(dep)
+            rec = real(dep)
+            return dict(rec, site_id=TENANT) if len(reads) == 2 else rec
+
+        adapter.get_deployment_record = second_read_changed
+        calls = _nth_setter(bench, 99, lambda: None)
+        out = _revert(adapter)
+        self.assertEqual((out["status"], out["reason_code"]), ("REJECTED", "engine_unavailable"), out)
+        self.assertEqual(calls, [])
+        self.assertEqual(bench.db.committed["dep_1"]["status"], "APPLIED")
+
+    def test_a_site_resolver_that_raises_is_a_stable_refusal_before_any_lock(self):
+        bench, adapter, keys = _on_tenant_site(HOST)
+        adapter.site_resolver = SimpleNamespace(tenant_of=lambda site: _raise(RuntimeError(SECRET)))
+        out = execute_rollback("dep_1", caller_roles=ADMIN, db=adapter)
+        self.assertEqual((out["status"], out["disposition"], out["reason_code"]),
+                         ("REJECTED", "ENGINE_UNAVAILABLE", "engine_unavailable"), out)
+        self.assertNotIn("SECRET", json.dumps(out))
+        self.assertEqual(keys, [])
+        self.assertEqual(bench.db.committed["dep_1"]["status"], "APPLIED")
+
+
+class TestJAMalformedRecordIsNeverNotFound(unittest.TestCase):
+    def test_an_empty_or_falsey_malformed_record_is_a_stable_refusal(self):
+        for bad in ([], (), "", 0, False, {}):
+            with self.subTest(record=repr(bad)):
+                bench, adapter = _applied()
+                adapter.get_deployment_record = lambda dep, bad=bad: bad
+                out = execute_rollback("dep_1", caller_roles=ADMIN, db=adapter)
+                self.assertEqual((out["status"], out["disposition"], out["reason_code"]),
+                                 ("REJECTED", "ENGINE_UNAVAILABLE", "engine_unavailable"), out)
+                self.assertEqual(bench.db.locks, set())
+                self.assertEqual(bench.db.committed["dep_1"]["status"], "APPLIED")
+
+    def test_a_missing_record_is_still_not_found(self):
+        bench, adapter = _applied()
+        adapter.get_deployment_record = lambda dep: None
+        out = execute_rollback("dep_1", caller_roles=ADMIN, db=adapter)
+        self.assertEqual((out["status"], out["disposition"]), ("REJECTED", "DEPLOYMENT_NOT_FOUND"), out)
 
 
 if __name__ == "__main__":

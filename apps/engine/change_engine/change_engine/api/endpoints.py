@@ -2290,6 +2290,20 @@ def _read_site_ids(site_id: str, runtime: Any = None, site_resolver: Any = None)
     return (site_id,)
 
 
+def canonical_site_id(recorded: str, runtime: Any = None, site_resolver: Any = None) -> str:
+    """The authoritative identity of a ``site_id`` read from an audit row: on the tenant site, its host name (the
+    legacy alias ``_read_site_ids`` reads) maps to the tenant id; any other value is its own identity. The inverse
+    of that alias, from the same server-side site and resolver, never from the caller, so a revert of a legacy row
+    locks and looks up holds in the scope every current operation uses (CE-SEC-016 review round 2). A resolver
+    error propagates; the caller refuses."""
+    resolved = getattr(getattr(runtime, "local", None), "site", None) if runtime is not None else None
+    if not isinstance(resolved, str):
+        resolved = getattr(getattr(frappe, "local", None), "site", None)
+    if isinstance(resolved, str) and recorded == resolved:
+        return _tenant_of_site(resolved, site_resolver) or recorded
+    return recorded
+
+
 def _resolve_site_id(caller_site: Any, deployment_id: Any, start_time: float, site_resolver: Any = None, **extra: Any):
     """The ``site_id`` for the lock, the lookups and the audit rows: ONE authoritative identity per site.
 

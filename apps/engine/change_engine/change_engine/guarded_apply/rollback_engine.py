@@ -201,13 +201,15 @@ def execute_rollback(
         if failed_view:
             return engine_refusal(blocked_response(failed_view), deployment_id, "ENGINE_UNAVAILABLE", start_time)
         record = _read_record(db, deployment_id)
-        if record and not isinstance(record, dict):
+        # ``None`` alone means "no such deployment"; anything else that is not a non-empty mapping (an empty list,
+        # tuple or dict) is a malformed read, refused, never reported as missing (CE-SEC-016 review round 2).
+        if record is not None and (not isinstance(record, dict) or not record):
             raise TypeError("the deployment record is not a mapping")
     except Exception:
         logger.exception("rollback lookup failed for %s", deployment_id)
         return inspection_failed(deployment_id, start_time)
 
-    if not record:
+    if record is None:
         execution_time_ms = round((time.perf_counter() - start_time) * 1000, 2)
         return {
             "deployment_id": deployment_id,
@@ -223,7 +225,16 @@ def execute_rollback(
     if finished is not None:
         return finished
 
+    # The recorded identity may be the tenant site's host name (a legacy row). The lock and the hold lookup use the
+    # authoritative identity, the scope of every current operation; the recorded one only checks that the locked
+    # reread is still the same row (CE-SEC-016 review round 2).
     site_id = record.get("site_id") or "default"
+    try:
+        from change_engine.api.endpoints import canonical_site_id
+        lock_site_id = canonical_site_id(site_id, getattr(db, "_frappe", None), getattr(db, "site_resolver", None))
+    except Exception:
+        logger.exception("the site identity of %s could not be resolved", deployment_id)
+        return inspection_failed(deployment_id, start_time)
     doctype = record.get("doctype", "")
     fieldname = record.get("fieldname", "")
 
@@ -234,7 +245,7 @@ def execute_rollback(
     progress = "inspect"
     try:
         lock_wait_seconds = int(kwargs.get("lock_wait_seconds", 5))
-        locked = acquire_scoped_locks(db, held, site_id, doctype, None, lock_wait_seconds)
+        locked = acquire_scoped_locks(db, held, lock_site_id, doctype, None, lock_wait_seconds)
         if locked is not None:
             code, reason = locked
             execution_time_ms = round((time.perf_counter() - start_time) * 1000, 2)
@@ -327,7 +338,7 @@ def execute_rollback(
         try:
             if not callable(lookup):
                 raise LookupError("the adapter has no recovery lookup")
-            target_held = lookup(site_id, doctype)
+            target_held = lookup(lock_site_id, doctype)
         except Exception:
             logger.exception("durable recovery lookup failed for %s", deployment_id)
             return engine_refusal(blocked_response("recovery"), deployment_id, "ENGINE_UNAVAILABLE", start_time,

@@ -5,7 +5,7 @@ import { useLocale, useTranslations } from 'next-intl';
 import { Alert, Badge, Button, Card, Checkbox, Icon, Select, Table, TextField, type TableColumn } from '../../ui';
 import { toolFor, usable } from '../../records/access';
 import { executable, summarizeChanges, type ActionModel } from '../../records/actions';
-import { buildActivity, buildLines, groupDigits, splitTotals, type LinesModel, type TotalLine } from '../../records/detailModel';
+import { buildActivity, buildLines, groupDigits, linkedName, splitTotals, type LinesModel, type TotalLine } from '../../records/detailModel';
 import { buildFormModel, type FormField } from '../../records/formModel';
 import { pick } from '../../records/labels';
 import { submitAction, type SubmitResult } from '../../records/submitAction';
@@ -153,11 +153,8 @@ export function RecordForm({ data, entityId, caller, recordId }: RecordFormProps
     if (!v) return <span className={styles.none}>—</span>;
     const def = entity.fields.find((x) => x.id === f.id);
     if (def?.type === 'link' && def.target) {
-      const target = data.entities.find((e) => e.id === def.target);
-      const nameField = target?.fields.find((x) => x.type === 'string');
       const may = usable(toolFor(data.tools, def.target, 'get'), caller);
-      const name = may && nameField ? data.rows[def.target]?.find((r) => r.id === v)?.[nameField.id] : undefined;
-      const text = typeof name === 'string' && name ? name : v;
+      const text = linkedName(data, def.target, v, caller) ?? v;
       return may ? <a className={styles.cellLink} href={`/records/${def.target}/${encodeURIComponent(v)}/`}>{text}</a> : text;
     }
     if (f.control === 'select') return f.options?.find((o) => o.value === v)?.label ?? v;

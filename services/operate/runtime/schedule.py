@@ -501,7 +501,7 @@ class Scheduler:
             t = self._clock()
         except BaseException as exc:                              # settle first; a hard stop is re-raised after
             t, stop = None, (None if isinstance(exc, Exception) else exc)
-        if isinstance(t, (int, float)) and not isinstance(t, bool) and math.isfinite(t) and now <= t <= hi:
+        if isinstance(t, (int, float)) and not isinstance(t, bool) and now <= t <= hi:   # no isfinite: it raises on a huge int; hi is finite
             return t, stop                                        # a reading before the tick went backwards: a fault
         try:
             self._clock_event("agent.scheduler_clock_fault", self._last_now)

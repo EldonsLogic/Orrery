@@ -1110,3 +1110,20 @@ def test_a_base_exception_from_the_settlement_audit_still_settles_and_frees_the_
     state["armed"] = False
     clock.t = 1000 + DAY
     assert [r.outcome for r in s.tick(digest_agent)] == ["completed"]
+
+
+def test_a_huge_int_settlement_reading_still_settles_and_frees_the_schedule():
+    """#286 re-check D1: math.isfinite(10**400) raises OverflowError; settlement must still write spend and clear state."""
+    s, clock, _, _ = make()
+    sch = s.create(OWNER, **SPEC)
+
+    def clock_goes_huge(ctx):
+        digest_agent(ctx)
+        clock.t = 10 ** 400
+    clock.t = 1000
+    rec = s.tick(clock_goes_huge)[0]
+    assert rec.outcome == "failed"
+    assert s._ledger[("t_acme", "u_1")][0][0] == 1000 + S.MAX_RUN_S    # dated at the deadline
+    assert s.period_held(OWNER, sch.id) == 0 and sch.id not in s._inflight
+    clock.t = 1000 + DAY
+    assert s.tick(digest_agent)[0].outcome == "completed"

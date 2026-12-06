@@ -1,6 +1,6 @@
 import { Alert } from '../../ui/Alert';
 import { Card } from '../../ui/Card';
-import { templateRows, type TemplateRow } from './fixture';
+import type { TemplateRow } from './fixture';
 import styles from './Screen.module.css';
 
 /** Translator injected by the host (keys come from ./messages/{ar,en}.json). Keeps the template free of a message library. */
@@ -10,11 +10,12 @@ export type TemplateScreenProps = {
   t: Translate;
   /** Result of the permission check made by the host. The screen never decides access itself. */
   allowed: boolean;
-  rows?: readonly TemplateRow[];
+  /** Required on purpose: pass your module's rows (the demo and tests pass `templateRows` from ./fixture) so sample records never show up in a copied module by accident. */
+  rows: readonly TemplateRow[];
 };
 
 /** Skeleton list screen: empty, denied and filled states on fixtures (add a loading state when the module reads from a live source, as the reports screens do). Copy it, rename it, replace the fixture. */
-export function TemplateScreen({ t, allowed, rows = templateRows }: TemplateScreenProps) {
+export function TemplateScreen({ t, allowed, rows }: TemplateScreenProps) {
   if (!allowed) return <Alert tone="warning">{t('denied')}</Alert>;
   return (
     <Card as="section" aria-labelledby="tpl-title">

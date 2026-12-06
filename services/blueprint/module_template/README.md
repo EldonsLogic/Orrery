@@ -3,7 +3,7 @@
 Status: draft
 Owner: eldon
 
-Starting point for every new module (ADR-0076 item 19). Copy the three parts, rename, replace the fixtures. Nothing here ships to customers.
+Starting point for every new module (ADR-0076 item 19). Copy the four parts in the table below, rename, replace the fixtures. At the destination, rename `component.manifest.json` to `manifest.json`. Nothing here ships to customers.
 
 | Part | Where |
 |---|---|

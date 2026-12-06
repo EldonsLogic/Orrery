@@ -1,6 +1,10 @@
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
+import { TemplateScreen, type Translate } from './Screen';
+import { templateRows, type TemplateRow } from './fixture';
 import ar from './messages/ar.json';
 import en from './messages/en.json';
 
@@ -50,5 +54,43 @@ describe('module template screen', () => {
     const tsx = readFileSync(join(dir, 'Screen.tsx'), 'utf8');
     expect(tsx).toContain('<bdi>{r.name}</bdi>');
     expect(tsx).not.toMatch(/loading, empty/);
+  });
+  it('requires explicit rows, so sample records never appear by default', () => {
+    expect(readFileSync(join(dir, 'Screen.tsx'), 'utf8')).not.toMatch(/rows = |rows\?:|import \{[^}]*templateRows/);
+  });
+});
+
+const translator = (m: unknown): Translate => (key) => {
+  const v = key.split('.').reduce<unknown>((o, k) => (o as Record<string, unknown> | undefined)?.[k], m);
+  if (typeof v !== 'string') throw new Error(`missing message ${key}`);
+  return v;
+};
+
+describe.each([
+  ['en', en],
+  ['ar', ar],
+])('module template screen rendering (%s)', (_name, m) => {
+  const t = translator(m);
+  const html = (props: { allowed: boolean; rows: readonly TemplateRow[] }) => renderToStaticMarkup(createElement(TemplateScreen, { t, ...props }));
+  it('shows the denied message and no table when not allowed', () => {
+    const out = html({ allowed: false, rows: templateRows });
+    expect(out).toContain(t('denied'));
+    expect(out).not.toContain('<table');
+    expect(out).not.toContain(templateRows[0].name);
+  });
+  it('shows the empty message and no table when allowed with no rows', () => {
+    const out = html({ allowed: true, rows: [] });
+    expect(out).toContain(t('empty'));
+    expect(out).not.toContain('<table');
+  });
+  it('shows every row, the translated status and the headings when filled', () => {
+    const out = html({ allowed: true, rows: templateRows });
+    expect(out).toContain(t('title'));
+    for (const c of ['reference', 'name', 'status']) expect(out).toContain(t(`columns.${c}`));
+    for (const r of templateRows) {
+      expect(out).toContain(`<bdi>${r.name}</bdi>`);
+      expect(out).toContain(t(`status.${r.status}`));
+    }
+    expect(out).not.toContain(t('empty'));
   });
 });

@@ -1,6 +1,7 @@
 """CMP-053 Eldon's line-by-line, round 2: a lost answer the mover later reports as `current` is still this
 schedule's move and is rolled back; the accountant's step-up is spent before the audit and schedule writes, so a
 create that fails after that point is retried with the same request id (a new request id is refused)."""
+import pytest
 from packupgrade import approval_statement
 from pu_support import ACC, D3, FDR, World, refused, staff, stamp
 
@@ -107,3 +108,29 @@ def test_step_up_issued_for_other_windows_is_refused_and_not_spent():
     su = {"ref": ref, "authTime": stamp(w.now - 10)}
     assert refused(w.create, cohorts=other, step_up=su, rid="req:create-x") == "PU-011"
     assert w.create(cohorts=windows, step_up=su, rid="req:create-x")["schedule"]["state"] == "scheduled"
+
+
+def _fail_audit(w):
+    w.audit.fail = True
+    return lambda: setattr(w.audit, "fail", False)
+
+
+def _fail_store(w):
+    w.store.fail_put = True
+    return lambda: setattr(w.store, "fail_put", False)
+
+
+@pytest.mark.parametrize("op", ["release", "rollback"])
+@pytest.mark.parametrize("breaker,expected", [(_fail_audit, "PU-030"), (_fail_store, "PU-031")])
+def test_release_or_rollback_failing_at_the_writes_is_retried_only_with_the_same_request(op, breaker, expected):
+    w = World()
+    sid = _held(w)
+    su = w.step_up(subject=FDR)
+    act = getattr(w, op)
+    heal = breaker(w)
+    assert refused(act, sid, step_up=su, rid=f"req:{op}-a") == expected
+    assert w.store.schedules[sid]["state"] == "held"
+    heal()
+    assert refused(act, sid, step_up=su, rid=f"req:{op}-b") == "PU-012"  # spent on request a's statement
+    want = "scheduled" if op == "release" else "rolling_back"
+    assert act(sid, step_up=su, rid=f"req:{op}-a")["schedule"]["state"] == want

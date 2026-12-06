@@ -468,8 +468,8 @@ class UpgradeScheduler:
     @staticmethod
     def _canary_tested(s) -> bool:
         """`general` may start only when every canary roster tenant is done and at least one was moved by this
-        schedule (ADR-0093 section 2). A tenant already on the target (`current`), or a move this schedule cannot
-        confirm (`confirmed` False), tested nothing."""
+        schedule (ADR-0093 section 2). A tenant already on the target (`current`) tested nothing, and a move counts
+        only when `confirmed` is exactly True: False, a missing key (a legacy record) or any other value does not."""
         tenants = s["rosters"]["canary"]["tenants"]
         statuses = [s["moves"].get(t, {}).get("status") for t in tenants]
         confirmed = any(s["moves"].get(t, {}).get("status") == "moved" and s["moves"][t].get("confirmed") is True
@@ -621,10 +621,10 @@ class UpgradeScheduler:
             self._save(s)  # intent first, like a forward move: a hold that lands meanwhile stops the next one
             try:
                 r = self.mover.rollback(self._mover_id(s, tenant, "back", attempt), tenant_id=tenant,
-                                        country=s["countryCode"], to_version=back_to,
-                                        expected_version=s["targetVersion"], schedule_ref=s["id"],
-                                        approval={k: v for k, v in s["rollback"].items() if k != "statementDigest"},
-                                        actor=_who(actor))
+                                        country=s["countryCode"], to_version=back_to, schedule_ref=s["id"],
+                                        expected_version=s["targetVersion"], actor=_who(actor),
+                                        # pin schema's founderRollback exactly, as forward moves pass accountantBoundary
+                                        approval={k: v for k, v in s["rollback"].items() if k != "statementDigest"})
             except Exception:
                 r = None
             status = r.get("status") if isinstance(r, dict) else None

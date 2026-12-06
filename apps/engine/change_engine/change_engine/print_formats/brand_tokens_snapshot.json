@@ -29,11 +29,11 @@
     "families": {
       "body": {
         "family": "Readex Pro",
-        "fallback": "system-ui, sans-serif"
+        "fallback": "\"Geeza Pro\", \"Noto Naskh Arabic\", \"Segoe UI\", Tahoma, system-ui, sans-serif"
       },
       "heading": {
         "family": "Cairo",
-        "fallback": "system-ui, sans-serif"
+        "fallback": "\"Geeza Pro\", \"Noto Naskh Arabic\", \"Segoe UI\", Tahoma, system-ui, sans-serif"
       }
     }
   }

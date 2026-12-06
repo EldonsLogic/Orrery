@@ -125,15 +125,15 @@ Periods marked "pack" come from section 3 once confirmed. Periods marked "decisi
 | Synthetic and demo data | C1 | No limit | n/a | |
 
 ## 7. Tenant offboarding, export and deletion
-Lifecycle states come from PLT-004 (trial, active, suspended, exported, deleted). Every time limit below is a decision (D-1), except the trial grace period (ADR-0040 item 17); [hosting-rules.md](hosting-rules.md) marks the SLAs as TBD and none is invented here. ADR-0040 and ADR-0042 are both Proposed, and every ADR pointer in this section is to them as Proposed. The e-invoice drain gate, trial deletion, recovery window and complete deletion list are in ADR-0040 items 16 to 19 (also ADR-0042 section 6 item 13); where this section differs, the ADR holds.
+Lifecycle states come from PLT-004 (trial, active, suspended, exported, deleted). Every time limit below is a decision (D-1), except the trial grace period (ADR-0040 item 17); [hosting-rules.md](hosting-rules.md) marks the SLAs as TBD and none is invented here. ADR-0040 and ADR-0042 are both Proposed, and every ADR pointer in this section is to them as Proposed. The e-invoice drain gate, trial deletion, recovery window and complete deletion list are in ADR-0040 items 16 to 19 (ADR-0042 section 6 item 13 also states the drain gate and its answers 4a to 4d in short); where this section differs, the ADR holds.
 
 | Step | What happens | Time limit |
 |---|---|---|
 | 1. Notice | Termination recorded; holds checked; tenant told what will be exported, deleted and kept | n/a |
-| 2. Suspend | Sessions revoked, writes stopped, connectors and model calls disabled, scheduled filings stopped with a warning; e-invoices drain instead of halting (ADR-0040 item 16, Drain) | Decision D-1 |
+| 2. Suspend | Sessions revoked, writes stopped, connectors and model calls disabled, scheduled filings stopped with a warning; e-invoices drain instead of halting; route removal has one exception, the narrow login of one named owner or accountant with the `drain corrections` role, which can post only corrections and credit or debit notes (ADR-0040 item 16, Drain, answer 4a) | Decision D-1 |
 | 3. Export | Full export in an open format (DAT-006): ledger, documents, signed e-invoice archive, payroll, attachments, audit log, Blueprint. Short-lived link, owner only, audited. Engine internals and our keys are not exported. The final export starts only when the e-invoice drain gate is met (ADR-0040 item 16, Final export) | Decision D-1 |
 | 4. Confirm | Tenant owner confirms receipt and integrity (hash manifest). Without confirmation the tenant stays in "exported" for the grace period | Decision D-1 |
-| 5. Delete | Live site and database, storage prefix, search indexes, caches, memory, transcripts, embeddings and gateway logs removed; tenant keys disabled and scheduled for destruction, with the complete list and the recovery window in ADR-0040 items 18 and 19; each deletion call re-checks the drain gate (ADR-0040 item 16, Executors) | Decision D-1 |
+| 5. Delete | Live site and database, storage prefix, search indexes, caches, memory, transcripts, embeddings and gateway logs removed; tenant keys disabled and scheduled for destruction, except the separate compliance-store key (ADR-0040 item 16, answer 4), with the complete list and the recovery window in ADR-0040 items 18 and 19; each deletion call re-checks the drain gate (ADR-0040 item 16, Executors) | Decision D-1 |
 | 6. Backups | Expire on schedule or are crypto-shredded (section 8) | Decision D-1 |
 | 7. Verify and certify | Automated checks that no store answers for the tenant ID, except the compliance-store and archive data kept for the statutory period (ADR-0040 item 16, answer 4d); certificate issued (DAT-007), listing that data as an exception (ADR-0040 item 16, answer 4) | Decision D-1 |
 
@@ -184,7 +184,7 @@ Lifecycle states come from PLT-004 (trial, active, suspended, exported, deleted)
 | Anonymised patterns already promoted | Output of DAT-008, class C1 | Not tenant data once anonymised under the contract clause; cannot be traced back |
 | Compliance-store and archive data | The tenant's compliance-store and archive data, under the compliance store's own key, readable after `crypto_shred` | Each country's statutory retention period (counsel confirms the periods, UNVERIFIED until then); then destroyed and the destruction logged (ADR-0040 item 16, answers 4 and 4d) |
 
-Nothing else is kept. No "soft-deleted" tenant survives the grace period; the recovery window after `destroy_secrets` is the one place a deletion can be cancelled and the same `tenantId` restored (ADR-0040 item 18).
+Nothing else is kept. No "soft-deleted" tenant survives the grace period. Inside the recovery window after `destroy_secrets`, a deletion can be cancelled and the same `tenantId` restored on the owner's request with a second approver; e-invoice keys and connector credentials are not restored (ADR-0040 item 18).
 
 ## 12. Decisions needed
 | # | Decision | Note |

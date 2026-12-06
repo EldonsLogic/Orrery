@@ -181,13 +181,23 @@ describe('confirm click (item 3)', () => {
 });
 
 describe('a confirm or reload that finishes after cleanup (item 10)', () => {
-  it('a confirm that finishes after the screen was cleaned up sets nothing and does not reload', async () => {
+  it('a confirm that succeeds after the detail was closed sets no detail state but still tells the screen', async () => {
     let alive = true;
     let release: (r: { ok: true }) => void = () => undefined;
     const h = confirmHarness({ ...okPort(), publish: () => new Promise((r) => { release = r; }) }, { kind: 'publish' }, () => alive);
     const done = h.run();
-    alive = false; // unmounted while the request is in flight
+    alive = false; // detail closed or another draft opened while the request is in flight
     release({ ok: true });
+    await done;
+    expect(h.log).toEqual(['busy:true', 'reload']);
+  });
+  it('a refusal that arrives after the detail was closed sets nothing and does not reload', async () => {
+    let alive = true;
+    let release: (r: { ok: false; code: string }) => void = () => undefined;
+    const h = confirmHarness({ ...okPort(), publish: () => new Promise((r) => { release = r; }) }, { kind: 'publish' }, () => alive);
+    const done = h.run();
+    alive = false;
+    release({ ok: false, code: 'PP-012' });
     await done;
     expect(h.log).toEqual(['busy:true']);
   });

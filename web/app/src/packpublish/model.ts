@@ -20,22 +20,24 @@ export async function performAction(port: PackPublishPort, draftId: string, acti
 
 type ConfirmDeps = {
   port: PackPublishPort; draftId: string; pending: PendingAction | null; busy: boolean;
-  /** False once the screen was cleaned up: nothing is set and nothing is reloaded after that. */
+  /** False once the detail was cleaned up: none of its state is set after that. A success still calls onDone. */
   isActive: () => boolean;
   setBusy: (b: boolean) => void; setPending: (p: PendingAction | null) => void; setOutcome: (o: Outcome) => void;
   onDone: () => void;
 };
 
 /** What the confirm button does. A refusal clears the pending action and skips the success reload; a confirm that
- *  finishes after cleanup changes nothing and reloads nothing. */
+ *  finishes after the detail was cleaned up sets no detail state, but a success still calls onDone. */
 export async function runConfirm(d: ConfirmDeps): Promise<void> {
   if (!d.pending || d.busy) return;
   d.setBusy(true);
   const result = await performAction(d.port, d.draftId, d.pending);
-  if (!d.isActive()) return;
-  d.setBusy(false);
-  d.setPending(null);
-  d.setOutcome(result);
+  // A success always tells the screen (its own loader decides whether it may refresh the list); only this detail's own state is guarded.
+  if (d.isActive()) {
+    d.setBusy(false);
+    d.setPending(null);
+    d.setOutcome(result);
+  }
   if (result.kind !== 'error') d.onDone();
 }
 

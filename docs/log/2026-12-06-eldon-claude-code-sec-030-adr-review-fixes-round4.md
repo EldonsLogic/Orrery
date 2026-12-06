@@ -18,6 +18,11 @@ Merged the base `sec-030-audit-store-port` into #519 and fixed the six open find
 ## Checks
 - `scripts/check_docs.py` 0 errors; `check_repo_hygiene.py` OK; `services/control-plane/tests/auditstore` 39 passed (unchanged code, after the base merge).
 
+## Follow-up (independent Opus read of afef0bb5)
+- 3.3: the platform chain id is one fixed reserved constant, never issued by identity, and follows every tenant-chain rule (anchor, export 1, verify before signing, off-box verifier, recovery); tenant-chain closing records get a field list consistent with 3.3.
+- 4.6: the verifier checks the reserved platform id from its trusted configuration like a tenant, so the never-issued rule no longer fails it. 6.8: the same recovery path and two-person rule cover the platform chain.
+- 6.6: one-database layout rolls (1) to (3) back; the step-2 fault test is stated for both layouts; reconciliation exempts an intent closed by "abandoned" before its tenant entry existed.
+
 ## Tokens or cost
 Unknown.
 

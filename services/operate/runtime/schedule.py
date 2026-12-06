@@ -492,17 +492,22 @@ class Scheduler:
 
     def _settled_at(self, now, meter):
         """Spend is dated when it settles, after the run's last charge, never before the tick (the owner window is real
-        time). An unusable reading dates it at the run's deadline; a reading beyond the largest accepted forward step is
-        held to that step."""
+        time) and never after the run's deadline. An unusable, raising or out-of-range reading dates it at the deadline
+        (fail closed, bounded) and is audited as a clock fault. Returns (time, hard stop to re-raise or None)."""
         if meter is None:
-            return now                                            # nothing was charged
+            return now, None                                      # nothing was charged
+        hi, stop = max(now, meter.deadline), None
         try:
             t = self._clock()
-        except Exception:
-            t = None
-        if not (isinstance(t, (int, float)) and not isinstance(t, bool) and math.isfinite(t)):
-            return max(now, meter.deadline)                       # fail closed: the latest it may count
-        return min(max(t, now), now + MAX_STEP_S)
+        except BaseException as exc:                              # settle first; a hard stop is re-raised after
+            t, stop = None, (None if isinstance(exc, Exception) else exc)
+        if isinstance(t, (int, float)) and not isinstance(t, bool) and math.isfinite(t) and t <= hi:
+            return max(t, now), stop
+        try:
+            self._clock_event("agent.scheduler_clock_fault", self._last_now)
+        except Exception:                                         # the audit never blocks settlement
+            log.error("settlement clock fault not audited")
+        return hi, stop
 
     def _suspend(self, sid: str, reason: str) -> None:
         cur = self._s[sid]
@@ -603,8 +608,10 @@ class Scheduler:
         finally:
             if meter is not None and cost == 0:
                 cost = meter.settled()
-            at = self._settled_at(now, meter)
+            at, stop = self._settled_at(now, meter)
             with self._lock:
                 self._ledger.setdefault(_owner(sch), []).append((at, max(0, cost)))  # the slot number is only the run identity
                 self._held.pop(sid, None)
                 self._inflight.discard(sid)
+            if stop is not None:
+                raise stop

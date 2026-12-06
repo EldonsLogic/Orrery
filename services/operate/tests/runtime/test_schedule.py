@@ -1032,12 +1032,45 @@ def test_an_unusable_settlement_reading_dates_spend_at_the_run_deadline():
     assert s._ledger[("t_acme", "u_1")] == [(1000 + S.MAX_RUN_S, rec.cost)]   # fail closed: the latest it may count
 
 
-def test_a_far_forward_settlement_reading_is_bounded():
-    s, clock, _, _ = make()
+def test_a_far_forward_settlement_reading_is_held_to_the_run_deadline_and_audited():
+    s, clock, events, _ = make()
     s.create(OWNER, **SPEC)
 
     def jumps(ctx):
         digest_agent(ctx)
-        clock.t = 1000 + 10 * S.MAX_STEP_S
+        clock.t = 1000 + 10 * DAY                                  # a usable but wrong forward reading
     rec = first_run(s, clock, jumps)
-    assert s._ledger[("t_acme", "u_1")] == [(1000 + S.MAX_STEP_S, rec.cost)]
+    assert s._ledger[("t_acme", "u_1")] == [(1000 + S.MAX_RUN_S, rec.cost)]   # never past the deadline
+    assert "agent.scheduler_clock_fault" in [e["type"] for e in events]
+
+
+class _Stop(BaseException):
+    pass
+
+
+def test_a_clock_raising_a_base_exception_at_settlement_still_settles_and_frees_the_schedule():
+    s, clock, _, _ = make()
+    sch = s.create(OWNER, **(SPEC | {"period_cap": 50_000}))
+    state = {"n": 0}
+
+    def ticking():
+        state["n"] += 1
+        if state["armed"] and state["n"] >= state["at"]:
+            raise _Stop()
+        return clock.t
+    s._clock = ticking
+    state.update(armed=False)
+    clock.t = 1000
+    reads = state["n"]
+    s.tick(digest_agent)                                           # count the clock reads of a normal run
+    per_run = state["n"] - reads
+    clock.t = 1000 + DAY
+    state.update(armed=True, n=0, at=per_run)                      # the last read is the settlement read
+    with pytest.raises(_Stop):
+        s.tick(digest_agent)
+    key = ("t_acme", "u_1")
+    assert len(s._ledger[key]) == 2 and s._ledger[key][1][0] == 1000 + DAY + S.MAX_RUN_S
+    assert s.period_held(OWNER, sch.id) == 0 and sch.id not in s._inflight
+    state.update(armed=False)
+    clock.t = 1000 + 2 * DAY
+    assert [r.outcome for r in s.tick(digest_agent)] == ["completed"]   # not refused as overlap

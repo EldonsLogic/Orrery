@@ -147,5 +147,6 @@ def test_guard_row_carries_the_adr_0095_scope_denial_and_per_role_approval_tests
     for case in ("missing scope", "unreadable scope", "non-company scope"):
         assert case in row, case
     assert "new blueprint" in row and "each admin role" in row
-    assert "own explicit owner approval" in row and "never defaulted, batched or inferred" in row
+    assert "own explicit owner approval on the bpl-082 screen" in row and "never defaulted, batched or inferred" in row
+    assert "later change to an older blueprint" in row
     assert "approval of one admin role does not cover another" in row

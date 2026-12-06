@@ -100,6 +100,74 @@ class TestBpl068ChildEntityGrants(_Base):
             self.assertNotIn("custom_cost", self.engine.child_fields_read_through(name, PARENT, CHILD), name)
         self.assertEqual(self.granted("bp-reader", PARENT, 2), {"read"})
 
+    def set_permlevel(self, doctype: str, fieldname: str, level: int) -> None:
+        """A Property Setter row as the engine merges it into meta (set by hand or an app, not by the adapter)."""
+        site = self.engine.current_site_db()
+        name = f"{doctype}-{fieldname}-permlevel"
+        site.rows.setdefault("tabProperty Setter", {})[name] = {
+            "doctype": "Property Setter", "name": name, "doc_type": doctype, "field_name": fieldname,
+            "property": "permlevel", "property_type": "Int", "value": str(level),
+        }
+
+    def test_a_table_multiselect_field_holding_a_hidden_child_withholds_every_parent_of_that_child(self) -> None:
+        self.engine.add_field(PARENT, "invoice_lines", permlevel=1, fieldtype="Table MultiSelect", options="Sales Invoice Item")
+        self.upsert(role("clerk", [grant("sales_order", "read", hidden=("invoice_lines",)), grant("sales_invoice", "read"),
+                                   grant("customer", "read")]))
+        self.assertEqual(self.granted("bp-clerk", PARENT), set())
+        self.assertEqual(self.granted("bp-clerk", OTHER), set())
+        self.assertEqual(self.rules("bp-clerk", "Sales Invoice Item"), {})
+        self.assertEqual(self.granted("bp-clerk", "Customer"), {"read"})
+
+    def test_a_table_multiselect_embedding_withholds_the_parent_of_a_granted_child(self) -> None:
+        self.engine.add_field("Delivery Note", "order_lines", fieldtype="Table MultiSelect", options=CHILD)
+        self.upsert(role("clerk", [grant("delivery_note", "read"), grant("sales_order_line", "read"), grant("customer", "read")]))
+        self.assertEqual(self.granted("bp-clerk", "Delivery Note"), set())
+        self.assertEqual(self.rules("bp-clerk", CHILD), {})
+        self.assertEqual(self.granted("bp-clerk", "Customer"), {"read"})
+
+    def test_a_parent_layout_never_uses_a_level_held_by_a_field_of_a_table_multiselect_child(self) -> None:
+        self.engine.add_field("Delivery Note", "order_lines", fieldtype="Table MultiSelect", options=CHILD)
+        self.engine.add_field("Delivery Note", "custom_margin")
+        self.engine.add_field(CHILD, "custom_cost", permlevel=1)
+        self.upsert(role("clerk", [grant("delivery_note", "read", hidden=("margin",))]))
+        self.assertEqual(self.level("Delivery Note", "custom_margin"), 2)
+        self.assertNotIn(("bp-clerk", "Delivery Note", 1), self.rules("bp-clerk", "Delivery Note"))
+
+    def test_permission_order_child_before_parent_gives_the_same_result_as_parent_before_child(self) -> None:
+        self.engine.add_field(PARENT, "invoice_lines", permlevel=1, fieldtype="Table", options="Sales Invoice Item")
+        cases = {
+            "child_grant": [grant("sales_order", "read", "update"), grant("sales_order_line", "read", hidden=("quantity",)),
+                            grant("customer", "read")],
+            "hidden_table": [grant("sales_order", "read", hidden=("invoice_lines",)), grant("sales_invoice", "read"),
+                             grant("customer", "read")],
+        }
+        for label, perms in cases.items():
+            with self.subTest(label):
+                self.upsert(role(f"fwd{label.replace('_', '')}", perms))
+                self.upsert(role(f"rev{label.replace('_', '')}", list(reversed(perms))))
+                fwd, rev = (f"bp-{p}{label.replace('_', '')}" for p in ("fwd", "rev"))
+                seen = {}
+                for name in (fwd, rev):
+                    seen[name] = {(dt, lvl): self.granted(name, dt, lvl) for dt in (PARENT, OTHER, CHILD, "Customer") for lvl in (0, 1, 2)}
+                self.assertEqual(seen[fwd], seen[rev])
+                self.assertEqual(self.granted(fwd, PARENT), set())
+                self.assertEqual(self.granted(fwd, OTHER), set())
+                self.assertEqual(self.granted(fwd, "Customer"), {"read"})  # the control: a grant that must survive does, in both orders
+                self.assertEqual(self.granted(rev, "Customer"), {"read"})
+
+    def test_a_property_setter_permlevel_on_a_child_field_is_reserved_in_the_parent_layout(self) -> None:
+        # No native or custom field was added at level 1: only a setter lifts the native qty to level 1 (meta merges it).
+        self.set_permlevel(CHILD, "qty", 1)
+        self.assertEqual(self.level(CHILD, "qty"), 1)
+        self.engine.add_field(PARENT, "custom_margin")
+        self.upsert(role("reader", [grant("sales_order", "read")]))
+        self.upsert(role("clerk", [grant("sales_order", "read", hidden=("margin",))]))
+        self.assertEqual(self.level(PARENT, "custom_margin"), 2)
+        for name in ("bp-reader", "bp-clerk"):
+            self.assertNotIn((name, PARENT, 1), self.rules(name, PARENT), name)
+            self.assertNotIn("qty", self.engine.child_fields_read_through(name, PARENT, CHILD), name)
+        self.assertEqual(self.engine.child_fields_read_through("bp-reader", PARENT, CHILD), {"item_code"})
+
 
 if __name__ == "__main__":
     unittest.main()

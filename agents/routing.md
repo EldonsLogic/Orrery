@@ -31,10 +31,10 @@ An advisor is a model of the orchestrator's tier run one effort level higher (fo
 | Task type | Calls |
 |---|---|
 | Normal task | One, **before done**: before `scripts/finish_session.py` and the PR, what is missing (a test, a log entry, a rule)? |
-| Security or tax work, and reviews of them | Two: one **before committing to an approach** (before claiming the plan row or drafting an ADR, is the approach right and is anything already decided elsewhere?) and one **before done** |
-| Any task, extra call | When the same fix has failed twice (the escalation rule above) or correctness is in doubt: is the work in the wrong place, and should it stop rather than retry? Say why in the log |
+| Security, tax, ledger or compliance work, and reviews of them | Two: one **before committing to an approach** (before the first code edit, ADR draft or review verdict: is the approach right and is anything already decided elsewhere?) and one **before done** |
+| Any task, extra call | When the same fix has failed twice (the escalation rule above) or correctness is in doubt: is the work in the wrong place, and should it stop rather than retry? One call per event, on any tier including Tier 1. Say why in the log |
 
-The rate is reviewed at each token check-in (aim: 2 advisor calls per 100 steps or fewer, no quality loss).
+The rate is reviewed at each token check-in: the partner's periodic review of token use (`measure.py` in the coordinator-ops setup), recorded in that session's log. A step is one model turn. Aim: 2 advisor calls per 100 steps or fewer, with no quality loss; if the rate is higher, the check-in records why or lowers the caps by a PR to this file.
 
 Give the advisor the brief, the diff and the error, not the whole transcript. The advisor does not replace the cross-model PR review: a same-vendor advisor is a self-check, and the PR is still reviewed with a different model (AGENTS.md). Record each advisor call, what it caught and its token cost (or "unknown") in the session log.
 

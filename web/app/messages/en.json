@@ -1508,7 +1508,8 @@
     "buildBlock": {
       "title": "Not ready to go live",
       "itemsHeading": "Items to cover first",
-      "BS-018": "This cannot go live yet: {item} is not covered or not checked. Ask your team to check it and cover it, then try going live again."
+      "BS-018": "This cannot go live yet: {item} is not covered or not checked. Ask your team to check it and cover it, then try going live again.",
+      "BS-018Some": "This cannot go live yet: some items are not covered or not checked. Ask your team to check them and cover them, then try going live again."
     },
     "ui": {
       "actions": "Your decision",

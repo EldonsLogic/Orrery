@@ -7,6 +7,7 @@ import { messages } from '../../i18n';
 import { fakePort, fixtureReview, fixtureUncoveredReview } from '../../approval/fixture';
 import type { ReviewModel } from '../../approval/types';
 import { OwnerApprovalView } from './OwnerApprovalView';
+import { parseBuildBlock } from '../../approval/buildBlock';
 
 const page = (view: ReviewModel, locale: 'ar' | 'en') =>
   renderToString(
@@ -29,16 +30,17 @@ describe('blocked-item message (BS-018)', () => {
       expect(out).toContain(t.title);
       expect(out).toContain(t.itemsHeading);
       for (const id of ITEMS) expect(out).toContain(id);
-      // the next step is the second sentence of the owner message, verbatim from the Blueprint catalogue
-      const next = labels[l]['bs.error.BS-018'].split(/[.:،]\s/).pop() ?? '';
+      // the fixture names two items, so the no-placeholder message shows; its second sentence is the next step, verbatim from the Blueprint catalogue
+      const next = labels[l]['bs.error.BS-018.some'].split(/[.:،]\s/).pop() ?? '';
       expect(next.length).toBeGreaterThan(10);
       expect(out).toContain(next.replace(/\.$/, ''));
     }
   });
   it('uses the same words as the build-state catalogue (no drift)', () => {
     for (const l of ['ar', 'en'] as const) {
-      const shown = messages[l].ownerApproval.buildBlock['BS-018'].replace('{item}', 'X');
-      expect(shown).toBe(sentence(l, 'X'));
+      const b = messages[l].ownerApproval.buildBlock;
+      expect(b['BS-018'].replace('{item}', 'X')).toBe(sentence(l, 'X'));
+      expect(b['BS-018Some']).toBe(labels[l]['bs.error.BS-018.some']);
     }
   });
   it('shows nothing about it when no item blocks going live', () => {
@@ -56,5 +58,46 @@ describe('blocked-item message (BS-018)', () => {
     const css = readFileSync(new URL('./Approval.module.css', import.meta.url), 'utf8');
     expect(css).not.toMatch(/#[0-9a-fA-F]{3,8}\b|rgba?\(/);
     expect(page(fixtureUncoveredReview, 'en')).not.toMatch(new RegExp(['fra' + 'ppe', 'ERP' + 'Next'].join('|'), 'i'));
+  });
+
+  it('shows the no-placeholder sentence and no list for none or several items, never a bare placeholder', () => {
+    for (const l of ['ar', 'en'] as const) {
+      for (const items of [[], ITEMS]) {
+        const out = page({ ...fixtureUncoveredReview, buildBlock: { code: 'BS-018', items } }, l);
+        expect(out).toContain(labels[l]['bs.error.BS-018.some']);
+        expect(out).not.toMatch(/\{item\}|is not covered or not checked\./);
+        expect(out.includes(messages[l].ownerApproval.buildBlock.itemsHeading)).toBe(items.length > 0);
+      }
+    }
+    const one = page({ ...fixtureUncoveredReview, buildBlock: { code: 'BS-018', items: ['vat:vat.sa'] } }, 'en');
+    expect(one).toContain(sentence('en', '\u2068vat:vat.sa\u2069'));
+  });
+  it('renders a hostile id as plain text under the real code, isolated, once per list entry', () => {
+    const hostile = '<img src=x onerror=alert(1)> {item}';
+    for (const l of ['ar', 'en'] as const) {
+      const out = page({ ...fixtureUncoveredReview, buildBlock: { code: 'BS-018', items: [hostile] } }, l);
+      expect(out).not.toContain('<img');
+      expect(out).toContain('&lt;img');
+      expect(out).toContain('<bdi dir="ltr"');
+    }
+  });
+  it('does not crash on duplicate ids and never prints a catalogue entry that is not an error text', () => {
+    const dup = page({ ...fixtureUncoveredReview, buildBlock: { code: 'BS-018', items: ['a:b', 'a:b'] } }, 'en');
+    expect(dup.split('>a:b<').length - 1).toBe(1);
+    for (const code of ['title', 'itemsHeading', 'some', '__proto__']) {
+      const out = page({ ...fixtureUncoveredReview, buildBlock: { code, items: ['a:b'] } }, 'en');
+      expect(out).toContain(messages.en.ownerApproval.ui.unknownLabel);
+    }
+  });
+  it('parses the block fail-closed: allow-listed code, unique strings, at most 200', () => {
+    expect(parseBuildBlock({ code: 'BS-018', items: ['a:b', 'a:b', 'c:d'] })).toEqual({ code: 'BS-018', items: ['a:b', 'c:d'] });
+    for (const bad of [{ code: 'BS-018', items: 'a:b' }, { code: 'BS-018', items: [1] }, { code: 'BS-018', items: Array.from({ length: 201 }, (_, i) => `a:${i}`) }, null, 'x']) {
+      const p = parseBuildBlock(bad as never);
+      expect(p === undefined || (p.code === 'BS-018' && p.items.length === 0)).toBe(true);
+    }
+    expect(parseBuildBlock({ code: 'title', items: [] })?.code).toBe('title');
+  });
+  it('is announced politely, not as an interrupting alert, on load', () => {
+    expect(page(fixtureUncoveredReview, 'en')).toMatch(/role="status"[^>]*>(?:(?!role=).)*Not ready to go live/s);
   });
 });

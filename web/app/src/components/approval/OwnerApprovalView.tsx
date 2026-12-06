@@ -5,6 +5,7 @@ import { useLocale, useTranslations } from 'next-intl';
 import { Alert, Badge, Button, Card, Checkbox, Select, TextField } from '../../ui';
 import { joinList, regionName } from '../../blueprint/format';
 import { messagePath, percentText } from '../../approval/labels';
+import { KNOWN_BUILD_BLOCK_CODES, parseBuildBlock } from '../../approval/buildBlock';
 import { buildRequest, emptyForm, formKey, nextStatus, submitDecision, type Form, type Status } from '../../approval/decide';
 import type {
   ApprovalPort, CostSection, Detail, DecisionKey, GapsSection, Loc, Money, QuoteLine, ReviewModel, SimulationSection, SummarySection, Totals,
@@ -35,6 +36,7 @@ function ApprovalScreen({ view, port, initialChoice = null }: { view: ReviewMode
   };
   const loc = (l: Loc) => (locale === 'ar' ? l.ar || l.en : l.en || l.ar) + (l.cut ? ` ${t('ui.cut')}` : '');
   const list = (items: ReadonlyArray<string>) => joinList(items, locale);
+  const block = parseBuildBlock(view.buildBlock);
   const money = (m: Money) => <bdi dir="ltr" className={styles.num}>{`${m.currency} ${m.text}`}</bdi>;
   const when = (iso: string) => {
     const d = new Date(iso);
@@ -223,18 +225,20 @@ function ApprovalScreen({ view, port, initialChoice = null }: { view: ReviewMode
       ))}
       <section aria-labelledby="oa-decide" className={styles.section}>
         <h2 id="oa-decide">{t('ui.actions')}</h2>
-        {view.buildBlock ? (
-          <Alert tone="warning" title={t('buildBlock.title')}>
+        {block ? (
+          <Alert tone="warning" role="status" title={t('buildBlock.title')}>
             <p>
-              {t.has(`buildBlock.${view.buildBlock.code}`)
-                ? t(`buildBlock.${view.buildBlock.code}`, { item: list(view.buildBlock.items.map(isolate)) })
-                : t('ui.unknownLabel')}
+              {!KNOWN_BUILD_BLOCK_CODES.includes(block.code)
+                ? t('ui.unknownLabel')
+                : block.items.length === 1
+                  ? t(`buildBlock.${block.code}`, { item: isolate(block.items[0] ?? '') })
+                  : t(`buildBlock.${block.code}Some`)}
             </p>
-            {view.buildBlock.code === 'BS-018' ? (
+            {KNOWN_BUILD_BLOCK_CODES.includes(block.code) && block.items.length > 0 ? (
               <>
                 <p className={styles.muted}>{t('buildBlock.itemsHeading')}</p>
                 <ul className={styles.list}>
-                  {view.buildBlock.items.map((id) => (
+                  {block.items.map((id) => (
                     <li key={id}><bdi dir="ltr" className={styles.itemId}>{id}</bdi></li>
                   ))}
                 </ul>

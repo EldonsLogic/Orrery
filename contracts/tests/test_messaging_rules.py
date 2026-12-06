@@ -85,14 +85,17 @@ def test_m5_old_stop_cannot_end_a_later_grant():
 
 
 # M3: a send is bound to its conversation, its sender account and the capability's sandbox flag.
-def send_refusal(send, conv, cap, standing):
+UTILITY_STOP = {**STOP, "consentId": "cns_0042_utl_r1", "purpose": "utility", "supersedes": None}
+def send_refusal(send, conv, cap, records):
+    """Send binding: capability channel, sender and sandbox (capability_binding_refusal), the conversation (MSG-015)
+    and, for a session reply, a standing contact or provider revoke of the utility purpose only (reply_blocked)."""
     if send["riskClass"] is None:
         return "riskClass null"
-    if send["channelAccountRef"] != cap["channelAccountRef"] or send["sandbox"] != cap["sandbox"]:
-        return "sender or sandbox mismatch"
+    if capability_binding_refusal(send, cap):
+        return capability_binding_refusal(send, cap)
     if conv is not None and any(send[k] != conv[k] for k in ("contactRef", "channel", "channelAccountRef")):
         return "MSG-015"
-    if send["mode"] == "session_reply" and ((conv or {}).get("state") == "blocked" or standing is not None):
+    if send["mode"] == "session_reply" and ((conv or {}).get("state") == "blocked" or reply_blocked(send, records)):
         return "MSG-006"
     return None
 
@@ -107,13 +110,15 @@ def test_m3_channel_account_is_required_and_hashed():
     (DRAFT, {**CONV, "contactRef": "ct_0099"}, None, "MSG-015"),
     (DRAFT, {**CONV, "channel": "messenger"}, None, "MSG-015"),
     (DRAFT, {**CONV, "state": "blocked"}, None, "MSG-006"),
-    (DRAFT, CONV, STOP, "MSG-006"),
+    (DRAFT, CONV, [STOP], None),  # a marketing-only revoke leaves a service reply allowed (Medium 4)
+    (DRAFT, CONV, [UTILITY_STOP], "MSG-006"),
+    ({**DRAFT, "channel": "messenger"}, None, [], "channel is not the capability's"),
     (MKT, None, None, None),
     ({**MKT, "sandbox": False}, None, None, "sender or sandbox mismatch"),
     ({**MKT, "channelAccountRef": "ca_wa_other"}, None, None, "sender or sandbox mismatch"),
 ])
 def test_m3_send_binding(send, conv, standing, reason):
-    assert send_refusal(send, conv, CAP, standing) == reason
+    assert send_refusal(send, conv, CAP, standing or []) == reason
 
 
 # M8: auto-reply is refused while riskClass is null, and every check it needs is traceable.
@@ -534,7 +539,7 @@ def test_r2_m4_session_reply_blocked_only_by_a_revoke_covering_utility():
 
 
 # Medium 5: a keyword opt-in is bound to its source message: tenant, contact, channel, keyword and signed time.
-def keyword_binding_refusal(grant, inbound, conv):
+def keyword_binding_refusal(grant, inbound, conv, matched=None):
     if grant["state"] != "granted" or grant["method"] not in ("chat_keyword", "sms_keyword"):
         return None
     if inbound["tenantId"] != grant["tenantId"] or inbound["channel"] != grant["channel"]:
@@ -545,12 +550,15 @@ def keyword_binding_refusal(grant, inbound, conv):
         return "source message is not an opt-in keyword"
     if grant["providerSentAt"] != inbound["providerSentAt"] or grant["capturedAt"] != inbound["providerSentAt"]:
         return "grant time is not the signed event time"
+    if matched is not None and (grant["purpose"], grant["textVersion"]) != (matched["purpose"], matched["textVersion"]):
+        return "grant purpose or textVersion is not the matched keyword's"
     after = grant.get("afterRevocation")
     if after and instant(inbound["providerSentAt"]) <= instant(after["revokedAt"]):
         return "opt-in is not after the standing revoke"
     return None
 
 
+MATCHED = {"purpose": REGRANT["purpose"], "textVersion": REGRANT["textVersion"]}  # the audit record of the message
 OPT_IN = {**CLEAN, "messageId": REGRANT["sourceMessageId"], "providerSentAt": REGRANT["capturedAt"],
           "content": {**CLEAN["content"], "flags": ["opt_in_keyword"]}}
 OPT_CONV = {**CONV, "contactRef": REGRANT["contactRef"]}
@@ -558,6 +566,8 @@ OPT_CONV = {**CONV, "contactRef": REGRANT["contactRef"]}
 
 @pytest.mark.parametrize("grant,inbound,conv,reason", [
     (REGRANT, OPT_IN, OPT_CONV, None),
+    ({**REGRANT, "purpose": "utility"}, OPT_IN, OPT_CONV, "grant purpose or textVersion is not the matched keyword's"),
+    ({**REGRANT, "textVersion": "mkt-ar-2"}, OPT_IN, OPT_CONV, "grant purpose or textVersion is not the matched keyword's"),
     (REGRANT, {**OPT_IN, "tenantId": "t_other"}, OPT_CONV, "source message of another tenant or channel"),
     (REGRANT, OPT_IN, {**OPT_CONV, "contactRef": "ct_0099"}, "source message of another contact"),
     (REGRANT, {**OPT_IN, "content": {**OPT_IN["content"], "flags": []}}, OPT_CONV, "source message is not an opt-in keyword"),
@@ -567,7 +577,7 @@ OPT_CONV = {**CONV, "contactRef": REGRANT["contactRef"]}
 ])
 def test_r2_m5_keyword_grant_is_bound_to_its_opt_in_message(grant, inbound, conv, reason):
     assert V.is_valid(OPT_IN)
-    assert keyword_binding_refusal(grant, inbound, conv) == reason
+    assert keyword_binding_refusal(grant, inbound, conv, MATCHED) == reason
     assert not V.is_valid({k: v for k, v in REGRANT.items() if k != "providerSentAt"})  # keyword grants carry the time
     assert "only in the country of the contact's verified number" in RULES
 
@@ -783,3 +793,37 @@ def test_lbl43_policy_rows_and_exception_wording():
     row3 = next(l for l in table.splitlines() if l.startswith("| AP-MSG-03 "))
     assert "Not allowed, not even a draft" in row4 and "with step-up" in row3
     assert "prompt-injection-defence 4.5 keeps step-up on tainted R3 drafts" in table
+
+
+# #394 round 4 (partner review at 556638f6), N1, M2, N2, N3: contract wording the validator and workers must follow.
+def test_n1_send_worker_does_the_token_binding_rotation_and_expiry_checks():
+    sec = DOC.split("## 7.", 1)[1]
+    assert "the send worker alone reads `tokenRef`" in sec
+    assert "The send worker reads the provider's own account metadata with the token behind `tokenRef` at binding" in sec
+    assert "no other identity reads `tokenRef`" in sec
+    assert "send worker alone reads tokenRef" in RULES
+
+
+def test_m2_tenant_only_revoke_regrant_carries_after_revocation():
+    revoke = tenant_revoke(supersedes=None, consentId="cns_0042_mkt_tr0", recordedAt="2026-01-10T10:00:02Z")
+    history = [GRANT, {**revoke, "supersedes": GRANT["consentId"]}]
+    regrant = {**GRANT, "consentId": "cns_0042_mkt_t2", "capturedBy": "tenant_user", "method": "in_person",
+               "supersedes": revoke["consentId"], "afterRevocation": copied(revoke), "evidenceHash": sha("tenant regrant"),
+               "capturedAt": "2026-03-01T10:00:00Z", "recordedAt": "2026-03-01T10:00:02Z"}
+    assert V.is_valid(regrant)
+    assert chain_refusal(history, regrant) is None
+    assert chain_refusal(history, {k: v for k, v in regrant.items() if k != "afterRevocation"}) is not None
+    assert "only chat_keyword or sms_keyword may carry afterRevocation (schema-forced)" not in RULES
+    assert "a tenant grant after a tenant-only revoke carries afterRevocation too" in RULES
+    assert "only for an afterRevocation whose revokedBy is a contact or provider revoke" in RULES
+
+
+def test_n2_path_secret_callback_compares_the_account_stored_at_connect_time():
+    assert "path-secret callback" in RULES and "credentialCheck.providerAccountId" in RULES.split("path-secret callback", 1)[1]
+    assert "never from the callback body" in RULES
+
+
+def test_n3_early_status_is_parked_and_its_dedup_key_committed_only_on_apply():
+    assert "parked" in RULES and "dedup key is committed in the same transaction that applies the status" in RULES
+    sec = DOC.split("## 7.", 1)[1]
+    assert "parked" in sec and "never committed while the status is only parked" in sec

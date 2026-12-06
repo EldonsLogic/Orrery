@@ -299,3 +299,4 @@ Unknown.
 Dispatch Wave 0 reviews and Wave 1 tasks; record each dispatch and result here.
 - Coordinator 39: thread 38 Codex children all failed on quota; re-dispatched #544-#552 first reviews and three W29 fix-check batches on Claude Sonnet 5.5 (same-family), #539/#540 fix-check r2 on Gemini 4 Hydrogen (cross-vendor).
 - Coordinator 39: posted #539/#540 fix-check r2 (Gemini, COMMENT), #547-#549 APPROVE, #551 REQUEST_CHANGES (CI red). #547-#549 approvals ran on the author's own model (Sonnet 5.5); hold-merge notes posted and an Opus re-review started. #550/#552 held for an Opus re-review.
+- Coordinator 39 posted: #544 #545 #546 CHANGES (Gemini); #550 APPROVE, #552 CHANGES (Opus); #547-#549 Opus re-review comments (APPROVE stands); fix-checks #467 #468 #473 COMMENT, #472 CHANGES (Gemini); #515 #532 COMMENT, #534 CHANGES (Fable). Held: #276 #286 #371 (Sonnet run, same model as fix authors; re-run owed).

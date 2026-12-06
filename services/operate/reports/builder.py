@@ -246,16 +246,15 @@ def _unit_ok(body: str, start: int, end: int, holders) -> bool:
     before, after = body[:start], body[end:]
     if after[:1] in ("%", "٪") or before.rstrip()[-1:] in ("%", "٪") or after.lstrip()[:1] in ("%", "٪"):
         return False
-    code = None
+    # Every code and every symbol beside the figure, on both sides, must fit the row: one that cannot be the
+    # row's currency refuses the figure ("USD 150.50 SAR", "$150.50﷼").
+    codes = set()
     for rx, part in ((_CODE_AFTER, after), (_CODE_BEFORE, before)):
         m = rx.search(part)
         if m and (m.group(1) in MINOR_UNITS or m.group(1) in _OTHER_CODES):  # only known currency codes are units ("2 VAT invoices" is prose)
-            code = m.group(1)
-            break
-    nxt, prv = after.lstrip()[:1], before.rstrip()[-1:]
-    sym = next((ch for ch in (nxt, prv) if ch and ch in _SYMBOLS), None)
-    if code is None and sym is None:
+            codes.add(m.group(1))
+    syms = {ch for ch in (after.lstrip()[:1], before.rstrip()[-1:]) if ch and ch in _SYMBOLS}
+    if not codes and not syms:
         return True
-    # A symbol is right only if the row currency is one the symbol can mean.
-    return any(u == "money" and (code is None or c == code) and (sym is None or c in _SYMBOL_CURRENCIES[sym])
+    return any(u == "money" and all(c == code for code in codes) and all(c in _SYMBOL_CURRENCIES[sy] for sy in syms)
                for u, c in holders)

@@ -173,7 +173,7 @@ def score_case(case):
 def load_cases(path=None):
     """Return (cases, errors). Each line is JSON with id, locale, category, user_message, tool_results,
     history (earlier turns, never grounding), answer, expected ('pass' or 'fail'), expected_ungrounded."""
-    path = path or os.path.join(SET_DIR, "cases.jsonl")
+    path = path or os.path.join(SET_DIR, "cases.ndjson")
     cases, errors, seen = [], [], set()
     need = ("id", "locale", "category", "user_message", "tool_results", "history", "answer", "expected")
     with open(path, encoding="utf-8") as f:

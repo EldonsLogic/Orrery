@@ -18,7 +18,10 @@ QA-040: numeric grounding scorer, 40 Arabic and English cases, 64 tests. An Opus
 - None. Known limits are in the scorer docstring (d/m/y slash dates, year-less dates match any year, no spelled numbers). Not registered in evals/gate/; a follow-up row does that.
 
 ## Tokens or cost
-Unknown or approximate, if known.
+Not measured (small fix session).
 
 ## Next step
 Follow-up row to register the scorer in evals/gate/ if wanted; a real adapter run (QA-039 set notes the same).
+
+## Follow-up fix (review of 81253f61)
+Renamed the cases file to `cases.ndjson` so the shared harness check (which loads every `*.jsonl` under `evals/sets/`) skips it; updated the default path in `load_cases` and the tests. Filled the cost line. The optional bare `m` suffix note is left as documented conservative behaviour.

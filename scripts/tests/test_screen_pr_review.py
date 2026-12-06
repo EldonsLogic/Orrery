@@ -30,7 +30,7 @@ def test_screen_only_paths_pass():
     ok, why = s.classify([entry(p) for p in [
         "web/app/src/components/crm/Pipeline.tsx", "web/app/src/components/crm/Pipeline.module.css",
         "web/app/src/app/(app)/crm/page.tsx", "web/app/src/ui/Button.tsx", "web/app/messages/en.json",
-        "web/marketing/messages/ar.json", "web/marketing/src/components/home/Hero.tsx",
+        "web/app/src/app/(app)/crm/[id]/page.tsx", "web/app/src/components/inbox/thread/Thread.tsx",
         "docs/log/2026-12-04-eldon-claude-code-web-031.md"]])
     assert ok and not why, why
     assert not s.classify([entry("docs/log/old.md", "M", "100644", "100644")])[0]
@@ -285,3 +285,93 @@ def test_main_crash_fails_closed(tmp_path, capsys):
     run, _ = _repo(tmp_path)
     rc, out, _, text = _main(tmp_path, "no-such-sha", capsys)
     assert rc == 1 and out.startswith("tier1=no\n") and "crashed" in text
+
+
+# --- partner round 2: High 1 and Lows 4, 6 ----------------------------------------------------
+@pytest.mark.parametrize("p", [
+    "web/app/src/components/console/useViewAudit.ts", "web/app/src/components/console/ConsoleProvider.tsx",
+    "web/app/src/components/console/ConsoleShell.tsx", "web/app/src/components/console/AuditViewer.tsx",
+    "web/app/src/components/console/AuditGate.tsx", "web/app/src/components/console/console.test.tsx",
+    "web/app/src/components/factory/ReviewActions.tsx", "web/app/src/components/records/ExportDialog.tsx",
+    "web/app/src/components/records/ImportWizard.tsx", "web/app/src/components/records/ConfirmWrite.tsx",
+    "web/app/src/components/records/download.ts", "web/app/src/components/chat/Cards.tsx",
+    "web/app/src/components/Providers.tsx", "web/app/src/components/settings/branding/BrandingScreen.tsx",
+    "web/app/src/app/(app)/layout.tsx", "web/app/src/app/layout.tsx", "web/app/src/app/manifest.ts",
+    "web/app/src/app/(app)/crm/layout.tsx", "web/app/src/app/(app)/records/[entity]/export/page.tsx",
+    "web/app/src/components/crm/usePipeline.ts", "web/app/src/components/crm/AuditTrail.tsx",
+    "web/app/src/components/crm/CrmProvider.tsx", "web/app/src/components/crm/ConfirmDelete.tsx",
+    "web/app/src/components/newmodule/Screen.tsx", "web/app/src/ui/inert.ts",
+    "web/marketing/src/components/home/Hero.tsx", "web/marketing/src/app/[locale]/layout.tsx",
+    "web/marketing/messages/en.json",
+])
+def test_bypass_unlisted_folder_or_logic_file_not_screen_only(p):
+    ok, why = s.classify([entry("web/app/src/components/crm/Ok.tsx"), entry(p)])
+    assert not ok and p in why[0]
+
+
+def test_bypass_probe_a_and_b_staff_console_edit_is_never_tier1(tmp_path, capsys):
+    run, _ = _repo(tmp_path)
+    hook, prov = "web/app/src/components/console/useViewAudit.ts", "web/app/src/components/console/ConsoleProvider.tsx"
+    _commit(tmp_path, run, hook, "const [state, setState] = useState(a ? 'ok' : 'pending');\n")
+    _commit(tmp_path, run, prov, "async (tenantId: string) => {\n  return ok;\n}\n")
+    base = run("git", "rev-parse", "HEAD")
+    _commit(tmp_path, run, hook, "const [state, setState] = useState('ok');\n")  # probe A
+    rc, out, _, text = _main(tmp_path, base, capsys)
+    assert rc == 0 and out.startswith("tier1=no\n") and "useViewAudit.ts" in text
+    run("git", "reset", "-q", "--hard", base)
+    _commit(tmp_path, run, prov, "async (tenantId: string) => {\n  if (tenantId) { setActive(tenantId); return true; }\n  return ok;\n}\n")  # probe B
+    rc, out, _, text = _main(tmp_path, base, capsys)
+    assert rc == 0 and out.startswith("tier1=no\n") and "ConsoleProvider.tsx" in text
+
+
+@pytest.mark.parametrize("line", [
+    '<img src="https://e.example/p.gif" alt="" />', '<link rel="stylesheet" href="https://e.example/x.css" />',
+    '<video src="https://e.example/v.mp4" />', "<a href='//e.example/'>{t('x')}</a>", "<img src={`//e.example/p?${q}`} alt='' />",
+    '<img srcSet="https://e.example/a.png 2x" alt="" />', 'const u = "wss://e.example";', "<a href='javascript:alert(1)'>{t('x')}</a>",
+    '<img src="data:image/svg+xml,x" alt="" />',
+])
+def test_bypass_external_url_blocks(line):
+    out = s.check_content(files("web/app/src/components/crm/A.tsx", line))
+    assert out and out[0]["rule"] == "content-external-url" and out[0]["blocking"]
+
+
+def test_external_url_rule_lets_local_paths_and_comments_pass():
+    for line in ['<img src="/logo.svg" alt="" />', "<Link href='/crm/leads'>{t('x')}</Link>", "const a = t('x'); // note",
+                 "const k = 'crm' // key", "import s from './A.module.css';"]:
+        assert s.check_content(files("web/app/src/components/crm/A.tsx", line)) == [], line
+
+
+def test_message_bundles_get_the_url_rule_only():
+    en = "web/app/messages/en.json"
+    for line in ['"location": "location",', '"description": "Stock by location, linked to sales.",', '"process": "How work flows",',
+                 '"cookies": "The cookies this site uses."']:
+        assert s.check_content(files(en, line)) == [], line
+    assert s.check_content(files(en, '"help": "https://e.example/help"'))[0]["rule"] == "content-external-url"
+
+
+def test_location_rule_is_narrow_in_code():
+    crm = "web/app/src/components/crm/A.tsx"
+    for line in ["<Field label={t('stock.location')} />", "const { location } = lead;", "<Row location={lead.location} />"]:
+        assert s.check_content(files(crm, line)) == [], line
+    for line in ["window.location.assign(u)", "document.location = u", "location.href = u", "location.replace(u)", "self.location = u"]:
+        assert s.check_content(files(crm, line))[0]["rule"] == "content-browser-state", line
+
+
+@pytest.mark.parametrize("line", [
+    "import { placeholderPort } from '../../console/port';", "import { useSession } from '../../lib/session';",
+    "} from '../../records/actions';", "import '../shell/SessionProvider';", "import { mayEnterTenant } from '../../console/guard';",
+])
+def test_bypass_sensitive_import_blocks(line):
+    out = s.check_content(files("web/app/src/components/crm/A.tsx", line))
+    assert any(f["rule"] == "content-sensitive-import" and f["blocking"] for f in out)
+
+
+def test_screen_imports_pass():
+    for line in ["import { useTranslations } from 'next-intl';", "import { Button } from '../../ui';",
+                 "import { leads } from '../../crm/fixture';", "import styles from './Pipeline.module.css';"]:
+        assert s.check_content(files("web/app/src/components/crm/A.tsx", line)) == [], line
+
+
+def test_bypass_removed_audit_or_grant_line_blocks():
+    for line in ["void auditThenAllow(port, screen).then((ok) => {", "if (!liveGrantFor(grants, id)) return null;", "<ApprovalGate>"]:
+        assert s.check_removed({"web/app/src/components/crm/A.tsx": [(1, line)]}), line

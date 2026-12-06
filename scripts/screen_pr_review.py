@@ -27,11 +27,17 @@ import unicodedata
 MAX_DIFF = 60000
 
 # --- 1. paths -------------------------------------------------------------------------
-# Positive allow-list: only these screen folders and extensions. A new screen folder is a change
-# to this file, reviewed as Tier 3 (it widens the gate).
+# Positive allow-list: web/app only, one named folder per module screen row (WEB-031..035), and
+# only .tsx and .css in them (a .ts file is logic, not a screen). Adding a folder is a change to
+# this file, reviewed as Tier 3 (it widens the gate). The staff console, factory, records, chat,
+# shell, auth, login and settings folders and the marketing site are not listed: they stay Tier 2.
+SCREEN_FOLDERS = "crm|projects|manufacturing|marketing|inbox"
+_SEG = r"[A-Za-z0-9_.()\[\]@-]+"  # ASCII only: no homoglyphs, no spaces
 ALLOW = re.compile(
-    r"^web/(app|marketing)/("
-    r"src/(app|components|ui)/[A-Za-z0-9_.()\[\]@/-]*\.(tsx|ts|css)"  # ASCII only: no homoglyphs
+    r"^web/app/("
+    rf"src/components/({SCREEN_FOLDERS})/({_SEG}/)*{_SEG}\.(tsx|css)"
+    rf"|src/app/\(app\)/({SCREEN_FOLDERS})/({_SEG}/)*(page|loading|error|not-found)\.tsx"
+    r"|src/ui/[A-Za-z0-9_.-]+\.(tsx|css)"
     r"|src/styles/[A-Za-z0-9_.-]+\.css"
     r"|messages/(ar|en)\.json"
     r")$"
@@ -43,13 +49,17 @@ DENY_SUBSTR = (
     "auth", "session", "tenant", "guard", "proxy", "instrumentation", "middleware", "login",
     "password", "staff", "secret", "credential", "server", "contract", "billing", "payment",
     "invoice", "ledger", "connector", "gateway", "payroll", "grant", "permission", "/shell/",
-    "generated",
+    "generated", "console", "audit", "provider", "factory", "approv", "confirm", "export", "import",
 )
 # Short words that would hit innocent names as substrings: whole path segments only.
 DENY_SEGMENT = re.compile(
     r"(^|/)(api|access|roles?|money|vat|wps|zatca|tax|actions?|route|env|config)(/|\.|$)|\.env", re.I)
 # Matched per added line; bare identifiers (not just calls) so `const f = fetch` or a call split over
 # lines is still caught. A blacklist can never be complete: it narrows what reaches Tier 1.
+# A string literal that opens with a scheme or `//` loads or links off-origin (img, link, video, a,
+# srcSet, poster). Opening quotes only, so `'x' // comment` is not hit.
+EXTERNAL_URL = ("external-url", re.compile(
+    r"""(?:^|[=(\[{,:?+|&]|\breturn\b)\s*['"`]\s*(?:(?:[a-z][a-z0-9+.-]*:)?//|(?:javascript|data|blob|vbscript):)""", re.I))
 CONTENT_DENY = [
     ("use-server", re.compile(r"""['"]use server['"]""")),
     ("server-module", re.compile(
@@ -64,11 +74,24 @@ CONTENT_DENY = [
     ("eval", re.compile(r"\beval\b|\bFunction\s*\(")),
     ("css-remote", re.compile(r"@import\b|\burl\s*\(\s*['\"]?\s*(https?:|//|\\\\)", re.I)),
     ("browser-state", re.compile(
-        r"localStorage|sessionStorage|indexedDB|\blocation\b|window\.open|postMessage|\bnavigator\b|\bopener\b")),
+        r"localStorage|sessionStorage|indexedDB|\b(window|document|self|top|parent)\s*\.\s*location\b|"
+        r"\blocation\s*\.\s*(href|assign|replace)\b|window\.open|postMessage|\bnavigator\b|\bopener\b")),
+    EXTERNAL_URL,
 ]
+# Message bundles are data, not code: code words ("location", "process", "cookies") are ordinary
+# copy there, so only the external-URL rule applies to them.
+MESSAGES = re.compile(r"^web/app/messages/(ar|en)\.json$")
+# "On fixtures" is a heuristic: an added import whose specifier names a sensitive area blocks.
+IMPORT_SPEC = re.compile(r"""(?:\bfrom|\bimport)\s*['"]([^'"]+)['"]""")
+
+
+def sensitive_import(text):
+    m = IMPORT_SPEC.search(text)
+    return bool(m) and (any(w in m.group(1).lower() for w in DENY_SUBSTR) or bool(DENY_SEGMENT.search(m.group(1))))
+
 # A removed line that mentions access control or routing changes behaviour a screen PR must not touch.
 REMOVED_DENY = re.compile(
-    r"auth|session|tenant|role(?!\s*=)|permission|guard|login|logout|redirect|notfound|cookie|"
+    r"auth|session|tenant|role(?!\s*=)|permission|guard|login|logout|redirect|notfound|cookie|audit|grant|approv|"
     r"\bheaders\s*\(|middleware|allowed|forbidden|unauthori[sz]ed|\bcan(Edit|View|Access|Manage|Delete)", re.I)
 
 
@@ -103,9 +126,11 @@ def check_content(files):
     for f, n, t in iter_added(files):
         if f.startswith("docs/log/"):
             continue
-        for rid, rx in CONTENT_DENY:
+        for rid, rx in ([EXTERNAL_URL] if MESSAGES.match(f) else CONTENT_DENY):
             if rx.search(t):
                 out.append(finding(f, n, f"content-{rid}", "server, env, network or raw-HTML code is not screen-only; stays Tier 2"))
+        if not MESSAGES.match(f) and sensitive_import(t):
+            out.append(finding(f, n, "content-sensitive-import", "imports auth, tenancy, console or server code; not a screen on fixtures; stays Tier 2"))
     return out
 
 

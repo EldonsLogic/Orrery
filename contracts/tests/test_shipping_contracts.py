@@ -401,3 +401,13 @@ def test_label_states_for_created_shipments():
         assert list(V.iter_errors({**s, "labelStatus": st})), "a label object only with available"
     assert list(V.iter_errors({**pending, "labelStatus": "available"}))
     assert "Content-Disposition: attachment" in DOC and "X-Content-Type-Options: nosniff" in DOC
+
+
+def test_no_rule_still_calls_the_staged_fingerprint_a_plain_sha256():
+    assert "fingerprint equals sha256" not in RULES
+    assert "fingerprint equals the keyed hmac-sha256" in RULES
+
+
+def test_approval_expiry_fails_closed_in_doc_and_schema():
+    assert "fail closed until SEC sets one" in RULES
+    assert "fail closed until SEC sets one" in DOC

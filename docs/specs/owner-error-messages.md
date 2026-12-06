@@ -32,24 +32,24 @@ Key pattern: `errors.owner.<class_id>`; classes that map to an ADR-0036 entry re
 
 ### E1. Not allowed for your role
 - Key: `errors.domain.metric_permission_denied` (reads) and `errors.owner.role_not_allowed` (actions)
-- English: "Your role ({role}) cannot {action} {record}. Ask {approver_role} to do it or to give you access."
-- Arabic: "دورك ({role}) لا يسمح لك بـ {action} على {record}. اطلب من {approver_role} تنفيذ ذلك أو منحك الصلاحية."
+- English: "Your role ({role}) cannot do this. Ask {approver_role} to do it or to give you access." When the user may read the record, the first sentence names it: "Your role ({role}) cannot {action} {record}."
+- Arabic: "دورك ({role}) لا يسمح بتنفيذ هذا الإجراء. اطلب من {approver_role} تنفيذه أو منحك الصلاحية." عند السماح بقراءة السجل: "دورك ({role}) لا يسمح بـ {action} الخاص بـ {record}."
 - Next step: ask the named role, or ask the owner of the company to change the role.
 - Reason code (log only): `permission_denied`, `metric_permission_denied`
 - Note: `{approver_role}` is a role the user is allowed to know exists. If naming it would leak, the message uses "the company owner".
 
 ### E2. Needs a second approver
 - Key: `errors.owner.second_approver_needed`
-- English: "{record} is ready, but it needs a second person to approve it. Ask {approver_role} to open it and approve. You cannot approve your own request."
-- Arabic: "{record} جاهز، لكنه يحتاج إلى موافقة شخص ثانٍ. اطلب من {approver_role} فتحه والموافقة عليه. لا يمكنك الموافقة على طلبك بنفسك."
-- Next step: ask the named second person; the chat offers to send them the request.
+- English: "{record} is ready, but it needs a second person to approve it. Ask {approver_role} to open it and approve. Someone other than you must approve it."
+- Arabic: "{record} جاهز، لكنه يحتاج إلى موافقة شخص ثانٍ. اطلب من {approver_role} فتحه والموافقة عليه. يجب أن توافق عليه جهة غير مقدّم الطلب."
+- Next step: ask the named second person; the chat offers to send them the request. Where the sole-owner fallback applies (action-policy-table, Q-41: R1 to R3 rows, no other person holds the role), the chat instead tells the owner the approval will be recorded as self-approved and asks for step-up; this message is for every other case.
 - Reason code (log only): `approval_required`, `SOD-DIFF`
 
 ### E2b. No second person is available
 - Key: `errors.owner.no_second_approver`
 - English: "{record} needs a second person to approve it, and no one else in your company has that role yet. Add a person with the role {role}, then ask again."
 - Arabic: "{record} يحتاج إلى موافقة شخص ثانٍ، ولا يوجد في شركتك شخص آخر بهذا الدور حالياً. أضف شخصاً بدور {role} ثم أعد الطلب."
-- Next step: add a person with that role. Applies to changes that never allow self-approval (action-policy-table R4).
+- Next step: add a person with that role. Applies where the sole-owner fallback does not: R4 rows, or an initiator who is not the sole owner (action-policy-table, Q-41).
 - Reason code (log only): `no_eligible_approver`
 
 ### E2c. The record changed after approval was requested
@@ -84,7 +84,7 @@ Key pattern: `errors.owner.<class_id>`; classes that map to an ADR-0036 entry re
 ### E5. Channel opted out
 - Key: `errors.owner.contact_opted_out`
 - English: "{person} has opted out of messages on {channel}, so I did not send it. You can contact {person} another way, or ask them to opt in again."
-- Arabic: "{person} ألغى استلام الرسائل عبر {channel}، لذلك لم أرسل الرسالة. يمكنك التواصل مع {person} بطريقة أخرى، أو أن تطلب منه الاشتراك من جديد."
+- Arabic: "تم إلغاء استلام الرسائل عبر {channel} لدى {person}، لذلك لم أرسل الرسالة. يمكنك التواصل مع {person} بطريقة أخرى، أو طلب الاشتراك من جديد."
 - Next step: use another channel, or ask the contact to opt in. The chat never offers to override the opt-out.
 - Reason code (log only): `consent_opted_out`, `consent_stop`
 
@@ -97,21 +97,30 @@ Key pattern: `errors.owner.<class_id>`; classes that map to an ADR-0036 entry re
 
 ### E6. Service busy
 - Key: `errors.chat_rate_limited` (existing; waits in minutes) and `errors.owner.service_busy` (fallback with no wait time)
-- English (wait known): "You are sending messages faster than I can safely handle. Please wait {minutes} minutes and try again." Fallback: "Seshna is busy right now. Your request was not processed. Please try again in a few minutes."
-- Arabic (wait known): "ترسل الرسائل أسرع مما أستطيع معالجته بأمان. انتظر {minutes} دقائق ثم حاول مرة أخرى." الاحتياطي: "<bdi>Seshna</bdi> مشغول حالياً ولم تتم معالجة طلبك. حاول مرة أخرى بعد دقائق."
+- English (wait known): "You are sending messages faster than I can safely handle. Please wait {minutes} minute(s) and try again." The key is plural-aware (one, other). Fallback: "Seshna is busy right now. Your request was not processed. Please try again in a few minutes."
+- Arabic (wait known): "ترسل الرسائل أسرع مما أستطيع معالجته بأمان. انتظر {minutes} ثم حاول مرة أخرى." The minutes value is rendered with an Arabic plural-aware unit (دقيقة، دقيقتان، دقائق، دقيقة) from the i18n plural rules, not a fixed word. الاحتياطي: "<bdi>Seshna</bdi> مشغول حالياً ولم تتم معالجة طلبك. حاول مرة أخرى بعد دقائق."
 - Next step: wait, then retry. The message states that nothing was done, so the owner does not repeat an action twice.
-- Reason code (log only): `rate_limited`, `user_limit`, `tenant_limit`, `chat_run_in_progress`, `budget_exceeded`
-- Note: a missing identity, missing policy or store fault is a different class (E8), not "busy" (chat-rate-limits.md rule 2).
+- Reason code (log only): `rate_limited`, `user_limit`, `tenant_limit`
+- Note: a missing identity, missing policy or store fault is E8 (chat-rate-limits.md rule 2).
+
+### E6b. Still working on your last request
+- Key: `errors.owner.run_in_progress`
+- English: "I am still working on your last request. Wait for my answer, then send the next one. Nothing was lost."
+- Arabic: "ما زلت أعمل على طلبك السابق. انتظر ردي ثم أرسل الطلب التالي. لم يضع شيء."
+- Next step: wait for the reply. Costs no quota.
+- Reason code (log only): `chat_run_in_progress`
 
 ### E7. Limit reached
-- Key: `errors.owner.limit_reached`, `errors.domain.credit_limit_exceeded`, `errors.domain.insufficient_stock`, `errors.domain.negative_valuation_blocked`
+- Key: `errors.owner.limit_reached`, `errors.owner.budget_reached`, `errors.domain.credit_limit_exceeded`, `errors.domain.insufficient_stock`, `errors.domain.negative_valuation_blocked`
 - English (plan or usage limit): "Your company has reached its {limit} for this month. Ask {approver_role} to raise it, or wait until it resets on {reset_date}." Credit: "{person} is over the credit limit, so {record} was not posted. Ask {approver_role} to approve it or record a payment first." Stock: "There is not enough {item} in {warehouse}. Short by {shortfall_qty}. Receive more stock or choose another warehouse." Negative value: "This would make the stock value of {item} negative, so it was stopped. Check the quantity and the cost."
 - Arabic (plan or usage limit): "وصلت شركتك إلى {limit} لهذا الشهر. اطلب من {approver_role} رفعه، أو انتظر حتى يُعاد ضبطه في {reset_date}." الائتمان: "{person} تجاوز حد الائتمان، لذلك لم يُسجَّل {record}. اطلب من {approver_role} الموافقة أو سجّل دفعة أولاً." المخزون: "الكمية المتوفرة من {item} في {warehouse} غير كافية، والنقص {shortfall_qty}. استلم كمية إضافية أو اختر مستودعاً آخر." القيمة السالبة: "هذا سيجعل قيمة مخزون {item} سالبة، لذلك تم إيقافه. راجع الكمية والتكلفة."
+- Budget (`budget_exceeded`): English "Your company has used this period's AI allowance, so I cannot continue. Ask {approver_role} to raise it, or wait until {reset_date}." Arabic "استهلكت شركتك حصة الذكاء الاصطناعي لهذه الفترة، لذلك لا أستطيع المتابعة. اطلب من {approver_role} رفعها، أو انتظر حتى {reset_date}."
 - Next step: raise the limit, free capacity or change the request.
-- Reason code (log only): `limit_reached`, `credit_limit_exceeded`, `insufficient_stock`, `negative_valuation_blocked`
+- Reason code (log only): `limit_reached`, `credit_limit_exceeded`, `insufficient_stock`, `negative_valuation_blocked`, `budget_exceeded`
 
 ### E8. Fallback: something went wrong on our side
 - Key: `errors.owner.something_went_wrong`, `errors.domain.unbalanced_entry`, `errors.domain.metric_bad_event_data`
+- Not retryable faults (`identity_missing`, `policy_missing`, `store_error`) use the existing `errors.chat_limit_unavailable` key with the same shape: no "try again", contact support with the reference.
 - English: "Something went wrong and nothing was changed. Try again. If it happens again, contact support and give them this reference: {reference}."
 - Arabic: "حدث خطأ ولم يتم تغيير أي شيء. حاول مرة أخرى. إذا تكرر ذلك، تواصل مع الدعم وزوّدهم بهذا الرقم المرجعي: {reference}."
 - Next step: retry once, then contact support with the reference.
@@ -120,8 +129,8 @@ Key pattern: `errors.owner.<class_id>`; classes that map to an ADR-0036 entry re
 
 ### E9. Record already final
 - Key: `errors.domain.record_already_submitted`, `errors.domain.record_already_cancelled`, `errors.domain.document_not_submittable`, `errors.domain.linked_document_exists`
-- English: "{record} is already approved and cannot be changed. To correct it, ask me to create a correction." Cancelled: "{record} is already cancelled." Not ready: "{record} is not ready to approve. Complete the missing details first." Linked: "{record} cannot be removed because other documents depend on it. Cancel those first, or ask {approver_role}."
-- Arabic: "{record} معتمد مسبقاً ولا يمكن تعديله. لتصحيحه اطلب مني إنشاء قيد تصحيح." الملغى: "{record} ملغى مسبقاً." غير جاهز: "{record} غير جاهز للاعتماد. أكمل البيانات الناقصة أولاً." المرتبط: "لا يمكن حذف {record} لأن مستندات أخرى تعتمد عليه. ألغِ تلك المستندات أولاً أو اسأل {approver_role}."
+- English: "{record} is already approved and cannot be changed. To correct it, ask me to create a correction." Cancelled: "{record} is already cancelled. Nothing more is needed; open the record to see why." Not ready: "{record} is not ready to approve. Complete the missing details first." Linked: "{record} cannot be removed because other documents depend on it. Cancel those first, or ask {approver_role}."
+- Arabic: "{record} معتمد مسبقاً ولا يمكن تعديله. لتصحيحه اطلب مني إنشاء تصحيح." الملغى: "{record} ملغى مسبقاً. لا حاجة لأي إجراء؛ افتح السجل لمعرفة السبب." غير جاهز: "{record} غير جاهز للاعتماد. أكمل البيانات الناقصة أولاً." المرتبط: "لا يمكن حذف {record} لأن مستندات أخرى تعتمد عليه. ألغِ تلك المستندات أولاً أو اسأل {approver_role}."
 - Next step: create a correction, finish the details, or clear the links.
 - Reason code (log only): `record_already_submitted`, `record_already_cancelled`, `document_not_submittable`, `linked_document_exists`
 
@@ -139,7 +148,7 @@ The reason code, the full refusal class, the tenant, the user, the correlation r
 
 1. Every class E1 to E9 has an English string and an Arabic string under its key.
 2. Every message has a next step: it contains an action the owner can take (verified by the reviewer against section 3, and by a test that the string is not only a statement).
-3. No message, in either language, contains: any engine name (`Frappe`, `ERPNext`, `frappe`, `erpnext`, `engine`, `محرك`), an internal reason code from section 3 (any code listed under "Reason code"), a snake_case identifier, a status number (three digits), a file path or a stack text. A test scans every rendered string after filling sample parameters and fails on any match.
+3. No message, in either language, contains: any engine name (`Frappe`, `ERPNext`, `frappe`, `erpnext`, `engine`, `محرك`), an internal reason code from section 3 (any code listed under "Reason code"), a snake_case identifier, a status number (three digits), a file path or a stack text. A test scans the template text (not filled parameter values, which may legitimately contain digits or customer words) and fails on any match; a second test fills sample parameters and checks only for engine names and reason codes.
 4. Parameters render only validated values; a parameter value containing bidi controls or markup comes out stripped (ADR-0036 rule).
 5. Seshna appears in Latin letters only, wrapped for left-to-right isolation in Arabic.
 6. Arabic strings are marked `unreviewed` until an Arabic speaker signs off; the sign-off is recorded in the catalogue `review` field, not in this file.

@@ -52,7 +52,13 @@ class Notification:
 
 
 class NotificationFeed(Protocol):
-    """Read-only, scoped by the principal it is given. Real feeds sit on the outbox events (ADR-0076 item 7)."""
+    """Read-only, scoped by the principal it is given. Real feeds sit on the outbox events (ADR-0076 item 7).
+
+    Requirements (ADR-0097): a feed returns only this principal's tenant; `seq` is an integer from 1 to
+    `updates.MAX_SEQ` (30 digits), strictly increasing; the feed is a coarse pre-filter only. The service ALWAYS
+    applies `UpdatesConfig.authorize(principal, notification)` per item with the roles in force at that moment
+    (record scope and visible fields), so two users with the same role but different record scopes see different
+    items. A feed must never be the only place record or field access is decided."""
 
     def read(self, principal: Principal, surfaces: Iterable[str], cursor: str | None, limit: int) -> Iterable[Notification]:
         """Return notifications with seq greater than the cursor, oldest first."""
@@ -84,7 +90,9 @@ def check(n, tenant_id: str, requested: frozenset) -> tuple[str, dict | None]:
         return "malformed", None
     if n.tenant_id != tenant_id:
         return "tenant_mismatch", None
-    if not isinstance(n.surface, str) or n.surface not in requested:
+    if not isinstance(n.surface, str):
+        return "malformed", None
+    if n.surface not in requested:
         return "surface_not_requested", None
     if (n.kind not in KINDS or n.change not in CHANGES or n.severity not in SEVERITIES
             or n.ref_type not in REF_TYPES or not isinstance(n.ref_id, str) or not _REF_ID.match(n.ref_id)

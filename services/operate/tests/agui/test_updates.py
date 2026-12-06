@@ -1,5 +1,6 @@
 """OPR-027: notifications and live updates for boards, the inbox and HR, on the agent stream's auth and wire gate."""
 import json
+import os
 
 import pytest
 
@@ -34,7 +35,12 @@ def note(seq, surface="inbox", **kw):
     return Notification(**d)
 
 
+def allow_all(principal, n):
+    return frozenset({"name", "count", "label"})
+
+
 def cfg_for(feed, **kw):
+    kw.setdefault("authorize", allow_all)
     return UpdatesConfig(feed=feed, surface_roles=ROLES, cursor_key=KEY, **kw)
 
 
@@ -456,9 +462,16 @@ def test_bad_sequence_number_does_not_break_the_stream(make):
     assert reasons == ["bad_sequence"]
 
 
+def _need_web_stack():
+    if os.environ.get("CI"):  # in CI the route test must run: a missing package is a failure, never a skip
+        import fastapi, httpx  # noqa: F401
+    else:
+        pytest.importorskip("fastapi")
+        pytest.importorskip("httpx")
+
+
 def test_updates_route_runs_through_the_app_when_fastapi_is_present(make):
-    pytest.importorskip("fastapi")
-    pytest.importorskip("httpx")
+    _need_web_stack()
     from fastapi.testclient import TestClient
     from agui.app import create_app
     deps, _ = make()
@@ -549,7 +562,7 @@ def test_unhashable_surface_is_dropped_not_fatal(make):
     evs, _ = collect(updates(deps, feed))
     assert evs[-1]["type"] == "RUN_FINISHED" and [n["refId"] for n in notes(evs)] == ["thr_2"]
     reasons = [e["data"]["reason_code"] for e in store.read("t_acme") if e["type"] == "permission.denied"]
-    assert reasons == ["surface_not_requested"]
+    assert reasons == ["malformed"]  # a surface of the wrong type is malformed, not merely "not requested"
 
 
 def test_item_that_raises_while_framing_is_dropped_with_a_reason(make, monkeypatch):
@@ -569,3 +582,135 @@ def test_nineteen_digit_sequence_gives_a_cursor_the_server_accepts(make):
     cur = _first_cursor(deps, [note(big)])
     res = updates(deps, FakeFeed([note(big)]), data={"surfaces": ["inbox", "board", "hr"], "cursor": cur})
     assert res.status == 200
+
+
+# -- review round 2 (partner): record and field authorization, revocation mid-stream, private heartbeat position ------
+def test_same_role_different_record_scope_gets_different_items(make):
+    deps, store = make()
+    deps.verifier.tokens["tok-u2"] = Principal("t_acme", "u_2", ("sales",), "s3")
+    scopes = {"u_1": {"thr_1"}, "u_2": {"thr_2"}}
+
+    def by_scope(principal, n):
+        return frozenset({"name", "count", "label"}) if n.ref_id in scopes[principal.subject] else None
+
+    items = [note(1), note(2)]
+    e1, _ = collect(updates(deps, cfg=cfg_for(FakeFeed(items), authorize=by_scope), token="tok-a"))
+    e2, _ = collect(updates(deps, cfg=cfg_for(FakeFeed(items), authorize=by_scope), token="tok-u2"))
+    assert [n["refId"] for n in notes(e1)] == ["thr_1"]
+    assert [n["refId"] for n in notes(e2)] == ["thr_2"]
+    reasons = {e["data"]["reason_code"] for e in store.read("t_acme") if e["type"] == "permission.denied"}
+    assert reasons == {"record_not_authorized"}
+
+
+def test_field_authorization_removes_fields_the_caller_may_not_see(make):
+    deps, _ = make()
+    feed = FakeFeed([note(1, params={"name": "Layla", "label": "Salary review"})])
+    evs, raw = collect(updates(deps, cfg=cfg_for(feed, authorize=lambda p, n: frozenset({"name"}))))
+    assert notes(evs)[0]["params"] == {"name": "Layla"} and "Salary" not in raw
+
+
+def test_authorizer_failure_or_bad_answer_denies_closed(make):
+    deps, store = make()
+
+    def boom(p, n):
+        if n.seq == 1:
+            raise RuntimeError("down")
+        return ["name"] if n.seq == 2 else frozenset({"name"})  # a list is not a field set: denied
+
+    evs, _ = collect(updates(deps, cfg=cfg_for(FakeFeed([note(1), note(2), note(3)]), authorize=boom)))
+    assert [n["refId"] for n in notes(evs)] == ["thr_3"] and evs[-1]["type"] == "RUN_FINISHED"
+
+
+def test_stream_is_off_without_an_authorizer(make):
+    deps, _ = make()
+    deps.updates = UpdatesConfig(feed=FakeFeed([note(1)]), surface_roles=ROLES, cursor_key=KEY)
+    res = handle_updates_request(deps, method="POST", headers={"authorization": "Bearer tok-a"}, host=HOST,
+                                 body=b'{"surfaces":["inbox"]}')
+    assert res.status == 404
+
+
+def test_revocation_during_the_read_sends_nothing(make):
+    deps, _ = make()
+
+    class RevokingFeed(FakeFeed):
+        def read(self, principal, surfaces, cursor, limit):
+            out = super().read(principal, surfaces, cursor, limit)
+            deps.verifier.revoked.add("tok-a")  # the session is revoked while the batch is being read
+            return out
+
+    evs, _ = collect(updates(deps, RevokingFeed([note(1), note(2)])))
+    assert notes(evs) == [] and evs[-1]["type"] == "RUN_ERROR"
+
+
+def test_role_loss_between_frames_stops_the_rest_of_the_batch(make):
+    deps, _ = make()
+    gen = iter(updates(deps, FakeFeed([note(1), note(2, audience_roles=("sales",)), note(3)])).body)
+    first = next(gen), next(gen), next(gen)  # started, then the first notification and its live update
+    assert b"notification.new" in first[1]
+    deps.verifier.tokens["tok-a"] = Principal("t_acme", "u_1", ("guest",), "s1")  # roles change mid-batch
+    rest = b"".join(gen).decode()
+    assert "thr_2" not in rest and "thr_3" not in rest and "RUN_ERROR" in rest
+
+
+def test_role_loss_between_the_two_frames_of_one_item(make):
+    deps, _ = make()
+    gen = iter(updates(deps, FakeFeed([note(1)])).body)
+    next(gen)
+    assert b"notification.new" in next(gen)
+    deps.verifier.revoked.add("tok-a")
+    rest = b"".join(gen).decode()
+    assert "live.update" not in rest and "RUN_ERROR" in rest
+
+
+def _ping_cursors(evs):
+    return [e["value"]["cursor"].split(".")[0] for e in evs if e.get("name") == "live.ping"]
+
+
+def test_heartbeat_position_ignores_foreign_and_denied_records(make):
+    deps, _ = make()
+    base, _ = collect(updates(deps, FakeFeed([])))
+    hidden = FakeFeed([note(7, tenant_id="t_other"), note(8, audience_roles=("hr",)), note(9, surface="hr")])
+    evs, raw = collect(updates(deps, hidden))
+    assert notes(evs) == []
+    assert _ping_cursors(evs) == _ping_cursors(base) == ["0", "0"]
+    assert "7" not in "".join(_ping_cursors(evs)) and "9" not in "".join(_ping_cursors(evs))
+
+
+def test_cursor_after_a_visible_item_still_resumes_and_hidden_ones_stay_hidden(make):
+    deps, _ = make()
+    items = [note(1), note(2, tenant_id="t_other"), note(3)]
+    evs, _ = collect(updates(deps, FakeFeed(items)))
+    assert [n["refId"] for n in notes(evs)] == ["thr_1", "thr_3"]
+    cur = notes(evs)[-1]["cursor"]
+    evs2, _ = collect(updates(deps, FakeFeed(items + [note(4)]), data={"surfaces": ["inbox", "board", "hr"], "cursor": cur}))
+    assert [n["refId"] for n in notes(evs2)] == ["thr_4"]
+
+
+def test_sequence_beyond_the_cursor_limit_is_dropped_not_signed(make):
+    deps, store = make()
+    huge = 10 ** 31
+    evs, _ = collect(updates(deps, FakeFeed([note(huge), note(2)])))
+    assert evs[-1]["type"] in ("RUN_FINISHED", "RUN_ERROR")
+    assert all(len(n["cursor"].split(".")[0]) <= 30 for n in notes(evs))
+    top = 10 ** 30 - 1
+    cur = _first_cursor(deps, [note(top)])
+    res = updates(deps, FakeFeed([note(top)]), data={"surfaces": ["inbox", "board", "hr"], "cursor": cur})
+    assert res.status == 200  # the largest signable value is also a value the parser accepts
+
+
+def test_oversized_body_without_a_length_is_refused_while_reading(make):
+    _need_web_stack()
+    from fastapi.testclient import TestClient
+    from agui.app import create_app
+    deps, _ = make()
+    deps.updates = cfg_for(FakeFeed([note(1)]), max_polls=1)
+    seen = []
+
+    def chunks():
+        for _ in range(100):  # 100 x 1 KiB, no content-length (chunked upload)
+            seen.append(1)
+            yield b" " * 1024
+
+    c = TestClient(create_app(deps))
+    r = c.post("/v1/agent/updates", content=chunks(), headers={"authorization": "Bearer tok-a", "host": HOST})
+    assert r.status_code == 413

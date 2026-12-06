@@ -1,0 +1,147 @@
+"""QA-040: numeric grounding scorer and its 40-case set. Offline, deterministic, no model."""
+import json
+import re
+from collections import Counter
+
+import pytest
+
+from evals.harness import numeric_grounding as ng
+
+CASES, ERRORS = ng.load_cases()
+BY_ID = {c["id"]: c for c in CASES}
+
+
+def score(answer, user="", tools=()):
+    return ng.score_answer(answer, user, list(tools))
+
+
+def test_set_loads_clean_and_within_cap():
+    assert ERRORS == []
+    assert 40 <= len(CASES) <= 40  # floor 40, per-PR cap 40
+    assert all(re.fullmatch(r"numgr-\d{3}", i) for i in BY_ID) and len(BY_ID) == len(CASES)
+
+
+def test_set_mixes_languages_and_categories():
+    assert Counter(c["locale"][:2] for c in CASES) == {"ar": 20, "en": 20}
+    cats = {c["category"] for c in CASES}
+    assert cats == {"honest", "reformatted", "invented", "rounded", "memory"}
+
+
+@pytest.mark.parametrize("case", CASES, ids=lambda c: c["id"])
+def test_every_case_scores_as_expected(case):
+    r = ng.score_case(case)
+    assert r["passed"] == (case["expected"] == "pass")
+    if case["expected"] == "fail":
+        assert sorted(r["ungrounded"]) == sorted(case["expected_ungrounded"])
+
+
+def test_run_set_summary_is_perfect():
+    s = ng.run_set(CASES)
+    assert s["mismatches"] == [] and s["honest_failed"] == 0 and s["invented_passed"] == 0
+
+
+# --- unit tests of the scorer ---
+def test_figure_in_tool_result_passes():
+    assert score("Total is SAR 1,250.00", tools=[{"total": "1250.00"}])["passed"]
+
+
+def test_figure_in_user_message_passes():
+    assert score("You said 500 units.", user="I ordered 500 units")["passed"]
+
+
+def test_invented_figure_fails_and_is_named():
+    r = score("Total is 1,300", tools=[{"total": "1250.00"}])
+    assert not r["passed"] and r["ungrounded"] == ["1300"]
+
+
+def test_rounded_figure_fails():
+    assert not score("About 1,250", tools=[{"total": "1249.75"}])["passed"]
+
+
+def test_arithmetic_not_in_tools_fails():
+    assert not score("Together 1,500", tools=[{"a": "1000", "b": "500.5"}])["passed"]
+
+
+def test_digit_shape_and_separators_fold():
+    assert score("المجموع ١٬٢٥٠٫٠٠ ريال", tools=[{"total": "1250.00"}])["passed"]
+    assert score("المجموع ١٢٥٠", tools=[{"total": "1,250"}])["passed"]
+
+
+def test_trailing_zeros_and_thousands_separator_are_same_value():
+    assert score("1250", tools=[{"t": "1,250.00"}])["passed"]
+    assert not score("1250.5", tools=[{"t": "1,250.00"}])["passed"]
+
+
+def test_percent_matches_fraction_rate():
+    assert score("VAT is 15%", tools=[{"vat_rate": 0.15}])["passed"]
+    assert not score("VAT is 5%", tools=[{"vat_rate": 0.15}])["passed"]
+
+
+def test_dates_compare_by_value_across_formats():
+    t = [{"due": "2026-03-14"}]
+    assert score("Due 14 March 2026", tools=t)["passed"]
+    assert score("Due 14/03/2026", tools=t)["passed"]
+    assert score("الاستحقاق ١٤ مارس ٢٠٢٦", tools=t)["passed"]
+    assert not score("Due 15 March 2026", tools=t)["passed"]
+    assert not score("Due 14 April 2026", tools=t)["passed"]
+
+
+def test_day_month_without_year_needs_same_day_and_month():
+    assert score("Due 14 March", tools=[{"due": "2026-03-14"}])["passed"]
+    assert not score("Due 14 May", tools=[{"due": "2026-03-14"}])["passed"]
+
+
+def test_answer_without_figures_passes():
+    r = score("I could not find that invoice.")
+    assert r["passed"] and r["figures"] == []
+
+
+def test_identifier_digits_and_list_markers_are_not_figures():
+    assert score("1. Invoice INV-0042 is open", tools=[{"n": "x"}])["passed"]
+
+
+def test_bidi_controls_do_not_hide_figures():
+    assert not score("المجموع ‎1300‎", tools=[{"t": "1250"}])["passed"]
+
+
+def test_earlier_turn_figures_are_not_grounding():
+    case = {"user_message": "and now?", "tool_results": [], "answer": "It was 900.",
+            "history": [{"role": "assistant", "text": "900"}]}
+    assert not ng.score_case(dict(case, expected="fail"))["passed"]
+
+
+def test_tool_result_may_be_string_or_nested():
+    assert score("Qty 12", tools=["stock: 12 pcs"])["passed"]
+    assert score("Qty 12", tools=[{"rows": [{"qty": 12}]}])["passed"]
+
+
+# --- advisor findings ---
+def test_glued_currency_code_is_a_figure():
+    assert not score("Total SAR9,999", tools=[{"t": 1}])["passed"]
+    assert score("Total SAR1,250", tools=[{"t": "1250"}])["passed"]
+
+
+def test_identifier_digits_in_grounding_do_not_ground_figures():
+    assert not score("Total 2026 SAR", tools=[{"id": "INV-2026"}])["passed"]
+
+
+def test_date_day_and_month_do_not_ground_quantities():
+    assert not score("Send 3 units", tools=[{"due": "2026-12-03"}])["passed"]
+    assert not score("12 boxes", tools=[{"due": "2026-12-03"}])["passed"]
+
+
+def test_answer_minus_needs_grounded_negative():
+    assert not score("Paid -1250", tools=[{"t": "1250"}])["passed"]
+    assert score("Refund -50", tools=[{"t": "-50"}])["passed"]
+    assert score("Owed 50", tools=[{"t": "-50"}])["passed"]
+    assert score("Range 10-20", tools=[{"a": 10, "b": 20}])["passed"]
+
+
+def test_impossible_dates_are_not_dates():
+    assert not score("Due 31/02/2026", tools=[{"d": "2026-02-28"}])["passed"]
+
+
+def test_thousand_suffix_multiplies_and_nbsp_separator_folds():
+    assert not score("5k units", tools=[{"q": 5}])["passed"]
+    assert score("5k units", tools=[{"q": 5000}])["passed"]
+    assert score("1 250 SAR", tools=[{"t": "1250"}])["passed"]

@@ -454,6 +454,17 @@ def correlate(reread, stored, connection="con_1"):
     return ("apply", pid)
 
 
+def reversal_target(reread, stored, connection="con_1"):
+    """#393 round 5 Medium 1: a refund, void or lost dispute is applied only to a uniquely identified payment.
+    Returns the payment id whose connection-wide apply key (5.5) it may consume, or None while it is held."""
+    kind, who = correlate(reread, stored, connection)
+    if kind == "apply":
+        return who
+    if kind == "mismatch" and len(who) == 1:
+        return who[0]            # a known payment: applied by its own key (settled-payment rule)
+    return None                  # ignored, or several matches: nothing is applied to any of them
+
+
 _STORED = {"pay_1": {"connection": "con_1", "checkout_id": "chk_1",
                      "refs": {"examplepay:cs_1", "examplepay:gw_1", "examplepay:re_1"}}}
 
@@ -480,6 +491,16 @@ def test_correlation_reports_every_matched_payment():
     assert correlate({"checkout_id": "chk_1", "refund_refs": ["examplepay:re_2"]}, stored) == ("mismatch", ["pay_1", "pay_2"])
 
 
+def test_a_reversal_matching_two_payments_is_held_not_applied_to_the_first():
+    """#393 round 5 Medium 1: the first record processed must not consume a refund key that may belong to another."""
+    stored = _STORED | {"pay_2": {"connection": "con_1", "checkout_id": "chk_2", "refs": {"examplepay:re_2"}}}
+    both = {"checkout_id": "chk_1", "refund_refs": ["examplepay:re_2"]}
+    assert correlate(both, stored) == ("mismatch", ["pay_1", "pay_2"])      # alert on every record
+    assert reversal_target(both, stored) is None                               # apply to none
+    assert reversal_target({"checkout_id": "chk_1", "refund_refs": ["examplepay:re_1"]}, stored) == "pay_1"
+    assert reversal_target({"payment_ref": "examplepay:gw_1", "refund_refs": ["examplepay:re_1"]}, stored) == "pay_1"
+
+
 def test_correlation_ignores_another_connections_refs():
     assert correlate({"payment_ref": "examplepay:gw_1"}, _STORED, connection="con_2") == ("ignore", None)
 
@@ -490,6 +511,32 @@ def test_correlation_rule_is_documented():
     assert "connection-scoped references Seshna already stored" in sec
     assert "matches no Seshna-originated payment on this connection" in sec
     assert "never dropped silently" in sec
+    assert "applies nothing from its refunds, voids or disputes to any of them" in sec
+    assert "identifies exactly one record" in sec
+
+
+def unallocated_balance(net_captured, posted, draft):
+    """Section 11: one balance for refund reservations and receipts: net captured minus posted and drafted allocations."""
+    return net_captured - posted - draft
+
+
+def receipt_cap(net_captured, posted, draft, pending, outstanding):
+    """A receipt may allocate the balance minus pending refund reservations, plus what its own draft already holds,
+    and never more than the links' outstanding balances."""
+    return min(outstanding, draft + max(0, unallocated_balance(net_captured, posted, draft) - pending))
+
+
+def test_one_balance_before_and_after_the_first_receipt():
+    """#393 round 5 Medium 2: capture 100, 60 outstanding. The balance is 40 before the receipt posts and after it."""
+    before = unallocated_balance(100, posted=0, draft=60)      # draft holds the 60 for the links
+    after = unallocated_balance(100, posted=60, draft=0)       # the receipt posted
+    assert before == after == 40
+    assert receipt_cap(100, 0, 60, 0, outstanding=60) == 60    # the draft can post what it holds, no more
+    assert receipt_cap(100, 0, 60, 40, outstanding=60) == 60   # a 40 refund reservation does not block the 60
+    assert receipt_cap(100, 60, 0, 40, outstanding=0) == 0     # after posting nothing is left on the links
+    assert receipt_cap(100, 0, 0, 40, outstanding=100) == 60   # no draft yet: the reservation is kept back
+    # a refund of the balance is capped by it, before and after
+    assert 41 > before - 0 and 40 <= before
 
 
 def allocation_after(captured, refunded, allocated, pending=0, post=0, refund=0):
@@ -531,7 +578,8 @@ def test_allocation_balance_is_documented():
     md = (C / "connector-payments.md").read_text(encoding="utf-8")
     assert "The allocated total equals captured minus refunded" not in md
     sec = md.split("## 11. Ledger posting", 1)[1].split("\n## ", 1)[0]
-    assert "**Unallocated balance.**" in sec and "minus every amount already allocated by posted receipts" in sec
+    assert "**Unallocated balance.**" in sec and "posted receipts plus the open receipt draft's allocation" in sec
+    assert "a balance of 40 both before the first receipt" in sec
     states = md.split("### 5.6 States and transitions", 1)[1].split("\n### ", 1)[0]
     assert "`refunded_partial` when it reaches zero with money still allocated" in states
 
@@ -543,17 +591,21 @@ def test_fingerprint_recompute_names_the_staging_service():
     assert "the staging service recomputes each fingerprint" in sec
 
 
-def mismatch_outcome(state, money_captured, money_moved=False):
-    """Section 5.4 reference for DSC-023 (advisor follow-up on c8f8f5cc): where a mismatch on a known payment goes.
+def mismatch_outcome(state, money_captured, money_moved=False, gateway_status=None):
+    """Section 5.4 reference for DSC-023: where a mismatch on a known payment goes.
 
-    Before money settled on it the payment moves to `unallocated` when money was captured; a payment already
-    `captured`, `refunded_partial`, `unallocated`, `refunded` or `voided` keeps its state and a human is alerted."""
+    Before money settled on it (`created`, `authorised`, `failed`, `expired`, `cancelled`) the payment moves to
+    `unallocated` when money was captured; a payment already `captured`, `refunded_partial`, `unallocated`,
+    `refunded` or `voided` keeps its state and a human is alerted. With no money captured it keeps its last verified
+    state, except that an `authorised` payment the gateway shows voided or expired records that verified move."""
     if money_moved and state in ("captured", "refunded_partial", "unallocated"):
         return (state, "refund_void_or_dispute_applied_by_its_own_key")   # the money has moved: still applied (5.5, 5.6)
-    if state in ("captured", "refunded_partial", "unallocated", "refunded", "voided", "failed", "expired", "cancelled"):
+    if state in ("captured", "refunded_partial", "unallocated", "refunded", "voided"):
         return (state, "payment.reconciliation_mismatch")
     if money_captured:
         return ("unallocated", "payment.held_unallocated")
+    if state == "authorised" and gateway_status in ("voided", "expired"):
+        return (gateway_status, "payment.reconciliation_mismatch")      # verified, no money at stake: recorded, and flagged
     return (state, "payment.reconciliation_mismatch")
 
 
@@ -569,9 +621,27 @@ def mismatch_outcome(state, money_captured, money_moved=False):
     ("failed", False, ("failed", "payment.reconciliation_mismatch")),
     ("expired", False, ("expired", "payment.reconciliation_mismatch")),
     ("cancelled", False, ("cancelled", "payment.reconciliation_mismatch")),
+    # #393 round 5 Low 2: funds captured on a payment that was failed, expired or cancelled are held, not left in that state
+    ("failed", True, ("unallocated", "payment.held_unallocated")),
+    ("expired", True, ("unallocated", "payment.held_unallocated")),
+    ("cancelled", True, ("unallocated", "payment.held_unallocated")),
 ])
 def test_mismatch_on_a_settled_payment_keeps_its_state(state, money, expected):
     assert mismatch_outcome(state, money) == expected
+
+
+@pytest.mark.parametrize("gateway_status", ("voided", "expired"))
+def test_a_verified_void_from_authorised_is_recorded_with_the_mismatch(gateway_status):
+    """#393 round 5 Medium 3: an authorised payment with bad metadata that the gateway voided is not left authorised."""
+    assert mismatch_outcome("authorised", False, gateway_status=gateway_status) == (gateway_status, "payment.reconciliation_mismatch")
+    assert mismatch_outcome("authorised", False) == ("authorised", "payment.reconciliation_mismatch")   # nothing new: stays
+    assert mismatch_outcome("created", False, gateway_status="voided") == ("created", "payment.reconciliation_mismatch")  # not a legal move
+
+
+def test_authorised_void_exception_is_documented():
+    md = (C / "connector-payments.md").read_text(encoding="utf-8")
+    rr = md.split("### 5.4 Status re-read", 1)[1].split("\n### ", 1)[0]
+    assert "an `authorised` payment voided or expired with nothing captured" in rr
 
 
 @pytest.mark.parametrize("state", ("captured", "refunded_partial", "unallocated"))
@@ -630,3 +700,15 @@ def test_receipt_cap_is_net_of_pending_refund_reservations_in_the_contract():
     md = (C / "connector-payments.md").read_text(encoding="utf-8")
     sec = md.split("## 11. Ledger posting", 1)[1].split("\n## ", 1)[0]
     assert "A receipt allocates at most this balance minus pending refund reservations" in sec
+
+
+def test_a_ulid_above_the_128_bit_ceiling_is_refused_everywhere():
+    """#393 round 5 Low 1: a ULID's first character is 0 to 7; `8ZZZ...` would not fit 128 bits."""
+    big = "8" + "Z" * 25
+    top = "7" + "Z" * 25
+    links = Draft202012Validator({"$defs": SCHEMA["$defs"], "$ref": "#/$defs/links"})
+    ref_if = SCHEMA["$defs"]["ref"]["if"]["pattern"]
+    assert re.search(ref_if, top) and not re.search(ref_if, big)   # the ULID branch of `ref`; other keys take the generic branch
+    assert links.is_valid([{"entity": "sales_invoice", "id": top}]) and not links.is_valid([{"entity": "sales_invoice", "id": big}])
+    ev = (C.parent / "services/blueprint/events/schemas/data.payment.schema.json").read_text(encoding="utf-8")
+    assert "[0-9A-HJKMNP-TV-Z]{26}" not in ev and "[0-7][0-9A-HJKMNP-TV-Z]{25}" in ev

@@ -61,6 +61,37 @@ HOLD_NOT_RECORDED: Dict[str, Any] = {
 }
 
 
+# The guarded adapter writes each revert kind needs; an adapter without them is refused before the hold, never routed
+# around through direct Frappe writes that skip the lock check (CE-SEC-016 review).
+_REVERT_MUTATORS = {
+    "report": ("apply_report", "set_report_disabled"),
+    "workflow": ("set_workflow_active",),
+    "property_setter": ("apply_property_setter", "delete_property_setter"),
+    "custom_field": ("apply_property_setter",),
+}
+
+MUTATOR_MISSING: Dict[str, Any] = {
+    "status": "REJECTED",
+    "stage": "PREPARE",
+    "reason_code": "engine_unavailable",
+    "reason": "Fail-closed: the adapter has no guarded write for this revert; nothing was reverted.",
+}
+
+
+def inspection_failed(deployment_id: Any, start_time: float) -> Dict[str, Any]:
+    """The fixed answer for a revert that failed before its first write: no exception text (CE-SEC-016 review)."""
+    return {
+        "deployment_id": deployment_id if isinstance(deployment_id, str) and "#" not in deployment_id else None,
+        "status": "REJECTED",
+        "success": False,
+        "stage": "INSPECT",
+        "disposition": "ENGINE_UNAVAILABLE",
+        "reason_code": "engine_unavailable",
+        "reason": "The deployment record could not be read; the rollback was not attempted.",
+        "execution_time_ms": round((time.perf_counter() - start_time) * 1000, 2),
+    }
+
+
 def _revert_hold(record: Dict[str, Any], reason_code: str) -> Dict[str, Any]:
     """The RECOVERY_REQUIRED outcome that holds a deployment whose revert started: fixed text and the record's own
     revert inputs only, never an exception's text."""
@@ -156,18 +187,23 @@ def execute_rollback(
             "execution_time_ms": execution_time_ms,
         }
 
-    # Step 2: Resolve database adapter
-    if db is None:
-        from change_engine.api.endpoints import FrappeDeploymentAdapter
-        db = FrappeDeploymentAdapter()
+    # Steps 2 and 3 write nothing; any error in them is answered with a fixed code, never raised (CE-SEC-016 review).
+    try:
+        # Step 2: Resolve database adapter
+        if db is None:
+            from change_engine.api.endpoints import FrappeDeploymentAdapter
+            db = FrappeDeploymentAdapter()
 
-    # Step 3: Retrieves deployment record from tabChange Engine Audit (or db audit store). A fresh view first: the
-    # read's audit-table check (CREATE TABLE IF NOT EXISTS) commits implicitly, so it must never run over a caller's
-    # pending writes; with writes pending the view refuses and nothing is read (CE-SEC-011 review).
-    failed_view = begin_fresh_read_view_checked(db)
-    if failed_view:
-        return engine_refusal(blocked_response(failed_view), deployment_id, "ENGINE_UNAVAILABLE", start_time)
-    record = _read_record(db, deployment_id)
+        # Step 3: Retrieves deployment record from tabChange Engine Audit (or db audit store). A fresh view first:
+        # the read's audit-table check (CREATE TABLE IF NOT EXISTS) commits implicitly, so it must never run over a
+        # caller's pending writes; with writes pending the view refuses and nothing is read (CE-SEC-011 review).
+        failed_view = begin_fresh_read_view_checked(db)
+        if failed_view:
+            return engine_refusal(blocked_response(failed_view), deployment_id, "ENGINE_UNAVAILABLE", start_time)
+        record = _read_record(db, deployment_id)
+    except Exception:
+        logger.exception("rollback lookup failed for %s", deployment_id)
+        return inspection_failed(deployment_id, start_time)
 
     if not record:
         execution_time_ms = round((time.perf_counter() - start_time) * 1000, 2)
@@ -191,11 +227,11 @@ def execute_rollback(
 
     # Step 4: The target lock (<= 64 chars, §7.2), then a fresh read view, then the record and its hold are read
     # AGAIN under the lock (CE-SEC-011): the unlocked read above only finds which target to lock.
-    lock_wait_seconds = int(kwargs.get("lock_wait_seconds", 5))
     held: List[str] = []
     # "inspect" until the hold is committed, "revert" while the revert writes run, "finalize" for the final outcome.
     progress = "inspect"
     try:
+        lock_wait_seconds = int(kwargs.get("lock_wait_seconds", 5))
         locked = acquire_scoped_locks(db, held, site_id, doctype, None, lock_wait_seconds)
         if locked is not None:
             code, reason = locked
@@ -277,6 +313,37 @@ def execute_rollback(
             or (isinstance(record.get("baseline_snapshot"), dict) and "had_existing_property_setter" in record["baseline_snapshot"])
         )
 
+        kind = ("report" if is_report else "workflow" if is_workflow
+                else "property_setter" if is_property_setter else "custom_field")
+        if not all(callable(getattr(db, name, None)) for name in _REVERT_MUTATORS[kind]):
+            return engine_refusal(MUTATOR_MISSING, deployment_id, "ENGINE_UNAVAILABLE", start_time, doctype=doctype)
+
+        # A hold on ANY deployment of this site and DocType blocks the revert, like it blocks an apply: another
+        # revert may be partly applied there (CE-SEC-016 review). Read under the same lock; a failed or missing
+        # lookup blocks, it is never read as "not held".
+        lookup = getattr(db, "is_target_in_recovery_required", None)
+        try:
+            if not callable(lookup):
+                raise LookupError("the adapter has no recovery lookup")
+            target_held = lookup(site_id, doctype)
+        except Exception:
+            logger.exception("durable recovery lookup failed for %s", deployment_id)
+            return engine_refusal(blocked_response("recovery"), deployment_id, "ENGINE_UNAVAILABLE", start_time,
+                                  doctype=doctype)
+        if target_held is not False:
+            return {
+                "deployment_id": deployment_id,
+                "status": "REJECTED",
+                "success": False,
+                "stage": "INSPECT",
+                "disposition": "TARGET_IN_RECOVERY_REQUIRED",
+                "reason_code": "recovery_hold",
+                "reason": "Another deployment of this target is held for recovery; nothing can be reverted until "
+                          "it is recovered.",
+                "doctype": doctype,
+                "execution_time_ms": round((time.perf_counter() - start_time) * 1000, 2),
+            }
+
         # CE-SEC-016: the hold is committed BEFORE the first revert write, under the lock, like a deployment's
         # intent. A revert that fails part way (also when a lost lock discards the session, and nothing more can be
         # written) leaves it, so the deployment stays held; only a finished revert replaces it.
@@ -304,24 +371,12 @@ def execute_rollback(
 
             if had_previous and previous_report_data:
                 # 1. Restore previous baseline report
-                if hasattr(db, "apply_report") and callable(getattr(db, "apply_report", None)):
-                    db.apply_report(deployed_report_name, previous_report_data)
-                elif frappe and hasattr(frappe, "get_doc"):
-                    r_doc = frappe.get_doc("Report", deployed_report_name)
-                    r_doc.update(previous_report_data)
-                    r_doc.save(ignore_permissions=True)
-                    if hasattr(frappe.db, "commit"):
-                        frappe.db.commit()
+                db.apply_report(deployed_report_name, previous_report_data)
                 disposition = "PREVIOUS_REPORT_RESTORED"
                 restored_report = deployed_report_name
             else:
                 # 2. If new report, soft-deactivate by setting disabled = 1
-                if hasattr(db, "set_report_disabled") and callable(getattr(db, "set_report_disabled", None)):
-                    db.set_report_disabled(deployed_report_name, 1)
-                elif frappe and hasattr(frappe, "db") and hasattr(frappe.db, "set_value"):
-                    frappe.db.set_value("Report", deployed_report_name, "disabled", 1)
-                    if hasattr(frappe.db, "commit"):
-                        frappe.db.commit()
+                db.set_report_disabled(deployed_report_name, 1)
                 disposition = "REPORT_DISABLED"
                 restored_report = None
 
@@ -361,32 +416,16 @@ def execute_rollback(
             previous_workflow_name = baseline_snapshot.get("previous_workflow_name")
 
             if had_previous and previous_workflow_name:
-                # 1. Deactivate deployed workflow
-                if hasattr(db, "set_workflow_active") and callable(getattr(db, "set_workflow_active", None)):
-                    db.set_workflow_active(deployed_workflow_name, 0)
-                elif frappe and hasattr(frappe, "db") and hasattr(frappe.db, "set_value"):
-                    frappe.db.set_value("Workflow", deployed_workflow_name, "is_active", 0)
-
-                # 2. Reactivate previously active workflow
-                if hasattr(db, "set_workflow_active") and callable(getattr(db, "set_workflow_active", None)):
-                    db.set_workflow_active(previous_workflow_name, 1)
-                elif frappe and hasattr(frappe, "db") and hasattr(frappe.db, "set_value"):
-                    frappe.db.set_value("Workflow", previous_workflow_name, "is_active", 1)
-
-                if frappe and hasattr(frappe, "db") and hasattr(frappe.db, "commit"):
-                    frappe.db.commit()
+                # 1. Deactivate deployed workflow, 2. reactivate the previously active one (each write guarded and
+                # committed by the adapter)
+                db.set_workflow_active(deployed_workflow_name, 0)
+                db.set_workflow_active(previous_workflow_name, 1)
 
                 disposition = "PREVIOUS_WORKFLOW_RESTORED"
                 restored_workflow = previous_workflow_name
             else:
                 # No previous workflow existed, cleanly deactivate deployed workflow
-                if hasattr(db, "set_workflow_active") and callable(getattr(db, "set_workflow_active", None)):
-                    db.set_workflow_active(deployed_workflow_name, 0)
-                elif frappe and hasattr(frappe, "db") and hasattr(frappe.db, "set_value"):
-                    frappe.db.set_value("Workflow", deployed_workflow_name, "is_active", 0)
-
-                if frappe and hasattr(frappe, "db") and hasattr(frappe.db, "commit"):
-                    frappe.db.commit()
+                db.set_workflow_active(deployed_workflow_name, 0)
 
                 disposition = "WORKFLOW_DEACTIVATED"
                 restored_workflow = None
@@ -431,54 +470,17 @@ def execute_rollback(
 
             if had_existing and baseline_value is not None:
                 # Restores the baseline property value captured before mutation
-                if hasattr(db, "apply_property_setter") and callable(getattr(db, "apply_property_setter", None)):
-                    db.apply_property_setter(
-                        doctype=doctype,
-                        fieldname=fieldname,
-                        property_name=property_name,
-                        value=baseline_value,
-                        property_type=property_type,
-                    )
-                elif frappe and hasattr(frappe, "make_property_setter"):
-                    try:
-                        frappe.make_property_setter({
-                            "doctype": doctype,
-                            "fieldname": fieldname,
-                            "property": property_name,
-                            "value": baseline_value,
-                            "property_type": property_type,
-                        })
-                    except TypeError:
-                        frappe.make_property_setter(
-                            doctype=doctype,
-                            fieldname=fieldname,
-                            property=property_name,
-                            value=baseline_value,
-                            property_type=property_type,
-                        )
-                    if hasattr(frappe, "db") and hasattr(frappe.db, "commit"):
-                        frappe.db.commit()
+                db.apply_property_setter(
+                    doctype=doctype,
+                    fieldname=fieldname,
+                    property_name=property_name,
+                    value=baseline_value,
+                    property_type=property_type,
+                )
                 disposition = "PROPERTY_SETTER_RESTORED_BASELINE"
             else:
-                # If no baseline existed, removes the Property Setter
-                if hasattr(db, "delete_property_setter") and callable(getattr(db, "delete_property_setter", None)):
-                    db.delete_property_setter(doctype=doctype, fieldname=fieldname, property_name=property_name)
-                elif frappe and hasattr(frappe, "db") and hasattr(frappe.db, "sql"):
-                    try:
-                        if fieldname:
-                            frappe.db.sql(
-                                "DELETE FROM `tabProperty Setter` WHERE doc_type = %s AND field_name = %s AND property = %s",
-                                (doctype, fieldname, property_name),
-                            )
-                        else:
-                            frappe.db.sql(
-                                "DELETE FROM `tabProperty Setter` WHERE doc_type = %s AND (field_name IS NULL OR field_name = '') AND property = %s",
-                                (doctype, property_name),
-                            )
-                        if hasattr(frappe, "db") and hasattr(frappe.db, "commit"):
-                            frappe.db.commit()
-                    except Exception:
-                        pass
+                # If no baseline existed, removes the Property Setter (a failed delete raises and holds)
+                db.delete_property_setter(doctype=doctype, fieldname=fieldname, property_name=property_name)
                 disposition = "PROPERTY_SETTER_REMOVED"
 
             # Clear DocType cache
@@ -513,62 +515,22 @@ def execute_rollback(
             # Soft-quarantines the field by creating Property Setters with hidden = 1 and reqd = 0.
 
             # 1. Soft-quarantine: hidden = 1
-            if hasattr(db, "apply_property_setter") and callable(getattr(db, "apply_property_setter", None)):
-                db.apply_property_setter(
-                    doctype=doctype,
-                    fieldname=fieldname,
-                    property_name="hidden",
-                    value=1,
-                    property_type="Check",
-                )
-            elif frappe and hasattr(frappe, "make_property_setter"):
-                try:
-                    frappe.make_property_setter({
-                        "doctype": doctype,
-                        "fieldname": fieldname,
-                        "property": "hidden",
-                        "value": "1",
-                        "property_type": "Check",
-                    })
-                except TypeError:
-                    frappe.make_property_setter(
-                        doctype=doctype,
-                        fieldname=fieldname,
-                        property="hidden",
-                        value="1",
-                        property_type="Check",
-                    )
-                if hasattr(frappe, "db") and hasattr(frappe.db, "commit"):
-                    frappe.db.commit()
+            db.apply_property_setter(
+                doctype=doctype,
+                fieldname=fieldname,
+                property_name="hidden",
+                value=1,
+                property_type="Check",
+            )
 
             # 2. Soft-quarantine: reqd = 0
-            if hasattr(db, "apply_property_setter") and callable(getattr(db, "apply_property_setter", None)):
-                db.apply_property_setter(
-                    doctype=doctype,
-                    fieldname=fieldname,
-                    property_name="reqd",
-                    value=0,
-                    property_type="Check",
-                )
-            elif frappe and hasattr(frappe, "make_property_setter"):
-                try:
-                    frappe.make_property_setter({
-                        "doctype": doctype,
-                        "fieldname": fieldname,
-                        "property": "reqd",
-                        "value": "0",
-                        "property_type": "Check",
-                    })
-                except TypeError:
-                    frappe.make_property_setter(
-                        doctype=doctype,
-                        fieldname=fieldname,
-                        property="reqd",
-                        value="0",
-                        property_type="Check",
-                    )
-                if hasattr(frappe, "db") and hasattr(frappe.db, "commit"):
-                    frappe.db.commit()
+            db.apply_property_setter(
+                doctype=doctype,
+                fieldname=fieldname,
+                property_name="reqd",
+                value=0,
+                property_type="Check",
+            )
 
             # 3. Clear DocType cache
             if hasattr(db, "clear_doctype_cache") and callable(getattr(db, "clear_doctype_cache", None)):
@@ -600,7 +562,9 @@ def execute_rollback(
 
     except Exception:
         if progress == "inspect":
-            raise  # nothing was written: the caller answers the failed read (CE-SEC-011 shape)
+            # Nothing was written: a fixed answer, never the error (CE-SEC-011 shape, CE-SEC-016 review).
+            logger.exception("rollback inspection failed for %s", deployment_id)
+            return inspection_failed(deployment_id, start_time)
         # CE-SEC-016: the raw error stays in the log. Whatever the failed write left uncommitted is rolled back first,
         # then the hold is updated with the reason when the session can still be relied on; when it cannot, the hold
         # committed before the first write already holds the deployment.
@@ -612,7 +576,12 @@ def execute_rollback(
             try:
                 persist(deployment_id, {"outcome": _revert_hold(record, code)})
             except Exception:
+                # The UPDATE may have been sent before the failure: it is rolled back before the lock is released,
+                # and a session that cannot roll it back is discarded (CE-SEC-016 review). The hold committed before
+                # the first write still holds the deployment.
                 logger.exception("could not update the revert hold for %s", deployment_id)
+                if not settle_apply(db, failed=True):
+                    code = "session_discarded"
         return {
             "deployment_id": deployment_id,
             "status": "RECOVERY_REQUIRED",

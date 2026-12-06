@@ -67,6 +67,7 @@ from change_engine.guarded_apply.policy_enforcer import (
 
 from change_engine.guarded_apply.property_setter_engine import execute_property_setter_deployment
 from change_engine.guarded_apply.rollback_engine import AUTHORIZED_ROLLBACK_ROLES, execute_rollback
+from change_engine.guarded_apply.rollback_engine import inspection_failed as rollback_inspection_failed
 from change_engine.guarded_apply.workflow_engine import (
     WorkflowDefinition,
     WorkflowStateModel,
@@ -3135,25 +3136,14 @@ def revert_configuration_change(
             **forward_kwargs,
         )
     except Exception as exc:
-        # The audit store could not be read (or the id is unusable): "unavailable", never "not found". The engine
-        # answers every failure after its first write itself, so whatever reaches here ran before any write; any
-        # other error is answered the same way, never with its own text (CE-SEC-016). A permission refusal the caller
-        # asked to get raised (``raise_on_unauthorized``) stays raised.
-        frappe_permission_error = getattr(frappe, "PermissionError", None) if frappe else None
-        if isinstance(exc, PermissionError) or (
-                isinstance(frappe_permission_error, type) and isinstance(exc, frappe_permission_error)):
+        # The engine answers its own failures with fixed codes; whatever still reaches here is answered the same way,
+        # never with its own text (CE-SEC-016). Only the authorization refusal the caller asked to get raised
+        # (``raise_on_unauthorized`` with roles that lack rollback authority) stays raised: an operational error is
+        # never passed on because of its class (CE-SEC-016 review).
+        if forward_kwargs.get("raise_on_unauthorized") and not set(user_roles or ()) & AUTHORIZED_ROLLBACK_ROLES:
             raise
         logger.error("rollback lookup failed for %s", deployment_id, exc_info=exc)
-        return {
-            "deployment_id": deployment_id if isinstance(deployment_id, str) and "#" not in deployment_id else None,
-            "status": "REJECTED",
-            "success": False,
-            "stage": "INSPECT",
-            "disposition": "ENGINE_UNAVAILABLE",
-            "reason_code": "engine_unavailable",
-            "reason": "The deployment record could not be read; the rollback was not attempted.",
-            "execution_time_ms": round((time.perf_counter() - start_time) * 1000, 2),
-        }
+        return rollback_inspection_failed(deployment_id, start_time)
 
 
 

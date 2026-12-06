@@ -375,5 +375,185 @@ class TestDAPartialRevertIsHeld(unittest.TestCase):
         self.assertEqual(adapter.audit_journal["dep_ps"]["status"], "APPLIED")
 
 
+# ===========================================================================================
+# Review round 1 (Codex review of f41ab076): the four findings, each with a test that failed first.
+def _hold_another_deployment_on_the_target(bench):
+    """A second deployment of the same site and DocType whose revert stopped part way: the target is held."""
+    row = dict(bench.db.committed["dep_1"])
+    row.update(name="dep_2", deployment_id="dep_2", idempotency_key="key-2", status="RECOVERY_REQUIRED")
+    bench.db.committed["dep_2"] = row
+
+
+class TestEHeldTargetBlocksEveryRevert(unittest.TestCase):
+    def test_a_held_deployment_on_the_same_target_blocks_the_revert_of_another(self):
+        bench, adapter = _applied()
+        _hold_another_deployment_on_the_target(bench)
+        calls = _nth_setter(bench, 99, lambda: None)
+        before = len(bench.db.sql_log)
+        out = _revert(adapter)
+        self.assertEqual((out["status"], out["disposition"], out["reason_code"]),
+                         ("REJECTED", "TARGET_IN_RECOVERY_REQUIRED", "recovery_hold"), out)
+        self.assertEqual(calls, [], "no revert write reached the held target")
+        self.assertEqual(_writes(bench, before), [], "and no hold was written")
+        self.assertEqual(bench.db.committed["dep_1"]["status"], "APPLIED")
+        self.assertEqual(bench.db.locks, set())
+
+    def test_a_recovery_lookup_that_fails_blocks_the_revert(self):
+        bench, adapter = _applied()
+        calls = _nth_setter(bench, 99, lambda: None)
+        bench.db.fail("SELECT COUNT(*)", _DbDown(SECRET))
+        out = _revert(adapter)
+        self.assertEqual((out["status"], out["reason_code"]), ("REJECTED", "engine_unavailable"), out)
+        self.assertNotIn("SECRET", json.dumps(out))
+        self.assertEqual(calls, [])
+        self.assertEqual(bench.db.committed["dep_1"]["status"], "APPLIED")
+
+    def test_an_adapter_without_the_recovery_lookup_is_refused(self):
+        adapter = FrappeDeploymentAdapter(in_memory=True, use_shared_state=False)
+        adapter.audit_journal["dep_ps"] = _memory_record("APPLIED")
+        adapter.is_target_in_recovery_required = None
+        out = execute_rollback("dep_ps", caller_roles=ADMIN, db=adapter)
+        self.assertEqual((out["status"], out["reason_code"]), ("REJECTED", "engine_unavailable"), out)
+        self.assertEqual(adapter.audit_journal["dep_ps"]["status"], "APPLIED")
+
+
+class TestFAFailedHoldUpdateIsSettled(unittest.TestCase):
+    def _revert_with_failing_hold_update(self, on_commit_failure=None):
+        """The second revert write fails; the UPDATE of the hold that follows is sent but its commit fails."""
+        bench, adapter = _applied()
+
+        def commit_fails():
+            if on_commit_failure:
+                on_commit_failure(bench)
+            raise _DbDown(SECRET)
+
+        def second_write_fails():
+            bench.db.commit = commit_fails
+            raise _DbDown(SECRET)
+
+        _nth_setter(bench, 2, second_write_fails)
+        pending_at_release = []
+        real_release = adapter.release_advisory_lock
+
+        def release(key):
+            pending_at_release.append(bench.db.transaction_writes)
+            return real_release(key)
+
+        adapter.release_advisory_lock = release
+        return bench, _revert(adapter), pending_at_release
+
+    def test_a_hold_update_whose_commit_fails_is_rolled_back_before_the_lock_is_released(self):
+        bench, out, pending_at_release = self._revert_with_failing_hold_update()
+        self.assertEqual(out["status"], "RECOVERY_REQUIRED", out)
+        self.assertNotIn("SECRET", json.dumps(out))
+        self.assertTrue(pending_at_release)
+        self.assertEqual(set(pending_at_release), {0}, "no write is left pending when the lock is released")
+        status, outcome = _stored(bench)
+        self.assertEqual((status, outcome.get("reason_code")), ("RECOVERY_REQUIRED", "revert_in_progress"))
+
+    def test_a_hold_update_that_cannot_be_rolled_back_discards_the_session(self):
+        bench, out, _ = self._revert_with_failing_hold_update(
+            on_commit_failure=lambda b: setattr(b.db, "rollback_error", _DbDown(SECRET)))
+        self.assertEqual((out["status"], out["reason_code"]), ("RECOVERY_REQUIRED", "session_discarded"), out)
+        self.assertTrue(bench.db.closed, "a session whose rollback failed is discarded")
+        self.assertEqual(bench.db.transaction_writes, 0)
+        self.assertEqual(_stored(bench)[0], "RECOVERY_REQUIRED")
+
+
+class TestGInspectionFailuresAreStableCodes(unittest.TestCase):
+    def _assert_stable_refusal(self, out):
+        self.assertIsInstance(out, dict)
+        self.assertEqual((out["status"], out["disposition"], out["reason_code"]),
+                         ("REJECTED", "ENGINE_UNAVAILABLE", "engine_unavailable"), out)
+        self.assertNotIn("SECRET", json.dumps(out))
+
+    def test_a_first_record_read_that_raises_is_a_stable_refusal_from_the_engine(self):
+        bench, adapter = _applied()
+        adapter.get_deployment_record = lambda dep: _raise(RuntimeError(SECRET))
+        self._assert_stable_refusal(execute_rollback("dep_1", caller_roles=ADMIN, db=adapter))
+        self.assertEqual(bench.db.committed["dep_1"]["status"], "APPLIED")
+
+    def test_a_locked_record_read_that_raises_is_a_stable_refusal_from_the_engine(self):
+        bench, adapter = _applied()
+        real = adapter.get_deployment_record
+        reads = []
+
+        def second_read_raises(dep):
+            reads.append(dep)
+            return _raise(RuntimeError(SECRET)) if len(reads) == 2 else real(dep)
+
+        adapter.get_deployment_record = second_read_raises
+        self._assert_stable_refusal(execute_rollback("dep_1", caller_roles=ADMIN, db=adapter))
+        self.assertEqual(bench.db.locks, set(), "the lock is released")
+
+    def test_an_unusable_lock_wait_is_a_stable_refusal_from_the_engine(self):
+        bench, adapter = _applied()
+        self._assert_stable_refusal(execute_rollback("dep_1", caller_roles=ADMIN, db=adapter,
+                                                     lock_wait_seconds="SECRET"))
+        self.assertEqual(bench.db.committed["dep_1"]["status"], "APPLIED")
+
+    def test_an_operational_permission_error_is_answered_not_raised(self):
+        for ask_to_raise in (False, True):
+            with self.subTest(raise_on_unauthorized=ask_to_raise):
+                bench, adapter = _applied()
+                adapter.get_deployment_record = lambda dep: _raise(PermissionError(SECRET))
+                out = endpoints.revert_configuration_change(deployment_id="dep_1", adapter=adapter, user_roles=ADMIN,
+                                                            raise_on_unauthorized=ask_to_raise)
+                self._assert_stable_refusal(out)
+
+
+class TestHOnlyTheAdaptersGuardedWritesRevert(unittest.TestCase):
+    RECORDS = {
+        "property_setter": ({}, ("delete_property_setter", "apply_property_setter")),
+        "report": ({"deployment_type": "report", "property_name": None, "report_name": "rp",
+                    "outcome": {"status": "APPLIED"}}, ("set_report_disabled", "apply_report")),
+        "workflow": ({"deployment_type": "workflow", "property_name": None, "workflow_name": "wf",
+                      "outcome": {"status": "APPLIED"}}, ("set_workflow_active",)),
+        "custom_field": ({"deployment_type": None, "property_name": None, "outcome": {"status": "APPLIED"}},
+                         ("apply_property_setter",)),
+    }
+
+    def setUp(self):
+        from change_engine.guarded_apply import rollback_engine
+        self.engine = rollback_engine
+        self.real_frappe = rollback_engine.frappe
+
+    def tearDown(self):
+        self.engine.frappe = self.real_frappe
+
+    def test_an_adapter_without_the_guarded_mutator_is_refused_before_any_write(self):
+        for kind, (over, mutators) in self.RECORDS.items():
+            for missing in mutators:
+                with self.subTest(kind=kind, missing=missing):
+                    adapter = FrappeDeploymentAdapter(in_memory=True, use_shared_state=False)
+                    adapter.audit_journal["dep_ps"] = _memory_record("APPLIED", **over)
+                    adapter.property_setters[("Item", "note", "label")] = {"value": "x", "property_type": "Data"}
+                    setattr(adapter, missing, None)
+                    out = execute_rollback("dep_ps", caller_roles=ADMIN, db=adapter)
+                    self.assertEqual((out["status"], out["reason_code"]), ("REJECTED", "engine_unavailable"), out)
+                    self.assertEqual(adapter.audit_journal["dep_ps"]["status"], "APPLIED", "no hold, no outcome")
+                    self.assertIn(("Item", "note", "label"), adapter.property_setters)
+
+    def test_no_direct_frappe_write_replaces_a_missing_mutator(self):
+        sent = []
+        self.engine.frappe = SimpleNamespace(
+            db=SimpleNamespace(sql=lambda *a, **k: sent.append(("sql", a)),
+                               set_value=lambda *a, **k: sent.append(("set_value", a)),
+                               commit=lambda: sent.append(("commit",))),
+            make_property_setter=lambda *a, **k: sent.append(("make_property_setter", a or k)),
+            get_doc=lambda *a, **k: sent.append(("get_doc", a)),
+            clear_cache=lambda **k: None,
+        )
+        for kind, (over, mutators) in self.RECORDS.items():
+            with self.subTest(kind=kind):
+                adapter = FrappeDeploymentAdapter(in_memory=True, use_shared_state=False)
+                adapter.audit_journal["dep_ps"] = _memory_record("APPLIED", **over)
+                for name in mutators:
+                    setattr(adapter, name, None)
+                out = execute_rollback("dep_ps", caller_roles=ADMIN, db=adapter)
+                self.assertEqual(out["status"], "REJECTED", out)
+                self.assertEqual(sent, [], "nothing went around the adapter")
+
+
 if __name__ == "__main__":
     unittest.main()

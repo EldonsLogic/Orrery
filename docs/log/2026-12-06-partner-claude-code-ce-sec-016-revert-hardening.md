@@ -27,3 +27,10 @@ Unknown.
 
 ## Next step
 Cross-vendor security review (Codex). Then CE-SEC-021.
+
+## Review round 1 fixes (child, Claude Opus 5.5; Codex review of f41ab076)
+- Medium, target hold: the revert now reads `is_target_in_recovery_required` for the site and DocType under the same lock, before the hold; a held target, a failed lookup or a missing lookup refuses with no write.
+- Medium, hold update: when updating the hold's reason fails after the UPDATE was sent, the transaction is settled again before the lock is released; a failed rollback discards the session and answers `session_discarded`.
+- Medium, inspection errors: `execute_rollback` answers every error before its first write with the fixed `engine_unavailable` refusal (adapter build, first read, lock wait parse, locked read). The RPC re-raises only the authorization refusal asked for with `raise_on_unauthorized`, decided by the roles, never by the exception class.
+- Low, fallbacks: the revert requires the adapter's guarded mutators for its kind before the hold and no longer writes or commits through Frappe directly; the swallowed delete is gone. `frappe.clear_cache` stays (no database write).
+- Tests: 11 new tests in test_ce_sec_016_revert_hardening.py, all failing at f41ab076 (20 failures with subtests) and passing now. The 13 rollback and durability test files: 330 passed, 16 skipped, 1 failed (test_phase4_report.py:403, the same failure as on merge base 5178fa89).

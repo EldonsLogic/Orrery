@@ -350,3 +350,18 @@ def test_whole_modules_add_keeps_both_compliance_and_access_signals():
     a.pop("modules")
     d = diff(a, b)
     assert d["risk"]["touchesCompliance"] is True and d["risk"]["touchesAccess"] is True
+
+
+@pytest.mark.parametrize("path", ["modules", "modules/projects", "modules/manufacturing"])
+def test_whole_stock_or_billing_module_add_signals_compliance_and_access(path):
+    """#396 rule wins (founder decision, recommended option applied): the op is `compliance` and the run keeps both
+    signals, because the block carries role lists. The `touchesAccess == counts.access` shortcut does not apply here."""
+    b = _modules_example()
+    a = json.loads(json.dumps(b))
+    if path == "modules":
+        a.pop("modules")
+    else:
+        a["modules"].pop(path.split("/")[1])
+    d = diff(a, b)
+    assert [o["impact"] for o in d["ops"] if o["pointer"] == "/" + path] == ["compliance"]
+    assert d["risk"]["touchesCompliance"] is True and d["risk"]["touchesAccess"] is True

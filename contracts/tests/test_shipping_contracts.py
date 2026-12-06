@@ -487,3 +487,20 @@ def test_f8_current_version_is_used_and_poll_dedup_names_tenant():
     assert "0.1.0" not in json.dumps(SCHEMA) and "0.1.0" not in ADR
     assert DOC.count("0.1.0") == 1 and "- 0.1.0 (DSC-028): first draft." in DOC
     assert "their dedup key is built from tenant, connector, connection, tracking number, code and time" in DOC
+
+
+def test_shipping_contract_is_registered():
+    """#510 fix-check Low 9: the contract registry and the connectors folder list the shipping connector."""
+    reg = (C / "README.md").read_text(encoding="utf-8")
+    row = next(line for line in reg.splitlines() if "shipping-connector.md" in line)
+    assert "shipping-connector.schema.json" in row and "ADR-0090" in row and row.rstrip().endswith("| 0.2.0 |")
+    assert "contracts/shipping-connector.md" in (ROOT / "connectors" / "README.md").read_text(encoding="utf-8")
+
+
+def test_tenant_isolation_rule_6_is_not_carried_over_unchanged():
+    """#510 fix-check Low (section 1a): interface rule 6 also limits writes to tenant staging, which a booking is not."""
+    md = (C / "shipping-connector.md").read_text(encoding="utf-8")
+    sec = md.split("## 1a.", 1)[1].split("\n## ", 1)[0]
+    unchanged = sec.split("Two rules do not carry over", 1)[0] if "Two rules do not carry over" in sec else sec.split("do not carry over", 1)[0]
+    assert "rule 6" not in unchanged
+    assert "tenant isolation (rule 6)" in sec and "writes only to that tenant's staging area" in sec

@@ -452,10 +452,8 @@ def test_anchor_failure_with_a_non_exception_error_is_also_rolled_back(w, monkey
 
     real_set = w.store._anchor.set
     monkeypatch.setattr(w.store._anchor, "set", boom)
-    try:
+    with pytest.raises(Boom):  # an interrupt-class error is never turned into FLG-050
         w.admin.engage_kill(w.staff(), "tenant", "incident", tenant_id="t-a")
-    except (Boom, Exception):
-        pass
     monkeypatch.setattr(w.store._anchor, "set", real_set)
     assert not w.store.kill_state().tenants  # nothing applied
     assert w.store.verify_chain()
@@ -496,3 +494,51 @@ def test_admin_refuses_a_store_without_the_proposal_contract(w):
             return getattr(self._inner, name)
 
     assert code(lambda: type(w.admin)(w.admin.idn, w.admin.registry, NoDiscard(w.store))) == "FLG-050"
+
+
+def test_failed_anchor_write_changes_nothing_a_reader_can_see(w):
+    """Review of 498 delta (delta pipeline): the anchor is written before any state is applied, so a
+    reader during or after a failed write never sees the new flag, kill, epoch or version, and a
+    refused event leaves its once-key unburned."""
+    seen = []
+    real_set = w.store._anchor.set
+
+    def spy(length, head):
+        seen.append((w.store.kill_state().epoch, w.store.version()))  # lock-free reads, as the evaluator does
+        raise RuntimeError("anchor store unreachable")
+
+    w.store._anchor.set = spy
+    epoch0, ver0 = w.store.kill_state().epoch, w.store.version()
+    assert code(lambda: w.admin.engage_kill(w.staff(), "tenant", "incident", tenant_id="t-a")) == "FLG-050"
+    assert seen == [(epoch0, ver0)]  # nothing was applied while the anchor was being written
+    assert (w.store.kill_state().epoch, w.store.version()) == (epoch0, ver0)
+    assert not w.store.kill_state().tenants
+    w.store._anchor.set = real_set
+    assert w.store.verify_chain()
+    # the same failure on an event record with a once-key: the key is not burned, a retry writes the record
+    w.admin.engage_kill(w.staff(), "tenant", "incident", tenant_id="t-a")
+    entry = dict(at=1, staff_id="s-1", action="kill.release.refused", flag_key=None, tenant_id="t-a",
+                 user_id=None, old=True, new=True, reason="x")
+    w.store._anchor.set = spy
+    with pytest.raises(FlagError):
+        w.store.record_event(dict(entry), once_key=("s-1", "t-a", 1))
+    w.store._anchor.set = real_set
+    assert w.store.record_event(dict(entry), once_key=("s-1", "t-a", 1)) is not None
+
+
+def test_anchor_that_took_the_write_then_raised_refuses_later_changes_and_audit_reads(w):
+    """The documented limit: the anchor accepted the record and then failed, so it disagrees with the log;
+    every later change and audit read refuses (FLG-050) until staff reconcile them."""
+    real_set = w.store._anchor.set
+
+    def took_then_failed(length, head):
+        real_set(length, head)
+        raise RuntimeError("no answer")
+
+    w.store._anchor.set = took_then_failed
+    assert code(lambda: w.admin.engage_kill(w.staff(), "tenant", "incident", tenant_id="t-a")) == "FLG-050"
+    w.store._anchor.set = real_set
+    assert not w.store.kill_state().tenants  # the refused change was not applied
+    assert code(lambda: w.admin.engage_kill(w.staff(), "tenant", "incident", tenant_id="t-b")) == "FLG-050"
+    with pytest.raises(FlagError):
+        w.store.audit()

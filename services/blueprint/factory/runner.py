@@ -33,12 +33,17 @@ class Report:
     trusted_source: bool = False
     # Always true (BPL-078): a named reviewer (ADR-0034) must read every file before the component is trusted. The
     # runner never records that a review happened; `trusted_source` is only the caller's statement that it did.
-    requires_human_review: bool = True
     tests_run: bool = False
     files: int = 0
     findings: list = field(default_factory=list)
     tests: list = field(default_factory=list)
     analysis: dict | None = None
+
+    @property
+    def requires_human_review(self) -> bool:
+        # Read-only property, not a field: no constructor argument or assignment can turn it off, and the
+        # positional order of the other fields is unchanged.
+        return True
 
     @property
     def ok(self) -> bool:

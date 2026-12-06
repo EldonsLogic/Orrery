@@ -2,6 +2,8 @@ import json
 import os
 import sys
 
+import pytest
+
 from conftest import codes
 from factory import check, write_report
 from factory.__main__ import main
@@ -162,6 +164,23 @@ def test_report_always_requires_human_review(make):
         rep = check(d, **kwargs)
         assert rep.requires_human_review is True
         assert rep.as_dict()["requiresHumanReview"] is True
+
+
+def test_requires_human_review_cannot_be_set_or_shifted_into(make):
+    from factory.runner import Report
+    with pytest.raises(AttributeError):
+        Report().requires_human_review = False
+    with pytest.raises(TypeError):
+        Report(requires_human_review=False)
+    # the fifth positional argument is tests_run, as before BPL-078
+    assert Report("c", "draft", "draft", True, True).tests_run is True
+    assert Report("c", "draft", "draft", True, True).requires_human_review is True
+
+
+def test_cli_output_carries_requires_human_review(make, tmp_path):
+    out = tmp_path / "r.json"
+    main(["check", str(make()), "--out", str(out)])
+    assert json.loads(out.read_text())["requiresHumanReview"] is True
 
 
 def test_requires_human_review_even_when_nothing_is_admitted(make):

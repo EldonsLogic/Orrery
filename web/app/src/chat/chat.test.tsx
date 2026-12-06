@@ -201,6 +201,10 @@ describe('event allow-list', () => {
     expect(parseChatEvent({ ...base, target: 'SO\u202e1' })).toBeNull();
     expect(parseChatEvent({ ...base, target: 'SO\u20661' })).toBeNull();
     expect(parseChatEvent({ ...base, target: 'طلب\u200f 12' })).toMatchObject({ target: 'طلب\u200f 12' });
+    for (const c of ['\u200b', '\u200c', '\u200d', '\u2060', '\ufeff', '\u00ad', '\u2028', '\u2029']) {
+      expect(parseChatEvent({ ...base, target: `SO${c}1` })).toBeNull(); // invisible characters make look-alike targets
+    }
+    expect(parseChatEvent({ ...base, target: '  SO-1 ' })).toMatchObject({ target: 'SO-1' }); // the value shown is the value checked
     expect(parseChatEvent({ type: 'raw', data: 1 })).toBeNull();
     expect(parseChatEvent({ type: 'html', html: '<b>' })).toBeNull();
     expect(parseChatEvent({ type: 'tool_call', callId: 'c', tool: 't', risk: 'R9' })).toBeNull();

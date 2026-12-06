@@ -54,3 +54,11 @@ test('named-colour rule has no false positives on tokens, keywords or ordinary c
   assert.deepEqual(rules('const red = 1; const label = "red flag";'), []);
   assert.deepEqual(rules('.a { content: "color: red"; }').length, 1); // a literal string that still looks like a declaration is flagged: fail closed
 });
+test('the @font-face file may name families, nothing else may', () => {
+  assert.deepEqual(rules('@font-face { font-family: "Cairo"; }', 'app/src/styles/fonts.css'), []);
+  assert.deepEqual(rules('@font-face { font-family: "Cairo"; }', 'app/src/styles/other.css'), ['font-family']);
+  assert.deepEqual(rules('@font-face { color: #fff; }', 'app/src/styles/fonts.css'), ['colour-hex']);
+  assert.deepEqual(rules('@font-face { font-family: "Cairo"; }', 'marketing/src/styles/fonts.css'), ['font-family']);
+  assert.deepEqual(rules('@font-face { font-family: "Cairo"; }', 'app/src/components/styles/fonts.css'), ['font-family']);
+  assert.deepEqual(rules('@font-face { font-family: "Cairo"; }', '/repo/web/app/src/styles/fonts.css'), []);
+});

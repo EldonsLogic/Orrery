@@ -121,14 +121,34 @@ class InMemoryFlagStore:
             body.setdefault("approved_by", None)
             seal = self._sealer.seal(self._sealer.current, body)
             record = AuditRecord(seal=seal, **body)
+            old_flag, old_kill = self._flags.get(flag_key), self._kill
             if flag_state is not None:
                 self._flags[flag_key] = flag_state
             if kill is not None:
                 self._kill = dataclasses.replace(kill, epoch=self._kill.epoch + 1)
             self._audit.append(record)
-            self._anchor.set(len(self._audit), seal)
+            try:
+                self._anchor.set(len(self._audit), seal)
+            except Exception:
+                # the anchor did not take the record: undo state and append so the
+                # log and anchor still agree (else every later change is refused)
+                self._audit.pop()
+                self._kill = old_kill
+                if flag_state is not None:
+                    if old_flag is None:
+                        self._flags.pop(flag_key, None)
+                    else:
+                        self._flags[flag_key] = old_flag
+                self._check_anchor_after_failure()
             self._version += 1
             return record
+
+    def _check_anchor_after_failure(self):
+        """Called with the lock held after a failed anchor write and the undo of
+        the append. Always refuses (FLG-050); if the anchor is not back at the
+        previous head (it may have taken the write before failing) it stays
+        disagreeing with the log, so later writes refuse until staff reconcile."""
+        raise FlagError("FLG-050")
 
     def record_event(self, entry, once_key=None):
         """Append a sealed record that changes no state and does not move the
@@ -153,7 +173,11 @@ class InMemoryFlagStore:
             body.setdefault("approved_by", None)
             record = AuditRecord(seal=self._sealer.seal(self._sealer.current, body), **body)
             self._audit.append(record)
-            self._anchor.set(len(self._audit), record.seal)
+            try:
+                self._anchor.set(len(self._audit), record.seal)
+            except Exception:
+                self._audit.pop()
+                self._check_anchor_after_failure()
             if once_key is not None:
                 self._once.add(once_key)
             return record

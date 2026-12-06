@@ -409,3 +409,49 @@ def test_release_proposal_is_withdrawn_when_its_record_fails_in_an_outage(w, mon
     w.store.fail = False
     assert code(lambda: w.admin.approve(w.fresh("s-2"), seen["id"])) == "FLG-015"
     assert w.store.kill_state().tenants  # still engaged
+
+
+def test_anchor_write_failure_rolls_the_record_back_and_later_changes_still_work(w, monkeypatch):
+    """Partner review of 498 (Medium 3): the anchor write fails after the record
+    is appended. The append is undone, so the log and the anchor still agree and
+    the next kill change is not refused for good with FLG-050."""
+    real_set = w.store._anchor.set
+    calls = {"n": 0}
+
+    def flaky(length, head):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise RuntimeError("anchor store unreachable")
+        real_set(length, head)
+
+    # a state change (commit path)
+    monkeypatch.setattr(w.store._anchor, "set", flaky)
+    assert code(lambda: w.admin.engage_kill(w.staff(), "tenant", "incident", tenant_id="t-a")) == "FLG-050"
+    assert not w.store.kill_state().tenants  # nothing applied
+    assert w.store.verify_chain()
+    w.admin.engage_kill(w.staff(), "tenant", "incident", tenant_id="t-a")  # works again
+    assert w.store.kill_state().tenants and w.store.verify_chain()
+
+    # an event record (record_event path): a release proposal whose record fails
+    calls["n"] = 0
+    assert code(lambda: w.admin.propose(w.fresh("s-1"), "release_kill_tenant", "clear",
+                                        tenant_id="t-a")) == "FLG-050"
+    assert w.store.verify_chain()
+    w.admin.propose(w.fresh("s-1"), "release_kill_tenant", "clear", tenant_id="t-a")
+    assert w.store.verify_chain()
+
+
+def test_admin_refuses_a_store_without_the_proposal_contract(w):
+    """Partner review of 498 (Low, 66245caa): a store lacking `discard_proposal`
+    would leave a proposal live when its record fails. The admin refuses to
+    start with such a store."""
+    class NoDiscard:
+        def __init__(self, inner):
+            self._inner = inner
+
+        def __getattr__(self, name):
+            if name == "discard_proposal":
+                raise AttributeError(name)
+            return getattr(self._inner, name)
+
+    assert code(lambda: type(w.admin)(w.admin.idn, w.admin.registry, NoDiscard(w.store))) == "FLG-050"

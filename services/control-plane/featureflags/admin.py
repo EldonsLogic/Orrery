@@ -59,6 +59,9 @@ class FlagAdmin:
         self.restricted_role, self.staff_roles = restricted_role, staff_roles
         # optional allow-pattern for staff ids, from the identity port (compiled regex)
         self.staff_id_pattern = staff_id_pattern
+        for name in ("put_proposal", "take_proposal", "discard_proposal"):
+            if not callable(getattr(store, name, None)):
+                raise FlagError("FLG-050")  # fail closed: a proposal could stay live
         store.pin_categories({d.key: d.category for d in registry})
 
     def _now(self) -> int:

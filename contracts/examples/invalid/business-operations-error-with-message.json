@@ -1,0 +1,10 @@
+{
+  "ok": false,
+  "auditId": "aud_fixture0003",
+  "error": {
+    "code": "not_found",
+    "retryable": false,
+    "messageKey": "bo.error.not_found",
+    "message": "Reservation res_1 was not found in the engine"
+  }
+}

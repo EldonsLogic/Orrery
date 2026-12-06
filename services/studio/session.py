@@ -37,6 +37,13 @@ RISK_KEYS = ("total", "maxImpact", "touchesLedgerOrTax", "touchesCompliance", "t
 SECTIONS = ("components", "locations", "entities", "roles", "workflows", "approvals", "reports")
 
 
+def require_sandbox(environment: str, path: str) -> None:
+    """Studio grants approvals itself with synthetic ids, which is only acceptable in sandbox on synthetic data (Q-79).
+    Any other target is refused; production changes go through the human review queue (ADR-0049), never an agent (ADR-0048)."""
+    if environment != "sandbox":
+        raise StudioError(403, "STUDIO-APPROVAL-SANDBOX-ONLY", path)
+
+
 class StudioError(Exception):
     """A refusal with an HTTP status, a stable code and a JSON pointer. Extra keys go into the error object."""
 
@@ -302,6 +309,26 @@ class Session:
                 "canRollback": self.last_applied is not None and self.last_applied.get("inverse") is not None
                                and not self.last_applied["risk"].get("irreversibleSteps")}
 
+    def _require_sandbox_site(self) -> None:
+        """Ask the adapter what the bound site is, not what this module assumes: self-made approvals (Q-79) are granted
+        only on a site the adapter reports as 'sandbox'. A missing or any other class is refused (fail closed)."""
+        if self._call("site_status", {}, "/site").get("siteClass") != "sandbox":
+            raise StudioError(403, "STUDIO-APPROVAL-SANDBOX-ONLY", "/site")
+
+    def _refuse_existing_non_sandbox_site(self) -> None:
+        """Before provision_site: a site that already exists as anything but sandbox is refused first, so a first apply
+        never calls provision_site over it. Only the adapter's `tenant_not_found` (engine-adapter.md, no site record)
+        means "no site yet" and lets provisioning go on. Every other engine error (unavailable, timeout, site_not_ready)
+        and a success that carries no site class are refused: fail closed, never provision on a doubt."""
+        try:
+            site_class = self._call("site_status", {}, "/site").get("siteClass")
+        except StudioError as err:
+            if err.code == "tenant_not_found":
+                return   # no site yet
+            raise
+        if site_class != "sandbox":
+            raise StudioError(403, "STUDIO-APPROVAL-SANDBOX-ONLY", "/site")
+
     @staticmethod
     def _outcome(res: dict) -> dict:
         steps = res.get("steps", [])
@@ -325,6 +352,7 @@ class Session:
         fail_at = body.get("failAtStep")
         if fail_at is not None and (isinstance(fail_at, bool) or not isinstance(fail_at, int) or fail_at < 1):
             raise StudioError(400, "STUDIO-FIELD-TYPE", "/failAtStep")
+        require_sandbox(ENVIRONMENT, "/site")
         with self._lock:
             if self.last_applied_bp is not None and self._base_bp() is None:
                 raise StudioError(409, "STUDIO-NO-CHANGES", "/")   # nothing edited since the last apply
@@ -335,10 +363,12 @@ class Session:
             if fail_at is not None and fail_at > len(art["steps"]):
                 raise StudioError(400, "STUDIO-STEP-OUT-OF-RANGE", "/failAtStep", max=len(art["steps"]))
             if not self.provisioned:
+                self._refuse_existing_non_sandbox_site()
                 self._call("provision_site", {"idempotencyKey": tk.key(), "engineTarget": copy.deepcopy(art["engineTarget"]),
                                               "countryPack": self.blueprint["compliance"]["countryPack"]["id"],
                                               "siteClass": ENVIRONMENT, "blueprintId": art["blueprint"]["id"]}, "/site")
                 self.provisioned = True
+            self._require_sandbox_site()
             before = self._export()["exportHash"]
             preview = self._call("preview", {"artifact": art}, "/artifact")
             if preview["verdict"] == "rejected" and self.engine.kind == "plugged":
@@ -369,9 +399,11 @@ class Session:
             return out
 
     def rollback(self) -> dict:
+        require_sandbox(ENVIRONMENT, "/site")
         with self._lock:
             if self.last_applied is None:
                 raise StudioError(409, "STUDIO-ROLLBACK-NOTHING-APPLIED", "/")
+            self._require_sandbox_site()
             before = self._export()["exportHash"]
             approvals = {"rollbackApproved": tk.ulid()}
             inverse = self.last_applied.get("inverse")

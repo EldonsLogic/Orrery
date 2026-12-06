@@ -64,6 +64,8 @@ TAG_MENTION = re.compile(r"market[\s_-]*release\s*:", re.IGNORECASE)
 TAG_CHANGE_LINE = re.compile(r"^(?:- )?Market tag change:[ \t]*(.+?)[ \t]*\((ADR-\d{4})\b[^)\n]*\)[ \t]*$", re.MULTILINE)
 ADR_TAG_LINE = re.compile(r"^(?:[-*] )?Market tag:[ \t]*([A-Z][A-Z0-9]{1,5}-\d{3,4}(?:[ \t]*,[ \t]*[A-Z][A-Z0-9]{1,5}-\d{3,4})*)[ \t]*->[ \t]*"
                           r"(none|(?:SA|AE|EG|QA)(?:[ \t]*,[ \t]*(?:SA|AE|EG|QA))*)[ \t]*\.?[ \t]*$", re.MULTILINE)
+# Any raw HTML refuses the document on purpose (fail closed): that includes an escaped \<tag>, a tag in an indented code
+# block, and a tag on a line where a backslash precedes a backtick (CommonMark may read that backtick as text).
 HTML_TAG = re.compile(r"<(?:/?[A-Za-z][A-Za-z0-9:-]*(?=[\s/>]|$)|[?!])")  # any element, closing tag, PI or CDATA opener
 INLINE_CODE = re.compile(r"(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)")  # one line only: an unmatched backtick hides nothing
 STATUS_LINE = re.compile(r"^[ \t>*_-]*\**Status\**[ \t]*:\**[ \t]*(.*)$", re.MULTILINE | re.IGNORECASE)
@@ -71,7 +73,7 @@ STATUS_LINE = re.compile(r"^[ \t>*_-]*\**Status\**[ \t]*:\**[ \t]*(.*)$", re.MUL
 def _has_html(live):
     """True when live text (fences and comments already removed) holds any HTML tag outside inline code spans.
     Fail closed: any element could be a hidden or preformatted wrapper around evidence."""
-    return bool(HTML_TAG.search("\n".join(INLINE_CODE.sub("", ln) for ln in live.split("\n"))))
+    return bool(HTML_TAG.search("\n".join((ln if "\\`" in ln else INLINE_CODE.sub("", ln)) for ln in live.split("\n"))))
 
 
 RAW_HTML_PROBLEM = "raw HTML block not allowed in a tag record"
@@ -295,13 +297,14 @@ def tag_change_problems(changes, log_texts, decisions=DECISIONS):
             continue
         for ids, adr in found:
             cited.append(({x.strip() for x in ids.split(",")},
-                          [t for n, t in sorted(adrs.items()) if Path(n).name.startswith(f"{adr}-") and n.endswith(".md")]))
+                          [(n, t) for n, t in sorted(adrs.items()) if Path(n).name.startswith(f"{adr}-") and n.endswith(".md")]))
 
     def covered(i, b):
         # the citation must resolve to exactly one readable ADR file: two files under one number, or one that cannot
         # be read, is not a clear record (review of #530 at d0c74440, Medium 1)
-        return any(i in ids and len(texts) == 1 and texts[0] is not None and _status_accepted(texts[0])
-                   and not _has_html(_live_text(texts[0])) and _adr_covers(texts[0], i, b)
+        return any(i in ids and len(texts) == 1 and "/" not in texts[0][0]  # subfolder ADRs count for uniqueness only
+                   and texts[0][1] is not None and _status_accepted(texts[0][1])
+                   and not _has_html(_live_text(texts[0][1])) and _adr_covers(texts[0][1], i, b)
                    for ids, texts in cited)
     return extra + [f"plan row {i} market-release tag changed ({','.join(sorted(a)) or 'none'} -> "
             f"{','.join(sorted(b)) or 'none'}) or its row changed under a kept tag, without a 'Market tag change: {i} "

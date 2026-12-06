@@ -786,3 +786,23 @@ def test_html_named_in_inline_code_or_a_fence_does_not_refuse_a_valid_record(tmp
     # a real wrapper next to the inline-code mention still refuses
     assert p.tag_change_problems(_ch(), [prose + "<details>\n" + LOGLINE + "</details>\n"], dec)
     assert p.tag_change_problems(_ch(), [LOGLINE], _dec(tmp_path / "c", "`<b>` x\n<details>\nMarket tag: CMP-004 -> SA\n</details>"))
+
+
+def test_an_escaped_backtick_does_not_open_a_code_span(tmp_path):
+    dec = _dec(tmp_path, "Market tag: CMP-004 -> SA")
+    for line in ("\\`<details>\\` x\n", "a \\`<details> b`\n", "\\\\\\`<details>\\` x\n"):
+        assert p.tag_change_problems(_ch(), [line + LOGLINE], dec), line
+    assert p.tag_change_problems(_ch(), [LOGLINE], _dec(tmp_path / "b", "\\`<div hidden>\\`\nMarket tag: CMP-004 -> SA"))
+    # an unescaped span still passes
+    assert p.tag_change_problems(_ch(), ["`<details>` x\n" + LOGLINE], dec) == []
+
+
+def test_an_adr_in_a_subfolder_counts_for_uniqueness_but_never_satisfies_a_citation(tmp_path):
+    only_sub = {"sub/ADR-0003-a.md": GOOD_ADR}
+    assert p.tag_change_problems(_ch(), [LOGLINE], only_sub)
+    assert p.tag_change_problems(_ch(), [LOGLINE], {"ADR-0003-a.md": GOOD_ADR}) == []
+    assert p.tag_change_problems(_ch(), [LOGLINE], {"ADR-0003-a.md": GOOD_ADR, "sub/ADR-0003-b.md": GOOD_ADR})
+    dec = tmp_path / "d"
+    (dec / "sub").mkdir(parents=True)
+    (dec / "sub" / "ADR-0003-a.md").write_text(GOOD_ADR)
+    assert p.tag_change_problems(_ch(), [LOGLINE], dec)

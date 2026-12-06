@@ -28,8 +28,8 @@ const mac = (secret, signed) => createHmac('sha256', secret).update(signed).dige
 
 export function signToken(keys, { purpose, ref, ttlSeconds, now = () => Date.now() }) {
   assertKeys(keys);
+  if (typeof purpose !== 'string' || !Object.hasOwn(PURPOSES, purpose)) throw new Error('unknown purpose'); // not constructor, __proto__, toString
   const rule = PURPOSES[purpose];
-  if (!rule) throw new Error('unknown purpose');
   if (!REF.test(ref)) throw new Error('bad ref');
   if (!Number.isInteger(ttlSeconds) || ttlSeconds <= 0 || ttlSeconds > rule.maxTtlSeconds) throw new Error('bad ttl');
   const iat = Math.floor(now() / 1000);
@@ -43,18 +43,21 @@ export function verifyToken(keys, token, expectedPurpose, now = () => Date.now()
   const bad = { ok: false, reason: 'invalid' };
   assertKeys(keys); // a misconfigured deployment throws (the handler answers 503); it is not "invalid link"
   try {
-    if (typeof token !== 'string' || token.length > 512 || !PURPOSES[expectedPurpose]) return bad;
+    if (typeof token !== 'string' || token.length > 512 || !Object.hasOwn(PURPOSES, expectedPurpose)) return bad;
     const parts = token.split('.');
     if (parts.length !== 5 || parts[0] !== 'v1') return bad;
     const [, kid, purpose, payload, sig] = parts;
     const secret = Object.hasOwn(keys.secrets, kid) ? keys.secrets[kid] : undefined;
     if (typeof secret !== 'string' || secret.length < 32) return bad;
     const want = mac(secret, `v1.${kid}.${purpose}.${payload}`);
-    const got = Buffer.from(sig, 'base64url');
-    if (got.length !== want.length || !timingSafeEqual(got, want)) return bad;
+    // Compare the text form: base64url decoding is lenient (spare final bits), so comparing decoded bytes would let
+    // several different strings verify for one token. One token, one string (never key anything on it anyway, see README).
+    const got = Buffer.from(sig, 'utf8');
+    const wantText = Buffer.from(b64(want), 'utf8');
+    if (got.length !== wantText.length || !timingSafeEqual(got, wantText)) return bad;
     if (purpose !== expectedPurpose) return bad; // a pay link never works as an unsubscribe link
     const p = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'));
-    if (typeof p.n !== 'string' || !/^[A-Za-z0-9_-]{12}$/.test(p.n) || !REF.test(p.r) || !Number.isInteger(p.i) || !Number.isInteger(p.e)) return bad;
+    if (typeof p.n !== 'string' || !/^[A-Za-z0-9_-]{12}$/.test(p.n) || typeof p.r !== 'string' || !REF.test(p.r) || !Number.isInteger(p.i) || !Number.isInteger(p.e)) return bad;
     if (p.e - p.i > PURPOSES[purpose].maxTtlSeconds || p.e <= p.i) return bad;
     const t = Math.floor(now() / 1000);
     if (p.i > t + CLOCK_SKEW) return bad;

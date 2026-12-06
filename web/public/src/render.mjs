@@ -38,7 +38,7 @@ export function confirmPage(locale, kind, path, doc = null) {
 }
 
 export function donePage(locale, kind, path) {
-  const body = `<h1>${esc(t(locale, `${kind}.title`))}</h1>\n<p>${esc(t(locale, `${kind}.done`))}</p>`;
+  const body = `<h1>${esc(t(locale, `${kind}.title`))}</h1>\n<p role="status">${esc(t(locale, `${kind}.done`))}</p>`;
   return shell(locale, t(locale, `${kind}.title`), body, { path, tone: 'ok' });
 }
 
@@ -49,6 +49,6 @@ export function storePage(locale, path) {
 
 /** errorKey is a key under errors.* so the message names the problem and the fix in plain words. */
 export function errorPage(locale, errorKey, path) {
-  const body = `<h1>${esc(t(locale, 'brand'))}</h1>\n<p>${esc(t(locale, `errors.${errorKey}`))}</p>`;
+  const body = `<h1>${esc(t(locale, 'brand'))}</h1>\n<p role="alert">${esc(t(locale, `errors.${errorKey}`))}</p>`;
   return shell(locale, t(locale, 'brand'), body, { path, tone: 'error' });
 }

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { createHmac } from 'node:crypto';
 import { PURPOSES, signToken, verifyToken } from './tokens.mjs';
 
 const K1 = 'a'.repeat(40);
@@ -74,4 +75,28 @@ test('unsubscribe links outlive 90 days (a year-old opt-out link still verifies)
   assert.equal(verifyToken(keys, u, 'unsubscribe', clock(T0 + 400 * 24 * 3600 * 1000)).ok, true);
   assert.equal(PURPOSES.pay.maxTtlSeconds, 14 * 24 * 3600);
   assert.equal(PURPOSES.accept.maxTtlSeconds, 14 * 24 * 3600);
+});
+
+test('purposes must be registered: prototype names are refused when signing and verifying', () => {
+  for (const purpose of ['constructor', '__proto__', 'toString', 'hasOwnProperty']) {
+    assert.throws(() => signToken(keys, { purpose, ref: 'inv_synth_0001', ttlSeconds: 60 }), /unknown purpose/);
+    assert.equal(verifyToken(keys, mk(), purpose).ok, false);
+  }
+});
+
+test('a token string is canonical: altering the last signature character never verifies', () => {
+  const tk = mk();
+  assert.equal(verifyToken(keys, tk, 'pay', clock(T0)).ok, true);
+  const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
+  for (const c of alphabet) {
+    const variant = tk.slice(0, -1) + c;
+    assert.equal(verifyToken(keys, variant, 'pay', clock(T0)).ok, variant === tk, variant);
+  }
+});
+
+test('a payload whose ref is not a string is refused even if correctly signed (no coercion)', () => {
+  const payload = Buffer.from(JSON.stringify({ r: 12345678, i: T0 / 1000, e: T0 / 1000 + 60, n: 'AAAAAAAAAAAA' })).toString('base64url');
+  const signed = `v1.k1.pay.${payload}`;
+  const tk = `${signed}.${createHmac('sha256', K1).update(signed).digest('base64url')}`;
+  assert.deepEqual(verifyToken(keys, tk, 'pay', clock(T0)), { ok: false, reason: 'invalid' });
 });

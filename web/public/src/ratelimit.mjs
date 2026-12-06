@@ -1,12 +1,12 @@
 // Fixed-window rate limiter with an injectable store and clock.
-// The default store is per-instance memory: it slows abuse on one instance only. A shared store
-// (one counter across instances) is a deployment need, listed in README "Needs before go-live".
+// The default store is per-instance memory: it slows abuse on one instance only. Before real links are sent the limit is
+// met by a platform WAF rate rule or a shared store (README "Needs before go-live"). Stores may be async: check() awaits them.
 export const LIMITS = Object.freeze({
   pay: { limit: 20, windowSeconds: 60 },
   unsubscribe: { limit: 20, windowSeconds: 60 },
   accept: { limit: 20, windowSeconds: 60 },
   store: { limit: 120, windowSeconds: 60 },
-  invalid: { limit: 10, windowSeconds: 60 }, // failed token checks per client, to slow guessing
+  invalid: { limit: 10, windowSeconds: 60 }, // failed token checks per client; once full, pay and accept refuse before verifying
 });
 
 const MAX_ENTRIES = 10000;
@@ -30,18 +30,29 @@ export function memoryStore(maxEntries = MAX_ENTRIES) {
       m.set(k, n);
       return n;
     },
+    get(key, windowId) { return m.get(`${key}|${windowId}`) ?? 0; },
     size: () => m.size,
   };
 }
 
-/** Returns { allowed, retryAfter } and counts the hit. */
-export function check(store, bucket, clientId, now = () => Date.now()) {
+/** Returns { allowed, retryAfter } and counts the hit. Async so a network store can be injected without changing callers. */
+export async function check(store, bucket, clientId, now = () => Date.now()) {
   const rule = LIMITS[bucket];
   if (!rule) throw new Error('unknown bucket');
   const sec = Math.floor(now() / 1000);
   const windowId = Math.floor(sec / rule.windowSeconds);
-  const n = store.hit(`${bucket}|${clientId}`, windowId);
+  const n = await store.hit(`${bucket}|${clientId}`, windowId);
   return { allowed: n <= rule.limit, retryAfter: (windowId + 1) * rule.windowSeconds - sec };
+}
+
+/** Like check() but counts nothing: is this client already over the bucket's limit? Needs store.get (the memory store has it). */
+export async function isFull(store, bucket, clientId, now = () => Date.now()) {
+  const rule = LIMITS[bucket];
+  if (!rule) throw new Error('unknown bucket');
+  const sec = Math.floor(now() / 1000);
+  const windowId = Math.floor(sec / rule.windowSeconds);
+  const n = await store.get(`${bucket}|${clientId}`, windowId);
+  return n >= rule.limit ? { full: true, retryAfter: (windowId + 1) * rule.windowSeconds - sec } : { full: false };
 }
 
 /** IPv6 clients are keyed on their /64 (one subscriber or attacker holds a whole /64, so exact addresses are free to rotate).
@@ -65,7 +76,7 @@ export function normaliseIp(raw) {
 }
 
 /** Client id from the header the platform sets itself (Vercel overwrites x-vercel-forwarded-for; a caller cannot choose it).
- * x-forwarded-for is not trusted. Unknown clients share one strict bucket. */
+ * x-forwarded-for is not trusted. Unknown clients share one strict bucket (no higher limit: on the real host the header is always present, so a missing one is a misdeployment, and the handler logs it). */
 export function clientId(request) {
   const first = (request.headers.get('x-vercel-forwarded-for') ?? '').split(',')[0].trim();
   return normaliseIp(first) ?? 'unknown';

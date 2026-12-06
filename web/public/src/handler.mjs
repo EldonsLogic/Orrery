@@ -2,7 +2,7 @@
 // Routes: /pay/:token, /unsubscribe/:token, /accept/:token (GET shows a confirm page, POST acts), /store/:slug.
 // Everything that touches tenant data goes through `port`; without a port every route fails closed (503).
 import { Buffer } from 'node:buffer';
-import { check, clientId, memoryStore } from './ratelimit.mjs';
+import { check, clientId, isFull, memoryStore } from './ratelimit.mjs';
 import { pickLocale } from './i18n.mjs';
 import { confirmPage, donePage, errorPage, storePage } from './render.mjs';
 import { verifyToken } from './tokens.mjs';
@@ -44,25 +44,35 @@ async function readLimited(request, max) {
 const TOKEN_ROUTE = /^\/(pay|unsubscribe|accept)\/([A-Za-z0-9_.-]{1,512})\/?$/;
 const STORE_ROUTE = /^\/store\/([a-z0-9-]{1,48})\/?$/;
 
-/** Only https URLs on an allow-listed payment host (deps.payHosts); an empty list refuses every redirect. */
-function payHostAllowed(u, hosts = []) {
-  try { const x = new URL(u); return x.protocol === 'https:' && !x.username && hosts.includes(x.hostname); } catch { return false; }
+/** Only https URLs on an allow-listed payment host, default port only (deps.payHosts); an empty list refuses every redirect.
+ * Returns the parsed URL's href, so the string that was checked is the string sent in Location; null if refused. */
+function payRedirectTarget(u, hosts = []) {
+  try {
+    const x = new URL(u);
+    return x.protocol === 'https:' && !x.username && !x.password && x.port === '' && hosts.includes(x.hostname) ? x.href : null;
+  } catch { return null; }
 }
 
 const html = (status, body, extra = {}) => new Response(body, { status, headers: { ...SECURITY, ...extra } });
 
 /**
- * deps: { keys, port, payHosts: string[], store?, now? }
+ * deps: { keys, port, payHosts: string[], store?, now?, logger?, production? }
  * port (supplied by the gateway adapter, never by this package):
  *   payStart(ref, nonce)    -> { status: 'ok', redirectUrl } | { status: 'used' | 'unknown' }
- *   unsubscribe(ref, nonce) -> { status: 'ok' | 'used' | 'unknown' }   ('used' is shown as done: unsubscribing is idempotent)
+ *       Must be idempotent until the invoice is paid (same or a fresh provider session for a repeat call, so Back or a double
+ *       click does not lock the payer out); 'used' only when the invoice is already paid or a payment is in progress.
+ *   unsubscribe(ref, nonce) -> { status: 'ok' | 'used' | 'unknown' }   ('used' and 'unknown' are both shown as done: a person who opts out is
+ *       never told it failed; the port must log or alert on 'unknown', or a routing bug would say 'unsubscribed' when it is not)
  *   acceptDocument(ref)     -> { title, version } | null   (the document this link asks the person to accept, shown on the page)
  *   accept(ref, nonce, { at, docVersion, locale }) -> { status: 'ok' | 'used' | 'unknown' | 'stale' }
  *       docVersion is the version shown on the page; the port must refuse ('stale') if it is no longer the current one.
  *   storefront(slug)        -> object | null
  */
 export function createHandler(rawDeps) {
-  const deps = { ...rawDeps, payHosts: (rawDeps.payHosts ?? []).map((h) => String(h).trim().toLowerCase()) };
+  // One validated list for both the CSP form-action and the redirect check, so they cannot disagree.
+  const deps = { ...rawDeps, payHosts: (rawDeps.payHosts ?? []).map((h) => String(h).trim().toLowerCase()).filter((h) => HOSTNAME.test(h)) };
+  const logger = deps.logger ?? console;
+  let warnedUnknown = false;
   const store = deps.store ?? memoryStore();
   const now = deps.now ?? (() => Date.now());
 
@@ -76,12 +86,19 @@ export function createHandler(rawDeps) {
     const method = request.method;
     if (method !== 'GET' && method !== 'HEAD' && method !== 'POST') return err(405, 'badRequest', { allow: 'GET, HEAD, POST' });
     const cid = clientId(request);
+    if (cid === 'unknown' && deps.production && !warnedUnknown) {
+      warnedUnknown = true; // once per instance; a missing platform header on the real host is a misdeployment (for example a proxy in front)
+      logger.warn('public pages: client address header missing; all such requests share one strict rate-limit bucket');
+    }
+    // A rate-limit store error fails closed (503), except where `failOpen` is set: a legal opt-out is never blocked by our own limiter.
+    const rl = async (failOpen, fn) => { try { return await fn(); } catch { return failOpen ? { allowed: true } : { error: true }; } };
 
     const storeMatch = STORE_ROUTE.exec(path);
     if (storeMatch) {
       if (method === 'POST') return err(405, 'badRequest', { allow: 'GET, HEAD' });
-      const rl = check(store, 'store', cid, now);
-      if (!rl.allowed) return limited(rl.retryAfter);
+      const lim = await rl(false, () => check(store, 'store', cid, now));
+      if (lim.error) return err(503, 'unavailable');
+      if (!lim.allowed) return limited(lim.retryAfter);
       if (!deps.port) return err(503, 'unavailable');
       let shop;
       try { shop = await deps.port.storefront(storeMatch[1]); } catch { return err(503, 'unavailable'); }
@@ -91,9 +108,6 @@ export function createHandler(rawDeps) {
     const m = TOKEN_ROUTE.exec(path);
     if (!m) return err(404, 'notFound');
     const [, kind, token] = m;
-
-    const rl = check(store, kind, cid, now);
-    if (!rl.allowed) return limited(rl.retryAfter);
 
     const csp = kind === 'pay' ? { 'content-security-policy': payCsp(deps.payHosts) } : {};
     const page = (status, body) => html(status, body, csp);
@@ -109,13 +123,25 @@ export function createHandler(rawDeps) {
       if (origin !== null && origin !== url.origin) return err(403, 'badRequest');
     }
 
+    // Order: (1) a client that already failed too many token checks is refused before any verifying (pay and accept only: this is what
+    // slows guessing; unsubscribe is never refused by address), (2) verify (one HMAC), (3) a failed token counts against the address,
+    // (4) a verified token is limited per ref, never per address, so shared addresses (mail scanners, carrier NAT) cannot block a person.
+    if (kind !== 'unsubscribe') {
+      const full = await rl(false, () => isFull(store, 'invalid', cid, now));
+      if (full.error) return err(503, 'unavailable');
+      if (full.full) return limited(full.retryAfter);
+    }
     let v;
     try { v = verifyToken(deps.keys, token, kind, now); } catch { return err(503, 'unavailable'); }
     if (!v.ok) {
-      const bad = check(store, 'invalid', cid, now);
+      const bad = await rl(kind === 'unsubscribe', () => check(store, 'invalid', cid, now));
+      if (bad.error) return err(503, 'unavailable');
       if (!bad.allowed) return limited(bad.retryAfter);
       return err(v.reason === 'expired' ? 410 : 400, v.reason === 'expired' ? 'expiredLink' : 'invalidLink');
     }
+    const perRef = await rl(kind === 'unsubscribe', () => check(store, kind, `ref:${v.ref}`, now));
+    if (perRef.error) return err(503, 'unavailable');
+    if (!perRef.allowed) return limited(perRef.retryAfter);
     if (!deps.port) return err(503, 'unavailable');
 
     if (method !== 'POST') {
@@ -138,14 +164,15 @@ export function createHandler(rawDeps) {
     try {
       if (kind === 'pay') {
         const r = await deps.port.payStart(v.ref, v.nonce);
-        if (r.status === 'ok' && payHostAllowed(r.redirectUrl, deps.payHosts)) {
-          return new Response(null, { status: 303, headers: { ...SECURITY, ...csp, location: r.redirectUrl } });
-        }
-        return err(r.status === 'ok' ? 503 : 400, r.status === 'ok' ? 'unavailable' : 'invalidLink');
+        const target = r.status === 'ok' ? payRedirectTarget(r.redirectUrl, deps.payHosts) : null;
+        if (target) return new Response(null, { status: 303, headers: { ...SECURITY, ...csp, location: target } });
+        if (r.status === 'ok') return err(503, 'unavailable');
+        return r.status === 'used' ? err(409, 'payUsed') : err(400, 'invalidLink');
       }
       const r = kind === 'unsubscribe' ? await deps.port.unsubscribe(v.ref, v.nonce) : await deps.port.accept(v.ref, v.nonce, { at: new Date(now()).toISOString(), docVersion, locale });
-      if (r.status === 'ok' || (kind === 'unsubscribe' && r.status === 'used')) return page(200, donePage(locale, kind, path));
+      if (r.status === 'ok' || (kind === 'unsubscribe' && (r.status === 'used' || r.status === 'unknown'))) return page(200, donePage(locale, kind, path));
       if (r.status === 'stale') return err(409, 'staleDocument');
+      if (r.status === 'used') return err(409, 'alreadyDone');
       return err(400, 'invalidLink');
     } catch {
       return err(503, 'unavailable');

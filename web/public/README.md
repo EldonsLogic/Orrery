@@ -11,7 +11,7 @@ Decision source: [ADR-0076](../../docs/decisions/ADR-0076-phase-1-module-scope.m
 - One dependency-free request handler (`src/handler.mjs`, Web `Request` in, `Response` out) served by `api/index.mjs`. Plain HTML, no scripts, no cookies.
 - Routes: `/pay/:token`, `/unsubscribe/:token`, `/accept/:token` (GET shows a confirm page and never acts; POST acts, so link scanners cannot unsubscribe or accept anyone), `/store/:slug`.
 - `src/tokens.mjs`: HMAC-signed links with expiry per purpose, key rotation, a nonce for single use. A token carries only an opaque ref. It proves we issued the link and grants nothing else.
-- `src/ratelimit.mjs`: per-route limits plus a stricter limit on failed token checks.
+- `src/ratelimit.mjs`: async, injectable limiter. A verified token is limited per ref (never per address, so shared addresses cannot block a person); failed token checks count against the address, and once an address has 10 failures a minute pay and accept refuse it before verifying (that is what slows guessing). Unsubscribe is never refused by address and fails open if the store is down.
 - Every string is in `messages/{ar,en}.json` (Arabic default, RTL). Styles use only `docs/brand/tokens` (copied by `scripts/copy-tokens.mjs`, git-ignored) and logical CSS properties.
 - Own `vercel.json`: output `static/`, rewrite to `/api/index`, noindex, Referrer-Policy same-origin (not no-referrer: that makes browsers send `Origin: null` on form POSTs).
 
@@ -26,10 +26,13 @@ node --test web/public/src/*.test.mjs
 ## Needs before go-live (ADR-0018; nothing here is created yet)
 1. A Vercel project for `web/public` (root directory `web/public`, separate from the app project).
 2. `PUBLIC_PAY_HOSTS` (comma list of payment-provider hosts the pay redirect may use; empty refuses all) and the `PUBLIC_LINK_KEYS` environment variable: JSON `{"active":"k1","secrets":{"k1":"<32+ random chars>"}}`, set in the host dashboard, never committed.
-3. A shared rate-limit store (one counter across instances, for example a managed key-value store); the in-memory default only limits one instance.
-4. The gateway port adapter (pay start, unsubscribe, accept, storefront lookup) and its tenancy review.
-5. Log redaction for `/pay/`, `/unsubscribe/` and `/accept/` paths on the host (tokens sit in the URL).
+3. Flood limit (WEB-055): a platform WAF rate rule on this project (first choice) or a shared store behind the async store interface; the in-memory default only limits one instance. Pay, accept and storefront fail closed if the store fails, unsubscribe fails open. The domain must be DNS only (not proxied), or the trusted proxy header must be configured: behind a proxy every visitor shares a few buckets (UNVERIFIED on the platform). A missing client-address header in production is logged once per instance and shares one strict bucket (no higher limit).
+4. The gateway port adapter (pay start, unsubscribe, accept, storefront lookup), its conformance tests (WEB-057) and its tenancy review.
+5. Log redaction for `/pay/`, `/unsubscribe/` and `/accept/` paths on the host (tokens sit in the URL). UNVERIFIED whether the host can redact paths in its logs and drains; if not, host log access is access to live pay and accept links for 14 days (WEB-059).
 6. The public domain and DNS for these pages.
+7. Separate signing keys per purpose (WEB-056): one key set signs all three purposes today, and ten-year unsubscribe links keep every secret loaded. Key runbook: 32 or more random bytes from a CSPRNG.
+8. A preview deploy proving (WEB-059): `/unsubscribe/x` answers 503 and a bad token 400; the function bundle has `messages/**` (`vercel.json` `includeFiles`); a browser form POST works in Chrome, Safari and Firefox; HSTS is present (UNVERIFIED); contrast in light and dark; `regions` set per the approved region policy. If the function sees an internal host or `http:`, the Origin check moves to a configured origin.
+9. Legal review of the accept page (WEB-058) before any real accept link is sent.
 
 ## Port contract additions (review round 1)
 - `acceptDocument(ref) -> { title, version } | null`: the page shows the title and version; the form posts the version back.
@@ -37,3 +40,4 @@ node --test web/public/src/*.test.mjs
 - Unsubscribe links last up to ten years; revocation (refusing a ref) is the port's job, not expiry.
 - Pay routes add the hosts in `PUBLIC_PAY_HOSTS` (exact hostnames, https) to CSP `form-action`, because Chrome applies it to the 303 target. UNVERIFIED in a real browser until a preview exists (ADR-0018).
 - Rate limit: IPv6 clients are keyed on their /64; a full store evicts the oldest entries instead of refusing new clients.
+- Review round 2 (line-by-line): `payStart` must be idempotent until the invoice is paid (a repeat call returns the same or a fresh provider session); `used` means already paid or in progress and the page says so plainly, never "not valid". Unsubscribe `unknown` shows the done page, so the port must log or alert on it. The redirect sends the parsed URL, https only, default port only, exact allow-listed host. Never key single use, dedupe or log matching on the token string; key on (ref, nonce).

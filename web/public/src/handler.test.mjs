@@ -44,7 +44,7 @@ test('pay: POST redirects 303 only to an allow-listed https host', async () => {
   const r = await post(mkHandler(), `/pay/${tok('pay')}`);
   assert.equal(r.status, 303);
   assert.equal(r.headers.get('location'), 'https://pay.example.test/checkout/abc');
-  for (const redirectUrl of ['javascript:alert(1)', 'https://evil.test/x', 'https://pay.example.test@evil.test/x']) {
+  for (const redirectUrl of ['javascript:alert(1)', 'https://evil.test/x', 'https://pay.example.test@evil.test/x', 'https://pay.example.test:8443/x', 'https://u:p@pay.example.test/x', 'http://pay.example.test/x']) {
     const h = mkHandler({ port: { ...port, payStart: async () => ({ status: 'ok', redirectUrl }) } });
     assert.equal((await post(h, `/pay/${tok('pay')}`)).status, 503);
   }
@@ -72,12 +72,38 @@ test('fails closed: no keys, no port or a port error gives 503 without leaking d
   assert.doesNotMatch(await r.text(), /db down/);
 });
 
-test('used refs: pay and accept refuse, unsubscribe stays idempotent', async () => {
+test('used refs: pay and accept answer plainly (never "not valid"), unsubscribe stays idempotent, unknown unsubscribe shows done', async () => {
   const used = { ...port, payStart: async () => ({ status: 'used' }), accept: async () => ({ status: 'used' }), unsubscribe: async () => ({ status: 'used' }) };
   const h = mkHandler({ port: used });
-  assert.equal((await post(h, `/pay/${tok('pay')}`)).status, 400);
-  assert.equal((await post(h, `/accept/${tok('accept')}`, form('v=v7'))).status, 400);
+  const pay = await post(h, `/pay/${tok('pay')}?lang=en`);
+  assert.equal(pay.status, 409);
+  const payText = await pay.text();
+  assert.match(payText, /already started or completed/);
+  assert.doesNotMatch(payText, /not valid/);
+  const acc = await post(h, `/accept/${tok('accept')}?lang=en`, form('v=v7'));
+  assert.equal(acc.status, 409);
+  assert.match(await acc.text(), /already used and your answer is recorded/);
   assert.equal((await post(h, `/unsubscribe/${tok('unsubscribe')}`)).status, 200);
+  const unknown = mkHandler({ port: { ...port, unsubscribe: async () => ({ status: 'unknown' }) } });
+  assert.equal((await post(unknown, `/unsubscribe/${tok('unsubscribe')}`)).status, 200);
+});
+
+test('pay redirect sends the parsed URL; a repeat POST works again when the port is idempotent', async () => {
+  const h = mkHandler({ port: { ...port, payStart: async () => ({ status: 'ok', redirectUrl: 'HTTPS://PAY.example.test:443/a b' }) } });
+  const t = tok('pay');
+  for (let i = 0; i < 2; i++) {
+    const r = await post(h, `/pay/${t}`);
+    assert.equal(r.status, 303);
+    assert.equal(r.headers.get('location'), 'https://pay.example.test/a%20b');
+  }
+});
+
+test('a host that fails the hostname check is neither in the CSP nor redirectable', async () => {
+  const bad = "evil.test; script-src *";
+  const h = mkHandler({ payHosts: ['pay.example.test', bad], port: { ...port, payStart: async () => ({ status: 'ok', redirectUrl: 'https://evil.test/x' }) } });
+  const r = await get(h, `/pay/${tok('pay')}`);
+  assert.doesNotMatch(r.headers.get('content-security-policy'), /evil|script-src \*/);
+  assert.equal((await post(h, `/pay/${tok('pay')}`)).status, 503);
 });
 
 test('cross-site POST is refused (Origin or Sec-Fetch-Site); other methods are 405', async () => {
@@ -88,7 +114,7 @@ test('cross-site POST is refused (Origin or Sec-Fetch-Site); other methods are 4
   assert.equal((await get(h, '/pay/x', { method: 'DELETE' })).status, 405);
 });
 
-test('rate limit: 429 with Retry-After after the limit, per client', async () => {
+test('rate limit: a verified token is limited per ref, not per address', async () => {
   const h = mkHandler();
   const t = tok('pay');
   const hdr = { headers: { 'x-vercel-forwarded-for': '198.51.100.7' } };
@@ -96,15 +122,70 @@ test('rate limit: 429 with Retry-After after the limit, per client', async () =>
   const r = await get(h, `/pay/${t}`, hdr);
   assert.equal(r.status, 429);
   assert.ok(Number(r.headers.get('retry-after')) > 0);
-  assert.equal((await get(h, `/pay/${t}`, { headers: { 'x-vercel-forwarded-for': '198.51.100.8' } })).status, 200);
+  // same ref from another address is still limited; another ref from the limited address is not
+  assert.equal((await get(h, `/pay/${t}`, { headers: { 'x-vercel-forwarded-for': '198.51.100.8' } })).status, 429);
+  const other = signToken(keys, { purpose: 'pay', ref: 'ref_synth_0002', ttlSeconds: 3600, now });
+  assert.equal((await get(h, `/pay/${other}`, hdr)).status, 200);
 });
 
-test('guessing tokens trips the invalid-token limit', async () => {
+test('a shared address full of failed guesses never blocks an unsubscribe, and many people behind one address are not limited together', async () => {
+  const h = mkHandler();
+  const hdr = { headers: { 'x-vercel-forwarded-for': '198.51.100.20' } };
+  for (let i = 0; i < LIMITS.invalid.limit + 5; i++) await get(h, `/unsubscribe/bad${i}`, hdr);
+  assert.equal((await post(h, `/unsubscribe/${tok('unsubscribe')}`, hdr)).status, 200);
+  for (let i = 0; i < LIMITS.unsubscribe.limit + 5; i++) {
+    const u = signToken(keys, { purpose: 'unsubscribe', ref: `ref_synth_u${String(i).padStart(4, '0')}`, ttlSeconds: 3600, now });
+    assert.equal((await post(h, `/unsubscribe/${u}`, hdr)).status, 200);
+  }
+});
+
+test('one holder of one unsubscribe token is bounded per ref', async () => {
+  let n = 0;
+  const h = mkHandler({ port: { ...port, unsubscribe: async () => { n++; return { status: 'ok' }; } } });
+  const t = tok('unsubscribe');
+  let last;
+  for (let i = 0; i < LIMITS.unsubscribe.limit + 3; i++) last = await post(h, `/unsubscribe/${t}`);
+  assert.equal(last.status, 429);
+  assert.equal(n, LIMITS.unsubscribe.limit);
+});
+
+test('guessing slows for real: once the invalid bucket is full, pay and accept refuse before verifying, even a correct token', async () => {
   const h = mkHandler();
   const hdr = { headers: { 'x-vercel-forwarded-for': '198.51.100.9' } };
-  let last;
-  for (let i = 0; i < LIMITS.invalid.limit + 1; i++) last = await get(h, `/pay/bad${i}`, hdr);
-  assert.equal(last.status, 429);
+  for (let i = 0; i < LIMITS.invalid.limit; i++) assert.equal((await get(h, `/pay/bad${i}`, hdr)).status, 400);
+  assert.equal((await get(h, `/pay/bad-next`, hdr)).status, 429);
+  assert.equal((await get(h, `/pay/${tok('pay')}`, hdr)).status, 429);
+  assert.equal((await get(h, `/accept/${tok('accept')}`, hdr)).status, 429);
+  // another address is unaffected
+  assert.equal((await get(h, `/pay/${tok('pay')}`, { headers: { 'x-vercel-forwarded-for': '198.51.100.10' } })).status, 200);
+});
+
+test('a failing rate-limit store: pay fails closed (503), unsubscribe fails open', async () => {
+  const broken = { hit: async () => { throw new Error('store down'); }, get: async () => { throw new Error('store down'); } };
+  const h = mkHandler({ store: broken });
+  assert.equal((await get(h, `/pay/${tok('pay')}`)).status, 503);
+  assert.equal((await post(h, `/unsubscribe/${tok('unsubscribe')}`)).status, 200);
+});
+
+test('missing client address header: logged once in production, same strict bucket, no higher limit', async () => {
+  const logs = [];
+  const h = mkHandler({ production: true, logger: { warn: (m) => logs.push(m) } });
+  for (let i = 0; i < 3; i++) await get(h, '/x');
+  assert.equal(logs.length, 1);
+  assert.doesNotMatch(logs[0], /token|198\./);
+  const quiet = [];
+  await get(mkHandler({ logger: { warn: (m) => quiet.push(m) } }), '/x');
+  assert.equal(quiet.length, 0);
+  const s = memoryStore();
+  const h2 = mkHandler({ store: s });
+  for (let i = 0; i < LIMITS.store.limit; i++) assert.equal((await get(h2, '/store/demo-shop')).status, 200);
+  assert.equal((await get(h2, '/store/demo-shop')).status, 429);
+});
+
+test('result pages announce themselves to screen readers', async () => {
+  const h = mkHandler();
+  assert.match(await (await get(h, '/pay/garbage')).text(), /<p role="alert">/);
+  assert.match(await (await post(h, `/unsubscribe/${tok('unsubscribe')}`)).text(), /<p role="status">/);
 });
 
 test('storefront shell: known slug 200, unknown 404', async () => {

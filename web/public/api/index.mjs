@@ -7,6 +7,6 @@ function keysFromEnv(env) {
   try { return JSON.parse(env.PUBLIC_LINK_KEYS ?? ''); } catch { return null; }
 }
 
-const handler = createHandler({ keys: keysFromEnv(process.env), port: null, payHosts: (process.env.PUBLIC_PAY_HOSTS ?? '').split(',').map((h) => h.trim()).filter(Boolean) });
+const handler = createHandler({ keys: keysFromEnv(process.env), port: null, production: process.env.VERCEL_ENV === 'production', payHosts: (process.env.PUBLIC_PAY_HOSTS ?? '').split(',').map((h) => h.trim()).filter(Boolean) });
 
 export default { fetch: (request) => handler(request) };

@@ -115,3 +115,10 @@ test('confirmation proof: bound to ref, nonce and revision, key rotation works, 
   assert.throws(() => signConfirmation(keys, { ref: 'x', nonce: 'AAAAAAAAAAAA', rev: 'v7' }));
   assert.throws(() => signConfirmation(keys, { ref: 'inv_synth_0001', nonce: 'AAAAAAAAAAAA', rev: '' }));
 });
+
+test('confirmation revision: control characters and over-long ids are refused, other text is kept', () => {
+  const f = (rev) => ({ ref: 'inv_synth_0001', nonce: 'AAAAAAAAAAAA', rev });
+  for (const bad of ['a\u0000b', 'a\nb', 'a\tb', 'a\u001fb', 'a\u007fb', 'x'.repeat(129)]) assert.throws(() => signConfirmation(keys, f(bad)), undefined, JSON.stringify(bad));
+  for (const ok of ['v7', 'x'.repeat(128), 'rev \u0080 ال', 'a b']) assert.doesNotThrow(() => signConfirmation(keys, f(ok)), JSON.stringify(ok));
+  assert.equal(verifyConfirmation(keys, signConfirmation(keys, f('v7')), f('v7\n')), false);
+});

@@ -72,10 +72,18 @@ export function verifyToken(keys, token, expectedPurpose, now = () => Date.now()
 // a hidden field next to the revision; POST refuses any revision whose proof does not verify, so an edited or replayed form cannot
 // record acceptance of a version nobody was shown. It is MAC-bound to (ref, nonce, revision) under a domain tag, so it is never
 // valid as a link token. Format: <kid>.<mac b64url>. `rev` is the port's immutable revision id (a new text is a new id, never an edit).
-const REV = /^[^\u0000-\u001f\u007f]{1,128}$/;
+// A string of 1 to 128 UTF-16 units with no C0 control character or DEL. Checked by code unit, not by a control-character regex.
+const revOk = (s) => {
+  if (s.length < 1 || s.length > 128) return false;
+  for (let k = 0; k < s.length; k++) {
+    const c = s.charCodeAt(k);
+    if (c <= 0x1f || c === 0x7f) return false;
+  }
+  return true;
+};
 const NONCE = /^[A-Za-z0-9_-]{12}$/;
 const confirmationInput = ({ ref, nonce, rev }) => {
-  if (typeof ref !== 'string' || !REF.test(ref) || typeof nonce !== 'string' || !NONCE.test(nonce) || typeof rev !== 'string' || !REV.test(rev)) return null;
+  if (typeof ref !== 'string' || !REF.test(ref) || typeof nonce !== 'string' || !NONCE.test(nonce) || typeof rev !== 'string' || !revOk(rev)) return null;
   return JSON.stringify(['seshna-accept-confirmation-v1', ref, nonce, rev]); // JSON array: no field can run into the next
 };
 

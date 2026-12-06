@@ -207,7 +207,7 @@ def check_quote(quote, content: dict, gap: dict, bp_id: str, now_dt) -> str:
                 or quote["inputs"]["gap_report_digest"] != quote_digest(gap):
             _bad("binding")
         if quote.get("production_eligible") is not False and blocks_production(gap):
-            _bad("production_eligible")   # never a production-ready claim over an uncovered or unanalysed item (BPL-071)
+            _bad("requote")   # a quote saved under an older rule, or a forged claim: fail closed, a new quote and a new approval are needed (BPL-071)
         if quote.get("production_eligible") is not production_eligible(gap):
             _bad("production_eligible")   # the claim is re-derived from the gap report, never trusted (go-live reads it)
         return quote_state(quote, now_dt)

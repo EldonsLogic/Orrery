@@ -6,7 +6,7 @@ import { Alert, Button, VisuallyHidden } from '../../ui';
 import { cx } from '../../ui/cx';
 import button from '../../ui/Button.module.css';
 import type { PendingApproval, PendingConfirm } from '../../chat/types';
-import { changeView } from '../../chat/labels';
+import { changeView, toolPhrase } from '../../chat/labels';
 import { fixtureData } from '../../records/fixture/rows';
 import { StatusMark } from '../marks/StatusMark';
 import { ActionLabel, SeshnaTurn } from './Messages';
@@ -22,6 +22,10 @@ export function ConfirmCard({ confirm, onAnswer, onEdit }: { confirm: PendingCon
   const tr = useTranslations('chat.risk');
   const locale = useLocale();
   const rows = confirm.changes.map((c) => changeView(fixtureData, confirm.record?.entity, c, locale, t('status')));
+  // Fail closed: when the card cannot say the action in words (an unknown verb or entity, or a tool for another entity than
+  // the record), the person could not know what Confirm does, so only Cancel is offered.
+  const phrase = toolPhrase(fixtureData, confirm.tool, locale);
+  const nameable = phrase.key !== 'generic' && (!confirm.record || confirm.tool.startsWith(`${confirm.record.entity}.`));
   // Tool id and risk class stay out of sight (data attributes for support); the card says the action and the step in words.
   return (
     <section aria-labelledby="chat-confirm-title" className={styles.proposal} data-tool={confirm.tool} data-risk={confirm.risk}>
@@ -32,7 +36,7 @@ export function ConfirmCard({ confirm, onAnswer, onEdit }: { confirm: PendingCon
       <h2 id="chat-confirm-title" className={styles.proposalTitle}>
         <ActionLabel tool={confirm.tool} record={confirm.record} />
       </h2>
-      <p className={styles.proposalIntro}>{t('intro')}</p>
+      <p className={styles.proposalIntro}>{nameable ? t('intro') : t('unknownAction')}</p>
       {confirm.changes.length ? (
         <div className={styles.diff}>
           <div className={styles.diffHead} aria-hidden="true">
@@ -61,8 +65,8 @@ export function ConfirmCard({ confirm, onAnswer, onEdit }: { confirm: PendingCon
         <p className={styles.proposalIntro}>{t('noChanges')}</p>
       )}
       <div className={styles.proposalActions}>
-        <Button onClick={() => onAnswer(true)}>{t('confirm')}</Button>
-        {onEdit ? (
+        {nameable ? <Button onClick={() => onAnswer(true)}>{t('confirm')}</Button> : null}
+        {onEdit && nameable ? (
           <Button variant="secondary" onClick={onEdit} aria-describedby="chat-confirm-edit">
             {t('edit')}
           </Button>

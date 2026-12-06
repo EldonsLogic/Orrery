@@ -1309,6 +1309,7 @@
     "confirm": {
       "title": "Proposed change",
       "intro": "Seshna drafted this change. Check it before anything is written.",
+      "unknownAction": "Seshna cannot describe this action in plain words, so it cannot be confirmed here. Cancel it and ask again.",
       "changes": "Changes",
       "change": "{field}: {before} to {after}",
       "empty": "empty",

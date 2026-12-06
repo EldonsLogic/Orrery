@@ -521,9 +521,9 @@ def unallocated_balance(net_captured, posted, draft):
 
 
 def receipt_cap(net_captured, posted, draft, pending, outstanding):
-    """A receipt may allocate the balance minus pending refund reservations, plus what its own draft already holds,
-    and never more than the links' outstanding balances."""
-    return min(outstanding, draft + max(0, unallocated_balance(net_captured, posted, draft) - pending))
+    """A receipt may allocate net captured minus posted minus pending reservations at post time (the draft's own hold is
+    not added back, so a reversal that lowers net captured lowers the cap), never more than the links' outstanding."""
+    return max(0, min(outstanding, net_captured - posted - pending))
 
 
 def test_one_balance_before_and_after_the_first_receipt():
@@ -536,7 +536,19 @@ def test_one_balance_before_and_after_the_first_receipt():
     assert receipt_cap(100, 60, 0, 40, outstanding=0) == 0     # after posting nothing is left on the links
     assert receipt_cap(100, 0, 0, 40, outstanding=100) == 60   # no draft yet: the reservation is kept back
     # a refund of the balance is capped by it, before and after
-    assert 41 > before - 0 and 40 <= before
+    assert allocation_after(100, 0, 60, post=0, refund=40)[0] == 0
+    with pytest.raises(ValueError):
+        allocation_after(100, 0, 60, refund=41)
+
+
+def test_stale_draft_cannot_post_more_than_the_payment_holds():
+    """#393 Opus Medium: capture 100, draft 60, external refund 50 leaves net captured 50; the receipt may not post 60."""
+    assert receipt_cap(100 - 50, posted=0, draft=60, pending=0, outstanding=60) == 50
+    assert receipt_cap(100 - 100, 0, 60, 0, 60) == 0                      # a full refund leaves nothing to post
+    assert receipt_cap(100 - 50, 0, 60, 30, 60) == 20                     # pending reservations still come off
+    assert receipt_cap(100 - 50, 60, 0, 0, 0) == 0                        # never negative
+    for net, draft, outstanding in [(50, 60, 60), (20, 60, 60), (0, 10, 10)]:
+        assert receipt_cap(net, 0, draft, 0, outstanding) <= net          # never more than the money held
 
 
 def allocation_after(captured, refunded, allocated, pending=0, post=0, refund=0):
@@ -591,13 +603,15 @@ def test_fingerprint_recompute_names_the_staging_service():
     assert "the staging service recomputes each fingerprint" in sec
 
 
-def mismatch_outcome(state, money_captured, money_moved=False, gateway_status=None):
+def mismatch_outcome(state, money_captured, money_moved=False, gateway_status=None, matches=1):
     """Section 5.4 reference for DSC-023: where a mismatch on a known payment goes.
 
     Before money settled on it (`created`, `authorised`, `failed`, `expired`, `cancelled`) the payment moves to
     `unallocated` when money was captured; a payment already `captured`, `refunded_partial`, `unallocated`,
     `refunded` or `voided` keeps its state and a human is alerted. With no money captured it keeps its last verified
     state, except that an `authorised` payment the gateway shows voided or expired records that verified move."""
+    if matches > 1 and (money_moved or (state == "authorised" and gateway_status in ("voided", "expired"))):
+        return (state, "held_until_one_record_is_identified")             # 5.4 Correlation: nothing applied to any of them
     if money_moved and state in ("captured", "refunded_partial", "unallocated"):
         return (state, "refund_void_or_dispute_applied_by_its_own_key")   # the money has moved: still applied (5.5, 5.6)
     if state in ("captured", "refunded_partial", "unallocated", "refunded", "voided"):
@@ -638,10 +652,20 @@ def test_a_verified_void_from_authorised_is_recorded_with_the_mismatch(gateway_s
     assert mismatch_outcome("created", False, gateway_status="voided") == ("created", "payment.reconciliation_mismatch")  # not a legal move
 
 
+def test_authorised_void_is_held_when_the_result_matches_two_payments():
+    """#393 Opus Low: one re-read matching two authorised payments voids neither."""
+    assert mismatch_outcome("authorised", False, gateway_status="voided", matches=2) == ("authorised", "held_until_one_record_is_identified")
+    assert mismatch_outcome("captured", True, money_moved=True, matches=2)[0] == "captured"
+    assert mismatch_outcome("authorised", False, gateway_status="voided", matches=1) == ("voided", "payment.reconciliation_mismatch")
+
+
 def test_authorised_void_exception_is_documented():
     md = (C / "connector-payments.md").read_text(encoding="utf-8")
     rr = md.split("### 5.4 Status re-read", 1)[1].split("\n### ", 1)[0]
     assert "an `authorised` payment voided or expired with nothing captured" in rr
+    assert "The exception does not apply when the result matches more than one payment" in rr
+    sec = md.split("## 11. Ledger posting", 1)[1].split("\n## ", 1)[0]
+    assert "never raised by what its own draft held earlier" in sec and "revalidates the open draft" in sec
 
 
 @pytest.mark.parametrize("state", ("captured", "refunded_partial", "unallocated"))
@@ -699,7 +723,7 @@ def test_a_trailing_newline_never_passes_an_id_pattern():
 def test_receipt_cap_is_net_of_pending_refund_reservations_in_the_contract():
     md = (C / "connector-payments.md").read_text(encoding="utf-8")
     sec = md.split("## 11. Ledger posting", 1)[1].split("\n## ", 1)[0]
-    assert "A receipt allocates at most this balance minus pending refund reservations" in sec
+    assert "A receipt allocates at most net captured minus posted receipts minus pending refund reservations" in sec
 
 
 def test_a_ulid_above_the_128_bit_ceiling_is_refused_everywhere():

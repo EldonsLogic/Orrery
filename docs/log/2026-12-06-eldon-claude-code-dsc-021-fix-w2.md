@@ -11,7 +11,7 @@ Fixed Sam's round-5 findings on #393: multi-match reversals held, one unallocate
 ## Files touched
 - contracts/connector-payments.md: 5.4 multi-match hold, authorised void exception; section 11 one balance (draft counts as allocated); 4.2, 5.6 wording
 - contracts/connector-payments.schema.json, services/blueprint/events/schemas/data.payment.schema.json: ULID first character 0 to 7
-- contracts/tests/test_payments_contract.py: tests first for each
+- contracts/tests/test_payments_contract.py: a test for each finding
 
 ## Decisions
 - None new; open items are listed in the PR comment.

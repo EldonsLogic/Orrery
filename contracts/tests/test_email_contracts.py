@@ -51,9 +51,9 @@ EXPECTED = {
     "event-unverified-webhook": ("const", "signatureVerified", "EML-001"),
     "marketing-bad-unsubscribe-post": ("const", "listUnsubscribePost", "EML-006"),
     "marketing-by-agent": ("const", "origin", None),
-    "marketing-http-unsubscribe": ("pattern", "listUnsubscribeHost", "EML-006"),
+    "marketing-http-unsubscribe": ("additionalProperties", "listUnsubscribeHost", None),
     "marketing-unsubscribe-token-in-request": ("additionalProperties", "listUnsubscribe", None),
-    "send-param-crlf": ("pattern", "params", "EML-009"),
+    "send-param-crlf": ("not", "params", "EML-009"),
     "send-no-template-hash": ("required", "templateHash", "EML-017"),
     "transactional-account-notice": ("enum", "noticeType", None),
     "capability-tracking-beyond-support": ("const", "opens", None),
@@ -191,7 +191,7 @@ def test_marketing_examples_carry_rfc8058_headers():
         o = load(p)
         if o["kind"] == "send_request" and o["purpose"] == "marketing":
             assert o["headers"]["listUnsubscribePost"] == "List-Unsubscribe=One-Click"
-            assert set(o["headers"]) >= {"listUnsubscribeHost"} and "listUnsubscribe" not in o["headers"]
+            assert not {"listUnsubscribe", "listUnsubscribeHost"} & set(o["headers"])
             assert o["origin"] == "human" and o["approvalId"]
 
 
@@ -215,19 +215,20 @@ def test_send_pins_the_template_revision_inside_the_payload_hash():
     assert any("EML-017" in r and "templateHash" in r for r in SCHEMA["x-validator-rules"])
 
 
-@pytest.mark.parametrize("bad", ["Ahmed\r\nBcc: x", "a\x00b", "line\u2028sep", "tab\there", "c1\x85"])
+@pytest.mark.parametrize("bad", ["Ahmed\r\nBcc: x", "a\x00b", "line\u2028sep", "tab\there", "c1\x85",
+                                 "trailing\n", "end\r", "\n"])
 def test_params_refuse_control_characters(bad):
-    """#409 Medium 6: no CR, LF or other control characters in params."""
+    """#409 Medium 6 and round-3 Low 3: no control character anywhere, a final LF included (no end anchor)."""
     obj = load(C / "examples" / "connector-email-send-transactional-invoice.json")
     obj["params"] = [bad]
-    assert any(e.validator == "pattern" for e in sub_errors(obj))
+    assert any(e.validator == "not" for e in sub_errors(obj))
 
 
 @pytest.mark.parametrize("needle", [
     "template category equals purpose",
     "party is contactRef",
     "reason, scope and addressHash equal the superseded entry",
-    "predates the contact's latest granted consent",
+    "predates the contact's own latest opt-in",
     "sendRef is a send on the same connection",
     "minted per recipient at execution",
     "never in a header",
@@ -273,3 +274,62 @@ def test_lift_is_bound_to_the_suppressed_contact():
 def test_contact_ids_use_one_prefix_and_idn_domains_are_valid():
     assert "ctc_" not in json.dumps(SCHEMA) and "ctc_" not in DOC
     assert V.is_valid(json.load(open(C / "examples" / "connector-email-domain-idn-tld.json")))
+
+
+def test_stale_revoke_exception_applies_to_every_suppression_rule():
+    """#409 round 3 Medium 1: no rule mandates suppression for a complaint or unsubscribe older than the latest grant."""
+    rules = SCHEMA["x-validator-rules"]
+    for needle in ("before the webhook is acknowledged", "those are always applied"):
+        rule = next(r for r in rules if needle in r)
+        assert "predates the contact's own latest opt-in" in rule, needle
+    item6 = DOC.split("6. **Suppression before acknowledgement.**", 1)[1].split("\n", 1)[0]
+    assert "predates the contact's own latest opt-in" in item6
+
+
+def test_unsubscribe_host_comes_from_deployment_configuration():
+    """#409 round 3 Medium 2: the request never picks where the per-recipient token is sent."""
+    headers = SCHEMA["$defs"]["sendRequest"]["properties"]["headers"]
+    assert "listUnsubscribeHost" not in headers["properties"] and headers["additionalProperties"] is False
+    assert any("deployment configuration" in r and "List-Unsubscribe" in r for r in SCHEMA["x-validator-rules"])
+    assert "deployment configuration" in DOC.split("**Unsubscribe headers", 1)[1].split("\n\n", 1)[0]
+
+
+def test_contract_says_who_enforces_the_validator_rules():
+    """#409 round 3: the rules are enforced by DSC-026's runtime validator, which is not part of this contract PR."""
+    assert "DSC-026" in SCHEMA["description"] and "no validator code" in SCHEMA["description"]
+    intro = DOC.split("## 1.", 1)[0]
+    assert "DSC-026" in intro and "no validator code" in intro
+
+
+def test_build_row_and_adr_own_the_runtime_validator_rules():
+    """#409 round 3: 'contract-only' holds only if DSC-026 is named as the owner of x-validator-rules in the ADR and plan."""
+    adr = (ROOT / "docs" / "decisions" / "ADR-0081-email-sending-connector.md").read_text(encoding="utf-8")
+    consequence = next(l for l in adr.splitlines() if l.startswith("- DSC-026"))
+    assert "x-validator-rules" in consequence
+    row = next(l for l in (ROOT / "docs" / "PLAN.md").read_text(encoding="utf-8").splitlines() if l.startswith("| DSC-026 |"))
+    assert "x-validator-rules" in row
+
+
+def test_a_tenant_recorded_grant_never_makes_a_complaint_or_unsubscribe_stale():
+    """#409 re-check Medium: staleness is judged only against the contact's own opt-in, never a tenant grant by recordedAt."""
+    texts = list(SCHEMA["x-validator-rules"]) + [DOC, open(ROOT / "docs/decisions/ADR-0081-email-sending-connector.md").read()]
+    assert not any("latest granted consent" in t for t in texts)
+    rule = next(r for r in SCHEMA["x-validator-rules"] if "before the webhook is acknowledged" in r)
+    assert "capturedBy contact" in rule and "capturedAt" in rule
+    item3 = DOC.split("3. **Age.**", 1)[1].split("\n", 1)[0]
+    assert "capturedBy contact" in item3 and "a tenant-recorded grant never makes" in item3
+
+
+@pytest.mark.parametrize("field", ("fromLocalPart", "fromDomain"))
+def test_header_bound_fields_refuse_a_trailing_newline(field):
+    """#409 re-check D2: Python re.search lets `$` match before a final LF; these two values go into the From header."""
+    obj = load(C / "examples" / "connector-email-send-transactional-invoice.json")
+    assert V.is_valid(obj)
+    obj[field] += "\n"
+    assert not V.is_valid(obj)
+
+
+def test_a_stale_complaint_or_unsubscribe_becomes_no_delivery_event():
+    """#409 re-check D3: the delivery_event schema requires suppression and revoke refs a stale event never has."""
+    item3 = DOC.split("3. **Age.**", 1)[1].split("\n", 1)[0]
+    assert "no `delivery_event`" in item3 and "audit record only" in item3

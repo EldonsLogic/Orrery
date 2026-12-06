@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useRef } from 'react';
+import { followsStream } from '../../chat/follow';
 import { useTranslations } from 'next-intl';
 import { useChat } from '../../chat/useChat';
 import { suggestionKeys } from '../../chat/suggestions';
@@ -31,9 +32,23 @@ export function ChatScreen({ port, roles }: ChatScreenProps) {
 
   // Keep the newest turn in view as it arrives: scroll the page to its end, so the last turn sits just above the docked
   // composer (instantly when the reader prefers reduced motion).
+  const pinned = useRef(true);
+  const turns = useRef(0);
+  useEffect(() => {
+    const onScroll = () => {
+      pinned.current = followsStream({ innerHeight: window.innerHeight, scrollY: window.scrollY, scrollHeight: document.documentElement.scrollHeight });
+    };
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => window.removeEventListener('scroll', onScroll);
+  }, []);
   useEffect(() => {
     if (state.messages.length === 0) return;
-    window.scrollTo?.({ top: document.documentElement.scrollHeight, behavior: reducedMotion() ? 'auto' : 'smooth' });
+    // A new turn the reader just sent re-pins; otherwise follow only while pinned (instant, so a smooth scroll in flight cannot unpin).
+    const sent = state.messages.length > turns.current && last?.role === 'user';
+    turns.current = state.messages.length;
+    if (sent) pinned.current = true;
+    if (!pinned.current) return;
+    window.scrollTo?.({ top: document.documentElement.scrollHeight, behavior: sent && !reducedMotion() ? 'smooth' : 'auto' });
   }, [state.messages.length, last?.text.length, state.confirm, state.approvals.length, state.errorCode, state.clarifyKey]);
 
   const empty = state.messages.length === 0 && !running;

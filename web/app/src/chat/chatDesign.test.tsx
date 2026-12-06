@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { NextIntlClientProvider } from 'next-intl';
 import { messages } from '../i18n';
 import { ChatScreen } from '../components/chat/ChatScreen';
+import { followsStream } from '../chat/follow';
 import { ApprovalCard, ChatError, ClarifyPrompt, ConfirmCard } from '../components/chat/Cards';
 import { Composer } from '../components/chat/Composer';
 import { ActivityList, MessageList, Thinking } from '../components/chat/Messages';
@@ -197,5 +198,28 @@ describe('customer-facing words (round 2)', () => {
     expect(out).not.toContain('<select');
     expect(sheet).toMatch(/\.field:has\(\.textarea:focus-visible\) \{[^}]*outline: var\(--focus-ring-width\) solid var\(--color-primary\);[^}]*outline-offset: calc\(var\(--border-width\) \* -1\)/);
     expect(sheet).not.toMatch(/\.field:focus-within/);
+  });
+});
+
+describe('review fixes (line-by-line)', () => {
+  const ev = (changes: unknown[]) => ({ type: 'confirm_required', confirmId: 'k', tool: 'sales_order.update', risk: 'R2', changes });
+  it('strips bidi controls from a confirmation change line and refuses an oversized value', () => {
+    const e = parseChatEvent(ev([{ label: 'Em\u202Eail', before: 'a', after: '\u202Emoc.elpmaxe@ap' }]));
+    expect(e).toMatchObject({ changes: [{ label: 'Email', before: 'a', after: 'moc.elpmaxe@ap' }] });
+    expect(parseChatEvent(ev([{ label: 'x', before: 'a', after: 'b'.repeat(501) }]))).toBeNull();
+  });
+  it('offers no Confirm for an action the card cannot name in words', () => {
+    const unknownVerb = { confirmId: 'k', tool: 'customer.delete', risk: 'R4' as const, changes: [], record: { entity: 'customer', id: 'CUST-001' } };
+    const other = { confirmId: 'k', tool: 'sales_order.update', risk: 'R2' as const, changes: [], record: { entity: 'customer', id: 'CUST-001' } };
+    for (const c of [unknownVerb, other]) {
+      const out = render('en', <ConfirmCard confirm={c} onAnswer={() => {}} onEdit={() => {}} />);
+      expect(out).not.toContain(messages.en.chat.confirm.confirm + '</button>');
+      expect(out).toContain(messages.en.chat.confirm.unknownAction);
+      expect(out).toContain(messages.en.chat.confirm.cancel + '</button>');
+    }
+  });
+  it('follows the stream only while the reader is at the end of the page', () => {
+    expect(followsStream({ innerHeight: 800, scrollY: 1200, scrollHeight: 2000 })).toBe(true);
+    expect(followsStream({ innerHeight: 800, scrollY: 400, scrollHeight: 2000 })).toBe(false);
   });
 });

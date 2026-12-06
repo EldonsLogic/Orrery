@@ -1,3 +1,4 @@
+import { plainText } from './text';
 import { MAX_SOURCES, RISKS, type ChatEvent, type RiskClass, type SourceRef, type ToolOutcome } from './types';
 
 const OUTCOMES: ReadonlyArray<ToolOutcome> = ['ok', 'denied', 'error', 'pending_approval'];
@@ -53,9 +54,10 @@ export function parseChatEvent(raw: unknown): ChatEvent | null {
       const changes = [];
       for (const c of e.changes as unknown[]) {
         const o = c as Record<string, unknown>;
-        if (typeof o !== 'object' || o === null || !str(o.label) || typeof o.before !== 'string' || typeof o.after !== 'string') return null;
+        if (typeof o !== 'object' || o === null || !str(o.label) || typeof o.before !== 'string' || typeof o.after !== 'string' || o.before.length > 500 || o.after.length > 500) return null;
+        const line = { label: plainText(o.label), before: plainText(o.before), after: plainText(o.after) };
         if (o.field !== undefined && !(typeof o.field === 'string' && ENTITY.test(o.field))) return null;
-        changes.push(o.field ? { field: o.field as string, label: o.label, before: o.before, after: o.after } : { label: o.label, before: o.before, after: o.after });
+        changes.push(o.field ? { field: o.field as string, ...line } : line);
       }
       const rec = recordOf(e.record);
       if (rec === null) return null;

@@ -33,3 +33,6 @@ Unknown.
 - Native file input text ("Choose File") follows the browser language, not the app's: style the logo input like the import drop zone (WEB-029 follow-up).
 - Branding: the setting title and the field label repeat ("Primary colour"); a visually hidden label option on TextField would remove it.
 - PLT-009 / WEB-026: serve history and child rows from the gateway (Q-682).
+
+## Review fixes (2026-12-05)
+- Record links encode the value (detailModel, RecordForm). Record numbers keep their stored hyphen; nowrap on .rowLink, .cardId (already) and .title. Branding table caption only for the "as picked" count. Non-CSV drops are refused with the unreadable message (isCsvFile). Dead class names removed. Records.module.css uses --shell-bar-offset.

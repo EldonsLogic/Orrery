@@ -29,6 +29,20 @@ function openRecord(data: RecordsData, entityId: string, caller: Caller, recordI
   return rec ? { entity, rec } : null;
 }
 
+/**
+ * The name of a linked record for display, or nothing (the record number is shown instead). Deny by default: the caller must
+ * be allowed to open the target and the name field must not be hidden for them on its `get` tool.
+ */
+export function linkedName(data: RecordsData, targetId: string, recordId: string, caller: Caller): string | undefined {
+  const get = toolFor(data.tools, targetId, 'get');
+  if (!usable(get, caller)) return undefined;
+  const target = data.entities.find((e) => e.id === targetId);
+  const nameField = target?.fields.find((x) => x.type === 'string' && x.id.endsWith('_name')) ?? target?.fields.find((x) => x.type === 'string');
+  if (!nameField || hiddenFields([get], caller).has(nameField.id)) return undefined;
+  const name = data.rows[targetId]?.find((r) => r.id === recordId)?.[nameField.id];
+  return typeof name === 'string' && name ? name : undefined;
+}
+
 export type LineColumn = { id: string; label: string; kind: CellKind; numeric: boolean };
 export type LinesModel = { id: string; title: string; columns: ReadonlyArray<LineColumn>; rows: ReadonlyArray<{ key: string; cells: ReadonlyArray<Cell> }> };
 
@@ -58,10 +72,8 @@ export function buildLines(data: RecordsData, entityId: string, caller: Caller, 
         if (kind === 'link' && s && f.target) {
           // The linked record's name only if the caller may open that entity; otherwise its number.
           const may = usable(toolFor(data.tools, f.target, 'get'), caller);
-          const target = data.entities.find((e) => e.id === f.target);
-          const nameField = target?.fields.find((x) => x.type === 'string' && x.id.endsWith('_name')) ?? target?.fields.find((x) => x.type === 'string');
-          const name = may && nameField ? data.rows[f.target]?.find((r) => r.id === s)?.[nameField.id] : undefined;
-          return { columnId: f.id, kind, text: typeof name === 'string' && name ? name : s, href: may ? `/records/${f.target}/${s}/` : undefined };
+          const name = linkedName(data, f.target, s, caller);
+          return { columnId: f.id, kind, text: name ?? s, href: may ? `/records/${f.target}/${encodeURIComponent(s)}/` : undefined };
         }
         if (f.type === 'select') return { columnId: f.id, kind, text: pick(f.options?.find((o) => o.value === s)?.labels, locale, s) };
         return { columnId: f.id, kind, text: s };

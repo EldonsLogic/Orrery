@@ -4,9 +4,6 @@ import { groupDigits } from '../../records/detailModel';
 import { StatusBadge } from './StatusBadge';
 import styles from './Records.module.css';
 
-/** Document numbers never break at their hyphen (non-breaking hyphen), in either direction. */
-export const keep = (ref: string) => ref.replace(/-/g, '‑');
-
 /** An amount: grouped figure in tabular digits, then the currency code as a muted label; one left-to-right isolate, never mirrored. */
 export function MoneyText({ money, className }: { money: Money; className?: string }) {
   return (

@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { fixtureData as D } from './fixture/rows';
 import { buildFormModel } from './formModel';
-import { buildActivity, buildLines, groupDigits, splitTotals } from './detailModel';
+import { buildActivity, buildLines, groupDigits, linkedName, splitTotals } from './detailModel';
 
 const owner = { roleIds: ['owner'] };
 const keeper = { roleIds: ['warehouse_keeper'] };
@@ -74,5 +74,35 @@ describe('buildActivity', () => {
   it('is empty for a caller who cannot open the record and for a new record', () => {
     expect(buildActivity(D, 'sales_order', nobody, 'en', 'SO-00001')).toEqual([]);
     expect(buildActivity(D, 'sales_order', owner, 'en')).toEqual([]);
+  });
+});
+
+describe('record links are encoded (WEB-029 review)', () => {
+  const odd = {
+    ...D,
+    rows: {
+      ...D.rows,
+      sales_order: D.rows.sales_order!.map((r) =>
+        r.id === 'SO-00001' ? { ...r, items: [{ item: '../x?a', qty: '1', rate: { value: '1.00', currency: 'SAR' }, amount: { value: '1.00', currency: 'SAR' } }] } : r),
+    },
+  };
+  it('puts a value with a slash or a question mark into the link path encoded', () => {
+    const [items] = buildLines(odd, 'sales_order', owner, 'en', 'SO-00001');
+    expect(items!.rows[0]!.cells[0]!.href).toBe('/records/item/..%2Fx%3Fa/');
+  });
+});
+
+describe('linkedName (a link shows the target name only when the caller may see that field)', () => {
+  const hideName = (data: typeof D, role: string) => ({
+    ...data,
+    tools: data.tools.map((t) =>
+      t.name === 'customer.get' ? { ...t, field_access: { hidden_by_role: { [role]: ['customer_name'] }, read_only_by_role: {} } } : t),
+  });
+  it('shows the name to a caller who may open the target and see the name', () => {
+    expect(linkedName(D, 'customer', 'CUST-001', owner)).toBeTruthy();
+  });
+  it('falls back to nothing (the number is shown) when the name field is hidden for the caller or the caller may not open the target', () => {
+    expect(linkedName(hideName(D, 'owner'), 'customer', 'CUST-001', owner)).toBeUndefined();
+    expect(linkedName(D, 'customer', 'CUST-001', nobody)).toBeUndefined();
   });
 });

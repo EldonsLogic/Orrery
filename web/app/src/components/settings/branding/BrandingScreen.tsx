@@ -119,10 +119,9 @@ export function BrandingEditor({ port, initial }: { port: BrandingPort; initial:
         {tr('result.summary', { pass: pairs.filter((p) => p.ok).length, total: pairs.length, theme: t(`themeName.${mode}`) })}
       </summary>
     <table className={styles.pairs}>
-      <caption className={styles.pairsCaption}>
-        {tr('result.summary', { pass: pairs.filter((p) => p.ok).length, total: pairs.length, theme: t(`themeName.${mode}`) })}
-        {rawPairsOfMode ? ' ' + tr('result.rawSummary', { pass: rawPairsOfMode.filter((p) => p.ok).length, total: rawPairsOfMode.length }) : ''}
-      </caption>
+      {rawPairsOfMode ? (
+        <caption className={styles.pairsCaption}>{tr('result.rawSummary', { pass: rawPairsOfMode.filter((p) => p.ok).length, total: rawPairsOfMode.length })}</caption>
+      ) : null}
       <thead>
         <tr>
           <th scope="col">{t('result.pair')}</th>

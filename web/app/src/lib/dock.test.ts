@@ -14,4 +14,9 @@ describe('phone dock (WEB-029)', () => {
     expect(keyboardOpen(812, 480)).toBe(true);
     expect(keyboardOpen(812, undefined)).toBe(false);
   });
+  it('does not read a pinch-zoom as the keyboard', () => {
+    expect(keyboardOpen(812, 480, 1)).toBe(true);
+    expect(keyboardOpen(812, 480, 1.005)).toBe(true);
+    expect(keyboardOpen(812, 400, 2)).toBe(false);
+  });
 });

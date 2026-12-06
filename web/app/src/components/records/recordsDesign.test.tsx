@@ -9,7 +9,7 @@ import { messages, type Locale } from '../../i18n';
 import { fixtureData as D } from '../../records/fixture/rows';
 import { ConfirmWrite } from './ConfirmWrite';
 import { ExportDialog } from './ExportDialog';
-import { ImportWizard } from './ImportWizard';
+import { ImportWizard, isCsvFile } from './ImportWizard';
 import { RecordForm } from './RecordForm';
 import { RecordList, RecordListSkeleton } from './RecordList';
 import { SettingsLayout } from '../settings/SettingsLayout';
@@ -80,7 +80,7 @@ describe('record detail', () => {
 
   it('has a header with a way back, the record number, its status and the actions', () => {
     expect(en).toContain('href="/records/sales_order/"');
-    expect(en).toMatch(/<h1[^>]*>.*SO‑00002.*<\/h1>/);
+    expect(en).toMatch(/<h1[^>]*>.*SO-00002.*<\/h1>/);
     expect(en).toContain('Pending approval');
     expect(en).toMatch(/role="group" aria-label="Record actions"/);
   });
@@ -137,5 +137,39 @@ describe('settings layout', () => {
     expect(out).toMatch(/<a[^>]*href="\/settings\/branding\/"[^>]*aria-current="page"/);
     expect(out).not.toContain('<h1');
     expect(render('ar', <SettingsLayout active="branding"><p>x</p></SettingsLayout>)).toContain('الهوية');
+  });
+});
+
+describe('review fixes: copyable ids, encoded links, drops', () => {
+  it('shows record numbers with the stored hyphen, kept on one line by the stylesheet', () => {
+    const list = render('en', <RecordList data={D} entityId="sales_order" caller={owner} />);
+    expect(list).toContain('SO-00001');
+    expect(list).not.toContain('\u2011');
+    const sheet = css('Records.module.css');
+    for (const cls of ['.rowLink', '.cardId', '.title']) {
+      const m = sheet.match(new RegExp(`(^|\\n)\\${cls}\\s*\\{[^}]*\\}`));
+      expect(m?.[0], cls).toMatch(/white-space:\s*nowrap/);
+    }
+  });
+  it('encodes a linked value in the read-only form link', () => {
+    const odd = { ...D, rows: { ...D.rows, sales_order: D.rows.sales_order!.map((r) => (r.id === 'SO-00002' ? { ...r, customer: 'a?b/c' } : r)) } };
+    const out = render('en', <RecordForm data={odd} entityId="sales_order" caller={owner} recordId="SO-00002" />);
+    expect(out).toContain('/records/customer/a%3Fb%2Fc/');
+  });
+  it('uses the shell bar offset, not the stale top bar token', () => {
+    expect(css('Records.module.css')).not.toContain('--topbar-height');
+    for (const f of ['../settings/SettingsLayout.module.css', '../settings/branding/BrandingScreen.module.css']) {
+      expect(css(f)).not.toContain('--topbar-height');
+    }
+  });
+});
+
+describe('import drop', () => {
+  it('accepts only CSV files', () => {
+    expect(isCsvFile({ name: 'rows.csv', type: '' })).toBe(true);
+    expect(isCsvFile({ name: 'rows.CSV', type: 'application/vnd.ms-excel' })).toBe(true);
+    expect(isCsvFile({ name: 'export', type: 'text/csv' })).toBe(true);
+    expect(isCsvFile({ name: 'photo.png', type: 'image/png' })).toBe(false);
+    expect(isCsvFile({ name: 'notes.txt', type: 'text/plain' })).toBe(false);
   });
 });

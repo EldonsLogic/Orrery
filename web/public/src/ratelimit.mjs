@@ -9,14 +9,19 @@ export const LIMITS = Object.freeze({
   invalid: { limit: 10, windowSeconds: 60 }, // failed token checks per client, to slow guessing
 });
 
+const MAX_ENTRIES = 10000;
+
 export function memoryStore() {
   const m = new Map();
   return {
     hit(key, windowId) {
       const k = `${key}|${windowId}`;
       const n = (m.get(k) ?? 0) + 1;
+      if (m.size >= MAX_ENTRIES && !m.has(k)) {
+        for (const old of m.keys()) if (!old.endsWith(`|${windowId}`)) m.delete(old);
+        if (m.size >= MAX_ENTRIES) return Infinity; // full inside one window: refuse rather than grow
+      }
       m.set(k, n);
-      if (m.size > 10000) for (const old of m.keys()) { if (!old.endsWith(`|${windowId}`)) m.delete(old); }
       return n;
     },
   };
@@ -32,9 +37,9 @@ export function check(store, bucket, clientId, now = () => Date.now()) {
   return { allowed: n <= rule.limit, retryAfter: (windowId + 1) * rule.windowSeconds - sec };
 }
 
-/** Client id from the platform's forwarded header; unknown clients share one strict bucket. */
+/** Client id from the header the platform sets itself (Vercel overwrites x-vercel-forwarded-for; a caller cannot choose it).
+ * x-forwarded-for is not trusted. Unknown clients share one strict bucket. */
 export function clientId(request) {
-  const xff = request.headers.get('x-forwarded-for') ?? '';
-  const first = xff.split(',')[0].trim();
+  const first = (request.headers.get('x-vercel-forwarded-for') ?? '').split(',')[0].trim();
   return /^[0-9a-fA-F:.]{3,45}$/.test(first) ? first : 'unknown';
 }

@@ -51,7 +51,7 @@ export function verifyToken(keys, token, expectedPurpose, now = () => Date.now()
     if (got.length !== want.length || !timingSafeEqual(got, want)) return bad;
     if (purpose !== expectedPurpose) return bad; // a pay link never works as an unsubscribe link
     const p = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'));
-    if (!REF.test(p.r) || !Number.isInteger(p.i) || !Number.isInteger(p.e)) return bad;
+    if (typeof p.n !== 'string' || !/^[A-Za-z0-9_-]{12}$/.test(p.n) || !REF.test(p.r) || !Number.isInteger(p.i) || !Number.isInteger(p.e)) return bad;
     if (p.e - p.i > PURPOSES[purpose].maxTtlSeconds || p.e <= p.i) return bad;
     const t = Math.floor(now() / 1000);
     if (p.i > t + CLOCK_SKEW) return bad;

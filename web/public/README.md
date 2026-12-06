@@ -16,7 +16,7 @@ Decision source: [ADR-0076](../../docs/decisions/ADR-0076-phase-1-module-scope.m
 - Own `vercel.json`: output `static/`, rewrite to `/api/index`, noindex, no-referrer.
 
 ## What it does not do
-No tenant lookup, no auth, no engine call. All of that sits behind the `port` object the gateway adapter passes in (contract in `src/handler.mjs`). Until a port and keys exist every route answers 503 (fail closed). Single-use enforcement and "which tenant owns this ref" are the port's job and need a Tier 3 review when written.
+No tenant lookup, no auth, no engine call. All of that sits behind the `port` object the gateway adapter passes in (contract in `src/handler.mjs`). Until a port and keys exist every route answers 503 (fail closed). The port contract: a second call with the same `(ref, nonce)` must return `used`; until a port enforces it, an unexpired link can be replayed. Single-use enforcement and "which tenant owns this ref" are the port's job and need a Tier 3 review when written.
 
 ## Run the tests (offline, synthetic data)
 ```
@@ -25,7 +25,8 @@ node --test web/public/src/*.test.mjs
 
 ## Needs before go-live (ADR-0018; nothing here is created yet)
 1. A Vercel project for `web/public` (root directory `web/public`, separate from the app project).
-2. The `PUBLIC_LINK_KEYS` environment variable: JSON `{"active":"k1","secrets":{"k1":"<32+ random chars>"}}`, set in the host dashboard, never committed.
+2. `PUBLIC_PAY_HOSTS` (comma list of payment-provider hosts the pay redirect may use; empty refuses all) and the `PUBLIC_LINK_KEYS` environment variable: JSON `{"active":"k1","secrets":{"k1":"<32+ random chars>"}}`, set in the host dashboard, never committed.
 3. A shared rate-limit store (one counter across instances, for example a managed key-value store); the in-memory default only limits one instance.
 4. The gateway port adapter (pay start, unsubscribe, accept, storefront lookup) and its tenancy review.
-5. The public domain and DNS for these pages.
+5. Log redaction for `/pay/`, `/unsubscribe/` and `/accept/` paths on the host (tokens sit in the URL).
+6. The public domain and DNS for these pages.

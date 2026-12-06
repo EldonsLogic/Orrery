@@ -18,10 +18,15 @@ const SECURITY = {
 const TOKEN_ROUTE = /^\/(pay|unsubscribe|accept)\/([A-Za-z0-9_.-]{1,512})\/?$/;
 const STORE_ROUTE = /^\/store\/([a-z0-9-]{1,48})\/?$/;
 
+/** Only https URLs on an allow-listed payment host (deps.payHosts); an empty list refuses every redirect. */
+function payHostAllowed(u, hosts = []) {
+  try { const x = new URL(u); return x.protocol === 'https:' && !x.username && hosts.includes(x.hostname); } catch { return false; }
+}
+
 const html = (status, body, extra = {}) => new Response(body, { status, headers: { ...SECURITY, ...extra } });
 
 /**
- * deps: { keys, port, store?, now? }
+ * deps: { keys, port, payHosts: string[], store?, now? }
  * port (supplied by the gateway adapter, never by this package):
  *   payStart(ref, nonce)    -> { status: 'ok', redirectUrl } | { status: 'used' | 'unknown' }
  *   unsubscribe(ref, nonce) -> { status: 'ok' | 'used' | 'unknown' }   ('used' is shown as done: unsubscribing is idempotent)
@@ -63,7 +68,7 @@ export function createHandler(deps) {
 
     if (method === 'POST') {
       const origin = request.headers.get('origin');
-      if (origin && origin !== url.origin) return err(403, 'badRequest');
+      if (origin ? origin !== url.origin : !['same-origin', 'none'].includes(request.headers.get('sec-fetch-site') ?? 'none')) return err(403, 'badRequest');
     }
 
     let v;
@@ -80,7 +85,7 @@ export function createHandler(deps) {
     try {
       if (kind === 'pay') {
         const r = await deps.port.payStart(v.ref, v.nonce);
-        if (r.status === 'ok' && /^https:\/\/[^\s]+$/.test(r.redirectUrl ?? '')) {
+        if (r.status === 'ok' && payHostAllowed(r.redirectUrl, deps.payHosts)) {
           return new Response(null, { status: 303, headers: { ...SECURITY, location: r.redirectUrl } });
         }
         return err(r.status === 'ok' ? 503 : 400, r.status === 'ok' ? 'unavailable' : 'invalidLink');

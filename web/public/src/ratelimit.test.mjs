@@ -17,8 +17,16 @@ test('allows up to the limit then blocks, then resets next window', () => {
 
 test('unknown bucket throws; client id ignores junk headers', () => {
   assert.throws(() => check(memoryStore(), 'nope', 'x'));
-  const r = (v) => new Request('https://x.test/', { headers: v ? { 'x-forwarded-for': v } : {} });
+  const r = (v) => new Request('https://x.test/', { headers: v ? { 'x-vercel-forwarded-for': v } : {} });
   assert.equal(clientId(r('203.0.113.9, 10.0.0.1')), '203.0.113.9');
   assert.equal(clientId(r('<script>')), 'unknown');
   assert.equal(clientId(r(null)), 'unknown');
+});
+
+test('x-forwarded-for is not trusted; the store refuses instead of growing without bound', () => {
+  assert.equal(clientId(new Request('https://x.test/', { headers: { 'x-forwarded-for': '203.0.113.9' } })), 'unknown');
+  const s = memoryStore();
+  let denied = 0;
+  for (let i = 0; i < 10050; i++) if (!check(s, 'store', `c${i}`, () => 5_000_000).allowed) denied++;
+  assert.ok(denied > 0);
 });

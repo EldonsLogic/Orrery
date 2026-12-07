@@ -905,6 +905,8 @@ def test_an_unrelated_escaped_backtick_no_longer_refuses_the_whole_line(tmp_path
     "- a\n\n    text `x\n    <div hidden>` y\n",  # an indented list line can start an HTML block
     "10. item\n    text `x\n    <div hidden>` y\n",
     "mail <a`b@x.co> <span hidden> `\n",  # an autolink takes the backtick first
+    'See [a](/u\n"`") <span hidden>\nend</span> `\n',  # a link title on the next line takes it too
+    "See [a](\n/x`y) <span hidden> `\n",  # and a link destination on the next line
 ))
 def test_a_span_that_would_cross_a_block_boundary_hides_nothing(tmp_path, prose):
     dec = _dec(tmp_path, "Market tag: CMP-004 -> SA")

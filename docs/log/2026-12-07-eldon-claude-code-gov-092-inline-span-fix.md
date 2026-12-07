@@ -13,7 +13,7 @@ Fixes Sam's latest REQUEST_CHANGES on #530 (review 6212964867 at 06514be7), the 
 - `scripts/tests/test_phase_exit_check.py`: a wrapped two-line span passes in a log and in an ADR. An unrelated escaped backtick no longer refuses the line. Five block-boundary cases still refuse. An exclusion line inside a fence or comment excludes nothing.
 
 ## Advisor review (Opus, read-only)
-- Found two bypasses in the first scanner, both fixed with tests. (1) A backtick inside a link destination or title, a reference definition or an autolink opened a span that CommonMark never forms. Now a backtick that follows an unclosed `](`, a `[x]:` definition or any `<` on its line opens nothing. (2) An indented list line can still start an HTML block. Now a span crosses lines only when no touched line is indented. The advisor also suggested refusing an `Excluded markets:` line inside an HTML wrapper in the ADR header; done. Nothing found in the #512 binding.
+- Found two bypasses in the first scanner, both fixed with tests. (1) A backtick inside a link destination or title, a reference definition or an autolink opened a span that CommonMark never forms. Now a backtick that follows an unclosed `](`, a `[x]:` definition or any `<` earlier in its paragraph opens nothing (re-check: a link title or destination can continue on the next line). (2) An indented list line can still start an HTML block. Now a span crosses lines only when no touched line is indented. The advisor also suggested refusing an `Excluded markets:` line inside an HTML wrapper in the ADR header; done. Nothing found in the #512 binding.
 
 ## Decisions
 - No new decision. The conservative paragraph rule keeps the fail-closed design that the earlier hidden-wrapper findings asked for.
@@ -23,7 +23,7 @@ Fixes Sam's latest REQUEST_CHANGES on #530 (review 6212964867 at 06514be7), the 
 - `docs/GATES.md:26`: Eldon agreed in writing on 2026-12-07. The partner's written agreement is still owed (RULES 48).
 
 ## Tests
-`scripts/tests/test_phase_exit_check.py`: 132 passed.
+`scripts/tests/test_phase_exit_check.py`: 134 passed.
 
 ## Tokens or cost
 Unknown.

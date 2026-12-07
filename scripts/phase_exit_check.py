@@ -87,7 +87,8 @@ def _plain_paragraph_lines(text, start, end):
 
 
 def _opener_may_be_taken(before):
-    """True when a backtick after `before` (its line so far, earlier spans already removed) may belong to a link
+    """True when a backtick after `before` (its paragraph so far, earlier spans already removed; a link's destination
+    or title may continue on the next line) may belong to a link
     destination or title, a link reference definition, an autolink or raw HTML, which CommonMark reads before code
     spans. Then the backtick is not taken as a span opener (fail closed)."""
     if "<" in before or re.match(r" {0,3}\[[^\]]*\]:", before):
@@ -125,8 +126,8 @@ def _strip_code_spans(text):
                 close = (k, m)
                 break
             k = m
-        line_so_far = "".join(out).rsplit("\n", 1)[-1]
-        if (close and not _opener_may_be_taken(line_so_far)
+        para_so_far = re.split(r"\n[ \t]*\n", "".join(out))[-1]
+        if (close and not _opener_may_be_taken(para_so_far)
                 and ("\n" not in text[i:close[1]] or _plain_paragraph_lines(text, i, close[1]))):
             out.append(" " + "\n" * text.count("\n", i, close[1]))
             i = close[1]

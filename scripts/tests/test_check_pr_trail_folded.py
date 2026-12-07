@@ -38,6 +38,8 @@ def test_pr_number_from_flag_or_ci_ref(monkeypatch):
     assert check_pr_trail.pr_number("7", ask_gh=False) == 7
     monkeypatch.setenv("GITHUB_REF", "refs/heads/main")
     assert check_pr_trail.pr_number(None, ask_gh=False) is None
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    assert check_pr_trail.pr_number(None) is None  # never asks gh in CI
 
 
 def _run(tmp_path, monkeypatch, plan_ids, product=True, pr=None):

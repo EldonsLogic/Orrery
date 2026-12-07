@@ -58,7 +58,7 @@ def pr_number(arg, ask_gh=True):
     m = re.match(r"^refs/pull/(\d+)/", os.environ.get("GITHUB_REF", ""))
     if m:
         return int(m.group(1))
-    if not ask_gh:
+    if not ask_gh or os.environ.get("GITHUB_ACTIONS"):  # in CI only the pull_request ref names the PR
         return None
     try:
         out = subprocess.run(["gh", "pr", "view", "--json", "number", "--jq", ".number"], cwd=ROOT,

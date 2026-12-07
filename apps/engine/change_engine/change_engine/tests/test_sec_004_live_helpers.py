@@ -162,6 +162,78 @@ class RqJobSiteScopeTests(unittest.TestCase):
         self.assertTrue(any("whitelist" in ast.unparse(d) for d in fn.decorator_list))
         self.assertIn("frappe.only_for('System Manager')", ast.unparse(fn))
 
+    def _hooks(self):
+        hooks = {}
+        for node in ast.parse((ENGINE_PKG / "hooks.py").read_text(encoding="utf-8")).body:
+            if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
+                try:
+                    hooks[node.targets[0].id] = ast.literal_eval(node.value)
+                except ValueError:
+                    pass
+        return hooks
+
+    def test_bypass_refusal_runs_after_the_guard_on_every_request(self):
+        """Round 1: the refusal is its own before_request hook, so it still runs when the SEC-004 harness drops the guard."""
+        self.assertEqual(
+            self._hooks()["before_request"],
+            ["change_engine.api.route_guard.enforce_internal_only", "change_engine.rq_job_controller.refuse_override_bypass"],
+        )
+
+    def test_single_job_load_is_overridden_and_refuses_once(self):
+        """Round 1: foreign and missing ids share one refusal, raised before any fetch for a foreign id."""
+        tree = ast.parse((ENGINE_PKG / "rq_job_controller.py").read_text(encoding="utf-8"))
+        cls = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "SiteScopedRQJob")
+        load = next(n for n in cls.body if isinstance(n, ast.FunctionDef) and n.name == "load_from_db")
+        raises = [n for n in ast.walk(load) if isinstance(n, ast.Raise)]
+        self.assertEqual([ast.unparse(r.exc) for r in raises], ["frappe.DoesNotExistError"])
+        self.assertFalse([n for n in ast.walk(load) if isinstance(n, ast.Try)], "the refusal must not be raised in an except block")
+        own = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "_own_job")
+        first = ast.unparse(own.body[1] if isinstance(own.body[0], ast.Expr) else own.body[0])
+        self.assertIn("site_job_ids", first)  # the scope check comes before Job.fetch
+
+
+class OverrideBypassTests(unittest.TestCase):
+    """SEC-021 round 1: a request may not reach the overridden upstream cleanup except through the override."""
+
+    KEY = "frappe.core.doctype.rq_job.rq_job.remove_failed_jobs"
+    OURS = "change_engine.rq_job_controller.remove_failed_jobs"
+    OVERRIDES = {KEY: OURS}
+    ALIASES = ("frappe.tests.test_background_jobs.remove_failed_jobs", "frappe.core.doctype.rq_job.test_rq_job.remove_failed_jobs")
+
+    def check(self, path, cmd=None, method=None, overrides=None):
+        return scope.bypasses_override(path, cmd, method, self.OVERRIDES if overrides is None else overrides)
+
+    def test_supported_routes_pass(self):
+        for path in (f"/api/method/{self.KEY}", f"/api/v1/method/{self.KEY}", f"/api/v2/method/{self.KEY}", f"/api/method/{self.OURS}"):
+            with self.subTest(path=path):
+                self.assertFalse(self.check(path))
+        self.assertFalse(self.check("/", cmd=self.KEY))
+        self.assertFalse(self.check("/api/method/upload_file", method=self.OURS))
+        self.assertFalse(self.check("/api/method/upload_file", method="frappe.client.get_list"))
+        self.assertFalse(self.check("/api/resource/ToDo"))
+
+    def test_upload_callbacks_naming_the_upstream_cleanup_are_refused(self):
+        for path in ("/api/method/upload_file", "/api/method/frappe.handler.upload_file", "/api/method/uploadfile",
+                     "/api/v2/method/upload_file", "/api/resource/File", "/"):
+            with self.subTest(path=path):
+                self.assertTrue(self.check(path, method=self.KEY))
+                self.assertTrue(self.check(path, method=f" {self.KEY} "))
+
+    def test_aliases_of_the_upstream_cleanup_are_refused_everywhere(self):
+        for alias in self.ALIASES:
+            with self.subTest(alias=alias):
+                self.assertTrue(self.check(f"/api/method/{alias}"))
+                self.assertTrue(self.check(f"/api/v2/method/{alias}"))
+                self.assertTrue(self.check(f"/api/method/{alias}/extra"))
+                self.assertTrue(self.check("/api/resource/ToDo", cmd=alias))
+                self.assertTrue(self.check("/api/method/upload_file", method=alias))
+        self.assertTrue(self.check("/api/v2/method/RQ Job/remove_failed_jobs"))  # narrowed: use the v1 route
+
+    def test_non_string_values_and_no_overrides_never_refuse(self):
+        self.assertFalse(self.check(None, cmd=["x"], method={"m": self.KEY}))
+        self.assertFalse(self.check(f"/api/method/{self.ALIASES[0]}", method=self.KEY, overrides={}))
+        self.assertTrue(self.check("/", method=self.KEY, overrides={self.KEY: [self.OURS]}))  # list form, as get_hooks returns
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -50,10 +50,15 @@ after_install = "change_engine.patches.erp_009_create_event_outbox.execute"
 
 # ERP-020 / ADR-0016: headless engine. Deny every HTTP request unless it is on the internal
 # allowlist (Desk, /login, website routes and unlisted API calls all get a plain 404).
-before_request = ["change_engine.api.route_guard.enforce_internal_only"]
+# SEC-021: refuse a request that would reach an overridden upstream method without its override
+# (upload callbacks and re-exported aliases skip `override_whitelisted_methods`).
+before_request = [
+    "change_engine.api.route_guard.enforce_internal_only",
+    "change_engine.rq_job_controller.refuse_override_bypass",
+]
 
-# SEC-021 / R-032: the background job list, count and failed-job cleanup match only this site's
-# exact `<site>::` job ids (upstream matched any id starting with the site name).
+# SEC-021 / R-032: the background job list, count, single read and failed-job cleanup match only this
+# site's exact `<site>::` job ids (upstream matched any id starting with the site name).
 override_doctype_class = {"RQ Job": "change_engine.rq_job_controller.SiteScopedRQJob"}
 override_whitelisted_methods = {
     "frappe.core.doctype.rq_job.rq_job.remove_failed_jobs": "change_engine.rq_job_controller.remove_failed_jobs",

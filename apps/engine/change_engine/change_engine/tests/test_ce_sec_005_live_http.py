@@ -362,6 +362,7 @@ class TestCeSec005LiveHttp(RealBenchTestCase):
         guard's blanket 404, with or without the gateway credential, even for a System Manager token."""
         job = urllib.parse.quote(f"{self._site}::sec021-{self._run_tag}", safe="")
         listing = {"doctype": "RQ Job", "filters": [["RQ Job", "status", "=", "failed"]]}
+        cleanup = "frappe.core.doctype.rq_job.rq_job.remove_failed_jobs"
         routes = [
             ("GET", "/api/resource/RQ%20Job", None),
             ("GET", f"/api/resource/RQ%20Job/{job}", None),
@@ -375,6 +376,12 @@ class TestCeSec005LiveHttp(RealBenchTestCase):
             ("POST", "/api/method/frappe.desk.reportview.get_list", listing),
             ("POST", "/api/method/frappe.desk.reportview.get_count", listing),
             ("POST", "/api/method/frappe.desk.reportview.get", listing),
+            # Round 1: the upload callbacks and re-exported aliases that skip the cleanup override.
+            ("POST", "/api/method/upload_file", {"method": cleanup}),
+            ("POST", "/api/method/uploadfile", {"method": cleanup}),
+            ("POST", "/api/v2/method/upload_file", {"method": cleanup}),
+            ("POST", "/api/method/frappe.tests.test_background_jobs.remove_failed_jobs", {}),
+            ("POST", "/api/method/frappe.core.doctype.rq_job.test_rq_job.remove_failed_jobs", {}),
         ]
         # Positive control: the same credential reaches an allowlisted route through the guard.
         status, body = self._rpc(METHOD + "get_runtime_policies", self._admin())

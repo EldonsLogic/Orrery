@@ -1047,12 +1047,46 @@ class TestSec021RqJobSiteScope(RealBenchTestCase):
                     if key != own_key:
                         self.assertNotIn(mark, text, f"{key} job leaked into {site}'s list")
 
+    def _refusal(self, job_id: str):
+        with self.assertRaises(frappe.DoesNotExistError) as caught:
+            frappe.get_doc("RQ Job", job_id)
+        exc = caught.exception
+        return type(exc), exc.args, exc.__cause__, exc.__context__
+
     def test_single_read_is_exact(self) -> None:
+        """Round 1: a foreign id is refused exactly like a missing one (same class, args, no chained cause),
+        so an existing foreign job cannot be told apart from an absent id."""
         doc = frappe.get_doc("RQ Job", self.ids["own"])  # positive control
         self.assertIn(self.marks["own"], doc.arguments)
+        missing = self._refusal(f"{self._site}::sec021-missing-{uuid.uuid4().hex}")
+        self.assertEqual(missing, (frappe.DoesNotExistError, (), None, None))
         for key in ("digit_twin", "dot_twin", "no_separator"):
-            with self.subTest(key=key), self.assertRaises(frappe.PermissionError):
-                frappe.get_doc("RQ Job", self.ids[key])
+            with self.subTest(key=key):
+                self.assertEqual(self._refusal(self.ids[key]), missing)
+                self.assertEqual(self._refusal(f"{self.ids[key]}-missing"), missing)
+
+    def test_override_bypass_refused_in_process(self) -> None:
+        """Round 1: the before_request hook is registered on this site and refuses the upload callback and
+        re-exported aliases that would reach the upstream cleanup without the override."""
+        from change_engine.rq_job_controller import refuse_override_bypass
+
+        self.assertIn("change_engine.rq_job_controller.refuse_override_bypass", frappe.get_hooks("before_request"))
+        saved = frappe.local.form_dict
+        try:
+            for form in (
+                {"method": self.UPSTREAM_CLEANUP},
+                {"cmd": "frappe.tests.test_background_jobs.remove_failed_jobs"},
+                {"method": "frappe.core.doctype.rq_job.test_rq_job.remove_failed_jobs"},
+            ):
+                with self.subTest(form=form), self.assertRaises(frappe.PermissionError):
+                    frappe.local.form_dict = frappe._dict(form)
+                    refuse_override_bypass()
+            for form in ({"cmd": self.UPSTREAM_CLEANUP}, {"method": "frappe.client.get_list"}, {}):
+                with self.subTest(form=form):  # positive controls: supported routes pass
+                    frappe.local.form_dict = frappe._dict(form)
+                    self.assertIsNone(refuse_override_bypass())
+        finally:
+            frappe.local.form_dict = saved
 
     def test_failed_job_cleanup_deletes_only_this_sites_jobs(self) -> None:
         from rq.job import Job

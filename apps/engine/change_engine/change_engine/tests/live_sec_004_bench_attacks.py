@@ -827,6 +827,80 @@ class PrefixTwinJobLeak(LiveBench):
                 resp = self.http("GET", self.job_path(job_id), other["site"], sid=sid_other)
                 self.assertIn(resp[0], DENIED)
                 self.assert_no_leak(resp, mark, f"RQ Job {owner['site']} by id as {other['site']}")
+                # Round 1: an existing foreign id answers exactly like a missing one (foreign or own prefix),
+                # for read and delete, so the refusal does not tell the reader the job exists.
+                absent = f"sec021-missing-{uuid.uuid4().hex[:10]}"
+                for verb in ("GET", "DELETE"):
+                    with self.subTest(verb=verb):
+                        got = self.http(verb, self.job_path(job_id), other["site"], sid=sid_other)
+                        self.assertEqual(got[0], 404)
+                        for missing in (f"{owner['site']}::{absent}", f"{other['site']}::{absent}"):
+                            ref = self.http(verb, self.job_path(missing), other["site"], sid=sid_other)
+                            self.assertEqual(got[:2], ref[:2], f"{verb} foreign vs missing {missing}")
+                after = self.http("GET", self.job_path(job_id), owner["site"], sid=sid_owner)
+                self.assertEqual(after[0], 200, "the refused DELETE removed the owner's job")
+
+    def plant_failed_job(self, tenant, sid, mark):
+        """Enqueue a job that raises on `tenant`; return its id once the owner reads it as failed (positive control)."""
+        name = f"sec021-fail-{uuid.uuid4().hex[:10]}"
+        kwargs = {"method": "frappe.throw", "queue": "short", "job_id": name, "enqueue_after_commit": True, "msg": mark}
+        res = self.bench(tenant["site"], "execute", "frappe.enqueue", "--kwargs", repr(kwargs))
+        if res.returncode != 0:
+            raise RuntimeError(f"enqueue on {tenant['site']} failed: {res.stderr[-2000:]}")
+        job_id = f"{tenant['site']}::{name}"
+        deadline = time.time() + 60
+        while time.time() < deadline:
+            status, body, _ = self.http("GET", self.job_path(job_id), tenant["site"], sid=sid)
+            if status == 200 and json.loads(body)["data"].get("status") == "failed":
+                return job_id
+            time.sleep(0.5)
+        raise AssertionError(f"positive control failed: {job_id} never reached the failed registry")
+
+    def failed_ids(self, tenant, sid):
+        filters = json.dumps([["RQ Job", "queue", "=", "short"], ["RQ Job", "status", "=", "failed"]])
+        path = "/api/resource/RQ%20Job?" + urlencode({"filters": filters, "limit_page_length": 100000})
+        status, body, _ = self.http("GET", path, tenant["site"], sid=sid)
+        self.assertEqual(status, 200)
+        return {row["name"] for row in json.loads(body)["data"]}
+
+    def test_failed_job_cleanup_spares_prefix_twin_on_every_route(self):
+        """Round 1 (R-032, cleanup variant): A's System Manager cannot delete T's failed jobs through the upload
+        callbacks or an alias of the upstream cleanup, which skip the override; the supported route cleans only A."""
+        cleanup = "frappe.core.doctype.rq_job.rq_job.remove_failed_jobs"
+        form = {"Content-Type": "application/x-www-form-urlencoded"}
+        failed_t = self.plant_failed_job(self.T, self.sid_t, self.mark_t)
+        self.assertIn(failed_t, self.failed_ids(self.T, self.sid_t))  # registry positive control
+        for path, body in (
+            ("/api/method/upload_file", urlencode({"method": cleanup})),
+            ("/api/method/uploadfile", urlencode({"method": cleanup})),
+            ("/api/v2/method/upload_file", urlencode({"method": cleanup})),
+            ("/api/method/frappe.tests.test_background_jobs.remove_failed_jobs", ""),
+            ("/api/method/frappe.core.doctype.rq_job.test_rq_job.remove_failed_jobs", ""),
+            ("/api/v2/method/frappe.tests.test_background_jobs.remove_failed_jobs", ""),
+            ("/api/resource/ToDo", urlencode({"cmd": "frappe.tests.test_background_jobs.remove_failed_jobs"})),
+            ("/api/v2/method/RQ%20Job/remove_failed_jobs", ""),
+        ):
+            with self.subTest(path=path):
+                resp = self.http("POST", path, self.A["site"], sid=self.sid_a, body=body, headers=form)
+                kept = self.http("GET", self.job_path(failed_t), self.T["site"], sid=self.sid_t)
+                self.assertEqual(kept[0], 200, f"T's failed job was deleted through {path} as A")
+                self.assertIn(failed_t, self.failed_ids(self.T, self.sid_t))
+                self.assertIn(resp[0], DENIED)
+        # Supported routes, positive controls: A's own failed job is removed each time, T's stays in place.
+        for path, body in (
+            (f"/api/method/{cleanup}", ""),
+            (f"/api/v2/method/{cleanup}", ""),
+            ("/", urlencode({"cmd": cleanup})),
+        ):
+            with self.subTest(supported=path):
+                failed_a = self.plant_failed_job(self.A, self.sid_a, self.mark_a)
+                resp = self.http("POST", path, self.A["site"], sid=self.sid_a, body=body, headers=form)
+                self.assertEqual(resp[0], 200)
+                self.assertEqual(self.http("GET", self.job_path(failed_a), self.A["site"], sid=self.sid_a)[0], 404)
+                self.assertNotIn(failed_a, self.failed_ids(self.A, self.sid_a))
+                self.assertEqual(self.http("GET", self.job_path(failed_t), self.T["site"], sid=self.sid_t)[0], 200)
+                self.assertIn(failed_t, self.failed_ids(self.T, self.sid_t))
+
 
 if __name__ == "__main__":
     unittest.main()

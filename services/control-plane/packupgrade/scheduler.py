@@ -656,7 +656,9 @@ class UpgradeScheduler:
         """Each tenant ends rolled_back, rollback_superseded (its pin is on neither version, or it has no pin:
         something else moved it) or rollback_blocked (the earlier version is no longer allowed). A refusal or a lost
         answer holds the schedule, so a roll-back never retries without a person (a founder's release resumes it).
-        The schedule ends rolled_back, or rollback_blocked (final, visible) when any tenant stayed on the target."""
+        The schedule ends rolled_back, or rollback_blocked (final, visible) when any tenant stayed on the target.
+        A tenant whose forward outcome is unconfirmed (moving, unknown) ends nothing until a pin read shows the
+        target: otherwise the schedule holds rollback_outcome_unknown (ADR-0093 section 6)."""
         todo = [t for t, m in sorted(s["moves"].items()) if m["status"] in ROLL_BACK]
         allowed, failed, outcome_unknown = {}, False, []
         for tenant in todo[:self.batch]:
@@ -668,11 +670,13 @@ class UpgradeScheduler:
                 hit, idx = self._target_entry(s["countryCode"], back_to)
                 _check(idx is not None, "PU-031")  # no index is an outage, never a reason to block for good
                 allowed[back_to] = hit is not None
-            if not allowed[back_to] and m["status"] in ("moving", "unknown"):
-                # the forward outcome was never confirmed (e.g. a `sent` record whose abort failed) and the forward
-                # call may still be in flight. Only a pin read on the target is a fact (the move landed: blocked
-                # below). Any other pin can still change, and the mover port has no query or cancel by request id
-                # (CMP-047), so the tenant is neither rolled back nor blocked: the schedule holds for a founder.
+            pin_known = False
+            if m["status"] in ("moving", "unknown"):
+                # the forward outcome was never confirmed (a lost answer, or a `sent` record whose abort failed) and
+                # the forward call may still be in flight. Only a pin read on the target is a fact (the move landed:
+                # rolled back or blocked below). Any other pin can still change, and the mover port has no query or
+                # cancel by request id (CMP-047), so the tenant is neither rolled back, superseded nor blocked: the
+                # schedule holds for a founder, whether or not the earlier version is still allowed (Sam #527 Medium).
                 try:
                     pin = self.mover.current_version(tenant, s["countryCode"])
                 except Exception:
@@ -683,6 +687,7 @@ class UpgradeScheduler:
                 if pin != s["targetVersion"]:
                     outcome_unknown.append(tenant)
                     continue
+                pin_known = True
             if not allowed[back_to]:
                 audit_id = self._tenant_audit(s, request_id, actor, tenant, "tenant_rollback_blocked", attempt,
                                               fromVersion=s["targetVersion"], toVersion=back_to,
@@ -690,10 +695,11 @@ class UpgradeScheduler:
                 ids.append(audit_id)
                 m.update(status="rollback_blocked", rollbackAuditId=audit_id)
                 continue
-            try:
-                pin = self.mover.current_version(tenant, s["countryCode"])
-            except Exception:
-                pin = UNREAD  # the mover's own expected-version guard still decides
+            if not pin_known:
+                try:
+                    pin = self.mover.current_version(tenant, s["countryCode"])
+                except Exception:
+                    pin = UNREAD  # the mover's own expected-version guard still decides
             if pin is None or (isinstance(pin, str) and pin not in (s["targetVersion"], back_to)):
                 audit_id = self._tenant_audit(s, request_id, actor, tenant, "tenant_rollback_superseded", attempt,
                                               fromVersion=s["targetVersion"], toVersion=back_to, pinVersion=pin)

@@ -189,3 +189,32 @@ def test_retrying_the_same_advance_after_a_committed_abort_audit_and_a_failed_re
     assert {i: e for i, e in w.audit.entries.items() if e["action"].endswith("tenant_move_aborted")} == aborted
     rec = [e for e in w.audit.entries.values() if e["action"].endswith("tenant_move_reconciled")]
     assert [e["reasonCode"] for e in rec] == ["dispatch_not_made"]
+
+
+# Sam #527 fix-check (Medium): with the earlier version still allowed, an unconfirmed forward move is never ended on a
+# pin read or on the roll-back call's `current` answer while the forward outcome is unresolved.
+
+@pytest.mark.parametrize("pin", ["0.2.0", "0.1.0", None])
+def test_an_unconfirmed_record_with_an_allowed_earlier_version_holds_unless_the_pin_is_on_the_target(pin):
+    w = _world()
+    sid = _sent_record_left(w)
+    if pin is None:
+        del w.mover.pins["tenant-c1"]
+    else:
+        w.mover.pins["tenant-c1"] = pin
+    w.rollback(sid)
+    out = w.advance(sid)
+    _held_outcome_unknown(w, sid, out)
+    assert w.store.schedules[sid]["state"] == "held"
+
+
+def test_an_unconfirmed_move_that_lands_later_is_rolled_back_after_a_release():
+    w = _world()
+    sid = _sent_record_left(w)
+    w.rollback(sid)
+    _held_outcome_unknown(w, sid, w.advance(sid))
+    w.mover.pins["tenant-c1"] = "0.3.0"  # the in-flight forward call lands while the schedule is held
+    w.release(sid)
+    out = w.advance(sid)
+    assert out["schedule"]["state"] == "rolled_back"
+    assert out["schedule"]["moves"]["tenant-c1"]["status"] == "rolled_back" and w.mover.pins["tenant-c1"] == "0.2.0"

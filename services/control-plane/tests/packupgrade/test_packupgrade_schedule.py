@@ -253,7 +253,9 @@ def test_lost_move_answer_is_unknown_holds_and_is_rolled_back():
     assert s["state"] == "rolled_back" and w.mover.pins["tenant-c1"] == "0.2.0"
 
 
-def test_unknown_move_that_never_landed_rolls_back_as_current():
+def test_unknown_move_not_seen_on_the_target_holds_instead_of_rolling_back_as_current():
+    """Sam #527 fix-check (Medium): the lost forward call may still land, so a pin still on the earlier version is
+    not a fact; the roll-back is not asked (its `current` answer would end the move) and the schedule holds."""
     w = World()
     sid = w.create()["schedule"]["id"]
     w.mover.boom = True
@@ -262,8 +264,9 @@ def test_unknown_move_that_never_landed_rolls_back_as_current():
     w.mover.boom = False
     w.rollback(sid)
     s = w.advance(sid)["schedule"]
-    assert s["state"] == "rolled_back" and s["moves"]["tenant-c1"]["status"] == "rolled_back"
-    assert w.mover.moves_applied == 0
+    assert s["state"] == "held" and s["holdReason"] == "rollback_outcome_unknown"
+    assert s["moves"]["tenant-c1"]["status"] == "unknown"
+    assert w.mover.moves_applied == 0 and not [c for c in w.mover.calls if c["op"] == "rollback"]
 
 
 def test_unknown_move_retried_after_release_keeps_the_original_from_version():

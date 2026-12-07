@@ -13,13 +13,64 @@ const SKIP_DIRS = new Set(['node_modules', '.next', 'out', 'theme']);
 // CSS named colours (CSS Color 4). `transparent` and `currentcolor` are keywords, not palette colours, and stay allowed.
 const NAMED = 'aliceblue antiquewhite aqua aquamarine azure beige bisque black blanchedalmond blue blueviolet brown burlywood cadetblue chartreuse chocolate coral cornflowerblue cornsilk crimson cyan darkblue darkcyan darkgoldenrod darkgray darkgreen darkgrey darkkhaki darkmagenta darkolivegreen darkorange darkorchid darkred darksalmon darkseagreen darkslateblue darkslategray darkslategrey darkturquoise darkviolet deeppink deepskyblue dimgray dimgrey dodgerblue firebrick floralwhite forestgreen fuchsia gainsboro ghostwhite gold goldenrod gray green greenyellow grey honeydew hotpink indianred indigo ivory khaki lavender lavenderblush lawngreen lemonchiffon lightblue lightcoral lightcyan lightgoldenrodyellow lightgray lightgreen lightgrey lightpink lightsalmon lightseagreen lightskyblue lightslategray lightslategrey lightsteelblue lightyellow lime limegreen linen magenta maroon mediumaquamarine mediumblue mediumorchid mediumpurple mediumseagreen mediumslateblue mediumspringgreen mediumturquoise mediumvioletred midnightblue mintcream mistyrose moccasin navajowhite navy oldlace olive olivedrab orange orangered orchid palegoldenrod palegreen paleturquoise palevioletred papayawhip peachpuff peru pink plum powderblue purple rebeccapurple red rosybrown royalblue saddlebrown salmon sandybrown seagreen seashell sienna silver skyblue slateblue slategray slategrey snow springgreen steelblue tan teal thistle tomato turquoise violet wheat white whitesmoke yellow yellowgreen';
 // Only colour-bearing properties are inspected, so ordinary words in code ("red" as a variable) are not flagged.
-const COLOUR_PROP = '(?:color|background(?:-color)?|backgroundColor|border(?:-(?:top|bottom|left|right|inline|block)(?:-(?:start|end))?)?(?:-color)?|border(?:Top|Bottom|Left|Right)?(?:Color)?|outline(?:-color)?|outlineColor|fill|stroke|box-shadow|boxShadow|text-shadow|textShadow|text-decoration(?:-color)?|textDecoration(?:Color)?|caret-color|caretColor|accent-color|accentColor)';
-const NAMED_RE = new RegExp(`(?:^|[\\s;{"'\`,])${COLOUR_PROP}["']?\\s*:\\s*[^;}\\n]*?(?<![\\w-])(?:${NAMED.split(' ').join('|')})(?![\\w-])`, 'i');
-// A file name such as url(red.png) is not a colour; blank url(...) before the named-colour test (arguments of var(), color-mix(), gradients are inspected).
-const stripUrls = (line) => line.replace(/url\([^)]*\)/gi, 'url()');
+// Written with optional hyphens and matched case-insensitively, so each entry covers the CSS and the camelCase JS form
+// (column-rule-color and columnRuleColor, -webkit-text-fill-color and WebkitTextFillColor).
+const COLOUR_PROP = [
+  'color', 'background(?:-?(?:color|image))?', 'border(?:-?(?:top|bottom|left|right|inline|block)(?:-?(?:start|end))?)?(?:-?color)?',
+  'border-?image(?:-?source)?', 'outline(?:-?color)?', 'column-?rule(?:-?color)?', 'scrollbar-?color', 'stop-?color', 'flood-?color',
+  'lighting-?color', 'fill', 'stroke', 'box-?shadow', 'text-?shadow', 'text-?decoration(?:-?color)?', 'text-?emphasis(?:-?color)?',
+  '-?webkit-?text-?fill-?color', '-?webkit-?text-?stroke(?:-?color)?', 'caret-?color', 'accent-?color', 'filter', 'backdrop-?filter',
+  '-?(?:webkit-?)?mask(?:-?image)?',
+].join('|');
+const NAMED_ALT = NAMED.split(' ').join('|');
+// A declaration start: property, optional closing quote of a JS key, colon. The value is read by valueEnd below.
+const DECL_RE = new RegExp(`(?:^|[\\s;{"'\`,])(?:${COLOUR_PROP})["']?\\s*:`, 'gi');
+// A colour word inside a value; a property access (colors.red), a custom property (--red-ish) or $red is not a literal.
+const WORD_RE = new RegExp(`(?<![\\w.$-])(?:${NAMED_ALT})(?![\\w$-])`, 'gi');
+// SVG / JSX / HTML colour attributes whose whole value is a named colour: fill="red", stopColor={'white'}.
+// Needs whitespace before the name and skips `const color = "red"` declarations.
+const ATTR_RE = new RegExp(`(?<=\\s)(?<!\\b(?:const|let|var)\\s+)(?:fill|stroke|stop-?color|flood-?color|lighting-?color|color)\\s*=\\s*(?:\\{\\s*)?(["'\`])\\s*(${NAMED_ALT})\\s*\\1`, 'gid');
+// A file name such as url(red.png) is not a colour; blank url(...) contents, keeping newlines so offsets and lines stay true.
+const stripUrls = (text) => text.replace(/url\([^)]*\)/gi, (m) => m.replace(/[^\n]/g, ' '));
+// The next line starts a new key (`label: ...`), a comment, or is blank.
+const NEXT_STOP = /^[ \t]*(?:["']?[A-Za-z_$-][\w$-]*["']?[ \t]*:|\/\/|\/\*|\*|$)/;
 
+// A value ends at ; { or }. It continues onto the next line only while the value so far is empty or ends in : , or (
+// (multi-line box-shadow, gradients, a JS value on the next line), and never into a line that starts a key or comment.
+function valueEnd(text, start) {
+  for (let i = start; i < text.length; i++) {
+    const c = text[i];
+    if (c === ';' || c === '{' || c === '}') return i;
+    if (c === '\n') {
+      const sofar = text.slice(start, i).trimEnd();
+      if (sofar && !/[:,(]$/.test(sofar)) return i;
+      const next = text.slice(i + 1, (text.indexOf('\n', i + 1) + 1 || text.length + 1) - 1);
+      if (NEXT_STOP.test(next)) return i;
+    }
+  }
+  return text.length;
+}
+
+// Named colours, scanned over the whole text so values that span lines are caught. Reports the line where each
+// colour word appears (not the declaration start), once per line. Comments and string literals are scanned like code
+// (fail closed): a comment that reads like a declaration with a named colour is flagged; rephrase it.
+function scanNamed(text) {
+  const src = stripUrls(text);
+  const starts = [0];
+  for (let i = 0; i < src.length; i++) if (src[i] === '\n') starts.push(i + 1);
+  const lineOf = (idx) => { let lo = 0, hi = starts.length - 1; while (lo < hi) { const m = (lo + hi + 1) >> 1; if (starts[m] <= idx) lo = m; else hi = m - 1; } return lo + 1; };
+  const lines = new Set();
+  for (const d of src.matchAll(DECL_RE)) {
+    const from = d.index + d[0].length;
+    const value = src.slice(from, valueEnd(src, from));
+    for (const w of value.matchAll(WORD_RE)) lines.add(lineOf(from + w.index));
+  }
+  for (const a of src.matchAll(ATTR_RE)) lines.add(lineOf(a.indices[2][0]));
+  return [...lines];
+}
+
+const NAMED_MSG = 'CSS named colour; use a var(--color-*) token';
 const RULES = [
-  { id: 'colour-named', re: NAMED_RE, msg: 'CSS named colour; use a var(--color-*) token' },
   { id: 'colour-hex', re: /#[0-9a-fA-F]{3,8}\b/, msg: 'hex colour literal; use a var(--color-*) token' },
   { id: 'colour-fn', re: /\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\(/i, msg: 'colour function literal; use a var(--color-*) token' },
   { id: 'font-family', re: /font-family\s*:(?!\s*var\()/i, msg: 'font-family literal; use var(--font-*)' },
@@ -34,10 +85,11 @@ const RULES = [
 export function scanText(text, file = '<memory>') {
   const out = [];
   if (EXEMPT.test(file.replaceAll('\\', '/'))) return out;
+  for (const line of scanNamed(text)) out.push({ file, line, rule: 'colour-named', msg: NAMED_MSG });
   text.split('\n').forEach((line, i) => {
-    for (const r of RULES) if (!(r.id === 'font-family' && FACE_FILE.test(file.replaceAll('\\', '/'))) && r.re.test(r.id === 'colour-named' ? stripUrls(line) : line)) out.push({ file, line: i + 1, rule: r.id, msg: r.msg });
+    for (const r of RULES) if (!(r.id === 'font-family' && FACE_FILE.test(file.replaceAll('\\', '/'))) && r.re.test(line)) out.push({ file, line: i + 1, rule: r.id, msg: r.msg });
   });
-  return out;
+  return out.sort((a, b) => a.line - b.line);
 }
 
 function* walk(dir) {

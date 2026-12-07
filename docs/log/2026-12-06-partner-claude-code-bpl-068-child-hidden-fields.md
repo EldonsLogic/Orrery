@@ -34,3 +34,33 @@ Unknown.
 ## Next step
 - BPL-068: bench read probe (DENY-23, design note section 6 steps 1 and 3) on a throwaway bench; both founders agree the ADR-0051 item 3 amendment after PR #450 settles; then fix A (joint parent/child layout) with BPL-032.
 - Cross-model review of this branch (a non-Claude model).
+
+## Review round 3 (Eldon review 6229687077)
+Date: 2026-12-08. Head before: `f01fb0c0` (Eldon's review by Claude Fable 5.2, CHANGES_REQUESTED). Fixer: Claude Opus 5.5 (`claude-opus-5-5`), effort xhigh, implementation sub-agent; coordinator: Claude Opus 5.5; advisor: 2 calls (model not stated).
+
+Partner's decisions (2026-12-08), verbatim choice: "In #554 + re-apply dev". As given in the coordinator's task: item 1b, "the ADR-0051 item 3 amendment (child entities plus the request-7 asymmetry) goes in THIS PR"; item 3, "managed roles applied before #554 are handled by re-applying the dev tenants (synthetic data only, no customer tenants before G1) ... no migration".
+
+First: merged `origin/main` (`docs/PLAN.md` conflict only; main's BPL-051 and BPL-079 rows kept, this PR's BPL-068 text kept; owner and status equal on both sides).
+
+Per item:
+- 1a (High, DENY-23 bench probe): not done. It needs a live bench (real-bench or SEC-004 run), outside this task; still owed, so BPL-068 stays `doing`.
+- 1b (High, ADR-0051 item 3 amendment): written as the "Child entities" bullet of item 3, `docs/decisions/ADR-0051-adapter-role-and-state-namespacing.md:32-39`, between "Field levels" and "Built-in rules kept" (clear of PR #450's hunks). ADR-0051 is Proposed (owner partner), so it is edited, not superseded. Pending Eldon's review.
+- 1c (High, request 6): yes. `_upsert_role` (`adapter/frappe_backend.py:1591-1603`) reconciles only the role it upserts, so a role written before this PR keeps its child-type rules and embedding-parent grants until it is upserted again; the next upsert of the same definition zeroes both (test at `tests/test_bpl_068_child_entity_grants.py:267`). Remedy: item 3.
+- 2 (Medium, transitive walk): `_embedded_children(f, doctype, meta)` (`frappe_backend.py:1723`) walks nested table fields with a visited set, and a type is never its own child; used for the parent withhold (`:1658-1662`, `:1678`) and the reserved levels (`:1817-1825`). A hidden table field taints the child it holds and every type nested under it (`:1670-1674`). Tests: `:199`, `:208`, `:218`, `:229`.
+- 3 (Medium, roles applied before this PR): partner's decision: dev tenants are re-applied after merge (every managed role upserted again; synthetic data only), no migration. Recorded in the ADR-0051 bullet, the BPL-068 row and here. Not run in this session (no tenant access in scope); owed by the partner's lane after merge.
+- 4 (Low, `istable` on the simulator): `SimulatedMeta` reads it from the spec (`adapter/simulated_frappe.py:657`), the six line types are table types (`:154-157`), an inserted DocType keeps it (`:333`); `tests/ci_engine_fake.py` no longer overrides it. Test: `:286`.
+- 5 (Low, drift-window row): new row BPL-087 (partner, G2, `todo`, Depends BPL-068), worded "detect on read or by a scheduled check".
+- 6 (Low, tests): hidden id reaching a table field through `CONTRACT_NATIVE_FIELDS` (`:180`) and through `custom_<id>` (`:190`), each asserted on the second parent; nested tables (`:199`, `:208`, `:218`, `:229`); clearing child-type rules left by the old adapter (`:267`).
+- 7 (Low, this log): corrected below.
+- 8 (Low, asymmetry): stated in the BPL-068 row and in the ADR bullet ("Asymmetry (accepted until fix A)").
+- 9 (Low, missing child type): `role.upsert` is refused with `subject_missing` before any write (`frappe_backend.py:1660-1662`, `:1671-1673`, `:1817-1819`); `role.disable` reserves every level and still clears the role's own rules (`:1820`). Tests: `:245`, `:255`.
+
+Corrections to the entries above (append-only, Eldon's request 5): the module had 13 tests at `5f975efa`, not eight (Files touched and Checks above), and `.github/workflows/tests.yml` does list it (now line 395) in the step with `test_sec_022_bpl_032_roles.py` (the "CI gap" line above is wrong). After this round it has 23 tests. Per the coordinator's live log (cited in the triage), commits `5f975efa` and `f01fb0c0` were made by Claude Sonnet 5.5, not only by Opus 5.5 as the header says.
+
+Checks (scratch venv, Python 3.12, pytest 9.2.0, `PYTHONPATH=apps/engine/change_engine` plus the repo root):
+- Triage modules (test_bpl_068, test_sec_022_bpl_032_roles, review followups 2, 4, 5, 6, 7, test_bpl_032_purchasing_mapping, test_erp_012_frappe_adapter): 202 passed.
+- Fail on the old head: on a scratch copy with `c9ac7eb6`'s adapter, simulator and fake, the nested grant, nested levels, nested taint, cycle, missing child (both subtests), re-apply and simulator tests fail; the two hidden-id tests and the revocation test pass there (they guard mutations and the revoking path).
+- Mutations of the new adapter, each caught by its test: `_hidden_tables` without the contract-native name, without the `custom_` twin, raw id only; no self-exclusion in the walk; refusal on revocation; no nested taint under a hidden table.
+- `scripts/check_repo_hygiene.py`, `scripts/check_docs.py`, `scripts/check_plan_independence.py`: pass.
+
+Not done: DENY-23 bench probe (1a); the dev-tenant re-apply (3, after merge); Eldon's review of the amendment text.

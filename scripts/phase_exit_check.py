@@ -174,7 +174,7 @@ def _exclusion_problem(key, value, decisions):
     if not files:
         return f"excluded market {key} cites {m.group(0)}, which has no file in docs/decisions; its rows are not skipped"
     if not all(_adr_accepted(f, key) for f in files):
-        return f"excluded market {key} cites {m.group(0)}, which is not one Status: Accepted header line with an Approved by line and an Excluded markets header line that lists this market; its rows are not skipped"
+        return f"excluded market {key} cites {m.group(0)}, which is not one Status: Accepted header line with an Approved by line and an Excluded markets header line that lists this market, or its header contains an HTML comment; its rows are not skipped"
     return None
 
 
@@ -189,7 +189,7 @@ def _adr_accepted(path, market=None):
     that lists that market: the decision itself must record the exclusion, so an Accepted ADR that only mentions the
     market does not count (Sam's #512 finding 1). A second status or exclusion line, either one only in the body,
     qualified text, text only in a code fence or comment, an unreadable or undecodable file all count as not
-    accepted."""
+    accepted. A header that contains `<!--` counts as not accepted."""
     try:
         text = Path(path).read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError):

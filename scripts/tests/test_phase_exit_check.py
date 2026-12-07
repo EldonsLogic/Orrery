@@ -925,3 +925,16 @@ def test_an_exclusion_line_inside_an_html_wrapper_excludes_nothing(tmp_path):
     adr.write_text(ADR_HEAD + "Status: Accepted\nApproved by: both\n<details>\nExcluded markets: SA\n</details>\n\n## Context\n",
                    encoding="utf-8")
     assert p._adr_accepted(adr, "SA") is False
+
+
+def test_the_real_sa_ae_exclusion_binds_to_adr_0104_and_fails_closed_until_it_is_accepted(tmp_path):
+    out = p.excluded_market_problems()
+    for m in ("SA", "AE"):
+        assert any(x.startswith(f"excluded market {m} cites ADR-0104,") for x in out), out
+    assert "SA" not in p.load_excluded_markets() and "AE" not in p.load_excluded_markets()
+    src = next(p.DECISIONS.glob("ADR-0104-*.md")).read_text(encoding="utf-8")
+    assert "\nStatus: Proposed\n" in src
+    dec = tmp_path / "decisions"
+    dec.mkdir()
+    (dec / "ADR-0104-x.md").write_text(src.replace("\nStatus: Proposed\n", "\nStatus: Accepted\n"), encoding="utf-8")
+    assert set(p.load_excluded_markets(p.CRITERIA, dec)) >= {"SA", "AE"}

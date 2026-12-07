@@ -1,8 +1,8 @@
 {
   "_note": "Evidence items per phase or gate. Phases 0 to 4 apply once ADR-0026 is accepted. Gate entries G0 to G5 are transcribed from docs/GATES.md, which wins if they differ; a gate also needs every plan row in that gate to be done. plan_rows are filled in as phase rows exist. Edited only by founder decision, never to make a failing run pass (docs/RULES.md rule 48). A plan row tagged `Market release: <markets>` does not block a gate when every market it names is in excluded_markets (excluded from the sold scope in writing, with the ADR); each such market has its own release entry (SA-release, AE-release) that needs every row tagged with it done (ADR-0076 item 3, GOV-088).",
   "excluded_markets": {
-    "SA": "ADR-0076 item 2: excluded from the sold scope until SA-release passes",
-    "AE": "ADR-0076 item 2: excluded from the sold scope until AE-release passes"
+    "SA": "ADR-0104 (records ADR-0076 item 2): excluded from the sold scope until SA-release passes",
+    "AE": "ADR-0104 (records ADR-0076 item 2): excluded from the sold scope until AE-release passes"
   },
   "phases": {
     "0": {

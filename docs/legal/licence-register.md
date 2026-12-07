@@ -21,7 +21,7 @@ Principle 1: Build on open source; record every licence. Every adopted open-sour
 | Component | Upstream / source | Pinned version | Licence | Role / Why used | Boundary & compliance notes |
 |---|---|---|---|---|---|
 | **hijridate** | [github.com/dralshehri/hijridate](https://github.com/dralshehri/hijridate) (PyPI `hijridate`, successor of the deprecated `hijri-converter`; accessed 2026-11-18) | 2.6.0 | MIT (package metadata, accessed 2026-11-18) | Umm al-Qura Hijri to Gregorian conversion in the document intake (CMP-022) and the Ramadan periods of per-company working hours (CMP-023, `components/compliance/company_calendar/`). Tables cover 1343 to 1500 AH; outside that it raises: the intake drops the date, and the calendar fails closed with `calendar_range`. | Permissive, pure Python, no network. Table accuracy against the official Saudi calendar is UNVERIFIED beyond the library's own claim; a Saudi accountant should spot-check month starts before dates drive any legal or tax logic. This applies with extra force to the CMP-023 Ramadan hours, which are close to labour law (the spec, section 3, repeats the caveat). The pin must equal the engine package's pin; a CMP-023 test fails when they differ. |
-| **Lucide icons** | [github.com/lucide-icons/lucide](https://github.com/lucide-icons/lucide) (LICENSE read 2026-11-18) | 1.75.0 (release 2026-11-18); added to web/app as npm `lucide-react` 1.75.0 (ISC, WEB-029, placeholder navigation icons until the brand icon set exists) | ISC; 130-odd icons derived from Feather are MIT (Cole Bemis) | Outline icon set for the web app and marketing site (brand: 24 px, 1.75 px stroke, BRD-012). | Permissive. Keep both licence texts in the third-party notices that ship with the web bundle. Pin the version when the package is added. Directional icons mirror in RTL by our component, not by the library. Icons are used as-is; no logos of third parties. |
+| **Lucide icons** | [github.com/lucide-icons/lucide](https://github.com/lucide-icons/lucide) (LICENSE read 2026-11-18) | 1.84.0 (pinned in `web/marketing/package.json`); added to web/app as npm `lucide-react` 1.75.0 (ISC, WEB-029, placeholder navigation icons until the brand icon set exists) | ISC; 130-odd icons derived from Feather are MIT (Cole Bemis) | Outline icon set for the web app and marketing site (brand: 24 px, 1.75 px stroke, BRD-012). | Permissive. Keep both licence texts in the third-party notices that ship with the web bundle. Pin the version when the package is added. Directional icons mirror in RTL by our component, not by the library. Icons are used as-is; no logos of third parties. |
 
 ### 1b-ii. Typefaces (BRD-011)
 
@@ -36,6 +36,22 @@ Cairo and Readex Pro are bundled as subset WOFF2 files in `web/app/public/fonts/
 | **DejaVu Sans** | [dejavu-fonts.github.io](https://github.com/dejavu-fonts/dejavu-fonts) (LICENSE read 2026-11-21) | Not bundled | Bitstream Vera licence (permits redistribution; modified copies must not use the words "Bitstream" or "Vera") | Named as a fallback in the print format `font-family` stack only (ERP-007). | Permissive. Only a fallback name today; if bundled, keep the licence notice. |
 
 Arial is also named in the print format stack. It is a Microsoft font, not licensed by this register, and is not bundled; the licence position is UNVERIFIED and it should be removed from the stack or replaced with a bundled fallback before print formats ship (see the check file).
+
+### 1b-iii. Web dependencies (WEB-030, Q-121)
+
+Every direct dependency in `web/package.json`, `web/app/package.json` and `web/marketing/package.json`, with the licence read from the installed package's own `package.json` on 2026-12-03. Versions equal the lockfile pins. The transitive tree is UNVERIFIED; the dependency licence scan (LEG-004) covers it. Add a row here in the PR that adds a dependency.
+
+| Component | Pinned version | Licence | Where | Notes |
+|---|---|---|---|---|
+| **next** | 16.4.6 | MIT | app, marketing (runtime) | Static export only (ADR-0022). |
+| **next-intl** | 4.15.1 | MIT | app, marketing (runtime) | Every user-facing string goes through it. |
+| **react**, **react-dom** | 19.3.1 | MIT | app, marketing (runtime) | |
+| **lucide-react** | 1.84.0 | ISC | marketing (runtime) | The Lucide row in section 1b carries the same pin. Keep the Lucide and Feather (MIT) notices in the shipped bundle. |
+| **@fontsource/cairo**, **@fontsource/readex-pro** | 5.3.0 | OFL-1.1 (package metadata) | marketing (runtime) | The font files carry the SIL Open Font Licence; see section 1b-ii and docs/brand/font-licence-check.md. |
+| **typescript** | 5.9.3 | Apache-2.0 | all (dev) | Build time only; not shipped. |
+| **vitest** | 4.1.12 | MIT | root, marketing (dev) | Build time only. |
+| **eslint**, **@eslint/js**, **typescript-eslint** | 9.39.5, 9.39.5, 8.73.0 | MIT | root (dev) | Build time only. |
+| **@types/node**, **@types/react**, **@types/react-dom** | 20.19.43, 19.3.0, 19.3.0 | MIT | app, marketing (dev) | Type declarations; not shipped. |
 
 ### 1c. Planned libraries (not installed)
 

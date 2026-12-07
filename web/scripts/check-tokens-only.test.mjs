@@ -33,6 +33,27 @@ test('token files are exempt', () => {
 test('logical properties are not flagged', () => {
   assert.deepEqual(rules('.a { inset-inline-start: 0; border-inline-end: 1px solid var(--color-text); }'), []);
 });
+test('rejects CSS named colours in colour properties (Q-120)', () => {
+  assert.deepEqual(rules('.a { color: red; }'), ['colour-named']);
+  assert.deepEqual(rules('.a { background: White; }'), ['colour-named']);
+  assert.deepEqual(rules('.a { border: 1px solid rebeccapurple; }'), ['colour-named']);
+  assert.deepEqual(rules('.a { box-shadow: 0 0 4px black; }'), ['colour-named']);
+  assert.deepEqual(rules('.a { fill: navy; stroke: gold }'), ['colour-named']);
+  assert.deepEqual(rules('const s = { backgroundColor: "tomato" };'), ['colour-named']);
+  assert.deepEqual(rules('const s = { color: "red" };'), ['colour-named']);
+});
+test('rejects named colours inside var() fallbacks, color-mix() and gradients', () => {
+  assert.deepEqual(rules('.a { color: var(--missing, red); }'), ['colour-named']);
+  assert.deepEqual(rules('.a { background: color-mix(in srgb, red 50%, blue); }'), ['colour-named']);
+  assert.deepEqual(rules('.a { background: linear-gradient(red, blue); }'), ['colour-named']);
+});
+test('named-colour rule has no false positives on tokens, keywords or ordinary code', () => {
+  assert.deepEqual(rules('.a { color: var(--color-text); background: transparent; border-color: currentColor; fill: none; }'), []);
+  assert.deepEqual(rules('.a { color: var(--red-ish); border: 1px solid var(--color-border); }'), []);
+  assert.deepEqual(rules('.a { background-image: url(red.png); }'), []);
+  assert.deepEqual(rules('const red = 1; const label = "red flag";'), []);
+  assert.deepEqual(rules('.a { content: "color: red"; }').length, 1); // a literal string that still looks like a declaration is flagged: fail closed
+});
 test('the @font-face file may name families, nothing else may', () => {
   assert.deepEqual(rules('@font-face { font-family: "Cairo"; }', 'app/src/styles/fonts.css'), []);
   assert.deepEqual(rules('@font-face { font-family: "Cairo"; }', 'app/src/styles/other.css'), ['font-family']);

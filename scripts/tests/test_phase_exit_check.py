@@ -878,3 +878,28 @@ def test_an_exclusion_line_inside_a_fence_or_comment_excludes_nothing(tmp_path):
     for wrapped in ("```\nExcluded markets: SA\n```", "<!--\nExcluded markets: SA\n-->"):
         adr.write_text(ADR_HEAD + "Status: Accepted\nApproved by: both\n" + wrapped + "\n\n## Context\n", encoding="utf-8")
         assert p._adr_accepted(adr, "SA") is False, wrapped
+
+
+def test_a_code_span_wrapped_over_two_lines_of_a_paragraph_hides_its_html(tmp_path):
+    """Sam's #530 Low (round 4): a valid wrapped inline span must not refuse an otherwise valid document."""
+    dec = _dec(tmp_path, "Market tag: CMP-004 -> SA")
+    prose = "We never wrap evidence in `<details\nhidden>` or ``<div\nclass=x>`` blocks.\n\n"
+    assert p.tag_change_problems(_ch(), [prose + LOGLINE], dec) == []
+    assert p.tag_change_problems(_ch(), [LOGLINE], _dec(tmp_path / "b", "Market tag: CMP-004 -> SA\n\n" + prose)) == []
+
+
+def test_an_unrelated_escaped_backtick_no_longer_refuses_the_whole_line(tmp_path):
+    dec = _dec(tmp_path, "Market tag: CMP-004 -> SA")
+    assert p.tag_change_problems(_ch(), ["Type \\` then `<details>` here.\n" + LOGLINE], dec) == []
+
+
+@pytest.mark.parametrize("prose", (
+    "x `\n<pre>\n` y\n",  # an HTML block line ends the paragraph, so no span forms
+    "x `\n\n<details>` y\n",  # a blank line ends the paragraph
+    "# h `\n<span hidden>` y\n",  # a heading is one line
+    "a | `b\n<span hidden> | c`\n",  # table rows are one line each
+    "- a `\n> <span hidden>` b\n",  # a quote marker starts a new block
+))
+def test_a_span_that_would_cross_a_block_boundary_hides_nothing(tmp_path, prose):
+    dec = _dec(tmp_path, "Market tag: CMP-004 -> SA")
+    assert p.tag_change_problems(_ch(), [prose + LOGLINE], dec)

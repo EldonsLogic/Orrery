@@ -68,13 +68,65 @@ ADR_TAG_LINE = re.compile(r"^(?:[-*] )?Market tag:[ \t]*([A-Z][A-Z0-9]{1,5}-\d{3
 # Any raw HTML refuses the document on purpose (fail closed): that includes an escaped \<tag>, a tag in an indented code
 # block, and a tag on a line where a backslash precedes a backtick (CommonMark may read that backtick as text).
 HTML_TAG = re.compile(r"<(?:/?[A-Za-z][A-Za-z0-9:-]*(?=[\s/>]|$)|[?!])")  # any element, closing tag, PI or CDATA opener
-INLINE_CODE = re.compile(r"(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)")  # one line only: an unmatched backtick hides nothing
 STATUS_LINE = re.compile(r"^[ \t>*_-]*\**Status\**[ \t]*:\**[ \t]*(.*)$", re.MULTILINE | re.IGNORECASE)
+
+PUNCT = set("!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~")
+BLOCK_START = re.compile(r" {0,3}(?:[<#>*+=_~`|-]|\d{1,9}[.)])")
+
+
+def _plain_paragraph_lines(text, start, end):
+    """True when every line touched by text[start:end] is a plain paragraph line: not blank, no block marker at its
+    start (HTML block, heading, quote, list, fence, rule, setext underline) and no table pipe. Only then can a code
+    span cross a line break the way CommonMark reads it; anywhere else a span is not assumed to form."""
+    a = text.rfind("\n", 0, start) + 1
+    b = text.find("\n", end)
+    lines = text[a:len(text) if b < 0 else b].split("\n")
+    return all(ln.strip() and "|" not in ln and not BLOCK_START.match(ln) for ln in lines)
+
+
+def _strip_code_spans(text):
+    """Text with CommonMark inline code spans removed (newlines kept). A backslash before ASCII punctuation outside a
+    span escapes it, so `\\`` opens nothing; a backtick run with no closing run of the same length is literal; a
+    span may cross line breaks only inside a plain paragraph (_plain_paragraph_lines), else it is left in place."""
+    out, i, n = [], 0, len(text)
+    while i < n:
+        c = text[i]
+        if c == "\\" and i + 1 < n and text[i + 1] in PUNCT:
+            out.append(text[i:i + 2])
+            i += 2
+            continue
+        if c != "`":
+            out.append(c)
+            i += 1
+            continue
+        j = i
+        while j < n and text[j] == "`":
+            j += 1
+        k, close = j, None
+        while k < n:
+            if text[k] != "`":
+                k += 1
+                continue
+            m = k
+            while m < n and text[m] == "`":
+                m += 1
+            if m - k == j - i:
+                close = (k, m)
+                break
+            k = m
+        if close and ("\n" not in text[i:close[1]] or _plain_paragraph_lines(text, i, close[1])):
+            out.append(" " + "\n" * text.count("\n", i, close[1]))
+            i = close[1]
+        else:
+            out.append(text[i:j])
+            i = j
+    return "".join(out)
+
 
 def _has_html(live):
     """True when live text (fences and comments already removed) holds any HTML tag outside inline code spans.
     Fail closed: any element could be a hidden or preformatted wrapper around evidence."""
-    return bool(HTML_TAG.search("\n".join((ln if "\\`" in ln else INLINE_CODE.sub("", ln)) for ln in live.split("\n"))))
+    return bool(HTML_TAG.search(_strip_code_spans(live)))
 
 
 RAW_HTML_PROBLEM = "raw HTML block not allowed in a tag record"

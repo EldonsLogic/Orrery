@@ -519,7 +519,15 @@ Prefixes: GOV governance and workflow, LEG legal and company, SEC security, DAT 
 | ERP-038 | Pinned-bench run of the ERP-010 HRMS skeleton (Q-475 to Q-477); the skeleton stays sandbox-only until it passes, and it must pass before HRMS is the employee master; may not run until ADR-0074 is accepted by both founders in writing and counsel's narrow check is done (ADR-0076 item 8) | Runtime | G2 | ERP-010 | partner | blocked |
 | ERP-039 | Resolve Q-311 so provisioning and the ERP-009 event emitter accept the same tenant ids; lands before the app is installed on any tenant | Runtime | G1 | ERP-009 | partner | doing |
 | INF-016 | Enable the `deploy-staging` job from INF-003 (now `if: false`): a protected `staging` environment, its secrets outside the repo, and a deploy to a synthetic-data host | Infrastructure | G1 | INF-003,INF-004 | partner | todo |
+| BPL-047 | Compiler and schema follow-ups from the GOV-075 answers: engine mapping hash in the compiled artifact (Q-55), backward-only step references with create-then-link for cycles (Q-54), rigid-component changes flagged `touchesLedgerOrTax` (Q-59), `change_engine` adapter id aligned in fixtures and Studio (Q-53, Q-77), Blueprint `meta.schemaVersion` aligned with the schema version by a migration chain and mismatch test plus a versioned schema registry (Q-88, Q-89), `allow_non_draft` limited to the control plane with step-up (Q-87) | Blueprint | G1 | BPL-004 | eldon | todo |
+| OPR-021 | Tool API generator follow-ups from the GOV-075 answers: one tool per R4 transition, at least R3 for ledger or stock postings, component version read from the compiled artifact, fixture guard fix (Q-104, Q-105, Q-107, Q-108); generator wired into publish and apply refusing on BP-AST-014 and 015, signed stored tool sets (Q-140, Q-157, Q-162); the Tool API service owns the durable deduplication store and no business write route is registered until it exists (Q-613) | Operate | G2 | OPR-003 | eldon | todo |
+| OPR-022 | Assistant and memory follow-ups from the GOV-075 answers: validator checks for assistant text, instructions key and export confirm, department memory retention (Q-163, Q-164, Q-165, Q-179); durable shared pending and proposal stores on the store's clock (Q-321); durable tenant-scoped deduplication store for business writes keyed by tenant, operation, `Idempotency-Key`, input hash and subject (Q-613); human-only owner memory endpoint, audited admin listing, purge with a second-clock check and a cap (Q-391, Q-394, Q-395) | Operate | G2 | OPR-003 | eldon | todo |
+| PLT-034 | Identity principal additions from the GOV-075 answers: verified human, agent or service kind on the principal, agent run tokens (no agent write tools until then), `linked_staff_ids`, stable session id, staff lookup by verified channel, founder attribute (Q-150, Q-431, Q-444, Q-450, Q-451, Q-456, Q-480, Q-490, Q-609); gateway route changes go to a partner row | Platform | G2 | SEC-005 | eldon | todo |
+| SEC-026 | SEC-005 real-store hardening before any sign-in route (ADR-0047 N1 to N5, F2 to F4): atomic compare-and-set store, KMS-backed secret box, required source throttle, attempt expiry and back-off, lockout and factor-change notices, single-use action-bound step-up; ADRs for revoke and suspend authority and for staff roles (Q-149, Q-222, Q-223, Q-224, Q-225, Q-251, Q-254, Q-443, Q-455, Q-483, Q-541, Q-544) | Security | G2 | SEC-005 | eldon | todo |
+| DSC-020 | Discovery and connector follow-ups from the GOV-075 answers: NFKC plus the UTS #39 confusables table with `PROVENANCE.md` (Q-93), hidden sheet names masked (Q-111), Odoo version allow-list (Q-113), bare rial sign left for a human (Q-117), needs-owner holds and hidden-style detection (Q-130, Q-132, Q-137), gap-analysis capability ids and component requests for uncovered bindings (Q-340, Q-403, Q-423) | Discovery | G1 | - | eldon | todo |
+| QA-021 | Eval follow-ups from the GOV-075 answers: zero-tolerance injection threshold mapped to Tool API names (Q-85), eval tools catalogue generated from the Tool API generator (Q-352), a check that a lowered floor or new known gap needs a reason and the other founder's review (Q-463); the real-model arm and the gateway-backed simulator rerun start after PLT-009 is done (Q-350, Q-362) | Quality | G2 | OPR-003 | eldon | todo |
 | WEB-030 | Web and brand follow-ups from the GOV-075 answers: CSP hash for the no-flash boot script (Report-Only) and an enforcing CSP header for frame-ancestors, object-src, base-uri and form-action, token checker refuses named colours, token resolver accepts contract spellings only, recomputes `resolved` on save and refuses Cf characters (Q-63, Q-69, Q-73, Q-97, Q-120); Studio auto-approval checks the adapter-reported site class and refuses anything but sandbox, with a test (Q-79); structured approval card (Q-322); PNG icons (Q-381); web dependency licences in the licence register (Q-121) | Web | G1 | - | eldon | done |
+| WEB-053 | Web follow-ups left by the WEB-030 line-by-line review (#371): vendor the brand colour tools with a drift test instead of reading `docs/` at runtime (Q-65); enforce `script-src` CSP for marketing and add a CSP for `web/app`; No CSP report endpoint (#371 N1, accepted by Eldon): violations are found by a build-time check of every inline script hash in the export and a browser run on the preview, not by visitor reports; the Report-Only header is removed when `script-src` is enforced. Also: named-colour lint for more properties, SVG and JSX attributes and multi-line values; correct `docs/brand/12-tenant-theming.md` and the `services/blueprint/tokens/__init__.py` docstring to the contract spellings; native Arabic review of `chat.confirm.summary`, `chat.confirm.action` and `chat.confirm.target` (RULES 32) | Web | G1 | - | eldon | todo |
 | GOV-078 | Phase-1 full module suite (ADR-0076): Egypt and Qatar first, Saudi Arabia and the UAE one notch behind and excluded from the sold scope until each market's release criteria pass; module map, PRD and the reframed rows below | Governance | G0 | - | eldon | done |
 | GOV-088 | Market-release status for the Saudi and UAE rows (ADR-0076 item 3; Sam's round-2 High 1): split or re-point the rows that serve every market so no Egypt or Qatar gate exit waits on Saudi or UAE work: CMP-013 and CMP-025 (keep the fiscal-year handling for all markets, move the zakat report and zakat period to a Saudi release criterion), CMP-019 and PLT-010 (Egypt and Qatar hosting review and regional routing now, the Saudi rules as a Saudi criterion), CMP-018 (NCA review, a Saudi criterion), LEG-007 and the ZATCA evidence lines in `docs/GATES.md` and `docs/specs/phase-exit-criteria.json` (each market keeps its applicable evidence); decide whether `scripts/phase_exit_check.py` skips market-release rows and how a row whose cell is excluded in writing stops blocking its gate; lists every affected row with old and new gate, Depends and market status; changes to partner-owned rows and to exit evidence need both founders' written agreement (RULES 48, Sam's agreement requested on PR #392); Tier 3 | Governance | G0 | GOV-078 | eldon | todo |
 | GOV-089 | Money-kill release needs a proposer and a different approver (ADR-0076 item 12, PLT-016 follow-up): releasing a kill takes one proposer and a different approver, as the platform-wide kill does, at two levels: the flag level (a kill on a `money` flag; engage by any staff human with MFA; release by a proposer and a different approver both holding the restricted-flag role) and the tenant level (`release_kill` for a tenant kill; engage by any staff human with MFA; release by a proposer and a different approver both holding the approve role), in `services/control-plane/featureflags/admin.py`, with a single-operator release refused and audited at both levels; launch drill that proves one operator cannot resume charges and that callbacks, refunds and reconciliation keep running during the pause, its evidence pinned to the DSC-023 payment build release evidence; Tier 3 (money, security), security review by a different model; a go-live prerequisite of DSC-023, not of its sandbox build | Governance | G2 | GOV-078,PLT-016 | eldon | todo |
@@ -593,14 +601,12 @@ Prefixes: GOV governance and workflow, LEG legal and company, SEC security, DAT 
 
 Rows added after 2026-12-05 and folded under RULES 53 (nothing adds plan rows). Their IDs stay valid where they are already named (session logs, Depends), but they are not plan rows and no count includes them. Each line keeps the format `- ID: folded into <row or PR>`; `scripts/plan_lib.py` reads it.
 
-- BPL-047: folded into #469, the PR that carries its work
 - BPL-073: folded into OPR-008
 - BPL-074: folded into #529, the PR that carries its work
 - BPL-079: folded into #583, the PR that carried its work (merged)
 - BPL-081: folded into #532, the PR that carries its work
 - CMP-054: folded into CMP-047 (real ports for `packpublish` and `packupgrade`; named in the #520 and #527 logs)
 - CMP-064: folded into #544, the PR that carries its work
-- DSC-020: folded into #464, the PR that carries its work
 - DSC-033: folded into DSC-021
 - GOV-081: folded into DSC-021
 - GOV-086: folded into DSC-027, which already covers the business-operations contract (named in the #538 log)
@@ -608,21 +614,15 @@ Rows added after 2026-12-05 and folded under RULES 53 (nothing adds plan rows). 
 - LEG-025: folded into #547, the PR that carries its work
 - LEG-026: folded into LEG-019
 - LEG-027: folded into LEG-019
-- OPR-021: folded into #467, the PR that carries its work
-- OPR-022: folded into #472, the PR that carries its work
 - OPR-040: folded into #552, the PR that carries its work
-- PLT-034: folded into #473, the PR that carries its work
 - PLT-036: folded into #468, the PR that carries its work
-- QA-021: folded into #470, the PR that carries its work
 - QA-039: folded into #548, the PR that carries its work
 - QA-040: folded into #551, the PR that carries its work
 - QA-041: folded into #550, the PR that carries its work
 - QA-042: folded into #549, the PR that carries its work
-- SEC-026: folded into #582, the PR that carries its work
 - SEC-027: folded into SEC-008
 - SEC-033: folded into #545, the PR that carries its work
 - SEC-034: folded into #543, the PR that carries its work
 - SEC-035: folded into #546, the PR that carries its work
 - WEB-036: folded into #471, the PR that carries its work
 - WEB-052: folded into #531, the PR that carries its work
-- WEB-053: folded into #584, the PR that carries its work

@@ -196,8 +196,10 @@ def _adr_accepted(path, market=None):
         return False
     if not _status_accepted(text):  # GOV-092: a status line only in a fence or comment does not count
         return False
-    lines = text.splitlines()
+    lines = [l.rstrip("\r") for l in text.split("\n")]
     end = next((i for i, l in enumerate(lines) if l.startswith("## ")), len(lines))
+    if any("<!--" in l for l in lines[:end]):
+        return False
     status = [i for i, l in enumerate(lines) if STATUS_LINE.match(l)]  # QA-038: `Status:` and `**Status:**` forms
     if len(status) != 1 or status[0] >= end:
         return False
@@ -224,7 +226,7 @@ def _adr_accepted(path, market=None):
 
 def load_excluded_markets(path=CRITERIA, decisions=DECISIONS):
     """Markets excluded from the sold scope in writing: {code: ADR reference}.
-    An entry is kept only if its key is SA, AE, EG or QA and it cites an ADR in docs/decisions whose Status is exactly Accepted;
+    An entry is kept only if its key is SA, AE, EG or QA and it cites an ADR in docs/decisions whose Status is exactly Accepted and whose header has one `Excluded markets:` line listing that key;
     any other entry is ignored (its rows keep blocking) and reported by excluded_market_problems."""
     raw = _raw_excluded_markets(path)
     if not isinstance(raw, dict):

@@ -732,6 +732,8 @@ def test_an_accepted_adr_that_only_mentions_the_market_does_not_exclude_it(tmp_p
     "Excluded markets: sa, ae",  # codes are upper case
     "Excluded markets: SA, AE (pending)",  # qualified
     "Excluded markets:",  # empty
+    "<!--\nExcluded markets: SA, AE\n-->",  # hidden in an HTML comment
+    "Owner: eldon\u2028Excluded markets: SA, AE",  # U+2028 inside another header line
 ))
 def test_a_malformed_or_repeated_exclusion_line_excludes_nothing(tmp_path, lines):
     adr = tmp_path / "ADR-0076-x.md"

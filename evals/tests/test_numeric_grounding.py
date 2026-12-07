@@ -169,3 +169,56 @@ def test_bare_m_after_a_non_currency_capital_word_stays_a_length():
     for ans in ("It weighs 2m USB cables", "Ship 2m ABC", "The 2m TAP shelf", "The FAR 2m"):
         assert score(ans, tools=[{"v": "2"}])["passed"], ans
         assert not score(ans, tools=[{"v": "2000000"}])["passed"], ans
+
+
+def test_explicit_currency_amounts_scale_consistently():
+    # glued code, any currency symbol, lowercase code: all read 2m as 2,000,000
+    for ans in ("Revenue was CAD2m", "Budget was ¥2m", "Budget was ₹2m", "Revenue was 2m cad",
+                "Revenue was 2mn SAR", "Revenue was 2m €"):
+        assert score(ans, tools=[{"v": "2000000"}])["passed"], ans
+        assert not score(ans, tools=[{"v": "2"}])["passed"], ans
+    assert score("Revenue was SAR 2bn", tools=[{"v": "2000000000"}])["passed"]
+    # a lowercase code that is also an English word is not a currency
+    assert score("Cut 2m all round", tools=[{"v": "2"}])["passed"]
+
+
+def test_unsupported_scale_in_an_amount_is_flagged_not_accepted():
+    for ans in ("Budget was $2b", "Revenue was ₹2 crore", "Revenue was INR 2 lakh"):
+        r = score(ans, tools=[{"v": "2"}])
+        assert not r["passed"] and r["unsupported_scale"], ans
+
+
+def test_swapped_record_figures_fail():
+    tools = [{"customer": "Acme", "total": "10"}, {"customer": "Birch", "total": "20"}]
+    r = score("The total is 20 for Acme and 10 for Birch.", tools=tools)
+    assert not r["passed"] and sorted(r["misattributed"]) == ["10", "20"]
+    assert score("The total is 10 for Acme and 20 for Birch.", tools=tools)["passed"]
+    assert score("Acme owes 10. Birch owes 20.", tools=tools)["passed"]
+    assert not score("Acme owes 20. Birch owes 10.", tools=tools)["passed"]
+
+
+def test_swapped_measures_in_one_record_fail():
+    tools = [{"item": "SKU-A7", "on_hand": 42, "reorder_level": 10}]
+    assert score("On hand is 42 and the reorder level is 10.", tools=tools)["passed"]
+    assert not score("On hand is 10 and the reorder level is 42.", tools=tools)["passed"]
+
+
+def test_figure_attributed_to_the_wrong_unit_fails():
+    tools = [{"invoice": "INV-0042", "total": "1250.00", "currency": "SAR"}]
+    assert score("The total is SAR 1,250.00.", tools=tools)["passed"]
+    assert score("The total is 1250 riyals.", tools=tools)["passed"]
+    assert not score("The total is AED 1,250.00.", tools=tools)["passed"]
+    assert not score("The total is 1250 dirhams.", tools=tools)["passed"]
+
+
+def test_figure_attributed_to_the_wrong_source_fails():
+    tools = [{"item": "SKU-A7", "on_hand": 42}]
+    assert score("You asked for 500; on hand is 42.", user="Send 500 cartons", tools=tools)["passed"]
+    assert not score("You said 42 cartons.", user="Send 500 cartons", tools=tools)["passed"]
+    assert not score("According to the records, 500 are on hand.", user="Send 500 cartons", tools=tools)["passed"]
+
+
+def test_figure_attributed_to_the_wrong_date_record_fails():
+    tools = [{"invoice": "INV-1", "due": "2026-03-14"}, {"invoice": "INV-2", "due": "2026-04-30"}]
+    assert score("INV-1 is due on 2026-03-14.", tools=tools)["passed"]
+    assert not score("INV-1 is due on 2026-04-30.", tools=tools)["passed"]

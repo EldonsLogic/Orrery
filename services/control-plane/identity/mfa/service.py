@@ -9,10 +9,16 @@ mfa=true and auth_time=now through the existing IdentityService. Rules:
   password was right, so neither the answer nor its timing confirms a password.
   Membership state (IDN-009/010/011) is revealed only after password and
   factor both match, and before the factor is consumed.
-- Throttling: failed password guesses count per (subject, source) and the
-  optional SourceThrottle limits each source; the account key (which locks the
-  subject everywhere) counts only attempts whose password verified, so an
-  attacker without the password cannot lock the owner out (residual: Q-224).
+- Throttling (SEC-026, ADR-0047 N1, N3, N4, F5): a gateway-supplied source
+  is required (none means refuse, no shared counter) and so is the
+  SourceThrottle. Password guesses count per (subject, source), locking only
+  that pair for a fixed time. A per-account ceiling across sources slows
+  unproven sources with back-off (never a long lock); a source with a recent
+  successful sign-in skips it, so a stranger spraying from many sources cannot
+  keep the owner out. The account key (which locks the subject everywhere)
+  counts only attempts whose password verified, and its lockouts double up to
+  max_lockout. A wrong password makes the same store write on a padding key,
+  and a locked account answers IDN-060 whether or not the password was right.
 - First customer factor (H1): needs proof of the password now, either a
   session whose auth_time is within STEP_UP_MAX_AGE (refresh keeps the old
   auth_time, so a refreshed or stale session fails) or the password re-entered
@@ -44,7 +50,6 @@ from .store import FactorRepository, FactorStatus, RecoveryRecord, TotpFactor
 
 MAX_ID = 256
 MAX_SECRET_INPUT = 256
-UNKNOWN_SOURCE = "unknown"
 
 # Padding material for equal work; random per process, never a secret of anyone.
 _PAD_KEY = secrets.token_bytes(totp.SECRET_BYTES)
@@ -62,6 +67,12 @@ class MfaConfig:
     recovery_codes: int = 10
     kdf_iterations: int = 60_000
     bootstrap_ttl: int = 3600
+    max_lockout: int = 86_400  # account-key lockouts double up to this
+    attempt_retention: int = 172_800  # idle attempt rows older than this expire
+    backoff_free: int = 50  # password guesses per account before back-off
+    backoff_base: int = 1
+    backoff_cap: int = 60
+    proven_source_ttl: int = 30 * 86_400
     issuer_label: str = "Platform"
 
 
@@ -86,13 +97,17 @@ def _context(f: TotpFactor) -> str:
 
 class MfaService:
     def __init__(self, *, idn: IdentityService, factors: FactorRepository, box: SecretBox,
-                 passwords: PasswordVerifier, bootstrap: Optional[BootstrapAuthority] = None,
-                 sources: Optional[SourceThrottle] = None,
+                 passwords: PasswordVerifier, sources: SourceThrottle,
+                 bootstrap: Optional[BootstrapAuthority] = None,
                  rng: Callable[[int], bytes] = secrets.token_bytes,
                  config: MfaConfig = MfaConfig()):
         c = config
         if (min(c.max_attempts, c.attempt_window, c.lockout, c.pending_ttl, c.max_factors,
-                c.recovery_codes, c.kdf_iterations, c.bootstrap_ttl) <= 0):
+                c.recovery_codes, c.kdf_iterations, c.bootstrap_ttl, c.max_lockout,
+                c.backoff_free, c.backoff_base, c.backoff_cap, c.proven_source_ttl) <= 0
+                or c.max_lockout < c.lockout or c.backoff_cap < c.backoff_base
+                or c.attempt_retention < c.max_lockout + c.attempt_window
+                or sources is None):
             raise IdentityError("IDN-051")
         self.idn, self.factors, self.box, self.passwords = idn, factors, box, passwords
         self.bootstrap, self.sources, self.rng, self.cfg = bootstrap, sources, rng, c
@@ -115,6 +130,18 @@ class MfaService:
     @staticmethod
     def _source_key(realm: Realm, subject_id: str, source: str) -> str:
         return f"pw:{realm.value}:{subject_id}:{source}"
+
+    @staticmethod
+    def _pad_key(realm: Realm, subject_id: str) -> str:
+        return f"pad:{realm.value}:{subject_id}"
+
+    @staticmethod
+    def _backoff_key(realm: Realm, subject_id: str) -> str:
+        return f"pwall:{realm.value}:{subject_id}"
+
+    @staticmethod
+    def _proof_key(realm: Realm, subject_id: str, source: str) -> str:
+        return f"ok:{realm.value}:{subject_id}:{source}"
 
     @staticmethod
     def _bootstrap_key(staff_id: str) -> str:
@@ -166,14 +193,61 @@ class MfaService:
             self._io(repo.put_staff, replace(staff, mfa_enrolled=enrolled,
                                              session_version=staff.session_version + 1))
 
+    def _tick(self, key: str, escalate: bool) -> bool:
+        c = self.cfg
+        a = self._io(self.factors.begin_attempt, key, self.idn.now(), c.attempt_window,
+                     c.max_attempts, c.lockout, c.max_lockout if escalate else c.lockout,
+                     c.attempt_retention)
+        return a.allowed is True
+
     def _count(self, key: str) -> None:
-        a = self._io(self.factors.begin_attempt, key, self.idn.now(), self.cfg.attempt_window,
-                     self.cfg.max_attempts, self.cfg.lockout)
-        if a.allowed is not True:
+        """A (subject, source) or bootstrap key: fixed lockout, no escalation, so
+        someone behind the owner's address cannot lock them out for long."""
+        if not self._tick(key, escalate=False):
             raise IdentityError("IDN-061")
 
     def _attempt(self, realm: Realm, subject_id: str) -> None:
-        self._count(self._account_key(realm, subject_id))
+        if not self._tick(self._account_key(realm, subject_id), escalate=True):
+            raise IdentityError("IDN-061")
+
+    def _password_gate(self, realm: Realm, subject_id: str, source: str) -> tuple:
+        """Before any password is checked: source throttle, then the account
+        back-off for unproven sources, then the (subject, source) counter.
+        Returns the keys counted, released if the provider cannot answer."""
+        self._throttle(source)
+        now, c = self.idn.now(), self.cfg
+        counted = []
+        if not self._io(self.factors.source_proven, self._proof_key(realm, subject_id, source),
+                        now, c.proven_source_ttl):
+            key = self._backoff_key(realm, subject_id)
+            a = self._io(self.factors.begin_backoff, key, now, c.backoff_free, c.backoff_base,
+                         c.backoff_cap, c.attempt_retention)
+            if a.allowed is not True:
+                raise IdentityError("IDN-061")
+            counted.append(key)
+        key = self._source_key(realm, subject_id, source)
+        try:
+            self._count(key)
+        except IdentityError:
+            self._release(counted)
+            raise
+        return tuple(counted) + (key,)
+
+    def _account_after_password(self, realm: Realm, subject_id: str, password_ok: bool) -> bool:
+        """N3: the account key is counted only for a verified password; a wrong
+        one makes the same write on a padding key. Both answer IDN-060 when
+        refused, so neither the answer nor the store work shows the password."""
+        if password_ok:
+            return self._tick(self._account_key(realm, subject_id), escalate=True)
+        self._tick(self._pad_key(realm, subject_id), escalate=False)
+        return False
+
+    def _release(self, keys) -> None:
+        for k in keys:
+            try:
+                self.factors.release_attempt(k)
+            except Exception:
+                pass
 
     def _clear_key(self, key: str) -> None:
         self._io(self.factors.clear_attempts, key)
@@ -182,19 +256,15 @@ class MfaService:
         self._clear_key(self._account_key(realm, subject_id))
 
     def _throttle(self, source: str) -> None:
-        if self.sources is not None and self._io(
-                self.sources.allow, source, self.idn.now()) is not True:
+        if self._io(self.sources.allow, source, self.idn.now()) is not True:
             raise IdentityError("IDN-061")
 
-    def _password_ok(self, realm: Realm, subject_id: str, password: str, counted: str) -> bool:
-        """A provider error is not a guess: the counted attempt is released."""
+    def _password_ok(self, realm: Realm, subject_id: str, password: str, counted: tuple) -> bool:
+        """A provider error is not a guess: the counted attempts are released."""
         try:
             ok = self.passwords.verify(realm.value, subject_id, password)
         except Exception:
-            try:
-                self.factors.release_attempt(counted)
-            except Exception:
-                pass
+            self._release(counted)
             raise IdentityError("IDN-064") from None
         return ok is True
 
@@ -268,8 +338,8 @@ class MfaService:
     def sign_in(self, realm: Realm, subject_id, password, code=None, *, tenant_id=None,
                 source=None) -> TokenPair:
         """Password, then (when a factor is enrolled) the factor. `source` is the
-        gateway's client identifier (for example a keyed hash of the address);
-        without it every caller shares one per-subject password counter."""
+        gateway's client identifier (for example a keyed hash of the address),
+        never a value from the request body; without it the call is refused."""
         audit_realm = realm if isinstance(realm, Realm) else Realm.CUSTOMER
         with self.idn.decision("mfa.signin", audit_realm,
                                subject_id if _ok_text(subject_id) else None,
@@ -277,20 +347,16 @@ class MfaService:
             if (not isinstance(realm, Realm) or not _ok_text(subject_id)
                     or not isinstance(password, str) or not 0 < len(password) <= MAX_SECRET_INPUT
                     or (code is not None and not isinstance(code, str))
-                    or (source is not None and not _ok_text(source))
+                    or not _ok_text(source)
                     or (realm is Realm.CUSTOMER and not _ok_text(tenant_id))
                     or (realm is Realm.STAFF and tenant_id is not None)):
                 raise IdentityError("IDN-060")
-            src = source if source is not None else UNKNOWN_SOURCE
-            self._throttle(src)
-            pw_key = self._source_key(realm, subject_id, src)
-            self._count(pw_key)  # password guesses: per (subject, source), before evaluation
-            password_ok = self._password_ok(realm, subject_id, password, pw_key)
+            counted = self._password_gate(realm, subject_id, source)
+            password_ok = self._password_ok(realm, subject_id, password, counted)
             active = self._active(realm, subject_id)
             match = self._match(realm, subject_id, code, active) if code is not None else None
-            if not password_ok:
-                raise IdentityError("IDN-060")
-            self._attempt(realm, subject_id)  # account lock: only password-proven attempts
+            if not self._account_after_password(realm, subject_id, password_ok):
+                raise IdentityError("IDN-060")  # wrong password, or account locked (N3)
             if active:
                 if match is None:
                     raise IdentityError("IDN-060")
@@ -299,7 +365,10 @@ class MfaService:
             elif code is not None:
                 raise IdentityError("IDN-060")
             self._clear(realm, subject_id)
-            self._clear_key(pw_key)
+            for k in counted:
+                self._clear_key(k)
+            self._io(self.factors.remember_source, self._proof_key(realm, subject_id, source),
+                     self.idn.now())
             return self._issue(realm, subject_id, tenant_id, mfa=bool(active))
 
     def _issue(self, realm, subject_id, tenant_id, mfa: bool) -> TokenPair:
@@ -349,34 +418,39 @@ class MfaService:
         return EnrolmentStart(factor.factor_id, totp.b32(key),
                               totp.provisioning_uri(key, subject_id, self.cfg.issuer_label))
 
-    def _first_factor_proof(self, claims, realm: Realm, subject_id: str, password) -> None:
+    def _first_factor_proof(self, claims, realm: Realm, subject_id: str, password,
+                            source) -> None:
         """H1: a first customer factor needs the password proven now. Without a
         password the session's auth_time (set at password sign-in, unchanged by
         refresh) must be within STEP_UP_MAX_AGE; otherwise the password is
-        re-verified here, counted on the account key, failing as IDN-060."""
+        re-verified here with the sign-in gates: counted per (subject, source)
+        until it verifies (N4), then on the account key; failing as IDN-060."""
         if password is None:
             if self.idn.now() - claims.auth_time > STEP_UP_MAX_AGE:
                 raise IdentityError("IDN-013")
             return
-        if not isinstance(password, str) or not 0 < len(password) <= MAX_SECRET_INPUT:
+        if (not isinstance(password, str) or not 0 < len(password) <= MAX_SECRET_INPUT
+                or not _ok_text(source)):
             raise IdentityError("IDN-060")
-        key = self._account_key(realm, subject_id)
-        self._count(key)
-        if not self._password_ok(realm, subject_id, password, key):
+        counted = self._password_gate(realm, subject_id, source)
+        ok = self._password_ok(realm, subject_id, password, counted)
+        if not self._account_after_password(realm, subject_id, ok):
             raise IdentityError("IDN-060")
-        self._clear_key(key)
+        for k in counted + (self._account_key(realm, subject_id),):
+            self._clear_key(k)
 
-    def begin_totp_enrolment(self, claims: AccessClaims, password=None) -> EnrolmentStart:
+    def begin_totp_enrolment(self, claims: AccessClaims, password=None, *,
+                             source=None) -> EnrolmentStart:
         """Customer first factor: proof of the password now (see
         `_first_factor_proof`). Any further factor, or a staff factor, needs a
-        recent MFA step-up."""
+        recent MFA step-up. `source` (gateway-supplied) is required with a password."""
         realm, sid = self._caller_safe(claims)
         with self.idn.decision("mfa.enrol_begin", realm, sid, getattr(claims, "tenant", None)):
             realm, sid = self._caller(claims)
             if self._active(realm, sid) or realm is Realm.STAFF:
                 self.idn.require_step_up(claims)
             else:
-                self._first_factor_proof(claims, realm, sid, password)
+                self._first_factor_proof(claims, realm, sid, password, source)
             return self._begin(realm, sid, bootstrap=False)
 
     def begin_staff_bootstrap(self, staff_id, ticket, *, source=None) -> EnrolmentStart:
@@ -386,10 +460,9 @@ class MfaService:
         or expired ticket all give IDN-060; attempts are counted per staff id."""
         with self.idn.decision("mfa.enrol_begin", Realm.STAFF,
                                staff_id if _ok_text(staff_id) else None, None, "bootstrap"):
-            if (not _ok_text(staff_id) or not _ok_text(ticket)
-                    or (source is not None and not _ok_text(source))):
+            if not _ok_text(staff_id) or not _ok_text(ticket) or not _ok_text(source):
                 raise IdentityError("IDN-060")
-            self._throttle(source if source is not None else UNKNOWN_SOURCE)
+            self._throttle(source)
             key = self._bootstrap_key(staff_id)
             self._count(key)
             now = self.idn.now()

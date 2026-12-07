@@ -32,6 +32,7 @@ class BootstrapAuthority(Protocol):
 
 class SourceThrottle(Protocol):
     def allow(self, source: str, now: int) -> bool:
-        """Per-source and global limit for unauthenticated sign-in and staff
-        bootstrap (the gateway's limiter). Required before any route exposes
-        them (Q-224)."""
+        """Per-source and global limit for unauthenticated sign-in, staff
+        bootstrap and enrolment password re-entry (the gateway's limiter).
+        Required: MfaService refuses to start without one (SEC-026, Q-224).
+        `source` is the gateway's own client identifier, never request input."""

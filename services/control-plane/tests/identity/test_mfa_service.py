@@ -94,7 +94,7 @@ def test_factor_cap(m):
 # -- sign-in ---------------------------------------------------------------
 def test_sign_in_password_then_factor_gives_mfa_token(m):
     fid, _, pw = customer_with_factor(m)
-    pair = m.svc.sign_in(Realm.CUSTOMER, "p-clerk", pw, m.code(fid), tenant_id="t-a")
+    pair = m.svc.sign_in(Realm.CUSTOMER, "p-clerk", pw, m.code(fid), tenant_id="t-a", source="ip-1")
     c = m.w.idn.verify_customer_token(pair.access_token, "t-a")
     assert c.mfa_satisfied is True and c.auth_time == m.w.clock()
     m.w.idn.require_step_up(c)
@@ -103,25 +103,25 @@ def test_sign_in_password_then_factor_gives_mfa_token(m):
 def test_sign_in_needs_the_factor_when_enrolled(m):
     fid, _, pw = customer_with_factor(m)
     # M1: a missing code with the right password is the same IDN-060 as a wrong password
-    assert code(lambda: m.svc.sign_in(Realm.CUSTOMER, "p-clerk", pw, None, tenant_id="t-a")) == "IDN-060"
-    assert code(lambda: m.svc.sign_in(Realm.CUSTOMER, "p-clerk", "nope", None, tenant_id="t-a")) == "IDN-060"
+    assert code(lambda: m.svc.sign_in(Realm.CUSTOMER, "p-clerk", pw, None, tenant_id="t-a", source="ip-1")) == "IDN-060"
+    assert code(lambda: m.svc.sign_in(Realm.CUSTOMER, "p-clerk", "nope", None, tenant_id="t-a", source="ip-1")) == "IDN-060"
 
 
 def test_wrong_password_and_wrong_code_are_indistinguishable(m):
     fid, _, pw = customer_with_factor(m)
-    assert code(lambda: m.svc.sign_in(Realm.CUSTOMER, "p-clerk", "nope", m.code(fid), tenant_id="t-a")) == "IDN-060"
-    assert code(lambda: m.svc.sign_in(Realm.CUSTOMER, "p-clerk", pw, "000000", tenant_id="t-a")) == "IDN-060"
-    assert code(lambda: m.svc.sign_in(Realm.CUSTOMER, "ghost", pw, "000000", tenant_id="t-a")) == "IDN-060"
+    assert code(lambda: m.svc.sign_in(Realm.CUSTOMER, "p-clerk", "nope", m.code(fid), tenant_id="t-a", source="ip-1")) == "IDN-060"
+    assert code(lambda: m.svc.sign_in(Realm.CUSTOMER, "p-clerk", pw, "000000", tenant_id="t-a", source="ip-1")) == "IDN-060"
+    assert code(lambda: m.svc.sign_in(Realm.CUSTOMER, "ghost", pw, "000000", tenant_id="t-a", source="ip-1")) == "IDN-060"
 
 
 def test_replayed_code_refused(m):
     fid, _, pw = customer_with_factor(m)
     c = m.code(fid)
-    m.svc.sign_in(Realm.CUSTOMER, "p-clerk", pw, c, tenant_id="t-a")
-    assert code(lambda: m.svc.sign_in(Realm.CUSTOMER, "p-clerk", pw, c, tenant_id="t-a")) == "IDN-060"
+    m.svc.sign_in(Realm.CUSTOMER, "p-clerk", pw, c, tenant_id="t-a", source="ip-1")
+    assert code(lambda: m.svc.sign_in(Realm.CUSTOMER, "p-clerk", pw, c, tenant_id="t-a", source="ip-1")) == "IDN-060"
     # drift: the previous step's code is also dead once a later counter was used
-    assert code(lambda: m.svc.sign_in(Realm.CUSTOMER, "p-clerk", pw, m.code(fid, -1), tenant_id="t-a")) == "IDN-060"
-    m.svc.sign_in(Realm.CUSTOMER, "p-clerk", pw, m.code(fid, +1), tenant_id="t-a")  # one step of drift
+    assert code(lambda: m.svc.sign_in(Realm.CUSTOMER, "p-clerk", pw, m.code(fid, -1), tenant_id="t-a", source="ip-1")) == "IDN-060"
+    m.svc.sign_in(Realm.CUSTOMER, "p-clerk", pw, m.code(fid, +1), tenant_id="t-a", source="ip-1")  # one step of drift
 
 
 def test_replay_race_only_one_request_wins(w):
@@ -136,7 +136,7 @@ def test_replay_race_only_one_request_wins(w):
         assert repo.advance_counter(fid, snapshot_last, counter) is True
 
     repo.on_factors_for = competitor
-    assert code(lambda: m.svc.sign_in(Realm.CUSTOMER, "p-clerk", pw, c, tenant_id="t-a")) == "IDN-060"
+    assert code(lambda: m.svc.sign_in(Realm.CUSTOMER, "p-clerk", pw, c, tenant_id="t-a", source="ip-1")) == "IDN-060"
     assert repo.get_factor(fid).last_counter == counter
 
 
@@ -152,27 +152,27 @@ def test_cas_refuses_stale_and_non_increasing(m):
 def test_lockout_after_n_failures_even_for_right_code(m):
     fid, _, pw = customer_with_factor(m)
     for _ in range(5):
-        assert code(lambda: m.svc.sign_in(Realm.CUSTOMER, "p-clerk", pw, "000000", tenant_id="t-a")) == "IDN-060"
-    assert code(lambda: m.svc.sign_in(Realm.CUSTOMER, "p-clerk", pw, m.code(fid), tenant_id="t-a")) == "IDN-061"
+        assert code(lambda: m.svc.sign_in(Realm.CUSTOMER, "p-clerk", pw, "000000", tenant_id="t-a", source="ip-1")) == "IDN-060"
+    assert code(lambda: m.svc.sign_in(Realm.CUSTOMER, "p-clerk", pw, m.code(fid), tenant_id="t-a", source="ip-1")) == "IDN-061"
     m.w.clock.advance(901)
-    m.svc.sign_in(Realm.CUSTOMER, "p-clerk", pw, m.code(fid), tenant_id="t-a")
+    m.svc.sign_in(Realm.CUSTOMER, "p-clerk", pw, m.code(fid), tenant_id="t-a", source="ip-1")
 
 
 def test_success_resets_failure_count(m):
     fid, _, pw = customer_with_factor(m)
     for _ in range(4):
-        code(lambda: m.svc.sign_in(Realm.CUSTOMER, "p-clerk", pw, "000000", tenant_id="t-a"))
-    m.svc.sign_in(Realm.CUSTOMER, "p-clerk", pw, m.code(fid), tenant_id="t-a")
+        code(lambda: m.svc.sign_in(Realm.CUSTOMER, "p-clerk", pw, "000000", tenant_id="t-a", source="ip-1"))
+    m.svc.sign_in(Realm.CUSTOMER, "p-clerk", pw, m.code(fid), tenant_id="t-a", source="ip-1")
     next_step(m.w)
     for _ in range(4):
-        assert code(lambda: m.svc.sign_in(Realm.CUSTOMER, "p-clerk", pw, "000000", tenant_id="t-a")) == "IDN-060"
+        assert code(lambda: m.svc.sign_in(Realm.CUSTOMER, "p-clerk", pw, "000000", tenant_id="t-a", source="ip-1")) == "IDN-060"
 
 
 def test_wrong_password_counts_toward_lockout(m):
     fid, _, pw = customer_with_factor(m)
     for _ in range(5):
-        code(lambda: m.svc.sign_in(Realm.CUSTOMER, "p-clerk", "bad", None, tenant_id="t-a"))
-    assert code(lambda: m.svc.sign_in(Realm.CUSTOMER, "p-clerk", pw, m.code(fid), tenant_id="t-a")) == "IDN-061"
+        code(lambda: m.svc.sign_in(Realm.CUSTOMER, "p-clerk", "bad", None, tenant_id="t-a", source="ip-1"))
+    assert code(lambda: m.svc.sign_in(Realm.CUSTOMER, "p-clerk", pw, m.code(fid), tenant_id="t-a", source="ip-1")) == "IDN-061"
 
 
 def test_wrong_passwords_from_one_source_do_not_lock_the_account(m):
@@ -199,7 +199,7 @@ def test_store_failure_fails_closed(w):
     m = MfaWorld(w, repo)
     fid, _, pw = customer_with_factor(m)
     repo.fail = True
-    assert code(lambda: m.svc.sign_in(Realm.CUSTOMER, "p-clerk", pw, m.code(fid), tenant_id="t-a")) == "IDN-064"
+    assert code(lambda: m.svc.sign_in(Realm.CUSTOMER, "p-clerk", pw, m.code(fid), tenant_id="t-a", source="ip-1")) == "IDN-064"
 
 
 def test_password_verifier_error_denies(m):
@@ -207,9 +207,9 @@ def test_password_verifier_error_denies(m):
     good = m.svc.passwords
     m.svc.passwords = type("Bad", (), {"verify": lambda *a: 1 / 0})()
     for _ in range(8):  # L5: a provider outage is IDN-064 and is not counted as a guess
-        assert code(lambda: m.svc.sign_in(Realm.CUSTOMER, "p-clerk", pw, m.code(fid), tenant_id="t-a")) == "IDN-064"
+        assert code(lambda: m.svc.sign_in(Realm.CUSTOMER, "p-clerk", pw, m.code(fid), tenant_id="t-a", source="ip-1")) == "IDN-064"
     m.svc.passwords = good
-    m.svc.sign_in(Realm.CUSTOMER, "p-clerk", pw, m.code(fid), tenant_id="t-a")
+    m.svc.sign_in(Realm.CUSTOMER, "p-clerk", pw, m.code(fid), tenant_id="t-a", source="ip-1")
 
 
 # -- recovery codes ----------------------------------------------------------
@@ -220,15 +220,15 @@ def test_recovery_code_single_use_and_stored_hashed(m):
     assert len({r.salt for r in stored}) == 10
     for r in stored:
         assert all(p.encode() not in r.digest and p.encode() not in r.salt for p in flat)
-    pair = m.svc.sign_in(Realm.CUSTOMER, "p-clerk", pw, codes[0], tenant_id="t-a")
+    pair = m.svc.sign_in(Realm.CUSTOMER, "p-clerk", pw, codes[0], tenant_id="t-a", source="ip-1")
     assert m.w.idn.verify_customer_token(pair.access_token, "t-a").mfa_satisfied is True
-    assert code(lambda: m.svc.sign_in(Realm.CUSTOMER, "p-clerk", pw, codes[0], tenant_id="t-a")) == "IDN-060"
-    m.svc.sign_in(Realm.CUSTOMER, "p-clerk", pw, codes[1].lower(), tenant_id="t-a")  # case-insensitive
+    assert code(lambda: m.svc.sign_in(Realm.CUSTOMER, "p-clerk", pw, codes[0], tenant_id="t-a", source="ip-1")) == "IDN-060"
+    m.svc.sign_in(Realm.CUSTOMER, "p-clerk", pw, codes[1].lower(), tenant_id="t-a", source="ip-1")  # case-insensitive
 
 
 def test_recovery_use_is_audited_without_the_code(m):
     fid, codes, pw = customer_with_factor(m)
-    m.svc.sign_in(Realm.CUSTOMER, "p-clerk", pw, codes[0], tenant_id="t-a")
+    m.svc.sign_in(Realm.CUSTOMER, "p-clerk", pw, codes[0], tenant_id="t-a", source="ip-1")
     assert [e.decision for e in actions(m.w, "mfa.recovery_use")] == ["allow"]
     dump = repr(m.w.audit.events())
     assert codes[0] not in dump and pw not in dump and m.code(fid) not in dump
@@ -248,15 +248,15 @@ def test_regenerate_needs_step_up_and_kills_old_codes(m):
     assert code(lambda: m.svc.regenerate_recovery_codes(weak)) == "IDN-013"
     new = m.svc.regenerate_recovery_codes(m.w.claims("p-clerk", mfa=True))
     assert set(new).isdisjoint(old)
-    assert code(lambda: m.svc.sign_in(Realm.CUSTOMER, "p-clerk", pw, old[0], tenant_id="t-a")) == "IDN-060"
-    m.svc.sign_in(Realm.CUSTOMER, "p-clerk", pw, new[0], tenant_id="t-a")
+    assert code(lambda: m.svc.sign_in(Realm.CUSTOMER, "p-clerk", pw, old[0], tenant_id="t-a", source="ip-1")) == "IDN-060"
+    m.svc.sign_in(Realm.CUSTOMER, "p-clerk", pw, new[0], tenant_id="t-a", source="ip-1")
 
 
 def test_recovery_guessing_is_throttled(m):
     fid, codes, pw = customer_with_factor(m)
     for _ in range(5):
-        code(lambda: m.svc.sign_in(Realm.CUSTOMER, "p-clerk", pw, "AAAAA-AAAAA", tenant_id="t-a"))
-    assert code(lambda: m.svc.sign_in(Realm.CUSTOMER, "p-clerk", pw, codes[0], tenant_id="t-a")) == "IDN-061"
+        code(lambda: m.svc.sign_in(Realm.CUSTOMER, "p-clerk", pw, "AAAAA-AAAAA", tenant_id="t-a", source="ip-1"))
+    assert code(lambda: m.svc.sign_in(Realm.CUSTOMER, "p-clerk", pw, codes[0], tenant_id="t-a", source="ip-1")) == "IDN-061"
 
 
 # -- removal and step-up ----------------------------------------------------
@@ -300,7 +300,7 @@ def test_last_factor_stays_when_another_tenant_demands_mfa(m):
 def test_step_up_returns_fresh_auth_time(m):
     fid, _, pw = customer_with_factor(m)
     c = m.w.idn.verify_customer_token(
-        m.svc.sign_in(Realm.CUSTOMER, "p-clerk", pw, m.code(fid), tenant_id="t-a").access_token, "t-a")
+        m.svc.sign_in(Realm.CUSTOMER, "p-clerk", pw, m.code(fid), tenant_id="t-a", source="ip-1").access_token, "t-a")
     m.w.clock.advance(400)
     assert code(lambda: m.w.idn.require_step_up(c)) == "IDN-013"
     pair = m.svc.step_up(c, m.code(fid))
@@ -317,28 +317,28 @@ def test_owner_requires_mfa_by_policy_and_signs_in_with_factor(m):
     next_step(m.w)
     pw = m.passwords.set("customer", "p-owner")
     # password alone is not enough for an owner
-    assert code(lambda: m.svc.sign_in(Realm.CUSTOMER, "p-owner", pw, None, tenant_id="t-a")) == "IDN-060"
+    assert code(lambda: m.svc.sign_in(Realm.CUSTOMER, "p-owner", pw, None, tenant_id="t-a", source="ip-1")) == "IDN-060"
     next_step(m.w)
-    pair = m.svc.sign_in(Realm.CUSTOMER, "p-owner", pw, m.code(s.factor_id), tenant_id="t-a")
+    pair = m.svc.sign_in(Realm.CUSTOMER, "p-owner", pw, m.code(s.factor_id), tenant_id="t-a", source="ip-1")
     assert m.w.idn.verify_customer_token(pair.access_token, "t-a").mfa_satisfied is True
 
 
 def test_owner_without_factor_cannot_get_a_token(m):
     m.w.repo.put_person(type(m.w.repo.get_person("p-owner"))("p-owner", "o", mfa_enrolled=False))
     pw = m.passwords.set("customer", "p-owner")
-    assert code(lambda: m.svc.sign_in(Realm.CUSTOMER, "p-owner", pw, None, tenant_id="t-a")) == "IDN-013"
+    assert code(lambda: m.svc.sign_in(Realm.CUSTOMER, "p-owner", pw, None, tenant_id="t-a", source="ip-1")) == "IDN-013"
 
 
 def test_support_function_role_requires_mfa(m):
     assert role_requires_mfa(RoleInfo("support_agent", functions=frozenset({"support"})))
     m.w.resolver.roles[("t-a", "p-clerk")] = (RoleInfo("support_agent", functions=frozenset({"support"})),)
     pw = m.passwords.set("customer", "p-clerk")
-    assert code(lambda: m.svc.sign_in(Realm.CUSTOMER, "p-clerk", pw, None, tenant_id="t-a")) == "IDN-013"
+    assert code(lambda: m.svc.sign_in(Realm.CUSTOMER, "p-clerk", pw, None, tenant_id="t-a", source="ip-1")) == "IDN-013"
 
 
 def staff_enrol(m, sid="s-1"):
     m.w.repo.put_staff(StaffIdentity(sid, "S", mfa_enrolled=False))
-    start = m.svc.begin_staff_bootstrap(sid, m.bootstrap.issue(sid))
+    start = m.svc.begin_staff_bootstrap(sid, m.bootstrap.issue(sid), source="ip-1")
     codes = m.svc.confirm_totp_enrolment(Realm.STAFF, sid, start.factor_id, m.code(start.factor_id))
     next_step(m.w)
     return start.factor_id, codes, m.passwords.set("staff", sid)
@@ -346,16 +346,16 @@ def staff_enrol(m, sid="s-1"):
 
 def test_staff_bootstrap_needs_a_ticket_and_it_is_single_use(m):
     m.w.repo.put_staff(StaffIdentity("s-2", "S", mfa_enrolled=False))
-    assert code(lambda: m.svc.begin_staff_bootstrap("s-2", "guess")) == "IDN-060"
+    assert code(lambda: m.svc.begin_staff_bootstrap("s-2", "guess", source="ip-1")) == "IDN-060"
     t = m.bootstrap.issue("s-2")
-    m.svc.begin_staff_bootstrap("s-2", t)
-    assert code(lambda: m.svc.begin_staff_bootstrap("s-2", t)) == "IDN-060"
+    m.svc.begin_staff_bootstrap("s-2", t, source="ip-1")
+    assert code(lambda: m.svc.begin_staff_bootstrap("s-2", t, source="ip-1")) == "IDN-060"
 
 
 def test_staff_sign_in_always_needs_the_factor(m):
     fid, codes, pw = staff_enrol(m)
-    assert code(lambda: m.svc.sign_in(Realm.STAFF, "s-1", pw, None)) == "IDN-060"
-    pair = m.svc.sign_in(Realm.STAFF, "s-1", pw, m.code(fid))
+    assert code(lambda: m.svc.sign_in(Realm.STAFF, "s-1", pw, None, source="ip-1")) == "IDN-060"
+    pair = m.svc.sign_in(Realm.STAFF, "s-1", pw, m.code(fid), source="ip-1")
     c = m.w.idn.verify_staff_token(pair.access_token)
     assert c.mfa_satisfied is True and c.tenant is None
 
@@ -363,15 +363,15 @@ def test_staff_sign_in_always_needs_the_factor(m):
 def test_staff_without_factor_cannot_sign_in_and_cannot_drop_last_factor(m):
     m.w.repo.put_staff(StaffIdentity("s-3", "S", mfa_enrolled=False))
     pw = m.passwords.set("staff", "s-3")
-    assert code(lambda: m.svc.sign_in(Realm.STAFF, "s-3", pw, None)) == "IDN-013"
+    assert code(lambda: m.svc.sign_in(Realm.STAFF, "s-3", pw, None, source="ip-1")) == "IDN-013"
     fid, _, pw1 = staff_enrol(m)
-    claims = m.w.idn.verify_staff_token(m.svc.sign_in(Realm.STAFF, "s-1", pw1, m.code(fid)).access_token)
+    claims = m.w.idn.verify_staff_token(m.svc.sign_in(Realm.STAFF, "s-1", pw1, m.code(fid), source="ip-1").access_token)
     assert code(lambda: m.svc.remove_factor(claims, fid)) == "IDN-062"
 
 
 def test_staff_support_access_needs_mfa_end_to_end(m):
     fid, _, pw = staff_enrol(m)
-    claims = m.w.idn.verify_staff_token(m.svc.sign_in(Realm.STAFF, "s-1", pw, m.code(fid)).access_token)
+    claims = m.w.idn.verify_staff_token(m.svc.sign_in(Realm.STAFF, "s-1", pw, m.code(fid), source="ip-1").access_token)
     gid = m.w.support.request(claims, "t-a", "ticket 1", frozenset({"read"}), 600)
     assert gid
     # a staff token minted without MFA is never accepted
@@ -380,7 +380,7 @@ def test_staff_support_access_needs_mfa_end_to_end(m):
 
 def test_staff_enrolling_another_factor_needs_step_up(m):
     fid, _, pw = staff_enrol(m)
-    m.svc.sign_in(Realm.STAFF, "s-1", pw, m.code(fid))
+    m.svc.sign_in(Realm.STAFF, "s-1", pw, m.code(fid), source="ip-1")
     m.w.clock.advance(400)
     c2 = m.w.idn.verify_staff_token(m.w.idn.issue_staff_token(
         "s-1", mfa_satisfied=True, auth_time=m.w.clock() - 400).access_token)

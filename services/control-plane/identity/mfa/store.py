@@ -82,16 +82,46 @@ class FactorRepository(Protocol):
         already used, unknown or another subject's."""
 
     def begin_attempt(self, key: str, now: int, window: int, max_attempts: int,
-                      lockout: int) -> Attempts:
+                      lockout: int, max_lockout: int, retention: int) -> Attempts:
         """Atomically count one attempt before it is evaluated. Over max_attempts
-        inside the window locks the key for `lockout` seconds; a locked key stays
-        refused until then and attempts made while locked do not extend it."""
+        inside the window locks the key; a locked key stays refused until then
+        and attempts made while locked do not extend it. Each lock of the same
+        key doubles the last one (lockout, 2x, 4x, ... capped at max_lockout)
+        until clear_attempts; a row idle for `retention` seconds counts as new."""
+
+    def begin_backoff(self, key: str, now: int, free: int, base: int, cap: int,
+                      retention: int) -> Attempts:
+        """Atomically: refuse while now < the key's next allowed time; else count
+        one attempt. After `free` attempts each further one sets the next
+        allowed time to now + min(cap, base * 2**(n - free - 1)). Never a lock
+        longer than `cap`; a row idle for `retention` seconds counts as new."""
 
     def release_attempt(self, key: str) -> None:
         """Undo one counted attempt that could not be evaluated (a provider
         outage is not a guess). Never lifts an existing lock."""
 
-    def clear_attempts(self, key: str) -> None: ...
+    def clear_attempts(self, key: str) -> None:
+        """Forget the key entirely (counts, lock strikes, back-off)."""
+
+    def remember_source(self, key: str, now: int) -> None:
+        """Record that a sign-in from this (subject, source) succeeded at `now`."""
+
+    def source_proven(self, key: str, now: int, ttl: int) -> bool:
+        """True if remember_source ran for this key less than `ttl` seconds ago."""
+
+    def expire_attempts(self, now: int, retention: int) -> int:
+        """Delete rows idle for `retention` seconds or more and not locked at
+        `now`; return how many (the real store's TTL job)."""
+
+
+@dataclass
+class _Row:
+    count: int
+    start: int
+    locked: int = 0
+    strikes: int = 0
+    next_at: int = 0
+    last: int = 0
 
 
 class InMemoryFactorRepository:
@@ -99,7 +129,8 @@ class InMemoryFactorRepository:
         self._lock = threading.RLock()
         self._factors: dict = {}
         self._recovery: dict = {}  # (realm, subject) -> tuple of RecoveryRecord
-        self._attempts: dict = {}  # key -> (count, window_start, locked_until)
+        self._attempts: dict = {}  # key -> _Row
+        self._proven: dict = {}  # (subject, source) key -> last successful sign-in
 
     def _active_count(self, realm, subject_id):
         return sum(1 for f in self._factors.values() if f.realm == realm
@@ -178,27 +209,59 @@ class InMemoryFactorRepository:
                     return True
             return False
 
-    def begin_attempt(self, key, now, window, max_attempts, lockout):
+    def _row(self, key, now, retention):
+        r = self._attempts.get(key)
+        if r is None or (now - r.last >= retention and r.locked <= now and r.next_at <= now):
+            r = self._attempts[key] = _Row(0, now)
+        return r
+
+    def begin_attempt(self, key, now, window, max_attempts, lockout, max_lockout, retention):
         with self._lock:
-            count, start, locked = self._attempts.get(key, (0, now, 0))
-            if locked > now:
-                return Attempts(False, locked)
-            if locked or now - start >= window:  # lockout over, or window rolled
-                count, start, locked = 0, now, 0
-            count += 1
-            if count > max_attempts:
-                locked = now + lockout
-                self._attempts[key] = (count, start, locked)
-                return Attempts(False, locked)
-            self._attempts[key] = (count, start, 0)
+            r = self._row(key, now, retention)
+            if r.locked > now:
+                return Attempts(False, r.locked)
+            if r.locked or now - r.start >= window:  # lockout over, or window rolled
+                r.count, r.start, r.locked = 0, now, 0
+            r.count, r.last = r.count + 1, now
+            if r.count > max_attempts:
+                r.locked = now + min(max_lockout, lockout * 2 ** min(r.strikes, 32))
+                r.strikes += 1
+                return Attempts(False, r.locked)
+            return Attempts(True, 0)
+
+    def begin_backoff(self, key, now, free, base, cap, retention):
+        with self._lock:
+            r = self._row(key, now, retention)
+            if r.next_at > now:
+                return Attempts(False, r.next_at)
+            r.count, r.last = r.count + 1, now
+            if r.count > free:
+                r.next_at = now + min(cap, base * 2 ** min(r.count - free - 1, 32))
             return Attempts(True, 0)
 
     def release_attempt(self, key):
         with self._lock:
-            entry = self._attempts.get(key)
-            if entry is not None and not entry[2] and entry[0] > 0:
-                self._attempts[key] = (entry[0] - 1, entry[1], 0)
+            r = self._attempts.get(key)
+            if r is not None and not r.locked and r.count > 0:
+                r.count -= 1
 
     def clear_attempts(self, key):
         with self._lock:
             self._attempts.pop(key, None)
+
+    def remember_source(self, key, now):
+        with self._lock:
+            self._proven[key] = now
+
+    def source_proven(self, key, now, ttl):
+        with self._lock:
+            at = self._proven.get(key)
+            return at is not None and 0 <= now - at < ttl
+
+    def expire_attempts(self, now, retention):
+        with self._lock:
+            old = [k for k, r in self._attempts.items()
+                   if now - r.last >= retention and r.locked <= now and r.next_at <= now]
+            for k in old:
+                del self._attempts[k]
+            return len(old)

@@ -1,0 +1,179 @@
+"""SEC-026 slice 1: throttling before any sign-in route (ADR-0047 N1, N3, N4, F5, Q-251(d))."""
+
+from dataclasses import replace
+
+import pytest
+
+from identity import IdentityError, Realm
+from identity.mfa import InMemoryFactorRepository, MfaService, totp
+from mfa_helpers import FAST, MfaWorld
+
+
+def code(fn):
+    with pytest.raises(IdentityError) as exc:
+        fn()
+    return exc.value.code
+
+
+@pytest.fixture
+def m(w):
+    return MfaWorld(w)
+
+
+def enrolled(m, pid="p-clerk"):
+    fid, _ = m.enrol_customer(pid)
+    m.w.clock.advance(totp.PERIOD)
+    return fid, m.passwords.set("customer", pid)
+
+
+def sign_in(m, pw, c, source):
+    return m.svc.sign_in(Realm.CUSTOMER, "p-clerk", pw, c, tenant_id="t-a", source=source)
+
+
+class Spy(InMemoryFactorRepository):
+    def __init__(self):
+        super().__init__()
+        self.calls = []
+
+    def begin_attempt(self, key, *a):
+        self.calls.append(("begin_attempt", key.split(":")[0]))
+        return super().begin_attempt(key, *a)
+
+
+# -- N1: source is required ------------------------------------------------------
+def test_missing_source_is_refused_and_writes_no_counter(w):
+    m = MfaWorld(w, Spy())
+    _, pw = enrolled(m)
+    m.factors.calls.clear()
+    for s in (None, "", "x" * 300):
+        assert code(lambda: sign_in(m, pw, None, s)) == "IDN-060"
+        assert code(lambda: m.svc.begin_staff_bootstrap("s-9", "t", source=s)) == "IDN-060"
+    assert m.factors.calls == []
+
+
+def test_source_throttle_is_required(m):
+    with pytest.raises(IdentityError) as exc:
+        MfaService(idn=m.w.idn, factors=m.factors, box=m.box, passwords=m.passwords,
+                   sources=None, config=FAST)
+    assert exc.value.code == "IDN-051"
+
+
+@pytest.mark.parametrize("bad", [dict(max_lockout=100), dict(attempt_retention=1000),
+                                 dict(backoff_cap=0), dict(backoff_free=0)])
+def test_config_must_keep_live_locks_and_back_off_sane(m, bad):
+    with pytest.raises(IdentityError):
+        MfaService(idn=m.w.idn, factors=m.factors, box=m.box, passwords=m.passwords,
+                   sources=m.sources, config=replace(FAST, **bad))
+
+
+# -- N1: per-account back-off, never a lockout for a proven source ----------------
+def test_spray_from_many_sources_slows_unproven_sources(m):
+    m.svc.cfg = replace(FAST, backoff_free=3, backoff_cap=60)
+    _, pw = enrolled(m)
+    for i in range(3):
+        assert code(lambda: sign_in(m, "bad", None, f"bot-{i}")) == "IDN-060"
+    assert code(lambda: sign_in(m, "bad", None, "bot-3")) == "IDN-060"  # 4th: sets back-off
+    assert code(lambda: sign_in(m, pw, None, "new-device")) == "IDN-061"  # refused before the password
+    m.w.clock.advance(1)
+    assert code(lambda: sign_in(m, "bad", None, "bot-4")) == "IDN-060"
+    assert code(lambda: sign_in(m, "bad", None, "bot-5")) == "IDN-061"  # delay doubled
+    m.w.clock.advance(2)
+    assert code(lambda: sign_in(m, "bad", None, "bot-6")) == "IDN-060"
+
+
+def test_owner_on_a_proven_source_gets_in_during_a_spray(m):
+    m.svc.cfg = replace(FAST, backoff_free=3)
+    fid, pw = enrolled(m)
+    sign_in(m, pw, m.code(fid), "owner-laptop")  # proves the source
+    m.w.clock.advance(totp.PERIOD)
+    for i in range(40):
+        code(lambda: sign_in(m, "bad", None, f"bot-{i}"))
+    assert code(lambda: sign_in(m, pw, m.code(fid), "fresh-bot")) == "IDN-061"
+    sign_in(m, pw, m.code(fid), "owner-laptop")
+
+
+def test_back_off_is_the_same_for_an_unknown_subject(m):
+    m.svc.cfg = replace(FAST, backoff_free=2)
+
+    def ghost(src):
+        return code(lambda: m.svc.sign_in(Realm.CUSTOMER, "ghost", "pw", None, tenant_id="t-a",
+                                          source=src))
+    assert [ghost(f"b-{i}") for i in range(4)] == ["IDN-060", "IDN-060", "IDN-060", "IDN-061"]
+
+
+def test_back_off_released_when_the_provider_is_down(m):
+    m.svc.cfg = replace(FAST, backoff_free=2)
+    fid, pw = enrolled(m)
+    good = m.svc.passwords
+    m.svc.passwords = type("Bad", (), {"verify": lambda *a: 1 / 0})()
+    for i in range(6):
+        assert code(lambda: sign_in(m, pw, m.code(fid), f"s-{i}")) == "IDN-064"
+    m.svc.passwords = good
+    sign_in(m, pw, m.code(fid), "s-new")
+
+
+# -- N3: a locked account gives the same answer and the same store work ---------
+def test_locked_account_same_answer_and_writes_for_right_and_wrong_password(w):
+    m = MfaWorld(w, Spy())
+    fid, pw = enrolled(m)
+    for i in range(6):  # wrong codes with the right password, each from its own source
+        code(lambda: sign_in(m, pw, "000000", f"d-{i}"))
+    traces = []
+    for p in (pw, "nope"):
+        m.factors.calls.clear()
+        assert code(lambda: sign_in(m, p, m.code(fid), f"other-{p}")) == "IDN-060"
+        traces.append(list(m.factors.calls))
+    assert traces[0] == [("begin_attempt", "pw"), ("begin_attempt", "customer")]
+    assert traces[1] == [("begin_attempt", "pw"), ("begin_attempt", "pad")]
+
+
+# -- F5: account lockouts escalate; source lockouts do not -------------------------
+def lock_account(m, pw, tag):
+    for i in range(6):
+        code(lambda: sign_in(m, pw, "000000", f"{tag}-{i}"))
+
+
+def test_account_lockouts_double_and_cap(m):
+    m.svc.cfg = replace(FAST, max_lockout=2000, attempt_retention=4000)
+    fid, pw = enrolled(m)
+    lock_account(m, pw, "a")                       # 900 s
+    m.w.clock.advance(901)
+    lock_account(m, pw, "b")                       # 1800 s
+    m.w.clock.advance(901)
+    assert code(lambda: sign_in(m, pw, m.code(fid), "c")) == "IDN-060"
+    m.w.clock.advance(900)
+    lock_account(m, pw, "d")                       # capped at 2000 s
+    m.w.clock.advance(2001)
+    sign_in(m, pw, m.code(fid), "e")
+
+
+def test_source_lockout_does_not_escalate(m):
+    fid, pw = enrolled(m)
+    for _ in range(3):
+        for _ in range(6):
+            code(lambda: sign_in(m, "bad", None, "office-nat"))
+        m.w.clock.advance(901)
+    sign_in(m, pw, m.code(fid), "office-nat")
+
+
+# -- Q-251(d): attempt rows expire ----------------------------------------------
+def test_idle_rows_expire_but_live_locks_stay(m):
+    repo = m.factors
+    now = m.w.clock()
+    repo.begin_attempt("idle", now, 900, 5, 900, 900, 1000)
+    for _ in range(6):
+        repo.begin_attempt("locked", now, 900, 5, 2000, 5000, 1000)
+    assert repo.expire_attempts(now + 1000, 1000) == 1
+    assert repo.begin_attempt("locked", now + 1000, 900, 5, 2000, 5000, 1000).allowed is False
+
+
+# -- N4: enrolment password re-entry counts per (subject, source) ---------------
+def test_stale_session_password_guesses_do_not_lock_the_account(m):
+    claims = m.w.claims("p-clerk", mfa=False)
+    m.w.clock.advance(400)
+    for _ in range(6):
+        code(lambda: m.svc.begin_totp_enrolment(claims, password="wrong", source="thief"))
+    pw = m.passwords.set("customer", "p-clerk")
+    assert code(lambda: m.svc.begin_totp_enrolment(claims, password=pw, source="thief")) == "IDN-061"
+    m.svc.begin_totp_enrolment(claims, password=pw, source="owner")
+    assert code(lambda: m.svc.begin_totp_enrolment(claims, password=pw)) == "IDN-060"

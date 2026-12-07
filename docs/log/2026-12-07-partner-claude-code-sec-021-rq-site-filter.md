@@ -130,3 +130,25 @@ Tests: "off" is `live_sec_004_bench_attacks.py` (raw bench, guard off, both dire
 - Local SEC-004 three-site live suite on the final code (raw bench, guard off, `run_isolation_suite.py`): `Ran 32 tests ... OK`.
 - Local real-bench CI runner on the final code (`run_real_bench_ci.py`, guard on): CE-SEC-005 `Ran 26 tests ... OK`, which includes `test_10` with the item 10 rows and the 4 new `TestSec021RqJobSiteScope` tests; ERP-014 7 OK; ERP-015 10 OK; exit 0.
 - Correction to the round-5 "Advisor" line above: the advisor tool runs on Claude Fable (the partner's Claude Code settings name it), so Fable is an author model of round 5 under ADR-0102. Two advisor calls: before the approach and before done.
+
+### Round 5 corrections after the before-done advisor call (appended)
+- **New 1, correction.** The item 27 hook refuses the template's `frappe.enqueue` only when it queues a job. `frappe.enqueue(<alias>, now=True)` in a template runs `frappe.call`, and so `execute_cmd`, in the request. No job is made and `before_job` never runs.
+  - On the local raw bench (guard off), a template with `{{ frappe.enqueue('frappe.tests.test_background_jobs.remove_failed_jobs', now=True) }}`, rendered through `get_email_template`, deleted T's failed job.
+  - With `"disable_render_safe_exec": 0`, the render failed ("module has no attribute 'enqueue'") and T's job was kept. Upstream `render_safe_globals` has neither `call` nor `enqueue`, so the same key closes both forms.
+  - The New 1 path-table row covers `frappe.call` and `frappe.enqueue(..., now=True)` in a template; the item 27 row covers queued jobs only.
+  - "Not reachable with the guard on" rests on reading the ERP-020 allowlist only. Renders started by doc events, notifications, print or scheduled jobs were not checked.
+  - New 1 stays open and blocked: its fix needs `infra/dev/docker/entrypoint.sh`, which is outside this round's allowed paths.
+- **New 2, addition (`e6da06ad`).** The engine sets a module logger to ERROR unless `DEV_SERVER` is set, so the WARNING refusal record was dropped on every bench. The round-2 "detail in the internal log" held only on a dev server.
+  - `_log_refusal` (`rq_job_controller.py:135`) now logs at ERROR.
+  - `test_bypass_refusal_logs_each_value_cut_to_200_characters` (`test_ce_sec_005_real_bench.py:1224`) attaches a real `logging.Handler` to the engine logger. The earlier mock broke the CE-SEC-005 zero-mocks rule (`infra/dev/docker/tests/test_ce_sec_005_real_bench_ci.py`). The test fails with WARNING and passes with ERROR on the raw bench.
+- **Where each item is:**
+  - 27: `rq_job_controller.py:104` and `:119`, `rq_job_scope.py:60`, `hooks.py:68` and `:92`; tests `test_sec_004_live_helpers.py:412` and `:465`, `test_ce_sec_005_real_bench.py:1136`, `:1166` and `:1190`.
+  - New 2: `rq_job_controller.py:135`, `rq_job_scope.py:74`; tests `test_sec_004_live_helpers.py:445`, `test_ce_sec_005_real_bench.py:1224`.
+  - 10: `live_sec_004_bench_attacks.py:79`, `:84`, `:94` and `:137`; test `test_sec_004_live_helpers.py:350`.
+- **Test counts.** "The 4 new tests fail" on `e4c1965f` (above) was 7 failures and 1 error, counting subtests.
+- **Tests after `e6da06ad`:**
+  - pytest over every engine module that reads the changed files (`test_sec_004_live_helpers`, `test_ce_sec_003_security`, `test_ce_sec_005_live_http`, `test_ce_sec_005_real_bench`, `test_cmp_005_hijri_dates`, `test_cmp_005_calendar`, `test_erp_007_bilingual_tax_invoice`, `test_erp_009_record_events`, `test_erp_016_branded_templates`, `test_erp_020_route_guard`, `test_erp_020_wsgi_guard`, `test_sec_004_cross_tenant_isolation`, `test_ce_sec_007_live_suite_opt_in`): 400 passed, 28 skipped;
+  - `infra/dev/docker` unittest discover, as CI runs it: 126 OK, 10 skipped;
+  - `scripts/tests/test_check_no_engine_imports.py`: 23 passed;
+  - `TestSec021RqJobSiteScope` on the raw bench: 9 OK.
+  - The real-bench runner and live suite results above ran before `e6da06ad`, which changes only the log level and this test.

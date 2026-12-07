@@ -19,8 +19,12 @@ from .contract import CONTRACTS, artifact_hashes, canon, response_validator, sch
 
 ADAPTER_ID = "frappe"  # internal id; the sample artifacts name it in engineTarget.adapter (contract open question 12)
 ADAPTER_VERSION = "0.1.0"
-CONTRACT_VERSIONS = ["0.1.3", "0.2.1"]  # 0.2: derived reorder (ADR-0072); 0.2.1: features.splitLinkCycles (ADR-0075)
-ARTIFACT_SCHEMA_VERSIONS = ["0.1.0", "0.2.0"]  # 0.2.0: derived reorder steps (ADR-0072)
+CONTRACT_VERSIONS = ["0.1.3", "0.2.1", "0.3.0"]  # 0.2: derived reorder (ADR-0072); 0.2.1: features.splitLinkCycles (ADR-0075); 0.3: component eligibility (ADR-0101)
+ARTIFACT_SCHEMA_VERSIONS = ["0.1.0", "0.2.0", "0.3.0"]  # 0.2.0: derived reorder steps (ADR-0072); 0.3.0: certification binding (ADR-0101)
+# Contract 4.4 (0.3.0, ADR-0101): certification levels a site class allows. The registry's environment table
+# (services/blueprint/registry ELIGIBLE_LEVELS); a drift test keeps the two equal. draft is allowed for no class.
+ELIGIBLE_LEVELS = {"sandbox": ("tested", "reviewed", "certified", "regulated"), "production": ("certified", "regulated")}
+PRE_BINDING_SCHEMAS = ("0.1.0", "0.2.0")  # artifacts without certificationLevel
 # Contract 5.1 features.splitLinkCycles (0.2.1, ADR-0075): plan in step order (5.3), restore a split entity and
 # compensate a split (5.6.3). The compiler splits a Link cycle only for an adapter that states it. Passed to the
 # compiler by callers until capabilities.schema.json lists the feature (then capabilities().features carries it).
@@ -254,8 +258,11 @@ class _Site:
 
 
 class FakeAdapter:
-    def __init__(self, test_hooks: bool = True):
+    def __init__(self, test_hooks: bool = True, require_binding: bool = False):
         self.test_hooks = test_hooks
+        # ADP-C-075: refuse a pre-binding artifact (no levels) on a production site. Off by default so the suite's
+        # 0.1.0 samples on production sites keep running; the real adapter makes it a MUST from ERP-046.
+        self.require_binding = require_binding
         self.sites: dict[str, _Site] = {}
         self._events: list[dict] = []
         self._audit: list[dict] = []
@@ -382,6 +389,7 @@ class FakeAdapter:
             audit["artifactId"] = artifact["artifactId"]
             self._check_integrity(artifact)
             self._check_target(artifact, site)
+            self._check_eligibility(artifact, site)
         if tenant == "platform" and op not in ("capabilities", "health"):
             raise AdapterError("tenant_not_found")
         handler = getattr(self, "_op_" + op)
@@ -440,6 +448,29 @@ class FakeAdapter:
         if target["adapter"] != ADAPTER_ID or target["versionSet"] not in VERSION_SETS or (
                 site is not None and site.engine_target["versionSet"] != target["versionSet"]):
             raise AdapterError("unsupported_engine_target")
+
+    def _check_eligibility(self, artifact: dict, site: _Site | None):
+        """Contract 4.4 (0.3.0, ADR-0101): every component of the artifact and of its embedded inverse must have a
+        level the site's class allows. Without a site there is no class: the site lookup refuses later. Details carry
+        the pointer only, never the level or digest."""
+        if site is None:
+            return
+        allowed = ELIGIBLE_LEVELS.get(site.site_class, ())
+        if artifact["artifactSchema"] in PRE_BINDING_SCHEMAS:
+            if not allowed or (self.require_binding and site.site_class != "sandbox"):  # unknown class: nothing
+                raise AdapterError("component_not_eligible", {"pointer": "/components"})
+            return
+        if not allowed:  # an unknown class allows nothing, even an artifact without components
+            raise AdapterError("component_not_eligible", {"pointer": "/components"})
+        for prefix, art in (("", artifact), ("/inverse", artifact.get("inverse"))):
+            if not isinstance(art, dict):
+                continue
+            ids = [c.get("id") for c in art["components"]]
+            if ids != sorted(set(ids)):  # x-validator-rules: unique and sorted, so no entry can shadow another
+                raise AdapterError("invalid_request", {"fields": [prefix + "/components"]})
+            for i, comp in enumerate(art["components"]):
+                if comp.get("certificationLevel") not in allowed:
+                    raise AdapterError("component_not_eligible", {"pointer": f"{prefix}/components/{i}"})
 
     def _need_site(self, site: _Site | None, ready: bool = True) -> _Site:
         if site is None:

@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import copy
+import hashlib
+import json
 import os
 from typing import Any
 
@@ -11,6 +13,22 @@ from .admission import admit, version_key
 from .compat import CompatResult, check_compatibility
 from .issues import Issue
 from .store import ID_RE, DirectoryStore, ManifestStore, RawManifest
+
+
+# Environments a component may be used in, by certification level (docs/architecture/component-library.md, ADR-0034).
+# Fails closed: an unknown level or environment is never eligible; draft is eligible nowhere. The engine adapter's
+# eligibility check (contracts/engine-adapter.md 4.4, ADR-0101) uses the same table, keyed by site class.
+ELIGIBLE_LEVELS = {
+    "sandbox": ("tested", "reviewed", "certified", "regulated"),
+    "production": ("certified", "regulated"),
+}
+
+
+def manifest_digest(manifest: dict) -> str:
+    """`manifestDigest` of compiled-artifact 0.3.0 (ADR-0101): sha256 over the canonical JSON (sorted keys, no spaces,
+    UTF-8, no NaN; the same rule as the artifact's integrity.algorithm) of the manifest exactly as admitted."""
+    body = json.dumps(manifest, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
+    return "sha256:" + hashlib.sha256(body.encode("utf-8")).hexdigest()
 
 
 class Registry:
@@ -90,12 +108,7 @@ class Registry:
                         break
         return out
 
-    # Environments a component may be used in, by certification level (docs/architecture/component-library.md).
-    # Fails closed: an unknown level or environment is never eligible.
-    _ELIGIBLE_LEVELS = {
-        "sandbox": ("tested", "reviewed", "certified", "regulated"),
-        "production": ("certified", "regulated"),
-    }
+    _ELIGIBLE_LEVELS = ELIGIBLE_LEVELS
 
     def eligible(self, environment: str) -> list[tuple[str, str]]:
         """(component id, version) pairs a tenant may use in `environment` ("sandbox" or "production").

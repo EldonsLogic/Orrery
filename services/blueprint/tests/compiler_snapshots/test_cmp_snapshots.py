@@ -6,8 +6,10 @@ Provenance of the first snapshot of each valid fixture (snapshots are never gene
   from the contract) and validated against contracts/compiled-artifact.schema.json, in
   test_valid_snapshot, before the snapshot is compared or written.
 - A production compile (synthetic certified manifests, verified mapping) has no snapshot of its own because its
-  artifact is byte-identical to the sandbox one (250 KB each; the size budget is 400 KB). test_production_artifact_
-  equals_the_sandbox_snapshot compares it with the stored sandbox snapshot and validates it against the schema.
+  artifact equals the sandbox one except components and artifactSchema: production is always bound (0.3.0) to the
+  certified manifests' levels and digests, sandbox stays 0.1.0 without a 0.3.0 adapter (ADR-0101; 250 KB each; the
+  size budget is 400 KB). test_production_artifact_equals_the_sandbox_snapshot compares
+  everything else with the stored sandbox snapshot and validates it against the schema.
 Refusal snapshots hold stable (code, path) pairs only; each case is a named edit of the fixture or mapping.
 """
 from __future__ import annotations
@@ -47,8 +49,17 @@ def test_production_artifact_equals_the_sandbox_snapshot():
     result = S.compile_blueprint(bp, reg, mp, environment="production")
     assert result.ok, [str(e) for e in result.errors]
     assert not sorted(H.ARTIFACT_VALIDATOR.iter_errors(result.artifact), key=str)
-    stored = S.snapshot_file("valid", "trading-distribution.sandbox").read_bytes()
-    assert S.render_valid(result) == stored
+    stored = json.loads(S.snapshot_file("valid", "trading-distribution.sandbox").read_bytes())
+    mine = json.loads(S.render_valid(result))
+    prod, sand = mine["artifact"]["components"], stored["artifact"]["components"]
+    # ADR-0101: production binds the certified manifests it resolved; everything but components (and the hash) matches
+    assert [c["id"] for c in prod] == [c["id"] for c in sand]
+    assert all(c["certificationLevel"] in ("certified", "regulated") for c in prod)
+    assert [c["version"] for c in prod] == [c["version"] for c in sand] and mine["artifact"]["artifactSchema"] == "0.3.0"
+    for doc in (mine, stored):
+        doc["artifact"] = {k: v for k, v in doc["artifact"].items()
+                           if k not in ("artifactId", "artifactSchema", "components", "integrity")}
+    assert mine == stored
 
 
 @pytest.mark.parametrize("name", REFUSALS)

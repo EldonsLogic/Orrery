@@ -1,0 +1,587 @@
+{
+  "artifactId": "art_6c0993cb232006d101a1796ae522bba5",
+  "artifactSchema": "0.3.0",
+  "blueprint": {
+    "base": {
+      "hash": "sha256:3ae76a1ad19c165efa6da7c69a01812ce1f92acfb728936236e2ec00347b1d02",
+      "revision": 1
+    },
+    "diffHash": "sha256:6c765172932db1e9caeace50752c357f6e3c8d7195bef5815cf5e2c8011551fb",
+    "id": "example-trading-001",
+    "target": {
+      "hash": "sha256:4079fde2e3c5ba7a29d9611c79e0a08b1b33ca2624b31040a59e304741f203ef",
+      "revision": 2
+    }
+  },
+  "compiler": {
+    "name": "bpl-compiler",
+    "version": "0.1.0"
+  },
+  "components": [
+    {
+      "certificationLevel": "reviewed",
+      "id": "compliance.zatca_sa",
+      "manifestDigest": "sha256:2430eb392250c233f29f25814f8acbcc490f653fa7f52ac6324485a3d57dbc80",
+      "version": "0.1.0"
+    },
+    {
+      "certificationLevel": "tested",
+      "id": "core.customer",
+      "manifestDigest": "sha256:9a80438b51824a7a20a3858f058bb204e9333d4eb26a40d34b3d1fec05526f4e",
+      "version": "0.1.0"
+    },
+    {
+      "certificationLevel": "tested",
+      "id": "core.item",
+      "manifestDigest": "sha256:6ece121b1922acb967579a362c6628e22029eff9d3d88134b6758ddedcb17be2",
+      "version": "0.1.0"
+    },
+    {
+      "certificationLevel": "reviewed",
+      "id": "core.sales_invoice",
+      "manifestDigest": "sha256:9671d7c285a36c1b94b7557439556debe4203f077729f3378d70aab85930e348",
+      "version": "0.1.0"
+    },
+    {
+      "certificationLevel": "tested",
+      "id": "core.sales_order",
+      "manifestDigest": "sha256:96d852783c9a6340a7190664c9cabe9e63345866d8c2b5a54ee65da6982d373d",
+      "version": "0.1.0"
+    }
+  ],
+  "engineTarget": {
+    "adapter": "frappe",
+    "versionSet": "set-example"
+  },
+  "integrity": {
+    "algorithm": "sha256-canonical-json-v1",
+    "contentHash": "sha256:6c0993cb232006d101a1796ae522bba5aa2548ea3e39b4a3289f2a663bae8b27",
+    "signature": null
+  },
+  "inverse": {
+    "artifactId": "art_f023aa4d7709110f081ede3b59c46f7f",
+    "artifactSchema": "0.3.0",
+    "blueprint": {
+      "base": {
+        "hash": "sha256:4079fde2e3c5ba7a29d9611c79e0a08b1b33ca2624b31040a59e304741f203ef",
+        "revision": 2
+      },
+      "diffHash": "sha256:543deaf825ca33146b73ff2a39ef4501b51ecbc5692ecc55d17363994f673825",
+      "id": "example-trading-001",
+      "target": {
+        "hash": "sha256:3ae76a1ad19c165efa6da7c69a01812ce1f92acfb728936236e2ec00347b1d02",
+        "revision": 1
+      }
+    },
+    "compiler": {
+      "name": "bpl-compiler",
+      "version": "0.1.0"
+    },
+    "components": [
+      {
+        "certificationLevel": "reviewed",
+        "id": "compliance.zatca_sa",
+        "manifestDigest": "sha256:2430eb392250c233f29f25814f8acbcc490f653fa7f52ac6324485a3d57dbc80",
+        "version": "0.1.0"
+      },
+      {
+        "certificationLevel": "tested",
+        "id": "core.customer",
+        "manifestDigest": "sha256:9a80438b51824a7a20a3858f058bb204e9333d4eb26a40d34b3d1fec05526f4e",
+        "version": "0.1.0"
+      },
+      {
+        "certificationLevel": "tested",
+        "id": "core.item",
+        "manifestDigest": "sha256:6ece121b1922acb967579a362c6628e22029eff9d3d88134b6758ddedcb17be2",
+        "version": "0.1.0"
+      },
+      {
+        "certificationLevel": "reviewed",
+        "id": "core.sales_invoice",
+        "manifestDigest": "sha256:9671d7c285a36c1b94b7557439556debe4203f077729f3378d70aab85930e348",
+        "version": "0.1.0"
+      },
+      {
+        "certificationLevel": "tested",
+        "id": "core.sales_order",
+        "manifestDigest": "sha256:96d852783c9a6340a7190664c9cabe9e63345866d8c2b5a54ee65da6982d373d",
+        "version": "0.1.0"
+      }
+    ],
+    "engineTarget": {
+      "adapter": "frappe",
+      "versionSet": "set-example"
+    },
+    "integrity": {
+      "algorithm": "sha256-canonical-json-v1",
+      "contentHash": "sha256:f023aa4d7709110f081ede3b59c46f7fa54bdea9f78f73541fd8a34d801eea07",
+      "signature": null
+    },
+    "inverse": null,
+    "kind": "inverse",
+    "postConditions": [
+      {
+        "check": "order_equals",
+        "expected": [
+          "draft",
+          "pending_approval",
+          "approved",
+          "delivered",
+          "cancelled"
+        ],
+        "id": "pc_001",
+        "pointer": "/workflows/sales_order_flow/states"
+      },
+      {
+        "check": "count_equals",
+        "expected": 5,
+        "id": "pc_002",
+        "pointer": "/workflows/sales_order_flow/transitions"
+      }
+    ],
+    "risk": {
+      "counts": {
+        "access": 2,
+        "branding": 0,
+        "compliance": 0,
+        "config": 0,
+        "cosmetic": 1,
+        "data_shape": 0,
+        "destructive": 1
+      },
+      "irreversibleSteps": 0,
+      "maxImpact": "destructive",
+      "needsDdlPlanGate": true,
+      "requiresTeamReview": false,
+      "total": 4,
+      "touchesAccess": true,
+      "touchesCompliance": false,
+      "touchesLedgerOrTax": false
+    },
+    "skippedOps": [
+      {
+        "pointer": "/meta/revision",
+        "reason": "meta"
+      }
+    ],
+    "steps": [
+      {
+        "ddlImpact": "none",
+        "impact": "destructive",
+        "kind": "workflow.upsert",
+        "params": {
+          "definition": {
+            "entity": "sales_order",
+            "id": "sales_order_flow",
+            "labels": {
+              "ar": "مسار أمر البيع",
+              "en": "Sales order flow"
+            },
+            "provenance": {
+              "editedBy": "owner",
+              "humanEdited": true,
+              "ref": "trading_distribution@0.1.0",
+              "source": "template"
+            },
+            "states": [
+              {
+                "id": "draft",
+                "kind": "initial",
+                "labels": {
+                  "ar": "مسودة",
+                  "en": "Draft"
+                }
+              },
+              {
+                "id": "pending_approval",
+                "kind": "normal",
+                "labels": {
+                  "ar": "بانتظار الاعتماد",
+                  "en": "Pending approval"
+                },
+                "locksEditing": true
+              },
+              {
+                "id": "approved",
+                "kind": "normal",
+                "labels": {
+                  "ar": "معتمد",
+                  "en": "Approved"
+                },
+                "locksEditing": true
+              },
+              {
+                "id": "delivered",
+                "kind": "final",
+                "labels": {
+                  "ar": "تم التسليم",
+                  "en": "Delivered"
+                },
+                "locksEditing": true
+              },
+              {
+                "id": "cancelled",
+                "kind": "final",
+                "labels": {
+                  "ar": "ملغى",
+                  "en": "Cancelled"
+                },
+                "locksEditing": true
+              }
+            ],
+            "transitions": [
+              {
+                "actionLabels": {
+                  "ar": "اعتماد",
+                  "en": "Confirm"
+                },
+                "allowedRoles": [
+                  "sales_rep",
+                  "owner"
+                ],
+                "from": "draft",
+                "guards": [
+                  {
+                    "field": "total_amount",
+                    "op": "lt",
+                    "value": 50000
+                  }
+                ],
+                "id": "submit_small",
+                "to": "approved"
+              },
+              {
+                "actionLabels": {
+                  "ar": "إرسال للاعتماد",
+                  "en": "Send for approval"
+                },
+                "allowedRoles": [
+                  "sales_rep",
+                  "owner"
+                ],
+                "from": "draft",
+                "guards": [
+                  {
+                    "field": "total_amount",
+                    "op": "gte",
+                    "value": 50000
+                  }
+                ],
+                "id": "submit_large",
+                "notify": [
+                  "owner"
+                ],
+                "to": "pending_approval"
+              },
+              {
+                "actionLabels": {
+                  "ar": "اعتماد",
+                  "en": "Approve"
+                },
+                "allowedRoles": [
+                  "owner"
+                ],
+                "approval": "large_order_approval",
+                "from": "pending_approval",
+                "id": "approve_large",
+                "to": "approved"
+              },
+              {
+                "actionLabels": {
+                  "ar": "تأكيد التسليم",
+                  "en": "Confirm delivery"
+                },
+                "allowedRoles": [
+                  "warehouse_keeper",
+                  "owner"
+                ],
+                "from": "approved",
+                "id": "deliver",
+                "to": "delivered"
+              },
+              {
+                "actionLabels": {
+                  "ar": "إلغاء",
+                  "en": "Cancel"
+                },
+                "allowedRoles": [
+                  "sales_rep",
+                  "owner"
+                ],
+                "from": "draft",
+                "id": "cancel_draft",
+                "to": "cancelled"
+              }
+            ]
+          }
+        },
+        "phase": 8,
+        "pointer": "/workflows/sales_order_flow",
+        "reversible": true,
+        "seq": 1,
+        "sourceOps": [
+          "/workflows/sales_order_flow/states/on_hold",
+          "/workflows/sales_order_flow/transitions/hold",
+          "/workflows/sales_order_flow/transitions/release"
+        ],
+        "subject": {
+          "id": "sales_order_flow",
+          "kind": "workflow",
+          "parents": []
+        }
+      }
+    ]
+  },
+  "kind": "forward",
+  "postConditions": [
+    {
+      "check": "exists",
+      "id": "pc_001",
+      "pointer": "/workflows/sales_order_flow/states/on_hold"
+    },
+    {
+      "check": "order_equals",
+      "expected": [
+        "draft",
+        "pending_approval",
+        "approved",
+        "on_hold",
+        "delivered",
+        "cancelled"
+      ],
+      "id": "pc_002",
+      "pointer": "/workflows/sales_order_flow/states"
+    },
+    {
+      "check": "count_equals",
+      "expected": 7,
+      "id": "pc_003",
+      "pointer": "/workflows/sales_order_flow/transitions"
+    }
+  ],
+  "risk": {
+    "counts": {
+      "access": 2,
+      "branding": 0,
+      "compliance": 0,
+      "config": 1,
+      "cosmetic": 1,
+      "data_shape": 0,
+      "destructive": 0
+    },
+    "irreversibleSteps": 0,
+    "maxImpact": "access",
+    "needsDdlPlanGate": false,
+    "requiresTeamReview": false,
+    "total": 4,
+    "touchesAccess": true,
+    "touchesCompliance": false,
+    "touchesLedgerOrTax": false
+  },
+  "skippedOps": [
+    {
+      "pointer": "/meta/revision",
+      "reason": "meta"
+    }
+  ],
+  "steps": [
+    {
+      "ddlImpact": "none",
+      "impact": "access",
+      "kind": "workflow.upsert",
+      "params": {
+        "definition": {
+          "entity": "sales_order",
+          "id": "sales_order_flow",
+          "labels": {
+            "ar": "مسار أمر البيع",
+            "en": "Sales order flow"
+          },
+          "provenance": {
+            "editedBy": "owner",
+            "humanEdited": true,
+            "ref": "trading_distribution@0.1.0",
+            "source": "template"
+          },
+          "states": [
+            {
+              "id": "draft",
+              "kind": "initial",
+              "labels": {
+                "ar": "مسودة",
+                "en": "Draft"
+              }
+            },
+            {
+              "id": "pending_approval",
+              "kind": "normal",
+              "labels": {
+                "ar": "بانتظار الاعتماد",
+                "en": "Pending approval"
+              },
+              "locksEditing": true
+            },
+            {
+              "id": "approved",
+              "kind": "normal",
+              "labels": {
+                "ar": "معتمد",
+                "en": "Approved"
+              },
+              "locksEditing": true
+            },
+            {
+              "id": "on_hold",
+              "kind": "normal",
+              "labels": {
+                "ar": "معلّق",
+                "en": "On hold"
+              }
+            },
+            {
+              "id": "delivered",
+              "kind": "final",
+              "labels": {
+                "ar": "تم التسليم",
+                "en": "Delivered"
+              },
+              "locksEditing": true
+            },
+            {
+              "id": "cancelled",
+              "kind": "final",
+              "labels": {
+                "ar": "ملغى",
+                "en": "Cancelled"
+              },
+              "locksEditing": true
+            }
+          ],
+          "transitions": [
+            {
+              "actionLabels": {
+                "ar": "اعتماد",
+                "en": "Confirm"
+              },
+              "allowedRoles": [
+                "sales_rep",
+                "owner"
+              ],
+              "from": "draft",
+              "guards": [
+                {
+                  "field": "total_amount",
+                  "op": "lt",
+                  "value": 50000
+                }
+              ],
+              "id": "submit_small",
+              "to": "approved"
+            },
+            {
+              "actionLabels": {
+                "ar": "إرسال للاعتماد",
+                "en": "Send for approval"
+              },
+              "allowedRoles": [
+                "sales_rep",
+                "owner"
+              ],
+              "from": "draft",
+              "guards": [
+                {
+                  "field": "total_amount",
+                  "op": "gte",
+                  "value": 50000
+                }
+              ],
+              "id": "submit_large",
+              "notify": [
+                "owner"
+              ],
+              "to": "pending_approval"
+            },
+            {
+              "actionLabels": {
+                "ar": "اعتماد",
+                "en": "Approve"
+              },
+              "allowedRoles": [
+                "owner"
+              ],
+              "approval": "large_order_approval",
+              "from": "pending_approval",
+              "id": "approve_large",
+              "to": "approved"
+            },
+            {
+              "actionLabels": {
+                "ar": "تأكيد التسليم",
+                "en": "Confirm delivery"
+              },
+              "allowedRoles": [
+                "warehouse_keeper",
+                "owner"
+              ],
+              "from": "approved",
+              "id": "deliver",
+              "to": "delivered"
+            },
+            {
+              "actionLabels": {
+                "ar": "إلغاء",
+                "en": "Cancel"
+              },
+              "allowedRoles": [
+                "sales_rep",
+                "owner"
+              ],
+              "from": "draft",
+              "id": "cancel_draft",
+              "to": "cancelled"
+            },
+            {
+              "actionLabels": {
+                "ar": "تعليق",
+                "en": "Hold"
+              },
+              "allowedRoles": [
+                "owner"
+              ],
+              "from": "approved",
+              "id": "hold",
+              "to": "on_hold"
+            },
+            {
+              "actionLabels": {
+                "ar": "إلغاء التعليق",
+                "en": "Release"
+              },
+              "allowedRoles": [
+                "owner"
+              ],
+              "from": "on_hold",
+              "id": "release",
+              "to": "approved"
+            }
+          ]
+        }
+      },
+      "phase": 8,
+      "pointer": "/workflows/sales_order_flow",
+      "reversible": true,
+      "seq": 1,
+      "sourceOps": [
+        "/workflows/sales_order_flow/states/on_hold",
+        "/workflows/sales_order_flow/transitions/hold",
+        "/workflows/sales_order_flow/transitions/release"
+      ],
+      "subject": {
+        "id": "sales_order_flow",
+        "kind": "workflow",
+        "parents": []
+      }
+    }
+  ]
+}

@@ -1,0 +1,201 @@
+"""Component certification binding (contracts/engine-adapter.md 4.3, 4.4; ADP-C-074, ADP-C-075; ADR-0101, BPL-086).
+
+The 0.3.0 samples (contracts/examples/compiled-artifact-v0-3-*.json) are the 0.1.0 samples with artifactSchema 0.3.0
+and each component bound to the fixture registry manifest of the same id and version (services/blueprint/fixtures/
+registry: certification.level and the manifest digest), resealed. test_bound_samples_are_derived_from_the_0_1_0_samples
+pins that derivation; the 0.1.0 samples stay unchanged for adapters that speak only 0.1 (ADR-0101 point 7).
+"""
+import copy
+import json
+from pathlib import Path
+
+import pytest
+
+from adapter import fake as F
+from adapter import testkit as t
+from adapter.contract import validator_for
+from adapter.harness import FakeHarness
+
+BLUEPRINT = Path(__file__).resolve().parents[2]
+NAMES = ("add-field", "remove-field", "add-workflow-state")
+ART = "urn:platform:contract:compiled-artifact:0.3.0"
+
+
+def _manifests() -> dict:
+    out = {}
+    for f in sorted((BLUEPRINT / "fixtures" / "registry").glob("*.json")):
+        m = json.loads(f.read_text(encoding="utf-8"))
+        out[(m["id"], m["version"])] = m
+    return out
+
+
+def bind(sample: dict) -> dict:
+    """The 0.3.0 counterpart of a 0.1.0 sample: same content, bound components, resealed (inverse first)."""
+    from registry import manifest_digest  # the one digest definition the compiler uses (ADR-0101 point 2)
+    mans, art = _manifests(), copy.deepcopy(sample)
+    for a in (art, art.get("inverse")):
+        if a is None:
+            continue
+        a["artifactSchema"] = "0.3.0"
+        for c in a["components"]:
+            m = mans[(c["id"], c["version"])]
+            c["certificationLevel"] = m["certification"]["level"]
+            c["manifestDigest"] = manifest_digest(m)
+    return t.seal(art)
+
+
+def bound(name: str) -> dict:
+    return t.sample("v0-3-" + name)
+
+
+def _with_level(art: dict, idx: int, level: str, where: str = "forward") -> dict:
+    a = copy.deepcopy(art)
+    (a if where == "forward" else a["inverse"])["components"][idx]["certificationLevel"] = level
+    return t.seal(a)
+
+
+def _site(h, site_class: str):
+    """A site at revision 1 whose class is `site_class` (initial build applied as 0.1.0, contract 0.1)."""
+    t.site_at_rev1(h, site_class=site_class)
+
+
+# ------------------------------------------------------------------ samples
+def test_bound_samples_are_derived_from_the_0_1_0_samples():
+    for name in NAMES:
+        assert bound(name) == bind(t.sample(name)), name
+
+
+def test_bound_samples_are_schema_valid_and_the_old_shape_is_refused():
+    v = validator_for(ART)
+    for name in NAMES:
+        a = bound(name)
+        assert not list(v.iter_errors(a)), name
+        assert a["artifactSchema"] == a["inverse"]["artifactSchema"] == "0.3.0"
+        old = t.sample(name)
+        assert not list(v.iter_errors(old))  # 0.1.0 stays valid, without levels
+        stripped = copy.deepcopy(a)
+        del stripped["components"][0]["certificationLevel"]
+        assert list(v.iter_errors(t.seal(stripped)))  # 0.3.0 requires the level
+        leaked = copy.deepcopy(old)
+        leaked["components"][0]["certificationLevel"] = "certified"
+        assert list(v.iter_errors(t.seal(leaked)))  # 0.1.0 never carries one
+
+
+def test_fake_level_table_equals_the_registry_table():
+    from registry import ELIGIBLE_LEVELS
+    assert F.ELIGIBLE_LEVELS == ELIGIBLE_LEVELS
+    enum = json.loads((t.ROOT / "contracts" / "component.manifest.schema.json").read_text())
+    levels = enum["properties"]["certification"]["properties"]["level"]["enum"]
+    art = json.loads((t.ROOT / "contracts" / "compiled-artifact.schema.json").read_text())
+    assert art["properties"]["components"]["items"]["properties"]["certificationLevel"]["enum"] == levels
+
+
+# ------------------------------------------------------------------ ADP-C-074: version pairing
+def test_adp_c_074_capabilities_list_the_0_3_pair(h):
+    r = h.call("capabilities", t.ctx(version="0.3.0"), {})
+    assert r["ok"] and "0.3.0" in r["result"]["artifactSchemaVersions"]
+    assert any(v.startswith("0.3.") for v in r["result"]["contractVersions"])
+
+
+@pytest.mark.parametrize("version,name,bind_it", [("0.1.2", "add-field", True), ("0.2.0", "add-field", True),
+                                                  ("0.3.0", "add-field", False)])
+def test_adp_c_074_mixed_versions_are_refused(h, version, name, bind_it):
+    _site(h, "sandbox")
+    before = t.snapshot(h)
+    art = bound(name) if bind_it else t.sample(name)
+    r = h.call("plan", t.ctx(version=version), {"artifact": art})
+    assert t.code_of(r) == "unsupported_contract_version"
+    assert t.snapshot(h) == before
+
+
+# ------------------------------------------------------------------ ADP-C-074: eligibility
+def test_adp_c_074_bound_samples_apply_and_roll_back_on_a_sandbox_site(h):
+    _site(h, "sandbox")
+    a = bound("add-field")
+    assert all(c["certificationLevel"] in F.ELIGIBLE_LEVELS["sandbox"] for c in a["components"])
+    r = t.apply_artifact(h, a)
+    assert r["ok"] and r["result"]["status"] == "applied", r
+    r = t.rollback(h, a)
+    assert r["ok"] and r["result"]["status"] == "applied", r
+
+
+@pytest.mark.parametrize("op", ["plan", "preview", "apply", "rollback"])
+@pytest.mark.parametrize("site_class,level,where", [("sandbox", "draft", "forward"), ("production", "tested", "forward"),
+                                                    ("production", "reviewed", "forward"),
+                                                    ("sandbox", "draft", "inverse"),
+                                                    ("production", "tested", "inverse")])
+def test_adp_c_074_a_level_below_the_site_class_is_refused(h, op, site_class, level, where):
+    _site(h, site_class)
+    ok = bound("add-field")
+    for c in ok["components"] + ok["inverse"]["components"]:
+        c["certificationLevel"] = "certified"  # every level allowed, so only the edited entry fails
+    ok = t.seal(ok)
+    a = _with_level(ok, 2, level, where)
+    before, events = t.snapshot(h), len(h.events())
+    if op == "rollback":
+        r = t.rollback(h, a)
+    elif op == "apply":
+        r = h.call("apply", t.ctx(version="0.3.0"), {"idempotencyKey": t.key(), "artifact": a, "planToken": "pln_" + "a" * 40,
+                                                     "approvals": {"changeApproved": t.ulid()}})
+    else:
+        r = t.plan(h, a, op=op)
+    assert not r["ok"], r
+    err = r["error"]
+    assert err["code"] == "component_not_eligible" and err["retryable"] is False and err["stage"] == "validate"
+    assert err["details"] == {"pointer": ("/components/2" if where == "forward" else "/inverse/components/2")}
+    assert t.snapshot(h) == before and len(h.events()) == events
+    # the same artifact with every level allowed passes this check
+    assert t.code_of(t.plan(h, ok)) is None
+
+
+def test_adp_c_074_details_never_echo_the_level_or_digest(h):
+    _site(h, "production")
+    a = bound("add-field")  # fixture levels are tested or reviewed: not production eligible
+    r = t.plan(h, a)
+    text = json.dumps(r)
+    assert r["error"]["code"] == "component_not_eligible"
+    assert not any(c["manifestDigest"] in text for c in a["components"])
+    assert "tested" not in text and "reviewed" not in text
+
+
+def test_an_unknown_site_class_allows_nothing():
+    fake = F.FakeAdapter()
+    h = FakeHarness(fake)
+    _site(h, "sandbox")
+    fake.sites["t_alpha"].site_class = "staging"  # not a contract class: fail closed
+    assert t.code_of(t.plan(h, bound("add-field"))) == "component_not_eligible"
+    r = t.plan(h, t.sample("add-field"))  # a pre-binding artifact too, even with require_binding off
+    assert t.code_of(r) == "component_not_eligible" and r["error"]["details"] == {"pointer": "/components"}
+
+
+# ------------------------------------------------------------------ ADP-C-075: pre-binding artifacts on production
+def test_adp_c_075_pre_binding_artifact_refused_on_production_when_required():
+    h = FakeHarness(F.FakeAdapter(require_binding=True))
+    assert t.provision(h, site_class="production")["ok"]  # an initial build (0.1.0) would itself be refused here
+    before = t.snapshot(h)
+    r = t.plan(h, t.sample("add-field"))
+    assert t.code_of(r) == "component_not_eligible" and r["error"]["details"] == {"pointer": "/components"}
+    assert t.snapshot(h) == before
+    hs = FakeHarness(F.FakeAdapter(require_binding=True))
+    _site(hs, "sandbox")
+    assert t.code_of(t.plan(hs, t.sample("add-field"))) is None  # sandbox keeps pre-binding artifacts
+
+
+def test_duplicate_component_ids_are_refused(h):
+    _site(h, "sandbox")
+    a = copy.deepcopy(bound("add-field"))
+    dup = copy.deepcopy(a["components"][0])
+    dup["certificationLevel"] = "certified"
+    a["components"].insert(1, dup)  # same id twice: a map keyed by id would let one shadow the other
+    r = t.plan(h, t.seal(a))
+    assert t.code_of(r) == "invalid_request" and r["error"]["details"] == {"fields": ["/components"]}
+
+
+def test_an_unknown_site_class_refuses_a_bound_artifact_without_components():
+    fake = F.FakeAdapter()
+    h = FakeHarness(fake)
+    _site(h, "sandbox")
+    fake.sites["t_alpha"].site_class = "staging"
+    a = copy.deepcopy(bound("add-field"))
+    a["components"], a["inverse"]["components"] = [], []
+    assert t.code_of(t.plan(h, t.seal(a))) == "component_not_eligible"

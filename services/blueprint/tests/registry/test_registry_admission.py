@@ -166,3 +166,38 @@ def test_certified_is_production_eligible():
             "evidence": [{"kind": "ci_run", "ref": "example-run"}]}
     reg = Registry.from_manifests([variant(certification=cert)])
     assert reg.ok and len(reg.eligible("production")) == 1 and len(reg.eligible("sandbox")) == 1
+
+
+def _cert_with(reviewers, level="reviewed", name="core.item"):
+    m = fixture_manifest(name)
+    m["certification"] = {**m["certification"], "level": level, "reviewedBy": reviewers}
+    return m
+
+
+def test_owner_listed_as_reviewer_refused():
+    """BPL-086, ADR-0034: an owner never reviews their own component; refused at any level, case-insensitively."""
+    m = fixture_manifest()
+    owner = m["owner"]["github"]
+    for reviewers, level in (([owner], "reviewed"), (["someone-else", owner.upper()], "reviewed"),
+                             ([owner.lower()], "tested")):
+        reg = Registry.from_manifests([_cert_with(reviewers, level)])
+        assert codes(reg.errors) == ["REG-011"] and reg.list_components() == [], (reviewers, level)
+
+
+def test_other_reviewer_admitted():
+    m = _cert_with(["someone-else"])
+    assert m["owner"]["github"].casefold() != "someone-else"
+    reg = Registry.from_manifests([m])
+    assert "REG-011" not in codes(reg.issues) and reg.list_components() == ["core.item"]
+
+
+def test_a_login_with_a_trailing_newline_is_refused():
+    """The schema pattern lets "login\n" through (re.search `$`); admission requires the exact charset."""
+    m = fixture_manifest()
+    owner = m["owner"]["github"]
+    reg = Registry.from_manifests([_cert_with([owner + "\n"])])
+    assert codes(reg.errors) == ["REG-001"] and reg.list_components() == []
+    m2 = _cert_with(["someone-else"])
+    m2["owner"] = {**m2["owner"], "github": owner + "\n"}
+    reg = Registry.from_manifests([m2])
+    assert "REG-001" in codes(reg.errors) and reg.list_components() == []

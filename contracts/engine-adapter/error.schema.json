@@ -12,7 +12,7 @@
       "enum": [
         "invalid_request", "unsupported_contract_version", "unsupported_engine_target", "unsupported_step_kind",
         "permission_denied", "approval_missing", "tenant_not_found", "site_not_ready", "site_exists_different_target",
-        "artifact_integrity_failed", "artifact_not_found", "blueprint_mismatch", "base_revision_mismatch",
+        "artifact_integrity_failed", "artifact_not_found", "component_not_eligible", "blueprint_mismatch", "base_revision_mismatch",
         "plan_rejected", "plan_token_invalid", "concurrent_change", "idempotency_conflict", "recovery_required",
         "postcondition_failed", "rollback_not_possible", "stale_sync_version", "unknown_role",
         "limit_exceeded", "timeout", "engine_unavailable", "internal_error"
@@ -39,6 +39,6 @@
   },
   "allOf": [
     { "if": { "properties": { "code": { "enum": ["concurrent_change", "timeout", "engine_unavailable"] } } }, "then": { "properties": { "retryable": { "const": true } } } },
-    { "if": { "properties": { "code": { "enum": ["invalid_request", "unsupported_contract_version", "unsupported_engine_target", "unsupported_step_kind", "permission_denied", "approval_missing", "artifact_integrity_failed", "blueprint_mismatch", "plan_rejected", "idempotency_conflict", "recovery_required", "rollback_not_possible", "stale_sync_version", "unknown_role", "limit_exceeded", "site_exists_different_target"] } } }, "then": { "properties": { "retryable": { "const": false } } } }
+    { "if": { "properties": { "code": { "enum": ["invalid_request", "unsupported_contract_version", "unsupported_engine_target", "unsupported_step_kind", "permission_denied", "approval_missing", "artifact_integrity_failed", "component_not_eligible", "blueprint_mismatch", "plan_rejected", "idempotency_conflict", "recovery_required", "rollback_not_possible", "stale_sync_version", "unknown_role", "limit_exceeded", "site_exists_different_target"] } } }, "then": { "properties": { "retryable": { "const": false } } } }
   ]
 }

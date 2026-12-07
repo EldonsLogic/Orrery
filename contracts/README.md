@@ -7,7 +7,7 @@ The contracts are the source of truth for how the five parts of the platform tal
 
 | # | Contract | File | Version |
 |---|---|---|---|
-| 1 | Blueprint schema (modules: [blueprint-modules.md](blueprint-modules.md), ADR-0079 Proposed) | [blueprint.schema.json](blueprint.schema.json) | 0.5.0 |
+| 1 | Blueprint schema (modules: [blueprint-modules.md](blueprint-modules.md), ADR-0079 Proposed) | [blueprint.schema.json](blueprint.schema.json) | 0.7.0 |
 | 2 | Component manifest | [component.manifest.schema.json](component.manifest.schema.json) | 0.2.0 |
 | 3 | Tool API | [tool-api.md](tool-api.md) | 0.3.3 |
 | - | Tool API domain error catalog | [tool-api-error-catalog.json](tool-api-error-catalog.json), [schema](tool-api-error-catalog.schema.json) | 0.1.0 |
@@ -18,6 +18,7 @@ The contracts are the source of truth for how the five parts of the platform tal
 | - | Engine built-in entities (draft, ADR-0075, Q-722; Blueprint entities whose engine type exists before any step) | [engine-builtin-entities.json](engine-builtin-entities.json) | 0.1.0 |
 | - | Compiled artifact | [compiled-artifact.schema.json](compiled-artifact.schema.json) | 0.2.0 |
 | - | Model-call interface (draft, ADR-0054 and ADR-0088 Proposed; examples `examples/model-call-*.json`) | [model-call.md](model-call.md), [schema](model-call.schema.json) | 0.4.0 |
+| - | Engine rigid-zone fields per engine record (internal, UNVERIFIED; validator BP-MOD-001, ADR-0079) | [engine-rigid-fields.json](engine-rigid-fields.json) | 0.2.0 |
 | - | Blueprint-to-engine mapping (draft, ADR-0030 and ADR-0055 Proposed) | [engine-mapping.md](engine-mapping.md), [schema](engine-mapping.schema.json) | 0.2.0 |
 | - | Country pack store: publish record, index and tenant pin (draft, ADR-0071 Proposed, Q-656; examples `examples/country-pack-*.json`, negative examples `examples/invalid/`) | [country-pack-store.md](country-pack-store.md), schemas [record](country-pack-record.schema.json), [index](country-pack-index.schema.json), [pin](country-pack-pin.schema.json), [change record](country-pack-change-record.schema.json), [common](country-pack-common.schema.json) | 0.4.0 |
 | - | Payments connector (draft, ADR-0077 Proposed; examples `examples/payments-*.json`, negative examples `examples/invalid/payments-*.json`, tests `tests/test_payments_contract.py`) | [connector-payments.md](connector-payments.md), [schema](connector-payments.schema.json) | 0.1.0 |

@@ -1,7 +1,7 @@
 {
   "version": "0.2.0",
   "contractVersion": "0.2.0",
-  "description": "Conformance vectors for contracts/business-operations.md (DSC-027, ADR-0089). Fictional data. Each step builds a request from `context`, the `as` caller and `input`; `inject` simulates a fault (section 9); `permissions` is section 4.2, and a lookup also needs the caller to be allowed the target write or listed in `alwaysServices`; `expect` is matched as a subset of the response, or is \"transport_lost\" when the caller gets no response; `save` keeps a value by JSON pointer for later \"$name\" strings. `state.now` is the engine side's clock; `otherTenants` are further tenants the same engine site serves, each with its own store; a step's `tenant` sets `context.tenantId`; a step's `inputInvalid` says its input is deliberately invalid, so the request is not pre-checked against the schema; a step's `auditIn` (`tenant` or `security`) says which audit store the refusal is written to; an approval's `expiresAt`, when present, is judged against `state.now` at the read (4.2); `state.supportGrants` are the tenant's support grants (4.2); `state.roles` maps each of the tenant's roles to the writes it grants and `state.roleAssignments` lists the roles identity assigned to each user in the tenant (4.2, deny by default); `minorUnits` are the ISO 4217 minor-unit digits per currency (section 5); `forbiddenInResponses` are engine names that no string in any response (result, error or `details`) may contain, and `detailsKeys` are the only keys `details` may have (section 8). The engine side must pass every vector.",
+  "description": "Conformance vectors for contracts/business-operations.md (DSC-027, ADR-0089). Fictional data. Each step builds a request from `context`, the `as` caller and `input`; `inject` simulates a fault (section 9); `permissions` is section 4.2, and a lookup also needs the caller to be allowed the target write or listed in `alwaysServices`; `expect` is matched as a subset of the response, or is \"transport_lost\" when the caller gets no response; `save` keeps a value by JSON pointer for later \"$name\" strings. `state.now` is the engine side's clock; `otherTenants` are further tenants the same engine site serves, each with its own store; a step's `tenant` sets `context.tenantId`; a step's `inputInvalid` says its input is deliberately invalid, so the request is not pre-checked against the schema; a step's `auditIn` (`tenant` or `security`) says which audit store the refusal is written to; an approval's `expiresAt`, when present, is judged against `state.now` at the read (4.2); after `reconcile_unknown` answers `not_applied`, the fixture approval store moves that key's `approved` or `executing` approval to `failed` (4.2; action-policy table section 7); `state.supportGrants` are the tenant's support grants (4.2); `state.roles` maps each of the tenant's roles to the writes it grants and `state.roleAssignments` lists the roles identity assigned to each user in the tenant (4.2, deny by default); `minorUnits` are the ISO 4217 minor-unit digits per currency (section 5); `forbiddenInResponses` are engine names that no string in any response (result, error or `details`) may contain, and `detailsKeys` are the only keys `details` may have (section 8). The engine side must pass every vector.",
   "forbiddenInResponses": ["frappe", "erpnext", "doctype", "hrms"],
   "minorUnits": {"SAR": 2, "AED": 2, "EGP": 2, "QAR": 2, "USD": 2, "KWD": 3, "JPY": 0},
   "detailsKeys": ["effectRef", "mismatch", "lineRefs", "operationId", "supported"],
@@ -89,7 +89,11 @@
       {"approvalId": "APR-PMT-0900-G", "subjectRef": {"providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0900"}, "digest": "sha256:fe5c529493c653ed31f47d0e474bc8dc30449f8d8414d24e885d724691bfefdd", "status": "failed", "expiresAt": "2026-12-04T12:00:00Z"},
       {"approvalId": "APR-PMT-0900-X", "subjectRef": {"providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0900"}, "digest": "sha256:fe5c529493c653ed31f47d0e474bc8dc30449f8d8414d24e885d724691bfefdd", "status": "approved", "expiresAt": "2026-12-04T09:30:00Z"},
       {"approvalId": "APR-PMT-0910", "subjectRef": {"providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0910"}, "digest": "sha256:438202c3ff2ebb589ba33ecc224ddb58a0283ed39a5bf1274013a2c41561a054", "status": "approved", "expiresAt": "2026-12-04T12:00:00Z"},
-      {"approvalId": "APR-PMT-0911", "subjectRef": {"providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0911"}, "digest": "sha256:8dc476384d70c664a49cdf3d47cffaa84acd26b9132d4f5a94a37a5341300a2a", "status": "approved", "expiresAt": "2026-12-04T12:00:00Z"}
+      {"approvalId": "APR-PMT-0911", "subjectRef": {"providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0911"}, "digest": "sha256:8dc476384d70c664a49cdf3d47cffaa84acd26b9132d4f5a94a37a5341300a2a", "status": "approved", "expiresAt": "2026-12-04T12:00:00Z"},
+      {"approvalId": "APR-PMT-0912", "subjectRef": {"providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0912"}, "digest": "sha256:8a1bfe5d2776f4212ce074acf8163086fb6ba73a9f0565a0fb3793d2dc0d16e0", "status": "approved", "expiresAt": "2026-12-04T12:00:00Z"},
+      {"approvalId": "APR-PMT-0913", "subjectRef": {"providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0913"}, "digest": "sha256:d64599a0540f4955c358c3b23d440f871172f1b0103e916afedcdd402c1abf2e", "status": "executing", "expiresAt": "2026-12-04T12:00:00Z"},
+      {"approvalId": "APR-PMT-0914", "subjectRef": {"providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0914"}, "digest": "sha256:9762f66e2677b617fa42f3e9c5a73963417d02fea4814f87930c7fec222ba9b8", "status": "approved", "expiresAt": "2026-12-04T10:15:00Z"},
+      {"approvalId": "APR-PMT-0900-D", "subjectRef": {"providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0900"}, "digest": "sha256:fe5c529493c653ed31f47d0e474bc8dc30449f8d8414d24e885d724691bfefdd", "status": "executed"}
     ]
   },
   "otherTenants": {
@@ -1972,6 +1976,12 @@
           "expect": {"ok": false, "error": {"code": "approval_required", "retryable": false}}
         },
         {
+          "op": "record_payment",
+          "as": "payments",
+          "input": {"idempotencyKey": "01JQK005000000000000000000", "approvalId": "APR-PMT-0900-D", "providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0900", "partyRef": "CUST-1", "amount": "950.00", "currency": "SAR", "receivedAt": "2026-12-04T09:00:00Z"},
+          "expect": {"ok": false, "error": {"code": "approval_required", "retryable": false}}
+        },
+        {
           "op": "get_outcome",
           "as": "payments",
           "input": {"idempotencyKey": "01JQK005000000000000000000", "operation": "record_payment"},
@@ -1993,7 +2003,7 @@
     },
     {
       "id": "BO-C-051",
-      "title": "An approval that lapses after not_applied refuses the re-run and keeps the key; a completed key still replays",
+      "title": "An approval that lapses after not_applied refuses the re-run and keeps the key; a completed key still replays; a failed approval passes the re-run before expiry and an executing one passes the attempt in flight",
       "steps": [
         {
           "op": "record_payment",
@@ -2039,6 +2049,51 @@
           "input": {"idempotencyKey": "01JQK005110000000000000000", "approvalId": "APR-PMT-0911", "providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0911", "partyRef": "CUST-1", "amount": "950.00", "currency": "SAR", "receivedAt": "2026-12-04T09:00:00Z"},
           "expect": {"ok": true, "replayed": true, "result": {"status": "completed"}},
           "inject": "approval_lapses"
+        },
+        {
+          "op": "record_payment",
+          "as": "payments",
+          "input": {"idempotencyKey": "01JQK005120000000000000000", "approvalId": "APR-PMT-0912", "providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0912", "partyRef": "CUST-1", "amount": "950.00", "currency": "SAR", "receivedAt": "2026-12-04T09:00:00Z"},
+          "expect": {"ok": true, "result": {"status": "unknown"}},
+          "inject": "fail_unknown"
+        },
+        {
+          "op": "reconcile_unknown",
+          "as": "recon",
+          "input": {"idempotencyKey": "01JQK005120000000000000000", "operation": "record_payment", "reason": "caller_saw_unknown"},
+          "expect": {"ok": true, "result": {"status": "not_applied"}}
+        },
+        {
+          "op": "record_payment",
+          "as": "payments",
+          "input": {"idempotencyKey": "01JQK005120000000000000000", "approvalId": "APR-PMT-0912", "providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0912", "partyRef": "CUST-1", "amount": "950.00", "currency": "SAR", "receivedAt": "2026-12-04T09:00:00Z"},
+          "expect": {"ok": true, "replayed": false, "result": {"status": "completed"}}
+        },
+        {
+          "op": "record_payment",
+          "as": "payments",
+          "input": {"idempotencyKey": "01JQK005130000000000000000", "approvalId": "APR-PMT-0913", "providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0913", "partyRef": "CUST-1", "amount": "950.00", "currency": "SAR", "receivedAt": "2026-12-04T09:00:00Z"},
+          "expect": {"ok": true, "replayed": false, "result": {"status": "completed"}}
+        },
+        {
+          "op": "record_payment",
+          "as": "payments",
+          "input": {"idempotencyKey": "01JQK005140000000000000000", "approvalId": "APR-PMT-0914", "providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0914", "partyRef": "CUST-1", "amount": "950.00", "currency": "SAR", "receivedAt": "2026-12-04T09:00:00Z"},
+          "expect": {"ok": true, "result": {"status": "unknown"}},
+          "inject": "fail_unknown"
+        },
+        {
+          "op": "reconcile_unknown",
+          "as": "recon",
+          "input": {"idempotencyKey": "01JQK005140000000000000000", "operation": "record_payment", "reason": "caller_saw_unknown"},
+          "expect": {"ok": true, "result": {"status": "not_applied"}}
+        },
+        {
+          "op": "record_payment",
+          "as": "payments",
+          "input": {"idempotencyKey": "01JQK005140000000000000000", "approvalId": "APR-PMT-0914", "providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0914", "partyRef": "CUST-1", "amount": "950.00", "currency": "SAR", "receivedAt": "2026-12-04T09:00:00Z"},
+          "expect": {"ok": false, "error": {"code": "approval_required", "retryable": false}},
+          "inject": "clock_advance"
         }
       ]
     }

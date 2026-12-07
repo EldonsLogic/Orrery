@@ -413,6 +413,9 @@ class TenantEngine:
             result = {"operation": rec["op"], "idempotencyKey": key, "operationId": rec["result"]["operationId"],
                       "status": "not_applied"}
             rec.update(status="not_applied", result=result)
+            a = self.approvals.get(rec.get("approvalId"))
+            if a and a["status"] in ("approved", "executing"):
+                a["status"] = "failed"  # the approval store's own move on a no-effect answer (action-policy table section 7)
         return self._ok(copy.deepcopy(result))
 
     def _write(self, op, inp, inject):
@@ -480,7 +483,7 @@ class TenantEngine:
         if inject == "slow_commit":  # the attempt is still running; the caller's transport times out
             shown = {"operation": op, "idempotencyKey": key, "operationId": op_id, "status": "in_progress"}
             self.records[key] = {"op": op, "hash": h, "status": "in_progress", "result": shown, "natural": nat,
-                                 "lines": sorted(line_keys)}
+                                 "lines": sorted(line_keys), "approvalId": inp.get("approvalId")}
             self.inflight[nat] = key
             for lk in line_keys:  # a running import holds its bank lines too
                 self.inflight[lk] = key
@@ -493,7 +496,7 @@ class TenantEngine:
         if inject in ("fail_unknown", "commit_unknown", "pending_unknown"):
             shown = {"operation": op, "idempotencyKey": key, "operationId": op_id, "status": "unknown"}
             self.records[key] = {"op": op, "hash": h, "status": "unknown", "result": shown, "natural": nat,
-                                 "lines": sorted(line_keys)}
+                                 "lines": sorted(line_keys), "approvalId": inp.get("approvalId")}
             self.locked[nat] = key
             for lk in line_keys:
                 self.locked[lk] = key

@@ -25,3 +25,15 @@ Unknown.
 
 ## Next step
 Out-of-scope files for the orchestrator: the action-policy payment row (finding 3), ADR-0089 amendment (finding 4), README, example, record-ownership, open-questions and ADR-0096 stale text (finding 5); PR description (finding 9).
+
+## Follow-up (after 37b1ed21)
+- BO-C-051 adds two passing cases. In the first, an approval moves to `failed` after `not_applied`, and the re-run under the same key and input completes before expiry. In the second, an `executing` approval completes the attempt in flight. New fixtures: APR-PMT-0912 and APR-PMT-0913.
+- The reference store now moves an `approved` or `executing` approval to `failed` when `reconcile_unknown` answers `not_applied`, as action-policy table section 7 does. The vector description says so.
+- Mutations: removing the `executing` rule fails 1 test; removing the `failed`-on-re-run rule fails 5 tests.
+- The passing-states sentence in 4.2 stays general. The table is the single source for every action (`docs/security/action-policy-table.md:12`), section 7 gives the states of any request (`:98-99`), and invoice posting is row AP-FIN-01 (`:178`).
+- contracts/tests: 379 passed. check_contracts, check_docs, check_repo_hygiene and check_plan_independence: OK.
+- Cross-model review gaps:
+  - New approval APR-PMT-0914 expires at 10:15. In BO-C-051 it runs `fail_unknown`, then `not_applied` (the approval moves to `failed`), then the same-key re-run with `clock_advance` is `approval_required`.
+  - New `executed` approval APR-PMT-0900-D; BO-C-050 refuses it with `approval_required`.
+  - Mutations: letting a `failed` re-run skip the expiry check fails 1 test; adding `executed` to the passing states fails 1 test.
+  - contracts/tests: 379 passed; check_contracts OK.

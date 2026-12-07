@@ -283,15 +283,16 @@ class OwnerApproval:
         if type(dg) is not str or not DIGEST_RE.fullmatch(dg):
             raise OwnerApprovalError("OA-004", "digest")
         quote, gap = self._load(self._quotes, t, bp, "quote"), self._load(self._gaps, t, bp, "gaps")
-        blockers, qstate, cost = [], None, None
+        blockers, qstate, cost, qdetail = [], None, None, ""
         try:
             qstate = check_quote(quote, content, gap, bp, _dt.datetime.fromtimestamp(now, _dt.timezone.utc))
             cost = cost_section(quote, qstate)
             gaps = gaps_section(gap)
             if qstate != "valid":
                 blockers.append("quote")
-        except OwnerApprovalError:
+        except OwnerApprovalError as e:
             blockers.append("quote")
+            qdetail = e.detail if type(e.detail) is str else ""   # enumerated reason (sections.check_quote), never content
             qstate = None          # a quote or gap report that does not check out has no state at all
             try:
                 gaps = gaps_section(gap)
@@ -325,7 +326,7 @@ class OwnerApproval:
         summary = summary_section(content)
         if summary["moreItems"] or (gaps and gaps["moreItems"]) or (cost and cost["unpricedCount"] > len(cost["unpriced"])):
             blockers.append("too_large")   # never let the owner approve what the screen does not list in full
-        return {"content": content, "summary": summary, "quoteState": qstate if cost else None,
+        return {"content": content, "summary": summary, "quoteState": qstate if cost else None, "quoteDetail": qdetail,
                 "bpDigest": dg, "quote": quote, "quoteDigest": quote["digest"] if cost else None,
                 "gapDigest": quote.get("inputs", {}).get("gap_report_digest") if cost else None, "cost": cost, "gaps": gaps,
                 "machine": st["state"], "machineOwner": owner, "rollbacks": st["rollbacks"], "blockers": blockers}
@@ -378,7 +379,9 @@ class OwnerApproval:
                                "reasons": [{"value": r, "labelKey": f"oa.reason.{d}.{r}"} for r in REASONS[d]],
                                "allowed": (can_approve if d == "approve" else can_change)} for d in DECISIONS],
                 "canDecide": can_approve or can_change,
-                "blockers": [{"key": b, "labelKey": f"oa.blocker.{b}"} for b in dict.fromkeys(blockers)],
+                # a quote saved under the earlier rule names its own recovery (re-quote, then approve again; BPL-071)
+                "blockers": [{"key": b, "labelKey": f"oa.blocker.{b}"} for b in dict.fromkeys(
+                    "requote" if b == "quote" and ctx["quoteDetail"] == "requote" else b for b in blockers)],
                 "noteLimit": NOTE_LIMIT, "stepUpNoticeKey": "oa.step_up_notice", "evidenceNoticeKey": "oa.notice.not_live",
                 "commitNoticeKey": "oa.notice.not_order",
                 "history": [{"seq": d["seq"], "subject": d["subject"], "decision": d["decision"],
@@ -462,7 +465,7 @@ class OwnerApproval:
                 # an expired quote or a plan too large to list stops an approval only; the owner may still say no
                 if key in ctx["blockers"] and (decision == "approve" or key not in ("quote", "too_large")
                                                or (key == "quote" and ctx["quoteState"] != "expired")):
-                    raise OwnerApprovalError(code)
+                    raise OwnerApprovalError(code, ctx["quoteDetail"] if key == "quote" else "")
             if ctx["bpDigest"] != seen_b or ctx["quoteDigest"] != seen_q:
                 raise OwnerApprovalError("OA-006")
             m = ctx["machine"]

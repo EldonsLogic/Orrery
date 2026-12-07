@@ -10,14 +10,15 @@ Closed the partner's new Medium from the fix-check at f2a6e9ae: ADR-0092 6.8 gav
 
 ## Files touched
 - docs/decisions/ADR-0092-audit-chain-format-tenant-scope-head-anchor.md: 6.8 outage order, evidence record for `unknown` listings, recovery notice record, verifier resolution, fault test.
+- docs/decisions/ADR-0092-audit-chain-format-tenant-scope-head-anchor.md: 3.3 and 6.8 approver commitment (Eldon's decision), with tests.
 - docs/log/2026-12-07-eldon-claude-code-fix-519-platform-outage-order.md: this log.
 
 ## Decisions
 - Wait, never downgrade: a platform outage never turns a provable `not_started` closure into `unknown`; only the affected tenant waits (it is already blocked by its own broken chain). Rejected: proceed with `unknown` (permanent evidence loss), verifier-blind routine refusal only.
-- Open founder decision, not changed here: the tenant-visible recovery statement names approvers as opaque ids and both recovery `key_id`s (recommended: replace them with a commitment).
+- Eldon's decision (2026-12-07, "Use a commitment"): a tenant chain's recovery statement carries a salted approver commitment instead of approver ids and recovery `key_id`s; the values sit in a restricted recovery approval opening in the export location, read only by the recovery approvers and the off-box verifier. The platform chain's own statement keeps them. Own commit.
 
 ## Tokens or cost
 Unknown.
 
 ## Next step
-Partner fix-check of the new 6.8 text; founder answer on approver ids and recovery `key_id`s in the tenant-visible statement (SEC-030).
+Partner fix-check of the new 6.8 text and the approver commitment (SEC-030).

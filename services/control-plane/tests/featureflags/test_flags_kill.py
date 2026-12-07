@@ -3,6 +3,7 @@ import dataclasses
 import pytest
 
 from featureflags import FlagError
+from featureflags.model import AuditRecord
 
 K = "ui.new_viewer"
 
@@ -908,13 +909,56 @@ def test_same_second_retry_of_a_refused_write_is_never_undone_by_settle(w):
     assert w.store.verify_chain() and w.store._anchor.length == len(w.store._audit)
 
 
-def test_settle_never_sets_the_anchor_back_over_a_genuine_record(w):
-    """Item 7 guard on its own: a pending entry that the log already holds at that length is genuine, not ours to undo."""
-    w.admin.set_global(w.staff(), K, False, "off")
-    last = w.store._audit[-1]
-    w.store._ahead = (last.seq, last.seal)
-    assert w.store.verify_chain() and w.store._ahead is None
-    assert w.store._anchor.length == len(w.store._audit)
+def test_refused_record_copied_into_the_log_never_passes_verify_chain(w):
+    """Eldon's delta line-by-line of 498, item D2: a refused write whose anchor entry took (and could not be read
+    back) is never applied; if its record is then copied into the log at that length, the log and anchor agree on
+    the seal but the change never happened. `_settle` must still undo its own entry, so verify_chain is False."""
+    sealed = []
+    real_seal = w.store._sealer.seal
+
+    def remember(key_id, body):
+        seal = real_seal(key_id, body)
+        sealed.append((seal, dict(body)))
+        return seal
+
+    w.store._sealer.seal = remember
+    heal = _took_then_unreadable(w)
+    assert code(lambda: w.admin.set_global(w.staff(), K, False, "off")) == "FLG-050"
+    length, head = w.store._ahead
+    body = next(b for seal, b in sealed if seal == head)  # the refused record's body
+    w.store._sealer.seal = real_seal
+    heal()
+    assert w.store.get_flag(K).global_value is not False  # never applied
+    forged = AuditRecord(seal=head, **body)  # the refused record, rebuilt and appended at its length
+    assert forged.seq == length == len(w.store._audit) + 1
+    w.store._audit.append(forged)
+    assert not w.store.verify_chain()
+    assert code(lambda: w.store.audit()) == "FLG-050"
+
+
+def test_dropped_retry_record_has_the_refused_seal_so_a_seal_match_is_not_proof(w):
+    """Eldon's delta line-by-line of 498, item D1 (reconcile step 4): a refused write, then the same change retried
+    in the same second takes, then the newest record is dropped. The anchor head equals the refused request's seal
+    at log length plus 1, so a seal match cannot tell our own refused write from a truncation; the live state shows
+    the change applied, and the store refuses until reconciled."""
+    seals = []
+    real_seal = w.store._sealer.seal
+    w.store._sealer.seal = lambda key_id, body: seals.append(real_seal(key_id, body)) or seals[-1]
+    anchor = _BlindDuringSettle(w.store._anchor)
+    w.store._anchor = anchor
+    anchor.fail_set = True
+    length = len(w.store._audit) + 1
+    assert code(lambda: w.admin.set_global(w.staff(), K, False, "off")) == "FLG-050"
+    refused_seal = seals[-1]
+    anchor.fail_set = False
+    w.admin.set_global(w.staff(), K, False, "off")  # same second: takes, with the refused write's seal
+    assert w.store._audit[-1].seal == refused_seal and w.store._ahead is None
+    w.store._audit.pop()  # the newest record is dropped
+    assert (w.store._anchor.length, w.store._anchor.head) == (length, refused_seal)
+    assert len(w.store._audit) == length - 1
+    assert w.store.get_flag(K).global_value is False  # the change was applied: not a refused write
+    assert not w.store.verify_chain()
+    assert code(lambda: w.admin.set_global(w.staff(), K, None, "clear")) == "FLG-050"
 
 
 @pytest.mark.parametrize("bad_at", ["9", None, True, 1.5])

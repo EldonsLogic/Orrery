@@ -114,14 +114,13 @@ class InMemoryFlagStore:
     def _settle(self):
         """Under the lock: undo our own anchor entry for a refused write whose anchor
         write took but could not be read back. Only that exact entry, and only when the
-        log up to it verifies; anything else stays a disagreement (reconcile procedure)."""
+        log up to it verifies; anything else stays a disagreement (reconcile procedure).
+        A record in the log with the same seal does not stop the undo: a refused record is
+        never appended, so one found there was copied in (Eldon's delta review of 498, D2).
+        A retry that took has already cleared `_ahead` on its successful anchor write."""
         if self._ahead is None:
             return
         length, head = self._ahead
-        if len(self._audit) >= length and self._seal_at(length) == head:
-            # the log holds this exact record (a retry that took): it is genuine, never undo it
-            self._ahead = None
-            return
         if len(self._audit) < length - 1 or not self._chain_ok():
             return
         before = self._seal_at(length - 1)

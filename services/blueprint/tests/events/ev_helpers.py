@@ -57,6 +57,10 @@ DATA = {
     "agent.tool_proposed": {"run_id": "r_1", "tool": "x", "tainted": False},
     "agent.budget_exceeded": {"run_id": "r_1", "budget_kind": "calls"},
     "agent.output_flagged": {"run_id": "r_1", "reason_code": "injection"},
+    "agent.run_refused": {"code": "overlap", "schedule_id": "sch_1"},
+    "agent.schedule_created": {"schedule_id": "sch_1"}, "agent.schedule_updated": {"changed_fields": ["cron"]},
+    "agent.schedule_disabled": {"schedule_id": "sch_1"}, "agent.schedule_resumed": {"schedule_id": "sch_1"},
+    "agent.schedule_suspended": {"reason": "budget_exhausted"}, "agent.schedule_change_refused": {"code": "E1"},
     "chat.turn_completed": {"mode": "ask", "latency_ms": 900, "input_tokens": 10, "output_tokens": 20},
     "memory.written": {"memory_id": "m_1"}, "memory.expired": {"memory_id": "m_1"},
     "eval.regression_detected": {"suite": "s1"},
@@ -98,6 +102,30 @@ DATA["payment.webhook_rejected"] = {"provider": "payments.examplepay", "environm
                                     "endpoint_id": "whk_3QpZr8LmXv2NcTyBa7KdQe", "error_code": "PAY-HOOK-001"}
 DATA["payment.reconciliation_mismatch"] = {"provider": "payments.examplepay", "environment": "sandbox",
                                            "error_code": "PAY-RECON-001"}
+# email events (contracts/connector-email.md section 12; fictional sandbox data, bare hex hashes)
+_EML = {"send_id": "snd_1", "connection_ref": "ecn_1", "provider": "email.mailgun", "contact_ref": "ct_1",
+        "provider_event_id": "mgev_1", "dedup_key": "a" * 64, "scheme": "hmac_sha256_timestamp_token"}
+DATA["email.send_requested"] = {"send_id": "snd_1", "connection_ref": "ecn_1", "provider": "email.mailgun", "purpose": "marketing",
+                                "mode": "campaign_batch", "country": "AE", "batch_id": "bat_1", "segment_ref": "seg_1",
+                                "recipient_count": 10, "template_id": "etp_1", "template_version": 3,
+                                "template_hash": "e" * 64, "language": "en", "origin": "human",
+                                "sent_by": "usr_1", "confirmation_id": "cnf_1", "approval_id": "apr_1", "payload_hash": "b" * 64,
+                                "risk_class": "R3", "tracking_opens": False, "tracking_clicks": True, "sandbox": True}
+DATA["email.delivered"] = DATA["email.opened"] = _EML
+DATA["email.clicked"] = {**_EML, "link_id": "lnk_1"}
+DATA["email.bounced"] = {**_EML, "bounce_type": "hard", "smtp_status": "5.1.1", "suppression_id": "sup_1"}
+DATA["email.complained"] = {**_EML, "suppression_id": "sup_2", "consent_revocation_ref": "cns_1"}
+DATA["email.unsubscribed"] = {**_EML, "suppression_id": "sup_3", "consent_revocation_ref": "cns_2",
+                              "unsubscribe_source": "one_click_post", "scheme": "one_click_token"}
+DATA["email.suppressed"] = {"suppression_id": "sup_1", "supersedes": None, "contact_ref": "ct_1", "address_hash": "c" * 64,
+                            "reason": "hard_bounce", "scope": "all", "source_event_id": "eev_1"}
+DATA["email.suppression_lifted"] = {"suppression_id": "sup_4", "supersedes": "sup_3", "contact_ref": "ct_1", "address_hash": "d" * 64,
+                                    "reason": "unsubscribe", "scope": "marketing", "lift_basis": "contact_opt_in",
+                                    "lift_consent_ref": "cns_3", "lifted_by": "ct_1"}
+DATA["email.webhook_rejected"] = {"provider": "email.postmark", "endpoint_id": "whk_3QpZr8LmXv2NcTyBa7KdQe",
+                                  "scheme": "basic_auth_ip_allowlist", "error_code": "EML-001"}
+for _t in ("clock_fault", "clock_gap", "clock_rebase"):
+    DATA[f"agent.scheduler_{_t}"] = {"last_accepted": "2026-01-01T09:30:00Z"}
 
 # message and consent events (contracts/connector-messaging.md section 10; fictional sandbox data, no text or numbers)
 _H = "a" * 64  # bare hex: personal event data strings stay within 64 characters

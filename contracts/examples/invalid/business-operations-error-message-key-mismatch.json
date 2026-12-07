@@ -1,0 +1,9 @@
+{
+  "ok": false,
+  "auditId": "aud_fixture0003",
+  "error": {
+    "code": "not_found",
+    "retryable": false,
+    "messageKey": "bo.error.permission_denied"
+  }
+}

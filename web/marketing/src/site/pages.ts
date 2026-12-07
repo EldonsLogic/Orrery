@@ -84,6 +84,7 @@ export const PAGES: readonly SitePage[] = [
   page('compare', 'compare', 'compare', { menu: { panel: 'resources', column: 'resources' }, footer: 'resources' }),
   page('facts', 'resource', 'facts', { menu: { panel: 'resources', column: 'resources' }, footer: 'resources' }),
   page('changelog', 'resource', 'changelog', { menu: { panel: 'resources', column: 'resources' }, footer: 'resources' }),
+  page('help', 'resource', 'help', { menu: { panel: 'resources', column: 'resources' }, footer: 'resources' }),
   ...TOOLS.map(([slug, icon]) => page(`tools/${slug}`, 'resource', icon, { parent: 'tools' })),
   ...[...vendors, 'spreadsheets', 'traditional-erp'].map((slug) => page(`compare/${slug}`, 'compare', 'compare', { parent: 'compare' })),
   ...GUIDE_SLUGS.map((slug) => page(`guides/${slug}`, 'resource', 'guides', { parent: 'guides' })),

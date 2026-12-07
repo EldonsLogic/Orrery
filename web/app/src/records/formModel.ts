@@ -3,7 +3,7 @@ import { hiddenFields, readOnlyFields, toolFor, usable } from './access';
 import { buildActions, type ActionModel } from './actions';
 import { pick } from './labels';
 import { stateOf, stateTone, type Tone } from './listModel';
-import type { Caller, FieldDef, Money, RecordRow, RecordsData } from './types';
+import type { Caller, EntityDef, FieldDef, Money, RecordRow, RecordsData } from './types';
 
 export type FormMode = 'create' | 'edit' | 'view';
 export type FieldControl = 'text' | 'numeric' | 'date' | 'select' | 'link' | 'boolean';
@@ -36,6 +36,18 @@ export type FormModel = {
 
 const NUMERIC = new Set(['integer', 'decimal', 'percent', 'money', 'phone']);
 
+/**
+ * The field that names a linked record in a link dropdown (WEB-054). Same rule as the linked-record name on the detail
+ * view: prefer a string field ending in `_name`, else the first string field; but only fields the caller may see on the
+ * target's `list` and `get` tools (fail closed: hidden on either means hidden). A hidden field is skipped, so the next
+ * permitted string field names the option; with none left the option shows only the record id.
+ */
+export function optionNameField(data: RecordsData, target: EntityDef, caller: Caller): FieldDef | undefined {
+  const hidden = hiddenFields([toolFor(data.tools, target.id, 'list'), toolFor(data.tools, target.id, 'get')], caller);
+  const visible = target.fields.filter((x) => x.type === 'string' && !hidden.has(x.id));
+  return visible.find((x) => x.id.endsWith('_name')) ?? visible[0];
+}
+
 export function buildFormModel(data: RecordsData, entityId: string, caller: Caller, locale: string, recordId?: string): FormModel | null {
   const entity = data.entities.find((e) => e.id === entityId);
   if (!entity) return null;
@@ -61,7 +73,7 @@ export function buildFormModel(data: RecordsData, entityId: string, caller: Call
     const value = f.type === 'money' ? (m?.value ?? '') : raw === undefined || raw === null ? '' : String(raw);
     const target = f.type === 'link' && f.target ? data.entities.find((e) => e.id === f.target) : undefined;
     const linkable = target && usable(toolFor(data.tools, target.id, 'list'), caller);
-    const nameField = target?.fields.find((x) => x.type === 'string');
+    const nameField = target ? optionNameField(data, target, caller) : undefined;
     const control: FieldControl =
       f.type === 'select' ? 'select' : f.type === 'link' ? (linkable ? 'link' : 'text') : f.type === 'boolean' ? 'boolean'
       : f.type === 'date' || f.type === 'datetime' ? 'date' : NUMERIC.has(f.type) ? 'numeric' : 'text';

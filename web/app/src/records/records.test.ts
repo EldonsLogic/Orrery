@@ -101,6 +101,25 @@ describe('form model', () => {
     expect(item.fields.find((x) => x.id === 'unit')!.options![1]!.label).toBe('كرتون');
     expect(buildFormModel(D, 'customer', owner, 'en')!.fields.find((x) => x.id === 'phone')).toMatchObject({ control: 'numeric', inputType: 'tel' });
   });
+  it('labels link options only with name fields the caller may see on the target (WEB-054)', () => {
+    const hide = (fields: string[]) => (t: ToolDef): ToolDef => ({ ...t, field_access: { ...t.field_access, hidden_by_role: { ...t.field_access?.hidden_by_role, sales_rep: fields } } });
+    const label = (d: RecordsData, rec?: string) => buildFormModel(d, 'sales_order', rep, 'en', rec)!.fields.find((x) => x.id === 'customer')!.options![0]!.label;
+    // create and edit agree on the default name field
+    expect(label(D)).toBe('CUST-001 - Sample Trading Co');
+    expect(label(D, 'SO-00001')).toBe('CUST-001 - Sample Trading Co');
+    // the name field hidden on the target's list tool: never shown, the next permitted string field is used, in both modes
+    const listHidden = patch('customer.list', hide(['customer_name']));
+    expect(label(listHidden)).toBe('CUST-001 - 300000000000003');
+    expect(label(listHidden, 'SO-00001')).toBe('CUST-001 - 300000000000003');
+    // hidden on get only also counts (fail closed)
+    expect(label(patch('customer.get', hide(['customer_name'])), 'SO-00001')).toBe('CUST-001 - 300000000000003');
+    // every string field hidden: the id only
+    const allHidden = patch('customer.list', hide(['customer_name', 'vat_number']));
+    expect(label(allHidden)).toBe('CUST-001');
+    expect(label(allHidden, 'SO-00001')).toBe('CUST-001');
+    const all = buildFormModel(allHidden, 'sales_order', rep, 'en', 'SO-00001')!.fields.find((x) => x.id === 'customer')!.options!;
+    expect(all.some((o) => o.label.includes('Sample Trading Co') || o.label.includes('300000000000003'))).toBe(false);
+  });
   it('is denied by default without the tools, a role or a record', () => {
     expect(buildFormModel(without('sales_order.create'), 'sales_order', rep, 'en')).toBeNull();
     expect(buildFormModel(D, 'sales_invoice', rep, 'en', 'INV-00001')).toBeNull();

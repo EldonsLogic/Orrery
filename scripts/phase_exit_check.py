@@ -7,9 +7,9 @@ A phase or gate closes only after an exit run is recorded. This script:
      (for a gate, every plan row in that gate) and the evidence items;
      A plan row whose Item says `Market release: <SA|AE|EG|QA>[, ...]` is a market-release row (ADR-0076,
      GOV-088): it does not block a gate when every market it names is excluded from the sold scope in writing
-     (`excluded_markets` in the criteria file: key SA, AE, EG or QA, citing an ADR in docs/decisions whose Status is Accepted;
-     any other entry is ignored and reported). Skipped rows are printed. A gate row may not depend
-     on such a row. A phase with `"market": "SA"` is that market's release: every row tagged with it must be done.
+     (`excluded_markets` in the criteria file: key SA, AE, EG or QA, citing an ADR in docs/decisions whose Status is
+     Accepted and whose header line `Excluded markets: <codes>` lists that market; any other entry is ignored and
+     reported). Skipped rows are printed. A gate row may not depend on such a row. A phase with `"market": "SA"` is that market's release: every row tagged with it must be done.
   3. finds a session log whose header (first lines) says `Phase exit: <name>`, records every evidence
      item as `- <evidence-id>: PASS <note or link>`, and has `Reviewed by: <name> (<model>)` where the
      reviewer is the other founder or used a different model than the log's author.
@@ -77,18 +77,21 @@ def _exclusion_problem(key, value, decisions):
     if not files:
         return f"excluded market {key} cites {m.group(0)}, which has no file in docs/decisions; its rows are not skipped"
     if not all(_adr_accepted(f, key) for f in files):
-        return f"excluded market {key} cites {m.group(0)}, which is not one Status: Accepted header line with an Approved by line that names this market; its rows are not skipped"
+        return f"excluded market {key} cites {m.group(0)}, which is not one Status: Accepted header line with an Approved by line and an Excluded markets header line that lists this market; its rows are not skipped"
     return None
 
 
-MARKET_NAMES = {"SA": ("saudi",), "AE": ("uae", "united arab emirates"), "EG": ("egypt",), "QA": ("qatar",)}
+EXCLUSION_LINE = re.compile(r"(?i:Excluded markets?):[ \t]*((?:SA|AE|EG|QA)(?:[ \t]*,[ \t]*(?:SA|AE|EG|QA))*)[ \t]*$")
 
 
 def _adr_accepted(path, market=None):
     """True only if the ADR file has exactly one `Status:` line, that line is in the header (before the first
     `## ` heading), and it says exactly `Accepted` (any case, no other punctuation or words). The header also needs
-    an `Approved by:` line, and when `market` is given the ADR text must name that market. A second status line,
-    a status only in the body, qualified text, an unreadable or undecodable file all count as not accepted."""
+    an `Approved by:` line. When `market` is given, the header must also hold exactly one structured exclusion line,
+    `Excluded markets: <codes>` (comma-separated SA, AE, EG or QA, nothing else), that lists that market: the
+    decision itself must record the exclusion, so an Accepted ADR that only mentions the market does not count
+    (Sam's #512 finding 1). A second status or exclusion line, either one only in the body, qualified text,
+    an unreadable or undecodable file all count as not accepted."""
     try:
         text = Path(path).read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError):
@@ -103,8 +106,11 @@ def _adr_accepted(path, market=None):
     if not any(re.match(r"Approved by:[ \t]*\S", l, re.IGNORECASE) for l in lines[:end]):
         return False
     if market:
-        low = text.lower()
-        if not (re.search(rf"\b{market}\b", text) or any(n in low for n in MARKET_NAMES.get(market, ()))):
+        excl = [i for i, l in enumerate(lines) if re.match(r"Excluded markets?:", l, re.IGNORECASE)]
+        if len(excl) != 1 or excl[0] >= end:
+            return False
+        m = EXCLUSION_LINE.match(lines[excl[0]])
+        if not m or market not in {c.strip() for c in m.group(1).split(",")}:
             return False
     return True
 

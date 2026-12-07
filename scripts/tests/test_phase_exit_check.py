@@ -97,9 +97,9 @@ def test_a_market_release_phase_needs_every_row_tagged_with_it():
     assert len(p.plan_rows_problems(r, [], market="AE")) == 2
 
 
-ADR_OK = "# ADR\n\nStatus: Accepted\nApproved by: both founders (Saudi Arabia SA, UAE AE)\n\n## Context\n"
+ADR_OK = "# ADR\n\nStatus: Accepted\nApproved by: both founders (Saudi Arabia SA, UAE AE)\nExcluded markets: SA, AE\n\n## Context\n"
 ADR_HEAD = "# ADR\n\n"
-ADR_TAIL = "\nApproved by: both founders (Saudi Arabia SA, UAE AE)\n\n## Context\n"
+ADR_TAIL = "\nApproved by: both founders (Saudi Arabia SA, UAE AE)\nExcluded markets: SA, AE\n\n## Context\n"
 
 
 def accepted_decisions(tmp_path):
@@ -260,12 +260,49 @@ def test_status_only_in_the_body_or_a_missing_approved_by_is_not_accepted(tmp_pa
     assert p._adr_accepted(adr) is False
 
 
-def test_the_cited_adr_must_name_the_excluded_market(tmp_path):
+def test_the_cited_adr_must_record_the_exclusion_of_that_market(tmp_path):
     adr = tmp_path / "ADR-0076-x.md"
-    adr.write_text(ADR_HEAD + "Status: Accepted" + "\nApproved by: both founders\n\n## Context\nEgypt launch only.\n", encoding="utf-8")
+    adr.write_text(ADR_HEAD + "Status: Accepted" + "\nApproved by: both founders\nExcluded markets: EG\n\n## Context\nx\n", encoding="utf-8")
     assert p._adr_accepted(adr) is True and p._adr_accepted(adr, "SA") is False and p._adr_accepted(adr, "EG") is True
     adr.write_text(ADR_OK, encoding="utf-8")
     assert p._adr_accepted(adr, "SA") is True and p._adr_accepted(adr, "AE") is True and p._adr_accepted(adr, "QA") is False
+
+
+def test_an_accepted_adr_that_only_mentions_the_market_does_not_exclude_it(tmp_path):
+    """Sam's #512 finding 1: an Accepted ADR about UAE payroll must not authorise skipping the UAE release rows."""
+    adr = tmp_path / "ADR-0090-uae-payroll.md"
+    adr.write_text("# ADR\n\nStatus: Accepted\nApproved by: both founders\n\n## Context\nUAE (AE) payroll uses WPS.\n",
+                   encoding="utf-8")
+    assert p._adr_accepted(adr) is True and p._adr_accepted(adr, "AE") is False
+    dec = tmp_path / "decisions"
+    dec.mkdir()
+    (dec / adr.name).write_text(adr.read_text(encoding="utf-8"), encoding="utf-8")
+    f = tmp_path / "c.json"
+    f.write_text('{"phases": {}, "excluded_markets": {"AE": "ADR-0090"}}')
+    assert p.load_excluded_markets(f, dec) == {}
+    assert "Excluded markets header line that lists this market" in p.excluded_market_problems(f, dec)[0]
+
+
+@pytest.mark.parametrize("lines", (
+    "Excluded markets: SA, AE\nExcluded markets: AE",  # two exclusion lines
+    "Excluded markets: SA and AE",  # not a plain code list
+    "Excluded markets: SA, UAE",  # unknown code
+    "Excluded markets: sa, ae",  # codes are upper case
+    "Excluded markets: SA, AE (pending)",  # qualified
+    "Excluded markets:",  # empty
+))
+def test_a_malformed_or_repeated_exclusion_line_excludes_nothing(tmp_path, lines):
+    adr = tmp_path / "ADR-0076-x.md"
+    adr.write_text(ADR_HEAD + "Status: Accepted\nApproved by: both\n" + lines + "\n\n## Context\n", encoding="utf-8")
+    assert p._adr_accepted(adr, "AE") is False
+
+
+def test_an_exclusion_line_only_in_the_body_excludes_nothing(tmp_path):
+    adr = tmp_path / "ADR-0076-x.md"
+    adr.write_text(ADR_HEAD + "Status: Accepted\nApproved by: both\n\n## Decision\nExcluded markets: SA, AE\n", encoding="utf-8")
+    assert p._adr_accepted(adr, "SA") is False
+    adr.write_text(ADR_HEAD + "Status: Accepted\nApproved by: both\nexcluded market: SA\n\n## Decision\n", encoding="utf-8")
+    assert p._adr_accepted(adr, "SA") is True and p._adr_accepted(adr, "AE") is False
 
 
 def test_a_gate_row_may_not_depend_on_a_market_release_row_through_another_row():

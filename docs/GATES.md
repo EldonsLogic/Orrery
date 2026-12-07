@@ -22,7 +22,7 @@ Saudi Arabia and the UAE are phase-one markets, one notch behind Egypt and Qatar
 - A gate row may not depend on a market-release row; the exit check reports it.
 - Each excluded market has a release entry, `SA-release` and `AE-release`, closed with the same exit run: every row tagged with that market done, its evidence below recorded as PASS, and the founders' written agreement with an ADR that removes the market from `excluded_markets`.
 - Adding or removing a market in `excluded_markets` is a criteria change (RULES 48): both founders in writing.
-- An exclusion counts only while the ADR it cites has `Status: Accepted`; with a Proposed, superseded or missing ADR the market's rows block their gates again. A test pins the exact set of tagged plan rows.
+- An exclusion counts only while the ADR it cites has `Status: Accepted` and one header line `Excluded markets: <codes>` (for example `Excluded markets: SA, AE`) that lists the market, so the decision itself records the exclusion; with a Proposed, superseded or missing ADR, or no such line, the market's rows block their gates again. A test pins the exact set of tagged plan rows.
 
 SA-release evidence:
 - Every plan row tagged `Market release: SA` (alone or with another market) is done.

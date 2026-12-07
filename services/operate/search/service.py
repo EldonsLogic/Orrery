@@ -13,7 +13,8 @@ What a caller may search, per source:
 Every returned row is passed through OPR-026 `filter_result` and matched again here on the permitted fields only,
 so a backend that matched a hidden column gives nothing away. Results carry no totals; the limit is applied after the
 check; ranking reads permitted fields only. Tenant, user and roles come from the verified principal only. Any backend
-failure or a row for another tenant fails the whole search closed. The audit event holds no query text."""
+failure, a row for another tenant or an approval for another user fails the whole search closed. An entity
+row's scope is the backend's job (the service cannot see where a row sits); the conformance suite tests it. The audit event holds no query text."""
 from __future__ import annotations
 
 from dataclasses import dataclass, field
@@ -63,6 +64,7 @@ class Query:
 class Found:
     tenant_id: str
     row: dict
+    recipient: str = ""           # for the inbox: the user the approval waits for (checked again here)
 
 
 @dataclass(frozen=True)
@@ -130,7 +132,7 @@ class SearchService:
 
     def _entity_plan(self, eid: str, role_ids: tuple) -> _Plan | None:
         tool = self.defs.get(f"{eid}.list")
-        if not isinstance(tool, dict) or tool.get("entity") != eid or tool.get("kind") != "read" \
+        if eid == INBOX or not isinstance(tool, dict) or tool.get("entity") != eid or tool.get("kind") != "read" \
                 or entity_class(eid) is not None:
             return None
         roles = _caller_roles(tool, role_ids)
@@ -171,13 +173,15 @@ class SearchService:
         inbox = self._inbox_plan(role_ids) if want_inbox else None
         return plans + ([inbox] if inbox else [])
 
-    def _check(self, plan: _Plan, tenant_id: str, role_ids: tuple, terms: tuple, found) -> list:
+    def _check(self, plan: _Plan, tenant_id: str, user_id: str, role_ids: tuple, terms: tuple, found) -> list:
+        inbox = plan.tool.get("name") == INBOX_TOOL
         rows = []
         for f in found:
-            if not isinstance(f, Found) or f.tenant_id != tenant_id or not isinstance(f.row, dict):
-                raise SearchError("backend_failed")  # another tenant's row or a malformed answer: fail closed
+            if not isinstance(f, Found) or f.tenant_id != tenant_id or not isinstance(f.row, dict) \
+                    or (inbox and f.recipient != user_id):
+                raise SearchError("backend_failed")  # another tenant's or user's row, or a malformed answer
             rows.append(f.row)
-        if plan.source == INBOX:
+        if inbox:
             kept = [{k: r.get(k) for k in INBOX_RETURN if isinstance(r.get(k), str)} for r in rows]  # nested dropped
         else:
             out = filter_result(plan.tool, role_ids, {"rows": rows})
@@ -196,7 +200,18 @@ class SearchService:
         return hits
 
     def search(self, principal, query, sources=None, limit: int = 20) -> list:
-        """Hits for this caller, best first: rank (whole-word term matches) desc, then source order, then id."""
+        """Hits for this caller, best first: rank (whole-word term matches) desc, then source order, then id.
+        A refused or failed search raises SearchError and is audited as `search.refused` (reason, no query text)."""
+        try:
+            return self._search(principal, query, sources, limit)
+        except SearchError as e:
+            if self.audit is not None:
+                self.audit({"type": "search.refused", "tenant_id": getattr(principal, "tenant_id", None)
+                            if isinstance(getattr(principal, "tenant_id", None), str) else None,
+                            "reason": e.reason})
+            raise
+
+    def _search(self, principal, query, sources, limit) -> list:
         tenant_id = getattr(principal, "tenant_id", None)
         user_id = getattr(principal, "subject", None) or getattr(principal, "user_id", None)
         role_ids = getattr(principal, "role_ids", None)
@@ -216,7 +231,7 @@ class SearchService:
                 raise
             except Exception:  # noqa: BLE001 - any backend fault fails the search closed
                 raise SearchError("backend_failed") from None
-            hits += [(h, i) for h in self._check(plan, tenant_id, role_ids, terms, found)]
+            hits += [(h, i) for h in self._check(plan, tenant_id, user_id, role_ids, terms, found)]
         hits.sort(key=lambda x: (-x[0].rank, x[1], x[0].id))
         out = [h for h, _ in hits[:limit]]
         if self.audit is not None:

@@ -42,3 +42,7 @@ def test_matches_is_prefix_and_all_terms():
     assert not matches(terms("تجار"), k)  # prefix of a word, not any substring
     assert not matches(terms("النور سارة"), k)
     assert not matches((), k)
+
+
+def test_casefold_before_dropping_marks():
+    assert key("İstanbul") == "istanbul" and key("STRASSE") == key("straße")

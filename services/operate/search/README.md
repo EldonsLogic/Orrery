@@ -22,6 +22,8 @@ Not done in this row (stated, not hidden):
   (`+term*`); its minimum token size and Arabic tokenising are UNVERIFIED.
 - Not an agent tool: if Sesh is ever given search, it goes through the Tool API allow-list, and its hits through the
   OPR-026 masking and market gate (`privacy/gate.py`).
+- Residual: the service re-checks tenant and, for the inbox, the recipient on every row, but cannot see where an
+  entity row sits, so row scope is the backend's job (tested by the conformance suite).
 - Residual: an approval `summary` is text written when the approval was created; if it quotes a field hidden from the
   approver, search returns it as the inbox already shows it.
 

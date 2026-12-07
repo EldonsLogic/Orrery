@@ -32,9 +32,9 @@ def key(text) -> str:
     """The normalised search key of `text` ("" for anything that is not a string)."""
     if not isinstance(text, str):
         return ""
-    t = unicodedata.normalize("NFKC", text)
+    t = unicodedata.normalize("NFKC", unicodedata.normalize("NFKC", text).casefold())  # casefold first: İ -> i̇
     t = "".join(_MAP.get(ord(c), c) for c in t if ord(c) not in _DROP and unicodedata.category(c) != "Mn")
-    t = _PUNCT.sub(" ", t.casefold())
+    t = _PUNCT.sub(" ", t)
     return " ".join(t.split())
 
 

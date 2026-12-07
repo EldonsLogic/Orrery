@@ -206,7 +206,7 @@ def test_ranking_prefers_whole_words_then_source_then_id():
     b = _backend()
     b.put("t1", "employee", {**SARA, "id": "EMP-1", "employee_name": "سارتون"}, Meta())
     hits = _svc(b).search(P(), "سار")
-    assert [h.id for h in hits][:1] and all(h.rank == 0 for h in hits)
+    assert [h.id for h in hits] == ["EMP-1", "EMP-7", "APR-1"] and all(h.rank == 0 for h in hits)
     hits = _svc(b).search(P(), "ساره")
     assert [h.id for h in hits] == ["EMP-7", "APR-1"]
 
@@ -221,3 +221,29 @@ def test_generated_tool_definitions_from_the_blueprint():
     assert [h.id for h in hits] == ["C1"] and "credit_limit" not in hits[0].fields
     q = next(q for q in rec.queries if q.source == "customer")
     assert q.scopes == (Scope("own_records"),) and "credit_limit" not in q.fields
+
+
+def test_an_entity_named_inbox_is_not_searched_as_the_inbox():
+    d = copy.deepcopy(EMPLOYEE_LIST)
+    d.update(name="inbox.list", entity="inbox")
+    b = _backend()
+    b.put("t1", "inbox", {**SARA, "id": "X-1", "summary": "ساره"}, recipient="u1")
+    rec = Recording(b)
+    assert _svc(rec, defs=(d,)).search(P(), "ساره") == [] and rec.queries == []
+
+
+def test_an_approval_for_another_user_fails_closed():
+    class Wrong:
+        def find(self, q):
+            return [Found("t1", {"id": "APR-2", "summary": "ساره", "status": "pending"}, "u2")] \
+                if q.source == INBOX else []
+    with pytest.raises(SearchError) as e:
+        _svc(Wrong()).search(P(), "ساره")
+    assert e.value.reason == "backend_failed"
+
+
+def test_refused_searches_are_audited_without_the_query():
+    events = []
+    with pytest.raises(SearchError):
+        _svc(audit=events.append).search(P(), "a")
+    assert events == [{"type": "search.refused", "tenant_id": "t1", "reason": "query_invalid"}]

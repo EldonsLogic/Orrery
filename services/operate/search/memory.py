@@ -1,7 +1,7 @@
 """Reference search backend (OPR-025): in memory, normalised columns built with `normalise.key` at write time.
 
 It defines the contract a database adapter must meet (the tests in `tests/search/backend_conformance.py` run against
-any backend): rows of the query's tenant and source only; for the inbox, only approvals waiting for `query.user_id`;
+any backend): rows of the query's tenant and source only; for the inbox, only approvals waiting for `query.user_id`, each with `recipient` set to that user;
 for an entity, only rows inside at least one of `query.scopes` (company: all; branch, warehouse, department: the
 row's location of that type is in `values`; own_records: the row's owner is the user; assigned_records: the user is
 an assignee); a row matches when every term is a prefix of a word (or of a word without a leading ال) of the
@@ -52,7 +52,7 @@ class InMemoryBackend:
             if ver != N.NORMALISER_VERSION or not self._in_scope(meta, q):
                 continue
             if N.matches(q.terms, " ".join(cols.get(f, "") for f in q.fields)):
-                out.append(Found(q.tenant_id, dict(row)))
+                out.append(Found(q.tenant_id, dict(row), meta.owner if q.source == INBOX else ""))
             if len(out) >= q.limit:
                 break
         return out

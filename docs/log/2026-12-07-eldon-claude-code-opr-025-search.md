@@ -13,7 +13,7 @@ passed to the backend. Stacked on PR #592 (OPR-026), branch `opr-025-search` wit
 ## Files touched
 - services/operate/search/: `normalise.py` (search keys), `service.py` (SearchService), `memory.py` (reference
   backend and contract), `README.md`, `__init__.py`.
-- services/operate/tests/search/: normalisation, backend conformance, service security tests (56 tests).
+- services/operate/tests/search/: normalisation, backend conformance, service security tests (61 tests).
 - docs/PLAN.md: OPR-025 status only.
 
 ## Task trail
@@ -22,7 +22,10 @@ passed to the backend. Stacked on PR #592 (OPR-026), branch `opr-025-search` wit
   hidden fields, min term length 2, audit without query text, inbox keyed on user with nested payload dropped,
   `NORMALISER_VERSION`, light ال handling, no SQL adapter but a conformance suite, contract engine-neutral (the
   engine's database is MariaDB, not Postgres). All applied.
-- Advisor (Opus) final review: see below.
+- Advisor (Opus) final review: no blockers; five findings, all fixed in this PR: an entity named `inbox` was taken
+  for the inbox (now refused, inbox branch keyed on the tool name); inbox rows now carry `recipient`, re-checked
+  against the caller; casefold now runs before dropping marks (`İstanbul`); a ranking test now asserts exact ids;
+  refused searches are audited as `search.refused` without the query. 1409 Operate tests pass.
 
 ## Decisions
 - Search is a filtered list: permission and searchable fields come from the generated `<entity>.list` tool, never a

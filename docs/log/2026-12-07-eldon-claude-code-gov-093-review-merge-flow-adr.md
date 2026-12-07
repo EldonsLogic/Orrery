@@ -16,7 +16,8 @@ Drafted Proposed ADR-0102 (faster review and merge flow between the founders: te
 ## Decisions
 - ADR-0102 (Proposed). Items 5 (auto-merge) and 6 (row flips) are proposals only; no scripts or workflows in this PR.
 - Item 8's 24-hour default excludes ADR acceptance, Tier 3 approval, gates, lanes, the human floor and security findings.
-- Finding: a GitHub API read on 2026-12-07 showed no branch protection or ruleset on `main` (UNVERIFIED whether the token could see it); flagged in ADR-0102 item 5 for the founders.
+- Finding: on 2026-12-07 the GitHub API, read with admin rights, showed `main` not protected and no rulesets; flagged in ADR-0102 item 5 for the founders (ADR-0032 item 1 expects protection).
+- Advisor review before done: added the ADR-acceptance carve-out to item 2, fix-check gates the approval (items 3 and 5), Tier 1 still merges on green CI, item 9 tightens RULES 53, unmeasured claims marked UNVERIFIED.
 
 ## Tokens or cost
 Unknown.

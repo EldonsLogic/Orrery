@@ -88,6 +88,10 @@ class FactorRepository(Protocol):
         and attempts made while locked do not extend it. Each lock of the same
         key doubles the last one (lockout, 2x, 4x, ... capped at max_lockout)
         until clear_attempts; a row idle for `retention` seconds counts as new.
+        An escalating key (max_lockout > lockout) also locks once it has counted
+        more than 2 x max_attempts attempts since its last lock, however they
+        are spread over windows, so guesses paced under max_attempts per window
+        still reach the next, doubled lock (F5).
         A refused attempt still writes the row (its last-seen time), so a
         refusal costs the same store write as a counted attempt."""
 
@@ -125,6 +129,7 @@ class _Row:
     start: int
     locked: int = 0
     strikes: int = 0
+    total: int = 0
     next_at: int = 0
     prev_next_at: int = 0
     last: int = 0
@@ -227,10 +232,13 @@ class InMemoryFactorRepository:
             if r.locked > now:
                 r.last = now
                 return Attempts(False, r.locked)
-            if r.locked or now - r.start >= window:  # lockout over, or window rolled
-                r.count, r.start, r.locked = 0, now, 0
-            r.count, r.last = r.count + 1, now
-            if r.count > max_attempts:
+            if r.locked:  # lockout over: a fresh run towards the next lock
+                r.count, r.start, r.locked, r.total = 0, now, 0, 0
+            elif now - r.start >= window:  # window rolled
+                r.count, r.start = 0, now
+            r.count, r.total, r.last = r.count + 1, r.total + 1, now
+            if r.count > max_attempts or (max_lockout > lockout
+                                          and r.total > 2 * max_attempts):
                 r.locked = now + min(max_lockout, lockout * 2 ** min(r.strikes, 32))
                 r.strikes += 1
                 return Attempts(False, r.locked)
@@ -251,7 +259,8 @@ class InMemoryFactorRepository:
         with self._lock:
             r = self._attempts.get(key)
             if r is not None and not r.locked and r.count > 0:
-                r.count, r.next_at = r.count - 1, r.prev_next_at
+                r.count, r.total = r.count - 1, max(0, r.total - 1)
+                r.next_at = r.prev_next_at
 
     def clear_attempts(self, key):
         with self._lock:

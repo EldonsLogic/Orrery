@@ -15,10 +15,15 @@ mfa=true and auth_time=now through the existing IdentityService. Rules:
   that pair for a fixed time. A per-account ceiling across sources slows
   unproven sources with back-off (never a long lock); a source with a recent
   successful sign-in skips it, so a stranger spraying from many sources cannot
-  keep the owner out. The account key (which locks the subject everywhere)
+  keep the owner out on a proven source (an unproven one can be held off:
+  residual Q-837). The account key (which locks the subject everywhere)
   counts only attempts whose password verified, and its lockouts double up to
-  max_lockout. A wrong password makes the same store write on a padding key,
-  and a locked account answers IDN-060 whether or not the password was right.
+  max_lockout; it also locks after 2 x max_attempts paced guesses since its
+  last lock. Code guesses on a live session (step-up, confirm) count on their
+  own escalating key, which sign-in never reads. A wrong password makes the
+  same store write on a padding key, and a locked account answers IDN-060
+  whether or not the password was right (N3: the lock is checked after the
+  password, not before as N3 words it, so the work is equal either way).
 - First customer factor (H1): needs proof of the password now, either a
   session whose auth_time is within STEP_UP_MAX_AGE (refresh keeps the old
   auth_time, so a refreshed or stale session fails) or the password re-entered
@@ -144,6 +149,10 @@ class MfaService:
         return f"ok:{realm.value}:{subject_id}:{source}"
 
     @staticmethod
+    def _stepup_key(realm: Realm, subject_id: str) -> str:
+        return f"stepup:{realm.value}:{subject_id}"
+
+    @staticmethod
     def _bootstrap_key(staff_id: str) -> str:
         return f"boot:staff:{staff_id}"
 
@@ -207,7 +216,10 @@ class MfaService:
             raise IdentityError("IDN-061")
 
     def _attempt(self, realm: Realm, subject_id: str) -> None:
-        if not self._tick(self._account_key(realm, subject_id), escalate=True):
+        """Code guesses on a live session or bootstrap factor (step-up, confirm):
+        an escalating key of their own that sign-in never reads, so someone
+        holding only a session cannot lock the owner out of sign-in."""
+        if not self._tick(self._stepup_key(realm, subject_id), escalate=True):
             raise IdentityError("IDN-061")
 
     def _password_gate(self, realm: Realm, subject_id: str, source: str) -> tuple:
@@ -254,6 +266,7 @@ class MfaService:
 
     def _clear(self, realm: Realm, subject_id: str) -> None:
         self._clear_key(self._account_key(realm, subject_id))
+        self._clear_key(self._stepup_key(realm, subject_id))
 
     def _throttle(self, source: str) -> None:
         if self._io(self.sources.allow, source, self.idn.now()) is not True:
@@ -367,9 +380,13 @@ class MfaService:
             self._clear(realm, subject_id)
             for k in counted:
                 self._clear_key(k)
-            self._io(self.factors.remember_source, self._proof_key(realm, subject_id, source),
-                     self.idn.now())
-            return self._issue(realm, subject_id, tenant_id, mfa=bool(active))
+            pair = self._issue(realm, subject_id, tenant_id, mfa=bool(active))
+            try:  # proven only after a completed sign-in; a failure here only costs back-off
+                self.factors.remember_source(self._proof_key(realm, subject_id, source),
+                                             self.idn.now())
+            except Exception:
+                pass
+            return pair
 
     def _issue(self, realm, subject_id, tenant_id, mfa: bool) -> TokenPair:
         now = self.idn.now()

@@ -198,3 +198,49 @@ def test_stale_session_password_guesses_do_not_lock_the_account(m):
     assert code(lambda: m.svc.begin_totp_enrolment(claims, password=pw, source="thief")) == "IDN-061"
     m.svc.begin_totp_enrolment(claims, password=pw, source="owner")
     assert code(lambda: m.svc.begin_totp_enrolment(claims, password=pw)) == "IDN-060"
+
+
+# -- Line-by-line review fixes ----------------------------------------------------
+def test_session_only_code_guesses_never_lock_sign_in(m):
+    fid, pw = enrolled(m)
+    for rnd in range(6):  # each round locks the step-up key, longer each time
+        claims = m.w.claims("p-clerk", mfa=True)
+        got = [code(lambda: m.svc.step_up(claims, "000000")) for _ in range(6)]
+        assert got[-1] == "IDN-061"
+        m.w.clock.advance(totp.PERIOD)
+        sign_in(m, pw, m.code(fid), f"owner-{rnd}")  # the owner still gets in
+        m.w.clock.advance(totp.PERIOD)
+
+
+def test_step_up_lockouts_escalate_until_a_success(m):
+    fid, pw = enrolled(m)
+    claims = m.w.claims("p-clerk", mfa=True)
+    for _ in range(6):
+        code(lambda: m.svc.step_up(claims, "000000"))
+    m.w.clock.advance(901)
+    claims = m.w.claims("p-clerk", mfa=True)
+    for _ in range(6):
+        code(lambda: m.svc.step_up(claims, "000000"))
+    m.w.clock.advance(901)  # the second lock is 1800 s
+    claims = m.w.claims("p-clerk", mfa=True)
+    assert code(lambda: m.svc.step_up(claims, m.code(fid))) == "IDN-061"
+
+
+def test_paced_code_guesses_still_reach_the_account_lock(m):
+    fid, pw = enrolled(m)
+    results = []
+    for i in range(11):  # under 5 per window, each from its own source
+        results.append(code(lambda: sign_in(m, pw, "000000", f"slow-{i}")))
+        m.w.clock.advance(180)
+    assert results[:10] == ["IDN-060"] * 10
+    assert results[10] == "IDN-060"  # the 11th since the last lock: locked, same answer (N3)
+    assert code(lambda: sign_in(m, pw, m.code(fid), "owner")) == "IDN-060"
+    m.w.clock.advance(901)
+    sign_in(m, pw, m.code(fid), "owner")
+
+
+def test_source_is_proven_only_after_a_completed_sign_in(m):
+    pw = m.passwords.set("customer", "p-clerk")
+    assert code(lambda: m.svc.sign_in(Realm.CUSTOMER, "p-clerk", pw, None, tenant_id="t-zz",
+                                      source="x")) != "IDN-060"
+    assert m.factors._proven == {}

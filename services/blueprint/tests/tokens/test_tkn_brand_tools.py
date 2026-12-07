@@ -14,11 +14,12 @@ def test_load_is_cached_and_leaves_no_trace():
     assert B.load() == (T, D)
     assert sys.path == before_path
     assert "themelib" not in sys.modules or sys.modules["themelib"] is not T
+    assert B.TOOLS_DIR == Path(B.__file__).resolve().parent / "vendor" / "tools"
     assert Path(T.__file__) == B.TOOLS_DIR / "themelib.py" and Path(D.__file__) == B.TOOLS_DIR / "derive_tenant_theme.py"
     assert D.T is T
 
 
-def test_no_bytecode_written_next_to_docs():
+def test_no_bytecode_written_next_to_vendored_tools():
     B.load()
     assert not (B.TOOLS_DIR / "__pycache__").exists()
 

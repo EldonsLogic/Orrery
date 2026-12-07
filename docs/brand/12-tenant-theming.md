@@ -11,7 +11,7 @@ Requirement source: `CONTEXT.md` section 9. Nothing here changes v1. Code: `tool
 | 2 | Tenant overrides | Blueprint `branding` section, resolved to CSS | Scoped as `:root[data-tenant="slug"]` (light), plus the same under `prefers-color-scheme: dark` and `[data-theme="dark"]`, loaded after layer 1 |
 | 3 | User preference | `data-theme` light, dark or system, persisted per user | Changes theme mode only, never tenant colours |
 
-Components read variables only. The server stores the resolved tokens at apply time with `themeAlgo` (the algorithm version), so a later algorithm change never silently restyles a tenant; re-derive only on an explicit save.
+Components read variables only. The server stores the resolved tokens at apply time with `themeAlgo` (the algorithm version; both are server output, not Blueprint `branding` fields), so a later algorithm change never silently restyles a tenant; re-derive only on an explicit save.
 
 ## 2. What a tenant may and may not change
 | May override | Input | Becomes |
@@ -93,12 +93,15 @@ Settings > Branding shows, side by side in light and dark and in English and Ara
 Only owner and admin roles may change branding. Audited, with actor, role, time, before and after: colour inputs and derived output with `themeAlgo` and adjustments; asset upload (hash, size, type, scan result, sanitiser changes); asset rejection; display name; Powered-by entitlement changes; apply and roll back. QA (contrast and RTL tests for tenant themes) re-runs `derive_tenant_theme.py` over the saved colours in CI.
 
 ## 10. Blueprint `branding` sketch
+Field names follow `contracts/blueprint.schema.json` (`$defs/branding`, which is authoritative; Q-63). `assetRef` objects are abbreviated here; each also needs `mediaType`, `bytes`, `sha256` and `sanitised`.
 ```json
-{"branding": {"version": 3, "displayName": {"en": "Al Nakhla Trading", "ar": "النخلة للتجارة"},
-  "primary": "#0F766E", "accent": null, "themeAlgo": 1,
-  "logo": {"light": "asset:...", "dark": "asset:...", "mark": "asset:..."}, "favicon": "auto",
-  "resolved": {"light": {}, "dark": {}}, "removePoweredBy": false}}
+{"branding": {"displayName": {"en": "Al Nakhla Trading", "ar": "النخلة للتجارة"},
+  "primaryColour": "#0F766E", "accentColour": "#E07A5F",
+  "logo": {"onLight": {"assetId": "..."}, "onDark": {"assetId": "..."}, "deriveDark": true},
+  "favicon": {"source": "auto"}, "poweredBy": {"show": true},
+  "provenance": {"source": "interview", "humanEdited": false}}}
 ```
+The resolved tokens and `themeAlgo` are server output stored at apply time, not Blueprint fields; `themeAlgo` joins the contract only by a minor version once a second algorithm exists (Q-63).
 
 ## Open
 Founder decisions: the light-shift limit (0.20), red brands, light-brand mode, whether chart series 1 follows the tenant, Powered-by plan tiers, login background images. Needs a designer: logo clear space and sizes, monogram style, preview layouts. Needs a compliance advisor: invoice header and QR precedence. Needs a native speaker: all Arabic strings.

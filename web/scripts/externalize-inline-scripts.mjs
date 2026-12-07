@@ -1,0 +1,67 @@
+// WEB-053: lets a static Next export run under an enforced script-src with no 'unsafe-inline'. Next emits per-page
+// inline scripts (the RSC payload `self.__next_f.push(...)`, the Turbopack chunk list), too many and too varied to hash
+// in one header. This post-build step moves each inline classic script into a same-origin file named by its content
+// hash (/_next/static/inline/<sha256>.js, covered by 'self') and leaves a `<script src>` in the same place.
+// Semantics kept: a parser-inserted external script with no async/defer runs synchronously in document order, as the
+// inline one did; its other attributes (id) stay. Scripts whose hash the enforced CSP already lists (the theme boot
+// script in <head>) stay inline, so first paint needs no extra request. Data blocks (application/ld+json), modules,
+// import maps and speculation rules are left alone; check-export-csp.mjs fails the build if any of them needs a hash.
+// Idempotent. Usage: node externalize-inline-scripts.mjs <outDir> <vercel.json>
+import { createHash } from 'node:crypto';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { cspHash, htmlFiles, inlineScripts, isClassicType, parsePolicy, policyFor, urlPathOf } from './check-export-csp.mjs';
+
+export const INLINE_DIR = '_next/static/inline';
+
+/** Rewrites one page. Returns the new html and the files to write ({ name, text }). Pure. */
+export function externalizePage(html, keepHashes) {
+  const files = new Map();
+  let out = '';
+  let last = 0;
+  for (const s of inlineScripts(html)) {
+    if (!isClassicType(s.attrs) || keepHashes.has(cspHash(s.text))) continue;
+    const name = `${createHash('sha256').update(s.text, 'utf8').digest('hex').slice(0, 32)}.js`;
+    files.set(name, s.text);
+    // async/defer would change when it runs; inline scripts ignore them, so drop them to keep inline semantics.
+    const attrs = s.rawAttrs.replace(/\s(?:async|defer)(?:=(?:""|''|"[^"]*"|'[^']*'))?(?=\s|$)/gi, '');
+    out += `${html.slice(last, s.index)}<script src="/${INLINE_DIR}/${name}"${attrs}></script>`;
+    last = s.index + s.length;
+  }
+  return { html: out + html.slice(last), files: [...files].map(([name, text]) => ({ name, text })) };
+}
+
+export function externalizeExport(outDir, vercelPath) {
+  const vercel = JSON.parse(readFileSync(vercelPath, 'utf8'));
+  const dir = join(outDir, INLINE_DIR);
+  mkdirSync(dir, { recursive: true });
+  let pages = 0;
+  const written = new Set();
+  for (const f of htmlFiles(outDir)) {
+    const policy = policyFor(vercel, urlPathOf(outDir, f)) ?? '';
+    const d = parsePolicy(policy);
+    const keep = new Set((d.get('script-src') ?? d.get('default-src') ?? []).filter((s) => s.startsWith("'sha256-")));
+    const before = readFileSync(f, 'utf8');
+    const { html, files } = externalizePage(before, keep);
+    for (const { name, text } of files) {
+      if (!written.has(name)) writeFileSync(join(dir, name), text);
+      written.add(name);
+    }
+    if (html !== before) {
+      writeFileSync(f, html);
+      pages++;
+    }
+  }
+  return { pages, files: written.size };
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  const [outDir, vercelPath] = process.argv.slice(2).map((p) => resolve(p));
+  if (!outDir || !vercelPath) {
+    console.error('usage: externalize-inline-scripts.mjs <outDir> <vercel.json>');
+    process.exit(2);
+  }
+  const { pages, files } = externalizeExport(outDir, vercelPath);
+  console.log(`externalize-inline-scripts: ${pages} pages rewritten, ${files} script files in /${INLINE_DIR}/`);
+}

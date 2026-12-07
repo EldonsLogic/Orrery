@@ -143,6 +143,13 @@ describe('flows with the fake port', () => {
     expect(p.decisions).toEqual([]);
     const out = render('en', <ConfirmCard confirm={s.confirm!} onAnswer={() => {}} />);
     expect(out).toContain('Status: Draft to Confirmed');
+    // Q-322: action and target come from structured fields, in both languages.
+    expect(out).toContain('<dt>Action</dt><dd dir="auto">sales_order.update</dd>');
+    expect(out).toContain('<dt>Target</dt><dd dir="auto">SO-0042</dd>');
+    expect(render('ar', <ConfirmCard confirm={s.confirm!} onAnswer={() => {}} />)).toContain(`<dt>${messages.ar.chat.confirm.target}</dt>`);
+    // no target field: no target row, and nothing is read out of assistant text
+    const bare = render('en', <ConfirmCard confirm={{ ...s.confirm!, target: undefined }} onAnswer={() => {}} />);
+    expect(bare).not.toContain('<dt>Target</dt>');
     expect(out).toContain('>Confirm<');
     expect(out).toContain('>Cancel<');
     p.respond({ confirmId: s.confirm!.confirmId, accepted: true });
@@ -186,6 +193,18 @@ describe('flows with the fake port', () => {
 
 describe('event allow-list', () => {
   it('drops unknown types and malformed fields', () => {
+    const base = { type: 'confirm_required', confirmId: 'k1', tool: 'a.b', risk: 'R2', changes: [] };
+    expect(parseChatEvent({ ...base, target: 'SO-1' })).toMatchObject({ target: 'SO-1' });
+    expect(parseChatEvent({ ...base, target: 5 })).toBeNull();
+    expect(parseChatEvent({ ...base, target: '' })).toBeNull();
+    expect(parseChatEvent({ ...base, target: '   ' })).toBeNull();
+    expect(parseChatEvent({ ...base, target: 'SO\u202e1' })).toBeNull();
+    expect(parseChatEvent({ ...base, target: 'SO\u20661' })).toBeNull();
+    expect(parseChatEvent({ ...base, target: 'طلب\u200f 12' })).toMatchObject({ target: 'طلب\u200f 12' });
+    for (const c of ['\u200b', '\u200c', '\u200d', '\u2060', '\ufeff', '\u00ad', '\u2028', '\u2029']) {
+      expect(parseChatEvent({ ...base, target: `SO${c}1` })).toBeNull(); // invisible characters make look-alike targets
+    }
+    expect(parseChatEvent({ ...base, target: '  SO-1 ' })).toMatchObject({ target: 'SO-1' }); // the value shown is the value checked
     expect(parseChatEvent({ type: 'raw', data: 1 })).toBeNull();
     expect(parseChatEvent({ type: 'html', html: '<b>' })).toBeNull();
     expect(parseChatEvent({ type: 'tool_call', callId: 'c', tool: 't', risk: 'R9' })).toBeNull();

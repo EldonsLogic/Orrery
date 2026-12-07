@@ -192,8 +192,11 @@ class ReferenceEngine:
 
 
 # Default_Ignorable_Code_Point, Unicode 18.0.0 DerivedCoreProperties.txt
-# (https://www.unicode.org/Public/UCD/latest/ucd/DerivedCoreProperties.txt, accessed 2026-12-07). Pinned, not read from
+# (https://www.unicode.org/Public/18.0.0/ucd/DerivedCoreProperties.txt, accessed 2026-12-07). Pinned, not read from
 # unicodedata: Python's table has no such property and its Unicode version moves with the interpreter (section 5).
+# Known limit of this reference: it reads the format (Cf) category from `unicodedata`, whose Unicode version is the
+# interpreter's (15.0.0 on the CI's Python 3.12), while section 5 binds an engine to Cf at Unicode 18.0.0.
+# test_reference_sees_the_vector_format_characters checks the characters the vectors rely on.
 DEFAULT_IGNORABLE = ((0x00AD, 0x00AD), (0x034F, 0x034F), (0x061C, 0x061C), (0x115F, 0x1160), (0x17B4, 0x17B5),
                      (0x180B, 0x180F), (0x200B, 0x200F), (0x202A, 0x202E), (0x2060, 0x206F), (0x3164, 0x3164),
                      (0xFE00, 0xFE0F), (0xFEFF, 0xFEFF), (0xFFA0, 0xFFA0), (0xFFF0, 0xFFF8), (0x1BCA0, 0x1BCA3),
@@ -302,9 +305,11 @@ class TenantEngine:
 
     @staticmethod
     def _bad_text(inp):
-        """Section 5: untrusted text holds no Unicode format (Cf) character and no default-ignorable code point (Unicode
-        18.0.0, DEFAULT_IGNORABLE), assigned or not; the schema already refuses the listed controls, bidi marks,
-        separators and the default-ignorable code points of the Basic Multilingual Plane."""
+        """Section 5: untrusted text holds no Unicode format (Cf) character and no default-ignorable code point (pinned at
+        Unicode 18.0.0, DEFAULT_IGNORABLE), assigned or not; the schema already refuses the listed controls, bidi marks,
+        separators and the default-ignorable code points of the Basic Multilingual Plane. Known limit of this reference:
+        Cf is read from the interpreter's `unicodedata` (its own Unicode version), while the contract binds an engine
+        to Cf at Unicode 18.0.0 (see the note above DEFAULT_IGNORABLE)."""
         fields = [(f"/lines/{i}/description", ln.get("description", "")) for i, ln in enumerate(inp.get("lines", []))]
         fields.append(("/note", inp.get("note", "")))
         for ptr, text in fields:
@@ -877,3 +882,9 @@ def test_loader_refuses_a_duplicate_member_name_and_keeps_the_number_token():
     assert not TenantEngine._exact_numbers(_load('{"units": 100.00000000000000001}'))
     assert TenantEngine._exact_numbers(_load('{"units": 100.0}')) and TenantEngine._exact_numbers(_load('{"units": 9007199254740991}'))
     assert not TenantEngine._exact_numbers(_load('{"units": -9007199254740992}'))
+
+
+def test_reference_sees_the_vector_format_characters():
+    """The reference reads Cf from the interpreter's tables (any version); the engine-side Cf refusal the vectors pin
+    (U+0600 in BO-C-050, Cf since Unicode 4.0) must be Cf there, or the reference would pass for the wrong reason."""
+    assert unicodedata.category("\u0600") == "Cf" and not _default_ignorable(0x0600)

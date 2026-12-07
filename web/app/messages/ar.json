@@ -1704,5 +1704,28 @@
     "finance": {
       "receivables_outstanding": "الذمم المدينة المستحقة"
     }
+  },
+  "channels": {
+    "errors": {
+      "channel_disabled": "هذه القناة متوقفة.",
+      "tenant_not_cleared": "هذه القناة غير متاحة لشركتك بعد.",
+      "no_consent": "لم يوافق هذا الشخص على استلام الرسائل هنا.",
+      "consent_revoked": "أوقف هذا الشخص الرسائل على هذه القناة.",
+      "no_binding": "هذه القناة غير مرتبطة بهذا الشخص.",
+      "binding_expired": "انتهت صلاحية ربط هذه القناة. يجب التحقق منها مرة أخرى.",
+      "budget_exhausted": "نفدت ميزانية الرسائل لهذه الفترة.",
+      "lint_failed": "لم تجتز الرسالة فحص المحتوى ولم يتم إرسالها.",
+      "template_unavailable": "تعذر تحميل نص الرسالة، لذلك لم يتم إرسال شيء.",
+      "adapter_failed": "تعذر تسليم الرسالة.",
+      "store_unavailable": "الرسائل متوقفة مؤقتا. لم يتم إرسال شيء.",
+      "audit_unavailable": "الرسائل متوقفة مؤقتا. لم يتم إرسال شيء.",
+      "invalid_notification": "الإشعار غير صالح ولم يتم إرساله.",
+      "duplicate": "تم إرسال هذا الإشعار على هذه القناة من قبل."
+    },
+    "templates": {
+      "approval_waiting": "لديك {count, plural, zero {لا عناصر} one {عنصر واحد} two {عنصران} few {# عناصر} many {# عنصرًا} other {# عنصر}} بانتظارك في {brand}. افتح التطبيق للمراجعة: {link}",
+      "report_ready": "{count, plural, zero {لا تقارير جاهزة} one {تقرير واحد جاهز} two {تقريران جاهزان} few {# تقارير جاهزة} many {# تقريرًا جاهزًا} other {# تقرير جاهز}} في {brand}. افتح التطبيق للاطلاع: {link}",
+      "run_failed": "{count, plural, zero {لا مهام} one {مهمة واحدة} two {مهمتان} few {# مهام} many {# مهمة} other {# مهمة}} في {brand} لم تكتمل. افتح التطبيق للتفاصيل: {link}"
+    }
   }
 }

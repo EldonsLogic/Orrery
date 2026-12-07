@@ -1,3 +1,4 @@
+import shutil
 import sys
 from pathlib import Path
 
@@ -19,7 +20,10 @@ def test_load_is_cached_and_leaves_no_trace():
     assert D.T is T
 
 
-def test_no_bytecode_written_next_to_vendored_tools():
+def test_no_bytecode_written_next_to_vendored_tools(monkeypatch):
+    # CI runs `compileall` before the tests, so a __pycache__ may already exist: clear it, force a fresh load.
+    shutil.rmtree(B.TOOLS_DIR / "__pycache__", ignore_errors=True)
+    monkeypatch.setattr(B, "_loaded", None)
     B.load()
     assert not (B.TOOLS_DIR / "__pycache__").exists()
 

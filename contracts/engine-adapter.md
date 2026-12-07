@@ -340,7 +340,7 @@ Artifact checks (plan, preview, apply, rollback)
 - ADP-C-018 One byte changed in any hashed part of the artifact gives `artifact_integrity_failed`; so does an `artifactId` that does not match the hash.
 - ADP-C-019 A schema-invalid artifact gives `invalid_request`.
 - ADP-C-020 An unknown `artifactSchema` gives `unsupported_contract_version`.
-- ADP-C-021 `engineTarget.adapter` not equal to `adapterId`, or a `versionSet` not supported or not the site's, gives `unsupported_engine_target`.
+- ADP-C-021 `engineTarget.adapter` not equal to `adapterId` (other than the engine adapter's legacy alias in section 12), or a `versionSet` not supported or not the site's, gives `unsupported_engine_target`.
 - ADP-C-022 `blueprint.id` not the site's gives `blueprint_mismatch`.
 - ADP-C-023 `blueprint.base` not equal to `site.applied.revision` gives `base_revision_mismatch`.
 - ADP-C-024 An artifact over a section 11 limit gives `limit_exceeded` with `limit`, `allowed`, `actual`.
@@ -464,7 +464,7 @@ That the other side has shipped: each tests only against the contract, the sampl
 9. Whether `settings.set` for compliance (country, VAT number, currency, fiscal year) is ever applied by this path after go-live, or only at initial build.
 10. Engine requirements for shadow users (whether the engine needs an email-like user name) are UNVERIFIED; the adapter must generate internal names that are not personal data.
 11. Whether location elements (branches, warehouses) are engine configuration or business records.
-12. RESOLVED (Q-53, BPL-047): `change_engine` is the canonical adapter id. An adapter reports it as `adapterId`, and the example Blueprint and the sample artifacts use it in `engineTarget.adapter`, so the engine's own name never appears in an artifact (ADR-0016). The id is still internal and stripped by the gateway. `frappe` is still accepted as a legacy input alias until ADR-0086 is Accepted; an adapter stores and reports only `change_engine`.
+12. RESOLVED (Q-53, BPL-047): `change_engine` is the canonical adapter id. An adapter reports it as `adapterId`, and the example Blueprint and the sample artifacts use it in `engineTarget.adapter`, so the engine's own name never appears in an artifact (ADR-0016). The id is still internal and stripped by the gateway. The engine adapter still accepts `frappe` as a legacy input alias until ADR-0086 is Accepted, so artifacts and sites stored before the rename keep working; it stores and reports only `change_engine`. The fake adapter and the conformance suite are canonical-only and need no alias.
 
 ## 17. Assumptions and unverified points
 - Engine behaviour (implicit commits on storage changes, how impersonation and site context work) is UNVERIFIED until ERP-001 and CE-SEC-005.

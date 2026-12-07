@@ -284,9 +284,8 @@ def test_a_webhook_cannot_move_a_shipment_out_of_a_state_an_authenticated_lookup
         for nxt in statuses:
             if not list(V.iter_errors({**hook, "priorStatus": prior, "status": nxt, "stateEffect": "applied"})):
                 applied.add((prior, nxt))
-    forward = {("created", "picked_up"), ("created", "in_transit"), ("created", "out_for_delivery"),
-               ("picked_up", "in_transit"), ("picked_up", "out_for_delivery"), ("in_transit", "out_for_delivery")}
-    assert applied == forward, sorted(applied ^ forward)
+    # #510 N1 closed in 0.2.0: a shared-secret webhook applies no transition at all, forward ones included
+    assert applied == set(), sorted(applied)
 
 
 def test_payload_hash_excludes_the_platform_set_shipment_status():
@@ -314,13 +313,22 @@ def test_a_terminal_shipment_cannot_be_cancelled():
         assert list(V.iter_errors({**c, "shipmentStatus": st})), st
 
 
-def test_forged_forward_webhooks_are_a_recorded_residual_risk():
-    assert "Residual risk for 0.2.0, accepted by the partner on 2026-12-06" in DOC
-    assert "under `push_shared_secret` a forged webhook can move a shipment forward" in DOC
-    # partner condition (#510 N1): nothing in the ledger, billing or customer notices acts on these states
-    assert "nothing in the ledger, billing or customer notices acts on these non-terminal shipment states" in DOC
-    assert "SEC-041" in DOC and "SEC-041" in ADR
-    assert "nothing in the ledger, billing or customer notices acts on the non-terminal shipment states" in ADR
+def test_n1_every_shared_secret_webhook_is_a_lookup_trigger_only():
+    # partner condition (#510 N1, was SEC-041): closed in 0.2.0, a shared-secret webhook never applies a state change
+    ev = load(FIX / "shipping-event-webhook-delivered.json")
+    assert not list(V.iter_errors(ev))
+    forward = {"created": "picked_up", "picked_up": "in_transit", "in_transit": "out_for_delivery", "out_for_delivery": "delivered"}
+    for prior, status in forward.items():
+        audit = {**ev, "priorStatus": prior, "status": status, "stateEffect": "audit_only"}
+        assert not list(V.iter_errors(audit)), (prior, status)
+        assert list(V.iter_errors({**audit, "stateEffect": "applied"})), (prior, status)
+        # the same move by an authenticated poll may apply
+        poll = {k: v for k, v in audit.items() if k != "providerEventId"}
+        assert not list(V.iter_errors({**poll, "source": "poll", "verification": "authenticated_poll", "stateEffect": "applied"})), (prior, status)
+    assert "every webhook tracking_event is a lookup trigger only" in RULES
+    assert "every `shared_secret` webhook event is a lookup trigger only" in DOC
+    assert "lookup trigger only" in ADR and "N1" in ADR
+    assert "SEC-041" not in ADR and "Residual risk for 0.2.0" not in DOC
 
 
 # -- Sam's review rounds 3 and 4 on #510, contract 0.2.0 (each written as a failing test first) -------------------
@@ -449,7 +457,6 @@ def test_f2_a_shared_secret_timestamp_never_demotes_an_authenticated_event():
     assert "a shared_secret event's timestamp never demotes an authenticated_poll event" in RULES
     assert "compared only against the last applied `authenticated_poll` event's `providerOccurredAt`" in DOC
     assert "a `shared_secret` event's timestamp never demotes an `authenticated_poll` event" in DOC
-    assert "never an `authenticated_poll` event" in DOC.split("Residual risk for 0.2.0, accepted")[1]
 
 
 def test_f3_replay_is_answered_only_from_an_executed_result_after_identity_checks():

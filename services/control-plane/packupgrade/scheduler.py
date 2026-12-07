@@ -8,14 +8,15 @@ while that version is still allowed. At most one schedule per market is open at 
 Rules: a schedule names a market and a published version only, never a tenant list or a value; cohorts come from
 the registry rows, never from the caller (CMP39-T49). Every state change and every tenant pin move is audited
 before it happens; a failed audit write refuses it (Q-656). Any move that fails, a cohort window that closes with
-tenants left, a registry row that does not match, a tenant already above the target, or a target that is no
-longer allowed holds the schedule, audited with the Actor of the call that hit it (staff or service). Step-ups
-are verified through the StepUpVerifier port (the verified authTime, never the caller's); the accountant's
-approval step-up is bound to the exact schedule it approves (a statement digest) and is single use; a founder's
-release or roll-back step-up is spent the same way (hold only verifies). A target whose publish id has an open
-follow-up stops at the canary cohort (ADR-0071 section 4, Q-657); every other schedule names canary, then general (CMP-059, Q-761). Audit entries of tenant moves
-go to the platform security stream only; this port never writes a tenant audit. Pins are written only by the
-registry's pin mover (CMP-047, `check_upgrade`); this module never writes a pin, a registry row or the floor.
+tenants left, a registry row that does not match, a tenant already above the target, or a target that is no longer
+allowed holds the schedule, audited with the Actor of the call that hit it (staff or service). Step-ups are
+verified through the StepUpVerifier port (the verified authTime, never the caller's); the accountant's approval
+step-up is bound to the exact schedule it approves (a statement digest) and is single use; a founder's release or
+roll-back step-up is spent the same way (hold only verifies). A target whose publish id has an open follow-up
+stops at the canary cohort (ADR-0071 section 4, Q-657); every other schedule names canary, then general (CMP-059,
+Q-761). Audit entries of tenant moves go to the platform security stream only; this port never writes a tenant
+audit. Pins are written only by the registry's pin mover (CMP-047, `check_upgrade`); this module never writes a
+pin, a registry row or the floor.
 Design: ADR-0071 section 3.2 (Proposed), ADR-0093 (Proposed, PR #520) for the scheduling rules, and
 contracts/country-pack-store.md assumption 14 of CMP-047 (check_upgrade)."""
 from __future__ import annotations

@@ -1,0 +1,8 @@
+{
+  "title": "Module name",
+  "subtitle": "One line that says what this module does for the owner.",
+  "columns": { "reference": "Reference", "name": "Name", "status": "Status" },
+  "status": { "draft": "Draft", "active": "Active" },
+  "empty": "Nothing here yet. Add the first record to get started.",
+  "denied": "You do not have permission to see this module. Ask an owner to grant access."
+}

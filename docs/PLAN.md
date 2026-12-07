@@ -179,7 +179,7 @@ Prefixes: GOV governance and workflow, LEG legal and company, SEC security, DAT 
 | OPR-001 | Agent runtime: loop, tool calls, traces, budgets | Operate | G2 | PLT-025 | eldon | done |
 | OPR-002 | Intent router: discover, ask, act, change | Operate | G2 | OPR-001 | eldon | done |
 | OPR-003 | Tool API generator: typed actions per tenant from the Blueprint | Operate | G2 | BPL-003 | eldon | done |
-| OPR-004 | Tool permission enforcement with the caller's own role and scope | Operate | G2 | OPR-003,ERP-008 | eldon | todo |
+| OPR-004 | Tool permission enforcement with the caller's own role and scope. Includes (was OPR-031, starts once #528 lands): OPR-029 follow-up (#528 review): `ReportBuilder` reads metric definitions only through `MetricService.definition()` in `services/operate/reports/builder.py` (drop `_defs()` and its read of the private registry) for drafting and running, with tests that unknown and unreadable metrics keep their refusals and that the RPT-003 versus RPT-004 split is not an oracle on metric ids for a caller who may not read the metric; Tier 2. | Operate | G2 | OPR-003,ERP-008 | eldon | todo |
 | OPR-005 | Confirm-before-write previews for chat actions | Operate | G2 | OPR-004 | eldon | todo |
 | OPR-006 | Semantic layer for metrics | Operate | G2 | BPL-003,ERP-009 | eldon | done |
 | OPR-007 | Approval inbox backend | Operate | G2 | OPR-004 | eldon | todo |
@@ -422,9 +422,6 @@ Prefixes: GOV governance and workflow, LEG legal and company, SEC security, DAT 
 | CMP-038 | Staff pack publishing workflow (control-plane backend, contracts and change records): turn a law change into a draft country pack version with its evidence, show the diff, require two people to sign off (a named accountant plus a founder, never the same person, MFA), publish the version; an urgent-change path keeps the same two-person rule but allows a short-notice publish with a mandatory follow-up review; every step audited; no per-tenant edits of locked values. Backend, contracts and change records merged (#289 #350 #351 #360 #362); the staff screen (WEB-050), tenant upgrade scheduling (CMP-053) and the real ports (CMP-054) moved out and are not part of this row. Consumes the CMP-037 research and the CMP-020 watcher's flags when they exist | Compliance | G3 | - | eldon | done |
 | CMP-039 | Country pack loader reads published pack versions from the versioned pack store, not only the repo: verify the publish record and both sign-offs, pin versions per tenant, run the go-live gate, refuse unsigned or altered versions (fail closed); interface agreed with CMP-038 by contract or ADR | Compliance | G3 | - | partner | done |
 | OPR-016 | First pilot agent (optional, draft-only), chosen with the lead; role, tools, caps and kill switch per SEC-020 | Operate | G2 | SEC-020,OPR-001 | eldon | todo |
-| OPR-029 | OPR-008 follow-up (#482 review): a public `MetricService.definition()` accessor in `services/operate/metrics/service.py` so callers can stop reading the private store (moving the report builder onto it is OPR-031), and stable `RPT-` error codes for report and metric refusals in `contracts/tool-api-error-catalog.json` with plain-language text (catalog 0.3.0); Tier 2 | Operate | G2 | OPR-006 | eldon | doing |
-| OPR-031 | OPR-029 follow-up (#528 review): `ReportBuilder` reads metric definitions only through `MetricService.definition()` in `services/operate/reports/builder.py` (drop `_defs()` and its read of the private registry) for drafting and running, with tests that unknown and unreadable metrics keep their refusals and that the RPT-003 versus RPT-004 split is not an oracle on metric ids for a caller who may not read the metric; Tier 2 | Operate | G2 | OPR-029 | eldon | todo |
-| OPR-038 | `MetricService.get()` answers like `definition()` (PR #528 line-by-line item 1): today `get()` returns MET-002 for an unreadable metric and MET-001 for an unknown one, which tells a caller who may not read a metric whether it exists; align it with `definition()` so both cases give the same refusal, with tests; the pre-existing oracle, found while reviewing OPR-029. Folded into PR #528; Tier 2 | Operate | G2 | OPR-006 | eldon | done |
 | PLT-025 | Gateway token metering from the start: count tokens and cost per tenant and per call in services/gateway, so builder session cost is measured | Platform | G1 | - | partner | done |
 | PLT-026 | Model-call interface contract in contracts/ (tier and purpose, budget reservation, refusal codes, metering event) plus a fake port, so Eldon rows build against it while the partner builds the gateway (Q-127, option A) | Platform | G2 | - | eldon | done |
 | GOV-041 | Contracts check script: every contract schema valid, examples validate, refs resolve; CI job | Governance | G0 | GOV-032 | eldon | done |
@@ -618,6 +615,9 @@ Rows added after the 503-row baseline whose whole scope is carried by a host pla
 - GOV-081: folded into DSC-021
 - GOV-086: folded into DSC-027, which already covers the business-operations contract (named in the #538 log)
 - LEG-025: folded into #547, the PR that carries its work
+- OPR-029: folded into #528, the PR that carries its work
+- OPR-031: folded into OPR-004
+- OPR-038: folded into #528, the PR that carries its work
 - OPR-040: folded into #552, the PR that carries its work
 - PLT-036: folded into #468, the PR that carries its work
 - QA-039: folded into #548, the PR that carries its work

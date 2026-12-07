@@ -20,8 +20,10 @@ One commit on PR #599 applies the partner's addition to the round-3 settlement a
 - Follow-up commit after the advisor check: Context no longer claims an open-questions entry exists; shared workflow-token identity noted (UNVERIFIED, test 7); test 8 and item 7's check aligned; minimal protection marked done in Consequences.
 - M2 consequence: the advisor here is Claude Fable, so Fable counts as an author line for this PR; the partner's fix-check needs a line other than Sonnet and Fable (for example Opus 5.5).
 
+- Point 11 done in a third commit after the coordinator allowed `docs/open-questions.md` (append only): new entry Q-838 (Q-834 to Q-837 are taken on other branches); ADR Context points to it.
+
 ## Tokens or cost
 Unknown.
 
 ## Next step
-Partner fix-checks points 1 to 4 and posts the Approve (his ADR-0031 read) at this head. The new open-questions entry (point 11) is outside this commit's allowed paths unless the coordinator allows it.
+Partner fix-checks points 1 to 4 and posts the Approve (his ADR-0031 read) at this head. Point 11 is in Q-838.

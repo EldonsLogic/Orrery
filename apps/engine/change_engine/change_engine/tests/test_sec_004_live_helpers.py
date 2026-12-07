@@ -259,8 +259,28 @@ class Sec021RouteTableTests(unittest.TestCase):
         # Round 3 sibling tables: exact labels, verbs and paths, so a dropped or relabelled route fails here
         # (a "v2 copy" renamed to end in "stop" would skip the read control in the guard-off by-id test).
         more = {label: (verb, path, form) for label, verb, path, form in live.sec021_more_by_id_routes("x.sa::j 1")}
-        self.assertEqual(more, {"v2 copy": ("GET", "/api/v2/document/RQ%20Job/x.sa%3A%3Aj%201/copy", None)})
+        doc, job = '{"doctype": "RQ Job", "name": "x.sa::j 1"}', "/RQ%20Job/x.sa%3A%3Aj%201"
+        self.assertEqual(more, {
+            "v2 copy": ("GET", f"/api/v2/document{job}/copy", None),
+            # Round 5 (Eldon item 10)
+            "form.load.getdoc": ("GET", "/api/method/frappe.desk.form.load.getdoc?doctype=RQ+Job&name=x.sa%3A%3Aj+1", None),
+            "v1 run_doc_method dt/dn": ("POST", "/api/method/run_doc_method",
+                                        {"method": "add_comment", "dt": "RQ Job", "dn": "x.sa::j 1",
+                                         "args": '{"text": "SEC-021"}'}),
+            "v1 run_doc_method docs": ("POST", "/api/method/run_doc_method", {"method": "add_comment", "docs": doc}),
+            "v1 run_doc_method docs __islocal": ("POST", "/api/method/run_doc_method",
+                                                 {"method": "stop_job", "docs": doc[:-1] + ', "__islocal": 1}'}),
+            "v2 run_doc_method document": ("POST", "/api/v2/method/run_doc_method",
+                                           {"method": "add_comment", "document": doc}),
+            "v2 document method": ("POST", f"/api/v2/document{job}/method/add_comment", {}),
+            "v1 run_method GET": ("GET", f"/api/resource{job}?run_method=stop_job", None),
+            "v1 run_method POST": ("POST", f"/api/resource{job}", {"run_method": "add_comment"}),
+            "v1 update": ("PUT", f"/api/resource{job}", {"data": "{}"}),
+            "v2 update": ("PATCH", f"/api/v2/document{job}", {}),
+        })
         self.assertFalse(set(more) & set(by_id), "sibling by-id labels must not shadow round-2 labels")
+        self.assertFalse([label for label in more if label.endswith("stop")], "a 'stop' label skips the read control")
+        self.assertLessEqual(set(live.SEC021_MISSING_STATUS) | set(live.SEC021_OWNER_ANSWER), set(more))
         more_list = live.sec021_more_list_routes(f)
         self.assertEqual([label for label, _ in more_list], ["reportview.get", "reportview.get_list"])
         for label, path in more_list:
@@ -325,6 +345,25 @@ class ListRowsTests(unittest.TestCase):
         self.assertEqual(live.list_rows(live.response_payload(body)), [{"name": "t.sa::j9"}])
         body = json.dumps({"data": [{"name": "t.sa::j9"}]}).encode()
         self.assertEqual(live.list_rows(live.response_payload(body)), [{"name": "t.sa::j9"}])
+
+
+class StableAnswerTests(unittest.TestCase):
+    """Round 5: foreign and missing answers are compared without the random error id the engine adds to a raised
+    message; nothing else in the body is changed."""
+
+    BODY = (b'{"exc_type":"PermissionError","_server_messages":"[\\"{\\\\\\"message\\\\\\": \\\\\\"Function x is not '
+            b'whitelisted.\\\\\\", \\\\\\"__frappe_exc_id\\\\\\": \\\\\\"%s\\\\\\"}\\"]"}')
+
+    def test_only_the_error_id_differs(self):
+        one, two = self.BODY % (b"f6e3" * 14), self.BODY % (b"9e16" * 14)
+        self.assertNotEqual(one, two)
+        self.assertEqual(live.stable_answer((403, one, None)), live.stable_answer((403, two, None)))
+        self.assertIn(b"<id>", live.stable_answer((403, one, None))[1])
+        self.assertNotEqual(live.stable_answer((403, one, None)), live.stable_answer((404, two, None)))
+        other = one.replace(b"Function x", b"Function y")
+        self.assertNotEqual(live.stable_answer((403, one, None)), live.stable_answer((403, other, None)))
+        self.assertEqual(live.stable_answer((404, b'{"exc_type":"DoesNotExistError"}', None)),
+                         (404, b'{"exc_type":"DoesNotExistError"}'))
 
 
 class OverrideBypassTests(unittest.TestCase):

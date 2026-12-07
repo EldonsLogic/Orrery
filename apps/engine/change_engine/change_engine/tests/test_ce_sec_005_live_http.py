@@ -371,7 +371,8 @@ class TestCeSec005LiveHttp(RealBenchTestCase):
         guard's blanket 404, with or without the gateway credential, even for a System Manager token.
         Round 2 (ADR-0099 3.3): the raw-bench (guard-off) tables in live_sec_004_bench_attacks.py are sent
         here too, so every guard-off route has its guard-on pair.
-        Round 3: the sibling tables (v2 copy, reportview.get and get_list) are sent here too."""
+        Round 3: the sibling tables (v2 copy, reportview.get and get_list) are sent here too.
+        Round 5: the sibling by-id table now also holds the Desk read, the doc-method routes and v1 PUT / v2 PATCH."""
         job_id = f"{self._site}::sec021-{self._run_tag}"
         job = urllib.parse.quote(job_id, safe="")
         failed = [["RQ Job", "queue", "=", "short"], ["RQ Job", "status", "=", "failed"]]

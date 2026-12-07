@@ -74,6 +74,26 @@ SEC021_CLEANUP_SUPPORTED = (
     ("/", {"cmd": RQ_CLEANUP}),
 )
 SEC021_NEUTRAL_REFUSAL = (404, b"Not Found")  # the bypass refusal: the route guard's fixed plain 404 (ADR-0016)
+# Round 5 (Eldon item 10): on every by-id route a foreign id gets the same answer as a missing one. That answer is
+# 404, except where the route answers a missing id otherwise. Pinned from a raw-bench run, 2026-12-08.
+SEC021_MISSING_STATUS = {"form.load.getdoc": 200, "v1 run_doc_method docs __islocal": 403}
+# The owner's own answer where it is not 200 with the job: (status, text in the body). The dict forms fail in
+# check_if_latest after it loaded the owner's job (a foreign id gets 404 there); `stop_job` is refused at the
+# whitelist check after the load; the `__islocal` form loads nothing, as for any id; the v1 POST run_method answers
+# the new comment on the job. The owner's job must stay readable after each.
+SEC021_OWNER_ANSWER = {
+    "v1 run_doc_method docs": (417, b"TimestampMismatchError"),
+    "v1 run_doc_method docs __islocal": (403, b"is not whitelisted"),
+    "v2 run_doc_method document": (417, b"TimestampMismatchError"),
+    "v1 run_method GET": (403, b"is not whitelisted"),
+    "v1 run_method POST": (200, b'"reference_doctype":"RQ Job"'),
+}
+_EXC_ID = re.compile(rb'(__frappe_exc_id[\\":\s]*)[0-9a-f]+')
+
+
+def stable_answer(resp) -> tuple:
+    """(status, body) without the random per-request id the engine adds to a message it raises with."""
+    return resp[0], _EXC_ID.sub(rb"\1<id>", resp[1])
 
 
 def sec021_by_id_routes(job_id: str) -> list:
@@ -115,8 +135,32 @@ def sec021_count_routes(filters: list) -> list:
 # Round 3 (ADR-0099 3.3): further dispatch paths, kept in sibling tables so the round-2 tables (whose labels
 # test_sec_004_live_helpers.py pins) stay unchanged. Same tuple shapes; every user iterates old + new.
 def sec021_more_by_id_routes(job_id: str) -> list:
-    """v2 copy loads the job by id through the same loader (upstream api/v2.py copy_doc)."""
-    return [("v2 copy", "GET", f"/api/v2/document/RQ%20Job/{quote(job_id, safe='')}/copy", None)]
+    """v2 copy loads the job by id through the same loader (upstream api/v2.py copy_doc).
+
+    Round 5 (Eldon item 10): the Desk read, the doc-method routes (v1 and v2, by dt/dn, by URL and by a document
+    dict) and v1 PUT / v2 PATCH. Every one loads the job through `SiteScopedRQJob.load_from_db`, except the
+    `__islocal` dict form, which builds the document without loading it (`SEC021_UNLOADED_ROUTES`). `add_comment` is
+    an inherited whitelisted method; `stop_job` is not whitelisted, so it stops at the whitelist check."""
+    job = quote(job_id, safe="")
+    doc = json.dumps({"doctype": "RQ Job", "name": job_id})
+    new_doc = json.dumps({"doctype": "RQ Job", "name": job_id, "__islocal": 1})
+    return [
+        ("v2 copy", "GET", f"/api/v2/document/RQ%20Job/{job}/copy", None),
+        ("form.load.getdoc", "GET",
+         "/api/method/frappe.desk.form.load.getdoc?" + urlencode({"doctype": "RQ Job", "name": job_id}), None),
+        ("v1 run_doc_method dt/dn", "POST", "/api/method/run_doc_method",
+         {"method": "add_comment", "dt": "RQ Job", "dn": job_id, "args": json.dumps({"text": "SEC-021"})}),
+        ("v1 run_doc_method docs", "POST", "/api/method/run_doc_method", {"method": "add_comment", "docs": doc}),
+        ("v1 run_doc_method docs __islocal", "POST", "/api/method/run_doc_method",
+         {"method": "stop_job", "docs": new_doc}),
+        ("v2 run_doc_method document", "POST", "/api/v2/method/run_doc_method",
+         {"method": "add_comment", "document": doc}),
+        ("v2 document method", "POST", f"/api/v2/document/RQ%20Job/{job}/method/add_comment", {}),
+        ("v1 run_method GET", "GET", f"/api/resource/RQ%20Job/{job}?" + urlencode({"run_method": "stop_job"}), None),
+        ("v1 run_method POST", "POST", f"/api/resource/RQ%20Job/{job}", {"run_method": "add_comment"}),
+        ("v1 update", "PUT", f"/api/resource/RQ%20Job/{job}", {"data": "{}"}),
+        ("v2 update", "PATCH", f"/api/v2/document/RQ%20Job/{job}", {}),
+    ]
 
 
 def sec021_more_list_routes(filters: list) -> list:
@@ -1005,7 +1049,8 @@ class PrefixTwinJobLeak(LiveBench):
         """Round 2 (ADR-0099 3.3): on every by-id route (v1 and v2 read and delete, client.get, v1 and v2 stop),
         a foreign id answers exactly like a missing one and the owner's job survives; the owner's own call
         through the same route is the positive control. Fresh failed jobs, so no class fixture is changed.
-        Round 3: v2 copy too. Precondition (not vacuous): T's ids start with A's site name."""
+        Round 3: v2 copy too. Round 5: the Desk read, the doc-method routes and v1 PUT / v2 PATCH, with the
+        answers in SEC021_MISSING_STATUS and SEC021_OWNER_ANSWER. Precondition (not vacuous): T's ids start with A's."""
         self.assertTrue(self.T["site"].startswith(self.A["site"]))
 
         def routes(job):
@@ -1022,12 +1067,12 @@ class PrefixTwinJobLeak(LiveBench):
                 label = route[0]
                 with self.subTest(owner=owner["site"], reader=other["site"], route=label):
                     got = self.by_id(route, other["site"], sid_other)
-                    self.assertEqual(got[0], 404, f"{label}: foreign id not refused as missing")
+                    self.assertEqual(got[0], SEC021_MISSING_STATUS.get(label, 404), f"{label}: foreign id not refused")
                     self.assert_no_leak(got, mark, f"{label} {owner['site']} job as {other['site']}")
                     for missing in missing_ids:
                         ref_route = next(r for r in routes(missing) if r[0] == label)
                         ref = self.by_id(ref_route, other["site"], sid_other)
-                        self.assertEqual(got[:2], ref[:2], f"{label}: foreign vs missing {missing}")
+                        self.assertEqual(stable_answer(got), stable_answer(ref), f"{label}: foreign vs missing {missing}")
                     after = self.http("GET", self.job_path(job_id), owner["site"], sid=sid_owner)
                     self.assertEqual(after[0], 200, f"{label} as {other['site']} changed the owner's job")
             # Positive controls on the owner's own site, through the same routes.
@@ -1052,6 +1097,13 @@ class PrefixTwinJobLeak(LiveBench):
                         self.assertFalse({"exc", "exc_type", "exception"} & set(doc), f"{label}: {resp[1][:500]!r}")
                         after = self.http("GET", self.job_path(job_id), owner["site"], sid=sid_owner)
                         self.assertEqual(after[0], 200, f"{label}: owner's job no longer loads after stop")
+                    elif label in SEC021_OWNER_ANSWER:
+                        status, text = SEC021_OWNER_ANSWER[label]
+                        resp = self.by_id(route, owner["site"], sid_owner)
+                        self.assertEqual(resp[0], status, f"{label}: owner's answer: {resp[1][:500]!r}")
+                        self.assertIn(text, resp[1])
+                        after = self.http("GET", self.job_path(job_id), owner["site"], sid=sid_owner)
+                        self.assertEqual(after[0], 200, f"{label}: owner's job no longer loads")
                     else:
                         resp = self.by_id(route, owner["site"], sid_owner)
                         self.assertEqual(resp[0], 200, f"{label}: owner could not read its own job")

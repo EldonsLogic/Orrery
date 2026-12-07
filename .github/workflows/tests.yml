@@ -136,10 +136,10 @@ jobs:
           # - ERP-013 uses the Discovery prevalidation contract and tabular connector.
           # - Components are also used by discovery, studio and the engine.
           # - The BPL-047 ADR-0086 guard in blueprint tests reads the ADR-0086 status and the engine adapter's
-          #   LEGACY_ADAPTER_IDS, so either file alone selects the blueprint suite.
+          #   LEGACY_ADAPTER_IDS; any apps/engine/ change (renames list only the new path) selects the blueprint suite.
           # - ERP-016 print documents read docs/brand/tokens/tokens.json, so it selects the engine suite.
           echo "brand=$(check_path '^docs/brand/(tools|tokens)/')" >> "$GITHUB_OUTPUT"
-          echo "blueprint=$(check_path '^(services/(blueprint|discovery/templates|operate/(runtime|toolapi|agui))/|components/|docs/brand/(tools|tokens)/|contracts/model-call|docs/decisions/ADR-0086-|apps/engine/change_engine/change_engine/adapter/engine\.py$)')" >> "$GITHUB_OUTPUT"
+          echo "blueprint=$(check_path '^(services/(blueprint|discovery/templates|operate/(runtime|toolapi|agui))/|components/|docs/brand/(tools|tokens)/|contracts/model-call|docs/decisions/ADR-0086-|apps/engine/)')" >> "$GITHUB_OUTPUT"
           echo "control_plane=$(check_path '^services/control-plane/')" >> "$GITHUB_OUTPUT"
           echo "datasets=$(check_path '^services/datasets/')" >> "$GITHUB_OUTPUT"
           echo "discovery=$(check_path '^(services/(discovery|blueprint)/|components/)')" >> "$GITHUB_OUTPUT"

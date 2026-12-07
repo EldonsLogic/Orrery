@@ -617,7 +617,7 @@ Rows added after the 503-row baseline whose whole scope is carried by a host pla
 - LEG-025: folded into #547, the PR that carries its work
 - OPR-040: folded into #552, the PR that carries its work
 - PLT-036: folded into #468, the PR that carries its work
-- QA-032: folded into #523, the PR that carries its work
+- QA-032: folded into #525, the PR that carries its work (#525 stacks on #523; #523 names itself as host)
 - QA-033: folded into #525, the PR that carries its work
 - QA-034: folded into QA-025
 - QA-035: folded into QA-025

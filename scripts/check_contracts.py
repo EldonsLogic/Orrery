@@ -25,14 +25,16 @@ PAIRS = [("examples/blueprint-*.json", "blueprint.schema.json"),
          ("examples/country-pack-pin-*.json", "country-pack-pin.schema.json"),
          ("examples/country-pack-change-record-*.json", "country-pack-change-record.schema.json"),
          ("examples/country-pack-registry-row-*.json", "country-pack-registry-row.schema.json"),
-         ("examples/country-pack-floor-*.json", "country-pack-floor.schema.json")]
+         ("examples/country-pack-floor-*.json", "country-pack-floor.schema.json"),
+         ("examples/connector-email-*.json", "connector-email.schema.json")]
 # invalid example glob -> schema file: every match must FAIL its schema (negative tests)
 INVALID_PAIRS = [("examples/invalid/country-pack-record-*.json", "country-pack-record.schema.json"),
                  ("examples/invalid/country-pack-index-*.json", "country-pack-index.schema.json"),
                  ("examples/invalid/country-pack-pin-*.json", "country-pack-pin.schema.json"),
                  ("examples/invalid/country-pack-change-record-*.json", "country-pack-change-record.schema.json"),
                  ("examples/invalid/country-pack-registry-row-*.json", "country-pack-registry-row.schema.json"),
-                 ("examples/invalid/country-pack-floor-*.json", "country-pack-floor.schema.json")]
+                 ("examples/invalid/country-pack-floor-*.json", "country-pack-floor.schema.json"),
+                 ("examples/invalid/connector-email-*.json", "connector-email.schema.json")]
 
 
 def main():

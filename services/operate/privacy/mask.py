@@ -36,7 +36,7 @@ _LOCAL_PHONE = re.compile(r"(?<!\d)0\d{1,2}(?:[ .\-/]?\d){7,8}(?!\d|[.٫]\d{1,3}
 _NUMBER = re.compile(rf"(?<!\d)\d(?:{_SEP}{{0,2}}\d){{7,}}(?!\d|[.٫]\d{{1,3}}(?!\d))")
 _DOC_PREFIX = re.compile(r"(?<![A-Za-z])([A-Z]{2,4})-?\Z")
 _SERIES = re.compile(r"(?<![\w\-])[A-Z]{2,5}(?:-[A-Z]{2,5}){0,2}-\Z")  # engine naming series: `HR-EXP-2026-00001`
-_SERIES_NO = re.compile(r"(?:19|20)\d{2}-\d{1,9}(?!\d)")
+_SERIES_NO = re.compile(r"(?:19|20)\d{2}-\d{1,6}(?!\d|-\d)")  # not `TEL-2010-1234-5678`
 # what runtime/untrusted.py (discovery sanitise.strip_controls) removes besides Cf and Cc
 _INVISIBLE = frozenset({0x034F, 0x115F, 0x1160, 0x17B4, 0x17B5, 0x3164, 0xFFA0, *range(0x180B, 0x1810),
                         *range(0xFE00, 0xFE10), *range(0xE0100, 0xE01F0), *range(0xFFF0, 0xFFF9),
@@ -96,7 +96,8 @@ def mask(text) -> str:
             spans.append((m.start(), -m.end(), "number"))
     out, pos = [], 0
     for start, neg_end, kind in sorted(spans):
-        if keep[start] < pos:
+        if keep[start] < pos:  # starts inside the previous span: extend that mask over the rest, never skip it
+            pos = max(pos, keep[-neg_end - 1] + 1)
             continue
         out += [text[pos:keep[start]], f"[pd:{kind}]"]
         pos = keep[-neg_end - 1] + 1

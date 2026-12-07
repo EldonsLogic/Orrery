@@ -380,3 +380,58 @@ def test_series_number_followed_by_an_amount_or_phone():
     assert mask("INV-2026-00012 12,500.00") == "INV-2026-00012 12,500.00"
     assert mask("ACC-SINV-2026-00012 12,500.00") == "ACC-SINV-2026-00012 12,500.00"
     assert mask("INV-2026-00012 0551234567") == "INV-2026-00012 [pd:number]"
+
+
+# round 2 fix-check: N1, a span that starts inside an earlier one and runs past its end is masked too
+@pytest.mark.parametrize("text, secret", [
+    ("+966551234567 2345678901", "2345678901"), ("+966551234567\t2345678901", "2345678901"),
+    ("+966551234567-2345678901", "2345678901"), ("+966551234567 (2345678901)", "2345678901"),
+    ("+97155123456 784199012345678", "784199012345678"),
+    ("+966551234567 5sara@example.com", "sara@example.com"), ("0551234567\t2ali@gmail.com", "ali@gmail.com")])
+def test_n1_overlapping_span_is_extended_not_skipped(text, secret):
+    out = mask(text)
+    assert secret not in out and "[pd:" in out and not any(c.isdigit() for c in out), out
+
+
+def test_n1_spreadsheet_row_through_mask_request():
+    from privacy.gate import mask_request
+    from runtime import ModelRequest, Step, ToolCall
+    from runtime.untrusted import wrap_data
+    row = "Sara\t+966551234567\t1012345678\tRiyadh"
+    call = ToolCall("c0", "customer.find", {"q": row})
+    r = mask_request(ModelRequest(instructions="S", user_turn=row, steps=(Step(row, ((call, row),)),),
+                                  data=(wrap_data("d1", "tool:x", row),), tools=(), tainted=False))
+    s = r.steps[0]
+    for out in (r.user_turn, s.text, s.calls[0][1], s.calls[0][0].arguments["q"], r.data[0].text):
+        assert "1012345678" not in out and "Sara" in out and "Riyadh" in out, out
+
+
+# N2: a phone, ID or IBAN after a year is not an engine naming series
+@pytest.mark.parametrize("text", ["TEL-2010-12345678", "MOB-2010-1234-5678", "TEL-2012-345-6789", "ID-1990-123456789",
+                                  "PASS-2019-12345678", "IBAN-2026-123456789"])
+def test_n2_year_then_identifier_is_masked(text):
+    out = mask(text)
+    assert "[pd:" in out and sum(c.isdigit() for c in out) < 4, out
+
+
+# R1: every credential name is dropped like `password`; ordinary names that contain the letters are kept
+CREDS = ("token", "tokens", "auth_token", "refresh_token", "otp", "pin", "passwd", "pwd", "passphrase", "private_key",
+         "signing_key", "privateKey")
+PLAIN = ("id", "shipping_address", "spinner", "topic", "opinion", "keyboard", "private_note")
+
+
+@pytest.mark.parametrize("name", CREDS)
+def test_r1_credential_names_are_access(name):
+    assert field_class(name, None, "user") == "access"
+    assert field_class(name) == "access"
+
+
+def test_r1_credentials_dropped_by_filter_result_and_ordinary_names_kept():
+    names = CREDS + PLAIN
+    schema = {"type": "object", "properties": {k: {"type": "string"} for k in names}}
+    tdef = {"name": "user.get", "entity": "user", "output_schema": schema, "requires": {"roles": ["owner"]},
+            "field_access": {"hidden_by_role": {}}}
+    out = filter_result(tdef, ("owner",), {k: "v" for k in names})
+    assert set(out) == set(PLAIN), out
+    metric = {"name": "report.run", "entity": None, "requires": {"roles": ["owner"]}}
+    assert set(filter_result(metric, ("owner",), {k: "v" for k in names})) == set(PLAIN)

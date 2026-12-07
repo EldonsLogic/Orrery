@@ -23,6 +23,8 @@ FIELD_TOKENS = MappingProxyType({
                          "ctc", "gosi"}),
     "identity_document": frozenset({"iqama", "passport", "nid", "ssn", "qid", "emiratesid", "nationalid", "dob",
                                     "birthdate", "identity", "nationality"}),
+    # credentials the Tool API's `access` word list does not hold
+    "access": frozenset({"token", "tokens", "otp", "pin", "passwd", "pwd", "passphrase"}),
 })
 FIELD_PHRASES = MappingProxyType({
     "salary": frozenset({("basic", "pay"), ("net", "pay"), ("gross", "pay"), ("end", "of", "service"),
@@ -30,6 +32,7 @@ FIELD_PHRASES = MappingProxyType({
     "identity_document": frozenset({("national", "id"), ("national", "number"), ("emirates", "id"), ("civil", "id"),
                                     ("labour", "card"), ("labor", "card"), ("work", "permit"),
                                     ("date", "of", "birth")}),
+    "access": frozenset({("private", "key"), ("signing", "key")}),
 })
 HR_ONLY_FIELD_TOKENS = MappingProxyType({
     "salary": frozenset({"allowance", "allowances", "deduction", "deductions", "bonus", "bonuses", "overtime",

@@ -41,7 +41,7 @@ def entity_class(entity_id) -> str | None:
 def field_class(name, schema=None, entity=None) -> str | None:
     """`salary`, `identity_document` or a Tool API class (bank_details, access, contact_details), or None.
     `entity` is the tool's entity id; None (no entity, or not given) applies the HR-only words too (fail closed)."""
-    order = ("salary", "identity_document")
+    order = ("salary", "identity_document", "access")
     return _hit(name, P.FIELD_TOKENS, P.FIELD_PHRASES, order) or \
         (_hit(name, P.HR_ONLY_FIELD_TOKENS, P.HR_ONLY_FIELD_PHRASES, order) if is_hr_entity(entity) else None) or \
         schema_sensitivity(name, schema or {})

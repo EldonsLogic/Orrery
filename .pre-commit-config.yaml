@@ -30,6 +30,12 @@ repos:
         entry: python3 scripts/check_no_engine_imports.py
         language: system
         pass_filenames: false
+      - id: engine-app-imports
+        name: engine apps import erpnext or hrms only in tests and proofs
+        entry: python3 scripts/check_engine_app_imports.py
+        language: system
+        pass_filenames: false
+        files: ^(apps/engine/.*\.py|scripts/check_engine_app_imports\.py)$
       - id: commit-message-plan-id
         name: commit message names a plan ID
         entry: python3 scripts/check_commit_msg.py

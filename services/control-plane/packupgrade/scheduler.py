@@ -12,8 +12,8 @@ tenants left, a registry row that does not match, a tenant already above the tar
 longer allowed holds the schedule, audited with the Actor of the call that hit it (staff or service). Step-ups
 are verified through the StepUpVerifier port (the verified authTime, never the caller's); the accountant's
 approval step-up is bound to the exact schedule it approves (a statement digest) and is single use; a founder's
-release or roll-back step-up is spent the same way (hold only verifies). A target whose publish id has an open follow-up stops at the canary cohort (ADR-0071
-section 4, Q-657); every other schedule names canary, then general (CMP-059, Q-761). Audit entries of tenant moves
+release or roll-back step-up is spent the same way (hold only verifies). A target whose publish id has an open
+follow-up stops at the canary cohort (ADR-0071 section 4, Q-657); every other schedule names canary, then general (CMP-059, Q-761). Audit entries of tenant moves
 go to the platform security stream only; this port never writes a tenant audit. Pins are written only by the
 registry's pin mover (CMP-047, `check_upgrade`); this module never writes a pin, a registry row or the floor.
 Design: ADR-0071 section 3.2 (Proposed), ADR-0093 (Proposed, PR #520) for the scheduling rules, and

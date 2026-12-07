@@ -3,7 +3,7 @@
 Date: 2026-12-06
 Author: eldon
 Tool and model: claude-code / sonnet-5-5
-Plan IDs: GOV-086,SEC-032,PLT-049,OPR-015,OPR-039,OPR-042,BPL-083,WEB-054,BPL-084
+Plan IDs: GOV-086,SEC-032,PLT-049,OPR-015,OPR-039,OPR-042
 
 ## Summary
 Drafted plan rows for the follow-ups of Eldon's line-by-line reviews of #468, #518 and #528, and marked GOV-086 as superseded by DSC-027 (#513), blocked until that merges.
@@ -49,3 +49,4 @@ Eldon's standing rule of 2026-12-07 (GOV-093): a finding is fixed in the PR wher
 - QA-038: fixed inside PR #530 (GOV-092, open), which already changes `scripts/phase_exit_check.py` and adds the ADR validator.
 - CMP-063: one docstring line, fixed inside PR #527 (CMP-059, open), which already changes `services/control-plane/packupgrade/scheduler.py`.
 Kept: SEC-032, PLT-049 (PR #468 is already past 800 lines), OPR-039 (needs OPR-042's wiring first), OPR-042 (would take #528 past about 400 lines), BPL-083, WEB-054, BPL-084 (source PRs merged or the file is outside the source PR; small fix PRs follow), GOV-086 (hygiene).
+- Also removed (2026-12-07, coordinator dispatch): BPL-083, WEB-054 and BPL-084. Each will be fixed in its own small PR, which adds its row as done.

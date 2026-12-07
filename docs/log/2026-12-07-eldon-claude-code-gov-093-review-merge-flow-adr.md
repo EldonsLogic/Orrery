@@ -19,6 +19,8 @@ Drafted Proposed ADR-0102 (faster review and merge flow between the founders: te
 - Finding: on 2026-12-07 the GitHub API, read with admin rights, showed `main` not protected and no rulesets; flagged in ADR-0102 item 5 for the founders (ADR-0032 item 1 expects protection).
 - Advisor review before done: added the ADR-acceptance carve-out to item 2, fix-check gates the approval (items 3 and 5), Tier 1 still merges on green CI, item 9 tightens RULES 53, unmeasured claims marked UNVERIFIED.
 
+- Joint version (coordinator relaying Eldon, 2026-12-07): merged the partner's council proposals: low-risk tier replaces agent approval for Tier 1 and 2; small PRs (~400 lines) settle ADR-0035 Decision 4 vs team-protocol 14; G0 exit focus as a priority call; round 1 lists every finding with a two-round cap kept; author merges reviewed Tier 2 explicitly; follow-up rows for non-blocking findings rejected. Credited as a joint proposal of both councils.
+
 ## Tokens or cost
 Unknown.
 

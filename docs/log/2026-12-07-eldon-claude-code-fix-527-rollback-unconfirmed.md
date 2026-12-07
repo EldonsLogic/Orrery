@@ -22,3 +22,6 @@ Unknown.
 
 ## Next step
 Sam's fix-check of #527; partner APPROVE on #520 once #527's amendment is in (ADR-0093 lands with both).
+
+## Advisor (Opus, read-only)
+Verdict OK, no blocker. One Low residual written into ADR-0093 section 6: an outside move to exactly the target while this schedule's forward request is undelivered lets a late `check_upgrade` land after the roll-back; CMP-047 must make `check_upgrade` compare-and-set on `fromVersion`.

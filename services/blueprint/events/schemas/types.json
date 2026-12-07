@@ -13,6 +13,7 @@
   "component_request",
   "data",
   "document",
+  "email",
   "engine",
   "eval",
   "memory",
@@ -432,6 +433,86 @@
    "data_schema": "data.agent.schema.json#/$defs/eval_regression_detected",
    "assumed": "platform-level: tenant_id platform; no trace required (assumption)"
   },
+  "email.send_requested": {
+   "schema_version": 1,
+   "data_class": "personal",
+   "kind": "record",
+   "scope": "tenant",
+   "requires_trace": false,
+   "data_schema": "data.email.schema.json#/$defs/send_requested"
+  },
+  "email.delivered": {
+   "schema_version": 1,
+   "data_class": "personal",
+   "kind": "record",
+   "scope": "tenant",
+   "requires_trace": false,
+   "data_schema": "data.email.schema.json#/$defs/delivery"
+  },
+  "email.bounced": {
+   "schema_version": 1,
+   "data_class": "personal",
+   "kind": "record",
+   "scope": "tenant",
+   "requires_trace": false,
+   "data_schema": "data.email.schema.json#/$defs/bounced"
+  },
+  "email.complained": {
+   "schema_version": 1,
+   "data_class": "personal",
+   "kind": "record",
+   "scope": "tenant",
+   "requires_trace": false,
+   "data_schema": "data.email.schema.json#/$defs/revoking"
+  },
+  "email.unsubscribed": {
+   "schema_version": 1,
+   "data_class": "personal",
+   "kind": "record",
+   "scope": "tenant",
+   "requires_trace": false,
+   "data_schema": "data.email.schema.json#/$defs/revoking"
+  },
+  "email.opened": {
+   "schema_version": 1,
+   "data_class": "personal",
+   "kind": "record",
+   "scope": "tenant",
+   "requires_trace": false,
+   "data_schema": "data.email.schema.json#/$defs/delivery"
+  },
+  "email.clicked": {
+   "schema_version": 1,
+   "data_class": "personal",
+   "kind": "record",
+   "scope": "tenant",
+   "requires_trace": false,
+   "data_schema": "data.email.schema.json#/$defs/clicked"
+  },
+  "email.suppressed": {
+   "schema_version": 1,
+   "data_class": "personal",
+   "kind": "record",
+   "scope": "tenant",
+   "requires_trace": false,
+   "data_schema": "data.email.schema.json#/$defs/suppression"
+  },
+  "email.suppression_lifted": {
+   "schema_version": 1,
+   "data_class": "personal",
+   "kind": "record",
+   "scope": "tenant",
+   "requires_trace": false,
+   "data_schema": "data.email.schema.json#/$defs/suppression"
+  },
+  "email.webhook_rejected": {
+   "schema_version": 1,
+   "data_class": "operational",
+   "kind": "audit",
+   "scope": "tenant",
+   "requires_trace": false,
+   "data_schema": "data.email.schema.json#/$defs/webhook_rejected"
+  },
   "meter.ai_usage": {
    "schema_version": 1,
    "data_class": "operational",
@@ -543,6 +624,96 @@
    "data_schema": "data.platform.schema.json#/$defs/engine_event",
    "assumed": "kind platform added; not one of the four kinds in the brief"
   },
+  "agent.schedule_created": {
+   "schema_version": 1,
+   "data_class": "operational",
+   "kind": "audit",
+   "scope": "tenant",
+   "requires_trace": false,
+   "data_schema": "data.audit.schema.json#/$defs/schedule_event",
+   "assumed": "data field names and optionality are assumed; the contract names only the data's meaning (changed field names, reason, code); no trace required (assumption)"
+  },
+  "agent.schedule_updated": {
+   "schema_version": 1,
+   "data_class": "operational",
+   "kind": "audit",
+   "scope": "tenant",
+   "requires_trace": false,
+   "data_schema": "data.audit.schema.json#/$defs/schedule_updated",
+   "assumed": "data field names and optionality are assumed; the contract names only the data's meaning (changed field names, reason, code); no trace required (assumption)"
+  },
+  "agent.schedule_disabled": {
+   "schema_version": 1,
+   "data_class": "operational",
+   "kind": "audit",
+   "scope": "tenant",
+   "requires_trace": false,
+   "data_schema": "data.audit.schema.json#/$defs/schedule_event",
+   "assumed": "data field names and optionality are assumed; the contract names only the data's meaning (changed field names, reason, code); no trace required (assumption)"
+  },
+  "agent.schedule_suspended": {
+   "schema_version": 1,
+   "data_class": "operational",
+   "kind": "audit",
+   "scope": "tenant",
+   "requires_trace": false,
+   "data_schema": "data.audit.schema.json#/$defs/schedule_suspended",
+   "assumed": "data field names and optionality are assumed; the contract names only the data's meaning (changed field names, reason, code); no trace required (assumption)"
+  },
+  "agent.schedule_resumed": {
+   "schema_version": 1,
+   "data_class": "operational",
+   "kind": "audit",
+   "scope": "tenant",
+   "requires_trace": false,
+   "data_schema": "data.audit.schema.json#/$defs/schedule_event",
+   "assumed": "data field names and optionality are assumed; the contract names only the data's meaning (changed field names, reason, code); no trace required (assumption)"
+  },
+  "agent.schedule_change_refused": {
+   "schema_version": 1,
+   "data_class": "operational",
+   "kind": "audit",
+   "scope": "tenant",
+   "requires_trace": false,
+   "data_schema": "data.audit.schema.json#/$defs/schedule_change_refused",
+   "assumed": "data field names and optionality are assumed; the contract names only the data's meaning (changed field names, reason, code); no trace required (assumption)"
+  },
+  "agent.run_refused": {
+   "schema_version": 1,
+   "data_class": "operational",
+   "kind": "agent",
+   "scope": "tenant",
+   "requires_trace": false,
+   "data_schema": "data.agent.schema.json#/$defs/agent_run_refused",
+   "assumed": "data field name 'code' and no trace required (no model call happens on a refused run) are assumed"
+  },
+  "agent.scheduler_clock_fault": {
+   "schema_version": 1,
+   "data_class": "operational",
+   "kind": "platform",
+   "scope": "platform",
+   "requires_trace": false,
+   "data_schema": "data.platform.schema.json#/$defs/scheduler_clock_event",
+   "assumed": "kind platform added; data field 'last_accepted' (the contract says: last accepted reading) is assumed"
+  },
+  "agent.scheduler_clock_gap": {
+   "schema_version": 1,
+   "data_class": "operational",
+   "kind": "platform",
+   "scope": "platform",
+   "requires_trace": false,
+   "data_schema": "data.platform.schema.json#/$defs/scheduler_clock_event",
+   "assumed": "kind platform added; data field 'last_accepted' (the contract says: last accepted reading) is assumed"
+  },
+  "agent.scheduler_clock_rebase": {
+   "schema_version": 1,
+   "data_class": "operational",
+   "kind": "platform",
+   "scope": "platform",
+   "requires_trace": false,
+   "data_schema": "data.platform.schema.json#/$defs/scheduler_clock_event",
+   "assumed": "kind platform added; data field 'last_accepted' (the contract says: last accepted reading) is assumed"
+  },
   "memory.read": {
    "schema_version": 1,
    "data_class": "personal",
@@ -550,7 +721,7 @@
    "scope": "tenant",
    "requires_trace": false,
    "data_schema": "data.agent.schema.json#/$defs/memory_audit",
-   "assumed": "events.md 0.2.0 Q-262/Q-390; personal class and trace not required are assumptions (no model need take part)"
+   "assumed": "events.md 0.3.0 Q-262/Q-390; personal class and trace not required are assumptions (no model need take part)"
   },
   "memory.listed": {
    "schema_version": 1,
@@ -559,7 +730,7 @@
    "scope": "tenant",
    "requires_trace": false,
    "data_schema": "data.agent.schema.json#/$defs/memory_audit",
-   "assumed": "events.md 0.2.0 Q-262/Q-390; personal class and trace not required are assumptions (no model need take part)"
+   "assumed": "events.md 0.3.0 Q-262/Q-390; personal class and trace not required are assumptions (no model need take part)"
   },
   "memory.confirmed": {
    "schema_version": 1,
@@ -568,7 +739,7 @@
    "scope": "tenant",
    "requires_trace": false,
    "data_schema": "data.agent.schema.json#/$defs/memory_audit",
-   "assumed": "events.md 0.2.0 Q-262/Q-390; personal class and trace not required are assumptions (no model need take part)"
+   "assumed": "events.md 0.3.0 Q-262/Q-390; personal class and trace not required are assumptions (no model need take part)"
   },
   "memory.deleted": {
    "schema_version": 1,
@@ -577,7 +748,7 @@
    "scope": "tenant",
    "requires_trace": false,
    "data_schema": "data.agent.schema.json#/$defs/memory_audit",
-   "assumed": "events.md 0.2.0 Q-262/Q-390; personal class and trace not required are assumptions (no model need take part)"
+   "assumed": "events.md 0.3.0 Q-262/Q-390; personal class and trace not required are assumptions (no model need take part)"
   },
   "memory.erased": {
    "schema_version": 1,
@@ -586,7 +757,7 @@
    "scope": "tenant",
    "requires_trace": false,
    "data_schema": "data.agent.schema.json#/$defs/memory_audit",
-   "assumed": "events.md 0.2.0 Q-262/Q-390; personal class and trace not required are assumptions (no model need take part)"
+   "assumed": "events.md 0.3.0 Q-262/Q-390; personal class and trace not required are assumptions (no model need take part)"
   },
   "memory.tenant_erased": {
    "schema_version": 1,
@@ -595,7 +766,7 @@
    "scope": "tenant",
    "requires_trace": false,
    "data_schema": "data.agent.schema.json#/$defs/memory_audit",
-   "assumed": "events.md 0.2.0 Q-262/Q-390; personal class and trace not required are assumptions (no model need take part)"
+   "assumed": "events.md 0.3.0 Q-262/Q-390; personal class and trace not required are assumptions (no model need take part)"
   },
   "memory.write_quarantined": {
    "schema_version": 1,
@@ -604,7 +775,7 @@
    "scope": "tenant",
    "requires_trace": false,
    "data_schema": "data.agent.schema.json#/$defs/memory_audit",
-   "assumed": "events.md 0.2.0 Q-390; personal class and trace not required are assumptions"
+   "assumed": "events.md 0.3.0 Q-390; personal class and trace not required are assumptions"
   },
   "chat.message_received": {
    "schema_version": 1,
@@ -631,7 +802,7 @@
    "scope": "tenant",
    "requires_trace": false,
    "data_schema": "data.agent.schema.json#/$defs/chat_rate_limited",
-   "assumed": "events.md 0.2.0; trace not required is an assumption"
+   "assumed": "events.md 0.3.0; trace not required is an assumption"
   },
   "component_request.created": {
    "schema_version": 1,
@@ -640,7 +811,7 @@
    "scope": "tenant",
    "requires_trace": false,
    "data_schema": "data.agent.schema.json#/$defs/component_request_event",
-   "assumed": "events.md 0.2.0 Q-424; tenant audit event, ids and digests only"
+   "assumed": "events.md 0.3.0 Q-424; tenant audit event, ids and digests only"
   },
   "component_request.approved": {
    "schema_version": 1,
@@ -649,7 +820,7 @@
    "scope": "tenant",
    "requires_trace": false,
    "data_schema": "data.agent.schema.json#/$defs/component_request_event",
-   "assumed": "events.md 0.2.0 Q-424; tenant audit event, ids and digests only"
+   "assumed": "events.md 0.3.0 Q-424; tenant audit event, ids and digests only"
   },
   "component_request.rejected": {
    "schema_version": 1,
@@ -658,7 +829,7 @@
    "scope": "tenant",
    "requires_trace": false,
    "data_schema": "data.agent.schema.json#/$defs/component_request_event",
-   "assumed": "events.md 0.2.0 Q-424; tenant audit event, ids and digests only"
+   "assumed": "events.md 0.3.0 Q-424; tenant audit event, ids and digests only"
   },
   "component_request.superseded": {
    "schema_version": 1,
@@ -667,7 +838,7 @@
    "scope": "tenant",
    "requires_trace": false,
    "data_schema": "data.agent.schema.json#/$defs/component_request_event",
-   "assumed": "events.md 0.2.0 Q-424; tenant audit event, ids and digests only"
+   "assumed": "events.md 0.3.0 Q-424; tenant audit event, ids and digests only"
   }
  }
 }

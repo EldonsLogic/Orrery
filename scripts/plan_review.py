@@ -11,12 +11,12 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from plan_lib import GATES, current_gate, log_files, parse_plan  # noqa: E402
+from plan_lib import GATES, current_gate, log_files, parse_plan, split_depends  # noqa: E402
 
 
 def deps_of(row):
-    d = row["Depends"]
-    return [] if d in ("-", "") else [x.strip() for x in d.split(",")]
+    """Depends with folded IDs resolved to their host row (parse_plan sets `deps`)."""
+    return row["deps"] if "deps" in row else split_depends(row["Depends"])
 
 
 def log_ids(path):
@@ -37,6 +37,9 @@ def review(rows, recent_ids, gate):
             out["ready"].setdefault(r["Owner"], []).append(r["ID"])
         if r["Status"] != "done":
             for d in deps_of(r):
+                if d not in by_id:
+                    out["gate_inversions"].append(f"{r['ID']} ({r['Gate']}) depends on {d}, which is not a plan row")
+                    continue
                 if GATES.index(by_id[d]["Gate"]) > GATES.index(r["Gate"]):
                     out["gate_inversions"].append(f"{r['ID']} ({r['Gate']}) depends on {d} ({by_id[d]['Gate']})")
         if r["Gate"] == gate and r["Status"] != "done":

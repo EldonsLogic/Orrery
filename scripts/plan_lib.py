@@ -8,10 +8,53 @@ GATES = ("G0", "G1", "G2", "G3", "G4", "G5")
 OWNERS = ("eldon", "partner", "unassigned")
 ID_RE = re.compile(r"^[A-Z]+(?:-[A-Z]+)*-\d{3}$")
 COLUMNS = ["ID", "Item", "Part", "Gate", "Depends", "Owner", "Status"]
+FOLDED_HEADING = "## Folded rows"
+FOLDED_RE = re.compile(r"^- ([A-Z]+(?:-[A-Z]+)*-\d{3}): folded into (#\d+|[A-Z]+(?:-[A-Z]+)*-\d{3})\b")
+DEPENDS_SPLIT = re.compile(r"[,;\s]+")
+
+
+def folded_hosts(path=None):
+    """Map each folded ID to its host: a plan row ID, or `#N` for the open PR that carries all of its work.
+
+    Folded rows are listed under "## Folded rows" below the table, one `- ID: folded into <ROW-ID or #N>` line each.
+    They stay valid where they are already named (session logs, Depends) but are not plan rows,
+    so no count, status or gate report includes them."""
+    path = path or ROOT / "docs" / "PLAN.md"
+    if not path.exists():
+        return {}
+    out, inside = {}, False
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if line.startswith("## "):
+            inside = line.strip() == FOLDED_HEADING
+            continue
+        m = FOLDED_RE.match(line) if inside else None
+        if m:
+            out[m.group(1)] = m.group(2)
+    return out
+
+
+def folded_ids(path=None):
+    return set(folded_hosts(path))
+
+
+def split_depends(text):
+    """The IDs a Depends cell names ("-" or empty for none)."""
+    return [] if text.strip() in ("-", "") else [d for d in DEPENDS_SPLIT.split(text.strip()) if d]
+
+
+def resolve_id(i, ids, hosts):
+    """The plan row an ID stands for: itself if it is a row, its host row if it is folded into one, else None."""
+    if i in ids:
+        return i
+    host = hosts.get(i)
+    return host if host in ids else None
 
 
 def parse_plan(path=None):
-    """Return (rows, errors). Each row is a dict keyed by COLUMNS."""
+    """Return (rows, errors). Each row is a dict keyed by COLUMNS, plus `line` and `deps`.
+
+    `deps` lists the plan rows the row depends on, with folded IDs resolved to their host row. A Depends entry
+    that names a folded ID with no host row (folded into a PR) is an error, so callers fail closed."""
     path = path or ROOT / "docs" / "PLAN.md"
     rows, errors = [], []
     if not path.exists():
@@ -39,13 +82,25 @@ def parse_plan(path=None):
         row["line"] = n
         rows.append(row)
     ids = {r["ID"] for r in rows}
+    hosts = folded_hosts(path)
+    for d in sorted(set(hosts) & ids):
+        errors.append(f"PLAN.md: {d} is both a plan row and a folded row")
+    for d, host in sorted(hosts.items()):
+        if not host.startswith("#") and host not in ids:
+            errors.append(f"PLAN.md: folded {d} names host '{host}', which is not a plan row")
     for r in rows:
-        dep = r["Depends"]
-        if dep in ("-", ""):
-            continue
-        for d in [x.strip() for x in dep.split(",")]:
-            if d not in ids:
-                errors.append(f"PLAN.md:{r['line']}: {r['ID']} depends on unknown ID '{d}'")
+        r["deps"] = []
+        for d in split_depends(r["Depends"]):
+            target = resolve_id(d, ids, hosts)
+            if target is None:
+                if d in hosts:
+                    errors.append(f"PLAN.md:{r['line']}: {r['ID']} depends on folded ID '{d}', whose host "
+                                  f"'{hosts[d]}' is not a plan row; name a plan row instead")
+                else:
+                    errors.append(f"PLAN.md:{r['line']}: {r['ID']} depends on unknown ID '{d}'")
+                r["deps"].append(d)  # kept unresolved so readiness checks never treat it as done
+            elif target != r["ID"] and target not in r["deps"]:
+                r["deps"].append(target)
     return rows, errors
 
 

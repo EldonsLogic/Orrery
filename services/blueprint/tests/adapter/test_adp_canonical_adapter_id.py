@@ -86,3 +86,14 @@ def test_sample_blueprint_and_diff_hashes_match_the_blueprint_chain(name):
     for art, src in ((a, d), (a["inverse"], bpdiff.invert(d))):  # every diff op is a step source or skipped, exactly once
         covered = sorted([p for s in art["steps"] for p in s["sourceOps"]] + [s["pointer"] for s in art["skippedOps"]])
         assert covered == sorted(op["pointer"] for op in src["ops"])
+
+
+def test_legacy_alias_goes_when_adr_0086_is_accepted():
+    """ADR-0086 point 3: the engine adapter's legacy `frappe` alias is dropped when ADR-0086 is Accepted."""
+    root = CONTRACTS.parent
+    adr = next((root / "docs" / "decisions").glob("ADR-0086-*.md")).read_text(encoding="utf-8")
+    status = next(line for line in adr.splitlines() if line.startswith("Status:"))
+    engine = (root / "apps/engine/change_engine/change_engine/adapter/engine.py").read_text(encoding="utf-8")
+    alias_listed = 'LEGACY_ADAPTER_IDS = frozenset({"frappe"})' in engine
+    assert "LEGACY_ADAPTER_IDS" in engine
+    assert not ("Accepted" in status and alias_listed), "ADR-0086 is Accepted: remove the frappe alias from engine.py"

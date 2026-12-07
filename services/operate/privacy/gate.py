@@ -1,9 +1,10 @@
 """The privacy gate on every model call of the agent runtime (OPR-026, ADR-0076 item 11).
 
 `PrivacyModelPort` wraps the model port the runtime calls. Before each call it (1) refuses the call when the
-tenant's market is unknown, missing, or gated with no recorded approval (Egypt until a PDPC transfer licence or an
-in-region route is approved), and (2) masks identifier shapes in the user turn, every step's text and observations,
-and every data item not already marked `pd_masked`, which then carries the `pd` flag (free text is never cleared).
+tenant's market is unknown, missing, or gated with no recorded approval (Egypt until a PDPC transfer licence,
+UNVERIFIED as the required instrument, or an in-region route is approved), and (2) masks identifier shapes in the
+user turn, every step's text, tool-call arguments and observations, and every data item not already marked
+`pd_masked`, which then carries the `pd` flag (free text is never cleared).
 The market comes from the host, resolved from the verified tenant id. Refusal is `MarketRefused` (privacy/market.py);
 no call is made and the loop stops with `ai_unavailable_market`, shown to the owner as a plain message.
 Defence in depth only: the gateway's region policy (partner's lane) remains the control on where a call goes."""
@@ -14,7 +15,7 @@ import dataclasses
 from runtime.untrusted import sha
 
 from .market import MarketRefused, check_market  # noqa: F401  (re-exported)
-from .mask import mask
+from .mask import mask, mask_value
 
 PD_FLAG = "pd"
 MASKED_FLAG = "pd_masked"  # set only by Operate code that masked the item itself (the loop, mask_item)
@@ -32,8 +33,9 @@ def mask_item(item):
 
 
 def mask_request(request):
-    steps = tuple(dataclasses.replace(s, text=mask(s.text), calls=tuple((c, mask(o)) for c, o in s.calls))
-                  for s in request.steps)
+    steps = tuple(dataclasses.replace(s, text=mask(s.text), calls=tuple(
+        (dataclasses.replace(c, arguments=mask_value(c.arguments)), mask(o)) for c, o in s.calls))
+        for s in request.steps)
     return dataclasses.replace(request, user_turn=mask(request.user_turn), steps=steps,
                                data=tuple(mask_item(d) for d in request.data))
 

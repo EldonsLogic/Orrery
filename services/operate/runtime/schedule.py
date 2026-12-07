@@ -26,6 +26,7 @@ from dataclasses import dataclass, replace
 from . import authority as A
 from .allowlist import resolve_allowlist
 from .model_call_fake import REF_TRUST, ModelCallRefused, content_hash
+from .redact import verify_redacted
 
 from privacy.market import MarketRefused, check_market
 from privacy.mask import mask
@@ -195,7 +196,9 @@ class _Meter:
 
 def _mask_blocks(request: dict) -> dict:
     """OPR-026: identifiers masked in the text of every inline block (reference blocks carry no text). A block whose
-    text changed is marked `pd` (masking never clears personal data) and its content hash, if any, recomputed."""
+    text changed is marked `pd` (masking never clears personal data) and its content hash, if any, recomputed. A
+    `pd_none` becomes `pd` unless the block passes `redact.verify_redacted` (a regex finds no name, so masking cannot
+    confirm it; model-call contract section 3)."""
     blocks = request.get("blocks")
     if not isinstance(blocks, list):
         return request
@@ -203,7 +206,7 @@ def _mask_blocks(request: dict) -> dict:
     for b in blocks:
         if isinstance(b, dict) and b.get("trust") not in REF_TRUST and isinstance(b.get("text"), str):
             text = mask(b["text"])
-            if text != b["text"]:
+            if text != b["text"] or ("pd_none" in (b.get("flags") or []) and not verify_redacted(b)):
                 flags = [f for f in (b.get("flags") or []) if f != "pd_none"]
                 b = dict(b, text=text, flags=flags + ([] if "pd" in flags else ["pd"]))
                 if "content_hash" in b:

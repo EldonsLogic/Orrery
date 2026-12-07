@@ -5,8 +5,8 @@ Source of truth is the generated Tool API definition (toolapi/generate.py `field
 roles is dropped (the union of the roles' hidden fields: the strictest reading). Salary, identity and bank fields
 are dropped for everyone (words that are ordinary outside HR, such as `deduction` or `visa`, only on HR
 entities), and a whole payroll or identity document is withheld. Keys the tool's output schema does not declare are
-dropped. Fail closed: an entity tool with no readable `field_access`, missing or malformed roles, or a
-definition with no `entity` key gives nothing.
+dropped. Fail closed: an entity tool with no readable `field_access`, missing or malformed roles, no caller role in
+the tool's `requires.roles`, or a definition with no `entity` key gives nothing.
 This is defence in depth: the Tool API's own field stripping (OPR-004) stays the enforcement point."""
 from __future__ import annotations
 
@@ -50,15 +50,17 @@ def field_class(name, schema=None, entity=None) -> str | None:
 def _hidden(tool_def: dict, role_ids) -> frozenset | None:
     fa = tool_def.get("field_access")
     by_role = fa.get("hidden_by_role") if isinstance(fa, dict) else None
+    req = tool_def.get("requires").get("roles") if isinstance(tool_def.get("requires"), dict) else None
     if not isinstance(by_role, dict) or not isinstance(role_ids, (list, tuple)) or not role_ids \
-            or not all(isinstance(r, str) and r for r in role_ids):
-        return None  # no roles, or a malformed one: nothing is shown
+            or not all(isinstance(r, str) and r for r in role_ids) or not isinstance(req, list) \
+            or not all(isinstance(r, str) for r in req) or not set(role_ids) & set(req):
+        return None  # no roles, a malformed one, or none the tool grants (`requires.roles`): nothing is shown
     out = set()
     for rid in role_ids:
         v = by_role.get(rid, [])
-        if not isinstance(v, list):
+        if not isinstance(v, list) or not all(isinstance(x, str) for x in v):
             return None
-        out.update(x for x in v if isinstance(x, str))
+        out.update(v)
     return frozenset(out)
 
 
@@ -96,13 +98,13 @@ def _keys_only(value, depth: int):
     if isinstance(value, dict):
         out = {}
         for k, v in value.items():
-            if not isinstance(k, str) or field_class(k) in P.KEYS_ONLY_EXCLUDED:
+            if not isinstance(k, str) or field_class(k) in P.EXCLUDED_BY_DEFAULT:
                 continue
             if k == "rows" and isinstance(v, list) and not all(isinstance(r, dict) for r in v):
                 raise ValueError("rows that are not objects")
             if k == "columns" and isinstance(v, list):
-                v = [c for c in v if not (isinstance(c, str) and field_class(c) in P.KEYS_ONLY_EXCLUDED)
-                     and not (isinstance(c, dict) and any(field_class(c.get(n)) in P.KEYS_ONLY_EXCLUDED
+                v = [c for c in v if not (isinstance(c, str) and field_class(c) in P.EXCLUDED_BY_DEFAULT)
+                     and not (isinstance(c, dict) and any(field_class(c.get(n)) in P.EXCLUDED_BY_DEFAULT
                                                           for n in ("id", "name", "fieldname", "label")
                                                           if isinstance(c.get(n), str)))]
             out[k] = _keys_only(v, depth + 1)
@@ -122,8 +124,8 @@ def filter_result(tool_def, role_ids, result):
         return dict(WITHHELD)
     entity = tool_def["entity"]
     if entity is None:
-        if tool_def.get("name") not in P.ENTITYLESS_TOOLS or _hidden({"field_access": {"hidden_by_role": {}}},
-                                                                      role_ids) is None:
+        if tool_def.get("name") not in P.ENTITYLESS_TOOLS or \
+                _hidden({**tool_def, "field_access": {"hidden_by_role": {}}}, role_ids) is None:
             return dict(WITHHELD)
         try:
             return _keys_only(result, 0)

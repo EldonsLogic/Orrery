@@ -244,3 +244,27 @@ def test_source_is_proven_only_after_a_completed_sign_in(m):
     assert code(lambda: m.svc.sign_in(Realm.CUSTOMER, "p-clerk", pw, None, tenant_id="t-zz",
                                       source="x")) != "IDN-060"
     assert m.factors._proven == {}
+
+
+class HeldOff(Exception):
+    """The owner never got a back-off slot (the Q-837 residual)."""
+
+
+@pytest.mark.xfail(strict=True, raises=HeldOff,
+                   reason="Q-837 open: back-off has one next-allowed time per account")
+def test_owner_on_an_unproven_source_is_not_held_off_by_a_paced_spray(m):
+    """Independent read of #582, residual of N1: one wrong password per back-off slot from rotating sources
+    keeps an owner on a new device or address out. Pinned so the fix chosen for Q-837 must flip it."""
+    m.svc.cfg = replace(FAST, backoff_free=3, backoff_cap=4)
+    fid, pw = enrolled(m)
+    for i in range(3):
+        assert code(lambda: sign_in(m, "bad", None, f"bot-{i}")) == "IDN-060"
+    for i in range(10):  # each time a slot opens the sprayer takes it first, then the owner tries
+        m.w.clock.advance(4)
+        assert code(lambda: sign_in(m, "bad", None, f"bot-r{i}")) == "IDN-060"  # took the slot
+        try:
+            sign_in(m, pw, m.code(fid), "owner-new-phone")
+            return
+        except IdentityError as e:
+            assert e.code == "IDN-061"
+    raise HeldOff("owner on an unproven source never got a slot")

@@ -258,7 +258,7 @@ Prefixes: GOV governance and workflow, LEG legal and company, SEC security, DAT 
 | WEB-012 | First-run onboarding screens | Web | G2 | WEB-004 | eldon | done |
 | WEB-013 | Mobile responsive layout and installable web app | Web | G3 | WEB-004 | eldon | done |
 | WEB-014 | Pricing page | Web | G3 | GTM-008,WEB-001 | eldon | todo |
-| WEB-015 | Bilingual help centre | Web | G3 | WEB-001 | eldon | doing |
+| WEB-015 | Bilingual help centre | Web | G3 | WEB-001 | eldon | done |
 | QA-001 | Eval framework and CI hook | Quality | G1 | GOV-006 | eldon | done |
 | QA-002 | Arabic eval set v0 (100 prompts: accounting terms, dialects, numbers) | Quality | G1 | QA-001 | eldon | done |
 | QA-003 | Model bake-off on the Arabic eval set | Quality | G1 | QA-002 | eldon | done |

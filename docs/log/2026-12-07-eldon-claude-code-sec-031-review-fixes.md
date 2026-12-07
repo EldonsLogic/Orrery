@@ -25,3 +25,6 @@ Unknown.
 
 ## Next step
 Partner re-review of #586; DSC-026 aligns the schema rehash rule string.
+
+## Advisor before done
+- Opus read-only check of 8dafe3ba: three must-fixes applied in the next commit: backup hold ends at tenant deletion (crypto-shred, data-retention section 8); legal-hold cite to data-retention section 5; section 12 "All three are C4". Should-fix applied: per-tenant service certificate issued under `S03`.

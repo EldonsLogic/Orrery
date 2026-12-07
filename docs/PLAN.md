@@ -596,7 +596,7 @@ Rows added after 2026-12-05 and folded under RULES 53 (nothing adds plan rows). 
 - BPL-047: folded into #469, the PR that carries its work
 - BPL-073: folded into OPR-008
 - BPL-074: folded into #529, the PR that carries its work
-- BPL-079: folded into #583, the PR that carries its work
+- BPL-079: folded into #583, the PR that carried its work (merged)
 - BPL-081: folded into #532, the PR that carries its work
 - CMP-054: folded into CMP-047 (real ports for `packpublish` and `packupgrade`; named in the #520 and #527 logs)
 - CMP-064: folded into #544, the PR that carries its work

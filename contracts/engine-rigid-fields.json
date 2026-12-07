@@ -1,0 +1,73 @@
+{
+  "version": "0.1.0",
+  "status": "UNVERIFIED",
+  "visibility": "internal",
+  "description": "Engine rigid-zone fields per engine record type (AGENTS.md principle 3, ADR-0079 item 5, contracts/blueprint-modules.md). These are the pinned engine's own valuation, costing, posting, tax and ledger fields. A Blueprint may not declare, override, rename, or set a default or options on any of them on an entity it binds through a module concept, on that entity's child_table rows, or through that entity's component parameters (validator BP-MOD-001). Internal only (ADR-0016): never shown to a customer. UNVERIFIED until a bench run on the pinned set confirms the names, in each module's component build: CRM BPL-056, projects BPL-057, marketing BPL-059; the manufacturing record types live in the manufacturing Blueprint PR (BPL-054, BPL-058). Billing selectors count as posting fields: Timesheet Detail is_billable and billing_hours, the Timesheet and Project customer and the Project sales_order pick what goes onto a sales invoice (erpnext/projects/doctype/timesheet/timesheet.py at the tag), and the Timesheet currency and company are ledger fields, and so are the Project, Task and Opportunity company, the Opportunity currency and conversion_rate and the Customer credit_limits and default_bank_account. Customer default_price_list, payment_terms and default_commission_rate are posting fields: they set prices, terms and commission on the documents the engine posts. All additions confirmed as fields in the pinned erpnext doctype JSON on 2026-12-05.",
+  "source": {
+    "engines": [
+      { "app": "erpnext", "tag": "v15.124.5", "commit": "e5cde8c4b9e3f7f567a92ca3e65fd411402b89ce", "url": "https://github.com/frappe/erpnext/tree/v15.124.5" },
+      { "app": "frappe", "tag": "v15.126.0", "commit": "53bae3ef2550ca96320f036f581446783cd11b72", "url": "https://github.com/frappe/frappe/tree/v15.126.0" }
+    ],
+    "pinnedSet": "docs/architecture/engine-version-policy.md section 1",
+    "method": "Each record type's <doctype>.json read through the GitHub contents API at the tag; fields chosen by hand from the Currency, Account, Cost Center, tax, warehouse and costing-method fields.",
+    "accessed": "2026-11-27"
+  },
+  "categories": ["valuation", "costing", "posting", "tax", "ledger"],
+  "concepts": {
+    "crm.lead": ["Lead"],
+    "crm.opportunity": ["Opportunity"],
+    "crm.customer": ["Customer"],
+    "crm.contact": ["Contact"],
+    "crm.activity": ["CRM Note", "Event", "ToDo", "Communication"],
+    "crm.campaign": ["Campaign"],
+    "projects.project": ["Project"],
+    "projects.task": ["Task"],
+    "projects.timesheet": ["Timesheet"],
+    "projects.activity_type": ["Activity Type"],
+    "marketing.campaign": ["Campaign"],
+    "marketing.email_campaign": ["Email Campaign"],
+    "marketing.messaging_campaign": []
+  },
+  "recordTypes": {
+    "Lead": { "fields": {} },
+    "Opportunity": { "fields": { "ledger": ["currency", "conversion_rate", "company"] }, "rows": { "Opportunity Item": {} } },
+    "Customer": {
+      "fields": {
+        "tax": ["tax_category", "tax_withholding_category"],
+        "posting": ["default_price_list", "payment_terms", "default_commission_rate"],
+        "ledger": ["accounts", "default_currency", "is_internal_customer", "represents_company", "credit_limits", "default_bank_account"]
+      },
+      "rows": { "Party Account": { "ledger": ["account", "advance_account"] } }
+    },
+    "Contact": { "app": "frappe", "fields": {} },
+    "CRM Note": { "fields": {} },
+    "Event": { "app": "frappe", "fields": {} },
+    "ToDo": { "app": "frappe", "fields": {} },
+    "Communication": { "app": "frappe", "fields": {} },
+    "Campaign": { "fields": {}, "rows": { "Campaign Email Schedule": {} } },
+    "Email Campaign": { "fields": {} },
+    "Project": {
+      "fields": {
+        "costing": ["estimated_costing", "total_costing_amount", "total_purchase_cost", "total_sales_amount", "total_billable_amount", "total_billed_amount", "total_consumed_material_cost", "gross_margin", "per_gross_margin"],
+        "posting": ["customer", "sales_order"],
+        "ledger": ["cost_center", "company"]
+      }
+    },
+    "Task": { "fields": { "costing": ["total_costing_amount", "total_billing_amount"], "ledger": ["company"] } },
+    "Timesheet": {
+      "fields": {
+        "costing": ["total_costing_amount", "total_billable_amount", "total_billed_amount", "base_total_costing_amount", "base_total_billable_amount", "base_total_billed_amount", "per_billed", "exchange_rate"],
+        "posting": ["sales_invoice", "customer"],
+        "ledger": ["currency", "company"]
+      },
+      "rows": {
+        "Timesheet Detail": {
+          "costing": ["billing_rate", "billing_amount", "costing_rate", "costing_amount", "base_billing_rate", "base_billing_amount", "base_costing_rate", "base_costing_amount"],
+          "posting": ["sales_invoice", "is_billable", "billing_hours"]
+        }
+      }
+    },
+    "Activity Type": { "fields": { "costing": ["costing_rate", "billing_rate"] } }
+  },
+  "notInRecords": "Engine settings that are not fields of a bound record (for example the manufacturing settings' backflush basis) have no Blueprint key at all; the modules schema offers none (contracts/tests/test_blueprint_modules.py)."
+}

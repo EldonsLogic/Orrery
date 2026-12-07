@@ -21,7 +21,7 @@ Plan ID: PLT-003. Internal document: it names the engine (ADR-0016). `CE/` means
    - **(P)** it runs in the target site's own context: the engine's current site (`frappe.local.site`) equals the exact target name, never a default or fallback site. That name contains no `:` (ADR-0099 2.3);
    - our app is installed on the site;
    - **(P)** every serving unit of the bench reports one immutable `@sha256:` image digest and one commit for each local app, and both equal the bench's expected pair (Decision 2), extending the image pin rule (`engine-version-policy.md:29`) to running code. Units agreeing on any other pair fail:
-     - the units are those the platform's deployment record lists for the bench (each web, adapter and shared-worker container), never those that report. A listed unit that does not report, or an unknown or empty list, fails;
+     - the units are those the platform's deployment record lists for the bench (each web, adapter and shared-worker container, and any other container that runs engine or app code in a site's context; whether the scheduler process runs the overridden code is UNVERIFIED), never those that report. A listed unit that does not report, or an unknown or empty list, fails;
      - a local app is one that tracks repo HEAD (`change_engine` today, `engine-version-policy.md:29`). The rule applies whether or not the image bakes the app in, so it does not depend on the production layout (D18);
      - the commit must identify the code the unit's processes run for the site: for a long-lived process, the code it loaded, not what is on disk now. A unit that cannot show this (no commit stamp, uncommitted changes, a process not restarted after an update) reports none. A missing, unpinned or mismatched digest or commit fails. The check's own process is held to the same rule;
    - every hook in that pair's required set (Decision 2) resolves to its expected target, as below.
@@ -68,7 +68,7 @@ Plan ID: PLT-003. Internal document: it names the engine (ADR-0016). `CE/` means
    - **Where the bench's expected pair, the required sets, the list of serving units and their reports are recorded, who owns that record, and who reviews a move of the pair** (proposed: the pin change authority, `engine-version-policy.md:32`). Decision 2 fixes only which changes may write the pair and the sets.
    - **The queue-closing mechanism**, within Decision 4.
    - **Re-admission after a restore** belongs to DAT-004 (ADR-0099 3.6).
-   - **ERP-048.** It is not on main. In open PR #577 (`docs/PLAN.md:625` at head `2bbf554d`) it owns:
+   - **ERP-048.** It is not on main. In open PR #577 (`docs/PLAN.md`, ERP-048 row) it owns:
      - the check for non-tenant sites on a tenant bench;
      - the re-check after a change to a site's installed apps or to the bench's app set;
      - re-admission after any engine or app upgrade (partner decision 2026-12-07).

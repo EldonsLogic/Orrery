@@ -435,3 +435,43 @@ def test_r1_credentials_dropped_by_filter_result_and_ordinary_names_kept():
     assert set(out) == set(PLAIN), out
     metric = {"name": "report.run", "entity": None, "requires": {"roles": ["owner"]}}
     assert set(filter_result(metric, ("owner",), {k: "v" for k in names})) == set(PLAIN)
+
+
+@pytest.mark.parametrize("text, expected", [
+    ("+966551234567 12,500.00 SAR", "[pd:phone] 12,500.00 SAR"),
+    ("+966551234567\t12,500.00", "[pd:phone]\t12,500.00"),
+    ("0551234567 1,250,000.00", "[pd:number] 1,250,000.00"),
+    ("2345678901 12,500", "[pd:number] 12,500"),
+    ("2345678901 ١٢٬٥٠٠", "[pd:number] ١٢٬٥٠٠"),
+    ("0551234567,0559876543", "[pd:number],[pd:number]"),
+])
+def test_an_amount_after_an_identifier_is_not_cut(text, expected):
+    """Fix-check round 2 follow-up: a run never ends just before a `,ddd` group, so the amount keeps its digits."""
+    assert mask(text) == expected
+
+
+@pytest.mark.parametrize("text", ["1012 345 678,000", "1012345 678,000", "١٠١٢٣٤٥ ٦٧٨٬٠٠٠", "+966 551 234 567,123",
+                                  "055 123 45 67,500", "784-1990-1234567-1,000", "MOB-2010-123456 7890",
+                                  "TEL-2010-123456 78"])
+def test_the_amount_rule_never_shows_an_identifier_digit(text):
+    """Review of the amount rule: the cut is made only after a space or tab and only when the masked part still
+    holds a whole identifier, so no digit of a grouped ID or phone before `,ddd` is shown; a series followed by a
+    short spaced tail is not a series."""
+    out = mask(text)
+    digits = [c for c in out.split("[pd:")[0] + out.rsplit("]", 1)[-1].replace("٬", ",").split(",")[0] if c.isdigit()]
+    assert "[pd:" in out and not digits, out
+
+
+@pytest.mark.parametrize("text", ["INV-2026-00001 500", "HR-EXP-2026-00001 25 SAR", "SO-2026-00042 12 units",
+                                  "SINV-2026-00001 450.00", "INV-2026-00012 12,500.00"])
+def test_a_zero_padded_series_and_the_figure_after_it_are_kept(text):
+    assert mask(text) == text
+
+
+@pytest.mark.parametrize("text", ["MOB-2010-123456 7890", "MOB-2010-123456 7890", "TEL-2010-123456 78"])
+def test_a_year_shaped_phone_with_a_spaced_tail_is_masked(text):
+    assert "[pd:" in mask(text) and "7890" not in mask(text) and "123456" not in mask(text)
+
+
+def test_an_amount_after_a_no_break_space_keeps_its_digits():
+    assert mask("1012345678 12,500") == "[pd:number] 12,500"

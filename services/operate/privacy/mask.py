@@ -32,11 +32,11 @@ _IBAN = re.compile(r"\b[A-Za-z]{2}\d{2}(?: ?[A-Za-z0-9]){11,30}\b")
 _PHONE = re.compile(r"\+ ?\d(?:[ \t\-()./ ‐-―]{0,2}\d){6,15}(?!\d)")
 # Punctuation is a boundary: `.` or `٫` joins digits only as a decimal point with 1 to 3 digits after the run; a comma
 # never does (no thousands-grouped amount has 8 digits in a row); a run of 8+ digits after a point is masked
-_LOCAL_PHONE = re.compile(r"(?<!\d)0\d{1,2}(?:[ .\-/]?\d){7,8}(?!\d|[.٫]\d{1,3}(?!\d))")
+_LOCAL_PHONE = re.compile(r"(?<!\d)0[1-9]\d?(?:[ .\-/]?\d){7,8}(?!\d|[.٫]\d{1,3}(?!\d))")
 _NUMBER = re.compile(rf"(?<!\d)\d(?:{_SEP}{{0,2}}\d){{7,}}(?!\d|[.٫]\d{{1,3}}(?!\d))")
 _DOC_PREFIX = re.compile(r"(?<![A-Za-z])([A-Z]{2,4})-?\Z")
 _SERIES = re.compile(r"(?<![\w\-])[A-Z]{2,5}(?:-[A-Z]{2,5}){0,2}-\Z")  # engine naming series: `HR-EXP-2026-00001`
-_SERIES_NO = re.compile(r"(?:19|20)\d{2}-\d{1,6}(?!\d|-\d)")  # not `TEL-2010-1234-5678`
+_SERIES_NO = re.compile(rf"(?:19|20)\d{{2}}-(?:0\d{{0,5}}|[1-9]\d{{0,5}}(?!(?:{_SEP}|/){{1,2}}\d))(?!\d|-\d)")  # engine serials are zero-padded; `MOB-2010-123456 7890` is a phone
 # what runtime/untrusted.py (discovery sanitise.strip_controls) removes besides Cf and Cc
 _INVISIBLE = frozenset({0x034F, 0x115F, 0x1160, 0x17B4, 0x17B5, 0x3164, 0xFFA0, *range(0x180B, 0x1810),
                         *range(0xFE00, 0xFE10), *range(0xE0100, 0xE01F0), *range(0xFFF0, 0xFFF9),
@@ -64,6 +64,20 @@ def _iban_ok(s: str) -> bool:
     return int(n) % 97 == 1
 
 
+_GROUP_AFTER = re.compile(r"[,٬]\d{3}(?!\d)")  # a thousands group: what follows is an amount
+_SHORT_TAIL = re.compile(r"[^\S\r\n]+\d{1,3}\Z")  # after a space, tab or no-break space only
+
+
+def _end(folded, m, keep_digits: int = 10) -> int:
+    """`m`'s end, less a short last group (1 to 3 digits after a space, tab or no-break space) when a `,ddd` group follows it: that
+    group is the start of an amount (`2345678901 12,500.00`), so the amount keeps its digits. The cut is made only
+    when what stays masked still holds `keep_digits` digits; otherwise the whole span is masked (fails closed)."""
+    tail = _SHORT_TAIL.search(m.group(0)) if _GROUP_AFTER.match(folded, m.end()) else None
+    if not tail or sum(c.isdigit() for c in m.group(0)[:tail.start()]) < keep_digits:
+        return m.end()
+    return m.start() + tail.start()
+
+
 def mask(text) -> str:
     """`text` with every identifier shape replaced. Overlaps: the earliest span wins, then the longest."""
     if not isinstance(text, str):
@@ -83,8 +97,8 @@ def mask(text) -> str:
             start -= 1
         spans.append((start, -m.end(), "email"))
     spans += [(m.start(), -m.end(), "iban") for m in _IBAN.finditer(folded) if _iban_ok(m.group(0))]
-    spans += [(m.start(), -m.end(), "phone") for m in _PHONE.finditer(folded)]
-    spans += [(m.start(), -m.end(), "phone") for m in _LOCAL_PHONE.finditer(folded)]
+    spans += [(m.start(), -_end(folded, m, 12), "phone") for m in _PHONE.finditer(folded)]
+    spans += [(m.start(), -_end(folded, m), "phone") for m in _LOCAL_PHONE.finditer(folded)]
     at = 0  # a document number keeps its digits: a naming series `PRE-YYYY-n` (what follows it is checked on its
     while m := _NUMBER.search(folded, at):  # own), or a reviewed prefix and at most 9 digits
         at, sn = m.end(), _SERIES_NO.match(folded, m.start())
@@ -92,8 +106,9 @@ def mask(text) -> str:
             at = sn.end()
             continue
         p = _DOC_PREFIX.search(folded, max(0, m.start() - 5), m.start())
+        end = _end(folded, m)
         if not (p and p.group(1) in P.DOC_PREFIXES and sum(c.isdigit() for c in m.group()) <= 9):
-            spans.append((m.start(), -m.end(), "number"))
+            spans.append((m.start(), -end, "number"))
     out, pos = [], 0
     for start, neg_end, kind in sorted(spans):
         if keep[start] < pos:  # starts inside the previous span: extend that mask over the rest, never skip it

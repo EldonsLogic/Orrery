@@ -42,7 +42,7 @@ Agreement basis (RULES 48): partner's written agreement on PR #392, 2026-12-03 (
 | CMP-056 (new) | partner | - | G3, CMP-025,CMP-013 (zakat period, from CMP-025) | SA release |
 | CMP-057 (new) | partner | - | G3, CMP-015 (Saudi and UAE payroll files, from CMP-015) | SA, AE release |
 | CMP-058 (new) | partner | - | G3, CMP-048,CMP-057 (Saudi and UAE payroll module, from CMP-048) | SA, AE release |
-| PLT-044 (new) | partner | - | G3, PLT-010,CMP-055 (Saudi routing rules, from PLT-010) | SA release |
+| PLT-055 (new) | partner | - | G3, PLT-010,CMP-055 (Saudi routing rules, from PLT-010) | SA release |
 | INF-001 | partner | G1, LEG-003,CMP-019 | unchanged; CMP-019 is now the Egypt and Qatar review | gate row |
 
 Exit evidence: G1-2 and G1-5 (GATES.md and the criteria JSON) point the ZATCA sandbox and the ZATCA vendor-certification answer at SA-release-1 and SA-release-2; G3-4 already reads per sold market and is unchanged.
@@ -64,11 +64,11 @@ check_docs, check_repo_hygiene, check_plan_independence, scan_secrets PASS; scri
 Unknown.
 
 ## Next step
-Partner reviews (Tier 3, line by line); CMP-020's dependency on CMP-008 and CMP-033's market status need the partner's written answer; GOV-088 stays `doing` after merge and closes only once both are answered. The partner is also asked to confirm in writing that they own the new rows CMP-056, CMP-057, CMP-058 and PLT-044.
+Partner reviews (Tier 3, line by line); CMP-020's dependency on CMP-008 and CMP-033's market status need the partner's written answer; GOV-088 stays `doing` after merge and closes only once both are answered. The partner is also asked to confirm in writing that they own the new rows CMP-056, CMP-057, CMP-058 and PLT-055.
 
 ## Review fixes (independent Opus review, 3 Medium, 3 Low)
 - M1: the `Market release:` tag must end the Item and name whole codes (anchored regex); tests added.
 - M2: an `excluded_markets` entry without an ADR reference is ignored (its rows keep blocking) and reported; tests added.
 - M3: GOV-088 stays `doing` after merge until the partner answers on CMP-020 and CMP-033 (Next step updated).
-- L1: GATES.md step 1 names the market-release exception. L2: release evidence names its plan rows. L3: ownership of CMP-056, CMP-057, CMP-058 and PLT-044 is asked of the partner on the PR.
+- L1: GATES.md step 1 names the market-release exception. L2: release evidence names its plan rows. L3: ownership of CMP-056, CMP-057, CMP-058 and PLT-055 is asked of the partner on the PR.
 - scripts/tests 167 passed; check_docs, check_repo_hygiene, check_plan_independence PASS.

@@ -203,8 +203,8 @@ Prefixes: GOV governance and workflow, LEG legal and company, SEC security, DAT 
 | PLT-007 | Usage metering for AI actions, storage, users | Platform | G2 | PLT-006,BPL-011 | eldon | todo |
 | PLT-008 | Billing and payments for our subscriptions | Platform | G3 | PLT-007,LEG-010 | eldon | todo |
 | PLT-009 | AI model gateway: routing, budgets, caching, logs | Platform | G2 | QA-003 | partner | done |
-| PLT-010 | Gateway regional routing and provider fallback for Egypt and Qatar, under the CMP-019 review (the Saudi routing rules moved to PLT-044, GOV-088) | Platform | G3 | PLT-009,CMP-019 | partner | todo |
-| PLT-044 | Gateway regional routing rules for Saudi Arabia under the CMP-055 review (split from PLT-010, GOV-088); Market release: SA. | Platform | G3 | PLT-010,CMP-055 | partner | todo |
+| PLT-010 | Gateway regional routing and provider fallback for Egypt and Qatar, under the CMP-019 review (the Saudi routing rules moved to PLT-055, GOV-088) | Platform | G3 | PLT-009,CMP-019 | partner | todo |
+| PLT-055 | Gateway regional routing rules for Saudi Arabia under the CMP-055 review (split from PLT-010, GOV-088); Market release: SA. | Platform | G3 | PLT-010,CMP-055 | partner | todo |
 | PLT-011 | Per-tenant AI cost attribution and caps: regional durable BudgetStore behind the PLT-009 port, per agent and per grant attribution | Platform | G2 | PLT-009,PLT-025 | partner | todo |
 | PLT-012 | Internal team console | Platform | G2 | PLT-005 | eldon | done |
 | PLT-013 | Human review queue (team_reviewed gate) | Platform | G2 | PLT-012 | eldon | done |

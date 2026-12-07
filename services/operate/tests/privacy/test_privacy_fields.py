@@ -1,0 +1,132 @@
+"""OPR-026: field-level permissions and excluded documents on tool results before AI context or search."""
+import copy
+import json
+from pathlib import Path
+
+import pytest
+
+from privacy.fields import WITHHELD, entity_class, field_class, filter_result
+from privacy.gate import PrivacyModelPort
+from runtime import (AgentLoop, Caller, Limits, MemoryTraceStore, ModelReply, SequentialIds, TickClock, ToolCall,
+                     ToolResponse, Usage, resolve_allowlist)
+from toolapi import generate_tool_api
+
+FIXTURE = Path(__file__).resolve().parents[3] / "blueprint/fixtures/trading-distribution.blueprint.json"
+ROW = {"type": "object", "additionalProperties": False, "properties": {
+    "id": {"type": "string"}, "employee_name": {"type": "string"}, "department": {"type": "string"},
+    "mobile": {"type": "string"}, "basic_salary": {"type": "number"}, "iqama_number": {"type": "string"},
+    "bank_account_no": {"type": "string"}, "private_note": {"type": "string"}}}
+EMPLOYEE_GET = {"name": "employee.get", "entity": "employee", "output_schema": ROW, "risk_class": "R0",
+                "agent_creatable": True, "requires": {"roles": ["hr", "manager"]}, "description": "employee",
+                "input_schema": {"type": "object"},
+                "field_access": {"hidden_by_role": {"hr": ["private_note"], "manager": ["department", "private_note"]},
+                                 "read_only_by_role": {}}}
+EMPLOYEE_LIST = {**EMPLOYEE_GET, "name": "employee.list", "output_schema": {"type": "object", "properties": {
+    "rows": {"type": "array", "items": ROW}, "next_cursor": {"type": "string"}}}}
+RECORD = {"id": "EMP-7", "employee_name": "Sara", "department": "Sales", "mobile": "+966551234567",
+          "basic_salary": 18500, "iqama_number": "2345678901", "bank_account_no": "SA0380000000608010167519",
+          "private_note": "CANARY-NOTE", "undeclared": "CANARY-EXTRA"}
+
+
+def test_salary_identity_bank_hidden_and_undeclared_fields_dropped():
+    assert filter_result(EMPLOYEE_GET, ("hr",), RECORD) == {"id": "EMP-7", "employee_name": "Sara",
+                                                           "department": "Sales", "mobile": "+966551234567"}
+
+
+def test_hidden_by_any_caller_role_is_dropped():
+    out = filter_result(EMPLOYEE_GET, ("hr", "manager"), RECORD)
+    assert "department" not in out and out["employee_name"] == "Sara"
+
+
+def test_list_rows_filtered_and_bad_rows_left_out():
+    out = filter_result(EMPLOYEE_LIST, ("hr",), {"rows": [RECORD, "junk", RECORD], "next_cursor": "c2"})
+    assert out["next_cursor"] == "c2" and len(out["rows"]) == 2
+    assert all("basic_salary" not in r and "private_note" not in r for r in out["rows"])
+
+
+@pytest.mark.parametrize("entity", ["salary_slip", "salary_structure", "payroll_entry", "payslip", "employee_document",
+                                    "passport", "iqama_record", "wps_file", "SalarySlip"])
+def test_payroll_and_identity_documents_withheld(entity):
+    assert entity_class(entity) is not None
+    assert filter_result({**EMPLOYEE_GET, "entity": entity}, ("hr",), RECORD) == WITHHELD
+
+
+@pytest.mark.parametrize("tool", [None, "x", {**EMPLOYEE_GET, "field_access": None},
+                                  {**EMPLOYEE_GET, "field_access": {"hidden_by_role": {"hr": "private_note"}}},
+                                  {**EMPLOYEE_GET, "entity": 7}, {**EMPLOYEE_GET, "output_schema": None}])
+def test_fail_closed_on_malformed_definitions(tool):
+    assert filter_result(tool, ("hr",), RECORD) == WITHHELD
+
+
+def test_role_ids_as_a_string_is_refused():
+    assert filter_result(EMPLOYEE_GET, "hr", RECORD) == WITHHELD
+
+
+def test_platform_tool_without_entity_passes_through():
+    assert filter_result({"name": "metric.query"}, ("owner",), {"value": "10.00"}) == {"value": "10.00"}
+
+
+@pytest.mark.parametrize("name, cls", [("basic_salary", "salary"), ("housingAllowance", "salary"),
+                                       ("net_pay", "salary"), ("national_id", "identity_document"),
+                                       ("passport_no", "identity_document"), ("date_of_birth", "identity_document"),
+                                       ("iban", "bank_details"), ("customer_name", None), ("date_of_joining", None)])
+def test_field_classes(name, cls):
+    assert field_class(name) == cls
+
+
+def test_generated_tool_api_field_access_is_honoured():
+    bp = json.loads(FIXTURE.read_text())
+    for r in bp["roles"]:
+        for p in r["permissions"]:
+            if r["id"] == "sales_rep" and p["entity"] == "customer":
+                p["hiddenFields"] = ["payment_terms_days"]
+    tool = next(t for t in generate_tool_api(bp).tools if t["name"] == "customer.get")
+    rec = {"id": "C-1", "customer_name": "Acme", "payment_terms_days": 30}
+    assert "payment_terms_days" not in filter_result(tool, ("sales_rep",), rec)
+    assert filter_result(tool, ("owner",), copy.deepcopy(rec))["payment_terms_days"] == 30
+
+
+class Script:
+    model_id, prompt_version = "fake-model", "p1"
+
+    def __init__(self, *replies):
+        self.replies, self.requests = list(replies), []
+
+    def complete(self, request):
+        self.requests.append(request)
+        return self.replies.pop(0)
+
+
+class Tools:
+    def call(self, req):
+        return ToolResponse("ok", dict(RECORD), audit_id="aud_1")
+
+
+def _reply(text="", calls=()):
+    return ModelReply(text, tuple(ToolCall(f"c{i}", n, a) for i, (n, a) in enumerate(calls)),
+                      Usage(10, 5, 0, 1, "fake-model", "mid"))
+
+
+def _run(market):
+    model = Script(_reply("", [("employee.get", {"id": "EMP-7"})]), _reply("done"))
+    loop = AgentLoop(model=PrivacyModelPort(model, market), tools=Tools(),
+                     allow=resolve_allowlist([EMPLOYEE_GET], ("hr",)), limits=Limits(), clock=TickClock(),
+                     ids=SequentialIds(), traces=MemoryTraceStore())
+    res = loop.run(caller=Caller("t_acme", "u_1", ("hr",), "s1"), run_id="run_1",
+                   user_text="email me at me@example.com", instructions="SYS")
+    return model, res
+
+
+def test_canary_values_never_reach_the_model():
+    model, res = _run("SA")
+    assert res.status == "completed" and len(model.requests) == 2
+    blob = repr(model.requests)
+    for planted in ("18500", "2345678901", "SA0380000000608010167519", "CANARY-NOTE", "CANARY-EXTRA",
+                    "966551234567", "me@example.com"):
+        assert planted not in blob
+    assert "Sara" in blob and "pd" in model.requests[1].data[0].flags
+
+
+def test_canary_egypt_run_makes_no_model_call():
+    model, res = _run("EG")
+    assert model.requests == [] and res.status == "failed"

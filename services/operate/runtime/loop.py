@@ -15,6 +15,8 @@ from .errors import firewall_exception, map_tool_error
 from .models import (Caller, Limits, ModelReply, ModelRequest, RunEvent, RunResult, Span, Step, TaintState, ToolCall,
                      ToolRequest, Usage)
 from .ports import BudgetStop, CancelToken, Clock, EventSink, Ids, ModelPort, ToolPort, TraceStore
+from privacy.fields import filter_result
+
 from .untrusted import args_hash, canonical, redact_args, sha, wrap_data
 
 log = logging.getLogger("agent_runtime")
@@ -307,7 +309,8 @@ class AgentLoop:
                 self._stop = _Stop("failed", "error", "internal_error")
                 yield RunEvent("tool_end", {"call_id": cid, "status": "error", "code": "internal_error"})
                 return "error: internal_error", None, None
-            item = wrap_data(self.ids.new_id("data"), f"tool:{name}", resp.result, self.lim.max_result_chars)
+            shown = filter_result(self.allow.defs.get(name), self.c.role_ids, resp.result)  # OPR-026 fields
+            item = wrap_data(self.ids.new_id("data"), f"tool:{name}", shown, self.lim.max_result_chars)
             self._taint(f"tool:{name}")  # every tool result is L3 until a deterministic-class rule exists (Q-231)
             if "instruction_like" in item.flags:
                 self._event("agent.output_flagged", {"reason_code": "instruction_like"})

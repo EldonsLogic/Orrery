@@ -460,3 +460,18 @@ def test_the_amount_rule_never_shows_an_identifier_digit(text):
     out = mask(text)
     digits = [c for c in out.split("[pd:")[0] + out.rsplit("]", 1)[-1].replace("٬", ",").split(",")[0] if c.isdigit()]
     assert "[pd:" in out and not digits, out
+
+
+@pytest.mark.parametrize("text", ["INV-2026-00001 500", "HR-EXP-2026-00001 25 SAR", "SO-2026-00042 12 units",
+                                  "SINV-2026-00001 450.00", "INV-2026-00012 12,500.00"])
+def test_a_zero_padded_series_and_the_figure_after_it_are_kept(text):
+    assert mask(text) == text
+
+
+@pytest.mark.parametrize("text", ["MOB-2010-123456 7890", "MOB-2010-123456 7890", "TEL-2010-123456 78"])
+def test_a_year_shaped_phone_with_a_spaced_tail_is_masked(text):
+    assert "[pd:" in mask(text) and "7890" not in mask(text) and "123456" not in mask(text)
+
+
+def test_an_amount_after_a_no_break_space_keeps_its_digits():
+    assert mask("1012345678 12,500") == "[pd:number] 12,500"

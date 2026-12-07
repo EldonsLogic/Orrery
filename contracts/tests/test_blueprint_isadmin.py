@@ -95,10 +95,11 @@ def test_opr_023_waits_for_the_scope_guard_once_both_rows_exist():
         assert "OPR-030" in [x.strip() for x in rows["OPR-023"].split("|")[-4].split(",")]
 
 
-def test_guard_row_depends_on_the_approval_wording_row():
+def test_guard_row_depends_on_the_approval_screen_row():
+    """BPL-082 (approval wording) is folded into OPR-030 (partner decision 2026-12-07): the screen row stays a Depends."""
     row = next(l for l in (C.parent / "docs" / "PLAN.md").read_text(encoding="utf-8").splitlines() if l.startswith("| OPR-030 "))
     deps = row.split("|")[-4].strip().split(",")
-    assert "BPL-082" in deps and "BPL-081" in deps
+    assert "WEB-027" in deps and "BPL-081" in deps
 
 
 def test_guard_row_in_plan():
@@ -133,11 +134,11 @@ def test_adr_no_longer_says_old_admins_gain_the_power_without_consent():
 
 def test_owner_approval_view_names_the_purge_override_and_gated_reveal():
     """Sam M2: ADR-0091 items 3 and 11. The approval view describes the override and that reveal is step-up gated."""
-    row = _row("BPL-082").lower()
+    row = _row("OPR-030").lower()  # BPL-082 folded into OPR-030 with its full terms (partner decision 2026-12-07)
     assert "purge" in row and "override" in row and "deletion cap" in row
     assert "reveal" in row and "step-up" in row and "action-bound" in row
     assert "arabic and english" in row
-    assert "ADR-0091" in _row("BPL-082")
+    assert "ADR-0091" in _row("OPR-030")
 
 
 def test_guard_row_carries_the_adr_0095_scope_denial_and_per_role_approval_tests():

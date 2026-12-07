@@ -18,7 +18,7 @@ BPL-079 closes the ADR-0075 known limit using option "refuse the incremental clo
 
 ## Tasks and results
 - Implementation (this session): 2725 tests in services/blueprint/tests passed, run locally with Python 3.12.
-- Advisor (Opus, read-only): see the Advisor line below.
+- Advisor (Opus, read-only): no defects. It proved that every new cycle has a Link the gate flags or lies wholly among added entities. A 650-case random check found no false or missed refusals, and skipping the gate on the inverse is correct. Known exception: when the base already has a cycle, a later incremental change still compiles while its rebuild refuses. This is deliberate and covered by a test. The error pointers can differ (the incremental compile flags every new Link on the cycle), but both compiles refuse.
 
 ## Decisions
 - The row allowed either fix. This session chose to refuse the incremental close. The alternative, making the no-base rebuild succeed without the feature, would send a split to an adapter that cannot plan, compensate or restore it (ADR-0075).

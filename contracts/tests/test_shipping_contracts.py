@@ -320,10 +320,27 @@ def test_a_matched_remittance_keeps_its_content_hash():
 
 def test_webhook_triggered_lookups_are_bounded():
     """#510 line-by-line round 4, item 1: a flood of forged webhooks cannot multiply lookups or starve polling."""
-    assert "At most one webhook-triggered lookup is pending per shipment" in DOC
-    assert "at most one webhook-triggered lookup is pending per shipment" in " ".join(SCHEMA["x-validator-rules"])
-    assert "At most one webhook-triggered lookup is pending per shipment" in ADR
+    rules = " ".join(SCHEMA["x-validator-rules"])
+    pending = "is pending from when it is queued until its result is stored, or it fails or times out"
+    one_more = "marks the shipment, and exactly one more lookup runs after the pending one ends (at most one pending and one queued per shipment)"
+    for text in (DOC, rules, ADR):
+        assert pending in text
+        assert one_more in text
+        assert "lookup the budget cannot serve waits, it is not dropped" in text
+    assert "it never stays pending without end" in DOC and "it never stays pending without end" in rules
     assert "never on the budget for create, cancel and scheduled polling" in DOC
+    poll = "connection also runs the scheduled poll, and that poll picks up any change a suppressed trigger missed"
+    assert poll in DOC and poll in rules
+    assert "marks the shipment for exactly one more lookup after it ends" in DOC
+
+
+def test_a_push_connection_must_also_poll():
+    """#510 fix-check M1: a push_shared_secret connection without pollIntervalMinutes is refused."""
+    cap = load(FIX / "shipping-capability-bosta-sandbox.json")
+    assert cap["webhook"]["mode"] == "push_shared_secret" and not list(V.iter_errors(cap))
+    hook = {k: v for k, v in cap["webhook"].items() if k != "pollIntervalMinutes"}
+    errs = list(V.iter_errors({**cap, "webhook": hook}))
+    assert any(e.validator == "required" and "pollIntervalMinutes" in e.message for e in leaves(errs))
 
 
 def test_a_terminal_shipment_cannot_be_cancelled():

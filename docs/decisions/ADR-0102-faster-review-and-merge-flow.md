@@ -3,7 +3,7 @@
 Status: Proposed
 Owner: eldon
 Approved by: pending (needs the partner's approving review on the PR that adds this ADR; Tier 3 because it changes approval rules)
-Origin: joint proposal from both founders' agent councils, 2026-12-07 (Eldon's coordinator and the partner's council). Revised the same day after the partner's review of PR #599 (ten points: branch protection first, the merge-main rule, a narrower low-risk tier, one severity map, explicit done flips, reversible-only decision defaults, a Discovered list, automated fix-checks, one WIP number, a reviewer fallback). Revised again after the partner's round-2 review (the settlement round under ADR-0035): item 0 now rests on native code-owner review by path, with a separate "Minimal protection now" step; the automated review counts only from a trusted poster; PLAN.md conflict fixes, the Discovered list, the reversible mark and the `Closes:` check are tightened; "different model family" is defined.
+Origin: joint proposal from both founders' agent councils, 2026-12-07 (Eldon's coordinator and the partner's council). Revised the same day after the partner's review of PR #599 (ten points: branch protection first, the merge-main rule, a narrower low-risk tier, one severity map, explicit done flips, reversible-only decision defaults, a Discovered list, automated fix-checks, one WIP number, a reviewer fallback). Revised again after the partner's round-2 review (the settlement round under ADR-0035): item 0 now rests on native code-owner review by path, with a separate "Minimal protection now" step; the automated review counts only from a trusted poster; PLAN.md conflict fixes, the Discovered list, the reversible mark and the `Closes:` check are tightened; "different model family" carries the partner's wording, pending Eldon.
 
 ## Context
 Review and merge, not writing code, now limit progress. Counts below are the coordinator's on 2026-12-07, not measured by a script:
@@ -22,7 +22,7 @@ The quality bar must not drop: Tier 3 keeps founder line-by-line review, and sec
 Item 0 is a precondition; items 1 to 13 are the changes. Each has the rule, why, and how it is checked.
 
 ### Minimal protection now (separate from the rest of this ADR)
-This step does not wait for acceptance of this ADR. It re-applies the protection ADR-0021 (Accepted) already decided and that the GitHub API showed missing on 2026-12-07. It changes no review rule and does not block Tier 1.
+This step does not wait for acceptance of this ADR. It re-applies the protection ADR-0021 (Accepted) already decided and that the GitHub API showed missing on 2026-12-07, with one addition: `licence-scan`, which ADR-0021's list predates. It changes no review rule and does not block Tier 1.
 - Block force-pushes and deletion of `main`.
 - Require only CI checks that run on every PR. A required check that a path filter skips stays "Pending" and blocks the merge ("checks associated with that workflow will remain in a "Pending" state", https://docs.github.com/en/actions/writing-workflows/workflow-syntax-for-github-actions, accessed 2026-12-07). So `python-tests` (tests.yml, skipped on md-only PRs), `web`, `dependency-audit` and `real-bench-tests` must not be required.
   - Qualifying checks today (all ran on this md-only PR): `docs-gate`, `secret-scan`, `repo-hygiene`, `pr-log-gate` (ci.yml) and `licence-scan` (licences.yml).
@@ -48,16 +48,16 @@ This step does not wait for acceptance of this ADR. It re-applies the protection
      - `.github/CODEOWNERS` lists both founders only on Tier 2 and Tier 3 paths. Tier 1 docs and other low-risk paths are left unowned, by a default owner line followed by explicit un-owning lines for those paths. Paths that stay owned include `docs/decisions/`, `docs/security/`, `docs/compliance/`, `docs/legal/`, `.github/CODEOWNERS`, `.github/workflows/`, the `tier-gate` script, and every path item 2 excludes from the low-risk tier.
      - Authors cannot approve their own PRs ("Pull request authors cannot approve their own pull requests", https://docs.github.com/en/pull-requests/collaborating-with-pull-requests/reviewing-changes-in-pull-requests/approving-a-pull-request-with-required-reviews, accessed 2026-12-07), so on an owned path the approval comes from the other founder.
      - CODEOWNERS is read from the base branch ("pull requests use the version of CODEOWNERS from the base branch", https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/about-code-owners, accessed 2026-12-07), so a PR cannot un-own its own paths.
-     - Native code-owner review needs an **Approve**, not a comment. On owned paths this replaces ADR-0035's "a comment or an approval" for Tier 2 (listed under Supersedes); a comment still counts for the review rounds in item 4.
+     - Native code-owner review needs an **Approve**, not a comment (UNVERIFIED, not quoted from the docs read on 2026-12-07; covered by test 1). On owned paths this replaces ADR-0035's "a comment or an approval" for Tier 2 (listed under Supersedes); a comment still counts for the review rounds in item 4.
      - UNVERIFIED: that required approvals 0 combines with required code-owner review as described (owned paths need one code-owner approval, unowned paths need none). The GitHub pages read on 2026-12-07 do not say so either way. Test it on a throwaway PR before relying on it (see Tests below).
    - **`tier-gate` adds only the extra conditions** the native layer cannot express. It is a required status check that reads the changed paths and passes only when:
      - a Tier 2 or Tier 3 approval is still fresh under item 7 (approved commit compared with the head);
      - for Tier 3, the founder line-by-line record (ADR-0031) and the security review are recorded at the head;
      - for the low-risk tier, the automated review (Shared definitions) is recorded at the head by a trusted poster.
-     - Its workflow and script are enforcement code: owned paths, never low-risk tier, changed only by a Tier 3 PR.
+   - `tier-gate`'s workflow and script are enforcement code: owned paths, never low-risk tier, changed only by a Tier 3 PR.
    - **Spoofing and trigger risk (UNVERIFIED, test before relying on it):**
      - A PR can add its own workflow with a job named `tier-gate`. A required check matched only by name could be satisfied by that job, and a PR job comes from the same GitHub Actions app, so pinning the source app does not stop it. The real check must run the definition on `main` (for example `pull_request_target`, which does not run PR code) and the required check must be told apart from a PR's own job; how is settled by the row that builds it.
-     - A new review does not trigger a `pull_request_target` run, so `tier-gate` would not re-run when an approval or the line-by-line record arrives. The build row must add a trigger that does (for example `pull_request_review`) without running PR code.
+     - A new review does not trigger a `pull_request_target` run, so `tier-gate` would not re-run when an approval or the line-by-line record arrives. The build row must add a trigger that does, without running PR code; which event can do that is UNVERIFIED (covered by test 3).
      - Residual risk: freshness, the line-by-line record and the whole low-risk tier rest on `tier-gate` alone; the native layer only guarantees a code-owner approval on owned paths.
    - **Tests before relying on it** (each on a throwaway PR, results recorded in a log): (1) approvals 0 plus code-owner review blocks an owned-path PR without approval and lets an unowned-path PR merge on green checks; (2) a PR that adds its own job named `tier-gate` does not satisfy the required check; (3) a new approval re-runs `tier-gate`. Until all three pass, items 2, 6 and 7 are not in force.
    - **Order:** the CODEOWNERS narrowing merges first, in its own Tier 3 PR, before code-owner review is switched on. With today's `* @EldonsLogic @sayegh9`, switching it on would make every Tier 1 PR wait for an approval.
@@ -103,7 +103,7 @@ This step does not wait for acceptance of this ADR. It re-applies the protection
    - Merge-main rule (when an approval goes stale):
      - An approval survives a later merge of `main` only if that merge was clean (no conflict resolved by hand).
      - A merge with hand-resolved conflicts needs a re-review of the resolved hunks only, not the whole PR.
-     - If those hunks touch only `docs/PLAN.md`, `docs/decisions/INDEX.md` or `docs/open-questions.md`, and both sides' lines are kept, the automated reviewer may confirm them. For `docs/PLAN.md` it may confirm only if no row's status or owner differs from what `main` and the PR each intend; otherwise the founder re-reviews. Lesson: merging #509 carried older PLAN text and set seven rows back to `blocked`, which #589 had to restore.
+     - If those hunks touch only `docs/PLAN.md`, `docs/decisions/INDEX.md` or `docs/open-questions.md`, and both sides' lines are kept, the automated reviewer may confirm them. For `docs/PLAN.md` it may confirm only if no row's status or owner differs from what `main` and the PR each intend; otherwise the founder re-reviews. Lesson: merging #509 carried older PLAN text and set seven rows back to `blocked`, which #589 (open) restores, six of them, since one row stays on hold.
      - A resolved hunk in any other file, any code above all, needs the founder's re-review.
      - Any other new commit after the approval makes it stale.
    - Why: approved PRs that sit unmerged go stale and conflict, but a hand-resolved conflict is new, unreviewed content.
@@ -136,11 +136,11 @@ This step does not wait for acceptance of this ADR. It re-applies the protection
     - Check: the numbers appear on the dashboard and are compared with a 2026-12-07 baseline two weeks after acceptance.
 
 ### What does NOT change
-- Tier 2 and Tier 3 review as today. Tier 3: founder line-by-line review (ADR-0031) and the two-person rule stay.
+- Tier 2 and Tier 3 review as today, except that on owned paths a Tier 2 review must be an approval, not only a comment (item 0). Tier 3: founder line-by-line review (ADR-0031) and the two-person rule stay.
 - Security review for auth, tenancy, contracts and compliance (RULES 42) stays.
 - Lanes and the lane guard (ADR-0020), gates and the phase exit check (RULES 48) stay.
 - CI checks stay; nothing merges red.
-- Approval is still a recorded GitHub review (ADR-0032); a different vendor's model or a founder still reviews every change (Shared definitions).
+- Approval is still a recorded GitHub review (ADR-0032); a different model still reviews every change (a different vendor's model or a founder, per Shared definitions, pending Eldon).
 - Never push to `main`, never force-push.
 
 ## Alternatives rejected
@@ -167,4 +167,5 @@ This step does not wait for acceptance of this ADR. It re-applies the protection
 None in full. On acceptance:
 - It amends ADR-0035: Decision 1 by adding the low-risk tier (item 2); Decision 2 by the severity map and items 4 and 11 (every finding fixed in the PR, no follow-up rows); Decision 3 by item 4 (round 1 lists everything, round 2 checks the delta, two-round cap kept); Decision 4's "fewer, larger PRs" and stacks up to two by items 3 and 9. It also settles ADR-0035's "Mechanism UNVERIFIED" consequence by choosing native code-owner review plus `tier-gate` (item 0), and on owned paths it replaces Decision 1's "a comment or an approval" for Tier 2 with an approval.
 - It partly supersedes ADR-0032 item 1. Kept: a code-owner review is required before merge, GitHub does not count an author's own approval, and approval is a recorded GitHub review (ADR-0032 item 2 unchanged). Changed: required approvals become 0 instead of one, and CODEOWNERS lists both founders only on Tier 2 and Tier 3 paths instead of every path, so Tier 1 and low-risk paths need no approval. ADR-0032 itself is not edited; its INDEX row records this.
+- ADR-0021 is unchanged: minimal protection re-applies it and required approvals stay 0.
 - ADR-0031 is unchanged; item 2 keeps its vectors and Tier 3 code out of the low-risk tier.

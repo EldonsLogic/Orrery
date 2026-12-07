@@ -40,8 +40,8 @@ class Registry:
 
     def __init__(self, manifests: list[dict], issues: list[Issue], strict: bool = False):
         self._by_id: dict[str, dict[str, dict]] = {}
-        for m in manifests:
-            self._by_id.setdefault(m["id"], {})[m["version"]] = m
+        for m in manifests:  # a private copy: a caller's later edit must not change an admitted level or digest
+            self._by_id.setdefault(m["id"], {})[m["version"]] = copy.deepcopy(m)
         self.issues: list[Issue] = list(issues)
         self.strict = strict
 

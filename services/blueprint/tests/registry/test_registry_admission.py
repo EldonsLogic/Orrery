@@ -201,3 +201,17 @@ def test_a_login_with_a_trailing_newline_is_refused():
     m2["owner"] = {**m2["owner"], "github": owner + "\n"}
     reg = Registry.from_manifests([m2])
     assert "REG-001" in codes(reg.errors) and reg.list_components() == []
+
+
+def test_a_caller_edit_after_admission_changes_nothing():
+    """ADR-0101: level and digest come from the manifest exactly as admitted (#598 line-by-line item 29)."""
+    from registry import manifest_digest
+    mm = [fixture_manifest()]
+    reg = Registry.from_manifests(mm)
+    cid, ver = mm[0]["id"], mm[0]["version"]
+    level, digest = reg.get(cid, ver)["certification"]["level"], manifest_digest(reg.get(cid, ver))
+    mm[0]["certification"]["level"] = "regulated"
+    mm[0]["provides"] = []
+    got = reg.get(cid, ver)
+    assert got["certification"]["level"] == level != "regulated" and manifest_digest(got) == digest
+    assert reg.is_eligible(cid, ver, "production") is False

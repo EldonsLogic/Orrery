@@ -159,3 +159,11 @@ def test_missing_fixtures_folder_fails_closed(tmp_path, capsys):
     (d / "manifest.json").write_text(json.dumps(manifest("tested", [])))
     assert c.run(tmp_path) == 1
     assert c.FIXTURES_DIR in capsys.readouterr().out
+
+
+def test_registry_fixture_with_nan_fails_closed(tmp_path, capsys):
+    fixture = manifest(reviewed_by=["example-reviewer"], owner="example-owner")
+    fixture["score"] = float("nan")  # json.dumps writes the non-standard token NaN
+    _tree_with_fixture(tmp_path, fixture)
+    assert c.run(tmp_path) == 1
+    assert "core.x.json: cannot read manifest (ValueError)" in capsys.readouterr().out

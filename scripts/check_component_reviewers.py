@@ -73,6 +73,11 @@ def check_manifest(data, label):
     return problems
 
 
+def _reject_constant(name):
+    """Strict JSON: NaN, Infinity and -Infinity are not JSON, so the file is malformed."""
+    raise ValueError(f"non-standard JSON constant {name}")
+
+
 def run(root=ROOT):
     root = Path(root)
     if not (root / "components").is_dir():
@@ -87,7 +92,7 @@ def run(root=ROOT):
     for path in manifests + fixtures:
         label = path.relative_to(root).as_posix()
         try:
-            data = json.loads(path.read_text(encoding="utf-8"))
+            data = json.loads(path.read_text(encoding="utf-8"), parse_constant=_reject_constant)
         except (OSError, ValueError) as exc:
             problems.append(f"{label}: cannot read manifest ({type(exc).__name__})")
             continue

@@ -59,6 +59,7 @@ def test_malformed_manifest_fails_closed():
 
 def test_run_reports_one_line_per_problem_and_exit_code(tmp_path, capsys):
     root = tmp_path
+    (root / c.FIXTURES_DIR).mkdir(parents=True)
     for name, data in {
         "a/ok": manifest(),
         "b/same": manifest(reviewed_by=["SAYEGH9"]),
@@ -78,6 +79,7 @@ def test_run_reports_one_line_per_problem_and_exit_code(tmp_path, capsys):
 
 
 def test_run_passes_on_clean_tree(tmp_path):
+    (tmp_path / c.FIXTURES_DIR).mkdir(parents=True)
     d = tmp_path / "components" / "a"
     d.mkdir(parents=True)
     (d / "manifest.json").write_text(json.dumps(manifest("tested", [])))
@@ -119,3 +121,49 @@ def test_owner_among_several_reviewers_fails():
 def test_missing_components_folder_fails_closed(tmp_path, capsys):
     assert c.run(tmp_path) == 1
     assert "components" in capsys.readouterr().out
+
+
+def _tree_with_fixture(root, fixture):
+    d = root / "components" / "a"
+    d.mkdir(parents=True)
+    (d / "manifest.json").write_text(json.dumps(manifest("tested", [])))
+    f = root / c.FIXTURES_DIR
+    f.mkdir(parents=True)
+    (f / "core.x.json").write_text(json.dumps(fixture))
+
+
+def test_registry_fixture_clean_passes(tmp_path, capsys):
+    _tree_with_fixture(tmp_path, manifest(reviewed_by=["example-reviewer"], owner="example-owner"))
+    assert c.run(tmp_path) == 0
+    assert "1 registry fixture(s)" in capsys.readouterr().out
+
+
+def test_registry_fixture_owner_as_reviewer_fails(tmp_path, capsys):
+    _tree_with_fixture(tmp_path, manifest(reviewed_by=["Example-Owner"], owner="example-owner"))
+    assert c.run(tmp_path) == 1
+    lines = capsys.readouterr().out.strip().splitlines()
+    problems = [ln for ln in lines if ln.startswith(c.FIXTURES_DIR + "/core.x.json: ")]
+    assert len(problems) == 1 and "owner.github" in problems[0]
+
+
+def test_real_repo_scans_registry_fixtures(capsys):
+    root = Path(__file__).resolve().parent.parent.parent
+    assert sorted((root / c.FIXTURES_DIR).glob("*.json"))
+    assert c.run(root) == 0
+    assert " 0 registry fixture(s)" not in capsys.readouterr().out
+
+
+def test_missing_fixtures_folder_fails_closed(tmp_path, capsys):
+    d = tmp_path / "components" / "a"
+    d.mkdir(parents=True)
+    (d / "manifest.json").write_text(json.dumps(manifest("tested", [])))
+    assert c.run(tmp_path) == 1
+    assert c.FIXTURES_DIR in capsys.readouterr().out
+
+
+def test_registry_fixture_with_nan_fails_closed(tmp_path, capsys):
+    fixture = manifest(reviewed_by=["example-reviewer"], owner="example-owner")
+    fixture["score"] = float("nan")  # json.dumps writes the non-standard token NaN
+    _tree_with_fixture(tmp_path, fixture)
+    assert c.run(tmp_path) == 1
+    assert "core.x.json: cannot read manifest (ValueError)" in capsys.readouterr().out

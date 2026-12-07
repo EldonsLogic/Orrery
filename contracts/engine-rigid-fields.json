@@ -1,8 +1,9 @@
 {
-  "version": "0.1.0",
+  "version": "0.2.0",
   "status": "UNVERIFIED",
   "visibility": "internal",
-  "description": "Engine rigid-zone fields per engine record type (AGENTS.md principle 3, ADR-0079 item 5, contracts/blueprint-modules.md). These are the pinned engine's own valuation, costing, posting, tax and ledger fields. A Blueprint may not declare, override, rename, or set a default or options on any of them on an entity it binds through a module concept, on that entity's child_table rows, or through that entity's component parameters (validator BP-MOD-001). Internal only (ADR-0016): never shown to a customer. UNVERIFIED until a bench run on the pinned set confirms the names, in each module's component build: CRM BPL-056, projects BPL-057, marketing BPL-059; the manufacturing record types live in the manufacturing Blueprint PR (BPL-054, BPL-058). Billing selectors count as posting fields: Timesheet Detail is_billable and billing_hours, the Timesheet and Project customer and the Project sales_order pick what goes onto a sales invoice (erpnext/projects/doctype/timesheet/timesheet.py at the tag), and the Timesheet currency and company are ledger fields, and so are the Project, Task and Opportunity company, the Opportunity currency and conversion_rate and the Customer credit_limits and default_bank_account. Customer default_price_list, payment_terms and default_commission_rate are posting fields: they set prices, terms and commission on the documents the engine posts. All additions confirmed as fields in the pinned erpnext doctype JSON on 2026-12-05.",
+  "description": "Engine rigid-zone fields per engine record type (AGENTS.md principle 3, ADR-0079 item 5, contracts/blueprint-modules.md). These are the pinned engine's own valuation, costing, posting, tax and ledger fields. A Blueprint may not declare, override, rename, or set a default or options on any of them on an entity it binds through a module concept, on that entity's child_table rows, or through that entity's component parameters (validator BP-MOD-001). Internal only (ADR-0016): never shown to a customer. UNVERIFIED until a bench run on the pinned set confirms the names, in each module's component build: CRM BPL-056, projects BPL-057, marketing BPL-059, manufacturing BPL-058 (its record types are in this file, added by BPL-054). Billing selectors count as posting fields: Timesheet Detail is_billable and billing_hours, the Timesheet and Project customer and the Project sales_order pick what goes onto a sales invoice (erpnext/projects/doctype/timesheet/timesheet.py at the tag), and the Timesheet currency and company are ledger fields, and so are the Project, Task and Opportunity company, the Opportunity currency and conversion_rate and the Customer credit_limits and default_bank_account. Customer default_price_list, payment_terms and default_commission_rate are posting fields: they set prices, terms and commission on the documents the engine posts. All additions confirmed as fields in the pinned erpnext doctype JSON on 2026-12-05. Stock-shaping fields count as posting fields (#397 review): Work Order skip_transfer, from_wip_warehouse and use_multi_level_bom, BOM transfer_material_against and is_default, and the subcontracting warehouses decide which materials move and from where (stock_entry.py at the tag).",
+
   "source": {
     "engines": [
       { "app": "erpnext", "tag": "v15.124.5", "commit": "e5cde8c4b9e3f7f567a92ca3e65fd411402b89ce", "url": "https://github.com/frappe/erpnext/tree/v15.124.5" },
@@ -24,6 +25,15 @@
     "projects.task": ["Task"],
     "projects.timesheet": ["Timesheet"],
     "projects.activity_type": ["Activity Type"],
+    "manufacturing.item": ["Item"],
+    "manufacturing.bom": ["BOM"],
+    "manufacturing.work_order": ["Work Order"],
+    "manufacturing.job_card": ["Job Card"],
+    "manufacturing.operation": ["Operation"],
+    "manufacturing.workstation": ["Workstation"],
+    "manufacturing.routing": ["Routing"],
+    "manufacturing.subcontracting_order": ["Subcontracting Order"],
+    "manufacturing.subcontracting_receipt": ["Subcontracting Receipt"],
     "marketing.campaign": ["Campaign"],
     "marketing.email_campaign": ["Email Campaign"],
     "marketing.messaging_campaign": []
@@ -67,7 +77,73 @@
         }
       }
     },
-    "Activity Type": { "fields": { "costing": ["costing_rate", "billing_rate"] } }
+    "Activity Type": { "fields": { "costing": ["costing_rate", "billing_rate"] } },
+    "Item": {
+      "fields": {
+        "valuation": ["valuation_rate", "valuation_method", "last_purchase_rate", "allow_negative_stock"],
+        "costing": ["standard_rate"],
+        "posting": ["opening_stock", "is_fixed_asset", "asset_category", "auto_create_assets", "enable_deferred_revenue", "no_of_months", "enable_deferred_expense", "no_of_months_exp"],
+        "tax": ["taxes"],
+        "ledger": ["item_defaults"]
+      },
+      "rows": {
+        "Item Default": { "ledger": ["expense_account", "income_account", "default_discount_account", "default_provisional_account", "deferred_expense_account", "deferred_revenue_account", "buying_cost_center", "selling_cost_center"] },
+        "Item Tax": { "tax": ["item_tax_template", "tax_category", "maximum_net_rate", "minimum_net_rate"] }
+      }
+    },
+    "BOM": {
+      "fields": {
+        "costing": ["rm_cost_as_per", "buying_price_list", "price_list_currency", "plc_conversion_rate", "conversion_rate", "set_rate_of_sub_assembly_item_based_on_bom", "operating_cost", "raw_material_cost", "scrap_material_cost", "base_operating_cost", "base_raw_material_cost", "base_scrap_material_cost", "total_cost", "base_total_cost", "fg_based_operating_cost", "operating_cost_per_bom_quantity", "process_loss_percentage"],
+        "posting": ["transfer_material_against", "is_default"],
+        "ledger": ["currency"]
+      },
+      "rows": {
+        "BOM Item": { "costing": ["rate", "base_rate", "amount", "base_amount"] },
+        "BOM Operation": { "costing": ["hour_rate", "base_hour_rate", "operating_cost", "base_operating_cost", "cost_per_unit", "base_cost_per_unit", "set_cost_based_on_bom_qty"] },
+        "BOM Scrap Item": { "costing": ["rate", "base_rate", "amount", "base_amount"] },
+        "BOM Explosion Item": { "costing": ["rate", "amount"] }
+      }
+    },
+    "Work Order": {
+      "fields": {
+        "costing": ["planned_operating_cost", "actual_operating_cost", "additional_operating_cost", "total_operating_cost", "corrective_operation_cost", "update_consumed_material_cost_in_project"],
+        "posting": ["source_warehouse", "wip_warehouse", "fg_warehouse", "scrap_warehouse", "skip_transfer", "from_wip_warehouse", "use_multi_level_bom"]
+      },
+      "rows": {
+        "Work Order Item": { "costing": ["rate", "amount"] },
+        "Work Order Operation": { "costing": ["hour_rate", "planned_operating_cost", "actual_operating_cost"] }
+      }
+    },
+    "Job Card": { "fields": { "costing": ["hour_rate"], "posting": ["wip_warehouse"] } },
+    "Operation": { "fields": {} },
+    "Workstation": { "fields": { "costing": ["hour_rate", "hour_rate_electricity", "hour_rate_consumable", "hour_rate_rent", "hour_rate_labour"] } },
+    "Routing": {
+      "fields": {},
+      "rows": { "BOM Operation": { "costing": ["hour_rate", "base_hour_rate", "operating_cost", "base_operating_cost", "cost_per_unit", "base_cost_per_unit", "set_cost_based_on_bom_qty"] } }
+    },
+    "Subcontracting Order": {
+      "fields": {
+        "costing": ["total", "additional_costs", "total_additional_costs", "distribute_additional_costs_based_on"],
+        "posting": ["set_warehouse", "supplier_warehouse"],
+        "ledger": ["cost_center"]
+      },
+      "rows": {
+        "Subcontracting Order Item": { "costing": ["rate", "amount", "service_cost_per_qty", "additional_cost_per_qty", "rm_cost_per_qty"], "ledger": ["expense_account", "cost_center"] },
+        "Subcontracting Order Service Item": { "costing": ["rate", "amount"] },
+        "Subcontracting Order Supplied Item": { "costing": ["rate", "amount"] }
+      }
+    },
+    "Subcontracting Receipt": {
+      "fields": {
+        "costing": ["total", "additional_costs", "total_additional_costs", "distribute_additional_costs_based_on"],
+        "posting": ["posting_date", "posting_time", "set_posting_time", "set_warehouse", "supplier_warehouse", "rejected_warehouse"],
+        "ledger": ["cost_center"]
+      },
+      "rows": {
+        "Subcontracting Receipt Item": { "costing": ["rate", "amount", "rm_cost_per_qty", "service_cost_per_qty", "additional_cost_per_qty", "rm_supp_cost", "scrap_cost_per_qty"], "ledger": ["expense_account", "service_expense_account", "cost_center"] },
+        "Subcontracting Receipt Supplied Item": { "costing": ["rate", "amount"], "ledger": ["expense_account", "cost_center"] }
+      }
+    }
   },
   "notInRecords": "Engine settings that are not fields of a bound record (for example the manufacturing settings' backflush basis) have no Blueprint key at all; the modules schema offers none (contracts/tests/test_blueprint_modules.py)."
 }

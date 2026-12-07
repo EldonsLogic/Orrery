@@ -63,42 +63,42 @@ def _nested(levels: int) -> dict:
 # Known-answer vectors for seshna.audit.v1 (see `ports.py`). The off-box verifier must reproduce these bytes.
 # Each: (tenant_id, seq, prev_hash, payload as given, canonical payload_json, event_hash).
 KNOWN_ANSWERS = (
-    ("t-a", 0, GENESIS_HASH, {"b": 1, "a": "x"}, '{"a":"x","b":1}',
-     "75421b5e3c6cc025bebd0e0e2098b72377d08c91e3f27b48871fec711bce4dab"),
-    ("tenant.sa:01", 7, "ab" * 32, {"ملاحظة": "فاتورة ١٢", "amount": "1.5", "z": [True, None], "A": {"y": 2, "x": 1}},
+    ("t_acme", 0, GENESIS_HASH, {"b": 1, "a": "x"}, '{"a":"x","b":1}',
+     "71bbb9cf56733b79a0b2e090d70d30620ab20d36a3a73eefa327374b9bcce1c0"),
+    ("t_tenant_sa_01", 7, "ab" * 32, {"ملاحظة": "فاتورة ١٢", "amount": "1.5", "z": [True, None], "A": {"y": 2, "x": 1}},
      '{"A":{"x":1,"y":2},"amount":"1.5","z":[true,null],"ملاحظة":"فاتورة ١٢"}',
-     "c848cd4fcc47388f1c4ea1f4fb727db0b01716d4b7b81d9c98f472b349ff055e"),
-    ("T-A", 1, "0" * 63 + "1", {}, "{}", "6039c0a2877dc8b973f463d47687ec9cfcee2c6ab5131d29b1aee8c25c698ecf"),
+     "3af13132359b74bced9323a54286b102c002c01f5797f13dcf21ae376d4ae421"),
+    ("t_vectors", 1, "0" * 63 + "1", {}, "{}", "f5c8430a3b456199c3eb80051289ea3f7b7ff49066cf70ca7167c7b2f2e9070b"),
     # ADR-0092 2.6: the five vectors for the cases 2.4 and 2.5 name (written with escapes, no raw special characters).
-    ("T-A", 0, GENESIS_HASH, {"\U0001F600": "astral", "\uffff": "bmp", "a": 1},
+    ("t_vectors", 0, GENESIS_HASH, {"\U0001F600": "astral", "\uffff": "bmp", "a": 1},
      '{"a":1,"\uffff":"bmp","\U0001F600":"astral"}',
-     "9f6e688503a4f5a2daf4245495a4099d9f2776f529955be3b8f7374e1ed54b99"),
-    ("T-A", 1, "cd" * 32, {"big": 2**53 + 1, "neg": -(2**63)}, '{"big":9007199254740993,"neg":-9223372036854775808}',
-     "f75ec02ae7f575e8dc98d02a06e402b74bc80c880ae05b653f7b091f2d1e1fe1"),
-    ("T-A", 2, "ef" * 32, {"k": "\b\t\n\f\r\x00\x1f\x7f/\u2028\"\\"},
+     "2f1080baa76101dfa11c5d276c7babcd506c8d1d3b4a601eef55bb8d0dd1260c"),
+    ("t_vectors", 1, "cd" * 32, {"big": 2**53 + 1, "neg": -(2**63)}, '{"big":9007199254740993,"neg":-9223372036854775808}',
+     "02adc27ab673600003ce801626fe91251d86c1ecff72c63be118f725a064bfd9"),
+    ("t_vectors", 2, "ef" * 32, {"k": "\b\t\n\f\r\x00\x1f\x7f/\u2028\"\\"},
      '{"k":"\\b\\t\\n\\f\\r\\u0000\\u001f\x7f/\u2028\\"\\\\"}',
-     "fe7fc627dc25dd00e634eebc543c95496abf55183eddb774d74e5261368f7af2"),
-    ("T-A", 10, "01" * 32, {"k": "\uff5e", "\U00010000": 1, "\uff5e": 2},
+     "94c73f591b11c4fcf028287f0b3933862ee3f9842329de0690d1f2a189e62966"),
+    ("t_vectors", 10, "01" * 32, {"k": "\uff5e", "\U00010000": 1, "\uff5e": 2},
      '{"k":"\uff5e","\uff5e":2,"\U00010000":1}',
-     "25e1773edbf28eb4867081f5bbf26f02368307bc496e217740e57d7a73584508"),
-    ("T-A", 11, "02" * 32, _nested(32), "{" + '"n":{' * 31 + '"v":0' + "}" * 32,
-     "6fd759823bf2b370606439804497665dac9ca3b102b44cf5bb26dcce42237216"),
+     "468ebe03ff21c8315d146aeb1a87d2be6481941bdaf282194aad99976da25ad3"),
+    ("t_vectors", 11, "02" * 32, _nested(32), "{" + '"n":{' * 31 + '"v":0' + "}" * 32,
+     "84213baded80c2a36fbeaca0489aa32c079a43bced550b7f19043cd2d8971fb3"),
 )
 
 
-# A chain appended through the store and pinned (SEC-030 review item 13): an upper-case tenant, Arabic payloads,
+# A chain appended through the store and pinned (SEC-030 review item 13): a tenant id with interior `_`, Arabic payloads,
 # seq 0 to 2. Hashes computed by a separate hashlib + json script from the documented format, not by this package.
-KNOWN_CHAIN_TENANT = "TENANT.SA:01"
+KNOWN_CHAIN_TENANT = "t_sa_chain_01"
 KNOWN_CHAIN = (
     ({"حدث": "إنشاء فاتورة", "رقم": "١٢٣"},
      '{"حدث":"إنشاء فاتورة","رقم":"١٢٣"}',
-     "d454a6fbe612d4d5bb1c63eba84848672352e65e0aa93bd394f9424384d28e5f"),
+     "ec1225d8d925f41f93f70d93722a19b53c3920567bd98bb506bf25c269fba724"),
     ({"حدث": "اعتماد", "المبلغ": "250.75", "ملاحظات": ["نعم", None]},
      '{"المبلغ":"250.75","حدث":"اعتماد","ملاحظات":["نعم",null]}',
-     "9d013fbad9914ca698d7e04c516b31f61824df20be119be7cbeb0a5adc3eb3a3"),
+     "711ca161adb1e330958d29069875cc3619258bbea6b5079b7b14010403c8dfb7"),
     ({"حدث": "إرسال", "إلى": {"اسم": "شركة", "بلد": "SA"}},
      '{"إلى":{"اسم":"شركة","بلد":"SA"},"حدث":"إرسال"}',
-     "edd6f4a040d8d9c5c59571ef630a095b15f600e1ed4e333c4d839d856c75679c"),
+     "10d9bd9937958c9376d7cc886b535be899f3292f4a62b2756e5ab7297d9e5283"),
 )
 
 # Stored body nested far past any recursion limit (SEC-030 review item 7).
@@ -141,7 +141,7 @@ class AuditStoreConformance:
     def make_store(self) -> tuple[AuditStore, Tamperer]:  # pragma: no cover - overridden
         raise NotImplementedError
 
-    def _filled(self, tenant: str = "t-a", n: int = 4) -> tuple[AuditStore, Tamperer]:
+    def _filled(self, tenant: str = "t_acme", n: int = 4) -> tuple[AuditStore, Tamperer]:
         store, tamper = self.make_store()
         for i in range(n):
             store.append(tenant, {"action": "test.event", "n": i})
@@ -151,40 +151,40 @@ class AuditStoreConformance:
 
     def test_empty_tenant_reads_empty_and_verifies(self):
         store, _ = self.make_store()
-        assert store.read("t-a") == ()
-        assert store.verify("t-a") == 0
+        assert store.read("t_acme") == ()
+        assert store.verify("t_acme") == 0
 
     def test_append_returns_chained_event(self):
         store, _ = self.make_store()
-        first = store.append("t-a", {"action": "a"})
-        second = store.append("t-a", {"action": "b"})
+        first = store.append("t_acme", {"action": "a"})
+        second = store.append("t_acme", {"action": "b"})
         assert (first.seq, second.seq) == (0, 1)
-        assert first.tenant_id == "t-a"
+        assert first.tenant_id == "t_acme"
         assert first.prev_hash == GENESIS_HASH
         assert second.prev_hash == first.event_hash
-        assert first.event_hash == event_hash("t-a", 0, GENESIS_HASH, first.payload_json)
+        assert first.event_hash == event_hash("t_acme", 0, GENESIS_HASH, first.payload_json)
         assert len(first.event_hash) == 64
 
     def test_read_back_in_append_order_with_payloads(self):
         store, _ = self._filled(n=5)
-        events = store.read("t-a")
+        events = store.read("t_acme")
         assert [e.seq for e in events] == [0, 1, 2, 3, 4]
         assert [e.payload()["n"] for e in events] == [0, 1, 2, 3, 4]
-        assert store.verify("t-a") == 5
+        assert store.verify("t_acme") == 5
 
     def test_payload_is_copied_not_shared(self):
         store, _ = self.make_store()
         payload = {"action": "a", "items": [1, 2]}
-        store.append("t-a", payload)
+        store.append("t_acme", payload)
         payload["items"].append(3)
-        got = store.read("t-a")[0].payload()
+        got = store.read("t_acme")[0].payload()
         got["items"].append(99)
-        assert store.read("t-a")[0].payload() == {"action": "a", "items": [1, 2]}
-        assert store.verify("t-a") == 1
+        assert store.read("t_acme")[0].payload() == {"action": "a", "items": [1, 2]}
+        assert store.verify("t_acme") == 1
 
     def test_events_are_immutable(self):
         store, _ = self.make_store()
-        event = store.append("t-a", {"action": "a"})
+        event = store.append("t_acme", {"action": "a"})
         _raises(AttributeError, lambda: setattr(event, "payload_json", "{}"))
         _raises(AttributeError, lambda: setattr(event, "seq", 7))
 
@@ -200,36 +200,40 @@ class AuditStoreConformance:
 
     def test_tenants_have_separate_chains(self):
         store, _ = self.make_store()
-        store.append("t-a", {"who": "a0"})
-        store.append("t-b", {"who": "b0"})
-        store.append("t-a", {"who": "a1"})
-        assert [e.payload()["who"] for e in store.read("t-a")] == ["a0", "a1"]
-        assert [e.payload()["who"] for e in store.read("t-b")] == ["b0"]
-        assert all(e.tenant_id == "t-a" for e in store.read("t-a"))
-        assert store.read("t-b")[0].seq == 0
-        assert store.read("t-b")[0].prev_hash == GENESIS_HASH
-        assert store.verify("t-a") == 2 and store.verify("t-b") == 1
+        store.append("t_acme", {"who": "a0"})
+        store.append("t_beta", {"who": "b0"})
+        store.append("t_acme", {"who": "a1"})
+        assert [e.payload()["who"] for e in store.read("t_acme")] == ["a0", "a1"]
+        assert [e.payload()["who"] for e in store.read("t_beta")] == ["b0"]
+        assert all(e.tenant_id == "t_acme" for e in store.read("t_acme"))
+        assert store.read("t_beta")[0].seq == 0
+        assert store.read("t_beta")[0].prev_hash == GENESIS_HASH
+        assert store.verify("t_acme") == 2 and store.verify("t_beta") == 1
 
     def test_same_payload_in_two_tenants_hashes_differently(self):
         store, _ = self.make_store()
-        a = store.append("t-a", {"x": 1})
-        b = store.append("t-b", {"x": 1})
+        a = store.append("t_acme", {"x": 1})
+        b = store.append("t_beta", {"x": 1})
         assert a.event_hash != b.event_hash
 
     def test_event_moved_to_another_tenant_fails_both(self):
-        store, tamper = self._filled("t-a", 3)
-        store.append("t-b", {"x": 1})
-        tamper.move("t-a", 2, "t-b")
-        _raises(AuditIntegrityError, lambda: store.verify("t-a"))
-        _raises(AuditIntegrityError, lambda: store.verify("t-b"))
+        store, tamper = self._filled("t_acme", 3)
+        store.append("t_beta", {"x": 1})
+        tamper.move("t_acme", 2, "t_beta")
+        _raises(AuditIntegrityError, lambda: store.verify("t_acme"))
+        _raises(AuditIntegrityError, lambda: store.verify("t_beta"))
 
     def test_bad_tenant_ids_refused(self):
         store, _ = self.make_store()
-        for bad in ("", " ", "t a", "a/b", "../x", "t\u202ea", "x" * 129, None, 7, b"t-a"):
+        for bad in ("", " ", "t a", "a/b", "../x", "t\u202ea", "x" * 129, None, 7, b"t_acme",
+                    # ADR-0099 1.1 to 1.3: upper case, no `t_`, trailing `_`, `.` `:` `-`, too short or too long,
+                    # surrounding space and the reserved platform name are refused, never normalised
+                    "T_ACME", "t_Acme", "acme", "t_acme_", "t-acme", "t_ac.me", "t_ac:me", "t_ac-me", "t_ab",
+                    "t_" + "a" * 62, " t_acme", "t_acme ", "platform", "t__acme", "t_acme\n"):
             _raises(AuditInputError, lambda bad=bad: store.append(bad, {"x": 1}))
             _raises(AuditInputError, lambda bad=bad: store.read(bad))
             _raises(AuditInputError, lambda bad=bad: store.verify(bad))
-        assert store.read("t-a") == ()
+        assert store.read("t_acme") == ()
 
     # --- input refused, nothing written ----------------------------------------------------------------
 
@@ -245,15 +249,15 @@ class AuditStoreConformance:
             HostileMapping(),
         )
         for bad in bad_payloads:
-            _raises(AuditInputError, lambda bad=bad: store.append("t-a", bad))
-        assert store.read("t-a") == ()
-        assert store.append("t-a", {"ok": True}).seq == 0
+            _raises(AuditInputError, lambda bad=bad: store.append("t_acme", bad))
+        assert store.read("t_acme") == ()
+        assert store.append("t_acme", {"ok": True}).seq == 0
 
     def test_float_refusal_names_the_fix(self):
         store, _ = self.make_store()
-        err = _raises(AuditInputError, lambda: store.append("t-a", {"amount": 1.5}))
+        err = _raises(AuditInputError, lambda: store.append("t_acme", {"amount": 1.5}))
         assert "decimal strings or integer minor units" in str(err)
-        assert store.append("t-a", {"amount": "1.5", "minor": 150}).seq == 0
+        assert store.append("t_acme", {"amount": "1.5", "minor": 150}).seq == 0
 
     def test_stored_body_with_a_float_fails_as_integrity_error(self):
         # A row whose canonical-looking text holds a float is refused even with a recomputed hash (ADR-0092 2.2, 2.3).
@@ -268,104 +272,104 @@ class AuditStoreConformance:
     # --- integrity: fail closed ------------------------------------------------------------------------
 
     def _tampered_payload(self, store: AuditStore, tamper: Tamperer, recompute: bool) -> None:
-        old = store.read("t-a")[1]
+        old = store.read("t_acme")[1]
         body = '{"action":"test.event","n":999}'
         new_hash = event_hash(old.tenant_id, old.seq, old.prev_hash, body) if recompute else old.event_hash
-        tamper.replace("t-a", 1, AuditEvent(old.tenant_id, old.seq, old.prev_hash, body, new_hash))
+        tamper.replace("t_acme", 1, AuditEvent(old.tenant_id, old.seq, old.prev_hash, body, new_hash))
 
     def test_tampered_payload_fails_verification(self):
         store, tamper = self._filled()
         self._tampered_payload(store, tamper, recompute=False)
-        _raises(AuditIntegrityError, lambda: store.verify("t-a"))
+        _raises(AuditIntegrityError, lambda: store.verify("t_acme"))
 
     def test_tampered_payload_with_recomputed_hash_breaks_the_next_link(self):
         store, tamper = self._filled()
         self._tampered_payload(store, tamper, recompute=True)
-        _raises(AuditIntegrityError, lambda: store.verify("t-a"))
+        _raises(AuditIntegrityError, lambda: store.verify("t_acme"))
 
     def test_removed_middle_event_fails(self):
         store, tamper = self._filled()
-        tamper.remove("t-a", 1)
-        _raises(AuditIntegrityError, lambda: store.verify("t-a"))
+        tamper.remove("t_acme", 1)
+        _raises(AuditIntegrityError, lambda: store.verify("t_acme"))
 
     def test_removed_first_event_fails(self):
         store, tamper = self._filled()
-        tamper.remove("t-a", 0)
-        _raises(AuditIntegrityError, lambda: store.verify("t-a"))
+        tamper.remove("t_acme", 0)
+        _raises(AuditIntegrityError, lambda: store.verify("t_acme"))
 
     def test_removed_last_event_fails_against_head_anchor(self):
         store, tamper = self._filled()
-        tamper.remove("t-a", 3)
-        _raises(AuditIntegrityError, lambda: store.verify("t-a"))
+        tamper.remove("t_acme", 3)
+        _raises(AuditIntegrityError, lambda: store.verify("t_acme"))
 
     def test_reordered_events_fail(self):
         store, tamper = self._filled()
-        tamper.swap("t-a", 1, 2)
-        _raises(AuditIntegrityError, lambda: store.verify("t-a"))
+        tamper.swap("t_acme", 1, 2)
+        _raises(AuditIntegrityError, lambda: store.verify("t_acme"))
 
     def test_broken_chain_refuses_read_and_append(self):
         store, tamper = self._filled()
-        tamper.remove("t-a", 1)
-        _raises(AuditIntegrityError, lambda: store.read("t-a"))
-        _raises(AuditIntegrityError, lambda: store.append("t-a", {"after": "tamper"}))
+        tamper.remove("t_acme", 1)
+        _raises(AuditIntegrityError, lambda: store.read("t_acme"))
+        _raises(AuditIntegrityError, lambda: store.append("t_acme", {"after": "tamper"}))
 
     def test_broken_tenant_does_not_affect_another(self):
-        store, tamper = self._filled("t-a")
-        store.append("t-b", {"x": 1})
-        tamper.remove("t-a", 1)
-        assert store.verify("t-b") == 1
-        assert store.append("t-b", {"x": 2}).seq == 1
+        store, tamper = self._filled("t_acme")
+        store.append("t_beta", {"x": 1})
+        tamper.remove("t_acme", 1)
+        assert store.verify("t_beta") == 1
+        assert store.append("t_beta", {"x": 2}).seq == 1
 
     def test_removed_last_event_refuses_read_and_append_and_stays_broken(self):
         store, tamper = self._filled()
-        tamper.remove("t-a", 3)
-        _raises(AuditIntegrityError, lambda: store.read("t-a"))
-        _raises(AuditIntegrityError, lambda: store.append("t-a", {"after": "truncate"}))
-        _raises(AuditIntegrityError, lambda: store.verify("t-a"))
+        tamper.remove("t_acme", 3)
+        _raises(AuditIntegrityError, lambda: store.read("t_acme"))
+        _raises(AuditIntegrityError, lambda: store.append("t_acme", {"after": "truncate"}))
+        _raises(AuditIntegrityError, lambda: store.verify("t_acme"))
 
     def test_rewritten_last_event_with_valid_link_and_hash_fails_against_head_hash(self):
         store, tamper = self._filled()
-        old = store.read("t-a")[-1]
+        old = store.read("t_acme")[-1]
         body = '{"action":"test.event","n":999}'
-        tamper.replace("t-a", old.seq, AuditEvent(old.tenant_id, old.seq, old.prev_hash, body,
+        tamper.replace("t_acme", old.seq, AuditEvent(old.tenant_id, old.seq, old.prev_hash, body,
                                                   event_hash(old.tenant_id, old.seq, old.prev_hash, body)))
-        _raises(AuditIntegrityError, lambda: store.verify("t-a"))
-        _raises(AuditIntegrityError, lambda: store.read("t-a"))
-        _raises(AuditIntegrityError, lambda: store.append("t-a", {"after": "rewrite"}))
+        _raises(AuditIntegrityError, lambda: store.verify("t_acme"))
+        _raises(AuditIntegrityError, lambda: store.read("t_acme"))
+        _raises(AuditIntegrityError, lambda: store.append("t_acme", {"after": "rewrite"}))
 
-    def _refused_everywhere(self, store: AuditStore, tenant: str = "t-a") -> None:
+    def _refused_everywhere(self, store: AuditStore, tenant: str = "t_acme") -> None:
         _raises(AuditIntegrityError, lambda: store.verify(tenant))
         _raises(AuditIntegrityError, lambda: store.read(tenant))
         _raises(AuditIntegrityError, lambda: store.append(tenant, {"after": "tamper"}))
 
     def _replace_last_body(self, store: AuditStore, tamper: Tamperer, body: str) -> None:
         # Recompute the row hash AND move the anchor to it, so only the body check can refuse the row.
-        old = store.read("t-a")[-1]
+        old = store.read("t_acme")[-1]
         new_hash = event_hash(old.tenant_id, old.seq, old.prev_hash, body)
-        tamper.replace("t-a", old.seq, AuditEvent(old.tenant_id, old.seq, old.prev_hash, body, new_hash))
-        tamper.set_anchor("t-a", old.seq + 1, new_hash)
+        tamper.replace("t_acme", old.seq, AuditEvent(old.tenant_id, old.seq, old.prev_hash, body, new_hash))
+        tamper.set_anchor("t_acme", old.seq + 1, new_hash)
 
     def test_valid_extra_row_past_the_anchor_fails(self):
         store, tamper = self._filled()
-        last = store.read("t-a")[-1]
+        last = store.read("t_acme")[-1]
         body = '{"n":4}'
-        tamper.append_row("t-a", AuditEvent("t-a", last.seq + 1, last.event_hash, body,
-                                            event_hash("t-a", last.seq + 1, last.event_hash, body)))
+        tamper.append_row("t_acme", AuditEvent("t_acme", last.seq + 1, last.event_hash, body,
+                                            event_hash("t_acme", last.seq + 1, last.event_hash, body)))
         self._refused_everywhere(store)
 
     def test_a_malformed_anchor_fails_closed(self):
         # The anchor is written below the port; a wrong type must be refused, not equal an int by Python's rules.
         for bad_count in (1.0, True, "1", None):
             store, tamper = self._filled(n=1)
-            tamper.set_anchor("t-a", bad_count, store.read("t-a")[-1].event_hash)
+            tamper.set_anchor("t_acme", bad_count, store.read("t_acme")[-1].event_hash)
             self._refused_everywhere(store)
         store, tamper = self._filled(n=1)
-        tamper.set_anchor("t-a", 1, "not-a-hash")
+        tamper.set_anchor("t_acme", 1, "not-a-hash")
         self._refused_everywhere(store)
 
     def test_anchor_deleted_with_rows_present_fails(self):
         store, tamper = self._filled()
-        tamper.drop_anchor("t-a")
+        tamper.drop_anchor("t_acme")
         self._refused_everywhere(store)
 
     def test_non_canonical_body_with_recomputed_hash_fails(self):
@@ -382,32 +386,40 @@ class AuditStoreConformance:
     def test_verify_chain_checks_body_form_itself(self):
         # The anchor matches, so only the body checks can catch these: non-canonical text and deep nesting.
         for body in ('{"a": 1}', '{"b":1,"a":2}', DEEP_BODY, TOO_DEEP_OBJECT):
-            ev = AuditEvent("t-a", 0, GENESIS_HASH, body, event_hash("t-a", 0, GENESIS_HASH, body))
-            _raises(AuditIntegrityError, lambda ev=ev: verify_chain("t-a", [ev], (1, ev.event_hash)))
+            ev = AuditEvent("t_acme", 0, GENESIS_HASH, body, event_hash("t_acme", 0, GENESIS_HASH, body))
+            _raises(AuditIntegrityError, lambda ev=ev: verify_chain("t_acme", [ev], (1, ev.event_hash)))
 
     # --- write failures: refuse and leave nothing behind ------------------------------------------------
 
     def test_write_fault_refuses_and_leaves_no_trace(self):
         for point in WRITE_FAULT_POINTS:
             store, tamper = self._filled(n=2)
-            before = store.read("t-a")
+            before = store.read("t_acme")
             tamper.fail_next_append(point)
-            _raises(AuditWriteError, lambda: store.append("t-a", {"n": "lost"}))
-            assert store.read("t-a") == before, point
-            assert store.verify("t-a") == 2, point
-            nxt = store.append("t-a", {"n": "next"})
+            _raises(AuditWriteError, lambda: store.append("t_acme", {"n": "lost"}))
+            assert store.read("t_acme") == before, point
+            assert store.verify("t_acme") == 2, point
+            nxt = store.append("t_acme", {"n": "next"})
             assert (nxt.seq, nxt.prev_hash) == (2, before[-1].event_hash), point
-            assert store.verify("t-a") == 3, point
+            assert store.verify("t_acme") == 3, point
 
     # --- tenant ids are exact ---------------------------------------------------------------------------
 
     def test_tenant_ids_differing_by_case_or_suffix_are_separate(self):
         store, _ = self.make_store()
-        store.append("t-a", {"who": "lower"})
-        for other in ("T-A", "t-A", "t-a.", "t-a-1", "t-"):
+        store.append("t_acme", {"who": "lower"})
+        for other in ("t_acme1", "t_acm", "t_acme_1", "t_acm_e"):
             assert store.read(other) == (), other
             assert store.verify(other) == 0, other
-        assert [e.payload()["who"] for e in store.read("t-a")] == ["lower"]
+        for refused in ("T_ACME", "t_Acme", "t_acme_", "t-acme"):
+            _raises(AuditInputError, lambda refused=refused: store.read(refused))
+        assert [e.payload()["who"] for e in store.read("t_acme")] == ["lower"]
+
+    def test_tenant_id_length_and_interior_underscore_bounds(self):
+        store, _ = self.make_store()
+        for good in ("t_abc", "t_" + "a" * 61, "t_a__b", "t_0_9"):
+            assert store.append(good, {"x": 1}).tenant_id == good, good
+            assert store.verify(good) == 1, good
 
     # --- pinned hash format (seshna.audit.v1) -----------------------------------------------------------
 
@@ -439,7 +451,7 @@ class AuditStoreConformance:
         def worker(k: int) -> None:
             try:
                 for i in range(25):
-                    store.append("t-a", {"k": k, "i": i})
+                    store.append("t_acme", {"k": k, "i": i})
             except BaseException as err:  # pragma: no cover - reported below
                 errors.append(err)
 
@@ -449,5 +461,5 @@ class AuditStoreConformance:
         for t in threads:
             t.join()
         assert errors == []
-        assert [e.seq for e in store.read("t-a")] == list(range(200))
-        assert store.verify("t-a") == 200
+        assert [e.seq for e in store.read("t_acme")] == list(range(200))
+        assert store.verify("t_acme") == 200

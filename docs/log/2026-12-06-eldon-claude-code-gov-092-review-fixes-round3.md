@@ -29,4 +29,4 @@ Unknown.
 
 ## Next step
 - Founders: written agreement on the GATES.md criterion change (RULES 48); Eldon's line-by-line reread of this delta (Tier 3).
-- GOV-088 (#512): add the ADR with `Market tag:` lines and the log line; GOV-093 planted-PR proof after that.
+- GOV-088 (#512): add the ADR with `Market tag:` lines and the log line; GOV-099 planted-PR proof after that.

@@ -806,3 +806,31 @@ def test_an_adr_in_a_subfolder_counts_for_uniqueness_but_never_satisfies_a_citat
     (dec / "sub").mkdir(parents=True)
     (dec / "sub" / "ADR-0003-a.md").write_text(GOOD_ADR)
     assert p.tag_change_problems(_ch(), [LOGLINE], dec)
+
+
+# QA-038: odd logs and ADR headers fail closed with a report, never a crash.
+def test_a_log_that_is_not_utf8_is_reported_not_a_crash(tmp_path):
+    bad = tmp_path / "bad.md"
+    good = tmp_path / "good.md"
+    bad.write_bytes(b"Phase exit: 1A\n\xff\xfe\n")
+    good.write_text("Phase exit: 1A\n", encoding="utf-8")
+    problems = []
+    assert p.find_exit_log("1A", [bad, good], problems) == good
+    assert problems and "bad.md" in problems[0]
+    assert p.find_exit_log("1A", [bad]) is None
+
+
+@pytest.mark.parametrize("text", ("**Status:** Accepted", "- **Status:** Accepted", "**Status**: Accepted"))
+def test_the_bold_status_header_form_is_read_like_the_plain_one(tmp_path, text):
+    adr = tmp_path / "ADR-0076-x.md"
+    adr.write_text(ADR_HEAD + text + ADR_TAIL, encoding="utf-8")
+    assert p._adr_accepted(adr) is True
+    adr.write_text(ADR_HEAD + text.replace("Accepted", "Proposed") + ADR_TAIL, encoding="utf-8")
+    assert p._adr_accepted(adr) is False
+
+
+@pytest.mark.parametrize("line", ("Superseded by: ADR-0099", "**Superseded by:** ADR-0099"))
+def test_a_superseded_adr_is_not_accepted(tmp_path, line):
+    adr = tmp_path / "ADR-0076-x.md"
+    adr.write_text(ADR_HEAD + "Status: Accepted\n" + line + ADR_TAIL, encoding="utf-8")
+    assert p._adr_accepted(adr) is False

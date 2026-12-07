@@ -128,11 +128,13 @@ def _adr_accepted(path, market=None):
         return False
     lines = text.splitlines()
     end = next((i for i, l in enumerate(lines) if l.startswith("## ")), len(lines))
-    status = [i for i, l in enumerate(lines) if re.match(r"Status:", l, re.IGNORECASE)]
+    status = [i for i, l in enumerate(lines) if STATUS_LINE.match(l)]  # QA-038: `Status:` and `**Status:**` forms
     if len(status) != 1 or status[0] >= end:
         return False
-    if lines[status[0]].split(":", 1)[1].strip().lower() != "accepted":
+    if STATUS_LINE.match(lines[status[0]]).group(1).strip().lower() != "accepted":
         return False
+    if any(re.match(r"[ \t>*_-]*\**Superseded\b", l, re.IGNORECASE) for l in lines[:end]):
+        return False  # QA-038: a header that names a superseding ADR is not accepted
     if not any(re.match(r"Approved by:[ \t]*\S", l, re.IGNORECASE) for l in lines[:end]):
         return False
     if market:
@@ -448,11 +450,17 @@ def plan_rows_problems(rows, wanted, gate=None, excluded=(), market=None):
     return out
 
 
-def find_exit_log(phase, logs):
-    """Return the newest log whose header lines say `Phase exit: <phase>`."""
+def find_exit_log(phase, logs, problems=None):
+    """Return the newest log whose header lines say `Phase exit: <phase>`. A log that cannot be read as UTF-8 is
+    reported in `problems` (when given) and skipped, never a crash (QA-038)."""
     pat = re.compile(rf"^Phase exit:\s*{re.escape(phase)}\s*$", re.I)
     for f in logs:  # newest first
-        head = f.read_text(encoding="utf-8").splitlines()[:HEADER_LINES]
+        try:
+            head = f.read_text(encoding="utf-8").splitlines()[:HEADER_LINES]
+        except (OSError, UnicodeDecodeError):
+            if problems is not None:
+                problems.append(f"cannot read docs/log/{f.name} as UTF-8; fix or remove it")
+            continue
         if any(pat.match(line) for line in head):
             return f
     return None
@@ -562,11 +570,14 @@ def main():
     if skipped:
         print("skipped market-release rows (market excluded): " + ", ".join(skipped))
     ids = [e["id"] for e in spec.get("evidence", [])]
-    log = find_exit_log(a.phase, log_files())
+    log = find_exit_log(a.phase, log_files(), problems)
     if not log:
         problems.append(f"no session log with 'Phase exit: {a.phase}' in its header")
     else:
-        problems += evidence_problems(log.read_text(encoding="utf-8"), ids)
+        try:
+            problems += evidence_problems(log.read_text(encoding="utf-8"), ids)
+        except (OSError, UnicodeDecodeError):
+            problems.append(f"cannot read docs/log/{log.name} as UTF-8; fix or remove it")
         print(f"exit log: docs/log/{log.name}")
     if problems:
         print(f"\n{a.phase} NOT CLOSED. Fix:")

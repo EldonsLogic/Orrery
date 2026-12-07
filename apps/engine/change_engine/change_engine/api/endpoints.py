@@ -66,7 +66,11 @@ from change_engine.guarded_apply.policy_enforcer import (
 )
 
 from change_engine.guarded_apply.property_setter_engine import execute_property_setter_deployment
-from change_engine.guarded_apply.rollback_engine import AUTHORIZED_ROLLBACK_ROLES, execute_rollback
+from change_engine.guarded_apply.rollback_engine import (
+    AUTHORIZED_ROLLBACK_ROLES,
+    execute_rollback,
+    inspection_failed as rollback_inspection_failed,
+)
 from change_engine.guarded_apply.workflow_engine import (
     WorkflowDefinition,
     WorkflowStateModel,
@@ -1481,17 +1485,33 @@ class FrappeDeploymentAdapter:
 
     def _read_audit_row(self, deployment_id: str) -> Optional[Dict[str, Any]]:
         """The main intent row, or ``None`` only when the database answered with no row. Raises on error."""
+        rows = self._read_audit_rows(deployment_id)
+        return rows[0] if rows else None
+
+    def _read_audit_rows(self, deployment_id: str) -> List[Dict[str, Any]]:
+        """Every main row of one deployment, as this connection sees it (its own uncommitted writes included)."""
         res = self._frappe.db.sql(
             f"SELECT {', '.join(_AUDIT_ROW_COLUMNS)} FROM `{self.audit_table}` "
             f"WHERE deployment_id = %s AND {_MAIN_ROWS_ONLY}",
             (deployment_id,),
         )
-        if not res:
-            return None
-        row = res[0]
-        if isinstance(row, dict):
-            return dict(row)
-        return dict(zip(_AUDIT_ROW_COLUMNS, row))
+        return [dict(row) if isinstance(row, dict) else dict(zip(_AUDIT_ROW_COLUMNS, row)) for row in res or ()]
+
+    def _require_outcome_recorded(self, deployment_id: str, status: str, outcome_json: str) -> None:
+        """The guarded outcome UPDATE, read back on the same connection, under the lock, before the commit: exactly
+        one main row must now carry the status and outcome just written. An UPDATE that matched no row, or a row
+        that says something else, raises, so the revert answers ``HOLD_NOT_RECORDED`` (or stays held) and the
+        transaction is rolled back; it is never taken as recorded (CE-SEC-016, Eldon's review item 9)."""
+        rows = self._read_audit_rows(deployment_id)
+        if len(rows) != 1:
+            raise DurableEvidenceError("the guarded outcome did not match exactly one deployment row")
+        row = rows[0]
+        try:
+            same = row.get("status") == status and json.loads(row.get("outcome_json") or "") == json.loads(outcome_json)
+        except (TypeError, ValueError):
+            same = False
+        if not same:
+            raise DurableEvidenceError("the guarded outcome read back differs from what was written")
 
     def load_durable_evidence(self, deployment_id: str) -> Dict[str, Any]:
         """What survives a crash for one deployment: the main row, the approved plan, the committed
@@ -1706,9 +1726,19 @@ class FrappeDeploymentAdapter:
     def persist_final_outcome_and_audit(
         self, deployment_id: str, outcome_record: Dict[str, Any]
     ) -> None:
+        self._persist_outcome(deployment_id, outcome_record, guarded=False)
+
+    def persist_guarded_outcome(self, deployment_id: str, outcome_record: Dict[str, Any]) -> None:
+        """``persist_final_outcome_and_audit`` for the revert's hold and final outcome: sent and committed only while
+        the session still holds every advisory lock it took, like the other guarded writes (CE-SEC-016)."""
+        self._persist_outcome(deployment_id, outcome_record, guarded=True)
+
+    def _persist_outcome(self, deployment_id: str, outcome_record: Dict[str, Any], guarded: bool) -> None:
         if self.simulate_finalize_error:
             raise RuntimeError("Final audit persistence simulated failure")
         self._require_usable_session()
+        if guarded:
+            self._require_locks_held()
         _require_main_row_id(deployment_id)
 
         outcome = outcome_record.get("outcome", {})
@@ -1722,8 +1752,14 @@ class FrappeDeploymentAdapter:
                 SET status = %s, outcome_json = %s, updated_at = NOW(6)
                 WHERE deployment_id = %s AND {_MAIN_ROWS_ONLY}
             """, (status, outcome_json, deployment_id))
+            if guarded:
+                self._require_outcome_recorded(deployment_id, status, outcome_json)
+                self._require_locks_held()
             self._commit_durable()
         else:
+            if guarded and deployment_id not in self.audit_journal:
+                # Like the live UPDATE, a guarded outcome never invents a row for an unknown deployment (item 9).
+                raise DurableEvidenceError("the guarded outcome has no deployment row to record")
             if deployment_id in self.audit_journal:
                 self.audit_journal[deployment_id]["status"] = status
                 self.audit_journal[deployment_id]["outcome"] = outcome
@@ -1937,23 +1973,23 @@ class FrappeDeploymentAdapter:
     def delete_property_setter(
         self, doctype: str, fieldname: Optional[str], property_name: str
     ) -> None:
+        # Guarded like the other non-DDL writes, and a failed delete raises: it is never reported as done (CE-SEC-016).
+        self._require_guarded_write()
         if self.in_memory:
             self.property_setters.pop((doctype, fieldname, property_name), None)
         else:
-            try:
-                if fieldname:
-                    self._frappe.db.sql(
-                        "DELETE FROM `tabProperty Setter` WHERE doc_type = %s AND field_name = %s AND property = %s",
-                        (doctype, fieldname, property_name),
-                    )
-                else:
-                    self._frappe.db.sql(
-                        "DELETE FROM `tabProperty Setter` WHERE doc_type = %s AND (field_name IS NULL OR field_name = '') AND property = %s",
-                        (doctype, property_name),
-                    )
-                self._commit_durable()
-            except Exception:
-                pass
+            if fieldname:
+                self._frappe.db.sql(
+                    "DELETE FROM `tabProperty Setter` WHERE doc_type = %s AND field_name = %s AND property = %s",
+                    (doctype, fieldname, property_name),
+                )
+            else:
+                self._frappe.db.sql(
+                    "DELETE FROM `tabProperty Setter` WHERE doc_type = %s AND (field_name IS NULL OR field_name = '') AND property = %s",
+                    (doctype, property_name),
+                )
+            self._require_guarded_write()
+            self._commit_durable()
 
     def get_deployment_record(self, deployment_id: str) -> Optional[Dict[str, Any]]:
         """The main deployment row, or ``None`` when it does not exist (also for any id inside the evidence
@@ -2151,12 +2187,14 @@ class FrappeDeploymentAdapter:
                 self._commit_durable()
 
     def set_report_disabled(self, report_name: str, disabled: int = 1) -> None:
+        self._require_guarded_write()
         if self.in_memory:
             if report_name in self.reports:
                 self.reports[report_name]["disabled"] = disabled
         else:
             if hasattr(self._frappe, "db") and hasattr(self._frappe.db, "set_value"):
                 self._frappe.db.set_value("Report", report_name, "disabled", disabled)
+                self._require_guarded_write()
                 self._commit_durable()
 
     def get_document(self, doctype: str, name: str) -> Optional[Dict[str, Any]]:
@@ -2172,6 +2210,7 @@ class FrappeDeploymentAdapter:
         return None
 
     def set_document(self, doctype: str, name: str, doc_data: Dict[str, Any]) -> None:
+        self._require_guarded_write()
         if self.in_memory:
             self.documents[(doctype, name)] = dict(doc_data)
         else:
@@ -2185,6 +2224,7 @@ class FrappeDeploymentAdapter:
                     doc_dict["doctype"] = doctype
                     doc = self._frappe.get_doc(doc_dict)
                     doc.insert(ignore_permissions=True)
+                self._require_guarded_write()
                 self._commit_durable()
 
 
@@ -2268,6 +2308,20 @@ def _read_site_ids(site_id: str, runtime: Any = None, site_resolver: Any = None)
     if isinstance(resolved, str) and resolved != site_id and _tenant_of_site(resolved, site_resolver) == site_id:
         return (site_id, resolved)
     return (site_id,)
+
+
+def canonical_site_id(recorded: str, runtime: Any = None, site_resolver: Any = None) -> str:
+    """The authoritative identity of a ``site_id`` read from an audit row: on the tenant site, its host name (the
+    legacy alias ``_read_site_ids`` reads) maps to the tenant id; any other value is its own identity. The inverse
+    of that alias, from the same server-side site and resolver, never from the caller, so a revert of a legacy row
+    locks and looks up holds in the scope every current operation uses (CE-SEC-016 review round 2). A resolver
+    error propagates; the caller refuses."""
+    resolved = getattr(getattr(runtime, "local", None), "site", None) if runtime is not None else None
+    if not isinstance(resolved, str):
+        resolved = getattr(getattr(frappe, "local", None), "site", None)
+    if isinstance(resolved, str) and recorded == resolved:
+        return _tenant_of_site(resolved, site_resolver) or recorded
+    return recorded
 
 
 def _resolve_site_id(caller_site: Any, deployment_id: Any, start_time: float, site_resolver: Any = None, **extra: Any):
@@ -3118,19 +3172,15 @@ def revert_configuration_change(
             db=db,
             **forward_kwargs,
         )
-    except (DurableEvidenceError, InvalidDeploymentIdError) as exc:
-        # The audit store could not be read (or the id is unusable): "unavailable", never "not found".
+    except Exception as exc:
+        # The engine answers its own failures with fixed codes; whatever still reaches here is answered the same way,
+        # never with its own text (CE-SEC-016). Only the authorization refusal the caller asked to get raised
+        # (``raise_on_unauthorized`` with roles that lack rollback authority) stays raised: an operational error is
+        # never passed on because of its class (CE-SEC-016 review).
+        if forward_kwargs.get("raise_on_unauthorized") and not set(user_roles or ()) & AUTHORIZED_ROLLBACK_ROLES:
+            raise
         logger.error("rollback lookup failed for %s", deployment_id, exc_info=exc)
-        return {
-            "deployment_id": deployment_id if isinstance(deployment_id, str) and "#" not in deployment_id else None,
-            "status": "REJECTED",
-            "success": False,
-            "stage": "INSPECT",
-            "disposition": "ENGINE_UNAVAILABLE",
-            "reason_code": "engine_unavailable",
-            "reason": "The deployment record could not be read; the rollback was not attempted.",
-            "execution_time_ms": round((time.perf_counter() - start_time) * 1000, 2),
-        }
+        return rollback_inspection_failed(deployment_id, start_time)
 
 
 

@@ -92,7 +92,7 @@ def test_a_quote_that_claims_production_eligibility_over_a_blocked_item_is_refus
     assert e.value.code == "OA-012"
     w.quote = q
     v = svc.review(Claims(), tenant_id=T, blueprint_id=BP)
-    assert v["canDecide"] is False and "quote" in [b["key"] for b in v["blockers"]]
+    assert v["canDecide"] is False and "requote" in [b["key"] for b in v["blockers"]]   # same check_quote path as an old-rule quote
 
 
 # ----- review round 1 (PR #505) -----
@@ -283,3 +283,63 @@ def test_the_port_names_no_item_when_only_the_quote_is_not_production_eligible()
     svc, w = eligible_world("sandbox", True)
     v = _verify(svc, w)
     assert v["blocksProduction"] is True and v["uncoveredItems"] == []      # the machine refuses with BS-006
+
+
+def old_rule_world():
+    """A quote saved before BPL-071 over a partly covered statutory row: partial did not block, so it claims eligible."""
+    from test_owner_approval import _redigest
+    partial = r("vat", "vat.sa", "covered") | {"status": "partial"}
+    svc, w = eligible_world(reqs=[partial, r("wps", "wps.sa", "covered")])
+    q = copy.deepcopy(w.quote)
+    q["production_eligible"] = True
+    w.quote = _redigest(q)
+    return svc, w
+
+
+def test_a_quote_saved_under_the_old_rule_needs_a_new_quote_and_a_new_approval():
+    """PR #505 Medium 2 (founder decision, recommended option applied): fail closed, no new data model. The old quote is
+    refused with the re-quote reason, the owner cannot approve on it, and a freshly issued quote approves again."""
+    svc, w = old_rule_world()
+    with pytest.raises(OwnerApprovalError) as e:
+        check_quote(w.quote, w.bp, w.gap, BP, datetime.fromtimestamp(NOW, timezone.utc))
+    assert e.value.code == "OA-012" and e.value.detail == "requote"
+    view = svc.review(Claims(), tenant_id=T, blueprint_id=BP)
+    assert view["canDecide"] is False and _verify(svc, w)["blocksProduction"] is True
+    with pytest.raises(OwnerApprovalError) as e2:
+        approve(svc)
+    assert e2.value.code == "OA-012"
+    w.quote = generate_quote(w.bp, w.gap, default_price_book(), now=datetime.fromtimestamp(w.t, timezone.utc))
+    assert w.quote["production_eligible"] is False and w.quote["blocks_production"] is True
+    approve(svc)                                           # a draft approval, never go-live
+    assert _verify(svc, w)["blocksProduction"] is True
+
+
+def test_the_requote_reason_reaches_the_owner_review_and_the_decision_error():
+    """PR #505 Medium 2 (fix-check e397a44e): the recovery reason is asserted at the owner-facing boundary, not only on
+    the helper. The review lists the `requote` blocker with its own label, and every decision raises OA-012 `requote`."""
+    svc, w = old_rule_world()
+    view = svc.review(Claims(), tenant_id=T, blueprint_id=BP)
+    keys = [b["key"] for b in view["blockers"]]
+    assert "requote" in keys and "quote" not in keys
+    assert {"key": "requote", "labelKey": "oa.blocker.requote"} in view["blockers"]
+    for lang in ("en", "ar"):
+        assert labels(lang)["oa.blocker.requote"]
+    for decision, reason in (("approve", "agree"), ("reject", "not_for_us"), ("request_changes", "wrong_price")):
+        with pytest.raises(OwnerApprovalError) as e:
+            approve(svc, decision=decision, reason=reason)
+        assert (decision, e.value.code, e.value.detail) == (decision, "OA-012", "requote")
+
+
+def test_other_quote_faults_keep_the_generic_blocker_and_carry_their_reason():
+    """Only `requote` changes the owner's label; other OA-012 faults keep the generic one and still carry their reason."""
+    from test_owner_approval import _redigest
+    svc, w = eligible_world()
+    q = copy.deepcopy(w.quote)
+    q["binding"] = True
+    w.quote = _redigest(q)
+    view = svc.review(Claims(), tenant_id=T, blueprint_id=BP)
+    keys = [b["key"] for b in view["blockers"]]
+    assert "quote" in keys and "requote" not in keys
+    with pytest.raises(OwnerApprovalError) as e:
+        approve(svc)
+    assert e.value.code == "OA-012" and e.value.detail == "binding"

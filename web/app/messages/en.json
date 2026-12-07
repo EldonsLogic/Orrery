@@ -392,6 +392,15 @@
         "title": "No active workspace",
         "body": "You do not belong to an active workspace. Ask the workspace owner to invite you."
       }
+    },
+    "dock": {
+      "label": "Ask Seshna",
+      "ask": "Ask <brand>Seshna</brand>"
+    },
+    "language": {
+      "label": "Language",
+      "ar": "عربي",
+      "en": "English"
     }
   },
   "branding": {
@@ -1335,6 +1344,9 @@
     "confirm": {
       "title": "Confirm before it is written",
       "intro": "The assistant wants to run {tool} (risk {risk}). Check what will change.",
+      "summary": "Summary of the change",
+      "action": "Action",
+      "target": "Target",
       "changes": "Changes",
       "change": "{field}: {before} to {after}",
       "empty": "empty",
@@ -1455,6 +1467,7 @@
       "approval_spent": "This version was approved once and sent back to draft. It needs a new version before it can be approved again.",
       "tries": "You tried to approve this version too many times. Ask us for help.",
       "quote": "The price is out of date or does not match the plan.",
+      "requote": "This price was issued under an earlier rule. A new price must be issued and approved again.",
       "stale": "The plan changed. It must be saved as a new version first.",
       "held": "The plan is on hold.",
       "integrity": "The saved records failed a safety check.",
@@ -1689,9 +1702,9 @@
         "live": "Live"
       },
       "state": {
-        "done": "completed",
-        "current": "current stage",
-        "upcoming": "not started yet"
+        "done": "Done",
+        "current": "In progress",
+        "upcoming": "Not started"
       }
     },
     "loading": "Working"

@@ -71,17 +71,28 @@ HTML_TAG = re.compile(r"<(?:/?[A-Za-z][A-Za-z0-9:-]*(?=[\s/>]|$)|[?!])")  # any 
 STATUS_LINE = re.compile(r"^[ \t>*_-]*\**Status\**[ \t]*:\**[ \t]*(.*)$", re.MULTILINE | re.IGNORECASE)
 
 PUNCT = set("!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~")
-BLOCK_START = re.compile(r" {0,3}(?:[<#>*+=_~`|-]|\d{1,9}[.)])")
+BLOCK_START = re.compile(r"(?:[<#>*+=_~`|-]|\d{1,9}[.)])")
+SIMPLE_LINK_DEST = re.compile(r"[^\s()<>\"'`]*\)")
 
 
 def _plain_paragraph_lines(text, start, end):
     """True when every line touched by text[start:end] is a plain paragraph line: not blank, no block marker at its
-    start (HTML block, heading, quote, list, fence, rule, setext underline) and no table pipe. Only then can a code
-    span cross a line break the way CommonMark reads it; anywhere else a span is not assumed to form."""
+    start (HTML block, heading, quote, list, fence, rule, setext underline), no leading whitespace (a list item's
+    indented lines can still start an HTML block) and no table pipe. Only then can a code span cross a line break
+    the way CommonMark reads it; anywhere else a span is not assumed to form."""
     a = text.rfind("\n", 0, start) + 1
     b = text.find("\n", end)
     lines = text[a:len(text) if b < 0 else b].split("\n")
-    return all(ln.strip() and "|" not in ln and not BLOCK_START.match(ln) for ln in lines)
+    return all(ln.strip() and ln[0] not in " \t" and "|" not in ln and not BLOCK_START.match(ln) for ln in lines)
+
+
+def _opener_may_be_taken(before):
+    """True when a backtick after `before` (its line so far, earlier spans already removed) may belong to a link
+    destination or title, a link reference definition, an autolink or raw HTML, which CommonMark reads before code
+    spans. Then the backtick is not taken as a span opener (fail closed)."""
+    if "<" in before or re.match(r" {0,3}\[[^\]]*\]:", before):
+        return True
+    return any(not SIMPLE_LINK_DEST.match(before[m.end():]) for m in re.finditer(r"\]\(", before))
 
 
 def _strip_code_spans(text):
@@ -114,7 +125,9 @@ def _strip_code_spans(text):
                 close = (k, m)
                 break
             k = m
-        if close and ("\n" not in text[i:close[1]] or _plain_paragraph_lines(text, i, close[1])):
+        line_so_far = "".join(out).rsplit("\n", 1)[-1]
+        if (close and not _opener_may_be_taken(line_so_far)
+                and ("\n" not in text[i:close[1]] or _plain_paragraph_lines(text, i, close[1]))):
             out.append(" " + "\n" * text.count("\n", i, close[1]))
             i = close[1]
         else:
@@ -199,6 +212,8 @@ def _adr_accepted(path, market=None):
             return False
         live = _live_text(text).splitlines()  # GOV-092: a line only in a fence or comment does not count
         live_end = next((i for i, l in enumerate(live) if l.startswith("## ")), len(live))
+        if _has_html("\n".join(live[:live_end])):
+            return False  # an exclusion line inside an HTML wrapper does not count either
         hits = [l for l in live[:live_end] if re.match(r"Excluded markets?:", l, re.IGNORECASE)]
         m = EXCLUSION_LINE.match(hits[0]) if len(hits) == 1 else None
         if not m or market not in {c.strip() for c in m.group(1).split(",")}:

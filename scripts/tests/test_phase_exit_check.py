@@ -899,7 +899,25 @@ def test_an_unrelated_escaped_backtick_no_longer_refuses_the_whole_line(tmp_path
     "# h `\n<span hidden>` y\n",  # a heading is one line
     "a | `b\n<span hidden> | c`\n",  # table rows are one line each
     "- a `\n> <span hidden>` b\n",  # a quote marker starts a new block
+    'See [a](/u "`") <span hidden>\nend</span> `\n',  # the link title takes the backtick first
+    "See [a](/x`y) <span hidden>\nend</span> `\n",  # so does a link destination
+    "[r]: /u \"`\" <span hidden> `\n",  # and a link reference definition
+    "- a\n\n    text `x\n    <div hidden>` y\n",  # an indented list line can start an HTML block
+    "10. item\n    text `x\n    <div hidden>` y\n",
+    "mail <a`b@x.co> <span hidden> `\n",  # an autolink takes the backtick first
 ))
 def test_a_span_that_would_cross_a_block_boundary_hides_nothing(tmp_path, prose):
     dec = _dec(tmp_path, "Market tag: CMP-004 -> SA")
     assert p.tag_change_problems(_ch(), [prose + LOGLINE], dec)
+
+
+def test_a_simple_link_before_a_code_span_still_lets_the_span_hide_html(tmp_path):
+    dec = _dec(tmp_path, "Market tag: CMP-004 -> SA")
+    assert p.tag_change_problems(_ch(), ["See [x](https://e.x/a) and `<pre>` here.\n" + LOGLINE], dec) == []
+
+
+def test_an_exclusion_line_inside_an_html_wrapper_excludes_nothing(tmp_path):
+    adr = tmp_path / "ADR-0076-x.md"
+    adr.write_text(ADR_HEAD + "Status: Accepted\nApproved by: both\n<details>\nExcluded markets: SA\n</details>\n\n## Context\n",
+                   encoding="utf-8")
+    assert p._adr_accepted(adr, "SA") is False

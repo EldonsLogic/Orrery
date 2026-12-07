@@ -12,6 +12,9 @@ Fixes Sam's latest REQUEST_CHANGES on #530 (review 6212964867 at 06514be7), the 
 - `scripts/phase_exit_check.py`: `_has_html` strips CommonMark inline code spans with a scanner instead of a one-line regex. A backslash-escaped backtick opens nothing (the old code skipped the whole line). A span may cross a line break only when every line it touches is a plain paragraph line: not blank, no block marker at the start (HTML block, heading, quote, list, fence, rule, setext underline), no table pipe. Anywhere else the span is not assumed to form and HTML in it still refuses the document (fail closed). In the merge, `_adr_accepted` reads the `Excluded markets:` line from the live text (outside fences and comments).
 - `scripts/tests/test_phase_exit_check.py`: a wrapped two-line span passes in a log and in an ADR. An unrelated escaped backtick no longer refuses the line. Five block-boundary cases still refuse. An exclusion line inside a fence or comment excludes nothing.
 
+## Advisor review (Opus, read-only)
+- Found two bypasses in the first scanner, both fixed with tests. (1) A backtick inside a link destination or title, a reference definition or an autolink opened a span that CommonMark never forms. Now a backtick that follows an unclosed `](`, a `[x]:` definition or any `<` on its line opens nothing. (2) An indented list line can still start an HTML block. Now a span crosses lines only when no touched line is indented. The advisor also suggested refusing an `Excluded markets:` line inside an HTML wrapper in the ADR header; done. Nothing found in the #512 binding.
+
 ## Decisions
 - No new decision. The conservative paragraph rule keeps the fail-closed design that the earlier hidden-wrapper findings asked for.
 
@@ -20,7 +23,7 @@ Fixes Sam's latest REQUEST_CHANGES on #530 (review 6212964867 at 06514be7), the 
 - `docs/GATES.md:26`: Eldon agreed in writing on 2026-12-07. The partner's written agreement is still owed (RULES 48).
 
 ## Tests
-`scripts/tests/test_phase_exit_check.py`: 124 passed.
+`scripts/tests/test_phase_exit_check.py`: 132 passed.
 
 ## Tokens or cost
 Unknown.

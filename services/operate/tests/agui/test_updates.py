@@ -714,3 +714,93 @@ def test_oversized_body_without_a_length_is_refused_while_reading(make):
     c = TestClient(create_app(deps))
     r = c.post("/v1/agent/updates", content=chunks(), headers={"authorization": "Bearer tok-a", "host": HOST})
     assert r.status_code == 413
+
+
+# -- partner review round: M2 (record grant re-checked per frame), M5 (capped buffer), L8 (sequence range) --------
+def test_record_grant_is_rechecked_before_the_second_frame(make):
+    deps, store = make()
+    calls = []
+
+    def once(p, n):  # grants the first call for an item, denies after: a record access change mid-item
+        calls.append(n.seq)
+        return frozenset({"name"}) if calls.count(n.seq) == 1 else None
+
+    evs, raw = collect(updates(deps, cfg=cfg_for(FakeFeed([note(1)]), authorize=once), polls=1))
+    assert [n["refId"] for n in notes(evs)] == ["thr_1"]
+    assert "live.update" not in raw and calls.count(1) >= 2
+    reasons = [e["data"]["reason_code"] for e in store.read("t_acme") if e["type"] == "permission.denied"]
+    assert reasons == ["record_not_authorized"]
+
+
+def test_record_grant_that_shrinks_or_fails_before_the_second_frame_stops_the_item(make):
+    for second in (frozenset(), RuntimeError("down"), ["name"]):
+        deps, _ = make()
+        calls = []
+
+        def auth(p, n, second=second):
+            calls.append(n.seq)
+            if calls.count(n.seq) == 1:
+                return frozenset({"name"})
+            if isinstance(second, Exception):
+                raise second
+            return second
+
+        evs, raw = collect(updates(deps, cfg=cfg_for(FakeFeed([note(1)]), authorize=auth), polls=1))
+        assert len(notes(evs)) == 1 and "live.update" not in raw and evs[-1]["type"] == "RUN_FINISHED"
+
+
+def test_capped_append_never_holds_more_than_limit_plus_one():
+    from agui.app import append_capped
+    buf = bytearray()
+    assert append_capped(buf, b"x" * (1024 * 1024), 4096) is True
+    assert len(buf) == 4097
+    buf = bytearray(b"a" * 4000)
+    assert append_capped(buf, b"b" * 96, 4096) is False and len(buf) == 4096
+    assert append_capped(buf, b"c" * (1024 * 1024), 4096) is True and len(buf) == 4097
+
+
+def test_read_capped_with_one_huge_chunk_returns_limit_plus_one():
+    import asyncio
+    from agui.app import read_capped
+
+    class Req:
+        headers = {}
+
+        async def stream(self):
+            yield b"x" * (1024 * 1024)
+
+    assert len(asyncio.run(read_capped(Req(), 4096))) == 4097
+
+
+@pytest.mark.parametrize("bad", [0, -1, 10 ** 30])
+def test_out_of_range_sequence_is_dropped_live(make, bad):
+    deps, store = make()
+    cur = _first_cursor(deps, [note(1)], data={"surfaces": ["inbox"]})
+    deps2, store2 = make()
+    first = [True]
+
+    class Feed(FakeFeed):
+        def read(self, principal, surfaces, cursor, limit):
+            out = ([note(bad)] if first[0] else []) + super().read(principal, surfaces, cursor, limit)
+            first[0] = False
+            return out
+
+    evs, _ = collect(updates(deps2, Feed([note(2)]), data={"surfaces": ["inbox"], "cursor": cur}))
+    assert evs[-1]["type"] == "RUN_FINISHED" and [n["refId"] for n in notes(evs)] == ["thr_2"]
+    reasons = [e["data"]["reason_code"] for e in store2.read("t_acme") if e["type"] == "permission.denied"]
+    assert reasons == ["bad_sequence"]
+
+
+@pytest.mark.parametrize("bad", [0, -1, 10 ** 30])
+def test_out_of_range_sequence_is_dropped_in_the_initial_drain(make, bad):
+    deps, store = make()
+
+    class Feed(FakeFeed):  # with no cursor the bad item sits LAST in the drained batch
+        def read(self, principal, surfaces, cursor, limit):
+            out = super().read(principal, surfaces, cursor, limit)
+            return out + [note(bad)] if not cursor else out
+
+    evs, _ = collect(updates(deps, Feed([note(1), note(2)])))
+    assert evs[-1]["type"] == "RUN_FINISHED" and [n["refId"] for n in notes(evs)] == ["thr_1", "thr_2"]
+    reasons = [e["data"]["reason_code"] for e in store.read("t_acme") if e["type"] == "permission.denied"]
+    assert reasons == ["bad_sequence"]

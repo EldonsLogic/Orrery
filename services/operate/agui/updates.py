@@ -104,6 +104,22 @@ def _permitted(cfg, principal, surfaces) -> tuple:
     return tuple(s for s in surfaces if set(principal.role_ids) & set(cfg.surface_roles.get(s, ())))
 
 
+def _valid_seq(x) -> bool:
+    """ADR-0097 item 5: a sequence is an int from 1 to MAX_SEQ; anything else is dropped as `bad_sequence`."""
+    return isinstance(x, int) and not isinstance(x, bool) and 1 <= x <= MAX_SEQ
+
+
+def _fields(cfg, principal, n):
+    """The record and field grant in force now: a frozenset of param names, or None to deny. Fails closed."""
+    try:
+        fields = cfg.authorize(principal, n)
+    except Exception:
+        return None
+    if not isinstance(fields, (set, frozenset)) or not all(isinstance(f, str) for f in fields):
+        return None
+    return frozenset(fields)
+
+
 def _audience_ok(n, p) -> bool:
     return p.subject in n.audience_subjects or bool(set(p.role_ids) & set(n.audience_roles))
 
@@ -219,8 +235,13 @@ def _stream(deps, cfg, p, surfaces, seq, locale, headers, sleep, clock, max_poll
                     if not batch:
                         break
                     items = (items + batch)[-cfg.initial_backlog:]
-                    last = getattr(batch[-1], "seq", None)
-                    if not isinstance(last, int) or isinstance(last, bool) or (at is not None and last <= int(at)):
+                    valid = [x for x in (getattr(b, "seq", None) for b in batch) if _valid_seq(x)]
+                    if not valid:  # the position only moves over validated sequences; bad ones are dropped below
+                        if len(batch) < cfg.batch:
+                            break
+                        raise DomainFailure("limit")  # a full batch with no valid position: the head cannot be reached
+                    last = valid[-1]
+                    if at is not None and last <= int(at):
                         raise DomainFailure("limit")
                     at = str(last)
                     if len(batch) < cfg.batch:
@@ -230,7 +251,7 @@ def _stream(deps, cfg, p, surfaces, seq, locale, headers, sleep, clock, max_poll
             progressed = False
             for n in items:
                 nseq = getattr(n, "seq", None)
-                if not isinstance(nseq, int) or isinstance(nseq, bool) or nseq > MAX_SEQ:
+                if not _valid_seq(nseq):
                     if "bad_sequence" not in denied:  # skip it: ending the stream would repeat on every reconnect
                         denied.add("bad_sequence")
                         deps.auditor.denied(p.tenant_id, "bad_sequence")
@@ -244,11 +265,8 @@ def _stream(deps, cfg, p, surfaces, seq, locale, headers, sleep, clock, max_poll
                     if reason == "ok" and not _audience_ok(n, fresh):
                         reason = "audience_mismatch"
                     if reason == "ok":  # current record and field authorization, per principal, not just per role
-                        try:
-                            fields = cfg.authorize(fresh, n)
-                        except Exception:
-                            fields = None
-                        if not isinstance(fields, (set, frozenset)) or not all(isinstance(f, str) for f in fields):
+                        fields = _fields(cfg, fresh, n)
+                        if fields is None:
                             reason = "record_not_authorized"
                         else:
                             value["params"] = {k: v for k, v in value["params"].items() if k in fields}
@@ -270,14 +288,21 @@ def _stream(deps, cfg, p, surfaces, seq, locale, headers, sleep, clock, max_poll
                         denied.add(reason)
                         deps.auditor.denied(p.tenant_id, reason)
                     continue
-                for f in frames:
+                for i, f in enumerate(frames):
                     again, now_allowed = current()  # permissions changed since this item was checked: send nothing more
                     if now_allowed != allowed or set(map(str, again.role_ids)) != set(map(str, fresh.role_ids)):
                         raise AuthFailure(401)
+                    if i:  # the record grant is asked again too: a revoked or narrowed grant stops the rest of this item
+                        now_fields = _fields(cfg, again, n)
+                        if now_fields is None or not fields <= now_fields:
+                            if "record_not_authorized" not in denied:
+                                denied.add("record_not_authorized")
+                                deps.auditor.denied(p.tenant_id, "record_not_authorized")
+                            break
                     yield f
-                shown = nseq
+                    sent += 1
+                shown = nseq  # the first frame already carried this position's cursor
                 emitted = True
-                sent += 2
                 if sent >= max_events:
                     break
             if sent >= max_events:

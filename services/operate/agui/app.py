@@ -17,10 +17,18 @@ async def read_capped(request, limit: int) -> bytes:
         return b"\0" * (limit + 1)
     buf = bytearray()
     async for chunk in request.stream():
-        buf += chunk
-        if len(buf) > limit:
-            return bytes(buf[: limit + 1])
+        if append_capped(buf, chunk, limit):
+            return bytes(buf)
     return bytes(buf)
+
+
+def append_capped(buf: bytearray, chunk: bytes, limit: int) -> bool:
+    """Append at most enough of `chunk` to make `buf` limit + 1 bytes; True once over `limit`. One oversize chunk
+    is never copied whole, so the buffer never holds more than limit + 1 bytes."""
+    room = limit + 1 - len(buf)
+    if room > 0:
+        buf += memoryview(chunk)[:room]
+    return len(buf) > limit
 
 
 def create_app(deps: Dependencies):

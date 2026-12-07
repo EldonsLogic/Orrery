@@ -9,10 +9,15 @@ Plan IDs: BPL-075, BPL-083
 BPL-075: gap-report kinds and rigid kinds now come from one module, `services/discovery/gap_analysis/kinds.py`. Gap analysis, quote, owner approval and the component request pipeline read them from there; their four private lists are deleted, and a test fails if any of them defines its own. BPL-083: the draft checks in `component_request/draft.py` use `re.fullmatch`, with a trailing-newline refusal test per check.
 
 ## Delegated tasks
-- Opus subagent, read-only review of the diff (Tier 3, rigid kinds); result recorded below.
+- Opus subagent, read-only review of the diff (Tier 3, rigid kinds). Result: no behaviour change for today's kinds; one defect and three nits.
+  - Defect fixed: `from gap_analysis.kinds import ...` ran the package `__init__`, which loaded `analyse` and the blueprint registry, so quote and owner approval needed blueprint dependencies. `gap_analysis/__init__.py` is now lazy (PEP 562), with a subprocess test that the import stays clean.
+  - Nit fixed: the guard test also refuses a comparison with a single rigid kind (`kind == "compliance"`).
+  - Nit fixed: the by-path loader raises a clear ImportError when the file is missing.
+  - Nit left: quote and pipeline are checked for equality rather than identity; the AST guard covers literals.
 
 ## Files touched
 - services/discovery/gap_analysis/kinds.py (new): `KINDS` (report order) and `RIGID_KINDS`.
+- services/discovery/gap_analysis/__init__.py: lazy import of `analyse`.
 - services/discovery/gap_analysis/analyse.py: `KIND_ORDER` built from `KINDS`; `kind_hint` rigid for any rigid kind (same output for the five kinds emitted today).
 - services/discovery/quote/generate.py, services/discovery/owner_approval/sections.py: import the sets.
 - services/blueprint/component_request/pipeline.py: loads `kinds.py` by path (no discovery import).

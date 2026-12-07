@@ -39,6 +39,8 @@ def _load_gap_kinds():
     not import discovery code. A missing or broken file fails at import, never with an empty set."""
     path = Path(__file__).resolve().parents[2] / "discovery" / "gap_analysis" / "kinds.py"
     spec = importlib.util.spec_from_file_location("_seshna_gap_kinds", path)
+    if spec is None or spec.loader is None:
+        raise ImportError(f"gap kinds not found: {path}")
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return frozenset(mod.KINDS), frozenset(mod.RIGID_KINDS)

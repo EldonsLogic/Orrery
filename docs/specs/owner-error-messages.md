@@ -43,7 +43,7 @@ Key pattern: `errors.owner.<class_id>` for chat-level classes, which belong to t
 - When: the runtime parked an R2 call, or a tainted R1 call, for the user to confirm (`approval_required` status; the user confirms, ADR-0043 rule 3). A human who submits an agent's draft becomes its initiator (action-policy-table).
 - English: "{record} is ready for your review. Open it, check the details, and confirm it when you are happy."
 - Arabic: "{record} جاهز لمراجعتك. افتحه وراجع التفاصيل ثم أكّده عندما تكون راضياً عنه."
-- Next step: open the record and confirm. Conditional: needs the approval inbox (OPR-007, todo); until it exists, and while no chat action can open and confirm a parked record, the message ends at "{record} is ready for your review in your approvals" with no button, and the owner opens the record from the app. Fallback English: "{record} is ready for your review. Open it in the app, check the details, and confirm it there." Arabic: "{record} جاهز لمراجعتك. افتحه في التطبيق وراجع التفاصيل ثم أكّده هناك."
+- Next step: open the record and confirm. Conditional: needs the approval inbox (OPR-007, todo); until it exists, and while no chat action can open and confirm a parked record, the chat uses only the fallback below, with no button and no mention of an approvals inbox, and the owner opens the record from the app. Fallback English: "{record} is ready for your review. Open it in the app, check the details, and confirm it there." Arabic: "{record} جاهز لمراجعتك. افتحه في التطبيق وراجع التفاصيل ثم أكّده هناك."
 - Reason code (log only): `approval_required`
 
 ### E2a. Needs a second approver

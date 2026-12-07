@@ -14,7 +14,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
-from gap_analysis.kinds import KINDS as _GAP_KINDS, RIGID_KINDS
+from gap_kinds import KINDS as _GAP_KINDS, RIGID_KINDS
 
 from .errors import QuoteError
 from .money import checked, is_int, money, mul_bp, percent_text
@@ -25,10 +25,10 @@ GAP_SCHEMA = "1"
 MAX_LINES = 2000
 MAX_REQUESTS = 5000
 STATUSES = ("covered", "partial", "uncovered", "not_analysed")
-# statutory areas (RIGID_KINDS, from gap_analysis.kinds) are rigid-zone (RULES 21, 30): a build for them is never priced as
+# statutory areas (RIGID_KINDS, from contracts/gap-analysis-kinds.json) are rigid-zone (RULES 21, 30): a build for them is never priced as
 # configurable (BPL-071)
 # the gap analysis kinds (DSC-020); any other kind, a case variant included, is refused, never priced (fail closed)
-KINDS = frozenset(_GAP_KINDS)   # one source: gap_analysis.kinds (BPL-075)
+KINDS = frozenset(_GAP_KINDS)   # one source: contracts/gap-analysis-kinds.json (BPL-075)
 _LABELS = json.loads(Path(__file__).with_name("labels.json").read_text(encoding="utf-8"))
 _PH = re.compile(r"\{([a-z_]+)\}")
 _ID_LIKE = re.compile(r"^[A-Za-z0-9._:/#\[\]-]{1,200}$")

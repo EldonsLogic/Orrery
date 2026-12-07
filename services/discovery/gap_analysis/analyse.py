@@ -18,13 +18,12 @@ _BP = str(Path(__file__).resolve().parents[2] / "blueprint")
 if _BP not in sys.path:
     sys.path.insert(0, _BP)
 
+from gap_kinds import KINDS, RIGID_KINDS  # noqa: E402
 from registry import Registry  # noqa: E402
-
-from .kinds import KINDS, RIGID_KINDS  # noqa: E402
 from validator import semver  # noqa: E402
 
 SCHEMA_VERSION = "1"
-KIND_ORDER = {k: i for i, k in enumerate(KINDS)}   # one source: kinds.py (BPL-075)
+KIND_ORDER = {k: i for i, k in enumerate(KINDS)}   # one source: contracts/gap-analysis-kinds.json (BPL-075)
 STATUSES = ("covered", "partial", "uncovered")
 MAX_ID = 200
 _LABELS = json.loads((Path(__file__).with_name("labels.json")).read_text(encoding="utf-8"))

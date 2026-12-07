@@ -17,7 +17,7 @@ report = analyse(blueprint_dict, library)   # library: registry.Registry or a li
 
 Integrations, VAT, payroll and roles are not analysed (Q-340).
 
-The kinds of the report (`KINDS`) and the statutory ones (`RIGID_KINDS`: compliance, vat, payroll, wps; `kind_hint` rigid) are defined once, in `kinds.py`; quote, owner approval and the component request pipeline read them from there (BPL-075, enforced by `tests/test_kinds_one_source.py`). Changing them changes this contract: ADR and security review.
+The kinds of the report (`KINDS`) and the statutory ones (`RIGID_KINDS`: compliance, vat, payroll, wps; `kind_hint` rigid) are defined once, in the contract `contracts/gap-analysis-kinds.json` (ADR-0101). Gap analysis, quote and owner approval read it through `services/discovery/gap_kinds.py`, the component request pipeline through its own reader; both refuse a malformed file at import (BPL-075, enforced by `tests/test_kinds_one_source.py`). Changing it changes the contract: ADR and security review.
 
 ## Status
 - `covered`: an admitted, eligible manifest provides it, in a version every binding accepts, its own `requires` are met, the binding's parameters fit the manifest and the engine target is tested.

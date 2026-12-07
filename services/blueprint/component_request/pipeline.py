@@ -17,7 +17,6 @@ import copy
 import functools
 import hashlib
 import hmac
-import importlib.util
 import json
 import re
 from dataclasses import dataclass
@@ -34,16 +33,25 @@ from .text import clean, injection, per_client, personal_data, scope_hits
 SCHEMA_VERSION = "1"
 
 
-def _load_gap_kinds():
-    """The gap-analysis contract's kinds (BPL-075): one source, loaded by path (it has no imports) so this service does
-    not import discovery code. A missing or broken file fails at import, never with an empty set."""
-    path = Path(__file__).resolve().parents[2] / "discovery" / "gap_analysis" / "kinds.py"
-    spec = importlib.util.spec_from_file_location("_seshna_gap_kinds", path)
-    if spec is None or spec.loader is None:
-        raise ImportError(f"gap kinds not found: {path}")
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return frozenset(mod.KINDS), frozenset(mod.RIGID_KINDS)
+GAP_KINDS_CONTRACT = Path(__file__).resolve().parents[3] / "contracts" / "gap-analysis-kinds.json"
+
+
+def _load_gap_kinds(path: Path = GAP_KINDS_CONTRACT) -> tuple[frozenset[str], frozenset[str]]:
+    """The gap-analysis kinds (BPL-075, ADR-0101), read as data from the contract file so this service runs no discovery
+    code. A missing, broken or inconsistent file fails at import (also under -O), never with an empty set."""
+    try:
+        doc = json.loads(path.read_text(encoding="utf-8"))
+        kinds, rigid = doc["kinds"], doc["rigid"]
+    except (OSError, ValueError, TypeError, KeyError) as exc:
+        raise ImportError(f"gap kinds contract unreadable: {path}: {exc}") from None
+    for name, items in (("kinds", kinds), ("rigid", rigid)):
+        if not isinstance(items, list) or not items or not all(isinstance(k, str) and k for k in items):
+            raise ImportError(f"gap kinds contract: {name} must be a non-empty list of non-empty strings")
+        if len(set(items)) != len(items):
+            raise ImportError(f"gap kinds contract: {name} repeats a kind")
+    if not set(rigid) <= set(kinds):
+        raise ImportError("gap kinds contract: rigid must be a subset of kinds")
+    return frozenset(kinds), frozenset(rigid)
 
 
 # `RIGID_KINDS` (`compliance`, `vat`, `payroll`, `wps`) are rigid-zone (RULES 21, 30): accepted, recorded and refused for

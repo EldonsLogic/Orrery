@@ -462,12 +462,13 @@ class FakeAdapter:
             return
         if not allowed:  # an unknown class allows nothing, even an artifact without components
             raise AdapterError("component_not_eligible", {"pointer": "/components"})
-        for prefix, art in (("", artifact), ("/inverse", artifact.get("inverse"))):
-            if not isinstance(art, dict):
-                continue
+        parts = [(prefix, art) for prefix, art in (("", artifact), ("/inverse", artifact.get("inverse")))
+                 if isinstance(art, dict)]
+        for prefix, art in parts:  # ADP-C-076: ids of both parts before any level, so no entry can shadow another
             ids = [c.get("id") for c in art["components"]]
-            if ids != sorted(set(ids)):  # x-validator-rules: unique and sorted, so no entry can shadow another
+            if ids != sorted(set(ids)):  # x-validator-rules: unique and sorted
                 raise AdapterError("invalid_request", {"fields": [prefix + "/components"]})
+        for prefix, art in parts:
             for i, comp in enumerate(art["components"]):
                 if comp.get("certificationLevel") not in allowed:
                     raise AdapterError("component_not_eligible", {"pointer": f"{prefix}/components/{i}"})

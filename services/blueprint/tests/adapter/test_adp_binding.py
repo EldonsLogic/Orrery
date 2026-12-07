@@ -1,4 +1,4 @@
-"""Component certification binding (contracts/engine-adapter.md 4.3, 4.4; ADP-C-074, ADP-C-075; ADR-0101, BPL-086).
+"""Component certification binding (contracts/engine-adapter.md 4.3, 4.4; ADP-C-074 to ADP-C-076; ADR-0101, BPL-086).
 
 The 0.3.0 samples (contracts/examples/compiled-artifact-v0-3-*.json) are the 0.1.0 samples with artifactSchema 0.3.0
 and each component bound to the fixture registry manifest of the same id and version (services/blueprint/fixtures/
@@ -181,14 +181,38 @@ def test_adp_c_075_pre_binding_artifact_refused_on_production_when_required():
     assert t.code_of(t.plan(hs, t.sample("add-field"))) is None  # sandbox keeps pre-binding artifacts
 
 
-def test_duplicate_component_ids_are_refused(h):
-    _site(h, "sandbox")
-    a = copy.deepcopy(bound("add-field"))
-    dup = copy.deepcopy(a["components"][0])
-    dup["certificationLevel"] = "certified"
-    a["components"].insert(1, dup)  # same id twice: a map keyed by id would let one shadow the other
-    r = t.plan(h, t.seal(a))
-    assert t.code_of(r) == "invalid_request" and r["error"]["details"] == {"fields": ["/components"]}
+# ------------------------------------------------------------------ ADP-C-076: duplicate or unsorted component ids
+def _bad_ids(art: dict, kind: str, where: str) -> dict:
+    a = copy.deepcopy(art)
+    comps = (a if where == "forward" else a["inverse"])["components"]
+    if kind == "duplicate":
+        dup = copy.deepcopy(comps[0])
+        dup["certificationLevel"] = "certified"
+        comps.insert(1, dup)  # same id twice: a map keyed by id would let one shadow the other
+    else:
+        comps[0], comps[1] = comps[1], comps[0]
+    return t.seal(a)
+
+
+@pytest.mark.parametrize("op", ["plan", "preview", "apply", "rollback"])
+@pytest.mark.parametrize("kind", ["duplicate", "unsorted"])
+@pytest.mark.parametrize("site_class,where", [("sandbox", "forward"), ("sandbox", "inverse"),
+                                              ("production", "forward"), ("production", "inverse")])
+def test_adp_c_076_duplicate_or_unsorted_ids_are_refused_before_any_level(h, op, kind, site_class, where):
+    _site(h, site_class)
+    a = _bad_ids(bound("add-field"), kind, where)  # on production the fixture levels are not eligible either
+    before, events = t.snapshot(h), len(h.events())
+    if op == "rollback":
+        r = t.rollback(h, a)
+    elif op == "apply":
+        r = h.call("apply", t.ctx(version="0.3.0"), {"idempotencyKey": t.key(), "artifact": a, "planToken": "pln_" + "a" * 40,
+                                                     "approvals": {"changeApproved": t.ulid()}})
+    else:
+        r = t.plan(h, a, op=op)
+    assert not r["ok"], r
+    assert r["error"]["code"] == "invalid_request"
+    assert r["error"]["details"] == {"fields": ["/components" if where == "forward" else "/inverse/components"]}
+    assert t.snapshot(h) == before and len(h.events()) == events
 
 
 def test_an_unknown_site_class_refuses_a_bound_artifact_without_components():

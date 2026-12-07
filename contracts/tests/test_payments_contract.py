@@ -604,36 +604,47 @@ def test_released_reservation_resize_and_manual_allocation_are_documented():
     assert "is not re-sized by code" in md and "a released reservation returns its amount to the unallocated balance" in md
 
 
-def release_with_no_open_draft(net_captured, posted, pending, outstanding):
+def release_with_no_open_draft(net_captured, posted, pending, outstanding, state="captured", held=False):
     """Section 11, release with no open draft (#393 Sam fix-check 165543c0): after the capped draft posted or was voided,
-    a released reservation on a `captured` or `refunded_partial` payment gives (new code draft or None, state)."""
+    a released reservation on a `captured` or `refunded_partial` payment gives (new code draft or None, state). The
+    over-collection test is the first draft's: net captured minus posted receipts above outstanding, without pending."""
+    if held:                                         # PAY-DATA-001: no code draft, a human allocates
+        return None, state
     cap = max(0, net_captured - posted - pending)
     draft = min(cap, outstanding)
-    state = "unallocated" if cap > outstanding else "captured"
+    if net_captured - posted > outstanding:
+        state = "unallocated"
     return draft or None, state
 
 
 def test_release_after_the_capped_draft_posted_or_was_voided():
     """Capture 100 against 100 outstanding, reserve 30, external refund 20: the capped draft of 50 posts. Releasing the
-    30 frees money that no draft holds; code drafts it, so it never sits off the links in a `captured` payment."""
+    30 frees money that no draft holds; code drafts it, so it never sits off the links."""
     net, pending = 100 - 20, 30
     first = draft_amount(net, 0, pending, 100)
     assert first == 50 and first <= receipt_cap(net, 0, first, pending, 100)
     posted = first                                                     # the capped draft posts
-    assert release_with_no_open_draft(net, posted, 0, 100 - posted) == (30, "captured")
-    d, _ = release_with_no_open_draft(net, posted, 0, 100 - posted)
+    rp = "refunded_partial"                                            # the external refund of 20
+    assert release_with_no_open_draft(net, posted, 0, 100 - posted, rp) == (30, rp)
+    d, _ = release_with_no_open_draft(net, posted, 0, 100 - posted, rp)
     assert d <= receipt_cap(net, posted, d, 0, 100 - posted)           # the new draft posts
     assert unallocated_balance(net, posted + d, 0) == 0                # nothing stranded
     # external refund 70: the cap is 0, the draft is voided; release gives a draft of 30
     assert resize_code_draft(100 - 70, 0, 30, 100) is None
-    assert release_with_no_open_draft(100 - 70, 0, 0, 100) == (30, "captured")
+    assert release_with_no_open_draft(100 - 70, 0, 0, 100, rp) == (30, rp)
     # links settled elsewhere meanwhile: no draft, the freed money moves the payment to `unallocated`
-    assert release_with_no_open_draft(net, posted, 0, 0) == (None, "unallocated")
+    assert release_with_no_open_draft(net, posted, 0, 0, rp) == (None, "unallocated")
     # links can take only part: draft what they take, the rest is the unallocated balance
-    assert release_with_no_open_draft(net, posted, 0, 10) == (10, "unallocated")
+    assert release_with_no_open_draft(net, posted, 0, 10, rp) == (10, "unallocated")
     assert unallocated_balance(net, posted, 10) == 20
-    # a release that leaves the cap at zero (another reservation still pending) makes no draft
-    assert release_with_no_open_draft(net, posted, 30, 50) == (None, "captured")
+    # another reservation still pending: cap 0 makes no draft; a partial cap drafts what it allows
+    assert release_with_no_open_draft(net, posted, 30, 50, rp) == (None, rp)
+    assert release_with_no_open_draft(net, posted, 10, 50, rp) == (20, rp)
+    # one over-collection measure: capture 100, outstanding 80, 30 reserved is over-collected however the cap stands
+    assert release_with_no_open_draft(100, 0, 30, 80) == (70, "unallocated")
+    assert release_with_no_open_draft(100, 0, 0, 80) == (80, "unallocated")
+    # a payment held by PAY-DATA-001 gets no code draft
+    assert release_with_no_open_draft(net, posted, 0, 50, rp, held=True) == (None, rp)
 
 
 def test_release_with_no_open_draft_is_documented():
@@ -642,8 +653,9 @@ def test_release_with_no_open_draft_is_documented():
     assert "**Release with no open draft.**" in sec
     assert "code makes a new code draft in the same transaction at the lesser of the new posting cap" in sec
     assert "the payment moves to `unallocated` (`over_collected`, 5.6)" in sec
+    assert "measured without pending reservations" in sec and "On a payment held by `PAY-DATA-001` code makes no draft" in sec
     table = md.split("### 5.6 States and transitions", 1)[1].split("\n### ", 1)[0]
-    assert "a released refund reservation with no open draft frees more than the links' outstanding balances" in table
+    assert "after a released refund reservation with no open draft, net captured minus posted receipts is above" in table
     assert "When a release finds no open draft" in md
 
 

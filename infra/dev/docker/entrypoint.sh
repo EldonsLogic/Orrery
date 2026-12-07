@@ -38,6 +38,10 @@ mkdir -p "${SITES_DIR}"
 rm -rf "${SITES_DIR}/assets"
 ln -s "${BENCH_DIR}/assets" "${SITES_DIR}/assets"
 # The config holds the Redis password: write it owner-only and swap it in atomically.
+# SEC-021 (Eldon New 1): "disable_render_safe_exec": 0 gives every Jinja render the restricted globals, without
+# frappe.call or frappe.enqueue, so a stored template cannot run another site's job cleanup in-process. The name
+# reads inverted: upstream restricts when the value is falsy and defaults to 1 (unrestricted). Keep it a number;
+# the string "0" is truthy and leaves templates unrestricted.
 (
 umask 077
 cat <<EOF > "${CONFIG_FILE}.tmp"
@@ -48,7 +52,8 @@ cat <<EOF > "${CONFIG_FILE}.tmp"
   "redis_queue": "redis://:${REDIS_PASSWORD}@${REDIS_QUEUE_HOST}:6379",
   "redis_socketio": "redis://:${REDIS_PASSWORD}@${REDIS_QUEUE_HOST}:6379",
   "auto_update": false,
-  "developer_mode": 1
+  "developer_mode": 1,
+  "disable_render_safe_exec": 0
 }
 EOF
 )

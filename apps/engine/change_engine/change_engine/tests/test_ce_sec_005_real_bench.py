@@ -1255,6 +1255,78 @@ class TestSec021RqJobSiteScope(RealBenchTestCase):
         self.assertNotIn("c" * 200, logged[0])
         self.assertLess(len(logged[0]), 700)
 
+    # ---------------------------------------------------------------- round 6 (Eldon New 1)
+    # A System Manager's Email Template, rendered through the whitelisted get_email_template, reached frappe.call and
+    # frappe.enqueue(now=True), which ran the upstream cleanup in-process (no request hook, no job, so neither bypass
+    # hook saw it) and deleted the prefix twin's failed jobs. The bench config written by infra/dev/docker/entrypoint.sh
+    # (`disable_render_safe_exec: 0`) gives every render the restricted globals. One test per route, so each starts
+    # with its own planted jobs.
+    TWINS_FIRST = ("digit_twin", "dot_twin", "no_separator", "own")
+
+    def _render_stored_template(self, body: str):
+        """Store `body` as an Email Template and render it through get_email_template under a real POST request object,
+        as on the HTTP route (upstream execute_cmd checks the request's method before it runs a whitelisted function).
+        Return the rendered email, or the AttributeError the render raised."""
+        from frappe.email.doctype.email_template.email_template import get_email_template
+        from werkzeug.test import EnvironBuilder
+
+        name = f"sec021-tpl-{self._run_tag}-{uuid.uuid4().hex[:6]}"
+        had_request = hasattr(frappe.local, "request")
+        saved_request = getattr(frappe.local, "request", None)
+        frappe.local.request = EnvironBuilder(
+            method="POST", path="/api/method/frappe.email.doctype.email_template.email_template.get_email_template"
+        ).get_request()
+        try:
+            frappe.get_doc(
+                {"doctype": "Email Template", "name": name, "subject": "sec021", "use_html": 1, "response_html": body}
+            ).insert()
+            return get_email_template(name, "{}")
+        except AttributeError as exc:
+            return exc
+        finally:
+            if had_request:
+                frappe.local.request = saved_request
+            else:
+                del frappe.local.request
+            frappe.delete_doc("Email Template", name, force=True, ignore_permissions=True)
+            frappe.db.commit()
+
+    def _assert_template_cannot_run_the_cleanup(self, body: str, name: str) -> None:
+        outcome = self._render_stored_template(body)
+        self._assert_jobs_kept(self.TWINS_FIRST)
+        self.assertIsInstance(outcome, AttributeError, "the template rendered")
+        self.assertEqual(str(outcome), f"module has no attribute '{name}'")
+
+    def test_template_frappe_call_of_a_cleanup_alias_deletes_nothing(self) -> None:
+        self._assert_template_cannot_run_the_cleanup(
+            "{{ frappe.call('frappe.tests.test_background_jobs.remove_failed_jobs') }}", "call"
+        )
+
+    def test_template_frappe_call_through_the_upload_callback_deletes_nothing(self) -> None:
+        self._assert_template_cannot_run_the_cleanup(
+            "{{ frappe.call('frappe.handler.upload_file', method='%s') }}" % self.UPSTREAM_CLEANUP, "call"
+        )
+
+    def test_template_enqueue_now_of_a_cleanup_alias_deletes_nothing(self) -> None:
+        self._assert_template_cannot_run_the_cleanup(
+            "{{ frappe.enqueue('frappe.tests.test_background_jobs.remove_failed_jobs', now=True) }}", "enqueue"
+        )
+
+    def test_bench_config_restricts_render_globals(self) -> None:
+        """The mechanism, with positive controls: a benign template renders through the same route, and the ERP-007
+        print helper stays a render global, so the restricted globals do not break the engine's print path."""
+        from frappe.utils.jinja import get_jenv
+        from frappe.utils.safe_exec import is_render_exec_enabled
+
+        self.assertTrue(is_render_exec_enabled(), "the bench config leaves Jinja renders unrestricted")
+        jenv = get_jenv()
+        # NamespaceDict answers a missing name with a raising stub, so test membership, never hasattr.
+        self.assertNotIn("call", jenv.globals["frappe"])
+        self.assertNotIn("enqueue", jenv.globals["frappe"])
+        self.assertIn("render_frappe_sales_invoice_html", jenv.globals)
+        rendered = self._render_stored_template("{{ 'sec021-' ~ frappe.utils.cint('7') }}")
+        self.assertIn("sec021-7", rendered["message"])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,6 +1,7 @@
 """Exercise the engine entrypoint with a deliberately invalid local app."""
 
 import json
+import os
 from pathlib import Path, PurePosixPath
 import subprocess
 import tempfile
@@ -134,6 +135,29 @@ class EngineEntrypointTests(unittest.TestCase):
         self.assertEqual(config["redis_cache"], f"redis://:{password}@redis-cache:6379")
         self.assertEqual(config["redis_queue"], f"redis://:{password}@redis-queue:6379")
         self.assertEqual(config["redis_socketio"], f"redis://:{password}@redis-queue:6379")
+
+
+class RenderGlobalsConfigTests(unittest.TestCase):
+    """SEC-021 (Eldon New 1): the bench config restricts Jinja render globals. No Docker: the real script runs with
+    a private HOME, so the check runs wherever the offline suites run."""
+
+    def test_bench_config_restricts_render_globals(self):
+        """Upstream (frappe v15 utils/safe_exec.py is_render_exec_enabled) restricts renders only when the common
+        config's `disable_render_safe_exec` is falsy, default 1; unrestricted renders expose frappe.call and
+        frappe.enqueue, which ran another site's failed-job cleanup from a stored template."""
+        script = Path(__file__).resolve().parents[1] / "entrypoint.sh"
+        with tempfile.TemporaryDirectory(prefix="sec021-render-") as home:
+            env = {"PATH": os.environ["PATH"], "HOME": home, "REDIS_PASSWORD": "sec021" + "R" * 26}
+            result = subprocess.run(["bash", str(script), "true"], env=env, capture_output=True, text=True,
+                                    timeout=60, check=False)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            config_file = Path(home, "frappe-bench", "sites", "common_site_config.json")
+            config = json.loads(config_file.read_text(encoding="utf-8"))  # still valid JSON
+        self.assertIn("disable_render_safe_exec", sorted(config))  # key names only: never print the Redis URLs
+        value = config["disable_render_safe_exec"]
+        self.assertNotIsInstance(value, str, 'the string "0" is truthy and leaves renders unrestricted')
+        self.assertEqual(value, 0)
+        self.assertFalse(bool(config.get("disable_render_safe_exec", 1)), "upstream would not restrict renders")
 
 
 if __name__ == "__main__":

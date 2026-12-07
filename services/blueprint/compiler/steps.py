@@ -226,6 +226,32 @@ def split_gate(steps: list[dict], adapter_features: Any) -> list[Issue]:
                   "features.splitLinkCycles (ADR-0075)") for p in split_links(steps)]
 
 
+def _hard_edges(doc: dict) -> tuple[set[tuple], set[tuple]]:
+    """(all, on a cycle): the hard Link edges (pointer, target, entity) among all of `doc`'s entities, as a compile
+    with no base sees them (every entity an entity.add)."""
+    by_id = {e["id"]: {"pointer": "/entities/" + _esc(e["id"]), "params": {"definition": e}}
+             for e in doc.get("entities") or [] if isinstance(e, dict) and isinstance(e.get("id"), str)}
+    hard, _ = _edges(by_id)
+    comps = _cycles(hard)
+    return {x[:3] for x in hard}, {x[:3] for x in hard if any(x[1] in c and x[2] in c for c in comps)}
+
+
+def closed_cycle_gate(base: dict, target: dict, adapter_features: Any) -> list[Issue]:
+    """BPL-079 (ADR-0075 known limit): CMP-ART-007 per Link this change adds (or retargets) on an entity the base
+    already has, when that Link lies on a hard Link cycle the base did not have, unless the target adapter states
+    `features.splitLinkCycles`. The incremental field.add needs no split, but a compile of the target with no base (a
+    Studio rebuild) splits that cycle and refuses without the feature, so the incremental compile refuses too: both
+    compiles agree. Every new cycle has such a Link or lies wholly among added entities (split_gate's). A cycle the
+    base already has does not refuse a later change."""
+    if isinstance(adapter_features, dict) and adapter_features.get("splitLinkCycles") is True:
+        return []
+    old = {e.get("id") for e in base.get("entities") or [] if isinstance(e, dict)}
+    base_all, _ = _hard_edges(base)
+    new = _hard_edges(target)[1] - base_all
+    return [Issue("CMP-ART-007", p, "this Link closes a Link cycle that a rebuild with no base must split; it needs "
+                  "an adapter that states features.splitLinkCycles (ADR-0075)") for p, _, e in sorted(new) if e in old]
+
+
 def _split(step: dict, links: list[tuple]) -> list[dict]:
     """The entity.add without the closing Link fields, a phase 5 field.add per Link (pointer order) and, when appending
     them leaves the fields out of Blueprint order, a phase 6 field.reorder. The new steps implement the same diff op,

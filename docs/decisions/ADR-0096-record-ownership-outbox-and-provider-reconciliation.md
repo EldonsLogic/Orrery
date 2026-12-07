@@ -2,7 +2,7 @@
 
 Status: Proposed
 Owner: eldon
-Approved by: pending (partner review on this PR; Tier 3 line-by-line, because it governs ledger and money paths)
+Approved by: Eldon accepted it on 2026-12-07 ("Yes, accept it", recorded by his coordinator; GOV-087 PR); the partner approved PR #534 at `5024a856` on 2026-12-06 as the Tier 3 review (partner decision, verbatim "1. all"). Status stays Proposed until the acceptance conditions below are met: ADR-0089 and ADR-0092 accepted (or the dependent text restated without them) and `contracts/business-operations.md` carrying the `record_payment` approval (DSC-033, Q-830).
 
 ## Context
 [ADR-0076](ADR-0076-phase-1-module-scope.md) item 7 (Proposed) sets three rules: every fact has one writer, events go through an outbox in the same transaction as the record, and a timeout after a provider submission is an unknown outcome reconciled before any retry. [Module-expansion](../architecture/module-expansion.md) section 3 added two proposals the ADR does not contain: a record-owner table (fact, writer, reader, reconciliation job) and a scheduled reconciliation job per provider. Plan row GOV-087 designs both and asks for this ADR to accept them. Phase 1 adds payments, a storefront, POS imports, messaging, payroll and WPS, so facts now live in the engine, in several Seshna stores and at many providers.

@@ -37,3 +37,6 @@ OPR-032 to OPR-037 and OPR-041 are blocked until PR #518 (OPR-015 slice 1) merge
 ## Addendum: founder decisions (recommended option applied)
 - OPR-039 wiring row: new Operate row OPR-042 (runtime wiring of the `RPT-` error codes, Eldon's own, blocked until OPR-029 merges). OPR-039 now depends on OPR-042 and names it.
 - Slices confirmed: OPR-035 precedes any metering slice of OPR-015; the ClaimStore row OPR-041 precedes the first real adapter of OPR-015.
+
+## Addendum: current next step (supersedes the Next step section above)
+- The OPR-039 wiring row is decided (OPR-042); nothing is left for the founders to name. Open: OPR-032 to OPR-037 and OPR-041 wait for PR #518 (OPR-015 slice 1); SEC-032 and PLT-049 wait for PLT-036 (#468); OPR-038, OPR-039 and OPR-042 wait for OPR-029 (#528); the PLT-044 duplicate across #468, #490, #512 and #530 is outside this PR.

@@ -1,4 +1,4 @@
-"""Folded rows (RULES 53): valid for Depends, never counted as plan rows."""
+"""Folded rows: valid for Depends through their host row, never counted as plan rows."""
 import sys
 from pathlib import Path
 
@@ -20,12 +20,34 @@ def test_folded_ids_read_only_from_the_folded_section(tmp_path):
     assert plan_lib.folded_ids(p) == {"A-002"}
 
 
-def test_folded_ids_are_not_rows_and_resolve_depends(tmp_path):
+def test_folded_ids_map_to_their_host(tmp_path):
+    p = write(tmp_path, HEAD + "| A-001 | x | P | G1 | - | eldon | todo |\n\n## Folded rows\n\n"
+              "- A-002: folded into A-001\n- A-003: folded into #12, the PR that carries its work\n")
+    assert plan_lib.folded_hosts(p) == {"A-002": "A-001", "A-003": "#12"}
+
+
+def test_folded_ids_are_not_rows_and_depends_resolve_to_the_host_row(tmp_path):
+    p = write(tmp_path, HEAD + "| A-001 | x | P | G1 | - | eldon | todo |\n"
+              "| A-004 | y | P | G1 | A-002, A-001 | eldon | todo |\n\n## Folded rows\n\n- A-002: folded into A-001\n")
+    rows, errors = plan_lib.parse_plan(p)
+    assert errors == []
+    assert [r["ID"] for r in rows] == ["A-001", "A-004"]
+    assert rows[1]["deps"] == ["A-001"]
+
+
+def test_depending_on_an_id_folded_into_a_pr_fails_closed(tmp_path):
     p = write(tmp_path, HEAD + "| A-001 | x | P | G1 | A-002 | eldon | todo |\n\n## Folded rows\n\n"
               "- A-002: folded into #12\n")
     rows, errors = plan_lib.parse_plan(p)
-    assert [r["ID"] for r in rows] == ["A-001"]
-    assert errors == []
+    assert any("folded ID 'A-002'" in e and "not a plan row" in e for e in errors)
+    assert rows[0]["deps"] == ["A-002"]  # left unresolved, so it is never treated as done
+
+
+def test_a_folded_host_must_be_a_plan_row(tmp_path):
+    p = write(tmp_path, HEAD + "| A-001 | x | P | G1 | - | eldon | todo |\n\n## Folded rows\n\n"
+              "- A-002: folded into A-009\n")
+    _, errors = plan_lib.parse_plan(p)
+    assert any("host 'A-009', which is not a plan row" in e for e in errors)
 
 
 def test_unknown_depends_still_fails(tmp_path):

@@ -292,6 +292,7 @@ jobs:
       # Live-only CE-SEC-005 suites run in real-bench.yml:
       # apps/engine/change_engine/change_engine/tests/test_ce_sec_005_real_bench.py
       # apps/engine/change_engine/change_engine/tests/test_ce_sec_005_live_http.py
+      # apps/engine/change_engine/change_engine/tests/test_cmp_005_hijri_real_bench.py
       # Suite B requires a dedicated MariaDB dev stack (see apps/engine/change_engine/README.md):
       # apps/engine/change_engine/change_engine/tests/test_live_mariadb_suite_b.py
       # The standalone Phase 4 suite needs its policy-store fixture updated before CI:

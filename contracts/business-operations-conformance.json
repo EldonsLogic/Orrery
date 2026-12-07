@@ -83,6 +83,8 @@
       {"approvalId": "APR-PMT-0800-B", "subjectRef": {"providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0800"}, "digest": "sha256:e46135d15d8bcb3a5749e1ebd5a816412e74515f4c06346019816ce4bc8129e7", "status": "approved"},
       {"approvalId": "APR-PMT-0900", "subjectRef": {"providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0900"}, "digest": "sha256:67e3819c540901a8387438780606dfe94ab87117d9dd7ac201582ff99caade0b", "status": "approved"},
       {"approvalId": "APR-PMT-0900-R", "subjectRef": {"providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0900"}, "digest": "sha256:67e3819c540901a8387438780606dfe94ab87117d9dd7ac201582ff99caade0b", "status": "rejected"},
+      {"approvalId": "APR-PMT-0900-P", "subjectRef": {"providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0900"}, "digest": "sha256:67e3819c540901a8387438780606dfe94ab87117d9dd7ac201582ff99caade0b", "status": "pending"},
+      {"approvalId": "APR-PMT-0900-E", "subjectRef": {"providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0900"}, "digest": "sha256:67e3819c540901a8387438780606dfe94ab87117d9dd7ac201582ff99caade0b", "status": "expired"},
       {"approvalId": "APR-PMT-0900-S", "subjectRef": {"providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0901"}, "digest": "sha256:67e3819c540901a8387438780606dfe94ab87117d9dd7ac201582ff99caade0b", "status": "approved"}
     ]
   },
@@ -261,7 +263,7 @@
     },
     {
       "id": "BO-C-008",
-      "title": "Agents and support never run a business write in 0.1.0",
+      "title": "Agents and support never run a business write in 0.2.0",
       "steps": [
         {
           "op": "submit_approved_invoice",
@@ -1865,6 +1867,18 @@
           "op": "record_payment",
           "as": "payments",
           "input": {"idempotencyKey": "01JQK005000000000000000000", "approvalId": "APR-PMT-0900-R", "providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0900", "partyRef": "CUST-1", "amount": "950.00", "currency": "SAR", "receivedAt": "2026-12-04T09:00:00Z"},
+          "expect": {"ok": false, "error": {"code": "approval_required", "retryable": false}}
+        },
+        {
+          "op": "record_payment",
+          "as": "payments",
+          "input": {"idempotencyKey": "01JQK005000000000000000000", "approvalId": "APR-PMT-0900-P", "providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0900", "partyRef": "CUST-1", "amount": "950.00", "currency": "SAR", "receivedAt": "2026-12-04T09:00:00Z"},
+          "expect": {"ok": false, "error": {"code": "approval_required", "retryable": false}}
+        },
+        {
+          "op": "record_payment",
+          "as": "payments",
+          "input": {"idempotencyKey": "01JQK005000000000000000000", "approvalId": "APR-PMT-0900-E", "providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0900", "partyRef": "CUST-1", "amount": "950.00", "currency": "SAR", "receivedAt": "2026-12-04T09:00:00Z"},
           "expect": {"ok": false, "error": {"code": "approval_required", "retryable": false}}
         },
         {

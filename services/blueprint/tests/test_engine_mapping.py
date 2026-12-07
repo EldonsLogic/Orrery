@@ -203,20 +203,22 @@ def _unmapped(m):
     return {(u["blueprintEntity"], u["blueprintField"]) for u in m.get("unmapped", [])}
 
 
-# Scoped to the purchasing example: the golden-path example (BPL-029) is not edited by BPL-034.
-def test_purchasing_every_blueprint_field_of_a_mapped_entity_is_mapped_or_listed_unmapped():
-    listed = _unmapped(PURCHASING)
-    for name, em in P_MAPPED.items():
+# Completeness rule (engine-mapping.md rule 6), checked over every example (BPL-035).
+@EVERY
+def test_every_blueprint_field_of_a_mapped_entity_is_mapped_or_listed_unmapped(m):
+    listed = _unmapped(m)
+    for em in m["entities"]:
+        name = em["blueprintEntity"]
         mapped = {f["blueprintField"] for f in em["fields"]}
         for f in ENTITIES[name]["fields"]:
             assert f["id"] in mapped or (name, f["id"]) in listed, f"{name}.{f['id']} is neither mapped nor unmapped"
             assert not (f["id"] in mapped and (name, f["id"]) in listed), f"{name}.{f['id']} is both"
-    assert all(u["reason"].strip() for u in PURCHASING["unmapped"])
+    assert all(u["reason"].strip() for u in m.get("unmapped", []))
 
 
-# Scoped to purchasing: the golden-path example maps sales_invoice.outstanding_amount as a plain field (BPL-029, not edited here).
-def test_purchasing_blueprint_computed_field_is_never_mapped_as_a_plain_field():
-    m = PURCHASING
+# Computed-authority rule (engine-mapping.md rule 7), checked over every example (BPL-035).
+@EVERY
+def test_blueprint_computed_field_is_never_mapped_as_a_plain_field(m):
     listed = _unmapped(m)
     for em in m["entities"]:
         name = em["blueprintEntity"]

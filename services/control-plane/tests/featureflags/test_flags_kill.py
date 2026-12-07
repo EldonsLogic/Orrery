@@ -898,9 +898,10 @@ def test_same_second_retry_of_a_refused_write_is_never_undone_by_settle(w):
     w.store._settle = blind_settle
     anchor.fail_set = True
     assert code(lambda: w.admin.set_global(w.staff(), K, False, "off")) == "FLG-050"
+    refused_seal = w.store._ahead[1]
     anchor.fail_set = False
     w.admin.set_global(w.staff(), K, False, "off")  # same second, same seal as the refused write
-    assert w.store._ahead is None
+    assert w.store._audit[-1].seal == refused_seal and w.store._ahead is None
     w.store._settle = real_settle
     assert w.store.verify_chain()
     w.admin.set_global(w.staff(), K, None, "clear")

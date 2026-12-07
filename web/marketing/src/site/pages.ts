@@ -91,6 +91,7 @@ export const PAGES: readonly SitePage[] = [
   // Company and legal
   page('about', 'company', 'about', { footer: 'company' }),
   page('contact', 'company', 'contact', { footer: 'company' }),
+  page('help', 'company', 'help', { footer: 'company' }),
   page('partners', 'company', 'partner', { footer: 'company' }),
   page('press', 'company', 'press', { footer: 'company' }),
   page('legal', 'legal', 'terms', { footer: 'company' }),

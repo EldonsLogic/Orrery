@@ -465,3 +465,32 @@ def test_adding_the_whole_modules_object_is_one_compliance_op_with_its_roles():
     a.pop("modules")
     ops = [o for o in diff(a, b)["ops"] if o["pointer"].startswith("/modules")]
     assert [(o["pointer"], o["impact"]) for o in ops] == [("/modules", "compliance")]
+
+
+def test_whole_modules_add_keeps_both_compliance_and_access_signals():
+    """#396 round-3 review Low 1: a whole module or `modules` add carries role lists, so it also touches access."""
+    b = _modules_example()
+    b["modules"]["projects"]["timesheets"].update(enabled=True, billable=True, invoicingComponent="core.sales_invoice")
+    a = json.loads(json.dumps(b))
+    a["modules"].pop("projects")
+    d = diff(a, b)
+    assert d["risk"]["touchesCompliance"] is True and d["risk"]["touchesAccess"] is True
+    a = json.loads(json.dumps(b))
+    a.pop("modules")
+    d = diff(a, b)
+    assert d["risk"]["touchesCompliance"] is True and d["risk"]["touchesAccess"] is True
+
+
+@pytest.mark.parametrize("path", ["modules", "modules/projects", "modules/manufacturing"])
+def test_whole_stock_or_billing_module_add_signals_compliance_and_access(path):
+    """#396 rule wins (founder decision, recommended option applied): the op is `compliance` and the run keeps both
+    signals, because the block carries role lists. The `touchesAccess == counts.access` shortcut does not apply here."""
+    b = _modules_example()
+    a = json.loads(json.dumps(b))
+    if path == "modules":
+        a.pop("modules")
+    else:
+        a["modules"].pop(path.split("/")[1])
+    d = diff(a, b)
+    assert [o["impact"] for o in d["ops"] if o["pointer"] == "/" + path] == ["compliance"]
+    assert d["risk"]["touchesCompliance"] is True and d["risk"]["touchesAccess"] is True

@@ -22,3 +22,9 @@ Small.
 Pick up BPL-078 and OPR-028 once their dependencies are done.
 
 Note (Eldon re-check, 2026-12-05): the rows added here are BPL-078 and OPR-028, still `todo`; BPL-017 and OPR-021 stay listed because the task trail needs a listed row that is not `todo`.
+
+## Addendum 2026-12-07: rows removed under RULES 53 (fix findings in the same PR)
+Both rows this PR added now duplicate rows carried by the PRs that do the work, so they are removed here:
+- BPL-078: added and built by PR #526 (BPL-078, factory runner `requires_human_review` flag and strict `trusted_source`).
+- OPR-028: added by PR #467 (OPR-021) itself, with the partner's R3 decision of 2026-12-06.
+This PR now changes no plan row; it can be closed once the founders agree.

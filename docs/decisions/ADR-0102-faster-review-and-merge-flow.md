@@ -3,7 +3,7 @@
 Status: Proposed
 Owner: eldon
 Approved by: pending (needs the partner's approving review on the PR that adds this ADR; Tier 3 because it changes approval rules)
-Origin: joint proposal from both founders' agent councils, 2026-12-07 (Eldon's coordinator and the partner's council). Revised the same day after the partner's review of PR #599 (ten points: branch protection first, the merge-main rule, a narrower low-risk tier, one severity map, explicit done flips, reversible-only decision defaults, a Discovered list, automated fix-checks, one WIP number, a reviewer fallback). Revised again after the partner's round-2 review (the settlement round under ADR-0035): item 0 now rests on native code-owner review by path, with a separate "Minimal protection now" step; the automated review counts only from a trusted poster; PLAN.md conflict fixes, the Discovered list, the reversible mark and the `Closes:` check are tightened; "different model family" carries the partner's wording, pending Eldon.
+Origin: joint proposal from both founders' agent councils, 2026-12-07 (Eldon's coordinator and the partner's council). Revised the same day after the partner's review of PR #599 (ten points: branch protection first, the merge-main rule, a narrower low-risk tier, one severity map, explicit done flips, reversible-only decision defaults, a Discovered list, automated fix-checks, one WIP number, a reviewer fallback). Revised again after the partner's round-2 review (the settlement round under ADR-0035): item 0 now rests on native code-owner review by path, with a separate "Minimal protection now" step; the automated review counts only from a trusted poster; PLAN.md conflict fixes, the Discovered list, the reversible mark and the `Closes:` check are tightened; "different model" is settled by Eldon's founder decision (each side states its reviewer setup).
 
 ## Context
 Review and merge, not writing code, now limit progress. Counts below are the coordinator's on 2026-12-07, not measured by a script:
@@ -36,8 +36,11 @@ This step does not wait for acceptance of this ADR. It re-applies the protection
   - **Blocker** and **High** block the merge: they are fixed in the PR and the merge waits until the reviewer who raised them has re-read the fix.
   - **Medium** and **Low** do not block the merge: they need no re-read by the reviewer who raised them. They are still fixed in the same PR before it merges (RULES 53), and the merge waits only for the automated reviewer's fix-check (item 4).
   - A finding without a severity counts as High until the reviewer labels it.
-- **Automated reviewer:** a model from a different vendor than the author's model. Availability is UNVERIFIED: per the partner's review on 2026-12-07, GPT access is off and only Gemini is available. Every PR records which reviewer ran (vendor and model).
-  - **Different model family (MODEL-FAMILY placeholder, pending Eldon):** only a model from a different vendor counts as a different family. If none is available, the review waits or a founder does it. A model from the author's own vendor may be used only for the author's own pre-review (item 5), never as the counted review in items 2, 4, 6 or 7. This is the partner's recommended wording; it stays marked "pending Eldon" until Eldon confirms or changes it on this PR, and it does not change RULES 42.
+- **Automated reviewer:** a model different from the author's model, run under the reviewing side's stated setup (below). Every PR records which reviewer ran (vendor and model).
+  - **Different model (Eldon's founder decision, 2026-12-07):** a "different model" means a different model from the author's, not a different vendor. The reviewer is never the same model as the author. Each founder's side states its reviewer setup here:
+    - **Eldon's side:** reviews are done by Claude Opus. High-risk work (Tier 3 and every Risky line-by-line item) also gets an independent read by Claude Fable. If Opus wrote the change, Fable reviews it.
+    - **The partner's side:** cross-vendor review (Gemini), as the partner runs it today, or as the partner states on this PR.
+    - The partner proposed a vendor-only rule (only a different vendor counts); each side keeps its own setup instead. This does not change RULES 42: a Tier 3 security sign-off still follows its own reading.
   - **Who may post it:** the automated review counts only when CI, or a dedicated bot account that `tier-gate` trusts, posts it. A PR comment by any agent or person, quoting a model's output, does not count.
   - **How it runs:** the reviewing model reads untrusted input (the PR diff and description, principle 7). It runs with no tools and no write access and returns a verdict and findings only. Whatever posts the verdict is the CI job or bot, not the model.
 
@@ -91,7 +94,7 @@ This step does not wait for acceptance of this ADR. It re-applies the protection
    - Why: rounds three and four delay merges; we expect (UNVERIFIED, not yet measured) that a complete first list removes most of them.
    - Check: rounds per PR on the dashboard; each fix-check comment names the old and new commit, the reviewer that ran, and each finding as fixed or not.
 5. **Author-side pre-review.**
-   - Rule: before asking for review, the author runs the same review checklist with the automated reviewer (Shared definitions; for this pre-review only, a model from the author's own vendor may be used) and fixes what it finds. The PR description links or summarises that pre-review and names the reviewer that ran.
+   - Rule: before asking for review, the author runs the same review checklist with the automated reviewer (Shared definitions: a model different from the author's) and fixes what it finds. The PR description links or summarises that pre-review and names the reviewer that ran.
    - Why: the reviewer should find little; we expect (UNVERIFIED) that many first-round findings are ones a cheap pre-review would catch.
    - Check: the PR template line for the pre-review; reviewers may send back a PR without it.
 6. **The author merges their own Tier 2 PR.**
@@ -140,7 +143,7 @@ This step does not wait for acceptance of this ADR. It re-applies the protection
 - Security review for auth, tenancy, contracts and compliance (RULES 42) stays.
 - Lanes and the lane guard (ADR-0020), gates and the phase exit check (RULES 48) stay.
 - CI checks stay; nothing merges red.
-- Approval is still a recorded GitHub review (ADR-0032); a different model still reviews every change (a different vendor's model or a founder, per Shared definitions, pending Eldon).
+- Approval is still a recorded GitHub review (ADR-0032); a different model still reviews every change (never the author's own model; each side's setup in Shared definitions).
 - Never push to `main`, never force-push.
 
 ## Alternatives rejected

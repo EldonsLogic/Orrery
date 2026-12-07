@@ -152,3 +152,29 @@ Tests: "off" is `live_sec_004_bench_attacks.py` (raw bench, guard off, both dire
   - `scripts/tests/test_check_no_engine_imports.py`: 23 passed;
   - `TestSec021RqJobSiteScope` on the raw bench: 9 OK.
   - The real-bench runner and live suite results above ran before `e6da06ad`, which changes only the log level and this test.
+
+## 2026-12-08: round 6, New 1 fixed (bench config)
+- **Fix.** `infra/dev/docker/entrypoint.sh:56` writes `"disable_render_safe_exec": 0` into `common_site_config.json`; the comment is at `:41`. The coordinator extended this item's allowed paths to the entrypoint and its tests (partner lane, RULES 53).
+  - Upstream frappe v15.126.0, read in the bench image: `utils/safe_exec.py:48` and `:88-89` make `is_render_exec_enabled()` = `not bool(common_site_config.get("disable_render_safe_exec", 1))`. `utils/jinja.py:16-17` and `:38-41` then give every render without an explicit `restrict_globals` the restricted `render_safe_globals` (`safe_exec.py:399`), which has neither `call` nor `enqueue`. The default 1 gives `exec_safe_globals` (`safe_exec.py:532`, alias `get_safe_globals` at `:1001`).
+  - The name reads inverted: 0 means restricted. The value must be a number, because the string "0" is truthy and leaves renders unrestricted. Upstream reads the key from the common config only, so a site config cannot undo it.
+  - The dev stack, the SEC-004 isolation stack and the headless real-bench stack all build the same `Dockerfile`, which copies this entrypoint.
+- **Side effects, by reading upstream.**
+  - The engine's print path keeps working: jinja hook methods such as `render_frappe_sales_invoice_html` are added after the globals (`jinja.py:43-45`), and a bench test asserts it.
+  - The standard print macros use the restricted forms upstream provides (`safer_get_meta`, `safer_get_visible_columns`).
+  - One upstream template breaks: erpnext `templates/includes/address_row.html:10` (`frappe.get_doc(doc).get_display()`, the portal address list). It is not on the ERP-020 allowlist.
+  - Many upstream renders of user text already force the restricted globals, among them notifications, auto repeat and dunning.
+- **Tests.**
+  - Offline `infra/dev/docker/tests/test_engine_entrypoint.py:140` `RenderGlobalsConfigTests` runs the real script with a private HOME, no Docker. It fails on the `dcc6000f` entrypoint ("key not found") and passes now. Infra `unittest discover`, as CI runs it: 127 OK, 10 skipped.
+  - Real bench `test_ce_sec_005_real_bench.py:1258-1328`, four tests in `TestSec021RqJobSiteScope`. They store an Email Template and render it through the whitelisted `get_email_template` under a real werkzeug POST request object (upstream `handler.py:99-110` reads the request's method). One test per route: the `frappe.call` alias, `frappe.call` through `upload_file`, and `frappe.enqueue(..., now=True)`. Each asserts every planted failed job survives and the call fails with "module has no attribute". The fourth asserts the config and the globals, with positive controls: a benign template renders and the ERP-007 hook stays a global.
+  - On the SEC-004 stack built from `dcc6000f`: those 4 fail ("digit_twin failed job was deleted"; "the bench config leaves Jinja renders unrestricted"), and the class's other 9 pass.
+  - Local real-bench runner on a stack built from the new entrypoint (guard on): CE-SEC-005 `Ran 30 tests ... OK` (26 before plus 4); ERP-014 7 OK; ERP-015 10 OK.
+  - Local SEC-004 live suite on a rebuilt stack: `Ran 32 tests ... OK`.
+  - The round-5 HTTP probes on that rebuilt stack, as A's Administrator through `get_email_template`: the alias, `upload_file`, the exact path and `enqueue(now=True)` templates each fail with "module has no attribute 'call'" or "'enqueue'", and T's failed job survives every time.
+  - Offline `test_sec_004_live_helpers`: 41 OK.
+- **Path table, appended row.** "Cleanup in-process, template (New 1)" is now fixed by `entrypoint.sh:56`, covered by the bench tests above and the offline config test. This supersedes "fix pending" in the round-5 table.
+- **New finding, not fixed here (needs runtime paths outside this item's allowed paths).** Virtual-field `options` run with the full exec globals.
+  - frappe `model/document.py:2128-2135` evaluates a virtual field's `options` with `frappe.safe_eval(..., eval_globals=get_safe_globals())`. Those are the full exec globals with `frappe.call`, and the render key does not touch them. `safe_eval` (`safe_exec.py:132-158`) blocks only `NamedExpr` and `Lambda`.
+  - On the local raw bench (guard off), A's Administrator added a virtual Custom Field on ToDo with `options` = `frappe.call('frappe.tests.test_background_jobs.remove_failed_jobs')`, then created and read a ToDo through REST. T's failed job was deleted. The `frappe.enqueue(..., now=True)` form also deleted it. A control with harmless `options` kept it.
+  - The same happens on the stack with `disable_render_safe_exec: 0`.
+  - Not checked: reachability with the guard on, and whether a Blueprint apply can create a virtual field.
+- **Models.** Fixer: Claude Opus 5.5 (effort xhigh). Coordinator: Claude Opus 5.5. Advisor: Claude Fable, 2 calls (before the approach and before done), so Fable is an author model of this round under ADR-0102.

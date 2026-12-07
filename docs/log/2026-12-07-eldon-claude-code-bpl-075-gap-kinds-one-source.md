@@ -3,7 +3,7 @@
 Date: 2026-12-07
 Author: eldon
 Tool and model: claude-code / sonnet-5.5 (author); opus subagent (read-only review)
-Plan IDs: BPL-075, BPL-083
+Plan IDs: BPL-075
 
 ## Summary
 BPL-075: gap-report kinds and rigid kinds now come from one module, `services/discovery/gap_analysis/kinds.py`. Gap analysis, quote, owner approval and the component request pipeline read them from there; their four private lists are deleted, and a test fails if any of them defines its own. BPL-083: the draft checks in `component_request/draft.py` use `re.fullmatch`, with a trailing-newline refusal test per check.
@@ -24,7 +24,7 @@ BPL-075: gap-report kinds and rigid kinds now come from one module, `services/di
 - services/blueprint/component_request/draft.py: `.match` to `.fullmatch` (6 calls).
 - Tests: gap_analysis/tests/test_kinds_one_source.py (new), component_request test_bpl083_fullmatch.py (new); the literal-agreement test in quote/tests/test_quote_bpl071_kinds.py is replaced by the one-source test.
 - services/discovery/gap_analysis/README.md: points to `kinds.py`.
-- docs/PLAN.md: BPL-075 done; BPL-083 row added as done (dropped from #538).
+- docs/PLAN.md: BPL-075 done; the draft `re.fullmatch` fix (first written as a new row BPL-083, dropped from #538) is folded into BPL-075 after the #588 review, so the PR adds no row.
 
 ## Decisions
 - None. The kind sets are unchanged, so the contract does not change and no ADR is needed.

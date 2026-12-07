@@ -38,10 +38,6 @@ def _production_files():
     return files
 
 
-def _strings(node):
-    return {n.value for n in node.elts if isinstance(n, ast.Constant) and isinstance(n.value, str)}
-
-
 def _docstrings(tree):
     out = set()
     for n in ast.walk(tree):
@@ -75,7 +71,7 @@ def private_kind_lists(source, strict=False):
             if found and (strict and not isinstance(node, ast.Dict) or len(found) >= 2):
                 hits.append((node.lineno, "literal"))
         if isinstance(node, ast.Constant) and isinstance(node.value, str) and id(node) not in docs \
-                and len(set(re.findall(r"[a-z]+", node.value)) & RIGID) >= 2:
+                and len(set(re.findall(r"[a-z_]+", node.value)) & RIGID) >= 2:
             hits.append((node.lineno, "string"))   # "vat payroll wps".split() and the like
         if isinstance(node, ast.Compare):
             # an operand that is a string, or a set, tuple or list of strings (not a string inside a call such as .get)
@@ -179,8 +175,14 @@ def test_both_readers_refuse_a_bad_contract(tmp_path, text, why):
     for read in (gap_kinds.read, pipeline._load_gap_kinds):
         with pytest.raises(ImportError, match=why):
             read(f)
-    with pytest.raises(ImportError, match="unreadable"):
-        gap_kinds.read(tmp_path / "missing.json")
+
+
+def test_both_readers_refuse_a_missing_contract(tmp_path):
+    from component_request import pipeline
+
+    for read in (gap_kinds.read, pipeline._load_gap_kinds):
+        with pytest.raises(ImportError, match="unreadable"):
+            read(tmp_path / "missing.json")
 
 
 def _run(code):

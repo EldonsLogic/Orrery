@@ -1,4 +1,4 @@
-"""BPL-083: the draft's id, snake_case and i18n-key checks use `re.fullmatch`. With `.match` and a `$` anchor a value
+"""BPL-075 (was BPL-083, folded): the draft's id, snake_case and i18n-key checks use `re.fullmatch`. With `.match` and a `$` anchor a value
 ending in one newline passed (`$` also matches before a final newline). Today the hostile-text filter refuses any newline
 first; these checks must hold on their own too (defence in depth), so each one is also tested with that filter bypassed."""
 import pytest

@@ -59,6 +59,25 @@ def _site(h, site_class: str):
     t.site_at_rev1(h, site_class=site_class)
 
 
+def speaks_03(h) -> bool:
+    """Whether the adapter under test speaks contract 0.3 (lists contract 0.3.x and artifact schema 0.3.0 together).
+    An adapter that speaks only 0.1 or 0.2 (the engine adapter until ERP-046, ADR-0101 point 7) is still conformant."""
+    caps = h.call("capabilities", t.ctx("platform"), {})["result"]
+    speaks = any(v.split(".")[:2] == ["0", "3"] for v in caps["contractVersions"])
+    assert speaks == ("0.3.0" in caps["artifactSchemaVersions"])
+    return speaks
+
+
+def refused_as_unsupported(h, r, before, events) -> bool:
+    """For an adapter that does not speak 0.3: a 0.3.0 artifact is refused as unsupported_contract_version with no
+    effect (4.3), and the caller stops there (no skip: the refusal is the conformant behaviour). False otherwise."""
+    if speaks_03(h):
+        return False
+    assert t.code_of(r) == "unsupported_contract_version", r
+    assert t.snapshot(h) == before and len(h.events()) == events
+    return True
+
+
 # ------------------------------------------------------------------ samples
 def test_bound_samples_are_derived_from_the_0_1_0_samples():
     for name in NAMES:
@@ -92,6 +111,11 @@ def test_fake_level_table_equals_the_registry_table():
 
 # ------------------------------------------------------------------ ADP-C-074: version pairing
 def test_adp_c_074_capabilities_list_the_0_3_pair(h):
+    if not speaks_03(h):  # the pair is listed together or not at all; then a 0.3.0 artifact is refused
+        _site(h, "sandbox")
+        before, events = t.snapshot(h), len(h.events())
+        assert refused_as_unsupported(h, t.plan(h, bound("add-field")), before, events)
+        return
     r = h.call("capabilities", t.ctx(version="0.3.0"), {})
     assert r["ok"] and "0.3.0" in r["result"]["artifactSchemaVersions"]
     assert any(v.startswith("0.3.") for v in r["result"]["contractVersions"])
@@ -113,6 +137,8 @@ def test_adp_c_074_bound_samples_apply_and_roll_back_on_a_sandbox_site(h):
     _site(h, "sandbox")
     a = bound("add-field")
     assert all(c["certificationLevel"] in F.ELIGIBLE_LEVELS["sandbox"] for c in a["components"])
+    if refused_as_unsupported(h, t.plan(h, a), t.snapshot(h), len(h.events())):
+        return
     r = t.apply_artifact(h, a)
     assert r["ok"] and r["result"]["status"] == "applied", r
     r = t.rollback(h, a)
@@ -139,6 +165,8 @@ def test_adp_c_074_a_level_below_the_site_class_is_refused(h, op, site_class, le
                                                      "approvals": {"changeApproved": t.ulid()}})
     else:
         r = t.plan(h, a, op=op)
+    if refused_as_unsupported(h, r, before, events):
+        return
     assert not r["ok"], r
     err = r["error"]
     assert err["code"] == "component_not_eligible" and err["retryable"] is False and err["stage"] == "validate"
@@ -151,7 +179,10 @@ def test_adp_c_074_a_level_below_the_site_class_is_refused(h, op, site_class, le
 def test_adp_c_074_details_never_echo_the_level_or_digest(h):
     _site(h, "production")
     a = bound("add-field")  # fixture levels are tested or reviewed: not production eligible
+    before, events = t.snapshot(h), len(h.events())
     r = t.plan(h, a)
+    if refused_as_unsupported(h, r, before, events):
+        return
     text = json.dumps(r)
     assert r["error"]["code"] == "component_not_eligible"
     assert not any(c["manifestDigest"] in text for c in a["components"])
@@ -209,6 +240,8 @@ def test_adp_c_076_duplicate_or_unsorted_ids_are_refused_before_any_level(h, op,
                                                      "approvals": {"changeApproved": t.ulid()}})
     else:
         r = t.plan(h, a, op=op)
+    if refused_as_unsupported(h, r, before, events):
+        return
     assert not r["ok"], r
     assert r["error"]["code"] == "invalid_request"
     assert r["error"]["details"] == {"fields": ["/components" if where == "forward" else "/inverse/components"]}

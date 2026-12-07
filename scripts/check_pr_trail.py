@@ -17,7 +17,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from plan_lib import ROOT, parse_plan
+from plan_lib import ROOT, folded_ids, parse_plan
 
 
 CODE_PREFIXES = ("apps/", "services/", "web/", "connectors/", "components/", "evals/", "infra/", "contracts/")
@@ -25,6 +25,11 @@ CODE_PREFIXES = ("apps/", "services/", "web/", "connectors/", "components/", "ev
 
 def git(*args):
     return subprocess.run(["git", *args], cwd=ROOT, capture_output=True, text=True, check=True).stdout.splitlines()
+
+
+def unknown_ids(ids, status, folded):
+    """Plan IDs a log names that are neither a plan row nor a folded row (RULES 53)."""
+    return [i for i in ids if i not in status and i not in folded]
 
 
 def main():
@@ -39,6 +44,7 @@ def main():
     code = [f for f in changed if f.startswith(CODE_PREFIXES) and not f.endswith(".md")]
     rows, _ = parse_plan()
     status = {r["ID"]: r["Status"] for r in rows}
+    folded = folded_ids()
     errors = []
     if outside and not new_logs:
         errors.append("files outside docs/ and .github/ changed but no new file under docs/log/ was added")
@@ -49,7 +55,7 @@ def main():
         if not ids:
             errors.append(f"{f}: no Plan IDs listed")
             continue
-        unknown = [i for i in ids if i not in status]
+        unknown = unknown_ids(ids, status, folded)
         if unknown:
             errors.append(f"{f}: Plan IDs not in docs/PLAN.md: {', '.join(unknown)}")
         known = [i for i in ids if i in status]

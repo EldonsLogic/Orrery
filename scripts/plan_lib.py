@@ -8,6 +8,27 @@ GATES = ("G0", "G1", "G2", "G3", "G4", "G5")
 OWNERS = ("eldon", "partner", "unassigned")
 ID_RE = re.compile(r"^[A-Z]+(?:-[A-Z]+)*-\d{3}$")
 COLUMNS = ["ID", "Item", "Part", "Gate", "Depends", "Owner", "Status"]
+FOLDED_HEADING = "## Folded rows"
+FOLDED_RE = re.compile(r"^- ([A-Z]+(?:-[A-Z]+)*-\d{3}): folded into \S")
+
+
+def folded_ids(path=None):
+    """IDs folded into another row or PR under RULES 53, listed under "## Folded rows" below the table.
+
+    They stay valid where they are already named (session logs, Depends) but are not plan rows,
+    so no count, status or gate report includes them."""
+    path = path or ROOT / "docs" / "PLAN.md"
+    if not path.exists():
+        return set()
+    out, inside = set(), False
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if line.startswith("## "):
+            inside = line.strip() == FOLDED_HEADING
+            continue
+        m = FOLDED_RE.match(line) if inside else None
+        if m:
+            out.add(m.group(1))
+    return out
 
 
 def parse_plan(path=None):
@@ -39,12 +60,16 @@ def parse_plan(path=None):
         row["line"] = n
         rows.append(row)
     ids = {r["ID"] for r in rows}
+    folded = folded_ids(path)
+    for d in sorted(folded & ids):
+        errors.append(f"PLAN.md: {d} is both a plan row and a folded row")
+    known = ids | folded
     for r in rows:
         dep = r["Depends"]
         if dep in ("-", ""):
             continue
         for d in [x.strip() for x in dep.split(",")]:
-            if d not in ids:
+            if d not in known:
                 errors.append(f"PLAN.md:{r['line']}: {r['ID']} depends on unknown ID '{d}'")
     return rows, errors
 

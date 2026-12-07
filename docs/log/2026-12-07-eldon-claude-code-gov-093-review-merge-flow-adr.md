@@ -1,0 +1,25 @@
+# Session log: gov-093-review-merge-flow-adr
+
+Date: 2026-12-07
+Author: eldon
+Tool and model: claude-code / sonnet-5.5 (advisor checkpoints by a stronger model)
+Plan IDs: GOV-093
+
+## Summary
+Drafted Proposed ADR-0102 (faster review and merge flow between the founders: ten changes, what does not change, alternatives rejected) at Eldon's request through the coordinator, carried under GOV-093 with no new plan row. Tier 3: it changes approval rules and needs the partner's review.
+
+## Files touched
+- docs/decisions/ADR-0102-faster-review-and-merge-flow.md: new Proposed ADR.
+- docs/decisions/INDEX.md: new row; ADR-0035 row notes the parts ADR-0102 would amend once accepted.
+- docs/log/2026-12-07-eldon-claude-code-gov-093-review-merge-flow-adr.md: this log.
+
+## Decisions
+- ADR-0102 (Proposed). Items 5 (auto-merge) and 6 (row flips) are proposals only; no scripts or workflows in this PR.
+- Item 8's 24-hour default excludes ADR acceptance, Tier 3 approval, gates, lanes, the human floor and security findings.
+- Finding: a GitHub API read on 2026-12-07 showed no branch protection or ruleset on `main` (UNVERIFIED whether the token could see it); flagged in ADR-0102 item 5 for the founders.
+
+## Tokens or cost
+Unknown.
+
+## Next step
+Partner reviews ADR-0102. On acceptance, agree the follow-up rows listed in its Consequences (checklist file, AGENTS.md, RULES and section 14 wording, PR template line, auto-merge routine, row-flip mechanism, stack check, dashboard metrics).

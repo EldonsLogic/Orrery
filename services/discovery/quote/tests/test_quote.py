@@ -489,8 +489,8 @@ def test_m1_request_for_covered_unknown_or_duplicate_requirement_adds_no_charge(
     covered = [req("entity", "x", "covered", "m.x")]
     for g in (_g_with_requests(covered, [_rq("entity:x", "k1")]),                      # covered requirement
               _g_with_requests(covered, [_rq("entity:ghost", "k1")]),                  # unknown requirement
-              _g_with_requests([req("entity", "y", "uncovered")], [_rq("entity:y", "k2")]),   # second request, same requirement
-              _g_with_requests([req("component", "c", "uncovered")], [_rq("component:c", "k1")])):  # component kind: no requests
+              _g_with_requests([req("entity", "y", "uncovered")], [_rq("entity:y", "k2")])):  # second request, same requirement
+        # a request for a missing named component is accepted with no charge since Q-403 (BPL-071, test_quote_bpl071_kinds.py)
         with pytest.raises(QuoteError) as e:
             _gen(g)
         assert e.value.code == "QTE-GAP-003"

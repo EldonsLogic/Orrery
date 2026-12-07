@@ -418,6 +418,8 @@ def test_every_rpt_code_has_a_plain_catalog_entry():
     "Revenue was usd 150.50",
     "Revenue was 150.50 Eur",
     "Revenue was usd 150.50 SAR",
+    "Revenue was 150.50 TRY",           # a code that is also an English word still counts in capitals
+    "Revenue was TRY 150.50",
 ])
 def test_narrative_refuses_currency_symbol_that_cannot_mean_the_row_currency(text):
     b, out = _out()
@@ -441,6 +443,11 @@ def test_narrative_accepts_the_riyal_sign_on_a_sar_row(text):
 @pytest.mark.parametrize("text", [
     "Revenue was 150.50 SAR from 2 VAT invoices",   # L1: only known currency codes are units
     "Revenue was 150.50 SAR from 2 KSA customers",
+    "Try 2 invoices.",                  # round 6: ordinary words are not codes unless in capitals
+    "try 2 invoices",
+    "Revenue was 150.50 SAR; mad 2 invoices were late",
+    "We rub 2 invoices",
+    "Cad 2 invoices",
 ])
 def test_narrative_ignores_capital_words_that_are_not_currency_codes(text):
     b, out = _out()

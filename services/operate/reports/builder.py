@@ -40,6 +40,8 @@ _SYMBOLS = "$€£¥﷼"
 # Currency codes we do not compute in but that must never pass as the row's unit (best effort, not the whole ISO list).
 _OTHER_CODES = frozenset("""USD EUR GBP JPY CNY CAD AUD NZD CHF HKD SGD INR PKR TRY RUB ZAR SEK NOK DKK PLN KRW BRL MXN
 EGP QAR OMR BHD KWD JOD LBP IQD YER IRR SYP MAD TND DZD LYD SDG""".split())
+# Codes that are also ordinary English words ("Try 2 invoices"): a unit only when written in capitals.
+_WORD_CODES = frozenset({"TRY", "MAD", "RUB", "CAD"})
 # The currencies each symbol can mean; a symbol beside a figure must include the row's currency.
 _SYMBOL_CURRENCIES = {
     "$": frozenset({"USD", "CAD", "AUD", "NZD", "HKD", "SGD"}),
@@ -252,6 +254,8 @@ def _unit_ok(body: str, start: int, end: int, holders) -> bool:
     for rx, part in ((_CODE_AFTER, after), (_CODE_BEFORE, before)):
         m = rx.search(part)
         code = m.group(1).upper() if m else ""  # any case: "usd" is a code too; only known codes are units
+        if code in _WORD_CODES and m.group(1) != code:  # "try", "Try": a word, not Turkish lira
+            continue
         if code in MINOR_UNITS or code in _OTHER_CODES:  # "2 VAT invoices" is prose
             codes.add(code)
     syms = {ch for ch in (after.lstrip()[:1], before.rstrip()[-1:]) if ch and ch in _SYMBOLS}

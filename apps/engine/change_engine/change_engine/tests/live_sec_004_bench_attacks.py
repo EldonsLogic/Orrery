@@ -11,9 +11,11 @@ without a usable `SEC004_CONTEXT`, setUpClass fails closed instead of skipping.
 
 Known leaks are `unittest.expectedFailure` tracked by plan rows and `docs/risks.md`; once a
 leak is fixed, unittest reports `unexpected success` as a loud failure so the marker must be
-removed. None is open: the Redis auth leak (INF-015 / R-033) and the RQ Job prefix-matching leak
-(SEC-021 / R-032, exact `<site>::` override in the change_engine app) are fixed and now plain
-checks. Combined testing with the headless guard (ERP-020) is tracked in SEC-021.
+removed. The Redis auth leak (INF-015 / R-033) and the RQ Job prefix-matching leak (SEC-021 /
+R-032, exact `<site>::` override in the change_engine app) are fixed and now plain checks. One
+known leak is open and has no test here yet: the pinned RQ Worker view also matches the site name
+without `::` (upstream `rq_worker.py:90`); its fix and its marker are the next SEC-021 slice.
+Combined testing with the headless guard (ERP-020) is tracked in SEC-021.
 
 The bench serves HTTP through `infra/dev/docker/isolation/raw_engine_wsgi.py`, which drops the
 ERP-020 `before_request` hook: with it on, login, session cookies and every route this suite
@@ -44,6 +46,76 @@ DENIED = (401, 403, 404, 417)
 # unrelated crash whose chained traceback mentions the refusal earlier must not pass.
 APP_REFUSAL_RE = re.compile(r"^(?:builtins\.)?PermissionError: Not permitted(?:: .*)?$")
 RQ_PAGE = 20  # the engine's RQ Job list ignores limit_page_length and start: one fixed page of 20
+
+# SEC-021 / ADR-0099 3.3: every dispatch path to a protected RQ Job operation. The raw-bench tests below
+# (ERP-020 guard off) and the guard-on test in test_ce_sec_005_live_http.py read these same tables, so
+# each guard-off case has its guard-on pair. Paths are as sent on the wire; job ids are URL-quoted.
+RQ_CLEANUP = "frappe.core.doctype.rq_job.rq_job.remove_failed_jobs"
+RQ_CLEANUP_ALIASES = (
+    "frappe.tests.test_background_jobs.remove_failed_jobs",
+    "frappe.core.doctype.rq_job.test_rq_job.remove_failed_jobs",
+)
+RQ_STOP = "frappe.core.doctype.rq_job.rq_job.stop_job"
+# Routes that would reach the upstream cleanup without the override: refused before dispatch.
+SEC021_CLEANUP_REFUSED = (
+    ("/api/method/upload_file", {"method": RQ_CLEANUP}),
+    ("/api/method/uploadfile", {"method": RQ_CLEANUP}),
+    ("/api/v2/method/upload_file", {"method": RQ_CLEANUP}),
+    *((f"/api/method/{alias}", {}) for alias in RQ_CLEANUP_ALIASES),
+    *((f"/api/v2/method/{alias}", {}) for alias in RQ_CLEANUP_ALIASES),
+    ("/api/resource/ToDo", {"cmd": RQ_CLEANUP_ALIASES[0]}),
+    ("/", {"cmd": RQ_CLEANUP_ALIASES[0]}),
+    ("/api/v2/method/RQ%20Job/remove_failed_jobs", {}),
+)
+# Supported cleanup routes: the override runs and deletes only the caller's own failed jobs.
+SEC021_CLEANUP_SUPPORTED = (
+    (f"/api/method/{RQ_CLEANUP}", {}),
+    (f"/api/v2/method/{RQ_CLEANUP}", {}),
+    ("/", {"cmd": RQ_CLEANUP}),
+)
+SEC021_NEUTRAL_REFUSAL = (404, b"Not Found")  # the bypass refusal: the route guard's fixed plain 404 (ADR-0016)
+
+
+def sec021_by_id_routes(job_id: str) -> list:
+    """(label, verb, path, form) for every route that loads one RQ Job by id; `form` is a dict or None."""
+    job = quote(job_id, safe="")
+    return [
+        ("v1 read", "GET", f"/api/resource/RQ%20Job/{job}", None),
+        ("v2 read", "GET", f"/api/v2/document/RQ%20Job/{job}", None),
+        ("client.get", "GET", "/api/method/frappe.client.get?" + urlencode({"doctype": "RQ Job", "name": job_id}), None),
+        ("v1 stop", "POST", f"/api/method/{RQ_STOP}", {"job_id": job_id}),
+        ("v2 stop", "POST", f"/api/v2/method/{RQ_STOP}", {"job_id": job_id}),
+        ("v1 delete", "DELETE", f"/api/resource/RQ%20Job/{job}", None),
+        ("v2 delete", "DELETE", f"/api/v2/document/RQ%20Job/{job}", None),
+    ]
+
+
+def sec021_list_routes(filters: list) -> list:
+    """(label, path) for every RQ Job list route, filtered; each answers rows with a `name`."""
+    f = json.dumps(filters)
+    return [
+        ("v1 list", "/api/resource/RQ%20Job?" + urlencode({"filters": f, "limit_page_length": 100000})),
+        ("v2 list", "/api/v2/document/RQ%20Job?" + urlencode({"filters": f, "limit": 100000})),
+        ("client.get_list", "/api/method/frappe.client.get_list?" + urlencode(
+            {"doctype": "RQ Job", "filters": f, "limit_page_length": 100000})),
+    ]
+
+
+def sec021_count_routes(filters: list) -> list:
+    """(label, path) for every RQ Job count route, filtered; each answers one integer."""
+    f = json.dumps(filters)
+    return [
+        ("v2 count", "/api/v2/doctype/RQ%20Job/count?" + urlencode({"filters": f})),
+        ("client.get_count", "/api/method/frappe.client.get_count?" + urlencode({"doctype": "RQ Job", "filters": f})),
+        ("reportview.get_count", "/api/method/frappe.desk.reportview.get_count?" + urlencode(
+            {"doctype": "RQ Job", "filters": f})),
+    ]
+
+
+def response_payload(body: bytes):
+    """The payload of an engine JSON response: `data` (v1 resource and v2 routes) or `message` (v1 RPC)."""
+    doc = json.loads(body)
+    return doc["data"] if "data" in doc else doc["message"]
 _GRANT_TARGET_RE = re.compile(r"^GRANT\s+.+\s+ON\s+(.+?)\s+TO\s+", re.IGNORECASE)
 
 
@@ -865,41 +937,116 @@ class PrefixTwinJobLeak(LiveBench):
 
     def test_failed_job_cleanup_spares_prefix_twin_on_every_route(self):
         """Round 1 (R-032, cleanup variant): A's System Manager cannot delete T's failed jobs through the upload
-        callbacks or an alias of the upstream cleanup, which skip the override; the supported route cleans only A."""
-        cleanup = "frappe.core.doctype.rq_job.rq_job.remove_failed_jobs"
+        callbacks or an alias of the upstream cleanup, which skip the override; the supported route cleans only A.
+        Precondition (not vacuous): T's ids start with A's site name, so the upstream filter matched them from A."""
+        self.assertTrue(self.T["site"].startswith(self.A["site"]))
+        self.cleanup_spares_other_site(self.A, self.sid_a, self.mark_a, self.T, self.sid_t, self.mark_t)
+
+    def test_failed_job_cleanup_spares_a_when_the_prefix_twin_cleans(self):
+        """Round 2 (ADR-0099 3.3, reverse direction): T's System Manager cannot delete A's failed jobs either.
+        Upstream never matched A's ids from T (`x.sa` is not a prefix of `x::`): a preservation and control check."""
+        self.cleanup_spares_other_site(self.T, self.sid_t, self.mark_t, self.A, self.sid_a, self.mark_a)
+
+    def cleanup_spares_other_site(self, actor, sid_actor, mark_actor, victim, sid_victim, mark_victim):
         form = {"Content-Type": "application/x-www-form-urlencoded"}
-        failed_t = self.plant_failed_job(self.T, self.sid_t, self.mark_t)
-        self.assertIn(failed_t, self.failed_ids(self.T, self.sid_t))  # registry positive control
-        for path, body in (
-            ("/api/method/upload_file", urlencode({"method": cleanup})),
-            ("/api/method/uploadfile", urlencode({"method": cleanup})),
-            ("/api/v2/method/upload_file", urlencode({"method": cleanup})),
-            ("/api/method/frappe.tests.test_background_jobs.remove_failed_jobs", ""),
-            ("/api/method/frappe.core.doctype.rq_job.test_rq_job.remove_failed_jobs", ""),
-            ("/api/v2/method/frappe.tests.test_background_jobs.remove_failed_jobs", ""),
-            ("/api/resource/ToDo", urlencode({"cmd": "frappe.tests.test_background_jobs.remove_failed_jobs"})),
-            ("/api/v2/method/RQ%20Job/remove_failed_jobs", ""),
-        ):
-            with self.subTest(path=path):
-                resp = self.http("POST", path, self.A["site"], sid=self.sid_a, body=body, headers=form)
-                kept = self.http("GET", self.job_path(failed_t), self.T["site"], sid=self.sid_t)
-                self.assertEqual(kept[0], 200, f"T's failed job was deleted through {path} as A")
-                self.assertIn(failed_t, self.failed_ids(self.T, self.sid_t))
-                self.assertIn(resp[0], DENIED)
-        # Supported routes, positive controls: A's own failed job is removed each time, T's stays in place.
-        for path, body in (
-            (f"/api/method/{cleanup}", ""),
-            (f"/api/v2/method/{cleanup}", ""),
-            ("/", urlencode({"cmd": cleanup})),
-        ):
-            with self.subTest(supported=path):
-                failed_a = self.plant_failed_job(self.A, self.sid_a, self.mark_a)
-                resp = self.http("POST", path, self.A["site"], sid=self.sid_a, body=body, headers=form)
+        failed_v = self.plant_failed_job(victim, sid_victim, mark_victim)
+        self.assertIn(failed_v, self.failed_ids(victim, sid_victim))  # registry positive control
+        for path, data in SEC021_CLEANUP_REFUSED:
+            with self.subTest(actor=actor["site"], path=path, data=data):
+                resp = self.http("POST", path, actor["site"], sid=sid_actor, body=urlencode(data), headers=form)
+                kept = self.http("GET", self.job_path(failed_v), victim["site"], sid=sid_victim)
+                self.assertEqual(kept[0], 200, f"{victim['site']}'s failed job was deleted through {path}")
+                self.assertIn(failed_v, self.failed_ids(victim, sid_victim))
+                # Round 2 (ADR-0016): the refusal is the fixed plain 404, with no engine exception or traceback.
+                self.assertEqual(resp[:2], SEC021_NEUTRAL_REFUSAL, f"{path} refusal is not the plain 404")
+        # Supported routes, positive controls: the actor's own failed job is removed each time, the victim's stays.
+        for path, data in SEC021_CLEANUP_SUPPORTED:
+            with self.subTest(actor=actor["site"], supported=path, data=data):
+                failed_own = self.plant_failed_job(actor, sid_actor, mark_actor)
+                resp = self.http("POST", path, actor["site"], sid=sid_actor, body=urlencode(data), headers=form)
                 self.assertEqual(resp[0], 200)
-                self.assertEqual(self.http("GET", self.job_path(failed_a), self.A["site"], sid=self.sid_a)[0], 404)
-                self.assertNotIn(failed_a, self.failed_ids(self.A, self.sid_a))
-                self.assertEqual(self.http("GET", self.job_path(failed_t), self.T["site"], sid=self.sid_t)[0], 200)
-                self.assertIn(failed_t, self.failed_ids(self.T, self.sid_t))
+                self.assertEqual(self.http("GET", self.job_path(failed_own), actor["site"], sid=sid_actor)[0], 404)
+                self.assertNotIn(failed_own, self.failed_ids(actor, sid_actor))
+                self.assertEqual(self.http("GET", self.job_path(failed_v), victim["site"], sid=sid_victim)[0], 200)
+                self.assertIn(failed_v, self.failed_ids(victim, sid_victim))
+
+    def by_id(self, route, site, sid):
+        _, verb, path, data = route
+        if data is None:
+            return self.http(verb, path, site, sid=sid)
+        return self.http(verb, path, site, sid=sid, body=urlencode(data),
+                         headers={"Content-Type": "application/x-www-form-urlencoded"})
+
+    def test_prefix_twin_job_by_id_on_every_route_both_ways(self):
+        """Round 2 (ADR-0099 3.3): on every by-id route (v1 and v2 read and delete, client.get, v1 and v2 stop),
+        a foreign id answers exactly like a missing one and the owner's job survives; the owner's own call
+        through the same route is the positive control. Fresh failed jobs, so no class fixture is changed."""
+        for owner, sid_owner, mark, other, sid_other in (
+            (self.T, self.sid_t, self.mark_t, self.A, self.sid_a),
+            (self.A, self.sid_a, self.mark_a, self.T, self.sid_t),
+        ):
+            job_id = self.plant_failed_job(owner, sid_owner, mark)
+            absent = f"sec021-missing-{uuid.uuid4().hex[:10]}"
+            missing_ids = (f"{owner['site']}::{absent}", f"{other['site']}::{absent}")
+            for route in sec021_by_id_routes(job_id):
+                label = route[0]
+                with self.subTest(owner=owner["site"], reader=other["site"], route=label):
+                    got = self.by_id(route, other["site"], sid_other)
+                    self.assertEqual(got[0], 404, f"{label}: foreign id not refused as missing")
+                    self.assert_no_leak(got, mark, f"{label} {owner['site']} job as {other['site']}")
+                    for missing in missing_ids:
+                        ref_route = next(r for r in sec021_by_id_routes(missing) if r[0] == label)
+                        ref = self.by_id(ref_route, other["site"], sid_other)
+                        self.assertEqual(got[:2], ref[:2], f"{label}: foreign vs missing {missing}")
+                    after = self.http("GET", self.job_path(job_id), owner["site"], sid=sid_owner)
+                    self.assertEqual(after[0], 200, f"{label} as {other['site']} changed the owner's job")
+            # Positive controls on the owner's own site, through the same routes.
+            for route in sec021_by_id_routes(job_id):
+                label, verb = route[0], route[1]
+                with self.subTest(owner=owner["site"], control=label):
+                    if verb == "DELETE":
+                        own = self.plant_failed_job(owner, sid_owner, mark)
+                        own_route = next(r for r in sec021_by_id_routes(own) if r[0] == label)
+                        resp = self.by_id(own_route, owner["site"], sid_owner)
+                        self.assertIn(resp[0], (200, 202), f"{label}: owner could not delete its own job")
+                        self.assertEqual(self.http("GET", self.job_path(own), owner["site"], sid=sid_owner)[0], 404)
+                    elif label.endswith("stop"):
+                        # A failed job is not running: upstream answers "not running" (rq_job.py:113-117), not 404.
+                        resp = self.by_id(route, owner["site"], sid_owner)
+                        self.assertNotEqual(resp[0], 404, f"{label}: owner's own job was not loaded")
+                    else:
+                        resp = self.by_id(route, owner["site"], sid_owner)
+                        self.assertEqual(resp[0], 200, f"{label}: owner could not read its own job")
+                        self.assertIn(mark.encode(), resp[1])
+
+    def test_prefix_twin_list_and_count_on_every_route_both_ways(self):
+        """Round 2 (ADR-0099 3.3): the v1 and v2 lists and client.get_list show the caller's own failed job and
+        never the twin's; every count route equals the exact v1 list while the twin's failed job exists."""
+        filters = [["RQ Job", "queue", "=", "short"], ["RQ Job", "status", "=", "failed"]]
+        for actor, sid_actor, mark_actor, other, sid_other, mark_other in (
+            (self.A, self.sid_a, self.mark_a, self.T, self.sid_t, self.mark_t),
+            (self.T, self.sid_t, self.mark_t, self.A, self.sid_a, self.mark_a),
+        ):
+            own = self.plant_failed_job(actor, sid_actor, mark_actor)
+            foreign = self.plant_failed_job(other, sid_other, mark_other)
+            self.assertIn(foreign, self.failed_ids(other, sid_other))  # the twin's job exists (control)
+            for label, path in sec021_list_routes(filters):
+                with self.subTest(actor=actor["site"], route=label):
+                    status, body, _ = self.http("GET", path, actor["site"], sid=sid_actor)
+                    self.assertEqual(status, 200, f"{label} must answer, or the check is vacuous")
+                    rows = response_payload(body)
+                    self.assertLess(len(rows), RQ_PAGE, f"{label}: page is full, leak check inconclusive")
+                    names = {row["name"] for row in rows}
+                    self.assertIn(own, names, f"{label}: positive control, own failed job not listed")
+                    self.assertNotIn(foreign, names, f"{label}: twin's failed job listed")
+                    self.assertNotIn(mark_other.encode(), body)
+            exact = len(self.failed_ids(actor, sid_actor))
+            self.assertGreaterEqual(exact, 1)
+            for label, path in sec021_count_routes(filters):
+                with self.subTest(actor=actor["site"], route=label):
+                    status, body, _ = self.http("GET", path, actor["site"], sid=sid_actor)
+                    self.assertEqual(status, 200, f"{label} must answer, or the check is vacuous")
+                    self.assertEqual(response_payload(body), exact, f"{label}: count is not the exact own-site count")
 
 
 if __name__ == "__main__":

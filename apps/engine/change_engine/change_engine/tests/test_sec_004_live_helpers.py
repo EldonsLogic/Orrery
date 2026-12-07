@@ -138,6 +138,29 @@ class RqJobSiteScopeTests(unittest.TestCase):
                 self.assertEqual(scope.site_job_ids(self.IDS, site), [])
         self.assertEqual(scope.site_job_ids([None, 3, b"acme::x", "acme::ok"], "acme"), ["acme::ok"])
 
+    def test_site_with_any_colon_matches_nothing(self):
+        """Round 2 (ADR-0099 2.2): any `:` in the current site is refused, each case with an id that would match."""
+        for site, candidate in (
+            ("acme:", "acme:::x"),          # single trailing colon: prefix `acme:::` matched before round 2
+            (":acme", ":acme::x"),          # leading colon
+            ("ac:me", "ac:me::x"),          # single colon inside the name
+            ("ac::me", "ac::me::x"),        # `::` inside the name
+            ("acme::", "acme::::x"),        # trailing separator
+            (":", ":::x"),
+        ):
+            with self.subTest(site=site):
+                self.assertTrue(candidate.startswith(site + "::"))  # the candidate would match without the refusal
+                self.assertEqual(scope.site_job_ids([candidate, "acme::y"], site), [])
+
+    def test_empty_site_and_prefix_twins_with_colon_ids(self):
+        ids = ["acme::1", "acme:::2", "acme::x::3", "acme2::4", "acme.sa::5"]
+        self.assertEqual(scope.site_job_ids(ids, ""), [])
+        # ADR-0099 2.3: a well-formed `acme` still matches ids that start with `acme::`; refusing site names
+        # with `:` at creation stops a site `acme:` or `acme::x` from existing. Prefix twins never match.
+        self.assertEqual(scope.site_job_ids(ids, "acme"), ["acme::1", "acme:::2", "acme::x::3"])
+        self.assertEqual(scope.site_job_ids(ids, "acme2"), ["acme2::4"])
+        self.assertEqual(scope.site_job_ids(ids, "acme.sa"), ["acme.sa::5"])
+
     def test_hooks_route_list_count_and_cleanup_through_the_override(self):
         hooks = {}
         for node in ast.parse((ENGINE_PKG / "hooks.py").read_text(encoding="utf-8")).body:
@@ -190,6 +213,84 @@ class RqJobSiteScopeTests(unittest.TestCase):
         own = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "_own_job")
         first = ast.unparse(own.body[1] if isinstance(own.body[0], ast.Expr) else own.body[0])
         self.assertIn("site_job_ids", first)  # the scope check comes before Job.fetch
+
+    def test_bypass_refusal_is_the_plain_guard_response(self):
+        """Round 2 (ADR-0016): the refusal is a fixed plain 404, never an engine exception that could carry a traceback."""
+        tree = ast.parse((ENGINE_PKG / "rq_job_controller.py").read_text(encoding="utf-8"))
+        fn = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "refuse_override_bypass")
+        raises = [ast.unparse(n.exc) for n in ast.walk(fn) if isinstance(n, ast.Raise)]
+        self.assertEqual(raises, ["NotFound(response=Response('Not Found', status=404, mimetype='text/plain'))"])
+        guard = ast.parse((ENGINE_PKG / "api" / "route_guard.py").read_text(encoding="utf-8"))
+        guard_fn = next(n for n in guard.body if isinstance(n, ast.FunctionDef) and n.name == "enforce_internal_only")
+        self.assertEqual([ast.unparse(n.exc) for n in ast.walk(guard_fn) if isinstance(n, ast.Raise)], raises)
+        imports = {ast.unparse(n) for n in tree.body if isinstance(n, ast.ImportFrom)}
+        self.assertIn("from werkzeug.exceptions import NotFound", imports)
+        self.assertIn("from werkzeug.wrappers import Response", imports)
+
+
+class Sec021RouteTableTests(unittest.TestCase):
+    """Round 2 (ADR-0099 3.3): the shared route tables name every path the review listed, and both the raw-bench
+    (guard-off) tests and the guard-on test use them, so no route is tested on one side only."""
+
+    def test_tables_cover_the_named_paths(self):
+        refused = {(path, tuple(sorted(form.items()))) for path, form in live.SEC021_CLEANUP_REFUSED}
+        alias = live.RQ_CLEANUP_ALIASES[0]
+        for path, form in (
+            ("/api/method/upload_file", {"method": live.RQ_CLEANUP}),
+            ("/api/method/uploadfile", {"method": live.RQ_CLEANUP}),
+            ("/api/v2/method/upload_file", {"method": live.RQ_CLEANUP}),
+            (f"/api/v2/method/{alias}", {}),
+            ("/", {"cmd": alias}),
+            ("/api/resource/ToDo", {"cmd": alias}),
+            ("/api/v2/method/RQ%20Job/remove_failed_jobs", {}),
+        ):
+            with self.subTest(refused=path, form=form):
+                self.assertIn((path, tuple(sorted(form.items()))), refused)
+        supported = [path for path, _ in live.SEC021_CLEANUP_SUPPORTED]
+        self.assertEqual(supported, [f"/api/method/{live.RQ_CLEANUP}", f"/api/v2/method/{live.RQ_CLEANUP}", "/"])
+        by_id = {label: (verb, path, form) for label, verb, path, form in live.sec021_by_id_routes("x.sa::j 1")}
+        self.assertEqual(set(by_id), {"v1 read", "v2 read", "client.get", "v1 stop", "v2 stop", "v1 delete", "v2 delete"})
+        self.assertEqual(by_id["v2 read"][:2], ("GET", "/api/v2/document/RQ%20Job/x.sa%3A%3Aj%201"))
+        self.assertEqual(by_id["v2 stop"][2], {"job_id": "x.sa::j 1"})
+        f = [["RQ Job", "status", "=", "failed"]]
+        self.assertEqual([label for label, _ in live.sec021_list_routes(f)], ["v1 list", "v2 list", "client.get_list"])
+        self.assertEqual([label for label, _ in live.sec021_count_routes(f)],
+                         ["v2 count", "client.get_count", "reportview.get_count"])
+
+    def test_refused_routes_are_refused_by_the_predicate(self):
+        overrides = {live.RQ_CLEANUP: "change_engine.rq_job_controller.remove_failed_jobs"}
+        for path, form in live.SEC021_CLEANUP_REFUSED:
+            wire = path.replace("%20", " ")  # the engine sees the decoded request path
+            with self.subTest(path=path, form=form):
+                self.assertTrue(scope.bypasses_override(wire, form.get("cmd"), form.get("method"), overrides))
+        for path, form in live.SEC021_CLEANUP_SUPPORTED:
+            with self.subTest(supported=path):
+                self.assertFalse(scope.bypasses_override(path, form.get("cmd"), form.get("method"), overrides))
+
+    @staticmethod
+    def _names_used(path, func):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        fns = [n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == func]
+        return {n.id for fn in fns for n in ast.walk(fn) if isinstance(n, ast.Name)}
+
+    def test_guard_off_and_guard_on_tests_share_the_tables(self):
+        tables = {"SEC021_CLEANUP_REFUSED", "SEC021_CLEANUP_SUPPORTED", "sec021_by_id_routes",
+                  "sec021_list_routes", "sec021_count_routes"}
+        guard_on = self._names_used(LIVE_PATH.with_name("test_ce_sec_005_live_http.py"),
+                                    "test_10_background_job_routes_are_not_served_through_the_guard")
+        self.assertLessEqual(tables, guard_on)
+        guard_off = set()
+        for fn in ("cleanup_spares_other_site", "test_prefix_twin_job_by_id_on_every_route_both_ways",
+                   "test_prefix_twin_list_and_count_on_every_route_both_ways"):
+            guard_off |= self._names_used(LIVE_PATH, fn)
+        self.assertLessEqual(tables, guard_off)
+
+    def test_cleanup_runs_in_both_directions(self):
+        tree = ast.parse(LIVE_PATH.read_text(encoding="utf-8"))
+        cls = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "PrefixTwinJobLeak")
+        calls = [ast.unparse(n) for n in ast.walk(cls) if isinstance(n, ast.Call)
+                 and ast.unparse(n.func) == "self.cleanup_spares_other_site"]
+        self.assertEqual(sorted(c.split("(", 1)[1].split(",")[0] for c in calls), ["self.A", "self.T"])
 
 
 class OverrideBypassTests(unittest.TestCase):

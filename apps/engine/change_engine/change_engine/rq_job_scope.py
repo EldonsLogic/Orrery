@@ -2,19 +2,22 @@
 
 The engine names every job it enqueues `<site>::<id>`. The pinned upstream list filter keeps ids
 that merely start with the site name, so site `acme` also matched `acme2::...` and `acme.sa::...`.
-This predicate needs the exact `<site>::` prefix and fails closed: no site, a non-string site or
-id, or an id without the separator matches nothing.
+This predicate needs the exact `<site>::` prefix and fails closed (ADR-0099 2.2): no site, an empty
+or non-string site, a site containing any `:`, a non-string id, or an id without the separator
+matches nothing. A site name never contains `:` (ADR-0099 2.3), so a malformed current site such as
+`acme:` is refused rather than allowed to share matches with `acme`.
 
 `bypasses_override` (SEC-021 round 1) spots a request that would reach an overridden upstream
 function by a route that skips the override, such as the upload callback or a re-exported alias.
 """
 
 SEPARATOR = "::"
+FORBIDDEN_IN_SITE = ":"
 
 
 def site_job_ids(job_ids, site):
     """The ids in `job_ids` that belong to `site` exactly, in their original order."""
-    if not isinstance(site, str) or not site or SEPARATOR in site:
+    if not isinstance(site, str) or not site or FORBIDDEN_IN_SITE in site:
         return []
     prefix = site + SEPARATOR
     return [job_id for job_id in job_ids if isinstance(job_id, str) and job_id.startswith(prefix)]

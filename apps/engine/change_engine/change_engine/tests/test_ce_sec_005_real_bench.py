@@ -1067,7 +1067,10 @@ class TestSec021RqJobSiteScope(RealBenchTestCase):
 
     def test_override_bypass_refused_in_process(self) -> None:
         """Round 1: the before_request hook is registered on this site and refuses the upload callback and
-        re-exported aliases that would reach the upstream cleanup without the override."""
+        re-exported aliases that would reach the upstream cleanup without the override. Round 2 (ADR-0016):
+        the refusal is the route guard's fixed plain 404, never an engine exception with a traceback."""
+        from werkzeug.exceptions import NotFound
+
         from change_engine.rq_job_controller import refuse_override_bypass
 
         self.assertIn("change_engine.rq_job_controller.refuse_override_bypass", frappe.get_hooks("before_request"))
@@ -1078,9 +1081,12 @@ class TestSec021RqJobSiteScope(RealBenchTestCase):
                 {"cmd": "frappe.tests.test_background_jobs.remove_failed_jobs"},
                 {"method": "frappe.core.doctype.rq_job.test_rq_job.remove_failed_jobs"},
             ):
-                with self.subTest(form=form), self.assertRaises(frappe.PermissionError):
+                with self.subTest(form=form):
                     frappe.local.form_dict = frappe._dict(form)
-                    refuse_override_bypass()
+                    with self.assertRaises(NotFound) as caught:
+                        refuse_override_bypass()
+                    resp = caught.exception.get_response()
+                    self.assertEqual((resp.status_code, resp.get_data(), resp.mimetype), (404, b"Not Found", "text/plain"))
             for form in ({"cmd": self.UPSTREAM_CLEANUP}, {"method": "frappe.client.get_list"}, {}):
                 with self.subTest(form=form):  # positive controls: supported routes pass
                     frappe.local.form_dict = frappe._dict(form)

@@ -16,6 +16,13 @@ import urllib.parse
 import urllib.request
 from typing import Any, Dict, Optional, Tuple
 
+from change_engine.tests.live_sec_004_bench_attacks import (
+    SEC021_CLEANUP_REFUSED,
+    SEC021_CLEANUP_SUPPORTED,
+    sec021_by_id_routes,
+    sec021_count_routes,
+    sec021_list_routes,
+)
 from change_engine.tests.test_ce_sec_005_real_bench import RealBenchTestCase
 
 try:
@@ -359,8 +366,12 @@ class TestCeSec005LiveHttp(RealBenchTestCase):
 
     def test_10_background_job_routes_are_not_served_through_the_guard(self) -> None:
         """SEC-021 guard-on: every route that lists, reads, counts or deletes background jobs answers the
-        guard's blanket 404, with or without the gateway credential, even for a System Manager token."""
-        job = urllib.parse.quote(f"{self._site}::sec021-{self._run_tag}", safe="")
+        guard's blanket 404, with or without the gateway credential, even for a System Manager token.
+        Round 2 (ADR-0099 3.3): the raw-bench (guard-off) tables in live_sec_004_bench_attacks.py are sent
+        here too, so every guard-off route has its guard-on pair."""
+        job_id = f"{self._site}::sec021-{self._run_tag}"
+        job = urllib.parse.quote(job_id, safe="")
+        failed = [["RQ Job", "queue", "=", "short"], ["RQ Job", "status", "=", "failed"]]
         listing = {"doctype": "RQ Job", "filters": [["RQ Job", "status", "=", "failed"]]}
         cleanup = "frappe.core.doctype.rq_job.rq_job.remove_failed_jobs"
         routes = [
@@ -382,6 +393,10 @@ class TestCeSec005LiveHttp(RealBenchTestCase):
             ("POST", "/api/v2/method/upload_file", {"method": cleanup}),
             ("POST", "/api/method/frappe.tests.test_background_jobs.remove_failed_jobs", {}),
             ("POST", "/api/method/frappe.core.doctype.rq_job.test_rq_job.remove_failed_jobs", {}),
+            # Round 2: the shared guard-off tables (cleanup refused and supported, by-id, list, count).
+            *(("POST", path, form) for path, form in SEC021_CLEANUP_REFUSED + SEC021_CLEANUP_SUPPORTED),
+            *((verb, path, form) for _, verb, path, form in sec021_by_id_routes(job_id)),
+            *(("GET", path, None) for _, path in sec021_list_routes(failed) + sec021_count_routes(failed)),
         ]
         # Positive control: the same credential reaches an allowlisted route through the guard.
         status, body = self._rpc(METHOD + "get_runtime_policies", self._admin())

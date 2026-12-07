@@ -17,6 +17,8 @@ from frappe.utils import cint, create_batch
 from frappe.utils.background_jobs import get_queues, get_redis_conn
 from rq.exceptions import NoSuchJobError
 from rq.job import Job
+from werkzeug.exceptions import NotFound
+from werkzeug.wrappers import Response
 
 from change_engine.rq_job_scope import bypasses_override, site_job_ids
 
@@ -85,10 +87,19 @@ def refuse_override_bypass():
 
     The upload callbacks call the `method` form value directly, and upstream test modules re-export the
     upstream cleanup under other paths; neither resolves `override_whitelisted_methods`.
+
+    The refusal is the route guard's fixed plain 404 (ADR-0016): an engine exception here could be
+    rendered with its traceback, which names engine modules. The detail goes to the internal log only.
     """
     from change_engine.hooks import override_whitelisted_methods
 
     form = frappe.local.form_dict or {}
     path = getattr(getattr(frappe.local, "request", None), "path", "")
     if bypasses_override(path, form.get("cmd"), form.get("method"), override_whitelisted_methods):
-        raise frappe.PermissionError
+        try:
+            frappe.logger("rq_job_scope").warning(
+                "refused override bypass: path=%r cmd=%r method=%r", path, form.get("cmd"), form.get("method")
+            )
+        except Exception:
+            pass
+        raise NotFound(response=Response("Not Found", status=404, mimetype="text/plain"))

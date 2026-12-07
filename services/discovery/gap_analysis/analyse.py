@@ -19,10 +19,12 @@ if _BP not in sys.path:
     sys.path.insert(0, _BP)
 
 from registry import Registry  # noqa: E402
+
+from .kinds import KINDS, RIGID_KINDS  # noqa: E402
 from validator import semver  # noqa: E402
 
 SCHEMA_VERSION = "1"
-KIND_ORDER = {"compliance": 0, "component": 1, "entity": 2, "workflow": 3, "report": 4}
+KIND_ORDER = {k: i for i, k in enumerate(KINDS)}   # one source: kinds.py (BPL-075)
 STATUSES = ("covered", "partial", "uncovered")
 MAX_ID = 200
 _LABELS = json.loads((Path(__file__).with_name("labels.json")).read_text(encoding="utf-8"))
@@ -364,7 +366,7 @@ def analyse(blueprint: Any, library: Any, environment: str = "sandbox") -> dict:
             requests.append({
                 "request_key": hashlib.sha256(r["id"].encode("utf-8")).hexdigest()[:16],
                 "requirement_id": r["id"], "kind": r["kind"], "ref": r["ref"],
-                "kind_hint": "rigid" if r["kind"] == "compliance" else "configurable",
+                "kind_hint": "rigid" if r["kind"] in RIGID_KINDS else "configurable",
                 "reason_codes": [x["code"] for x in r["reasons"]], "evidence": [e for e in r["evidence"] if e["kind"] != "manifest"],
             })
     return {

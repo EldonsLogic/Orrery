@@ -17,10 +17,12 @@ report = analyse(blueprint_dict, library)   # library: registry.Registry or a li
 
 Integrations, VAT, payroll and roles are not analysed (Q-340).
 
+The kinds of the report (`KINDS`) and the statutory ones (`RIGID_KINDS`: compliance, vat, payroll, wps; `kind_hint` rigid) are defined once, in `kinds.py`; quote, owner approval and the component request pipeline read them from there (BPL-075, enforced by `tests/test_kinds_one_source.py`). Changing them changes this contract: ADR and security review.
+
 ## Status
 - `covered`: an admitted, eligible manifest provides it, in a version every binding accepts, its own `requires` are met, the binding's parameters fit the manifest and the engine target is tested.
 - `partial` (configuration gap): matched, but a parameter is unknown, invalid or missing, or the manifest is not tested against the engine target.
-- `uncovered`: anything else, including a draft-level manifest, an unsatisfiable or invalid range, unmet `requires`, and a rejected or malformed library entry. Uncovered non-component requirements become `component_requests` (stable `request_key`, evidence ids, `kind_hint` rigid for compliance).
+- `uncovered`: anything else, including a draft-level manifest, an unsatisfiable or invalid range, unmet `requires`, and a rejected or malformed library entry. Uncovered non-component requirements become `component_requests` (stable `request_key`, evidence ids, `kind_hint` rigid for a rigid kind).
 
 Several providers: the one the item names as `implements`, then a bound component, then the lowest component id; highest version per component. Others are listed in `alternatives` with reason `duplicate_providers`.
 

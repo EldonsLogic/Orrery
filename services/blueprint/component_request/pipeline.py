@@ -17,6 +17,7 @@ import copy
 import functools
 import hashlib
 import hmac
+import importlib.util
 import json
 import re
 from dataclasses import dataclass
@@ -31,13 +32,24 @@ from .draft import DraftingPort, classify_draft, digest, validate_draft
 from .text import clean, injection, per_client, personal_data, scope_hits
 
 SCHEMA_VERSION = "1"
-# `vat`, `payroll` and `wps` come from the gap analysis (DSC-020, Q-340); with `compliance` they are rigid-zone (RULES 21,
-# 30): accepted, recorded and refused for drafting whatever the request's `kind_hint` says (BPL-071)
-RIGID_KINDS = frozenset({"compliance", "vat", "payroll", "wps"})
+
+
+def _load_gap_kinds():
+    """The gap-analysis contract's kinds (BPL-075): one source, loaded by path (it has no imports) so this service does
+    not import discovery code. A missing or broken file fails at import, never with an empty set."""
+    path = Path(__file__).resolve().parents[2] / "discovery" / "gap_analysis" / "kinds.py"
+    spec = importlib.util.spec_from_file_location("_seshna_gap_kinds", path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return frozenset(mod.KINDS), frozenset(mod.RIGID_KINDS)
+
+
+# `RIGID_KINDS` (`compliance`, `vat`, `payroll`, `wps`) are rigid-zone (RULES 21, 30): accepted, recorded and refused for
+# drafting whatever the request's `kind_hint` says (BPL-071)
+KINDS, RIGID_KINDS = _load_gap_kinds()
 # `integration` and `platform` (connector and roles/approvals capabilities, DSC-020) are configurable but not draftable by the
 # model: accepted, recorded and refused at once (`unclassified`, or `forbidden_scope` when hinted rigid), route human_built
 # (BPL-071, Eldon 2026-12-04)
-KINDS = {"component", "entity", "workflow", "report", "integration", "platform"} | RIGID_KINDS
 LIBRARY_KINDS = {"entity", "workflow", "report"}
 LIBRARY_LEVELS = {"certified", "regulated"}
 RISK_CLASSES = ("plain", "stock", "ledger", "tax", "permission")

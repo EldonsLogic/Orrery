@@ -410,6 +410,14 @@ def test_every_rpt_code_has_a_plain_catalog_entry():
     "Revenue was £150.50",
     "Revenue was 150.50 €",
     "Revenue was 150.50 ¥",
+    "Revenue was $150.50﷼",             # round 4: a symbol on the other side counts too
+    "Revenue was € 150.50 ﷼",
+    "Revenue was USD 150.50 SAR",       # a code before the figure counts too
+    "Revenue was 150.50 USD SAR",
+    "Revenue was 150.50 usd",           # L2: a code in lower or mixed case is still a code
+    "Revenue was usd 150.50",
+    "Revenue was 150.50 Eur",
+    "Revenue was usd 150.50 SAR",
 ])
 def test_narrative_refuses_currency_symbol_that_cannot_mean_the_row_currency(text):
     b, out = _out()
@@ -421,6 +429,9 @@ def test_narrative_refuses_currency_symbol_that_cannot_mean_the_row_currency(tex
 @pytest.mark.parametrize("text", [
     "Revenue was ﷼150.50 from 2 invoices",   # the riyal sign can mean SAR
     "Revenue was 150.50 ﷼",
+    "Revenue was SAR 150.50 ﷼",
+    "Revenue was ﷼ 150.50 SAR",
+    "Revenue was 150.50 sar",           # L2: the row's own code in lower case is fine
 ])
 def test_narrative_accepts_the_riyal_sign_on_a_sar_row(text):
     b, out = _out()

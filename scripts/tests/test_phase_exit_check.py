@@ -313,3 +313,16 @@ def test_a_gate_row_may_not_depend_on_a_market_release_row_through_another_row()
     rows = [row("A", "B"), row("B", "C"), row("C", "-", "Zakat; Market release: SA")]
     out = p.plan_rows_problems(rows, [], gate="G3", excluded=["SA"])
     assert len(out) == 1 and "depends on market-release row C" in out[0] and "A" in out[0]
+
+
+def test_the_real_sa_ae_exclusion_binds_to_adr_0104_and_fails_closed_until_it_is_accepted(tmp_path):
+    out = p.excluded_market_problems()
+    for m in ("SA", "AE"):
+        assert any(x.startswith(f"excluded market {m} cites ADR-0104,") for x in out), out
+    assert "SA" not in p.load_excluded_markets() and "AE" not in p.load_excluded_markets()
+    src = next(p.DECISIONS.glob("ADR-0104-*.md")).read_text(encoding="utf-8")
+    assert "\nStatus: Proposed\n" in src
+    dec = tmp_path / "decisions"
+    dec.mkdir()
+    (dec / "ADR-0104-x.md").write_text(src.replace("\nStatus: Proposed\n", "\nStatus: Accepted\n"), encoding="utf-8")
+    assert set(p.load_excluded_markets(p.CRITERIA, dec)) >= {"SA", "AE"}

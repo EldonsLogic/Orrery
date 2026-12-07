@@ -129,8 +129,8 @@ def test_chat_message_text_sha256_rejects_a_trailing_newline(key):
 def test_memory_hash_schema_rejects_a_trailing_newline():
     # the sink's 64-character cap hides this at event level, so check the schema itself
     schema = json.loads((SCHEMA_DIR / "data.agent.schema.json").read_text())
-    node = schema["$defs"]["memory_audit"]["properties"]["hash"] if "memory_audit" in schema.get("$defs", {}) else None
-    assert node is not None and node.get("maxLength") == 64
+    node = schema["$defs"]["memory_audit"]["properties"]["hash"]
+    assert node.get("maxLength") == 64
     v = Draft202012Validator(node)
     assert v.is_valid(_HMAC) and not v.is_valid(_HMAC + "\n") and not v.is_valid("hmac-sha256:" + _HMAC)
 

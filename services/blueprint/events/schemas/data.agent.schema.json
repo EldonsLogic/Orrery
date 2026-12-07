@@ -170,7 +170,7 @@
     },
     "memory_audit": {
       "type": "object",
-      "description": "Closed allowlist of the fields services/operate/memory/service.py emits (Eldon line-by-line item 16; PLT-044 in #468). Ids, counts, lengths and keyed hashes only, never memory content. memory_id names the entry as in memory_event. hash is the bare 64-character hex HMAC-SHA256 digest under the tenant's audit key (within the sink's 64-character cap for personal strings), or null when the service has no salt or no query.",
+      "description": "Closed allowlist of the fields services/operate/memory/service.py emits (Eldon line-by-line item 16; PLT-044 in #468). Ids, counts, lengths and keyed hashes only, never memory content. memory_id names the entry as in memory_event; memory_ids on memory.read are the recalled items' content ids (`mem_` plus the memory_id). hash is the bare 64-character hex HMAC-SHA256 digest under the tenant's audit key (within the sink's 64-character cap for personal strings), or null when the service has no salt or no query. hash is always HMAC-SHA256 under the tenant's audit key; changing the algorithm or key scheme needs a new schema_version.",
       "properties": {
         "memory_id": {
           "type": "string",

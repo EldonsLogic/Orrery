@@ -1,4 +1,6 @@
 """PLT-044 (folded into #468): every memory event the service emits passes the event contract end to end."""
+import re
+
 import pytest
 from mem_helpers import A, B
 from memory import InMemoryStore, MemoryService
@@ -59,4 +61,4 @@ def test_memory_events_carry_memory_id_and_a_capped_hash():
     for _, _, type_, data, _ in _exercise(b"s"):
         assert "entry_id" not in data and "entry_ids" not in data, type_
         h = data.get("hash")
-        assert h is None or len(h) == 64, type_
+        assert h is None or re.fullmatch(r"[0-9a-f]{64}", h), type_

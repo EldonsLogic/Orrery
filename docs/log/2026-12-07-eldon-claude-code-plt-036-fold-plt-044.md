@@ -17,6 +17,10 @@ Acted on the partner's decision on #468 (option A, 2026-12-07): retargeted #468 
 - services/operate/memory/tests/test_memory_events.py: new end-to-end test, every emitted memory event builds and validates through `evstream`
 - services/blueprint/tests/events/test_ev_schemas.py, services/operate/memory/tests/test_memory.py: xfails dropped, tests follow the new field names and hash
 
+## Review (Opus, different model from the author)
+- Applied: hash checked as 64 hex in the end-to-end test; schema test indexes `memory_audit` directly; `memory_audit` says the hash is always HMAC-SHA256 under the tenant key (a change needs a new schema_version) and that `memory.read` ids are content ids (`mem_` plus the memory_id).
+- Not applied, for the partner: `memory.written` still uses main's open `memory_event` schema (closing it breaks main's redaction tests that put free data on it), and it requires a trace the service never emits (see Next step).
+
 ## Decisions
 - Contract minors follow main's merge order: the first PR to merge takes the next free minor. Open PRs that claim Blueprint 0.8.0 or later (#398 BPL-055, #412 BPL-066, #532 BPL-081) move up if they merge after #468 (recorded in ADR-0084).
 

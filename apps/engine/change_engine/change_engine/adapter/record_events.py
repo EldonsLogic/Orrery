@@ -48,9 +48,6 @@ _IGNORED_DIFF_FIELDS = frozenset({"modified", "modified_by", "creation", "owner"
 _BATCH_SIZE = 100
 _MAX_ROWS_PER_TICK = 10_000
 _MAX_DELIVERY_ATTEMPTS = 5
-# ERP-045: the configured sink may only resolve inside this app's own package, matched on
-# whole dotted ASCII segments (never a bare prefix, so `change_engine_x.y` does not pass).
-_SINK_PATH = re.compile(r"change_engine(?:\.[A-Za-z_][A-Za-z0-9_]*)+")
 
 # Self-contained Contract 4 ULID & envelope validation constants (mirrors services/blueprint/events).
 _ULID_ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
@@ -519,15 +516,21 @@ def _dead_letter_row(db, event_id: str, attempts: int, error: str) -> None:
     )
 
 
-def _check_sink_path(sink_path) -> None:
-    """Fail closed unless the configured sink is a dotted path inside the change_engine package.
+# ERP-045: exact dotted paths of reviewed BPL-011 sink entry points. Being inside the
+# change_engine package is not enough: other package callables (proofs, adapters) are not sinks.
+# Empty until a durable sink is reviewed and added here; until then every configured value is refused.
+_REVIEWED_SINKS: frozenset[str] = frozenset()
 
-    A refused path is never imported or called. Only the operator sees this error.
+
+def _check_sink_path(sink_path) -> None:
+    """Fail closed unless the configured sink is exactly one of the reviewed sink entry points.
+
+    A refused path is never imported or called, and the outbox lock is not taken.
+    Only the operator sees this error.
     """
-    if (not isinstance(sink_path, str) or not _SINK_PATH.fullmatch(sink_path)
-            or any(part.startswith("__") for part in sink_path.split("."))):
+    if not isinstance(sink_path, str) or sink_path not in _REVIEWED_SINKS:
         raise RuntimeError(
-            f"record_event_sink {sink_path!r} refused: the sink must be a callable inside the change_engine package"
+            f"record_event_sink {sink_path!r} refused: the sink must be a reviewed change_engine sink entry point"
         )
 
 
@@ -547,7 +550,7 @@ def publish_pending(*, max_rows: int = _MAX_ROWS_PER_TICK, max_attempts: int = _
     if not _tables_exist(frappe.db):
         return 0
     sink_path = frappe.conf.get("record_event_sink")
-    if not sink_path:
+    if sink_path is None:  # Only a missing key or null is unset; "", 0 or false is refused below.
         pending = int(frappe.db.sql(f"SELECT COUNT(*) FROM `{OUTBOX_TABLE}` WHERE dead_lettered_at IS NULL")[0][0])
         frappe.db.rollback()  # End the read snapshot.
         if pending:

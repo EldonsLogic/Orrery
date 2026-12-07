@@ -14,6 +14,7 @@ from types import SimpleNamespace
 import pytest
 
 from change_engine import hooks
+from change_engine.adapter import record_events as _record_events
 from change_engine.adapter.record_events import (
     RECORD_ENTITIES,
     RECORD_HOOKS,
@@ -23,6 +24,7 @@ from change_engine.adapter.record_events import (
 )
 
 _evstream = _import_evstream()
+_TEST_SINK = "change_engine.test_sink.append"
 MemoryStore = _evstream.MemoryStore
 validate_event = _evstream.validate_event
 
@@ -132,6 +134,8 @@ def sites(tmp_path, monkeypatch):
         session=SimpleNamespace(user="frappe-private@example.invalid"),
     )
     monkeypatch.setitem(sys.modules, "frappe", engine)
+    # The shipped allow-list is empty (no reviewed sink yet); tests allow one fake test sink.
+    monkeypatch.setattr(_record_events, "_REVIEWED_SINKS", frozenset({_TEST_SINK}))
 
     def select(tenant, *, worker=False, create_tables=True):
         # Each worker owns a separate connection to its site's database.
@@ -654,7 +658,10 @@ class BlockEvstream(importlib.abc.MetaPathFinder):
 sys.meta_path.insert(0, BlockEvstream())
 
 import change_engine.hooks as hooks
+import change_engine.adapter.record_events as record_events
 from change_engine.adapter.record_events import RecordEventError, publish_pending
+
+record_events._REVIEWED_SINKS = frozenset({{"change_engine.test_sink.sink"}})
 
 conn = sqlite3.connect({db_file!r})
 conn.executescript('''
@@ -785,37 +792,64 @@ _REFUSED_SINK_PATHS = [
     "Change_Engine.append",
     "change_engine.app/end",
     ["change_engine.append"],
+    # In-package callables that are not reviewed sinks: the proof imports ERPNext when called.
+    "change_engine.proofs.phase0_bench_proof.proof_2_reconciled_trading_transaction",
+    "change_engine.adapter.record_events.outbox_metrics",
+    "change_engine.adapter.sinks.record_store.append",
+    # Near misses of the allow-listed test sink: Cyrillic a, whitespace, case.
+    "change_engine.test_sink.\u0430ppend",
+    _TEST_SINK + " ",
+    _TEST_SINK.upper(),
+    # Set but falsy or not a string: refused, never treated as unset.
+    "",
+    0,
+    False,
+    [],
+    {},
 ]
 
 
 @pytest.mark.parametrize("sink_path", _REFUSED_SINK_PATHS, ids=repr)
-def test_sink_path_outside_own_namespace_is_refused_and_never_loaded(sites, sink_path):
+def test_sink_path_not_allow_listed_is_refused_and_never_loaded(sites, sink_path):
     engine, select = sites
     db = select("t_alpha")
     invoke_hook(Document(), "after_insert")
     db.commit()
 
-    select("t_alpha", worker=True)
+    worker_db = select("t_alpha", worker=True)
     engine.conf["record_event_sink"] = sink_path
     loaded = []
     engine.get_attr = loaded.append
-    from change_engine.adapter import record_events
+    queries = []
+    run_sql = worker_db.sql
+
+    def recording_sql(query, params=()):
+        queries.append(query)
+        return run_sql(query, params)
+
+    worker_db.sql = recording_sql
     with pytest.raises(RuntimeError, match="refused") as refused:
-        record_events.publish_pending()
+        _record_events.publish_pending()
     assert repr(sink_path) in str(refused.value)
     assert loaded == []
+    # A refused path never takes (or releases) the outbox advisory lock.
+    assert not any("GET_LOCK" in q or "RELEASE_LOCK" in q for q in queries)
     assert outbox_metrics() == {"pending": 1, "dead_lettered": 0}
 
 
-def test_sink_path_in_own_namespace_is_still_called(sites):
+def test_shipped_sink_allow_list_is_empty():
+    """No reviewed durable sink exists yet; adding one is a reviewed code change."""
+    assert _record_events._REVIEWED_SINKS == frozenset()
+
+
+def test_allow_listed_sink_path_is_called(sites):
     engine, select = sites
     db = select("t_alpha")
     invoke_hook(Document(), "after_insert")
     db.commit()
 
     select("t_alpha", worker=True)
-    sink_path = "change_engine.adapter.sinks.record_store.append"
-    engine.conf["record_event_sink"] = sink_path
+    assert engine.conf["record_event_sink"] == _TEST_SINK
     store = MemoryStore()
     loaded = []
 
@@ -824,23 +858,22 @@ def test_sink_path_in_own_namespace_is_still_called(sites):
         return store.append
 
     engine.get_attr = get_attr
-    from change_engine.adapter import record_events
-    assert record_events.publish_pending() == 1
-    assert loaded == [sink_path]
+    assert _record_events.publish_pending() == 1
+    assert loaded == [_TEST_SINK]
     assert store.read("t_alpha")[0]["type"] == "sales_order.created"
 
 
-@pytest.mark.parametrize("sink_path", [None, ""])
-def test_unset_sink_path_keeps_rows_pending_without_loading(sites, sink_path):
+def test_missing_or_null_sink_keeps_rows_pending_without_loading(sites):
     engine, select = sites
     db = select("t_alpha")
     invoke_hook(Document(), "after_insert")
     db.commit()
 
-    engine.conf["record_event_sink"] = sink_path
     loaded = []
     engine.get_attr = loaded.append
-    from change_engine.adapter import record_events
-    assert record_events.publish_pending() == 0
+    assert "record_event_sink" not in engine.conf
+    assert _record_events.publish_pending() == 0
+    engine.conf["record_event_sink"] = None
+    assert _record_events.publish_pending() == 0
     assert loaded == []
     assert outbox_metrics() == {"pending": 1, "dead_lettered": 0}

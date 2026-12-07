@@ -200,6 +200,18 @@ These two rows are platform actions taken by the founders, not a tenant's busine
 - **AP-TRIAL-01** values: trial grace period 30 days after the trial ends (partner, 2026-12-03); abandoned-trial inactivity period open (data-retention.md D-1). The grace period is set before any trial can be created; no trial is created while it is unset. An unset period means no deletion. Owner notices go by email and in-app at trial end, 7 days before deletion and 1 day before deletion; the deletion schedule is cancelled if the trial converts to a live tenant.
 - **AP-TRIAL-02** covers only a trial that has not ended. The owner is notified before deletion starts.
 
+### Payment rows (DSC-033; proposed for founder, accountant and compliance review)
+Posting a provider payment to the ledger through `record_payment` ([business-operations contract](../../contracts/business-operations.md) 0.2.0 section 4.2, [ADR-0105](../decisions/ADR-0105-business-operations-contract-0-2-0-payment-approval.md)). The proposal comes from the provider fact ([record-ownership.md](../architecture/record-ownership.md) section 6.5).
+
+| Action id | Action | Effect | Risk | Floor | May initiate | May approve | Approvals | Separation | Agent | Extra binding fields | Approval expiry | Break-glass |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| AP-PAY-01 | Post a provider payment to the ledger (`record_payment`), from a reconciliation proposal or a live capture alike | Ledger posting | R3 | Yes | Platform: the posting proposal derived from the provider fact; the payments connector executes it | Not decided (record-ownership.md section 8 point 8) | 1, for every `record_payment`, whatever the amount | Not decided | Draft only (an agent never initiates or approves) | The contract 4.2 projection: `operation`, `providerRef`, `providerPaymentId`, `partyRef`, `amount`, `currency`, `receivedAt`, plus `invoiceRef` when present | R3 default (Q-43) | Not decided |
+
+- **AP-PAY-01** needs one human approval for every posting, never a tenant limit, because the engine side cannot tell a reconciliation proposal from a live capture (record-ownership.md section 6.5 rule 4, ADR-0027). The approval service digests the projection over exactly the figures it shows the approver; the engine side recomputes it and refuses any other figures. The idempotency key is derived from the proposal id, so the digest and the key stay the same across approval rounds (record-ownership.md section 6.5 rules 1 and 2).
+- States that pass at execution (section 7): `approved`; `executing` for the attempt in flight; `failed` only for a re-run of the same input under the same key after an engine answer of `not_applied`, within the approval expiry. Every other state is refused. A retry after an engine refusal with no effect needs a new approval round, because that refusal stores nothing under the key (fails closed, narrower than section 7).
+- Expiry is judged at the read from the trusted clock: an approval past its expiry never passes in any state, and one read at exactly its expiry is expired. Step-up follows the R3 default control (section 4).
+- Approver roles, separation of duties and break-glass wait for the founder decision in record-ownership.md section 8 point 8 (whether every live capture waits for a human approval, or ADR-0027 is superseded for that case). No `record_payment` posting goes live before this row is accepted (business-operations contract section 11 item 9).
+
 ## 13. Open questions for the founders
 Added to [../open-questions.md](../open-questions.md) as Q-41 to Q-44 (numbers chosen after the highest number used on any open branch).
 1. **Q-41** (resolved 2026-11-22) Single-approver fallback for small tenants: may a sole owner self-approve SOD-DIFF rows with a flag and step-up, and which rows have no fallback?
@@ -210,4 +222,4 @@ Added to [../open-questions.md](../open-questions.md) as Q-41 to Q-44 (numbers c
 Also for review, not separate questions: the risk class of each starter row; the canonical-form and hash proposal (UNVERIFIED); whether break-glass for AP-STOCK-01 and AP-FIN-01 is acceptable.
 
 ## 14. What this spec does not cover
-Payments, tax returns, e-invoice clearance and submission, bank-detail changes and external sends get rows when their paths are specified. Agent role grants, cost caps and kill switch are SEC-020. The approval inbox screen is WEB-005. Retention of approval records follows OPR-012 and [data-classification.md](data-classification.md).
+Other payment actions (refunds, reversals, outgoing payments), tax returns, e-invoice clearance and submission, bank-detail changes and external sends get rows when their paths are specified; posting a provider payment is AP-PAY-01 (section 12). Agent role grants, cost caps and kill switch are SEC-020. The approval inbox screen is WEB-005. Retention of approval records follows OPR-012 and [data-classification.md](data-classification.md).

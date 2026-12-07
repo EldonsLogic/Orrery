@@ -47,6 +47,10 @@ jobs:
         run: python3 scripts/check_component_reviewers.py
       - name: No engine imports under services/ or connectors/ (QA-022, ADR-0080)
         run: python3 scripts/check_no_engine_imports.py
+      - name: Engine image licence gate, Dockerfile apps and layers (QA-028, ADR-0074 rule 7)
+        run: python3 scripts/check_engine_image_licences.py
+      - name: Engine apps import erpnext or hrms only in tests and proofs (QA-024, ADR-0080 point 2)
+        run: python3 scripts/check_engine_app_imports.py
       - name: Licence allow-list, Python dependencies (QA-031, ADR-0076 item 9)
         run: python3 scripts/check_licences.py
       - name: Export allowlist check (ADR-0074 rule 5, QA-030)

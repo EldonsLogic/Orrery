@@ -26,3 +26,18 @@ Unknown for this session.
 
 ## Next step
 Eldon reviews the PR and agrees or objects; on agreement the partner sets GOV-083 `done`. Re-check the advisor rate at the next token check-in against 2 calls per 100 steps (option B is the fallback).
+
+## Round d29fdb95 (Gemini round-1 Lows, entry added 2026-12-08)
+- Commit `d29fdb95` (2026-12-06) answered Gemini's round-1 Lows on #553 at `d84d989a`: defined check-in and step, extra calls per event on any tier, widened the two-call row to "security, tax, ledger or compliance". Model: Claude Opus 5.5 (the partner's coordinator). Advisor calls in that round: not recorded (UNVERIFIED).
+- Models of the original round (`e2326b8c`, `d84d989a`): author Claude Sonnet 5.5 (default effort); its one advisor call (above) has no recorded model (UNVERIFIED; the coordinator's result file and handoffs do not name it). If it was Fable, Eldon's Fable review does not count as a different model (ADR-0102) and another model must review.
+
+## Review round 1 (Eldon review 6229698677, 2026-12-08)
+Partner decision on finding 1, verbatim choice 2026-12-08: "Accept Eldon on both". GOV-083 is accepted as a trial (Eldon's decision comment 7477524356 of 2026-12-07, "Accept as a trial"), not a standing rule.
+- 1 (High): fixed. `agents/routing.md:29` heading "(trial, GOV-083)" and the trial acceptance; `agents/routing.md:41` restores that the trial becomes a rule only by a new versioned PR after the comparison against GOV-038; the same line names the review point (G1 exit, the partner compares and records a row in `agents/benchmark-log.md`, Eldon agrees or objects on that PR); `docs/PLAN.md:466` "accepted as a trial by Eldon on 2026-12-07", done tied to the review point. PR title and body rewritten (coordinator applies them).
+- 2 (Medium): fixed. Models named in this log (sections above and below) and the PR body; `agents/routing.md:43` "Record each advisor call, its model, what it caught and its token cost".
+- 3 (Medium): fixed. `agents/routing.md:30` says the orchestrator sets the task type and the subagent never changes it; the rows at `:33-34` define what counts (first-round reviews only; re-reviews and fix-checks are normal); `:37` says the figures were measured under these labels since 2026-12-05 and earlier rows used a wider security label.
+- 4 (Medium): fixed. `agents/routing.md:39` says where the rate comes from (the partner's `measure.py`, outside the repo, partner sessions only) and that each check-in appends a row; new section "Advisor checkpoint trial (GOV-083)" in `agents/benchmark-log.md` with the starting figures, including the later check-ins at 3.2 and 3.8 calls per 100 steps (above the aim of 2).
+- 5 (Low): corrected here. Lines 9, 12 and 17 of this log are out of date: the section is a trial (GOV-083), not a standing rule, and the two-call row covers security, tax, ledger or compliance work as defined in `agents/routing.md`, not "security or tax work".
+- Info: no action.
+
+Models in this round: fixer Claude Sonnet 5.5 (high effort); coordinator Claude Opus 5.5; reviewer of the round Claude Fable 5.2 (Eldon's).

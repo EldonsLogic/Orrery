@@ -1,0 +1,24 @@
+# Session log: plan-row-rollback
+
+Date: 2026-12-07
+Author: eldon
+Tool and model: Claude Code, claude-sonnet-5-5
+Plan IDs: GOV-020
+
+## Summary
+Applied RULES 53 (no new plan rows) to the 83 rows added to `docs/PLAN.md` on main since the baseline (first-parent main at 2026-12-05 12:00, `cea4b3b6`, 523 rows). Removed 8 rows whose work has no open PR and folded each into a baseline `todo` row as "Includes (was X)". Main goes from 606 to 598 rows.
+
+## Files touched
+- docs/PLAN.md: removed BPL-073, CMP-054, DSC-033, GOV-081, GOV-086, LEG-026, LEG-027, SEC-027; notes added to OPR-008, CMP-047, DSC-021, LEG-019, SEC-008.
+
+## Decisions
+- Host rows are `todo` baseline rows only: folding work into a `done` row would hide open work, and `doing` rows belong to the doing sweep.
+- GOV-086 duplicates DSC-027 (business-operations contract), so it is dropped without a note.
+- Kept: rows already done (3), rows an open PR marks done (7), rows an open PR is building (24, removing them fails that PR's trail check), BPL-086 and LEG-022 (partner rows ERP-046 and CMP-069 depend on them), all `doing`/`blocked` rows (owned by the doing and blocked sweeps) and partner rows (14, listed only).
+- Code and accepted ADRs that name a removed ID are left as they are; "was X" in the host row keeps them traceable.
+
+## Tokens or cost
+Unknown.
+
+## Next step
+Coordinator decides whether the 24 in-flight rows are also folded (needs each PR's log Plan IDs changed). Rows added by open PRs are stripped in those PRs (GOV-020).

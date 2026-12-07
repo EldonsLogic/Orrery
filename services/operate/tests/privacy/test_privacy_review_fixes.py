@@ -195,3 +195,23 @@ def test_scheduled_inline_text_is_masked_and_marked_pd():
     b = out["blocks"][1]
     assert b["text"] == "call [pd:number] about 12500000.00" and b["flags"] == ["pd"]
     assert b["content_hash"] == content_hash(b["text"])
+
+
+# advisor review of the fixes: no key exempts a value; long local parts, dotted and prefixed phones; column shapes
+def test_no_key_name_exempts_a_value_from_masking():
+    v = {"email_id": "ali@acme.sa", "user_id": "ali@acme.sa", "contact_id": "Tel 0551234567", "id": "SINV-0001"}
+    assert mask_value(v) == {"email_id": "[pd:email]", "user_id": "[pd:email]", "contact_id": "Tel [pd:number]",
+                             "id": "SINV-0001"}
+
+
+@pytest.mark.parametrize("text", ["a" * 100 + "@x.sa", "055.123.4567", "055/123/4567", "+966.55.123.4567",
+                                  "tel0551234567", "Mob-0551234567", "NID1234567890"])
+def test_more_identifier_shapes_are_masked_whole(text):
+    out = mask(text)
+    assert "[pd:" in out and not any(c.isdigit() for c in out) and "aaaa" not in out
+
+
+def test_report_columns_by_fieldname_or_label_are_dropped():
+    out = filter_result({"name": "report.run", "entity": None}, ("owner",), {
+        "columns": [{"fieldname": "basic_salary"}, {"label": "Passport"}, {"fieldname": "customer"}], "rows": []})
+    assert out["columns"] == [{"fieldname": "customer"}]

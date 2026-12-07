@@ -25,6 +25,13 @@ regression tests; then #592's branch merged into #597 (OPR-025) so search uses t
 - services/operate/chat/runner.py: long line split. Earlier log: test count 55 -> 60.
 - services/operate/tests/privacy/test_privacy_review_fixes.py (new), test fixtures updated for the stricter filter.
 
+## Advisor review (before done)
+- One blocking defect fixed: values under `*_id` keys (`email_id`, `user_id`) were exempt from masking; the key
+  exemption is removed (record ids survive through the document-number rule). Also fixed: an e-mail's long local part
+  is masked whole; dotted, slashed and letter-prefixed phones and letter-prefixed runs of 10+ digits are masked;
+  report columns named by `fieldname` or `label` are checked. Remaining gap (documented in mask.py): unusual short
+  local formats such as a 7-digit number.
+
 ## Decisions
 - Tools with no entity are treated as HR for the ambiguous words (fail closed): a report column `tax_deduction`
   is dropped from `report.run` rows; on entity tools it is kept.

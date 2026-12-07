@@ -15,7 +15,9 @@ from __future__ import annotations
 import unittest
 from unittest import mock
 
+from change_engine.adapter import frappe_backend
 from change_engine.adapter.mapping import CONTRACT_NATIVE_FIELDS
+from change_engine.adapter.simulated_frappe import SimulatedFrappeRuntime
 from change_engine.tests.test_sec_022_bpl_032_roles import _Base, grant, role, step
 
 PARENT, OTHER, CHILD = "Sales Order", "Sales Invoice", "Sales Order Item"
@@ -173,7 +175,7 @@ class TestBpl068ChildEntityGrants(_Base):
 
 
     # Review round 3 (Eldon review 6229687077): hidden ids reaching a table field, nested tables, a missing child type,
-    # rules the pre-BPL-068 adapter left (next commit), and the shipped simulator's istable (next commit).
+    # rules the pre-BPL-068 adapter left, and the shipped simulator's istable.
 
     def test_a_hidden_id_whose_contract_native_field_is_a_table_withholds_every_parent_of_that_child(self) -> None:
         # Only the contract-native name reaches the table field: neither line_detail nor custom_line_detail exists.
@@ -261,6 +263,39 @@ class TestBpl068ChildEntityGrants(_Base):
         for lvl in (0, 1):
             self.assertEqual(self.granted("bp-hider", PARENT, lvl), set(), lvl)
         self.assertEqual(self.granted("bp-reader", PARENT), {"read"})  # other roles' rules are not touched
+
+    def test_re_applying_a_role_clears_child_rules_and_parent_grants_the_old_adapter_wrote(self) -> None:
+        # The adapter before BPL-068 knew no table types: it wrote the child grant on the child type and kept the
+        # parent grant. Re-applying the same definition (the dev-tenant re-apply) zeroes both; nothing is migrated.
+        clerk = role("clerk", [grant("sales_order", "read", "update"), grant("sales_order_line", "read")])
+        site = self.engine.current_site_db()
+        with mock.patch.object(frappe_backend, "_TABLE_FIELDTYPES", frozenset()), \
+                mock.patch.dict(site.doctype_meta[CHILD], {"istable": 0}):
+            self.upsert(clerk)
+        self.assertEqual(self.granted("bp-clerk", CHILD), {"read"})  # the old state, as the old adapter left it
+        self.assertEqual(self.granted("bp-clerk", PARENT), {"read", "write"})
+        self.upsert(clerk)
+        self.assertEqual(self.granted("bp-clerk", CHILD), set())
+        self.assertEqual(self.granted("bp-clerk", PARENT), set())
+        self.assertEqual(self.engine.child_fields_read_through("bp-clerk", PARENT, CHILD), set())
+
+
+class TestBpl068SimulatorTableTypes(unittest.TestCase):
+    """The shipped offline simulator carries istable on meta (review request 2), not only the test fake."""
+
+    def test_line_types_are_tables_and_a_new_doctype_keeps_its_flag(self) -> None:
+        sim = SimulatedFrappeRuntime()
+        sim.ensure_site("sim.localhost")
+        sim.init("sim.localhost")
+        for child in ("Sales Order Item", "Sales Invoice Item", "Delivery Note Item", "Purchase Order Item",
+                      "Purchase Receipt Item", "Purchase Invoice Item"):
+            self.assertEqual(sim.get_meta(child).istable, 1, child)
+        for parent in ("Sales Order", "Sales Invoice", "Customer", "Item"):
+            self.assertEqual(sim.get_meta(parent).istable, 0, parent)
+        sim.get_doc({"doctype": "DocType", "name": "Widget Line", "istable": 1, "fields": []}).insert(ignore_permissions=True)
+        sim.get_doc({"doctype": "DocType", "name": "Widget", "fields": []}).insert(ignore_permissions=True)
+        self.assertEqual(sim.get_meta("Widget Line").istable, 1)
+        self.assertEqual(sim.get_meta("Widget").istable, 0)
 
 
 if __name__ == "__main__":

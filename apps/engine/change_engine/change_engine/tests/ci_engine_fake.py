@@ -37,8 +37,9 @@ ENGINE_DOCTYPES = {
     "Purchase Receipt Item": "Stock", "Purchase Invoice Item": "Accounts",
 }
 
-# BPL-068: the reviewed mapping's child entities are table types on the engine (istable=1), each embedded in its
-# parent through an `items` table field (shipped ERPNext JSON, read in the local image 2026-12-06).
+# BPL-068: the reviewed mapping's child entities are table types on the engine (istable=1, set by the simulator's
+# own meta), each embedded in its parent through an `items` table field (shipped ERPNext JSON, read in the local image
+# 2026-12-06).
 CHILD_TABLES = {
     "Sales Order Item": "Sales Order", "Sales Invoice Item": "Sales Invoice", "Delivery Note Item": "Delivery Note",
     "Purchase Order Item": "Purchase Order", "Purchase Receipt Item": "Purchase Receipt",
@@ -108,7 +109,6 @@ class CaseInsensitiveEngine(SimulatedFrappeRuntime):
             site.rows["tabDocPerm"][f"std{i}"] = {"doctype": "DocPerm", "name": f"std{i}", **perm}
         for dt, module in ENGINE_DOCTYPES.items():
             self.add_doctype(dt, module=module, custom=0)
-        self.child_tables = set(CHILD_TABLES)
         for child, parent in CHILD_TABLES.items():
             self.add_field(parent, "items", fieldtype="Table", options=child)
 
@@ -123,7 +123,6 @@ class CaseInsensitiveEngine(SimulatedFrappeRuntime):
     def get_meta(self, doctype: str) -> SimulatedMeta:
         meta = super().get_meta(doctype)
         meta.is_submittable = int(doctype in self.submittable)
-        meta.istable = int(doctype in self.child_tables)
         return meta
 
     def _setup_custom_perms(self, parent: str) -> bool:

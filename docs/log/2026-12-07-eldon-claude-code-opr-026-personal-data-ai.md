@@ -14,7 +14,7 @@ OPR-026 built: personal data is filtered and masked before every agent model cal
 - services/operate/privacy/mask.py: one-way masking of e-mail, phone, IBAN and 8+ digit runs (Arabic-Indic digits included); ISO dates kept.
 - services/operate/privacy/gate.py: `PrivacyModelPort` (market check and masking of user turn, steps, observations, data items; `pd` flag).
 - services/operate/runtime/loop.py, runtime/agui_adapter.py, chat/runner.py: wiring (`market_for` resolver; no resolver means assistant off).
-- services/operate/tests/privacy/: 55 tests, including a loop canary that planted salary, ID, bank, hidden and undeclared values never reach the model, and that an Egyptian run makes no model call.
+- services/operate/tests/privacy/: 60 tests, including a loop canary that planted salary, ID, bank, hidden and undeclared values never reach the model, and that an Egyptian run makes no model call.
 - Existing adapter and chat tests, and evals/tests/test_e2e_rehearsal.py (one line): pass `market_for`, since the gate fails closed without it.
 - services/operate/README.md: section on the privacy gate. docs/PLAN.md: OPR-026 done.
 

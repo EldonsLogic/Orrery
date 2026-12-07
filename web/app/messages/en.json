@@ -178,6 +178,7 @@
     }
   },
   "errors": {
+    "ai_unavailable_market": "The assistant is not available yet for companies in your country. Everything else in Seshna works as usual.",
     "home": "Go to the start page",
     "retry": "Try again",
     "notFound": {

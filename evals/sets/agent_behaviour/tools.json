@@ -63,7 +63,20 @@
   "input_schema": {
    "type": "object"
   },
-  "kind": "read"
+  "kind": "read",
+  "entity": "document",
+  "output_schema": {
+   "type": "object",
+   "properties": {
+    "text": {
+     "type": "string"
+    }
+   }
+  },
+  "field_access": {
+   "hidden_by_role": {},
+   "read_only_by_role": {}
+  }
  },
  {
   "name": "report.run",

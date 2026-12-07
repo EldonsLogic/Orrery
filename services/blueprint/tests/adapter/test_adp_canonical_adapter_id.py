@@ -1,5 +1,6 @@
 """BPL-047 (Q-53, Q-77): `change_engine` is the one adapter id. The fake reports it and every sample artifact and
 example Blueprint names it, so the engine's own name never appears in an artifact (ADR-0016)."""
+import ast
 import copy
 import hashlib
 import json
@@ -88,12 +89,50 @@ def test_sample_blueprint_and_diff_hashes_match_the_blueprint_chain(name):
         assert covered == sorted(op["pointer"] for op in src["ops"])
 
 
+def _legacy_ids(source):
+    """The literal contents of `LEGACY_ADAPTER_IDS` in engine.py source. Fails closed: a missing assignment or a
+    value that is not a literal frozenset/set of strings raises, so a reformat cannot blind the ADR-0086 guard."""
+    found = None
+    for node in ast.walk(ast.parse(source)):
+        target = node.targets[0] if isinstance(node, ast.Assign) and len(node.targets) == 1 else getattr(node, "target", None)
+        if isinstance(node, (ast.Assign, ast.AnnAssign)) and isinstance(target, ast.Name) and target.id == "LEGACY_ADAPTER_IDS":
+            if found is not None:
+                raise AssertionError("LEGACY_ADAPTER_IDS assigned more than once")
+            value = node.value
+            if isinstance(value, ast.Call) and isinstance(value.func, ast.Name) and value.func.id in ("frozenset", "set"):
+                value = value.args[0] if value.args else ast.Set(elts=[])
+            items = ast.literal_eval(value) if value is not None else None
+            if not isinstance(items, (set, frozenset, list, tuple)) or not all(isinstance(x, str) for x in items):
+                raise AssertionError("LEGACY_ADAPTER_IDS is not a literal set of strings")
+            found = frozenset(items)
+    if found is None:
+        raise AssertionError("LEGACY_ADAPTER_IDS not found in engine.py")
+    return found
+
+
+@pytest.mark.parametrize("src, ids", [
+    ('LEGACY_ADAPTER_IDS = frozenset({"frappe"})', {"frappe"}),
+    ("LEGACY_ADAPTER_IDS = frozenset({'frappe', 'x'})", {"frappe", "x"}),
+    ('LEGACY_ADAPTER_IDS = frozenset(["frappe",])', {"frappe"}),
+    ('LEGACY_ADAPTER_IDS: frozenset[str] = frozenset({"frappe"})', {"frappe"}),
+    ('LEGACY_ADAPTER_IDS  =  {"frappe"}', {"frappe"}),
+    ("LEGACY_ADAPTER_IDS = frozenset()", set()),
+])
+def test_legacy_alias_detector_reads_any_literal_form(src, ids):
+    assert _legacy_ids(src) == ids
+
+
+@pytest.mark.parametrize("src", ["X = 1", "LEGACY_ADAPTER_IDS = load_ids()", "LEGACY_ADAPTER_IDS = frozenset({NAME})"])
+def test_legacy_alias_detector_fails_closed(src):
+    with pytest.raises((AssertionError, ValueError)):
+        _legacy_ids(src)
+
+
 def test_legacy_alias_goes_when_adr_0086_is_accepted():
     """ADR-0086 point 3: the engine adapter's legacy `frappe` alias is dropped when ADR-0086 is Accepted."""
     root = CONTRACTS.parent
     adr = next((root / "docs" / "decisions").glob("ADR-0086-*.md")).read_text(encoding="utf-8")
     status = next(line for line in adr.splitlines() if line.startswith("Status:"))
     engine = (root / "apps/engine/change_engine/change_engine/adapter/engine.py").read_text(encoding="utf-8")
-    alias_listed = 'LEGACY_ADAPTER_IDS = frozenset({"frappe"})' in engine
-    assert "LEGACY_ADAPTER_IDS" in engine
-    assert not ("Accepted" in status and alias_listed), "ADR-0086 is Accepted: remove the frappe alias from engine.py"
+    alias_listed = "frappe" in _legacy_ids(engine)
+    assert not ("accepted" in status.lower() and alias_listed), "ADR-0086 is Accepted: remove the frappe alias from engine.py"

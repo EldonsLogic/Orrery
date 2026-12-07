@@ -961,6 +961,48 @@ def test_dropped_retry_record_has_the_refused_seal_so_a_seal_match_is_not_proof(
     assert code(lambda: w.admin.set_global(w.staff(), K, None, "clear")) == "FLG-050"
 
 
+def _refused_release_world(w, dropped):
+    """Money kill engaged; a single-operator release is refused with FLG-050 (anchor write failed) and called again
+    in the same second. Honest: the first write took and stays in the anchor, the retry is refused too. Dropped: the
+    first write did not take, the retry answers FLG-014 and writes the sealed refusal, which is then dropped."""
+    w.admin.engage_kill(w.staff(), "flag", "incident", key=MONEY)
+    length = len(w.store._audit) + 1
+    real = w.store._anchor
+    if dropped:
+        w.store._anchor = anchor = _BlindDuringSettle(real)
+        anchor.fail_set = True
+    else:
+        _took_then_unreadable(w)  # never healed: the store's own refused write stays in the anchor
+    s = w.fresh("s-3")
+    release = lambda: w.admin.release_kill(s, "flag", "all clear", key=MONEY)
+    assert code(release) == "FLG-050"
+    if dropped:
+        anchor.fail_set = False
+    answers = ["FLG-050", code(release)]  # same claims, same second, same seal
+    if dropped:
+        assert w.store._audit[-1].action == "kill.release.refused"
+        w.store._audit.pop()
+    assert (real.length, len(w.store._audit)) == (length, length - 1)
+    return w, real, answers
+
+
+def test_dropped_refused_release_record_looks_like_the_store_own_refused_write(w):
+    """Fix-check of 498 (Medium 1, reconcile step 4): a record that changes no state leaves live state, kill state,
+    version, log, anchor and denial log identical whether it was dropped or never written; only the later FLG-014
+    answer to the caller tells them apart."""
+    honest, h_anchor, h_answers = _refused_release_world(w, dropped=False)
+    dropped, d_anchor, d_answers = _refused_release_world(type(w)(), dropped=True)  # a second, identical world
+    assert (h_anchor.length, h_anchor.head) == (d_anchor.length, d_anchor.head)
+    assert [r.seal for r in honest.store._audit] == [r.seal for r in dropped.store._audit]
+    assert honest.store.kill_state() == dropped.store.kill_state()
+    assert MONEY in dropped.store.kill_state().flags
+    assert honest.store.version() == dropped.store.version()
+    assert honest.store.get_flag(MONEY) == dropped.store.get_flag(MONEY)
+    assert honest.store.denials() == dropped.store.denials()  # FLG-014 on the failed attempt and on the retry
+    assert [d["code"] for d in dropped.store.denials()] == ["FLG-014", "FLG-014"]
+    assert (h_answers, d_answers) == (["FLG-050", "FLG-050"], ["FLG-050", "FLG-014"])
+
+
 @pytest.mark.parametrize("bad_at", ["9", None, True, 1.5])
 def test_engage_lands_when_the_newest_record_at_is_not_an_int(w, bad_at):
     """Eldon's line-by-line of 498, item 9: a tampered `at` on the newest record must not refuse the kill switch."""

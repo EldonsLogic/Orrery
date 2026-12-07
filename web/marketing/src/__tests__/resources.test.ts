@@ -22,7 +22,7 @@ const wordCount = (s: string) => stripRich(s).trim().split(/\s+/).length;
 
 const files = [
   ...[...VENDOR_SLUGS, ...METHOD_SLUGS].map((s) => `compare/${s}`),
-  ...GUIDE_SLUGS.map((s) => `guides/${s}`), 'glossary', 'facts', 'trust',
+  ...GUIDE_SLUGS.map((s) => `guides/${s}`), 'glossary', 'facts', 'trust', 'help',
 ];
 
 describe('resource content files', () => {

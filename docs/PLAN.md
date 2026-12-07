@@ -79,7 +79,7 @@ Prefixes: GOV governance and workflow, LEG legal and company, SEC security, DAT 
 | SEC-009 | Rate limits and abuse controls on chat and gateway | Security | G2 | PLT-026 | eldon | doing |
 | SEC-010 | Sandbox and static analysis for factory-built components | Security | G2 | BPL-015 | eldon | done |
 | SEC-011 | Encryption at rest and in transit; per-tenant key management | Security | G3 | INF-005 | partner | todo |
-| SEC-012 | Security baseline checklist for paying customers | Security | G3 | SEC-004,SEC-008 | eldon | todo |
+| SEC-012 | Security baseline checklist for paying customers. Includes (was SEC-032): enforce component `capabilities` in the SEC-010 analyser (PR #468 line-by-line item 5): a missing `capabilities` block is read as all empty; any host, secret slot or file access the code uses and the manifest did not declare fails the check, closed; egress is also enforced at the network layer, not by the analyser alone; tests first, a planted undeclared use for each of host, secret and file; Tier 3, security review by a different model | Security | G3 | SEC-004,SEC-008,SEC-010 | eldon | todo |
 | SEC-013 | Incident response plan and PDPL breach notification process | Security | G3 | LEG-012 | eldon | todo |
 | SEC-014 | Red-team of agents: injection via uploaded documents and connectors | Security | G3 | QA-006 | eldon | done |
 | SEC-015 | Egress and credential controls for the isolated browser runner | Security | G3 | INF-009 | partner | todo |
@@ -183,14 +183,14 @@ Prefixes: GOV governance and workflow, LEG legal and company, SEC security, DAT 
 | OPR-005 | Confirm-before-write previews for chat actions | Operate | G2 | OPR-004 | eldon | todo |
 | OPR-006 | Semantic layer for metrics | Operate | G2 | BPL-003,ERP-009 | eldon | doing |
 | OPR-007 | Approval inbox backend | Operate | G2 | OPR-004 | eldon | todo |
-| OPR-008 | Report builder | Operate | G2 | OPR-006 | eldon | todo |
+| OPR-008 | Report builder. Includes (was OPR-042): Operate runtime wiring of the `RPT-` report error codes (PR #528 line-by-line item 4; Eldon's decision on #538): the Operate runtime reads the error class and `retryable` of the `RPT-` codes from `contracts/tool-api-error-catalog.json` and acts on them (what the caller is told, whether a retry is offered, what is logged), fail closed on an unknown code, with tests; Eldon's own Operate wiring, PLT-024 stays engine failures only (partner decision 2026-12-06); Tier 2; blocked until OPR-029 (PR #528, not yet on main) has merged. Includes (was OPR-039), after the OPR-042 wiring above: settle `retryable` and class for two report errors (PR #528 line-by-line item 4): `report_draft_failed` says "try again" but is `retryable: false`, and `report_unverified_figure` is class `fix_input` though the figure came from the draft; decide both when the `RPT-` wiring shows how `retryable` and the class are used, then fix text or flags in `contracts/tool-api-error-catalog.json` and the matching tests; blocked until OPR-029 (PR #528) has merged and the `RPT-` wiring is done; changes versioned Tool API error behaviour, so it needs an ADR and a security review by a different model (RULES 42); Tier 3 | Operate | G2 | OPR-006 | eldon | todo |
 | OPR-009 | Change-by-chat through the Blueprint path | Operate | G2 | OPR-002,BPL-007 | eldon | done |
 | OPR-010 | Chat service: sessions, streaming, Arabic and English | Operate | G2 | OPR-001 | eldon | done |
 | OPR-011 | Role-based view generation (screens and tools per role) | Operate | G2 | OPR-003,WEB-011 | eldon | todo |
-| OPR-012 | Chat transcript audit and retention | Operate | G2 | SEC-008,DAT-001 | eldon | todo |
+| OPR-012 | Chat transcript audit and retention. Includes (was PLT-049): chat event id limits and class (PR #468 line-by-line item 17): cap chat `message_id` and the other chat ids at 64 characters and require at least one letter in `services/blueprint/events/schemas/types.json` and the chat service limits, so a client id of up to 128 characters or all digits no longer collides with the personal-data string checks; then reclassify the chat message events from the assumed `operational` class once the ids are safe, and record the class decision; contract change, so ADR and security review; Tier 3. This part is blocked until PLT-036 (PR #468, not yet on main) has merged | Operate | G2 | SEC-008,DAT-001 | eldon | todo |
 | OPR-013 | Scheduled agents with budgets | Operate | G3 | OPR-001,PLT-026 | eldon | doing |
 | OPR-014 | Per-tenant memory | Operate | G3 | OPR-001,DAT-001 | eldon | done |
-| OPR-015 | WhatsApp or push channel for the chat | Operate | G4 | OPR-010,DSC-015 | eldon | doing |
+| OPR-015 | WhatsApp or push channel for the chat. Later slices first close the items owed in section 13 of [opr-015-messaging-channel](product/opr-015-messaging-channel.md) (PR #518 reviews and line-by-line; folded here from OPR-032..037 and OPR-041 under RULES 53): before the metering slice, a lost `sent` audit row is retried or alerts (recovery of a missing audit write is Tier 3 with human line-by-line review) and the metering design states which audit data it trusts; before the binding-flow slice, consent records the consent text version and language; before event-stream wiring, `channel.notification` in `contracts/events.md` (ADR and security review) and a durable shared `ClaimStore` with a parallel-send test; before metering, a real-store budget-edge test, against PLT-011 if its port fits when G4 starts, else this row owns a separate durable store (partner decision 2026-12-06); before the first real adapter, timeouts within the `send` bound, a provider idempotency key, per-adapter address checks and a push host allow-list; before the WhatsApp flag or any real adapter, native Arabic approval of the `channels.*` strings (RULES 32) and the founders record the design's tier and approval | Operate | G4 | OPR-010,DSC-015 | eldon | doing |
 | PLT-001 | Tenancy ADR-0006: site per tenant on shared in-country infrastructure | Platform | G0 | GOV-015 | eldon | done |
 | PLT-002 | Identity ADR-0007: decide central identity with per-tenant roles | Platform | G0 | GOV-015 | eldon | done |
 | PLT-003 | Tenant provisioning service | Platform | G1 | ERP-003,PLT-001 | partner | todo |
@@ -616,13 +616,17 @@ Rows added after the 503-row baseline whose whole scope is carried by a host pla
 - GOV-081: folded into DSC-021
 - GOV-086: folded into DSC-027, which already covers the business-operations contract (named in the #538 log)
 - LEG-025: folded into #547, the PR that carries its work
+- OPR-039: folded into OPR-008, after the OPR-042 wiring (Tier 3, ADR and different-model security review kept)
 - OPR-040: folded into #552, the PR that carries its work
+- OPR-042: folded into OPR-008
 - PLT-036: folded into #468, the PR that carries its work
+- PLT-049: folded into OPR-012 (Tier 3, ADR and security review kept; waits for #468)
 - QA-039: folded into #548, the PR that carries its work
 - QA-040: folded into #551, the PR that carries its work
 - QA-041: folded into #550, the PR that carries its work
 - QA-042: folded into #549, the PR that carries its work
 - SEC-027: folded into SEC-008
+- SEC-032: folded into SEC-012 (Tier 3, different-model security review kept)
 - SEC-033: folded into #545, the PR that carries its work
 - SEC-034: folded into #543, the PR that carries its work
 - SEC-035: folded into #546, the PR that carries its work

@@ -256,6 +256,17 @@ class Sec021RouteTableTests(unittest.TestCase):
         self.assertEqual([label for label, _ in live.sec021_list_routes(f)], ["v1 list", "v2 list", "client.get_list"])
         self.assertEqual([label for label, _ in live.sec021_count_routes(f)],
                          ["v2 count", "client.get_count", "reportview.get_count"])
+        # Round 3 sibling tables: exact labels, verbs and paths, so a dropped or relabelled route fails here
+        # (a "v2 copy" renamed to end in "stop" would skip the read control in the guard-off by-id test).
+        more = {label: (verb, path, form) for label, verb, path, form in live.sec021_more_by_id_routes("x.sa::j 1")}
+        self.assertEqual(more, {"v2 copy": ("GET", "/api/v2/document/RQ%20Job/x.sa%3A%3Aj%201/copy", None)})
+        self.assertFalse(set(more) & set(by_id), "sibling by-id labels must not shadow round-2 labels")
+        more_list = live.sec021_more_list_routes(f)
+        self.assertEqual([label for label, _ in more_list], ["reportview.get", "reportview.get_list"])
+        for label, path in more_list:
+            with self.subTest(more_list=label):
+                self.assertTrue(path.startswith(f"/api/method/frappe.desk.{label}?doctype=RQ+Job&filters="), path)
+        self.assertFalse({label for label, _ in more_list} & {label for label, _ in live.sec021_list_routes(f)})
 
     def test_refused_routes_are_refused_by_the_predicate(self):
         overrides = {live.RQ_CLEANUP: "change_engine.rq_job_controller.remove_failed_jobs"}
@@ -275,7 +286,8 @@ class Sec021RouteTableTests(unittest.TestCase):
 
     def test_guard_off_and_guard_on_tests_share_the_tables(self):
         tables = {"SEC021_CLEANUP_REFUSED", "SEC021_CLEANUP_SUPPORTED", "sec021_by_id_routes",
-                  "sec021_list_routes", "sec021_count_routes"}
+                  "sec021_list_routes", "sec021_count_routes",
+                  "sec021_more_by_id_routes", "sec021_more_list_routes"}  # round 3 siblings
         guard_on = self._names_used(LIVE_PATH.with_name("test_ce_sec_005_live_http.py"),
                                     "test_10_background_job_routes_are_not_served_through_the_guard")
         self.assertLessEqual(tables, guard_on)
@@ -291,6 +303,28 @@ class Sec021RouteTableTests(unittest.TestCase):
         calls = [ast.unparse(n) for n in ast.walk(cls) if isinstance(n, ast.Call)
                  and ast.unparse(n.func) == "self.cleanup_spares_other_site"]
         self.assertEqual(sorted(c.split("(", 1)[1].split(",")[0] for c in calls), ["self.A", "self.T"])
+
+
+class ListRowsTests(unittest.TestCase):
+    """Round 3: `list_rows` turns every list route's payload into row dicts, so the guard-off list test can read
+    `name` from reportview.get's compressed `{"keys", "values"}` answer as from the plain list routes."""
+
+    def test_reportview_get_compressed_shape(self):
+        payload = {"keys": ["name", "status"], "values": [["a.sa::j1", "failed"], ["a.sa::j2", "failed"]]}
+        self.assertEqual(live.list_rows(payload),
+                         [{"name": "a.sa::j1", "status": "failed"}, {"name": "a.sa::j2", "status": "failed"}])
+        self.assertEqual(live.list_rows({"keys": ["name"], "values": []}), [])
+
+    def test_plain_list_and_empty_answer_pass_through(self):
+        rows = [{"name": "a.sa::j1"}, {"name": "a.sa::j2"}]
+        self.assertIs(live.list_rows(rows), rows)
+        self.assertEqual(live.list_rows([]), [])  # reportview.get answers [] when nothing matches
+
+    def test_through_response_payload(self):
+        body = json.dumps({"message": {"keys": ["name"], "values": [["t.sa::j9"]]}}).encode()
+        self.assertEqual(live.list_rows(live.response_payload(body)), [{"name": "t.sa::j9"}])
+        body = json.dumps({"data": [{"name": "t.sa::j9"}]}).encode()
+        self.assertEqual(live.list_rows(live.response_payload(body)), [{"name": "t.sa::j9"}])
 
 
 class OverrideBypassTests(unittest.TestCase):

@@ -64,3 +64,134 @@ def test_hr_entities_drop_the_ambiguous_words():
 ])
 def test_each_name(name, entity, cls):
     assert field_class(name, None, entity) == cls
+
+
+# item 11 and 16: ordinary data reaches the model unchanged; identifiers are still masked
+from privacy.mask import MAX_CHARS, TOO_LONG, mask, mask_value  # noqa: E402
+
+
+@pytest.mark.parametrize("text", ["1,250,000.00", "12500000.00", "1250000.00", "[10,20,30,40]", "[1,2,3,4,5,6,7,8]",
+                                  "07/12/2026", "2026-12-07T10:00:00Z", "INV-2026-00012", "SO-10420001",
+                                  "SO10420001", "FY26 revenue grew strongly this year",
+                                  "total ١٢٥٠٠٠٠٠.٠٠ SAR"])
+def test_ordinary_values_are_kept(text):
+    assert mask(text) == text
+
+
+@pytest.mark.parametrize("text,want", [
+    ("a@x.sa;b@y.ae", "[pd:email];[pd:email]"), ("0551234567", "[pd:number]"), ("055-123-4567", "[pd:number]"),
+    ("GB82WEST12345698765432", "[pd:iban]"), ("SA03 8000 0000 6080 1016 7519", "[pd:iban]"),
+    ("1" * 60, "[pd:number]"), ("x 2345678901 y", "x [pd:number] y")])
+def test_identifiers_are_still_masked(text, want):
+    assert mask(text) == want
+
+
+def test_long_input_is_withheld_and_digit_runs_stay_fast():
+    import time
+    assert mask("1" * (MAX_CHARS + 1)) == TOO_LONG
+    t = time.perf_counter()
+    for s in ("1 " * 49_000, "12 345 6" * 12_000, "1-" * 49_000, "a@" * 49_000):
+        mask(s)
+    assert time.perf_counter() - t < 2
+
+
+def test_mask_value_masks_string_leaves_only():
+    v = {"id": "SINV-0001", "customer_id": "CUST-0042", "national_ref": "2345678901", "amount": 12500000.0,
+         "series": [{"period": "2026-11", "value": "12500000.00"}], "note": "call +966 55 123 4567",
+         "12345678901": "key kept"}
+    assert mask_value(v) == {**v, "national_ref": "[pd:number]", "note": "call [pd:phone]"}
+
+
+def test_tool_result_reaches_the_model_with_amounts_dates_and_ids_intact():
+    from runtime import (AgentLoop, Caller, Limits, MemoryTraceStore, ModelReply, SequentialIds, TickClock,
+                         ToolCall, ToolResponse, Usage, resolve_allowlist)
+    from privacy.gate import PrivacyModelPort
+    schema = {"type": "object", "properties": {k: {"type": "string"} for k in
+                                               ("id", "total", "posting_date", "tax_deduction", "contact")}}
+    tdef = {"name": "sales_invoice.get", "entity": "sales_invoice", "output_schema": schema, "risk_class": "R0",
+            "agent_creatable": True, "requires": {"roles": ["owner"]}, "description": "invoice",
+            "input_schema": {"type": "object"}, "field_access": {"hidden_by_role": {}, "read_only_by_role": {}}}
+    rec = {"id": "INV-2026-00012", "total": "12500000.00", "posting_date": "07/12/2026", "tax_deduction": "1,250.00",
+           "contact": "call 0551234567"}
+
+    class Tools:
+        supports_propose = True
+
+        def call(self, req):
+            return ToolResponse("ok", rec, audit_id="a1")
+
+    class Model:
+        model_id, prompt_version, requests = "m", "p", []
+
+        def __init__(self):
+            self.replies = [ModelReply("", (ToolCall("c1", "sales_invoice.get", {"id": "INV-2026-00012"}),),
+                                       Usage(1, 1)), ModelReply("done", (), Usage(1, 1))]
+
+        def complete(self, req):
+            self.requests.append(req)
+            return self.replies.pop(0)
+    m = Model()
+    loop = AgentLoop(model=PrivacyModelPort(m, "SA"), tools=Tools(), allow=resolve_allowlist([tdef], ("owner",)),
+                     limits=Limits(), clock=TickClock(), ids=SequentialIds(), traces=MemoryTraceStore())
+    loop.run(caller=Caller("t1", "u1", ("owner",), "s"), run_id="r1", user_text="show INV-2026-00012",
+             instructions="SYS")
+    text = m.requests[1].data[0].text
+    for kept in ("INV-2026-00012", "12500000.00", "07/12/2026", "1,250.00", "tax_deduction"):
+        assert kept in text
+    assert "0551234567" not in text and "[pd:number]" in text
+
+
+# item 10: an Egyptian tenant gets a plain policy stop, not an internal error
+def test_egypt_stop_maps_to_a_plain_message_key():
+    from runtime.agui_adapter import OUTCOME_KEYS
+    from runtime.errors import RUN_CODES
+    assert OUTCOME_KEYS["ai_unavailable_market"] == "errors.ai_unavailable_market"
+    assert "ai_unavailable_market" in RUN_CODES
+    import json
+    from pathlib import Path
+    web = Path(__file__).resolve().parents[4] / "web/app/messages"
+    for loc in ("en", "ar"):
+        msg = json.loads((web / f"{loc}.json").read_text(encoding="utf-8"))["errors"]["ai_unavailable_market"]
+        assert msg and "ai_unavailable" not in msg
+
+
+# item 14: scheduled agents check the market before any model port and mask inline text
+def _sched(market_for, factory):
+    from runtime.schedule import Principal, Scheduler
+    s = Scheduler(tool_defs=lambda t: [{"name": "sales_order.list", "kind": "read", "risk_class": "R0",
+                                        "agent_creatable": True, "requires": {"roles": ["sales"]},
+                                        "input_schema": {"type": "object"}}],
+                  roles_of=lambda t, u: ("sales",), port_factory=factory, clock=lambda: 1000,
+                  emit=lambda e: None, market_for=market_for)
+    s.create(Principal("t_eg", "u_1", ("sales",)), agent_role="sales", tools=("sales_order.list",), cadence_s=86400,
+             start_at=1000, run_cap=2_000, period_s=7 * 86400, period_cap=2_500)
+    return s
+
+
+@pytest.mark.parametrize("market,code", [("EG", "market_not_approved"), (None, "market_unknown"),
+                                         ("XX", "market_unknown")])
+def test_scheduled_run_is_refused_before_a_model_port_exists(market, code):
+    made = []
+    s = _sched(lambda t: market, lambda p, b: made.append(p))
+    rec = s.tick(lambda ctx: ctx.complete({}))[0]
+    assert (rec.outcome, made) == ("failed", []) and rec.code == code
+
+
+def test_scheduler_needs_a_market_resolver():
+    from runtime.schedule import Scheduler
+    with pytest.raises(TypeError):
+        Scheduler(lambda t: [], lambda t, u: (), lambda p, b: None, lambda: 0, lambda e: None)
+
+
+def test_scheduled_inline_text_is_masked_and_marked_pd():
+    from runtime.schedule import _mask_blocks
+    from runtime.model_call_fake import content_hash
+    req = {"blocks": [{"content_id": "p_rules", "trust": "platform", "data_class": "C0"},
+                      {"content_id": "u1", "trust": "untrusted", "text": "call 0551234567 about 12500000.00",
+                       "flags": ["pd_none"], "content_hash": "x"},
+                      {"content_id": "u2", "trust": "user", "text": "total 1,250.00"}]}
+    out = _mask_blocks(req)
+    assert out["blocks"][0] == req["blocks"][0] and out["blocks"][2] == req["blocks"][2]
+    b = out["blocks"][1]
+    assert b["text"] == "call [pd:number] about 12500000.00" and b["flags"] == ["pd"]
+    assert b["content_hash"] == content_hash(b["text"])

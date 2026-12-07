@@ -129,7 +129,8 @@ def test_canary_values_never_reach_the_model():
 
 def test_canary_egypt_run_makes_no_model_call():
     model, res = _run("EG")
-    assert model.requests == [] and res.status == "failed"
+    assert model.requests == []
+    assert (res.status, res.stop_reason, res.error_code) == ("stopped", "market", "ai_unavailable_market")
 
 
 def test_report_rows_drop_salary_identity_and_bank_keys_and_columns():

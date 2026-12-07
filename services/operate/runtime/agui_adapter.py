@@ -28,7 +28,8 @@ from .ports import CancelToken
 
 BUDGET_KEY = "errors.budget_exceeded"
 OUTCOME_KEYS = {"budget_exceeded": BUDGET_KEY, "needs_approval": "errors.needs_approval",
-                "propose_unavailable": "errors.propose_unavailable"}
+                "propose_unavailable": "errors.propose_unavailable",
+                "ai_unavailable_market": "errors.ai_unavailable_market"}  # OPR-026: Egypt until a route is approved
 
 
 class AguiRuntimeAdapter:

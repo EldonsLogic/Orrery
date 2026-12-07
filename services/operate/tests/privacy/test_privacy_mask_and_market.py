@@ -68,7 +68,7 @@ def test_mask_request_covers_turn_steps_observations_and_data():
     blob = repr(r)
     for planted in ("123 4567", "x@y.co", "1001234567", "29001011234567"):
         assert planted not in blob
-    assert r.data[0].flags == ("truncated", "pd") and r.data[0].content_hash != "sha256:x"
+    assert r.data[0].flags == ("truncated", "pd", "pd_masked") and r.data[0].content_hash != "sha256:x"
     assert r.instructions == "SYS"
 
 
@@ -84,4 +84,4 @@ def test_egypt_tenant_never_reaches_the_model():
 def test_allowed_market_gets_the_masked_request_only():
     inner = Rec()
     assert PrivacyModelPort(inner, "QA").complete(_req()) == "reply"
-    assert "123 4567" not in repr(inner.requests[0]) and inner.requests[0].data[0].flags[-1] == "pd"
+    assert "123 4567" not in repr(inner.requests[0]) and inner.requests[0].data[0].flags[-2:] == ("pd", "pd_masked")

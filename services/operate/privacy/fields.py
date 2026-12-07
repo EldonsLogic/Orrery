@@ -3,8 +3,9 @@
 Source of truth is the generated Tool API definition (toolapi/generate.py `field_access`, from the Blueprint's
 `hiddenFields` and `visibleToRoles`), not a second reading of the Blueprint. A field hidden from any of the caller's
 roles is dropped (the union of the roles' hidden fields: the strictest reading). Salary, identity and bank fields
-are dropped for everyone (words that are ordinary outside HR, such as `deduction` or `visa`, only on HR entities), and a whole payroll or identity document is withheld. Keys the tool's output schema does not
-declare are dropped. Fail closed: an entity tool with no readable `field_access`, missing or malformed roles, or a
+are dropped for everyone (words that are ordinary outside HR, such as `deduction` or `visa`, only on HR
+entities), and a whole payroll or identity document is withheld. Keys the tool's output schema does not declare are
+dropped. Fail closed: an entity tool with no readable `field_access`, missing or malformed roles, or a
 definition with no `entity` key gives nothing.
 This is defence in depth: the Tool API's own field stripping (OPR-004) stays the enforcement point."""
 from __future__ import annotations

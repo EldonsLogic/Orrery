@@ -268,7 +268,7 @@ def test_l1_cost_notes_for_unpriced_incomplete_and_placeholder_have_labels():
     svc, w, _ = build()
     v = svc.review(Claims(), tenant_id=T, blueprint_id=BP)
     cost = v["sections"][1]
-    assert cost["notes"] == ["oa.cost.placeholder"]
+    assert cost["notes"] == ["oa.cost.placeholder", "oa.cost.not_production_eligible"]   # the default gap report is a sandbox one
     w.gap["requirements"].append({"id": "component:x", "kind": "component", "ref": "x", "status": "uncovered", "match": None})
     w.gap["summary"].update(total=3, uncovered=2)
     w.quote = generate_quote(w.bp, w.gap, default_price_book(), now=datetime.fromtimestamp(NOW - 60, timezone.utc))

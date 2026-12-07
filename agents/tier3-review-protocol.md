@@ -11,21 +11,21 @@ A PR is Tier 3 when it touches the rigid zone or security (ADR-0035): tax, e-inv
 
 ## State
 - Keep working files in a folder outside the repository, one per PR: `meta.json` (PR number, head SHA, author model, reviewer model, fixer model, verifier model), `walkthrough.md`, `decisions.jsonl` (append-only, one object per line: item ID, where, rating, choice, founder's notes) and `review-draft.md`.
-- Nothing in that folder is committed. At the end, copy a short summary into the session log (RULES 51), which Tier 3 code PRs need anyway: the decision per item, the models used, the reviewer's name and the date. ADR-0031 requires the model and prompt that wrote the code to be in the log already.
+- Nothing in that folder is committed. At the end, copy a short summary into the reviewer's own new session log (RULES 51), never into the reviewed PR's log (logs are append-only, one writer each): the PR number, the decision per item, the models used, the reviewer's name and the date. ADR-0031 requires the model and prompt that wrote the code to be in the author's log already.
 
 ## Gate before every phase
-1. **Head SHA.** Fetch the PR head. If it differs from `meta.json`, list the commits since. Ignore commits that only merge `main` and commits that touch no file in the walkthrough, and carry on. Otherwise stop, report the old and new SHA, and ask whether to refresh the walkthrough or abort.
-2. **Models.** The reviewer model must differ from the author model, ideally from a different vendor ([routing.md](routing.md)); the verifier must differ from the fixer. Read the author model from the session log or the PR; if it is unknown, ask. If you are the same model, do not proceed: hand off to a different model, or ask the founder.
+1. **Head SHA.** Fetch the PR head. If it differs from `meta.json`, list the commits since. Carry on only if every new commit is a clean merge of `main` (ADR-0102 item 7, Proposed: its tree equals git's automatic merge, for example `git merge-tree --write-tree <old head> <main commit>`, with no hand-resolved conflict and no extra edit) that adds no new path to the PR's diff and touches no file the walkthrough read. Any other commit, and any hand-resolved merge: stop, report the old and new SHA, and ask whether to refresh the walkthrough or abort. This is the one head-SHA rule for every phase.
+2. **Models.** The reviewer must be a different model from every author model, as ADR-0102 Shared definitions (Proposed; Eldon's founder decision 2026-12-07) defines it: a different named model line (for example Opus, Sonnet, Haiku, Fable); another version, size or setting of an author's line does not count, and a model that advised, checkpointed or coordinated the change counts as an author. The verifier must differ from the fixer in the same way. Read the author models from the session log or the PR; if any is unknown, ask. If you are the same model, do not proceed: hand off to a different model, or ask the founder.
 3. **Human.** The line-by-line reviewer is a founder who did not prompt the code (ADR-0031). If the reviewing founder's session wrote it, stop and say so.
 
 ## Phase 1: walkthrough (read-only, post nothing)
 - Run in a fresh session on the strongest model that passes the gate. Read the whole diff.
-- For rigid-zone code, item H00 is the ADR-0031 gate: official vector with its URL and access date next to every test that claims conformance; a named line-by-line reviewer recorded in the PR; accountant review of tax and payroll maths before Phase 2 of the product plan; model and prompt logged. A missing item is a blocking finding.
-- For auth, tenancy or compliance changes, also check RULES 42 (an ADR and a security review) and apply the security-reviewer checklist.
+- For rigid-zone code, item H00 is the ADR-0031 gate: official vector with its URL and access date next to every test that claims conformance; a named line-by-line reviewer recorded in the PR; accountant review of tax and payroll maths before Phase 2 of the product plan; model and prompt logged. A missing item is a Blocker finding.
+- For auth, tenancy, contracts or compliance changes, also check RULES 42 (an ADR and a security review) and apply the security-reviewer checklist.
 - Cover every changed hunk, none omitted, with stable IDs `H01`, `H02`, and so on. Write the file as you go, one file group at a time; for a large diff, split the work across child sessions with a scoped brief, allowed paths, no git and the result written to a file ([delegation-playbook.md](delegation-playbook.md)), and merge their files.
-- Each item has: ID and rating; where (`path:start-end` and a permalink pinned to the head SHA); the changed lines (at most 12); what it does and why it matters in plain words; the rules touched (RULES n, ADR-n, or none); 2 to 4 options with option 1 `(Recommended)`; whether a change would be Blocking or Follow-up; and `UNVERIFIED` on anything not confirmed from repo code.
+- Each item has: ID and rating; where (`path:start-end` and a permalink pinned to the head SHA); the changed lines (at most 12; a longer logic hunk is split into several items, each with its own range and permalink, never truncated); what it does and why it matters in plain words; the rules touched (RULES n, ADR-n, or none); 2 to 4 options with option 1 `(Recommended)`; the severity a change request would carry; and `UNVERIFIED` on anything not confirmed from repo code.
 - Ratings: `Risky`, `Worth a look`, `Low risk`. `Low risk` is only for non-logic hunks: formatting, renames, comments, docs, imports. A hunk that computes, rounds, encodes, signs or submits a figure, makes an auth, tenancy or permission decision, handles a secret, or is a test claiming conformance is never `Low risk`.
-- Blocking means what ADR-0035 says: a bug, a security issue, a broken rule or a missing required check. Everything else is Follow-up (a plan row or an open question), not a change request.
+- Severity follows the map in ADR-0102 Shared definitions (Proposed): Blocker and High block the merge and the reviewer who raised them re-reads the fix; Medium and Low do not block but are still fixed in this PR before it merges. A finding without a severity counts as High. Every finding is fixed in the same PR (RULES 53), never turned into a follow-up row or open question, except under RULES 53's own exceptions (the other founder's lane, a pending founder decision, or a PR pushed well past about 400 changed lines), which ADR-0102 item 4 limits to Medium and Low findings and never to a security finding; the PR says why.
 - Save `meta.json` and go straight to Phase 2.
 
 ## Phase 2: walkthrough with the founder
@@ -36,14 +36,15 @@ A PR is Tier 3 when it touches the rigid zone or security (ADR-0035): tax, e-inv
 - At about 150k tokens of context, stop at an item boundary, record where you are, and resume in a fresh thread from `decisions.jsonl`.
 
 ## Phase 3: draft and post
-- Check the head SHA again; if it moved, stop and report.
-- `review-draft.md`: a table `| Item | Where | Decision | Class | Change requested |` of only the non-accepted items, with Blocking items first, then the line `All other items accepted.`, then the line `Line-by-line review by <founder>, <date>, head <short SHA>` (ADR-0031). Write that line only if every logic hunk was decided on its own.
+- Check the head SHA again with gate 1.
+- `review-draft.md`: a table `| Item | Where | Decision | Severity | Change requested |` of only the non-accepted items, Blocker and High items first, then the line `All other items accepted.`, then the line `Line-by-line review by <founder>, <date>, head <short SHA>` (ADR-0031). Write that line only if every logic hunk was decided on its own.
 - Write in the founder's voice. Do not mention the reviewing tool or model; a finding may still say that a vector or test expectation was produced by a model, because that is the failure ADR-0031 exists for.
-- Show the full draft, then ask: post as drafted, edit first, or do not post. Check GitHub for an existing review from the same founder at this head before posting, so nothing is posted twice. Say whether it posts as a comment, a request for changes or an approval. Post only after an explicit yes.
+- Show the full draft, then ask: post as drafted, edit first, or do not post. Check GitHub for an existing review from the same founder at this head before posting, so nothing is posted twice. Say whether it posts as a comment, a request for changes or an approval. Post only after an explicit yes, unless the founder has given a standing instruction to post as drafted; name that instruction (where and when) in the session log.
 - Never merge from this flow. Merging follows RULES 10.
 
 ## Phase 4: fix and verify
-- A fixer session on the strongest model implements only the Blocking choices the founder made, inside the lane rules and the one-writer-per-path rule.
+- A fixer session on the strongest model implements every change the founder requested, at every severity, in this PR (RULES 53, with only its own exceptions above), inside the lane rules and the one-writer-per-path rule.
+- The fixer runs in the author founder's session, or, if any other session runs it, that session's log records the fixer's model and its full prompt or brief. Either way the founder who reviews the fix in Phase 5 did not prompt the code (ADR-0031 conditions 2 and 4).
 - A verifier on a different model than the fixer checks the fix diff against every row of `decisions.jsonl`, runs the tests (rigid-zone vector tests always), and reports pass or fail.
 
 ## Phase 5: review the fix

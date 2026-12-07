@@ -65,8 +65,9 @@ Not covered (known gaps, by design of a static check; review and the runtime gua
 - code generated or written to disk at run time, and non-Python files that run Python (notebooks, templates);
 - webshop is not in FORBIDDEN here (QA-026 checks it in shipped bundles; ADR-0080 names frappe, erpnext, hrms);
 - names bound only in a scope the flow-insensitive alias pass cannot tell apart (it errs towards flagging);
-- a module or API name rebound through globals()['n'] = ... or vars()/__dict__ writes (the check reads assignments
-  and match, walrus and star-import bindings, not writes through a namespace dict);
+- a module or API name rebound through globals()['n'] = ... or vars()/__dict__ writes, or setattr with a
+  non-constant name (the check reads assignments, setattr with a constant name, and match, walrus and star-import
+  bindings, not writes through a namespace dict);
 - an import API wrapped in a value the alias pass does not unwrap (second-model read of the #523 fix): a conditional
   expression (f = importlib.import_module if c else None), a function or lambda that returns it (g()('x')), a
   builtin passthrough (next(iter([api]))), a dict or list literal holding it ({'a': api}['a'], [api][0]), and
@@ -242,7 +243,8 @@ class Env:
                             and id(node) in top_level:
                         self.shadow.add(a.asname or a.name)  # the only shadow: re.compile, never exec, eval or __import__
         for _ in range(6):  # aliases of aliases
-            size = lambda: (len(self.mods), len(self.funcs), len(self.attrs), len(self.modattrs), len(self.getattrs))
+            size = lambda: (len(self.mods), len(self.funcs), len(self.attrs), len(self.modattrs), len(self.getattrs),
+                            len(self.conflicts))
             before = size()
             for node in nodes:
                 self._assign(node)
@@ -268,7 +270,8 @@ class Env:
 
     def touches_conflict(self, node):
         return any(isinstance(x, ast.Name) and x.id in self.conflicts
-                   or isinstance(x, ast.Attribute) and x.attr in self.conflicts for x in ast.walk(node))
+                   or isinstance(x, ast.Attribute) and x.attr in self.conflicts
+                   or self.lookup_name(x) in self.conflicts for x in ast.walk(node))
 
     def _bind(self, target, value):
         if isinstance(target, (ast.Tuple, ast.List)) and isinstance(value, (ast.Tuple, ast.List)) \
@@ -285,6 +288,8 @@ class Env:
             key, table = target.attr, self.attrs  # class or instance attribute alias, matched by attribute name
         else:
             return
+        if self.touches_conflict(value):  # a copy of a conflicted name is itself conflicted (Sam #523 items 7, 14)
+            self.conflicts.add(key)
         mod = self.module_of(value)
         if mod:
             if table is self.funcs:
@@ -309,6 +314,10 @@ class Env:
             self._bind(node.target, node.value)
         elif isinstance(node, ast.NamedExpr):
             self._bind(node.target, node.value)
+        elif isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "setattr" \
+                and len(node.args) == 3 and not node.keywords and isinstance(self.const(node.args[1]), str):
+            # setattr(c, "load", api) binds like c.load = api (read back by Sam #523 item 8 lookups)
+            self._bind(ast.Attribute(value=node.args[0], attr=self.const(node.args[1]), ctx=ast.Store()), node.args[2])
 
     def module_of(self, node):
         """Dotted module name when node is a Name or attribute chain naming a tracked module."""
@@ -326,7 +335,8 @@ class Env:
             name = self.const(reach[1])
             if isinstance(name, str) and f"{reach[0]}.{name}" in MODULES:
                 return f"{reach[0]}.{name}"
-        return None
+        name = self.lookup_name(node)  # getattr(c, "il") after c.il = importlib (Sam #523 item 8)
+        return self.modattrs.get(name) if name else None
 
     def is_getattr(self, node):
         """True for builtins.getattr reached as getattr, builtins.getattr or an alias of either."""
@@ -351,16 +361,45 @@ class Env:
         if reach:
             base, name_node = reach
             name = self.const(name_node)
-            if isinstance(name, str):
-                full = f"{base}.{name}"
-                return full if classify(full) else None
+            if isinstance(name, str) and classify(f"{base}.{name}"):
+                return f"{base}.{name}"
         if isinstance(node, ast.Subscript) and self.module_dict(node.value):
             base = self.module_dict(node.value)
             name = self.const(node.slice)
-            if isinstance(name, str):
-                full = f"{base}.{name}"
-                return full if classify(full) else None
+            if isinstance(name, str) and classify(f"{base}.{name}"):
+                return f"{base}.{name}"
+        # a rebound attribute read by a constant lookup on any object: getattr(c, "load"), vars(m)["im"],
+        # m.__dict__.get("im") (Sam #523 item 8); matched by attribute name like a plain attribute read
+        name = self.lookup_name(node)
+        return self.attrs.get(name) if name else None
+
+    def namespace(self, node):
+        """True for an object's namespace dict: __builtins__, x.__dict__ or vars(x), whatever x is."""
+        return self.module_dict(node) is not None or isinstance(node, ast.Attribute) and node.attr == "__dict__" \
+            or isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "vars" \
+            and len(node.args) == 1 and not node.keywords
+
+    def lookup_target(self, node):
+        """Name node of a by-name attribute lookup on any object: getattr(x, n[, d]), x.__getattribute__(n),
+        vars(x)[n], x.__dict__[n], x.__dict__.get(n[, d]) or .__getitem__(n); else None."""
+        if isinstance(node, ast.Subscript):
+            return node.slice if self.namespace(node.value) else None
+        if not isinstance(node, ast.Call) or node.keywords or any(isinstance(a, ast.Starred) for a in node.args):
+            return None
+        if self.is_getattr(node.func) and len(node.args) in (2, 3):
+            return node.args[1]
+        if isinstance(node.func, ast.Attribute) and node.func.attr == "__getattribute__" and len(node.args) == 1:
+            return node.args[0]
+        if isinstance(node.func, ast.Attribute) and node.func.attr in ("get", "__getitem__") \
+                and len(node.args) in (1, 2) and self.namespace(node.func.value):
+            return node.args[0]
         return None
+
+    def lookup_name(self, node):
+        """The constant attribute name a by-name lookup reads, or None."""
+        target = self.lookup_target(node)
+        name = self.const(target) if target is not None else None
+        return name if isinstance(name, str) else None
 
     def module_dict(self, node):
         """Module name when node is the namespace dict of a tracked module: __builtins__, m.__dict__, vars(m)."""
@@ -402,6 +441,8 @@ class Env:
                 return True
         if isinstance(node, ast.Subscript) and self.module_dict(node.value):
             return not isinstance(self.const(node.slice), str)
+        if (self.attrs or self.modattrs) and self.lookup_target(node) is not None and self.lookup_name(node) is None:
+            return True  # a non-constant lookup in a file that stores import APIs or modules on attributes
         return False
 
     def const(self, node):

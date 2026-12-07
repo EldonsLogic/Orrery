@@ -744,6 +744,61 @@ class NoEngineImportsTests(unittest.TestCase):
             self.assertIn("refuse_engine_module(", src, rel)
             self.assertIn("engine-import-check: validated-loader", src, rel)
 
+    def hit(self, src, line, rel="m.py"):
+        """Any finding (forbidden or dynamic) on the given line."""
+        code, out = run_check({rel: src})
+        self.assertEqual(code, 1, src)
+        self.assertRegex(out, rf"{rel}:{line}: (forbidden engine import|dynamic import target)", src)
+
+    def test_conflict_propagates_through_alias_copies(self):
+        # Sam fix-check of #523 at faded136, items 7 and 14: a copy of a conflicted name inherits the conflict
+        self.hit("import importlib\nimport importlib.util\ndef a():\n    m = importlib\n"
+                 "def b():\n    m = importlib.util\n    f = m.import_module\n    f('frappe')\n", line=8)
+        self.hit("import importlib\nimport importlib.util\nm = importlib\nf = m.import_module\n"
+                 "m = importlib.util\nf('frappe')\n", line=6)
+        self.hit("import importlib as m\nfrom importlib import util as m\ng = m\ng.import_module('frappe')\n", line=4)
+        self.hit("import importlib\nclass C: pass\nm = importlib\nm = importlib.util\nC.load = m.import_module\n"
+                 "C.load('frappe')\n", line=6)
+        # a copy of a name bound to import_module and to eval never gets the repo-owned-loader exemption
+        mark = "  # engine-import-check: repo-owned-loader fixed path\n"
+        self.dynamic("import importlib\nf = importlib.import_module\nf = eval\ng = f\ng(n)" + mark, line=5,
+                     rel=self.OWNED)
+        self.dynamic("import importlib\ng = f\nf = importlib.import_module\nf = eval\ng(n)" + mark, line=5,
+                     rel=self.OWNED)
+        self.clean("f = eval\ng = f\ng(expr, {'__builtins__': {}})" + mark, rel=self.OWNED)
+
+    def test_rebound_attribute_read_by_constant_lookup(self):
+        # Sam fix-check of #523 at faded136, item 8: getattr or a namespace subscript of a rebound attribute
+        self.flagged("import importlib\nclass C: pass\nc = C()\nc.load = importlib.import_module\n"
+                     "h = getattr(c, 'load')\nh('frappe')\n", line=6)
+        self.flagged("import importlib\nclass C: pass\nc = C()\nc.load = importlib.import_module\n"
+                     "getattr(c, 'load')('frappe')\n", line=5)
+        self.flagged("import importlib\nimportlib.im = importlib.import_module\nh = getattr(importlib, 'im')\n"
+                     "h('frappe')\n", line=4)
+        self.flagged("import importlib\nimportlib.im = importlib.import_module\nh = vars(importlib)['im']\n"
+                     "h('frappe')\n", line=4)
+        self.flagged("import importlib\nimportlib.im = importlib.import_module\nh = importlib.__dict__['im']\n"
+                     "h('frappe')\n", line=4)
+        self.flagged("import importlib\nimportlib.im = importlib.import_module\nh = importlib.__dict__.get('im')\n"
+                     "h('frappe')\n", line=4)
+        self.flagged("import importlib\nclass C: pass\nc = C()\nc.load = importlib.import_module\n"
+                     "h = c.__getattribute__('load')\nh('frappe')\n", line=6)
+        self.flagged("import importlib\nclass C: pass\nc = C()\nc.load = importlib.import_module\n"
+                     "h = vars(c)['load']\nh('frappe')\n", line=6)
+        # a module held on an attribute and read back the same way
+        self.flagged("import importlib\nclass C: pass\nc = C()\nc.il = importlib\n"
+                     "getattr(c, 'il').import_module('frappe')\n", line=5)
+        # a conflicted attribute read by getattr fails closed
+        self.hit("import importlib\nclass C: pass\nc = C()\nc.load = importlib.import_module\nc.load = eval\n"
+                 "getattr(c, 'load')(n)\n", line=6)
+        self.clean("class C: pass\nc = C()\nc.load = print\ngetattr(c, 'load')('frappe')\n")
+        # a non-constant lookup in a file that stores an import API on an attribute fails closed
+        self.dynamic("import importlib\nclass C: pass\nc = C()\nc.load = importlib.import_module\n"
+                     "getattr(c, n)('frappe')\n", line=5)
+        self.clean("def f(obj, n):\n    return getattr(obj, n)\n")
+        self.flagged("import importlib\nclass C: pass\nc = C()\nsetattr(c, 'load', importlib.import_module)\n"
+                     "getattr(c, 'load')('frappe')\n", line=5)
+
     def test_real_repo_passes(self):
         r = subprocess.run([sys.executable, str(SCRIPT)], capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stdout)

@@ -5,7 +5,7 @@ import { Buffer } from 'node:buffer';
 import { check, clientId, isFull, memoryStore } from './ratelimit.mjs';
 import { pickLocale } from './i18n.mjs';
 import { confirmPage, donePage, errorPage, storePage } from './render.mjs';
-import { signConfirmation, verifyConfirmation, verifyToken } from './tokens.mjs';
+import { isRevision, signConfirmation, verifyConfirmation, verifyToken } from './tokens.mjs';
 
 const CSP_BASE = "default-src 'none'; style-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'";
 const SECURITY = {
@@ -58,9 +58,11 @@ const html = (status, body, extra = {}) => new Response(body, { status, headers:
 /**
  * deps: { keys, port, payHosts: string[], store?, now?, logger?, production? }
  * port (supplied by the gateway adapter, never by this package):
- *   payStart(ref, nonce)    -> { status: 'ok', redirectUrl } | { status: 'used' | 'unknown' }
+ *   payStart(ref, nonce)    -> { status: 'ok', redirectUrl } | { status: 'used' | 'pending' | 'unknown' }
  *       Must be idempotent until the invoice is paid (same or a fresh provider session for a repeat call, so Back or a double
- *       click does not lock the payer out); 'used' only when the invoice is already paid or a payment is in progress.
+ *       click does not lock the payer out). 'used' only when the invoice is already paid (409, "already paid"). An unfinished
+ *       checkout is resumed with 'ok'; 'pending' only when a submitted payment is still being confirmed and no session can be
+ *       started (409 with Retry-After, "being processed, try again shortly"); never 'used' for it.
  *   unsubscribe(ref, nonce) -> { status: 'ok' | 'used' | 'unknown' }   ('used' and 'unknown' are both shown as done: a person who opts out is
  *       never told it failed; the port must log or alert on 'unknown', or a routing bug would say 'unsubscribed' when it is not)
  *   acceptDocument(ref)     -> { title, version } | null   (the document this link asks the person to accept, shown on the page; version is an immutable revision id)
@@ -149,7 +151,9 @@ export function createHandler(rawDeps) {
       let doc = null;
       if (kind === 'accept') {
         try { doc = await deps.port.acceptDocument(v.ref); } catch { return err(503, 'unavailable'); }
-        if (!doc || typeof doc.title !== 'string' || typeof doc.version !== 'string' || !doc.version) return err(400, 'invalidLink');
+        if (!doc) return err(400, 'invalidLink');
+        // A malformed document from the port is a port fault (503), checked with the proof's own revision rule before signing.
+        if (typeof doc.title !== 'string' || !isRevision(doc.version)) return err(503, 'unavailable');
       }
       const proof = doc ? signConfirmation(deps.keys, { ref: v.ref, nonce: v.nonce, rev: doc.version }) : null;
       return page(200, confirmPage(locale, kind, path, doc, proof)); // HEAD gets the same headers; Response drops the body
@@ -173,7 +177,9 @@ export function createHandler(rawDeps) {
         const target = r.status === 'ok' ? payRedirectTarget(r.redirectUrl, deps.payHosts) : null;
         if (target) return new Response(null, { status: 303, headers: { ...SECURITY, ...csp, location: target } });
         if (r.status === 'ok') return err(503, 'unavailable');
-        return r.status === 'used' ? err(409, 'payUsed') : err(400, 'invalidLink');
+        if (r.status === 'used') return err(409, 'payUsed');
+        if (r.status === 'pending') return err(409, 'payPending', { 'retry-after': '60' });
+        return err(400, 'invalidLink');
       }
       const r = kind === 'unsubscribe' ? await deps.port.unsubscribe(v.ref, v.nonce) : await deps.port.accept(v.ref, v.nonce, { at: new Date(now()).toISOString(), docVersion, locale });
       if (r.status === 'ok' || (kind === 'unsubscribe' && (r.status === 'used' || r.status === 'unknown'))) return page(200, donePage(locale, kind, path));

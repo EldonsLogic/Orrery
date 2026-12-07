@@ -356,3 +356,29 @@ test('stylesheets are fetched with no referrer, and a Latin brand name is isolat
   assert.match(bad, /<h1><bdi>Seshna<\/bdi><\/h1>/);
   assert.match(bad, /<title>\u2068Seshna\u2069<\/title>/);
 });
+
+test('pay: `used` means already paid; a payment still being confirmed is `pending`, its own answer that asks the payer to retry later', async () => {
+  const used = mkHandler({ port: { ...port, payStart: async () => ({ status: 'used' }) } });
+  const paid = await post(used, `/pay/${tok('pay')}?lang=en`);
+  assert.equal(paid.status, 409);
+  assert.match(await paid.text(), /already paid/);
+  const pending = mkHandler({ port: { ...port, payStart: async () => ({ status: 'pending' }) } });
+  const r = await post(pending, `/pay/${tok('pay')}?lang=en`);
+  assert.equal(r.status, 409);
+  assert.equal(r.headers.get('retry-after'), '60');
+  const text = await r.text();
+  assert.match(text, /being processed/);
+  assert.doesNotMatch(text, /already paid|not valid/);
+});
+
+test('accept GET: a bad revision from the port answers 503 with no internals, never rejects', async () => {
+  const bad = ['', 'v\n7', 'v\u0007', 'x'.repeat(129), 7, null, { toString: () => 'v7' }];
+  for (const version of bad) {
+    const h = mkHandler({ port: { ...port, acceptDocument: async () => ({ title: 'Terms', version }) } });
+    const r = await get(h, `/accept/${tok('accept')}?lang=en`);
+    assert.equal(r.status, 503, `status for ${JSON.stringify(version)}`);
+    assert.doesNotMatch(await r.text(), /confirmation|Error|stack/);
+  }
+  const ok = mkHandler({ port: { ...port, acceptDocument: async () => ({ title: 'Terms', version: 'x'.repeat(128) }) } });
+  assert.equal((await get(ok, `/accept/${tok('accept')}`)).status, 200);
+});

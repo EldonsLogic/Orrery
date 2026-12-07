@@ -8,6 +8,8 @@ frappe namespaces.
   closed (never skip).
 - When running in offline unit-test environments without ``CE_SEC_005_REAL_BENCH=1``
   and without an active Frappe site connection, the suite skips cleanly.
+- SEC-021 / R-032 rides on this runner: ``TestSec021RqJobSiteScope`` checks the exact ``<site>::``
+  background-job scoping in-process on the real bench.
 """
 from __future__ import annotations
 
@@ -948,6 +950,119 @@ class TestCeSec005RealBench(RealBenchTestCase):
                     "condition_expr": "__import__('os').system('id')",
                 }
             )
+
+
+class TestSec021RqJobSiteScope(RealBenchTestCase):
+    """SEC-021 / R-032: the RQ Job list, count, single read and failed-job cleanup see only this site's exact
+    `<site>::` job ids, in both directions (`acme` vs `acme2`, `x` vs `x.sa`).
+
+    Jobs with crafted ids are planted straight into the `short` queue's failed registry (never enqueued, so
+    no worker runs them) and deleted in tearDown. The "other" sites need not exist: the controller scopes by
+    `frappe.local.site`, which the reverse-direction checks set to the twin name for one call."""
+
+    UPSTREAM_CLEANUP = "frappe.core.doctype.rq_job.rq_job.remove_failed_jobs"
+
+    def setUp(self) -> None:
+        from frappe.utils.background_jobs import get_queue, get_redis_conn
+        from rq.job import Job, JobStatus
+
+        self.conn = get_redis_conn()
+        self.queue = get_queue("short")
+        self.registry = self.queue.failed_job_registry
+        tag = f"sec021-{self._run_tag}-{uuid.uuid4().hex[:6]}"
+        site = self._site
+        self.ids = {
+            "own": f"{site}::{tag}",
+            "digit_twin": f"{site}2::{tag}",  # acme -> acme2
+            "dot_twin": f"{site}.sa::{tag}",  # x -> x.sa
+            "no_separator": f"{site}{tag}",
+        }
+        self.marks = {key: f"SEC021-{key}-{tag}" for key in self.ids}
+        for key, job_id in self.ids.items():
+            job = Job.create(
+                "frappe.ping", kwargs={"marker": self.marks[key]}, id=job_id, connection=self.conn,
+                origin=self.queue.name, status=JobStatus.FAILED,
+            )
+            job.save()
+            self.registry.add(job, ttl=900, exc_string=f"Traceback: {self.marks[key]}")
+        # The list walks only queues registered in Redis; enqueue registers them, planting does not.
+        self.conn.sadd(self.queue.redis_queues_keys, self.queue.key)
+        self.args = frappe._dict(
+            filters=[["RQ Job", "queue", "=", "short"], ["RQ Job", "status", "=", "failed"]], page_length=100000
+        )
+
+    def tearDown(self) -> None:
+        from rq.exceptions import NoSuchJobError
+        from rq.job import Job
+
+        for job_id in self.ids.values():
+            try:
+                self.registry.remove(job_id)
+            except Exception:
+                pass
+            try:
+                Job.fetch(job_id, connection=self.conn).delete()
+            except NoSuchJobError:
+                pass
+
+    def _as_site(self, site: str, fn):
+        saved = frappe.local.site
+        frappe.local.site = site
+        try:
+            return fn()
+        finally:
+            frappe.local.site = saved
+
+    def _controller(self):
+        from frappe.model.document import get_controller
+
+        return get_controller("RQ Job")
+
+    def test_hooks_select_the_site_scoped_controller_and_cleanup(self) -> None:
+        from change_engine.rq_job_controller import SiteScopedRQJob
+
+        self.assertIs(self._controller(), SiteScopedRQJob)
+        self.assertEqual(
+            frappe.override_whitelisted_method(self.UPSTREAM_CLEANUP), "change_engine.rq_job_controller.remove_failed_jobs"
+        )
+
+    def test_list_and_count_show_only_exact_site_ids_both_ways(self) -> None:
+        ctl = self._controller()
+        for site, own_key in (
+            (self._site, "own"),
+            (f"{self._site}2", "digit_twin"),
+            (f"{self._site}.sa", "dot_twin"),
+        ):
+            with self.subTest(site=site):
+                rows = self._as_site(site, lambda: ctl.get_list(self.args))
+                matched = self._as_site(site, lambda: ctl.get_matching_job_ids(self.args))
+                count = self._as_site(site, lambda: ctl.get_count(self.args))
+                planted = set(self.ids.values())
+                self.assertEqual({r.name for r in rows} & planted, {self.ids[own_key]})  # positive control
+                self.assertEqual(set(matched) & planted, {self.ids[own_key]})
+                self.assertEqual(count, len(matched))
+                text = json.dumps(rows, default=str)
+                self.assertIn(self.marks[own_key], text)
+                for key, mark in self.marks.items():
+                    if key != own_key:
+                        self.assertNotIn(mark, text, f"{key} job leaked into {site}'s list")
+
+    def test_single_read_is_exact(self) -> None:
+        doc = frappe.get_doc("RQ Job", self.ids["own"])  # positive control
+        self.assertIn(self.marks["own"], doc.arguments)
+        for key in ("digit_twin", "dot_twin", "no_separator"):
+            with self.subTest(key=key), self.assertRaises(frappe.PermissionError):
+                frappe.get_doc("RQ Job", self.ids[key])
+
+    def test_failed_job_cleanup_deletes_only_this_sites_jobs(self) -> None:
+        from rq.job import Job
+
+        frappe.get_attr(frappe.override_whitelisted_method(self.UPSTREAM_CLEANUP))()
+        self.assertFalse(Job.exists(self.ids["own"], connection=self.conn), "own failed job not removed")
+        for key in ("digit_twin", "dot_twin", "no_separator"):
+            with self.subTest(key=key):
+                self.assertTrue(Job.exists(self.ids[key], connection=self.conn), f"{key} job was deleted")
+                self.assertIn(self.ids[key], self.registry.get_job_ids())
 
 
 if __name__ == "__main__":

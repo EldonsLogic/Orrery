@@ -12,6 +12,7 @@ import json
 import os
 import re
 import urllib.error
+import urllib.parse
 import urllib.request
 from typing import Any, Dict, Optional, Tuple
 
@@ -336,6 +337,53 @@ class TestCeSec005LiveHttp(RealBenchTestCase):
                 endpoints.unregister_runtime_policy(policy["policy_id"], doctype=dt)
                 frappe.db.commit()
 
+
+    # ------------------------------------------------------------------ SEC-021 guard-on (R-032)
+    def _raw(self, verb: str, path: str, auth: Optional[str], with_internal_token: bool, body: Optional[dict] = None):
+        port = os.environ.get("ENGINE_PORT", "8000")
+        headers = {"Host": self._site, "Accept": "application/json"}
+        data = None
+        if body is not None:
+            headers["Content-Type"] = "application/json"
+            data = json.dumps(body).encode("utf-8")
+        if auth:
+            headers["Authorization"] = auth
+        req = urllib.request.Request(f"http://127.0.0.1:{port}{path}", data=data, headers=headers, method=verb)
+        if with_internal_token:
+            req.add_unredirected_header("X-Internal-Token", os.environ["ENGINE_INTERNAL_TOKEN"])
+        try:
+            with urllib.request.urlopen(req, timeout=60) as resp:
+                return resp.status, resp.read()
+        except urllib.error.HTTPError as err:
+            return err.code, err.read()
+
+    def test_10_background_job_routes_are_not_served_through_the_guard(self) -> None:
+        """SEC-021 guard-on: every route that lists, reads, counts or deletes background jobs answers the
+        guard's blanket 404, with or without the gateway credential, even for a System Manager token."""
+        job = urllib.parse.quote(f"{self._site}::sec021-{self._run_tag}", safe="")
+        listing = {"doctype": "RQ Job", "filters": [["RQ Job", "status", "=", "failed"]]}
+        routes = [
+            ("GET", "/api/resource/RQ%20Job", None),
+            ("GET", f"/api/resource/RQ%20Job/{job}", None),
+            ("DELETE", f"/api/resource/RQ%20Job/{job}", None),
+            ("GET", "/api/v2/document/RQ%20Job", None),
+            ("GET", "/api/method/frappe.core.doctype.rq_job.rq_job.remove_failed_jobs", None),
+            ("POST", "/api/method/frappe.core.doctype.rq_job.rq_job.remove_failed_jobs", {}),
+            ("POST", "/api/method/frappe.core.doctype.rq_job.rq_job.stop_job", {"job_id": "x"}),
+            ("POST", "/api/method/frappe.client.get_list", listing),
+            ("POST", "/api/method/frappe.client.get_count", listing),
+            ("POST", "/api/method/frappe.desk.reportview.get_list", listing),
+            ("POST", "/api/method/frappe.desk.reportview.get_count", listing),
+            ("POST", "/api/method/frappe.desk.reportview.get", listing),
+        ]
+        # Positive control: the same credential reaches an allowlisted route through the guard.
+        status, body = self._rpc(METHOD + "get_runtime_policies", self._admin())
+        self.assertEqual(status, 200, body)
+        for verb, path, body in routes:
+            for internal in (True, False):
+                with self.subTest(verb=verb, path=path, internal_token=internal):
+                    status, raw = self._raw(verb, path, self._admin(), internal, body)
+                    self.assertEqual((status, raw), (404, b"Not Found"))
 
 if __name__ == "__main__":
     import unittest

@@ -4,9 +4,13 @@ The live suite (`live_sec_004_bench_attacks.py`) only runs against a Docker benc
 are tested here with fake responses: what counts as the adapter's refusal, when an RQ Job page is too full
 to prove a negative, and which Compose project names the harness accepts. Standard library only; both
 modules are loaded by file path.
+
+SEC-021 / R-032: the exact `<site>::` job-id predicate the engine app uses for the RQ Job list, and the
+hooks that route the list, count and failed-job cleanup through it (read with ast, no engine import).
 """
 from __future__ import annotations
 
+import ast
 import importlib.util
 import json
 import sys
@@ -16,6 +20,7 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[5]
 LIVE_PATH = Path(__file__).with_name("live_sec_004_bench_attacks.py")
 PROJECT_PATH = REPO_ROOT / "infra/dev/docker/isolation/sec004_project.py"
+ENGINE_PKG = Path(__file__).resolve().parents[1]
 
 
 def _load(name: str, path: Path):
@@ -28,6 +33,7 @@ def _load(name: str, path: Path):
 
 live = _load("live_sec_004_bench_attacks", LIVE_PATH)
 project = _load("sec004_project", PROJECT_PATH)
+scope = _load("sec021_rq_job_scope", ENGINE_PKG / "rq_job_scope.py")
 
 
 def _error_body(*tracebacks: str, exception: str | None = None) -> bytes:
@@ -110,6 +116,51 @@ class ProjectNameTests(unittest.TestCase):
         for name in ("prod-sec004", "sec004prod", "shared-sec004-isolation", "sec004-", "-sec004", "SEC004", "", "dev"):
             with self.subTest(name=name):
                 self.assertFalse(project.is_sec004_project(name))
+
+
+class RqJobSiteScopeTests(unittest.TestCase):
+    """SEC-021 / R-032: a site sees only job ids with its exact `<site>::` prefix, in both directions."""
+
+    IDS = ["acme::1", "acme2::2", "acme.sa::3", "acme3", "acme", "xacme::4", "acme::", "ACME::5", "acme2::acme::6"]
+
+    def test_acme_and_acme2_never_see_each_other(self):
+        self.assertEqual(scope.site_job_ids(self.IDS, "acme"), ["acme::1", "acme::"])
+        self.assertEqual(scope.site_job_ids(self.IDS, "acme2"), ["acme2::2", "acme2::acme::6"])
+
+    def test_dotted_prefix_twin_in_both_directions(self):
+        ids = ["sec004-tenant-a.localhost::a", "sec004-tenant-a.localhost.sa::t"]
+        self.assertEqual(scope.site_job_ids(ids, "sec004-tenant-a.localhost"), ["sec004-tenant-a.localhost::a"])
+        self.assertEqual(scope.site_job_ids(ids, "sec004-tenant-a.localhost.sa"), ["sec004-tenant-a.localhost.sa::t"])
+
+    def test_fails_closed(self):
+        for site in (None, "", 7, b"acme", "acme::", "a::b"):
+            with self.subTest(site=site):
+                self.assertEqual(scope.site_job_ids(self.IDS, site), [])
+        self.assertEqual(scope.site_job_ids([None, 3, b"acme::x", "acme::ok"], "acme"), ["acme::ok"])
+
+    def test_hooks_route_list_count_and_cleanup_through_the_override(self):
+        hooks = {}
+        for node in ast.parse((ENGINE_PKG / "hooks.py").read_text(encoding="utf-8")).body:
+            if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
+                try:
+                    hooks[node.targets[0].id] = ast.literal_eval(node.value)
+                except ValueError:
+                    pass
+        self.assertEqual(hooks["override_doctype_class"], {"RQ Job": "change_engine.rq_job_controller.SiteScopedRQJob"})
+        self.assertEqual(
+            hooks["override_whitelisted_methods"],
+            {"frappe.core.doctype.rq_job.rq_job.remove_failed_jobs": "change_engine.rq_job_controller.remove_failed_jobs"},
+        )
+
+    def test_controller_overrides_every_upstream_list_entry_point(self):
+        """Upstream get_list and get_count call `RQJob.get_matching_job_ids` by name: all three must be overridden."""
+        tree = ast.parse((ENGINE_PKG / "rq_job_controller.py").read_text(encoding="utf-8"))
+        cls = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "SiteScopedRQJob")
+        methods = {n.name for n in cls.body if isinstance(n, ast.FunctionDef)}
+        self.assertLessEqual({"get_matching_job_ids", "get_list", "get_count"}, methods)
+        fn = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "remove_failed_jobs")
+        self.assertTrue(any("whitelist" in ast.unparse(d) for d in fn.decorator_list))
+        self.assertIn("frappe.only_for('System Manager')", ast.unparse(fn))
 
 
 if __name__ == "__main__":

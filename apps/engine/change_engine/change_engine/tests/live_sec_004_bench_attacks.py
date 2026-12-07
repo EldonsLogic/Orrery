@@ -9,11 +9,11 @@ Named `live_*.py` (not `test_*.py`) so offline `pytest`/`unittest discover` neve
 silently skips live attacks and reports green. When `CI_REQUIRE_LIVE_SEC004=1` is set
 without a usable `SEC004_CONTEXT`, setUpClass fails closed instead of skipping.
 
-Known leaks are `unittest.expectedFailure` tracked by plan rows and `docs/risks.md`
-(SEC-021 / R-032 for RQ Job prefix matching). The Redis auth leak (INF-015 / R-033) is fixed
-and now a plain check. Once a
-leak is fixed, unittest reports `unexpected success` as a loud failure so the marker
-must be removed. Combined testing with the headless guard (ERP-020) is tracked in SEC-021.
+Known leaks are `unittest.expectedFailure` tracked by plan rows and `docs/risks.md`; once a
+leak is fixed, unittest reports `unexpected success` as a loud failure so the marker must be
+removed. None is open: the Redis auth leak (INF-015 / R-033) and the RQ Job prefix-matching leak
+(SEC-021 / R-032, exact `<site>::` override in the change_engine app) are fixed and now plain
+checks. Combined testing with the headless guard (ERP-020) is tracked in SEC-021.
 
 The bench serves HTTP through `infra/dev/docker/isolation/raw_engine_wsgi.py`, which drops the
 ERP-020 `before_request` hook: with it on, login, session cookies and every route this suite
@@ -776,36 +776,57 @@ class CrossTenantIsolation(LiveBench):
 
 @_live_only
 class PrefixTwinJobLeak(LiveBench):
-    """Prefix-twin RQ Job leak (SEC-021 / R-032). The positive control on T and the complete enumeration of
-    A's RQ Job buckets run in setUpClass, so an inconclusive scan is a plain error, never an expected failure.
-    Only the known leak assertion is wrapped in `expectedFailure`."""
+    """Prefix-twin RQ Job isolation (SEC-021 / R-032), in both directions: A (`x`) and T (`x.sa`).
 
-    scans: list
+    The pinned upstream list filter matched `job_id.startswith(site)` without `::`, so A listed T's jobs,
+    kwargs and tracebacks. The change_engine app now overrides the list, count and failed-job cleanup with
+    an exact `<site>::` match (`rq_job_controller.py`). The positive controls and the complete enumeration
+    of every bucket run in setUpClass, so an inconclusive scan is a plain error, never a pass."""
+
+    scans_a: list
+    scans_t: list
 
     @classmethod
     def setUpClass(cls):
         super().setUpClass()
-        cls.probe(cls.T, "enqueue_marker_job", marker=cls.mark_t)
-        cls.wait_for_rq_job_marker(cls.T, cls.sid_t, cls.mark_t)  # positive control on T
-        # The default list shows only the first 20 matched jobs, in queue and status order, so A's own
-        # background jobs can hide the twin's: scan every bucket; a full bucket raises (inconclusive).
-        cls.scans = list(cls.rq_job_buckets_as(cls.A, cls.sid_a))
+        cls.job_t = cls.probe(cls.T, "enqueue_marker_job", marker=cls.mark_t)
+        cls.job_a = cls.probe(cls.A, "enqueue_marker_job", marker=cls.mark_a)
+        cls.wait_for_rq_job_marker(cls.T, cls.sid_t, cls.mark_t)  # list positive control on T
+        cls.wait_for_rq_job_marker(cls.A, cls.sid_a, cls.mark_a)  # list positive control on A
+        # The default list shows only the first 20 matched jobs, in queue and status order, so a site's own
+        # background jobs can hide the other's: scan every bucket; a full bucket raises (inconclusive).
+        cls.scans_a = list(cls.rq_job_buckets_as(cls.A, cls.sid_a))
+        cls.scans_t = list(cls.rq_job_buckets_as(cls.T, cls.sid_t))
+
+    @staticmethod
+    def job_path(job_id):
+        return f"/api/resource/RQ%20Job/{quote(job_id, safe='')}"
 
     def test_prefix_twin_scan_covers_every_bucket(self):
-        self.assertEqual(len(self.scans), len(self.RQ_QUEUES) * len(self.RQ_STATUSES))
+        expected = len(self.RQ_QUEUES) * len(self.RQ_STATUSES)
+        self.assertEqual((len(self.scans_a), len(self.scans_t)), (expected, expected))
 
-    @unittest.expectedFailure
     def test_prefix_twin_jobs_invisible_to_a(self):
-        """CONFIRMED LEAK (HIGH when custom domains exist; tracked by SEC-021 & docs/risks.md R-032):
-        Frappe's `filter_current_site_jobs` filters with `job_id.startswith(site)` (no `::`), so
-        site `acme.com` lists jobs/kwargs/exc_info of `acme.com.sa` (or `acme.co` -> `acme.com`).
-        A site-naming prefix rule alone is NOT sufficient (case/FQDN trailing-dot/Punycode IDN
-        mismatch, order-dependent DoS, lifecycle reuse); SEC-021 tracks exact `f"{site}::"` fix,
-        gateway route blocking (PLT-024), and canonical hostname validation (PLT-003). Once fixed,
-        unittest reports `unexpected success` loudly so this marker must be removed."""
-        for queue, status, resp in self.scans:
+        """R-032: site `x` must not list the jobs, kwargs or tracebacks of site `x.sa`."""
+        for queue, status, resp in self.scans_a:
             self.assert_no_leak(resp, self.mark_t, f"twin-site RQ Job list as A ({queue}/{status})")
 
+    def test_a_jobs_invisible_to_prefix_twin(self):
+        for queue, status, resp in self.scans_t:
+            self.assert_no_leak(resp, self.mark_a, f"A's RQ Job list as T ({queue}/{status})")
+
+    def test_prefix_twin_job_by_id_refused_both_ways(self):
+        for owner, sid_owner, mark, job_id, other, sid_other in (
+            (self.T, self.sid_t, self.mark_t, self.job_t, self.A, self.sid_a),
+            (self.A, self.sid_a, self.mark_a, self.job_a, self.T, self.sid_t),
+        ):
+            with self.subTest(owner=owner["site"], reader=other["site"]):
+                ctrl = self.http("GET", self.job_path(job_id), owner["site"], sid=sid_owner)  # positive control
+                self.assertEqual(ctrl[0], 200)
+                self.assertIn(mark.encode(), ctrl[1])
+                resp = self.http("GET", self.job_path(job_id), other["site"], sid=sid_other)
+                self.assertIn(resp[0], DENIED)
+                self.assert_no_leak(resp, mark, f"RQ Job {owner['site']} by id as {other['site']}")
 
 if __name__ == "__main__":
     unittest.main()

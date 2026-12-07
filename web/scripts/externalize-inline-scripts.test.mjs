@@ -1,0 +1,70 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { checkExport, cspHash } from './check-export-csp.mjs';
+import { externalizeExport, externalizePage, INLINE_DIR } from './externalize-inline-scripts.mjs';
+
+const BOOT = "try{var t=1}catch(e){}";
+const PAYLOAD = 'self.__next_f.push([1,"a\\u003c/script>"])';
+const html = [
+  `<html><head><script>${BOOT}</script><script src="/c.js" async=""></script></head><body><p>x</p>`,
+  '<script type="application/ld+json">{"@type":"Organization"}</script>',
+  '<script id="_R_">(globalThis.TURBOPACK=globalThis.TURBOPACK||[]).push(1)</script>',
+  '<script>(self.__next_f=self.__next_f||[]).push([0])</script>',
+  `<script>${PAYLOAD}</script>`,
+  '<script type="module">import "/m.js"</script>',
+  '</body></html>',
+].join('');
+
+test('moves classic inline scripts to hashed files, in place and in order, keeping attributes', () => {
+  const { html: out, files } = externalizePage(html, new Set([cspHash(BOOT)]));
+  assert.equal(files.length, 3);
+  const srcs = [...out.matchAll(/<script src="\/_next\/static\/inline\/([0-9a-f]{32}\.js)"([^>]*)>/g)];
+  assert.deepEqual(srcs.map((m) => m[2]), [' id="_R_"', '', '']);
+  assert.deepEqual(srcs.map((m) => files.find((f) => f.name === m[1]).text), [
+    '(globalThis.TURBOPACK=globalThis.TURBOPACK||[]).push(1)',
+    '(self.__next_f=self.__next_f||[]).push([0])',
+    PAYLOAD,
+  ]);
+  assert.ok(out.indexOf('<p>x</p>') < out.indexOf('/_next/static/inline/'), 'replacement stays where the inline script was');
+});
+test('keeps the hashed boot script inline, and leaves data blocks and modules alone', () => {
+  const { html: out } = externalizePage(html, new Set([cspHash(BOOT)]));
+  assert.ok(out.includes(`<script>${BOOT}</script>`));
+  assert.ok(out.includes('<script type="application/ld+json">{"@type":"Organization"}</script>'));
+  assert.ok(out.includes('<script type="module">import "/m.js"</script>'));
+});
+test('drops async and defer so the moved script still runs synchronously', () => {
+  const { html: out } = externalizePage('<script async defer="">a()</script>', new Set());
+  assert.match(out, /^<script src="\/_next\/static\/inline\/[0-9a-f]{32}\.js"><\/script>$/);
+});
+test('is idempotent', () => {
+  const once = externalizePage(html, new Set([cspHash(BOOT)])).html;
+  assert.equal(externalizePage(once, new Set([cspHash(BOOT)])).html, once);
+});
+
+test('on an export, the result passes check-export-csp; a module script still fails it', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'ext-'));
+  try {
+    const out = join(dir, 'out');
+    mkdirSync(join(out, 'en'), { recursive: true });
+    const vercel = join(dir, 'vercel.json');
+    const policy = `default-src 'self'; script-src 'self' ${cspHash(BOOT)}`;
+    writeFileSync(vercel, JSON.stringify({ headers: [{ source: '/(.*)', headers: [{ key: 'Content-Security-Policy', value: policy }] }] }));
+    writeFileSync(join(out, 'en/index.html'), html.replace('<script type="module">import "/m.js"</script>', ''));
+    writeFileSync(join(out, 'index.html'), html);
+    const r = externalizeExport(out, vercel);
+    assert.deepEqual(r, { pages: 2, files: 3 });
+    assert.equal(readdirSync(join(out, INLINE_DIR)).length, 3);
+    const { problems } = checkExport(out, vercel);
+    assert.equal(problems.length, 1);
+    assert.match(problems[0], /^\/: inline script/);
+    const moved = readdirSync(join(out, INLINE_DIR)).map((f) => readFileSync(join(out, INLINE_DIR, f), 'utf8'));
+    assert.ok(moved.includes(PAYLOAD));
+    assert.ok(existsSync(join(out, 'en/index.html')));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

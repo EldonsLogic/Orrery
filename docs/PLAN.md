@@ -114,8 +114,8 @@ Prefixes: GOV governance and workflow, LEG legal and company, SEC security, DAT 
 | CMP-016 | GOSI contribution calculation and reporting; Market release: SA. | Compliance | G3 | CMP-057 | partner | todo |
 | CMP-017 | PDPL programme: records of processing, consent, subject requests, DPO decision | Compliance | G3 | LEG-012 | eldon | todo |
 | CMP-018 | NCA controls applicability review for Saudi Arabia; Market release: SA. | Compliance | G3 | CMP-001 | eldon | todo |
-| CMP-019 | Review of Egypt and Qatar AI and data-hosting rules that affect the gateway and hosting (the Saudi rules moved to CMP-055, GOV-088) | Compliance | G0 | CMP-001 | eldon | todo |
-| CMP-055 | Review of Saudi AI and data-hosting rules that affect the gateway and hosting (split from CMP-019, GOV-088); Market release: SA. | Compliance | G0 | CMP-001 | eldon | todo |
+| CMP-019 | Review of Egypt and Qatar AI and data-hosting rules that affect the gateway and hosting (the Saudi rules moved to CMP-071, GOV-088) | Compliance | G0 | CMP-001 | eldon | todo |
+| CMP-071 | Review of Saudi AI and data-hosting rules that affect the gateway and hosting (split from CMP-019, GOV-088); Market release: SA. | Compliance | G0 | CMP-001 | eldon | todo |
 | CMP-020 | Regulation change watcher feeding versioned compliance components | Compliance | G4 | CMP-008 | partner | todo |
 | BPL-001 | Import the prototype change engine into apps/engine as the change-engine module (renamed) | Blueprint | G0 | LEG-001 | partner | done |
 | BPL-002 | Blueprint schema v0 in contracts/ | Blueprint | G1 | GOV-015 | eldon | done |
@@ -204,7 +204,7 @@ Prefixes: GOV governance and workflow, LEG legal and company, SEC security, DAT 
 | PLT-008 | Billing and payments for our subscriptions | Platform | G3 | PLT-007,LEG-010 | eldon | todo |
 | PLT-009 | AI model gateway: routing, budgets, caching, logs | Platform | G2 | QA-003 | partner | done |
 | PLT-010 | Gateway regional routing and provider fallback for Egypt and Qatar, under the CMP-019 review (the Saudi routing rules moved to PLT-055, GOV-088) | Platform | G3 | PLT-009,CMP-019 | partner | todo |
-| PLT-055 | Gateway regional routing rules for Saudi Arabia under the CMP-055 review (split from PLT-010, GOV-088); Market release: SA. | Platform | G3 | PLT-010,CMP-055 | partner | todo |
+| PLT-055 | Gateway regional routing rules for Saudi Arabia under the CMP-071 review (split from PLT-010, GOV-088); Market release: SA. | Platform | G3 | PLT-010,CMP-071 | partner | todo |
 | PLT-011 | Per-tenant AI cost attribution and caps: regional durable BudgetStore behind the PLT-009 port, per agent and per grant attribution | Platform | G2 | PLT-009,PLT-025 | partner | todo |
 | PLT-012 | Internal team console | Platform | G2 | PLT-005 | eldon | done |
 | PLT-013 | Human review queue (team_reviewed gate) | Platform | G2 | PLT-012 | eldon | done |

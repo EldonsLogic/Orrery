@@ -273,7 +273,7 @@ def canonical_hash(obj, drop):
 
 
 PAYLOAD_DROP = ("payloadHash", "confirmationId", "requestedBy", "shipmentStatus")
-CONTENT_DROP = ("dedupKey", "reconciliation", "contentHash")
+CONTENT_DROP = ("dedupKey", "matchingRunRef", "reconciliation", "contentHash")
 
 
 def test_a_webhook_cannot_move_a_shipment_out_of_a_state_an_authenticated_lookup_set():
@@ -305,6 +305,25 @@ def test_remittance_content_hashes_match_the_canonical_rule():
     for p in [FIX / "shipping-remittance-pending.json", FIX / "invalid" / "shipping-remittance-duplicate-cod-line.json"]:
         obj = load(p)
         assert obj["contentHash"] == canonical_hash(obj, CONTENT_DROP), p.name
+
+
+def test_a_matched_remittance_keeps_its_content_hash():
+    """#510 line-by-line round 4, item 2: marking a remittance matched never changes contentHash (no false SHP-007)."""
+    pending = load(FIX / "shipping-remittance-pending.json")
+    for result in ("matched", "mismatch"):
+        done = {**pending, "matchingRunRef": "mrun_abc12345", "reconciliation": result}
+        assert not list(V.iter_errors(done)), result
+        assert canonical_hash(done, CONTENT_DROP) == pending["contentHash"], result
+    assert "without dedupKey, matchingRunRef, reconciliation and contentHash" in " ".join(SCHEMA["x-validator-rules"])
+    assert "resolves to a stored matching run for the same `tenantId`, `connectionRef` and `dedupKey` (`SHP-012`)" in DOC
+
+
+def test_webhook_triggered_lookups_are_bounded():
+    """#510 line-by-line round 4, item 1: a flood of forged webhooks cannot multiply lookups or starve polling."""
+    assert "At most one webhook-triggered lookup is pending per shipment" in DOC
+    assert "at most one webhook-triggered lookup is pending per shipment" in " ".join(SCHEMA["x-validator-rules"])
+    assert "At most one webhook-triggered lookup is pending per shipment" in ADR
+    assert "never on the budget for create, cancel and scheduled polling" in DOC
 
 
 def test_a_terminal_shipment_cannot_be_cancelled():

@@ -14,8 +14,11 @@ One commit on PR #599 applies the partner's addition to the round-3 settlement a
 - PR body: updated to the head, all session logs listed, author, advisor and reviewers named.
 
 ## Decisions
-- 24-hour default clock skips Friday, Saturday and Sunday (point 8 asked to say whether weekends count; fail-closed choice covering both founders' weekends).
+- 24-hour default clock skips Friday, Saturday and Sunday: this session's proposal (point 8 asked only to say whether weekends count), not the partner's wording or a stated founder decision; open to change in the partner's fix-check.
 - Automated-review poster is the CI workflow token in a workflow that does not run PR code (point 15, Eldon's choice).
+
+- Follow-up commit after the advisor check: Context no longer claims an open-questions entry exists; shared workflow-token identity noted (UNVERIFIED, test 7); test 8 and item 7's check aligned; minimal protection marked done in Consequences.
+- M2 consequence: the advisor here is Claude Fable, so Fable counts as an author line for this PR; the partner's fix-check needs a line other than Sonnet and Fable (for example Opus 5.5).
 
 ## Tokens or cost
 Unknown.

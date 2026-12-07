@@ -447,12 +447,6 @@ class TenantEngine:
             if not self._exact_numbers(self.drafts.get(inp.get("invoiceRef"))) or digest != self._digest(op, inp):
                 # numbers in the digested draft must be exact integers; the engine recomputes from what it will post (4.2)
                 return self._err("approval_required")
-        if op == "record_payment":
-            # ADR-0027, record-ownership section 6.5 rule 4: the approved posting proposal for this payment and these figures
-            a = self.approvals.get(inp["approvalId"])
-            subject = {"providerRef": inp["providerRef"], "providerPaymentId": inp["providerPaymentId"]}
-            if not a or a["status"] != "approved" or a["subjectRef"] != subject or a["digest"] != self._digest(op, inp):
-                return self._err("approval_required")
         if nat in self.effects and op != "import_bank_statement":
             ref = self.effects[nat]["effectRefs"][0]
             if op == "record_payment":
@@ -467,6 +461,13 @@ class TenantEngine:
                 if mismatch:
                     return self._err("natural_key_conflict", effectRef=ref, mismatch=mismatch)
             return self._err("duplicate_effect", effectRef=ref)
+        if op == "record_payment":
+            # ADR-0027, record-ownership section 6.5 rule 4: the approved posting proposal for this payment and these figures;
+            # after the existing-effect check, so a changed redelivery stays natural_key_conflict (4.3, 6 rule 5)
+            a = self.approvals.get(inp["approvalId"])
+            subject = {"providerRef": inp["providerRef"], "providerPaymentId": inp["providerPaymentId"]}
+            if not a or a["status"] != "approved" or a["subjectRef"] != subject or a["digest"] != self._digest(op, inp):
+                return self._err("approval_required")
         refusal = self._check(op, inp)
         if refusal:
             return refusal
@@ -535,7 +536,8 @@ class TenantEngine:
         if op == "post_payroll_journal":
             body = {k: inp[k] for k in ("payrollRunRef", "postingDate", "currency", "lines")}
         elif op == "record_payment":
-            body = {k: inp[k] for k in PAYMENT_DIGEST if k in inp}
+            # the operation is in the digest so an approval for another operation on the same payment never matches
+            body = {"operation": op, **{k: inp[k] for k in PAYMENT_DIGEST if k in inp}}
         else:
             body = {"invoiceRef": inp["invoiceRef"], "draft": self.drafts.get(inp["invoiceRef"])}
         return "sha256:" + hashlib.sha256(canonical(body)).hexdigest()
@@ -747,6 +749,9 @@ def test_every_approved_write_requires_an_approval_id():
     assert not list(REQUEST.iter_errors(req))
     del req["input"]["approvalId"]
     assert list(REQUEST.iter_errors(req)), "record_payment without approvalId must fail the schema"
+    # every posted payment field is digested (4.2): a field added to the input must join the digest
+    posted = set(SCHEMA["$defs"]["input_record_payment"]["properties"]) - {"idempotencyKey", "approvalId"}
+    assert posted == set(PAYMENT_DIGEST), "PAYMENT_DIGEST differs from the record_payment input fields"
 
 
 def test_schema_refuses_separators_in_text_and_raw_principal_ids():

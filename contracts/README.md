@@ -7,19 +7,23 @@ The contracts are the source of truth for how the five parts of the platform tal
 
 | # | Contract | File | Version |
 |---|---|---|---|
-| 1 | Blueprint schema (modules: [blueprint-modules.md](blueprint-modules.md), ADR-0079 Proposed) | [blueprint.schema.json](blueprint.schema.json) | 0.5.0 |
+| 1 | Blueprint schema (modules: [blueprint-modules.md](blueprint-modules.md), ADR-0079 Proposed) | [blueprint.schema.json](blueprint.schema.json) | 0.7.0 |
 | 2 | Component manifest | [component.manifest.schema.json](component.manifest.schema.json) | 0.2.0 |
 | 3 | Tool API | [tool-api.md](tool-api.md) | 0.3.3 |
 | - | Tool API domain error catalog | [tool-api-error-catalog.json](tool-api-error-catalog.json), [schema](tool-api-error-catalog.schema.json) | 0.1.0 |
-| 4 | Event stream | [events.md](events.md) | 0.1.0 |
+| 4 | Event stream | [events.md](events.md) | 0.2.0 |
 | - | Connector interface | [connector-interface.md](connector-interface.md) | 0.1.0 |
 | - | Build states | [build-states.md](build-states.md) | 0.1.0 |
 | - | Engine adapter (operations, errors, conformance; schemas in [engine-adapter/](engine-adapter/)) | [engine-adapter.md](engine-adapter.md) | 0.2.1 |
 | - | Engine built-in entities (draft, ADR-0075, Q-722; Blueprint entities whose engine type exists before any step) | [engine-builtin-entities.json](engine-builtin-entities.json) | 0.1.0 |
 | - | Compiled artifact | [compiled-artifact.schema.json](compiled-artifact.schema.json) | 0.2.0 |
 | - | Model-call interface (draft, ADR-0054 and ADR-0088 Proposed; examples `examples/model-call-*.json`) | [model-call.md](model-call.md), [schema](model-call.schema.json) | 0.4.0 |
+| - | Engine rigid-zone fields per engine record (internal, UNVERIFIED; validator BP-MOD-001, ADR-0079) | [engine-rigid-fields.json](engine-rigid-fields.json) | 0.2.0 |
 | - | Blueprint-to-engine mapping (draft, ADR-0030 and ADR-0055 Proposed) | [engine-mapping.md](engine-mapping.md), [schema](engine-mapping.schema.json) | 0.2.0 |
 | - | Country pack store: publish record, index and tenant pin (draft, ADR-0071 Proposed, Q-656; examples `examples/country-pack-*.json`, negative examples `examples/invalid/`) | [country-pack-store.md](country-pack-store.md), schemas [record](country-pack-record.schema.json), [index](country-pack-index.schema.json), [pin](country-pack-pin.schema.json), [change record](country-pack-change-record.schema.json), [common](country-pack-common.schema.json) | 0.4.0 |
+| - | Shipping connector (draft, ADR-0090 Proposed; fixtures `../connectors/shipping/fixtures/`, tests `tests/test_shipping_contracts.py`) | [shipping-connector.md](shipping-connector.md), [schema](shipping-connector.schema.json) | 0.2.0 |
+| - | Email sending connector (draft, ADR-0081 Proposed; examples `examples/connector-email-*.json`, negative examples `examples/invalid/connector-email-*.json`, tests `tests/test_email_contracts.py`) | [connector-email.md](connector-email.md), [schema](connector-email.schema.json) | 0.1.0 |
+| - | Business operations: narrow business transactions, idempotency, unknown outcomes (draft, ADR-0089 Proposed; vectors `business-operations-conformance.json`, examples `examples/business-operations-*.json`) | [business-operations.md](business-operations.md), [schema](business-operations.schema.json) | 0.1.0 |
 
 Examples: [examples/blueprint-trading-minimal.json](examples/blueprint-trading-minimal.json), [examples/blueprint-modules-minimal.json](examples/blueprint-modules-minimal.json) (engine-core modules), [examples/engine-mapping-golden-path.json](examples/engine-mapping-golden-path.json) and [examples/engine-mapping-purchasing.json](examples/engine-mapping-purchasing.json) (fictional data; must always validate against their schemas).
 Compiled-artifact samples: [examples/compiled-artifact-add-field.json](examples/compiled-artifact-add-field.json), [examples/compiled-artifact-add-workflow-state.json](examples/compiled-artifact-add-workflow-state.json), [examples/compiled-artifact-remove-field.json](examples/compiled-artifact-remove-field.json) (fictional; built from the example Blueprint with bpdiff hashes).

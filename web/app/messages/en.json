@@ -837,7 +837,8 @@
       "tenants": "Tenants",
       "grants": "Support access",
       "audit": "Audit trail",
-      "components": "Component requests"
+      "components": "Component requests",
+      "packs": "Pack publishing"
     },
     "session": {
       "mfa": "MFA verified",
@@ -1262,6 +1263,136 @@
         "CRQ-023": "A human may not attest plain for a draft with a money field",
         "CRQ-024": "A human risk-class attestation is needed before approval"
       }
+    },
+    "packs": {
+      "title": "Country pack publishing",
+      "intro": "Turn a law change into a published country pack version. Two different people sign off first: a named market accountant and a founder. Nothing here edits a tenant's values.",
+      "sampleNote": "Sample data: these drafts are invented and nothing is published to real customers.",
+      "loading": "Loading pack drafts",
+      "noAccess": {
+        "title": "No access to pack publishing",
+        "body": "Your staff role cannot see pack publishing. Ask an owner to change your role if you need it."
+      },
+      "error": {
+        "title": "The drafts could not be loaded",
+        "retry": "Try again"
+      },
+      "list": {
+        "caption": "Pack drafts",
+        "empty": "There are no pack drafts to publish.",
+        "changes": "{n, plural, one {# change} other {# changes}}"
+      },
+      "detail": {
+        "pick": "Pick a draft to review its changes and sign it off.",
+        "back": "Back to the drafts",
+        "heading": "{country}, version {version}",
+        "pack": "Pack",
+        "from": "Version",
+        "kind": "Type of change",
+        "publishedAt": "Published"
+      },
+      "countries": {
+        "SA": "Saudi Arabia",
+        "AE": "United Arab Emirates",
+        "EG": "Egypt",
+        "QA": "Qatar"
+      },
+      "stage": {
+        "needs_two": "Needs two sign-offs",
+        "needs_one": "Needs one more sign-off",
+        "ready": "Ready to publish",
+        "published": "Published"
+      },
+      "kind": {
+        "scheduled": "Scheduled change",
+        "urgent": "Urgent change"
+      },
+      "urgent": {
+        "title": "Urgent change",
+        "body": "This version can be published at short notice with the same two sign-offs. A follow-up review is mandatory and must be closed afterwards.",
+        "review": "Follow-up review reference:"
+      },
+      "evidence": {
+        "title": "Evidence"
+      },
+      "diff": {
+        "title": "What changes",
+        "caption": "Changes against the published version",
+        "summary": "{statutory, plural, one {# statutory change} other {# statutory changes}} and {productChoice, plural, one {# product choice} other {# product choices}}.",
+        "field": "Field",
+        "before": "Before",
+        "after": "After",
+        "class": "Kind",
+        "classes": {
+          "statutory": "Statutory",
+          "product_choice": "Product choice"
+        },
+        "locked": "Statutory values are locked for every tenant. They change only through a new published version."
+      },
+      "roles": {
+        "market_accountant": "Market accountant",
+        "founder": "Founder"
+      },
+      "signoff": {
+        "title": "Sign-offs",
+        "rule": "One market accountant and one founder, and never the same person. Each signs with a fresh authenticator check."
+      },
+      "slot": {
+        "signed": "Signed",
+        "waiting": "Waiting",
+        "sign": "Sign as {role}",
+        "why": {
+          "signed": "Already signed.",
+          "published": "This version is already published.",
+          "not_your_role": "You are not on the signer list for this role. The signer list is set by a founder.",
+          "same_person": "You already signed this draft in the other role. The second sign-off must come from a different person."
+        }
+      },
+      "stepUp": {
+        "title": "Confirm it is you",
+        "body": "Confirm with your authenticator to sign as {role}. In this preview no real check is made.",
+        "confirm": "Confirm and sign"
+      },
+      "publish": "Publish version",
+      "publishWhy": {
+        "published": "This version is already published.",
+        "missing_signoff": "Publishing needs both sign-offs first: one market accountant and one founder.",
+        "same_person": "The two sign-offs come from the same person. Ask a different person to sign.",
+        "not_signer": "Only one of the two signers can publish. Ask the accountant or the founder who signed."
+      },
+      "publishConfirm": {
+        "title": "Publish this version?",
+        "body": "Version {version} for {country} becomes the published pack. This cannot be undone. Tenant upgrades are scheduled separately.",
+        "confirm": "Publish now"
+      },
+      "cancel": "Cancel",
+      "done": {
+        "signed": "Your sign-off is recorded.",
+        "published": "The version is published."
+      },
+      "refusedTitle": "Not done",
+      "errors": {
+        "PP-001": "Something in the request is not valid. Reload the draft and try again.",
+        "PP-002": "The pack content is not valid. Fix the pack files, then prepare the draft again.",
+        "PP-003": "That edit is not allowed. Statutory values change only through a new version.",
+        "PP-010": "You are not on the signer list for this role. Ask a founder to add you for this country, then try again.",
+        "PP-011": "The accountant and founder sign-offs must come from two different people. Ask the other person to sign.",
+        "PP-012": "Publishing needs one market accountant sign-off and one founder sign-off, and you must be one of the two signers. Collect the missing sign-off, or ask one of the signers to publish.",
+        "PP-013": "Your authenticator check is missing or older than five minutes. Confirm with your authenticator again, then sign.",
+        "PP-014": "Your signature did not verify. Use your own security key and try again.",
+        "PP-015": "This sign-off was made for a different draft. Review the changes and sign again.",
+        "PP-020": "The draft changed after it was prepared. Open it again from the list and review the changes.",
+        "PP-021": "The version number does not follow the published version. Change the version number in the draft so it is higher than the published one.",
+        "PP-022": "An urgent change needs a follow-up review reference and a scheduled change must not have one. Fix the type of change or the review reference.",
+        "PP-030": "The audit log could not be written, so nothing was published. Try again in a minute. If it happens again, tell the platform team.",
+        "PP-031": "The pack store could not be reached, so nothing was published. Try again in a minute.",
+        "PP-040": "This request was already used for a different draft. Start again from the draft.",
+        "PP-063": "This urgent version needs its follow-up review closed before it can be republished. Close the review, then publish.",
+        "not_wired": "Publishing is not connected yet. Nothing was changed.",
+        "forbidden": "Your staff role cannot do this. Ask an owner to change your role.",
+        "unavailable": "The service could not be reached. Nothing was changed. Try again in a minute.",
+        "other": "That did not work and nothing was changed. Try again, and tell the platform team if it keeps happening."
+      }
     }
   },
   "chat": {
@@ -1344,6 +1475,9 @@
     "confirm": {
       "title": "Confirm before it is written",
       "intro": "The assistant wants to run {tool} (risk {risk}). Check what will change.",
+      "summary": "Summary of the change",
+      "action": "Action",
+      "target": "Target",
       "changes": "Changes",
       "change": "{field}: {before} to {after}",
       "empty": "empty",
@@ -1464,6 +1598,7 @@
       "approval_spent": "This version was approved once and sent back to draft. It needs a new version before it can be approved again.",
       "tries": "You tried to approve this version too many times. Ask us for help.",
       "quote": "The price is out of date or does not match the plan.",
+      "requote": "This price was issued under an earlier rule. A new price must be issued and approved again.",
       "stale": "The plan changed. It must be saved as a new version first.",
       "held": "The plan is on hold.",
       "integrity": "The saved records failed a safety check.",
@@ -1700,6 +1835,29 @@
     },
     "finance": {
       "receivables_outstanding": "Outstanding receivables"
+    }
+  },
+  "channels": {
+    "errors": {
+      "channel_disabled": "This channel is switched off.",
+      "tenant_not_cleared": "This channel is not available for your company yet.",
+      "no_consent": "This person has not agreed to receive messages here.",
+      "consent_revoked": "This person stopped messages on this channel.",
+      "no_binding": "This channel is not linked to this person.",
+      "binding_expired": "The link to this channel expired. It must be verified again.",
+      "budget_exhausted": "The message budget for this period is used up.",
+      "lint_failed": "The message did not pass the content check and was not sent.",
+      "template_unavailable": "The message text could not be loaded, so nothing was sent.",
+      "adapter_failed": "The message could not be delivered.",
+      "store_unavailable": "Messages are paused while we recover. Nothing was sent.",
+      "audit_unavailable": "Messages are paused while we recover. Nothing was sent.",
+      "invalid_notification": "The notification was not valid and was not sent.",
+      "duplicate": "This notification was already sent on this channel."
+    },
+    "templates": {
+      "approval_waiting": "You have {count, plural, one {# item} other {# items}} waiting for you in {brand}. Open the app to review: {link}",
+      "report_ready": "{count, plural, one {# report is} other {# reports are}} ready in {brand}. Open the app to view: {link}",
+      "run_failed": "{count, plural, one {# task} other {# tasks}} in {brand} did not finish. Open the app for details: {link}"
     }
   }
 }

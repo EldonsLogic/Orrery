@@ -799,6 +799,28 @@ class NoEngineImportsTests(unittest.TestCase):
         self.flagged("import importlib\nclass C: pass\nc = C()\nsetattr(c, 'load', importlib.import_module)\n"
                      "getattr(c, 'load')('frappe')\n", line=5)
 
+    def test_conflict_and_lookup_closure_second_read(self):
+        # second-model read of the #523 items 7, 8 fix: getattr-alias copies, long chains, setattr forms, pop
+        self.hit("import importlib\ndef a():\n    f = getattr\ndef b():\n    f = importlib.import_module\n"
+                 "g = f\ng('frappe')\n", line=7)
+        self.hit("import importlib\ndef a():\n    m = getattr\ndef b():\n    m = importlib\n"
+                 "g = m\ng.import_module('frappe')\n", line=7)
+        mark = "  # engine-import-check: repo-owned-loader fixed path\n"
+        self.dynamic("import importlib\ndef a():\n    f = getattr\ndef b():\n    f = importlib.import_module\n"
+                     "f = eval\ng = f\ng(n)" + mark, line=8, rel=self.OWNED)
+        chain = "import importlib\n" + "".join(f"def s{i}():\n    global a{i}\n    a{i} = a{i - 1}\n"
+                                                for i in range(12, 0, -1))
+        self.flagged(chain + "a0 = importlib.import_module\na12('frappe')\n", line=39)
+        api = "importlib.import_module"
+        for form in (f"builtins.setattr(c, 'load', {api})", f"c.__setattr__('load', {api})",
+                     f"object.__setattr__(c, 'load', {api})", f"s = setattr\ns(c, 'load', {api})",
+                     f"from builtins import setattr as s\ns(c, 'load', {api})"):
+            src = f"import importlib\nimport builtins\nclass C: pass\nc = C()\n{form}\nc.load('frappe')\n"
+            self.flagged(src, line=src.count("\n"))
+        for read in ("vars(c).pop('load')", "c.__dict__.setdefault('load', None)"):
+            self.flagged(f"import importlib\nclass C: pass\nc = C()\nc.load = {api}\nh = {read}\nh('frappe')\n",
+                         line=6)
+
     def test_real_repo_passes(self):
         r = subprocess.run([sys.executable, str(SCRIPT)], capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stdout)

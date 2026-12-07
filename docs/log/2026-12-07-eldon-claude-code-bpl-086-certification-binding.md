@@ -46,3 +46,11 @@ Unknown.
 ## Next step
 - ERP-046 (partner): real adapter speaks 0.3, applies 4.4, refuses pre-binding artifacts on production, moves or retires the 0.1.0 samples.
 - Partner Tier 3 review of ADR-0101 and the contract change; Eldon line-by-line.
+
+## Round 2: Eldon's line-by-line (34 items at 98716638, 4 changes requested)
+- Item 10: new conformance case ADP-C-076 (duplicate or unsorted `components` ids, forward or inverse, give `invalid_request` before any level, on all four operations); 4.4 states the check order; the fake now checks ids of both parts before any level; 32 parametrised tests.
+- Item 16: ERP-046 row says it passes ADP-C-074 to ADP-C-076 and is done before any production site goes live; risk R-036 records the pre-binding downgrade path; ADR-0101 point 7 now says the 0.3.0 samples are the 0.1.0 samples bound and resealed by `bind()`, not compiler output. The ERP-046 row edit is a wording addition to the partner's todo row, asked for by Eldon's review; partner reviews it in this PR.
+- Item 25: compiled-artifact `compiler` description adds "same component manifests" and "same artifactSchema" (0.1.0 sample bytes unchanged).
+- Item 29: `Registry.__init__` deep-copies admitted manifests; test shows a caller's later edit changes neither level nor digest.
+- Advisor (Opus) before done: R-035 clashed with open #472, renumbered R-036; ERP-046 row names the ADP-C cases; schema wording covers re-certified manifests; 4.4 check order stated. All fixed.
+- Tests: services/blueprint/tests 2991 passed; contracts/tests 347 passed; check_contracts, check_component_reviewers, check_docs, check_repo_hygiene, check_plan_independence, check_lanes OK.

@@ -63,7 +63,8 @@ def test_role_ids_as_a_string_is_refused():
 
 
 def test_platform_tool_without_entity_passes_through():
-    assert filter_result({"name": "metric.query", "entity": None}, ("owner",), {"value": "10.00"}) == {"value": "10.00"}
+    metric = {"name": "metric.query", "entity": None, "requires": {"roles": ["owner"]}}
+    assert filter_result(metric, ("owner",), {"value": "10.00"}) == {"value": "10.00"}
 
 
 @pytest.mark.parametrize("name, cls", [("basic_salary", "salary"), ("housingAllowance", "salary"),
@@ -134,7 +135,7 @@ def test_canary_egypt_run_makes_no_model_call():
 
 
 def test_report_rows_drop_salary_identity_and_bank_keys_and_columns():
-    out = filter_result({"name": "report.run", "entity": None}, ("owner",), {
+    out = filter_result({"name": "report.run", "entity": None, "requires": {"roles": ["owner"]}}, ("owner",), {
         "columns": ["employee_name", "basic_salary", {"id": "iqama_number"}, "department"],
         "rows": [{"employee_name": "Sara", "basic_salary": 18500, "iqama_number": "2345678901",
                   "bank_account_no": "x", "department": "Sales"}]})
@@ -143,7 +144,7 @@ def test_report_rows_drop_salary_identity_and_bank_keys_and_columns():
 
 
 def test_approval_rows_drop_nested_salary_fields():
-    out = filter_result({"name": "approval.list_mine", "entity": None}, ("hr",),
+    out = filter_result({"name": "approval.list_mine", "entity": None, "requires": {"roles": ["hr"]}}, ("hr",),
                         {"rows": [{"id": "ap_1", "record": {"employee": "Sara", "gross_pay": 20000, "passport": "P1"}}]})
     assert out == {"rows": [{"id": "ap_1", "record": {"employee": "Sara"}}]}
 

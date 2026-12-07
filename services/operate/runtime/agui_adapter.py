@@ -19,7 +19,7 @@ from typing import Callable, Iterable, Optional
 from agui.errors import AuthFailure
 from agui.ports import RuntimeContext, RuntimeUsage
 
-from privacy.gate import PrivacyModelPort
+from privacy.gate import MarketRefused, PrivacyModelPort, check_market
 
 from .allowlist import AssistantConfig, resolve_allowlist
 from .loop import AgentLoop
@@ -58,8 +58,13 @@ class AguiRuntimeAdapter:
         p = ctx.principal
         assistant = self.assistant_for(p) if self.assistant_for else None
         allow = resolve_allowlist(self.tool_defs(p.tenant_id), p.role_ids, assistant)  # roles: principal only
-        model = self.model_for(p, ctx.run_id) if self.model_for else self.model
-        model = PrivacyModelPort(model, self.market_for(p.tenant_id) if self.market_for else None)
+        market = self.market_for(p.tenant_id) if self.market_for else None
+        try:  # no model port is built for a refused market; the gate stops the run on its first call
+            check_market(market)
+            model = self.model_for(p, ctx.run_id) if self.model_for else self.model
+        except MarketRefused:
+            model = None
+        model = PrivacyModelPort(model, market)
         loop = AgentLoop(model=model, tools=self.tools, allow=allow, limits=self.limits, clock=self.clock,
                          ids=self.ids, traces=self.traces, events=self.events,
                          cancel=self.cancel_for(ctx.run_id) if self.cancel_for else None, emit_run_events=False,

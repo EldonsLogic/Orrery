@@ -20,8 +20,11 @@ PLACEHOLDER values, UNVERIFIED (Q-400); real prices are a founder decision. Stri
 |---|---|
 | base | one recurring base platform fee (unlimited users) |
 | `covered` / `partial` | one recurring module line per distinct matched component (several requirements share it); `partial` adds a one-off configuration line |
-| `uncovered` with a `component_requests` entry | one one-off build line by `kind_hint` (`rigid` or `configurable`) |
-| `uncovered` component binding (no request) | listed in `unpriced`, quote `complete: false` (Q-403) |
+| `uncovered` with a `component_requests` entry | one one-off build line by `kind_hint` (`rigid` or `configurable`); a `compliance`, `vat`, `payroll` or `wps` request must be `rigid` (QTE-GAP-001) |
+| `uncovered` component binding (with or without a request) | listed in `unpriced`, quote `complete: false`; no build price is invented (Q-403) |
+| `not_analysed` (an area with no capability id yet, Q-340) | listed in `unpriced`, quote `complete: false`; a request for it is refused (QTE-GAP-003) |
+
+**Production (BPL-071):** any `uncovered` or `not_analysed` requirement, or a `partial` one of a statutory kind (`compliance`, `vat`, `payroll`, `wps`; fail closed), sets `blocks_production` (the gap summary flag keeps DSC-020's meaning, uncovered or not analysed only); the quote is then never `production_eligible` and warns `quote.warning.blocks_production`. A gap summary whose `blocks_production` or `not_analysed` count disagrees with its requirements is refused (QTE-GAP-003); an older report without them is judged the same way.
 
 Allowances (AI actions per month, overage pack) are shown, not charged. Tax is shown separately for the recurring and the one-off section. `discount_bp` (a person's choice) is a negative one-off line applied before tax.
 

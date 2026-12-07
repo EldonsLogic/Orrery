@@ -20,9 +20,21 @@ META_COSMETIC = [("meta", "revision"), ("meta", "createdAt"), ("meta", "updatedA
 DESTRUCTIVE_NODES = {spath(p) for p in (
     "locations/*", "components/*", "entities/*", "entities/*/fields/*", "entities/*/fields/*/options/*",
     "entities/*/relations/*", "entities/*/components/*", "workflows/*", "workflows/*/states/*",
-    "modules/crm/pipeline/stages/*", "modules/crm/leadSources/*", "modules/crm/lostReasons/*")}
-# ADR-0079 (#395 review M2): repointing what a module record is or which stage outcome it has orphans records.
-DESTRUCTIVE_CHANGES = {spath("modules/crm/pipeline/stages/*/kind")}
+    "modules/crm/pipeline/stages/*", "modules/crm/leadSources/*", "modules/crm/lostReasons/*",
+    "modules/projects/taskStatuses/*", "modules/projects/views/*", "modules/projects/views/*/board/columns/*",
+    "modules/projects/timesheets")}
+# ADR-0079 (#395 review M2, #396 review H2): repointing what a module record is or which stage outcome it has, or
+# switching timesheets off, orphans records.
+# A task status remapped to another engine status moves every task in it (#396 round-2 review M2).
+DESTRUCTIVE_CHANGES = {spath("modules/crm/pipeline/stages/*/kind"), spath("modules/projects/timesheets/enabled"),
+                       spath("modules/projects/taskStatuses/*/engineStatus")}
+# Billing hours through a sales invoice reaches the ledger (#396 review H2): any change is compliance.
+COMPLIANCE_MODULE = [spath("modules/projects/timesheets/billable"), spath("modules/projects/timesheets/invoicingComponent")]
+# bpdiff emits one op for a whole new block, with no values: adding or replacing `timesheets` may switch billing on
+# (#396 round-2 review M1), so it takes the compliance path by path. Its removal stays destructive. The same holds
+# for adding or replacing the whole projects module (#396 round-2 fix-check Low 3) and the whole `modules` object,
+# which may carry projects with billing on (#396 line-by-line review item 39). Removing `modules` stays destructive.
+COMPLIANCE_BLOCKS = {spath("modules/projects/timesheets"), spath("modules/projects"), spath("modules")}
 DATA_FIELD_PROPS = {"type", "required", "unique", "precision", "min", "max", "maxLength", "target", "computed"}
 SECTIONS = {"meta", "company", "compliance", "i18n", "branding"}
 STEPS = spath("approvals/*/steps")
@@ -45,8 +57,13 @@ def impact_of(kind: str, sp: SPath) -> str:
         if sp == STEPS:
             return "access"
         return "config" if sp in ORDER_SIGNIFICANT else "cosmetic"
+    if kind == "remove" and sp[:1] == ("modules",) and len(sp) <= 2:
+        return "destructive"  # a module switched off (Q-700): stricter than access, checked first
     head = sp[0] if sp else ""
-    if head == "compliance" or any(_related(sp, p) for p in COMPLIANCE_COMPANY):
+    if kind in ("add", "replace") and sp in COMPLIANCE_BLOCKS:
+        return "compliance"
+    if (head == "compliance" or any(_related(sp, p) for p in COMPLIANCE_COMPANY)
+            or any(_starts(sp, p) for p in COMPLIANCE_MODULE)):
         return "compliance"
     if head == "branding":
         return "branding"
@@ -68,7 +85,7 @@ def impact_of(kind: str, sp: SPath) -> str:
 
 
 def _module_roles(sp: SPath) -> bool:
-    """modules/<key>/roles, or a whole module or the modules object (which carry role lists)."""
+    """modules/<key>/roles, or a whole module or the modules object replaced (they carry role lists)."""
     return sp[:1] == ("modules",) and (len(sp) <= 2 or sp[2] == "roles")
 
 
@@ -196,7 +213,10 @@ def risk_of(ops: list[dict]) -> dict:
         "maxImpact": top,
         "needsDdlPlanGate": bool(counts["data_shape"] or counts["destructive"]),
         "touchesCompliance": bool(counts["compliance"]),
-        "touchesAccess": bool(counts["access"]),
+        # A whole module or `modules` object added or replaced is compliance by path but carries role lists too
+        # (#396 round-3 review Low 1), so it keeps the access signal.
+        "touchesAccess": bool(counts["access"]) or any(
+            o["op"] in ("add", "replace") and _module_roles(tuple(o["path"])) for o in ops),
     }
 
 

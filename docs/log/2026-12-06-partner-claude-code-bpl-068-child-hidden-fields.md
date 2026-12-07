@@ -64,3 +64,8 @@ Checks (scratch venv, Python 3.12, pytest 9.2.0, `PYTHONPATH=apps/engine/change_
 - `scripts/check_repo_hygiene.py`, `scripts/check_docs.py`, `scripts/check_plan_independence.py`: pass.
 
 Not done: DENY-23 bench probe (1a); the dev-tenant re-apply (3, after merge); Eldon's review of the amendment text.
+
+Corrections and additions to the round 3 checks (2026-12-08, same session, after the second advisor call):
+- The re-apply test fails on the old head only because the old test fake overwrote `istable`, so the old-adapter state was never produced there; the old head already cleared on re-upsert. Its real evidence: with `_upsert_role` planning only the granted types (`sorted(set(grants))`, without `_rule_doctypes`), the re-apply test and `test_adding_a_child_grant_later_zeroes_the_parent_rules_already_written` fail; with the shipped code they pass.
+- The CI step for this module as configured in `tests.yml` (`PYTHONPATH=apps/engine/change_engine` only): 195 passed. Every engine test module that uses the simulator (29 modules): 1119 passed, 37 skipped. The other modules that use the backend (`test_bpl_031_review_fixes`, `test_bpl_041_check_ready_refusals`, `test_bpl_043_unmapped_constraint_refusal`, `test_bpl_046_field_length_ddl`, `test_ce_sec_011_review_fixes`, `test_erp_026_pr126_review_fixes`): 90 passed, 15 skipped (they need MariaDB).
+- Not checked: on a real site the existence probe runs for every table field of every granted type (the fake has one `items` field per parent); a child type with no table of its own (for example a virtual one) would refuse the whole upsert with `subject_missing`. The `real-bench-tests` CI job on the new head is the check.

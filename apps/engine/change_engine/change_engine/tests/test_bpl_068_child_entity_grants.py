@@ -1,4 +1,4 @@
-"""BPL-068 fix B: grants on child entities and hidden fields held in child tables (ADR-0051 item 3, amendment owed).
+"""BPL-068 fix B: grants on child entities and hidden fields held in child tables (ADR-0051 item 3, child entities).
 
 The engine judges a child row on its parent's permission rules and levels, never the child type's own (frappe
 15.126.0 `Document.get_permissions`, `has_child_permission`, `apply_fieldlevel_read_permissions`; source-read,

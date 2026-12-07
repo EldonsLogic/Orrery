@@ -112,19 +112,37 @@ def test_back_off_released_when_the_provider_is_down(m):
     sign_in(m, pw, m.code(fid), "s-new")
 
 
+def test_outage_past_the_free_guesses_adds_no_delay(m):
+    m.svc.cfg = replace(FAST, backoff_free=2)
+    fid, pw = enrolled(m)
+    for i in range(3):
+        code(lambda: sign_in(m, "bad", None, f"bot-{i}"))  # count 3 > free: 1 s delay
+    m.w.clock.advance(1)
+    good = m.svc.passwords
+    m.svc.passwords = type("Bad", (), {"verify": lambda *a: 1 / 0})()
+    assert code(lambda: sign_in(m, pw, m.code(fid), "s-out")) == "IDN-064"
+    m.svc.passwords = good
+    sign_in(m, pw, m.code(fid), "s-new")  # the outage left no back-off behind
+
+
 # -- N3: a locked account gives the same answer and the same store work ---------
 def test_locked_account_same_answer_and_writes_for_right_and_wrong_password(w):
     m = MfaWorld(w, Spy())
     fid, pw = enrolled(m)
     for i in range(6):  # wrong codes with the right password, each from its own source
         code(lambda: sign_in(m, pw, "000000", f"d-{i}"))
-    traces = []
+    traces, writes = [], []
     for p in (pw, "nope"):
+        m.w.clock.advance(1)
+        before = {k: (r.count, r.last, r.locked) for k, r in m.factors._attempts.items()}
         m.factors.calls.clear()
         assert code(lambda: sign_in(m, p, m.code(fid), f"other-{p}")) == "IDN-060"
         traces.append(list(m.factors.calls))
+        after = {k: (r.count, r.last, r.locked) for k, r in m.factors._attempts.items()}
+        writes.append(sum(1 for k in after if before.get(k) != after[k]))
     assert traces[0] == [("begin_attempt", "pw"), ("begin_attempt", "customer")]
     assert traces[1] == [("begin_attempt", "pw"), ("begin_attempt", "pad")]
+    assert writes[0] == writes[1] == 3, writes  # back-off, source row, account (refused, still written) or pad
 
 
 # -- F5: account lockouts escalate; source lockouts do not -------------------------
@@ -163,7 +181,10 @@ def test_idle_rows_expire_but_live_locks_stay(m):
     repo.begin_attempt("idle", now, 900, 5, 900, 900, 1000)
     for _ in range(6):
         repo.begin_attempt("locked", now, 900, 5, 2000, 5000, 1000)
-    assert repo.expire_attempts(now + 1000, 1000) == 1
+    repo.remember_source("old", now)
+    repo.remember_source("recent", now + 900)
+    assert repo.expire_attempts(now + 1000, 1000, 1000) == 2
+    assert repo.source_proven("recent", now + 1000, 1000)
     assert repo.begin_attempt("locked", now + 1000, 900, 5, 2000, 5000, 1000).allowed is False
 
 

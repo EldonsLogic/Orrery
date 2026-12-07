@@ -87,18 +87,22 @@ class FactorRepository(Protocol):
         inside the window locks the key; a locked key stays refused until then
         and attempts made while locked do not extend it. Each lock of the same
         key doubles the last one (lockout, 2x, 4x, ... capped at max_lockout)
-        until clear_attempts; a row idle for `retention` seconds counts as new."""
+        until clear_attempts; a row idle for `retention` seconds counts as new.
+        A refused attempt still writes the row (its last-seen time), so a
+        refusal costs the same store write as a counted attempt."""
 
     def begin_backoff(self, key: str, now: int, free: int, base: int, cap: int,
                       retention: int) -> Attempts:
         """Atomically: refuse while now < the key's next allowed time; else count
         one attempt. After `free` attempts each further one sets the next
         allowed time to now + min(cap, base * 2**(n - free - 1)). Never a lock
-        longer than `cap`; a row idle for `retention` seconds counts as new."""
+        longer than `cap`; a row idle for `retention` seconds counts as new.
+        A refusal still writes the row's last-seen time."""
 
     def release_attempt(self, key: str) -> None:
         """Undo one counted attempt that could not be evaluated (a provider
-        outage is not a guess). Never lifts an existing lock."""
+        outage is not a guess), including the back-off delay it set. Never
+        lifts an existing lock."""
 
     def clear_attempts(self, key: str) -> None:
         """Forget the key entirely (counts, lock strikes, back-off)."""
@@ -109,9 +113,10 @@ class FactorRepository(Protocol):
     def source_proven(self, key: str, now: int, ttl: int) -> bool:
         """True if remember_source ran for this key less than `ttl` seconds ago."""
 
-    def expire_attempts(self, now: int, retention: int) -> int:
-        """Delete rows idle for `retention` seconds or more and not locked at
-        `now`; return how many (the real store's TTL job)."""
+    def expire_attempts(self, now: int, retention: int, proven_ttl: int) -> int:
+        """Delete attempt rows idle for `retention` seconds or more and not
+        locked or backing off at `now`, and proven-source rows older than
+        `proven_ttl`; return how many (the real store's TTL job)."""
 
 
 @dataclass
@@ -121,6 +126,7 @@ class _Row:
     locked: int = 0
     strikes: int = 0
     next_at: int = 0
+    prev_next_at: int = 0
     last: int = 0
 
 
@@ -219,6 +225,7 @@ class InMemoryFactorRepository:
         with self._lock:
             r = self._row(key, now, retention)
             if r.locked > now:
+                r.last = now
                 return Attempts(False, r.locked)
             if r.locked or now - r.start >= window:  # lockout over, or window rolled
                 r.count, r.start, r.locked = 0, now, 0
@@ -233,8 +240,9 @@ class InMemoryFactorRepository:
         with self._lock:
             r = self._row(key, now, retention)
             if r.next_at > now:
+                r.last = now
                 return Attempts(False, r.next_at)
-            r.count, r.last = r.count + 1, now
+            r.count, r.last, r.prev_next_at = r.count + 1, now, r.next_at
             if r.count > free:
                 r.next_at = now + min(cap, base * 2 ** min(r.count - free - 1, 32))
             return Attempts(True, 0)
@@ -243,7 +251,7 @@ class InMemoryFactorRepository:
         with self._lock:
             r = self._attempts.get(key)
             if r is not None and not r.locked and r.count > 0:
-                r.count -= 1
+                r.count, r.next_at = r.count - 1, r.prev_next_at
 
     def clear_attempts(self, key):
         with self._lock:
@@ -258,10 +266,13 @@ class InMemoryFactorRepository:
             at = self._proven.get(key)
             return at is not None and 0 <= now - at < ttl
 
-    def expire_attempts(self, now, retention):
+    def expire_attempts(self, now, retention, proven_ttl):
         with self._lock:
             old = [k for k, r in self._attempts.items()
                    if now - r.last >= retention and r.locked <= now and r.next_at <= now]
             for k in old:
                 del self._attempts[k]
-            return len(old)
+            gone = [k for k, at in self._proven.items() if now - at >= proven_ttl]
+            for k in gone:
+                del self._proven[k]
+            return len(old) + len(gone)

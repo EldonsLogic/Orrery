@@ -422,7 +422,6 @@ Prefixes: GOV governance and workflow, LEG legal and company, SEC security, DAT 
 | CMP-038 | Staff pack publishing workflow (control-plane backend, contracts and change records): turn a law change into a draft country pack version with its evidence, show the diff, require two people to sign off (a named accountant plus a founder, never the same person, MFA), publish the version; an urgent-change path keeps the same two-person rule but allows a short-notice publish with a mandatory follow-up review; every step audited; no per-tenant edits of locked values. Backend, contracts and change records merged (#289 #350 #351 #360 #362); the staff screen (WEB-050), tenant upgrade scheduling (CMP-053) and the real ports (CMP-054) moved out and are not part of this row. Consumes the CMP-037 research and the CMP-020 watcher's flags when they exist | Compliance | G3 | - | eldon | done |
 | CMP-039 | Country pack loader reads published pack versions from the versioned pack store, not only the repo: verify the publish record and both sign-offs, pin versions per tenant, run the go-live gate, refuse unsigned or altered versions (fail closed); interface agreed with CMP-038 by contract or ADR | Compliance | G3 | - | partner | done |
 | OPR-016 | First pilot agent (optional, draft-only), chosen with the lead; role, tools, caps and kill switch per SEC-020 | Operate | G2 | SEC-020,OPR-001 | eldon | todo |
-| OPR-029 | OPR-008 follow-up (#482 review): a public `MetricService.definition()` accessor in `services/operate/metrics/service.py` so callers stop reading the private store, and stable `RPT-` error codes for report and metric refusals in `contracts/tool-api-error-catalog.json` with plain-language text; Tier 2 | Operate | G2 | OPR-006 | eldon | todo |
 | PLT-025 | Gateway token metering from the start: count tokens and cost per tenant and per call in services/gateway, so builder session cost is measured | Platform | G1 | - | partner | done |
 | PLT-026 | Model-call interface contract in contracts/ (tier and purpose, budget reservation, refusal codes, metering event) plus a fake port, so Eldon rows build against it while the partner builds the gateway (Q-127, option A) | Platform | G2 | - | eldon | done |
 | GOV-041 | Contracts check script: every contract schema valid, examples validate, refs resolve; CI job | Governance | G0 | GOV-032 | eldon | done |
@@ -616,6 +615,7 @@ Rows added after the 503-row baseline whose whole scope is carried by a host pla
 - GOV-081: folded into DSC-021
 - GOV-086: folded into DSC-027, which already covers the business-operations contract (named in the #538 log)
 - LEG-025: folded into #547, the PR that carries its work
+- OPR-029: folded into #528, the PR that carries its work
 - OPR-040: folded into #552, the PR that carries its work
 - PLT-036: folded into #468, the PR that carries its work
 - QA-039: folded into #548, the PR that carries its work

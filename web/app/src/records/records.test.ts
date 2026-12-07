@@ -102,7 +102,7 @@ describe('form model', () => {
     expect(buildFormModel(D, 'customer', owner, 'en')!.fields.find((x) => x.id === 'phone')).toMatchObject({ control: 'numeric', inputType: 'tel' });
   });
   it('labels link options only with name fields the caller may see on the target (WEB-054)', () => {
-    const hide = (fields: string[]) => (t: ToolDef): ToolDef => ({ ...t, field_access: { ...t.field_access, hidden_by_role: { ...t.field_access?.hidden_by_role, sales_rep: fields } } });
+    const hide = (fields: string[]) => (t: ToolDef): ToolDef => ({ ...t, field_access: { read_only_by_role: t.field_access?.read_only_by_role ?? {}, hidden_by_role: { ...t.field_access?.hidden_by_role, sales_rep: fields } } });
     const label = (d: RecordsData, rec?: string) => buildFormModel(d, 'sales_order', rep, 'en', rec)!.fields.find((x) => x.id === 'customer')!.options![0]!.label;
     // create and edit agree on the default name field
     expect(label(D)).toBe('CUST-001 - Sample Trading Co');

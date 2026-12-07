@@ -53,6 +53,8 @@ RESPONSE = Draft202012Validator({"$schema": SCHEMA["$schema"], "$defs": SCHEMA["
 WRITES = ("reserve_stock", "release_stock", "import_bank_statement", "submit_approved_invoice",
           "post_payroll_journal", "record_payment")
 LOOKUPS = ("get_outcome", "reconcile_unknown")
+PAYMENT_DIGEST = ("providerRef", "providerPaymentId", "partyRef", "amount", "currency", "receivedAt", "invoiceRef")
+APPROVED = ("submit_approved_invoice", "post_payroll_journal", "record_payment")  # section 4.2 Approval column
 RETRYABLE = {"engine_unavailable", "in_progress"}
 FAULTS = {"lose_response", "drop_request", "commit_unknown", "fail_unknown", "pending_unknown", "late_commit", "unavailable",
           "slow_commit", "grace_elapsed", "clock_advance"}
@@ -445,6 +447,12 @@ class TenantEngine:
             if not self._exact_numbers(self.drafts.get(inp.get("invoiceRef"))) or digest != self._digest(op, inp):
                 # numbers in the digested draft must be exact integers; the engine recomputes from what it will post (4.2)
                 return self._err("approval_required")
+        if op == "record_payment":
+            # ADR-0027, record-ownership section 6.5 rule 4: the approved posting proposal for this payment and these figures
+            a = self.approvals.get(inp["approvalId"])
+            subject = {"providerRef": inp["providerRef"], "providerPaymentId": inp["providerPaymentId"]}
+            if not a or a["status"] != "approved" or a["subjectRef"] != subject or a["digest"] != self._digest(op, inp):
+                return self._err("approval_required")
         if nat in self.effects and op != "import_bank_statement":
             ref = self.effects[nat]["effectRefs"][0]
             if op == "record_payment":
@@ -523,9 +531,11 @@ class TenantEngine:
 
     def _digest(self, op, inp):
         """Section 4.2: SHA-256 over canonical JSON of what will be posted, taken from the lines in the call
-        (payroll) or from the draft the engine side holds (invoice), never from the caller's claim."""
+        (payroll, payment) or from the draft the engine side holds (invoice), never from the caller's claim."""
         if op == "post_payroll_journal":
             body = {k: inp[k] for k in ("payrollRunRef", "postingDate", "currency", "lines")}
+        elif op == "record_payment":
+            body = {k: inp[k] for k in PAYMENT_DIGEST if k in inp}
         else:
             body = {"invoiceRef": inp["invoiceRef"], "draft": self.drafts.get(inp["invoiceRef"])}
         return "sha256:" + hashlib.sha256(canonical(body)).hexdigest()
@@ -723,7 +733,20 @@ def test_permission_table_in_doc_matches_the_vector_file():
             assert named == always, f"{op}: the services named in the doc differ from alwaysServices"
             expected = set().union(*writes.values()) | always if services.startswith("a service allowed") else always
             assert set(perm[op]["services"]) == expected, f"{op}: services differ between doc and vectors"
-        assert ("approvalId" in approval) == (op in ("submit_approved_invoice", "post_payroll_journal")), f"{op}: approval column"
+        assert ("approvalId" in approval) == (op in APPROVED), f"{op}: approval column"
+    # ADR-0027 and record-ownership section 6.5 rule 4: every payment posting waits for a human approval (DSC-033)
+    assert "record-ownership.md" in doc["record_payment"][2] and "6.5 rule 4" in doc["record_payment"][2]
+
+
+def test_every_approved_write_requires_an_approval_id():
+    """DSC-033: a write the table marks as approved cannot be sent without `approvalId`; the schema refuses it."""
+    for op in APPROVED:
+        assert "approvalId" in SCHEMA["$defs"][f"input_{op}"]["required"], op
+    step = next(s for v in VECTORS["vectors"] for s in v["steps"] if s["op"] == "record_payment" and s["as"] == "payments")
+    req = _build(step, VECTORS, 1)
+    assert not list(REQUEST.iter_errors(req))
+    del req["input"]["approvalId"]
+    assert list(REQUEST.iter_errors(req)), "record_payment without approvalId must fail the schema"
 
 
 def test_schema_refuses_separators_in_text_and_raw_principal_ids():

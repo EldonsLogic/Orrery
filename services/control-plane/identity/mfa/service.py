@@ -15,8 +15,15 @@ mfa=true and auth_time=now through the existing IdentityService. Rules:
   that pair for a fixed time. A per-account ceiling across sources slows
   unproven sources with back-off (never a long lock); a source with a recent
   successful sign-in skips it, so a stranger spraying from many sources cannot
-  keep the owner out on a proven source (an unproven one can be held off:
-  residual Q-837). The account key (which locks the subject everywhere)
+  keep the owner out on a proven source. An attempt the back-off would refuse
+  is still evaluated when it carries a second-factor code (the code lane,
+  Q-837), so a paced spray cannot hold off an owner on a new device or address.
+  In the code lane every failure answers IDN-061, the back-off's own answer,
+  and a verified password counts on the lane's own escalating key, never on
+  the account key: guesses there can close only the lane (back to the plain
+  back-off), not lock the account, and a closed lane looks the same as an open
+  one. The (subject, source) key and the SourceThrottle still count every
+  attempt. The account key (which locks the subject everywhere)
   counts only attempts whose password verified, and its lockouts double up to
   max_lockout; it also locks after 2 x max_attempts paced guesses since its
   last lock. Code guesses on a live session (step-up, confirm) count on their
@@ -145,6 +152,10 @@ class MfaService:
         return f"pwall:{realm.value}:{subject_id}"
 
     @staticmethod
+    def _lane_key(realm: Realm, subject_id: str) -> str:
+        return f"lane:{realm.value}:{subject_id}"
+
+    @staticmethod
     def _proof_key(realm: Realm, subject_id: str, source: str) -> str:
         return f"ok:{realm.value}:{subject_id}:{source}"
 
@@ -222,35 +233,45 @@ class MfaService:
         if not self._tick(self._stepup_key(realm, subject_id), escalate=True):
             raise IdentityError("IDN-061")
 
-    def _password_gate(self, realm: Realm, subject_id: str, source: str) -> tuple:
+    def _password_gate(self, realm: Realm, subject_id: str, source: str,
+                       with_code: bool = False) -> tuple:
         """Before any password is checked: source throttle, then the account
         back-off for unproven sources, then the (subject, source) counter.
-        Returns the keys counted, released if the provider cannot answer."""
+        Returns (keys counted, code lane): the keys are released if the provider
+        cannot answer. An attempt the back-off refuses is refused here unless it
+        carries a factor code; then it goes on in the code lane (Q-837)."""
         self._throttle(source)
         now, c = self.idn.now(), self.cfg
-        counted = []
+        counted, lane = [], False
         if not self._io(self.factors.source_proven, self._proof_key(realm, subject_id, source),
                         now, c.proven_source_ttl):
             key = self._backoff_key(realm, subject_id)
             a = self._io(self.factors.begin_backoff, key, now, c.backoff_free, c.backoff_base,
                          c.backoff_cap, c.attempt_retention)
-            if a.allowed is not True:
+            if a.allowed is True:
+                counted.append(key)
+            elif with_code:
+                lane = True
+            else:
                 raise IdentityError("IDN-061")
-            counted.append(key)
         key = self._source_key(realm, subject_id, source)
         try:
             self._count(key)
         except IdentityError:
             self._release(counted)
             raise
-        return tuple(counted) + (key,)
+        return tuple(counted) + (key,), lane
 
-    def _account_after_password(self, realm: Realm, subject_id: str, password_ok: bool) -> bool:
+    def _account_after_password(self, realm: Realm, subject_id: str, password_ok: bool,
+                                lane: bool = False) -> bool:
         """N3: the account key is counted only for a verified password; a wrong
         one makes the same write on a padding key. Both answer IDN-060 when
-        refused, so neither the answer nor the store work shows the password."""
+        refused, so neither the answer nor the store work shows the password.
+        In the code lane (Q-837) the lane's own key is counted instead, so a
+        stranger whose guesses include the password cannot lock the account."""
         if password_ok:
-            return self._tick(self._account_key(realm, subject_id), escalate=True)
+            key = (self._lane_key if lane else self._account_key)(realm, subject_id)
+            return self._tick(key, escalate=True)
         self._tick(self._pad_key(realm, subject_id), escalate=False)
         return False
 
@@ -267,6 +288,7 @@ class MfaService:
     def _clear(self, realm: Realm, subject_id: str) -> None:
         self._clear_key(self._account_key(realm, subject_id))
         self._clear_key(self._stepup_key(realm, subject_id))
+        self._clear_key(self._lane_key(realm, subject_id))
 
     def _throttle(self, source: str) -> None:
         if self._io(self.sources.allow, source, self.idn.now()) is not True:
@@ -364,11 +386,15 @@ class MfaService:
                     or (realm is Realm.CUSTOMER and not _ok_text(tenant_id))
                     or (realm is Realm.STAFF and tenant_id is not None)):
                 raise IdentityError("IDN-060")
-            counted = self._password_gate(realm, subject_id, source)
+            with_code = code is not None and 0 < len(code) <= MAX_SECRET_INPUT
+            counted, lane = self._password_gate(realm, subject_id, source, with_code)
             password_ok = self._password_ok(realm, subject_id, password, counted)
             active = self._active(realm, subject_id)
             match = self._match(realm, subject_id, code, active) if code is not None else None
-            if not self._account_after_password(realm, subject_id, password_ok):
+            allowed = self._account_after_password(realm, subject_id, password_ok, lane)
+            if lane and not (allowed and active and match is not None):
+                raise IdentityError("IDN-061")  # code lane: one answer for every failure
+            if not allowed:
                 raise IdentityError("IDN-060")  # wrong password, or account locked (N3)
             if active:
                 if match is None:
@@ -449,7 +475,7 @@ class MfaService:
         if (not isinstance(password, str) or not 0 < len(password) <= MAX_SECRET_INPUT
                 or not _ok_text(source)):
             raise IdentityError("IDN-060")
-        counted = self._password_gate(realm, subject_id, source)
+        counted, _ = self._password_gate(realm, subject_id, source)
         ok = self._password_ok(realm, subject_id, password, counted)
         if not self._account_after_password(realm, subject_id, ok):
             raise IdentityError("IDN-060")

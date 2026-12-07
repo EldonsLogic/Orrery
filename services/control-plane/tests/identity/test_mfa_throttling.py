@@ -88,7 +88,7 @@ def test_owner_on_a_proven_source_gets_in_during_a_spray(m):
     m.w.clock.advance(totp.PERIOD)
     for i in range(40):
         code(lambda: sign_in(m, "bad", None, f"bot-{i}"))
-    assert code(lambda: sign_in(m, pw, m.code(fid), "fresh-bot")) == "IDN-061"
+    assert code(lambda: sign_in(m, pw, None, "fresh-bot")) == "IDN-061"
     sign_in(m, pw, m.code(fid), "owner-laptop")
 
 
@@ -246,25 +246,146 @@ def test_source_is_proven_only_after_a_completed_sign_in(m):
     assert m.factors._proven == {}
 
 
-class HeldOff(Exception):
-    """The owner never got a back-off slot (the Q-837 residual)."""
+# -- Q-837: the code lane -----------------------------------------------------------
+def spray(m, n=4):
+    """Rotating sources, no code: past the free guesses the account is backing off."""
+    for i in range(n):
+        code(lambda: sign_in(m, "bad", None, f"bot-{i}"))
+    assert code(lambda: sign_in(m, "bad", None, "bot-last")) == "IDN-061"
 
 
-@pytest.mark.xfail(strict=True, raises=HeldOff,
-                   reason="Q-837 open: back-off has one next-allowed time per account")
+def backing_off(m):
+    m.svc.cfg = replace(FAST, backoff_free=2, backoff_cap=3600, backoff_base=3600)
+    fid, pw = enrolled(m)
+    spray(m)
+    return fid, pw
+
+
 def test_owner_on_an_unproven_source_is_not_held_off_by_a_paced_spray(m):
-    """Independent read of #582, residual of N1: one wrong password per back-off slot from rotating sources
-    keeps an owner on a new device or address out. Pinned so the fix chosen for Q-837 must flip it."""
+    """Was the strict xfail pinning Q-837: one wrong password per back-off slot from rotating
+    sources no longer keeps out an owner on a new device who sends password and code."""
     m.svc.cfg = replace(FAST, backoff_free=3, backoff_cap=4)
     fid, pw = enrolled(m)
     for i in range(3):
         assert code(lambda: sign_in(m, "bad", None, f"bot-{i}")) == "IDN-060"
-    for i in range(10):  # each time a slot opens the sprayer takes it first, then the owner tries
+    for i in range(10):  # each time a slot opens the sprayer takes it first
         m.w.clock.advance(4)
         assert code(lambda: sign_in(m, "bad", None, f"bot-r{i}")) == "IDN-060"  # took the slot
-        try:
-            sign_in(m, pw, m.code(fid), "owner-new-phone")
-            return
-        except IdentityError as e:
-            assert e.code == "IDN-061"
-    raise HeldOff("owner on an unproven source never got a slot")
+        assert code(lambda: sign_in(m, pw, None, "owner-new-phone")) == "IDN-061"  # no code: held
+    sign_in(m, pw, m.code(fid), "owner-new-phone")  # password and code: in, first try
+    assert "lane:customer:p-clerk" not in m.factors._attempts
+
+
+def test_code_lane_gives_one_answer_and_the_same_store_work(w):
+    """Abuse: a sprayer adds a code to get past the back-off. Right password, wrong password
+    and right code with a wrong password all look the same."""
+    m = MfaWorld(w, Spy())
+    fid, pw = backing_off(m)
+    seen = []
+    for n, (p, c) in enumerate(((pw, "000000"), ("nope", "000000"), ("nope", m.code(fid)))):
+        m.factors.calls.clear()
+        assert code(lambda: sign_in(m, p, c, f"guess-{n}")) == "IDN-061"
+        seen.append([k for _, k in m.factors.calls])
+    assert seen == [["pw", "lane"], ["pw", "pad"], ["pw", "pad"]]
+    assert m.factors._proven == {}
+
+
+def test_right_password_guesses_in_the_code_lane_never_lock_the_account(m):
+    """Abuse: a stranger whose guesses include the password (a dictionary) sends them with a
+    code at any rate. That closes only the code lane; the account key is never counted, so the
+    owner still gets in on a proven source and, once the spray stops, anywhere."""
+    m.svc.cfg = replace(FAST, backoff_free=2, backoff_cap=3600, backoff_base=3600)
+    fid, pw = enrolled(m)
+    sign_in(m, pw, m.code(fid), "owner-laptop")
+    m.w.clock.advance(totp.PERIOD)
+    spray(m)
+    for i in range(30):
+        assert code(lambda: sign_in(m, pw, "000000", f"dict-{i}")) == "IDN-061"
+    assert "customer:p-clerk" not in m.factors._attempts
+    assert code(lambda: sign_in(m, pw, m.code(fid), "owner-new")) == "IDN-061"  # lane closed
+    sign_in(m, pw, m.code(fid), "owner-laptop")  # proven source: not locked
+
+
+def test_a_closed_code_lane_looks_the_same_as_an_open_one(w):
+    """Abuse: the lane closes only after right-password guesses, so its state must not show.
+    Same answer and same store calls before and after it closes."""
+    m = MfaWorld(w, Spy())
+    fid, pw = backing_off(m)
+
+    def probe(tag):
+        out = []
+        for p in (pw, "nope"):
+            m.factors.calls.clear()
+            out.append((code(lambda: sign_in(m, p, "000000", f"{tag}-{p == pw}")),
+                        len(m.factors.calls)))
+        return out
+    before = probe("a")
+    for i in range(12):
+        code(lambda: sign_in(m, pw, "000000", f"close-{i}"))
+    assert m.factors._attempts["lane:customer:p-clerk"].locked > m.w.clock()
+    assert probe("b") == before == [("IDN-061", 2), ("IDN-061", 2)]
+
+
+def test_code_guesses_with_the_password_are_capped_in_the_code_lane(m):
+    """Abuse: someone who has the password guesses codes through the lane. The lane's key
+    escalates like the account key, so the right code is refused once it has closed."""
+    fid, pw = backing_off(m)
+    for i in range(6):
+        assert code(lambda: sign_in(m, pw, "000000", f"thief-{i}")) == "IDN-061"
+    assert code(lambda: sign_in(m, pw, m.code(fid), "thief-lucky")) == "IDN-061"
+    m.w.clock.advance(901)
+    for i in range(6):
+        code(lambda: sign_in(m, pw, "000000", f"thief2-{i}"))
+    m.w.clock.advance(901)  # the second close is 1800 s
+    assert code(lambda: sign_in(m, pw, m.code(fid), "thief-late")) == "IDN-061"
+
+
+def test_no_factor_account_keeps_the_back_off_cap(m):
+    """Abuse: on an account with no factor a code never signs in, so the lane gives no
+    password-only guesses; the right password without a code stays behind the back-off."""
+    m.svc.cfg = replace(FAST, backoff_free=2, backoff_cap=3600, backoff_base=3600)
+    pw = m.passwords.set("customer", "p-clerk")
+    spray(m)
+    assert code(lambda: sign_in(m, pw, "000000", "s-a")) == "IDN-061"
+    assert code(lambda: sign_in(m, "bad", "000000", "s-b")) == "IDN-061"
+    assert code(lambda: sign_in(m, pw, None, "s-c")) == "IDN-061"
+    assert m.factors._proven == {}
+
+
+def test_an_empty_or_oversized_code_does_not_open_the_code_lane(w):
+    m = MfaWorld(w, Spy())
+    _, pw = backing_off(m)
+    for bad in ("", "1" * 300):
+        m.factors.calls.clear()
+        assert code(lambda: sign_in(m, pw, bad, "s-a")) == "IDN-061"
+        assert m.factors.calls == []  # refused by the back-off, before any counter
+
+
+def test_code_lane_still_hits_the_source_and_gateway_limits(m):
+    fid, pw = backing_off(m)
+    for _ in range(5):
+        assert code(lambda: sign_in(m, "bad", "000000", "one-bot")) == "IDN-061"
+    assert code(lambda: sign_in(m, pw, m.code(fid), "one-bot")) == "IDN-061"  # source locked
+    m.sources.blocked.add("limited")
+    assert code(lambda: sign_in(m, pw, m.code(fid), "limited")) == "IDN-061"
+    sign_in(m, pw, m.code(fid), "owner-new")
+
+
+def test_an_outage_in_the_code_lane_is_not_a_guess(m):
+    fid, pw = backing_off(m)
+    good = m.svc.passwords
+    m.svc.passwords = type("Bad", (), {"verify": lambda *a: 1 / 0})()
+    for _ in range(8):
+        assert code(lambda: sign_in(m, pw, m.code(fid), "owner-new")) == "IDN-064"
+    m.svc.passwords = good
+    sign_in(m, pw, m.code(fid), "owner-new")
+
+
+def test_enrolment_password_re_entry_stays_behind_the_back_off(m):
+    """The lane is for sign-in with a code only; password re-entry on a session has none."""
+    m.svc.cfg = replace(FAST, backoff_free=2, backoff_cap=3600, backoff_base=3600)
+    pw = m.passwords.set("customer", "p-clerk")
+    claims = m.w.claims("p-clerk", mfa=False)
+    m.w.clock.advance(400)
+    spray(m)
+    assert code(lambda: m.svc.begin_totp_enrolment(claims, password=pw, source="new")) == "IDN-061"

@@ -112,10 +112,34 @@ def sec021_count_routes(filters: list) -> list:
     ]
 
 
+# Round 3 (ADR-0099 3.3): further dispatch paths, kept in sibling tables so the round-2 tables (whose labels
+# test_sec_004_live_helpers.py pins) stay unchanged. Same tuple shapes; every user iterates old + new.
+def sec021_more_by_id_routes(job_id: str) -> list:
+    """v2 copy loads the job by id through the same loader (upstream api/v2.py copy_doc)."""
+    return [("v2 copy", "GET", f"/api/v2/document/RQ%20Job/{quote(job_id, safe='')}/copy", None)]
+
+
+def sec021_more_list_routes(filters: list) -> list:
+    """reportview.get (compressed rows) and reportview.get_list reach the controller's get_list
+    (upstream desk/reportview.py get and get_list, virtual doctype branch)."""
+    f = json.dumps(filters)
+    return [
+        (label, f"/api/method/frappe.desk.reportview.{fn}?" + urlencode({"doctype": "RQ Job", "filters": f}))
+        for label, fn in (("reportview.get", "get"), ("reportview.get_list", "get_list"))
+    ]
+
+
 def response_payload(body: bytes):
     """The payload of an engine JSON response: `data` (v1 resource and v2 routes) or `message` (v1 RPC)."""
     doc = json.loads(body)
     return doc["data"] if "data" in doc else doc["message"]
+
+
+def list_rows(payload) -> list:
+    """List rows as dicts: reportview.get answers `{"keys", "values"}` (or `[]` when empty), the others dicts."""
+    if isinstance(payload, dict):
+        return [dict(zip(payload["keys"], values)) for values in payload["values"]]
+    return payload
 _GRANT_TARGET_RE = re.compile(r"^GRANT\s+.+\s+ON\s+(.+?)\s+TO\s+", re.IGNORECASE)
 
 
@@ -980,7 +1004,13 @@ class PrefixTwinJobLeak(LiveBench):
     def test_prefix_twin_job_by_id_on_every_route_both_ways(self):
         """Round 2 (ADR-0099 3.3): on every by-id route (v1 and v2 read and delete, client.get, v1 and v2 stop),
         a foreign id answers exactly like a missing one and the owner's job survives; the owner's own call
-        through the same route is the positive control. Fresh failed jobs, so no class fixture is changed."""
+        through the same route is the positive control. Fresh failed jobs, so no class fixture is changed.
+        Round 3: v2 copy too. Precondition (not vacuous): T's ids start with A's site name."""
+        self.assertTrue(self.T["site"].startswith(self.A["site"]))
+
+        def routes(job):
+            return sec021_by_id_routes(job) + sec021_more_by_id_routes(job)
+
         for owner, sid_owner, mark, other, sid_other in (
             (self.T, self.sid_t, self.mark_t, self.A, self.sid_a),
             (self.A, self.sid_a, self.mark_a, self.T, self.sid_t),
@@ -988,32 +1018,40 @@ class PrefixTwinJobLeak(LiveBench):
             job_id = self.plant_failed_job(owner, sid_owner, mark)
             absent = f"sec021-missing-{uuid.uuid4().hex[:10]}"
             missing_ids = (f"{owner['site']}::{absent}", f"{other['site']}::{absent}")
-            for route in sec021_by_id_routes(job_id):
+            for route in routes(job_id):
                 label = route[0]
                 with self.subTest(owner=owner["site"], reader=other["site"], route=label):
                     got = self.by_id(route, other["site"], sid_other)
                     self.assertEqual(got[0], 404, f"{label}: foreign id not refused as missing")
                     self.assert_no_leak(got, mark, f"{label} {owner['site']} job as {other['site']}")
                     for missing in missing_ids:
-                        ref_route = next(r for r in sec021_by_id_routes(missing) if r[0] == label)
+                        ref_route = next(r for r in routes(missing) if r[0] == label)
                         ref = self.by_id(ref_route, other["site"], sid_other)
                         self.assertEqual(got[:2], ref[:2], f"{label}: foreign vs missing {missing}")
                     after = self.http("GET", self.job_path(job_id), owner["site"], sid=sid_owner)
                     self.assertEqual(after[0], 200, f"{label} as {other['site']} changed the owner's job")
             # Positive controls on the owner's own site, through the same routes.
-            for route in sec021_by_id_routes(job_id):
+            for route in routes(job_id):
                 label, verb = route[0], route[1]
                 with self.subTest(owner=owner["site"], control=label):
                     if verb == "DELETE":
                         own = self.plant_failed_job(owner, sid_owner, mark)
-                        own_route = next(r for r in sec021_by_id_routes(own) if r[0] == label)
+                        own_route = next(r for r in routes(own) if r[0] == label)
                         resp = self.by_id(own_route, owner["site"], sid_owner)
                         self.assertIn(resp[0], (200, 202), f"{label}: owner could not delete its own job")
                         self.assertEqual(self.http("GET", self.job_path(own), owner["site"], sid=sid_owner)[0], 404)
                     elif label.endswith("stop"):
-                        # A failed job is not running: upstream answers "not running" (rq_job.py:113-117), not 404.
+                        # Round 3: exactly 200 with no exception, so a 403 or a 5xx fails. Upstream stop_job
+                        # (rq_job.py:112-117) either publishes the stop command to the job's recorded worker
+                        # (rq 1.15.1 command.py:79-82; a failed job keeps worker_name) or msgprints "Job is not
+                        # running." on InvalidJobOperation; both answer 200. The failed job must stay readable.
                         resp = self.by_id(route, owner["site"], sid_owner)
-                        self.assertNotEqual(resp[0], 404, f"{label}: owner's own job was not loaded")
+                        self.assertEqual(resp[0], 200, f"{label}: owner's stop did not succeed: {resp[1][:500]!r}")
+                        doc = json.loads(resp[1])
+                        self.assertIsInstance(doc, dict)
+                        self.assertFalse({"exc", "exc_type", "exception"} & set(doc), f"{label}: {resp[1][:500]!r}")
+                        after = self.http("GET", self.job_path(job_id), owner["site"], sid=sid_owner)
+                        self.assertEqual(after[0], 200, f"{label}: owner's job no longer loads after stop")
                     else:
                         resp = self.by_id(route, owner["site"], sid_owner)
                         self.assertEqual(resp[0], 200, f"{label}: owner could not read its own job")
@@ -1021,7 +1059,9 @@ class PrefixTwinJobLeak(LiveBench):
 
     def test_prefix_twin_list_and_count_on_every_route_both_ways(self):
         """Round 2 (ADR-0099 3.3): the v1 and v2 lists and client.get_list show the caller's own failed job and
-        never the twin's; every count route equals the exact v1 list while the twin's failed job exists."""
+        never the twin's; every count route equals the exact v1 list while the twin's failed job exists.
+        Round 3: reportview.get and reportview.get_list too. Precondition (not vacuous): T's ids start with A's."""
+        self.assertTrue(self.T["site"].startswith(self.A["site"]))
         filters = [["RQ Job", "queue", "=", "short"], ["RQ Job", "status", "=", "failed"]]
         for actor, sid_actor, mark_actor, other, sid_other, mark_other in (
             (self.A, self.sid_a, self.mark_a, self.T, self.sid_t, self.mark_t),
@@ -1030,11 +1070,11 @@ class PrefixTwinJobLeak(LiveBench):
             own = self.plant_failed_job(actor, sid_actor, mark_actor)
             foreign = self.plant_failed_job(other, sid_other, mark_other)
             self.assertIn(foreign, self.failed_ids(other, sid_other))  # the twin's job exists (control)
-            for label, path in sec021_list_routes(filters):
+            for label, path in sec021_list_routes(filters) + sec021_more_list_routes(filters):
                 with self.subTest(actor=actor["site"], route=label):
                     status, body, _ = self.http("GET", path, actor["site"], sid=sid_actor)
                     self.assertEqual(status, 200, f"{label} must answer, or the check is vacuous")
-                    rows = response_payload(body)
+                    rows = list_rows(response_payload(body))
                     self.assertLess(len(rows), RQ_PAGE, f"{label}: page is full, leak check inconclusive")
                     names = {row["name"] for row in rows}
                     self.assertIn(own, names, f"{label}: positive control, own failed job not listed")

@@ -22,6 +22,8 @@ from change_engine.tests.live_sec_004_bench_attacks import (
     sec021_by_id_routes,
     sec021_count_routes,
     sec021_list_routes,
+    sec021_more_by_id_routes,
+    sec021_more_list_routes,
 )
 from change_engine.tests.test_ce_sec_005_real_bench import RealBenchTestCase
 
@@ -368,7 +370,8 @@ class TestCeSec005LiveHttp(RealBenchTestCase):
         """SEC-021 guard-on: every route that lists, reads, counts or deletes background jobs answers the
         guard's blanket 404, with or without the gateway credential, even for a System Manager token.
         Round 2 (ADR-0099 3.3): the raw-bench (guard-off) tables in live_sec_004_bench_attacks.py are sent
-        here too, so every guard-off route has its guard-on pair."""
+        here too, so every guard-off route has its guard-on pair.
+        Round 3: the sibling tables (v2 copy, reportview.get and get_list) are sent here too."""
         job_id = f"{self._site}::sec021-{self._run_tag}"
         job = urllib.parse.quote(job_id, safe="")
         failed = [["RQ Job", "queue", "=", "short"], ["RQ Job", "status", "=", "failed"]]
@@ -397,6 +400,9 @@ class TestCeSec005LiveHttp(RealBenchTestCase):
             *(("POST", path, form) for path, form in SEC021_CLEANUP_REFUSED + SEC021_CLEANUP_SUPPORTED),
             *((verb, path, form) for _, verb, path, form in sec021_by_id_routes(job_id)),
             *(("GET", path, None) for _, path in sec021_list_routes(failed) + sec021_count_routes(failed)),
+            # Round 3: the sibling tables (v2 copy by id; reportview.get and get_list as GET).
+            *((verb, path, form) for _, verb, path, form in sec021_more_by_id_routes(job_id)),
+            *(("GET", path, None) for _, path in sec021_more_list_routes(failed)),
         ]
         # Positive control: the same credential reaches an allowlisted route through the guard.
         status, body = self._rpc(METHOD + "get_runtime_policies", self._admin())

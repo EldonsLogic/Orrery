@@ -130,3 +130,46 @@ def test_canary_values_never_reach_the_model():
 def test_canary_egypt_run_makes_no_model_call():
     model, res = _run("EG")
     assert model.requests == [] and res.status == "failed"
+
+
+def test_report_rows_drop_salary_identity_and_bank_keys_and_columns():
+    out = filter_result({"name": "report.run", "entity": None}, ("owner",), {
+        "columns": ["employee_name", "basic_salary", {"id": "iqama_number"}, "department"],
+        "rows": [{"employee_name": "Sara", "basic_salary": 18500, "iqama_number": "2345678901",
+                  "bank_account_no": "x", "department": "Sales"}]})
+    assert out == {"columns": ["employee_name", "department"], "rows": [{"employee_name": "Sara",
+                                                                        "department": "Sales"}]}
+
+
+def test_approval_rows_drop_nested_salary_fields():
+    out = filter_result({"name": "approval.list_mine"}, ("hr",),
+                        {"rows": [{"id": "ap_1", "record": {"employee": "Sara", "gross_pay": 20000, "passport": "P1"}}]})
+    assert out == {"rows": [{"id": "ap_1", "record": {"employee": "Sara"}}]}
+
+
+@pytest.mark.parametrize("bad", [{"a": object()}, {"a": {1: "x"}}])
+def test_entityless_non_json_or_odd_keys(bad):
+    out = filter_result({"name": "report.run"}, ("owner",), bad)
+    assert out == WITHHELD or out == {"a": {}}
+
+
+def test_entityless_too_deep_is_withheld():
+    deep = v = {}
+    for _ in range(12):
+        v["n"] = {}
+        v = v["n"]
+    assert filter_result({"name": "report.run"}, ("owner",), deep) == WITHHELD
+
+
+def test_identifier_at_truncation_boundary_is_masked_before_truncation():
+    from runtime import Limits as L
+    model = Script(_reply("", [("employee.get", {"id": "EMP-7"})]), _reply("done"))
+
+    class Long:
+        def call(self, req):
+            return ToolResponse("ok", {"id": "EMP-7", "employee_name": "x" * 40 + " 2345678901"}, audit_id="a")
+    loop = AgentLoop(model=PrivacyModelPort(model, "SA"), tools=Long(),
+                     allow=resolve_allowlist([EMPLOYEE_GET], ("hr",)), limits=L(max_result_chars=60),
+                     clock=TickClock(), ids=SequentialIds(), traces=MemoryTraceStore())
+    loop.run(caller=Caller("t_acme", "u_1", ("hr",), "s1"), run_id="r", user_text="hi", instructions="SYS")
+    assert "23456" not in repr(model.requests)

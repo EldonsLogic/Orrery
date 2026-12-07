@@ -72,14 +72,40 @@ def _keep(value, schema, hidden: frozenset, depth: int):
     return value if isinstance(value, (str, int, float, bool)) else None
 
 
+def _keys_only(value, depth: int):
+    """For tools with no entity (`report.run`, `approval.list_mine`, `metric.query`): free-form rows, so every key
+    whose name is a salary, identity or bank field is dropped at any depth, and so is that name in a `columns` list."""
+    if depth > MAX_DEPTH:
+        raise ValueError("too deep")
+    if isinstance(value, dict):
+        out = {}
+        for k, v in value.items():
+            if not isinstance(k, str) or field_class(k) in P.EXCLUDED_BY_DEFAULT:
+                continue
+            if k == "columns" and isinstance(v, list):
+                v = [c for c in v if not (isinstance(c, str) and field_class(c) in P.EXCLUDED_BY_DEFAULT)
+                     and not (isinstance(c, dict) and field_class(c.get("id") or c.get("name") or "")
+                              in P.EXCLUDED_BY_DEFAULT)]
+            out[k] = _keys_only(v, depth + 1)
+        return out
+    if isinstance(value, list):
+        return [_keys_only(v, depth + 1) for v in value]
+    if value is None or isinstance(value, (str, int, float, bool)):
+        return value
+    raise ValueError("not JSON")
+
+
 def filter_result(tool_def, role_ids, result):
-    """The part of a tool result this caller's AI context or search may hold. Tools with no entity (platform tools
-    such as `metric.query` or `approval.decide`) are passed through; their text is still masked before a model call."""
+    """The part of a tool result this caller's AI context or search may hold. Tools with no entity get the key-only
+    filter; their text is still masked before a model call. Anything malformed is withheld."""
     if not isinstance(tool_def, dict):
         return dict(WITHHELD)
     entity = tool_def.get("entity")
     if entity is None:
-        return result
+        try:
+            return _keys_only(result, 0)
+        except (ValueError, RecursionError):
+            return dict(WITHHELD)
     hidden = _hidden(tool_def, role_ids)
     if not isinstance(entity, str) or entity_class(entity) is not None or hidden is None:
         return dict(WITHHELD)

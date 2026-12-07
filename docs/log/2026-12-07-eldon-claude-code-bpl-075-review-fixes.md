@@ -9,7 +9,7 @@ Plan IDs: BPL-075
 Applies the changes Eldon requested in the line-by-line review of PR #588 (items 5, 8, 11, 12): the gap kinds and rigid kinds move to the data contract `contracts/gap-analysis-kinds.json` (ADR-0101), read with `json.loads` by both services; the by-path loader and the lazy package import are gone; the one-source guard scans all production code in discovery and the component request pipeline.
 
 ## Delegated tasks
-- Read-only advisor review of the diff before done. Result and fixes: see the PR reply on #588.
+- Read-only advisor review of the diff before done. Verdict ready, no blocking defect. Hardening applied: both readers refuse a repeated JSON key (a second `rigid` would win silently) and any kind outside `[a-z_]+` (`"VAT"`, `"vat "`); the guard also catches `case "vat":`. Left as accepted heuristics: a compare on a variable not named `kind`, a one-element literal on a name not ending in `KINDS`.
 
 ## Files touched
 - contracts/gap-analysis-kinds.json (new, 0.1.0): `kinds` (report order) and `rigid`; contracts/README.md lists it.
@@ -27,7 +27,7 @@ Applies the changes Eldon requested in the line-by-line review of PR #588 (items
 
 ## Security review (ADR-0101)
 - Kind sets unchanged (same ten kinds, same four rigid), so no pricing, drafting or production-block behaviour changes.
-- Fail closed: both readers raise ImportError on a missing file, bad JSON, a non-list, an empty list, a non-string or empty kind, a repeat, or `rigid` not a subset; the service does not start with an empty or partial set. Checks are explicit `raise`, not `assert`, so they hold under `-O`.
+- Fail closed: both readers raise ImportError on a missing file, bad JSON, a repeated JSON key, a non-list, an empty list, a kind that is not `[a-z_]+`, a repeat, or `rigid` not a subset; the service does not start with an empty or partial set. Checks are explicit `raise`, not `assert`, so they hold under `-O`.
 - No code execution across services: the pipeline reads JSON only, so #523's engine-import guard has nothing to flag and needs no exemption (checked against its branch).
 - The file is repo-owned, not tenant input; a change to `contracts/` runs every test suite in CI.
 

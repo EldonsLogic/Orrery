@@ -36,17 +36,28 @@ SCHEMA_VERSION = "1"
 GAP_KINDS_CONTRACT = Path(__file__).resolve().parents[3] / "contracts" / "gap-analysis-kinds.json"
 
 
+_GAP_KIND = re.compile(r"[a-z_]+")
+
+
+def _gap_no_repeated_keys(pairs):
+    """json.loads keeps the last of two equal keys; the contract refuses them (a second `rigid` must not win)."""
+    keys = [k for k, _ in pairs]
+    if len(set(keys)) != len(keys):
+        raise ValueError("repeated key")
+    return dict(pairs)
+
+
 def _load_gap_kinds(path: Path = GAP_KINDS_CONTRACT) -> tuple[frozenset[str], frozenset[str]]:
     """The gap-analysis kinds (BPL-075, ADR-0101), read as data from the contract file so this service runs no discovery
     code. A missing, broken or inconsistent file fails at import (also under -O), never with an empty set."""
     try:
-        doc = json.loads(path.read_text(encoding="utf-8"))
+        doc = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=_gap_no_repeated_keys)
         kinds, rigid = doc["kinds"], doc["rigid"]
     except (OSError, ValueError, TypeError, KeyError) as exc:
         raise ImportError(f"gap kinds contract unreadable: {path}: {exc}") from None
     for name, items in (("kinds", kinds), ("rigid", rigid)):
-        if not isinstance(items, list) or not items or not all(isinstance(k, str) and k for k in items):
-            raise ImportError(f"gap kinds contract: {name} must be a non-empty list of non-empty strings")
+        if not isinstance(items, list) or not items or not all(isinstance(k, str) and _GAP_KIND.fullmatch(k) for k in items):
+            raise ImportError(f"gap kinds contract: {name} must be a non-empty list of non-empty strings in [a-z_]")
         if len(set(items)) != len(items):
             raise ImportError(f"gap kinds contract: {name} repeats a kind")
     if not set(rigid) <= set(kinds):

@@ -84,6 +84,9 @@ def private_kind_lists(source, strict=False):
                       if isinstance(c, ast.Constant) and isinstance(c.value, str)}
             if consts & RIGID and (strict or _mentions_kind(node)):
                 hits.append((node.lineno, "compare"))
+        if isinstance(node, ast.match_case) and any(isinstance(c, ast.Constant) and c.value in RIGID
+                                                    for c in ast.walk(node.pattern)):
+            hits.append((node.pattern.lineno, "case"))   # match kind: case "vat":
         if isinstance(node, (ast.Assign, ast.AnnAssign)) and node.value is not None:
             targets = node.targets if isinstance(node, ast.Assign) else [node.target]
             names = [t.id for tg in targets for t in ast.walk(tg)
@@ -114,6 +117,7 @@ def test_the_scan_reaches_every_consumer_and_new_code():
     'hint = "rigid" if r["kind"] == "compliance" else "configurable"',
     'if kind in ("wps",): pass',
     'MY_KINDS = ["vat"]',
+    'match kind:\n    case "vat":\n        pass',
 ])
 def test_the_guard_catches_a_private_list(source):
     assert private_kind_lists(source)
@@ -160,6 +164,9 @@ BAD = [
     ('{"kinds": ["a", 1], "rigid": ["a"]}', "non-empty"),
     ('{"kinds": "ab", "rigid": ["a"]}', "non-empty"),
     ('[]', "unreadable"),
+    ('{"kinds": ["vat", "a"], "rigid": ["vat"], "rigid": ["a"]}', "unreadable"),   # a repeated key must not win
+    ('{"kinds": ["vat ", "VAT"], "rigid": ["VAT"]}', "a-z_"),
+    ('{"kinds": [""], "rigid": [""]}', "a-z_"),
 ]
 
 

@@ -56,7 +56,23 @@ def test_receivables_as_of():
 def test_permission_checked_from_caller_roles():
     with pytest.raises(MetricError) as e:
         svc().get(CLERK, "sales.revenue", {"period": "2026-11", "currency": "SAR"})
-    assert e.value.code == "MET-002"
+    assert e.value.code == "MET-001"  # OPR-038: unreadable looks like unknown
+
+
+@pytest.mark.parametrize("principal,mid,params", [
+    (OWNER, "nope.x", {"period": "2026-11", "currency": "SAR"}),            # unknown
+    (OWNER, None, {}),                                                      # not an id
+    (CLERK, "sales.revenue", {"period": "2026-11", "currency": "SAR"}),     # unreadable, good params
+    (CLERK, "sales.revenue", {"period": "2026-13", "x": 1}),                # unreadable, bad params
+    (OWNER, "nope.x", {"period": "2026-13", "x": 1}),                       # unknown, bad params
+])
+def test_get_unknown_and_unreadable_refuse_alike(principal, mid, params):
+    """OPR-038: no oracle on metric ids; the same code, no event read, whatever the params."""
+    loads = []
+    s = MetricService(default_registry(), lambda t: loads.append(t) or [])
+    with pytest.raises(MetricError) as e:
+        s.get(principal, mid, params)
+    assert (e.value.code, e.value.reason, loads) == ("MET-001", "unknown_metric", [])
 
 
 def test_unknown_metric_and_bad_params():

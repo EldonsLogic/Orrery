@@ -34,12 +34,12 @@ class MetricService:
                 for m in self._reg.values() if m.roles & p.role_ids]
 
     def get(self, principal, metric_id, params=None) -> dict:
+        """Unknown and unreadable both refuse MET-001 before any parameter check (OPR-038), as `definition()`
+        does, so a caller cannot probe which metric ids exist. MET-002 is no longer raised here."""
         p = self._principal(principal)
         m = self._reg.get(metric_id) if isinstance(metric_id, str) else None
-        if m is None:
+        if m is None or not (m.roles & p.role_ids):
             raise MetricError("MET-001")
-        if not (m.roles & p.role_ids):
-            raise MetricError("MET-002")
         params = self._check_params(m, params)
         window = parse_window(m.grain, params)
 

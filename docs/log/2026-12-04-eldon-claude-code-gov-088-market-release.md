@@ -38,11 +38,11 @@ Agreement basis (RULES 48): partner's written agreement on PR #392, 2026-12-03 (
 | CMP-049 | partner | G3, CMP-013 | unchanged | SA release |
 | PLT-010 | partner | G3, PLT-009,CMP-019 | unchanged; Egypt and Qatar routing | gate row |
 | GTM-015 | eldon | G5, CMP-011 | unchanged | AE release |
-| CMP-055 (new) | eldon | - | G0, CMP-001 (Saudi hosting rules, from CMP-019) | SA release |
+| CMP-071 (new) | eldon | - | G0, CMP-001 (Saudi hosting rules, from CMP-019) | SA release |
 | CMP-056 (new) | partner | - | G3, CMP-025,CMP-013 (zakat period, from CMP-025) | SA release |
 | CMP-057 (new) | partner | - | G3, CMP-015 (Saudi and UAE payroll files, from CMP-015) | SA, AE release |
 | CMP-058 (new) | partner | - | G3, CMP-048,CMP-057 (Saudi and UAE payroll module, from CMP-048) | SA, AE release |
-| PLT-055 (new) | partner | - | G3, PLT-010,CMP-055 (Saudi routing rules, from PLT-010) | SA release |
+| PLT-055 (new) | partner | - | G3, PLT-010,CMP-071 (Saudi routing rules, from PLT-010) | SA release |
 | INF-001 | partner | G1, LEG-003,CMP-019 | unchanged; CMP-019 is now the Egypt and Qatar review | gate row |
 
 Exit evidence: G1-2 and G1-5 (GATES.md and the criteria JSON) point the ZATCA sandbox and the ZATCA vendor-certification answer at SA-release-1 and SA-release-2; G3-4 already reads per sold market and is unchanged.

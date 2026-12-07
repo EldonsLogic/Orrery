@@ -82,10 +82,10 @@ def test_market_release_rows_skip_a_gate_only_when_their_market_is_excluded():
 
 
 def test_a_gate_row_may_not_depend_on_a_market_release_row():
-    r = [{"ID": "INF-001", "Status": "done", "Gate": "G1", "Item": "x", "Depends": "CMP-055"},
-         {"ID": "CMP-055", "Status": "todo", "Gate": "G0", "Item": "y; Market release: SA.", "Depends": "-"}]
+    r = [{"ID": "INF-001", "Status": "done", "Gate": "G1", "Item": "x", "Depends": "CMP-071"},
+         {"ID": "CMP-071", "Status": "todo", "Gate": "G0", "Item": "y; Market release: SA.", "Depends": "-"}]
     out = p.plan_rows_problems(r, [], gate="G1", excluded={"SA": "ADR-0076"})
-    assert any("depends on market-release row CMP-055" in o for o in out)
+    assert any("depends on market-release row CMP-071" in o for o in out)
 
 
 def test_a_market_release_phase_needs_every_row_tagged_with_it():
@@ -198,7 +198,7 @@ def test_an_unreadable_adr_or_criteria_file_is_refused_not_a_crash(tmp_path):
 
 TAGGED_ROWS = {
     "SA": {"LEG-007", "LEG-011", "CMP-004", "CMP-007", "CMP-008", "CMP-010", "CMP-013", "CMP-016", "CMP-018",
-           "CMP-049", "CMP-055", "CMP-056", "CMP-057", "CMP-058", "PLT-055"},
+           "CMP-049", "CMP-071", "CMP-056", "CMP-057", "CMP-058", "PLT-055"},
     "AE": {"CMP-011", "CMP-012", "CMP-014", "CMP-060", "CMP-061"},
 }
 

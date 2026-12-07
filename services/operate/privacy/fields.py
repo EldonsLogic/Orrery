@@ -102,8 +102,9 @@ def _keys_only(value, depth: int):
                 raise ValueError("rows that are not objects")
             if k == "columns" and isinstance(v, list):
                 v = [c for c in v if not (isinstance(c, str) and field_class(c) in P.KEYS_ONLY_EXCLUDED)
-                     and not (isinstance(c, dict) and field_class(c.get("id") or c.get("name") or "")
-                              in P.KEYS_ONLY_EXCLUDED)]
+                     and not (isinstance(c, dict) and any(field_class(c.get(n)) in P.KEYS_ONLY_EXCLUDED
+                                                          for n in ("id", "name", "fieldname", "label")
+                                                          if isinstance(c.get(n), str)))]
             out[k] = _keys_only(v, depth + 1)
         return out
     if isinstance(value, list):

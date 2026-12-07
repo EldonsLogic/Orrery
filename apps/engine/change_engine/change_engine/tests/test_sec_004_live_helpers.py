@@ -370,5 +370,97 @@ class OverrideBypassTests(unittest.TestCase):
         self.assertTrue(self.check("/", method=self.KEY, overrides={self.KEY: [self.OURS]}))  # list form, as get_hooks returns
 
 
+class JobOverrideBypassTests(unittest.TestCase):
+    """Round 5 (Eldon item 27): a background job resolves its function by name with no override, so a job whose
+    method, Scheduled Job Type `job_type` or `frappe.enqueue` `function` names the upstream cleanup, an alias of it
+    or the exact upstream path is refused; only the replacement and unrelated jobs pass."""
+
+    KEY, OURS, ALIASES = OverrideBypassTests.KEY, OverrideBypassTests.OURS, OverrideBypassTests.ALIASES
+    RUN_SCHEDULED = "frappe.core.doctype.scheduled_job_type.scheduled_job_type.run_scheduled_job"
+    CALL_WHITELISTED = "frappe.utils.safe_exec.call_whitelisted_function"
+
+    def check(self, method, kwargs=None):
+        return scope.job_bypasses_override(method, kwargs, {self.KEY: self.OURS})
+
+    def test_upstream_cleanup_and_aliases_are_refused_by_method_and_by_kwarg(self):
+        for name in (self.KEY, *self.ALIASES, f" {self.KEY} "):
+            with self.subTest(name=name):
+                self.assertTrue(self.check(name, {}))
+                self.assertTrue(self.check(self.RUN_SCHEDULED, {"job_type": name}))
+                self.assertTrue(self.check(self.CALL_WHITELISTED, {"function": name}))
+
+    def test_replacement_and_unrelated_jobs_pass(self):
+        self.assertFalse(self.check(self.OURS, {}))
+        self.assertFalse(self.check(self.RUN_SCHEDULED, {"job_type": self.OURS}))
+        self.assertFalse(self.check(self.CALL_WHITELISTED, {"function": self.OURS}))
+        self.assertFalse(self.check(self.RUN_SCHEDULED, {"job_type": "change_engine.adapter.record_events.publish_pending"}))
+        self.assertFalse(self.check("frappe.ping", {"queue": "short"}))
+
+    def test_odd_values_never_raise_and_never_refuse(self):
+        for method, kwargs in ((None, None), (["x"], {"job_type": 3}), (self.RUN_SCHEDULED, "not a dict"),
+                               (b"x", {"function": {"m": self.KEY}})):
+            with self.subTest(method=method, kwargs=kwargs):
+                self.assertFalse(self.check(method, kwargs))
+
+
+class LogValueTests(unittest.TestCase):
+    """Round 5 (Eldon New 2): the bypass hooks log caller-supplied values before auth, each cut to 200 characters."""
+
+    def test_every_value_is_cut_to_200_characters(self):
+        for value in ("x" * 5000, ["y" * 5000], {"m": "z" * 5000}, b"b" * 5000):
+            with self.subTest(kind=type(value).__name__):
+                self.assertEqual(scope.log_value(value), repr(value)[:200])
+        self.assertEqual(len(scope.log_value("x" * 5000)), 200)
+
+    def test_short_values_are_whole_and_bad_values_do_not_raise(self):
+        self.assertEqual(scope.log_value("frappe.client.get_list"), "'frappe.client.get_list'")
+        self.assertEqual(scope.log_value(None), "None")
+
+        class Unprintable:
+            def __repr__(self):
+                raise RuntimeError("no repr")
+
+        self.assertEqual(scope.log_value(Unprintable()), "<unprintable>")
+
+
+class JobAndScheduledJobHookTests(unittest.TestCase):
+    """Round 5: the job and Scheduled Job Type refusals are registered, and every refusal logs through `log_value`."""
+
+    def setUp(self):
+        self.tree = ast.parse((ENGINE_PKG / "rq_job_controller.py").read_text(encoding="utf-8"))
+        self.fns = {n.name: n for n in self.tree.body if isinstance(n, ast.FunctionDef)}
+
+    def test_hooks_register_the_job_and_scheduled_job_type_refusals(self):
+        tree = ast.parse((ENGINE_PKG / "hooks.py").read_text(encoding="utf-8"))
+        values = {n.targets[0].id: n.value for n in tree.body
+                  if isinstance(n, ast.Assign) and len(n.targets) == 1 and isinstance(n.targets[0], ast.Name)}
+        self.assertEqual(ast.literal_eval(values["before_job"]), ["change_engine.rq_job_controller.refuse_override_bypass_job"])
+        # doc_events holds a comprehension, so read its literal entries one by one.
+        entries = {ast.literal_eval(k): v for k, v in zip(values["doc_events"].keys, values["doc_events"].values) if k}
+        self.assertEqual(ast.literal_eval(entries["Scheduled Job Type"]),
+                         {"validate": "change_engine.rq_job_controller.refuse_overridden_scheduled_job"})
+
+    def test_refusal_shapes(self):
+        def raises(name):
+            return [ast.unparse(n.exc) for n in ast.walk(self.fns[name]) if isinstance(n, ast.Raise)]
+
+        plain_404 = "NotFound(response=Response('Not Found', status=404, mimetype='text/plain'))"
+        self.assertEqual(raises("refuse_overridden_scheduled_job"), [plain_404])  # may be an HTTP answer (ADR-0016)
+        self.assertEqual(raises("refuse_override_bypass_job"), ["frappe.PermissionError"])  # a job, never HTTP
+        for name in ("refuse_override_bypass_job", "refuse_overridden_scheduled_job"):
+            with self.subTest(name=name):
+                self.assertIn("bypasses_override", ast.unparse(self.fns[name]))
+
+    def test_refusals_log_only_bounded_values(self):
+        for name in ("refuse_override_bypass", "refuse_override_bypass_job", "refuse_overridden_scheduled_job"):
+            with self.subTest(name=name):
+                calls = {ast.unparse(n.func) for n in ast.walk(self.fns[name]) if isinstance(n, ast.Call)}
+                self.assertIn("_log_refusal", calls)
+                self.assertFalse({c for c in calls if "logger" in c}, "log only through _log_refusal")
+        log = ast.unparse(self.fns["_log_refusal"])
+        self.assertIn("log_value(value)", log)
+        self.assertIn("warning('refused %s: %s', what, detail)", log)
+
+
 if __name__ == "__main__":
     unittest.main()

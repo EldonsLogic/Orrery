@@ -20,7 +20,7 @@ from rq.job import Job
 from werkzeug.exceptions import NotFound
 from werkzeug.wrappers import Response
 
-from change_engine.rq_job_scope import bypasses_override, site_job_ids
+from change_engine.rq_job_scope import bypasses_override, job_bypasses_override, log_value, site_job_ids
 
 UPSTREAM_REMOVE_FAILED_JOBS = "frappe.core.doctype.rq_job.rq_job.remove_failed_jobs"
 
@@ -96,10 +96,46 @@ def refuse_override_bypass():
     form = frappe.local.form_dict or {}
     path = getattr(getattr(frappe.local, "request", None), "path", "")
     if bypasses_override(path, form.get("cmd"), form.get("method"), override_whitelisted_methods):
-        try:
-            frappe.logger("rq_job_scope").warning(
-                "refused override bypass: path=%r cmd=%r method=%r", path, form.get("cmd"), form.get("method")
-            )
-        except Exception:
-            pass
+        # This runs before auth: every logged value is caller-supplied, so each is cut to 200 characters.
+        _log_refusal("override bypass", path=path, cmd=form.get("cmd"), method=form.get("method"))
         raise NotFound(response=Response("Not Found", status=404, mimetype="text/plain"))
+
+
+def refuse_override_bypass_job(method=None, kwargs=None, **_ignored):
+    """before_job: refuse a background job that would run an overridden upstream function without its override.
+
+    The worker and a Scheduled Job Type's forced or scheduled run resolve the function by name with no override
+    (SEC-021 round 5), so a job naming the upstream cleanup, or an alias of it, would bypass `remove_failed_jobs`
+    above. The job fails before it runs; it is not an HTTP response, so no ADR-0016 shaping is needed.
+    """
+    from change_engine.hooks import override_whitelisted_methods
+
+    if job_bypasses_override(method, kwargs, override_whitelisted_methods):
+        job_kwargs = kwargs if isinstance(kwargs, dict) else {}
+        _log_refusal("job", method=method, job_type=job_kwargs.get("job_type"), function=job_kwargs.get("function"))
+        raise frappe.PermissionError
+
+
+def refuse_overridden_scheduled_job(doc, method=None):
+    """Scheduled Job Type validate: refuse a row whose method names an overridden upstream function.
+
+    Its method runs with no override (upstream scheduled_job_type.py execute), on a schedule or through the
+    whitelisted `execute_event`, and keeps running after the row is saved. With the ERP-020 guard off this
+    refusal can be the HTTP answer to an insert or a save, so it is the route guard's fixed plain 404
+    (ADR-0016) and nothing is committed. Rows saved before this check are refused by the before_job hook
+    above when they run.
+    """
+    from change_engine.hooks import override_whitelisted_methods
+
+    if bypasses_override(None, None, doc.get("method"), override_whitelisted_methods):
+        _log_refusal("scheduled job type", method=doc.get("method"))
+        raise NotFound(response=Response("Not Found", status=404, mimetype="text/plain"))
+
+
+def _log_refusal(what, **values):
+    # Logging must never turn a refusal into a different answer, so a logging failure is ignored.
+    try:
+        detail = " ".join(f"{key}={log_value(value)}" for key, value in values.items())
+        frappe.logger("rq_job_scope").warning("refused %s: %s", what, detail)
+    except Exception:
+        pass

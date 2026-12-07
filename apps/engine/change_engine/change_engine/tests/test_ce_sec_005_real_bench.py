@@ -1104,6 +1104,146 @@ class TestSec021RqJobSiteScope(RealBenchTestCase):
                 self.assertTrue(Job.exists(self.ids[key], connection=self.conn), f"{key} job was deleted")
                 self.assertIn(self.ids[key], self.registry.get_job_ids())
 
+    # ---------------------------------------------------------------- round 5 (Eldon items 27 and New 2)
+    ALIASES = (
+        "frappe.tests.test_background_jobs.remove_failed_jobs",
+        "frappe.core.doctype.rq_job.test_rq_job.remove_failed_jobs",
+    )
+    OURS = "change_engine.rq_job_controller.remove_failed_jobs"
+    RUN_SCHEDULED = "frappe.core.doctype.scheduled_job_type.scheduled_job_type.run_scheduled_job"
+    CALL_WHITELISTED = "frappe.utils.safe_exec.call_whitelisted_function"
+
+    def _assert_jobs_kept(self, keys) -> None:
+        from rq.job import Job
+
+        for key in keys:
+            self.assertTrue(Job.exists(self.ids[key], connection=self.conn), f"{key} failed job was deleted")
+            self.assertIn(self.ids[key], self.registry.get_job_ids())
+
+    def _run_as_worker(self, queue_args: dict):
+        """Run one job as the worker does (upstream background_jobs.execute_job, before_job hooks first), in-process."""
+        from frappe.utils.background_jobs import execute_job
+
+        saved = getattr(frappe.local, "job", None)
+        try:
+            return execute_job(**{**queue_args, "is_async": False})
+        finally:
+            frappe.local.job = saved
+
+    def _job_args(self, method: str, **kwargs) -> dict:
+        return dict(site=self._site, method=method, event=None, job_name=method, kwargs=kwargs, user="Administrator")
+
+    def test_jobs_naming_the_upstream_cleanup_are_refused_before_they_run(self) -> None:
+        """Item 27: a job whose method, Scheduled Job Type `job_type` or `frappe.enqueue` `function` names the upstream
+        cleanup or an alias is refused by the before_job hook, so no planted job is deleted, the caller's own included.
+        The replacement run through the same worker path is the positive control: it deletes only this site's job."""
+        self.assertIn("change_engine.rq_job_controller.refuse_override_bypass_job", frappe.get_hooks("before_job"))
+        cases = [(name, {}) for name in (self.UPSTREAM_CLEANUP, *self.ALIASES)]
+        cases += [(self.RUN_SCHEDULED, {"job_type": name}) for name in (self.UPSTREAM_CLEANUP, *self.ALIASES)]
+        cases += [(self.CALL_WHITELISTED, {"function": name}) for name in self.ALIASES]
+        for method, kwargs in cases:
+            with self.subTest(method=method, kwargs=kwargs):
+                with self.assertRaises(frappe.PermissionError):
+                    self._run_as_worker(self._job_args(method, **kwargs))
+                self._assert_jobs_kept(self.ids)
+        self._run_as_worker(self._job_args(self.OURS))  # positive control
+        from rq.job import Job
+
+        self.assertFalse(Job.exists(self.ids["own"], connection=self.conn), "the replacement did not run as a job")
+        self._assert_jobs_kept(("digit_twin", "dot_twin", "no_separator"))
+
+    def _drop_scheduled_rows(self, *methods: str) -> None:
+        from frappe.utils.background_jobs import get_job
+
+        for method in methods:
+            for name in frappe.get_all("Scheduled Job Type", filters={"method": method}, pluck="name"):
+                frappe.delete_doc("Scheduled Job Type", name, force=True, ignore_permissions=True)
+            job = get_job(f"scheduled_job::{method}")
+            if job:
+                job.delete()
+        frappe.db.commit()
+
+    def test_scheduled_job_type_naming_the_upstream_cleanup_is_refused_on_save(self) -> None:
+        """Item 27: the Scheduled Job Type validate hook refuses the upstream cleanup and its aliases, on insert and on a
+        later edit, with the route guard's plain 404 (ADR-0016); the replacement is accepted (positive control)."""
+        from werkzeug.exceptions import NotFound
+
+        self._drop_scheduled_rows(self.UPSTREAM_CLEANUP, *self.ALIASES, self.OURS)
+        try:
+            for method in (self.UPSTREAM_CLEANUP, *self.ALIASES, f" {self.UPSTREAM_CLEANUP} "):
+                with self.subTest(insert=method):
+                    doc = frappe.get_doc({"doctype": "Scheduled Job Type", "method": method, "frequency": "Daily"})
+                    with self.assertRaises(NotFound) as caught:
+                        doc.insert()
+                    resp = caught.exception.get_response()
+                    self.assertEqual((resp.status_code, resp.get_data(), resp.mimetype), (404, b"Not Found", "text/plain"))
+                    self.assertFalse(frappe.db.exists("Scheduled Job Type", {"method": method}))
+            ours = frappe.get_doc({"doctype": "Scheduled Job Type", "method": self.OURS, "frequency": "Daily"}).insert()
+            self.assertTrue(frappe.db.exists("Scheduled Job Type", ours.name))  # positive control
+            ours.method = self.UPSTREAM_CLEANUP
+            with self.assertRaises(NotFound):
+                ours.save()
+        finally:
+            frappe.db.rollback()
+            self._drop_scheduled_rows(self.UPSTREAM_CLEANUP, *self.ALIASES, self.OURS)
+
+    def test_forced_run_of_a_saved_upstream_row_spares_the_twins(self) -> None:
+        """Item 27: a Scheduled Job Type row saved before the validate hook existed (inserted here past validate) is
+        forced through the whitelisted `execute_event`; the queued job, run as the worker runs it, is refused and every
+        planted failed job survives. The same forced run of a replacement row deletes only this site's job."""
+        import json as _json
+
+        from frappe.core.doctype.scheduled_job_type.scheduled_job_type import execute_event
+        from frappe.utils.background_jobs import get_job
+        from rq.job import Job
+
+        self._drop_scheduled_rows(self.UPSTREAM_CLEANUP, self.OURS)
+        try:
+            row = frappe.get_doc({"doctype": "Scheduled Job Type", "method": self.UPSTREAM_CLEANUP, "frequency": "Daily"})
+            row.db_insert()  # past validate, as a row saved before this fix
+            frappe.db.commit()
+            self.assertTrue(frappe.db.exists("Scheduled Job Type", row.name))
+            execute_event(_json.dumps({"name": row.name}))
+            job = get_job(f"scheduled_job::{self.UPSTREAM_CLEANUP}")
+            self.assertIsNotNone(job, "the forced run did not queue a job")
+            with self.assertRaises(frappe.PermissionError):
+                self._run_as_worker(job.kwargs)
+            self._assert_jobs_kept(self.ids)
+
+            ours = frappe.get_doc({"doctype": "Scheduled Job Type", "method": self.OURS, "frequency": "Daily"}).insert()
+            frappe.db.commit()
+            execute_event(_json.dumps({"name": ours.name}))
+            job = get_job(f"scheduled_job::{self.OURS}")
+            self.assertIsNotNone(job, "the forced run did not queue a job")
+            self._run_as_worker(job.kwargs)  # positive control
+            self.assertFalse(Job.exists(self.ids["own"], connection=self.conn), "the replacement row did not run")
+            self._assert_jobs_kept(("digit_twin", "dot_twin", "no_separator"))
+        finally:
+            self._drop_scheduled_rows(self.UPSTREAM_CLEANUP, self.OURS)
+
+    def test_bypass_refusal_logs_each_value_cut_to_200_characters(self) -> None:
+        """New 2: the bypass hook runs before auth, so each caller value it logs is cut to 200 characters."""
+        from unittest import mock
+
+        from werkzeug.exceptions import NotFound
+
+        from change_engine.rq_job_controller import refuse_override_bypass
+
+        logged = []
+        sink = mock.Mock()
+        sink.warning.side_effect = lambda msg, *args: logged.append(msg % args)
+        saved = frappe.local.form_dict
+        try:
+            frappe.local.form_dict = frappe._dict(cmd="c" * 5000, method=" " * 5000 + self.UPSTREAM_CLEANUP)
+            with mock.patch.object(frappe, "logger", return_value=sink), self.assertRaises(NotFound):
+                refuse_override_bypass()
+        finally:
+            frappe.local.form_dict = saved
+        self.assertEqual(len(logged), 1)
+        self.assertIn("cmd='" + "c" * 199 + " ", logged[0])
+        self.assertNotIn("c" * 200, logged[0])
+        self.assertLess(len(logged[0]), 700)
+
 
 if __name__ == "__main__":
     unittest.main()

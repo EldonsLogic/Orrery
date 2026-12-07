@@ -63,6 +63,9 @@ override_doctype_class = {"RQ Job": "change_engine.rq_job_controller.SiteScopedR
 override_whitelisted_methods = {
     "frappe.core.doctype.rq_job.rq_job.remove_failed_jobs": "change_engine.rq_job_controller.remove_failed_jobs",
 }
+# SEC-021 round 5: background jobs and Scheduled Job Types resolve a function by name with no override, so a
+# job, or a scheduled row, that names an overridden upstream function is refused before it runs or is saved.
+before_job = ["change_engine.rq_job_controller.refuse_override_bypass_job"]
 
 # Runtime policy enforcement on supported write paths (Desk, REST, background jobs).
 # NOTE: runs for every DocType; the policy store fails closed on database errors.
@@ -86,6 +89,7 @@ doc_events = {
                   for method in _RECORD_HOOK_METHODS}
         for doctype in _RECORD_DOCTYPES
     },
+    "Scheduled Job Type": {"validate": "change_engine.rq_job_controller.refuse_overridden_scheduled_job"},
 }
 
 scheduler_events = {"all": ["change_engine.adapter.record_events.publish_pending"]}

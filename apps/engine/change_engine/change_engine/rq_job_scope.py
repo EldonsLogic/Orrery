@@ -9,10 +9,16 @@ matches nothing. A site name never contains `:` (ADR-0099 2.3), so a malformed c
 
 `bypasses_override` (SEC-021 round 1) spots a request that would reach an overridden upstream
 function by a route that skips the override, such as the upload callback or a re-exported alias.
+`job_bypasses_override` (round 5) applies the same rule to a background job before it runs.
 """
 
 SEPARATOR = "::"
 FORBIDDEN_IN_SITE = ":"
+LOG_LIMIT = 200
+# Job kwargs that name a function the job will resolve: a Scheduled Job Type's method (`job_type`, upstream
+# scheduled_job_type.py run_scheduled_job) and `frappe.enqueue` from a template or script (`function`,
+# upstream safe_exec.py safe_enqueue).
+JOB_NAME_KWARGS = ("job_type", "function")
 
 
 def site_job_ids(job_ids, site):
@@ -49,3 +55,25 @@ def bypasses_override(path, cmd, method, overrides):
         if not (is_rpc and name in overrides):
             return True
     return False
+
+
+def job_bypasses_override(method, kwargs, overrides):
+    """True when a background job would run an overridden upstream function without its override.
+
+    The worker resolves the job's method with no override (upstream background_jobs.py execute_job), and a
+    Scheduled Job Type runs its method the same way (scheduled_job_type.py execute). So the job's method and
+    the names in `JOB_NAME_KWARGS` are checked as non-RPC names: refused when the last part is an overridden
+    function's name, unless the name is the replacement. That also refuses the exact upstream path.
+    """
+    names = [method]
+    if isinstance(kwargs, dict):
+        names += [kwargs.get(key) for key in JOB_NAME_KWARGS]
+    return any(bypasses_override(None, None, name, overrides) for name in names)
+
+
+def log_value(value, limit=LOG_LIMIT):
+    """`repr(value)` cut to `limit` characters, for logging a caller-supplied value (never raises)."""
+    try:
+        return repr(value[: limit + 1] if isinstance(value, str) else value)[:limit]
+    except Exception:
+        return "<unprintable>"

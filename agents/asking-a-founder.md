@@ -22,15 +22,22 @@ How any agent puts a decision to a founder, so the answer takes seconds and the 
    - Option 1 is your recommendation, marked `(Recommended)`, so it is the one-click default.
    - Each option states the exact outcome if chosen.
    - An option that asks for a code change names the change in one sentence.
-4. **Show the code.** At most 12 changed lines, middle truncated with `...`. If the question tool has a preview field, put the lines and the permalink there. If it does not, print them in the message just before the question.
+4. **Show the code.** At most 12 changed lines per question. A longer logic hunk is never truncated: split it into several questions or items, each with its own `path:start-end` and permalink, so every changed line is shown. Only non-logic lines (formatting, comments, docs) may be shortened with `...` in the middle, with the permalink to the full hunk. If the question tool has a preview field, put the lines and the permalink there. If it does not, print them in the message just before the question.
 5. **Cite the rule** that shapes the recommendation (RULES n, ADR-n, AGENTS.md section).
 
 ## Which option to recommend
-Rank in this order and never recommend a shortcut that trades away a higher item:
-1. **Security.** Fail closed, no caller-supplied roles or tenants, strict tenancy isolation, untrusted input validated (RULES 25, 26, 42).
-2. **Correctness, compliance and longevity.** Deterministic ledger, tax, payroll and audit logic; numbers from code, never guessed; no hidden coupling or migration traps (RULES 21, 30; ADR-0031).
-3. **Scalability.** Safe under load and tenant growth.
-4. **Accessibility and usability.** WCAG 2.2 AA and a clear UX. Arabic and right-to-left are hard requirements from day one (RULES 32), never traded for a shortcut.
+Weigh seven criteria equally; none outranks another. Say in one line which criteria each option helps or hurts.
+- **Security.** Fail closed, no caller-supplied roles or tenants, strict tenancy isolation, untrusted input validated (RULES 25, 26, 42).
+- **Correctness.** Deterministic ledger, tax, payroll and audit logic; numbers from code, never guessed; compliance met; no hidden coupling or migration traps (RULES 21, 30; ADR-0031).
+- **Scalability.** Safe under load and tenant growth.
+- **Accessibility.** WCAG 2.2 AA and a clear UX.
+- **Performance.** Response time and resource use.
+- **Cost.** Money spent to build and run it.
+- **Token use.** Model tokens spent to build, review and run it.
+
+Floor: never recommend a shortcut that weakens security or Arabic and right-to-left (RULES 32: Arabic first and right-to-left from day one). An option that does is never `(Recommended)`.
+
+Decided by the partner on 2026-12-08 (PR #522, accepting Eldon's line-by-line item 2).
 
 ## Example (illustrative; the path is made up)
 `src/ledger/post_entry.py:42-51`, permalink `https://github.com/EldonsLogic/Orrery/blob/<sha>/src/ledger/post_entry.py#L42-L51`

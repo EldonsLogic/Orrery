@@ -7,6 +7,9 @@ describe('help centre search', () => {
     expect(normalizeSearch('أَفعّل الوضعَ الداكن')).toBe('افعل الوضع الداكن');
     expect(matchesQuery('كيف أفعّل الوضع الداكن؟', 'افعل الداكن')).toBe(true);
     expect(matchesQuery('مركز المساعدة', 'مساعده')).toBe(true);
+    // Arabic-Indic digits are kept, not stripped with the vowel marks.
+    expect(normalizeSearch('١٠ موظفين')).toBe('١٠ موظفين');
+    expect(matchesQuery('مركز المساعدة', '١٠')).toBe(false);
   });
 
   it('matches every word, ignores case and markup, and treats an empty query as a match', () => {

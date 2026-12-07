@@ -24,7 +24,7 @@
           },
           {
             "q": "Can I bring data from my current system?",
-            "a": "Yes. Opening balances, customers, suppliers and items can come from spreadsheets or your current system. Before you start, we confirm what can come over for your setup."
+            "a": "Tell us what you use today, such as spreadsheets or another system. Before you start, we confirm what can come over for your setup."
           }
         ]
       },
@@ -34,7 +34,7 @@
         "articles": [
           {
             "q": "How do I switch between Arabic and English?",
-            "a": "Use the language switch in the site header. The page reloads in the other language and keeps your place."
+            "a": "Use the language switch in the site header. The same page opens in the other language."
           },
           {
             "q": "How do I turn on dark mode?",
@@ -88,11 +88,11 @@
           },
           {
             "q": "كيف أبدأ؟",
-            "a": "راسلنا على hello@seshna.com واذكر اسم شركتك وبلدها وعدد موظفيها، وسنرد عليك بالخطوات التالية المناسبة لشركتك."
+            "a": "راسلنا على <bdi>hello@seshna.com</bdi> واذكر اسم شركتك وبلدها وعدد موظفيها، وسنرد عليك بالخطوات التالية المناسبة لشركتك."
           },
           {
             "q": "هل يمكنني نقل بياناتي من نظامي الحالي؟",
-            "a": "نعم. يمكن نقل الأرصدة الافتتاحية والعملاء والموردين والأصناف من جداول البيانات أو من نظامك الحالي. وقبل أن تبدأ نؤكد لك ما يمكن نقله في حالتك."
+            "a": "أخبرنا بما تستخدمه اليوم، مثل جداول البيانات أو نظام آخر. وقبل أن تبدأ نؤكد لك ما يمكن نقله في حالتك."
           }
         ]
       },
@@ -106,7 +106,7 @@
           },
           {
             "q": "كيف أفعّل الوضع الداكن؟",
-            "a": "استخدم زر المظهر في أعلى الموقع. يتبع الموقع إعداد جهازك افتراضيا، ويُحفظ اختيارك على هذا الجهاز."
+            "a": "استخدم زر المظهر في أعلى الموقع. يتبع الموقع إعداد جهازك افتراضيًا، ويُحفظ اختيارك على هذا الجهاز."
           }
         ]
       },
@@ -120,12 +120,12 @@
           },
           {
             "q": "أين أقرأ كيف تُحمى بياناتي؟",
-            "a": "يعرض مركز الثقة كل ضابط أمني وحالته الحالية، وما لا ندّعيه بعد.",
+            "a": "يعرض مركز الثقة كل ضابط من ضوابط الأمان وحالته الحالية، وما لا ندّعيه بعد.",
             "link": "trust"
           },
           {
             "q": "كيف أبلغ عن مشكلة أمنية؟",
-            "a": "راسلنا على hello@seshna.com واكتب «Security» في العنوان، ولا ترفق بيانات عملاء في الرسالة."
+            "a": "راسلنا على <bdi>hello@seshna.com</bdi> واكتب «Security» في العنوان، ولا ترفق بيانات عملاء في الرسالة."
           }
         ]
       }

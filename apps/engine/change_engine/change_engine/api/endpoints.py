@@ -565,6 +565,10 @@ def _decode_schema(blob: Any) -> Dict[str, Any]:
     return schema
 
 
+class _AmbiguousFieldMetadata(Exception):
+    """A field name that is both a Custom Field and a DocField of one type (BPL-048)."""
+
+
 class FrappeDeploymentAdapter:
     """
     ADR-001 Rev 2.3 Deployment Adapter for Frappe Framework (v15 LTS) & MariaDB (10.11 LTS).
@@ -1195,7 +1199,17 @@ class FrappeDeploymentAdapter:
                     "SELECT name, fieldtype FROM `tabCustom Field` WHERE dt = %s AND fieldname = %s",
                     (doctype, fieldname),
                 )
-                has_meta = bool(meta_row)
+                # BPL-048: the fields of a type's own definition (a built-in type, or one this adapter made) are DocField
+                # rows, not Custom Field rows, so both are read, as the execute path does (BPL-044). A failed read raises
+                # and fails the snapshot closed; it is never "absent".
+                docfield_row = self._frappe.db.sql(
+                    "SELECT name FROM `tabDocField` WHERE parent = %s AND fieldname = %s",
+                    (doctype, fieldname),
+                )
+                if meta_row and docfield_row:
+                    # One name held by both is ambiguous: refused, never resolved in favour of either.
+                    raise _AmbiguousFieldMetadata(f"{doctype}.{fieldname} is both a Custom Field and a DocField")
+                has_meta = bool(meta_row) or bool(docfield_row)
 
                 col_row = self._frappe.db.sql(
                     """
@@ -1318,6 +1332,7 @@ class FrappeDeploymentAdapter:
                     revision_hash="rev_error",
                     error_code=(
                         "evidence_unavailable" if isinstance(exc, (DurableEvidenceError, SessionDiscardedError))
+                        else "ambiguous_field_metadata" if isinstance(exc, _AmbiguousFieldMetadata)
                         else "snapshot_unavailable"
                     ),
                 )

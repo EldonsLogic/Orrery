@@ -125,3 +125,8 @@ Tests: "off" is `live_sec_004_bench_attacks.py` (raw bench, guard off, both dire
 - Local raw SEC-004 bench, `TestSec021RqJobSiteScope` run in the engine container: 9 OK. With the three runtime files reset to `e4c1965f`, the 4 new tests fail and the 5 old ones pass.
 - Fixer: Claude Opus 5.5 (effort xhigh). Coordinator: Claude Opus 5.5. Advisor: the harness's advisor tool (model not named to me), called before the approach and before done.
 - Owed: a SEC-004 `workflow_dispatch` on the new head (ADR-0099 3.3).
+
+### Round 5 final runs and a model correction (appended)
+- Local SEC-004 three-site live suite on the final code (raw bench, guard off, `run_isolation_suite.py`): `Ran 32 tests ... OK`.
+- Local real-bench CI runner on the final code (`run_real_bench_ci.py`, guard on): CE-SEC-005 `Ran 26 tests ... OK`, which includes `test_10` with the item 10 rows and the 4 new `TestSec021RqJobSiteScope` tests; ERP-014 7 OK; ERP-015 10 OK; exit 0.
+- Correction to the round-5 "Advisor" line above: the advisor tool runs on Claude Fable (the partner's Claude Code settings name it), so Fable is an author model of round 5 under ADR-0102. Two advisor calls: before the approach and before done.

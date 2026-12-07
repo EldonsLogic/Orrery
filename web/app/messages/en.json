@@ -1467,6 +1467,7 @@
       "approval_spent": "This version was approved once and sent back to draft. It needs a new version before it can be approved again.",
       "tries": "You tried to approve this version too many times. Ask us for help.",
       "quote": "The price is out of date or does not match the plan.",
+      "requote": "This price was issued under an earlier rule. A new price must be issued and approved again.",
       "stale": "The plan changed. It must be saved as a new version first.",
       "held": "The plan is on hold.",
       "integrity": "The saved records failed a safety check.",

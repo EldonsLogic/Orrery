@@ -16,6 +16,7 @@ Revised Proposed ADR-0102 on PR #599 with the partner's ten review points, relay
 - Item 0 picks a required `tier-gate` status check (native review count 0) over a ruleset bypass, because bypasses name actors, not paths (UNVERIFIED, GitHub docs not re-read). Stale-approval dismissal lives in `tier-gate`, stated plainly in the ADR. No GitHub setting changed.
 - Merge-main rule: clean merges keep the approval; hand-resolved hunks need re-review of those hunks only; hunks limited to PLAN.md, INDEX.md and open-questions.md with both sides kept may be confirmed by the automated reviewer.
 - Advisor pass before done: tier-gate accepts a comment or an approval (as item 6), runs its definition from `main`, severity map says what "block" means, "different model family" defined and put to the partner, code-owner review replaced by tier-gate stated in Supersedes, Discovered entries into the current gate still need the other founder's agreement.
+- Coordinator request: item 0 now states protection costs nothing on GitHub Free for this public, user-owned repo (GitHub docs cited, accessed 2026-12-07), and the private-repo fallback (required CI check plus merge routine, auto-merge off).
 - docs/decisions/INDEX.md left unchanged (title unchanged); its ADR-0102 summary still says "automatic row flips", which is now loosely worded.
 
 ## Tokens or cost

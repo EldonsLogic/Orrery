@@ -328,3 +328,14 @@ def test_pin_approvals_passed_to_the_mover_match_the_pin_schema():
     assert all(a == {"kind": "accountant_boundary", "ref": "approval:boundary-01", "scheduleRef": sid} for a in ups)
     assert all(errors("accountantBoundary", a) == [] for a in ups)
     assert all(errors("founderRollback", a) == [] for a in backs)
+
+
+def test_an_auto_hold_records_the_actor_of_the_call_that_hit_it():
+    """CMP-063: a founder's advance that fails a move holds with the founder as actor, not a service actor."""
+    w = World()
+    sid = w.create()["schedule"]["id"]
+    w.mover.fail.add("tenant-c1")
+    w.at(1.5)
+    assert w.advance(sid, actor=staff(FDR))["schedule"]["holdReason"] == "move_failed"
+    hold = [e for e in w.audit.entries.values() if e["action"] == "country_pack.upgrade.hold"]
+    assert hold[-1]["actor"]["kind"] == "staff" and hold[-1]["actor"]["subject"] == FDR

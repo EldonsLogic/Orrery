@@ -13,7 +13,8 @@ Closed WEB-001 as superseded by WEB-038..041 and WEB-045, so WEB-002, WEB-014 an
 - Bilingual: en and ar message namespaces with a parity test (WEB-039, done); product and module pages (WEB-040, done); solution, accountants and country pages (WEB-041, done).
 - Contact path: footer `mailto:` hello@seshna.com (`src/components/site/SiteFooter.tsx`) and a `/contact` page entry (`src/site/pages.ts`). The contact and waitlist form with PDPL consent is WEB-002, which keeps that scope.
 - Legal pages: `/legal` and six sub-pages are in the page map (`src/site/pages.ts`); their content is WEB-042 (doing, counsel needed).
-- Result: no gap without an owning row, so no new row was split off.
+- Gaps found by the #580 review and given to WEB-044's written pre-launch gate (no new row): the `/en/solutions/` and `/ar/solutions/` hub and `/changelog` still render `PagePlaceholder` while WEB-041 is done; the analytics and consent banner, Core Web Vitals CI budgets and regional latency had no owning row.
+- Result: every gap now has an owning row, so no new row was split off.
 
 ## Founder acceptance
 - Cross-lane: none (Web lane, eldon).

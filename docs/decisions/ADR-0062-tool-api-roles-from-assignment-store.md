@@ -1,7 +1,8 @@
 # ADR-0062: Tool API loads the caller's roles from the regional assignment store
 
-Status: Proposed
+Status: Accepted
 Owner: eldon
+Approved by: Eldon (decision, 2026-11-22) and the partner (sayegh9, approving review of PR #276, 2026-12-06); PR #276 merged 2026-12-06.
 Approval: Eldon's decision, 2026-11-22 (relayed by the orchestrator session), with the conditions of the security review folded in below. Proposed until the partner approves and a different model reviews the fence and sync rules; Status and the INDEX row become Accepted in the merge commit. Security review by a different model (Claude Fable 5.2): ACCEPT WITH CONDITIONS, recorded as a comment on PR #276; condition C1 and Lows L1-L5 are applied in this ADR and Tool API 0.3.3 (renumbered from 0.3.2 after OPR-006 took 0.3.2 on main). The partner's review of PR #276 is the second founder's record (ADR-0032 item 2; ADR-0035 Tier 3).
 
 Plan ID: GOV-065. Number note: ADR-0061 is left for SEC-024 (the store's design ADR), which another session may be writing in parallel; this ADR takes 0062.

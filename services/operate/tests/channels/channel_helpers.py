@@ -1,0 +1,43 @@
+from fakes import (FakeAdapter, MemoryBindingStore, MemoryBudgetStore, MemoryClaimStore, MemoryConsentStore,
+                   MemoryTenantSettings)
+
+from channels import ChannelConfig, ChannelService, Notification
+
+DOMAIN = "app.example.test"
+LINK_ID = "Abc123_-Abc123_-Abc123"
+
+
+class Rig:
+    def __init__(self, whatsapp=False, cleared=True, push=True, budget=10, tenants=("t1",), catalog_dir=None, **kw):
+        self.push, self.wa = FakeAdapter("push"), FakeAdapter("whatsapp")
+        self.consent, self.bindings = MemoryConsentStore(), MemoryBindingStore()
+        self.settings = MemoryTenantSettings(whatsapp_cleared=set(tenants) if cleared else set(), push_tenants=set(tenants))
+        self.audit_log, self.now = [], [1000.0]
+        self.budget = MemoryBudgetStore({t: budget for t in tenants})
+        self.claims = MemoryClaimStore()
+        args = dict(
+            config=ChannelConfig(platform_domain=DOMAIN, push_enabled=push, whatsapp_enabled=whatsapp, binding_max_age=90 * 86400,
+                                 catalog_dir=catalog_dir),
+            adapters={"push": self.push, "whatsapp": self.wa}, consent=self.consent, bindings=self.bindings,
+            settings=self.settings, audit=lambda e: self.audit_log.append(e), clock=lambda: self.now[0],
+            spend=self.budget, claims=self.claims)
+        args.update(kw)
+        self.svc = ChannelService(**args)
+
+    def opt_in(self, channel, user="u1", tenant="t1", address=None):
+        self.consent.grant(tenant, user, channel, "notifications", 1.0)
+        self.bindings.bind(tenant, user, channel, address or f"{channel}-addr-{user}", self.now[0])
+
+    def outcomes(self, channel):
+        return [e["outcome"] for e in self.audit_log if e.get("channel") == channel]
+
+
+def note(**kw):
+    base = dict(tenant_id="t1", user_id="u1", kind="approval_waiting", count=2, link_id=LINK_ID, event_id="evt-0001",
+                locale="en")
+    base.update(kw)
+    return Notification(**base)
+
+
+def by_channel(deliveries):
+    return {d.channel: d for d in deliveries}

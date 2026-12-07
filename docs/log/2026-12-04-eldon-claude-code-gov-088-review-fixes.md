@@ -21,5 +21,5 @@ Applied Eldon's line-by-line review of PR #512 (items 3, 4, 8, 12, 14); asked th
 Unknown.
 
 ## Next step
-- Partner confirms on #512 that his agreement covers the `excluded_markets` switch and the CMP-011/012/014, CMP-010, GTM-015 and LEG-011 tags (RULES 48), and ownership of CMP-056/057/058 and PLT-044.
+- Partner confirms on #512 that his agreement covers the `excluded_markets` switch and the CMP-011/012/014, CMP-010, GTM-015 and LEG-011 tags (RULES 48), and ownership of CMP-056/057/058 and PLT-055.
 - New plan row (follow-up, not in this PR): guard against a silent edit of a `Market release:` tag in PLAN.md (review item 2).

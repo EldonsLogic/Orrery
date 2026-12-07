@@ -12,20 +12,35 @@ from types import MappingProxyType
 # ledger lists (toolapi/policy.py), which decide risk, not visibility; only the tokeniser is shared.
 EXCLUDED_BY_DEFAULT = ("salary", "identity_document", "bank_details")
 
+# Field names are split into words (toolapi.classify.tokens). A field is in a class when one of its words is in the
+# class's word set or a run of its words is one of the class's phrases (any length, in order). The ALWAYS lists apply
+# to every entity. The HR_ONLY lists hold words that are ordinary business words elsewhere (`tax_deduction`,
+# `eid_holiday`, `visa_card`, `residence_country`, `bonus_points`) and apply only when the tool's entity is an HR
+# entity (HR_ENTITY_TOKENS) or unknown (tools with no entity: fail closed).
 FIELD_TOKENS = MappingProxyType({
-    "salary": frozenset({"salary", "salaries", "wage", "wages", "payroll", "payslip", "payslips", "allowance",
-                         "allowances", "gratuity", "deduction", "deductions", "compensation", "remuneration",
-                         "overtime", "bonus", "eosb", "gosi"}),
-    "identity_document": frozenset({"iqama", "passport", "nid", "ssn", "qid", "visa", "eid", "emiratesid",
-                                    "nationalid", "residency", "residence", "birth", "dob"}),
+    "salary": frozenset({"salary", "salaries", "wage", "wages", "payroll", "payslip", "payslips", "gratuity", "eosb",
+                         "ctc", "gosi"}),
+    "identity_document": frozenset({"iqama", "passport", "nid", "ssn", "qid", "emiratesid", "nationalid", "dob",
+                                    "birthdate", "identity", "nationality"}),
 })
 FIELD_PHRASES = MappingProxyType({
-    "salary": frozenset({("basic", "pay"), ("net", "pay"), ("gross", "pay"), ("pay", "rate"), ("end", "service"),
-                         ("social", "insurance")}),
-    "identity_document": frozenset({("national", "id"), ("national", "number"), ("emirates", "id"), ("id", "number"),
-                                    ("id", "no"), ("civil", "id"), ("labour", "card"), ("labor", "card"),
-                                    ("work", "permit"), ("id", "card"), ("id", "expiry")}),
+    "salary": frozenset({("basic", "pay"), ("net", "pay"), ("gross", "pay"), ("end", "of", "service"),
+                         ("end", "service")}),
+    "identity_document": frozenset({("national", "id"), ("national", "number"), ("emirates", "id"), ("civil", "id"),
+                                    ("labour", "card"), ("labor", "card"), ("work", "permit"),
+                                    ("date", "of", "birth")}),
 })
+HR_ONLY_FIELD_TOKENS = MappingProxyType({
+    "salary": frozenset({"allowance", "allowances", "deduction", "deductions", "bonus", "bonuses", "overtime",
+                         "compensation", "remuneration", "commission", "commissions"}),
+    "identity_document": frozenset({"visa", "eid", "residence", "residency", "birth"}),
+})
+HR_ONLY_FIELD_PHRASES = MappingProxyType({
+    "salary": frozenset({("pay", "rate"), ("social", "insurance")}),
+    "identity_document": frozenset({("id", "number"), ("id", "no"), ("id", "card"), ("id", "expiry")}),
+})
+HR_ENTITY_TOKENS = frozenset({"employee", "employees", "staff", "hr", "personnel", "applicant", "applicants",
+                              "dependent", "dependents"})
 
 # Whole entities (document types) left out: salary, identity and payroll documents. An entity whose id holds one of
 # these tokens or phrases is a document of that class; its tool results never reach the model.
@@ -40,6 +55,12 @@ ENTITY_PHRASES = MappingProxyType({
                                     ("id", "document"), ("emirates", "id"), ("national", "id")}),
 })
 EXCLUDED_ENTITY_CLASSES = ("payroll_document", "identity_document")
+
+# Tools with no entity that may take the key-only filter (fields.filter_result). Any other tool without an entity,
+# or a definition with no `entity` key at all, is withheld. Classes the key-only filter also drops: `access`
+# (passwords, keys, privileges), on top of EXCLUDED_BY_DEFAULT.
+ENTITYLESS_TOOLS = frozenset({"metric.query", "report.run", "approval.list_mine"})
+KEYS_ONLY_EXCLUDED = EXCLUDED_BY_DEFAULT + ("access",)
 
 # AI on tenant data per market (ADR-0076 item 11). The gateway's region policy (partner's lane, model-call contract
 # `region_policy_refused`) is the control on where a call goes; this is the Operate side, which fails closed first.

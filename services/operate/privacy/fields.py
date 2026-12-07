@@ -2,9 +2,10 @@
 
 Source of truth is the generated Tool API definition (toolapi/generate.py `field_access`, from the Blueprint's
 `hiddenFields` and `visibleToRoles`), not a second reading of the Blueprint. A field hidden from any of the caller's
-roles is dropped (intersection, as for agent calls in agent-least-privilege 3.2). Salary, identity and bank fields
-are dropped for everyone, and a whole payroll or identity document is withheld. Keys the tool's output schema does not
-declare are dropped. Fail closed: an entity tool with no readable `field_access` gives nothing.
+roles is dropped (the union of the roles' hidden fields: the strictest reading). Salary, identity and bank fields
+are dropped for everyone (words that are ordinary outside HR, such as `deduction` or `visa`, only on HR entities), and a whole payroll or identity document is withheld. Keys the tool's output schema does not
+declare are dropped. Fail closed: an entity tool with no readable `field_access`, missing or malformed roles, or a
+definition with no `entity` key gives nothing.
 This is defence in depth: the Tool API's own field stripping (OPR-004) stays the enforcement point."""
 from __future__ import annotations
 
@@ -16,11 +17,19 @@ WITHHELD = {"withheld": "personal_data"}  # what the model sees instead of an ex
 MAX_DEPTH = 8
 
 
+def _has_run(toks, phrases) -> bool:
+    return any(tuple(toks[i:i + len(p)]) == p for p in phrases for i in range(len(toks) - len(p) + 1))
+
+
 def _hit(name, tok_map, phrase_map, order) -> str | None:
     toks = tokens(name)
-    pairs = set(zip(toks, toks[1:]))
-    return next((c for c in order if set(toks) & tok_map.get(c, frozenset()) or pairs & phrase_map.get(c, frozenset())),
-                None)
+    return next((c for c in order if set(toks) & tok_map.get(c, frozenset())
+                 or _has_run(toks, phrase_map.get(c, frozenset()))), None)
+
+
+def is_hr_entity(entity_id) -> bool:
+    """True for an HR entity (employee, staff, applicant, dependent ...) and for None (unknown: fail closed)."""
+    return entity_id is None or bool(set(tokens(entity_id)) & P.HR_ENTITY_TOKENS)
 
 
 def entity_class(entity_id) -> str | None:
@@ -28,19 +37,23 @@ def entity_class(entity_id) -> str | None:
     return _hit(entity_id, P.ENTITY_TOKENS, P.ENTITY_PHRASES, P.EXCLUDED_ENTITY_CLASSES)
 
 
-def field_class(name, schema=None) -> str | None:
-    """`salary`, `identity_document` or a Tool API class (bank_details, access, contact_details), or None."""
-    return _hit(name, P.FIELD_TOKENS, P.FIELD_PHRASES, ("salary", "identity_document")) or \
+def field_class(name, schema=None, entity=None) -> str | None:
+    """`salary`, `identity_document` or a Tool API class (bank_details, access, contact_details), or None.
+    `entity` is the tool's entity id; None (no entity, or not given) applies the HR-only words too (fail closed)."""
+    order = ("salary", "identity_document")
+    return _hit(name, P.FIELD_TOKENS, P.FIELD_PHRASES, order) or \
+        (_hit(name, P.HR_ONLY_FIELD_TOKENS, P.HR_ONLY_FIELD_PHRASES, order) if is_hr_entity(entity) else None) or \
         schema_sensitivity(name, schema or {})
 
 
 def _hidden(tool_def: dict, role_ids) -> frozenset | None:
     fa = tool_def.get("field_access")
     by_role = fa.get("hidden_by_role") if isinstance(fa, dict) else None
-    if not isinstance(by_role, dict) or isinstance(role_ids, str):
-        return None
+    if not isinstance(by_role, dict) or not isinstance(role_ids, (list, tuple)) or not role_ids \
+            or not all(isinstance(r, str) and r for r in role_ids):
+        return None  # no roles, or a malformed one: nothing is shown
     out = set()
-    for rid in role_ids or ():
+    for rid in role_ids:
         v = by_role.get(rid, [])
         if not isinstance(v, list):
             return None
@@ -48,7 +61,7 @@ def _hidden(tool_def: dict, role_ids) -> frozenset | None:
     return frozenset(out)
 
 
-def _keep(value, schema, hidden: frozenset, depth: int):
+def _keep(value, schema, hidden: frozenset, depth: int, entity=None):
     if depth > MAX_DEPTH or not isinstance(schema, dict):
         return None
     if isinstance(value, dict):
@@ -58,34 +71,38 @@ def _keep(value, schema, hidden: frozenset, depth: int):
         out = {}
         for k, v in value.items():
             s = props.get(k)
-            if s is None or k in hidden or field_class(k, s) in P.EXCLUDED_BY_DEFAULT:
+            if s is None or k in hidden or field_class(k, s, entity) in P.EXCLUDED_BY_DEFAULT:
                 continue
-            kept = _keep(v, s, hidden, depth + 1)
+            kept = _keep(v, s, hidden, depth + 1, entity)
             if kept is not None or v is None:
                 out[k] = kept
         return out
     if isinstance(value, list):
         items = schema.get("items")
-        return [x for x in (_keep(v, items, hidden, depth + 1) for v in value) if x is not None]
+        return [x for x in (_keep(v, items, hidden, depth + 1, entity) for v in value) if x is not None]
     if schema.get("type") in ("object", "array") or "properties" in schema or "items" in schema:
         return None  # a scalar where the schema expects a record or a list: wrong shape, left out
     return value if isinstance(value, (str, int, float, bool)) else None
 
 
 def _keys_only(value, depth: int):
-    """For tools with no entity (`report.run`, `approval.list_mine`, `metric.query`): free-form rows, so every key
-    whose name is a salary, identity or bank field is dropped at any depth, and so is that name in a `columns` list."""
+    """For the reviewed tools with no entity (`report.run`, `approval.list_mine`, `metric.query`): free-form rows, so
+    every key whose name is a salary, identity, bank or access field (HR-only words included) is dropped at any depth,
+    and so is that name in a `columns` list. A `rows` list must hold objects only: in array rows a value keeps its
+    position after its column name is removed, so such a result is withheld whole."""
     if depth > MAX_DEPTH:
         raise ValueError("too deep")
     if isinstance(value, dict):
         out = {}
         for k, v in value.items():
-            if not isinstance(k, str) or field_class(k) in P.EXCLUDED_BY_DEFAULT:
+            if not isinstance(k, str) or field_class(k) in P.KEYS_ONLY_EXCLUDED:
                 continue
+            if k == "rows" and isinstance(v, list) and not all(isinstance(r, dict) for r in v):
+                raise ValueError("rows that are not objects")
             if k == "columns" and isinstance(v, list):
-                v = [c for c in v if not (isinstance(c, str) and field_class(c) in P.EXCLUDED_BY_DEFAULT)
+                v = [c for c in v if not (isinstance(c, str) and field_class(c) in P.KEYS_ONLY_EXCLUDED)
                      and not (isinstance(c, dict) and field_class(c.get("id") or c.get("name") or "")
-                              in P.EXCLUDED_BY_DEFAULT)]
+                              in P.KEYS_ONLY_EXCLUDED)]
             out[k] = _keys_only(v, depth + 1)
         return out
     if isinstance(value, list):
@@ -96,12 +113,16 @@ def _keys_only(value, depth: int):
 
 
 def filter_result(tool_def, role_ids, result):
-    """The part of a tool result this caller's AI context or search may hold. Tools with no entity get the key-only
-    filter; their text is still masked before a model call. Anything malformed is withheld."""
-    if not isinstance(tool_def, dict):
+    """The part of a tool result this caller's AI context or search may hold. The reviewed tools with no entity
+    (policy.ENTITYLESS_TOOLS, `entity` present and None) get the key-only filter; their text is still masked before a
+    model call. Anything else without an entity, and anything malformed, is withheld."""
+    if not isinstance(tool_def, dict) or "entity" not in tool_def:
         return dict(WITHHELD)
-    entity = tool_def.get("entity")
+    entity = tool_def["entity"]
     if entity is None:
+        if tool_def.get("name") not in P.ENTITYLESS_TOOLS or _hidden({"field_access": {"hidden_by_role": {}}},
+                                                                      role_ids) is None:
+            return dict(WITHHELD)
         try:
             return _keys_only(result, 0)
         except (ValueError, RecursionError):
@@ -109,5 +130,5 @@ def filter_result(tool_def, role_ids, result):
     hidden = _hidden(tool_def, role_ids)
     if not isinstance(entity, str) or entity_class(entity) is not None or hidden is None:
         return dict(WITHHELD)
-    kept = _keep(result, tool_def.get("output_schema"), hidden, 0)
+    kept = _keep(result, tool_def.get("output_schema"), hidden, 0, entity)
     return dict(WITHHELD) if kept is None else kept

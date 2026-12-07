@@ -63,7 +63,7 @@ def test_role_ids_as_a_string_is_refused():
 
 
 def test_platform_tool_without_entity_passes_through():
-    assert filter_result({"name": "metric.query"}, ("owner",), {"value": "10.00"}) == {"value": "10.00"}
+    assert filter_result({"name": "metric.query", "entity": None}, ("owner",), {"value": "10.00"}) == {"value": "10.00"}
 
 
 @pytest.mark.parametrize("name, cls", [("basic_salary", "salary"), ("housingAllowance", "salary"),
@@ -142,7 +142,7 @@ def test_report_rows_drop_salary_identity_and_bank_keys_and_columns():
 
 
 def test_approval_rows_drop_nested_salary_fields():
-    out = filter_result({"name": "approval.list_mine"}, ("hr",),
+    out = filter_result({"name": "approval.list_mine", "entity": None}, ("hr",),
                         {"rows": [{"id": "ap_1", "record": {"employee": "Sara", "gross_pay": 20000, "passport": "P1"}}]})
     assert out == {"rows": [{"id": "ap_1", "record": {"employee": "Sara"}}]}
 

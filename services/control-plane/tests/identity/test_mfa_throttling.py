@@ -276,7 +276,7 @@ def test_owner_on_an_unproven_source_is_not_held_off_by_a_paced_spray(m):
     assert "lane:customer:p-clerk" not in m.factors._attempts
 
 
-def test_code_lane_gives_one_answer_and_the_same_store_work(w):
+def test_code_lane_gives_one_answer_and_the_same_number_of_store_calls(w):
     """Abuse: a sprayer adds a code to get past the back-off. Right password, wrong password
     and right code with a wrong password all look the same."""
     m = MfaWorld(w, Spy())
@@ -338,6 +338,24 @@ def test_code_guesses_with_the_password_are_capped_in_the_code_lane(m):
         code(lambda: sign_in(m, pw, "000000", f"thief2-{i}"))
     m.w.clock.advance(901)  # the second close is 1800 s
     assert code(lambda: sign_in(m, pw, m.code(fid), "thief-late")) == "IDN-061"
+
+
+def test_password_holder_budget_is_the_account_key_plus_the_lane_key_and_no_more(m):
+    """Known cost of Q-837: the lane does not read the account lock, so someone with the
+    password gets both budgets. Pinned: once both have closed, the right code is refused on
+    either path, and the owner on a proven source is held only by the account lock."""
+    m.svc.cfg = replace(FAST, backoff_free=20, backoff_cap=3600, backoff_base=3600)
+    fid, pw = enrolled(m)
+    for i in range(6):  # normal path: locks the account key
+        assert code(lambda: sign_in(m, pw, "000000", f"n-{i}")) == "IDN-060"
+    for i in range(20):
+        code(lambda: sign_in(m, "bad", None, f"bot-{i}"))
+    assert code(lambda: sign_in(m, pw, None, "probe")) == "IDN-061"  # backing off
+    for i in range(6):  # code lane: locks the lane key
+        assert code(lambda: sign_in(m, pw, "000000", f"l-{i}")) == "IDN-061"
+    assert code(lambda: sign_in(m, pw, m.code(fid), "lucky")) == "IDN-061"
+    rows = m.factors._attempts
+    assert rows["customer:p-clerk"].strikes == rows["lane:customer:p-clerk"].strikes == 1
 
 
 def test_no_factor_account_keeps_the_back_off_cap(m):

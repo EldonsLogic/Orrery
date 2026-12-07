@@ -1651,20 +1651,31 @@ class FrappeRuntimeBackend:
         # BPL-068: the engine judges a child row on its parent's rules, never the child type's own (frappe 15.126.0
         # Document.get_permissions and has_child_permission), so a child grant cannot be enforced as written and
         # nothing hidden on a child can be hidden from a role that reads the parent. Fail closed: a grant on a table
-        # type, and a hidden field held in a parent's table field, taint that child type; the role then gets no rules
-        # on it and no grant on any granted type that embeds it (parent read included). Withheld like an unresolved
-        # hidden field (ADR-0051 item 3); the item 3 amendment for child entities is owed by both founders.
+        # type, and a hidden field held in a parent's table field (with every type nested under the child it holds),
+        # taint that child type; the role then gets no rules on it and no grant on any granted type that embeds it,
+        # directly or nested (parent read included). Withheld like an unresolved hidden field (ADR-0051 item 3, child
+        # entities bullet). An embedded child type the site does not hold cannot be judged: the step is refused.
+        embedded: dict[str, dict[str, Any]] = {}
+        for doctype in resolved:
+            children = self._embedded_children(f, doctype, metas[doctype])
+            if children is None:
+                raise self._refuse("subject_missing")
+            embedded[doctype] = children
         tainted: set[str] = set()
         for doctype, p in resolved.items():
             meta = metas[doctype]
             if int(getattr(meta, "istable", 0) or 0):
                 tainted.add(doctype)
-            else:
-                tainted |= self._hidden_tables(meta, p["entity"], p.get("hiddenFields") or [])
+                continue
+            for held in self._hidden_tables(meta, p["entity"], p.get("hiddenFields") or []):
+                nested = self._embedded_children(f, held, f.get_meta(held))
+                if nested is None:
+                    raise self._refuse("subject_missing")
+                tainted |= {held, *nested}
         grants: dict[str, dict[str, Any]] = {}
         for doctype, p in resolved.items():
             meta = metas[doctype]
-            if doctype in tainted or self._embedded_children(meta) & tainted:
+            if doctype in tainted or embedded[doctype].keys() & tainted:
                 continue  # a child type, or a parent of a child whose fields this role cannot be kept from: withhold
             fieldnames = {getattr(d, "fieldname", None) for d in meta.fields}
             hidden = self._hidden_fields(meta, fieldnames, p["entity"], p.get("hiddenFields") or [])
@@ -1709,13 +1720,25 @@ class FrappeRuntimeBackend:
         return sorted(layout)
 
     @staticmethod
-    def _embedded_children(meta: Any) -> set[str]:
-        """Child types a document type embeds through its table fields (meta merges custom fields and setters)."""
-        return {
-            str(d.options)
-            for d in meta.fields
-            if getattr(d, "fieldtype", None) in _TABLE_FIELDTYPES and getattr(d, "options", None)
-        }
+    def _embedded_children(f: Any, doctype: str, meta: Any) -> dict[str, Any] | None:
+        """{child type: meta} for every type `doctype` embeds through table fields, directly or nested (P -> C -> G).
+
+        Each type is read once and never counts as its own child, so a cycle ends (BPL-068). Meta merges custom fields
+        and setters. None when an embedded child type has no table on the site: its fields cannot be read, so the
+        callers fail closed (the same existence probe as `_grant_doctype`)."""
+        found: dict[str, Any] = {}
+        todo = [meta]
+        while todo:
+            for d in todo.pop().fields:
+                child = str(getattr(d, "options", None) or "") if getattr(d, "fieldtype", None) in _TABLE_FIELDTYPES else ""
+                if not child or child == doctype or child in found:
+                    continue
+                exists = f.db.table_exists(child) if hasattr(f.db, "table_exists") else f.db.exists("DocType", child)
+                if not exists:
+                    return None
+                found[child] = f.get_meta(child)
+                todo.append(found[child])
+        return found
 
     @staticmethod
     def _hidden_tables(meta: Any, entity: str, hidden_fields: list[Any]) -> set[str]:
@@ -1787,12 +1810,17 @@ class FrappeRuntimeBackend:
         managed = [r for r in rows if r["role"].startswith(ENGINE_NAME_PREFIX)]
         meta = f.get_meta(doctype)
         level_of = {d.fieldname: int(getattr(d, "permlevel", 0) or 0) for d in meta.fields if getattr(d, "fieldname", None)}
-        # BPL-068: the engine reads an embedded child's fields on this type's levels, so a level any embedded child
-        # field sits on is never laid out or granted here (whoever reads it on this type would read that child field).
-        child_levels = {
+        # BPL-068: the engine reads an embedded child's fields, nested ones included, on this type's levels, so a level
+        # any of them sits on is never laid out or granted here (whoever reads it on this type would read that child
+        # field). A missing embedded child type cannot be read: grant and upsert paths refuse; revocation reserves every
+        # level, so it clears the role's own rules and lays nothing out (like drift, below).
+        children = self._embedded_children(f, doctype, meta)
+        if children is None and not revoking:
+            raise self._refuse("subject_missing")
+        child_levels = set(range(1, MAX_PERMLEVEL + 1)) if children is None else {
             lvl
-            for child in sorted(self._embedded_children(meta))
-            for d in f.get_meta(child).fields
+            for child_meta in children.values()
+            for d in child_meta.fields
             if (lvl := int(getattr(d, "permlevel", 0) or 0)) >= 1
         }
         ours = {r["permlevel"] for r in managed if r["permlevel"] >= 1}

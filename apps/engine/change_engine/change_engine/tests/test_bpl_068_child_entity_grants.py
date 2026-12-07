@@ -3,7 +3,8 @@
 The engine judges a child row on its parent's permission rules and levels, never the child type's own (frappe
 15.126.0 `Document.get_permissions`, `has_child_permission`, `apply_fieldlevel_read_permissions`; source-read,
 bench-UNVERIFIED). Fail closed: a grant on a table type writes nothing on the child and withholds the role's grant on
-every granted type that embeds it; a parent's layout never uses a level an embedded child field sits on.
+every granted type that embeds it, directly or nested; a parent's layout never uses a level an embedded child field
+(nested ones included) sits on; a missing embedded child type refuses the upsert and never blocks revocation.
 
 Runs offline on CaseInsensitiveEngine, where the reviewed mapping's child entities are table types embedded through an
 `items` table field; `child_fields_read_through` is the test's own reading of the engine rule, independent of the
@@ -12,8 +13,10 @@ adapter. Synthetic data only.
 from __future__ import annotations
 
 import unittest
+from unittest import mock
 
-from change_engine.tests.test_sec_022_bpl_032_roles import _Base, grant, role
+from change_engine.adapter.mapping import CONTRACT_NATIVE_FIELDS
+from change_engine.tests.test_sec_022_bpl_032_roles import _Base, grant, role, step
 
 PARENT, OTHER, CHILD = "Sales Order", "Sales Invoice", "Sales Order Item"
 
@@ -167,6 +170,97 @@ class TestBpl068ChildEntityGrants(_Base):
             self.assertNotIn((name, PARENT, 1), self.rules(name, PARENT), name)
             self.assertNotIn("qty", self.engine.child_fields_read_through(name, PARENT, CHILD), name)
         self.assertEqual(self.engine.child_fields_read_through("bp-reader", PARENT, CHILD), {"item_code"})
+
+
+    # Review round 3 (Eldon review 6229687077): hidden ids reaching a table field, nested tables, a missing child type,
+    # rules the pre-BPL-068 adapter left (next commit), and the shipped simulator's istable (next commit).
+
+    def test_a_hidden_id_whose_contract_native_field_is_a_table_withholds_every_parent_of_that_child(self) -> None:
+        # Only the contract-native name reaches the table field: neither line_detail nor custom_line_detail exists.
+        self.engine.add_field(PARENT, "invoice_lines", permlevel=1, fieldtype="Table", options="Sales Invoice Item")
+        with mock.patch.dict(CONTRACT_NATIVE_FIELDS, {("sales_order", "line_detail"): "invoice_lines"}):
+            self.upsert(role("clerk", [grant("sales_order", "read", hidden=("line_detail",)), grant("sales_invoice", "read"),
+                                       grant("customer", "read")]))
+        self.assertEqual(self.granted("bp-clerk", OTHER), set())  # the second parent of the held child
+        self.assertEqual(self.granted("bp-clerk", PARENT), set())
+        self.assertEqual(self.granted("bp-clerk", "Customer"), {"read"})
+
+    def test_a_hidden_id_whose_custom_twin_is_a_table_withholds_every_parent_of_that_child(self) -> None:
+        # Only the custom_<id> twin reaches the table field (the grant itself could be laid out: the twin is custom_).
+        self.engine.add_field(PARENT, "custom_line_detail", fieldtype="Table", options="Sales Invoice Item")
+        self.upsert(role("clerk", [grant("sales_order", "read", hidden=("line_detail",)), grant("sales_invoice", "read"),
+                                   grant("customer", "read")]))
+        self.assertEqual(self.granted("bp-clerk", OTHER), set())  # the second parent of the held child
+        self.assertEqual(self.granted("bp-clerk", PARENT), set())
+        self.assertEqual(self.granted("bp-clerk", "Customer"), {"read"})
+
+    def test_a_grant_on_a_nested_child_withholds_every_type_above_it(self) -> None:
+        # P -> C -> G: Sales Order embeds Sales Order Item, which embeds Sales Invoice Item (synthetic nesting).
+        self.engine.add_field(CHILD, "invoice_lines", fieldtype="Table", options="Sales Invoice Item")
+        self.upsert(role("clerk", [grant("sales_order", "read", "update"), grant("sales_invoice_line", "read"),
+                                   grant("customer", "read")]))
+        self.assertEqual(self.granted("bp-clerk", PARENT), set())
+        self.assertEqual(self.rules("bp-clerk", "Sales Invoice Item"), {})
+        self.assertEqual(self.granted("bp-clerk", "Customer"), {"read"})
+
+    def test_a_parent_layout_never_uses_a_level_a_nested_child_field_holds(self) -> None:
+        self.engine.add_field(CHILD, "invoice_lines", fieldtype="Table", options="Sales Invoice Item")
+        self.engine.add_field("Sales Invoice Item", "custom_cost", permlevel=1)  # on the grandchild only
+        self.engine.add_field(PARENT, "custom_margin")
+        self.upsert(role("reader", [grant("sales_order", "read")]))
+        self.upsert(role("clerk", [grant("sales_order", "read", hidden=("margin",))]))
+        self.assertEqual(self.level(PARENT, "custom_margin"), 2)
+        for name in ("bp-reader", "bp-clerk"):
+            self.assertNotIn((name, PARENT, 1), self.rules(name, PARENT), name)
+
+    def test_a_hidden_table_also_taints_the_types_nested_under_the_child_it_holds(self) -> None:
+        # Sales Order hides invoice_lines (Sales Invoice Item), which embeds Delivery Note Item; Delivery Note embeds
+        # Delivery Note Item but not Sales Invoice Item, and is withheld all the same.
+        self.engine.add_field(PARENT, "invoice_lines", permlevel=1, fieldtype="Table", options="Sales Invoice Item")
+        self.engine.add_field("Sales Invoice Item", "dn_lines", fieldtype="Table", options="Delivery Note Item")
+        self.upsert(role("clerk", [grant("sales_order", "read", hidden=("invoice_lines",)), grant("delivery_note", "read"),
+                                   grant("customer", "read")]))
+        self.assertEqual(self.granted("bp-clerk", "Delivery Note"), set())
+        self.assertEqual(self.granted("bp-clerk", PARENT), set())
+        self.assertEqual(self.granted("bp-clerk", "Customer"), {"read"})
+
+    def test_a_cycle_of_table_fields_ends_and_a_type_is_never_its_own_child(self) -> None:
+        self.engine.add_field(CHILD, "self_lines", fieldtype="Table", options=CHILD)
+        self.engine.add_field(CHILD, "invoice_lines", fieldtype="Table", options="Sales Invoice Item")
+        self.engine.add_field("Sales Invoice Item", "order_lines", fieldtype="Table", options=CHILD)
+        self.engine.add_field(CHILD, "order_back", fieldtype="Table", options=PARENT)
+        self.engine.add_field(PARENT, "custom_margin")
+        hider = role("hider", [grant("sales_order", "read", hidden=("margin",))])
+        self.upsert(hider)
+        self.assertEqual(self.level(PARENT, "custom_margin"), 1)
+        before = self.rules(doctype=PARENT)
+        self.upsert(hider)  # Sales Order's own level 1 is not read as a child level: nothing moves
+        self.assertEqual(self.level(PARENT, "custom_margin"), 1)
+        self.assertEqual(self.rules(doctype=PARENT), before)
+        self.upsert(role("clerk", [grant("sales_order", "read"), grant("sales_invoice_line", "read")]))
+        self.assertEqual(self.granted("bp-clerk", PARENT), set())
+
+    def test_a_missing_embedded_child_type_refuses_the_upsert_before_any_write(self) -> None:
+        for where, label in ((PARENT, "direct"), (CHILD, "nested")):
+            with self.subTest(label):
+                self.setUp()
+                self.engine.add_field(where, "ghost_lines", fieldtype="Table", options="Ghost Line")
+                before = self.engine.rows("Custom DocPerm")
+                self.refused(lambda: self.upsert(role("clerk", [grant("sales_order", "read")])), reason="subject_missing")
+                self.assertNotIn("bp-clerk", self.roles())
+                self.assertEqual(self.engine.rows("Custom DocPerm"), before)
+
+    def test_a_missing_embedded_child_type_never_blocks_revocation(self) -> None:
+        self.engine.add_field(PARENT, "custom_margin")
+        self.upsert(role("reader", [grant("sales_order", "read")]))
+        self.upsert(role("hider", [grant("sales_order", "read", hidden=("margin",))]))
+        self.assertEqual(self.level(PARENT, "custom_margin"), 1)
+        self.engine.add_field(PARENT, "ghost_lines", fieldtype="Table", options="Ghost Line")
+        self.run_step(step("role.disable", "hider"))
+        self.assertEqual(int(self.roles()["bp-hider"]["disabled"]), 1)
+        for lvl in (0, 1):
+            self.assertEqual(self.granted("bp-hider", PARENT, lvl), set(), lvl)
+        self.assertEqual(self.granted("bp-reader", PARENT), {"read"})  # other roles' rules are not touched
 
 
 if __name__ == "__main__":

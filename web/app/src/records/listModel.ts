@@ -47,15 +47,14 @@ const asMoney = (v: unknown): Money | undefined =>
  * The field that names a linked record in a link dropdown and a list cell (WEB-054). Same rule as the linked-record name on
  * the detail view: prefer a string field ending in `_name`, else the first string field; but only fields the caller may see on the
  * target's `list` and `get` tools (hidden on either means hidden). Fails closed: no name field unless the caller may use
- * the target's `list` tool and that tool, and `get` when it exists, carry `field_access.hidden_by_role` (a role without
- * an entry there has nothing hidden). A hidden field is skipped, so the next permitted string field names the option;
- * with none left the option shows only the record id.
+ * the target's `list` tool and that tool, and `get` when it exists, carry `field_access.hidden_by_role` (hiddenFields
+ * hides every field otherwise; a role without an entry there has nothing hidden). A hidden field is skipped, so the
+ * next permitted string field names the option; with none left the option shows only the record id.
  */
 export function optionNameField(data: RecordsData, target: EntityDef, caller: Caller): FieldDef | undefined {
   const list = toolFor(data.tools, target.id, 'list');
   if (!usable(list, caller)) return undefined;
   const tools = [list, toolFor(data.tools, target.id, 'get')].filter((t): t is ToolDef => t !== undefined);
-  if (tools.some((t) => typeof t.field_access?.hidden_by_role !== 'object' || t.field_access.hidden_by_role === null)) return undefined;
   const hidden = hiddenFields(tools, caller);
   const visible = target.fields.filter((x) => x.type === 'string' && !hidden.has(x.id));
   return visible.find((x) => x.id.endsWith('_name')) ?? visible[0];

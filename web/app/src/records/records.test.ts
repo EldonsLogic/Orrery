@@ -1,7 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { fixtureData } from './fixture/rows';
 import { buildActions, executable, modeFor, summarizeChanges } from './actions';
+import { hiddenFields, readOnlyFields } from './access';
+import { buildExportModel } from './exportModel';
 import { buildFormModel } from './formModel';
+import { buildImportPlan, canRunImport } from './importModel';
 import { buildListModel, defaultQuery, optionNameField } from './listModel';
 import { submitAction } from './submitAction';
 import type { Caller, EntityDef, RecordsData, ToolDef } from './types';
@@ -190,6 +193,49 @@ describe('form model', () => {
     expect(buildFormModel(D, 'customer', rep, 'en', 'NOPE')).toBeNull();
     expect(buildFormModel(D, 'item', rep, 'en')).toBeNull(); // read-only role cannot create
     expect(buildFormModel(D, 'nothing', owner, 'en')).toBeNull();
+  });
+});
+
+describe('field access fails closed without metadata (WEB-054)', () => {
+  const bare = (t: ToolDef): ToolDef => ({ ...t, field_access: undefined });
+  const noMap = (key: 'hidden_by_role' | 'read_only_by_role') => (t: ToolDef): ToolDef => {
+    const fa = { ...t.field_access! } as Record<string, unknown>;
+    delete fa[key];
+    return { ...t, field_access: fa as unknown as ToolDef['field_access'] };
+  };
+  const tool = (name: string) => D.tools.find((t) => t.name === name)!;
+  it('hides and locks every field when a present tool has no field_access or no map', () => {
+    expect(hiddenFields([tool('customer.list')], owner).has('customer_name')).toBe(false);
+    expect(hiddenFields([bare(tool('customer.list'))], owner).has('customer_name')).toBe(true);
+    expect(hiddenFields([tool('customer.list'), noMap('hidden_by_role')(tool('customer.get'))], owner).has('phone')).toBe(true);
+    expect(readOnlyFields([bare(tool('customer.update'))], owner).has('phone')).toBe(true);
+    expect(readOnlyFields([noMap('read_only_by_role')(tool('customer.update'))], owner).has('phone')).toBe(true);
+    // a tool that does not exist has no say (the caller cannot use it); a role with no entry has nothing hidden
+    expect(hiddenFields([undefined, tool('customer.list')], owner).has('customer_name')).toBe(false);
+  });
+  it('list, form, export and import show no field of an entity whose tool lacks metadata', () => {
+    for (const name of ['customer.list', 'customer.get']) {
+      const d = patch(name, bare);
+      expect(ids(buildListModel(d, 'customer', owner, 'en')!)).toEqual([]);
+      expect(JSON.stringify(buildListModel(d, 'customer', owner, 'en')!.rows)).not.toContain('Sample Trading');
+      expect(buildListModel(d, 'customer', owner, 'en', { ...defaultQuery, search: 'Sample Trading' })!.total).toBe(0);
+      expect(buildFormModel(d, 'customer', owner, 'en', 'CUST-001')!.fields).toEqual([]);
+      expect(buildExportModel(d, 'customer', owner, 'en', 'ID')!.csv).not.toContain('Sample Trading');
+      expect(buildImportPlan(d, 'customer', owner, 'en')!.fields).toEqual([]);
+      expect(canRunImport(buildImportPlan(d, 'customer', owner, 'en')!)).toBe(false);
+    }
+    expect(buildExportModel(patch('customer.list', bare), 'customer', owner, 'en', 'ID')!.headers).toEqual(['ID']);
+    // read-only map missing on the write tool: every field is read-only in the form, and import is blocked
+    const ro = patch('customer.update', noMap('read_only_by_role'));
+    expect(buildFormModel(ro, 'customer', owner, 'en', 'CUST-001')!.fields.every((f) => f.readOnly)).toBe(true);
+    const roCreate = patch('customer.create', noMap('read_only_by_role'));
+    expect(buildImportPlan(roCreate, 'customer', owner, 'en')!.fields).toEqual([]);
+    expect(buildFormModel(roCreate, 'customer', owner, 'en')!.fields.every((f) => f.readOnly)).toBe(true);
+  });
+  it('leaves callers with full metadata unchanged', () => {
+    expect(ids(buildListModel(D, 'customer', owner, 'en')!)).toContain('customer_name');
+    expect(buildFormModel(D, 'customer', owner, 'en', 'CUST-001')!.fields.some((f) => f.id === 'customer_name' && !f.readOnly)).toBe(true);
+    expect(buildImportPlan(D, 'customer', owner, 'en')!.fields.map((f) => f.id)).toContain('customer_name');
   });
 });
 

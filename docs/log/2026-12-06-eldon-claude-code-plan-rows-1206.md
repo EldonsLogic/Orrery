@@ -3,7 +3,7 @@
 Date: 2026-12-06
 Author: eldon
 Tool and model: claude-code / sonnet-5-5
-Plan IDs: GOV-086,SEC-032,PLT-049,OPR-032,OPR-033,OPR-034,OPR-035,OPR-036,OPR-037,OPR-038,OPR-039,BPL-083,WEB-054,QA-038,BPL-084,DSC-030,CMP-063,OPR-041
+Plan IDs: GOV-086,SEC-032,PLT-049,OPR-015,OPR-039,OPR-042,BPL-083,WEB-054,BPL-084
 
 ## Summary
 Drafted plan rows for the follow-ups of Eldon's line-by-line reviews of #468, #518 and #528, and marked GOV-086 as superseded by DSC-027 (#513), blocked until that merges.
@@ -40,3 +40,12 @@ OPR-032 to OPR-037 and OPR-041 are blocked until PR #518 (OPR-015 slice 1) merge
 
 ## Addendum: current next step (supersedes the Next step section above)
 - The OPR-039 wiring row is decided (OPR-042); nothing is left for the founders to name. Open: OPR-032 to OPR-037 and OPR-041 wait for PR #518 (OPR-015 slice 1); SEC-032 and PLT-049 wait for PLT-036 (#468); OPR-038, OPR-039 and OPR-042 wait for OPR-029 (#528); the PLT-044 duplicate across #468, #490, #512 and #530 is outside this PR.
+
+## Addendum 2026-12-07: rows removed under RULES 53 (fix findings in the same PR)
+Eldon's standing rule of 2026-12-07 (GOV-093): a finding is fixed in the PR where it was found; a row stays only when the work cannot fit there. Removed from this PR:
+- DSC-030: duplicate of DSC-031 (already on main, same default-ignorable code points, same contract).
+- OPR-032, OPR-033, OPR-034, OPR-035, OPR-036, OPR-037, OPR-041: duplicates of the "owed" list in section 13 of `docs/product/opr-015-messaging-channel.md`, which the later OPR-015 slices must close; OPR-015 (doing) now names each item, the Tier 3 audit-recovery note and the partner's PLT-011 decision of 2026-12-06.
+- OPR-038: fixed inside PR #528 (OPR-029, open), where it was found.
+- QA-038: fixed inside PR #530 (GOV-092, open), which already changes `scripts/phase_exit_check.py` and adds the ADR validator.
+- CMP-063: one docstring line, fixed inside PR #527 (CMP-059, open), which already changes `services/control-plane/packupgrade/scheduler.py`.
+Kept: SEC-032, PLT-049 (PR #468 is already past 800 lines), OPR-039 (needs OPR-042's wiring first), OPR-042 (would take #528 past about 400 lines), BPL-083, WEB-054, BPL-084 (source PRs merged or the file is outside the source PR; small fix PRs follow), GOV-086 (hygiene).

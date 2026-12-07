@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { fixtureData } from './fixture/rows';
 import { buildActions, executable, modeFor, summarizeChanges } from './actions';
-import { buildFormModel, optionNameField } from './formModel';
-import { buildListModel, defaultQuery } from './listModel';
+import { buildFormModel } from './formModel';
+import { buildListModel, defaultQuery, optionNameField } from './listModel';
 import { submitAction } from './submitAction';
 import type { Caller, EntityDef, RecordsData, ToolDef } from './types';
 
@@ -52,6 +52,33 @@ describe('list model', () => {
     expect(cell(buildListModel(D, 'sales_order', rep, 'en')!)).toMatchObject({ text: 'Sample Trading Co', href: '/records/customer/CUST-001/' });
     // the warehouse keeper has no customer tools: the id only, no name, no link
     expect(cell(buildListModel(D, 'sales_order', keeper, 'en')!)).toEqual({ columnId: 'customer', kind: 'link', text: 'CUST-001', href: undefined });
+  });
+  it('never shows a linked name the caller may not see on the target, in cells, search or sort (WEB-054)', () => {
+    const cell = (m: NonNullable<ReturnType<typeof buildListModel>>) => m.rows.find((r) => r.id === 'SO-00001')!.cells.find((c) => c.columnId === 'customer')!;
+    const hideRep = (t: ToolDef): ToolDef => ({ ...t, field_access: { read_only_by_role: {}, hidden_by_role: { sales_rep: ['customer_name'] } } });
+    const noAccess = (t: ToolDef): ToolDef => ({ ...t, field_access: undefined });
+    const q = { ...defaultQuery, pageSize: 10 };
+    const search = { ...q, search: 'Sample Trading' };
+    const leaks = (d: RecordsData, c: Caller = rep) => {
+      const m = buildListModel(d, 'sales_order', c, 'en', q)!;
+      return JSON.stringify(m.rows).includes('Sample Trading') || buildListModel(d, 'sales_order', c, 'en', search)!.total > 0;
+    };
+    expect(leaks(D)).toBe(true); // baseline: the name is permitted
+    // hidden on the target's list or get tool, also for one of several roles: the next permitted string field, never the name
+    for (const tool of ['customer.list', 'customer.get']) {
+      const d = patch(tool, hideRep);
+      expect(leaks(d)).toBe(false);
+      expect(leaks(d, { roleIds: ['owner', 'sales_rep'] })).toBe(false);
+      expect(cell(buildListModel(d, 'sales_order', rep, 'en', q)!).text).toBe('300000000000003');
+    }
+    // permission metadata missing on the target's list or get tool, or no list access: the id only
+    for (const d of [patch('customer.list', noAccess), patch('customer.get', noAccess), without('customer.list')]) {
+      expect(leaks(d)).toBe(false);
+      expect(cell(buildListModel(d, 'sales_order', rep, 'en', q)!).text).toBe('CUST-001');
+    }
+    // sort by the link column follows the visible text, not the hidden name
+    const sorted = buildListModel(patch('customer.list', hideRep), 'sales_order', rep, 'en', { ...q, sort: { field: 'customer', direction: 'asc' } })!;
+    expect(JSON.stringify(sorted.rows)).not.toContain('Sample Trading');
   });
   it('colours statuses by meaning', () => {
     const tones = Object.fromEntries(buildListModel(D, 'sales_order', owner, 'en', { ...defaultQuery, pageSize: 10 })!.rows.map((r) => [r.id, r.cells.at(-1)!.tone]));

@@ -215,7 +215,9 @@ def test_removing_a_link_cycle_compiles_and_rolls_back_on_the_fake_adapter():
     rev3 = copy.deepcopy(rev2)
     rev3["meta"]["revision"] = 3
     rev3["entities"] = [e for e in rev3["entities"] if e["id"] not in ("aa_cyc", "bb_cyc")]
-    a1, a2, a3 = _compile(rev1, None, reg, mp), _compile(rev2, rev1, reg, mp), _compile(rev3, rev2, reg, mp)
+    # rev 2 closes the cycle, so it needs the split feature (BPL-079); the fake adapter states it
+    a2 = compile_blueprint(rev2, reg, mp, environment="sandbox", base=rev1, adapter_features=SPLIT).artifact
+    a1, a3 = _compile(rev1, None, reg, mp), _compile(rev3, rev2, reg, mp)
     fwd, inv = _seq(a3, "entity.quarantine"), _seq(a3["inverse"], "entity.add")
     assert sorted(fwd, key=fwd.get) == ["aa_cyc", "bb_cyc"] and sorted(inv, key=inv.get) == ["aa_cyc", "bb_cyc"]
     assert tk.provision(h, blueprint_id=base["meta"]["id"], target=a1["engineTarget"], site_class="sandbox")["ok"]

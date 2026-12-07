@@ -23,4 +23,4 @@ Fixes for the partner's open findings on PR #559: per-item record and field auth
 Unknown or approximate, if known.
 
 ## Next step
-OPR-028 (real feed and authorizer, opaque cursor, thread budget, chat route body cap). ADR-0076 partner concurrence waits on #557 merging.
+OPR-044 (real feed and authorizer, opaque cursor, thread budget, chat route body cap). ADR-0076 partner concurrence waits on #557 merging.

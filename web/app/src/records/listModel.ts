@@ -2,7 +2,7 @@
 import { hiddenFields, toolFor, usable } from './access';
 import { buildActions, type ActionModel } from './actions';
 import { pick } from './labels';
-import type { Caller, EntityDef, FieldDef, Money, RecordRow, RecordsData, StateDef, WorkflowDef } from './types';
+import type { Caller, EntityDef, FieldDef, Money, RecordRow, RecordsData, StateDef, ToolDef, WorkflowDef } from './types';
 
 export type ListQuery = {
   search: string;
@@ -43,9 +43,26 @@ const NUMERIC = new Set(['integer', 'decimal', 'percent']);
 const asMoney = (v: unknown): Money | undefined =>
   typeof v === 'object' && v !== null && typeof (v as Money).value === 'string' ? (v as Money) : undefined;
 
-/** The label of a linked record: its first string field, else its id. */
-const display = (target: EntityDef | undefined, row: RecordRow | undefined, id: string): string => {
-  const f = target?.fields.find((x) => x.type === 'string');
+/**
+ * The field that names a linked record in a link dropdown and a list cell (WEB-054). Same rule as the linked-record name on
+ * the detail view: prefer a string field ending in `_name`, else the first string field; but only fields the caller may see on the
+ * target's `list` and `get` tools (hidden on either means hidden). Fails closed: no name field unless the caller may use
+ * the target's `list` tool and that tool, and `get` when it exists, carry `field_access.hidden_by_role` (hiddenFields
+ * hides every field otherwise; a role without an entry there has nothing hidden). A hidden field is skipped, so the
+ * next permitted string field names the option; with none left the option shows only the record id.
+ */
+export function optionNameField(data: RecordsData, target: EntityDef, caller: Caller): FieldDef | undefined {
+  const list = toolFor(data.tools, target.id, 'list');
+  if (!usable(list, caller)) return undefined;
+  const tools = [list, toolFor(data.tools, target.id, 'get')].filter((t): t is ToolDef => t !== undefined);
+  const hidden = hiddenFields(tools, caller);
+  const visible = target.fields.filter((x) => x.type === 'string' && !hidden.has(x.id));
+  return visible.find((x) => x.id.endsWith('_name')) ?? visible[0];
+}
+
+/** The label of a linked record: its permitted name field (optionNameField), else its id. */
+const display = (data: RecordsData, target: EntityDef | undefined, row: RecordRow | undefined, id: string, caller: Caller): string => {
+  const f = target ? optionNameField(data, target, caller) : undefined;
   const v = f && row ? row[f.id] : undefined;
   return typeof v === 'string' && v ? v : id;
 };
@@ -104,7 +121,7 @@ export function buildListModel(data: RecordsData, entityId: string, caller: Call
         const t = linkTarget(f);
         const open = linkOpen(f);
         // The linked record's name is shown only if the caller may open that entity; otherwise just its id.
-        return { columnId: c.id, kind: 'link', text: open ? display(t, data.rows[open]?.find((x) => x.id === s), s) : s, href: open ? `/records/${open}/${s}/` : undefined };
+        return { columnId: c.id, kind: 'link', text: open ? display(data, t, data.rows[open]?.find((x) => x.id === s), s, caller) : s, href: open ? `/records/${open}/${s}/` : undefined };
       }
       return { columnId: c.id, kind: c.kind, text: f.type === 'select' ? optLabel(f, s) : s };
     }),

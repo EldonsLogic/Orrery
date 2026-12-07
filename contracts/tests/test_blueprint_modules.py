@@ -105,7 +105,7 @@ def test_example_module_metrics_are_in_the_vocabulary():
 # or as a camelCase or snake_case token would be a formula, posting, costing, tax, payroll or pricing knob. This lints
 # the contract's own module setting keys only. Blueprint entity fields are checked against the engine's explicit
 # rigid-zone field list instead (engine-rigid-fields.json, validator BP-MOD-001), never by name.
-RIGID_SUBSTRINGS = ("formula", "expression", "posting", "valuation", "account", "ledger", "payroll")
+RIGID_SUBSTRINGS = ("formula", "expression", "posting", "valuation", "account", "ledger", "payroll", "backflush")
 RIGID_TOKENS = ("cost", "tax", "rate", "price", "amount")
 
 
@@ -140,7 +140,8 @@ def _property_names(node, seen):
 
 @pytest.mark.parametrize("key", ["rmCostBasis", "taxTemplate", "valuationRate", "wipAccount", "billing_rate",
                                  "costing_rate", "priceList", "amount", "payrollPeriod", "ratePercent",
-                                 "postingDate", "rate_formula", "ledgerHead", "operating_cost"])
+                                 "postingDate", "rate_formula", "ledgerHead", "operating_cost", "valuation_rate",
+                                 "rm_cost_as_per", "backflushFrom"])
 def test_rigid_matcher_catches(key):
     assert is_rigid_key(key)
 
@@ -279,3 +280,69 @@ def test_field_computation_keys_fail_on_property_names_alone():
     for c in key_cases:
         errors = list(v.iter_errors(apply(base, c)))
         assert any("/".join(map(str, e.absolute_path)).startswith(c["expect"]) for e in errors), c["name"]
+
+
+def test_stock_entry_is_component_only():
+    """#397 review H1: Stock Entry posts the stock (not the work order or job card); it is component-only, Tier 3,
+    human floor on submit and cancel, and offered to no Blueprint concept."""
+    rule = next(r for r in SCHEMA["x-validator-rules"] if r.startswith("Manufacturing ("))
+    assert "Stock Entry" in rule and "component-only" in rule
+    line = next(l for l in DOC.splitlines() if "Stock Entry" in l and "component-only" in l)
+    assert "Tier 3" in line and "submit and cancel" in line
+    concepts = SCHEMA["$defs"]["manufacturingModule"]["properties"]["entities"]["properties"]
+    assert "stock_entry" not in concepts
+
+
+@pytest.mark.parametrize("setting,value", [
+    ("rm_cost_as_per", "Valuation Rate"), ("backflush_raw_materials_based_on", "BOM"),
+    ("backflush_raw_materials_of_subcontract_based_on", "BOM"), ("material_consumption", "0"),
+    ("get_rm_cost_from_consumption_entry", "0"), ("add_corrective_operation_cost_in_finished_good_valuation", "0"),
+    ("set_op_cost_and_scrap_from_sub_assemblies", "0"), ("update_bom_costs_automatically", "0"),
+])
+def test_engine_manufacturing_settings_are_listed_with_value(setting, value):
+    """#397 review M2: every valuation-shaping engine setting is named with its pinned default, locked by the
+    component, Tier 3 with an accountant sign-off."""
+    row = next((l for l in DOC.splitlines() if l.startswith(f"| `{setting}`")), None)
+    assert row and f"`{value}`" in row, setting
+
+
+def test_subcontracting_names_its_purchase_order_source():
+    """#397 review M5: the engine's Subcontracting Order requires a purchase order."""
+    assert re.search(r"Subcontracting Order requires a `purchase_order`.*`purchasing\.purchase_order`", DOC)
+
+
+def test_subcontracting_receipt_role_grant_is_the_human_floor():
+    """#397 line-by-line review item 6, rule (a): Blueprint roles may hold submit and cancel on the Subcontracting
+    Receipt; that grant is the human floor and the component posts. Doc, schema rule, example and BPL-060 agree."""
+    rule = next(r for r in SCHEMA["x-validator-rules"] if r.startswith("Manufacturing ("))
+    assert "Blueprint roles may hold submit and cancel" in rule and "human floor" in rule
+    assert "the subcontracting receipt is the same" not in rule
+    line = next(l for l in DOC.splitlines() if l.startswith("- **Subcontracting Receipt"))
+    assert "`submit` and `cancel`" in line and "human floor" in line and "BPL-060" in line
+    ex = json.loads((C / "examples" / "blueprint-modules-minimal.json").read_text(encoding="utf-8"))
+    owner = next(r for r in ex["roles"] if r["function"] == "owner")
+    grant = next(p for p in owner["permissions"] if p["entity"] == "subcontracting_receipt")
+    assert {"submit", "cancel"} <= set(grant["actions"])
+    plan = (C.parent / "docs" / "PLAN.md").read_text(encoding="utf-8")
+    row = next(l for l in plan.splitlines() if l.startswith("| BPL-060 |"))
+    assert "CRM, projects and manufacturing modules" in row and "`subcontracting_receipt`" in row
+
+
+def test_subcontracting_receipt_role_grant_is_not_the_whole_posting_policy():
+    """#397 partner review 2026-12-05 Medium: the role grant only authorizes initiation. Submit is R2 (approval
+    above a tenant limit) and cancelling a posted receipt is R4 (second eligible human, step-up) in the
+    action-policy table; doc, schema rule and BPL-058 must say so."""
+    rule = next(r for r in SCHEMA["x-validator-rules"] if r.startswith("Manufacturing ("))
+    line = next(l for l in DOC.splitlines() if l.startswith("- **Subcontracting Receipt"))
+    plan = (C.parent / "docs" / "PLAN.md").read_text(encoding="utf-8")
+    bpl058 = next(l for l in plan.splitlines() if l.startswith("| BPL-058 |"))
+    for text in (rule, line, bpl058):
+        assert "R2" in text and "R4" in text and "action-policy table" in text
+        assert "second" in text and "step-up" in text
+
+
+def test_rigid_fields_description_says_manufacturing_types_are_in_the_file():
+    """#397 re-check: the manufacturing record types are in engine-rigid-fields.json on this PR."""
+    rigid = json.loads((C / "engine-rigid-fields.json").read_text(encoding="utf-8"))
+    assert "live in the manufacturing Blueprint PR" not in rigid["description"]
+    assert "manufacturing BPL-058" in rigid["description"]

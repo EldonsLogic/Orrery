@@ -27,7 +27,7 @@ One file per architecture, security, contract or product-shaping decision. Copy 
 | [ADR-0018-development-environments-and-progress-viewing.md](ADR-0018-development-environments-and-progress-viewing.md) | Development environments and progress viewing | Accepted |
 | [ADR-0019-enforcement-layers.md](ADR-0019-enforcement-layers.md) | Enforcement layers for the operating rules | Accepted |
 | [ADR-0020-lane-guard.md](ADR-0020-lane-guard.md) | Lane guard | Accepted |
-| [ADR-0021-public-repo-and-branch-protection.md](ADR-0021-public-repo-and-branch-protection.md) | Public repository with branch protection | Accepted; "raise to 1" note partly superseded by ADR-0102 once accepted (code-owner review by path) |
+| [ADR-0021-public-repo-and-branch-protection.md](ADR-0021-public-repo-and-branch-protection.md) | Public repository with branch protection | Accepted; public-repository decision and "raise to 1" note superseded by ADR-0102 once accepted (repository private on a paid plan since 2026-12-07; code-owner review by path); branch protection kept |
 | [ADR-0022-web-stack.md](ADR-0022-web-stack.md) | Web stack for the marketing site and the app | Accepted |
 | [ADR-0023-one-github-account-per-founder.md](ADR-0023-one-github-account-per-founder.md) | One personal GitHub account per founder | Accepted |
 | [ADR-0024-four-phase-1-markets.md](ADR-0024-four-phase-1-markets.md) | Four phase-1 markets, no fixed launch order | Accepted |
@@ -41,7 +41,7 @@ One file per architecture, security, contract or product-shaping decision. Copy 
 | [ADR-0032-approval-is-a-recorded-review.md](ADR-0032-approval-is-a-recorded-review.md) | Approval is a recorded GitHub review | Accepted; item 1 partly superseded by ADR-0102 once accepted (required approvals 0, code-owner review only on Tier 2 and Tier 3 paths) |
 | [ADR-0033-v1-valuation-rounding-and-arabic-review.md](ADR-0033-v1-valuation-rounding-and-arabic-review.md) | v1 stock valuation, rounding and Arabic review defaults | Accepted |
 | [ADR-0034-reviewed-level-needs-a-named-reviewer.md](ADR-0034-reviewed-level-needs-a-named-reviewer.md) | A reviewed component names its reviewer | Accepted |
-| [ADR-0035-risk-tiered-review.md](ADR-0035-risk-tiered-review.md) | Risk-tiered review and fewer rounds | Accepted; Decisions 1 to 4 to be amended by ADR-0102 once accepted |
+| [ADR-0035-risk-tiered-review.md](ADR-0035-risk-tiered-review.md) | Risk-tiered review and fewer rounds | Accepted; Decisions 1 to 4 partly superseded by ADR-0102 once accepted |
 | [ADR-0036-tool-api-domain-errors.md](ADR-0036-tool-api-domain-errors.md) | Tool API domain error codes and catalog | Accepted |
 | [ADR-0037-manifest-risk-class-and-transition-kind.md](ADR-0037-manifest-risk-class-and-transition-kind.md) | Manifest-declared entity risk class and explicit transition kind | Accepted |
 | [ADR-0038-secrets-management.md](ADR-0038-secrets-management.md) | Secrets management: one store interface, signing keys stay in the KMS, nothing secret reaches a log, the repo or a model | Accepted |

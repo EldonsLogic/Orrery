@@ -17,7 +17,7 @@
         "name": { "type": "string", "pattern": "^[a-z][a-z0-9_-]{1,31}$" },
         "version": { "$ref": "#/$defs/semver" }
       },
-      "description": "Same Blueprint revisions + same component versions + same compiler version = byte-identical artifact."
+      "description": "Same Blueprint revisions + same component manifests (id, version and, from 0.3.0, the admitted manifest the level and digest come from) + same compiler version + same artifactSchema = byte-identical artifact."
     },
     "blueprint": {
       "type": "object", "required": ["id", "base", "target", "diffHash"], "additionalProperties": false,

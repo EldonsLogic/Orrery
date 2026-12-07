@@ -7,7 +7,7 @@ Plan: GOV-090
 How any agent puts a decision to a founder, so the answer takes seconds and the choice is clear. It sits under [../AGENTS.md](../AGENTS.md) and [../docs/RULES.md](../docs/RULES.md); if a rule there is stricter, the rule wins. It changes no gate, lane or review rule.
 
 ## When to ask
-- Ask only for a real founder decision: a conflict between two rules, an architecture or design trade-off, a Tier 3 review call, a destructive or external action (delete, force-push, send, pay, publish, change a permission), or a merge.
+- Ask only for a real founder decision: a conflict between two rules, an architecture or design trade-off, a Tier 3 review call, a destructive or external action (delete, send, pay, publish, change a permission), or a merge not already covered by RULES 10 or AGENTS.md. Force-push is never allowed (AGENTS.md), so it is never an option to offer.
 - Everything else: act, state the assumption you made, and record it in the log. Do not ask "shall I continue?".
 - A question that comes from two conflicting rules also goes into [../docs/open-questions.md](../docs/open-questions.md) (AGENTS.md: when two readings conflict, stop and add an entry).
 

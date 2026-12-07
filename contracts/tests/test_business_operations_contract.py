@@ -57,7 +57,7 @@ PAYMENT_DIGEST = ("providerRef", "providerPaymentId", "partyRef", "amount", "cur
 APPROVED = ("submit_approved_invoice", "post_payroll_journal", "record_payment")  # section 4.2 Approval column
 RETRYABLE = {"engine_unavailable", "in_progress"}
 FAULTS = {"lose_response", "drop_request", "commit_unknown", "fail_unknown", "pending_unknown", "late_commit", "unavailable",
-          "slow_commit", "grace_elapsed", "clock_advance"}
+          "slow_commit", "grace_elapsed", "clock_advance", "approval_lapses"}
 PARKED = {"pending_unknown", "slow_commit"}   # the reference parks only attempts that touch no stock
 MAX_HOLD = timedelta(hours=24)                # section 5: proposed maximum stock hold, UNVERIFIED
 ENGINE_NAMES = re.compile("|".join(VECTORS["forbiddenInResponses"]), re.I)
@@ -269,6 +269,8 @@ class TenantEngine:
             self._grace_elapsed()
         if inject == "clock_advance":
             self._clock_advance()
+        if inject == "approval_lapses" and inp.get("approvalId") in self.approvals:  # section 9
+            self.approvals[inp["approvalId"]]["status"] = "expired"
         if op == "get_outcome":
             return self._lookup(inp)
         if op == "reconcile_unknown":
@@ -425,7 +427,9 @@ class TenantEngine:
                 return self._err("reconcile_required", operationId=rec["result"]["operationId"])
             if rec["status"] == "in_progress":
                 return self._err("in_progress", retryable=True, operationId=rec["result"]["operationId"])
-            del self.records[key]  # not_applied: the key is free for the same input
+            # not_applied: the same input may run again; the record is kept until the re-run passes every check and
+            # is replaced only when the effect is attempted, so a refused re-run still answers not_applied (section 6)
+        rerun = rec is not None  # only a not_applied record reaches this point
         refs = [ln["lineRef"] for ln in inp.get("lines", []) if "lineRef" in ln]
         if len(refs) != len(set(refs)):
             return self._err("invalid_request")
@@ -440,7 +444,7 @@ class TenantEngine:
             subject = inp.get("invoiceRef") or inp.get("payrollRunRef")
             digest = inp.get("expectedDigest") or inp.get("sourceDigest")
             a = self.approvals.get(inp["approvalId"])
-            if not a or a["status"] != "approved" or a["subjectRef"] != subject or a["digest"] != digest:
+            if not self._approval_passes(a, rerun) or a["subjectRef"] != subject or a["digest"] != digest:
                 return self._err("approval_required")
             if op == "submit_approved_invoice" and inp["invoiceRef"] not in self.drafts:
                 return self._err("approval_required")  # no draft held: nothing to recompute from, never hash an empty draft
@@ -466,7 +470,7 @@ class TenantEngine:
             # after the existing-effect check, so a changed redelivery stays natural_key_conflict (4.3, 6 rule 5)
             a = self.approvals.get(inp["approvalId"])
             subject = {"providerRef": inp["providerRef"], "providerPaymentId": inp["providerPaymentId"]}
-            if not a or a["status"] != "approved" or a["subjectRef"] != subject or a["digest"] != self._digest(op, inp):
+            if not self._approval_passes(a, rerun) or a["subjectRef"] != subject or a["digest"] != self._digest(op, inp):
                 return self._err("approval_required")
         refusal = self._check(op, inp)
         if refusal:
@@ -510,6 +514,13 @@ class TenantEngine:
         if inject == "lose_response":
             return None
         return self._ok(copy.deepcopy(result))
+
+    def _approval_passes(self, a, rerun):
+        """Section 4.2: the approval store judges expiry at the read from its trusted clock; `approved` and `executing`
+        pass, `failed` only for the re-run of the same key and input (after not_applied) before expiry; all else refuses."""
+        if not a or ("expiresAt" in a and _ts(a["expiresAt"]) <= self.now):
+            return False
+        return a["status"] in ("approved", "executing") or (a["status"] == "failed" and rerun)
 
     @staticmethod
     def _exact_numbers(node):

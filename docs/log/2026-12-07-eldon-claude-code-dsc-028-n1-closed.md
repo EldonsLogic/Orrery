@@ -28,3 +28,6 @@ Unknown.
 
 ## Next step
 Sam re-reviews #510 (DSC-028).
+
+## Follow-up commit
+Stale wording swept after c9f1ee11: the `SHP-008` error row, the allowed-transitions bullet and its schema rule now say any shared-secret webhook is `audit_only`; ADR-0090's polling alternative notes the webhook's remaining role as a lookup prompt.

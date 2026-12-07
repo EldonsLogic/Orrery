@@ -29,7 +29,7 @@ The staged write-once secret rule is restated in the contract (rotation, disconn
 - A Seshna-held courier account reselling shipping: makes us a party to every delivery and to COD cash flows.
 - One integration per courier with its own objects: every module above would learn each courier.
 - Posting COD remittances straight to the ledger: the report is untrusted third-party data; ledger effects are deterministic and human-approved.
-- Polling only, for every courier: slower status and more calls; kept as a mode for couriers without verified webhooks.
+- Polling only, for every courier: slower status and more calls; kept as a mode for couriers without verified webhooks. Under `push_shared_secret` a webhook still earns its place as a prompt to look up at once, instead of waiting for the next poll.
 - Including Qatar in 0.2.0: no researched courier yet.
 
 ## Consequences

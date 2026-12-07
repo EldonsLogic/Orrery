@@ -18,7 +18,7 @@ Operations our services use. Each is idempotent where stated, takes a tenant id,
 | `rollback(tenant, change_set_id)` | Apply the inverse; destructive parts quarantined |
 | `snapshot(tenant)` / `restore(tenant, snapshot_id)` | Backup hooks |
 | `export_config(tenant)` | Normalised configuration export for diff and verification |
-| `execute(tenant, caller, operation, args)` | Perform a business operation with the **caller's** permissions (used by the tool API) |
+| `execute(tenant, caller, operation, args)` | Perform a business operation with the **caller's** permissions (used by the tool API); conflicts with the configuration-only adapter of ADR-0076 item 8 and ADR-0080, open as Q-796 |
 | `query(tenant, caller, query)` | Scoped reads and metric queries for the Tool API runtime, with the **caller's** permissions, scope and field restrictions; never HRMS records (those go through the business-operations contract, ADR-0076 item 8; Q-796) |
 | `subscribe(tenant)` | Stream record events to the event stream |
 | `health(tenant)` | Site and queue health |

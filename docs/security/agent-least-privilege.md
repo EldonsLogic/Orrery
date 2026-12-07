@@ -40,6 +40,7 @@ For every call the gateway computes, never a union:
 - The on-behalf-of user's permissions are read at call time, not at run start. If that user loses a role mid-run, the next call sees it.
 - Confused deputy (T36, T47): a record or trigger that names another user does not change the on-behalf-of user. Text in L3 content cannot nominate a principal.
 - If any term of the intersection cannot be resolved, the call is refused (fail closed).
+- A department assistant has no agent-grant term: its intersection is the one in ADR-0043 item 2, and the gateway resolves its id from the server-side session (Tool API section 4 step 2).
 
 ## 4. The grant
 ### 4.1 Who may grant

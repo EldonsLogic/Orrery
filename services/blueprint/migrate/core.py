@@ -30,6 +30,9 @@ _PROTECTED = ("revision", "id", "buildState")
 # not "draft" is refused, never treated as a known frozen state.
 PRE_LIVE_FROZEN = frozenset({"owner_approved", "team_reviewed", "built_in_sandbox", "simulated"})
 _GRANT_STRINGS = ("operator", "audit_ref", "blueprint_id", "target_version")
+# Cc controls, Cf format characters (bidi overrides, zero-width) and Zl/Zp line and paragraph separators would let a
+# grant value display differently from what is stored in an audit log.
+_BAD_CATS = frozenset({"Cc", "Cf", "Zl", "Zp"})
 
 
 def _grant_problem(g: Any) -> str | None:
@@ -37,8 +40,8 @@ def _grant_problem(g: Any) -> str | None:
     around __post_init__ (object.__new__, a subclass) fails the same checks."""
     for name in _GRANT_STRINGS:
         v = getattr(g, name, None)
-        if type(v) is not str or not v.strip() or any(unicodedata.category(c) == "Cc" for c in v):
-            return f"{name} must be a non-blank string without control characters"
+        if type(v) is not str or not v.strip() or any(unicodedata.category(c) in _BAD_CATS for c in v):
+            return f"{name} must be a non-blank string without control or format characters"
     if getattr(g, "step_up", None) is not True:
         return "step_up must be True"
     rev = getattr(g, "revision", None)

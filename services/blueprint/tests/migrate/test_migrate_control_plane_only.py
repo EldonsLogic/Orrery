@@ -80,7 +80,8 @@ class _Str(str):
 _BAD = [{"operator": ""}, {"audit_ref": ""}, {"step_up": False}, {"operator": 5}, {"operator": "   "},
         {"audit_ref": "\t "}, {"operator": "op\n1"}, {"audit_ref": "aud\x001"}, {"operator": _Str("op_1")},
         {"audit_ref": _Str("aud_1")}, {"blueprint_id": ""}, {"target_version": " "}, {"revision": 0}, {"revision": True},
-        {"revision": "1"}, {"step_up": 1}]
+        {"revision": "1"}, {"step_up": 1},
+        {"operator": "op\u202e1"}, {"audit_ref": "aud\u200b1"}, {"operator": "op\u20291"}, {"audit_ref": "a\u2066b"}]
 
 
 @pytest.mark.parametrize("kw", _BAD)

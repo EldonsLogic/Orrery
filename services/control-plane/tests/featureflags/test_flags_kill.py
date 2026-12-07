@@ -1,3 +1,5 @@
+import dataclasses
+
 import pytest
 
 from featureflags import FlagError
@@ -852,3 +854,74 @@ def test_settle_never_raises_when_the_log_is_shorter_than_a_pending_anchor_entry
     w.admin.engage_kill(w.staff(), "tenant", "incident", tenant_id="t-a")
     heal()
     assert w.store.verify_chain() in (True, False)
+
+
+class _BlindDuringSettle:
+    """Anchor whose writes can fail without taking (`fail_set`) and whose reads fail only while `blind`."""
+
+    def __init__(self, real):
+        self.real, self.fail_set, self.blind = real, False, False
+
+    @property
+    def length(self):
+        if self.blind:
+            raise RuntimeError("unreadable")
+        return self.real.length
+
+    @property
+    def head(self):
+        if self.blind:
+            raise RuntimeError("unreadable")
+        return self.real.head
+
+    def set(self, length, head):
+        if self.fail_set:
+            raise RuntimeError("down")
+        self.real.set(length, head)
+
+
+def test_same_second_retry_of_a_refused_write_is_never_undone_by_settle(w):
+    """Eldon's line-by-line of 498, item 7: a refused write that did not take, an anchor unreadable for settle's reads
+    only, then the same change retried in the same second (same seal): settle must not set the anchor back over the
+    genuine record."""
+    anchor = _BlindDuringSettle(w.store._anchor)
+    w.store._anchor = anchor
+    real_settle = w.store._settle
+
+    def blind_settle():
+        anchor.blind = True
+        try:
+            real_settle()
+        finally:
+            anchor.blind = False
+
+    w.store._settle = blind_settle
+    anchor.fail_set = True
+    assert code(lambda: w.admin.set_global(w.staff(), K, False, "off")) == "FLG-050"
+    anchor.fail_set = False
+    w.admin.set_global(w.staff(), K, False, "off")  # same second, same seal as the refused write
+    assert w.store._ahead is None
+    w.store._settle = real_settle
+    assert w.store.verify_chain()
+    w.admin.set_global(w.staff(), K, None, "clear")
+    assert w.store.verify_chain() and w.store._anchor.length == len(w.store._audit)
+
+
+def test_settle_never_sets_the_anchor_back_over_a_genuine_record(w):
+    """Item 7 guard on its own: a pending entry that the log already holds at that length is genuine, not ours to undo."""
+    w.admin.set_global(w.staff(), K, False, "off")
+    last = w.store._audit[-1]
+    w.store._ahead = (last.seq, last.seal)
+    assert w.store.verify_chain() and w.store._ahead is None
+    assert w.store._anchor.length == len(w.store._audit)
+
+
+@pytest.mark.parametrize("bad_at", ["9", None, True, 1.5])
+def test_engage_lands_when_the_newest_record_at_is_not_an_int(w, bad_at):
+    """Eldon's line-by-line of 498, item 9: a tampered `at` on the newest record must not refuse the kill switch."""
+    w.admin.set_global(w.staff(), K, False, "off")
+    w.store._audit[-1] = dataclasses.replace(w.store._audit[-1], at=bad_at)  # in-process tamper
+    w.admin.engage_kill(w.staff(), "tenant", "incident", tenant_id="t-a")
+    assert "t-a" in w.store.kill_state().tenants
+    assert type(w.store._audit[-1].at) is int
+    assert not w.store.verify_chain()

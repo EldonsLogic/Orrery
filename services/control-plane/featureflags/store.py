@@ -118,6 +118,10 @@ class InMemoryFlagStore:
         if self._ahead is None:
             return
         length, head = self._ahead
+        if len(self._audit) >= length and self._seal_at(length) == head:
+            # the log holds this exact record (a retry that took): it is genuine, never undo it
+            self._ahead = None
+            return
         if len(self._audit) < length - 1 or not self._chain_ok():
             return
         before = self._seal_at(length - 1)
@@ -135,6 +139,12 @@ class InMemoryFlagStore:
         self._settle()
         if not self._chain_ok() or self._anchor_state() == "bad":
             raise FlagError("FLG-050")
+
+    def _last_at(self):
+        """Time of the newest record, or 0 when there is none or it is not an int (a
+        tampered `at` must never refuse an engage)."""
+        at = getattr(self._audit[-1], "at", 0) if self._audit else 0
+        return at if type(at) is int else 0
 
     def _seal_at(self, k):
         """Seal of the first k records (GENESIS for 0); None for an entry that is not a record."""
@@ -209,7 +219,7 @@ class InMemoryFlagStore:
             # the anchor is written only when it agrees with the log right now; during a gap
             # or a disagreement the engage is recorded locally and never touches the anchor
             write_anchor = state == "ok" and not gap_open
-            at = max(entry["at"], getattr(self._audit[-1], "at", 0) if self._audit else 0)  # never goes back
+            at = max(entry["at"], self._last_at())  # never goes back
             if engage and not write_anchor:
                 # gap marker, sealed into the record: an engage with no anchor entry. The
                 # gap opens here if none is open; it only ever validates when the anchor
@@ -231,8 +241,11 @@ class InMemoryFlagStore:
                 if write_anchor:
                     try:
                         self._anchor.set(len(self._audit) + 1, seal)
+                        self._ahead = None  # the anchor now holds this record, not a stale entry
                     except Exception:
-                        if not self._anchor_holds(len(self._audit) + 1, seal):
+                        if self._anchor_holds(len(self._audit) + 1, seal):
+                            self._ahead = None
+                        else:
                             # outage: record locally, anchor on recovery (never refuse an engage)
                             self._gap_seq = len(self._audit) + 1
                             if self._anchor_holds(len(self._audit), prev):
@@ -274,6 +287,7 @@ class InMemoryFlagStore:
                 self._ahead = (length, head)
                 self._settle()
                 raise FlagError("FLG-050") from None
+        self._ahead = None  # the write took: the anchor holds this record, not a stale entry
 
     def record_event(self, entry, once_key=None):
         """Append a sealed record that changes no state and does not move the
@@ -295,7 +309,7 @@ class InMemoryFlagStore:
                 raise FlagError("FLG-050")
             if any(not self._sealer.has(r.key_id) for r in self._audit):
                 raise FlagError("FLG-050")
-            at = max(entry["at"], getattr(self._audit[-1], "at", 0) if self._audit else 0)
+            at = max(entry["at"], self._last_at())
             body = dict(entry, at=at, seq=len(self._audit) + 1, prev_seal=prev,
                         key_id=self._sealer.current)
             body.setdefault("approved_by", None)

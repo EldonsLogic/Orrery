@@ -1,10 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { fixtureData } from './fixture/rows';
 import { buildActions, executable, modeFor, summarizeChanges } from './actions';
-import { buildFormModel } from './formModel';
+import { buildFormModel, optionNameField } from './formModel';
 import { buildListModel, defaultQuery } from './listModel';
 import { submitAction } from './submitAction';
-import type { Caller, RecordsData, ToolDef } from './types';
+import type { Caller, EntityDef, RecordsData, ToolDef } from './types';
 
 const D = fixtureData;
 const rep: Caller = { roleIds: ['sales_rep'] };
@@ -119,6 +119,43 @@ describe('form model', () => {
     expect(label(allHidden, 'SO-00001')).toBe('CUST-001');
     const all = buildFormModel(allHidden, 'sales_order', rep, 'en', 'SO-00001')!.fields.find((x) => x.id === 'customer')!.options!;
     expect(all.some((o) => o.label.includes('Sample Trading Co') || o.label.includes('300000000000003'))).toBe(false);
+  });
+  it('fails closed on the link option name field without permission metadata or read access (WEB-054)', () => {
+    const cust = D.entities.find((e) => e.id === 'customer')!;
+    const label = (d: RecordsData, c: Caller = rep, rec?: string) => buildFormModel(d, 'sales_order', c, 'en', rec)!.fields.find((x) => x.id === 'customer')!.options![0]!.label;
+    const noAccess = (t: ToolDef): ToolDef => ({ ...t, field_access: undefined });
+    const noHiddenMap = (t: ToolDef): ToolDef => ({ ...t, field_access: { read_only_by_role: {} } as unknown as ToolDef['field_access'] });
+    // baseline: metadata present and allowing, the name is shown
+    expect(optionNameField(D, cust, rep)?.id).toBe('customer_name');
+    // field_access missing on the target's list tool: no name field, in the helper and in both form modes
+    const listBare = patch('customer.list', noAccess);
+    expect(optionNameField(listBare, cust, rep)).toBeUndefined();
+    expect(label(listBare)).toBe('CUST-001');
+    expect(label(listBare, rep, 'SO-00001')).toBe('CUST-001');
+    // hidden_by_role missing on list, or field_access missing on get (present tool): still no name field
+    expect(optionNameField(patch('customer.list', noHiddenMap), cust, rep)).toBeUndefined();
+    const getBare = patch('customer.get', noAccess);
+    expect(optionNameField(getBare, cust, rep)).toBeUndefined();
+    expect(label(getBare, rep, 'SO-00001')).toBe('CUST-001');
+    // no read access on the target: a caller whose roles cannot use customer.list, and a caller with no roles
+    expect(optionNameField(D, cust, keeper)).toBeUndefined();
+    expect(optionNameField(D, cust, { roleIds: [] })).toBeUndefined();
+    expect(optionNameField(without('customer.list'), cust, owner)).toBeUndefined();
+  });
+  it('prefers a string field ending in _name and hides it for any of several roles (WEB-054)', () => {
+    const cust = D.entities.find((e) => e.id === 'customer')!;
+    // move the name field after the other string fields: the _name preference must still pick it
+    const reordered: EntityDef = { ...cust, fields: [...cust.fields.filter((f) => f.id !== 'customer_name'), cust.fields.find((f) => f.id === 'customer_name')!] };
+    const d: RecordsData = { ...D, entities: D.entities.map((e) => (e.id === 'customer' ? reordered : e)) };
+    expect(reordered.fields.find((f) => f.type === 'string')!.id).not.toBe('customer_name');
+    expect(optionNameField(d, reordered, rep)?.id).toBe('customer_name');
+    expect(buildFormModel(d, 'sales_order', rep, 'en')!.fields.find((x) => x.id === 'customer')!.options![0]!.label).toBe('CUST-001 - Sample Trading Co');
+    // several roles: hidden for one of them means hidden
+    const hideRep = (t: ToolDef): ToolDef => ({ ...t, field_access: { read_only_by_role: {}, hidden_by_role: { sales_rep: ['customer_name'] } } });
+    const both: Caller = { roleIds: ['owner', 'sales_rep'] };
+    expect(optionNameField(patch('customer.list', hideRep), cust, owner)?.id).toBe('customer_name');
+    expect(optionNameField(patch('customer.list', hideRep), cust, both)?.id).not.toBe('customer_name');
+    expect(optionNameField(patch('customer.get', hideRep), cust, both)?.id).not.toBe('customer_name');
   });
   it('is denied by default without the tools, a role or a record', () => {
     expect(buildFormModel(without('sales_order.create'), 'sales_order', rep, 'en')).toBeNull();

@@ -137,7 +137,8 @@ def test_adp_c_074_bound_samples_apply_and_roll_back_on_a_sandbox_site(h):
     _site(h, "sandbox")
     a = bound("add-field")
     assert all(c["certificationLevel"] in F.ELIGIBLE_LEVELS["sandbox"] for c in a["components"])
-    if refused_as_unsupported(h, t.plan(h, a), t.snapshot(h), len(h.events())):
+    before, events = t.snapshot(h), len(h.events())
+    if refused_as_unsupported(h, t.plan(h, a), before, events):
         return
     r = t.apply_artifact(h, a)
     assert r["ok"] and r["result"]["status"] == "applied", r

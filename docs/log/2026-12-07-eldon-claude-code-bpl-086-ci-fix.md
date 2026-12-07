@@ -20,3 +20,4 @@ Unknown.
 
 ## Next step
 Partner Tier 3 review of #598. Local: 273 passed on the fake, change_engine and make_frappe_harness.
+- Advisor (Opus): verdict OK; one minor defect fixed (sandbox apply case took its no-effect snapshot after the plan call).

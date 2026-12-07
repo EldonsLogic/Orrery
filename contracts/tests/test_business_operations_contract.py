@@ -191,6 +191,19 @@ class ReferenceEngine:
         return f"aud_sec{len(self.security_log) + 1:08d}"
 
 
+# Default_Ignorable_Code_Point, Unicode 18.0.0 DerivedCoreProperties.txt
+# (https://www.unicode.org/Public/UCD/latest/ucd/DerivedCoreProperties.txt, accessed 2026-12-07). Pinned, not read from
+# unicodedata: Python's table has no such property and its Unicode version moves with the interpreter (section 5).
+DEFAULT_IGNORABLE = ((0x00AD, 0x00AD), (0x034F, 0x034F), (0x061C, 0x061C), (0x115F, 0x1160), (0x17B4, 0x17B5),
+                     (0x180B, 0x180F), (0x200B, 0x200F), (0x202A, 0x202E), (0x2060, 0x206F), (0x3164, 0x3164),
+                     (0xFE00, 0xFE0F), (0xFEFF, 0xFEFF), (0xFFA0, 0xFFA0), (0xFFF0, 0xFFF8), (0x1BCA0, 0x1BCA3),
+                     (0x1D173, 0x1D17A), (0xE0000, 0xE0FFF))
+
+
+def _default_ignorable(cp):
+    return any(lo <= cp <= hi for lo, hi in DEFAULT_IGNORABLE)
+
+
 class TenantEngine:
     """In-memory reference of contracts/business-operations.md sections 4 to 9 for one tenant's store."""
 
@@ -289,12 +302,13 @@ class TenantEngine:
 
     @staticmethod
     def _bad_text(inp):
-        """Section 5: untrusted text holds no Unicode format (Cf) character and no character of the Tags block
-        (U+E0000 to U+E007F, assigned or not); the schema already refuses the listed controls, bidi marks and separators."""
+        """Section 5: untrusted text holds no Unicode format (Cf) character and no default-ignorable code point (Unicode
+        18.0.0, DEFAULT_IGNORABLE), assigned or not; the schema already refuses the listed controls, bidi marks,
+        separators and the default-ignorable code points of the Basic Multilingual Plane."""
         fields = [(f"/lines/{i}/description", ln.get("description", "")) for i, ln in enumerate(inp.get("lines", []))]
         fields.append(("/note", inp.get("note", "")))
         for ptr, text in fields:
-            if any(unicodedata.category(c) == "Cf" or 0xE0000 <= ord(c) <= 0xE007F for c in text):
+            if any(unicodedata.category(c) == "Cf" or _default_ignorable(ord(c)) for c in text):
                 return ptr
         return None
 
@@ -829,6 +843,30 @@ def test_engine_refuses_the_whole_tag_block():
     for cp in (0xE0000, 0xE0001, 0xE0010, 0xE0041, 0xE007F):
         assert TenantEngine._bad_text({"lines": [{"description": "ref " + chr(cp)}]}) == "/lines/0/description", hex(cp)
     assert TenantEngine._bad_text({"lines": [{"description": "Transfer ref 49 تحويل"}]}) is None
+
+
+EXTERNAL_TEXT = Draft202012Validator({"$schema": SCHEMA["$schema"], "$defs": SCHEMA["$defs"], "$ref": "#/$defs/externalText"})
+
+
+def test_every_default_ignorable_code_point_is_refused():
+    """Section 5 (DSC-031): every Default_Ignorable_Code_Point of Unicode 18.0.0 is refused in untrusted text. The schema
+    refuses those of the Basic Multilingual Plane; the engine side refuses all of them, and is the only refusal outside
+    that plane (a portable pattern cannot express supplementary ranges)."""
+    for lo, hi in DEFAULT_IGNORABLE:
+        for cp in range(lo, hi + 1):
+            text = "ref " + chr(cp) + " 49"
+            if cp <= 0xFFFF:
+                assert not EXTERNAL_TEXT.is_valid(text), hex(cp)
+            else:
+                assert EXTERNAL_TEXT.is_valid(text), hex(cp)              # the engine side is the only refusal here
+            assert TenantEngine._bad_text({"lines": [{"description": text}]}) == "/lines/0/description", hex(cp)
+            assert TenantEngine._bad_text({"note": text}) == "/note", hex(cp)
+
+
+def test_arabic_and_latin_bank_text_still_passes():
+    for text in ("Transfer ref 49 تحويل", "حوالة واردة من مؤسسة النور ٤٩", "POS 1234 مدى", "Salary – Dec ١٤٤٨"):
+        assert EXTERNAL_TEXT.is_valid(text), text
+        assert TenantEngine._bad_text({"lines": [{"description": text}], "note": text}) is None, text
 
 
 def test_loader_refuses_a_duplicate_member_name_and_keeps_the_number_token():

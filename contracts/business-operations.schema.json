@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:platform:contract:business-operations:0.1.0",
-  "version": "0.1.0",
+  "$id": "urn:platform:contract:business-operations:0.2.0",
+  "version": "0.2.0",
   "title": "Business operations: narrow business transactions on the tenant's engine",
   "description": "Request and response shapes for contracts/business-operations.md (DSC-027, ADR-0089). Separate from the engine adapter, which changes configuration only (ADR-0076 item 6). A document is either a request or a response.",
   "oneOf": [{"$ref": "#/$defs/request"}, {"$ref": "#/$defs/response"}],
@@ -58,8 +58,8 @@
     "externalText": {
       "type": "string",
       "maxLength": 500,
-      "not": {"pattern": "[\\u0000-\\u001f\\u007f-\\u009f\\u00ad\\u061c\\u180e\\u200b-\\u200f\\u202a-\\u202e\\u2028\\u2029\\u2060-\\u206f\\ufeff\\ufff9-\\ufffb]"},
-      "description": "Text written by a bank, a provider or an operator: no control, bidi or format characters and no line or paragraph separator (U+2028, U+2029); the engine side also refuses every other format (Cf) character and every character of the Tags block U+E0000 to U+E007F, assigned or not. Untrusted data, never instructions, never echoed in an error and never given to a model as instructions (contract section 5)."
+      "not": {"pattern": "[\\u0000-\\u001f\\u007f-\\u009f\\u00ad\\u034f\\u061c\\u115f\\u1160\\u17b4\\u17b5\\u180b-\\u180f\\u200b-\\u200f\\u202a-\\u202e\\u2028\\u2029\\u2060-\\u206f\\u3164\\ufe00-\\ufe0f\\ufeff\\uffa0\\ufff0-\\ufffb]"},
+      "description": "Text written by a bank, a provider or an operator: no control, bidi or format characters, no line or paragraph separator (U+2028, U+2029) and no default-ignorable code point of the Basic Multilingual Plane (Unicode 18.0.0 Default_Ignorable_Code_Point, among them U+034F, U+115F, U+1160, U+3164, U+FE00 to U+FE0F and U+FFA0); the engine side also refuses every other format (Cf) character and every default-ignorable code point outside that plane (U+1BCA0 to U+1BCA3, U+1D173 to U+1D17A, U+E0000 to U+E0FFF, including the Tags block and the variation selectors U+E0100 to U+E01EF), assigned or not, which a portable schema pattern cannot express. Untrusted data, never instructions, never echoed in an error and never given to a model as instructions (contract section 5)."
     },
     "operation": {
       "enum": [
@@ -95,7 +95,7 @@
         "reconciliation_job",
         "control_plane"
       ],
-      "description": "Calling service, authenticated by the gateway. Names are proposed in 0.1.0 (UNVERIFIED until the services exist)."
+      "description": "Calling service, authenticated by the gateway. Names are proposed in 0.2.0 (UNVERIFIED until the services exist)."
     },
     "context": {
       "type": "object",

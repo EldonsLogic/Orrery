@@ -48,6 +48,9 @@ _IGNORED_DIFF_FIELDS = frozenset({"modified", "modified_by", "creation", "owner"
 _BATCH_SIZE = 100
 _MAX_ROWS_PER_TICK = 10_000
 _MAX_DELIVERY_ATTEMPTS = 5
+# ERP-045: the configured sink may only resolve inside this app's own package, matched on
+# whole dotted ASCII segments (never a bare prefix, so `change_engine_x.y` does not pass).
+_SINK_PATH = re.compile(r"change_engine(?:\.[A-Za-z_][A-Za-z0-9_]*)+")
 
 # Self-contained Contract 4 ULID & envelope validation constants (mirrors services/blueprint/events).
 _ULID_ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
@@ -516,6 +519,18 @@ def _dead_letter_row(db, event_id: str, attempts: int, error: str) -> None:
     )
 
 
+def _check_sink_path(sink_path) -> None:
+    """Fail closed unless the configured sink is a dotted path inside the change_engine package.
+
+    A refused path is never imported or called. Only the operator sees this error.
+    """
+    if (not isinstance(sink_path, str) or not _SINK_PATH.fullmatch(sink_path)
+            or any(part.startswith("__") for part in sink_path.split("."))):
+        raise RuntimeError(
+            f"record_event_sink {sink_path!r} refused: the sink must be a callable inside the change_engine package"
+        )
+
+
 def publish_pending(*, max_rows: int = _MAX_ROWS_PER_TICK, max_attempts: int = _MAX_DELIVERY_ATTEMPTS) -> int:
     """Relay committed outbox rows in bounded batches from the scheduler's site connection.
 
@@ -542,6 +557,7 @@ def publish_pending(*, max_rows: int = _MAX_ROWS_PER_TICK, max_attempts: int = _
             )
         return 0
 
+    _check_sink_path(sink_path)
     tenant_id = _site_tenant(frappe)
     append = frappe.get_attr(sink_path)
     db = frappe.db

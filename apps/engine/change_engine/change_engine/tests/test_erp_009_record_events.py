@@ -139,7 +139,7 @@ def sites(tmp_path, monkeypatch):
         connections.append(database.connection)
         engine.conf = {"tenant_id": tenant, "db_name": tenant}
         if worker:
-            engine.conf["record_event_sink"] = "test.append"
+            engine.conf["record_event_sink"] = "change_engine.test_sink.append"
         engine.db = database
         return database
 
@@ -149,7 +149,7 @@ def sites(tmp_path, monkeypatch):
 
 
 def run_publisher(engine, append, **kwargs):
-    engine.get_attr = lambda path: {"test.append": append}[path]
+    engine.get_attr = lambda path: {"change_engine.test_sink.append": append}[path]
     path, = hooks.scheduler_events["all"]
     module, name = path.rsplit(".", 1)
     return getattr(importlib.import_module(module), name)(**kwargs)
@@ -550,7 +550,7 @@ def test_concurrent_publishers_serialize_with_advisory_lock_without_duplicates(s
     def make_worker_frappe():
         wdb = Database(db.path)
         return SimpleNamespace(
-            conf={"tenant_id": "t_alpha", "db_name": "t_alpha", "record_event_sink": "test.append"},
+            conf={"tenant_id": "t_alpha", "db_name": "t_alpha", "record_event_sink": "change_engine.test_sink.append"},
             local=SimpleNamespace(),
             flags=SimpleNamespace(in_install=False, in_migrate=False, in_patch=False),
             session=SimpleNamespace(user="frappe-private@example.invalid"),
@@ -693,7 +693,7 @@ def sink(ev):
     return {{"event_id": ev["event_id"], "tenant_id": ev["tenant_id"], "sequence": len(delivered)}}
 
 engine = SimpleNamespace(
-    conf={{"tenant_id": "t_iso", "db_name": "t_iso", "record_event_sink": "test.sink"}},
+    conf={{"tenant_id": "t_iso", "db_name": "t_iso", "record_event_sink": "change_engine.test_sink.sink"}},
     local=SimpleNamespace(),
     flags=SimpleNamespace(in_install=False, in_migrate=False, in_patch=False),
     session=SimpleNamespace(user="Administrator"),
@@ -765,3 +765,82 @@ def test_dead_letter_and_unset_sink_emit_operator_warnings_and_metrics(sites, ca
     assert outbox_metrics() == {"pending": 0, "dead_lettered": 1}
     assert any("01J8ZK30000000000000000099 dead-lettered" in r.message for r in caplog.records)
     assert not any("CUST-BACKLOG-1" in r.message for r in caplog.records)
+
+
+# ERP-045: the configured sink path is checked before anything is imported or called.
+_REFUSED_SINK_PATHS = [
+    "erpnext.accounts.utils.append",
+    "hrms.hr.utils.append",
+    "frappe.get_attr",
+    "change_engine_evil.append",
+    "erpnext.change_engine.append",
+    "change_engine",
+    "change_engine.",
+    ".change_engine.append",
+    "change_engine..append",
+    "change_engine.__init__.append",
+    "change_engine.adapter.__builtins__",
+    " change_engine.append",
+    "change_engine.append\n",
+    "Change_Engine.append",
+    "change_engine.app/end",
+    ["change_engine.append"],
+]
+
+
+@pytest.mark.parametrize("sink_path", _REFUSED_SINK_PATHS, ids=repr)
+def test_sink_path_outside_own_namespace_is_refused_and_never_loaded(sites, sink_path):
+    engine, select = sites
+    db = select("t_alpha")
+    invoke_hook(Document(), "after_insert")
+    db.commit()
+
+    select("t_alpha", worker=True)
+    engine.conf["record_event_sink"] = sink_path
+    loaded = []
+    engine.get_attr = loaded.append
+    from change_engine.adapter import record_events
+    with pytest.raises(RuntimeError, match="refused") as refused:
+        record_events.publish_pending()
+    assert repr(sink_path) in str(refused.value)
+    assert loaded == []
+    assert outbox_metrics() == {"pending": 1, "dead_lettered": 0}
+
+
+def test_sink_path_in_own_namespace_is_still_called(sites):
+    engine, select = sites
+    db = select("t_alpha")
+    invoke_hook(Document(), "after_insert")
+    db.commit()
+
+    select("t_alpha", worker=True)
+    sink_path = "change_engine.adapter.sinks.record_store.append"
+    engine.conf["record_event_sink"] = sink_path
+    store = MemoryStore()
+    loaded = []
+
+    def get_attr(path):
+        loaded.append(path)
+        return store.append
+
+    engine.get_attr = get_attr
+    from change_engine.adapter import record_events
+    assert record_events.publish_pending() == 1
+    assert loaded == [sink_path]
+    assert store.read("t_alpha")[0]["type"] == "sales_order.created"
+
+
+@pytest.mark.parametrize("sink_path", [None, ""])
+def test_unset_sink_path_keeps_rows_pending_without_loading(sites, sink_path):
+    engine, select = sites
+    db = select("t_alpha")
+    invoke_hook(Document(), "after_insert")
+    db.commit()
+
+    engine.conf["record_event_sink"] = sink_path
+    loaded = []
+    engine.get_attr = loaded.append
+    from change_engine.adapter import record_events
+    assert record_events.publish_pending() == 0
+    assert loaded == []
+    assert outbox_metrics() == {"pending": 1, "dead_lettered": 0}

@@ -50,3 +50,78 @@ Review: Codex gpt-6.2-sol (high) at head `4b2f72d9`, verdict CHANGES (one Medium
 - **Tests.** Offline: `RqJobSiteScopeTests` adds hook order and load shape checks, and new `OverrideBypassTests` covers the supported routes, the upload callbacks, the aliases and non-string values. Real bench: `test_single_read_is_exact` now expects `DoesNotExistError` and checks that a foreign id's refusal equals a missing id's (class, args, cause, context); it previously expected PermissionError. New `test_override_bypass_refused_in_process`. Guard-on HTTP `test_10` adds the upload callbacks and the aliases (404 through the guard). Live SEC-004: `test_prefix_twin_job_by_id_refused_both_ways` now requires 404 and identical status and body for an existing foreign id and for missing ids (foreign and own prefix), on GET and DELETE, and checks that the refused DELETE left the owner's job. New `test_failed_job_cleanup_spares_prefix_twin_on_every_route`: it plants a real failed job on T, attacks through 8 routes as A and checks T's job and its failed-registry entry after each one. It then plants a failed job on A for each of the 3 supported routes and checks A's job is gone and T's is kept.
 - **Evidence (local Docker).** Live SEC-004 at `4b2f72d9` code with the new tests: FAIL (T's failed job deleted through `/api/method/upload_file`; by-id 403 vs 404 on GET and DELETE, both ways). Each alias route also deleted T's job when run alone. With the fix: `Ran 29 tests ... OK` twice (fresh bench and the same bench after a restart), no skips. Real-bench runner: CE-SEC-005 22 OK, ERP-014 7 OK, ERP-015 10 OK. Offline: test_sec_004_live_helpers 22; with test_erp_020_route_guard, test_ce_sec_005_real_bench and test_ce_sec_005_live_http, 61 passed and 22 skipped (the offline bench skip); infra test_ce_sec_005_real_bench_ci and test_sec_004_live_isolation 15 passed.
 - **Not fixed, noted.** If server scripts were enabled (off by default and not enabled here), a System Manager script could call an alias through `frappe.call`, which runs outside the request this hook checks. PLAUSIBLE from code reading, not run: a System Manager may create a Scheduled Job Type whose `method` is the upstream cleanup and trigger it with `execute_event`. The worker then runs it with no whitelist check or override. It needs a different mechanism and is left to the coordinator. The RQ Worker and failed-registry cap stay in the next SEC-021 slice.
+
+## 2026-12-07: rounds 2-4 (summary appended in round 5; Eldon item 26)
+Corrections to the round-1 text above (lines 12 and 48 stay as written; the log is append-only):
+- The bypass refusal is no longer a PermissionError (403). Since round 2 it is the route guard's fixed plain 404 "Not Found" (`text/plain`), with the detail in the internal log only (ADR-0016).
+- The site predicate refuses a site containing any `:`, not only `::` (round 2, ADR-0099 2.2).
+- Round 2 (`f2696c2a`, Claude Opus 5.5; 1 of 2 advisor calls, the before-done call failed on overload) answered the Codex gpt-6.2-sol fix-check at `967db11d`:
+  - the single-colon refusal and the plain 404 above;
+  - route tables shared by the guard-off live tests and the guard-on `test_10`;
+  - cleanup tested in both directions;
+  - the suite docstring now names the open RQ Worker leak.
+  - SEC-004 run 47794191628: 29 offline and 32 live tests OK.
+- Round 3 (`53310d99`, Claude Opus 5.5, 2 advisor calls): sibling tables for v2 copy, `reportview.get` and `reportview.get_list`; the owner's stop control requires exactly 200 with no exception. SEC-004 run 47799287005: 29 offline and 32 live tests OK. Fix-check by Gemini 4 Neon: APPROVE.
+- Round 4 (`e4c1965f`, Claude Opus 5.5, 1 advisor call): offline pins for the sibling tables and `list_rows` unit tests (32 offline tests). Fix-check by Gemini 4 Neon: APPROVE.
+- Partner decisions recorded on the PR on 2026-12-07 (comment 7477945264): Q2, #575 merges after #579 (met: #579 merged 2026-12-07); Q3, a public upstream report after #575 merges; Q8, the Scheduled Job Type route goes to the next slice. Q8 is superseded in round 5 (below).
+- Correction to the last round-1 bullet above: the Scheduled Job Type route is no longer "PLAUSIBLE ... left to the coordinator". Eldon confirmed it (item 27), and round 5 fixes it here.
+
+## 2026-12-08: round 5, Eldon's line-by-line review 6220411292 at `e4c1965f`
+Partner decision, 2026-12-08, verbatim, on item 27: "Fix it in #575". It supersedes the partner's Q8 deferral of 2026-12-07.
+- **Item 27, fixed (`1fdc9068`).**
+  - `rq_job_controller.refuse_override_bypass_job` is a `before_job` hook (`hooks.py`). It refuses a job whose method, or whose `job_type` (Scheduled Job Type) or `function` (`frappe.enqueue` from a template or script) kwarg, names an overridden upstream function by its last part.
+  - The rule is `rq_job_scope.job_bypasses_override`, which is `bypasses_override` applied as a non-RPC name. Jobs never apply the override, so the exact upstream path is refused too; only the replacement passes.
+  - `refuse_overridden_scheduled_job` is a Scheduled Job Type `validate` hook. It refuses the same names on insert and on save, with the route guard's plain 404, because with the guard off it can be an HTTP answer.
+  - No `scheduler_events` entry in frappe, erpnext or hrms names `remove_failed_jobs` (checked in the pinned image), so migrate is unaffected.
+  - Tests, offline: `JobOverrideBypassTests` and `JobAndScheduledJobHookTests`.
+  - Tests, real bench: `test_jobs_naming_the_upstream_cleanup_are_refused_before_they_run` runs jobs through upstream `execute_job` as the worker does. `test_forced_run_of_a_saved_upstream_row_spares_the_twins` inserts a row past validate, forces it with `execute_event` and runs the queued job; every planted failed job survives, and a forced replacement row deletes only this site's job. `test_scheduled_job_type_naming_the_upstream_cleanup_is_refused_on_save` covers the save refusal.
+  - All of these tests fail on `e4c1965f`. There the forced run executes the upstream cleanup and the hooks are absent.
+- **New 2, fixed (`1fdc9068`).** Every refusal logs through `_log_refusal`, which writes `rq_job_scope.log_value`: `repr` cut to 200 characters per value, never raising. Tests: offline `LogValueTests`, plus the ast check that no refusal calls the logger directly; real bench `test_bypass_refusal_logs_each_value_cut_to_200_characters`.
+- **Item 10, fixed (`05d2ce8c`).**
+  - `sec021_more_by_id_routes` adds these routes, which the guard-off by-id test and the guard-on `test_10` both use:
+    - `frappe.desk.form.load.getdoc`;
+    - v1 `run_doc_method` (by dt/dn, by `docs`, and by `docs` with `__islocal`);
+    - v2 `/method/run_doc_method` (`document`) and v2 `/document/RQ Job/<id>/method/add_comment`;
+    - v1 GET and POST `run_method`;
+    - v1 PUT and v2 PATCH.
+  - `add_comment` is an inherited whitelisted method; `stop_job` is not whitelisted.
+  - A foreign id gets exactly a missing id's answer: 404, except 200 `[]` from `getdoc` and 403 from the `__islocal` form.
+  - The comparison ignores the random `__frappe_exc_id` the engine adds to a raised message (`stable_answer`; offline `StableAnswerTests`).
+  - The owner's answers were pinned from a local raw-bench run (`SEC021_OWNER_ANSWER`), and the owner's job stays readable after each call.
+  - These are regression locks: every listed path already loads through `SiteScopedRQJob.load_from_db` at `e4c1965f`.
+- **New 1, confirmed reachable; not fixed in this PR (stopped and reported).**
+  - On a local raw SEC-004 bench (guard off), A's Administrator stored an Email Template and rendered it through the whitelisted `frappe.email.doctype.email_template.email_template.get_email_template`. Each of these deleted T's (`x.sa`) failed job:
+    - `{{ frappe.call('frappe.tests.test_background_jobs.remove_failed_jobs') }}`;
+    - `{{ frappe.call('frappe.handler.upload_file', method='frappe.core.doctype.rq_job.rq_job.remove_failed_jobs') }}`, which needs no alias.
+  - The exact upstream path through `frappe.call` went through the override, and T's job was kept.
+  - With `"disable_render_safe_exec": 0` set on the same bench, templates get the restricted render globals and there is no `frappe.call`. All three renders failed ("module has no attribute 'call'"), and T's jobs survived.
+  - The fix Eldon named is that key in the common site config that `infra/dev/docker/entrypoint.sh` writes. That path is outside this round's allowed paths, so it waits for the coordinator. The change is bench-wide, so the print-format render tests (ERP-007, ERP-016) need a rerun with it.
+  - The async form, `frappe.enqueue` in a template (`function` kwarg), is already refused by the item 27 hook (real-bench test above).
+  - By reading only, not run: no route on the ERP-020 allowlist renders stored template text.
+- **Item 26, fixed:** the section above and this one.
+- Not blocking, unchanged: `remove_failed_jobs` stays GET-callable as upstream; the unused `UPSTREAM_REMOVE_FAILED_JOBS` constant stays.
+
+### Per-operation dispatch paths (ADR-0099 3.3; Eldon item 10)
+Tests: "off" is `live_sec_004_bench_attacks.py` (raw bench, guard off, both directions); "on" is `test_ce_sec_005_live_http.py::test_10` (guard on, plain 404); "bench" is `test_ce_sec_005_real_bench.py::TestSec021RqJobSiteScope` (in-process).
+
+| Operation | Paths | Tests |
+|---|---|---|
+| List | v1 `/api/resource/RQ Job`; v2 `/api/v2/document/RQ Job`; `frappe.client.get_list`; `frappe.desk.reportview.get` and `get_list` | off `test_prefix_twin_list_and_count_on_every_route_both_ways` and the bucket scans; on `test_10`; bench `test_list_and_count_show_only_exact_site_ids_both_ways` |
+| Count | v2 `/api/v2/doctype/RQ Job/count`; `frappe.client.get_count`; `frappe.desk.reportview.get_count` | the same three tests |
+| Read by id | v1 and v2 GET; `frappe.client.get`; v2 `/copy`; `frappe.desk.form.load.getdoc` | off `test_prefix_twin_job_by_id_on_every_route_both_ways`; on `test_10`; bench `test_single_read_is_exact` |
+| Delete, stop | v1 and v2 DELETE; v1 and v2 `rq_job.stop_job` | the same by-id tests |
+| Doc method on a loaded job | v1 `run_doc_method` dt/dn; v2 `/document/RQ Job/<id>/method/<m>`; v1 GET and POST `run_method`. `cancel`, `delete` and `stop_job` are not whitelisted on RQ Job; `add_comment`, `submit` and `rename` are inherited and whitelisted. | off and on, by-id table |
+| Doc method on a dict-built document | v1 `run_doc_method` `docs`; v2 `/method/run_doc_method` `document`. Without `__islocal`, `check_if_latest` loads the job through `load_from_db` (foreign id: 404). With `__islocal`, nothing loads. Every RQ Job operation that touches the job (`delete`, `stop_job`, `cancel`) reads `self.job`, and `_job_obj` is set only in `load_from_db`, so a dict-built document cannot act on any job. The whitelisted `add_comment`, `submit` and `rename` never read `self.job` (by reading). | off and on, by-id table |
+| Update | v1 PUT; v2 PATCH. The loader runs first; `db_update` is a no-op on RQ Job. | off and on, by-id table |
+| Failed-job cleanup, served | `/api/method/<upstream path>` (v1 and v2) and `cmd`, resolved to the override | off `cleanup_spares_other_site` (both directions); bench `test_failed_job_cleanup_deletes_only_this_sites_jobs` |
+| Failed-job cleanup, refused before dispatch | upload callbacks (v1 and v2 `upload_file`, `uploadfile`); the two aliases on v1, v2 and `cmd`; v2 `/method/RQ Job/remove_failed_jobs` | off `cleanup_spares_other_site` (plain 404, twin kept); on `test_10`; offline `OverrideBypassTests`; bench `test_override_bypass_refused_in_process` |
+| Cleanup in-process, background job (item 27) | job method, Scheduled Job Type `job_type`, `frappe.enqueue` `function` | bench `test_jobs_naming_the_upstream_cleanup_are_refused_before_they_run`; offline `JobOverrideBypassTests` |
+| Cleanup in-process, Scheduled Job Type row (item 27) | insert or save of a row (any route: REST, Desk, import); forced run through `execute_event`, or the scheduler | bench `test_scheduled_job_type_naming_the_upstream_cleanup_is_refused_on_save` and `test_forced_run_of_a_saved_upstream_row_spares_the_twins` |
+| Cleanup in-process, template (New 1) | `frappe.call` in any stored template that a whitelisted route renders, for example Email Template through `get_email_template` | reachable with the guard off (probe above); fix pending in `infra/dev/docker/entrypoint.sh` |
+| Cleanup in-process, Server Script | `frappe.call` in a Server Script | not reachable: server scripts run only with `server_script_enabled` in the common site config, which the entrypoint does not set |
+
+### Round 5 tests and models
+- Offline `test_sec_004_live_helpers`: 41 OK.
+- Local raw SEC-004 bench, `TestSec021RqJobSiteScope` run in the engine container: 9 OK. With the three runtime files reset to `e4c1965f`, the 4 new tests fail and the 5 old ones pass.
+- Fixer: Claude Opus 5.5 (effort xhigh). Coordinator: Claude Opus 5.5. Advisor: the harness's advisor tool (model not named to me), called before the approach and before done.
+- Owed: a SEC-004 `workflow_dispatch` on the new head (ADR-0099 3.3).

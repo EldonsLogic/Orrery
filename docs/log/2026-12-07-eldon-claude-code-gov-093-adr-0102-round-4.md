@@ -1,0 +1,24 @@
+# Session log: gov-093-adr-0102-round-4
+
+Date: 2026-12-07
+Author: eldon
+Tool and model: claude-code / sonnet-5.5 (advisor checkpoints: Claude Fable)
+Plan IDs: GOV-093
+
+## Summary
+One commit on PR #599 applies the partner's addition to the round-3 settlement at eda72d0d (15 points: N1, M3, M7, M2 Medium; L4, M8, L2, L5, L7, L8, L9, N2, N3, N4, N5 Low) and the ruleset facts. Eldon accepted all points.
+
+## Files touched
+- docs/decisions/ADR-0102-faster-review-and-merge-flow.md: fix-check and RULES 42 security review added to the `tier-gate` and merge conditions; RULES 10 named in items 6 and 7 and the never-defaults list; "different model" defined (advisor counts as author); approvals go stale on Tier 2 and Tier 3 after a fix; AGENTS.md cited for "a comment or approval"; three changed sentences named under Supersedes; weekend days do not run the 24-hour clock; row flips for work outside a PR; label history guards the tier; nine `tier-gate` tests and a CODEOWNERS-equals-allow-list check; engine-name check named; the automated review is posted by the CI workflow token (no bot account, ADR-0023); L5 and L6 reworded (the ADR-0031 read for this PR is the partner's); ruleset facts updated (pull request and five checks required, no bypass, strict off; GitHub API `rulesets/28949692`, read 2026-12-07); why done row GOV-093 carries this ADR; stale Q-13/Q-17/RULES 52 noted in Context.
+- docs/decisions/INDEX.md: ADR-0102 row brought up to date.
+- PR body: updated to the head, all session logs listed, author, advisor and reviewers named.
+
+## Decisions
+- 24-hour default clock skips Friday, Saturday and Sunday (point 8 asked to say whether weekends count; fail-closed choice covering both founders' weekends).
+- Automated-review poster is the CI workflow token in a workflow that does not run PR code (point 15, Eldon's choice).
+
+## Tokens or cost
+Unknown.
+
+## Next step
+Partner fix-checks points 1 to 4 and posts the Approve (his ADR-0031 read) at this head. The new open-questions entry (point 11) is outside this commit's allowed paths unless the coordinator allows it.

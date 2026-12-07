@@ -1222,24 +1222,35 @@ class TestSec021RqJobSiteScope(RealBenchTestCase):
             self._drop_scheduled_rows(self.UPSTREAM_CLEANUP, self.OURS)
 
     def test_bypass_refusal_logs_each_value_cut_to_200_characters(self) -> None:
-        """New 2: the bypass hook runs before auth, so each caller value it logs is cut to 200 characters."""
-        from unittest import mock
+        """New 2: the bypass hook runs before auth, so each caller value it logs is cut to 200 characters.
+
+        A real handler on the engine's own logger, at the level the bench sets (ERROR unless DEV_SERVER), so the
+        test also proves the refusal is written at all; a WARNING record would be dropped there.
+        """
+        import logging
 
         from werkzeug.exceptions import NotFound
 
         from change_engine.rq_job_controller import refuse_override_bypass
 
         logged = []
-        sink = mock.Mock()
-        sink.warning.side_effect = lambda msg, *args: logged.append(msg % args)
+
+        class Capture(logging.Handler):
+            def emit(self, record):
+                logged.append(record.getMessage())
+
+        capture = Capture()
+        engine_logger = frappe.logger("rq_job_scope")
+        engine_logger.addHandler(capture)
         saved = frappe.local.form_dict
         try:
             frappe.local.form_dict = frappe._dict(cmd="c" * 5000, method=" " * 5000 + self.UPSTREAM_CLEANUP)
-            with mock.patch.object(frappe, "logger", return_value=sink), self.assertRaises(NotFound):
+            with self.assertRaises(NotFound):
                 refuse_override_bypass()
         finally:
             frappe.local.form_dict = saved
-        self.assertEqual(len(logged), 1)
+            engine_logger.removeHandler(capture)
+        self.assertEqual(len(logged), 1, "the refusal was not written at the logger's level")
         self.assertIn("cmd='" + "c" * 199 + " ", logged[0])
         self.assertNotIn("c" * 200, logged[0])
         self.assertLess(len(logged[0]), 700)

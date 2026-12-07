@@ -134,8 +134,9 @@ def refuse_overridden_scheduled_job(doc, method=None):
 
 def _log_refusal(what, **values):
     # Logging must never turn a refusal into a different answer, so a logging failure is ignored.
+    # ERROR, not WARNING: the engine sets a module logger to ERROR unless DEV_SERVER is set, so a warning is dropped.
     try:
         detail = " ".join(f"{key}={log_value(value)}" for key, value in values.items())
-        frappe.logger("rq_job_scope").warning("refused %s: %s", what, detail)
+        frappe.logger("rq_job_scope").error("refused %s: %s", what, detail)
     except Exception:
         pass

@@ -498,7 +498,7 @@ class JobAndScheduledJobHookTests(unittest.TestCase):
                 self.assertFalse({c for c in calls if "logger" in c}, "log only through _log_refusal")
         log = ast.unparse(self.fns["_log_refusal"])
         self.assertIn("log_value(value)", log)
-        self.assertIn("warning('refused %s: %s', what, detail)", log)
+        self.assertIn("error('refused %s: %s', what, detail)", log)
 
 
 if __name__ == "__main__":

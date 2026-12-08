@@ -721,13 +721,13 @@ def test_record_grant_is_rechecked_before_the_second_frame(make):
     deps, store = make()
     calls = []
 
-    def once(p, n):  # grants the first call for an item, denies after: a record access change mid-item
+    def once(p, n):  # grants the check and the first frame, denies after: a record access change mid-item
         calls.append(n.seq)
-        return frozenset({"name"}) if calls.count(n.seq) == 1 else None
+        return frozenset({"name"}) if calls.count(n.seq) <= 2 else None
 
     evs, raw = collect(updates(deps, cfg=cfg_for(FakeFeed([note(1)]), authorize=once), polls=1))
     assert [n["refId"] for n in notes(evs)] == ["thr_1"]
-    assert "live.update" not in raw and calls.count(1) >= 2
+    assert "live.update" not in raw and calls.count(1) >= 3
     reasons = [e["data"]["reason_code"] for e in store.read("t_acme") if e["type"] == "permission.denied"]
     assert reasons == ["record_not_authorized"]
 
@@ -739,7 +739,7 @@ def test_record_grant_that_shrinks_or_fails_before_the_second_frame_stops_the_it
 
         def auth(p, n, second=second):
             calls.append(n.seq)
-            if calls.count(n.seq) == 1:
+            if calls.count(n.seq) <= 2:
                 return frozenset({"name"})
             if isinstance(second, Exception):
                 raise second
@@ -802,5 +802,45 @@ def test_out_of_range_sequence_is_dropped_in_the_initial_drain(make, bad):
 
     evs, _ = collect(updates(deps, Feed([note(1), note(2)])))
     assert evs[-1]["type"] == "RUN_FINISHED" and [n["refId"] for n in notes(evs)] == ["thr_1", "thr_2"]
+    reasons = [e["data"]["reason_code"] for e in store.read("t_acme") if e["type"] == "permission.denied"]
+    assert reasons == ["bad_sequence"]
+
+
+# -- partner review (327895a): M2 (grant re-checked before the FIRST frame too), L8 (audit before the drain fault) --
+@pytest.mark.parametrize("second", [None, frozenset(), RuntimeError("down")])
+def test_record_grant_revoked_before_the_first_frame_sends_nothing(make, second):
+    deps, store = make()
+    calls = []
+
+    def auth(p, n):  # grants while the item is prepared, then is revoked or narrowed before the first frame
+        calls.append(n.seq)
+        if calls.count(n.seq) == 1:
+            return frozenset({"name"})
+        if isinstance(second, Exception):
+            raise second
+        return second
+
+    evs, raw = collect(updates(deps, cfg=cfg_for(FakeFeed([note(1)]), authorize=auth), polls=1))
+    assert notes(evs) == [] and "live.update" not in raw and "Layla" not in raw
+    assert evs[-1]["type"] == "RUN_FINISHED" and calls.count(1) == 2
+    assert _ping_cursors(evs) == ["0"]  # the heartbeat never advances past an item that was not shown
+    reasons = [e["data"]["reason_code"] for e in store.read("t_acme") if e["type"] == "permission.denied"]
+    assert reasons == ["record_not_authorized"]
+
+
+def test_full_drain_batch_with_no_valid_sequence_is_audited_before_the_fault(make):
+    deps, store = make()
+
+    class Feed(FakeFeed):
+        def read(self, principal, surfaces, cursor, limit):
+            out = []
+            for i in range(limit):
+                b = note(i + 1)
+                object.__setattr__(b, "seq", "x")
+                out.append(b)
+            return out
+
+    evs, _ = collect(updates(deps, cfg=cfg_for(Feed(), batch=4), polls=1))
+    assert evs[-1]["type"] == "RUN_ERROR" and notes(evs) == []
     reasons = [e["data"]["reason_code"] for e in store.read("t_acme") if e["type"] == "permission.denied"]
     assert reasons == ["bad_sequence"]

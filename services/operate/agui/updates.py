@@ -239,6 +239,9 @@ def _stream(deps, cfg, p, surfaces, seq, locale, headers, sleep, clock, max_poll
                     if not valid:  # the position only moves over validated sequences; bad ones are dropped below
                         if len(batch) < cfg.batch:
                             break
+                        if "bad_sequence" not in denied:  # audit the bad sequences before failing closed
+                            denied.add("bad_sequence")
+                            deps.auditor.denied(p.tenant_id, "bad_sequence")
                         raise DomainFailure("limit")  # a full batch with no valid position: the head cannot be reached
                     last = valid[-1]
                     if at is not None and last <= int(at):
@@ -288,19 +291,24 @@ def _stream(deps, cfg, p, surfaces, seq, locale, headers, sleep, clock, max_poll
                         denied.add(reason)
                         deps.auditor.denied(p.tenant_id, reason)
                     continue
-                for i, f in enumerate(frames):
+                item_sent = 0
+                for f in frames:
                     again, now_allowed = current()  # permissions changed since this item was checked: send nothing more
                     if now_allowed != allowed or set(map(str, again.role_ids)) != set(map(str, fresh.role_ids)):
                         raise AuthFailure(401)
-                    if i:  # the record grant is asked again too: a revoked or narrowed grant stops the rest of this item
-                        now_fields = _fields(cfg, again, n)
-                        if now_fields is None or not fields <= now_fields:
-                            if "record_not_authorized" not in denied:
-                                denied.add("record_not_authorized")
-                                deps.auditor.denied(p.tenant_id, "record_not_authorized")
-                            break
+                    # the record grant is asked again before every frame, the first included:
+                    # a revoked or narrowed grant stops the rest of this item
+                    now_fields = _fields(cfg, again, n)
+                    if now_fields is None or not fields <= now_fields:
+                        if "record_not_authorized" not in denied:
+                            denied.add("record_not_authorized")
+                            deps.auditor.denied(p.tenant_id, "record_not_authorized")
+                        break
                     yield f
                     sent += 1
+                    item_sent += 1
+                if not item_sent:  # nothing of this item was shown: the shown position stays where it was
+                    continue
                 shown = nseq  # the first frame already carried this position's cursor
                 emitted = True
                 if sent >= max_events:

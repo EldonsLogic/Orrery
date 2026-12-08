@@ -7,14 +7,14 @@ record and every denial is written to the audit port; a failed audit write refus
 Audit volume (rules for the real audit port; the fake stores everything):
 - a denial from `check` is written once per (tenant, subject, meter, outcome) per minute;
   further identical denials in that minute are counted, not stored.
-- `record` policy denials (no plan or meter, MTR-021/MTR-020, and MTR-022 after its
-  "attempt") are written once per (tenant, subject, meter, request id, outcome) per minute;
-  a repeat in that minute, with its "attempt", is counted on the first pair, not stored.
-- the first "attempt" for a request id, and every attempt that is not followed by one of
-  those denials (allowed, replayed, MTR-030, MTR-050), is never collapsed or dropped.
-- fresh request ids are bounded by a per-(tenant, subject) ceiling of 600 `record` events a
-  minute; past it the port's write raises, so `record` refuses with MTR-050 before counting
-  anything (fail closed: a refusal, never a dropped event).
+- every `record` "attempt" event is stored; none is collapsed or dropped.
+- a `record` policy denial (MTR-020, MTR-021, MTR-022) is written once per (tenant, subject,
+  meter, request id, outcome) per minute; repeats in that minute are counted, not stored.
+- "attempt" events are capped at 300 per (tenant, subject) per minute (so at most 600 `record`
+  events); past the cap the attempt write raises, so `record` refuses with MTR-050 before
+  counting anything (fail closed: a refusal, never a dropped event). The cap never refuses
+  the outcome event after an attempt it accepted. Callers must not retry a policy denial with the
+  same id in the same month, and must back off (1 s, doubling) before retrying an MTR-050.
 The live plan directory must return no plan for suspended, exported and deleted tenants
 (live claims still verify after a suspension, so this is the only block; PLT-006 on PLT-004)."""
 

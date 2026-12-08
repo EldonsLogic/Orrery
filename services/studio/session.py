@@ -317,13 +317,16 @@ class Session:
 
     def _refuse_existing_non_sandbox_site(self) -> None:
         """Before provision_site: a site that already exists as anything but sandbox is refused first, so a first apply
-        never calls provision_site over it. An absent site answers with an error or a null class; that is fine here
-        because _require_sandbox_site runs strictly right after provisioning."""
+        never calls provision_site over it. Only the adapter's `tenant_not_found` (engine-adapter.md, no site record)
+        means "no site yet" and lets provisioning go on. Every other engine error (unavailable, timeout, site_not_ready)
+        and a success that carries no site class are refused: fail closed, never provision on a doubt."""
         try:
             site_class = self._call("site_status", {}, "/site").get("siteClass")
-        except StudioError:
-            return   # no site yet
-        if site_class not in ("sandbox", None):
+        except StudioError as err:
+            if err.code == "tenant_not_found":
+                return   # no site yet
+            raise
+        if site_class != "sandbox":
             raise StudioError(403, "STUDIO-APPROVAL-SANDBOX-ONLY", "/site")
 
     @staticmethod

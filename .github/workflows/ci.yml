@@ -58,27 +58,29 @@ jobs:
 
   merge-bookkeeping:
     # GOV-100: each merge of main must be clean or row-resolved by scripts/merge_bookkeeping.py
-    # (ADR-0102 item 7). The working tree is the base commit (main), so main's copy of the
-    # checker and helper runs; the PR's commits are only fetched as git objects and inspected.
-    # A PR can still rewrite this job (pull_request uses the PR's ci.yml): ci.yml edits are
-    # Tier 3 and the ruleset covers the final landing into main.
+    # (ADR-0102 item 7). The working tree is main's tip whatever the PR's base (stacked PRs
+    # target feature branches), so main's copy of the checker and helper runs; the PR's commits
+    # are only fetched as git objects. A PR can still rewrite this job (pull_request uses the
+    # PR's ci.yml), so tier-gate must run the check from main; .github/workflows/ stays
+    # founder-owned (ADR-0102). The final landing into main is not checked here.
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ github.event.pull_request.base.sha }}
+          ref: main
           fetch-depth: 0
       - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
       - name: Merge-main commits change only bookkeeping rows, keeping both sides (main's checker)
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
           set -euo pipefail
+          BASE_SHA="$(git rev-parse HEAD)"
+          echo "Checking with main's scripts at $BASE_SHA (PR base branch: $GITHUB_BASE_REF)"
           if [ ! -f scripts/check_merge_bookkeeping.py ]; then
             echo "SKIP: main ($BASE_SHA) has no scripts/check_merge_bookkeeping.py yet (the PR that adds it); nothing was checked"
             exit 0

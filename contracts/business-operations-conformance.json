@@ -105,7 +105,10 @@
       {"approvalId": "APR-PMT-0926", "subjectRef": {"providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0926"}, "digest": "sha256:8be7ead33f9906dc46b5d172f47bb4de660cb1586df2db3d7fe610a3fbffe3ab", "status": "approved", "approver": {"kind": "user", "id": "usr_fixture_owner", "roleIds": ["owner"]}},
       {"approvalId": "APR-PMT-0927", "subjectRef": {"providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0927"}, "digest": "sha256:59cda1b14a9f07d4823b42ef3bc82d6a079e3119d85ff5bb540c51bc0e72b01d", "status": "approved", "initiator": {"kind": "system", "id": "payments_reconciliation"}, "approver": {"kind": "agent", "id": "agt_fixture_sesh", "roleIds": ["owner"]}},
       {"approvalId": "APR-PMT-0928", "subjectRef": {"providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0928"}, "digest": "sha256:df0a5c857a855cb66611d5d1c0f7c3f7ec58d7803e704484d557335d5d5db87a", "status": "approved", "initiator": {"kind": "system", "id": "payments_reconciliation"}, "approver": {"kind": "user", "id": "usr_fixture_owner", "roleIds": ["owner"]}},
-      {"approvalId": "APR-PMT-0929", "subjectRef": {"providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0929"}, "digest": "sha256:20611dae21aa8403f23ebbbcd134dd10a8e953eecfbd559dc287013888ba93d6", "status": "approved", "initiator": {"kind": "user", "id": "usr_fixture_owner"}, "approver": {"kind": "user", "id": "usr_fixture_owner", "roleIds": ["owner"]}, "breakGlass": {"reason": "No second approver this week; owner posts the receipt alone"}}
+      {"approvalId": "APR-PMT-0929", "subjectRef": {"providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0929"}, "digest": "sha256:20611dae21aa8403f23ebbbcd134dd10a8e953eecfbd559dc287013888ba93d6", "status": "approved", "initiator": {"kind": "user", "id": "usr_fixture_owner"}, "approver": {"kind": "user", "id": "usr_fixture_owner", "roleIds": ["owner"]}, "breakGlass": {"reason": "No second approver this week; owner posts the receipt alone"}},
+      {"approvalId": "APR-PMT-0930", "subjectRef": {"providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0930"}, "digest": "sha256:1803179dacf57a2eaa437829ea3233665d234ee32219159e4c9c6628819c3ee7", "status": "approved", "initiator": {"kind": "agent", "id": "agt_fixture_sesh"}, "approver": {"kind": "user", "id": "usr_fixture_owner", "roleIds": ["owner"]}},
+      {"approvalId": "APR-PMT-0931", "subjectRef": {"providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0931"}, "digest": "sha256:65c5d1feb9de3a9c5a15c14a518fed52c54b12f24e7eda41fab44347915e248c", "status": "approved", "initiator": {"kind": "system", "id": "payments_reconciliation"}},
+      {"approvalId": "APR-PMT-0932", "subjectRef": {"providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0932"}, "digest": "sha256:8a87b1fc8b53f10266b4a9b5ff85623684595deccf6717b76fb4cffd600073e9", "status": "approved", "initiator": {"kind": "user", "id": "usr_fixture_owner"}, "approver": {"kind": "user", "id": "usr_fixture_finance", "roleIds": ["finance_approver"]}}
     ]
   },
   "otherTenants": {
@@ -2189,6 +2192,24 @@
           "op": "record_payment",
           "as": "payments",
           "input": {"idempotencyKey": "01JQK000929000000000000000", "approvalId": "APR-PMT-0929", "providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0929", "partyRef": "CUST-1", "amount": "950.00", "currency": "SAR", "receivedAt": "2026-12-04T09:00:00Z"},
+          "expect": {"ok": true, "replayed": false, "result": {"status": "completed"}}
+        },
+        {
+          "op": "record_payment",
+          "as": "payments",
+          "input": {"idempotencyKey": "01JQK000930000000000000000", "approvalId": "APR-PMT-0930", "providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0930", "partyRef": "CUST-1", "amount": "950.00", "currency": "SAR", "receivedAt": "2026-12-04T09:00:00Z"},
+          "expect": {"ok": false, "error": {"code": "approval_required", "retryable": false}}
+        },
+        {
+          "op": "record_payment",
+          "as": "payments",
+          "input": {"idempotencyKey": "01JQK000931000000000000000", "approvalId": "APR-PMT-0931", "providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0931", "partyRef": "CUST-1", "amount": "950.00", "currency": "SAR", "receivedAt": "2026-12-04T09:00:00Z"},
+          "expect": {"ok": false, "error": {"code": "approval_required", "retryable": false}}
+        },
+        {
+          "op": "record_payment",
+          "as": "payments",
+          "input": {"idempotencyKey": "01JQK000932000000000000000", "approvalId": "APR-PMT-0932", "providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0932", "partyRef": "CUST-1", "amount": "950.00", "currency": "SAR", "receivedAt": "2026-12-04T09:00:00Z"},
           "expect": {"ok": true, "replayed": false, "result": {"status": "completed"}}
         }
       ]

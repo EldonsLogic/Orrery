@@ -532,8 +532,8 @@ class TenantEngine:
         a human approver who is the tenant owner or holds the owner-granted finance approver role; never the recorded
         initiator, except the owner alone through break-glass with a written reason. A missing field refuses."""
         ini, apr, bg = a.get("initiator"), a.get("approver"), a.get("breakGlass")
-        if not isinstance(ini, dict) or not ini.get("kind") or not ini.get("id"):
-            return False  # no initiator recorded: separation cannot be checked, fail closed
+        if not isinstance(ini, dict) or ini.get("kind") not in ("system", "user") or not ini.get("id"):
+            return False  # no initiator recorded, or one that is neither the platform nor a user: fail closed
         if not isinstance(apr, dict) or apr.get("kind") != "user" or not apr.get("id"):
             return False  # only a human approves (ADR-0027); agents and systems never do
         roles = set(apr.get("roleIds") or ())

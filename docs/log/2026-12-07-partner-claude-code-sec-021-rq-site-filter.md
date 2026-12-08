@@ -178,3 +178,85 @@ Tests: "off" is `live_sec_004_bench_attacks.py` (raw bench, guard off, both dire
   - The same happens on the stack with `disable_render_safe_exec: 0`.
   - Not checked: reachability with the guard on, and whether a Blueprint apply can create a virtual field.
 - **Models.** Fixer: Claude Opus 5.5 (effort xhigh). Coordinator: Claude Opus 5.5. Advisor: Claude Fable, 2 calls (before the approach and before done), so Fable is an author model of this round under ADR-0102.
+
+## 2026-12-08: round 7, H1 (virtual-field `options`) closed at the sink; not pushed, a rule conflict needs the founders
+- **Basis.** The partner's instruction on 2026-12-08 to coordinator 102: "Focus for this thread: get #575 and #554 merge-ready". RULES 53 (fix findings in the same PR). ADR-0102 (no deferral of a security finding). The partner made no separate decision on this finding.
+- **Answers Eldon's review at `595c72db`** (Claude Sonnet 5.5, REQUEST_CHANGES). It closed New 1 and opened H1, the virtual-field `options` route.
+- **Status.** Commits `8136b1d7` (fix and tests) and `789e7c61` (live test both ways) are local and not pushed. See "Rule conflict" below.
+- **Severity, checked on `595c72db` runtime files.**
+  - Guard on, step one: the allowlisted adapter `apply_property_setter_change(doctype="Sales Order", fieldname="last_scanned_warehouse", property_name="options", value="frappe.call('<cleanup alias>')")` ran in-process as Administrator on a clean SEC-004 tenant site. It returned `APPLIED` / `PROPERTY_SETTER_APPLIED`. Reading a Sales Order then deleted the twin's failed job.
+  - Guard on, step two, through HTTP on the real-bench stack: a GET `/api/resource/Sales Order/<name>` through the guard deleted the twin's job twice. Once by a plain Sales User (through the job's Redis client), once by a System Manager with Sales User (through the cleanup alias). The adapter RPC on that CI site refused with `site_unresolvable`. The likely cause, UNVERIFIED, is earlier tests leaving rows under another identity (CE-SEC-011 F). So the test writes the same property setter in-process, and an end-to-end guard-on HTTP apply is not claimed.
+  - The Blueprint `is_virtual=1` refusal (`guarded_apply/safety_guardrails.py:409`) blocks only creating such a field. It does not block a property setter on an existing standard virtual field.
+  - A non-Administrator System Manager over HTTP (guard off), with an API token: POST a Custom Field, POST a ToDo, and the twin's failed job was deleted.
+- **Inventory** (frappe 15.126.0, erpnext 15.124.5, hrms 15.64.8, rq 1.15.1, read in the bench image).
+  - **Routes from a name or a sandbox to a call:**
+    - R1-R3 RPC v1, upload callback and v2 (whitelist check; override on the exact name only);
+    - R4 `frappe.call` in the exec globals;
+    - R5 `frappe.enqueue` in the exec globals, which returns the RQ `Job`;
+    - R6 Scheduled Job Type `execute` (`get_attr(method)()`, no whitelist check);
+    - R7 a live document's `queue_action(..., enqueue_after_commit=False)`, which returns the `Job`;
+    - R8 the RQ Job document's `job`.
+  - **Sandboxes that get exec globals or a live document:**
+    - virtual-field `options` (`model/document.py:2128-2135`, no `server_script_enabled` check);
+    - Notification, Webhook, Service Level Agreement and Inventory Dimension conditions;
+    - Jinja given a live document.
+  - **Callables:**
+    - C1 `remove_failed_jobs` and its two test-module re-exports (prefix filter `rq_job.py:185`);
+    - C2 the upstream list and count;
+    - C3 `doctor.purge_pending_jobs()` (every queue of every site);
+    - C4 `truncate_failed_registry` (the default `on_failure`, which trims every site);
+    - C5 the raw `Job`, Queue or Redis client reachable from a sandbox;
+    - C9 rq `Callback` given a dotted name (the worker imports and calls it with the raw Redis client; shown with `builtins.print`).
+  - **Not changed:**
+    - C6 the by-id actions (exact upstream);
+    - C8 `enqueue(deduplicate=True)` (own namespace);
+    - C7 read-only prefix leaks: `doctor.any_job_pending` and the RQ Worker current job id. These belong to the next slice per ADR-0099.
+  - **Shown unreachable:**
+    - R9 `search_widget` (calls with 7 positional arguments; a zero-argument cleanup raises TypeError);
+    - R10 Report `execute_module` (the path is built from a standard report's module only);
+    - R11 operator hooks only.
+- **Fixes in `8136b1d7`.** New module `CE/sec_021_rq_sinks.py`, installed on import. `rq_job_controller.py:27` imports it, and the `before_request` and `before_job` hooks import the controller first.
+  - S1, for C1 and C2 by every name and route: `filter_current_site_jobs` is rebound to the exact `<site>::` predicate (`sec_021_rq_sinks.py:47`, install `:94`).
+  - S2, for C4: the failure callback trims only the failing job's site (`:52`).
+  - S3, for C9: `FunctionCallback` refuses a dotted-name callback (`:65`).
+  - S4, for C5: RestrictedPython and the Jinja sandbox refuse every attribute read on `Job`, `Queue`, `BaseRegistry`, `Worker` or `Redis` (`:44`, `:74`, `:84`). The refusal is by type.
+  - S5, for C3: `HookOnlyScheduledJobType.execute` runs only a method registered in `scheduler_events` (`rq_job_controller.py:146`, `hooks.py:65`, `rq_job_scope.py:75`).
+- **Tests, one per route.**
+  - Real bench, `test_ce_sec_005_real_bench.py`:
+    - `:1420` every name, called as a function object;
+    - `:1438` virtual field to cleanup alias;
+    - `:1447` virtual field to Redis client, through 3 receivers;
+    - `:1463` Notification condition;
+    - `:1494` Jinja with a live document;
+    - `:1511` Scheduled Job Type `purge_pending_jobs` (in-process, `run_scheduled_job`, and a forced worker run);
+    - `:1546` string callbacks;
+    - `:1568` failure callback;
+    - `:1191` changed (a non-hook row no longer runs; the positive control is now a hook method).
+  - Live raw bench: `live_sec_004_bench_attacks.py:1143`, both ways, 3 options each.
+  - Guard on: `test_ce_sec_005_live_http.py:417`.
+  - Offline: `test_sec_004_live_helpers.py:507` `SinkTests`, plus the `override_doctype_class` pin.
+- **Red runs (runtime wiring equal to `595c72db`).**
+  - Real-bench class on a fresh stack, worker stopped, final test versions: 21 tests, 15 failures, 0 errors, each the expected reason.
+  - Live suite, both ways: 4 failures (A on T, all 3 routes; T on A, the Redis-client route only, because the upstream prefix filter never matched A from T).
+  - Guard-on CI stack: CE-SEC-005 41 tests, 15 failures. `test_11` with the in-process setter: 2 failures.
+  - An earlier raw-suite red also showed 3 count failures. They came from stale ids left by the previous red run's Redis-client deletion, not from a regression, and are excluded.
+- **Green runs.**
+  - Offline helpers: 45 OK.
+  - Infra unittest discover: 127 OK, 10 skipped.
+  - Hygiene: OK.
+  - From `8136b1d7` on fresh stacks: `run_real_bench_ci.py` (guard on) gave CE-SEC-005 41 OK, ERP-014 7 OK and ERP-015 10 OK; `run_isolation_suite.py` gave 33 OK.
+  - With `789e7c61`: the live suite with `--reuse` on a stack built from head gave 33 OK.
+- **Path table, appended row.** "Cleanup in-process, virtual-field options (DocField, Custom Field, Property Setter)": closed by S1 (cleanup by any name) and S4 (Redis client). Reachable with the guard on through the adapter's property setter. Tests as above.
+- **Rule conflict (stop; not pushed).**
+  - ADR-0099 (Proposed, the ADR of record for this PR) says at 3.1 "Upstream code is not patched, forked or monkey-patched", and at 3.2 that an override "uses a documented hook point, not an import-time replacement".
+  - S1 to S4 are import-time replacements. No documented hook exists for sandbox attribute reads, rq callbacks or the module-level filter. Eldon's suggested route (`is_whitelisted` refusing the function) is not a hook either.
+  - S2 also conflicts with the partner's 2026-12-07 decision quoted in ADR-0099: "RQ Worker and failed-registry fixes as the next SEC-021 slice".
+  - S5 uses `override_doctype_class` and meets 3.2.
+- **Still open, not fixed here (outside the owned paths).** The adapter's property setter accepts Python in a virtual field's `options`, and upstream runs it on every read with the full exec globals. Round 7 closes only the job effects. In-site writes, mail and outbound requests stay possible. Not changed: callers that pass `restrict_globals=False`.
+- **Not checked.**
+  - A sink firing inside the worker container's own process. The worker path is covered by the before_job ordering (`background_jobs.py:222` before `:225`, by reading) and by an in-process worker run.
+  - A non-Administrator System Manager applying through the guard-on adapter end to end.
+  - GitHub CI on the new head.
+  - The SEC-004 `workflow_dispatch` (owed).
+- **Size.** This round: 8 files, +591/−22 before this log. PR against main: 11 files, +2219/−26 before this log.
+- **Models.** Fixer: Claude Opus 5.5 (effort xhigh). Coordinator: Claude Opus 5.5. Advisor: model not stated, 4 calls. The calls were: before the approach; a reconcile when the evidence conflicted; on the ADR-0099 rule conflict; before done.

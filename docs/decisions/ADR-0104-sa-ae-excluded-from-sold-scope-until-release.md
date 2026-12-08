@@ -1,8 +1,8 @@
 # ADR-0104: Saudi Arabia and the UAE excluded from the sold scope until their release passes
 
-Status: Proposed
+Status: Accepted
 Owner: eldon
-Approved by: pending (both founders in writing; a change to `excluded_markets` is a criteria change, RULES 48)
+Approved by: Eldon 2026-12-08 (in chat with his coordinator), and the partner through the approving review on PR #512. Accepted on merge; an agent's approval never accepts an ADR. The status line says exactly Accepted because the phase exit check reads it (`_adr_accepted`).
 Excluded markets: SA, AE
 
 ## Context

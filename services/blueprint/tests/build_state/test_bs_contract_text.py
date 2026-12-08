@@ -44,9 +44,9 @@ def test_text_names_the_production_block_and_the_machine_refuses_it():
     assert "single go-live enforcement point" in PRE
     w = at_cutover(blocks=True)
     n = len(w.engine.calls)
-    with pytest.raises(BuildStateError) as refused:   # BS-006 has many causes; tie the refusal to this clause
+    with pytest.raises(BuildStateError) as refused:   # BPL-074: a named blocking item is BS-018; tie the refusal to this clause
         w.live()
-    assert refused.value.code == "BS-006" and refused.value.detail == "blocks_production"
+    assert refused.value.code == "BS-018" and refused.value.detail == "blocks_production"
     assert w.state() == "simulated" and len(w.engine.calls) == n
 
 

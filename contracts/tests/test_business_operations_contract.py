@@ -473,7 +473,8 @@ class TenantEngine:
             # after the existing-effect check, so a changed redelivery stays natural_key_conflict (4.3, 6 rule 5)
             a = self.approvals.get(inp["approvalId"])
             subject = {"providerRef": inp["providerRef"], "providerPaymentId": inp["providerPaymentId"]}
-            if not self._approval_passes(a, rerun) or a["subjectRef"] != subject or a["digest"] != self._digest(op, inp):
+            if not self._approval_passes(a, rerun) or a["subjectRef"] != subject or a["digest"] != self._digest(op, inp) \
+                    or not self._payment_approver_eligible(a):
                 return self._err("approval_required")
         refusal = self._check(op, inp)
         if refusal:
@@ -524,6 +525,27 @@ class TenantEngine:
         if not a or ("expiresAt" in a and _ts(a["expiresAt"]) <= self.now):
             return False
         return a["status"] in ("approved", "executing") or (a["status"] == "failed" and rerun)
+
+    @staticmethod
+    def _payment_approver_eligible(a):
+        """Section 4.2 and AP-PAY-01 (Eldon, 2026-12-08), judged by the approval store at the read from its own record:
+        a human approver who is the tenant owner or holds the owner-granted finance approver role; never the recorded
+        initiator, except the owner alone through break-glass with a written reason. A missing field refuses."""
+        ini, apr, bg = a.get("initiator"), a.get("approver"), a.get("breakGlass")
+        if not isinstance(ini, dict) or not ini.get("kind") or not ini.get("id"):
+            return False  # no initiator recorded: separation cannot be checked, fail closed
+        if not isinstance(apr, dict) or apr.get("kind") != "user" or not apr.get("id"):
+            return False  # only a human approves (ADR-0027); agents and systems never do
+        roles = set(apr.get("roleIds") or ())
+        owner = "owner" in roles
+        if not owner and "finance_approver" not in roles:
+            return False
+        if bg is not None:
+            reason = bg.get("reason") if isinstance(bg, dict) else None
+            if not owner or not isinstance(reason, str) or not reason.strip():
+                return False  # break-glass is the owner's only, with a written reason
+            return True
+        return not (ini["kind"] == "user" and ini["id"] == apr["id"])
 
     @staticmethod
     def _exact_numbers(node):

@@ -69,37 +69,47 @@
       {"approvalId": "APR-INV-8", "subjectRef": "INV-8", "digest": "sha256:ca5d84948290518109234781a03b882f6a5fced5b829d041f3dbf16bec618513", "status": "approved"},
       {"approvalId": "APR-INV-9", "subjectRef": "INV-9", "digest": "sha256:b13b48b0fc73bef78e714b4cf0918c248bed2998f68d3dc692732f50c6775e67", "status": "approved"},
       {"approvalId": "APR-INV-10", "subjectRef": "INV-10", "digest": "sha256:90c8f96e9525ce0f60ffd594eb53f1dfb1fb3fd16ad8dcb472cc7f151bccee1f", "status": "approved"},
-      {"approvalId": "APR-PMT-0001", "subjectRef": {"providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0001"}, "digest": "sha256:7d43b9c58f9b55938b664a4dd683a646428c86e8ea1528d89814af19e2c323cd", "status": "approved"},
-      {"approvalId": "APR-PMT-0101", "subjectRef": {"providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0101"}, "digest": "sha256:c1116cd2eae719d4013ea88fcd0de9666c453a91800cdddaa24d7151cf0014a0", "status": "approved"},
-      {"approvalId": "APR-PMT-0103", "subjectRef": {"providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0103"}, "digest": "sha256:66b1833ad3b2f8377e021fb324f0e2069128fddc894fe303efd78a4f667a4cbb", "status": "approved"},
-      {"approvalId": "APR-PMT-0110", "subjectRef": {"providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0110"}, "digest": "sha256:6f60e1faa10ed3416d25d5556ab4fa52efbd4e3bb82824239a8d73eed1edf80c", "status": "approved"},
-      {"approvalId": "APR-PMT-0118", "subjectRef": {"providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0118"}, "digest": "sha256:4f52e11944c762c9373074f6bcc9643a0857b6b4424b933f5776b2c901a2b03e", "status": "approved"},
-      {"approvalId": "APR-PMT-0700", "subjectRef": {"providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0700"}, "digest": "sha256:43c3f6607abcd8c5825a61b86071f9a78fea70d4ed548d3250db0316f1ee8e5e", "status": "approved"},
-      {"approvalId": "APR-PMT-0701", "subjectRef": {"providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0701"}, "digest": "sha256:ae53dcafc67f59f51467fba3bc85ee4b691b0676d1d8309bba8e37353b8e752b", "status": "approved"},
-      {"approvalId": "APR-PMT-0702", "subjectRef": {"providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0702"}, "digest": "sha256:1f2ee0fbe8440d1dad0a21458ea193e2b699dd3644c52303706b530f651724f3", "status": "approved"},
-      {"approvalId": "APR-PMT-0800", "subjectRef": {"providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0800"}, "digest": "sha256:30d8ba0bb39cd61c510bc1e95892e13cc18777887e958a27c8fa0e0550c34c13", "status": "approved"},
-      {"approvalId": "APR-PMT-0900", "subjectRef": {"providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0900"}, "digest": "sha256:fe5c529493c653ed31f47d0e474bc8dc30449f8d8414d24e885d724691bfefdd", "status": "approved"},
-      {"approvalId": "APR-PMT-0900-R", "subjectRef": {"providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0900"}, "digest": "sha256:fe5c529493c653ed31f47d0e474bc8dc30449f8d8414d24e885d724691bfefdd", "status": "rejected"},
-      {"approvalId": "APR-PMT-0900-P", "subjectRef": {"providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0900"}, "digest": "sha256:fe5c529493c653ed31f47d0e474bc8dc30449f8d8414d24e885d724691bfefdd", "status": "pending"},
-      {"approvalId": "APR-PMT-0900-E", "subjectRef": {"providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0900"}, "digest": "sha256:fe5c529493c653ed31f47d0e474bc8dc30449f8d8414d24e885d724691bfefdd", "status": "expired"},
-      {"approvalId": "APR-PMT-0900-S", "subjectRef": {"providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0901"}, "digest": "sha256:fe5c529493c653ed31f47d0e474bc8dc30449f8d8414d24e885d724691bfefdd", "status": "approved"},
-      {"approvalId": "APR-PMT-0900-V", "subjectRef": {"providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0900"}, "digest": "sha256:fe5c529493c653ed31f47d0e474bc8dc30449f8d8414d24e885d724691bfefdd", "status": "voided"},
-      {"approvalId": "APR-PMT-0900-C", "subjectRef": {"providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0900"}, "digest": "sha256:fe5c529493c653ed31f47d0e474bc8dc30449f8d8414d24e885d724691bfefdd", "status": "cancelled"},
-      {"approvalId": "APR-PMT-0900-F", "subjectRef": {"providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0900"}, "digest": "sha256:fe5c529493c653ed31f47d0e474bc8dc30449f8d8414d24e885d724691bfefdd", "status": "failed", "expiresAt": "2026-12-04T09:30:00Z"},
-      {"approvalId": "APR-PMT-0900-G", "subjectRef": {"providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0900"}, "digest": "sha256:fe5c529493c653ed31f47d0e474bc8dc30449f8d8414d24e885d724691bfefdd", "status": "failed", "expiresAt": "2026-12-04T12:00:00Z"},
-      {"approvalId": "APR-PMT-0900-X", "subjectRef": {"providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0900"}, "digest": "sha256:fe5c529493c653ed31f47d0e474bc8dc30449f8d8414d24e885d724691bfefdd", "status": "approved", "expiresAt": "2026-12-04T09:30:00Z"},
-      {"approvalId": "APR-PMT-0900-Q", "subjectRef": {"providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0900"}, "digest": "sha256:fe5c529493c653ed31f47d0e474bc8dc30449f8d8414d24e885d724691bfefdd", "status": "approved", "expiresAt": "2026-12-04T10:00:00Z"},
-      {"approvalId": "APR-PMT-0900-Y", "subjectRef": {"providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0900"}, "digest": "sha256:fe5c529493c653ed31f47d0e474bc8dc30449f8d8414d24e885d724691bfefdd", "status": "executing", "expiresAt": "2026-12-04T09:30:00Z"},
-      {"approvalId": "APR-PMT-0910", "subjectRef": {"providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0910"}, "digest": "sha256:438202c3ff2ebb589ba33ecc224ddb58a0283ed39a5bf1274013a2c41561a054", "status": "approved", "expiresAt": "2026-12-04T12:00:00Z"},
-      {"approvalId": "APR-PMT-0911", "subjectRef": {"providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0911"}, "digest": "sha256:8dc476384d70c664a49cdf3d47cffaa84acd26b9132d4f5a94a37a5341300a2a", "status": "approved", "expiresAt": "2026-12-04T12:00:00Z"},
-      {"approvalId": "APR-PMT-0912", "subjectRef": {"providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0912"}, "digest": "sha256:8a1bfe5d2776f4212ce074acf8163086fb6ba73a9f0565a0fb3793d2dc0d16e0", "status": "approved", "expiresAt": "2026-12-04T12:00:00Z"},
-      {"approvalId": "APR-PMT-0913", "subjectRef": {"providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0913"}, "digest": "sha256:d64599a0540f4955c358c3b23d440f871172f1b0103e916afedcdd402c1abf2e", "status": "executing", "expiresAt": "2026-12-04T12:00:00Z"},
-      {"approvalId": "APR-PMT-0914", "subjectRef": {"providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0914"}, "digest": "sha256:9762f66e2677b617fa42f3e9c5a73963417d02fea4814f87930c7fec222ba9b8", "status": "approved", "expiresAt": "2026-12-04T10:15:00Z"},
-      {"approvalId": "APR-PMT-0900-D", "subjectRef": {"providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0900"}, "digest": "sha256:fe5c529493c653ed31f47d0e474bc8dc30449f8d8414d24e885d724691bfefdd", "status": "executed"}
+      {"approvalId": "APR-PMT-0001", "subjectRef": {"providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0001"}, "digest": "sha256:7d43b9c58f9b55938b664a4dd683a646428c86e8ea1528d89814af19e2c323cd", "status": "approved", "initiator": {"kind": "system", "id": "payments_reconciliation"}, "approver": {"kind": "user", "id": "usr_fixture_finance", "roleIds": ["finance_approver"]}},
+      {"approvalId": "APR-PMT-0101", "subjectRef": {"providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0101"}, "digest": "sha256:c1116cd2eae719d4013ea88fcd0de9666c453a91800cdddaa24d7151cf0014a0", "status": "approved", "initiator": {"kind": "system", "id": "payments_reconciliation"}, "approver": {"kind": "user", "id": "usr_fixture_finance", "roleIds": ["finance_approver"]}},
+      {"approvalId": "APR-PMT-0103", "subjectRef": {"providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0103"}, "digest": "sha256:66b1833ad3b2f8377e021fb324f0e2069128fddc894fe303efd78a4f667a4cbb", "status": "approved", "initiator": {"kind": "system", "id": "payments_reconciliation"}, "approver": {"kind": "user", "id": "usr_fixture_finance", "roleIds": ["finance_approver"]}},
+      {"approvalId": "APR-PMT-0110", "subjectRef": {"providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0110"}, "digest": "sha256:6f60e1faa10ed3416d25d5556ab4fa52efbd4e3bb82824239a8d73eed1edf80c", "status": "approved", "initiator": {"kind": "system", "id": "payments_reconciliation"}, "approver": {"kind": "user", "id": "usr_fixture_finance", "roleIds": ["finance_approver"]}},
+      {"approvalId": "APR-PMT-0118", "subjectRef": {"providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0118"}, "digest": "sha256:4f52e11944c762c9373074f6bcc9643a0857b6b4424b933f5776b2c901a2b03e", "status": "approved", "initiator": {"kind": "system", "id": "payments_reconciliation"}, "approver": {"kind": "user", "id": "usr_fixture_finance", "roleIds": ["finance_approver"]}},
+      {"approvalId": "APR-PMT-0700", "subjectRef": {"providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0700"}, "digest": "sha256:43c3f6607abcd8c5825a61b86071f9a78fea70d4ed548d3250db0316f1ee8e5e", "status": "approved", "initiator": {"kind": "system", "id": "payments_reconciliation"}, "approver": {"kind": "user", "id": "usr_fixture_finance", "roleIds": ["finance_approver"]}},
+      {"approvalId": "APR-PMT-0701", "subjectRef": {"providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0701"}, "digest": "sha256:ae53dcafc67f59f51467fba3bc85ee4b691b0676d1d8309bba8e37353b8e752b", "status": "approved", "initiator": {"kind": "system", "id": "payments_reconciliation"}, "approver": {"kind": "user", "id": "usr_fixture_finance", "roleIds": ["finance_approver"]}},
+      {"approvalId": "APR-PMT-0702", "subjectRef": {"providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0702"}, "digest": "sha256:1f2ee0fbe8440d1dad0a21458ea193e2b699dd3644c52303706b530f651724f3", "status": "approved", "initiator": {"kind": "system", "id": "payments_reconciliation"}, "approver": {"kind": "user", "id": "usr_fixture_finance", "roleIds": ["finance_approver"]}},
+      {"approvalId": "APR-PMT-0800", "subjectRef": {"providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0800"}, "digest": "sha256:30d8ba0bb39cd61c510bc1e95892e13cc18777887e958a27c8fa0e0550c34c13", "status": "approved", "initiator": {"kind": "system", "id": "payments_reconciliation"}, "approver": {"kind": "user", "id": "usr_fixture_finance", "roleIds": ["finance_approver"]}},
+      {"approvalId": "APR-PMT-0900", "subjectRef": {"providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0900"}, "digest": "sha256:fe5c529493c653ed31f47d0e474bc8dc30449f8d8414d24e885d724691bfefdd", "status": "approved", "initiator": {"kind": "system", "id": "payments_reconciliation"}, "approver": {"kind": "user", "id": "usr_fixture_finance", "roleIds": ["finance_approver"]}},
+      {"approvalId": "APR-PMT-0900-R", "subjectRef": {"providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0900"}, "digest": "sha256:fe5c529493c653ed31f47d0e474bc8dc30449f8d8414d24e885d724691bfefdd", "status": "rejected", "initiator": {"kind": "system", "id": "payments_reconciliation"}, "approver": {"kind": "user", "id": "usr_fixture_finance", "roleIds": ["finance_approver"]}},
+      {"approvalId": "APR-PMT-0900-P", "subjectRef": {"providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0900"}, "digest": "sha256:fe5c529493c653ed31f47d0e474bc8dc30449f8d8414d24e885d724691bfefdd", "status": "pending", "initiator": {"kind": "system", "id": "payments_reconciliation"}, "approver": {"kind": "user", "id": "usr_fixture_finance", "roleIds": ["finance_approver"]}},
+      {"approvalId": "APR-PMT-0900-E", "subjectRef": {"providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0900"}, "digest": "sha256:fe5c529493c653ed31f47d0e474bc8dc30449f8d8414d24e885d724691bfefdd", "status": "expired", "initiator": {"kind": "system", "id": "payments_reconciliation"}, "approver": {"kind": "user", "id": "usr_fixture_finance", "roleIds": ["finance_approver"]}},
+      {"approvalId": "APR-PMT-0900-S", "subjectRef": {"providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0901"}, "digest": "sha256:fe5c529493c653ed31f47d0e474bc8dc30449f8d8414d24e885d724691bfefdd", "status": "approved", "initiator": {"kind": "system", "id": "payments_reconciliation"}, "approver": {"kind": "user", "id": "usr_fixture_finance", "roleIds": ["finance_approver"]}},
+      {"approvalId": "APR-PMT-0900-V", "subjectRef": {"providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0900"}, "digest": "sha256:fe5c529493c653ed31f47d0e474bc8dc30449f8d8414d24e885d724691bfefdd", "status": "voided", "initiator": {"kind": "system", "id": "payments_reconciliation"}, "approver": {"kind": "user", "id": "usr_fixture_finance", "roleIds": ["finance_approver"]}},
+      {"approvalId": "APR-PMT-0900-C", "subjectRef": {"providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0900"}, "digest": "sha256:fe5c529493c653ed31f47d0e474bc8dc30449f8d8414d24e885d724691bfefdd", "status": "cancelled", "initiator": {"kind": "system", "id": "payments_reconciliation"}, "approver": {"kind": "user", "id": "usr_fixture_finance", "roleIds": ["finance_approver"]}},
+      {"approvalId": "APR-PMT-0900-F", "subjectRef": {"providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0900"}, "digest": "sha256:fe5c529493c653ed31f47d0e474bc8dc30449f8d8414d24e885d724691bfefdd", "status": "failed", "expiresAt": "2026-12-04T09:30:00Z", "initiator": {"kind": "system", "id": "payments_reconciliation"}, "approver": {"kind": "user", "id": "usr_fixture_finance", "roleIds": ["finance_approver"]}},
+      {"approvalId": "APR-PMT-0900-G", "subjectRef": {"providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0900"}, "digest": "sha256:fe5c529493c653ed31f47d0e474bc8dc30449f8d8414d24e885d724691bfefdd", "status": "failed", "expiresAt": "2026-12-04T12:00:00Z", "initiator": {"kind": "system", "id": "payments_reconciliation"}, "approver": {"kind": "user", "id": "usr_fixture_finance", "roleIds": ["finance_approver"]}},
+      {"approvalId": "APR-PMT-0900-X", "subjectRef": {"providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0900"}, "digest": "sha256:fe5c529493c653ed31f47d0e474bc8dc30449f8d8414d24e885d724691bfefdd", "status": "approved", "expiresAt": "2026-12-04T09:30:00Z", "initiator": {"kind": "system", "id": "payments_reconciliation"}, "approver": {"kind": "user", "id": "usr_fixture_finance", "roleIds": ["finance_approver"]}},
+      {"approvalId": "APR-PMT-0900-Q", "subjectRef": {"providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0900"}, "digest": "sha256:fe5c529493c653ed31f47d0e474bc8dc30449f8d8414d24e885d724691bfefdd", "status": "approved", "expiresAt": "2026-12-04T10:00:00Z", "initiator": {"kind": "system", "id": "payments_reconciliation"}, "approver": {"kind": "user", "id": "usr_fixture_finance", "roleIds": ["finance_approver"]}},
+      {"approvalId": "APR-PMT-0900-Y", "subjectRef": {"providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0900"}, "digest": "sha256:fe5c529493c653ed31f47d0e474bc8dc30449f8d8414d24e885d724691bfefdd", "status": "executing", "expiresAt": "2026-12-04T09:30:00Z", "initiator": {"kind": "system", "id": "payments_reconciliation"}, "approver": {"kind": "user", "id": "usr_fixture_finance", "roleIds": ["finance_approver"]}},
+      {"approvalId": "APR-PMT-0910", "subjectRef": {"providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0910"}, "digest": "sha256:438202c3ff2ebb589ba33ecc224ddb58a0283ed39a5bf1274013a2c41561a054", "status": "approved", "expiresAt": "2026-12-04T12:00:00Z", "initiator": {"kind": "system", "id": "payments_reconciliation"}, "approver": {"kind": "user", "id": "usr_fixture_finance", "roleIds": ["finance_approver"]}},
+      {"approvalId": "APR-PMT-0911", "subjectRef": {"providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0911"}, "digest": "sha256:8dc476384d70c664a49cdf3d47cffaa84acd26b9132d4f5a94a37a5341300a2a", "status": "approved", "expiresAt": "2026-12-04T12:00:00Z", "initiator": {"kind": "system", "id": "payments_reconciliation"}, "approver": {"kind": "user", "id": "usr_fixture_finance", "roleIds": ["finance_approver"]}},
+      {"approvalId": "APR-PMT-0912", "subjectRef": {"providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0912"}, "digest": "sha256:8a1bfe5d2776f4212ce074acf8163086fb6ba73a9f0565a0fb3793d2dc0d16e0", "status": "approved", "expiresAt": "2026-12-04T12:00:00Z", "initiator": {"kind": "system", "id": "payments_reconciliation"}, "approver": {"kind": "user", "id": "usr_fixture_finance", "roleIds": ["finance_approver"]}},
+      {"approvalId": "APR-PMT-0913", "subjectRef": {"providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0913"}, "digest": "sha256:d64599a0540f4955c358c3b23d440f871172f1b0103e916afedcdd402c1abf2e", "status": "executing", "expiresAt": "2026-12-04T12:00:00Z", "initiator": {"kind": "system", "id": "payments_reconciliation"}, "approver": {"kind": "user", "id": "usr_fixture_finance", "roleIds": ["finance_approver"]}},
+      {"approvalId": "APR-PMT-0914", "subjectRef": {"providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0914"}, "digest": "sha256:9762f66e2677b617fa42f3e9c5a73963417d02fea4814f87930c7fec222ba9b8", "status": "approved", "expiresAt": "2026-12-04T10:15:00Z", "initiator": {"kind": "system", "id": "payments_reconciliation"}, "approver": {"kind": "user", "id": "usr_fixture_finance", "roleIds": ["finance_approver"]}},
+      {"approvalId": "APR-PMT-0900-D", "subjectRef": {"providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0900"}, "digest": "sha256:fe5c529493c653ed31f47d0e474bc8dc30449f8d8414d24e885d724691bfefdd", "status": "executed", "initiator": {"kind": "system", "id": "payments_reconciliation"}, "approver": {"kind": "user", "id": "usr_fixture_finance", "roleIds": ["finance_approver"]}},
+      {"approvalId": "APR-PMT-0920", "subjectRef": {"providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0920"}, "digest": "sha256:ee897999a8f62c58ad87116e8d9dc30f7b5b31b5a754ea8d89b8a2147c91aa81", "status": "approved", "initiator": {"kind": "user", "id": "usr_fixture_finance"}, "approver": {"kind": "user", "id": "usr_fixture_finance", "roleIds": ["finance_approver"]}},
+      {"approvalId": "APR-PMT-0921", "subjectRef": {"providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0921"}, "digest": "sha256:576885fa27d201edc7e18e5abcb8a37d5606c1bbda9b1b4ca668c945bb44adef", "status": "approved", "initiator": {"kind": "system", "id": "payments_reconciliation"}, "approver": {"kind": "user", "id": "usr_fixture_store", "roleIds": ["storekeeper"]}},
+      {"approvalId": "APR-PMT-0922", "subjectRef": {"providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0922"}, "digest": "sha256:467bbd27948fa7bfb42e0853f11494c116caa5b3eefa5c04d9e06274ae561ce2", "status": "approved", "initiator": {"kind": "user", "id": "usr_fixture_finance"}, "approver": {"kind": "user", "id": "usr_fixture_finance", "roleIds": ["finance_approver"]}, "breakGlass": {"reason": "Approver away, customer waiting"}},
+      {"approvalId": "APR-PMT-0923", "subjectRef": {"providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0923"}, "digest": "sha256:8dc0aac2d4ca81333819deaea85c5837271304575cb33823ae60844a6440cb2e", "status": "approved", "initiator": {"kind": "system", "id": "payments_reconciliation"}, "approver": {"kind": "user", "id": "usr_fixture_finance", "roleIds": ["finance_approver"]}, "breakGlass": {"reason": "Owner unreachable"}},
+      {"approvalId": "APR-PMT-0924", "subjectRef": {"providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0924"}, "digest": "sha256:96d256b627f26c63754f1fbc6edfc1d8b76c7d6c5f2f386549852dd96a7f640f", "status": "approved", "initiator": {"kind": "user", "id": "usr_fixture_owner"}, "approver": {"kind": "user", "id": "usr_fixture_owner", "roleIds": ["owner"]}, "breakGlass": {"reason": "  "}},
+      {"approvalId": "APR-PMT-0925", "subjectRef": {"providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0925"}, "digest": "sha256:10c78636b8cf99f3c8f41a2703d4a6211589efed01908cdc7c0eed4d7a3f5dc5", "status": "approved", "initiator": {"kind": "user", "id": "usr_fixture_owner"}, "approver": {"kind": "user", "id": "usr_fixture_owner", "roleIds": ["owner"]}},
+      {"approvalId": "APR-PMT-0926", "subjectRef": {"providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0926"}, "digest": "sha256:8be7ead33f9906dc46b5d172f47bb4de660cb1586df2db3d7fe610a3fbffe3ab", "status": "approved", "approver": {"kind": "user", "id": "usr_fixture_owner", "roleIds": ["owner"]}},
+      {"approvalId": "APR-PMT-0927", "subjectRef": {"providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0927"}, "digest": "sha256:59cda1b14a9f07d4823b42ef3bc82d6a079e3119d85ff5bb540c51bc0e72b01d", "status": "approved", "initiator": {"kind": "system", "id": "payments_reconciliation"}, "approver": {"kind": "agent", "id": "agt_fixture_sesh", "roleIds": ["owner"]}},
+      {"approvalId": "APR-PMT-0928", "subjectRef": {"providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0928"}, "digest": "sha256:df0a5c857a855cb66611d5d1c0f7c3f7ec58d7803e704484d557335d5d5db87a", "status": "approved", "initiator": {"kind": "system", "id": "payments_reconciliation"}, "approver": {"kind": "user", "id": "usr_fixture_owner", "roleIds": ["owner"]}},
+      {"approvalId": "APR-PMT-0929", "subjectRef": {"providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0929"}, "digest": "sha256:20611dae21aa8403f23ebbbcd134dd10a8e953eecfbd559dc287013888ba93d6", "status": "approved", "initiator": {"kind": "user", "id": "usr_fixture_owner"}, "approver": {"kind": "user", "id": "usr_fixture_owner", "roleIds": ["owner"]}, "breakGlass": {"reason": "No second approver this week; owner posts the receipt alone"}}
     ]
   },
   "otherTenants": {
-    "t_demo_retail": {"stock": [{"itemRef": "ITEM-A", "locationRef": "LOC-1", "available": "10"}], "bankAccounts": [{"bankAccountRef": "BANK-1", "currency": "SAR"}], "approvals": [{"approvalId": "APR-PMT-0101", "subjectRef": {"providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0101"}, "digest": "sha256:c1116cd2eae719d4013ea88fcd0de9666c453a91800cdddaa24d7151cf0014a0", "status": "approved"}, {"approvalId": "APR-PMT-0103", "subjectRef": {"providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0103"}, "digest": "sha256:66b1833ad3b2f8377e021fb324f0e2069128fddc894fe303efd78a4f667a4cbb", "status": "approved"}, {"approvalId": "APR-PMT-0900-T", "subjectRef": {"providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0900"}, "digest": "sha256:fe5c529493c653ed31f47d0e474bc8dc30449f8d8414d24e885d724691bfefdd", "status": "approved"}], "roles": {"owner": ["reserve_stock", "release_stock", "import_bank_statement", "submit_approved_invoice", "post_payroll_journal", "record_payment"], "retail_accountant": ["submit_approved_invoice", "post_payroll_journal", "import_bank_statement"]}, "roleAssignments": {"usr_fixture_owner": ["owner"], "usr_fixture_foreign": ["retail_accountant"]}, "supportGrants": [{"grantId": "grant-retail-1", "status": "active", "covers": ["get_outcome"]}]}
+    "t_demo_retail": {"stock": [{"itemRef": "ITEM-A", "locationRef": "LOC-1", "available": "10"}], "bankAccounts": [{"bankAccountRef": "BANK-1", "currency": "SAR"}], "approvals": [{"approvalId": "APR-PMT-0101", "subjectRef": {"providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0101"}, "digest": "sha256:c1116cd2eae719d4013ea88fcd0de9666c453a91800cdddaa24d7151cf0014a0", "status": "approved", "initiator": {"kind": "system", "id": "payments_reconciliation"}, "approver": {"kind": "user", "id": "usr_fixture_finance", "roleIds": ["finance_approver"]}}, {"approvalId": "APR-PMT-0103", "subjectRef": {"providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0103"}, "digest": "sha256:66b1833ad3b2f8377e021fb324f0e2069128fddc894fe303efd78a4f667a4cbb", "status": "approved", "initiator": {"kind": "system", "id": "payments_reconciliation"}, "approver": {"kind": "user", "id": "usr_fixture_finance", "roleIds": ["finance_approver"]}}, {"approvalId": "APR-PMT-0900-T", "subjectRef": {"providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0900"}, "digest": "sha256:fe5c529493c653ed31f47d0e474bc8dc30449f8d8414d24e885d724691bfefdd", "status": "approved", "initiator": {"kind": "system", "id": "payments_reconciliation"}, "approver": {"kind": "user", "id": "usr_fixture_finance", "roleIds": ["finance_approver"]}}], "roles": {"owner": ["reserve_stock", "release_stock", "import_bank_statement", "submit_approved_invoice", "post_payroll_journal", "record_payment"], "retail_accountant": ["submit_approved_invoice", "post_payroll_journal", "import_bank_statement"]}, "roleAssignments": {"usr_fixture_owner": ["owner"], "usr_fixture_foreign": ["retail_accountant"]}, "supportGrants": [{"grantId": "grant-retail-1", "status": "active", "covers": ["get_outcome"]}]}
   },
   "vectors": [
     {
@@ -2108,6 +2118,78 @@
           "input": {"idempotencyKey": "01JQK005140000000000000000", "approvalId": "APR-PMT-0914", "providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0914", "partyRef": "CUST-1", "amount": "950.00", "currency": "SAR", "receivedAt": "2026-12-04T09:00:00Z"},
           "expect": {"ok": false, "error": {"code": "approval_required", "retryable": false}},
           "inject": "clock_advance"
+        }
+      ]
+    },
+    {
+      "id": "BO-C-052",
+      "title": "A payment approval passes only under AP-PAY-01: the owner or a finance approver who is not the recorded initiator, or the owner alone through break-glass with a written reason; a non-approver, an agent, the initiator approving without owner break-glass, break-glass by a non-owner or without a reason, or a record with no initiator is approval_required and stores nothing",
+      "steps": [
+        {
+          "op": "record_payment",
+          "as": "payments",
+          "input": {"idempotencyKey": "01JQK000920000000000000000", "approvalId": "APR-PMT-0920", "providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0920", "partyRef": "CUST-1", "amount": "950.00", "currency": "SAR", "receivedAt": "2026-12-04T09:00:00Z"},
+          "expect": {"ok": false, "error": {"code": "approval_required", "retryable": false}}
+        },
+        {
+          "op": "record_payment",
+          "as": "payments",
+          "input": {"idempotencyKey": "01JQK000920000000000000000", "approvalId": "APR-PMT-0920", "providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0920", "partyRef": "CUST-1", "amount": "950.00", "currency": "SAR", "receivedAt": "2026-12-04T09:00:00Z"},
+          "expect": {"ok": false, "error": {"code": "approval_required", "retryable": false}}
+        },
+        {
+          "op": "record_payment",
+          "as": "payments",
+          "input": {"idempotencyKey": "01JQK000921000000000000000", "approvalId": "APR-PMT-0921", "providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0921", "partyRef": "CUST-1", "amount": "950.00", "currency": "SAR", "receivedAt": "2026-12-04T09:00:00Z"},
+          "expect": {"ok": false, "error": {"code": "approval_required", "retryable": false}}
+        },
+        {
+          "op": "record_payment",
+          "as": "payments",
+          "input": {"idempotencyKey": "01JQK000922000000000000000", "approvalId": "APR-PMT-0922", "providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0922", "partyRef": "CUST-1", "amount": "950.00", "currency": "SAR", "receivedAt": "2026-12-04T09:00:00Z"},
+          "expect": {"ok": false, "error": {"code": "approval_required", "retryable": false}}
+        },
+        {
+          "op": "record_payment",
+          "as": "payments",
+          "input": {"idempotencyKey": "01JQK000923000000000000000", "approvalId": "APR-PMT-0923", "providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0923", "partyRef": "CUST-1", "amount": "950.00", "currency": "SAR", "receivedAt": "2026-12-04T09:00:00Z"},
+          "expect": {"ok": false, "error": {"code": "approval_required", "retryable": false}}
+        },
+        {
+          "op": "record_payment",
+          "as": "payments",
+          "input": {"idempotencyKey": "01JQK000924000000000000000", "approvalId": "APR-PMT-0924", "providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0924", "partyRef": "CUST-1", "amount": "950.00", "currency": "SAR", "receivedAt": "2026-12-04T09:00:00Z"},
+          "expect": {"ok": false, "error": {"code": "approval_required", "retryable": false}}
+        },
+        {
+          "op": "record_payment",
+          "as": "payments",
+          "input": {"idempotencyKey": "01JQK000925000000000000000", "approvalId": "APR-PMT-0925", "providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0925", "partyRef": "CUST-1", "amount": "950.00", "currency": "SAR", "receivedAt": "2026-12-04T09:00:00Z"},
+          "expect": {"ok": false, "error": {"code": "approval_required", "retryable": false}}
+        },
+        {
+          "op": "record_payment",
+          "as": "payments",
+          "input": {"idempotencyKey": "01JQK000926000000000000000", "approvalId": "APR-PMT-0926", "providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0926", "partyRef": "CUST-1", "amount": "950.00", "currency": "SAR", "receivedAt": "2026-12-04T09:00:00Z"},
+          "expect": {"ok": false, "error": {"code": "approval_required", "retryable": false}}
+        },
+        {
+          "op": "record_payment",
+          "as": "payments",
+          "input": {"idempotencyKey": "01JQK000927000000000000000", "approvalId": "APR-PMT-0927", "providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0927", "partyRef": "CUST-1", "amount": "950.00", "currency": "SAR", "receivedAt": "2026-12-04T09:00:00Z"},
+          "expect": {"ok": false, "error": {"code": "approval_required", "retryable": false}}
+        },
+        {
+          "op": "record_payment",
+          "as": "payments",
+          "input": {"idempotencyKey": "01JQK000928000000000000000", "approvalId": "APR-PMT-0928", "providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0928", "partyRef": "CUST-1", "amount": "950.00", "currency": "SAR", "receivedAt": "2026-12-04T09:00:00Z"},
+          "expect": {"ok": true, "replayed": false, "result": {"status": "completed"}}
+        },
+        {
+          "op": "record_payment",
+          "as": "payments",
+          "input": {"idempotencyKey": "01JQK000929000000000000000", "approvalId": "APR-PMT-0929", "providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0929", "partyRef": "CUST-1", "amount": "950.00", "currency": "SAR", "receivedAt": "2026-12-04T09:00:00Z"},
+          "expect": {"ok": true, "replayed": false, "result": {"status": "completed"}}
         }
       ]
     }

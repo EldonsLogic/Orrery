@@ -151,9 +151,10 @@ export function createHandler(rawDeps) {
       let doc = null;
       if (kind === 'accept') {
         try { doc = await deps.port.acceptDocument(v.ref); } catch { return err(503, 'unavailable'); }
-        if (!doc) return err(400, 'invalidLink');
-        // A malformed document from the port is a port fault (503), checked with the proof's own revision rule before signing.
-        if (typeof doc.title !== 'string' || !isRevision(doc.version)) return err(503, 'unavailable');
+        if (doc === null) return err(400, 'invalidLink'); // only null means "no such document"
+        // Anything else that is not a well-formed document (false, 0, '', undefined, a bad revision) is a port fault (503),
+        // checked with the proof's own revision rule before signing.
+        if (typeof doc !== 'object' || typeof doc.title !== 'string' || !isRevision(doc.version)) return err(503, 'unavailable');
       }
       const proof = doc ? signConfirmation(deps.keys, { ref: v.ref, nonce: v.nonce, rev: doc.version }) : null;
       return page(200, confirmPage(locale, kind, path, doc, proof)); // HEAD gets the same headers; Response drops the body

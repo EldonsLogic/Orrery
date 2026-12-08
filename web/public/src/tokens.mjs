@@ -72,7 +72,8 @@ export function verifyToken(keys, token, expectedPurpose, now = () => Date.now()
 // a hidden field next to the revision; POST refuses any revision whose proof does not verify, so an edited or replayed form cannot
 // record acceptance of a version nobody was shown. It is MAC-bound to (ref, nonce, revision) under a domain tag, so it is never
 // valid as a link token. Format: <kid>.<mac b64url>. `rev` is the port's immutable revision id (a new text is a new id, never an edit).
-// A string of 1 to 128 UTF-16 units with no C0 control character or DEL. Checked by code unit, not by a control-character regex.
+// A string of 1 to 128 UTF-16 units with no C0 control character or DEL and no unpaired surrogate (one would not survive the
+// UTF-8 round trip of the form POST, so the page would render but its POST would fail). Checked by code unit, not by a regex.
 // Exported so the handler checks a revision from the port at the same boundary before signing (a bad one is a port fault, not a crash).
 export const isRevision = (s) => typeof s === 'string' && revOk(s);
 const revOk = (s) => {
@@ -80,6 +81,12 @@ const revOk = (s) => {
   for (let k = 0; k < s.length; k++) {
     const c = s.charCodeAt(k);
     if (c <= 0x1f || c === 0x7f) return false;
+    if (c >= 0xdc00 && c <= 0xdfff) return false; // low surrogate with no high one before it
+    if (c >= 0xd800 && c <= 0xdbff) {
+      const n = s.charCodeAt(k + 1); // NaN past the end
+      if (!(n >= 0xdc00 && n <= 0xdfff)) return false;
+      k++; // skip the paired low surrogate
+    }
   }
   return true;
 };

@@ -379,6 +379,17 @@ test('accept GET: a bad revision from the port answers 503 with no internals, ne
     assert.equal(r.status, 503, `status for ${JSON.stringify(version)}`);
     assert.doesNotMatch(await r.text(), /confirmation|Error|stack/);
   }
+  // A falsy but non-null document (or a non-object) is a port fault too, not a bad link; only null means "no such document".
+  for (const doc of [false, 0, '', undefined, 'Terms', 7]) {
+    const h = mkHandler({ port: { ...port, acceptDocument: async () => doc } });
+    assert.equal((await get(h, `/accept/${tok('accept')}`)).status, 503, `status for document ${JSON.stringify(doc)}`);
+  }
+  for (const version of ['\ud800', 'a\udc00', '\ud800x']) {
+    const h = mkHandler({ port: { ...port, acceptDocument: async () => ({ title: 'Terms', version }) } });
+    assert.equal((await get(h, `/accept/${tok('accept')}`)).status, 503, `status for ${JSON.stringify(version)}`);
+  }
+  const none = mkHandler({ port: { ...port, acceptDocument: async () => null } });
+  assert.equal((await get(none, `/accept/${tok('accept')}`)).status, 400);
   const ok = mkHandler({ port: { ...port, acceptDocument: async () => ({ title: 'Terms', version: 'x'.repeat(128) }) } });
   assert.equal((await get(ok, `/accept/${tok('accept')}`)).status, 200);
 });

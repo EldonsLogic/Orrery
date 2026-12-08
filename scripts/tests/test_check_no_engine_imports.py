@@ -252,6 +252,21 @@ class NoEngineImportsTests(unittest.TestCase):
             self.assertEqual(code, 1, name)
             self.assertIn("imports exempt engine-bench file", out, name)
 
+    def test_compile_only_source_naming_exempt_file_passes(self):
+        # #525 fix-check Low: compile alone runs nothing, so its constant source is not an exempt-file import;
+        # exec and eval of the same source still are
+        for src in ("compile('import raw_engine_wsgi', 'f', 'exec')\n",
+                    "code = compile(\"__import__('raw_engine_wsgi')\", 'f', 'eval')\n"):
+            code, out = run_tree({"services/ok.py": "import os\n", "services/a.py": src})
+            self.assertEqual(code, 0, "%s: %s" % (src, out))
+        for src in ("exec('import raw_engine_wsgi')\n", "eval(\"__import__('raw_engine_wsgi')\")\n"):
+            code, out = run_tree({"services/ok.py": "import os\n", "services/a.py": src})
+            self.assertEqual(code, 1, src)
+            self.assertIn("imports exempt engine-bench file", out, src)
+        code, out = run_tree({"services/ok.py": "import os\n",
+                              "services/a.py": "exec(compile('import raw_engine_wsgi', 'f', 'exec'))\n"})
+        self.assertEqual(code, 1, out)  # running the compiled code object fails closed as dynamic
+
     def test_colon_form_and_variable_fromlist_of_clean_targets_pass(self):
         src = "import pkgutil\npkgutil.resolve_name('os.path:join')\n__import__('os', fromlist=['path'])\n"
         code, out = run_tree({"services/ok.py": src})

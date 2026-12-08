@@ -708,8 +708,9 @@ def check_call(node, api, kind, scopes, depth=0, targets=None, pkg=()):
         except (SyntaxError, ValueError):
             return ("dynamic", None)
         inner = hits_in(sub, depth=depth + 1, pkg=pkg)
-        if targets is not None:
-            # the source runs in the caller's package; report every nested target at the exec call's own line
+        if targets is not None and api != "builtins.compile":
+            # exec and eval run the source in the caller's package: report every nested target at the call's own
+            # line; compile alone runs nothing, and exec or eval of its result is flagged dynamic (#525 fix-check)
             nested = []
             targets.extend((node.lineno, n) for _l, n in module_names(sub, pkg))
             hits_in(sub, depth=depth + 1, targets=nested, pkg=pkg)

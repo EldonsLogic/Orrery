@@ -33,6 +33,7 @@ Contract section 15.1 (0.1.2) defines every harness method and its semantics; al
 | `plan_evidence(ref)` | 050 | the adapter's internal plan evidence (storage statements) for an `evidenceRef` |
 | `execution_journal()` | 047, 071 | every step run, in order: `artifactId`, `seq`, `phase` (`execute` or `compensate`) |
 | `without_test_hooks()` | 069 | a production-like instance with no fault hooks |
+| `requires_binding()` | 075 | whether the adapter refuses a pre-binding artifact on a production site; the one extension with a default (False), since 0.3.0 |
 
 `fault(stage, ...)` stages: `prepare`, `execute` (with `step_seq`), `reconcile` (with `post_condition_id`), `finalize`, `deadline` (the deadline passes during `execute`: the call returns `timeout` after the artifact finished, and a retry with the same key returns the stored outcome). `during_compensation=True` makes the compensation that follows also fail.
 `data_probe`, `auth_probe` and `action_probe` take an optional `tenant_id` (default: the harness's tenant).

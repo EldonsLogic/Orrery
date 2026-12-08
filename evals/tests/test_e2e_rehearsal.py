@@ -127,7 +127,10 @@ class EnginePort:
     SITES = {"sandbox": ("t_rehearsal_sbx", "sandbox"), "live": ("t_rehearsal_live", "production")}
 
     def __init__(self, blueprints, bp_id):
-        self.blueprints, self.bp_id, self.h = blueprints, bp_id, FakeHarness()   # not make_harness(): ADAPTER_HARNESS must not switch it
+        # Not make_harness(): ADAPTER_HARNESS must not switch it. require_binding: the live site refuses a pre-binding
+        # artifact (ADP-C-075, ADR-0106), so the production compile must reach it bound.
+        self.blueprints, self.bp_id = blueprints, bp_id
+        self.h = FakeHarness(adapter_fake.FakeAdapter(require_binding=True))
         self.calls, self.artifacts, self.sites = [], {}, set()
 
     def apply(self, t, kind, key, digest):
@@ -497,7 +500,8 @@ def test_an_invalid_draft_stays_in_draft_at_the_owner_gate(w):
 
 def test_an_inherited_adapter_harness_variable_cannot_switch_the_backend(monkeypatch):
     monkeypatch.setenv("ADAPTER_HARNESS", "no_such_module:factory")   # would raise if the rehearsal went through make_harness()
-    assert isinstance(Rehearsal(monkeypatch).engine.h, FakeHarness)
+    h = Rehearsal(monkeypatch).engine.h
+    assert isinstance(h, FakeHarness) and h.requires_binding()
 
 
 # ---- Operate chat leg (QA-009): the live tenant's owner asks the one chat about the golden-path sale -------------------

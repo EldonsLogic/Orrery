@@ -98,6 +98,16 @@ def test_bound_samples_are_schema_valid_and_the_old_shape_is_refused():
         leaked = copy.deepcopy(old)
         leaked["components"][0]["certificationLevel"] = "certified"
         assert list(v.iter_errors(t.seal(leaked)))  # 0.1.0 never carries one
+        for key in ("certificationLevel", "manifestDigest"):  # the inverse part is bound the same way
+            part = copy.deepcopy(a)
+            del part["inverse"]["components"][0][key]
+            assert list(v.iter_errors(t.seal(part))), (name, key)
+        mixed = copy.deepcopy(a)
+        mixed["inverse"] = copy.deepcopy(old["inverse"])  # 0.3.0 forward with a 0.1.0 inverse
+        assert list(v.iter_errors(t.seal(mixed))), name
+        mixed = copy.deepcopy(old)
+        mixed["inverse"] = copy.deepcopy(a["inverse"])  # and the reverse
+        assert list(v.iter_errors(t.seal(mixed))), name
 
 
 def test_fake_level_table_equals_the_registry_table():
@@ -201,16 +211,81 @@ def test_an_unknown_site_class_allows_nothing():
 
 
 # ------------------------------------------------------------------ ADP-C-075: pre-binding artifacts on production
-def test_adp_c_075_pre_binding_artifact_refused_on_production_when_required():
+OPS = ["plan", "preview", "apply", "rollback"]
+
+
+def _call(h, op: str, art: dict):
+    """One call of `op` carrying `art` at the contract version its schema pairs with (4.3); apply with a stand-in token,
+    since eligibility is checked before the token (4.4 "When")."""
+    if op == "rollback":
+        return t.rollback(h, art)
+    if op == "apply":
+        return h.call("apply", t.ctx(version=t._version(art)), {"idempotencyKey": t.key(), "artifact": art,
+                                                                "planToken": "pln_" + "a" * 40,
+                                                                "approvals": {"changeApproved": t.ulid()}})
+    return t.plan(h, art, op=op)
+
+
+def _pre_binding_refused(h, op: str):
+    """ADP-C-075 on a production site that holds no artifact (an initial build of 0.1.0 would itself be refused)."""
+    assert t.provision(h, site_class="production")["ok"]
+    before, events = t.snapshot(h), len(h.events())
+    r = _call(h, op, t.sample("add-field"))
+    assert not r["ok"], r
+    err = r["error"]
+    assert err["code"] == "component_not_eligible" and err["retryable"] is False and err["stage"] == "validate"
+    assert err["details"] == {"pointer": "/components"}
+    assert t.snapshot(h) == before and len(h.events()) == events
+
+
+@pytest.mark.parametrize("op", OPS)
+def test_adp_c_075_pre_binding_artifact_on_production(h, op):
+    """Shared suite: runs against any harness. requires_binding() (15.1) says whether the adapter makes ADP-C-075 a
+    MUST; when it does not (the default fake, the engine adapter until ERP-046), the pre-binding artifact still plans."""
+    if h.requires_binding():
+        _pre_binding_refused(h, op)
+        return
+    t.site_at_rev1(h, site_class="production")
+    assert t.code_of(t.plan(h, t.sample("add-field"), op="preview" if op == "preview" else "plan")) is None
+
+
+@pytest.mark.parametrize("op", OPS)
+def test_adp_c_075_pre_binding_artifact_refused_on_production_when_required(op):
     h = FakeHarness(F.FakeAdapter(require_binding=True))
-    assert t.provision(h, site_class="production")["ok"]  # an initial build (0.1.0) would itself be refused here
-    before = t.snapshot(h)
-    r = t.plan(h, t.sample("add-field"))
-    assert t.code_of(r) == "component_not_eligible" and r["error"]["details"] == {"pointer": "/components"}
-    assert t.snapshot(h) == before
+    assert h.requires_binding() and h.without_test_hooks().requires_binding()
+    _pre_binding_refused(h, op)
+
+
+def test_adp_c_075_sandbox_keeps_pre_binding_artifacts():
     hs = FakeHarness(F.FakeAdapter(require_binding=True))
     _site(hs, "sandbox")
-    assert t.code_of(t.plan(hs, t.sample("add-field"))) is None  # sandbox keeps pre-binding artifacts
+    assert t.code_of(t.plan(hs, t.sample("add-field"))) is None
+
+
+def test_the_base_harness_does_not_require_binding():
+    from adapter.harness import AdapterHarness
+    assert AdapterHarness.requires_binding(FakeHarness()) is False  # the default, for harnesses that predate 0.3.0
+    assert FakeHarness().requires_binding() is False
+
+
+@pytest.mark.parametrize("site_class,refused", [("production", True), ("sandbox", False)])
+def test_rollback_of_an_applied_pre_binding_artifact_once_binding_is_required(site_class, refused):
+    """Contract 4.4: the refusal covers rollback, decided by the forward artifact's schema. A 0.1.0 artifact applied
+    before the adapter required binding can no longer be rolled back on a production site; sandbox is unaffected."""
+    fake = F.FakeAdapter()
+    h = FakeHarness(fake)
+    _site(h, site_class)
+    a = t.sample("add-field")
+    assert t.apply_artifact(h, a)["result"]["status"] == "applied"
+    fake.require_binding = True
+    before, events = t.snapshot(h), len(h.events())
+    r = t.rollback(h, a)
+    if not refused:
+        assert r["ok"] and r["result"]["status"] == "applied", r
+        return
+    assert not r["ok"] and r["error"]["code"] == "component_not_eligible", r
+    assert r["error"]["details"] == {"pointer": "/components"}
+    assert t.snapshot(h) == before and len(h.events()) == events
 
 
 # ------------------------------------------------------------------ ADP-C-076: duplicate or unsorted component ids

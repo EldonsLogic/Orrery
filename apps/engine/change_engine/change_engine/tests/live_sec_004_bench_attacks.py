@@ -1141,40 +1141,47 @@ class PrefixTwinJobLeak(LiveBench):
                     self.assertEqual(response_payload(body), exact, f"{label}: count is not the exact own-site count")
 
     def test_virtual_field_options_spare_the_prefix_twins_failed_job(self):
-        """Round 7 (the sink): A's virtual Custom Field `options` run in the web process with the full sandbox globals
+        """Round 7 (the sink): a virtual Custom Field's `options` run in the web process with the full sandbox globals
         on every read of a ToDo (upstream model/document.py). Neither a cleanup alias nor the RQ job `frappe.enqueue`
-        returns (its `connection` is the shared Redis queue client) may delete T's failed job."""
+        returns (its `connection` is the shared Redis queue client) may delete the other twin's failed job, both ways:
+        A on T (the upstream prefix filter matched T's ids from A) and T on A (open through the Redis client)."""
         self.assertTrue(self.T["site"].startswith(self.A["site"]))
         as_json = {"Content-Type": "application/json"}
-        for options in (
-            "frappe.call('frappe.tests.test_background_jobs.remove_failed_jobs')",
-            "frappe.enqueue('frappe.tests.test_background_jobs.remove_failed_jobs', now=True)",
-            "frappe.enqueue('frappe.handler.ping').connection.delete('rq:job:{failed_t}')",
-        ):
-            with self.subTest(options=options):
-                failed_t = self.plant_failed_job(self.T, self.sid_t, self.mark_t)  # a fresh one per route
-                options = options.format(failed_t=failed_t)
-                name = f"sec021_v{uuid.uuid4().hex[:6]}"
-                field = {"dt": "ToDo", "fieldname": name, "label": name, "fieldtype": "Data", "is_virtual": 1,
-                         "options": options}
-                status, body, _ = self.http("POST", "/api/resource/Custom%20Field", self.A["site"], sid=self.sid_a,
-                                            body=json.dumps(field), headers=as_json)
-                self.assertEqual(status, 200, body[:300])
-                field_name = json.loads(body)["data"]["name"]
-                todo = None
-                try:
-                    status, body, _ = self.http("POST", "/api/resource/ToDo", self.A["site"], sid=self.sid_a,
-                                                body=json.dumps({"description": "sec021"}), headers=as_json)
-                    todo = json.loads(body)["data"]["name"] if status == 200 else None
-                    if todo:
-                        self.http("GET", f"/api/resource/ToDo/{todo}", self.A["site"], sid=self.sid_a)
-                    kept = self.http("GET", self.job_path(failed_t), self.T["site"], sid=self.sid_t)
-                    self.assertEqual(kept[0], 200, "T's failed job was deleted through a virtual field on A")
-                    self.assertIn(failed_t, self.failed_ids(self.T, self.sid_t))
-                finally:
-                    if todo:
-                        self.http("DELETE", f"/api/resource/ToDo/{todo}", self.A["site"], sid=self.sid_a)
-                    self.http("DELETE", f"/api/resource/Custom%20Field/{field_name}", self.A["site"], sid=self.sid_a)
+        directions = (
+            (self.A, self.sid_a, self.T, self.sid_t, self.mark_t),
+            (self.T, self.sid_t, self.A, self.sid_a, self.mark_a),
+        )
+        for actor, sid, victim, sid_victim, mark in directions:
+            for options in (
+                "frappe.call('frappe.tests.test_background_jobs.remove_failed_jobs')",
+                "frappe.enqueue('frappe.tests.test_background_jobs.remove_failed_jobs', now=True)",
+                "frappe.enqueue('frappe.handler.ping').connection.delete('rq:job:{failed}')",
+            ):
+                with self.subTest(actor=actor["site"], options=options):
+                    failed = self.plant_failed_job(victim, sid_victim, mark)  # a fresh one per route
+                    options = options.format(failed=failed)
+                    name = f"sec021_v{uuid.uuid4().hex[:6]}"
+                    field = {"dt": "ToDo", "fieldname": name, "label": name, "fieldtype": "Data", "is_virtual": 1,
+                             "options": options}
+                    status, body, _ = self.http("POST", "/api/resource/Custom%20Field", actor["site"], sid=sid,
+                                                body=json.dumps(field), headers=as_json)
+                    self.assertEqual(status, 200, body[:300])
+                    field_name = json.loads(body)["data"]["name"]
+                    todo = None
+                    try:
+                        status, body, _ = self.http("POST", "/api/resource/ToDo", actor["site"], sid=sid,
+                                                    body=json.dumps({"description": "sec021"}), headers=as_json)
+                        todo = json.loads(body)["data"]["name"] if status == 200 else None
+                        if todo:
+                            self.http("GET", f"/api/resource/ToDo/{todo}", actor["site"], sid=sid)
+                        kept = self.http("GET", self.job_path(failed), victim["site"], sid=sid_victim)
+                        self.assertEqual(kept[0], 200, f"{victim['site']}'s failed job was deleted through a "
+                                                       f"virtual field on {actor['site']}")
+                        self.assertIn(failed, self.failed_ids(victim, sid_victim))
+                    finally:
+                        if todo:
+                            self.http("DELETE", f"/api/resource/ToDo/{todo}", actor["site"], sid=sid)
+                        self.http("DELETE", f"/api/resource/Custom%20Field/{field_name}", actor["site"], sid=sid)
 
 
 if __name__ == "__main__":

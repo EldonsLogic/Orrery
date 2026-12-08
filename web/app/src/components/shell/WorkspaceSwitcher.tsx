@@ -8,6 +8,11 @@ import type { SessionClaims, WorkspaceMembership } from '../../lib/session';
 import { useSession } from './SessionProvider';
 import styles from './Shell.module.css';
 
+/** Home (dir 1) or End (dir -1): the first or last usable option, or the current one when none is usable (never an index that has no option). */
+export function edgeIndex(usable: ReadonlyArray<boolean>, dir: 1 | -1, current: number): number {
+  const i = dir === 1 ? usable.indexOf(true) : usable.lastIndexOf(true);
+  return i < 0 ? current : i;
+}
 const initial = (name: string) => [...name.trim()][0]?.toUpperCase() ?? '';
 
 /**
@@ -25,7 +30,7 @@ export function WorkspaceSwitcher({ claims, memberships }: { claims: SessionClai
   const root = useRef<HTMLDivElement>(null);
   const current = memberships.find((m) => m.tenantId === claims.tenantId);
   const usable = memberships.map((m) => m.status === 'active');
-  const disabled = switching || memberships.length < 2;
+  const disabled = memberships.length < 2; // while switching the button stays focusable (aria-disabled) so keyboard focus is not dropped to the page
 
   useEffect(() => {
     if (!open) return;
@@ -59,8 +64,8 @@ export function WorkspaceSwitcher({ claims, memberships }: { claims: SessionClai
     const keys: Record<string, () => void> = {
       ArrowDown: () => setActive((a) => step(a, 1)),
       ArrowUp: () => setActive((a) => step(a, -1)),
-      Home: () => setActive(step(-1, 1)),
-      End: () => setActive(step(memberships.length, -1)),
+      Home: () => setActive((a) => edgeIndex(usable, 1, a)),
+      End: () => setActive((a) => edgeIndex(usable, -1, a)),
       Enter: () => pick(active),
       ' ': () => pick(active),
       Escape: close,
@@ -86,9 +91,14 @@ export function WorkspaceSwitcher({ claims, memberships }: { claims: SessionClai
         aria-controls={`${id}-list`}
         aria-labelledby={`${id}-label ${id}-name`}
         disabled={disabled}
-        onClick={() => (open ? setOpen(false) : show())}
+        aria-disabled={switching || undefined}
+        onClick={() => {
+          if (switching) return;
+          if (open) close();
+          else show();
+        }}
         onKeyDown={(e) => {
-          if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+          if (!switching && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
             e.preventDefault();
             show();
           }

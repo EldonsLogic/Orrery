@@ -1,0 +1,247 @@
+{
+  "$schema": "../blueprint.schema.json",
+  "meta": { "id": "example-modules-001", "schemaVersion": "0.1.0", "revision": 1, "locales": ["ar", "en"], "defaultLocale": "ar", "buildState": "draft", "createdAt": "2026-01-01T00:00:00Z", "updatedAt": "2026-01-01T00:00:00Z" },
+  "company": {
+    "legalName": { "ar": "شركة المثال للخدمات", "en": "Example Services Co." },
+    "country": "SA",
+    "languages": { "primary": "ar", "secondary": ["en"] },
+    "sizeBand": "25-49"
+  },
+  "locations": [
+    { "id": "hq", "kind": "branch", "labels": { "ar": "المقر الرئيسي", "en": "Head office" } },
+    { "id": "wip_store", "kind": "warehouse", "parent": "hq", "labels": { "ar": "مخزن تحت التشغيل", "en": "Work in progress store" } },
+    { "id": "fg_store", "kind": "warehouse", "parent": "hq", "labels": { "ar": "مخزن المنتج التام", "en": "Finished goods store" } }
+  ],
+  "components": [
+    { "id": "core.customer", "versionRange": "^0.1.0" },
+    { "id": "crm.core", "versionRange": "^0.1.0" },
+    { "id": "projects.core", "versionRange": "^0.1.0" },
+    { "id": "core.item", "versionRange": "^0.1.0" },
+    { "id": "manufacturing.core", "versionRange": "^0.1.0" },
+    { "id": "purchasing.purchase_order", "versionRange": "^0.1.0" }
+  ],
+  "entities": [
+    {
+      "id": "customer", "kind": "master",
+      "labels": { "ar": "عميل", "en": "Customer" },
+      "fields": [{ "id": "customer_name", "type": "string", "required": true, "labels": { "ar": "اسم العميل", "en": "Customer name" } }],
+      "components": [{ "component": "core.customer", "mode": "implements" }],
+      "provenance": { "source": "template", "humanEdited": false }
+    },
+    {
+      "id": "contact", "kind": "master",
+      "labels": { "ar": "جهة اتصال", "en": "Contact" },
+      "fields": [{ "id": "full_name", "type": "string", "required": true, "labels": { "ar": "الاسم", "en": "Name" } }, { "id": "mobile", "type": "phone", "labels": { "ar": "الجوال", "en": "Mobile" } }],
+      "components": [{ "component": "crm.core", "mode": "implements" }],
+      "provenance": { "source": "template", "humanEdited": false }
+    },
+    {
+      "id": "lead", "kind": "master",
+      "labels": { "ar": "عميل محتمل", "en": "Lead" },
+      "fields": [{ "id": "lead_name", "type": "string", "required": true, "labels": { "ar": "الاسم", "en": "Name" } }, { "id": "campaign", "type": "link", "target": "campaign", "labels": { "ar": "الحملة", "en": "Campaign" } }],
+      "components": [{ "component": "crm.core", "mode": "implements" }],
+      "provenance": { "source": "template", "humanEdited": false }
+    },
+    {
+      "id": "opportunity", "kind": "master",
+      "labels": { "ar": "فرصة بيع", "en": "Opportunity" },
+      "fields": [{ "id": "customer", "type": "link", "target": "customer", "required": true, "labels": { "ar": "العميل", "en": "Customer" } }, { "id": "expected_value", "type": "money", "precision": 2, "min": 0, "labels": { "ar": "القيمة المتوقعة", "en": "Expected value" } }],
+      "components": [{ "component": "crm.core", "mode": "implements" }],
+      "provenance": { "source": "template", "humanEdited": false }
+    },
+    {
+      "id": "crm_activity", "kind": "master",
+      "labels": { "ar": "نشاط", "en": "Activity" },
+      "fields": [{ "id": "subject", "type": "string", "required": true, "labels": { "ar": "الموضوع", "en": "Subject" } }, { "id": "due_at", "type": "datetime", "labels": { "ar": "الموعد", "en": "Due" } }],
+      "components": [{ "component": "crm.core", "mode": "implements" }],
+      "provenance": { "source": "template", "humanEdited": false }
+    },
+    {
+      "id": "campaign", "kind": "master",
+      "labels": { "ar": "حملة", "en": "Campaign" },
+      "fields": [{ "id": "campaign_name", "type": "string", "required": true, "labels": { "ar": "اسم الحملة", "en": "Campaign name" } }],
+      "components": [{ "component": "crm.core", "mode": "implements" }],
+      "provenance": { "source": "template", "humanEdited": false }
+    },
+    {
+      "id": "project", "kind": "master",
+      "labels": { "ar": "مشروع", "en": "Project" },
+      "fields": [{ "id": "project_name", "type": "string", "required": true, "labels": { "ar": "اسم المشروع", "en": "Project name" } }],
+      "components": [{ "component": "projects.core", "mode": "implements" }],
+      "provenance": { "source": "template", "humanEdited": false }
+    },
+    {
+      "id": "task", "kind": "master",
+      "labels": { "ar": "مهمة", "en": "Task" },
+      "fields": [{ "id": "subject", "type": "string", "required": true, "labels": { "ar": "المهمة", "en": "Task" } }, { "id": "project", "type": "link", "target": "project", "labels": { "ar": "المشروع", "en": "Project" } }, { "id": "start_date", "type": "date", "labels": { "ar": "البداية", "en": "Start" } }, { "id": "end_date", "type": "date", "labels": { "ar": "النهاية", "en": "End" } }],
+      "components": [{ "component": "projects.core", "mode": "implements" }],
+      "provenance": { "source": "template", "humanEdited": false }
+    },
+    {
+      "id": "timesheet", "kind": "document",
+      "labels": { "ar": "سجل الساعات", "en": "Timesheet" },
+      "fields": [{ "id": "hours", "type": "decimal", "precision": 2, "min": 0, "labels": { "ar": "الساعات", "en": "Hours" } }],
+      "components": [{ "component": "projects.core", "mode": "implements" }],
+      "provenance": { "source": "template", "humanEdited": false }
+    },
+    { "id": "item", "kind": "master", "labels": { "ar": "صنف", "en": "Item" }, "fields": [{ "id": "item_name", "type": "string", "required": true, "labels": { "ar": "اسم الصنف", "en": "Item name" } }], "components": [{ "component": "core.item", "mode": "implements" }], "provenance": { "source": "template", "humanEdited": false } },
+    { "id": "bom", "kind": "document", "labels": { "ar": "قائمة المواد", "en": "Bill of materials" }, "fields": [{ "id": "bom_item", "type": "string", "required": true, "labels": { "ar": "الصنف", "en": "Item" } }], "components": [{ "component": "manufacturing.core", "mode": "implements" }], "provenance": { "source": "template", "humanEdited": false } },
+    { "id": "work_order", "kind": "document", "labels": { "ar": "أمر تشغيل", "en": "Work order" }, "fields": [{ "id": "qty", "type": "decimal", "required": true, "labels": { "ar": "الكمية", "en": "Quantity" } }], "components": [{ "component": "manufacturing.core", "mode": "implements" }], "provenance": { "source": "template", "humanEdited": false } },
+    { "id": "job_card", "kind": "document", "labels": { "ar": "بطاقة عمل", "en": "Job card" }, "fields": [{ "id": "for_quantity", "type": "decimal", "required": true, "labels": { "ar": "الكمية", "en": "Quantity" } }], "components": [{ "component": "manufacturing.core", "mode": "implements" }], "provenance": { "source": "template", "humanEdited": false } },
+    { "id": "operation", "kind": "master", "labels": { "ar": "عملية", "en": "Operation" }, "fields": [{ "id": "operation_name", "type": "string", "required": true, "labels": { "ar": "الاسم", "en": "Name" } }], "components": [{ "component": "manufacturing.core", "mode": "implements" }], "provenance": { "source": "template", "humanEdited": false } },
+    { "id": "workstation", "kind": "master", "labels": { "ar": "محطة عمل", "en": "Workstation" }, "fields": [{ "id": "workstation_name", "type": "string", "required": true, "labels": { "ar": "الاسم", "en": "Name" } }], "components": [{ "component": "manufacturing.core", "mode": "implements" }], "provenance": { "source": "template", "humanEdited": false } },
+    { "id": "routing", "kind": "master", "labels": { "ar": "مسار التشغيل", "en": "Routing" }, "fields": [{ "id": "routing_name", "type": "string", "required": true, "labels": { "ar": "الاسم", "en": "Name" } }], "components": [{ "component": "manufacturing.core", "mode": "implements" }], "provenance": { "source": "template", "humanEdited": false } },
+    { "id": "subcontracting_order", "kind": "document", "labels": { "ar": "أمر تصنيع خارجي", "en": "Subcontracting order" }, "fields": [{ "id": "supplier_name", "type": "string", "required": true, "labels": { "ar": "المورد", "en": "Supplier" } }], "components": [{ "component": "manufacturing.core", "mode": "implements" }], "provenance": { "source": "template", "humanEdited": false } },
+    { "id": "subcontracting_receipt", "kind": "document", "labels": { "ar": "استلام تصنيع خارجي", "en": "Subcontracting receipt" }, "fields": [{ "id": "supplier_name", "type": "string", "required": true, "labels": { "ar": "المورد", "en": "Supplier" } }], "components": [{ "component": "manufacturing.core", "mode": "implements" }], "provenance": { "source": "template", "humanEdited": false } }
+  ],
+  "roles": [
+    {
+      "id": "owner", "function": "owner", "isAdmin": true,
+      "labels": { "ar": "المالك", "en": "Owner" },
+      "scope": { "type": "company" },
+      "permissions": [
+        { "entity": "customer", "actions": ["read", "create", "update", "export"] },
+        { "entity": "contact", "actions": ["read", "create", "update"] },
+        { "entity": "lead", "actions": ["read", "create", "update", "export"] },
+        { "entity": "opportunity", "actions": ["read", "create", "update", "export"] },
+        { "entity": "crm_activity", "actions": ["read", "create", "update"] },
+        { "entity": "campaign", "actions": ["read", "create", "update"] },
+        { "entity": "project", "actions": ["read", "create", "update"] },
+        { "entity": "task", "actions": ["read", "create", "update"] },
+        { "entity": "timesheet", "actions": ["read", "submit"] },
+        { "entity": "item", "actions": ["read", "create", "update"] },
+        { "entity": "operation", "actions": ["read", "create", "update"] },
+        { "entity": "workstation", "actions": ["read", "create", "update"] },
+        { "entity": "routing", "actions": ["read", "create", "update"] },
+        { "entity": "bom", "actions": ["read", "create", "update", "submit"] },
+        { "entity": "work_order", "actions": ["read", "create", "update", "submit"] },
+        { "entity": "job_card", "actions": ["read", "create", "update", "submit"] },
+        { "entity": "subcontracting_order", "actions": ["read", "create", "update", "submit"] },
+        { "entity": "subcontracting_receipt", "actions": ["read", "create", "update", "submit", "cancel"] }
+      ],
+      "homeView": { "layout": "owner_overview", "reports": ["pipeline_overview", "project_status"] },
+      "provenance": { "source": "template", "humanEdited": false }
+    },
+    {
+      "id": "sales_rep", "function": "sales",
+      "labels": { "ar": "مندوب مبيعات", "en": "Sales rep" },
+      "scope": { "type": "own_records" },
+      "permissions": [
+        { "entity": "customer", "actions": ["read"] },
+        { "entity": "contact", "actions": ["read", "create", "update"] },
+        { "entity": "lead", "actions": ["read", "create", "update"] },
+        { "entity": "opportunity", "actions": ["read", "create", "update"] },
+        { "entity": "crm_activity", "actions": ["read", "create", "update"] },
+        { "entity": "project", "actions": ["read"] },
+        { "entity": "task", "actions": ["read", "update"] },
+        { "entity": "timesheet", "actions": ["read", "create", "update"] }
+      ],
+      "homeView": { "layout": "task_list" },
+      "provenance": { "source": "template", "humanEdited": false }
+    }
+  ],
+  "reports": [
+    {
+      "id": "pipeline_overview", "kind": "dashboard",
+      "labels": { "ar": "خط المبيعات", "en": "Pipeline overview" },
+      "entity": "opportunity",
+      "metrics": [{ "ref": "crm.weighted_pipeline_value", "display": "kpi" }, { "ref": "crm.win_rate", "display": "kpi" }, { "ref": "crm.leads_by_source", "display": "bar" }],
+      "visibleToRoles": ["owner"],
+      "provenance": { "source": "template", "humanEdited": false }
+    },
+    {
+      "id": "project_status", "kind": "dashboard",
+      "labels": { "ar": "حالة المشاريع", "en": "Project status" },
+      "entity": "task",
+      "metrics": [{ "ref": "projects.tasks_by_status", "display": "bar" }, { "ref": "projects.overdue_tasks", "display": "kpi" }, { "ref": "projects.hours_logged", "display": "kpi" }],
+      "visibleToRoles": ["owner"],
+      "provenance": { "source": "template", "humanEdited": false }
+    },
+    {
+      "id": "production_status", "kind": "dashboard", "entity": "work_order", "visibleToRoles": ["owner"],
+      "labels": { "ar": "حالة الإنتاج", "en": "Production status" },
+      "metrics": [{ "ref": "manufacturing.work_orders_by_status", "display": "bar" }, { "ref": "manufacturing.planned_vs_produced", "display": "line" }],
+      "provenance": { "source": "template", "humanEdited": false }
+    }
+  ],
+  "compliance": {
+    "country": "SA",
+    "countryPack": { "id": "sa", "version": "0.1.0" },
+    "eInvoicing": { "mode": "none" },
+    "vat": { "registered": false },
+    "hijriDisplay": { "enabled": true },
+    "documentLanguages": ["ar", "en"]
+  },
+  "i18n": { "defaultLocale": "ar" },
+  "branding": {
+    "displayName": { "ar": "المثال للخدمات", "en": "Example Services" },
+    "primaryColour": "#1F5FAE",
+    "poweredBy": { "show": true },
+    "provenance": { "source": "template", "humanEdited": false }
+  },
+  "modules": {
+    "crm": {
+      "component": "crm.core",
+      "entities": { "lead": "lead", "opportunity": "opportunity", "customer": "customer", "contact": "contact", "activity": "crm_activity", "campaign": "campaign" },
+      "roles": { "manage": ["owner"], "work": ["sales_rep"] },
+      "pipeline": {
+        "stages": [
+          { "id": "qualify", "kind": "open", "probabilityPercent": 10, "labels": { "ar": "تأهيل", "en": "Qualify" } },
+          { "id": "proposal", "kind": "open", "probabilityPercent": 50, "labels": { "ar": "عرض سعر", "en": "Proposal" } },
+          { "id": "negotiation", "kind": "open", "probabilityPercent": 75, "labels": { "ar": "تفاوض", "en": "Negotiation" } },
+          { "id": "won", "kind": "won", "probabilityPercent": 100, "labels": { "ar": "تم الكسب", "en": "Won" } },
+          { "id": "lost", "kind": "lost", "probabilityPercent": 0, "labels": { "ar": "خسارة", "en": "Lost" } }
+        ]
+      },
+      "leadSources": [
+        { "id": "referral", "labels": { "ar": "توصية", "en": "Referral" } },
+        { "id": "exhibition", "labels": { "ar": "معرض", "en": "Exhibition" } }
+      ],
+      "lostReasons": [{ "id": "price", "labels": { "ar": "السعر", "en": "Price" } }],
+      "activityTypes": ["call", "meeting", "visit", "note", "follow_up"],
+      "campaignLink": true,
+      "provenance": { "source": "template", "ref": "crm_starter@0.1.0", "humanEdited": false }
+    },
+    "projects": {
+      "component": "projects.core",
+      "entities": { "project": "project", "task": "task", "timesheet": "timesheet" },
+      "roles": { "manage": ["owner"], "work": ["sales_rep"] },
+      "taskStatuses": [
+        { "id": "to_do", "engineStatus": "open", "labels": { "ar": "للتنفيذ", "en": "To do" } },
+        { "id": "in_progress", "engineStatus": "working", "labels": { "ar": "قيد التنفيذ", "en": "In progress" } },
+        { "id": "client_review", "engineStatus": "pending_review", "labels": { "ar": "مراجعة العميل", "en": "Client review" } },
+        { "id": "done", "engineStatus": "completed", "labels": { "ar": "منجز", "en": "Done" } }
+      ],
+      "views": [
+        {
+          "id": "task_board", "kind": "board", "concept": "task", "visibleToRoles": ["owner", "sales_rep"],
+          "labels": { "ar": "لوحة المهام", "en": "Task board" },
+          "board": {
+            "columns": [
+              { "id": "col_to_do", "statuses": ["to_do"], "labels": { "ar": "للتنفيذ", "en": "To do" } },
+              { "id": "col_doing", "statuses": ["in_progress", "client_review"], "labels": { "ar": "جارٍ", "en": "Doing" } },
+              { "id": "col_done", "statuses": ["done"], "labels": { "ar": "منجز", "en": "Done" } }
+            ],
+            "swimlanes": "project"
+          }
+        },
+        { "id": "task_timeline", "kind": "timeline", "concept": "task", "visibleToRoles": ["owner"], "labels": { "ar": "الجدول الزمني", "en": "Timeline" }, "timeline": { "startField": "start_date", "endField": "end_date", "showDependencies": true } },
+        { "id": "task_calendar", "kind": "calendar", "concept": "task", "visibleToRoles": ["owner", "sales_rep"], "labels": { "ar": "التقويم", "en": "Calendar" }, "calendar": { "startField": "start_date", "endField": "end_date" } }
+      ],
+      "timesheets": { "enabled": true, "billable": false },
+      "provenance": { "source": "template", "ref": "projects_starter@0.1.0", "humanEdited": false }
+    },
+    "manufacturing": {
+      "component": "manufacturing.core",
+      "entities": { "item": "item", "bom": "bom", "work_order": "work_order", "job_card": "job_card", "operation": "operation", "workstation": "workstation", "routing": "routing", "subcontracting_order": "subcontracting_order", "subcontracting_receipt": "subcontracting_receipt" },
+      "roles": { "manage": ["owner"] },
+      "bom": { "multiLevel": true, "withOperations": true },
+      "operations": { "enabled": true, "jobCards": true },
+      "materialTransfer": "job_card",
+      "batchFromWorkOrder": false,
+      "warehouses": { "workInProgress": "wip_store", "finishedGoods": "fg_store" },
+      "subcontracting": { "enabled": true },
+      "provenance": { "source": "template", "ref": "manufacturing_starter@0.1.0", "humanEdited": false }
+    }
+  }
+}

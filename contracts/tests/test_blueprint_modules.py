@@ -1,0 +1,348 @@
+"""Contract tests for Blueprint modules (ADR-0079, contracts/blueprint-modules.md).
+
+The valid example must pass the Blueprint schema; every case in examples/invalid/blueprint-modules-*-cases.json
+edits that example by JSON pointer and must fail at the path it names, so each case fails for its own reason.
+Run: python3 -m pytest contracts/tests -q (needs jsonschema).
+"""
+import copy
+import json
+import re
+from pathlib import Path
+
+import pytest
+from jsonschema import Draft202012Validator
+
+C = Path(__file__).resolve().parent.parent
+SCHEMA = json.loads((C / "blueprint.schema.json").read_text(encoding="utf-8"))
+DOC = (C / "blueprint-modules.md").read_text(encoding="utf-8")
+V = Draft202012Validator(SCHEMA)
+CASE_FILES = sorted((C / "examples" / "invalid").glob("blueprint-modules-*-cases.json"))
+
+
+def load(name):
+    return json.loads((C / "examples" / name).read_text(encoding="utf-8"))
+
+
+def _walk(doc, pointer):
+    parts = [p.replace("~1", "/").replace("~0", "~") for p in pointer.lstrip("/").split("/")]
+    node = doc
+    for p in parts[:-1]:
+        node = node[int(p)] if isinstance(node, list) else node[p]
+    return node, parts[-1]
+
+
+def apply(base, case):
+    doc = copy.deepcopy(base)
+    for pointer, value in case.get("set", {}).items():
+        node, key = _walk(doc, pointer)
+        if isinstance(node, list):
+            node[int(key)] = value
+        else:
+            node[key] = value
+    for pointer in case.get("remove", []):
+        node, key = _walk(doc, pointer)
+        del node[int(key) if isinstance(node, list) else key]
+    return doc
+
+
+def cases():
+    out = []
+    for f in CASE_FILES:
+        spec = json.loads(f.read_text(encoding="utf-8"))
+        out += [pytest.param(spec["base"], c, id=f"{f.stem}:{c['name']}") for c in spec["cases"]]
+    return out
+
+
+def test_valid_example_passes():
+    errors = [f"{'/'.join(map(str, e.absolute_path))}: {e.message[:120]}" for e in V.iter_errors(load("blueprint-modules-minimal.json"))]
+    assert not errors, errors
+
+
+def test_modules_are_optional():
+    bp = load("blueprint-trading-minimal.json")
+    assert "modules" not in bp and V.is_valid(bp)
+
+
+def test_case_files_exist():
+    assert CASE_FILES
+
+
+@pytest.mark.parametrize("base,case", cases())
+def test_invalid_case_fails_at_named_path(base, case):
+    errors = list(V.iter_errors(apply(load(base), case)))
+    assert errors, f"{case['name']} unexpectedly validates"
+    paths = ["/".join(map(str, e.absolute_path)) for e in errors]
+    if case.get("exact"):
+        assert case["expect"] in paths, (case["name"], paths)
+    else:
+        assert any(p.startswith(case["expect"]) for p in paths), (case["name"], paths)
+
+
+def test_versions_agree():
+    version = SCHEMA["version"]
+    assert SCHEMA["$id"].endswith(":" + version)
+    assert re.search(rf"^Version: {re.escape(version)}$", DOC, re.M)
+    readme = (C / "README.md").read_text(encoding="utf-8")
+    assert re.search(rf"\| 1 \| Blueprint schema.*\| {re.escape(version)} \|", readme)
+    assert re.search(rf"^- {re.escape(version)} ", DOC, re.M), "changelog entry missing"
+
+
+def test_every_module_is_documented_with_metrics():
+    for module in SCHEMA["$defs"]["modules"]["properties"]:
+        assert re.search(rf"^## Module `{module}`", DOC, re.M), module
+        assert re.search(rf"^Metrics: .*`{module}\.[a-z_]+`", DOC, re.M), module
+
+
+def test_example_module_metrics_are_in_the_vocabulary():
+    bp = load("blueprint-modules-minimal.json")
+    modules = tuple(f"{m}." for m in SCHEMA["$defs"]["modules"]["properties"])
+    vocab = set(re.findall(r"`([a-z]+\.[a-z_]+)`", "\n".join(l for l in DOC.splitlines() if l.startswith("Metrics: "))))
+    refs = [m["ref"] for r in bp.get("reports", []) for m in r["metrics"] if m["ref"].startswith(modules)]
+    assert refs and set(refs) <= vocab, set(refs) - vocab
+
+
+# Module settings guard (AGENTS.md principle 3): a module settings key whose name holds one of these as a substring
+# or as a camelCase or snake_case token would be a formula, posting, costing, tax, payroll or pricing knob. This lints
+# the contract's own module setting keys only. Blueprint entity fields are checked against the engine's explicit
+# rigid-zone field list instead (engine-rigid-fields.json, validator BP-MOD-001), never by name.
+RIGID_SUBSTRINGS = ("formula", "expression", "posting", "valuation", "account", "ledger", "payroll", "backflush")
+RIGID_TOKENS = ("cost", "tax", "rate", "price", "amount")
+
+
+def _tokens(key):
+    return [t.lower() for t in re.findall(r"[A-Z]?[a-z0-9]+|[A-Z]+(?![a-z])", key)]
+
+
+def is_rigid_key(key):
+    low = key.lower()
+    return (any(t in low for t in RIGID_SUBSTRINGS)
+            or any(tok.startswith(t) for tok in _tokens(key) for t in RIGID_TOKENS))
+
+
+def _property_names(node, seen):
+    """Every property name reachable from a schema node, following local $refs once each."""
+    if isinstance(node, list):
+        for n in node:
+            yield from _property_names(n, seen)
+        return
+    if not isinstance(node, dict):
+        return
+    ref = node.get("$ref")
+    if isinstance(ref, str) and ref.startswith("#/$defs/") and ref not in seen:
+        seen.add(ref)
+        yield from _property_names(SCHEMA["$defs"][ref.split("/")[-1]], seen)
+    for key, value in node.items():
+        if key == "properties" and isinstance(value, dict):
+            yield from value
+        if key not in ("description", "enum", "const", "examples"):
+            yield from _property_names(value, seen)
+
+
+@pytest.mark.parametrize("key", ["rmCostBasis", "taxTemplate", "valuationRate", "wipAccount", "billing_rate",
+                                 "costing_rate", "priceList", "amount", "payrollPeriod", "ratePercent",
+                                 "postingDate", "rate_formula", "ledgerHead", "operating_cost", "valuation_rate",
+                                 "rm_cost_as_per", "backflushFrom"])
+def test_rigid_matcher_catches(key):
+    assert is_rigid_key(key)
+
+
+@pytest.mark.parametrize("key", ["integration", "probabilityPercent", "separate", "accurate", "stages", "labels"])
+def test_rigid_matcher_spares(key):
+    assert not is_rigid_key(key)
+
+
+def test_module_settings_carry_no_formula_or_posting_keys():
+    """Rigid zone (AGENTS.md principle 3): no module definition offers a formula, posting, costing, tax,
+    payroll, rate, price or amount knob, at any depth (shared module defs included)."""
+    for module, ref in SCHEMA["$defs"]["modules"]["properties"].items():
+        keys = set(_property_names(ref, set()))
+        assert keys and not sorted(k for k in keys if is_rigid_key(k)), (module, sorted(k for k in keys if is_rigid_key(k)))
+
+
+def test_module_roles_description_grants_nothing():
+    """ADR-0079 item 2: role lists name who the module screens treat as manager, worker or viewer; they grant nothing."""
+    text = SCHEMA["$defs"]["moduleRoles"]["description"]
+    assert "grants nothing" in text
+    assert not re.search(r"\b(sees|see|reassign\w*|can|may|edit\w*|read\w*)\b", text, re.I), text
+
+
+RIGID = json.loads((C / "engine-rigid-fields.json").read_text(encoding="utf-8"))
+POLICY = (C.parent / "docs" / "architecture" / "engine-version-policy.md").read_text(encoding="utf-8")
+
+
+def test_rigid_field_list_is_internal_unverified_and_pinned():
+    """The list is data from the pinned engine source, internal (ADR-0016), UNVERIFIED until a bench run, then VERIFIED."""
+    assert RIGID["status"] in ("UNVERIFIED", "VERIFIED") and RIGID["visibility"] == "internal"
+    assert re.fullmatch(r"\d+\.\d+\.\d+", RIGID["version"]) and re.fullmatch(r"\d{4}-\d{2}-\d{2}", RIGID["source"]["accessed"])
+    for eng in RIGID["source"]["engines"]:
+        assert f"`{eng['tag']}`" in POLICY and re.fullmatch(r"[0-9a-f]{40}", eng["commit"]), eng
+
+
+def test_every_module_concept_has_an_engine_rigid_field_entry():
+    """BP-MOD-001 fails closed on a concept with no entry, so every concept the schema offers must have one."""
+    for module, ref in SCHEMA["$defs"]["modules"]["properties"].items():
+        concepts = SCHEMA["$defs"][ref["$ref"].split("/")[-1]]["properties"]["entities"]["properties"]
+        for concept in concepts:
+            records = RIGID["concepts"].get(f"{module}.{concept}")
+            assert isinstance(records, list), f"{module}.{concept}"
+            assert all(r in RIGID["recordTypes"] for r in records), (module, concept, records)
+
+
+def test_rigid_field_names_are_snake_case_in_known_categories():
+    cats = set(RIGID["categories"])
+    for name, rec in RIGID["recordTypes"].items():
+        groups = [rec["fields"], *rec.get("rows", {}).values()]
+        for g in groups:
+            assert set(g) <= cats, (name, set(g) - cats)
+            for fields in g.values():
+                assert fields and all(re.fullmatch(r"[a-z][a-z0-9_]*", f) for f in fields), (name, fields)
+
+
+# Shared concepts (#395 review M1): a concept another part also owns may be implemented by that part's component.
+FIXTURE_REGISTRY = C.parent / "services" / "blueprint" / "fixtures" / "registry"
+
+
+def _capabilities(component_id):
+    f = FIXTURE_REGISTRY / f"{component_id}.json"
+    if not f.exists():
+        return set()
+    return {p["capability"] for p in json.loads(f.read_text(encoding="utf-8"))["provides"]}
+
+
+def test_shared_concepts_are_declared_and_documented():
+    shared = SCHEMA["x-module-shared-concepts"]
+    assert {"crm.customer", "crm.campaign"} <= set(shared)
+    for concept, caps in shared.items():
+        module, name = concept.split(".")
+        assert module in SCHEMA["$defs"]["modules"]["properties"], concept
+        assert name in SCHEMA["$defs"][f"{module}Module"]["properties"]["entities"]["properties"], concept
+        assert caps and all("." in c and not c.startswith(module + ".") for c in caps), concept
+        for c in caps:
+            assert f"`{c}`" in DOC, (concept, c)
+
+
+def test_example_concept_bindings_follow_the_shared_concept_rule():
+    """Every concept entity implements the module component, or (shared concept) a component providing a listed
+    capability, never both. The fixture manifest for core.customer provides core.customer.entities, not crm.customer."""
+    bp = load("blueprint-modules-minimal.json")
+    shared = SCHEMA["x-module-shared-concepts"]
+    ents = {e["id"]: e for e in bp["entities"]}
+    for key, mod in bp["modules"].items():
+        for concept, eid in mod["entities"].items():
+            impl = {b["component"] for b in ents[eid].get("components", []) if b["mode"] == "implements"}
+            via_module = mod["component"] in impl
+            via_shared = any(set(shared.get(f"{key}.{concept}", [])) & _capabilities(c) for c in impl)
+            assert via_module or via_shared, (key, concept, eid, impl)
+            assert not (via_module and via_shared), ("one implementer per concept", concept)
+    customer = ents[bp["modules"]["crm"]["entities"]["customer"]]
+    assert [b["component"] for b in customer["components"]] == ["core.customer"]
+
+
+def test_one_concept_binds_one_entity():
+    """Intended (#395 review Low): a concept names exactly one Blueprint entity; two concepts never name the same
+    entity (that half is a validator cross-rule, BPL-060)."""
+    for module in SCHEMA["$defs"]["modules"]["properties"]:
+        for concept, ref in SCHEMA["$defs"][f"{module}Module"]["properties"]["entities"]["properties"].items():
+            assert ref == {"$ref": "#/$defs/id"}, (module, concept)
+    assert any("never name the same entity" in r for r in SCHEMA["x-validator-rules"])
+
+
+def test_module_validator_rules_say_what_is_implemented():
+    """#396 review M3: a module entry in x-validator-rules either names its validator code or says it is contract
+    text until BPL-060, so the schema never promises a check the validator lacks."""
+    names = ("Modules (", "CRM (", "Projects (", "Manufacturing (", "Marketing (")
+    entries = [r for r in SCHEMA["x-validator-rules"] if r.startswith(names)]
+    assert entries
+    for r in entries:
+        assert "BP-MOD-" in r or "contract text until BPL-060" in r, r[:60]
+    projects = next(r for r in entries if r.startswith("Projects ("))
+    assert "contract text until BPL-060" in projects and "BP-MOD-002" in projects and "BP-MOD-003" in projects
+
+
+def test_adr_states_the_default_break():
+    """#396 review M5: 0.6.0 refuses expression-like string defaults; contracts/README lets a 0.x minor break only
+    when the ADR says so."""
+    adr = next((C.parent / "docs" / "decisions").glob("ADR-0079-*.md")).read_text(encoding="utf-8")
+    assert re.search(r"0\.6\.0 is not purely additive.*`eval:`", adr, re.S)
+
+
+def test_field_computation_keys_fail_on_property_names_alone():
+    """#396 line-by-line review item 22: with `additionalProperties` removed from `field`, the `propertyNames` guard
+    alone must still refuse the five computation keys, so the guard is really tested."""
+    schema = copy.deepcopy(SCHEMA)
+    del schema["$defs"]["field"]["additionalProperties"]
+    v = Draft202012Validator(schema)
+    spec = json.loads((C / "examples" / "invalid" / "blueprint-modules-field-computation-cases.json").read_text(encoding="utf-8"))
+    key_cases = [c for c in spec["cases"] if c["name"] not in ("field-default-eval", "field-default-equals")]
+    assert len(key_cases) == 5, [c["name"] for c in key_cases]
+    base = load(spec["base"])
+    assert not list(v.iter_errors(base))
+    for c in key_cases:
+        errors = list(v.iter_errors(apply(base, c)))
+        assert any("/".join(map(str, e.absolute_path)).startswith(c["expect"]) for e in errors), c["name"]
+
+
+def test_stock_entry_is_component_only():
+    """#397 review H1: Stock Entry posts the stock (not the work order or job card); it is component-only, Tier 3,
+    human floor on submit and cancel, and offered to no Blueprint concept."""
+    rule = next(r for r in SCHEMA["x-validator-rules"] if r.startswith("Manufacturing ("))
+    assert "Stock Entry" in rule and "component-only" in rule
+    line = next(l for l in DOC.splitlines() if "Stock Entry" in l and "component-only" in l)
+    assert "Tier 3" in line and "submit and cancel" in line
+    concepts = SCHEMA["$defs"]["manufacturingModule"]["properties"]["entities"]["properties"]
+    assert "stock_entry" not in concepts
+
+
+@pytest.mark.parametrize("setting,value", [
+    ("rm_cost_as_per", "Valuation Rate"), ("backflush_raw_materials_based_on", "BOM"),
+    ("backflush_raw_materials_of_subcontract_based_on", "BOM"), ("material_consumption", "0"),
+    ("get_rm_cost_from_consumption_entry", "0"), ("add_corrective_operation_cost_in_finished_good_valuation", "0"),
+    ("set_op_cost_and_scrap_from_sub_assemblies", "0"), ("update_bom_costs_automatically", "0"),
+])
+def test_engine_manufacturing_settings_are_listed_with_value(setting, value):
+    """#397 review M2: every valuation-shaping engine setting is named with its pinned default, locked by the
+    component, Tier 3 with an accountant sign-off."""
+    row = next((l for l in DOC.splitlines() if l.startswith(f"| `{setting}`")), None)
+    assert row and f"`{value}`" in row, setting
+
+
+def test_subcontracting_names_its_purchase_order_source():
+    """#397 review M5: the engine's Subcontracting Order requires a purchase order."""
+    assert re.search(r"Subcontracting Order requires a `purchase_order`.*`purchasing\.purchase_order`", DOC)
+
+
+def test_subcontracting_receipt_role_grant_is_the_human_floor():
+    """#397 line-by-line review item 6, rule (a): Blueprint roles may hold submit and cancel on the Subcontracting
+    Receipt; that grant is the human floor and the component posts. Doc, schema rule, example and BPL-060 agree."""
+    rule = next(r for r in SCHEMA["x-validator-rules"] if r.startswith("Manufacturing ("))
+    assert "Blueprint roles may hold submit and cancel" in rule and "human floor" in rule
+    assert "the subcontracting receipt is the same" not in rule
+    line = next(l for l in DOC.splitlines() if l.startswith("- **Subcontracting Receipt"))
+    assert "`submit` and `cancel`" in line and "human floor" in line and "BPL-060" in line
+    ex = json.loads((C / "examples" / "blueprint-modules-minimal.json").read_text(encoding="utf-8"))
+    owner = next(r for r in ex["roles"] if r["function"] == "owner")
+    grant = next(p for p in owner["permissions"] if p["entity"] == "subcontracting_receipt")
+    assert {"submit", "cancel"} <= set(grant["actions"])
+    plan = (C.parent / "docs" / "PLAN.md").read_text(encoding="utf-8")
+    row = next(l for l in plan.splitlines() if l.startswith("| BPL-060 |"))
+    assert "CRM, projects and manufacturing modules" in row and "`subcontracting_receipt`" in row
+
+
+def test_subcontracting_receipt_role_grant_is_not_the_whole_posting_policy():
+    """#397 partner review 2026-12-05 Medium: the role grant only authorizes initiation. Submit is R2 (approval
+    above a tenant limit) and cancelling a posted receipt is R4 (second eligible human, step-up) in the
+    action-policy table; doc, schema rule and BPL-058 must say so."""
+    rule = next(r for r in SCHEMA["x-validator-rules"] if r.startswith("Manufacturing ("))
+    line = next(l for l in DOC.splitlines() if l.startswith("- **Subcontracting Receipt"))
+    plan = (C.parent / "docs" / "PLAN.md").read_text(encoding="utf-8")
+    bpl058 = next(l for l in plan.splitlines() if l.startswith("| BPL-058 |"))
+    for text in (rule, line, bpl058):
+        assert "R2" in text and "R4" in text and "action-policy table" in text
+        assert "second" in text and "step-up" in text
+
+
+def test_rigid_fields_description_says_manufacturing_types_are_in_the_file():
+    """#397 re-check: the manufacturing record types are in engine-rigid-fields.json on this PR."""
+    rigid = json.loads((C / "engine-rigid-fields.json").read_text(encoding="utf-8"))
+    assert "live in the manufacturing Blueprint PR" not in rigid["description"]
+    assert "manufacturing BPL-058" in rigid["description"]

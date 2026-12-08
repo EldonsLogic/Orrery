@@ -60,6 +60,9 @@ for (const [bn, base] of [['surface', S], ['background', B]]) {
 // Glass chrome (top bar, side navigation, dock): the fill is --glass-alpha of the surface over whatever scrolls beneath, so the
 // worst case is a white or a black backdrop. WCAG 2.2 SC 1.4.3. The alpha is read from foundation.css so a change is re-checked.
 const glassAlpha = Number(fs.readFileSync(path.join(root, 'styles', 'foundation.css'), 'utf8').match(/@supports[\s\S]*?--glass-alpha:\s*(\d+)%/)[1]) / 100;
+// The page band's primary share is read from foundation.css too, so tinted glass is re-checked when the band changes.
+const bandShare = Number(fs.readFileSync(path.join(root, 'styles', 'foundation.css'), 'utf8').match(/--page-band:\s*color-mix\(in srgb, var\(--color-primary\) (\d+)%/)[1]) / 100;
+const pageBand = (c) => mix(c.primary, bandShare, c.background);
 for (const [bn, backdrop] of [['white', '#ffffff'], ['black', '#000000']]) {
   const glass = (c) => mix(c.surface, glassAlpha, backdrop);
   add(`glass-text/${bn}`, `text on glass over a ${bn} backdrop`, 'components/shell/Shell.module.css', 'var(--glass-fill)', (c) => c.text, glass, N);
@@ -67,8 +70,7 @@ for (const [bn, backdrop] of [['white', '#ffffff'], ['black', '#000000']]) {
   add(`glass-placeholder/${bn}`, `Ask Seshna placeholder (muted) on glass over a ${bn} backdrop`, 'components/home/Home.module.css', 'var(--glass-fill)', (c) => c['text-muted'], glass, N);
   add(`glass-composer/${bn}`, `chat composer placeholder (muted) on glass over a ${bn} backdrop`, 'components/chat/Chat.module.css', 'var(--glass-fill)', (c) => c['text-muted'], glass, N);
   // Side navigation sits on --glass-fill-tinted (the page band over the backdrop); the chat mode switch tints text 6% over the composer glass.
-  const band = (c) => mix(c.primary, 0.04, c.background);
-  const tinted = (c) => mix(band(c), glassAlpha, backdrop);
+  const tinted = (c) => mix(pageBand(c), glassAlpha, backdrop);
   add(`glass-tinted-text/${bn}`, `text on tinted glass (side navigation) over a ${bn} backdrop`, 'components/shell/Shell.module.css', 'var(--glass-fill-tinted)', (c) => c.text, tinted, N);
   add(`glass-tinted-muted/${bn}`, `muted text (nav heading, footer label) on tinted glass over a ${bn} backdrop`, 'components/shell/Shell.module.css', 'var(--glass-fill-tinted)', (c) => c['text-muted'], tinted, N);
   add(`glass-modes-muted/${bn}`, `chat mode option (muted) on the 6% text tint over glass over a ${bn} backdrop`, 'components/chat/Chat.module.css', 'var(--color-text) 6%, transparent', (c) => c['text-muted'], (c) => mix(c.text, 0.06, glass(c)), N);

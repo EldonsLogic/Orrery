@@ -43,6 +43,14 @@ test('the CLI exits 0 and says ok when every pair passes', () => {
   assert.match(r.stdout, /check-contrast: ok/);
 });
 
+test('tinted glass reads the page band share from foundation.css, not a copied number (PR 373 review Low 3)', async () => {
+  const fs = await import('node:fs');
+  const src = fs.readFileSync(fileURLToPath(import.meta.resolve('./check-contrast.mjs')), 'utf8');
+  assert.match(src, /--page-band:\\s\*color-mix/);
+  assert.doesNotMatch(src, /mix\(c\.primary, 0\.04,/);
+  assert.ok(PAIRS_ALL.some((p) => p.id === 'glass-tinted-text/white'));
+});
+
 test('the chat user turn and the tablet rail tooltip are on the contrast list (WEB-029)', () => {
   assert.ok(PAIRS_ALL.some((p) => p.id === 'user-pill'));
   assert.ok(PAIRS_ALL.some((p) => p.id === 'rail-tooltip'));

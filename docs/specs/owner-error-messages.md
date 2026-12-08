@@ -41,15 +41,18 @@ Key pattern: `errors.owner.<class_id>` for chat-level classes, which belong to t
 ### E2. Ready for your review
 - Key: `errors.owner.review_needed`
 - When: the runtime parked an R2 call, or a tainted R1 call, for the user to confirm (`approval_required` status; the user confirms, ADR-0043 rule 3). A human who submits an agent's draft becomes its initiator (action-policy-table).
-- English: "{record} is ready for your review. Open it, check the details, and confirm it when you are happy."
-- Arabic: "{record} جاهز لمراجعتك. افتحه وراجع التفاصيل ثم أكّده عندما تكون راضياً عنه."
-- Next step: open the record and confirm. Conditional: needs the approval inbox (OPR-007, todo); until it exists, and while no chat action can open and confirm a parked record, the chat uses only the fallback below, with no button and no mention of an approvals inbox, and the owner opens the record from the app. Fallback English: "{record} is ready for your review. Open it in the app, check the details, and confirm it there." Arabic: "{record} جاهز لمراجعتك. افتحه في التطبيق وراجع التفاصيل ثم أكّده هناك."
+- Route condition: the "open and confirm" copy below is used only when the runtime returns, for that parked call, a verified route that this user can open and that lets them confirm it (the approval inbox, OPR-007 and WEB-005, both todo). Until such a route exists, and for any parked call without one (a parked create may have no record yet), only the no-route copy is used. The chat never invents a route, never shows a button without one and never mentions an approvals inbox.
+- English (verified route): "{record} is ready for your review. Open it, check the details, and confirm it when you are happy."
+- Arabic (verified route): "{record} جاهز لمراجعتك. افتحه وراجع التفاصيل ثم أكّده عندما تكون راضياً عنه."
+- English (no route): "{action} is waiting for confirmation, and I cannot confirm it from this chat yet. Ask {approver_role} to complete it, or contact support and give them this reference: {reference}."
+- Arabic (no route): "{action} بانتظار التأكيد، ولا أستطيع تأكيده من هذه المحادثة حالياً. اطلب من {approver_role} إتمامه، أو تواصل مع الدعم وزوّدهم بهذا الرقم المرجعي: {reference}."
+- Next step: with a verified route, open the item and confirm; with no route, ask the named role or contact support with the reference (E9 style). The no-route copy names no record, because a parked create may have none, and contains no instruction to open or confirm anything.
 - Reason code (log only): `approval_required`
 
 ### E2a. Needs a second approver
 - Key: `errors.owner.second_approver_needed`
 - When: chosen from the evaluated policy outcome for that action, never from `approval_required` alone. Any rule that requires a different approver qualifies: `SOD-DIFF`, and `SOD-DIFF-AUTHOR` (for example AP-FIN-01 above its limit, action-policy-table). The sole-owner fallback (Q-41) is applied first; this message is for what remains.
-- English: "{record} is ready, but it needs a second person to approve it. Ask {approver_role} to open it and approve. Someone other than you must approve it."
+- English: "{record} is ready, but it needs a second person to approve it. Ask {approver_role} to open it and approve. Someone other than you must approve it." The "open it" instruction is used only under the E2 route condition; with no verified route the second sentence is "Ask {approver_role} to approve it." (Arabic: "اطلب من {approver_role} الموافقة عليه.").
 - Arabic: "{record} جاهز، لكنه يحتاج إلى موافقة شخص ثانٍ. اطلب من {approver_role} فتحه والموافقة عليه. يجب أن توافق عليه جهة غير مقدّم الطلب."
 - Next step: ask the named second person; conditional: the chat offers to send them the request once OPR-007 (todo) exists. Where the sole-owner fallback applies (action-policy-table, Q-41: R1 to R3 rows, no other person holds the role), the chat instead tells the owner the approval will be recorded as self-approved and asks for step-up; this message is for every other case.
 - Reason code (log only): the evaluated outcome, `SOD-DIFF` or `SOD-DIFF-AUTHOR`
@@ -145,7 +148,7 @@ Key pattern: `errors.owner.<class_id>` for chat-level classes, which belong to t
 
 ### E10. This request was stopped by a per-run limit
 - Key: `errors.owner.run_stopped`
-- When: the run hit a per-run limit (steps, tokens, wall clock, cost, repeated refusals, loop guard, tool-call count, rate limiting in the run). Mapped by stop reason, not by the single `budget_exceeded` code; the adapter must send the reason class (target, a change for the row that adopts this spec).
+- When: the run hit a per-run limit (steps, tokens, wall clock, cost, repeated refusals, loop guard, tool-call count, rate limiting in the run). Mapped by stop reason, not by the single `budget_exceeded` code; the adapter must send the reason class (target, delivered by OPR-005, see section 7).
 - English: "I stopped this request because it needed too much work in one go. Some steps may already have been done. Check what was completed before you send it again, then try a smaller request or split it into steps."
 - Arabic: "أوقفت هذا الطلب لأنه يحتاج إلى عمل كثير دفعة واحدة. ربما تم تنفيذ بعض الخطوات بالفعل. راجع ما اكتمل قبل أن ترسل الطلب مرة أخرى، ثم جرّب طلباً أصغر أو قسّمه إلى خطوات."
 - Next step: check what completed, then send a smaller request. The loop can finish one write and stop on a later call (`services/operate/runtime/loop.py`), and a fresh run gets a new call key, so a repeat could duplicate a write. "Nothing was changed" is used only when the confirmed effect status says no write happened; until that status reaches the chat, the text above is the only one used.
@@ -167,7 +170,7 @@ Not covered (no tool or chat path produces them yet): bank-detail and role-chang
 
 ## 5. Where the internal reason goes
 
-The reason code, the full refusal class, the tenant, the user, the correlation reference and any engine detail go to the log and the audit trail (chat-rate-limits.md rule 6; the audit port). The reason code is never sent to the client in a message string. Target: the client receives only the key, the validated parameters and the correlation reference. Today `RUN_ERROR` also carries `code` (`services/operate/runtime/agui/events.py`); removing it is a change for the row that adopts this spec, not made here. A mapping gap fails closed to E8, never to engine text (ADR-0036).
+The reason code, the full refusal class, the tenant, the user, the correlation reference and any engine detail go to the log and the audit trail (chat-rate-limits.md rule 6; the audit port). The reason code is never sent to the client in a message string. Target: the client receives only the key, the validated parameters and the correlation reference. Today `RUN_ERROR` also carries `code` (`services/operate/agui/events.py`, `run_error`); removing it is delivered by OPR-005 (section 7), not made here. A mapping gap fails closed to E8, never to engine text (ADR-0036).
 
 ## 6. Acceptance check (to run when the strings are loaded into i18n)
 
@@ -178,10 +181,16 @@ The reason code, the full refusal class, the tenant, the user, the correlation r
 5. Seshna appears in Latin letters only, wrapped for left-to-right isolation in Arabic.
 6. Arabic strings are marked `unreviewed` until an Arabic speaker signs off; the sign-off is recorded in the catalogue `review` field, not in this file.
 7. A class with no mapped message falls back to E8 and writes the reason to the log.
+8. E2 with no verified route renders the no-route copy, and that copy contains no instruction to open or confirm anything (no "open", "confirm", "افتح", "أكّد") and no record name.
 
 ## 7. Open points
 
-- The chat keys already exist with other wording in `services/operate/chat/errors.py` (for example `chat_run_in_progress`, `chat_rate_limited`). The plan row that replaces them with this catalogue is OPR-043.
+- Adoption is owned by OPR-005 (Operate, eldon, todo; the former OPR-043 deliverables are folded into that row in docs/PLAN.md). Its deliverables from this spec:
+  1. Remove the reason `code` from `RUN_ERROR` (`services/operate/agui/events.py`, `run_error`); the client receives only the key, the validated parameters and the correlation reference (section 5).
+  2. Make the adapter send the E10 stop-reason class (section 3, E10).
+  3. Swap the existing chat keys in `services/operate/chat/errors.py` (for example `chat_run_in_progress`, `chat_rate_limited`) and the chat message files for the `errors.owner.*` keys and strings in section 3, both languages through i18n.
+  4. Tests for section 6, including the fallback to E8 that writes the reason to the log, the identical message for a missing and an out-of-scope record, and the E2 no-route check.
+  5. The RULES 32 Arabic review of every string before it ships.
 - Who reviews the Arabic copy, and the dialect target (Modern Standard with Gulf and Egyptian checks), needs a named reviewer (RULES 32).
 - The `{reset_date}` for plan limits depends on the pricing and entitlement rows; until they exist E7's first message cannot name a date and the "wait until it resets" half is dropped.
 - Whether the chat may show the name of the second approver, not only the role, needs a privacy decision (small tenants).

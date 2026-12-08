@@ -180,7 +180,7 @@ Prefixes: GOV governance and workflow, LEG legal and company, SEC security, DAT 
 | OPR-002 | Intent router: discover, ask, act, change | Operate | G2 | OPR-001 | eldon | done |
 | OPR-003 | Tool API generator: typed actions per tenant from the Blueprint | Operate | G2 | BPL-003 | eldon | done |
 | OPR-004 | Tool permission enforcement with the caller's own role and scope | Operate | G2 | OPR-003,ERP-008 | eldon | todo |
-| OPR-005 | Confirm-before-write previews for chat actions | Operate | G2 | OPR-004 | eldon | todo |
+| OPR-005 | Confirm-before-write previews for chat actions. Includes (was OPR-043, from #552 review): adopt the owner error catalogue `docs/specs/owner-error-messages.md` (section 7): remove the reason `code` from `RUN_ERROR` in `services/operate/agui/events.py`, make the adapter send the E10 stop-reason class, swap the chat keys in `services/operate/chat/errors.py` and the chat message files for the `errors.owner.*` keys and strings (both languages through i18n), and test the spec's acceptance checks (no engine word, no internal code, identical message for a missing and an out-of-scope record, E2 no-route copy, fall back to E8 and log the reason); Arabic copy reviewed by an Arabic speaker first (RULES 32); Tier 2 | Operate | G2 | OPR-004 | eldon | todo |
 | OPR-006 | Semantic layer for metrics | Operate | G2 | BPL-003,ERP-009 | eldon | done |
 | OPR-007 | Approval inbox backend | Operate | G2 | OPR-004 | eldon | todo |
 | OPR-008 | Report builder. Includes (was OPR-042): Operate runtime wiring of the `RPT-` report error codes (PR #528 line-by-line item 4; Eldon's decision on #538): the Operate runtime reads the error class and `retryable` of the `RPT-` codes from `contracts/tool-api-error-catalog.json` and acts on them (what the caller is told, whether a retry is offered, what is logged), fail closed on an unknown code, with tests; Eldon's own Operate wiring, PLT-024 stays engine failures only (partner decision 2026-12-06); Tier 2; blocked until OPR-029 (PR #528, not yet on main) has merged. Includes (was OPR-039), after the OPR-042 wiring above: settle `retryable` and class for two report errors (PR #528 line-by-line item 4): `report_draft_failed` says "try again" but is `retryable: false`, and `report_unverified_figure` is class `fix_input` though the figure came from the draft; decide both when the `RPT-` wiring shows how `retryable` and the class are used, then fix text or flags in `contracts/tool-api-error-catalog.json` and the matching tests; blocked until OPR-029 (PR #528) has merged and the `RPT-` wiring is done; changes versioned Tool API error behaviour, so it needs an ADR and a security review by a different model (RULES 42); Tier 3 | Operate | G2 | OPR-006 | eldon | doing |
@@ -627,6 +627,7 @@ Rows added after the 503-row baseline whose whole scope is carried by a host pla
 - OPR-039: folded into OPR-008, after the OPR-042 wiring (Tier 3, ADR and different-model security review kept)
 - OPR-040: folded into #552, the PR that carries its work
 - OPR-042: folded into OPR-008
+- OPR-043: folded into OPR-005 (owner error catalogue adoption, #552)
 - PLT-036: folded into #468, the PR that carries its work
 - PLT-049: folded into OPR-012 (Tier 3, ADR and security review kept; waits for #468)
 - QA-039: folded into #548, the PR that carries its work

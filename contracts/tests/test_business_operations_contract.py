@@ -915,11 +915,11 @@ def test_every_format_code_point_is_refused():
 
 
 def test_vectors_pin_engine_side_format_characters_in_both_fields():
-    """BO-C-050 carries engine-only Cf code points (U+0600, U+110BD, U+13430) in bank text and a refused code point in
+    """BO-C-050 carries engine-only Cf code points (U+0600, U+110BD, U+13430, U+1343F) in bank text and a refused code point in
     the reconcile `note`, so an engine side that skips either check fails a vector."""
     vec = next(v for v in VECTORS["vectors"] if v["id"] == "BO-C-050")
     descs = {ln["description"] for st in vec["steps"] for ln in st["input"].get("lines", [])}
-    for cp in (0x0600, 0x110BD, 0x13430):
+    for cp in (0x0600, 0x110BD, 0x13430, 0x1343F):
         assert _format_cf(cp) and not _default_ignorable(cp)
         assert any(chr(cp) in d for d in descs), hex(cp)
     notes = [st for st in vec["steps"] if st["op"] == "reconcile_unknown" and "note" in st["input"]]

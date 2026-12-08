@@ -164,7 +164,7 @@ Fail if a blocked decision cannot be explained by the screen reader (button disa
 |---|---|---|
 | Required fields marked in the name | "<label>, required" | "<label>، مطلوب" |
 | Error is announced as an alert and linked to the field | "<label>: " then the error text, field marked invalid | رسالة الخطأ بالعربية مع الحقل غير صالح |
-| Result of save | text of `records.form.result.*` (for example "This action cannot be run from here." when refused) | الصياغة العربية الموافقة |
+| Result of save | text of `records.form.result.*`: "This action cannot be run from here." when refused (`refused`); "Not connected yet: nothing was saved. Changes start working when the platform gateway is connected." before the gateway exists (`waiting_for_gateway`) | "لا يمكن تنفيذ هذا الإجراء من هنا." (`refused`)؛ "لم يتم الربط بعد: لم يُحفظ شيء. ستعمل التغييرات عند ربط بوابة المنصة." (`waiting_for_gateway`) |
 
 **RC-3 Import wizard and export dialog** (2.1.2, 2.4.3; desktop only for the focus checks)
 1. Open Import, step through column mapping with the keyboard. Open Export.
@@ -172,7 +172,7 @@ Fail if a blocked decision cannot be explained by the screen reader (button disa
 
 | Expected | English | Arabic |
 |---|---|---|
-| Mapping rows: select named by the file column; skip option | "Skip this column" | text of `records.import.*.skip` in Arabic, record the wording |
+| Mapping rows: select named by the file column; skip option | "Skip this column" (`records.import.map.skip`) | "تجاهل هذا العمود" (`records.import.map.skip`) |
 | Dialog | Name read, focus inside, Escape closes, focus returns | نفس السلوك |
 
 ### 5.5 Blueprint view
@@ -227,6 +227,12 @@ Run in Safari, Firefox and Chrome on desktop, in both languages (WCAG 2.1.1, 2.1
 | K-6 | Target size | Controls can be hit without a precise pointer (24 by 24 CSS pixels at least, WCAG 2.5.8; the app aims for 44) |
 | K-7 | Zoom 200% and a 320 px wide window | No horizontal scrolling of the main content, no clipped text (1.4.4, 1.4.10) |
 
+Not covered by this protocol (still open from QA-014 "Not verified"; a run of this protocol does not close them):
+- Reflow at 400% zoom (WCAG 1.4.10); K-7 checks 200% and 320 px only.
+- Dark-theme contrast of every colour pair (1.4.3, 1.4.11).
+- `ui/DatePicker` grid semantics (role, labels and arrow-key model of the day grid; 1.3.1, 4.1.2). K-5 checks arrow direction only.
+- Arabic text rendering (shaping, diacritics, line height and clipping of Arabic glyphs). Section 7 checks what is spoken, not how it is drawn.
+
 ## 7. RTL-specific checks (Arabic runs)
 - Reading order: swipe or arrow order follows right to left; icons that point (back, next, arrows) mirror, and "Previous" and "Next" announce correctly.
 - Mixed text: an English product name, number or email inside an Arabic sentence is read in the right order and, where the voice allows, with the right voice. Numbers, dates and currency amounts are spoken as written, not mangled. Record the digit set shown (Western or Eastern Arabic digits) and that it is spoken correctly.
@@ -268,4 +274,6 @@ The protocol itself is checked by reading: every screen in section 5 has at leas
 
 ## Open items
 - Key commands in section 3 and tool versions are UNVERIFIED until a person checks them against each vendor's documentation during the first run.
+- iOS VoiceOver with Safari is not in the matrix (M1 is macOS only). It stays open until a plan row adds it as a matrix cell; until then iOS screen-reader behaviour is untested.
+- The QA-014 items listed at the end of section 6 (400% reflow, dark-theme contrast, DatePicker semantics, Arabic rendering) are outside this protocol and stay open.
 - First run is not done. Until it is, QA-014 "Not verified: screen readers" stays open.

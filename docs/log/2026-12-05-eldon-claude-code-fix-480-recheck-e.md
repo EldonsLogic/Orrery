@@ -15,10 +15,10 @@ Eldon's re-check of #480: identifier gate and draft validator use fullmatch, a n
 - services/blueprint/tests/factory_codegen/test_codegen_generate.py
 
 ## Decisions
-- None.
+- None, or link to ADR / strategy decision.
 
 ## Tokens or cost
-Not measured.
+Unknown or approximate, if known.
 
 ## Next step
-Eldon's line-by-line review of #480 (BPL-017), then BPL-017 done after merge.
+What the next session should pick up, with plan IDs.

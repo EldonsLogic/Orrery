@@ -101,11 +101,21 @@ def _font_stack(family: object, fallback: object, role: str) -> str:
     return ", ".join([f"'{name}'" for name in named] + rest)
 
 
+def _unquote(name: str) -> str:
+    return name[1:-1] if len(name) >= 2 and name[0] == name[-1] == '"' else name
+
+
 def _font_names(family: object, fallback: object, role: str = "body") -> list[str]:
     """The family, then each fallback name, all validated (fail closed)."""
     if not isinstance(family, str) or not isinstance(fallback, str):
         raise DocumentTokenError(f"brand token {role} font family is not a plain font name")
-    names = [family.strip()] + [part.strip() for part in fallback.split(",")]
+    # The brand tokens quote multi-word fallbacks ("Segoe UI"). Drop one surrounding pair of
+    # double quotes; the name inside must still pass the strict check below (fail closed).
+    parts = [part.strip() for part in fallback.split(",")]
+    names = [family.strip()] + [_unquote(part) for part in parts]
+    # A quoted generic ("sans-serif") names a font literally called that, but would be emitted as the generic: refuse.
+    if any(_unquote(part) != part and _unquote(part).lower() in _GENERIC_FONT_NAMES for part in parts):
+        raise DocumentTokenError(f"brand token {role} font family is not a plain font name")
     if len(names) < 2 or len(names) > _MAX_FALLBACKS + 1 or any(
             len(name) > _MAX_FONT_NAME or not _FONT_NAME_RE.fullmatch(name)
             or name.lower() in _RESERVED_FONT_NAMES for name in names):

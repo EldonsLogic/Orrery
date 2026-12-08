@@ -27,6 +27,7 @@ ENGINE_TEST_DIR = (
 ENGINE_TEST_FILES = (
     ENGINE_TEST_DIR / "test_ce_sec_005_real_bench.py",
     ENGINE_TEST_DIR / "test_ce_sec_005_live_http.py",
+    ENGINE_TEST_DIR / "test_cmp_005_hijri_real_bench.py",
 )
 REAL_BENCH_WORKFLOW = REPO_ROOT / ".github" / "workflows" / "real-bench.yml"
 

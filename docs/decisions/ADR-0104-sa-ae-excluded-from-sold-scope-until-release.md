@@ -2,7 +2,7 @@
 
 Status: Accepted
 Owner: eldon
-Approved by: Eldon 2026-12-08 (in chat with his coordinator), and the partner through the approving review on PR #512. Accepted on merge; an agent's approval never accepts an ADR. The status line says exactly Accepted because the phase exit check reads it (`_adr_accepted`).
+Approved by: Eldon 2026-12-08 (in chat with his coordinator), and the partner (sayegh9) 2026-12-08 on PR #512: "Accepting the market-release decision record (ADR-0104) for #512, i accept". Accepted on merge; an agent's approval never accepts an ADR. The status line says exactly Accepted because the phase exit check reads it (`_adr_accepted`).
 Excluded markets: SA, AE
 
 ## Context

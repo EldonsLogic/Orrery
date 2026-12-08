@@ -397,8 +397,8 @@ class _Gen:
                 continue
             fk, tk = states[t["from"]].get("kind"), states[t["to"]].get("kind")
             kind, forbidden = C.transition_kind(tid, cls, fk, t["to"], tk, bool(t.get("approval")), declared)
-            risk = P.RISK[cls][kind]
             eff = self.effects(eid, True)
+            risk = C.transition_risk(cls, kind, eff["ledger"], tid, t["to"])
             roles = sorted(set(t.get("allowedRoles") or []) & self.chat_roles)
             if not roles:
                 continue

@@ -5,6 +5,7 @@ import { useLocale, useTranslations } from 'next-intl';
 import { Alert, Badge, Button, Card, Checkbox, Select, TextField } from '../../ui';
 import { joinList, regionName } from '../../blueprint/format';
 import { messagePath, percentText } from '../../approval/labels';
+import { KNOWN_BUILD_BLOCK_CODES, parseBuildBlock } from '../../approval/buildBlock';
 import { buildRequest, emptyForm, formKey, nextStatus, submitDecision, type Form, type Status } from '../../approval/decide';
 import type {
   ApprovalPort, CostSection, Detail, DecisionKey, GapsSection, Loc, Money, QuoteLine, ReviewModel, SimulationSection, SummarySection, Totals,
@@ -35,6 +36,14 @@ function ApprovalScreen({ view, port, initialChoice = null }: { view: ReviewMode
   };
   const loc = (l: Loc) => (locale === 'ar' ? l.ar || l.en : l.en || l.ar) + (l.cut ? ` ${t('ui.cut')}` : '');
   const list = (items: ReadonlyArray<string>) => joinList(items, locale);
+  const block = parseBuildBlock(view.buildBlock);
+  // an item id is `kind:ref`: show the localized gap kind and the ref isolated (WEB-052); an id with no known kind shows whole, isolated
+  const itemParts = (id: string) => {
+    const cut = id.indexOf(':');
+    const kindPath = cut > 0 ? `gap.kind.${id.slice(0, cut)}` : '';
+    return kindPath && t.has(kindPath) ? { kind: t(kindPath), ref: id.slice(cut + 1) } : { kind: '', ref: id };
+  };
+  const itemText = (id: string) => { const p = itemParts(id); return p.kind ? `${p.kind}: ${isolate(p.ref)}` : isolate(p.ref); };
   const money = (m: Money) => <bdi dir="ltr" className={styles.num}>{`${m.currency} ${m.text}`}</bdi>;
   const when = (iso: string) => {
     const d = new Date(iso);
@@ -187,7 +196,7 @@ function ApprovalScreen({ view, port, initialChoice = null }: { view: ReviewMode
       <ul className={styles.list}>
         {s.items.map((g, i) => (
           <li key={i}>
-            <Badge tone={g.status === 'uncovered' ? 'danger' : 'warning'}>{say(g.statusKey)}</Badge> {say(g.kindKey)}: <bdi>{g.ref}</bdi>
+            <Badge tone={g.status === 'uncovered' ? 'danger' : 'warning'}>{say(g.statusKey)}</Badge> {say(g.kindKey)}: <bdi>{g.ref}</bdi>{g.cut ? ` ${t('ui.cut')}` : ''}
           </li>
         ))}
       </ul>
@@ -223,6 +232,28 @@ function ApprovalScreen({ view, port, initialChoice = null }: { view: ReviewMode
       ))}
       <section aria-labelledby="oa-decide" className={styles.section}>
         <h2 id="oa-decide">{t('ui.actions')}</h2>
+        {block ? (
+          <Alert tone="warning" role="status" title={t('buildBlock.title')}>
+            <p>
+              {!KNOWN_BUILD_BLOCK_CODES.includes(block.code)
+                ? t('ui.unknownLabel')
+                : block.items.length === 1 && !block.partial
+                  ? t(`buildBlock.${block.code}`, { item: itemText(block.items[0] ?? '') })
+                  : t(`buildBlock.${block.code}Some`)}
+            </p>
+            {KNOWN_BUILD_BLOCK_CODES.includes(block.code) && block.partial ? <p className={styles.muted}>{t('buildBlock.partial')}</p> : null}
+            {KNOWN_BUILD_BLOCK_CODES.includes(block.code) && block.items.length > 0 ? (
+              <>
+                <p className={styles.muted}>{t('buildBlock.itemsHeading')}</p>
+                <ul className={styles.list}>
+                  {block.items.map((id) => (
+                    <li key={id}>{itemParts(id).kind ? `${itemParts(id).kind}: ` : ''}<bdi dir="ltr" className={styles.itemId}>{itemParts(id).ref}</bdi></li>
+                  ))}
+                </ul>
+              </>
+            ) : null}
+          </Alert>
+        ) : null}
         {view.blockers.length > 0 ? (
           <Alert tone="warning" title={t('ui.blockers')}>
             <ul className={styles.list}>

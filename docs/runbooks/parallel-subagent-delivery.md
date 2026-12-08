@@ -69,6 +69,8 @@ Two branches opened in parallel often pick the same next number.
 - Check with `check_plan_independence.py` and `check_docs.py` after renumbering.
 
 ## 9. Merge-main conflicts
+- **Row-wise helper (GOV-100).** For conflicts in `docs/PLAN.md`, `docs/open-questions.md` or `docs/decisions/INDEX.md`: `git merge origin/main`, then `python3 scripts/merge_bookkeeping.py`, then `git commit --no-edit`. It keeps both sides' rows (the branch's first, then main's) and takes the side that changed a row. It stops and writes nothing when both sides changed one row differently, a row was deleted on one side and changed on the other, an ID would appear twice, the conflict touches a non-row line (including the `CE-SEC-` rows and the folded-rows list), or there are two merge bases. Then resolve by hand. Do not edit anything else inside the merge commit.
+- **CI check `merge-bookkeeping`.** `scripts/check_merge_bookkeeping.py --base <main sha> --head <PR head>` prints PASS, FAIL or SKIP for each merge commit in the PR. A merge of main passes only if its tree equals git's automatic merge with the helper's output for the conflicted bookkeeping files. A hand-resolved or hand-edited merge fails, and under ADR-0102 item 7 it needs the re-review. A merge whose second parent is not on `main` is skipped.
 - `docs/open-questions.md`: keep both sides' rows, then apply section 8.
 - `docs/PLAN.md`: keep the other side's status changes on rows you did not touch; for your rows, keep your status and owner. Re-run `check_plan_independence.py`.
 - `docs/STATUS.md` is generated. Do not hand-merge it: resolve by taking either side and regenerate with `python3 scripts/build_status.py` ([ADR-0035](../decisions/ADR-0035-risk-tiered-review.md) item 7 moves this to CI).

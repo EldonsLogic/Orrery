@@ -56,6 +56,24 @@ jobs:
       - name: Export allowlist check (ADR-0074 rule 5, QA-030)
         run: python3 scripts/check_export_allowlist.py
 
+  merge-bookkeeping:
+    # GOV-100: each merge of main must be clean or row-resolved by scripts/merge_bookkeeping.py
+    # (ADR-0102 item 7). Runs the PR's own copy of the script; tier-gate must not trust it alone.
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Merge-main commits change only bookkeeping rows, keeping both sides
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: python3 scripts/check_merge_bookkeeping.py --base "$BASE_SHA" --head "$HEAD_SHA"
+
   pr-log-gate:
     if: github.event_name == 'pull_request' && github.actor != 'dependabot[bot]'
     runs-on: ubuntu-latest

@@ -13,7 +13,9 @@ Fixed the six Lows from Sam's #377 review: cover warning badge icon, Cancel clea
 - web/app/src/components/onboarding/OnboardingFlow.tsx: title and status spacing
 - web/app/src/components/settings/branding/BrandingScreen.module.css: grid picker row
 - web/app/src/components/marks/Marks.module.css, web/scripts/check-contrast.mjs: mark opacity and its 3:1 guard (band share read from foundation.css)
-- tests: blueprint, onboarding, marks, check-contrast
+- tests: blueprint, onboarding, marks, branding, check-contrast
+
+Viewed: /settings/branding at 375 px in Arabic RTL in the local dev server; the hint wraps to two lines and the picker top matches the input top (486 px), with the error row shown too. English not viewed. Assistive technology not run.
 
 ## Decisions
 - None.

@@ -255,3 +255,16 @@ describe('branding review fixes: pair lists are not announced twice', () => {
     expect(out.match(/pairs pass in the/g)).toHaveLength(2); // one summary per theme
   });
 });
+
+describe('branding colour row layout (WEB-029 review)', () => {
+  it('lines the picker up with the hex input through a grid, not a fixed offset that breaks when the hint wraps', async () => {
+    const { readFileSync } = await import('node:fs');
+    const { join } = await import('node:path');
+    const css = readFileSync(join(__dirname, 'BrandingScreen.module.css'), 'utf8');
+    const picker = /\n\.picker \{([^}]*)\}/.exec(css)?.[1] ?? '';
+    expect(picker).toContain('grid-row: 2');
+    expect(picker).not.toContain('margin-block-start');
+    expect(css).not.toMatch(/:lang\(ar\) \.picker/);
+    expect(css).toMatch(/\.row > \.hex \{[^}]*display: contents/);
+  });
+});

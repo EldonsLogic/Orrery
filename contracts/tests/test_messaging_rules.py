@@ -871,24 +871,38 @@ class StatusStore:
     registrar that reads the parked rows under the same key after it registers, a callback that re-reads the registry
     after it parks, and a sweep that expires a parked row only after a pass that began after its expiry found no send.
     One key can hold several parked statuses (sent, delivered, read), each with its own dedupKey; none overwrites
-    another (#394 Opus Low)."""
+    another (#394 Opus Low). A parked row is (status, dedupKey) and each dedupKey is committed in the transaction that
+    applies it, so an exact provider retry parked twice applies once (#394 Sam Low at e1c7a62b)."""
 
     def __init__(self, careful=True):
         self.careful, self.sent, self.parked, self.applied, self.dropped = careful, {}, {}, [], []
+        self.committed = set()                       # dedup keys committed with an applied status
+
+    @staticmethod
+    def _row(ctx):
+        status = ctx.get("status", "status")
+        return status, ctx.get("dedupKey", status)
+
+    def _apply(self, key, row):
+        status, dedup = row
+        if dedup in self.committed:                  # a replay of an applied event is dropped by its dedup key
+            return
+        self.committed.add(dedup)                    # same transaction as the apply, never while only parked
+        self.applied.append((key, status))
 
     def cb_lookup(self, key, ctx):
         ctx["send"] = self.sent.get(key)
         if ctx["send"] is not None:
-            self.applied.append((key, ctx.get("status", "status")))
+            self._apply(key, self._row(ctx))
 
     def _release(self, key):
-        for status in self.parked.pop(key, []):
-            self.applied.append((key, status))
+        for row in self.parked.pop(key, []):
+            self._apply(key, row)
 
     def cb_park(self, key, ctx):
         if ctx["send"] is not None:
             return
-        self.parked.setdefault(key, []).append(ctx.get("status", "status"))   # a list per key: never overwrite
+        self.parked.setdefault(key, []).append(self._row(ctx))   # a list per key: never overwrite
         if self.careful and key in self.sent:        # same transaction: re-read the registry after the insert
             self._release(key)
 
@@ -905,7 +919,7 @@ class StatusStore:
         if key in self.parked:
             if self.careful:
                 self.sweep(key, ctx)
-            for status in self.parked.pop(key, []):
+            for status, _dedup in self.parked.pop(key, []):
                 self.dropped.append((key, status))
 
 
@@ -939,7 +953,7 @@ def test_two_statuses_parked_before_registration_are_both_applied():
             ctx = {"status": status}
             st.cb_lookup(key, ctx)
             st.cb_park(key, ctx)
-        assert st.parked[key] == ["sent", "delivered"]               # both kept, in arrival order
+        assert [r[0] for r in st.parked[key]] == ["sent", "delivered"]   # both kept, in arrival order
         st.register(key, {})
         st.sweep(key, {})
         st.expire(key, {})
@@ -947,6 +961,28 @@ def test_two_statuses_parked_before_registration_are_both_applied():
             assert sorted(st.applied) == [(key, "delivered"), (key, "sent")] and not st.dropped and not st.parked
         else:
             assert sorted(st.dropped) == [(key, "delivered"), (key, "sent")]   # the model still has teeth
+
+
+def test_an_exact_retry_parked_twice_applies_once_and_distinct_events_both_apply():
+    """#394 Sam Low at e1c7a62b: the parked row carries its dedupKey, and each dedupKey is applied once."""
+    key = (STATUS["channelAccountRef"], STATUS["providerMessageId"])
+    later = {**STATUS, "status": "read", "webhook": {**STATUS["webhook"], "providerTimestampRaw": "1767261700"}}
+    events = (STATUS, STATUS, later)                     # the provider retries the first event exactly
+    for order in ("park_then_register", "register_then_retry"):
+        st = StatusStore(careful=True)
+        if order == "register_then_retry":
+            st.register(key, {})
+        for ev in events:
+            ctx = {"status": ev["status"], "dedupKey": status_dedup_key(ev)}
+            st.cb_lookup(key, ctx)
+            st.cb_park(key, ctx)
+        if order == "park_then_register":
+            assert len(st.parked[key]) == 3                # parked rows are not deduplicated; only an apply commits
+            st.register(key, {})
+        st.sweep(key, {})
+        st.expire(key, {})
+        assert st.applied == [(key, STATUS["status"]), (key, "read")], order
+        assert st.committed == {status_dedup_key(STATUS), status_dedup_key(later)} and not st.parked and not st.dropped
 
 
 def test_the_careless_version_loses_a_status_in_the_known_interleaving():

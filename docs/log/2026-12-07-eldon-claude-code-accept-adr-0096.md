@@ -6,9 +6,10 @@ Tool and model: claude-code / sonnet-5.5
 Plan IDs: GOV-087
 
 ## Summary
-Recorded the founders' approval of ADR-0096: Eldon accepted it on 2026-12-07 ("Yes, accept it", to his coordinator), and the partner approved PR #534 at `5024a856` on 2026-12-06 as the Tier 3 review. Status stays Proposed because the ADR's own acceptance conditions (its lines 36-37) are not met. The partner's approval also says it stays Proposed until they are. On main today:
+Recorded the founders' approval of ADR-0096: Eldon accepted it on 2026-12-07 ("Yes, accept it", to his coordinator), and the partner approved PR #534 at `5024a856` on 2026-12-06 as the Tier 3 review. Status stays Proposed because the ADR's own acceptance conditions (its lines 36-37) are not met. The partner's approval also says it stays Proposed until they are. On main (checked again 2026-12-08):
 - ADR-0089 is Proposed.
-- ADR-0092 is in PR #519, still open.
+- ADR-0092 is merged to main (PR #519), still Proposed.
+- Q-831 (the ADR-0092 amendment for the provider journal head, ADR-0096 line 35) is OPEN.
 - DSC-033 is `todo`: `contracts/business-operations.md` still lists `record_payment` with approval none (Q-830 open).
 
 ## Files touched
@@ -22,4 +23,10 @@ Recorded the founders' approval of ADR-0096: Eldon accepted it on 2026-12-07 ("Y
 Unknown.
 
 ## Next step
-Flip ADR-0096 to Accepted and GOV-087 to done once ADR-0089 and ADR-0092 are accepted and DSC-033 is done, or once the dependent text is restated without them.
+Flip ADR-0096 to Accepted and GOV-087 to done once ADR-0089 and ADR-0092 are accepted (or the dependent text is restated without them), Q-831 is closed and DSC-033 is done.
+
+## Review round 1 fixes (partner's review 6227785380 at 35c7bd02, 2026-12-08)
+Fixer: Claude Code, Sonnet 5.5 (coordinator task fix-597-595); Fable advisor before done. Main merged once before re-review (ADR-0102).
+- 1 tier: PR body now says not Tier 1 but Tier 2 (ADR-0035 item 1: ADRs): it records approvals and status facts and changes no design text; merge only after the partner's approving review at the final head. Eldon may raise it to Tier 3.
+- 2 the Approved-by line names this log and the text Eldon accepted (#534 merge `c6a2c929`, ADR unchanged from `5024a856`). Eldon's own dated PR comment and his line-by-line record for `5024a856` are his to post (open).
+- 3 Q-831 added to the Approved-by line, the INDEX row, this log and the PR body. 4 INDEX cell rewritten as the partner proposed. 5 PR body under the template headings. 6 #519 now "merged to main, still Proposed" in the ADR, this log and the PR body. 7 #534 and the partner's APPROVED review linked.

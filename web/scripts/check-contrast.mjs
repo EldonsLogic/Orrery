@@ -76,6 +76,11 @@ for (const [bn, backdrop] of [['white', '#ffffff'], ['black', '#000000']]) {
 for (const [bn, base] of [['surface', S], ['background', B]]) {
   add(`stage-upcoming/${bn}`, `upcoming build-stage name (muted text) on ${bn}`, 'components/marks/Marks.module.css', 'color: var(--color-text-muted)', (c) => c['text-muted'], base, N);
 }
+// The upcoming stage's mark (primary) is dimmed to 70% on the page band; SC 1.4.11 graphic. The band's primary share is
+// read from foundation.css so a change is re-checked.
+const bandShare = Number(fs.readFileSync(path.join(root, 'styles', 'foundation.css'), 'utf8').match(/--page-band:\s*color-mix\(in srgb, var\(--color-primary\) (\d+)%/)[1]) / 100;
+const pageBand = (c) => mix(c.primary, bandShare, c.background);
+add('stage-upcoming-mark/band', 'upcoming build-stage mark (primary at 70%) on the page band', 'components/marks/Marks.module.css', 'opacity: 0.7', (c) => mix(c.primary, 0.7, pageBand(c)), pageBand, UI);
 add('muted/surface', 'muted text on surface (popover, panel, footer)', 'components/shell/Shell.module.css', 'color: var(--color-text-muted)', (c) => c['text-muted'], S, N);
 add('border-control/surface', 'control border (select, active language) on surface', 'components/shell/Shell.module.css', 'var(--color-border-control)', (c) => c['border-control'], S, UI);
 add('option-active-ring/hover', 'active option ring (primary) on hover tint over surface', 'components/shell/Shell.module.css', ".option[data-active='true']", (c) => c.primary, (c) => mix(c.text, 0.06, c.surface), UI);

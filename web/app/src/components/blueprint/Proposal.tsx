@@ -181,7 +181,7 @@ export function DecisionPanel({ p, port = notWiredDecision }: { p: ProposalView;
             <Icon name="chat" />
             {t('decision.askChanges')}
           </Link>
-          <p className={styles.caption}>{t('decision.askHint')}</p>
+          <p className={styles.caption}>{t.rich('decision.askHint', { brand: (c) => <bdi>{c}</bdi> })}</p>
         </div>
       ) : null}
       {mode === 'confirm' || mode === 'sending' ? (
@@ -200,7 +200,7 @@ export function DecisionPanel({ p, port = notWiredDecision }: { p: ProposalView;
             <Button size="lg" disabled={!canApprove(confirmed)} loading={mode === 'sending'} onClick={approve}>
               {t('decision.submit')}
             </Button>
-            <Button size="lg" variant="ghost" disabled={mode === 'sending'} onClick={() => setMode('idle')}>
+            <Button size="lg" variant="ghost" disabled={mode === 'sending'} onClick={() => { setFailed(false); setMode('idle'); }}>
               {t('decision.cancel')}
             </Button>
           </div>

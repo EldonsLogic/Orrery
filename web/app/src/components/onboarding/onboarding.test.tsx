@@ -62,6 +62,10 @@ describe.each(['en', 'ar'] as const)('onboarding screens in %s', (locale) => {
     expect(out).toContain('data-step="welcome" data-state="done"');
     expect(out).toContain('data-step="ready" data-state="upcoming"');
   });
+  it('keeps a space between each step title and its spoken status, so screen readers do not run them together', () => {
+    const out = render(locale, 2);
+    expect(out).toMatch(new RegExp(`${m.steps.documents.title}</span> <span`));
+  });
   it('middle step shows back', () => {
     expect(render(locale, 2)).toContain(m.back);
   });

@@ -251,14 +251,14 @@ export function BlueprintDocument({ view, proposal, locale, decide, canDecide = 
       <header className={styles.cover}>
         <p className={styles.eyebrow}>
           <Mark size={16} />
-          <span>{t('proposal.eyebrow')}</span>
+          <span>{t.rich('proposal.eyebrow', { brand: (c) => <bdi>{c}</bdi> })}</span>
           <span className={styles.sep} aria-hidden="true" />
           <span>{t('revision', { n: view.revision })}</span>
         </p>
         <div className={styles.titleRow}>
           <h1 id="bp-title" className={styles.title}>{t('title')}</h1>
           <StatusMark status={view.badges.draft ? 'drafted' : 'approved'} />
-          {view.badges.unverified ? <Badge tone="warning">{t('badge.unverified')}</Badge> : null}
+          {view.badges.unverified ? <Badge tone="warning" icon={<Icon name="warning" />}>{t('badge.unverified')}</Badge> : null}
         </div>
         <p className={styles.intro}>{t(view.scope === 'all' ? 'intro' : 'introDept')}</p>
         <div className={styles.journey}>

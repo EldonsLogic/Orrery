@@ -146,7 +146,22 @@ describe('decision panel review fixes (WEB-029)', () => {
   it('keeps focus after the result, stops Cancel while sending and keeps the way back to the chat', () => {
     expect(src).toContain('resultRef.current?.focus()');
     expect(src).toMatch(/<div ref=\{resultRef\} tabIndex=\{-1\} aria-live="polite"/);
-    expect(src).toContain("disabled={mode === 'sending'} onClick={() => setMode('idle')}");
+    expect(src).toContain("disabled={mode === 'sending'} onClick={() => { setFailed(false); setMode('idle'); }}");
+  });
+  it('Cancel clears a failed approval, so reopening the confirm step shows no stale error', () => {
+    expect(src).toMatch(/onClick=\{\(\) => \{ setFailed\(false\); setMode\('idle'\); \}\}/);
+  });
+  it('the cover warning badge carries its icon, and Seshna is isolated with <bdi>, not invisible marks', () => {
+    const view = readFileSync(join(__dirname, 'BlueprintView.tsx'), 'utf8');
+    expect(view).not.toMatch(/<Badge tone="warning">/);
+    for (const l of ['en', 'ar'] as const) {
+      const p = messages[l].blueprint.proposal;
+      for (const s of [p.eyebrow, p.decision.askHint]) {
+        expect(s).toContain('<brand>Seshna</brand>');
+        expect(s).not.toMatch(/[\u2066-\u2069]/);
+      }
+      expect(doc(['owner'], l)).toContain('<bdi>Seshna</bdi>');
+    }
   });
   it('uses the shell bar offset, not the stale top bar token', () => {
     expect(readFileSync(join(__dirname, 'Blueprint.module.css'), 'utf8')).not.toContain('--topbar-height');

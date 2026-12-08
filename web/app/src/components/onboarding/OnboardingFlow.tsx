@@ -50,7 +50,7 @@ export function OnboardingFlow({ initial = initialOnboarding }: OnboardingFlowPr
                 <span className={styles.stepMark} aria-hidden="true">
                   {s === 'done' ? <Icon name="statusDone" /> : <span className={styles.stepNum}>{i + 1}</span>}
                 </span>
-                <span className={styles.stepTitle}>{t(`steps.${id}.title`)}</span>
+                <span className={styles.stepTitle}>{t(`steps.${id}.title`)}</span>{' '}
                 <VisuallyHidden>{tp(`state.${s}`)}</VisuallyHidden>
               </li>
             );

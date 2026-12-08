@@ -799,7 +799,7 @@
       }
     },
     "proposal": {
-      "eyebrow": "أعدّه لك ⁨Seshna⁩",
+      "eyebrow": "أعدّه لك <brand>Seshna</brand>",
       "revisionDate": "المسودة {n}",
       "summary": {
         "modules": "الوحدات",
@@ -849,7 +849,7 @@
         "intro": "اقرأ المخطط ثم اختر. لا يُفعَّل شيء من هنا.",
         "approve": "اعتماد المخطط",
         "askChanges": "طلب تعديلات",
-        "askHint": "أخبر ⁨Seshna⁩ في المحادثة بما تريد تغييره، وتصلك مسودة جديدة للمراجعة.",
+        "askHint": "أخبر <brand>Seshna</brand> في المحادثة بما تريد تغييره، وتصلك مسودة جديدة للمراجعة.",
         "confirmTitle": "قبل أن تعتمد",
         "confirm": {
           "summary": "قرأت ما ستبنونه.",

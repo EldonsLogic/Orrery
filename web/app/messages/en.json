@@ -799,7 +799,7 @@
       }
     },
     "proposal": {
-      "eyebrow": "Prepared for you by Seshna",
+      "eyebrow": "Prepared for you by <brand>Seshna</brand>",
       "revisionDate": "Draft {n}",
       "summary": {
         "modules": "Modules",
@@ -849,7 +849,7 @@
         "intro": "Read the blueprint, then choose. Nothing goes live from here.",
         "approve": "Approve blueprint",
         "askChanges": "Ask for changes",
-        "askHint": "Tell Seshna in the chat what to change. You get a new draft to review.",
+        "askHint": "Tell <brand>Seshna</brand> in the chat what to change. You get a new draft to review.",
         "confirmTitle": "Before you approve",
         "confirm": {
           "summary": "I read what you will build.",

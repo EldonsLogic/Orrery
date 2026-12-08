@@ -60,3 +60,7 @@ test('the chat user turn and the tablet rail tooltip are on the contrast list (W
 test('the current nav icon and its start-edge indicator (primary on the 14% tint over glass) are on the contrast list', () => {
   for (const bn of ['white', 'black']) assert.ok(PAIRS_ALL.some((p) => p.id === `glass-current-nav-icon/${bn}` && p.min === 3), bn);
 });
+
+test('the dimmed upcoming build-stage mark (primary at 70% on the page band) is on the contrast list at 3:1', () => {
+  assert.ok(PAIRS_ALL.some((p) => p.id === 'stage-upcoming-mark/band' && p.min === 3));
+});

@@ -144,7 +144,7 @@ describe('ProgressMarks', () => {
     const sheet = css('Marks.module.css');
     expect(sheet).toMatch(/\.stage\[data-state='upcoming'\] \.stageName \{[^}]*color: var\(--color-text-muted\)/);
     // The dimming rule is for the mark only; it must not reach the name.
-    expect(sheet).toMatch(/\.stage\[data-state='upcoming'\] > :not\(\.stageState\):not\(\.stageName\) \{[^}]*opacity: 0\.55/);
+    expect(sheet).toMatch(/\.stage\[data-state='upcoming'\] > :not\(\.stageState\):not\(\.stageName\) \{[^}]*opacity: 0\.7/);
     expect(render(<ProgressMarks buildState="owner_approved" />)).toContain('class="_stageName');
   });
   it('shows every step with no current step once live, in Arabic too', () => {

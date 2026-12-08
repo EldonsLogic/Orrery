@@ -105,22 +105,30 @@
   min-inline-size: 0;
 }
 
+/* Picker beside the hex field. The field's parts (hint, input, error) join this grid, so the picker sits in the input's
+   row however many lines the hint wraps to (the field's label is for assistive technology only). */
 .row {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--space-1_5);
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  column-gap: var(--space-1_5);
+  row-gap: calc(var(--space-unit) / 2);
+  align-items: start;
   min-inline-size: 0;
 }
 
-.hex {
-  flex: 1 1 auto;
+/* Two classes, so this wins over the field root's own display whichever stylesheet loads first. */
+.row > .hex {
+  display: contents;
+}
+
+.row > .hex > * {
+  grid-column: 2;
   min-inline-size: 0;
 }
 
-/* The picker lines up with the text field below its hint (the field's label is for assistive technology only). */
 .picker {
-  flex: none;
-  margin-block-start: calc(var(--text-small-line) + var(--space-0_5));
+  grid-column: 1;
+  grid-row: 2;
   box-sizing: border-box;
   inline-size: var(--control-lg);
   block-size: var(--control-md);
@@ -129,10 +137,6 @@
   border-radius: var(--radius-sm);
   background: var(--color-surface);
   cursor: pointer;
-}
-
-:lang(ar) .picker {
-  margin-block-start: calc(var(--text-small-line-ar) + var(--space-0_5));
 }
 
 .picker:focus-visible {

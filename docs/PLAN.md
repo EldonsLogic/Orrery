@@ -626,6 +626,7 @@ Rows added after the 503-row baseline whose whole scope is carried by a host pla
 - BPL-074: folded into #529, the PR that carries its work
 - BPL-081: folded into #532, the PR that carries its work
 - CMP-064: folded into #544, the PR that carries its work
+- DSC-032: folded into #531, the PR that carries its work
 - GOV-081: folded into DSC-021
 - GOV-086: folded into DSC-027, which already covers the business-operations contract (named in the #538 log)
 - GOV-097: folded into SEC-008

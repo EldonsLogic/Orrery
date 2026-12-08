@@ -22,6 +22,7 @@ COLLECTIONS = (("entities", "entity"), ("workflows", "workflow"), ("reports", "r
 # Parts of the Blueprint that the approval digest covers but this screen does not list item by item (shown as a notice).
 NOT_SHOWN = ("branding", "i18n")
 GAP_KINDS = ("compliance", "component", "entity", "workflow", "report", "vat", "payroll", "wps", "integration", "platform")
+GAP_REF_CAP = 120   # shown length of a gap ref; longer refs are marked `cut` (DSC-032)
 GAP_STATUSES = ("covered", "partial", "uncovered", "not_analysed")   # not_analysed: Q-340, DSC-020
 
 
@@ -273,8 +274,11 @@ def gaps_section(gap: dict) -> dict:
         for r in reqs:
             if r["status"] != "covered" and len(rows) < MAX_ITEMS * 2:
                 kind = r["kind"]
+                # DSC-032: a ref longer than GAP_REF_CAP is marked `cut`, so two long refs that share their first
+                # GAP_REF_CAP characters are never shown as the same item without a marker.
+                ref, ref_cut = clean_cut(r.get("ref"), GAP_REF_CAP)
                 rows.append({"kindKey": f"oa.gap.kind.{kind}", "status": r["status"], "statusKey": f"oa.gap.status.{r['status']}",
-                             "ref": clean(r.get("ref"), 120), "untrustedText": True})
+                             "ref": ref, "cut": ref_cut, "untrustedText": True})
         return {"id": "gaps", "labelKey": "oa.section.gaps", "counts": counts, "items": rows,
                 "moreItems": max(0, counts["partial"] + counts["uncovered"] + counts["not_analysed"] - len(rows)),
                 "noneKey": "oa.gaps.none" if not rows else None, "blocksProduction": blocks,

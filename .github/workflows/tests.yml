@@ -3,7 +3,9 @@ name: Tests
 # Cost control & service CI/CD (INF-003, GOV-049):
 # Runs tests and lint for services/*, apps/engine, components, evals, scripts, and infra.
 # Pull requests use fail-closed path filters with cross-service dependency triggers;
-# pushes to main and workflow_dispatch run the full suite.
+# pushes to main use the same filters on the pushed commits (github.event.before..github.sha),
+# falling back to the full suite when that range is unknown; workflow_dispatch runs the full suite.
+# Jobs run on the founders' self-hosted runner (GOV-049, no GitHub-hosted minutes).
 # Actions are pinned by commit SHA; deploy-staging skeleton remains disabled (infra/staging.md).
 on:
   pull_request:
@@ -41,12 +43,13 @@ permissions:
 
 concurrency:
   group: tests-${{ github.ref }}
-  cancel-in-progress: true
+  # Pushes to main test only their own commits, so a cancelled push run would leave paths untested.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   python-tests:
     name: python-tests
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, linux, x64, seshna]
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -67,6 +70,8 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+          PUSH_AFTER: ${{ github.sha }}
         run: |
           set -euo pipefail
           ALL=0
@@ -83,8 +88,19 @@ jobs:
               echo "::warning::Empty diff on PR; failing closed by running all suites"
               ALL=1
             fi
+          elif [ "$EVENT_NAME" = "push" ] && [ -n "$PUSH_BEFORE" ] \
+               && ! [[ "$PUSH_BEFORE" =~ ^0+$ ]] \
+               && git cat-file -e "${PUSH_BEFORE}^{commit}" 2>/dev/null; then
+            # push to main: only the paths changed by the pushed commits
+            if ! CHANGED=$(git diff --name-only "$PUSH_BEFORE" "$PUSH_AFTER"); then
+              echo "::warning::git diff failed; failing closed by running all suites"
+              ALL=1
+            elif [ -z "$CHANGED" ]; then
+              echo "::warning::Empty diff on push; failing closed by running all suites"
+              ALL=1
+            fi
           else
-            # push to main, workflow_dispatch, or missing PR SHAs -> run full suite
+            # workflow_dispatch, a new or force-pushed ref, or missing SHAs -> run full suite
             ALL=1
           fi
 
@@ -552,7 +568,7 @@ jobs:
   # may never skip silently. REQUIRE_ERP026_MARIADB=1 turns a missing server, driver or container into a failure.
   erp-026-mariadb:
     name: ERP-026 adapter state on MariaDB 11.4
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, linux, x64, seshna]
     timeout-minutes: 15
     services:
       mariadb:

@@ -14,7 +14,7 @@ concurrency:
 
 jobs:
   web:
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, linux, x64, seshna]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7

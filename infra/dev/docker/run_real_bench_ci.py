@@ -433,6 +433,8 @@ def run_real_bench_ci(
             "unittest",
             "change_engine.tests.test_ce_sec_005_real_bench",
             "change_engine.tests.test_ce_sec_005_live_http",
+            "change_engine.tests.test_cmp_005_hijri_real_bench",
+            "change_engine.tests.test_bpl_068_real_bench",
             "-v",
             timeout=SEC005_TEST_TIMEOUT,
             stream=True,

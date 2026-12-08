@@ -13,18 +13,23 @@ const header = (name: string): string | undefined =>
     .flatMap((h) => h.headers)
     .find((h) => h.key.toLowerCase() === name.toLowerCase())?.value;
 
+// WEB-053: script-src is enforced. Next's per-page inline scripts are moved to same-origin files at build
+// (web/scripts/externalize-inline-scripts.mjs) and web/scripts/check-export-csp.mjs fails the build on any unhashed
+// inline script, so no Report-Only header and no report endpoint (PR 371 finding N1).
 describe('marketing CSP, enforcing header', () => {
   const csp = header('Content-Security-Policy') ?? '';
   it('enforces the directives that cannot break hydration', () => {
     for (const d of ["frame-ancestors 'none'", "object-src 'none'", "base-uri 'self'", "form-action 'self'"]) expect(csp).toContain(d);
   });
-  it('leaves script-src and default-src to the Report-Only header until they can be enforced', () => {
-    expect(csp).not.toMatch(/script-src|default-src/);
+  it('enforces script-src and default-src, with no Report-Only header left', () => {
+    expect(csp).toMatch(/(^|; )script-src 'self' /);
+    expect(csp).toMatch(/(^|; )default-src 'self'(;|$)/);
+    expect(header('Content-Security-Policy-Report-Only')).toBeUndefined();
   });
 });
 
 describe('marketing CSP (static export)', () => {
-  const csp = header('Content-Security-Policy-Report-Only') ?? '';
+  const csp = header('Content-Security-Policy') ?? '';
   it('lists the hash of the exact boot script text', () => {
     expect(csp).toContain(sha(THEME_BOOT_SCRIPT));
   });

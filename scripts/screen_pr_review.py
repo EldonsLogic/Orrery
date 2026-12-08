@@ -75,9 +75,9 @@ CONTENT_DENY = [
     ("eval", re.compile(r"\beval\b|\bFunction\s*\(")),
     ("css-remote", re.compile(r"@import\b|\burl\s*\(\s*['\"]?\s*(https?:|//|\\\\)", re.I)),
     ("browser-state", re.compile(
-        r"localStorage|sessionStorage|indexedDB|\b(window|document|self|top|parent)\s*\.\s*location\b|"
+        r"localStorage|sessionStorage|indexedDB|\b(window|document|self|top|parent)\s*\??\.\s*location\b|"
         r"""\blocation\s*\.\s*(href|assign|replace)\b|\{[^}]*\blocation\b[^}]*\}\s*=\s*(window|document|self|top|parent)\b|"""
-        r"""\b(window|document|self|top|parent|globalThis)\s*\[\s*['"]location['"]\s*\]|window\.open|postMessage|\bnavigator\b|\bopener\b""")),
+        r"""\b(window|document|self|top|parent|globalThis)\s*(\?\.)?\s*\[\s*['"]location['"]\s*\]|window\.open|postMessage|\bnavigator\b|\bopener\b""")),
     EXTERNAL_URL,
 ]
 # Message bundles are data, not code: code words ("location", "process", "cookies") are ordinary

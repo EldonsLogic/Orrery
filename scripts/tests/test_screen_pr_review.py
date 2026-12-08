@@ -386,6 +386,16 @@ def test_bracket_location_is_only_a_browser_global_read():
         assert s.check_content(files("web/app/src/components/crm/A.tsx", line))[0]["rule"] == "content-browser-state", line
 
 
+def test_optional_chained_location_is_a_browser_global_read():
+    """Sam's #463 round-5 Low: `?.` between the global and `[` or `location` must not slip past the rule."""
+    for line in ['const l = window?.["location"];', "const l = self?.['location'];", 'const l = parent ?. [ "location" ];',
+                 'const l = window?.location;', 'const l = top?.location;']:
+        assert s.check_content(files("web/app/src/components/crm/A.tsx", line))[0]["rule"] == "content-browser-state", line
+    assert s.check_content(files("web/app/src/components/crm/A.tsx", 'const l = globalThis?.["location"];'))  # blocked
+    for line in ['const l = row?.["location"];', "const l = lead?.location;"]:
+        assert s.check_content(files("web/app/src/components/crm/A.tsx", line)) == [], line
+
+
 def test_screen_imports_pass():
     for line in ["import { useTranslations } from 'next-intl';", "import { Button } from '../../ui';",
                  "import { leads } from '../../crm/fixture';", "import styles from './Pipeline.module.css';"]:

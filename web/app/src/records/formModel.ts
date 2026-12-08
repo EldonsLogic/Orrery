@@ -2,7 +2,7 @@
 import { hiddenFields, readOnlyFields, toolFor, usable } from './access';
 import { buildActions, type ActionModel } from './actions';
 import { pick } from './labels';
-import { stateOf, stateTone, type Tone } from './listModel';
+import { optionNameField, stateOf, stateTone, type Tone } from './listModel';
 import type { Caller, FieldDef, Money, RecordRow, RecordsData } from './types';
 
 export type FormMode = 'create' | 'edit' | 'view';
@@ -61,7 +61,7 @@ export function buildFormModel(data: RecordsData, entityId: string, caller: Call
     const value = f.type === 'money' ? (m?.value ?? '') : raw === undefined || raw === null ? '' : String(raw);
     const target = f.type === 'link' && f.target ? data.entities.find((e) => e.id === f.target) : undefined;
     const linkable = target && usable(toolFor(data.tools, target.id, 'list'), caller);
-    const nameField = target?.fields.find((x) => x.type === 'string');
+    const nameField = linkable ? optionNameField(data, target, caller) : undefined;
     const control: FieldControl =
       f.type === 'select' ? 'select' : f.type === 'link' ? (linkable ? 'link' : 'text') : f.type === 'boolean' ? 'boolean'
       : f.type === 'date' || f.type === 'datetime' ? 'date' : NUMERIC.has(f.type) ? 'numeric' : 'text';

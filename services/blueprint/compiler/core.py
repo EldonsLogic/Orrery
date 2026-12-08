@@ -17,8 +17,8 @@ from .components import resolve_components
 from .incremental import ledger_or_tax, steps_from_diff
 from .mapping import check_mapping
 from .result import CompileResult, Issue, Refused, sort_issues
-from .steps import (duplicate_step_keys, ledger_or_tax_subjects, post_conditions, risk, skeleton, split_gate,
-                    steps_from_ops)
+from .steps import (closed_cycle_gate, duplicate_step_keys, ledger_or_tax_subjects, post_conditions, risk, skeleton,
+                    split_gate, steps_from_ops)
 
 
 def compile_blueprint(blueprint: Any, registry: Any, engine_mapping: Any, *, environment: str,
@@ -26,8 +26,8 @@ def compile_blueprint(blueprint: Any, registry: Any, engine_mapping: Any, *, env
     """Compile one Blueprint revision for `environment` ("sandbox" or "production"). With no `base`: the initial-build
     artifact for an empty site. With a `base` revision: the incremental artifact from base to `blueprint`, carrying
     its inverse (BPL-039). `adapter_features` is the target adapter's capabilities().features: a Link cycle among new
-    entities compiles only when it states splitLinkCycles, else CMP-ART-007 (ADR-0075). Returns CompileResult(ok,
-    artifact | errors); never raises for bad input."""
+    entities, or one an incremental change closes (BPL-079), compiles only when it states splitLinkCycles, else
+    CMP-ART-007 (ADR-0075). Returns CompileResult(ok, artifact | errors); never raises for bad input."""
     try:
         if base is not None:
             return CompileResult(artifact=_compile_change(copy.deepcopy(base), copy.deepcopy(blueprint), registry,
@@ -94,6 +94,8 @@ def _ref(bp: dict) -> dict:
 def _side(d: dict, frm: dict, to: dict, resolved: dict, both: dict, inverse: dict | None, features: Any = None) -> dict:
     """One artifact of an incremental compile: forward (d = diff(base, target)) or its inverse (d = invert(diff))."""
     steps, skipped, issues = steps_from_diff(d, frm, to, restores=inverse is None)
+    if inverse is not None:  # forward only (BPL-079): the inverse removes what the forward added
+        issues += closed_cycle_gate(frm, to, features)
     _refuse_if(issues + split_gate(steps, features))
     meta, target = to["meta"], to["meta"]["engineTarget"]
     artifact = art.assemble(

@@ -128,7 +128,7 @@ def build_error(code, params, catalog: dict, correlation_id: str | None = None) 
     entry = _entry(catalog, code) if isinstance(code, str) else None
     if entry is None or not isinstance(params, dict):
         return internal_error(correlation_id)
-    if entry["class"] == "chat":  # chat-level codes (catalog 0.3.0) are not Tool API domain errors; chat renders them
+    if entry["class"] == "chat":  # chat-level codes (catalog 0.4.0) are not Tool API domain errors; chat renders them
         return internal_error(correlation_id)
     slots = entry["params"]
     if set(params) != set(slots) or not all(_valid_value(slots[k], v) for k, v in params.items()):

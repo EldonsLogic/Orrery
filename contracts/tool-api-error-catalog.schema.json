@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:platform:contract:tool-api:error-catalog:0.3.0",
-  "version": "0.3.0",
+  "$id": "urn:platform:contract:tool-api:error-catalog:0.4.0",
+  "version": "0.4.0",
   "title": "Tool API: domain error catalog",
   "description": "Versioned catalog of business error codes carried in the optional domain block of a Tool API error (tool-api.md section 7). All customer-visible text comes from here, never from the engine.",
   "type": "object",

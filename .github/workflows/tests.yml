@@ -89,7 +89,7 @@ jobs:
               echo "::warning::Empty diff on PR; failing closed by running all suites"
               ALL=1
             fi
-          elif [ "$EVENT_NAME" = "push" ] && [ -n "$PUSH_BEFORE" ] \
+          elif [ "$EVENT_NAME" = "push" ] && [ -n "${PUSH_BEFORE:-}" ] \
                && ! [[ "$PUSH_BEFORE" =~ ^0+$ ]] \
                && git cat-file -e "${PUSH_BEFORE}^{commit}" 2>/dev/null; then
             # push to main: only the paths changed by the pushed commits

@@ -25,3 +25,7 @@ Eldon starts the runner and confirms it shows Idle in Settings > Actions > Runne
 
 ## Follow-up: no CPU-architecture label
 The runner host is an Apple Silicon Mac with 8 GB of memory. Emulating x64 inside a privileged Docker-in-Docker container would be slow and could run out of memory. Jobs now ask only for `self-hosted, linux, seshna`, so the runner runs natively on arm64, and a second runner on Sam's machine can be either architecture. The pinned MariaDB image is referenced by a multi-arch index digest.
+
+## Follow-up: first run on the runner
+- python-tests failed: the service filter read `PUSH_BEFORE` under `set -u`, and the filter test runs the shell without it. The filter now reads `${PUSH_BEFORE:-}`. `python3 -m unittest scripts/tests/test_services_ci_filter.py`: 10 passed.
+- real-bench-tests timed out during startup: the bench images were still downloading on the runner's first, cold run. This is not a code change; the run is repeated with a warm image cache.

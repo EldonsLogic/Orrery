@@ -154,3 +154,24 @@ describe('blocked-item message (BS-018)', () => {
     expect(page(fixtureUncoveredReview, 'en')).toMatch(/role="status"[^>]*>(?:(?!role=).)*Not ready to go live/s);
   });
 });
+
+describe('gap ref cut marker (DSC-032)', () => {
+  it('marks a shortened gap ref and leaves a whole one unmarked, in both languages', () => {
+    const ref = 'x'.repeat(120);
+    const view: ReviewModel = {
+      ...fixtureReview,
+      sections: fixtureReview.sections.map((s) =>
+        s.id === 'gaps'
+          ? { ...s, items: [{ kindKey: 'oa.gap.kind.report', status: 'uncovered', statusKey: 'oa.gap.status.uncovered', ref, cut: true },
+                            { kindKey: 'oa.gap.kind.report', status: 'uncovered', statusKey: 'oa.gap.status.uncovered', ref: 'whole', cut: false }] }
+          : s,
+      ),
+    };
+    for (const l of ['ar', 'en'] as const) {
+      const out = page(view, l);
+      const mark = messages[l].ownerApproval.ui.cut;
+      expect(out).toContain(`<bdi>${ref}</bdi> ${mark}`);
+      expect(out).not.toContain(`<bdi>whole</bdi> ${mark}`);
+    }
+  });
+});

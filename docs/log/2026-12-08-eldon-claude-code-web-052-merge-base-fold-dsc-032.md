@@ -13,7 +13,7 @@ Merged the base `bpl-074-blocks-production-item` into #531 (conflicts in PLAN.md
 - `.github/workflows/web.yml`: base version (no paths filter).
 - `services/discovery/owner_approval/sections.py`: `GAP_REF_CAP`; gap rows carry `cut` from `clean_cut`.
 - `services/discovery/tests/owner_approval/test_oa_gap_ref_cut.py`: new tests for the cut flag.
-- `web/app/src/approval/types.ts`, `web/app/src/components/approval/OwnerApprovalView.tsx`: optional `cut` on gap items, shown with `ui.cut`.
+- `web/app/src/approval/types.ts`, `web/app/src/components/approval/OwnerApprovalView.tsx`: optional `cut` on gap items, shown with `ui.cut`; `buildBlock.test.tsx` checks the marker in Arabic and English.
 
 ## Decisions
 - DSC-032 fits in #531 (one field and one marker), so no new row (RULES 53).

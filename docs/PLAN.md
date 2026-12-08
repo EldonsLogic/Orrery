@@ -179,7 +179,7 @@ Prefixes: GOV governance and workflow, LEG legal and company, SEC security, DAT 
 | OPR-001 | Agent runtime: loop, tool calls, traces, budgets | Operate | G2 | PLT-025 | eldon | done |
 | OPR-002 | Intent router: discover, ask, act, change | Operate | G2 | OPR-001 | eldon | done |
 | OPR-003 | Tool API generator: typed actions per tenant from the Blueprint | Operate | G2 | BPL-003 | eldon | done |
-| OPR-004 | Tool permission enforcement with the caller's own role and scope | Operate | G2 | OPR-003,ERP-008 | eldon | todo |
+| OPR-004 | Tool permission enforcement with the caller's own role and scope. Includes (was OPR-031, starts once #528 lands): OPR-029 follow-up (#528 review): `ReportBuilder` reads metric definitions only through `MetricService.definition()` in `services/operate/reports/builder.py` (drop `_defs()` and its read of the private registry) for drafting and running, with tests that unknown and unreadable metrics keep their refusals and that the RPT-003 versus RPT-004 split is not an oracle on metric ids for a caller who may not read the metric; Tier 2. | Operate | G2 | OPR-003,ERP-008 | eldon | todo |
 | OPR-005 | Confirm-before-write previews for chat actions | Operate | G2 | OPR-004 | eldon | todo |
 | OPR-006 | Semantic layer for metrics | Operate | G2 | BPL-003,ERP-009 | eldon | done |
 | OPR-007 | Approval inbox backend | Operate | G2 | OPR-004 | eldon | todo |
@@ -466,6 +466,7 @@ Prefixes: GOV governance and workflow, LEG legal and company, SEC security, DAT 
 | GOV-075 | Answer Eldon's engineering open questions with safe defaults (delegated by Eldon, 2026-11-26) | Governance | G0 | GOV-074 | eldon | done |
 | GOV-082 | Record founder acceptance of ADR-0038 (secrets): Eldon accepted 2026-12-02 and confirmed the post-#453 text by line-by-line review; partner acceptance on the PR. ADR-0039, ADR-0040 and ADR-0042 stay Proposed until their own preconditions are met | Governance | G0 | - | eldon | done |
 | GOV-074 | Open-question triage: mark settled Eldon questions resolved with evidence; engineering answers and founder decisions follow (Eldon, 2026-11-26) | Governance | G0 | - | eldon | done |
+| GOV-076 | Record Eldon's founder answers to open questions (2026-11-26); Q-421 needs partner agreement and an ADR | Governance | G0 | GOV-075 | eldon | doing |
 | GOV-083 | Decide whether the advisor checkpoints from GOV-073 become a standing rule, using the GOV-038 baseline and the measured advisor cost share; the partner proposed option A (cap by task type), accepted as a trial by Eldon on 2026-12-07 (`agents/routing.md`); done when the review point (the last token check-in before the G1 exit run) is recorded in `agents/benchmark-log.md` and the founders either adopt the rule by a new versioned PR or drop it | Governance | G1 | GOV-073,GOV-038 | partner | doing |
 | GOV-084 | Remove the duplicated working-principles bullet from CLAUDE.md, keeping the longer one with the section 14 review workflow | Governance | G1 | - | eldon | done |
 | INF-015 | Redis authentication (requirepass or per-bench ACLs) for redis-cache and redis-queue/redis_socketio plus network isolation from discovery/connector workloads (T18); addresses SEC-004 confirmed leak R-033 (stops unauthenticated network pivots; shared-process residual risk remains) | Infrastructure | G1 | ERP-001 | partner | done |
@@ -610,6 +611,7 @@ Prefixes: GOV governance and workflow, LEG legal and company, SEC security, DAT 
 | ERP-047 | Durable record-event sink inside the `change_engine` package (follow-up to ERP-045 round 1 on #570): a reviewed sink entry point that delivers pending record events (Q-309) and is added to `_REVIEWED_SINKS` only after its own review; until it lands, any configured `record_event_sink` is refused and events stay pending in the outbox | Runtime | G2 | ERP-045 | partner | todo |
 | ERP-048 | Bench admission re-check (ADR-0099 3.6): apply the 3.6 check to every site on a tenant bench, including default, test and admin sites; re-run it after any change to a site's installed apps or to the bench app set, and after any engine or app upgrade (re-admission after upgrade, partner decision 2026-12-07), closing the affected sites to routing and queues before the change until the check passes; also re-run it after a required-set change without a pair move and after a clear or rewrite of the cached hook map (ADR-0103); for a generation bump (pair move, required-set change or bench app-set change), re-check each admitted site against the new generation's units before those units take traffic; regression tests for a missing app and for a hook not in effect | Runtime | G1 | PLT-003,ERP-020 | partner | todo |
 | GOV-093 | Standing rule: review and line-by-line findings are fixed in the PR they were found in, new plan rows only when the fix cannot fit, no batch follow-up-row PRs (RULES 53, team-protocol section 14 item 3); Eldon's decision 2026-12-07, partner agreement by review | Governance | G0 | - | eldon | done |
+| GOV-101 | RULES 10 records the partner's standing merge authorisation (partner, 2026-12-07, confirmed 2026-12-08); shared file, Eldon reviews. | Governance | G0 | - | partner | done |
 
 ## Folded rows
 
@@ -624,6 +626,8 @@ Rows added after the 503-row baseline whose whole scope is carried by a host pla
 - GOV-097: folded into SEC-008
 - LEG-025: folded into #547, the PR that carries its work
 - OPR-029: folded into #528, the PR that carries its work
+- OPR-031: folded into OPR-004
+- OPR-038: folded into #528, the PR that carries its work
 - OPR-039: folded into OPR-008, after the OPR-042 wiring (Tier 3, ADR and different-model security review kept)
 - OPR-040: folded into #552, the PR that carries its work
 - OPR-042: folded into OPR-008

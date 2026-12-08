@@ -205,3 +205,60 @@ def test_tampered_checker_in_pr_does_not_change_mains_verdict():
     assert r.returncode == 1 and "FAIL " in r.stdout and "hand edit" in r.stdout, r.stdout + r.stderr
     tampered = subprocess.run([sys.executable, "scripts/check_merge_bookkeeping.py"])
     assert tampered.returncode == 0  # the PR's own copy would have passed it
+
+
+@pytest.mark.parametrize("hand_edit, verdict", [(False, "PASS "), (True, "FAIL ")])
+def test_merge_with_main_as_first_parent_is_checked(hand_edit, verdict, capsys):
+    """Round-2 finding: a merge made from main's side (first parent on main, second the
+    branch) used to print SKIP whatever its tree held; now it is checked like any other."""
+    write(PLAN, doc([A, B, C]))
+    commit("feature")
+    git("checkout", "-q", "main")
+    write(PLAN, doc([A, B, D]))
+    commit("main")
+    git("checkout", "-q", "--detach", "main")
+    assert git("merge", "-q", "--no-edit", "feature").returncode != 0
+    assert mb.main() == 0
+    if hand_edit:
+        write("README.md", "hand edit inside the merge\n")
+        git("add", "-A")
+    assert git("commit", "-q", "--no-edit").returncode == 0
+    git("checkout", "-q", "-B", "feature")
+    parents = git("rev-list", "--parents", "-n", "1", "HEAD").stdout.split()[1:]
+    assert parents[0] == git("rev-parse", "main").stdout.strip()
+    code, out = check(capsys)
+    assert code == (1 if hand_edit else 0) and out.startswith(verdict) and "SKIP" not in out, out
+
+
+def test_octopus_merge_fails(capsys):
+    write("feature.txt", "feature\n")
+    commit("feature")
+    git("checkout", "-q", "-b", "other", "main")
+    write("other.txt", "other\n")
+    commit("other")
+    git("checkout", "-q", "main")
+    write("main.txt", "main\n")
+    commit("main")
+    git("checkout", "-q", "feature")
+    assert git("merge", "-q", "--no-edit", "main", "other").returncode == 0
+    code, out = check(capsys)
+    assert code == 1 and "FAIL " in out and "3 parents" in out, out
+
+
+def test_merge_with_two_merge_bases_fails(capsys):
+    # Criss-cross: each side merges the other's first commit, then main is merged again.
+    write("f.txt", "f\n")
+    commit("f1")
+    git("checkout", "-q", "main")
+    write("m.txt", "m\n")
+    commit("m1")
+    git("checkout", "-q", "feature")
+    assert git("merge", "-q", "--no-edit", "main").returncode == 0
+    git("checkout", "-q", "main")
+    assert git("merge", "-q", "--no-edit", "feature~1").returncode == 0
+    write("m2.txt", "m2\n")
+    commit("m2")
+    git("checkout", "-q", "feature")
+    assert git("merge", "-q", "--no-edit", "main").returncode == 0
+    code, out = check(capsys)
+    assert code == 1 and "2 merge bases" in out, out

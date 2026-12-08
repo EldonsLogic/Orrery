@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
 """Check that every merge of main into a PR branch is clean or row-resolved (GOV-100).
 
-For each merge commit in BASE..HEAD whose second parent is on main (an ancestor of
-BASE), the merge commit's tree must equal git's automatic merge with only the
+For each two-parent merge commit in BASE..HEAD with a parent on main (an ancestor
+of BASE; either parent, so a merge made from main's side is checked too), the
+merge commit's tree must equal git's automatic merge with only the
 conflicted bookkeeping files replaced by what scripts/merge_bookkeeping.py
 produces. Any other difference (a hand edit, a conflict elsewhere, a row-wise
-stop) is FAIL. Prints PASS, FAIL or SKIP per merge commit; exits 1 on any FAIL or
-error (fail closed). This is the evidence ADR-0102 item 7 reads as a clean merge.
+stop) is FAIL. A merge with neither parent on main is not a merge of main (SKIP);
+a merge with more than two parents is FAIL. Prints PASS, FAIL or SKIP per merge
+commit; exits 1 on any FAIL or error (fail closed). This is the evidence ADR-0102 item 7 reads as a clean merge.
 
 Usage: check_merge_bookkeeping.py --base <main sha> --head <PR head sha>
 """
@@ -56,12 +58,21 @@ def main(argv=None):
         short = commit[:12]
         if len(parents) != 2:
             reason = f"{len(parents)} parents; only two-parent merges are checked"
-        elif git("merge-base", "--is-ancestor", parents[1], base, check=False).returncode:
-            print(f"SKIP {short}: second parent is not on main, not a merge of main")
-            continue
         else:
+            on_main = [not git("merge-base", "--is-ancestor", p, base, check=False).returncode
+                       for p in parents]
+            if not any(on_main):
+                print(f"SKIP {short}: neither parent is on main, not a merge of main")
+                continue
+            # Branch side first (ours), main side second (theirs). A merge made from main's
+            # side records main as the first parent; the person may have run the helper in
+            # either orientation, so the recorded order is accepted as well.
+            ours, theirs = parents if on_main[1] else parents[::-1]
             try:
-                reason = check_merge(commit, *parents)
+                reason = check_merge(commit, ours, theirs)
+                if reason is not None and (ours, theirs) != tuple(parents):
+                    if check_merge(commit, *parents) is None:
+                        reason = None
             except Exception as e:  # fail closed on anything unexpected
                 reason = f"error: {e!r}"
         if reason is None:

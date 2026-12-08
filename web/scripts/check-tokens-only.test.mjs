@@ -62,3 +62,51 @@ test('the @font-face file may name families, nothing else may', () => {
   assert.deepEqual(rules('@font-face { font-family: "Cairo"; }', 'app/src/components/styles/fonts.css'), ['font-family']);
   assert.deepEqual(rules('@font-face { font-family: "Cairo"; }', '/repo/web/app/src/styles/fonts.css'), []);
 });
+
+// WEB-053: wider named-colour coverage.
+const named = (t) => scanText(t).filter((x) => x.rule === 'colour-named').map((x) => x.line);
+test('rejects named colours in more colour-bearing CSS properties and their camelCase forms', () => {
+  for (const decl of [
+    'column-rule: 1px solid red', 'column-rule-color: red', 'scrollbar-color: red blue', 'stop-color: white',
+    'flood-color: black', 'lighting-color: white', 'border-block-start-color: red', 'border-inline-end: 1px solid red',
+    'border-block: 1px solid red', 'outline: 2px solid navy', 'background-image: linear-gradient(red, blue)',
+    'background: radial-gradient(circle, white, black)', 'text-emphasis: filled red', 'text-emphasis-color: red',
+    '-webkit-text-fill-color: white', '-webkit-text-stroke: 1px black', '-webkit-text-stroke-color: black',
+    'filter: drop-shadow(0 0 2px black)', 'mask: linear-gradient(black, transparent)',
+  ]) assert.deepEqual(named(`.a { ${decl}; }`), [1], decl);
+  for (const decl of [
+    'columnRuleColor: "red"', 'scrollbarColor: "red blue"', 'stopColor: "white"', 'floodColor: "black"',
+    'lightingColor: "white"', 'borderInlineEndColor: "red"', 'borderBlock: "1px solid red"', 'outline: "1px solid red"',
+    'backgroundImage: "linear-gradient(red, blue)"', 'textEmphasisColor: "red"', 'WebkitTextFillColor: "white"',
+    'WebkitTextStrokeColor: "black"', 'filter: "drop-shadow(0 0 2px black)"',
+  ]) assert.deepEqual(named(`const s = { ${decl} };`), [1], decl);
+});
+test('keywords stay allowed in the new properties', () => {
+  assert.deepEqual(named('.a { scrollbar-color: transparent currentcolor; outline: none; stop-color: inherit; column-rule-color: initial; text-emphasis-color: unset; }'), []);
+});
+test('rejects named colours in SVG and JSX colour attributes', () => {
+  for (const el of [
+    '<path fill="red" />', "<path stroke='navy' />", '<stop stopColor="white" />', '<stop stop-color="white" />',
+    '<feFlood floodColor="black" />', '<feDiffuseLighting lightingColor="white" />', '<font color="red">',
+    "<path fill={'red'} />", '<path fill={"red"} />', '<path fill={`red`} />',
+  ]) assert.deepEqual(named(el), [1], el);
+});
+test('colour attributes with tokens or keywords pass', () => {
+  assert.deepEqual(named('<path fill="none" stroke="currentColor" />'), []);
+  assert.deepEqual(named('<path fill="var(--color-text)" stroke={tone} />'), []);
+  assert.deepEqual(named('<stop stopColor="transparent" />'), []);
+  assert.deepEqual(named('const color = "red";'), []);
+});
+test('multi-line values are caught on the line of the colour word', () => {
+  assert.deepEqual(named('.a {\n  box-shadow:\n    0 0 0 1px var(--color-a),\n    0 0 4px red;\n}'), [4]);
+  assert.deepEqual(named('const s = {\n  color:\n    "white",\n};'), [3]);
+  assert.deepEqual(named('.a {\n  background: linear-gradient(\n    to bottom,\n    white,\n    black\n  );\n}'), [4, 5]);
+});
+test('multi-line scanning does not run into following code', () => {
+  assert.deepEqual(named('const s = {\n  color: theme.text,\n  label: "red flag",\n};'), []);
+  assert.deepEqual(named('const s = { color: tone }\nconst label = "red";'), []);
+  assert.deepEqual(named('.a {\n  color: var(--color-text)\n}\n/* red */'), []);
+  assert.deepEqual(named('const c = {\n  color: colors.red,\n};'), []);
+  assert.deepEqual(named('.a {\n  background:\n    url(red.png),\n    var(--color-bg);\n}'), []);
+  assert.deepEqual(named('const pick = (fill: string) => (ratio(WHITE, fill) >= 4.5 ? WHITE : DARK);'), []);
+});

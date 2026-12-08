@@ -1,0 +1,11 @@
+{
+  "ok": true,
+  "replayed": false,
+  "auditId": "aud_fixture0001",
+  "result": {
+    "operation": "post_payroll_journal",
+    "idempotencyKey": "01JQ0000000000000000000KEY",
+    "operationId": "bop_fixture0001",
+    "status": "unknown"
+  }
+}

@@ -125,20 +125,20 @@ Periods marked "pack" come from section 3 once confirmed. Periods marked "decisi
 | Synthetic and demo data | C1 | No limit | n/a | |
 
 ## 7. Tenant offboarding, export and deletion
-Lifecycle states come from PLT-004 (trial, active, suspended, exported, deleted). Every time limit below is a decision (D-1); [hosting-rules.md](hosting-rules.md) marks the SLAs as TBD and none is invented here.
+Lifecycle states come from PLT-004 (trial, active, suspended, exported, deleted). Every time limit below is a decision (D-1), except the trial grace period (ADR-0040 item 17); [hosting-rules.md](hosting-rules.md) marks the SLAs as TBD and none is invented here. ADR-0040 and ADR-0042 are both Proposed, and every ADR pointer in this section is to them as Proposed. The e-invoice drain gate, trial deletion, recovery window and complete deletion list are in ADR-0040 items 16 to 19 (ADR-0042 section 6 item 13 also states the drain gate and its answers 4a to 4d in short); where this section differs, the ADR holds.
 
 | Step | What happens | Time limit |
 |---|---|---|
 | 1. Notice | Termination recorded; holds checked; tenant told what will be exported, deleted and kept | n/a |
-| 2. Suspend | Sessions revoked, writes stopped, connectors and model calls disabled, scheduled filings stopped with a warning | Decision D-1 |
-| 3. Export | Full export in an open format (DAT-006): ledger, documents, signed e-invoice archive, payroll, attachments, audit log, Blueprint. Short-lived link, owner only, audited. Engine internals and our keys are not exported | Decision D-1 |
+| 2. Suspend | Sessions revoked, writes stopped, connectors and model calls disabled, scheduled filings stopped with a warning; e-invoices drain instead of halting; route removal has one exception, the narrow login of one named owner or accountant with the `drain corrections` role, which can post only corrections and credit or debit notes (ADR-0040 item 16, Drain, answer 4a) | Decision D-1 |
+| 3. Export | Full export in an open format (DAT-006): ledger, documents, signed e-invoice archive, payroll, attachments, audit log, Blueprint. Short-lived link, owner only, audited. Engine internals and our keys are not exported. The final export starts only when the e-invoice drain gate is met (ADR-0040 item 16, Final export) | Decision D-1 |
 | 4. Confirm | Tenant owner confirms receipt and integrity (hash manifest). Without confirmation the tenant stays in "exported" for the grace period | Decision D-1 |
-| 5. Delete | Live site and database, storage prefix, search indexes, caches, memory, transcripts, embeddings and gateway logs removed; tenant keys scheduled for destruction | Decision D-1 |
+| 5. Delete | Live site and database, storage prefix, search indexes, caches, memory, transcripts, embeddings and gateway logs removed; tenant keys disabled and scheduled for destruction, except the separate compliance-store key (ADR-0040 item 16, answer 4), with the complete list and the recovery window in ADR-0040 items 18 and 19; each deletion call re-checks the drain gate (ADR-0040 item 16, Executors) | Decision D-1 |
 | 6. Backups | Expire on schedule or are crypto-shredded (section 8) | Decision D-1 |
-| 7. Verify and certify | Automated checks that no store answers for the tenant ID; certificate issued (DAT-007) | Decision D-1 |
+| 7. Verify and certify | Automated checks that no store answers for the tenant ID, except the compliance-store and archive data kept for the statutory period (ADR-0040 item 16, answer 4d); certificate issued (DAT-007), listing that data as an exception (ADR-0040 item 16, answer 4) | Decision D-1 |
 
-- **Who keeps the statutory records after exit?** By default the tenant, using the export. The platform does not keep a copy "for the tenant's tax duty" unless the tenant buys an archive service (D-2). KR-3 and KR-6 matter here: Saudi records must stay reachable in the Kingdom, so the export must be storable there by the tenant.
-- **Trials** that never went live hold no statutory records and are deleted after the trial grace period (D-1).
+- **Who keeps the statutory records after exit?** By default the tenant, using the export. The platform also keeps the tenant's compliance-store and archive data for each country's statutory period, then destroys it and logs the destruction (ADR-0040 item 16, answer 4d). That data stays readable after `crypto_shred` because it sits in the separate compliance store under its own key, and the deletion certificate lists it as an exception (answer 4). Apart from that data, the platform does not keep a copy "for the tenant's tax duty" unless the tenant buys an archive service (D-2). KR-3 and KR-6 matter here: Saudi records must stay reachable in the Kingdom, so the export must be storable there by the tenant.
+- **Trials** are treated as live (ADR-0040 item 16, answer 4c): a minimal, possibly empty, final export and the normal deletion path. A trial is deleted 30 days after the trial ends with no second approval, and the owner is notified at trial end, 7 days before deletion and 1 day before deletion (ADR-0040 item 17). Any compliance-store and archive data a trial holds is kept for the statutory period like any tenant's (ADR-0040 item 16, answer 4d).
 - **Sub-processors** (model providers, email, scanning) are told to delete, and their confirmation or their documented expiry is recorded in the certificate.
 
 ## 8. Backups, deletion propagation and crypto-shredding
@@ -148,7 +148,7 @@ Lifecycle states come from PLT-004 (trial, active, suspended, exported, deleted)
 | Backups are not archives | Statutory retention is met by live records and the immutable archive, never by old backups. So backup retention can be short |
 | Propagation | A deletion or erasure in production reaches backups by expiry, not by editing backup files. The longest a deleted item can survive is the backup retention period; that figure is disclosed to tenants |
 | Restore after deletion | A restore replays the deletion log before the system is opened, so erased personal data and deleted tenants do not come back |
-| Crypto-shredding | Destroying a tenant's envelope keys makes every copy, including unexpired backups, unreadable. It is the default final step of tenant deletion, with a recovery window before key destruction (D-5). Requires that no tenant data is ever written under a shared key |
+| Crypto-shredding | Destroying a tenant's envelope keys makes every copy, including unexpired backups, unreadable, except the compliance-store and archive data under its own key (ADR-0040 item 16, answer 4). It is the default final step of tenant deletion, with a recovery window before key destruction (D-5). Requires that no tenant data is ever written under a shared key |
 | Limits | Crypto-shredding is tenant-wide. It cannot erase one person. Single-person erasure uses the restrict-then-expire path. Whether regulators accept crypto-shredding as deletion is UNVERIFIED |
 | Legal hold | Backup expiry and key destruction both stop for held tenants |
 
@@ -177,19 +177,20 @@ Lifecycle states come from PLT-004 (trial, active, suspended, exported, deleted)
 ## 11. What survives deletion, and why
 | Kept | Content | Why |
 |---|---|---|
-| Deletion certificate | Tenant ID, scope, dates, store checklist, hash of the export manifest, sub-processor confirmations | Proof to the tenant and to a regulator that deletion happened |
+| Deletion certificate | Tenant ID, scope, dates, store checklist, hash of the export manifest, sub-processor confirmations, and the compliance-store and archive data kept under ADR-0040 item 16 (answer 4d), listed as an exception | Proof to the tenant and to a regulator that deletion happened |
 | Tombstone | Tenant ID and deletion date, erased-subject pseudonymous ID | Stops a restore or a replay from resurrecting data |
 | Our commercial records | Contract, invoices we issued, payments | Our own statutory duty as a company |
 | Platform audit events about the tenant | Staff access, support sessions, the deletion events themselves; no tenant business content | Accountability for our own actions |
 | Anonymised patterns already promoted | Output of DAT-008, class C1 | Not tenant data once anonymised under the contract clause; cannot be traced back |
+| Compliance-store and archive data | The tenant's compliance-store and archive data, under the compliance store's own key, readable after `crypto_shred` | Each country's statutory retention period (counsel confirms the periods, UNVERIFIED until then); then destroyed and the destruction logged (ADR-0040 item 16, answers 4 and 4d) |
 
-Nothing else is kept. No "soft-deleted" tenant survives the grace period.
+Nothing else is kept. No "soft-deleted" tenant survives the grace period. Inside the recovery window after `destroy_secrets`, a deletion can be cancelled and the same `tenantId` restored on the owner's request with a second approver; e-invoice keys and connector credentials are not restored (ADR-0040 item 18).
 
 ## 12. Decisions needed
 | # | Decision | Note |
 |---|---|---|
-| D-1 | Offboarding time limits: suspension-to-export, export availability, grace period, deletion deadline, backup purge, trial grace | Needed for hosting-rules SLAs and the contract (LEG-013, LEG-015) |
-| D-2 | Offer a paid read-only archive after exit, or export-and-delete only | Affects KSA in-Kingdom storage duty and pricing |
+| D-1 | Offboarding time limits: suspension-to-export, export availability, grace period, deletion deadline, backup purge, and the period of no activity after which an abandoned trial's deletion starts (ADR-0040 item 17). The trial grace period is decided: 30 days after the trial ends (ADR-0040 item 17) | Needed for hosting-rules SLAs and the contract (LEG-013, LEG-015) |
+| D-2 | Offer a paid read-only archive after exit, or export-and-delete only | Affects KSA in-Kingdom storage duty and pricing. Overlaps answer 4d (ADR-0040 item 16): the platform already keeps compliance-store and archive data for the statutory period. D-2 stays open and tracked |
 | D-3 | For an active tenant, purge statutory records past their period automatically, on request only, or never | Proposed: on request only |
 | D-4 | Audit-log retention: longest statutory period in the market, or a single platform-wide figure | Proposed: per market, from the pack |
 | D-5 | Backup retention period, and length of the recovery window before key destruction | Shorter is safer for deletion, riskier for recovery |

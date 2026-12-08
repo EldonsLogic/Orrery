@@ -1,0 +1,254 @@
+{
+  "en": {
+    "metaTitle": "Seshna at a glance: what it is, who it is for and how the AI is controlled",
+    "metaDescription": "One factual page about Seshna: what it is, who it is for, the four markets, the 19 modules, how the AI is controlled and what is not done yet.",
+    "h1": "Seshna at a glance",
+    "answer": "Seshna is an AI-native business platform for owner-led companies in Saudi Arabia, the UAE, Egypt and Qatar. You describe your company in chat, in Arabic or English, and it sets up the modules you need. It is pre-launch.",
+    "reviewed": "2026-12-03",
+    "groups": [
+      {
+        "title": "What Seshna is",
+        "rows": [
+          {
+            "label": "Name",
+            "value": "Seshna, written in Latin letters in every language."
+          },
+          {
+            "label": "What it does",
+            "value": "You describe your company in chat. <bdi>Sesh</bdi>, the assistant, drafts a plan called a Blueprint. You change and approve it, and the system is set up from it."
+          },
+          {
+            "label": "Status",
+            "value": "Pre-launch. Not open for sign-up. Last reviewed 2026-12-03."
+          },
+          {
+            "label": "Languages",
+            "value": "Arabic and English, right to left and left to right, on every screen and document."
+          },
+          {
+            "label": "Who it is for",
+            "value": "Owner-led companies with 10 to 100 staff."
+          }
+        ]
+      },
+      {
+        "title": "Markets",
+        "rows": [
+          {
+            "label": "Operating markets",
+            "value": "Saudi Arabia, the United Arab Emirates, Egypt and Qatar. There is no fixed launch order."
+          },
+          {
+            "label": "Country rules",
+            "value": "Each country has its own pack of tax rules, e-invoicing, payroll files and document layouts."
+          }
+        ]
+      },
+      {
+        "title": "The 19 modules",
+        "rows": [
+          {
+            "label": "Finance",
+            "value": "Accounting, banking, payments, tax, e-invoicing, reports."
+          },
+          {
+            "label": "Operations",
+            "value": "Sales, purchasing, inventory, manufacturing, POS, storefront."
+          },
+          {
+            "label": "People",
+            "value": "HR, payroll, projects."
+          },
+          {
+            "label": "Customers",
+            "value": "CRM, inbox, email campaigns, marketing automation."
+          }
+        ]
+      },
+      {
+        "title": "How the AI is controlled",
+        "rows": [
+          {
+            "label": "Who does what",
+            "value": "<bdi>Sesh</bdi> drafts. Code computes every amount and tax figure. A person approves anything that moves money or reaches a customer."
+          },
+          {
+            "label": "Ledger and tax logic",
+            "value": "Written as deterministic code, not by the AI."
+          },
+          {
+            "label": "Record",
+            "value": "Every draft, approval and change is logged with who did it and when."
+          }
+        ]
+      },
+      {
+        "title": "Dated facts about the rules (not about Seshna)",
+        "rows": [
+          {
+            "label": "Saudi Arabia, e-invoicing wave 25",
+            "value": "Covers businesses above SAR 187,500 of revenue; ZATCA's deadline is no later than 1 February 2027.",
+            "source": {
+              "label": "ZATCA news: wave 25",
+              "url": "https://zatca.gov.sa/en/MediaCenter/News/Pages/Wave25-E-invoicing.aspx",
+              "accessed": "2026-11-29"
+            }
+          },
+          {
+            "label": "UAE, VAT registration",
+            "value": "Mandatory above AED 375,000 of taxable supplies and voluntary from AED 187,500.",
+            "source": {
+              "label": "UAE Federal Tax Authority: VAT registration",
+              "url": "https://tax.gov.ae/en/taxes/Vat/vat.topics/registration.for.vat.aspx",
+              "accessed": "2026-11-29"
+            }
+          },
+          {
+            "label": "Egypt, electronic tax invoices",
+            "value": "Required for all taxpayers' services and goods as of 15 December 2022, per the authority.",
+            "source": {
+              "label": "Egyptian Tax Authority: home page",
+              "url": "https://www.eta.gov.eg/en/home",
+              "accessed": "2026-11-29"
+            }
+          }
+        ]
+      }
+    ],
+    "notYet": {
+      "title": "What we do not claim yet",
+      "items": [
+        "Seshna is not open to customers, and no price is published.",
+        "E-invoicing is planned for each country and is not live. We make no claim of approval by any tax authority.",
+        "We hold no external security certification and have had no independent penetration test. See the trust centre.",
+        "We make no statement about where company data is hosted, because that is not decided."
+      ]
+    }
+  },
+  "ar": {
+    "metaTitle": "لمحة عن Seshna: ما هي ولمن هي وكيف يُضبط الذكاء الاصطناعي",
+    "metaDescription": "صفحة واحدة بالحقائق عن Seshna: ما هي ولمن هي والأسواق الأربعة والوحدات الـ19 وكيف يُضبط الذكاء الاصطناعي وما لم يُنجز بعد.",
+    "h1": "<bdi>Seshna</bdi> في لمحة",
+    "answer": "<bdi>Seshna</bdi> منصة أعمال بالذكاء الاصطناعي للشركات التي يديرها أصحابها في السعودية والإمارات ومصر وقطر. تصف شركتك في محادثة، بالعربية أو الإنجليزية، فتُجهّز الوحدات التي تحتاجها. وهي في مرحلة ما قبل الإطلاق.",
+    "reviewed": "2026-12-03",
+    "groups": [
+      {
+        "title": "ما هي <bdi>Seshna</bdi>",
+        "rows": [
+          {
+            "label": "الاسم",
+            "value": "<bdi>Seshna</bdi>، تُكتب بالأحرف اللاتينية في كل اللغات."
+          },
+          {
+            "label": "ماذا تفعل",
+            "value": "تصف شركتك في محادثة. يُعدّ <bdi>Sesh</bdi>، المساعد، خطة تسمى المخطط. تعدّلها وتعتمدها أنت، ويُجهّز النظام منها."
+          },
+          {
+            "label": "الحالة",
+            "value": "مرحلة ما قبل الإطلاق. التسجيل غير متاح. آخر مراجعة 2026-12-03."
+          },
+          {
+            "label": "اللغات",
+            "value": "العربية والإنجليزية، من اليمين إلى اليسار ومن اليسار إلى اليمين، في كل شاشة ومستند."
+          },
+          {
+            "label": "لمن هي",
+            "value": "الشركات التي يديرها أصحابها وفيها من 10 إلى 100 موظف."
+          }
+        ]
+      },
+      {
+        "title": "الأسواق",
+        "rows": [
+          {
+            "label": "أسواق التشغيل",
+            "value": "السعودية والإمارات العربية المتحدة ومصر وقطر. ولا يوجد ترتيب ثابت للإطلاق."
+          },
+          {
+            "label": "قواعد كل دولة",
+            "value": "لكل دولة حزمتها من القواعد الضريبية والفوترة الإلكترونية وملفات الرواتب وتصاميم المستندات."
+          }
+        ]
+      },
+      {
+        "title": "الوحدات الـ19",
+        "rows": [
+          {
+            "label": "المالية",
+            "value": "المحاسبة والبنوك والمدفوعات والضرائب والفوترة الإلكترونية والتقارير."
+          },
+          {
+            "label": "العمليات",
+            "value": "المبيعات والمشتريات والمخزون والتصنيع ونقطة البيع والمتجر الإلكتروني."
+          },
+          {
+            "label": "الموظفون",
+            "value": "الموارد البشرية والرواتب والمشاريع."
+          },
+          {
+            "label": "العملاء",
+            "value": "إدارة العملاء والبريد الوارد والحملات البريدية وأتمتة التسويق."
+          }
+        ]
+      },
+      {
+        "title": "كيف يُضبط الذكاء الاصطناعي",
+        "rows": [
+          {
+            "label": "من يفعل ماذا",
+            "value": "يجهّز <bdi>Sesh</bdi> المسودات. ويحسب الكود كل مبلغ وكل رقم ضريبي. ويعتمد شخص كل ما يحرّك المال أو يصل إلى عميل."
+          },
+          {
+            "label": "منطق الدفاتر والضرائب",
+            "value": "يُكتب بكود حتمي، لا بالذكاء الاصطناعي."
+          },
+          {
+            "label": "السجل",
+            "value": "يُسجَّل كل مسودة واعتماد وتغيير مع اسم الفاعل ووقته."
+          }
+        ]
+      },
+      {
+        "title": "حقائق مؤرخة عن القواعد (وليست عن <bdi>Seshna</bdi>)",
+        "rows": [
+          {
+            "label": "السعودية، الموجة 25 للفوترة الإلكترونية",
+            "value": "تشمل المنشآت التي تتجاوز إيراداتها 187,500 ريال؛ وموعد ZATCA لا يتجاوز 1 فبراير 2027.",
+            "source": {
+              "label": "ZATCA: أخبار الموجة 25",
+              "url": "https://zatca.gov.sa/en/MediaCenter/News/Pages/Wave25-E-invoicing.aspx",
+              "accessed": "2026-11-29"
+            }
+          },
+          {
+            "label": "الإمارات، التسجيل في ضريبة القيمة المضافة",
+            "value": "إلزامي فوق 375,000 درهم من التوريدات الخاضعة للضريبة، واختياري ابتداء من 187,500 درهم.",
+            "source": {
+              "label": "الهيئة الاتحادية للضرائب: التسجيل في ضريبة القيمة المضافة",
+              "url": "https://tax.gov.ae/en/taxes/Vat/vat.topics/registration.for.vat.aspx",
+              "accessed": "2026-11-29"
+            }
+          },
+          {
+            "label": "مصر، الفواتير الضريبية الإلكترونية",
+            "value": "مطلوبة لخدمات جميع الممولين وسلعهم اعتبارا من 15 ديسمبر 2022، بحسب المصلحة.",
+            "source": {
+              "label": "مصلحة الضرائب المصرية: الصفحة الرئيسية",
+              "url": "https://www.eta.gov.eg/en/home",
+              "accessed": "2026-11-29"
+            }
+          }
+        ]
+      }
+    ],
+    "notYet": {
+      "title": "ما لا ندّعيه بعد",
+      "items": [
+        "<bdi>Seshna</bdi> غير متاحة للعملاء بعد، ولا يوجد سعر منشور.",
+        "الفوترة الإلكترونية مخطط لها في كل دولة وغير متاحة. ولا ندّعي اعتماد أي جهة ضريبية لنا.",
+        "لا نحمل شهادة أمنية خارجية ولم نُجرِ اختبار اختراق مستقلا. انظر مركز الثقة.",
+        "لا نذكر شيئا عن مكان استضافة بيانات الشركات لأن ذلك لم يُقرر بعد."
+      ]
+    }
+  }
+}

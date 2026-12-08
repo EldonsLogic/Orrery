@@ -7,18 +7,23 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const tokensFile = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'docs', 'brand', 'tokens', 'tokens.css');
+const proposedFile = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'docs', 'brand', 'tokens', 'tokens.proposed.css');
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'app', 'src');
 
-export function readThemes(css) {
-  const grab = (re) => {
-    const m = css.match(re);
+export function readThemes(css, proposedCss = '') {
+  const grab = (re, text = css) => {
+    const m = text.match(re);
     if (!m) throw new Error(`token block not found: ${re}`);
     return Object.fromEntries([...m[1].matchAll(/--(color-[a-z0-9-]+):\s*(#[0-9a-fA-F]{6})/g)].map((x) => [x[1], x[2]]));
   };
-  return {
-    light: grab(/:root\s*\{([^}]*)\}/),
-    dark: grab(/:root\[data-theme="dark"\]\s*\{([^}]*)\}/),
-  };
+  const light = grab(/:root\s*\{([^}]*)\}/);
+  const dark = grab(/:root\[data-theme="dark"\]\s*\{([^}]*)\}/);
+  if (proposedCss) {
+    // The accepted v1.1 layer (hover, pressed and label tokens), loaded after tokens.css by the app.
+    Object.assign(light, grab(/:root\s*\{([^}]*)\}/, proposedCss));
+    Object.assign(dark, grab(/:root\[data-theme="dark"\]\s*\{([^}]*)\}/, proposedCss));
+  }
+  return { light, dark };
 }
 
 const rgb = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
@@ -52,12 +57,26 @@ for (const [bn, base] of [['surface', S], ['background', B]]) {
   add(`focus-danger/${bn}`, `focus ring (danger) on ${bn}`, 'ui/Checkbox.module.css', 'solid var(--color-danger)', (c) => c.danger, base, UI);
   add(`border50/${bn}`, `control border (text 50%) on ${bn}`, 'ui/control.module.css', 'var(--color-text) 50%', dimOn(0.5, base), base, UI);
 }
-add('navHeading/surface', 'nav heading (opacity .75) on surface', 'components/shell/Shell.module.css', 'opacity: 0.75', dimOn(0.75, S), S, N);
+// Glass chrome (top bar, side navigation, dock): the fill is --glass-alpha of the surface over whatever scrolls beneath, so the
+// worst case is a white or a black backdrop. WCAG 2.2 SC 1.4.3. The alpha is read from foundation.css so a change is re-checked.
+const glassAlpha = Number(fs.readFileSync(path.join(root, 'styles', 'foundation.css'), 'utf8').match(/@supports[\s\S]*?--glass-alpha:\s*(\d+)%/)[1]) / 100;
+for (const [bn, backdrop] of [['white', '#ffffff'], ['black', '#000000']]) {
+  const glass = (c) => mix(c.surface, glassAlpha, backdrop);
+  add(`glass-text/${bn}`, `text on glass over a ${bn} backdrop`, 'components/shell/Shell.module.css', 'var(--glass-fill)', (c) => c.text, glass, N);
+  add(`glass-muted/${bn}`, `muted text (nav heading, footer label, language) on glass over a ${bn} backdrop`, 'components/shell/Shell.module.css', 'color: var(--color-text-muted)', (c) => c['text-muted'], glass, N);
+  add(`glass-icon/${bn}`, `muted icon (nav icon, chevron) on glass over a ${bn} backdrop`, 'components/shell/Shell.module.css', '.navIcon', (c) => c['text-muted'], glass, UI);
+  add(`glass-on-primary-nav/${bn}`, `current nav link text on 14% primary tint over glass over a ${bn} backdrop`, 'components/shell/Shell.module.css', 'var(--color-primary) 14%', (c) => c.text, (c) => mix(c.primary, 0.14, glass(c)), N);
+  // WCAG 2.2 SC 1.4.11: the current item's icon and its start-edge indicator are primary graphics on that same tint.
+  add(`glass-current-nav-icon/${bn}`, `current nav icon and indicator (primary) on 14% primary tint over glass over a ${bn} backdrop`, 'components/shell/Shell.module.css', ".navLink[aria-current='page'] .navIcon", (c) => c.primary, (c) => mix(c.primary, 0.14, glass(c)), UI);
+}
+add('muted/surface', 'muted text on surface (popover, panel, footer)', 'components/shell/Shell.module.css', 'color: var(--color-text-muted)', (c) => c['text-muted'], S, N);
+add('border-control/surface', 'control border (select, active language) on surface', 'components/shell/Shell.module.css', 'var(--color-border-control)', (c) => c['border-control'], S, UI);
+add('option-active-ring/hover', 'active option ring (primary) on hover tint over surface', 'components/shell/Shell.module.css', ".option[data-active='true']", (c) => c.primary, (c) => mix(c.text, 0.06, c.surface), UI);
 add('onboarding-progress/background', 'onboarding progress (opacity .75) on background', 'components/onboarding/Onboarding.module.css', 'opacity: 0.75', dimOn(0.75, B), B, N);
-add('on-primary', 'background on primary (button, user bubble, skip link, badge)', 'ui/Button.module.css', 'color: var(--color-background)', (c) => c.background, (c) => c.primary, N);
+add('on-primary', 'primary label on primary (button)', 'ui/Button.module.css', 'color: var(--color-primary-label)', (c) => c['primary-label'], (c) => c.primary, N);
 add('on-danger', 'background on danger button', 'ui/Button.module.css', 'color: var(--color-background)', (c) => c.background, (c) => c.danger, N);
-add('on-primary-hover', 'background on primary hover (88% primary, 12% text)', 'ui/Button.module.css', 'var(--color-primary) 88%', (c) => c.background, (c) => mix(c.primary, 0.88, c.text), N);
-add('on-primary-active', 'background on primary active (76% primary, 24% text)', 'ui/Button.module.css', 'var(--color-primary) 76%', (c) => c.background, (c) => mix(c.primary, 0.76, c.text), N);
+add('on-primary-hover', 'primary label on primary hover', 'ui/Button.module.css', 'background: var(--color-primary-hover)', (c) => c['primary-label'], (c) => c['primary-hover'], N);
+add('on-primary-active', 'primary label on primary pressed', 'ui/Button.module.css', 'background: var(--color-primary-pressed)', (c) => c['primary-label'], (c) => c['primary-pressed'], N);
 add('on-danger-hover', 'background on danger hover', 'ui/Button.module.css', 'var(--color-danger) 88%', (c) => c.background, (c) => mix(c.danger, 0.88, c.text), N);
 add('on-danger-active', 'background on danger active', 'ui/Button.module.css', 'var(--color-danger) 76%', (c) => c.background, (c) => mix(c.danger, 0.76, c.text), N);
 add('ghost-hover', 'primary ghost text on 20% primary tint (active) over background', 'ui/Button.module.css', 'var(--color-primary) 20%', (c) => c.primary, (c) => mix(c.primary, 0.2, c.background), N);
@@ -76,6 +95,10 @@ for (const tone of ['primary', 'success', 'warning', 'danger']) {
 add('blueprint-node-stroke', 'flow node stroke (text 50%) on surface', 'components/blueprint/Blueprint.module.css', 'var(--color-text) 50%', dimOn(0.5, S), S, UI);
 add('blueprint-edge', 'flow edge (text 60%) on background', 'components/blueprint/Blueprint.module.css', 'var(--color-text) 60%', dimOn(0.6, B), B, UI);
 add('blueprint-badge-text', 'flow step number (background) on primary', 'components/blueprint/Blueprint.module.css', 'fill: var(--color-background)', (c) => c.background, (c) => c.primary, N);
+const DT = 'components/settings/documents/DocumentTemplatesScreen.module.css';
+add('doc-region-name/surface', 'document preview region name (primary text, never the accent) on surface', DT, '.regionName { color: var(--color-primary); }', (c) => c.primary, S, N);
+add('doc-table-head', 'document preview table header (accentOnDocuments): background on primary', DT, 'color: var(--color-background); }', (c) => c.background, (c) => c.primary, N);
+add('doc-rule/surface', 'document preview top rule, logo outline and footer rule (primary graphic) on surface', DT, 'border-block-start: 4px solid var(--color-primary)', (c) => c.primary, S, UI);
 
 export const PAIRS_ALL = P;
 
@@ -88,11 +111,12 @@ export function evaluate(themes) {
   return out;
 }
 
+export const proposedCss = () => fs.readFileSync(proposedFile, 'utf8');
 export const tokenCss = () => fs.readFileSync(tokensFile, 'utf8');
 export const readSource = (file) => fs.readFileSync(path.join(root, file), 'utf8');
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const failed = evaluate(readThemes(tokenCss())).filter((r) => r.ratio < r.min);
+  const failed = evaluate(readThemes(tokenCss(), proposedCss())).filter((r) => r.ratio < r.min);
   for (const r of failed) console.error(`${r.mode} ${r.id} ${r.ratio.toFixed(2)} < ${r.min}`);
   if (failed.length) process.exit(1);
   console.log('check-contrast: ok');

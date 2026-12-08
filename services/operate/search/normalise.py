@@ -43,9 +43,18 @@ def key(text) -> str:
     return " ".join(t.split())
 
 
-def clean(text):
-    """`text` without bidi, zero-width and tag controls (a string); anything else unchanged."""
-    return "".join(c for c in text if ord(c) not in _CONTROLS) if isinstance(text, str) else text
+def clean(value, depth: int = 0):
+    """`value` with bidi, zero-width and tag controls removed from every string in it, nested objects and lists
+    included (to a depth of 8; anything deeper is dropped); other values unchanged."""
+    if isinstance(value, str):
+        return "".join(c for c in value if ord(c) not in _CONTROLS)
+    if isinstance(value, (dict, list)) and depth >= 8:
+        return None
+    if isinstance(value, dict):
+        return {k: clean(v, depth + 1) for k, v in value.items()}
+    if isinstance(value, list):
+        return [clean(v, depth + 1) for v in value]
+    return value
 
 
 def _bare(word: str) -> str:
@@ -65,8 +74,9 @@ def terms(query) -> tuple:
     if not isinstance(query, str) or len(query) > MAX_QUERY_CHARS:
         return ()
     ws = tuple(dict.fromkeys(key(query).split()))
-    if not ws or len(ws) > MAX_TERMS or any(w == _AL or not MIN_TERM_CHARS <= len(w) <= MAX_TERM_CHARS for w in ws):
-        return ()
+    if not ws or len(ws) > MAX_TERMS or any(_AL in (w, _bare(w)) or not MIN_TERM_CHARS <= len(w) <= MAX_TERM_CHARS
+                                            for w in ws):
+        return ()  # the article alone, or a word whose bare form is the article (الال), would match every ال word
     return tuple(tuple(dict.fromkeys((w, _bare(w)))) for w in ws)
 
 

@@ -229,7 +229,7 @@ def test_backend_faults_fail_closed(answer):
 
 
 @pytest.mark.parametrize("query,limit", [("", 5), ("a", 5), ("x" * 201, 5), ("ساره", 0), ("ساره", 51),
-                                         ("ساره", True), (None, 5), ("ال", 5), ("أل", 5)])
+                                         ("ساره", True), (None, 5), ("ال", 5), ("أل", 5), ("الال", 5)])
 def test_invalid_queries_are_refused(query, limit):
     with pytest.raises(SearchError) as e:
         _svc().search(P(), query, limit=limit)
@@ -275,6 +275,15 @@ def test_generated_tool_definitions_from_the_blueprint():
     assert [h.id for h in hits] == ["C1"] and "credit_limit" not in hits[0].fields
     q = next(q for q in rec.queries if q.source == "customer")
     assert q.scopes == (Scope("own_records"),) and "credit_limit" not in q.fields
+
+
+def test_every_role_of_the_blueprint_fixture_can_search():
+    bp = json.loads(FIXTURE.read_text())
+    defs = generate_tool_api(bp).tools
+    roles = sorted({r["id"] for r in bp["roles"]})
+    assert roles
+    for role in roles:  # generated definitions are readable: no role is refused as definition_invalid
+        assert isinstance(SearchService(defs, InMemoryBackend()).search(P(role_ids=(role,)), "النور"), list), role
 
 
 def test_an_entity_named_inbox_is_not_searched_as_the_inbox():

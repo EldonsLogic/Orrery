@@ -15,6 +15,7 @@ def test_controls_inside_a_word_are_dropped_not_spaced():
 
 def test_clean_removes_controls_for_display_only():
     assert clean("Sara\u202e evil\u200b") == "Sara evil" and clean(5) == 5 and clean("أَحمد") == "أَحمد"
+    assert clean({"a": ["x\u202ey", {"b": "\u2066z"}], "n": 1}) == {"a": ["xy", {"b": "z"}], "n": 1}
 
 
 def test_ta_marbuta_alef_maqsura_farsi_letters_and_digits():
@@ -39,6 +40,7 @@ def test_terms_limits_fail_closed():
     assert terms("أحمد  احمد Sara") == (("احمد",), ("sara",))
     assert terms("الشركة") == (("الشركه", "شركه"),)  # the original kept beside the bare form
     assert terms("ال") == () and terms("أل") == () and terms("ال سارة") == ()  # the article alone is no wildcard
+    assert terms("الال") == () and terms("ألال") == ()  # nor a word whose bare form is the article
     assert terms("") == () and terms("   ") == () and terms("،،") == ()
     assert terms("x" * 201) == ()
     assert terms(" ".join(f"w{i}" for i in range(MAX_TERMS + 1))) == ()

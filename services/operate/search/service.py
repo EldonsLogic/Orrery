@@ -14,7 +14,8 @@ What a caller may search, per source:
   verified user id; only the approval's `summary` is searched, only id, summary and status are returned, and an
   approval that is no longer pending is dropped.
 Every returned row is passed through OPR-026 `filter_result`, then salary, identity, bank and access fields are
-dropped here again and bidi and zero-width controls removed from the values shown; it is matched again on the
+dropped here again (top-level keys, read for the row's entity) and bidi and zero-width controls removed from every
+string shown, nested ones included; it is matched again on the
 permitted fields only, so a backend that matched a hidden column gives nothing away. Results carry no totals; a backend
 that answers more than the limit fails the search; the limit is applied again after the check; ranking reads
 permitted fields only. Tenant, user and roles come from the verified principal only. Any backend failure, a row for
@@ -202,8 +203,9 @@ class SearchService:
         for r in kept:
             if not isinstance(r, dict):
                 continue
+            entity = None if inbox else plan.source  # the entity's own HR-only reading, as filter_result applies it
             r = {k: N.clean(v) for k, v in r.items()
-                 if field_class(k) not in PP.EXCLUDED_BY_DEFAULT}  # again here, whatever the filter let through
+                 if field_class(k, None, entity) not in PP.EXCLUDED_BY_DEFAULT}  # again, whatever the filter kept
             if not isinstance(r.get("id"), str) or not r["id"]:
                 continue
             keys = {f: N.key(r[f]) for f in plan.fields if isinstance(r.get(f), str)}

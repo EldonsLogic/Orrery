@@ -56,5 +56,10 @@ Fixer: Claude Code, Sonnet 5.5 (coordinator task fix-597-595). Fable advisor bef
   the subset check no longer allows `salary_band`.
 - L1: bidi and zero-width controls removed from returned values (`normalise.clean`). L2: stale "blocked until" text
   removed from the OPR-025 row; test count corrected in the PR body.
-- `services/operate/tests`: 1615 passed, 1 skipped; `tests/search` 86 passed. Mutation probes: tenant check, `_BIDI`,
+- `services/operate/tests`: 1617 passed, 1 skipped; `tests/search` 88 passed. Mutation probes: tenant check, `_BIDI`,
   pending filter, `definition_invalid`, service re-exclusion, article refusal all killed.
+- After the advisor check: a word whose bare form is the article (`الال`) is refused too; `clean` now strips controls
+  from nested values; the service's re-drop reads HR-only words for the row's own entity, as `filter_result` does; a
+  test runs search for every role of the Blueprint fixture (none is refused as `definition_invalid`).
+- Touches security (Tier 3 search filter): needs a different-model security review and Eldon's line-by-line before
+  merge.

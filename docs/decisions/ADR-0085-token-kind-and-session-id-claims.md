@@ -1,8 +1,8 @@
 # ADR-0085: Access tokens carry `kind` and `sid`; staff changes use dual control
 
-Status: Proposed
+Status: Accepted
 Owner: eldon
-Approved by: pending
+Approved by: Eldon (line-by-line reviews on PR #473 through 5e4ce829) and partner (sayegh9, 2026-12-06, PR #473 review comment https://github.com/EldonsLogic/Orrery/pull/473#pullrequestreview-6213502718, with two conditions: partner row PLT-051 for the consumer work, and the residuals accepted by name: every live session ends at deploy, no founder recovery path, the first-founder bootstrap exception, `_link_group` walks links only). Security review (RULES 42): the cross-vendor review rounds on PR #473, GPT-6.2 Sol (round 1), Gemini 4 Neon (round 2), Codex gpt-6.2-sol (round 3 and the 2026-12-06 fix-check) and Gemini 4 Hydrogen (fix-check); no High or Medium open.
 
 ## Context
 PLT-034 (PR 473, line-by-line review item 25) adds two claims to every access token and tightens who may change restricted staff fields. Consumers outside the identity library read tokens, so the change needs a record.

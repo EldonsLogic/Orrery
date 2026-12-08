@@ -478,6 +478,10 @@ jobs:
           pip install "pydantic>=2"
           python3 -m evals.gate
 
+      - name: Eval floors may not be loosened silently (QA-021)
+        if: steps.filter.outputs.evals == 'true' && github.event_name == 'pull_request' && !cancelled()
+        run: python3 scripts/check_eval_floors.py --base "origin/${{ github.base_ref }}"
+
       # --- scripts ---
       - name: Script tests (phase exit check)
         if: steps.filter.outputs.scripts == 'true' && !cancelled()

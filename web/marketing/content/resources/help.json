@@ -1,0 +1,138 @@
+{
+  "en": {
+    "metaTitle": "Help centre | Seshna",
+    "metaDescription": "Answers to common questions about Seshna, in English and Arabic: getting started, language and display, data and security, and how to reach us.",
+    "h1": "How can we help?",
+    "answer": "Search the answers below or browse by topic. If you cannot find what you need, email us and a person will reply.",
+    "reviewed": "2026-12-07",
+    "topics": [
+      {
+        "id": "start",
+        "title": "Getting started",
+        "articles": [
+          {
+            "q": "What is <bdi>Seshna</bdi>?",
+            "a": "<bdi>Seshna</bdi> is a business platform for owner-led companies with 10 to 100 staff. You describe how your business works in one chat, in Arabic or English, and <bdi>Seshna</bdi> sets up your accounts, sales, stock, people and reports to match."
+          },
+          {
+            "q": "Which countries and languages does it support?",
+            "a": "<bdi>Seshna</bdi> is built for Saudi Arabia, the UAE, Egypt and Qatar. Everything works in Arabic and English, and each person can choose their own language."
+          },
+          {
+            "q": "How do I get started?",
+            "a": "Email hello@seshna.com with your company name, country and number of staff. We will reply with the next steps for your business."
+          },
+          {
+            "q": "Can I bring data from my current system?",
+            "a": "Tell us what you use today, such as spreadsheets or another system. Before you start, we confirm what can come over for your setup."
+          }
+        ]
+      },
+      {
+        "id": "display",
+        "title": "Language and display",
+        "articles": [
+          {
+            "q": "How do I switch between Arabic and English?",
+            "a": "Use the language switch in the site header. The same page opens in the other language."
+          },
+          {
+            "q": "How do I turn on dark mode?",
+            "a": "Use the theme button in the site header. By default the site follows your device setting, and your choice is remembered on this device."
+          }
+        ]
+      },
+      {
+        "id": "trust",
+        "title": "Data and security",
+        "articles": [
+          {
+            "q": "Who decides what the AI does?",
+            "a": "<bdi>Sesh</bdi>, the assistant, drafts entries, quotes and messages. Code computes every amount and tax figure, and a person approves changes to your books, tax and payroll."
+          },
+          {
+            "q": "Where can I read how my data is protected?",
+            "a": "The trust centre lists each security control and its current state, and what we do not claim yet.",
+            "link": "trust"
+          },
+          {
+            "q": "How do I report a security problem?",
+            "a": "Email hello@seshna.com with \"Security\" in the subject. Do not include customer data in the email."
+          }
+        ]
+      }
+    ],
+    "contact": {
+      "title": "Still need help?",
+      "body": "Write to us in Arabic or English. A person reads every email."
+    }
+  },
+  "ar": {
+    "metaTitle": "مركز المساعدة | Seshna",
+    "metaDescription": "إجابات عن الأسئلة الشائعة حول Seshna بالعربية والإنجليزية: البدء، واللغة والعرض، والبيانات والأمان، وطرق التواصل معنا.",
+    "h1": "كيف نساعدك؟",
+    "answer": "ابحث في الإجابات أدناه أو تصفّحها حسب الموضوع. وإن لم تجد ما تحتاجه، فراسلنا وسيرد عليك شخص من فريقنا.",
+    "reviewed": "2026-12-07",
+    "topics": [
+      {
+        "id": "start",
+        "title": "البدء",
+        "articles": [
+          {
+            "q": "ما هي <bdi>Seshna</bdi>؟",
+            "a": "<bdi>Seshna</bdi> منصة أعمال للشركات التي يديرها مالكوها ويعمل فيها من 10 إلى 100 موظف. تصف طريقة عمل شركتك في محادثة واحدة بالعربية أو الإنجليزية، فتُعِدّ <bdi>Seshna</bdi> حساباتك ومبيعاتك ومخزونك وموظفيك وتقاريرك بما يناسبها."
+          },
+          {
+            "q": "ما الدول واللغات المدعومة؟",
+            "a": "صُممت <bdi>Seshna</bdi> للسعودية والإمارات ومصر وقطر. ويعمل كل شيء بالعربية والإنجليزية، ويختار كل مستخدم لغته."
+          },
+          {
+            "q": "كيف أبدأ؟",
+            "a": "راسلنا على <bdi>hello@seshna.com</bdi> واذكر اسم شركتك وبلدها وعدد موظفيها، وسنرد عليك بالخطوات التالية المناسبة لشركتك."
+          },
+          {
+            "q": "هل يمكنني نقل بياناتي من نظامي الحالي؟",
+            "a": "أخبرنا بما تستخدمه اليوم، مثل جداول البيانات أو نظام آخر. وقبل أن تبدأ نؤكد لك ما يمكن نقله في حالتك."
+          }
+        ]
+      },
+      {
+        "id": "display",
+        "title": "اللغة والعرض",
+        "articles": [
+          {
+            "q": "كيف أنتقل بين العربية والإنجليزية؟",
+            "a": "استخدم زر اللغة في أعلى الموقع، فتُفتح الصفحة نفسها باللغة الأخرى."
+          },
+          {
+            "q": "كيف أفعّل الوضع الداكن؟",
+            "a": "استخدم زر المظهر في أعلى الموقع. يتبع الموقع إعداد جهازك افتراضيًا، ويُحفظ اختيارك على هذا الجهاز."
+          }
+        ]
+      },
+      {
+        "id": "trust",
+        "title": "البيانات والأمان",
+        "articles": [
+          {
+            "q": "من يقرر ما يفعله الذكاء الاصطناعي؟",
+            "a": "يُعِدّ المساعد <bdi>Sesh</bdi> مسودات القيود وعروض الأسعار والرسائل. ويحسب الكود كل مبلغ وكل رقم ضريبي، ويعتمد شخصٌ أي تغيير في دفاترك وضرائبك ورواتبك."
+          },
+          {
+            "q": "أين أقرأ كيف تُحمى بياناتي؟",
+            "a": "يعرض مركز الثقة كل ضابط من ضوابط الأمان وحالته الحالية، وما لا ندّعيه بعد.",
+            "link": "trust"
+          },
+          {
+            "q": "كيف أبلغ عن مشكلة أمنية؟",
+            "a": "راسلنا على <bdi>hello@seshna.com</bdi> واكتب «Security» في العنوان، ولا ترفق بيانات عملاء في الرسالة."
+          }
+        ]
+      }
+    ],
+    "contact": {
+      "title": "هل ما زلت تحتاج إلى مساعدة؟",
+      "body": "راسلنا بالعربية أو الإنجليزية، فكل رسالة يقرؤها شخص من فريقنا."
+    }
+  }
+}

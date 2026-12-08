@@ -1,0 +1,27 @@
+.table {
+  width: 100%;
+  border-collapse: collapse;
+  color: var(--color-text);
+  font-size: var(--text-body-size);
+}
+
+.table th,
+.table td {
+  padding: var(--space-unit);
+  text-align: start;
+  border-block-end: 1px solid var(--color-border);
+}
+
+.table th {
+  font-size: var(--text-small-size);
+  font-weight: var(--text-h3-weight);
+}
+
+:lang(ar) .table td,
+:lang(ar) .table th {
+  line-height: var(--text-small-line-ar);
+}
+
+.muted {
+  color: var(--color-text-muted);
+}

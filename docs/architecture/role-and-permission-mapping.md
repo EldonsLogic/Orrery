@@ -131,7 +131,7 @@ Each runs against the fake adapter and the real adapter on a bench. "Denied" mea
 | DENY-20 | Any managed role tries share, import, set user permissions, email | Denied |
 | DENY-21 | Hidden field via print and print preview | Absent (gates RM-018) |
 | DENY-22 | Out-of-scope record via report view and export | Absent (gates RM-018) |
-| DENY-23 | Hidden child-table field via parent form, report and API | Absent (gates RM-018 alongside DENY-21 and DENY-22) |
+| DENY-23 | Hidden child-table field via parent form, report and API | Absent (gates RM-018 alongside DENY-21 and DENY-22); read side covered on a real bench by `apps/engine/change_engine/change_engine/tests/test_bpl_068_real_bench.py` |
 | DENY-24 | Ten distinct role-varying field signatures on one entity (uniform `readOnly`/computed fields excluded at level 0) | Plan rejects (`limit_exceeded`) |
 | DENY-25 | Remove a role still assigned | `subject_in_use`; nothing changes |
 | DENY-26 | Narrow a role while a user's session is cached | Next call denied (cache cleared, RM-010) |

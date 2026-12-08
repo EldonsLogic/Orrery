@@ -660,8 +660,8 @@ def test_over_collection_test_and_unallocated_balance_are_distinct():
     refundable on basis `unallocated` while the 30 is reserved. After the release the draft is 80 and the balance 20."""
     draft, state = release_with_no_open_draft(100, 0, 30, 80)
     assert (draft, state) == (70, "unallocated")
-    assert 100 - 0 - 80 == 20                                          # the excess, the state test only
-    assert unallocated_balance(100, 0, draft) == 30                    # the balance, section 11
+    excess = max(0, 100 - 0 - 80)                                      # the state test only
+    assert excess == 20 and unallocated_balance(100, 0, draft) == excess + 10   # the balance, section 11
     assert refundable_unallocated(100, 0, draft, 30) == 0              # 4.2: nothing refundable while reserved
     draft, state = release_with_no_open_draft(100, 0, 0, 80)
     assert (draft, state) == (80, "unallocated")
@@ -691,6 +691,9 @@ def test_over_collection_does_not_redefine_the_balance():
     assert "the draft is 70 and the balance 30" in sec and "the draft is 80 and the balance 20" in sec
     table = md.split("### 5.6 States and transitions", 1)[1].split("\n### ", 1)[0]
     assert "the unallocated balance stays as section 11 defines it" in table
+    assert "the receipt draft keeps the rest for the links" not in table
+    assert "the receipt draft holds for the links what the posting cap allows (section 11)" in table
+    assert "while a code draft is open (or has just posted) with no pending reservation, the balance is only the excess" in sec
 
 
 def test_release_with_no_open_draft_is_documented():

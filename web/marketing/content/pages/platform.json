@@ -1,0 +1,279 @@
+{
+  "slug": "platform",
+  "en": {
+    "metaTitle": "Seshna: one platform for your whole business",
+    "metaDescription": "Accounting, sales, stock, HR, payroll and customers in one system you set up by chat. For owner-led companies in Saudi Arabia, the UAE, Egypt and Qatar.",
+    "h1": "What does it take to run my whole company on one system?",
+    "answer": "Seshna is a business platform for owner-led companies in Saudi Arabia, the UAE, Egypt and Qatar: you describe your company in chat, and it sets up the modules you need.",
+    "sections": [
+      {
+        "heading": "One chat, one company",
+        "body": "You describe how your business works, in Arabic or English. Seshna drafts a plan, called a Blueprint, listing the modules, roles and rules your company needs. You read it, change it and approve it. Nothing is built until you say so."
+      },
+      {
+        "heading": "19 modules that share one set of books",
+        "body": "Accounting, banking, tax, e-invoicing, sales, purchasing, inventory, HR, payroll, CRM and more run on the same records. A sale updates stock, the ledger and the customer's history in one step, so nothing is typed twice."
+      },
+      {
+        "heading": "Built for four markets",
+        "body": "Each country has its own pack of tax rules, e-invoicing, payroll files and document layouts: Saudi Arabia, the UAE, Egypt and Qatar. When a rule changes, it changes once in the pack, for every company in that country."
+      },
+      {
+        "heading": "Arabic first, right to left",
+        "body": "Every screen, document and message works in Arabic and English, right to left, with light and dark themes and your own branding. Tax documents keep their legal layout, whatever the language."
+      },
+      {
+        "heading": "The AI drafts, code computes, a person approves",
+        "body": "Sesh, the assistant, drafts entries, quotes and messages. Code computes every amount and tax figure. A person approves anything that moves money or reaches a customer. The AI never writes the ledger or tax logic."
+      },
+      {
+        "heading": "Every action is on record",
+        "body": "Each draft, approval and change is logged with who did it and when. Roles decide who sees and approves what. Your accountant can follow any number back to its entries."
+      },
+      {
+        "heading": "Your records, your exit",
+        "body": "You can export your data and leave. Posted records stay in the audit trail, and your accountant keeps full access while you are with us."
+      }
+    ],
+    "showcase": [
+      {
+        "group": "finance",
+        "title": "Finance and tax",
+        "modules": [
+          {
+            "slug": "accounting",
+            "headline": "One ledger behind every sale and bill"
+          },
+          {
+            "slug": "banking",
+            "headline": "Statements matched to the last riyal"
+          },
+          {
+            "slug": "payments",
+            "headline": "Pay links through your own gateway"
+          },
+          {
+            "slug": "tax",
+            "headline": "VAT and zakat worksheets from the books"
+          },
+          {
+            "slug": "e-invoicing",
+            "headline": "Invoices prepared to your country's format"
+          },
+          {
+            "slug": "reports",
+            "headline": "Every number opens its entries"
+          }
+        ]
+      },
+      {
+        "group": "operations",
+        "title": "Sales, stock and supply",
+        "modules": [
+          {
+            "slug": "sales",
+            "headline": "Quote, order and invoice in one flow"
+          },
+          {
+            "slug": "purchasing",
+            "headline": "Orders, receipts and bills matched"
+          },
+          {
+            "slug": "inventory",
+            "headline": "Live stock in every warehouse"
+          },
+          {
+            "slug": "manufacturing",
+            "headline": "From bill of materials to finished goods"
+          },
+          {
+            "slug": "pos",
+            "headline": "Your tills, posted to your books"
+          },
+          {
+            "slug": "storefront",
+            "headline": "An online store on your live stock"
+          }
+        ]
+      },
+      {
+        "group": "people",
+        "title": "People and projects",
+        "modules": [
+          {
+            "slug": "hr",
+            "headline": "Records, leave and document alerts"
+          },
+          {
+            "slug": "payroll",
+            "headline": "Pay computed by code, files ready"
+          },
+          {
+            "slug": "projects",
+            "headline": "Boards, timesheets and billable hours"
+          }
+        ]
+      },
+      {
+        "group": "customers",
+        "title": "Customers and marketing",
+        "modules": [
+          {
+            "slug": "crm",
+            "headline": "Pipeline, follow-ups and full history"
+          },
+          {
+            "slug": "inbox",
+            "headline": "WhatsApp and chats in one shared inbox"
+          },
+          {
+            "slug": "email-campaigns",
+            "headline": "Opted-in audiences, every send approved"
+          },
+          {
+            "slug": "marketing-automation",
+            "headline": "Journeys that stop when customers act"
+          }
+        ]
+      }
+    ]
+  },
+  "ar": {
+    "metaTitle": "Seshna: منصة واحدة لإدارة شركتك كلها",
+    "metaDescription": "المحاسبة والمبيعات والمخزون والموارد البشرية والرواتب والعملاء في نظام واحد تُجهّزه بالمحادثة. لشركات يديرها مالكها في السعودية والإمارات ومصر وقطر.",
+    "h1": "ماذا أحتاج لأدير شركتي كلها على نظام واحد؟",
+    "answer": "<bdi>Seshna</bdi> منصة أعمال للشركات التي يديرها مالكها في السعودية والإمارات ومصر وقطر. تصف شركتك في المحادثة، فيجهّز لك الوحدات التي تحتاجها.",
+    "sections": [
+      {
+        "heading": "تحدّث عن شركتك مرة واحدة",
+        "body": "تصف طريقة عمل شركتك بالعربية أو الإنجليزية، فيُعدّ <bdi>Seshna</bdi> مسودة خطة اسمها المخطط (Blueprint) تضم الوحدات والأدوار والقواعد التي تحتاجها. اقرأها وعدّل فيها واعتمدها. ولا يُبنى شيء قبل موافقتك."
+      },
+      {
+        "heading": "19 وحدة على دفاتر واحدة",
+        "body": "المحاسبة والبنوك والضرائب والفوترة الإلكترونية والمبيعات والمشتريات والمخزون والموارد البشرية والرواتب وإدارة علاقات العملاء (CRM) وغيرها، كلها تعمل على السجلات نفسها. فعملية البيع الواحدة تحدّث المخزون والدفتر وسجل العميل معا، ولا تُدخل أي بيانات مرتين."
+      },
+      {
+        "heading": "مبني لأربعة أسواق",
+        "body": "لكل دولة حزمة خاصة بها: قواعدها الضريبية، وفوترتها الإلكترونية، وملفات رواتبها، وقوالب مستنداتها. والدول هي السعودية والإمارات ومصر وقطر. وإذا تغيّرت قاعدة، تتغيّر مرة واحدة في الحزمة، فتصل إلى كل شركة في تلك الدولة."
+      },
+      {
+        "heading": "العربية أولا، من اليمين إلى اليسار",
+        "body": "كل شاشة ومستند ورسالة تعمل بالعربية والإنجليزية، من اليمين إلى اليسار، بوضع فاتح أو داكن وبهوية شركتك. أما المستندات الضريبية فتحتفظ بشكلها النظامي مهما كانت اللغة."
+      },
+      {
+        "heading": "الذكاء الاصطناعي يُعدّ، والكود يحسب، وشخص يعتمد",
+        "body": "يُعدّ <bdi>Sesh</bdi>، المساعد الذكي، مسودات القيود وعروض الأسعار والرسائل. ويحسب الكود كل مبلغ وكل رقم ضريبي. ويعتمد شخص كل ما يحرّك المال أو يصل إلى عميل. أما منطق الدفتر والضرائب فلا يكتبه الذكاء الاصطناعي أبدا."
+      },
+      {
+        "heading": "كل إجراء له سجل",
+        "body": "تُسجَّل كل مسودة واعتماد وتغيير، مع اسم من نفّذه ووقته. والأدوار هي التي تحدد من يرى ماذا ومن يعتمد ماذا. ويستطيع محاسبك تتبّع أي رقم إلى قيوده."
+      },
+      {
+        "heading": "بياناتك لك، وتخرج متى شئت",
+        "body": "يمكنك تصدير بياناتك والمغادرة. تبقى القيود المرحّلة في سجل التدقيق، ويحتفظ محاسبك بوصول كامل ما دمت معنا."
+      }
+    ],
+    "showcase": [
+      {
+        "group": "finance",
+        "title": "المال والضرائب",
+        "modules": [
+          {
+            "slug": "accounting",
+            "headline": "دفتر واحد وراء كل بيع وفاتورة"
+          },
+          {
+            "slug": "banking",
+            "headline": "كشوف مطابَقة حتى آخر ريال"
+          },
+          {
+            "slug": "payments",
+            "headline": "روابط دفع عبر بوابتك أنت"
+          },
+          {
+            "slug": "tax",
+            "headline": "ضريبة القيمة المضافة والزكاة من الدفاتر مباشرة"
+          },
+          {
+            "slug": "e-invoicing",
+            "headline": "فواتير مجهزة بصيغة بلدك"
+          },
+          {
+            "slug": "reports",
+            "headline": "كل رقم يفتح قيوده"
+          }
+        ]
+      },
+      {
+        "group": "operations",
+        "title": "المبيعات والمخزون والتوريد",
+        "modules": [
+          {
+            "slug": "sales",
+            "headline": "عرض سعر وأمر بيع وفاتورة في مسار واحد"
+          },
+          {
+            "slug": "purchasing",
+            "headline": "أوامر شراء واستلامات وفواتير موردين مطابَقة"
+          },
+          {
+            "slug": "inventory",
+            "headline": "مخزون حي في كل مستودع"
+          },
+          {
+            "slug": "manufacturing",
+            "headline": "من قائمة المواد إلى المنتج التام"
+          },
+          {
+            "slug": "pos",
+            "headline": "نقاط بيعك مرحّلة إلى دفاترك"
+          },
+          {
+            "slug": "storefront",
+            "headline": "متجر إلكتروني على مخزونك الحي"
+          }
+        ]
+      },
+      {
+        "group": "people",
+        "title": "الفريق والمشاريع",
+        "modules": [
+          {
+            "slug": "hr",
+            "headline": "سجلات وإجازات وتنبيهات المستندات"
+          },
+          {
+            "slug": "payroll",
+            "headline": "رواتب يحسبها الكود، وملفاتها جاهزة"
+          },
+          {
+            "slug": "projects",
+            "headline": "لوحات مهام وسجلات وقت وساعات قابلة للفوترة"
+          }
+        ]
+      },
+      {
+        "group": "customers",
+        "title": "العملاء والتسويق",
+        "modules": [
+          {
+            "slug": "crm",
+            "headline": "مسار الصفقات والمتابعات والسجل الكامل"
+          },
+          {
+            "slug": "inbox",
+            "headline": "واتساب والمحادثات في صندوق وارد مشترك"
+          },
+          {
+            "slug": "email-campaigns",
+            "headline": "جمهور وافق مسبقا، وكل إرسال معتمد"
+          },
+          {
+            "slug": "marketing-automation",
+            "headline": "رحلات تتوقف حين يتصرف العميل"
+          }
+        ]
+      }
+    ]
+  }
+}

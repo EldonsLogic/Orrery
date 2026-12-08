@@ -1,12 +1,9 @@
 name: Web
 
-# Runs only when the web workspace or the brand tokens change.
+# Runs on every pull request, with no paths filter, so the "web" check (which holds the
+# bundle engine and GPL check, ADR-0074 rule 2, QA-026) always reports and can be a required check.
 on:
   pull_request:
-    paths:
-      - "web/**"
-      - "docs/brand/tokens/**"
-      - ".github/workflows/web.yml"
 
 permissions:
   contents: read
@@ -30,6 +27,11 @@ jobs:
       - name: Install (frozen lockfile)
         working-directory: web
         run: pnpm install --frozen-lockfile
+      - name: Licence allow-list, npm dependencies (QA-031, ADR-0076 item 9)
+        working-directory: web
+        run: |
+          pnpm licenses list --json > "$RUNNER_TEMP/npm-licences.json"
+          python3 ../scripts/check_licences.py --npm "$RUNNER_TEMP/npm-licences.json" --lockfile pnpm-lock.yaml
       - name: Lint
         working-directory: web
         run: pnpm lint
@@ -45,3 +47,6 @@ jobs:
       - name: Build (both apps, static export)
         working-directory: web
         run: pnpm build
+      - name: No engine code and no GPL or AGPL licence in shipped bundles (ADR-0074 rule 2, QA-026)
+        working-directory: web
+        run: node scripts/check-bundle-engine-gpl.mjs

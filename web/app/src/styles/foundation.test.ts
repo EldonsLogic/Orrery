@@ -72,14 +72,26 @@ describe('shell chrome', () => {
     const at = shell.indexOf(`@media ${q} {`);
     return at < 0 ? '' : shell.slice(at, shell.indexOf('\n}\n', at));
   };
-  it('gives the language buttons a full 44px touch target, not 44 minus the borders', () => {
-    expect(shell).not.toContain('calc(var(--touch-target) - var(--border-width) * 2)');
-    expect(media('(pointer: coarse)')).toMatch(/\.langButton \{[^}]*min-block-size: var\(--touch-target\)/);
+  it('fits the language group, borders included, inside the 44px control footprint so the bar keeps its height', () => {
+    const coarse = media('(pointer: coarse)');
+    expect(coarse).toMatch(/\.lang \{[^}]*box-sizing: border-box[^}]*block-size: var\(--touch-target\)/);
+    expect(coarse).toMatch(/\.langButton \{[^}]*min-block-size: calc\(var\(--touch-target\) - 2 \* var\(--border-width\)\)/);
+    expect(coarse).toMatch(/\.langSwitchOne \{[^}]*min-block-size: var\(--touch-target\)/);
   });
   it('keeps the company name visible on phones: it never shrinks below a minimum width', () => {
     expect(block('.switchName')).toMatch(/min-inline-size: var\(--space-/);
-    // Phones move the language into the account menu (shell.test), so the top bar keeps menu, company and account.
+    // Phones move the language into the account menu (shell.test), so the top bar keeps menu, company and account; the
+    // base's one-button phone switch (.langPhone) therefore stays hidden at every width.
     expect(media('(max-width: 47.9375rem)')).toMatch(/\.topBar \{[^}]*gap: var\(--space-1\)/);
+    expect(block('.langPhone')).toContain('display: none');
+    expect(media('(max-width: 47.9375rem)')).not.toMatch(/\.langPhone \{/);
+  });
+  it('sizes the phone drawer from the shared bar offset, not the bar height plus the full safe area', () => {
+    expect(media('(max-width: 47.9375rem)')).toMatch(/\.navWrap\[data-open='true'\] \{[^}]*padding-block-start: var\(--shell-bar-offset\)/);
+  });
+  it('styles the pending (aria-disabled) company trigger as inactive: no hover fill, default cursor', () => {
+    expect(shell).toMatch(/\.switchButton:hover:not\(:disabled\):not\(\[aria-disabled='true'\]\),[^{]*\{[^}]*background: var\(--state-hover\)/);
+    expect(shell).toMatch(/\.switchButton:disabled,\n\.switchButton\[aria-disabled='true'\] \{[^}]*cursor: default/);
   });
   it('offsets the sticky navigation by the safe area as the top bar does', () => {
     expect(block('.root')).toContain('--shell-bar-offset: calc(var(--shell-bar-height) + max(0px, var(--safe-block-start) - var(--space-1)))');

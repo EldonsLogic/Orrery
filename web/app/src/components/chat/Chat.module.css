@@ -260,6 +260,12 @@
   gap: var(--space-1);
 }
 
+/* A service target (Q-322) keeps its own direction and wraps when long, so it never widens the card. */
+.target {
+  unicode-bidi: isolate;
+  overflow-wrap: anywhere;
+}
+
 /* Record numbers stay left to right and whole, in tabular figures. */
 .recordId {
   unicode-bidi: isolate;
@@ -622,10 +628,12 @@
   border-radius: var(--radius-pill);
 }
 
-/* Phones and tablets: the send button is as wide as it is tall, at the touch-target size (PR 373 review M2). */
+/* Phones and tablets: the send and stop button's border box is the touch-target size on both axes, so the hit area never
+   depends on the shared padding-box extension (PR 373 review M2). */
 @media (pointer: coarse) {
   .bar .sendButton {
     inline-size: var(--touch-target);
+    min-block-size: var(--touch-target);
   }
 }
 

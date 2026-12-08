@@ -25,7 +25,11 @@ export function ConfirmCard({ confirm, onAnswer, onEdit }: { confirm: PendingCon
   // Fail closed: when the card cannot say the action in words (an unknown verb or entity, or a tool for another entity than
   // the record), the person could not know what Confirm does, so only Cancel is offered.
   const phrase = toolPhrase(fixtureData, confirm.tool, locale);
-  const nameable = phrase.key !== 'generic' && (!confirm.record || confirm.tool.startsWith(`${confirm.record.entity}.`));
+  // A service target (Q-322) and a record that name different objects also fail closed: the person must know which one is written.
+  const nameable =
+    phrase.key !== 'generic' &&
+    (!confirm.record || confirm.tool.startsWith(`${confirm.record.entity}.`)) &&
+    (!confirm.record || confirm.target === undefined || confirm.target === confirm.record.id);
   // Tool id and risk class stay out of sight (data attributes for support); the card says the action and the step in words.
   return (
     <section aria-labelledby="chat-confirm-title" className={styles.proposal} data-tool={confirm.tool} data-risk={confirm.risk}>
@@ -34,7 +38,7 @@ export function ConfirmCard({ confirm, onAnswer, onEdit }: { confirm: PendingCon
         <span className={styles.proposalStep}>{tr('confirm')}</span>
       </header>
       <h2 id="chat-confirm-title" className={styles.proposalTitle}>
-        <ActionLabel tool={confirm.tool} record={confirm.record} />
+        <ActionLabel tool={confirm.tool} record={confirm.record} target={confirm.target} />
       </h2>
       <p className={styles.proposalIntro}>{nameable ? t.rich('intro', { brand }) : t.rich('unknownAction', { brand })}</p>
       {confirm.changes.length ? (

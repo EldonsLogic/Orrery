@@ -3,6 +3,11 @@ import { MAX_SOURCES, RISKS, type ChatEvent, type RiskClass, type SourceRef, typ
 
 const OUTCOMES: ReadonlyArray<ToolOutcome> = ['ok', 'denied', 'error', 'pending_approval'];
 const str = (v: unknown, max = 500): v is string => typeof v === 'string' && v.length > 0 && v.length <= max;
+// A confirm target is read by a person before they allow a write: not blank, no control characters, no invisible format
+// or line/paragraph separator characters (zero-width space, joiner and non-joiner, word joiner, BOM, soft hyphen, U+2028,
+// U+2029), and no bidi override or isolate. Only LRM and RLM stay allowed because real Arabic data contains them.
+const INVISIBLE = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu;
+const target = (v: unknown): v is string => str(v, 200) && v.trim() !== '' && !v.replace(/[\u200e\u200f]/g, '').match(INVISIBLE);
 const risk = (v: unknown): v is RiskClass => (RISKS as ReadonlyArray<unknown>).includes(v);
 // Source records: an entity id (Blueprint style) and a record id (document numbers such as SO-00001). Nothing else passes.
 const ENTITY = /^[a-z][a-z0-9_]{0,47}$/;
@@ -59,9 +64,18 @@ export function parseChatEvent(raw: unknown): ChatEvent | null {
         if (o.field !== undefined && !(typeof o.field === 'string' && ENTITY.test(o.field))) return null;
         changes.push(o.field ? { field: o.field as string, ...line } : line);
       }
+      if (e.target !== undefined && !target(e.target)) return null;
       const rec = recordOf(e.record);
       if (rec === null) return null;
-      return { type: 'confirm_required', confirmId: e.confirmId, tool: e.tool, risk: e.risk, changes, ...(rec ? { record: rec } : {}) };
+      return {
+        type: 'confirm_required',
+        confirmId: e.confirmId,
+        tool: e.tool,
+        risk: e.risk,
+        ...(e.target !== undefined ? { target: (e.target as string).trim() } : {}),
+        changes,
+        ...(rec ? { record: rec } : {}),
+      };
     }
     case 'approval_pending': {
       const rec = recordOf(e.record);

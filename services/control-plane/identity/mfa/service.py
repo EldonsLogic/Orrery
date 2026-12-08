@@ -7,8 +7,9 @@ mfa=true and auth_time=now through the existing IdentityService. Rules:
   wrong TOTP, wrong recovery code), and the factor work (TOTP over every slot,
   PBKDF2 over a fixed number of recovery slots) runs whether or not the
   password was right, so neither the answer nor its timing confirms a password.
-  Membership state (IDN-009/010/011) is revealed only after password and
-  factor both match, and before the factor is consumed.
+  Membership state and token-issue policy (IDN-009/010/011/012/013) are
+  revealed only after password and factor both match, and checked before the
+  factor is consumed or any counter is cleared.
 - Throttling (SEC-026, ADR-0047 N1, N3, N4, F5): a gateway-supplied source
   is required (none means refuse, no shared counter) and so is the
   SourceThrottle. Password guesses count per (subject, source), locking only
@@ -30,7 +31,7 @@ mfa=true and auth_time=now through the existing IdentityService. Rules:
   own escalating key, which sign-in never reads. A wrong password makes the
   same store write on a padding key, and a locked account answers IDN-060
   whether or not the password was right (N3: the lock is checked after the
-  password, not before as N3 words it, so the work is equal either way).
+  password, so the work is equal either way).
 - First customer factor (H1): needs proof of the password now, either a
   session whose auth_time is within STEP_UP_MAX_AGE (refresh keeps the old
   auth_time, so a refreshed or stale session fails) or the password re-entered
@@ -42,7 +43,8 @@ mfa=true and auth_time=now through the existing IdentityService. Rules:
   active factors. The last factor is removed only by an atomic store write
   that refuses when policy in any of the person's tenants demands MFA.
 - Every store, sealing or provider failure denies (IDN-064) and is not counted
-  as a guess. Secrets are injected opaque values: a SecretBox (AEAD bound to
+  as a guess, except recording a proven source after a granted sign-in: that
+  failure is audited platform-only and only costs back-off later. Secrets are injected opaque values: a SecretBox (AEAD bound to
   realm, subject and factor) seals TOTP keys; a PasswordVerifier,
   BootstrapAuthority and SourceThrottle come from the identity provider and
   gateway. Nothing secret is audited or put in an error."""
@@ -51,6 +53,7 @@ import secrets
 from dataclasses import dataclass, field, replace
 from typing import Callable, Optional
 
+from ..audit import DENY
 from ..errors import IdentityError
 from ..models import Realm, TokenPair
 from ..policy import mfa_required, resolve_roles
@@ -96,7 +99,11 @@ class EnrolmentStart:
 
 
 def _ok_text(v) -> bool:
-    return isinstance(v, str) and 0 < len(v) <= MAX_ID
+    """A bounded id exactly as the gateway or store gives it. A blank, padded or
+    control-character value is refused: it would start a new throttle key for
+    the same subject or source (keys are byte-exact; canonical ids only)."""
+    return (isinstance(v, str) and 0 < len(v) <= MAX_ID and v == v.strip()
+            and v.isprintable())
 
 
 def _is_int(v) -> bool:
@@ -119,6 +126,7 @@ class MfaService:
                 c.backoff_free, c.backoff_base, c.backoff_cap, c.proven_source_ttl) <= 0
                 or c.max_lockout < c.lockout or c.backoff_cap < c.backoff_base
                 or c.attempt_retention < c.max_lockout + c.attempt_window
+                or c.attempt_retention < c.backoff_cap + c.attempt_window
                 or sources is None):
             raise IdentityError("IDN-051")
         self.idn, self.factors, self.box, self.passwords = idn, factors, box, passwords
@@ -140,8 +148,14 @@ class MfaService:
         return f"{realm.value}:{subject_id}"
 
     @staticmethod
-    def _source_key(realm: Realm, subject_id: str, source: str) -> str:
-        return f"pw:{realm.value}:{subject_id}:{source}"
+    def _pair(realm: Realm, subject_id: str, source: str) -> str:
+        """(subject, source) with the subject length-prefixed, so a ':' in
+        either part cannot make two pairs share a key."""
+        return f"{realm.value}:{len(subject_id)}:{subject_id}:{source}"
+
+    @classmethod
+    def _source_key(cls, realm: Realm, subject_id: str, source: str) -> str:
+        return "pw:" + cls._pair(realm, subject_id, source)
 
     @staticmethod
     def _pad_key(realm: Realm, subject_id: str) -> str:
@@ -155,9 +169,9 @@ class MfaService:
     def _lane_key(realm: Realm, subject_id: str) -> str:
         return f"lane:{realm.value}:{subject_id}"
 
-    @staticmethod
-    def _proof_key(realm: Realm, subject_id: str, source: str) -> str:
-        return f"ok:{realm.value}:{subject_id}:{source}"
+    @classmethod
+    def _proof_key(cls, realm: Realm, subject_id: str, source: str) -> str:
+        return "ok:" + cls._pair(realm, subject_id, source)
 
     @staticmethod
     def _stepup_key(realm: Realm, subject_id: str) -> str:
@@ -243,8 +257,8 @@ class MfaService:
         self._throttle(source)
         now, c = self.idn.now(), self.cfg
         counted, lane = [], False
-        if not self._io(self.factors.source_proven, self._proof_key(realm, subject_id, source),
-                        now, c.proven_source_ttl):
+        if self._io(self.factors.source_proven, self._proof_key(realm, subject_id, source),
+                    now, c.proven_source_ttl) is not True:
             key = self._backoff_key(realm, subject_id)
             a = self._io(self.factors.begin_backoff, key, now, c.backoff_free, c.backoff_base,
                          c.backoff_cap, c.attempt_retention)
@@ -360,14 +374,18 @@ class MfaService:
                 raise IdentityError("IDN-060")
         return "recovery"
 
-    def _precheck(self, realm: Realm, subject_id: str, tenant_id) -> None:
-        """Membership and identity state, checked before a factor is consumed."""
+    def _precheck(self, realm: Realm, subject_id: str, tenant_id, mfa: bool) -> None:
+        """Membership, identity and token-issue policy (IDN-009/010/011/012/013),
+        the checks token issue makes, run before a factor is consumed or any
+        counter is cleared: a sign-in that will be denied resets nothing."""
         if realm is Realm.CUSTOMER:
-            self._io(self.idn.active_membership, subject_id, tenant_id)
+            self._io(self.idn._entry_check, subject_id, tenant_id, mfa)
             return
         staff = self._io(self.idn.repo.get_staff, subject_id)
         if staff is None or not staff.active:
             raise IdentityError("IDN-010")
+        if not (mfa and staff.mfa_enrolled):
+            raise IdentityError("IDN-013")
 
     # -- sign-in ----------------------------------------------------------
     def sign_in(self, realm: Realm, subject_id, password, code=None, *, tenant_id=None,
@@ -396,23 +414,33 @@ class MfaService:
                 raise IdentityError("IDN-061")  # code lane: one answer for every failure
             if not allowed:
                 raise IdentityError("IDN-060")  # wrong password, or account locked (N3)
-            if active:
-                if match is None:
-                    raise IdentityError("IDN-060")
-                self._precheck(realm, subject_id, tenant_id)
-                self._consume(realm, subject_id, match)
-            elif code is not None:
+            if (active and match is None) or (not active and code is not None):
                 raise IdentityError("IDN-060")
-            self._clear(realm, subject_id)
+            self._precheck(realm, subject_id, tenant_id, mfa=bool(active))
+            if active:
+                self._consume(realm, subject_id, match)
+            self._clear(realm, subject_id)  # a clear that fails denies: no token
             for k in counted:
                 self._clear_key(k)
             pair = self._issue(realm, subject_id, tenant_id, mfa=bool(active))
-            try:  # proven only after a completed sign-in; a failure here only costs back-off
-                self.factors.remember_source(self._proof_key(realm, subject_id, source),
-                                             self.idn.now())
+            self._remember(realm, subject_id, source)
+            return pair
+
+    def _remember(self, realm: Realm, subject_id: str, source: str) -> None:
+        """Prove the source after a completed sign-in. The one store write that
+        does not deny on failure (IDN-064 would only refuse a sign-in already
+        granted); it costs the owner back-off next time, never a bypass. The
+        failure is audited platform-only (no tenant, no source)."""
+        try:
+            self.factors.remember_source(self._proof_key(realm, subject_id, source),
+                                         self.idn.now())
+        except Exception:
+            try:
+                self.idn.audit.record(at=self.idn.now(), action="mfa.remember_source",
+                                      decision=DENY, code="IDN-064", realm=realm.value,
+                                      subject=subject_id, tenant=None)
             except Exception:
                 pass
-            return pair
 
     def _issue(self, realm, subject_id, tenant_id, mfa: bool) -> TokenPair:
         now = self.idn.now()

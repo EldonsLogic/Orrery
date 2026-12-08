@@ -42,7 +42,8 @@ One JSON object per line in `evals/sets/<set>/*.jsonl`, enforced by [schema/eval
 - normalized: numbers compared numerically after mapping Arabic-Indic and Eastern Arabic digits and the separators for decimal and thousands; dates and currency exact; hijri dict exact.
 - answer: substring checks after matching-only normalisation (tatweel and diacritics stripped; alef forms, ya/alef maqsura and ta marbuta/ha unified).
 - clarify and refusal: response type only.
-A record passes only when its type check and its `normalized` check (if any) both pass.
+- strict echo (opt-in per set): when `sets/<set>/scoring.json` has `{"strict_echo": true}`, answer records must also contain each `must_include` value byte for byte (no folding of digit shape, separators or case). Unknown keys in that file are an error.
+A record passes only when its type check, its `normalized` check (if any) and, when the set opts in, its strict echo check all pass.
 
 ### Report and gate
 `run` prints (or writes with `--out`) a JSON summary: totals, pass rate, per category, per dialect, failures with reasons. If `evals/sets/<set>/thresholds.json` exists (`{"min_pass_rate": 0.0}`) the command exits 1 when the pass rate is below it; no file means no gate. Exit 2 means a bad set or adapter name.

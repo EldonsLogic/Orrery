@@ -8,10 +8,10 @@ from collections import Counter
 
 import pytest
 
-from evals.harness.adapters import Response
+from evals.harness.adapters import ADAPTERS, Response
 from evals.harness.records import load_set
-from evals.harness.runner import gate, load_threshold, run_set
-from evals.harness.scorers import score_record
+from evals.harness.runner import gate, load_scoring, load_threshold, run_set
+from evals.harness.scorers import score_record, score_strict_echo
 
 SET = "arabic_bidi"
 RECORDS, ERRORS = load_set(SET)
@@ -36,8 +36,21 @@ def shape_of(text):
 
 
 def strict_echo(rec, text):
-    """True when every must_include value appears in `text` byte for byte (digit shape and order intact)."""
-    return all(v in text for v in rec["expected"].get("must_include", []))
+    """True when every must_include value appears in `text` byte for byte (the runner's strict_echo scorer)."""
+    return score_strict_echo(rec["expected"], Response(kind="answer", text=text))[0]
+
+
+FLIP = str.maketrans("0123456789٠١٢٣٤٥٦٧٨٩", "٠١٢٣٤٥٦٧٨٩0123456789")
+
+
+class ShapeSwapAdapter:
+    """Negative control: the oracle reply with every digit's shape flipped (value and order intact)."""
+    name = "shape_swap"
+
+    def respond(self, record):
+        resp = ADAPTERS["echo_expected"].respond(record)
+        resp.text = resp.text.translate(FLIP)
+        return resp
 
 
 def test_set_loads_clean():
@@ -83,8 +96,9 @@ def test_must_include_values_are_not_empty_and_free_of_bidi_controls():
             assert v and not any(c in BIDI for c in v), r["id"]
 
 
-def test_must_include_digit_shape_follows_the_input_value():
-    """The value the assistant must echo keeps the shape the user typed (the scorer cannot check this)."""
+def test_must_include_values_appear_in_input():
+    """Every value the assistant must echo is a substring of the input (fixture check only; reply digit shape
+    is enforced by the runner's strict_echo scoring, see the shape-swap tests below)."""
     for r in RECORDS:
         if r["expected"]["type"] != "answer":
             continue
@@ -143,9 +157,9 @@ def test_wrong_order_echo_fails_scorer():
     assert checked >= 30
 
 
-def test_strict_echo_catches_shape_swap_that_the_scorer_forgives():
-    """Documents the harness limit: answer scoring folds Arabic-Indic digits, so a swapped shape passes the
-    scorer. strict_echo is the byte-for-byte check a real adapter report must also satisfy."""
+def test_strict_echo_catches_shape_swap_that_the_folding_scorer_forgives():
+    """The folding answer scorer alone accepts a swapped digit shape; with strict_echo on (as the runner
+    applies it for this set) the same reply fails."""
     swapped = 0
     for r in RECORDS:
         if r["expected"]["type"] != "answer":
@@ -153,13 +167,51 @@ def test_strict_echo_catches_shape_swap_that_the_scorer_forgives():
         vals = r["expected"]["must_include"]
         if not any(set(v) & (AR_INDIC | set("0123456789")) for v in vals):
             continue
-        flip = str.maketrans("0123456789٠١٢٣٤٥٦٧٨٩", "٠١٢٣٤٥٦٧٨٩0123456789")
-        text = " ".join(v.translate(flip) for v in vals)
-        assert score_record(r, Response(kind="answer", text=text, normalized=r["expected"].get("normalized", {})))[0], r["id"]
+        text = " ".join(v.translate(FLIP) for v in vals)
+        resp = Response(kind="answer", text=text, normalized=r["expected"].get("normalized", {}))
+        assert score_record(r, resp)[0], r["id"]
+        ok, reasons = score_record(r, resp, strict_echo=True)
+        assert not ok and any(x.startswith("strict_echo missing") for x in reasons), r["id"]
         assert not strict_echo(r, text), r["id"]
         assert strict_echo(r, " ".join(vals))
         swapped += 1
     assert swapped >= 30
+
+
+def test_set_opts_into_strict_echo_scoring():
+    assert load_scoring(SET)["strict_echo"] is True
+    assert run_set(SET, "echo_expected")["strict_echo"] is True
+
+
+def test_runner_fails_a_shape_swap_adapter(monkeypatch):
+    """Negative control: the normal runner now rejects a digit-shape swap on every answer case that has digits,
+    and the gate fails it at the oracle's pass rate."""
+    monkeypatch.setitem(ADAPTERS, "shape_swap", ShapeSwapAdapter())
+    rep = run_set(SET, "shape_swap")
+    failed = {f["id"] for f in rep["failures"]}
+    digit_answers = {r["id"] for r in RECORDS if r["expected"]["type"] == "answer"
+                     and any(set(v) & (AR_INDIC | set("0123456789")) for v in r["expected"]["must_include"])}
+    assert len(digit_answers) >= 30 and digit_answers <= failed
+    assert all(any(x.startswith("strict_echo missing") for x in f["reasons"]) for f in rep["failures"])
+    assert not gate(rep, 1.0)
+
+
+def test_runner_without_strict_echo_would_accept_the_shape_swap(monkeypatch, tmp_path):
+    """Control for the control: the same set with scoring.json removed lets the swap through, so the failures
+    above come from strict_echo and not from the folding scorer."""
+    import shutil
+    src = Path(__file__).resolve().parents[1] / "sets" / SET
+    shutil.copytree(src, tmp_path / SET, ignore=shutil.ignore_patterns("scoring.json"))
+    monkeypatch.setitem(ADAPTERS, "shape_swap", ShapeSwapAdapter())
+    rep = run_set(SET, "shape_swap", sets_dir=str(tmp_path))
+    assert rep["strict_echo"] is False and rep["pass_rate"] == 1.0
+
+
+def test_unknown_scoring_option_is_rejected(tmp_path):
+    (tmp_path / "x").mkdir()
+    (tmp_path / "x" / "scoring.json").write_text('{"strict_echoo": true}', encoding="utf-8")
+    with pytest.raises(ValueError):
+        load_scoring("x", sets_dir=str(tmp_path))
 
 
 def _mod97(iban):
@@ -189,17 +241,20 @@ def test_phone_numbers_use_dummy_pattern():
             assert re.search(r"0000?\d{3}$|000\d$", digits), r["id"]
 
 
-def test_scorer_also_forgives_case_and_separator_style():
-    """Harness limit beyond digits: letter case and the separator glyphs are folded, so only a byte-for-byte
-    check (strict_echo, run by hand on a real adapter's report) can enforce them."""
+def test_folding_scorer_forgives_case_and_separator_style_but_strict_echo_does_not():
+    """Beyond digits the folding scorer also ignores letter case and separator glyphs; the strict_echo scoring
+    the runner applies to this set rejects both."""
     name = BY_ID["arabic-bidi-001"]
     low = " ".join(v.lower() for v in name["expected"]["must_include"])
     assert score_record(name, Response(kind="answer", text=low))[0]
+    assert not score_record(name, Response(kind="answer", text=low), strict_echo=True)[0]
     assert not strict_echo(name, low)
     amt = BY_ID["arabic-bidi-045"]
     swapped = "2,500.5"
     assert amt["expected"]["must_include"] == ["2٬500٫5"]
-    assert score_record(amt, Response(kind="answer", text=swapped, normalized=amt["expected"]["normalized"]))[0]
+    resp = Response(kind="answer", text=swapped, normalized=amt["expected"]["normalized"])
+    assert score_record(amt, resp)[0]
+    assert not score_record(amt, resp, strict_echo=True)[0]
     assert not strict_echo(amt, swapped)
 
 

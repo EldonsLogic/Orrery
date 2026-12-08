@@ -61,6 +61,14 @@ def score_answer(expected: dict, resp: Response):
     return not reasons, reasons
 
 
+def score_strict_echo(expected: dict, resp: Response):
+    """Byte-for-byte must_include check with no folding: digit shape, separator glyphs and letter case must
+    match the value as typed. Added on top of score_answer when a set opts in (sets/<name>/scoring.json)."""
+    text = resp.text or ""
+    reasons = [f"strict_echo missing: {s!r}" for s in expected.get("must_include", []) if s not in text]
+    return not reasons, reasons
+
+
 def score_type_only(expected: dict, resp: Response):
     ok = resp.kind == expected["type"]
     return ok, [] if ok else [f"type: want {expected['type']!r}, got {resp.kind!r}"]
@@ -70,10 +78,14 @@ _BY_TYPE = {"intent": score_intent, "tool_call": score_tool_call, "answer": scor
             "clarify": score_type_only, "refusal": score_type_only}
 
 
-def score_record(record: dict, resp: Response):
-    """A record passes only if its type scorer and (when present) the normalized scorer pass."""
+def score_record(record: dict, resp: Response, strict_echo: bool = False):
+    """A record passes only if its type scorer, (when present) the normalized scorer and, for answer records
+    when strict_echo is on, the byte-for-byte echo check all pass."""
     exp = record["expected"]
     ok, reasons = _BY_TYPE[exp["type"]](exp, resp)
+    if strict_echo and exp["type"] == "answer":
+        ok3, r3 = score_strict_echo(exp, resp)
+        ok, reasons = ok and ok3, reasons + r3
     if exp.get("normalized"):
         ok2, r2 = score_normalized(exp, resp)
         ok, reasons = ok and ok2, reasons + r2

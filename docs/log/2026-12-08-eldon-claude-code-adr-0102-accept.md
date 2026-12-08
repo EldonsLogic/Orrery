@@ -16,6 +16,9 @@ Moved ADR-0102 to Accepted (on merge), folding in the five changes both founders
 ## Decisions
 - ADR-0102 accepted with changes; Eldon agreed 2026-12-08 in chat with his coordinator; the partner's approving review on this PR completes it.
 
+## Advisor
+- One advisor call before done (Claude Fable, per advisorModel). Under the model rule Fable is an author of this PR, so its reviewer must be neither Opus nor Fable (for example the partner's Haiku or Sonnet setup).
+
 ## Tokens or cost
 Unknown.
 

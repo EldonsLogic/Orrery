@@ -6,9 +6,12 @@ money, tax, compliance or agent authority, so enabling one is a two-person chang
 a proposer and a different approver, each holding the configured staff role and
 each spending their own fresh MFA step-up (one step-up pays for one change). The
 approval is bound to the exact change (flag, new value, scope, expiry), is single
-use, and expires. The same two-person flow releases the platform-wide kill switch.
-Switching OFF, engaging a kill and releasing a flag or tenant kill (step-up, one
-person) need no second human. Every change is a sealed, append-only audit record.
+use, and expires. The same two-person flow releases the platform-wide kill switch,
+a tenant kill, and a flag kill on a `money` flag (GOV-089, ADR-0076 item 12): one
+operator alone can never resume charges. Switching OFF, engaging any kill and
+releasing a kill on a non-money flag (step-up, one person; role too for a
+restricted flag) need no second human. Every change is a sealed, append-only audit
+record; every refusal is noted as a denial.
 
 Honest limit (Q-450, Q-431): claims carry no human-versus-agent flag. "Never an
 agent" rests on (1) realm separation (an agent has no staff-realm session), (2) the
@@ -35,6 +38,8 @@ def _looks_like_agent(subject) -> bool:
     s = unicodedata.normalize("NFKC", str(subject)).casefold()
     return _AGENT_TOKEN.search(s) is not None
 _BAD_CATEGORIES = {"Cc", "Cf", "Cs", "Co", "Cn", "Zl", "Zp"}
+# two-person kill releases: proposal kind -> kill level
+_KILL_RELEASE_KINDS = {"release_kill_flag": "flag", "release_kill_tenant": "tenant"}
 
 
 def _clean_reason(reason) -> str:
@@ -54,6 +59,9 @@ class FlagAdmin:
         self.restricted_role, self.staff_roles = restricted_role, staff_roles
         # optional allow-pattern for staff ids, from the identity port (compiled regex)
         self.staff_id_pattern = staff_id_pattern
+        for name in ("put_proposal", "take_proposal", "discard_proposal"):
+            if not callable(getattr(store, name, None)):
+                raise FlagError("FLG-050")  # fail closed: a proposal could stay live
         store.pin_categories({d.key: d.category for d in registry})
 
     def _now(self) -> int:
@@ -106,11 +114,12 @@ class FlagAdmin:
             self._deny(claims, action, "FLG-013")
             raise FlagError("FLG-013")
 
-    def _deny(self, claims, action, code):
+    def _deny(self, claims, action, code, **target):
+        """`target` (level, flag_key, tenant_id) says what was refused."""
         try:
             subject = getattr(claims, "subject", None)
             self.store.note_denial({"at": self._now(), "action": action, "code": code,
-                                    "subject": subject if valid_id(subject) else None})
+                                    "subject": subject if valid_id(subject) else None, **target})
         except Exception:
             pass
 
@@ -118,6 +127,17 @@ class FlagAdmin:
         """Restricted by the definition or by the sealed pinned category."""
         from .model import RESTRICTED_CATEGORIES
         return d.restricted or self.store.pinned_category(d.key) in RESTRICTED_CATEGORIES
+
+    def _money(self, key) -> bool:
+        """A `money` flag by the definition or by the sealed pinned category
+        (either one is enough: fail closed). The store refuses any re-pin away
+        from `money`, so a code change cannot take a flag out of money."""
+        d = self.registry.get(key)
+        return (d is not None and d.category == "money") or self.store.pinned_category(key) == "money"
+
+    def _two_person_release(self, level, key) -> bool:
+        """Releases that resume money or a whole tenant need two people."""
+        return level in ("platform", "tenant") or (level == "flag" and self._money(key))
 
     def _def(self, key):
         d = self.registry.get(key)
@@ -134,6 +154,12 @@ class FlagAdmin:
             if not k.platform:
                 return None
             return ("kill.release.platform", True, False, None, dataclasses.replace(k, platform=False), True)
+        if kind in _KILL_RELEASE_KINDS:
+            level = _KILL_RELEASE_KINDS[kind]
+            new, old = self._kill_change(self.store.kill_state(), level, key, tenant_id, False)
+            if not old:
+                return None
+            return (f"kill.release.{level}", True, False, None, new, True)
         s = self.store.get_flag(key)
         if kind == "global":
             if value is s.global_value:
@@ -160,6 +186,14 @@ class FlagAdmin:
         if kind == "release_platform_kill":
             if key is not None or tenant_id is not None or user_id is not None or value is not True:
                 raise FlagError("FLG-003")
+            return None
+        if kind in _KILL_RELEASE_KINDS:
+            level = _KILL_RELEASE_KINDS[kind]
+            if user_id is not None or value is not True:
+                raise FlagError("FLG-003")
+            self._kill_args(level, key, tenant_id)
+            if not self._two_person_release(level, key):
+                raise FlagError("FLG-003")  # a non-money flag kill: use release_kill
             return None
         d = self._def(key)
         if kind == "global":
@@ -218,7 +252,8 @@ class FlagAdmin:
         staff = self._staff(claims, action)
         reason = _clean_reason(reason)
         plan = self._plan(kind, key, tenant_id, user_id, value)
-        if plan is None or not (kind == "release_platform_kill" or (plan[5] and self._restricted(d))):
+        two_person_release = kind == "release_platform_kill" or kind in _KILL_RELEASE_KINDS
+        if plan is None or not (two_person_release or (plan[5] and self._restricted(d))):
             raise FlagError("FLG-003")  # nothing to approve: use the direct call
         self._require_role(staff, action)
         self._spend_step_up(staff, action)
@@ -226,13 +261,35 @@ class FlagAdmin:
         p = Proposal(secrets.token_urlsafe(16), kind, key, tenant_id, user_id, value, reason,
                      staff.subject, now + PROPOSAL_TTL, self._state_of(kind, key))
         self.store.put_proposal(p, now)
+        if two_person_release:  # a sealed trace even if it later expires or is voided
+            try:
+                self._event("kill.release.proposed", staff.subject, reason, key, tenant_id)
+            except Exception as exc:
+                # unrecorded: withdraw it without needing the store (it may be the
+                # reason the record failed), and keep the cause in the denial log
+                self.store.discard_proposal(p.proposal_id)
+                self._deny(staff, action, "FLG-050", error=type(exc).__name__)
+                raise FlagError("FLG-050") from None
+            except BaseException:
+                # an interrupt or shutdown in the record write: the proposal id is never returned, so
+                # withdraw it rather than let it hold a release slot, then let the interrupt through
+                self.store.discard_proposal(p.proposal_id)
+                raise
         return p
+
+    def _event(self, action, staff_id, reason, key, tenant, once_key=None):
+        """Sealed record of something that changed no state (store.record_event)."""
+        return self.store.record_event(dict(at=self._now(), staff_id=staff_id, action=action,
+                                            flag_key=key, tenant_id=tenant, user_id=None,
+                                            old=True, new=True, reason=reason), once_key)
 
     def _state_of(self, kind, key):
         """What a proposal is bound to: the flag's rules and the kill epoch (every
         kill engage or release bumps it), so it cannot outlive the incident."""
         epoch = self.store.kill_state().epoch
-        return (None if kind == "release_platform_kill" else self.store.get_flag(key), epoch)
+        if kind == "release_platform_kill" or kind in _KILL_RELEASE_KINDS:
+            return (None, epoch)
+        return (self.store.get_flag(key), epoch)
 
     def approve(self, claims, proposal_id):
         """Step 2 (a different staff human, role, own step-up, consumed). Applies
@@ -246,10 +303,10 @@ class FlagAdmin:
             raise FlagError("FLG-015")
         self._spend_step_up(staff, action)
         self._validate(p.kind, p.flag_key, p.tenant_id, p.user_id, p.value)
+        version = self.store.version()  # before the bound check: a change in between fails the commit
         if p.bound != self._state_of(p.kind, p.flag_key):
             self._deny(claims, action, "FLG-015")
             raise FlagError("FLG-015")  # the world changed since it was proposed
-        version = self.store.version()
         plan = self._plan(p.kind, p.flag_key, p.tenant_id, p.user_id, p.value)
         if plan is None:
             return None
@@ -270,13 +327,29 @@ class FlagAdmin:
         return self._commit(version, plan, staff.subject, reason, key, tenant_id, None)
 
     def release_kill(self, claims, level, reason, *, key=None, tenant_id=None):
-        """Release of a flag or tenant kill: staff human, fresh consumed step-up.
-        The platform-wide switch is released only through propose/approve."""
+        """Release of a kill on a non-money flag: staff human, fresh consumed
+        step-up (and the role for a restricted flag). The platform-wide switch, a
+        tenant kill and a kill on a `money` flag are released only through
+        propose/approve (kinds release_platform_kill, release_kill_tenant,
+        release_kill_flag); a single operator is refused here and the refusal is
+        noted, whatever their role and even if nothing is engaged (sealed in the
+        audit chain when the target kill is engaged)."""
         self._kill_args(level, key, tenant_id)
+        target = {"level": level, "flag_key": key, "tenant_id": tenant_id}
         if level == "platform":
-            self._deny(claims, "kill.release", "FLG-014")
+            self._deny(claims, "kill.release", "FLG-014", **target)
             raise FlagError("FLG-014")
         staff = self._staff(claims, "kill.release")
+        if self._two_person_release(level, key):
+            self._deny(staff, "kill.release", "FLG-014", **target)
+            _, engaged = self._kill_change(self.store.kill_state(), level, key, tenant_id, False)
+            if engaged:  # sealed, never evicted; moves no version, so it voids no approval
+                # one sealed record per staff id, target and kill epoch; the rest go
+                # to the denial log only (a loop cannot grow the chain)
+                epoch = self.store.kill_state().epoch
+                self._event("kill.release.refused", staff.subject, "single operator (FLG-014)",
+                            key, tenant_id, once_key=(staff.subject, level, key, tenant_id, epoch))
+            raise FlagError("FLG-014")
         if level == "flag" and self._restricted(self.registry.get(key)):
             self._require_role(staff, "kill.release")
         reason = _clean_reason(reason)

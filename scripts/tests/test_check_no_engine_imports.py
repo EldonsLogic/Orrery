@@ -821,6 +821,42 @@ class NoEngineImportsTests(unittest.TestCase):
             self.flagged(f"import importlib\nclass C: pass\nc = C()\nc.load = {api}\nh = {read}\nh('frappe')\n",
                          line=6)
 
+    def test_module_and_api_binding_is_a_conflict(self):
+        # Sam fix-check of #523 at ca19f698 (items 7 and 14, still partly fixed): a name bound to a module in one place
+        # and to a callable API in another is conflicted, and so is every alias copy of it; no marker exempts it
+        mark = "  # engine-import-check: repo-owned-loader fixed path\n"
+        o = self.OWNED
+        self.dynamic("import importlib as f\nf = eval\nf(n)" + mark, line=3, rel=o)
+        self.dynamic("from importlib import util as f\nf = eval\nf(n)" + mark, line=3, rel=o)
+        self.dynamic("import importlib as f\nf = eval\ng = f\ng(n)" + mark, line=4, rel=o)
+        self.dynamic("import importlib\ng = f\nf = importlib\nf = eval\nh = g\nh(n)" + mark, line=6, rel=o)
+        self.dynamic("import importlib\nclass C: pass\nc = C()\nc.f = importlib\nc.f = eval\nc.f(n)" + mark,
+                     line=6, rel=o)
+        self.dynamic("import importlib\nimport importlib.util\nclass C: pass\nc = C()\nc.f = importlib\n"
+                     "c.f = importlib.util.spec_from_file_location\nc.f(n, p)" + mark, line=7, rel=o)
+        # a validated-loader call through a name that is also a module is never exempt, guard or not
+        v = "  # engine-import-check: validated-loader reviewed fixed reason\n"
+        self.dynamic("import importlib\nimport importlib as im\nim = importlib.import_module\ndef load(spec):\n"
+                     "    module, name = refuse_engine_module(spec)\n    return im(module)" + v, line=6,
+                     rel=self.VALIDATED)
+        # one kind of binding per name stays clean
+        self.clean("f = eval\ng = f\ng(n)" + mark, rel=o)
+        self.clean("import importlib as m\nm2 = m\n")
+
+    def test_alias_pass_limit_fails_the_file(self):
+        # Sam fix-check of #523 at ca19f698 (new Medium): a file whose alias pass does not settle within MAX_PASSES
+        # is refused as a whole, even when the call it hides takes an inert name
+        n = 260  # more aliases than MAX_PASSES (200); written backwards, so each pass resolves one more
+        chain = "import importlib\n" + "".join(f"a{i} = a{i - 1}\n" for i in range(n, 0, -1))
+        src = chain + "a0 = importlib.import_module\na%d('json')\n" % n
+        code, out = run_check({"m.py": src})
+        self.assertEqual(code, 1, out)
+        self.assertIn("m.py:1: alias resolution did not settle", out)
+        # a long chain that settles inside the limit is still judged call by call
+        short = "import importlib\n" + "".join(f"a{i} = a{i - 1}\n" for i in range(50, 0, -1))
+        self.clean(short + "a0 = importlib.import_module\na50('json')\n")
+        self.flagged(short + "a0 = importlib.import_module\na50('frappe')\n", line=53)
+
     def test_real_repo_passes(self):
         r = subprocess.run([sys.executable, str(SCRIPT)], capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stdout)

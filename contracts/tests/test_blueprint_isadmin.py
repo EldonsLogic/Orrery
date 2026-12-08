@@ -37,19 +37,19 @@ def test_still_a_plain_boolean_default_false():
 
 
 def test_version_bumped_and_in_sync():
-    assert SCHEMA["version"] == "0.8.0"
-    assert SCHEMA["$id"].endswith(":0.8.0")
+    assert SCHEMA["version"] == "0.10.0"
+    assert SCHEMA["$id"].endswith(":0.10.0")
     row = next(l for l in README.splitlines() if "blueprint.schema.json" in l and l.startswith("| 1 |"))
-    assert row.rstrip().endswith("| 0.8.0 |")
+    assert row.rstrip().endswith("| 0.10.0 |")
 
 
-ADR = C.parent / "docs" / "decisions" / "ADR-0095-blueprint-0-8-0-isadmin-covers-memory-admin.md"
+ADR = C.parent / "docs" / "decisions" / "ADR-0095-blueprint-0-10-0-isadmin-covers-memory-admin.md"
 
 
 def test_adr_records_the_change():
     text = ADR.read_text(encoding="utf-8")
     assert "BPL-081" in text and STALE not in text
-    assert re.search(r"0\.7\.0.*0\.8\.0", text, re.S) and "ADR-0091" in text and "Q-791" in text
+    assert re.search(r"0\.7\.0.*0\.10\.0", text, re.S) and "ADR-0091" in text and "Q-791" in text
 
 
 def test_adr_names_the_scope_guard_owner_wording_row_and_link():
@@ -69,7 +69,7 @@ def test_no_stale_row_id_in_this_change():
 
 
 def test_changelog_says_it_grants_a_power():
-    line = next(l for l in (C / "blueprint-modules.md").read_text(encoding="utf-8").splitlines() if "0.8.0 (BPL-081)" in l)
+    line = next(l for l in (C / "blueprint-modules.md").read_text(encoding="utf-8").splitlines() if "0.10.0 (BPL-081)" in l)
     assert "grants a power" in line and "additive" not in line
     assert "once the owner approves" in line
 
@@ -84,7 +84,7 @@ def test_schema_description_carries_the_approval_condition():
 def test_adr_fails_closed_on_missing_scope_and_needs_explicit_approval_for_new_blueprints():
     adr = ADR_TEXT.lower()
     assert "missing, unreadable or not exactly `company` gets no claim" in adr
-    assert "created after 0.8.0" in adr and "never defaulted, batched or inferred" in adr
+    assert "created after 0.10.0" in adr and "never defaulted, batched or inferred" in adr
 
 
 def test_opr_023_waits_for_the_scope_guard_once_both_rows_exist():
@@ -118,7 +118,7 @@ def _row(plan_id):
     return next(l for l in plan.splitlines() if l.startswith(f"| {plan_id} "))
 
 
-ADR_TEXT = (C.parent / "docs" / "decisions" / "ADR-0095-blueprint-0-8-0-isadmin-covers-memory-admin.md").read_text(encoding="utf-8")
+ADR_TEXT = (C.parent / "docs" / "decisions" / "ADR-0095-blueprint-0-10-0-isadmin-covers-memory-admin.md").read_text(encoding="utf-8")
 
 
 def test_old_admin_grants_need_a_recorded_owner_approval():
@@ -128,7 +128,7 @@ def test_old_admin_grants_need_a_recorded_owner_approval():
     assert "denied" in adr and "bpl-082" in adr and "old bare-admin screen does not count" in adr
     row = _row("OPR-030")
     assert "pending approval" in row and "bpl-082 wording" in row.lower()
-    assert "denied" in row and "pre-0.8.0" in row
+    assert "denied" in row and "pre-0.10.0" in row
 
 
 def test_adr_no_longer_says_old_admins_gain_the_power_without_consent():

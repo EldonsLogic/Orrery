@@ -2,7 +2,7 @@
 
 Status: draft
 Owner: eldon
-Version: 0.8.0
+Version: 0.10.0
 
 Part of contract 1 ([blueprint.schema.json](blueprint.schema.json), `$defs/modules`). How an engine-core module joins a tenant's Blueprint. Decision: [ADR-0079](../docs/decisions/ADR-0079-engine-core-modules-in-the-blueprint.md) (Proposed); scope: [ADR-0076](../docs/decisions/ADR-0076-phase-1-module-scope.md). Example: [examples/blueprint-modules-minimal.json](examples/blueprint-modules-minimal.json); negative cases: `examples/invalid/blueprint-modules-*-cases.json`, run by `tests/test_blueprint_modules.py`.
 
@@ -97,7 +97,7 @@ Defaults read from the doctype JSON at v15.124.5 (https://github.com/frappe/erpn
 Metrics: `manufacturing.work_orders_by_status`, `manufacturing.planned_vs_produced`, `manufacturing.job_card_hours`, `manufacturing.material_shortages`, `manufacturing.open_subcontracting`
 
 ## Changelog
-- 0.8.0 (BPL-081): role `isAdmin` description also covers tenant memory admin with company scope (ADR-0095); grants a power to existing company-scoped `isAdmin: true` roles once the owner approves it (ADR-0095), no shape change, modules unchanged
+- 0.10.0 (BPL-081): role `isAdmin` description also covers tenant memory admin with company scope (ADR-0095); grants a power to existing company-scoped `isAdmin: true` roles once the owner approves it (ADR-0095), no shape change, modules unchanged. Numbered after 0.9.0 (BPL-066, #412) and 0.8.0 (BPL-055, #398); whichever of these lands first keeps its number
 - 0.7.0 (BPL-054): `modules.manufacturing` with BOM, work order, job card, routing and subcontracting concepts, warehouses as inventory touch points (three distinct warehouses), and no costing or valuation settings; `engine-rigid-fields.json` goes from 0.1.0 to 0.2.0: it gains the manufacturing records and their rows (moved here from BPL-053 by the #396 line-by-line review) with their stock-shaping and warehouse fields (#397 review; BP-MOD-001); Stock Entry is component-only, and Blueprint roles may hold submit and cancel on the Subcontracting Receipt as the human floor while the component posts (#397 line-by-line item 6); engine settings listed with pinned defaults, and the contract test's module-setting term list gains `backflush`. Additive.
 - 0.6.0 (BPL-053): `modules.projects` with task statuses mapped to engine statuses, board, timeline, calendar and list views, and timesheets (`billable` needs `enabled` and `invoicingComponent`); engine rigid-zone field list `engine-rigid-fields.json` 0.1.0 (BP-MOD-001); field computation keys and expression defaults refused. Additive for 0.5.0 Blueprints, except a string field default starting with `eval:`, `=` or `:`, now refused.
 - 0.5.0 (BPL-052): optional `modules` with `crm` (an empty `modules` is refused); shared `moduleRoles` and `moduleOption`; `x-module-shared-concepts` for concepts another component may implement (#395 review). Additive: every 0.4.0 Blueprint stays valid; `meta.schemaVersion` stays `0.1.0` (Q-141).

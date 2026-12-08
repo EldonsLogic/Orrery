@@ -89,6 +89,8 @@ _BP_PROP_TO_FRAPPE = {
 # BPL-032: highest engine permission level (levels 1..9 carry field masks, ADR-0039 item 3).
 MAX_PERMLEVEL = 9
 _ZERO_RULE = {**dict.fromkeys(RULE_FLAGS, 0), "if_owner": 0}
+# The engine's table field types (frappe.model.table_fields, 15.126.0): a field of one of these embeds a child type.
+_TABLE_FIELDTYPES = frozenset({"Table", "Table MultiSelect"})
 
 ENGINE_ENV_VAR = "CHANGE_ENGINE_ENV"
 OFFLINE_SIMULATOR_ENVS = frozenset({"dev", "test"})
@@ -663,8 +665,13 @@ class FrappeRuntimeBackend:
                     fieldname = _sanitize_custom_fieldname(str(defn.get("id") or subject.get("id") or "field"))
                     if (defn.get("unique") or defn.get("indexed")) and not self._held_fields(f, doctype, [fieldname], set(), {}):
                         raise self._refuse("unique_or_index")  # before `_ensure_doctype_exists` writes; Q-603
+                    self._refuse_missing_link_targets(f, doctype, [defn], set())
+                    made_type = not (getattr(f.db, "table_exists", None) and f.db.table_exists(doctype))
                     self._ensure_doctype_exists(f, doctype, {})
-                    self._apply_or_restore_custom_field(f, dep, tenant_id, doctype, fieldname, defn)
+                    try:
+                        self._apply_or_restore_custom_field(f, dep, tenant_id, doctype, fieldname, defn)
+                    except FrappeBackendError as exc:
+                        raise (self._with_effects(exc) if made_type else exc) from None
 
                 elif kind in ("field.quarantine", "relation.quarantine"):
                     parents = subject.get("parents") or []
@@ -907,6 +914,8 @@ class FrappeRuntimeBackend:
                     raise self._refuse("unique_or_index")
                 self._project_new_type(f, doctype, made_types, made, [])
                 made[(doctype, fieldname)] = _NO_CONSTRAINT
+            link = {**defn, "type": "link"} if kind == "relation.add" else defn  # as execute reads a relation
+            self._refuse_missing_link_targets(f, doctype, [link], made_types)
 
     def _held_fields(self, f: Any, doctype: str, names: list[str], made_types: set[str], made: dict[tuple[str, str], Any]) -> list[Any]:
         """The fields of these names the type holds: on the engine now, or added by an earlier step of the plan."""
@@ -923,8 +932,9 @@ class FrappeRuntimeBackend:
         """Record the type `_ensure_doctype_exists` would create. It never carries a unique or index constraint (BPL-043)."""
         if doctype in made_types or self._doctype_exists(f, doctype):
             return
-        made_types.add(doctype)
         known = [fld for fld in fields if fld.get("type", "string") in BLUEPRINT_TO_FRAPPE_FIELDTYPE]
+        self._refuse_missing_link_targets(f, doctype, known, made_types)
+        made_types.add(doctype)
         for fld in known:
             made[(doctype, _sanitize_custom_fieldname(str(fld.get("id") or "field")))] = _NO_CONSTRAINT
         if not known:
@@ -946,6 +956,7 @@ class FrappeRuntimeBackend:
         if any(fld.get("type", "string") not in BLUEPRINT_TO_FRAPPE_FIELDTYPE for fld in fields):
             raise self._refuse("unsupported_value_type")
         added: dict[tuple[str, str], Any] = {}  # every field is judged against the state before this step, as execute does
+        new_fields: list[dict[str, Any]] = []
         for fld in fields:
             names = [_sanitize_custom_fieldname(str(fld.get("id") or "field")), str(fld.get("id"))]
             holders = self._held_fields(f, doctype, names, made_types, made)
@@ -956,6 +967,8 @@ class FrappeRuntimeBackend:
                 raise self._refuse("unique_or_index")
             else:
                 added[(doctype, names[0])] = _NO_CONSTRAINT
+                new_fields.append(fld)
+        self._refuse_missing_link_targets(f, doctype, new_fields, made_types)
         made.update(added)
 
     def _find_warehouse(
@@ -1055,15 +1068,27 @@ class FrappeRuntimeBackend:
                 # its constraint: refuse the entity before any write (Q-603).
                 raise self._refuse("unique_or_index")
             add.append((fieldname, fld))
+        self._refuse_missing_link_targets(f, doctype, [fld for _, fld in add], set())
         # Intent first, so a rollback finds every field this step may have created; a row becomes "created" only once this
         # call has created the field itself, and one whose field appeared without us is dropped, never adopted.
         if add or present:
             self._record_entity_fields(f, doctype, [name for name, _ in add], present)
-        for fieldname, fld in add:
-            if self._apply_or_restore_custom_field(f, dep, tenant_id, doctype, fieldname, fld):
-                self._confirm_entity_field(f, doctype, fieldname)
-        for fieldname, fld in restore:
-            self._apply_or_restore_custom_field(f, dep, tenant_id, doctype, fieldname, fld)
+        wrote = False
+        try:
+            for fieldname, fld in add:
+                if self._apply_or_restore_custom_field(f, dep, tenant_id, doctype, fieldname, fld):
+                    self._confirm_entity_field(f, doctype, fieldname)
+                wrote = True
+            for fieldname, fld in restore:
+                self._apply_or_restore_custom_field(f, dep, tenant_id, doctype, fieldname, fld)
+                wrote = True
+        except FrappeBackendError as exc:
+            # BPL-033: a clean refusal is side-effect free for the whole step only while no field of it was written; then
+            # the pending intent rows this call recorded are dropped, so the step leaves nothing behind.
+            if wrote or not exc.side_effect_free:
+                raise self._with_effects(exc) from None
+            self._drop_pending_entity_fields(f, doctype, [name for name, _ in add])
+            raise
 
     @staticmethod
     def _has_constraint(field: Any, prop_ptr: str) -> bool:
@@ -1118,6 +1143,38 @@ class FrappeRuntimeBackend:
         if hasattr(f.db, "commit"):
             f.db.commit()
 
+    def _drop_pending_entity_fields(self, f: Any, doctype: str, fieldnames: list[str]) -> None:
+        """Remove the pending intent rows of fields this call did not create (a failed delete raises, never clean)."""
+        if not fieldnames or not f.db.table_exists(self._ENTITY_FIELD_TABLE):
+            return
+        for fieldname in fieldnames:
+            f.db.sql(
+                f"DELETE FROM `tab{self._ENTITY_FIELD_TABLE}` WHERE doctype = %s AND fieldname = %s AND status = 'pending'",
+                (doctype, fieldname),
+            )
+        if hasattr(f.db, "commit"):
+            f.db.commit()
+
+    @staticmethod
+    def _with_effects(exc: FrappeBackendError) -> FrappeBackendError:
+        """The same error from a step that already wrote: compensation cannot assume it left nothing behind."""
+        return FrappeBackendError(exc.code, exc.details, exc.stage, side_effect_free=False)
+
+    def _refuse_missing_link_targets(self, f: Any, doctype: str, fields: list[dict[str, Any]], made_types: set[str]) -> None:
+        """BPL-033: a Link field whose target type is neither on the engine, nor made by an earlier step, nor the type
+        itself is refused before any write (the engine would raise on insert). `subject_missing` is the contract's code
+        (5.4); the pointer names the missing entity."""
+        for fld in fields:
+            target = fld.get("target")
+            if fld.get("type") != "link" or not isinstance(target, str) or not target:
+                continue
+            target_dt = entity_to_doctype(target)
+            if target_dt == doctype or target_dt in made_types or self._doctype_exists(f, target_dt):
+                continue
+            pointer = "/entities/" + target.replace("~", "~0").replace("/", "~1")
+            raise FrappeBackendError("plan_rejected", {"reasonCode": "subject_missing", "pointer": pointer},
+                                     stage="execute", side_effect_free=True)
+
     def _quarantine_entity_fields(self, f: Any, dep: FrappeDeploymentAdapter, tenant_id: str, doctype: str) -> None:
         """entity.quarantine on a built-in type: hide exactly the custom fields its entity.add created; data stays."""
         meta = f.get_meta(doctype)
@@ -1146,6 +1203,8 @@ class FrappeRuntimeBackend:
         self._refuse_constrained_fields(defn.get("fields") or [])
         if getattr(f.db, "table_exists", None) and f.db.table_exists(doctype):
             return
+        known = [fld for fld in defn.get("fields") or [] if isinstance(fld, dict) and fld.get("type", "string") in BLUEPRINT_TO_FRAPPE_FIELDTYPE]
+        self._refuse_missing_link_targets(f, doctype, known, set())
         fields = []
         for fld in defn.get("fields", []):
             if not isinstance(fld, dict):
@@ -1182,15 +1241,16 @@ class FrappeRuntimeBackend:
         """Create the custom field, or restore a quarantined one; True only when this call created it."""
         dep_id = self._next_id("dep_cf")
         snap = dep.take_snapshot(doctype, fieldname, expected_deployment_id=dep_id)
+        # BPL-044, BPL-048: the snapshot reads both the Custom Field and the DocField rows (the fields of a type this adapter
+        # made are DocField rows), so `has_meta` covers both, and a name held by both comes back as an error. Fail closed on
+        # that, and on a DocField of a type the adapter did not make, which is not a field it may restore. Any other errored
+        # snapshot keeps its own refusal below.
+        if snap.error_code == "ambiguous_field_metadata":
+            raise FrappeBackendError("recovery_required", stage="execute")
+        if (not snap.error_code and snap.has_meta and self._has_docfield(dep, doctype, fieldname)
+                and not self._adapter_owns_doctype(f, doctype)):
+            raise FrappeBackendError("recovery_required", stage="execute")
         has_meta = snap.has_meta
-        # BPL-044: the fields of a type this adapter made are DocField rows, not Custom Field rows, so both are read. An
-        # errored snapshot keeps its own refusal below.
-        if not snap.error_code and self._has_docfield(dep, doctype, fieldname):
-            # Fail closed: one name held by both is ambiguous, and a DocField of a type the adapter did not make is not
-            # a field it may restore.
-            if has_meta or not self._adapter_owns_doctype(f, doctype):
-                raise FrappeBackendError("recovery_required", stage="execute")
-            has_meta = True
         if has_meta and snap.has_col:
             # Non-destructive restore of a quarantined field (preserve column & existing rows!). The field exists, so a
             # unique or index request is only accepted if it already carries it (it is never added here, Q-603).
@@ -1243,13 +1303,22 @@ class FrappeRuntimeBackend:
         status = outcome.get("status")
         if status == "RECOVERY_REQUIRED":
             raise FrappeBackendError("recovery_required", stage="execute")
+        # BPL-033: two clean refusals leave no field, column or index, so compensation may undo the earlier steps: the DDL
+        # gate refused the plan before any intent, or the engine refused the field and the reconciliation verified the
+        # baseline (ADR-001 row 1). Every other refusal (a failed lock, lookup, read or plan inspection) stays fail closed.
+        if (status == "REJECTED" and outcome.get("fallback_action") == "QUEUE_FOR_CONTROLLED_ADMIN_DEPLOYMENT"
+                and ddl_plan.inspectable):
+            raise FrappeBackendError("plan_rejected", {"reasonCode": "storage_not_additive"}, stage="execute", side_effect_free=True)
+        if status == "FAILED_CLEAN" and outcome.get("disposition") == "ABSENT_ABSENT_BASELINE_VERIFIED":
+            raise FrappeBackendError("engine_unavailable", stage="execute", side_effect_free=True)
         if status not in ("APPLIED", "ALREADY_APPLIED"):
             raise FrappeBackendError("engine_unavailable", stage="execute")
         return status == "APPLIED"
 
     def _quarantine_field(self, dep: FrappeDeploymentAdapter, tenant_id: str, doctype: str, fieldname: str) -> None:
-        self._apply_property_setter(dep, tenant_id, doctype, fieldname, "hidden", 1, "Check")
+        # BPL-033: not mandatory first; the engine refuses to hide a mandatory field without a default (bench, step 56).
         self._apply_property_setter(dep, tenant_id, doctype, fieldname, "reqd", 0, "Check")
+        self._apply_property_setter(dep, tenant_id, doctype, fieldname, "hidden", 1, "Check")
         dep.clear_doctype_cache(doctype)
 
     def _delete_property_setter(
@@ -1578,9 +1647,36 @@ class FrappeRuntimeBackend:
             resolved[doctype] = p
         if scope not in ("company", "own_records"):
             return {}  # branch, warehouse, department: withheld until record scoping on holders exists (ADR-0051)
+        metas = {doctype: f.get_meta(doctype) for doctype in resolved}
+        # BPL-068: the engine judges a child row on its parent's rules, never the child type's own (frappe 15.126.0
+        # Document.get_permissions and has_child_permission), so a child grant cannot be enforced as written and
+        # nothing hidden on a child can be hidden from a role that reads the parent. Fail closed: a grant on a table
+        # type, and a hidden field held in a parent's table field (with every type nested under the child it holds),
+        # taint that child type; the role then gets no rules on it and no grant on any granted type that embeds it,
+        # directly or nested (parent read included). Withheld like an unresolved hidden field (ADR-0051 item 3, child
+        # entities bullet). An embedded child type the site does not hold cannot be judged: the step is refused.
+        embedded: dict[str, dict[str, Any]] = {}
+        for doctype in resolved:
+            children = self._embedded_children(f, doctype, metas[doctype])
+            if children is None:
+                raise self._refuse("subject_missing")
+            embedded[doctype] = children
+        tainted: set[str] = set()
+        for doctype, p in resolved.items():
+            meta = metas[doctype]
+            if int(getattr(meta, "istable", 0) or 0):
+                tainted.add(doctype)
+                continue
+            for held in self._hidden_tables(meta, p["entity"], p.get("hiddenFields") or []):
+                nested = self._embedded_children(f, held, f.get_meta(held))
+                if nested is None:
+                    raise self._refuse("subject_missing")
+                tainted |= {held, *nested}
         grants: dict[str, dict[str, Any]] = {}
         for doctype, p in resolved.items():
-            meta = f.get_meta(doctype)
+            meta = metas[doctype]
+            if doctype in tainted or embedded[doctype].keys() & tainted:
+                continue  # a child type, or a parent of a child whose fields this role cannot be kept from: withhold
             fieldnames = {getattr(d, "fieldname", None) for d in meta.fields}
             hidden = self._hidden_fields(meta, fieldnames, p["entity"], p.get("hiddenFields") or [])
             if hidden is None:
@@ -1622,6 +1718,39 @@ class FrappeRuntimeBackend:
             elif not natives:
                 return None
         return sorted(layout)
+
+    @staticmethod
+    def _embedded_children(f: Any, doctype: str, meta: Any) -> dict[str, Any] | None:
+        """{child type: meta} for every type `doctype` embeds through table fields, directly or nested (P -> C -> G).
+
+        Each type is read once and never counts as its own child, so a cycle ends (BPL-068). Meta merges custom fields
+        and setters. None when an embedded child type has no table on the site: its fields cannot be read, so the
+        callers fail closed (the same existence probe as `_grant_doctype`)."""
+        found: dict[str, Any] = {}
+        todo = [meta]
+        while todo:
+            for d in todo.pop().fields:
+                child = str(getattr(d, "options", None) or "") if getattr(d, "fieldtype", None) in _TABLE_FIELDTYPES else ""
+                if not child or child == doctype or child in found:
+                    continue
+                exists = f.db.table_exists(child) if hasattr(f.db, "table_exists") else f.db.exists("DocType", child)
+                if not exists:
+                    return None
+                found[child] = f.get_meta(child)
+                todo.append(found[child])
+        return found
+
+    @staticmethod
+    def _hidden_tables(meta: Any, entity: str, hidden_fields: list[Any]) -> set[str]:
+        """Child types held by a table field that any representation of a hidden field resolves to (BPL-068)."""
+        out: set[str] = set()
+        for h in hidden_fields:
+            hid = str(h)
+            for name in {hid, CONTRACT_NATIVE_FIELDS.get((entity, hid)), _sanitize_custom_fieldname(hid)}:
+                d = meta.get_field(name) if name else None
+                if d is not None and getattr(d, "fieldtype", None) in _TABLE_FIELDTYPES and getattr(d, "options", None):
+                    out.add(str(d.options))
+        return out
 
     def _grant_doctype(self, f: Any, entity: str) -> str:
         """Allowlist (ADR-0051 item 3): the reviewed mapping minus protected entities, or a document type the adapter
@@ -1679,7 +1808,21 @@ class FrappeRuntimeBackend:
         if not rows:
             foreign = [int(r.get("permlevel") or 0) for r in f.get_all("DocPerm", filters={"parent": doctype}, fields=["permlevel"])]
         managed = [r for r in rows if r["role"].startswith(ENGINE_NAME_PREFIX)]
-        level_of = {d.fieldname: int(getattr(d, "permlevel", 0) or 0) for d in f.get_meta(doctype).fields if getattr(d, "fieldname", None)}
+        meta = f.get_meta(doctype)
+        level_of = {d.fieldname: int(getattr(d, "permlevel", 0) or 0) for d in meta.fields if getattr(d, "fieldname", None)}
+        # BPL-068: the engine reads an embedded child's fields, nested ones included, on this type's levels, so a level
+        # any of them sits on is never laid out or granted here (whoever reads it on this type would read that child
+        # field). A missing embedded child type cannot be read: grant and upsert paths refuse; revocation reserves every
+        # level, so it clears the role's own rules and lays nothing out (like drift, below).
+        children = self._embedded_children(f, doctype, meta)
+        if children is None and not revoking:
+            raise self._refuse("subject_missing")
+        child_levels = set(range(1, MAX_PERMLEVEL + 1)) if children is None else {
+            lvl
+            for child_meta in children.values()
+            for d in child_meta.fields
+            if (lvl := int(getattr(d, "permlevel", 0) or 0)) >= 1
+        }
         ours = {r["permlevel"] for r in managed if r["permlevel"] >= 1}
         reading = {r["role"]: (r["write"], r["if_owner"]) for r in managed if r["permlevel"] == 0 and r["read"] and r["role"] != role_name}
         if grant:
@@ -1711,6 +1854,7 @@ class FrappeRuntimeBackend:
             {lvl for fn, lvl in level_of.items() if lvl >= 1 and fn not in layout}
             | {lvl for lvl in foreign if lvl >= 1}
             | drifted
+            | child_levels
         )
         sig = {}
         for fn in layout:

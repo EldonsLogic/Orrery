@@ -2,9 +2,11 @@ import { RISKS, type ChatEvent, type RiskClass, type ToolOutcome } from './types
 
 const OUTCOMES: ReadonlyArray<ToolOutcome> = ['ok', 'denied', 'error', 'pending_approval'];
 const str = (v: unknown, max = 500): v is string => typeof v === 'string' && v.length > 0 && v.length <= max;
-// A confirm target is read by a person before they allow a write: not blank, no control characters, no bidi override or isolate
-// (U+202A-202E, U+2066-2069). LRM, RLM and ZWNJ stay allowed because real Arabic data contains them.
-const target = (v: unknown): v is string => str(v, 200) && v.trim() !== '' && !/\p{Cc}|[\u202a-\u202e\u2066-\u2069]/u.test(v);
+// A confirm target is read by a person before they allow a write: not blank, no control characters, no invisible format
+// or line/paragraph separator characters (zero-width space, joiner and non-joiner, word joiner, BOM, soft hyphen, U+2028,
+// U+2029), and no bidi override or isolate. Only LRM and RLM stay allowed because real Arabic data contains them.
+const INVISIBLE = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu;
+const target = (v: unknown): v is string => str(v, 200) && v.trim() !== '' && !v.replace(/[\u200e\u200f]/g, '').match(INVISIBLE);
 const risk = (v: unknown): v is RiskClass => (RISKS as ReadonlyArray<unknown>).includes(v);
 
 /** Allow-list validator for the wire shape: returns null for unknown types or bad fields (never throws). */
@@ -31,7 +33,7 @@ export function parseChatEvent(raw: unknown): ChatEvent | null {
         changes.push({ label: o.label, before: o.before, after: o.after });
       }
       if (e.target !== undefined && !target(e.target)) return null;
-      return { type: 'confirm_required', confirmId: e.confirmId, tool: e.tool, risk: e.risk, ...(e.target !== undefined ? { target: e.target as string } : {}), changes };
+      return { type: 'confirm_required', confirmId: e.confirmId, tool: e.tool, risk: e.risk, ...(e.target !== undefined ? { target: (e.target as string).trim() } : {}), changes };
     }
     case 'approval_pending':
       return str(e.approvalId) && str(e.tool) && risk(e.risk) ? { type: 'approval_pending', approvalId: e.approvalId, tool: e.tool, risk: e.risk } : null;

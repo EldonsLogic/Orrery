@@ -315,6 +315,20 @@ class Session:
         if self._call("site_status", {}, "/site").get("siteClass") != "sandbox":
             raise StudioError(403, "STUDIO-APPROVAL-SANDBOX-ONLY", "/site")
 
+    def _refuse_existing_non_sandbox_site(self) -> None:
+        """Before provision_site: a site that already exists as anything but sandbox is refused first, so a first apply
+        never calls provision_site over it. Only the adapter's `tenant_not_found` (engine-adapter.md, no site record)
+        means "no site yet" and lets provisioning go on. Every other engine error (unavailable, timeout, site_not_ready)
+        and a success that carries no site class are refused: fail closed, never provision on a doubt."""
+        try:
+            site_class = self._call("site_status", {}, "/site").get("siteClass")
+        except StudioError as err:
+            if err.code == "tenant_not_found":
+                return   # no site yet
+            raise
+        if site_class != "sandbox":
+            raise StudioError(403, "STUDIO-APPROVAL-SANDBOX-ONLY", "/site")
+
     @staticmethod
     def _outcome(res: dict) -> dict:
         steps = res.get("steps", [])
@@ -349,6 +363,7 @@ class Session:
             if fail_at is not None and fail_at > len(art["steps"]):
                 raise StudioError(400, "STUDIO-STEP-OUT-OF-RANGE", "/failAtStep", max=len(art["steps"]))
             if not self.provisioned:
+                self._refuse_existing_non_sandbox_site()
                 self._call("provision_site", {"idempotencyKey": tk.key(), "engineTarget": copy.deepcopy(art["engineTarget"]),
                                               "countryPack": self.blueprint["compliance"]["countryPack"]["id"],
                                               "siteClass": ENVIRONMENT, "blueprintId": art["blueprint"]["id"]}, "/site")

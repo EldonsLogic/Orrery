@@ -276,6 +276,22 @@
       "title": "Tools",
       "description": "Calculators and checks for VAT, zakat and end of service."
     },
+    "tools-vat-calculator": {
+      "title": "VAT calculator",
+      "description": "Add VAT to an amount or take it out, for Saudi Arabia, the UAE or a rate you enter."
+    },
+    "tools-end-of-service-calculator": {
+      "title": "End-of-service calculator",
+      "description": "Estimate the end-of-service award in Saudi Arabia or the UAE from wage and length of service."
+    },
+    "tools-zakat-estimate": {
+      "title": "Zakat estimate",
+      "description": "A rough yearly zakat figure for a business in Saudi Arabia."
+    },
+    "tools-e-invoicing-readiness": {
+      "title": "E-invoicing readiness check",
+      "description": "See which e-invoicing dates apply to you in our four markets and how ready you are."
+    },
     "compare": {
       "title": "Compare",
       "description": "How it compares with other tools and with spreadsheets."
@@ -287,6 +303,10 @@
     "changelog": {
       "title": "Changelog",
       "description": "Product updates as they ship."
+    },
+    "help": {
+      "title": "Help centre",
+      "description": "Answers in Arabic and English, and how to reach us."
     },
     "compare-qoyod": {
       "title": "Compared with Qoyod",
@@ -533,5 +553,13 @@
     "glossaryMore": "This is a first set. We add terms as we verify them against the authority's own pages.",
     "factsNote": "Facts about the rules come from the authority's own pages, dated. They are not legal or tax advice; check the authority's site for current rules.",
     "stateKey": "The mark shows the state: full means designed, half means being built, outline means planned before the first paying customer."
+  },
+  "help": {
+    "searchLabel": "Search the help centre",
+    "searchPlaceholder": "Search, for example: dark mode",
+    "clear": "Clear search",
+    "results": "Matching answers",
+    "noResults": "No answers match your search. Try another word, or email us.",
+    "email": "Email us"
   }
 }

@@ -25,3 +25,4 @@ Empty until gate G1; each runbook is written when the process first exists, test
 | Model/provider switch or outage | G2 | Gateway fallback |
 | Brand asset incident (malicious upload) | G2 | From [../security/brand-asset-upload-security.md](../security/brand-asset-upload-security.md) |
 | Release checklist (tenant environment) | G1 | [release-checklist.md](release-checklist.md), pre-release, release, post-release |
+| ERP-022 golden path run sheet (Phase 1A, real bench) | G1 | [erp-022-golden-path-run-sheet.md](erp-022-golden-path-run-sheet.md), hand-timed steps, Eldon's independent trial-balance check |

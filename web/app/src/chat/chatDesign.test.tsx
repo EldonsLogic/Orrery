@@ -245,8 +245,8 @@ describe('the product name in Arabic chat text (PR 373 review M1, ADR-0066)', ()
 });
 
 describe('touch targets and logical spacing (PR 373 review M2, Low 1)', () => {
-  it('widens the send button to the touch-target size on coarse pointers', () => {
-    expect(sheet).toMatch(/@media \(pointer: coarse\) \{\s*\.bar \.sendButton \{\s*inline-size: var\(--touch-target\)/);
+  it('sizes the send and stop button to the touch target on both axes on coarse pointers', () => {
+    expect(sheet).toMatch(/@media \(pointer: coarse\) \{\s*\.bar \.sendButton \{\s*inline-size: var\(--touch-target\);\s*min-block-size: var\(--touch-target\)/);
   });
   it('sets the composer field padding with logical properties', () => {
     expect(sheet).toMatch(/\.field \{[^}]*padding-block:[^}]*padding-inline:/);
@@ -254,8 +254,12 @@ describe('touch targets and logical spacing (PR 373 review M2, Low 1)', () => {
   });
   it('bumps the tablet rail toggle and collapsed links on coarse pointers', () => {
     const shell = readFileSync(join(__dirname, '../components/shell/Shell.module.css'), 'utf8');
-    const coarse = shell.slice(shell.lastIndexOf('@media (pointer: coarse)'));
+    const q = '@media (pointer: coarse) and (min-width: 48rem) and (max-width: 63.9375rem) {';
+    const coarse = shell.slice(shell.indexOf(q), shell.indexOf('\n}\n', shell.indexOf(q)));
     expect(coarse).toMatch(/\.railToggle \{[^}]*inline-size: var\(--touch-target\)/);
     expect(coarse).toMatch(/\.navLink \{[^}]*inline-size: var\(--touch-target\)/);
+    // the phone drawer and wide layouts keep full-width links: no other coarse block narrows a collapsed link
+    const others = shell.split(q).join('').match(/@media \(pointer: coarse\) \{[\s\S]*?\n\}\n/g) ?? [];
+    for (const b of others) expect(b).not.toMatch(/data-rail='collapsed'/);
   });
 });

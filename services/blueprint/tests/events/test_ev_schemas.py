@@ -71,6 +71,24 @@ def test_pattern_types_match_any_entity_but_not_reserved_domains():
     assert reg.lookup("nodot") is None and reg.lookup(5) is None and reg.lookup("a.b.c") is None
 
 
+def test_scheduler_types_do_not_take_over_any_entity_domain():
+    # The scheduler types are verbs inside the already reserved `agent` domain (PR #286 review):
+    # no entity id that a Blueprint may declare resolves differently than before.
+    reg = default_registry()
+    for entity in ("schedule", "scheduler", "agent_schedule", "platform_scheduler"):
+        for verb in ("created", "updated", "deleted", "submitted", "cancelled", "transitioned", "clock_gap"):
+            info = reg.lookup(f"{entity}.{verb}")
+            if verb in ("created", "updated", "deleted", "submitted", "cancelled", "transitioned"):
+                assert info is not None and info.kind == "record" and info.data_class == "business", (entity, verb)
+            else:
+                assert info is None, (entity, verb)
+    for name in ("agent.schedule_created", "agent.schedule_updated", "agent.schedule_disabled", "agent.schedule_suspended",
+                 "agent.schedule_resumed", "agent.schedule_change_refused", "agent.scheduler_clock_fault",
+                 "agent.scheduler_clock_gap", "agent.scheduler_clock_rebase"):
+        info = reg.lookup(name)
+        assert info is not None and info.pattern is None and info.data_class == "operational", name
+
+
 def test_chat_turn_forbids_content():
     ev = make("chat.turn_completed")
     ev["data"] = {**ev["data"], "content": "hello"}
@@ -176,3 +194,114 @@ def test_platform_scope():
     assert validate_event(stamp(ev, 1)).ok
     ev["tenant_id"] = "t_acme"
     assert any(i.code == "EVS-TENANT-002" for i in validate_event(stamp(ev, 1)).errors)
+
+
+EMAIL_SCHEMA = Path(__file__).resolve().parents[4] / "contracts" / "connector-email.schema.json"
+
+
+def test_email_types_registered_and_domain_reserved():
+    """DSC-025: every email event type is registered; record patterns cannot claim the email domain."""
+    reg = default_registry()
+    declared = set(json.loads(EMAIL_SCHEMA.read_text(encoding="utf-8"))["x-event-types"])
+    assert {k for k in reg.keys() if k.startswith("email.")} == declared
+    for verb in ("created", "updated", "transitioned", "deleted"):
+        assert reg.lookup(f"email.{verb}") is None
+    assert reg.lookup("email.bounced").data_class == "personal"
+    assert reg.lookup("email.bounced").requires_subject
+
+
+@pytest.mark.parametrize("key,field,bad", [
+    ("email.clicked", "url", "https://shop.example/offer"),
+    ("email.bounced", "diagnostic", "550 user unknown"),
+    ("email.send_requested", "subject_line", "Spring offer"),
+    ("email.suppressed", "address", "someone@example.test"),
+])
+def test_email_events_refuse_content_and_addresses(key, field, bad):
+    ev = make(key)
+    assert validate_event(stamp(ev, 1)).ok
+    ev["data"] = {**ev["data"], field: bad}
+    assert not validate_event(stamp(ev, 1)).ok
+
+
+@pytest.mark.parametrize("key,field,bad", [
+    ("email.bounced", "dedup_key", "sha256:" + "a" * 64),
+    ("email.suppressed", "address_hash", "hmac-sha256:" + "c" * 64),
+    ("email.webhook_rejected", "error_code", "EML-005"),
+    ("email.send_requested", "risk_class", "R1"),
+])
+def test_email_event_values_are_constrained(key, field, bad):
+    ev = make(key)
+    ev["data"] = {**ev["data"], field: bad}
+    assert not validate_event(stamp(ev, 1)).ok
+
+
+def test_email_hard_bounce_and_complaint_name_their_suppression():
+    for key, field in (("email.bounced", "suppression_id"), ("email.complained", "consent_revocation_ref")):
+        ev = make(key)
+        ev["data"] = {k: v for k, v in ev["data"].items() if k != field}
+        assert not validate_event(stamp(ev, 1)).ok
+
+
+@pytest.mark.parametrize("code", ["EML-002", "EML-013"])
+def test_email_webhook_rejected_is_only_a_failed_verification(code):
+    """#409 Low 12: unknown endpoints and unknown types are not 'known endpoint, failed verification'."""
+    ev = make("email.webhook_rejected")
+    ev["data"] = {**ev["data"], "error_code": code}
+    assert not validate_event(stamp(ev, 1)).ok
+
+
+def test_email_suppression_lifted_names_who_lifted_it():
+    ev = make("email.suppression_lifted")
+    assert ev["data"]["lifted_by"].startswith("ct_")
+    assert validate_event(stamp(ev, 1)).ok
+    ev["data"] = {k: v for k, v in ev["data"].items() if k != "lifted_by"}
+    assert not validate_event(stamp(ev, 1)).ok
+    ev = make("email.suppression_lifted")
+    ev["data"] = {**ev["data"], "reason": "manual", "scope": "all", "lift_basis": "tenant_user", "lifted_by": "usr_1"}
+    ev["data"].pop("lift_consent_ref")
+    assert validate_event(stamp(ev, 1)).ok
+
+
+def test_email_send_requested_pins_the_template_revision():
+    """#409 High 1: the audit event names the exact template revision sent."""
+    ev = make("email.send_requested")
+    for field in ("template_version", "template_hash"):
+        bad = {k: v for k, v in ev["data"].items() if k != field}
+        assert not validate_event(stamp({**ev, "data": bad}, 1)).ok
+    ev["data"] = {**ev["data"], "notice_type": "account_notice"}
+    assert not validate_event(stamp(ev, 1)).ok
+
+
+@pytest.mark.parametrize("patch", [
+    {"lift_consent_ref": None},
+    {"lifted_by": "usr_1"},
+    {"supersedes": None},
+])
+def test_email_contact_opt_in_lift_needs_consent_contact_and_target(patch):
+    ev = make("email.suppression_lifted")
+    data = {**ev["data"], **patch}
+    ev["data"] = {k: v for k, v in data.items() if v is not None or k == "supersedes"}
+    assert not validate_event(stamp(ev, 1)).ok
+
+
+def test_email_tenant_or_reverified_lift_needs_a_user():
+    ev = make("email.suppression_lifted")
+    ev["data"] = {**ev["data"], "lift_basis": "tenant_user", "lifted_by": "ct_1"}
+    assert not validate_event(stamp(ev, 1)).ok
+
+
+@pytest.mark.parametrize("patch", [{"approval_id": None}, {"origin": "agent_draft"}])
+def test_email_marketing_send_needs_human_origin_and_approval(patch):
+    ev = make("email.send_requested")
+    ev["data"] = {**ev["data"], **patch}
+    assert not validate_event(stamp(ev, 1)).ok
+
+
+@pytest.mark.parametrize("patch", [
+    {"lift_basis": "address_reverified", "lifted_by": "usr_1"},
+    {"contact_ref": None},
+])
+def test_email_unsubscribe_lift_basis_and_contact_are_fixed(patch):
+    ev = make("email.suppression_lifted")
+    ev["data"] = {**ev["data"], **patch}
+    assert not validate_event(stamp(ev, 1)).ok

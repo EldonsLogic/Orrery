@@ -69,7 +69,17 @@ function onEvent(s: ChatState, e: ChatEvent): ChatState {
     case 'tool_result':
       return { ...s, activity: s.activity.map((x) => (x.callId === e.callId ? { ...x, outcome: e.outcome } : x)) };
     case 'confirm_required':
-      return { ...s, confirm: { confirmId: e.confirmId, tool: e.tool, risk: e.risk, changes: e.changes, ...(e.record ? { record: e.record } : {}) } };
+      return {
+        ...s,
+        confirm: {
+          confirmId: e.confirmId,
+          tool: e.tool,
+          risk: e.risk,
+          changes: e.changes,
+          ...(e.target !== undefined ? { target: e.target } : {}),
+          ...(e.record ? { record: e.record } : {}),
+        },
+      };
     case 'approval_pending':
       return s.approvals.some((x) => x.approvalId === e.approvalId)
         ? s

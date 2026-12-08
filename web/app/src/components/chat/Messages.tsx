@@ -14,10 +14,12 @@ import type { ActivityStep, ChatMessage, SourceRef, ToolOutcome } from '../../ch
 import styles from './Chat.module.css';
 
 /** An action in words ("Update sales order SO-00006"), never the tool id. */
-export function ActionLabel({ tool, record }: { tool: string; record?: SourceRef }) {
+export function ActionLabel({ tool, record, target }: { tool: string; record?: SourceRef; target?: string }) {
   const t = useTranslations('chat.tools');
   const locale = useLocale();
   const p = toolPhrase(fixtureData, tool, locale);
+  // The object written: the record number when the service sent a record, otherwise its structured target (Q-322), which
+  // may be Arabic, so it keeps its own direction. Never read out of assistant text.
   return (
     <>
       {t(p.key, { entity: p.entity })}
@@ -26,6 +28,13 @@ export function ActionLabel({ tool, record }: { tool: string; record?: SourceRef
           {' '}
           <bdi dir="ltr" className={styles.recordId}>
             {record.id}
+          </bdi>
+        </>
+      ) : target ? (
+        <>
+          {' '}
+          <bdi dir="auto" className={styles.target}>
+            {target}
           </bdi>
         </>
       ) : null}

@@ -9,21 +9,39 @@ import styles from './Shell.module.css';
 export function LanguageSwitch() {
   const t = useTranslations('shell.language');
   const { locale, setLocale } = useSettings();
+  const other = locales.find((l) => l !== locale) ?? locale;
   return (
-    <div role="group" aria-label={t('label')} className={styles.lang}>
-      {locales.map((l) => (
+    <>
+      <div role="group" aria-label={t('label')} className={styles.lang}>
+        {locales.map((l) => (
+          <button
+            key={l}
+            type="button"
+            lang={l}
+            dir={l === 'ar' ? 'rtl' : 'ltr'}
+            className={styles.langButton}
+            aria-pressed={locale === l}
+            onClick={() => setLocale(l)}
+          >
+            {t(l)}
+          </button>
+        ))}
+      </div>
+      {/* Phones show this instead (CSS, 48rem): one button that never unmounts, plus a non-interactive current label. */}
+      <div role="group" aria-label={t('label')} className={styles.langPhone}>
+        <span lang={locale} dir={locale === 'ar' ? 'rtl' : 'ltr'} className={styles.langCurrent}>
+          {t(locale)}
+        </span>
         <button
-          key={l}
           type="button"
-          lang={l}
-          dir={l === 'ar' ? 'rtl' : 'ltr'}
-          className={styles.langButton}
-          aria-pressed={locale === l}
-          onClick={() => setLocale(l)}
+          lang={other}
+          dir={other === 'ar' ? 'rtl' : 'ltr'}
+          className={styles.langSwitchOne}
+          onClick={() => setLocale(other)}
         >
-          {t(l)}
+          {t(other)}
         </button>
-      ))}
-    </div>
+      </div>
+    </>
   );
 }

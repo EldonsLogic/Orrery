@@ -2,13 +2,13 @@ import test from 'node:test';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import assert from 'node:assert/strict';
-import { PAIRS_ALL, evaluate, mix, ratio, readSource, readThemes, tokenCss } from './check-contrast.mjs';
+import { PAIRS_ALL, evaluate, mix, proposedCss, ratio, readSource, readThemes, tokenCss } from './check-contrast.mjs';
 
 // Pairs that fail AA and are tracked in docs/specs/qa-014-accessibility-audit.md (A-12). Token values are generated and not
 // edited here; a listed pair runs as a known failure (node:test todo) so CI stays green. Format: 'mode id' -> reason.
 const KNOWN = {};
 
-const themes = readThemes(tokenCss());
+const themes = readThemes(tokenCss(), proposedCss());
 
 test('ratio matches published WCAG values', () => {
   assert.equal(ratio('#000000', '#ffffff').toFixed(2), '21.00');
@@ -50,6 +50,14 @@ test('the CLI exits 0 and says ok when every pair passes', () => {
   const r = spawnSync(process.execPath, [fileURLToPath(import.meta.resolve('./check-contrast.mjs'))], { encoding: 'utf8' });
   assert.equal(r.status, 0, r.stderr);
   assert.match(r.stdout, /check-contrast: ok/);
+});
+
+test('tinted glass reads the page band share from foundation.css, not a copied number (PR 373 review Low 3)', async () => {
+  const fs = await import('node:fs');
+  const src = fs.readFileSync(fileURLToPath(import.meta.resolve('./check-contrast.mjs')), 'utf8');
+  assert.match(src, /--page-band:\\s\*color-mix/);
+  assert.doesNotMatch(src, /mix\(c\.primary, 0\.04,/);
+  assert.ok(PAIRS_ALL.some((p) => p.id === 'glass-tinted-text/white'));
 });
 
 test('the chat user turn and the tablet rail tooltip are on the contrast list (WEB-029)', () => {

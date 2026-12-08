@@ -29,7 +29,7 @@ def test_review_shows_four_parts_and_money_from_minor_units():
     q = w.quote["totals"]["recurring"]
     assert cost["totals"]["recurring"]["total"]["minor"] == q["total"]["minor"]
     assert cost["totals"]["recurring"]["total"]["text"] == f"{q['total']['minor'] // 100}.{q['total']['minor'] % 100:02d}"  # from integer minor units
-    assert v["sections"][2]["counts"] == {"covered": 1, "partial": 0, "uncovered": 1}
+    assert v["sections"][2]["counts"] == {"covered": 1, "partial": 0, "uncovered": 1, "not_analysed": 0}  # BPL-071 adds not_analysed
     assert v["blueprintDigest"] == cdigest(w.bp) and v["quoteDigest"] == w.quote["digest"]
     assert v["state"]["value"] == "awaiting" and v["canDecide"] is True
     assert svc._log.read(T, BP) == ()  # reading never writes, nothing is auto-approved

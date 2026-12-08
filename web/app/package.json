@@ -3,7 +3,7 @@
   "private": true,
   "scripts": {
     "dev": "node ../scripts/copy-tokens.mjs && next dev",
-    "build": "node ../scripts/copy-tokens.mjs && next build",
+    "build": "node ../scripts/copy-tokens.mjs && next build && node ../scripts/copy-design-system.mjs && node ../scripts/externalize-inline-scripts.mjs out vercel.json && node ../scripts/check-export-csp.mjs out vercel.json",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {

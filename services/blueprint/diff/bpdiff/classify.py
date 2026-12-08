@@ -16,10 +16,29 @@ LABEL_KEYS = {"labels", "pluralLabels", "actionLabels", "city", "note", "reason"
 ACCESS_KEYS = {"visibleToRoles", "allowedRoles", "hiddenFields", "readOnlyFields"}
 COMPLIANCE_COMPANY = [("company", "country"), ("company", "vatNumber"), ("company", "crNumber"),
                       ("company", "locale", "currency"), ("company", "locale", "fiscalYear")]
+# Module settings that move stock, ledger value or consent (ADR-0079): reviewed as compliance, the strictest
+# non-structural class. Ancestors match too, so replacing a whole module is compliance as well.
+MODULE_COMPLIANCE = [("modules", "manufacturing", k) for k in  # stock value and which materials move (#397 review)
+                     ("warehouses", "bom", "operations", "materialTransfer", "batchFromWorkOrder", "subcontracting")]
 META_COSMETIC = [("meta", "revision"), ("meta", "createdAt"), ("meta", "updatedAt")]
 DESTRUCTIVE_NODES = {spath(p) for p in (
     "locations/*", "components/*", "entities/*", "entities/*/fields/*", "entities/*/fields/*/options/*",
-    "entities/*/relations/*", "entities/*/components/*", "workflows/*", "workflows/*/states/*")}
+    "entities/*/relations/*", "entities/*/components/*", "workflows/*", "workflows/*/states/*",
+    "modules/crm/pipeline/stages/*", "modules/crm/leadSources/*", "modules/crm/lostReasons/*",
+    "modules/projects/taskStatuses/*", "modules/projects/views/*", "modules/projects/views/*/board/columns/*",
+    "modules/projects/timesheets")}
+# ADR-0079 (#395 review M2, #396 review H2): repointing what a module record is or which stage outcome it has, or
+# switching timesheets off, orphans records.
+# A task status remapped to another engine status moves every task in it (#396 round-2 review M2).
+DESTRUCTIVE_CHANGES = {spath("modules/crm/pipeline/stages/*/kind"), spath("modules/projects/timesheets/enabled"),
+                       spath("modules/projects/taskStatuses/*/engineStatus")}
+# Billing hours through a sales invoice reaches the ledger (#396 review H2): any change is compliance.
+BILLING_PATHS = [spath("modules/projects/timesheets/billable"), spath("modules/projects/timesheets/invoicingComponent")]
+# bpdiff emits one op for a whole new block, with no values: adding or replacing `timesheets` may switch billing on
+# (#396 round-2 review M1), so it takes the compliance path by path. Its removal stays destructive. The same holds
+# for adding or replacing the whole projects module (#396 round-2 fix-check Low 3) and the whole `modules` object,
+# which may carry projects with billing on (#396 line-by-line review item 39). Removing `modules` stays destructive.
+COMPLIANCE_BLOCKS = {spath("modules/projects/timesheets"), spath("modules/projects"), spath("modules")}
 DATA_FIELD_PROPS = {"type", "required", "unique", "precision", "min", "max", "maxLength", "target", "computed"}
 SECTIONS = {"meta", "company", "compliance", "i18n", "branding"}
 STEPS = spath("approvals/*/steps")
@@ -42,8 +61,13 @@ def impact_of(kind: str, sp: SPath) -> str:
         if sp == STEPS:
             return "access"
         return "config" if sp in ORDER_SIGNIFICANT else "cosmetic"
+    if kind == "remove" and sp[:1] == ("modules",) and len(sp) <= 2:
+        return "destructive"  # a module switched off (Q-700): stricter than access, checked first
     head = sp[0] if sp else ""
-    if head == "compliance" or any(_related(sp, p) for p in COMPLIANCE_COMPANY):
+    if kind in ("add", "replace") and sp in COMPLIANCE_BLOCKS:
+        return "compliance"
+    if (head == "compliance" or any(_related(sp, p) for p in COMPLIANCE_COMPANY + MODULE_COMPLIANCE)
+            or any(_starts(sp, p) for p in BILLING_PATHS)):
         return "compliance"
     if head == "branding":
         return "branding"
@@ -53,15 +77,30 @@ def impact_of(kind: str, sp: SPath) -> str:
     if ("provenance" in sp or LABEL_KEYS & set(sp) or (head == "i18n" and not _starts(sp, ("i18n", "defaultLocale")))
             or any(_starts(sp, p) for p in META_COSMETIC)):
         return "cosmetic"
-    if (head in ("roles", "approvals", "assistants") or ACCESS_KEYS & set(sp)
+    if (head in ("roles", "approvals", "assistants") or ACCESS_KEYS & set(sp) or _module_roles(sp)
             or (head == "workflows" and len(sp) >= 4 and sp[2] == "transitions"
                 and (len(sp) == 4 or sp[4] == "approval"))):
         return "access"
-    if kind == "remove" and sp in DESTRUCTIVE_NODES:
+    if (kind == "remove" and sp in DESTRUCTIVE_NODES) or (kind != "add" and _module_rebind(sp)):
         return "destructive"
     if _data_shape(sp):
         return "data_shape"
     return "config"
+
+
+def _module_roles(sp: SPath) -> bool:
+    """modules/<key>/roles, or a whole module replaced (it carries role lists). Rule 2 is checked first, so a whole
+    projects or manufacturing module and the whole modules object are compliance (#397 line-by-line item 48)."""
+    return sp[:1] == ("modules",) and (len(sp) <= 2 or sp[2] == "roles")
+
+
+def _module_rebind(sp: SPath) -> bool:
+    """A module's component swapped, a concept binding (or the whole binding map) rebound or removed, or a CRM stage's
+    kind changed. Adding a binding is not destructive."""
+    if sp[:1] != ("modules",) or len(sp) < 3:
+        return False
+    return ((len(sp) == 3 and sp[2] in ("component", "entities"))
+            or (len(sp) == 4 and sp[2] == "entities") or sp in DESTRUCTIVE_CHANGES)
 
 
 def _data_shape(sp: SPath) -> bool:
@@ -179,7 +218,10 @@ def risk_of(ops: list[dict]) -> dict:
         "maxImpact": top,
         "needsDdlPlanGate": bool(counts["data_shape"] or counts["destructive"]),
         "touchesCompliance": bool(counts["compliance"]),
-        "touchesAccess": bool(counts["access"]),
+        # A whole module or `modules` object added or replaced is compliance by path but carries role lists too
+        # (#396 round-3 review Low 1), so it keeps the access signal.
+        "touchesAccess": bool(counts["access"]) or any(
+            o["op"] in ("add", "replace") and _module_roles(tuple(o["path"])) for o in ops),
     }
 
 

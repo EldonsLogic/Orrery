@@ -56,6 +56,7 @@ export function ConsoleShell({ children }: { children: ReactNode }) {
     can(roles, 'tenants.view') ? { href: '/console/', key: 'tenants', icon: 'users' } : null,
     canSeeGrants(roles) ? { href: '/console/grants/', key: 'grants', icon: 'lock' } : null,
     can(roles, 'factory.view') ? { href: '/console/components/', key: 'components', icon: 'package' } : null,
+    can(roles, 'factory.view') ? { href: '/console/packs/', key: 'packs', icon: 'upload' } : null,
     canSeeAudit(roles) ? { href: '/console/audit/', key: 'audit', icon: 'history' } : null,
   ].filter((x): x is { href: string; key: string; icon: IconName } => x !== null);
 

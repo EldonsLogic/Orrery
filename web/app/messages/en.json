@@ -141,6 +141,7 @@
   "auth": {
     "backToLogin": "Back to sign in",
     "login": {
+      "platformName": "The platform",
       "title": "Sign in",
       "intro": "Use your work email and password.",
       "email": "Email",
@@ -379,7 +380,8 @@
       "chat": "Chat",
       "branding": "Branding",
       "expand": "Expand navigation",
-      "collapse": "Collapse navigation"
+      "collapse": "Collapse navigation",
+      "documents": "Document templates"
     },
     "workspace": {
       "label": "Workspace",
@@ -532,6 +534,83 @@
     "loading": "Loading your saved branding.",
     "loadFailed": "Your saved branding could not be loaded, so saving is turned off to protect it. Reload the page to try again.",
     "settings": "Colour and logo"
+  },
+  "documents": {
+    "title": "Document templates",
+    "intro": "Choose how your invoices, quotes and purchase orders look. The logo position, the brand colour on table headers and the footer text apply to all of them. The legally required parts of each document are fixed.",
+    "list": "Templates",
+    "settings": "Document settings",
+    "kinds": {
+      "tax_invoice": "Tax invoice",
+      "quote": "Quote",
+      "purchase_order": "Purchase order"
+    },
+    "logo": {
+      "label": "Logo position",
+      "start": "Start of the header",
+      "center": "Centre of the header",
+      "end": "End of the header"
+    },
+    "accent": {
+      "label": "Brand colour on table headers",
+      "hint": "Uses your primary brand colour for table headers on documents. It never changes legally required parts."
+    },
+    "footer": {
+      "label": {
+        "ar": "Footer text, Arabic",
+        "en": "Footer text, English"
+      },
+      "hint": "Plain text, up to {max} characters.",
+      "invalid": "Remove special characters or shorten the text.",
+      "both": "Fill in both languages or leave both empty."
+    },
+    "locked": {
+      "title": "Locked parts",
+      "note": "These parts follow tax and legal rules. They cannot be moved, hidden or changed here.",
+      "badge": "Locked"
+    },
+    "regions": {
+      "header": "Header and document details",
+      "seller": "Seller",
+      "buyer": "Buyer",
+      "lines": "Line items",
+      "totals": "Totals",
+      "qr": "QR code",
+      "terms": "Terms",
+      "supplier": "Supplier",
+      "delivery": "Delivery",
+      "footer": "Document reference and mark"
+    },
+    "preview": {
+      "title": "Preview",
+      "note": "A sample document with made-up data. The logo is shown as a placeholder.",
+      "logo": "Your logo",
+      "sample": {
+        "header": "Number, date, currency",
+        "seller": "Seller name and tax number",
+        "buyer": "Buyer name",
+        "lines": "Item, quantity, price, tax",
+        "totals": "Subtotal, tax, total",
+        "qr": "QR code",
+        "terms": "Payment and delivery terms",
+        "supplier": "Supplier name",
+        "delivery": "Delivery address",
+        "footer": "Document reference, page number"
+      },
+      "accentLocked": "The accent is not applied to legally required elements. The lines of a tax invoice are locked, so choose a quote or a purchase order to see it on a table header."
+    },
+    "noAccess": {
+      "title": "Not available",
+      "body": "Only workspace administrators can change document templates."
+    },
+    "save": "Save templates",
+    "saving": "Saving",
+    "saved": "Document templates saved.",
+    "errForbidden": "You do not have permission to change document templates.",
+    "errInvalid": "The settings were refused. Check the footer text.",
+    "errFailed": "Saving failed. Try again.",
+    "loading": "Loading your saved templates.",
+    "loadFailed": "Your saved templates could not be loaded, so saving is turned off to protect them. Reload the page to try again."
   },
   "blueprint": {
     "title": "Business blueprint",
@@ -874,7 +953,8 @@
       "tenants": "Tenants",
       "grants": "Support access",
       "audit": "Audit trail",
-      "components": "Component requests"
+      "components": "Component requests",
+      "packs": "Pack publishing"
     },
     "session": {
       "mfa": "MFA verified",
@@ -1304,6 +1384,136 @@
     "realm": {
       "label": "Staff realm",
       "note": "Internal tools. Customers never see this area."
+    },
+    "packs": {
+      "title": "Country pack publishing",
+      "intro": "Turn a law change into a published country pack version. Two different people sign off first: a named market accountant and a founder. Nothing here edits a tenant's values.",
+      "sampleNote": "Sample data: these drafts are invented and nothing is published to real customers.",
+      "loading": "Loading pack drafts",
+      "noAccess": {
+        "title": "No access to pack publishing",
+        "body": "Your staff role cannot see pack publishing. Ask an owner to change your role if you need it."
+      },
+      "error": {
+        "title": "The drafts could not be loaded",
+        "retry": "Try again"
+      },
+      "list": {
+        "caption": "Pack drafts",
+        "empty": "There are no pack drafts to publish.",
+        "changes": "{n, plural, one {# change} other {# changes}}"
+      },
+      "detail": {
+        "pick": "Pick a draft to review its changes and sign it off.",
+        "back": "Back to the drafts",
+        "heading": "{country}, version {version}",
+        "pack": "Pack",
+        "from": "Version",
+        "kind": "Type of change",
+        "publishedAt": "Published"
+      },
+      "countries": {
+        "SA": "Saudi Arabia",
+        "AE": "United Arab Emirates",
+        "EG": "Egypt",
+        "QA": "Qatar"
+      },
+      "stage": {
+        "needs_two": "Needs two sign-offs",
+        "needs_one": "Needs one more sign-off",
+        "ready": "Ready to publish",
+        "published": "Published"
+      },
+      "kind": {
+        "scheduled": "Scheduled change",
+        "urgent": "Urgent change"
+      },
+      "urgent": {
+        "title": "Urgent change",
+        "body": "This version can be published at short notice with the same two sign-offs. A follow-up review is mandatory and must be closed afterwards.",
+        "review": "Follow-up review reference:"
+      },
+      "evidence": {
+        "title": "Evidence"
+      },
+      "diff": {
+        "title": "What changes",
+        "caption": "Changes against the published version",
+        "summary": "{statutory, plural, one {# statutory change} other {# statutory changes}} and {productChoice, plural, one {# product choice} other {# product choices}}.",
+        "field": "Field",
+        "before": "Before",
+        "after": "After",
+        "class": "Kind",
+        "classes": {
+          "statutory": "Statutory",
+          "product_choice": "Product choice"
+        },
+        "locked": "Statutory values are locked for every tenant. They change only through a new published version."
+      },
+      "roles": {
+        "market_accountant": "Market accountant",
+        "founder": "Founder"
+      },
+      "signoff": {
+        "title": "Sign-offs",
+        "rule": "One market accountant and one founder, and never the same person. Each signs with a fresh authenticator check."
+      },
+      "slot": {
+        "signed": "Signed",
+        "waiting": "Waiting",
+        "sign": "Sign as {role}",
+        "why": {
+          "signed": "Already signed.",
+          "published": "This version is already published.",
+          "not_your_role": "You are not on the signer list for this role. The signer list is set by a founder.",
+          "same_person": "You already signed this draft in the other role. The second sign-off must come from a different person."
+        }
+      },
+      "stepUp": {
+        "title": "Confirm it is you",
+        "body": "Confirm with your authenticator to sign as {role}. In this preview no real check is made.",
+        "confirm": "Confirm and sign"
+      },
+      "publish": "Publish version",
+      "publishWhy": {
+        "published": "This version is already published.",
+        "missing_signoff": "Publishing needs both sign-offs first: one market accountant and one founder.",
+        "same_person": "The two sign-offs come from the same person. Ask a different person to sign.",
+        "not_signer": "Only one of the two signers can publish. Ask the accountant or the founder who signed."
+      },
+      "publishConfirm": {
+        "title": "Publish this version?",
+        "body": "Version {version} for {country} becomes the published pack. This cannot be undone. Tenant upgrades are scheduled separately.",
+        "confirm": "Publish now"
+      },
+      "cancel": "Cancel",
+      "done": {
+        "signed": "Your sign-off is recorded.",
+        "published": "The version is published."
+      },
+      "refusedTitle": "Not done",
+      "errors": {
+        "PP-001": "Something in the request is not valid. Reload the draft and try again.",
+        "PP-002": "The pack content is not valid. Fix the pack files, then prepare the draft again.",
+        "PP-003": "That edit is not allowed. Statutory values change only through a new version.",
+        "PP-010": "You are not on the signer list for this role. Ask a founder to add you for this country, then try again.",
+        "PP-011": "The accountant and founder sign-offs must come from two different people. Ask the other person to sign.",
+        "PP-012": "Publishing needs one market accountant sign-off and one founder sign-off, and you must be one of the two signers. Collect the missing sign-off, or ask one of the signers to publish.",
+        "PP-013": "Your authenticator check is missing or older than five minutes. Confirm with your authenticator again, then sign.",
+        "PP-014": "Your signature did not verify. Use your own security key and try again.",
+        "PP-015": "This sign-off was made for a different draft. Review the changes and sign again.",
+        "PP-020": "The draft changed after it was prepared. Open it again from the list and review the changes.",
+        "PP-021": "The version number does not follow the published version. Change the version number in the draft so it is higher than the published one.",
+        "PP-022": "An urgent change needs a follow-up review reference and a scheduled change must not have one. Fix the type of change or the review reference.",
+        "PP-030": "The audit log could not be written, so nothing was published. Try again in a minute. If it happens again, tell the platform team.",
+        "PP-031": "The pack store could not be reached, so nothing was published. Try again in a minute.",
+        "PP-040": "This request was already used for a different draft. Start again from the draft.",
+        "PP-063": "This urgent version needs its follow-up review closed before it can be republished. Close the review, then publish.",
+        "not_wired": "Publishing is not connected yet. Nothing was changed.",
+        "forbidden": "Your staff role cannot do this. Ask an owner to change your role.",
+        "unavailable": "The service could not be reached. Nothing was changed. Try again in a minute.",
+        "other": "That did not work and nothing was changed. Try again, and tell the platform team if it keeps happening."
+      }
     }
   },
   "chat": {
@@ -1517,6 +1727,235 @@
       "reset-password": "Reset password"
     }
   },
+  "ownerApproval": {
+    "company": {
+      "legal_name": "Company name",
+      "trade_name": "Trading name"
+    },
+    "cost": {
+      "unpriced": "Some items have no price yet. They are not in the total.",
+      "incomplete": "This price is not complete.",
+      "placeholder": "These prices are examples, not our real prices.",
+      "not_binding": "This is a draft price, not a final offer. Please check it before you decide."
+    },
+    "notice": {
+      "not_order": "Approving is not an order. It does not commit you to pay anything.",
+      "not_live": "Approving does not start your business on the system. Our team still reviews and tests it."
+    },
+    "blocker": {
+      "changes_requested": "Changes were asked for on this version.",
+      "apply_pending": "The build is being set up or needs recovery. Wait until it finishes before you change your decision.",
+      "too_large": "The plan is too large to show in full here, so it cannot be approved yet.",
+      "approval_spent": "This version was approved once and sent back to draft. It needs a new version before it can be approved again.",
+      "tries": "You tried to approve this version too many times. Ask us for help.",
+      "quote": "The price is out of date or does not match the plan.",
+      "requote": "This price was issued under an earlier rule. A new price must be issued and approved again.",
+      "stale": "The plan changed. It must be saved as a new version first.",
+      "held": "The plan is on hold.",
+      "integrity": "The saved records failed a safety check.",
+      "rejected": "This version was rejected.",
+      "state": "The plan is already live.",
+      "already_decided": "You already decided on this version."
+    },
+    "kind": {
+      "approval": "Approval rule",
+      "integration": "Connection to another tool",
+      "assistant": "Assistant",
+      "location": "Location",
+      "entity": "Record",
+      "workflow": "Process",
+      "report": "Report",
+      "role": "Job role",
+      "component": "Module"
+    },
+    "state": {
+      "approval_spent": "The plan went back to draft. It needs a new version before it can be approved again.",
+      "awaiting": "Waiting for your decision.",
+      "approved": "This plan is approved.",
+      "changes_requested": "You asked for changes.",
+      "rejected": "This plan was rejected.",
+      "quote_changed": "The price changed after you approved. Please read it again.",
+      "pending": "An approval is being recorded.",
+      "out_of_sync": "This plan moved on without a current approval. Ask us for help.",
+      "integrity_error": "We cannot trust the saved records. Nothing is approved. Ask us for help."
+    },
+    "error": {
+      "OA-013": "The plan is on hold.",
+      "OA-014": "Please confirm that you read all three parts.",
+      "OA-015": "We saved your decision but the next step did not complete.",
+      "OA-016": "Changes were asked for on this version.",
+      "OA-017": "The plan is too large to show in full here. You cannot approve it until we can show all of it.",
+      "OA-018": "This version was already approved once and then sent back to draft. Change the plan to approve it again.",
+      "generic": "Something went wrong. Nothing was recorded.",
+      "OA-001": "This input is not valid.",
+      "OA-002": "The time is not valid.",
+      "OA-003": "You are not allowed to do this.",
+      "OA-004": "Something we need is missing. Try again later.",
+      "OA-005": "The plan is not at this step.",
+      "OA-006": "The plan or the price changed. Please read it again.",
+      "OA-007": "You already decided on this version.",
+      "OA-008": "This version was rejected.",
+      "OA-009": "The saved records failed a safety check.",
+      "OA-010": "A safety key is missing.",
+      "OA-011": "This is not your company.",
+      "OA-012": "The price cannot be used. Ask us for a new one."
+    },
+    "ui": {
+      "actions": "Your decision",
+      "reason": "Reason",
+      "reasonPick": "Choose a reason",
+      "note": "Note (optional)",
+      "noteHint": "Up to {limit} characters.",
+      "confirmHeading": "Before you decide, tick all three",
+      "submit": "Send: {decision}",
+      "done": "Your decision was recorded.",
+      "blockers": "Why you cannot decide",
+      "more": "{count} more items are not listed.",
+      "itemId": "ID",
+      "noItems": "Nothing listed.",
+      "recurring": "Monthly subscription",
+      "oneOff": "One-off charges",
+      "vat": "VAT {rate}%",
+      "subtotal": "Subtotal",
+      "total": "Total",
+      "quantity": "Qty {count}",
+      "validUntil": "Valid until",
+      "unpricedItem": "Not priced: {ref}",
+      "gapCounts": "Covered {covered}, partly covered {partial}, not covered {uncovered}",
+      "yes": "Yes",
+      "no": "No",
+      "unknownLabel": "Unavailable",
+      "cut": "(shortened)",
+      "country": "Country",
+      "vatRegistered": "VAT registered",
+      "eInvoicing": "E-invoicing mode",
+      "counts": "What the plan holds",
+      "sampleNotice": "Sample data. Nothing you do here is saved.",
+      "mode": {
+        "none": "None",
+        "zatca_phase1": "Saudi phase 1 (generation)",
+        "zatca_phase2": "Saudi phase 2 (integration)",
+        "uae_e_invoicing": "UAE e-invoicing",
+        "eg_e_invoice": "Egypt e-invoice"
+      }
+    },
+    "title": "Approve your plan",
+    "intro": "Read this page, then choose. Nothing goes live from here.",
+    "section": {
+      "summary": "What we will build",
+      "cost": "What it costs",
+      "gaps": "What is not covered",
+      "simulation": "What the test month will check"
+    },
+    "summary": {
+      "intro": "This is the business we drew from your answers.",
+      "not_shown": {
+        "branding": "Logo and colours",
+        "i18n": "Language settings"
+      },
+      "not_shown_notice": "Your approval covers the whole plan. We list every item by name. For job roles, approval rules, connections and assistants we also show what they allow and what limits or widens it: which records a role reaches, when a rule applies (its conditions), how long approvers have and who it passes to, and whether an assistant asks before each action. Other details, such as record fields, field limits, process steps, assistant usage caps and memory, are not listed here. These parts are also not listed:"
+    },
+    "gap": {
+      "kind": {
+        "compliance": "Tax or legal rule",
+        "component": "Module",
+        "entity": "Record",
+        "workflow": "Process",
+        "report": "Report",
+        "other": "Other"
+      },
+      "status": {
+        "partial": "Only partly covered",
+        "uncovered": "Not covered yet"
+      }
+    },
+    "gaps": {
+      "none": "Everything in your plan is covered."
+    },
+    "sim": {
+      "intro": "Before anything goes live, we run a test month on made-up data.",
+      "check": {
+        "numbers": "The numbers add up.",
+        "tax": "Tax is worked out by the rules of your country.",
+        "approvals": "Approvals reach the right people.",
+        "permissions": "Each person sees only what they should.",
+        "reports": "Reports match the records.",
+        "month_end": "The month can be closed."
+      },
+      "notice": "Our team reviews the test month before go-live."
+    },
+    "confirm": {
+      "summary": "I read what you will build.",
+      "quote": "I read the price.",
+      "gaps": "I read what is not covered."
+    },
+    "decision": {
+      "approve": "Approve",
+      "request_changes": "Ask for changes",
+      "reject": "Reject"
+    },
+    "reason": {
+      "approve": {
+        "agree": "This matches my business."
+      },
+      "request_changes": {
+        "wrong_details": "Some details are wrong.",
+        "wrong_price": "The price is not right.",
+        "missing_something": "Something is missing.",
+        "unclear": "I do not understand something."
+      },
+      "reject": {
+        "not_for_us": "This is not for us.",
+        "too_expensive": "It costs too much.",
+        "wrong_company": "This is not my company.",
+        "other": "Another reason."
+      }
+    },
+    "build": {
+      "draft": "Draft",
+      "owner_approved": "Approved by you",
+      "team_reviewed": "Reviewed by our team",
+      "built_in_sandbox": "Built for testing",
+      "simulated": "Test month done",
+      "live": "Live"
+    },
+    "step_up_notice": "We will ask you to confirm it is you.",
+    "detail": {
+      "admin": "Can change settings",
+      "chatActions": "The chat may act for this role",
+      "permissions": "What this role may do",
+      "entity": "Applies to",
+      "action": "When",
+      "selfApproval": "People may approve their own requests",
+      "steps": "Who approves, in order",
+      "connector": "Connects to",
+      "direction": "Data flow",
+      "roles": "Who may use it",
+      "tools": "What it may do",
+      "scope": "Which records this role reaches",
+      "conditional": "Applies only in some cases",
+      "conditions": "Only when",
+      "timeoutHours": "Hours to answer",
+      "escalateToRole": "If no answer, passes to",
+      "confirm": "Asks the user before each action",
+      "transitions": "Steps it may take"
+    },
+    "quote": {
+      "line": {
+        "base_platform": "Base platform fee (unlimited users)",
+        "module": "Module {component} version {version}",
+        "configuration": "Configuration of module {component}",
+        "build": {
+          "configurable": "Build new configurable component: {ref}",
+          "rigid": "Build new compliance-bound component: {ref}"
+        },
+        "discount": "{rate}% discount on one-off charges"
+      },
+      "warning": {
+        "placeholder_prices": "Prices are unverified placeholders and must not be shown to a customer"
+      }
+    }
+  },
   "marks": {
     "status": {
       "not_started": "Not started",
@@ -1621,6 +2060,29 @@
     },
     "finance": {
       "receivables_outstanding": "Outstanding receivables"
+    }
+  },
+  "channels": {
+    "errors": {
+      "channel_disabled": "This channel is switched off.",
+      "tenant_not_cleared": "This channel is not available for your company yet.",
+      "no_consent": "This person has not agreed to receive messages here.",
+      "consent_revoked": "This person stopped messages on this channel.",
+      "no_binding": "This channel is not linked to this person.",
+      "binding_expired": "The link to this channel expired. It must be verified again.",
+      "budget_exhausted": "The message budget for this period is used up.",
+      "lint_failed": "The message did not pass the content check and was not sent.",
+      "template_unavailable": "The message text could not be loaded, so nothing was sent.",
+      "adapter_failed": "The message could not be delivered.",
+      "store_unavailable": "Messages are paused while we recover. Nothing was sent.",
+      "audit_unavailable": "Messages are paused while we recover. Nothing was sent.",
+      "invalid_notification": "The notification was not valid and was not sent.",
+      "duplicate": "This notification was already sent on this channel."
+    },
+    "templates": {
+      "approval_waiting": "You have {count, plural, one {# item} other {# items}} waiting for you in {brand}. Open the app to review: {link}",
+      "report_ready": "{count, plural, one {# report is} other {# reports are}} ready in {brand}. Open the app to view: {link}",
+      "run_failed": "{count, plural, one {# task} other {# tasks}} in {brand} did not finish. Open the app for details: {link}"
     }
   }
 }

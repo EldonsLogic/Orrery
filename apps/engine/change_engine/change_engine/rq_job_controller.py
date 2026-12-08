@@ -9,10 +9,14 @@ foreign id differently from a missing one, so the load is overridden too.
 Registered from hooks.py (`override_doctype_class`, `override_whitelisted_methods`, `before_request`);
 upstream code is not edited. Upstream `get_list` and `get_count` call `RQJob.get_matching_job_ids` by
 the upstream class name, so this class overrides all three.
+
+Round 7: importing this module installs the upstream sinks (`sec_021_rq_sinks`), and a Scheduled Job Type runs
+only a method an installed app registers in `scheduler_events` (`HookOnlyScheduledJobType`).
 """
 
 import frappe
 from frappe.core.doctype.rq_job.rq_job import RQJob, serialize_job
+from frappe.core.doctype.scheduled_job_type.scheduled_job_type import ScheduledJobType
 from frappe.utils import cint, create_batch
 from frappe.utils.background_jobs import get_queues, get_redis_conn
 from rq.exceptions import NoSuchJobError
@@ -20,7 +24,14 @@ from rq.job import Job
 from werkzeug.exceptions import NotFound
 from werkzeug.wrappers import Response
 
-from change_engine.rq_job_scope import bypasses_override, job_bypasses_override, log_value, site_job_ids
+import change_engine.sec_021_rq_sinks  # noqa: F401  (installs the upstream sinks on import)
+from change_engine.rq_job_scope import (
+    bypasses_override,
+    job_bypasses_override,
+    log_value,
+    scheduled_methods,
+    site_job_ids,
+)
 
 UPSTREAM_REMOVE_FAILED_JOBS = "frappe.core.doctype.rq_job.rq_job.remove_failed_jobs"
 
@@ -130,6 +141,21 @@ def refuse_overridden_scheduled_job(doc, method=None):
     if bypasses_override(None, None, doc.get("method"), override_whitelisted_methods):
         _log_refusal("scheduled job type", method=doc.get("method"))
         raise NotFound(response=Response("Not Found", status=404, mimetype="text/plain"))
+
+
+class HookOnlyScheduledJobType(ScheduledJobType):
+    def execute(self):
+        """Run only a method an installed app registers in `scheduler_events`; a Server Script row runs its script.
+
+        Upstream runs `frappe.get_attr(self.method)()` with no whitelist check, on a schedule, on a forced run
+        (`execute_event`) and in-process for any code holding the row, so a row naming any importable function,
+        such as `purge_pending_jobs` (every queue of every site), would run it. Rows synced from hooks are the
+        only ones upstream creates for a method.
+        """
+        if not self.server_script and self.method not in scheduled_methods(frappe.get_hooks("scheduler_events")):
+            _log_refusal("scheduled job type run", method=self.method)
+            raise frappe.PermissionError
+        return super().execute()
 
 
 def _log_refusal(what, **values):

@@ -414,6 +414,57 @@ class TestCeSec005LiveHttp(RealBenchTestCase):
                     status, raw = self._raw(verb, path, self._admin(), internal, body)
                     self.assertEqual((status, raw), (404, b"Not Found"))
 
+    def test_11_property_setter_options_on_a_virtual_field_spare_the_prefix_twins_jobs(self) -> None:
+        """SEC-021 round 7, guard on: the allowlisted adapter accepts `options` on a standard virtual field, and upstream
+        evaluates a virtual field's `options` (with the full exec globals) on every read. A read through the guard must
+        not delete another site's job: neither through the upstream cleanup (needs a System Manager reader) nor through
+        the Redis client of a job (any reader). The adapter's answer is not asserted; on this CI site it refuses with
+        `site_unresolvable`, so the same property setter is also written in-process before the read."""
+        from frappe.custom.doctype.property_setter.property_setter import make_property_setter
+        from frappe.utils.background_jobs import get_queue, get_redis_conn
+        from rq.job import Job, JobStatus
+
+        conn, queue = get_redis_conn(), get_queue("short")
+        reader = self._token_user("sec021-reader", "System Manager")
+        frappe.get_doc("User", f"ce005-sec021-reader-{self._run_tag}@example.invalid").add_roles("Sales User")
+        order = frappe.new_doc("Sales Order")
+        order.name = f"SEC021-{self._run_tag}"
+        order.db_insert()
+        frappe.db.commit()
+        filters = {"doc_type": "Sales Order", "field_name": "last_scanned_warehouse", "property": "options"}
+        cases = (
+            ("cleanup alias", reader, lambda _: "frappe.call('frappe.tests.test_background_jobs.remove_failed_jobs')"),
+            ("job's Redis client", self._staff(),
+             lambda twin: f"frappe.enqueue('frappe.handler.ping').connection.delete('rq:job:{twin}')"),
+        )
+        planted = []
+        try:
+            for label, auth, options in cases:
+                with self.subTest(route=label):
+                    twin = f"{self._site}.sa::sec021-{self._run_tag}-{label[:3]}"  # a prefix twin's failed job
+                    job = Job.create("frappe.ping", id=twin, connection=conn, origin=queue.name, status=JobStatus.FAILED)
+                    job.save()
+                    queue.failed_job_registry.add(job, ttl=900, exc_string="sec021")
+                    planted.append(twin)
+                    self._rpc(
+                        METHOD + "apply_property_setter_change", self._admin(), doctype="Sales Order",
+                        fieldname="last_scanned_warehouse", property_name="options", value=options(twin),
+                    )
+                    make_property_setter("Sales Order", "last_scanned_warehouse", "options", options(twin), "Text")
+                    frappe.db.commit()  # the HTTP worker is another process
+                    status, raw = self._raw("GET", f"/api/resource/Sales%20Order/{order.name}", auth, True)
+                    self.assertNotIn(status, (401, 403, 404), raw[:300])  # the guard served the read
+                    self.assertTrue(Job.exists(twin, connection=conn), f"the read deleted a prefix twin's job ({status})")
+        finally:
+            for twin in planted:
+                queue.failed_job_registry.remove(twin, delete_job=Job.exists(twin, connection=conn))
+            for name in frappe.get_all("Property Setter", filters=filters, pluck="name"):
+                frappe.delete_doc("Property Setter", name, force=True, ignore_permissions=True)
+            frappe.db.delete("Sales Order", {"name": order.name})
+            frappe.db.commit()
+            frappe.clear_cache(doctype="Sales Order")
+
+
 if __name__ == "__main__":
     import unittest
 

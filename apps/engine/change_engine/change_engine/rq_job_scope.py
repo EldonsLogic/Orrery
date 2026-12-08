@@ -10,6 +10,7 @@ matches nothing. A site name never contains `:` (ADR-0099 2.3), so a malformed c
 `bypasses_override` (SEC-021 round 1) spots a request that would reach an overridden upstream
 function by a route that skips the override, such as the upload callback or a re-exported alias.
 `job_bypasses_override` (round 5) applies the same rule to a background job before it runs.
+`scheduled_methods` (round 7) lists the methods a Scheduled Job Type may run: those registered in hooks.
 """
 
 SEPARATOR = "::"
@@ -69,6 +70,21 @@ def job_bypasses_override(method, kwargs, overrides):
     if isinstance(kwargs, dict):
         names += [kwargs.get(key) for key in JOB_NAME_KWARGS]
     return any(bypasses_override(None, None, name, overrides) for name in names)
+
+
+def scheduled_methods(scheduler_events):
+    """The method names an app registers in `scheduler_events`, the only ones a Scheduled Job Type may run.
+
+    Same shape as upstream `insert_events`: each event type maps to a list of methods, and `cron` maps each
+    cron format to a list. Anything else (a non-string method, a malformed entry) adds nothing.
+    """
+    methods = set()
+    for events in (scheduler_events or {}).values():
+        groups = events.values() if isinstance(events, dict) else [events]
+        for group in groups:
+            if isinstance(group, (list, tuple)):
+                methods.update(name for name in group if isinstance(name, str))
+    return methods
 
 
 def log_value(value, limit=LOG_LIMIT):

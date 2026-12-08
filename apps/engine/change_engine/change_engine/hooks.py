@@ -59,7 +59,11 @@ before_request = [
 
 # SEC-021 / R-032: the background job list, count, single read and failed-job cleanup match only this
 # site's exact `<site>::` job ids (upstream matched any id starting with the site name).
-override_doctype_class = {"RQ Job": "change_engine.rq_job_controller.SiteScopedRQJob"}
+# Round 7: a Scheduled Job Type runs only a method registered in `scheduler_events` (any importable function before).
+override_doctype_class = {
+    "RQ Job": "change_engine.rq_job_controller.SiteScopedRQJob",
+    "Scheduled Job Type": "change_engine.rq_job_controller.HookOnlyScheduledJobType",
+}
 override_whitelisted_methods = {
     "frappe.core.doctype.rq_job.rq_job.remove_failed_jobs": "change_engine.rq_job_controller.remove_failed_jobs",
 }

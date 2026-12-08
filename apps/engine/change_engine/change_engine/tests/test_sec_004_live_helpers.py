@@ -169,7 +169,10 @@ class RqJobSiteScopeTests(unittest.TestCase):
                     hooks[node.targets[0].id] = ast.literal_eval(node.value)
                 except ValueError:
                     pass
-        self.assertEqual(hooks["override_doctype_class"], {"RQ Job": "change_engine.rq_job_controller.SiteScopedRQJob"})
+        self.assertEqual(hooks["override_doctype_class"], {
+            "RQ Job": "change_engine.rq_job_controller.SiteScopedRQJob",
+            "Scheduled Job Type": "change_engine.rq_job_controller.HookOnlyScheduledJobType",  # round 7
+        })
         self.assertEqual(
             hooks["override_whitelisted_methods"],
             {"frappe.core.doctype.rq_job.rq_job.remove_failed_jobs": "change_engine.rq_job_controller.remove_failed_jobs"},
@@ -499,6 +502,66 @@ class JobAndScheduledJobHookTests(unittest.TestCase):
         log = ast.unparse(self.fns["_log_refusal"])
         self.assertIn("log_value(value)", log)
         self.assertIn("error('refused %s: %s', what, detail)", log)
+
+
+class SinkTests(unittest.TestCase):
+    """Round 7: the upstream sinks are scoped once, for every route, when `rq_job_controller` is imported."""
+
+    SINKS = ENGINE_PKG / "sec_021_rq_sinks.py"
+
+    def test_scheduled_methods_are_the_hook_registered_ones(self):
+        events = {
+            "all": ["a.b.one", 7, None],
+            "daily_long": ("a.b.two",),
+            "cron": {"0/15 * * * *": ["a.b.three"], "45 0 * * *": [], "bad": "a.b.not_a_list"},
+            "weekly": "a.b.not_a_list_either",
+        }
+        self.assertEqual(scope.scheduled_methods(events), {"a.b.one", "a.b.two", "a.b.three"})
+        for empty in (None, {}, {"all": None}, {"cron": {}}):
+            with self.subTest(empty=empty):
+                self.assertEqual(scope.scheduled_methods(empty), set())
+
+    def test_controller_import_installs_the_sinks(self):
+        """before_request and before_job import rq_job_controller before any handler or job runs (ADR-0099 2.2)."""
+        tree = ast.parse((ENGINE_PKG / "rq_job_controller.py").read_text(encoding="utf-8"))
+        imported = {ast.unparse(n) for n in tree.body if isinstance(n, (ast.Import, ast.ImportFrom))}
+        self.assertIn("import change_engine.sec_021_rq_sinks", imported)
+        sinks = ast.parse(self.SINKS.read_text(encoding="utf-8"))
+        self.assertEqual(ast.unparse(sinks.body[-1]), "install()")
+        install = next(n for n in sinks.body if isinstance(n, ast.FunctionDef) and n.name == "install")
+        assigned = {ast.unparse(t) for n in ast.walk(install) if isinstance(n, ast.Assign) for t in n.targets}
+        self.assertEqual(assigned, {
+            "upstream_rq_job.filter_current_site_jobs",
+            "upstream_jobs.truncate_failed_registry",
+            "upstream_jobs.Callback",
+            "upstream_safe_exec._validate_attribute_read",
+            "SandboxedEnvironment.is_safe_attribute",
+        })
+
+    def test_sinks_use_the_exact_predicate_and_refuse_by_type(self):
+        sinks = ast.parse(self.SINKS.read_text(encoding="utf-8"))
+        fns = {n.name: ast.unparse(n) for n in sinks.body if isinstance(n, ast.FunctionDef)}
+        self.assertIn("site_job_ids(job_ids, getattr(frappe.local, 'site', None))", fns["filter_current_site_jobs"])
+        self.assertIn("site_job_ids(registry.get_job_ids(), site)[limit:]", fns["truncate_failed_registry"])
+        self.assertIn("isinstance(object, QUEUE_OBJECT_TYPES)", fns["_refuse_queue_objects"])
+        self.assertIn("isinstance(obj, QUEUE_OBJECT_TYPES)", fns["_refuse_queue_objects_in_jinja"])
+        types = next(n for n in sinks.body if isinstance(n, ast.Assign) and ast.unparse(n.targets[0]) == "QUEUE_OBJECT_TYPES")
+        self.assertEqual(ast.unparse(types.value), "(Job, Queue, BaseRegistry, Worker, Redis)")
+        callback = next(n for n in sinks.body if isinstance(n, ast.ClassDef) and n.name == "FunctionCallback")
+        self.assertEqual([ast.unparse(b) for b in callback.bases], ["Callback"])
+        init = ast.unparse(callback.body[-1])
+        self.assertIn("if isinstance(func, str):\n        raise frappe.PermissionError(", init)
+        self.assertIn("super().__init__(func, timeout)", init)
+
+    def test_scheduled_job_type_runs_only_hook_methods(self):
+        tree = ast.parse((ENGINE_PKG / "rq_job_controller.py").read_text(encoding="utf-8"))
+        cls = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "HookOnlyScheduledJobType")
+        execute = ast.unparse(next(n for n in cls.body if isinstance(n, ast.FunctionDef) and n.name == "execute"))
+        self.assertIn("scheduled_methods(frappe.get_hooks('scheduler_events'))", execute)
+        self.assertIn("not self.server_script", execute)
+        self.assertIn("raise frappe.PermissionError", execute)
+        self.assertIn("_log_refusal(", execute)
+        self.assertIn("return super().execute()", execute)
 
 
 if __name__ == "__main__":

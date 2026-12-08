@@ -11,6 +11,8 @@ Role specs and routing rules for AI agents (and humans acting in those roles). R
 | [delegation-playbook.md](delegation-playbook.md) | Step by step: delegate to sub-agents by model, briefs, verification, starter prompt for any tool |
 | [model-registry.md](model-registry.md) | Models and tools the founders use; costs |
 | [working-principles.md](working-principles.md) | Four habits every agent follows: think first, keep it simple, change surgically, work to checkable goals |
+| [asking-a-founder.md](asking-a-founder.md) | How an agent puts a decision to a founder: when to ask, one decision per question, options with a recommendation, code and link |
+| [tier3-review-protocol.md](tier3-review-protocol.md) | Prepare and run the line-by-line review of a Tier 3 PR: walkthrough, decisions log, ADR-0031 gate, fix and verify |
 | [team-protocol.md](team-protocol.md) | How an orchestrator builds and runs an agent team: setup, harness, execution loop, evaluation, self-improvement, safety, delivery |
 | [benchmark.md](benchmark.md) | Tasks, metrics and rules for judging a prompt, role or routing change against a baseline; [benchmark-log.md](benchmark-log.md) is the append-only record |
 | [roles.md](roles.md) | The 30 role contracts in six functions; start with three to five |

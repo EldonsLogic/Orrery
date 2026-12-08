@@ -18,7 +18,7 @@ Fixed the partner's round-1 findings on PR #587 (M1 to M3, L1 to L8; M4 was fixe
 - services/blueprint/tests/build_state/test_bs_contract_text.py: asserts detail `blocks_production` as well as BS-006 (L8).
 
 ## Decisions
-- M3: proposed merge order #587 first (keeps 0.2.0 and BO-C-050), then #601 becomes 0.3.0 with BO-C-051 and BO-C-052. Stated in both PR descriptions (#601 is Eldon's PR too). #601 also edits docs/architecture/record-ownership.md, so expect a small merge there.
+- M3: proposed merge order #587 first (keeps 0.2.0 and BO-C-050), then #601 becomes 0.3.0 and renumbers its BO-C-050 to BO-C-052 as BO-C-051 to BO-C-053. Stated in both PR descriptions (#601 is Eldon's PR too). #601 also edits docs/architecture/record-ownership.md, so expect a small merge there.
 - M1 optional part (BMP Cf in the schema pattern) not taken: scope kept to the reviewer's required fix.
 
 ## Tokens or cost

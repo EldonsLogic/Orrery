@@ -115,6 +115,30 @@ def test_classification_table(name):
     ("replace", "modules/marketing/segments/*/filters/*/value", "compliance"),
     ("replace", "modules/marketing/segments/*/labels/en", "cosmetic"),
     ("remove", "modules/marketing", "destructive"),
+    ("replace", "modules/marketing/channels/email/tracking/opens", "compliance"),
+    ("replace", "modules/marketing/channels/email/sender/fromDomain", "compliance"),
+    ("replace", "modules/marketing/channels/email/unsubscribe/oneClick", "compliance"),
+    ("replace", "modules/marketing/channels/email/sendWindows/*/to", "compliance"),
+    ("replace", "modules/marketing/emailTemplates/*/variants/*/unsubscribe/tone", "compliance"),
+    ("add", "modules/marketing/emailTemplates/*/variants/*/unsubscribe", "compliance"),
+    ("replace", "modules/marketing/emailTemplates/*/variants/*/footer/textStyle", "compliance"),
+    ("replace", "modules/marketing/emailTemplates/*/variants/*/subject", "config"),
+    ("replace", "modules/marketing/emailTemplates/*/variants/*/plainText", "config"),
+    ("replace", "modules/marketing/emailTemplates/*/variants/*/blocks/*/text", "config"),
+    ("add", "modules/marketing/emailTemplates/*/variants/*/blocks/*", "config"),
+    ("remove", "modules/marketing/emailTemplates/*/variants/*/blocks/*", "config"),
+    ("reorder", "modules/marketing/emailTemplates/*/variants/*/blocks", "config"),
+    ("add", "modules/marketing/emailTemplates/*", "compliance"),      # a new template brings its own unsubscribe and footer
+    ("remove", "modules/marketing/emailTemplates/*", "compliance"),
+    ("add", "modules/marketing/emailTemplates/*/variants/*", "compliance"),
+    ("remove", "modules/marketing/emailTemplates/*/variants/*", "compliance"),
+    ("add", "modules/marketing/abTests/*", "compliance"),             # a new test may carry release: preapproved_rule
+    ("replace", "modules/marketing/abTests/*/winnerRule", "compliance"),
+    ("replace", "modules/marketing/emailBlocks/*/block/text", "config"),
+    ("replace", "modules/marketing/abTests/*/variants/*/sharePercent", "config"),
+    ("replace", "modules/marketing/abTests/*/winnerRule/metric", "config"),
+    ("replace", "modules/marketing/abTests/*/winnerRule/release", "compliance"),
+    ("replace", "modules/marketing/entities/email_campaign", "destructive"),
     ("replace", "modules/manufacturing/materialTransfer", "compliance"),
     ("replace", "modules/manufacturing/bom/multiLevel", "compliance"),
     ("replace", "modules/manufacturing/bom/withOperations", "compliance"),
@@ -260,6 +284,42 @@ def test_integration_added_or_mapping_changed_is_compliance():
     c = json.loads(json.dumps(b))
     c["integrations"] = a["integrations"]
     ops = diff(b, c)["ops"]
+    assert ops and {o["impact"] for o in ops} == {"compliance"}, ops
+
+
+def test_email_compliance_and_template_content_changes():
+    """BPL-066: email consent, the unsubscribe block, the tracking opt-in and sender identity are compliance;
+    template content edits are config."""
+    a = _modules_example()
+    mkt = lambda b: b["modules"]["marketing"]
+    compliance = (lambda b: mkt(b)["channels"]["email"]["tracking"].update(clicks=not mkt(b)["channels"]["email"]["tracking"]["clicks"]),
+                  lambda b: mkt(b)["channels"]["email"]["sender"].update(fromLocalPart="offers"),
+                  lambda b: mkt(b)["emailTemplates"][0]["variants"][0]["unsubscribe"].update(tone="accent"),
+                  lambda b: mkt(b)["emailTemplates"][0]["variants"][0]["footer"].update(tone="accent"))
+    config = (lambda b: mkt(b)["emailTemplates"][0]["variants"][0].update(subject="New subject"),
+              lambda b: mkt(b)["emailTemplates"][0]["variants"][1]["blocks"].pop(),
+              lambda b: mkt(b)["emailBlocks"][0]["block"].update(text="New header"))
+    for impact, edits in (("compliance", compliance), ("config", config)):
+        for edit in edits:
+            b = json.loads(json.dumps(a))
+            edit(b)
+            ops = diff(a, b)["ops"]
+            assert ops and {o["impact"] for o in ops} == {impact}, ops
+
+
+def test_whole_email_template_and_ab_test_arrays_are_compliance():
+    """#412 line-by-line item 32: adding, removing or replacing the whole emailTemplates array brings or drops every
+    unsubscribe and footer block, and the first abTests array may carry release preapproved_rule."""
+    a = _modules_example()
+    without = json.loads(json.dumps(a))
+    del without["modules"]["marketing"]["emailTemplates"], without["modules"]["marketing"]["abTests"]
+    del without["modules"]["marketing"]["emailBlocks"]
+    for old, new in ((without, a), (a, without)):
+        ops = [o for o in diff(old, new)["ops"] if "emailTemplates" in o["path"] or "abTests" in o["path"] and o["op"] == "add"]
+        assert ops and {o["impact"] for o in ops} == {"compliance"}, ops
+    b = json.loads(json.dumps(a))
+    b["modules"]["marketing"]["emailTemplates"] = {"not": "a list"}
+    ops = [o for o in diff(a, b)["ops"] if "emailTemplates" in o["path"]]
     assert ops and {o["impact"] for o in ops} == {"compliance"}, ops
 
 

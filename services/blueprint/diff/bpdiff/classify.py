@@ -43,6 +43,19 @@ DESTRUCTIVE_CHANGES = {spath("modules/crm/pipeline/stages/*/kind"), spath("modul
                        spath("modules/projects/taskStatuses/*/engineStatus")}
 # Billing hours through a sales invoice reaches the ledger (#396 review H2): any change is compliance.
 BILLING_PATHS = [spath("modules/projects/timesheets/billable"), spath("modules/projects/timesheets/invoicingComponent")]
+# Marketing email (BPL-066): the unsubscribe and footer blocks of a template variant, and whether a human approves
+# the A/B winner send, are compliance; other template content is config. Only the op at or inside them matches.
+EMAIL_COMPLIANCE = [spath("modules/marketing/emailTemplates/*/variants/*/unsubscribe"),
+                    spath("modules/marketing/emailTemplates/*/variants/*/footer"),
+                    spath("modules/marketing/abTests/*/winnerRule/release")]
+# Adding or removing a whole template or variant brings or drops its unsubscribe and footer blocks (one op without
+# values), and a whole new A/B test or winnerRule may carry release: preapproved_rule (BPL-066 review items 1 and 7):
+# add, remove or replace of these nodes is compliance. Removing an A/B test stays config. The whole emailTemplates
+# array (added, removed or replaced) and the first abTests array are covered too (#412 line-by-line item 32).
+EMAIL_COMPLIANCE_NODES = {spath("modules/marketing/emailTemplates"), spath("modules/marketing/emailTemplates/*"),
+                          spath("modules/marketing/emailTemplates/*/variants/*")}
+EMAIL_COMPLIANCE_ADD = {spath("modules/marketing/emailTemplates"), spath("modules/marketing/abTests"),
+                        spath("modules/marketing/abTests/*"), spath("modules/marketing/abTests/*/winnerRule")}
 # bpdiff emits one op for a whole new block, with no values: adding or replacing `timesheets` may switch billing on
 # (#396 round-2 review M1), so it takes the compliance path by path. Its removal stays destructive. The same holds
 # for adding or replacing the whole projects module (#396 round-2 fix-check Low 3) and the whole `modules` object,
@@ -75,8 +88,10 @@ def impact_of(kind: str, sp: SPath) -> str:
     head = sp[0] if sp else ""
     if kind in ("add", "replace") and sp in COMPLIANCE_BLOCKS:
         return "compliance"
+    if sp in EMAIL_COMPLIANCE_NODES and kind in ("add", "remove") or sp in EMAIL_COMPLIANCE_ADD and kind in ("add", "replace"):
+        return "compliance"
     if (head == "compliance" or any(_related(sp, p) for p in COMPLIANCE_COMPANY + MODULE_COMPLIANCE)
-            or any(_starts(sp, p) for p in BILLING_PATHS)
+            or any(_starts(sp, p) for p in BILLING_PATHS + EMAIL_COMPLIANCE)
             or sp in INTEGRATION_ROUTE or _starts(sp, INTEGRATION_MAPPINGS)):
         return "compliance"
     if head == "branding":

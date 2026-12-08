@@ -8,7 +8,8 @@
   "provides": [
     { "capability": "marketing.module", "artifacts": [{ "type": "entity", "ref": "campaign" }] },
     { "capability": "marketing.campaign", "artifacts": [{ "type": "entity", "ref": "campaign" }] },
-    { "capability": "marketing.messaging_campaign", "artifacts": [{ "type": "entity", "ref": "messaging_campaign" }] }
+    { "capability": "marketing.messaging_campaign", "artifacts": [{ "type": "entity", "ref": "messaging_campaign" }] },
+    { "capability": "marketing.email_campaign", "artifacts": [{ "type": "entity", "ref": "email_campaign" }] }
   ],
   "requires": [],
   "parameters": [],

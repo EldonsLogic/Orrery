@@ -13,11 +13,12 @@ import { CompareView } from '../../../components/site/resource/CompareView';
 import { FactsView } from '../../../components/site/resource/FactsView';
 import { TermView } from '../../../components/site/resource/GlossaryView';
 import { GuideView } from '../../../components/site/resource/GuideView';
+import { HelpView } from '../../../components/site/resource/HelpView';
 import { CompareHub, GlossaryHub, GuidesHub } from '../../../components/site/resource/Hubs';
 import { TrustView } from '../../../components/site/resource/TrustView';
 import { isLocale, locales, type Locale } from '../../../i18n';
 import { getCopy, type CountryCopy, type ModuleCopy, type ProductCopy, type SolutionCopy } from '../../../site/content';
-import { compareCopy, factsCopy, guideCopy, termCopy, trustCopy } from '../../../site/resources';
+import { compareCopy, factsCopy, guideCopy, helpCopy, termCopy, trustCopy } from '../../../site/resources';
 import { pageByPath, ROUTED_PAGES } from '../../../site/pages';
 import { stripRich } from '../../../site/rich';
 import { TOOL_PATHS, toolsCopy } from '../../../site/tools/copy';
@@ -44,7 +45,7 @@ const copyFor = (locale: Locale, path: string) => getCopy<AnyCopy>(path, locale)
 function resourceMeta(locale: Locale, path: string): { title: string; description: string } | undefined {
   const [kind, slug] = path.split('/');
   const c = kind === 'compare' && slug ? compareCopy(slug, locale) : kind === 'guides' && slug ? guideCopy(slug, locale)
-    : path === 'facts' ? factsCopy(locale) : path === 'trust' ? trustCopy(locale) : undefined;
+    : path === 'facts' ? factsCopy(locale) : path === 'trust' ? trustCopy(locale) : path === 'help' ? helpCopy(locale) : undefined;
   if (c) return { title: stripRich(c.metaTitle), description: stripRich(c.metaDescription) };
   const term = kind === 'glossary' && slug ? termCopy(slug, locale) : undefined;
   return term ? { title: `${term.term} | ${getT(locale, 'pages')('glossary.title')}`, description: stripRich(term.definition) } : undefined;
@@ -70,6 +71,7 @@ export default async function Page({ params }: { params: Promise<{ locale: strin
   if (kind === 'glossary' && slug) { const c = termCopy(slug, locale); if (c) return <TermView locale={locale} page={page} copy={c} />; }
   if (page.path === 'facts') { const c = factsCopy(locale); if (c) return <FactsView locale={locale} page={page} copy={c} />; }
   if (page.path === 'trust') { const c = trustCopy(locale); if (c) return <TrustView locale={locale} page={page} copy={c} />; }
+  if (page.path === 'help') { const c = helpCopy(locale); if (c) return <HelpView locale={locale} page={page} copy={c} />; }
   if (page.path === 'compare') return <CompareHub locale={locale} page={page} />;
   if (page.path === 'guides') return <GuidesHub locale={locale} page={page} />;
   if (page.path === 'glossary') return <GlossaryHub locale={locale} page={page} />;

@@ -3,7 +3,7 @@
 Date: 2026-12-05
 Author: eldon
 Tool and model: claude-code
-Plan IDs: CMP-047,CMP-055,PLT-054,PLT-045,BPL-087
+Plan IDs: CMP-047,CMP-055,PLT-054,PLT-045,BPL-088
 
 ## Summary
 Applied Eldon's line-by-line review of #490 (22 items): the CMP-047 contract fixes for items 2, 3, 4, 5 and 9, tests first, plus new plan rows for the follow-ups in code that is already on main (items 11, 12, 13, 14, 18). Merged main and retargeted the PR to main after #489 merged (item 1).
@@ -14,7 +14,7 @@ Applied Eldon's line-by-line review of #490 (22 items): the CMP-047 contract fix
 - contracts/country-pack-floor.schema.json, contracts/country-pack-store.md: mandatory floor compare at or above the high-water mark and on a seed; the cohort, identity and downgrade rules; changelog.
 - contracts/examples/country-pack-registry-row-sa-no-pin.json: first canary row carries `scheduleRef`.
 - docs/decisions/ADR-0094-...md: Consequences line for the review decisions (ADR still Proposed).
-- docs/PLAN.md: rows CMP-055, PLT-054, PLT-045, BPL-087, PLT-046, QA-032.
+- docs/PLAN.md: rows CMP-055, PLT-054, PLT-045, BPL-088, PLT-046, QA-032.
 - docs/open-questions.md: Q-791 (one site class per tenant?).
 
 ## Decisions

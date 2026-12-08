@@ -19,7 +19,7 @@ def label(key: str, lang: str) -> str:
 def label_keys() -> set:
     """Every key the screens use; tests check both languages carry all of them."""
     keys = {"bs.title", "bs.stale_notice", "bs.gate_notice", "bs.pending.applying", "bs.pending.unknown", "bs.pending.sandbox",
-            "bs.pending.live"}
+            "bs.pending.live", "bs.error.BS-018.some"}
     keys |= {f"bs.state.{s}" for s in STATES} | {f"bs.reason.{r}" for r in REASONS} | {f"bs.confirm.{c}" for c in CONFIRMATIONS}
     keys |= {f"bs.check.{c}" for c in CUTOVER_CHECKS} | {f"bs.error.{c}" for c in CODES}
     return keys

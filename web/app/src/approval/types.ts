@@ -25,7 +25,7 @@ export type CostSection = {
 };
 export type GapsSection = {
   id: 'gaps'; labelKey: string; counts: { covered: number; partial: number; uncovered: number };
-  items: ReadonlyArray<{ kindKey: string; status: string; statusKey: string; ref: string }>; moreItems: number; noneKey: string | null;
+  items: ReadonlyArray<{ kindKey: string; status: string; statusKey: string; ref: string; /** DSC-032: the ref was shortened. */ cut?: boolean }>; moreItems: number; noneKey: string | null;
 };
 export type SimulationSection = { id: 'simulation'; labelKey: string; introKey: string; checks: ReadonlyArray<LabelRef>; noticeKey: string };
 export type Section = SummarySection | CostSection | GapsSection | SimulationSection;

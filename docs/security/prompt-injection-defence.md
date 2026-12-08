@@ -201,7 +201,7 @@ Further rules:
 ### 5.2 Rendering model output (T46)
 | Channel | Rule |
 |---|---|
-| Markdown images | Not rendered from model output. No remote image loads in chat, emails or generated documents |
+| Markdown images | Not rendered from model output. No remote image loads from model output or untrusted content in chat, emails or generated documents. A platform-inserted tracking pixel in a tenant's marketing email is outside this rule: platform code builds its URL (never the model or content), and it is consent-gated ([connector-email](../../contracts/connector-email.md) section 9, Q-765, decided by Eldon 2026-12-04) |
 | Links | Rendered as text plus a visible, full destination. Clickable only if the host is on the tenant or platform allowlist, or the URL appeared verbatim in an L2 turn. No query-string data appended by the model |
 | HTML and scripts | Model output is rendered as text and a safe markdown subset. No raw HTML, no iframes, no forms |
 | Reference-style links, autolinks, link previews, unfurling | Disabled for model output |

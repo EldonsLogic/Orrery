@@ -1,9 +1,9 @@
-"""Component certification binding (contracts/engine-adapter.md 4.3, 4.4; ADP-C-074 to ADP-C-076; ADR-0101, BPL-086).
+"""Component certification binding (contracts/engine-adapter.md 4.3, 4.4; ADP-C-074 to ADP-C-076; ADR-0106, BPL-086).
 
 The 0.3.0 samples (contracts/examples/compiled-artifact-v0-3-*.json) are the 0.1.0 samples with artifactSchema 0.3.0
 and each component bound to the fixture registry manifest of the same id and version (services/blueprint/fixtures/
 registry: certification.level and the manifest digest), resealed. test_bound_samples_are_derived_from_the_0_1_0_samples
-pins that derivation; the 0.1.0 samples stay unchanged for adapters that speak only 0.1 (ADR-0101 point 7).
+pins that derivation; the 0.1.0 samples stay unchanged for adapters that speak only 0.1 (ADR-0106 point 7).
 """
 import copy
 import json
@@ -31,7 +31,7 @@ def _manifests() -> dict:
 
 def bind(sample: dict) -> dict:
     """The 0.3.0 counterpart of a 0.1.0 sample: same content, bound components, resealed (inverse first)."""
-    from registry import manifest_digest  # the one digest definition the compiler uses (ADR-0101 point 2)
+    from registry import manifest_digest  # the one digest definition the compiler uses (ADR-0106 point 2)
     mans, art = _manifests(), copy.deepcopy(sample)
     for a in (art, art.get("inverse")):
         if a is None:
@@ -61,7 +61,7 @@ def _site(h, site_class: str):
 
 def speaks_03(h) -> bool:
     """Whether the adapter under test speaks contract 0.3 (lists contract 0.3.x and artifact schema 0.3.0 together).
-    An adapter that speaks only 0.1 or 0.2 (the engine adapter until ERP-046, ADR-0101 point 7) is still conformant."""
+    An adapter that speaks only 0.1 or 0.2 (the engine adapter until ERP-046, ADR-0106 point 7) is still conformant."""
     caps = h.call("capabilities", t.ctx("platform"), {})["result"]
     speaks = any(v.split(".")[:2] == ["0", "3"] for v in caps["contractVersions"])
     assert speaks == ("0.3.0" in caps["artifactSchemaVersions"])

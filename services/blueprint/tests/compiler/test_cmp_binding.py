@@ -1,4 +1,4 @@
-"""Certification binding in compiled artifacts (compiled-artifact 0.3.0, ADR-0101, BPL-086): every component entry, in
+"""Certification binding in compiled artifacts (compiled-artifact 0.3.0, ADR-0106, BPL-086): every component entry, in
 the forward artifact and its inverse, carries the level and manifest digest of the registry manifest the compile
 resolved for that side. The digest here is recomputed with hashlib, not with the helper the compiler uses.
 Bound means: always for production; for sandbox when the target adapter lists artifact schema 0.3.0."""

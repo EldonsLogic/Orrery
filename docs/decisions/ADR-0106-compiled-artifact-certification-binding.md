@@ -1,4 +1,4 @@
-# ADR-0101: Compiled artifacts carry component certification levels; the adapter re-checks them
+# ADR-0106: Compiled artifacts carry component certification levels; the adapter re-checks them
 
 Status: Proposed
 Owner: eldon

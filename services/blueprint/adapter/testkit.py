@@ -141,7 +141,7 @@ def approvals_for(plan_result: dict, artifact: dict) -> dict:
 
 
 def _version(artifact) -> str:
-    """The contract version a caller states for this artifact: its schema minor must match (4.3, ADR-0072, ADR-0101)."""
+    """The contract version a caller states for this artifact: its schema minor must match (4.3, ADR-0072, ADR-0106)."""
     return {"0.2.0": "0.2.0", "0.3.0": "0.3.0"}.get(artifact.get("artifactSchema"), "0.1.2")
 
 

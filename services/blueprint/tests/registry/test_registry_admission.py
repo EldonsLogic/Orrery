@@ -204,7 +204,7 @@ def test_a_login_with_a_trailing_newline_is_refused():
 
 
 def test_a_caller_edit_after_admission_changes_nothing():
-    """ADR-0101: level and digest come from the manifest exactly as admitted (#598 line-by-line item 29)."""
+    """ADR-0106: level and digest come from the manifest exactly as admitted (#598 line-by-line item 29)."""
     from registry import manifest_digest
     mm = [fixture_manifest()]
     reg = Registry.from_manifests(mm)

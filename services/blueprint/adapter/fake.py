@@ -19,9 +19,9 @@ from .contract import CONTRACTS, artifact_hashes, canon, response_validator, sch
 
 ADAPTER_ID = "frappe"  # internal id; the sample artifacts name it in engineTarget.adapter (contract open question 12)
 ADAPTER_VERSION = "0.1.0"
-CONTRACT_VERSIONS = ["0.1.3", "0.2.1", "0.3.0"]  # 0.2: derived reorder (ADR-0072); 0.2.1: features.splitLinkCycles (ADR-0075); 0.3: component eligibility (ADR-0101)
-ARTIFACT_SCHEMA_VERSIONS = ["0.1.0", "0.2.0", "0.3.0"]  # 0.2.0: derived reorder steps (ADR-0072); 0.3.0: certification binding (ADR-0101)
-# Contract 4.4 (0.3.0, ADR-0101): certification levels a site class allows. The registry's environment table
+CONTRACT_VERSIONS = ["0.1.3", "0.2.1", "0.3.0"]  # 0.2: derived reorder (ADR-0072); 0.2.1: features.splitLinkCycles (ADR-0075); 0.3: component eligibility (ADR-0106)
+ARTIFACT_SCHEMA_VERSIONS = ["0.1.0", "0.2.0", "0.3.0"]  # 0.2.0: derived reorder steps (ADR-0072); 0.3.0: certification binding (ADR-0106)
+# Contract 4.4 (0.3.0, ADR-0106): certification levels a site class allows. The registry's environment table
 # (services/blueprint/registry ELIGIBLE_LEVELS); a drift test keeps the two equal. draft is allowed for no class.
 ELIGIBLE_LEVELS = {"sandbox": ("tested", "reviewed", "certified", "regulated"), "production": ("certified", "regulated")}
 PRE_BINDING_SCHEMAS = ("0.1.0", "0.2.0")  # artifacts without certificationLevel
@@ -450,7 +450,7 @@ class FakeAdapter:
             raise AdapterError("unsupported_engine_target")
 
     def _check_eligibility(self, artifact: dict, site: _Site | None):
-        """Contract 4.4 (0.3.0, ADR-0101): every component of the artifact and of its embedded inverse must have a
+        """Contract 4.4 (0.3.0, ADR-0106): every component of the artifact and of its embedded inverse must have a
         level the site's class allows. Without a site there is no class: the site lookup refuses later. Details carry
         the pointer only, never the level or digest."""
         if site is None:

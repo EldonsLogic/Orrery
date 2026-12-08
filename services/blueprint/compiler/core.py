@@ -28,7 +28,7 @@ def compile_blueprint(blueprint: Any, registry: Any, engine_mapping: Any, *, env
     its inverse (BPL-039). `adapter_features` is the target adapter's capabilities().features: a Link cycle among new
     entities, or one an incremental change closes (BPL-079), compiles only when it states splitLinkCycles, else
     CMP-ART-007 (ADR-0075). `artifact_schemas` is the target adapter's capabilities().artifactSchemaVersions
-    (ADR-0101): a production artifact is always bound (schema 0.3.0, each component with its certification level and
+    (ADR-0106): a production artifact is always bound (schema 0.3.0, each component with its certification level and
     manifest digest) and is refused (CMP-ART-008) for an adapter that states a list without 0.3.0; a sandbox artifact
     is bound when the list names 0.3.0 and keeps the pre-binding shape (0.1.0, or 0.2.0 with a derived reorder)
     otherwise, including when no list is given (callers whose adapter speaks only 0.1, until ERP-046). Returns
@@ -48,7 +48,7 @@ def compile_blueprint(blueprint: Any, registry: Any, engine_mapping: Any, *, env
 
 
 def _binding(environment: Any, schemas: Any) -> bool:
-    """Whether the artifact is bound (schema 0.3.0, ADR-0101). Fails closed for production."""
+    """Whether the artifact is bound (schema 0.3.0, ADR-0106). Fails closed for production."""
     lists_bound = isinstance(schemas, (list, tuple)) and art.BOUND_SCHEMA in schemas
     if environment == "production":
         if schemas is not None and not lists_bound:

@@ -17,7 +17,7 @@ from .store import ID_RE, DirectoryStore, ManifestStore, RawManifest
 
 # Environments a component may be used in, by certification level (docs/architecture/component-library.md, ADR-0034).
 # Fails closed: an unknown level or environment is never eligible; draft is eligible nowhere. The engine adapter's
-# eligibility check (contracts/engine-adapter.md 4.4, ADR-0101) uses the same table, keyed by site class.
+# eligibility check (contracts/engine-adapter.md 4.4, ADR-0106) uses the same table, keyed by site class.
 ELIGIBLE_LEVELS = {
     "sandbox": ("tested", "reviewed", "certified", "regulated"),
     "production": ("certified", "regulated"),
@@ -25,7 +25,7 @@ ELIGIBLE_LEVELS = {
 
 
 def manifest_digest(manifest: dict) -> str:
-    """`manifestDigest` of compiled-artifact 0.3.0 (ADR-0101): sha256 over the canonical JSON (sorted keys, no spaces,
+    """`manifestDigest` of compiled-artifact 0.3.0 (ADR-0106): sha256 over the canonical JSON (sorted keys, no spaces,
     UTF-8, no NaN; the same rule as the artifact's integrity.algorithm) of the manifest exactly as admitted."""
     body = json.dumps(manifest, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
     return "sha256:" + hashlib.sha256(body.encode("utf-8")).hexdigest()

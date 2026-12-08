@@ -42,8 +42,9 @@ permissions:
   contents: read
 
 concurrency:
-  group: tests-${{ github.ref }}
-  # Pushes to main test only their own commits, so a cancelled push run would leave paths untested.
+  # Pushes to main test only their own commits, so each push gets its own group: a cancelled or
+  # replaced pending push run would leave that push's paths untested.
+  group: tests-${{ github.event_name == 'push' && github.sha || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:

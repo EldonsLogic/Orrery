@@ -17,7 +17,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: licences-${{ github.ref }}
+  # One group per push to main (each push scans only its own commits); per ref otherwise.
+  group: licences-${{ github.event_name == 'push' && github.sha || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:

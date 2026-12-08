@@ -285,3 +285,22 @@ def test_a_truthy_non_bool_proof_does_not_skip_the_back_off(w):
     m.svc.cfg = replace(FAST, backoff_free=2, backoff_cap=3600, backoff_base=3600)
     spray(m)
     assert code(lambda: sign_in(m, "bad", None, "anywhere")) == "IDN-061"
+
+
+def test_padding_key_gets_the_same_store_call_as_the_account_and_lane_keys(w):
+    """Different-model review: the padding key did not escalate, so its store write
+    differed in shape from the account or lane key that a right password writes."""
+    seen = {}
+
+    class Args(InMemoryFactorRepository):
+        def begin_attempt(self, key, *a):
+            seen[key.split(":")[0]] = a[1:]  # every argument but the time
+            return super().begin_attempt(key, *a)
+    m = MfaWorld(w, Args())
+    m.svc.cfg = replace(FAST, backoff_free=2, backoff_cap=3600, backoff_base=3600)
+    _, pw = enrolled(m)
+    code(lambda: sign_in(m, pw, "000000", "a"))
+    code(lambda: sign_in(m, "nope", "000000", "b"))
+    spray(m)
+    code(lambda: sign_in(m, pw, "000000", "c"))
+    assert seen["customer"] == seen["pad"] == seen["lane"]

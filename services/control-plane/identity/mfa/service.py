@@ -286,7 +286,9 @@ class MfaService:
         if password_ok:
             key = (self._lane_key if lane else self._account_key)(realm, subject_id)
             return self._tick(key, escalate=True)
-        self._tick(self._pad_key(realm, subject_id), escalate=False)
+        # same call and arguments as the account or lane key, so the store work
+        # (count, lock, escalation) has the same shape; its answer is ignored
+        self._tick(self._pad_key(realm, subject_id), escalate=True)
         return False
 
     def _release(self, keys) -> None:

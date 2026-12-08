@@ -14,6 +14,10 @@ Fixes in #582 for the partner's round-2 review (at 0508277b): M1 key hygiene, M2
 - services/control-plane/tests/identity/test_mfa_throttling_review.py: M1, M2, M3 and Low tests; 15 fail on the previous head.
 - docs/decisions/ADR-0047-mfa-design.md (Proposed): N3 notes what is built.
 
+## Task trail
+- Different-model security review (Codex, read-only) of 0508277b..c8547046, briefed on the Q-837 code lane. Verdict CHANGES. Fixed: the padding key now escalates like the account and lane keys, so a right and a wrong password make the same store call (test added). Not changed, for both founders: (High as rated) the code lane evaluates passwords during back-off at the gateway limiter's rate; this is the Q-837 decision, and every lane failure answers IDN-061, so it gives no password oracle. (Medium) a password holder can close both the account key and the lane key (known cost of Q-837, pinned by a test). (Medium) a lost consume race or a policy denial in the lane answers its own code, only after password and code both matched. (Medium) a tenant suspended between the precheck and token issue loses the consumed code and cleared counters; needs the real store's transaction (Q-222).
+- Control-plane tests: 710 passed.
+
 ## Decisions
 - L3 (attempt handle for `release_attempt`, platform-only lockout audit event) left for the real-store slice (Q-222) and F4; listed in the PR comment for both founders.
 

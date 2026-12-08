@@ -5,13 +5,15 @@ name: Licence scan
 # licence-scan is a required check, so the trigger has no path filter and the job always reports.
 # GOV-049 cost control: the scan steps run only when something the scanner reads changed
 # (dependency manifests and lockfiles, Dockerfiles, shell scripts, YAML with pip installs, the
-# licence policy, register and check scripts), on workflow_dispatch, or when the diff is unknown.
+# licence policy, register and check scripts), weekly, on workflow_dispatch, or when the diff is unknown.
 on:
   pull_request:
   push:
     branches:
       - main
   workflow_dispatch:
+  schedule:
+    - cron: "41 4 * * 2"  # weekly full scan: catches drift in unpinned transitive dependencies
 
 permissions:
   contents: read
@@ -25,10 +27,12 @@ jobs:
   licence-scan:
     name: licence-scan
     runs-on: [self-hosted, linux, seshna]
+    timeout-minutes: 30
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
           fetch-depth: 0
 
       - name: Did a dependency or licence input change? (fail-closed)
@@ -57,6 +61,7 @@ jobs:
           fi
           if [ "$RUN" = "0" ]; then
             echo "No dependency manifest, lockfile or licence input changed; licence scan not needed."
+            echo "Licence scan skipped: no licence input changed in this diff (full scan runs weekly)." >> "$GITHUB_STEP_SUMMARY"
           fi
           echo "run=$RUN" >> "$GITHUB_OUTPUT"
 

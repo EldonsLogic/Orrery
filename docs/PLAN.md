@@ -179,7 +179,7 @@ Prefixes: GOV governance and workflow, LEG legal and company, SEC security, DAT 
 | OPR-001 | Agent runtime: loop, tool calls, traces, budgets | Operate | G2 | PLT-025 | eldon | done |
 | OPR-002 | Intent router: discover, ask, act, change | Operate | G2 | OPR-001 | eldon | done |
 | OPR-003 | Tool API generator: typed actions per tenant from the Blueprint | Operate | G2 | BPL-003 | eldon | done |
-| OPR-004 | Tool permission enforcement with the caller's own role and scope | Operate | G2 | OPR-003,ERP-008 | eldon | todo |
+| OPR-004 | Tool permission enforcement with the caller's own role and scope. Includes (was OPR-031, starts once #528 lands): OPR-029 follow-up (#528 review): `ReportBuilder` reads metric definitions only through `MetricService.definition()` in `services/operate/reports/builder.py` (drop `_defs()` and its read of the private registry) for drafting and running, with tests that unknown and unreadable metrics keep their refusals and that the RPT-003 versus RPT-004 split is not an oracle on metric ids for a caller who may not read the metric; Tier 2. | Operate | G2 | OPR-003,ERP-008 | eldon | todo |
 | OPR-005 | Confirm-before-write previews for chat actions | Operate | G2 | OPR-004 | eldon | todo |
 | OPR-006 | Semantic layer for metrics | Operate | G2 | BPL-003,ERP-009 | eldon | done |
 | OPR-007 | Approval inbox backend | Operate | G2 | OPR-004 | eldon | todo |
@@ -625,6 +625,8 @@ Rows added after the 503-row baseline whose whole scope is carried by a host pla
 - GOV-097: folded into SEC-008
 - LEG-025: folded into #547, the PR that carries its work
 - OPR-029: folded into #528, the PR that carries its work
+- OPR-031: folded into OPR-004
+- OPR-038: folded into #528, the PR that carries its work
 - OPR-039: folded into OPR-008, after the OPR-042 wiring (Tier 3, ADR and different-model security review kept)
 - OPR-040: folded into #552, the PR that carries its work
 - OPR-042: folded into OPR-008

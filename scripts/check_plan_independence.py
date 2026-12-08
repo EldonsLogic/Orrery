@@ -6,7 +6,7 @@ Rules over docs/PLAN.md, for every row that is not done:
 2. If it depends on a row owned by the other founder that is not done, that row must be in an EARLIER gate.
    Inside one gate the two lanes are therefore independent; cross-lane needs are met by interface rows
    (contracts, fakes, fixtures) scheduled a gate earlier.
-Dependencies are listed in the Depends column. Exit 1 with one line per violation.
+Dependencies are listed in the Depends column; a folded ID counts as its host row. Exit 1 with one line per violation.
 """
 import sys
 from pathlib import Path
@@ -24,9 +24,13 @@ def check(rows):
         if r["Owner"] == "unassigned":
             errors.append(f"PLAN.md:{r['line']}: {r['ID']} has no owner (assign eldon or partner)")
             continue
-        for d in [x.strip() for x in r["Depends"].replace(" ", ",").split(",") if x.strip() and x.strip() != "-"]:
+        for d in r["deps"]:  # folded IDs resolved to their host row by parse_plan
             dep = by.get(d)
-            if not dep or dep["Status"] == "done":
+            if not dep:
+                errors.append(f"PLAN.md:{r['line']}: {r['ID']} depends on {d}, which is not a plan row; "
+                              f"independence cannot be checked")
+                continue
+            if dep["Status"] == "done":
                 continue
             if dep["Owner"] != r["Owner"] and GATES.index(dep["Gate"]) >= GATES.index(r["Gate"]):
                 errors.append(

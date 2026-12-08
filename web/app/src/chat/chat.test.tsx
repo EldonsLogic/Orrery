@@ -161,6 +161,9 @@ describe('flows with the fake port', () => {
     const clash = render('en', <ConfirmCard confirm={{ ...s.confirm!, target: 'SO-1' }} onAnswer={() => {}} />);
     expect(clash).not.toContain('>Confirm<');
     expect(clash).toContain(messages.en.chat.confirm.unknownAction.replace(/<\/?brand>/g, ''));
+    const clashAr = render('ar', <ConfirmCard confirm={{ ...s.confirm!, target: 'SO-1' }} onAnswer={() => {}} />);
+    expect(clashAr).not.toContain(`>${messages.ar.chat.confirm.confirm}<`);
+    expect(clashAr).toContain(`>${messages.ar.chat.confirm.cancel}<`);
     expect(out).toContain('>Confirm<');
     expect(out).toContain('>Cancel<');
     p.respond({ confirmId: s.confirm!.confirmId, accepted: true });

@@ -169,6 +169,26 @@ def test_integration_and_platform_kinds_are_accepted_and_labelled_in_both_langua
     assert f"oa.gap.kind.{kind}" in labels("en") and f"oa.gap.kind.{kind}" in labels("ar")
 
 
+# ----- BPL-074: the port names the uncovered items for the go-live refusal (BS-018) -----------------------------------
+def test_the_port_names_the_uncovered_and_not_analysed_items_in_order():
+    svc, w = world_with(mixed())
+    v = _verify(svc, w)
+    assert v["blocksProduction"] is True and v["uncoveredItems"] == ["vat:vat.sa", "payroll:payroll.unmapped"]
+
+
+def test_the_port_names_no_item_when_every_item_is_covered_or_partial_non_statutory():
+    svc, w = eligible_world(reqs=[r("vat", "vat.sa", "covered"), r("entity", "customer", "covered") | {"status": "partial"}])
+    v = _verify(svc, w)
+    assert v["blocksProduction"] is False and v["uncoveredItems"] == []
+
+
+def test_the_port_names_no_item_when_the_gap_report_cannot_be_read():
+    svc, w = world_with([r("vat", "vat.sa", "uncovered")])
+    w.gap = {"schema": "1", "requirements": "broken"}
+    v = _verify(svc, w)
+    assert v["blocksProduction"] is True and v["uncoveredItems"] == []      # the machine refuses with BS-006
+
+
 @pytest.mark.parametrize("kind", STATUTORY)
 def test_partial_statutory_coverage_blocks_production_on_the_owner_screen(kind):
     """PR #505 finding 3: partial vat, payroll or wps blocks production (fail closed); the summary flag stays as DSC-020 sets it."""
@@ -244,6 +264,25 @@ def test_a_production_eligible_quote_carries_no_such_note():
 def test_the_block_labels_say_partly_covered_in_both_languages():
     assert "partly" in labels("en")["oa.gaps.blocks_production"]
     assert "جزئيً" in labels("ar")["oa.gaps.blocks_production"]
+
+
+@pytest.mark.parametrize("kind", ("vat", "payroll", "wps"))
+def test_the_port_names_a_partial_statutory_item(kind):
+    """BPL-074 on top of #505: a partial statutory row blocks production, so go-live names it (BS-018)."""
+    svc, w = eligible_world(reqs=[r(kind, f"{kind}.sa", "covered") | {"status": "partial"}])
+    v = _verify(svc, w)
+    assert v["blocksProduction"] is True and v["uncoveredItems"] == [f"{kind}:{kind}.sa"]
+
+
+def test_the_port_does_not_name_a_partial_non_statutory_item():
+    svc, w = eligible_world(reqs=[r("entity", "customer", "covered") | {"status": "partial"}, r("wps", "wps.sa", "covered")])
+    assert _verify(svc, w)["uncoveredItems"] == []
+
+
+def test_the_port_names_no_item_when_only_the_quote_is_not_production_eligible():
+    svc, w = eligible_world("sandbox", True)
+    v = _verify(svc, w)
+    assert v["blocksProduction"] is True and v["uncoveredItems"] == []      # the machine refuses with BS-006
 
 
 def old_rule_world():

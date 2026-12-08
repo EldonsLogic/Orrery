@@ -25,7 +25,7 @@ export type CostSection = {
 };
 export type GapsSection = {
   id: 'gaps'; labelKey: string; counts: { covered: number; partial: number; uncovered: number };
-  items: ReadonlyArray<{ kindKey: string; status: string; statusKey: string; ref: string }>; moreItems: number; noneKey: string | null;
+  items: ReadonlyArray<{ kindKey: string; status: string; statusKey: string; ref: string; /** DSC-032: the ref was shortened. */ cut?: boolean }>; moreItems: number; noneKey: string | null;
 };
 export type SimulationSection = { id: 'simulation'; labelKey: string; introKey: string; checks: ReadonlyArray<LabelRef>; noticeKey: string };
 export type Section = SummarySection | CostSection | GapsSection | SimulationSection;
@@ -41,6 +41,8 @@ export type ReviewModel = {
   sections: ReadonlyArray<Section>; confirmations: ReadonlyArray<LabelRef>; decisions: ReadonlyArray<DecisionOption>;
   canDecide: boolean; blockers: ReadonlyArray<{ key: string; labelKey: string }>; noteLimit: number;
   stepUpNoticeKey: string; evidenceNoticeKey: string; commitNoticeKey: string;
+  /** WEB-052: set when the Blueprint build state refused going live (BPL-074, BS-018); `items` are validated identifiers, never content. */
+  buildBlock?: { code: string; items: ReadonlyArray<string>; /** true when the named items are not the whole list (BS-018 `blocks_production_partial`, or ids dropped here) */ partial?: boolean };
   history: ReadonlyArray<{ seq: number; decision: string; decisionKey: string; reasonKey: string; note: string; at: number | string; stale: boolean }>;
 };
 

@@ -72,7 +72,8 @@ STATUS_LINE = re.compile(r"^[ \t>*_-]*\**Status\**[ \t]*:\**[ \t]*(.*)$", re.MUL
 
 PUNCT = set("!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~")
 BLOCK_START = re.compile(r"(?:[<#>*+=_~`|-]|\d{1,9}[.)])")
-SIMPLE_LINK_DEST = re.compile(r"[^\s()<>\"'`]*\)")
+SIMPLE_LINK_DEST = re.compile(r"[^\s()<>\"'`\\]*\)")  # no backslash: `\)` does not close it (#530 F1)
+OPEN_URL_OR_LABEL = re.compile(r"(?:://|www\.)\S*$|\]\[[^\]]*$")  # autolink or reference label still open
 
 
 def _plain_paragraph_lines(text, start, end):
@@ -90,8 +91,9 @@ def _opener_may_be_taken(before):
     """True when a backtick after `before` (its paragraph so far, earlier spans already removed; a link's destination
     or title may continue on the next line) may belong to a link
     destination or title, a link reference definition, an autolink or raw HTML, which CommonMark reads before code
-    spans. Then the backtick is not taken as a span opener (fail closed)."""
-    if "<" in before or re.match(r" {0,3}\[[^\]]*\]:", before):
+    spans, or to a GFM bare URL or www. autolink or a full reference link's label that is still open (#530 F1).
+    Then the backtick is not taken as a span opener (fail closed)."""
+    if "<" in before or re.match(r" {0,3}\[[^\]]*\]:", before) or OPEN_URL_OR_LABEL.search(before):
         return True
     return any(not SIMPLE_LINK_DEST.match(before[m.end():]) for m in re.finditer(r"\]\(", before))
 
@@ -101,6 +103,7 @@ def _strip_code_spans(text):
     span escapes it, so `\\`` opens nothing; a backtick run with no closing run of the same length is literal; a
     span may cross line breaks only inside a plain paragraph (_plain_paragraph_lines), else it is left in place."""
     out, i, n = [], 0, len(text)
+    blocked = -1  # #530 F1 (d): after a declined span, no opener until this paragraph ends
     while i < n:
         c = text[i]
         if c == "\\" and i + 1 < n and text[i + 1] in PUNCT:
@@ -127,11 +130,16 @@ def _strip_code_spans(text):
                 break
             k = m
         para_so_far = re.split(r"\n[ \t]*\n", "".join(out))[-1]
-        if (close and not _opener_may_be_taken(para_so_far)
+        a, b = text.rfind("\n", 0, i) + 1, text.find("\n", i)
+        if (close and i > blocked and "|" not in text[a:n if b < 0 else b]  # (c) GFM splits table cells first
+                and not _opener_may_be_taken(para_so_far)
                 and ("\n" not in text[i:close[1]] or _plain_paragraph_lines(text, i, close[1]))):
             out.append(" " + "\n" * text.count("\n", i, close[1]))
             i = close[1]
         else:
+            if close and blocked < i:
+                end = re.compile(r"\n[ \t]*\n").search(text, i)
+                blocked = n if end is None else end.start()
             out.append(text[i:j])
             i = j
     return "".join(out)
@@ -213,7 +221,7 @@ def _adr_accepted(path, market=None):
         excl = [i for i, l in enumerate(lines) if re.match(r"Excluded markets?:", l, re.IGNORECASE)]
         if len(excl) != 1 or excl[0] >= end:
             return False
-        live = _live_text(text).splitlines()  # GOV-092: a line only in a fence or comment does not count
+        live = _live_text(text).split("\n")  # GOV-092: fence/comment lines do not count; #530 F2: "\n" only
         live_end = next((i for i, l in enumerate(live) if l.startswith("## ")), len(live))
         if _has_html("\n".join(live[:live_end])):
             return False  # an exclusion line inside an HTML wrapper does not count either

@@ -734,6 +734,8 @@ def test_an_accepted_adr_that_only_mentions_the_market_does_not_exclude_it(tmp_p
     "Excluded markets:",  # empty
     "<!--\nExcluded markets: SA, AE\n-->",  # hidden in an HTML comment
     "Owner: eldon\u2028Excluded markets: SA, AE",  # U+2028 inside another header line
+    "Excluded markets: SA, AE\u2028 (not agreed)",  # #530 F2: the reader sees a qualified line
+    "Excluded markets: SA, AE\x0c (not agreed)",  # so does a form feed
 ))
 def test_a_malformed_or_repeated_exclusion_line_excludes_nothing(tmp_path, lines):
     adr = tmp_path / "ADR-0076-x.md"
@@ -913,6 +915,19 @@ def test_an_unrelated_escaped_backtick_no_longer_refuses_the_whole_line(tmp_path
 def test_a_span_that_would_cross_a_block_boundary_hides_nothing(tmp_path, prose):
     dec = _dec(tmp_path, "Market tag: CMP-004 -> SA")
     assert p.tag_change_problems(_ch(), [prose + LOGLINE], dec)
+
+
+@pytest.mark.parametrize("prose", (
+    '[x](a\\)b "`") <details> `\n',  # 1: an escaped ")" does not close the link destination
+    "see http://a.example/` <details> ` end\n",  # 2: a bare URL autolink takes the backtick first
+    "www.`\nu<details>`\n",  # 2b: so does a www. autolink, also over two lines
+    "[x][`] <details> `\n\n[`]: /u\n",  # 3: a full reference label takes it too
+    "| `x | <details> | y` |\n",  # 4: GFM splits table cells before it reads spans
+    "- item `a\n  b` <details> `c`\n",  # 5: a declined span's closer opens no false span
+))
+def test_html_after_a_span_gfm_never_forms_is_found(prose):
+    """Sam's #530 F1: in each case cmark-gfm emits a raw <details> element, so the scanner must find it."""
+    assert p._has_html(prose) is True
 
 
 def test_a_simple_link_before_a_code_span_still_lets_the_span_hide_html(tmp_path):

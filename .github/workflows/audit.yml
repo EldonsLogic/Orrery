@@ -15,7 +15,7 @@ permissions:
 
 jobs:
   dependency-audit:
-    runs-on: [self-hosted, linux, x64, seshna]
+    runs-on: [self-hosted, linux, seshna]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7

@@ -17,7 +17,7 @@ concurrency:
 
 jobs:
   live-cross-tenant-isolation:
-    runs-on: [self-hosted, linux, x64, seshna]
+    runs-on: [self-hosted, linux, seshna]
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v7

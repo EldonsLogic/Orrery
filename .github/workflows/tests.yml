@@ -50,7 +50,7 @@ concurrency:
 jobs:
   python-tests:
     name: python-tests
-    runs-on: [self-hosted, linux, x64, seshna]
+    runs-on: [self-hosted, linux, seshna]
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -569,7 +569,7 @@ jobs:
   # may never skip silently. REQUIRE_ERP026_MARIADB=1 turns a missing server, driver or container into a failure.
   erp-026-mariadb:
     name: ERP-026 adapter state on MariaDB 11.4
-    runs-on: [self-hosted, linux, x64, seshna]
+    runs-on: [self-hosted, linux, seshna]
     timeout-minutes: 15
     services:
       mariadb:

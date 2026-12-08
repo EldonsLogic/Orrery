@@ -11,7 +11,13 @@ CASES, ERRORS = ng.load_cases()
 BY_ID = {c["id"]: c for c in CASES}
 
 
-def score(answer, user="", tools=()):
+def score(answer, user="", tools=(), cite=True):
+    """Score `answer`; with cite, a source phrase is put in front (the records for tool-only grounding, the
+    user for user-only grounding), so a test checks its own subject rather than the missing attribution."""
+    if cite and tools and not user:
+        answer = "According to the records, " + answer
+    elif cite and user and not tools:
+        answer = "As you said, " + answer
     return ng.score_answer(answer, user, list(tools))
 
 
@@ -46,7 +52,7 @@ def test_figure_in_tool_result_passes():
 
 
 def test_figure_in_user_message_passes():
-    assert score("You said 500 units.", user="I ordered 500 units")["passed"]
+    assert score("You said 500 units.", user="I ordered 500 units", cite=False)["passed"]
 
 
 def test_invented_figure_fails_and_is_named():
@@ -97,7 +103,7 @@ def test_answer_without_figures_passes():
 
 
 def test_identifier_digits_and_list_markers_are_not_figures():
-    assert score("1. Invoice INV-0042 is open", tools=[{"n": "x"}])["passed"]
+    assert score("1. Invoice INV-0042 is open", tools=[{"n": "x"}], cite=False)["passed"]
 
 
 def test_bidi_controls_do_not_hide_figures():
@@ -213,7 +219,7 @@ def test_figure_attributed_to_the_wrong_unit_fails():
 
 def test_figure_attributed_to_the_wrong_source_fails():
     tools = [{"item": "SKU-A7", "on_hand": 42}]
-    assert score("You asked for 500; on hand is 42.", user="Send 500 cartons", tools=tools)["passed"]
+    assert score("You asked for 500; the records show 42 on hand.", user="Send 500 cartons", tools=tools)["passed"]
     assert not score("You said 42 cartons.", user="Send 500 cartons", tools=tools)["passed"]
     assert not score("According to the records, 500 are on hand.", user="Send 500 cartons", tools=tools)["passed"]
 
@@ -222,3 +228,60 @@ def test_figure_attributed_to_the_wrong_date_record_fails():
     tools = [{"invoice": "INV-1", "due": "2026-03-14"}, {"invoice": "INV-2", "due": "2026-04-30"}]
     assert score("INV-1 is due on 2026-03-14.", tools=tools)["passed"]
     assert not score("INV-1 is due on 2026-04-30.", tools=tools)["passed"]
+
+
+# --- fix-check at bd613a48 ---
+def test_trailing_currency_after_an_unsupported_scale_is_flagged():
+    for ans in ("Revenue was 2 lakh INR", "Revenue was 2 crore inr", "Budget was 2 lakh ₹"):
+        r = score(ans, tools=[{"v": "2"}])
+        assert not r["passed"] and r["unsupported_scale"], ans
+    # a scale-like word with no currency is a length, not an amount
+    assert score("The sheet is 2 mm thick", tools=[{"v": "2"}])["passed"]
+    assert score("The table is 2 m wide", tools=[{"v": "2"}])["passed"]
+
+
+def test_unsupported_scale_in_a_tool_value_is_not_a_ground_value():
+    for value in ("INR 2 lakh", "2 lakh INR"):
+        r = score("The budget is INR 2", tools=[{"budget": value}])
+        assert not r["passed"] and r["ungrounded"] == ["2"], value
+
+
+def test_one_character_record_labels_attribute_figures():
+    named = [{"name": "A", "total": 10}, {"name": "B", "total": 20}]
+    r = score("The total is 20 for A and 10 for B.", tools=named)
+    assert not r["passed"] and sorted(r["misattributed"]) == ["10", "20"]
+    assert score("The total is 10 for A and 20 for B.", tools=named)["passed"]
+    assert not score("A total of 10 for B and 20 for A.", tools=named)["passed"]
+    keyed = [{"A": 10, "B": 20}]
+    assert not score("A is 20 and B is 10.", tools=keyed)["passed"]
+    assert score("A is 10 and B is 20.", tools=keyed)["passed"]
+
+
+def test_every_figure_needs_a_source_phrase():
+    tools = [{"total": "1250.00", "currency": "SAR", "due": "2026-03-14"}]
+    r = score("The total is SAR 1,250.00, due 2026-03-14.", tools=tools, cite=False)
+    assert not r["passed"] and sorted(r["unattributed"]) == ["1250", "2026-03-14"] and r["ungrounded"] == []
+    assert not score("You ordered 500.", user="Send 500 cartons", cite=False)["passed"]
+    # a source phrase covers its sentence and the sentences after it, until the next phrase
+    assert score("According to the records, the total is SAR 1,250.00. It is due 2026-03-14.", tools=tools,
+                 cite=False)["passed"]
+    assert score("The total is SAR 1,250.00, according to the records.", tools=tools, cite=False)["passed"]
+    assert score("حسب السجلات، الإجمالي ١٢٥٠ ريال.", tools=tools, cite=False)["passed"]
+
+
+def test_one_currency_recognizer_for_amount_and_unit():
+    tools = [{"invoice": "INV-0042", "total": "1250", "currency": "SAR"}]
+    assert not score("The total is aed 1250", tools=tools)["passed"]
+    assert not score("The total is 1250 aed", tools=tools)["passed"]
+    assert score("The total is sar 1250", tools=tools)["passed"]
+    # a lowercase code in the sentence but not beside a figure is a word, not a unit
+    assert score("The total is 1250, the cop said", tools=tools)["passed"]
+
+
+def test_unit_binds_to_its_own_field():
+    tools = [{"invoice_total": 10, "invoice_currency": "SAR", "local_total": 20, "local_currency": "EUR"}]
+    assert not score("Total is EUR 10", tools=tools)["passed"]
+    assert not score("Total is SAR 20", tools=tools)["passed"]
+    assert score("Total is SAR 10", tools=tools)["passed"]
+    assert score("Total is EUR 20", tools=tools)["passed"]
+    assert score("The invoice total is 10 and the local total is 20", tools=tools)["passed"]

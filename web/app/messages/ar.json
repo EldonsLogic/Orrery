@@ -1847,7 +1847,7 @@
       "deliveries": "التسليمات المجدولة",
       "collections": "مدفوعات العملاء المستحقة",
       "payments": "مدفوعات الموردين المستحقة",
-      "count": "{count, plural, one {دفعة واحدة} two {دفعتان} few {# دفعات} many {# دفعة} other {# دفعة}}"
+      "count": "{count, plural, one {دفعة واحدة} two {دفعتان} few {{n} دفعات} many {{n} دفعة} other {{n} دفعة}}"
     },
     "journey": {
       "title": "مسار البناء",
@@ -1864,7 +1864,7 @@
       "up": "ارتفاع {value}%",
       "down": "انخفاض {value}%",
       "overdue": "{count} متأخرة",
-      "oldest": "{days, plural, one {أقدمها منذ يوم} two {أقدمها منذ يومين} few {أقدمها منذ # أيام} many {أقدمها منذ # يومًا} other {أقدمها منذ # يوم}}",
+      "oldest": "{days, plural, one {أقدمها منذ يوم} two {أقدمها منذ يومين} few {أقدمها منذ {n} أيام} many {أقدمها منذ {n} يومًا} other {أقدمها منذ {n} يوم}}",
       "vsLast": "عن الشهر الماضي"
     },
     "approvals": {
@@ -1886,7 +1886,7 @@
       "yesterday": "أمس",
       "kind": {
         "invoice_paid": "سدّد {party} الفاتورة {ref}",
-        "drafted": "أعدّت <brand>Seshna</brand> {count, plural, one {دفعة مورد واحدة} two {دفعتي مورد} few {# دفعات موردين} many {# دفعة مورد} other {# دفعة مورد}} للموافقة",
+        "drafted": "أعدّت <brand>Seshna</brand> {count, plural, one {دفعة مورد واحدة} two {دفعتي مورد} few {{n} دفعات موردين} many {{n} دفعة مورد} other {{n} دفعة مورد}} للموافقة",
         "approved": "وافقتَ على {ref}",
         "stock_low": "{party} أقل من حد إعادة الطلب",
         "order_created": "طلب جديد {ref} من {party}"

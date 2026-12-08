@@ -1847,7 +1847,7 @@
       "deliveries": "Deliveries scheduled",
       "collections": "Customer payments due",
       "payments": "Supplier payments due",
-      "count": "{count, plural, one {# payment} other {# payments}}"
+      "count": "{count, plural, one {{n} payment} other {{n} payments}}"
     },
     "journey": {
       "title": "Your build",
@@ -1864,7 +1864,7 @@
       "up": "Up {value}%",
       "down": "Down {value}%",
       "overdue": "{count} overdue",
-      "oldest": "Oldest waiting {days, plural, one {# day} other {# days}}",
+      "oldest": "Oldest waiting {days, plural, one {{n} day} other {{n} days}}",
       "vsLast": "on last month"
     },
     "approvals": {
@@ -1886,7 +1886,7 @@
       "yesterday": "Yesterday",
       "kind": {
         "invoice_paid": "{party} paid invoice {ref}",
-        "drafted": "<brand>Seshna</brand> drafted {count, plural, one {# supplier payment} other {# supplier payments}} for approval",
+        "drafted": "<brand>Seshna</brand> drafted {count, plural, one {{n} supplier payment} other {{n} supplier payments}} for approval",
         "approved": "You approved {ref}",
         "stock_low": "{party} is below the reorder level",
         "order_created": "New order {ref} from {party}"

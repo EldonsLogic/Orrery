@@ -41,6 +41,8 @@ export type HomeOverview = {
   asOf: string;
   /** BPL-020 build state; 'live' shows today, anything else shows the journey. */
   buildState: string;
+  /** The company's digit shapes (CMP-023, Blueprint `company.locale.numberSystem`); absent means western. */
+  numberSystem?: 'western' | 'eastern_arabic';
   /** Set while the figures come from the simulated month. */
   simulated: boolean;
   today: TodayFacts | null;

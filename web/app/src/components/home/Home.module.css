@@ -518,6 +518,7 @@
 
 .chip:focus-visible,
 .review:focus-visible,
+.tiles:focus-visible,
 .textLink:focus-visible {
   outline: var(--focus-ring-width) solid var(--color-primary);
   outline-offset: var(--focus-ring-offset);

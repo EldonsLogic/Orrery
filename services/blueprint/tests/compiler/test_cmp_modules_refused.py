@@ -9,8 +9,8 @@ from bpdiff import diff
 from compiler.incremental import steps_from_diff
 from compiler.steps import skeleton, steps_from_ops
 
-CRM = json.loads((H.REPO / "contracts" / "examples" / "blueprint-modules-minimal.json").read_text(
-    encoding="utf-8"))["modules"]
+CRM = {"crm": json.loads((H.REPO / "contracts" / "examples" / "blueprint-modules-minimal.json").read_text(
+    encoding="utf-8"))["modules"]["crm"]}  # CRM only: later modules carry validator rules on fixture locations
 
 
 def _with_modules(bp):
@@ -85,3 +85,16 @@ def test_compiler_writes_default_only_as_a_literal_scalar():
     for bad in ("eval:doc.qty * doc.rate", "=qty*rate", " :Company"):
         cust["fields"][-1]["default"] = bad
         assert not H.compile_fixture(bp).ok, bad
+
+
+def test_a_manufacturing_only_modules_block_is_refused():
+    """#397 round-2 fix-check (optional item): the pin is not CRM-only. Stock-shaping modules never compile yet."""
+    mod = json.loads((H.REPO / "contracts" / "examples" / "blueprint-modules-minimal.json").read_text(
+        encoding="utf-8"))["modules"]["manufacturing"]
+    target = copy.deepcopy(H.blueprint())
+    target["meta"]["revision"] += 1
+    target["modules"] = {"manufacturing": mod}
+    ops = [o for o in diff(skeleton(target), target)["ops"] if o["path"][:1] == ["modules"]]
+    steps, skipped, issues = steps_from_ops(ops)
+    assert ops and steps == [] and skipped == []
+    assert _module_issues(issues) == [("CMP-ART-001", "/modules")]

@@ -1,11 +1,14 @@
 """QA-022: the engine-import check flags real imports only (ADR-0080 point 3)."""
 import importlib.util
+import io
 import os
 import subprocess
 import sys
 import tempfile
 import unittest
+from contextlib import redirect_stdout
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "scripts" / "check_no_engine_imports.py"
@@ -1125,6 +1128,68 @@ class NoEngineImportsTests(unittest.TestCase):
         for read in ("vars(c).pop('load')", "c.__dict__.setdefault('load', None)"):
             self.flagged(f"import importlib\nclass C: pass\nc = C()\nc.load = {api}\nh = {read}\nh('frappe')\n",
                          line=6)
+
+    def test_module_and_api_binding_is_a_conflict(self):
+        # Sam fix-check of #523 at ca19f698 (items 7 and 14, still partly fixed): a name bound to a module in one place
+        # and to a callable API in another is conflicted, and so is every alias copy of it; no marker exempts it
+        mark = "  # engine-import-check: repo-owned-loader fixed path\n"
+        o = self.OWNED
+        self.dynamic("import importlib as f\nf = eval\nf(n)" + mark, line=3, rel=o)
+        self.dynamic("from importlib import util as f\nf = eval\nf(n)" + mark, line=3, rel=o)
+        self.dynamic("import importlib as f\nf = eval\ng = f\ng(n)" + mark, line=4, rel=o)
+        self.dynamic("import importlib\ng = f\nf = importlib\nf = eval\nh = g\nh(n)" + mark, line=6, rel=o)
+        self.dynamic("import importlib\nclass C: pass\nc = C()\nc.f = importlib\nc.f = eval\nc.f(n)" + mark,
+                     line=6, rel=o)
+        self.dynamic("import importlib\nimport importlib.util\nclass C: pass\nc = C()\nc.f = importlib\n"
+                     "c.f = importlib.util.spec_from_file_location\nc.f(n, p)" + mark, line=7, rel=o)
+        # a validated-loader call through a name that is also a module is never exempt, guard or not
+        v = "  # engine-import-check: validated-loader reviewed fixed reason\n"
+        self.dynamic("import importlib\nimport importlib as im\nim = importlib.import_module\ndef load(spec):\n"
+                     "    module, name = refuse_engine_module(spec)\n    return im(module)" + v, line=6,
+                     rel=self.VALIDATED)
+        # one kind of binding per name stays clean
+        self.clean("f = eval\ng = f\ng(n)" + mark, rel=o)
+        self.clean("import importlib as m\nm2 = m\n")
+
+    def test_alias_pass_limit_fails_the_file(self):
+        # Sam fix-check of #523 at ca19f698 (new Medium): a file whose alias pass does not settle within MAX_PASSES
+        # is refused as a whole, even when the call it hides takes an inert name
+        n = 260  # more aliases than MAX_PASSES (200); written backwards, so each pass resolves one more
+        chain = "import importlib\n" + "".join(f"a{i} = a{i - 1}\n" for i in range(n, 0, -1))
+        src = chain + "a0 = importlib.import_module\na%d('json')\n" % n
+        code, out = run_check({"m.py": src})
+        self.assertEqual(code, 1, out)
+        self.assertIn("m.py:1: alias resolution did not settle", out)
+        # a long chain that settles inside the limit is still judged call by call
+        short = "import importlib\n" + "".join(f"a{i} = a{i - 1}\n" for i in range(50, 0, -1))
+        self.clean(short + "a0 = importlib.import_module\na50('json')\n")
+        self.flagged(short + "a0 = importlib.import_module\na50('frappe')\n", line=53)
+
+    def test_unresolved_result_uses_six_fields_and_never_counts_clean(self):
+        # QA-033 merge of #523: the base's 'unresolved' result in the branch's (line, end, col, kind, name, api) shape
+        n = 260
+        chain = "import importlib\n" + "".join(f"a{i} = a{i - 1}\n" for i in range(n, 0, -1))
+        chain += "a0 = importlib.import_module\na%d('json')\n" % n
+        self.assertEqual(CHECK.hits_in(CHECK.ast.parse(chain)), [(1, 1, 0, "unresolved", None, "unresolved")])
+        # a constant compile source whose aliases never settle is not harmless: it is dynamic, like exec of it
+        self.dynamic(f"compile({chain!r}, 'x', 'exec')\n", line=1)
+        # an unresolved hit is never consumed by an EXEMPT pin
+        rel = LOADER
+        saved = CHECK.EXEMPT[rel]
+        CHECK.EXEMPT[rel] = ([("unresolved", None, "unresolved", "import importlib")], saved[1])
+        try:
+            with tempfile.TemporaryDirectory() as temp:
+                for r, src in {**EXEMPT_FILES, rel: chain, "services/ok.py": "import os\n"}.items():
+                    path = Path(temp) / r
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_text(src, encoding="utf-8")
+                out = io.StringIO()
+                with mock.patch.object(sys, "argv", ["check", "--root", temp]), redirect_stdout(out):
+                    code = CHECK.main()
+        finally:
+            CHECK.EXEMPT[rel] = saved
+        self.assertEqual(code, 1, out.getvalue())
+        self.assertIn(f"{rel}:1: alias resolution did not settle", out.getvalue())
 
     def test_real_repo_passes(self):
         r = subprocess.run([sys.executable, str(SCRIPT)], capture_output=True, text=True)

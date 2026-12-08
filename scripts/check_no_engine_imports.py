@@ -23,6 +23,9 @@ Catches:
   namespace dicts (any other dict method on them is dynamic), and a submodule reached the same way (getattr(importlib, 'util'), vars(importlib)['util']).
   A getattr, __getattribute__, subscript or .get on those modules with a name that cannot be evaluated is itself an
   unresolved dynamic target, and so is any other use of a module namespace dict (d = builtins.__dict__, f(vars(m))).
+  A name bound to two different modules or APIs, or to a module in one place and an API in another, is conflicted,
+  and so is every alias copy of it: a call through it is dynamic and no marker exempts it. A file whose alias pass does
+  not settle within MAX_PASSES passes is refused as a whole (its tables are incomplete).
 The target is the first positional argument or name=; constant strings are evaluated (literals, names assigned once
 in the same function or at module level, + concatenation, f-strings of constants; a lambda parameter, a name bound
 in a class body and a name declared global or nonlocal are never constant). A relative target is checked
@@ -210,7 +213,7 @@ STAR_NAMES = {  # names a star import from each module binds that are import API
 FRAME_NAMES = {"f_locals", "_getframe", "currentframe", "locals"}  # can rebind a local behind the guard's back
 DICT_METHODS = frozenset(dir(dict))
 DYNAMIC = object()  # a target that cannot be evaluated
-MAX_PASSES = 200  # alias passes; a file that never settles fails closed
+MAX_PASSES = 200  # alias passes; a file that never settles is refused as a whole
 
 
 def forbidden_segment(module):
@@ -291,6 +294,7 @@ class Env:
         self.getattrs = {"getattr"}  # names bound to builtins.getattr
         self.setattrs = {"setattr"}  # names bound to builtins.setattr
         self.conflicts = set()  # names bound to two different modules or APIs: a call through one is never trusted
+        self.unsettled = False  # the alias pass hit MAX_PASSES: hits_in refuses the whole file
         top_level = {id(n) for n in tree.body if isinstance(n, ast.ImportFrom)}  # direct statements only
         nodes = list(ast.walk(tree))
         for node in nodes:
@@ -328,10 +332,14 @@ class Env:
                 self._assign(node)
             # a name bound to getattr or setattr and also to a module or API is a conflict
             self.conflicts |= (self.getattrs | self.setattrs) & (set(self.funcs) | set(self.mods))
+            # so is a name bound to a module in one table and to a callable API in another: _set only compares
+            # values within one table (Sam #523 fix-check at ca19f698, items 7 and 14); copies inherit it in _bind
+            self.conflicts |= (set(self.mods) | set(self.modattrs)) & (set(self.funcs) | set(self.attrs)
+                                                                        | set(self.bare))
             if before == state():
                 break
-        else:  # never settled: every bound name fails closed
-            self.conflicts |= set(self.funcs) | set(self.mods) | set(self.attrs) | set(self.modattrs)
+        else:  # never settled: aliases the pass never reached are untracked, so the whole file is unresolved
+            self.unsettled = True  # (Sam #523 fix-check at ca19f698, new Medium)
         # a shadow only holds when nothing else binds or deletes the name (del compile, def compile, x import compile)
         for name in list(self.shadow):
             binds = [n for n in nodes if isinstance(n, ast.Name) and n.id == name and isinstance(n.ctx, (ast.Store, ast.Del))]
@@ -718,6 +726,8 @@ def check_call(node, api, kind, scopes, depth=0, targets=None, pkg=()):
         for h in inner:
             if h[3] == "forbidden":
                 return ("forbidden", h[4])
+            if h[3] == "unresolved":  # the inner source's aliases never settled: never clean
+                return ("dynamic", None)
         # the inner source is scanned without the outer file's aliases, so exec and eval always fail closed
         # (#523 item 12); a constant compile source with no engine import is harmless
         return None if api == "builtins.compile" else ("dynamic", None)
@@ -786,6 +796,8 @@ def hits_in(tree, comments=None, depth=0, targets=None, pkg=(), rel=None):
     """Hits as (line, end_line, col, kind, name, api); targets collects evaluated literal import targets."""
     comments = comments or {}
     env = Env(tree)
+    if env.unsettled:  # tables are incomplete, so no call in this file can be judged (fail closed)
+        return [(1, 1, 0, "unresolved", None, "unresolved")]  # the 6-field hit shape
     unsafe = unsafe_names(tree)
 
     star = any(isinstance(x, ast.ImportFrom) and any(a.name == "*" for a in x.names) for x in ast.walk(tree))
@@ -1080,11 +1092,14 @@ def main():
         for line, end, _col, kind, name, api in sorted(hits):
             text = " ".join(x.strip() for x in lines[line - 1:end])
             ident = (kind, name, api, text)
-            if pins[ident] > 0:
+            if kind != "unresolved" and pins[ident] > 0:  # an unsettled file is never pinned clean
                 pins[ident] -= 1
                 continue
             if kind == "forbidden":
                 problems.append(f"{rel}:{line}: forbidden engine import {name} (ADR-0080)")
+            elif kind == "unresolved":
+                problems.append(f"{rel}:{line}: alias resolution did not settle within {MAX_PASSES} passes; the "
+                                "whole file is unresolved, fail closed (ADR-0080); simplify its aliases")
             else:
                 problems.append(f"{rel}:{line}: dynamic import target cannot be checked (ADR-0080); add "
                                 "'# engine-import-check: validated-loader <reason>' (a function that calls refuse_engine_module) or "

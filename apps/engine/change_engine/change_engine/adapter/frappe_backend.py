@@ -1239,15 +1239,16 @@ class FrappeRuntimeBackend:
         """Create the custom field, or restore a quarantined one; True only when this call created it."""
         dep_id = self._next_id("dep_cf")
         snap = dep.take_snapshot(doctype, fieldname, expected_deployment_id=dep_id)
+        # BPL-044, BPL-048: the snapshot reads both the Custom Field and the DocField rows (the fields of a type this adapter
+        # made are DocField rows), so `has_meta` covers both, and a name held by both comes back as an error. Fail closed on
+        # that, and on a DocField of a type the adapter did not make, which is not a field it may restore. Any other errored
+        # snapshot keeps its own refusal below.
+        if snap.error_code == "ambiguous_field_metadata":
+            raise FrappeBackendError("recovery_required", stage="execute")
+        if (not snap.error_code and snap.has_meta and self._has_docfield(dep, doctype, fieldname)
+                and not self._adapter_owns_doctype(f, doctype)):
+            raise FrappeBackendError("recovery_required", stage="execute")
         has_meta = snap.has_meta
-        # BPL-044: the fields of a type this adapter made are DocField rows, not Custom Field rows, so both are read. An
-        # errored snapshot keeps its own refusal below.
-        if not snap.error_code and self._has_docfield(dep, doctype, fieldname):
-            # Fail closed: one name held by both is ambiguous, and a DocField of a type the adapter did not make is not
-            # a field it may restore.
-            if has_meta or not self._adapter_owns_doctype(f, doctype):
-                raise FrappeBackendError("recovery_required", stage="execute")
-            has_meta = True
         if has_meta and snap.has_col:
             # Non-destructive restore of a quarantined field (preserve column & existing rows!). The field exists, so a
             # unique or index request is only accepted if it already carries it (it is never added here, Q-603).

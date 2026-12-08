@@ -2,41 +2,85 @@ name: Licence scan
 
 # QA-027 (ADR-0074 rule 7): register row per package, pip install commands, and the resolved
 # Python inventory (transitive dependencies) against the allow-list and blocklist.
-# Runs on every pull request, with no path filter, so it can be made a required check.
+# licence-scan is a required check, so the trigger has no path filter and the job always reports.
+# GOV-049 cost control: the scan steps run only when something the scanner reads changed
+# (dependency manifests and lockfiles, Dockerfiles, shell scripts, YAML with pip installs, the
+# licence policy, register and check scripts), weekly, on workflow_dispatch, or when the diff is unknown.
 on:
   pull_request:
   push:
     branches:
       - main
   workflow_dispatch:
+  schedule:
+    - cron: "41 4 * * 2"  # weekly full scan: catches drift in unpinned transitive dependencies
 
 permissions:
   contents: read
 
 concurrency:
-  group: licences-${{ github.ref }}
-  cancel-in-progress: true
+  # One group per push to main (each push scans only its own commits); per ref otherwise.
+  group: licences-${{ github.event_name == 'push' && github.sha || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   licence-scan:
     name: licence-scan
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, linux, seshna]
+    timeout-minutes: 30
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Did a dependency or licence input change? (fail-closed)
+        id: deps
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+          PUSH_AFTER: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          RUN=1
+          CHANGED=""
+          if [ "$EVENT_NAME" = "pull_request" ] && [ -n "$BASE_SHA" ] && [ -n "$HEAD_SHA" ] \
+             && MERGE_BASE=$(git merge-base "$BASE_SHA" "$HEAD_SHA") \
+             && CHANGED=$(git diff --name-only "$MERGE_BASE" "$HEAD_SHA") && [ -n "$CHANGED" ]; then
+            RUN=0
+          elif [ "$EVENT_NAME" = "push" ] && [ -n "$PUSH_BEFORE" ] && ! [[ "$PUSH_BEFORE" =~ ^0+$ ]] \
+             && git cat-file -e "${PUSH_BEFORE}^{commit}" 2>/dev/null \
+             && CHANGED=$(git diff --name-only "$PUSH_BEFORE" "$PUSH_AFTER") && [ -n "$CHANGED" ]; then
+            RUN=0
+          fi
+          if [ "$RUN" = "0" ] && grep -qE '(^|/)(requirements[^/]*\.txt|pyproject\.toml|setup\.(py|cfg)|Pipfile(\.lock)?|poetry\.lock|uv\.lock|package\.json|package-lock\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|yarn\.lock|Dockerfile[^/]*|[^/]*\.sh|[^/]*\.ya?ml)$|^scripts/(licence_policy\.json|check_licence_inventory\.py|check_licences\.py)$|^docs/legal/licence-register\.md$' <<< "$CHANGED"; then
+            RUN=1
+          fi
+          if [ "$RUN" = "0" ]; then
+            echo "No dependency manifest, lockfile or licence input changed; licence scan not needed."
+            echo "Licence scan skipped: no licence input changed in this diff (full scan runs weekly)." >> "$GITHUB_STEP_SUMMARY"
+          fi
+          echo "run=$RUN" >> "$GITHUB_OUTPUT"
 
       - name: Set up Python
+        if: steps.deps.outputs.run == '1'
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
 
       - name: Install declared Python dependencies
+        if: steps.deps.outputs.run == '1'
         run: pip install -r services/blueprint/requirements.txt -r services/discovery/requirements.txt -r evals/requirements.txt "werkzeug==3.1.3" "pymysql>=1.1" "hijridate==2.6.0" "pydantic>=2" referencing
 
       - name: Register rows and install commands
+        if: steps.deps.outputs.run == '1'
         run: python3 scripts/check_licence_inventory.py
 
       - name: Resolved Python inventory
+        if: steps.deps.outputs.run == '1'
         run: |
           python3 scripts/check_licence_inventory.py --collect > "$RUNNER_TEMP/py-inventory.json"
           python3 scripts/check_licence_inventory.py --resolved "$RUNNER_TEMP/py-inventory.json"

@@ -546,14 +546,20 @@ class TenantEngine:
         its own record: each approver is a human who is the tenant owner or holds the owner-granted finance approver
         role and is never the recorded initiator; above the tenant threshold a second, different approver; the owner
         alone through break-glass with a written reason, at any amount. A missing field refuses."""
+        def text(v):
+            return isinstance(v, str) and bool(v.strip())
+
         ini, bg = a.get("initiator"), a.get("breakGlass")
-        if not isinstance(ini, dict) or ini.get("kind") not in ("system", "user") or not ini.get("id"):
-            return False  # no initiator recorded, or one that is neither the platform nor a user: fail closed
+        if not isinstance(ini, dict) or ini.get("kind") not in ("system", "user") or not text(ini.get("id")):
+            return False  # no initiator recorded, one that is neither the platform nor a user, or an id that is no string
         approvers = [a.get("approver")] + ([a["secondApprover"]] if "secondApprover" in a else [])
         for apr in approvers:
-            if not isinstance(apr, dict) or apr.get("kind") != "user" or not apr.get("id"):
-                return False  # only a human approves (ADR-0027); agents and systems never do
-            if not {"owner", "finance_approver"} & set(apr.get("roleIds") or ()):
+            if not isinstance(apr, dict) or apr.get("kind") != "user" or not text(apr.get("id")):
+                return False  # only a human approves (ADR-0027); agents and systems never do; ids are strings, never coerced
+            roles = apr.get("roleIds")
+            if not isinstance(roles, list) or not all(isinstance(r, str) for r in roles):
+                return False  # roles are a list of strings; an object, a nested list or a string fails closed
+            if not {"owner", "finance_approver"} & set(roles):
                 return False
         if len(approvers) == 2 and approvers[0]["id"] == approvers[1]["id"]:
             return False  # two approvals by one person count once

@@ -3,7 +3,7 @@
   "$id": "urn:platform:contract:business-operations:0.2.0",
   "version": "0.2.0",
   "title": "Business operations: narrow business transactions on the tenant's engine",
-  "description": "Request and response shapes for contracts/business-operations.md (DSC-027, ADR-0089). Separate from the engine adapter, which changes configuration only (ADR-0076 item 6). A document is either a request or a response.",
+  "description": "Request and response shapes for contracts/business-operations.md (DSC-027, ADR-0089; 0.2.0: DSC-031, ADR-0100). Separate from the engine adapter, which changes configuration only (ADR-0076 item 6). A document is either a request or a response.",
   "oneOf": [{"$ref": "#/$defs/request"}, {"$ref": "#/$defs/response"}],
   "$defs": {
     "semver": {"type": "string", "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$"},

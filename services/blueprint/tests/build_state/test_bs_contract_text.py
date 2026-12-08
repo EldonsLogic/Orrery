@@ -6,8 +6,9 @@ provisioning) and "the owner screens also refuse a stale quote earlier" (the own
 import re
 from pathlib import Path
 
+import pytest
 from bs_support import World, code
-from build_state import CUTOVER_CHECKS, STATES
+from build_state import CUTOVER_CHECKS, STATES, BuildStateError
 
 CONTRACT = Path(__file__).resolve().parents[4] / "contracts" / "build-states.md"
 TEXT = CONTRACT.read_text(encoding="utf-8")
@@ -43,7 +44,10 @@ def test_text_names_the_production_block_and_the_machine_refuses_it():
     assert "single go-live enforcement point" in PRE
     w = at_cutover(blocks=True)
     n = len(w.engine.calls)
-    assert code(w.live) == "BS-006" and w.state() == "simulated" and len(w.engine.calls) == n
+    with pytest.raises(BuildStateError) as refused:   # BS-006 has many causes; tie the refusal to this clause
+        w.live()
+    assert refused.value.code == "BS-006" and refused.value.detail == "blocks_production"
+    assert w.state() == "simulated" and len(w.engine.calls) == n
 
 
 def test_text_names_the_cutover_checks_and_the_machine_requires_exactly_them():

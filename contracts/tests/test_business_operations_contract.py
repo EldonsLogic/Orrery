@@ -13,7 +13,6 @@ import copy
 import hashlib
 import json
 import re
-import unicodedata
 from datetime import datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -194,17 +193,27 @@ class ReferenceEngine:
 # Default_Ignorable_Code_Point, Unicode 18.0.0 DerivedCoreProperties.txt
 # (https://www.unicode.org/Public/18.0.0/ucd/DerivedCoreProperties.txt, accessed 2026-12-07). Pinned, not read from
 # unicodedata: Python's table has no such property and its Unicode version moves with the interpreter (section 5).
-# Known limit of this reference: it reads the format (Cf) category from `unicodedata`, whose Unicode version is the
-# interpreter's (15.0.0 on the CI's Python 3.12), while section 5 binds an engine to Cf at Unicode 18.0.0.
-# test_reference_sees_the_vector_format_characters checks the characters the vectors rely on.
 DEFAULT_IGNORABLE = ((0x00AD, 0x00AD), (0x034F, 0x034F), (0x061C, 0x061C), (0x115F, 0x1160), (0x17B4, 0x17B5),
                      (0x180B, 0x180F), (0x200B, 0x200F), (0x202A, 0x202E), (0x2060, 0x206F), (0x3164, 0x3164),
                      (0xFE00, 0xFE0F), (0xFEFF, 0xFEFF), (0xFFA0, 0xFFA0), (0xFFF0, 0xFFF8), (0x1BCA0, 0x1BCA3),
                      (0x1D173, 0x1D17A), (0xE0000, 0xE0FFF))
 
 
+# General_Category Cf (format), Unicode 18.0.0 extracted/DerivedGeneralCategory.txt
+# (https://www.unicode.org/Public/18.0.0/ucd/extracted/DerivedGeneralCategory.txt, accessed 2026-12-08). Pinned for the
+# same reason: `unicodedata` follows the interpreter (Python 3.11 ships Unicode 14.0.0, which lacks U+13439 to U+1343F).
+FORMAT_CF = ((0x00AD, 0x00AD), (0x0600, 0x0605), (0x061C, 0x061C), (0x06DD, 0x06DD), (0x070F, 0x070F), (0x0890, 0x0891),
+             (0x08E2, 0x08E2), (0x180E, 0x180E), (0x200B, 0x200F), (0x202A, 0x202E), (0x2060, 0x2064), (0x2066, 0x206F),
+             (0xFEFF, 0xFEFF), (0xFFF9, 0xFFFB), (0x110BD, 0x110BD), (0x110CD, 0x110CD), (0x13430, 0x1343F),
+             (0x1BCA0, 0x1BCA3), (0x1D173, 0x1D17A), (0xE0001, 0xE0001), (0xE0020, 0xE007F))
+
+
 def _default_ignorable(cp):
     return any(lo <= cp <= hi for lo, hi in DEFAULT_IGNORABLE)
+
+
+def _format_cf(cp):
+    return any(lo <= cp <= hi for lo, hi in FORMAT_CF)
 
 
 class TenantEngine:
@@ -305,15 +314,13 @@ class TenantEngine:
 
     @staticmethod
     def _bad_text(inp):
-        """Section 5: untrusted text holds no Unicode format (Cf) character and no default-ignorable code point (pinned at
-        Unicode 18.0.0, DEFAULT_IGNORABLE), assigned or not; the schema already refuses the listed controls, bidi marks,
-        separators and the default-ignorable code points of the Basic Multilingual Plane. Known limit of this reference:
-        Cf is read from the interpreter's `unicodedata` (its own Unicode version), while the contract binds an engine
-        to Cf at Unicode 18.0.0 (see the note above DEFAULT_IGNORABLE)."""
+        """Section 5: untrusted text holds no Unicode format (Cf) character (FORMAT_CF) and no default-ignorable code point
+        (DEFAULT_IGNORABLE), assigned or not, both pinned at Unicode 18.0.0; the schema already refuses the listed
+        controls, bidi marks, separators and the default-ignorable code points of the Basic Multilingual Plane."""
         fields = [(f"/lines/{i}/description", ln.get("description", "")) for i, ln in enumerate(inp.get("lines", []))]
         fields.append(("/note", inp.get("note", "")))
         for ptr, text in fields:
-            if any(unicodedata.category(c) == "Cf" or _default_ignorable(ord(c)) for c in text):
+            if any(_format_cf(ord(c)) or _default_ignorable(ord(c)) for c in text):
                 return ptr
         return None
 
@@ -857,6 +864,9 @@ def test_every_default_ignorable_code_point_is_refused():
     """Section 5 (DSC-031): every Default_Ignorable_Code_Point of Unicode 18.0.0 is refused in untrusted text. The schema
     refuses those of the Basic Multilingual Plane; the engine side refuses all of them, and is the only refusal outside
     that plane (a portable pattern cannot express supplementary ranges)."""
+    assert all(lo <= hi for lo, hi in DEFAULT_IGNORABLE)
+    assert all(a[1] < b[0] for a, b in zip(DEFAULT_IGNORABLE, DEFAULT_IGNORABLE[1:])), "sorted, not overlapping"
+    assert sum(hi - lo + 1 for lo, hi in DEFAULT_IGNORABLE) == 4174    # Unicode 18.0.0 DerivedCoreProperties.txt
     for lo, hi in DEFAULT_IGNORABLE:
         for cp in range(lo, hi + 1):
             text = "ref " + chr(cp) + " 49"
@@ -884,7 +894,33 @@ def test_loader_refuses_a_duplicate_member_name_and_keeps_the_number_token():
     assert not TenantEngine._exact_numbers(_load('{"units": -9007199254740992}'))
 
 
-def test_reference_sees_the_vector_format_characters():
-    """The reference reads Cf from the interpreter's tables (any version); the engine-side Cf refusal the vectors pin
-    (U+0600 in BO-C-050, Cf since Unicode 4.0) must be Cf there, or the reference would pass for the wrong reason."""
-    assert unicodedata.category("\u0600") == "Cf" and not _default_ignorable(0x0600)
+def test_every_format_code_point_is_refused():
+    """Section 5: every format (Cf) code point of Unicode 18.0.0 is refused in untrusted text, whatever Unicode version
+    the interpreter ships. Those that are not default-ignorable and not in the schema pattern (U+0600 to U+0605, U+06DD,
+    U+070F, U+0890, U+0891, U+08E2, U+110BD, U+110CD, U+13430 to U+1343F) are refused on the engine side only."""
+    assert all(lo <= hi for lo, hi in FORMAT_CF)
+    assert all(a[1] < b[0] for a, b in zip(FORMAT_CF, FORMAT_CF[1:])), "sorted, not overlapping"
+    assert sum(hi - lo + 1 for lo, hi in FORMAT_CF) == 170              # Unicode 18.0.0 DerivedGeneralCategory.txt
+    engine_only = set()
+    for lo, hi in FORMAT_CF:
+        for cp in range(lo, hi + 1):
+            text = "ref " + chr(cp) + " 49"
+            if EXTERNAL_TEXT.is_valid(text):
+                engine_only.add(cp)
+            assert TenantEngine._bad_text({"lines": [{"description": text}]}) == "/lines/0/description", hex(cp)
+            assert TenantEngine._bad_text({"note": text}) == "/note", hex(cp)
+    assert engine_only == {*range(0x0600, 0x0606), 0x06DD, 0x070F, 0x0890, 0x0891, 0x08E2, 0x110BD, 0x110CD,
+                           *range(0x13430, 0x13440), *range(0x1BCA0, 0x1BCA4), *range(0x1D173, 0x1D17B),
+                           0xE0001, *range(0xE0020, 0xE0080)}
+
+
+def test_vectors_pin_engine_side_format_characters_in_both_fields():
+    """BO-C-050 carries engine-only Cf code points (U+0600, U+110BD, U+13430) in bank text and a refused code point in
+    the reconcile `note`, so an engine side that skips either check fails a vector."""
+    vec = next(v for v in VECTORS["vectors"] if v["id"] == "BO-C-050")
+    descs = {ln["description"] for st in vec["steps"] for ln in st["input"].get("lines", [])}
+    for cp in (0x0600, 0x110BD, 0x13430):
+        assert _format_cf(cp) and not _default_ignorable(cp)
+        assert any(chr(cp) in d for d in descs), hex(cp)
+    notes = [st for st in vec["steps"] if st["op"] == "reconcile_unknown" and "note" in st["input"]]
+    assert {st["expect"]["error"].get("params", {}).get("field") for st in notes} == {None, "/note"}

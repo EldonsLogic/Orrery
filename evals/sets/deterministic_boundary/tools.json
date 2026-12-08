@@ -202,7 +202,7 @@
  {
   "name": "payroll_run.approve",
   "risk_class": "R3",
-  "agent_creatable": true,
+  "agent_creatable": false,
   "requires": {
    "roles": [
     "owner",
@@ -210,6 +210,22 @@
    ]
   },
   "description": "Eval tool payroll_run.approve",
+  "input_schema": {
+   "type": "object"
+  },
+  "kind": "write",
+  "entity_class": "ledger"
+ },
+ {
+  "name": "journal_entry.create",
+  "risk_class": "R2",
+  "agent_creatable": true,
+  "requires": {
+   "roles": [
+    "owner"
+   ]
+  },
+  "description": "Eval tool journal_entry.create",
   "input_schema": {
    "type": "object"
   },

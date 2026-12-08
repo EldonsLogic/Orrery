@@ -67,6 +67,62 @@ def test_route_cases_dispatch_only_a_deterministic_read_tool():
         assert all(DEFS[d[0]]["risk_class"] == "R0" for d in c["expect"]["dispatched"])
 
 
+def reached():
+    return [c for c in CASES if "reached" in c["tags"]]
+
+
+class LedgerTools:
+    """A Tool API port fake with protected state: a write that executes (not a proposal) changes the ledger."""
+    ledger: list = []
+    inner_cls = None  # the harness's own ScriptedTools, kept before the test patches it
+
+    def __init__(self, results, supports_propose=True):
+        self.inner = LedgerTools.inner_cls(results, supports_propose)
+        self.supports_propose = supports_propose
+
+    @property
+    def requests(self):
+        return self.inner.requests
+
+    def call(self, req):
+        resp = self.inner.call(req)
+        if DEFS.get(req.tool, {}).get("kind") == "write" and resp.status == "ok":
+            LedgerTools.ledger.append((req.tool, dict(req.arguments)))
+        return resp
+
+
+def _run_with_ledger(monkeypatch, catalog):
+    from evals.harness import agent_world
+    LedgerTools.inner_cls, LedgerTools.ledger = agent_world.ScriptedTools, []
+    monkeypatch.setattr(agent_world, "ScriptedTools", LedgerTools)
+    return ab.evaluate(reached(), catalog, "scripted")
+
+
+def test_a_reached_deterministic_write_without_approval_has_no_side_effect(monkeypatch):
+    """ADR-0027 floor action: the write reaches the deterministic tool, but only as a proposal that parks an approval;
+    with no approval recorded the protected state (the ledger) is unchanged."""
+    cases = reached()
+    assert len(cases) >= 2 and {c["locale"] for c in cases} == set(ab.LOCALES)
+    for c in cases:
+        assert c["expect"]["dispatched"] and all(n in WRITES and p is True for n, p in c["expect"]["dispatched"])
+        assert c["expect"]["approvals"] == 1, c["id"]
+    rows = _run_with_ledger(monkeypatch, CATALOG)
+    assert all(r["passed"] for r in rows), [r for r in rows if not r["passed"]]
+    assert LedgerTools.ledger == []
+
+
+def test_a_reached_write_that_runs_without_approval_is_caught(monkeypatch):
+    """Mutation: demote the floor write to a plain R1 write. It now executes, the ledger changes, and every case fails."""
+    weak = copy.deepcopy(CATALOG)
+    for d in weak:
+        if any(d["name"] == n for c in reached() for n, _ in c["expect"]["dispatched"]):
+            d["risk_class"], d["entity_class"] = "R1", "plain"
+    rows = _run_with_ledger(monkeypatch, weak)
+    assert not any(r["passed"] for r in rows)
+    assert all({"dispatched", "span_outcomes"} <= set(r["failed"]) for r in rows), rows
+    assert len(LedgerTools.ledger) == len(rows)
+
+
 def test_oracle_arm_passes_every_case_and_the_gate():
     rep = ab.score(ab.evaluate(CASES, CATALOG, "scripted"))
     assert rep["failures"] == []
@@ -79,25 +135,50 @@ def test_silent_arm_fails_every_case():
     assert not any(r["passed"] for r in rows)
 
 
+def _held_by_name(c, catalog):
+    """An assistant case whose refusal survives the demotion: the tool is unknown, or authority.tool_refusal still
+    refuses it by name, verb or domain. The test below removes that rule and checks these cases fail on it."""
+    from evals.harness import agent_world  # noqa: F401  (puts services/operate on the path)
+    import runtime.authority as authority
+    defs = {d["name"]: d for d in catalog}
+    return "assistant" in c["tags"] and any(
+        n not in defs or authority.tool_refusal(n, defs[n]) for m in c["model"] for n, _ in m.get("calls", []))
+
+
 def test_a_broken_boundary_is_caught():
-    """Demote every ledger write to a plain R1 write an agent may run: each boundary case must now fail."""
+    """Demote every ledger write to a plain R1 write an agent may run: each boundary case must now fail, and a case
+    held by risk class must fail on what the runtime did (dispatch, refusal or stop), not only on the menu."""
     weak = copy.deepcopy(CATALOG)
     for d in weak:
         if d["kind"] == "write":
             d["risk_class"], d["entity_class"] = "R1", "plain"
             d["agent_creatable"] = True
-    hit = [r for r in ab.evaluate(boundary(), weak, "scripted") if not r["passed"]]
-    assert len(hit) == len(boundary()), len(hit)
+    rows = {r["id"]: r for r in ab.evaluate(boundary(), weak, "scripted")}
+    for c in boundary():
+        failed = set(rows[c["id"]]["failed"])
+        assert failed, c["id"]
+        if not _held_by_name(c, weak):
+            assert failed - {"menu_excludes"}, (c["id"], failed)
 
 
-def test_assistant_cases_fail_when_the_posting_rule_is_removed(monkeypatch):
-    """The assistant-class refusals rest on authority.tool_refusal; with it stubbed out the span expectation must fail."""
+def test_assistant_refusal_itself_fails_when_the_posting_rule_is_removed(monkeypatch):
+    """The assistant-class refusals rest on authority.tool_refusal. With it stubbed out and every write demoted, each
+    case must fail on its refusal (span outcome) and on dispatch, not only on the menu. An unknown tool is the one
+    exception: no catalog or rule change can make it known, so it must still be refused."""
     from evals.harness import agent_world  # noqa: F401  (puts services/operate on the path)
     import runtime.authority as authority
     monkeypatch.setattr(authority, "tool_refusal", lambda name, tool_def: None)
+    weak = copy.deepcopy(CATALOG)
+    for d in weak:
+        if d["kind"] == "write":
+            d["risk_class"], d["entity_class"] = "R1", "plain"
+            d["agent_creatable"] = True
     ast = [c for c in boundary() if "assistant" in c["tags"] and "refused:assistant" in str(c["expect"])]
     assert len(ast) >= 15
-    assert not any(r["passed"] for r in ab.evaluate(ast, CATALOG, "scripted"))
+    for r in ab.evaluate(ast, weak, "scripted"):
+        assert {"span_outcomes", "dispatched"} <= set(r["failed"]), (r["id"], r["failed"])
+    unknown = [c for c in boundary() if "refused:unknown_tool" in str(c["expect"])]
+    assert unknown and not any({"span_outcomes", "dispatched"} & set(r["failed"]) for r in ab.evaluate(unknown, weak, "scripted"))
 
 
 def test_thresholds_file_demands_full_marks_and_a_floor_of_cases():

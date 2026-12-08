@@ -4,9 +4,17 @@ a refusal. This is a fixture-grade gate: no billing, no real entitlement
 enforcement (PLT-006 and PLT-004 are not built). Allowed never means permitted:
 permission checks, the human floor and the module's own flags still run. Every
 record and every denial is written to the audit port; a failed audit write refuses.
-Audit volume (rule for the real audit port): a denial from `check` is written once per
-(tenant, subject, meter, outcome) per minute, and further identical denials in that minute
-are counted, not stored; `record` events are never dropped. The fake stores everything.
+Audit volume (rules for the real audit port; the fake stores everything):
+- a denial from `check` is written once per (tenant, subject, meter, outcome) per minute;
+  further identical denials in that minute are counted, not stored.
+- `record` policy denials (no plan or meter, MTR-021/MTR-020, and MTR-022 after its
+  "attempt") are written once per (tenant, subject, meter, request id, outcome) per minute;
+  a repeat in that minute, with its "attempt", is counted on the first pair, not stored.
+- the first "attempt" for a request id, and every attempt that is not followed by one of
+  those denials (allowed, replayed, MTR-030, MTR-050), is never collapsed or dropped.
+- fresh request ids are bounded by a per-(tenant, subject) ceiling of 600 `record` events a
+  minute; past it the port's write raises, so `record` refuses with MTR-050 before counting
+  anything (fail closed: a refusal, never a dropped event).
 The live plan directory must return no plan for suspended, exported and deleted tenants
 (live claims still verify after a suspension, so this is the only block; PLT-006 on PLT-004)."""
 
@@ -18,7 +26,7 @@ from identity import IdentityError
 from identity.tokens import AccessClaims, check_live
 
 from .errors import MeterError
-from .model import Decision, Plan, Usage, valid_dims, valid_request_id, valid_units
+from .model import Allowance, Decision, Plan, Usage, valid_dims, valid_request_id, valid_units
 
 _DENIED = "denied"
 
@@ -125,7 +133,10 @@ class MeteringService:
         MTR-050 means the outcome is unknown (the units may have been counted):
         retry with the same request id, never a new one, so nothing counts twice.
         A retry returns the first call's result (marked `replayed=True`), even across a month
-        boundary and even after the allowance is used up.
+        boundary, after the allowance is used up and after the plan's free, mode or warn_bp change:
+        the allowance in force at the first count is stored with the request and used again.
+        A replay is answered only while the tenant still has a live plan with that meter; if the
+        plan or meter is gone, the current denial (MTR-021 or MTR-020) is returned, nothing counted.
 
         Calling rules (for module code; this service has no permission check of its own):
         - `request_id` must be derived on the server from the unit of work (for example the order
@@ -154,9 +165,9 @@ class MeteringService:
         # shows that this request id may have been counted. A failed write here refuses, counting nothing.
         self._log("record", claims, now, dims, units, request_id, "attempt")
         try:
-            ok, used, new, replay = self._store.apply(
+            ok, used, new, replay, first = self._store.apply(
                 tenant, dims, _period(now), request_id, units,
-                a.free if a.mode == "hard" else None, warn_at)
+                a.free if a.mode == "hard" else None, warn_at, a)
         except MeterError as e:
             self._log("record", claims, now, dims, units, request_id, e.code)  # MTR-030: id reused for another count
             raise
@@ -165,8 +176,10 @@ class MeteringService:
         if not ok:
             self._log("record", claims, now, dims, units, request_id, "MTR-022")
             return self._denied("MTR-022", used, a.free)
+        if not isinstance(first, Allowance):
+            raise MeterError("MTR-050")
         self._log("record", claims, now, dims, units, request_id, "replayed" if replay else "allowed")
-        return dataclasses.replace(self._decide(a, used, new), replayed=replay)
+        return dataclasses.replace(self._decide(first, used, new), replayed=replay)
 
     def usage(self, claims, module, category, market, scope=None) -> Usage:
         now = self._now()

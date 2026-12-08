@@ -1,6 +1,8 @@
+import dataclasses
+
 import pytest
 
-from metering import Allowance, MeterError, Plan
+from metering import Allowance, MeterError, Plan, StaticPlanDirectory
 
 ORD = dict(module="storefront", category="orders", market="EG")
 WA = dict(module="inbox", category="whatsapp.service", market="EG", scope="num-1")
@@ -467,3 +469,28 @@ def test_request_id_conflict_is_audited(w):
         w.svc.record(c, units=6, request_id="r1", **ORD)
     assert e.value.code == "MTR-030"
     assert w.audit.events("t-a")[-1]["outcome"] == "MTR-030"
+
+
+# -- review of 2026-12-06 (partner, head a2c88f38): a replay keeps the first allowance ----
+def _swap(w, **a):
+    w.svc._plans = StaticPlanDirectory({"t-a": Plan("starter", {
+        ("storefront", "orders", "EG", None): Allowance(**{**dict(free=100, mode="hard", warn_bp=8000), **a})})})
+
+
+@pytest.mark.parametrize("change", [dict(free=200), dict(mode="soft"), dict(free=50, warn_bp=1000)])
+def test_replay_after_plan_change_returns_the_first_decision(w, change):
+    c = w.claims()
+    first = w.svc.record(c, units=60, request_id="r1", **ORD)
+    _swap(w, **change)
+    again = w.svc.record(c, units=60, request_id="r1", **ORD)
+    assert again.replayed and dataclasses.replace(again, replayed=False) == first
+    assert again.remaining == 40 and again.state == "ok" and again.charged_by == ""
+
+
+def test_replay_after_the_meter_is_removed_returns_the_current_denial(w):
+    c = w.claims()
+    assert w.svc.record(c, units=60, request_id="r1", **ORD).allowed
+    w.svc._plans = StaticPlanDirectory({})
+    d = w.svc.record(c, units=60, request_id="r1", **ORD)
+    assert not d.allowed and d.reason == "MTR-021" and not d.replayed
+    assert sum(w.store._used.values()) == 60  # nothing more counted

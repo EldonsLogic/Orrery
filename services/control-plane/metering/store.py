@@ -17,34 +17,36 @@ class InMemoryMeterStore:
     def __init__(self):
         self._lock = threading.Lock()
         self._used = {}      # (tenant, key, period) -> int
-        self._requests = {}  # (tenant, request_id) -> (key, period, units, new_warning, used after the first count)
+        self._requests = {}  # (tenant, request_id) -> (key, period, units, new_warning, used after the first count, snapshot)
         self._warned = {}    # (tenant, key, period) -> True
 
-    def apply(self, tenant, key, period, request_id, units, cap, warn_at):
+    def apply(self, tenant, key, period, request_id, units, cap, warn_at, snapshot):
         """Atomically add units unless used+units would pass cap (None = no cap),
         and raise the meter's one-time warning for this period once used reaches
-        warn_at. Returns (applied, used, new_warning, replay). A repeated request
-        id with the same key and units is a replay: nothing is added, and it
-        returns the FIRST call's used and new_warning (not the meter's current
-        state), even when the clock has since moved into another month. Other
-        values are MTR-030."""
+        warn_at. `snapshot` (the allowance in force) is stored with the request
+        record in the same write. Returns (applied, used, new_warning, replay,
+        snapshot). A repeated request id with the same key and units is a replay:
+        nothing is added, and it returns the FIRST call's used, new_warning and
+        snapshot (not the meter's current state or allowance), even when the clock
+        has since moved into another month or the plan has changed. Other values
+        are MTR-030."""
         with self._lock:
             seen = self._requests.get((tenant, request_id))
             if seen is not None:
-                s_key, _s_period, s_units, s_warn, s_used = seen
+                s_key, _s_period, s_units, s_warn, s_used, s_snap = seen
                 if (s_key, s_units) != (key, units):
                     raise MeterError("MTR-030")
-                return True, s_used, s_warn, True
+                return True, s_used, s_warn, True, s_snap
             cur = self._used.get((tenant, key, period), 0)
             if cap is not None and cur + units > cap:
-                return False, cur, False, False
+                return False, cur, False, False, snapshot
             used = cur + units
             new_warning = used >= warn_at and (tenant, key, period) not in self._warned
             if new_warning:
                 self._warned[(tenant, key, period)] = True
             self._used[(tenant, key, period)] = used
-            self._requests[(tenant, request_id)] = (key, period, units, new_warning, used)
-            return True, used, new_warning, False
+            self._requests[(tenant, request_id)] = (key, period, units, new_warning, used, snapshot)
+            return True, used, new_warning, False, snapshot
 
     def used(self, tenant, key, period):
         with self._lock:

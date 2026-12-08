@@ -79,8 +79,8 @@ class Decision:
     beyond_free: int = 0
     new_warning: bool = False
     charged_by: str = ""  # "tenant_provider" when units past free are the tenant's own provider's
-    replayed: bool = False  # True: this request id was already counted; nothing was added now, and
-    #                         used/remaining/new_warning are the first call's, not the meter's current state
+    replayed: bool = False  # True: this request id was already counted; nothing was added now, and every
+    #                         field is the first call's (its used and allowance), not the meter's current state
 
 
 @dataclasses.dataclass(frozen=True)

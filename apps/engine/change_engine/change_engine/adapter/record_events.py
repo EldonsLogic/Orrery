@@ -516,6 +516,24 @@ def _dead_letter_row(db, event_id: str, attempts: int, error: str) -> None:
     )
 
 
+# ERP-045: exact dotted paths of reviewed BPL-011 sink entry points. Being inside the
+# change_engine package is not enough: other package callables (proofs, adapters) are not sinks.
+# Empty until a durable sink is reviewed and added here; until then every configured value is refused.
+_REVIEWED_SINKS: frozenset[str] = frozenset()
+
+
+def _check_sink_path(sink_path) -> None:
+    """Fail closed unless the configured sink is exactly one of the reviewed sink entry points.
+
+    A refused path is never imported or called, and the outbox lock is not taken.
+    Only the operator sees this error.
+    """
+    if not isinstance(sink_path, str) or sink_path not in _REVIEWED_SINKS:
+        raise RuntimeError(
+            f"record_event_sink {sink_path!r} refused: the sink must be a reviewed change_engine sink entry point"
+        )
+
+
 def publish_pending(*, max_rows: int = _MAX_ROWS_PER_TICK, max_attempts: int = _MAX_DELIVERY_ATTEMPTS) -> int:
     """Relay committed outbox rows in bounded batches from the scheduler's site connection.
 
@@ -532,7 +550,7 @@ def publish_pending(*, max_rows: int = _MAX_ROWS_PER_TICK, max_attempts: int = _
     if not _tables_exist(frappe.db):
         return 0
     sink_path = frappe.conf.get("record_event_sink")
-    if not sink_path:
+    if sink_path is None:  # Only a missing key or null is unset; "", 0 or false is refused below.
         pending = int(frappe.db.sql(f"SELECT COUNT(*) FROM `{OUTBOX_TABLE}` WHERE dead_lettered_at IS NULL")[0][0])
         frappe.db.rollback()  # End the read snapshot.
         if pending:
@@ -542,6 +560,7 @@ def publish_pending(*, max_rows: int = _MAX_ROWS_PER_TICK, max_attempts: int = _
             )
         return 0
 
+    _check_sink_path(sink_path)
     tenant_id = _site_tenant(frappe)
     append = frappe.get_attr(sink_path)
     db = frappe.db

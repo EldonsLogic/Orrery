@@ -658,10 +658,16 @@ class UpgradeScheduler:
         answer holds the schedule, so a roll-back never retries without a person (a founder's release resumes it).
         The schedule ends rolled_back, or rollback_blocked (final, visible) when any tenant stayed on the target.
         A tenant whose forward outcome is unconfirmed (moving, unknown) ends nothing until a pin read shows the
-        target: otherwise the schedule holds rollback_outcome_unknown (ADR-0093 section 6)."""
-        todo = [t for t, m in sorted(s["moves"].items()) if m["status"] in ROLL_BACK]
-        allowed, failed, outcome_unknown = {}, False, []
-        for tenant in todo[:self.batch]:
+        target: otherwise the schedule holds rollback_outcome_unknown (ADR-0093 section 6).
+        Tenants with a confirmed forward outcome come first, and a tenant that only holds (outcome unknown or pin
+        unreadable) does not use a batch slot, so an unresolved tenant never keeps a confirmed one from rolling back
+        (Sam #527 Low)."""
+        todo = sorted((t for t, m in s["moves"].items() if m["status"] in ROLL_BACK),
+                      key=lambda t: (s["moves"][t]["status"] in ("moving", "unknown"), t))
+        allowed, failed, outcome_unknown, acted = {}, False, [], 0
+        for tenant in todo:
+            if acted >= self.batch:
+                break
             m = s["moves"][tenant]
             if m["status"] == "rollback_failed" or "rollbackAttempt" not in m:
                 m["rollbackAttempt"] = m.get("rollbackAttempt", 0) + 1  # a new attempt only after a known refusal
@@ -688,6 +694,7 @@ class UpgradeScheduler:
                     outcome_unknown.append(tenant)
                     continue
                 pin_known = True
+            acted += 1  # from here the tenant ends a state or the mover is called
             if not allowed[back_to]:
                 audit_id = self._tenant_audit(s, request_id, actor, tenant, "tenant_rollback_blocked", attempt,
                                               fromVersion=s["targetVersion"], toVersion=back_to,

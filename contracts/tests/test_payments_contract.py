@@ -640,11 +640,57 @@ def test_release_after_the_capped_draft_posted_or_was_voided():
     # another reservation still pending: cap 0 makes no draft; a partial cap drafts what it allows
     assert release_with_no_open_draft(net, posted, 30, 50, rp) == (None, rp)
     assert release_with_no_open_draft(net, posted, 10, 50, rp) == (20, rp)
+    assert unallocated_balance(net, posted, 20) == 10 and refundable_unallocated(net, posted, 20, 10) == 0
     # one over-collection measure: capture 100, outstanding 80, 30 reserved is over-collected however the cap stands
     assert release_with_no_open_draft(100, 0, 30, 80) == (70, "unallocated")
     assert release_with_no_open_draft(100, 0, 0, 80) == (80, "unallocated")
     # a payment held by PAY-DATA-001 gets no code draft
     assert release_with_no_open_draft(net, posted, 0, 50, rp, held=True) == (None, rp)
+
+
+def refundable_unallocated(net_captured, posted, draft, pending):
+    """Section 4.2: a basis `unallocated` refund may take the unallocated balance minus pending reservations."""
+    return unallocated_balance(net_captured, posted, draft) - pending
+
+
+def test_over_collection_test_and_unallocated_balance_are_distinct():
+    """#393 Sam fix-check 81381f76 Medium: the over-collection test (net captured minus posted receipts above the links'
+    outstanding) only decides the state; the balance stays net captured minus posted and drafted allocations. Capture
+    100, outstanding 80, 30 reserved: the excess is 20 but the draft is 70, so the balance is 30, of which nothing is
+    refundable on basis `unallocated` while the 30 is reserved. After the release the draft is 80 and the balance 20."""
+    draft, state = release_with_no_open_draft(100, 0, 30, 80)
+    assert (draft, state) == (70, "unallocated")
+    assert 100 - 0 - 80 == 20                                          # the excess, the state test only
+    assert unallocated_balance(100, 0, draft) == 30                    # the balance, section 11
+    assert refundable_unallocated(100, 0, draft, 30) == 0              # 4.2: nothing refundable while reserved
+    draft, state = release_with_no_open_draft(100, 0, 0, 80)
+    assert (draft, state) == (80, "unallocated")
+    assert unallocated_balance(100, 0, draft) == 20 == refundable_unallocated(100, 0, draft, 0)
+    # over a grid: the balance is never below the excess, equals it only with no reservation capping the draft, and
+    # the 4.2 refundable amount is max(0, excess - pending), so an `unallocated` refund never takes reserved money
+    for net in range(0, 121, 10):
+        for posted in range(0, net + 1, 10):
+            for pending in range(0, net - posted + 1, 10):
+                for outstanding in range(0, 121, 10):
+                    d = draft_amount(net, posted, pending, outstanding)
+                    excess = max(0, net - posted - outstanding)
+                    bal = unallocated_balance(net, posted, d)
+                    assert bal >= excess
+                    if d == outstanding or pending == 0:
+                        assert bal == excess
+                    assert max(0, refundable_unallocated(net, posted, d, pending)) == max(0, excess - pending)
+
+
+def test_over_collection_does_not_redefine_the_balance():
+    md = (C / "connector-payments.md").read_text(encoding="utf-8")
+    for gone in ("the excess is then the unallocated balance", "and the excess is the unallocated balance",
+                 "the excess becomes the unallocated balance", "so the balance is the excess only"):
+        assert gone not in md
+    sec = md.split("## 11. Ledger posting", 1)[1].split("\n## ", 1)[0]
+    assert "The over-collection test only decides the state; it never sets the balance" in sec
+    assert "the draft is 70 and the balance 30" in sec and "the draft is 80 and the balance 20" in sec
+    table = md.split("### 5.6 States and transitions", 1)[1].split("\n### ", 1)[0]
+    assert "the unallocated balance stays as section 11 defines it" in table
 
 
 def test_release_with_no_open_draft_is_documented():

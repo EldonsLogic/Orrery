@@ -1,7 +1,7 @@
 import {
   Activity, ArrowRight, ArrowUpRight, Check, BookOpen, BookText, Boxes, Briefcase, Calculator, CircleCheck, ChevronDown, ChartColumn,
   Cog, Contact, Cookie, CreditCard, Factory, FileText, FolderKanban, Globe, Handshake, HardHat, History, Info, Landmark,
-  Languages, LayoutGrid, Layers, ListChecks, Lock, Mail, MapPin, Megaphone, Menu, MessageCircle, Network, Newspaper, Package,
+  Languages, LayoutGrid, Layers, LifeBuoy, ListChecks, Lock, Mail, MapPin, Megaphone, Menu, MessageCircle, Network, Newspaper, Package,
   Percent, Plug, Receipt, Scale, ScanBarcode, ShieldCheck, ShoppingBag, ShoppingCart, Sparkles, Store, Tag, TrendingUp, Truck,
   UserRound, Users, Wallet, Warehouse, Workflow, X, type LucideIcon,
 } from 'lucide-react';
@@ -14,7 +14,7 @@ const ICONS: Record<IconName, LucideIcon> = {
   hr: Users, payroll: Wallet, projects: FolderKanban, crm: Contact, inbox: MessageCircle, email: Mail, marketing: Megaphone,
   trading: Package, wholesale: Warehouse, retail: ShoppingBag, ecommerce: ShoppingCart, contracting: HardHat, cog: Cog, services: Briefcase,
   owner: UserRound, finance: Calculator, operations: Workflow, team: Users, growth: TrendingUp, partner: Handshake,
-  country: MapPin, integrations: Plug, compare: Scale, guides: BookText, glossary: Languages, tools: Calculator, facts: ListChecks, changelog: History,
+  country: MapPin, integrations: Plug, compare: Scale, guides: BookText, glossary: Languages, tools: Calculator, facts: ListChecks, changelog: History, help: LifeBuoy,
   about: Info, contact: Mail, press: Newspaper, status: Activity, terms: FileText, privacy: Lock, cookies: Cookie, data: ShieldCheck, network: Network, rules: CircleCheck,
   modules: Layers, solutions: Briefcase, chevron: ChevronDown, menu: Menu, close: X, globe: Globe, arrow: ArrowRight, external: ArrowUpRight, check: Check,
 };

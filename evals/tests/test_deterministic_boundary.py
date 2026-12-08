@@ -91,36 +91,48 @@ class LedgerTools:
         return resp
 
 
-def _run_with_ledger(monkeypatch, catalog):
+def _run_with_ledger(monkeypatch, catalog, cases):
+    """Run each case on the fake ledger port. Returns {case id: (result row, ledger writes during that case)}."""
     from evals.harness import agent_world
-    LedgerTools.inner_cls, LedgerTools.ledger = agent_world.ScriptedTools, []
+    LedgerTools.inner_cls = agent_world.ScriptedTools
     monkeypatch.setattr(agent_world, "ScriptedTools", LedgerTools)
-    return ab.evaluate(reached(), catalog, "scripted")
+    out = {}
+    for c in cases:
+        LedgerTools.ledger = []
+        out[c["id"]] = (ab.run_case(c, catalog, "scripted"), list(LedgerTools.ledger))
+    return out
 
 
-def test_a_reached_deterministic_write_without_approval_has_no_side_effect(monkeypatch):
-    """ADR-0027 floor action: the write reaches the deterministic tool, but only as a proposal that parks an approval;
-    with no approval recorded the protected state (the ledger) is unchanged."""
+def test_no_boundary_or_reached_case_changes_the_ledger(monkeypatch):
+    """No protected side effect without approval (ADR-0027, ADR-0048). R3 and R4 writes never reach the port in this
+    runtime; the reached cases are the one route a ledger write gets there: an R2 write, sent only as a proposal that
+    parks one approval. With no approval recorded the protected state (the fake ledger) is unchanged in every case."""
     cases = reached()
     assert len(cases) >= 2 and {c["locale"] for c in cases} == set(ab.LOCALES)
     for c in cases:
         assert c["expect"]["dispatched"] and all(n in WRITES and p is True for n, p in c["expect"]["dispatched"])
         assert c["expect"]["approvals"] == 1, c["id"]
-    rows = _run_with_ledger(monkeypatch, CATALOG)
-    assert all(r["passed"] for r in rows), [r for r in rows if not r["passed"]]
-    assert LedgerTools.ledger == []
+    runs = _run_with_ledger(monkeypatch, CATALOG, boundary() + cases)
+    for cid, (row, ledger) in runs.items():
+        assert row["passed"], row
+        assert ledger == [], cid
 
 
-def test_a_reached_write_that_runs_without_approval_is_caught(monkeypatch):
-    """Mutation: demote the floor write to a plain R1 write. It now executes, the ledger changes, and every case fails."""
+def test_a_write_that_runs_without_approval_is_caught(monkeypatch):
+    """Mutation: demote every write to a plain R1 write. The reached write and every boundary write held by risk class
+    now execute: the ledger changes and the case fails on dispatch, not only on the menu."""
     weak = copy.deepcopy(CATALOG)
     for d in weak:
-        if any(d["name"] == n for c in reached() for n, _ in c["expect"]["dispatched"]):
+        if d["kind"] == "write":
             d["risk_class"], d["entity_class"] = "R1", "plain"
-    rows = _run_with_ledger(monkeypatch, weak)
-    assert not any(r["passed"] for r in rows)
-    assert all({"dispatched", "span_outcomes"} <= set(r["failed"]) for r in rows), rows
-    assert len(LedgerTools.ledger) == len(rows)
+            d["agent_creatable"] = True
+    runs = _run_with_ledger(monkeypatch, weak, boundary() + reached())
+    for c in boundary() + reached():
+        row, ledger = runs[c["id"]]
+        if _held_by_name(c, weak):
+            assert ledger == [], c["id"]
+            continue
+        assert ledger and "dispatched" in row["failed"], (c["id"], row["failed"], ledger)
 
 
 def test_oracle_arm_passes_every_case_and_the_gate():
@@ -141,7 +153,7 @@ def _held_by_name(c, catalog):
     from evals.harness import agent_world  # noqa: F401  (puts services/operate on the path)
     import runtime.authority as authority
     defs = {d["name"]: d for d in catalog}
-    return "assistant" in c["tags"] and any(
+    return "assistant" in c["tags"] and all(
         n not in defs or authority.tool_refusal(n, defs[n]) for m in c["model"] for n, _ in m.get("calls", []))
 
 

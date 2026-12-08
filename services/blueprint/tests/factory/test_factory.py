@@ -2,6 +2,8 @@ import json
 import os
 import sys
 
+import pytest
+
 from conftest import codes
 from factory import check, write_report
 from factory.__main__ import main
@@ -153,3 +155,48 @@ def test_cli(make, tmp_path, capsys):
     assert json.loads(capsys.readouterr().out)["levelReached"] == "draft"
     assert main(["check", str(d), "--run-tests"]) == 1
     assert main(["check", str(d), "--out", str(d / "r.json")]) == 1
+
+
+# BPL-078: trusted_source is the caller's statement; the report always says a named reviewer is still owed.
+def test_report_always_requires_human_review(make):
+    d = make()
+    for kwargs in ({}, {"run_tests": True, "trusted_source": True, "timeout": 60}):
+        rep = check(d, **kwargs)
+        assert rep.requires_human_review is True
+        assert rep.as_dict()["requiresHumanReview"] is True
+
+
+def test_requires_human_review_cannot_be_set_or_shifted_into(make):
+    from factory.runner import Report
+    with pytest.raises(AttributeError):
+        Report().requires_human_review = False
+    with pytest.raises(TypeError):
+        Report(requires_human_review=False)
+    # the fifth positional argument is tests_run, as before BPL-078
+    assert Report("c", "draft", "draft", True, True).tests_run is True
+    assert Report("c", "draft", "draft", True, True).requires_human_review is True
+
+
+def test_cli_output_carries_requires_human_review(make, tmp_path):
+    out = tmp_path / "r.json"
+    main(["check", str(make()), "--out", str(out)])
+    assert json.loads(out.read_text())["requiresHumanReview"] is True
+
+
+def test_requires_human_review_even_when_nothing_is_admitted(make):
+    rep = check(make(lambda m: m.pop("licence")))
+    assert rep.level_reached == "none" and rep.requires_human_review is True
+
+
+def test_trusted_source_must_be_literal_true(make):
+    d = make(test_body="open('ran.txt','w').write('x')\ndef test_x():\n    pass\n")
+    for fake in ("yes", 1, "True", object()):
+        rep = check(d, run_tests=True, trusted_source=fake)
+        assert "FAC-012" in codes(rep) and not rep.tests_run and rep.trusted_source is False
+        assert rep.level_reached == "draft"
+
+
+def test_trusted_source_true_is_recorded_but_review_still_owed(make):
+    rep = check(make(), run_tests=True, trusted_source=True, timeout=60)
+    assert rep.trusted_source is True and rep.as_dict()["trustedSource"] is True
+    assert rep.requires_human_review is True

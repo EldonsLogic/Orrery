@@ -65,9 +65,9 @@ def test_value_is_code_computed_and_result_has_no_events():
 
 @pytest.mark.parametrize("args,roles,domain", [
     ({"metric": "nope.x"}, ("owner",), "metric_unknown"),
-    ({"metric": "sales.revenue", "period": "2026-11", "currency": "SAR"}, ("warehouse_keeper",), "metric_permission_denied"),
-    ({"metric": "sales.revenue", "period": "2026-11", "currency": "SAR"}, ("sales_rep",), "metric_permission_denied"),
-    ({"metric": "sales.order_count", "period": "2026-11"}, ("sales_rep",), "metric_permission_denied"),
+    ({"metric": "sales.revenue", "period": "2026-11", "currency": "SAR"}, ("warehouse_keeper",), "metric_unknown"),
+    ({"metric": "sales.revenue", "period": "2026-11", "currency": "SAR"}, ("sales_rep",), "metric_unknown"),
+    ({"metric": "sales.order_count", "period": "2026-11"}, ("sales_rep",), "metric_unknown"),
     ({"metric": "sales.revenue", "period": "2026-11", "currency": "SAR", "roles": ["owner"]}, ("owner",),
      "metric_invalid_params"),
     ({"metric": "sales.revenue", "period": "2026-11"}, ("owner",), "metric_invalid_params"),

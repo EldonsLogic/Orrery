@@ -123,3 +123,85 @@ def test_check_passes_clean_merge_and_skips_other_merges(capsys):
     assert git("merge", "-q", "--no-edit", "side").returncode == 0
     code, out = check(capsys)
     assert code == 0 and "PASS " in out and "SKIP " in out, out
+
+
+SCRIPTS = Path(__file__).resolve().parents[1]
+INDEX, QUESTIONS = "docs/decisions/INDEX.md", "docs/open-questions.md"
+
+
+def adr(n, status="Proposed"):
+    return f"| [ADR-{n:04d} Title {n}](ADR-{n:04d}-title.md) | {status} |"
+
+
+def q(n, status="open"):
+    return f"| Q-{n} | question {n} | {status} |"
+
+
+def merge_main_at(path, base_rows, feature_rows, main_rows):
+    """Like merge_main for any bookkeeping file, starting from base_rows on main."""
+    git("checkout", "-q", "main")
+    write(path, doc(base_rows))
+    if git("status", "--porcelain").stdout:
+        commit("base rows")
+    git("checkout", "-q", "-B", "feature", "main")
+    write(path, doc(feature_rows))
+    commit("feature")
+    git("checkout", "-q", "main")
+    write(path, doc(main_rows))
+    commit("main")
+    git("checkout", "-q", "feature")
+    return git("merge", "-q", "--no-edit", "main").returncode != 0
+
+
+@pytest.mark.parametrize("path, row", [(INDEX, adr), (QUESTIONS, q)])
+def test_index_and_open_question_rows(path, row, capsys):
+    base, feature = [row(1), row(2)], [row(1), row(2), row(3)]
+    main = [row(1), row(2, "Accepted" if path == INDEX else "closed"), row(4)]
+    assert merge_main_at(path, base, feature, main)
+    assert mb.main() == 0
+    assert git("commit", "-q", "--no-edit").returncode == 0
+    assert Path(path).read_text() == doc([row(1), main[1], row(3), row(4)])
+    code, out = check(capsys)
+    assert code == 0 and "PASS " in out, out
+
+
+def test_row_deleted_on_one_side_unchanged_on_other_stays_deleted(capsys):
+    # The branch drops GOV-002 and adds GOV-003; main leaves GOV-002 alone and adds GOV-004.
+    assert merge_main_at(PLAN, [A, B], [A, C], [A, B, D])
+    assert mb.main() == 0
+    assert git("commit", "-q", "--no-edit").returncode == 0
+    assert Path(PLAN).read_text() == doc([A, C, D])
+    code, out = check(capsys)
+    assert code == 0 and "PASS " in out, out
+
+
+def test_reorder_keeps_branch_order_and_main_change(capsys):
+    # The branch reorders and adds GOV-003; main flips GOV-002 to done.
+    assert merge_main_at(PLAN, [A, B], [B, A, C], [A, B_DONE])
+    assert mb.main() == 0
+    assert git("commit", "-q", "--no-edit").returncode == 0
+    assert Path(PLAN).read_text() == doc([B_DONE, A, C])
+    code, out = check(capsys)
+    assert code == 0 and "PASS " in out, out
+
+
+def test_tampered_checker_in_pr_does_not_change_mains_verdict():
+    """CI runs main's checker by path against the PR's commits (GOV-100 finding 1).
+
+    The PR replaces the checker and helper with `exit 0` stubs and hand-edits a merge;
+    main's copy, run as a separate process from outside the PR tree, still fails it."""
+    stub = "import sys\nsys.exit(0)\n"
+    write("scripts/check_merge_bookkeeping.py", stub)
+    write("scripts/merge_bookkeeping.py", stub)
+    write("merge_bookkeeping.py", stub)
+    commit("PR switches the check off")
+    assert merge_main(doc([A, B, C]), doc([A, B, D]))
+    assert mb.main() == 0
+    write("README.md", "hand edit inside the merge\n")
+    git("add", "-A")
+    assert git("commit", "-q", "--no-edit").returncode == 0
+    r = subprocess.run([sys.executable, str(SCRIPTS / "check_merge_bookkeeping.py"),
+                        "--base", "main", "--head", "HEAD"], capture_output=True, text=True)
+    assert r.returncode == 1 and "FAIL " in r.stdout and "hand edit" in r.stdout, r.stdout + r.stderr
+    tampered = subprocess.run([sys.executable, "scripts/check_merge_bookkeeping.py"])
+    assert tampered.returncode == 0  # the PR's own copy would have passed it

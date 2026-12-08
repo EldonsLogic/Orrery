@@ -4,8 +4,8 @@
 Files: docs/PLAN.md, docs/open-questions.md, docs/decisions/INDEX.md. Inside each
 conflict hunk every line must be a table row with an ID. A row changed on one side
 only takes that side; a row changed on both sides must be identical. Rows that only
-one side added are kept: the second parent's (main's) first, then the first
-parent's (the branch's), each in its own order. Anything else stops the helper
+one side added are kept: the first parent's (the branch's, ours) first, then the
+second parent's (main's), each in its own order. Anything else stops the helper
 and nothing is written. Deterministic, local git only, no network.
 
 Usage, inside a merge of main that stopped on conflicts:

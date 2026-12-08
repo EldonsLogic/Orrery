@@ -58,21 +58,34 @@ jobs:
 
   merge-bookkeeping:
     # GOV-100: each merge of main must be clean or row-resolved by scripts/merge_bookkeeping.py
-    # (ADR-0102 item 7). Runs the PR's own copy of the script; tier-gate must not trust it alone.
+    # (ADR-0102 item 7). The working tree is the base commit (main), so main's copy of the
+    # checker and helper runs; the PR's commits are only fetched as git objects and inspected.
+    # A PR can still rewrite this job (pull_request uses the PR's ci.yml): ci.yml edits are
+    # Tier 3 and the ruleset covers the final landing into main.
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
         with:
+          ref: ${{ github.event.pull_request.base.sha }}
           fetch-depth: 0
       - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
-      - name: Merge-main commits change only bookkeeping rows, keeping both sides
+      - name: Merge-main commits change only bookkeeping rows, keeping both sides (main's checker)
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: python3 scripts/check_merge_bookkeeping.py --base "$BASE_SHA" --head "$HEAD_SHA"
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          if [ ! -f scripts/check_merge_bookkeeping.py ]; then
+            echo "SKIP: main ($BASE_SHA) has no scripts/check_merge_bookkeeping.py yet (the PR that adds it); nothing was checked"
+            exit 0
+          fi
+          git fetch --no-tags origin "+refs/pull/${PR_NUMBER}/head:refs/remotes/pr/head"
+          test "$(git rev-parse --verify "${HEAD_SHA}^{commit}")" = "$HEAD_SHA"
+          python3 scripts/check_merge_bookkeeping.py --base "$BASE_SHA" --head "$HEAD_SHA"
 
   pr-log-gate:
     if: github.event_name == 'pull_request' && github.actor != 'dependabot[bot]'

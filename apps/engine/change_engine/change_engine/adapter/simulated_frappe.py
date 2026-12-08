@@ -501,6 +501,11 @@ class SimulatedFrappeDB:
                 return [copy.deepcopy(row)]
             return [(row["name"], row.get("fieldtype"))]
 
+        if "FROM `TABDOCFIELD`" in q_upper:  # BPL-048: one row per field a type's own definition declares
+            parent, fn = p[0], p[1]
+            fields = site.doctype_meta.get(parent, {}).get("fields", [])
+            return [(f["fieldname"],) for f in fields if f.get("fieldname") == fn]
+
         if q_upper.startswith("DELETE FROM `TABPROPERTY SETTER`"):
             rows = site.rows["tabProperty Setter"]
             if len(p) == 3:

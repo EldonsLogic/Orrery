@@ -20,11 +20,17 @@ Fixed every finding of the independent review of PR #606 (4 High, 5 Medium, 5 Lo
 - Writer of #606: opus-5.5 (earlier log names only opus; UNVERIFIED whether sonnet also wrote).
 - Fixer (this round): opus-5.5, with sonnet-5.5 for the read-only start.
 - Advisor: Claude Fable (`advisorModel: fable`), consulted before editing and before done.
-- Coordinator: Eldon's coordinator; its model is UNVERIFIED here.
-- So Opus, Sonnet and Fable are authors of this round; Fable's independent read of #606 does not count as the different-model review. A qualifying review is Haiku on Eldon's side, or the partner's side under the model rule.
+- Coordinator: Eldon's coordinator session, model claude-sonnet-5-5 (app session metadata, read 2026-12-08).
+- So Opus, Sonnet and Fable are authors of this round; Fable's independent read of #606 does not count as the different-model review. A qualifying review is Haiku (this PR is docs only), or the partner's side with a model that is none of the three.
 
 ## Corrects
 - The earlier log `2026-12-08-eldon-claude-code-adr-0102-accept.md` said the line-by-line is Eldon's and named only Opus as author; this log replaces that: the ADR-0031 line-by-line is the partner's, Eldon's own answers are recorded on #606 as well.
+
+## Task trail
+- 49cca40d: all review findings and walkthrough answers applied.
+- 9c9247a1: merged `main` once (the PR was conflicting): `docs/RULES.md` kept this PR's RULES 53 pointer and main's new RULES 54; `docs/decisions/INDEX.md` kept this PR's ADR-0102 row and main's new ADR-0103 row. No other change.
+- PR body rewritten (Tier 3 line-by-line is the partner's, status, item 14, round 2, models); comment with Eldon's line-by-line answers and a note for the partner posted on #606.
+- Advisor (Fable) before done: closed the empty-reviewer case (falls to the other founder per RULES 42), M3 exception carried to item 0's lines, the Changes-on-acceptance heading no longer claims the partner agreed to the new details, coordinator model looked up.
 
 ## Tokens or cost
 Unknown.

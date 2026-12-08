@@ -21,7 +21,34 @@ COLLECTIONS = (("entities", "entity"), ("workflows", "workflow"), ("reports", "r
                ("approvals", "approval"), ("integrations", "integration"), ("assistants", "assistant"), ("locations", "location"))
 # Parts of the Blueprint that the approval digest covers but this screen does not list item by item (shown as a notice).
 NOT_SHOWN = ("branding", "i18n")
-GAP_KINDS = ("compliance", "component", "entity", "workflow", "report")
+GAP_KINDS = ("compliance", "component", "entity", "workflow", "report", "vat", "payroll", "wps", "integration", "platform")
+GAP_STATUSES = ("covered", "partial", "uncovered", "not_analysed")   # not_analysed: Q-340, DSC-020
+
+
+RIGID_KINDS = ("compliance", "vat", "payroll", "wps")   # same set as quote.generate.RIGID_KINDS (agreement test)
+
+
+def blocks_production(gap: dict) -> bool:
+    """True when any requirement is uncovered or not analysed (Q-340), or a statutory one is only partial (fail closed,
+    PR #505 finding 3). The summary flag keeps DSC-020's definition (uncovered or not analysed) and must agree (OA-012)."""
+    base = any(r["status"] in ("uncovered", "not_analysed") for r in gap["requirements"])
+    s = gap.get("summary")
+    if type(s) is dict and "blocks_production" in s and s["blocks_production"] is not base:
+        raise OwnerApprovalError("OA-012", "gap")
+    return base or any(r["status"] == "partial" and r["kind"] in RIGID_KINDS for r in gap["requirements"])
+def production_eligible(gap: dict) -> bool:
+    """The quote's production-eligibility rule, re-derived (same as quote.generate): a production gap report, every covered
+    or partial row matched to a production-eligible component, and nothing blocking production."""
+    if gap.get("environment") != "production" or blocks_production(gap):
+        return False
+    for x in gap["requirements"]:
+        if x["status"] in ("covered", "partial"):
+            m = x.get("match")
+            if type(m) is not dict or m.get("production_eligible") is not True:
+                return False
+    return True
+
+
 SIM_CHECKS = ("numbers", "tax", "approvals", "permissions", "reports", "month_end")
 
 
@@ -156,6 +183,10 @@ def check_quote(quote, content: dict, gap: dict, bp_id: str, now_dt) -> str:
                 or quote.get("binding") is not False or quote["inputs"]["blueprint_digest"] != quote_digest(content) \
                 or quote["inputs"]["gap_report_digest"] != quote_digest(gap):
             _bad("binding")
+        if quote.get("production_eligible") is not False and blocks_production(gap):
+            _bad("requote")   # a quote saved under an older rule, or a forged claim: fail closed, a new quote and a new approval are needed (BPL-071)
+        if quote.get("production_eligible") is not production_eligible(gap):
+            _bad("production_eligible")   # the claim is re-derived from the gap report, never trusted (go-live reads it)
         return quote_state(quote, now_dt)
     except OwnerApprovalError:
         raise
@@ -198,7 +229,8 @@ def cost_section(quote: dict, state: str) -> dict:
                 "quoteState": state, "validUntil": clean(quote["valid_until"], 40), "noticeKey": "oa.cost.not_binding",
                 "placeholderPrices": any(w.get("key") == "quote.warning.placeholder_prices" for w in quote["warnings"]),
                 "notes": [k for k, on in (("oa.cost.unpriced", bool(quote["unpriced"])), ("oa.cost.incomplete", quote["complete"] is not True),
-                                          ("oa.cost.placeholder", any(w.get("key") == "quote.warning.placeholder_prices" for w in quote["warnings"]))) if on]}
+                                          ("oa.cost.placeholder", any(w.get("key") == "quote.warning.placeholder_prices" for w in quote["warnings"])),
+                                          ("oa.cost.not_production_eligible", quote.get("production_eligible") is not True)) if on]}
     except OwnerApprovalError:
         raise
     except Exception:
@@ -208,18 +240,22 @@ def cost_section(quote: dict, state: str) -> dict:
 def gaps_section(gap: dict) -> dict:
     try:
         reqs = gap["requirements"]
-        counts = {k: sum(1 for r in reqs if r["status"] == k) for k in ("covered", "partial", "uncovered")}
+        counts = {k: sum(1 for r in reqs if r["status"] == k) for k in GAP_STATUSES}
         if sum(counts.values()) != len(reqs):
             raise OwnerApprovalError("OA-012", "gap")
+        if any(r["kind"] not in GAP_KINDS for r in reqs):
+            raise OwnerApprovalError("OA-012", "gap")   # an unknown or misspelt kind is refused, never relabelled (BPL-071)
+        blocks = blocks_production(gap)
         rows = []
         for r in reqs:
             if r["status"] != "covered" and len(rows) < MAX_ITEMS * 2:
-                kind = r["kind"] if r["kind"] in GAP_KINDS else "other"
+                kind = r["kind"]
                 rows.append({"kindKey": f"oa.gap.kind.{kind}", "status": r["status"], "statusKey": f"oa.gap.status.{r['status']}",
                              "ref": clean(r.get("ref"), 120), "untrustedText": True})
         return {"id": "gaps", "labelKey": "oa.section.gaps", "counts": counts, "items": rows,
-                "moreItems": max(0, counts["partial"] + counts["uncovered"] - len(rows)),
-                "noneKey": "oa.gaps.none" if not rows else None}
+                "moreItems": max(0, counts["partial"] + counts["uncovered"] + counts["not_analysed"] - len(rows)),
+                "noneKey": "oa.gaps.none" if not rows else None, "blocksProduction": blocks,
+                "blocksProductionKey": "oa.gaps.blocks_production" if blocks else None}
     except OwnerApprovalError:
         raise
     except Exception:

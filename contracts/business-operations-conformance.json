@@ -1,7 +1,7 @@
 {
   "version": "0.2.0",
   "contractVersion": "0.2.0",
-  "description": "Conformance vectors for contracts/business-operations.md (DSC-027, ADR-0089). Fictional data. Each step builds a request from `context`, the `as` caller and `input`; `inject` simulates a fault (section 9); `permissions` is section 4.2, and a lookup also needs the caller to be allowed the target write or listed in `alwaysServices`; `expect` is matched as a subset of the response, or is \"transport_lost\" when the caller gets no response; `save` keeps a value by JSON pointer for later \"$name\" strings. `state.now` is the engine side's clock; `otherTenants` are further tenants the same engine site serves, each with its own store; a step's `tenant` sets `context.tenantId`; a step's `inputInvalid` says its input is deliberately invalid, so the request is not pre-checked against the schema; a step's `auditIn` (`tenant` or `security`) says which audit store the refusal is written to; an approval's `expiresAt`, when present, is judged against `state.now` at the read (4.2); after `reconcile_unknown` answers `not_applied`, the fixture approval store moves that key's `approved` or `executing` approval to `failed` (4.2; action-policy table section 7); `state.supportGrants` are the tenant's support grants (4.2); `state.roles` maps each of the tenant's roles to the writes it grants and `state.roleAssignments` lists the roles identity assigned to each user in the tenant (4.2, deny by default); `minorUnits` are the ISO 4217 minor-unit digits per currency (section 5); `forbiddenInResponses` are engine names that no string in any response (result, error or `details`) may contain, and `detailsKeys` are the only keys `details` may have (section 8). The engine side must pass every vector.",
+  "description": "Conformance vectors for contracts/business-operations.md (DSC-027, ADR-0089). Fictional data. Each step builds a request from `context`, the `as` caller and `input`; `inject` simulates a fault (section 9); `permissions` is section 4.2, and a lookup also needs the caller to be allowed the target write or listed in `alwaysServices`; `expect` is matched as a subset of the response, or is \"transport_lost\" when the caller gets no response; `save` keeps a value by JSON pointer for later \"$name\" strings. `state.now` is the engine side's clock; `otherTenants` are further tenants the same engine site serves, each with its own store; a step's `tenant` sets `context.tenantId`; a step's `inputInvalid` says its input is deliberately invalid, so the request is not pre-checked against the schema; a step's `auditIn` (`tenant` or `security`) says which audit store the refusal is written to; an approval's `expiresAt`, when present, is judged against `state.now` at the read (4.2); after `reconcile_unknown` answers `not_applied`, the fixture approval store moves that key's `approved` or `executing` approval to `failed` (4.2; action-policy table section 7); `state.supportGrants` are the tenant's support grants (4.2); `state.paymentApprovalThreshold` is the tenant's AP-PAY-01 setting, an integer amount in the currency's minor units: a `record_payment` approval at or below it needs one approver, above it a `secondApprover` too, a payment in another currency is refused, and with the setting unset (`null`) every payment needs two (4.2); an approval's `initiator`, `approver`, `secondApprover` and `breakGlass` are the approval store's own record, never the call's; `state.roles` maps each of the tenant's roles to the writes it grants and `state.roleAssignments` lists the roles identity assigned to each user in the tenant (4.2, deny by default); `minorUnits` are the ISO 4217 minor-unit digits per currency (section 5); `forbiddenInResponses` are engine names that no string in any response (result, error or `details`) may contain, and `detailsKeys` are the only keys `details` may have (section 8). The engine side must pass every vector.",
   "forbiddenInResponses": ["frappe", "erpnext", "doctype", "hrms"],
   "minorUnits": {"SAR": 2, "AED": 2, "EGP": 2, "QAR": 2, "USD": 2, "KWD": 3, "JPY": 0},
   "detailsKeys": ["effectRef", "mismatch", "lineRefs", "operationId", "supported"],
@@ -37,6 +37,7 @@
   },
   "state": {
     "now": "2026-12-04T10:00:00Z",
+    "paymentApprovalThreshold": {"amountMinor": 1000000, "currency": "SAR"},
     "stock": [{"itemRef": "ITEM-A", "locationRef": "LOC-1", "available": "10"}, {"itemRef": "ITEM-B", "locationRef": "LOC-1", "available": "2"}],
     "bankAccounts": [{"bankAccountRef": "BANK-1", "currency": "SAR"}],
     "roles": {"owner": ["reserve_stock", "release_stock", "import_bank_statement", "submit_approved_invoice", "post_payroll_journal", "record_payment"], "storekeeper": ["reserve_stock", "release_stock"]},
@@ -74,9 +75,9 @@
       {"approvalId": "APR-PMT-0103", "subjectRef": {"providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0103"}, "digest": "sha256:66b1833ad3b2f8377e021fb324f0e2069128fddc894fe303efd78a4f667a4cbb", "status": "approved", "initiator": {"kind": "system", "id": "payments_reconciliation"}, "approver": {"kind": "user", "id": "usr_fixture_finance", "roleIds": ["finance_approver"]}},
       {"approvalId": "APR-PMT-0110", "subjectRef": {"providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0110"}, "digest": "sha256:6f60e1faa10ed3416d25d5556ab4fa52efbd4e3bb82824239a8d73eed1edf80c", "status": "approved", "initiator": {"kind": "system", "id": "payments_reconciliation"}, "approver": {"kind": "user", "id": "usr_fixture_finance", "roleIds": ["finance_approver"]}},
       {"approvalId": "APR-PMT-0118", "subjectRef": {"providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0118"}, "digest": "sha256:4f52e11944c762c9373074f6bcc9643a0857b6b4424b933f5776b2c901a2b03e", "status": "approved", "initiator": {"kind": "system", "id": "payments_reconciliation"}, "approver": {"kind": "user", "id": "usr_fixture_finance", "roleIds": ["finance_approver"]}},
-      {"approvalId": "APR-PMT-0700", "subjectRef": {"providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0700"}, "digest": "sha256:43c3f6607abcd8c5825a61b86071f9a78fea70d4ed548d3250db0316f1ee8e5e", "status": "approved", "initiator": {"kind": "system", "id": "payments_reconciliation"}, "approver": {"kind": "user", "id": "usr_fixture_finance", "roleIds": ["finance_approver"]}},
-      {"approvalId": "APR-PMT-0701", "subjectRef": {"providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0701"}, "digest": "sha256:ae53dcafc67f59f51467fba3bc85ee4b691b0676d1d8309bba8e37353b8e752b", "status": "approved", "initiator": {"kind": "system", "id": "payments_reconciliation"}, "approver": {"kind": "user", "id": "usr_fixture_finance", "roleIds": ["finance_approver"]}},
-      {"approvalId": "APR-PMT-0702", "subjectRef": {"providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0702"}, "digest": "sha256:1f2ee0fbe8440d1dad0a21458ea193e2b699dd3644c52303706b530f651724f3", "status": "approved", "initiator": {"kind": "system", "id": "payments_reconciliation"}, "approver": {"kind": "user", "id": "usr_fixture_finance", "roleIds": ["finance_approver"]}},
+      {"approvalId": "APR-PMT-0700", "subjectRef": {"providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0700"}, "digest": "sha256:43c3f6607abcd8c5825a61b86071f9a78fea70d4ed548d3250db0316f1ee8e5e", "status": "approved", "initiator": {"kind": "system", "id": "payments_reconciliation"}, "approver": {"kind": "user", "id": "usr_fixture_finance", "roleIds": ["finance_approver"]}, "secondApprover": {"kind": "user", "id": "usr_fixture_owner", "roleIds": ["owner"]}},
+      {"approvalId": "APR-PMT-0701", "subjectRef": {"providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0701"}, "digest": "sha256:ae53dcafc67f59f51467fba3bc85ee4b691b0676d1d8309bba8e37353b8e752b", "status": "approved", "initiator": {"kind": "system", "id": "payments_reconciliation"}, "approver": {"kind": "user", "id": "usr_fixture_finance", "roleIds": ["finance_approver"]}, "secondApprover": {"kind": "user", "id": "usr_fixture_owner", "roleIds": ["owner"]}},
+      {"approvalId": "APR-PMT-0702", "subjectRef": {"providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0702"}, "digest": "sha256:1f2ee0fbe8440d1dad0a21458ea193e2b699dd3644c52303706b530f651724f3", "status": "approved", "initiator": {"kind": "system", "id": "payments_reconciliation"}, "approver": {"kind": "user", "id": "usr_fixture_finance", "roleIds": ["finance_approver"]}, "secondApprover": {"kind": "user", "id": "usr_fixture_owner", "roleIds": ["owner"]}},
       {"approvalId": "APR-PMT-0800", "subjectRef": {"providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0800"}, "digest": "sha256:30d8ba0bb39cd61c510bc1e95892e13cc18777887e958a27c8fa0e0550c34c13", "status": "approved", "initiator": {"kind": "system", "id": "payments_reconciliation"}, "approver": {"kind": "user", "id": "usr_fixture_finance", "roleIds": ["finance_approver"]}},
       {"approvalId": "APR-PMT-0900", "subjectRef": {"providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0900"}, "digest": "sha256:fe5c529493c653ed31f47d0e474bc8dc30449f8d8414d24e885d724691bfefdd", "status": "approved", "initiator": {"kind": "system", "id": "payments_reconciliation"}, "approver": {"kind": "user", "id": "usr_fixture_finance", "roleIds": ["finance_approver"]}},
       {"approvalId": "APR-PMT-0900-R", "subjectRef": {"providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0900"}, "digest": "sha256:fe5c529493c653ed31f47d0e474bc8dc30449f8d8414d24e885d724691bfefdd", "status": "rejected", "initiator": {"kind": "system", "id": "payments_reconciliation"}, "approver": {"kind": "user", "id": "usr_fixture_finance", "roleIds": ["finance_approver"]}},
@@ -112,7 +113,7 @@
     ]
   },
   "otherTenants": {
-    "t_demo_retail": {"stock": [{"itemRef": "ITEM-A", "locationRef": "LOC-1", "available": "10"}], "bankAccounts": [{"bankAccountRef": "BANK-1", "currency": "SAR"}], "approvals": [{"approvalId": "APR-PMT-0101", "subjectRef": {"providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0101"}, "digest": "sha256:c1116cd2eae719d4013ea88fcd0de9666c453a91800cdddaa24d7151cf0014a0", "status": "approved", "initiator": {"kind": "system", "id": "payments_reconciliation"}, "approver": {"kind": "user", "id": "usr_fixture_finance", "roleIds": ["finance_approver"]}}, {"approvalId": "APR-PMT-0103", "subjectRef": {"providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0103"}, "digest": "sha256:66b1833ad3b2f8377e021fb324f0e2069128fddc894fe303efd78a4f667a4cbb", "status": "approved", "initiator": {"kind": "system", "id": "payments_reconciliation"}, "approver": {"kind": "user", "id": "usr_fixture_finance", "roleIds": ["finance_approver"]}}, {"approvalId": "APR-PMT-0900-T", "subjectRef": {"providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0900"}, "digest": "sha256:fe5c529493c653ed31f47d0e474bc8dc30449f8d8414d24e885d724691bfefdd", "status": "approved", "initiator": {"kind": "system", "id": "payments_reconciliation"}, "approver": {"kind": "user", "id": "usr_fixture_finance", "roleIds": ["finance_approver"]}}], "roles": {"owner": ["reserve_stock", "release_stock", "import_bank_statement", "submit_approved_invoice", "post_payroll_journal", "record_payment"], "retail_accountant": ["submit_approved_invoice", "post_payroll_journal", "import_bank_statement"]}, "roleAssignments": {"usr_fixture_owner": ["owner"], "usr_fixture_foreign": ["retail_accountant"]}, "supportGrants": [{"grantId": "grant-retail-1", "status": "active", "covers": ["get_outcome"]}]}
+    "t_demo_retail": {"paymentApprovalThreshold": {"amountMinor": 1000000, "currency": "SAR"}, "stock":[{"itemRef": "ITEM-A", "locationRef": "LOC-1", "available": "10"}], "bankAccounts": [{"bankAccountRef": "BANK-1", "currency": "SAR"}], "approvals": [{"approvalId": "APR-PMT-0101", "subjectRef": {"providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0101"}, "digest": "sha256:c1116cd2eae719d4013ea88fcd0de9666c453a91800cdddaa24d7151cf0014a0", "status": "approved", "initiator": {"kind": "system", "id": "payments_reconciliation"}, "approver": {"kind": "user", "id": "usr_fixture_finance", "roleIds": ["finance_approver"]}}, {"approvalId": "APR-PMT-0103", "subjectRef": {"providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0103"}, "digest": "sha256:66b1833ad3b2f8377e021fb324f0e2069128fddc894fe303efd78a4f667a4cbb", "status": "approved", "initiator": {"kind": "system", "id": "payments_reconciliation"}, "approver": {"kind": "user", "id": "usr_fixture_finance", "roleIds": ["finance_approver"]}}, {"approvalId": "APR-PMT-0900-T", "subjectRef": {"providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0900"}, "digest": "sha256:fe5c529493c653ed31f47d0e474bc8dc30449f8d8414d24e885d724691bfefdd", "status": "approved", "initiator": {"kind": "system", "id": "payments_reconciliation"}, "approver": {"kind": "user", "id": "usr_fixture_finance", "roleIds": ["finance_approver"]}}], "roles": {"owner": ["reserve_stock", "release_stock", "import_bank_statement", "submit_approved_invoice", "post_payroll_journal", "record_payment"], "retail_accountant": ["submit_approved_invoice", "post_payroll_journal", "import_bank_statement"]}, "roleAssignments": {"usr_fixture_owner": ["owner"], "usr_fixture_foreign": ["retail_accountant"]}, "supportGrants": [{"grantId": "grant-retail-1", "status": "active", "covers": ["get_outcome"]}]}
   },
   "vectors": [
     {
@@ -1638,6 +1639,7 @@
     {
       "id": "BO-C-044",
       "title": "Amounts carry exactly the currency's minor-unit digits and quantities their minimal form; nothing is rounded",
+      "state": {"paymentApprovalThreshold": null},
       "steps": [
         {
           "op": "record_payment",
@@ -2126,7 +2128,7 @@
     },
     {
       "id": "BO-C-052",
-      "title": "A payment approval passes only under AP-PAY-01: the owner or a finance approver who is not the recorded initiator, or the owner alone through break-glass with a written reason; a non-approver, an agent, the initiator approving without owner break-glass, break-glass by a non-owner or without a reason, or a record with no initiator is approval_required and stores nothing",
+      "title": "At or below the tenant's payment threshold a payment approval passes only under AP-PAY-01: the owner or a finance approver who is not the recorded initiator, or the owner alone through break-glass with a written reason; a non-approver, an agent, the initiator approving without owner break-glass, break-glass by a non-owner or without a reason, or a record with no initiator is approval_required and stores nothing",
       "steps": [
         {
           "op": "record_payment",
@@ -2210,6 +2212,114 @@
           "op": "record_payment",
           "as": "payments",
           "input": {"idempotencyKey": "01JQK000932000000000000000", "approvalId": "APR-PMT-0932", "providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0932", "partyRef": "CUST-1", "amount": "950.00", "currency": "SAR", "receivedAt": "2026-12-04T09:00:00Z"},
+          "expect": {"ok": true, "replayed": false, "result": {"status": "completed"}}
+        }
+      ]
+    },
+    {
+      "id": "BO-C-053",
+      "title": "Above the tenant's payment threshold a second, different eligible approver is needed (AP-PAY-01, partner 2026-12-08): at the threshold one approver passes; above it one approver, the same person twice, the initiator as second approver, a second approver without the role, or a payment in another currency than the threshold's is approval_required and stores nothing; two distinct eligible approvers, or the owner alone through break-glass with a written reason, pass",
+      "state": {"approvals": [
+        {"approvalId": "APR-PMT-0940", "subjectRef": {"providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0940"}, "digest": "sha256:fecb88264b60f559ea1f8006105bd702f96a9612fdf0c9d7e22341a38e3843d3", "status": "approved", "initiator": {"kind": "system", "id": "payments_reconciliation"}, "approver": {"kind": "user", "id": "usr_fixture_finance", "roleIds": ["finance_approver"]}},
+        {"approvalId": "APR-PMT-0941", "subjectRef": {"providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0941"}, "digest": "sha256:d43c2fb3585048e4b7faf16227b6125306ecb3bb348bccba8f0eabae4d7be7b1", "status": "approved", "initiator": {"kind": "system", "id": "payments_reconciliation"}, "approver": {"kind": "user", "id": "usr_fixture_finance", "roleIds": ["finance_approver"]}},
+        {"approvalId": "APR-PMT-0942", "subjectRef": {"providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0942"}, "digest": "sha256:b4b5aba381c79f4f31efb1f4516a19141a95d4cce8e7410996ab9c921709f8e3", "status": "approved", "initiator": {"kind": "system", "id": "payments_reconciliation"}, "approver": {"kind": "user", "id": "usr_fixture_finance", "roleIds": ["finance_approver"]}, "secondApprover": {"kind": "user", "id": "usr_fixture_owner", "roleIds": ["owner"]}},
+        {"approvalId": "APR-PMT-0943", "subjectRef": {"providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0943"}, "digest": "sha256:91494f362de63af1bb62e4dfd46be40f6911285b586e0bebf617704416ad0fec", "status": "approved", "initiator": {"kind": "system", "id": "payments_reconciliation"}, "approver": {"kind": "user", "id": "usr_fixture_finance", "roleIds": ["finance_approver"]}, "secondApprover": {"kind": "user", "id": "usr_fixture_finance", "roleIds": ["finance_approver"]}},
+        {"approvalId": "APR-PMT-0944", "subjectRef": {"providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0944"}, "digest": "sha256:b10b31375e65d8df5ade2d3fe91c5773ea92e6f9132d7e42066e9057f32cabae", "status": "approved", "initiator": {"kind": "user", "id": "usr_fixture_owner"}, "approver": {"kind": "user", "id": "usr_fixture_finance", "roleIds": ["finance_approver"]}, "secondApprover": {"kind": "user", "id": "usr_fixture_owner", "roleIds": ["owner"]}},
+        {"approvalId": "APR-PMT-0945", "subjectRef": {"providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0945"}, "digest": "sha256:891dd660d8007794de0875dfffdca543b01a98a8a6fc5189582ccdc1c2730cf9", "status": "approved", "initiator": {"kind": "system", "id": "payments_reconciliation"}, "approver": {"kind": "user", "id": "usr_fixture_finance", "roleIds": ["finance_approver"]}, "secondApprover": {"kind": "user", "id": "usr_fixture_store", "roleIds": ["storekeeper"]}},
+        {"approvalId": "APR-PMT-0946", "subjectRef": {"providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0946"}, "digest": "sha256:c24a6d5a20bd0d4e86418a475ee8d482441efad3f28714c70f9303afd6c43c22", "status": "approved", "initiator": {"kind": "system", "id": "payments_reconciliation"}, "approver": {"kind": "user", "id": "usr_fixture_finance", "roleIds": ["finance_approver"]}, "secondApprover": {"kind": "user", "id": "usr_fixture_owner", "roleIds": ["owner"]}},
+        {"approvalId": "APR-PMT-0947", "subjectRef": {"providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0947"}, "digest": "sha256:aeed1bf264a2adb66d7cbe88ad083f3f9e4e36b2175d6b0e9548576b6444ec23", "status": "approved", "initiator": {"kind": "user", "id": "usr_fixture_finance"}, "approver": {"kind": "user", "id": "usr_fixture_owner", "roleIds": ["owner"]}, "breakGlass": {"reason": "Second approver on leave; supplier receipt must post today"}}
+      ]},
+      "steps": [
+        {
+          "op": "record_payment",
+          "as": "payments",
+          "input": {"idempotencyKey": "01JQK000940000000000000000", "approvalId": "APR-PMT-0940", "providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0940", "partyRef": "CUST-1", "amount": "10000.00", "currency": "SAR", "receivedAt": "2026-12-04T09:00:00Z"},
+          "expect": {"ok": true, "replayed": false, "result": {"status": "completed"}}
+        },
+        {
+          "op": "record_payment",
+          "as": "payments",
+          "input": {"idempotencyKey": "01JQK000941000000000000000", "approvalId": "APR-PMT-0941", "providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0941", "partyRef": "CUST-1", "amount": "10000.01", "currency": "SAR", "receivedAt": "2026-12-04T09:00:00Z"},
+          "expect": {"ok": false, "error": {"code": "approval_required", "retryable": false}}
+        },
+        {
+          "op": "record_payment",
+          "as": "payments",
+          "input": {"idempotencyKey": "01JQK000942000000000000000", "approvalId": "APR-PMT-0942", "providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0942", "partyRef": "CUST-1", "amount": "10000.01", "currency": "SAR", "receivedAt": "2026-12-04T09:00:00Z"},
+          "expect": {"ok": true, "replayed": false, "result": {"status": "completed"}}
+        },
+        {
+          "op": "record_payment",
+          "as": "payments",
+          "input": {"idempotencyKey": "01JQK000943000000000000000", "approvalId": "APR-PMT-0943", "providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0943", "partyRef": "CUST-1", "amount": "10000.01", "currency": "SAR", "receivedAt": "2026-12-04T09:00:00Z"},
+          "expect": {"ok": false, "error": {"code": "approval_required", "retryable": false}}
+        },
+        {
+          "op": "record_payment",
+          "as": "payments",
+          "input": {"idempotencyKey": "01JQK000944000000000000000", "approvalId": "APR-PMT-0944", "providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0944", "partyRef": "CUST-1", "amount": "10000.01", "currency": "SAR", "receivedAt": "2026-12-04T09:00:00Z"},
+          "expect": {"ok": false, "error": {"code": "approval_required", "retryable": false}}
+        },
+        {
+          "op": "record_payment",
+          "as": "payments",
+          "input": {"idempotencyKey": "01JQK000945000000000000000", "approvalId": "APR-PMT-0945", "providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0945", "partyRef": "CUST-1", "amount": "10000.01", "currency": "SAR", "receivedAt": "2026-12-04T09:00:00Z"},
+          "expect": {"ok": false, "error": {"code": "approval_required", "retryable": false}}
+        },
+        {
+          "op": "record_payment",
+          "as": "payments",
+          "input": {"idempotencyKey": "01JQK000946000000000000000", "approvalId": "APR-PMT-0946", "providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0946", "partyRef": "CUST-1", "amount": "500.00", "currency": "AED", "receivedAt": "2026-12-04T09:00:00Z"},
+          "expect": {"ok": false, "error": {"code": "approval_required", "retryable": false}}
+        },
+        {
+          "op": "record_payment",
+          "as": "payments",
+          "input": {"idempotencyKey": "01JQK000947000000000000000", "approvalId": "APR-PMT-0947", "providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0947", "partyRef": "CUST-1", "amount": "10000.01", "currency": "SAR", "receivedAt": "2026-12-04T09:00:00Z"},
+          "expect": {"ok": true, "replayed": false, "result": {"status": "completed"}}
+        }
+      ]
+    },
+    {
+      "id": "BO-C-054",
+      "title": "With the tenant's payment threshold unset every payment needs two distinct eligible approvers (fail closed): one approver is approval_required and stores nothing, two pass",
+      "state": {"paymentApprovalThreshold": null, "approvals": [
+        {"approvalId": "APR-PMT-0950", "subjectRef": {"providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0950"}, "digest": "sha256:d0c7adeb0c676596b15f1d0787335db4e05a925d53ce168e2d97b49681a9f7a8", "status": "approved", "initiator": {"kind": "system", "id": "payments_reconciliation"}, "approver": {"kind": "user", "id": "usr_fixture_finance", "roleIds": ["finance_approver"]}},
+        {"approvalId": "APR-PMT-0951", "subjectRef": {"providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0951"}, "digest": "sha256:d2248ff6f1963544d8cf882c501ca0c8ba07d08e9cbfe853baa06ea3d54a1572", "status": "approved", "initiator": {"kind": "system", "id": "payments_reconciliation"}, "approver": {"kind": "user", "id": "usr_fixture_finance", "roleIds": ["finance_approver"]}, "secondApprover": {"kind": "user", "id": "usr_fixture_finance_2", "roleIds": ["finance_approver"]}}
+      ]},
+      "steps": [
+        {
+          "op": "record_payment",
+          "as": "payments",
+          "input": {"idempotencyKey": "01JQK000950000000000000000", "approvalId": "APR-PMT-0950", "providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0950", "partyRef": "CUST-1", "amount": "10.00", "currency": "SAR", "receivedAt": "2026-12-04T09:00:00Z"},
+          "expect": {"ok": false, "error": {"code": "approval_required", "retryable": false}}
+        },
+        {
+          "op": "record_payment",
+          "as": "payments",
+          "input": {"idempotencyKey": "01JQK000951000000000000000", "approvalId": "APR-PMT-0951", "providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0951", "partyRef": "CUST-1", "amount": "10.00", "currency": "SAR", "receivedAt": "2026-12-04T09:00:00Z"},
+          "expect": {"ok": true, "replayed": false, "result": {"status": "completed"}}
+        }
+      ]
+    },
+    {
+      "id": "BO-C-055",
+      "title": "A malformed payment threshold (an amount that is not an integer of minor units) counts as unset: one approver is approval_required, two pass",
+      "state": {"paymentApprovalThreshold": {"amountMinor": "1000000", "currency": "SAR"}, "approvals": [
+        {"approvalId": "APR-PMT-0955", "subjectRef": {"providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0955"}, "digest": "sha256:3c8347c07ffe9b8ed564057ed0ed89355adce8575fcd23d136b15aa103f589ca", "status": "approved", "initiator": {"kind": "system", "id": "payments_reconciliation"}, "approver": {"kind": "user", "id": "usr_fixture_finance", "roleIds": ["finance_approver"]}},
+        {"approvalId": "APR-PMT-0956", "subjectRef": {"providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0956"}, "digest": "sha256:c52a1c924ec1f3af8ab9b553bd0b128bd4a3fee0973f84660bd327b83eb2b376", "status": "approved", "initiator": {"kind": "system", "id": "payments_reconciliation"}, "approver": {"kind": "user", "id": "usr_fixture_owner", "roleIds": ["owner"]}, "secondApprover": {"kind": "user", "id": "usr_fixture_finance", "roleIds": ["finance_approver"]}}
+      ]},
+      "steps": [
+        {
+          "op": "record_payment",
+          "as": "payments",
+          "input": {"idempotencyKey": "01JQK000955000000000000000", "approvalId": "APR-PMT-0955", "providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0955", "partyRef": "CUST-1", "amount": "10.00", "currency": "SAR", "receivedAt": "2026-12-04T09:00:00Z"},
+          "expect": {"ok": false, "error": {"code": "approval_required", "retryable": false}}
+        },
+        {
+          "op": "record_payment",
+          "as": "payments",
+          "input": {"idempotencyKey": "01JQK000956000000000000000", "approvalId": "APR-PMT-0956", "providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0956", "partyRef": "CUST-1", "amount": "10.00", "currency": "SAR", "receivedAt": "2026-12-04T09:00:00Z"},
           "expect": {"ok": true, "replayed": false, "result": {"status": "completed"}}
         }
       ]

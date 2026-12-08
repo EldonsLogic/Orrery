@@ -205,6 +205,7 @@ class TenantEngine:
         self.grants = {g["grantId"]: g for g in state.get("supportGrants", [])}  # this tenant's support grants only
         self.roles = state.get("roles", {})              # role -> writes it grants, this tenant only; deny by default
         self.assigned = state.get("roleAssignments", {})  # user id -> roles identity assigned in this tenant
+        self.pay_threshold = state.get("paymentApprovalThreshold")  # tenant setting (AP-PAY-01); missing or null: unset
         self.records = {}      # idempotencyKey -> {op, hash, status, result, natural}
         self.effects = {}      # natural key -> result (the engine's own truth)
         self.locked = {}       # natural key -> idempotencyKey of an unknown outcome
@@ -474,7 +475,7 @@ class TenantEngine:
             a = self.approvals.get(inp["approvalId"])
             subject = {"providerRef": inp["providerRef"], "providerPaymentId": inp["providerPaymentId"]}
             if not self._approval_passes(a, rerun) or a["subjectRef"] != subject or a["digest"] != self._digest(op, inp) \
-                    or not self._payment_approver_eligible(a):
+                    or not self._payment_approver_eligible(a, inp):
                 return self._err("approval_required")
         refusal = self._check(op, inp)
         if refusal:
@@ -526,26 +527,46 @@ class TenantEngine:
             return False
         return a["status"] in ("approved", "executing") or (a["status"] == "failed" and rerun)
 
-    @staticmethod
-    def _payment_approver_eligible(a):
-        """Section 4.2 and AP-PAY-01 (Eldon, 2026-12-08), judged by the approval store at the read from its own record:
-        a human approver who is the tenant owner or holds the owner-granted finance approver role; never the recorded
-        initiator, except the owner alone through break-glass with a written reason. A missing field refuses."""
-        ini, apr, bg = a.get("initiator"), a.get("approver"), a.get("breakGlass")
+    def _payment_approvals_required(self, inp):
+        """AP-PAY-01 (partner, 2026-12-08): one approver up to the tenant's threshold, two above it. Compared as integers
+        in the currency's minor units, never as floats. Unset or malformed: two (fail closed). Another currency: None."""
+        t = self.pay_threshold
+        if not isinstance(t, dict) or set(t) != {"amountMinor", "currency"} or type(t["amountMinor"]) is not int \
+                or t["amountMinor"] < 0 or t["currency"] not in MINOR_UNITS:
+            return 2
+        if t["currency"] != inp["currency"]:
+            return None  # no conversion: a payment in another currency than the threshold's is refused
+        minor = Decimal(inp["amount"]).scaleb(MINOR_UNITS[inp["currency"]])
+        if minor != minor.to_integral_value():
+            return None
+        return 1 if int(minor) <= t["amountMinor"] else 2
+
+    def _payment_approver_eligible(self, a, inp):
+        """Section 4.2 and AP-PAY-01 (Eldon and the partner, 2026-12-08), judged by the approval store at the read from
+        its own record: each approver is a human who is the tenant owner or holds the owner-granted finance approver
+        role and is never the recorded initiator; above the tenant threshold a second, different approver; the owner
+        alone through break-glass with a written reason, at any amount. A missing field refuses."""
+        ini, bg = a.get("initiator"), a.get("breakGlass")
         if not isinstance(ini, dict) or ini.get("kind") not in ("system", "user") or not ini.get("id"):
             return False  # no initiator recorded, or one that is neither the platform nor a user: fail closed
-        if not isinstance(apr, dict) or apr.get("kind") != "user" or not apr.get("id"):
-            return False  # only a human approves (ADR-0027); agents and systems never do
-        roles = set(apr.get("roleIds") or ())
-        owner = "owner" in roles
-        if not owner and "finance_approver" not in roles:
-            return False
+        approvers = [a.get("approver")] + ([a["secondApprover"]] if "secondApprover" in a else [])
+        for apr in approvers:
+            if not isinstance(apr, dict) or apr.get("kind") != "user" or not apr.get("id"):
+                return False  # only a human approves (ADR-0027); agents and systems never do
+            if not {"owner", "finance_approver"} & set(apr.get("roleIds") or ()):
+                return False
+        if len(approvers) == 2 and approvers[0]["id"] == approvers[1]["id"]:
+            return False  # two approvals by one person count once
         if bg is not None:
             reason = bg.get("reason") if isinstance(bg, dict) else None
-            if not owner or not isinstance(reason, str) or not reason.strip():
-                return False  # break-glass is the owner's only, with a written reason
+            if len(approvers) != 1 or "owner" not in approvers[0]["roleIds"] \
+                    or not isinstance(reason, str) or not reason.strip():
+                return False  # break-glass is the owner's alone, with a written reason
             return True
-        return not (ini["kind"] == "user" and ini["id"] == apr["id"])
+        if ini["kind"] == "user" and any(apr["id"] == ini["id"] for apr in approvers):
+            return False  # the initiator never approves, first or second
+        need = self._payment_approvals_required(inp)
+        return need is not None and len(approvers) >= need
 
     @staticmethod
     def _exact_numbers(node):

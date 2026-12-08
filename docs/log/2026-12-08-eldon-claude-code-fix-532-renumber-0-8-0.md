@@ -2,7 +2,7 @@
 
 Date: 2026-12-08
 Author: eldon
-Tool and model: claude-code / claude-opus-5-5 (advisor: Fable)
+Tool and model: claude-code / claude-sonnet-5-5 wrote 6d6eef76; claude-opus-5-5 reviewed it and wrote the follow-up commit (advisor: Fable)
 Plan IDs: BPL-081
 
 ## Summary
@@ -18,6 +18,10 @@ Merged `main` into #532 and renumbered its Blueprint change from 0.6.0 to 0.8.0,
 
 ## Checks
 - contracts/tests 496 passed; check_contracts, check_docs, check_repo_hygiene, check_plan_independence OK
+
+## Opus review of 5a501dff
+- Contract diff against main is only `$id`, `version`, the `isAdmin` description, README row, modules Version and the new changelog line; main's 0.6.0 and 0.7.0 lines untouched; no Accepted ADR edited (ADR-0095 is Proposed and only on this PR).
+- Fixed: this log named the wrong model; one ADR-0095 Consequences sentence reworded (OPR-030 delivers the approval wording with the guard, never the guard alone).
 
 ## Decisions
 - None new: renumbering to the next free minor follows ADR-0095's own merge-order note.

@@ -56,6 +56,11 @@ def _mentions_kind(node):
     return False
 
 
+def _words(text):
+    """Tokenise both ways: whole `a-z_` runs (a future kind may hold `_`) and `a-z` runs (`_` as a separator)."""
+    return set(re.findall(r"[a-z_]+", text)) | set(re.findall(r"[a-z]+", text))
+
+
 def private_kind_lists(source, strict=False):
     """Places in `source` that define a kind list of their own. `strict` (the four consumers): any literal naming a
     statutory kind. Otherwise (field names such as `vat` or a `compliance` section are common): a literal or a non-doc
@@ -71,8 +76,8 @@ def private_kind_lists(source, strict=False):
             if found and (strict and not isinstance(node, ast.Dict) or len(found) >= 2):
                 hits.append((node.lineno, "literal"))
         if isinstance(node, ast.Constant) and isinstance(node.value, str) and id(node) not in docs \
-                and len(set(re.findall(r"[a-z_]+", node.value)) & RIGID) >= 2:
-            hits.append((node.lineno, "string"))   # "vat payroll wps".split() and the like
+                and len(_words(node.value) & RIGID) >= 2:
+            hits.append((node.lineno, "string"))   # "vat payroll wps".split(), "vat_payroll_wps".split("_") and the like
         if isinstance(node, ast.Compare):
             # an operand that is a string, or a set, tuple or list of strings (not a string inside a call such as .get)
             sides = [node.left, *node.comparators]
@@ -108,6 +113,7 @@ def test_the_scan_reaches_every_consumer_and_new_code():
 @pytest.mark.parametrize("source", [
     'RIGID_KINDS = frozenset({"compliance", "vat", "payroll", "wps"})',
     'STATUTORY = "vat payroll wps".split()',
+    'STATUTORY = "vat_payroll_wps".split("_")',
     'X = ("vat", "payroll")',
     'ORDER = {"compliance": 0, "vat": 1}',
     'hint = "rigid" if r["kind"] == "compliance" else "configurable"',

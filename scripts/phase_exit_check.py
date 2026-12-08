@@ -101,7 +101,8 @@ def _opener_may_be_taken(before):
 def _strip_code_spans(text):
     """Text with CommonMark inline code spans removed (newlines kept). A backslash before ASCII punctuation outside a
     span escapes it, so `\\`` opens nothing; a backtick run with no closing run of the same length is literal; a
-    span may cross line breaks only inside a plain paragraph (_plain_paragraph_lines), else it is left in place."""
+    span may cross line breaks only inside a plain paragraph (_plain_paragraph_lines), else it is left in place.
+    No opener is taken on a line with a pipe, nor after a declined span until its paragraph ends (#530 F1)."""
     out, i, n = [], 0, len(text)
     blocked = -1  # #530 F1 (d): after a declined span, no opener until this paragraph ends
     while i < n:

@@ -36,6 +36,29 @@ def blocks_production(gap: dict) -> bool:
     if type(s) is dict and "blocks_production" in s and s["blocks_production"] is not base:
         raise OwnerApprovalError("OA-012", "gap")
     return base or any(r["status"] == "partial" and r["kind"] in RIGID_KINDS for r in gap["requirements"])
+
+
+def _blocks_row(r: dict) -> bool:
+    return r["status"] in ("uncovered", "not_analysed") or (r["status"] == "partial" and r["kind"] in RIGID_KINDS)
+
+
+MAX_UNCOVERED_IDS = 201   # = the build state machine's MAX_UNCOVERED (200) + 1: one extra id tells it the list was cut (BPL-074)
+
+
+def uncovered_items(gap: dict) -> list:
+    """BPL-074: the ids of the requirements that block production (uncovered, not analysed, or partial statutory, the same
+    rows `blocks_production` counts), in report order, each once, at most MAX_UNCOVERED_IDS (a longer report is cut, and the
+    extra id is the machine's signal that items are omitted). Passed as-is to the build state machine, which accepts
+    only identifiers and refuses anything else (fail closed); never shown here."""
+    out = []
+    for r in gap["requirements"]:
+        if _blocks_row(r) and r.get("id") not in out:
+            out.append(r.get("id"))
+            if len(out) >= MAX_UNCOVERED_IDS:
+                break
+    return out
+
+
 def production_eligible(gap: dict) -> bool:
     """The quote's production-eligibility rule, re-derived (same as quote.generate): a production gap report, every covered
     or partial row matched to a production-eligible component, and nothing blocking production."""

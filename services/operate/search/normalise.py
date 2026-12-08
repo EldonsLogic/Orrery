@@ -4,8 +4,12 @@
 Quranic marks); alef forms (آ أ إ ٱ) to bare alef; ta marbuta to ha; alef maqsura and Farsi yeh to ya; Farsi kaf to
 kaf; Arabic-Indic and Eastern digits to ASCII; casefold; punctuation to spaces; whitespace collapsed. Hamza on waw or
 ya is kept (it changes the word). The definite article is handled in `words` and `terms`: a word or term starting with
-ال (four letters or more) also counts without it, so شركة finds الشركة and الشركة finds شركة. The same function builds the stored normalised column and the query, so both sides
-always agree; a backend that stores columns must use this function, never a second copy of the rules."""
+ال (four letters or more) also counts without it, so شركة finds الشركة and الشركة finds شركة. A term keeps its original
+form beside the bare one (`terms` returns alternatives), so a word that only looks like it starts with the article
+(إلغاء, إلكتروني, إلهام) is still found by its stored column; a query that is only the article is refused. The same
+function builds the stored normalised column and the query, so both sides always agree; a backend that stores columns
+must use this function, never a second copy of the rules. `clean(text)` removes the bidi, zero-width and tag
+controls from a value shown back to the caller (display, not matching)."""
 from __future__ import annotations
 
 import re
@@ -21,7 +25,8 @@ _AL = "ال"
 _BIDI = set(range(0x202A, 0x202F)) | set(range(0x2066, 0x206A)) | {0x200E, 0x200F, 0x061C}
 _ZW = {0x200B, 0x200C, 0x200D, 0x2060, 0xFEFF, 0x180E, 0x00AD, 0x034F}
 _MARKS = set(range(0x0610, 0x061B)) | set(range(0x064B, 0x0660)) | {0x0670} | set(range(0x06D6, 0x06EE))
-_DROP = _BIDI | _ZW | set(range(0xE0000, 0xE0080)) | {0x0640} | _MARKS
+_CONTROLS = _BIDI | _ZW | set(range(0xE0000, 0xE0080))
+_DROP = _CONTROLS | {0x0640} | _MARKS
 _MAP = {0x0622: "ا", 0x0623: "ا", 0x0625: "ا", 0x0671: "ا", 0x0629: "ه", 0x0649: "ي", 0x06CC: "ي", 0x06A9: "ك"}
 _MAP.update({0x0660 + i: str(i) for i in range(10)})
 _MAP.update({0x06F0 + i: str(i) for i in range(10)})
@@ -38,6 +43,11 @@ def key(text) -> str:
     return " ".join(t.split())
 
 
+def clean(text):
+    """`text` without bidi, zero-width and tag controls (a string); anything else unchanged."""
+    return "".join(c for c in text if ord(c) not in _CONTROLS) if isinstance(text, str) else text
+
+
 def _bare(word: str) -> str:
     return word[2:] if word.startswith(_AL) and len(word) >= 4 else word
 
@@ -49,17 +59,29 @@ def words(text_key: str) -> frozenset:
 
 
 def terms(query) -> tuple:
-    """Distinct query terms in order, or () when the query is empty, too long, has too many terms or a term shorter
-    than MIN_TERM_CHARS or longer than MAX_TERM_CHARS (the caller refuses). A leading ال is dropped from a term."""
+    """Distinct query terms in order, each a tuple of alternatives: `(word,)`, or `(word, word without ال)` when it
+    starts with the article. () when the query is empty, too long, has too many terms, a term shorter than
+    MIN_TERM_CHARS or longer than MAX_TERM_CHARS, or a term that is only the article (the caller refuses)."""
     if not isinstance(query, str) or len(query) > MAX_QUERY_CHARS:
         return ()
-    out = tuple(dict.fromkeys(_bare(t) for t in key(query).split()))
-    if not out or len(out) > MAX_TERMS or any(not MIN_TERM_CHARS <= len(t) <= MAX_TERM_CHARS for t in out):
+    ws = tuple(dict.fromkeys(key(query).split()))
+    if not ws or len(ws) > MAX_TERMS or any(w == _AL or not MIN_TERM_CHARS <= len(w) <= MAX_TERM_CHARS for w in ws):
         return ()
-    return out
+    return tuple(tuple(dict.fromkeys((w, _bare(w)))) for w in ws)
+
+
+def term_matches(alts, text_key: str) -> bool:
+    """True when one alternative of a term is a prefix of some word of `text_key`."""
+    ws = words(text_key)
+    return any(w.startswith(a) for a in alts for w in ws)
+
+
+def term_matches_any(terms_, text_key: str) -> bool:
+    """True when at least one term matches `text_key` (which fields a hit matched on)."""
+    return any(term_matches(t, text_key) for t in terms_)
 
 
 def matches(terms_, text_key: str) -> bool:
-    """True when every term is a prefix of some word of `text_key` (a value already passed through `key`)."""
-    ws = words(text_key)
-    return bool(terms_) and all(any(w.startswith(t) for w in ws) for t in terms_)
+    """True when every term (tuple of alternatives) is a prefix of some word of `text_key` (a value already passed
+    through `key`)."""
+    return bool(terms_) and all(term_matches(t, text_key) for t in terms_)

@@ -9,10 +9,16 @@ paths), [normalise.py](normalise.py) (Arabic normalisation: alef forms, ta marbu
 optional leading ال) and [memory.py](memory.py) (the backend contract).
 
 - Search is a filtered list: an entity is searched only through its generated `<entity>.list` tool, on that tool's
-  string filter fields minus fields hidden from any of the caller's roles and minus salary, identity and bank fields;
-  payroll and identity documents are never searched. Rows come back only inside the caller's role scopes.
+  string filter fields minus fields hidden from any of the caller's roles and minus salary, identity, bank and access
+  (credential) fields; payroll and identity documents are never searched. Rows come back only inside the caller's role
+  scopes. Unreadable hidden-field metadata on a tool the caller holds refuses the whole search.
+- The backend port indexes nothing sensitive: salary, identity, bank and access fields get no normalised column and
+  payroll or identity documents are refused at write time (`tests/search/backend_conformance.py`).
+- The inbox holds only the caller's approvals still pending.
 - Every row the backend returns goes through `privacy.fields.filter_result` (OPR-026) and is matched again on the
-  permitted fields, so a backend that matched a hidden column reveals nothing. No totals; limit after the check.
+  permitted fields, so a backend that matched a hidden column reveals nothing; sensitive fields are dropped again and
+  bidi and zero-width controls removed from returned values. No totals; a backend answering more than the limit fails
+  the search; limit after the check.
 - The audit event holds counts, never the query text.
 
 Not done in this row (stated, not hidden):

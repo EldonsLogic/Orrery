@@ -1,12 +1,20 @@
 """OPR-025: Arabic and English search keys."""
 import pytest
 
-from search.normalise import MAX_TERMS, key, matches, terms
+from search.normalise import MAX_TERMS, clean, key, matches, terms
 
 
 @pytest.mark.parametrize("variant", ["أحمد", "إحمد", "آحمد", "ٱحمد", "احمد", "أَحْمَد", "أحــمد", "‏أحمد‎"])
 def test_alef_diacritics_tatweel_and_controls_fold(variant):
     assert key(variant) == "احمد"
+
+
+def test_controls_inside_a_word_are_dropped_not_spaced():
+    assert key("أح\u202eمد") == key("أح\u2067مد") == key("أح\u200bمد") == "احمد"  # kills a mutant without _BIDI
+
+
+def test_clean_removes_controls_for_display_only():
+    assert clean("Sara\u202e evil\u200b") == "Sara evil" and clean(5) == 5 and clean("أَحمد") == "أَحمد"
 
 
 def test_ta_marbuta_alef_maqsura_farsi_letters_and_digits():
@@ -28,7 +36,9 @@ def test_latin_casefold_punctuation_and_presentation_forms():
 
 
 def test_terms_limits_fail_closed():
-    assert terms("أحمد  احمد Sara") == ("احمد", "sara")
+    assert terms("أحمد  احمد Sara") == (("احمد",), ("sara",))
+    assert terms("الشركة") == (("الشركه", "شركه"),)  # the original kept beside the bare form
+    assert terms("ال") == () and terms("أل") == () and terms("ال سارة") == ()  # the article alone is no wildcard
     assert terms("") == () and terms("   ") == () and terms("،،") == ()
     assert terms("x" * 201) == ()
     assert terms(" ".join(f"w{i}" for i in range(MAX_TERMS + 1))) == ()
@@ -42,6 +52,13 @@ def test_matches_is_prefix_and_all_terms():
     assert not matches(terms("تجار"), k)  # prefix of a word, not any substring
     assert not matches(terms("النور سارة"), k)
     assert not matches((), k)
+
+
+@pytest.mark.parametrize("word", ["إلغاء", "إلكتروني", "إلهام"])
+def test_words_that_start_with_the_article_letters_keep_their_original_term(word):
+    stored = key(f"طلب {word}")
+    assert matches(terms(word), stored)
+    assert terms(word)[0][0] in stored.split()  # a column-only backend (no bare forms) still finds it
 
 
 def test_casefold_before_dropping_marks():

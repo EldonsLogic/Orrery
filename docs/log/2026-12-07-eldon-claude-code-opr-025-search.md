@@ -41,3 +41,20 @@ Unknown.
 
 ## Next step
 Partner Tier 3 review of this PR after #592.
+
+## Review round 1 fixes (partner's review 6223866092 at 3095441c, 2026-12-08)
+Fixer: Claude Code, Sonnet 5.5 (coordinator task fix-597-595). Fable advisor before done.
+- H1: access fields (`api_key`, `password`) were already left out by the #592 merge (`access` in
+  `EXCLUDED_BY_DEFAULT`); the service now also drops salary, identity, bank and access fields from every returned row
+  itself, tested with a patched-out filter. H2: unreadable `hidden_by_role` on a tool the caller holds now refuses the
+  whole search (`definition_invalid`, audited).
+- M1: the backend port indexes no sensitive field and refuses payroll and identity documents (conformance case).
+  M2: decided approvals dropped (service and port); the inbox tool must be `kind: read` with `entity` present and None.
+  M3: terms keep the original beside the bare form (alternatives); the article alone is refused. M4: malformed
+  `sources` and empty role ids refused and audited; a backend answering more than the limit fails closed (read capped
+  at limit + 1); own/assigned scopes never match an empty user id. M5: tenant-check and `_BIDI` mutants now killed;
+  the subset check no longer allows `salary_band`.
+- L1: bidi and zero-width controls removed from returned values (`normalise.clean`). L2: stale "blocked until" text
+  removed from the OPR-025 row; test count corrected in the PR body.
+- `services/operate/tests`: 1615 passed, 1 skipped; `tests/search` 86 passed. Mutation probes: tenant check, `_BIDI`,
+  pending filter, `definition_invalid`, service re-exclusion, article refusal all killed.

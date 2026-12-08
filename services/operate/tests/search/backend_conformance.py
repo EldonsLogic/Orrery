@@ -1,5 +1,7 @@
 """Contract tests every search backend must pass (OPR-025). Call `run_all(factory)`, where `factory()` returns a new
 empty backend with the `put(tenant_id, source, row, meta=None, recipient="")` loading method of memory.py."""
+import pytest
+
 from search.memory import Meta
 from search.normalise import terms
 from search.service import INBOX, Found, Query, Scope
@@ -51,6 +53,8 @@ def scopes(factory):
     assert _ids(b.find(_q(scopes=(Scope("own_records"), Scope("branch", ("jeddah",)))))) == ["C1", "C3"]
     assert _ids(b.find(_q(scopes=()))) == []  # no scope: nothing
     assert _ids(b.find(_q())) == ["C1", "C2", "C3"]
+    b.put("t1", "customer", {"id": "C4", "customer_name": "احمد"}, Meta(assignees=("",)))  # owner "" too
+    assert _ids(b.find(_q(scopes=(Scope("own_records"), Scope("assigned_records")), user=""))) == []
 
 
 def inbox_is_keyed_on_user(factory):
@@ -59,6 +63,9 @@ def inbox_is_keyed_on_user(factory):
     b.put("t1", INBOX, {"id": "A2", "summary": "خصم احمد", "status": "pending"}, recipient="u2")
     assert _ids(b.find(_q(source=INBOX, fields=("summary",), scopes=()))) == ["A1"]
     assert _ids(b.find(_q(source=INBOX, fields=("summary",), scopes=(), user=""))) == []
+    for status in ("approved", "rejected"):
+        b.put("t1", INBOX, {"id": f"A-{status}", "summary": "خصم احمد", "status": status}, recipient="u1")
+    assert _ids(b.find(_q(source=INBOX, fields=("summary",), scopes=()))) == ["A1"]  # decided ones: not waiting
 
 
 def limit(factory):
@@ -68,5 +75,23 @@ def limit(factory):
     assert len(b.find(_q(limit=2))) == 2
 
 
+def sensitive_fields_and_documents_are_never_indexed(factory):
+    b = factory()
+    b.put("t1", "customer", {"id": "C1", "customer_name": "Noor", "api_key": "احمد", "password": "احمد",
+                             "iqama_number": "احمد", "bank_account_no": "احمد", "basic_salary": "احمد"})
+    for f in ("api_key", "password", "iqama_number", "bank_account_no", "basic_salary"):
+        assert _ids(b.find(_q(fields=(f,)))) == [], f  # even a query that names the field finds nothing
+    for source in ("salary_slip", "payroll_entry"):
+        with pytest.raises(ValueError):
+            b.put("t1", source, {"id": "S1", "employee_name": "احمد"})
+
+
+def article_terms_keep_the_original(factory):
+    b = factory()
+    b.put("t1", "customer", {"id": "C1", "customer_name": "إلغاء الطلب"})
+    for text in ("إلغاء", "الغاء", "الطلب", "طلب"):
+        assert _ids(b.find(_q(text=text))) == ["C1"], text
+
+
 CASES = (tenant_and_source_isolation, only_query_fields_match, arabic_variants_and_prefix, scopes,
-         inbox_is_keyed_on_user, limit)
+         inbox_is_keyed_on_user, limit, sensitive_fields_and_documents_are_never_indexed, article_terms_keep_the_original)

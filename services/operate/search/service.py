@@ -6,18 +6,24 @@ What a caller may search, per source:
 - an entity: only when the caller holds a role in its generated `<entity>.list` tool (search is a filtered list),
   the entity is not a payroll or identity document (OPR-026 `entity_class`), and every scope of the caller's roles
   on that tool has a shape we know; the searched fields are the list tool's filter fields that are strings, not
-  hidden from any of the caller's roles (the generated `field_access`, as OPR-026 reads it) and not salary, identity
-  or bank fields. Rows come back only inside the caller's scopes (`scopes_by_role`), which the backend applies.
-- the inbox: the caller's own pending approvals (`approval.list_mine`), keyed on the verified user id; only the
-  approval's `summary` is searched and only id, summary and status are returned.
-Every returned row is passed through OPR-026 `filter_result` and matched again here on the permitted fields only,
-so a backend that matched a hidden column gives nothing away. Results carry no totals; the limit is applied after the
-check; ranking reads permitted fields only. Tenant, user and roles come from the verified principal only. Any backend
-failure, a row for another tenant or an approval for another user fails the whole search closed. An entity
+  hidden from any of the caller's roles (the generated `field_access`, as OPR-026 reads it) and not salary, identity,
+  bank or access (credential) fields. Rows come back only inside the caller's scopes (`scopes_by_role`), which the
+  backend applies. A list tool the caller holds a role in whose hidden-field metadata is unreadable refuses the whole
+  search (`definition_invalid`), never a search without it.
+- the inbox: the caller's own pending approvals (`approval.list_mine`, a read tool with `entity` None), keyed on the
+  verified user id; only the approval's `summary` is searched, only id, summary and status are returned, and an
+  approval that is no longer pending is dropped.
+Every returned row is passed through OPR-026 `filter_result`, then salary, identity, bank and access fields are
+dropped here again and bidi and zero-width controls removed from the values shown; it is matched again on the
+permitted fields only, so a backend that matched a hidden column gives nothing away. Results carry no totals; a backend
+that answers more than the limit fails the search; the limit is applied again after the check; ranking reads
+permitted fields only. Tenant, user and roles come from the verified principal only. Any backend failure, a row for
+another tenant or an approval for another user fails the whole search closed. An entity
 row's scope is the backend's job (the service cannot see where a row sits); the conformance suite tests it. The audit event holds no query text."""
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from itertools import islice
 
 from privacy import policy as PP
 from privacy.fields import WITHHELD, _hidden, entity_class, field_class, filter_result
@@ -35,7 +41,7 @@ _LOCATION_SCOPES = ("branch", "warehouse", "department")
 
 class SearchError(Exception):
     """The search was refused or failed closed. `reason` is closed: `query_invalid`, `caller_invalid`,
-    `backend_failed`."""
+    `definition_invalid`, `backend_failed`."""
 
     def __init__(self, reason: str):
         super().__init__(reason)
@@ -56,7 +62,7 @@ class Query:
     source: str                   # an entity id, or INBOX
     fields: tuple
     scopes: tuple                 # of Scope; empty for the inbox (keyed on user_id)
-    terms: tuple                  # normalised, from normalise.terms
+    terms: tuple                  # normalised, from normalise.terms: one tuple of alternatives per term
     limit: int
 
 
@@ -136,9 +142,13 @@ class SearchService:
                 or entity_class(eid) is not None:
             return None
         roles = _caller_roles(tool, role_ids)
+        if not roles:
+            return None
         hidden = _hidden(tool, role_ids)
+        if hidden is None:
+            raise SearchError("definition_invalid")  # malformed hidden-field metadata: refuse, never search without it
         props = _record_props(tool)
-        if not roles or hidden is None or props is None:
+        if props is None:
             return None
         by_role = (tool.get("requires") or {}).get("scopes_by_role")
         if not isinstance(by_role, dict):
@@ -154,7 +164,8 @@ class SearchService:
 
     def _inbox_plan(self, role_ids: tuple) -> _Plan | None:
         tool = self.defs.get(INBOX_TOOL)
-        if not isinstance(tool, dict) or tool.get("entity") is not None or not _caller_roles(tool, role_ids):
+        if not isinstance(tool, dict) or tool.get("kind") != "read" or "entity" not in tool \
+                or tool["entity"] is not None or not _caller_roles(tool, role_ids):
             return None
         return _Plan(INBOX, tool, INBOX_FIELDS)
 
@@ -163,7 +174,7 @@ class SearchService:
                            if isinstance(d.get("entity"), str) and d["name"] == f"{d['entity']}.list"})
         want_inbox = True
         if sources is not None:
-            if isinstance(sources, str) or not all(isinstance(s, str) for s in sources):
+            if not isinstance(sources, (list, tuple, set, frozenset)) or not all(isinstance(s, str) for s in sources):
                 raise SearchError("query_invalid")
             names = set(sources)
             want_inbox = INBOX in names
@@ -182,21 +193,25 @@ class SearchService:
                 raise SearchError("backend_failed")  # another tenant's or user's row, or a malformed answer
             rows.append(f.row)
         if inbox:
-            kept = [{k: r.get(k) for k in INBOX_RETURN if isinstance(r.get(k), str)} for r in rows]  # nested dropped
+            kept = [{k: r.get(k) for k in INBOX_RETURN if isinstance(r.get(k), str)} for r in rows
+                    if r.get("status") == "pending"]  # decided approvals and nested payloads dropped
         else:
             out = filter_result(plan.tool, role_ids, {"rows": rows})
             kept = [] if out == WITHHELD or not isinstance(out, dict) else out.get("rows") or []
         hits = []
         for r in kept:
-            rid = r.get("id")
-            if not isinstance(rid, str) or not rid:
+            if not isinstance(r, dict):
+                continue
+            r = {k: N.clean(v) for k, v in r.items()
+                 if field_class(k) not in PP.EXCLUDED_BY_DEFAULT}  # again here, whatever the filter let through
+            if not isinstance(r.get("id"), str) or not r["id"]:
                 continue
             keys = {f: N.key(r[f]) for f in plan.fields if isinstance(r.get(f), str)}
             if not N.matches(terms, " ".join(keys.values())):
                 continue  # matched only on something the caller may not see, or a backend error: dropped
-            matched = tuple(f for f, k in keys.items() if any(N.matches((t,), k) for t in terms))
-            exact = sum(1 for t in terms if any(t in N.words(k) for k in keys.values()))
-            hits.append(Hit(plan.source, rid, r, matched, exact))
+            matched = tuple(f for f, k in keys.items() if N.term_matches_any(terms, k))
+            exact = sum(1 for t in terms if any(set(t) & N.words(k) for k in keys.values()))
+            hits.append(Hit(plan.source, r["id"], r, matched, exact))
         return hits
 
     def search(self, principal, query, sources=None, limit: int = 20) -> list:
@@ -216,7 +231,7 @@ class SearchService:
         user_id = getattr(principal, "subject", None) or getattr(principal, "user_id", None)
         role_ids = getattr(principal, "role_ids", None)
         if not (isinstance(tenant_id, str) and tenant_id and isinstance(user_id, str) and user_id
-                and isinstance(role_ids, tuple) and all(isinstance(r, str) for r in role_ids)):
+                and isinstance(role_ids, tuple) and role_ids and all(isinstance(r, str) and r for r in role_ids)):
             raise SearchError("caller_invalid")
         terms = N.terms(query)
         if not terms or not isinstance(limit, int) or isinstance(limit, bool) or not 1 <= limit <= MAX_LIMIT:
@@ -226,11 +241,13 @@ class SearchService:
         for i, plan in enumerate(plans):
             q = Query(tenant_id, user_id, plan.source, plan.fields, plan.scopes, terms, limit)
             try:
-                found = list(self.backend.find(q))
+                found = list(islice(self.backend.find(q), limit + 1))
             except SearchError:
                 raise
             except Exception:  # noqa: BLE001 - any backend fault fails the search closed
                 raise SearchError("backend_failed") from None
+            if len(found) > limit:
+                raise SearchError("backend_failed")  # more than asked: the backend broke the contract
             hits += [(h, i) for h in self._check(plan, tenant_id, user_id, role_ids, terms, found)]
         hits.sort(key=lambda x: (-x[0].rank, x[1], x[0].id))
         out = [h for h, _ in hits[:limit]]

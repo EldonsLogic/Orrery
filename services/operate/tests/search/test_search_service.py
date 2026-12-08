@@ -47,7 +47,6 @@ def _backend():
     b.put("t1", "employee", SARA, Meta(owner="u9", locations={"department": "sales"}))
     b.put("t1", "employee", {**SARA, "id": "EMP-8", "employee_name": "Omar", "department": "Ops"},
           Meta(owner="u1", locations={"department": "ops"}))
-    b.put("t1", "salary_slip", {**SARA, "id": "SLIP-1"}, Meta())
     b.put("t1", INBOX, {"id": "APR-1", "summary": "خصم سارة", "status": "pending",
                         "record": {"private_note": "CANARY"}}, recipient="u1")
     b.put("t1", INBOX, {"id": "APR-2", "summary": "خصم سارة", "status": "pending"}, recipient="u2")
@@ -56,17 +55,19 @@ def _backend():
 
 
 class Recording:
-    """Wraps a backend and records every query; `lie=True` ignores the field list (matches every string column)."""
+    """Wraps a backend and records every query; `lie=True` ignores the fields, terms and scopes and answers every
+    stored row of the tenant and source (the inbox: the caller's own approvals), as a broken or hostile backend might."""
 
     def __init__(self, inner, lie=False):
         self.inner, self.lie, self.queries = inner, lie, []
 
     def find(self, q):
         self.queries.append(q)
-        if self.lie:
-            q = type(q)(q.tenant_id, q.user_id, q.source, tuple(ROW["properties"]) + ("summary", "undeclared"),
-                        q.scopes, q.terms, q.limit)
-        return self.inner.find(q)
+        if not self.lie:
+            return self.inner.find(q)
+        stored = self.inner._rows.get((q.tenant_id, q.source), {}).values()
+        return [Found(q.tenant_id, dict(row), meta.owner if q.source == INBOX else "") for row, meta, _, _ in stored
+                if q.source != INBOX or meta.owner == q.user_id][:q.limit]
 
 
 def _svc(backend=None, defs=(EMPLOYEE_LIST, SLIP_LIST, INBOX_DEF), audit=None, **kw):
@@ -88,8 +89,8 @@ def test_only_permitted_fields_are_searched_and_returned():
     fields = rec.queries[0].fields
     assert fields == ("department", "employee_name")  # salary_band, iqama, bank, salary, hidden note left out
     assert all("CANARY" not in json.dumps(h.fields, ensure_ascii=False) for h in hits)
-    assert all(set(h.fields) <= {"id", "version", "employee_name", "department", "salary_band", "summary", "status"}
-               for h in hits)
+    assert hits and all(set(h.fields) <= {"id", "version", "employee_name", "department", "summary", "status"}
+                        for h in hits)  # salary_band is a salary field: never returned
 
 
 @pytest.mark.parametrize("query", ["CANARY", "2345678901", "SA0380000000608010167519", "Gold", "CANARY2"])
@@ -132,8 +133,53 @@ def test_unknown_scope_shape_leaves_the_entity_out(bad):
 def test_caller_without_a_list_role_searches_nothing():
     rec = Recording(_backend(), lie=True)
     assert _svc(rec).search(P(role_ids=("driver",)), "ساره") == [] and rec.queries == []
-    no_access = {k: v for k, v in EMPLOYEE_LIST.items() if k != "field_access"}
-    assert _svc(rec, defs=(no_access,)).search(P(), "ساره") == []  # unreadable field_access: fail closed
+
+
+
+@pytest.mark.parametrize("field_access", [None, {}, {"hidden_by_role": {"hr": ["private_note", 5]}},
+                                          {"hidden_by_role": {"hr": "private_note"}}, {"hidden_by_role": []}])
+def test_unreadable_hidden_field_metadata_refuses_the_whole_search(field_access):
+    d = copy.deepcopy(EMPLOYEE_LIST)
+    if field_access is None:
+        del d["field_access"]
+    else:
+        d["field_access"] = field_access
+    rec, events = Recording(_backend()), []
+    with pytest.raises(SearchError) as e:
+        _svc(rec, defs=(d, INBOX_DEF), audit=events.append).search(P(), "ساره")
+    assert e.value.reason == "definition_invalid" and rec.queries == []
+    assert events == [{"type": "search.refused", "tenant_id": "t1", "reason": "definition_invalid"}]
+
+
+def test_access_fields_are_never_searched_or_returned():
+    d = copy.deepcopy(EMPLOYEE_LIST)
+    d["input_schema"]["properties"]["filter"]["items"]["properties"]["field"]["enum"] += ["api_key", "password"]
+    d["output_schema"]["properties"]["rows"]["items"]["properties"].update(api_key={"type": "string"},
+                                                                          password={"type": "string"})
+    b = _backend()
+    b.put("t1", "employee", {**SARA, "id": "EMP-9", "api_key": "sk_live_abc", "password": "hunter22"}, Meta())
+    rec = Recording(b)
+    assert _svc(rec, defs=(d,)).search(P(), "sk_live") == [] and _svc(rec, defs=(d,)).search(P(), "hunter") == []
+    assert all(not {"api_key", "password"} & set(q.fields) for q in rec.queries)
+    hits = _svc(Recording(b, lie=True), defs=(d,)).search(P(), "ساره")
+    assert hits and all(not {"api_key", "password"} & set(h.fields) for h in hits)
+
+
+def test_the_service_drops_sensitive_fields_even_if_the_filter_lets_them_through(monkeypatch):
+    import search.service as svc_mod
+    monkeypatch.setattr(svc_mod, "filter_result", lambda tool, roles, result: result)  # a filter that keeps all
+    b = _backend()
+    b.put("t1", "employee", {**SARA, "id": "EMP-9", "api_key": "sk_live_abc", "password": "hunter22"}, Meta())
+    hits = _svc(b, defs=(EMPLOYEE_LIST,)).search(P(), "ساره")
+    leaked = {"api_key", "password", "iqama_number", "bank_account_no", "basic_salary", "salary_band"}
+    assert hits and all(not leaked & set(h.fields) for h in hits)
+
+
+def test_controls_are_removed_from_returned_values():
+    b = _backend()
+    b.put("t1", "employee", {**SARA, "id": "EMP-5", "employee_name": "سارة\u202e evil\u200b"}, Meta())
+    hit = next(h for h in _svc(b).search(P(), "ساره evil") if h.id == "EMP-5")
+    assert hit.fields["employee_name"] == "سارة evil"
 
 
 def test_inbox_is_the_callers_own_and_drops_nested_payloads():
@@ -158,8 +204,15 @@ def test_tenant_comes_from_the_principal_and_foreign_rows_fail_closed():
     class Foreign:
         def find(self, q):
             return [Found("t2", dict(SARA))]
-    with pytest.raises(SearchError) as e:
-        _svc(Foreign()).search(P(), "ساره")
+    with pytest.raises(SearchError) as e:  # entity only, so only the tenant check can catch it
+        _svc(Foreign(), defs=(EMPLOYEE_LIST,)).search(P(), "ساره")
+    assert e.value.reason == "backend_failed"
+
+    class ForeignInbox:
+        def find(self, q):
+            return [Found("t2", {"id": "APR-9", "summary": "ساره", "status": "pending"}, q.user_id)]
+    with pytest.raises(SearchError) as e:  # right recipient, wrong tenant
+        _svc(ForeignInbox(), defs=(INBOX_DEF,)).search(P(), "ساره")
     assert e.value.reason == "backend_failed"
 
 
@@ -176,14 +229,15 @@ def test_backend_faults_fail_closed(answer):
 
 
 @pytest.mark.parametrize("query,limit", [("", 5), ("a", 5), ("x" * 201, 5), ("ساره", 0), ("ساره", 51),
-                                         ("ساره", True), (None, 5)])
+                                         ("ساره", True), (None, 5), ("ال", 5), ("أل", 5)])
 def test_invalid_queries_are_refused(query, limit):
     with pytest.raises(SearchError) as e:
         _svc().search(P(), query, limit=limit)
     assert e.value.reason == "query_invalid"
 
 
-@pytest.mark.parametrize("principal", [P(tenant_id=""), P(subject=""), P(role_ids=["hr"]), object()])
+@pytest.mark.parametrize("principal", [P(tenant_id=""), P(subject=""), P(role_ids=["hr"]), P(role_ids=("",)),
+                                       P(role_ids=()), P(role_ids=("hr", "")), object()])
 def test_invalid_callers_are_refused(principal):
     with pytest.raises(SearchError) as e:
         _svc().search(principal, "ساره")
@@ -230,6 +284,40 @@ def test_an_entity_named_inbox_is_not_searched_as_the_inbox():
     b.put("t1", "inbox", {**SARA, "id": "X-1", "summary": "ساره"}, recipient="u1")
     rec = Recording(b)
     assert _svc(rec, defs=(d,)).search(P(), "ساره") == [] and rec.queries == []
+
+
+@pytest.mark.parametrize("sources", [5, None.__class__, {"records": 1}.items(), b"records"])
+def test_a_malformed_sources_filter_is_refused_and_audited(sources):
+    events = []
+    with pytest.raises(SearchError) as e:
+        _svc(audit=events.append, sources={"records": ("employee",)}).search(P(), "ساره", sources=sources)
+    assert e.value.reason == "query_invalid"
+    assert events == [{"type": "search.refused", "tenant_id": "t1", "reason": "query_invalid"}]
+
+
+def test_a_backend_answering_more_than_the_limit_fails_closed():
+    class Flood:
+        def find(self, q):
+            i = 0
+            while True:  # unbounded: the service reads at most limit + 1
+                i += 1
+                yield Found("t1", {**SARA, "id": f"EMP-{i}"})
+    with pytest.raises(SearchError) as e:
+        _svc(Flood(), defs=(EMPLOYEE_LIST,)).search(P(), "ساره", limit=3)
+    assert e.value.reason == "backend_failed"
+
+
+def test_decided_approvals_are_dropped_and_only_a_read_tool_with_no_entity_is_the_inbox():
+    class Decided:
+        def find(self, q):
+            return [Found("t1", {"id": f"APR-{s}", "summary": "ساره", "status": s}, q.user_id)
+                    for s in ("approved", "rejected", "pending")]
+    assert [h.id for h in _svc(Decided(), defs=(INBOX_DEF,)).search(P(), "ساره")] == ["APR-pending"]
+    write = {**INBOX_DEF, "kind": "write"}
+    no_entity_key = {k: v for k, v in INBOX_DEF.items() if k != "entity"}
+    for d in (write, no_entity_key):
+        rec = Recording(_backend())
+        assert _svc(rec, defs=(d,)).search(P(), "خصم") == [] and rec.queries == []
 
 
 def test_an_approval_for_another_user_fails_closed():

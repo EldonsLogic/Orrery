@@ -22,6 +22,12 @@ RUN if [ "${HRMS_COMMIT}" != "186900a6e3db4e6f927f1ee20df745bbb082638a" ]; then 
     fi && \
     pip install --no-cache-dir -e /home/frappe/frappe-bench/apps/hrms
 
+# CMP-005: the entrypoint installs change_engine with --no-deps (and the headless
+# stage has no package index), so its Hijri dependency must ship in the image.
+# Same pin as apps/engine/change_engine/pyproject.toml; the wheel has no dependencies.
+RUN pip install --no-cache-dir --no-deps \
+    'https://files.pythonhosted.org/packages/87/8f/189391314015883f2a1a308d5692fc269ea0675dfcd61fa12be4024b2080/hijridate-2.6.0-py3-none-any.whl#sha256=290db60c7780acc2a7e2112fada70847e3c11c0030b998606db77ecf126c305b'
+
 # Compile the HRMS Arabic catalogue next to the base image's compiled catalogues
 # (assets/locale), reached through the sites/assets link the entrypoint creates.
 RUN cd /home/frappe/frappe-bench && \

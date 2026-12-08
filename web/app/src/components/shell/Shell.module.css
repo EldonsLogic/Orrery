@@ -145,12 +145,13 @@
   transition: background-color var(--motion-fast) var(--motion-ease);
 }
 
-.switchButton:hover:not(:disabled),
+.switchButton:hover:not(:disabled):not([aria-disabled='true']),
 .switchButton[aria-expanded='true'] {
   background: var(--state-hover);
 }
 
-.switchButton:disabled {
+.switchButton:disabled,
+.switchButton[aria-disabled='true'] {
   cursor: default;
 }
 
@@ -264,6 +265,41 @@
 .langButton:focus-visible {
   outline: var(--focus-ring-width) solid var(--color-primary);
   outline-offset: var(--focus-ring-offset);
+}
+
+/* Phones only (see the 48rem block): one button naming the other language, beside a visually hidden current-language label. */
+.langPhone {
+  display: none;
+  align-items: center;
+  flex: none;
+}
+
+.langSwitchOne {
+  min-block-size: var(--control-sm);
+  padding-inline: var(--space-1_5);
+  border: var(--border-width) solid var(--glass-edge);
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--color-text);
+  font-family: var(--font-body);
+  font-size: var(--text-label-size);
+  line-height: var(--text-label-line);
+  font-weight: var(--text-label-weight);
+  cursor: pointer;
+}
+
+.langSwitchOne:focus-visible {
+  outline: var(--focus-ring-width) solid var(--color-primary);
+  outline-offset: var(--focus-ring-offset);
+}
+
+.langCurrent {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 
 /* Account: a round avatar with the person's initials. */
@@ -553,11 +589,18 @@
     block-size: var(--touch-target);
   }
 
+  /* The borders sit inside the 44px footprint so the bar keeps its height. */
   .lang {
+    box-sizing: border-box;
+    block-size: var(--touch-target);
     padding: 0;
   }
 
   .langButton {
+    min-block-size: calc(var(--touch-target) - 2 * var(--border-width));
+  }
+
+  .langSwitchOne {
     min-block-size: var(--touch-target);
   }
 }
@@ -600,7 +643,7 @@
     inset-inline-start: 0;
     z-index: 10;
     inline-size: min(18rem, 85vw);
-    padding-block-start: calc(var(--shell-bar-height) + var(--safe-block-start));
+    padding-block-start: var(--shell-bar-offset);
     padding-block-end: var(--safe-block-end);
     background: var(--color-surface);
   }

@@ -9,6 +9,7 @@ import { AppShell } from './AppShell';
 import { HomeView } from './HomeView';
 import { SessionProvider } from './SessionProvider';
 import { lockupMarkup } from './BrandLockup';
+import { edgeIndex } from './WorkspaceSwitcher';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -87,11 +88,19 @@ describe('shell chrome (WEB-029)', () => {
     expect(out).toMatch(/aria-disabled="true"[^>]*>(?:(?!<\/li>).)*\(موقوفة\)/);
     expect(out).not.toContain('<select');
   });
+  it('moves Home and End only to usable options (never to an index with no option)', () => {
+    expect(edgeIndex([false, true, true, false], 1, 3)).toBe(1);
+    expect(edgeIndex([false, true, true, false], -1, 0)).toBe(2);
+    expect(edgeIndex([false, false], 1, 1)).toBe(1);
+    expect(edgeIndex([false, false], -1, 0)).toBe(0);
+  });
   it('has a visible language switch with Arabic pressed by default', () => {
     const out = render(<HomeView />);
     expect(out).toContain(`role="group" aria-label="${ar.language.label}"`);
     expect(out).toMatch(/lang="ar" dir="rtl"[^>]*aria-pressed="true"[^>]*>عربي</);
     expect(out).toMatch(/lang="en" dir="ltr"[^>]*aria-pressed="false"[^>]*>English</);
+    // Phones: one stable button naming the other language, and a non-interactive current-language label.
+    expect(out).toMatch(/<span lang="ar" dir="rtl" class="[^"]*">عربي<\/span><button type="button" lang="en" dir="ltr" class="[^"]*">English<\/button>/);
   });
   it('shows the account as a round avatar with an accessible name', () => {
     const out = render(<HomeView />);

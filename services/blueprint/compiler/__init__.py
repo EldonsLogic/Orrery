@@ -1,6 +1,6 @@
 """Blueprint compiler (BPL-004): Blueprint + component registry + engine mapping -> compiled artifact.
 
-Contracts: compiled-artifact.schema.json 0.1.0, engine-adapter.md 0.1.3 section 9, engine-mapping.schema.json 0.1.0.
+Contracts: compiled-artifact.schema.json 0.2.0 (0.1.0 when no derived step), engine-adapter.md 0.2.0 section 9, engine-mapping.schema.json 0.1.0.
 Deterministic and pure. It emits configuration only: no ledger, tax, e-invoice or payroll figure, rate or rule is
 computed or chosen here; every value in a step is copied verbatim from the Blueprint (ADR-0030, ADR-0033).
 
@@ -19,7 +19,11 @@ Open questions (conservative reading taken; to move to docs/open-questions.md):
    the sample artifacts use the engine's name (contract 16.12). The compiler passes meta.engineTarget through.
 5. Phase order versus references. Contract 9.4 says additions run before their users, but entity.add (phase 4)
    names its workflow (phase 8), workflow transitions name approvals (phase 9), and entities and locations reference
-   each other within one phase. plan_view reports these as forwardRefs; the adapter must resolve them.
+   each other within one phase. plan_view reports these as forwardRefs; the adapter must resolve them. Link
+   fields between new custom entities added in phase 4 are no longer among them: entity.add runs in Link-target order,
+   and a cycle moves its closing Link to a phase 5 field.add (BPL-051, ADR-0075) when the target adapter states
+   features.splitLinkCycles (adapter_features), else CMP-ART-007. A relation dropped on a cycle and a
+   link into a built-in type (its engine type already exists) can still appear here.
 6. The artifact has no field for the engine mapping id or version, so two different mappings that both pass give
    the same artifact (compiler identity rule in the schema). Record the mapping in the artifact?
 7. Draft mappings. A draft mapping is accepted only for sandbox and only when its versionSet equals the

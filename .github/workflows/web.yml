@@ -1,15 +1,9 @@
 name: Web
 
-# Runs only when the web workspace or the brand tokens change.
+# Runs on every pull request, with no paths filter, so the "web" check (which holds the
+# bundle engine and GPL check, ADR-0074 rule 2, QA-026) always reports and can be a required check.
 on:
   pull_request:
-    paths:
-      - "web/**"
-      - "docs/brand/tokens/**"
-      - ".github/workflows/web.yml"
-      - "scripts/check_licences.py"
-      - "scripts/licence_policy.json"
-      - "docs/legal/licence-register.md"
 
 permissions:
   contents: read

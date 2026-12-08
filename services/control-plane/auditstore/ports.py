@@ -6,7 +6,8 @@ Contract for every implementation:
 - Append-only. There is no update, delete or truncate operation; an event, once appended, never changes.
 - Tenant-scoped. Each tenant has its own chain starting at seq 0 from `GENESIS_HASH`; the tenant id is inside
   every hash, so an event copied or moved to another tenant breaks both chains. A read returns one tenant only.
-- Tenant ids are exact strings: no case folding or trimming; `T-A` and `t-a` are different tenants.
+- Tenant ids match ADR-0099 1.1 (`t_[a-z0-9][a-z0-9_]{1,59}[a-z0-9]`, whole string) and are exact: no case
+  folding, trimming or normalisation; an id outside the pattern (upper case included) is refused, never rewritten.
 - Hash chain, format `seshna.audit.v1` (provisional until the founders settle it in an ADR before SEC-008):
   `event_hash = sha256(len8|domain, len8|tenant_id, len8|seq, len8|prev_hash, len8|payload_json)`, each field
   prefixed by its byte length as 8 bytes big-endian; domain `seshna.audit.v1`; tenant_id and payload_json
@@ -40,7 +41,8 @@ GENESIS_HASH = "0" * 64
 MAX_PAYLOAD_BYTES = 64 * 1024
 MAX_INT_BITS = 64 * 8  # integers wider than this are refused on every Python version
 _DOMAIN = b"seshna.audit.v1"
-_TENANT_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}")
+# ADR-0099 1.1 (ADR-0092 3.2): applied with fullmatch, nothing normalised first; anything else is refused.
+_TENANT_RE = re.compile(r"t_[a-z0-9][a-z0-9_]{1,59}[a-z0-9]")
 _HASH_RE = re.compile(r"[0-9a-f]{64}")
 
 

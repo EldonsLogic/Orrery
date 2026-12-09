@@ -166,6 +166,32 @@ def test_module_roles_description_grants_nothing():
     assert not re.search(r"\b(sees|see|reassign\w*|can|may|edit\w*|read\w*)\b", text, re.I), text
 
 
+def test_example_messaging_integration_uses_a_dsc022_connector():
+    """#398 review: channels.messaging.integration names an integration on a DSC-022 connector id."""
+    bp = load("blueprint-modules-minimal.json")
+    allowed = set(SCHEMA["x-messaging-connectors"])
+    # msg.meta_instagram is held back until DSC-022 Q-724 closes (#398 line-by-line items 3 and 9). Once #394 is on
+    # main, a follow-up test asserts this list equals the DSC-022 messaging connector ids (PR #398 follow-ups).
+    assert allowed == {"msg.meta_whatsapp", "msg.meta_messenger", "msg.sms"}
+    assert "msg.meta_instagram" not in allowed
+    ref = bp["modules"]["marketing"]["channels"]["messaging"]["integration"]
+    assert next(i for i in bp["integrations"] if i["id"] == ref)["connector"] in allowed
+
+
+def test_marketing_consent_text_is_stated():
+    """#398 review: consent per contact, channel, country and purpose marketing; R3 human sends; no consent from imports.
+    This checks our own text only (#398 line-by-line item 25); a test reading contracts/connector-messaging.md for
+    MSG-005 and the section 6 key list follows once #394 is on main."""
+    section = DOC[DOC.index("## Module `marketing`"):DOC.index("## Changelog")]
+    for phrase in ("contact, channel, country and purpose `marketing`", "MSG-005", "R3", "`origin: human`", "`approvalId`",
+                   "never agent-creatable", "without a `contactRef` are skipped", "never create consent",
+                   "empty `visibleToRoles` means nobody", "`visibleToRoles` is required",
+                   "`crm.campaign` must be rebound to the CRM component in the same change",
+                   "fails closed when the audience, relation or field does not resolve",
+                   "`msg.meta_instagram` is blocked for marketing until DSC-022 Q-724 closes"):
+        assert phrase in section, phrase
+
+
 RIGID = json.loads((C / "engine-rigid-fields.json").read_text(encoding="utf-8"))
 POLICY = (C.parent / "docs" / "architecture" / "engine-version-policy.md").read_text(encoding="utf-8")
 
@@ -203,10 +229,17 @@ FIXTURE_REGISTRY = C.parent / "services" / "blueprint" / "fixtures" / "registry"
 
 
 def _capabilities(component_id):
+    """Fixture manifest capabilities only, an independent source (#398 line-by-line item 26)."""
     f = FIXTURE_REGISTRY / f"{component_id}.json"
     if not f.exists():
         return set()
     return {p["capability"] for p in json.loads(f.read_text(encoding="utf-8"))["provides"]}
+
+
+def test_marketing_component_fixture_provides_its_concepts():
+    """#398 line-by-line item 26: the marketing component's fixture manifest provides every marketing concept."""
+    concepts = SCHEMA["$defs"]["marketingModule"]["properties"]["entities"]["properties"]
+    assert {f"marketing.{c}" for c in concepts} <= _capabilities("marketing.core")
 
 
 def test_shared_concepts_are_declared_and_documented():
@@ -311,6 +344,90 @@ def test_subcontracting_names_its_purchase_order_source():
     assert re.search(r"Subcontracting Order requires a `purchase_order`.*`purchasing\.purchase_order`", DOC)
 
 
+def _marketing_doc():
+    return DOC[DOC.index("## Module `marketing`"):DOC.index("## Changelog")]
+
+
+EMAIL_CONNECTORS = {"email.ses", "email.postmark", "email.sendgrid", "email.mailgun"}
+
+
+def test_tracking_text_follows_dsc025_review():
+    """BPL-066 review M2 and M3: tracking cites Q-764 not LEG-012, covers the click rewrite, keeps open tracking off
+    until DSC-026's consent gate, and the A/B winner metric has no `opens` until Q-732 is answered."""
+    text = _marketing_doc()
+    tracking = text[text.index("- **Tracking.**"):text.index("- **Send-time scheduling.**")]
+    assert "LEG-012" not in tracking and "Q-764" in tracking
+    schema_text = json.dumps(SCHEMA["$defs"]["marketingModule"]["properties"]["channels"]["properties"]["email"])
+    assert "LEG-012" not in schema_text and "Q-764" in schema_text
+    assert SCHEMA["$defs"]["emailAbTest"]["properties"]["winnerRule"]["properties"]["metric"]["enum"] == ["clicks", "conversions"]
+
+
+def test_open_tracking_and_cross_channel_stop_wait_for_their_rows():
+    """#412 line-by-line items 6 to 8: open tracking cannot be switched on until DSC-026 builds the consent gate, and
+    the cross-channel STOP is stated as proposed (Q-725), never as an enforced rule."""
+    m = SCHEMA["$defs"]["marketingModule"]["properties"]
+    assert m["channels"]["properties"]["email"]["properties"]["tracking"]["properties"]["opens"]["const"] is False
+    consent = m["consent"]["description"]
+    assert "Proposed, not enforced yet" in consent and "Q-725" in consent
+    rule = next(r for r in SCHEMA["x-validator-rules"] if r.startswith("Marketing email"))
+    assert "winner metric opens" not in rule and "proposed, not enforced yet (Q-725)" in rule
+
+
+def test_marketing_email_follows_dsc025():
+    """BPL-066: email is back in 0.9.0 on a DSC-025 connector; the engine's Email Campaign scheduler never sends."""
+    props = SCHEMA["$defs"]["marketingModule"]["properties"]
+    assert "email" in props["channels"]["properties"] and "email_campaign" in props["entities"]["properties"]
+    assert set(SCHEMA["x-email-connectors"]) == EMAIL_CONNECTORS
+    connector = json.loads((C / "connector-email.schema.json").read_text(encoding="utf-8"))
+    assert EMAIL_CONNECTORS <= set(re.findall(r"email\.[a-z_]+", json.dumps(connector)))
+    bp = load("blueprint-modules-minimal.json")
+    ref = bp["modules"]["marketing"]["channels"]["email"]["integration"]
+    assert next(i for i in bp["integrations"] if i["id"] == ref)["connector"] in EMAIL_CONNECTORS
+    text = _marketing_doc()
+    for phrase in ("channel `email`", "cross-channel", "EML-004", "EML-006", "RFC 8058", "never sends a marketing email",
+                   "Q-764", "click rewrite", "DSC-026", "UNVERIFIED", "No model picks the winner", "quiet hours", "no AI timing"):
+        assert phrase in text, phrase
+
+
+def _email_defs():
+    names = ("emailBlock", "emailTemplate", "emailTemplateVariant", "emailAbTest")
+    return [SCHEMA["$defs"][n] for n in names]
+
+
+def test_email_templates_use_brand_tokens_only():
+    """BPL-066: no colour, font or CSS value in a template, only token roles from docs/brand/tokens."""
+    keys = {k.lower() for d in _email_defs() for k in _property_names(d, set())}
+    assert not {k for k in keys if any(t in k for t in ("color", "colour", "font", "css", "style_", "hex", "html"))}
+    tokens = json.loads((C.parent / "docs" / "brand" / "tokens" / "tokens.json").read_text(encoding="utf-8"))
+    css = (C.parent / "docs" / "brand" / "tokens" / "tokens.css").read_text(encoding="utf-8")
+    assert set(SCHEMA["$defs"]["emailTone"]["enum"]) <= set(tokens["color"]["light"])
+    for style in SCHEMA["$defs"]["emailTextStyle"]["enum"]:
+        assert f"--text-{style}-size" in css, style
+
+
+def test_email_block_types():
+    """Saved reusable blocks: text, image, button, product, divider; a template may also reference a saved block."""
+    types = {b["properties"]["type"]["const"] for b in SCHEMA["$defs"]["emailBlock"]["oneOf"]}
+    assert types == {"text", "image", "button", "product", "divider", "saved"}
+
+
+def test_email_tracking_is_off_by_default():
+    tracking = SCHEMA["$defs"]["marketingModule"]["properties"]["channels"]["properties"]["email"]["properties"]["tracking"]
+    assert all(v["default"] is False for v in tracking["properties"].values())
+    assert set(tracking["properties"]) == {"opens", "clicks"}
+
+
+def test_marketing_send_rules_are_stated():
+    """#398 review M3, M4, H2 and Low 10: draft-only records and a human release bound to audience, content and
+    schedule; a contact's STOP stays binding; segment membership is computed by code and untrusted for models."""
+    text = _marketing_doc()
+    for phrase in ("draft-only", "frozen recipient list", "content hash", "voids the approval",
+                   "stays binding", "computed by code", "data_class", "never agent-creatable"):
+        assert phrase in text, phrase
+    rule = next(r for r in SCHEMA["x-validator-rules"] if r.startswith("Marketing ("))
+    assert "contract text until BPL-060" in rule and "BP-MOD-005" in rule
+
+
 def test_subcontracting_receipt_role_grant_is_the_human_floor():
     """#397 line-by-line review item 6, rule (a): Blueprint roles may hold submit and cancel on the Subcontracting
     Receipt; that grant is the human floor and the component posts. Doc, schema rule, example and BPL-060 agree."""
@@ -325,7 +442,7 @@ def test_subcontracting_receipt_role_grant_is_the_human_floor():
     assert {"submit", "cancel"} <= set(grant["actions"])
     plan = (C.parent / "docs" / "PLAN.md").read_text(encoding="utf-8")
     row = next(l for l in plan.splitlines() if l.startswith("| BPL-060 |"))
-    assert "CRM, projects and manufacturing modules" in row and "`subcontracting_receipt`" in row
+    assert "CRM, projects, manufacturing and marketing modules" in row and "`subcontracting_receipt`" in row
 
 
 def test_subcontracting_receipt_role_grant_is_not_the_whole_posting_policy():

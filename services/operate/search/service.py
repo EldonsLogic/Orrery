@@ -5,24 +5,28 @@ the reference). The service decides what may be searched and checks what comes b
 What a caller may search, per source:
 - an entity: only when the caller holds a role in its generated `<entity>.list` tool (search is a filtered list),
   the entity is not a payroll or identity document (OPR-026 `entity_class`), and every scope of the caller's roles
-  on that tool has a shape we know; the searched fields are the list tool's filter fields that are strings, not
+  on that tool has a shape we know and all of them are the same scope (the caller's roles on a tool must share one
+  scope; differing scopes leave the entity out, RM-015, since their union would fail open); the searched fields are the list tool's filter fields that are strings, not
   hidden from any of the caller's roles (the generated `field_access`, as OPR-026 reads it) and not salary, identity,
-  bank or access (credential) fields. Rows come back only inside the caller's scopes (`scopes_by_role`), which the
-  backend applies. A list tool the caller holds a role in whose hidden-field metadata is unreadable refuses the whole
+  bank or access (credential) fields. Rows come back only inside the caller's one scope (`scopes_by_role`), which
+  the backend applies. A list tool the caller holds a role in whose hidden-field metadata is unreadable refuses the whole
   search (`definition_invalid`), never a search without it.
 - the inbox: the caller's own pending approvals (`approval.list_mine`, a read tool with `entity` None), keyed on the
   verified user id; only the approval's `summary` is searched, only id, summary and status are returned, and an
   approval that is no longer pending is dropped.
-Every returned row is passed through OPR-026 `filter_result`, then salary, identity, bank and access fields are
-dropped here again (top-level keys, read for the row's entity) and bidi and zero-width controls removed from every
-string shown, nested ones included; it is matched again on the
+Every entity row returned is passed through OPR-026 `filter_result`; an inbox row is not, and keeps instead only the
+fixed allow-list of id, summary and status, each a string. Then salary, identity, bank and access fields are dropped
+here again from every row (top-level keys, read for the row's entity) and bidi and zero-width controls removed from
+every string shown, nested ones included; each row is matched again on the
 permitted fields only, so a backend that matched a hidden column gives nothing away. Results carry no totals; a backend
 that answers more than the limit fails the search; the limit is applied again after the check; ranking reads
-permitted fields only. Tenant, user and roles come from the verified principal only. Any backend failure, a row for
+permitted fields only. Tenant, user and roles come from the verified principal only; the service is built for one
+tenant and refuses a principal of any other (`caller_invalid`). Any backend failure, a row for
 another tenant or an approval for another user fails the whole search closed. An entity
 row's scope is the backend's job (the service cannot see where a row sits); the conformance suite tests it. The audit event holds no query text."""
 from __future__ import annotations
 
+import copy
 from dataclasses import dataclass, field
 from itertools import islice
 
@@ -130,10 +134,20 @@ def _is_string(schema) -> bool:
 
 
 class SearchService:
-    def __init__(self, tool_defs, backend, audit=None, sources=None):
-        """`tool_defs`: the tenant's generated Tool API definitions. `sources`: optional mapping of a group name
-        (for example `crm`, `records`) to entity ids, for the caller's `sources` filter; `inbox` is always its own."""
-        self.defs = {d["name"]: d for d in (tool_defs or ()) if isinstance(d, dict) and isinstance(d.get("name"), str)}
+    def __init__(self, tenant_id, tool_defs, backend, audit=None, sources=None):
+        """`tenant_id`: the one tenant this service serves (ValueError if not a non-empty string); a principal of any
+        other tenant is refused. `tool_defs`: that tenant's generated Tool API definitions for one applied Blueprint
+        revision, copied and frozen here (two with the same name: `definition_invalid`). Built for one tenant and one
+        applied Blueprint revision: the caller rebuilds it on every apply and never shares it across tenants.
+        `sources`: optional mapping of a group name (for example `crm`, `records`) to entity ids, for the caller's
+        `sources` filter; `inbox` is always its own."""
+        if not isinstance(tenant_id, str) or not tenant_id:
+            raise ValueError("tenant_id must be a non-empty string")
+        named = [d for d in (tool_defs or ()) if isinstance(d, dict) and isinstance(d.get("name"), str)]
+        self.tenant_id = tenant_id
+        self.defs = {d["name"]: copy.deepcopy(d) for d in named}
+        if len(self.defs) != len(named):
+            raise SearchError("definition_invalid")  # two definitions with one name: which one rules is a guess
         self.backend, self.audit = backend, audit
         self.groups = {k: tuple(v) for k, v in (sources or {}).items() if isinstance(k, str) and k != INBOX}
 
@@ -154,14 +168,14 @@ class SearchService:
         by_role = (tool.get("requires") or {}).get("scopes_by_role")
         if not isinstance(by_role, dict):
             return None
-        scopes = [_scope(by_role.get(r)) for r in roles]
-        if any(s is None for s in scopes):
-            return None  # a scope we cannot read: the entity is left out, never searched unbounded
+        scopes = {_scope(by_role.get(r)) for r in roles}
+        if None in scopes or len(scopes) != 1:
+            return None  # a scope we cannot read, or differing scopes (RM-015: a union fails open): left out
         fields = tuple(sorted(f for f in _filter_fields(tool) if f in props and _is_string(props[f])
                               and f not in hidden and field_class(f, props[f]) not in PP.EXCLUDED_BY_DEFAULT))
         if not fields:
             return None
-        return _Plan(eid, tool, fields, tuple(sorted(set(scopes), key=lambda s: (s.type, s.values))))
+        return _Plan(eid, tool, fields, tuple(scopes))
 
     def _inbox_plan(self, role_ids: tuple) -> _Plan | None:
         tool = self.defs.get(INBOX_TOOL)
@@ -236,6 +250,8 @@ class SearchService:
         if not (isinstance(tenant_id, str) and tenant_id and isinstance(user_id, str) and user_id
                 and isinstance(role_ids, tuple) and role_ids and all(isinstance(r, str) and r for r in role_ids)):
             raise SearchError("caller_invalid")
+        if tenant_id != self.tenant_id:
+            raise SearchError("caller_invalid")  # a service holds one tenant's rules; never applied to another's
         terms = N.terms(query)
         if not terms or not isinstance(limit, int) or isinstance(limit, bool) or not 1 <= limit <= MAX_LIMIT:
             raise SearchError("query_invalid")

@@ -6,13 +6,21 @@ for `query.user_id`, each with `recipient` set to that user; for an entity, only
 `query.scopes` (company: all; branch, warehouse, department: the row's location of that type is in `values`;
 own_records: the row's owner is the user; assigned_records: the user is an assignee; an empty user id matches no own
 or assigned row); a row matches when every term (one of its alternatives) is a prefix of a word (or of a word without
-a leading ال) of the normalised columns of `query.fields` only; at most `query.limit` rows, ordered by id. Nothing
+a leading ال, or any other form `normalise.words` yields) of the normalised columns of `query.fields` only; at most
+`query.limit` rows, ordered by the number of terms that equal a whole word of those columns (descending), then by id,
+and cut to the limit only after that order. Nothing
 sensitive is indexed: a salary, identity, bank or access (credential) field (OPR-026 `field_class`, HR-only words
 included) gets no normalised column, and a payroll or identity document (`entity_class`) is refused at write time, so
-no query can match them, whatever fields it names. A database adapter stores the same normalised columns with
-`NORMALISER_VERSION` and uses parameterised queries only; with the engine's MariaDB the likely form is a FULLTEXT
-index on the normalised columns in boolean mode, one group per term with its alternatives (`+(term* bare*)`), minding
-its minimum token size (UNVERIFIED until the adapter is built). No adapter ships in this row: Operate has no database connection yet."""
+no query can match them, whatever fields it names. `delete(tenant_id, source, id)` removes a row; a re-put by id
+replaces it. Scope facts, inbox recipient/status and returned values must be current at query time: read live in the
+same query, or index written in the record's transaction; an index that can lag re-checks every hit and returns nothing
+it cannot re-check. A database adapter stores the same normalised columns with `NORMALISER_VERSION` and uses
+parameterised queries only; the stored side must also index every form `normalise.words` yields for each word (the
+word without a leading ال, or without a leading وال، بال، كال، فال or لل), for example as a second column of those
+forms, because the query side does not strip them. With the engine's MariaDB the likely form is a FULLTEXT index on
+those columns in boolean mode, one group per term with its alternatives (`+(term* bare*)`), minding its minimum token
+size and Arabic tokenising (UNVERIFIED until the adapter is built). No adapter ships in this row: Operate has no
+database connection yet."""
 from __future__ import annotations
 
 from dataclasses import dataclass, field
@@ -46,6 +54,10 @@ class InMemoryBackend:
         meta = Meta(owner=recipient) if source == INBOX else (meta or Meta())
         self._rows.setdefault((tenant_id, source), {})[row["id"]] = (dict(row), meta, cols, N.NORMALISER_VERSION)
 
+    def delete(self, tenant_id: str, source: str, rid: str):
+        """Remove a row (a deleted record, or an approval no longer waiting); a row that is not there is no error."""
+        self._rows.get((tenant_id, source), {}).pop(rid, None)
+
     def _in_scope(self, meta: Meta, q) -> bool:
         if q.source == INBOX:
             return bool(q.user_id) and meta.owner == q.user_id
@@ -58,13 +70,12 @@ class InMemoryBackend:
 
     def find(self, q):
         out = []
-        for rid in sorted(self._rows.get((q.tenant_id, q.source), {})):
-            row, meta, cols, ver = self._rows[(q.tenant_id, q.source)][rid]
+        for rid, (row, meta, cols, ver) in self._rows.get((q.tenant_id, q.source), {}).items():
             if ver != N.NORMALISER_VERSION or not self._in_scope(meta, q) or \
                     (q.source == INBOX and row.get("status") != "pending"):
                 continue
-            if N.matches(q.terms, " ".join(cols.get(f, "") for f in q.fields)):
-                out.append(Found(q.tenant_id, dict(row), meta.owner if q.source == INBOX else ""))
-            if len(out) >= q.limit:
-                break
-        return out
+            keys = [cols[f] for f in q.fields if f in cols]
+            if N.matches(q.terms, " ".join(keys)):
+                whole = sum(1 for t in q.terms if any(set(t) & N.words(k) for k in keys))
+                out.append((-whole, rid, Found(q.tenant_id, dict(row), meta.owner if q.source == INBOX else "")))
+        return [f for _, _, f in sorted(out, key=lambda x: x[:2])[:q.limit]]

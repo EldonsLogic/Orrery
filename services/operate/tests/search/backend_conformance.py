@@ -1,5 +1,7 @@
-"""Contract tests every search backend must pass (OPR-025). Call `run_all(factory)`, where `factory()` returns a new
-empty backend with the `put(tenant_id, source, row, meta=None, recipient="")` loading method of memory.py."""
+"""Contract tests every search backend must pass (OPR-025). Run each of `CASES` with `factory`, where `factory()`
+returns a new empty backend with the `put(tenant_id, source, row, meta=None, recipient="")` and
+`delete(tenant_id, source, id)` methods of memory.py. The re-put and delete cases prove the port can express a change;
+that a real adapter stays in step with the record is the contract rule in memory.py, not something a test can show."""
 import pytest
 
 from search.memory import Meta
@@ -38,7 +40,10 @@ def arabic_variants_and_prefix(factory):
     b.put("t1", "customer", {"id": "C1", "customer_name": "شركة أَحْمَد للتجارة"})
     for text in ("احمد", "إحمد", "شركه", "الشركة", "اح"):
         assert _ids(b.find(_q(text=text))) == ["C1"], text
-    assert _ids(b.find(_q(text="تجار"))) == []
+    for text in ("تجار", "التجارة"):  # stored side: للتجارة also counts without its prefixed article
+        assert _ids(b.find(_q(text=text))) == ["C1"], text
+    for text in ("جارة", "ركة", "حمد"):
+        assert _ids(b.find(_q(text=text))) == [], text  # prefix of a word, not any substring
 
 
 def scopes(factory):
@@ -93,5 +98,59 @@ def article_terms_keep_the_original(factory):
         assert _ids(b.find(_q(text=text))) == ["C1"], text
 
 
+def reassigned_rows_move_scope(factory):
+    b = factory()
+    b.put("t1", "customer", {"id": "C1", "customer_name": "احمد"}, Meta(owner="u1", locations={"branch": "jeddah"}))
+    b.put("t1", "customer", {"id": "C1", "customer_name": "احمد"}, Meta(owner="u2", assignees=("u3",),
+                                                                        locations={"branch": "riyadh"}))
+    for old in (Scope("own_records"), Scope("branch", ("jeddah",))):
+        assert _ids(b.find(_q(scopes=(old,)))) == [], old  # the old scope finds nothing
+    assert _ids(b.find(_q(scopes=(Scope("own_records"),), user="u2"))) == ["C1"]
+    assert _ids(b.find(_q(scopes=(Scope("assigned_records"),), user="u3"))) == ["C1"]
+    assert _ids(b.find(_q(scopes=(Scope("branch", ("riyadh",)),)))) == ["C1"]
+    b.put("t1", "customer", {"id": "C1", "customer_name": "Noor"}, Meta(owner="u2"))
+    assert _ids(b.find(_q(scopes=(Scope("own_records"),), user="u2"))) == []  # returned values are the current ones
+    assert [f.row["customer_name"] for f in b.find(_q(scopes=(Scope("own_records"),), user="u2", text="noor"))] == \
+        ["Noor"]
+
+
+def deleted_rows_are_never_found(factory):
+    b = factory()
+    b.put("t1", "customer", {"id": "C1", "customer_name": "احمد"})
+    b.put("t1", "customer", {"id": "C2", "customer_name": "احمد"})
+    b.put("t1", INBOX, {"id": "A1", "summary": "احمد", "status": "pending"}, recipient="u1")
+    b.delete("t1", "customer", "C1")
+    b.delete("t1", INBOX, "A1")
+    b.delete("t1", "customer", "missing")  # deleting what is not there is no error
+    assert _ids(b.find(_q())) == ["C2"]
+    assert _ids(b.find(_q(source=INBOX, fields=("summary",), scopes=()))) == []
+
+
+def reput_approvals_follow_recipient_and_status(factory):
+    b = factory()
+    b.put("t1", INBOX, {"id": "A1", "summary": "احمد", "status": "pending"}, recipient="u1")
+    b.put("t1", INBOX, {"id": "A1", "summary": "احمد", "status": "pending"}, recipient="u2")  # re-routed
+    inbox = dict(source=INBOX, fields=("summary",), scopes=())
+    assert _ids(b.find(_q(**inbox))) == [] and _ids(b.find(_q(**inbox, user="u2"))) == ["A1"]
+    b.put("t1", INBOX, {"id": "A1", "summary": "احمد", "status": "approved"}, recipient="u2")  # decided
+    assert _ids(b.find(_q(**inbox, user="u2"))) == []
+
+
+def whole_word_matches_come_before_prefix_only_ones(factory):
+    b = factory()
+    for i in range(25):
+        b.put("t1", "customer", {"id": f"C{i:02}", "customer_name": "سارتون"})
+    b.put("t1", "customer", {"id": "Z1", "customer_name": "سار"})
+    b.put("t1", "customer", {"id": "Z2", "customer_name": "سارتون", "note": "سار"})  # whole word in an unqueried field
+    found = _ids(b.find(_q(text="سار", limit=20)))
+    assert found[0] == "Z1" and found[1:] == [f"C{i:02}" for i in range(19)]  # then id order
+    b.put("t1", "customer", {"id": "X8", "customer_name": "سارتون نورا"})   # no whole-word term
+    b.put("t1", "customer", {"id": "X9", "customer_name": "سارتون نور"})    # one
+    b.put("t1", "customer", {"id": "Y1", "customer_name": "سار نور"})       # two
+    assert _ids(b.find(_q(text="سار نور", limit=3))) == ["Y1", "X9", "X8"]  # more whole-word terms first
+
+
 CASES = (tenant_and_source_isolation, only_query_fields_match, arabic_variants_and_prefix, scopes,
-         inbox_is_keyed_on_user, limit, sensitive_fields_and_documents_are_never_indexed, article_terms_keep_the_original)
+         inbox_is_keyed_on_user, limit, sensitive_fields_and_documents_are_never_indexed, article_terms_keep_the_original,
+         reassigned_rows_move_scope, deleted_rows_are_never_found, reput_approvals_follow_recipient_and_status,
+         whole_word_matches_come_before_prefix_only_ones)

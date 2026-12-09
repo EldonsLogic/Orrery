@@ -71,7 +71,7 @@ class Recording:
 
 
 def _svc(backend=None, defs=(EMPLOYEE_LIST, SLIP_LIST, INBOX_DEF), audit=None, **kw):
-    return SearchService(list(defs), backend or _backend(), audit=audit, **kw)
+    return SearchService("t1", list(defs), backend or _backend(), audit=audit, **kw)
 
 
 def test_arabic_variants_find_the_record():
@@ -101,9 +101,28 @@ def test_a_backend_matching_hidden_or_excluded_columns_gives_nothing(query):
 
 
 def test_hidden_from_any_caller_role_is_not_searched():
+    d = copy.deepcopy(EMPLOYEE_LIST)
+    d["requires"]["scopes_by_role"]["manager"] = {"type": "company"}  # one shared scope, so the entity stays in
     rec = Recording(_backend(), lie=True)
-    assert _svc(rec).search(P(role_ids=("hr", "manager")), "sales") == []  # department hidden from manager
+    assert _svc(rec, defs=(d,)).search(P(role_ids=("hr", "manager")), "sales") == []  # department hidden from manager
+    assert rec.queries[0].fields == ("employee_name",)
     assert [h.id for h in _svc().search(P(), "sales")] == ["EMP-7"]
+
+
+def test_roles_with_differing_scopes_on_one_tool_leave_the_entity_out():
+    rec = Recording(_backend(), lie=True)  # RM-015: a union of differing scopes would fail open
+    assert [h.source for h in _svc(rec).search(P(role_ids=("hr", "rep")), "omar")] == []
+    assert {q.source for q in rec.queries} == {INBOX}  # employee was never queried
+    d = copy.deepcopy(EMPLOYEE_LIST)
+    d["requires"]["scopes_by_role"]["hr"] = {"type": "own_records"}
+    rec = Recording(_backend())
+    assert [h.id for h in _svc(rec, defs=(d,)).search(P(role_ids=("hr", "rep")), "omar")] == ["EMP-8"]
+    assert rec.queries[0].scopes == (Scope("own_records"),)  # identical scopes: searched, once
+    d["requires"]["scopes_by_role"].update(hr={"type": "department", "values": ["sales", "ops"]},
+                                           rep={"type": "department", "values": ["ops", "sales", "ops"]})
+    assert [h.id for h in _svc(defs=(d,)).search(P(role_ids=("hr", "rep")), "omar")] == ["EMP-8"]  # same values set
+    d["requires"]["scopes_by_role"]["rep"] = {"type": "department", "values": ["ops"]}
+    assert _svc(defs=(d,)).search(P(role_ids=("hr", "rep")), "omar") == []  # branch-A plus branch-B: left out
 
 
 def test_payroll_and_identity_documents_are_never_queried():
@@ -271,7 +290,7 @@ def test_generated_tool_definitions_from_the_blueprint():
     b.put("t1", "customer", {"id": "C1", "version": 1, "customer_name": "مؤسسة النور", "city": "جدة",
                              "credit_limit": {"amount": "5", "currency": "SAR"}}, Meta(owner="u1"))
     rec = Recording(b)
-    hits = SearchService(defs, rec).search(P(role_ids=("sales_rep",)), "النور جده")
+    hits = SearchService("t1", defs, rec).search(P(role_ids=("sales_rep",)), "النور جده")
     assert [h.id for h in hits] == ["C1"] and "credit_limit" not in hits[0].fields
     q = next(q for q in rec.queries if q.source == "customer")
     assert q.scopes == (Scope("own_records"),) and "credit_limit" not in q.fields
@@ -283,7 +302,7 @@ def test_every_role_of_the_blueprint_fixture_can_search():
     roles = sorted({r["id"] for r in bp["roles"]})
     assert roles
     for role in roles:  # generated definitions are readable: no role is refused as definition_invalid
-        assert isinstance(SearchService(defs, InMemoryBackend()).search(P(role_ids=(role,)), "النور"), list), role
+        assert isinstance(SearchService("t1", defs, InMemoryBackend()).search(P(role_ids=(role,)), "النور"), list), role
 
 
 def test_an_entity_named_inbox_is_not_searched_as_the_inbox():
@@ -351,3 +370,27 @@ def test_a_refusal_for_a_caller_without_a_user_id_is_audited_with_none():
     with pytest.raises(SearchError):
         _svc(audit=events.append).search(P(subject=""), "ساره")
     assert events[0]["user_id"] is None and "ساره" not in str(events)
+
+
+def test_a_principal_of_another_tenant_is_refused_before_the_backend():
+    events, rec = [], Recording(_backend(), lie=True)
+    with pytest.raises(SearchError) as e:
+        _svc(rec, audit=events.append).search(P(tenant_id="t2"), "ساره")
+    assert e.value.reason == "caller_invalid" and rec.queries == []
+    assert events == [{"type": "search.refused", "tenant_id": "t2", "user_id": "u1", "reason": "caller_invalid"}]
+
+
+@pytest.mark.parametrize("tenant", [None, "", 5])
+def test_the_service_is_built_for_one_named_tenant(tenant):
+    with pytest.raises(ValueError):
+        SearchService(tenant, [EMPLOYEE_LIST], InMemoryBackend())
+
+
+def test_duplicate_tool_names_are_refused_and_definitions_are_frozen_at_construction():
+    with pytest.raises(SearchError) as e:
+        SearchService("t1", [EMPLOYEE_LIST, copy.deepcopy(EMPLOYEE_LIST)], InMemoryBackend())
+    assert e.value.reason == "definition_invalid"
+    d = copy.deepcopy(EMPLOYEE_LIST)
+    svc = SearchService("t1", [d], _backend())
+    d["field_access"]["hidden_by_role"]["hr"] = []  # a later change to the caller's dicts is not seen
+    assert "private_note" not in svc.search(P(), "ساره")[0].fields

@@ -260,3 +260,54 @@ Tests: "off" is `live_sec_004_bench_attacks.py` (raw bench, guard off, both dire
   - The SEC-004 `workflow_dispatch` (owed).
 - **Size.** This round: 8 files, +591/−22 before this log. PR against main: 11 files, +2219/−26 before this log.
 - **Models.** Fixer: Claude Opus 5.5 (effort xhigh). Coordinator: Claude Opus 5.5. Advisor: model not stated, 4 calls. The calls were: before the approach; a reconcile when the evidence conflicted; on the ADR-0099 rule conflict; before done.
+
+## 2026-12-09: round 8, the founders' answer to the round-7 rule conflict, and the virtual-field `options` refusal
+- **Decision.** On 2026-12-09 the partner answered all the open decision cards, verbatim: "yes approve and accept it all and continue". That accepts the recommended option of each card:
+  - **D1:** amend ADR-0099 3.1 and 3.2 to allow a short, explicitly listed set of tested load-time replacements. Anything not listed stays forbidden.
+  - **D2:** keep the failed-job registry trim in #575.
+  - **D3:** inside #575, refuse in the guarded apply any change that sets or alters `options` on a virtual field.
+- **D1 (`docs/decisions/ADR-0099-...md`, edited in place because it is Proposed; the Status stays Proposed).**
+  - Added a dated amendment note naming the decision.
+  - 3.1 and 3.2 now point to a new 3.7, which is the exact list:
+    - **A, five import-time replacements:** A1 `filter_current_site_jobs`, A2 `truncate_failed_registry`, A3 `Callback` → `FunctionCallback`, A4 `safe_exec._validate_attribute_read` (a private upstream name), and A5 `jinja2 SandboxedEnvironment.is_safe_attribute` (process-wide, every Jinja sandbox).
+    - **B, six documented hook entries:** the two `override_doctype_class` entries, `override_whitelisted_methods`, `before_request` `refuse_override_bypass`, `before_job`, and the Scheduled Job Type `validate`.
+  - Each item names what it replaces, why, and its tests by name. Every cited test name was checked against the test files.
+  - Also added:
+    - a "not on the list" paragraph;
+    - a known limit: the replacements take effect only after `rq_job_controller` is imported, so a bench console, `bench execute` or a migrate is not shown to be covered (UNVERIFIED);
+    - a 3.4 line requiring a version-bump re-check to prove through behaviour that each replaced name is still read, because a renamed upstream name fails open silently.
+  - Section 4 and the Consequences no longer list the failed-registry cap as the next slice (D2).
+- **D2.** No code change: A2 (`sec_021_rq_sinks.py` `truncate_failed_registry`) is already in the branch.
+- **D3, checked first.** The round-7 commits (`8136b1d7`, `789e7c61`) do not refuse it. Round 7 closed only the job effects, and its log listed the refusal as still open. The only existing check was the create-time `is_virtual == 1` refusal (`guarded_apply/safety_guardrails.py`).
+- **D3, added.**
+  - **Where the check runs.** `guarded_apply/property_setter_engine.py` has a new function, `_refuse_options_on_virtual_field`, called in `execute_property_setter_deployment` before the Link check. That function is the shared path for the adapter RPC (`apply_property_setter_change`), `apply_configuration_change` property intents and the Blueprint `field.set_property` `/options` path (`frappe_backend._apply_property_setter`).
+  - **How it decides.** It refuses by the field's kind, never by the value. It reads `is_virtual` from the adapter, which checks property setters first, and, on a live or simulated runtime, from the effective metadata, which carries the field's own flag and any property setter on it.
+  - **Failure and unknown fields.** A failed read refuses: it is never taken as "not virtual". A field found nowhere keeps today's behaviour, because there is nothing to evaluate.
+  - **Refusal shape.** The existing `ZoneSafetyViolation` / `ZONE_SAFETY_VIOLATION` answer. It never echoes the submitted value and names no engine (ADR-0016).
+  - **New helper.** `safety_guardrails.is_flag_set` reads a flag the way the runtime does: any non-zero value is on, and an unreadable value is on (fail closed). The create check now uses it for its five forbidden flags. Before, `is_virtual=2` passed the `== 1` test. That was not reachable as a virtual field, because `apply_native_custom_field` and `_to_frappe_field_def` never forward `is_virtual`, but it is now refused anyway. Values such as `"yes"` used to raise a `ValueError`; they are now a clean refusal.
+  - `is_virtual` itself was already outside the property-setter allowlist. A test now pins that.
+- **Other Property Setter writers, checked by reading.**
+  - Rollback (`rollback_engine`) restores a captured baseline value or deletes the setter.
+  - Quarantine writes `hidden` and `reqd` only.
+  - Provisioning and `frappe_backend` write `permlevel` only.
+  - Removing an `options` setter from a virtual field restores the upstream value, so it stays allowed.
+- **Tests.**
+  - New offline `CE/tests/test_sec_021_virtual_field_options.py`: 8 tests, 88 subtests, on the in-memory adapter and the simulated engine. They cover:
+    1. create, for any non-zero flag;
+    2. update through a property setter (a field made virtual by an `is_virtual` setter; `is_virtual` itself refused);
+    3. update of an existing virtual field (Data and Link), including the standard Sales Order `last_scanned_warehouse` virtual Link field;
+    4. control: a field that is not virtual (Select and Link) still applies;
+    5. a failed metadata read refuses;
+    6. the Blueprint `_apply_property_setter` path reaches the refusal;
+    7. flag parsing.
+  - **Red:** the round-7 behaviour, with the refusal and the old flag test patched back in, failed all 6 refusal tests (41 failing and 6 erroring subtests), and the not-virtual control (`test_4`) passed. **Green:** 8 passed.
+  - **CI does not run the new module yet.** `tests.yml` names test files one by one, and adding it there is a coordinator action, because `.github/` is outside this item's paths.
+  - **Guard on, edited, not run (needs the bench):** `test_ce_sec_005_live_http.py` `test_11` now asserts in-process that the guarded engine refuses the setter on `last_scanned_warehouse` and writes none. It then writes the setter directly, as before, so the round-7 sink checks still run.
+  - **Full offline `change_engine/tests` with pytest:** 2036 passed, 111 skipped, 1 collection error. The error is in `test_bpl_068_real_bench.py`, which needs a real bench (`frappe.client`), so it does not come from this change.
+  - `scripts/check_repo_hygiene.py`: OK (3225 files checked).
+- **Not fixed or not checked.**
+  - Property setters written before round 8 are not swept.
+  - Direct Custom Field, DocField and Customize Form writes outside the guarded apply stay covered only by the round-7 sinks and the ERP-020 guard.
+  - Not run at the new head: the real bench, the live suite, guard-on CI and the SEC-004 `workflow_dispatch` (all owed).
+  - ADR-0099 3.7 now says #575 meets 3.3 for the part A items only once those runs pass at the round-8 head. It also gives the console, `bench execute` and migrate gap an open owner (founder decision).
+- **Models.** Fixer: Claude Opus 5.5 (effort not set in the brief). Advisor: 2 calls, before the approach and before done. The model is not shown to the fixer; the advisor setting has been Opus since 2026-12-08 (UNVERIFIED in this session).

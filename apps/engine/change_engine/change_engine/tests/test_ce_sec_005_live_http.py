@@ -415,14 +415,17 @@ class TestCeSec005LiveHttp(RealBenchTestCase):
                     self.assertEqual((status, raw), (404, b"Not Found"))
 
     def test_11_property_setter_options_on_a_virtual_field_spare_the_prefix_twins_jobs(self) -> None:
-        """SEC-021 round 7, guard on: the allowlisted adapter accepts `options` on a standard virtual field, and upstream
-        evaluates a virtual field's `options` (with the full exec globals) on every read. A read through the guard must
-        not delete another site's job: neither through the upstream cleanup (needs a System Manager reader) nor through
-        the Redis client of a job (any reader). The adapter's answer is not asserted; on this CI site it refuses with
-        `site_unresolvable`, so the same property setter is also written in-process before the read."""
+        """SEC-021 round 7, guard on: upstream evaluates a virtual field's `options` (with the full exec globals) on
+        every read. A read through the guard must not delete another site's job: neither through the upstream cleanup
+        (needs a System Manager reader) nor through the Redis client of a job (any reader). Round 8 (ADR-0099 D3): the
+        guarded property-setter engine refuses `options` on a virtual field, asserted in-process because the adapter
+        RPC on this CI site refuses earlier with `site_unresolvable` (its answer is not asserted). The same property
+        setter is then written directly, as a pre-round-8 or out-of-band value would be, so the sinks are still tested."""
         from frappe.custom.doctype.property_setter.property_setter import make_property_setter
         from frappe.utils.background_jobs import get_queue, get_redis_conn
         from rq.job import Job, JobStatus
+
+        from change_engine.guarded_apply.property_setter_engine import execute_property_setter_deployment
 
         conn, queue = get_redis_conn(), get_queue("short")
         reader = self._token_user("sec021-reader", "System Manager")
@@ -450,6 +453,16 @@ class TestCeSec005LiveHttp(RealBenchTestCase):
                         METHOD + "apply_property_setter_change", self._admin(), doctype="Sales Order",
                         fieldname="last_scanned_warehouse", property_name="options", value=options(twin),
                     )
+                    refused = execute_property_setter_deployment(
+                        db=endpoints.FrappeDeploymentAdapter(), deployment_id=f"dep_ps_sec021_{self._run_tag}_{label[:3]}",
+                        site_id=self._site, doctype="Sales Order", fieldname="last_scanned_warehouse",
+                        property_name="options", value=options(twin), property_type="Text", user_roles=["System Manager"],
+                    )
+                    self.assertEqual((refused["status"], refused["disposition"]), ("REJECTED", "ZONE_SAFETY_VIOLATION"),
+                                     refused)
+                    self.assertIn("Virtual Field Options Violation", refused["reason"])
+                    self.assertFalse(frappe.db.exists("Property Setter", {**filters, "value": options(twin)}),
+                                     "the refused apply wrote a property setter")
                     make_property_setter("Sales Order", "last_scanned_warehouse", "options", options(twin), "Text")
                     frappe.db.commit()  # the HTTP worker is another process
                     status, raw = self._raw("GET", f"/api/resource/Sales%20Order/{order.name}", auth, True)

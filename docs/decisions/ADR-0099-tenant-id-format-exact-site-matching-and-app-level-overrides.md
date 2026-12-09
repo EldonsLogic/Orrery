@@ -6,6 +6,11 @@ Approved by: pending (security review by a different model, then both founders l
 
 Plan ID: SEC-021. Internal document: it names the engine (ADR-0016). `CE/` means `apps/engine/change_engine/change_engine/`. Repo line numbers are at main `2ae443dc`. Upstream line numbers are at the engine tag `v15.126.0` (our pinned version, `infra/dev/docker/verify_dev_bench.py:22`; the packaged commit is UNVERIFIED, so the tag stands in for it), read through the GitHub API on 2026-12-07. Items marked **(P)** are choices this ADR proposes. Everything else restates code, an open PR, a review or a founder decision.
 
+**Amendment, 2026-12-09 (partner decision; the ADR stays Proposed, for Eldon's line-by-line review).** The partner answered the round-7 rule conflict on PR #575 with "yes approve and accept it all and continue" (2026-12-09), accepting three recommended options:
+- **D1:** sections 3.1 and 3.2 forbade any load-time replacement of engine behaviour, and round 7 of #575 needs five. They are now allowed only as the exact list in 3.7, each with its reason and its tests. Anything not on that list stays forbidden.
+- **D2:** the failed-job registry trim stays in #575 (3.7 item A2), so section 4 no longer lists it as the next slice.
+- **D3:** the guarded apply refuses `options` on a virtual field (fixed in #575, round 8). It replaces no engine behaviour, so it is not on the 3.7 list.
+
 ## Context
 - **Founder decision (partner, 2026-12-07), verbatim:** "3. Yes widen paths, strict pattern, refuse uppercase, no contract change (ask Eldon for his next contract version), ERP-039 after #575 merges. 4. One short ADR covering tenant id format, exact site matching and app-level overrides; own PR; #575 merges after it; RQ Worker and failed-registry fixes as the next SEC-021 slice."
 - **RULES 42** needs an ADR for any tenancy change.
@@ -54,10 +59,10 @@ This ADR adds no mechanism.
 2.4 Canonical hostname validation (PLT-003) and gateway route blocking (PLT-024) stay as **defence in depth only**. A site-naming rule that avoids prefix collisions does not replace 2.1, because custom domains (`acme.sa`) recreate the prefix twin.
 
 ### 3. App-level overrides of engine behaviour
-3.1 SEC-021 fixes upstream engine defects through the engine's own extension hooks in our app (`override_doctype_class`, `override_whitelisted_methods` in `CE/hooks.py`). Upstream code is not patched, forked or monkey-patched. PR #575 at `4b2f72d9` does this for RQ Job: `SiteScopedRQJob` overrides `get_matching_job_ids`, `get_list` (which rechecks every fetched id) and `get_count`, and a replacement `remove_failed_jobs` keeps the System Manager check and deletes only this site's exact ids. Two of its round-1 review findings are open at `4b2f72d9` (3.3).
+3.1 SEC-021 fixes upstream engine defects through the engine's own extension hooks in our app (`override_doctype_class`, `override_whitelisted_methods` in `CE/hooks.py`). Upstream code is not patched or forked. It is not replaced at load time either, except for the replacements listed in 3.7 (amendment of 2026-12-09). PR #575 at `4b2f72d9` does this for RQ Job: `SiteScopedRQJob` overrides `get_matching_job_ids`, `get_list` (which rechecks every fetched id) and `get_count`, and a replacement `remove_failed_jobs` keeps the System Manager check and deletes only this site's exact ids. Two of its round-1 review findings are open at `4b2f72d9` (3.3).
 3.2 **(P)** An override is allowed only when **all** of these hold:
 - it fixes a confirmed tenant-isolation or security defect in the pinned engine version;
-- it uses a documented hook point, not an import-time replacement;
+- it uses a documented hook point, not an import-time replacement. The only exceptions are the replacements listed in 3.7 (amendment of 2026-12-09). Each of them still meets every other condition here;
 - it covers every dispatch path that reaches the protected operation, so the upstream code is not reachable another way. For example, the RPC dispatcher applies `override_whitelisted_methods` (upstream `frappe/handler.py:67`), but the upload callbacks call a whitelisted method by name without it (`handler.py:163`, `:247`);
 - it only narrows what the caller can see or do, never widens it, and keeps upstream permission checks;
 - it does not reveal whether a foreign object exists. An id outside the site is refused before lookup, with the same visible response as a missing id. Same-site access and upstream authorisation stay as they are;
@@ -74,7 +79,7 @@ This ADR adds no mechanism.
 - the SEC-004 live three-site suite (`.github/workflows/sec-004-live-isolation.yml`). It runs only on schedule or `workflow_dispatch`, so each override PR needs a dispatch on its own head.
 
 Each override change is a tenancy change. This ADR is the ADR of record for an override that meets 3.2; RULES 42 still requires a security review of each override PR by a different model or founder, and Tier 3 review applies. For #575, run 47772079215 (`workflow_dispatch`, head `4b2f72d9`) passed. It does not cover two findings that #575's round-1 review left open at `4b2f72d9`, both from a static trace, not reproduced. On the raw bench, the upload callbacks reach the upstream cleanup. The by-id loader tells a foreign id from a missing one. #575 meets this section only once both are closed.
-3.4 **(P)** Each override is checked again on every engine version bump, inside the upgrade procedure (`docs/architecture/engine-version-policy.md` section 5, step 5). An override is removed only when the 3.3 behavioural tests pass with the override absent, on the exact candidate image digest. An upstream tag or release note is not proof, because the packaged commit is UNVERIFIED (`engine-version-policy.md:16`). The tests stay after removal. A rollback to an image that still has the defect turns the override back on before that image serves a tenant.
+3.4 **(P)** Each override is checked again on every engine version bump, inside the upgrade procedure (`docs/architecture/engine-version-policy.md` section 5, step 5). An override is removed only when the 3.3 behavioural tests pass with the override absent, on the exact candidate image digest. An upstream tag or release note is not proof, because the packaged commit is UNVERIFIED (`engine-version-policy.md:16`). For a 3.7 import-time replacement, assigning to an upstream name that was renamed or no longer read fails open without an error. So the re-check must show, through the behavioural tests listed for that item, that the engine still reads the replaced name; finding that the assignment ran is not enough. The tests stay after removal. A rollback to an image that still has the defect turns the override back on before that image serves a tenant.
 3.5 **(P)** Each confirmed upstream defect is reported upstream through the upstream project's security channel, because it is a cross-tenant leak. **Status: not filed as of #575 head `4b2f72d9`.** Filing it is an action for the founders (an external action), not a precondition for #575.
 3.6 **(P)** An override protects only sites that have our app installed, and the leak is on the reading site's side: a site without our app runs the upstream filter. Every site that shares a bench's queues with a tenant site must have it, with the same fail-closed check; this covers ERP-003 tenant sites and any default, test or admin site on that bench. A site without it is not served from a tenant bench and is out of policy. From creation until a fail-closed check passes, a site is admitted neither to routing nor to the shared bench queues (no scheduled or enqueued job runs for it). The check confirms the app is installed and its hooks are in effect: the overrides required for the image digest the site runs (after a 3.4 retirement that set no longer has the retired one; after a rollback it has it again) and, always, the ERP-020 guard (`CE/hooks.py:53`) resolve to our code. It also refuses a site name containing `:` (2.3). A missing app or a hook not in effect keeps both routing and the queues closed. The check runs again after any change to a site's installed apps (for that site) or to the bench's app set (for every site on that bench), and before a site is re-admitted after a restore or an upgrade. A site that fails the re-check is closed as above until it passes. Regression tests cover a missing app and a hook not in effect. Owners:
 - initial admission: PLAN PLT-003 ("Tenant provisioning service"). The fit is by scope: in ADR-0040 (Proposed), step 6 (`verify_site`) checks only the installed app list today, and step 10 (`register_route`) gates routing only. Adding the effective-hooks check, holding the queues closed until it passes and gating step 10 on it needs an ADR-0040 amendment;
@@ -84,9 +89,73 @@ Each override change is a tenancy change. This ADR is the ADR of record for an o
 
 Until PLT-003 adds the check, the dev provisioner accepts any `--apps` list (`scripts/provision_tenant_site.py:627`) and checks only the requested apps (`:556-560`). A site it makes without our app is out of policy on a tenant bench.
 
+3.7 **The allowed list (amendment of 2026-12-09, partner decision D1).** These are the only replacements of engine behaviour SEC-021 makes. The list matches, one to one, what `CE/sec_021_rq_sinks.py` and the SEC-021 entries of `CE/hooks.py` install in PR #575 at round 8. Each item is subject to 3.2 (for part A, every condition except the hook-point one), 3.3 and 3.4, and is a tenancy change under RULES 42. The tests named below are the ones that exist today. #575 meets 3.3 for the part A items only once the raw-bench tests (both ways), the guard-on test and a SEC-004 live run all pass at its round-8 head. None of them has run at that head yet. A replacement not on this list is forbidden: adding, widening or moving one needs a further amendment with its own tests. Test names refer to these files:
+- **offline:** `CE/tests/test_sec_004_live_helpers.py`;
+- **real bench:** class `TestSec021RqJobSiteScope` in `CE/tests/test_ce_sec_005_real_bench.py`;
+- **live suite:** `CE/tests/live_sec_004_bench_attacks.py`;
+- **guard on:** `CE/tests/test_ce_sec_005_live_http.py`.
+
+**A. Import-time replacements, the exceptions to 3.2's hook-point condition.**
+
+`CE/sec_021_rq_sinks.py` `install()` sets them in every process that imports `CE/rq_job_controller.py`. That import happens through the `before_request` and `before_job` hooks (B4, B5) and the `override_doctype_class` load (B1, B2). They exist because no documented hook reaches these sinks, and in round 7 every route to the upstream cleanup still ended in the same upstream code.
+
+- **A1. `frappe.core.doctype.rq_job.rq_job.filter_current_site_jobs`** is rebound to the exact `<site>::` predicate (`site_job_ids`, 2.2).
+  - **Why:** the upstream cleanup, its two re-exports in upstream test modules, and the upstream list all read this module global. Rebinding it scopes them under any name and from any route (RPC alias, upload callback, job, template, virtual field, Scheduled Job Type).
+  - **Tests:**
+    - offline `SinkTests.test_controller_import_installs_the_sinks` and `test_sinks_use_the_exact_predicate_and_refuse_by_type`;
+    - real bench `test_upstream_cleanup_and_list_code_scope_exact_ids_by_every_name` and `test_virtual_field_options_cannot_run_a_cleanup_alias`;
+    - live `test_virtual_field_options_spare_the_prefix_twins_failed_job`, both ways.
+- **A2. `frappe.utils.background_jobs.truncate_failed_registry`**, the default failure callback of every job, is rebound so a failing job trims only its own site's failed-job registry.
+  - **Why:** upstream trims every site's registry to one bench-wide limit, so one tenant's failures evict another tenant's failed jobs. RQ resolves the callback by dotted name when the job fails, so jobs already queued use the new version. Kept in #575 by decision D2.
+  - **Tests:** real bench `test_failure_callback_trims_only_the_failing_jobs_site`.
+- **A3. `frappe.utils.background_jobs.Callback`** is rebound to `FunctionCallback`, which refuses a callback given as a dotted name.
+  - **Why:** a sandbox can pass `on_success` or `on_failure` by name through `frappe.enqueue`. The worker then imports that function and calls it with the raw Redis client. Upstream itself passes only functions.
+  - **Tests:** real bench `test_job_callbacks_named_by_a_string_are_refused`.
+- **A4. `frappe.utils.safe_exec._validate_attribute_read`** (a private upstream name) is wrapped to refuse every attribute read on an RQ `Job`, `Queue`, `BaseRegistry` or `Worker`, or on a `Redis` client. The refusal is by type.
+  - **Why:** in RestrictedPython (`safe_eval` and `safe_exec`), `frappe.enqueue(...)` and `doc.queue_action(..., enqueue_after_commit=False)` return a job whose `connection` reaches every site's jobs.
+  - **Tests:**
+    - real bench `test_virtual_field_options_cannot_reach_the_redis_queue_client` and `test_notification_condition_cannot_reach_the_redis_queue_client`;
+    - the live test under A1.
+- **A5. `jinja2.sandbox.SandboxedEnvironment.is_safe_attribute`** is wrapped to refuse the same types.
+  - **Scope:** this patches a third-party library class for the whole process, so it covers every Jinja sandbox in that process, not only the engine's.
+  - **Why:** a template given a live document can reach a job the same way as in A4.
+  - **Tests:** real bench `test_template_given_a_live_document_cannot_reach_the_redis_queue_client`.
+
+**B. Documented hook points** (`CE/hooks.py`, code in `CE/rq_job_controller.py`). These meet 3.2 as written and are listed so that the list is complete.
+- **B1. `override_doctype_class` "RQ Job" → `SiteScopedRQJob`.** It replaces `load_from_db` (a foreign id is refused before Redis is read, with the same answer as a missing id), `get_matching_job_ids`, `get_list` (which rechecks every fetched id) and `get_count`.
+  - **Tests:**
+    - offline `RqJobSiteScopeTests`;
+    - real bench `test_hooks_select_the_site_scoped_controller_and_cleanup`, `test_list_and_count_show_only_exact_site_ids_both_ways` and `test_single_read_is_exact`;
+    - live `test_prefix_twin_list_and_count_on_every_route_both_ways` and the by-id route tables.
+- **B2. `override_doctype_class` "Scheduled Job Type" → `HookOnlyScheduledJobType`.** It replaces `execute`, which now runs only a method registered in `scheduler_events` or a Server Script row.
+  - **Tests:**
+    - offline `SinkTests.test_scheduled_job_type_runs_only_hook_methods`;
+    - real bench `test_scheduled_job_type_runs_only_hook_methods` and `test_forced_run_of_a_saved_upstream_row_spares_the_twins`.
+- **B3. `override_whitelisted_methods`**, upstream `remove_failed_jobs` → our `remove_failed_jobs`. It keeps the System Manager check and deletes only this site's exact ids.
+  - **Tests:** real bench `test_failed_job_cleanup_deletes_only_this_sites_jobs` and `test_hooks_select_the_site_scoped_controller_and_cleanup`.
+- **B4. `before_request` `refuse_override_bypass`.** It refuses, with the route guard's plain 404, a request that would reach an overridden upstream function without its override (upload callbacks and re-exported aliases).
+  - **Tests:**
+    - offline `OverrideBypassTests` and `RqJobSiteScopeTests.test_bypass_refusal_is_the_plain_guard_response`;
+    - real bench `test_override_bypass_refused_in_process` and `test_bypass_refusal_logs_each_value_cut_to_200_characters`.
+- **B5. `before_job` `refuse_override_bypass_job`.** It refuses a job whose method, or whose `job_type` or `function` keyword argument, names an overridden upstream function.
+  - **Tests:** offline `JobOverrideBypassTests`; real bench `test_jobs_naming_the_upstream_cleanup_are_refused_before_they_run`.
+- **B6. `doc_events` "Scheduled Job Type" `validate` → `refuse_overridden_scheduled_job`.** It refuses to save a row whose method names an overridden upstream function.
+  - **Tests:** offline `JobAndScheduledJobHookTests`; real bench `test_scheduled_job_type_naming_the_upstream_cleanup_is_refused_on_save`.
+
+**Not on the list.** The other `CE/hooks.py` entries replace no engine behaviour:
+- the ERP-020 route guard;
+- the runtime-policy, Hijri and record-event `doc_events`;
+- `scheduler_events`;
+- the `jinja` print method;
+- the install hooks.
+
+The bench setting `disable_render_safe_exec: 0` (`infra/dev/docker/entrypoint.sh`) is configuration, not a replacement.
+
+**Known limit.** The A items are in effect only in a process that has imported `CE/rq_job_controller.py`. A process that evaluates a sandbox before any request or job hook has run, for example a bench console, `bench execute` or a migrate, is not shown to be covered (UNVERIFIED). Such a process runs only on an operator's command, not from a tenant request or job. Eldon's round-6 H1 requirement covers web and worker processes. So this is a gap against 3.2's "every dispatch path" condition, not a route a tenant was shown to reach. Closing it, or accepting it in writing: **owner: open (founder decision)**.
+
 ### 4. Next SEC-021 slice (not in this ADR's PR, not in #575)
 - **RQ Worker doctype.** Upstream `frappe/core/doctype/rq_worker/rq_worker.py:90` checks `current_job.startswith(frappe.local.site)` with no `::`, so a site's worker list shows a prefix twin's current job id. Workers are shared by the bench and no tenant owns them. Every tenant's System Manager sees bench-wide worker data on three paths. By id (`load_from_db`, `rq_worker.py:39-46`) and list (`get_list`, `:49-62`, only workers with a PID) return per-worker details (`serialize_worker`, `:83`): name, queues, state, PID, heartbeat, job counts and working time. Count (`get_count`, `:65-66`) returns the bench-wide number of workers. The slice covers all three, testing the per-worker fields on by id and list and the aggregate on count. An exact `<site>::` prefix can scope only a worker's current job; the shared worker data is withheld from tenants, not scoped. It follows 3.2 and 3.3. The ERP-020 route guard blocks the route today and stays required.
-- **Failed-job registry cap.** Upstream `frappe/utils/background_jobs.py:616` `truncate_failed_registry` trims each queue's failed registry bench-wide, so one tenant's failures can evict another tenant's failed jobs. This is an availability and forensics issue, not a prefix bug.
+- **Failed-job registry cap.** Upstream `frappe/utils/background_jobs.py:616` `truncate_failed_registry` trims each queue's failed registry bench-wide, so one tenant's failures can evict another tenant's failed jobs. This is an availability and forensics issue, not a prefix bug. **Amended 2026-12-09 (D2):** fixed in #575 instead (3.7 item A2), so it is no longer part of this slice.
 - Still open under SEC-021 after #575: PLT-024 gateway blocking, PLT-003 hostname validation, and the combined three-site live run with the ERP-020 guard on.
 
 ## Alternatives rejected
@@ -105,7 +174,8 @@ Until PLT-003 adds the check, the dev provisioner accepts any `--apps` list (`sc
 - A site that shares a bench's queues with a tenant site is admitted to routing and the shared queues only with the app and the hooks required for its digest in effect, and is re-checked after any change to its installed apps or the bench's app set (3.6; PLT-003 at creation, DAT-004 after a restore).
 - No site name on a bench contains `:` (2.3).
 - Open for founder decision: owners for binding enforcement on the queue paths, for the tenant-serving condition before the binding is active and for refusing `:` in `site_map` and custom-domain mapping (2.3); for re-admission after an upgrade, for the check on non-tenant sites and for the re-check after app changes (3.6); and for the audit store follow-up row (1.5).
-- #575's open items stay under SEC-021: R-032 text update, RQ Worker, failed-registry cap, PLT-024, PLT-003, and the guard-on three-site run. Its two round-1 findings are its own to close (3.3).
+- #575's open items stay under SEC-021: R-032 text update, RQ Worker, PLT-024, PLT-003, and the guard-on three-site run. The failed-registry cap moved into #575 (D2, 2026-12-09).
+- Five import-time replacements (3.7 part A) are allowed by name. Each engine version bump must show they still take effect (3.4). Its two round-1 findings are its own to close (3.3).
 - **Ordering (founder decision):** this ADR goes in its own PR, "#575 merges after it", and ERP-039 follows #575.
 
 ## Links

@@ -25,6 +25,7 @@ from .safety_guardrails import (
     PROHIBITED_CODE_PROPERTIES,
     PROHIBITED_EXPRESSION_PATTERNS,
     TIER_1_GOVERNANCE_ROLES,
+    is_flag_set,
     is_restricted_link_doctype,
     validate_mutation_safety,
     ZoneSafetyViolation,
@@ -101,6 +102,38 @@ def _resolve_fieldtype(db: Any, doctype: str, fieldname: Optional[str]) -> Optio
     return None
 
 
+def _refuse_options_on_virtual_field(db: Any, doctype: str, fieldname: Optional[str]) -> None:
+    """SEC-021 round 8 (ADR-0099 D3): refuse `options` on a virtual field, by the field's kind, never by the value.
+
+    The runtime evaluates a virtual field's `options` as code, with the full script globals, every time a record
+    is read, so a stored value could write data, send mail or call out. The field is read from the adapter
+    (property setters first) and, for a live runtime, from the effective metadata, which carries the field's
+    own flag and any property setter on it. A failed read refuses: it is never taken as "not virtual". A field
+    found in neither keeps today's behaviour (there is nothing to evaluate). Refusals never echo the value.
+    """
+    target = f"{doctype}.{fieldname}"
+    try:
+        flags = []
+        getter = getattr(db, "get_effective_field_property", None)
+        if callable(getter):
+            flags.append(getter(doctype, fieldname, "is_virtual"))
+        runtime = frappe if db is None else (None if getattr(db, "in_memory", False) else getattr(db, "_frappe", None))
+        if runtime is not None and hasattr(runtime, "get_meta"):
+            df = runtime.get_meta(doctype).get_field(fieldname)
+            if df is not None:
+                flags.append(getattr(df, "is_virtual", None))
+    except Exception:
+        raise ZoneSafetyViolation(
+            f"Virtual Field Options Violation: could not confirm that '{target}' is not a virtual field, "
+            f"so its 'options' cannot be changed."
+        ) from None
+    if any(is_flag_set(flag) for flag in flags):
+        raise ZoneSafetyViolation(
+            f"Virtual Field Options Violation: the 'options' of virtual field '{target}' are evaluated as code "
+            f"on every read, so they cannot be changed."
+        )
+
+
 def execute_property_setter_deployment(
     db: Any,
     deployment_id: str,
@@ -174,6 +207,8 @@ def execute_property_setter_deployment(
             )
 
         if property_name == "options":
+            # Before the Link check: a virtual Link field (Sales Order `last_scanned_warehouse`) passes that check.
+            _refuse_options_on_virtual_field(db, doctype, fieldname)
             target_fieldtype = _resolve_fieldtype(db, doctype, fieldname)
             ft_cf = target_fieldtype.casefold() if target_fieldtype is not None else None
             if ft_cf == "link":

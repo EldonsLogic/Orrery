@@ -306,6 +306,22 @@ PROHIBITED_EXPRESSION_PATTERNS = re.compile(
 )
 
 
+def is_flag_set(value: Any) -> bool:
+    """Whether a check-box flag (`is_virtual`, `unique`, ...) is on, failing closed.
+
+    The runtime stores any non-zero number as on (`2`, `"2"`, `"1.0"`, `True`), so only a value that reads as
+    zero, or is empty, counts as off. A value that does not read as a number counts as on (SEC-021 round 8).
+    """
+    if value is None or value == "":
+        return False
+    if isinstance(value, bool):
+        return value
+    try:
+        return int(float(str(value).strip())) != 0
+    except (TypeError, ValueError, OverflowError):
+        return True
+
+
 def validate_mutation_safety(payload: Dict[str, Any]) -> Dict[str, Any]:
     """
     Validates a declarative proposal under ADR-001 Rev 2.3 (§5 & §5.1).
@@ -405,9 +421,10 @@ def validate_mutation_safety(payload: Dict[str, Any]) -> Dict[str, Any]:
                     f"Phase 1 FieldType Restriction (§5.1): FieldType '{fieldtype}' is excluded in Phase 1."
                 )
 
-            # Block index creation, virtual fields, and allow_on_submit in Phase 1 (§5.1)
+            # Block index creation, virtual fields, and allow_on_submit in Phase 1 (§5.1). Any non-zero value is on
+            # (SEC-021 round 8: `is_virtual=2` was let through by an `== 1` test).
             for forbidden_flag in ("unique", "search_index", "in_global_search", "is_virtual", "allow_on_submit"):
-                if int(change.get(forbidden_flag, 0) or 0) == 1:
+                if is_flag_set(change.get(forbidden_flag)):
                     raise ZoneSafetyViolation(
                         f"Phase 1 Additive Restriction (§5.1): '{forbidden_flag}=1' is not permitted on '{raw_fieldname}'."
                     )

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import sys
 from pathlib import Path
 from typing import Any
@@ -24,7 +25,10 @@ from validator import semver  # noqa: E402
 
 SCHEMA_VERSION = "1"
 KIND_ORDER = {k: i for i, k in enumerate(KINDS)}   # one source: contracts/gap-analysis-kinds.json (BPL-075)
-STATUSES = ("covered", "partial", "uncovered")
+STATUSES = ("covered", "partial", "uncovered", "not_analysed")
+_CONNECTOR = re.compile(r"^[a-z][a-z0-9_-]*(\.[a-z][a-z0-9_-]*){0,2}$")
+_COUNTRY = re.compile(r"^[A-Za-z]{2}$")
+_COMPLIANCE = "/compliance"   # Blueprint pointer prefix; one statutory word per literal keeps the BPL-075 kind-list scan exact
 MAX_ID = 200
 _LABELS = json.loads((Path(__file__).with_name("labels.json")).read_text(encoding="utf-8"))
 _NUMERIC = {"integer", "decimal", "percent", "money"}
@@ -357,11 +361,62 @@ def analyse(blueprint: Any, library: Any, environment: str = "sandbox") -> dict:
                 continue
             seen.add(ref)
             add(atype, ref, f"/{coll}/{i}", it, lib.artifact_candidates(atype, ref), [(atype, ref)])
+    # 4. areas with library capability ids (Q-340): connectors, VAT, payroll, WPS, roles and approvals.
+    # An area that cannot be mapped to a capability id is `not_analysed`: counted, never skipped.
+    def add_cap(kind: str, cap: str, pointer: str, item: dict):
+        cands = [(cid, ver, cap) for cid, ver in lib.reg.provides(cap)]
+        add(kind, cap, pointer, item, cands, [(kind, cap)], _reason("no_provider", ref=cap))
+
+    def add_na(kind: str, ref: str, pointer: str):
+        reason = _reason("area_not_mapped", area=kind)  # params keep the kind id; the labels name the translated kind
+        reason["labels"] = {lg: render("gap.reason.area_not_mapped", {"area": render(f"gap.kind.{kind}", None, lg)}, lg)
+                            for lg in ("ar", "en")}
+        reqs.append({
+            "id": f"{kind}:{ref}", "kind": kind, "kind_key": f"gap.kind.{kind}", "kind_labels": _lab(f"gap.kind.{kind}"),
+            "ref": ref, "subject_labels": {}, "status": "not_analysed", "status_key": "gap.status.not_analysed",
+            "status_labels": _lab("gap.status.not_analysed"), "reasons": [reason],
+            "match": None, "alternatives": [], "evidence": [{"kind": "blueprint", "id": pointer}],
+        })
+
+    ints = bp.get("integrations")
+    seen_caps: set = set()
+    for i, it in enumerate(ints if isinstance(ints, list) else []):
+        conn = it.get("connector") if isinstance(it, dict) else None
+        if not isinstance(it, dict):
+            malformed += 1
+        elif not isinstance(conn, str) or not _CONNECTOR.match(conn):
+            add_na("integration", f"integration.unmapped.{i}", f"/integrations/{i}")
+        else:
+            # the blueprint schema allows hyphens in a connector id, a manifest capability id does not: map
+            # through the library index, and when nothing maps, say so (never ask for an unfulfillable id)
+            cap = "integration." + conn.replace("-", "_")
+            if cap in seen_caps:  # "a-b" and "a_b" are one requirement
+                continue
+            seen_caps.add(cap)
+            if "-" in conn and not lib.reg.provides(cap):
+                add_na("integration", f"integration.{conn}", f"/integrations/{i}")
+            else:
+                add_cap("integration", cap, f"/integrations/{i}", it)
+    country = comp.get("country")
+    cc = country.lower() if isinstance(country, str) and _COUNTRY.match(country) else None
+    vat = comp.get("vat")
+    if isinstance(vat, dict) and vat.get("registered") is True:
+        add_cap("vat", f"vat.{cc}", f"{_COMPLIANCE}/vat", vat) if cc else add_na("vat", "vat.unmapped", f"{_COMPLIANCE}/vat")
+    pay = comp.get("payroll")
+    if isinstance(pay, dict):
+        if pay.get("socialInsurance") not in (None, "none"):
+            add_cap("payroll", f"payroll.{cc}", f"{_COMPLIANCE}/payroll", pay) if cc else add_na("payroll", "payroll.unmapped", f"{_COMPLIANCE}/payroll")
+        if pay.get("wpsEnabled") is True:
+            add_cap("wps", f"wps.{cc}", f"{_COMPLIANCE}/payroll", pay) if cc else add_na("wps", "wps.unmapped", f"{_COMPLIANCE}/payroll")
+    for coll in ("roles", "approvals"):
+        items = bp.get(coll)
+        if isinstance(items, list) and items:
+            add_cap("platform", f"platform.{coll}", f"/{coll}", {})
     reqs.sort(key=lambda r: (KIND_ORDER[r["kind"]], r["ref"]))
     counts = {s: sum(1 for r in reqs if r["status"] == s) for s in STATUSES}
     requests = []
     for r in reqs:
-        if r["status"] == "uncovered" and r["kind"] != "component":
+        if r["status"] == "uncovered":  # a missing named component is a request too (Q-403, Q-423)
             requests.append({
                 "request_key": hashlib.sha256(r["id"].encode("utf-8")).hexdigest()[:16],
                 "requirement_id": r["id"], "kind": r["kind"], "ref": r["ref"],
@@ -371,7 +426,8 @@ def analyse(blueprint: Any, library: Any, environment: str = "sandbox") -> dict:
     return {
         "schema": SCHEMA_VERSION, "environment": environment,
         "blueprint": {"id": _s(_dig(bp, "meta", "id")), "revision": _dig(bp, "meta", "revision") if isinstance(_dig(bp, "meta", "revision"), int) else None},
-        "summary": {"total": len(reqs), **counts, "malformed_blueprint_items": malformed,
+        "summary": {"total": len(reqs), **counts,
+                    "blocks_production": counts["uncovered"] + counts["not_analysed"] > 0, "malformed_blueprint_items": malformed,
                     "library_entries_rejected": lib.rejected,
                     "labels": {s: _lab(f"gap.summary.{s}") for s in STATUSES}},
         "requirements": reqs, "component_requests": requests,

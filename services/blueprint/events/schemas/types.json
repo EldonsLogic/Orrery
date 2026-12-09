@@ -10,18 +10,21 @@
   "build",
   "chat",
   "component",
+  "consent",
   "data",
   "document",
   "email",
   "engine",
   "eval",
   "memory",
+  "message",
   "meter",
   "permission",
   "role",
   "support",
   "tenant",
-  "tool"
+  "tool",
+  "payment"
  ],
  "types": {
   "<entity>.created": {
@@ -712,6 +715,166 @@
    "requires_trace": false,
    "data_schema": "data.platform.schema.json#/$defs/scheduler_clock_event",
    "assumed": "kind platform added; data field 'last_accepted' (the contract says: last accepted reading) is assumed"
+  },
+  "payment.checkout_created": {
+   "schema_version": 1,
+   "data_class": "financial",
+   "kind": "record",
+   "scope": "tenant",
+   "requires_trace": false,
+   "data_schema": "data.payment.schema.json#/$defs/checkout_event"
+  },
+  "payment.checkout_cancelled": {
+   "schema_version": 1,
+   "data_class": "financial",
+   "kind": "record",
+   "scope": "tenant",
+   "requires_trace": false,
+   "data_schema": "data.payment.schema.json#/$defs/checkout_event"
+  },
+  "payment.authorised": {
+   "schema_version": 1,
+   "data_class": "financial",
+   "kind": "record",
+   "scope": "tenant",
+   "requires_trace": false,
+   "data_schema": "data.payment.schema.json#/$defs/payment_status"
+  },
+  "payment.captured": {
+   "schema_version": 1,
+   "data_class": "financial",
+   "kind": "record",
+   "scope": "tenant",
+   "requires_trace": false,
+   "data_schema": "data.payment.schema.json#/$defs/payment_status"
+  },
+  "payment.expired": {
+   "schema_version": 1,
+   "data_class": "financial",
+   "kind": "record",
+   "scope": "tenant",
+   "requires_trace": false,
+   "data_schema": "data.payment.schema.json#/$defs/payment_expired"
+  },
+  "payment.failed": {
+   "schema_version": 1,
+   "data_class": "financial",
+   "kind": "record",
+   "scope": "tenant",
+   "requires_trace": false,
+   "data_schema": "data.payment.schema.json#/$defs/payment_failed"
+  },
+  "payment.held_unallocated": {
+   "schema_version": 1,
+   "data_class": "financial",
+   "kind": "record",
+   "scope": "tenant",
+   "requires_trace": false,
+   "data_schema": "data.payment.schema.json#/$defs/payment_held_unallocated"
+  },
+  "payment.refund_requested": {
+   "schema_version": 1,
+   "data_class": "financial",
+   "kind": "record",
+   "scope": "tenant",
+   "requires_trace": false,
+   "data_schema": "data.payment.schema.json#/$defs/refund_requested"
+  },
+  "payment.refunded": {
+   "schema_version": 1,
+   "data_class": "financial",
+   "kind": "record",
+   "scope": "tenant",
+   "requires_trace": false,
+   "data_schema": "data.payment.schema.json#/$defs/refunded"
+  },
+  "payment.refund_failed": {
+   "schema_version": 1,
+   "data_class": "financial",
+   "kind": "record",
+   "scope": "tenant",
+   "requires_trace": false,
+   "data_schema": "data.payment.schema.json#/$defs/refund_failed"
+  },
+  "payment.voided": {
+   "schema_version": 1,
+   "data_class": "financial",
+   "kind": "record",
+   "scope": "tenant",
+   "requires_trace": false,
+   "data_schema": "data.payment.schema.json#/$defs/voided"
+  },
+  "payment.disputed": {
+   "schema_version": 1,
+   "data_class": "financial",
+   "kind": "record",
+   "scope": "tenant",
+   "requires_trace": false,
+   "data_schema": "data.payment.schema.json#/$defs/disputed"
+  },
+  "payment.webhook_rejected": {
+   "schema_version": 1,
+   "data_class": "operational",
+   "kind": "audit",
+   "scope": "tenant",
+   "requires_trace": false,
+   "data_schema": "data.payment.schema.json#/$defs/webhook_rejected"
+  },
+  "payment.reconciliation_mismatch": {
+   "schema_version": 1,
+   "data_class": "financial",
+   "kind": "audit",
+   "scope": "tenant",
+   "requires_trace": false,
+   "data_schema": "data.payment.schema.json#/$defs/reconciliation_mismatch"
+  },
+  "message.received": {
+   "schema_version": 1,
+   "data_class": "personal",
+   "kind": "record",
+   "scope": "tenant",
+   "requires_trace": false,
+   "data_schema": "data.message.schema.json#/$defs/received"
+  },
+  "message.send_requested": {
+   "schema_version": 1,
+   "data_class": "personal",
+   "kind": "record",
+   "scope": "tenant",
+   "requires_trace": false,
+   "data_schema": "data.message.schema.json#/$defs/send_requested"
+  },
+  "message.status_changed": {
+   "schema_version": 1,
+   "data_class": "personal",
+   "kind": "record",
+   "scope": "tenant",
+   "requires_trace": false,
+   "data_schema": "data.message.schema.json#/$defs/status_changed"
+  },
+  "consent.recorded": {
+   "schema_version": 1,
+   "data_class": "personal",
+   "kind": "record",
+   "scope": "tenant",
+   "requires_trace": false,
+   "data_schema": "data.message.schema.json#/$defs/consent_recorded"
+  },
+  "consent.revoked": {
+   "schema_version": 1,
+   "data_class": "personal",
+   "kind": "record",
+   "scope": "tenant",
+   "requires_trace": false,
+   "data_schema": "data.message.schema.json#/$defs/consent_revoked"
+  },
+  "meter.message_sent": {
+   "schema_version": 1,
+   "data_class": "operational",
+   "kind": "meter",
+   "scope": "tenant",
+   "requires_trace": false,
+   "data_schema": "data.meter.schema.json#/$defs/message_sent"
   }
  }
 }

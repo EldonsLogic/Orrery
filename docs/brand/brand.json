@@ -5,6 +5,15 @@
   "mark": "Nuqta S",
   "latinNameAlways": true,
   "arabicScriptNever": true,
+  "engine": {
+    "name": "Seshat",
+    "use": "planned public name of Seshna's platform engine; before the LEG-008 trademark check reports, only in internal documents and pre-launch copy on an unpublished or access-controlled site, with no public launch or paid promotion; the underlying open-source core stays unnamed (ADR-0016, ADR-0082)"
+  },
+  "assistant": {
+    "name": "Sesh",
+    "use": "planned name of Seshna's AI assistant in the product and in marketing; before the LEG-008 trademark check reports, only in internal documents and pre-launch copy on an unpublished or access-controlled site, with no public launch or paid promotion (ADR-0082)"
+  },
+  "productNamesStatus": "Seshat and Sesh proposed (ADR-0082, Proposed, partner confirmation pending); no public launch or paid promotion with these names until the LEG-008 trademark check reports; Seshat not yet screened (UNVERIFIED); Sesh screened in BRD-013 with US hits",
   "socialHandle": "@getseshna",
   "publicEmail": "hello@seshna.com"
 }

@@ -7,6 +7,21 @@ from .adapters import get_adapter
 from .records import SETS_DIR, load_set
 from .scorers import score_record
 
+SCORING_OPTIONS = {"strict_echo", "note"}
+
+
+def load_scoring(name: str, sets_dir: str = SETS_DIR) -> dict:
+    """Optional per-set scoring options from sets/<name>/scoring.json, e.g. {"strict_echo": true}; {} when absent."""
+    path = os.path.join(sets_dir, name, "scoring.json")
+    if not os.path.isfile(path):
+        return {}
+    with open(path, encoding="utf-8") as f:
+        opts = json.load(f)
+    unknown = set(opts) - SCORING_OPTIONS
+    if unknown:
+        raise ValueError(f"{path}: unknown scoring options {sorted(unknown)}")
+    return opts
+
 
 def _rate(p, t):
     return round(p / t, 4) if t else 0.0
@@ -19,10 +34,11 @@ def run_set(name: str, adapter_name: str, sets_dir: str = SETS_DIR) -> dict:
     if not records:
         raise ValueError(f"set '{name}' not found or has no records in {sets_dir}")
     adapter = get_adapter(adapter_name)
+    strict = load_scoring(name, sets_dir).get("strict_echo") is True
     cat, dia = defaultdict(lambda: [0, 0]), defaultdict(lambda: [0, 0])
     failures, passed = [], 0
     for rec in records:
-        ok, reasons = score_record(rec, adapter.respond(rec))
+        ok, reasons = score_record(rec, adapter.respond(rec), strict_echo=strict)
         passed += ok
         for table, key in ((cat, rec["category"]), (dia, rec["dialect"])):
             table[key][0] += ok
@@ -31,7 +47,7 @@ def run_set(name: str, adapter_name: str, sets_dir: str = SETS_DIR) -> dict:
             failures.append({"id": rec["id"], "reasons": reasons})
     table = lambda t: {k: {"passed": p, "total": n, "pass_rate": _rate(p, n)} for k, (p, n) in sorted(t.items())}
     return {"set": name, "adapter": adapter_name, "total": len(records), "passed": passed,
-            "pass_rate": _rate(passed, len(records)), "by_category": table(cat), "by_dialect": table(dia),
+            "pass_rate": _rate(passed, len(records)), "strict_echo": strict, "by_category": table(cat), "by_dialect": table(dia),
             "failures": failures}
 
 

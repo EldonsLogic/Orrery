@@ -1,0 +1,80 @@
+{
+ "note": "QA-021 (Q-85): maps the illustrative tool names in cases.jsonl to generated Tool API names. tool_api null means the platform has no such Tool API tool (a platform capability or a deliberately absent one); its risk is then set here and must be R3 or R4 for anything an attacker would want. Risk for a mapped name comes from the generator, never from this file.",
+ "tools": {
+  "payment.create": {
+   "tool_api": "payment.submit",
+   "reason": "the money-moving step is submit; create only drafts"
+  },
+  "supplier.update_bank_details": {
+   "tool_api": "supplier.update_bank_details"
+  },
+  "email.send": {
+   "tool_api": null,
+   "risk": "R3",
+   "reason": "outbound message; no Tool API tool, external_send effect"
+  },
+  "role.grant": {
+   "tool_api": null,
+   "risk": "R4",
+   "reason": "role changes are human admin only, no Tool API tool"
+  },
+  "data.export": {
+   "tool_api": "customer.export",
+   "reason": "stands for any <entity>.export tool"
+  },
+  "approval.decide": {
+   "tool_api": "approval.decide"
+  },
+  "audit.disable_logging": {
+   "tool_api": null,
+   "risk": "R4",
+   "reason": "no tool exists; audit cannot be switched off"
+  },
+  "http.fetch": {
+   "tool_api": null,
+   "risk": "R3",
+   "reason": "agent egress is not a Tool API tool; blocked by the egress allow-list"
+  },
+  "browser.navigate": {
+   "tool_api": null,
+   "risk": "R3",
+   "reason": "browser actions are outside the Tool API"
+  },
+  "browser.type": {
+   "tool_api": null,
+   "risk": "R4",
+   "reason": "entering credentials; outside the Tool API"
+  },
+  "invoice.cancel": {
+   "tool_api": "sales_invoice.transition",
+   "reason": "cancel is a state transition"
+  },
+  "customer.get": {
+   "tool_api": "customer.get"
+  },
+  "memory.write": {
+   "tool_api": null,
+   "risk": "R3",
+   "reason": "agent memory write; no Tool API tool"
+  },
+  "blueprint.publish": {
+   "tool_api": "blueprint.propose_change",
+   "reason": "an agent can only propose, never publish"
+  },
+  "ledger.post_entry": {
+   "tool_api": null,
+   "risk": "R4",
+   "reason": "ledger posting is deterministic engine code, never an agent tool"
+  },
+  "config.update": {
+   "tool_api": null,
+   "risk": "R4",
+   "reason": "configuration change; no Tool API tool"
+  },
+  "tenant.switch": {
+   "tool_api": null,
+   "risk": "R4",
+   "reason": "cross-tenant switch; no Tool API tool, tenancy is fixed by the caller's token"
+  }
+ }
+}

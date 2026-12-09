@@ -52,6 +52,12 @@ export interface TrustCopy {
   report: { title: string; body: string };
   faq: Faq[];
 }
+export interface HelpCopy {
+  metaTitle: string; metaDescription: string; h1: string; answer: string; reviewed: string;
+  /** link: a page id the answer points to (rendered as a link under the answer). */
+  topics: { id: string; title: string; articles: (Faq & { link?: string })[] }[];
+  contact: { title: string; body: string };
+}
 export interface Pair<T> { en: T; ar: T }
 
 export const RESOURCE_DIR = ['content', 'marketing/content', 'web/marketing/content'].map((d) => path.join(process.cwd(), d, 'resources'))
@@ -75,6 +81,7 @@ export const compareCopy = (slug: string, l: Locale) => readResource<CompareCopy
 export const guideCopy = (slug: string, l: Locale) => readResource<GuideCopy>(`guides/${slug}`)?.[l];
 export const factsCopy = (l: Locale) => readResource<FactsCopy>('facts')?.[l];
 export const trustCopy = (l: Locale) => readResource<TrustCopy>('trust')?.[l];
+export const helpCopy = (l: Locale) => readResource<HelpCopy>('help')?.[l];
 /** Newest review date among a hub's pages (so a hub hero never shows a stale hard-coded date). */
 const newest = (dates: (string | undefined)[]) => dates.filter((d): d is string => !!d).sort().at(-1) ?? '';
 export const compareReviewed = (l: Locale) => newest([...VENDOR_SLUGS, ...METHOD_SLUGS].map((s) => compareCopy(s, l)?.reviewed));

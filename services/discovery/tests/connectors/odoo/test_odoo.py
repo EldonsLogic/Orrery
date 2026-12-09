@@ -6,7 +6,7 @@ import pytest
 from connectors import Limits, Registry, RunContext, iter_envelopes, run_connector
 from connectors.odoo import (DEFAULT_MODELS, MAPPING, TYPE_MAP, OdooConnector, ReadOnlyGateway, READ_METHODS,
                              Odo001MethodNotAllowed, Odo002WriteRefused, Odo003ModelNotAllowed, Odo004BadCall,
-                             Odo005SecretLike, Odo007BadConfig, Odo008TransportFailure, Odo009MalformedResponse,
+                             Odo005SecretLike, Odo007BadConfig, Odo010UnsupportedVersion, TESTED_VERSIONS, Odo008TransportFailure, Odo009MalformedResponse,
                              register)
 from fake_transport import HOSTILE, CANARY, FakeTransport
 
@@ -266,3 +266,49 @@ def test_default_models_and_mapping_tables():
         assert m in DEFAULT_MODELS and m in MAPPING
     assert all(nt in set(TYPE_MAP.values()) for d in MAPPING.values() for _, nt in d.values())
     assert "binary" in TYPE_MAP.values()
+
+
+# ---- DSC-020 (Q-113): version and edition are recorded; versions without a tested fixture are refused
+def ver(serie, info=None, **kw):
+    return {"server_version": serie, "server_serie": serie, **({"server_version_info": info} if info else {}), **kw}
+
+
+def test_q113_tested_versions_default_is_the_fixture_version():
+    assert TESTED_VERSIONS == ("17.0",)
+
+
+def test_q113_edition_recorded_community_and_enterprise():
+    out, _ = run(FakeTransport())
+    f = {x["source"]["path"]: x["text"] for x in ent(out, "server")["fields"]}
+    assert f["server.edition"] == "community" and f["server.server_serie"] == "17.0"
+    t = FakeTransport(version=ver("17.0+e", [17, 0, 0, "final", 0, "e"], server_serie="17.0"))
+    f = {x["source"]["path"]: x["text"] for x in ent(run(t)[0], "server")["fields"]}
+    assert f["server.edition"] == "enterprise"
+
+
+def test_q113_unknown_edition_is_recorded_as_unknown():
+    t = FakeTransport(version=ver("17.0"))
+    f = {x["source"]["path"]: x["text"] for x in ent(run(t)[0], "server")["fields"]}
+    assert f["server.edition"] == "unknown"
+
+
+@pytest.mark.parametrize("v", [ver("16.0"), ver("18.0"), ver("17.1"), {"server_version": "garbage"}, {}])
+def test_q113_untested_or_missing_version_is_refused_before_any_read(v):
+    t = FakeTransport(version=v)
+    out, _ = run(t)
+    assert refusal_class(out) == "extract raised Odo010UnsupportedVersion"
+    assert t.reads() == [] and [c for c in t.log if c[1] == "fields_get"] == []
+
+
+def test_q113_allow_list_is_configurable_and_validated():
+    t = FakeTransport(version=ver("18.0"))
+    out, _ = run(t, tested_versions=("18.0",))
+    assert ent(out, "res.partner")
+    for bad in ((), ("17",), ("17.0.1",), "17.0", (17.0,)):
+        with pytest.raises(Odo007BadConfig):
+            OdooConnector(FakeTransport(), tested_versions=bad)
+
+
+def test_q113_secret_like_fields_stay_withheld_and_reported():
+    out, _ = run(FakeTransport())
+    assert "signup_token" not in cells(out)

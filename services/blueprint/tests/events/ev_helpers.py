@@ -85,6 +85,23 @@ for _t in ("published", "deprecated", "request_created", "request_reviewed"):
     DATA[f"component.{_t}"] = {"component_id": "core.x"}
 for _t in ("upgrade_canary_started", "upgrade_promoted", "upgrade_rolled_back"):
     DATA[f"engine.{_t}"] = {"canary_id": "k1"}
+# payment events (contracts/connector-payments.md section 6; fictional sandbox data)
+_PAY = {"payment_id": "pay_1", "checkout_id": "chk_1", "links": [{"entity": "sales_invoice", "id": "01J9C4M8ZQ2RTVWXYAB3C5D7EF"}],
+        "amount": {"minor": 115000, "currency": "SAR"}, "provider": "payments.examplepay", "environment": "sandbox",
+        "gateway_payment_ref": "examplepay:gw_1"}
+for _t in ("checkout_created", "checkout_cancelled", "authorised", "captured", "expired"):
+    DATA[f"payment.{_t}"] = _PAY
+DATA["payment.failed"] = {**_PAY, "failure_code": "PAY-GW-002"}
+DATA["payment.held_unallocated"] = {**_PAY, "unallocated_reason": "over_collected"}
+DATA["payment.refund_requested"] = {**_PAY, "refund_id": "rfd_1"}
+DATA["payment.refunded"] = {**_PAY, "refund_id": "rfd_1", "gateway_refund_ref": "examplepay:re_1", "origin": "seshna"}
+DATA["payment.refund_failed"] = {**_PAY, "refund_id": "rfd_1", "failure_code": "PAY-GW-002"}
+DATA["payment.voided"] = {**_PAY, "origin": "external"}
+DATA["payment.disputed"] = {**_PAY, "dispute_status": "opened"}
+DATA["payment.webhook_rejected"] = {"provider": "payments.examplepay", "environment": "sandbox",
+                                    "endpoint_id": "whk_3QpZr8LmXv2NcTyBa7KdQe", "error_code": "PAY-HOOK-001"}
+DATA["payment.reconciliation_mismatch"] = {"provider": "payments.examplepay", "environment": "sandbox",
+                                           "error_code": "PAY-RECON-001"}
 # email events (contracts/connector-email.md section 12; fictional sandbox data, bare hex hashes)
 _EML = {"send_id": "snd_1", "connection_ref": "ecn_1", "provider": "email.mailgun", "contact_ref": "ct_1",
         "provider_event_id": "mgev_1", "dedup_key": "a" * 64, "scheme": "hmac_sha256_timestamp_token"}
@@ -109,6 +126,28 @@ DATA["email.webhook_rejected"] = {"provider": "email.postmark", "endpoint_id": "
                                   "scheme": "basic_auth_ip_allowlist", "error_code": "EML-001"}
 for _t in ("clock_fault", "clock_gap", "clock_rebase"):
     DATA[f"agent.scheduler_{_t}"] = {"last_accepted": "2026-01-01T09:30:00Z"}
+
+# message and consent events (contracts/connector-messaging.md section 10; fictional sandbox data, no text or numbers)
+_H = "a" * 64  # bare hex: personal event data strings stay within 64 characters
+DATA["message.received"] = {"message_id": "msg_1", "conversation_id": "conv_1", "channel": "whatsapp",
+                            "channel_account_ref": "ca_1", "provider_event_id": "evt.1", "content_hash": _H,
+                            "verification": "meta_hmac_sha256", "flags": [], "tainted": True}
+DATA["message.send_requested"] = {"message_id": "msg_2", "conversation_id": "conv_1", "channel": "whatsapp",
+                                  "channel_account_ref": "ca_1", "country": "SA", "mode": "session_reply",
+                                  "origin": "human", "sent_by": "usr_1", "confirmation_id": "cnf_1",
+                                  "payload_hash": _H, "tainted": True, "sandbox": True, "risk_class": "R3",
+                                  "approval_id": None}
+DATA["message.status_changed"] = {"message_id": "msg_2", "channel": "whatsapp", "channel_account_ref": "ca_1",
+                                  "status": "delivered", "cost_micro_usd": None, "provider_event_id": "evt.2",
+                                  "dedup_key": _H}
+DATA["consent.recorded"] = {"consent_id": "cns_1", "supersedes": None, "contact_ref": "ct_1", "channel": "whatsapp",
+                            "country": "SA", "purpose": "marketing", "captured_by": "contact", "method": "web_form",
+                            "text_version": "mkt-ar-1"}
+DATA["consent.revoked"] = {"consent_id": "cns_2", "supersedes": "cns_1", "contact_ref": "ct_1", "channel": "whatsapp",
+                           "country": "SA", "purpose": "marketing", "revoked_by": "contact_keyword",
+                           "source_message_id": "msg_3"}
+DATA["meter.message_sent"] = {"channel": "whatsapp", "category": "session", "country": "SA",
+                              "provider": "msg.meta_whatsapp", "cost_micro_usd": None}
 
 
 def concrete_type(key: str) -> str:

@@ -25,6 +25,11 @@ Q-54 (backward-only step references with create-then-link) for BPL-047, compiler
 - Item 4: `phasesV2` refuses `entity.add` with a workflow or non-empty relations (negative tests).
 - Items 8, 9, 12: ADR-0115 says location disables stay in pointer order and notes the step count; tests for the built-in case, a location parent cycle, an e-invoicing change below the property and a repeat compile. Item 5 is in ADR-0115 as an open question for the partner.
 
+## Review round 2 (delta review on #647, head a3bdfd94)
+- Item 1: `field.set_property` and `relation.set_property` `/target`, and `binding.set_property` `/component`, are step references (contract 9.4 item 7 and `step_references`); test for a retarget to an added entity.
+- Item 2: `phasesV2` requires `relations` to be an array; cases for an object, a string and null.
+- Item 3: ADP-C-077 checks that capabilities listing 0.4.0 state `features.splitLinkCycles`. Item 4: PR body counts updated (27 tests in the file).
+
 ## Tokens or cost
 Unknown.
 

@@ -120,7 +120,8 @@ def order_locations(steps: list[dict]) -> list[dict]:
 
 def step_references(step: dict) -> list[str]:
     """plan.references plus what a 0.4.0 step adds: the target of a link field.add or relation.add, the component of a
-    binding.add, the workflow an entity.set_property /workflow names and the e-invoicing component a compliance
+    binding.add, the entity a field or relation retarget (set_property /target) names, the component a
+    binding.set_property /component names, the workflow an entity.set_property /workflow names and the e-invoicing component a compliance
     settings.set names. A role's homeView (reports, transitions) is not listed: no adapter persists it (5.1)."""
     refs = set(references(step))
     kind, params = step["kind"], step["params"]
@@ -130,6 +131,11 @@ def step_references(step: dict) -> list[str]:
         refs.add("/entities/" + _esc(d["target"]))
     elif kind == "binding.add" and isinstance(d, dict) and isinstance(d.get("component"), str):
         refs.add("/components/" + _esc(d["component"]))
+    elif kind in ("field.set_property", "relation.set_property") and params.get("property") == "/target" \
+            and isinstance(params.get("after"), str):
+        refs.add("/entities/" + _esc(params["after"]))
+    elif kind == "binding.set_property" and params.get("property") == "/component" and isinstance(params.get("after"), str):
+        refs.add("/components/" + _esc(params["after"]))
     elif kind == "entity.set_property" and params.get("property") == LINK_PROPERTY and isinstance(params.get("after"), str):
         refs.add("/workflows/" + _esc(params["after"]))
     elif _einvoicing(step):

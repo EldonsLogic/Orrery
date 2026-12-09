@@ -163,6 +163,24 @@ def test_an_einvoicing_change_below_the_property_is_linked_in_phase_10():
     assert step["params"]["property"].startswith("/eInvoicing") and step["phase"] == 10
 
 
+def test_a_link_retargeted_to_an_entity_the_change_adds_names_it_after_its_add():
+    base = H.blueprint()
+    target = _target(base)
+    new = {**copy.deepcopy(next(e for e in base["entities"] if e["id"] == "customer")), "id": "customer_group"}
+    new.pop("workflow", None)
+    target["entities"].append(new)
+    quote = next(e for e in target["entities"] if e["id"] == "sales_quote")
+    next(f for f in quote["fields"] if f["id"] == "customer")["target"] = "customer_group"
+    a = _c(target, base=base)
+    _backward(a)
+    (retarget,) = [s for s in a["steps"] if s["kind"] == "field.set_property" and s["params"]["property"] == "/target"]
+    assert "/entities/customer_group" in step_references(retarget)
+    assert retarget["seq"] > _seq(a, "entity.add")["/entities/customer_group"]
+    early = copy.deepcopy(retarget)
+    early["seq"] = 0  # the same step before the entity.add: a forward reference
+    assert [i.code for i in forward_refs([early] + a["steps"])] == ["CMP-ART-009"]
+
+
 def test_every_diff_op_still_appears():
     a3 = compile_blueprint(H.blueprint(), H.registry(), H.mapping(), environment="sandbox", artifact_schemas=V3).artifact
     a4 = _c(H.blueprint())
@@ -215,7 +233,9 @@ def test_the_schema_holds_each_version_to_its_phase_table():
     assert list(H.ARTIFACT_VALIDATOR.iter_errors(bad))
 
 
-@pytest.mark.parametrize("inline", [{"workflow": "sales_order_flow"}, {"relations": [{"id": "r", "target": "item"}]}])
+@pytest.mark.parametrize("inline", [{"workflow": "sales_order_flow"}, {"workflow": None},
+                                    {"relations": [{"id": "r", "target": "item"}]}, {"relations": {}},
+                                    {"relations": "r"}, {"relations": None}])
 def test_the_schema_refuses_an_inline_workflow_or_relation_on_a_0_4_0_entity_add(inline):
     bad = copy.deepcopy(_c(H.blueprint()))
     next(s for s in bad["steps"] if s["kind"] == "entity.add")["params"]["definition"].update(inline)

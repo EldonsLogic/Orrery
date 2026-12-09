@@ -382,7 +382,9 @@
       "branding": "Branding",
       "expand": "Expand navigation",
       "collapse": "Collapse navigation",
-      "documents": "Document templates"
+      "documents": "Document templates",
+      "departments": "Departments",
+      "reports": "Reports"
     },
     "workspace": {
       "label": "Workspace",

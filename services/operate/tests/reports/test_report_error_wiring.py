@@ -1,0 +1,178 @@
+"""OPR-008: the agent runtime reads class and `retryable` of the `RPT-` codes from the error catalog and acts on them."""
+import copy
+import json
+import logging
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+OPERATE = Path(__file__).resolve().parents[2]
+for _p in (OPERATE, OPERATE.parent, OPERATE.parents[1] / "services/blueprint/events"):
+    sys.path.insert(0, str(_p))
+
+from reports import ReportError  # noqa: E402
+from reports.errors import CODES  # noqa: E402
+from runtime import (AgentLoop, Caller, Limits, MemoryTraceStore, ModelReply, SequentialIds, TickClock,  # noqa: E402
+                     ToolCall, ToolResponse, Usage, resolve_allowlist)
+from runtime import errors as rterrors  # noqa: E402
+from runtime.agui_adapter import AguiRuntimeAdapter  # noqa: E402
+from toolapi.errors import build_error, load_catalog, render_message  # noqa: E402
+
+CATALOG = load_catalog()
+ENTRIES = {e["id"]: e for e in CATALOG["entries"]}
+INTERNAL = {"code": "internal_error", "message_key": "errors.internal_error", "retryable": False}
+
+
+def _core(err):
+    return {k: err[k] for k in ("code", "message_key", "retryable")}
+
+
+def _shapes(code):
+    """The three ways a report refusal can reach the runtime: RPT code, catalog id, contract error object."""
+    cid = f"report_{CODES[code]}"
+    return [{"code": code}, {"code": cid}, build_error(cid, {}, CATALOG)]
+
+
+@pytest.mark.parametrize("code", sorted(CODES))
+def test_every_rpt_code_takes_class_and_retryable_from_the_catalog(code):
+    entry = ENTRIES[f"report_{CODES[code]}"]
+    for shape in _shapes(code):
+        err = rterrors.map_tool_error(shape)
+        assert _core(err) == {"code": entry["class"], "message_key": entry["message_key"],
+                              "retryable": entry["retryable"]}
+        # what the caller is told: catalog text in both languages, never the internal code
+        for locale in ("en", "ar"):
+            assert render_message(err, locale, CATALOG) == entry["messages"][locale]
+
+
+@pytest.mark.parametrize("flag", [True, False])
+def test_the_flag_is_read_from_the_catalog_not_from_the_port_or_the_class_default(monkeypatch, flag):
+    cat = copy.deepcopy(CATALOG)
+    for e in cat["entries"]:
+        if e["id"] == "report_invalid_definition":
+            e["retryable"], e["class"] = flag, "conflict"
+    monkeypatch.setattr(rterrors, "_CATALOG", cat)
+    assert rterrors.map_tool_error({"code": "RPT-001", "retryable": not flag})["retryable"] is flag
+    assert rterrors.map_tool_error({"code": "RPT-001"})["code"] == "conflict"
+
+
+@pytest.mark.parametrize("error", [
+    {"code": "RPT-999"},
+    {"code": "RPT-"},
+    {"code": "report_made_up"},
+    {"code": "invalid_arguments", "domain": {"code": "report_made_up", "params": {}}},
+    {"code": "rate_limited", "domain": {"code": "report_draft_failed", "params": {}}},   # class disagrees with catalog
+    {"code": "engine_error", "domain": {"code": "report_draft_failed", "params": {"x": "1"}}},
+    {"code": "engine_error", "domain": {"code": "report_draft_failed", "params": "x"}},
+])
+def test_unknown_or_inconsistent_report_error_fails_closed(error):
+    assert _core(rterrors.map_tool_error(error)) == INTERNAL
+
+
+@pytest.mark.parametrize("broken", [
+    {"entries": []},
+    {"entries": [{"id": "report_draft_failed", "class": "made_up", "retryable": True, "params": {}}]},
+    {"entries": [{"id": "report_draft_failed", "class": "engine_error", "retryable": "yes", "params": {}}]},
+    {"entries": [{"id": "report_draft_failed"}]},
+])
+def test_missing_or_malformed_catalog_entry_fails_closed(monkeypatch, broken):
+    monkeypatch.setattr(rterrors, "_CATALOG", broken)
+    assert _core(rterrors.map_tool_error({"code": "RPT-006"})) == INTERNAL
+
+
+def test_known_error_is_logged_with_code_class_flag_and_correlation_id(caplog):
+    with caplog.at_level(logging.INFO, logger="agent_runtime"):
+        err = rterrors.map_tool_error({"code": "RPT-006", "message": "secret engine text"})
+    line = caplog.text
+    for part in ("RPT-006", "report_draft_failed", "engine_error", "retryable=false", err["correlation_id"]):
+        assert part in line
+    assert "secret" not in line
+
+
+def test_unknown_code_is_logged_as_an_error_without_echoing_it(caplog):
+    with caplog.at_level(logging.INFO, logger="agent_runtime"):
+        err = rterrors.map_tool_error({"code": "RPT-secret value 150.50"})
+    assert [r.levelno for r in caplog.records] == [logging.ERROR]
+    assert err["correlation_id"] in caplog.text and "150.50" not in caplog.text
+
+
+# ---- through the agent loop ---------------------------------------------------------------------------------
+DEFS = [{"name": f"report.run{i}", "risk_class": "R0", "agent_creatable": True, "requires": {"roles": ["owner"]},
+         "description": "run a report", "input_schema": {"type": "object"}} for i in range(4)]
+
+
+class Model:
+    model_id, prompt_version = "fake-model", "p1"
+
+    def __init__(self, calls=1):
+        self.calls, self.requests = calls, []
+
+    def complete(self, request):
+        self.requests.append(request)
+        n = len(self.requests)
+        usage = Usage(10, 10, 0, 1, "fake-model", "mid")
+        if n > self.calls:
+            return ModelReply("done", (), usage)
+        return ModelReply("", (ToolCall(f"c{n}", f"report.run{n - 1}", {}),), usage)
+
+
+class Tools:
+    supports_propose = True
+
+    def __init__(self, outcome):
+        self.outcome = outcome
+
+    def call(self, request):
+        if isinstance(self.outcome, Exception):
+            raise self.outcome
+        return ToolResponse(status="error", error=self.outcome)
+
+
+def _run(tools, model):
+    traces = MemoryTraceStore()
+    loop = AgentLoop(model=model, tools=tools, allow=resolve_allowlist(DEFS, ("owner",), None), limits=Limits(),
+                     clock=TickClock(), ids=SequentialIds(), traces=traces)
+    events = list(loop.stream(caller=Caller("t_abc", "u1", ("owner",), "s1"), run_id="r1", user_text="report"))
+    ends = [e.data for e in events if e.kind == "tool_end"]
+    return events[-1].result, ends
+
+
+@pytest.mark.parametrize("code", sorted(CODES))
+@pytest.mark.parametrize("raised", [True, False])
+def test_loop_tells_the_model_and_the_stream_class_flag_and_message_key(code, raised):
+    entry = ENTRIES[f"report_{CODES[code]}"]
+    outcome = ReportError(code) if raised else build_error(entry["id"], {}, CATALOG)
+    model = Model()
+    result, ends = _run(Tools(outcome), model)
+    assert result.status == "completed"
+    assert ends[0]["code"] == entry["class"] and ends[0]["message_key"] == entry["message_key"]
+    seen = model.requests[-1].steps[0].calls[0][1]
+    assert seen == f"error: {entry['class']} retryable={str(entry['retryable']).lower()}"
+
+
+def test_repeated_permission_refusals_from_reports_stop_the_run():
+    result, ends = _run(Tools(ReportError("RPT-004")), Model(calls=4))
+    assert result.status == "stopped" and result.stop_reason == "refusals" and len(ends) == 3
+
+
+def test_loop_fails_closed_on_a_report_error_with_an_unknown_code():
+    exc = ReportError("RPT-001")
+    exc.code = "RPT-999"
+    model = Model()
+    _, ends = _run(Tools(exc), model)
+    assert ends[0]["code"] == "internal_error" and "message_key" not in ends[0]
+    assert model.requests[-1].steps[0].calls[0][1] == "error: internal_error retryable=false"
+
+
+def test_chat_stream_carries_the_message_key():
+    adapter = AguiRuntimeAdapter(model=Model(), tools=Tools(ReportError("RPT-006")), tool_defs=lambda t: DEFS,
+                                 clock=TickClock(), ids=SequentialIds(), traces=MemoryTraceStore(),
+                                 market_for=lambda t: "QA")
+    principal = SimpleNamespace(tenant_id="t_abc", subject="u1", role_ids=("owner",), session_id="s1")
+    ctx = SimpleNamespace(principal=principal, run_id="r1", user_text="report", locale="ar", run_approvals=[])
+    body = next(json.loads(e["content"]) for e in adapter.run(ctx)
+                if isinstance(e, dict) and e["type"] == "TOOL_CALL_RESULT")
+    assert body == {"status": "error", "code": "engine_error",
+                    "message_key": "errors.domain.report_draft_failed"}

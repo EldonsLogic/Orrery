@@ -170,7 +170,8 @@ def _stream(rt, tenant="t_acme"):
 def _adapter(tools=None, **kw):
     return AguiRuntimeAdapter(tools=tools or FakeTools({"purchase_order.cancel": ToolResponse(
         "pending_approval", None, {"id": "ap_1"})}), tool_defs=lambda t: DEFS, clock=TickClock(),
-        ids=SequentialIds(), traces=MemoryTraceStore(), model_id="fake-model", prompt_version="p1", **kw)
+        ids=SequentialIds(), traces=MemoryTraceStore(), model_id="fake-model", prompt_version="p1",
+        **{"market_for": lambda t: "SA", **kw})
 
 
 def test_adapter_interrupts_only_on_this_runs_approvals():

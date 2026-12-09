@@ -40,7 +40,7 @@ def run(roles):
     defs_for, port = wire_metrics(bp, metrics=default_registry(), event_loader=lambda t: list(EVENTS), inner=Inner())
     model, ids, clock = Model(), SequentialIds(), TickClock()
     factory = loop_runtime_factory(model=model, tools=port, tool_defs=defs_for, clock=clock, ids=ids,
-                                   traces=MemoryTraceStore())
+                                   traces=MemoryTraceStore(), market_for=lambda t: "SA")
     svc = ChatService(store=MemoryChatStore(), runtime_factory=factory, ids=ids, clock=clock)
     p = Principal(T, "u_1", roles, "tok1")
     s = svc.open_session(p)

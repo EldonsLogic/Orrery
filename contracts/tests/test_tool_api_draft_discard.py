@@ -1,4 +1,4 @@
-"""OPR-028 (ADR-0111): Tool API 0.3.4 states the draft-discard rule the generator applies.
+"""OPR-028 (ADR-0111): Tool API 0.4.1 states the draft-discard rule the generator applies.
 
 A draft discard that can post is R3; R1 only with registry `draft_discard_evidence`. Run: python3 -m pytest contracts/tests -q
 """
@@ -17,8 +17,8 @@ def _para(head):
 
 
 def test_version_bumped_and_listed():
-    assert re.search(r"^Version: 0\.3\.4$", DOC, re.M)
-    assert "| 3 | Tool API | [tool-api.md](tool-api.md) | 0.3.4 |" in README
+    assert re.search(r"^Version: 0\.4\.1$", DOC, re.M)
+    assert "| 3 | Tool API | [tool-api.md](tool-api.md) | 0.4.1 |" in README
 
 
 def test_transitions_paragraph_states_r3_default_and_evidence():

@@ -374,3 +374,10 @@ def test_retention_hook_is_called():
     s = svc.open_session(ALICE)
     collect(svc.send(ALICE, s.session_id, M1, "hi"))
     assert svc.retention.n == [("t_acme", "user"), ("t_acme", "assistant")]
+
+
+def test_m8_history_is_masked_before_it_is_cut():
+    # the cut falls inside the number: cutting first would leave `05512`, too short for the later mask to find
+    text = "a" * 44 + " 0551234567 tail"
+    w = build_window([Entry(1, "user", text, "m", "en")], "FRAME", ChatLimits(max_entry_chars=50))
+    assert not any(c.isdigit() for c in w.items[0].text), w.items[0].text

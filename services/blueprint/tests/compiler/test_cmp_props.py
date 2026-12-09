@@ -178,3 +178,39 @@ def test_fake_adapter_applies_the_compiled_fixture_and_every_post_condition_pass
     assert all(s["status"] == "applied" for s in out["result"]["steps"])
     assert tk.export(h)["exportHash"] == preview["result"]["predictedExportHash"]
     assert tk.status(h)["applied"]["artifactId"] == a["artifactId"]
+
+
+def test_a_bound_compile_round_trips_through_the_fake_adapter():
+    """compiled-artifact 0.3.0 (ADR-0106): compiled with the fake's own artifactSchemaVersions, an initial build, a
+    change with its bound inverse, and the rollback all pass the adapter's eligibility check on a sandbox site."""
+    from compiler import compile_blueprint
+    h, tk, adapter_id = _fake()
+    schemas = h.call("capabilities", tk.ctx("platform"), {})["result"]["artifactSchemaVersions"]
+    assert "0.3.0" in schemas
+    base, mp = H.blueprint(), H.mapping()
+    base["meta"]["engineTarget"]["adapter"] = mp["engine"]["adapter"] = adapter_id
+    for e in base["entities"]:
+        e["fields"] = [f for f in e["fields"] if f["type"] != "attachment"]
+    mans = copy.deepcopy(H.manifests())
+    for m in mans:
+        m["engineCompatibility"]["adapter"] = adapter_id
+    reg = H.registry(mans)
+    target = copy.deepcopy(base)
+    target["meta"]["revision"] = base["meta"]["revision"] + 1
+    customer = next(e for e in target["entities"] if e["id"] == "customer")
+    customer["fields"].append({"id": "notes", "type": "text", "labels": {"ar": "ملاحظات", "en": "Notes"}})
+    initial = compile_blueprint(base, reg, mp, environment="sandbox", artifact_schemas=schemas)
+    fwd = compile_blueprint(target, reg, mp, environment="sandbox", base=base, artifact_schemas=schemas)
+    assert initial.ok and fwd.ok, [str(e) for e in initial.errors + fwd.errors]
+    initial, fwd = initial.artifact, fwd.artifact
+    for a in (initial, fwd, fwd["inverse"]):
+        assert a["artifactSchema"] == "0.3.0" and all("certificationLevel" in c for c in a["components"])
+    assert tk.provision(h, blueprint_id=base["meta"]["id"], target=initial["engineTarget"], site_class="sandbox")["ok"]
+    out = tk.apply_artifact(h, initial)
+    assert out["ok"] and out["result"]["status"] == "applied", out
+    base_hash = tk.export(h)["exportHash"]
+    out = tk.apply_artifact(h, fwd)
+    assert out["ok"] and out["result"]["status"] == "applied", out
+    back = tk.rollback(h, fwd)
+    assert back["ok"] and back["result"]["status"] == "applied", back
+    assert tk.export(h)["exportHash"] == base_hash

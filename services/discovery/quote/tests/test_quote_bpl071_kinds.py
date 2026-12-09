@@ -163,31 +163,7 @@ def test_unknown_kind_is_refused_whatever_the_status(status):
     assert e.value.code == "QTE-GAP-001"
 
 
-def test_kind_sets_agree_across_quote_owner_approval_and_component_request():
-    """The statutory (rigid) kinds and the known kinds are written in three modules; if they drift a statutory kind could
-    be priced as configurable or drafted by the model. Read the literals from source (no cross-service import)."""
-    import ast
-    from pathlib import Path
-
-    from quote import generate
-
-    root = Path(generate.__file__).resolve().parents[3]
-
-    def literal(path, name):
-        for node in ast.parse((root / path).read_text(encoding="utf-8")).body:
-            if isinstance(node, ast.Assign) and any(getattr(t, "id", None) == name for t in node.targets):
-                v = node.value
-                if isinstance(v, ast.Call):          # frozenset({...})
-                    v = v.args[0]
-                if isinstance(v, ast.BinOp):         # {...} | RIGID_KINDS
-                    return literal(path, v.right.id) | set(ast.literal_eval(v.left))
-                return set(ast.literal_eval(v))
-        raise AssertionError(f"{name} not found in {path}")
-
-    cr = "services/blueprint/component_request/pipeline.py"
-    oa = "services/discovery/owner_approval/sections.py"
-    assert set(generate.RIGID_KINDS) == literal(cr, "RIGID_KINDS") == literal(oa, "RIGID_KINDS")
-    assert set(generate.KINDS) == literal(cr, "KINDS") == literal(oa, "GAP_KINDS")
+# the cross-module agreement test moved to gap_analysis/tests/test_kinds_one_source.py (BPL-075: one source)
 
 
 @pytest.mark.parametrize("kind,ref", [("integration", "integration.stripe"), ("platform", "platform.roles")])

@@ -1,6 +1,7 @@
 // Fixture port (WEB-057): an in-memory reference implementation of the public pages port (contract in handler.mjs),
-// synthetic data only. It exists so the conformance suite (conformance.mjs) has a known-good port to pass on.
-// It is never wired into api/index.mjs; the real port is the gateway adapter (WEB-061).
+// synthetic data only. It is the known-good port the conformance suite (conformance.mjs) passes on, and the body of the
+// synthetic preview adapter (preview.mjs, WEB-059), which is the only way it reaches api/index.mjs. The real port is the
+// gateway adapter (WEB-061).
 
 /**
  * Returns a conformance harness: { port, seed, alerts, acceptance }.
@@ -12,7 +13,7 @@
  *   alerts()                       what the port logged or alerted (unsubscribe 'unknown' must appear here)
  *   acceptance(ref, nonce)         the stored acceptance record { at, docVersion, locale } or null
  */
-export function createFixtureHarness() {
+export function createFixtureHarness({ checkoutUrl = (ref) => `https://pay.example.test/checkout/${ref}` } = {}) {
   const invoices = new Map();
   const contacts = new Set();
   const documents = new Map();
@@ -31,7 +32,7 @@ export function createFixtureHarness() {
       if (state === 'paid') return { status: 'used' };
       if (state === 'pending') return { status: 'pending' };
       invoices.set(ref, 'checkout'); // resumable: a repeat call (Back, double click) gets a session again
-      return { status: 'ok', redirectUrl: `https://pay.example.test/checkout/${ref}` };
+      return { status: 'ok', redirectUrl: checkoutUrl(ref) };
     },
     async unsubscribe(ref, nonce) {
       if (!live(ref) || !contacts.has(ref)) {

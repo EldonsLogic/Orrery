@@ -1,14 +1,16 @@
 # Event stream
 
-Version: 0.3.0
+Version: 0.4.0
 Status: draft
 Owner: eldon
+
+Changelog: 0.2.0 adds the proposed `payment.*` types (ADR-0077, PR #393). 0.3.0 adds the messaging types `message.*`, `consent.*` and `meter.message_sent` (ADR-0078, DSC-022); additive, follows 0.2.0. 0.4.0 adds the chat, memory audit and `component_request.*` types and the `amended_from_id` relationship (ADR-0084, PLT-036); additive, follows 0.3.0.
 
 Contract 4. What happened in a tenant, in a form that agents, the audit trail and metering can all consume. Events are facts, append-only, ordered per tenant. Business records live in the engine; events describe changes to them and everything the platform did.
 
 0.2.0 changes (additive, [ADR-0064](../docs/decisions/ADR-0064-scheduled-agent-authority-and-budgets.md), Q-597): scheduled-agent audit types `agent.schedule_*`, `agent.run_refused`, and the platform clock types `agent.scheduler_*`. All of them are verbs inside the `agent` domain, which is already reserved on main, so no entity name collides and no existing type or field changed. (Earlier drafts reserved new domains: `schedule` and `scheduler`, then `agent_schedule` and `platform_scheduler`. All four are valid entity ids, so reserving them changed how existing `<entity>.*` record types resolve; both were withdrawn after review of PR #286.)
 
-0.3.0 changes (additive, [ADR-0084](../docs/decisions/ADR-0084-gov-075-contract-minor-versions.md), PLT-036): `chat.message_*` and `chat.rate_limited`, the memory audit types, the tenant `component_request.*` audit types and the `amended_from_id` relationship (section 3 below).
+0.4.0 changes (additive, follows the 0.3.0 messaging types, [ADR-0084](../docs/decisions/ADR-0084-gov-075-contract-minor-versions.md), PLT-036): `chat.message_*` and `chat.rate_limited`, the memory audit types, the tenant `component_request.*` audit types and the `amended_from_id` relationship (section 3 below).
 
 ## 1. Envelope
 Every event is one JSON object:
@@ -71,9 +73,9 @@ Naming `<domain>.<past_tense_verb>`.
 | `agent.schedule_created`, `agent.schedule_updated` (data: changed field names), `agent.schedule_disabled`, `agent.schedule_suspended` (data: reason `owner_permission_lost`, `budget_exhausted` or `repeated_failures`), `agent.schedule_resumed`, `agent.schedule_change_refused` (data: code) | Scheduled agents (OPR-013, ADR-0064): every schedule change and refused change, with actor, owner, on-behalf-of user, version, role, tools and caps; never tool args or model text |
 
 ### Agent events
-`agent.run_started`, `agent.tool_proposed`, `agent.run_completed`, `agent.run_failed`, `agent.run_refused` (a due scheduled run not started: data code such as `overlap`, `roles_unavailable`, `owner_permission_lost`), `agent.budget_exceeded`, `agent.output_flagged` (injection or policy filter hit), `chat.turn_completed` (data: mode discover/ask/act/change, latency, token counts, no content), `chat.message_received` and `chat.message_sent` (data: `text_sha256` and `text_len`, plus ids and locale; never the body), `chat.rate_limited` (data: kind, reason, `retry_after_s`; first refusal per key only), `memory.written`, `memory.expired`, `memory.read`, `memory.listed`, `memory.confirmed`, `memory.deleted`, `memory.erased`, `memory.tenant_erased`, `memory.write_quarantined` (memory events carry ids, counts and reason codes, never memory content; every memory action is an event, 0.3.0, Q-262, Q-390), `eval.regression_detected` (platform-level, not tenant).
+`agent.run_started`, `agent.tool_proposed`, `agent.run_completed`, `agent.run_failed`, `agent.run_refused` (a due scheduled run not started: data code such as `overlap`, `roles_unavailable`, `owner_permission_lost`), `agent.budget_exceeded`, `agent.output_flagged` (injection or policy filter hit), `chat.turn_completed` (data: mode discover/ask/act/change, latency, token counts, no content), `chat.message_received` and `chat.message_sent` (data: `text_sha256` and `text_len`, plus ids and locale; never the body), `chat.rate_limited` (data: kind, reason, `retry_after_s`; first refusal per key only), `memory.written`, `memory.expired`, `memory.read`, `memory.listed`, `memory.confirmed`, `memory.deleted`, `memory.erased`, `memory.tenant_erased`, `memory.write_quarantined` (memory events carry ids, counts and reason codes, never memory content; every memory action is an event, 0.4.0, Q-262, Q-390), `eval.regression_detected` (platform-level, not tenant).
 
-### Component request events (0.3.0, Q-424)
+### Component request events (0.4.0, Q-424)
 Tenant-scoped audit events for the component-request lifecycle (the platform-level `component.request_created` and `component.request_reviewed` below stay for the library queue). Data carries the request id, the record digest and reason codes, never request text.
 | Type | When |
 |---|---|
@@ -81,8 +83,18 @@ Tenant-scoped audit events for the component-request lifecycle (the platform-lev
 | `component_request.approved`, `component_request.rejected` | A reviewer decided (the approval record is re-verified by digest before use) |
 | `component_request.superseded` | A later gap-analysis run found the component in the library; data field `superseded_by` is the component id and version. Nobody edits the record |
 
-### Amendment relationship (0.3.0, Q-308)
+### Amendment relationship (0.4.0, Q-308)
 There is no `amended` type. The replacement of a cancelled record is `<entity>.created` with the data field `amended_from_id` set to the cancelled record's surrogate subject id (`rec_` plus a ULID). It is never an engine record name (ADR-0016). The mapping from engine record to surrogate id stays internal to the adapter.
+
+### Messaging events (0.3.0, additive, follows the 0.2.0 payment types; [connector-messaging](connector-messaging.md), ADR-0078)
+No message body, phone number or handle in any of them: `contentHash` and opaque refs only, in closed data objects (an unknown field is refused). `data_class: personal`, `kind: record` (subject: the conversation or the consent record). Hashes are bare 64-character hex. The `message` and `consent` domains are reserved: record events of an engine entity never use them. Data schemas: `services/blueprint/events/schemas/data.message.schema.json`.
+| Type | Data |
+|---|---|
+| `message.received` | message_id, conversation_id, channel, channel_account_ref, provider_event_id, content_hash, verification, flags, tainted |
+| `message.send_requested` | message_id, conversation_id, channel, channel_account_ref, country, mode, template_id, category, language, origin, sent_by, drafted_by, confirmation_id, payload_hash, tainted, sandbox, risk_class, consent_ref, approval_id, batch_id; for auto-replies inbound_message_id, auto_reply_policy_ref, approved_text_id, classified_intent, confidence, confidence_threshold |
+| `message.status_changed` | message_id, channel, channel_account_ref, provider status (`accepted` to `expired`), error_code, cost_micro_usd, provider_event_id, dedup_key |
+| `consent.recorded` | consent_id, supersedes, contact_ref, channel, country, purpose, captured_by, method, text_version, source_message_id (keyword opt-ins) |
+| `consent.revoked` | consent_id, supersedes (null for a first-record STOP), contact_ref, channel, country, purpose, revoked_by, source_message_id (keyword STOP) |
 
 ### Metering events
 Cheap, high-volume, aggregated by Part 5 into usage records.
@@ -94,6 +106,21 @@ Cheap, high-volume, aggregated by Part 5 into usage records.
 | `meter.documents_issued` | doc type, count (for e-invoicing volumes) |
 | `meter.connector_run` | connector id, rows, bytes, tier |
 | `meter.simulation_run` | records replayed, duration |
+| `meter.message_sent` | channel, template category or `session`, country, provider, cost_micro_usd; once per message ([connector-messaging](connector-messaging.md) section 4) |
+
+### Payment events (proposed, [ADR-0077](../docs/decisions/ADR-0077-payments-connector-bring-your-own-gateway.md); additive, since 0.2.0)
+Emitted by the payments gateway service only after webhook verification and a status re-read ([connector-payments.md](connector-payments.md) sections 5 and 6). `data_class: "financial"` (`operational` for the rejected-webhook audit); `subject` is the payment record. `data`: `payment_id`, `checkout_id`, `links` (invoices or orders; credit notes on refund events), `amount` (`minor` integer, ISO 4217 `currency`), `provider`, `environment` (`sandbox` or `live`), `gateway_payment_ref` (`<provider>:<id>`, optional only on the two checkout events and on `payment.expired`); never card data, payer names or gateway free text. The `payment` domain is reserved: record events of an engine entity never use it. Extra fields and allowed error codes per type: connector-payments section 6.
+| Type | When |
+|---|---|
+| `payment.checkout_created`, `payment.checkout_cancelled` | A hosted checkout session was created, or cancelled because a newer one replaced it |
+| `payment.authorised`, `payment.captured`, `payment.expired` | Verified status from the gateway |
+| `payment.failed` | The gateway declined (`failure_code`); a mismatch is never a failure |
+| `payment.held_unallocated` | Money captured that settles nothing: amount mismatch, over-collection or a cancelled order (`unallocated_reason`) |
+| `payment.refund_requested`, `payment.refunded`, `payment.refund_failed` | R4 refund path, one `payment.refunded` per gateway refund id; also refunds made in the gateway dashboard and lost chargebacks (`origin`) |
+| `payment.voided` | A void (R4 or made in the gateway dashboard, `origin`) |
+| `payment.disputed` | A chargeback or dispute opened, won or lost; a person is alerted |
+| `payment.webhook_rejected` | Audit: a webhook to a known endpoint failed verification (`endpoint_id`, `error_code`, no body, no payment fields) |
+| `payment.reconciliation_mismatch` | A settlement line, a re-read with no money captured, or a re-read of a payment that is already settled, did not match (`error_code`) |
 
 ### Email events (proposed, [ADR-0081](../docs/decisions/ADR-0081-email-sending-connector.md); additive)
 Emitted by the email connector only after webhook verification ([connector-email](connector-email.md) sections 5 and 12). No address, subject line, body, URL or provider diagnostic text: opaque refs and bare 64-character hex hashes only, in closed data objects. `data_class: personal` (`operational` for the rejected-webhook audit), `kind: record` with the send or suppression entry as subject. The `email` domain is reserved: record events of an engine entity never use it. Data schemas: `services/blueprint/events/schemas/data.email.schema.json`.

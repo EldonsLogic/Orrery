@@ -76,3 +76,27 @@ Behaviour change to review: a site whose label maps to a refused id (for example
 Follow-up (not changed): `_tenant_of_site` without a resolver ignores the domain. The whitelisted endpoints build the adapter without one. So a site `t-x.localhost.sa` takes the identity `t_x`, which shares lock names with `t-x.localhost` on the same database server. It does not share data.
 
 Cross-lane: none. Every path is in the partner lane or shared.
+
+## Round 3 (builder child, Claude Opus 5.5, advisor Opus 5.5: 2 calls)
+This round fixes the round 2 Medium finding (RULES 53, fix it in this PR). Without a site resolver, the endpoints mapped any `<label>.<anything>` site to a tenant. So the prefix twin `t-sec004-tenant-a.localhost.sa` took tenant A's identity `t_sec004_tenant_a`, and with it A's lock names (R-032).
+
+### Files touched
+- `api/endpoints.py`: the `_tenant_of_site` fallback (no resolver) now maps a site only when its name is exactly `site_label(id) + ".localhost"`. That is the backend's default site and the one provisioning creates. Anything else returns no tenant: another domain, a suffix, a trailing dot, or other case. The new constant `_DEFAULT_SITE_DOMAIN` is `"localhost"`.
+  - The twin's identity is now its own host name. Tenant A's id is refused on the twin as `site_mismatch`, no alias is read, and its lock keys differ from A's.
+  - The `_unmapped_site_refusal` docstring no longer says that a host such as `t-beta.other.test` reads as `t_beta` without a resolver.
+  - Passing a resolver at every endpoint was rejected. `_unmapped_site_refusal` skips its foreign-identity check whenever an adapter has a resolver, so that route would have switched the check off.
+- `tests/test_erp_009_record_events.py`: two new tests.
+  - A table of ten sites checks that the no-resolver fallback equals `FrappeSiteResolver().tenant_of`, and that the constant equals the backend default domain.
+  - A behavioural test on the twin.
+  - A mutation check, putting back the domain-blind fallback, fails 6 of the new cases.
+- `tests/test_ce_sec_016_revert_hardening.py:566`: the fixture `HOST` changes from `t-alpha.example.test` to `t-alpha.localhost`. This is the only line that changed, and every assertion is unchanged. That test needs a real tenant site, and `example.test` is no longer one without a resolver.
+
+### Tests run
+- `pytest test_erp_009_record_events.py`: 111 passed.
+- `pytest -n auto` on the 18 engine test files that use the resolver or the endpoint site mapping: 674 passed, 10 skipped.
+- `unittest test_erp_003_tenant_provisioning.py`: OK.
+- `check_repo_hygiene.py` OK. `check_docs.py`: 0 errors, plus 1 warning that was already there. `check_no_engine_imports.py` OK.
+
+Stale text (not changed, outside this round's paths): the docstring at `test_ce_sec_011_review_fixes.py:264` still says the host "reads as `t_beta`". The test still passes, because `has_other_tenant_identity` refuses the host-name identity.
+
+Cross-lane: none.

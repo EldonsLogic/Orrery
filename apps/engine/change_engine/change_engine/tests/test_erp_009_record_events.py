@@ -986,6 +986,43 @@ def test_erp_039_a_site_named_for_a_refused_id_is_no_tenant_and_never_raises(sit
     assert _tenant_of_site(site, resolver) is None
 
 
+_TWIN_A = ("t_sec004_tenant_a", "t-sec004-tenant-a.localhost", "t-sec004-tenant-a.localhost.sa")
+
+
+@pytest.mark.parametrize("site, expected", [
+    (_TWIN_A[1], _TWIN_A[0]), ("t-alpha.localhost", "t_alpha"),  # the exact default site still maps
+    (_TWIN_A[2], None), ("t-alpha.localhost.", None), ("T-ALPHA.localhost", None), ("t-alpha.LOCALHOST", None),
+    ("t-alpha.example.test", None), ("t-alpha.localhost.localhost", None), ("t-alpha", None),
+    ("t-frappe-co.localhost", None)])
+def test_erp_039_without_a_resolver_only_the_exact_default_site_maps(site, expected):
+    """The endpoints' no-resolver fallback is exactly the backend's default resolver: another domain, a suffix (the
+    R-032 prefix twin), a trailing dot or other case is no tenant site (ERP-039 round 3)."""
+    from change_engine.adapter.frappe_backend import FrappeSiteResolver
+    from change_engine.api import endpoints
+    assert endpoints._DEFAULT_SITE_DOMAIN == FrappeSiteResolver().default_domain
+    assert endpoints._tenant_of_site(site) == expected
+    assert FrappeSiteResolver().tenant_of(site) == expected
+
+
+def test_erp_039_the_prefix_twin_never_takes_tenant_a_identity_or_locks(monkeypatch):
+    """On the twin site the identity is its own host name: tenant A's id is refused as another site's, no alias is
+    read, and its lock keys differ from tenant A's (ERP-039 round 3, R-032)."""
+    from change_engine.api import endpoints
+    from change_engine.guarded_apply.schema_reconciler import make_bounded_lock_key, make_idempotency_lock_key
+    tenant, a_site, twin = _TWIN_A
+    monkeypatch.setattr(endpoints, "frappe", SimpleNamespace(local=SimpleNamespace(site=twin)))
+    assert endpoints._resolve_site_id(None, "dep_1", 0.0) == (twin, None)
+    site, rejection = endpoints._resolve_site_id(tenant, "dep_1", 0.0)
+    assert site is None and rejection["reason_code"] == "site_mismatch"
+    assert endpoints._read_site_ids(tenant) == (tenant,)
+    assert endpoints.canonical_site_id(twin) == twin
+    assert make_bounded_lock_key(twin, "Item") != make_bounded_lock_key(tenant, "Item")
+    assert make_idempotency_lock_key(twin, "k") != make_idempotency_lock_key(tenant, "k")
+    monkeypatch.setattr(endpoints, "frappe", SimpleNamespace(local=SimpleNamespace(site=a_site)))
+    assert endpoints._resolve_site_id(None, "dep_1", 0.0) == (tenant, None)  # tenant A keeps its own identity
+    assert endpoints._resolve_site_id(twin, "dep_1", 0.0)[1]["reason_code"] == "site_mismatch"
+
+
 def test_erp_039_collision_and_identity_guards_keep_the_wider_grammar():
     """The site_map collision guard and `has_other_tenant_identity` still treat a grammar-shaped id with an engine
     marker as a tenant: narrowing them would refuse less."""

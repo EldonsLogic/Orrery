@@ -170,18 +170,22 @@ def test_example_messaging_integration_uses_a_dsc022_connector():
     """#398 review: channels.messaging.integration names an integration on a DSC-022 connector id."""
     bp = load("blueprint-modules-minimal.json")
     allowed = set(SCHEMA["x-messaging-connectors"])
-    # msg.meta_instagram is held back until DSC-022 Q-724 closes (#398 line-by-line items 3 and 9). Once #394 is on
-    # main, a follow-up test asserts this list equals the DSC-022 messaging connector ids (PR #398 follow-ups).
-    assert allowed == {"msg.meta_whatsapp", "msg.meta_messenger", "msg.sms"}
-    assert "msg.meta_instagram" not in allowed
     ref = bp["modules"]["marketing"]["channels"]["messaging"]["integration"]
     assert next(i for i in bp["integrations"] if i["id"] == ref)["connector"] in allowed
 
 
+def test_messaging_connectors_equal_the_dsc022_connector_ids():
+    """#398 line-by-line items 3 and 9: the Blueprint list is exactly the connector ids DSC-022 accepts.
+    msg.meta_instagram stays out of both until Q-724 closes."""
+    connector = json.loads((C / "connector-messaging.schema.json").read_text(encoding="utf-8"))
+    ids = connector["$defs"]["capability"]["properties"]["connectorId"]["enum"]
+    assert sorted(SCHEMA["x-messaging-connectors"]) == sorted(ids)
+    assert "msg.meta_instagram" not in ids
+
+
 def test_marketing_consent_text_is_stated():
     """#398 review: consent per contact, channel, country and purpose marketing; R3 human sends; no consent from imports.
-    This checks our own text only (#398 line-by-line item 25); a test reading contracts/connector-messaging.md for
-    MSG-005 and the section 6 key list follows once #394 is on main."""
+    This checks our own text only (#398 line-by-line item 25); the next test reads the DSC-022 contract."""
     section = DOC[DOC.index("## Module `marketing`"):DOC.index("## Changelog")]
     for phrase in ("contact, channel, country and purpose `marketing`", "MSG-005", "R3", "`origin: human`", "`approvalId`",
                    "never agent-creatable", "without a `contactRef` are skipped", "never create consent",
@@ -190,6 +194,19 @@ def test_marketing_consent_text_is_stated():
                    "fails closed when the audience, relation or field does not resolve",
                    "`msg.meta_instagram` is blocked for marketing until DSC-022 Q-724 closes"):
         assert phrase in section, phrase
+
+
+def test_dsc022_contract_still_has_msg005_and_the_consent_key():
+    """#398 line-by-line item 25: our consent text quotes DSC-022, so read the source: the MSG-005 error row and the
+    section 6 consent key (tenant, contact, channel, country, purpose), whose fields every consent record must carry."""
+    doc = (C / "connector-messaging.md").read_text(encoding="utf-8")
+    assert "| `MSG-005` | No granted consent for this contact, channel, country and purpose |" in doc
+    section6 = doc[doc.index("\n## 6. Consent records"):doc.index("\n## 7. ")]
+    assert "Records are keyed by tenant, `contactRef`, `channel`, `country` and `purpose`" in section6
+    assert "MSG-005" in section6
+    record = json.loads((C / "connector-messaging.schema.json").read_text(encoding="utf-8"))["$defs"]["consentRecord"]
+    assert {"tenantId", "contactRef", "channel", "country", "purpose"} <= set(record["required"])
+    assert "marketing" in record["properties"]["purpose"]["enum"]
 
 
 RIGID = json.loads((C / "engine-rigid-fields.json").read_text(encoding="utf-8"))

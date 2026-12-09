@@ -10,10 +10,12 @@ from __future__ import annotations
 import logging
 from typing import Iterator, Optional
 
+from reports.errors import ReportError
+
 from .allowlist import Allowlist
 from .errors import firewall_exception, map_tool_error
 from .models import (Caller, Limits, ModelReply, ModelRequest, RunEvent, RunResult, Span, Step, TaintState, ToolCall,
-                     ToolRequest, Usage)
+                     ToolRequest, ToolResponse, Usage)
 from .ports import BudgetStop, CancelToken, Clock, EventSink, Ids, ModelPort, ToolPort, TraceStore
 from .untrusted import args_hash, canonical, redact_args, sha, wrap_data
 
@@ -285,6 +287,8 @@ class AgentLoop:
         try:
             resp = self.tools.call(req)
             status = resp.status
+        except ReportError as e:  # a coded refusal: class and retry come from the catalog, not the firewall
+            resp, status = ToolResponse(status="error", error={"code": e.code}), "error"
         except Exception as e:
             err = firewall_exception(e)
             self._span("tool", t0, "error", error_code=err["code"], **base)
@@ -316,7 +320,8 @@ class AgentLoop:
             return f"ok: result in data item {item.content_id}", item, None
         err = map_tool_error(resp.error)
         self._span("tool", t0, "error", error_code=err["code"], audit_id=audit, **base)
-        yield RunEvent("tool_end", {"call_id": cid, "status": "error", "code": err["code"]})
+        told = {"message_key": err["message_key"]} if "domain" in err else {}  # report refusals name their text
+        yield RunEvent("tool_end", {"call_id": cid, "status": "error", "code": err["code"], **told})
         if err["code"] == "budget_exceeded":
             self._stop = _Stop("stopped", "budget", "budget_exceeded", "tool_api")
         elif err["code"] == "rate_limited":  # retrying inside this run only spends model steps (SEC-009)

@@ -70,7 +70,7 @@ class AguiRuntimeAdapter:
                 yield {"type": "TOOL_CALL_ARGS", "toolCallId": d["call_id"], "delta": json.dumps(d["args"] or {})}
                 yield {"type": "TOOL_CALL_END", "toolCallId": d["call_id"]}
             elif ev.kind == "tool_end":
-                body = {k: v for k, v in d.items() if k in ("status", "code", "approval_id")}
+                body = {k: v for k, v in d.items() if k in ("status", "code", "message_key", "approval_id")}
                 yield {"type": "TOOL_CALL_RESULT", "toolCallId": d["call_id"], "messageId": self.ids.new_id("msg"),
                        "content": json.dumps(body)}
             elif ev.kind == "approval":

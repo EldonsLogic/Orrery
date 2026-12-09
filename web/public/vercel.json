@@ -1,0 +1,23 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": null,
+  "installCommand": "echo no dependencies",
+  "buildCommand": "node scripts/copy-tokens.mjs",
+  "outputDirectory": "static",
+  "rewrites": [
+    { "source": "/((?!tokens\\.css|tokens\\.proposed\\.css|public\\.css).*)", "destination": "/api/index" }
+  ],
+  "headers": [
+    {
+      "source": "/(.*)",
+      "headers": [
+        { "key": "X-Robots-Tag", "value": "noindex, nofollow" },
+        { "key": "Referrer-Policy", "value": "same-origin" },
+        { "key": "X-Content-Type-Options", "value": "nosniff" },
+        { "key": "X-Frame-Options", "value": "DENY" }
+      ]
+    }
+  ],
+  "functions": { "api/index.mjs": { "includeFiles": "messages/**" } },
+  "git": { "deploymentEnabled": true }
+}

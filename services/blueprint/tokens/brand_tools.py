@@ -1,8 +1,10 @@
-"""Adapter around the brand tools in docs/brand/tools (themelib.py, derive_tenant_theme.py). Those are reused, not rewritten.
+"""Adapter around the brand tools (themelib.py, derive_tenant_theme.py). Those are reused, not rewritten.
 
-derive_tenant_theme.py does `import themelib as T`, so a plain import would need docs/brand/tools on sys.path. Instead both
-files are loaded by file path with importlib, once, with `themelib` registered for the duration of the load only (sys.path is
-never changed and no bytecode is written next to the docs). The adapter turns derive's English reasons into stable codes.
+The tools run from the pinned copy in tokens/vendor (Q-65: nothing under docs/ is read at runtime); a drift test keeps it
+byte-identical to docs/brand. derive_tenant_theme.py does `import themelib as T`, so a plain import would need vendor/tools on
+sys.path. Instead both files are loaded by file path with importlib, once, with `themelib` registered for the duration of the
+load only (sys.path is never changed and no bytecode is written next to the copy). The adapter turns derive's English reasons
+into stable codes.
 """
 from __future__ import annotations
 
@@ -16,12 +18,11 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from . import codes as C
 
-REPO = Path(__file__).resolve().parents[3]
-TOOLS_DIR = REPO / "docs" / "brand" / "tools"
+TOOLS_DIR = Path(__file__).resolve().parent / "vendor" / "tools"
 
 
 class BrandToolsUnavailable(RuntimeError):
-    """docs/brand/tools could not be loaded."""
+    """The pinned brand tools (tokens/vendor/tools) could not be loaded."""
 
 
 _loaded: Optional[Tuple[ModuleType, ModuleType]] = None

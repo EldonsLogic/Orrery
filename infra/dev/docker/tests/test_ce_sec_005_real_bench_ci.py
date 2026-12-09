@@ -27,6 +27,7 @@ ENGINE_TEST_DIR = (
 ENGINE_TEST_FILES = (
     ENGINE_TEST_DIR / "test_ce_sec_005_real_bench.py",
     ENGINE_TEST_DIR / "test_ce_sec_005_live_http.py",
+    ENGINE_TEST_DIR / "test_cmp_005_hijri_real_bench.py",
 )
 REAL_BENCH_WORKFLOW = REPO_ROOT / ".github" / "workflows" / "real-bench.yml"
 
@@ -146,6 +147,10 @@ class TestCeSec005RealBenchCI(unittest.TestCase):
         self.assertEqual(rc, 0)
         compose_ops = [args for kind, args in calls if kind == "compose"]
         self.assertIn(("up", "-d", "--build"), compose_ops)
+        # GOV-049: a cold image pull and build run first, under their own limit, not the startup one.
+        up_at = compose_ops.index(("up", "-d", "--build"))
+        self.assertLess(compose_ops.index(("pull", "--ignore-buildable")), up_at)
+        self.assertLess(compose_ops.index(("build",)), up_at)
         modules = ("change_engine.tests.test_ce_sec_005_real_bench", "change_engine.tests.test_ce_sec_005_live_http")
         self.assertTrue(any(all(module in args for module in modules) for args in compose_ops))
         self.assertIn(("down", "-v", "--remove-orphans"), compose_ops)

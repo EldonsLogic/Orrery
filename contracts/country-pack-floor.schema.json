@@ -1,0 +1,84 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:platform:contract:country-pack-floor:0.1.0",
+  "version": "0.1.0",
+  "title": "Country index floor in the registry (minIndexSeq)",
+  "description": "Draft. Per country and key environment, the lowest country index sequence the loader may accept: the registry's minIndexSeq (ADR-0071 1.6, 3.1; CMP39-T34). It is advanced on every publish, republish, withdrawal, floor raise, follow-up closure and key rotation, after the index is written (index-then-registry order). It never goes down. The control plane (CMP-047) writes it; the loader reads minIndexSeq and indexDigest through PinSource and never writes it. Unknown keys are refused. Rules JSON Schema cannot express are in x-validator-rules.",
+  "x-validator-rules": [
+    "a floor write for a countryCode and keyEnv never lowers minIndexSeq; it raises it, or leaves it unchanged only when indexDigest equals the prior row's indexDigest (a different indexDigest at the same minIndexSeq is floor equivocation and is refused)",
+    "the first floor row for a countryCode and keyEnv has floorSeq 1; the countryCode and keyEnv of old and new rows are the same",
+    "a missing or schema-invalid floor row refuses registry_unavailable for every store-pinned load (never defaulted to 0 or 1, never taken from a cache)",
+    "indexDigest is verified by the control plane when it writes the row (it must equal the digest of the index payload at minIndexSeq as the registry verified it); PinSource returns minIndexSeq and indexDigest together (Eldon's decision 2026-12-04, Q-755), and the loader refuses index_equivocation when the payload digest of its verified index at minIndexSeq differs. The compare is mandatory when minIndexSeq is at or above the loader's high-water indexSeq (always on a seed, which walks predecessorDigest from the latest index back to minIndexSeq and compares before it stores anything): if the loader then does not hold the index at minIndexSeq it refuses index_chain_broken. Below the high-water mark the loader's own compare-and-set chain is the anchor. A missing or malformed value refuses registry_unavailable",
+    "floorSeq goes up by one on every change for the countryCode and keyEnv",
+    "minIndexSeq is at most the indexSeq of the newest index the store holds for the country and keyEnv, and indexDigest is the digest of the exact payload bytes of the index at minIndexSeq as the registry verified it; the registry writes the row only after the index is written",
+    "the row is read per call, never cached across calls by the loader (registry_unavailable, CMP39-T29)",
+    "changedBy is a staff or service subject: platform security stream only, never a tenant audit (#316 decisions 2 and 6)",
+    "auditId is the one audit id of the floor change, the same in the registry and the SEC-008 AuditStore entry; the write is refused when the audit write fails"
+  ],
+  "type": "object",
+  "required": [
+    "v",
+    "typ",
+    "countryCode",
+    "keyEnv",
+    "minIndexSeq",
+    "indexDigest",
+    "floorSeq",
+    "changedBy",
+    "changedAt",
+    "auditId"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "v": {
+      "const": 1
+    },
+    "typ": {
+      "const": "country_pack_floor"
+    },
+    "countryCode": {
+      "$ref": "urn:platform:contract:country-pack-common:0.1.0#/$defs/countryCode"
+    },
+    "keyEnv": {
+      "$ref": "urn:platform:contract:country-pack-common:0.1.0#/$defs/keyEnv"
+    },
+    "minIndexSeq": {
+      "$ref": "urn:platform:contract:country-pack-common:0.1.0#/$defs/posInt"
+    },
+    "indexDigest": {
+      "$ref": "urn:platform:contract:country-pack-common:0.1.0#/$defs/digest"
+    },
+    "floorSeq": {
+      "$ref": "urn:platform:contract:country-pack-common:0.1.0#/$defs/posInt"
+    },
+    "changedBy": {
+      "type": "object",
+      "required": [
+        "actorKind",
+        "subject",
+        "tokenId"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "actorKind": {
+          "enum": [
+            "staff",
+            "service"
+          ]
+        },
+        "subject": {
+          "$ref": "urn:platform:contract:country-pack-common:0.1.0#/$defs/staffSubject"
+        },
+        "tokenId": {
+          "$ref": "urn:platform:contract:country-pack-common:0.1.0#/$defs/ref"
+        }
+      }
+    },
+    "changedAt": {
+      "$ref": "urn:platform:contract:country-pack-common:0.1.0#/$defs/utcTime"
+    },
+    "auditId": {
+      "$ref": "urn:platform:contract:country-pack-common:0.1.0#/$defs/ref"
+    }
+  }
+}

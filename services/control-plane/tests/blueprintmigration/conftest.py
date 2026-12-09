@@ -53,12 +53,15 @@ class StaffRoles:
         return value
 
 
+STEP = {"value": "a"}  # what the test migration step writes; a test may set a value JSON cannot hold
+
+
 def registry():
     reg = Registry(latest="0.1.0")
 
     @reg.register("0.1.0", "0.2.0")
     def step(d):
-        d["x_marker"] = "a"
+        d["x_marker"] = STEP["value"]
         return d
     return reg
 
@@ -86,8 +89,12 @@ class World:
         self.audit = FakeAuditStore()
         self.records = InMemoryGrantRecords()
         self.documents = InMemoryDocumentStore()
+        STEP["value"] = "a"
         self.svc = MigrationGrantService(identity=self.idn, support=self.support, audit=self.audit,
-                                         records=self.records)
+                                         records=self.records, documents=self.documents, registry=registry(),
+                                         validate_result=False)
+        self.bp_id = json.loads(FIXTURE.read_text(encoding="utf-8"))["meta"]["id"]
+        self.store()
 
     def staff(self, sid="s-1", mfa=True):
         token = self.idn.issue_staff_token(sid, mfa_satisfied=mfa, auth_time=self.clock())
@@ -97,8 +104,17 @@ class World:
         token = self.idn.issue_customer_token("p-owner", tenant, mfa_satisfied=True, auth_time=self.clock())
         return self.idn.verify_customer_token(token.access_token, tenant)
 
-    def support_grant(self, staff, tenant=TENANT, scope=frozenset({"blueprint.migrate"})):
-        gid = self.support.request(staff, tenant, "schema migration", scope, 3600)
+    def store(self, state="owner_approved", tenant=TENANT, **meta):
+        doc = self.frozen(state)
+        doc["meta"].update(meta)
+        self.documents.save(tenant, self.bp_id, 1, doc)
+        return doc
+
+    def stored(self, tenant=TENANT):
+        return self.documents.get(tenant, self.bp_id, 1)
+
+    def support_grant(self, staff, tenant=TENANT, scope=frozenset({"blueprint.migrate"}), duration=3600):
+        gid = self.support.request(staff, tenant, "schema migration", scope, duration)
         self.support.approve(self.owner(tenant), gid)
         return gid
 

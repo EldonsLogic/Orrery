@@ -1,58 +1,100 @@
-"""BPL-047 (Q-87): the control plane's real verifier for migrating a frozen Blueprint revision.
+"""BPL-047 (Q-87, ADR-0117 Proposed): the control plane migrates a tenant's stored frozen Blueprint revision.
 
 The grant is built only from a verified staff human session with a fresh, spent step-up, the migrator role and an
-owner-approved support grant for the tenant; the verifier re-checks all of it, the audit record and single use."""
+owner-approved support grant for the tenant; the service reads the stored revision itself, never a caller's copy;
+the verifier re-checks everything, the audit record and single use; the result is saved once, audited first."""
 import dataclasses
+import hashlib
+import json
+import threading
 
 import pytest
-from conftest import OTHER, TENANT, registry
+from auditstore.fake import FakeTamperer
+from conftest import OTHER, STEP, TENANT
 
 from blueprintmigration import MigrationGrantError
-from migrate import migrate
 
 
-def _issue(w, staff=None, gid=None, doc=None, tenant=TENANT, target="0.2.0"):
+def _issue(w, staff=None, gid=None, tenant=TENANT, target="0.2.0", revision=1, bp_id=None):
     staff = staff or w.staff()
     gid = gid or w.support_grant(staff, tenant)
-    grant = w.svc.issue(staff, gid, tenant, doc or w.frozen(), target)
+    grant = w.svc.issue(staff, gid, tenant, bp_id or w.bp_id, revision, target)
     return staff, gid, grant
-
-
-def _run(w, staff, gid, grant, doc=None, tenant=TENANT):
-    return migrate(doc or w.frozen(), "0.2.0", registry=registry(), validate_result=False, allow_non_draft=grant,
-                   grant_verifier=w.svc.verifier(staff, gid, tenant))
 
 
 def _code(exc):
     return exc.value.code
 
 
+def _actions(w, tenant=TENANT):
+    return [e.payload()["action"].rsplit(".", 1)[1] for e in w.audit.read(tenant)]
+
+
+def _sha(doc):
+    raw = json.dumps(doc, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
+def _status(w, grant):
+    return w.records.get(grant.audit_ref).status
+
+
 # --- issue -----------------------------------------------------------------------------------------------------
 
-def test_issue_writes_the_audit_record_first_and_binds_the_grant(w):
+def test_issue_reads_the_stored_revision_and_audits_request_then_issue(w):
     staff, _, grant = _issue(w)
-    (event,) = w.audit.read(TENANT)
-    payload = event.payload()
-    assert payload["action"] == "blueprint.migration.grant_issued"
-    assert (payload["operator"], payload["blueprint_id"], payload["revision"], payload["target_version"]) == (
-        staff.subject, grant.blueprint_id, grant.revision, grant.target_version)
-    assert grant.operator == staff.subject and grant.step_up is True
-    assert grant.audit_ref == f"aud:{TENANT}:{event.seq}:{event.event_hash}"
+    first, second = w.audit.read(TENANT)
+    p = first.payload()
+    assert _actions(w) == ["grant_issue_requested", "grant_issued"]
+    assert (p["operator"], p["blueprint_id"], p["revision"], p["target_version"], p["previous_build_state"]) == (
+        staff.subject, w.bp_id, 1, "0.2.0", "owner_approved")
+    assert p["source_sha256"] == _sha(w.stored())
+    assert second.payload()["grant_audit_ref"] == grant.audit_ref == f"aud:{TENANT}:0:{first.event_hash}"
+
+
+@pytest.mark.parametrize("state", ["draft", "live", "future_state", None, 3])
+def test_the_stored_state_decides_not_the_caller(w, state):
+    w.store(state)
+    with pytest.raises(MigrationGrantError) as e:
+        _issue(w)
+    assert _code(e) == "MGV-005" and w.audit.read(TENANT) == ()
+
+
+def test_a_missing_or_mismatched_stored_revision_is_refused(w):
+    for kw in ({"revision": 2}, {"bp_id": "other-blueprint"}):
+        with pytest.raises(MigrationGrantError) as e:
+            _issue(w, **kw)
+        assert _code(e) == "MGV-005"
+    w.store(revision=True)
+    with pytest.raises(MigrationGrantError) as e:
+        _issue(w)
+    assert _code(e) == "MGV-005"
+
+
+@pytest.mark.parametrize("kw", [{"target": ""}, {"target": "0.2"}, {"target": "0.2.0​"}, {"target": 2},
+                                {"revision": True}, {"revision": 0}, {"bp_id": "id‮with-bidi"}])
+def test_bad_input_is_refused_before_any_write_and_keeps_the_step_up(w, kw):
+    staff = w.staff()
+    gid = w.support_grant(staff)
+    with pytest.raises(MigrationGrantError) as e:
+        _issue(w, staff=staff, gid=gid, **kw)
+    assert _code(e) == "MGV-005"
+    assert w.audit.read(TENANT) == () and w.records.count() == 0
+    assert _issue(w, staff=staff, gid=gid)[2].operator == "s-1"
 
 
 def test_a_customer_token_cannot_issue(w):
     gid = w.support_grant(w.staff())
     with pytest.raises(MigrationGrantError) as e:
-        w.svc.issue(w.owner(), gid, TENANT, w.frozen(), "0.2.0")
-    assert _code(e) == "MGV-001"
-    assert w.audit.read(TENANT) == ()
+        w.svc.issue(w.owner(), gid, TENANT, w.bp_id, 1, "0.2.0")
+    assert _code(e) == "MGV-001" and w.audit.read(TENANT) == ()
 
 
 def test_a_service_principal_or_plain_object_cannot_issue(w):
     gid = w.support_grant(w.staff())
     for caller in (None, "s-1", {"subject": "s-1"}):
         with pytest.raises(MigrationGrantError) as e:
-            w.svc.issue(caller, gid, TENANT, w.frozen(), "0.2.0")
+            w.svc.issue(caller, gid, TENANT, w.bp_id, 1, "0.2.0")
         assert _code(e) == "MGV-001"
 
 
@@ -61,7 +103,7 @@ def test_a_revoked_staff_session_cannot_issue_or_spend(w):
     w.idn.revoke_staff_sessions("s-1")
     assert w.svc.verifier(staff, gid, TENANT)(grant) is False
     with pytest.raises(MigrationGrantError) as e:
-        w.svc.issue(staff, gid, TENANT, w.frozen(), "0.2.0")
+        w.svc.migrate_stored(staff, gid, TENANT, grant)
     assert _code(e) == "MGV-001"
 
 
@@ -72,7 +114,7 @@ def test_tenant_binding_needs_an_approved_support_grant_for_that_tenant_and_scop
     pending = w.support.request(staff, TENANT, "x", frozenset({"blueprint.migrate"}), 600)
     for gid in (other_tenant, wrong_scope, pending, "nope"):
         with pytest.raises(MigrationGrantError) as e:
-            w.svc.issue(staff, gid, TENANT, w.frozen(), "0.2.0")
+            w.svc.issue(staff, gid, TENANT, w.bp_id, 1, "0.2.0")
         assert _code(e) == "MGV-002"
     assert w.audit.read(TENANT) == ()
 
@@ -80,7 +122,7 @@ def test_tenant_binding_needs_an_approved_support_grant_for_that_tenant_and_scop
 def test_another_staff_members_support_grant_does_not_bind(w):
     gid = w.support_grant(w.staff("s-2"))
     with pytest.raises(MigrationGrantError) as e:
-        w.svc.issue(w.staff("s-1"), gid, TENANT, w.frozen(), "0.2.0")
+        w.svc.issue(w.staff("s-1"), gid, TENANT, w.bp_id, 1, "0.2.0")
     assert _code(e) == "MGV-002"
 
 
@@ -90,7 +132,7 @@ def test_the_migrator_role_is_required_fail_closed(w, roles):
     gid = w.support_grant(staff)
     w.staff_roles.roles["s-1"] = roles
     with pytest.raises(MigrationGrantError) as e:
-        w.svc.issue(staff, gid, TENANT, w.frozen(), "0.2.0")
+        w.svc.issue(staff, gid, TENANT, w.bp_id, 1, "0.2.0")
     assert _code(e) == "MGV-003"
 
 
@@ -99,26 +141,19 @@ def test_a_stale_step_up_cannot_issue(w):
     gid = w.support_grant(staff)
     w.clock.advance(301)
     with pytest.raises(MigrationGrantError) as e:
-        w.svc.issue(staff, gid, TENANT, w.frozen(), "0.2.0")
+        w.svc.issue(staff, gid, TENANT, w.bp_id, 1, "0.2.0")
     assert _code(e) == "MGV-004"
 
 
-def test_one_step_up_issues_one_grant_and_one_audit_event(w):
+def test_one_sign_in_issues_one_grant_whatever_tokens_it_minted(w):
     staff, gid, _ = _issue(w)
-    with pytest.raises(MigrationGrantError) as e:
-        w.svc.issue(staff, gid, TENANT, w.frozen("team_reviewed"), "0.2.0")
-    assert _code(e) == "MGV-004"
-    assert len(w.audit.read(TENANT)) == 1  # a refused repeat writes no grant_issued event
-
-
-@pytest.mark.parametrize("state", ["draft", "live", "future_state", None, 3])
-def test_only_a_pre_live_frozen_revision_gets_a_grant(w, state):
-    doc = w.frozen()
-    doc["meta"]["buildState"] = state
-    staff = w.staff()
-    with pytest.raises(MigrationGrantError) as e:
-        w.svc.issue(staff, w.support_grant(staff), TENANT, doc, "0.2.0")
-    assert _code(e) == "MGV-005"
+    second_token = w.staff("s-1")  # same sign-in time, a new session id
+    assert second_token.session_id != staff.session_id and second_token.auth_time == staff.auth_time
+    for caller in (staff, second_token):
+        with pytest.raises(MigrationGrantError) as e:
+            w.svc.issue(caller, gid, TENANT, w.bp_id, 1, "0.2.0")
+        assert _code(e) == "MGV-004"
+    assert _actions(w) == ["grant_issue_requested", "grant_issued"]
 
 
 def test_a_failed_audit_write_issues_nothing_and_keeps_the_step_up(w):
@@ -126,28 +161,27 @@ def test_a_failed_audit_write_issues_nothing_and_keeps_the_step_up(w):
     gid = w.support_grant(staff)
     w.audit.fail_next_write()
     with pytest.raises(MigrationGrantError) as e:
-        w.svc.issue(staff, gid, TENANT, w.frozen(), "0.2.0")
-    assert _code(e) == "MGV-006"
-    assert w.records.count() == 0
-    assert w.svc.issue(staff, gid, TENANT, w.frozen(), "0.2.0").operator == "s-1"
+        w.svc.issue(staff, gid, TENANT, w.bp_id, 1, "0.2.0")
+    assert _code(e) == "MGV-006" and w.records.count() == 0
+    assert w.svc.issue(staff, gid, TENANT, w.bp_id, 1, "0.2.0").operator == "s-1"
+
+
+def test_a_lost_record_race_leaves_only_the_request_event(w, monkeypatch):
+    staff = w.staff()
+    gid = w.support_grant(staff)
+    monkeypatch.setattr(w.records, "put_new", lambda rec, key: False)
+    with pytest.raises(MigrationGrantError) as e:
+        w.svc.issue(staff, gid, TENANT, w.bp_id, 1, "0.2.0")
+    assert _code(e) == "MGV-004" and _actions(w) == ["grant_issue_requested"]
 
 
 # --- verify ----------------------------------------------------------------------------------------------------
 
-def test_a_real_grant_migrates_once_and_resets_to_draft(w):
-    staff, gid, grant = _issue(w)
-    r = _run(w, staff, gid, grant)
-    assert r.ok and r.requires_reapproval and r.blueprint["meta"]["buildState"] == "draft"
-    again = _run(w, staff, gid, grant)
-    assert [i.code for i in again.errors] == ["MIG-STATE-003"]
-
-
 def test_a_grant_that_was_never_issued_is_refused(w):
     staff, gid, grant = _issue(w)
-    forged = type(grant)(**{f.name: getattr(grant, f.name) for f in dataclasses.fields(grant)}
-                         | {"audit_ref": f"aud:{TENANT}:0:" + "0" * 64})
+    forged = dataclasses.replace(grant, audit_ref=f"aud:{TENANT}:0:" + "0" * 64)
     assert w.svc.verifier(staff, gid, TENANT)(forged) is False
-    assert _run(w, staff, gid, grant).ok  # the real one is untouched
+    assert _status(w, grant) == "issued"
 
 
 @pytest.mark.parametrize("field,value", [("operator", "s-2"), ("revision", 2), ("blueprint_id", "other"),
@@ -159,8 +193,7 @@ def test_a_grant_altered_after_issue_is_refused(w, field, value):
 
 def test_the_wrong_tenant_is_refused(w):
     staff, gid, grant = _issue(w)
-    other_gid = w.support_grant(staff, OTHER)
-    assert w.svc.verifier(staff, other_gid, OTHER)(grant) is False
+    assert w.svc.verifier(staff, w.support_grant(staff, OTHER), OTHER)(grant) is False
 
 
 def test_another_staff_session_cannot_spend_the_grant(w):
@@ -177,6 +210,14 @@ def test_a_step_up_gone_stale_before_use_is_refused(w):
     assert w.svc.verifier(staff, gid, TENANT)(grant) is False
 
 
+def test_an_expired_support_grant_stops_the_verifier(w):
+    staff = w.staff()
+    gid = w.support_grant(staff, duration=60)
+    _, _, grant = _issue(w, staff=staff, gid=gid)
+    w.clock.advance(61)  # step-up still fresh, support grant over
+    assert w.svc.verifier(staff, gid, TENANT)(grant) is False
+
+
 def test_a_revoked_support_grant_or_role_stops_the_verifier(w):
     staff, gid, grant = _issue(w)
     w.support.revoke(w.owner(), gid)
@@ -186,11 +227,29 @@ def test_a_revoked_support_grant_or_role_stops_the_verifier(w):
     assert w.svc.verifier(staff, gid, TENANT)(grant) is False
 
 
-def test_a_missing_or_rewritten_audit_record_is_refused(w):
-    from auditstore.fake import FakeTamperer
+def test_a_suspended_tenant_stops_the_run(w):
+    staff, gid, grant = _issue(w)
+    w.idn.suspend_tenant(TENANT)
+    with pytest.raises(MigrationGrantError):
+        w.svc.migrate_stored(staff, gid, TENANT, grant)
+    assert _status(w, grant) == "issued"
+
+
+def test_a_removed_audit_event_is_refused(w):
     staff, gid, grant = _issue(w)
     FakeTamperer(w.audit).remove(TENANT, 0)
     assert w.svc.verifier(staff, gid, TENANT)(grant) is False
+
+
+def test_a_rewritten_audit_event_is_refused(w):
+    from auditstore import AuditEvent, canonical_payload, event_hash
+    staff, gid, grant = _issue(w)
+    old = w.audit.read(TENANT)[0]
+    body = canonical_payload({**old.payload(), "target_version": "9.9.9"})
+    FakeTamperer(w.audit).replace(TENANT, 0, AuditEvent(TENANT, 0, old.prev_hash, body,
+                                                         event_hash(TENANT, 0, old.prev_hash, body)))
+    assert w.svc.verifier(staff, gid, TENANT)(grant) is False
+    assert _status(w, grant) == "issued"
 
 
 def test_the_verifier_never_raises_and_returns_exactly_true(w):
@@ -202,75 +261,126 @@ def test_the_verifier_never_raises_and_returns_exactly_true(w):
     assert v(grant) is False
     w.records.fail_all = False
     assert v(grant) is True
+    assert _actions(w)[-1] == "grant_used"
 
 
-def test_two_concurrent_verifications_spend_it_once(w):
+def test_spending_is_audited_first_and_a_failed_write_spends_nothing(w):
+    staff, gid, grant = _issue(w)
+    w.audit.fail_next_write()
+    assert w.svc.verifier(staff, gid, TENANT)(grant) is False
+    assert _status(w, grant) == "issued"
+
+
+def test_two_threads_spend_it_once(w):
     staff, gid, grant = _issue(w)
     v = w.svc.verifier(staff, gid, TENANT)
-    assert [v(grant), v(grant)] == [True, False]
+    out, gate = [], threading.Barrier(2)
+
+    def run():
+        gate.wait()
+        out.append(v(grant))
+    threads = [threading.Thread(target=run) for _ in range(2)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert sorted(out) == [False, True]
 
 
-# --- save ------------------------------------------------------------------------------------------------------
+# --- run and save ----------------------------------------------------------------------------------------------
 
-def test_saving_a_migrated_document_appends_a_store_record(w):
+def test_the_stored_revision_is_migrated_saved_once_and_reset_to_draft(w):
     staff, gid, grant = _issue(w)
-    r = _run(w, staff, gid, grant)
-    w.svc.save_migrated(staff, gid, TENANT, r, w.documents)
-    saved = w.documents.get(TENANT, grant.blueprint_id, grant.revision)
-    assert saved == r.blueprint and saved is not r.blueprint
+    source = _sha(w.stored())
+    saved = w.svc.migrate_stored(staff, gid, TENANT, grant)
+    assert saved == w.stored() and saved["meta"]["buildState"] == "draft" and saved["x_marker"] == "a"
+    assert _actions(w) == ["grant_issue_requested", "grant_issued", "grant_used", "save_requested", "saved"]
     requested, last = (e.payload() for e in w.audit.read(TENANT)[-2:])
-    assert (requested["action"], last["action"]) == ("blueprint.migration.save_requested", "blueprint.migration.saved")
-    assert requested["content_sha256"] == last["content_sha256"]
-    assert (last["grant_audit_ref"], last["from_version"], last["to_version"], last["previous_build_state"]) == (
-        grant.audit_ref, "0.1.0", "0.2.0", "owner_approved")
-    assert len(last["content_sha256"]) == 64
+    assert requested["source_sha256"] == source and requested["content_sha256"] == _sha(saved) == last["content_sha256"]
+    with pytest.raises(MigrationGrantError) as e:
+        w.svc.migrate_stored(staff, gid, TENANT, grant)
+    assert _code(e) == "MGV-010"
 
 
-def test_a_migration_is_saved_once(w):
+def test_stored_content_changed_after_issue_is_refused_and_the_grant_kept(w):
     staff, gid, grant = _issue(w)
-    r = _run(w, staff, gid, grant)
-    w.svc.save_migrated(staff, gid, TENANT, r, w.documents)
+    w.store(state="owner_approved", updatedAt="2026-12-09T00:00:00Z")
     with pytest.raises(MigrationGrantError) as e:
-        w.svc.save_migrated(staff, gid, TENANT, r, w.documents)
-    assert _code(e) == "MGV-010"
+        w.svc.migrate_stored(staff, gid, TENANT, grant)
+    assert _code(e) == "MGV-010" and _status(w, grant) == "issued"
 
 
-def test_save_refuses_an_unverified_grant_a_failed_result_or_another_tenant(w):
+def test_a_stored_revision_turned_live_is_refused(w):
     staff, gid, grant = _issue(w)
-    failed = migrate(w.frozen(), "0.2.0", registry=registry(), validate_result=False, allow_non_draft=grant)
+    w.store("live")
     with pytest.raises(MigrationGrantError) as e:
-        w.svc.save_migrated(staff, gid, TENANT, failed, w.documents)
-    assert _code(e) == "MGV-010"
-    r = _run(w, staff, gid, grant)
-    with pytest.raises(MigrationGrantError) as e:
-        w.svc.save_migrated(staff, w.support_grant(staff, OTHER), OTHER, r, w.documents)
-    assert _code(e) == "MGV-010"
-    r.blueprint["meta"]["buildState"] = "owner_approved"  # tampered after migrate
-    with pytest.raises(MigrationGrantError) as e:
-        w.svc.save_migrated(staff, gid, TENANT, r, w.documents)
-    assert _code(e) == "MGV-010"
-    assert w.documents.get(TENANT, grant.blueprint_id, grant.revision) is None
+        w.svc.migrate_stored(staff, gid, TENANT, grant)
+    assert _code(e) == "MGV-010" and w.stored()["meta"]["buildState"] == "live"
 
 
-def test_a_failed_document_write_is_recorded_and_the_save_can_be_retried(w):
+def test_no_caller_document_or_result_is_accepted(w):
     staff, gid, grant = _issue(w)
-    r = _run(w, staff, gid, grant)
+    for junk in (w.frozen(), {"blueprint": w.frozen()}, None):
+        with pytest.raises(MigrationGrantError) as e:
+            w.svc.migrate_stored(staff, gid, TENANT, junk)
+        assert _code(e) == "MGV-010"
+    assert not hasattr(w.svc, "save_migrated")
+
+
+def test_a_failed_document_write_is_recorded_and_a_retry_resumes(w):
+    staff, gid, grant = _issue(w)
     w.documents.fail_next = True
     with pytest.raises(MigrationGrantError) as e:
-        w.svc.save_migrated(staff, gid, TENANT, r, w.documents)
-    assert _code(e) == "MGV-007"
-    assert w.documents.get(TENANT, grant.blueprint_id, grant.revision) is None
-    assert [ev.payload()["action"] for ev in w.audit.read(TENANT)][-2:] == [
-        "blueprint.migration.save_requested", "blueprint.migration.save_failed"]
-    w.svc.save_migrated(staff, gid, TENANT, r, w.documents)
-    assert w.documents.get(TENANT, grant.blueprint_id, grant.revision) == r.blueprint
+        w.svc.migrate_stored(staff, gid, TENANT, grant)
+    assert _code(e) == "MGV-007" and w.stored()["meta"]["buildState"] == "owner_approved"
+    assert _actions(w)[-2:] == ["save_requested", "save_failed"] and _status(w, grant) == "used"
+    assert w.svc.migrate_stored(staff, gid, TENANT, grant)["meta"]["buildState"] == "draft"
+    assert _actions(w).count("grant_used") == 1
 
 
-def test_a_failed_audit_write_on_save_stores_nothing(w):
+def test_a_failed_audit_write_on_save_stores_nothing_and_a_retry_resumes(w):
     staff, gid, grant = _issue(w)
-    r = _run(w, staff, gid, grant)
-    w.audit.fail_next_write()
+    calls = {"n": 0}
+
+    class Flaky:  # the audit store, failing once at save_requested
+        def append(self, tenant, payload):
+            if payload["action"].endswith("save_requested") and not calls["n"]:
+                calls["n"] += 1
+                w.audit.fail_next_write()
+            return w.audit.append(tenant, payload)
+
+        def read(self, tenant):
+            return w.audit.read(tenant)
+    w.svc._audit = Flaky()
     with pytest.raises(MigrationGrantError) as e:
-        w.svc.save_migrated(staff, gid, TENANT, r, w.documents)
-    assert _code(e) == "MGV-006"
-    assert w.documents.get(TENANT, grant.blueprint_id, grant.revision) is None
+        w.svc.migrate_stored(staff, gid, TENANT, grant)
+    assert _code(e) == "MGV-006" and w.stored()["meta"]["buildState"] == "owner_approved"
+    assert _status(w, grant) == "used"
+    assert w.svc.migrate_stored(staff, gid, TENANT, grant)["meta"]["buildState"] == "draft"
+
+
+def test_content_json_cannot_hold_keeps_the_grant_usable(w):
+    staff, gid, grant = _issue(w)
+    for bad in (float("nan"), "\ud800"):
+        STEP["value"] = bad
+        with pytest.raises(MigrationGrantError) as e:
+            w.svc.migrate_stored(staff, gid, TENANT, grant)
+        assert _code(e) == "MGV-010" and _status(w, grant) == "used"
+    STEP["value"] = "a"
+    assert w.svc.migrate_stored(staff, gid, TENANT, grant)["x_marker"] == "a"
+
+
+def test_a_retry_after_the_support_grant_or_session_is_revoked_is_refused(w):
+    staff, gid, grant = _issue(w)
+    w.documents.fail_next = True
+    with pytest.raises(MigrationGrantError):
+        w.svc.migrate_stored(staff, gid, TENANT, grant)
+    w.support.revoke(w.owner(), gid)
+    with pytest.raises(MigrationGrantError) as e:
+        w.svc.migrate_stored(staff, gid, TENANT, grant)
+    assert _code(e) == "MGV-002"
+    w.idn.revoke_staff_sessions("s-1")
+    with pytest.raises(MigrationGrantError) as e:
+        w.svc.migrate_stored(staff, gid, TENANT, grant)
+    assert _code(e) == "MGV-001"
+    assert w.stored()["meta"]["buildState"] == "owner_approved"

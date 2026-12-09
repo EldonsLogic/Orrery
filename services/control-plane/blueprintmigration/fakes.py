@@ -56,6 +56,7 @@ class InMemoryDocumentStore:
     def __init__(self) -> None:
         self._docs: dict = {}
         self.fail_next = False  # test hook: the next save raises and stores nothing
+        self.fail_next_get = False  # test hook: the next get raises
 
     def save(self, tenant_id: str, blueprint_id: str, revision: int, document: dict) -> None:
         if self.fail_next:
@@ -64,5 +65,8 @@ class InMemoryDocumentStore:
         self._docs[(tenant_id, blueprint_id, revision)] = copy.deepcopy(document)
 
     def get(self, tenant_id: str, blueprint_id: str, revision: int):
+        if self.fail_next_get:
+            self.fail_next_get = False
+            raise RuntimeError("document store unavailable")
         doc = self._docs.get((tenant_id, blueprint_id, revision))
         return copy.deepcopy(doc) if doc is not None else None

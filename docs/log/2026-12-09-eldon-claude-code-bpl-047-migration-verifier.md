@@ -6,12 +6,13 @@ Tool and model: claude-code / opus-5.5
 Plan IDs: BPL-047
 
 ## Summary
-Built the control plane's real issuer and verifier for migrating a frozen Blueprint revision (BPL-047, Q-87 remainder): grant only from a verified staff human session with an owner-approved support grant for the tenant (tenant binding), the `blueprint_migrator` role and a spent fresh step-up; verifier re-checks session, binding, role, step-up, issue record, audit event and single use; a migrated document is saved once with an audit record written first. Tests written first (35).
+Built the control plane's real issuer and verifier for migrating a frozen Blueprint revision (BPL-047, Q-87 remainder): grant only from a verified staff human session with an owner-approved support grant for the tenant (tenant binding), the `blueprint_migrator` role and a spent fresh step-up; verifier re-checks session, binding, role, step-up, issue record, audit event and single use; a migrated document is saved once with an audit record written first. Tests written first (36 at the first head; 50 after the review round).
 
 ## Files touched
 - services/control-plane/blueprintmigration/: new package (service, in-memory fakes).
 - services/control-plane/tests/blueprintmigration/: tests.
 - services/control-plane/README.md: section for the package.
+- docs/decisions/ADR-0117-frozen-blueprint-migration-grants.md, docs/decisions/INDEX.md.
 - services/blueprint/tests/migrate/test_migrate_control_plane_only.py: the grant-name scan allows the one verifier module (outside the brief's listed paths; needed, since that scan forbids naming the grant anywhere else; same lane).
 
 ## Decisions
@@ -19,6 +20,12 @@ Built the control plane's real issuer and verifier for migrating a frozen Bluepr
 - The audit payload holds a hash of the session id, not the id.
 - Review before handback (advisor): a refused repeat issue now writes no audit event; a save writes `save_requested` first and `save_failed` on a document-store failure (retryable). The role, scope and support-grant binding are listed in the PR for the founders to confirm.
 - Q-54 (backward-only step references) goes in a separate PR stacked on #598, which changes the same contract and compiler files.
+
+## Review round 1 (line-by-line by Eldon on #641, head 716b12a0)
+- Item 1 (blocking): the service now holds the document store and reads the stored revision itself; `issue` takes the Blueprint id and revision, checks the stored state and records the content hash; `migrate_stored` reloads, checks the hash, runs `migrate()` with its own verifier and saves. `save_migrated` and caller documents are gone.
+- Items 2 to 5: inputs validated before any write (MGV-005); copy and hash before the record moves; `grant_used` audited before the spend; the step-up key is subject and sign-in time.
+- Lows: request and issued events, checked `saving` to `saved` move (MGV-007), `_move` docstring, code list, `dataclasses.replace`, five more tests plus a rewritten-event case and a two-thread test, stale scan comment. Item 10 (import path) is recorded in ADR-0117 for SEC-008.
+- Open founder points recorded in ADR-0117 (Proposed).
 
 ## Tokens or cost
 Unknown.

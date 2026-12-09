@@ -3,7 +3,7 @@
 Date: 2026-12-06
 Author: eldon
 Tool and model: claude-code / sonnet-5.5
-Plan IDs: BPL-081,OPR-030
+Plan IDs: BPL-081,OPR-022
 
 ## Summary
 Closed Sam's #532 round 5 (07dc89ad): Medium 1 (OPR-030 now lists denial tests for missing, unreadable and non-company scope and a per-admin-role explicit owner approval test for new Blueprints), Low 2 (status check accepts `blocked`). Low 3 answered: the OPR-023 Depends edit belongs on #472 (ADR-0095). Test first; 134 contract tests pass.

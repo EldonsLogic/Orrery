@@ -3,7 +3,7 @@
 Date: 2026-12-07
 Author: eldon
 Tool and model: claude-code / claude-sonnet-5-5
-Plan IDs: BPL-081,OPR-030
+Plan IDs: BPL-081,OPR-022
 
 ## Summary
 Acted on the partner's decision on #532 (2026-12-07): the approval-wording deferral into OPR-030 is accepted (RULES 53); python-tests made green and OPR-030 given the full BPL-082 terms.

@@ -3,7 +3,7 @@
 Date: 2026-12-09
 Author: eldon
 Tool and model: claude-code / sonnet-5-5
-Plan IDs: BPL-081
+Plan IDs: BPL-081,OPR-022
 
 ## Summary
 Merged `main` into #532 and removed the `todo` row OPR-030 the PR added (Eldon's rule 2026-12-09: no plan rows unless he requests one). Its full terms are folded into the existing OPR-022 row (memory admin follow-ups); OPR-022 Depends gain SEC-024 and WEB-027 (the old OPR-030 Depends). No row added versus `main`.

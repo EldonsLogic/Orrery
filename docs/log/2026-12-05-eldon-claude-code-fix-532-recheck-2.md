@@ -3,7 +3,7 @@
 Date: 2026-12-05
 Author: eldon
 Tool and model: claude-code / sonnet-5.5
-Plan IDs: BPL-081,OPR-030
+Plan IDs: BPL-081,OPR-022
 
 ## Summary
 Eldon's second re-check of #532. C1: the guard row was OPR-028, which #514 also uses for a different row; renamed to OPR-030 (the highest id on any branch is OPR-029, #528). C2 correction of the earlier log: OPR-023 does have a plan row, on #472 (branch `opr-022`), and ADR-0091 says so; the previous log (fix-532-recheck) wrongly says no row exists on any branch.

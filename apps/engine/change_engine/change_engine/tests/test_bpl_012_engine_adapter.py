@@ -113,7 +113,7 @@ class TestBpl012EngineAdapter(unittest.TestCase):
         self.assertIsInstance(h, ChangeEngineHarness)
         caps = h.call("capabilities", _ctx("platform"), {})
         self.assertTrue(caps["ok"])
-        self.assertEqual(caps["result"]["adapterId"], "frappe")
+        self.assertEqual(caps["result"]["adapterId"], "change_engine")
         self.assertEqual(caps["result"]["versionSets"], ["set-example", "set-example-2"])
         self.assertTrue(caps["result"]["features"]["previewPredictsExport"])
 
@@ -288,6 +288,91 @@ class TestBpl012EngineAdapter(unittest.TestCase):
             ]
             self.assertGreaterEqual(len(tables), 1)
             a2.store.conn.close()
+
+    def _provision(self, adapter_id: str) -> tuple[ChangeEngineHarness, dict]:
+        h = make_harness()
+        prov = h.call(
+            "provision_site",
+            _ctx(),
+            {
+                "idempotencyKey": "prov_alias_00000001",
+                "engineTarget": {"adapter": adapter_id, "versionSet": "set-example"},
+                "countryPack": "sa",
+                "siteClass": "production",
+                "blueprintId": "example-trading-001",
+            },
+        )
+        return h, prov
+
+    def test_provision_site_with_legacy_frappe_id_stores_and_returns_change_engine(self):
+        h, prov = self._provision("frappe")
+        self.assertTrue(prov["ok"], prov)
+        self.assertEqual(prov["result"]["engineTarget"]["adapter"], "change_engine")
+        status = h.call("site_status", _ctx(), {})
+        self.assertEqual(status["result"]["engineTarget"]["adapter"], "change_engine")
+
+    def test_reprovision_existing_site_with_the_other_id_under_a_new_key_is_the_same_target(self):
+        h, prov = self._provision("frappe")
+        self.assertTrue(prov["ok"], prov)
+        for i, adapter_id in enumerate(("change_engine", "frappe")):
+            again = h.call(
+                "provision_site",
+                _ctx(),
+                {
+                    "idempotencyKey": f"prov_alias_other_{i:08d}",
+                    "engineTarget": {"adapter": adapter_id, "versionSet": "set-example"},
+                    "countryPack": "sa",
+                    "siteClass": "production",
+                    "blueprintId": "example-trading-001",
+                },
+            )
+            self.assertTrue(again["ok"], (adapter_id, again))
+            self.assertEqual(again["result"]["engineTarget"]["adapter"], "change_engine")
+
+    def test_site_row_stored_with_the_legacy_id_is_the_same_target_and_reports_change_engine(self):
+        # A site provisioned before ADR-0086 holds `frappe`: every path reports `change_engine` (contract 16.12).
+        h, prov = self._provision("change_engine")
+        self.assertTrue(prov["ok"], prov)
+        conn = h.adapter.store.conn
+        conn.execute("UPDATE adapter_sites SET engine_target_json = ?",
+                     (json.dumps({"adapter": "frappe", "versionSet": "set-example"}),))
+        conn.raw.commit()
+        for i, adapter_id in enumerate(("change_engine", "frappe")):
+            again = h.call(
+                "provision_site",
+                _ctx(),
+                {
+                    "idempotencyKey": f"prov_legacy_row_{i:08d}",
+                    "engineTarget": {"adapter": adapter_id, "versionSet": "set-example"},
+                    "countryPack": "sa",
+                    "siteClass": "production",
+                    "blueprintId": "example-trading-001",
+                },
+            )
+            self.assertTrue(again["ok"], (adapter_id, again))
+            self.assertEqual(again["result"]["engineTarget"]["adapter"], "change_engine")
+        self.assertEqual(h.call("site_status", _ctx(), {})["result"]["engineTarget"]["adapter"], "change_engine")
+        exported = h.call("export_config", _ctx(), {})["result"]["export"]
+        self.assertEqual(exported["engineTarget"]["adapter"], "change_engine")
+
+    def test_provision_site_refuses_an_unknown_adapter_id(self):
+        _, prov = self._provision("other_engine")
+        self.assertFalse(prov["ok"])
+        self.assertEqual(prov["error"]["code"], "unsupported_engine_target")
+
+    def test_artifact_with_legacy_frappe_adapter_is_accepted_and_other_engine_is_refused(self):
+        h, prov = self._provision("change_engine")
+        self.assertTrue(prov["ok"], prov)
+        for adapter_id, accepted in (("change_engine", True), ("frappe", True), ("other_engine", False)):
+            art = _make_initial_build()
+            art["engineTarget"]["adapter"] = adapter_id
+            art = _seal(art)
+            res = h.call("plan", _ctx(), {"artifact": art})
+            if accepted:
+                self.assertTrue(res["ok"], (adapter_id, res))
+            else:
+                self.assertFalse(res["ok"], (adapter_id, res))
+                self.assertEqual(res["error"]["code"], "unsupported_engine_target")
 
     def test_production_without_test_hooks_blocks_all_hooks(self):
         h = make_harness().without_test_hooks()

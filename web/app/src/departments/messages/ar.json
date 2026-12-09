@@ -1,0 +1,84 @@
+{
+  "sampleNotice": "بيانات تجريبية. هذه الشاشات غير مرتبطة بسجلاتك بعد.",
+  "nav": { "label": "الأقسام" },
+  "names": {
+    "sales": "المبيعات",
+    "purchasing": "المشتريات",
+    "inventory": "المخزون والمستودع",
+    "accounting": "المحاسبة والمالية"
+  },
+  "intro": {
+    "sales": "عروض الأسعار والطلبات وما يدين به العملاء لك.",
+    "purchasing": "ما طلبته من الموردين وما ينتظر الوصول.",
+    "inventory": "ما هو متوفر في المخزون وما يوشك على النفاد وما تحرك اليوم.",
+    "accounting": "الفواتير والمدفوعات وإقفال الشهر في مكان واحد."
+  },
+  "sections": {
+    "figures": "الأرقام الرئيسية",
+    "attention": "يحتاج إلى انتباه",
+    "quick": "ابدأ عملاً جديداً",
+    "recent": "السجلات الأخيرة"
+  },
+  "basis": { "period": "شهر {date}", "asOf": "حتى {date}" },
+  "metrics": {
+    "sales": { "revenue": "إيرادات المبيعات", "order_count": "عدد طلبات البيع", "open_quotes": "عروض الأسعار المفتوحة" },
+    "finance": { "receivables_outstanding": "الذمم المدينة المستحقة", "payables_outstanding": "الذمم الدائنة المستحقة", "cash_position": "المركز النقدي" },
+    "purchasing": { "spend": "إنفاق المشتريات", "open_orders": "أوامر الشراء المفتوحة" },
+    "inventory": { "stock_value": "قيمة المخزون", "low_stock_items": "أصناف توشك على النفاد" }
+  },
+  "attention": {
+    "empty": "لا شيء يحتاج إلى انتباه الآن.",
+    "open": "افتح القائمة",
+    "count": "{count, plural, zero {لا سجلات} one {سجل واحد} two {سجلان} few {# سجلات} many {# سجلاً} other {# سجل}}",
+    "items": {
+      "orders_to_approve": "طلبات بيع بانتظار الموافقة",
+      "orders_to_deliver": "طلبات بيع جاهزة للتسليم",
+      "invoices_overdue": "فواتير عملاء تجاوزت موعد استحقاقها",
+      "pos_to_approve": "أوامر شراء بانتظار الموافقة",
+      "receipts_pending": "أوامر شراء لم تُستلم بعد",
+      "bills_to_pay": "فواتير موردين مستحقة هذا الأسبوع",
+      "items_low": "أصناف دون حد إعادة الطلب",
+      "transfers_open": "تحويلات مخزون جارية",
+      "invoices_draft": "فواتير في حالة مسودة",
+      "payments_unmatched": "مدفوعات غير مطابقة لفاتورة"
+    }
+  },
+  "quick": {
+    "new_quote": "عرض سعر جديد",
+    "new_sales_order": "طلب بيع جديد",
+    "new_customer": "عميل جديد",
+    "new_purchase_order": "أمر شراء جديد",
+    "new_supplier": "مورد جديد",
+    "new_stock_transfer": "تحويل مخزون جديد",
+    "new_item": "صنف جديد",
+    "new_invoice": "فاتورة جديدة",
+    "new_payment": "تسجيل دفعة"
+  },
+  "recent": {
+    "empty": "لا توجد سجلات حديثة.",
+    "caption": "السجلات الأخيرة في {name}",
+    "record": "السجل",
+    "kind": "النوع",
+    "state": "الحالة",
+    "entities": {
+      "sales_order": "طلب بيع",
+      "sales_invoice": "فاتورة بيع",
+      "customer": "عميل",
+      "item": "صنف",
+      "purchase_order": "أمر شراء",
+      "stock_transfer": "تحويل مخزون",
+      "payment": "دفعة"
+    },
+    "states": { "draft": "مسودة", "pending_approval": "بانتظار الموافقة", "approved": "معتمد", "delivered": "تم التسليم", "in_transit": "قيد النقل", "ordered": "تم الطلب", "paid": "مدفوع" }
+  },
+  "state": { "loading": "جارٍ تحميل القسم", "retry": "حاول مرة أخرى", "unknownLabel": "رقم بلا اسم", "unknownKind": "سجل", "unknownState": "حالة غير معروفة" },
+  "empty": "لا يتوفر أي قسم لدورك.",
+  "listError": "تعذّر تحميل قائمة الأقسام. تحقق من اتصالك وحاول مرة أخرى.",
+  "errors": {
+    "title": "تعذر عرض هذا القسم",
+    "DEP-001": "دورك لا يسمح بفتح هذا القسم.",
+    "DEP-002": "لا توجد أرقام لهذا القسم بعد.",
+    "other": "حدث خطأ ما. حاول مرة أخرى أو عد لاحقاً.",
+    "network": "تعذّر تحميل القسم. تحقق من اتصالك وحاول مرة أخرى."
+  }
+}

@@ -13,7 +13,7 @@ The page map, mega menu, footer, URL scheme, page templates and content rules fo
 - **Every claim is vetted.**
   - Regulatory facts carry an official source link and a "verified on" date. Facts marked UNVERIFIED in research never reach a page.
   - Never "certified", "approved", "compliant" or "guaranteed" (product book section 9.8).
-  - The engine underneath is never named or hinted at (ADR-0016). The engine is Seshat and the assistant is Sesh (ADR-0082).
+  - The open-source core underneath is never named or hinted at (ADR-0016). Customer copy calls the platform Seshat and the assistant Sesh (ADR-0082), only after LEG-008 reports on both names; "Seshat" is never applied to the core, its apps or its errors.
   - The name is Seshna, in Latin letters on every page and in every language, with no Arabic-script form (ADR-0066).
 - **Numbers come from code.** Sample figures, calculators and worked examples are computed, never typed by hand. Calculators that compute tax, zakat or end of service get accountant sign-off before launch.
 - **Authentic, not a template.** Every page shows the product working: Sesh drafts, code computes, a person approves. These are always three labelled steps, the one thing no competitor shows (benchmark section 4).

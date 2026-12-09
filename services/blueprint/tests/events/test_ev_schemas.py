@@ -305,3 +305,153 @@ def test_email_unsubscribe_lift_basis_and_contact_are_fixed(patch):
     ev = make("email.suppression_lifted")
     ev["data"] = {**ev["data"], **patch}
     assert not validate_event(stamp(ev, 1)).ok
+
+
+PAYMENTS_SCHEMA = Path(__file__).resolve().parents[4] / "contracts" / "connector-payments.schema.json"
+
+
+def payment_types():
+    doc = json.loads(PAYMENTS_SCHEMA.read_text(encoding="utf-8"))
+    return set(doc["$defs"]["payment_event"]["properties"]["type"]["enum"])
+
+
+def test_payment_types_registered_and_domain_reserved():
+    """DSC-021: every payment_event type is registered; record patterns cannot claim the payment domain."""
+    reg = default_registry()
+    assert {k for k in reg.keys() if k.startswith("payment.")} == payment_types()
+    for verb in ("created", "updated", "transitioned", "deleted"):
+        assert reg.lookup(f"payment.{verb}") is None
+    assert reg.lookup("payment.captured").data_class == "financial"
+    assert reg.lookup("payment.captured").requires_subject
+
+
+def test_payment_webhook_rejected_forbids_payment_fields():
+    ev = make("payment.webhook_rejected")
+    assert validate_event(stamp(ev, 1)).ok
+    ev["data"] = {**ev["data"], "payment_id": "pay_1"}
+    assert not validate_event(stamp(ev, 1)).ok
+
+
+def test_payment_gateway_ref_optional_only_before_the_gateway_knows_it():
+    ev = make("payment.checkout_created")
+    ev["data"] = {k: v for k, v in ev["data"].items() if k != "gateway_payment_ref"}
+    assert validate_event(stamp(ev, 1)).ok
+    ev = make("payment.captured")
+    ev["data"] = {k: v for k, v in ev["data"].items() if k != "gateway_payment_ref"}
+    assert not validate_event(stamp(ev, 1)).ok
+
+
+def test_payment_refund_events_are_keyed_by_gateway_refund_ref():
+    ev = make("payment.refunded")
+    ev["data"] = {k: v for k, v in ev["data"].items() if k != "gateway_refund_ref"}
+    assert not validate_event(stamp(ev, 1)).ok
+
+
+@pytest.mark.parametrize("key,field,bad", [
+    ("payment.failed", "failure_code", "PAY-AMT-002"),
+    ("payment.webhook_rejected", "error_code", "PAY-RECON-001"),
+    ("payment.reconciliation_mismatch", "error_code", "PAY-HOOK-001"),
+])
+def test_payment_error_codes_are_tied_to_their_event_type(key, field, bad):
+    ev = make(key)
+    ev["data"] = {**ev["data"], field: bad}
+    assert not validate_event(stamp(ev, 1)).ok
+
+
+MESSAGING_TYPES = {"message.received", "message.send_requested", "message.status_changed", "consent.recorded",
+                   "consent.revoked"}
+
+
+def test_messaging_types_registered_and_domains_reserved():
+    """DSC-022: every messaging type in contracts/events.md is registered; record patterns cannot claim the domains."""
+    reg = default_registry()
+    assert {k for k in reg.keys() if k.split(".")[0] in ("message", "consent")} == MESSAGING_TYPES
+    assert MESSAGING_TYPES | {"meter.message_sent"} <= contract_types()
+    for verb in ("created", "updated", "transitioned", "deleted"):
+        assert reg.lookup(f"message.{verb}") is None and reg.lookup(f"consent.{verb}") is None
+    for key in MESSAGING_TYPES:
+        assert reg.lookup(key).data_class == "personal"
+    assert reg.lookup("meter.message_sent").kind == "meter"
+
+
+@pytest.mark.parametrize("key,field", [("message.received", "text"), ("message.send_requested", "text"),
+                                       ("message.send_requested", "params"), ("consent.recorded", "phone")])
+def test_message_events_carry_no_body_or_number(key, field):
+    ev = make(key)
+    assert validate_event(stamp(ev, 1)).ok
+    ev["data"] = {**ev["data"], field: "x"}
+    assert not validate_event(stamp(ev, 1)).ok
+
+
+@pytest.mark.parametrize("key", sorted(payment_types()))
+def test_payment_event_data_is_closed(key):
+    """#393 round 2 Low 4: no payer name or other extra field on the bus."""
+    ev = make(key)
+    assert validate_event(stamp(ev, 1)).ok
+    ev["data"] = {**ev["data"], "payer_name": "Synthetic Payer"}
+    assert not validate_event(stamp(ev, 1)).ok
+    if "amount" in ev["data"]:
+        ev = make(key)
+        ev["data"] = {**ev["data"], "amount": {**ev["data"]["amount"], "note": "x"}}
+        assert not validate_event(stamp(ev, 1)).ok
+
+
+def test_payment_expired_needs_no_gateway_ref():
+    """#393 round 2 Low 8: a session nobody tried to pay has no gateway ref."""
+    ev = make("payment.expired")
+    ev["data"] = {k: v for k, v in ev["data"].items() if k != "gateway_payment_ref"}
+    assert validate_event(stamp(ev, 1)).ok
+
+
+@pytest.mark.parametrize("key", ["consent.recorded", "consent.revoked"])
+def test_consent_events_accept_instagram(key):
+    """#394 review at 28f898fb, Medium 5: the Q-725 cross-channel STOP appends an Instagram marketing revoke."""
+    ev = make(key)
+    ev["data"] = {**ev["data"], "channel": "instagram", "purpose": "marketing"}
+    assert validate_event(stamp(ev, 1)).ok
+    for other in ("message.received", "message.send_requested", "message.status_changed"):
+        ev = make(other)
+        ev["data"] = {**ev["data"], "channel": "instagram"}
+        assert not validate_event(stamp(ev, 1)).ok  # Instagram carries no traffic in 0.1.0 (Q-724)
+
+
+def test_payment_data_shared_fields_do_not_drift():
+    """#393 line-by-line item 29: the registry builds each validator from its own $defs node, so an internal $ref
+    would not resolve and the shared fields are copied; every copy must equal the checkout_event one."""
+    path = Path(SCHEMA_DIR) / "data.payment.schema.json"
+    defs = json.loads(path.read_text(encoding="utf-8"))["$defs"]
+    base = defs["checkout_event"]["properties"]
+    for name, node in defs.items():
+        for field, spec in node["properties"].items():
+            if field in base:
+                assert spec == base[field], (name, field)
+
+
+def test_message_received_flags_match_the_contract():
+    """#394 line-by-line item 25: every inbound flag, opt_in_keyword included, can reach message.received."""
+    root = Path(__file__).resolve().parents[4]
+    contract = json.loads((root / "contracts/connector-messaging.schema.json").read_text(encoding="utf-8"))
+    inbound = contract["$defs"]["inboundMessage"]["properties"]["content"]["properties"]["flags"]["items"]["enum"]
+    events = json.loads((Path(SCHEMA_DIR) / "data.message.schema.json").read_text(encoding="utf-8"))
+    assert sorted(events["$defs"]["received"]["properties"]["flags"]["items"]["enum"]) == sorted(inbound)
+    ev = make("message.received")
+    ev["data"] = {**ev["data"], "flags": ["opt_in_keyword"]}
+    assert validate_event(stamp(ev, 1)).ok
+
+
+def test_payment_link_ids_are_seshna_record_ids():
+    """#393 round 4 Low 3: the bus refuses an engine document name as a link id; a ULID passes."""
+    ev = make("payment.captured")
+    assert validate_event(stamp(ev, 1)).ok
+    for bad in ("SINV-00042", "pay_1"):
+        ev = make("payment.captured")
+        ev["data"] = {**ev["data"], "links": [{"entity": "sales_invoice", "id": bad}]}
+        assert not validate_event(stamp(ev, 1)).ok, bad
+
+
+def test_payment_link_id_uuid_is_lowercase():
+    ev = make("payment.captured")
+    ev["data"] = {**ev["data"], "links": [{"entity": "sales_invoice", "id": "0190F3A2-7C1B-7D4E-8A2B-3C4D5E6F7A8B"}]}
+    assert not validate_event(stamp(ev, 1)).ok
+    ev["data"]["links"] = [{"entity": "sales_invoice", "id": "0190f3a2-7c1b-7d4e-8a2b-3c4d5e6f7a8b"}]
+    assert validate_event(stamp(ev, 1)).ok

@@ -142,14 +142,28 @@ describe('flows with the fake port', () => {
     expect(s.confirm?.risk).toBe('R2');
     expect(p.decisions).toEqual([]);
     const out = render('en', <ConfirmCard confirm={s.confirm!} onAnswer={() => {}} />);
-    expect(out).toContain('Status: Draft to Confirmed');
-    // Q-322: action and target come from structured fields, in both languages.
-    expect(out).toContain('<dt>Action</dt><dd dir="auto">sales_order.update</dd>');
-    expect(out).toContain('<dt>Target</dt><dd dir="auto">SO-0042</dd>');
-    expect(render('ar', <ConfirmCard confirm={s.confirm!} onAnswer={() => {}} />)).toContain(`<dt>${messages.ar.chat.confirm.target}</dt>`);
-    // no target field: no target row, and nothing is read out of assistant text
-    const bare = render('en', <ConfirmCard confirm={{ ...s.confirm!, target: undefined }} onAnswer={() => {}} />);
-    expect(bare).not.toContain('<dt>Target</dt>');
+    expect(out).toContain('Order date: 2026-03-06 to 2026-03-09'); // WEB-029: fixture fields carry Blueprint ids
+    // Q-322: the object written comes from structured fields (record or target), in both languages, never from assistant text.
+    const title = (html: string) => html.match(/<h2[^>]*>(.*?)<\/h2>/s)?.[1] ?? '';
+    expect(title(out)).toContain('SO-00006');
+    const byTarget = { ...s.confirm!, record: undefined, target: 'طلب 12' };
+    for (const l of ['en', 'ar'] as const) {
+      const html = render(l, <ConfirmCard confirm={byTarget} onAnswer={() => {}} />);
+      expect(title(html)).toMatch(/<bdi dir="auto"[^>]*>طلب 12<\/bdi>/);
+      expect(html).toContain(`>${messages[l].chat.confirm.confirm}<`);
+    }
+    // no record and no target: the title names the action only
+    const bare = render('en', <ConfirmCard confirm={{ ...s.confirm!, record: undefined, target: undefined }} onAnswer={() => {}} />);
+    expect(title(bare)).not.toContain('<bdi');
+    // a target that names another object than the record fails closed: Cancel only
+    const same = render('en', <ConfirmCard confirm={{ ...s.confirm!, target: 'SO-00006' }} onAnswer={() => {}} />);
+    expect(same).toContain('>Confirm<');
+    const clash = render('en', <ConfirmCard confirm={{ ...s.confirm!, target: 'SO-1' }} onAnswer={() => {}} />);
+    expect(clash).not.toContain('>Confirm<');
+    expect(clash).toContain(messages.en.chat.confirm.unknownAction.replace(/<\/?brand>/g, ''));
+    const clashAr = render('ar', <ConfirmCard confirm={{ ...s.confirm!, target: 'SO-1' }} onAnswer={() => {}} />);
+    expect(clashAr).not.toContain(`>${messages.ar.chat.confirm.confirm}<`);
+    expect(clashAr).toContain(`>${messages.ar.chat.confirm.cancel}<`);
     expect(out).toContain('>Confirm<');
     expect(out).toContain('>Cancel<');
     p.respond({ confirmId: s.confirm!.confirmId, accepted: true });
@@ -205,6 +219,11 @@ describe('event allow-list', () => {
       expect(parseChatEvent({ ...base, target: `SO${c}1` })).toBeNull(); // invisible characters make look-alike targets
     }
     expect(parseChatEvent({ ...base, target: '  SO-1 ' })).toMatchObject({ target: 'SO-1' }); // the value shown is the value checked
+    // target (Q-322, main) and record (WEB-029) travel together; a malformed record still drops the event
+    const both = parseChatEvent({ ...base, tool: 'sales_order.update', target: 'SO-1', record: { entity: 'sales_order', id: 'SO-1' } });
+    expect(both).toMatchObject({ target: 'SO-1', record: { entity: 'sales_order', id: 'SO-1' } });
+    expect(chatReducer(initialChatState(), { kind: 'event', event: both! }).confirm).toMatchObject({ target: 'SO-1', record: { id: 'SO-1' } });
+    expect(parseChatEvent({ ...base, target: 'SO-1', record: { entity: 'Sales Order', id: 'SO-1' } })).toBeNull();
     expect(parseChatEvent({ type: 'raw', data: 1 })).toBeNull();
     expect(parseChatEvent({ type: 'html', html: '<b>' })).toBeNull();
     expect(parseChatEvent({ type: 'tool_call', callId: 'c', tool: 't', risk: 'R9' })).toBeNull();

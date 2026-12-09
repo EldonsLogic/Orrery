@@ -2,30 +2,32 @@
 
 Same host-resolved tenant, same token verification, same event allow-list and SSE framing as `core.py`; only the
 Custom names differ (`UPDATES_CUSTOM_NAMES`, kept out of the chat allow-list). No separate real-time server: a
-bounded polling loop over an injected read-only `NotificationFeed` (decision in the OPR-027 log). Nothing here
+bounded polling loop over an injected read-only `NotificationFeed` (decision in the OPR-027 log). Served async
+(`streaming.py`), an open stream holds no thread while it waits; its cursor is opaque (`cursor.py`). Nothing here
 changes state or approves anything. Every notification is re-checked for tenant, surface, audience and shape."""
 from __future__ import annotations
 
-import hashlib
-import hmac
 import json
-import re
+import logging
 import threading
 import time
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 
+from . import cursor as cursors
 from . import events as ev
 from .core import Dependencies, Response, SSE_HEADERS, _bearer, _error_frame, _json_error, _locale, authenticate
 from .errors import AuthFailure, DomainFailure, InputRejected
-from .notifications import SURFACES, NotificationFeed, check, message_for
+from .notifications import SURFACES, Notification, NotificationFeed, check, message_for
+from .streaming import Pause, UpdatesStream
 
+log = logging.getLogger("agui")
 PATH = "/v1/agent/updates"
 UPDATES_CUSTOM_NAMES = frozenset({"notification.new", "live.update", "live.ping"})
 MAX_BODY_BYTES = 4 * 1024
 MIN_KEY_BYTES = 32
-MAX_SEQ = 10 ** 30 - 1  # the feed's sequence bound: the largest value `_sign` emits and `_CURSOR` accepts (30 digits)
-_CURSOR = re.compile(r"^(\d{1,30})\.(\d{1,12})\.([0-9a-f]{32})$")  # seq.issued.mac
+MAX_SEQ = 10 ** 30 - 1  # the feed's sequence bound: the largest value a cursor can hold (30 digits)
 
 
 @dataclass
@@ -47,6 +49,10 @@ class UpdatesConfig:
     deadline_seconds: float = 300.0
     batch: int = 50
     max_events: int = 500
+    step_workers: int = 8  # threads that run the steps of async streams; separate from the pool the chat stream uses
+    on_alert: object = None  # (name, caller_tenant_id) -> None, for the alerting system; never given foreign ids
+    tenant_mismatch_count: int = 0  # per process, every foreign-tenant item a feed returned (the audit dedupes)
+    _pool: object = None
     _open: dict = field(default_factory=dict)
     _lock: threading.Lock = field(default_factory=threading.Lock)
 
@@ -60,6 +66,23 @@ class UpdatesConfig:
             self._open[key] = self._open.get(key, 0) + 1
             return True
 
+    def executor(self):
+        with self._lock:
+            if self._pool is None:
+                self._pool = ThreadPoolExecutor(max_workers=self.step_workers, thread_name_prefix="agui-updates")
+            return self._pool
+
+    def tenant_mismatch(self, tenant_id: str) -> None:
+        """A feed handed this caller another tenant's item: a fault that must page someone, not only be dropped."""
+        with self._lock:
+            self.tenant_mismatch_count += 1
+        log.error("agui alert name=tenant_mismatch tenant=%s", tenant_id)
+        if self.on_alert is not None:
+            try:
+                self.on_alert("tenant_mismatch", tenant_id)
+            except Exception:
+                log.exception("agui alert hook failed")
+
     def release(self, key) -> None:
         with self._lock:
             n = self._open.get(key, 0) - 1
@@ -69,17 +92,14 @@ class UpdatesConfig:
                 self._open.pop(key, None)
 
 
-def _mac(cfg: UpdatesConfig, p, surfaces, seq: int, issued: int) -> str:
-    # JSON, not a joined string, so no field can run into the next. The roles are signed: a role change makes every
-    # older cursor invalid, so a newly granted role never replays history an old cursor would have skipped.
-    msg = json.dumps([p.tenant_id, p.subject, sorted(surfaces), sorted(map(str, p.role_ids)), seq, issued],
-                     separators=(",", ":")).encode()
-    return hmac.new(cfg.cursor_key, msg, hashlib.sha256).hexdigest()[:32]
+def _binding(p, surfaces) -> list:
+    # The roles are sealed in: a role change makes every older cursor invalid, so a newly granted role never
+    # replays history an old cursor would have skipped.
+    return [p.subject, sorted(surfaces), sorted(map(str, p.role_ids))]
 
 
 def _sign(cfg, p, surfaces, seq: int) -> str:
-    issued = int(cfg.now())
-    return f"{seq}.{issued}.{_mac(cfg, p, surfaces, seq, issued)}"
+    return cursors.seal(cfg.cursor_key, p.tenant_id, _binding(p, surfaces), seq, int(cfg.now()))
 
 
 def _parse(body: bytes):
@@ -95,7 +115,7 @@ def _parse(body: bytes):
     if not isinstance(s, list) or not s or len(s) > len(SURFACES) or not all(x in SURFACES for x in s):
         raise InputRejected(400)
     cursor = data.get("cursor")
-    if cursor is not None and not (isinstance(cursor, str) and _CURSOR.match(cursor)):
+    if cursor is not None and not (isinstance(cursor, str) and cursors.PATTERN.match(cursor)):
         raise InputRejected(400)
     return tuple(dict.fromkeys(s)), cursor
 
@@ -124,33 +144,11 @@ def _audience_ok(n, p) -> bool:
     return p.subject in n.audience_subjects or bool(set(p.role_ids) & set(n.audience_roles))
 
 
-class _Guarded:
-    """Iterator that gives its stream slot back once, on end, error, close or garbage collection."""
-
-    def __init__(self, gen, release):
-        self._gen, self._release, self._done = gen, release, False
-
-    def __iter__(self):
-        return self
-
-    def __next__(self):
-        try:
-            return next(self._gen)
-        except BaseException:
-            self.close()
-            raise
-
-    def close(self):
-        if not self._done:
-            self._done = True
-            self._release()
-        self._gen.close()
-
-    def __del__(self):
-        try:
-            self.close()
-        except Exception:
-            pass
+def _count_foreign(cfg, tenant_id: str, batch) -> None:
+    """Counted as read, so items later trimmed from a first backlog are counted too."""
+    for n in batch:
+        if isinstance(n, Notification) and n.tenant_id != tenant_id:
+            cfg.tenant_mismatch(tenant_id)
 
 
 def handle_updates_request(deps: Dependencies, *, method: str, headers: dict, host: str, body: bytes,
@@ -173,12 +171,13 @@ def handle_updates_request(deps: Dependencies, *, method: str, headers: dict, ho
             raise AuthFailure(403)
         start = 0
         if cursor:
-            seq, issued, mac = _CURSOR.match(cursor).groups()
-            age = int(cfg.now()) - int(issued)
-            if (not hmac.compare_digest(mac, _mac(cfg, principal, allowed, int(seq), int(issued)))
-                    or age > cfg.cursor_ttl_seconds or age < -60):
+            opened = cursors.unseal(cfg.cursor_key, principal.tenant_id, _binding(principal, allowed), cursor)
+            if opened is None:
                 raise InputRejected(400)
-            start = int(seq)
+            start, issued = opened
+            age = int(cfg.now()) - issued
+            if age > cfg.cursor_ttl_seconds or age < -60:
+                raise InputRejected(400)
     except (AuthFailure, InputRejected) as exc:
         return _json_error(exc, locale)
     except Exception as exc:  # fail closed
@@ -187,10 +186,10 @@ def handle_updates_request(deps: Dependencies, *, method: str, headers: dict, ho
     if not cfg.acquire(key):
         payload = json.dumps({"error": {"code": "rate_limited", "message_key": "errors.rate_limited"}}).encode()
         return Response(429, (("content-type", "application/json"), ("retry-after", "5")), iter([payload]))
-    gen = _stream(deps, cfg, principal, allowed, start, locale, headers, sleep, clock,
+    gen = _stream(deps, cfg, principal, allowed, start, locale, headers, clock,
                   max_polls if max_polls is not None else cfg.max_polls,
                   max_events if max_events is not None else cfg.max_events)
-    return Response(200, SSE_HEADERS, _Guarded(gen, lambda: cfg.release(key)))
+    return Response(200, SSE_HEADERS, UpdatesStream(gen, lambda: cfg.release(key), sleep, cfg.executor))
 
 
 def _frame(out):
@@ -198,7 +197,7 @@ def _frame(out):
     return ev.sse_frame(f) if f else None
 
 
-def _stream(deps, cfg, p, surfaces, seq, locale, headers, sleep, clock, max_polls, max_events):
+def _stream(deps, cfg, p, surfaces, seq, locale, headers, clock, max_polls, max_events):
     run_id = uuid.uuid4().hex
     deps.auditor.run_event(p, run_id, "started")
     yield ev.sse_frame(ev.run_started(f"updates_{run_id}", run_id))
@@ -228,12 +227,14 @@ def _stream(deps, cfg, p, surfaces, seq, locale, headers, sleep, clock, max_poll
             emitted = False
             if seq:
                 items = list(cfg.feed.read(fresh, sorted(allowed), str(seq), cfg.batch))
+                _count_foreign(cfg, p.tenant_id, items)
             else:  # no position yet: read to the head and keep only the newest few, whatever the feed's cursor=None means
                 items, at = [], None
                 for _ in range(cfg.max_drain_reads):
                     batch = list(cfg.feed.read(fresh, sorted(allowed), at, cfg.batch))
                     if not batch:
                         break
+                    _count_foreign(cfg, p.tenant_id, batch)
                     items = (items + batch)[-cfg.initial_backlog:]
                     valid = [x for x in (getattr(b, "seq", None) for b in batch) if _valid_seq(x)]
                     if not valid:  # the position only moves over validated sequences; bad ones are dropped below
@@ -322,7 +323,7 @@ def _stream(deps, cfg, p, surfaces, seq, locale, headers, sleep, clock, max_poll
                 if f:
                     yield f
             if poll < max_polls - 1:
-                sleep(cfg.poll_seconds)
+                yield Pause(cfg.poll_seconds)
     except GeneratorExit:
         raise
     except Exception as exc:

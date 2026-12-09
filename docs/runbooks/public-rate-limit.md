@@ -1,4 +1,4 @@
-# Runbook: public pages flood limit (WAF rule or shared store)
+# Runbook: public pages flood limit (WAF rule, optional shared store)
 
 Status: draft (WEB-055 code half), not run yet: no host project, WAF rule or store exists ([web/public README](../../web/public/README.md), needs before go-live)
 Owner: eldon

@@ -1,6 +1,6 @@
 // Fixed-window rate limiter with an injectable store and clock.
 // The default store is per-instance memory: it slows abuse on one instance only. Before real links are sent the limit is
-// met by a platform WAF rate rule or a shared store (README "Needs before go-live"). Stores may be async: check() awaits them.
+// met by a platform WAF rate rule, with or without a shared store (README "Needs before go-live"). Stores may be async: check() awaits them.
 export const LIMITS = Object.freeze({
   pay: { limit: 20, windowSeconds: 60 },
   unsubscribe: { limit: 20, windowSeconds: 60 },

@@ -18,7 +18,7 @@ Empty until gate G1; each runbook is written when the process first exists, test
 | Clear `recovery_required` on a tenant site | G1 | [adapter-recovery-required.md](adapter-recovery-required.md), ERP-026 |
 | Rotate secrets and keys | G1 | Includes ZATCA key handling, gateway keys |
 | Public link signing keys (pay, accept, unsubscribe) | G2 | [public-link-keys.md](public-link-keys.md), WEB-056, per-purpose keys, rotation and leak response |
-| Public pages flood limit (WAF rule or shared store) | G2 | [public-rate-limit.md](public-rate-limit.md), WEB-055, failure modes, store setup, alarms |
+| Public pages flood limit (WAF rule, optional shared store) | G2 | [public-rate-limit.md](public-rate-limit.md), WEB-055, failure modes, store setup, alarms |
 | Customer onboarding | G2 | Discovery to go-live checklist |
 | Offboard, export and delete tenant | G3 | SLAs TBD ([../security/hosting-rules.md](../security/hosting-rules.md)); rules in [../security/data-retention.md](../security/data-retention.md) |
 | Regulation change rollout | G2 | From [../compliance/regulation-watch.md](../compliance/regulation-watch.md) |

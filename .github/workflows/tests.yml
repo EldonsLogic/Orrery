@@ -5,7 +5,7 @@ name: Tests
 # Pull requests use fail-closed path filters with cross-service dependency triggers;
 # pushes to main use the same filters on the pushed commits (github.event.before..github.sha),
 # falling back to the full suite when that range is unknown; workflow_dispatch runs the full suite.
-# Jobs run on the founders' self-hosted runner (GOV-049, no GitHub-hosted minutes).
+# Jobs run on GitHub-hosted ubuntu-latest runners (GOV-049; free once the repo is public).
 # Actions are pinned by commit SHA; deploy-staging skeleton remains disabled (infra/staging.md).
 on:
   pull_request:
@@ -54,7 +54,7 @@ concurrency:
 jobs:
   python-tests:
     name: python-tests
-    runs-on: [self-hosted, linux, seshna]
+    runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
       - name: Checkout repository
@@ -577,7 +577,7 @@ jobs:
   # may never skip silently. REQUIRE_ERP026_MARIADB=1 turns a missing server, driver or container into a failure.
   erp-026-mariadb:
     name: ERP-026 adapter state on MariaDB 11.4
-    runs-on: [self-hosted, linux, seshna]
+    runs-on: ubuntu-latest
     timeout-minutes: 15
     services:
       mariadb:

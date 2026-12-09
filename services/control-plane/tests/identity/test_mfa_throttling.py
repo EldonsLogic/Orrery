@@ -286,7 +286,7 @@ def test_code_lane_gives_one_answer_and_the_same_number_of_store_calls(w):
         m.factors.calls.clear()
         assert code(lambda: sign_in(m, p, c, f"guess-{n}")) == "IDN-061"
         seen.append([k for _, k in m.factors.calls])
-    assert seen == [["pw", "lane"], ["pw", "pad"], ["pw", "pad"]]
+    assert seen == [["pw", "lane"], ["pw", "pad"], ["pw", "lane"]]  # a proven factor counts on the lane key
     assert m.factors._proven == {}
 
 
@@ -338,6 +338,35 @@ def test_code_guesses_with_the_password_are_capped_in_the_code_lane(m):
         code(lambda: sign_in(m, pw, "000000", f"thief2-{i}"))
     m.w.clock.advance(901)  # the second close is 1800 s
     assert code(lambda: sign_in(m, pw, m.code(fid), "thief-late")) == "IDN-061"
+
+
+def test_a_factor_holder_cannot_guess_the_password_through_the_code_lane(m):
+    """Abuse (independent review, Q-837 option a): someone holding the second factor but not
+    the password sends 500 wrong passwords, each with a valid code, from fresh sources while
+    the back-off is closed. A proven code counts on the lane key, so the lane closes after
+    max_attempts and the right password with a valid code is then refused too."""
+    fid, pw = backing_off(m)
+    for i in range(500):
+        assert code(lambda: sign_in(m, f"guess-{i}", m.code(fid), f"thief-{i}")) == "IDN-061"
+    assert code(lambda: sign_in(m, pw, m.code(fid), "thief-501")) == "IDN-061"
+    assert m.factors._attempts["lane:customer:p-clerk"].strikes >= 1
+    assert "customer:p-clerk" not in m.factors._attempts  # the account key is never counted
+
+
+def test_step_up_success_clears_only_its_own_key(m):
+    """Abuse (independent review): a routine step-up proves the factor on a live session, not the
+    password, so it must not lift the account lock or reset the code lane's escalation."""
+    fid, pw = backing_off(m)
+    for i in range(6):
+        code(lambda: sign_in(m, f"guess-{i}", m.code(fid), f"thief-{i}"))
+    claims = m.w.claims("p-clerk", mfa=True)
+    code(lambda: m.svc.step_up(claims, "000000"))
+    m.w.clock.advance(totp.PERIOD)
+    m.svc.step_up(claims, m.code(fid))
+    rows = m.factors._attempts
+    assert "stepup:customer:p-clerk" not in rows and rows["lane:customer:p-clerk"].strikes >= 1
+    m.w.clock.advance(totp.PERIOD)
+    assert code(lambda: sign_in(m, pw, m.code(fid), "owner-new")) == "IDN-061"  # lane still closed
 
 
 def test_password_holder_budget_is_the_account_key_plus_the_lane_key_and_no_more(m):

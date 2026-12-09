@@ -20,15 +20,16 @@ mfa=true and auth_time=now through the existing IdentityService. Rules:
   is still evaluated when it carries a second-factor code (the code lane,
   Q-837), so a paced spray cannot hold off an owner on a new device or address.
   In the code lane every failure answers IDN-061, the back-off's own answer,
-  and a verified password counts on the lane's own escalating key, never on
-  the account key: guesses there can close only the lane (back to the plain
-  back-off), not lock the account, and a closed lane looks the same as an open
-  one. The (subject, source) key and the SourceThrottle still count every
+  and a verified password or a verified code counts on the lane's own
+  escalating key, never on the account key: guesses there can close only the
+  lane (back to the plain back-off), not lock the account, and a closed lane
+  looks the same as an open one. The (subject, source) key and the SourceThrottle still count every
   attempt. The account key (which locks the subject everywhere)
   counts only attempts whose password verified, and its lockouts double up to
   max_lockout; it also locks after 2 x max_attempts paced guesses since its
   last lock. Code guesses on a live session (step-up, confirm) count on their
-  own escalating key, which sign-in never reads. A wrong password makes the
+  own escalating key, which sign-in never reads; their success clears only
+  that key, never the account or lane key. A wrong password makes the
   same store write on a padding key, and a locked account answers IDN-060
   whether or not the password was right (N3: the lock is checked after the
   password, so the work is equal either way).
@@ -275,15 +276,18 @@ class MfaService:
         return tuple(counted) + (key,), lane
 
     def _account_after_password(self, realm: Realm, subject_id: str, password_ok: bool,
-                                lane: bool = False) -> bool:
+                                lane: bool = False, code_ok: bool = False) -> bool:
         """N3: the account key is counted only for a verified password; a wrong
         one makes the same write on a padding key. Both answer IDN-060 when
         refused, so neither the answer nor the store work shows the password.
         In the code lane (Q-837) the lane's own key is counted instead, so a
-        stranger whose guesses include the password cannot lock the account."""
-        if password_ok:
+        stranger whose guesses include the password cannot lock the account;
+        there an attempt that proves either factor counts, so someone holding
+        the second factor without the password gets max_attempts guesses per
+        lane lock, not an unbounded number."""
+        if password_ok or (lane and code_ok):
             key = (self._lane_key if lane else self._account_key)(realm, subject_id)
-            return self._tick(key, escalate=True)
+            return self._tick(key, escalate=True) and password_ok
         # same call and arguments as the account or lane key, so the store work
         # (count, lock, escalation) has the same shape; its answer is ignored
         self._tick(self._pad_key(realm, subject_id), escalate=True)
@@ -409,7 +413,8 @@ class MfaService:
             password_ok = self._password_ok(realm, subject_id, password, counted)
             active = self._active(realm, subject_id)
             match = self._match(realm, subject_id, code, active) if code is not None else None
-            allowed = self._account_after_password(realm, subject_id, password_ok, lane)
+            allowed = self._account_after_password(realm, subject_id, password_ok, lane,
+                                                   code_ok=match is not None)
             if lane and not (allowed and active and match is not None):
                 raise IdentityError("IDN-061")  # code lane: one answer for every failure
             if not allowed:
@@ -462,7 +467,7 @@ class MfaService:
             if match is None:
                 raise IdentityError("IDN-060")
             self._consume(realm, sid, match)
-            self._clear(realm, sid)
+            self._clear_key(self._stepup_key(realm, sid))  # the factor, not the password: own key only
             return self._issue(realm, sid, claims.tenant, mfa=True)
 
     @staticmethod
@@ -577,7 +582,7 @@ class MfaService:
             count = self._io(self.factors.activate_factor, factor_id, counter)
             if not _is_int(count) or count < 1:
                 raise IdentityError("IDN-062")
-            self._clear(realm, subject_id)
+            self._clear_key(self._stepup_key(realm, subject_id))  # own key only, like step-up
             codes = self._new_recovery(realm, subject_id) if count == 1 else ()
             self._after_change(realm, subject_id)
             return codes

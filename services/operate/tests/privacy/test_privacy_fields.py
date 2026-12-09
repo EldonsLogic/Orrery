@@ -217,3 +217,73 @@ def test_identifier_at_truncation_boundary_is_masked_before_truncation():
                      clock=TickClock(), ids=SequentialIds(), traces=MemoryTraceStore())
     loop.run(caller=Caller("t_acme", "u_1", ("hr",), "s1"), run_id="r", user_text="hi", instructions="SYS")
     assert "23456" not in repr(model.requests)
+
+
+COLS = ["employee", "salary"]
+
+
+@pytest.mark.parametrize("result", [
+    {"columns": COLS, "rows": [{"0": "Sara", "1": 9000}]},  # (a) rows keyed by column index
+    {"columns": COLS, "rows": [{"c0": "Sara", "c1": 9000}]},
+    {"columns": [{"fieldname": "employee", "index": 0}, {"fieldname": "salary", "index": 1}],
+     "rows": [{"0": "Sara", "1": 9000}]},
+    {"columns": COLS, "rows": [{"columns": ["Sara", 9000]}]},  # (b) a list under a key named `columns`
+    {"columns": COLS, "data": {"columns": ["Sara", 9000]}},
+    {"header": {"columns": COLS}, "columns": ["Sara", 9000]},
+    {"columns": [{"fieldname": "employee", "label": "Employee"}, {"fieldname": "amt", "label": "Salary"}],
+     "rows": [{"employee": "Sara", "amt": 9000}]},  # (c) a column dropped by its label only
+    {"columns": [{"id": "col_1", "label": "Employee"}, {"id": "col_2", "label": "Salary"}],
+     "rows": [{"col_1": "Sara", "col_2": 9000}]},
+    {"columns": COLS, "row": "Sara,9000"},  # (d) a delimited string
+    {"columns": COLS, "v0": "Sara", "v1": 9000},
+    {"columns": COLS, "series": [{"data": [{"x": "Sara", "y": 9000}]}]},
+    {"columns": ["employee", "salary", "Sara", 9000]},
+    {"columns": [{"fieldname": "salary"}, {"fieldname": "employee", "v": 9000}]},
+])
+def test_entityless_dropped_column_with_no_dropped_key_is_withheld(result):
+    """Re-check of round 5: a dropped column whose value stays under another key, an index or a string. A dropped
+    `columns` entry must match a key dropped somewhere in the result (the rows are keyed by that name), else the
+    whole result is withheld."""
+    assert filter_result(REPORT, ("owner",), result) == WITHHELD
+
+
+@pytest.mark.parametrize("result", [
+    {"a": {"b": {"columns": COLS}}, "x": {"values": ["Sara", 9000]}},
+    {"columns": COLS, "names": ["Sara"], "amounts": [9000]},
+    {"columns": COLS, "values": ("Sara", 9000)},
+    {"columns": COLS, "data": ["Sara", 9000]},
+    {"columns": COLS, "result": {"items": ["Sara", 9000]}},
+    {"columns": [{"label": "Employee"}, {"label": "Salary"}], "values": ["Sara", 9000]},
+    {"columns": [{"id": "employee"}, {"id": "basic_salary"}], "values": ["Sara", 9000]},
+    {"columns": COLS, "items": [{"employee": "Sara"}, 9000]},
+    {"columns": COLS, "values": [None, 9000]},
+    {"values": ["Sara", 9000], "columns": COLS},
+    {"sheets": [{"columns": COLS, "values": ["Sara", 9000]}]},
+    {"sheets": [{"columns": COLS}, {"values": ["Sara", 9000]}]},
+    {"columns": COLS, "data": {"employee": ["Sara"], "amount": [9000]}},
+    {"columns": ["Employee", "Salary"], "values": ["Sara", 9000]},
+    {"columns": ["employee"], "meta": {"columns": COLS}, "values": ["Sara", 9000]},
+    {"columns": [{"name": "employee", "values": ["Sara"]}, {"name": "salary", "values": [9000]}]},
+    {"columns": ["employee", "salary", ["Sara", 9000]]},
+    {"columns": ["employee", "iban"], "values": ["Sara", "SA0380000000608010167519"]},
+    {"columns": COLS, "total": [9000]},
+])
+def test_entityless_earlier_position_shapes_stay_withheld(result):
+    """The shapes the round-5 re-check found withheld stay withheld under the round-6 rule."""
+    assert filter_result(REPORT, ("owner",), result) == WITHHELD
+
+
+@pytest.mark.parametrize("result, expected", [
+    ({"rows": [{"employee": "Sara", "department": "Sales"}]}, None),
+    ({"series": [{"period": "2026-01", "value": 5}]}, None),
+    ({"dimensions": ["department"], "series": [{"department": "Sales", "value": 5}]}, None),
+    ({"rows": [{"id": "ap_1", "doctype": "Expense Claim", "status": "Pending"}]}, None),
+    ({"columns": [{"fieldname": "employee", "label": "Employee"}, {"fieldname": "basic_salary", "label": "Basic"}],
+      "rows": [{"employee": "Sara", "basic_salary": 9000}]},
+     {"columns": [{"fieldname": "employee", "label": "Employee"}], "rows": [{"employee": "Sara"}]}),
+    ({"columns": COLS, "rows": [], "values": []}, {"columns": ["employee"], "rows": [], "values": []}),
+    ({}, None),
+    ([{"employee": "Sara"}], None),
+])
+def test_entityless_legitimate_outputs_pass(result, expected):
+    assert filter_result(REPORT, ("owner",), result) == (result if expected is None else expected)

@@ -12,14 +12,36 @@ current row; support grant approve and revoke rely on it. `put_grant_if_under_ca
 must count the live pending requests and insert in one atomic step (a single
 transaction or conditional insert), or concurrent requests bypass the cap. A real
 store should take `now` from the database clock for these. The session high-water mark per person and tenant must survive
-membership removal and never go down."""
+membership removal and never go down. `put_staff` refuses to change `kind` or
+`founder` of an existing staff record; only the service's audited methods may,
+through `put_staff_audited`. A real store should also enforce this in the database
+(a column rule or trigger), since this guard is in the shared base class. The two
+staff rows of a link or unlink are written in one transaction. Every staff write is a
+compare-and-set on the row the writer read (`_cas_staff`, `_cas_staff_pair`), and a
+staff session version never goes down; revocation and the founder and link changes
+update only their own field on the current row, so a stale writer cannot undo them.
+`transition_change` is an atomic compare-and-set like `transition_grant`. A real store
+must also make the service's apply section serial across processes (a row lock or
+serialisable transaction over the staff rows and the change); the service lock only
+covers one process."""
 
+import threading
 from abc import ABC, abstractmethod
 from dataclasses import replace
 from typing import Optional
 
-from .models import (GrantStatus, Invite, Membership, Person, RefreshRecord,
-                     StaffIdentity, SupportGrant, TenantState)
+from .errors import IdentityError
+from .models import (GrantStatus, Invite, Membership, Person, PrincipalKind, RefreshRecord,
+                     StaffChange, StaffIdentity, SupportGrant, TenantState)
+
+
+class _AuditedAuthority:
+    """Proof that a change to a restricted staff field came through an audited
+    service method. Held by the service; not a security boundary against code in
+    the same process, a guard against accidental writes."""
+
+
+AUDITED = _AuditedAuthority()
 
 
 class Repository(ABC):
@@ -30,7 +52,157 @@ class Repository(ABC):
     @abstractmethod
     def get_staff(self, staff_id: str) -> Optional[StaffIdentity]: ...
     @abstractmethod
-    def put_staff(self, staff: StaffIdentity) -> None: ...
+    def _cas_staff(self, expected: Optional[StaffIdentity], new: StaffIdentity) -> bool:
+        """Write `new` only if the stored row still equals `expected` (None: no row
+        yet), in one atomic step (a conditional UPDATE or INSERT); False otherwise."""
+    @abstractmethod
+    def _cas_staff_pair(self, exp_a: StaffIdentity, new_a: StaffIdentity,
+                        exp_b: StaffIdentity, new_b: StaffIdentity) -> bool:
+        """Both rows in one transaction, each only if it still equals its expected row."""
+
+    # Every staff write is a compare-and-set against the row the guard just read, and
+    # a session version never goes down, so a writer holding a stale row can neither
+    # undo a revocation nor overwrite a field it did not mean to change (PR #473).
+    _CAS_TRIES = 8
+
+    @staticmethod
+    def _restricted(cur: StaffIdentity, new: StaffIdentity) -> bool:
+        return (cur.kind is not new.kind or cur.founder != new.founder
+                or cur.workload_id != new.workload_id or cur.active != new.active
+                or cur.linked_staff_ids != new.linked_staff_ids)
+
+    def put_staff(self, staff: StaffIdentity) -> None:
+        """Create a staff record, or change an existing one except `kind` and
+        `founder`, `workload_id`, `active` and `linked_staff_ids`, which only
+        `put_staff_audited` (or, for links, only the two-person link flow) may change. A new record may
+        not start as founder or with links. A stale row (lower session version, or a
+        row changed since this call read it) is refused."""
+        cur = self.get_staff(staff.staff_id)
+        if (cur is None and (staff.founder or staff.linked_staff_ids)) or (
+                cur is not None and (self._restricted(cur, staff)
+                                     or staff.session_version < cur.session_version)):
+            raise IdentityError("IDN-071", "repository_restricted_field")
+        if not self._cas_staff(cur, staff):
+            raise IdentityError("IDN-071", "staff_row_changed")
+
+    def put_staff_audited(self, staff: StaffIdentity, authority) -> None:
+        if authority is not AUDITED:
+            raise IdentityError("IDN-071", "repository_restricted_field")
+        cur = self.get_staff(staff.staff_id)
+        if (cur.linked_staff_ids if cur is not None else frozenset()) != staff.linked_staff_ids:
+            # links change only through put_staff_pair, so a link is never one-way
+            raise IdentityError("IDN-071", "repository_restricted_field")
+        if cur is not None and staff.session_version < cur.session_version:
+            raise IdentityError("IDN-071", "repository_restricted_field")  # never undo a revocation
+        if staff.founder and not staff.active and (cur is None or not cur.founder):
+            raise IdentityError("IDN-071", "inactive_founder")  # no founder flag on an inactive row
+        if not self._cas_staff(cur, staff):
+            raise IdentityError("IDN-071", "staff_row_changed")
+
+    def put_staff_pair(self, first: StaffIdentity, second: StaffIdentity, authority) -> None:
+        if authority is not AUDITED:
+            raise IdentityError("IDN-071", "repository_restricted_field")
+        cur_a, cur_b = self.get_staff(first.staff_id), self.get_staff(second.staff_id)
+        self._check_pair(cur_a, first, cur_b, second)
+        if not self._cas_staff_pair(cur_a, first, cur_b, second):
+            raise IdentityError("IDN-071", "staff_row_changed")
+
+    @staticmethod
+    def _check_pair(cur_a, first, cur_b, second) -> None:
+        # a link is symmetric: each side lists the other or neither does, and nothing
+        # else in either link set changes
+        if (cur_a is None or cur_b is None
+                or (second.staff_id in first.linked_staff_ids)
+                != (first.staff_id in second.linked_staff_ids)
+                or first.linked_staff_ids - {second.staff_id}
+                != cur_a.linked_staff_ids - {second.staff_id}
+                or second.linked_staff_ids - {first.staff_id}
+                != cur_b.linked_staff_ids - {first.staff_id}):
+            raise IdentityError("IDN-071", "repository_restricted_field")
+        for cur, new in ((cur_a, first), (cur_b, second)):
+            if (cur.kind is not new.kind or cur.founder != new.founder
+                    or cur.workload_id != new.workload_id or cur.active != new.active
+                    or new.session_version < cur.session_version):
+                raise IdentityError("IDN-071", "repository_restricted_field")
+
+    def bump_staff_session(self, staff_id: str) -> bool:
+        """Revoke every session of this staff account: raise its session version by
+        one on the current row, changing nothing else. False if there is no row."""
+        for _ in range(self._CAS_TRIES):
+            cur = self.get_staff(staff_id)
+            if cur is None:
+                return False
+            if self._cas_staff(cur, replace(cur, session_version=cur.session_version + 1)):
+                return True
+        raise IdentityError("IDN-071", "staff_row_busy")
+
+    def set_staff_mfa(self, staff_id: str, enrolled: bool) -> bool:
+        """The factor set changed: set only `mfa_enrolled` and end every session (one
+        session-version step) on the current row. False if there is no row."""
+        for _ in range(self._CAS_TRIES):
+            cur = self.get_staff(staff_id)
+            if cur is None:
+                return False
+            new = replace(cur, mfa_enrolled=enrolled, session_version=cur.session_version + 1)
+            if self._cas_staff(cur, new):
+                return True
+        raise IdentityError("IDN-071", "staff_row_busy")
+
+    def set_staff_founder(self, staff_id: str, flag: bool, authority) -> StaffIdentity:
+        """Set only the founder flag on the current row (audited service methods only)."""
+        if authority is not AUDITED:
+            raise IdentityError("IDN-071", "repository_restricted_field")
+        for _ in range(self._CAS_TRIES):
+            cur = self.get_staff(staff_id)
+            if cur is None:
+                raise IdentityError("IDN-010")
+            if flag and not cur.active and not cur.founder:
+                raise IdentityError("IDN-071", "inactive_founder")
+            new = replace(cur, founder=flag)
+            if self._cas_staff(cur, new):
+                return new
+        raise IdentityError("IDN-071", "staff_row_busy")
+
+    def change_staff_link(self, staff_a: str, staff_b: str, add: bool, authority) -> None:
+        """Add or remove only the link between two rows, both sides in one transaction,
+        on the current rows (audited service methods only)."""
+        if authority is not AUDITED:
+            raise IdentityError("IDN-071", "repository_restricted_field")
+        for _ in range(self._CAS_TRIES):
+            a, b = self.get_staff(staff_a), self.get_staff(staff_b)
+            if a is None or b is None:
+                raise IdentityError("IDN-010")
+            op = (lambda ids, x: ids | {x}) if add else (lambda ids, x: ids - {x})
+            na = replace(a, linked_staff_ids=op(a.linked_staff_ids, staff_b))
+            nb = replace(b, linked_staff_ids=op(b.linked_staff_ids, staff_a))
+            self._check_pair(a, na, b, nb)
+            if self._cas_staff_pair(a, na, b, nb):
+                return
+        raise IdentityError("IDN-071", "staff_row_busy")
+
+    @abstractmethod
+    def founder_ids(self) -> tuple:
+        """Ids of active staff whose founder flag is set (for notices)."""
+    @abstractmethod
+    def any_founder_ever(self) -> bool:
+        """True if any staff row, active or not, has the founder flag set. Bootstrap of
+        the first founder is allowed only while this is False (ADR-0085)."""
+    @abstractmethod
+    def put_change(self, change: StaffChange) -> None: ...
+    @abstractmethod
+    def get_change(self, change_id: str) -> Optional[StaffChange]: ...
+    @abstractmethod
+    def transition_change(self, change_id: str, from_status, changes: dict) -> Optional[StaffChange]:
+        """Atomically apply `changes` (status and approved_by only) if the current
+        status equals `from_status`; return the new row or None."""
+    @abstractmethod
+    def staff_linking_to(self, staff_id: str) -> tuple:
+        """Ids of staff whose `linked_staff_ids` contain `staff_id` (the reverse of a
+        link; indexed in a real store)."""
+    @abstractmethod
+    def staff_by_channel(self, channel) -> tuple:
+        """Ids of staff whose verified channels include this channel. The repository
+        normalises the channel itself (Q-444); callers need not."""
     @abstractmethod
     def get_tenant(self, tenant_id: str) -> Optional[TenantState]: ...
     @abstractmethod
@@ -103,6 +275,8 @@ class InMemoryRepository(Repository):
         self._persons, self._staff, self._tenants = {}, {}, {}
         self._members, self._invites, self._refresh, self._grants = {}, {}, {}, {}
         self._revoked_families, self._high_water = set(), {}
+        self._changes = {}
+        self._staff_lock = threading.Lock()
 
     def get_person(self, person_id):
         return self._persons.get(person_id)
@@ -113,8 +287,57 @@ class InMemoryRepository(Repository):
     def get_staff(self, staff_id):
         return self._staff.get(staff_id)
 
-    def put_staff(self, staff):
+    def _store_staff(self, staff):
+        """Tests only: an unchecked write, as a partial write in a real store could leave."""
         self._staff[staff.staff_id] = staff
+
+    def _store_staff_pair(self, first, second):
+        self._staff[first.staff_id] = first
+        self._staff[second.staff_id] = second
+
+    def _cas_staff(self, expected, new):
+        with self._staff_lock:
+            if self._staff.get(new.staff_id) != expected:
+                return False
+            self._store_staff(new)
+            return True
+
+    def _cas_staff_pair(self, exp_a, new_a, exp_b, new_b):
+        with self._staff_lock:
+            if self._staff.get(new_a.staff_id) != exp_a or self._staff.get(new_b.staff_id) != exp_b:
+                return False
+            self._store_staff_pair(new_a, new_b)
+            return True
+
+    def founder_ids(self):
+        return tuple(sorted(s.staff_id for s in self._staff.values() if s.active and s.founder))
+
+    def any_founder_ever(self):
+        return any(s.founder for s in self._staff.values())
+
+    def put_change(self, change):
+        self._changes[change.change_id] = change
+
+    def get_change(self, change_id):
+        return self._changes.get(change_id)
+
+    def transition_change(self, change_id, from_status, changes):
+        cur = self._changes.get(change_id)
+        if (cur is None or cur.status is not from_status or "status" not in changes
+                or not set(changes) <= {"status", "approved_by"}):
+            return None
+        new = replace(cur, **changes)
+        self._changes[change_id] = new
+        return new
+
+    def staff_linking_to(self, staff_id):
+        return tuple(sorted(s.staff_id for s in self._staff.values()
+                            if staff_id in s.linked_staff_ids))
+
+    def staff_by_channel(self, channel):
+        channel = channel.normalised()
+        return tuple(sorted(s.staff_id for s in self._staff.values()
+                            if channel in {c.normalised() for c in s.verified_channels}))
 
     def get_tenant(self, tenant_id):
         return self._tenants.get(tenant_id)

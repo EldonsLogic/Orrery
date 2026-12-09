@@ -3,7 +3,7 @@
 Date: 2026-12-03
 Author: eldon
 Tool and model: Claude Code / Sonnet 5.5
-Plan IDs: BPL-047, BPL-072
+Plan IDs: BPL-047
 
 ## Summary
 Applied the delta re-review of PR 469 (head 1f99ddf4): the grant verifier is stated plainly as a caller-supplied hook and not a security boundary until BPL-072; the verifier now runs after the steps and result check; a `live` Blueprint is refused; the digest question is answered and tested.

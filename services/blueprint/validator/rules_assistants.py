@@ -54,9 +54,9 @@ NEVER_TRANSITION_TOKENS = {
     "confirm", "confirmed", "release", "released", "signoff",
     "reject", "rejected", "decline", "declined", "deny", "denied",
     "void", "voided", "reverse", "reversed", "reversal", "refund", "refunded", "return", "returned", "amend",
-    "amended", "writeoff", "unpost", "reopen", "undo", "rollback",
+    "amended", "writeoff", "unpost", "reopen", "undo", "rollback", "creditnote",
 }
-NEVER_TRANSITION_PHRASES = {("sign", "off"), ("write", "off"), ("written", "off")}
+NEVER_TRANSITION_PHRASES = {("sign", "off"), ("write", "off"), ("written", "off"), ("credit", "note")}
 # Platform tools an assistant may name (allowlist; contracts/tool-api.md section 2). memory.* needs a memory scope.
 PLATFORM_TOOLS = {"report.run", "metric.query", "approval.list_mine", "help.explain", "memory.note"}
 PLATFORM_DOMAINS = {t.split(".", 1)[0] for t in PLATFORM_TOOLS}
@@ -168,6 +168,21 @@ def _check_tool(base: tuple, j: int, entry: dict, a_roles: set[str], entities: s
             rep.error("BP-AST-006", path, f"tool '{name}' is not in the tenant's generated tool set")
             return
         risk = tool.get("risk_class")
+        if verb == "transition":
+            # The tool's own risk is the max over every workflow move; an assistant gets only its allowlisted moves,
+            # each checked in _check_transitions, so rate the tool by those. Fail closed on the tool set's shape:
+            # the tool's own risk must be valid and not below a listed move, and no move id may appear twice
+            # (a lower-risk copy must never win). Never below R2, also with an empty allowlist: confirm needed.
+            moves = [t for t in as_list(tool.get("transitions")) if isinstance(t, dict)]
+            ids = [t.get("id") for t in moves if isinstance(t.get("id"), str)]
+            by_id = {t["id"]: t.get("risk_class") for t in moves if isinstance(t.get("id"), str)}
+            picked = [by_id[t] for t in as_list(entry.get("transitions")) if isinstance(t, str) and t in by_id]
+            if (len(ids) != len(set(ids)) or risk not in RISK_ORDER
+                    or any(r in RISK_ORDER and RISK_ORDER[r] > RISK_ORDER[risk] for r in picked)):
+                rep.error("BP-AST-007", path, f"tool '{name}' has a malformed transition list or risk in the tool set")
+                return
+            # a listed move with a missing or unknown risk is refused per move in _check_transitions (BP-AST-007)
+            risk = max([r for r in picked if r in RISK_ORDER] + ["R2"], key=RISK_ORDER.get)
         if risk not in RISK_ORDER or RISK_ORDER[risk] > RISK_ORDER[MAX_ASSISTANT_RISK]:
             rep.error("BP-AST-007", path, f"tool '{name}' is risk class {risk!r}; assistants allow at most {MAX_ASSISTANT_RISK}")
             return

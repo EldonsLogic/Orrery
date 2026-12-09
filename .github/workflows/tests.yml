@@ -3,7 +3,9 @@ name: Tests
 # Cost control & service CI/CD (INF-003, GOV-049):
 # Runs tests and lint for services/*, apps/engine, components, evals, scripts, and infra.
 # Pull requests use fail-closed path filters with cross-service dependency triggers;
-# pushes to main and workflow_dispatch run the full suite.
+# pushes to main use the same filters on the pushed commits (github.event.before..github.sha),
+# falling back to the full suite when that range is unknown; workflow_dispatch runs the full suite.
+# Jobs run on the founders' self-hosted runner (GOV-049, no GitHub-hosted minutes).
 # Actions are pinned by commit SHA; deploy-staging skeleton remains disabled (infra/staging.md).
 on:
   pull_request:
@@ -44,17 +46,21 @@ permissions:
   contents: read
 
 concurrency:
-  group: tests-${{ github.ref }}
-  cancel-in-progress: true
+  # Pushes to main test only their own commits, so each push gets its own group: a cancelled or
+  # replaced pending push run would leave that push's paths untested.
+  group: tests-${{ github.event_name == 'push' && github.sha || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   python-tests:
     name: python-tests
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, linux, seshna]
+    timeout-minutes: 60
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
           fetch-depth: 0
 
       - name: Set up Python
@@ -71,6 +77,8 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+          PUSH_AFTER: ${{ github.sha }}
         run: |
           set -euo pipefail
           ALL=0
@@ -87,8 +95,19 @@ jobs:
               echo "::warning::Empty diff on PR; failing closed by running all suites"
               ALL=1
             fi
+          elif [ "$EVENT_NAME" = "push" ] && [ -n "${PUSH_BEFORE:-}" ] \
+               && ! [[ "$PUSH_BEFORE" =~ ^0+$ ]] \
+               && git cat-file -e "${PUSH_BEFORE}^{commit}" 2>/dev/null; then
+            # push to main: only the paths changed by the pushed commits
+            if ! CHANGED=$(git diff --name-only "$PUSH_BEFORE" "$PUSH_AFTER"); then
+              echo "::warning::git diff failed; failing closed by running all suites"
+              ALL=1
+            elif [ -z "$CHANGED" ]; then
+              echo "::warning::Empty diff on push; failing closed by running all suites"
+              ALL=1
+            fi
           else
-            # push to main, workflow_dispatch, or missing PR SHAs -> run full suite
+            # workflow_dispatch, a new or force-pushed ref, or missing SHAs -> run full suite
             ALL=1
           fi
 
@@ -484,6 +503,10 @@ jobs:
           pip install "pydantic>=2"
           python3 -m evals.gate
 
+      - name: Eval floors may not be loosened silently (QA-021)
+        if: steps.filter.outputs.evals == 'true' && github.event_name == 'pull_request' && !cancelled()
+        run: python3 scripts/check_eval_floors.py --base "origin/${{ github.base_ref }}"
+
       # --- scripts ---
       - name: Script tests (phase exit check)
         if: steps.filter.outputs.scripts == 'true' && !cancelled()
@@ -554,7 +577,7 @@ jobs:
   # may never skip silently. REQUIRE_ERP026_MARIADB=1 turns a missing server, driver or container into a failure.
   erp-026-mariadb:
     name: ERP-026 adapter state on MariaDB 11.4
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, linux, seshna]
     timeout-minutes: 15
     services:
       mariadb:
@@ -569,14 +592,16 @@ jobs:
           --health-timeout=5s
           --health-retries=20
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
       - name: Install test dependencies
         run: pip install "pydantic>=2" "pymysql>=1.1"
       - name: Find the MariaDB service container (the restore test runs mariadb-dump inside it)
-        run: echo "ERP026_MARIADB_CONTAINER=$(docker ps --filter publish=3306 --format '{{.ID}}' | head -n 1)" >> "$GITHUB_ENV"
+        run: echo "ERP026_MARIADB_CONTAINER=${{ job.services.mariadb.id }}" >> "$GITHUB_ENV"
       - name: Adapter store, multi-worker, race and tenant binding tests on MariaDB (none may skip)
         env:
           REQUIRE_ERP026_MARIADB: "1"

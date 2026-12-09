@@ -3,7 +3,7 @@
 Date: 2026-12-03
 Author: eldon
 Tool and model: Claude Code / Sonnet 5.5
-Plan IDs: BPL-047, BPL-076, BPL-077, BPL-072
+Plan IDs: BPL-047
 
 ## Summary
 Applied Eldon's line-by-line review of PR 469 (10 requested changes, head 9f4261c): a migrated frozen Blueprint is reset to `draft`, `migrate()` checks the grant through a control-plane verifier, the tests are tightened, and the two new plan rows are renumbered.

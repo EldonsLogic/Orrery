@@ -1147,14 +1147,28 @@
         "labels": { "$ref": "#/$defs/localizedText" }
       }
     },
+    "money": {
+      "type": "object",
+      "required": ["amount", "currency"],
+      "additionalProperties": false,
+      "description": "Typed money value (ADR-0084, Q-372): amount in major units as a decimal string, never a float, and its ISO 4217 currency.",
+      "properties": {
+        "amount": { "type": "string", "$ref": "#/$defs/noControlChars", "pattern": "^-?[0-9]{1,15}(\\.[0-9]{1,6})?$" },
+        "currency": { "type": "string", "$ref": "#/$defs/noControlChars", "pattern": "^[A-Z]{3}$" }
+      }
+    },
     "guard": {
       "type": "object",
       "required": ["field", "op"],
       "additionalProperties": false,
+      "not": { "required": ["value", "money"] },
+      "if": { "required": ["money"] },
+      "then": { "properties": { "op": { "enum": ["eq", "neq", "gt", "gte", "lt", "lte"] } } },
       "properties": {
         "field": { "type": "string", "$ref": "#/$defs/noControlChars", "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)?$", "description": "Field id on the entity, or a related field as relation.field." },
         "op": { "enum": ["eq", "neq", "gt", "gte", "lt", "lte", "in", "not_in", "is_set", "is_not_set"] },
-        "value": {}
+        "value": {},
+        "money": { "$ref": "#/$defs/money", "description": "Typed threshold for a money field, used instead of value (ADR-0084). The guard holds only if the record currency equals money.currency; a different currency never passes silently. Untyped value on a money field stays valid and is read as major units of the company currency, labelled as assumed." }
       }
     },
     "segmentFilter": {

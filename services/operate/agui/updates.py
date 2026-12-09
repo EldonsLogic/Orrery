@@ -94,8 +94,8 @@ class UpdatesConfig:
         if self.on_alert is not None:
             try:
                 self.on_alert(name, tenant_id)
-            except Exception:
-                log.exception("agui alert hook failed")
+            except Exception as exc:  # type only: the chained traceback would carry the first error's text
+                log.error("agui alert hook failed error=%s", type(exc).__name__)
 
     def release(self, key) -> None:
         with self._lock:

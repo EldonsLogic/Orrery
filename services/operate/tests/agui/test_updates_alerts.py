@@ -99,3 +99,18 @@ def test_a_failing_alert_hook_on_authorizer_failure_never_ends_the_stream(make):
     cfg = cfg_for(FakeFeed([note(1)]), authorize=boom, on_alert=boom)
     evs, _ = collect(updates(deps, cfg=cfg, polls=1))
     assert evs[-1]["type"] == "RUN_FINISHED" and notes(evs) == [] and cfg.authorize_failed_count == 1
+
+
+def test_a_failing_alert_hook_does_not_log_the_authorizer_error_text(make, caplog):
+    deps, _ = make()
+
+    def down(principal, n):
+        raise RuntimeError("SECRET record thr_1")
+
+    def hook(name, tenant_id):
+        raise ValueError("pager down")
+
+    cfg = cfg_for(FakeFeed([note(1)]), authorize=down, on_alert=hook)
+    evs, _ = collect(updates(deps, cfg=cfg, polls=1))
+    assert evs[-1]["type"] == "RUN_FINISHED" and notes(evs) == []
+    assert "SECRET" not in caplog.text and "ValueError" in caplog.text

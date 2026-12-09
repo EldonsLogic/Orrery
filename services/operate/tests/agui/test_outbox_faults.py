@@ -87,3 +87,19 @@ def test_a_resolver_error_logs_its_type_only(caplog):
         assert OutboxNotificationFeed(store, down).read(SALES, ALL, None, 10) == []
     assert "emp_secret" not in caplog.text and "RuntimeError" in caplog.text
     assert all(r.exc_info is None for r in caplog.records)
+
+
+def test_a_failing_alert_hook_does_not_log_the_resolver_error_text(caplog):
+    store = MemoryStore()
+    emit(store, "card")
+
+    def down(tenant_id, event):
+        raise RuntimeError("no row for employee emp_secret")
+
+    def hook(name, tenant_id):
+        raise ValueError("pager down")
+
+    with caplog.at_level(logging.DEBUG, logger="agui"):
+        assert OutboxNotificationFeed(store, down, on_alert=hook).read(SALES, ALL, None, 10) == []
+    assert "emp_secret" not in caplog.text and "ValueError" in caplog.text
+    assert all(r.exc_info is None for r in caplog.records)

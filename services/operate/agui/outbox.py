@@ -135,5 +135,5 @@ class OutboxNotificationFeed:
         if self._on_alert is not None:
             try:
                 self._on_alert("resolve_failed", tenant)
-            except Exception:
-                log.exception("agui alert hook failed")
+            except Exception as exc:  # type only: the chained traceback would carry the first error's text
+                log.error("agui alert hook failed error=%s", type(exc).__name__)

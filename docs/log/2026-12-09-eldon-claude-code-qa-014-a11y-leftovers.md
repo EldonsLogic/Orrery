@@ -17,7 +17,7 @@ Closed the code leftovers of the accessibility audit: A-09 (phone drawer focus c
 - docs/specs/qa-014-accessibility-audit.md: statuses and what is still unverified
 
 ## Decisions
-- None. A-09 was marked "design decision" in the audit; it follows the usual drawer behaviour and adds no visual layer.
+- No ADR. Two calls the audit had left open, for Eldon to overrule if wanted: A-09 ("design decision") follows the usual drawer behaviour with no dimming layer; A-10 ("copy decision") uses "Visual diagram of the steps of {name}. The same steps are in the list that follows." and its Arabic.
 
 ## Tokens or cost
 Unknown.

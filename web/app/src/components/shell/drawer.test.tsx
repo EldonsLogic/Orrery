@@ -5,13 +5,19 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { Providers } from '../Providers';
 import { AppShell } from './AppShell';
-import { SessionProvider } from './SessionProvider';
+import { SessionProvider, useSession } from './SessionProvider';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 let root: Root | null = null;
 let host: HTMLElement | null = null;
 afterEach(() => { act(() => root?.unmount()); host?.remove(); root = null; host = null; });
+
+let signOut: () => Promise<void>;
+function Probe() {
+  signOut = useSession().signOut;
+  return null;
+}
 
 function mount() {
   // jsdom has no matchMedia; the shell's theme hook needs it.
@@ -22,6 +28,7 @@ function mount() {
   act(() => root!.render(
     <Providers>
       <SessionProvider>
+        <Probe />
         <AppShell><button type="button">page</button></AppShell>
       </SessionProvider>
     </Providers>,
@@ -96,6 +103,13 @@ describe('phone drawer (QA-014 A-09)', () => {
     key('Escape');
     expect(ui.nav.dataset.open).toBe('false');
     for (const el of outside) expect(el.inert).toBeFalsy();
+  });
+  it('lets go of the page if the session ends while it is open', async () => {
+    const ui = mount();
+    click(ui.toggle);
+    await act(() => signOut());
+    expect(host!.querySelector<HTMLElement>('a[href="#main"]')!.inert).toBeFalsy();
+    expect(key('Tab').defaultPrevented).toBe(false);
   });
   it('leaves Tab alone while closed, and the tablet rail still closes on an outside press', () => {
     const ui = mount();

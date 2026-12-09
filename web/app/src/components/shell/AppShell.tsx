@@ -61,12 +61,13 @@ export function AppShell({ children, brand }: { children: ReactNode; brand?: Rea
     };
   }, [drawer, rail]);
 
+  const ready = session.status === 'ready';
   // The open phone drawer is contained (QA-014 A-09): only it and its menu button are reachable, Tab cycles through them,
   // and a click anywhere else closes it. Click, not pointerdown, so the same tap cannot also activate what was under it.
   useEffect(() => {
     const menu = toggle.current;
     const nav = navWrap.current;
-    if (!drawer || !menu || !nav) return;
+    if (!ready || !drawer || !menu || !nav) return;
     const release = inertOutside(menu, nav);
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Tab') return;
@@ -90,7 +91,7 @@ export function AppShell({ children, brand }: { children: ReactNode; brand?: Rea
       document.removeEventListener('click', onClick);
       release();
     };
-  }, [drawer]);
+  }, [drawer, ready]);
 
   // Leaving a layout (rotate, resize) closes its drawer or rail so neither can reopen stale.
   useEffect(() => {

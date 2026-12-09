@@ -3181,7 +3181,7 @@
     },
     {
       "id": "BO-C-077",
-      "title": "A read is no write: it stores nothing and never replays, get_outcome and reconcile_unknown cannot target it, and an unreachable engine is engine_unavailable",
+      "title": "A read is no write: it has no effect (it stores only its audit record and, while paging, its cursor state) and never replays, get_outcome and reconcile_unknown cannot target it, and an unreachable engine is engine_unavailable",
       "steps": [
         {
           "op": "read_employee_records",

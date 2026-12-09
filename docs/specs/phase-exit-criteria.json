@@ -345,7 +345,7 @@
         },
         {
           "id": "SA-release-3",
-          "text": "E-invoicing and payroll for Saudi Arabia (ZATCA, Mudad and WPS, GOSI) shipped (CMP-007, CMP-008, CMP-016, CMP-057, CMP-058), as GATES.md G3 asks per sold market."
+          "text": "E-invoicing and payroll for Saudi Arabia (ZATCA, Mudad and WPS, GOSI) shipped (CMP-007, CMP-008, CMP-016, which carries the Saudi payroll files and module), as GATES.md G3 asks per sold market."
         },
         {
           "id": "SA-release-4",
@@ -364,7 +364,7 @@
         },
         {
           "id": "AE-release-1",
-          "text": "E-invoicing and payroll for the UAE (UAE e-invoicing through the chosen provider, WPS) shipped (CMP-011, CMP-012, CMP-060, CMP-061), as GATES.md G3 asks per sold market."
+          "text": "E-invoicing and payroll for the UAE (UAE e-invoicing through the chosen provider, WPS) shipped (CMP-011, CMP-012, CMP-014, which carries the UAE payroll files and module), as GATES.md G3 asks per sold market."
         },
         {
           "id": "AE-release-3",

@@ -6,8 +6,10 @@ and the identity provider come from the identity-provider spike."""
 from .audit import AuditEvent, AuditLog
 from .errors import IdentityError
 from .invites import InviteService
-from .models import (Channel, GrantStatus, Membership, MembershipStatus, Person, Realm,
-                     StaffIdentity, TenantState, TenantStatus, TokenPair)
+from .models import (Channel, GrantStatus, Membership, MembershipStatus, Person, PrincipalKind,
+                     Realm,
+                     StaffChange, StaffChangeStatus, StaffIdentity, TenantState, TenantStatus,
+                     TokenPair, VerifiedWorkload)
 from .policy import RoleInfo, RoleResolver
 from .repository import InMemoryRepository, Repository
 from .service import IdentityService
@@ -18,7 +20,7 @@ from .tokens import AccessClaims, RealmConfig, VerifiedClaims
 __all__ = [
     "AccessClaims", "AuditEvent", "AuditLog", "Channel", "GrantStatus", "IdentityError",
     "IdentityService", "InMemoryRepository", "InviteService", "Membership",
-    "MembershipStatus", "Person", "Realm", "RealmConfig", "Repository", "RoleInfo",
-    "RoleResolver", "Signer", "StaffIdentity", "SupportGrantService", "TenantState",
+    "MembershipStatus", "Person", "PrincipalKind", "Realm", "RealmConfig", "Repository", "RoleInfo",
+    "RoleResolver", "Signer", "StaffChange", "StaffChangeStatus", "StaffIdentity", "VerifiedWorkload", "SupportGrantService", "TenantState",
     "TenantStatus", "TestOnlyHmacSha256Signer", "TokenPair", "VerifiedClaims",
 ]

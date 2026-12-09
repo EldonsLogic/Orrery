@@ -215,7 +215,9 @@ def test_removing_a_link_cycle_compiles_and_rolls_back_on_the_fake_adapter():
     rev3 = copy.deepcopy(rev2)
     rev3["meta"]["revision"] = 3
     rev3["entities"] = [e for e in rev3["entities"] if e["id"] not in ("aa_cyc", "bb_cyc")]
-    a1, a2, a3 = _compile(rev1, None, reg, mp), _compile(rev2, rev1, reg, mp), _compile(rev3, rev2, reg, mp)
+    # rev 2 closes the cycle, so it needs the split feature (BPL-079); the fake adapter states it
+    a2 = compile_blueprint(rev2, reg, mp, environment="sandbox", base=rev1, adapter_features=SPLIT).artifact
+    a1, a3 = _compile(rev1, None, reg, mp), _compile(rev3, rev2, reg, mp)
     fwd, inv = _seq(a3, "entity.quarantine"), _seq(a3["inverse"], "entity.add")
     assert sorted(fwd, key=fwd.get) == ["aa_cyc", "bb_cyc"] and sorted(inv, key=inv.get) == ["aa_cyc", "bb_cyc"]
     assert tk.provision(h, blueprint_id=base["meta"]["id"], target=a1["engineTarget"], site_class="sandbox")["ok"]
@@ -341,8 +343,10 @@ def test_medium_an_initial_compile_with_a_link_cycle_succeeds_and_applies_on_the
 
 def test_high_soft_relations_alone_keep_the_golden_order_of_4fb365aa(monkeypatch):
     """With the built-in list switched off, only the relation change applies: the fixture has no relation cycle, so every
-    preference is kept and the artifact hash is the one #391 had at 4fb365aa. The built-in list moves it (ADR-0075)."""
+    preference is kept and the artifact equals the one #391 had at 4fb365aa (sha256:028eba82...), except the risk counts
+    of #398 line-by-line item 43 (each integration added is compliance: 2 ops move from config). The built-in list
+    moves it (ADR-0075)."""
     import compiler.steps as st
     monkeypatch.setattr(st, "builtin_entities", lambda: frozenset())
     a = H.compile_fixture().artifact
-    assert a["integrity"]["contentHash"] == "sha256:028eba8229bc8a564c26cb7b65b43b007823b880ccf7ab68440496c67ab59427"
+    assert a["integrity"]["contentHash"] == "sha256:2896fc15979431616a81aa3f6a70d335e85b08bb37d70e6ef790f536d5d47f86"

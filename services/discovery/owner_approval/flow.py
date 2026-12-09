@@ -41,7 +41,7 @@ import re
 from .errors import OwnerApprovalError
 from .ledger import SealedLog
 from .ports import CONFLICT_ROLES, KINDS, OWNER, REALMS, Principal
-from .sections import cost_section, check_quote, gaps_section, simulation_section, summary_section
+from .sections import cost_section, check_quote, gaps_section, simulation_section, summary_section, uncovered_items
 from .text import NOTE_LIMIT, note as clean_note
 
 import datetime as _dt
@@ -329,7 +329,8 @@ class OwnerApproval:
         return {"content": content, "summary": summary, "quoteState": qstate if cost else None, "quoteDetail": qdetail,
                 "bpDigest": dg, "quote": quote, "quoteDigest": quote["digest"] if cost else None,
                 "gapDigest": quote.get("inputs", {}).get("gap_report_digest") if cost else None, "cost": cost, "gaps": gaps,
-                "machine": st["state"], "machineOwner": owner, "rollbacks": st["rollbacks"], "blockers": blockers}
+                "machine": st["state"], "machineOwner": owner, "rollbacks": st["rollbacks"], "blockers": blockers,
+                "uncovered": uncovered_items(gap) if gaps else []}
 
     # ----- the screen -----------------------------------------------------------------------------------
     def review(self, claims, *, tenant_id, blueprint_id) -> dict:
@@ -417,7 +418,8 @@ class OwnerApproval:
         stops the build (a rejection of this content, a request for changes on this version, a hold); `quoteCurrent`
         when this quote is still the live, valid one; `blocksProduction` when the live gap report has an uncovered, not
         analysed or partly covered statutory item, the quote is not production eligible (an ineligible component, or a gap
-        report made for the sandbox), or either cannot be read (fail closed): go-live refuses unless it is exactly False (BPL-071)."""
+        report made for the sandbox), or either cannot be read (fail closed): go-live refuses unless it is exactly False (BPL-071);
+        `uncoveredItems` the ids of the gap items that block, empty when none or when the report cannot be read (BPL-074, BS-018)."""
         def go():
             t, bp = _tenant(tenant_id), _ident(blueprint_id, "blueprint")
             cd, qd, who = _dig(content_digest, "digest"), _dig(quote_digest, "quote_digest"), _ident(subject, "subject")
@@ -440,7 +442,8 @@ class OwnerApproval:
             prod_ok = ctx["quoteState"] is not None and ctx["quote"].get("production_eligible") is True
             return {"tenantId": t, "blueprintId": bp, "contentDigest": cd, "quoteDigest": qd, "approvedBy": who if ok else None,
                     "blocked": blocked, "quoteCurrent": same and ctx["quoteDigest"] == qd and quote_ok,
-                    "blocksProduction": not (ctx["gaps"] and ctx["gaps"]["blocksProduction"] is False and prod_ok)}
+                    "blocksProduction": not (ctx["gaps"] and ctx["gaps"]["blocksProduction"] is False and prod_ok),
+                    "uncoveredItems": list(ctx["uncovered"])}
         return self._run("verify", tenant_id, blueprint_id, go)
 
     # ----- the decision ---------------------------------------------------------------------------------

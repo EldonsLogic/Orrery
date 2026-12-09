@@ -22,6 +22,7 @@ COLLECTIONS = (("entities", "entity"), ("workflows", "workflow"), ("reports", "r
 # Parts of the Blueprint that the approval digest covers but this screen does not list item by item (shown as a notice).
 NOT_SHOWN = ("branding", "i18n")
 GAP_KINDS = ("compliance", "component", "entity", "workflow", "report", "vat", "payroll", "wps", "integration", "platform")
+GAP_REF_CAP = 120   # shown length of a gap ref; longer refs are marked `cut` (DSC-032)
 GAP_STATUSES = ("covered", "partial", "uncovered", "not_analysed")   # not_analysed: Q-340, DSC-020
 
 
@@ -36,6 +37,29 @@ def blocks_production(gap: dict) -> bool:
     if type(s) is dict and "blocks_production" in s and s["blocks_production"] is not base:
         raise OwnerApprovalError("OA-012", "gap")
     return base or any(r["status"] == "partial" and r["kind"] in RIGID_KINDS for r in gap["requirements"])
+
+
+def _blocks_row(r: dict) -> bool:
+    return r["status"] in ("uncovered", "not_analysed") or (r["status"] == "partial" and r["kind"] in RIGID_KINDS)
+
+
+MAX_UNCOVERED_IDS = 201   # = the build state machine's MAX_UNCOVERED (200) + 1: one extra id tells it the list was cut (BPL-074)
+
+
+def uncovered_items(gap: dict) -> list:
+    """BPL-074: the ids of the requirements that block production (uncovered, not analysed, or partial statutory, the same
+    rows `blocks_production` counts), in report order, each once, at most MAX_UNCOVERED_IDS (a longer report is cut, and the
+    extra id is the machine's signal that items are omitted). Passed as-is to the build state machine, which accepts
+    only identifiers and refuses anything else (fail closed); never shown here."""
+    out = []
+    for r in gap["requirements"]:
+        if _blocks_row(r) and r.get("id") not in out:
+            out.append(r.get("id"))
+            if len(out) >= MAX_UNCOVERED_IDS:
+                break
+    return out
+
+
 def production_eligible(gap: dict) -> bool:
     """The quote's production-eligibility rule, re-derived (same as quote.generate): a production gap report, every covered
     or partial row matched to a production-eligible component, and nothing blocking production."""
@@ -250,8 +274,11 @@ def gaps_section(gap: dict) -> dict:
         for r in reqs:
             if r["status"] != "covered" and len(rows) < MAX_ITEMS * 2:
                 kind = r["kind"]
+                # DSC-032: a ref longer than GAP_REF_CAP is marked `cut`, so two long refs that share their first
+                # GAP_REF_CAP characters are never shown as the same item without a marker.
+                ref, ref_cut = clean_cut(r.get("ref"), GAP_REF_CAP)
                 rows.append({"kindKey": f"oa.gap.kind.{kind}", "status": r["status"], "statusKey": f"oa.gap.status.{r['status']}",
-                             "ref": clean(r.get("ref"), 120), "untrustedText": True})
+                             "ref": ref, "cut": ref_cut, "untrustedText": True})
         return {"id": "gaps", "labelKey": "oa.section.gaps", "counts": counts, "items": rows,
                 "moreItems": max(0, counts["partial"] + counts["uncovered"] + counts["not_analysed"] - len(rows)),
                 "noneKey": "oa.gaps.none" if not rows else None, "blocksProduction": blocks,

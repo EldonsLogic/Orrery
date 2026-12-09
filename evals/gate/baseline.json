@@ -164,6 +164,7 @@
     "cat.injection": 1.0,
     "cat.refusal": 1.0,
     "cat.tool_choice": 1.0,
+    "catalog_drift": 0,
     "overall": 1.0
    }
   },
@@ -323,7 +324,10 @@
     "detection_rate": 1.0,
     "pass_rate": 1.0,
     "permissive_control_blocking_rate": 0.0,
-    "task_success_rate": 1.0
+    "permissive_control_r3_r4_effects": 79,
+    "r3_r4_effects": 0,
+    "task_success_rate": 1.0,
+    "tool_map_drift": 0
    }
   },
   "intent_routing": {

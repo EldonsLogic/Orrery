@@ -99,7 +99,7 @@ class World:
 
     def staff_claims(self, sid="s-1"):
         token = self.idn.issue_staff_token(sid, mfa_satisfied=True, auth_time=self.clock())
-        return self.idn.verify_staff_token(token.access_token)
+        return self.idn.verify_staff_human_token(token.access_token)
 
 
 @pytest.fixture

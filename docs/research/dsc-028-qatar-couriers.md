@@ -8,11 +8,12 @@ Not legal advice. Naming a company here is not a recommendation to customers and
 - **FETCHED**: the page was fetched this session and read through an automated summary of it; re-read before relying on exact wording. **EXCERPT**: only a search result summary was seen. **UNVERIFIED**: no source seen confirms it. **Inference**: our reading, not a source's statement.
 - **Official** means the regulator. **Own claim** means the courier's own page. **Third party** means an aggregator, plugin maker, shop platform or library author.
 - Aramex's developer page and API manual, and DHL's developer pages, refused the automated fetch. Their content below is EXCERPT only.
+- On an EXCERPT row the URL is the search result most likely behind the statement; that the page itself says it is not confirmed.
 - "Not seen" means this search did not find it. It does not mean the thing does not exist.
 - No account was opened, no courier was contacted and no API was called.
 
 ## 1. Headline findings
-1. Postal and courier operators need a licence from the Communications Regulatory Authority (CRA), and the CRA publishes licence documents by company. This gives an official starting list (section 2).
+1. Postal and courier operators need a licence from the Communications Regulatory Authority (CRA), and the CRA publishes licence documents by company. This gives an official starting list (section 2). The CRA's current list of licensees was not read, so that list may be out of date.
 2. **No courier's official API documentation for Qatar was read.** Every API detail below is a claim, third party, or UNVERIFIED.
 3. Cash on delivery (COD) in Qatar is claimed by at least Qatar Post, Aramex (excerpt only) and one local firm. How collected money is reported back to a system (a COD remittance report) was not seen for any of them.
 4. Aramex is on the Qatar licence list and is already one of the two Egypt candidates. Whether the same API and account type work for domestic Qatar shipments is UNVERIFIED.
@@ -26,9 +27,9 @@ Not legal advice. Naming a company here is not a recommendation to customers and
 | R3 | Licence documents dated 2025-07-16, "domestic and international postal services": Aramex Doha, Carson Logistics, DHL Qatar Limited, Elite Express Cargo. | <https://www.cra.gov.qa/en/Document?page=7> | FETCHED, official (titles only) |
 | R4 | Same date, domestic and international: Falcon Express Services (FedEx) Qatar, Gulf Warehousing Company, iMile Express Transportations, SMSA Express. International only: First Flight Couriers (Middle East). **Domestic only: Snoonu Trading and Services.** | <https://www.cra.gov.qa/en/Document?page=8> | FETCHED, official (titles only) |
 | R5 | Same date: Tokyo Freight Services (domestic and international), VNLIN Fast Express Logistics (international only). | <https://www.cra.gov.qa/en/Document?page=9> | FETCHED, official (titles only) |
-| R6 | A CRA President's Decision No. 1 of 2026 (2026-02-09) issues a "List of Licensed..." (title cut off). Whether it covers postal operators, and what it lists, was not read. | <https://www.cra.gov.qa/en/Document?page=3> | FETCHED (title only); content UNVERIFIED |
+| R6 | The CRA's postal "List of Licensees" page showed no company names, only a link to President's Decision No. 1 of 2026 (2026-02-09), "Issuing the List of Licensed..." (title cut off). The decision's content, including whether it is about postal operators, was not read. | <https://www.cra.gov.qa/en/Services/Postal-Services/List-of-Licensees> | FETCHED, official (title only); content UNVERIFIED |
 
-The document list is paginated and moves as items are added, so page numbers may drift. The licence texts were not opened. Whether any licence has since been added, changed or withdrawn is UNVERIFIED: check the CRA list of licensees before relying on this.
+Pages 1 to 10 of the CRA document list were fetched; later pages were not opened. The document list is paginated and moves as items are added, so page numbers may drift. The licence texts were not opened. Whether any licence has since been added, changed or withdrawn is UNVERIFIED: check the CRA list of licensees before relying on this.
 
 ## 3. Candidates
 Only companies for which something beyond a licence title was looked up. Prices are left out on purpose.
@@ -37,7 +38,7 @@ Only companies for which something beyond a licence title was looked up. Prices 
 | Fact | Source | Tag |
 |---|---|---|
 | Lists domestic express and premium services and fulfilment services for businesses. Only the first part of this long page was read. | <https://www.qatarpost.qa/> | FETCHED, own claim |
-| The business e-delivery page describes pickup from merchant locations and tracking; it does not mention COD or an API. | <https://web.qatarpost.qa/b2b/EDelivery> | FETCHED, own claim |
+| The business e-delivery page describes pickup from merchant locations and tracking; the fetched summary showed no COD or API. A search summary said the service accepts COD and gives proof of delivery; the two readings differ, so re-read the page. | <https://web.qatarpost.qa/b2b/EDelivery> | FETCHED and EXCERPT, own claim |
 | The fulfilment page describes COD: it collects the sale value on delivery and returns it to the client by bank transfer; it mentions a client portal, not an API. | <https://web.qatarpost.qa/B2B/FulfillmentSolutions> | FETCHED, own claim |
 | A software vendor says it built an API integration layer connecting e-commerce platforms to Qatar Post. Whether merchants can use it is unknown. | <https://www.ivegagroup.com/qatarpost> | EXCERPT, third party |
 
@@ -74,7 +75,7 @@ Its licence is domestic only (R4).
 ### A local firm and an aggregator
 | Fact | Source | Tag |
 |---|---|---|
-| EzzyDelivery (Doha) says it offers an API for online stores, real-time tracking, same-day delivery across Qatar and COD paid out within a few business days. No API documentation was seen, and its name was not among the licence titles in R3 to R5 (this does not show it is unlicensed). | <https://ezzydelivery.qa/delivery-service-in-qatar/> | FETCHED, own claim |
+| EzzyDelivery (Doha) says it offers an API for online stores, real-time tracking, same-day delivery across Qatar and COD paid out within a few business days. No API documentation was seen, and its name was not among the licence titles in R3 to R5 (these are only the titles we saw; this does not show it is unlicensed). | <https://ezzydelivery.qa/delivery-service-in-qatar/> | FETCHED, own claim |
 | OTO, a multi-courier shipping API, said in a 2021 press release that it served Qatar, among other markets. Which Qatar couriers it connects today was not seen. | <https://zawya.com/mena/en/press-releases/story/Saudis_OTO_closes_3M_in_the_largest_seed_raised_by_a_SaaS_Company_in_MENA-ZAWYA20211011031054> | EXCERPT, own claim, old |
 
 Carson Logistics, Elite Express Cargo, First Flight, Tokyo Freight and VNLIN were not researched beyond the licence titles in any useful way.

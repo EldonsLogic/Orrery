@@ -65,7 +65,7 @@ jobs:
           python-version: "3.12"
 
       - name: Install test framework
-        run: pip install "pytest==9.2.0"
+        run: pip install "pytest==9.2.0" "pytest-xdist==3.8.0"
 
       - name: Detect changed service and test paths (fail-closed)
         id: filter
@@ -190,7 +190,7 @@ jobs:
 
       - name: Blueprint validator, compiler and adapter tests
         if: steps.filter.outputs.blueprint == 'true' && !cancelled()
-        run: python3 -m pytest services/blueprint/tests -q
+        run: python3 -m pytest services/blueprint/tests -q -n auto
 
       - name: Contract example validates
         if: steps.filter.outputs.blueprint == 'true' && !cancelled()
@@ -268,7 +268,7 @@ jobs:
 
       - name: Tool API and AG-UI tests (OPR-003, OPR-020)
         if: steps.filter.outputs.operate == 'true' && !cancelled()
-        run: python3 -m pytest services/operate/tests -q
+        run: python3 -m pytest services/operate/tests -q -n auto
 
       - name: Operate tenant memory tests
         if: steps.filter.outputs.operate == 'true' && !cancelled()
@@ -285,7 +285,7 @@ jobs:
 
       - name: Studio API and static tests
         if: steps.filter.outputs.studio == 'true' && !cancelled()
-        run: python3 -m pytest services/studio/tests -q
+        run: python3 -m pytest services/studio/tests -q -n auto
 
       # --- apps/engine ---
       - name: Install dependencies (apps/engine)
@@ -488,7 +488,7 @@ jobs:
       - name: Eval harness tests and sets
         if: steps.filter.outputs.evals == 'true' && !cancelled()
         run: |
-          python3 -m pytest evals/tests -q
+          python3 -m pytest evals/tests -q -n auto
           python3 -m evals.harness check
 
       - name: Eval release gate (QA-010)

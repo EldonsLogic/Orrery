@@ -26,7 +26,7 @@ The closest row is AP-FIN-02 (cancel a posted invoice). It is approved by the Ow
    - `postingDate`;
    - a `reason` from a closed list: `wrong_figures`, `wrong_accounts`, `wrong_cost_centres`, `wrong_employees` or `wrong_posting_date`.
 
-   The caller sends no lines, amounts, accounts or free text. The engine side posts the mirror of the journal it holds: every line with debit and credit swapped, all other fields kept, in the same order and currency. The reversal therefore balances by construction, and no model or caller writes a figure (principle 3). History is never edited: the original stays posted.
+   The caller sends no lines, amounts, accounts or free text. The engine side posts the mirror of the journal it holds: every line with debit and credit swapped, all other fields kept, in the same order and currency. The mirror carries the journal's own amounts and exchange rate, never converted again at the reversal date, so it cancels exactly in the company's own currency too. The reversal therefore balances by construction, and no model or caller writes a figure (principles 3 and 6). History is never edited: the original stays posted.
 4. **Human approval at the R4 floor.** The approval's subject is the run. Its digest is the RFC 8785 SHA-256 of `{operation, payrollRunRef, postingDate, reason, currency, lines}` over the mirror entry. The engine side recomputes that digest at the call, so the posting's own approval for the same run never passes. The approval store judges the approval at the read from its own record. The record passes only if all of these hold:
    - it carries an `expiresAt`;
    - its initiator is a human user;
@@ -51,19 +51,19 @@ The closest row is AP-FIN-02 (cancel a posted invoice). It is approved by the Ow
 - **The caller sends the reversing lines:** the caller would then be a second source of ledger figures. A wrong or tampered line set could post a correction that does not cancel the original. Building the mirror engine-side removes that.
 - **Let the payroll service re-post the same run after a reversal:** freeing a bound natural key reopens the double-post risk that section 6 rule 5 closes. A new run reference costs nothing.
 - **Allow a finance approver as well as the owner, or owner break-glass:** AP-FIN-02, the nearest R4 row, allows neither, and R4 has no self-approval. Widening it is a founder decision for the reversal's own action-policy row (contract section 11 item 14).
-- **Partial reversal, or reversing invoices and payments now:** neither is needed for the payroll correction this row tracks. Invoices go through credit notes on the approved e-invoicing path, and payment reversals have their own proposed row (AP-PAY-06).
+- **Partial reversal, or reversing a recorded payment or cancelling a submitted invoice now:** neither is needed for the payroll correction this row tracks. None is offered in 0.5.0 (contract section 1) and no plan row tracks them; they stay open under contract section 11 item 14, and each needs its own minor version and ADR. (A credit note goes through the approved e-invoicing path; AP-PAY-06 is a different action, the assignment of a held provider reversal to a matched payment, and does not reverse a `record_payment` posting.)
 
 ## Consequences
 - A wrong payroll journal now has one correction path: reverse it under an R4 approval, then post the right figures under a new run reference and its own approval.
-- The engine side (partner's lane, no row yet) must pass BO-C-078 to BO-C-083. Before go-live it must show:
-  - that the mirror is built from its own posted journal;
+- The engine side (partner's lane, no row yet) must pass BO-C-078 to BO-C-084. Before go-live it must show:
+  - that the mirror is built from its own posted journal, with that journal's own exchange rate and converted amounts;
   - that the natural key is enforced in the effect's transaction, with the concurrency test in contract section 11 item 4.
 - No reversal goes live before an action-policy row for it is accepted (contract section 11 item 14). That row covers:
-  - who may initiate;
+  - who may initiate (the recorded initiator must hold a role that grants the reversal, checked by the approval store);
   - whether a finance approver may approve;
   - the one-hour expiry and step-up, which the approval store enforces.
 
-  That row is in `docs/security/`, outside this change. The error for a reversal dated in a closed accounting period is also open.
+  That row is in `docs/security/`, outside this change. Also open: the error for a reversal dated in a closed accounting period (until it is chosen, that refusal is never retryable and stores nothing under the key) and whether the reversal date needs an upper bound (a founder decision).
 - This ADR amends ADR-0089 (Proposed): its closed operation list gains this write.
 
 ## Supersedes

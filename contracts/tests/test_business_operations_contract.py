@@ -1312,3 +1312,23 @@ def test_reversal_approval_is_r4():
         {"initiator": ok["initiator"]},
     ]
     assert not [b for b in bad if TenantEngine._reversal_approver_eligible(b)]
+
+
+def test_a_reversal_vector_pins_every_line_field_and_the_order():
+    """Section 5.2 item 1: an engine side that drops `costCentreRef` or `employeeRef` from the mirror, or reorders or
+    truncates the lines, must fail a vector: BO-C-084 reverses an uneven journal of three or more lines carrying both."""
+    vec = next(v for v in VECTORS["vectors"] if v["id"] == "BO-C-084")
+    lines = next(s["input"]["lines"] for s in vec["steps"] if s["op"] == "post_payroll_journal")
+    assert len(lines) >= 3 and len({ln["debit"] for ln in lines}) >= 3
+    assert any("costCentreRef" in ln for ln in lines) and any("employeeRef" in ln for ln in lines)
+    ok = next(s for s in vec["steps"] if s["op"] == "reverse_payroll_journal" and s["expect"]["ok"])
+    approved = {a["approvalId"]: a for a in VECTORS["state"]["approvals"]}[ok["input"]["approvalId"]]["digest"]
+    body = {"operation": "reverse_payroll_journal", "payrollRunRef": ok["input"]["payrollRunRef"],
+            "postingDate": ok["input"]["postingDate"], "reason": ok["input"]["reason"], "currency": "SAR"}
+
+    def digest(lines_):
+        return "sha256:" + hashlib.sha256(canonical({**body, "lines": lines_})).hexdigest()
+    mirror = TenantEngine._mirror(lines)
+    assert digest(mirror) == approved
+    dropped = [{k: v for k, v in ln.items() if k not in ("costCentreRef", "employeeRef")} for ln in mirror]
+    assert approved not in {digest(dropped), digest(mirror[::-1]), digest(mirror[:-1])}

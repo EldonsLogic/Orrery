@@ -27,3 +27,9 @@ Unknown.
 
 ## Next step
 Security review by a different model, the partner's review and Eldon's line-by-line. Merge after #587, #601 and #623. Follow-ups (in the PR body, no new rows): the reversal's action-policy row in `docs/security/action-policy-table.md` (contract section 11 item 14), the closed-period error, and the engine-side row's proofs.
+
+## Line-by-line fixes (Eldon's review of 107e7191)
+- Item 1: contract 5.2 item 1 and ADR-0114 decision 3: the mirror carries the posted journal's own amounts and exchange rate, never re-converted at the reversal date, so it cancels in the company currency too; added to the engine-side proofs in section 11 item 14.
+- Item 2: vector BO-C-084 reverses an uneven five-line journal with `costCentreRef` and `employeeRef`; approvals over a mirror that drops those fields or reorders the lines are refused. New test pins it; the field-drop and reorder mutations of the reference now fail the vector.
+- Items 3, 5: section 11 item 14: the closed-period refusal is never retryable and stores nothing until its code is chosen; the date's upper bound is a founder decision; the policy row must require the initiator to hold a role that grants the reversal.
+- Item 4: ADR-0114 and the PR description no longer cite AP-PAY-06 as covering payment reversals: reversing a recorded payment or cancelling a submitted invoice is not offered, has no plan row, and stays open under item 14.

@@ -1,0 +1,37 @@
+{
+  "x-about": "ERP-040: the one pin manifest of the dev engine stack. Compose takes the images under 'services' from here (extends), the Dockerfile reads the hrms pin, verify_dev_bench.py checks the running bench against it. The Dockerfile FROM line repeats base_image (the licence gate needs a literal; a test compares them). python and node are what base_image ships. frappe and erpnext ship without .git, so each 'tree' is the git tree id of 'commit' (git rev-parse <commit>^{tree}, from https://github.com/frappe/frappe and https://github.com/frappe/erpnext at the tag v<version>, accessed 2026-12-10). Change commit and tree together.",
+  "x-pins": {
+    "base_image": "frappe/erpnext@sha256:6e016c0fc3aec5b32c14ff7c2ac97523cc864748c83ce75197779b8fe5a665a8",
+    "apps": {
+      "frappe": {
+        "version": "15.126.0",
+        "commit": "53bae3ef2550ca96320f036f581446783cd11b72",
+        "tree": "b1e6fc05c1d14a7bac8c0c742c639228bbff16b9"
+      },
+      "erpnext": {
+        "version": "15.124.5",
+        "commit": "e5cde8c4b9e3f7f567a92ca3e65fd411402b89ce",
+        "tree": "a6430549bf4909a33bcd38510377a870969014ce"
+      },
+      "hrms": {
+        "version": "15.64.8",
+        "commit": "186900a6e3db4e6f927f1ee20df745bbb082638a"
+      },
+      "change_engine": {
+        "version": "0.1.0"
+      }
+    },
+    "runtimes": {
+      "python": "3.11.18",
+      "node": "22.23.4"
+    }
+  },
+  "services": {
+    "mariadb": {
+      "image": "mariadb:11.4@sha256:f6eca93803e34766e787a96bad9e2ac5abbcdcb8e7f390a6f34e9bf3eee525e6"
+    },
+    "redis": {
+      "image": "redis:7.2.7-alpine@sha256:ddd16a9b1575a774c7e62956be8daa1de5b32cfb5c25b7a216aefed8e0919f9b"
+    }
+  }
+}

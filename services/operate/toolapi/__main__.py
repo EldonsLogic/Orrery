@@ -25,7 +25,7 @@ from .result import to_bytes  # noqa: E402
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="toolapi", description="Generate the typed tool definitions for a Blueprint.")
     ap.add_argument("blueprint", type=Path)
-    ap.add_argument("--registry", type=Path, help="optional L0 JSON: source, entity_classes and entity_effects (may only raise)")
+    ap.add_argument("--registry", type=Path, help="optional L0 JSON: source, entity_classes and entity_effects (may only raise), draft_discard_evidence (OPR-028)")
     ap.add_argument("--manifest", type=Path, action="append", default=None,
                     help="resolved component manifest; entity riskClass declarations may only raise (repeatable)")
     args = ap.parse_args(argv)

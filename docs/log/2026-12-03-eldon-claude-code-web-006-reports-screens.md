@@ -23,3 +23,6 @@ Unknown or approximate, if known.
 
 ## Next step
 Live adapter behind the port once OPR-009 save path exists, nav link, charts once the semantic layer has dimensions (WEB-006 follow-up, WEB-025).
+
+## Review fixes 2026-12-05
+Rejected port.list/port.run now show an error with Retry (runReport, listReports; errors.network and list.error in EN and AR), an empty periods list no longer throws, and the minimum browser for exact figures is noted in reports/format.ts.

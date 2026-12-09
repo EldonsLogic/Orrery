@@ -11,7 +11,8 @@ folded state, the control plane's log is the source of truth):
     team_reviewed -> built_in_sandbox     sandbox build through the engine port (outcome confirmed by the port)
     built_in_sandbox -> simulated         GATE: a team reviewer confirms the simulation report
     simulated -> simulated                GATE: a team reviewer starts the cutover (checks confirmed)
-    simulated -> live                     GATE: the owner confirms; the live apply must be confirmed by the port
+    simulated -> live                     GATE: the owner confirms; nothing may block production (an uncovered or not
+                                          analysed gap item, BPL-071); the live apply must be confirmed by the port
     any state before live -> an earlier state   rollback, GATE: owner or team reviewer (human, step-up)
 
 Nothing else. `live` is terminal here: changes after go-live go through the change path (diff, simulate, approve,
@@ -60,6 +61,8 @@ from .sealed import SealedLog
 _WHO = contextvars.ContextVar("build_state_who", default=None)   # per-call actor for audit, never on the instance
 STATES = ("draft", "owner_approved", "team_reviewed", "built_in_sandbox", "simulated", "live")
 _IDX = {s: i for i, s in enumerate(STATES)}
+MAX_UNCOVERED = 200   # BPL-074: ids the refusal names; the port sends at most one more (MAX_UNCOVERED + 1) so the machine can tell the list was cut
+MAX_UNCOVERED_EVIDENCE = MAX_UNCOVERED + 1   # a longer list is not evidence from our port: refused (BS-006)
 AUTHOR = "author"
 CONFIRMATIONS = ("gaps", "quote", "summary")
 CUTOVER_CHECKS = ("backups_verified", "compliance_onboarding", "opening_balances")
@@ -454,31 +457,57 @@ class BuildStateMachine:
             raise BuildStateError("BS-006", "review")
         return {**ev, "itemId": item_id}
 
-    def _owner_approval(self, t, bp, dg, quote_digest, subject):
+    def _owner_approval(self, t, bp, dg, quote_digest, subject, production=False):
         """Re-derive the owner's sealed approval (DSC-009, ADR-0050 amendment) through the port. It must name `subject`
         as the approving owner for exactly this content digest (computed here) and quote digest, the quote must still be
-        the current one, and nothing may block it (a rejection, a request for changes or a hold). Any error refuses."""
+        the current one, and nothing may block it (a rejection, a request for changes or a hold). With `production`
+        (go-live and any re-issue of a live apply) nothing may block production either: `blocksProduction` must be exactly
+        False. This is the SINGLE production-eligibility enforcement point (PR #505 finding 4): the port folds every
+        production condition into that one flag (an uncovered, not analysed or partly covered statutory gap item, or a
+        quote that is not production eligible, such as a component that is not eligible, BPL-071), and only this method
+        turns it into a refusal, so no other layer needs its own copy of the check. It refuses with BS-018 naming the
+        `uncoveredItems` ids (BPL-074: the gap items that block), or with BS-006 when none is named (a quote that is not
+        production eligible, or a gap report that cannot be read). Any error refuses."""
         _digest(quote_digest, "quote_digest")
         try:
             ev = self._owner_ap.verify(t, bp, dg, quote_digest, subject)
         except Exception:
             raise BuildStateError("BS-006", "owner_approval_port") from None
-        keys = {"tenantId", "blueprintId", "contentDigest", "quoteDigest", "approvedBy", "blocked", "quoteCurrent"}
+        keys = {"tenantId", "blueprintId", "contentDigest", "quoteDigest", "approvedBy", "blocked", "quoteCurrent", "blocksProduction",
+                "uncoveredItems"}
         if type(ev) is not dict or set(ev) != keys or ev["tenantId"] != t or ev["blueprintId"] != bp or ev["contentDigest"] != dg \
-                or ev["quoteDigest"] != quote_digest or type(ev["blocked"]) is not bool or type(ev["quoteCurrent"]) is not bool:
+                or ev["quoteDigest"] != quote_digest or type(ev["blocked"]) is not bool or type(ev["quoteCurrent"]) is not bool \
+                or type(ev["blocksProduction"]) is not bool:
             raise BuildStateError("BS-006", "owner_approval")
         if ev["quoteCurrent"] is not True:
             raise BuildStateError("BS-008", "quote")
         if ev["blocked"] is not False or type(ev["approvedBy"]) is not str or ev["approvedBy"] != subject:
             raise BuildStateError("BS-006", "owner_approval")
+        if not production:
+            return                       # earlier gates stay open while an item blocks production (BPL-071)
+        items = ev["uncoveredItems"]     # BPL-074: a list of unique strings, bounded; named items while nothing blocks is a contradiction
+        if type(items) is not list or len(items) > MAX_UNCOVERED_EVIDENCE or not all(type(i) is str for i in items) \
+                or len(set(items)) != len(items) or (items and ev["blocksProduction"] is not True):
+            raise BuildStateError("BS-006", "owner_approval")
+        if ev["blocksProduction"] is not False:
+            if not items:                # blocked but nothing named (the gap report cannot be read): evidence, fail closed
+                raise BuildStateError("BS-006", "blocks_production")
+            omitted = len(items) > MAX_UNCOVERED   # the port cut the list at one over the cap: name the first MAX_UNCOVERED, say so
+            nameable = tuple(i for i in items[:MAX_UNCOVERED] if ID_RE_OK(i))
+            # Real gap ids are `kind:ref` with a free-form ref up to 200 characters; one the machine cannot name must
+            # not turn the answer into "evidence invalid". It is still refused (BS-018), naming the ids it can and a
+            # distinct detail so support can tell it from tampering. The ids that cannot be named are never echoed.
+            raise BuildStateError("BS-018", "blocks_production" if not omitted and len(nameable) == len(items)
+                                  else "blocks_production_partial", nameable)
 
-    def _upstream(self, t, bp, b, content, dg, through):
-        """Re-derive every approval below `through` that the current state implies (owner, team review)."""
+    def _upstream(self, t, bp, b, content, dg, through, production=False):
+        """Re-derive every approval below `through` that the current state implies (owner, team review). `production`:
+        the next step is a live apply, so nothing may block production (BPL-071)."""
         self._fresh(b, dg)
         o = b.att.get("owner", {})
         if o.get("digest") != dg:
             raise BuildStateError("BS-008")
-        self._owner_approval(t, bp, dg, o["quoteDigest"], o["actor"])
+        self._owner_approval(t, bp, dg, o["quoteDigest"], o["actor"], production)
         if through >= _IDX["team_reviewed"]:
             r = b.att.get("review")
             if not r:
@@ -688,7 +717,7 @@ class BuildStateMachine:
             p, role = self._actor(claims, t, (OWNER,), gate=True)
             at, b = self._now(), self._load(t, bp)
             content, dg, rev = self._content(t, bp)
-            self._upstream(t, bp, b, content, dg, _IDX["team_reviewed"])
+            self._upstream(t, bp, b, content, dg, _IDX["team_reviewed"], production=True)
             sim, rd = self._live_checks(t, bp, b, dg, rev)
             n = b.attempts.get("live", 0) + 1
             self._write(b, t, bp, p, role, at, "apply_started", {"kind": "live", "key": idempotency_key(t, bp, "live", dg, n), "digest": dg,
@@ -748,7 +777,7 @@ class BuildStateMachine:
                 out = "unknown"
             if out != "confirmed" and b.pending:
                 content, dg, rev = self._content(t, bp)       # every go-live check again, then the same key
-                self._upstream(t, bp, b, content, dg, _IDX["team_reviewed"])
+                self._upstream(t, bp, b, content, dg, _IDX["team_reviewed"], production=cur["kind"] == "live")
                 if cur["kind"] == "live":
                     self._live_checks(t, bp, b, dg, rev)
                 try:

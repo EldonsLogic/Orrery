@@ -1,14 +1,6 @@
 import type { Metadata } from 'next';
 import type { ReactNode } from 'react';
 import { notFound } from 'next/navigation';
-import '@fontsource/cairo/latin-600.css';
-import '@fontsource/cairo/latin-700.css';
-import '@fontsource/cairo/arabic-600.css';
-import '@fontsource/cairo/arabic-700.css';
-import '@fontsource/readex-pro/latin-400.css';
-import '@fontsource/readex-pro/latin-500.css';
-import '@fontsource/readex-pro/arabic-400.css';
-import '@fontsource/readex-pro/arabic-500.css';
 import { JsonLd } from '../../components/site/JsonLd';
 import { SiteFooter } from '../../components/site/SiteFooter';
 import { BackToTop } from '../../components/site/BackToTop';
@@ -20,6 +12,7 @@ import { APP_URL, SITE_PUBLIC } from '../../site/config';
 import { buildMenu } from '../../site/menu';
 import { organizationLd, pathFor } from '../../site/seo';
 import { getT } from '../../site/translator';
+import { THEME_BOOT_SCRIPT } from '../../site/themeBoot';
 import '../../styles/tokens.generated.css';
 import '../../styles/tokens.proposed.generated.css';
 import '../../styles/site-base.css';
@@ -29,6 +22,8 @@ import '../../styles/site-module.css';
 import '../../styles/site-product.css';
 import '../../styles/site-solution.css';
 import '../../styles/site-extra.css';
+import '../../styles/site-tools.css';
+import '../../styles/site-resource.css';
 import '../../styles/home-base.css';
 import '../../styles/home-hero.css';
 import '../../styles/home-sections.css';
@@ -60,9 +55,11 @@ export default async function LocaleLayout({ children, params }: { children: Rea
   return (
     <html lang={locale} dir={directionOf(locale)} suppressHydrationWarning>
       <head>
+        {/* Self-hosted Cairo and Readex Pro faces (WEB-036); copied to /fonts/ by scripts/copy-tokens.mjs. */}
+        <link rel="stylesheet" href="/fonts/fonts.css" />
         {!SITE_PUBLIC && <meta name="robots" content="noindex,nofollow" />}
         {/* Apply a saved light/dark choice before first paint, so the page never flashes the other theme. */}
-        <script dangerouslySetInnerHTML={{ __html: "try{var t=localStorage.getItem('seshna-theme');if(t==='light'||t==='dark')document.documentElement.setAttribute('data-theme',t)}catch(e){}" }} />
+        <script dangerouslySetInnerHTML={{ __html: THEME_BOOT_SCRIPT }} />
       </head>
       <body>
         <a className="s-skip" href="#main">{common('skipToContent')}</a>

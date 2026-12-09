@@ -4,11 +4,11 @@ import { renderToString } from 'react-dom/server';
 import { NextIntlClientProvider } from 'next-intl';
 import type { ReactElement } from 'react';
 import { messages } from '../i18n';
-import { ReportsMessages, ReportsView, ResultView } from '../components/reports/ReportsView';
+import { listReports, ReportsMessages, ReportsView, ResultView, runReport } from '../components/reports/ReportsView';
 import { fakePort, fixtureCurrency, fixtureDefinitions, fixturePeriods, INJECTION } from './fixture';
 import { figureText } from './format';
 import { reportMessages } from './messages';
-import type { ReportResult } from './types';
+import type { ReportResult, ReportsPort } from './types';
 
 const keys = (o: unknown, p = ''): string[] =>
   Object.entries(o as Record<string, unknown>).flatMap(([k, v]) => (typeof v === 'object' && v !== null ? keys(v, `${p}${k}.`) : [`${p}${k}`]));
@@ -105,5 +105,26 @@ describe('screens', () => {
   });
   it('offers the periods of the fixture', () => {
     expect(fixturePeriods.length).toBeGreaterThan(1);
+  });
+});
+
+describe('a failing port', () => {
+  const broken: ReportsPort = { list: () => Promise.reject(new Error('offline')), run: () => Promise.reject(new Error('offline')) };
+  it('turns a rejected run into the network error answer instead of staying on loading', async () => {
+    expect(await runReport(broken, 'monthly_sales', params)).toEqual({ ok: false, code: 'network' });
+  });
+  it('turns a rejected list into null so the screen can show an error with Retry', async () => {
+    expect(await listReports(broken)).toBeNull();
+    expect((await listReports(fakePort()))?.length).toBeGreaterThan(0);
+  });
+  it('has a plain message for the network error and the failed list in both languages', () => {
+    for (const l of ['ar', 'en'] as const) {
+      expect(String(at(reportMessages[l], 'errors.network')).length).toBeGreaterThan(10);
+      expect(String(at(reportMessages[l], 'list.error')).length).toBeGreaterThan(10);
+      expect(String(at(reportMessages[l], 'state.noPeriods')).length).toBeGreaterThan(10);
+    }
+  });
+  it('does not throw when no periods are given', () => {
+    expect(() => render(<ReportsView port={fakePort()} periods={[]} />, 'en')).not.toThrow();
   });
 });

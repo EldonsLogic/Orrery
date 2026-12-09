@@ -6,7 +6,7 @@ import { Alert, Badge, Button, Card, Select, Spinner, Table } from '../../ui';
 import { dayText, figureText, periodText } from '../../reports/format';
 import { fixtureCurrency, fixturePeriods } from '../../reports/fixture';
 import { reportMessages } from '../../reports/messages';
-import type { Loc, PeriodOption, ReportDefinition, ReportResult, ReportsPort, ResultRow } from '../../reports/types';
+import type { Loc, PeriodOption, ReportDefinition, ReportParams, ReportResult, ReportsPort, ResultRow, RunAnswer } from '../../reports/types';
 import styles from './Reports.module.css';
 
 const isolate = (v: string): string => `⁨${v}⁩`; // untrusted text must not reorder what is around it
@@ -71,6 +71,14 @@ export function ResultView({ result: res, kind }: { result: ReportResult; kind: 
   );
 }
 
+/** A rejected call (network error, timeout) becomes the plain network error, so the screen never stays on loading. */
+export const runReport = (port: ReportsPort, id: string, params: ReportParams): Promise<RunAnswer> =>
+  port.run(id, params).catch((): RunAnswer => ({ ok: false, code: 'network' }));
+
+/** Null means the list could not be read. */
+export const listReports = (port: ReportsPort): Promise<ReadonlyArray<ReportDefinition> | null> =>
+  port.list().catch(() => null);
+
 type State = { kind: 'loading' } | { kind: 'ready'; result: ReportResult } | { kind: 'error'; code: string };
 
 /**
@@ -84,23 +92,31 @@ export function ReportsView(props: { port: ReportsPort; periods?: ReadonlyArray<
   const locale = useLocale();
   const [defs, setDefs] = useState<ReadonlyArray<ReportDefinition> | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
-  const [period, setPeriod] = useState(periods[0].period);
+  const [period, setPeriod] = useState(periods[0]?.period ?? '');
   const [state, setState] = useState<State>({ kind: 'loading' });
   const [attempt, setAttempt] = useState(0);
+  const [listFailed, setListFailed] = useState(false);
+  const [listAttempt, setListAttempt] = useState(0);
   const periodId = useId();
 
   useEffect(() => {
     let live = true;
-    port.list().then((d) => { if (live) { setDefs(d); setSelected((s) => s ?? d[0]?.id ?? null); } });
+    setListFailed(false);
+    listReports(port).then((d) => {
+      if (!live) return;
+      if (d === null) { setListFailed(true); return; }
+      setDefs(d);
+      setSelected((s) => s ?? d[0]?.id ?? null);
+    });
     return () => { live = false; };
-  }, [port]);
+  }, [port, listAttempt]);
 
   useEffect(() => {
-    if (!selected) return;
+    const p = periods.find((x) => x.period === period) ?? periods[0];
+    if (!selected || !p) return;
     let live = true; // a late answer for an earlier choice must not replace the current one
     setState({ kind: 'loading' });
-    const p = periods.find((x) => x.period === period) ?? periods[0];
-    port.run(selected, { period: p.period, as_of: p.as_of, currency }).then((a) => {
+    runReport(port, selected, { period: p.period, as_of: p.as_of, currency }).then((a) => {
       if (live) setState(a.ok ? { kind: 'ready', result: a.result } : { kind: 'error', code: a.code });
     });
     return () => { live = false; };
@@ -109,6 +125,7 @@ export function ReportsView(props: { port: ReportsPort; periods?: ReadonlyArray<
   const name = (l: Loc) => isolate(locale === 'ar' ? l.ar || l.en : l.en || l.ar);
 
   const body = () => {
+    if (periods.length === 0) return <Alert tone="info" title={t('state.noPeriods')} />;
     if (state.kind === 'loading') return <p role="status" className={styles.muted}><Spinner /> {t('state.loading')}</p>;
     if (state.kind === 'error') {
       const known = t.has(`errors.${state.code}`);
@@ -129,7 +146,12 @@ export function ReportsView(props: { port: ReportsPort; periods?: ReadonlyArray<
         <h1 id="reports-title">{t('title')}</h1>
         <p className={styles.muted}>{t('intro')}</p>
       </div>
-      {defs && defs.length === 0 ? (
+      {listFailed ? (
+        <Alert tone="danger" title={t('errors.title')}>
+          <p>{t('list.error')}</p>
+          <Button variant="secondary" onClick={() => setListAttempt((n) => n + 1)}>{t('state.retry')}</Button>
+        </Alert>
+      ) : defs && defs.length === 0 ? (
         <Alert tone="info" title={t('list.empty')} />
       ) : (
         <div className={styles.layout}>

@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from decimal import Decimal
 
 from .errors import MetricError
-from .registry import MINOR_UNITS, parse_window, quantize
+from .registry import _DIM_VALUE, MINOR_UNITS, parse_window, quantize
 
 
 @dataclass(frozen=True)
@@ -29,16 +29,17 @@ class MetricService:
     def catalog(self, principal) -> list:
         """Metric ids and label keys the caller may read (what the model is shown)."""
         p = self._principal(principal)
-        return [{"id": m.id, "label_key": m.label_key, "unit": m.unit, "grain": m.grain}
+        return [{"id": m.id, "label_key": m.label_key, "unit": m.unit, "grain": m.grain,
+                 "dimensions": list(m.dimensions)}
                 for m in self._reg.values() if m.roles & p.role_ids]
 
     def get(self, principal, metric_id, params=None) -> dict:
+        """Unknown and unreadable both refuse MET-001 before any parameter check (OPR-038), as `definition()`
+        does, so a caller cannot probe which metric ids exist. MET-002 is no longer raised here."""
         p = self._principal(principal)
         m = self._reg.get(metric_id) if isinstance(metric_id, str) else None
-        if m is None:
+        if m is None or not (m.roles & p.role_ids):
             raise MetricError("MET-001")
-        if not (m.roles & p.role_ids):
-            raise MetricError("MET-002")
         params = self._check_params(m, params)
         window = parse_window(m.grain, params)
 
@@ -60,7 +61,8 @@ class MetricService:
         if hit and hit[0] == watermark:
             return dict(hit[1], cached=True)
 
-        raw = m.formula(events, window, params.get("currency"))
+        filters = {k: params[k] for k in m.dimensions if k in params}
+        raw = m.formula(events, window, params.get("currency"), filters)
         result = {"metric_id": m.id, "label_key": m.label_key, "unit": m.unit, "grain": m.grain,
                   "params": params, "currency": params.get("currency"),
                   "value": quantize(raw, params["currency"]) if m.unit == "money" else int(raw),
@@ -74,14 +76,29 @@ class MetricService:
             raise MetricError("MET-007")
         return principal
 
+    def definition(self, principal, metric_id) -> dict:
+        """Read-only view of one metric the caller may read (no formula, no event sources).
+
+        Unknown and unreadable both refuse MET-001, so a caller cannot probe which metric ids exist.
+        """
+        p = self._principal(principal)
+        m = self._reg.get(metric_id) if isinstance(metric_id, str) else None
+        if m is None or not (m.roles & p.role_ids):
+            raise MetricError("MET-001")
+        return {"id": m.id, "label_key": m.label_key, "unit": m.unit, "grain": m.grain,
+                "dimensions": tuple(m.dimensions), "roles": frozenset(m.roles)}
+
     @staticmethod
     def _check_params(m, params) -> dict:
         allowed = {"period" if m.grain == "month" else "as_of"}
         if m.unit == "money":
             allowed.add("currency")
         params = {} if params is None else params
-        if not isinstance(params, dict) or set(params) != allowed:
+        if not isinstance(params, dict) or not allowed <= set(params) <= allowed | set(m.dimensions):
             raise MetricError("MET-003")
+        for k in m.dimensions:
+            if k in params and not (isinstance(params[k], str) and _DIM_VALUE.fullmatch(params[k])):
+                raise MetricError("MET-003")
         if m.unit == "money" and params["currency"] not in MINOR_UNITS:
             raise MetricError("MET-003")
         return dict(params)

@@ -7,7 +7,8 @@ Checks three kinds of input against docs/legal/licence-register.md and scripts/l
       have a register row, e.g. frappe/erpnext -> ERPNext, mariadb -> MariaDB.
     * installed apps: `git clone`, `bench get-app`, `bench install-app` and `pip install ... /apps/<name>`
       name an app; each needs a register row. An apps.txt under those folders is read the same way.
- 2. Runtime, when given (what a real build would pipe in; the repo has no such wiring yet):
+ 2. Runtime, when given (scripts/engine_image_inventory.py takes all three from a built image, and
+    .github/workflows/engine-image-licences.yml runs it, QA-043):
     --apps FILE    `bench list-apps` output or apps.txt: first word of every line is an app name.
     --pip FILE     JSON list of {name, version, licence}: `check_licence_inventory.py --collect` run inside
                    the image, or any list with those keys (licence may be missing).
@@ -147,7 +148,7 @@ def id_problem(name, lic, policy, has_row, authorized=True):
         return f"{lic} is blocklisted"
     if lic == "LicenseRef-Proprietary":
         return None if n in OWN_PROPRIETARY else "proprietary licence on a third-party item"
-    if cl.matches(lic, policy["neverAllowed"]):
+    if cl.matches(lic, policy["neverAllowed"]) or lic.upper().startswith("GPL"):  # also bare "GPL", "GPLv3"
         return None if n in GPL_OK and has_row else (
             f"{lic} is allowed only for ERPNext, HRMS, Webshop and MariaDB, each with a register row")
     if lic in policy["allowed"]:

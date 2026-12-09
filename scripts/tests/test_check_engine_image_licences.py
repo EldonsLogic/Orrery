@@ -206,6 +206,15 @@ class RuntimeInputTests(unittest.TestCase):
         self.assertIn("pip somelib==1 (GPL-3.0-or-later)", out)
         self.assertNotIn("pip erpnext", out)
 
+    def test_pip_gpl_in_any_spelling_is_not_cleared_by_a_row(self):
+        for expr in ("GPL", "GPLv2", "GPLv3", "gpl-3"):
+            with self.subTest(expr=expr):
+                code, out = self.pip([{"name": "gplapp", "version": "1", "licence": expr}])
+                self.assertEqual(code, 1, out)
+                self.assertIn(f"{expr} is allowed only for ERPNext, HRMS, Webshop and MariaDB", out)
+                code, out = self.pip([{"name": "erpnext", "version": "15", "licence": expr}])
+                self.assertEqual(code, 0, out)
+
     def test_pip_blocklisted_licence_flagged_even_with_a_row(self):
         code, out = self.pip([{"name": "psycopg2-binary", "version": "2.9", "licence": "AGPL-3.0-only"}])
         self.assertEqual(code, 1)

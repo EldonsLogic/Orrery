@@ -61,12 +61,17 @@ def test_example_blueprint_against_fixture_library():
     # the entity names its implementing component, which wins over another provider
     assert r["entity:sales_invoice"]["match"]["component"] == "core.sales_invoice"
     # the fixture library has no report artifacts: honest gap, candidate requests
-    assert [x["requirement_id"] for x in rep["component_requests"]] == ["report:my_orders", "report:receivables_aging", "report:sales_overview"]
+    ids = [x["requirement_id"] for x in rep["component_requests"]]
+    assert [i for i in ids if i.startswith("report:")] == ["report:my_orders", "report:receivables_aging", "report:sales_overview"]
+    # DSC-020 (Q-340): the example's integration, roles, approvals and VAT now have capability ids too
+    assert {"integration:integration.file.excel_upload", "platform:platform.roles", "platform:platform.approvals", "vat:vat.sa"} <= set(ids)
     # the template sets a parameter the fixture manifest does not declare: a configuration gap
     assert r["compliance:einvoicing.zatca_phase2"]["status"] == "partial"
     assert "parameter_unknown" in codes(r["compliance:einvoicing.zatca_phase2"])
-    # the example targets another engine adapter than the fixture manifests: flagged
-    assert "engine_incompatible" in codes(by_id(analyse(BP, fixture_lib()))["entity:customer"])
+    # a blueprint that targets another engine adapter than the fixture manifests: flagged
+    other = copy.deepcopy(BP)
+    other["meta"]["engineTarget"] = {"adapter": "other_engine", "versionSet": "set-example"}
+    assert "engine_incompatible" in codes(by_id(analyse(other, fixture_lib()))["entity:customer"])
 
 
 def test_covered_has_manifest_evidence_and_blueprint_pointer():
@@ -171,11 +176,10 @@ def test_prerelease_excluded_by_caret():
     assert r["status"] == "uncovered"
 
 
-def test_component_binding_unknown_is_uncovered_but_no_request():
+def test_component_binding_unknown_is_uncovered():
     rep = analyse(bp([], components=[{"id": "ghost.thing", "versionRange": "^1.0.0"}]), [mk()])
     r = by_id(rep)["component:ghost.thing"]
     assert r["status"] == "uncovered" and codes(r) == ["component_unknown"]
-    assert rep["component_requests"] == []
 
 
 def test_duplicate_capabilities_pick_is_deterministic_and_flagged():
@@ -327,10 +331,124 @@ def test_component_requests_feed_quote_shape():
     assert [q["requirement_id"] for q in qs] == ["entity:b", "workflow:w"]
     assert len({q["request_key"] for q in qs}) == 2
     assert all(set(q) >= {"request_key", "kind", "ref", "kind_hint", "reason_codes", "evidence"} for q in qs)
-    assert rep["summary"]["total"] == rep["summary"]["covered"] + rep["summary"]["partial"] + rep["summary"]["uncovered"]
+    assert rep["summary"]["total"] == sum(rep["summary"][k] for k in ("covered", "partial", "uncovered", "not_analysed"))
 
 
 def test_registry_instance_accepted():
     from registry import Registry
     reg = Registry.from_manifests([mk()])
     assert by_id(analyse(bp(["thing"]), reg))["entity:thing"]["status"] == "covered"
+
+
+# ---- DSC-020: Q-403 / Q-423 component requests, Q-340 capability areas ----
+
+def test_q423_uncovered_component_binding_becomes_a_component_request():
+    rep = analyse(bp([], components=[{"id": "ghost.thing", "versionRange": "^1.0.0"}]), [mk()])
+    qs = rep["component_requests"]
+    assert [q["requirement_id"] for q in qs] == ["component:ghost.thing"]
+    assert qs[0]["kind"] == "component" and qs[0]["reason_codes"] == ["component_unknown"]
+    assert {"request_key", "kind_hint", "evidence"} <= set(qs[0])
+
+
+def test_q423_covered_component_binding_makes_no_request():
+    lib = [mk(cid="sales.thing")]
+    rep = analyse(bp([], components=[{"id": "sales.thing", "versionRange": "^0.1.0"}]), lib)
+    assert by_id(rep)["component:sales.thing"]["status"] == "covered"
+    assert rep["component_requests"] == []
+
+
+def area_bp(**extra):
+    b = bp([])
+    b["compliance"] = {"country": "SA"}
+    b.update(extra)
+    return b
+
+
+def cap_lib(*caps):
+    return [mk(cid=f"cap.c{i}", arts=(("entity", f"e{i}"),), cap=c) for i, c in enumerate(caps)]
+
+
+def test_q340_integration_maps_to_integration_connector_capability():
+    b = area_bp(integrations=[{"id": "up", "connector": "file.excel_upload"}])
+    miss = by_id(analyse(b, []))["integration:integration.file.excel_upload"]
+    assert miss["status"] == "uncovered" and miss["ref"] == "integration.file.excel_upload"
+    ok = by_id(analyse(b, cap_lib("integration.file.excel_upload")))["integration:integration.file.excel_upload"]
+    assert ok["status"] == "covered"
+
+
+def test_q340_vat_payroll_wps_use_country_capabilities():
+    b = area_bp()
+    b["compliance"] = {"country": "SA", "vat": {"registered": True},
+                       "payroll": {"wpsEnabled": True, "socialInsurance": "gosi"}}
+    r = by_id(analyse(b, []))
+    assert {"vat:vat.sa", "payroll:payroll.sa", "wps:wps.sa"} <= set(r)
+    assert all(r[k]["status"] == "uncovered" for k in ("vat:vat.sa", "payroll:payroll.sa", "wps:wps.sa"))
+    ok = by_id(analyse(b, cap_lib("vat.sa", "payroll.sa", "wps.sa")))
+    assert all(ok[k]["status"] == "covered" for k in ("vat:vat.sa", "payroll:payroll.sa", "wps:wps.sa"))
+
+
+def test_q340_unregistered_vat_and_no_payroll_are_not_requirements():
+    b = area_bp()
+    b["compliance"] = {"country": "SA", "vat": {"registered": False}, "payroll": {"wpsEnabled": False, "socialInsurance": "none"}}
+    assert [k for k in by_id(analyse(b, [])) if k.split(":")[0] in ("vat", "payroll", "wps")] == []
+
+
+def test_q340_roles_and_approvals_are_platform_capabilities():
+    b = area_bp(roles=[{"id": "owner"}], approvals=[{"id": "a1"}])
+    r = by_id(analyse(b, []))
+    assert r["platform:platform.roles"]["status"] == "uncovered"
+    assert r["platform:platform.approvals"]["status"] == "uncovered"
+    ok = by_id(analyse(b, cap_lib("platform.roles", "platform.approvals")))
+    assert ok["platform:platform.roles"]["status"] == "covered"
+
+
+def test_q340_unmappable_area_is_not_analysed_blocks_production_and_is_not_skipped():
+    b = area_bp(integrations=[{"id": "x"}])  # no connector id: cannot be mapped
+    b["compliance"] = {"vat": {"registered": True}}  # no country: cannot be mapped
+    rep = analyse(b, [], "production")
+    na = [r for r in rep["requirements"] if r["status"] == "not_analysed"]
+    assert {r["kind"] for r in na} == {"integration", "vat"}
+    assert rep["summary"]["not_analysed"] == 2
+    assert rep["summary"]["blocks_production"] is True
+    vat = next(r for r in na if r["kind"] == "vat")["reasons"][0]  # the label names the translated kind, not "vat"
+    assert vat["params"]["area"] == "vat" and "ضريبة القيمة المضافة" in vat["labels"]["ar"]
+    assert vat["labels"]["en"].startswith("Area VAT ")
+    assert rep["summary"]["total"] == sum(rep["summary"][s] for s in ("covered", "partial", "uncovered", "not_analysed"))
+    assert all(q["requirement_id"] not in {r["id"] for r in na} for q in rep["component_requests"])
+
+
+def test_q340_blocks_production_false_when_all_covered():
+    rep = analyse(bp(["a"]), [mk(arts=(("entity", "a"),), cid="sales.a")])
+    assert rep["summary"]["not_analysed"] == 0 and rep["summary"]["blocks_production"] is False
+
+
+def test_review464_statutory_requests_are_rigid():
+    b = area_bp()
+    b["compliance"] = {"country": "SA", "vat": {"registered": True},
+                       "payroll": {"wpsEnabled": True, "socialInsurance": "gosi"}}
+    b["integrations"] = [{"id": "up", "connector": "file.excel_upload"}]
+    hints = {q["kind"]: q["kind_hint"] for q in analyse(b, [])["component_requests"]}
+    assert hints["vat"] == hints["payroll"] == hints["wps"] == "rigid"
+    assert hints["integration"] == "configurable"
+
+
+def test_review464_hyphenated_connector_maps_to_underscore_capability():
+    b = area_bp(integrations=[{"id": "x", "connector": "odoo-rpc.sync"}])
+    ok = by_id(analyse(b, cap_lib("integration.odoo_rpc.sync")))
+    assert ok["integration:integration.odoo_rpc.sync"]["status"] == "covered"
+
+
+def test_review464_hyphenated_connector_without_a_library_match_is_not_analysed_never_a_request():
+    b = area_bp(integrations=[{"id": "x", "connector": "odoo-rpc.sync"}])
+    rep = analyse(b, [], "production")
+    r = by_id(rep)["integration:integration.odoo-rpc.sync"]
+    assert r["status"] == "not_analysed" and rep["component_requests"] == []
+    assert rep["summary"]["blocks_production"] is True
+
+
+def test_review464_hyphen_and_underscore_connector_are_one_requirement():
+    b = area_bp(integrations=[{"id": "x", "connector": "odoo-rpc"}, {"id": "y", "connector": "odoo_rpc"}])
+    rep = analyse(b, [])
+    assert len([r for r in rep["requirements"] if r["kind"] == "integration"]) == 1
+    ok = analyse(b, cap_lib("integration.odoo_rpc"))
+    assert [r["id"] for r in ok["requirements"] if r["kind"] == "integration"] == ["integration:integration.odoo_rpc"]

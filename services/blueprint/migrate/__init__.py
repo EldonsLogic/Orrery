@@ -6,8 +6,8 @@
 
 Open questions are in docs/open-questions.md (Q-86 onward). Design: docs/architecture/blueprint-versioning.md.
 """
-from .core import (CURRENT_SCHEMA_VERSION, Issue, MigrationResult, Registry, StepRecord, REGISTRY, migrate,
+from .core import (CURRENT_SCHEMA_VERSION, Issue, MigrationResult, OperatorGrant, Registry, StepRecord, REGISTRY, migrate,
                    register)
 
 __all__ = ["migrate", "register", "Registry", "REGISTRY", "MigrationResult", "StepRecord", "Issue",
-           "CURRENT_SCHEMA_VERSION"]
+           "OperatorGrant", "CURRENT_SCHEMA_VERSION"]

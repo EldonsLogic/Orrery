@@ -26,7 +26,15 @@
   "gap.reason.malformed_item": "عنصر غير صالح في المخطط تعذر تحليله",
   "gap.summary.covered": "مغطى",
   "gap.summary.partial": "جزئي",
-  "gap.summary.uncovered": "غير مغطى"
+  "gap.summary.uncovered": "غير مغطى",
+  "gap.status.not_analysed": "لم يُحلَّل بعد (يُعدّ غير مغطى ويمنع الإنتاج)",
+  "gap.kind.integration": "تكامل",
+  "gap.kind.vat": "ضريبة القيمة المضافة",
+  "gap.kind.payroll": "الرواتب",
+  "gap.kind.wps": "نظام حماية الأجور",
+  "gap.kind.platform": "قدرة المنصة",
+  "gap.reason.area_not_mapped": "المجال {area} لا يمكن ربطه بمعرّف قدرة في المكتبة بعد",
+  "gap.summary.not_analysed": "لم يُحلَّل بعد"
  },
  "en": {
   "gap.status.covered": "Covered by a vetted component",
@@ -55,6 +63,14 @@
   "gap.reason.malformed_item": "A Blueprint item is malformed and could not be analysed",
   "gap.summary.covered": "Covered",
   "gap.summary.partial": "Partial",
-  "gap.summary.uncovered": "Uncovered"
+  "gap.summary.uncovered": "Uncovered",
+  "gap.status.not_analysed": "Not analysed (counts as uncovered, blocks production)",
+  "gap.kind.integration": "Integration",
+  "gap.kind.vat": "VAT",
+  "gap.kind.payroll": "Payroll",
+  "gap.kind.wps": "Wage protection (WPS)",
+  "gap.kind.platform": "Platform capability",
+  "gap.reason.area_not_mapped": "Area {area} cannot be mapped to a library capability id yet",
+  "gap.summary.not_analysed": "Not analysed"
  }
 }

@@ -1104,12 +1104,14 @@ def test_bp_mod_006_a_field_hidden_from_a_role_outside_the_segment_passes():
     assert "BP-MOD-006" not in codes(bp)
 
 
-def test_bp_mod_006_undeclared_field_is_matched_by_id_against_hidden_fields():
+def test_bp_mod_006_presence_on_an_undeclared_engine_field_passes():
+    """Presence on a field the Blueprint does not declare is not visibility-checked here (BPL-060 duty): it cannot
+    be hidden, because hiddenFields may only name declared fields (BP-REF-001)."""
     bp = example()
     _seg(bp, 1)["filters"] = [{"field": "engine_only", "op": "is_set"}]
     assert "BP-MOD-006" not in codes(bp)         # presence on an undeclared engine field still passes
     _set_hidden(bp, "owner", "lead", ["engine_only"])
-    assert "BP-MOD-006" in codes(bp)
+    assert "BP-REF-001" in validate(bp).codes()  # so the visibility check never sees a hidden undeclared field
 
 
 @pytest.mark.parametrize("op", ["is_set", "eq"])
@@ -1138,19 +1140,31 @@ def test_bp_mod_006_field_visible_to_roles_must_cover_the_segment_roles(vis, seg
 
 
 @pytest.mark.parametrize("where", ["fromName", "subject", "preheader"])  # the A/B subject is in the cases file
-@pytest.mark.parametrize("bad", ["x\r\nBcc: a@b.co", "x\n", "x\ry"])
-def test_email_header_bound_text_refuses_cr_and_lf(where, bad):
-    """Post-merge review of #398, finding 2: no CR or LF in header-bound text."""
+@pytest.mark.parametrize("bad", ["x\r\nBcc: a@b.co", "x\n", "x\ry", "a\u0000b", "a\tb", "a\u000bb", "a\u007fb",
+                                 "a\u0085b", "a b", "a b"])
+def test_email_header_bound_text_refuses_control_characters(where, bad):
+    """Post-merge review of #398, finding 2 (line-by-line item 10): no control character in header-bound text:
+    C0 (CR, LF, TAB, NUL), DEL, C1, U+2028 and U+2029, the connector-email params class."""
+    errs = _email_schema_errors(where, bad)
+    assert errs and any("marketing" in "/".join(map(str, e.absolute_path)) for e in errs)
+
+
+@pytest.mark.parametrize("where", ["fromName", "subject", "preheader"])
+@pytest.mark.parametrize("ok", ["عرض‌خاص", "‏عرض الصيف"])  # ZWNJ and RLM are legitimate in Arabic text
+def test_email_header_bound_text_keeps_arabic_joiners_and_direction_marks(where, ok):
+    assert not _email_schema_errors(where, ok)
+
+
+def _email_schema_errors(where, text):
     from jsonschema import Draft202012Validator
     schema = json.loads((REPO / "contracts" / "blueprint.schema.json").read_text(encoding="utf-8"))
     bp = example()
     mkt = bp["modules"]["marketing"]
     if where == "fromName":
-        mkt["channels"]["email"]["sender"]["fromName"]["en"] = bad
+        mkt["channels"]["email"]["sender"]["fromName"]["en"] = text
     elif where in ("subject", "preheader"):
-        mkt["emailTemplates"][0]["variants"][0][where] = bad
-    errs = list(Draft202012Validator(schema).iter_errors(bp))
-    assert errs and any("marketing" in "/".join(map(str, e.absolute_path)) for e in errs)
+        mkt["emailTemplates"][0]["variants"][0][where] = text
+    return list(Draft202012Validator(schema).iter_errors(bp))
 
 
 def test_bp_mod_006_unresolved_audience_is_refused_for_a_presence_only_segment_too():
@@ -1160,9 +1174,88 @@ def test_bp_mod_006_unresolved_audience_is_refused_for_a_presence_only_segment_t
     assert "BP-MOD-006" in codes(bp)
 
 
-def test_bp_mod_006_hidden_owner_is_judged_even_when_the_hop_does_not_resolve():
+@pytest.mark.parametrize("op", ["is_set", "is_not_set"])
+def test_bp_mod_006_refuses_a_presence_path_whose_hop_does_not_resolve(op):
+    """Line-by-line items 15 and 20: a dotted path must hop through a declared relation or link field, for every op."""
     bp = example()
-    _seg(bp, 1)["filters"] = [{"field": "nowhere.name", "op": "is_set"}]
-    assert "BP-MOD-006" not in codes(bp)        # unresolved presence path with nothing hidden still passes
-    _set_hidden(bp, "owner", "lead", ["nowhere"])
+    _seg(bp, 1)["filters"] = [{"field": "nowhere.name", "op": op}]
     assert "BP-MOD-006" in codes(bp)
+    _set_hidden(bp, "owner", "lead", ["nowhere"])           # hiding an undeclared field is itself refused
+    assert "BP-REF-001" in validate(bp).codes()
+
+
+def test_bp_mod_006_refuses_a_presence_path_through_an_undeclared_link_to_a_hidden_leaf():
+    bp = example()
+    _seg(bp, 1)["filters"] = [{"field": "customer.customer_name", "op": "is_set"}]
+    _set_hidden(bp, "owner", "customer", ["customer_name"])
+    assert "BP-MOD-006" in codes(bp)
+
+
+@pytest.mark.parametrize("restrict", ["computed", "visibleToRoles"])
+def test_bp_mod_006_refuses_a_dotted_path_whose_owner_is_not_a_link(restrict):
+    bp = example()
+    _seg(bp, 1)["filters"] = [{"field": "lead_name.x", "op": "is_set"}]
+    fd = next(f for f in entity(bp, "lead")["fields"] if f["id"] == "lead_name")
+    if restrict == "computed":
+        fd["computed"] = {"function": "crm.lead_score", "inputs": []}
+    else:
+        fd["visibleToRoles"] = ["sales_rep"]
+    assert "BP-MOD-006" in codes(bp)
+
+
+def test_bp_mod_006_value_filter_with_an_unresolved_hop_gets_one_error():
+    bp = example()
+    _seg(bp, 1)["filters"] = [{"field": "nowhere.name", "op": "eq", "value": "x1"}]
+    errs = [e for e in validate(bp).errors if e.code == "BP-MOD-006"]
+    assert len(errs) == 1
+
+
+def _drop_row(bp, role, entity_id):
+    r = next(r for r in bp["roles"] if r["id"] == role)
+    r["permissions"] = [p for p in r["permissions"] if p["entity"] != entity_id]
+
+
+def test_bp_mod_006_refuses_a_segment_role_without_a_row_on_the_link_target():
+    """sales_rep has no permission row on campaign, so it must not count leads by campaign name."""
+    bp = example()
+    _seg(bp, 1)["visibleToRoles"] = ["owner", "sales_rep"]
+    assert "BP-MOD-006" in codes(bp)                 # segment 1 filters campaign.campaign_name
+    _seg(bp, 1)["filters"] = [{"field": "lead_name", "op": "is_set"}]
+    assert "BP-MOD-006" not in codes(bp)             # sales_rep reads lead
+
+
+def test_bp_mod_006_refuses_a_segment_role_without_a_row_on_the_audience_entity():
+    bp = example()
+    _seg(bp, 1)["filters"] = [{"field": "lead_name", "op": "is_set"}]
+    _seg(bp, 1)["visibleToRoles"] = ["owner", "sales_rep"]
+    _drop_row(bp, "sales_rep", "lead")
+    assert "BP-MOD-006" in codes(bp)
+
+
+def test_bp_mod_006_refuses_an_unknown_role_in_the_segment():
+    bp = example()
+    _seg(bp, 1)["visibleToRoles"] = ["owner", "ghost_role"]
+    assert "BP-MOD-006" in codes(bp)                 # holds no permission row on the audience entity
+
+
+def test_bp_mod_006_reference_relation_target_needs_a_row_child_table_follows_the_parent():
+    bp = example()
+    _seg(bp, 1)["visibleToRoles"] = ["owner", "sales_rep"]
+    _seg(bp, 1)["filters"] = [{"field": "camp_ref.campaign_name", "op": "is_set"}]
+    entity(bp, "lead").setdefault("relations", []).append(
+        {"id": "camp_ref", "target": "campaign", "cardinality": "one", "kind": "reference"})
+    assert "BP-MOD-006" in codes(bp)                 # sales_rep has no row on campaign
+    bp = example()
+    _seg(bp, 1)["visibleToRoles"] = ["owner", "sales_rep"]
+    _seg(bp, 1)["filters"] = [{"field": "lines.qty", "op": "is_set"}]
+    bind_child(bp, "lead", "lead_line", [field("qty")])
+    assert "BP-MOD-006" not in codes(bp)             # child rows follow the lead row (UNVERIFIED at runtime)
+
+
+def test_bp_mod_006_empty_segment_roles_skip_the_role_checks():
+    """Line-by-line item 16: with visibleToRoles [] there is no reader at the segment; a restricted field still fails closed."""
+    bp = example()
+    _seg(bp, 1)["visibleToRoles"] = []
+    _set_hidden(bp, "owner", "lead", ["lead_name"])
+    _seg(bp, 1)["filters"] = [{"field": "lead_name", "op": "is_set"}]
+    assert "BP-MOD-006" not in codes(bp)

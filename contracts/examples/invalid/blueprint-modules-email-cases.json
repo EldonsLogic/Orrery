@@ -57,6 +57,9 @@
     {"name": "email-subject-crlf", "set": {"/modules/marketing/emailTemplates/0/variants/0/subject": "Hi\r\nBcc: a@b.co"}, "expect": "modules/marketing/emailTemplates/0/variants/0/subject"},
     {"name": "email-subject-trailing-lf", "set": {"/modules/marketing/emailTemplates/0/variants/0/subject": "Hi\n"}, "expect": "modules/marketing/emailTemplates/0/variants/0/subject"},
     {"name": "email-preheader-cr", "set": {"/modules/marketing/emailTemplates/0/variants/0/preheader": "a\rb"}, "expect": "modules/marketing/emailTemplates/0/variants/0/preheader"},
-    {"name": "ab-variant-subject-crlf", "set": {"/modules/marketing/abTests/0/variants/0/subject/en": "Offer\r\nBcc: a@b.co"}, "expect": "modules/marketing/abTests/0/variants/0/subject"}
+    {"name": "ab-variant-subject-crlf", "set": {"/modules/marketing/abTests/0/variants/0/subject/en": "Offer\r\nBcc: a@b.co"}, "expect": "modules/marketing/abTests/0/variants/0/subject"},
+    {"name": "email-from-name-nul", "set": {"/modules/marketing/channels/email/sender/fromName/en": "a\u0000b"}, "expect": "modules/marketing/channels/email/sender/fromName"},
+    {"name": "email-subject-tab", "set": {"/modules/marketing/emailTemplates/0/variants/0/subject": "a\tb"}, "expect": "modules/marketing/emailTemplates/0/variants/0/subject"},
+    {"name": "ab-variant-subject-line-separator", "set": {"/modules/marketing/abTests/0/variants/0/subject/en": "a\u2028b"}, "expect": "modules/marketing/abTests/0/variants/0/subject"}
   ]
 }

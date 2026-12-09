@@ -487,5 +487,13 @@ def test_m1_double_zero_prefix_phone_with_dots_is_masked(text):
 
 def test_l3_international_phone_with_fewer_than_12_masked_digits_is_masked_whole():
     """The amount cut needs 12 masked digits for an international phone: 11 are masked whole, so no digit shows."""
-    assert mask("+9665512345 6 12,500") == "[pd:phone],500"
+    assert mask("+9665512345 6 12,500") == "[pd:phone]"
     assert mask("+96655123456 7 12,500") == "[pd:phone] 12,500"
+
+
+@pytest.mark.parametrize("text, expected", [("050 123 45 67,890", "[pd:number]"), ("+971 50 123 45 67,890", "[pd:phone]"),
+                                            ("055 123 45 67,500.25 SAR", "[pd:number] SAR")])
+def test_a_refused_amount_cut_leaves_no_amount_fragment(text, expected):
+    """Independent review of round 3: when the cut is refused, the `,ddd` groups and decimals are masked too, so no
+    partial amount (`,890`) is left for a model to read as a figure."""
+    assert mask(text) == expected

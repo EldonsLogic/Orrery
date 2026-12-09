@@ -13,6 +13,7 @@ from __future__ import annotations
 from toolapi.classify import schema_sensitivity, tokens
 
 from . import policy as P
+from .mask import mask
 
 WITHHELD = {"withheld": "personal_data"}  # what the model sees instead of an excluded or unreadable result
 MAX_DEPTH = 8
@@ -92,13 +93,14 @@ def _keys_only(value, depth: int):
     """For the reviewed tools with no entity (`report.run`, `approval.list_mine`, `metric.query`): free-form rows, so
     every key whose name is a salary, identity, bank or access field (HR-only words included) is dropped at any depth,
     and so is that name in a `columns` list. A `rows` list must hold objects only: in array rows a value keeps its
-    position after its column name is removed, so such a result is withheld whole."""
+    position after its column name is removed, so such a result is withheld whole, and so is any list of lists at any
+    key or depth. A key that is itself an identifier (`mask(k) != k`) is dropped: keys are not masked later."""
     if depth > MAX_DEPTH:
         raise ValueError("too deep")
     if isinstance(value, dict):
         out = {}
         for k, v in value.items():
-            if not isinstance(k, str) or field_class(k) in P.EXCLUDED_BY_DEFAULT:
+            if not isinstance(k, str) or field_class(k) in P.EXCLUDED_BY_DEFAULT or mask(k) != k:
                 continue
             if k == "rows" and isinstance(v, list) and not all(isinstance(r, dict) for r in v):
                 raise ValueError("rows that are not objects")
@@ -110,6 +112,8 @@ def _keys_only(value, depth: int):
             out[k] = _keys_only(v, depth + 1)
         return out
     if isinstance(value, list):
+        if any(isinstance(v, list) for v in value):
+            raise ValueError("array rows")
         return [_keys_only(v, depth + 1) for v in value]
     if value is None or isinstance(value, (str, int, float, bool)):
         return value

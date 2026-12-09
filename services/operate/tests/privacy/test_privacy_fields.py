@@ -155,6 +155,26 @@ def test_entityless_non_json_or_odd_keys(bad):
     assert out == WITHHELD or out == {"a": {}}
 
 
+REPORT = {"name": "report.run", "entity": None, "requires": {"roles": ["owner"]}}
+
+
+def test_entityless_array_rows_under_any_key_are_withheld():
+    """Independent review of round 3: array rows outside `rows` kept a salary value in place, unlabelled."""
+    assert filter_result(REPORT, ("owner",), {"rows": [], "result": [["Sara", 9000]],
+                                              "columns": ["employee", "salary"]}) == WITHHELD
+
+
+def test_entityless_array_rows_nested_in_a_row_are_withheld():
+    assert filter_result(REPORT, ("owner",), {"rows": [{"data": [["salary", 9000]]}]}) == WITHHELD
+
+
+def test_entityless_identifier_shaped_keys_are_dropped():
+    """Keys are not masked later (`mask_value` keeps keys), so a key that is itself an identifier is left out."""
+    out = filter_result(REPORT, ("owner",), {"rows": [{"sara@example.com": 5, "0501234567": 2, "department": "Sales"}],
+                                             "columns": ["department"]})
+    assert out == {"rows": [{"department": "Sales"}], "columns": ["department"]}
+
+
 def test_entityless_too_deep_is_withheld():
     deep = v = {}
     for _ in range(12):

@@ -71,15 +71,19 @@ def _iban_ok(s: str) -> bool:
 
 _GROUP_AFTER = re.compile(r"[,٬]\d{3}(?!\d)")  # a thousands group: what follows is an amount
 _SHORT_TAIL = re.compile(r"[^\S\r\n]+\d{1,3}\Z")  # after a space, tab or no-break space only
+_AMOUNT_REST = re.compile(r"(?:[,٬]\d{3}(?!\d))+(?:[.٫]\d+)?")  # the groups and decimals after a refused cut
 
 
 def _end(folded, m, keep_digits: int = 10) -> int:
     """`m`'s end, less a short last group (1 to 3 digits after a space, tab or no-break space) when a `,ddd` group follows it: that
     group is the start of an amount (`2345678901 12,500.00`), so the amount keeps its digits. The cut is made only
-    when what stays masked still holds `keep_digits` digits; otherwise the whole span is masked (fails closed)."""
+    when what stays masked still holds `keep_digits` digits; otherwise the whole span is masked (fails closed), and the
+    amount's `,ddd` groups and decimals with it, so no partial amount (`,890`) is left to be read as a figure."""
     tail = _SHORT_TAIL.search(m.group(0)) if _GROUP_AFTER.match(folded, m.end()) else None
-    if not tail or sum(c.isdigit() for c in m.group(0)[:tail.start()]) < keep_digits:
+    if not tail:
         return m.end()
+    if sum(c.isdigit() for c in m.group(0)[:tail.start()]) < keep_digits:
+        return _AMOUNT_REST.match(folded, m.end()).end()
     return m.start() + tail.start()
 
 

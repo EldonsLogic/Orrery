@@ -98,10 +98,12 @@ def _keys_only(value, depth: int):
     key or depth. A flat list is positional too: once any `columns` entry is dropped, a result that also holds a list
     with a non-object item (outside `columns`) is withheld whole. Rows must be keyed by the column's name: each dropped
     `columns` entry (a string, or the object's `id`, `name` or `fieldname`, else its `label`) needs that name dropped
-    as a key somewhere outside the header, else the whole result is withheld (index keys, a renamed key, a list under
-    another `columns` key or a delimited string would keep the value); a result with no data outside its header
-    (strings and column-object names in the `columns` list that dropped an entry) passes. The matching key may be
-    dropped anywhere in the result, so this is not proof that the rows are keyed by that name. A key that is itself an
+    as a key somewhere outside the header's own name scalars (a key nested inside a kept column object counts as
+    proof), else the whole result is withheld (index keys, a renamed key, a list under another `columns` key or a
+    delimited string would keep the value); a result with no data outside its header (strings and column-object
+    names in the `columns` list that dropped an entry) passes. The matching key may be dropped anywhere in the
+    result, and the dropped-key set is global across sheets and lists, so this is not proof that the rows are keyed
+    by that name. A key that is itself an
     identifier (`mask(k) != k`) is dropped: keys are not masked later."""
     seen = {"dropped_column": False, "flat_list": False, "data": False, "dropped_cols": [], "dropped_keys": set()}
     out = _walk_keys(value, depth, seen, False, False)

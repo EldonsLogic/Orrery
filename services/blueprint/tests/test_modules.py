@@ -1252,6 +1252,49 @@ def test_bp_mod_006_reference_relation_target_needs_a_row_child_table_follows_th
     assert "BP-MOD-006" not in codes(bp)             # child rows follow the lead row (UNVERIFIED at runtime)
 
 
+def test_bp_mod_006_child_table_relation_to_a_master_entity_needs_a_row():
+    """Line-by-line item 15 recheck: a child_table relation whose target is not of kind child follows no parent row."""
+    bp = example()
+    _seg(bp, 1)["visibleToRoles"] = ["owner", "sales_rep"]
+    _seg(bp, 1)["filters"] = [{"field": "camp_ct.campaign_name", "op": "is_set"}]
+    entity(bp, "lead").setdefault("relations", []).append(
+        {"id": "camp_ct", "target": "campaign", "cardinality": "many", "kind": "child_table"})
+    assert "BP-MOD-006" in codes(bp)                 # sales_rep has no row on campaign
+
+
+@pytest.mark.parametrize("as_relation", [False, True])
+def test_bp_mod_006_link_or_reference_to_a_child_of_another_parent_needs_a_row(as_relation):
+    """Line-by-line item 15 recheck: a child entity reached other than by a child_table relation of the audience
+    entity follows no parent row; the parent here is campaign, not the audience entity."""
+    bp = example()
+    bind_child(bp, "campaign", "campaign_line", [field("qty")])
+    _seg(bp, 1)["visibleToRoles"] = ["owner", "sales_rep"]
+    _seg(bp, 1)["filters"] = [{"field": "camp_line.qty", "op": "is_set"}]
+    lead = entity(bp, "lead")
+    if as_relation:
+        lead.setdefault("relations", []).append(
+            {"id": "camp_line", "target": "campaign_line", "cardinality": "one", "kind": "reference"})
+    else:
+        lead["fields"].append({"id": "camp_line", "type": "link", "target": "campaign_line",
+                               "labels": {"ar": "بند", "en": "Line"}})
+    assert "BP-MOD-006" in codes(bp)                 # sales_rep has no row on campaign or campaign_line
+
+
+@pytest.mark.parametrize("restrict", ["hidden", "visibleToRoles"])
+def test_bp_mod_006_link_field_sharing_a_relation_id_is_still_judged(restrict):
+    """Line-by-line item 15 recheck: a relation and a link field with the same id; the link field is still judged."""
+    bp = example()
+    _seg(bp, 1)["filters"] = [{"field": "campaign.campaign_name", "op": "is_set"}]
+    entity(bp, "lead").setdefault("relations", []).append(
+        {"id": "campaign", "target": "campaign", "cardinality": "one", "kind": "reference"})
+    assert "BP-MOD-006" not in codes(bp)
+    if restrict == "hidden":
+        _set_hidden(bp, "owner", "lead", ["campaign"])
+    else:
+        next(f for f in entity(bp, "lead")["fields"] if f["id"] == "campaign")["visibleToRoles"] = ["sales_rep"]
+    assert "BP-MOD-006" in codes(bp)
+
+
 def test_bp_mod_006_empty_segment_roles_skip_the_role_checks():
     """Line-by-line item 16: with visibleToRoles [] there is no reader at the segment; a restricted field still fails closed."""
     bp = example()

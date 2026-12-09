@@ -503,8 +503,9 @@ def _filter_visibility(field: str, eid: str, ents: dict, roles: set, hidden_by_r
     relation or link field of the audience entity to an entity that exists; otherwise it is refused (for a value
     op the resolve check reports it, so it is not reported twice). Steps judged: the link field of a link hop and
     the leaf. Every role of the segment needs a permission row on the audience entity and on the hop target; a
-    child_table relation hop or a target of kind child follows the parent's row (runtime UNVERIFIED). An undeclared
-    leaf has no definition to judge (presence on an engine field; BPL-060 judges it)."""
+    child_table relation hop of the audience entity whose target is of kind child follows the parent's row (runtime
+    UNVERIFIED); every other hop needs a row on its target. A link field that shares a relation's id is judged too.
+    An undeclared leaf has no definition to judge (presence on an engine field; BPL-060 judges it)."""
     hidden, rows = hidden_by_role
     owner, _, leaf = field.rpartition(".")
     ent = ents[eid][1]
@@ -516,6 +517,8 @@ def _filter_visibility(field: str, eid: str, ents: dict, roles: set, hidden_by_r
         rel = next((r for _, r in items(ent.get("relations")) if r.get("id") == owner), None)
         if rel is not None:
             target_id = sid(rel.get("target"))
+            if link is not None:  # a link field sharing the relation's id is still judged
+                steps.append((eid, owner, link))
         elif link is not None:
             steps.append((eid, owner, link))
             target_id = sid(link.get("target"))
@@ -523,7 +526,7 @@ def _filter_visibility(field: str, eid: str, ents: dict, roles: set, hidden_by_r
             return f"'{owner}' is not a relation or link field of entity '{eid}'" if presence else ""
         if target_id not in ents:
             return f"'{owner}' points at entity '{target_id}', which does not exist" if presence else ""
-        child = (rel is not None and rel.get("kind") == "child_table") or ents[target_id][1].get("kind") == "child"
+        child = rel is not None and rel.get("kind") == "child_table" and ents[target_id][1].get("kind") == "child"
         if not child:
             row_entities.append(target_id)
     for r in sorted(roles):

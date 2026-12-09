@@ -267,6 +267,9 @@ class MfaService:
         younger than change_lease may belong to a change still running and is
         kept (its own finish removes it); older marks are removed after repair."""
         pending = self._io(self.factors.pending_changes, realm.value, subject_id)
+        if not isinstance(pending, tuple) or not all(
+                isinstance(p, tuple) and len(p) == 2 and isinstance(p[0], str) for p in pending):
+            raise IdentityError("IDN-064")
         if not pending:
             return
         self._after_change(realm, subject_id)
@@ -690,10 +693,10 @@ class MfaService:
             count = self._io(self.factors.activate_factor, factor_id, counter)
             if not _is_int(count) or count < 1:
                 raise IdentityError("IDN-062")
+            self._notice("mfa.factor_added", realm, subject_id)  # sent even if a follow-up fails
             self._clear_key(self._stepup_key(realm, subject_id))  # own key only, like step-up
             codes = self._new_recovery(realm, subject_id) if count == 1 else ()
             self._finish_change(realm, subject_id, token)
-            self._notice("mfa.factor_added", realm, subject_id)
             return codes
 
     # -- recovery codes ---------------------------------------------------
@@ -738,10 +741,10 @@ class MfaService:
             if not _is_int(left) or left < 0:
                 raise IdentityError("IDN-062")
             if token is not None:
+                self._notice("mfa.factor_removed", realm, sid)  # sent even if a follow-up fails
                 if left == 0:
                     self._io(self.factors.clear_recovery_if_no_active, realm.value, sid)
                 self._finish_change(realm, sid, token)
-                self._notice("mfa.factor_removed", realm, sid)
 
     def _must_keep(self, realm: Realm, subject_id: str) -> bool:
         """The last factor stays when policy demands MFA: always for staff, and

@@ -7,7 +7,7 @@ from dataclasses import replace
 
 import pytest
 
-from identity import IdentityError, InMemoryRepository, Realm
+from identity import IdentityError, InMemoryRepository, Realm, StaffIdentity
 from identity.models import MembershipStatus
 from identity.mfa import MfaService, totp
 from mfa_helpers import FAST, MfaWorld
@@ -133,6 +133,64 @@ def test_sign_in_repairs_a_half_done_change_before_issuing(m):
     assert m.w.repo.get_person("p-clerk").mfa_enrolled is False
     assert m.factors.pending_changes("customer", "p-clerk") == ()
     m.w.idn.verify_customer_token(pair.access_token, "t-a")
+
+
+def test_a_failed_follow_up_still_sends_the_removal_notice(m):
+    fid, pw = enrolled(m)
+    _, claims = signed_in(m, fid, pw)
+    _break_flag_write(m.w)
+    assert code(lambda: m.svc.remove_factor(claims, fid)) == "IDN-064"
+    assert events(m)[-1] == "mfa.factor_removed"
+
+
+def test_a_malformed_change_mark_denies(m):
+    fid, pw = enrolled(m)
+    m.factors.pending_changes = lambda realm, sid: (("t",),)
+    m.w.clock.advance(totp.PERIOD)
+    assert code(lambda: m.svc.sign_in(Realm.CUSTOMER, "p-clerk", pw, m.code(fid),
+                                      tenant_id="t-a", source="ip-1")) == "IDN-064"
+
+
+def staff_signed_in(m, sid="s-1"):
+    m.w.repo.put_staff(StaffIdentity(sid, "S", mfa_enrolled=False), expected=m.w.repo.get_staff(sid))
+    start = m.svc.begin_staff_bootstrap(sid, m.bootstrap.issue(sid), source="ip-1")
+    m.svc.confirm_totp_enrolment(Realm.STAFF, sid, start.factor_id, m.code(start.factor_id))
+    pw = m.passwords.set("staff", sid)
+    m.w.clock.advance(totp.PERIOD)
+    pair = m.svc.sign_in(Realm.STAFF, sid, pw, m.code(start.factor_id), source="ip-1")
+    return start.factor_id, pw, pair, m.w.idn.verify_staff_human_token(pair.access_token)
+
+
+def test_staff_failed_follow_up_still_ends_sessions_and_repairs(m):
+    fid, pw, pair, claims = staff_signed_in(m)
+    m.w.clock.advance(totp.PERIOD)
+    # the last staff factor stays, and that known refusal ends no session
+    assert code(lambda: m.svc.remove_factor(claims, fid)) == "IDN-062"
+    # a second factor added, then its follow-up fails: the old staff token is dead
+    s2 = m.svc.begin_totp_enrolment(claims)
+    m.w.repo.set_staff_mfa = lambda *a: (_ for _ in ()).throw(RuntimeError("store down"))
+    assert code(lambda: m.svc.confirm_totp_enrolment(
+        Realm.STAFF, "s-1", s2.factor_id, m.code(s2.factor_id), claims=claims)) == "IDN-064"
+    assert code(lambda: m.w.idn.verify_staff_human_token(pair.access_token)) == "IDN-009"
+    del m.w.repo.set_staff_mfa
+    m.w.clock.advance(m.svc.cfg.change_lease + totp.PERIOD)
+    m.svc.sign_in(Realm.STAFF, "s-1", pw, m.code(fid), source="ip-1")
+    assert m.factors.pending_changes("staff", "s-1") == ()
+
+
+def test_staff_step_up_grant_is_bound_to_the_session(m):
+    fid, pw, _, claims = staff_signed_in(m)
+    m.w.clock.advance(totp.PERIOD)
+    ticket = m.svc.step_up_for(claims, m.code(fid), "flag.change", "flag-1", DIGEST)
+    m.w.clock.advance(totp.PERIOD)
+    other = m.w.idn.verify_staff_human_token(
+        m.svc.sign_in(Realm.STAFF, "s-1", pw, m.code(fid), source="ip-1").access_token)
+    assert other.session_id != claims.session_id
+    assert code(lambda: m.svc.redeem_step_up(other, ticket, "flag.change", "flag-1",
+                                             DIGEST)) == "IDN-065"
+    m.w.clock.advance(totp.PERIOD)
+    ticket = m.svc.step_up_for(other, m.code(fid), "flag.change", "flag-1", DIGEST)
+    m.svc.redeem_step_up(other, ticket, "flag.change", "flag-1", DIGEST)
 
 
 def test_a_session_call_repairs_first_and_then_finds_its_session_ended(m):

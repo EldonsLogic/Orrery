@@ -178,6 +178,8 @@ def test_bare_rial_sign_leaves_currency_unset_for_a_human():
     assert len(issues(out, "needs_human_check")) >= 1
     # an explicit code on the same line still wins over the bare sign
     assert vals(run([tokens(["Total ﷼ 10.00 ر.ق"])])[0])["field:currency#norm"]["text"] == "QAR"
+    # the first line with a currency decides: a later explicit code does not fill in the bare sign
+    assert "field:currency#norm" not in vals(run([tokens(["Subtotal ﷼ 10.00", "Total 10.00 SAR"])])[0])
 
 
 def test_bidi_and_zero_width_controls_in_ocr_text_are_stripped_and_counted():

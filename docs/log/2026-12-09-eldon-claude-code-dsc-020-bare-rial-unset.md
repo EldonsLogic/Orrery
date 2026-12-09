@@ -11,11 +11,16 @@ Built the last DSC-020 item, Q-117: document intake no longer reads a bare rial 
 ## Files touched
 - services/discovery/connectors/intake/parse.py: bare rial sign returns code None (Q-117).
 - services/discovery/connectors/intake/fields.py: currency with no code gets no `norm` and no `norm_kind`.
-- services/discovery/tests/connectors/intake/test_intake_extract.py, test_intake_parse.py: expectations flipped from SAR to unset; new tests for the unset value and same-line explicit code.
+- services/discovery/tests/connectors/intake/test_intake_extract.py, test_intake_parse.py: expectations flipped from SAR to unset; new tests for the unset value, a same-line explicit code and the first-line-decides rule.
 - docs/PLAN.md: DSC-020 done.
 
 ## Decisions
 - None new; applies the answered Q-117. Across lines the first currency found still wins, so a bare sign on an earlier line leaves the currency unset even if a later line names a code (safe side: a human chooses).
+
+## Checks for the done flip
+- No consumer of `field:currency` or its `#norm` exists outside intake (repo grep of services, web, contracts, apps), so nothing falls back to SAR.
+- #464 merge commit 936bf370 is on main; confusables with PROVENANCE.md, hidden-style detection, Odoo allow-list, PRE-702 and PRE-901 to PRE-903, gap-analysis `not_analysed` are present. The gap-to-requests end-to-end test has no xfails now (#505 merged).
+- #464 Lows 13 to 15 (size, advisory confusable false positives, held pointers in the engine importer) stay open as review notes, not row items.
 
 ## Tokens or cost
 Unknown.

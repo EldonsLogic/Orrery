@@ -6,7 +6,7 @@ Tool and model: claude-code / opus-5.5
 Plan IDs: BPL-066
 
 ## Summary
-Fixed in #643 the four #616 review findings that had no owning row (they belong to BPL-066): Blueprint 0.14.0. The PR is now Tier 3 (contract change, security).
+Worked in #643 on the four open #616 review findings (they belong to BPL-066), Blueprint 0.14.0: Medium 1, Medium 3 and Low 8 fixed in schema and contract; Low 4 only stated as a BPL-060 duty, not enforced in code. The PR is now Tier 3 (contract change, security). Probe through the real validator (`services/blueprint/validator`): a hidden field with a trailing newline and `is_set` is now refused (BP-SCHEMA-001); without the newline BP-MOD-006 refuses it.
 
 ## Files touched
 - contracts/blueprint.schema.json: 0.14.0; `noControlChars` beside every `$`-anchored `pattern` (26 sites: trailing-newline bypass, Medium 1); new `headerText` (control characters plus U+202A to U+202E and U+2066 to U+2069) on `fromName`, template `subject` and `preheader`, A/B `subject` (Low 8); `httpsLink` refuses `"`, `<`, `>`, backslash and backtick (Medium 3)
@@ -19,6 +19,7 @@ Fixed in #643 the four #616 review findings that had no owning row (they belong 
 ## Decisions
 - 0.14.0, not 0.13.0: open PR #468 claims 0.13.0. A 0.x minor may break (contracts README rule 1); ADR-0079 note says so.
 - Medium 1 fixed schema-wide (every anchored pattern), not only the five fields the review named, so a later tightening does not need another version.
+- Rendering duties named for BPL-059, BPL-060 and DSC-026 as proposed (their row texts do not carry them; `docs/PLAN.md` was outside this task's paths), needs founder confirmation.
 - Low 4 not enforced in code: the fix is in `services/blueprint/validator/rules_modules.py`, outside this task's allowed paths. Stated in the contract as a BPL-060 duty, UNVERIFIED.
 
 ## Tokens or cost

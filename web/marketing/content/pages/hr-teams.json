@@ -8,7 +8,7 @@
     "h1": "Every month I rebuild payroll from leave sheets and chase the file the bank will accept.",
     "answer": "Seshna keeps staff records, leave and payroll together, so the monthly run starts from the facts and produces the salary file for your bank.",
     "blueprint": {
-      "intro": "An HR Blueprint joins people, leave and pay. Sesh proposes it after the interview, and you change it by chat.",
+      "intro": "An HR Blueprint joins people, leave and pay. {assistant} proposes it after the interview, and you change it by chat.",
       "modules": [
         {
           "slug": "hr",
@@ -43,7 +43,7 @@
     "monthInLife": [
       {
         "title": "New starter",
-        "body": "HR enters the employee record. Sesh points out missing fields such as the ID or residence permit number. HR confirms the record, and only then does the person enter the payroll."
+        "body": "HR enters the employee record. {assistant} points out missing fields such as the ID or residence permit number. HR confirms the record, and only then does the person enter the payroll."
       },
       {
         "title": "Leave requests",
@@ -51,7 +51,7 @@
       },
       {
         "title": "Prepare payroll",
-        "body": "HR prepares the run. Code computes pay, allowances and deductions from your rate tables. Sesh explains any change from last month. The accountant reviews it."
+        "body": "HR prepares the run. Code computes pay, allowances and deductions from your rate tables. {assistant} explains any change from last month. The accountant reviews it."
       },
       {
         "title": "Approve and export",
@@ -115,7 +115,7 @@
       },
       {
         "q": "Can the AI change anyone's pay?",
-        "a": "No. Pay, allowances and deductions are computed by code from your configured rules. Sesh can explain a difference but never writes or changes payroll figures."
+        "a": "No. Pay, allowances and deductions are computed by code from your configured rules. {assistant} can explain a difference but never writes or changes payroll figures."
       },
       {
         "q": "How is leave tracked?",
@@ -146,7 +146,7 @@
     "h1": "كل شهر أبني الرواتب من جديد من كشوف الإجازات، ثم أطارد الملف الذي يقبله البنك.",
     "answer": "يجمع <bdi>Seshna</bdi> سجلات الموظفين والإجازات والرواتب في مكان واحد، فيبدأ مسير الشهر من وقائع مسجلة، وينتهي بملف الرواتب الجاهز لبنكك.",
     "blueprint": {
-      "intro": "مخطط الموارد البشرية يربط الموظفين بالإجازات والرواتب. يقترحه <bdi>Sesh</bdi> بعد المقابلة، وتعدّله أنت بالمحادثة.",
+      "intro": "مخطط الموارد البشرية يربط الموظفين بالإجازات والرواتب. يقترحه <bdi>{assistant}</bdi> بعد المقابلة، وتعدّله أنت بالمحادثة.",
       "modules": [
         {
           "slug": "hr",
@@ -181,7 +181,7 @@
     "monthInLife": [
       {
         "title": "موظف جديد",
-        "body": "تُدخل الموارد البشرية سجل الموظف، وينبّه <bdi>Sesh</bdi> إلى الحقول الناقصة مثل رقم الهوية أو الإقامة. وبعد تأكيد السجل فقط يدخل الموظف في مسير الرواتب."
+        "body": "تُدخل الموارد البشرية سجل الموظف، وينبّه <bdi>{assistant}</bdi> إلى الحقول الناقصة مثل رقم الهوية أو الإقامة. وبعد تأكيد السجل فقط يدخل الموظف في مسير الرواتب."
       },
       {
         "title": "طلبات الإجازة",
@@ -189,7 +189,7 @@
       },
       {
         "title": "إعداد مسير الرواتب",
-        "body": "تُعدّ الموارد البشرية المسير، ويحسب الكود الأجور والبدلات والاستقطاعات من جداول المعدلات لديك. يشرح <bdi>Sesh</bdi> أي اختلاف عن الشهر الماضي، ويراجع المحاسب المسير."
+        "body": "تُعدّ الموارد البشرية المسير، ويحسب الكود الأجور والبدلات والاستقطاعات من جداول المعدلات لديك. يشرح <bdi>{assistant}</bdi> أي اختلاف عن الشهر الماضي، ويراجع المحاسب المسير."
       },
       {
         "title": "الاعتماد والتصدير",
@@ -253,7 +253,7 @@
       },
       {
         "q": "هل يستطيع الذكاء الاصطناعي تغيير راتب أي موظف؟",
-        "a": "لا. يحسب الكود الأجور والبدلات والاستقطاعات من القواعد التي أعددتها. يستطيع <bdi>Sesh</bdi> أن يشرح فرقا، لكنه لا يكتب أرقام الرواتب ولا يغيّرها."
+        "a": "لا. يحسب الكود الأجور والبدلات والاستقطاعات من القواعد التي أعددتها. يستطيع <bdi>{assistant}</bdi> أن يشرح فرقا، لكنه لا يكتب أرقام الرواتب ولا يغيّرها."
       },
       {
         "q": "كيف تُتابَع الإجازات؟",

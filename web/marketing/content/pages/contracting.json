@@ -8,7 +8,7 @@
     "h1": "I finish the job and only then find out whether I made money on it.",
     "answer": "Seshna keeps every cost, timesheet and certificate against its project, so you see cost against budget while the job runs, not after handover.",
     "blueprint": {
-      "intro": "A contractor's Blueprint is built around projects. Sesh proposes it after the interview, your team reviews it, and you change it by chat.",
+      "intro": "A contractor's Blueprint is built around projects. {assistant} proposes it after the interview, your team reviews it, and you change it by chat.",
       "modules": [
         {
           "slug": "projects",
@@ -47,7 +47,7 @@
     "monthInLife": [
       {
         "title": "Contract signed, project opened",
-        "body": "Sesh drafts the project from the contract: tasks, a budget by cost group and the billing milestones. You and the project manager review it before it goes live."
+        "body": "{assistant} drafts the project from the contract: tasks, a budget by cost group and the billing milestones. You and the project manager review it before it goes live."
       },
       {
         "title": "Materials and subcontractors",
@@ -59,7 +59,7 @@
       },
       {
         "title": "Variations",
-        "body": "The client asks for extra work. Sesh drafts the variation against the project. Cost and billing for it stay separate until you approve the change to the contract value."
+        "body": "The client asks for extra work. {assistant} drafts the variation against the project. Cost and billing for it stay separate until you approve the change to the contract value."
       },
       {
         "title": "Month end and the crew",
@@ -150,7 +150,7 @@
     "h1": "أنهي المشروع، وبعدها فقط أعرف هل ربحت.",
     "answer": "يربط <bdi>Seshna</bdi> كل تكلفة وكل ساعة عمل وكل مستخلص بمشروعها، فترى التكلفة مقابل الميزانية والمشروع ما زال قائما، لا بعد التسليم.",
     "blueprint": {
-      "intro": "يقوم مخطط المقاول على المشاريع. يقترحه <bdi>Sesh</bdi> بعد المقابلة، ويراجعه فريقك، وتعدّله أنت بالمحادثة.",
+      "intro": "يقوم مخطط المقاول على المشاريع. يقترحه <bdi>{assistant}</bdi> بعد المقابلة، ويراجعه فريقك، وتعدّله أنت بالمحادثة.",
       "modules": [
         {
           "slug": "projects",
@@ -189,7 +189,7 @@
     "monthInLife": [
       {
         "title": "توقيع العقد وفتح المشروع",
-        "body": "يُعدّ <bdi>Sesh</bdi> مسودة المشروع من العقد: المهام، والميزانية موزعة على فئات التكلفة، ودفعات الفوترة. تراجعها أنت ومدير المشروع قبل التشغيل الفعلي."
+        "body": "يُعدّ <bdi>{assistant}</bdi> مسودة المشروع من العقد: المهام، والميزانية موزعة على فئات التكلفة، ودفعات الفوترة. تراجعها أنت ومدير المشروع قبل التشغيل الفعلي."
       },
       {
         "title": "المواد والمقاولون من الباطن",
@@ -201,7 +201,7 @@
       },
       {
         "title": "أوامر التغيير",
-        "body": "يطلب العميل أعمالا إضافية، فيُعدّ <bdi>Sesh</bdi> مسودة أمر التغيير على المشروع. وتبقى تكلفته وفوترته منفصلتين حتى تعتمد تعديل قيمة العقد."
+        "body": "يطلب العميل أعمالا إضافية، فيُعدّ <bdi>{assistant}</bdi> مسودة أمر التغيير على المشروع. وتبقى تكلفته وفوترته منفصلتين حتى تعتمد تعديل قيمة العقد."
       },
       {
         "title": "نهاية الشهر والعمال",

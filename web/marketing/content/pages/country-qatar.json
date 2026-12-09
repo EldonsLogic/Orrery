@@ -74,13 +74,13 @@
       "Register with the General Tax Authority and file your returns through its portal.",
       "Review your tax worksheets with your accountant and pay what is due.",
       "Submit salary files through your own bank.",
-      "Approve every invoice, posting and payment that Sesh drafts.",
+      "Approve every invoice, posting and payment that {assistant} drafts.",
       "Check the authority's site for current rules."
     ],
     "setup": [
       {
         "title": "Describe your business",
-        "body": "Tell Sesh in Arabic or English what you sell, how many branches and staff you have, and how you invoice. Sesh drafts your first setup from your answers."
+        "body": "Tell {assistant} in Arabic or English what you sell, how many branches and staff you have, and how you invoice. {assistant} drafts your first setup from your answers."
       },
       {
         "title": "Review the Qatar setup",
@@ -246,13 +246,13 @@
       "سجّل شركتك لدى الهيئة العامة للضرائب، وقدّم إقراراتك عبر بوابتها.",
       "راجع أوراق عملك الضريبية مع محاسبك، وسدّد المستحق.",
       "قدّم ملفات الرواتب من خلال بنكك أنت.",
-      "اعتمد كل فاتورة وكل ترحيل وكل دفعة يُعدّها <bdi>Sesh</bdi>.",
+      "اعتمد كل فاتورة وكل ترحيل وكل دفعة يُعدّها <bdi>{assistant}</bdi>.",
       "ارجع إلى موقع الهيئة لمعرفة القواعد الحالية."
     ],
     "setup": [
       {
         "title": "صِف نشاطك",
-        "body": "أخبر <bdi>Sesh</bdi> بالعربية أو الإنجليزية ماذا تبيع، وكم فرعا وموظفا لديك، وكيف تصدر فواتيرك. وسيُعدّ لك أول مسودة للإعداد من إجاباتك."
+        "body": "أخبر <bdi>{assistant}</bdi> بالعربية أو الإنجليزية ماذا تبيع، وكم فرعا وموظفا لديك، وكيف تصدر فواتيرك. وسيُعدّ لك أول مسودة للإعداد من إجاباتك."
       },
       {
         "title": "راجع إعداد قطر",

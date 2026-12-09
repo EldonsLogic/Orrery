@@ -79,7 +79,7 @@ class World:
     def staff(self, sid="s-1", mfa=True, auth_time=None):
         tok = self.idn.issue_staff_token(sid, mfa_satisfied=mfa,
                                          auth_time=self.clock() if auth_time is None else auth_time)
-        return self.idn.verify_staff_token(tok.access_token) if mfa else tok
+        return self.idn.verify_staff_human_token(tok.access_token) if mfa else tok
 
     def fresh(self, sid="s-1"):
         """A new sign-in (new step-up): the clock moves one second."""

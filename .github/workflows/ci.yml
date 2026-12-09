@@ -15,10 +15,13 @@ permissions:
 
 jobs:
   docs-gate:
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, linux, seshna]
+    timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
       - name: Docs checks
@@ -27,19 +30,25 @@ jobs:
         run: python3 scripts/build_status.py >> "$GITHUB_STEP_SUMMARY"
 
   secret-scan:
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, linux, seshna]
+    timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
       - run: python3 scripts/scan_secrets.py
 
   repo-hygiene:
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, linux, seshna]
+    timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
       - run: python3 scripts/check_repo_hygiene.py
@@ -47,6 +56,10 @@ jobs:
         run: python3 scripts/check_component_reviewers.py
       - name: No engine imports under services/ or connectors/ (QA-022, ADR-0080)
         run: python3 scripts/check_no_engine_imports.py
+      - name: Engine image licence gate, Dockerfile apps and layers (QA-028, ADR-0074 rule 7)
+        run: python3 scripts/check_engine_image_licences.py
+      - name: Engine apps import erpnext or hrms only in tests and proofs (QA-024, ADR-0080 point 2)
+        run: python3 scripts/check_engine_app_imports.py
       - name: Licence allow-list, Python dependencies (QA-031, ADR-0076 item 9)
         run: python3 scripts/check_licences.py
       - name: Export allowlist check (ADR-0074 rule 5, QA-030)
@@ -54,12 +67,14 @@ jobs:
 
   pr-log-gate:
     if: github.event_name == 'pull_request' && github.actor != 'dependabot[bot]'
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, linux, seshna]
+    timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
           fetch-depth: 0
-      - uses: actions/setup-python@v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
       - name: Require a new session log when files outside docs/ and .github/ change

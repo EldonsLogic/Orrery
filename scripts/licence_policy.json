@@ -38,12 +38,14 @@
     "_doc": "Declared Python dependencies of our own code. The licence is recorded per package name from package metadata. An exact pin (==X) must be one of the recorded versions; a non-exact spec is allowed and inherits the per-name licence (not re-checked per release). The engine, ERPNext and HRMS come from the pinned bench and are never declared here.",
     "jsonschema": {"licence": "MIT", "versions": ["4.26.0"]},
     "pytest": {"licence": "MIT", "versions": ["9.2.0"]},
+    "pytest-xdist": {"licence": "MIT", "versions": ["3.8.0"]},
     "hijridate": {"licence": "MIT", "versions": ["2.6.0"]},
     "pydantic": {"licence": "MIT", "versions": []},
     "pymysql": {"licence": "MIT", "versions": []},
     "flit_core": {"licence": "BSD-3-Clause", "versions": ["3.12.0"]},
     "werkzeug": {"licence": "BSD-3-Clause", "versions": ["3.1.3"]},
     "referencing": {"licence": "MIT", "versions": []},
+    "rfc3339-validator": {"licence": "MIT", "versions": ["0.1.4"]},
     "pip-audit": {"licence": "Apache-2.0", "versions": ["2.9.0"]}
   }
 }

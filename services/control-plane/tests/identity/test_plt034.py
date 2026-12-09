@@ -213,7 +213,7 @@ def test_link_needs_a_second_approver_then_is_symmetric_and_audited(w):
     assert any(e.action == "staff.change.approve" and e.decision == "allow"
                for e in w.audit.events())
     assert [n["event"] for n in notices] == ["requested", "applied"]
-    assert code(lambda: w.idn.approve_staff_change(second_admin(w), cid)) == "IDN-073"  # once
+    assert code(lambda: w.idn.approve_staff_change(second_admin(w), cid)) == "IDN-076"  # once: already applied
     uid = w.idn.request_staff_unlink(admin, "s-2", "s-3")
     w.idn.approve_staff_change(second_admin(w), uid)
     assert w.idn.linked_staff_ids("s-2") == frozenset()
@@ -328,8 +328,11 @@ def test_notifier_failure_does_not_block_the_change(w):
 
     w.idn.notifier = boom
     cid = w.idn.request_staff_link(admin, "s-2", "s-3")
-    w.idn.approve_staff_change(second_admin(w), cid)
+    # the change is applied; the unsent notice keeps `notice_pending` and answers IDN-074
+    # so a later approve call sends it (ADR-0110, partner review M2)
+    assert code(lambda: w.idn.approve_staff_change(second_admin(w), cid)) == "IDN-074"
     assert w.idn.linked_staff_ids("s-2") == frozenset({"s-3"})
+    assert w.repo.get_change(cid).notice_pending is True
     assert any(e.action == "staff.change.notify" for e in w.audit.events())
 
 
@@ -443,7 +446,7 @@ def test_failed_apply_does_not_spend_the_request_or_audit_a_deny_for_applied(w):
     w.idn.approve_staff_change(second_admin(w), cid)  # retry works, once
     assert w.idn.linked_staff_ids("s-2") == frozenset({"s-3"})
     assert w.repo.get_change(cid).status.name == "APPLIED"
-    assert code(lambda: w.idn.approve_staff_change(second_admin(w), cid)) == "IDN-073"
+    assert code(lambda: w.idn.approve_staff_change(second_admin(w), cid)) == "IDN-076"
 
 
 def test_first_founder_may_be_made_by_two_admins_then_a_founder_is_required(w):
@@ -560,7 +563,7 @@ def test_concurrent_approvals_apply_once(w):
     ts = [threading.Thread(target=go, args=(s,)) for s in ("s-admin2", "s-admin3")]
     [t.start() for t in ts]
     [t.join() for t in ts]
-    assert sorted(results) == ["IDN-073", "ok"] and len(calls) == 1
+    assert sorted(results) == ["IDN-076", "ok"] and len(calls) == 1
     assert w.repo.get_change(cid).status.name == "APPLIED"
 
 

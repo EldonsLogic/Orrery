@@ -41,6 +41,7 @@ MESSAGES = {
     "IDN-072": "contact channel not valid",
     "IDN-073": "staff change request unknown, expired or already decided",
     "IDN-074": "staff change outcome not known yet",
+    "IDN-076": "staff change already applied",
     "IDN-051": "identity configuration invalid",
 }
 
@@ -55,8 +56,9 @@ PUBLIC_TEXT = {
     "IDN-072": "The contact address or phone number is not valid. Check it and try again.",
     "IDN-073": "This staff change request is no longer open. Ask a platform admin to "
                "send a new request.",
-    "IDN-074": "We could not confirm whether this staff change was saved. Wait a minute, "
-               "then approve it again to see its result.",
+    "IDN-074": "We could not confirm that this staff change was saved and announced. Wait "
+               "a minute, then approve it again to finish it.",
+    "IDN-076": "This staff change is already applied. Nothing more is needed.",
 }
 GENERIC_PUBLIC_TEXT = "That did not work. Sign in again, or ask a platform admin."
 

@@ -240,14 +240,16 @@ class Repository(ABC):
         """True if any staff row, active or not, has the founder flag set. Bootstrap of
         the first founder is allowed only while this is False (ADR-0085)."""
     @abstractmethod
-    def put_change(self, change: StaffChange) -> None: ...
+    def put_change(self, change: StaffChange) -> None:
+        """Create a new change row; an existing id is refused (IDN-071), never overwritten."""
     @abstractmethod
     def get_change(self, change_id: str) -> Optional[StaffChange]: ...
     @abstractmethod
     def transition_change(self, change_id: str, from_status, changes: dict,
                           expect: Optional[dict] = None) -> Optional[StaffChange]:
         """Atomically apply `changes` (status, approved_by, claimed_by and claimed_at
-        claim_id and notice_pending only; status required; `applied` is terminal) if
+        claim_id and notice_pending only; status required; `applied` is terminal and is
+        reached only through `apply_staff_change`, never set here) if
         the current status equals `from_status` and every
         field in `expect` still has the given value (a claim: who and when); return
         the new row or None."""
@@ -385,6 +387,8 @@ class InMemoryRepository(Repository):
 
     def put_change(self, change):
         with self._staff_lock:
+            if change.change_id in self._changes:
+                raise IdentityError("IDN-071", "change_exists")
             self._changes[change.change_id] = change
 
     def get_change(self, change_id):
@@ -394,6 +398,9 @@ class InMemoryRepository(Repository):
         with self._staff_lock:
             cur = self._changes.get(change_id)
             if (cur is None or cur.status is not from_status or "status" not in changes
+                    # `applied` only through `apply_staff_change` (one write with the change)
+                    or (changes["status"] is StaffChangeStatus.APPLIED
+                        and cur.status is not StaffChangeStatus.APPLIED)
                     or (cur.status is StaffChangeStatus.APPLIED  # terminal: only clear the notice
                         and (changes != {"status": StaffChangeStatus.APPLIED, "notice_pending": False}
                              or cur.notice_pending is not True))

@@ -148,7 +148,8 @@ def test_service_token_dies_when_staff_kind_changes(w):
     service(w)
     tok = w.idn.issue_service_token("svc-1", workload=workload(w=w), auth_time=w.clock())
     w.repo.put_staff_audited(dataclasses.replace(w.repo.get_staff("svc-1"),
-                                                 kind=PrincipalKind.HUMAN), AUDITED)
+                                                 kind=PrincipalKind.HUMAN), AUDITED,
+                             expected=w.repo.get_staff("svc-1"))
     assert code(lambda: w.idn.verify_staff_human_token(tok.access_token)) == "IDN-070"
 
 
@@ -245,7 +246,7 @@ def test_approver_rules(w):
 
 def test_an_existing_founder_can_approve(w):
     admin = admin_world(w)
-    w.repo.put_staff_audited(dataclasses.replace(w.repo.get_staff("s-3"), founder=True), AUDITED)
+    w.repo.put_staff_audited(dataclasses.replace(w.repo.get_staff("s-3"), founder=True), AUDITED, expected=w.repo.get_staff("s-3"))
     cid = w.idn.request_staff_link(admin, "s-2", "s-admin2")
     w.idn.approve_staff_change(w.staff_claims("s-3"), cid)
     assert w.idn.linked_staff_ids("s-2") == frozenset({"s-admin2"})
@@ -299,7 +300,7 @@ def test_customer_and_service_cannot_change_staff(w):
 
 def test_set_founder_needs_approval_and_notifies_founders(w):
     admin = admin_world(w)
-    w.repo.put_staff_audited(dataclasses.replace(w.repo.get_staff("s-3"), founder=True), AUDITED)
+    w.repo.put_staff_audited(dataclasses.replace(w.repo.get_staff("s-3"), founder=True), AUDITED, expected=w.repo.get_staff("s-3"))
     notices = []
     w.idn.notifier = notices.append
     assert not w.idn.is_founder("s-2")
@@ -314,7 +315,7 @@ def test_set_founder_needs_approval_and_notifies_founders(w):
     assert code(lambda: w.idn.request_founder_change(admin, "s-2", "yes")) == "IDN-071"
     service(w)
     assert code(lambda: w.idn.request_founder_change(admin, "svc-1", True)) == "IDN-071"
-    w.repo.put_staff_audited(dataclasses.replace(w.repo.get_staff("s-2"), active=False), AUDITED)
+    w.repo.put_staff_audited(dataclasses.replace(w.repo.get_staff("s-2"), active=False), AUDITED, expected=w.repo.get_staff("s-2"))
     assert not w.idn.is_founder("s-2")
     assert not w.idn.is_founder("unknown")
 
@@ -459,7 +460,7 @@ def test_first_founder_may_be_made_by_two_admins_then_a_founder_is_required(w):
 
 def test_the_last_active_founder_cannot_be_unfounded(w):
     admin = admin_world(w)
-    w.repo.put_staff_audited(dataclasses.replace(w.repo.get_staff("s-3"), founder=True), AUDITED)
+    w.repo.put_staff_audited(dataclasses.replace(w.repo.get_staff("s-3"), founder=True), AUDITED, expected=w.repo.get_staff("s-3"))
     assert code(lambda: w.idn.request_founder_change(admin, "s-3", False)) == "IDN-071"
     cid = w.idn.request_founder_change(admin, "s-2", True)
     w.idn.approve_staff_change(w.staff_claims("s-3"), cid)
@@ -476,7 +477,7 @@ def test_repository_refuses_workload_id_change_outside_audited_path(w):
     assert code(lambda: w.repo.put_staff(changed)) == "IDN-071"
     assert code(lambda: w.repo.put_staff_pair(changed, w.repo.get_staff("s-1"), AUDITED)) == "IDN-071"
     assert w.repo.get_staff("svc-1") == cur
-    w.repo.put_staff_audited(changed, AUDITED)
+    w.repo.put_staff_audited(changed, AUDITED, expected=cur)
     assert w.repo.get_staff("svc-1").workload_id == "wl-other"
 
 
@@ -494,7 +495,7 @@ def test_inactive_sole_founder_does_not_reopen_bootstrap(w):
     admin = admin_world(w)
     cid = w.idn.request_founder_change(admin, "s-2", True)
     w.idn.approve_staff_change(second_admin(w), cid)  # true bootstrap: no founder ever existed
-    w.repo.put_staff_audited(dataclasses.replace(w.repo.get_staff("s-2"), active=False), AUDITED)
+    w.repo.put_staff_audited(dataclasses.replace(w.repo.get_staff("s-2"), active=False), AUDITED, expected=w.repo.get_staff("s-2"))
     assert w.repo.founder_ids() == ()
     cid = w.idn.request_founder_change(admin, "s-3", True)
     assert code(lambda: w.idn.approve_staff_change(second_admin(w), cid)) == "IDN-071"
@@ -567,7 +568,7 @@ def test_concurrent_unfounds_never_leave_zero_founders(w):
     import threading
     admin = admin_world(w)
     for sid in ("s-2", "s-3"):
-        w.repo.put_staff_audited(dataclasses.replace(w.repo.get_staff(sid), founder=True), AUDITED)
+        w.repo.put_staff_audited(dataclasses.replace(w.repo.get_staff(sid), founder=True), AUDITED, expected=w.repo.get_staff(sid))
     c_x = w.idn.request_founder_change(admin, "s-2", False)
     c_y = w.idn.request_founder_change(admin, "s-3", False)
     real, gate = w.repo.put_staff_audited, threading.Event()
@@ -596,10 +597,10 @@ def test_concurrent_unfounds_never_leave_zero_founders(w):
 # -- review fixes: linked approvers, direct field changes, service tokens at support ---
 def _same_person(w, a, b):
     """Link two staff accounts directly in the store (test setup only)."""
+    ra, rb = w.repo.get_staff(a), w.repo.get_staff(b)
     w.repo.put_staff_pair(
-        dataclasses.replace(w.repo.get_staff(a), linked_staff_ids=w.repo.get_staff(a).linked_staff_ids | {b}),
-        dataclasses.replace(w.repo.get_staff(b),
-                            linked_staff_ids=w.repo.get_staff(b).linked_staff_ids | {a}), AUDITED)
+        dataclasses.replace(ra, linked_staff_ids=ra.linked_staff_ids | {b}),
+        dataclasses.replace(rb, linked_staff_ids=rb.linked_staff_ids | {a}), AUDITED, expected=(ra, rb))
 
 
 def _third_admin(w):
@@ -657,8 +658,8 @@ def test_put_staff_refuses_direct_link_and_active_changes(w):
 
 def test_inactive_founder_cannot_be_reactivated_or_made_founder_directly(w):
     staff(w, "s-2")
-    w.repo.put_staff_audited(dataclasses.replace(w.repo.get_staff("s-2"), founder=True), AUDITED)
-    w.repo.put_staff_audited(dataclasses.replace(w.repo.get_staff("s-2"), active=False), AUDITED)
+    w.repo.put_staff_audited(dataclasses.replace(w.repo.get_staff("s-2"), founder=True), AUDITED, expected=w.repo.get_staff("s-2"))
+    w.repo.put_staff_audited(dataclasses.replace(w.repo.get_staff("s-2"), active=False), AUDITED, expected=w.repo.get_staff("s-2"))
     off = w.repo.get_staff("s-2")
     assert code(lambda: w.repo.put_staff(dataclasses.replace(off, active=True))) == "IDN-071"
     staff(w, "s-3", active=False)
@@ -684,10 +685,10 @@ def test_put_staff_pair_needs_marker_and_symmetric_link(w):
     la = dataclasses.replace(a, linked_staff_ids=frozenset({"s-3"}))
     lb = dataclasses.replace(b, linked_staff_ids=frozenset({"s-2"}))
     assert code(lambda: w.repo.put_staff_pair(la, lb, object())) == "IDN-071"
-    assert code(lambda: w.repo.put_staff_pair(la, b, AUDITED)) == "IDN-071"  # one-way
-    assert code(lambda: w.repo.put_staff_pair(a, lb, AUDITED)) == "IDN-071"  # one-way
+    assert code(lambda: w.repo.put_staff_pair(la, b, AUDITED, expected=(a, b))) == "IDN-071"  # one-way
+    assert code(lambda: w.repo.put_staff_pair(a, lb, AUDITED, expected=(a, b))) == "IDN-071"  # one-way
     assert w.repo.get_staff("s-2") == a and w.repo.get_staff("s-3") == b
-    w.repo.put_staff_pair(la, lb, AUDITED)
+    w.repo.put_staff_pair(la, lb, AUDITED, expected=(a, b))
     assert w.repo.get_staff("s-2") == la
 
 

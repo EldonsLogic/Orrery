@@ -24,3 +24,9 @@ Unknown.
 
 ## Next step
 Line-by-line review of #629 and this PR (Tier 3). Follow-ups in the PR body.
+
+## Review fixes (Eldon line-by-line on #636 at a4857465)
+- Row set back to doing while fixing, then done once item 1 held. Merged #629's fixes (fad43ede) into this branch first.
+- Item 1 (blocking): hand back first, `apply_failed` only after a successful hand-back; lost reply is `applied_late`; neither known is `apply_outcome_unknown` (not a deny, IDN-074) and the next approve call settles it once through `notice_pending`.
+- Item 2: an interrupt after a committed write is recorded and notified, then re-raised. Item 3 (Medium): `put_staff_audited` and `put_staff_pair` take the caller's rows (`expected`). Item 4: random `claim_id` compared on every change-row write. Item 5: test for `applying` with no claim time. Items 6, 8: repository docstrings. Item 9: `applied` is terminal in `transition_change`.
+- ADR-0110 (Proposed) amends ADR-0085's apply paragraph; INDEX row added. Existing tests' audited writes now pass the row they read.

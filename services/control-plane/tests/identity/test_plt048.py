@@ -87,8 +87,8 @@ def test_store_failure_that_cannot_revert_is_reclaimed_later(w):
         return real_transition(change_id, from_status, changes, expect)
 
     w.repo.apply_staff_change, w.repo.transition_change = apply_down, revert_down
-    with pytest.raises(RuntimeError):
-        w.idn.approve_staff_change(second_admin(w), cid)
+    # the hand-back failed too: the outcome is unknown, not a failure (PR #636 review item 1)
+    assert code(lambda: w.idn.approve_staff_change(second_admin(w), cid)) == "IDN-074"
     w.repo.apply_staff_change, w.repo.transition_change = real_apply, real_transition
     assert status(w, cid) is StaffChangeStatus.APPLYING and not w.repo.get_staff("s-2").founder
     w.clock.advance(STAFF_CHANGE_LEASE)
@@ -119,7 +119,7 @@ def test_late_writer_after_a_reclaim_applies_nothing(w):
     w.clock.advance(STAFF_CHANGE_LEASE)
     w.idn.approve_staff_change(third, cid)
     # un-found, then the stranded first approver's process wakes and tries to write
-    w.repo.put_staff_audited(dataclasses.replace(w.repo.get_staff("s-3"), founder=True), AUDITED)
+    w.repo.put_staff_audited(dataclasses.replace(w.repo.get_staff("s-3"), founder=True), AUDITED, expected=w.repo.get_staff("s-3"))
     unf = w.idn.request_founder_change(admin, "s-2", False)
     w.idn.approve_staff_change(w.staff_claims("s-3"), unf)
     assert not w.repo.get_staff("s-2").founder
@@ -179,7 +179,7 @@ def test_applied_founder_change_is_never_reapplied_after_a_later_unfound(w):
     w.repo.apply_staff_change = CommitThenRaise(w.repo)
     w.idn.approve_staff_change(second_admin(w), cid)
     w.repo.apply_staff_change = real
-    w.repo.put_staff_audited(dataclasses.replace(w.repo.get_staff("s-3"), founder=True), AUDITED)
+    w.repo.put_staff_audited(dataclasses.replace(w.repo.get_staff("s-3"), founder=True), AUDITED, expected=w.repo.get_staff("s-3"))
     unf = w.idn.request_founder_change(admin, "s-2", False)
     w.idn.approve_staff_change(w.staff_claims("s-3"), unf)
     w.clock.advance(STAFF_CHANGE_LEASE)
@@ -252,3 +252,154 @@ def test_staff_mfa_refuses_a_precomputed_flag(w):
     def bad():
         return "yes"
     assert code(lambda: w.repo.set_staff_mfa("s-2", bad)) == "IDN-071"
+
+
+# -- review of #636 (Eldon line-by-line) --------------------------------------------
+class CommitThenStoreDown:
+    """The apply committed, then the reply and every later change-row call failed (one outage)."""
+
+    def __init__(self, w):
+        self.w = w
+        self.real_apply, self.real_get, self.real_tr = (w.repo.apply_staff_change, w.repo.get_change,
+                                                        w.repo.transition_change)
+
+    def __enter__(self):
+        def apply(*a, **k):
+            self.real_apply(*a, **k)
+            self.w.repo.get_change = self.down
+            self.w.repo.transition_change = self.down
+            raise RuntimeError("connection lost after commit")
+        self.w.repo.apply_staff_change = apply
+        return self
+
+    @staticmethod
+    def down(*a, **k):
+        raise RuntimeError("store down")
+
+    def __exit__(self, *exc):
+        self.w.repo.apply_staff_change, self.w.repo.get_change, self.w.repo.transition_change = (
+            self.real_apply, self.real_get, self.real_tr)
+
+
+def test_unknown_outcome_is_not_recorded_as_a_failure_and_settles_later(w):
+    # item 1 (blocking): apply committed, the re-read and the hand-back both fail
+    admin = admin_world(w)
+    third = third_admin(w)
+    sent = []
+    w.idn.notifier = sent.append
+    cid = w.idn.request_founder_change(admin, "s-2", True)
+    with CommitThenStoreDown(w):
+        assert code(lambda: w.idn.approve_staff_change(second_admin(w), cid)) == "IDN-074"
+    actions = [(e.action, e.decision) for e in w.audit.events()]
+    assert ("staff.change.apply_outcome_unknown", "allow") in actions
+    assert not any(a == "staff.change.apply_failed" for a, _ in actions)
+    assert ("staff.change.approve", "deny") not in actions
+    assert w.repo.get_staff("s-2").founder and [m["event"] for m in sent] == ["requested"]
+    # the next approve call finds it applied with no applied record: records and notifies once
+    w.idn.approve_staff_change(third, cid)
+    assert [e.action for e in w.audit.events()].count("staff.change.applied_late") == 1
+    assert [m["event"] for m in sent] == ["requested", "applied"]
+    assert code(lambda: w.idn.approve_staff_change(w.staff_claims("s-admin3"), cid)) == "IDN-073"
+    assert [m["event"] for m in sent] == ["requested", "applied"]
+
+
+def test_failure_is_recorded_only_after_the_hand_back(w):
+    admin = admin_world(w)
+    cid = w.idn.request_staff_link(admin, "s-2", "s-3")
+    order = []
+    real_tr = w.repo.transition_change
+
+    def tr(change_id, from_status, changes, expect=None):
+        out = real_tr(change_id, from_status, changes, expect)
+        if changes.get("status") is StaffChangeStatus.PENDING:
+            order.append("hand_back")
+        return out
+    real_rec = w.idn.audit.record
+
+    def rec(**kw):
+        if kw["action"] == "staff.change.apply_failed":
+            order.append("apply_failed")
+        return real_rec(**kw)
+    w.repo.transition_change, w.idn.audit.record = tr, rec
+    w.repo.apply_staff_change = lambda *a: (_ for _ in ()).throw(RuntimeError("down"))
+    with pytest.raises(RuntimeError):
+        w.idn.approve_staff_change(second_admin(w), cid)
+    assert order == ["hand_back", "apply_failed"]
+
+
+def test_interrupt_after_commit_is_recorded_notified_and_reraised(w):
+    # item 2: a shutdown signal in the window after the commit is not swallowed
+    admin = admin_world(w)
+    sent = []
+    w.idn.notifier = sent.append
+    cid = w.idn.request_founder_change(admin, "s-2", True)
+    real = w.repo.apply_staff_change
+
+    def apply(*a):
+        real(*a)
+        raise KeyboardInterrupt
+    w.repo.apply_staff_change = apply
+    with pytest.raises(KeyboardInterrupt):
+        w.idn.approve_staff_change(second_admin(w), cid)
+    assert w.repo.get_staff("s-2").founder
+    assert any(e.action == "staff.change.applied_late" for e in w.audit.events())
+    assert [m["event"] for m in sent] == ["requested", "applied"]
+
+
+def test_audited_writes_compare_against_the_row_the_caller_read(w):
+    # item 3: put_staff_audited and put_staff_pair take the caller's row too
+    staff(w, "s-2")
+    staff(w, "s-3")
+    read = w.repo.get_staff("s-2")
+    phone = frozenset({Channel("phone", "+10000000002")})
+    w.repo.put_staff(dataclasses.replace(read, verified_channels=phone), expected=read)
+    assert code(lambda: w.repo.put_staff_audited(dataclasses.replace(read, founder=True), AUDITED,
+                                                 expected=read)) == "IDN-071"
+    assert code(lambda: w.repo.put_staff_audited(dataclasses.replace(read, founder=True), AUDITED)) == "IDN-071"
+    b = w.repo.get_staff("s-3")
+    la = dataclasses.replace(read, linked_staff_ids=frozenset({"s-3"}))
+    lb = dataclasses.replace(b, linked_staff_ids=frozenset({"s-2"}))
+    assert code(lambda: w.repo.put_staff_pair(la, lb, AUDITED, expected=(read, b))) == "IDN-071"
+    assert code(lambda: w.repo.put_staff_pair(la, lb, AUDITED)) == "IDN-071"
+    assert w.repo.get_staff("s-2").verified_channels == phone and not w.repo.get_staff("s-2").founder
+
+
+def test_claim_carries_a_random_id(w):
+    # item 4: two claims by the same approver in the same second differ
+    admin = admin_world(w)
+    cid = w.idn.request_staff_link(admin, "s-2", "s-3")
+    claims = []
+    real = w.repo.apply_staff_change
+
+    def capture(claimed, *a):
+        claims.append(claimed)
+        raise RuntimeError("down")
+    w.repo.apply_staff_change = capture
+    for _ in range(2):
+        with pytest.raises(RuntimeError):
+            w.idn.approve_staff_change(second_admin(w), cid)
+    w.repo.apply_staff_change = real
+    a, b = claims
+    assert (a.claimed_by, a.claimed_at) == (b.claimed_by, b.claimed_at)
+    assert a.claim_id and b.claim_id and a.claim_id != b.claim_id
+    assert w.repo.apply_staff_change(a, "s-admin2", AUDITED) is None  # an old try's late write misses
+
+
+def test_applying_without_a_claim_time_is_never_reclaimed(w):
+    # item 5
+    admin = admin_world(w)
+    cid = w.idn.request_staff_link(admin, "s-2", "s-3")
+    w.repo.transition_change(cid, StaffChangeStatus.PENDING, {"status": StaffChangeStatus.APPLYING})
+    w.clock.advance(STAFF_CHANGE_LEASE * 10)
+    assert code(lambda: w.idn.approve_staff_change(second_admin(w), cid)) == "IDN-073"
+    assert w.idn.linked_staff_ids("s-2") == frozenset()
+
+
+def test_applied_is_terminal_in_the_repository(w):
+    # item 9
+    admin = admin_world(w)
+    cid = w.idn.request_staff_link(admin, "s-2", "s-3")
+    w.idn.approve_staff_change(second_admin(w), cid)
+    for target in (StaffChangeStatus.PENDING, StaffChangeStatus.APPLYING):
+        assert w.repo.transition_change(cid, StaffChangeStatus.APPLIED, {"status": target}) is None
+    assert status(w, cid) is StaffChangeStatus.APPLIED

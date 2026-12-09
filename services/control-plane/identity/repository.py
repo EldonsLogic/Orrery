@@ -28,7 +28,11 @@ covers one process. PLT-048: `put_staff` compares against the row the caller rea
 writer wins; `set_staff_mfa` derives the factor flag inside the write; and
 `apply_staff_change` writes an approved change and its `applied` mark in one
 transaction (`_cas_apply`), so a request still `applying` was never applied and can be
-reclaimed after the lease, while an applied one is never applied again."""
+reclaimed after the lease, while an applied one is never applied again. A real store
+must re-check the last-founder and human-kind rules inside that same transaction (the
+service checks them under its process lock) and compare the claim's random
+`claim_id`. `put_staff_audited` and `put_staff_pair` also compare against the rows the
+caller read (ADR-0110)."""
 
 import threading
 from abc import ABC, abstractmethod
@@ -94,12 +98,18 @@ class Repository(ABC):
         if not self._cas_staff(expected, staff):
             raise IdentityError("IDN-071", "staff_row_changed")
 
-    def put_staff_audited(self, staff: StaffIdentity, authority) -> None:
+    def put_staff_audited(self, staff: StaffIdentity, authority,
+                          expected: Optional[StaffIdentity] = None) -> None:
+        """Audited whole-row write (restricted fields allowed, never links), a
+        compare-and-set against `expected`, the row the caller read (None: create)."""
         if authority is not AUDITED:
             raise IdentityError("IDN-071", "repository_restricted_field")
-        cur = self.get_staff(staff.staff_id)
+        if expected is not None and (not isinstance(expected, StaffIdentity)
+                                     or expected.staff_id != staff.staff_id):
+            raise IdentityError("IDN-071", "repository_restricted_field")
+        cur = expected
         if (cur.linked_staff_ids if cur is not None else frozenset()) != staff.linked_staff_ids:
-            # links change only through put_staff_pair, so a link is never one-way
+            # links change only through the two-row write, so a link is never one-way
             raise IdentityError("IDN-071", "repository_restricted_field")
         if cur is not None and staff.session_version < cur.session_version:
             raise IdentityError("IDN-071", "repository_restricted_field")  # never undo a revocation
@@ -108,10 +118,18 @@ class Repository(ABC):
         if not self._cas_staff(cur, staff):
             raise IdentityError("IDN-071", "staff_row_changed")
 
-    def put_staff_pair(self, first: StaffIdentity, second: StaffIdentity, authority) -> None:
+    def put_staff_pair(self, first: StaffIdentity, second: StaffIdentity, authority,
+                       expected: Optional[tuple] = None) -> None:
+        """Both link rows in one transaction, a compare-and-set against `expected`, the
+        two rows the caller read (required)."""
         if authority is not AUDITED:
             raise IdentityError("IDN-071", "repository_restricted_field")
-        cur_a, cur_b = self.get_staff(first.staff_id), self.get_staff(second.staff_id)
+        if (not isinstance(expected, tuple) or len(expected) != 2
+                or not all(isinstance(e, StaffIdentity) for e in expected)
+                or expected[0].staff_id != first.staff_id
+                or expected[1].staff_id != second.staff_id):
+            raise IdentityError("IDN-071", "repository_restricted_field")
+        cur_a, cur_b = expected
         self._check_pair(cur_a, first, cur_b, second)
         if not self._cas_staff_pair(cur_a, first, cur_b, second):
             raise IdentityError("IDN-071", "staff_row_changed")
@@ -148,11 +166,13 @@ class Repository(ABC):
     def set_staff_mfa(self, staff_id: str, derive) -> bool:
         """The factor set changed: set only `mfa_enrolled` and end every session (one
         session-version step) on the current row. False if there is no row.
-        `derive()` returns the flag from the active factors and is called inside the
-        write, on every try (PLT-048): a factor change that lands between a read and
-        the write moves the row, the write is retried and the flag derived again, so
-        it never records a stale factor state. A real store calls it inside the same
-        transaction as the write. A precomputed value or a non-bool result is refused."""
+        `derive()` returns the flag from the active factors and is called on every
+        write try (PLT-048). In this in-memory store the factor store and the staff row
+        share no transaction: correctness rests on every factor change running its own
+        derive-and-write afterwards (each one bumps the session version, so a racing
+        write retries and derives again); if that follow-up write fails, the flag can
+        stay stale until the next factor change. A real store must call it inside the
+        same transaction as the write. A precomputed or non-bool value is refused."""
         if not callable(derive):
             raise IdentityError("IDN-071", "mfa_flag_not_derived")
         for _ in range(self._CAS_TRIES):
@@ -179,7 +199,8 @@ class Repository(ABC):
         already applied): nothing is written then. Audited service methods only."""
         if authority is not AUDITED:
             raise IdentityError("IDN-071", "repository_restricted_field")
-        done = replace(claimed, status=StaffChangeStatus.APPLIED, approved_by=approver)
+        done = replace(claimed, status=StaffChangeStatus.APPLIED, approved_by=approver,
+                       notice_pending=True)
         for _ in range(self._CAS_TRIES):
             if self.get_change(claimed.change_id) != claimed:
                 return None
@@ -226,7 +247,8 @@ class Repository(ABC):
     def transition_change(self, change_id: str, from_status, changes: dict,
                           expect: Optional[dict] = None) -> Optional[StaffChange]:
         """Atomically apply `changes` (status, approved_by, claimed_by and claimed_at
-        only; status required) if the current status equals `from_status` and every
+        claim_id and notice_pending only; status required; `applied` is terminal) if
+        the current status equals `from_status` and every
         field in `expect` still has the given value (a claim: who and when); return
         the new row or None."""
     @abstractmethod
@@ -300,7 +322,8 @@ class Repository(ABC):
 
 
 _MUTABLE_GRANT_FIELDS = frozenset({"status", "approved_by", "approved_at", "expires_at"})
-_MUTABLE_CHANGE_FIELDS = frozenset({"status", "approved_by", "claimed_by", "claimed_at"})
+_MUTABLE_CHANGE_FIELDS = frozenset({"status", "approved_by", "claimed_by", "claimed_at",
+                                    "claim_id", "notice_pending"})
 
 
 class InMemoryRepository(Repository):
@@ -371,6 +394,8 @@ class InMemoryRepository(Repository):
         with self._staff_lock:
             cur = self._changes.get(change_id)
             if (cur is None or cur.status is not from_status or "status" not in changes
+                    or (cur.status is StaffChangeStatus.APPLIED
+                        and changes["status"] is not StaffChangeStatus.APPLIED)  # terminal
                     or not set(changes) <= _MUTABLE_CHANGE_FIELDS
                     or not set(expect or {}) <= _MUTABLE_CHANGE_FIELDS
                     or any(getattr(cur, k) != v for k, v in (expect or {}).items())):

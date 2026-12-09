@@ -37,7 +37,7 @@ class TabularConnector:
 
     def normalise(self, raw: list, budget: Budget) -> dict:
         entities, issues = [], []
-        st = {k: 0 for k in ("sheets", "cells", "formulas", "formula_like", "hidden_sheets", "hidden_rows",
+        st = {k: 0 for k in ("sheets", "cells", "formulas", "formula_like", "hidden_sheets", "hidden_row_ranges",
                              "hidden_cells", "comments", "defined_names", "header_rows", "external_links",
                              "issues_omitted")}
 
@@ -53,9 +53,10 @@ class TabularConnector:
                 fields = []
                 for ni, nm in enumerate(item["names"], start=1):
                     st["defined_names"] += 1
-                    f = {"path": f"name:{ni}", "text": f"{nm['name']} = {nm['text']}", "kind": "metadata"}
+                    text = f"{nm['name']} = {nm['text']}" if not nm["sheet_hidden"] else nm["name"]
+                    f = {"path": f"name:{ni}", "text": text, "kind": "metadata"}
                     if nm["hidden"]:
-                        f.update(visible=False, hidden_reason="hidden_name")
+                        f.update(visible=False, hidden_reason="hidden_sheet" if nm["sheet_hidden"] else "hidden_name")
                     fields.append(f)
                 if fields:
                     entities.append({"name": "workbook", "kind": "workbook", "fields": fields})
@@ -116,7 +117,7 @@ class TabularConnector:
                 fields.append({"path": f"{loc}!{cm['ref']}#comment", "text": cm["text"], "kind": "comment",
                                "visible": False, "hidden_reason": "hidden_sheet" if hidden else "comment",
                                "evidence_only": True})
-            st["hidden_rows"] += len(item["hidden_rows"])
+            st["hidden_row_ranges"] += len(item["hidden_rows"])
             entities.append({"name": sname, "kind": "table", "fields": fields})
         return {"entities": entities, "issues": issues, "stats": st}
 

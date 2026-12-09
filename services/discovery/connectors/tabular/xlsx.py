@@ -12,7 +12,7 @@ from datetime import datetime, timedelta
 from posixpath import normpath
 
 from ..model import Budget, BudgetExceeded
-from .common import detect_header_row, idx_to_col, split_ref
+from .common import MAX_COL, MAX_ROW, detect_header_row, idx_to_col, parse_range, split_ref
 from .errors import (Tab001UnsupportedFormat, Tab002Encrypted, Tab003UnsafeArchive, Tab004DtdRefused,
                      Tab005MacroRefused, Tab006Malformed)
 
@@ -25,6 +25,7 @@ MAX_SHARED_STRINGS = 200_000
 MAX_SHARED_CHARS = 5_000_000
 MAX_SHEET_NAME = 31  # Excel's own limit
 MAX_DEFINED_NAME = 255
+MAX_CF_TOKENS = 1000  # sqref tokens read per rule; more than this hides the whole sheet
 MAX_LIST = 20  # row/column numbers listed per hidden report
 ARCHIVE_EXT = (".zip", ".jar", ".7z", ".rar", ".gz", ".tar", ".xlsx", ".xlsm", ".docx", ".pptx")
 ARCHIVE_MAGIC = (b"PK\x03\x04", b"PK\x05\x06", b"\xd0\xcf\x11\xe0", b"\x1f\x8b", b"7z\xbc\xaf", b"Rar!")
@@ -214,15 +215,57 @@ def _white(color) -> bool:
     return rgb in _WHITE or (color.get("theme") == "0" and not color.get("tint"))
 
 
+def _mask_names(names: list, sheets: list) -> None:
+    """Q-111: a defined name tied to a hidden sheet (localSheetId), or whose formula mentions a hidden sheet's
+    title, must not carry that text to the model. Such a name is marked hidden with its text withheld. An
+    unreadable or out-of-range localSheetId is treated as hidden (fail closed)."""
+    hidden_titles = [t for n, st, _ in sheets if st != "visible" and n
+                     for t in (n.casefold(), n.casefold().replace("'", "''"))]  # formulas double an apostrophe
+    for nm in names:
+        ls, sheet_hidden = nm.pop("local_sheet"), False
+        if ls is not None:
+            if ls.isdigit() and int(ls) < len(sheets):
+                sheet_hidden = sheets[int(ls)][1] != "visible"
+            else:
+                sheet_hidden = True
+        if not sheet_hidden:
+            low = nm["text"].casefold()
+            sheet_hidden = any(t in low for t in hidden_titles)
+        nm["sheet_hidden"] = sheet_hidden
+        if sheet_hidden:
+            nm["hidden"], nm["text"] = True, ""
+
+
 def _styles(pkg: Package):
     """cellXfs index -> date kind, and index -> hidden reason (blank number format, tiny or
-    background-coloured font). Returns (date_xf, hide_xf)."""
+    background-coloured font). Returns (date_xf, hide_xf, hide_dxf); hide_dxf is the set of conditional-format
+    (dxf) ids that hide text the same ways (Q-137)."""
     if not pkg.has("xl/styles.xml"):
-        return {}, {}
+        return {}, {}, set()
     root = parse_small(pkg.read("xl/styles.xml"), pkg.budget)
     custom, xfs, fonts, fills = {}, [], [], []
+    hide_dxf = set()
     for ch in root:
         n = _ln(ch.tag)
+        if n == "dxfs":
+            for di, dx in enumerate(ch):
+                dark_fill = any(_ln(f.tag) == "fill" and any(
+                    _ln(c.tag) in ("bgColor", "fgColor") and not _white(c) and (c.get("rgb") or c.get("theme") or c.get("indexed"))
+                    for pf in f if pf.get("patternType", "solid") == "solid" for c in pf) for f in dx)
+                for a in dx:
+                    an = _ln(a.tag)
+                    if an == "numFmt" and _fmt_blank(a.get("formatCode", "")):
+                        hide_dxf.add(di)
+                    elif an == "font":
+                        for fa in a:
+                            if _ln(fa.tag) == "sz":
+                                try:
+                                    if float(fa.get("val", "")) < MIN_FONT_SZ:
+                                        hide_dxf.add(di)
+                                except ValueError:
+                                    pass
+                            elif _ln(fa.tag) == "color" and _white(fa) and not dark_fill:
+                                hide_dxf.add(di)
         if n == "numFmts":
             for f in ch:
                 custom[f.get("numFmtId", "")] = f.get("formatCode", "")
@@ -265,7 +308,7 @@ def _styles(pkg: Package):
             light_bg = fills[int(fill_id)] if fill_id.isdigit() and int(fill_id) < len(fills) else True
             if (sz is not None and sz < MIN_FONT_SZ) or (white and light_bg):
                 hide[i] = "font_hidden"
-    return out, hide
+    return out, hide, hide_dxf
 
 
 def _iso(serial: str, kind: str, date1904: bool):
@@ -324,9 +367,10 @@ def _ranges(nums):
     return out
 
 
-def _sheet(pkg: Package, target: str, name: str, state: str, shared, date_xf, hide_xf, date1904,
+def _sheet(pkg: Package, target: str, name: str, state: str, shared, date_xf, hide_xf, hide_dxf, date1904,
            max_rows: int, max_cols: int, max_cells: int) -> dict:
     cols_hidden, hidden_rows, hidden_cols, cells = [], [], set(), []
+    cols_style, cf_ranges, row_style = [], [], ""
     row_no = col_no = ncells = 0
     row_reason = ""
     for ev, el in iter_xml(pkg.read(target), pkg.budget):
@@ -344,6 +388,10 @@ def _sheet(pkg: Package, target: str, name: str, state: str, shared, date_xf, hi
                         pass
                 if row_reason:
                     hidden_rows.append(row_no)
+                rs = el.get("s", "")
+                # a row-level style hides the cells that inherit it (no style of their own); Q-137
+                row_style = (hide_xf.get(int(rs), "") if rs.isdigit() and el.get("customFormat", "") in ("1", "true")
+                             else "")
                 col_no = 0
             continue
         if n == "col":  # <cols> is read wherever it sits (X4); reasons are applied after the pass
@@ -353,8 +401,24 @@ def _sheet(pkg: Package, target: str, name: str, state: str, shared, date_xf, hi
                     reason = "zero_width_column" if float(el.get("width", "")) < MIN_COL_WIDTH else ""
                 except ValueError:
                     pass
-            if reason and (el.get("min") or "").isdigit() and (el.get("max") or "").isdigit():
-                cols_hidden.append((int(el.get("min")), min(int(el.get("max")), max_cols), reason))
+            if (el.get("min") or "").isdigit() and (el.get("max") or "").isdigit():
+                lo, hi = int(el.get("min")), min(int(el.get("max")), max_cols)
+                if reason:
+                    cols_hidden.append((lo, hi, reason))
+                cs = el.get("style", "")
+                if cs.isdigit() and hide_xf.get(int(cs)):
+                    cols_style.append((lo, hi, hide_xf[int(cs)]))
+        elif n == "conditionalFormatting":  # a rule whose format hides text flags its whole range (Q-137)
+            if any(_ln(r.tag) == "cfRule" and (r.get("dxfId") or "").isdigit() and int(r.get("dxfId")) in hide_dxf
+                   for r in el):
+                toks = (el.get("sqref") or "").split()
+                parsed = [parse_range(t) for t in toks[:MAX_CF_TOKENS]]
+                if not toks or len(toks) > MAX_CF_TOKENS or None in parsed:
+                    # fail closed: a range that cannot be read fully hides the whole sheet, never nothing
+                    parsed = [(1, MAX_COL, 1, MAX_ROW)]
+                cf_ranges.extend(parsed)
+                if len(cf_ranges) > MAX_CF_TOKENS:  # cap the total per sheet: past it, one whole-sheet range
+                    cf_ranges = [(1, MAX_COL, 1, MAX_ROW)]
         elif n == "row":
             el.clear()
         elif n == "c":
@@ -410,14 +474,18 @@ def _sheet(pkg: Package, target: str, name: str, state: str, shared, date_xf, hi
                 raise BudgetExceeded("cells", max_cells)
             xs = el.get("s", "")
             cells.append({"ref": ref, "text": text, "kind": kind, "formula": has_formula, "hidden": row_reason,
-                          "style": hide_xf.get(int(xs), "") if xs.isdigit() else ""})
+                          "style": hide_xf.get(int(xs), "") if xs.isdigit() else row_style,
+                          "inherit": not xs.isdigit()})
             el.clear()
     for c in cells:
         cno = split_ref(c["ref"])[0]
         creason = next((r for a, b, r in cols_hidden if a <= cno <= b), "")
         if creason:
             hidden_cols.add(cno)
-        c["hidden"] = c["hidden"] or creason or c.pop("style")
+        cstyle = next((r for a, b, r in cols_style if a <= cno <= b), "") if c.pop("inherit") else ""
+        rno = split_ref(c["ref"])[1]
+        cf = "conditional_format_hidden" if any(a <= cno <= b and r1 <= rno <= r2 for a, b, r1, r2 in cf_ranges) else ""
+        c["hidden"] = c["hidden"] or creason or c.pop("style") or cstyle or cf
         c.pop("style", None)
     rows_seen = {}
     for c in cells:
@@ -445,7 +513,7 @@ def read_xlsx(data: bytes, budget: Budget, max_rows: int, max_cols: int, max_cel
     wb_rels = {rid: (typ, tgt, ext) for rid, typ, tgt, ext in _rels(pkg, "xl/workbook.xml")}
     external = external or any(e or t == "externalLink" for t, _, e in wb_rels.values())
     shared = _shared(pkg)
-    date_xf, hide_xf = _styles(pkg)
+    date_xf, hide_xf, hide_dxf = _styles(pkg)
     sheets, names, date1904 = [], [], False
     root = parse_small(pkg.read("xl/workbook.xml"), pkg.budget)
     for ch in root:
@@ -460,10 +528,11 @@ def read_xlsx(data: bytes, budget: Budget, max_rows: int, max_cols: int, max_cel
             for d in ch:
                 if len(d.get("name", "")) > MAX_DEFINED_NAME:
                     raise Tab006Malformed("defined name longer than 255 characters")
-                names.append({"name": d.get("name", ""), "text": d.text or "",
+                names.append({"name": d.get("name", ""), "text": d.text or "", "local_sheet": d.get("localSheetId"),
                               "hidden": d.get("hidden", "") in ("1", "true")})
     if len(sheets) > max_sheets:
         raise BudgetExceeded("sheets", max_sheets)
+    _mask_names(names, sheets)
     out = [{"type": "workbook", "names": names, "external_links": external, "date1904": date1904}]
     for idx, (name, state, rid) in enumerate(sheets, start=1):
         if len(name) > MAX_SHEET_NAME:
@@ -472,7 +541,7 @@ def read_xlsx(data: bytes, budget: Budget, max_rows: int, max_cols: int, max_cel
         if not rel or rel[2] or rel[1] not in pkg.names:
             raise Tab006Malformed("sheet relationship missing")
         sh = _sheet(pkg, rel[1], name, state if state in ("visible", "hidden", "veryHidden") else "hidden",
-                    shared, date_xf, hide_xf, date1904, max_rows, max_cols, max_cells)
+                    shared, date_xf, hide_xf, hide_dxf, date1904, max_rows, max_cols, max_cells)
         sh["index"], sh["locator"] = idx, f"s{idx}"  # structured locator: a name never goes in a path
         sheet_rels = _rels(pkg, rel[1])
         sh["external_links"] = any(e for _, _, _, e in sheet_rels)

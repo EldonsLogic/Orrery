@@ -1,0 +1,348 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:platform:contract:connector-messaging:0.1.0",
+  "version": "0.1.0",
+  "title": "Messaging and SMS connector objects",
+  "description": "Draft (ADR-0078 Proposed, DSC-022). The six objects of connector-messaging.md, told apart by kind. Unknown keys are refused. Rules JSON Schema cannot express are in x-validator-rules.",
+  "x-validator-rules": [
+    "tenantId is set by the platform from the verified channel account binding, never from webhook payload text (section 7)",
+    "a provider account id (phone number id, Page id, sender id) is bound to exactly one tenant by the control plane; a second tenant's capability for it is refused (MSG-011)",
+    "an inbound call whose recipient account id is not bound is dropped, alerted and audited and becomes no object (MSG-002); for a signed callback (Meta, or an SMS provider signature) the tenant is resolved per entry of the signed body, never once per call; the one exception is a path-secret SMS callback (secret_path_ip_allowlist), which has no signed body and resolves the one bound channel account its secret path names, checked as the credentialCheck rule below says",
+    "a contact whose number or handle is an OPR-015 staff binding on the same channel account is refused (MSG-010)",
+    "capturedBy is set by platform code from the authenticated capture path, never by the caller: contact only for a keyword message bound as below (and, in a later contract version, a platform-hosted form reached by a single-use platform-issued link); a record written through a tenant user session, API key, import or Blueprint is always tenant_user; an afterRevocation whose revokedBy is a contact or provider revoke is schema-forced to capturedBy contact with method chat_keyword or sms_keyword (until such a form exists); this restriction applies only for an afterRevocation whose revokedBy is a contact or provider revoke, and a tenant grant after a tenant-only revoke carries afterRevocation too (revokedBy tenant_user, any grant method, capturedBy tenant_user; capturedBy contact only by keyword)",
+    "a keyword opt-in grants only in the country of the contact's verified number; with no verified number country (a Messenger contact) the grant is refused",
+    "the tenant segment of tokenRef (secret://tenant/<tenant>/msg/...) equals tenantId, and so does that of webhookSecretRef when it is a tenant secret; a capability whose ref names another tenant is refused (MSG-014); tokenRef (send API token, read by the send worker only) and webhookSecretRef (S13, read by the receiving endpoint only) are never the same secret",
+    "channelAccountRef, conversationId, contactRef, consentRef, templateId, autoReplyPolicyRef, approvedTextId, inboundMessageId, testAllowlistRef, confirmationId, approvalId and batch.batchId of a send all resolve inside the send's tenantId; a ref that resolves to another tenant is refused (MSG-014), never followed",
+    "every send names channelAccountRef (so payloadHash covers the sending account); when conversationId is set, the send's contactRef, channel and channelAccountRef equal those of the conversation (MSG-015); the send's sandbox equals the sandbox of the capability of channelAccountRef and the send's channel equals the channel of that capability, also for a template send with no conversation (MSG-015)",
+    "a session_reply is refused when the conversation state is blocked, or when a standing contact or provider revoke of the utility purpose exists for the contact on that channel in any country (MSG-006), whatever the window; a revoke of marketing only (such as the cross-channel copy of a STOP on another channel) does not block a service reply",
+    "a capability with siteClass sandbox has sandbox true (schema-forced), so a live (sandbox false) account can only be declared as production, which is held; no capability with siteClass production is accepted until LEG-003 and LEG-012 are answered and a later contract version lifts this hold (section 11); the schema also requires an explicit legalClearanceRef on any production capability, and that ref alone never lifts the hold",
+    "a session_reply is refused unless the conversation's windowOpenUntil is set and now is before it; when windowOpenUntil is null (SMS, or no inbound yet) the session reply is refused and a template is required (MSG-003)",
+    "a template send is refused unless the template is approved for that language and category, and consentRef is the latest record by recordedAt for the same tenant, contactRef, channel, country and purpose covering the category, in state granted (MSG-004, MSG-005, MSG-006)",
+    "consent records of one key (tenant, contactRef, channel, country, purpose) are ordered only by recordedAt, which platform code sets when it appends the record and which is strictly later than the key's latest record; capturedAt is tenant-supplied evidence and never orders records",
+    "supersedes names the latest record (by recordedAt) for the record's key at the moment it is appended; it is null only when no record exists for that key, so a revoke may be the first record (a STOP from a contact with no prior consent); any other value, including null after a STOP, is refused and the record is not appended",
+    "a contact or provider revoke stays standing across the whole chain until the contact's own opt-in names it in afterRevocation; a granted record carries afterRevocation copied by platform code from the standing revoke when one exists, else from the superseded revoke (consentId, revokedBy, revokedAt); its capturedAt is after afterRevocation.revokedAt and its evidenceHash is new; a standing revoke is lifted only by the contact's own opt-in (capturedBy contact), never by a tenant user",
+    "a tenant_user revoke whose superseded record is already a revoke is refused (it would hide the standing revoke); a contact_keyword revoke is stale only when its providerSentAt is earlier than the time of the grant it would supersede and that grant is the contact's own opt-in (capturedBy contact; its time is its providerSentAt (a contact grant is always a keyword grant); a null providerSentAt on the revoke compares as its source message's webhook.receivedAt); a stale revoke is not appended and is audited, so an old STOP never ends the contact's later opt-in; a grant captured by a tenant user never makes a STOP stale, and the STOP is appended",
+    "STOP scope: an opt-out keyword or a provider block revokes every purpose for the contact on the channel it arrived on, in every phase-1 country (the inbound message has no country, so no country means all four); the platform appends one revoke per key, each a first record or superseding that key's latest; a contact_request from the in-app form may name fewer purposes; the same STOP or provider opt-out also revokes the marketing purpose on every other channel of the contact (WhatsApp, Instagram, Messenger, SMS, and email once DSC-025 adds it), in all four countries, as one revoke per key with the same sourceMessageId and providerSentAt; utility on other channels is not revoked unless revoked there (Q-725)",
+    "a granted record with method chat_keyword or sms_keyword names sourceMessageId, an inbound message whose webhook verification is a signature (signatureVerified true) and whose providerSentAt is set; a grant from an unsigned or undated callback is refused, SMS included; a revoke from any verified callback is kept",
+    "a keyword grant is bound to its source message: the message is of the grant's tenantId and channel, its conversation's contactRef is the grant's contactRef, platform keyword matching flagged it opt_in_keyword (the tenant's opt-in keyword for the grant's purpose and textVersion), the grant's providerSentAt and capturedAt both equal the message's providerSentAt (the signed event time), and when a revoke stands that time is after afterRevocation.revokedAt; runtime rule (the flag carries no purpose): the keyword matcher resolves the keyword to one purpose and textVersion, recorded in the audit record of the message, and the grant's purpose and textVersion equal them; the message has no country, so one opt-in grants only in the country of the contact's verified number, never all four; a grant that breaks any of these is refused and not appended",
+    "payloadHash is the sha256 of the canonical send_request (UTF-8 JSON, sorted keys, no whitespace) without payloadHash, confirmationId, approvalId, sentBy and batch (the batch manifest is built from the payload hashes), so it covers the content that was approved, sending account included, and does not change when the confirming user is recorded; recomputed by platform code at confirmation and at execution; any mismatch voids the confirmation and the approval (action-policy section 5)",
+    "sentBy is the user who made the confirmation gesture over the rendering of that payloadHash; for agent_draft, sentBy differs from draftedBy: the schema makes them disjoint (usr_ against agt_ ids) and the validator also checks that sentBy resolves to a human user of the tenant, never an agent or service principal",
+    "tainted is set by platform code, never by the caller: it is true for any send whose contact has a conversation holding inbound content on that channel account, whatever the mode or category (the schema forces it when conversationId is present); it is also true for an agent_draft send whose drafting turn is tainted in the Tool API envelope, and a send's tainted is never false when the envelope's is true",
+    "a send with riskClass null is refused: no action-policy row exists for it; auto_reply therefore cannot execute until an AP-MSG row is accepted and a later contract version names that row in riskClass",
+    "conversation windowOpenUntil is computed by platform code as min(providerSentAt, webhook.receivedAt) of the latest inbound message plus serviceWindowHours, from the provider timestamp in the signed body, never from our receive time alone; a message without providerSentAt never opens or extends a window",
+    "an inbound message whose providerSentAt is older than webhook.maxEventAgeHours, or more than 300 seconds ahead of webhook.receivedAt, or a delivery_status whose provider time is older than webhook.maxEventAgeHours, is dropped, alerted and audited and becomes no object, except an opt-out keyword, which is still processed as a revoke and never opens a window",
+    "dedupRetentionHours is at least maxEventAgeHours plus 1 (the 300 s future skew rounded up; JSON Schema cannot compare the two values), counted from the first receipt of the key, never from the provider time: a capability with a shorter retention is refused, so a late retry is either still deduplicated or too old, never new; an opt-out keyword is processed whatever its age, and an old STOP cannot end the contact's own later opt-in (section 6)",
+    "providerTimestampRaw (inbound and delivery_status) is read from the signed body in the format of the capability's webhook.timestampFormat: WhatsApp a string of exactly 10 or 13 digits, Messenger a JSON integer of 13 digits (UNVERIFIED unit); SMS a raw value or null when the provider reports no time (schema-forced per channel); anything else fails closed (dropped, alerted, audited); providerSentAt is derived only after that check",
+    "webhook.verification records how the call was authenticated: meta_hmac_sha256 or provider_signature set signatureVerified true; secret_path_ip_allowlist sets it false and such a call may revoke but never grant consent",
+    "the webhook.verification of an inbound_message or delivery_status is fixed by its channel (schema verificationByChannel: WhatsApp and Messenger meta_hmac_sha256 only; SMS provider_signature or secret_path_ip_allowlist) and equals the webhook.verification of the capability of its channel account (for an inbound message, the conversation's channelAccountRef); any other method is dropped, alerted and audited (MSG-001)",
+    "a consent record's providerSentAt is null only on a revoke whose sourceMessageId names an SMS inbound message with providerSentAt null, and then compares as that message's webhook.receivedAt; when the source message is on WhatsApp or Messenger it equals that message's providerSentAt (a string), also on the cross-channel copies",
+    "capturedBy follows the state: a granted record is captured by contact or tenant_user; a contact_keyword or contact_request revoke by contact; a tenant_user revoke by tenant_user; a provider_block revoke by provider with method provider_report, and provider_report is used for nothing else (schema-forced)",
+    "all times are UTC with a Z suffix (schema pattern) and format date-time is enforced (rfc3339-validator installed in CI); platform code compares times as parsed UTC instants, never as text (a fractional second sorts wrongly as text)",
+    "a delivery_status is accepted only when messageId resolves to an outbound send of the same tenantId whose channel and channelAccountRef equal the status's and whose providerMessageId the provider returned when it accepted that send (recorded by platform code with the send) equals the status's providerMessageId; any other status is dropped, alerted and audited and becomes no object (MSG-013)",
+    "a delivery_status is deduplicated on the hash of channel, channelAccountRef, providerMessageId, status and providerTimestampRaw (webhook.dedupKey), so a replay is dropped and a later status of the same message is kept; meter.message_sent is emitted once per messageId",
+    "a delivery_status whose callback arrives before the send's providerMessageId is recorded is parked durably under (channelAccountRef, providerMessageId) (bounded by count and age per channel account, placeholder 10 minutes), and both arrival orders are reconciled: the callback re-reads the send registry in the same transaction as the park write, the transaction that records the providerMessageId reads the parked rows under the same key, and a durable reconciliation sweep applies any parked row whose key now has a recorded send; a parked row is dropped, alerted and audited as MSG-013 only after a sweep that began after its age limit found no send for its key, so a send recorded between the callback's lookup and its park write is still found; its dedup key is committed in the same transaction that applies the status, never while it is only parked or dropped, so a status is not lost to its own dedup key and a later provider retry can still apply",
+    "dedup keys are stored durably (dedupStore durable) for dedupRetentionHours; loss of the dedup store fails closed: inbound processing stops until it is restored",
+    "for a revoke whose providerSentAt is null (an undated SMS STOP), the dedup key and first webhook.receivedAt of its source message are kept as long as the contact's consent records, not only for dedupRetentionHours; a later inbound message with the same dedup key resolves to that first receipt, which is its compare time, so a replay after dedup expiry is older than the contact's own later opt-in and is audited as stale; an SMS adapter whose provider event id is not stable across retries (UNVERIFIED per provider) is not accepted for undated revokes",
+    "an auto_reply send has no text field: the platform resolves approvedTextId to the tenant-approved text of autoReplyPolicyRef for classifiedIntent, byte for byte; it names inboundMessageId, the message it answers, in the same conversation; it is refused unless that message has no flags, confidenceThreshold equals the policy's threshold and confidence >= it, and no other auto-reply exists for the conversation in the same service window (section 5)",
+    "batch is set by platform code from the job that created the send, never by the caller: every send created by a campaign or batch job carries the job's batchId and the manifestHash its approval bound, a send without batch or with another batchId or manifestHash is refused, and a send not created by such a job carries no batch",
+    "a send that belongs to a batch or campaign carries batch (batchId, manifestHash, size) and a non-null approvalId; manifestHash is the sha256 of the sorted payloadHash values of the batch joined by newlines, and the approval binds manifestHash; at execution each send's payloadHash must be in the approved manifest, or the send is refused",
+    "inbound text, outbound text and template params are personal data (PD); content.dataClass is C3 until deterministic classification code sets C2, and unknown counts as C3 (data-classification section 2); a model call over message text treats it as C3 (redacted or tokenised by default, D-2); event data_class is personal",
+    "contentHash is the sha256 of the sanitised text, recomputed by platform code; never taken from the provider",
+    "credentialCheck is written only by platform code from the provider's own account metadata, read by the send worker (the send worker alone reads tokenRef; no other identity does) with the token behind tokenRef at binding, at every token rotation and again when checkedAt is older than maxAgeHours; a credentialCheck supplied by a tenant, a Blueprint or an import is refused; its providerAccountId equals the provider account bound to channelAccountRef; a sandbox capability whose token resolves to a live account, to another account, or to a class the adapter cannot read is refused (MSG-016, fail closed)",
+    "the send worker fetches the token once, checks that its secret-store version equals credentialCheck.tokenVersion and that checkedAt is within maxAgeHours, and sends with those same bytes; on a version mismatch or an old check it re-checks first and refuses on any failure (MSG-016)",
+    "for a path-secret callback (SMS, secret_path_ip_allowlist) there is no signed body: after the path secret and source IP check out, the account compared is the provider account id stored at connect time, credentialCheck.providerAccountId of the one channel account the secret path resolves to, never from the callback body; a body account id, if the provider sends one, must equal it or the callback is dropped; an inbound message or status whose provider account id in the signed body differs from the credentialCheck.providerAccountId of its channel account is dropped, alerted and audited and becomes no object (MSG-016), so live traffic never enters a sandbox capability",
+    "a send under a capability with sandbox true is refused unless contactRef is on the tenant test allowlist named by testAllowlistRef (MSG-012); a capability with sandbox true is refused in a production site class",
+    "a webhook whose eventType is not in the schema's list is dropped, alerted and audited, and becomes no object (MSG-013)",
+    "contactRef resolves to a verified contact field of the tenant record; the model never chooses a recipient (prompt-injection-defence 5.1)"
+  ],
+  "type": "object",
+  "required": ["kind", "tenantId"],
+  "properties": {"kind": {"enum": ["capability", "conversation", "inbound_message", "send_request", "delivery_status", "consent_record"]}},
+  "oneOf": [
+    {"$ref": "#/$defs/capability"}, {"$ref": "#/$defs/conversation"}, {"$ref": "#/$defs/inboundMessage"},
+    {"$ref": "#/$defs/sendRequest"}, {"$ref": "#/$defs/deliveryStatus"}, {"$ref": "#/$defs/consentRecord"}
+  ],
+  "$defs": {
+    "tenantId": {"type": "string", "pattern": "^t_[a-z0-9_]{1,40}(?!\\n)$"},
+    "ref": {"type": "string", "pattern": "^[a-z]{2,4}_[A-Za-z0-9_-]{1,64}(?!\\n)$"},
+    "providerId": {"type": "string", "pattern": "^[A-Za-z0-9_.:=+/-]{1,128}(?!\\n)$"},
+    "channel": {"enum": ["whatsapp", "instagram", "messenger", "sms"]},
+    "metaChannel": {"enum": ["whatsapp", "instagram", "messenger"]},
+    "liveChannel": {"enum": ["whatsapp", "messenger", "sms"], "description": "Channels that may carry traffic in 0.1.0. Instagram is blocked until its webhook payload, timestamp and retry facts are read at an official source (Q-724)."},
+    "verification": {"enum": ["meta_hmac_sha256", "provider_signature", "secret_path_ip_allowlist"]},
+    "rawTimestamp": {"oneOf": [{"type": "string", "pattern": "^([0-9]{10}|[0-9]{13})(?!\\n)$"}, {"type": "integer", "minimum": 1000000000000, "maximum": 9999999999999}]},
+    "country": {"enum": ["SA", "AE", "EG", "QA"]},
+    "time": {"type": "string", "format": "date-time", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,6})?Z(?!\\n)$", "description": "UTC only (Z), no trailing newline (the (?!\\n) guard is there because Python re.search lets $ match before a final newline); compared as parsed instants, never as text; format date-time is enforced when rfc3339-validator is installed (CI installs it)."},
+    "hash": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}(?!\\n)$"},
+    "contactRevokedBy": {"enum": ["contact_keyword", "contact_request", "provider_block"]},
+    "capability": {
+      "type": "object", "additionalProperties": false,
+      "required": ["kind", "tenantId", "connectorId", "connectorVersion", "channel", "channelAccountRef", "tokenRef", "webhookSecretRef", "credentialCheck", "serviceWindowHours", "templatesRequiredOutsideWindow", "inboundContent", "maxTextLength", "sandbox", "siteClass", "webhook"],
+      "properties": {
+        "kind": {"const": "capability"}, "tenantId": {"$ref": "#/$defs/tenantId"},
+        "connectorId": {"enum": ["msg.meta_whatsapp", "msg.meta_messenger", "msg.sms"], "description": "msg.meta_instagram is blocked in 0.1.0 (Q-724)."},
+        "connectorVersion": {"type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+(?!\\n)$"},
+        "channel": {"$ref": "#/$defs/liveChannel"},
+        "channelAccountRef": {"$ref": "#/$defs/ref"},
+        "tokenRef": {"type": "string", "pattern": "^secret://tenant/t_[a-z0-9_]{1,40}/msg/[a-z0-9_-]+(?!\\n)$", "description": "Send API token, read by the send worker only."},
+        "webhookSecretRef": {"type": "string", "pattern": "^secret://(platform|tenant/t_[a-z0-9_]{1,40})/msg/[a-z0-9_-]+-whsec(?!\\n)$", "description": "Webhook verification secret (secrets-management S13: platform or tenant, Q-695), read by the receiving endpoint only."},
+        "credentialCheck": {
+          "type": "object", "additionalProperties": false, "required": ["accountClass", "providerAccountId", "tokenVersion", "checkedAt", "method", "maxAgeHours"],
+          "description": "Platform-written only (validator rule): what the provider reports for the account behind tokenRef. Never supplied by a tenant, a Blueprint or an import.",
+          "properties": {
+            "accountClass": {"enum": ["test", "live"]},
+            "providerAccountId": {"$ref": "#/$defs/providerId"},
+            "tokenVersion": {"type": "string", "pattern": "^[A-Za-z0-9_.-]{1,64}(?!\\n)$", "description": "The secret store's version id of the token checked; never a hash of the token."},
+            "checkedAt": {"$ref": "#/$defs/time"},
+            "method": {"const": "provider_account_read"},
+            "maxAgeHours": {"const": 24, "description": "Re-check after this age even without a rotation (the provider can move an account from test to live). Placeholder."}
+          }
+        },
+        "serviceWindowHours": {"type": ["integer", "null"], "minimum": 1, "maximum": 168},
+        "templatesRequiredOutsideWindow": {"type": "boolean"},
+        "inboundContent": {"type": "array", "items": {"enum": ["text"]}, "minItems": 1, "uniqueItems": true},
+        "maxTextLength": {"type": "integer", "minimum": 1, "maximum": 4096},
+        "readReceipts": {"type": "boolean"},
+        "sandbox": {"type": "boolean"},
+        "siteClass": {"enum": ["sandbox", "production"]},
+        "legalClearanceRef": {"$ref": "#/$defs/ref", "description": "Required for siteClass production (Eldon, 2026-11-27): the record of the counsel answers that lift the production hold for this tenant's markets (LEG-003, LEG-012). Its presence alone lifts nothing: the validator refuses production until a later contract version lifts the hold (section 11)."},
+        "webhook": {
+          "type": "object", "additionalProperties": false, "required": ["verification", "signedTimestamp", "replayWindowSeconds", "payloadTimestamp", "timestampFormat", "providerRetryHours", "maxEventAgeHours", "dedupRetentionHours", "dedupStore"],
+          "properties": {
+            "verification": {"$ref": "#/$defs/verification"},
+            "timestampFormat": {"enum": ["string_10_or_13_digits", "integer_13_digits", "none"]},
+            "providerRetryHours": {"type": ["integer", "null"], "minimum": 1, "maximum": 168, "description": "How long the provider retries a failed delivery, from its docs: WhatsApp 168 (7 days), Messenger 1 (then the app is unsubscribed); null when the provider does not say."},
+            "signedTimestamp": {"type": "boolean"},
+            "replayWindowSeconds": {"type": ["integer", "null"], "minimum": 60, "maximum": 3600},
+            "payloadTimestamp": {"type": "boolean", "description": "The signed body carries a per-message provider timestamp (providerSentAt). Meta: true, read from Meta's payload examples (Q-721)."},
+            "maxEventAgeHours": {"type": ["integer", "null"], "minimum": 37, "maximum": 192, "description": "Drop a message whose providerSentAt is older than this. WhatsApp retries for up to 7 days (Meta, 2026-11-27), so a legitimate late retry must not be dropped: default 192 for WhatsApp. Never above dedupRetentionHours (validator rule), so every replay is either deduplicated or too old."},
+            "dedupRetentionHours": {"type": "integer", "minimum": 193, "maximum": 2160, "default": 193, "description": "At least the 192 h age limit plus 1 h for the 300 s future skew, and at least maxEventAgeHours plus 1 (validator rule); counted from the first receipt of a key."},
+            "dedupStore": {"const": "durable", "description": "Seen dedup keys are kept in a durable store for dedupRetentionHours, never an in-memory or evictable cache."}
+          },
+          "allOf": [
+            {"if": {"properties": {"signedTimestamp": {"const": false}}}, "then": {"properties": {"replayWindowSeconds": {"type": "null"}}}, "else": {"properties": {"replayWindowSeconds": {"type": "integer"}}}},
+            {"if": {"properties": {"payloadTimestamp": {"const": true}}}, "then": {"properties": {"maxEventAgeHours": {"type": "integer"}, "timestampFormat": {"enum": ["string_10_or_13_digits", "integer_13_digits"]}}}, "else": {"properties": {"maxEventAgeHours": {"type": "null"}, "timestampFormat": {"const": "none"}}}}
+          ]
+        }
+      },
+      "allOf": [
+        {"if": {"properties": {"connectorId": {"const": "msg.meta_whatsapp"}}},
+         "then": {"properties": {"channel": {"const": "whatsapp"}, "serviceWindowHours": {"const": 24}, "templatesRequiredOutsideWindow": {"const": true}, "webhook": {"properties": {"verification": {"const": "meta_hmac_sha256"}, "signedTimestamp": {"const": false}, "payloadTimestamp": {"const": true}, "timestampFormat": {"const": "string_10_or_13_digits"}, "providerRetryHours": {"const": 168}, "maxEventAgeHours": {"const": 192}}}}}},
+        {"if": {"properties": {"connectorId": {"const": "msg.meta_messenger"}}},
+         "then": {"properties": {"channel": {"const": "messenger"}, "serviceWindowHours": {"const": 24}, "templatesRequiredOutsideWindow": {"const": true}, "webhook": {"properties": {"verification": {"const": "meta_hmac_sha256"}, "signedTimestamp": {"const": false}, "payloadTimestamp": {"const": true}, "timestampFormat": {"const": "integer_13_digits"}, "providerRetryHours": {"const": 1}}}}}},
+        {"if": {"properties": {"connectorId": {"const": "msg.sms"}}},
+         "then": {"properties": {"channel": {"const": "sms"}, "serviceWindowHours": {"type": "null"}, "webhook": {"properties": {"verification": {"enum": ["provider_signature", "secret_path_ip_allowlist"]}}, "if": {"properties": {"verification": {"const": "provider_signature"}, "signedTimestamp": {"const": false}}}, "then": {"properties": {"payloadTimestamp": {"const": true}}}}}}},
+        {"if": {"properties": {"siteClass": {"const": "production"}}}, "then": {"required": ["legalClearanceRef"], "properties": {"sandbox": {"const": false}, "credentialCheck": {"properties": {"accountClass": {"const": "live"}}}}}},
+        {"if": {"properties": {"siteClass": {"const": "sandbox"}}}, "then": {"properties": {"sandbox": {"const": true}, "credentialCheck": {"properties": {"accountClass": {"const": "test"}}}}}}
+      ]
+    },
+    "conversation": {
+      "type": "object", "additionalProperties": false,
+      "required": ["kind", "tenantId", "conversationId", "channel", "channelAccountRef", "contactRef", "state", "windowOpenUntil"],
+      "properties": {
+        "kind": {"const": "conversation"}, "tenantId": {"$ref": "#/$defs/tenantId"},
+        "conversationId": {"$ref": "#/$defs/ref"}, "channel": {"$ref": "#/$defs/channel"},
+        "channelAccountRef": {"$ref": "#/$defs/ref"}, "contactRef": {"$ref": "#/$defs/ref"},
+        "state": {"enum": ["open", "closed", "blocked"]},
+        "windowOpenUntil": {"oneOf": [{"$ref": "#/$defs/time"}, {"type": "null"}]},
+        "lastInboundAt": {"$ref": "#/$defs/time"},
+        "assignedTo": {"oneOf": [{"$ref": "#/$defs/ref"}, {"type": "null"}]}
+      },
+      "if": {"properties": {"channel": {"const": "sms"}}}, "then": {"properties": {"windowOpenUntil": {"type": "null"}}}
+    },
+    "inboundMessage": {
+      "type": "object", "additionalProperties": false,
+      "required": ["kind", "tenantId", "messageId", "providerMessageId", "conversationId", "channel", "providerSentAt", "trust", "retentionClass", "content", "webhook"],
+      "properties": {
+        "kind": {"const": "inbound_message"}, "tenantId": {"$ref": "#/$defs/tenantId"},
+        "messageId": {"$ref": "#/$defs/ref"}, "providerMessageId": {"$ref": "#/$defs/providerId"},
+        "conversationId": {"$ref": "#/$defs/ref"}, "channel": {"$ref": "#/$defs/liveChannel"},
+        "providerSentAt": {"oneOf": [{"$ref": "#/$defs/time"}, {"type": "null"}], "description": "The provider's message timestamp read from the signed body; null only for a provider whose payload carries none (never on a Meta channel)."},
+        "providerTimestampRaw": {"$ref": "#/$defs/rawTimestamp", "description": "The provider's per-message timestamp exactly as in the signed body: WhatsApp a string of 10 or 13 digits (messages[].timestamp), Messenger a 13-digit JSON integer (unit UNVERIFIED). Fail closed otherwise."},
+        "trust": {"const": "untrusted"},
+        "retentionClass": {"const": "transcript"},
+        "content": {
+          "type": "object", "additionalProperties": false, "required": ["type", "contentHash", "flags", "dataClass"],
+          "properties": {
+            "type": {"enum": ["text", "unsupported"]},
+            "dataClass": {"enum": ["C2", "C3"], "description": "Always PD. C3 until classification code sets C2; unknown counts as C3."},
+            "text": {"type": "string", "maxLength": 4096},
+            "contentHash": {"$ref": "#/$defs/hash"},
+            "flags": {"type": "array", "items": {"enum": ["instruction_like", "link", "opt_out_keyword", "opt_in_keyword", "bidi_override_stripped", "control_chars_stripped", "truncated"]}, "uniqueItems": true}
+          },
+          "if": {"properties": {"type": {"const": "text"}}}, "then": {"required": ["text"]}, "else": {"not": {"required": ["text"]}}
+        },
+        "webhook": {
+          "type": "object", "additionalProperties": false, "required": ["verification", "signatureVerified", "eventType", "providerEventId", "dedupKey", "receivedAt"],
+          "properties": {
+            "verification": {"$ref": "#/$defs/verification"},
+            "signatureVerified": {"type": "boolean"},
+            "eventType": {"enum": ["message"]},
+            "providerEventId": {"$ref": "#/$defs/providerId"},
+            "dedupKey": {"$ref": "#/$defs/hash"},
+            "receivedAt": {"$ref": "#/$defs/time"}
+          },
+          "$ref": "#/$defs/verifiedFlag"
+        }
+      },
+      "allOf": [{"$ref": "#/$defs/timestampByChannel"}, {"$ref": "#/$defs/verificationByChannel"}]
+    },
+    "verificationByChannel": {
+      "description": "The webhook verification method is fixed by the channel: Meta channels only meta_hmac_sha256; SMS provider_signature or secret_path_ip_allowlist. The validator also checks it equals the capability's webhook.verification.",
+      "allOf": [
+        {"if": {"properties": {"channel": {"enum": ["whatsapp", "messenger"]}}, "required": ["channel"]}, "then": {"properties": {"webhook": {"properties": {"verification": {"const": "meta_hmac_sha256"}}}}}},
+        {"if": {"properties": {"channel": {"const": "sms"}}, "required": ["channel"]}, "then": {"properties": {"webhook": {"properties": {"verification": {"enum": ["provider_signature", "secret_path_ip_allowlist"]}}}}}}
+      ]
+    },
+    "verifiedFlag": {
+      "if": {"properties": {"verification": {"const": "secret_path_ip_allowlist"}}},
+      "then": {"properties": {"signatureVerified": {"const": false}}},
+      "else": {"properties": {"signatureVerified": {"const": true}}}
+    },
+    "timestampByChannel": {
+      "allOf": [
+        {"if": {"properties": {"channel": {"const": "whatsapp"}}}, "then": {"required": ["providerTimestampRaw"], "properties": {"providerSentAt": {"type": "string"}, "providerTimestampRaw": {"type": "string"}}}},
+        {"if": {"properties": {"channel": {"const": "messenger"}}}, "then": {"required": ["providerTimestampRaw"], "properties": {"providerSentAt": {"type": "string"}, "providerTimestampRaw": {"type": "integer"}}}}
+      ]
+    },
+    "sendRequest": {
+      "type": "object", "additionalProperties": false,
+      "required": ["kind", "tenantId", "idempotencyKey", "channel", "channelAccountRef", "country", "contactRef", "mode", "origin", "payloadHash", "tainted", "sandbox", "riskClass"],
+      "properties": {
+        "kind": {"const": "send_request"}, "tenantId": {"$ref": "#/$defs/tenantId"},
+        "idempotencyKey": {"type": "string", "pattern": "^[0-9A-HJKMNP-TV-Z]{26}(?!\\n)$"},
+        "channel": {"$ref": "#/$defs/liveChannel"}, "country": {"$ref": "#/$defs/country"},
+        "channelAccountRef": {"$ref": "#/$defs/ref"},
+        "contactRef": {"$ref": "#/$defs/ref"},
+        "conversationId": {"$ref": "#/$defs/ref"},
+        "inboundMessageId": {"$ref": "#/$defs/ref"},
+        "batch": {
+          "type": "object", "additionalProperties": false, "required": ["batchId", "manifestHash", "size"],
+          "properties": {"batchId": {"$ref": "#/$defs/ref"}, "manifestHash": {"$ref": "#/$defs/hash"}, "size": {"type": "integer", "minimum": 1, "maximum": 100000}}
+        },
+        "mode": {"enum": ["session_reply", "template"]},
+        "text": {"type": "string", "minLength": 1, "maxLength": 4096},
+        "template": {
+          "type": "object", "additionalProperties": false, "required": ["templateId", "category", "language", "params"],
+          "properties": {
+            "templateId": {"$ref": "#/$defs/ref"},
+            "category": {"enum": ["utility", "marketing"]},
+            "language": {"enum": ["ar", "en"]},
+            "params": {"type": "array", "maxItems": 10, "items": {"type": "string", "maxLength": 200}}
+          }
+        },
+        "consentRef": {"$ref": "#/$defs/ref"},
+        "origin": {"enum": ["human", "agent_draft", "auto_reply"]},
+        "sentBy": {"type": "string", "pattern": "^usr_[A-Za-z0-9_-]{1,64}(?!\\n)$", "description": "A human user id. Disjoint from draftedBy (agent ids), so sentBy can never equal draftedBy."},
+        "draftedBy": {"type": "string", "pattern": "^agt_[A-Za-z0-9_-]{1,64}(?!\\n)$"},
+        "confirmationId": {"$ref": "#/$defs/ref"},
+        "payloadHash": {"$ref": "#/$defs/hash"},
+        "tainted": {"type": "boolean"},
+        "sandbox": {"type": "boolean"},
+        "testAllowlistRef": {"$ref": "#/$defs/ref"},
+        "autoReplyPolicyRef": {"$ref": "#/$defs/ref"},
+        "approvedTextId": {"$ref": "#/$defs/ref"},
+        "classifiedIntent": {"enum": ["greeting_ack", "opening_hours", "location", "handoff_ack"]},
+        "confidence": {"type": "number", "minimum": 0, "maximum": 1},
+        "confidenceThreshold": {"type": "number", "minimum": 0.8, "maximum": 1},
+        "riskClass": {"enum": ["R3", null], "description": "Interim, SEC action-policy row pending (Q-720): R3 fail closed for human and agent_draft sends; null (no class) for auto_reply, which is refused while null. A later minor version replaces this with an AP-MSG row reference (contract section 3)."},
+        "approvalId": {"oneOf": [{"$ref": "#/$defs/ref"}, {"type": "null"}]}
+      },
+      "allOf": [
+        {"if": {"properties": {"mode": {"const": "session_reply"}}},
+         "then": {"required": ["conversationId"], "properties": {"tainted": {"const": true}, "channel": {"$ref": "#/$defs/metaChannel"}}, "not": {"anyOf": [{"required": ["template"]}, {"required": ["consentRef"]}]}},
+         "else": {"required": ["template", "consentRef"], "not": {"anyOf": [{"required": ["text"]}, {"required": ["approvedTextId"]}]}}},
+        {"if": {"properties": {"channel": {"const": "sms"}}, "required": ["channel"]}, "then": {"properties": {"mode": {"const": "template"}}}},
+        {"if": {"properties": {"template": {"properties": {"category": {"const": "marketing"}}, "required": ["category"]}}, "required": ["template"]},
+         "then": {"properties": {"origin": {"const": "human"}, "approvalId": {"$ref": "#/$defs/ref"}}, "required": ["approvalId"]}},
+        {"if": {"properties": {"origin": {"const": "auto_reply"}}},
+         "then": {"required": ["autoReplyPolicyRef", "approvedTextId", "classifiedIntent", "confidence", "confidenceThreshold", "inboundMessageId"],
+                  "properties": {"mode": {"const": "session_reply"}, "channel": {"$ref": "#/$defs/metaChannel"}, "riskClass": {"const": null}},
+                  "not": {"anyOf": [{"required": ["text"]}, {"required": ["sentBy"]}, {"required": ["draftedBy"]}, {"required": ["confirmationId"]}]}},
+         "else": {"required": ["sentBy", "confirmationId"], "properties": {"riskClass": {"const": "R3"}},
+                  "not": {"anyOf": [{"required": ["autoReplyPolicyRef"]}, {"required": ["approvedTextId"]}, {"required": ["classifiedIntent"]}, {"required": ["confidence"]}, {"required": ["confidenceThreshold"]}]},
+                  "if": {"properties": {"mode": {"const": "session_reply"}}}, "then": {"required": ["text"]}}},
+        {"if": {"properties": {"origin": {"const": "agent_draft"}}}, "then": {"required": ["draftedBy"]}, "else": {"not": {"required": ["draftedBy"]}}},
+        {"if": {"properties": {"sandbox": {"const": true}}}, "then": {"required": ["testAllowlistRef"]}, "else": {"not": {"required": ["testAllowlistRef"]}}},
+        {"if": {"required": ["conversationId"]}, "then": {"properties": {"tainted": {"const": true}}}},
+        {"if": {"required": ["batch"]}, "then": {"required": ["approvalId"], "properties": {"approvalId": {"$ref": "#/$defs/ref"}, "origin": {"const": "human"}}}}
+      ]
+    },
+    "deliveryStatus": {
+      "type": "object", "additionalProperties": false,
+      "required": ["kind", "tenantId", "messageId", "providerMessageId", "channel", "channelAccountRef", "status", "occurredAt", "costMicroUsd", "webhook"],
+      "properties": {
+        "kind": {"const": "delivery_status"}, "tenantId": {"$ref": "#/$defs/tenantId"},
+        "channel": {"$ref": "#/$defs/liveChannel"}, "channelAccountRef": {"$ref": "#/$defs/ref"},
+        "webhook": {
+          "type": "object", "additionalProperties": false, "required": ["verification", "signatureVerified", "eventType", "providerEventId", "providerTimestampRaw", "dedupKey", "receivedAt"],
+          "properties": {
+            "verification": {"$ref": "#/$defs/verification"},
+            "signatureVerified": {"type": "boolean"},
+            "eventType": {"const": "status"},
+            "providerEventId": {"$ref": "#/$defs/providerId"},
+            "providerTimestampRaw": {"oneOf": [{"$ref": "#/$defs/rawTimestamp"}, {"type": "null"}], "description": "WhatsApp a string of 10 or 13 digits, Messenger a 13-digit integer; null only for an SMS provider that reports no time."},
+            "dedupKey": {"$ref": "#/$defs/hash", "description": "sha256 of channel, channelAccountRef, providerMessageId, status and providerTimestampRaw (validator rule)."},
+            "receivedAt": {"$ref": "#/$defs/time"}
+          },
+          "$ref": "#/$defs/verifiedFlag"
+        },
+        "messageId": {"$ref": "#/$defs/ref"}, "providerMessageId": {"$ref": "#/$defs/providerId"},
+        "status": {"enum": ["accepted", "sent", "delivered", "read", "failed", "expired"]},
+        "occurredAt": {"$ref": "#/$defs/time"},
+        "errorCode": {"type": "string", "pattern": "^MSG-[0-9]{3}(?!\\n)$"},
+        "costMicroUsd": {"type": ["integer", "null"], "minimum": 0}
+      },
+      "if": {"properties": {"status": {"const": "failed"}}}, "then": {"required": ["errorCode"]}, "else": {"not": {"required": ["errorCode"]}},
+      "allOf": [
+        {"$ref": "#/$defs/verificationByChannel"},
+        {"if": {"properties": {"channel": {"const": "whatsapp"}}, "required": ["channel"]}, "then": {"properties": {"webhook": {"properties": {"providerTimestampRaw": {"type": "string"}}}}}},
+        {"if": {"properties": {"channel": {"const": "messenger"}}, "required": ["channel"]}, "then": {"properties": {"webhook": {"properties": {"providerTimestampRaw": {"type": "integer"}}}}}}
+      ]
+    },
+    "consentRecord": {
+      "type": "object", "additionalProperties": false,
+      "required": ["kind", "tenantId", "consentId", "contactRef", "channel", "country", "purpose", "state", "capturedAt", "recordedAt", "capturedBy", "method", "textVersion", "language", "evidenceHash", "supersedes"],
+      "properties": {
+        "kind": {"const": "consent_record"}, "tenantId": {"$ref": "#/$defs/tenantId"},
+        "consentId": {"$ref": "#/$defs/ref"}, "contactRef": {"$ref": "#/$defs/ref"},
+        "channel": {"$ref": "#/$defs/channel"},
+        "country": {"$ref": "#/$defs/country"},
+        "purpose": {"enum": ["utility", "marketing"]},
+        "state": {"enum": ["granted", "revoked"]},
+        "capturedAt": {"$ref": "#/$defs/time"},
+        "recordedAt": {"$ref": "#/$defs/time", "description": "Set by platform code when the record is appended; the only ordering key. capturedAt is tenant-supplied and never orders records."},
+        "capturedBy": {"enum": ["contact", "tenant_user", "provider"]},
+        "method": {"enum": ["web_form", "in_person", "chat_keyword", "sms_keyword", "phone", "provider_report"], "description": "provider_report only for a provider_block revoke."},
+        "textVersion": {"type": "string", "pattern": "^[a-z0-9_.-]{1,40}(?!\\n)$"},
+        "language": {"enum": ["ar", "en"]},
+        "evidenceHash": {"$ref": "#/$defs/hash"},
+        "supersedes": {"oneOf": [{"$ref": "#/$defs/ref"}, {"type": "null"}]},
+        "afterRevocation": {
+          "type": "object", "additionalProperties": false, "required": ["consentId", "revokedBy", "revokedAt"],
+          "properties": {"consentId": {"$ref": "#/$defs/ref"}, "revokedBy": {"enum": ["contact_keyword", "contact_request", "tenant_user", "provider_block"]}, "revokedAt": {"$ref": "#/$defs/time"}}
+        },
+        "revokedAt": {"$ref": "#/$defs/time"},
+        "revokedBy": {"enum": ["contact_keyword", "contact_request", "tenant_user", "provider_block"]},
+        "sourceMessageId": {"$ref": "#/$defs/ref", "description": "The inbound message a keyword grant or STOP came from (validator: signed and dated for a grant)."},
+        "providerSentAt": {"oneOf": [{"$ref": "#/$defs/time"}, {"type": "null"}], "description": "For a STOP: the provider time of its message, compared, for staleness, only with the contact's own superseded opt-in: its providerSentAt (a contact grant is always a keyword grant). For a keyword grant: required, the signed time of its source message, equal to capturedAt (validator rule). Null only on a revoke whose source message is an SMS with no provider time; it then compares as that message's webhook.receivedAt (validator rule)."}
+      },
+      "allOf": [
+        {"if": {"properties": {"state": {"const": "revoked"}}},
+         "then": {"required": ["revokedAt", "revokedBy"], "not": {"required": ["afterRevocation"]}},
+         "else": {"not": {"anyOf": [{"required": ["revokedAt"]}, {"required": ["revokedBy"]}]}}},
+        {"if": {"required": ["afterRevocation"], "properties": {"afterRevocation": {"properties": {"revokedBy": {"$ref": "#/$defs/contactRevokedBy"}}}}},
+         "then": {"properties": {"capturedBy": {"const": "contact"}, "method": {"enum": ["chat_keyword", "sms_keyword"]}}}},
+        {"if": {"properties": {"method": {"enum": ["chat_keyword", "sms_keyword"]}}}, "then": {"required": ["sourceMessageId"]}},
+        {"if": {"properties": {"state": {"const": "granted"}, "method": {"enum": ["chat_keyword", "sms_keyword"]}}, "required": ["state", "method"]}, "then": {"required": ["providerSentAt"]}},
+        {"if": {"properties": {"revokedBy": {"const": "contact_keyword"}}, "required": ["revokedBy"]}, "then": {"required": ["sourceMessageId", "providerSentAt"]}},
+        {"if": {"properties": {"state": {"const": "granted"}, "capturedBy": {"const": "contact"}}, "required": ["state", "capturedBy"]}, "then": {"properties": {"method": {"enum": ["chat_keyword", "sms_keyword"]}}}},
+        {"if": {"properties": {"state": {"const": "granted"}}}, "then": {"properties": {"capturedBy": {"enum": ["contact", "tenant_user"]}, "method": {"not": {"const": "provider_report"}}, "providerSentAt": {"type": "string"}}}},
+        {"if": {"properties": {"revokedBy": {"enum": ["contact_keyword", "contact_request"]}}, "required": ["revokedBy"]}, "then": {"properties": {"capturedBy": {"const": "contact"}}}},
+        {"if": {"properties": {"revokedBy": {"const": "tenant_user"}}, "required": ["revokedBy"]}, "then": {"properties": {"capturedBy": {"const": "tenant_user"}}}},
+        {"if": {"properties": {"revokedBy": {"const": "provider_block"}}, "required": ["revokedBy"]}, "then": {"properties": {"capturedBy": {"const": "provider"}, "method": {"const": "provider_report"}}}},
+        {"if": {"properties": {"method": {"const": "provider_report"}}, "required": ["method"]}, "then": {"required": ["revokedBy"], "properties": {"revokedBy": {"const": "provider_block"}}}}
+      ]
+    }
+  }
+}

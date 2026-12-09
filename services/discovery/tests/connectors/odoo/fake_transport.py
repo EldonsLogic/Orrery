@@ -40,7 +40,10 @@ def partner_rows(n, hostile_at=None):
 
 
 class FakeTransport:
-    def __init__(self, partners=7, hostile_at=None, missing=()):
+    def __init__(self, partners=7, hostile_at=None, missing=(), version=None):
+        self.version = version if version is not None else {
+            "server_version": "17.0", "server_serie": "17.0", "server_version_info": [17, 0, 0, "final", 0, ""],
+            "protocol_version": 1}
         self.log = []
         self._password = CANARY  # must never surface anywhere
         self.missing = set(missing)
@@ -52,7 +55,7 @@ class FakeTransport:
     def call(self, model, method, args, kwargs):
         self.log.append((model, method, dict(kwargs)))
         if method == "version":
-            return {"server_version": "17.0", "server_serie": "17.0", "protocol_version": 1}
+            return self.version
         if model in self.missing or model not in self.data:
             raise ModelUnavailable()
         meta, rows = self.data[model]

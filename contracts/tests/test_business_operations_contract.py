@@ -239,7 +239,7 @@ class TenantEngine:
         self.grants = {g["grantId"]: g for g in state.get("supportGrants", [])}  # this tenant's support grants only
         self.roles = state.get("roles", {})              # role -> writes it grants, this tenant only; deny by default
         self.assigned = state.get("roleAssignments", {})  # user id -> roles identity assigned in this tenant
-        self.pay_threshold = state.get("paymentApprovalThreshold")  # tenant setting (AP-PAY-01); missing or null: unset
+        self.pay_threshold = state.get("paymentApprovalThreshold")  # tenant setting (AP-PAY-07); missing or null: unset
         self.records = {}      # idempotencyKey -> {op, hash, status, result, natural}
         self.effects = {}      # natural key -> result (the engine's own truth)
         self.locked = {}       # natural key -> idempotencyKey of an unknown outcome
@@ -617,7 +617,7 @@ class TenantEngine:
         return a["status"] in ("approved", "executing") or (a["status"] == "failed" and rerun)
 
     def _payment_approvals_required(self, inp):
-        """AP-PAY-01 (partner, 2026-12-08): one approver up to the tenant's threshold, two above it. Compared as integers
+        """AP-PAY-07 (partner, 2026-12-08): one approver up to the tenant's threshold, two above it. Compared as integers
         in the currency's minor units, never as floats. Unset, malformed or in another currency than the payment's: two
         (fail closed; Eldon, 2026-12-09, BO-C-071). Never converted between currencies."""
         t = self.pay_threshold
@@ -632,7 +632,7 @@ class TenantEngine:
         return 1 if int(minor) <= t["amountMinor"] else 2
 
     def _payment_approver_eligible(self, a, inp):
-        """Section 4.2 and AP-PAY-01 (Eldon and the partner, 2026-12-08), judged by the approval store at the read from
+        """Section 4.2 and AP-PAY-07 (Eldon and the partner, 2026-12-08), judged by the approval store at the read from
         its own record: each approver is a human who is the tenant owner or holds the owner-granted finance approver
         role and is never the recorded initiator; above the tenant threshold, or in another currency than the threshold's,
         a second, different approver; the owner alone through break-glass with a written reason, at any amount and in
@@ -892,6 +892,13 @@ def test_permission_table_in_doc_matches_the_vector_file():
         assert ("approvalId" in approval) == (op in APPROVED), f"{op}: approval column"
     # ADR-0027 and record-ownership section 6.5 rule 4: every payment posting waits for a human approval (DSC-033)
     assert "record-ownership.md" in doc["record_payment"][2] and "6.5 rule 4" in doc["record_payment"][2]
+
+
+def test_payment_row_is_ap_pay_07_not_the_checkout_row():
+    """DSC-033: `record_payment` is action-policy row AP-PAY-07; AP-PAY-01 is the DSC-021 hosted checkout row."""
+    assert "AP-PAY-07" in DOC and "AP-PAY-01" not in DOC
+    vectors = json.dumps(VECTORS, ensure_ascii=False)
+    assert "AP-PAY-07" in vectors and "AP-PAY-01" not in vectors
 
 
 def test_every_approved_write_requires_an_approval_id():

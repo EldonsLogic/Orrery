@@ -114,7 +114,7 @@ const MUTATIONS = [
   }],
   ['no storefront lookup', 'storefront-lookup', (h) => { delete h.port.storefront; }],
   ['storefront answers every slug', 'storefront-lookup', (h) => { h.port.storefront = async (slug) => ({ slug }); }],
-  ['a revoked unsubscribe is not alerted', 'unsubscribe-unknown-alerted', (h, base) => {
+  ['a revoked unsubscribe is not alerted', 'unsubscribe-unknown-alerted', (h) => {
     const revoked = new Set(); const revoke = h.seed.revoke; const alerts = h.alerts;
     h.seed.revoke = (ref) => { revoked.add(ref); revoke(ref); };
     h.alerts = async () => (await alerts()).filter((a) => !revoked.has(a?.ref));

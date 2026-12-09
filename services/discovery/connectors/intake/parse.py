@@ -101,11 +101,17 @@ def find_dates(f: str) -> list:
 
 
 # --- currency ------------------------------------------------------------------------------------
+def _next_to_amount(code: str) -> str:
+    """SR and QR are a currency only right before or after an amount (one optional space);
+    "QR code", "رمز QR" and "Sr." never count (#642 review item 1)."""
+    return rf"(?:(?<=\d)|(?<=\d\s)){code}\b(?!\s*(?:code|كود))|\b{code}(?=\s?\d)"
+
+
 _CUR = (
-    ("SAR", re.compile(r"\bsar\b|\bsr\b|ر\.\s?س|ريال\s+سعودي")),
+    ("SAR", re.compile(r"\bsar\b|" + _next_to_amount("sr") + r"|ر\.\s?س|ريال\s+سعودي")),
     ("AED", re.compile(r"\baed\b|د\.\s?ا\b|درهم")),
     ("EGP", re.compile(r"\begp\b|ج\.\s?م|جنيه")),
-    ("QAR", re.compile(r"\bqar\b|\bqr\b|ر\.\s?ق|ريال\s+قطري")),
+    ("QAR", re.compile(r"\bqar\b|" + _next_to_amount("qr") + r"|ر\.\s?ق|ريال\s+قطري")),
 )
 _RIAL_SIGN = "﷼"
 

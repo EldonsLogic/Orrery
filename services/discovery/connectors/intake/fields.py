@@ -21,6 +21,7 @@ TAXNO = R(r"(?:vat\s*(?:reg(?:istration)?\.?\s*)?(?:no|number|#)|tax\s*(?:id|no|
 SELLER = R(r"(?:seller|supplier|vendor|from|البائع|البايع|المورد)\s*[:\-]\s*(\S.*)")
 BUYER = R(r"(?:buyer|customer|bill\s+to|client|العميل|المشتري)\s*[:\-]\s*(\S.*)")
 ITEM = R(rf"^(.*?[^\d\s.,٫٬%].*?)\s+({AMT})\s+({AMT})\s+({AMT})\s*$")
+NUM_END = R(rf"(?:^|\s){AMT}$")
 DATE_LABEL = R(r"\bdate\b|التاريخ")
 MAX_ITEMS = 200
 
@@ -143,7 +144,10 @@ def extract_fields(lines: list, threshold: float, tolerance: Decimal) -> dict:
                 if None not in (q[0], up[0], am[0]):
                     n = len(items) + 1
                     flg = ["ambiguous_separator"] if any(x[1] for x in (q, up, am)) else []
-                    add(f"line_item_{n}.description", line, m.start(1), m.end(1))
+                    if NUM_END.search(m.group(1)):  # a fourth number column: flagged, never guessed (Q-117)
+                        flg.append("extra_number_column")
+                    add(f"line_item_{n}.description", line, m.start(1), m.end(1),
+                        flags=[x for x in flg if x == "extra_number_column"])
                     add(f"line_item_{n}.quantity", line, m.start(2), m.end(2), money(q[0]), "decimal", flg)
                     add(f"line_item_{n}.unit_price", line, m.start(3), m.end(3), money(up[0]), "decimal", flg)
                     add(f"line_item_{n}.amount", line, m.start(4), m.end(4), money(am[0]), "decimal", flg)

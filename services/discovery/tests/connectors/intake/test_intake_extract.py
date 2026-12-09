@@ -182,6 +182,30 @@ def test_bare_rial_sign_leaves_currency_unset_for_a_human():
     assert "field:currency#norm" not in vals(run([tokens(["Subtotal ﷼ 10.00", "Total 10.00 SAR"])])[0])
 
 
+def test_qr_and_sr_words_are_not_a_currency_next_to_a_bare_rial_sign():
+    # #642 review item 1: "QR code" and "Sr." are not currency codes; only SR or QR next to an amount is.
+    for doc in (["QR Code", "Total ﷼ 10.00"], ["Total ﷼ 10.00 QR code"], ["Sr. Accountant", "Total ﷼ 10.00"],
+                ["رمز QR", "Total ﷼ 10.00"]):
+        out, _ = run([tokens(doc)])
+        v = vals(out)
+        assert "field:currency#norm" not in v, doc
+        assert "needs_human_check=true" in v["field:currency#meta"]["text"], doc
+    for line, code in (("Total 10.00 SR", "SAR"), ("Total SR 10.00", "SAR"), ("Total QR10", "QAR"),
+                       ("Total 10.00 QR", "QAR")):
+        assert vals(run([tokens([line])])[0])["field:currency#norm"]["text"] == code, line
+
+
+def test_line_with_more_than_three_number_columns_is_flagged():
+    # Q-117: tables beyond three number columns are flagged, never guessed.
+    out, _ = run([tokens(["Widget A 2 50.00 5.00 95.00", "Total 95.00 SAR"])])
+    v = vals(out)
+    for k in ("description", "quantity", "unit_price", "amount"):
+        meta = v[f"field:line_item_1.{k}#meta"]["text"]
+        assert "needs_human_check=true" in meta and "extra_number_column" in meta, k
+    v = vals(run([tokens(["Widget A 2 5.00 10.00", "Total 10.00 SAR"])])[0])
+    assert "needs_human_check=false" in v["field:line_item_1.amount#meta"]["text"]
+
+
 def test_bidi_and_zero_width_controls_in_ocr_text_are_stripped_and_counted():
     lines = ["Total ‮126.00‬", "Invoice No: INV​-7"]
     out, _ = run([tokens(lines)])

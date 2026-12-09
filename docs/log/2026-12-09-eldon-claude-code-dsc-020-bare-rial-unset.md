@@ -13,6 +13,8 @@ Built the last DSC-020 item, Q-117: document intake no longer reads a bare rial 
 - services/discovery/connectors/intake/fields.py: currency with no code gets no `norm` and no `norm_kind`.
 - services/discovery/tests/connectors/intake/test_intake_extract.py, test_intake_parse.py: expectations flipped from SAR to unset; new tests for the unset value, a same-line explicit code and the first-line-decides rule.
 - docs/PLAN.md: DSC-020 done.
+- Review round 1 (#642 comment, item 1 blocking): `parse.py` SR and QR count as a currency only next to an amount, so "QR Code", "رمز QR" and "Sr." no longer give a code beside a bare rial sign; `fields.py` flags an item line with a fourth number column `extra_number_column` (needs a human). Tests first, seen failing.
+- docs/open-questions.md: Q-117 line records what is built and what stays open (right-to-left order; review items 3 to 5).
 
 ## Decisions
 - None new; applies the answered Q-117. Across lines the first currency found still wins, so a bare sign on an earlier line leaves the currency unset even if a later line names a code (safe side: a human chooses).
@@ -26,6 +28,6 @@ Built the last DSC-020 item, Q-117: document intake no longer reads a bare rial 
 Unknown.
 
 ## Next step
-- Not in the DSC-020 row and not built: the rest of Q-117's wording (RTL lines in logical order or flagged; tables beyond three number columns flagged). Listed in the PR body as a follow-up, no new row.
+- Not in the DSC-020 row and not built: right-to-left lines in logical order or flagged (Q-117), recorded on the Q-117 line; no new row.
 - Q-137 audit sink becomes mandatory once persistence exists (waits for persistence).
 - Tier 3 (money field, untrusted documents): needs a different-model review and Eldon's line-by-line before merge.

@@ -304,6 +304,10 @@
       "title": "Changelog",
       "description": "Product updates as they ship."
     },
+    "help": {
+      "title": "Help centre",
+      "description": "Answers in Arabic and English, and how to reach us."
+    },
     "compare-qoyod": {
       "title": "Compared with Qoyod",
       "description": "Side by side, with a source and a date for every row."
@@ -549,5 +553,13 @@
     "glossaryMore": "This is a first set. We add terms as we verify them against the authority's own pages.",
     "factsNote": "Facts about the rules come from the authority's own pages, dated. They are not legal or tax advice; check the authority's site for current rules.",
     "stateKey": "The mark shows the state: full means designed, half means being built, outline means planned before the first paying customer."
+  },
+  "help": {
+    "searchLabel": "Search the help centre",
+    "searchPlaceholder": "Search, for example: dark mode",
+    "clear": "Clear search",
+    "results": "Matching answers",
+    "noResults": "No answers match your search. Try another word, or email us.",
+    "email": "Email us"
   }
 }

@@ -1,15 +1,20 @@
 """BPL-044 (#310 re-review N2): the fields of a type the adapter made are DocField rows, not Custom Field rows, so the
 before-step read of a later step that touches one must read both.
 
-Offline, on the case-insensitive simulated engine. The shared simulator does not answer `tabDocField` reads, so this
-file answers them from the document type definitions the simulator holds. Whether a real bench stores and returns the
-rows the same way is UNVERIFIED here. Synthetic data only.
+Offline, on the case-insensitive simulated engine. The shared simulator did not answer `tabDocField` reads when this
+file was written (it does since BPL-048), so the first part answers them from the document type definitions the
+simulator holds. Whether a real bench stores and returns the rows the same way is UNVERIFIED here. Synthetic data only.
+
+The last part is BPL-048 (#379 review, Low 1): the snapshot of the RPC path (`apply_configuration_change`, through the
+schema reconciler) reads the DocField rows too, on the shared simulator, which now answers `tabDocField` itself.
 """
 from __future__ import annotations
 
 import unittest
 
 from change_engine.adapter import FrappeBackendError
+from change_engine.adapter.simulated_frappe import SimulatedColumnDesc, SimulatedFrappeRuntime
+from change_engine.api.endpoints import FrappeDeploymentAdapter, apply_configuration_change
 from change_engine.tests.ci_engine_fake import CaseInsensitiveEngine
 from change_engine.tests.test_bpl_031_entity_add_existing_doctype import (
     TENANT,
@@ -186,6 +191,106 @@ class TestFailClosed(unittest.TestCase):
         eng = made_engine()
         fail_reads_of(eng, "tabCustom Field")
         self.assert_stops(eng, field_add_step("vendor_ref", definition("code")), "engine_unavailable")
+
+
+RPC_SITE = "bpl048.localhost"
+RPC_ROLES = ["System Manager"]
+RPC_FIELD = {"fieldname": "custom_code", "fieldtype": "Data", "label": "Code"}
+
+
+def rpc_bench(*, docfield: bool = False, column: bool = True, custom_field: bool = False):
+    """A simulated site; `custom_code` is held as a DocField of Customer, as a Custom Field, both, or neither."""
+    rt = SimulatedFrappeRuntime()
+    rt.ensure_site(RPC_SITE)
+    rt.connect(RPC_SITE)
+    rt.local.site = RPC_SITE
+    site = rt.current_site_db()
+    if docfield:
+        site.doctype_meta["Customer"]["fields"].append({"fieldname": "custom_code", "fieldtype": "Data", "permlevel": 0})
+    if column:
+        site.table_columns["tabCustomer"].append(SimulatedColumnDesc("custom_code", "varchar(140)"))
+    if custom_field:
+        site.rows["tabCustom Field"]["Customer-custom_code"] = {
+            "name": "Customer-custom_code", "dt": "Customer", "fieldname": "custom_code", "fieldtype": "Data"}
+    adapter = FrappeDeploymentAdapter(frappe_module=rt, in_memory=False, offline_ddl_simulator=True, use_shared_state=False)
+    return rt, adapter
+
+
+def rpc_deploy(adapter: FrappeDeploymentAdapter) -> dict:
+    return apply_configuration_change(doctype="Customer", field_def=dict(RPC_FIELD), adapter=adapter, user_roles=RPC_ROLES,
+                                      deployment_id="dep_1", site_id=RPC_SITE)
+
+
+def rpc_state(rt: SimulatedFrappeRuntime) -> tuple:
+    """What a deployment may change: field metadata, the deployment journal and the table's columns."""
+    site = rt.current_site_db()
+    return (repr(site.rows["tabCustom Field"]), repr(site.rows["tabChange Engine Audit"]), repr(site.table_columns))
+
+
+class TestSimulatorAnswersDocField(unittest.TestCase):
+    def test_a_declared_field_is_returned_and_an_undeclared_one_is_not(self) -> None:
+        rt, _ = rpc_bench(docfield=True)
+        query = "SELECT name FROM `tabDocField` WHERE parent = %s AND fieldname = %s"
+        self.assertEqual(rt.db.sql(query, ("Customer", "custom_code")), [("custom_code",)])
+        self.assertEqual(rt.db.sql(query, ("Customer", "custom_other")), [])
+        self.assertEqual(rt.db.sql(query, ("Item", "custom_code")), [])
+
+
+class TestDocFieldOnTheRpcPath(unittest.TestCase):
+    def test_a_field_held_only_as_a_docfield_is_rejected_not_recovery_required(self) -> None:
+        rt, adapter = rpc_bench(docfield=True)
+        before = rpc_state(rt)
+        out = rpc_deploy(adapter)
+        self.assertEqual((out["status"], out["stage"]), ("REJECTED", "INSPECT"), out)
+        self.assertEqual(rpc_state(rt), before, "a refusal writes nothing")
+
+    def test_the_snapshot_reports_the_docfield_as_metadata(self) -> None:
+        _, adapter = rpc_bench(docfield=True)
+        snap = adapter.take_snapshot("Customer", "custom_code", "dep_1")
+        self.assertEqual((snap.has_meta, snap.has_col, snap.error_code), (True, True, None))
+
+    def test_a_docfield_without_its_column_is_still_a_divergence(self) -> None:
+        rt, adapter = rpc_bench(docfield=True, column=False)
+        before = rpc_state(rt)
+        out = rpc_deploy(adapter)
+        self.assertEqual((out["status"], out["stage"]), ("RECOVERY_REQUIRED", "INSPECT"), out)
+        self.assertEqual(rpc_state(rt), before)
+
+    def test_a_custom_field_alone_is_rejected_as_before(self) -> None:
+        _, adapter = rpc_bench(custom_field=True)
+        self.assertEqual(rpc_deploy(adapter)["status"], "REJECTED")
+
+    def test_a_field_held_nowhere_is_still_applied(self) -> None:
+        rt, adapter = rpc_bench(column=False)
+        out = rpc_deploy(adapter)
+        self.assertEqual(out["status"], "APPLIED", out)
+        self.assertEqual(len(rt.current_site_db().rows["tabCustom Field"]), 1)
+
+
+class TestRpcFailClosed(unittest.TestCase):
+    def test_a_custom_field_and_a_docfield_of_one_name_are_refused_as_ambiguous(self) -> None:
+        rt, adapter = rpc_bench(docfield=True, custom_field=True)
+        before = rpc_state(rt)
+        out = rpc_deploy(adapter)
+        self.assertEqual((out["status"], out["stage"], out["reason_code"]),
+                         ("REJECTED", "INSPECT", "ambiguous_field_metadata"), out)
+        self.assertEqual(rpc_state(rt), before)
+
+    def test_the_ambiguous_snapshot_is_an_error_not_a_reading(self) -> None:
+        _, adapter = rpc_bench(docfield=True, custom_field=True)
+        snap = adapter.take_snapshot("Customer", "custom_code", "dep_1")
+        self.assertEqual(snap.error_code, "ambiguous_field_metadata")
+        self.assertTrue(snap.unapproved_side_effects)
+
+    def test_a_failed_docfield_read_is_never_taken_as_absent(self) -> None:
+        for held in (True, False):  # a field the type holds, and one it does not: either way the read decides
+            with self.subTest(held=held):
+                rt, adapter = rpc_bench(docfield=held, column=held)
+                fail_reads_of(rt, "tabDocField")
+                before = rpc_state(rt)
+                out = rpc_deploy(adapter)
+                self.assertEqual((out["status"], out["reason_code"]), ("REJECTED", "snapshot_unavailable"), out)
+                self.assertEqual(rpc_state(rt), before)
 
 
 if __name__ == "__main__":

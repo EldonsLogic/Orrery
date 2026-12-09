@@ -24,7 +24,7 @@ export function createFixtureHarness() {
   const live = (ref) => !revoked.has(ref);
 
   const port = {
-    async payStart(ref, _nonce) {
+    async payStart(ref) { // the nonce does not matter: idempotent until paid
       const state = live(ref) ? invoices.get(ref) : undefined;
       if (state === undefined) return { status: 'unknown' };
       if (state === 'paid') return { status: 'used' };

@@ -62,8 +62,11 @@ HEADER_LINES = 14
 MARKET_TAG = re.compile(r"(?<!\w)Market release:\s*((?:SA|AE|EG|QA)\b(?:\s*,\s*(?:SA|AE|EG|QA)\b)*)\.?\s*$")
 ADR_REF = re.compile(r"\bADR-\d{4}\b")
 TAG_MENTION = re.compile(r"market[\s_-]*release\s*:", re.IGNORECASE)
-TAG_CHANGE_LINE = re.compile(r"^(?:- )?Market tag change:[ \t]*(.+?)[ \t]*\((ADR-\d{4})\b[^)\n]*\)[ \t]*$", re.MULTILINE)
-ADR_TAG_LINE = re.compile(r"^(?:[-*] )?Market tag:[ \t]*([A-Z][A-Z0-9]{1,5}-\d{3,4}(?:[ \t]*,[ \t]*[A-Z][A-Z0-9]{1,5}-\d{3,4})*)[ \t]*->[ \t]*"
+ROW_ID = r"[A-Z][A-Z0-9]*(?:-[A-Z][A-Z0-9]*)*-\d{3,4}"  # GOV-092, CE-SEC-001
+ROW_IDS = ROW_ID + r"(?:[ \t]*,[ \t]*" + ROW_ID + r")*"  # row IDs, commas and spaces only (#530 second re-check, gap D)
+TAG_CHANGE_LINE = re.compile(r"^(?:- )?Market tag change:[ \t]*(" + ROW_IDS + r")[ \t]*\((ADR-\d{4})\b[^)\n]*\)[ \t]*$",
+                             re.MULTILINE)
+ADR_TAG_LINE = re.compile(r"^(?:[-*] )?Market tag:[ \t]*(" + ROW_IDS + r")[ \t]*->[ \t]*"
                           r"(none|(?:SA|AE|EG|QA)(?:[ \t]*,[ \t]*(?:SA|AE|EG|QA))*)[ \t]*\.?[ \t]*$", re.MULTILINE)
 # Any raw HTML refuses the document on purpose (fail closed): that includes an escaped \<tag>, a tag in an indented code
 # block, and a tag on a line where a backslash precedes a backtick (CommonMark may read that backtick as text).
@@ -135,15 +138,19 @@ def _strip_code_spans(text):
 
 
 INDENTED_FENCE = re.compile(r"^ {1,3}(`{3,}|~{3,})", re.MULTILINE)
-AMBIGUOUS_HIDING_PROBLEM = ("HTML comment opener or a code fence indented 1 to 3 spaces (remove it, or move the fence to "
-                            "column 0): a line reader cannot tell what the renderer shows there")
+AMBIGUOUS_HIDING_PROBLEM = ("HTML comment opener, a footnote ('[^'), display math ('$$') or a code fence indented 1 to 3 "
+                            "spaces (remove it, or move the fence to column 0): a line reader cannot tell what the "
+                            "renderer shows there")
 
 
 def _ambiguous_hiding(raw):
-    """True when the raw text has a `<!--` (the renderer may show it as code) or a fence opener or closer indented 1 to 3
-    spaces (it may sit in a list item and end with it). A line scanner cannot read either safely, so a counted log or a
-    cited ADR that has one is refused (#530 independent read, item 1a, 1c)."""
-    return "<!--" in raw or bool(INDENTED_FENCE.search(raw.replace("\r\n", "\n").replace("\r", "\n")))
+    """True when the raw text has a `<!--` (the renderer may show it as code), a fence opener or closer indented 1 to 3
+    spaces (it may sit in a list item and end with it), a `[^` (a footnote is a container: an unreferenced one is not
+    shown, and its later paragraphs take lazy lines) or a `$$` (math may typeset its text as blank space). A line
+    scanner cannot read these safely, so a counted log or a cited ADR that has one is refused (#530 independent read,
+    item 1a, 1c; second re-check, gaps C and E)."""
+    return ("<!--" in raw or "[^" in raw or "$$" in raw
+            or bool(INDENTED_FENCE.search(raw.replace("\r\n", "\n").replace("\r", "\n"))))
 
 
 def _is_adr_name(name, prefix="ADR-"):
@@ -344,21 +351,38 @@ def _live_text(text):
     return "\n".join(out) + "\n"
 
 
-BRACKET_PROBLEM = ("'[' on a 'Market tag change' line or above it in the same paragraph (put a blank line between the "
-                   "record and any link): a record there may sit in a link title, a link reference or a footnote "
-                   "the reader never sees")
+PLAIN_PROBLEM = ("'Market tag change' line in a paragraph that is not plain text (keep the record in a paragraph of its "
+                 "own words, with blank lines around it: no [ ] $ | backtick < ! there, and no line starting with > or "
+                 "indented by a tab or 4 spaces): a record there may sit in a link title, a footnote, a table cell or "
+                 "math the reader never sees")
+NOT_PLAIN = re.compile(r"[\[\]$|`<!]|^[ \t]*>|^(?:\t| {4})")
 
 
 def _bracket_above(lines, i):
-    """True when live line i, or a line above it back to the nearest blank line (spaces and tabs only), holds a `[`:
-    the line may then sit inside a multi-line link title, a link reference definition or a footnote, which the
-    renderer does not show as text (#530 re-check, gap B). Fail closed: a record needs a blank line above any link."""
+    """True when live line i, or a line above it back to the nearest blank line (spaces and tabs only), holds a `[`
+    or a `$`: the line may then sit inside a multi-line link title, a link reference definition, a footnote or math,
+    which the renderer does not show as text (#530 re-check, gap B; second re-check, gap E). Used for the ADR
+    `Excluded markets:` line, whose real header (ADR-0104) holds backticks; the record lines use _plain_paragraph."""
     for j in range(i, -1, -1):
         if j < i and not lines[j].strip(" \t"):
             return False
-        if "[" in lines[j]:
+        if "[" in lines[j] or "$" in lines[j]:
             return True
     return False
+
+
+def _plain_paragraph(lines, i):
+    """True when live line i and every line of its paragraph (up and down to the nearest blank line, spaces and tabs
+    only) is plain text: no `[ ] $ | ` < !` and no line that starts with `>` or a tab or 4-space indent. Not a denylist
+    of hiding shapes but an allowlist of what a record's paragraph may hold: link titles, references, footnotes,
+    table cells, math, code spans and HTML all need one of those characters (#530 second re-check). Fail closed."""
+    j = i
+    while j > 0 and lines[j - 1].strip(" \t"):
+        j -= 1
+    k = i
+    while k + 1 < len(lines) and lines[k + 1].strip(" \t"):
+        k += 1
+    return not any(NOT_PLAIN.search(l) for l in lines[j:k + 1])
 
 
 def _adr_texts(decisions):
@@ -385,6 +409,14 @@ def _status_accepted(text):
             and all(v.strip().rstrip(".").strip().lower() == "accepted" for v in values))
 
 
+def _status_shown(text):
+    """True when a `Status:` line of the cited ADR is in live text with no `[` or `$` on it or above it in its
+    paragraph, so the reader sees it: one only in a link title, footnote or math does not count (#530 second
+    re-check). Not the full plain-paragraph rule: real ADR headers (ADR-0104) hold backticks next to the status."""
+    lines = _live_text(text).split("\n")
+    return any(STATUS_LINE.match(l) and not _bracket_above(lines, i) for i, l in enumerate(lines))
+
+
 def _adr_covers(text, row_id, markets):
     """True when the ADR states the row's resulting tag on a `Market tag: <ID>[, <ID> ...] -> <SA[, AE] | none>`
     line outside fences, comments and indented code (at most 3 leading spaces, no tab). Naming the row or a market elsewhere does not cover the change."""
@@ -395,8 +427,8 @@ def _adr_covers(text, row_id, markets):
         ids, tag = m.groups()
         if row_id not in {x.strip() for x in ids.split(",")}:
             continue
-        if _bracket_above(lines, live.count("\n", 0, m.start())):
-            return False  # gap B: the line may be inside a link title, reference or footnote
+        if not _plain_paragraph(lines, live.count("\n", 0, m.start())):
+            return False  # gaps B to E: the line may be inside a link title, footnote, table cell or math
         codes = [] if tag == "none" else [c.strip() for c in tag.split(",")]
         if len(codes) != len(set(codes)):
             return False  # `SA, SA` is not a clear statement
@@ -420,8 +452,8 @@ def tag_change_problems(changes, log_texts, decisions=DECISIONS):
             extra.append(f"a session log with a 'Market tag change' line has a {RAW_HTML_PROBLEM}")
             continue
         lines = live.split("\n")
-        if any(_bracket_above(lines, live.count("\n", 0, m.start())) for m in TAG_CHANGE_LINE.finditer(live)):
-            extra.append(f"a session log has a {BRACKET_PROBLEM}")
+        if any(not _plain_paragraph(lines, live.count("\n", 0, m.start())) for m in TAG_CHANGE_LINE.finditer(live)):
+            extra.append(f"a session log has a {PLAIN_PROBLEM}")
             continue
         for ids, adr in found:
             cited.append(({x.strip() for x in ids.split(",")},
@@ -432,13 +464,13 @@ def tag_change_problems(changes, log_texts, decisions=DECISIONS):
         # be read, is not a clear record (review of #530 at d0c74440, Medium 1)
         return any(i in ids and len(texts) == 1 and "/" not in texts[0][0]  # subfolder ADRs count for uniqueness only
                    and texts[0][1] is not None and _status_accepted(texts[0][1])
-                   and not _ambiguous_hiding(texts[0][1])
+                   and _status_shown(texts[0][1]) and not _ambiguous_hiding(texts[0][1])
                    and not _has_html(_live_text(texts[0][1])) and _adr_covers(texts[0][1], i, b)
                    for ids, texts in cited)
     return extra + [f"plan row {i} market-release tag changed ({','.join(sorted(a)) or 'none'} -> "
             f"{','.join(sorted(b)) or 'none'}) or its row changed under a kept tag, without a 'Market tag change: {i} "
             f"(ADR-nnnn)' line in a new session log citing an Accepted ADR that states 'Market tag: {i} -> "
-            f"{', '.join(sorted(b)) or 'none'}'"
+            f"{', '.join(sorted(b)) or 'none'}' in a paragraph of plain text"
             for i, (a, b) in changes.items() if not covered(i, b)]
 
 

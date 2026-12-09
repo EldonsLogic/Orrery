@@ -833,10 +833,10 @@ def test_html_named_in_inline_code_or_a_fence_does_not_refuse_a_valid_record(tmp
 def test_an_escaped_backtick_does_not_open_a_code_span(tmp_path):
     dec = _dec(tmp_path, "Market tag: CMP-004 -> SA")
     for line in ("\\`<details>\\` x\n", "a \\`<details> b`\n", "\\\\\\`<details>\\` x\n"):
-        assert p.tag_change_problems(_ch(), [line + LOGLINE], dec), line
+        assert p.tag_change_problems(_ch(), [line + "\n" + LOGLINE], dec), line  # own paragraph: tests the scanner
     assert p.tag_change_problems(_ch(), [LOGLINE], _dec(tmp_path / "b", "\\`<div hidden>\\`\nMarket tag: CMP-004 -> SA"))
-    # an unescaped span still passes
-    assert p.tag_change_problems(_ch(), ["`<details>` x\n" + LOGLINE], dec) == []
+    # an unescaped span still passes (in its own paragraph: the record's paragraph must be plain text, #530 recheck 2)
+    assert p.tag_change_problems(_ch(), ["`<details>` x\n\n" + LOGLINE], dec) == []
 
 
 def test_an_adr_in_a_subfolder_counts_for_uniqueness_but_never_satisfies_a_citation(tmp_path):
@@ -898,7 +898,7 @@ def test_a_code_span_wrapped_over_two_lines_is_not_stripped_so_its_html_refuses(
 
 def test_an_unrelated_escaped_backtick_no_longer_refuses_the_whole_line(tmp_path):
     dec = _dec(tmp_path, "Market tag: CMP-004 -> SA")
-    assert p.tag_change_problems(_ch(), ["Type \\` then `<details>` here.\n" + LOGLINE], dec) == []
+    assert p.tag_change_problems(_ch(), ["Type \\` then `<details>` here.\n\n" + LOGLINE], dec) == []
 
 
 @pytest.mark.parametrize("prose", (
@@ -1008,7 +1008,7 @@ def test_legitimate_logs_still_pass(tmp_path):
     dec = _dec(tmp_path, "Market tag: CMP-004 -> SA")
     shown = "```\nMarket tag change: CMP-009 (ADR-0003)\n```\n"  # a column-0 fence that only shows an example
     assert p.tag_change_problems(_ch(), [shown + LOGLINE], dec) == []
-    assert p.tag_change_problems(_ch(), ["Not `<div>` here.\n" + LOGLINE], dec) == []
+    assert p.tag_change_problems(_ch(), ["Not `<div>` here.\n\n" + LOGLINE], dec) == []
     assert p.tag_change_problems(_ch(), ["- list item\n\n" + LOGLINE], dec) == []
     assert _hiding(shown) is False and _hiding("    code\n") is False
 
@@ -1101,8 +1101,10 @@ def test_a_link_on_the_record_line_itself_does_not_count(tmp_path):
 def test_a_link_in_another_paragraph_still_lets_the_record_count(tmp_path):
     dec = _dec(tmp_path, "Market tag: CMP-004 -> SA\n\nSee [ADR-0076](ADR-0076-x.md).")
     for log in ("See [x](https://e.x/a).\n\n" + LOGLINE, "- see [x](u)\n \t\n- " + LOGLINE,
-                LOGLINE + "See [x](https://e.x/a).\n"):  # a link below the record is outside its reach
+                LOGLINE + "\nSee [x](https://e.x/a).\n"):
         assert p.tag_change_problems(_ch(), [log], dec) == []
+    # #530 second re-check: a link below the record in its own paragraph now refuses it (the paragraph must be plain)
+    assert p.tag_change_problems(_ch(), [LOGLINE + "See [x](https://e.x/a).\n"], dec)
     adr = tmp_path / "ADR-0076-x.md"
     adr.write_text(ADR_HEAD + "Status: Accepted\nApproved by: both, see [r](u)\n\nExcluded markets: SA\n\n## Context\n",
                    encoding="utf-8")
@@ -1115,3 +1117,128 @@ def test_no_real_log_or_adr_counted_line_sits_under_a_bracket():
         for i, l in enumerate(lines):
             if re.match(r"(?:[-*] )?(?:Market tag change|Market tag|Excluded markets?):", l):
                 assert not p._bracket_above(lines, i), f"{f.name}:{i + 1}"
+
+
+# ---- #530 second re-check: gap C (footnote container), D (table cells), E (math), hidden Status, plain paragraph ----
+TAG = "Market tag: CMP-004 -> SA"
+GAP_CE = {  # {name: text with R where the counted line goes}; GitHub renders none of these records as text
+    "C footnote second paragraph": "Intro.\n\n[^1]: a\n\n    b\nR\n",
+    "C footnote second paragraph list": "Intro.\n\n[^1]: a\n\n    - b\nR\n",
+    "C footnote second paragraph quote": "Intro.\n\n[^1]: a\n\n    > b\nR\n",
+    "C footnote empty first line": "Intro.\n\n[^1]:\n\n    b\nR\n",
+    "E display math phantom": "Intro.\n\n$$\n\\phantom{\nR\n}\n$$\n",
+}
+
+
+@pytest.mark.parametrize("name", sorted(GAP_CE))
+def test_a_record_in_a_footnote_container_or_math_block_does_not_count(tmp_path, name):
+    shape = GAP_CE[name]
+    dec = _dec(tmp_path, TAG)
+    assert p.tag_change_problems(_ch(), [shape.replace("R", LOGLINE.strip())], dec)
+    assert p.tag_change_problems(_ch(), [LOGLINE], _dec(tmp_path / "b", shape.replace("R", TAG)))
+    adr = tmp_path / "ADR-0076-x.md"
+    adr.write_text(ADR_HEAD + "Status: Accepted\nApproved by: both\n\n" + shape.replace("R", "Excluded markets: SA")
+                   + "\n## Context\n", encoding="utf-8")
+    assert p._adr_accepted(adr, "SA") is False
+
+
+@pytest.mark.parametrize("log", (
+    "| h |\n|---|\nMarket tag change: x | , CMP-004 (ADR-0003)\n",  # D: GitHub shows only "Market tag change: x"
+    "h\n-|\nMarket tag change: x | , CMP-004 (ADR-0003)\n",
+    "Market tag change: x $\\phantom{, CMP-004, (ADR-0003 }$)\n",  # E inline: the IDs sit inside inline math
+    "Market tag change: x, CMP-004 (ADR-0003)\n",  # D: the ID group takes row IDs, commas and spaces only
+))
+def test_a_record_whose_ids_sit_in_a_dropped_table_cell_or_inline_math_does_not_count(tmp_path, log):
+    assert p.tag_change_problems(_ch(), [log], _dec(tmp_path, TAG))
+
+
+def test_every_real_plan_id_fits_the_narrowed_id_group(tmp_path):
+    ids = [r["ID"] for r in p.parse_plan(p.ROOT / "docs" / "PLAN.md")[0]]
+    assert ids and all(re.fullmatch(p.ROW_IDS, i) for i in ids), [i for i in ids if not re.fullmatch(p.ROW_IDS, i)]
+    ch = {"CE-SEC-001": (set(), {"SA"})}
+    dec = _dec(tmp_path, "Market tag: CE-SEC-001, CMP-004 -> SA")
+    assert p.tag_change_problems(ch, ["Market tag change: CE-SEC-001, CMP-004 (ADR-0003)\n"], dec) == []
+
+
+@pytest.mark.parametrize("status", (
+    "Intro.\n\n[x]: /u \"\nStatus: Accepted\n\"\n",  # reference title: GitHub shows the ADR with no status line
+    "Intro.\n\n[^1]: a\n\n    b\nStatus: Accepted\n",  # footnote second paragraph
+    "Intro.\n\n[^1]: note\nStatus: Accepted\n",  # footnote first paragraph
+    "Intro.\n\n$$\n\\phantom{\nStatus: Accepted\n}\n$$\n",  # math
+))
+def test_a_cited_adr_whose_only_status_line_is_hidden_does_not_cover(tmp_path, status):
+    dec = tmp_path / "decisions"
+    dec.mkdir()
+    (dec / "ADR-0003-x.md").write_text(f"# ADR\n\n{status}\n{TAG}\n", encoding="utf-8")
+    assert p.tag_change_problems(_ch(), [LOGLINE], dec)
+    (dec / "ADR-0003-x.md").write_text(f"# ADR\n\nStatus: Accepted\n\n{TAG}\n", encoding="utf-8")
+    assert p.tag_change_problems(_ch(), [LOGLINE], dec) == []
+
+
+PLAIN_BREAKERS = {  # one line in the record's paragraph (above or below it) that is not plain text
+    "bracket below": "See [x](https://e.x/a).",
+    "closing bracket": "a ] b",
+    "dollar": "costs $5",
+    "pipe": "a | b",
+    "backtick": "run `x`",
+    "angle": "a < b",
+    "bang": "Done!",
+    "quote": "> quoted",
+    "tab indent": "\tindented",
+    "four spaces": "    indented",
+}
+
+
+@pytest.mark.parametrize("name", sorted(PLAIN_BREAKERS))
+@pytest.mark.parametrize("above", (True, False))
+def test_the_record_paragraph_must_be_plain_text(tmp_path, name, above):
+    extra = PLAIN_BREAKERS[name]
+    dec = _dec(tmp_path, TAG)
+
+    def para(rec):
+        return f"Intro.\n\n{extra}\n{rec}\n" if above else f"Intro.\n\n{rec}\n{extra}\n"
+    assert p.tag_change_problems(_ch(), [para(LOGLINE.strip())], dec)
+    assert p.tag_change_problems(_ch(), [LOGLINE], _dec(tmp_path / "b", para(TAG)))
+    if not extra.startswith(("\t", "    ")):  # after a blank line an indented line is code, which shows
+        assert p.tag_change_problems(_ch(), [f"Intro.\n\n{extra}\n\n{LOGLINE}"], dec) == []  # another paragraph
+
+
+def test_an_exclusion_line_under_math_excludes_nothing_but_backticks_above_it_still_count(tmp_path):
+    adr = tmp_path / "ADR-0076-x.md"
+    adr.write_text(ADR_HEAD + "Status: Accepted\nApproved by: both\ncosts $5\nExcluded markets: SA\n\n## Context\n",
+                   encoding="utf-8")
+    assert p._adr_accepted(adr, "SA") is False
+    adr.write_text(ADR_HEAD + "Status: Accepted\nApproved by: both (`_adr_accepted`)\nExcluded markets: SA\n\n## Context\n",
+                   encoding="utf-8")
+    assert p._adr_accepted(adr, "SA") is True  # ADR-0104's real header has a backtick: only `[` and `$` refuse here
+
+
+@pytest.mark.parametrize("raw", ("[^1]: a", "x [^note] y", "$$", "a $$ b"))
+def test_footnotes_and_display_math_are_ambiguous_hiding(raw):
+    assert _hiding(raw) is True
+
+
+def test_plain_records_in_lists_and_bold_still_count(tmp_path):
+    dec = _dec(tmp_path, "- " + TAG + "\n- Reason: plain words, *emphasis* and _more_.")
+    for log in ("- first\n- " + LOGLINE, "Notes, plain.\n" + LOGLINE + "More plain words.\n", "## Heading\n\n" + LOGLINE):
+        assert p.tag_change_problems(_ch(), [log], dec) == [], log
+
+
+def test_no_real_log_or_adr_record_line_sits_in_a_paragraph_that_is_not_plain():
+    for f in sorted(list(p.DECISIONS.glob("ADR-*.md")) + list((p.ROOT / "docs" / "log").glob("*.md"))):
+        lines = p._live_text(f.read_text(encoding="utf-8")).split("\n")
+        for i, l in enumerate(lines):
+            if re.match(r"(?:[-*] )?(?:Market tag change|Market tag):", l):  # none today: vacuous until one lands
+                assert p._plain_paragraph(lines, i), f"{f.name}:{i + 1}"
+            if f.parent == p.DECISIONS and p.STATUS_LINE.match(l):
+                assert not p._bracket_above(lines, i), f"{f.name}:{i + 1}"
+
+
+def test_the_real_adr_0104_header_can_still_cover_a_tag_change(tmp_path):
+    """ADR-0104's real header holds backticks in the status paragraph; a cited ADR with that header still covers.
+    Header only: its real body has `<codes>` after links, which _has_html refuses (as it did before this change)."""
+    src = next(p.DECISIONS.glob("ADR-0104-*.md")).read_text(encoding="utf-8").split("## ")[0]
+    dec = tmp_path / "decisions"
+    dec.mkdir()
+    (dec / "ADR-0003-x.md").write_text(src + TAG + "\n\n## Context\n", encoding="utf-8")
+    assert p.tag_change_problems(_ch(), [LOGLINE], dec) == []

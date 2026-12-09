@@ -1,6 +1,6 @@
 {
   "artifact": {
-    "artifactId": "art_e211deb74693523b532a6c27fc033ddb",
+    "artifactId": "art_d170d17bce16b025105a2ec4511042e0",
     "artifactSchema": "0.1.0",
     "blueprint": {
       "base": null,
@@ -87,7 +87,7 @@
     },
     "integrity": {
       "algorithm": "sha256-canonical-json-v1",
-      "contentHash": "sha256:e211deb74693523b532a6c27fc033ddba4624ca559fd10acdbd3855caa45441c",
+      "contentHash": "sha256:d170d17bce16b025105a2ec4511042e0de380426891e7248913e31db5588d76a",
       "signature": null
     },
     "inverse": null,
@@ -894,8 +894,8 @@
       "counts": {
         "access": 12,
         "branding": 1,
-        "compliance": 11,
-        "config": 40,
+        "compliance": 13,
+        "config": 38,
         "cosmetic": 2,
         "data_shape": 24,
         "destructive": 0

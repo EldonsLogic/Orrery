@@ -727,7 +727,7 @@
     },
     "flows": {
       "entity": "For: {entity}",
-      "diagram": "Diagram of the steps of {name}",
+      "diagram": "Visual diagram of the steps of {name}. The same steps are in the list that follows.",
       "list": "Steps of {name}",
       "line": "{action}: {from} to {to}",
       "by": "Done by: {who}",

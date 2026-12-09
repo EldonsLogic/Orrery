@@ -52,5 +52,10 @@ class Odo009MalformedResponse(OdooRefusal):
     code = "ODO-009"
 
 
+class Odo010UnsupportedVersion(OdooRefusal):
+    """The server reports a version without a tested fixture, or none at all (Q-113). Fail closed."""
+    code = "ODO-010"
+
+
 class ModelUnavailable(Exception):
     """Raised by a transport when a model is not installed or not visible; reported, not fatal."""

@@ -25,7 +25,7 @@ def _valid_name_group(group) -> bool:
 
 
 def check_report(report, source_rows, *, allow_name_groups: bool = False, bounded_fn=None, canonical_fn=None, fail_fn=None):
-    """Consume DSC-019 v1 without adopting suggestions or dropping quarantine.
+    """Consume DSC-019 v2 without adopting suggestions or dropping quarantine.
 
     Matching row multisets detect a report reused for different data, including
     missing quarantined rows. When allow_name_groups is True, unblocked PRE-801/
@@ -35,12 +35,12 @@ def check_report(report, source_rows, *, allow_name_groups: bool = False, bounde
     try:
         if isinstance(report, str):
             report = json_loads_decimal(report)
-        required = {"version", "summary", "counts", "findings", "accepted", "quarantine", "owner_review", "name_groups"}
+        required = {"version", "summary", "counts", "findings", "accepted", "quarantine", "owner_review", "held", "name_groups"}
         if (not isinstance(report, dict) or set(report) != required
-                or type(report["version"]) is not int or report["version"] != 1):
+                or type(report["version"]) is not int or report["version"] != 2):
             fail_fn("IMP-REPORT")
         bounded_fn(report)
-        for key in ("findings", "accepted", "quarantine", "owner_review"):
+        for key in ("findings", "accepted", "quarantine", "owner_review", "held"):
             if not isinstance(report[key], list):
                 fail_fn("IMP-REPORT")
         if (not isinstance(report["name_groups"], dict) or set(report["name_groups"]) != {"party", "item"}
@@ -71,11 +71,23 @@ def check_report(report, source_rows, *, allow_name_groups: bool = False, bounde
                 raise ImportFailure("IMP-REPORT", report_counts=counts_summary)
             if report["findings"] and not any(report["name_groups"].values()):
                 raise ImportFailure("IMP-REPORT", report_counts=counts_summary)
-        expected = {"rows": len(source_rows), "accepted": len(source_rows), "quarantined": 0,
-                    "owner_review": len(report["owner_review"]), "findings": len(report["findings"])}
+        # Every held row is one an owner-review pointer names, and the reverse (#464 re-check Low 4).
+        if not all(isinstance(h, dict) and isinstance(h.get("pointer"), dict) for h in report["held"]):
+            fail_fn("IMP-REPORT")
+        if (Counter(canonical_fn(h["pointer"]) for h in report["held"])
+                != Counter(canonical_fn(ptr) for ptr in report["owner_review"])):
+            fail_fn("IMP-REPORT")
+        expected = {"rows": len(source_rows), "accepted": len(source_rows) - len(report["held"]), "quarantined": 0,
+                    "owner_review": len(report["owner_review"]), "held": len(report["held"]),
+                    "findings": len(report["findings"])}
+        # DSC-020 (Q-130): rows with only needs_owner findings sit in `held`, not `accepted`, until the owner confirms.
+        # Held rows are still source rows, so accepted plus held must match the submitted rows exactly.
+        if not all(isinstance(h, dict) and isinstance(h.get("row"), dict) for h in report["held"]):
+            fail_fn("IMP-REPORT")
         if (report["summary"] != expected or any(type(v) is not int for v in report["summary"].values())
                 or report["counts"] != dict(Counter(f["code"] for f in report["findings"]))
-                or Counter(canonical_fn(r) for r in report["accepted"]) != Counter(canonical_fn(r) for r in source_rows)):
+                or Counter(canonical_fn(r) for r in report["accepted"] + [h["row"] for h in report["held"]])
+                != Counter(canonical_fn(r) for r in source_rows)):
             fail_fn("IMP-REPORT")
         return report
     except (TypeError, ValueError, KeyError, RecursionError):
@@ -103,7 +115,7 @@ def verify_upstream(datasets, meta, *, bounded_fn, canonical_fn, fail_fn):
                 if len(raw) > MAX_PREVALIDATION_ROWS:
                     fail_fn("IMP-LIMIT")
                 config = {"required": {"*": []}, "fields": {"date": "posting_date", **mappings.get(entity, {})},
-                          "max_rows": MAX_PREVALIDATION_ROWS}
+                          "max_rows": MAX_PREVALIDATION_ROWS, "base_currency": meta["currency"]}
                 # Upper-bound pairwise edit-distance work before the upstream API
                 # allocates groups/findings. Raw name lengths are conservative.
                 work = 0

@@ -16,6 +16,7 @@ This repository is proprietary. This file summarizes what we use or plan to use 
 
 ## Provenance
 - The change engine is a prototype written by the partner. It was adapted into `apps/engine/change_engine/` (see its `PROVENANCE.md`; source repository `sayegh9/EXRP`, commit `f0ce226dd8d050fbc947caf50657e651e01792b8`). Licence and IP assignment are to be confirmed in the founders' agreement (LEG-001). It has no LICENSE file yet (LEG-002).
+- Unicode `confusables.txt` (UTS #39, version 18.0.0), vendored in `services/discovery/connectors/confusables/` under the Unicode License V3 (text in `LICENSE-UNICODE.txt` beside it; provenance in `PROVENANCE.md`). Copyright © Unicode, Inc. Used only to detect look-alike names (DSC-020); recorded in [docs/legal/licence-register.md](docs/legal/licence-register.md).
 - Fonts and icons used in `docs/brand` and `web/app`: licences recorded in [docs/legal/licence-register.md](docs/legal/licence-register.md) (fonts: SIL OFL 1.1 and Bitstream Vera, BRD-011; icons: Lucide ISC and MIT, BRD-012). The two subset WOFF2 files and their OFL texts are bundled at `web/app/public/fonts/` (WEB-028; provenance in `docs/brand/font-provenance.md`). Still open: Arabic shaping is unverified in a browser, the glyph gaps (U+063B to U+063F, Readex Pro U+06F0 to U+06F9, no riyal sign) are accepted but not closed, and the subset build script is not in the repo.
 
 ## Reference material (ideas only, nothing copied)

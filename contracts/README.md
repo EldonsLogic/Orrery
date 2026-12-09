@@ -7,7 +7,7 @@ The contracts are the source of truth for how the five parts of the platform tal
 
 | # | Contract | File | Version |
 |---|---|---|---|
-| 1 | Blueprint schema (modules: [blueprint-modules.md](blueprint-modules.md), ADR-0079 Proposed) | [blueprint.schema.json](blueprint.schema.json) | 0.9.0 |
+| 1 | Blueprint schema (modules: [blueprint-modules.md](blueprint-modules.md), ADR-0079 Proposed) | [blueprint.schema.json](blueprint.schema.json) | 0.10.0 |
 | 2 | Component manifest | [component.manifest.schema.json](component.manifest.schema.json) | 0.2.0 |
 | 3 | Tool API | [tool-api.md](tool-api.md) | 0.3.3 |
 | - | Tool API domain error catalog | [tool-api-error-catalog.json](tool-api-error-catalog.json), [schema](tool-api-error-catalog.schema.json) | 0.1.0 |
@@ -25,7 +25,7 @@ The contracts are the source of truth for how the five parts of the platform tal
 | - | Payments connector (draft, ADR-0077 Proposed; examples `examples/payments-*.json`, negative examples `examples/invalid/payments-*.json`, tests `tests/test_payments_contract.py`) | [connector-payments.md](connector-payments.md), [schema](connector-payments.schema.json) | 0.1.0 |
 | - | Shipping connector (draft, ADR-0090 Proposed; fixtures `../connectors/shipping/fixtures/`, tests `tests/test_shipping_contracts.py`) | [shipping-connector.md](shipping-connector.md), [schema](shipping-connector.schema.json) | 0.2.0 |
 | - | Email sending connector (draft, ADR-0081 Proposed; examples `examples/connector-email-*.json`, negative examples `examples/invalid/connector-email-*.json`, tests `tests/test_email_contracts.py`) | [connector-email.md](connector-email.md), [schema](connector-email.schema.json) | 0.1.0 |
-| - | Business operations: narrow business transactions, idempotency, unknown outcomes (draft, ADR-0089 Proposed; vectors `business-operations-conformance.json`, examples `examples/business-operations-*.json`) | [business-operations.md](business-operations.md), [schema](business-operations.schema.json) | 0.1.0 |
+| - | Business operations: narrow business transactions, idempotency, unknown outcomes (draft 0.2.0, ADR-0089 and ADR-0100 Proposed; vectors `business-operations-conformance.json`, examples `examples/business-operations-*.json`) | [business-operations.md](business-operations.md), [schema](business-operations.schema.json) | 0.2.0 |
 
 Examples: [examples/blueprint-trading-minimal.json](examples/blueprint-trading-minimal.json), [examples/blueprint-modules-minimal.json](examples/blueprint-modules-minimal.json) (engine-core modules), [examples/engine-mapping-golden-path.json](examples/engine-mapping-golden-path.json) and [examples/engine-mapping-purchasing.json](examples/engine-mapping-purchasing.json) (fictional data; must always validate against their schemas).
 Compiled-artifact samples: [examples/compiled-artifact-add-field.json](examples/compiled-artifact-add-field.json), [examples/compiled-artifact-add-workflow-state.json](examples/compiled-artifact-add-workflow-state.json), [examples/compiled-artifact-remove-field.json](examples/compiled-artifact-remove-field.json) (fictional; built from the example Blueprint with bpdiff hashes).

@@ -17,14 +17,15 @@ from .models import DataItem
 _CONNECTORS = Path(__file__).resolve().parents[2] / "discovery" / "connectors"
 
 
-def _load(name: str):
+def _load(name: str, **deps):
     spec = importlib.util.spec_from_file_location(f"_seshna_rt_{name}", _CONNECTORS / f"{name}.py")  # engine-import-check: repo-owned-loader repo-owned connector module under _CONNECTORS
     mod = importlib.util.module_from_spec(spec)
+    vars(mod).update(deps)  # by-path modules have no package; their sibling imports are handed in here (QA-032)
     spec.loader.exec_module(mod)
     return mod
 
 
-_san, _det = _load("sanitise"), _load("detect")
+_san, _det = _load("sanitise", confusables=_load("confusables")), _load("detect")
 TRUNC_MARK = " [truncated]"
 _FLAG_NAMES = {"bidi": "bidi_control", "zero_width": "zero_width", "unicode_tag": "unicode_tag",
                "invisible": "invisible_char", "control": "control_char"}

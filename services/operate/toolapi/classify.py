@@ -1,8 +1,10 @@
 """Classification rules shared by the generator and the checker. Pure; data comes from policy.py.
 
-Every rule here fails closed: an unknown entity is refused, a name token only adds restriction, a registry only raises.
-`default_entity_class` is the reviewed built-in table; `Policy` merges the L0 registry and manifest-declared classes
-(ADR-0037), each of which may only raise it.
+Every rule here fails closed: an unknown entity is refused, a name token only adds restriction, a registry only raises
+classes and effects. `default_entity_class` is the reviewed built-in table; `Policy` merges the L0 registry and
+manifest-declared classes (ADR-0037), each of which may only raise it. The one registry input that can lower a risk is
+`draft_discard_evidence` (OPR-028): reviewed evidence that a draft discard posts nothing keeps that one transition kind
+at P.DRAFT_DISCARD_EVIDENCE_RISK instead of the R3 floor; it is validated strictly and a malformed entry refuses the set.
 """
 from __future__ import annotations
 
@@ -163,19 +165,25 @@ def _names(names) -> tuple[bool, bool]:
     return named, action
 
 
-def transition_risk(cls: str, kind: str, ledger: bool, tid: str = "", to_id: str = "") -> str:
+def transition_risk(cls: str, kind: str, ledger: bool, tid: str = "", to_id: str = "",
+                    discard_evidence: bool = False) -> str:
     """Risk of one workflow transition: the class table, floored to R3 when it can post (Q-107).
 
     `ledger` is the effective ledger effect (class stock or ledger, or declared by the registry). One name test serves
     every kind: a posting or reversal word in the id or the target state (by stem, phrases and Arabic included), or a
-    reversal kind, floors the move too. A draft discard (cancel_draft) keeps its class risk only when its names carry
-    no posting or reversal action (the document's own noun is allowed); otherwise it is rated as a reversal (a refund,
-    a write-off or a payment out of draft is not a discard). Shared by generator and checker.
+    reversal kind, floors the move too. A draft discard (cancel_draft) whose names carry a posting or reversal action is
+    rated as a reversal (a refund, a write-off or a payment out of draft is not a discard). A pure draft discard (the
+    document's own noun is allowed) is floored to R3 when it can post, unless `discard_evidence` is true: the L0
+    registry states, with a reviewed basis, that discarding this entity's draft posts nothing (OPR-028); then it is
+    P.DRAFT_DISCARD_EVIDENCE_RISK. Evidence defaults to false (fail closed). Shared by generator and checker.
     """
     named, action = _names((tid, to_id))
     if kind == "cancel_draft":
         if not action:
-            return P.RISK[cls][kind]
+            if discard_evidence:
+                return P.DRAFT_DISCARD_EVIDENCE_RISK
+            risk = P.RISK[cls][kind]
+            return P.RISK_FLOOR if ledger and _RANK[risk] < _RANK[P.RISK_FLOOR] else risk
         kind = "reversal"
     risk = P.RISK[cls][kind]
     if (ledger or named or kind == "reversal") and _RANK[risk] < _RANK[P.RISK_FLOOR]:
@@ -185,12 +193,14 @@ def transition_risk(cls: str, kind: str, ledger: bool, tid: str = "", to_id: str
 
 # ---- policy with an optional L0 registry -----------------------------------------------------------------------------
 class Policy:
-    """Built-in classes and effects merged with an optional L0 registry, which may only raise them."""
+    """Built-in classes and effects merged with an optional L0 registry, which may only raise them, plus the registry's
+    draft-discard evidence (OPR-028)."""
 
     def __init__(self, registry, manifests=None):
         self.errors: list[Issue] = []
         self.reg_classes: dict[str, str] = {}
         self.reg_effects: dict[str, dict] = {}
+        self.discard_evidence_ids: set[str] = set()
         self.meta = None
         self.man_decl: dict[str, str] = {}  # entity id -> declared riskClass (the highest across manifests)
         self.man_reviewed: set[str] = set()  # entity ids declared by a manifest at a reviewed certification level
@@ -200,8 +210,9 @@ class Policy:
 
     def _load_registry(self, registry):
         reg = registry if registry is not None else {}
-        if not isinstance(reg, dict) or set(reg) - {"source", "entity_classes", "entity_effects"}:
-            self._err("TAPI-REGISTRY-001", "/registry", "registry must be a mapping with only source, entity_classes and entity_effects")
+        if not isinstance(reg, dict) or set(reg) - {"source", "entity_classes", "entity_effects", "draft_discard_evidence"}:
+            self._err("TAPI-REGISTRY-001", "/registry", "registry must be a mapping with only source, entity_classes, "
+                      "entity_effects and draft_discard_evidence")
             return
         if not reg:
             return
@@ -229,7 +240,28 @@ class Policy:
                 self._err("TAPI-REGISTRY-002", f"/registry/entity_effects/{k}", f"registry may not remove a built-in effect of {k!r}")
                 continue
             self.reg_effects[k] = dict(v)
+        self._load_discard_evidence(reg.get("draft_discard_evidence"))
         self.meta = {"source": src, "sha256": "sha256:" + hashlib.sha256(canonical(reg).encode("utf-8")).hexdigest()}
+
+    def _load_discard_evidence(self, ev):
+        """{entity_id: {"posts_nothing": true, "basis": "<reviewed reference>"}}. Anything else refuses the set."""
+        if ev is None:
+            return
+        if not isinstance(ev, dict):
+            self._err("TAPI-REGISTRY-001", "/registry/draft_discard_evidence", "draft_discard_evidence must be a mapping")
+            return
+        for k, v in sorted(ev.items(), key=lambda kv: str(kv[0])):
+            ptr = f"/registry/draft_discard_evidence/{k}"
+            if (not isinstance(k, str) or not k or not isinstance(v, dict) or set(v) != P.DRAFT_DISCARD_EVIDENCE_KEYS
+                    or v.get("posts_nothing") is not True or not isinstance(v.get("basis"), str)
+                    or not _SOURCE.match(v["basis"])):
+                self._err("TAPI-REGISTRY-001", ptr, "evidence needs exactly posts_nothing true and a reviewed basis reference")
+                continue
+            self.discard_evidence_ids.add(k)
+
+    def discard_evidence(self, eid: str) -> bool:
+        """The registry states, with a reviewed basis, that discarding a draft of `eid` posts nothing (OPR-028)."""
+        return eid in self.discard_evidence_ids
 
     def _err(self, code, ptr, fact):
         self.errors.append(Issue(code, ptr, fact))

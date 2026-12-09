@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:platform:contract:business-operations:0.2.0",
-  "version": "0.2.0",
+  "$id": "urn:platform:contract:business-operations:0.3.0",
+  "version": "0.3.0",
   "title": "Business operations: narrow business transactions on the tenant's engine",
   "description": "Request and response shapes for contracts/business-operations.md (DSC-027, ADR-0089; 0.2.0: DSC-031, ADR-0100). Separate from the engine adapter, which changes configuration only (ADR-0076 item 6). A document is either a request or a response.",
   "oneOf": [{"$ref": "#/$defs/request"}, {"$ref": "#/$defs/response"}],
@@ -264,10 +264,11 @@
     },
     "input_record_payment": {
       "type": "object",
-      "required": ["idempotencyKey", "providerRef", "providerPaymentId", "partyRef", "amount", "currency", "receivedAt"],
+      "required": ["idempotencyKey", "approvalId", "providerRef", "providerPaymentId", "partyRef", "amount", "currency", "receivedAt"],
       "additionalProperties": false,
       "properties": {
         "idempotencyKey": {"$ref": "#/$defs/idempotencyKey"},
+        "approvalId": {"$ref": "#/$defs/ref"},
         "providerRef": {"$ref": "#/$defs/ref"},
         "providerPaymentId": {"$ref": "#/$defs/externalId"},
         "partyRef": {"$ref": "#/$defs/ref"},

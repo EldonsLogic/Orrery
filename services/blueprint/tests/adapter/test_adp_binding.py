@@ -241,7 +241,9 @@ def _pre_binding_refused(h, op: str):
 @pytest.mark.parametrize("op", OPS)
 def test_adp_c_075_pre_binding_artifact_on_production(h, op):
     """Shared suite: runs against any harness. requires_binding() (15.1) says whether the adapter makes ADP-C-075 a
-    MUST; when it does not (the default fake, the engine adapter until ERP-046), the pre-binding artifact still plans."""
+    MUST; when it does not (the default fake, the engine adapter until ERP-046 and its whole-suite test build with the
+    refusal off after it), the pre-binding artifact still plans. A refusing build runs only `-k adp_c_075`: the rest of
+    the suite applies 0.1.0 samples to production sites (contract ADP-C-075)."""
     if h.requires_binding():
         _pre_binding_refused(h, op)
         return

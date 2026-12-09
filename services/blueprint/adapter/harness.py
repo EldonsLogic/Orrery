@@ -82,7 +82,10 @@ class AdapterHarness(abc.ABC):
     def requires_binding(self) -> bool:
         """Whether the adapter refuses a pre-binding artifact (schema 0.1.0 or 0.2.0) on a production site (contract
         4.4, ADP-C-075). Defaults to False, so a harness that predates 0.3.0 keeps passing unchanged; an adapter that
-        makes ADP-C-075 a MUST (the engine adapter from ERP-046) returns True from its own harness."""
+        makes ADP-C-075 a MUST (the engine adapter from ERP-046) returns True for its refusing build. The whole suite
+        cannot pass with True (its setup applies 0.1.0 samples to production sites), so that build runs only the
+        ADP-C-075 cases (-k adp_c_075) and a test build with the refusal off (False) runs the whole suite (contract
+        ADP-C-075, 15.1)."""
         return False
 
 

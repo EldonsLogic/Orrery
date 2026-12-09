@@ -408,7 +408,7 @@ def test_q107_registry_ledger_effect_floors_plain_transition(bp):
     reg = {"source": L0, "entity_effects": {"sales_order": {"ledger": True}}}
     res = generate_tool_api(bp, reg)
     tr = trans(res, "sales_order.transition")
-    assert all(t["risk_class"] in ("R3", "R4") for t in tr.values() if t["kind"] != "cancel_draft")
+    assert all(t["risk_class"] in ("R3", "R4") for t in tr.values())  # OPR-028: draft discard included
     d = res.definition_set()
     assert check_tool_api(d, reg) == []
     t = next(t for t in d["tools"] if t["name"] == "sales_order.transition")  # relabel one move as a cheap advance

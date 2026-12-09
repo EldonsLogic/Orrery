@@ -99,6 +99,29 @@ def test_checker_refuses_a_stored_r3_discard_built_with_evidence_relabelled(bp):
     assert "TAPI-RISK-003" in {i.code for i in check_tool_api(d, reg)}
 
 
+def test_plain_entity_with_registry_ledger_flag_end_to_end(bp):
+    """The partner-decision case through generator and checker: plain sales_order, registry ledger flag true."""
+    reg = {"source": L0, "entity_effects": {"sales_order": {"ledger": True}}}
+    d = generate_tool_api(bp, reg).definition_set()
+    x = discard(d, "sales_order.transition", "cancel_draft")
+    assert x["kind"] == "cancel_draft" and x["risk_class"] == "R3"
+    assert check_tool_api(d, reg) == []
+    x["risk_class"] = "R1"
+    d["contentHash"] = hash_tools(d["tools"])
+    assert "TAPI-RISK-003" in {i.code for i in check_tool_api(d, reg)}
+
+    reg_ev = dict(reg, draft_discard_evidence={"sales_order": dict(EVIDENCE)})
+    d = generate_tool_api(bp, reg_ev).definition_set()
+    assert discard(d, "sales_order.transition", "cancel_draft")["risk_class"] == "R1"
+    assert check_tool_api(d, reg_ev) == []
+
+
+def test_plain_entity_without_ledger_effect_keeps_r1_end_to_end(bp):
+    d = generate_tool_api(bp).definition_set()
+    assert discard(d, "sales_order.transition", "cancel_draft")["risk_class"] == "R1"
+    assert check_tool_api(d) == []
+
+
 # ---- the evidence field fails closed -------------------------------------------------------------------------------
 @pytest.mark.parametrize("evidence", [
     True, [], "yes",

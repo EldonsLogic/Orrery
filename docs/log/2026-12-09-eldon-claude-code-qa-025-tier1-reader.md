@@ -10,13 +10,13 @@ Built the QA-025 reader: `scripts/read_tier1.py` reads `tier1` and `tier1_sha` f
 
 ## Files touched
 - scripts/read_tier1.py: the reader (read-only `gh api` GETs; fails closed to `tier1=no`)
-- scripts/tests/test_read_tier1.py: 40 tests, written first (every gap reads `tier1=no`)
+- scripts/tests/test_read_tier1.py: 45 tests, written first (every gap reads `tier1=no`)
 - .github/workflows/screen-pr-review.yml: `if: always()` step that writes one `QA-025 result` notice annotation (`tier1`, `tier1_sha`, PR number, base ref), values whitelisted in shell; no new permission, action or secret
 - docs/log/2026-12-09-eldon-claude-code-qa-025-tier1-reader.md: this log
 
 ## Decisions
 - Result channel is a check-run annotation: job outputs and the step summary are not served by the REST API (checked on run 48401790735: check-run output summary null, no annotations). Rejected: upload-artifact (adds an action pin), log grep (finding text is in the log).
-- The reader voids the result when the PR base is not the default branch or the annotation's base or PR number differ: a stacked or retargeted PR ran workflow and script code that is not on main, and the run object's `pull_requests` shows current PR data, not the data at trigger time.
+- The reader voids the result when the PR base is not the default branch. The run is bound to the PR only by data GitHub records, never by the annotation's text: on a non-main base the workflow file is PR-controlled and can print any `pr=`/`base=`. So the run's head branch and repo must equal the PR's, no other PR (any state) may share the head branch, and the run must be newer than the PR's last base-change event (`base_ref_changed`, seen live on #597; any event naming "base" counts). Cost: a PR retargeted to main reads `no` until its next push. The annotation's `pr=` and `base=` stay as a secondary check. The run object's `pull_requests` shows current PR data, not trigger-time data, so it is not used.
 - The newest first-pass run on the head decides, never the newest green one.
 
 ## Tokens or cost

@@ -17,11 +17,16 @@ OTHER = "b" * 40
 def world():
     """A PR whose first pass ran on its head and reported ok: the only case that reads ok."""
     return {
-        "pr": {"number": 7, "head": {"sha": HEAD}, "base": {"ref": "main"}, "changed_files": 2},
+        "pr": {"number": 7, "head": {"sha": HEAD, "ref": "web-031-crm", "repo": {"full_name": REPO, "owner": {"login": "o"}}},
+               "base": {"ref": "main"}, "changed_files": 2},
+        "siblings": [{"number": 7}],
+        "events": [{"event": "labeled", "created_at": "2026-12-09T11:00:00Z"},
+                   {"event": "base_ref_changed", "created_at": "2026-12-09T09:00:00Z"}],
         "repo": {"default_branch": "main"},
         "files": [{"filename": "web/app/src/components/crm/A.tsx"}, {"filename": "web/app/messages/en.json"}],
         "runs": {"total_count": 1, "workflow_runs": [{
-            "id": 11, "path": r.WORKFLOW, "event": "pull_request", "head_sha": HEAD,
+            "id": 11, "path": r.WORKFLOW, "event": "pull_request", "head_sha": HEAD, "head_branch": "web-031-crm",
+            "head_repository": {"full_name": REPO},
             "created_at": "2026-12-09T10:00:00Z", "status": "completed", "conclusion": "success"}]},
         "jobs": {"total_count": 1, "jobs": [{"id": 21, "name": r.JOB, "head_sha": HEAD, "status": "completed",
                                               "conclusion": "success"}]},
@@ -48,6 +53,11 @@ def api_for(w):
             return w["repo"]
         if base == f"repos/{REPO}/pulls/7/files":
             return w["files"][(page - 1) * 100:page * 100]
+        if base == f"repos/{REPO}/pulls":
+            assert "state=all" in path and "head=o:web-031-crm" in path
+            return w["siblings"][(page - 1) * 100:page * 100]
+        if base == f"repos/{REPO}/issues/7/events":
+            return w["events"][(page - 1) * 100:page * 100]
         if base == f"repos/{REPO}/actions/workflows/screen-pr-review.yml/runs":
             assert f"head_sha={HEAD}" in path and "event=pull_request" in path
             return w["runs"]
@@ -110,6 +120,29 @@ def test_result_from_other_base_voids_result():
     """A PR retargeted to main after its run keeps a verdict made against another base."""
     w = world()
     w["annotations"][0]["message"] = f"tier1=ok tier1_sha={HEAD} pr=7 base=web-055-stack"
+    assert read(w)[0] == "no"
+
+
+@pytest.mark.parametrize("event", ["base_ref_changed", "automatic_base_change_succeeded"])
+def test_base_changed_after_run_voids_result(event):
+    """Retarget to main after a run made on another base: the forged or stale result is void."""
+    w = world()
+    w["events"].append({"event": event, "created_at": "2026-12-09T10:30:00Z"})
+    tier1, _, reasons = read(w)
+    assert tier1 == "no" and any("base changed" in x for x in reasons)
+
+
+def test_sibling_pr_on_same_head_voids_result():
+    """Another PR on the same head ref (any state) could have made the newest run: void."""
+    w = world()
+    w["siblings"].append({"number": 9})
+    assert read(w)[0] == "no"
+
+
+@pytest.mark.parametrize("field,value", [("head_branch", "other"), ("head_repository", {"full_name": "fork/r"})])
+def test_run_for_other_head_ref_voids_result(field, value):
+    w = world()
+    w["runs"]["workflow_runs"][0][field] = value
     assert read(w)[0] == "no"
 
 

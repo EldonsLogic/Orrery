@@ -11,9 +11,13 @@ Prints `tier1=ok|no`, `tier1_sha=<sha|unknown>` and the reasons, then exits 0 on
   3. The NEWEST run of .github/workflows/screen-pr-review.yml (event pull_request) on the PR head
      is completed with conclusion success, and has exactly one successful `screen-pr-first-pass` job
      on that head. The newest run decides, never the newest green one.
+     That run is bound to this PR by data GitHub records, never by text the workflow writes (on a
+     non-default base the workflow file is PR-controlled and can print anything): the run's head
+     branch and repo equal the PR's, no other PR (any state) has that head branch, and the run was
+     created after the PR's last base change (a PR retargeted to main reads no until a new push).
   4. That job has exactly one notice annotation titled `QA-025 result` reading
      `tier1=ok tier1_sha=<head> pr=<this PR> base=<default branch>` (written by the workflow from the
-     review step's outputs and the pull_request event).
+     review step's outputs and the pull_request event; a secondary check only).
   5. The PR head did not move while this ran.
 A green check alone never makes a PR Tier 1. This reader is read-only (gh api GETs only); it does
 not decide a tier by itself for PRs outside the screen allow-list, which stay Tier 2 regardless.
@@ -107,6 +111,17 @@ def read(api, repo, number):
     if run is None:
         reasons.append("no first-pass run on the PR head")
         return "no", head, reasons
+    ref, head_repo = pr["head"]["ref"], pr["head"]["repo"]
+    if run.get("head_branch") != ref or (run.get("head_repository") or {}).get("full_name") != head_repo["full_name"]:
+        reasons.append("newest first-pass run is not for this PR's head branch")
+    siblings = pages(api, f"repos/{repo}/pulls?state=all&head={head_repo['owner']['login']}:{ref}")
+    if [p.get("number") for p in siblings] != [number]:
+        reasons.append("another PR shares this head branch; result void")
+    # Any base-change event (manual retarget or automatic after a branch delete) counts.
+    changes = [e["created_at"] for e in pages(api, f"repos/{repo}/issues/{number}/events")
+               if "base" in str(e.get("event"))]
+    if changes and not run["created_at"] > max(changes):
+        reasons.append("PR base changed after the newest first-pass run; push again to rerun")
     if run.get("status") != "completed" or run.get("conclusion") != "success":
         reasons.append(f"newest first-pass run {run['id']} is {clean(run.get('status'))}/"
                        f"{clean(run.get('conclusion'))}, not completed/success")

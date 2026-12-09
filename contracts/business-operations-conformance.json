@@ -27,7 +27,8 @@
     "payroll_owner": {"service": "payroll_service", "onBehalfOf": {"kind": "user", "id": "usr_fixture_owner", "roleIds": ["owner"]}},
     "payroll_foreign_role": {"service": "payroll_service", "onBehalfOf": {"kind": "user", "id": "usr_fixture_foreign", "roleIds": ["retail_accountant"]}},
     "payroll_agent": {"service": "payroll_service", "onBehalfOf": {"kind": "agent", "id": "agt_fixture_payroll"}},
-    "payroll_support": {"service": "payroll_service", "onBehalfOf": {"kind": "support", "id": "sup_fixture_1", "supportGrantId": "grant-fixture-1"}}
+    "payroll_support": {"service": "payroll_service", "onBehalfOf": {"kind": "support", "id": "sup_fixture_1", "supportGrantId": "grant-fixture-1"}},
+    "control_plane": {"service": "control_plane", "onBehalfOf": {"kind": "system", "id": "control_plane-fixture"}}
   },
   "permissions": {
     "read_employee_records": {"services": ["payroll_service"], "onBehalfOf": ["user", "system"]},
@@ -131,6 +132,8 @@
     ]
   },
   "otherTenants": {
+    "t_demo_reads_text": {"employeeReadsServed": "true"},
+    "t_demo_reads_one": {"employeeReadsServed": 1},
     "t_demo_noreads": {"employees": [{"employeeRef": "EMP-001", "joiningDate": "2025-03-01", "costCentreRef": "CC-RETAIL", "salaryStructureRef": "SSTR-GRADE-7", "baseSalary": "5000.00", "salarySlips": [{"slipRef": "SLIP-2026-10-007", "netPay": "4800.00"}], "bankAccountNumber": "FAKE-ACCT-0007", "nationalIdNumber": "FAKE-ID-0007", "dateOfBirth": "1997-05-14"}]},
     "t_demo_retail": {"employeeReadsServed": true, "employees": [{"employeeRef": "EMP-001", "joiningDate": "2025-03-01", "costCentreRef": "CC-RETAIL", "salaryStructureRef": "SSTR-GRADE-7", "baseSalary": "5000.00", "salarySlips": [{"slipRef": "SLIP-2026-10-007", "netPay": "4800.00"}], "bankAccountNumber": "FAKE-ACCT-0007", "nationalIdNumber": "FAKE-ID-0007", "dateOfBirth": "1997-05-14"}, {"employeeRef": "EMP-R01", "joiningDate": "2024-04-01", "salaryStructureRef": "SSTR-GRADE-8", "baseSalary": "5200.00", "salarySlips": [{"slipRef": "SLIP-2026-10-008", "netPay": "4950.00"}], "bankAccountNumber": "FAKE-ACCT-0008", "nationalIdNumber": "FAKE-ID-0008", "dateOfBirth": "1998-05-14"}], "paymentApprovalThreshold": {"amountMinor": 5000000, "currency": "SAR"}, "stock":[{"itemRef": "ITEM-A", "locationRef": "LOC-1", "available": "10"}], "bankAccounts": [{"bankAccountRef": "BANK-1", "currency": "SAR"}], "approvals": [{"approvalId": "APR-PMT-0983", "subjectRef": {"providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0983"}, "digest": "sha256:ea203ebaac1c4d37cbd15a255de0e7cbcd4e15f8f834377fb1ad8177eff5f2f4", "status": "approved", "expiresAt": "2026-12-04T12:00:00Z", "initiator": {"kind": "system", "id": "payments_reconciliation"}, "approver": {"kind": "user", "id": "usr_fixture_finance", "roleIds": ["finance_approver"]}}, {"approvalId": "APR-PMT-0101", "subjectRef": {"providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0101"}, "digest": "sha256:c1116cd2eae719d4013ea88fcd0de9666c453a91800cdddaa24d7151cf0014a0", "status": "approved", "expiresAt": "2026-12-04T12:00:00Z", "initiator": {"kind": "system", "id": "payments_reconciliation"}, "approver": {"kind": "user", "id": "usr_fixture_finance", "roleIds": ["finance_approver"]}}, {"approvalId": "APR-PMT-0103", "subjectRef": {"providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0103"}, "digest": "sha256:66b1833ad3b2f8377e021fb324f0e2069128fddc894fe303efd78a4f667a4cbb", "status": "approved", "expiresAt": "2026-12-04T12:00:00Z", "initiator": {"kind": "system", "id": "payments_reconciliation"}, "approver": {"kind": "user", "id": "usr_fixture_finance", "roleIds": ["finance_approver"]}}, {"approvalId": "APR-PMT-0900-T", "subjectRef": {"providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0900"}, "digest": "sha256:fe5c529493c653ed31f47d0e474bc8dc30449f8d8414d24e885d724691bfefdd", "status": "approved", "expiresAt": "2026-12-04T12:00:00Z", "initiator": {"kind": "system", "id": "payments_reconciliation"}, "approver": {"kind": "user", "id": "usr_fixture_finance", "roleIds": ["finance_approver"]}}], "roles": {"owner": ["reserve_stock", "release_stock", "import_bank_statement", "submit_approved_invoice", "post_payroll_journal", "record_payment"], "retail_accountant": ["submit_approved_invoice", "post_payroll_journal", "import_bank_statement"]}, "roleAssignments": {"usr_fixture_owner": ["owner"], "usr_fixture_foreign": ["retail_accountant"]}, "supportGrants": [{"grantId": "grant-retail-1", "status": "active", "covers": ["get_outcome"]}]}
   },
@@ -2901,7 +2904,7 @@
     },
     {
       "id": "BO-C-073",
-      "title": "Deny by default: only the payroll service may read, for a person whose role grants the read in this tenant or for itself; another service, an agent, support, a role that grants only the payroll journal, the owner role (which does not grant the read), a role the user does not hold and a role from another tenant are refused and audited in the tenant's store",
+      "title": "Deny by default: only the payroll service may read, for a person whose role grants the read in this tenant or for itself; another service (the control plane included), an agent, support, a role that grants only the payroll journal, the owner role (which does not grant the read), a role the user does not hold and a role from another tenant are refused and audited in the tenant's store",
       "steps": [
         {
           "op": "read_employee_records",
@@ -2920,6 +2923,13 @@
         {
           "op": "read_employee_records",
           "as": "recon",
+          "input": {"payrollRunRef": "PAYRUN-2026-11", "periodStart": "2026-11-01", "periodEnd": "2026-11-30", "pageSize": 2},
+          "expect": {"ok": false, "error": {"code": "permission_denied", "retryable": false}},
+          "auditIn": "tenant"
+        },
+        {
+          "op": "read_employee_records",
+          "as": "control_plane",
           "input": {"payrollRunRef": "PAYRUN-2026-11", "periodStart": "2026-11-01", "periodEnd": "2026-11-30", "pageSize": 2},
           "expect": {"ok": false, "error": {"code": "permission_denied", "retryable": false}},
           "auditIn": "tenant"
@@ -2977,7 +2987,7 @@
     },
     {
       "id": "BO-C-074",
-      "title": "The tenant's employee-read switch is off unless it is true (ADR-0076 item 8's gate): with it off or missing, even the payroll service is refused",
+      "title": "The tenant's employee-read switch is off unless it is true (ADR-0076 item 8's gate): with it off, missing, the string \"true\" or the number 1, even the payroll service is refused",
       "state": {"employeeReadsServed": false},
       "steps": [
         {
@@ -3006,6 +3016,22 @@
           "op": "read_employee_records",
           "as": "payroll",
           "input": {"payrollRunRef": "PAYRUN-2026-11", "periodStart": "2026-11-01", "periodEnd": "2026-11-30", "pageSize": 2},
+          "expect": {"ok": false, "error": {"code": "permission_denied", "retryable": false}},
+          "tenant": "t_demo_reads_text",
+          "auditIn": "tenant"
+        },
+        {
+          "op": "read_employee_records",
+          "as": "payroll",
+          "input": {"payrollRunRef": "PAYRUN-2026-11", "periodStart": "2026-11-01", "periodEnd": "2026-11-30", "pageSize": 2},
+          "expect": {"ok": false, "error": {"code": "permission_denied", "retryable": false}},
+          "tenant": "t_demo_reads_one",
+          "auditIn": "tenant"
+        },
+        {
+          "op": "read_employee_records",
+          "as": "payroll",
+          "input": {"payrollRunRef": "PAYRUN-2026-11", "periodStart": "2026-11-01", "periodEnd": "2026-11-30", "pageSize": 2},
           "expect": {"ok": true, "replayed": false, "result": {"operation": "read_employee_records", "employees": [{"employeeRef": "EMP-001", "joiningDate": "2025-03-01", "costCentreRef": "CC-RETAIL"}, {"employeeRef": "EMP-R01", "joiningDate": "2024-04-01"}]}},
           "tenant": "t_demo_retail"
         }
@@ -3013,7 +3039,7 @@
     },
     {
       "id": "BO-C-075",
-      "title": "The read is tenant-bound: each tenant sees only its own employees under the same refs; a cursor works only for the tenant, the caller, the principal and the query it was issued for; an unserved tenant is refused on the security log; no input carries a tenant",
+      "title": "The read is tenant-bound: each tenant sees only its own employees under the same refs; a cursor works only for the tenant, the caller, the principal and the query (run, period start and end, page size) it was issued for; an unserved tenant is refused on the security log; no input carries a tenant",
       "steps": [
         {
           "op": "read_employee_records",
@@ -3049,6 +3075,18 @@
           "op": "read_employee_records",
           "as": "payroll",
           "input": {"payrollRunRef": "PAYRUN-2026-11", "periodStart": "2026-11-01", "periodEnd": "2026-11-30", "pageSize": 3, "cursor": "$cur"},
+          "expect": {"ok": false, "error": {"code": "invalid_request", "retryable": false, "params": {"field": "/cursor"}}}
+        },
+        {
+          "op": "read_employee_records",
+          "as": "payroll",
+          "input": {"payrollRunRef": "PAYRUN-2026-11-B", "periodStart": "2026-11-01", "periodEnd": "2026-11-30", "pageSize": 2, "cursor": "$cur"},
+          "expect": {"ok": false, "error": {"code": "invalid_request", "retryable": false, "params": {"field": "/cursor"}}}
+        },
+        {
+          "op": "read_employee_records",
+          "as": "payroll",
+          "input": {"payrollRunRef": "PAYRUN-2026-11", "periodStart": "2026-11-02", "periodEnd": "2026-11-30", "pageSize": 2, "cursor": "$cur"},
           "expect": {"ok": false, "error": {"code": "invalid_request", "retryable": false, "params": {"field": "/cursor"}}}
         },
         {

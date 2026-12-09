@@ -24,3 +24,9 @@ Unknown.
 
 ## Next step
 Security review by a different model, the partner's review and Eldon's line-by-line on the GOV-095 PR. Merge after #587 and #601. The CMP-015 row on main still says "through the adapter" (its owner updates it). Further payroll fields need their own minor version and ADR.
+
+## Line-by-line fixes (Eldon's review of 4c375d85)
+- Items 3, 6, 8: new steps in BO-C-073 (control plane refused), BO-C-074 (switch `"true"` and `1` are off, two fixture tenants) and BO-C-075 (cursor with another `payrollRunRef` or `periodStart` refused). Each fails under its mutation of the reference (truthy switch, run or start dropped from the cursor binding, control plane allowed).
+- Items 7, 9: the served audit record holds `periodStart` and `periodEnd`; the audit test now also checks a refused read (fails if refusals are not audited or the period is not recorded).
+- Items 6, 7, 8, 9, 10, 13: section 5.1 items 1, 6, 7 and section 11 items 12 and 13 (switch change control, maximum period, cursor lifetime and storage, read audit, `payrollRunRef` is an unverified label); schema descriptions; ADR-0108 decisions 2, 4, 6, 7 and 8.
+- Item 22: GOV-095 set to `done` here with `Closes: GOV-095` in the PR body (ADR-0102 item 8).

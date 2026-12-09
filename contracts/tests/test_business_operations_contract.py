@@ -283,6 +283,8 @@ class TenantEngine:
             ok = resp["ok"]
             self.read_log.append({
                 "auditId": resp["auditId"], "payrollRunRef": req["input"].get("payrollRunRef") if ok else None,
+                "periodStart": req["input"].get("periodStart") if ok else None,
+                "periodEnd": req["input"].get("periodEnd") if ok else None,
                 "service": req["context"]["caller"]["service"], "principal": req["context"]["caller"]["onBehalfOf"]["id"],
                 "employeeRefs": [e["employeeRef"] for e in resp["result"]["employees"]] if ok else [],
                 "outcome": "served" if ok else "refused"})
@@ -1169,13 +1171,25 @@ def test_employee_read_vectors_never_return_an_unnamed_field_or_value():
 
 def test_employee_reads_are_audited_in_the_tenant_store():
     """Section 5.1: every employee read, served or refused after the tenant is known, is written to that tenant's audit
-    store with the run, the principal and the employee refs returned, never the field values."""
+    store with the run, the period, the principal and the employee refs returned, never the field values; a refusal
+    records the calling service and the principal only."""
     state = copy.deepcopy(VECTORS["state"])
     eng = ReferenceEngine({VECTORS["context"]["tenantId"]: state}, VECTORS["permissions"])
     step = next(s for v in VECTORS["vectors"] if v["id"] == "BO-C-072" for s in v["steps"] if s["op"] in READS)
     resp = eng.handle(_build(step, VECTORS, 1))
     assert resp["ok"] and not resp["auditId"].startswith("aud_sec")
     log = eng.tenants[VECTORS["context"]["tenantId"]].read_log
+    keys = {"auditId", "payrollRunRef", "periodStart", "periodEnd", "service", "principal", "employeeRefs", "outcome"}
     assert log and log[-1]["auditId"] == resp["auditId"] and log[-1]["outcome"] == "served"
     assert log[-1]["employeeRefs"] == [e["employeeRef"] for e in resp["result"]["employees"]]
-    assert set(log[-1]) == {"auditId", "payrollRunRef", "service", "principal", "employeeRefs", "outcome"}
+    assert (log[-1]["payrollRunRef"], log[-1]["periodStart"], log[-1]["periodEnd"]) == (
+        step["input"]["payrollRunRef"], step["input"]["periodStart"], step["input"]["periodEnd"])
+    assert set(log[-1]) == keys
+    refused = next(s for v in VECTORS["vectors"] if v["id"] == "BO-C-073" for s in v["steps"] if s["as"] == "storefront")
+    resp = eng.handle(_build(refused, VECTORS, 2))
+    assert not resp["ok"] and not resp["auditId"].startswith("aud_sec")
+    assert len(log) == 2 and log[-1]["auditId"] == resp["auditId"] and log[-1]["outcome"] == "refused"
+    assert set(log[-1]) == keys and log[-1]["service"] == "storefront"
+    assert log[-1]["principal"] == VECTORS["callers"]["storefront"]["onBehalfOf"]["id"]
+    assert log[-1]["payrollRunRef"] is None and log[-1]["periodStart"] is None and log[-1]["periodEnd"] is None
+    assert log[-1]["employeeRefs"] == [], "a refusal records no run, period or employee ref: its input is never parsed"

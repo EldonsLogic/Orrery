@@ -3,7 +3,7 @@
   "$id": "urn:platform:contract:business-operations:0.4.0",
   "version": "0.4.0",
   "title": "Business operations: narrow business transactions on the tenant's engine",
-  "description": "Request and response shapes for contracts/business-operations.md (DSC-027, ADR-0089; 0.2.0: DSC-031, ADR-0100). Separate from the engine adapter, which changes configuration only (ADR-0076 item 6). A document is either a request or a response.",
+  "description": "Request and response shapes for contracts/business-operations.md (DSC-027, ADR-0089; 0.2.0: DSC-031, ADR-0100; 0.3.0: DSC-033, ADR-0105; 0.4.0: GOV-095, ADR-0108). Separate from the engine adapter, which changes configuration only (ADR-0076 item 6). A document is either a request or a response.",
   "oneOf": [{"$ref": "#/$defs/request"}, {"$ref": "#/$defs/response"}],
   "$defs": {
     "semver": {"type": "string", "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$"},
@@ -302,7 +302,7 @@
       "additionalProperties": false,
       "description": "Section 5.1 (ADR-0108). No filter or sort beyond the employment period; no field the read does not return can be asked about.",
       "properties": {
-        "payrollRunRef": {"$ref": "#/$defs/ref", "description": "The payroll run the read serves; recorded in the tenant's audit store."},
+        "payrollRunRef": {"$ref": "#/$defs/ref", "description": "A label the payroll service supplies for the run the read serves; recorded in the tenant's audit store and bound into the cursor. The engine side does not verify that the run exists, covers the period or may be worked on by the principal; an audit reader matches it against the payroll service's own run records (contract section 5.1 item 7)."},
         "periodStart": {"$ref": "#/$defs/date"},
         "periodEnd": {"$ref": "#/$defs/date"},
         "pageSize": {"type": "integer", "minimum": 1, "maximum": 200},

@@ -2,7 +2,8 @@
 
 The checker does not trust what a stored set says about itself: for every entity tool it derives the entity class,
 the risk class, the effects and the agent flag again from policy (and the L0 registry and manifests it was built with), and
-requires equality. The content hash is mandatory. A hash is not a signature: protect stored sets by where they live.
+requires equality. The content hash is mandatory. A hash is not a signature: stored sets are signed records read
+only through signing.load_signed_set (ADR-0116).
 """
 from __future__ import annotations
 
@@ -111,7 +112,7 @@ def _recompute_entity_tool(t, verb, cls, policy, add, p) -> None:
 def _recompute_transitions(t, cls, add, p, eff, discard_evidence=False) -> str:
     """`eff` is the entity's effective write effects, the same dict the generator gives `approval_for`. The state
     kinds, targets and approval rules are read from the stored set itself: without the Blueprint the checker cannot
-    prove them, only that they agree with each other (a hash is not a signature; signed sets are OPR-021)."""
+    prove them, only that they agree with each other (a hash is not a signature; stored sets are signed, ADR-0116)."""
     worst, ids, kinds = "R0", set(), {}
     for j, tr in enumerate(t.get("transitions") or []):
         tp = f"{p}/transitions/{tr.get('id', j)}"

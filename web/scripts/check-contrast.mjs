@@ -60,11 +60,20 @@ for (const [bn, base] of [['surface', S], ['background', B]]) {
 // Glass chrome (top bar, side navigation, dock): the fill is --glass-alpha of the surface over whatever scrolls beneath, so the
 // worst case is a white or a black backdrop. WCAG 2.2 SC 1.4.3. The alpha is read from foundation.css so a change is re-checked.
 const glassAlpha = Number(fs.readFileSync(path.join(root, 'styles', 'foundation.css'), 'utf8').match(/@supports[\s\S]*?--glass-alpha:\s*(\d+)%/)[1]) / 100;
+// The page band's primary share is read from foundation.css too, so tinted glass is re-checked when the band changes.
+const bandShare = Number(fs.readFileSync(path.join(root, 'styles', 'foundation.css'), 'utf8').match(/--page-band:\s*color-mix\(in srgb, var\(--color-primary\) (\d+)%/)[1]) / 100;
+const pageBand = (c) => mix(c.primary, bandShare, c.background);
 for (const [bn, backdrop] of [['white', '#ffffff'], ['black', '#000000']]) {
   const glass = (c) => mix(c.surface, glassAlpha, backdrop);
   add(`glass-text/${bn}`, `text on glass over a ${bn} backdrop`, 'components/shell/Shell.module.css', 'var(--glass-fill)', (c) => c.text, glass, N);
   add(`glass-muted/${bn}`, `muted text (nav heading, footer label, language) on glass over a ${bn} backdrop`, 'components/shell/Shell.module.css', 'color: var(--color-text-muted)', (c) => c['text-muted'], glass, N);
   add(`glass-placeholder/${bn}`, `Ask Seshna placeholder (muted) on glass over a ${bn} backdrop`, 'components/home/Home.module.css', 'var(--glass-fill)', (c) => c['text-muted'], glass, N);
+  add(`glass-composer/${bn}`, `chat composer placeholder (muted) on glass over a ${bn} backdrop`, 'components/chat/Chat.module.css', 'var(--glass-fill)', (c) => c['text-muted'], glass, N);
+  // Side navigation sits on --glass-fill-tinted (the page band over the backdrop); the chat mode switch tints text 6% over the composer glass.
+  const tinted = (c) => mix(pageBand(c), glassAlpha, backdrop);
+  add(`glass-tinted-text/${bn}`, `text on tinted glass (side navigation) over a ${bn} backdrop`, 'components/shell/Shell.module.css', 'var(--glass-fill-tinted)', (c) => c.text, tinted, N);
+  add(`glass-tinted-muted/${bn}`, `muted text (nav heading, footer label) on tinted glass over a ${bn} backdrop`, 'components/shell/Shell.module.css', 'var(--glass-fill-tinted)', (c) => c['text-muted'], tinted, N);
+  add(`glass-modes-muted/${bn}`, `chat mode option (muted) on the 6% text tint over glass over a ${bn} backdrop`, 'components/chat/Chat.module.css', 'var(--color-text) 6%, transparent', (c) => c['text-muted'], (c) => mix(c.text, 0.06, glass(c)), N);
   add(`glass-icon/${bn}`, `muted icon (nav icon, chevron) on glass over a ${bn} backdrop`, 'components/shell/Shell.module.css', '.navIcon', (c) => c['text-muted'], glass, UI);
   add(`glass-on-primary-nav/${bn}`, `current nav link text on 14% primary tint over glass over a ${bn} backdrop`, 'components/shell/Shell.module.css', 'var(--color-primary) 14%', (c) => c.text, (c) => mix(c.primary, 0.14, glass(c)), N);
   // WCAG 2.2 SC 1.4.11: the current item's icon and its start-edge indicator are primary graphics on that same tint.
@@ -84,8 +93,8 @@ add('ghost-hover', 'primary ghost text on 20% primary tint (active) over backgro
 add('ghost-hover-surface', 'primary ghost text on 20% primary tint over surface', 'ui/Button.module.css', 'var(--color-primary) 20%', (c) => c.primary, (c) => mix(c.primary, 0.2, c.surface), N);
 add('secondary-hover', 'text on secondary button active (84% surface, 16% text)', 'ui/Button.module.css', 'var(--color-surface) 84%', (c) => c.text, (c) => mix(c.surface, 0.84, c.text), N);
 add('nav-active', 'text on nav link tint (14% primary) over surface', 'components/shell/Shell.module.css', 'var(--color-primary) 14%', (c) => c.text, (c) => mix(c.primary, 0.14, c.surface), N);
-add('user-bubble-meta', 'user bubble role label: background on primary', 'components/chat/Chat.module.css', '.user .meta', (c) => c.background, (c) => c.primary, N);
-add('system-bubble', 'system bubble: text 70% on text 8% over surface', 'components/chat/Chat.module.css', 'var(--color-text) 8%', (c) => mix(c.text, 0.7, mix(c.text, 0.08, c.surface)), (c) => mix(c.text, 0.08, c.surface), N);
+add('user-pill', 'chat user turn: text on text 6% over background', 'components/chat/Chat.module.css', 'var(--color-text) 6%, var(--color-background)', (c) => c.text, (c) => mix(c.text, 0.06, c.background), N);
+add('rail-tooltip', 'tablet rail tooltip: background on text', 'components/shell/Shell.module.css', 'background: var(--color-text)', (c) => c.background, (c) => c.text, N);
 for (const tone of ['primary', 'success', 'warning', 'danger']) {
   add(`alert-text/${tone}`, `alert text on ${tone} tint over surface`, 'ui/Alert.module.css', 'color: var(--color-text)', (c) => c.text, (c) => mix(c[tone], 0.14, c.surface), N);
   add(`alert-icon/${tone}`, `alert icon (${tone}) on its tint over surface`, 'ui/Alert.module.css', 'color: var(--alert-tone)', (c) => c[tone], (c) => mix(c[tone], 0.14, c.surface), UI);

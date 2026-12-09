@@ -14,9 +14,12 @@ Prints `tier1=ok|no`, `tier1_sha=<sha|unknown>` and the reasons, then exits 0 on
      That run is bound to this PR by data GitHub records, never by text the workflow writes (on a
      non-default base the workflow file is PR-controlled and can print anything): the run's head
      branch and repo equal the PR's, no other PR (any state) has that head branch, the run was
-     created after the PR's last base change in the events list, and (independent of that list)
-     a PR updated after the run reads no until SETTLE_SECONDS have passed since that update.
-     A PR retargeted to main reads no until a new push.
+     created at least SETTLE_SECONDS after the PR's last base change in the events list (runs are
+     created seconds after their event), and (independent of that list) a PR updated after the run
+     reads no until SETTLE_SECONDS have passed since that update, by GitHub's clock (the `Date`
+     header), never the local one. A PR retargeted to main reads no until a new push.
+     The run is not stale: it was created after the workflow and scripts/screen_pr_review.py last
+     landed on main (merged_at of the PRs that landed their newest commits).
   4. That job has exactly one notice annotation titled `QA-025 result` reading
      `tier1=ok tier1_sha=<head> pr=<this PR> base=<default branch>` (written by the workflow from the
      review step's outputs and the pull_request event; a secondary check only).
@@ -50,6 +53,25 @@ SAFE_LOGIN = re.compile(r"[A-Za-z0-9-]+")
 PER_PAGE = 100
 MAX_PAGES = 30  # GitHub lists at most 3000 PR files; a longer list cannot be read in full
 SETTLE_SECONDS = 300  # a PR change newer than the run must be this old before ok (S1)
+REVIEW_SCRIPT = "scripts/screen_pr_review.py"
+GATE_FILES = (WORKFLOW, REVIEW_SCRIPT)  # a run older than their last landing on main is stale (M2)
+GATE_HISTORY = 10  # newest commits per gate file whose landing time is checked
+
+
+def parse_date_header(raw):
+    """GitHub's `Date` response header from `gh api -i` output, as an aware datetime (M3)."""
+    head = raw.split("\r\n\r\n", 1)[0].split("\n\n", 1)[0]
+    for line in head.splitlines():
+        name, _, value = line.partition(":")
+        if name.strip().lower() == "date":
+            return datetime.strptime(value.strip(), "%a, %d %b %Y %H:%M:%S GMT").replace(tzinfo=timezone.utc)
+    raise ValueError("no Date header")
+
+
+def github_now():
+    """Now, by GitHub's clock (never the local clock, which a caller could set ahead)."""
+    raw = subprocess.run(["gh", "api", "-i", "rate_limit"], capture_output=True, check=True, timeout=60).stdout
+    return parse_date_header(raw.decode("utf-8", errors="replace"))
 
 
 def gh_api(path):
@@ -112,7 +134,8 @@ def read(api, repo, number, now=None):
     Raises on missing or malformed API data (a deleted head fork, an event without a time): any
     caller must treat an exception as tier1=no, as main() does.
     """
-    now = now or datetime.now(timezone.utc)
+    if now is None:
+        raise ValueError("now must come from GitHub's clock (github_now); the local clock is not used")
     reasons = []
     pr = api(f"repos/{repo}/pulls/{number}")
     head = pr["head"]["sha"]
@@ -137,7 +160,8 @@ def read(api, repo, number, now=None):
         return "no", head, reasons
     ref, head_repo = pr["head"]["ref"], pr["head"]["repo"]
     login = head_repo["owner"]["login"]
-    if not isinstance(ref, str) or not SAFE_REF.fullmatch(ref) or not SAFE_LOGIN.fullmatch(str(login)):
+    if (not isinstance(ref, str) or not SAFE_REF.fullmatch(ref)
+            or not isinstance(login, str) or not SAFE_LOGIN.fullmatch(login)):
         reasons.append("head branch name or owner has characters outside [A-Za-z0-9._/-]; result void")
         return "no", head, reasons
     if run.get("head_branch") != ref or (run.get("head_repository") or {}).get("full_name") != head_repo["full_name"]:
@@ -148,11 +172,21 @@ def read(api, repo, number, now=None):
     # Use the run's created_at, never run_started_at or updated_at: a re-run keeps created_at (and
     # the original event and workflow) while the other two move, so a re-run never hides a base change.
     created = when(run["created_at"])
-    # Any base-change event (manual retarget or automatic after a branch delete) counts.
-    changes = [when(e["created_at"]) for e in pages(api, f"repos/{repo}/issues/{number}/events")
-               if "base" in str(e.get("event"))]
-    if changes and not created > max(changes):
-        reasons.append("PR base changed after the newest first-pass run; push again to rerun")
+    # Any base-change event (manual retarget or automatic after a branch delete) counts. An entry
+    # without a string name cannot be classified, so it voids (L1).
+    events = pages(api, f"repos/{repo}/issues/{number}/events")
+    if any(not isinstance(e.get("event"), str) for e in events):
+        raise ValueError("an issue event has no name")
+    changes = [when(e["created_at"]) for e in events if "base" in e["event"]]
+    # Runs are created a few seconds after their event, so a retarget just before created_at may
+    # still have run the old base's workflow: the base change must precede the run by the settle
+    # period (M1).
+    if changes and (created - max(changes)).total_seconds() < SETTLE_SECONDS:
+        reasons.append(f"PR base changed less than {SETTLE_SECONDS}s before, or after, the newest first-pass run; "
+                       "push again to rerun")
+    landed = gate_changed_at(api, repo, default)
+    if created <= landed:
+        reasons.append("result is stale: the workflow or review script changed on main after the run; push again")
     # Independent of the events list (which may lag): any PR change after the run must settle.
     updated = when(pr["updated_at"])
     if updated >= created and (now - updated).total_seconds() < SETTLE_SECONDS:
@@ -161,7 +195,7 @@ def read(api, repo, number, now=None):
         reasons.append(f"newest first-pass run {run['id']} is {clean(run.get('status'))}/"
                        f"{clean(run.get('conclusion'))}, not completed/success")
         return "no", head, reasons
-    data = api(f"repos/{repo}/actions/runs/{run['id']}/jobs?per_page={PER_PAGE}")
+    data = api(f"repos/{repo}/actions/runs/{int_id(run.get('id'))}/jobs?per_page={PER_PAGE}")
     if data["total_count"] != len(data["jobs"]):
         raise ValueError("more jobs than one page; cannot read the run in full")
     jobs = [j for j in data["jobs"] if j.get("name") == JOB]
@@ -172,7 +206,8 @@ def read(api, repo, number, now=None):
     if job.get("head_sha") != head or job.get("status") != "completed" or job.get("conclusion") != "success":
         reasons.append(f"{JOB} job is not a completed success on the PR head")
 
-    notes = [a for a in pages(api, f"repos/{repo}/check-runs/{job['id']}/annotations") if a.get("title") == TITLE]
+    notes = [a for a in pages(api, f"repos/{repo}/check-runs/{int_id(job.get('id'))}/annotations")
+             if a.get("title") == TITLE]
     if len(notes) != 1:
         reasons.append(f"expected one '{TITLE}' annotation, found {len(notes)}")
     else:
@@ -190,12 +225,47 @@ def read(api, repo, number, now=None):
             if tier1 != "ok":
                 reasons.append("first pass reported tier1=no (see the job summary)")
 
-    if api(f"repos/{repo}/pulls/{number}")["head"]["sha"] != head:
+    again = api(f"repos/{repo}/pulls/{number}")
+    if again["head"]["sha"] != head:
         reasons.append("PR head moved while reading; read again")
+    if (again["base"]["ref"], again.get("state"), again.get("updated_at")) != (
+            pr["base"]["ref"], pr.get("state"), pr.get("updated_at")):
+        reasons.append("PR base, state or update time changed while reading; read again")  # L2
     return ("ok" if not reasons else "no"), head, reasons
 
 
-def main(argv=None, api=gh_api, now=None):
+def int_id(value):
+    """A GitHub numeric id, checked before it goes into a path (L4)."""
+    if type(value) is not int:
+        raise ValueError("id is not an integer")
+    return value
+
+
+def gate_changed_at(api, repo, default):
+    """When the workflow or the review script last changed on main: the latest merged_at of the
+    default-branch PRs that landed the newest GATE_HISTORY commits on each path (M2). A commit
+    authored early can land late, so landing time is used, never commit dates. A gate file with no
+    history, or a commit not landed by a merged PR into the default branch, raises (void)."""
+    latest = None
+    for path in GATE_FILES:
+        commits = api(f"repos/{repo}/commits?sha={quote(default, safe='')}&path={quote(path, safe='')}"
+                      f"&per_page={GATE_HISTORY}")
+        if not isinstance(commits, list) or not commits:
+            raise ValueError("gate file has no history on the default branch")
+        for c in commits:
+            sha = c.get("sha")
+            if not isinstance(sha, str) or not re.fullmatch(r"\w+", sha):
+                raise ValueError("bad commit sha")
+            merged = [when(p["merged_at"]) for p in api(f"repos/{repo}/commits/{sha}/pulls")
+                      if p.get("merged_at") and (p.get("base") or {}).get("ref") == default]
+            if not merged:
+                raise ValueError("gate file commit did not land through a merged PR")
+            t = min(merged)
+            latest = t if latest is None or t > latest else latest
+    return latest
+
+
+def main(argv=None, api=gh_api, now=None, server_now=github_now):
     ap = argparse.ArgumentParser()
     ap.add_argument("--pr", type=int, required=True)
     ap.add_argument("--repo", default=os.environ.get("GITHUB_REPOSITORY"))
@@ -204,7 +274,7 @@ def main(argv=None, api=gh_api, now=None):
         repo = a.repo or json.loads(subprocess.run(
             ["gh", "repo", "view", "--json", "nameWithOwner"], capture_output=True, check=True,
             timeout=60).stdout)["nameWithOwner"]
-        tier1, sha, reasons = read(api, repo, a.pr, now=now)
+        tier1, sha, reasons = read(api, repo, a.pr, now=now or server_now())
     except Exception as e:  # fail closed; do not echo details
         tier1, sha, reasons = "no", "unknown", [f"reader failed ({type(e).__name__}); treat as tier1=no"]
     print(f"tier1={tier1}\ntier1_sha={sha}")

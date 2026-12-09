@@ -10,7 +10,7 @@ Built the QA-025 reader: `scripts/read_tier1.py` reads `tier1` and `tier1_sha` f
 
 ## Files touched
 - scripts/read_tier1.py: the reader (read-only `gh api` GETs; fails closed to `tier1=no`)
-- scripts/tests/test_read_tier1.py: 64 tests, written first (every gap reads `tier1=no`)
+- scripts/tests/test_read_tier1.py: 98 tests, written first (every gap reads `tier1=no`)
 - .github/workflows/screen-pr-review.yml: `if: always()` step that writes one `QA-025 result` notice annotation (`tier1`, `tier1_sha`, PR number, base ref), values whitelisted in shell; no new permission, action or secret
 - docs/log/2026-12-09-eldon-claude-code-qa-025-tier1-reader.md: this log
 
@@ -29,7 +29,17 @@ Built the QA-025 reader: `scripts/read_tier1.py` reads `tier1` and `tier1_sha` f
   - S8: a PR that is not open reads `no`.
   - C1: the reason text names the path.
   - D1: the long comment is wrapped.
-  - Staleness against a later reviewer-script change is left to the wiring (PR body).
+  - Staleness against a later reviewer-script change is left to the wiring (PR body). Superseded by M2 below.
+- Partner review on #646 (APPROVE at 220e557a, 3 Medium, 6 Low), fixed in this PR, tests first:
+  - M1: a base change must come at least 300 s before the run's `created_at`. Runs are created 3 to 5 s after their event, so a retarget just before the run may still have run the old base's workflow.
+  - M2: a run is stale if it is not newer than the latest `merged_at` of the main PRs that landed the newest 10 commits of the workflow or `scripts/screen_pr_review.py`. Landing time is used, not commit date, because an early commit can land late. A gate file with no history, or a commit that did not land through a merged main PR, voids the result. Rejected: leaving staleness to the wiring, because the coordinator asked for it here.
+  - M3: "now" comes from GitHub's `Date` header (`gh api -i rate_limit`), and `read()` refuses to run without it. Rejected: comparing it against the local clock, because GitHub's clock alone is simpler.
+  - L1: an event without a string name voids.
+  - L2: the final re-read also compares base, state and `updated_at`.
+  - L3: the owner login must be a string.
+  - L4: run and job ids must be int.
+  - L5: tests for a slash branch, the 299 s and 300 s settle edges, M1 and M3.
+- Process (L6): the author was Claude Opus 5.5 in Claude Code, as a coordinator subagent. The brief was "do the code part of plan row QA-025 (tier1 reader), leave it doing, Tier 3". An Opus advisor was consulted before the design and before done; it raised the binding gap that the second commit fixed. Tier 3 under ADR-0031: Eldon's line-by-line review (comment 7566700692) and the partner's review apply.
 
 ## Tokens or cost
 Unknown.

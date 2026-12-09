@@ -3,6 +3,7 @@ import copy
 import re
 import sys
 from datetime import datetime, timezone
+from urllib.parse import quote, unquote
 from pathlib import Path
 
 import pytest
@@ -36,6 +37,12 @@ def world():
         "annotations": [{"title": r.TITLE, "annotation_level": "notice",
                          "message": f"tier1=ok tier1_sha={HEAD} pr=7 base=main"}],
         "head_after": None,  # PR head on the second read; None means unchanged
+        "pr_after": {},  # other PR fields changed on the second read (L2)
+        # M2: commits on main touching the gate files, and the PR that landed each one.
+        "commits": {r.WORKFLOW: [{"sha": "c1"}], r.REVIEW_SCRIPT: [{"sha": "c2"}, {"sha": "c3"}]},
+        "landed": {"c1": [{"number": 1, "merged_at": "2026-12-08T00:00:00Z", "base": {"ref": "main"}}],
+                   "c2": [{"number": 2, "merged_at": "2026-12-08T01:00:00Z", "base": {"ref": "main"}}],
+                   "c3": [{"number": 3, "merged_at": "2026-12-07T01:00:00Z", "base": {"ref": "main"}}]},
     }
 
 
@@ -51,14 +58,27 @@ def api_for(w):
             pr = copy.deepcopy(w["pr"])
             if calls["pr"] > 1 and w["head_after"]:
                 pr["head"]["sha"] = w["head_after"]
+            if calls["pr"] > 1:
+                for k, v in w["pr_after"].items():
+                    if k == "base":
+                        pr["base"]["ref"] = v
+                    else:
+                        pr[k] = v
             return pr
         if base == f"repos/{REPO}":
             return w["repo"]
         if base == f"repos/{REPO}/pulls/7/files":
             return w["files"][(page - 1) * 100:page * 100]
         if base == f"repos/{REPO}/pulls":
-            assert "state=all" in path and "head=o:web-031-crm" in path
+            assert "state=all" in path and f"head=o:{quote(w['pr']['head']['ref'], safe='')}" in path
             return w["siblings"][(page - 1) * 100:page * 100]
+        if base == f"repos/{REPO}/commits":
+            assert "sha=main" in path
+            p = unquote(re.search(r"[?&]path=([^&]+)", path).group(1))
+            return w["commits"].get(p, [])
+        m2 = re.fullmatch(rf"repos/{REPO}/commits/(\w+)/pulls", base)
+        if m2:
+            return w["landed"].get(m2.group(1), [])
         if base == f"repos/{REPO}/issues/7/events":
             return w["events"][(page - 1) * 100:page * 100]
         if base == f"repos/{REPO}/actions/workflows/screen-pr-review.yml/runs":
@@ -350,3 +370,126 @@ def test_top_level_github_like_path_voids_with_its_own_name():
     w["pr"]["changed_files"] = 3
     tier1, _, reasons = read(w)
     assert tier1 == "no" and any("github-x/a.md" in x for x in reasons)
+
+
+# --- partner review of #646 (M1 to M3, L1 to L5) -------------------------------------------
+@pytest.mark.parametrize("gap,expected", [(3, "no"), (299, "no"), (300, "ok"), (3600, "ok")])
+def test_base_change_must_precede_run_by_settle_period(gap, expected):
+    """M1: a retarget a few seconds before the run's created_at may still have run the old base."""
+    w = world()
+    run_at = datetime(2026, 12, 9, 10, 0, tzinfo=timezone.utc).timestamp()
+    stamp = datetime.fromtimestamp(run_at - gap, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    w["events"] = [{"event": "base_ref_changed", "created_at": stamp}]
+    assert read(w)[0] == expected
+
+
+@pytest.mark.parametrize("ago,expected", [(299, "no"), (300, "ok")])
+def test_settle_edge_after_pr_update(ago, expected):
+    w = world()
+    w["pr"]["updated_at"] = "2026-12-09T11:00:00Z"
+    now = datetime.fromtimestamp(datetime(2026, 12, 9, 11, 0, tzinfo=timezone.utc).timestamp() + ago, timezone.utc)
+    assert read(w, now=now)[0] == expected
+
+
+def test_run_before_review_script_change_on_main_is_stale():
+    """M2: an ok made before the gate files last changed on main is void."""
+    w = world()
+    w["landed"]["c2"][0]["merged_at"] = "2026-12-09T10:30:00Z"
+    tier1, _, reasons = read(w)
+    assert tier1 == "no" and any("stale" in x for x in reasons)
+
+
+def test_run_before_workflow_change_on_main_is_stale():
+    w = world()
+    w["landed"]["c1"][0]["merged_at"] = "2026-12-09T10:00:00Z"
+    assert read(w)[0] == "no"
+
+
+def test_older_commit_landed_late_is_still_seen():
+    """M2: the second commit on the path landed after the run, though authored earlier."""
+    w = world()
+    w["landed"]["c3"][0]["merged_at"] = "2026-12-09T11:00:00Z"
+    assert read(w)[0] == "no"
+
+
+@pytest.mark.parametrize("landed", [[], [{"number": 3, "merged_at": None, "base": {"ref": "main"}}],
+                                    [{"number": 3, "merged_at": "2026-12-07T01:00:00Z", "base": {"ref": "x"}}]])
+def test_gate_commit_without_merged_main_pr_voids(landed):
+    w = world()
+    w["landed"]["c3"] = landed
+    assert run_main(w) == 1
+
+
+def test_gate_file_with_no_history_voids():
+    w = world()
+    w["commits"][r.WORKFLOW] = []
+    assert run_main(w) == 1
+
+
+def test_clock_comes_from_github_not_local(capsys):
+    """M3: main() takes now from GitHub's Date header; a fast local clock cannot end the settle."""
+    w = world()
+    w["pr"]["updated_at"] = "2026-12-09T11:59:00Z"
+    server = datetime(2026, 12, 9, 12, 0, tzinfo=timezone.utc)
+    assert r.main(["--pr", "7", "--repo", REPO], api=api_for(w), server_now=lambda: server) == 1
+    assert "settle" in capsys.readouterr().out
+    later = datetime(2026, 12, 9, 12, 10, tzinfo=timezone.utc)
+    assert r.main(["--pr", "7", "--repo", REPO], api=api_for(w), server_now=lambda: later) == 0
+
+
+def test_read_without_now_raises():
+    with pytest.raises(ValueError):
+        r.read(api_for(world()), REPO, 7)
+
+
+def test_date_header_parsing():
+    raw = "HTTP/2.0 200 OK\r\nContent-Type: application/json\r\ndate: Wed, 09 Dec 2026 12:00:05 GMT\r\n\r\n{}"
+    assert r.parse_date_header(raw) == datetime(2026, 12, 9, 12, 0, 5, tzinfo=timezone.utc)
+    for bad in ["HTTP/2.0 200 OK\r\n\r\n{}", "Date: yesterday\r\n\r\n"]:
+        with pytest.raises(ValueError):
+            r.parse_date_header(bad)
+
+
+@pytest.mark.parametrize("entry", [{}, {"event": None, "created_at": "2026-12-09T09:00:00Z"}, {"event": 5}])
+def test_event_without_name_voids(entry):
+    """L1."""
+    w = world()
+    w["events"].append(entry)
+    assert run_main(w) == 1
+
+
+@pytest.mark.parametrize("field,value", [("base", "other"), ("state", "closed"),
+                                         ("updated_at", "2026-12-09T10:06:00Z")])
+def test_pr_changed_during_read_voids(field, value):
+    """L2."""
+    w = world()
+    w["pr_after"] = {field: value}
+    assert read(w)[0] == "no"
+
+
+@pytest.mark.parametrize("login", [None, 5, ""])
+def test_owner_login_must_be_string(login):
+    """L3."""
+    w = world()
+    w["pr"]["head"]["repo"]["owner"]["login"] = login
+    assert run_main(w) == 1
+
+
+@pytest.mark.parametrize("where", ["run", "job"])
+@pytest.mark.parametrize("bad", ["11", True, None, 1.5])
+def test_ids_must_be_int(where, bad):
+    """L4."""
+    w = world()
+    if where == "run":
+        w["runs"]["workflow_runs"][0]["id"] = bad
+    else:
+        w["jobs"]["jobs"][0]["id"] = bad
+    assert run_main(w) == 1
+
+
+def test_slash_branch_reads_ok():
+    """L5: a normal branch with a slash is allowed and URL-encoded in the sibling query."""
+    w = world()
+    w["pr"]["head"]["ref"] = "web/031-crm"
+    w["runs"]["workflow_runs"][0]["head_branch"] = "web/031-crm"
+    assert read(w)[0] == "ok"

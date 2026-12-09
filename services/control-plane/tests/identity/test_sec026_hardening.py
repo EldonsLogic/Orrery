@@ -1,0 +1,259 @@
+"""SEC-026 slice 2: ADR-0047 N2 (field-only session bump), N5 (factor change that
+fails half-way still ends sessions; repair before issue), F2 (single-use,
+action-bound step-up grant) and F4 (notices on lockout and factor change)."""
+
+import hashlib
+from dataclasses import replace
+
+import pytest
+
+from identity import IdentityError, InMemoryRepository, Realm
+from identity.models import MembershipStatus
+from identity.mfa import MfaService, totp
+from mfa_helpers import FAST, MfaWorld
+
+
+def code(fn):
+    with pytest.raises(IdentityError) as exc:
+        fn()
+    return exc.value.code
+
+
+@pytest.fixture
+def m(w):
+    return MfaWorld(w)
+
+
+def enrolled(m, pid="p-clerk"):
+    fid, _ = m.enrol_customer(pid)
+    m.w.clock.advance(totp.PERIOD)
+    return fid, m.passwords.set("customer", pid)
+
+
+def signed_in(m, fid, pw, pid="p-clerk"):
+    pair = m.svc.sign_in(Realm.CUSTOMER, pid, pw, m.code(fid), tenant_id="t-a", source="ip-1")
+    return pair, m.w.idn.verify_customer_token(pair.access_token, "t-a")
+
+
+class RaceOnce(InMemoryRepository):
+    """Runs `hook(row)` once, right after a get_membership or get_person read
+    returns, to interleave a concurrent writer between a read and its write."""
+
+    member_hook = None
+    person_hook = None
+
+    def get_membership(self, person_id, tenant_id):
+        row = super().get_membership(person_id, tenant_id)
+        hook, self.member_hook = self.member_hook, None
+        if hook and row is not None:
+            hook(row)
+        return row
+
+    def get_person(self, person_id):
+        row = super().get_person(person_id)
+        hook, self.person_hook = self.person_hook, None
+        if hook and row is not None:
+            hook(row)
+        return row
+
+
+def racing(w):
+    w.repo.__class__ = RaceOnce
+    return w.repo
+
+
+# -- N2: the session bump changes only the session version, on the current row ----
+@pytest.mark.parametrize("revoke", [
+    lambda w: w.idn.revoke_sessions("p-clerk", "t-a", "admin"),
+    lambda w: w.idn.end_person_sessions("p-clerk"),
+])
+def test_session_bump_keeps_a_concurrent_suspension(w, revoke):
+    repo = racing(w)
+    before = repo.get_membership("p-clerk", "t-a").session_version
+    repo.member_hook = lambda row: InMemoryRepository.put_membership(
+        repo, replace(row, status=MembershipStatus.SUSPENDED))
+    revoke(w)
+    after = repo.get_membership("p-clerk", "t-a")
+    assert after.status is MembershipStatus.SUSPENDED
+    assert after.session_version > before
+
+
+def test_suspension_bump_keeps_a_concurrent_session_bump(w):
+    repo = racing(w)
+    before = repo.get_membership("p-clerk", "t-a").session_version
+    repo.member_hook = lambda row: InMemoryRepository.put_membership(
+        repo, replace(row, session_version=row.session_version + 5))
+    w.idn.suspend_membership("p-clerk", "t-a")
+    after = repo.get_membership("p-clerk", "t-a")
+    assert after.status is MembershipStatus.SUSPENDED
+    assert after.session_version == before + 6  # never down, never a lost bump
+
+
+def test_mfa_flag_write_keeps_a_concurrent_deactivation(m):
+    enrolled(m)
+    repo = racing(m.w)
+    repo.put_person(replace(repo.get_person("p-clerk"), mfa_enrolled=False))
+    repo.person_hook = lambda row: InMemoryRepository.put_person(repo, replace(row, active=False))
+    m.svc._after_change(Realm.CUSTOMER, "p-clerk")
+    p = repo.get_person("p-clerk")
+    assert p.active is False and p.mfa_enrolled is True
+
+
+# -- N5: a factor change that fails after the write still ends every session -------
+def _break_flag_write(w):
+    def boom(*a, **k):
+        raise RuntimeError("store down")
+    w.repo.put_person = boom          # the flag write before this slice
+    w.repo.set_person_mfa = boom      # the field-only flag write (N2)
+
+
+def test_failed_follow_up_after_removal_still_ends_old_sessions(m):
+    fid, pw = enrolled(m)
+    pair, claims = signed_in(m, fid, pw)
+    _break_flag_write(m.w)
+    assert code(lambda: m.svc.remove_factor(claims, fid)) == "IDN-064"
+    assert m.factors.get_factor(fid) is None  # the write itself happened
+    assert code(lambda: m.w.idn.verify_customer_token(pair.access_token, "t-a")) == "IDN-009"
+    assert code(lambda: m.w.idn.refresh(pair.refresh_token, "t-a")) in {"IDN-020", "IDN-009"}
+
+
+def test_sign_in_repairs_a_half_done_change_before_issuing(m):
+    fid, pw = enrolled(m)
+    _, claims = signed_in(m, fid, pw)
+    _break_flag_write(m.w)
+    code(lambda: m.svc.remove_factor(claims, fid))
+    assert m.w.repo.get_person("p-clerk").mfa_enrolled is True  # stale
+    # still broken: the repair cannot complete, so nothing is issued
+    m.w.clock.advance(totp.PERIOD)
+    assert code(lambda: m.svc.sign_in(Realm.CUSTOMER, "p-clerk", pw, tenant_id="t-a",
+                                      source="ip-1")) == "IDN-064"
+    del m.w.repo.put_person, m.w.repo.set_person_mfa
+    m.w.clock.advance(m.svc.cfg.change_lease + 1)
+    pair = m.svc.sign_in(Realm.CUSTOMER, "p-clerk", pw, tenant_id="t-a", source="ip-1")
+    assert m.w.repo.get_person("p-clerk").mfa_enrolled is False
+    assert m.factors.pending_changes("customer", "p-clerk") == ()
+    m.w.idn.verify_customer_token(pair.access_token, "t-a")
+
+
+def test_a_session_call_repairs_first_and_then_finds_its_session_ended(m):
+    fid, pw = enrolled(m)
+    _, claims = signed_in(m, fid, pw)
+    m.factors.begin_change("customer", "p-clerk", "stale-1", m.w.clock() - 3600)
+    assert code(lambda: m.svc.step_up(claims, m.code(fid))) == "IDN-009"
+    assert m.factors.pending_changes("customer", "p-clerk") == ()
+
+
+# -- F2: single-use, action-bound step-up --------------------------------------------
+DIGEST = hashlib.sha256(b"payload-1").hexdigest()
+OTHER = hashlib.sha256(b"payload-2").hexdigest()
+
+
+def granted(m):
+    fid, pw = enrolled(m)
+    _, claims = signed_in(m, fid, pw)
+    m.w.clock.advance(totp.PERIOD)
+    ticket = m.svc.step_up_for(claims, m.code(fid), "review.decide", "item-1", DIGEST)
+    return fid, pw, claims, ticket
+
+
+def test_action_step_up_is_single_use(m):
+    _, _, claims, ticket = granted(m)
+    m.svc.redeem_step_up(claims, ticket, "review.decide", "item-1", DIGEST)
+    assert code(lambda: m.svc.redeem_step_up(
+        claims, ticket, "review.decide", "item-1", DIGEST)) == "IDN-065"
+
+
+@pytest.mark.parametrize("bad", [dict(action="flag.change"), dict(target="item-2"),
+                                 dict(digest=OTHER), dict(ticket="not-a-ticket")])
+def test_action_step_up_is_bound_and_a_mismatch_burns_it(m, bad):
+    _, _, claims, ticket = granted(m)
+    args = dict(ticket=ticket, action="review.decide", target="item-1", digest=DIGEST)
+    assert code(lambda: m.svc.redeem_step_up(claims, **{**args, **bad})) == "IDN-065"
+    if "ticket" not in bad:
+        assert code(lambda: m.svc.redeem_step_up(claims, **args)) == "IDN-065"
+
+
+def test_action_step_up_is_bound_to_the_session(m):
+    fid, pw, _, ticket = granted(m)
+    m.w.clock.advance(totp.PERIOD)
+    _, other = signed_in(m, fid, pw)  # a second sign-in: another session id
+    assert code(lambda: m.svc.redeem_step_up(
+        other, ticket, "review.decide", "item-1", DIGEST)) == "IDN-065"
+
+
+def test_action_step_up_expires(m):
+    _, _, claims, ticket = granted(m)
+    m.w.clock.advance(m.svc.cfg.step_up_grant_ttl)
+    assert code(lambda: m.svc.redeem_step_up(
+        claims, ticket, "review.decide", "item-1", DIGEST)) == "IDN-065"
+
+
+def test_action_step_up_needs_a_valid_code_and_counts_guesses(m):
+    fid, pw = enrolled(m)
+    _, claims = signed_in(m, fid, pw)
+    assert code(lambda: m.svc.step_up_for(claims, "zz", "review.decide", "item-1",
+                                          DIGEST)) == "IDN-060"
+    for bad in ({"action": " x"}, {"target": ""}, {"digest": "ABC"}, {"digest": DIGEST.upper()}):
+        args = {"action": "review.decide", "target": "item-1", "digest": DIGEST, **bad}
+        assert code(lambda: m.svc.step_up_for(claims, m.code(fid), **args)) == "IDN-065"
+
+
+def test_step_up_available_does_not_consume(m):
+    fid, pw = enrolled(m)
+    _, claims = signed_in(m, fid, pw)
+    assert m.w.idn.step_up_available(claims) is True
+    assert m.w.idn.step_up_available(claims) is True
+    m.w.clock.advance(400)
+    assert m.w.idn.step_up_available(claims) is False
+    assert m.w.idn.step_up_available(m.w.claims("p-clerk", mfa=False)) is False
+
+
+# -- F4: notices to the person on lockout and on factor change ------------------------
+def events(m):
+    return [n["event"] for n in m.notices.sent]
+
+
+def test_notices_are_required(m):
+    with pytest.raises(IdentityError) as exc:
+        MfaService(idn=m.w.idn, factors=m.factors, box=m.box, passwords=m.passwords,
+                   sources=m.sources, notices=None, config=FAST)
+    assert exc.value.code == "IDN-051"
+
+
+def test_factor_add_remove_and_regenerate_send_a_notice_with_ids_only(m):
+    fid, pw = enrolled(m)
+    assert events(m) == ["mfa.factor_added"]
+    _, claims = signed_in(m, fid, pw)
+    m.svc.regenerate_recovery_codes(claims)
+    m.svc.remove_factor(claims, fid)
+    assert events(m) == ["mfa.factor_added", "mfa.recovery_regenerated", "mfa.factor_removed"]
+    for n in m.notices.sent:
+        assert set(n) == {"event", "realm", "subject"}
+        assert (n["realm"], n["subject"]) == ("customer", "p-clerk")
+
+
+def test_lockout_notice_is_sent_once_per_lock(m):
+    fid, pw = enrolled(m)
+    m.notices.sent.clear()
+    for i in range(m.svc.cfg.max_attempts + 3):  # fresh sources: the account key locks
+        code(lambda: m.svc.sign_in(Realm.CUSTOMER, "p-clerk", pw, m.code(fid, 5),
+                                   tenant_id="t-a", source=f"ip-{i}"))
+    assert events(m) == ["mfa.locked"]
+
+
+def test_stranger_wrong_passwords_send_no_notice(m):
+    enrolled(m)
+    m.notices.sent.clear()
+    for i in range(m.svc.cfg.max_attempts + 3):  # one source (pair key) and many (padding)
+        for src in ("ip-9", f"ip-{i}"):
+            code(lambda: m.svc.sign_in(Realm.CUSTOMER, "p-clerk", "wrong-pw", "123456",
+                                       tenant_id="t-a", source=src))
+    assert events(m) == []
+
+
+def test_a_failed_notice_is_audited_and_the_change_stands(m):
+    m.notices.fail = True
+    fid, _ = enrolled(m)
+    assert m.factors.get_factor(fid).status.value == "active"
+    denies = [e for e in m.w.audit.events() if e.action == "mfa.notice"]
+    assert denies and denies[-1].decision == "deny" and denies[-1].tenant is None

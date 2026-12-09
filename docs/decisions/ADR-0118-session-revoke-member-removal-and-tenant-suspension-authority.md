@@ -1,0 +1,32 @@
+# ADR-0118: Who may revoke sessions, remove members and suspend a tenant (extends ADR-0007)
+
+Status: Proposed
+Owner: eldon
+Approved by: pending (Tier 3 auth ADR: the partner's review and a security review per AGENTS.md)
+
+## Context
+The identity core (`services/control-plane/identity/service.py`) can revoke a membership's sessions, end every session of a person, suspend or remove a membership and suspend a tenant. Each method says "callers authorise first", and nothing in the core checks the caller (Q-155 LOW-14). [ADR-0007](ADR-0007-identity.md) does not say who may call them (Q-149). Q-149 was answered on 2026-11-26 (Eldon, delegated, safest option) and asked for a new ADR that extends ADR-0007 rather than an edit. This record writes that answer down. SEC-026 (this PR) adds the single-use, action-bound step-up grant (ADR-0047 F2) that the rules below depend on.
+
+## Decision
+1. **Own sessions.** Any signed-in person may end their own sessions (logout, or "sign out everywhere") without step-up. Ending one's own sessions only lowers access.
+2. **Other people's sessions in a tenant.** Only a member whose roles in that tenant include the owner role or an `is_admin` role may revoke another member's sessions. Each call needs a single-use step-up grant bound to the action, the target person and tenant and the request digest (ADR-0047 F2, `MfaService.step_up_for` and `redeem_step_up`). The time-window step-up alone is not enough.
+3. **Member removal and membership suspension.** These follow the same rule as item 2: an owner or `is_admin` member of that tenant, with an action-bound step-up grant. Added by this ADR, beyond the Q-149 answer: nobody may remove or suspend the tenant's last active owner. That needs the owner-transfer flow (not built) or break-glass recovery (ADR-0047 F3).
+4. **Tenant suspension.** Only staff may suspend a tenant, never a customer. A suspension needs two different staff admins: one requests and a second approves. They must be two people, not two accounts of one human; the same-person check from PLT-047 and ADR-0110 applies. Each staff admin needs an action-bound step-up grant for their own step. Added by this ADR, beyond the Q-149 answer: lifting a suspension follows the same two-person rule, and the tenant's own audit also records it, with staff shown only as a role label (as Q-455 does for flag changes). Each request, approval, refusal and lift is recorded in the platform security audit stream.
+5. **Staff sessions.** Staff get access tokens only, never refresh tokens (as built). A support session is the staff token plus a grant check on every request (as built, ADR-0007 item 7). Added by this ADR: revoking another staff member's sessions is a staff-admin action with an action-bound step-up. A staff member may always end their own sessions.
+6. **Linked accounts.** A staff member's customer accounts are linked by ids that a staff admin records. Self-approval is refused on any match, as built for support grants and staff changes.
+7. **Fail closed.** If the caller cannot be checked, the action is denied: roles not resolved, step-up grant missing or spent, audit write failed, or the same-person check unanswered. Every denial is audited, as every identity decision is today.
+8. **Where it is enforced.** The checks live in the identity core next to the methods they guard, not only at the gateway, so that every caller gets them. Until that code lands, these methods stay internal. No route may call them (Q-155).
+
+## Alternatives rejected
+- Any tenant member may revoke any session in the tenant: a compromised low-privilege account could log out the owner during an incident.
+- Time-window step-up for these actions: a stolen live session could act for five minutes (ADR-0047 Alternatives rejected).
+- One staff admin may suspend a tenant: suspension stops a customer's business, so one compromised or mistaken staff account must not be able to do it alone.
+- A tenant owner may suspend their own tenant: closing or pausing a tenant is a commercial and data-retention flow (offboarding), not an identity switch.
+
+## Consequences
+- Easier: reviewers can check each revoke, remove and suspend path against one list, and the gateway has a rule to enforce.
+- Harder: each of these paths must take a step-up grant. Tenant suspension becomes a request-and-approve flow like staff changes (PLT-047, PLT-048).
+- To build (follow-ups for the SEC-026 owner; no plan rows added here): caller checks in `revoke_sessions`, `suspend_membership`, `remove_membership` and `suspend_tenant`; the last-owner guard; the two-staff-admin tenant suspension flow; the staff-role ADR (Q-225 (b)).
+
+## Supersedes
+None. Extends [ADR-0007](ADR-0007-identity.md) (Accepted). Depends on [ADR-0047](ADR-0047-mfa-design.md) F2.

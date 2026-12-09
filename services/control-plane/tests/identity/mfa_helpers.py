@@ -76,6 +76,19 @@ class AllowSources:
         return source not in self.blocked
 
 
+class Notices:
+    """Notice outbox stand-in (F4): records each notice; `fail` makes it raise."""
+
+    def __init__(self):
+        self.sent = []
+        self.fail = False
+
+    def __call__(self, notice):
+        if self.fail:
+            raise RuntimeError("outbox down")
+        self.sent.append(dict(notice))
+
+
 class Hooked(InMemoryFactorRepository):
     """Runs `on_factors_for` right after a snapshot is returned (interleaving tests)."""
 
@@ -100,9 +113,10 @@ class MfaWorld:
         self.w = w
         self.factors = repo or Hooked()
         self.passwords, self.bootstrap, self.box = FakePasswords(), FakeBootstrap(w.clock), FakeBox()
-        self.sources = AllowSources()
+        self.sources, self.notices = AllowSources(), Notices()
         self.svc = MfaService(idn=w.idn, factors=self.factors, box=self.box,
                               passwords=self.passwords, sources=self.sources,
+                              notices=self.notices,
                               bootstrap=self.bootstrap, config=FAST)
 
     def key(self, factor_id):

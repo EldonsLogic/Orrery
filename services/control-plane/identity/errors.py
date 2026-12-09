@@ -35,12 +35,14 @@ MESSAGES = {
     "IDN-062": "factor enrolment or removal not allowed",
     "IDN-063": "factor unknown",
     "IDN-064": "multi-factor service unavailable",
+    "IDN-065": "step-up grant invalid, used, expired or for another action",
     "IDN-050": "unknown realm",
     "IDN-070": "principal kind not allowed for this action",
     "IDN-071": "restricted staff change refused",
     "IDN-072": "contact channel not valid",
     "IDN-073": "staff change request unknown, expired or already decided",
     "IDN-074": "staff change outcome not known yet",
+    "IDN-075": "account record changed by another request",
     "IDN-051": "identity configuration invalid",
 }
 
@@ -48,6 +50,8 @@ MESSAGES = {
 # Plain words for the gateway to show (Q-431). Codes stay internal; these name what
 # to do next. Codes without an entry fall back to a generic line.
 PUBLIC_TEXT = {
+    "IDN-065": "This approval needs a fresh check with your second factor. Confirm with "
+               "your authenticator again, then retry.",
     "IDN-070": "This action needs a signed-in person, not a service or an agent. "
                "Sign in again with your own staff account.",
     "IDN-071": "Your account may not make this staff change. Ask a platform admin to "
@@ -57,6 +61,8 @@ PUBLIC_TEXT = {
                "send a new request.",
     "IDN-074": "We could not confirm whether this staff change was saved. Wait a minute, "
                "then approve it again to see its result.",
+    "IDN-075": "Your account was changed by another request at the same moment. "
+               "Try again.",
 }
 GENERIC_PUBLIC_TEXT = "That did not work. Sign in again, or ask a platform admin."
 

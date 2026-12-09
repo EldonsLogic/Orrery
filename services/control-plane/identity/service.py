@@ -144,6 +144,14 @@ class IdentityService:
         if not claims.mfa_satisfied or self.now() - claims.auth_time > STEP_UP_MAX_AGE:
             raise IdentityError("IDN-013")
 
+    def step_up_available(self, claims: AccessClaims) -> bool:
+        """Non-consuming check that `require_step_up` would pass now (Q-541, Q-544)."""
+        try:
+            self.require_step_up(claims)
+        except IdentityError:
+            return False
+        return True
+
     def issue_customer_token(self, person_id, tenant_id, *, mfa_satisfied, auth_time) -> TokenPair:
         """One token for one tenant (workspace). Switching workspace calls this again."""
         with self.decision("token.issue", Realm.CUSTOMER, person_id, tenant_id):
@@ -190,17 +198,18 @@ class IdentityService:
                               rec.session_id)
 
     # -- revocation (internal control-plane calls; callers authorise first) --
-    def _bump(self, m: Membership, **changes) -> None:
-        self.repo.put_membership(replace(m, session_version=m.session_version + 1, **changes))
+    def _bump(self, m: Membership, **fields) -> bool:
+        """Field-only bump on the current row (SEC-026, ADR-0047 N2): a stale read
+        never undoes a concurrent suspension. False if the row is gone."""
+        return self.repo.bump_membership_session(m.person_id, m.tenant_id, **fields)
 
     def revoke_sessions(self, person_id, tenant_id, reason: str) -> None:
         with self.decision("session.revoke", Realm.CUSTOMER, person_id, tenant_id, reason):
             if reason not in REVOKE_REASONS:
                 raise IdentityError("IDN-034")
             m = self.repo.get_membership(person_id, tenant_id)
-            if m is None:
+            if m is None or not self._bump(m):
                 raise IdentityError("IDN-009")
-            self._bump(m)
 
     def end_person_sessions(self, person_id, reason: str = "mfa_change") -> None:
         """Every session of the person in every tenant ends: refresh families are
@@ -215,9 +224,8 @@ class IdentityService:
     def suspend_membership(self, person_id, tenant_id) -> None:
         with self.decision("membership.suspend", Realm.CUSTOMER, person_id, tenant_id):
             m = self.repo.get_membership(person_id, tenant_id)
-            if m is None:
+            if m is None or not self._bump(m, status=MembershipStatus.SUSPENDED):
                 raise IdentityError("IDN-009")
-            self._bump(m, status=MembershipStatus.SUSPENDED)
 
     def remove_membership(self, person_id, tenant_id) -> None:
         """Keeps the session high-water mark so a re-admission starts above every

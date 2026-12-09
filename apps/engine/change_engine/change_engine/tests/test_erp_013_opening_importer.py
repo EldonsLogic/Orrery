@@ -313,7 +313,7 @@ def test_malformed_confirmation_hash_is_a_domain_error(backend, hash_value):
 
 
 @pytest.mark.parametrize("change", [
-    lambda r: r.update(version=2),
+    lambda r: r.update(version=1),
     lambda r: r.update(errors=["failed"]),
     lambda r: r["summary"].update(quarantined=1),
     lambda r: r["summary"].update(rows=True),

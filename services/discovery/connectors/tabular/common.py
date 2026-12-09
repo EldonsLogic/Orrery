@@ -41,6 +41,38 @@ def split_ref(ref: str):
     return (col_to_idx(m.group(1)), int(m.group(2))) if m else None
 
 
+MAX_COL, MAX_ROW = 16384, 1048576
+_CELLR = re.compile(r"^\$?([A-Za-z]{1,3})\$?([0-9]{1,7})$")
+_COLR = re.compile(r"^\$?([A-Za-z]{1,3})$")
+_ROWR = re.compile(r"^\$?([0-9]{1,7})$")
+
+
+def _end(part: str):
+    """One end of a range: ('cell', col, row), ('col', col), ('row', row) or None. `$` anchors are accepted."""
+    m = _CELLR.match(part)
+    if m:
+        return ("cell", col_to_idx(m.group(1).upper()), int(m.group(2)))
+    m = _COLR.match(part)
+    if m:
+        return ("col", col_to_idx(m.group(1).upper()), None)
+    m = _ROWR.match(part)
+    return ("row", None, int(m.group(1))) if m else None
+
+
+def parse_range(tok: str):
+    """A conditional-format sqref token (A1, $A$1:$B$2, A:A, 1:1048576) -> (col1, col2, row1, row2), or None
+    when it cannot be read. Whole columns and whole rows span the sheet."""
+    a, sep, b = tok.partition(":")
+    ea, eb = _end(a), _end(b if sep else a)
+    if ea is None or eb is None or ea[0] != eb[0]:
+        return None  # unreadable, or a mix such as A1:B or 1:A that is not valid A1 notation
+    cols = [e[1] for e in (ea, eb) if e[1] is not None]
+    rows = [e[2] for e in (ea, eb) if e[2] is not None]
+    c1, c2 = (min(cols), max(cols)) if cols else (1, MAX_COL)
+    r1, r2 = (min(rows), max(rows)) if rows else (1, MAX_ROW)
+    return c1, c2, r1, r2
+
+
 def detect_header_row(rows: dict) -> int:
     """rows: {row_number: [(text, kind)]} in order. Rule: among the first 10 non-empty rows, the
     first whose cells are all non-numeric text and at least half as many as the widest of them.

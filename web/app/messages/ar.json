@@ -727,7 +727,7 @@
     },
     "flows": {
       "entity": "خاص بـ: {entity}",
-      "diagram": "رسم خطوات {name}",
+      "diagram": "رسم توضيحي لخطوات {name}. الخطوات نفسها في القائمة التالية.",
       "list": "خطوات {name}",
       "line": "{action}: من {from} إلى {to}",
       "by": "ينفّذه: {who}",

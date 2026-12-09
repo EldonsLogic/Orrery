@@ -14,7 +14,7 @@ Q-107 (answered 2026-11-26): any transition on an entity that can post to the le
 2. **Evidence field.** The L0 registry may carry `draft_discard_evidence: {entity_id: {"posts_nothing": true, "basis": "<reviewed reference>"}}`. With it, a pure draft discard of that entity is R1. "Reviewed" rests on the registry itself (L0 configuration with a named source, its hash recorded in the set, the same trust as `entity_classes`); `basis` is format-checked only and names where the review is recorded.
 3. **Narrow scope.** Evidence never lowers a discard whose id or target state carries a posting or reversal word (that is rated as a reversal), never touches any other transition kind, and never changes an entity class or effect. It covers every initial-to-cancel-named move of that entity.
 4. **Fail closed.** A malformed entry (not a mapping, empty id, missing or extra keys, `posts_nothing` not the literal true, basis not a reference) is `TAPI-REGISTRY-001` and refuses the whole set. The checker recomputes with the same registry; a set built with evidence and checked without it is `TAPI-REGISTRY-003`, a stored R1 without evidence is `TAPI-RISK-003`.
-5. **Contract.** `contracts/tool-api.md` is to say the above: Transitions ("`cancel_draft`, R1") becomes R3 when the entity can post, R1 with registry evidence; Registry gains the one lowering input. That edit is owed (outside the OPR-028 PR's allowed paths).
+5. **Contract.** Tool API 0.3.3 to 0.3.4, a patch: no tool, request, response or error shape changes (the new field is in the internal L0 registry, the error codes already exist), and the default only narrows. `contracts/tool-api.md` Transitions now says R3 when the entity can post and R1 with registry evidence; Registry names the one lowering input and its refusal; `contracts/README.md` lists 0.3.4; `contracts/tests/test_tool_api_draft_discard.py` holds the wording. `toolApiVersion` (the stored set format, 0.2.0) is unchanged. Open PR #468 (PLT-036) moves the Tool API to 0.4.0; whichever merges second carries both changes under its number.
 
 ## Alternatives rejected
 - **Keep R1 (decision of 2026-12-04):** rests on an unproven assumption that a draft posts nothing; the partner rejected it.
@@ -25,7 +25,7 @@ Q-107 (answered 2026-11-26): any transition on an entity that can post to the le
 ## Consequences
 - Easier: the floor has no unproven exception; evidence is explicit, per entity and traceable.
 - Harder: until a registry carries evidence, every posting-class draft discard needs approval for agents (it already did, because the effects demand `agent_required`); humans see R3 on a draft discard.
-- Owed: the `contracts/tool-api.md` wording (point 5) and the stale Q-107 interim note; who reviews a `basis` entry before a real registry carries one.
+- Owed: the stale Q-107 interim note in `docs/open-questions.md`; who reviews a `basis` entry before a real registry carries one.
 
 ## Supersedes
 none (replaces the interim R1 of PR #467, which was never an ADR).

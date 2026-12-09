@@ -15,18 +15,20 @@ OPR-028 (Tier 3): a draft discard (`cancel_draft`) that can post is now R3 by de
 - services/operate/tests/toolapi/test_draft_discard_evidence.py: new tests written first (22 of the first 35 red before the change), plus end-to-end cases for a plain entity with and without the registry ledger flag.
 - services/operate/tests/toolapi/test_toolapi.py, test_toolapi_security.py: the R1 assertions now expect R3, and R1 only with evidence.
 - docs/decisions/ADR-0111-draft-discard-r3-default-registry-evidence.md (Proposed) and its INDEX row: needed because `contracts/tool-api.md` states `cancel_draft` is R1 and that the registry never lowers.
-- docs/PLAN.md: OPR-028 stays `doing` (contract wording owed).
+- contracts/tool-api.md 0.3.3 to 0.3.4 (Registry and Transitions paragraphs), contracts/README.md row 3, contracts/tests/test_tool_api_draft_discard.py (new, red first): the contract wording, done in the same PR at the coordinator's request.
+- docs/PLAN.md: OPR-028 done.
 
 ## Decisions
 - ADR-0111 (Proposed) records the partner decision of 2026-12-06 (OPR-028 row, Q-107). Reading used: plain entities with no ledger effect keep R1 for a draft discard (nothing can post); the floor applies whenever the effective ledger flag is true.
 
 ## Checks
-- services/operate/tests, evals/tests: 2240 passed before the end-to-end tests were added; toolapi 319 passed after. services/blueprint/tests: 3662 passed. Eval catalogue snapshot unchanged (it lists no posting-class draft discard).
+- services/operate/tests, evals/tests: 2240 passed before the end-to-end tests were added; toolapi 319 passed after. services/blueprint/tests: 3662 passed. contracts/tests: 1144 passed; check_contracts OK. Eval catalogue snapshot unchanged (it lists no posting-class draft discard).
 - Nothing on main signs or enables a stored tool set yet (signing is the OPR-021 remainder), so the flip lands before that.
 
 ## Tokens or cost
 Unknown.
 
 ## Next step
-- OPR-028 owed: `contracts/tool-api.md` Transitions and Registry wording per ADR-0111 point 5 (contracts path, outside this PR's brief), and the stale Q-107 interim note in docs/open-questions.md.
+- The stale Q-107 interim note in docs/open-questions.md (not an acceptance point of OPR-028).
+- PR #468 (PLT-036) also bumps the Tool API, to 0.4.0; whichever merges second carries both.
 - QA-021 re-point slice: pass the evidence flag when it calls `classify.transition_risk` (defaults to false, fail closed).

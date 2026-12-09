@@ -936,7 +936,8 @@ def hold_alerts(age_hours, resolved=False):
 
 def resolve_hold(matched, chosen, reread_ids=()):
     """5.4: the hold ends when a later re-read identifies exactly one matched payment, or an AP-PAY-06 human picks one
-    of the matched payments. The reversal is applied once, by that payment's key, and the hold clears on all."""
+    of the matched payments. The reversal is applied once, by that payment's key, and that reversal's hold clears on
+    every payment it matched (other held reversals are not touched, see `holds_after_resolving`)."""
     target = None
     if len(reread_ids) == 1 and reread_ids[0] in matched:
         target = reread_ids[0]
@@ -945,6 +946,16 @@ def resolve_hold(matched, chosen, reread_ids=()):
     if target is None:
         return {"cleared": [], "applied_to": None}
     return {"cleared": list(matched), "applied_to": target}
+
+
+def holds_after_resolving(holds, resolved_ref):
+    """5.4: the hold is kept per held reversal (`holds` maps a gateway object ref to the payments it matched). A payment
+    is held while any held reversal still matches it; resolving one reversal removes only that one."""
+    return {ref: pids for ref, pids in holds.items() if ref != resolved_ref}
+
+
+def held_payments(holds):
+    return {pid for pids in holds.values() for pid in pids}
 
 
 @pytest.mark.parametrize("kind", ("refund", "void", "dispute"))
@@ -989,6 +1000,29 @@ def test_a_hold_is_resolved_by_one_record_or_by_a_named_human_and_clears_on_ever
     assert resolve_hold(matched, "pay_9") == {"cleared": [], "applied_to": None}      # not one of the matched payments
 
 
+def test_two_held_reversals_on_one_payment_keep_it_held_until_both_are_resolved():
+    """#393 Fable recheck item 6: a second partial refund on the same conflicting pair is its own held reversal (own
+    apply key, 5.5). Resolving the first must not release the payments: an R3 receipt could post refunded money."""
+    holds = {"re_1": ["pay_1", "pay_2"], "re_2": ["pay_1", "pay_2"]}
+    assert held_payments(holds) == {"pay_1", "pay_2"}
+    after_first = holds_after_resolving(holds, "re_1")
+    assert after_first == {"re_2": ["pay_1", "pay_2"]}
+    still_held = {pid: {"reversal_hold": pid in held_payments(after_first)} for pid in ("pay_1", "pay_2")}
+    for action in ("refund", "void", "post_receipt", "manual_allocation"):
+        assert all(hold_check(action, f) == "PAY-STATE-001" for f in still_held.values()), action
+    after_both = holds_after_resolving(after_first, "re_2")
+    assert after_both == {} and held_payments(after_both) == set()
+    assert hold_check("post_receipt", {"reversal_hold": bool(held_payments(after_both))}) is None
+    # a held reversal that matches only one of the payments keeps only that one held
+    mixed = {"re_1": ["pay_1", "pay_2"], "re_3": ["pay_1", "pay_3"]}
+    assert held_payments(holds_after_resolving(mixed, "re_1")) == {"pay_1", "pay_3"}
+
+
+def test_a_hold_does_not_stop_a_single_match_result_or_a_pending_refund_settling():
+    """5.4: a result that identifies the payment alone is applied; a refund already pending still settles."""
+    assert hold_on_multi_match(["pay_1"], "refund") == {}
+
+
 def test_reversal_hold_is_documented():
     md = (C / "connector-payments.md").read_text(encoding="utf-8")
     rr = md.split("### 5.4 Status re-read", 1)[1].split("\n### ", 1)[0]
@@ -1002,6 +1036,12 @@ def test_reversal_hold_is_documented():
     table = (C.parent / "docs" / "security" / "action-policy-table.md").read_text(encoding="utf-8")
     row = next(line for line in table.splitlines() if line.startswith("| AP-PAY-06"))
     assert "R4" in row and "Not allowed, not even a draft" in row
+    cells = [c.strip() for c in row.strip().strip("|").split("|")]
+    assert "SOD-DIFF" in cells[8] and "SOD-NOT-AGENT-OWNER" in cells[8] and "no fallback" in cells[8]   # separation
+    assert cells[-1] == "Not allowed"                                                                   # break-glass
+    binding = next(line for line in md.split("### 4.3 Approval binding", 1)[1].splitlines() if line.startswith("- AP-PAY-06"))
+    assert "gateway object ref" in binding and "every matched payment id with its revision" in binding and "chosen payment id" in binding
+    assert "kept per held reversal" in rr and "any held reversal still matches it" in rr
     sec11 = md.split("## 11. Ledger posting", 1)[1].split("\n## ", 1)[0]
     assert "reversal hold" in sec11
 

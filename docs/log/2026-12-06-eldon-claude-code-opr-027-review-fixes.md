@@ -3,7 +3,7 @@
 Date: 2026-12-06
 Author: eldon
 Tool and model: claude-code / sonnet-5.5
-Plan IDs: OPR-027, OPR-044
+Plan IDs: OPR-027
 
 ## Summary
 Line-by-line review of PR #559 (Recommended option on every item, items 12 and 16 changed by an independent read) and fixes for the defects it found. Correction to the earlier log: the OPR-027 row stays `doing` (fakes only, route never run under FastAPI, endpoint off); the earlier "row set to done" line is wrong.

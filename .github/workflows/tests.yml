@@ -266,7 +266,7 @@ jobs:
       # --- services/operate ---
       - name: Install dependencies (services/operate)
         if: steps.filter.outputs.operate == 'true' && !cancelled()
-        run: pip install -r services/blueprint/requirements.txt "pydantic>=2"
+        run: pip install -r services/blueprint/requirements.txt "pydantic>=2" fastapi httpx
 
       - name: Lint (services/operate)
         if: steps.filter.outputs.operate == 'true' && !cancelled()

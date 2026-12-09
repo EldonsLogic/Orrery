@@ -42,6 +42,7 @@ class Dependencies:
     auditor: Auditor
     resolve_tenant: Callable[[str], Optional[str]]  # gateway host -> tenant id; never from body or URL
     threads: ThreadRegistry = field(default_factory=ThreadRegistry)
+    updates: object = None  # UpdatesConfig (updates.py) for the notification stream; None = endpoint off (404)
 
 
 @dataclass

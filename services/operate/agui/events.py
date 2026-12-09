@@ -48,7 +48,7 @@ def _size_ok(v) -> bool:
         return False
 
 
-def _valid(ev: dict) -> bool:
+def _valid(ev: dict, custom_names=ALLOWED_CUSTOM_NAMES) -> bool:
     t = ev["type"]
     if t == "RUN_STARTED" or t == "RUN_FINISHED":
         return _id(ev.get("threadId")) and _id(ev.get("runId")) and _size_ok(ev)
@@ -76,17 +76,18 @@ def _valid(ev: dict) -> bool:
     if t == "TOOL_CALL_RESULT":
         return _id(ev.get("toolCallId")) and _id(ev.get("messageId")) and _s(ev.get("content"))
     if t == "CUSTOM":
-        return ev.get("name") in ALLOWED_CUSTOM_NAMES and isinstance(ev.get("value"), dict) and _size_ok(ev["value"])
+        return ev.get("name") in custom_names and isinstance(ev.get("value"), dict) and _size_ok(ev["value"])
     return False
 
 
-def sanitize(ev) -> dict | None:
-    """Return a clean copy of an allow-listed event, or None when it must be dropped."""
+def sanitize(ev, custom_names=ALLOWED_CUSTOM_NAMES) -> dict | None:
+    """Return a clean copy of an allow-listed event, or None when it must be dropped.
+    Each endpoint passes its own Custom names, so the chat runtime can never emit update-stream events."""
     if not isinstance(ev, dict) or ev.get("type") in NEVER_SENT or ev.get("type") not in ALLOWED_EVENT_TYPES:
         return None
     # Only the fields the spec defines for the type travel; rawEvent and unknown keys never do.
     try:
-        if not _valid(ev):
+        if not _valid(ev, custom_names):
             return None
         out = {k: v for k, v in ev.items() if k not in ("rawEvent", "timestamp")}
         if ENGINE_MARKERS.search(json.dumps(out, ensure_ascii=False)):

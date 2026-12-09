@@ -6,7 +6,9 @@ Needs `services/operate` and `services/blueprint/events` (evstream) on the impor
 from .app import create_app
 from .core import Dependencies, handle_request
 from .events import ALLOWED_CUSTOM_NAMES, ALLOWED_EVENT_TYPES
+from .notifications import Notification
+from .updates import UpdatesConfig, handle_updates_request
 from .ports import Approval, Principal, RuntimeContext, RuntimeUsage
 
 __all__ = ["create_app", "Dependencies", "handle_request", "ALLOWED_CUSTOM_NAMES", "ALLOWED_EVENT_TYPES",
-           "Approval", "Principal", "RuntimeContext", "RuntimeUsage"]
+           "Approval", "Notification", "UpdatesConfig", "handle_updates_request", "Principal", "RuntimeContext", "RuntimeUsage"]

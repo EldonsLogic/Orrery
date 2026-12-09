@@ -168,7 +168,8 @@ def test_loop_fails_closed_on_a_report_error_with_an_unknown_code():
 
 def test_chat_stream_carries_the_message_key():
     adapter = AguiRuntimeAdapter(model=Model(), tools=Tools(ReportError("RPT-006")), tool_defs=lambda t: DEFS,
-                                 clock=TickClock(), ids=SequentialIds(), traces=MemoryTraceStore())
+                                 clock=TickClock(), ids=SequentialIds(), traces=MemoryTraceStore(),
+                                 market_for=lambda t: "QA")
     principal = SimpleNamespace(tenant_id="t_abc", subject="u1", role_ids=("owner",), session_id="s1")
     ctx = SimpleNamespace(principal=principal, run_id="r1", user_text="report", locale="ar", run_approvals=[])
     body = next(json.loads(e["content"]) for e in adapter.run(ctx)

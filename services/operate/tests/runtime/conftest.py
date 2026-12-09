@@ -14,7 +14,7 @@ CALLER = Caller("t_acme", "u_1", ("sales",), "s1")
 
 
 def tool(name, risk="R0", roles=("sales",), agent=True, **kw):
-    d = {"name": name, "risk_class": risk, "agent_creatable": agent, "requires": {"roles": list(roles)},
+    d = {"name": name, "entity": None, "risk_class": risk, "agent_creatable": agent, "requires": {"roles": list(roles)},
          "description": f"{name} tool", "input_schema": {"type": "object"}}
     d.update(kw)
     return d
@@ -30,6 +30,14 @@ DEFS = [
         {"id": "approve_large", "kind": "approve", "risk_class": "R2", "agent_creatable": False,
          "allowed_roles": ["sales"]}]),
 ]
+
+
+@pytest.fixture(autouse=True)
+def _loop_tools_take_the_key_only_filter(monkeypatch):
+    """These loop tests are not about the OPR-026 field filter: their hand-written tools (no entity, no schema) take
+    the key-only filter, as the reviewed entity-less tools do. A definition with no `entity` key is still withheld."""
+    import privacy.policy as PP
+    monkeypatch.setattr(PP, "ENTITYLESS_TOOLS", PP.ENTITYLESS_TOOLS | {d["name"] for d in DEFS})
 
 
 class Script:

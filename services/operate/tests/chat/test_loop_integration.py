@@ -19,7 +19,7 @@ class Model:
 def test_history_reaches_model_as_data_and_frame_as_instructions():
     model, ids, clock = Model(), SequentialIds(), TickClock()
     factory = loop_runtime_factory(model=model, tools=None, tool_defs=lambda tenant: [], clock=clock, ids=ids,
-                                   traces=MemoryTraceStore())
+                                   traces=MemoryTraceStore(), market_for=lambda t: "QA")
     svc = ChatService(store=MemoryChatStore(), runtime_factory=factory, ids=ids, clock=clock)
     s = svc.open_session(ALICE)
     first = collect(svc.send(ALICE, s.session_id, "msg-0000001", "hello"))

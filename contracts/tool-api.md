@@ -1,6 +1,6 @@
 # Tool API
 
-Version: 0.3.3
+Version: 0.4.0
 Status: draft
 Owner: eldon
 
@@ -116,6 +116,16 @@ The chat can never do anything the user could not do in the engine's own UI with
 
 **Department assistants are agent-class callers** ([ADR-0043](../docs/decisions/ADR-0043-department-assistants.md), since 0.3.1). A call made through a Blueprint `assistants[]` entry runs with the invoking user's roles and scope (steps 1 to 9) and is also treated as an agent call: the tool's and each transition's `agent_creatable` must be true, `approval.agent_required` and the agent-caller approval defaults of section 5 and section 11 (ledger, tax, export) apply, and approve and reject moves are refused even when the user could make them in person. The gateway also intersects the call with the assistant's tool list, its `transitions` allowlist and its limits. The user's own presence in the chat does not turn an assistant call into a human call. ADR-0043 is still Proposed: until it is Accepted no gateway code resolves `assistants[]`, and an assistant call is denied (fail closed), as the interim in ADR-0062 says.
 
+### 4.1 Request fields `propose` and `tainted` (0.4.0, [ADR-0084](../docs/decisions/ADR-0084-gov-075-contract-minor-versions.md), Q-232, Q-256)
+Two optional request fields, set by the chat runtime and never by model-supplied arguments. `propose` defaults `false`. Caller class comes only from the authenticated principal, never from the request body. For an agent-class caller `tainted` defaults to `true` unless the runtime's signed run context says otherwise; a value in the request body can only raise it, never lower it. For a human caller `tainted` is ignored.
+- `propose: true` parks the call. The gateway runs steps 1 to 5 and 7 of section 4, then creates a pending approval and executes nothing against the engine. It returns `status: "pending_approval"` with the approval id (section 5). A propose call is audited like any call. If a propose call is ever executed, the runtime fails the run closed.
+- `tainted: true` says untrusted content was in the model context when the call was proposed (section 10).
+- **The Tool API enforces approval on its own, whatever the runtime sends.** `propose: false` never bypasses these checks:
+  - An agent-class call at R3 or R4 is refused unconditionally, even when a recorded approval exists. A recorded approval never makes an agent execute R3 or R4 ([ADR-0048](../docs/decisions/ADR-0048-agent-authority-propose-not-act.md) item 3 and item 9). The run stops with `needs_approval`.
+  - An agent-class call at R2, and any `tainted` call at R1 or above, is refused with `approval_required` unless a recorded approval for that exact call (tool, arguments hash, record revision) exists.
+  - `approval_required` is a Tool API error code (section 7); `needs_approval` is the chat run's stop state, not an error code, and the runtime records it whenever either refusal above stops a run.
+- **Confirmation is not approval.** The R2 confirm of a human caller is resolved by the invoking human over the rendered payload. It does not satisfy a required approval rule. A recorded approval comes from an eligible approver under the action-policy row. A service identity never resolves either, and `self_approval` on an approval rule is the only thing that lets the requester be that approver; when it is off the requester never resolves it.
+
 ## 5. Approval-required flag
 `approval.required` is computed at generation time from the Blueprint's approval rules and from platform policy: any tool with `effects.ledger`, `effects.tax` or `effects.external_send` is approval-required for agent callers by default. For human callers via chat, ledger/tax tools execute the same confirm step the UI would. The call returns `status: "pending_approval"` with the approval id; execution happens when an eligible approver decides. The approver cannot be the requester unless the rule allows self-approval.
 
@@ -132,18 +142,26 @@ The chat can never do anything the user could not do in the engine's own UI with
 |---|---|---|
 | `invalid_arguments` | Failed input schema; `details` lists fields | yes, after fixing |
 | `unknown_tool` | Not in this tenant's tool set | no |
+| `unauthenticated` | No valid session (HTTP 401, since 0.4.0). Separate from `permission_denied`: the caller is not known, so nothing about roles or scope is said | no, sign in again |
 | `permission_denied` | Role/scope/field check failed | no |
 | `approval_required` | Call parked; see `approval` | no (wait) |
 | `guard_failed` | Workflow guard not satisfied | no |
 | `not_found` | Record missing or outside scope (indistinguishable on purpose) | no |
 | `conflict` | Record changed since read (version mismatch) | yes, re-read |
 | `idempotency_conflict` | Key reused with other arguments | no |
+| `payload_too_large` | Request body over the gateway size cap (HTTP 413, since 0.4.0); `details.limit` names the cap in bytes. Until a gateway adopts 0.4.0 it may keep answering `400 invalid_arguments` with `details.limit` | no, after shrinking |
 | `rate_limited` | Per user/tenant/tool limit | yes, after `retry_after_s` |
+| `audit_unavailable` | The audit record cannot be written to the local audit volume, or its backlog is over its cap (HTTP 503, since 0.4.0). The store of record being down does not by itself refuse. No call executes without its audit record | yes, after `retry_after_s` |
 | `budget_exceeded` | AI or tool budget exhausted | no |
 | `engine_error` | Engine rejected or failed | maybe |
 | `internal_error` | Our bug | maybe |
 
+HTTP binding (since 0.4.0): `unauthenticated` is 401, `permission_denied` 403, `payload_too_large` 413, `audit_unavailable` 503. No live route is exposed before verified tenant, user and session ids are bound to audit records, and no HTTP binding before a durable audit spool exists.
+
 `message_key` is an i18n key; the chat renders it in the user's language. Never put raw engine stack traces, SQL or other tenants' data in an error.
+
+### 7.0 Chat codes (since 0.4.0, Q-261)
+The chat-level codes `chat_session_not_found`, `chat_run_in_progress`, `chat_message_too_long`, `chat_message_empty`, `chat_message_id_invalid`, `chat_message_id_conflict`, `chat_rate_limited` (slot `minutes`), `chat_limit_unavailable` and `chat_cancelled` are catalog entries of class `chat` in [tool-api-error-catalog.json](tool-api-error-catalog.json) 0.4.0 (ADR-0036 rules: messages only from the catalog, Arabic `unreviewed` until the ADR-0033 review). They are chat-level: they do not use the table above and carry no engine or record data. `services/operate/chat/errors.py` and `web/app` still emit and map the older `errors.chat_*` keys until row OPR-022 moves them to the catalog in one PR (it also reconciles the `message_key` format, `errors.chat_*` against the catalog's `errors.domain.chat_*`); until then the catalog entries are the contract and the runtime is not yet conformant.
 
 ### 7.1 Domain errors (optional `domain` block)
 A business failure may add a `domain` block. The top-level `code`, `message_key` and `retryable` stay as above (a client that ignores `domain` behaves exactly as before).
@@ -175,7 +193,7 @@ A business failure may add a `domain` block. The top-level `code`, `message_key`
 - Write tools have a stricter default rate than read tools.
 
 ## 10. Safety rules for tool inputs
-- Content read from customer tools or documents is untrusted. It reaches the model only as quoted data, and a tool call proposed while untrusted content is in context is flagged `tainted: true`; tainted write calls on ledger/tax/external-send tools always require human approval.
+- Content read from customer tools or documents is untrusted. It reaches the model only as quoted data, and a tool call proposed while untrusted content is in context is flagged `tainted: true`; a tainted call at R1 or above always requires a recorded approval (section 4.1), and tainted ledger, tax and external-send writes are never auto-approved.
 - Arguments are validated by schema before the role check, and re-validated by the engine adapter.
 - No tool accepts SQL, code, formulas, URLs to fetch, API keys or role names from the caller.
 

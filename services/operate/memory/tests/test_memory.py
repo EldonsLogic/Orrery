@@ -1,10 +1,14 @@
 import json
+import re
 from pathlib import Path
 
 import pytest
 from mem_helpers import A, A2, B
 
-from memory import MemoryConfig, MemoryRefused, MemoryService, Scope
+import logging
+
+from memory import AdminClaims, MemoryConfig, MemoryRefused, MemoryService, Scope, user_message
+from memory.errors import CODES
 
 
 def put(svc, scope=A, text="Prefers short answers in Arabic", **kw):
@@ -255,7 +259,7 @@ def test_audit_hash_and_length_only(env):
     types = [t for _, _, t, _ in sink.events]
     assert types == ["memory.written", "memory.read", "memory.listed"]
     w = sink.events[0][3]
-    assert w["length"] == len(text) and w["hash"].startswith("hmac-sha256:")
+    assert w["length"] == len(text) and re.fullmatch(r"[0-9a-f]{64}", w["hash"])
 
 
 def test_no_salt_no_hash(env):
@@ -317,7 +321,8 @@ def test_recall_limits(env):
 
 def test_expired_rows_are_deleted_and_not_counted(env):
     svc, clock, sink, store = env
-    small = MemoryService(store, clock, svc._ids, sink, MemoryConfig(max_entries_per_tenant=3, max_entries_per_user=3))
+    small = MemoryService(store, clock, svc._ids, sink, MemoryConfig(max_entries_per_tenant=3, max_entries_per_user=3, purge_cap_floor=10),
+                          store_clock=clock)
     for i in range(3):
         put(small, text=f"short {i}", ttl_s=10)
     assert code(put, small, A2, text="blocked") == "quota_exceeded"
@@ -432,3 +437,681 @@ def test_ordinary_digit_heavy_sentence_not_refused(env):
     svc, *_ = env
     e = put(svc, text="We have 1500 customers, 120 stores and 340 staff since 2019", kind="fact")
     assert e.status == "verified" and "1500" in e.text
+
+
+# ---- OPR-022: admin listing (Q-394) and purge safeguards (Q-395) ----------------------------------------------
+def claims(svc, tenant="t_acme", actor="u_admin", role="admin", age=0.0):
+    return AdminClaims(tenant, actor, svc._clock() - age, role)
+
+
+def _grant(svc, tenant="t_acme", actor="u_admin"):
+    """`allow_one_purge` refuses every call until OPR-022 part (a) (ADR-0091 item 3), so the purge mechanics are tested by
+    installing the grant the way the future bound override will."""
+    assert svc._halted.get(tenant) == "cap_exceeded"
+    svc._override[tenant] = (actor, svc._now() + svc._cfg.purge_override_ttl_s)
+
+
+def test_admin_list_withholds_text_and_is_audited(env):
+    svc, clock, sink, store = env
+    put(svc, A, text="Prefers short answers"); put(svc, A2, text="Uses SAR", kind="fact")
+    page = svc.admin_list("t_acme", claims(svc))
+    rows = page["entries"]
+    assert {r["user_id"] for r in rows} == {"u_1", "u_2"} and all("text" not in r for r in rows)
+    assert all(r["length"] > 0 for r in rows) and page["truncated"] is False
+    assert sink.events[-1][2:] == ("memory.admin_listed", {"count": 2, "truncated": False})
+    put(svc, B, text="other tenant")
+    assert len(svc.admin_list("t_acme", claims(svc))["entries"]) == 2
+
+
+@pytest.mark.parametrize("bad", [False, None, "yes", 1, True])
+def test_admin_needs_verified_claims_object(env, bad):
+    svc, *_ = env
+    assert code(svc.admin_list, "t_acme", bad) == "not_admin"
+    assert code(svc.admin_reveal, "t_acme", bad, "u_1", "mem_1", "support ticket 12") == "not_available"
+
+
+def test_claims_for_another_tenant_or_stale_stepup_refused(env):
+    svc, clock, sink, store = env
+    e = put(svc, A)
+    other = claims(svc, tenant="t_beta")
+    assert code(svc.admin_list, "t_acme", other) == "not_admin"
+    assert code(svc.admin_reveal, "t_acme", other, "u_1", e.entry_id, "support ticket 12") == "not_available"
+    assert code(svc.admin_list, "t_acme", claims(svc, age=10_000)) == "not_admin"       # step-up too old
+    assert code(svc.admin_list, "t_acme", claims(svc, age=-500)) == "not_admin"         # step-up in the future
+    assert code(svc.admin_list, "t_acme", AdminClaims("t_acme", "u_admin", float("nan"), "admin")) == "not_admin"
+    assert code(svc.admin_list, "t_acme", AdminClaims("bad id", "u_admin", clock(), "admin")) == "not_admin"
+    assert code(svc.admin_list, "t_acme", AdminClaims("t_acme", "u_admin", clock(), "owner")) == "not_admin"
+
+
+def test_admin_list_audit_failure_refuses(env):
+    svc, clock, sink, store = env
+    put(svc, A)
+    sink.fail = True
+    assert code(svc.admin_list, "t_acme", claims(svc)) == "audit_failed"
+
+
+def test_admin_list_truncates_newest_first_and_says_so(env):
+    svc, clock, sink, store = env
+    small = MemoryService(store, clock, svc._ids, sink, MemoryConfig(admin_list_max=2), salt=b"s", store_clock=clock)
+    ids = []
+    for i in range(3):
+        ids.append(put(small, text=f"note number {i}").entry_id); clock.advance(1)
+    page = small.admin_list("t_acme", claims(small))
+    assert page["truncated"] is True and page["next_offset"] == 2
+    assert [r["entry_id"] for r in page["entries"]] == [ids[2], ids[1]]            # newest first
+    page2 = small.admin_list("t_acme", claims(small), offset=page["next_offset"])
+    assert [r["entry_id"] for r in page2["entries"]] == [ids[0]] and page2["truncated"] is False
+    assert sink.events[-2][3] == {"count": 2, "truncated": True}
+    assert code(small.admin_list, "t_acme", claims(small), -1) == "invalid_input"
+
+
+def test_expired_entries_excluded_from_admin_list(env):
+    svc, clock, sink, store = env
+    old = put(svc, A, text="old note", ttl_s=10)
+    keep = put(svc, A, text="fresh note")
+    clock.advance(11)
+    page = svc.admin_list("t_acme", claims(svc))
+    assert [r["entry_id"] for r in page["entries"]] == [keep.entry_id]
+
+
+def _expire(svc, clock, n=2):
+    for i in range(n):
+        put(svc, text=f"short {i}", ttl_s=10)
+    clock.advance(11)
+    svc.sweep("t_acme")
+    clock.advance(61)
+
+
+def test_purge_needs_second_clock(env):
+    svc, clock, sink, store = env
+    no2 = MemoryService(store, clock, svc._ids, sink, salt=b"s")          # no store_clock
+    _expire(no2, clock)
+    no2.sweep("t_acme")
+    assert len(store.list(A)) == 2 and sink.events[-1][2:] == ("memory.purge_halted", {"reason": "no_second_clock", "count": 2})
+
+
+def test_missing_store_clock_is_logged_once_at_startup(env, caplog):
+    svc, clock, sink, store = env
+    with caplog.at_level(logging.WARNING):
+        no2 = MemoryService(store, clock, svc._ids, sink, salt=b"s")
+    assert any("store clock" in r.getMessage() for r in caplog.records)
+    assert sink.events[-1][2] == "memory.store_clock_missing" and sink.events[-1][0] == "platform"
+    n = len(sink.events)
+    with caplog.at_level(logging.WARNING):
+        MemoryService(store, clock, svc._ids, sink, salt=b"s", store_clock=clock)
+    assert len(sink.events) == n                                       # wired: silent
+    sink.fail = True
+    MemoryService(store, clock, svc._ids, sink, salt=b"s")             # a failing sink never breaks startup
+
+
+def test_purge_halts_when_clocks_disagree(env):
+    svc, clock, sink, store = env
+    _expire(svc, clock)
+    svc._store_clock = lambda: clock.now + 3600
+    svc.sweep("t_acme")
+    assert len(store.list(A)) == 2 and sink.events[-1][3]["reason"] == "clock_mismatch"
+    svc._store_clock = lambda: clock.now
+    svc.sweep("t_acme")
+    assert store.list(A) == []
+
+
+def _boom():
+    raise RuntimeError("down")
+
+
+@pytest.mark.parametrize("bad", [_boom, lambda: float("nan"), lambda: True, lambda: "5", lambda: None])
+def test_bad_store_clock_keeps_rows_hidden_and_halts(env, bad):
+    svc, clock, sink, store = env
+    _expire(svc, clock)
+    svc._store_clock = bad
+    svc.sweep("t_acme")
+    halts = [e for e in sink.events if e[2] == "memory.purge_halted"]
+    assert len(store.list(A)) == 2 and halts[-1][3]["reason"] == "no_second_clock"
+    assert svc.recall(A) == []
+
+
+def test_sink_failure_during_halt_keeps_rows_without_error(env):
+    svc, clock, sink, store = env
+    _expire(svc, clock)
+    svc._store_clock = lambda: clock.now + 3600
+    sink.fail = True
+    r = svc.sweep("t_acme")                                            # no exception
+    assert (r.pending, r.halted, r.alert_failed) == (2, "clock_mismatch", True)
+    assert len(store.list(A)) == 2
+
+
+def test_failed_halt_alert_is_logged_and_retried_when_the_sink_recovers(env, caplog):
+    svc, clock, sink, store = env
+    _expire(svc, clock)
+    svc._store_clock = lambda: clock.now + 3600
+    sink.fail = True
+    with caplog.at_level(logging.ERROR):
+        svc.sweep("t_acme")
+    assert "alert could not be recorded" in caplog.text
+    assert [e for e in sink.events if e[2] == "memory.purge_halted"] == []
+    sink.fail = False
+    r = svc.sweep("t_acme")                                            # the alert was never delivered: it is sent now
+    assert r.alert_failed is False and r.halted == "clock_mismatch"
+    assert [e[3]["reason"] for e in sink.events if e[2] == "memory.purge_halted"] == ["clock_mismatch"]
+    svc.sweep("t_acme")                                                # delivered once: not repeated
+    assert [e[2] for e in sink.events].count("memory.purge_halted") == 1
+    assert len(store.list(A)) == 2                                     # rows kept and hidden throughout
+
+
+def test_sweep_reports_no_halt_when_all_is_well(env):
+    svc, clock, sink, store = env
+    _expire(svc, clock)
+    r = svc.sweep("t_acme")
+    assert (r.halted, r.alert_failed) == (None, False) and store.list(A) == []
+
+
+def test_store_clock_must_also_call_a_row_expired_before_it_is_deleted(env):
+    svc, clock, sink, store = env
+    e = put(svc, ttl_s=100)
+    clock.advance(101); svc.sweep("t_acme"); clock.advance(61)         # service clock: expired at two readings
+    svc._store_clock = lambda: e.expires_at - 5                        # store clock, within skew, still calls it live
+    svc.sweep("t_acme")
+    assert store.get(A, e.entry_id) is not None                        # kept: cutoff is the earlier of the two readings
+    svc._store_clock = lambda: clock.now                               # clocks agree again; two readings needed again
+    clock.advance(1); svc.sweep("t_acme"); clock.advance(61); svc.sweep("t_acme")
+    assert store.get(A, e.entry_id) is None
+
+
+def test_there_is_no_operator_role_and_reveal_refuses_every_call(env):
+    svc, clock, sink, store = env
+    e = put(svc)
+    assert code(svc.admin_list, "t_acme", claims(svc, role="operator")) == "not_admin"
+    assert svc.admin_list("t_acme", claims(svc))["entries"]
+    n = len(sink.events)
+    for c in (claims(svc), claims(svc, role="operator"), False, None):      # ADR-0091 item 11: reveal is off
+        assert code(svc.admin_reveal, "t_acme", c, "u_1", e.entry_id, "support ticket 9") == "not_available"
+    assert len(sink.events) == n                                           # nothing audited, nothing returned
+
+
+def test_messages_exist_in_english_and_arabic_and_never_show_a_code():
+    for c in CODES:
+        en, ar = user_message(c), user_message(c, "ar")
+        assert en and ar and en != ar and c not in en and c not in ar and "_" not in ar, c
+        assert any("؀" <= ch <= "ۿ" for ch in ar) and not any("a" <= ch.lower() <= "z" for ch in ar), c
+    assert user_message("not_admin", "ar-SA") == user_message("not_admin", "AR")
+    assert user_message("not_admin", "fr") == user_message("not_admin")
+    assert user_message("something_new", "ar") != user_message("something_new")
+
+
+def test_halt_alert_is_emitted_once_per_reason_until_it_clears(env):
+    svc, clock, sink, store = env
+    _expire(svc, clock)
+    svc._store_clock = lambda: clock.now + 3600
+    for _ in range(3):
+        svc.sweep("t_acme")
+    assert [e[2] for e in sink.events].count("memory.purge_halted") == 1
+    svc._store_clock = None
+    svc.sweep("t_acme")                                                # a different reason alerts again
+    assert [e[3]["reason"] for e in sink.events if e[2] == "memory.purge_halted"] == ["clock_mismatch", "no_second_clock"]
+    svc._store_clock = lambda: clock.now
+    svc.sweep("t_acme")                                                # reason cleared, rows purged
+    assert store.list(A) == []
+    _expire(svc, clock)
+    svc._store_clock = lambda: clock.now + 3600
+    svc.sweep("t_acme")                                                # same reason after clearing: alerts again
+    assert [e[2] for e in sink.events].count("memory.purge_halted") == 3
+
+
+def test_count_rows_not_called_while_halted(env):
+    svc, clock, sink, store = env
+    _expire(svc, clock)
+    svc._store_clock = lambda: clock.now + 3600
+    calls = []
+    real = store.count_rows
+    store.count_rows = lambda t: calls.append(t) or real(t)
+    svc.sweep("t_acme"); svc.sweep("t_acme")
+    assert calls == []
+
+
+def _capped(env, **cfg):
+    svc, clock, sink, store = env
+    return MemoryService(store, clock, svc._ids, sink, MemoryConfig(**cfg), salt=b"s", store_clock=clock)
+
+
+def test_purge_cap_stops_a_mass_purge_and_alerts(env):
+    svc, clock, sink, store = env
+    small = _capped(env, purge_cap_floor=2, purge_cap_share=0.5)
+    for i in range(3):
+        put(small, text=f"short {i}", ttl_s=10)
+    put(small, text="keeper", ttl_s=10_000)
+    clock.advance(11); small.sweep("t_acme"); clock.advance(61)
+    small.sweep("t_acme")                       # 3 of 4 rows (> 50 %, > floor 2): halted
+    assert len(store.list(A)) == 4 and sink.events[-1][3] == {"reason": "cap_exceeded", "count": 3}
+    small.sweep("t_acme")                       # still halted until an operator acts
+    assert len(store.list(A)) == 4
+
+
+def test_purge_cap_floor_defaults_to_zero_and_fails_closed(env):
+    assert MemoryConfig().purge_cap_floor == 0
+    svc, clock, sink, store = env
+    tiny = _capped(env)                          # default config: no floor
+    put(tiny, text="only row", ttl_s=10)
+    clock.advance(11); tiny.sweep("t_acme"); clock.advance(61)
+    tiny.sweep("t_acme")                         # 1 of 1 row (> 50 %): a floor of 0 allows nothing extra
+    assert len(store.list(A)) == 1 and sink.events[-1][3] == {"reason": "cap_exceeded", "count": 1}
+
+
+def test_cap_counts_purged_per_window_not_per_run(env):
+    svc, clock, sink, store = env
+    small = _capped(env, purge_cap_floor=1, purge_cap_share=0.5, purge_cap_window_s=1000)
+    for i in range(6):
+        put(small, text=f"short {i}", ttl_s=10 + 100 * i)
+    # drip: expire one row at a time; each run alone is under the share, the window total is not
+    for _ in range(6):
+        clock.advance(100); small.sweep("t_acme"); clock.advance(61); small.sweep("t_acme")
+    assert len(store.list(A)) > 0                                       # the drip was stopped before it wiped the tenant
+    assert any(e[3].get("reason") == "cap_exceeded" for e in sink.events if e[2] == "memory.purge_halted")
+
+
+def test_allow_one_purge_refuses_every_call_until_opr_023(env):
+    """ADR-0091 item 3: the override needs run binding, an owner notice and a platform alert (OPR-022 part (a)); until then it
+    is off, for every claim, with or without a standing cap halt, and nothing is audited or granted."""
+    svc, clock, sink, store = env
+    svc._halted["t_acme"] = "cap_exceeded"
+    n = len(sink.events)
+    for c in (claims(svc), claims(svc, role="operator"), claims(svc, age=10_000), False, None):
+        assert code(svc.allow_one_purge, "t_acme", c, "legit tenant cleanup") == "not_available"
+    assert code(svc.allow_one_purge, "t_acme", claims(svc), "") == "not_available"
+    assert "t_acme" not in svc._override and len(sink.events) == n
+
+
+def test_granted_override_purges_exactly_one_run(env):
+    svc, clock, sink, store = env
+    small = _capped(env, purge_cap_floor=2, purge_cap_share=0.5)
+    for i in range(3):
+        put(small, text=f"short {i}", ttl_s=10)
+    put(small, text="keeper", ttl_s=10_000)
+    clock.advance(11); small.sweep("t_acme"); clock.advance(61); small.sweep("t_acme")
+    _grant(small)
+    small.sweep("t_acme")
+    assert len(store.list(A)) == 1                                       # purged
+    for i in range(3):                                                  # next halt is not overridden again
+        put(small, text=f"again {i}", ttl_s=10)
+    clock.advance(11); small.sweep("t_acme"); clock.advance(61); small.sweep("t_acme")
+    assert len(store.list(A)) == 4
+
+
+def test_override_expires_if_no_purge_run_uses_it(env):
+    svc, clock, sink, store = env
+    small = _capped(env, purge_cap_floor=2, purge_cap_share=0.5, purge_override_ttl_s=3600)
+    for i in range(3):
+        put(small, text=f"short {i}", ttl_s=10)
+    put(small, text="keeper", ttl_s=10_000)
+    clock.advance(11); small.sweep("t_acme"); clock.advance(61); small.sweep("t_acme")
+    _grant(small)
+    clock.advance(3601)                                                   # nobody ran a purge for an hour
+    small.sweep("t_acme")
+    assert len(store.list(A)) == 4                                        # the stale override did nothing
+    assert "t_acme" not in small._override
+
+
+def _cap_halted(env):
+    svc, clock, sink, store = env
+    small = _capped(env, purge_cap_floor=2, purge_cap_share=0.5)
+    for i in range(3):
+        put(small, text=f"short {i}", ttl_s=10)
+    put(small, text="keeper", ttl_s=10_000)
+    clock.advance(11); small.sweep("t_acme"); clock.advance(61)
+    return small
+
+
+def test_admin_claims_role_is_required():
+    with pytest.raises(TypeError):
+        AdminClaims("t_acme", "u_admin", 1.0)
+
+
+def test_failed_cap_alert_is_retried_while_halt_stands(env):
+    svc, clock, sink, store = env
+    small = _cap_halted(env)
+    sink.fail = True
+    r = small.sweep("t_acme")                   # cap halt; alert cannot be recorded
+    assert r.halted == "cap_exceeded" and r.alert_failed
+    r = small.sweep("t_acme")                   # still failing, still reported
+    assert r.alert_failed
+    sink.fail = False
+    r = small.sweep("t_acme")                   # sink back: the standing halt's alert is delivered
+    assert r.halted == "cap_exceeded" and not r.alert_failed
+    assert [e[2] for e in sink.events].count("memory.purge_halted") == 1
+    small.sweep("t_acme")
+    assert [e[2] for e in sink.events].count("memory.purge_halted") == 1   # not repeated once delivered
+    assert len(store.list(A)) == 4
+
+
+def test_no_cap_halt_has_a_plain_message(env):
+    for loc in ("en", "ar"):
+        assert user_message("no_cap_halt", loc) != user_message("something_new", loc)
+
+
+def test_override_use_is_audited_when_the_run_consumes_it(env):
+    svc, clock, sink, store = env
+    small = _cap_halted(env)
+    small.sweep("t_acme")
+    _grant(small)
+    assert not [e for e in sink.events if e[2] == "memory.purge_override_used"]
+    small.sweep("t_acme")
+    used = [e for e in sink.events if e[2] == "memory.purge_override_used"]
+    assert len(used) == 1 and used[0][3] == {"count": 3} and used[0][1] == "u_admin"
+    assert len(store.list(A)) == 1
+
+
+def test_override_not_consumed_if_its_use_cannot_be_audited(env):
+    svc, clock, sink, store = env
+    small = _cap_halted(env)
+    small.sweep("t_acme")
+    _grant(small)
+    sink.fail = True
+    small.sweep("t_acme")
+    assert len(store.list(A)) == 4 and "t_acme" in small._override       # nothing purged, grant kept
+    sink.fail = False
+    small.sweep("t_acme")
+    assert len(store.list(A)) == 1
+
+
+@pytest.mark.parametrize("kw", [{"admin_list_max": 2.5}, {"purge_cap_floor": 1.5}, {"admin_reveal_limit": 2.5},
+                                {"purge_override_ttl_s": 0}, {"clock_skew_s": 0}, {"purge_cap_share": 0}, {"purge_cap_share": 1.5},
+                                {"purge_cap_floor": -1}, {"admin_list_max": 0}, {"admin_reveal_limit": 0},
+                                {"purge_cap_share": float("nan")}])
+def test_config_validates_its_fields(kw):
+    with pytest.raises(ValueError) as e:
+        MemoryConfig(**kw)
+    assert next(iter(kw)) in str(e.value)
+    MemoryConfig(purge_cap_share=1, purge_cap_floor=0, admin_list_max=1)
+
+
+def test_not_admin_has_a_plain_message_and_no_code_reaches_the_user(env):
+    msg = user_message("not_admin")
+    assert msg == ("Only a workspace owner or admin who confirmed their sign-in just now can open the memory list.")
+    for c in CODES:
+        m = user_message(c)
+        assert m and c not in m and "_" not in m, c
+    assert user_message("something_new") and "something_new" not in user_message("something_new")
+    with pytest.raises(MemoryRefused) as e:
+        env[0].admin_list("t_acme", False)
+    assert e.value.code == "not_admin" and e.value.code not in user_message(e.value.code)
+    assert "not_admin" not in str(user_message(e.value.code))
+
+
+def test_cap_halt_clears_when_nothing_is_waiting_any_more(env):
+    svc, clock, sink, store = env
+    small = _capped(env, purge_cap_floor=2, purge_cap_share=0.5)
+    for i in range(3):
+        put(small, text=f"short {i}", ttl_s=10)
+    put(small, text="keeper", ttl_s=10_000)
+    clock.advance(11); small.sweep("t_acme"); clock.advance(61); small.sweep("t_acme")
+    assert small._halted["t_acme"] == "cap_exceeded"
+    small.erase_user(A)                                                   # the rows are gone: nothing waits
+    small.sweep("t_acme")
+    assert "t_acme" not in small._halted
+
+
+def test_clock_fault_never_replaces_a_standing_cap_halt(env):
+    svc, clock, sink, store = env
+    small = _cap_halted(env)
+    small.sweep("t_acme")                                                 # cap halt: 3 of 4 rows
+    small._store_clock = lambda: clock.now + 3600
+    r = small.sweep("t_acme")                                             # a clock fault while the cap halt stands
+    assert (r.halted, r.alert_failed) == ("cap_exceeded", False)
+    assert [e[3]["reason"] for e in sink.events if e[2] == "memory.purge_halted"] == ["cap_exceeded", "clock_mismatch"]
+    small._store_clock = lambda: clock.now
+    clock.advance(small._cfg.purge_cap_window_s + 1)                     # clocks agree, the cap window has expired
+    r = small.sweep("t_acme")
+    assert r.halted == "cap_exceeded" and len(store.list(A)) == 4        # still no purge without an override
+    _grant(small)   # still a cap halt
+    small.sweep("t_acme")
+    assert "t_acme" not in small._halted and len(store.list(A)) < 4
+
+
+def test_cap_and_override_count_only_rows_expired_at_the_cutoff(env):
+    svc, clock, sink, store = env
+    small = _capped(env, purge_cap_floor=2, purge_cap_share=0.5)
+    for i in range(3):
+        put(small, text=f"early {i}", ttl_s=10)
+    late = put(small, text="late row", ttl_s=50)
+    put(small, text="keeper", ttl_s=10_000)
+    small._store_clock = lambda: clock.now - 67                          # within skew, behind the service clock
+    clock.advance(51); small.sweep("t_acme"); clock.advance(61)
+    small.sweep("t_acme")                                                 # 4 ready on our clock, 3 at the cutoff
+    assert sink.events[-1][2:] == ("memory.purge_halted", {"reason": "cap_exceeded", "count": 3})
+    _grant(small)
+    small._store_clock = lambda: clock.now - 290                          # nothing is expired at this cutoff
+    small.sweep("t_acme")
+    assert "t_acme" in small._override and len(store.list(A)) == 5        # the grant is not spent on an empty run
+    small._store_clock = lambda: clock.now - 67
+    small.sweep("t_acme")
+    used = [e for e in sink.events if e[2] == "memory.purge_override_used"]
+    assert len(used) == 1 and used[0][3] == {"count": 3}                  # only the rows actually deleted
+    assert store.get(A, late.entry_id) is not None and late.entry_id in small._pending["t_acme"]
+
+
+def test_rows_not_yet_expired_at_the_cutoff_do_not_count_toward_the_cap(env):
+    svc, clock, sink, store = env
+    small = _capped(env, purge_cap_floor=1, purge_cap_share=0.5)
+    early = put(small, text="early row", ttl_s=10)
+    late = [put(small, text=f"late {i}", ttl_s=100) for i in range(2)]
+    put(small, text="keeper", ttl_s=10_000)
+    clock.advance(101); small.sweep("t_acme"); clock.advance(61)
+    small._store_clock = lambda: late[0].expires_at - 5                   # only the early row is expired at the cutoff
+    r = small.sweep("t_acme")                                             # 1 due (not 3): within the floor of 1
+    assert r.halted is None and store.get(A, early.entry_id) is None
+    assert all(store.get(A, e.entry_id) is not None for e in late)
+
+
+def test_one_backward_reading_does_not_lift_a_cap_halt_or_drop_the_grant(env):
+    svc, clock, sink, store = env
+    small = _cap_halted(env)
+    small.sweep("t_acme")                                                 # cap halt
+    _grant(small)
+    small._store_clock = lambda: clock.now + 3600                         # keep the grant unused for now
+    small.sweep("t_acme")
+    small._store_clock = lambda: clock.now
+    clock.advance(-1000); small.sweep("t_acme"); clock.advance(1000)      # one reading before the rows expired
+    assert small._halted["t_acme"] == "cap_exceeded" and "t_acme" in small._override
+    small.sweep("t_acme")                                                 # the next forward reading: rows wait again
+    assert small._halted["t_acme"] == "cap_exceeded" and "t_acme" in small._override   # grant survives
+    assert len(store.list(A)) == 4
+    small._override.pop("t_acme")                                         # without the grant: still no purge
+    clock.advance(61); small.sweep("t_acme"); clock.advance(61); small.sweep("t_acme")
+    assert small._halted["t_acme"] == "cap_exceeded" and len(store.list(A)) == 4
+
+
+def test_override_granted_during_a_clock_fault_is_used_by_the_first_agreeing_run(env):
+    svc, clock, sink, store = env
+    small = _cap_halted(env)
+    small.sweep("t_acme")                                                 # cap halt
+    small._store_clock = lambda: clock.now + 3600
+    r = small.sweep("t_acme")
+    assert (r.halted, r.clock_halted) == ("cap_exceeded", "clock_mismatch")
+    _grant(small)   # still a cap halt
+    small.sweep("t_acme")                                                 # clock-halted run: grant not consumed
+    assert "t_acme" in small._override and not [e for e in sink.events if e[2] == "memory.purge_override_used"]
+    small._store_clock = lambda: clock.now
+    r = small.sweep("t_acme")
+    assert len(store.list(A)) == 1 and (r.halted, r.clock_halted) == (None, None)
+    assert len([e for e in sink.events if e[2] == "memory.purge_override_used"]) == 1
+
+
+def test_undelivered_cap_alert_is_retried_during_a_clock_fault(env):
+    svc, clock, sink, store = env
+    small = _cap_halted(env)
+    sink.fail = True
+    assert small.sweep("t_acme").alert_failed                             # cap alert not delivered
+    small._store_clock = lambda: clock.now + 3600
+    r = small.sweep("t_acme")                                             # clock fault behind the cap halt
+    assert r.alert_failed and (r.halted, r.clock_halted) == ("cap_exceeded", "clock_mismatch")
+    sink.fail = False
+    r = small.sweep("t_acme")                                             # both alerts delivered, once each
+    assert not r.alert_failed
+    assert sorted(e[3]["reason"] for e in sink.events if e[2] == "memory.purge_halted") == ["cap_exceeded", "clock_mismatch"]
+    small.sweep("t_acme")
+    assert [e[2] for e in sink.events].count("memory.purge_halted") == 2
+
+
+def test_failed_delete_after_override_keeps_the_grant_and_the_halt(env):
+    svc, clock, sink, store = env
+    small = _cap_halted(env)
+    small.sweep("t_acme")
+    _grant(small)
+    real = store.delete_expired
+    store.delete_expired = lambda *a: (_ for _ in ()).throw(RuntimeError("db down"))
+    assert code(small.sweep, "t_acme") == "store_failed"
+    assert "t_acme" in small._override and small._halted["t_acme"] == "cap_exceeded"
+    store.delete_expired = real
+    small.sweep("t_acme")
+    assert len(store.list(A)) == 1 and "t_acme" not in small._override
+
+
+def test_rows_marked_on_the_service_clock_are_deleted_once_the_store_clock_agrees(env):
+    svc, clock, sink, store = env
+    early = put(svc, text="early row", ttl_s=10)
+    late = put(svc, text="late row", ttl_s=100)
+    clock.advance(101); svc.sweep("t_acme"); clock.advance(61)
+    svc._store_clock = lambda: late.expires_at - 5
+    svc.sweep("t_acme")                                                   # only the early row is due at the cutoff
+    assert store.get(A, early.entry_id) is None and store.get(A, late.entry_id) is not None
+    svc._store_clock = lambda: clock.now
+    svc.sweep("t_acme")                                                   # its mark was kept: no new 60 s wait
+    assert store.get(A, late.entry_id) is None
+
+
+def test_count_rows_not_called_when_nothing_is_due_at_the_cutoff(env):
+    svc, clock, sink, store = env
+    _expire(svc, clock)
+    svc._store_clock = lambda: clock.now - 290                            # agrees within skew, nothing expired yet
+    calls = []
+    real = store.count_rows
+    store.count_rows = lambda t: calls.append(t) or real(t)
+    r = svc.sweep("t_acme")
+    assert calls == [] and r.halted is None and len(store.list(A)) == 2
+
+
+def _delete_then_fail(store):
+    """A store that commits the delete and then errors (a timeout after commit): the caller cannot tell it from a no-op."""
+    real = store.delete_expired
+
+    def flaky(*a):
+        real(*a)
+        raise RuntimeError("timeout after commit")
+    store.delete_expired = flaky
+    return real
+
+
+def test_delete_that_commits_then_errors_spends_the_override_grant(env):
+    svc, clock, sink, store = env
+    small = _cap_halted(env)
+    small.sweep("t_acme")
+    _grant(small)
+    _delete_then_fail(store)
+    assert code(small.sweep, "t_acme") == "store_failed"
+    assert len(store.list(A)) == 1                                        # the rows really are gone
+    assert "t_acme" not in small._override and small._halted.get("t_acme") is None
+    store.delete_expired = type(store).delete_expired.__get__(store)
+    for i in range(3):
+        put(small, text=f"again {i}", ttl_s=10)
+    clock.advance(11); small.sweep("t_acme"); clock.advance(61); small.sweep("t_acme")
+    assert len(store.list(A)) == 4                                        # one grant did not delete twice
+    assert small._halted["t_acme"] == "cap_exceeded"
+
+
+def test_delete_that_commits_then_errors_still_counts_in_the_cap_window(env):
+    svc, clock, sink, store = env
+    small = _capped(env, purge_cap_floor=2, purge_cap_share=0.1)
+    for i in range(10):
+        put(small, text=f"keeper {i}", ttl_s=10_000)
+    for i in range(2):
+        put(small, text=f"short {i}", ttl_s=10)
+    clock.advance(11); small.sweep("t_acme"); clock.advance(61)
+    _delete_then_fail(store)
+    assert code(small.sweep, "t_acme") == "store_failed"
+    store.delete_expired = type(store).delete_expired.__get__(store)
+    for i in range(2):
+        put(small, text=f"again {i}", ttl_s=10)
+    clock.advance(11); small.sweep("t_acme"); clock.advance(61)
+    assert small.sweep("t_acme").halted == "cap_exceeded"                 # the window remembers the 2 lost rows
+    assert len(store.list(A)) == 12
+
+
+def test_failed_delete_that_removed_nothing_is_not_counted_twice(env):
+    svc, clock, sink, store = env
+    small = _capped(env, purge_cap_floor=0, purge_cap_share=0.5)
+    for i in range(6):
+        put(small, text=f"keeper {i}", ttl_s=10_000)
+    for i in range(4):
+        put(small, text=f"short {i}", ttl_s=10)
+    clock.advance(11); small.sweep("t_acme"); clock.advance(61)
+    real = store.delete_expired
+    store.delete_expired = lambda *a: (_ for _ in ()).throw(RuntimeError("db down"))
+    assert code(small.sweep, "t_acme") == "store_failed"
+    assert small._purged.get("t_acme", []) == []                          # nothing was removed: nothing counted
+    store.delete_expired = real
+    r = small.sweep("t_acme")                                             # the retry is 4 of 10, not 8
+    assert r.halted is None and len(store.list(A)) == 6
+
+
+def test_failed_override_delete_that_removed_nothing_counts_nothing(env):
+    svc, clock, sink, store = env
+    small = _cap_halted(env)
+    small.sweep("t_acme")
+    _grant(small)
+    store.delete_expired = lambda *a: (_ for _ in ()).throw(RuntimeError("db down"))
+    assert code(small.sweep, "t_acme") == "store_failed"
+    before = list(small._purged.get("t_acme", []))
+    assert code(small.sweep, "t_acme") == "store_failed"                  # retried with the kept grant
+    assert small._purged.get("t_acme", []) == before
+
+
+def test_failed_delete_whose_reread_also_fails_counts_all_and_spends_the_grant(env):
+    svc, clock, sink, store = env
+    small = _cap_halted(env)
+    small.sweep("t_acme")
+    _grant(small)
+    real_ids, real_delete = store.expired_ids, store.delete_expired
+
+    def commit_then_fail(*a):
+        real_delete(*a)
+        store.expired_ids = lambda *b: (_ for _ in ()).throw(RuntimeError("db down"))   # the re-read fails too
+        raise RuntimeError("timeout after commit")
+    store.delete_expired = commit_then_fail
+    assert code(small.sweep, "t_acme") == "store_failed"
+    assert len(store.list(A)) == 1                                        # the rows really are gone
+    assert [n for _, n in small._purged["t_acme"]][-1] == 3               # cannot tell: all 3 due rows counted
+    assert "t_acme" not in small._override and small._halted.get("t_acme") is None
+    store.expired_ids = real_ids
+
+
+def test_failed_delete_that_removed_only_some_rows_counts_only_those(env):
+    svc, clock, sink, store = env
+    small = _capped(env, purge_cap_floor=0, purge_cap_share=0.5)
+    for i in range(6):
+        put(small, text=f"keeper {i}", ttl_s=10_000)
+    for i in range(4):
+        put(small, text=f"short {i}", ttl_s=10)
+    clock.advance(11); small.sweep("t_acme"); clock.advance(61)
+    real = store.delete_expired
+
+    def partial(tenant, cutoff, only_ids):
+        real(tenant, cutoff, set(sorted(only_ids)[:1]))                  # commits one row, then errors
+        raise RuntimeError("timeout mid-delete")
+    store.delete_expired = partial
+    assert code(small.sweep, "t_acme") == "store_failed"
+    assert len(store.list(A)) == 9
+    assert [n for _, n in small._purged["t_acme"]] == [1]                 # only the row that is gone is counted
+    store.delete_expired = real
+    r = small.sweep("t_acme")                                             # the other 3 go: 4 of 10 in the window
+    assert r.halted is None and len(store.list(A)) == 6
+
+
+def test_backward_reading_does_not_clear_a_standing_clock_halt(env):
+    svc, clock, sink, store = env
+    _expire(svc, clock)
+    svc._store_clock = lambda: clock.now + 3600
+    r = svc.sweep("t_acme")
+    assert (r.halted, r.clock_halted) == ("clock_mismatch", "clock_mismatch")
+    clock.advance(-30)                                                    # rows still expired, marks now too recent
+    r = svc.sweep("t_acme")
+    assert (r.halted, r.clock_halted) == ("clock_mismatch", "clock_mismatch")
+    assert [e[3]["reason"] for e in sink.events if e[2] == "memory.purge_halted"] == ["clock_mismatch"]

@@ -135,32 +135,32 @@ def validate_draft(raw: Any, request_id: str, fixed_manifest: dict, library: Any
     for c in scaps:
         _closed(c, {"id", "summary"}, "capability")
         _text(c["summary"], "capability summary", 5, 200)
-    if {c["id"] for c in scaps} != caps or len(scaps) != len(caps) or not all(_ID.match(c["id"]) for c in scaps):
+    if {c["id"] for c in scaps} != caps or len(scaps) != len(caps) or not all(_ID.fullmatch(c["id"]) for c in scaps):
         raise RequestError(codes.MALFORMED_DRAFT, "spec capabilities must equal the manifest provides")
     for f in _list(s["fields"], "spec.fields", 0, 100):
         if not isinstance(f, dict) or not {"entity", "name", "type", "required"} <= set(f) <= {"entity", "name", "type", "required", "options", "target"}:
             raise RequestError(codes.MALFORMED_DRAFT, "field has missing or unexpected keys")
-        if f["entity"] not in entities or not isinstance(f["name"], str) or not _SNAKE.match(f["name"]) \
+        if f["entity"] not in entities or not isinstance(f["name"], str) or not _SNAKE.fullmatch(f["name"]) \
                 or f["type"] not in policy.SHAPE_FIELD_TYPES or not isinstance(f["required"], bool):
             raise RequestError(codes.MALFORMED_DRAFT, "field refers to an unknown entity or has a bad name or type")
         opts, tgt = f.get("options"), f.get("target")
         if ("options" in f) != (f["type"] == "select") or ("target" in f) != (f["type"] == "link") \
                 or (opts is not None and not (isinstance(opts, list) and 1 <= len(opts) <= 30 and len(set(opts)) == len(opts)
-                                              and all(isinstance(o, str) and _SNAKE.match(o) for o in opts))) \
-                or (tgt is not None and (not isinstance(tgt, str) or not _SNAKE.match(tgt))):
+                                              and all(isinstance(o, str) and _SNAKE.fullmatch(o) for o in opts))) \
+                or (tgt is not None and (not isinstance(tgt, str) or not _SNAKE.fullmatch(tgt))):
             raise RequestError(codes.MALFORMED_DRAFT, "select needs a closed options list and link needs a target, nothing else")
         if policy.field_verdict(entities, f, library)[0] == "refuse":
             raise RequestError(codes.FORBIDDEN_SCOPE, "a field reaches sensitive data, money movement or a restricted scope")
     for p in _list(s["permissions"], "spec.permissions", 1, 40):
         _closed(p, {"role", "action"}, "permission")
-        if not isinstance(p["role"], str) or not _SNAKE.match(p["role"]):
+        if not isinstance(p["role"], str) or not _SNAKE.fullmatch(p["role"]):
             raise RequestError(codes.MALFORMED_DRAFT, "permission role must be a snake_case role id")
         if policy.platform_role(p["role"]):
             raise RequestError(codes.DRAFT_RISK, "permission role is a platform or restricted role")
         if p["action"] not in PERMISSION_ACTIONS:
             raise RequestError(codes.DRAFT_RISK, "permission action is not allowed in an AI draft")
     keys = _list(s["i18n_keys"], "spec.i18n_keys", 1, 200)
-    if len(set(keys)) != len(keys) or not all(isinstance(k, str) and _KEY.match(k) and k.startswith(m["id"] + ".") for k in keys):
+    if len(set(keys)) != len(keys) or not all(isinstance(k, str) and _KEY.fullmatch(k) and k.startswith(m["id"] + ".") for k in keys):
         raise RequestError(codes.MALFORMED_DRAFT, "i18n keys must be unique and start with the component id")
     plan = _list(s["test_plan"], "spec.test_plan", 1, 40)
     for t in plan:

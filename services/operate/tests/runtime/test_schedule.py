@@ -70,7 +70,7 @@ def fake_port(principal, budgets, cls=FakeModelCallPort, **kw):
     return cls(principal=principal, registry=copy.deepcopy(REG), budgets=b, layers=tuple(b), **kw)
 
 
-def make(port_kw=None, factory=None, roles=None, emit=None, defs=None):
+def make(port_kw=None, factory=None, roles=None, emit=None, defs=None, market_for=None):
     clock, events, ports = Clock(0), [], []
 
     def default_factory(principal, budgets):
@@ -78,7 +78,8 @@ def make(port_kw=None, factory=None, roles=None, emit=None, defs=None):
         return ports[-1]
     s = Scheduler(tool_defs=lambda t: defs if defs is not None else DEFS,
                   roles_of=roles or (lambda t, u: ("sales",)),
-                  port_factory=factory or default_factory, clock=clock, emit=emit or events.append)
+                  port_factory=factory or default_factory, clock=clock, emit=emit or events.append,
+                  market_for=market_for or (lambda t: "SA"))
     return s, clock, events, ports
 
 
@@ -687,7 +688,7 @@ def test_platform_errors_are_not_counted_as_the_schedules_fault():
             raise OSError("factory down")
         return fake_port(p, b, cls=Flaky)
     s = Scheduler(tool_defs=defs, roles_of=lambda t, u: ("sales",), port_factory=factory, clock=Clock(0),
-                  emit=lambda e: None)
+                  emit=lambda e: None, market_for=lambda t: "SA")
     clock = s._clock
     sch = s.create(OWNER, **(SPEC | {"period_cap": 50_000}))
     day = 0

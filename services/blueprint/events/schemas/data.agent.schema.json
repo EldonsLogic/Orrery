@@ -167,6 +167,213 @@
       "required": [
         "code"
       ]
+    },
+    "memory_audit": {
+      "type": "object",
+      "description": "Closed allowlist of the fields services/operate/memory/service.py emits (Eldon line-by-line item 16; PLT-044 in #468). Ids, counts, lengths and keyed hashes only, never memory content. memory_id names the entry as in memory_event; memory_ids on memory.read are the recalled items' content ids (`mem_` plus the memory_id). hash is the bare 64-character hex HMAC-SHA256 digest under the tenant's audit key (within the sink's 64-character cap for personal strings), or null when the service has no salt or no query. hash is always HMAC-SHA256 under the tenant's audit key; changing the algorithm or key scheme needs a new schema_version.",
+      "properties": {
+        "memory_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "memory_ids": {
+          "type": "array",
+          "maxItems": 100,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          }
+        },
+        "count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "length": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "hash": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^[0-9a-f]{64}$",
+          "maxLength": 64
+        },
+        "kind": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "author": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "source_turn": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "expires_at": {
+          "type": "number",
+          "minimum": 0
+        },
+        "reason_code": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        }
+      },
+      "additionalProperties": false
+    },
+    "memory_admin_audit": {
+      "type": "object",
+      "description": "Closed allowlist of the fields services/operate/memory/service.py emits on the OPR-022 admin and purge audit types (Q-845, PLT-036 in #468): a count, a page-truncated flag and a purge-halt reason code only, never memory content, entry ids or the admin's reason text. memory.admin_revealed, memory.admin_reveal_limited and memory.purge_override cannot be emitted until OPR-022 part (a); any field they add then needs a new schema_version.",
+      "properties": {
+        "count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "truncated": {
+          "type": "boolean"
+        },
+        "reason": {
+          "type": "string",
+          "enum": [
+            "cap_exceeded",
+            "no_second_clock",
+            "clock_mismatch"
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "memory_store_clock_missing": {
+      "type": "object",
+      "description": "Platform startup notice from services/operate/memory/service.py when no store clock is wired (expired rows are hidden but never hard-deleted). Carries no data (Q-845).",
+      "maxProperties": 0,
+      "additionalProperties": false
+    },
+    "chat_message": {
+      "type": "object",
+      "properties": {
+        "text_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$",
+          "maxLength": 64
+        },
+        "text_len": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "session_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "message_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "in_reply_to": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "run_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "locale": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "mode": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "outcome": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "mixed": {
+          "type": "boolean"
+        },
+        "body": false,
+        "content": false,
+        "text": false,
+        "message": false
+      },
+      "required": [
+        "text_sha256",
+        "text_len"
+      ],
+      "additionalProperties": false
+    },
+    "chat_rate_limited": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "retry_after_s": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "kind",
+        "reason",
+        "retry_after_s"
+      ],
+      "additionalProperties": false
+    },
+    "component_request_event": {
+      "type": "object",
+      "properties": {
+        "request_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "record_digest": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "reason_code": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "superseded_by": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "text": false,
+        "content": false
+      },
+      "required": [
+        "request_id",
+        "record_digest"
+      ],
+      "additionalProperties": false
     }
   }
 }

@@ -1,0 +1,28 @@
+# Session log: bpl-066-review-616-fixes
+
+Date: 2026-12-09
+Author: eldon
+Tool and model: claude-code / opus-5.5
+Plan IDs: BPL-066
+
+## Summary
+Fixed in #643 the four #616 review findings that had no owning row (they belong to BPL-066): Blueprint 0.14.0. The PR is now Tier 3 (contract change, security).
+
+## Files touched
+- contracts/blueprint.schema.json: 0.14.0; `noControlChars` beside every `$`-anchored `pattern` (26 sites: trailing-newline bypass, Medium 1); new `headerText` (control characters plus U+202A to U+202E and U+2066 to U+2069) on `fromName`, template `subject` and `preheader`, A/B `subject` (Low 8); `httpsLink` refuses `"`, `<`, `>`, backslash and backtick (Medium 3)
+- contracts/blueprint-modules.md: 0.14.0; header-bound line extended; new "Rendering tenant text" rule (HTML-escape every tenant string, never a template, unknown placeholder refuses the send; BPL-059, BPL-060, DSC-026; Medium 3); bare relation id filter stated as a BPL-060 duty (Low 4); changelog
+- contracts/README.md: Blueprint row 0.14.0
+- contracts/examples/invalid/blueprint-modules-email-cases.json, blueprint-modules-marketing-cases.json: 14 negative cases
+- contracts/tests/test_blueprint_modules.py: structural test (every anchored pattern carries `noControlChars`), no duplicate keys, direction controls refused, Arabic marks kept, href characters, doc rules
+- docs/decisions/ADR-0079-engine-core-modules-in-the-blueprint.md: 0.14.0 tightening note
+
+## Decisions
+- 0.14.0, not 0.13.0: open PR #468 claims 0.13.0. A 0.x minor may break (contracts README rule 1); ADR-0079 note says so.
+- Medium 1 fixed schema-wide (every anchored pattern), not only the five fields the review named, so a later tightening does not need another version.
+- Low 4 not enforced in code: the fix is in `services/blueprint/validator/rules_modules.py`, outside this task's allowed paths. Stated in the contract as a BPL-060 duty, UNVERIFIED.
+
+## Tokens or cost
+Not measured.
+
+## Next step
+Partner RULES 42 security review and Eldon's line-by-line (Tier 3). Low 4 code check in `_filter_visibility` when a founder allows the services path (BPL-060 or this row).

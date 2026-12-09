@@ -480,3 +480,84 @@ def test_rigid_fields_description_says_manufacturing_types_are_in_the_file():
     rigid = json.loads((C / "engine-rigid-fields.json").read_text(encoding="utf-8"))
     assert "live in the manufacturing Blueprint PR" not in rigid["description"]
     assert "manufacturing BPL-058" in rigid["description"]
+
+
+def _anchored_patterns(node, path=(), skip=False):
+    """Every string schema with a `$`-anchored `pattern` that is a positive check (not under `not` or `if`)."""
+    if isinstance(node, dict):
+        pat = node.get("pattern")
+        if not skip and isinstance(pat, str) and pat.endswith("$"):
+            yield path, node
+        for k, v in node.items():
+            yield from _anchored_patterns(v, path + (k,), skip or k in ("not", "if"))
+    elif isinstance(node, list):
+        for i, v in enumerate(node):
+            yield from _anchored_patterns(v, path + (i,), skip)
+
+
+def test_every_anchored_pattern_refuses_control_characters():
+    """#616 review Medium 1 (BPL-066): the validator runs `pattern` through Python re.search, where `$` also
+    matches before a final newline, so every anchored pattern carries `noControlChars` beside it."""
+    found = list(_anchored_patterns(SCHEMA))
+    assert len(found) > 20
+    missing = ["/".join(map(str, p)) for p, n in found if n.get("$ref") != "#/$defs/noControlChars"]
+    assert not missing, missing
+
+
+def test_schema_has_no_duplicate_keys():
+    """Adding `$ref` beside `pattern` must not shadow an existing `$ref` (json.loads keeps the last duplicate)."""
+    def hook(pairs):
+        keys = [k for k, _ in pairs]
+        assert len(keys) == len(set(keys)), keys
+        return dict(pairs)
+    json.loads((C / "blueprint.schema.json").read_text(encoding="utf-8"), object_pairs_hook=hook)
+
+
+HEADER_PATHS = ("/modules/marketing/channels/email/sender/fromName/en",
+                "/modules/marketing/emailTemplates/0/variants/0/subject",
+                "/modules/marketing/emailTemplates/0/variants/0/preheader",
+                "/modules/marketing/abTests/0/variants/0/subject/en")
+
+
+@pytest.mark.parametrize("pointer", HEADER_PATHS)
+@pytest.mark.parametrize("cp", [0x202A, 0x202B, 0x202C, 0x202D, 0x202E, 0x2066, 0x2067, 0x2068, 0x2069])
+def test_header_text_refuses_direction_overrides(pointer, cp):
+    """#616 review Low 8 (BPL-066): embedding, override and isolate controls spoof a display name; refused in
+    header-bound text."""
+    doc = apply(load("blueprint-modules-minimal.json"), {"set": {pointer: "Offer" + chr(cp) + "x"}})
+    assert not V.is_valid(doc)
+
+
+@pytest.mark.parametrize("pointer", HEADER_PATHS)
+@pytest.mark.parametrize("cp", [0x200C, 0x200D, 0x200E, 0x200F, 0x061C])
+def test_header_text_keeps_arabic_marks(pointer, cp):
+    """ZWNJ, ZWJ, LRM, RLM and ALM are needed in Arabic text and stay allowed."""
+    doc = apply(load("blueprint-modules-minimal.json"), {"set": {pointer: "عرض" + chr(cp) + "خاص"}})
+    errors = [e.message for e in V.iter_errors(doc)]
+    assert not errors, errors
+
+
+def test_https_link_refuses_markup_characters():
+    """#616 review Medium 3 (BPL-066): an href never carries a quote, angle bracket or backslash."""
+    link = SCHEMA["$defs"]["httpsLink"]
+    v = Draft202012Validator({**link, "$defs": SCHEMA["$defs"]})
+    assert v.is_valid("https://example.com/offer?utm_source=news")
+    for bad in ('https://a.example/"x', "https://a.example/<x", "https://a.example/>x", "https://a.example\\@b",
+                "https://a.example/`x", "https://a.example/x\n"):
+        assert not v.is_valid(bad), bad
+
+
+def test_render_escaping_rule_is_stated():
+    """#616 review Medium 3 (BPL-066): the contract states how tenant text is rendered and names its owning rows."""
+    line = next(l for l in DOC.splitlines() if l.startswith("- **Rendering tenant text"))
+    for phrase in ("HTML-escapes", "`text`", "`label`", "`alt`", "subject", "preheader", "product field values",
+                   "never evaluated as a template", "unknown placeholder", "refused", "BPL-059", "BPL-060",
+                   "DSC-026", "UNVERIFIED"):
+        assert phrase in line, phrase
+
+
+def test_bare_relation_filter_limit_is_stated():
+    """#616 review Low 4 (BPL-066): a filter on a bare relation id is not row-checked by the validator yet; the
+    contract says so and names the duty."""
+    seg = next(l for l in DOC.splitlines() if l.startswith("- `segments[]`"))
+    assert "bare relation id" in seg and "BPL-060" in seg and "UNVERIFIED" in seg

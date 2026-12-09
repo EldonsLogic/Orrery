@@ -7,7 +7,7 @@ name: Screen PR first-pass review
 # - On pull_request this workflow FILE is taken from the PR's merge commit, so a same-repo branch can
 #   change it, and a changed copy can skip the script and write any tier1 value. So this job's result
 #   is void for a PR that touches .github/: such a PR is Tier 3, and whoever reads tier1 must check
-#   the PR's file list for .github/ on its own. The base script also rejects .github/ paths, but only
+#   the PR's file list for .github/ on its own (scripts/read_tier1.py does). The base script also rejects .github/ paths, but only
 #   when the workflow still runs it.
 # - The reviewer SCRIPT is read from the base commit with `git show` into $RUNNER_TEMP (outside the PR
 #   tree) and run with `python3 -I`, so PR code in the tree is never executed.
@@ -62,3 +62,20 @@ jobs:
             [ "$rc" -ne 0 ] || rc=1
           fi
           exit "$rc"
+
+      # Job outputs and the summary are not readable over the REST API, so the result is also
+      # published as one notice annotation that scripts/read_tier1.py reads. Values are whitelisted
+      # here; anything else is written as no, unknown, 0 or invalid, which the reader treats as void.
+      - name: Publish result for readers (scripts/read_tier1.py)
+        if: always()
+        env:
+          TIER1: ${{ steps.review.outputs.tier1 }}
+          TIER1_SHA: ${{ steps.review.outputs.tier1_sha }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+        run: |
+          t=no; if [ "$TIER1" = ok ]; then t=ok; fi
+          s=unknown; if printf '%s' "$TIER1_SHA" | grep -Eqx '[0-9a-f]{40}'; then s="$TIER1_SHA"; fi
+          n=0; if printf '%s' "$PR_NUMBER" | grep -Eqx '[0-9]+'; then n="$PR_NUMBER"; fi
+          b=invalid; if printf '%s' "$BASE_REF" | grep -Eqx '[A-Za-z0-9._/-]+'; then b="$BASE_REF"; fi
+          echo "::notice title=QA-025 result::tier1=$t tier1_sha=$s pr=$n base=$b"

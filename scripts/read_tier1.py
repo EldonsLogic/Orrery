@@ -1,0 +1,165 @@
+#!/usr/bin/env python3
+"""QA-025: read the first-pass result `tier1` and `tier1_sha` for a PR's head (ADR-0076 item 22).
+
+Prints `tier1=ok|no`, `tier1_sha=<sha|unknown>` and the reasons, then exits 0 only for ok.
+`tier1=ok` only when ALL of these hold; anything else, an API error included, is `tier1=no`:
+  1. The PR's file list is read in full and no path (or previous path of a rename) starts with
+     `.github` in any case: a PR that edits a workflow can make that workflow write any tier1
+     value, so its result is void and the PR is Tier 3.
+  2. The PR's base is the repo's default branch, so the workflow and the reviewer script that ran
+     came from that branch, not from a stacked branch.
+  3. The NEWEST run of .github/workflows/screen-pr-review.yml (event pull_request) on the PR head
+     is completed with conclusion success, and has exactly one successful `screen-pr-first-pass` job
+     on that head. The newest run decides, never the newest green one.
+  4. That job has exactly one notice annotation titled `QA-025 result` reading
+     `tier1=ok tier1_sha=<head> pr=<this PR> base=<default branch>` (written by the workflow from the
+     review step's outputs and the pull_request event).
+  5. The PR head did not move while this ran.
+A green check alone never makes a PR Tier 1. This reader is read-only (gh api GETs only); it does
+not decide a tier by itself for PRs outside the screen allow-list, which stay Tier 2 regardless.
+Usage: python3 scripts/read_tier1.py --pr <number> [--repo owner/name]
+"""
+import argparse
+import json
+import os
+import re
+import subprocess
+import sys
+import unicodedata
+
+WORKFLOW = ".github/workflows/screen-pr-review.yml"
+JOB = "screen-pr-first-pass"
+TITLE = "QA-025 result"
+RESULT = re.compile(r"tier1=(ok|no) tier1_sha=([0-9a-f]{40}) pr=([0-9]+) base=([A-Za-z0-9._/-]+)")
+SHA = re.compile(r"[0-9a-f]{40}")
+PER_PAGE = 100
+MAX_PAGES = 30  # GitHub lists at most 3000 PR files; a longer list cannot be read in full
+
+
+def gh_api(path):
+    out = subprocess.run(["gh", "api", "-H", "Accept: application/vnd.github+json", path],
+                         capture_output=True, check=True, timeout=60).stdout
+    return json.loads(out)
+
+
+def clean(value):
+    """One line, no control characters, no workflow commands."""
+    s = "".join(c for c in str(value) if unicodedata.category(c) not in ("Cf", "Cc"))
+    return re.sub(r"\s+", " ", s).replace("::", ": :").strip()[:200]
+
+
+def pages(api, path):
+    sep = "&" if "?" in path else "?"
+    items = []
+    for n in range(1, MAX_PAGES + 1):
+        batch = api(f"{path}{sep}per_page={PER_PAGE}&page={n}")
+        if not isinstance(batch, list):
+            raise ValueError("list endpoint did not return a list")
+        items += batch
+        if len(batch) < PER_PAGE:
+            return items
+    raise ValueError("list too long to read in full")
+
+
+def touches_github(files):
+    hits = []
+    for f in files:
+        for key in ("filename", "previous_filename"):
+            p = f.get(key)
+            if p is None and key == "previous_filename":
+                continue
+            # Leading dots and slashes stripped, any case: errs towards void, never towards ok.
+            if not isinstance(p, str) or p.lower().lstrip("./").startswith("github"):
+                hits.append(p)
+    return hits
+
+
+def newest_run(api, repo, head):
+    data = api(f"repos/{repo}/actions/workflows/screen-pr-review.yml/runs"
+               f"?event=pull_request&head_sha={head}&per_page={PER_PAGE}")
+    runs = data["workflow_runs"]
+    if data["total_count"] != len(runs):
+        raise ValueError("more first-pass runs than one page; cannot pick the newest safely")
+    runs = [x for x in runs if x.get("path") == WORKFLOW and x.get("event") == "pull_request"
+            and x.get("head_sha") == head]
+    return max(runs, key=lambda x: (x["created_at"], x["id"])) if runs else None
+
+
+def read(api, repo, number):
+    """Return (tier1, sha, reasons). tier1 is "ok" only when reasons is empty."""
+    reasons = []
+    pr = api(f"repos/{repo}/pulls/{number}")
+    head = pr["head"]["sha"]
+    if not isinstance(head, str) or not SHA.fullmatch(head):
+        return "no", "unknown", ["PR head is not a full commit SHA"]
+    default = api(f"repos/{repo}")["default_branch"]
+
+    files = pages(api, f"repos/{repo}/pulls/{number}/files")
+    if len(files) != pr["changed_files"]:
+        reasons.append(f"file list incomplete ({len(files)} of {pr['changed_files']}); result void")
+    hits = touches_github(files)
+    if hits:
+        reasons.append(f"PR touches .github ({clean(hits[0])}): result void, PR is Tier 3")
+    if pr["base"]["ref"] != default:
+        reasons.append(f"base is {clean(pr['base']['ref'])}, not {default}: result void (non-{default} code ran)")
+
+    run = newest_run(api, repo, head)
+    if run is None:
+        reasons.append("no first-pass run on the PR head")
+        return "no", head, reasons
+    if run.get("status") != "completed" or run.get("conclusion") != "success":
+        reasons.append(f"newest first-pass run {run['id']} is {clean(run.get('status'))}/"
+                       f"{clean(run.get('conclusion'))}, not completed/success")
+        return "no", head, reasons
+    jobs = [j for j in api(f"repos/{repo}/actions/runs/{run['id']}/jobs?per_page={PER_PAGE}")["jobs"]
+            if j.get("name") == JOB]
+    if len(jobs) != 1:
+        reasons.append(f"expected one {JOB} job in run {run['id']}, found {len(jobs)}")
+        return "no", head, reasons
+    job = jobs[0]
+    if job.get("head_sha") != head or job.get("status") != "completed" or job.get("conclusion") != "success":
+        reasons.append(f"{JOB} job is not a completed success on the PR head")
+
+    notes = [a for a in pages(api, f"repos/{repo}/check-runs/{job['id']}/annotations") if a.get("title") == TITLE]
+    if len(notes) != 1:
+        reasons.append(f"expected one '{TITLE}' annotation, found {len(notes)}")
+    else:
+        m = RESULT.fullmatch(notes[0].get("message") or "")
+        if notes[0].get("annotation_level") != "notice" or not m:
+            reasons.append(f"'{TITLE}' annotation is malformed")
+        else:
+            tier1, sha, pr_no, base = m.groups()
+            if sha != head:
+                reasons.append("tier1_sha is not the PR head")
+            if pr_no != str(number):
+                reasons.append(f"result is for PR {pr_no}, not {number}")
+            if base != default:
+                reasons.append(f"result was made against base {clean(base)}, not {default}: void")
+            if tier1 != "ok":
+                reasons.append("first pass reported tier1=no (see the job summary)")
+
+    if api(f"repos/{repo}/pulls/{number}")["head"]["sha"] != head:
+        reasons.append("PR head moved while reading; read again")
+    return ("ok" if not reasons else "no"), head, reasons
+
+
+def main(argv=None, api=gh_api):
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--pr", type=int, required=True)
+    ap.add_argument("--repo", default=os.environ.get("GITHUB_REPOSITORY"))
+    a = ap.parse_args(argv)
+    try:
+        repo = a.repo or json.loads(subprocess.run(
+            ["gh", "repo", "view", "--json", "nameWithOwner"], capture_output=True, check=True,
+            timeout=60).stdout)["nameWithOwner"]
+        tier1, sha, reasons = read(api, repo, a.pr)
+    except Exception as e:  # fail closed; do not echo details
+        tier1, sha, reasons = "no", "unknown", [f"reader failed ({type(e).__name__}); treat as tier1=no"]
+    print(f"tier1={tier1}\ntier1_sha={sha}")
+    for x in reasons:
+        print(f"- {clean(x)}")
+    return 0 if tier1 == "ok" else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

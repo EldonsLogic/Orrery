@@ -1,0 +1,230 @@
+"""QA-025: tests for the tier1 reader (scripts/read_tier1.py). Every gap must read tier1=no."""
+import copy
+import re
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+import read_tier1 as r  # noqa: E402
+
+REPO = "o/r"
+HEAD = "a" * 40
+OTHER = "b" * 40
+
+
+def world():
+    """A PR whose first pass ran on its head and reported ok: the only case that reads ok."""
+    return {
+        "pr": {"number": 7, "head": {"sha": HEAD}, "base": {"ref": "main"}, "changed_files": 2},
+        "repo": {"default_branch": "main"},
+        "files": [{"filename": "web/app/src/components/crm/A.tsx"}, {"filename": "web/app/messages/en.json"}],
+        "runs": {"total_count": 1, "workflow_runs": [{
+            "id": 11, "path": r.WORKFLOW, "event": "pull_request", "head_sha": HEAD,
+            "created_at": "2026-12-09T10:00:00Z", "status": "completed", "conclusion": "success"}]},
+        "jobs": {"total_count": 1, "jobs": [{"id": 21, "name": r.JOB, "head_sha": HEAD, "status": "completed",
+                                              "conclusion": "success"}]},
+        "annotations": [{"title": r.TITLE, "annotation_level": "notice",
+                         "message": f"tier1=ok tier1_sha={HEAD} pr=7 base=main"}],
+        "head_after": None,  # PR head on the second read; None means unchanged
+    }
+
+
+def api_for(w):
+    calls = {"pr": 0}
+
+    def api(path):
+        base = path.split("?")[0]
+        m = re.search(r"[?&]page=(\d+)", path)
+        page = int(m.group(1)) if m else 1
+        if base == f"repos/{REPO}/pulls/7":
+            calls["pr"] += 1
+            pr = copy.deepcopy(w["pr"])
+            if calls["pr"] > 1 and w["head_after"]:
+                pr["head"]["sha"] = w["head_after"]
+            return pr
+        if base == f"repos/{REPO}":
+            return w["repo"]
+        if base == f"repos/{REPO}/pulls/7/files":
+            return w["files"][(page - 1) * 100:page * 100]
+        if base == f"repos/{REPO}/actions/workflows/screen-pr-review.yml/runs":
+            assert f"head_sha={HEAD}" in path and "event=pull_request" in path
+            return w["runs"]
+        if base == f"repos/{REPO}/actions/runs/11/jobs":
+            return w["jobs"]
+        if base == f"repos/{REPO}/check-runs/21/annotations":
+            return w["annotations"][(page - 1) * 100:page * 100]
+        raise AssertionError(f"unexpected call {path}")
+    return api
+
+
+def read(w):
+    return r.read(api_for(w), REPO, 7)
+
+
+def test_clean_case_reads_ok():
+    tier1, sha, reasons = read(world())
+    assert (tier1, sha, reasons) == ("ok", HEAD, [])
+
+
+@pytest.mark.parametrize("path", [
+    ".github/workflows/screen-pr-review.yml", ".GitHub/workflows/x.yml", ".github/CODEOWNERS", ".github",
+])
+def test_github_path_voids_result(path):
+    w = world()
+    w["files"].append({"filename": path})
+    w["pr"]["changed_files"] = 3
+    tier1, _, reasons = read(w)
+    assert tier1 == "no" and any(".github" in x for x in reasons)
+
+
+def test_rename_out_of_github_voids_result():
+    w = world()
+    w["files"][0]["previous_filename"] = ".github/workflows/ci.yml"
+    tier1, _, reasons = read(w)
+    assert tier1 == "no" and any(".github" in x for x in reasons)
+
+
+def test_incomplete_file_list_voids_result():
+    w = world()
+    w["pr"]["changed_files"] = 5000
+    assert read(w)[0] == "no"
+
+
+def test_long_file_list_is_paginated():
+    w = world()
+    w["files"] = [{"filename": f"web/app/src/components/crm/F{i}.tsx"} for i in range(150)]
+    w["files"].append({"filename": ".github/x.yml"})
+    w["pr"]["changed_files"] = 151
+    assert read(w)[0] == "no"
+
+
+def test_base_not_default_branch_voids_result():
+    w = world()
+    w["pr"]["base"]["ref"] = "web-055-stack"
+    assert read(w)[0] == "no"
+
+
+def test_result_from_other_base_voids_result():
+    """A PR retargeted to main after its run keeps a verdict made against another base."""
+    w = world()
+    w["annotations"][0]["message"] = f"tier1=ok tier1_sha={HEAD} pr=7 base=web-055-stack"
+    assert read(w)[0] == "no"
+
+
+def test_result_for_other_pr_voids_result():
+    w = world()
+    w["annotations"][0]["message"] = f"tier1=ok tier1_sha={HEAD} pr=8 base=main"
+    assert read(w)[0] == "no"
+
+
+def test_no_run_reads_no():
+    w = world()
+    w["runs"] = {"total_count": 0, "workflow_runs": []}
+    tier1, _, reasons = read(w)
+    assert tier1 == "no" and reasons
+
+
+def test_newest_run_decides_not_newest_success():
+    w = world()
+    newer = dict(w["runs"]["workflow_runs"][0], id=12, created_at="2026-12-09T11:00:00Z", conclusion="failure")
+    w["runs"]["workflow_runs"].append(newer)
+    w["runs"]["total_count"] = 2
+    assert read(w)[0] == "no"
+
+
+@pytest.mark.parametrize("field,value", [
+    ("path", ".github/workflows/other.yml"), ("event", "pull_request_target"), ("head_sha", OTHER),
+])
+def test_runs_not_matching_are_ignored(field, value):
+    w = world()
+    w["runs"]["workflow_runs"][0][field] = value
+    assert read(w)[0] == "no"
+
+
+@pytest.mark.parametrize("status,conclusion", [("in_progress", None), ("completed", "failure"),
+                                                ("completed", "cancelled"), ("completed", "skipped")])
+def test_run_not_successful_reads_no(status, conclusion):
+    w = world()
+    w["runs"]["workflow_runs"][0].update(status=status, conclusion=conclusion)
+    assert read(w)[0] == "no"
+
+
+def test_unread_runs_void_result():
+    w = world()
+    w["runs"]["total_count"] = 500
+    with pytest.raises(ValueError):
+        read(w)
+    assert r.main(["--pr", "7", "--repo", REPO], api=api_for(w)) == 1
+
+
+@pytest.mark.parametrize("jobs", [
+    [], [{"id": 21, "name": "other", "head_sha": HEAD, "status": "completed", "conclusion": "success"}],
+    [{"id": 21, "name": r.JOB, "head_sha": OTHER, "status": "completed", "conclusion": "success"}],
+    [{"id": 21, "name": r.JOB, "head_sha": HEAD, "status": "completed", "conclusion": "failure"}],
+    [{"id": 21, "name": r.JOB, "head_sha": HEAD, "status": "completed", "conclusion": "success"},
+     {"id": 22, "name": r.JOB, "head_sha": HEAD, "status": "completed", "conclusion": "success"}],
+])
+def test_job_must_be_one_successful_first_pass(jobs):
+    w = world()
+    w["jobs"] = {"total_count": len(jobs), "jobs": jobs}
+    assert read(w)[0] == "no"
+
+
+@pytest.mark.parametrize("annotations", [
+    [],
+    [{"title": "other", "annotation_level": "notice", "message": f"tier1=ok tier1_sha={HEAD} pr=7 base=main"}],
+    [{"title": r.TITLE, "annotation_level": "notice", "message": f"tier1=no tier1_sha={HEAD} pr=7 base=main"}],
+    [{"title": r.TITLE, "annotation_level": "notice", "message": f"tier1=ok tier1_sha={OTHER} pr=7 base=main"}],
+    [{"title": r.TITLE, "annotation_level": "notice", "message": "tier1=ok tier1_sha=unknown pr=7 base=main"}],
+    [{"title": r.TITLE, "annotation_level": "warning", "message": f"tier1=ok tier1_sha={HEAD} pr=7 base=main"}],
+    [{"title": r.TITLE, "annotation_level": "notice", "message": f"tier1=ok tier1_sha={HEAD} pr=7 base=main extra"}],
+    [{"title": r.TITLE, "annotation_level": "notice", "message": f"tier1=ok tier1_sha={HEAD} pr=7 base=main"},
+     {"title": r.TITLE, "annotation_level": "notice", "message": f"tier1=ok tier1_sha={HEAD} pr=7 base=main"}],
+])
+def test_annotation_must_be_one_exact_ok_for_head(annotations):
+    w = world()
+    w["annotations"] = annotations
+    assert read(w)[0] == "no"
+
+
+def test_other_annotations_are_ignored():
+    w = world()
+    w["annotations"].insert(0, {"title": "", "annotation_level": "failure", "message": "x"})
+    assert read(w)[0] == "ok"
+
+
+def test_head_moved_during_read_voids_result():
+    w = world()
+    w["head_after"] = OTHER
+    assert read(w)[0] == "no"
+
+
+def test_api_error_reads_no(capsys):
+    def boom(path):
+        raise RuntimeError("network down")
+    assert r.main(["--pr", "7", "--repo", REPO], api=boom) == 1
+    out = capsys.readouterr().out
+    assert "tier1=no" in out and "tier1_sha=unknown" in out
+
+
+def test_main_prints_and_exits(capsys):
+    assert r.main(["--pr", "7", "--repo", REPO], api=api_for(world())) == 0
+    out = capsys.readouterr().out.splitlines()
+    assert out[:2] == ["tier1=ok", f"tier1_sha={HEAD}"]
+    w = world()
+    w["pr"]["base"]["ref"] = "x"
+    assert r.main(["--pr", "7", "--repo", REPO], api=api_for(w)) == 1
+    assert capsys.readouterr().out.startswith("tier1=no\n")
+
+
+def test_reasons_are_cleaned():
+    assert "::" not in r.clean("::error::x\nnext")
+    assert "\n" not in r.clean("a\nb")
+
+
+def test_workflow_publishes_exact_annotation():
+    wf = (Path(__file__).resolve().parents[2] / r.WORKFLOW).read_text(encoding="utf-8")
+    assert "::notice title=QA-025 result::tier1=$t tier1_sha=$s pr=$n base=$b" in wf
+    assert "if: always()" in wf

@@ -36,13 +36,20 @@ node --test web/public/src/*.test.mjs
 
 ## Synthetic preview adapter (WEB-059)
 `src/preview.mjs` is the fixture port behind a gate, so a preview deploy can complete links before the gateway adapter exists. It is on only when all of these hold; otherwise there is no port (503), and a refused opt-in logs `public_pages_preview_adapter_refused`:
-- `VERCEL_ENV` is exactly `preview`, and `VERCEL_TARGET_ENV`, if set, is too (a custom environment is refused);
+- `VERCEL_ENV` and `VERCEL_TARGET_ENV` are both exactly `preview` (a missing one is refused, and so is a custom environment);
 - `PUBLIC_PREVIEW_ADAPTER` is exactly `synthetic` (leave it unset to record the "keys but no port" setup);
 - the handler is not running as production (it drops a synthetic port again). This reads the same `VERCEL_ENV`, so it guards against wiring the adapter wrongly, not against a wrong `VERCEL_ENV`.
 
-The gate trusts the host to set `VERCEL_ENV` (UNVERIFIED whether a project variable can override it), so set `PUBLIC_PREVIEW_ADAPTER` on the Preview environment only. The adapter answers only refs that start with `synthetic_`; any other validly signed ref gets 503, never "done". Its state is in memory per instance, so a used link can work again after a cold start or on another instance.
+The gate is made of environment values, so these setup rules are part of the control (UNVERIFIED whether a project variable can override `VERCEL_ENV` or `VERCEL_TARGET_ENV`):
+- never define a variable whose name starts with `VERCEL_`, in any environment;
+- set `PUBLIC_PREVIEW_ADAPTER` on the Preview environment only;
+- keep the host's deployment protection on for previews, and do not assign a custom domain to a branch that has the opt-in (it still counts as a preview: https://vercel.com/docs/deployments/environments, accessed 2026-12-09).
 
-Turn on "Enable access to System Environment Variables" for the project (without it `VERCEL_ENV` is unset and the adapter stays off: https://vercel.com/docs/environment-variables/system-environment-variables, accessed 2026-12-09). Preview environment variables: `PUBLIC_PREVIEW_ADAPTER=synthetic`, `PUBLIC_PAY_HOSTS=example.com` (the synthetic checkout redirects to `https://<first host>/synthetic-checkout`) and a `PUBLIC_LINK_KEYS` made for preview only, never the production keys. No route issues links. Make them locally from the repo root with the preview keys in your shell, then append each path to the preview URL:
+A ref outside `synthetic_` gets 503. The adapter's state is in memory per instance, so a used link can work again after a cold start or on another instance.
+
+Owed checks on the real project: both `VERCEL_ENV` and `VERCEL_TARGET_ENV` are present on a preview (if the host does not set the target, the adapter stays off; bring that evidence back rather than loosening the gate); a project variable named `VERCEL_ENV` cannot change what the function sees; a preview promoted to production does not serve the adapter. Before go-live: the Production environment has no `PUBLIC_PREVIEW_ADAPTER` and no hand-made `VERCEL_*` variable.
+
+Turn on "Enable access to System Environment Variables" for the project (without it we expect `VERCEL_ENV` to be unset and the adapter to stay off; UNVERIFIED, implied but not stated by https://vercel.com/docs/environment-variables/system-environment-variables, accessed 2026-12-09). Preview environment variables: `PUBLIC_PREVIEW_ADAPTER=synthetic`, `PUBLIC_PAY_HOSTS=example.com` (the synthetic checkout redirects to `https://<first host>/synthetic-checkout`) and a `PUBLIC_LINK_KEYS` made for preview only, never the production keys. No route issues links. Make them locally from the repo root with the preview keys in your shell, then append each path to the preview URL:
 ```
 node --input-type=module -e "import { SYNTHETIC_REFS } from './web/public/src/preview.mjs'; import { signToken } from './web/public/src/tokens.mjs'; const keys = JSON.parse(process.env.PUBLIC_LINK_KEYS); for (const [purpose, ref] of Object.entries(SYNTHETIC_REFS)) console.log('/' + purpose + '/' + signToken(keys, { purpose, ref, ttlSeconds: 3600 }));"
 ```

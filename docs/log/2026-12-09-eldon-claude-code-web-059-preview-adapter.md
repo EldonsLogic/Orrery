@@ -9,7 +9,7 @@ Plan IDs: WEB-059
 WEB-059 code half: a synthetic preview adapter for the public pages, gated to preview deploys, and `regions` in `vercel.json`. No deploy was made; every check on a preview deploy is still owed, so the row stays `doing`. The branch is stacked on `web-055-rate-limit-store` (PR #637).
 
 ## Files touched
-- `web/public/src/preview.mjs` (new): the fixture port behind a gate (`VERCEL_ENV` exactly `preview`, `VERCEL_TARGET_ENV` unset or `preview`, `PUBLIC_PREVIEW_ADAPTER=synthetic`); answers only `synthetic_` refs.
+- `web/public/src/preview.mjs` (new): the fixture port behind a gate (`VERCEL_ENV` exactly `preview`, `VERCEL_TARGET_ENV` exactly `preview`, `PUBLIC_PREVIEW_ADAPTER=synthetic`); answers only `synthetic_` refs. Review fix on PR #640: an unset `VERCEL_TARGET_ENV` was accepted and is now refused; README setup rules and owed checks added.
 - `web/public/src/preview.test.mjs` (new): gate table, real function entry under production and preview settings, synthetic-only refs, conformance suite.
 - `web/public/src/handler.mjs`: drops a synthetic port when running as production.
 - `web/public/src/fixture-port.mjs`: the checkout URL can be set by the caller.

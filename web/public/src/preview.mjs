@@ -1,9 +1,9 @@
 // Synthetic preview adapter (WEB-059): an in-memory port so a preview deploy can complete pay, unsubscribe and accept links
 // before the gateway adapter (WEB-061) exists. Synthetic data only; it can never serve production:
-// previewPortFromEnv() hands it out only when VERCEL_ENV is exactly `preview`, VERCEL_TARGET_ENV (if set) is too, and
-// PUBLIC_PREVIEW_ADAPTER is exactly `synthetic`; the handler also drops it when it runs as production.
-// It refuses (throws, so the page answers 503) any ref outside the `synthetic_` namespace, so even a validly signed link for
-// something else is never paid, accepted or shown as unsubscribed. State is per instance and lost on a cold start.
+// previewPortFromEnv() hands it out only when VERCEL_ENV and VERCEL_TARGET_ENV are both exactly `preview` (a missing one
+// is refused) and PUBLIC_PREVIEW_ADAPTER is exactly `synthetic`; the handler also drops it when it runs as production.
+// A ref outside the `synthetic_` namespace gets 503 (the port throws), even from a validly signed link.
+// State is per instance and lost on a cold start.
 import { createFixtureHarness } from './fixture-port.mjs';
 
 const NAMESPACE = 'synthetic_';
@@ -27,8 +27,8 @@ export function createPreviewHarness(payHosts = []) {
 export function previewPortFromEnv(env, payHosts, logger = console) {
   const asked = env.PUBLIC_PREVIEW_ADAPTER;
   if (asked === undefined) return null;
-  const target = env.VERCEL_TARGET_ENV; // a custom environment carries its own name here
-  if (asked !== 'synthetic' || env.VERCEL_ENV !== 'preview' || (target !== undefined && target !== 'preview')) {
+  // VERCEL_TARGET_ENV carries a custom environment's own name; unset means we cannot tell where this runs.
+  if (asked !== 'synthetic' || env.VERCEL_ENV !== 'preview' || env.VERCEL_TARGET_ENV !== 'preview') {
     try { logger.error('public_pages_preview_adapter_refused'); } catch { /* logging never stops the cold start */ }
     return null;
   }

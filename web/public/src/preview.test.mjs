@@ -27,7 +27,6 @@ const confirmForm = async (h, path) => {
 
 test('gate: on only for a preview deploy that also opts in', () => {
   assert.ok(previewPortFromEnv(ON, HOSTS, quiet));
-  assert.ok(previewPortFromEnv({ VERCEL_ENV: 'preview', PUBLIC_PREVIEW_ADAPTER: 'synthetic' }, HOSTS, quiet));
 });
 
 test('gate: every other environment is refused', () => {
@@ -36,7 +35,8 @@ test('gate: every other environment is refused', () => {
     { VERCEL_ENV: 'preview' }, // preview without the opt-in: the "keys but no port" setup
     { PUBLIC_PREVIEW_ADAPTER: 'synthetic' },
     ...[undefined, 'production', '', 'Preview', 'PREVIEW', ' preview', 'preview ', 'development', 'staging'].map((v) => ({ ...ON, VERCEL_ENV: v })),
-    ...['production', '', 'development', 'staging', 'Preview'].map((v) => ({ ...ON, VERCEL_TARGET_ENV: v })),
+    { VERCEL_ENV: 'preview', PUBLIC_PREVIEW_ADAPTER: 'synthetic' }, // a missing target is a missing signal: refused
+    ...[undefined, 'production', '', 'development', 'staging', 'Preview'].map((v) => ({ ...ON, VERCEL_TARGET_ENV: v })),
     ...['', '1', 'true', 'Synthetic', 'synthetic '].map((v) => ({ ...ON, PUBLIC_PREVIEW_ADAPTER: v })),
   ];
   for (const env of off) assert.equal(previewPortFromEnv(env, HOSTS, quiet), null, JSON.stringify(env));

@@ -16,8 +16,12 @@ DEFAULT_REQUIRED = {
     "stock_move": ["type", "date", "item", "qty", "warehouse"],
     "payment": ["type", "date", "party", "total"],
 }
+# Q-132: cases the checks do not cover are flagged needs_owner, never accepted silently.
+DEFAULT_RETURN_TYPES = ["credit_note", "debit_note", "sales_return", "purchase_return", "return"]
+DEFAULT_TRANSFER_TYPES = ["stock_transfer", "warehouse_transfer", "transfer"]
 _KEYS = {"fields", "period", "today", "decimals", "tolerance", "stock_in_types", "stock_out_types",
-         "required", "name_threshold", "max_rows"}
+         "required", "name_threshold", "max_rows", "base_currency", "return_types",
+         "transfer_types"}
 
 
 def _bad(detail):
@@ -46,6 +50,9 @@ class Config:
     required: dict
     name_threshold: int
     max_rows: int
+    base_currency: str = ""
+    return_types: frozenset = frozenset()
+    transfer_types: frozenset = frozenset()
 
 
 def _types(v, name, default):
@@ -102,4 +109,9 @@ def load_config(raw) -> Config:
     mr = raw.get("max_rows", 200000)
     if isinstance(mr, bool) or not isinstance(mr, int) or mr < 1:
         raise _bad("max_rows")
-    return Config(fields, start, end, today, dec, tol, sin, sout, req, nt, mr)
+    bc = raw.get("base_currency", "")
+    if not isinstance(bc, str) or (bc and not (len(bc) == 3 and bc.isalpha() and bc.isascii())):
+        raise _bad("base_currency")
+    rt = _types(raw.get("return_types"), "return_types", DEFAULT_RETURN_TYPES)
+    tt = _types(raw.get("transfer_types"), "transfer_types", DEFAULT_TRANSFER_TYPES)
+    return Config(fields, start, end, today, dec, tol, sin, sout, req, nt, mr, bc.upper(), rt, tt)

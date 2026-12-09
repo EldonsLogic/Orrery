@@ -1,0 +1,84 @@
+{
+  "sampleNotice": "Sample data. These screens are not connected to your records yet.",
+  "nav": { "label": "Departments" },
+  "names": {
+    "sales": "Sales",
+    "purchasing": "Purchasing",
+    "inventory": "Inventory and warehouse",
+    "accounting": "Accounting and finance"
+  },
+  "intro": {
+    "sales": "Quotes, orders and what customers owe you.",
+    "purchasing": "What you have ordered from suppliers and what is waiting to arrive.",
+    "inventory": "What is in stock, what is running low and what moved today.",
+    "accounting": "Invoices, payments and the month end, in one place."
+  },
+  "sections": {
+    "figures": "Key figures",
+    "attention": "Needs attention",
+    "quick": "Start something",
+    "recent": "Recent records"
+  },
+  "basis": { "period": "Month of {date}", "asOf": "As of {date}" },
+  "metrics": {
+    "sales": { "revenue": "Sales revenue", "order_count": "Number of sales orders", "open_quotes": "Open quotes" },
+    "finance": { "receivables_outstanding": "Receivables outstanding", "payables_outstanding": "Payables outstanding", "cash_position": "Cash position" },
+    "purchasing": { "spend": "Purchase spend", "open_orders": "Open purchase orders" },
+    "inventory": { "stock_value": "Stock value", "low_stock_items": "Items running low" }
+  },
+  "attention": {
+    "empty": "Nothing needs attention right now.",
+    "open": "Open the list",
+    "count": "{count, plural, one {# record} other {# records}}",
+    "items": {
+      "orders_to_approve": "Sales orders waiting for approval",
+      "orders_to_deliver": "Sales orders ready to deliver",
+      "invoices_overdue": "Customer invoices past their due date",
+      "pos_to_approve": "Purchase orders waiting for approval",
+      "receipts_pending": "Purchase orders not yet received",
+      "bills_to_pay": "Supplier bills due this week",
+      "items_low": "Items below their reorder level",
+      "transfers_open": "Stock transfers in progress",
+      "invoices_draft": "Invoices in draft",
+      "payments_unmatched": "Payments not matched to an invoice"
+    }
+  },
+  "quick": {
+    "new_quote": "New quote",
+    "new_sales_order": "New sales order",
+    "new_customer": "New customer",
+    "new_purchase_order": "New purchase order",
+    "new_supplier": "New supplier",
+    "new_stock_transfer": "New stock transfer",
+    "new_item": "New item",
+    "new_invoice": "New invoice",
+    "new_payment": "Record a payment"
+  },
+  "recent": {
+    "empty": "No recent records.",
+    "caption": "Recent records in {name}",
+    "record": "Record",
+    "kind": "Type",
+    "state": "Status",
+    "entities": {
+      "sales_order": "Sales order",
+      "sales_invoice": "Sales invoice",
+      "customer": "Customer",
+      "item": "Item",
+      "purchase_order": "Purchase order",
+      "stock_transfer": "Stock transfer",
+      "payment": "Payment"
+    },
+    "states": { "draft": "Draft", "pending_approval": "Waiting for approval", "approved": "Approved", "delivered": "Delivered", "in_transit": "In transit", "ordered": "Ordered", "paid": "Paid" }
+  },
+  "state": { "loading": "Loading the department", "retry": "Try again", "unknownLabel": "Unnamed figure", "unknownKind": "Record", "unknownState": "Status unknown" },
+  "empty": "No department is available for your role.",
+  "listError": "The list of departments could not be loaded. Check your connection and try again.",
+  "errors": {
+    "title": "This department could not be shown",
+    "DEP-001": "Your role is not allowed to open this department.",
+    "DEP-002": "This department has no figures yet.",
+    "other": "Something went wrong. Try again, or come back later.",
+    "network": "The department could not be loaded. Check your connection and try again."
+  }
+}

@@ -780,6 +780,69 @@
    "data_schema": "data.agent.schema.json#/$defs/memory_audit",
    "assumed": "events.md 0.4.0 Q-390; personal class and trace not required are assumptions"
   },
+  "memory.admin_listed": {
+   "schema_version": 1,
+   "data_class": "personal",
+   "kind": "agent",
+   "scope": "tenant",
+   "requires_trace": false,
+   "data_schema": "data.agent.schema.json#/$defs/memory_admin_audit",
+   "assumed": "events.md 0.4.0 Q-845 (OPR-022 admin and purge audit); personal class (the subject is the admin) and trace not required are assumptions"
+  },
+  "memory.admin_revealed": {
+   "schema_version": 1,
+   "data_class": "personal",
+   "kind": "agent",
+   "scope": "tenant",
+   "requires_trace": false,
+   "data_schema": "data.agent.schema.json#/$defs/memory_admin_audit",
+   "assumed": "events.md 0.4.0 Q-845 (OPR-022 admin and purge audit); not emittable until OPR-022 part (a); personal class and trace not required are assumptions"
+  },
+  "memory.admin_reveal_limited": {
+   "schema_version": 1,
+   "data_class": "personal",
+   "kind": "agent",
+   "scope": "tenant",
+   "requires_trace": false,
+   "data_schema": "data.agent.schema.json#/$defs/memory_admin_audit",
+   "assumed": "events.md 0.4.0 Q-845 (OPR-022 admin and purge audit); not emittable until OPR-022 part (a); personal class and trace not required are assumptions"
+  },
+  "memory.purge_halted": {
+   "schema_version": 1,
+   "data_class": "operational",
+   "kind": "agent",
+   "scope": "tenant",
+   "requires_trace": false,
+   "data_schema": "data.agent.schema.json#/$defs/memory_admin_audit",
+   "assumed": "events.md 0.4.0 Q-845 (OPR-022 admin and purge audit); subject is system; operational class and trace not required are assumptions"
+  },
+  "memory.purge_override": {
+   "schema_version": 1,
+   "data_class": "personal",
+   "kind": "agent",
+   "scope": "tenant",
+   "requires_trace": false,
+   "data_schema": "data.agent.schema.json#/$defs/memory_admin_audit",
+   "assumed": "events.md 0.4.0 Q-845 (OPR-022 admin and purge audit); not emittable until OPR-022 part (a); personal class and trace not required are assumptions"
+  },
+  "memory.purge_override_used": {
+   "schema_version": 1,
+   "data_class": "personal",
+   "kind": "agent",
+   "scope": "tenant",
+   "requires_trace": false,
+   "data_schema": "data.agent.schema.json#/$defs/memory_admin_audit",
+   "assumed": "events.md 0.4.0 Q-845 (OPR-022 admin and purge audit); subject is the admin who granted the override; personal class and trace not required are assumptions"
+  },
+  "memory.store_clock_missing": {
+   "schema_version": 1,
+   "data_class": "operational",
+   "kind": "platform",
+   "scope": "platform",
+   "requires_trace": false,
+   "data_schema": "data.agent.schema.json#/$defs/memory_store_clock_missing",
+   "assumed": "events.md 0.4.0 Q-845: platform startup notice, tenant_id platform, no data; kind platform and trace not required are assumptions"
+  },
   "chat.message_received": {
    "schema_version": 1,
    "data_class": "operational",

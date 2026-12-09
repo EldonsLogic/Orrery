@@ -81,6 +81,11 @@ DATA = {
 }
 for _t in ("read", "listed", "confirmed", "deleted", "erased", "tenant_erased", "write_quarantined"):
     DATA[f"memory.{_t}"] = {"count": 1}
+DATA["memory.admin_listed"] = {"count": 2, "truncated": False}
+for _t in ("admin_revealed", "admin_reveal_limited", "purge_override", "purge_override_used"):
+    DATA[f"memory.{_t}"] = {"count": 1}
+DATA["memory.purge_halted"] = {"reason": "cap_exceeded", "count": 3}
+DATA["memory.store_clock_missing"] = {}
 # families that share a sample
 for _t in ("changed", "asset_uploaded", "asset_rejected"):
     DATA[f"branding.{_t}"] = {}

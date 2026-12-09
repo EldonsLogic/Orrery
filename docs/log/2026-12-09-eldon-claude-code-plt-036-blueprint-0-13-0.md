@@ -22,6 +22,12 @@ Merged origin/main into plt-036 (#468). Main took Blueprint 0.12.0 (#616, BPL-06
 ## Checks
 check_contracts, check_docs (0 errors, 1 old warning), check_repo_hygiene, check_plan_independence pass; newrows.py: no new rows. Tests: contracts 1141, services/blueprint 3720, services/operate/memory 168, services/operate toolapi 285, all passed.
 
+## Q-845 resolved in this PR (second commit, after the coordinator's instruction)
+- Tests first (failed on 7 unregistered types, then passed): `services/operate/memory/tests/test_memory_events.py` checks that every `memory.*` type named in `service.py` (plus the three not yet emittable) is registered, that the admin and purge events as emitted pass the contract (store clock missing, purge halted for both reasons, override used, admin list), and that their data is closed.
+- `services/blueprint/events/schemas/data.agent.schema.json`: new `memory_admin_audit` (count, truncated, reason enum `cap_exceeded`/`no_second_clock`/`clock_mismatch`) and `memory_store_clock_missing` (no data), both closed.
+- `services/blueprint/events/schemas/types.json`: seven types registered; `memory.store_clock_missing` is platform scope.
+- `contracts/events.md` section 3, ADR-0084 events row, `services/blueprint/tests/events/ev_helpers.py` samples; Q-845 marked answered (recommended option, pending the partner's agreement in review).
+
 ## Decisions
 - 0.13.0 rather than sharing 0.12.0 (option a in the coordinator's conflict note): one number, one schema.
 
@@ -29,4 +35,4 @@ check_contracts, check_docs (0 errors, 1 old warning), check_repo_hygiene, check
 Unknown.
 
 ## Next step
-Partner (sayegh9) to re-check the renumber on the new head (`git show --remerge-diff <head>` shows the hand edits). Q-845 open: #468 is not merge-ready until it is answered.
+Partner (sayegh9) to re-check the renumber on the new head (`git show --remerge-diff <head>` shows the hand edits). Q-845 answered in this PR; the partner confirms the seven registrations in review.

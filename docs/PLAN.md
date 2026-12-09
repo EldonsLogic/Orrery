@@ -659,6 +659,7 @@ Rows added after the 503-row baseline whose whole scope is carried by a host pla
 - OPR-042: folded into OPR-008
 - OPR-043: folded into OPR-005 (owner error catalogue adoption, #552)
 - PLT-036: folded into #468, the PR that carries its work
+- PLT-044: folded into #468, the PR that carries its work (partner decision 2026-12-07, option A; #468 then waits for #472). Full scope kept: memory audit events fit the event contract (PLT-036 Sam finding, 2026-12-06); `services/operate/memory/` emits a keyed hash within the sink's 64-character cap for strings in personal data (EVS-DATA-006), without raising the cap, and the emitter and the `memory_audit` schema agree on the id field name; drop the strict xfails in `services/blueprint/tests/events/test_ev_schemas.py`; add an end-to-end test that every emitted memory event passes `evstream.validate_event`; Tier 3
 - PLT-045: folded into OPR-004
 - PLT-046: folded into OPR-004
 - PLT-049: folded into OPR-012 (Tier 3, ADR and security review kept; waits for #468)

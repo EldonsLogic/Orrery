@@ -16,7 +16,12 @@ local part is masked, however long. Text longer than
 MAX_CHARS is withheld whole before any pattern runs. Known gap: unusual short formats (a 7-digit local number) are
 not found. Masking does not clear the PD tag: a regex cannot find a name, so the item stays `pd` (model-call contract
 section 3). Nothing is kept to reverse it. `mask_value` masks every string leaf of a JSON-like value under any key
-(`email_id` holds an e-mail); keys and numbers are kept."""
+(`email_id` holds an e-mail); keys and numbers are kept.
+
+Amount rule (a deliberate trade, round 3 L1): when a `,ddd` group follows a masked run, the run's last 1 to 3 digits
+after a space are given back so the amount keeps its figures (`2345678901 12,500.00`). The cut is made only when 10
+digits (12 for an international phone) stay masked, so at most 3 digits of the number's own tail can show, as part of
+the amount: `784 1990 1234567 1,234` gives `[pd:number] 1,234`."""
 from __future__ import annotations
 
 import re
@@ -32,7 +37,7 @@ _IBAN = re.compile(r"\b[A-Za-z]{2}\d{2}(?: ?[A-Za-z0-9]){11,30}\b")
 _PHONE = re.compile(r"\+ ?\d(?:[ \t\-()./ ‐-―]{0,2}\d){6,15}(?!\d)")
 # Punctuation is a boundary: `.` or `٫` joins digits only as a decimal point with 1 to 3 digits after the run; a comma
 # never does (no thousands-grouped amount has 8 digits in a row); a run of 8+ digits after a point is masked
-_LOCAL_PHONE = re.compile(r"(?<!\d)0[1-9]\d?(?:[ .\-/]?\d){7,8}(?!\d|[.٫]\d{1,3}(?!\d))")
+_LOCAL_PHONE = re.compile(r"(?<!\d)(?:0[1-9]\d?|(?<!-)00\d?)(?:[ .\-/]?\d){7,8}(?!\d|[.٫]\d{1,3}(?!\d))")
 _NUMBER = re.compile(rf"(?<!\d)\d(?:{_SEP}{{0,2}}\d){{7,}}(?!\d|[.٫]\d{{1,3}}(?!\d))")
 _DOC_PREFIX = re.compile(r"(?<![A-Za-z])([A-Z]{2,4})-?\Z")
 _SERIES = re.compile(r"(?<![\w\-])[A-Z]{2,5}(?:-[A-Z]{2,5}){0,2}-\Z")  # engine naming series: `HR-EXP-2026-00001`

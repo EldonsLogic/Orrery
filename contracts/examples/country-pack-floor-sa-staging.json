@@ -1,0 +1,16 @@
+{
+  "v": 1,
+  "typ": "country_pack_floor",
+  "countryCode": "SA",
+  "keyEnv": "staging",
+  "minIndexSeq": 1,
+  "indexDigest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "floorSeq": 1,
+  "changedBy": {
+    "actorKind": "service",
+    "subject": "svc:pack-scheduler",
+    "tokenId": "tok:01JD00000000000000000000AA"
+  },
+  "changedAt": "2026-11-21T00:00:00Z",
+  "auditId": "audit:01JD00000000000000000000AD"
+}

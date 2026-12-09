@@ -87,7 +87,7 @@ class AdminClaims:
     """Verified claims the host builds from the human session after step-up (never from a request field). The
     service checks tenant, actor, role and step-up age, so one object cannot be reused for another tenant.
     `role` is `admin` (verified tenant owner or admin: the only role that may list entries, Q-394). There is no
-    platform-operator role (ADR-0091 item 3). The `role` field and the per-method allow-list stay until OPR-023
+    platform-operator role (ADR-0091 item 3). The `role` field and the per-method allow-list stay until OPR-022 part (a)
     replaces this type with `TenantAdminClaims` (ADR-0091 item 4)."""
     tenant_id: str
     actor_user_id: str
@@ -242,7 +242,7 @@ class MemoryService:
 
     def _halt(self, tenant_id, reason, n, now):
         """The halt stands until it clears. A standing cap halt is never replaced by a clock reason, so it stays until
-        the (OPR-023) tenant-admin override (or until nothing waits any more); a clock fault behind it is kept apart and alerted too.
+        the tenant-admin override of OPR-022 part (a) (or until nothing waits any more); a clock fault behind it is kept apart and alerted too.
         Each standing reason is alerted once until it clears, but only a DELIVERED alert counts: if the audit sink
         fails the failure is logged, `sweep` reports `alert_failed`, and the next run tries again (a standing cap alert
         is retried during a clock fault as well). Rows stay hidden and kept either way. Returns None."""
@@ -280,7 +280,7 @@ class MemoryService:
 
     def _cap_allows(self, tenant_id, now, n):
         """Q-395 (2): the rows purged inside the cap window (this run's `n` rows due at the cutoff included) stay under
-        the cap share of the tenant's rows. A cap halt is sticky: it stays until a tenant-admin override (OPR-023) is granted,
+        the cap share of the tenant's rows. A cap halt is sticky: it stays until a tenant-admin override (OPR-022 part (a)) is granted,
         and `count_rows` is not asked while it stands. Returns True when this run may delete under the cap, the grant
         when it may delete under an override (the caller clears the halt after the delete), or False."""
         grant = self._override.pop(tenant_id, None)  # consumed here, by the first run with rows due at the cutoff
@@ -464,7 +464,7 @@ class MemoryService:
         raise MemoryRefused("not_available")
 
     def allow_one_purge(self, tenant_id: str, claims, reason: str) -> None:
-        """Off (ADR-0091 item 3, Q-752 D): refuses every call with `not_available` until OPR-023 builds the tenant-admin
+        """Off (ADR-0091 item 3, Q-752 D): refuses every call with `not_available` until OPR-022 part (a) builds the tenant-admin
         override with its run binding (run id, row count, SHA-256 of the entry ids), the owner notice and the platform
         alert; without them the override must not exist. There is no operator path. The purge still honours a grant
         in `_override` (`_cap_allows`), which nothing can install until then."""

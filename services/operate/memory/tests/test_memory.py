@@ -444,7 +444,7 @@ def claims(svc, tenant="t_acme", actor="u_admin", role="admin", age=0.0):
 
 
 def _grant(svc, tenant="t_acme", actor="u_admin"):
-    """`allow_one_purge` refuses every call until OPR-023 (ADR-0091 item 3), so the purge mechanics are tested by
+    """`allow_one_purge` refuses every call until OPR-022 part (a) (ADR-0091 item 3), so the purge mechanics are tested by
     installing the grant the way the future bound override will."""
     assert svc._halted.get(tenant) == "cap_exceeded"
     svc._override[tenant] = (actor, svc._now() + svc._cfg.purge_override_ttl_s)
@@ -708,7 +708,7 @@ def test_cap_counts_purged_per_window_not_per_run(env):
 
 
 def test_allow_one_purge_refuses_every_call_until_opr_023(env):
-    """ADR-0091 item 3: the override needs run binding, an owner notice and a platform alert (OPR-023); until then it
+    """ADR-0091 item 3: the override needs run binding, an owner notice and a platform alert (OPR-022 part (a)); until then it
     is off, for every claim, with or without a standing cap halt, and nothing is audited or granted."""
     svc, clock, sink, store = env
     svc._halted["t_acme"] = "cap_exceeded"

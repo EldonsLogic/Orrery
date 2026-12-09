@@ -8,6 +8,7 @@ import type { Caller, RecordsData } from '../../records/types';
 import { formatNumber } from '../../lib/format';
 import type { Locale } from '../../i18n';
 import { downloadCsv } from './download';
+import { LangText } from '../../ui/LangText';
 import styles from './Records.module.css';
 
 export type ExportDialogProps = { data: RecordsData; entityId: string; caller: Caller };
@@ -21,7 +22,9 @@ export function ExportDialog({ data, entityId, caller }: ExportDialogProps) {
   const entity = data.entities.find((e) => e.id === entityId);
   const n = (v: number) => formatNumber(locale as Locale, v, 'latn');
   type Row = Record<string, string>;
-  const columns: TableColumn<Row>[] = model.headers.map((h, i) => ({ key: String(i), header: h, rowHeader: i === 0 }));
+  const columns: TableColumn<Row>[] = model.headers.map((h, i) => ({
+    key: String(i), header: h, rowHeader: i === 0, render: (r) => <LangText text={r[String(i)] ?? ''} />,
+  }));
   const preview: Row[] = model.rows.slice(0, 5).map((r) => Object.fromEntries(r.map((c, i) => [String(i), c])));
   return (
     <div className={`${styles.screen} ${styles.narrow}`}>

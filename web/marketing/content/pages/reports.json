@@ -27,10 +27,10 @@
           "value": "126,900.00"
         }
       ],
-      "approves": "You approve the reminders Sesh drafts. The figures above come from the ledger, not from the AI."
+      "approves": "You approve the reminders {assistant} drafts. The figures above come from the ledger, not from the AI."
     },
     "threeSteps": {
-      "aiDrafts": "Sesh explains a number in plain words, spots what moved and drafts the follow-up.",
+      "aiDrafts": "{assistant} explains a number in plain words, spots what moved and drafts the follow-up.",
       "codeComputes": "Every figure is calculated by code from posted entries through one metric list, so the same number reads the same everywhere.",
       "personApproves": "You decide what to act on. Reminders and exports go out only after approval."
     },
@@ -97,7 +97,7 @@
       },
       {
         "q": "Can I ask questions in plain language?",
-        "a": "Yes, in Arabic or English. Sesh answers from the same figures and links to the entries behind them."
+        "a": "Yes, in Arabic or English. {assistant} answers from the same figures and links to the entries behind them."
       },
       {
         "q": "Can my accountant see more than I do?",
@@ -167,7 +167,7 @@
         "HR and Projects add hours and payroll cost",
         "Accounting totals the entries",
         "Reports turns them into the owner dashboard",
-        "You ask Sesh a question and open the entries behind the answer"
+        "You ask {assistant} a question and open the entries behind the answer"
       ]
     }
   },
@@ -198,10 +198,10 @@
           "value": "126,900.00"
         }
       ],
-      "approves": "أنت تعتمد التذكيرات التي يُعدّ <bdi>Sesh</bdi> مسوداتها. أما الأرقام أعلاه فمصدرها الدفتر، لا الذكاء الاصطناعي."
+      "approves": "أنت تعتمد التذكيرات التي يُعدّ <bdi>{assistant}</bdi> مسوداتها. أما الأرقام أعلاه فمصدرها الدفتر، لا الذكاء الاصطناعي."
     },
     "threeSteps": {
-      "aiDrafts": "يشرح لك <bdi>Sesh</bdi> أي رقم بكلمات واضحة، وينبّهك إلى ما تغيّر، ويُعدّ مسودة المتابعة.",
+      "aiDrafts": "يشرح لك <bdi>{assistant}</bdi> أي رقم بكلمات واضحة، وينبّهك إلى ما تغيّر، ويُعدّ مسودة المتابعة.",
       "codeComputes": "يحسب الكود كل رقم من القيود المرحّلة وفق قائمة مقاييس واحدة، فتجد الرقم نفسه في كل شاشة.",
       "personApproves": "القرار لك. لا يخرج تذكير ولا تصدير إلا بعد اعتمادك."
     },
@@ -268,7 +268,7 @@
       },
       {
         "q": "هل أسأل بلغتي العادية؟",
-        "a": "نعم، بالعربية أو الإنجليزية. يجيبك <bdi>Sesh</bdi> من الأرقام نفسها، ويرشدك إلى القيود التي تقوم عليها."
+        "a": "نعم، بالعربية أو الإنجليزية. يجيبك <bdi>{assistant}</bdi> من الأرقام نفسها، ويرشدك إلى القيود التي تقوم عليها."
       },
       {
         "q": "هل يرى المحاسب أكثر مما أراه؟",
@@ -338,7 +338,7 @@
         "تضيف الموارد البشرية والمشاريع الساعات وتكلفة الرواتب",
         "تجمع المحاسبة القيود",
         "تحوّلها التقارير إلى لوحة متابعة المالك",
-        "تسأل <bdi>Sesh</bdi> وتفتح القيود التي بُني عليها الجواب"
+        "تسأل <bdi>{assistant}</bdi> وتفتح القيود التي بُني عليها الجواب"
       ]
     }
   }

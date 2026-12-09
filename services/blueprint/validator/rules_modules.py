@@ -504,7 +504,9 @@ def _filter_visibility(field: str, eid: str, ents: dict, roles: set, hidden_by_r
     op the resolve check reports it, so it is not reported twice). Steps judged: the link field of a link hop and
     the leaf. Every role of the segment needs a permission row on the audience entity and on the hop target; a
     child_table relation hop of the audience entity whose target is of kind child follows the parent's row (runtime
-    UNVERIFIED); every other hop needs a row on its target. A link field that shares a relation's id is judged too.
+    UNVERIFIED); every other hop needs a row on its target. A link field that shares a relation's id is judged too,
+    and its target needs a row as well. A bare relation id (no .field) needs a row on the relation's target, under
+    the same child_table exemption (#616 review Low 4 and Low 5).
     An undeclared leaf has no definition to judge (presence on an engine field; BPL-060 judges it)."""
     hidden, rows = hidden_by_role
     owner, _, leaf = field.rpartition(".")
@@ -517,8 +519,11 @@ def _filter_visibility(field: str, eid: str, ents: dict, roles: set, hidden_by_r
         rel = next((r for _, r in items(ent.get("relations")) if r.get("id") == owner), None)
         if rel is not None:
             target_id = sid(rel.get("target"))
-            if link is not None:  # a link field sharing the relation's id is still judged
+            if link is not None:  # a link field sharing the relation's id is still judged, and its target needs a row
                 steps.append((eid, owner, link))
+                link_target = sid(link.get("target"))
+                if link_target != target_id:
+                    row_entities.append(link_target)
         elif link is not None:
             steps.append((eid, owner, link))
             target_id = sid(link.get("target"))
@@ -529,6 +534,14 @@ def _filter_visibility(field: str, eid: str, ents: dict, roles: set, hidden_by_r
         child = rel is not None and rel.get("kind") == "child_table" and ents[target_id][1].get("kind") == "child"
         if not child:
             row_entities.append(target_id)
+    else:
+        bare = next((r for _, r in items(ent.get("relations")) if r.get("id") == leaf), None)
+        if bare is not None:  # a bare relation id shows which members have a record in its target (#616 Low 4)
+            bare_target = sid(bare.get("target"))
+            if bare_target not in ents:
+                return f"relation '{leaf}' points at entity '{bare_target}', which does not exist"
+            if not (bare.get("kind") == "child_table" and ents[bare_target][1].get("kind") == "child"):
+                row_entities.append(bare_target)
     for r in sorted(roles):
         missing = next((e for e in row_entities if e not in rows.get(r, ())), None)
         if missing is not None:

@@ -6,7 +6,7 @@ import { ReportsMessages, ReportsView } from '../../../components/reports/Report
 
 const port = fakePort();
 
-// WEB-006: fixtures and a fake port only. Not wired to the live host; no nav link yet.
+// WEB-006: fixtures and a fake port only. Not wired to the live host.
 export default function ReportsPage() {
   return (
     <ReportsMessages>

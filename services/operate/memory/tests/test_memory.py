@@ -1063,6 +1063,47 @@ def test_failed_override_delete_that_removed_nothing_counts_nothing(env):
     assert small._purged.get("t_acme", []) == before
 
 
+def test_failed_delete_whose_reread_also_fails_counts_all_and_spends_the_grant(env):
+    svc, clock, sink, store = env
+    small = _cap_halted(env)
+    small.sweep("t_acme")
+    _grant(small)
+    real_ids, real_delete = store.expired_ids, store.delete_expired
+
+    def commit_then_fail(*a):
+        real_delete(*a)
+        store.expired_ids = lambda *b: (_ for _ in ()).throw(RuntimeError("db down"))   # the re-read fails too
+        raise RuntimeError("timeout after commit")
+    store.delete_expired = commit_then_fail
+    assert code(small.sweep, "t_acme") == "store_failed"
+    assert len(store.list(A)) == 1                                        # the rows really are gone
+    assert [n for _, n in small._purged["t_acme"]][-1] == 3               # cannot tell: all 3 due rows counted
+    assert "t_acme" not in small._override and small._halted.get("t_acme") is None
+    store.expired_ids = real_ids
+
+
+def test_failed_delete_that_removed_only_some_rows_counts_only_those(env):
+    svc, clock, sink, store = env
+    small = _capped(env, purge_cap_floor=0, purge_cap_share=0.5)
+    for i in range(6):
+        put(small, text=f"keeper {i}", ttl_s=10_000)
+    for i in range(4):
+        put(small, text=f"short {i}", ttl_s=10)
+    clock.advance(11); small.sweep("t_acme"); clock.advance(61)
+    real = store.delete_expired
+
+    def partial(tenant, cutoff, only_ids):
+        real(tenant, cutoff, set(sorted(only_ids)[:1]))                  # commits one row, then errors
+        raise RuntimeError("timeout mid-delete")
+    store.delete_expired = partial
+    assert code(small.sweep, "t_acme") == "store_failed"
+    assert len(store.list(A)) == 9
+    assert [n for _, n in small._purged["t_acme"]] == [1]                 # only the row that is gone is counted
+    store.delete_expired = real
+    r = small.sweep("t_acme")                                             # the other 3 go: 4 of 10 in the window
+    assert r.halted is None and len(store.list(A)) == 6
+
+
 def test_backward_reading_does_not_clear_a_standing_clock_halt(env):
     svc, clock, sink, store = env
     _expire(svc, clock)

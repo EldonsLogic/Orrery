@@ -47,10 +47,10 @@ Prefixes: GOV governance and workflow, LEG legal and company, SEC security, DAT 
 | LEG-002 | Add LICENSE file policy (proprietary, all rights reserved) and per-folder licence notes (interim LICENSE added; counsel to finalise) | Legal | G0 | GOV-004 | eldon | doing |
 | LEG-003 | Engage counsel in KSA, UAE, Egypt and Qatar; scope of work | Legal | G0 | - | eldon | doing |
 | LEG-004 | Third-party licence register (every adopted OSS component, version, licence; partner first lists every Frappe or ERPNext app and add-on used locally) | Legal | G0 | GOV-004 | partner | done |
-| LEG-005 | Register seshna.com and the social handles (ADR-0066): seshna.com bought by Eldon 2026-11-27; social handles registered as @getseshna, since @seshna was not available or not chosen | Legal | G0 | - | eldon | done |
+| LEG-005 | Register seshna.com and the social handles (ADR-0066): seshna.com bought by Eldon 2026-11-27; social handles registered as @getseshna, since @seshna was not available or not chosen; domains and handles for Seshat and Sesh are not registered and not decided (UNVERIFIED, open for the founders, ADR-0082) | Legal | G0 | - | eldon | done |
 | LEG-006 | GPL licence-boundary answer for SaaS-only delivery (ADR-0074, option C): research note (docs/research/gpl-saas-boundary.md, #388) plus counsel's written answer on ADR-0074 uncertainties 3 to 6 and the cited statute texts (counsel-scope Q8); counsel before anything that conveys a copy (LEG-017) | Legal | G1 | LEG-003 | eldon | doing |
 | LEG-007 | Counsel opinion: vendor certification needed to sell ZATCA-compliant software | Legal | G1 | LEG-003 | eldon | todo |
-| LEG-008 | Name clearance: trademark search and counsel opinion (KSA, UAE, Egypt, Qatar, international) | Legal | G1 | LEG-003 | eldon | todo |
+| LEG-008 | Name clearance for Seshna, Seshat and Sesh (ADR-0082): trademark search and counsel opinion (KSA, UAE, Egypt, Qatar, international) | Legal | G1 | LEG-003 | eldon | todo |
 | LEG-009 | Trademark policy check: no ERPNext or Frappe in product name or ads | Legal | G1 | LEG-006 | eldon | todo |
 | LEG-010 | Company entity decision (KSA, UAE, Egypt, Qatar, or several) and incorporation | Legal | G2 | LEG-003,LEG-001 | eldon | todo |
 | LEG-011 | UAE entity serving KSA clients: counsel review | Legal | G2 | LEG-010 | eldon | todo |
@@ -243,6 +243,7 @@ Prefixes: GOV governance and workflow, LEG legal and company, SEC security, DAT 
 | BRD-012 | Icon set licence check | Brand | G1 | BRD-001 | eldon | done |
 | BRD-013 | Pre-counsel name screening for candidate names (Seshna, Sesh): trademark, company, connotation and domain signals; input to LEG-008 and BRD-003 | Brand | G1 | - | eldon | done |
 | BRD-014 | Integrate the Seshna brand kit (Nuqta S mark, Cairo Bold wordmark, Cairo for headings with Readex Pro body): rewrite docs/brand guidelines, logo build tool and generated assets, heading-font tokens, web icons, manifest and self-hosted fonts | Brand | G1 | - | eldon | done |
+| BRD-015 | Record the names Seshat (platform engine) and Sesh (AI assistant) in brand.json and ADR-0082; include both in the LEG-008 trademark search. Includes (was WEB-060): one catalogue entry for the assistant name instead of literal "Sesh" strings in `web/marketing`, with a grep guard. | Brand | G0 | - | eldon | doing |
 | BRD-016 | One Arabic standard for all Seshna copy: clear neutral Modern Standard Arabic readable across KSA, UAE, Egypt and Qatar (docs/brand/13-arabic-style.md: dialect table, glossary), and the marketing site's Arabic rewritten to it; native review before launch | Brand | G2 | - | eldon | doing |
 | WEB-001 | Marketing website v1, bilingual. Superseded (WEB-051): delivered by WEB-038..041 and WEB-045 (all done); contact form stays with WEB-002 and company and legal pages with WEB-042; the `/solutions/` hub and `/changelog` placeholders are in WEB-044's pre-launch gate; BRD-009 stays open as its own row | Web | G2 | BRD-009 | eldon | done |
 | WEB-002 | Contact and waitlist form with PDPL consent | Web | G2 | WEB-001,LEG-012 | eldon | todo |

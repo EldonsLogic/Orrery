@@ -72,6 +72,7 @@ ADR_TAG_LINE = re.compile(r"^(?:[-*] )?Market tag:[ \t]*(" + ROW_IDS + r")[ \t]*
 # block, and a tag on a line where a backslash precedes a backtick (CommonMark may read that backtick as text).
 HTML_TAG = re.compile(r"<(?:/?[A-Za-z][A-Za-z0-9:-]*(?=[\s/>]|$)|[?!])")  # any element, closing tag, PI or CDATA opener
 STATUS_LINE = re.compile(r"^[ \t>*_-]*\**Status\**[ \t]*:\**[ \t]*(.*)$", re.MULTILINE | re.IGNORECASE)
+STATUS_COL0 = re.compile(r"\**Status", re.IGNORECASE)  # _status_shown: column 0, no container prefix
 
 PUNCT = set("!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~")
 SIMPLE_LINK_DEST = re.compile(r"[^\s()<>\"'`\\]*\)")  # no backslash: `\)` does not close it (#530 F1)
@@ -412,9 +413,12 @@ def _status_accepted(text):
 def _status_shown(text):
     """True when a `Status:` line of the cited ADR is in live text with no `[` or `$` on it or above it in its
     paragraph, so the reader sees it: one only in a link title, footnote or math does not count (#530 second
-    re-check). Not the full plain-paragraph rule: real ADR headers (ADR-0104) hold backticks next to the status."""
+    re-check). Not the full plain-paragraph rule: real ADR headers (ADR-0104) hold backticks next to the status.
+    The line must start at column 0 (`Status` or `**Status`, no space, tab, `>`, `-` or `* ` prefix): a fence inside a
+    blockquote or list item is live text to the scanner but math to GitHub (#530 third re-check, gap F)."""
     lines = _live_text(text).split("\n")
-    return any(STATUS_LINE.match(l) and not _bracket_above(lines, i) for i, l in enumerate(lines))
+    return any(STATUS_LINE.match(l) and STATUS_COL0.match(l) and not _bracket_above(lines, i)
+               for i, l in enumerate(lines))
 
 
 def _adr_covers(text, row_id, markets):

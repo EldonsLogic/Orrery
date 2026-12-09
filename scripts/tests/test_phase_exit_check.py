@@ -1175,6 +1175,29 @@ def test_a_cited_adr_whose_only_status_line_is_hidden_does_not_cover(tmp_path, s
     assert p.tag_change_problems(_ch(), [LOGLINE], dec) == []
 
 
+@pytest.mark.parametrize("fence", (  # gap F (#530 third re-check): a math fence inside a blockquote or list item
+    "> ~~~math\n> \\phantom{\n> Status: Accepted\n> }\n> ~~~\n",
+    "- ~~~math\n  \\phantom{\n  Status: Accepted\n  }\n",  # no closer
+    "1.  ~~~math\n    \\phantom{\n    Status: Accepted\n    }\n    ~~~\n",  # 4-space content
+    "1) ~~~math\n   \\phantom{\n   Status: Accepted\n   }\n",  # no closer: an indented closer reads as a top fence
+    "+ ~~~math\n  \\phantom{\n  Status: Accepted\n  }\n",
+    "-\t~~~math\n\t\\phantom{\n\tStatus: Accepted\n\t}\n\t~~~\n",  # tab after the marker
+    "> - ~~~math\n>   \\phantom{\n>   Status: Accepted\n>   }\n>   ~~~\n",
+    "> ```math\n> \\phantom{\n> Status: Accepted\n> }\n> ```\n",
+))
+def test_a_status_line_in_a_container_math_fence_does_not_cover(tmp_path, fence):
+    dec = tmp_path / "decisions"
+    dec.mkdir()
+    (dec / "ADR-0003-x.md").write_text(f"# ADR\n\nState: Proposed, not agreed\n\n{fence}\n{TAG}\n", encoding="utf-8")
+    assert p.tag_change_problems(_ch(), [LOGLINE], dec)
+
+
+def test_every_real_accepted_adr_keeps_a_shown_status_line():
+    shown = [f.name for f in sorted((p.ROOT / "docs" / "decisions").glob("ADR-*.md"))
+             if p._status_accepted(t := f.read_text(encoding="utf-8")) and p._status_shown(t)]
+    assert len(shown) >= 47, shown
+
+
 PLAIN_BREAKERS = {  # one line in the record's paragraph (above or below it) that is not plain text
     "bracket below": "See [x](https://e.x/a).",
     "closing bracket": "a ] b",

@@ -342,6 +342,8 @@
       "blueprint": "مخطط الأعمال",
       "chat": "المحادثة",
       "branding": "الهوية البصرية",
+      "expand": "توسيع التنقل",
+      "collapse": "طي التنقل",
       "documents": "قوالب المستندات"
     },
     "workspace": {
@@ -1398,8 +1400,9 @@
   "chat": {
     "title": "المحادثة",
     "empty": {
-      "intro": "اسأل عن عملك أو اطلب من المساعد تنفيذ مهمة. جرّب أحد هذه الاقتراحات.",
-      "suggestions": "اقتراحات"
+      "intro": "اسأل عن عملك أو اطلب من <brand>Seshna</brand> تنفيذ مهمة. الإجابات من سجلاتك، ولا يُكتب شيء حتى يعتمده شخص.",
+      "suggestions": "اقتراحات",
+      "title": "ماذا تريد أن تعرف؟"
     },
     "suggestions": {
       "owner": {
@@ -1426,7 +1429,7 @@
     "roles": {
       "log": "المحادثة",
       "user": "أنت",
-      "assistant": "المساعد",
+      "assistant": "Seshna",
       "system": "النظام"
     },
     "mode": {
@@ -1451,18 +1454,19 @@
     },
     "composer": {
       "label": "الرسالة",
-      "placeholder": "اكتب رسالة",
+      "placeholder": "اسأل عن المبيعات أو النقد أو المخزون أو سجل",
       "hint": "Enter للإرسال وShift+Enter لسطر جديد.",
       "send": "إرسال",
       "cancel": "إيقاف",
-      "count": "{used} من {max}"
+      "count": "{used} من {max}",
+      "placeholderShort": "اطرح سؤالاً"
     },
     "stream": {
-      "working": "المساعد يعمل",
+      "working": "تعمل <brand>Seshna</brand> على الرد",
       "cancelling": "جارٍ الإيقاف"
     },
     "activity": {
-      "title": "ما قام به المساعد",
+      "title": "ما قامت به <brand>Seshna</brand>",
       "risk": "فئة الخطورة {risk}",
       "outcome": {
         "running": "قيد التنفيذ",
@@ -1470,28 +1474,34 @@
         "pending_approval": "أُرسل للاعتماد",
         "denied": "غير مسموح",
         "error": "فشل"
-      }
+      },
+      "summary": "{count, plural, one {خطوة واحدة} two {خطوتان} few {# خطوات} other {# خطوة}}"
     },
     "confirm": {
-      "title": "أكّد قبل الكتابة",
-      "intro": "يريد المساعد تشغيل {tool} (الخطورة {risk}). راجع ما سيتغيّر.",
-      "summary": "ملخص التغيير",
-      "action": "الإجراء",
-      "target": "الهدف",
+      "title": "تغيير مقترح",
+      "intro": "صاغت <brand>Seshna</brand> هذا التغيير. راجعه قبل أن يُكتب أي شيء.",
+      "unknownAction": "لا تستطيع <brand>Seshna</brand> وصف هذا الإجراء بكلمات واضحة، لذلك لا يمكن تأكيده هنا. ألغِه واطلب مجددًا.",
       "changes": "التغييرات",
       "change": "{field}: من {before} إلى {after}",
       "empty": "فارغ",
       "noChanges": "لا تتغيّر أي قيمة.",
       "confirm": "تأكيد",
-      "cancel": "إلغاء"
+      "cancel": "إلغاء",
+      "field": "الحقل",
+      "before": "الآن",
+      "after": "بعد",
+      "edit": "تعديل",
+      "editHint": "التعديل يرفض هذه المسودة ويعيدك إلى مربع الرسالة لتقول ما تريد تغييره.",
+      "note": "لا يُكتب شيء حتى تؤكد.",
+      "status": "الحالة"
     },
     "approval": {
       "title": "أُرسل للاعتماد",
-      "body": "{tool} (الخطورة {risk}) يحتاج إلى معتمِد. لم يتغيّر شيء بعد. لا يمكن الاعتماد من المحادثة.",
+      "body": "لم يتغيّر شيء بعد. يجب أن يعتمده شخص في صندوق الاعتمادات قبل ترحيل أي شيء.",
       "open": "فتح صندوق الاعتمادات"
     },
     "clarify": {
-      "title": "يحتاج المساعد إلى تفاصيل أكثر",
+      "title": "تحتاج <brand>Seshna</brand> إلى تفاصيل أكثر",
       "whichRecord": "أي سجل تقصد؟ اذكر رقماً أو اسماً.",
       "whichPeriod": "أي فترة تقصد؟",
       "whichAction": "ماذا تريد أن تفعل به؟",
@@ -1501,11 +1511,29 @@
       "title": "لم يكتمل الطلب",
       "forbidden": "دورك لا يسمح بذلك.",
       "rate_limited": "طلبات كثيرة. انتظر قليلاً ثم أعد المحاولة.",
-      "unavailable": "المساعد غير متاح الآن. حاول لاحقاً.",
+      "unavailable": "<brand>Seshna</brand> غير متاحة الآن. حاول لاحقاً.",
       "invalid_request": "تعذّر فهم الطلب.",
       "cancelled": "تم إيقاف الطلب.",
       "timeout": "استغرق الطلب وقتاً طويلاً.",
       "unknown": "حدث خطأ. حاول مرة أخرى."
+    },
+    "sources": {
+      "label": "المصادر",
+      "open": "افتح {record}"
+    },
+    "tools": {
+      "list": "عرض {entity}",
+      "get": "فتح {entity}",
+      "create": "إنشاء {entity}",
+      "update": "تحديث {entity}",
+      "submit": "إرسال {entity}",
+      "cancel": "إلغاء {entity}",
+      "deliver": "تسليم {entity}",
+      "generic": "تنفيذ مهمة"
+    },
+    "risk": {
+      "confirm": "تؤكد أنت",
+      "readOnly": "قراءة فقط"
     }
   },
   "onboarding": {
@@ -1839,6 +1867,75 @@
       }
     },
     "loading": "جارٍ العمل"
+  },
+  "home": {
+    "greeting": "مرحبًا بعودتك، {name}",
+    "loading": "جارٍ تحميل الملخص",
+    "status": {
+      "live": "مباشر",
+      "simulating": "قيد المحاكاة"
+    },
+    "ask": {
+      "title": "اسأل <brand>Seshna</brand>",
+      "placeholder": "اسأل عن المبيعات أو النقد أو المخزون",
+      "submit": "اسأل",
+      "hint": "الإجابات من سجلاتك. كل ما تعدّه <brand>Seshna</brand> ينتظر موافقتك.",
+      "suggestions": "أسئلة مقترحة",
+      "placeholderShort": "اطرح سؤالاً"
+    },
+    "today": {
+      "title": "اليوم",
+      "deliveries": "التسليمات المجدولة",
+      "collections": "مدفوعات العملاء المستحقة",
+      "payments": "مدفوعات الموردين المستحقة",
+      "count": "{count, plural, one {دفعة واحدة} two {دفعتان} few {{n} دفعات} many {{n} دفعة} other {{n} دفعة}}"
+    },
+    "journey": {
+      "title": "مسار البناء",
+      "body": "تشغّل <brand>Seshna</brand> شهرًا تجريبيًا على مخططك. راجعه ثم انتقل إلى التشغيل.",
+      "action": "افتح المخطط"
+    },
+    "kpis": {
+      "title": "هذا الشهر",
+      "simulated": "أرقام المحاكاة",
+      "sales_month": "مبيعات هذا الشهر",
+      "receivables": "الذمم المدينة القائمة",
+      "awaiting_approval": "بانتظار موافقتك",
+      "cash": "النقد في البنك",
+      "up": "ارتفاع {value}%",
+      "down": "انخفاض {value}%",
+      "overdue": "{count} متأخرة",
+      "oldest": "{days, plural, one {أقدمها منذ يوم} two {أقدمها منذ يومين} few {أقدمها منذ {n} أيام} many {أقدمها منذ {n} يومًا} other {أقدمها منذ {n} يوم}}",
+      "vsLast": "عن الشهر الماضي"
+    },
+    "approvals": {
+      "title": "يحتاج إلى موافقتك",
+      "intro": "أعدّتها <brand>Seshna</brand>. لا يُرحَّل شيء قبل موافقتك.",
+      "review": "مراجعة",
+      "reviewLabel": "مراجعة {item}",
+      "empty": "لا شيء بانتظارك.",
+      "kind": {
+        "purchase_order": "أمر شراء {ref}",
+        "supplier_payment": "دفعة مورد {ref}",
+        "credit_note": "إشعار دائن {ref}",
+        "discount": "خصم على الطلب {ref}"
+      }
+    },
+    "activity": {
+      "title": "آخر النشاطات",
+      "today": "اليوم",
+      "yesterday": "أمس",
+      "kind": {
+        "invoice_paid": "سدّد {party} الفاتورة {ref}",
+        "drafted": "أعدّت <brand>Seshna</brand> {count, plural, one {دفعة مورد واحدة} two {دفعتي مورد} few {{n} دفعات موردين} many {{n} دفعة مورد} other {{n} دفعة مورد}} للموافقة",
+        "approved": "وافقتَ على {ref}",
+        "stock_low": "{party} أقل من حد إعادة الطلب",
+        "order_created": "طلب جديد {ref} من {party}"
+      }
+    },
+    "currency": {
+      "SAR": "ر.س"
+    }
   },
   "metrics": {
     "sales": {

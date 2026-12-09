@@ -28,7 +28,7 @@ Approved by: pending (Tier 3: security review by a different model, the partner'
 - Every `record_payment` waits for a human approval (Eldon, 2026-12-08). A sole owner with no finance approver approves platform-raised proposals at or below the threshold directly; a proposal the owner initiated, or one above the threshold, needs a finance approver (two above the threshold when the owner initiated it) or owner break-glass.
 - Each tenant must set its payment threshold before payments go live; until it does, every payment needs two approvers (partner, 2026-12-08).
 - 0.1.0 callers must move to 0.3.0; no engine side exists yet, so nothing deployed breaks.
-- No `record_payment` posting goes live before AP-PAY-01 is accepted (contract section 11 item 9); its approver, separation, break-glass and initiator rules are decided, and the finance approver role must be added to the tenant role model (SEC-020) first. Q-830 closes with this change.
+- No `record_payment` posting goes live before AP-PAY-01 is accepted (contract section 11 item 10); its approver, separation, break-glass and initiator rules are decided, and the finance approver role must be added to the tenant role model (SEC-020) first. Q-830 closes with this change.
 
 ## Supersedes
 None. Amends ADR-0089 decisions 1 and 5.

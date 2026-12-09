@@ -148,7 +148,7 @@ def test_unreadable_hidden_field_metadata_refuses_the_whole_search(field_access)
     with pytest.raises(SearchError) as e:
         _svc(rec, defs=(d, INBOX_DEF), audit=events.append).search(P(), "ساره")
     assert e.value.reason == "definition_invalid" and rec.queries == []
-    assert events == [{"type": "search.refused", "tenant_id": "t1", "reason": "definition_invalid"}]
+    assert events == [{"type": "search.refused", "tenant_id": "t1", "user_id": "u1", "reason": "definition_invalid"}]
 
 
 def test_access_fields_are_never_searched_or_returned():

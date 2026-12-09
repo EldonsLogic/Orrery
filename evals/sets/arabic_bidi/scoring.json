@@ -1,0 +1,4 @@
+{
+  "strict_echo": true,
+  "note": "answer cases must also echo every must_include value byte for byte (digit shape, separator glyphs, letter case); QA-039"
+}

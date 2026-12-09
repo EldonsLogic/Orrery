@@ -8,8 +8,8 @@
     "pinSeq goes up by one on every change for the tenant and country",
     "a store pin's (version, contentDigest, publishId) is a published entry of a verified index whose indexSeq is indexSeqAtPin; indexSeqAtPin is at or above the registry's minIndexSeq for the country when the pin is written",
     "a repo pin is refused on a production site class (unsigned_repo_pack)",
-    "upgrade, republish and initial pins move only at a boundary the market accountant approved for that change (Q-657); approval.ref names that approval",
-    "a rollback targets an already-signed, non-withdrawn version at or above the floor and is approved by one founder with a fresh step-up and a written reason (Q-655); approval.approvedBy is a founder signerId in trusted_signers.json",
+    "store pins: upgrade, republish and initial pins move only at a boundary the market accountant approved for that change (Q-657); approval.ref names that approval",
+    "store pins: a rollback targets an already-signed, non-withdrawn version at or above the floor and is approved by one founder with a fresh step-up and a written reason (Q-655); approval.approvedBy is a founder signerId in trusted_signers.json; a repo pin (sandbox and test) is never a rollback or a republish, because repo_draft carries no founder approval",
     "changedBy and approval.approvedBy are staff subjects: they go to the platform security stream, never to a tenant audit; the tenant audit entry for the change carries auditId only (#316 decisions 2 and 6)",
     "auditId is the one audit id of the pin change, the same in the registry, the SEC-008 AuditStore entry and the country_pack.pin_changed event; the write is refused when the audit write fails"
   ],
@@ -188,8 +188,7 @@
           "changeKind": {
             "enum": [
               "initial",
-              "upgrade",
-              "rollback"
+              "upgrade"
             ]
           },
           "approval": {

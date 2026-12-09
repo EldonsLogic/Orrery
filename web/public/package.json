@@ -3,6 +3,10 @@
   "private": true,
   "type": "module",
   "engines": { "node": ">=20.9.0" },
+  "exports": {
+    "./conformance": "./src/conformance.mjs",
+    "./fixture-port": "./src/fixture-port.mjs"
+  },
   "scripts": {
     "tokens": "node scripts/copy-tokens.mjs",
     "build": "node scripts/copy-tokens.mjs",

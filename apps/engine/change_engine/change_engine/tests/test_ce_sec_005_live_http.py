@@ -11,6 +11,8 @@ import inspect
 import json
 import os
 import re
+import sys
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -366,6 +368,46 @@ class TestCeSec005LiveHttp(RealBenchTestCase):
         except urllib.error.HTTPError as err:
             return err.code, err.read()
 
+    @staticmethod
+    def _other_db_sessions() -> set:
+        """This site's DB sessions other than the test's own (without PROCESS a user sees only its own)."""
+        return set(frappe.db.sql(
+            "SELECT ID FROM information_schema.PROCESSLIST "
+            "WHERE USER = SUBSTRING_INDEX(CURRENT_USER(), '@', 1) AND ID <> CONNECTION_ID()", pluck=True))
+
+    def _end_sessions_left_open(self, before: set) -> None:
+        """KILL the DB sessions a request opened and left open (a user may kill its own sessions).
+
+        When the response raises while it is built and upstream's error handler raises again on the same document
+        (frappe/app.py `handle_exception`), the exception leaves `application` before `frappe.destroy` is set up.
+        The worker thread then keeps its connection and the request's read transaction until it serves another
+        request, and the metadata locks of that transaction stall any DDL on the tables it read (round 9: BPL-068's
+        `create_custom_fields` on Sales Order Item hung the CI suite). A normal request closes its session at once."""
+        deadline = time.monotonic() + 5
+        while (left := self._other_db_sessions() - before) and time.monotonic() < deadline:
+            time.sleep(0.2)
+        for session in left:
+            try:
+                frappe.db.sql(f"KILL {int(session)}")
+            except Exception as exc:
+                if not exc.args or exc.args[0] != 1094:  # ER_NO_SUCH_THREAD: it closed on its own meanwhile
+                    raise
+
+    def _assert_no_transaction_holds(self, *doctypes: str) -> None:
+        """No session still holds the tables a request read: `LOCK TABLES ... WRITE` waits on the same metadata
+        locks as `ALTER TABLE` (whose wait, `lock_wait_timeout`, is a day by default), here for 10 seconds."""
+        frappe.db.commit()  # LOCK TABLES ends the test's own transaction
+        frappe.db.sql("SET SESSION lock_wait_timeout = 10")
+        try:
+            frappe.db.sql("LOCK TABLES " + ", ".join(f"`tab{doctype}` WRITE" for doctype in doctypes))
+        except Exception as exc:
+            message = f"a request left a transaction open on {doctypes}; later DDL on them would hang: {exc}"
+            print(message, file=sys.stderr, flush=True)  # unittest reports failures at the end, which a hang cuts off
+            self.fail(message)
+        finally:
+            frappe.db.sql("UNLOCK TABLES")
+            frappe.db.sql("SET SESSION lock_wait_timeout = DEFAULT")
+
     def test_10_background_job_routes_are_not_served_through_the_guard(self) -> None:
         """SEC-021 guard-on: every route that lists, reads, counts or deletes background jobs answers the
         guard's blanket 404, with or without the gateway credential, even for a System Manager token.
@@ -420,7 +462,9 @@ class TestCeSec005LiveHttp(RealBenchTestCase):
         (needs a System Manager reader) nor through the Redis client of a job (any reader). Round 8 (ADR-0099 D3): the
         guarded property-setter engine refuses `options` on a virtual field, asserted in-process because the adapter
         RPC on this CI site refuses earlier with `site_unresolvable` (its answer is not asserted). The same property
-        setter is then written directly, as a pre-round-8 or out-of-band value would be, so the sinks are still tested."""
+        setter is then written directly, as a pre-round-8 or out-of-band value would be, so the sinks are still tested.
+        Round 9: the refused read leaves the worker's DB session open with its read transaction (upstream's error
+        handler raises again); the test ends that session and checks that no transaction still holds the tables."""
         from frappe.custom.doctype.property_setter.property_setter import make_property_setter
         from frappe.utils.background_jobs import get_queue, get_redis_conn
         from rq.job import Job, JobStatus
@@ -465,9 +509,14 @@ class TestCeSec005LiveHttp(RealBenchTestCase):
                                      "the refused apply wrote a property setter")
                     make_property_setter("Sales Order", "last_scanned_warehouse", "options", options(twin), "Text")
                     frappe.db.commit()  # the HTTP worker is another process
-                    status, raw = self._raw("GET", f"/api/resource/Sales%20Order/{order.name}", auth, True)
+                    before = self._other_db_sessions()
+                    try:
+                        status, raw = self._raw("GET", f"/api/resource/Sales%20Order/{order.name}", auth, True)
+                    finally:
+                        self._end_sessions_left_open(before)
                     self.assertNotIn(status, (401, 403, 404), raw[:300])  # the guard served the read
                     self.assertTrue(Job.exists(twin, connection=conn), f"the read deleted a prefix twin's job ({status})")
+                    self._assert_no_transaction_holds("Sales Order", "Sales Order Item")
         finally:
             for twin in planted:
                 queue.failed_job_registry.remove(twin, delete_job=Job.exists(twin, connection=conn))

@@ -25,6 +25,8 @@ jobs:
           node-version: 20
       - name: Theme engine tests (BRD-005)
         run: node --test web/app/theme/
+      - name: Public pages tests (WEB-048; web/public is not in the pnpm workspace)
+        run: node --test web/public/src/*.test.mjs
       - name: Enable pnpm (version from web/package.json)
         run: corepack enable
       - name: Install (frozen lockfile)

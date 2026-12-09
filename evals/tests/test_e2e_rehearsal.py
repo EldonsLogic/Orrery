@@ -474,6 +474,7 @@ def test_uncovered_items_block_go_live_but_not_the_steps_before_it(monkeypatch):
     sign-off, but go-live is refused and nothing is applied live."""
     w = Rehearsal(monkeypatch, cover_reports=False)
     uncovered = [r for r in w.gap["requirements"] if r["status"] == "uncovered"]
+    assert w.gap["summary"]["uncovered"] == len(uncovered) > 0   # partner review L5: the summary count agrees
     assert {r["kind"] for r in uncovered} == {"component", "report", "platform"}
     assert {r["ref"] for r in uncovered if r["kind"] == "component"} == {m["id"] for m in report_library()}
     assert {r["ref"] for r in w.gap["requirements"] if r["status"] == "uncovered" and r["kind"] == "platform"} == set(FIXTURE_UNPROVIDED_PLATFORM)

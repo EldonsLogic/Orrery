@@ -36,7 +36,7 @@
   ],
   "certification": {
     "level": "tested",
-    "touchesLedgerOrTax": false
+    "touchesLedgerOrTax": true
   },
   "engineCompatibility": {
     "adapter": "change_engine",

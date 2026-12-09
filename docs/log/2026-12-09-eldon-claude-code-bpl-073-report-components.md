@@ -36,3 +36,11 @@ Unknown.
 - Item 9: `scripts/check_component_reviewers.py` also scans `services/blueprint/library/**/*.json` (present-only; three new tests in `scripts/tests/test_check_component_reviewers.py`).
 - Item 12: merged `origin/main` into the branch; CI reruns on the merge.
 - Item 14: the "code only" grep reading recorded as Q-847 in `docs/open-questions.md`.
+
+## Round 4 (partner review on PR #631: 2 Medium, 7 Low)
+- Model and brief (ADR-0031 item 4, partner review L6). Rounds 1 to 3: Claude Opus, briefed by the coordinator to build plan row BPL-073 as written (allowed paths `services/blueprint/`, `evals/`, `contracts/`; widened in round 2 to the template and `services/discovery/tests/helpers.py`), the VAT summary Tier 3, no tax arithmetic. Round 4: Claude Opus 5.5, briefed by the coordinator to merge `origin/main`, fix every finding of the partner's review with tests first, add no plan row, and leave ADR-0031 item 2 alone.
+- Merge of `origin/main`: two conflicts, both kept on both sides (`docs/open-questions.md`: Q-845 from main and Q-847; `docs/PLAN.md`: BPL-073 `done` from this branch, BPL-075 from main). No Q number clash.
+- M1: receivables aging, payables aging and stock on hand now set `touchesLedgerOrTax` (Q-59, fail closed: they read entities of rigid components); the test derives the flag from the fixture registry's rigid components. Rule confirmation asked in Q-849.
+- M2: open points A to D recorded as Q-848 to Q-851; a test keeps `reports.vat_summary` at `tested` until it requires the VAT calculation authority's capability (Q-848).
+- L1: `scripts/check_component_reviewers.py` fails closed on a missing library folder (new test). L2: old VAT claim banned in the test; expected reads derived from the template `entity`. L3, L4: README notes the `set-example` placeholder and the final home under `components/` (Q-850). L5: the uncovered count check is back. L7: Q-851.
+- Not mine to fix: ADR-0031 item 2 (a founder line-by-line from the partner) stays open as a merge precondition.

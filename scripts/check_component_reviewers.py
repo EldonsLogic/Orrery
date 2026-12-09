@@ -12,7 +12,7 @@ Logins compare case-insensitively with a leading "@" and surrounding whitespace 
 must match the GitHub login charset ([A-Za-z0-9-]{1,39}); any other login fails closed.
 A manifest that cannot be read, is not an object, or lacks a valid certification.level or
 owner.github also fails (fail closed). Unreviewed levels (draft, tested) are not checked further.
-A missing components/ or fixtures folder fails closed; the library folder is scanned when present.
+A missing components/, fixtures or library folder fails closed (PR #631 partner review L1).
 
 Not covered (waits on Q-297): engine-side eligibility or certification binding on compiled artifacts.
 
@@ -88,9 +88,12 @@ def run(root=ROOT):
     if not (root / FIXTURES_DIR).is_dir():
         print(f"FAILED: no {FIXTURES_DIR}/ folder found; nothing to check (fail closed).")
         return 1
+    if not (root / LIBRARY_DIR).is_dir():
+        print(f"FAILED: no {LIBRARY_DIR}/ folder found; nothing to check (fail closed).")
+        return 1
     manifests = sorted((root / "components").glob("**/manifest.json"))
     fixtures = sorted((root / FIXTURES_DIR).glob("*.json"))
-    library = sorted((root / LIBRARY_DIR).glob("**/*.json")) if (root / LIBRARY_DIR).is_dir() else []
+    library = sorted((root / LIBRARY_DIR).glob("**/*.json"))
     problems = []
     for path in manifests + fixtures + library:
         label = path.relative_to(root).as_posix()

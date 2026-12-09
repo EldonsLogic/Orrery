@@ -43,3 +43,11 @@ def test_deep_garbage_does_not_crash():
         mutated = copy.deepcopy(bp)
         mutated[key] = [[{"id": [1]}], {"id": {"a": 1}}, None]
         validate(mutated, full_ctx())  # must not raise
+
+
+def test_permission_without_read_is_a_schema_error():
+    """#412 (Eldon): every permission includes read; an export-only permission is refused, not counted as read."""
+    bp = load_example()
+    bp["roles"][0]["permissions"][0]["actions"] = ["export"]
+    rep = validate(bp, full_ctx())
+    assert any(e.code == "BP-SCHEMA-001" for e in rep.errors)

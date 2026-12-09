@@ -21,3 +21,5 @@ Unknown or approximate, if known.
 
 ## Next step
 Eldon runs the two calls and fills the capture template in the vault; GTM-019 stays doing until then; anonymised findings feed GTM-003.
+
+Closed 2026-12-09: Eldon closed GTM-019 as done by his own word in chat; the discovery calls and the filled lead table stay with him outside the repo.

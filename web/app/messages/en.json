@@ -1716,6 +1716,13 @@
       "OA-011": "This is not your company.",
       "OA-012": "The price cannot be used. Ask us for a new one."
     },
+    "buildBlock": {
+      "title": "Not ready to go live",
+      "itemsHeading": "Items to cover first",
+      "partial": "Some other items cannot be listed here. The gaps section above shows only a preview of the open items, and long references are shortened there, so it may not show every one. Ask your team for the full gap report.",
+      "BS-018": "This cannot go live yet: {item} is not covered or not checked. Ask your team to check it and cover it, then try going live again.",
+      "BS-018Some": "This cannot go live yet: some items are not covered or not checked. Ask your team to check them and cover them, then try going live again."
+    },
     "ui": {
       "actions": "Your decision",
       "reason": "Reason",
@@ -1778,6 +1785,11 @@
         "entity": "Record",
         "workflow": "Process",
         "report": "Report",
+        "vat": "VAT",
+        "payroll": "Payroll",
+        "wps": "Wage protection (WPS)",
+        "integration": "Integration",
+        "platform": "Platform capability",
         "other": "Other"
       },
       "status": {
@@ -1915,7 +1927,7 @@
       "deliveries": "Deliveries scheduled",
       "collections": "Customer payments due",
       "payments": "Supplier payments due",
-      "count": "{count, plural, one {# payment} other {# payments}}"
+      "count": "{count, plural, one {{n} payment} other {{n} payments}}"
     },
     "journey": {
       "title": "Your build",
@@ -1932,7 +1944,7 @@
       "up": "Up {value}%",
       "down": "Down {value}%",
       "overdue": "{count} overdue",
-      "oldest": "Oldest waiting {days, plural, one {# day} other {# days}}",
+      "oldest": "Oldest waiting {days, plural, one {{n} day} other {{n} days}}",
       "vsLast": "on last month"
     },
     "approvals": {
@@ -1954,7 +1966,7 @@
       "yesterday": "Yesterday",
       "kind": {
         "invoice_paid": "{party} paid invoice {ref}",
-        "drafted": "<brand>Seshna</brand> drafted {count, plural, one {# supplier payment} other {# supplier payments}} for approval",
+        "drafted": "<brand>Seshna</brand> drafted {count, plural, one {{n} supplier payment} other {{n} supplier payments}} for approval",
         "approved": "You approved {ref}",
         "stock_low": "{party} is below the reorder level",
         "order_created": "New order {ref} from {party}"

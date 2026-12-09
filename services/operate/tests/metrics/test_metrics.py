@@ -56,7 +56,23 @@ def test_receivables_as_of():
 def test_permission_checked_from_caller_roles():
     with pytest.raises(MetricError) as e:
         svc().get(CLERK, "sales.revenue", {"period": "2026-11", "currency": "SAR"})
-    assert e.value.code == "MET-002"
+    assert e.value.code == "MET-001"  # OPR-038: unreadable looks like unknown
+
+
+@pytest.mark.parametrize("principal,mid,params", [
+    (OWNER, "nope.x", {"period": "2026-11", "currency": "SAR"}),            # unknown
+    (OWNER, None, {}),                                                      # not an id
+    (CLERK, "sales.revenue", {"period": "2026-11", "currency": "SAR"}),     # unreadable, good params
+    (CLERK, "sales.revenue", {"period": "2026-13", "x": 1}),                # unreadable, bad params
+    (OWNER, "nope.x", {"period": "2026-13", "x": 1}),                       # unknown, bad params
+])
+def test_get_unknown_and_unreadable_refuse_alike(principal, mid, params):
+    """OPR-038: no oracle on metric ids; the same code, no event read, whatever the params."""
+    loads = []
+    s = MetricService(default_registry(), lambda t: loads.append(t) or [])
+    with pytest.raises(MetricError) as e:
+        s.get(principal, mid, params)
+    assert (e.value.code, e.value.reason, loads) == ("MET-001", "unknown_metric", [])
 
 
 def test_unknown_metric_and_bad_params():
@@ -298,3 +314,26 @@ def test_zero_result_is_never_negative_zero():
     s = svc([inv(1, "2026-11-02T10:00:00Z", "1.00"),
              inv(2, "2026-11-03T10:00:00Z", "1.004", doc="credit_note")])
     assert s.get(OWNER, "sales.revenue", {"period": "2026-11", "currency": "SAR"})["value"] == "0.00"
+
+
+
+
+def test_definition_public_accessor_is_permission_checked_and_read_only():
+    d = svc().definition(OWNER, "sales.revenue")
+    assert d["id"] == "sales.revenue" and d["unit"] == "money" and d["grain"] == "month"
+    assert d["roles"] == frozenset({"owner", "accountant"}) and d["dimensions"] == ("customer_id", "branch_id")
+    assert "formula" not in d and "sources" not in d
+    d["roles"] = frozenset({"x"})  # a copy: the registry is untouched
+    assert svc().definition(OWNER, "sales.revenue")["roles"] == frozenset({"owner", "accountant"})
+
+
+@pytest.mark.parametrize("who,mid,code", [
+    (OWNER, "nope.x", "MET-001"),
+    (OWNER, None, "MET-001"),
+    (CLERK, "sales.revenue", "MET-001"),  # unreadable looks like unknown: no oracle on metric ids
+    (None, "sales.revenue", "MET-007"),
+])
+def test_definition_refusals(who, mid, code):
+    with pytest.raises(MetricError) as e:
+        svc().definition(who, mid)
+    assert e.value.code == code

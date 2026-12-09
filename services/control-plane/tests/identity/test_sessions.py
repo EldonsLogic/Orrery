@@ -99,7 +99,7 @@ def test_staff_tokens(w):
                                                 auth_time=w.clock())) == "IDN-013"
     tok = w.idn.issue_staff_token("s-1", mfa_satisfied=True, auth_time=w.clock()).access_token
     w.idn.revoke_staff_sessions("s-1")
-    assert code(lambda: w.idn.verify_staff_token(tok)) == "IDN-009"
+    assert code(lambda: w.idn.verify_staff_human_token(tok)) == "IDN-009"
     assert code(lambda: w.idn.issue_staff_token("s-x", mfa_satisfied=True,
                                                 auth_time=w.clock())) == "IDN-010"
 

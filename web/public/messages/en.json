@@ -1,0 +1,39 @@
+{
+  "brand": "Seshna",
+  "switchLanguage": "العربية",
+  "pay": {
+    "title": "Pay your invoice",
+    "intro": "Check the details, then continue to the secure payment page.",
+    "button": "Continue to payment",
+    "done": "Payment page opened. You can close this page."
+  },
+  "unsubscribe": {
+    "title": "Unsubscribe from emails",
+    "intro": "Press the button to stop receiving marketing emails from this business.",
+    "button": "Unsubscribe",
+    "done": "You are unsubscribed. You will not get more marketing emails."
+  },
+  "accept": {
+    "title": "Review and accept",
+    "intro": "Read the document you were sent, then press the button to accept it. Your acceptance is recorded with the time and the document version shown below.",
+    "versionLabel": "Document version",
+    "button": "I accept",
+    "done": "Thank you. Your acceptance is recorded."
+  },
+  "store": {
+    "title": "Online store",
+    "intro": "This store is not open yet. Please check back soon."
+  },
+  "errors": {
+    "invalidLink": "This link is not valid. Ask the business to send you a new one.",
+    "expiredLink": "This link has expired. Ask the business to send you a new one.",
+    "tooManyRequests": "Too many attempts. Wait a minute and try again.",
+    "notFound": "We could not find this page.",
+    "unavailable": "This page is not available right now. Please try again later.",
+    "badRequest": "We could not process this request.",
+    "alreadyDone": "This link was already used and your answer is recorded. You do not need to do anything else.",
+    "payUsed": "This invoice is already paid, so no further action is needed. If you think this is a mistake, ask the business.",
+    "payPending": "A payment for this invoice is being processed. Wait a minute, then open this link again to check.",
+    "staleDocument": "This document changed after you opened the page. Reload the page, read the new version and accept again."
+  }
+}

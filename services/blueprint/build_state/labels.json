@@ -41,7 +41,9 @@
     "bs.error.BS-014": "A decision for this role already exists.",
     "bs.error.BS-015": "The apply failed.",
     "bs.error.BS-016": "Rollback is not allowed here.",
-    "bs.error.BS-017": "The tenant does not match."
+    "bs.error.BS-017": "The tenant does not match.",
+    "bs.error.BS-018": "This cannot go live yet: {item} is not covered or not checked. Ask your team to check it and cover it, then try going live again.",
+    "bs.error.BS-018.some": "This cannot go live yet: some items are not covered or not checked. Ask your team to check them and cover them, then try going live again."
   },
   "ar": {
     "bs.title": "حالة البناء",
@@ -85,6 +87,8 @@
     "bs.error.BS-014": "يوجد قرار لهذا الدور مسبقًا.",
     "bs.error.BS-015": "فشل التطبيق.",
     "bs.error.BS-016": "التراجع غير مسموح هنا.",
-    "bs.error.BS-017": "المستأجر غير مطابق."
+    "bs.error.BS-017": "المستأجر غير مطابق.",
+    "bs.error.BS-018": "لا يمكن التشغيل الفعلي بعد: البند {item} غير مغطى أو لم يُفحص. اطلب من فريقك فحصه وتغطيته، ثم حاول التشغيل الفعلي مرة أخرى.",
+    "bs.error.BS-018.some": "لا يمكن التشغيل الفعلي بعد: بعض البنود غير مغطاة أو لم تُفحص. اطلب من فريقك فحصها وتغطيتها، ثم حاول التشغيل الفعلي مرة أخرى."
   }
 }

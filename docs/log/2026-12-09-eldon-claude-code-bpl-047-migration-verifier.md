@@ -6,7 +6,7 @@ Tool and model: claude-code / opus-5.5
 Plan IDs: BPL-047
 
 ## Summary
-Built the control plane's real issuer and verifier for migrating a frozen Blueprint revision (BPL-047, Q-87 remainder): grant only from a verified staff human session with an owner-approved support grant for the tenant (tenant binding), the `blueprint_migrator` role and a spent fresh step-up; verifier re-checks session, binding, role, step-up, issue record, audit event and single use; a migrated document is saved once with an audit record written first. Tests written first (36 at the first head; 50 after the review round).
+Built the control plane's real issuer and verifier for migrating a frozen Blueprint revision (BPL-047, Q-87 remainder): grant only from a verified staff human session with an owner-approved support grant for the tenant (tenant binding), the `blueprint_migrator` role and a spent fresh step-up; verifier re-checks session, binding, role, step-up, issue record, audit event and single use; a migrated document is saved once with an audit record written first. Tests written first (36 at the first head; 51 after review round 1; 57 after round 2).
 
 ## Files touched
 - services/control-plane/blueprintmigration/: new package (service, in-memory fakes).
@@ -26,6 +26,11 @@ Built the control plane's real issuer and verifier for migrating a frozen Bluepr
 - Items 2 to 5: inputs validated before any write (MGV-005); copy and hash before the record moves; `grant_used` audited before the spend; the step-up key is subject and sign-in time.
 - Lows: request and issued events, checked `saving` to `saved` move (MGV-007), `_move` docstring, code list, `dataclasses.replace`, five more tests plus a rewritten-event case and a two-thread test, stale scan comment. Item 10 (import path) is recorded in ADR-0117 for SEC-008.
 - Open founder points recorded in ADR-0117 (Proposed).
+
+## Review round 2 (delta review on #641, head e994a0ab)
+- Item 1: the document store's save takes the expected source hash and stores only if the revision still has it; a revision changed during the run is refused (MGV-010, `save_failed`) and not overwritten.
+- Item 2: the public `verifier` has no `resume` flag; `migrate_stored` builds the resume verifier privately.
+- Items 3 to 5, 7: MGV-006 at `saved` documented as stored; target must be above the stored version; the verifier needs `grant_issued`; ADR-0117 items 3 and 7 reworded and the reconcile point named. Item 9: counts corrected.
 
 ## Tokens or cost
 Unknown.

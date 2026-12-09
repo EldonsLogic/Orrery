@@ -5,6 +5,7 @@ owner-approved support grant for the tenant; the service reads the stored revisi
 the verifier re-checks everything, the audit record and single use; the result is saved once, audited first."""
 import dataclasses
 import hashlib
+import inspect
 import json
 import threading
 
@@ -39,6 +40,10 @@ def _status(w, grant):
     return w.records.get(grant.audit_ref).status
 
 
+def _status_ref(w, ref):
+    return w.records.get(ref).status
+
+
 # --- issue -----------------------------------------------------------------------------------------------------
 
 def test_issue_reads_the_stored_revision_and_audits_request_then_issue(w):
@@ -69,6 +74,14 @@ def test_a_missing_or_mismatched_stored_revision_is_refused(w):
     with pytest.raises(MigrationGrantError) as e:
         _issue(w)
     assert _code(e) == "MGV-005"
+
+
+@pytest.mark.parametrize("target", ["0.1.0", "0.0.9"])
+def test_a_target_not_above_the_stored_version_is_refused_before_any_write(w, target):
+    assert w.stored()["meta"]["schemaVersion"] == "0.1.0"
+    with pytest.raises(MigrationGrantError) as e:
+        _issue(w, target=target)
+    assert _code(e) == "MGV-005" and w.audit.read(TENANT) == () and w.records.count() == 0
 
 
 @pytest.mark.parametrize("kw", [{"target": ""}, {"target": "0.2"}, {"target": "0.2.0​"}, {"target": 2},
@@ -175,6 +188,35 @@ def test_a_lost_record_race_leaves_only_the_request_event(w, monkeypatch):
     assert _code(e) == "MGV-004" and _actions(w) == ["grant_issue_requested"]
 
 
+def test_a_grant_whose_issued_event_and_void_both_failed_is_refused(w, monkeypatch):
+    """`grant_issued` cannot be written and the record cannot be voided: the record stays `issued`, but no verifier
+    accepts it, because the verifier needs the `grant_issued` event as well as the request event."""
+    s2, gid2, model = _issue(w, staff=w.staff("s-2"))  # a valid grant, only to get the grant type
+    staff = w.staff("s-1")
+    gid = w.support_grant(staff)
+
+    class Flaky:
+        def append(self, tenant, payload):
+            if payload["action"].endswith(".grant_issued") and payload["grant_audit_ref"] != model.audit_ref:
+                raise RuntimeError("audit down")
+            return w.audit.append(tenant, payload)
+
+        def read(self, tenant):
+            return w.audit.read(tenant)
+    w.svc._audit = Flaky()
+    monkeypatch.setattr(w.records, "transition", lambda *a: (_ for _ in ()).throw(RuntimeError("down")))
+    with pytest.raises(MigrationGrantError) as e:
+        w.svc.issue(staff, gid, TENANT, w.bp_id, 1, "0.2.0")
+    assert _code(e) == "MGV-006"
+    monkeypatch.undo()
+    request = w.audit.read(TENANT)[-1]
+    ref = f"aud:{TENANT}:{request.seq}:{request.event_hash}"
+    assert request.payload()["action"].endswith("grant_issue_requested") and _status_ref(w, ref) == "issued"
+    copy_of_grant = dataclasses.replace(model, operator="s-1", audit_ref=ref)
+    assert w.svc.verifier(staff, gid, TENANT)(copy_of_grant) is False
+    assert _status_ref(w, ref) == "issued"
+
+
 # --- verify ----------------------------------------------------------------------------------------------------
 
 def test_a_grant_that_was_never_issued_is_refused(w):
@@ -264,6 +306,15 @@ def test_the_verifier_never_raises_and_returns_exactly_true(w):
     assert _actions(w)[-1] == "grant_used"
 
 
+def test_the_public_verifier_has_no_resume_flag_and_spends_once(w):
+    assert list(inspect.signature(w.svc.verifier).parameters) == ["staff", "support_grant_id", "tenant_id"]
+    staff, gid, grant = _issue(w)
+    v = w.svc.verifier(staff, gid, TENANT)
+    assert v(grant) is True and v(grant) is False
+    with pytest.raises(TypeError):
+        w.svc.verifier(staff, gid, TENANT, resume=True)
+
+
 def test_spending_is_audited_first_and_a_failed_write_spends_nothing(w):
     staff, gid, grant = _issue(w)
     w.audit.fail_next_write()
@@ -325,6 +376,38 @@ def test_no_caller_document_or_result_is_accepted(w):
             w.svc.migrate_stored(staff, gid, TENANT, junk)
         assert _code(e) == "MGV-010"
     assert not hasattr(w.svc, "save_migrated")
+
+
+def test_a_revision_changed_during_the_run_is_not_overwritten(w):
+    """The save is conditional on the stored content still having the hash the run started from."""
+    staff, gid, grant = _issue(w)
+    STEP["during"] = lambda: w.store("live")
+    with pytest.raises(MigrationGrantError) as e:
+        w.svc.migrate_stored(staff, gid, TENANT, grant)
+    assert _code(e) == "MGV-010" and w.stored()["meta"]["buildState"] == "live"
+    assert _status(w, grant) == "used" and _actions(w)[-2:] == ["save_requested", "save_failed"]
+
+
+def test_a_failed_saved_event_means_stored(w):
+    """MGV-006 at the last step: the document is stored and the record saved; only the `saved` event is missing."""
+    staff, gid, grant = _issue(w)
+
+    class Flaky:
+        def append(self, tenant, payload):
+            if payload["action"].endswith(".saved"):
+                raise RuntimeError("audit down")
+            return w.audit.append(tenant, payload)
+
+        def read(self, tenant):
+            return w.audit.read(tenant)
+    w.svc._audit = Flaky()
+    with pytest.raises(MigrationGrantError) as e:
+        w.svc.migrate_stored(staff, gid, TENANT, grant)
+    assert _code(e) == "MGV-006" and w.stored()["meta"]["buildState"] == "draft" and _status(w, grant) == "saved"
+    assert _actions(w)[-1] == "save_requested"
+    with pytest.raises(MigrationGrantError) as e:
+        w.svc.migrate_stored(staff, gid, TENANT, grant)
+    assert _code(e) == "MGV-010"
 
 
 def test_a_failed_document_write_is_recorded_and_a_retry_resumes(w):

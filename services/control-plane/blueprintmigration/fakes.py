@@ -3,7 +3,15 @@ from __future__ import annotations
 
 import copy
 import dataclasses
+import hashlib
+import json
 import threading
+
+
+def content_sha256(doc) -> str:
+    """The content hash the service records (canonical JSON, sorted keys)."""
+    raw = json.dumps(doc, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
 
 class InMemoryGrantRecords:
@@ -55,14 +63,25 @@ class InMemoryGrantRecords:
 class InMemoryDocumentStore:
     def __init__(self) -> None:
         self._docs: dict = {}
+        self._lock = threading.Lock()
         self.fail_next = False  # test hook: the next save raises and stores nothing
         self.fail_next_get = False  # test hook: the next get raises
 
-    def save(self, tenant_id: str, blueprint_id: str, revision: int, document: dict) -> None:
-        if self.fail_next:
-            self.fail_next = False
-            raise RuntimeError("document store unavailable")
-        self._docs[(tenant_id, blueprint_id, revision)] = copy.deepcopy(document)
+    def save(self, tenant_id: str, blueprint_id: str, revision: int, document: dict, *,
+             expected_sha256: str | None = None) -> bool:
+        """Store `document`. With `expected_sha256`, store only if the stored revision still has that content hash
+        (one atomic conditional write in a real store) and return False otherwise."""
+        with self._lock:
+            if self.fail_next:
+                self.fail_next = False
+                raise RuntimeError("document store unavailable")
+            key = (tenant_id, blueprint_id, revision)
+            if expected_sha256 is not None:
+                current = self._docs.get(key)
+                if current is None or content_sha256(current) != expected_sha256:
+                    return False
+            self._docs[key] = copy.deepcopy(document)
+            return True
 
     def get(self, tenant_id: str, blueprint_id: str, revision: int):
         if self.fail_next_get:

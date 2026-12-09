@@ -53,7 +53,7 @@ class StaffRoles:
         return value
 
 
-STEP = {"value": "a"}  # what the test migration step writes; a test may set a value JSON cannot hold
+STEP = {"value": "a", "during": None}  # what the test step writes; `during` runs inside the step (a concurrent write)
 
 
 def registry():
@@ -62,6 +62,8 @@ def registry():
     @reg.register("0.1.0", "0.2.0")
     def step(d):
         d["x_marker"] = STEP["value"]
+        if STEP["during"]:
+            STEP["during"]()
         return d
     return reg
 
@@ -89,7 +91,7 @@ class World:
         self.audit = FakeAuditStore()
         self.records = InMemoryGrantRecords()
         self.documents = InMemoryDocumentStore()
-        STEP["value"] = "a"
+        STEP.update(value="a", during=None)
         self.svc = MigrationGrantService(identity=self.idn, support=self.support, audit=self.audit,
                                          records=self.records, documents=self.documents, registry=registry(),
                                          validate_result=False)

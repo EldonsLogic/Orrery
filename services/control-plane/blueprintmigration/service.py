@@ -12,16 +12,20 @@ the document store fixed at construction: no caller-supplied document, build sta
   sign-in, keyed on subject and sign-in time, issues one grant). Every input is validated before any write. The
   revision is loaded from the store; its build state must be a known pre-live frozen state and its content sha256 is
   recorded. Then `grant_issue_requested` is audited (the grant's `audit_ref`, `aud:<tenant>:<seq>:<hash>`, names it),
-  the issue record is stored, and `grant_issued` is audited.
+  the issue record is stored, and `grant_issued` is audited. The target must be above the stored version. If
+  `grant_issued` cannot be written the record is voided and the sign-in stays spent (the operator signs in again);
+  if the void fails too, no verifier accepts the grant, because it needs the `grant_issued` event as well.
 - verify (`verifier`, the `grant_verifier`): the same live staff session re-checked now, the support grant, the role,
   a step-up still fresh, the issue record equal to the grant and bound to this tenant, the `grant_issue_requested`
-  event present and unchanged; then `grant_used` is audited and the grant spent once by compare-and-set. Any doubt or
-  error gives False; it never raises.
+  event present and unchanged and the `grant_issued` event present; then `grant_used` is audited (read it as "use
+  attempted": a record-store failure after it leaves the grant unspent) and the grant spent once by compare-and-set.
+  Any doubt or error gives False; it never raises.
 - migrate_stored(staff, support grant, tenant, grant): loads the stored revision again, checks it still has the
-  recorded content hash, runs `migrate()` with this service's verifier and saves the result: `save_requested` with the
-  content hash is audited first, then the document is stored, then `saved`. A failed document or audit write leaves
-  the grant spent but unsaved; calling migrate_stored again with the same grant and session resumes (the same stored
-  content migrates to the same result) and saves.
+  recorded content hash, runs `migrate()` with this service's verifier and saves the result only if the stored
+  revision still has that hash (a conditional write): `save_requested` with the content hash is audited first, then
+  the document is stored, then `saved`. A failed document or audit write before the store leaves the grant spent but
+  unsaved; calling migrate_stored again with the same grant and session resumes (the same stored content migrates to
+  the same result) and saves.
 
 Errors are `MigrationGrantError` (codes in its docstring); messages carry no document content. The grant is not a
 token: an exact copy is as good as the original inside one process, so the boundary is the staff session the verifier
@@ -184,8 +188,9 @@ class MigrationGrantService:
         doc = self._load(tenant_id, blueprint_id, revision)
         meta = doc["meta"]
         state, start = meta.get("buildState"), meta.get("schemaVersion")
-        if not isinstance(state, str) or state not in PRE_LIVE_FROZEN or parse_version(start) is None:
-            raise MigrationGrantError("MGV-005")
+        if (not isinstance(state, str) or state not in PRE_LIVE_FROZEN or parse_version(start) is None
+                or parse_version(target_version) <= parse_version(start)):
+            raise MigrationGrantError("MGV-005")  # a target at or below the stored version migrates nothing
         try:
             source = _sha256(doc)
         except Exception:
@@ -220,9 +225,14 @@ class MigrationGrantService:
         return grant
 
     # --- verify --------------------------------------------------------------------------------------------------
-    def verifier(self, staff, support_grant_id: str, tenant_id: str, *, resume: bool = False) -> Callable[[Any], bool]:
-        """The `grant_verifier` for migrate(): bound to this staff session, support grant and tenant. `resume`
-        (internal): accept a grant this session already spent but did not save, without spending it again."""
+    def verifier(self, staff, support_grant_id: str, tenant_id: str) -> Callable[[Any], bool]:
+        """The `grant_verifier` for migrate(): bound to this staff session, support grant and tenant; spends the
+        grant once. migrate_stored uses it; it stores nothing itself."""
+        return self._verifier(staff, support_grant_id, tenant_id, False)
+
+    def _verifier(self, staff, support_grant_id, tenant_id, resume: bool) -> Callable[[Any], bool]:
+        """`resume` (private to migrate_stored): accept a grant this session already spent but did not save, without
+        spending it again."""
         def verify(grant: Any) -> bool:
             try:
                 return self._verify(staff, support_grant_id, tenant_id, grant, resume)
@@ -253,6 +263,9 @@ class MigrationGrantService:
         idx = int(seq)
         if idx >= len(events) or events[idx].event_hash != digest or events[idx].payload() != _issue_payload(rec):
             return False
+        issued = {"action": _PREFIX + "grant_issued", "grant_audit_ref": grant.audit_ref}
+        if not any(e.payload() == issued for e in events[idx + 1:]):
+            return False  # issue did not finish (the record could not be voided either)
         if resume:
             return True
         self._append(tenant_id, {"action": _PREFIX + "grant_used", "operator": staff.subject,
@@ -262,8 +275,12 @@ class MigrationGrantService:
     # --- run and save --------------------------------------------------------------------------------------------
     def migrate_stored(self, staff, support_grant_id: str, tenant_id: str, grant: Any) -> dict:
         """Migrate the tenant's stored revision named by `grant` and store the result. Returns a copy of what was
-        stored. Raises MigrationGrantError; after MGV-006 or MGV-007 nothing is stored unless the message of the
-        last step says otherwise, and calling again resumes."""
+        stored. Raises MigrationGrantError. The save is conditional on the stored revision still having the content
+        hash the grant recorded; a revision changed during the run is not overwritten (MGV-010). MGV-006 or MGV-007
+        before the document write means nothing was stored and a second call resumes. Two exceptions: MGV-007 after
+        the write (the record could not move to `saved`) and MGV-006 at the last step (the `saved` event could not be
+        written) mean the document IS stored; the trail then holds `save_requested` with no `saved`, and SEC-008 needs
+        a reconcile path for both."""
         staff = self._caller(staff, support_grant_id, tenant_id)
         if type(grant) is not OperatorGrant:
             raise MigrationGrantError("MGV-010")
@@ -281,7 +298,7 @@ class MigrationGrantService:
         if not same:
             raise MigrationGrantError("MGV-010")  # the stored revision changed since the grant was issued
         result = migrate(doc, rec.target_version, allow_non_draft=grant,
-                         grant_verifier=self.verifier(staff, support_grant_id, tenant_id, resume=rec.status == USED),
+                         grant_verifier=self._verifier(staff, support_grant_id, tenant_id, rec.status == USED),
                          registry=self._registry, validate_result=self._validate)
         if not result.ok or result.grant is not grant or result.requires_reapproval is not True:
             raise MigrationGrantError("MGV-010")
@@ -305,22 +322,26 @@ class MigrationGrantService:
         except MigrationGrantError:
             self._move(grant.audit_ref, SAVING, USED)
             raise
-        try:
-            self._documents.save(tenant_id, rec.blueprint_id, rec.revision, stored)
+        try:  # only if the stored revision still has the content this run started from
+            written = self._documents.save(tenant_id, rec.blueprint_id, rec.revision, stored,
+                                           expected_sha256=rec.source_sha256)
         except Exception:
+            written = None
+        if written is not True:
             self._move(grant.audit_ref, SAVING, USED)
             try:
-                self._audit.append(tenant_id, {"action": _PREFIX + "save_failed", **payload})
+                self._audit.append(tenant_id, {"action": _PREFIX + "save_failed", **payload,
+                                               "reason": "store_failed" if written is None else "revision_changed"})
             except Exception:
                 pass  # save_requested without saved already shows the save did not finish
-            raise MigrationGrantError("MGV-007") from None
+            raise MigrationGrantError("MGV-007" if written is None else "MGV-010")
         try:
             done = self._records.transition(grant.audit_ref, SAVING, SAVED)
         except Exception:
             done = False
         if done is not True:  # stored; the record stays in `saving` (SEC-008 needs a reconcile path for it)
             raise MigrationGrantError("MGV-007")
-        self._append(tenant_id, {"action": _PREFIX + "saved", **payload})  # stored; save_requested holds the hash
+        self._append(tenant_id, {"action": _PREFIX + "saved", **payload})  # MGV-006 here means stored (see docstring)
         return copy.deepcopy(stored)
 
     def _move(self, audit_ref: str, frm: str, to: str) -> None:

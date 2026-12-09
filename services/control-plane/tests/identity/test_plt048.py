@@ -295,8 +295,9 @@ def test_unknown_outcome_is_not_recorded_as_a_failure_and_settles_later(w):
     assert not any(a == "staff.change.apply_failed" for a, _ in actions)
     assert ("staff.change.approve", "deny") not in actions
     assert w.repo.get_staff("s-2").founder and [m["event"] for m in sent] == ["requested"]
-    # the next approve call finds it applied with no applied record: records and notifies once
-    w.idn.approve_staff_change(third, cid)
+    # the next approve call finds it applied with no applied record: records and notifies once,
+    # then answers IDN-073 (the request is no longer open; delta review N2)
+    assert code(lambda: w.idn.approve_staff_change(third, cid)) == "IDN-073"
     assert [e.action for e in w.audit.events()].count("staff.change.applied_late") == 1
     assert [m["event"] for m in sent] == ["requested", "applied"]
     assert code(lambda: w.idn.approve_staff_change(w.staff_claims("s-admin3"), cid)) == "IDN-073"
@@ -403,3 +404,143 @@ def test_applied_is_terminal_in_the_repository(w):
     for target in (StaffChangeStatus.PENDING, StaffChangeStatus.APPLYING):
         assert w.repo.transition_change(cid, StaffChangeStatus.APPLIED, {"status": target}) is None
     assert status(w, cid) is StaffChangeStatus.APPLIED
+
+
+# -- delta review of #636 at 4324ff66 (Eldon line-by-line, N1 to N5) -------------------
+def unknown_outcome(w, admin, sent):
+    cid = w.idn.request_founder_change(admin, "s-2", True)
+    with CommitThenStoreDown(w):
+        assert code(lambda: w.idn.approve_staff_change(second_admin(w), cid)) == "IDN-074"
+    assert w.repo.get_change(cid).notice_pending is True
+    return cid
+
+
+def test_n1_lost_reply_and_clear_error_still_records_and_notifies(w):
+    admin = admin_world(w)
+    sent = []
+    w.idn.notifier = sent.append
+    cid = w.idn.request_founder_change(admin, "s-2", True)
+    real_apply, real_tr = w.repo.apply_staff_change, w.repo.transition_change
+
+    def apply(*a):
+        real_apply(*a)
+        raise RuntimeError("reply lost")
+
+    def tr(change_id, from_status, changes, expect=None):
+        if changes.get("notice_pending") is False:
+            raise RuntimeError("store down")
+        return real_tr(change_id, from_status, changes, expect)
+    w.repo.apply_staff_change, w.repo.transition_change = apply, tr
+    # never plain success with nothing recorded: it records, notifies and answers IDN-074
+    assert code(lambda: w.idn.approve_staff_change(second_admin(w), cid)) == "IDN-074"
+    w.repo.apply_staff_change, w.repo.transition_change = real_apply, real_tr
+    assert any(e.action == "staff.change.applied_late" for e in w.audit.events())
+    assert [m["event"] for m in sent] == ["requested", "applied"]
+    assert w.repo.get_change(cid).notice_pending is True  # cleared last, so a later call repeats it
+
+
+def test_n2_requester_cannot_settle_and_settle_names_both(w):
+    admin = admin_world(w)
+    third = third_admin(w)
+    sent = []
+    w.idn.notifier = sent.append
+    cid = unknown_outcome(w, admin, sent)
+    n = len(w.audit.events())
+    assert code(lambda: w.idn.approve_staff_change(w.staff_claims("s-admin"), cid)) == "IDN-071"
+    assert not any(e.action == "staff.change.applied_late" for e in w.audit.events()[n:])
+    assert code(lambda: w.idn.approve_staff_change(third, cid)) == "IDN-073"
+    late = [e for e in w.audit.events() if e.action == "staff.change.applied_late"]
+    assert len(late) == 1 and "approved_by=s-admin2" in late[0].detail and "settled_by=s-admin3" in late[0].detail
+    assert not any(e.action == "staff.change.approve" and e.decision == "allow" for e in w.audit.events()[n:])
+
+
+def test_n2_notice_and_clear_happen_inside_the_lock(w):
+    import threading
+    admin = admin_world(w)
+    third_admin(w)
+    cid = w.idn.request_founder_change(admin, "s-2", True)
+    results, threads, sent = [], [], []
+
+    def second():
+        try:
+            w.idn.approve_staff_change(w.staff_claims("s-admin3"), cid)
+            results.append("ok")
+        except IdentityError as e:
+            results.append(e.code)
+
+    def notifier(msg):
+        sent.append(msg["event"])
+        if msg["event"] == "applied" and not threads:
+            t = threading.Thread(target=second)
+            threads.append(t)
+            t.start()
+            t.join(0.2)  # the second call waits on the apply lock
+    w.idn.notifier = notifier
+    w.idn.approve_staff_change(second_admin(w), cid)
+    threads[0].join()
+    assert results == ["IDN-073"] and sent == ["applied"]
+    assert not any(e.action == "staff.change.applied_late" for e in w.audit.events())
+
+
+def test_n3_flag_is_cleared_only_after_the_record_is_written(w):
+    admin = admin_world(w)
+    third = third_admin(w)
+    sent = []
+    w.idn.notifier = sent.append
+    cid = unknown_outcome(w, admin, sent)
+    real = w.idn.audit.record
+
+    def rec(**kw):
+        if kw["action"] == "staff.change.applied_late":
+            raise RuntimeError("audit store down")
+        return real(**kw)
+    w.idn.audit.record = rec
+    assert code(lambda: w.idn.approve_staff_change(third, cid)) == "IDN-074"
+    w.idn.audit.record = real
+    assert w.repo.get_change(cid).notice_pending is True
+    assert code(lambda: w.idn.approve_staff_change(w.staff_claims("s-admin3"), cid)) == "IDN-073"
+    assert [e.action for e in w.audit.events()].count("staff.change.applied_late") == 1
+    assert w.repo.get_change(cid).notice_pending is False
+
+
+def test_n4_known_not_applied_is_a_failure_not_unknown(w):
+    admin = admin_world(w)
+    cid = w.idn.request_staff_link(admin, "s-2", "s-3")
+
+    def apply(claimed, *a):
+        # another process took the claim over, then this call failed: it wrote nothing
+        w.repo.transition_change(cid, StaffChangeStatus.APPLYING,
+                                 {"status": StaffChangeStatus.APPLYING, "claim_id": "other"})
+        raise RuntimeError("down")
+    w.repo.apply_staff_change = apply
+    assert code(lambda: w.idn.approve_staff_change(second_admin(w), cid)) == "IDN-073"
+    actions = [e.action for e in w.audit.events()]
+    assert "staff.change.apply_failed" in actions and "staff.change.apply_outcome_unknown" not in actions
+
+
+def test_n5_applied_row_only_clears_its_notice(w):
+    admin = admin_world(w)
+    sent = []
+    cid = unknown_outcome(w, admin, sent)
+    A = StaffChangeStatus.APPLIED
+    for changes in ({"status": A, "approved_by": "s-x"}, {"status": A, "claim_id": "x"},
+                    {"status": A, "claimed_by": "s-x"}, {"status": A, "notice_pending": True}):
+        assert w.repo.transition_change(cid, A, changes) is None
+    assert w.repo.transition_change(cid, A, {"status": A, "notice_pending": False}) is not None
+    assert w.repo.transition_change(cid, A, {"status": A, "notice_pending": True}) is None
+
+
+def test_staff_change_approver_counts_linked_person_channels(w):
+    # delta review open point: the staff-change gate uses the same rule as the other two gates
+    from identity import Person
+    admin_world(w)
+    third = third_admin(w)
+    ch = Channel("email", "same@example.test")
+    w.repo.put_person(Person("p-1", "p-1", frozenset({ch})))
+    cur = w.repo.get_staff("s-admin2")
+    w.repo._store_staff(dataclasses.replace(cur, linked_person_ids=frozenset({"p-1"})))
+    cur = w.repo.get_staff("s-admin")
+    w.repo.put_staff(dataclasses.replace(cur, verified_channels=frozenset({ch})), expected=cur)
+    cid = w.idn.request_staff_link(w.staff_claims("s-admin"), "s-2", "s-3")
+    assert code(lambda: w.idn.approve_staff_change(w.staff_claims("s-admin2"), cid)) == "IDN-071"
+    w.idn.approve_staff_change(third, cid)

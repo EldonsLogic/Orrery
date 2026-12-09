@@ -394,8 +394,9 @@ class InMemoryRepository(Repository):
         with self._staff_lock:
             cur = self._changes.get(change_id)
             if (cur is None or cur.status is not from_status or "status" not in changes
-                    or (cur.status is StaffChangeStatus.APPLIED
-                        and changes["status"] is not StaffChangeStatus.APPLIED)  # terminal
+                    or (cur.status is StaffChangeStatus.APPLIED  # terminal: only clear the notice
+                        and (changes != {"status": StaffChangeStatus.APPLIED, "notice_pending": False}
+                             or cur.notice_pending is not True))
                     or not set(changes) <= _MUTABLE_CHANGE_FIELDS
                     or not set(expect or {}) <= _MUTABLE_CHANGE_FIELDS
                     or any(getattr(cur, k) != v for k, v in (expect or {}).items())):

@@ -30,3 +30,11 @@ Line-by-line review of #629 and this PR (Tier 3). Follow-ups in the PR body.
 - Item 1 (blocking): hand back first, `apply_failed` only after a successful hand-back; lost reply is `applied_late`; neither known is `apply_outcome_unknown` (not a deny, IDN-074) and the next approve call settles it once through `notice_pending`.
 - Item 2: an interrupt after a committed write is recorded and notified, then re-raised. Item 3 (Medium): `put_staff_audited` and `put_staff_pair` take the caller's rows (`expected`). Item 4: random `claim_id` compared on every change-row write. Item 5: test for `applying` with no claim time. Items 6, 8: repository docstrings. Item 9: `applied` is terminal in `transition_change`.
 - ADR-0110 (Proposed) amends ADR-0085's apply paragraph; INDEX row added. Existing tests' audited writes now pass the row they read.
+
+## Delta review fixes (Eldon line-by-line on #636 at 4324ff66)
+- Row set back to doing, then done once N1 held.
+- N1 (blocking): settle is one durable order (record `applied_late`, notify, clear `notice_pending` last); a failed record or clear leaves the flag and answers IDN-074, never plain success.
+- N2: a later approve call settles only after the requester, party and same-person checks, records `approved_by` and `settled_by`, answers IDN-073 and writes no approve allow; the normal path notifies and clears inside the apply lock.
+- N3: covered by the N1 order. N4: a re-read showing another claim or a pending row is `apply_failed` plus IDN-073, not unknown. N5: an applied row allows only `notice_pending` true to false. N6: named in ADR-0110.
+- Open point decided: the staff-change approver check uses `same_human_as_any`, the same rule as the PLT-047 gates; `_link_group` removed.
+- ADR-0110 rewritten to match the code step by step. PLT-051 (partner lane) not edited; IDN-074 named in the PR body.

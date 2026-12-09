@@ -439,27 +439,27 @@ class IdentityService:
         with self.decision("staff.change.approve", Realm.STAFF,
                            getattr(caller, "subject", None), None, str(change_id)) as ctx:
             # One apply at a time: every check below is repeated inside the lock, so a
-            # stale approver or a concurrent un-found cannot act on old state.
+            # stale approver or a concurrent un-found cannot act on old state. The
+            # notice and the clearing of `notice_pending` also happen inside it.
             with self._apply_lock:
                 me = self._restricted_caller(caller, founder_ok=True)
                 change = self.repo.get_change(change_id) if isinstance(change_id, str) else None
                 now = self.now()
-                if (change is not None and change.status is StaffChangeStatus.APPLIED
-                        and change.notice_pending is True):
-                    # Applied, but no applied record or notice went out (the approver's
-                    # outcome was unknown, ADR-0110): record and notify once, apply nothing.
-                    self._settle_late(change, caller.subject)
-                    return
-                if change is None or change.expires_at <= now:
+                if change is None:
                     raise IdentityError("IDN-073")
+                # Applied, but the applied record or notice is not known to be out (the
+                # approver's outcome was unknown, ADR-0110): a caller who passes the
+                # approver checks settles it, then is told the request is closed.
+                settle = (change.status is StaffChangeStatus.APPLIED
+                          and change.notice_pending is True)
                 # A request left `applying` (store failure, process stop) is reclaimed
                 # once its lease has run out (PLT-048). It was never applied: the apply
-                # and the `applied` mark are one write, so an applied request is never
-                # `applying` and is never applied again.
+                # and the `applied` mark are one write.
                 reclaim = (change.status is StaffChangeStatus.APPLYING
                            and _is_int(change.claimed_at)
                            and change.claimed_at + STAFF_CHANGE_LEASE <= now)
-                if change.status is not StaffChangeStatus.PENDING and not reclaim:
+                if not settle and (change.expires_at <= now or (
+                        change.status is not StaffChangeStatus.PENDING and not reclaim)):
                     raise IdentityError("IDN-073")
                 if caller.subject == change.requested_by:
                     raise IdentityError("IDN-071", "approver_is_requester")
@@ -471,6 +471,10 @@ class IdentityService:
                 if any(self._same_person(caller.subject, other) for other in
                        (change.requested_by, change.staff_a, change.staff_b)):
                     raise IdentityError("IDN-071", "approver_linked_to_party")
+                if settle:
+                    self._settle_or_unknown(ctx, change, caller.subject)
+                    ctx["no_deny"] = True  # the settle record stands in; nothing was approved now
+                    raise IdentityError("IDN-073", "settled")
                 self._validate_change(change.action, change.staff_a, change.staff_b,
                                       change.flag, change.requested_by)
                 if (change.action == "founder" and self.repo.any_founder_ever()
@@ -507,16 +511,20 @@ class IdentityService:
                     done = self._apply_change(claimed, caller.subject)
                 except BaseException as err:
                     # Apply and mark are one write, so a hand-back to pending that
-                    # succeeds proves nothing was applied: only then is it a failure.
-                    if self._hand_back(claimed):
+                    # succeeds proves nothing was applied.
+                    handed_back = self._hand_back(claimed)
+                    state, cur = (("not_applied", None) if handed_back
+                                  else self._outcome(claimed, caller.subject))
+                    if state == "not_applied":
                         self._record(DENY, "staff.change.apply_failed", caller.subject,
                                      f"change={change.change_id}",
                                      err.code if isinstance(err, IdentityError) else "ERROR")
+                        if isinstance(err, Exception) and not handed_back:
+                            raise IdentityError("IDN-073") from None  # another claim holds it
                         raise
-                    done = self._applied_after_error(claimed, caller.subject)
-                    if done is None:
+                    if state == "unknown":
                         # Not known either way (same outage): never a deny. A later
-                        # approve call settles it (applied_late) or reclaims it.
+                        # approve call settles it or reclaims it after the lease.
                         self._record(ALLOW, "staff.change.apply_outcome_unknown", caller.subject,
                                      f"change={change.change_id}", "IDN-074")
                         ctx["no_deny"] = True
@@ -524,16 +532,20 @@ class IdentityService:
                             raise IdentityError("IDN-074", "apply_outcome_unknown") from None
                         raise
                     # The write committed but its reply was lost: the change is live and
-                    # marked applied. Never report it as denied; record it and notify.
-                    self._settle_late(done, caller.subject)
+                    # marked applied. Never a deny: record, notify, clear the flag last.
                     if not isinstance(err, Exception):
-                        raise  # an interrupt or shutdown: recorded and notified, then let through
+                        try:
+                            self._settle(cur, caller.subject)
+                        except Exception:
+                            pass  # flag left set: a later approve call settles it
+                        raise  # an interrupt or shutdown: let it through
+                    self._settle_or_unknown(ctx, cur, caller.subject)
                     return
                 if done is None:
                     # another approver reclaimed it after this claim lapsed: nothing applied here
                     raise IdentityError("IDN-073")
-            self._notify(done, "applied")
-            self._clear_notice(done)
+                self._notify(done, "applied")
+                self._clear_notice(done)  # a failure leaves the flag: a later call repeats the notice
 
     def _record(self, decision, action, subject, detail, code="OK") -> None:
         try:
@@ -542,24 +554,37 @@ class IdentityService:
         except Exception:
             pass  # same outage: the caller still sees the original outcome
 
-    def _settle_late(self, change: StaffChange, subject) -> None:
-        """An applied change whose applied record and notice did not go out: record
-        `applied_late`, notify, and clear the pending notice (compare-and-set, so two
-        callers do not both notify)."""
-        cleared = self._clear_notice(change)
-        if cleared is None:
-            return  # someone else settled it
-        self._record(ALLOW, "staff.change.applied_late", subject, f"change={change.change_id}")
-        self._notify(cleared, "applied")
+    def _settle(self, change: StaffChange, settler) -> None:
+        """An applied change whose applied record or notice is not known to be out.
+        One durable order: write `applied_late` (raises if it cannot be written), notify,
+        then clear `notice_pending` last. Any step that fails leaves the flag set, so a
+        later call repeats the whole settle: a duplicate notice is possible, a missing
+        one is not. Raises if the clear fails with a store error."""
+        self.audit.record(at=self.clock(), action="staff.change.applied_late", decision=ALLOW,
+                          code="OK", realm=Realm.STAFF.value, subject=settler, tenant=None,
+                          detail=f"change={change.change_id} approved_by={change.approved_by} "
+                                 f"settled_by={settler}")
+        self._notify(change, "applied")
+        self.repo.transition_change(
+            change.change_id, StaffChangeStatus.APPLIED,
+            {"status": StaffChangeStatus.APPLIED, "notice_pending": False},
+            {"notice_pending": True, "claim_id": change.claim_id})
 
-    def _clear_notice(self, change: StaffChange):
+    def _settle_or_unknown(self, ctx, change: StaffChange, settler) -> None:
         try:
-            return self.repo.transition_change(
+            self._settle(change, settler)
+        except Exception:
+            ctx["no_deny"] = True  # the change is live: never a deny, never plain success
+            raise IdentityError("IDN-074", "settle_incomplete") from None
+
+    def _clear_notice(self, change: StaffChange) -> None:
+        try:
+            self.repo.transition_change(
                 change.change_id, StaffChangeStatus.APPLIED,
                 {"status": StaffChangeStatus.APPLIED, "notice_pending": False},
                 {"notice_pending": True, "claim_id": change.claim_id})
         except Exception:
-            return None
+            pass
 
     def _hand_back(self, claimed: StaffChange) -> bool:
         """applying (this claim) -> pending. True only if that write succeeded."""
@@ -573,15 +598,28 @@ class IdentityService:
         except Exception:
             return False
 
-    def _link_group(self, start) -> tuple:
-        """All accounts of one person: links walked in both directions (a record that
-        lists this one counts too), transitively, and their verified channels. A linked
-        record that cannot be read fails closed."""
-        return self._human_group(start)[:2]
+    def _outcome(self, claimed: StaffChange, approver) -> tuple:
+        """After an apply error and a failed hand-back: ("applied", row) if this claim's
+        write committed; ("not_applied", None) if the row shows another state (another
+        claim holds it, or it is pending), so this claim wrote nothing; ("unknown", None)
+        if the read fails or the row is still `applying` under this claim."""
+        try:
+            cur = self.repo.get_change(claimed.change_id)
+        except Exception:
+            return "unknown", None
+        if cur is None:
+            return "unknown", None
+        if cur.claim_id == claimed.claim_id:
+            if cur.status is StaffChangeStatus.APPLIED and cur.approved_by == approver:
+                return "applied", cur
+            if cur.status is StaffChangeStatus.APPLYING:
+                return "unknown", None
+        return "not_applied", None
 
     def _human_group(self, start) -> tuple:
         """(staff ids, verified channels, linked customer person ids) of one person's
-        link group; see `_link_group`."""
+        link group: links walked in both directions (a record that lists this one counts
+        too), transitively. A linked record that cannot be read fails closed."""
         seen, channels, persons, todo = set(), set(), set(), [start]
         while todo:
             cur = todo.pop()
@@ -643,12 +681,12 @@ class IdentityService:
             raise IdentityError("IDN-071", "link_lookup_failed") from None
 
     def _same_person(self, x, y) -> bool:
-        """True when x and y may be one human: their link groups meet or share a
-        verified channel."""
+        """True when x and y may be one human, by the same rule as the review-queue and
+        feature-flag gates (`same_human_as_any`: link groups meet, a shared verified
+        channel, linked customer persons and their channels). A lookup failure raises."""
         if not y:
             return False
-        (ids_x, ch_x), (ids_y, ch_y) = self._link_group(x), self._link_group(y)
-        return bool(ids_x & ids_y or ch_x & ch_y)
+        return self.same_human_as_any(x, (y,)) is not False
 
     def _change_detail(self, c: StaffChange, approver) -> str:
         """Structured audit detail: action, parties, requester, approver and, for a
@@ -667,18 +705,6 @@ class IdentityService:
         # only the changed field, on the current rows (a concurrent revocation or other
         # write is kept), both link sides and the applied mark in one transaction
         return self.repo.apply_staff_change(claimed, approver, AUDITED)
-
-    def _applied_after_error(self, claimed: StaffChange, approver):
-        """After an apply error: the applied row if this approver's write committed
-        anyway (a lost reply), else None. A failed read is None (not known applied)."""
-        try:
-            cur = self.repo.get_change(claimed.change_id)
-        except Exception:
-            return None
-        if (cur is not None and cur.status is StaffChangeStatus.APPLIED
-                and cur.approved_by == approver and cur.claim_id == claimed.claim_id):
-            return cur
-        return None
 
     def _validate_change(self, action, staff_a, staff_b, flag, requester) -> None:
         if action not in STAFF_CHANGE_ACTIONS:

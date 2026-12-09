@@ -156,22 +156,26 @@ class EnginePort:
         return "unknown"
 
 
-SYNTHETIC_REPORT_CAPABILITY = "synthetic.e2e_reports"   # test-only: no real component provides these reports yet
+REPORT_LIBRARY = os.path.join(REPO, "services/blueprint/library/reports")   # BPL-073: the template's six report components
 # DSC-020 (Q-340): a Blueprint with roles and approvals needs a component providing these platform capability ids; the
 # fixture registry has none yet, so in this rehearsal they are uncovered unless the synthetic stub claims them.
 FIXTURE_UNPROVIDED_PLATFORM = ("platform.roles", "platform.approvals")
 
 
-def manifests_with_synthetic_reports(blueprint):
-    """SYNTHETIC STUB, test only. The fixture registry provides no report artifacts and no platform roles or approvals
-    capability, so every report of the template and its roles and approvals are `uncovered` and block production
-    (BPL-071, DSC-020). To rehearse the full path to live, a copy of one fixture manifest also claims each report of this
-    Blueprint under an obviously synthetic capability, and the two platform capability ids with a synthetic function
-    artifact. Nothing outside this test sees it."""
-    mans = [cmp.certify(m) for m in cmp.manifests()]   # the synthetic certified copies the live compile uses (PR #505 finding 4)
+def report_library():
+    out = []
+    for name in sorted(n for n in os.listdir(REPORT_LIBRARY) if n.endswith(".json")):
+        with open(os.path.join(REPORT_LIBRARY, name), encoding="utf-8") as f:
+            out.append(json.load(f))
+    return out
+
+
+def manifests_with_report_library(blueprint):
+    """The fixture registry plus the library report components (BPL-073), as certified test copies (PR #505 finding 4).
+    SYNTHETIC STUB, test only, for platform roles and approvals alone: no component provides them yet (DSC-020), so a
+    copy of one fixture manifest claims the two platform capability ids with a synthetic function artifact."""
+    mans = [cmp.certify(m) for m in cmp.manifests() + report_library()]
     host = next(m for m in mans if m["id"] == "core.customer")
-    host["provides"].append({"capability": SYNTHETIC_REPORT_CAPABILITY,
-                             "artifacts": [{"type": "report", "ref": r["id"]} for r in blueprint.get("reports", [])]})
     for cap in FIXTURE_UNPROVIDED_PLATFORM:
         if blueprint.get(cap.split(".")[1]):
             host["provides"].append({"capability": cap, "artifacts": [{"type": "function", "ref": f"synthetic.e2e.{cap}"}]})
@@ -180,7 +184,7 @@ def manifests_with_synthetic_reports(blueprint):
 
 class Rehearsal:
     """The interview fixture drives a draft; the real machine and approval flow run behind fake identity and review ports.
-    `cover_reports` (default) adds the synthetic report and platform stubs so nothing blocks production; without it the
+    `cover_reports` (default) adds the library report components and the synthetic platform stub so nothing blocks production; without it the
     template's reports, roles and approvals stay uncovered and go-live must be refused (BPL-071, DSC-020)."""
     def __init__(self, monkeypatch, cover_reports=True, environment="production"):
         self.environment = environment
@@ -199,7 +203,7 @@ class Rehearsal:
         tmpl = os.path.join(REPO, "services/discovery/templates/trading-distribution/blueprint.template.json")
         self.bps = Store(instantiate(tmpl, self.draft_input["answers"], now="2026-11-22T09:00:00Z"))
         self.bp, self.bp_id = self.bps.v, self.bps.v["meta"]["id"]
-        self.gap = analyse(self.bp, manifests_with_synthetic_reports(self.bp) if cover_reports else [cmp.certify(m) for m in cmp.manifests()],
+        self.gap = analyse(self.bp, manifests_with_report_library(self.bp) if cover_reports else [cmp.certify(m) for m in cmp.manifests()],
                            self.environment)
         self.quote = generate_quote(self.bp, self.gap, default_price_book(), now=NOW)
         self.rev, self.sims, self.engine = bs.Reviews(), bs.Sims(), EnginePort(self.bps, self.bp_id)
@@ -297,6 +301,13 @@ def refused(fn, *a, **k):
 @pytest.fixture
 def w(monkeypatch):
     return Rehearsal(monkeypatch)
+
+
+def test_every_template_report_is_covered_by_its_library_component(w):
+    """BPL-073: no synthetic report stub; each report requirement matches the library component `reports.<id>`."""
+    reps = [r for r in w.gap["requirements"] if r["kind"] == "report"]
+    assert sorted(r["ref"] for r in reps) == sorted(r["id"] for r in w.bp["reports"]) and len(reps) == 6
+    assert all(r["status"] == "covered" and r["match"]["component"] == "reports." + r["ref"] for r in reps)
 
 
 def test_e2e_discovery_to_simulated_month_with_golden_sale_to_live(w):

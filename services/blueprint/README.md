@@ -77,6 +77,10 @@ reg.compatible(blueprint["components"], blueprint["meta"]["engineTarget"])   # p
 
 From this folder: `python3 -m registry list|show|check DIR [--strict]` (`show` also takes `COMPONENT [--version V | --range R]`). From the repo root: `PYTHONPATH=services/blueprint python3 -m registry check DIR`. Exit 0 when the registry has no errors, 1 otherwise (including an unreadable folder). Tests are under `tests/registry/` and run with the rest of the suite.
 
+### Report library (BPL-073)
+
+`library/reports/` holds one manifest per report of the trading and distribution template (`reports.<report id>`, six in all). Each provides one `report` artifact, requires the entity capability it reads, and computes no figure; `reports.vat_summary` is flagged `touchesLedgerOrTax` because it displays VAT. They ship at level `tested`; certification needs a named review. Checked by `tests/registry/test_report_library.py`, and used by the QA-009 rehearsal in place of a synthetic report stub.
+
 ### Admission rules and codes
 
 Fail closed: a manifest with any error is not admitted. Admission checks each manifest alone, then compares the survivors; it does not cascade (a manifest rejected later is still counted as present when others are checked).

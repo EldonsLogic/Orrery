@@ -1,0 +1,66 @@
+{
+  "$schema": "../../../../contracts/component.manifest.schema.json",
+  "id": "reports.stock_on_hand",
+  "version": "0.1.0",
+  "kind": "configurable",
+  "name": {
+    "ar": "المخزون المتوفر حسب المستودع",
+    "en": "Stock on hand by warehouse"
+  },
+  "description": "Stock on hand by warehouse for the trading and distribution template. Declarative only: it ships the report definition, computes no figure itself and reads metric values from the semantic layer.",
+  "provides": [
+    {
+      "capability": "reports.stock_on_hand.view",
+      "artifacts": [
+        {
+          "type": "report",
+          "ref": "stock_on_hand"
+        }
+      ]
+    }
+  ],
+  "requires": [
+    {
+      "capability": "stock.ledger.entities",
+      "versionRange": "^0.1.0"
+    }
+  ],
+  "parameters": [],
+  "tests": [
+    {
+      "id": "report_library",
+      "kind": "unit",
+      "path": "services/blueprint/tests/registry/test_report_library.py",
+      "blocking": true
+    }
+  ],
+  "certification": {
+    "level": "tested",
+    "touchesLedgerOrTax": false
+  },
+  "engineCompatibility": {
+    "adapter": "change_engine",
+    "engineRange": ">=0.1.0 <1.0.0",
+    "testedAgainst": [
+      "set-example"
+    ]
+  },
+  "licence": {
+    "spdx": "LicenseRef-Proprietary"
+  },
+  "owner": {
+    "github": "EldonsLogic"
+  },
+  "i18n": {
+    "locales": [
+      "ar",
+      "en"
+    ],
+    "rtlVerified": false
+  },
+  "dataHandling": {
+    "storesPersonalData": false,
+    "sendsDataToModels": false,
+    "promotableToLibrary": false
+  }
+}

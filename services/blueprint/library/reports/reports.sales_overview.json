@@ -1,0 +1,66 @@
+{
+  "$schema": "../../../../contracts/component.manifest.schema.json",
+  "id": "reports.sales_overview",
+  "version": "0.1.0",
+  "kind": "configurable",
+  "name": {
+    "ar": "نظرة عامة على المبيعات",
+    "en": "Sales overview"
+  },
+  "description": "Sales overview dashboard for the trading and distribution template: revenue, order count, revenue by customer and by branch. Declarative only: it ships the report definition, computes no figure itself and reads metric values from the semantic layer.",
+  "provides": [
+    {
+      "capability": "reports.sales_overview.view",
+      "artifacts": [
+        {
+          "type": "report",
+          "ref": "sales_overview"
+        }
+      ]
+    }
+  ],
+  "requires": [
+    {
+      "capability": "core.sales_order.entities",
+      "versionRange": "^0.1.0"
+    }
+  ],
+  "parameters": [],
+  "tests": [
+    {
+      "id": "report_library",
+      "kind": "unit",
+      "path": "services/blueprint/tests/registry/test_report_library.py",
+      "blocking": true
+    }
+  ],
+  "certification": {
+    "level": "tested",
+    "touchesLedgerOrTax": false
+  },
+  "engineCompatibility": {
+    "adapter": "change_engine",
+    "engineRange": ">=0.1.0 <1.0.0",
+    "testedAgainst": [
+      "set-example"
+    ]
+  },
+  "licence": {
+    "spdx": "LicenseRef-Proprietary"
+  },
+  "owner": {
+    "github": "EldonsLogic"
+  },
+  "i18n": {
+    "locales": [
+      "ar",
+      "en"
+    ],
+    "rtlVerified": false
+  },
+  "dataHandling": {
+    "storesPersonalData": false,
+    "sendsDataToModels": false,
+    "promotableToLibrary": false
+  }
+}

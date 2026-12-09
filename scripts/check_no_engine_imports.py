@@ -23,7 +23,7 @@ Catches:
   A name bound to two different modules or APIs, or to a module in one place and an API in another, or a builtin name
   (__import__, exec, eval, compile) rebound to any other API anywhere in the file, is conflicted,
   and so is every alias copy of it: a call through it is dynamic and no marker exempts it. A file whose alias pass does
-  not settle within MAX_PASSES passes (a chain of about 198 alias hops) is refused as a whole (its tables are incomplete).
+  not settle within MAX_PASSES passes (more than 198 alias hops) is refused as a whole (its tables are incomplete).
 The target is the first positional argument or name=; constant strings are evaluated (literals, names assigned once
 in the same function or at module level, + concatenation, f-strings of constants; a lambda parameter, a name bound
 in a class body and a name declared global or nonlocal are never constant). A relative target is checked
@@ -70,10 +70,10 @@ Not covered (known gaps, by design of a static check; review and the runtime gua
 - webshop is not in FORBIDDEN here (QA-026 checks it in shipped bundles; ADR-0080 names frappe, erpnext, hrms);
 - names bound only in a scope the flow-insensitive alias pass cannot tell apart (it errs towards flagging);
 - a module or API name rebound through globals()['n'] = ... or vars()/__dict__ writes, or setattr with a
-  starred or computed arguments that hide the value (the check reads assignments, setattr, builtins.setattr,
-  __setattr__ and aliases of setattr with a literal or once-assigned constant name, and match, walrus and star-import
-  bindings; a setattr-family call that stores a tracked API or module under a non-literal name is itself dynamic;
-  writes through a namespace dict are not read); setattr reached as getattr(builtins, 'setattr')(...) or
+  starred arguments that hide the value behind a name (the check reads assignments, setattr, builtins.setattr,
+  __setattr__ and aliases of setattr with a literal string name, and match, walrus and star-import bindings; a
+  variable name is never read, even one assigned once, so a setattr-family call that stores a tracked API or module
+  under a non-literal name is itself dynamic; writes through a namespace dict are not read); setattr reached as getattr(builtins, 'setattr')(...) or
   builtins.__dict__['setattr'](...) is not recognised;
 - an import API wrapped in a value the alias pass does not unwrap (second-model read of the #523 fix): a conditional
   expression (f = importlib.import_module if c else None), a function or lambda that returns it (g()('x')), a

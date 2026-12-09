@@ -874,6 +874,11 @@ class NoEngineImportsTests(unittest.TestCase):
                      "builtins.setattr(C, name, importlib.import_module)\n", line=4)
         self.dynamic("import importlib\nclass C: pass\nsetattr(*[C, 'load', importlib.import_module])\n", line=3)
         self.dynamic("import importlib\nclass C: pass\nsetattr(C, 'load', value=importlib.import_module)\n", line=3)
+        self.dynamic("import importlib\nclass C: pass\ns = setattr\ns(C, n, importlib.import_module)\n", line=4)
+        self.dynamic("import importlib\nfrom builtins import setattr as s\nclass C: pass\n"
+                     "s(C, n, importlib.import_module)\n", line=4)
+        self.dynamic("import importlib\nclass C: pass\nobject.__setattr__(C, n, importlib.import_module)\n", line=3)
+        # a variable name is never read, even one assigned once: the call is dynamic, not bound as 'load'
         # controls: ordinary setattr calls and a __setattr__ delegate stay clean
         self.clean("class C: pass\nsetattr(C, name, value)\nsetattr(C, 'x', 1)\n")
         self.clean("class C:\n    def __setattr__(self, name, value):\n        object.__setattr__(self, name, value)\n")

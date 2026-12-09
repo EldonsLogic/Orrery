@@ -57,3 +57,24 @@ def test_a_held_tenant_does_not_use_the_batch_slot_of_one():
     assert s["moves"]["tenant-c1"]["status"] == "unknown"
     assert s["state"] == "held" and s["holdReason"] == "rollback_outcome_unknown"
     assert _rolled_back_by_mover(w) == ["tenant-c2"]
+
+
+def test_an_unreadable_pin_does_not_use_the_batch_slot_of_one():
+    """c1's pin read raises (it holds, no slot), c2's pin is on the target (its answer was lost after it landed):
+    c2 is still rolled back and the schedule holds `rollback_failed` for c1."""
+    w, sid = _c1_unknown_c2_moved()
+    w.store.schedules[sid]["moves"]["tenant-c2"]["status"] = "unknown"
+    real = w.mover.current_version
+
+    def unreadable_for_c1(tenant, country):
+        if tenant == "tenant-c1":
+            raise TimeoutError("pin read failed")
+        return real(tenant, country)
+
+    w.mover.current_version = unreadable_for_c1
+    w.rollback(sid)
+    s = w.advance(sid)["schedule"]
+    assert s["moves"]["tenant-c2"]["status"] == "rolled_back" and w.mover.pins["tenant-c2"] == "0.2.0"
+    assert s["moves"]["tenant-c1"]["status"] == "unknown"
+    assert s["state"] == "held" and s["holdReason"] == "rollback_failed"
+    assert _rolled_back_by_mover(w) == ["tenant-c2"]

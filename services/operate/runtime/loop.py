@@ -7,14 +7,21 @@ All variation comes from the model port; ids and time come from injected helpers
 Any exception inside a run (port or not) goes through the error firewall and ends with a run span (fail closed)."""
 from __future__ import annotations
 
+import dataclasses
 import logging
 from typing import Iterator, Optional
+
+from reports.errors import ReportError
 
 from .allowlist import Allowlist
 from .errors import firewall_exception, map_tool_error
 from .models import (Caller, Limits, ModelReply, ModelRequest, RunEvent, RunResult, Span, Step, TaintState, ToolCall,
-                     ToolRequest, Usage)
+                     ToolRequest, ToolResponse, Usage)
 from .ports import BudgetStop, CancelToken, Clock, EventSink, Ids, ModelPort, ToolPort, TraceStore
+from privacy.fields import filter_result
+from privacy.market import MarketRefused
+from privacy.mask import mask_value
+
 from .untrusted import args_hash, canonical, redact_args, sha, wrap_data
 
 log = logging.getLogger("agent_runtime")
@@ -145,6 +152,10 @@ class AgentLoop:
                 except BudgetStop as e:
                     self._span("model", m0, "budget_stop", error_code="budget_exceeded")
                     raise _Stop("stopped", "budget", "budget_exceeded", str(getattr(e, "kind", "") or "cost")[:64])
+                except MarketRefused as e:  # OPR-026: no model call on this tenant's market; a policy stop, not a fault
+                    self._span("model", m0, "market_refused", error_code="ai_unavailable_market")
+                    log.info("model call refused for the tenant's market (%s), run %s", e.reason, self.run_id)
+                    raise _Stop("stopped", "market", "ai_unavailable_market")
                 except Exception as e:
                     err = firewall_exception(e)
                     self._span("model", m0, "error", error_code=err["code"])
@@ -285,6 +296,8 @@ class AgentLoop:
         try:
             resp = self.tools.call(req)
             status = resp.status
+        except ReportError as e:  # a coded refusal: class and retry come from the catalog, not the firewall
+            resp, status = ToolResponse(status="error", error={"code": e.code}), "error"
         except Exception as e:
             err = firewall_exception(e)
             self._span("tool", t0, "error", error_code=err["code"], **base)
@@ -307,7 +320,11 @@ class AgentLoop:
                 self._stop = _Stop("failed", "error", "internal_error")
                 yield RunEvent("tool_end", {"call_id": cid, "status": "error", "code": "internal_error"})
                 return "error: internal_error", None, None
-            item = wrap_data(self.ids.new_id("data"), f"tool:{name}", resp.result, self.lim.max_result_chars)
+            shown = filter_result(self.allow.defs.get(name), self.c.role_ids, resp.result)  # OPR-026 fields
+            shown = mask_value(shown)  # string leaves only, before truncation cuts an id; keys and numbers kept
+            shown = shown if isinstance(shown, str) else canonical(shown)
+            item = wrap_data(self.ids.new_id("data"), f"tool:{name}", shown, self.lim.max_result_chars)
+            item = dataclasses.replace(item, flags=tuple(item.flags) + ("pd", "pd_masked"))  # the gate skips it
             self._taint(f"tool:{name}")  # every tool result is L3 until a deterministic-class rule exists (Q-231)
             if "instruction_like" in item.flags:
                 self._event("agent.output_flagged", {"reason_code": "instruction_like"})
@@ -316,7 +333,8 @@ class AgentLoop:
             return f"ok: result in data item {item.content_id}", item, None
         err = map_tool_error(resp.error)
         self._span("tool", t0, "error", error_code=err["code"], audit_id=audit, **base)
-        yield RunEvent("tool_end", {"call_id": cid, "status": "error", "code": err["code"]})
+        told = {"message_key": err["message_key"]} if "domain" in err else {}  # report refusals name their text
+        yield RunEvent("tool_end", {"call_id": cid, "status": "error", "code": err["code"], **told})
         if err["code"] == "budget_exceeded":
             self._stop = _Stop("stopped", "budget", "budget_exceeded", "tool_api")
         elif err["code"] == "rate_limited":  # retrying inside this run only spends model steps (SEC-009)

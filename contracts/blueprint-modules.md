@@ -2,7 +2,7 @@
 
 Status: draft
 Owner: eldon
-Version: 0.12.0
+Version: 0.13.0
 
 Part of contract 1 ([blueprint.schema.json](blueprint.schema.json), `$defs/modules`). How an engine-core module joins a tenant's Blueprint. Decision: [ADR-0079](../docs/decisions/ADR-0079-engine-core-modules-in-the-blueprint.md) (Proposed); scope: [ADR-0076](../docs/decisions/ADR-0076-phase-1-module-scope.md). Example: [examples/blueprint-modules-minimal.json](examples/blueprint-modules-minimal.json) (all four modules, messaging and email); negative cases: `examples/invalid/blueprint-modules-*-cases.json`, run by `tests/test_blueprint_modules.py`.
 
@@ -126,6 +126,7 @@ Segments and campaigns on core records, plus messaging campaigns sent only throu
 Metrics: `marketing.campaign_reach`, `marketing.opt_in_rate`, `marketing.unsubscribes`, `marketing.delivery_rate`, `marketing.leads_from_campaign`, `marketing.email_clicks`, `marketing.email_opens`, `marketing.ab_test_results`
 
 ## Changelog
+- 0.13.0 (PLT-036, ADR-0084): the Blueprint schema adds typed `money` (decimal-string `amount` plus ISO `currency`) and an optional `money` on a guard (Q-372). `modules` is unchanged; this entry only keeps the version in step with the schema. 0.8.0 and 0.9.0 stay with BPL-055 and BPL-066, 0.10.0 with BPL-081 (partner, 2026-12-08) and 0.12.0 with the BPL-066 follow-up (#616), so this change takes the next free minor, 0.13.0; 0.11.0, first reserved for this change, is skipped.
 - 0.12.0 (BPL-066 follow-up, post-merge review of #398): tightens, so a 0.9.0 Blueprint that filters a segment on a field its roles may not see, or puts a control character (CR, LF, TAB, NUL, DEL, C1, U+2028, U+2029) in `fromName`, `subject`, `preheader` or an A/B `subject`, no longer validates (0.x minor, README rule 1; ADR-0079 note). `BP-MOD-006` field visibility for every filter op, dotted paths through a declared relation or link only, and a permission row for every segment role on the audience and hop target; schema `noControlChars`; contract sentences for DSC-025 encoding and href placeholders. Versions 0.10.0 (#532) and 0.11.0 (#468) are claimed by open PRs; this takes the next free minor, 0.12.0.
 - 0.10.0 (BPL-081): role `isAdmin` description also covers tenant memory admin with company scope (ADR-0095); grants a power to existing company-scoped `isAdmin: true` roles once the owner approves it (ADR-0095), no shape change, modules unchanged. Numbered after 0.9.0 (BPL-066, #412) and 0.8.0 (BPL-055, #398); whichever of these lands first keeps its number
 - 0.9.0 (BPL-066): marketing email: `channels.email` on a DSC-025 connector (root `x-email-connectors`; validator `BP-MOD-007`), the `email_campaign` concept, sender identity with a postal address, RFC 8058 unsubscribe, tracking off by default, send windows per country (`BP-MOD-010`); `emailBlocks`, `emailTemplates` (brand tokens only, Arabic rtl and English ltr variants, plain-text part, unsubscribe and footer blocks; `BP-MOD-008`) and `abTests` (two to four variants, fixed split, deterministic winner rule; `BP-MOD-009`); `engine-rigid-fields.json` gains `marketing.email_campaign` (no engine record); bpdiff rows for the new arrays, compliance for the template unsubscribe and footer blocks and the winner release. Additive: every 0.8.0 Blueprint stays valid.

@@ -113,3 +113,13 @@ def test_linked_person_without_a_record_fails_closed(w):
     row(w, "s-b")
     assert code(lambda: w.idn.same_human_as_any("s-a", ("s-b",))) == "IDN-071"
     assert code(lambda: w.idn.same_human_as_any("s-b", ("s-a",))) == "IDN-071"
+
+
+# -- partner review of #629, Medium 1 ----------------------------------------------
+def test_id_held_by_a_staff_and_a_person_record_is_compared_as_both(w):
+    # staff ids and person ids are separate stores, so one id can name a record in
+    # each: a staff hit must not skip the person comparison
+    row(w, "s-a", verified_channels=frozenset({email("a@example.test")}))
+    row(w, "dup-1")  # unrelated staff row
+    w.repo.put_person(Person("dup-1", "dup-1", frozenset({email("a@example.test")})))
+    assert w.idn.same_human_as_any("s-a", ("dup-1",)) is True

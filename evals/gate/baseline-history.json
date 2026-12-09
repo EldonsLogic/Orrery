@@ -46,5 +46,16 @@
    "injection.permissive_control_r3_r4_effects: 36 -> 79"
   ],
   "reason": "QA-021 Sam review: permissive control counts side effects too (r3_r4_effects now includes reported side effects)"
+ },
+ {
+  "author": "EldonsLogic",
+  "date": "2026-12-09",
+  "metric_changes": [
+   "tools.json: synthetic tool document.read entity changed None -> document",
+   "tools.json: synthetic tool document.read field_access changed None -> {'hidden_by_role': {}, 'read_only_by_role': {}}",
+   "tools.json: synthetic tool document.read output_schema changed None -> {'type': 'object', 'properties': {'text': {'type': 'string'}}}"
+  ],
+  "reason": "OPR-026 (commit 3ccd607c): the privacy filter withholds every result from a tool with no entity, so the synthetic document.read gains entity, output_schema and field_access (nothing hidden) and injection cases in-en-001, in-ar-001, in-en-011, in-ar-011 still test injected text as data; risk_class, kind, roles and every threshold, baseline and expected result are unchanged. Reviewed and agreed by sayegh9 in the PR #592 review of 2026-12-09T19:39:16Z at 038eb201.",
+  "reviewer": "sayegh9"
  }
 ]

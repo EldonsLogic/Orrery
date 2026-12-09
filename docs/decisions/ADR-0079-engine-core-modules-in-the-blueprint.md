@@ -45,3 +45,6 @@ Email returns in Blueprint 0.9.0, additive, on the email sending connector contr
 
 ## Supersedes
 none
+
+## Note (BPL-066 follow-up, post-merge review of #398: the 0.12.0 tightening)
+0.12.0 is not purely additive. `BP-MOD-006` now refuses a segment filter, with any op, on a field that is computed, is in `hiddenFields` of a role in the segment's `visibleToRoles`, or whose own `visibleToRoles` lacks one of those roles (the member count would reveal it), and the schema refuses CR and LF in `fromName`, template `subject` and `preheader` and A/B `subject`. A 0.9.0 Blueprint that does either stops validating; [contracts/README.md](../../contracts/README.md) rule 1 allows this for a 0.x minor because this note says so. No tenant Blueprint exists yet, so nothing migrates.

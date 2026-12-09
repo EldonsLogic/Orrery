@@ -1067,3 +1067,102 @@ def test_invoicing_capability_comes_from_the_selected_version_only():
     sel["provides"] = [{"capability": inv}]
     other.update(kind="flexible", provides=[])           # an out-of-range version with another kind is ignored
     assert "BP-MOD-003" not in {e.code for e in validate(bp, ValidationContext(registry=reg)).errors}
+
+
+def _set_hidden(bp, role, entity_id, fields):
+    perm = next(p for r in bp["roles"] if r["id"] == role for p in r["permissions"] if p["entity"] == entity_id)
+    perm["hiddenFields"] = fields
+
+
+@pytest.mark.parametrize("op,flt", [
+    ("presence", {"field": "lead_name", "op": "is_set"}),
+    ("value", {"field": "lead_name", "op": "eq", "value": "x1"}),
+    ("link field", {"field": "campaign", "op": "is_not_set"}),
+])
+def test_bp_mod_006_refuses_a_filter_on_a_field_hidden_from_a_segment_role(op, flt):
+    """Post-merge review of #398, finding 1: the member count is a membership oracle for a hidden field."""
+    bp = example()
+    _seg(bp, 1)["filters"] = [flt]
+    _set_hidden(bp, "owner", "lead", [flt["field"]])
+    assert "BP-MOD-006" in codes(bp)
+
+
+def test_bp_mod_006_refuses_a_hidden_leaf_one_hop_away_and_a_hidden_link_field():
+    bp = example()
+    _set_hidden(bp, "owner", "campaign", ["campaign_name"])
+    assert "BP-MOD-006" in codes(bp)            # segment 1 filters campaign.campaign_name
+    bp = example()
+    _seg(bp, 1)["filters"] = [{"field": "campaign.campaign_name", "op": "is_set"}]
+    _set_hidden(bp, "owner", "lead", ["campaign"])
+    assert "BP-MOD-006" in codes(bp)            # the link field is itself hidden
+
+
+def test_bp_mod_006_a_field_hidden_from_a_role_outside_the_segment_passes():
+    bp = example()
+    _seg(bp, 1)["filters"] = [{"field": "lead_name", "op": "is_set"}]
+    _set_hidden(bp, "sales_rep", "lead", ["lead_name"])
+    assert "BP-MOD-006" not in codes(bp)
+
+
+def test_bp_mod_006_undeclared_field_is_matched_by_id_against_hidden_fields():
+    bp = example()
+    _seg(bp, 1)["filters"] = [{"field": "engine_only", "op": "is_set"}]
+    assert "BP-MOD-006" not in codes(bp)         # presence on an undeclared engine field still passes
+    _set_hidden(bp, "owner", "lead", ["engine_only"])
+    assert "BP-MOD-006" in codes(bp)
+
+
+@pytest.mark.parametrize("op", ["is_set", "eq"])
+def test_bp_mod_006_refuses_a_computed_field(op):
+    bp = example()
+    flt = {"field": "lead_name", "op": op} if op == "is_set" else {"field": "lead_name", "op": op, "value": "x1"}
+    _seg(bp, 1)["filters"] = [flt]
+    field_def = next(f for f in entity(bp, "lead")["fields"] if f["id"] == "lead_name")
+    field_def["computed"] = {"function": "crm.lead_score", "inputs": []}
+    assert "BP-MOD-006" in codes(bp)
+
+
+@pytest.mark.parametrize("vis,segment_roles,refused", [
+    (["sales_rep"], ["owner"], True),                      # field not visible to the segment's role
+    (["owner"], ["owner", "sales_rep"], True),             # lacks one of the segment's roles
+    (["owner", "sales_rep"], ["owner", "sales_rep"], False),
+    (["owner"], ["owner"], False),
+])
+def test_bp_mod_006_field_visible_to_roles_must_cover_the_segment_roles(vis, segment_roles, refused):
+    bp = example()
+    seg = _seg(bp, 1)
+    seg["filters"] = [{"field": "lead_name", "op": "is_set"}]
+    seg["visibleToRoles"] = segment_roles
+    next(f for f in entity(bp, "lead")["fields"] if f["id"] == "lead_name")["visibleToRoles"] = vis
+    assert ("BP-MOD-006" in codes(bp)) is refused
+
+
+@pytest.mark.parametrize("where", ["fromName", "subject", "preheader"])  # the A/B subject is in the cases file
+@pytest.mark.parametrize("bad", ["x\r\nBcc: a@b.co", "x\n", "x\ry"])
+def test_email_header_bound_text_refuses_cr_and_lf(where, bad):
+    """Post-merge review of #398, finding 2: no CR or LF in header-bound text."""
+    from jsonschema import Draft202012Validator
+    schema = json.loads((REPO / "contracts" / "blueprint.schema.json").read_text(encoding="utf-8"))
+    bp = example()
+    mkt = bp["modules"]["marketing"]
+    if where == "fromName":
+        mkt["channels"]["email"]["sender"]["fromName"]["en"] = bad
+    elif where in ("subject", "preheader"):
+        mkt["emailTemplates"][0]["variants"][0][where] = bad
+    errs = list(Draft202012Validator(schema).iter_errors(bp))
+    assert errs and any("marketing" in "/".join(map(str, e.absolute_path)) for e in errs)
+
+
+def test_bp_mod_006_unresolved_audience_is_refused_for_a_presence_only_segment_too():
+    bp = example()
+    _seg(bp, 1)["filters"] = [{"field": "lead_name", "op": "is_set"}]
+    bp["modules"]["crm"]["entities"].pop("lead")
+    assert "BP-MOD-006" in codes(bp)
+
+
+def test_bp_mod_006_hidden_owner_is_judged_even_when_the_hop_does_not_resolve():
+    bp = example()
+    _seg(bp, 1)["filters"] = [{"field": "nowhere.name", "op": "is_set"}]
+    assert "BP-MOD-006" not in codes(bp)        # unresolved presence path with nothing hidden still passes
+    _set_hidden(bp, "owner", "lead", ["nowhere"])
+    assert "BP-MOD-006" in codes(bp)

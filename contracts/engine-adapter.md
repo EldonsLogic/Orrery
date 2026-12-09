@@ -54,7 +54,7 @@ A refused call returns `permission_denied`, changes nothing and emits exactly on
 ### 4.3 Version negotiation
 - `context.contractVersion` must match a value in `capabilities().contractVersions` on major and minor while the major is 0 (minor bumps may break, contracts README rule 1); patch may differ. Else `unsupported_contract_version` with `details.supported`.
 - `artifact.artifactSchema` must be in `artifactSchemaVersions`. Else `unsupported_contract_version`. An adapter lists artifact schema `0.2.0` exactly when it lists a 0.2 contract version (since 0.2.0, ADR-0072): it then owes the 9.4 active-key check. An adapter that speaks only 0.1 does not list `0.2.0`, so it refuses a derived reorder with `unsupported_contract_version` (ADP-C-072). The request's contract minor and the artifact's schema minor must match: a request stating contract `0.1.x` with an `artifactSchema` `0.2.0` artifact, or `0.2.x` with `0.1.0`, MUST be refused with `unsupported_contract_version`, no effect (ADP-C-072). A caller on 0.2 therefore sends 0.1.0 artifacts at contract 0.1.x.
-- `artifact.engineTarget.adapter` must equal `adapterId`; `versionSet` must be in `versionSets` and equal the site's version set. Else `unsupported_engine_target`.
+- `artifact.engineTarget.adapter` must equal `adapterId` (other than the engine adapter's legacy alias in section 16, item 12); `versionSet` must be in `versionSets` and equal the site's version set. Else `unsupported_engine_target`.
 - A step kind the adapter lists as `unsupported` (or does not list) makes `plan` reject; `apply` returns `unsupported_step_kind`.
 
 ## 5. Operations

@@ -11,6 +11,7 @@ Measured python-tests (about 28 min average, 35 max) and ran the four largest py
 ## Files touched
 - .github/workflows/tests.yml: pytest-xdist pinned; `-n auto` on blueprint, evals, operate and studio pytest steps
 - docs/legal/licence-register.md: pytest-xdist row (MIT, test only)
+- scripts/licence_policy.json: pytest-xdist 3.8.0 (MIT); .github/workflows/licences.yml: install line pins pytest-xdist==3.8.0 like tests.yml (review fix)
 
 ## Decisions
 - Brand tools suite (QA-007) stays serial: slower under xdist locally and needs bytecode-free runs. unittest steps stay serial. pip cache skipped: installs are not among the steps over 20 s.

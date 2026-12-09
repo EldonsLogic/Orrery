@@ -3,10 +3,10 @@ import test from 'node:test';
 import { createHmac } from 'node:crypto';
 import { PURPOSES, signConfirmation, signToken, verifyConfirmation, verifyToken } from './tokens.mjs';
 
-const K1 = 'a'.repeat(40);
-const K2 = 'b'.repeat(40);
-const U1 = 'u'.repeat(40);
-const A1 = 'c'.repeat(40);
+const K1 = 'a'.repeat(43);
+const K2 = 'b'.repeat(43);
+const U1 = 'u'.repeat(43);
+const A1 = 'c'.repeat(43);
 // Per-purpose key sets (WEB-056): pay uses K1 here, so the older single-set tests below read as the pay set.
 const ring = (pay) => ({ pay, accept: { active: 'a1', secrets: { a1: A1 } }, unsubscribe: { active: 'u1', secrets: { u1: U1 } } });
 const keys = ring({ active: 'k1', secrets: { k1: K1 } });
@@ -161,8 +161,18 @@ test('WEB-056: a leaked pay key cannot sign an unsubscribe (or accept) link, wha
   const f = { ref: 'inv_synth_0001', nonce: 'AAAAAAAAAAAA', rev: 'v7' };
   const payOnly = { pay: keys.pay, accept: { active: 'k1', secrets: { k1: K1 } }, unsubscribe: keys.unsubscribe };
   assert.throws(() => signConfirmation(payOnly, f)); // a pay secret loaded as an accept key is refused (shared secret)
-  const fake = `a1.${createHmac('sha256', K1).update(JSON.stringify(['seshna-accept-confirmation-v1', f.ref, f.nonce, f.rev])).digest('base64url')}`;
-  assert.equal(verifyConfirmation(keys, fake, f), false);
+  const proofWith = (secret, kid) => `${kid}.${createHmac('sha256', secret).update(JSON.stringify(['seshna-accept-confirmation-v1', f.ref, f.nonce, f.rev])).digest('base64url')}`;
+  for (const kid of ['a1', 'k1', 'u1']) {
+    assert.equal(verifyConfirmation(keys, proofWith(K1, kid), f), false, `pay secret under ${kid}`);
+    assert.equal(verifyConfirmation(keys, proofWith(U1, kid), f), false, `unsubscribe secret under ${kid}`);
+  }
+});
+
+test('WEB-056: accept proofs are made and checked with the accept set, and no other', () => {
+  const f = { ref: 'inv_synth_0001', nonce: 'AAAAAAAAAAAA', rev: 'v7' };
+  const want = `a1.${createHmac('sha256', A1).update(JSON.stringify(['seshna-accept-confirmation-v1', f.ref, f.nonce, f.rev])).digest('base64url')}`;
+  assert.equal(signConfirmation(keys, f), want); // the accept set's active kid and secret
+  assert.equal(verifyConfirmation(keys, want, f), true);
 });
 
 test('WEB-056: a missing purpose set or a secret shared between purposes fails closed', () => {
@@ -170,4 +180,20 @@ test('WEB-056: a missing purpose set or a secret shared between purposes fails c
   assert.throws(() => verifyToken({ active: 'k1', secrets: { k1: K1 } }, mk(), 'pay')); // the old single-set format is refused
   assert.throws(() => verifyToken({ ...keys, unsubscribe: { active: 'u1', secrets: { u1: U1, old: K1 } } }, mk(), 'pay'), /more than one purpose/);
   assert.throws(() => signToken({ ...keys, accept: { active: 'a1', secrets: { a1: A1, x: 'short' } } }, { purpose: 'pay', ref: 'inv_synth_0001', ttlSeconds: 60 }));
+});
+
+test('WEB-056: the active kid must be a string naming a key of its own set', () => {
+  for (const active of ['k9', 'toString']) assert.throws(() => verifyToken(ring({ active, secrets: { k1: K1 } }), 'x', 'pay'), /active key missing for pay/, active);
+  assert.throws(() => verifyToken(ring({ active: 1, secrets: { 1: K1 } }), 'x', 'pay'), /not configured for pay/); // no numeric coercion
+});
+
+test('WEB-056: one secret under two kids is refused, also inside one purpose', () => {
+  assert.throws(() => verifyToken(ring({ active: 'k2', secrets: { k1: K1, k2: K1 } }), 'x', 'pay'), /same token secret under two key ids in pay/);
+});
+
+test('WEB-056: a secret must be at least 43 characters (32 random bytes, base64url); a bad kid has its own error', () => {
+  assert.throws(() => verifyToken(ring({ active: 'k1', secrets: { k1: 'a'.repeat(42) } }), 'x', 'pay'), /secret too short in pay \(min 43 chars\)/);
+  assert.throws(() => verifyToken(ring({ active: 'k1', secrets: { k1: K1, old: 'b'.repeat(42) } }), 'x', 'pay'), /secret too short/); // not only the active one
+  assert.doesNotThrow(() => verifyToken(ring({ active: 'k1', secrets: { k1: K1 } }), 'x', 'pay'));
+  assert.throws(() => verifyToken(ring({ active: 'k1', secrets: { k1: K1, 'bad.kid': K2 } }), 'x', 'pay'), /bad key id in pay/);
 });

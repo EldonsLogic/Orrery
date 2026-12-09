@@ -16,6 +16,7 @@ export const PURPOSES = Object.freeze({
 const CLOCK_SKEW = 60;
 const REF = /^[A-Za-z0-9_-]{8,64}$/;
 const KID = /^[A-Za-z0-9_-]{1,16}$/;
+const MIN_SECRET = 43; // 32 random bytes as base64url, the value the key runbook generates
 const b64 = (buf) => Buffer.from(buf).toString('base64url');
 
 /**
@@ -23,19 +24,21 @@ const b64 = (buf) => Buffer.from(buf).toString('base64url');
  * Old kids stay verifiable during rotation. Pay and accept rotate with a 14-day overlap (their longest link life); the
  * unsubscribe set keeps every key that signed a live link (ten years). A key verifies only its own purpose, so a leaked pay key
  * cannot sign an unsubscribe or accept link. The accept set also makes the accept confirmation proofs.
- * A missing set, a short secret or one secret used for more than one purpose is a deployment error (throws; the handler answers 503).
+ * A missing set, a bad kid, a secret under MIN_SECRET characters or one secret under two kids (same purpose or not) is a deployment
+ * error (throws; the handler answers 503). Error texts name the purpose only, never a secret.
  */
 function assertKeys(keys) {
   if (!keys || typeof keys !== 'object') throw new Error('token keys not configured');
   const owner = new Map();
   for (const purpose of Object.keys(PURPOSES)) {
     const set = Object.hasOwn(keys, purpose) ? keys[purpose] : undefined;
-    if (!set || typeof set !== 'object' || !set.secrets || typeof set.secrets !== 'object' || !KID.test(set.active ?? '')) throw new Error(`token keys not configured for ${purpose}`);
+    if (!set || typeof set !== 'object' || !set.secrets || typeof set.secrets !== 'object' || typeof set.active !== 'string' || !KID.test(set.active)) throw new Error(`token keys not configured for ${purpose}`);
     if (!Object.hasOwn(set.secrets, set.active)) throw new Error(`active key missing for ${purpose}`);
     for (const kid of Object.keys(set.secrets)) {
       const s = set.secrets[kid];
-      if (!KID.test(kid) || typeof s !== 'string' || s.length < 32) throw new Error('token secret too short (min 32 chars)');
-      if (owner.has(s) && owner.get(s) !== purpose) throw new Error('a token secret is used for more than one purpose');
+      if (!KID.test(kid)) throw new Error(`bad key id in ${purpose} (1 to 16 characters A-Z a-z 0-9 _ -)`);
+      if (typeof s !== 'string' || s.length < MIN_SECRET) throw new Error(`token secret too short in ${purpose} (min ${MIN_SECRET} chars)`);
+      if (owner.has(s)) throw new Error(owner.get(s) === purpose ? `the same token secret under two key ids in ${purpose}` : 'a token secret is used for more than one purpose');
       owner.set(s, purpose);
     }
   }
@@ -68,7 +71,7 @@ export function verifyToken(keys, token, expectedPurpose, now = () => Date.now()
     const [, kid, purpose, payload, sig] = parts;
     const set = setFor(keys, expectedPurpose); // only the expected purpose's keys are tried: a pay key never verifies an unsubscribe link
     const secret = Object.hasOwn(set.secrets, kid) ? set.secrets[kid] : undefined;
-    if (typeof secret !== 'string' || secret.length < 32) return bad;
+    if (typeof secret !== 'string' || secret.length < MIN_SECRET) return bad;
     const want = mac(secret, `v1.${kid}.${purpose}.${payload}`);
     // Compare the text form: base64url decoding is lenient (spare final bits), so comparing decoded bytes would let
     // several different strings verify for one token. One token, one string (never key anything on it anyway, see README).
@@ -135,7 +138,7 @@ export function verifyConfirmation(keys, proof, fields) {
     const sig = proof.slice(dot + 1);
     const set = setFor(keys, 'accept');
     const secret = dot > 0 && KID.test(kid) && Object.hasOwn(set.secrets, kid) ? set.secrets[kid] : undefined;
-    if (typeof secret !== 'string' || secret.length < 32) return false;
+    if (typeof secret !== 'string' || secret.length < MIN_SECRET) return false;
     const got = Buffer.from(sig, 'utf8');
     const want = Buffer.from(b64(mac(secret, input)), 'utf8');
     return got.length === want.length && timingSafeEqual(got, want);

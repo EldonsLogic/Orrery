@@ -1,0 +1,113 @@
+import copy
+import json
+import sys
+from pathlib import Path
+
+import pytest
+
+CP = Path(__file__).resolve().parents[2]  # services/control-plane
+sys.path.insert(0, str(CP))
+sys.path.insert(0, str(CP.parent / "blueprint"))
+
+from auditstore import FakeAuditStore  # noqa: E402
+from blueprintmigration import InMemoryDocumentStore, InMemoryGrantRecords, MigrationGrantService  # noqa: E402
+from identity import (AuditLog, IdentityService, InMemoryRepository, Membership, Person,  # noqa: E402
+                      Realm, RealmConfig, RoleInfo, StaffIdentity, SupportGrantService, TenantState,
+                      TestOnlyHmacSha256Signer, Channel)
+from migrate import Registry  # noqa: E402
+
+T0 = 1_900_000_000
+TENANT = "t_acme"
+OTHER = "t_other"
+OWNER = RoleInfo("owner", is_admin=True, functions=frozenset({"owner"}))
+FIXTURE = CP.parent / "blueprint" / "fixtures" / "trading-distribution.blueprint.json"
+
+
+class Clock:
+    def __init__(self):
+        self.t = T0
+
+    def __call__(self):
+        return self.t
+
+    def advance(self, s):
+        self.t += s
+
+
+class Resolver:
+    def roles_for(self, tenant_id, person_id):
+        return (OWNER,) if person_id == "p-owner" else ()
+
+    def permissions_for(self, tenant_id, person_id):
+        return frozenset()
+
+
+class StaffRoles:
+    def __init__(self):
+        self.roles = {"s-1": frozenset({"blueprint_migrator"}), "s-2": frozenset({"blueprint_migrator"})}
+
+    def staff_roles_for(self, staff_id):
+        value = self.roles.get(staff_id, frozenset())
+        if isinstance(value, Exception):
+            raise value
+        return value
+
+
+def registry():
+    reg = Registry(latest="0.1.0")
+
+    @reg.register("0.1.0", "0.2.0")
+    def step(d):
+        d["x_marker"] = "a"
+        return d
+    return reg
+
+
+class World:
+    def __init__(self):
+        self.clock = Clock()
+        self.repo = InMemoryRepository()
+        self.staff_roles = StaffRoles()
+        self.idn = IdentityService(
+            repo=self.repo, roles=Resolver(), audit=AuditLog(), clock=self.clock, staff_roles=self.staff_roles,
+            customer=RealmConfig(Realm.CUSTOMER, "https://id.example.test", "platform-app",
+                                 TestOnlyHmacSha256Signer(b"c" * 32, "cust-1")),
+            staff=RealmConfig(Realm.STAFF, "https://staff-id.example.test", "platform-staff",
+                              TestOnlyHmacSha256Signer(b"s" * 32, "staff-1")))
+        self.support = SupportGrantService(self.idn)
+        for t in (TENANT, OTHER):
+            self.repo.put_tenant(TenantState(t))
+            self.repo.put_membership(Membership("p-owner", t))
+        self.repo.put_person(Person("p-owner", "p-owner", frozenset({Channel("email", "owner@example.test")}),
+                                    mfa_enrolled=True))
+        for sid in ("s-1", "s-2"):
+            self.repo.put_staff(StaffIdentity(sid, sid, mfa_enrolled=True,
+                                              verified_channels=frozenset({Channel("email", f"{sid}@example.test")})))
+        self.audit = FakeAuditStore()
+        self.records = InMemoryGrantRecords()
+        self.documents = InMemoryDocumentStore()
+        self.svc = MigrationGrantService(identity=self.idn, support=self.support, audit=self.audit,
+                                         records=self.records)
+
+    def staff(self, sid="s-1", mfa=True):
+        token = self.idn.issue_staff_token(sid, mfa_satisfied=mfa, auth_time=self.clock())
+        return self.idn.verify_staff_human_token(token.access_token)
+
+    def owner(self, tenant=TENANT):
+        token = self.idn.issue_customer_token("p-owner", tenant, mfa_satisfied=True, auth_time=self.clock())
+        return self.idn.verify_customer_token(token.access_token, tenant)
+
+    def support_grant(self, staff, tenant=TENANT, scope=frozenset({"blueprint.migrate"})):
+        gid = self.support.request(staff, tenant, "schema migration", scope, 3600)
+        self.support.approve(self.owner(tenant), gid)
+        return gid
+
+    def frozen(self, state="owner_approved"):
+        d = json.loads(FIXTURE.read_text(encoding="utf-8"))
+        d["meta"]["buildState"] = state
+        return copy.deepcopy(d)
+
+
+@pytest.fixture
+def w():
+    return World()

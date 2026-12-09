@@ -229,7 +229,8 @@ def test_the_cli_has_no_flag_for_it(tmp_path, capsys):
 
 # Names of the grant type may appear only in the migrate package, tests and the control plane (which does not exist yet:
 # add `services/control-plane/` to this list in the PR that creates it).
-_ALLOWED = ("services/blueprint/migrate/", "services/blueprint/tests/")
+# the control plane's issuer and verifier (BPL-047) is the one module outside the migrate package that builds a grant
+_ALLOWED = ("services/blueprint/migrate/", "services/blueprint/tests/", "services/control-plane/blueprintmigration/service.py")
 _SKIP_DIRS = {".git", "node_modules", ".next", "__pycache__", ".venv", "venv", ".claude", "dist", "build"}
 
 

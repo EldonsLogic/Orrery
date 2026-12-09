@@ -535,6 +535,18 @@ class IdentityService:
             todo.extend(self.repo.staff_linking_to(cur))
         return frozenset(seen), frozenset(channels), frozenset(persons)
 
+    def _group_with_persons(self, start) -> tuple:
+        """`_human_group` plus the verified channels of the linked customer persons
+        (PR #629 review item 1). A linked person with no record fails closed."""
+        ids, channels, persons = self._human_group(start)
+        channels = set(channels)
+        for pid in persons:
+            person = self.repo.get_person(pid) if isinstance(pid, str) and pid else None
+            if person is None:
+                raise IdentityError("IDN-071", "link_lookup_failed")
+            channels.update(c.normalised() for c in person.verified_channels)
+        return ids, frozenset(channels), persons
+
     def same_human_as_any(self, staff_id, others) -> bool:
         """PLT-047: what the review-queue decision and the feature-flag approval ask at
         decision time. True when the staff account `staff_id` may be the same human as
@@ -543,19 +555,21 @@ class IdentityService:
         the same customer person; or a customer person the group lists or who holds one
         of the group's verified channels. An id with neither a staff nor a person record
         (an agent id, an external ref) has nothing to compare and is not a match here;
-        callers compare ids themselves. A bad input, a missing or dangling record, or any
+        callers compare ids themselves. The verified channels of every customer person a
+        group links count as the group's own; a linked person that cannot be read fails
+        closed. A bad input, a missing or dangling record, or any
         store error raises IDN-071 (`link_lookup_failed`): the caller refuses."""
         try:
             if (not isinstance(staff_id, str) or not staff_id
                     or not isinstance(others, (tuple, list, frozenset, set))
                     or not all(isinstance(o, str) and o for o in others)):
                 raise IdentityError("IDN-071", "link_lookup_failed")
-            ids, channels, persons = self._human_group(staff_id)
+            ids, channels, persons = self._group_with_persons(staff_id)
             for other in others:
                 if other in ids or other in persons:
                     return True
                 if self.repo.get_staff(other) is not None:
-                    o_ids, o_ch, o_persons = self._human_group(other)
+                    o_ids, o_ch, o_persons = self._group_with_persons(other)
                     if ids & o_ids or channels & o_ch or persons & o_persons:
                         return True
                     continue

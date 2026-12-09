@@ -23,6 +23,8 @@ How it stays honest.
   requests and sign-offs need it non-empty; `linked_staff` is a required host input. At claim, decide and clear_hold
   the queue also asks identity (`same_human_as_any`, PLT-047) whether the reviewer may be the same human as the author
   or anyone involved (link group either way or through a chain, shared verified channel); a lookup error refuses.
+  Accepted residual (PR #629 review item 2): an involved id with neither a staff nor a person record (an agent id,
+  an external ref) has nothing to compare in identity; only the id itself is compared.
 - Service tokens (kind `service`, Q-490) are served only on `hold_item` (role `hold_issuer`) and the evidence routes
   (role `evidence_reader`), never with a step-up; every other route refuses them (PLT-047).
 - A decision binds the item's content digest. The host passes the content it loaded from its own store, never the
@@ -340,7 +342,7 @@ class ReviewQueue:
                 raise ReviewError("RQ-003", "realm")
             if claims.kind is PrincipalKind.HUMAN:
                 if claims.mfa_satisfied is not True:
-                    raise ReviewError("RQ-003", "realm")
+                    raise ReviewError("RQ-003", "mfa")
             elif not (claims.kind is PrincipalKind.SERVICE and service_role is not None and not step_up):
                 raise ReviewError("RQ-003", "kind")
             staff = self._idn.repo.get_staff(claims.subject)

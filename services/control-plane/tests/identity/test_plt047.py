@@ -56,6 +56,7 @@ def test_customer_person_party(w):
 
 def test_party_staff_row_linked_to_reviewer_person(w):
     # the party's own group lists a person the reviewer's group lists too
+    w.repo.put_person(Person("p-9", "p-9"))  # a linked person must exist (review item 1)
     row(w, "s-a", linked_person_ids=frozenset({"p-9"}))
     row(w, "s-b", linked_person_ids=frozenset({"p-9"}))
     assert w.idn.same_human_as_any("s-a", ("s-b",)) is True
@@ -89,3 +90,26 @@ def test_store_error_fails_closed(w):
     with pytest.raises(IdentityError) as e:
         w.idn.same_human_as_any("s-a", ("s-b",))
     assert (e.value.code, e.value.reason) == ("IDN-071", "link_lookup_failed")
+
+
+# -- review of #629 (Eldon line-by-line, item 1) --------------------------------
+def test_linked_person_channel_joins_the_group_approver_side(w):
+    # the approver's linked customer person holds the channel a staff party holds
+    w.repo.put_person(Person("p-1", "p-1", frozenset({email("Shared@example.test")})))
+    row(w, "s-a", linked_person_ids=frozenset({"p-1"}))
+    row(w, "s-b", verified_channels=frozenset({email("shared@example.test")}))
+    assert w.idn.same_human_as_any("s-a", ("s-b",)) is True
+
+
+def test_linked_person_channel_joins_the_group_party_side(w):
+    w.repo.put_person(Person("p-1", "p-1", frozenset({email("shared@example.test")})))
+    row(w, "s-a", verified_channels=frozenset({email("shared@example.test")}))
+    row(w, "s-b", linked_person_ids=frozenset({"p-1"}))
+    assert w.idn.same_human_as_any("s-a", ("s-b",)) is True
+
+
+def test_linked_person_without_a_record_fails_closed(w):
+    row(w, "s-a", linked_person_ids=frozenset({"p-gone"}))
+    row(w, "s-b")
+    assert code(lambda: w.idn.same_human_as_any("s-a", ("s-b",))) == "IDN-071"
+    assert code(lambda: w.idn.same_human_as_any("s-b", ("s-a",))) == "IDN-071"

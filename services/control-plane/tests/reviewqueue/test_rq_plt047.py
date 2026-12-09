@@ -157,3 +157,39 @@ def test_human_row_with_service_kind_claims_mismatch_is_refused(w):
                                       session_version=w.repo.get_staff("svc-bpl").session_version))
     iid = w.submit()
     assert code(lambda: w.q.gate_evidence(svc, tenant_id="t-a", item_id=iid, current_content=BP)) == "RQ-003"
+
+
+# ----- review of #629 (Eldon line-by-line, items 8 and 11) -----------------------------------------------------------
+def _fake_claims(w, monkeypatch, **changes):
+    import dataclasses
+    import types
+
+    import reviewqueue.queue as q
+    monkeypatch.setattr(q, "check_live", lambda *a: None)
+    real = w.claims("s-rev1")
+    fake = types.SimpleNamespace(**{f.name: getattr(real, f.name) for f in dataclasses.fields(real)})
+    for k, v in changes.items():
+        setattr(fake, k, v)
+    return fake
+
+
+def test_non_bool_identity_answer_refuses(w):
+    iid = w.submit()
+    w.idn.same_human_as_any = lambda *a: "no"
+    assert code(lambda: w.claim(iid)) == "RQ-007"
+
+
+def test_agent_kind_claims_are_refused(w, monkeypatch):
+    fake = _fake_claims(w, monkeypatch, kind=PrincipalKind.AGENT)
+    iid = w.submit()
+    assert code(lambda: w.q.gate_evidence(fake, tenant_id="t-a", item_id=iid, current_content=BP)) == "RQ-003"
+    assert code(lambda: w.q.hold_item(fake, tenant_id="t-a", item_id=iid, reason="scan")) == "RQ-003"
+    assert code(lambda: w.q.get(fake, tenant_id="t-a", item_id=iid)) == "RQ-003"
+
+
+def test_human_token_without_mfa_is_recorded_as_mfa(w, monkeypatch):
+    fake = _fake_claims(w, monkeypatch, mfa_satisfied=False)
+    iid = w.submit()
+    assert code(lambda: w.q.get(fake, tenant_id="t-a", item_id=iid)) == "RQ-003"
+    last = [e for e in w.audit.events() if e.action == "review.get"][-1]
+    assert "why=mfa" in last.detail

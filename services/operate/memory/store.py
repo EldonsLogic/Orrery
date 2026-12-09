@@ -12,9 +12,11 @@ class MemoryStore(Protocol):
     def put(self, entry: MemoryEntry) -> None: ...
     def get(self, scope: Scope, entry_id: str): ...
     def list(self, scope: Scope) -> list: ...
+    def list_tenant(self, tenant_id: str) -> list: ...
+    def count_rows(self, tenant_id: str) -> int: ...
     def count_tenant(self, tenant_id: str, now: float, status: str) -> int: ...
     def expired_ids(self, tenant_id: str, now: float) -> set: ...
-    def delete_expired(self, tenant_id: str, now: float, only_ids) -> int: ...
+    def delete_expired(self, tenant_id: str, cutoff: float, only_ids) -> int: ...
     def replace(self, entry: MemoryEntry) -> None: ...
     def delete(self, scope: Scope, entry_id: str) -> bool: ...
     def delete_scope(self, scope: Scope) -> int: ...
@@ -42,6 +44,15 @@ class InMemoryStore:
             rows = list(self._rows.get((scope.tenant_id, scope.user_id), {}).values())
         return [e for e in rows if (e.tenant_id, e.user_id) == (scope.tenant_id, scope.user_id)]
 
+    def list_tenant(self, tenant_id):
+        with self._lock:
+            return [e for (t, _), v in self._rows.items() if t == tenant_id for e in v.values() if e.tenant_id == t]
+
+    def count_rows(self, tenant_id):
+        """All rows of one tenant, expired ones included (the base for the purge cap)."""
+        with self._lock:
+            return sum(len(v) for (t, _), v in self._rows.items() if t == tenant_id)
+
     def count_tenant(self, tenant_id, now, status):
         """Live (unexpired) rows of one status only: expired data and the other status never count."""
         with self._lock:
@@ -53,13 +64,14 @@ class InMemoryStore:
             return {k for (t, _), v in self._rows.items() if t == tenant_id
                     for k, e in v.items() if e.expires_at <= now}
 
-    def delete_expired(self, tenant_id, now, only_ids):
-        """Hard-delete rows of one tenant that are expired at `now` and named in `only_ids`."""
+    def delete_expired(self, tenant_id, cutoff, only_ids):
+        """Hard-delete rows of one tenant that are expired at `cutoff` (the earlier of the service and store clock
+        readings, so the store's own clock must call the row expired too) and named in `only_ids`. Returns the count."""
         n = 0
         with self._lock:
             for (t, _), v in self._rows.items():
                 if t == tenant_id:
-                    for k in [k for k, e in v.items() if e.expires_at <= now and k in only_ids]:
+                    for k in [k for k, e in v.items() if e.expires_at <= cutoff and k in only_ids]:
                         del v[k]
                         n += 1
         return n

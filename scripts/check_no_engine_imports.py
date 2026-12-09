@@ -168,6 +168,12 @@ EXEMPT = {
           "real = unittest.defaultTestLoader.loadTestsFromTestCase(getattr(importlib.import_module(module), cls))")],
         "imports the engine app's own change_engine.tests live classes named in run_real_bench_ci.VALUATION_LAYERS "
         "to compare test counts"),
+    # Main's QA-021 eval test loads the repo's own scripts/check_eval_floors.py by a repo-constant path (two sites); it
+    # is not an engine-bench file and cannot take a marker without editing a file this PR does not own, so it is pinned.
+    "evals/tests/test_qa021.py": (
+        [("dynamic", None, "importlib.util.spec_from_file_location",
+          "spec = importlib.util.spec_from_file_location(\"check_eval_floors\", tc.aw.REPO + \"/scripts/check_eval_floors.py\")")] * 2,
+        "spec_from_file_location on the repo's own scripts/check_eval_floors.py, a repo-constant path, two sites"),
     "infra/dev/docker/tests/test_inf_015_redis_hardening.py": (
         [("dynamic", None, "importlib.util.spec_from_file_location",
           "spec = importlib.util.spec_from_file_location(\"run_isolation_suite\", "

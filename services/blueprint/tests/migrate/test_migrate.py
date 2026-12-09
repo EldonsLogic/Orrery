@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from migrate import CURRENT_SCHEMA_VERSION, Registry, migrate
+from migrate import CURRENT_SCHEMA_VERSION, OperatorGrant, Registry, migrate
 from migrate.__main__ import main
 
 BP = Path(__file__).resolve().parents[2]
@@ -140,8 +140,9 @@ def test_non_draft_refused_unless_flag():
     d["meta"]["buildState"] = "owner_approved"
     reg = fake_registry()
     assert codes(migrate(d, "0.2.0", registry=reg, validate_result=False)) == ["MIG-STATE-001"]
-    r = migrate(d, "0.2.0", registry=reg, validate_result=False, allow_non_draft=True)
-    assert r.ok and r.blueprint["meta"]["buildState"] == "owner_approved"
+    r = migrate(d, "0.2.0", registry=reg, validate_result=False, allow_non_draft=OperatorGrant("op_1", True, "aud_1", d["meta"]["id"], d["meta"]["revision"], "0.2.0"),
+                grant_verifier=lambda g: True)
+    assert r.ok and r.blueprint["meta"]["buildState"] == "draft" and r.requires_reapproval
     assert migrate(d).ok  # current already: nothing to migrate, no refusal
 
 

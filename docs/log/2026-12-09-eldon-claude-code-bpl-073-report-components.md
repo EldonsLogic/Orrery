@@ -30,3 +30,9 @@ Unknown.
 - Acceptance met. The grep criterion is read as code (`services/`, `evals/`, `contracts/`): the name still appears in the BPL-073 row text and in this log, which are append-only records.
 - A real component for `platform.roles` and `platform.approvals` (DSC-020) to retire the last synthetic stub.
 - Certification of the six components needs a named review; Tier 3 line-by-line for `reports.vat_summary`.
+
+## Round 3 (line-by-line review on PR #631)
+- Items 3, 4, 10: the six manifest descriptions now say only what the file does (declares the report artifact; the definition comes from the Blueprint; computes no figure). The VAT summary no longer states that a tax component computes its figures; it says no calculation authority is named yet (ADR-0031). Pinned in `test_report_library.py`.
+- Item 9: `scripts/check_component_reviewers.py` also scans `services/blueprint/library/**/*.json` (present-only; three new tests in `scripts/tests/test_check_component_reviewers.py`).
+- Item 12: merged `origin/main` into the branch; CI reruns on the merge.
+- Item 14: the "code only" grep reading recorded as Q-847 in `docs/open-questions.md`.

@@ -7,7 +7,7 @@
     "ar": "نظرة عامة على المبيعات",
     "en": "Sales overview"
   },
-  "description": "Sales overview dashboard for the trading and distribution template: revenue, order count, revenue by customer and by branch. Declarative only: it ships the report definition, computes no figure itself and reads metric values from the semantic layer.",
+  "description": "Sales overview dashboard of the trading and distribution template. Declares the report artifact `sales_overview`; the definition (metrics, filters, roles) comes from the Blueprint. Computes no figure.",
   "provides": [
     {
       "capability": "reports.sales_overview.view",

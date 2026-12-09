@@ -167,3 +167,31 @@ def test_registry_fixture_with_nan_fails_closed(tmp_path, capsys):
     _tree_with_fixture(tmp_path, fixture)
     assert c.run(tmp_path) == 1
     assert "core.x.json: cannot read manifest (ValueError)" in capsys.readouterr().out
+
+
+# PR #631 review item 9 (BPL-073): the report library under services/blueprint/library/ is scanned too.
+def test_library_manifest_owner_as_reviewer_fails(tmp_path, capsys):
+    _tree_with_fixture(tmp_path, manifest("tested", []))
+    lib = tmp_path / c.LIBRARY_DIR / "reports"
+    lib.mkdir(parents=True)
+    (lib / "reports.x.json").write_text(json.dumps(manifest(reviewed_by=["Example-Owner"], owner="example-owner")))
+    assert c.run(tmp_path) == 1
+    lines = capsys.readouterr().out.strip().splitlines()
+    problems = [ln for ln in lines if ln.startswith(c.LIBRARY_DIR + "/reports/reports.x.json: ")]
+    assert len(problems) == 1 and "owner.github" in problems[0]
+
+
+def test_library_manifest_unreadable_fails_closed(tmp_path, capsys):
+    _tree_with_fixture(tmp_path, manifest("tested", []))
+    lib = tmp_path / c.LIBRARY_DIR / "reports"
+    lib.mkdir(parents=True)
+    (lib / "reports.x.json").write_text("{not json")
+    assert c.run(tmp_path) == 1
+    assert "reports.x.json: cannot read manifest" in capsys.readouterr().out
+
+
+def test_real_repo_scans_the_report_library(capsys):
+    root = Path(__file__).resolve().parent.parent.parent
+    assert len(sorted((root / c.LIBRARY_DIR).glob("**/*.json"))) >= 6
+    assert c.run(root) == 0
+    assert " 0 library manifest(s)" not in capsys.readouterr().out

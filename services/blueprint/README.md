@@ -79,7 +79,7 @@ From this folder: `python3 -m registry list|show|check DIR [--strict]` (`show` a
 
 ### Report library (BPL-073)
 
-`library/reports/` holds one manifest per report of the trading and distribution template (`reports.<report id>`, six in all). Each provides one `report` artifact, requires the entity capability it reads, and computes no figure; `reports.vat_summary` is flagged `touchesLedgerOrTax` because it displays VAT. The trading and distribution template binds all six in `components`. They ship at level `tested`; certification needs a named review. Checked by `tests/registry/test_report_library.py`, and used by the QA-009 rehearsal in place of a synthetic report stub.
+`library/reports/` holds one manifest per report of the trading and distribution template (`reports.<report id>`, six in all). Each declares one `report` artifact (the definition comes from the Blueprint), requires the entity capability it reads, and computes no figure; `reports.vat_summary` is flagged `touchesLedgerOrTax` because it displays VAT. The trading and distribution template binds all six in `components`. They ship at level `tested`; certification needs a named review. Checked by `tests/registry/test_report_library.py`, and used by the QA-009 rehearsal in place of a synthetic report stub.
 
 ### Admission rules and codes
 

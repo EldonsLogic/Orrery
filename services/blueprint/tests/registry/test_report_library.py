@@ -60,6 +60,9 @@ def test_names_match_the_template_and_requirements_match_what_the_report_reads(r
     assert m["name"] == r["labels"]
     assert {q["capability"] for q in m["requires"]} == READS[rid]
     assert m["kind"] == "configurable" and m["parameters"] == []
+    # PR #631 review items 3 and 4: the description says only what the file does
+    assert f"Declares the report artifact `{rid}`" in m["description"] and "Computes no figure." in m["description"]
+    assert "semantic layer" not in m["description"] and "ships the report definition" not in m["description"]
     assert m["i18n"]["locales"] == ["ar", "en"]
     assert m["dataHandling"]["sendsDataToModels"] is False
     assert any(t["path"] == "services/blueprint/tests/registry/test_report_library.py" and t["blocking"] for t in m["tests"])

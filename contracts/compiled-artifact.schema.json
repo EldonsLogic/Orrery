@@ -1,14 +1,14 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:platform:contract:compiled-artifact:0.3.0",
-  "version": "0.3.0",
+  "$id": "urn:platform:contract:compiled-artifact:0.4.0",
+  "version": "0.4.0",
   "title": "Compiled artifact",
   "description": "What the Blueprint compiler produces and the engine adapter's plan, preview, apply and rollback consume. One artifact moves one tenant from one Blueprint revision (base) to another (target). Steps are engine-neutral; the adapter maps them to engine objects. Rules that JSON Schema cannot express are listed in x-validator-rules and in contracts/engine-adapter.md section 9. Tenant identity is never carried here: it comes from the platform context of the adapter call.",
   "type": "object",
   "required": ["artifactSchema", "artifactId", "kind", "compiler", "blueprint", "engineTarget", "components", "steps", "postConditions", "risk", "inverse", "integrity"],
   "additionalProperties": false,
   "properties": {
-    "artifactSchema": { "enum": ["0.1.0", "0.2.0", "0.3.0"], "description": "Version of this schema the artifact follows. 0.3.0 (ADR-0106, Q-297): every component carries certificationLevel and manifestDigest, and derived reorders are allowed; the compiler emits 0.3.0 for every production artifact and for a sandbox artifact when the target adapter lists 0.3.0. 0.1.0 and 0.2.0 are pre-binding: they carry no levels (0.2.0 only when a step is a derived reorder, ADR-0072; 0.1.0 otherwise). An adapter that supports only 0.1.0 refuses a derived reorder with unsupported_contract_version instead of misreading it." },
+    "artifactSchema": { "enum": ["0.1.0", "0.2.0", "0.3.0", "0.4.0"], "description": "Version of this schema the artifact follows. 0.4.0 (ADR-0115, Proposed; Q-54): 0.3.0 plus backward-only step references: every element a step names is created by an earlier step or already exists, entity.add carries no workflow and no relations (each relation is a phase 5 relation.add, the workflow a phase 10 entity.set_property /workflow), and the phases are $defs.phasesV2; the compiler emits it only when the target adapter lists 0.4.0. 0.3.0 (ADR-0106, Q-297): every component carries certificationLevel and manifestDigest, and derived reorders are allowed; the compiler emits 0.3.0 for every production artifact and for a sandbox artifact when the target adapter lists 0.3.0. 0.1.0 and 0.2.0 are pre-binding: they carry no levels (0.2.0 only when a step is a derived reorder, ADR-0072; 0.1.0 otherwise). An adapter that supports only 0.1.0 refuses a derived reorder with unsupported_contract_version instead of misreading it." },
     "artifactId": { "type": "string", "pattern": "^art_[a-f0-9]{32}$", "description": "'art_' plus the first 32 hex characters of integrity.contentHash. Deterministic: the same content always has the same id." },
     "kind": { "enum": ["forward", "inverse"], "description": "forward: compiled from diff(base, target). inverse: compiled from invert(diff); stored inside its forward artifact." },
     "compiler": {
@@ -51,7 +51,7 @@
     },
     "steps": {
       "type": "array", "maxItems": 500,
-      "description": "Ordered neutral steps. seq is 1..n without gaps; ordered by phase, then by pointer (Unicode code point order), with entity.add in Link-target order and entity.quarantine dependants first (ADR-0075). See engine-adapter.md section 9.",
+      "description": "Ordered neutral steps. seq is 1..n without gaps; ordered by phase, then by pointer (Unicode code point order), with entity.add in Link-target order and entity.quarantine dependants first (ADR-0075); in 0.4.0 also location.upsert parent first (ADR-0115). See engine-adapter.md section 9.",
       "items": { "$ref": "#/$defs/step" }
     },
     "skippedOps": {
@@ -98,10 +98,12 @@
     { "if": { "properties": { "kind": { "const": "inverse" } } }, "then": { "properties": { "inverse": { "type": "null" }, "blueprint": { "properties": { "base": { "$ref": "#/$defs/revisionRef" } } } } } },
     { "if": { "properties": { "kind": { "const": "forward" }, "blueprint": { "properties": { "base": { "type": "object" } } } } }, "then": { "properties": { "inverse": { "type": "object", "properties": { "kind": { "const": "inverse" } } } } } },
     { "if": { "properties": { "blueprint": { "properties": { "base": { "type": "null" } } } } }, "then": { "properties": { "inverse": { "type": "null" }, "kind": { "const": "forward" } } } },
-    { "if": { "required": ["steps"], "properties": { "steps": { "contains": { "required": ["derivedFrom"] } } } }, "then": { "properties": { "artifactSchema": { "enum": ["0.2.0", "0.3.0"] } } } },
+    { "if": { "required": ["steps"], "properties": { "steps": { "contains": { "required": ["derivedFrom"] } } } }, "then": { "properties": { "artifactSchema": { "enum": ["0.2.0", "0.3.0", "0.4.0"] } } } },
     { "if": { "required": ["artifactSchema"], "properties": { "artifactSchema": { "const": "0.1.0" } } }, "then": { "properties": { "inverse": { "if": { "type": "object" }, "then": { "properties": { "artifactSchema": { "const": "0.1.0" } } } } } } },
     { "if": { "required": ["artifactSchema"], "properties": { "artifactSchema": { "const": "0.2.0" } } }, "then": { "properties": { "inverse": { "if": { "type": "object" }, "then": { "properties": { "artifactSchema": { "const": "0.2.0" } } } } } } },
     { "if": { "required": ["artifactSchema"], "properties": { "artifactSchema": { "const": "0.3.0" } } }, "then": { "properties": { "inverse": { "if": { "type": "object" }, "then": { "properties": { "artifactSchema": { "const": "0.3.0" } } } }, "components": { "items": { "required": ["certificationLevel", "manifestDigest"] } } } } },
+    { "if": { "required": ["artifactSchema"], "properties": { "artifactSchema": { "const": "0.4.0" } } }, "then": { "properties": { "inverse": { "if": { "type": "object" }, "then": { "properties": { "artifactSchema": { "const": "0.4.0" } } } }, "components": { "items": { "required": ["certificationLevel", "manifestDigest"] } }, "steps": { "items": { "$ref": "#/$defs/phasesV2" } } } } },
+    { "if": { "required": ["artifactSchema"], "properties": { "artifactSchema": { "enum": ["0.1.0", "0.2.0", "0.3.0"] } } }, "then": { "properties": { "steps": { "items": { "$ref": "#/$defs/phasesV1" } } } } },
     { "if": { "required": ["artifactSchema"], "properties": { "artifactSchema": { "enum": ["0.1.0", "0.2.0"] } } }, "then": { "properties": { "components": { "items": { "not": { "anyOf": [{ "required": ["certificationLevel"] }, { "required": ["manifestDigest"] }] } } } } } }
   ],
   "$defs": {
@@ -163,7 +165,7 @@
       "additionalProperties": false,
       "properties": {
         "seq": { "type": "integer", "minimum": 1, "maximum": 500 },
-        "phase": { "type": "integer", "minimum": 1, "maximum": 18 },
+        "phase": { "type": "integer", "minimum": 1, "maximum": 19, "description": "Fixed by the kind: $defs.phasesV1 for artifact schemas 0.1.0 to 0.3.0, $defs.phasesV2 for 0.4.0." },
         "kind": { "$ref": "#/$defs/stepKind" },
         "subject": { "$ref": "#/$defs/subject" },
         "pointer": { "$ref": "#/$defs/pointer", "description": "Pointer of the subject in the Blueprint." },
@@ -178,7 +180,12 @@
         { "if": { "required": ["derivedFrom"] }, "then": { "properties": { "kind": { "enum": ["field.reorder", "option.reorder"] }, "sourceOps": { "maxItems": 0 } } }, "else": { "properties": { "sourceOps": { "minItems": 1 } } } },
         { "if": { "properties": { "kind": { "enum": ["entity.add", "field.add", "option.add", "relation.add", "binding.add", "location.upsert", "component.enable", "role.upsert", "workflow.upsert", "approval.upsert", "report.upsert", "entity.quarantine", "field.quarantine", "option.quarantine", "relation.quarantine", "binding.disable", "location.disable", "component.disable", "role.disable", "workflow.disable", "approval.disable", "report.disable"] } } }, "then": { "properties": { "params": { "required": ["definition"], "maxProperties": 1 } } } },
         { "if": { "properties": { "kind": { "enum": ["settings.set", "entity.set_property", "field.set_property", "relation.set_property", "binding.set_property", "component.configure"] } } }, "then": { "properties": { "params": { "required": ["property"], "anyOf": [{ "required": ["before"] }, { "required": ["after"] }], "not": { "anyOf": [{ "required": ["definition"] }, { "required": ["order"] }] } } } } },
-        { "if": { "properties": { "kind": { "enum": ["field.reorder", "option.reorder"] } } }, "then": { "properties": { "params": { "required": ["order", "previousOrder"], "maxProperties": 2 } } } },
+        { "if": { "properties": { "kind": { "enum": ["field.reorder", "option.reorder"] } } }, "then": { "properties": { "params": { "required": ["order", "previousOrder"], "maxProperties": 2 } } } }
+      ]
+    },
+    "phasesV1": {
+      "description": "Phase of each step kind in artifact schemas 0.1.0 to 0.3.0 (engine-adapter.md 9.4).",
+      "allOf": [
         { "if": { "properties": { "kind": { "const": "settings.set" } } }, "then": { "properties": { "phase": { "const": 1 } } } },
         { "if": { "properties": { "kind": { "enum": ["component.enable", "component.configure"] } } }, "then": { "properties": { "phase": { "const": 2 } } } },
         { "if": { "properties": { "kind": { "const": "location.upsert" } } }, "then": { "properties": { "phase": { "const": 3 } } } },
@@ -197,6 +204,30 @@
         { "if": { "properties": { "kind": { "const": "entity.quarantine" } } }, "then": { "properties": { "phase": { "const": 16 }, "ddlImpact": { "const": "none" } } } },
         { "if": { "properties": { "kind": { "const": "location.disable" } } }, "then": { "properties": { "phase": { "const": 17 } } } },
         { "if": { "properties": { "kind": { "const": "component.disable" } } }, "then": { "properties": { "phase": { "const": 18 } } } }
+      ]
+    },
+    "phasesV2": {
+      "description": "Phase of each step kind in artifact schema 0.4.0 (ADR-0115, engine-adapter.md 9.4): approvals before workflows, the workflow link (entity.set_property with property /workflow) in phase 10 after them, removals mirrored.",
+      "allOf": [
+        { "if": { "properties": { "kind": { "const": "settings.set" } } }, "then": { "properties": { "phase": { "const": 1 } } } },
+        { "if": { "properties": { "kind": { "enum": ["component.enable", "component.configure"] } } }, "then": { "properties": { "phase": { "const": 2 } } } },
+        { "if": { "properties": { "kind": { "const": "location.upsert" } } }, "then": { "properties": { "phase": { "const": 3 } } } },
+        { "if": { "properties": { "kind": { "const": "entity.add" } } }, "then": { "properties": { "phase": { "const": 4 }, "ddlImpact": { "const": "additive" } } } },
+        { "if": { "properties": { "kind": { "enum": ["field.add", "relation.add", "option.add", "binding.add"] } } }, "then": { "properties": { "phase": { "const": 5 } } } },
+        { "if": { "properties": { "kind": { "enum": ["field.set_property", "relation.set_property", "binding.set_property", "field.reorder", "option.reorder"] } } }, "then": { "properties": { "phase": { "const": 6 } } } },
+        { "if": { "properties": { "kind": { "const": "entity.set_property" } } }, "then": { "if": { "properties": { "params": { "properties": { "property": { "const": "/workflow" } } } } }, "then": { "properties": { "phase": { "const": 10 } } }, "else": { "properties": { "phase": { "const": 6 } } } } },
+        { "if": { "properties": { "kind": { "const": "role.upsert" } } }, "then": { "properties": { "phase": { "const": 7 } } } },
+        { "if": { "properties": { "kind": { "const": "approval.upsert" } } }, "then": { "properties": { "phase": { "const": 8 } } } },
+        { "if": { "properties": { "kind": { "const": "workflow.upsert" } } }, "then": { "properties": { "phase": { "const": 9 } } } },
+        { "if": { "properties": { "kind": { "const": "report.upsert" } } }, "then": { "properties": { "phase": { "const": 11 } } } },
+        { "if": { "properties": { "kind": { "const": "report.disable" } } }, "then": { "properties": { "phase": { "const": 12 } } } },
+        { "if": { "properties": { "kind": { "const": "workflow.disable" } } }, "then": { "properties": { "phase": { "const": 13 } } } },
+        { "if": { "properties": { "kind": { "const": "approval.disable" } } }, "then": { "properties": { "phase": { "const": 14 } } } },
+        { "if": { "properties": { "kind": { "const": "role.disable" } } }, "then": { "properties": { "phase": { "const": 15 } } } },
+        { "if": { "properties": { "kind": { "enum": ["binding.disable", "option.quarantine", "relation.quarantine", "field.quarantine"] } } }, "then": { "properties": { "phase": { "const": 16 }, "ddlImpact": { "const": "none" } } } },
+        { "if": { "properties": { "kind": { "const": "entity.quarantine" } } }, "then": { "properties": { "phase": { "const": 17 }, "ddlImpact": { "const": "none" } } } },
+        { "if": { "properties": { "kind": { "const": "location.disable" } } }, "then": { "properties": { "phase": { "const": 18 } } } },
+        { "if": { "properties": { "kind": { "const": "component.disable" } } }, "then": { "properties": { "phase": { "const": 19 } } } }
       ]
     },
     "postCondition": {
@@ -241,9 +272,10 @@
   },
   "x-validator-rules": [
     "integrity.contentHash equals sha256 of the canonical JSON of the artifact without artifactId and integrity; artifactId equals 'art_' + the first 32 hex characters of that hash.",
+    "Since 0.4.0 (ADR-0115): every Blueprint element a step names (plan view references, plus the target of a link field.add or relation.add, the component of a binding.add and the workflow of an entity.set_property /workflow) is created by an earlier step of the same artifact or by no step of it; location.upsert steps are parent first; entity.add definitions carry no workflow and no relations.",
     "steps[].seq is 1..n in array order; steps are sorted by (phase, pointer, kind), then for settings.set by params.property, except that phase 4 entity.add steps are in Link-target order and phase 16 entity.quarantine steps dependants first, ties by pointer (engine-adapter.md 9.4, ADR-0075); no two steps share (kind, pointer), except that settings.set is keyed on (kind, pointer, params.property): several settings.set steps may share a section pointer if their properties differ (ADR-0057, Q-51).",
     "components are sorted by id with unique ids; skippedOps by pointer; postConditions by id; sourceOps within a step by pointer.",
-    "Every op of the source diff appears exactly once, either in some step's sourceOps or in skippedOps, except that the field.add and field.reorder steps of a split Link cycle repeat the sourceOps of their entity.add (engine-adapter.md 9.4, ADR-0075); derivedFrom does not count.",
+    "Every op of the source diff appears exactly once, either in some step's sourceOps or in skippedOps, except that the field.add and field.reorder steps of a split Link cycle repeat the sourceOps of their entity.add (engine-adapter.md 9.4, ADR-0075), and in 0.4.0 so do the relation.add and entity.set_property /workflow steps detached from an entity.add (ADR-0115); derivedFrom does not count.",
     "A derived reorder (a step with derivedFrom): every derivedFrom pointer is an add or remove op of the source diff on a direct child of the step's pointer, and is in the sourceOps of another step of the same artifact; the step's params.order lists exactly the keys active when it runs (phase 6: the target keys in target order, then the removed keys) (ADR-0072).",
     "An embedded inverse has the same artifactSchema as its forward artifact (the schema enforces this through allOf): the compiler emits a derived reorder for a collection in both directions or in neither.",
     "Since 0.3.0 (ADR-0106): each components[] entry's certificationLevel and manifestDigest come from the one registry manifest the compiler resolved for that id and version, read at compile time (never from the Blueprint or a caller); an embedded inverse carries the levels and digests of the base revision's resolved components. Integrity is self-computed and signing is off (integrity.signature null), so contentHash is not authentication: a forged level with a recomputed hash is not caught until artifact signing or a trusted-registry digest check lands.",

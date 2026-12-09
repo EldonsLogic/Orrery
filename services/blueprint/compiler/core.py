@@ -17,6 +17,7 @@ from .components import resolve_components
 from .incremental import ledger_or_tax, steps_from_diff
 from .mapping import check_mapping
 from .result import CompileResult, Issue, Refused, sort_issues
+from .backward import forward_refs
 from .steps import (closed_cycle_gate, duplicate_step_keys, ledger_or_tax_subjects, post_conditions, risk, skeleton,
                     split_gate, steps_from_ops)
 
@@ -31,16 +32,23 @@ def compile_blueprint(blueprint: Any, registry: Any, engine_mapping: Any, *, env
     (ADR-0106): a production artifact is always bound (schema 0.3.0, each component with its certification level and
     manifest digest) and is refused (CMP-ART-008) for an adapter that states a list without 0.3.0; a sandbox artifact
     is bound when the list names 0.3.0 and keeps the pre-binding shape (0.1.0, or 0.2.0 with a derived reorder)
-    otherwise, including when no list is given (callers whose adapter speaks only 0.1, until ERP-046). Returns
-    CompileResult(ok, artifact | errors); never raises for bad input."""
+    otherwise, including when no list is given (callers whose adapter speaks only 0.1, until ERP-046). When the list
+    names 0.4.0 (ADR-0115, Proposed) the artifact is 0.4.0: bound, every step reference points backward, cycles are
+    split into a create step and a later link step (backward.py), and a forward reference left refuses (CMP-ART-009);
+    such an adapter owes the split handling of features.splitLinkCycles. Returns CompileResult(ok, artifact | errors);
+    never raises for bad input."""
     try:
         bound = _binding(environment, artifact_schemas)
+        backward = isinstance(artifact_schemas, (list, tuple)) and art.BACKWARD_SCHEMA in artifact_schemas
+        if backward:
+            adapter_features = {**(adapter_features if isinstance(adapter_features, dict) else {}),
+                                "splitLinkCycles": True}
         if base is not None:
             return CompileResult(artifact=_compile_change(copy.deepcopy(base), copy.deepcopy(blueprint), registry,
                                                           copy.deepcopy(engine_mapping), environment, adapter_features,
-                                                          bound))
+                                                          bound, backward))
         return CompileResult(artifact=_compile(copy.deepcopy(blueprint), registry, copy.deepcopy(engine_mapping),
-                                               environment, adapter_features, bound))
+                                               environment, adapter_features, bound, backward))
     except Refused as r:
         return CompileResult(errors=sort_issues(r.issues))
     except Exception as exc:  # a bug or an input shape no gate anticipated: refuse, never emit
@@ -49,7 +57,7 @@ def compile_blueprint(blueprint: Any, registry: Any, engine_mapping: Any, *, env
 
 def _binding(environment: Any, schemas: Any) -> bool:
     """Whether the artifact is bound (schema 0.3.0, ADR-0106). Fails closed for production."""
-    lists_bound = isinstance(schemas, (list, tuple)) and art.BOUND_SCHEMA in schemas
+    lists_bound = isinstance(schemas, (list, tuple)) and (art.BOUND_SCHEMA in schemas or art.BACKWARD_SCHEMA in schemas)
     if environment == "production":
         if schemas is not None and not lists_bound:
             raise Refused([Issue("CMP-ART-008", "", "a production artifact must be bound to certification levels "
@@ -86,12 +94,13 @@ def _gates(bp: Any, registry: Any, mapping: Any, environment: str) -> dict:
     return resolved
 
 
-def _compile(bp: Any, registry: Any, mapping: Any, environment: str, features: Any = None, bound: bool = False) -> dict:
+def _compile(bp: Any, registry: Any, mapping: Any, environment: str, features: Any = None, bound: bool = False,
+             backward: bool = False) -> dict:
     resolved = _gates(bp, registry, mapping, environment)
     meta, target = bp["meta"], bp["meta"]["engineTarget"]
     d = bpdiff.diff(skeleton(bp), bp)
-    steps, skipped, issues = steps_from_ops(d["ops"])
-    issues += split_gate(steps, features)
+    steps, skipped, issues = steps_from_ops(d["ops"], backward=backward)
+    issues += split_gate(steps, features) + (forward_refs(steps) if backward else [])
     issues += [Issue("CMP-ART-006", key[1], "duplicate step key") for key in duplicate_step_keys(steps)]
     _refuse_if(issues)
     artifact = art.assemble(
@@ -100,7 +109,7 @@ def _compile(bp: Any, registry: Any, mapping: Any, environment: str, features: A
         engine_target={"adapter": target["adapter"], "versionSet": target["versionSet"]},
         components=art.component_entries(resolved, bound),
         steps=steps, skipped=skipped, post_conditions=post_conditions(steps, bp),
-        risk=risk(d["risk"], steps, ledger_or_tax_subjects(steps, resolved)), bound=bound)
+        risk=risk(d["risk"], steps, ledger_or_tax_subjects(steps, resolved)), bound=bound, backward=backward)
     _refuse_if(art.check(artifact))
     return artifact
 
@@ -110,9 +119,10 @@ def _ref(bp: dict) -> dict:
 
 
 def _side(d: dict, frm: dict, to: dict, resolved: dict, both: dict, inverse: dict | None, features: Any = None,
-          bound: bool = False) -> dict:
+          bound: bool = False, backward: bool = False) -> dict:
     """One artifact of an incremental compile: forward (d = diff(base, target)) or its inverse (d = invert(diff))."""
-    steps, skipped, issues = steps_from_diff(d, frm, to, restores=inverse is None)
+    steps, skipped, issues = steps_from_diff(d, frm, to, restores=inverse is None, backward=backward)
+    issues += forward_refs(steps) if backward else []
     if inverse is not None:  # forward only (BPL-079): the inverse removes what the forward added
         issues += closed_cycle_gate(frm, to, features)
     _refuse_if(issues + split_gate(steps, features))
@@ -124,13 +134,13 @@ def _side(d: dict, frm: dict, to: dict, resolved: dict, both: dict, inverse: dic
         components=art.component_entries(resolved, bound),
         steps=steps, skipped=skipped, post_conditions=post_conditions(steps, to),
         risk=risk(d["risk"], steps, ledger_or_tax(steps, both, frm, to)),
-        kind="inverse" if inverse is None else "forward", inverse=inverse, bound=bound)
+        kind="inverse" if inverse is None else "forward", inverse=inverse, bound=bound, backward=backward)
     _refuse_if(art.check(artifact))
     return artifact
 
 
 def _compile_change(base: Any, bp: Any, registry: Any, mapping: Any, environment: str, features: Any = None,
-                    bound: bool = False) -> dict:
+                    bound: bool = False, backward: bool = False) -> dict:
     """Incremental compile (BPL-039): forward from diff(base, target), inverse from invert(diff) (contract 9.6)."""
     try:
         base_resolved = _gates(base, registry, mapping, environment)
@@ -147,5 +157,5 @@ def _compile_change(base: Any, bp: Any, registry: Any, mapping: Any, environment
         raise Refused([Issue("CMP-INC-003", "/meta/revision", "target revision must follow the base revision")])
     d = bpdiff.diff(base, bp)
     both = {**base_resolved, **resolved}
-    inverse = _side(bpdiff.invert(d), bp, base, base_resolved, both, None, bound=bound)
-    return _side(d, base, bp, resolved, both, inverse, features, bound)
+    inverse = _side(bpdiff.invert(d), bp, base, base_resolved, both, None, features, bound, backward)
+    return _side(d, base, bp, resolved, both, inverse, features, bound, backward)

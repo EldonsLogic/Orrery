@@ -1,0 +1,26 @@
+# Session log: bpl-047-backward-refs
+
+Date: 2026-12-09
+Author: eldon
+Tool and model: claude-code / opus-5.5
+Plan IDs: BPL-047
+
+## Summary
+Q-54 (backward-only step references with create-then-link) for BPL-047, compiler and contract side, under ADR-0115 (Proposed), stacked on #598 (BPL-086, compiled artifact 0.3.0). New compiled-artifact and adapter contract 0.4.0, emitted only for an adapter that lists it; default output byte-identical. Tests written first against the golden plan view (15 forward references at 0.3.0, none at 0.4.0).
+
+## Files touched
+- services/blueprint/compiler/backward.py (new): detach relations and workflow from entity.add, 0.4.0 phases, locations parent first, the invariant check (CMP-ART-009).
+- services/blueprint/compiler/core.py, steps.py, incremental.py, artifact.py, __init__.py: 0.4.0 path behind `artifact_schemas`.
+- contracts/compiled-artifact.schema.json (0.4.0, `$defs.phasesV1` and `phasesV2`), contracts/engine-adapter/{plan,preview,apply,rollback}.schema.json ($ref), contracts/engine-adapter.md (0.4.0: 4.3, 9.3, 9.4 item 7, ADP-C-077, changes), contracts/README.md.
+- services/blueprint/tests/compiler/test_cmp_backward_refs.py (new); test_cmp_link_order.py and test_cmp_step_uniqueness.py (monkeypatch signatures).
+- services/blueprint/tests/adapter/test_adp_binding.py, test_fake_selfcheck.py: the schema `$id` constant only (outside the brief's listed paths; needed because the `$id` moves to 0.4.0).
+- docs/decisions/ADR-0115-backward-only-step-references-compiled-artifact-0-4-0.md, docs/decisions/INDEX.md.
+
+## Decisions
+- ADR-0115 (Proposed): 0.4.0 instead of changing 0.1.0 to 0.3.0 in place; a reference to a built-in entity counts as existing; inverse restore cycles are split in 0.4.0.
+
+## Tokens or cost
+Unknown.
+
+## Next step
+- Fake adapter (BPL lane) and engine adapter (ERP lane, partner) list 0.4.0, carry out ADR-0115 item 5 and pass ADP-C-077; until then nothing applies a 0.4.0 artifact. Partner review of ADR-0115 before merge.

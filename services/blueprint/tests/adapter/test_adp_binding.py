@@ -18,7 +18,7 @@ from adapter.harness import FakeHarness
 
 BLUEPRINT = Path(__file__).resolve().parents[2]
 NAMES = ("add-field", "remove-field", "add-workflow-state")
-ART = "urn:platform:contract:compiled-artifact:0.3.0"
+ART = "urn:platform:contract:compiled-artifact:0.4.0"
 
 
 def _manifests() -> dict:

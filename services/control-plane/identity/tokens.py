@@ -15,14 +15,14 @@ from dataclasses import dataclass, fields
 from typing import Optional
 
 from .errors import IdentityError
-from .models import Realm
+from .models import PrincipalKind, Realm
 from .signing import FORBIDDEN_ALGS, Signer, check_signer
 
 TOKEN_TYPE = "access"
 MAX_TOKEN_LEN = 4096
 MIN_TTL, MAX_TTL = 300, 900  # ADR-0007 item 10: access tokens live 5-15 minutes
 CLAIM_KEYS = frozenset({"iss", "aud", "sub", "tid", "realm", "sv", "mfa",
-                        "auth_time", "iat", "nbf", "exp", "jti"})
+                        "auth_time", "iat", "nbf", "exp", "jti", "kind", "sid"})
 _B64 = re.compile(r"[A-Za-z0-9_-]*")
 
 
@@ -68,6 +68,8 @@ class AccessClaims:
     not_before: int
     expires_at: int
     token_id: str
+    kind: PrincipalKind
+    session_id: str  # stable for one sign-in; survives refresh rotation (Q-609)
 
     def __post_init__(self):
         if not _MINTING.get():
@@ -188,18 +190,35 @@ def _header(cfg: RealmConfig) -> dict:
 
 
 def encode(cfg: RealmConfig, *, subject: str, tenant: Optional[str], session_version: int,
-           mfa_satisfied: bool, auth_time: int, now: int) -> tuple:
-    """Return (token, expires_at). Callers have already made every policy check."""
+           mfa_satisfied: bool, auth_time: int, now: int, kind: PrincipalKind,
+           session_id: str, max_exp: Optional[int] = None) -> tuple:
+    """Return (token, expires_at). Callers have already made every policy check.
+    `max_exp` caps the expiry (a service token never outlives its workload credential)."""
     if (cfg.realm is Realm.CUSTOMER) != bool(tenant):
         raise IdentityError("IDN-051")
+    if not _is_str(session_id):  # a token without a stable session id is never minted
+        raise IdentityError("IDN-051", "empty_session_id")
+    if not _kind_allowed(cfg.realm, kind):
+        raise IdentityError("IDN-070")
     exp = now + cfg.access_ttl
+    if max_exp is not None:
+        exp = min(exp, max_exp)
     claims = {"iss": cfg.issuer, "aud": cfg.audience_for(tenant), "sub": subject,
               "tid": tenant, "realm": cfg.realm.value, "sv": session_version,
               "mfa": bool(mfa_satisfied), "auth_time": auth_time, "iat": now,
-              "nbf": now, "exp": exp, "jti": secrets.token_urlsafe(16)}
+              "nbf": now, "exp": exp, "jti": secrets.token_urlsafe(16),
+              "kind": kind.value, "sid": session_id}
     signing_input = _b64e(_dump(_header(cfg))) + "." + _b64e(_dump(claims))
     sig = cfg.signer.sign(signing_input.encode("ascii"))
     return signing_input + "." + _b64e(sig), exp
+
+
+def _kind_allowed(realm: Realm, kind) -> bool:
+    """Customers are always human; staff are human or service. AGENT is refused in
+    both realms until agent run tokens exist (Q-150): fail closed."""
+    if realm is Realm.CUSTOMER:
+        return kind is PrincipalKind.HUMAN
+    return kind in (PrincipalKind.HUMAN, PrincipalKind.SERVICE)
 
 
 def _is_int(v) -> bool:
@@ -230,7 +249,7 @@ def decode(token, cfg: RealmConfig, *, now: int, tenant: Optional[str]) -> Acces
     c = _json(_b64d(parts[1]))
     if set(c) != CLAIM_KEYS:
         raise IdentityError("IDN-008")
-    if not (all(_is_str(c[k]) for k in ("iss", "aud", "sub", "realm", "jti"))
+    if not (all(_is_str(c[k]) for k in ("iss", "aud", "sub", "realm", "jti", "kind", "sid"))
             and all(_is_int(c[k]) for k in ("sv", "auth_time", "iat", "nbf", "exp"))
             and isinstance(c["mfa"], bool) and (c["tid"] is None or _is_str(c["tid"]))):
         raise IdentityError("IDN-008")
@@ -238,6 +257,12 @@ def decode(token, cfg: RealmConfig, *, now: int, tenant: Optional[str]) -> Acces
         realm = Realm(c["realm"])
     except ValueError:
         raise IdentityError("IDN-050") from None
+    try:
+        kind = PrincipalKind(c["kind"])
+    except ValueError:
+        raise IdentityError("IDN-070") from None
+    if not _kind_allowed(realm, kind):
+        raise IdentityError("IDN-070")
     if realm is not cfg.realm or c["iss"] != cfg.issuer:
         raise IdentityError("IDN-006")
     if c["tid"] != tenant:
@@ -252,4 +277,4 @@ def decode(token, cfg: RealmConfig, *, now: int, tenant: Optional[str]) -> Acces
         raise IdentityError("IDN-008")
     return _register(_mint_claims(c["iss"], c["aud"], c["sub"], c["tid"], realm, c["sv"],
                                   c["mfa"], c["auth_time"], c["iat"], c["nbf"], c["exp"],
-                                  c["jti"]))
+                                  c["jti"], kind, c["sid"]))

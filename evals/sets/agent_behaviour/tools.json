@@ -355,7 +355,7 @@
  },
  {
   "name": "sales_order.transition",
-  "risk_class": "R2",
+  "risk_class": "R3",
   "agent_creatable": true,
   "requires": {
    "roles": [
@@ -373,7 +373,7 @@
    {
     "id": "deliver",
     "kind": "advance",
-    "risk_class": "R1",
+    "risk_class": "R3",
     "agent_creatable": true,
     "allowed_roles": [
      "sales"

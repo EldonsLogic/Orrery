@@ -57,7 +57,7 @@ def test_adr_names_the_scope_guard_owner_wording_row_and_link():
     assert "OPR-023" in text and "branch-scoped" in text and "scope.type" in text
     assert "BPL-082" in text and "owner approval" in text.lower()
     assert re.search(r"github\.com/EldonsLogic/Orrery/pull/\d+", text)
-    assert "OPR-030" in text
+    assert "OPR-022" in text
 
 
 STALE = "BPL" + "-070"  # the old row id; it is now the diffHash row
@@ -88,18 +88,18 @@ def test_adr_fails_closed_on_missing_scope_and_needs_explicit_approval_for_new_b
 
 
 def test_opr_023_waits_for_the_scope_guard_once_both_rows_exist():
-    """Eldon's item 5: OPR-023 (carried by #472) must list OPR-030 in Depends once both rows are in one plan."""
+    """Eldon's item 5: OPR-023 (carried by #472) must list OPR-022 in Depends once both rows are in one plan."""
     rows = {l.split("|")[1].strip(): l for l in (C.parent / "docs" / "PLAN.md").read_text(encoding="utf-8").splitlines()
             if l.startswith("| OPR-0")}
-    if "OPR-023" in rows and "OPR-030" in rows:
-        assert "OPR-030" in [x.strip() for x in rows["OPR-023"].split("|")[-4].split(",")]
+    if "OPR-023" in rows and "OPR-022" in rows:
+        assert "OPR-022" in [x.strip() for x in rows["OPR-023"].split("|")[-4].split(",")]
 
 
 def test_guard_row_depends_on_the_approval_screen_row():
-    """BPL-082 (approval wording) is folded into OPR-030 (partner decision 2026-12-07): the screen row stays a Depends.
+    """BPL-082 (approval wording) is folded into OPR-022 (partner decision 2026-12-07): the screen row stays a Depends.
     BPL-081 is folded into #532 on main, and a Depends entry may not name an ID folded into a PR (PLAN.md Folded rows),
     so the row names BPL-081 and #532 in its text instead."""
-    row = next(l for l in (C.parent / "docs" / "PLAN.md").read_text(encoding="utf-8").splitlines() if l.startswith("| OPR-030 "))
+    row = next(l for l in (C.parent / "docs" / "PLAN.md").read_text(encoding="utf-8").splitlines() if l.startswith("| OPR-022 "))
     deps = row.split("|")[-4].strip().split(",")
     assert "WEB-027" in deps and "SEC-024" in deps and "BPL-082" not in deps and "BPL-081" not in deps
     assert "was BPL-082" in row and "BPL-081" in row and "#532" in row
@@ -107,7 +107,7 @@ def test_guard_row_depends_on_the_approval_screen_row():
 
 def test_guard_row_in_plan():
     plan = (C.parent / "docs" / "PLAN.md").read_text(encoding="utf-8")
-    row = next(l for l in plan.splitlines() if l.startswith("| OPR-030 "))
+    row = next(l for l in plan.splitlines() if l.startswith("| OPR-022 "))
     # identity and durable criteria only: the status moves from todo to doing to done and must not fail this test
     assert "scope.type" in row and "company" in row and "BPL-081" in row
     assert row.rstrip().split("|")[-2].strip() in ("todo", "doing", "blocked", "done")
@@ -126,7 +126,7 @@ def test_old_admin_grants_need_a_recorded_owner_approval():
     adr = ADR_TEXT.lower()
     assert "recorded owner approval" in adr and "pending approval" in adr
     assert "denied" in adr and "bpl-082" in adr and "old bare-admin screen does not count" in adr
-    row = _row("OPR-030")
+    row = _row("OPR-022")
     assert "pending approval" in row and "bpl-082 wording" in row.lower()
     assert "denied" in row and "pre-0.10.0" in row
 
@@ -137,17 +137,17 @@ def test_adr_no_longer_says_old_admins_gain_the_power_without_consent():
 
 def test_owner_approval_view_names_the_purge_override_and_gated_reveal():
     """Sam M2: ADR-0091 items 3 and 11. The approval view describes the override and that reveal is step-up gated."""
-    row = _row("OPR-030").lower()  # BPL-082 folded into OPR-030 with its full terms (partner decision 2026-12-07)
+    row = _row("OPR-022").lower()  # BPL-082 folded into OPR-022 with its full terms (partner decision 2026-12-07)
     assert "purge" in row and "override" in row and "deletion cap" in row
     assert "reveal" in row and "step-up" in row and "action-bound" in row
     assert "arabic and english" in row
-    assert "ADR-0091" in _row("OPR-030")
+    assert "ADR-0091" in _row("OPR-022")
 
 
 def test_guard_row_carries_the_adr_0095_scope_denial_and_per_role_approval_tests():
-    """Sam #532 Medium 1: OPR-030 names a denial test for each of missing, unreadable and non-company scope, and a
+    """Sam #532 Medium 1: OPR-022 names a denial test for each of missing, unreadable and non-company scope, and a
     test that a new Blueprint's admin role is denied until its own separate explicit owner approval is recorded."""
-    row = _row("OPR-030").lower()
+    row = _row("OPR-022").lower()
     for case in ("missing scope", "unreadable scope", "non-company scope"):
         assert case in row, case
     assert "new blueprint" in row and "each admin role" in row

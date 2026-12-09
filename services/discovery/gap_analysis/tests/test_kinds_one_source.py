@@ -130,6 +130,9 @@ def test_the_guard_catches_a_private_list(source):
     'if "vat" in amounts: pass',                                # an invoice field
     'def f():\n    """compliance, vat, payroll and wps are rigid."""',
     'LIBRARY_KINDS = {"entity", "workflow", "report"}',
+    # a Blueprint pointer: written whole, "/compliance/vat" holds two statutory words and the string rule refuses it,
+    # so analyse.py joins a prefix to one word (the rule stays strict: "/vat/payroll/wps".split("/") is a list)
+    '_COMPLIANCE = "/compliance"\nadd_na("vat", "vat.unmapped", f"{_COMPLIANCE}/vat")',
 ])
 def test_the_guard_allows_other_uses_of_the_words(source):
     assert not private_kind_lists(source)
@@ -152,8 +155,9 @@ def test_contract_shape():
     doc = json.loads(CONTRACT.read_text(encoding="utf-8"))
     assert gap_kinds.KINDS == tuple(doc["kinds"]) and gap_kinds.RIGID_KINDS == frozenset(doc["rigid"])
     assert gap_kinds.RIGID_KINDS == {"compliance", "vat", "payroll", "wps"}   # a change here is Tier 3 (ADR + security review)
-    # the first five keep the report order gap analysis emitted before BPL-075
-    assert gap_kinds.KINDS[:5] == ("compliance", "component", "entity", "workflow", "report")
+    # the whole report order: the one gap analysis ships since DSC-020 (integration before vat)
+    assert gap_kinds.KINDS == ("compliance", "component", "entity", "workflow", "report",
+                               "integration", "vat", "payroll", "wps", "platform")
 
 
 BAD = [

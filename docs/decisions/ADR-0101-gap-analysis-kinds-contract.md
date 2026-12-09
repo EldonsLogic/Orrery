@@ -9,7 +9,7 @@ BPL-075 gave the gap-report kinds and the statutory (rigid) kinds one definition
 
 ## Decision
 1. `contracts/gap-analysis-kinds.json` (0.1.0, draft) holds `kinds` (report order) and `rigid` (compliance, vat, payroll, wps; RULES 21, 30).
-2. Each service reads it as data with `json.loads`: discovery through `services/discovery/gap_kinds.py`, the component request pipeline through its own `_load_gap_kinds`. Both refuse the file at import (also under `-O`) unless both lists are non-empty, hold non-empty strings, do not repeat, and `rigid` is a subset of `kinds`. No code is executed from another service.
+2. Each service reads it as data with `json.loads`: discovery through `services/discovery/gap_kinds.py`, the component request pipeline through its own `_load_gap_kinds`. Both refuse the file at import (also under `-O`) unless both lists are non-empty, hold strings matching `[a-z_]+`, do not repeat, and `rigid` is a subset of `kinds`; a repeated JSON key is refused too. No code is executed from another service.
 3. `gap_analysis/__init__.py` imports `analyse` eagerly again; quote and owner approval no longer import the gap analysis package for the kinds.
 4. A test scans all production code under `services/discovery` and `services/blueprint/component_request` and fails on any private kind list; it also pins the import-order regression.
 5. Changing either list is a contract change: ADR, security review, Tier 3.

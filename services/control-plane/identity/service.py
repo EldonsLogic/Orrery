@@ -246,7 +246,9 @@ class IdentityService:
 
     def remove_membership(self, person_id, tenant_id) -> None:
         """Keeps the session high-water mark so a re-admission starts above every
-        old token, and tombstones every refresh family of the membership."""
+        old token, and tombstones every refresh family of the membership. IDN-075
+        means not removed (the row stayed busy): the refresh families are already
+        revoked, access tokens live until expiry; retry the removal."""
         with self.decision("membership.remove", Realm.CUSTOMER, person_id, tenant_id):
             if self.repo.get_membership(person_id, tenant_id) is None:
                 raise IdentityError("IDN-009")

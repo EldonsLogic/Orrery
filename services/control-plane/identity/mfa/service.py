@@ -497,8 +497,12 @@ class MfaService:
             if (active and match is None) or (not active and code is not None):
                 raise IdentityError("IDN-060")
             # N5: a half-done change is finished first, and no token starts inside an
-            # unfinished one (a mark still running could fail after this sign-in)
+            # unfinished one (a mark still running could fail after this sign-in).
+            # Password and factor were right, so this refusal is not a guess: the
+            # attempts counted for it are released (#651 delta item 2).
             if self._repair(realm, subject_id):
+                self._release(counted + ((self._lane_key if lane else self._account_key)(
+                    realm, subject_id),))
                 raise IdentityError("IDN-064")
             self._precheck(realm, subject_id, tenant_id, mfa=bool(active))
             if active:
@@ -507,6 +511,12 @@ class MfaService:
             for k in counted:
                 self._clear_key(k)
             pair = self._issue(realm, subject_id, tenant_id, mfa=bool(active))
+            # A change marks before it ends sessions, so a mark seen now covers a
+            # change that started after the check above: end what was just minted
+            # and hand nothing out (#651 delta item 1).
+            if self._io(self.factors.pending_changes, realm.value, subject_id):
+                self._end_sessions(realm, subject_id)
+                raise IdentityError("IDN-064")
             self._remember(realm, subject_id, source)
             return pair
 

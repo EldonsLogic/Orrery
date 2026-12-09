@@ -407,3 +407,79 @@ def test_failed_grant_or_unmark_write_denies(m):
     m.factors.end_change = lambda *a: (_ for _ in ()).throw(RuntimeError("store down"))
     assert code(lambda: m.svc.remove_factor(claims, fid)) == "IDN-064"
     assert m.factors.pending_changes("customer", "p-clerk") != ()
+
+
+# -- delta review of #651 at ab569cc6 ----------------------------------------------------
+def _change_starts_during_mint(m, realm):
+    """A concurrent change writes its mark and ends sessions after the sign-in's
+    mark check but before its token is minted (and its follow-up then fails)."""
+    idn = m.w.idn
+    name = "issue_customer_token" if realm is Realm.CUSTOMER else "issue_staff_token"
+    original = getattr(idn, name)
+
+    def racing_issue(subject, *a, **k):
+        m.factors.begin_change(realm.value, subject, "racing-1", m.w.clock())
+        if realm is Realm.CUSTOMER:
+            idn.end_person_sessions(subject)
+        else:
+            idn.repo.bump_staff_session(subject)
+        setattr(idn, name, original)
+        return original(subject, *a, **k)
+    setattr(idn, name, racing_issue)
+    return idn
+
+
+def test_a_change_starting_during_the_mint_hands_out_no_token(m):
+    fid, pw = enrolled(m)
+    _change_starts_during_mint(m, Realm.CUSTOMER)
+    m.w.clock.advance(totp.PERIOD)
+    assert code(lambda: m.svc.sign_in(Realm.CUSTOMER, "p-clerk", pw, m.code(fid),
+                                      tenant_id="t-a", source="ip-1")) == "IDN-064"
+    # whatever was minted is already ended: a later valid session is the only way in
+    m.w.clock.advance(m.svc.cfg.change_lease + totp.PERIOD)
+    m.svc.sign_in(Realm.CUSTOMER, "p-clerk", pw, m.code(fid), tenant_id="t-a", source="ip-1")
+
+
+def test_staff_sign_in_refuses_a_young_mark_and_a_change_during_the_mint(m):
+    fid, pw, _, _ = staff_signed_in(m)
+    m.factors.begin_change("staff", "s-1", "running-1", m.w.clock())
+    m.w.clock.advance(totp.PERIOD)
+    assert code(lambda: m.svc.sign_in(Realm.STAFF, "s-1", pw, m.code(fid),
+                                      source="ip-1")) == "IDN-064"
+    m.w.clock.advance(m.svc.cfg.change_lease)
+    m.svc.sign_in(Realm.STAFF, "s-1", pw, m.code(fid), source="ip-1")
+    _change_starts_during_mint(m, Realm.STAFF)
+    m.w.clock.advance(totp.PERIOD)
+    version = m.w.repo.get_staff("s-1").session_version
+    assert code(lambda: m.svc.sign_in(Realm.STAFF, "s-1", pw, m.code(fid),
+                                      source="ip-1")) == "IDN-064"
+    assert m.w.repo.get_staff("s-1").session_version > version + 1  # ended after the mint
+
+
+def test_a_sign_in_refused_only_for_a_mark_is_not_counted(m):
+    fid, pw = enrolled(m)
+    m.factors.begin_change("customer", "p-clerk", "running-1", m.w.clock())
+    for _ in range(m.svc.cfg.max_attempts + 3):  # the refused code is never consumed
+        assert code(lambda: m.svc.sign_in(Realm.CUSTOMER, "p-clerk", pw, m.code(fid),
+                                          tenant_id="t-a", source="ip-1")) == "IDN-064"
+    m.w.clock.advance(m.svc.cfg.change_lease)
+    m.svc.sign_in(Realm.CUSTOMER, "p-clerk", pw, m.code(fid), tenant_id="t-a", source="ip-1")
+
+
+def test_remove_membership_retries_when_a_bump_lands_after_the_repository_read(w):
+    class Late(InMemoryRepository):
+        reads = 0
+
+        def get_membership(self, person_id, tenant_id):
+            row = super().get_membership(person_id, tenant_id)
+            self.reads += 1
+            if self.reads == 2 and row is not None:  # the repository's own read
+                InMemoryRepository.put_membership(
+                    self, replace(row, session_version=row.session_version + 5))
+            return row
+    w.repo.__class__ = Late
+    v = w.repo._members[("p-clerk", "t-a")].session_version
+    w.idn.remove_membership("p-clerk", "t-a")
+    assert w.repo.reads == 3  # lost the compare once, re-read, deleted
+    assert w.repo.get_session_high_water("p-clerk", "t-a") == v + 5
+    assert w.repo._members.get(("p-clerk", "t-a")) is None

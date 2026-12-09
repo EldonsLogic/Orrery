@@ -41,3 +41,13 @@ Unknown.
 ## Next step
 - Partner review and a different-model review of #651.
 - Not done: the extra interleaving test for the two concurrent removes (both requests pass the session check, then interleave). It is listed in the PR comment.
+
+## Delta review (comment 7567621896, at ab569cc6)
+- Item 1 (Medium): sign-in reads the marks again after the mint. If one is open, it ends the sessions and answers IDN-064, so the pair is never handed out. Tests cover the customer and staff realms.
+- Item 2: a sign-in refused only because of a mark releases its counted attempts. Test: eight refusals, then a sign-in succeeds.
+- Item 3: a test where the bump lands after the repository's own read exercises the retry branch.
+- Item 4: the `remove_membership` docstring now says IDN-075 means "not removed, retry".
+- Item 5: the staff case was added with item 1.
+- ADR-0047 N5 wording now matches the code.
+- `pytest services/control-plane/tests -q`: 1059 passed. Of the 4 new tests, 3 failed before the fix (the retry test only adds coverage).
+- Still a follow-up: the interleaving test for two concurrent removes.

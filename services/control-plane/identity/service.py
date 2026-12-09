@@ -515,7 +515,12 @@ class IdentityService:
         """All accounts of one person: links walked in both directions (a record that
         lists this one counts too), transitively, and their verified channels. A linked
         record that cannot be read fails closed."""
-        seen, channels, todo = set(), set(), [start]
+        return self._human_group(start)[:2]
+
+    def _human_group(self, start) -> tuple:
+        """(staff ids, verified channels, linked customer person ids) of one person's
+        link group; see `_link_group`."""
+        seen, channels, persons, todo = set(), set(), set(), [start]
         while todo:
             cur = todo.pop()
             if cur in seen:
@@ -525,9 +530,60 @@ class IdentityService:
                 raise IdentityError("IDN-071", "link_lookup_failed")
             seen.add(cur)
             channels.update(c.normalised() for c in row.verified_channels)
+            persons.update(row.linked_person_ids)
             todo.extend(row.linked_staff_ids)
             todo.extend(self.repo.staff_linking_to(cur))
-        return frozenset(seen), frozenset(channels)
+        return frozenset(seen), frozenset(channels), frozenset(persons)
+
+    def _group_with_persons(self, start) -> tuple:
+        """`_human_group` plus the verified channels of the linked customer persons
+        (PR #629 review item 1). A linked person with no record fails closed."""
+        ids, channels, persons = self._human_group(start)
+        channels = set(channels)
+        for pid in persons:
+            person = self.repo.get_person(pid) if isinstance(pid, str) and pid else None
+            if person is None:
+                raise IdentityError("IDN-071", "link_lookup_failed")
+            channels.update(c.normalised() for c in person.verified_channels)
+        return ids, frozenset(channels), persons
+
+    def same_human_as_any(self, staff_id, others) -> bool:
+        """PLT-047: what the review-queue decision and the feature-flag approval ask at
+        decision time. True when the staff account `staff_id` may be the same human as
+        any id in `others`: a staff account whose link group meets this one's (links in
+        either direction, through chains), shares a verified channel with it or lists
+        the same customer person; or a customer person the group lists or who holds one
+        of the group's verified channels. An id with neither a staff nor a person record
+        (an agent id, an external ref) has nothing to compare and is not a match here;
+        callers compare ids themselves. The verified channels of every customer person a
+        group links count as the group's own; a linked person that cannot be read fails
+        closed. An id that names both a staff and a person record is compared as both.
+        Accepted residual (ADR-0085: the group walks links, not channels): a staff
+        account found only through a shared channel is not walked on, so the persons
+        and accounts it links are not added to the group. A bad input, a missing or
+        dangling record, or any store error raises IDN-071 (`link_lookup_failed`):
+        the caller refuses."""
+        try:
+            if (not isinstance(staff_id, str) or not staff_id
+                    or not isinstance(others, (tuple, list, frozenset, set))
+                    or not all(isinstance(o, str) and o for o in others)):
+                raise IdentityError("IDN-071", "link_lookup_failed")
+            ids, channels, persons = self._group_with_persons(staff_id)
+            for other in others:
+                if other in ids or other in persons:
+                    return True
+                # staff ids and person ids are separate stores: one id may name a
+                # record in each, so both are compared (PR #629 partner review, Medium 1)
+                if self.repo.get_staff(other) is not None:
+                    o_ids, o_ch, o_persons = self._group_with_persons(other)
+                    if ids & o_ids or channels & o_ch or persons & o_persons:
+                        return True
+                person = self.repo.get_person(other)
+                if person is not None and channels & {c.normalised() for c in person.verified_channels}:
+                    return True
+            return False
+        except Exception:
+            raise IdentityError("IDN-071", "link_lookup_failed") from None
 
     def _same_person(self, x, y) -> bool:
         """True when x and y may be one human: their link groups meet or share a

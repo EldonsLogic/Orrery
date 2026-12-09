@@ -4,6 +4,7 @@
 
 /**
  * Returns a conformance harness: { port, seed, alerts, acceptance }.
+ * Every function outside `port` may be sync or return a promise (the suite awaits it). Seeding a ref again replaces its state.
  *   seed.invoice(ref, state)       state: 'open' | 'checkout' (session started, not submitted) | 'pending' (submitted, being confirmed) | 'paid'
  *   seed.contact(ref)              a subscribed contact reachable by an unsubscribe link
  *   seed.document(ref, version, title?)  the current immutable revision for an accept link (a new text is a new version)

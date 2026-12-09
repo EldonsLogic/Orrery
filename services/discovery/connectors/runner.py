@@ -216,7 +216,7 @@ class _Run:
 
 def skeleton_eq(domain: str, protected: str) -> bool:
     from .sanitise import skeleton
-    return skeleton(domain) == protected.casefold() and domain.casefold() != protected.casefold()
+    return skeleton(domain) == skeleton(protected) and domain.casefold() != protected.casefold()
 
 
 def _refuse(r: _Run, code: str, reason: str, steps: int) -> dict:

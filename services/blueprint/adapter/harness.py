@@ -9,6 +9,8 @@ from __future__ import annotations
 import abc
 import importlib
 import os
+import re
+import sys
 from typing import Any, Callable
 
 from .fake import FakeAdapter, HooksDisabled
@@ -130,13 +132,53 @@ class FakeHarness(AdapterHarness):
         return FakeHarness(FakeAdapter(test_hooks=False), self.default_tenant)
 
 
+_ENGINE_TOPS = frozenset({"frappe", "erpnext", "hrms"})
+_LOADER_SPEC = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*:[A-Za-z_][A-Za-z0-9_]*", re.ASCII)
+
+
+def refuse_engine_module(spec: str) -> tuple[str, str]:
+    """Check a 'module:factory' loader spec before it is imported (QA-022 / QA-032, ADR-0080 point 3).
+
+    Shared by every loader that carries the '# engine-import-check: validated-loader' marker. Raises ValueError for a
+    spec that is not exactly 'dotted.module:factory' (ASCII identifiers) and for any module with a dotted segment named
+    frappe, erpnext or hrms (any letter case), so the engine is never imported in-process by services/ or connectors/.
+    Returns (module, factory) for a good spec."""
+    if not isinstance(spec, str) or not _LOADER_SPEC.fullmatch(spec):
+        raise ValueError("the loader spec must be 'module:factory'")
+    module, _, name = spec.partition(":")
+    if any(seg.lower() in _ENGINE_TOPS for seg in module.split(".")):
+        raise ValueError("the loader spec names a module that must not be imported here (ADR-0080)")
+    return module, name
+
+
+class EngineLoaded(ValueError):
+    """An engine module is loaded in-process (QA-032, ADR-0080 point 3); callers catch exactly this."""
+
+
+def refuse_loaded_engine() -> None:
+    """Fail closed when an engine module is in sys.modules after an adapter import (QA-032, Q-795 default, ADR-0080
+    point 3): an allowed module that loads the engine in-process would run services code inside the engine process.
+    This detects the load; it does not stop the adapter package's top-level code from having run. Loaders call it after
+    the import, after the factory lookup and again after the factory returns. Raises EngineLoaded."""
+    loaded = sorted(n for n in list(sys.modules) if n.split(".")[0].lower() in _ENGINE_TOPS)
+    if loaded:
+        raise EngineLoaded("the adapter loaded an engine module in-process, which is refused (ADR-0080)")
+
+
 def make_harness() -> AdapterHarness:
     """The fake, or the adapter named by ADAPTER_HARNESS=module:factory (a zero-argument callable)."""
     spec = os.environ.get("ADAPTER_HARNESS")
     if not spec:
         return FakeHarness()
-    module, _, name = spec.partition(":")
-    return getattr(importlib.import_module(module), name)()  # engine-import-check: validated-loader operator-set ADAPTER_HARNESS spec, not caller input
+    module, name = refuse_engine_module(spec)
+    imported = importlib.import_module(module)  # engine-import-check: validated-loader operator-set ADAPTER_HARNESS spec, shape and engine names refused by refuse_engine_module
+    refuse_loaded_engine()
+    factory = getattr(imported, name)
+    refuse_loaded_engine()  # a lazy module __getattr__ may load the engine during the lookup (Sam #523 review 4 Medium 1)
+    harness = factory()
+    refuse_loaded_engine()  # the factory may load the engine too (lbl #523)
+    return harness
 
 
-__all__ = ["AdapterHarness", "FakeHarness", "HooksDisabled", "make_harness"]
+__all__ = ["AdapterHarness", "EngineLoaded", "FakeHarness", "HooksDisabled", "make_harness", "refuse_engine_module",
+           "refuse_loaded_engine"]

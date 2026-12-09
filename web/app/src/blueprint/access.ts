@@ -21,3 +21,7 @@ export function scopeOf(bp: Blueprint, caller: Caller): Scope {
 
 /** Nothing opens for a caller with no role the Blueprint knows. */
 export const canViewBlueprint = (bp: Blueprint, caller: Caller): boolean => scopeOf(bp, caller).roles.length > 0;
+
+/** Only a role whose function is owner may decide on the Blueprint (the backend accepts the owner role only). The general manager reads the proposal and cannot approve it. */
+export const canDecideBlueprint = (bp: Blueprint, caller: Caller): boolean =>
+  bp.roles.some((r) => r.function === 'owner' && caller.roleIds.includes(r.id));

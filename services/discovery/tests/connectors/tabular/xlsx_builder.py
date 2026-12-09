@@ -71,7 +71,9 @@ def build(sheets, names=(), extra=None, content_types_extra="", wb_extra="", doc
             parts[f"xl/worksheets/_rels/sheet{n}.xml.rels"] = (
                 f'{XML}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
                 f'<Relationship Id="rId1" Type="{REL}/comments" Target="../comments{n}.xml"/></Relationships>')
-    dn = "".join(f'<definedName name="{escape(a)}">{escape(b)}</definedName>' for a, b in names)
+    # a name is (name, text) or (name, text, localSheetId)
+    dn = "".join(f'<definedName name="{escape(n[0])}"' + (f' localSheetId="{n[2]}"' if len(n) > 2 else "") +
+                 f'>{escape(n[1])}</definedName>' for n in names)
     dn = f"<definedNames>{dn}</definedNames>" if dn else ""
     pr = '<workbookPr date1904="1"/>' if date1904 else ""
     parts["xl/workbook.xml"] = (f'{XML}{doctype}<workbook {NS} {RNS}>{pr}<sheets>{"".join(wb_sheets)}</sheets>{dn}{wb_extra}</workbook>')

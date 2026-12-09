@@ -65,7 +65,7 @@ jobs:
           python-version: "3.12"
 
       - name: Install test framework
-        run: pip install "pytest==9.2.0"
+        run: pip install "pytest==9.2.0" "pytest-xdist==3.8.0"
 
       - name: Detect changed service and test paths (fail-closed)
         id: filter
@@ -181,7 +181,7 @@ jobs:
 
       # --- services/blueprint ---
       - name: Install dependencies (services/blueprint)
-        if: steps.filter.outputs.blueprint == 'true'
+        if: steps.filter.outputs.blueprint == 'true' && !cancelled()
         run: pip install -r services/blueprint/requirements.txt "pydantic>=2"
 
       - name: Lint (services/blueprint)
@@ -190,7 +190,7 @@ jobs:
 
       - name: Blueprint validator, compiler and adapter tests
         if: steps.filter.outputs.blueprint == 'true' && !cancelled()
-        run: python3 -m pytest services/blueprint/tests -q
+        run: python3 -m pytest services/blueprint/tests -q -n auto
 
       - name: Contract example validates
         if: steps.filter.outputs.blueprint == 'true' && !cancelled()
@@ -224,7 +224,7 @@ jobs:
 
       # --- services/discovery ---
       - name: Install dependencies (services/discovery)
-        if: steps.filter.outputs.discovery == 'true'
+        if: steps.filter.outputs.discovery == 'true' && !cancelled()
         run: pip install -r services/discovery/requirements.txt -r services/blueprint/requirements.txt
 
       - name: Lint (services/discovery)
@@ -243,7 +243,7 @@ jobs:
 
       # --- services/gateway ---
       - name: Install dependencies (services/gateway)
-        if: steps.filter.outputs.gateway == 'true'
+        if: steps.filter.outputs.gateway == 'true' && !cancelled()
         run: pip install -r services/blueprint/requirements.txt "pydantic>=2"
 
       - name: Lint (services/gateway)
@@ -259,7 +259,7 @@ jobs:
 
       # --- services/operate ---
       - name: Install dependencies (services/operate)
-        if: steps.filter.outputs.operate == 'true'
+        if: steps.filter.outputs.operate == 'true' && !cancelled()
         run: pip install -r services/blueprint/requirements.txt "pydantic>=2"
 
       - name: Lint (services/operate)
@@ -268,7 +268,7 @@ jobs:
 
       - name: Tool API and AG-UI tests (OPR-003, OPR-020)
         if: steps.filter.outputs.operate == 'true' && !cancelled()
-        run: python3 -m pytest services/operate/tests -q
+        run: python3 -m pytest services/operate/tests -q -n auto
 
       - name: Operate tenant memory tests
         if: steps.filter.outputs.operate == 'true' && !cancelled()
@@ -276,7 +276,7 @@ jobs:
 
       # --- services/studio ---
       - name: Install dependencies (services/studio)
-        if: steps.filter.outputs.studio == 'true'
+        if: steps.filter.outputs.studio == 'true' && !cancelled()
         run: pip install -r services/blueprint/requirements.txt "pydantic>=2"
 
       - name: Lint (services/studio)
@@ -285,11 +285,11 @@ jobs:
 
       - name: Studio API and static tests
         if: steps.filter.outputs.studio == 'true' && !cancelled()
-        run: python3 -m pytest services/studio/tests -q
+        run: python3 -m pytest services/studio/tests -q -n auto
 
       # --- apps/engine ---
       - name: Install dependencies (apps/engine)
-        if: steps.filter.outputs.engine == 'true'
+        if: steps.filter.outputs.engine == 'true' && !cancelled()
         run: pip install -r services/blueprint/requirements.txt "pydantic>=2" "werkzeug==3.1.3" "pymysql>=1.1" "hijridate==2.6.0"
 
       - name: Lint (apps/engine)
@@ -482,13 +482,13 @@ jobs:
 
       # --- evals ---
       - name: Install dependencies (evals)
-        if: steps.filter.outputs.evals == 'true'
+        if: steps.filter.outputs.evals == 'true' && !cancelled()
         run: pip install -r services/blueprint/requirements.txt -r evals/requirements.txt -r services/discovery/requirements.txt
 
       - name: Eval harness tests and sets
         if: steps.filter.outputs.evals == 'true' && !cancelled()
         run: |
-          python3 -m pytest evals/tests -q
+          python3 -m pytest evals/tests -q -n auto
           python3 -m evals.harness check
 
       - name: Eval release gate (QA-010)
@@ -511,7 +511,7 @@ jobs:
         # Any contracts/ change selects every suite, so the scripts flag is true here.
         if: steps.filter.outputs.scripts == 'true' && !cancelled()
         run: |
-          pip install jsonschema referencing pytest
+          pip install jsonschema referencing pytest rfc3339-validator==0.1.4
           python3 -m pytest contracts/tests -q
 
       # --- infra ---
@@ -530,7 +530,7 @@ jobs:
 
       # --- components ---
       - name: Install dependencies (components)
-        if: steps.filter.outputs.components == 'true'
+        if: steps.filter.outputs.components == 'true' && !cancelled()
         run: pip install -r services/blueprint/requirements.txt
 
       - name: Trading Arabic pack and engine audit tests

@@ -53,6 +53,7 @@ class UpdatesConfig:
     step_workers: int = 8  # threads that run the steps of async streams; separate from the pool the chat stream uses
     on_alert: object = None  # (name, caller_tenant_id) -> None, for the alerting system; never given foreign ids
     tenant_mismatch_count: int = 0  # per process, every foreign-tenant item a feed returned (the audit dedupes)
+    authorize_failed_count: int = 0  # per process, every `authorize` call that raised (a plain denial is not counted)
     _pool: object = None
     _open: dict = field(default_factory=dict)
     _lock: threading.Lock = field(default_factory=threading.Lock)
@@ -78,9 +79,20 @@ class UpdatesConfig:
         with self._lock:
             self.tenant_mismatch_count += 1
         log.error("agui alert name=tenant_mismatch tenant=%s", tenant_id)
+        self._alert("tenant_mismatch", tenant_id)
+
+    def authorize_failed(self, tenant_id: str, error: Exception) -> None:
+        """The authorizer raised: the item is still denied, but an outage must not look like a run of denials.
+        Only the error's type is logged; its text may name a record."""
+        with self._lock:
+            self.authorize_failed_count += 1
+        log.error("agui alert name=authorize_failed tenant=%s error=%s", tenant_id, type(error).__name__)
+        self._alert("authorize_failed", tenant_id)
+
+    def _alert(self, name: str, tenant_id: str) -> None:
         if self.on_alert is not None:
             try:
-                self.on_alert("tenant_mismatch", tenant_id)
+                self.on_alert(name, tenant_id)
             except Exception:
                 log.exception("agui alert hook failed")
 
@@ -134,7 +146,8 @@ def _fields(cfg, principal, n):
     """The record and field grant in force now: a frozenset of param names, or None to deny. Fails closed."""
     try:
         fields = cfg.authorize(principal, n)
-    except Exception:
+    except Exception as exc:
+        cfg.authorize_failed(principal.tenant_id, exc)
         return None
     if not isinstance(fields, (set, frozenset)) or not all(isinstance(f, str) for f in fields):
         return None
@@ -270,7 +283,7 @@ def _stream(deps, cfg, p, surfaces, seq, locale, headers, clock, max_polls, max_
                     continue
                 if nseq <= seq:
                     raise DomainFailure("limit")  # a feed that goes backwards is a fault, not data
-                seq, progressed = nseq, True  # advance (privately) past dropped items too, so one bad item never stalls the stream
+                seq, progressed = nseq, True  # past dropped items too (no stall); the heartbeat signs this, so no resume retries them
                 fresh, allowed = current()  # re-verified per item: a revocation mid-batch stops the rest of it
                 try:  # one item that cannot be checked or framed is dropped, never allowed to end the stream
                     reason, value = check(n, p.tenant_id, allowed)

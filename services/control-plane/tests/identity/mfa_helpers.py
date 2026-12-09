@@ -66,6 +66,16 @@ class FakeBootstrap:
         return issued if t is not None and hmac.compare_digest(t, ticket) else None
 
 
+class AllowSources:
+    """Gateway SourceThrottle stand-in: allows every source unless blocked."""
+
+    def __init__(self):
+        self.blocked = set()
+
+    def allow(self, source, now):
+        return source not in self.blocked
+
+
 class Hooked(InMemoryFactorRepository):
     """Runs `on_factors_for` right after a snapshot is returned (interleaving tests)."""
 
@@ -90,8 +100,10 @@ class MfaWorld:
         self.w = w
         self.factors = repo or Hooked()
         self.passwords, self.bootstrap, self.box = FakePasswords(), FakeBootstrap(w.clock), FakeBox()
+        self.sources = AllowSources()
         self.svc = MfaService(idn=w.idn, factors=self.factors, box=self.box,
-                              passwords=self.passwords, bootstrap=self.bootstrap, config=FAST)
+                              passwords=self.passwords, sources=self.sources,
+                              bootstrap=self.bootstrap, config=FAST)
 
     def key(self, factor_id):
         f = self.factors.get_factor(factor_id)

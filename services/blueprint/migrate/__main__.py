@@ -1,6 +1,6 @@
 """CLI. From the repo root:
 
-    PYTHONPATH=services/blueprint python3 -m migrate BLUEPRINT.json [--to X.Y.Z] [--allow-non-draft]
+    PYTHONPATH=services/blueprint python3 -m migrate BLUEPRINT.json [--to X.Y.Z]
 
 Prints JSON ({"ok", "from", "to", "steps", "blueprint"} or {"ok": false, "errors"}). Exit 0 migrated or already
 current, 1 on a refusal or unreadable input. Nothing is written to disk.
@@ -23,7 +23,6 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="migrate", description="Migrate a Blueprint to another schema version.")
     ap.add_argument("blueprint", type=Path)
     ap.add_argument("--to", dest="target", default=None, help="target schemaVersion (default: latest)")
-    ap.add_argument("--allow-non-draft", action="store_true", help="also migrate a frozen (non-draft) Blueprint")
     args = ap.parse_args(argv)
     try:
         doc = json.loads(args.blueprint.read_text(encoding="utf-8"))
@@ -31,7 +30,7 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps({"ok": False, "errors": [{"code": "MIG-INPUT-002", "path": "/",
                                                       "message": f"cannot read input ({type(exc).__name__})"}]}))
         return 1
-    r = migrate(doc, args.target, allow_non_draft=args.allow_non_draft)
+    r = migrate(doc, args.target)
     if not r.ok:
         print(json.dumps({"ok": False, "errors": [{"code": i.code, "path": i.path, "message": i.message} for i in r.errors]},
                          ensure_ascii=False, sort_keys=True))

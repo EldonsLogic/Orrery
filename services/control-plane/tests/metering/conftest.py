@@ -66,7 +66,7 @@ class World:
         from identity import StaffIdentity
         self.repo.put_staff(StaffIdentity("s-1", "s-1", mfa_enrolled=True))
         tok = self.idn.issue_staff_token("s-1", mfa_satisfied=True, auth_time=self.clock())
-        return self.idn.verify_staff_token(tok.access_token)
+        return self.idn.verify_staff_human_token(tok.access_token)
 
 
 @pytest.fixture

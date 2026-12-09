@@ -65,8 +65,10 @@ def test_example_blueprint_against_fixture_library():
     # the template sets a parameter the fixture manifest does not declare: a configuration gap
     assert r["compliance:einvoicing.zatca_phase2"]["status"] == "partial"
     assert "parameter_unknown" in codes(r["compliance:einvoicing.zatca_phase2"])
-    # the example targets another engine adapter than the fixture manifests: flagged
-    assert "engine_incompatible" in codes(by_id(analyse(BP, fixture_lib()))["entity:customer"])
+    # a blueprint that targets another engine adapter than the fixture manifests: flagged
+    other = copy.deepcopy(BP)
+    other["meta"]["engineTarget"] = {"adapter": "other_engine", "versionSet": "set-example"}
+    assert "engine_incompatible" in codes(by_id(analyse(other, fixture_lib()))["entity:customer"])
 
 
 def test_covered_has_manifest_evidence_and_blueprint_pointer():

@@ -198,7 +198,7 @@ def test_an_unreadable_adr_or_criteria_file_is_refused_not_a_crash(tmp_path):
 
 TAGGED_ROWS = {
     "SA": {"LEG-007", "LEG-011", "CMP-004", "CMP-007", "CMP-008", "CMP-010", "CMP-013", "CMP-016", "CMP-018",
-           "CMP-049", "CMP-071", "CMP-056", "CMP-057", "CMP-058", "PLT-055"},
+           "CMP-049", "CMP-057", "CMP-058"},
     "AE": {"CMP-011", "CMP-012", "CMP-014", "CMP-060", "CMP-061"},
 }
 

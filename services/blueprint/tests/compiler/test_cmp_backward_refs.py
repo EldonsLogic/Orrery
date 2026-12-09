@@ -104,9 +104,13 @@ def test_entity_add_is_created_then_linked():
             assert s["sourceOps"] == adds[ptr]["sourceOps"] and s["seq"] > adds[ptr]["seq"]
 
 
-def test_approvals_come_before_workflows_and_locations_parent_first():
+def test_approvals_before_workflows_einvoicing_after_its_component_locations_parent_first():
     a = _c(H.blueprint())
     assert max(_seq(a, "approval.upsert").values()) < min(_seq(a, "workflow.upsert").values())
+    einv = next(s for s in a["steps"] if s["kind"] == "settings.set" and s["params"]["property"] == "/eInvoicing")
+    assert step_references(einv) == ["/components/compliance.zatca_sa"]  # it names its component: linked after it
+    assert einv["phase"] == 10 and einv["seq"] > _seq(a, "component.enable")[
+        "/components/compliance.zatca_sa"]
     loc = _seq(a, "location.upsert")
     for l in H.blueprint()["locations"]:
         if l.get("parent"):

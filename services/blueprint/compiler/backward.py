@@ -8,8 +8,9 @@ when it runs (engine-adapter.md 9.4). Cycles are split into a create step and a 
   becomes a phase 10 `entity.set_property` with property `/workflow`, after the phase 9 `workflow.upsert` (create
   then link: a workflow names its entity, so entity and workflow are always a cycle). Both repeat the entity.add's
   `sourceOps`. A Link cycle among new entities is split as before (ADR-0075), in an inverse too.
-- Phases (PHASE_V2): approvals before the workflows that name them; every `entity.set_property /workflow` in the link
-  phase; removals mirror it (workflow.disable before approval.disable).
+- Phases (PHASE_V2): approvals before the workflows that name them; every `entity.set_property /workflow` and the
+  compliance `settings.set` of `/eInvoicing` (it names its component) in the link phase; removals mirror it
+  (workflow.disable before approval.disable).
 - Locations are upserted parent first.
 The compile then checks the invariant (`forward_refs`) and refuses an artifact that still has a forward reference
 (CMP-ART-009), so a reference graph this module does not order is never emitted.
@@ -31,13 +32,20 @@ PHASE_V2 = {"settings.set": 1, "component.enable": 2, "component.configure": 2, 
             "report.upsert": 11, "report.disable": 12, "workflow.disable": 13, "approval.disable": 14,
             "role.disable": 15, "binding.disable": 16, "option.quarantine": 16, "relation.quarantine": 16,
             "field.quarantine": 16, "entity.quarantine": 17, "location.disable": 18, "component.disable": 19}
-LINK_PHASE = 10  # entity.set_property with property /workflow
+LINK_PHASE = 10  # entity.set_property /workflow, and settings.set /compliance /eInvoicing (names its component)
+EINVOICING = "/eInvoicing"
 CREATES = {"location.upsert", "component.enable", "entity.add", "field.add", "relation.add", "option.add",
            "binding.add", "role.upsert", "approval.upsert", "workflow.upsert", "report.upsert"}
 
 
+def _einvoicing(step: dict) -> bool:
+    prop = step["params"].get("property")
+    return step["kind"] == "settings.set" and step["pointer"] == "/compliance" and isinstance(prop, str) and (
+        prop == EINVOICING or prop.startswith(EINVOICING + "/"))
+
+
 def phase(step: dict) -> int:
-    if step["kind"] == "entity.set_property" and step["params"].get("property") == LINK_PROPERTY:
+    if (step["kind"] == "entity.set_property" and step["params"].get("property") == LINK_PROPERTY) or _einvoicing(step):
         return LINK_PHASE
     return PHASE_V2[step["kind"]]
 
@@ -112,7 +120,8 @@ def order_locations(steps: list[dict]) -> list[dict]:
 
 def step_references(step: dict) -> list[str]:
     """plan.references plus what a 0.4.0 step adds: the target of a link field.add or relation.add, the component of a
-    binding.add and the workflow an entity.set_property /workflow names."""
+    binding.add, the workflow an entity.set_property /workflow names and the e-invoicing component a compliance
+    settings.set names. A role's homeView (reports, transitions) is not listed: no adapter persists it (5.1)."""
     refs = set(references(step))
     kind, params = step["kind"], step["params"]
     d = params.get("definition")
@@ -123,6 +132,12 @@ def step_references(step: dict) -> list[str]:
         refs.add("/components/" + _esc(d["component"]))
     elif kind == "entity.set_property" and params.get("property") == LINK_PROPERTY and isinstance(params.get("after"), str):
         refs.add("/workflows/" + _esc(params["after"]))
+    elif _einvoicing(step):
+        after = params.get("after")
+        cid = after.get("componentId") if params["property"] == EINVOICING and isinstance(after, dict) else \
+            after if params["property"] == EINVOICING + "/componentId" else None
+        if isinstance(cid, str):
+            refs.add("/components/" + _esc(cid))
     own = step["pointer"]
     return sorted(r for r in refs if r != own and not own.startswith(r + "/"))
 

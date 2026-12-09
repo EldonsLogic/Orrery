@@ -13,6 +13,8 @@ At compiled-artifact 0.3.0 ([ADR-0106](ADR-0106-compiled-artifact-certification-
 - a relation or a Link into a built-in entity points to a later entity of the same phase;
 - a location names a parent that sorts after it.
 
+The plan view does not see one more: the compliance `eInvoicing` setting (phase 1) names its component (phase 2). A role's `homeView` names reports and workflow transitions, but no adapter persists `homeView` (5.1), so it never reaches a step.
+
 Phase numbers are fixed per step kind by the schema, so the first two classes cannot be fixed without a new artifact schema version. The fake adapter and the engine adapter speak 0.1 to 0.3 only, so the new order must be opt-in per adapter.
 
 ## Decision
@@ -33,7 +35,7 @@ Phase numbers are fixed per step kind by the schema, so the first two classes ca
    7. `role.upsert`
    8. `approval.upsert`
    9. `workflow.upsert`
-   10. `entity.set_property /workflow` (the link)
+   10. `entity.set_property /workflow` (the link), and the compliance `settings.set` of `/eInvoicing`, which names its component
    11. `report.upsert`
    12. `report.disable`
    13. `workflow.disable`
@@ -44,7 +46,7 @@ Phase numbers are fixed per step kind by the schema, so the first two classes ca
    18. `location.disable`
    19. `component.disable`
 
-   Removals mirror the additions, so an entity is unlinked before its workflow is disabled, and a workflow is disabled before the approvals it names. In 0.4.0, every `entity.set_property /workflow` sits in phase 10, including an incremental change of an existing entity's workflow. 0.1.0 to 0.3.0 keep their table (`$defs.phasesV1`).
+   Removals mirror the additions: a kept entity is unlinked before its workflow is disabled, and a workflow is disabled before the approvals it names. A quarantined entity (phase 17) keeps naming a workflow disabled at phase 13. Both stay stored, since removal is quarantine or disable, never deletion. In 0.4.0, every `entity.set_property /workflow` sits in phase 10, including an incremental change of an existing entity's workflow. 0.1.0 to 0.3.0 keep their table (`$defs.phasesV1`).
 5. **Adapter duty (contract 9.4, ADP-C-077).** An adapter that lists 0.4.0:
    - plans and applies each step against the site as the earlier steps leave it;
    - restores a retained entity whose definition equals the `entity.add` definition plus the steps detached from it;
@@ -59,7 +61,7 @@ Phase numbers are fixed per step kind by the schema, so the first two classes ca
 - Make built-in Link targets hard edges: they would create cycles that need splitting with no need, because the engine type exists before any step (Q-722).
 
 ## Consequences
-- With 0.4.0 the golden initial build has no forward reference (plan view `forwardRefs` empty). Default compiles, the golden artifact, the snapshots and the 0.3.0 samples do not change.
+- With 0.4.0 the golden initial build has no forward reference, by the plan view (15 rows at 0.3.0, none at 0.4.0) and by the compiler's fuller check, which also covers the e-invoicing setting. Default compiles, the golden artifact, the snapshots and the 0.3.0 samples do not change.
 - The plan view still counts a later step at the same pointer as a forward reference. For a change, that includes a 0.4.0 workflow link on an entity that already exists, which is a modification, not a creation. The compiler's own check (`compiler/backward.py`) uses creation.
 - Nothing applies a 0.4.0 artifact yet. The fake adapter (BPL lane) and the engine adapter (ERP lane, partner) must each list 0.4.0, carry out section 5 of this ADR and pass ADP-C-077 before a caller sends 0.4.0. Until then, Q-54 holds on the compiler side only.
 - A relation of a new entity becomes an explicit `relation.add` step instead of an inline definition, which an adapter does not create on `entity.add` (9.4 item 4). Whether any adapter creates inline relations some other way today is UNVERIFIED.

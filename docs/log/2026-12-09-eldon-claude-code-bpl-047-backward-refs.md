@@ -6,7 +6,7 @@ Tool and model: claude-code / opus-5.5
 Plan IDs: BPL-047
 
 ## Summary
-Q-54 (backward-only step references with create-then-link) for BPL-047, compiler and contract side, under ADR-0115 (Proposed), stacked on #598 (BPL-086, compiled artifact 0.3.0). New compiled-artifact and adapter contract 0.4.0, emitted only for an adapter that lists it; default output byte-identical. Tests written first against the golden plan view (15 forward references at 0.3.0, none at 0.4.0).
+Q-54 (backward-only step references with create-then-link) for BPL-047, compiler and contract side, under ADR-0115 (Proposed), stacked on #598 (BPL-086, compiled artifact 0.3.0). New compiled-artifact and adapter contract 0.4.0, emitted only for an adapter that lists it; default output byte-identical. Tests written first against the golden plan view (15 rows with forward references at 0.3.0, none at 0.4.0). Review before handback (advisor) found a reference the plan view does not list: the compliance `eInvoicing` setting names its component; it is now in the link phase and in the compiler check. Role `homeView` references are out of scope (no adapter persists `homeView`).
 
 ## Files touched
 - services/blueprint/compiler/backward.py (new): detach relations and workflow from entity.add, 0.4.0 phases, locations parent first, the invariant check (CMP-ART-009).

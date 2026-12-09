@@ -342,6 +342,8 @@
       "blueprint": "Business blueprint",
       "chat": "Chat",
       "branding": "Branding",
+      "expand": "Expand navigation",
+      "collapse": "Collapse navigation",
       "documents": "Document templates"
     },
     "workspace": {
@@ -1398,8 +1400,9 @@
   "chat": {
     "title": "Chat",
     "empty": {
-      "intro": "Ask about your business or tell the assistant what to do. Try one of these.",
-      "suggestions": "Suggested prompts"
+      "intro": "Ask about your business or tell Seshna what to do. Answers come from your records, and nothing is written until a person approves it.",
+      "suggestions": "Suggested prompts",
+      "title": "What would you like to know?"
     },
     "suggestions": {
       "owner": {
@@ -1426,7 +1429,7 @@
     "roles": {
       "log": "Conversation",
       "user": "You",
-      "assistant": "Assistant",
+      "assistant": "Seshna",
       "system": "System"
     },
     "mode": {
@@ -1451,18 +1454,19 @@
     },
     "composer": {
       "label": "Message",
-      "placeholder": "Write a message",
+      "placeholder": "Ask about sales, cash, stock or a record",
       "hint": "Enter sends, Shift+Enter starts a new line.",
       "send": "Send",
       "cancel": "Stop",
-      "count": "{used} of {max}"
+      "count": "{used} of {max}",
+      "placeholderShort": "Ask a question"
     },
     "stream": {
-      "working": "The assistant is working",
+      "working": "Seshna is working",
       "cancelling": "Stopping"
     },
     "activity": {
-      "title": "What the assistant did",
+      "title": "What Seshna did",
       "risk": "Risk class {risk}",
       "outcome": {
         "running": "Running",
@@ -1470,28 +1474,34 @@
         "pending_approval": "Sent for approval",
         "denied": "Not allowed",
         "error": "Failed"
-      }
+      },
+      "summary": "{count, plural, one {# step} other {# steps}}"
     },
     "confirm": {
-      "title": "Confirm before it is written",
-      "intro": "The assistant wants to run {tool} (risk {risk}). Check what will change.",
-      "summary": "Summary of the change",
-      "action": "Action",
-      "target": "Target",
+      "title": "Proposed change",
+      "intro": "Seshna drafted this change. Check it before anything is written.",
+      "unknownAction": "Seshna cannot describe this action in plain words, so it cannot be confirmed here. Cancel it and ask again.",
       "changes": "Changes",
       "change": "{field}: {before} to {after}",
       "empty": "empty",
       "noChanges": "No field values change.",
       "confirm": "Confirm",
-      "cancel": "Cancel"
+      "cancel": "Cancel",
+      "field": "Field",
+      "before": "Now",
+      "after": "After",
+      "edit": "Edit",
+      "editHint": "Edit declines this draft and takes you back to the message box, so you can say what to change.",
+      "note": "Nothing is written until you confirm.",
+      "status": "Status"
     },
     "approval": {
       "title": "Sent for approval",
-      "body": "{tool} (risk {risk}) needs an approver. Nothing has changed yet. It cannot be approved from the chat.",
+      "body": "Nothing has changed yet. A person must approve it in the approval inbox before anything posts.",
       "open": "Open the approval inbox"
     },
     "clarify": {
-      "title": "The assistant needs more detail",
+      "title": "Seshna needs more detail",
       "whichRecord": "Which record do you mean? Give a number or a name.",
       "whichPeriod": "Which period do you mean?",
       "whichAction": "What would you like to do with it?",
@@ -1501,11 +1511,29 @@
       "title": "The request did not complete",
       "forbidden": "Your role does not allow this.",
       "rate_limited": "Too many requests. Wait a moment and try again.",
-      "unavailable": "The assistant is not available right now. Try again later.",
+      "unavailable": "Seshna is not available right now. Try again later.",
       "invalid_request": "The request could not be understood.",
       "cancelled": "The request was stopped.",
       "timeout": "The request took too long.",
       "unknown": "Something went wrong. Try again."
+    },
+    "sources": {
+      "label": "Sources",
+      "open": "Open {record}"
+    },
+    "tools": {
+      "list": "List {entity}",
+      "get": "Open {entity}",
+      "create": "Create {entity}",
+      "update": "Update {entity}",
+      "submit": "Submit {entity}",
+      "cancel": "Cancel {entity}",
+      "deliver": "Deliver {entity}",
+      "generic": "Run a task"
+    },
+    "risk": {
+      "confirm": "You confirm",
+      "readOnly": "Read only"
     }
   },
   "onboarding": {
@@ -1839,6 +1867,75 @@
       }
     },
     "loading": "Working"
+  },
+  "home": {
+    "greeting": "Welcome back, {name}",
+    "loading": "Loading your overview",
+    "status": {
+      "live": "Live",
+      "simulating": "In simulation"
+    },
+    "ask": {
+      "title": "Ask <brand>Seshna</brand>",
+      "placeholder": "Ask about sales, cash or stock",
+      "submit": "Ask",
+      "hint": "Answers come from your records. Anything <brand>Seshna</brand> drafts waits for your approval.",
+      "suggestions": "Suggested questions",
+      "placeholderShort": "Ask a question"
+    },
+    "today": {
+      "title": "Today",
+      "deliveries": "Deliveries scheduled",
+      "collections": "Customer payments due",
+      "payments": "Supplier payments due",
+      "count": "{count, plural, one {{n} payment} other {{n} payments}}"
+    },
+    "journey": {
+      "title": "Your build",
+      "body": "<brand>Seshna</brand> is running a simulated month on your blueprint. Review it, then go live.",
+      "action": "Open the blueprint"
+    },
+    "kpis": {
+      "title": "This month",
+      "simulated": "Simulated figures",
+      "sales_month": "Sales this month",
+      "receivables": "Receivables outstanding",
+      "awaiting_approval": "Awaiting your approval",
+      "cash": "Cash in bank",
+      "up": "Up {value}%",
+      "down": "Down {value}%",
+      "overdue": "{count} overdue",
+      "oldest": "Oldest waiting {days, plural, one {{n} day} other {{n} days}}",
+      "vsLast": "on last month"
+    },
+    "approvals": {
+      "title": "Needs your approval",
+      "intro": "Drafted by <brand>Seshna</brand>. Nothing posts until you approve.",
+      "review": "Review",
+      "reviewLabel": "Review {item}",
+      "empty": "Nothing is waiting for you.",
+      "kind": {
+        "purchase_order": "Purchase order {ref}",
+        "supplier_payment": "Supplier payment {ref}",
+        "credit_note": "Credit note {ref}",
+        "discount": "Discount on order {ref}"
+      }
+    },
+    "activity": {
+      "title": "Recent activity",
+      "today": "Today",
+      "yesterday": "Yesterday",
+      "kind": {
+        "invoice_paid": "{party} paid invoice {ref}",
+        "drafted": "<brand>Seshna</brand> drafted {count, plural, one {{n} supplier payment} other {{n} supplier payments}} for approval",
+        "approved": "You approved {ref}",
+        "stock_low": "{party} is below the reorder level",
+        "order_created": "New order {ref} from {party}"
+      }
+    },
+    "currency": {
+      "SAR": "SAR"
+    }
   },
   "metrics": {
     "sales": {

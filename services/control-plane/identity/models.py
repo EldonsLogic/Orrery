@@ -120,6 +120,9 @@ class StaffChange:
     expires_at: int
     status: StaffChangeStatus = StaffChangeStatus.PENDING
     approved_by: Optional[str] = None
+    # who claimed it (pending -> applying) and when; the lease runs from claimed_at (PLT-048)
+    claimed_by: Optional[str] = None
+    claimed_at: Optional[int] = None
 
 
 @dataclass(frozen=True)

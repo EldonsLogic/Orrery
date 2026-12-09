@@ -24,6 +24,7 @@ MAX_SESSION_AGE = 7 * 24 * 3600  # a refresh family never outlives this after si
 REVOKE_REASONS = frozenset({"compromise", "logout", "admin"})
 SERVICE_ROLES = frozenset({"evidence_reader", "hold_issuer"})  # Q-490: all a service may hold
 STAFF_CHANGE_TTL = 24 * 3600  # a pending staff change expires after a day
+STAFF_CHANGE_LEASE = 60  # an `applying` claim older than this may be reclaimed (PLT-048)
 STAFF_CHANGE_ACTIONS = frozenset({"link", "unlink", "founder"})
 RESTRICTED_STAFF_ROLE = "platform_admin"  # guards staff links and the founder flag (Q-450)
 STEP_UP_MAX_AGE = 300  # admin-kind changes need an MFA sign-in this recent (ADR-0007 item 6)
@@ -440,8 +441,17 @@ class IdentityService:
             with self._apply_lock:
                 me = self._restricted_caller(caller, founder_ok=True)
                 change = self.repo.get_change(change_id) if isinstance(change_id, str) else None
-                if (change is None or change.status is not StaffChangeStatus.PENDING
-                        or change.expires_at <= self.now()):
+                now = self.now()
+                if change is None or change.expires_at <= now:
+                    raise IdentityError("IDN-073")
+                # A request left `applying` (store failure, process stop) is reclaimed
+                # once its lease has run out (PLT-048). It was never applied: the apply
+                # and the `applied` mark are one write, so an applied request is never
+                # `applying` and is never applied again.
+                reclaim = (change.status is StaffChangeStatus.APPLYING
+                           and _is_int(change.claimed_at)
+                           and change.claimed_at + STAFF_CHANGE_LEASE <= now)
+                if change.status is not StaffChangeStatus.PENDING and not reclaim:
                     raise IdentityError("IDN-073")
                 if caller.subject == change.requested_by:
                     raise IdentityError("IDN-071", "approver_is_requester")
@@ -461,54 +471,47 @@ class IdentityService:
                     # founder may make or remove one (Q-451). Bootstrap is only the
                     # case where no founder row exists at all (ADR-0085).
                     raise IdentityError("IDN-071", "founder_needs_founder_approval")
-                # Claim: PENDING -> APPLYING (compare-and-set), apply, then APPLIED.
-                # The loser of a race, or a stale approver, gets IDN-073 and applies nothing.
-                if self.repo.transition_change(
-                        change_id, StaffChangeStatus.PENDING,
-                        {"status": StaffChangeStatus.APPLYING}) is None:
+                # Claim (pending, or a lapsed applying claim) -> applying by this
+                # approver now, compare-and-set on the status and the old claim. The loser
+                # of a race, or a stale approver, gets IDN-073 and applies nothing.
+                claimed = self.repo.transition_change(
+                    change_id, change.status,
+                    {"status": StaffChangeStatus.APPLYING, "claimed_by": caller.subject,
+                     "claimed_at": now},
+                    {"claimed_by": change.claimed_by, "claimed_at": change.claimed_at})
+                if claimed is None:
                     raise IdentityError("IDN-073")
                 try:
+                    if reclaim:
+                        self.audit.record(at=self.clock(), action="staff.change.reclaimed",
+                                          decision=ALLOW, code="OK", realm=Realm.STAFF.value,
+                                          subject=caller.subject, tenant=None,
+                                          detail=f"change={change.change_id} "
+                                                 f"claimed_by={change.claimed_by}")
                     # audited before the state changes: if the record cannot be
-                    # written, nothing is applied and the request stays pending
+                    # written, nothing is applied and the request goes back to pending
                     self.audit.record(at=self.clock(), action="staff.change.apply_intent",
                                       decision=ALLOW, code="OK", realm=Realm.STAFF.value,
                                       subject=caller.subject, tenant=None,
                                       detail=self._change_detail(change, caller.subject))
-                    self._apply_change(change)
+                    done = self._apply_change(claimed, caller.subject)
                 except BaseException as err:
+                    done = self._applied_after_error(claimed, caller.subject)
+                    if done is None:
+                        self._release_claim(claimed, caller.subject, err)
+                        raise
+                    # The write committed but its reply was lost: the change is live and
+                    # marked applied. Never report it as denied; record it and notify.
                     try:
-                        self.audit.record(at=self.clock(), action="staff.change.apply_failed",
-                                          decision=DENY,
-                                          code=err.code if isinstance(err, IdentityError) else "ERROR",
-                                          realm=Realm.STAFF.value, subject=caller.subject,
-                                          tenant=None, detail=f"change={change.change_id}")
-                    except Exception:
-                        pass  # same outage: the caller still sees the original error below
-                    finally:
-                        # the request returns to pending even when the failure record
-                        # cannot be written (same outage), never stuck in applying
-                        self.repo.transition_change(
-                            change_id, StaffChangeStatus.APPLYING,
-                            {"status": StaffChangeStatus.PENDING})
-                    raise
-                try:
-                    done = self.repo.transition_change(
-                        change_id, StaffChangeStatus.APPLYING,
-                        {"status": StaffChangeStatus.APPLIED, "approved_by": caller.subject})
-                except Exception:
-                    done = None
-                if done is None:
-                    # The change is already live: never report it as denied. Record that
-                    # the mark is missing (a follow-up reclaims such a row) and notify.
-                    try:
-                        self.audit.record(at=self.clock(), action="staff.change.applied_unmarked",
+                        self.audit.record(at=self.clock(), action="staff.change.applied_late",
                                           decision=ALLOW, code="OK", realm=Realm.STAFF.value,
                                           subject=caller.subject, tenant=None,
                                           detail=f"change={change.change_id}")
                     except Exception:
                         pass
-                    done = replace(change, status=StaffChangeStatus.APPLIED,
-                                   approved_by=caller.subject)
+                if done is None:
+                    # another approver reclaimed it after this claim lapsed: nothing applied here
+                    raise IdentityError("IDN-073")
             self._notify(done, "applied")
 
     def _link_group(self, start) -> tuple:
@@ -587,14 +590,43 @@ class IdentityService:
             parts.append(f"staff_b={c.staff_b}")
         return " ".join(parts)
 
-    def _apply_change(self, c: StaffChange) -> None:
-        # only the changed field, on the current rows: a concurrent revocation or
-        # other write is kept, never overwritten by a stale row
-        if c.action == "founder":
-            self.repo.set_staff_founder(c.staff_a, c.flag, AUDITED)
-            return
-        # both sides in one transaction: never a one-way link
-        self.repo.change_staff_link(c.staff_a, c.staff_b, c.action == "link", AUDITED)
+    def _apply_change(self, claimed: StaffChange, approver):
+        # only the changed field, on the current rows (a concurrent revocation or other
+        # write is kept), both link sides and the applied mark in one transaction
+        return self.repo.apply_staff_change(claimed, approver, AUDITED)
+
+    def _applied_after_error(self, claimed: StaffChange, approver):
+        """After an apply error: the applied row if this approver's write committed
+        anyway (a lost reply), else None. A failed read is None (not known applied)."""
+        try:
+            cur = self.repo.get_change(claimed.change_id)
+        except Exception:
+            return None
+        if (cur is not None and cur.status is StaffChangeStatus.APPLIED
+                and cur.approved_by == approver and cur.claimed_by == claimed.claimed_by
+                and cur.claimed_at == claimed.claimed_at):
+            return cur
+        return None
+
+    def _release_claim(self, claimed: StaffChange, approver, err) -> None:
+        """Nothing was applied: record the failure and hand the request back (pending).
+        If the store is down for these writes too, the request stays `applying` and
+        the next approver reclaims it after the lease (PLT-048)."""
+        try:
+            self.audit.record(at=self.clock(), action="staff.change.apply_failed",
+                              decision=DENY,
+                              code=err.code if isinstance(err, IdentityError) else "ERROR",
+                              realm=Realm.STAFF.value, subject=approver,
+                              tenant=None, detail=f"change={claimed.change_id}")
+        except Exception:
+            pass  # same outage: the caller still sees the original error
+        try:
+            self.repo.transition_change(
+                claimed.change_id, StaffChangeStatus.APPLYING,
+                {"status": StaffChangeStatus.PENDING, "claimed_by": None, "claimed_at": None},
+                {"claimed_by": claimed.claimed_by, "claimed_at": claimed.claimed_at})
+        except Exception:
+            pass  # left applying: reclaimed after the lease
 
     def _validate_change(self, action, staff_a, staff_b, flag, requester) -> None:
         if action not in STAFF_CHANGE_ACTIONS:

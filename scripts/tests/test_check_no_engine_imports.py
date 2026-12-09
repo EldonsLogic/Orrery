@@ -1151,6 +1151,62 @@ class NoEngineImportsTests(unittest.TestCase):
         self.clean("f = eval\ng = f\ng(n)" + mark, rel=o)
         self.clean("import importlib as m\nm2 = m\n")
 
+    def test_builtin_name_rebound_to_another_api_is_conflicted(self):
+        # Fable read of #523, item 6: a builtin name rebound anywhere (even in an uncalled function or by an attribute
+        # write on any object) is conflicted; a call through it is dynamic and no marker exempts it
+        o = self.OWNED
+        mark = "  # engine-import-check: repo-owned-loader fixed path\n"
+        self.dynamic("__import__('frappe')\n__import__ = compile\n", line=1)
+        self.dynamic("def unused():\n    __import__ = compile\n__import__('frappe')\n", line=3)
+        self.dynamic("cfg = object()\ncfg.eval = compile\neval(n)\n", line=3)
+        self.dynamic("def unused():\n    exec = compile\nexec(src)\n", line=3)
+        self.dynamic("def unused():\n    from builtins import compile as exec\nexec(src)\n", line=3)
+        self.dynamic("class K:\n    __import__ = compile\n__import__(n)\n", line=3)
+        self.dynamic("setattr(cfg, '__import__', compile)\n__import__(n)\n", line=2)
+        self.dynamic("import importlib\ndef u():\n    exec = importlib.import_module\nexec('import frappe')\n", line=4)
+        self.dynamic("g = __import__\n__import__ = compile\ng(n)\n", line=3)
+        self.dynamic("__import__ = compile\ng = __import__\ng(n)\n", line=3)
+        self.dynamic("cfg.eval = compile\ncfg.eval(n)\n", line=2)
+        self.dynamic("eval = compile\neval(n)" + mark, line=2, rel=o)
+        # controls: the re.compile shadow and plain copies stay clean
+        self.clean("from re import compile\nr = compile('a+')\n")
+        self.clean("f = eval\ng = f\ng(expr, {'__builtins__': {}})" + mark, rel=o)
+
+    def test_setattr_of_a_tracked_api_under_a_computed_name_is_dynamic(self):
+        # Fable read of #523, item 7: the constant-name rule must not be bypassed by a non-literal name
+        self.dynamic("import importlib\nclass C: pass\nN = 'load'\nsetattr(C, N, importlib.import_module)\n"
+                     "C.load('frappe')\n", line=4)
+        self.dynamic("import importlib\nclass C: pass\nsetattr(C, name, importlib.import_module)\n", line=3)
+        self.dynamic("import importlib\nclass C: pass\nC.__setattr__(name, importlib)\n", line=3)
+        self.dynamic("import importlib\nimport builtins\nclass C: pass\n"
+                     "builtins.setattr(C, name, importlib.import_module)\n", line=4)
+        self.dynamic("import importlib\nclass C: pass\nsetattr(*[C, 'load', importlib.import_module])\n", line=3)
+        self.dynamic("import importlib\nclass C: pass\nsetattr(C, 'load', value=importlib.import_module)\n", line=3)
+        self.dynamic("import importlib\nclass C: pass\ns = setattr\ns(C, n, importlib.import_module)\n", line=4)
+        self.dynamic("import importlib\nfrom builtins import setattr as s\nclass C: pass\n"
+                     "s(C, n, importlib.import_module)\n", line=4)
+        self.dynamic("import importlib\nclass C: pass\nobject.__setattr__(C, n, importlib.import_module)\n", line=3)
+        # a variable name is never read, even one assigned once: the call is dynamic, not bound as 'load'
+        # controls: ordinary setattr calls and a __setattr__ delegate stay clean
+        self.clean("class C: pass\nsetattr(C, name, value)\nsetattr(C, 'x', 1)\n")
+        self.clean("class C:\n    def __setattr__(self, name, value):\n        object.__setattr__(self, name, value)\n")
+        self.clean("import importlib\nclass C: pass\nsetattr(C, 'load', importlib.import_module)\n")
+
+    def test_docstring_names_fable_read_gaps(self):
+        doc = SCRIPT.read_text(encoding="utf-8").split('"""')[1]
+        for word in ("non-literal name", "rebound to any other API", "getattr(builtins, 'setattr')"):
+            self.assertIn(word, doc)
+
+    def test_alias_pass_limit_boundary(self):
+        # 198 hops settle, 199 do not (the loop needs one more pass to see nothing changed)
+        def chain(n):
+            return "import importlib\n" + "".join(f"a{i} = a{i + 1}\n" for i in range(n)) \
+                + f"a{n} = importlib.import_module\na0('frappe')\n"
+        code, out = run_check({"m.py": chain(198)})
+        self.assertIn("forbidden engine import frappe", out)
+        code, out = run_check({"m.py": chain(199)})
+        self.assertIn("alias resolution did not settle", out)
+
     def test_alias_pass_limit_fails_the_file(self):
         # Sam fix-check of #523 at ca19f698 (new Medium): a file whose alias pass does not settle within MAX_PASSES
         # is refused as a whole, even when the call it hides takes an inert name

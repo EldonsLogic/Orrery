@@ -32,7 +32,7 @@ PLT-048 (staff change apply recovery), stacked on this branch. Follow-ups for th
 
 ## Review fixes (partner review on #629 at fad43ede)
 - Medium 1: an id that names both a staff and a person record is compared as both; the staff hit no longer skips the person comparison. Test added first.
-- Medium 2: `FlagAdmin.approve` records each same-person question the store asks and refuses (FLG-012, reason `not_asked`) unless the store asked about the very proposal it returned and got exactly False. Tests: a store that never asks, one that ignores a True answer, one that asks about another proposal.
+- Medium 2: `FlagAdmin.approve` records each same-person question the store asks and refuses (FLG-012, reason `not_asked`) unless the store asked about the very proposal it returned and every answer was exactly False. Tests: a store that never asks, one that ignores a True answer, one that asks about another proposal, one that asks twice and keeps the False.
 - Low 3: the channel-match residual is named in the `same_human_as_any` docstring (matches ADR-0085). Low 6: the Decisions line on Q-482 is corrected. Low 7: `_staff` calls `require_human`; a service-kind staff token that claims MFA is refused (FLG-010); docstring updated.
 - Not fixed here: Low 4 (channel normalisation, `identity/models.py`, not in this diff; PLT-048 channel-write row), Low 5 (host passes canonical ids; README follow-up), Low 8 (durable queue must check and append in one transaction).
-- Control-plane tests: 1000 passed.
+- Control-plane tests: 1001 passed.

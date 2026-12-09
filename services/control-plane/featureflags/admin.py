@@ -330,9 +330,11 @@ class FlagAdmin:
         if p is None:
             self._deny(claims, action, "FLG-015")
             raise FlagError("FLG-015")
-        # the store must have asked about exactly this proposal and got exactly False;
-        # a store that skipped or ignored the check refuses here (partner review, Medium 2)
-        if not any(q == p and answer is False for q, answer in asked):
+        # the store must have asked about exactly this proposal and every answer must be
+        # exactly False; a store that skipped or ignored the check refuses here (partner
+        # review, Medium 2). The proposal is then taken but not applied; no step-up is spent.
+        answers = [answer for q, answer in asked if q == p]
+        if not answers or any(answer is not False for answer in answers):
             self._deny(claims, action, "FLG-012", reason="not_asked")
             raise FlagError("FLG-012", "not_asked")
         self._spend_step_up(staff, action)

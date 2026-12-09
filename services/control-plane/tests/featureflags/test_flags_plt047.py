@@ -126,31 +126,40 @@ def test_expired_proposal_is_expired_for_everyone(w):
 
 
 # -- partner review of #629, Medium 2 and Low 7 ------------------------------------
-def _never_asks(real, pid, now, not_by, ask):
+def _never_asks(w, real, pid, now, not_by, ask):
     return real(pid, now, not_by=not_by, same_human=lambda p: False)
 
 
-def _ignores_the_answer(real, pid, now, not_by, ask):
-    ask(real.__self__._proposals[pid])
+def _ignores_the_answer(w, real, pid, now, not_by, ask):
+    ask(w.store._proposals[pid])
     return real(pid, now, not_by=not_by, same_human=lambda p: False)
 
 
-def _asks_about_another_proposal(real, pid, now, not_by, ask):
-    ask(dataclasses.replace(real.__self__._proposals[pid], proposer="s-3"))
+def _asks_about_another_proposal(w, real, pid, now, not_by, ask):
+    ask(dataclasses.replace(w.store._proposals[pid], proposer="s-3"))
     return real(pid, now, not_by=not_by, same_human=lambda p: False)
 
 
-def _asks(real, pid, now, not_by, ask):
+def _asks_twice_keeps_the_false(w, real, pid, now, not_by, ask):
+    p = w.store._proposals[pid]
+    ask(p)  # True: the approver is the proposer's person
+    row(w, "s-2")  # the link is gone before the second question
+    ask(p)  # False now; the earlier True must still refuse
+    return real(pid, now, not_by=not_by, same_human=lambda q: False)
+
+
+def _asks(w, real, pid, now, not_by, ask):
     return real(pid, now, not_by=not_by, same_human=ask)
 
 
 def _store_that(w, fake):
     real = w.store.take_proposal
     w.store.take_proposal = lambda pid, now, not_by=None, same_human=None: fake(
-        real, pid, now, not_by, same_human)
+        w, real, pid, now, not_by, same_human)
 
 
-@pytest.mark.parametrize("fake", [_never_asks, _ignores_the_answer, _asks_about_another_proposal])
+@pytest.mark.parametrize("fake", [_never_asks, _ignores_the_answer, _asks_about_another_proposal,
+                                  _asks_twice_keeps_the_false])
 def test_approval_refuses_unless_the_store_got_a_false_answer_for_it(w, fake):
     p = propose(w)
     row(w, "s-2", linked_staff_ids=frozenset({"s-1"}))  # the approver is the proposer's person

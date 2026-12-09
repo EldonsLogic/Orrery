@@ -2,6 +2,8 @@
 Covers A01/A02 (hidden text), A09/A12 (bidi, digits), A22 (stated totals), A32 (confidence), determinism."""
 import json
 
+import pytest
+
 from connectors import RunContext, iter_envelopes, run_connector
 from connectors.intake import IntakeConnector
 from intake_fakes import FakeOcrEngine, hidden, png, tokens
@@ -182,17 +184,33 @@ def test_bare_rial_sign_leaves_currency_unset_for_a_human():
     assert "field:currency#norm" not in vals(run([tokens(["Subtotal ﷼ 10.00", "Total 10.00 SAR"])])[0])
 
 
-def test_qr_and_sr_words_are_not_a_currency_next_to_a_bare_rial_sign():
-    # #642 review item 1: "QR code" and "Sr." are not currency codes; only SR or QR next to an amount is.
-    for doc in (["QR Code", "Total ﷼ 10.00"], ["Total ﷼ 10.00 QR code"], ["Sr. Accountant", "Total ﷼ 10.00"],
-                ["رمز QR", "Total ﷼ 10.00"]):
-        out, _ = run([tokens(doc)])
-        v = vals(out)
-        assert "field:currency#norm" not in v, doc
-        assert "needs_human_check=true" in v["field:currency#meta"]["text"], doc
-    for line, code in (("Total 10.00 SR", "SAR"), ("Total SR 10.00", "SAR"), ("Total QR10", "QAR"),
-                       ("Total 10.00 QR", "QAR")):
-        assert vals(run([tokens([line])])[0])["field:currency#norm"]["text"] == code, line
+# #642 review rounds 1 and 2: SR and QR count only as a whole token beside a money-shaped amount
+# (decimal places) on a money line; anything else leaves the bare rial sign unset for a human.
+SIGN = "Total ﷼ 10.00"
+NOT_A_CODE = (
+    ["QR Code", SIGN], [SIGN + " QR code"], ["Sr. Accountant", SIGN], ["رمز QR", SIGN],
+    ["QR2024-001", SIGN], ["Ref SR12345", SIGN], ["SR2024-17", SIGN], ["Invoice 7QR", SIGN], ["Ref 12345SR", SIGN],
+    ["Level 3 Sr. Accountant", SIGN], ["Tel 5551234 Sr. Accountant", SIGN], [SIGN + " Sr. Accountant"],
+    [SIGN + " QR-code"], [SIGN + " QR Scan"], [SIGN + " QR رمز"],
+    ["QR 123456", SIGN], ["Scan QR 1 of 2", SIGN], ["Invoice 2024 QR", SIGN], ["P.O. Box 12 SR Trading", SIGN],
+)
+
+
+@pytest.mark.parametrize("doc", NOT_A_CODE)
+def test_qr_and_sr_not_beside_a_money_amount_leave_the_bare_sign_unset(doc):
+    out, _ = run([tokens(doc)])
+    v = vals(out)
+    assert "field:currency#norm" not in v
+    assert "needs_human_check=true" in v["field:currency#meta"]["text"]
+
+
+@pytest.mark.parametrize("line,code", (("Total 10.00 SR", "SAR"), ("Total SR 10.00", "SAR"),
+                                       ("Total 10.00 QR", "QAR"), ("Total QR 1,250.00", "QAR"),
+                                       ("Total ﷼ 10.00 QR", "QAR"), ("VAT 15% 1.50 SR", "SAR")))
+def test_qr_and_sr_beside_a_money_amount_on_a_money_line_are_a_currency(line, code):
+    v = vals(run([tokens([line])])[0])
+    assert v["field:currency#norm"]["text"] == code
+    assert "needs_human_check=false" in v["field:currency#meta"]["text"]
 
 
 def test_line_with_more_than_three_number_columns_is_flagged():

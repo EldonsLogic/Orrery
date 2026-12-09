@@ -101,28 +101,43 @@ def find_dates(f: str) -> list:
 
 
 # --- currency ------------------------------------------------------------------------------------
-def _next_to_amount(code: str) -> str:
-    """SR and QR are a currency only right before or after an amount (one optional space);
-    "QR code", "رمز QR" and "Sr." never count (#642 review item 1)."""
-    return rf"(?:(?<=\d)|(?<=\d\s)){code}\b(?!\s*(?:code|كود))|\b{code}(?=\s?\d)"
-
-
 _CUR = (
-    ("SAR", re.compile(r"\bsar\b|" + _next_to_amount("sr") + r"|ر\.\s?س|ريال\s+سعودي")),
+    ("SAR", re.compile(r"\bsar\b|ر\.\s?س|ريال\s+سعودي")),
     ("AED", re.compile(r"\baed\b|د\.\s?ا\b|درهم")),
     ("EGP", re.compile(r"\begp\b|ج\.\s?م|جنيه")),
-    ("QAR", re.compile(r"\bqar\b|" + _next_to_amount("qr") + r"|ر\.\s?ق|ريال\s+قطري")),
+    ("QAR", re.compile(r"\bqar\b|ر\.\s?ق|ريال\s+قطري")),
 )
+# SR and QR are also reference prefixes, job titles ("Sr.") and "QR code", so they count only as a whole
+# token right beside a money-shaped amount (decimal places), on a line the caller marks as a money line,
+# and with nothing but the line end, a closing bracket or a non-letter after them (#642 review).
+_MONEY = r"\d{1,3}(?:[,٬]\d{3})+[.٫]\d{2}|\d+[.٫]\d{2}"
+_START = r"(?:^|(?<=[\s(]))"
+_END = r"(?=\s*$|\s*\)|\s+[^\w\s])|(?=\s+\d)"
+
+
+def _short(code: str):
+    return re.compile(rf"{_START}(?:{_MONEY})\s?(?P<a>{code})(?:{_END})"
+                      rf"|{_START}(?P<b>{code})\s?(?:{_MONEY})(?:{_END})")
+
+
+_SHORT = (("SAR", _short("sr")), ("QAR", _short("qr")))
 _RIAL_SIGN = "﷼"
 
 
-def find_currency(f: str) -> Optional[tuple]:
+def find_currency(f: str, money_line: bool = False) -> Optional[tuple]:
     """Return (code, ambiguous, span). A bare rial sign has no code (None) and is flagged ambiguous:
-    it may be SAR or QAR, so the currency stays unset for a human to choose (Q-117)."""
+    it may be SAR or QAR, so the currency stays unset for a human to choose (Q-117). SR and QR are read
+    only when money_line is true (a subtotal, VAT, total or item line, set by the caller)."""
     for code, rx in _CUR:
         m = rx.search(f)
         if m:
             return code, False, m.span()
+    if money_line:
+        for code, rx in _SHORT:
+            m = rx.search(f)
+            if m:
+                g = "a" if m.group("a") else "b"
+                return code, False, m.span(g)
     i = f.find(_RIAL_SIGN)
     if i >= 0:
         return None, True, (i, i + 1)

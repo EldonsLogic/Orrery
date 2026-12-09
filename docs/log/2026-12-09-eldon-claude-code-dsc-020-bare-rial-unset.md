@@ -14,6 +14,7 @@ Built the last DSC-020 item, Q-117: document intake no longer reads a bare rial 
 - services/discovery/tests/connectors/intake/test_intake_extract.py, test_intake_parse.py: expectations flipped from SAR to unset; new tests for the unset value, a same-line explicit code and the first-line-decides rule.
 - docs/PLAN.md: DSC-020 done.
 - Review round 1 (#642 comment, item 1 blocking): `parse.py` SR and QR count as a currency only next to an amount, so "QR Code", "رمز QR" and "Sr." no longer give a code beside a bare rial sign; `fields.py` flags an item line with a fourth number column `extra_number_column` (needs a human). Tests first, seen failing.
+- Review round 2 (#642 comment, item 1 blocking): "next to any digit" was too loose (QR2024-001, Ref SR12345, 12345SR read as codes). SR and QR now count only as a whole token beside a money-shaped amount on a money line (subtotal, VAT, total, item), with no word, dot or hyphen after; every review probe is a test, seen failing first.
 - docs/open-questions.md: Q-117 line records what is built and what stays open (right-to-left order; review items 3 to 5).
 
 ## Decisions

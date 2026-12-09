@@ -84,7 +84,9 @@ def extract_fields(lines: list, threshold: float, tolerance: Decimal) -> dict:
         t = line["text"]
         f = fold(t)
         if cur is None:
-            c = find_currency(f)
+            money_line = not TAXNO.search(f) and bool(SUBTOTAL.search(f) or VAT.search(f) or TOTAL.search(f)
+                                                       or ITEM.match(f))
+            c = find_currency(f, money_line)
             if c:
                 cur = (c, line)
         labelled = False

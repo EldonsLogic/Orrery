@@ -3,15 +3,17 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { CHECKS, runConformance } from './conformance.mjs';
+import { CHECKS, assertConformance, runConformance } from './conformance.mjs';
 import { createFixtureHarness } from './fixture-port.mjs';
 
 const failedIds = async (createHarness) => (await runConformance(createHarness)).filter((r) => !r.ok).map((r) => r.id);
 
 test('every rule has a check, and the fixture port passes them all', async () => {
   assert.deepEqual(CHECKS.map((c) => c.id).sort(), [
-    'accept-records-proven-revision', 'accept-refuses-stale-revision', 'pay-idempotent-until-paid', 'pay-used-only-when-paid',
-    'revoked-refs-refused', 'single-use-keyed-on-ref-and-nonce', 'single-use-repeat-is-used', 'unsubscribe-unknown-alerted',
+    'accept-records-proven-revision', 'accept-refuses-stale-revision', 'pay-idempotent-until-paid', 'pay-redirect-belongs-to-invoice',
+    'pay-used-only-when-paid', 'revoked-after-use-refused', 'revoked-refs-refused', 'single-use-keyed-on-ref-and-nonce',
+    'single-use-repeat-is-used', 'single-use-under-concurrent-calls', 'storefront-lookup', 'unknown-and-wrong-kind-refs-refused',
+    'unsubscribe-takes-effect', 'unsubscribe-unknown-alerted',
   ]);
   const results = await runConformance(createFixtureHarness);
   assert.deepEqual(results.filter((r) => !r.ok), []);
@@ -64,6 +66,59 @@ const MUTATIONS = [
   ['revision not recorded', 'accept-records-proven-revision', (h, base) => {
     h.port.accept = async (ref, nonce, ev) => { const r = await base.accept(ref, nonce, ev); const rec = h.acceptance(ref, nonce); if (rec) delete rec.docVersion; return r; };
   }],
+  ['time not recorded', 'accept-records-proven-revision', (h, base) => {
+    h.port.accept = async (ref, nonce, ev) => base.accept(ref, nonce, { ...ev, at: '2000-01-01T00:00:00.000Z' });
+  }],
+  ['locale not recorded', 'accept-records-proven-revision', (h, base) => {
+    h.port.accept = async (ref, nonce, ev) => base.accept(ref, nonce, { ...ev, locale: 'ar' });
+  }],
+  ['payStart starts a checkout for a ref it never had', 'unknown-and-wrong-kind-refs-refused', (h, base) => {
+    h.port.payStart = async (ref, nonce) => { const r = await base.payStart(ref, nonce); return r.status === 'unknown' ? { status: 'ok', redirectUrl: `https://pay.example.test/checkout/${ref}` } : r; };
+  }],
+  ['accept falls back to a default document for a ref it never had', 'unknown-and-wrong-kind-refs-refused', (h, base) => {
+    h.port.acceptDocument = async (ref) => (await base.acceptDocument(ref)) ?? { title: 'Default terms', version: 'rev-1' };
+    h.port.accept = async (ref, nonce, ev) => { const r = await base.accept(ref, nonce, ev); return r.status === 'unknown' ? { status: 'ok' } : r; };
+  }],
+  ['one record table for every kind (an invoice ref can be accepted)', 'unknown-and-wrong-kind-refs-refused', (h) => {
+    const invoice = h.seed.invoice;
+    h.seed.invoice = (ref, state) => { invoice(ref, state); h.seed.document(ref, 'rev-1'); };
+  }],
+  ['single use checked, then written after an await', 'single-use-under-concurrent-calls', (h, base) => {
+    const racy = (fn) => { const done = new Set(); return async (ref, nonce, ...rest) => {
+      const k = `${ref}|${nonce}`; if (done.has(k)) return { status: 'used' }; await sleep(1); done.add(k); return fn(ref, freshNonce(), ...rest);
+    }; };
+    h.port.unsubscribe = racy(base.unsubscribe);
+    h.port.accept = racy(base.accept);
+  }],
+  ['revocation checked once, then cached', 'revoked-after-use-refused', (h, base) => {
+    const seen = new Set(); const revoke = h.seed.revoke;
+    const remember = (fn) => async (ref, ...rest) => { const r = await fn(ref, ...rest); if (r && r.status !== 'unknown') seen.add(ref); return r; };
+    for (const op of ['payStart', 'unsubscribe', 'acceptDocument', 'accept']) h.port[op] = remember(base[op]);
+    h.seed.revoke = (ref) => { if (!seen.has(ref)) revoke(ref); };
+  }],
+  ['a revoked accept answers unknown but still records', 'revoked-refs-refused', (h, base) => {
+    const revoked = new Set();
+    h.seed.revoke = (ref) => { revoked.add(ref); };
+    const gate = (fn, refused) => async (ref, ...rest) => { const r = await fn(ref, ...rest); return revoked.has(ref) ? refused : r; };
+    h.port.payStart = gate(base.payStart, { status: 'unknown' });
+    h.port.unsubscribe = gate(base.unsubscribe, { status: 'unknown' });
+    h.port.acceptDocument = gate(base.acceptDocument, null);
+    h.port.accept = gate(base.accept, { status: 'unknown' });
+  }],
+  ['payStart keys the provider session on the nonce only', 'pay-redirect-belongs-to-invoice', (h, base) => {
+    const byNonce = new Map();
+    h.port.payStart = async (ref, nonce) => { const r = await base.payStart(ref, nonce); if (r.status !== 'ok') return r; if (!byNonce.has(nonce)) byNonce.set(nonce, r); return byNonce.get(nonce); };
+  }],
+  ['unsubscribe answers ok and changes nothing', 'unsubscribe-takes-effect', (h, base) => {
+    h.port.unsubscribe = async (ref, nonce) => { const r = await base.unsubscribe(ref, nonce); if (r.status === 'ok') await h.seed.contact(ref); return r; };
+  }],
+  ['no storefront lookup', 'storefront-lookup', (h) => { delete h.port.storefront; }],
+  ['storefront answers every slug', 'storefront-lookup', (h) => { h.port.storefront = async (slug) => ({ slug }); }],
+  ['a revoked unsubscribe is not alerted', 'unsubscribe-unknown-alerted', (h, base) => {
+    const revoked = new Set(); const revoke = h.seed.revoke; const alerts = h.alerts;
+    h.seed.revoke = (ref) => { revoked.add(ref); revoke(ref); };
+    h.alerts = async () => (await alerts()).filter((a) => !revoked.has(a?.ref));
+  }],
 ];
 
 for (const [name, rule, change] of MUTATIONS) {
@@ -84,10 +139,22 @@ const asyncSeeds = (createHarness) => async () => {
 
 test('a harness with async seeds passes, and still catches ignored revocation', async () => {
   assert.deepEqual(await failedIds(asyncSeeds(createFixtureHarness)), []);
-  assert.deepEqual(await failedIds(asyncSeeds(mutate(MUTATIONS[0][2]))), ['revoked-refs-refused']);
+  assert.deepEqual((await failedIds(asyncSeeds(mutate(MUTATIONS[0][2])))).sort(), [
+    'revoked-after-use-refused', 'revoked-refs-refused', 'unsubscribe-takes-effect', 'unsubscribe-unknown-alerted',
+  ]);
+});
+
+test('the checks cannot be swapped out at run time', () => {
+  assert.throws(() => { CHECKS[0].run = async () => {}; }, TypeError);
+  assert.throws(() => { CHECKS.push({}); }, TypeError);
+});
+
+test('assertConformance passes on the fixture port and throws naming every failed check', async () => {
+  assert.equal((await assertConformance(createFixtureHarness)).length, CHECKS.length);
+  await assert.rejects(assertConformance(mutate(MUTATIONS[0][2])), /revoked-refs-refused/);
 });
 
 test('a check that throws outside an assertion is reported as a failure, not a crash', async () => {
-  const ids = await failedIds(() => ({ port: {}, seed: {}, alerts: () => [], acceptance: () => null }));
+  const ids = await failedIds(() => ({ port: {}, seed: {}, alerts: () => [], acceptance: () => null, subscribed: () => false, checkout: () => null }));
   assert.equal(ids.length, CHECKS.length);
 });

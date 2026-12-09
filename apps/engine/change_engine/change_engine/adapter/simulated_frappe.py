@@ -151,6 +151,11 @@ for _builtin in ("Delivery Note", "Delivery Note Item", "Supplier", "Price List"
                  "Purchase Order Item", "Purchase Receipt", "Purchase Receipt Item", "Purchase Invoice", "Purchase Invoice Item"):
     _CORE_DOCTYPES.setdefault(_builtin, {"issingle": 0, "fields": [], "perms": {"System Manager": {"read": 1, "write": 1, "create": 1}}})
 
+# BPL-068: the line types are child (table) types on the engine (istable=1, shipped ERPNext JSON); meta carries the flag.
+for _child in ("Sales Order Item", "Sales Invoice Item", "Delivery Note Item", "Purchase Order Item", "Purchase Receipt Item",
+               "Purchase Invoice Item"):
+    _CORE_DOCTYPES[_child]["istable"] = 1
+
 _FIELDTYPE_TO_SQL = {
     "Data": "varchar(140)",
     "Small Text": "text",
@@ -325,6 +330,7 @@ class SimulatedSiteDB:
             fields = doc.get("fields") or []
             self.doctype_meta[target_dt] = {
                 "issingle": int(bool(doc.get("issingle", 0))),
+                "istable": int(bool(doc.get("istable", 0))),
                 "fields": copy.deepcopy(fields),
                 "perms": {"System Manager": {"read": 1, "write": 1, "create": 1}, "owner": {"read": 1, "write": 1, "create": 1}},
             }
@@ -648,6 +654,7 @@ class SimulatedMeta:
         self.name = doctype
         spec = site.doctype_meta.get(doctype, {"issingle": 0, "fields": []})
         self.issingle = spec.get("issingle", 0)
+        self.istable = int(spec.get("istable", 0) or 0)
         self._fields = self._build_fields(spec.get("fields", []), doctype)
 
     def _build_fields(self, base_fields: list[dict[str, Any]], doctype: str) -> list[SimpleNamespace]:

@@ -89,6 +89,8 @@ _BP_PROP_TO_FRAPPE = {
 # BPL-032: highest engine permission level (levels 1..9 carry field masks, ADR-0039 item 3).
 MAX_PERMLEVEL = 9
 _ZERO_RULE = {**dict.fromkeys(RULE_FLAGS, 0), "if_owner": 0}
+# The engine's table field types (frappe.model.table_fields, 15.126.0): a field of one of these embeds a child type.
+_TABLE_FIELDTYPES = frozenset({"Table", "Table MultiSelect"})
 
 ENGINE_ENV_VAR = "CHANGE_ENGINE_ENV"
 OFFLINE_SIMULATOR_ENVS = frozenset({"dev", "test"})
@@ -1645,9 +1647,36 @@ class FrappeRuntimeBackend:
             resolved[doctype] = p
         if scope not in ("company", "own_records"):
             return {}  # branch, warehouse, department: withheld until record scoping on holders exists (ADR-0051)
+        metas = {doctype: f.get_meta(doctype) for doctype in resolved}
+        # BPL-068: the engine judges a child row on its parent's rules, never the child type's own (frappe 15.126.0
+        # Document.get_permissions and has_child_permission), so a child grant cannot be enforced as written and
+        # nothing hidden on a child can be hidden from a role that reads the parent. Fail closed: a grant on a table
+        # type, and a hidden field held in a parent's table field (with every type nested under the child it holds),
+        # taint that child type; the role then gets no rules on it and no grant on any granted type that embeds it,
+        # directly or nested (parent read included). Withheld like an unresolved hidden field (ADR-0051 item 3, child
+        # entities bullet). An embedded child type the site does not hold cannot be judged: the step is refused.
+        embedded: dict[str, dict[str, Any]] = {}
+        for doctype in resolved:
+            children = self._embedded_children(f, doctype, metas[doctype])
+            if children is None:
+                raise self._refuse("subject_missing")
+            embedded[doctype] = children
+        tainted: set[str] = set()
+        for doctype, p in resolved.items():
+            meta = metas[doctype]
+            if int(getattr(meta, "istable", 0) or 0):
+                tainted.add(doctype)
+                continue
+            for held in self._hidden_tables(meta, p["entity"], p.get("hiddenFields") or []):
+                nested = self._embedded_children(f, held, f.get_meta(held))
+                if nested is None:
+                    raise self._refuse("subject_missing")
+                tainted |= {held, *nested}
         grants: dict[str, dict[str, Any]] = {}
         for doctype, p in resolved.items():
-            meta = f.get_meta(doctype)
+            meta = metas[doctype]
+            if doctype in tainted or embedded[doctype].keys() & tainted:
+                continue  # a child type, or a parent of a child whose fields this role cannot be kept from: withhold
             fieldnames = {getattr(d, "fieldname", None) for d in meta.fields}
             hidden = self._hidden_fields(meta, fieldnames, p["entity"], p.get("hiddenFields") or [])
             if hidden is None:
@@ -1689,6 +1718,39 @@ class FrappeRuntimeBackend:
             elif not natives:
                 return None
         return sorted(layout)
+
+    @staticmethod
+    def _embedded_children(f: Any, doctype: str, meta: Any) -> dict[str, Any] | None:
+        """{child type: meta} for every type `doctype` embeds through table fields, directly or nested (P -> C -> G).
+
+        Each type is read once and never counts as its own child, so a cycle ends (BPL-068). Meta merges custom fields
+        and setters. None when an embedded child type has no table on the site: its fields cannot be read, so the
+        callers fail closed (the same existence probe as `_grant_doctype`)."""
+        found: dict[str, Any] = {}
+        todo = [meta]
+        while todo:
+            for d in todo.pop().fields:
+                child = str(getattr(d, "options", None) or "") if getattr(d, "fieldtype", None) in _TABLE_FIELDTYPES else ""
+                if not child or child == doctype or child in found:
+                    continue
+                exists = f.db.table_exists(child) if hasattr(f.db, "table_exists") else f.db.exists("DocType", child)
+                if not exists:
+                    return None
+                found[child] = f.get_meta(child)
+                todo.append(found[child])
+        return found
+
+    @staticmethod
+    def _hidden_tables(meta: Any, entity: str, hidden_fields: list[Any]) -> set[str]:
+        """Child types held by a table field that any representation of a hidden field resolves to (BPL-068)."""
+        out: set[str] = set()
+        for h in hidden_fields:
+            hid = str(h)
+            for name in {hid, CONTRACT_NATIVE_FIELDS.get((entity, hid)), _sanitize_custom_fieldname(hid)}:
+                d = meta.get_field(name) if name else None
+                if d is not None and getattr(d, "fieldtype", None) in _TABLE_FIELDTYPES and getattr(d, "options", None):
+                    out.add(str(d.options))
+        return out
 
     def _grant_doctype(self, f: Any, entity: str) -> str:
         """Allowlist (ADR-0051 item 3): the reviewed mapping minus protected entities, or a document type the adapter
@@ -1746,7 +1808,21 @@ class FrappeRuntimeBackend:
         if not rows:
             foreign = [int(r.get("permlevel") or 0) for r in f.get_all("DocPerm", filters={"parent": doctype}, fields=["permlevel"])]
         managed = [r for r in rows if r["role"].startswith(ENGINE_NAME_PREFIX)]
-        level_of = {d.fieldname: int(getattr(d, "permlevel", 0) or 0) for d in f.get_meta(doctype).fields if getattr(d, "fieldname", None)}
+        meta = f.get_meta(doctype)
+        level_of = {d.fieldname: int(getattr(d, "permlevel", 0) or 0) for d in meta.fields if getattr(d, "fieldname", None)}
+        # BPL-068: the engine reads an embedded child's fields, nested ones included, on this type's levels, so a level
+        # any of them sits on is never laid out or granted here (whoever reads it on this type would read that child
+        # field). A missing embedded child type cannot be read: grant and upsert paths refuse; revocation reserves every
+        # level, so it clears the role's own rules and lays nothing out (like drift, below).
+        children = self._embedded_children(f, doctype, meta)
+        if children is None and not revoking:
+            raise self._refuse("subject_missing")
+        child_levels = set(range(1, MAX_PERMLEVEL + 1)) if children is None else {
+            lvl
+            for child_meta in children.values()
+            for d in child_meta.fields
+            if (lvl := int(getattr(d, "permlevel", 0) or 0)) >= 1
+        }
         ours = {r["permlevel"] for r in managed if r["permlevel"] >= 1}
         reading = {r["role"]: (r["write"], r["if_owner"]) for r in managed if r["permlevel"] == 0 and r["read"] and r["role"] != role_name}
         if grant:
@@ -1778,6 +1854,7 @@ class FrappeRuntimeBackend:
             {lvl for fn, lvl in level_of.items() if lvl >= 1 and fn not in layout}
             | {lvl for lvl in foreign if lvl >= 1}
             | drifted
+            | child_levels
         )
         sig = {}
         for fn in layout:

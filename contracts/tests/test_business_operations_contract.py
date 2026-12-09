@@ -159,6 +159,13 @@ def _ts(value):
     return datetime.fromisoformat(value.replace("Z", "+00:00"))
 
 
+def _valid_ts(value):
+    try:
+        return _ts(value).tzinfo is not None  # a zone-less timestamp cannot be judged against the trusted clock
+    except (ValueError, TypeError, AttributeError):
+        return False
+
+
 def _error(code, audit_id, retryable=False, params=None, **details):
     e = {"code": code, "retryable": retryable, "messageKey": f"bo.error.{code}"}  # no free text (section 8)
     if params:
@@ -500,7 +507,8 @@ class TenantEngine:
             # after the existing-effect check, so a changed redelivery stays natural_key_conflict (4.3, 6 rule 5)
             a = self.approvals.get(inp["approvalId"])
             subject = {"providerRef": inp["providerRef"], "providerPaymentId": inp["providerPaymentId"]}
-            if not self._approval_passes(a, rerun) or a["subjectRef"] != subject or a["digest"] != self._digest(op, inp) \
+            if not self._approval_passes(a, rerun, expiry_required=True) or a["subjectRef"] != subject \
+                    or a["digest"] != self._digest(op, inp) \
                     or not self._payment_approver_eligible(a, inp):
                 return self._err("approval_required")
         refusal = self._check(op, inp)
@@ -546,22 +554,29 @@ class TenantEngine:
             return None
         return self._ok(copy.deepcopy(result))
 
-    def _approval_passes(self, a, rerun):
+    def _approval_passes(self, a, rerun, expiry_required=False):
         """Section 4.2: the approval store judges expiry at the read from its trusted clock; `approved` and `executing`
-        pass, `failed` only for the re-run of the same key and input (after not_applied) before expiry; all else refuses."""
-        if not a or ("expiresAt" in a and _ts(a["expiresAt"]) <= self.now):
+        pass, `failed` only for the re-run of the same key and input (after not_applied) before expiry; all else refuses.
+        For `record_payment` (expiry_required) a record with no usable `expiresAt` never passes: R3 expiry applies, so an
+        approval that cannot expire is refused (fail closed; BO-C-070)."""
+        if not a:
+            return False
+        if expiry_required and (not isinstance(a.get("expiresAt"), str) or not _valid_ts(a["expiresAt"])):
+            return False
+        if "expiresAt" in a and _ts(a["expiresAt"]) <= self.now:
             return False
         return a["status"] in ("approved", "executing") or (a["status"] == "failed" and rerun)
 
     def _payment_approvals_required(self, inp):
         """AP-PAY-01 (partner, 2026-12-08): one approver up to the tenant's threshold, two above it. Compared as integers
-        in the currency's minor units, never as floats. Unset or malformed: two (fail closed). Another currency: None."""
+        in the currency's minor units, never as floats. Unset, malformed or in another currency than the payment's: two
+        (fail closed; Eldon, 2026-12-09, BO-C-071). Never converted between currencies."""
         t = self.pay_threshold
         if not isinstance(t, dict) or set(t) != {"amountMinor", "currency"} or type(t["amountMinor"]) is not int \
                 or t["amountMinor"] < 0 or t["currency"] not in MINOR_UNITS:
             return 2
         if t["currency"] != inp["currency"]:
-            return None  # no conversion: a payment in another currency than the threshold's is refused
+            return 2  # no conversion: a payment in another currency than the threshold's needs two approvers
         minor = Decimal(inp["amount"]).scaleb(MINOR_UNITS[inp["currency"]])
         if minor != minor.to_integral_value():
             return None
@@ -570,8 +585,9 @@ class TenantEngine:
     def _payment_approver_eligible(self, a, inp):
         """Section 4.2 and AP-PAY-01 (Eldon and the partner, 2026-12-08), judged by the approval store at the read from
         its own record: each approver is a human who is the tenant owner or holds the owner-granted finance approver
-        role and is never the recorded initiator; above the tenant threshold a second, different approver; the owner
-        alone through break-glass with a written reason, at any amount. A missing field refuses."""
+        role and is never the recorded initiator; above the tenant threshold, or in another currency than the threshold's,
+        a second, different approver; the owner alone through break-glass with a written reason, at any amount and in
+        any currency, including for a proposal the owner initiated (Eldon, 2026-12-09, BO-C-071). A missing field refuses."""
         def text(v):
             return isinstance(v, str) and bool(v.strip())
 
@@ -594,7 +610,7 @@ class TenantEngine:
             if len(approvers) != 1 or "owner" not in approvers[0]["roleIds"] \
                     or not isinstance(reason, str) or not reason.strip():
                 return False  # break-glass is the owner's alone, with a written reason
-            return True
+            return True  # owner break-glass: any amount, any currency, own proposal allowed; audit-logged by the store
         if ini["kind"] == "user" and any(apr["id"] == ini["id"] for apr in approvers):
             return False  # the initiator never approves, first or second
         need = self._payment_approvals_required(inp)

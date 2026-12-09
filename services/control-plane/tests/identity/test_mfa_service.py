@@ -356,7 +356,7 @@ def test_staff_sign_in_always_needs_the_factor(m):
     fid, codes, pw = staff_enrol(m)
     assert code(lambda: m.svc.sign_in(Realm.STAFF, "s-1", pw, None, source="ip-1")) == "IDN-060"
     pair = m.svc.sign_in(Realm.STAFF, "s-1", pw, m.code(fid), source="ip-1")
-    c = m.w.idn.verify_staff_token(pair.access_token)
+    c = m.w.idn.verify_staff_human_token(pair.access_token)
     assert c.mfa_satisfied is True and c.tenant is None
 
 
@@ -365,13 +365,13 @@ def test_staff_without_factor_cannot_sign_in_and_cannot_drop_last_factor(m):
     pw = m.passwords.set("staff", "s-3")
     assert code(lambda: m.svc.sign_in(Realm.STAFF, "s-3", pw, None, source="ip-1")) == "IDN-013"
     fid, _, pw1 = staff_enrol(m)
-    claims = m.w.idn.verify_staff_token(m.svc.sign_in(Realm.STAFF, "s-1", pw1, m.code(fid), source="ip-1").access_token)
+    claims = m.w.idn.verify_staff_human_token(m.svc.sign_in(Realm.STAFF, "s-1", pw1, m.code(fid), source="ip-1").access_token)
     assert code(lambda: m.svc.remove_factor(claims, fid)) == "IDN-062"
 
 
 def test_staff_support_access_needs_mfa_end_to_end(m):
     fid, _, pw = staff_enrol(m)
-    claims = m.w.idn.verify_staff_token(m.svc.sign_in(Realm.STAFF, "s-1", pw, m.code(fid), source="ip-1").access_token)
+    claims = m.w.idn.verify_staff_human_token(m.svc.sign_in(Realm.STAFF, "s-1", pw, m.code(fid), source="ip-1").access_token)
     gid = m.w.support.request(claims, "t-a", "ticket 1", frozenset({"read"}), 600)
     assert gid
     # a staff token minted without MFA is never accepted
@@ -382,7 +382,7 @@ def test_staff_enrolling_another_factor_needs_step_up(m):
     fid, _, pw = staff_enrol(m)
     m.svc.sign_in(Realm.STAFF, "s-1", pw, m.code(fid), source="ip-1")
     m.w.clock.advance(400)
-    c2 = m.w.idn.verify_staff_token(m.w.idn.issue_staff_token(
+    c2 = m.w.idn.verify_staff_human_token(m.w.idn.issue_staff_token(
         "s-1", mfa_satisfied=True, auth_time=m.w.clock() - 400).access_token)
     assert code(lambda: m.svc.begin_totp_enrolment(c2)) == "IDN-013"
 

@@ -221,11 +221,9 @@ class MfaService:
                 self._io(repo.put_person, replace(person, mfa_enrolled=enrolled))
             self._io(self.idn.end_person_sessions, subject_id)
         else:
-            staff = self._io(repo.get_staff, subject_id)
-            if staff is None:
+            # only these fields, on the current row: a concurrent revocation is kept
+            if not self._io(repo.set_staff_mfa, subject_id, enrolled):
                 raise IdentityError("IDN-010")
-            self._io(repo.put_staff, replace(staff, mfa_enrolled=enrolled,
-                                             session_version=staff.session_version + 1))
 
     def _tick(self, key: str, escalate: bool) -> bool:
         c = self.cfg

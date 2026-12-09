@@ -13,6 +13,17 @@ export const fixtureBlockedReview: ReviewModel = {
   decisions: fixtureReview.decisions.map((d) => (d.key === 'approve' ? { ...d, allowed: false } : d)),
 };
 
+/** The build state refused going live because items that block production are not covered (BS-018, BPL-074). */
+/** Post-approval and pre-live: the owner already approved, the build reached the simulated step, and go-live was refused. */
+export const fixtureUncoveredReview: ReviewModel = {
+  ...fixtureReview,
+  buildStateKey: 'oa.build.simulated',
+  state: { value: 'approved', labelKey: 'oa.state.approved' },
+  canDecide: false,
+  decisions: fixtureReview.decisions.map((d) => ({ ...d, allowed: false })),
+  buildBlock: { code: 'BS-018', items: ['vat:vat.sa', 'payroll:wps.sa'] },
+};
+
 /** Customer-derived text that tries to become markup, a message placeholder or a bidi trick. Must render as plain text. */
 export const INJECTION = '<img src=x onerror="alert(1)"> {rate} <script>alert(2)</script>';
 export const fixtureInjectionReview: ReviewModel = {

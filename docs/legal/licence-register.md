@@ -90,6 +90,7 @@ One row per package named in `scripts/licence_policy.json` (`python`), checked b
 |---|---|---|---|
 | **jsonschema** | Contract validation in services and evals | MIT | Library, not distributed with customer exports. |
 | **pytest** | Test runner in CI | MIT | Test only. |
+| **pytest-xdist** | Parallel test workers in CI (GOV-049) | MIT | Test only. |
 | **pydantic** | Models in services | MIT | Library. |
 | **pymysql** | Engine database client in tests and tools | MIT | Library. |
 | **flit_core** | Build backend for the headless engine image (ERP-020) | BSD-3-Clause | Pinned 3.12.0 by wheel hash in `infra/dev/docker/Dockerfile`. |

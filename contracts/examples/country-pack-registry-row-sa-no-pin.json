@@ -1,0 +1,17 @@
+{
+  "v": 1,
+  "typ": "country_pack_registry_row",
+  "tenantId": "tenant-fictional-03",
+  "countryCode": "SA",
+  "siteClass": "production",
+  "cohort": "canary",
+  "rowSeq": 1,
+  "scheduleRef": "sched:01JD00000000000000000000SC",
+  "changedBy": {
+    "actorKind": "service",
+    "subject": "svc:pack-scheduler",
+    "tokenId": "tok:01JD00000000000000000000AA"
+  },
+  "changedAt": "2026-11-21T00:00:00Z",
+  "auditId": "audit:01JD00000000000000000000AC"
+}

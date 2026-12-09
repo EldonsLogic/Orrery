@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:platform:contract:business-operations:0.3.0",
-  "version": "0.3.0",
+  "$id": "urn:platform:contract:business-operations:0.4.0",
+  "version": "0.4.0",
   "title": "Business operations: narrow business transactions on the tenant's engine",
   "description": "Request and response shapes for contracts/business-operations.md (DSC-027, ADR-0089; 0.2.0: DSC-031, ADR-0100). Separate from the engine adapter, which changes configuration only (ADR-0076 item 6). A document is either a request or a response.",
   "oneOf": [{"$ref": "#/$defs/request"}, {"$ref": "#/$defs/response"}],
@@ -70,9 +70,10 @@
         "post_payroll_journal",
         "record_payment",
         "get_outcome",
-        "reconcile_unknown"
+        "reconcile_unknown",
+        "read_employee_records"
       ],
-      "description": "The closed list of operations. There is no generic or batch write; a new business operation needs a minor version and an ADR."
+      "description": "The closed list of operations. There is no generic or batch write; a new business operation, read or write, needs a minor version and an ADR. read_employee_records (0.4.0, ADR-0108) is read only: no idempotency key, no effect, never a lookup target."
     },
     "writeOperation": {
       "enum": [
@@ -295,6 +296,41 @@
         "note": {"$ref": "#/$defs/externalText"}
       }
     },
+    "input_read_employee_records": {
+      "type": "object",
+      "required": ["payrollRunRef", "periodStart", "periodEnd", "pageSize"],
+      "additionalProperties": false,
+      "description": "Section 5.1 (ADR-0108). No filter or sort beyond the employment period; no field the read does not return can be asked about.",
+      "properties": {
+        "payrollRunRef": {"$ref": "#/$defs/ref", "description": "The payroll run the read serves; recorded in the tenant's audit store."},
+        "periodStart": {"$ref": "#/$defs/date"},
+        "periodEnd": {"$ref": "#/$defs/date"},
+        "pageSize": {"type": "integer", "minimum": 1, "maximum": 200},
+        "cursor": {"$ref": "#/$defs/ref", "description": "Opaque; issued by the previous page for this tenant, caller and query only."}
+      }
+    },
+    "employeeRecord": {
+      "type": "object",
+      "required": ["employeeRef", "joiningDate"],
+      "additionalProperties": false,
+      "description": "The only fields the employee read returns, each named in ADR-0108 with the payroll need it serves. Never a salary structure or salary slip field, a salary figure, a bank account, an identity number or any other personal field (ADR-0076 item 8).",
+      "properties": {
+        "employeeRef": {"$ref": "#/$defs/ref"},
+        "joiningDate": {"$ref": "#/$defs/date"},
+        "leavingDate": {"$ref": "#/$defs/date"},
+        "costCentreRef": {"$ref": "#/$defs/ref"}
+      }
+    },
+    "readResult": {
+      "type": "object",
+      "required": ["operation", "employees"],
+      "additionalProperties": false,
+      "properties": {
+        "operation": {"const": "read_employee_records"},
+        "employees": {"type": "array", "maxItems": 200, "items": {"$ref": "#/$defs/employeeRecord"}},
+        "nextCursor": {"$ref": "#/$defs/ref"}
+      }
+    },
     "request": {
       "type": "object",
       "required": ["context", "operation", "input"],
@@ -336,6 +372,10 @@
         {
           "if": {"properties": {"operation": {"const": "reconcile_unknown"}}},
           "then": {"properties": {"input": {"$ref": "#/$defs/input_reconcile_unknown"}}}
+        },
+        {
+          "if": {"properties": {"operation": {"const": "read_employee_records"}}},
+          "then": {"properties": {"input": {"$ref": "#/$defs/input_read_employee_records"}}}
         }
       ]
     },
@@ -468,10 +508,12 @@
           "additionalProperties": false,
           "properties": {
             "ok": {"const": true},
-            "result": {"$ref": "#/$defs/result"},
+            "result": {"oneOf": [{"$ref": "#/$defs/result"}, {"$ref": "#/$defs/readResult"}]},
             "auditId": {"$ref": "#/$defs/auditId"},
             "replayed": {"type": "boolean"}
-          }
+          },
+          "if": {"properties": {"result": {"properties": {"operation": {"const": "read_employee_records"}}, "required": ["operation"]}}},
+          "then": {"properties": {"replayed": {"const": false}}}
         },
         {
           "type": "object",

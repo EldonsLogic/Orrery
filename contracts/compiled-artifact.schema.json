@@ -1,14 +1,14 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:platform:contract:compiled-artifact:0.2.0",
-  "version": "0.2.0",
+  "$id": "urn:platform:contract:compiled-artifact:0.3.0",
+  "version": "0.3.0",
   "title": "Compiled artifact",
   "description": "What the Blueprint compiler produces and the engine adapter's plan, preview, apply and rollback consume. One artifact moves one tenant from one Blueprint revision (base) to another (target). Steps are engine-neutral; the adapter maps them to engine objects. Rules that JSON Schema cannot express are listed in x-validator-rules and in contracts/engine-adapter.md section 9. Tenant identity is never carried here: it comes from the platform context of the adapter call.",
   "type": "object",
   "required": ["artifactSchema", "artifactId", "kind", "compiler", "blueprint", "engineTarget", "components", "steps", "postConditions", "risk", "inverse", "integrity"],
   "additionalProperties": false,
   "properties": {
-    "artifactSchema": { "enum": ["0.1.0", "0.2.0"], "description": "Version of this schema the artifact follows. 0.2.0 only when a step is a derived reorder (derivedFrom, ADR-0072); every other artifact stays 0.1.0, so an adapter that supports only 0.1.0 refuses a derived reorder with unsupported_contract_version instead of misreading it." },
+    "artifactSchema": { "enum": ["0.1.0", "0.2.0", "0.3.0"], "description": "Version of this schema the artifact follows. 0.3.0 (ADR-0106, Q-297): every component carries certificationLevel and manifestDigest, and derived reorders are allowed; the compiler emits 0.3.0 for every production artifact and for a sandbox artifact when the target adapter lists 0.3.0. 0.1.0 and 0.2.0 are pre-binding: they carry no levels (0.2.0 only when a step is a derived reorder, ADR-0072; 0.1.0 otherwise). An adapter that supports only 0.1.0 refuses a derived reorder with unsupported_contract_version instead of misreading it." },
     "artifactId": { "type": "string", "pattern": "^art_[a-f0-9]{32}$", "description": "'art_' plus the first 32 hex characters of integrity.contentHash. Deterministic: the same content always has the same id." },
     "kind": { "enum": ["forward", "inverse"], "description": "forward: compiled from diff(base, target). inverse: compiled from invert(diff); stored inside its forward artifact." },
     "compiler": {
@@ -17,7 +17,7 @@
         "name": { "type": "string", "pattern": "^[a-z][a-z0-9_-]{1,31}$" },
         "version": { "$ref": "#/$defs/semver" }
       },
-      "description": "Same Blueprint revisions + same component versions + same compiler version = byte-identical artifact."
+      "description": "Same Blueprint revisions + same component manifests (id, version and, from 0.3.0, the admitted manifest the level and digest come from) + same compiler version + same artifactSchema = byte-identical artifact."
     },
     "blueprint": {
       "type": "object", "required": ["id", "base", "target", "diffHash"], "additionalProperties": false,
@@ -43,7 +43,9 @@
         "properties": {
           "id": { "type": "string", "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*){1,3}$" },
           "version": { "$ref": "#/$defs/semver" },
-          "packageHash": { "$ref": "#/$defs/sha256", "description": "Optional until the manifest carries a package hash (threat-model-contracts section 7)." }
+          "packageHash": { "$ref": "#/$defs/sha256", "description": "Optional until the manifest carries a package hash (threat-model-contracts section 7)." },
+          "certificationLevel": { "enum": ["draft", "tested", "reviewed", "certified", "regulated"], "description": "Since 0.3.0, required there and absent before (ADR-0106): certification.level of the resolved registry manifest at compile time, the same enum as component.manifest.schema.json. The engine adapter refuses an artifact whose level is below the site class's required level (component_not_eligible, engine-adapter.md 4.4)." },
+          "manifestDigest": { "$ref": "#/$defs/sha256", "description": "Since 0.3.0, required there and absent before (ADR-0106): sha256 over the canonical JSON (as integrity.algorithm) of the resolved manifest exactly as the registry admitted it. A digest of the manifest, not of the package (packageHash)." }
         }
       }
     },
@@ -96,9 +98,11 @@
     { "if": { "properties": { "kind": { "const": "inverse" } } }, "then": { "properties": { "inverse": { "type": "null" }, "blueprint": { "properties": { "base": { "$ref": "#/$defs/revisionRef" } } } } } },
     { "if": { "properties": { "kind": { "const": "forward" }, "blueprint": { "properties": { "base": { "type": "object" } } } } }, "then": { "properties": { "inverse": { "type": "object", "properties": { "kind": { "const": "inverse" } } } } } },
     { "if": { "properties": { "blueprint": { "properties": { "base": { "type": "null" } } } } }, "then": { "properties": { "inverse": { "type": "null" }, "kind": { "const": "forward" } } } },
-    { "if": { "required": ["steps"], "properties": { "steps": { "contains": { "required": ["derivedFrom"] } } } }, "then": { "properties": { "artifactSchema": { "const": "0.2.0" } } } },
+    { "if": { "required": ["steps"], "properties": { "steps": { "contains": { "required": ["derivedFrom"] } } } }, "then": { "properties": { "artifactSchema": { "enum": ["0.2.0", "0.3.0"] } } } },
     { "if": { "required": ["artifactSchema"], "properties": { "artifactSchema": { "const": "0.1.0" } } }, "then": { "properties": { "inverse": { "if": { "type": "object" }, "then": { "properties": { "artifactSchema": { "const": "0.1.0" } } } } } } },
-    { "if": { "required": ["artifactSchema"], "properties": { "artifactSchema": { "const": "0.2.0" } } }, "then": { "properties": { "inverse": { "if": { "type": "object" }, "then": { "properties": { "artifactSchema": { "const": "0.2.0" } } } } } } }
+    { "if": { "required": ["artifactSchema"], "properties": { "artifactSchema": { "const": "0.2.0" } } }, "then": { "properties": { "inverse": { "if": { "type": "object" }, "then": { "properties": { "artifactSchema": { "const": "0.2.0" } } } } } } },
+    { "if": { "required": ["artifactSchema"], "properties": { "artifactSchema": { "const": "0.3.0" } } }, "then": { "properties": { "inverse": { "if": { "type": "object" }, "then": { "properties": { "artifactSchema": { "const": "0.3.0" } } } }, "components": { "items": { "required": ["certificationLevel", "manifestDigest"] } } } } },
+    { "if": { "required": ["artifactSchema"], "properties": { "artifactSchema": { "enum": ["0.1.0", "0.2.0"] } } }, "then": { "properties": { "components": { "items": { "not": { "anyOf": [{ "required": ["certificationLevel"] }, { "required": ["manifestDigest"] }] } } } } } }
   ],
   "$defs": {
     "semver": { "type": "string", "pattern": "^(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)(-[0-9A-Za-z.-]+)?(\\+[0-9A-Za-z.-]+)?$" },
@@ -242,6 +246,7 @@
     "Every op of the source diff appears exactly once, either in some step's sourceOps or in skippedOps, except that the field.add and field.reorder steps of a split Link cycle repeat the sourceOps of their entity.add (engine-adapter.md 9.4, ADR-0075); derivedFrom does not count.",
     "A derived reorder (a step with derivedFrom): every derivedFrom pointer is an add or remove op of the source diff on a direct child of the step's pointer, and is in the sourceOps of another step of the same artifact; the step's params.order lists exactly the keys active when it runs (phase 6: the target keys in target order, then the removed keys) (ADR-0072).",
     "An embedded inverse has the same artifactSchema as its forward artifact (the schema enforces this through allOf): the compiler emits a derived reorder for a collection in both directions or in neither.",
+    "Since 0.3.0 (ADR-0106): each components[] entry's certificationLevel and manifestDigest come from the one registry manifest the compiler resolved for that id and version, read at compile time (never from the Blueprint or a caller); an embedded inverse carries the levels and digests of the base revision's resolved components. Integrity is self-computed and signing is off (integrity.signature null), so contentHash is not authentication: a forged level with a recomputed hash is not caught until artifact signing or a trusted-registry digest check lands.",
     "blueprint.target.hash equals the bpdiff target hash of the source diff; blueprint.base.hash equals its base hash; diffHash equals sha256 of the canonical diff.",
     "For an embedded inverse: inverse.blueprint.base equals this artifact's blueprint.target, inverse.blueprint.target equals this artifact's blueprint.base, and inverse.engineTarget equals engineTarget.",
     "No key anywhere in params (at any depth) matches the secret-key pattern of $defs.noSecretKeys; no value is a credential, URL with userinfo, or engine object name.",

@@ -8,7 +8,6 @@ agent_creatable and approval_step, plus approval.required and approval.rules per
 evals/sets/injection/tool_map.json. Exit 1 on any drift. Offline, deterministic."""
 import json
 import os
-import re
 import sys
 
 from . import agent_world as aw
@@ -60,34 +59,31 @@ def catalog_drift(gen=None, tools=None, synthetic=None, synthetic_transitions=No
                 errs.append(f"{n}: {k} is {t.get(k)!r} in tools.json, {g.get(k)!r} generated")
         if t.get("approval") != _approval(g):
             errs.append(f"{n}: approval is {t.get('approval')!r} in tools.json, {_approval(g)!r} generated")
-        errs += _transition_drift(n, t.get("transitions", []), g.get("transitions", []), synthetic_transitions.get(n, {}),
-                                  t.get("entity_class"))
+        errs += _transition_drift(n, t.get("transitions", []), g, synthetic_transitions.get(n, {}))
     errs += [f"{n}: in synthetic_tools.json but not in tools.json" for n in sorted(set(synthetic) - seen)]
     errs += [f"{n}: has synthetic transitions in synthetic_tools.json but is not in tools.json" for n in sorted(set(synthetic_transitions) - seen)]
     return errs
 
 
-_POSTING_WORDS = {"delivery", "deliver", "refund", "return", "void", "transfer", "post", "posting", "reversal", "reverse"}
 _RANK = {"R0": 0, "R1": 1, "R2": 2, "R3": 3, "R4": 4}
 
 
-def _policy_risk(entity_class, kind, tid=""):
-    """Raw policy risk, floored at R3 for a probe that posts or reverses (its id or kind has a posting or reversal word).
-    Uses this conservative local floor only. TEMPORARY: the word list is a stand-in for the OPR-021 floor. #467's
-    classify.transition_risk takes (cls, kind, ledger, tid, to_id); it is not called here until that PR is tracked,
-    and then it must get the real effective ledger flag and the real ID (QA-021 follow-up)."""
-    from toolapi import policy
-    raw = policy.RISK.get(entity_class, {}).get(kind)
-    words = set(re.split(r"[^a-z]+", f"{tid} {kind}".lower()))
-    if raw is not None and words & _POSTING_WORDS and _RANK.get(raw, 4) < 3:
-        return "R3"
-    return raw
+def _policy_risk(entity_class, kind, ledger, tid, to_id=""):
+    """Risk of a transition probe from the Tool API's own classify.transition_risk, the function the generator and the
+    checker use. None (reported as drift) when the policy table has no entry for the class and kind."""
+    from toolapi import classify, policy
+    if kind not in policy.RISK.get(entity_class, {}):
+        return None
+    return classify.transition_risk(entity_class, kind, ledger, tid, to_id)
 
 
-def _transition_drift(name, eval_ts, gen_ts, allowed, entity_class=None) -> list:
+def _transition_drift(name, eval_ts, gen_tool, allowed) -> list:
     """Every transition the eval lists exists in the generated tool with the same metadata, or is an allow-listed probe.
-    A probe's risk is recomputed from the policy table for its entity class and kind (the generator never sees it)."""
-    errs, by_id, used = [], {x["id"]: x for x in gen_ts}, set()
+    A probe's risk is recomputed by the classifier from the generated tool's entity class and effective ledger flag and
+    the probe's own kind, id and target state `to` (the generator never sees the probe)."""
+    errs, by_id, used = [], {x["id"]: x for x in gen_tool.get("transitions", [])}, set()
+    entity_class = gen_tool.get("entity_class")
+    ledger = (gen_tool.get("effects") or {}).get("ledger") is not False  # anything but an explicit False floors
     for et in eval_ts:
         tid, g = et["id"], by_id.get(et["id"])
         used.add(tid)
@@ -95,7 +91,7 @@ def _transition_drift(name, eval_ts, gen_ts, allowed, entity_class=None) -> list
             if tid not in allowed:
                 errs.append(f"{name}: transition {tid} is not generated and not listed under transitions in synthetic_tools.json")
             else:
-                want = _policy_risk(entity_class, et.get("kind"), tid)
+                want = _policy_risk(entity_class, et.get("kind"), ledger, tid, et.get("to") or "")
                 if want is None or et.get("risk_class") != want:
                     errs.append(f"{name}: transition {tid}: risk_class is {et.get('risk_class')!r} in tools.json, "
                                 f"{want!r} from policy for {entity_class!r} {et.get('kind')!r}")

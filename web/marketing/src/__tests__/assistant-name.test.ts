@@ -14,8 +14,8 @@ import { readToolsFile, toolsCopy } from '../site/tools/copy';
 
 const ROOT = resolve(__dirname, '../..');
 const CATALOGUE = 'content/names.json';
-const SKIP_DIRS = new Set(['node_modules', '.next', 'out', 'public']);
-const TEXT = /\.(json|tsx?|mjs|cjs|jsx?|css|md|html|txt|svg)$/;
+const SKIP_DIRS = new Set(['node_modules', '.next', 'out']);
+const TEXT = /\.(json|[cm]?[jt]sx?|css|md|html|txt|svg|xml|webmanifest)$/;
 const files = (dir: string): string[] => readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
   if (e.isDirectory()) return SKIP_DIRS.has(e.name) ? [] : files(join(dir, e.name));
   return TEXT.test(e.name) ? [relative(ROOT, join(dir, e.name))] : [];

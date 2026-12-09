@@ -22,6 +22,8 @@ Built the last part of BRD-015: the assistant name in `web/marketing` is one cat
 - Putting the name back into the 59 JSON files gives the original bytes.
 - All 190 exported pages match the build before the change (scripts, link tags and comments stripped); no token in html, txt, xml or json output. Client JS holds the token and fills it at runtime.
 - Hydrated pages checked in a browser, English and Arabic: name shown, no token, no console errors.
+- Guard seen failing on a literal injected into a CSS comment and into `ar.json` between escaped isolates, then reverted.
+- Follow-up commit: the guard also scans `public/` and `.mts` files; `homeCopy` fills names once instead of on every call.
 
 ## Row evidence
 brand.json holds both names; ADR-0082 records them (still Proposed); the LEG-008 row names Seshna, Seshat and Sesh; catalogue entry and guard are in this change.

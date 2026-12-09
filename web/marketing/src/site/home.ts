@@ -32,7 +32,8 @@ export type HomeCopy = Record<string, unknown> & {
   screens: { setup: Record<string, Scene>; daily: Record<string, Scene> };
 };
 
-export const homeCopy = (locale: Locale): HomeCopy => named(locale === 'ar' ? ar : en) as unknown as HomeCopy;
+const COPY = { ar: named(ar), en: named(en) };
+export const homeCopy = (locale: Locale): HomeCopy => COPY[locale] as unknown as HomeCopy;
 
 export const MODULE_GROUPS = [
   { id: 'core', modules: ['accounting', 'sales', 'purchasing', 'inventory', 'pos', 'manufacturing', 'projects', 'hr', 'assets', 'quality', 'support'] },

@@ -1,6 +1,7 @@
 // Port conformance suite for the public pages (WEB-057). Exported so any port adapter can run it unchanged:
 // the fixture port here (conformance.test.mjs) and the gateway adapter (WEB-061).
 // A harness is { port, seed, alerts, acceptance } as described in fixture-port.mjs; each check gets a fresh one.
+// Every seed call is awaited, so a harness backed by a real store may seed asynchronously.
 // Refs and nonces are synthetic and follow the token formats (ref 8-64 chars, nonce 12 chars).
 import assert from 'node:assert/strict';
 
@@ -17,8 +18,8 @@ export const CHECKS = Object.freeze([
     rule: 'A revoked ref is refused by every operation, even with a valid token.',
     async run({ port, seed }) {
       const [pay, unsub, acc] = [REF(1), REF(2), REF(3)];
-      seed.invoice(pay, 'open'); seed.contact(unsub); seed.document(acc, 'rev-1');
-      seed.revoke(pay); seed.revoke(unsub); seed.revoke(acc);
+      await seed.invoice(pay, 'open'); await seed.contact(unsub); await seed.document(acc, 'rev-1');
+      await seed.revoke(pay); await seed.revoke(unsub); await seed.revoke(acc);
       assert.equal(await status(port.payStart(pay, N1)), 'unknown', 'payStart on a revoked ref');
       assert.equal(await status(port.unsubscribe(unsub, N1)), 'unknown', 'unsubscribe on a revoked ref');
       assert.equal(await port.acceptDocument(acc), null, 'acceptDocument on a revoked ref');
@@ -30,7 +31,7 @@ export const CHECKS = Object.freeze([
     rule: 'unsubscribe and accept: a second call with the same (ref, nonce) returns used.',
     async run({ port, seed }) {
       const [unsub, acc] = [REF(1), REF(2)];
-      seed.contact(unsub); seed.document(acc, 'rev-1');
+      await seed.contact(unsub); await seed.document(acc, 'rev-1');
       assert.equal(await status(port.unsubscribe(unsub, N1)), 'ok');
       assert.equal(await status(port.unsubscribe(unsub, N1)), 'used', 'repeat unsubscribe');
       assert.equal(await status(port.accept(acc, N1, ev('rev-1'))), 'ok');
@@ -39,15 +40,17 @@ export const CHECKS = Object.freeze([
   },
   {
     id: 'single-use-keyed-on-ref-and-nonce',
-    rule: 'Single use is keyed on the pair (ref, nonce): the same nonce on another ref, or a new link (nonce) for the same accept ref, is not used.',
-    async run({ port, seed }) {
+    rule: 'Single use is keyed on the pair (ref, nonce): the same nonce on another ref, or a new link (nonce) for the same accept ref, is not used, and it does not overwrite the earlier acceptance record.',
+    async run({ port, seed, acceptance }) {
       const [u1, u2, a1, a2] = [REF(1), REF(2), REF(3), REF(4)];
-      seed.contact(u1); seed.contact(u2); seed.document(a1, 'rev-1'); seed.document(a2, 'rev-1');
+      await seed.contact(u1); await seed.contact(u2); await seed.document(a1, 'rev-1'); await seed.document(a2, 'rev-1');
       assert.equal(await status(port.unsubscribe(u1, N1)), 'ok');
       assert.equal(await status(port.unsubscribe(u2, N1)), 'ok', 'same nonce, other ref (unsubscribe)');
       assert.equal(await status(port.accept(a1, N1, ev('rev-1'))), 'ok');
       assert.equal(await status(port.accept(a2, N1, ev('rev-1'))), 'ok', 'same nonce, other ref (accept)');
-      assert.equal(await status(port.accept(a1, N2, ev('rev-1'))), 'ok', 'new nonce, same ref (accept)');
+      assert.equal(await status(port.accept(a1, N2, ev('rev-1', 'en'))), 'ok', 'new nonce, same ref (accept)');
+      assert.equal((await acceptance(a1, N1))?.locale, 'ar', 'the first acceptance record is unchanged');
+      assert.equal((await acceptance(a1, N2))?.locale, 'en', 'the second acceptance has its own record');
     },
   },
   {
@@ -55,7 +58,7 @@ export const CHECKS = Object.freeze([
     rule: 'payStart answers ok again for a repeat call (Back, double click) and for a started checkout, until the invoice is paid.',
     async run({ port, seed }) {
       const [open, started] = [REF(1), REF(2)];
-      seed.invoice(open, 'open'); seed.invoice(started, 'checkout');
+      await seed.invoice(open, 'open'); await seed.invoice(started, 'checkout');
       for (const [ref, nonce, what] of [[open, N1, 'first call'], [open, N1, 'repeat call'], [open, N2, 'other link'], [started, N1, 'started checkout'], [started, N1, 'started checkout, repeat']]) {
         const r = await port.payStart(ref, nonce);
         assert.equal(r?.status, 'ok', what);
@@ -65,14 +68,18 @@ export const CHECKS = Object.freeze([
   },
   {
     id: 'pay-used-only-when-paid',
-    rule: 'payStart returns used only when the invoice is paid; a payment still being confirmed returns pending, never used.',
+    rule: 'payStart returns used only when the invoice is paid (and always once it is, even after a checkout was started); a payment still being confirmed returns pending, never used.',
     async run({ port, seed }) {
-      const [pending, paid] = [REF(1), REF(2)];
-      seed.invoice(pending, 'pending'); seed.invoice(paid, 'paid');
+      const [pending, paid, later] = [REF(1), REF(2), REF(3)];
+      await seed.invoice(pending, 'pending'); await seed.invoice(paid, 'paid'); await seed.invoice(later, 'open');
       assert.equal(await status(port.payStart(pending, N1)), 'pending', 'payment being confirmed');
       assert.equal(await status(port.payStart(pending, N1)), 'pending', 'payment being confirmed, repeat');
       assert.equal(await status(port.payStart(paid, N1)), 'used', 'paid invoice');
       assert.equal(await status(port.payStart(paid, N2)), 'used', 'paid invoice, other link');
+      assert.equal(await status(port.payStart(later, N1)), 'ok', 'open invoice');
+      await seed.invoice(later, 'paid'); // paid after a checkout was started: never hand out that checkout again
+      assert.equal(await status(port.payStart(later, N1)), 'used', 'paid after checkout, same link');
+      assert.equal(await status(port.payStart(later, N2)), 'used', 'paid after checkout, other link');
     },
   },
   {
@@ -86,14 +93,15 @@ export const CHECKS = Object.freeze([
   },
   {
     id: 'accept-refuses-stale-revision',
-    rule: 'accept refuses (stale) a revision that is no longer current, and records nothing.',
+    rule: 'accept refuses (stale) a revision that is no longer current, records nothing, and leaves the link usable for the current revision.',
     async run({ port, seed, acceptance }) {
       const ref = REF(1);
-      seed.document(ref, 'rev-1');
-      seed.document(ref, 'rev-2'); // the text changed: a new immutable revision id
+      await seed.document(ref, 'rev-1');
+      await seed.document(ref, 'rev-2'); // the text changed: a new immutable revision id
       assert.equal(await status(port.accept(ref, N1, ev('rev-1'))), 'stale');
       assert.equal(await acceptance(ref, N1), null, 'nothing recorded for a stale revision');
       assert.equal((await port.acceptDocument(ref))?.version, 'rev-2', 'acceptDocument shows the current revision');
+      assert.equal(await status(port.accept(ref, N1, ev('rev-2'))), 'ok', 'same link, current revision, after a stale refusal');
     },
   },
   {
@@ -101,7 +109,7 @@ export const CHECKS = Object.freeze([
     rule: 'accept records the revision id the confirmation proved, with the time and locale it was given.',
     async run({ port, seed, acceptance }) {
       const ref = REF(1);
-      seed.document(ref, 'rev-7', 'Synthetic terms');
+      await seed.document(ref, 'rev-7', 'Synthetic terms');
       assert.deepEqual(await port.acceptDocument(ref), { title: 'Synthetic terms', version: 'rev-7' });
       assert.equal(await status(port.accept(ref, N1, ev('rev-7', 'en'))), 'ok');
       const rec = await acceptance(ref, N1);

@@ -47,6 +47,19 @@ const MUTATIONS = [
   ['stale revision accepted', 'accept-refuses-stale-revision', (h, base) => {
     h.port.accept = async (ref, nonce, ev) => { const r = await base.accept(ref, nonce, ev); return r.status === 'stale' ? { status: 'ok' } : r; };
   }],
+  ['payStart replays a cached checkout after the invoice is paid', 'pay-used-only-when-paid', (h, base) => {
+    const cache = new Map();
+    h.port.payStart = async (ref, nonce) => { if (cache.has(ref)) return cache.get(ref); const r = await base.payStart(ref, nonce); if (r.status === 'ok') cache.set(ref, r); return r; };
+  }],
+  ['a stale refusal burns the link', 'accept-refuses-stale-revision', (h, base) => {
+    const burned = new Set();
+    h.port.accept = async (ref, nonce, ev) => { const k = `${ref}|${nonce}`; if (burned.has(k)) return { status: 'used' }; const r = await base.accept(ref, nonce, ev); if (r.status === 'stale') burned.add(k); return r; };
+  }],
+  ['a later acceptance overwrites the earlier record', 'single-use-keyed-on-ref-and-nonce', (h, base) => {
+    const latest = new Map();
+    h.port.accept = async (ref, nonce, ev) => { const r = await base.accept(ref, nonce, ev); if (r.status === 'ok') latest.set(ref, ev); return r; };
+    h.acceptance = (ref) => latest.get(ref) ?? null;
+  }],
   ['revision not recorded', 'accept-records-proven-revision', (h, base) => {
     h.port.accept = async (ref, nonce, ev) => { const r = await base.accept(ref, nonce, ev); const rec = h.acceptance(ref, nonce); if (rec) delete rec.docVersion; return r; };
   }],
@@ -57,6 +70,21 @@ for (const [name, rule, change] of MUTATIONS) {
     assert.ok((await failedIds(mutate(change))).includes(rule), `${rule} should fail`);
   });
 }
+
+// A real adapter seeds a store, so its seed calls are async: the suite must wait for them.
+const asyncSeeds = (createHarness) => async () => {
+  const h = await createHarness();
+  const seed = Object.fromEntries(Object.entries(h.seed).map(([name, fn]) => [name, async (...args) => {
+    await new Promise((resolve) => setTimeout(resolve, 2));
+    fn(...args);
+  }]));
+  return { ...h, seed };
+};
+
+test('a harness with async seeds passes, and still catches ignored revocation', async () => {
+  assert.deepEqual(await failedIds(asyncSeeds(createFixtureHarness)), []);
+  assert.deepEqual(await failedIds(asyncSeeds(mutate(MUTATIONS[0][2]))), ['revoked-refs-refused']);
+});
 
 test('a check that throws outside an assertion is reported as a failure, not a crash', async () => {
   const ids = await failedIds(() => ({ port: {}, seed: {}, alerts: () => [], acceptance: () => null }));

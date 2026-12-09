@@ -40,13 +40,20 @@ export function memoryStore(maxEntries = MAX_ENTRIES) {
   };
 }
 
+/** A store must answer a whole number; anything else is a store fault (thrown, so the handler's failure modes apply) rather than
+ * a count: undefined or NaN would otherwise refuse everyone (check) or switch the guessing brake off (isFull). */
+function count(n) {
+  if (!Number.isSafeInteger(n) || n < 0) throw new Error('rate-limit store returned a bad count');
+  return n;
+}
+
 /** Returns { allowed, retryAfter } and counts the hit. Async so a network store can be injected without changing callers. */
 export async function check(store, bucket, clientId, now = () => Date.now()) {
   const rule = LIMITS[bucket];
   if (!rule) throw new Error('unknown bucket');
   const sec = Math.floor(now() / 1000);
   const windowId = Math.floor(sec / rule.windowSeconds);
-  const n = await store.hit(`${bucket}|${clientId}`, windowId);
+  const n = count(await store.hit(`${bucket}|${clientId}`, windowId, rule.windowSeconds)); // window length lets a shared store set expiry
   return { allowed: n <= rule.limit, retryAfter: (windowId + 1) * rule.windowSeconds - sec };
 }
 
@@ -56,7 +63,7 @@ export async function isFull(store, bucket, clientId, now = () => Date.now()) {
   if (!rule) throw new Error('unknown bucket');
   const sec = Math.floor(now() / 1000);
   const windowId = Math.floor(sec / rule.windowSeconds);
-  const n = await store.get(`${bucket}|${clientId}`, windowId);
+  const n = count(await store.get(`${bucket}|${clientId}`, windowId));
   return n >= rule.limit ? { full: true, retryAfter: (windowId + 1) * rule.windowSeconds - sec } : { full: false };
 }
 

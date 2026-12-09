@@ -1,0 +1,7 @@
+{
+  "base": "blueprint-modules-minimal.json",
+  "note": "Negative case for role permissions (#412, decided by Eldon): every permission must include read; export alone grants nothing, so it is refused. Run by contracts/tests/test_blueprint_modules.py.",
+  "cases": [
+    { "name": "role-permission-export-only", "set": { "/roles/0/permissions/0/actions": ["export"] }, "expect": "roles/0/permissions/0/actions" }
+  ]
+}

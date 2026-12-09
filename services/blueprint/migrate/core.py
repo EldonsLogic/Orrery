@@ -58,11 +58,11 @@ class OperatorGrant:
     migration cannot pass a plain flag. `migrate()` also asks a verifier the control plane supplies
     (`grant_verifier`) whether the operator is staff, the step-up is fresh, the audit record exists and the grant is
     unused; without that verifier a frozen revision is refused. The verifier is a hook the caller supplies, NOT a security
-    boundary: any caller can pass `lambda g: True` and anyone can build a grant. Until BPL-072 (the control plane's real
-    verifier) lands, the only guards are the repo-wide scan that keeps this name out of other code and code review. The
+    boundary: any caller can pass `lambda g: True` and anyone can build a grant. Until the control plane's real
+    verifier lands (open work in the BPL-047 row), the only guards are the repo-wide scan that keeps this name out of other code and code review. The
     verifier runs after the steps and the result check, so a failed migration does not use up the grant; a live
     Blueprint is refused (MIG-STATE-004). The grant is bound to one Blueprint id, revision and target version (ADR-0047 action
-    binding): migrate() refuses it for any other (MIG-STATE-002); tenant binding is BPL-072. Approvals bind to content: the migrated revision is
+    binding): migrate() refuses it for any other (MIG-STATE-002); tenant binding comes with the real verifier. Approvals bind to content: the migrated revision is
     reset to `draft` (it drops out of `owner_approved`), so a person approves it again before it is built."""
     operator: str
     step_up: bool

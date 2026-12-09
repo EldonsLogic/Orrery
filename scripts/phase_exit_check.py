@@ -71,20 +71,8 @@ HTML_TAG = re.compile(r"<(?:/?[A-Za-z][A-Za-z0-9:-]*(?=[\s/>]|$)|[?!])")  # any 
 STATUS_LINE = re.compile(r"^[ \t>*_-]*\**Status\**[ \t]*:\**[ \t]*(.*)$", re.MULTILINE | re.IGNORECASE)
 
 PUNCT = set("!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~")
-BLOCK_START = re.compile(r"(?:[<#>*+=_~`|-]|\d{1,9}[.)])")
 SIMPLE_LINK_DEST = re.compile(r"[^\s()<>\"'`\\]*\)")  # no backslash: `\)` does not close it (#530 F1)
 OPEN_URL_OR_LABEL = re.compile(r"(?:://|www\.)\S*$|\]\[[^\]]*$")  # autolink or reference label still open
-
-
-def _plain_paragraph_lines(text, start, end):
-    """True when every line touched by text[start:end] is a plain paragraph line: not blank, no block marker at its
-    start (HTML block, heading, quote, list, fence, rule, setext underline), no leading whitespace (a list item's
-    indented lines can still start an HTML block) and no table pipe. Only then can a code span cross a line break
-    the way CommonMark reads it; anywhere else a span is not assumed to form."""
-    a = text.rfind("\n", 0, start) + 1
-    b = text.find("\n", end)
-    lines = text[a:len(text) if b < 0 else b].split("\n")
-    return all(ln.strip() and ln[0] not in " \t" and "|" not in ln and not BLOCK_START.match(ln) for ln in lines)
 
 
 def _opener_may_be_taken(before):
@@ -101,7 +89,7 @@ def _opener_may_be_taken(before):
 def _strip_code_spans(text):
     """Text with CommonMark inline code spans removed (newlines kept). A backslash before ASCII punctuation outside a
     span escapes it, so `\\`` opens nothing; a backtick run with no closing run of the same length is literal; a
-    span may cross line breaks only inside a plain paragraph (_plain_paragraph_lines), else it is left in place.
+    span is never stripped across a line break (GFM table rows and list items can split it; #530 independent read, item 1b).
     No opener is taken on a line with a pipe, nor after a declined span until its paragraph ends (#530 F1)."""
     out, i, n = [], 0, len(text)
     blocked = -1  # #530 F1 (d): after a declined span, no opener until this paragraph ends
@@ -134,7 +122,7 @@ def _strip_code_spans(text):
         a, b = text.rfind("\n", 0, i) + 1, text.find("\n", i)
         if (close and i > blocked and "|" not in text[a:n if b < 0 else b]  # (c) GFM splits table cells first
                 and not _opener_may_be_taken(para_so_far)
-                and ("\n" not in text[i:close[1]] or _plain_paragraph_lines(text, i, close[1]))):
+                and "\n" not in text[i:close[1]]):
             out.append(" " + "\n" * text.count("\n", i, close[1]))
             i = close[1]
         else:
@@ -144,6 +132,24 @@ def _strip_code_spans(text):
             out.append(text[i:j])
             i = j
     return "".join(out)
+
+
+INDENTED_FENCE = re.compile(r"^ {1,3}(`{3,}|~{3,})", re.MULTILINE)
+AMBIGUOUS_HIDING_PROBLEM = ("HTML comment opener or a code fence indented 1 to 3 spaces (remove it, or move the fence to "
+                            "column 0): a line reader cannot tell what the renderer shows there")
+
+
+def _ambiguous_hiding(raw):
+    """True when the raw text has a `<!--` (the renderer may show it as code) or a fence opener or closer indented 1 to 3
+    spaces (it may sit in a list item and end with it). A line scanner cannot read either safely, so a counted log or a
+    cited ADR that has one is refused (#530 independent read, item 1a, 1c)."""
+    return "<!--" in raw or bool(INDENTED_FENCE.search(raw.replace("\r\n", "\n").replace("\r", "\n")))
+
+
+def _is_adr_name(name, prefix="ADR-"):
+    """An ADR file name, read without case so an `.MD` or `adr-` twin counts the same on every file system."""
+    n = Path(name).name.lower()
+    return n.startswith(prefix.lower()) and n.endswith(".md")
 
 
 def _has_html(live):
@@ -224,7 +230,7 @@ def _adr_accepted(path, market=None):
             return False
         live = _live_text(text).split("\n")  # GOV-092: fence/comment lines do not count; #530 F2: "\n" only
         live_end = next((i for i, l in enumerate(live) if l.startswith("## ")), len(live))
-        if _has_html("\n".join(live[:live_end])):
+        if _has_html("\n".join(live[:live_end])) or _ambiguous_hiding(text):
             return False  # an exclusion line inside an HTML wrapper does not count either
         hits = [l for l in live[:live_end] if re.match(r"Excluded markets?:", l, re.IGNORECASE)]
         m = EXCLUSION_LINE.match(hits[0]) if len(hits) == 1 else None
@@ -343,7 +349,7 @@ def _adr_texts(decisions):
         return decisions
     out = {}
     base = Path(decisions)
-    for f in sorted(base.rglob("ADR-*.md")):  # recursive and keyed by relative path, as the committed reader is
+    for f in sorted(x for x in base.rglob("*") if x.is_file() and _is_adr_name(x.name)):  # recursive and keyed by relative path, as the committed reader is
         key = f.relative_to(base).as_posix()
         try:
             out[key] = f.read_text(encoding="utf-8")
@@ -383,18 +389,22 @@ def tag_change_problems(changes, log_texts, decisions=DECISIONS):
     for text in log_texts:
         live = _live_text(text)
         found = TAG_CHANGE_LINE.findall(live)
+        if found and _ambiguous_hiding(text):
+            extra.append(f"a session log with a 'Market tag change' line has an {AMBIGUOUS_HIDING_PROBLEM}")
+            continue
         if found and _has_html(live):
             extra.append(f"a session log with a 'Market tag change' line has a {RAW_HTML_PROBLEM}")
             continue
         for ids, adr in found:
             cited.append(({x.strip() for x in ids.split(",")},
-                          [(n, t) for n, t in sorted(adrs.items()) if Path(n).name.startswith(f"{adr}-") and n.endswith(".md")]))
+                          [(n, t) for n, t in sorted(adrs.items()) if _is_adr_name(n, f"{adr}-")]))
 
     def covered(i, b):
         # the citation must resolve to exactly one readable ADR file: two files under one number, or one that cannot
         # be read, is not a clear record (review of #530 at d0c74440, Medium 1)
         return any(i in ids and len(texts) == 1 and "/" not in texts[0][0]  # subfolder ADRs count for uniqueness only
                    and texts[0][1] is not None and _status_accepted(texts[0][1])
+                   and not _ambiguous_hiding(texts[0][1])
                    and not _has_html(_live_text(texts[0][1])) and _adr_covers(texts[0][1], i, b)
                    for ids, texts in cited)
     return extra + [f"plan row {i} market-release tag changed ({','.join(sorted(a)) or 'none'} -> "
@@ -427,8 +437,8 @@ def tag_guard(base, root=ROOT, draft=False):
         return [f"market tag guard: cannot read docs/PLAN.md at {base}"]
     base_rows, _ = _parse_plan_text(base_plan)
     if draft:
-        rc, added = git("diff", "--name-only", "--diff-filter=A", base, "--", "docs/log")
-        rc2, untracked = git("ls-files", "--others", "--exclude-standard", "--", "docs/log")
+        rc, added = git("diff", "--name-only", "-z", "--diff-filter=A", base, "--", "docs/log")
+        rc2, untracked = git("ls-files", "-z", "--others", "--exclude-standard", "--", "docs/log")
         if rc != 0 or rc2 != 0:
             return [f"market tag guard: cannot list session logs added since {base}"]
         try:
@@ -436,7 +446,7 @@ def tag_guard(base, root=ROOT, draft=False):
         except UnicodeDecodeError:
             return ["market tag guard: docs/PLAN.md in the working tree is not valid UTF-8"]
         texts = []
-        for n in sorted(set((added + untracked).split())):
+        for n in sorted({x for x in (added + untracked).split("\0") if x}):
             if n.endswith(".md") and (Path(root) / n).is_file():
                 try:
                     texts.append((Path(root) / n).read_text(encoding="utf-8"))
@@ -445,20 +455,20 @@ def tag_guard(base, root=ROOT, draft=False):
         adrs = Path(root) / "docs" / "decisions"
     else:
         rc, head_plan = git("show", "HEAD:docs/PLAN.md")
-        rc2, added = git("diff", "--name-only", "--diff-filter=A", base, "HEAD", "--", "docs/log")
-        rc3, adr_names = git("ls-tree", "-r", "--name-only", "HEAD", "--", "docs/decisions")
+        rc2, added = git("diff", "--name-only", "-z", "--diff-filter=A", base, "HEAD", "--", "docs/log")
+        rc3, adr_names = git("ls-tree", "-r", "-z", "--name-only", "HEAD", "--", "docs/decisions")
         if rc != 0 or rc2 != 0 or rc3 != 0:
             return [f"market tag guard: cannot read the committed plan, logs or ADRs between {base} and HEAD"]
         head_rows, perrs = _parse_plan_text(head_plan)
         texts, adrs = [], {}
-        for n in sorted(set(added.split())):
+        for n in sorted({x for x in added.split("\0") if x}):
             if n.endswith(".md"):
                 rc, t = git("show", f"HEAD:{n}")
                 if rc != 0:
                     return [f"market tag guard: cannot read {n} at HEAD"]
                 texts.append(t)
-        for n in adr_names.split():
-            if Path(n).name.startswith("ADR-") and n.endswith(".md"):
+        for n in (x for x in adr_names.split("\0") if x):
+            if _is_adr_name(n):
                 rc, t = git("show", f"HEAD:{n}")
                 adrs[n.removeprefix("docs/decisions/")] = t if rc == 0 else None  # unreadable: kept, so a citation resolving to it is refused
     return perrs + malformed_tag_problems(head_rows) + tag_change_problems(

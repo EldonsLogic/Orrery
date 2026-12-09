@@ -448,12 +448,12 @@ def test_fences_and_comments_are_parsed_in_source_order(tmp_path):
     # (a) a mixed marker is not a closing fence: the example stays inside the fence (Sam's #530 finding 3a)
     assert p.tag_change_problems(ch, ["```\n" + line + "```~~~\n"], dec)
     assert p.tag_change_problems(ch, ["~~~~\n" + line + "~~~\n"], dec)  # a shorter marker does not close
-    # (b) a fence marker inside a closed comment does not hide a record after it (finding 3b)
-    assert p.tag_change_problems(ch, ["<!--\n```\n-->\n" + line], dec) == []
-    assert p.tag_change_problems(ch, ["<!-- ``` -->\n" + line], dec) == []
-    # a comment opener inside a fence does not hide a record after the fence
-    assert p.tag_change_problems(ch, ["```\n<!--\n```\n" + line], dec) == []
-    assert p.tag_change_problems(ch, [line.strip() + " <!-- note -->\n"], dec) == []
+    # (b) GOV-092 fix of the independent read: a counted log with any `<!--` is refused, whatever surrounds it, so the
+    # fence-in-comment, comment-in-fence and trailing-comment shapes that used to pass are all refused now
+    assert p.tag_change_problems(ch, ["<!--\n```\n-->\n" + line], dec)
+    assert p.tag_change_problems(ch, ["<!-- ``` -->\n" + line], dec)
+    assert p.tag_change_problems(ch, ["```\n<!--\n```\n" + line], dec)
+    assert p.tag_change_problems(ch, [line.strip() + " <!-- note -->\n"], dec)
 
 
 def test_the_cited_adr_must_state_the_rows_resulting_tag(tmp_path):
@@ -581,7 +581,7 @@ def test_a_fence_opener_with_a_comment_in_its_info_string_still_opens(tmp_path, 
     close = opener[:3]
     assert p.tag_change_problems(_ch(), [opener + "\n" + LOGLINE + close + "\n"], dec)
     assert "Market tag: CMP-004 -> SA" not in p._live_text(opener + "\nMarket tag: CMP-004 -> SA\n" + close + "\n")
-    assert p.tag_change_problems(_ch(), ["<!-- ``` -->\n" + LOGLINE], dec) == []
+    assert p.tag_change_problems(_ch(), ["<!-- ``` -->\n" + LOGLINE], dec)  # refused: any `<!--` in a counted log
 
 
 @pytest.mark.parametrize("body", ("- ```\n  Market tag: CMP-004 -> SA\n  ```", "1. ```\n   Market tag: CMP-004 -> SA\n   ```"))
@@ -809,7 +809,7 @@ def test_a_record_inside_any_html_container_is_refused(tmp_path, wrap):
     out = p.tag_change_problems(_ch(), [wrap % LOGLINE.strip() + "\n"], dec)
     assert out  # an inline wrapper leaves no line-start record, so nothing covers the change
     if "\n%s\n" in wrap:
-        assert any("raw HTML block not allowed in a tag record" in o for o in out)
+        assert any("raw HTML block not allowed in a tag record" in o or "HTML comment opener" in o for o in out)
     assert p.tag_change_problems(_ch(), [LOGLINE], _dec(tmp_path / "b", wrap % "Market tag: CMP-004 -> SA"))
 
 
@@ -884,12 +884,15 @@ def test_an_exclusion_line_inside_a_fence_or_comment_excludes_nothing(tmp_path):
         assert p._adr_accepted(adr, "SA") is False, wrapped
 
 
-def test_a_code_span_wrapped_over_two_lines_of_a_paragraph_hides_its_html(tmp_path):
-    """Sam's #530 Low (round 4): a valid wrapped inline span must not refuse an otherwise valid document."""
+def test_a_code_span_wrapped_over_two_lines_is_not_stripped_so_its_html_refuses(tmp_path):
+    """independent read of #530, item 1b: a span across a line break may not form (table rows, list items), so it is never
+    stripped; a document that wraps an inline span over two lines is refused (it can be written on one line)."""
     dec = _dec(tmp_path, "Market tag: CMP-004 -> SA")
-    prose = "We never wrap evidence in `<details\nhidden>` or ``<div\nclass=x>`` blocks.\n\n"
-    assert p.tag_change_problems(_ch(), [prose + LOGLINE], dec) == []
-    assert p.tag_change_problems(_ch(), [LOGLINE], _dec(tmp_path / "b", "Market tag: CMP-004 -> SA\n\n" + prose)) == []
+    prose = "We never wrap evidence in `<details\nhidden>` blocks.\n\n"
+    assert p.tag_change_problems(_ch(), [prose + LOGLINE], dec)
+    assert p.tag_change_problems(_ch(), [LOGLINE], _dec(tmp_path / "b", "Market tag: CMP-004 -> SA\n\n" + prose))
+    one = "We never wrap evidence in `<details hidden>` blocks.\n\n"
+    assert p.tag_change_problems(_ch(), [one + LOGLINE], dec) == []
 
 
 def test_an_unrelated_escaped_backtick_no_longer_refuses_the_whole_line(tmp_path):
@@ -954,3 +957,90 @@ def test_the_real_sa_ae_exclusion_binds_to_adr_0104(tmp_path):
         dec.mkdir()
         (dec / "ADR-0104-x.md").write_text(src.replace(status, value), encoding="utf-8")
         assert ({"SA", "AE"} <= set(p.load_excluded_markets(p.CRITERIA, dec))) is expect
+
+
+# ---- #530 independent read: items 1 and 2 -------------------------------------------------------------------------------
+def _hiding(raw):
+    return p._ambiguous_hiding(raw)
+
+
+ATTACK_LOGS = {
+    "1a comment": "- item\n  ```\n<!--\n```\nMarket tag change: CMP-004 (ADR-0003)\n-->\n",
+    "1a details": "- item\n  ```\n<details>\n```\nMarket tag change: CMP-004 (ADR-0003)\n",
+    "1a ordered list": "1. item\n   ```\n<!--\n```\nMarket tag change: CMP-004 (ADR-0003)\n-->\n",
+    "1a tilde": "- item\n  ~~~\n<!--\n~~~\nMarket tag change: CMP-004 (ADR-0003)\n-->\n",
+    "1c code span opener": "x `<!--`\n<details>\n-->\nMarket tag change: CMP-004 (ADR-0003)\n",
+    "1b table 1": "h\n:-:\nx `a\nb <details> `c\nMarket tag change: CMP-004 (ADR-0003)\n",
+    "1b table 2": "| h |\n| - |\nx `a\nb <details> `c\nMarket tag change: CMP-004 (ADR-0003)\n",
+}
+
+
+@pytest.mark.parametrize("name", sorted(ATTACK_LOGS))
+def test_attack_logs_from_the_independent_read_are_refused(tmp_path, name):
+    dec = _dec(tmp_path, "Market tag: CMP-004 -> SA")
+    assert p.tag_change_problems(_ch(), [ATTACK_LOGS[name]], dec)
+    assert p.tag_change_problems(_ch(), [ATTACK_LOGS[name].replace("\r", "").replace("\n", "\r\n")], dec)
+
+
+@pytest.mark.parametrize("body", ("- item\n  ```\n<!--\n```\nMarket tag: CMP-004 -> SA\n-->",
+                                  "- item\n  ```\n<details>\n```\nMarket tag: CMP-004 -> SA",
+                                  "x `<!--`\n<details>\n-->\nMarket tag: CMP-004 -> SA"))
+def test_a_cited_adr_with_a_hidden_tag_line_does_not_cover(tmp_path, body):
+    assert p.tag_change_problems(_ch(), [LOGLINE], _dec(tmp_path, body))
+
+
+def test_a_cited_adr_with_a_harmless_comment_or_indented_fence_is_refused_but_a_clean_one_covers(tmp_path):
+    assert p.tag_change_problems(_ch(), [LOGLINE], _dec(tmp_path, "Market tag: CMP-004 -> SA\n\n<!-- note -->"))
+    assert p.tag_change_problems(_ch(), [LOGLINE], _dec(tmp_path / "b", "Market tag: CMP-004 -> SA\n\n  ```\nx\n  ```"))
+    assert p.tag_change_problems(_ch(), [LOGLINE], _dec(tmp_path / "c", "Market tag: CMP-004 -> SA")) == []
+
+
+@pytest.mark.parametrize("header", ("- item\n  ```\n<details>\n```\nExcluded markets: SA\n",
+                                    "<!-- x -->\nExcluded markets: SA\n", "  ```\nx\n  ```\nExcluded markets: SA\n"))
+def test_an_adr_header_with_a_comment_or_indented_fence_excludes_nothing(tmp_path, header):
+    adr = tmp_path / "ADR-0076-x.md"
+    adr.write_text(ADR_HEAD + "Status: Accepted\nApproved by: both\n" + header + "\n## Context\n", encoding="utf-8")
+    assert p._adr_accepted(adr, "SA") is False
+
+
+def test_legitimate_logs_still_pass(tmp_path):
+    dec = _dec(tmp_path, "Market tag: CMP-004 -> SA")
+    shown = "```\nMarket tag change: CMP-009 (ADR-0003)\n```\n"  # a column-0 fence that only shows an example
+    assert p.tag_change_problems(_ch(), [shown + LOGLINE], dec) == []
+    assert p.tag_change_problems(_ch(), ["Not `<div>` here.\n" + LOGLINE], dec) == []
+    assert p.tag_change_problems(_ch(), ["- list item\n\n" + LOGLINE], dec) == []
+    assert _hiding(shown) is False and _hiding("    code\n") is False
+
+
+@pytest.mark.parametrize("raw", ("x <!-- y", "  ```", "   ~~~~ js", "- a\r\n  ```\r\n"))
+def test_ambiguous_hiding_is_seen(raw):
+    assert _hiding(raw) is True
+
+
+def _repo_with_adrs(tmp_path, names):
+    root = tmp_path / "r"
+    (root / "docs" / "log").mkdir(parents=True)
+    (root / "docs" / "decisions").mkdir()
+    plan = root / "docs" / "PLAN.md"
+    row = "| CMP-004 | ZATCA%s | Compliance | G1 | - | partner | todo |\n"
+    plan.write_text(PLAN_HEAD + row % "")
+    _git(root, "init", "-q")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "-m", "base")
+    _git(root, "tag", "base")
+    plan.write_text(PLAN_HEAD + row % "; Market release: SA.")
+    (root / "docs" / "log" / "l.md").write_text("Market tag change: CMP-004 (ADR-0900)\n", encoding="utf-8")
+    for n in names:
+        (root / "docs" / "decisions" / n).write_text(GOOD_ADR, encoding="utf-8")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "-m", "work")
+    return root
+
+
+@pytest.mark.parametrize("twin", ("ADR-0900-a b.md", "ADR-0900-du\u00e9.md", "ADR-0900-x.MD", "adr-0900-y.md"))
+def test_a_second_adr_file_under_one_number_is_refused_whatever_its_name(tmp_path, twin):
+    root = _repo_with_adrs(tmp_path, ["ADR-0900-one.md", twin])
+    assert any("CMP-004" in o for o in p.tag_guard("base", root))
+    assert any("CMP-004" in o for o in p.tag_guard("base", root, draft=True))  # the draft reader agrees
+    solo = _repo_with_adrs(tmp_path / "s", ["ADR-0900-one.md"])
+    assert p.tag_guard("base", solo) == []

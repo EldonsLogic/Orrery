@@ -285,9 +285,13 @@ class TenantEngine:
                 "auditId": resp["auditId"], "payrollRunRef": req["input"].get("payrollRunRef") if ok else None,
                 "periodStart": req["input"].get("periodStart") if ok else None,
                 "periodEnd": req["input"].get("periodEnd") if ok else None,
-                "service": req["context"]["caller"]["service"], "principal": req["context"]["caller"]["onBehalfOf"]["id"],
+                "service": req["context"]["caller"]["service"],
+                "principalKind": req["context"]["caller"]["onBehalfOf"]["kind"],
+                "principal": req["context"]["caller"]["onBehalfOf"]["id"],
                 "employeeRefs": [e["employeeRef"] for e in resp["result"]["employees"]] if ok else [],
-                "outcome": "served" if ok else "refused"})
+                "outcome": "served" if ok else "refused",
+                "errorCode": None if ok else resp["error"]["code"],  # a permitted caller's refusal shows its field too
+                "field": None if ok else resp["error"].get("params", {}).get("field")})
         return resp
 
     def _handle(self, req, inject=None):
@@ -308,7 +312,7 @@ class TenantEngine:
         if op in READS and not self.employee_reads:
             return self._err("permission_denied")  # deny by default: no employee read until the tenant's switch is on (5.1)
         target_op = inp.get("operation")
-        if op in LOOKUPS and target_op in self.perm:  # a missing or unknown target fails the input schema just below
+        if op in LOOKUPS and target_op in WRITES:  # a missing, unknown or read target fails the input schema just below
             target = self.perm[target_op]["services"] + self.perm[op].get("alwaysServices", [])
             if ctx["caller"]["service"] not in target:
                 return self._err("permission_denied")
@@ -347,7 +351,8 @@ class TenantEngine:
         start, end = inp["periodStart"], inp["periodEnd"]
         if end < start:
             return self._err("invalid_request", params={"field": "/periodEnd"})
-        query = (self.svc, ctx["caller"]["onBehalfOf"]["id"], inp["payrollRunRef"], start, end, inp["pageSize"])
+        who = ctx["caller"]["onBehalfOf"]  # the principal's kind and id: ids are not unique across kinds (5.1 item 6)
+        query = (self.svc, who["kind"], who["id"], inp["payrollRunRef"], start, end, inp["pageSize"])
         last = None
         if "cursor" in inp:
             issued = self.cursors.get(inp["cursor"])
@@ -853,6 +858,9 @@ def test_vector(vec):
                 cur = step["input"]
                 for part in err["params"]["field"].strip("/").split("/"):  # params.field is a JSON Pointer into the input
                     cur = cur[int(part)] if isinstance(cur, list) else cur[part]
+        if step["op"] in READS and resp["ok"]:  # 5.1 item 6: nextCursor only while more remain, so a last page has none
+            pages_on = "/result/nextCursor" in step.get("save", {}).values()
+            assert ("nextCursor" in resp["result"]) == pages_on, f"{vec['id']} step {i}: nextCursor present iff saved"
         if "auditIn" in step:  # tenant audit ids are aud_<n>ref, the security log's are aud_sec<n> (section 4.3)
             assert resp["auditId"].startswith("aud_sec") == (step["auditIn"] == "security"), f"{vec['id']} step {i}: wrong audit store"
         for name, ptr in step.get("save", {}).items():
@@ -1179,14 +1187,17 @@ def test_employee_read_vectors_never_return_an_unnamed_field_or_value():
 def test_employee_reads_are_audited_in_the_tenant_store():
     """Section 5.1: every employee read, served or refused after the tenant is known, is written to that tenant's audit
     store with the run, the period, the principal and the employee refs returned, never the field values; a refusal
-    records the calling service and the principal only."""
+    records the calling service, the principal (kind and id) and the error code, and a permitted caller's refusal also
+    its params.field, so cursor probing shows in the tenant's audit."""
     state = copy.deepcopy(VECTORS["state"])
     eng = ReferenceEngine({VECTORS["context"]["tenantId"]: state}, VECTORS["permissions"])
     step = next(s for v in VECTORS["vectors"] if v["id"] == "BO-C-072" for s in v["steps"] if s["op"] in READS)
     resp = eng.handle(_build(step, VECTORS, 1))
     assert resp["ok"] and not resp["auditId"].startswith("aud_sec")
     log = eng.tenants[VECTORS["context"]["tenantId"]].read_log
-    keys = {"auditId", "payrollRunRef", "periodStart", "periodEnd", "service", "principal", "employeeRefs", "outcome"}
+    keys = {"auditId", "payrollRunRef", "periodStart", "periodEnd", "service", "principalKind", "principal",
+            "employeeRefs", "outcome", "errorCode", "field"}
+    assert log[-1]["errorCode"] is None and log[-1]["field"] is None
     assert log and log[-1]["auditId"] == resp["auditId"] and log[-1]["outcome"] == "served"
     assert log[-1]["employeeRefs"] == [e["employeeRef"] for e in resp["result"]["employees"]]
     assert (log[-1]["payrollRunRef"], log[-1]["periodStart"], log[-1]["periodEnd"]) == (
@@ -1200,3 +1211,41 @@ def test_employee_reads_are_audited_in_the_tenant_store():
     assert log[-1]["principal"] == VECTORS["callers"]["storefront"]["onBehalfOf"]["id"]
     assert log[-1]["payrollRunRef"] is None and log[-1]["periodStart"] is None and log[-1]["periodEnd"] is None
     assert log[-1]["employeeRefs"] == [], "a refusal records no run, period or employee ref: its input is never parsed"
+    assert log[-1]["errorCode"] == "permission_denied" and log[-1]["field"] is None
+    probe = {**step, "input": {**step["input"], "cursor": "cur_99999999ref"}}  # a permitted caller probing cursors
+    resp = eng.handle(_build(probe, VECTORS, 3))
+    assert not resp["ok"] and resp["error"]["code"] == "invalid_request"
+    assert len(log) == 3 and log[-1]["outcome"] == "refused" and log[-1]["auditId"] == resp["auditId"]
+    assert (log[-1]["errorCode"], log[-1]["field"]) == ("invalid_request", "/cursor")
+    assert log[-1]["payrollRunRef"] is None and log[-1]["employeeRefs"] == [], "a refusal records no other input"
+
+
+def test_a_lookup_on_the_read_is_invalid_input_for_every_caller():
+    """4.3 item 2: the permission step compares a lookup's target with the closed write list, so a lookup naming the
+    read fails the input schema (invalid_request) for every caller alike, never permission_denied for some."""
+    for who in ("payroll", "storefront", "bank"):
+        eng = ReferenceEngine({VECTORS["context"]["tenantId"]: copy.deepcopy(VECTORS["state"])}, VECTORS["permissions"])
+        step = {"op": "get_outcome", "as": who,
+                "input": {"idempotencyKey": "01JQK000770000000000000000", "operation": "read_employee_records"}}
+        resp = eng.handle(_build(step, VECTORS, 1))
+        assert not resp["ok"] and resp["error"]["code"] == "invalid_request", who
+
+
+def test_a_read_cursor_is_bound_to_the_principal_kind_and_id():
+    """5.1 item 6: a cursor is bound to the principal's kind and id, so a user whose id equals a system principal's id
+    cannot continue that principal's read."""
+    state = copy.deepcopy(VECTORS["state"])
+    sys_id = VECTORS["callers"]["payroll"]["onBehalfOf"]["id"]
+    state["roleAssignments"][sys_id] = ["payroll_reader"]
+    eng = ReferenceEngine({VECTORS["context"]["tenantId"]: state}, VECTORS["permissions"])
+    vf = copy.deepcopy(VECTORS)
+    vf["callers"]["same_id_user"] = {"service": "payroll_service",
+                                     "onBehalfOf": {"kind": "user", "id": sys_id, "roleIds": ["payroll_reader"]}}
+    inp = {"payrollRunRef": "PAYRUN-2026-11", "periodStart": "2026-11-01", "periodEnd": "2026-11-30", "pageSize": 2}
+    first = eng.handle(_build({"op": "read_employee_records", "as": "payroll", "input": inp}, vf, 1))
+    assert first["ok"] and "nextCursor" in first["result"]
+    nxt = {**inp, "cursor": first["result"]["nextCursor"]}
+    assert eng.handle(_build({"op": "read_employee_records", "as": "same_id_user", "input": inp}, vf, 2))["ok"]
+    resp = eng.handle(_build({"op": "read_employee_records", "as": "same_id_user", "input": nxt}, vf, 3))
+    assert not resp["ok"] and resp["error"].get("params") == {"field": "/cursor"}
+    assert eng.handle(_build({"op": "read_employee_records", "as": "payroll", "input": nxt}, vf, 4))["ok"]

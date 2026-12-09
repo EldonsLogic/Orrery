@@ -1,7 +1,7 @@
 {
   "version": "0.4.0",
   "contractVersion": "0.4.0",
-  "description": "Conformance vectors for contracts/business-operations.md (DSC-027, ADR-0089; DSC-031, ADR-0100; DSC-033, ADR-0105; GOV-095, ADR-0108). Fictional data. Each step builds a request from `context`, the `as` caller and `input`; `inject` simulates a fault (section 9); `permissions` is section 4.2, and a lookup also needs the caller to be allowed the target write or listed in `alwaysServices`; `expect` is matched as a subset of the response, or is \"transport_lost\" when the caller gets no response; `save` keeps a value by JSON pointer for later \"$name\" strings. `state.now` is the engine side's clock; `otherTenants` are further tenants the same engine site serves, each with its own store; a step's `tenant` sets `context.tenantId`; a step's `inputInvalid` says its input is deliberately invalid, so the request is not pre-checked against the schema; a step's `auditIn` (`tenant` or `security`) says which audit store the refusal is written to; an approval's `expiresAt`, when present, is judged against `state.now` at the read (4.2); after `reconcile_unknown` answers `not_applied`, the fixture approval store moves that key's `approved` or `executing` approval to `failed` (4.2; action-policy table section 7); `state.supportGrants` are the tenant's support grants (4.2); `state.paymentApprovalThreshold` is the tenant's AP-PAY-07 setting, an integer amount in the currency's minor units: a `record_payment` approval at or below it needs one approver, above it a `secondApprover` too, a payment in another currency needs two approvers, and with the setting unset (`null`) every payment needs two (4.2); an approval's `initiator`, `approver`, `secondApprover` and `breakGlass` are the approval store's own record, never the call's; `state.roles` maps each of the tenant's roles to the writes it grants and `state.roleAssignments` lists the roles identity assigned to each user in the tenant (4.2, deny by default); `minorUnits` are the ISO 4217 minor-unit digits per currency (section 5); `forbiddenInResponses` are engine names that no string in any response (result, error or `details`) may contain, and `detailsKeys` are the only keys `details` may have (section 8). `state.employees` is the tenant's employee master, holding fields the employee read may never return (salary structure, salary slips, bank account, identity number, birth date); `state.employeeReadsServed` is the tenant's employee-read switch, off unless it is `true` (section 5.1); `employeeFields` are the only fields an employee record in any response may carry (section 5.1, ADR-0108). The engine side must pass every vector.",
+  "description": "Conformance vectors for contracts/business-operations.md (DSC-027, ADR-0089; DSC-031, ADR-0100; DSC-033, ADR-0105; GOV-095, ADR-0108). Fictional data. Each step builds a request from `context`, the `as` caller and `input`; `inject` simulates a fault (section 9); `permissions` is section 4.2, and a lookup also needs the caller to be allowed the target write or listed in `alwaysServices`; `expect` is matched as a subset of the response, or is \"transport_lost\" when the caller gets no response; `save` keeps a value by JSON pointer for later \"$name\" strings. `state.now` is the engine side's clock; `otherTenants` are further tenants the same engine site serves, each with its own store; a step's `tenant` sets `context.tenantId`; a step's `inputInvalid` says its input is deliberately invalid, so the request is not pre-checked against the schema; a step's `auditIn` (`tenant` or `security`) says which audit store the refusal is written to; an approval's `expiresAt`, when present, is judged against `state.now` at the read (4.2); after `reconcile_unknown` answers `not_applied`, the fixture approval store moves that key's `approved` or `executing` approval to `failed` (4.2; action-policy table section 7); `state.supportGrants` are the tenant's support grants (4.2); `state.paymentApprovalThreshold` is the tenant's AP-PAY-07 setting, an integer amount in the currency's minor units: a `record_payment` approval at or below it needs one approver, above it a `secondApprover` too, a payment in another currency needs two approvers, and with the setting unset (`null`) every payment needs two (4.2); an approval's `initiator`, `approver`, `secondApprover` and `breakGlass` are the approval store's own record, never the call's; `state.roles` maps each of the tenant's roles to the writes it grants and `state.roleAssignments` lists the roles identity assigned to each user in the tenant (4.2, deny by default); `minorUnits` are the ISO 4217 minor-unit digits per currency (section 5); `forbiddenInResponses` are engine names that no string in any response (result, error or `details`) may contain, and `detailsKeys` are the only keys `details` may have (section 8). `state.employees` is the tenant's employee master, holding fields the employee read may never return (salary structure, salary slips, bank account, identity number, birth date); `state.employeeReadsServed` is the tenant's employee-read switch, off unless it is `true` (section 5.1); `employeeFields` are the only fields an employee record in any response may carry (section 5.1, ADR-0108). A served read's `nextCursor` is present exactly when its step `save`s it, so a last page carries none (5.1 item 6). The engine side must pass every vector.",
   "forbiddenInResponses": ["frappe", "erpnext", "doctype", "hrms"],
   "minorUnits": {"SAR": 2, "AED": 2, "EGP": 2, "QAR": 2, "USD": 2, "KWD": 3, "JPY": 0},
   "detailsKeys": ["effectRef", "mismatch", "lineRefs", "operationId", "supported"],
@@ -2870,7 +2870,7 @@
     },
     {
       "id": "BO-C-072",
-      "title": "The payroll service reads the employees employed at any time in the period, ordered by employeeRef, one page at a time, with only the named fields; someone who left before the period or joins after it is not returned; every read is audited in the tenant's store",
+      "title": "The payroll service reads the employees employed at any time in the period, ordered by employeeRef, one page at a time, with only the named fields; someone who left before the period or joins after it is not returned, and the edges are inclusive: a leaver whose last day is periodStart and a joiner whose first day is periodEnd are returned, the day after or before is not; every read is audited in the tenant's store",
       "steps": [
         {
           "op": "read_employee_records",
@@ -2899,6 +2899,30 @@
           "as": "payroll",
           "input": {"payrollRunRef": "PAYRUN-2026-11", "periodStart": "2026-11-01", "periodEnd": "2026-11-30", "pageSize": 200},
           "expect": {"ok": true, "replayed": false, "result": {"operation": "read_employee_records", "employees": [{"employeeRef": "EMP-001", "joiningDate": "2023-02-01", "costCentreRef": "CC-SALES"}, {"employeeRef": "EMP-002", "joiningDate": "2026-11-15", "costCentreRef": "CC-STORE"}, {"employeeRef": "EMP-004", "joiningDate": "2022-09-01", "leavingDate": "2026-11-20", "costCentreRef": "CC-SALES"}, {"employeeRef": "EMP-006", "joiningDate": "2020-01-01"}]}}
+        },
+        {
+          "op": "read_employee_records",
+          "as": "payroll",
+          "input": {"payrollRunRef": "PAYRUN-2026-11", "periodStart": "2026-11-20", "periodEnd": "2026-11-30", "pageSize": 200},
+          "expect": {"ok": true, "replayed": false, "result": {"operation": "read_employee_records", "employees": [{"employeeRef": "EMP-001", "joiningDate": "2023-02-01", "costCentreRef": "CC-SALES"}, {"employeeRef": "EMP-002", "joiningDate": "2026-11-15", "costCentreRef": "CC-STORE"}, {"employeeRef": "EMP-004", "joiningDate": "2022-09-01", "leavingDate": "2026-11-20", "costCentreRef": "CC-SALES"}, {"employeeRef": "EMP-006", "joiningDate": "2020-01-01"}]}}
+        },
+        {
+          "op": "read_employee_records",
+          "as": "payroll",
+          "input": {"payrollRunRef": "PAYRUN-2026-11", "periodStart": "2026-11-21", "periodEnd": "2026-11-30", "pageSize": 200},
+          "expect": {"ok": true, "replayed": false, "result": {"operation": "read_employee_records", "employees": [{"employeeRef": "EMP-001", "joiningDate": "2023-02-01", "costCentreRef": "CC-SALES"}, {"employeeRef": "EMP-002", "joiningDate": "2026-11-15", "costCentreRef": "CC-STORE"}, {"employeeRef": "EMP-006", "joiningDate": "2020-01-01"}]}}
+        },
+        {
+          "op": "read_employee_records",
+          "as": "payroll",
+          "input": {"payrollRunRef": "PAYRUN-2026-11", "periodStart": "2026-11-01", "periodEnd": "2026-11-15", "pageSize": 200},
+          "expect": {"ok": true, "replayed": false, "result": {"operation": "read_employee_records", "employees": [{"employeeRef": "EMP-001", "joiningDate": "2023-02-01", "costCentreRef": "CC-SALES"}, {"employeeRef": "EMP-002", "joiningDate": "2026-11-15", "costCentreRef": "CC-STORE"}, {"employeeRef": "EMP-004", "joiningDate": "2022-09-01", "leavingDate": "2026-11-20", "costCentreRef": "CC-SALES"}, {"employeeRef": "EMP-006", "joiningDate": "2020-01-01"}]}}
+        },
+        {
+          "op": "read_employee_records",
+          "as": "payroll",
+          "input": {"payrollRunRef": "PAYRUN-2026-11", "periodStart": "2026-11-01", "periodEnd": "2026-11-14", "pageSize": 200},
+          "expect": {"ok": true, "replayed": false, "result": {"operation": "read_employee_records", "employees": [{"employeeRef": "EMP-001", "joiningDate": "2023-02-01", "costCentreRef": "CC-SALES"}, {"employeeRef": "EMP-004", "joiningDate": "2022-09-01", "leavingDate": "2026-11-20", "costCentreRef": "CC-SALES"}, {"employeeRef": "EMP-006", "joiningDate": "2020-01-01"}]}}
         }
       ]
     },
@@ -3039,7 +3063,7 @@
     },
     {
       "id": "BO-C-075",
-      "title": "The read is tenant-bound: each tenant sees only its own employees under the same refs; a cursor works only for the tenant, the caller, the principal and the query (run, period start and end, page size) it was issued for; an unserved tenant is refused on the security log; no input carries a tenant",
+      "title": "The read is tenant-bound: each tenant sees only its own employees under the same refs; a cursor works only for the tenant, the caller, the principal and the query (run, period start and end, page size) it was issued for, and a caller that may not read is refused with permission_denied before its cursor is looked at; an unserved tenant is refused on the security log; no input carries a tenant",
       "steps": [
         {
           "op": "read_employee_records",
@@ -3094,6 +3118,13 @@
           "as": "payroll_reader",
           "input": {"payrollRunRef": "PAYRUN-2026-11", "periodStart": "2026-11-01", "periodEnd": "2026-11-30", "pageSize": 2, "cursor": "$cur"},
           "expect": {"ok": false, "error": {"code": "invalid_request", "retryable": false, "params": {"field": "/cursor"}}}
+        },
+        {
+          "op": "read_employee_records",
+          "as": "payroll_poster",
+          "input": {"payrollRunRef": "PAYRUN-2026-11", "periodStart": "2026-11-01", "periodEnd": "2026-11-30", "pageSize": 2, "cursor": "$cur"},
+          "expect": {"ok": false, "error": {"code": "permission_denied", "retryable": false}},
+          "auditIn": "tenant"
         },
         {
           "op": "read_employee_records",

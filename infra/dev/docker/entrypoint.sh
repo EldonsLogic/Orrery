@@ -84,6 +84,12 @@ for app in frappe erpnext hrms change_engine; do
     fi
 done
 
+# SEC-021 (ADR-0099 3.7 part A): every gunicorn this entrypoint starts (`start` below, the headless
+# `change_engine.wsgi` and the SEC-004 raw WSGI, both run through `exec "$@"`) loads the sinks module as its
+# config, so the master installs the sinks before it forks a worker. No engine without them: a failed import
+# stops gunicorn. A `--config` on a gunicorn command line would replace this one; none of ours passes one.
+export GUNICORN_CMD_ARGS="--config=python:change_engine.sec_021_rq_sinks"
+
 # 4. Handle subcommands or start headless engine server
 if [ "$1" = "start" ]; then
     SITE_NAME="${SITE_NAME:-dev.localhost}"
@@ -99,7 +105,10 @@ if [ "$1" = "start" ]; then
         frappe.app:application
 elif [ "$1" = "worker" ]; then
     echo "Starting background queue worker..."
-    exec bench worker --queue default,short,long
+    # SEC-021: `bench worker` with the sinks installed first; each job runs in a process forked from this one.
+    cd "${SITES_DIR}"
+    exec python -c 'from change_engine.sec_021_rq_sinks import run_bench_command; run_bench_command()' \
+        frappe worker --queue default,short,long
 else
     exec "$@"
 fi

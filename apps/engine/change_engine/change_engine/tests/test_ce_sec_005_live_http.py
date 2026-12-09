@@ -375,14 +375,16 @@ class TestCeSec005LiveHttp(RealBenchTestCase):
             "SELECT ID FROM information_schema.PROCESSLIST "
             "WHERE USER = SUBSTRING_INDEX(CURRENT_USER(), '@', 1) AND ID <> CONNECTION_ID()", pluck=True))
 
-    def _end_sessions_left_open(self, before: set) -> None:
-        """KILL the DB sessions a request opened and left open (a user may kill its own sessions).
+    def _end_sessions_left_open(self, before: set) -> set:
+        """KILL the DB sessions a request opened and left open (a user may kill its own sessions); return them.
 
         When the response raises while it is built and upstream's error handler raises again on the same document
         (frappe/app.py `handle_exception`), the exception leaves `application` before `frappe.destroy` is set up.
-        The worker thread then keeps its connection and the request's read transaction until it serves another
-        request, and the metadata locks of that transaction stall any DDL on the tables it read (round 9: BPL-068's
-        `create_custom_fields` on Sales Order Item hung the CI suite). A normal request closes its session at once."""
+        Without the engine's `end_unanswered_request` after-request hook (round 10), the worker thread keeps its
+        connection and the request's read transaction until it serves another request, and the metadata locks of
+        that transaction stall any DDL on the tables it read (round 9: BPL-068's `create_custom_fields` on Sales
+        Order Item hung the CI suite). A normal request closes its session at once. The caller asserts that none
+        was left; the KILL only keeps a failure here from hanging the rest of the suite."""
         deadline = time.monotonic() + 5
         while (left := self._other_db_sessions() - before) and time.monotonic() < deadline:
             time.sleep(0.2)
@@ -392,6 +394,7 @@ class TestCeSec005LiveHttp(RealBenchTestCase):
             except Exception as exc:
                 if not exc.args or exc.args[0] != 1094:  # ER_NO_SUCH_THREAD: it closed on its own meanwhile
                     raise
+        return left
 
     def _assert_no_transaction_holds(self, *doctypes: str) -> None:
         """No session still holds the tables a request read: `LOCK TABLES ... WRITE` waits on the same metadata
@@ -464,7 +467,10 @@ class TestCeSec005LiveHttp(RealBenchTestCase):
         RPC on this CI site refuses earlier with `site_unresolvable` (its answer is not asserted). The same property
         setter is then written directly, as a pre-round-8 or out-of-band value would be, so the sinks are still tested.
         Round 9: the refused read leaves the worker's DB session open with its read transaction (upstream's error
-        handler raises again); the test ends that session and checks that no transaction still holds the tables."""
+        handler raises again); the test ends that session and checks that no transaction still holds the tables.
+        Round 10: the engine's after-request hook closes that session itself, so none may be left for the test to end.
+        The cleanup alias case has a positive control: the reader's own site's failed job is deleted, so the read
+        did run the cleanup, and only the twin's job survives."""
         from frappe.custom.doctype.property_setter.property_setter import make_property_setter
         from frappe.utils.background_jobs import get_queue, get_redis_conn
         from rq.job import Job, JobStatus
@@ -493,6 +499,14 @@ class TestCeSec005LiveHttp(RealBenchTestCase):
                     job.save()
                     queue.failed_job_registry.add(job, ttl=900, exc_string="sec021")
                     planted.append(twin)
+                    own = None
+                    if label == "cleanup alias":  # positive control: the cleanup runs and deletes this site's job
+                        own = f"{self._site}::sec021-{self._run_tag}-own"
+                        job = Job.create("frappe.ping", id=own, connection=conn, origin=queue.name,
+                                         status=JobStatus.FAILED)
+                        job.save()
+                        queue.failed_job_registry.add(job, ttl=900, exc_string="sec021")
+                        planted.append(own)
                     self._rpc(
                         METHOD + "apply_property_setter_change", self._admin(), doctype="Sales Order",
                         fieldname="last_scanned_warehouse", property_name="options", value=options(twin),
@@ -510,12 +524,17 @@ class TestCeSec005LiveHttp(RealBenchTestCase):
                     make_property_setter("Sales Order", "last_scanned_warehouse", "options", options(twin), "Text")
                     frappe.db.commit()  # the HTTP worker is another process
                     before = self._other_db_sessions()
+                    left = set()
                     try:
                         status, raw = self._raw("GET", f"/api/resource/Sales%20Order/{order.name}", auth, True)
                     finally:
-                        self._end_sessions_left_open(before)
+                        left = self._end_sessions_left_open(before)
                     self.assertNotIn(status, (401, 403, 404), raw[:300])  # the guard served the read
                     self.assertTrue(Job.exists(twin, connection=conn), f"the read deleted a prefix twin's job ({status})")
+                    if own:
+                        self.assertFalse(Job.exists(own, connection=conn),
+                                         f"positive control: the read did not run the cleanup ({status})")
+                    self.assertEqual(left, set(), f"the read ({status}) left its DB session open")
                     self._assert_no_transaction_holds("Sales Order", "Sales Order Item")
         finally:
             for twin in planted:

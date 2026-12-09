@@ -21,9 +21,20 @@ for every caller, in every web and worker process:
   function, but a sandbox can pass a name through `frappe.enqueue(..., on_failure="...")`, which runs any importable
   function in the worker. Rebound to a version that refuses a name: a refusal by type, not by the name's text.
 
-`install()` runs when this module is imported. `rq_job_controller` imports it, and the engine's
-`before_request` and `before_job` hooks import `rq_job_controller` before any request handler or job runs.
+`install()` runs when this module is imported. Round 10: every engine entry imports it at start-up, before the process
+serves a request or takes a job (installing from the hooks was too late: a job's process resolves the failure callback,
+and a web request handles its login, before the first hook runs, and hooks come from a cache):
+- web (dev `start`, the hosted `change_engine.wsgi` and the SEC-004 raw WSGI): `infra/dev/docker/entrypoint.sh` exports
+  `GUNICORN_CMD_ARGS=--config=python:change_engine.sec_021_rq_sinks` to every command it runs, so the gunicorn master
+  loads this module as its configuration, which installs, before it forks a worker. Gunicorn reads only names that
+  match its settings, and this module defines none, so no gunicorn setting changes;
+- worker: the entrypoint's `worker` runs `run_bench_command`, which installs before the worker starts; every job runs
+  in a process forked from it.
+`rq_job_controller` still imports it (idempotent), so a process started any other way (a bench console, `bench execute`,
+a migrate) installs when a request or job hook first runs (ADR-0099 3.7 "Known limit").
 """
+
+import warnings
 
 import frappe
 import frappe.core.doctype.rq_job.rq_job as upstream_rq_job
@@ -100,6 +111,19 @@ def install():
         upstream_safe_exec._validate_attribute_read = _refuse_queue_objects(upstream_safe_exec._validate_attribute_read)
     if not getattr(SandboxedEnvironment.is_safe_attribute, "sec_021", False):
         SandboxedEnvironment.is_safe_attribute = _refuse_queue_objects_in_jinja(SandboxedEnvironment.is_safe_attribute)
+
+
+def run_bench_command():
+    """Run a bench command (`frappe worker ...` from argv) as `bench` does, with the sinks already installed.
+
+    `bench worker` runs `python -m frappe.utils.bench_helper frappe worker ...` in `sites/`; the entrypoint runs
+    `python -c 'from change_engine.sec_021_rq_sinks import run_bench_command; run_bench_command()' frappe worker ...`
+    there instead, so importing this module (which installs) comes first."""
+    from frappe.utils import bench_helper
+
+    if not frappe._dev_server:  # what bench_helper does when run as a script
+        warnings.simplefilter("ignore")
+    bench_helper.main()
 
 
 install()

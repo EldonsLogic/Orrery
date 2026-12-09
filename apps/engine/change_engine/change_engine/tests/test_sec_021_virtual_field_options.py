@@ -13,6 +13,9 @@ sink. This module covers the guarded apply paths, offline, on the in-memory adap
 
 Also: a failed metadata read refuses (never read as "not virtual"), the Blueprint `field.set_property` path reaches
 the same refusal, and no refusal echoes the submitted value or names the engine. Synthetic data only.
+
+Round 10 (Eldon's round-9 lows): the metadata flag is read as the runtime reads it, by truthiness (test_7), and a
+rollback restores a baseline `options` only through the same check (test_8).
 """
 from __future__ import annotations
 
@@ -27,6 +30,7 @@ from change_engine.api.endpoints import (
     apply_property_setter_change,
 )
 from change_engine.guarded_apply.property_setter_engine import execute_property_setter_deployment
+from change_engine.guarded_apply.rollback_engine import execute_rollback
 from change_engine.guarded_apply.safety_guardrails import (
     ZoneSafetyViolation,
     is_flag_set,
@@ -164,7 +168,7 @@ class VirtualFieldOptionsTests(unittest.TestCase):
     def test_4_options_on_a_field_that_is_not_virtual_still_apply(self) -> None:
         for mode, dep, seed in _adapters():
             seed("custom_tier", fieldtype="Select", is_virtual=0, options="Gold\nSilver")
-            seed("custom_ref", fieldtype="Link", is_virtual="0", options="Item")
+            seed("custom_ref", fieldtype="Link", is_virtual=0, options="Item")  # round 10: "0" is on in metadata
             for idx, (fieldname, value) in enumerate((("custom_tier", "Gold\nSilver\nBronze"), ("custom_ref", "Customer"))):
                 with self.subTest(mode=mode, field=fieldname):
                     res = apply_property_setter_change(
@@ -196,6 +200,56 @@ class VirtualFieldOptionsTests(unittest.TestCase):
         with self.assertRaises(FrappeBackendError):
             backend._apply_property_setter(dep, TENANT, "Customer", "custom_calc", "options", CODE, "Text")
         self.assertIsNone(dep.get_property_setter("Customer", "custom_calc", "options"))
+
+    def test_7_the_metadata_flag_is_read_by_truthiness_as_the_runtime_reads_it(self) -> None:
+        """Upstream evaluates `options` when `getattr(df, "is_virtual", False)` is truthy (model/document.py), and a
+        Data property setter stores `is_virtual` as a string, so "0" is on in the metadata. The check reads the
+        metadata the same way; positive control: a falsy flag still applies."""
+        engine = CaseInsensitiveEngine(SITE)
+        dep = FrappeDeploymentAdapter(frappe_module=engine, offline_ddl_simulator=True)
+        fields = engine.current_site_db().doctype_meta["Customer"]["fields"]
+        for idx, flag in enumerate(("0", "0.0", " 0 ", 0.5, "0.5", "no")):
+            fields.append({"fieldname": f"custom_on_{idx}", "fieldtype": "Data", "permlevel": 0, "is_virtual": flag})
+            with self.subTest(is_virtual=flag):
+                self.assertRefused(_set_options(dep, f"custom_on_{idx}", via="engine"))
+                self.assertIsNone(dep.get_property_setter("Customer", f"custom_on_{idx}", "options"))
+        for idx, flag in enumerate((0, False, None, "")):
+            fields.append({"fieldname": f"custom_off_{idx}", "fieldtype": "Data", "permlevel": 0, "is_virtual": flag})
+            with self.subTest(is_virtual=flag):
+                res = _set_options(dep, f"custom_off_{idx}", value="A\nB", via="engine")
+                self.assertEqual(res["status"], "APPLIED", res)
+
+    def test_8_rollback_restores_options_only_on_a_field_that_is_not_virtual(self) -> None:
+        """A rollback restores the baseline `options` through the same check as the apply. If the field turned
+        virtual after the deployment, the revert is held for a person and the baseline (code here) is not written.
+        Positive control: the same rollback on a field that stayed plain restores the baseline. In-memory adapter
+        only: the simulated engine keeps no baseline snapshot in its record, so its rollback removes the setter."""
+        for mode, dep, seed in _adapters():
+            if mode != "in_memory":
+                continue
+            for turns_virtual in (False, True):
+                fieldname = f"custom_rb_{int(turns_virtual)}"
+                seed(fieldname)
+                dep.apply_property_setter(doctype="Customer", fieldname=fieldname, property_name="options",
+                                          value=CODE, property_type="Text")  # a baseline written before round 8
+                deployment_id = f"dep_ps_rb_{mode}_{int(turns_virtual)}_{uuid.uuid4().hex[:6]}"
+                res = execute_property_setter_deployment(
+                    db=dep, deployment_id=deployment_id, site_id=SITE, doctype="Customer", fieldname=fieldname,
+                    property_name="options", value="A\nB", property_type="Text", user_roles=ROLES)
+                self.assertEqual(res["status"], "APPLIED", res)
+                if turns_virtual:  # outside the guarded apply, after the deployment
+                    dep.property_setters[("Customer", fieldname, "is_virtual")] = {"value": "1"}
+                with self.subTest(mode=mode, turns_virtual=turns_virtual):
+                    out = execute_rollback(deployment_id=deployment_id, caller_roles=ROLES, db=dep)
+                    restored = dep.get_property_setter("Customer", fieldname, "options")["value"]
+                    if turns_virtual:
+                        self.assertEqual((out["status"], out["disposition"]), ("RECOVERY_REQUIRED", "REVERT_HELD"), out)
+                        self.assertNotIn(CODE, str(out), "a held revert must not echo the baseline value")
+                        self.assertEqual(restored, "A\nB", "the baseline options were written onto a virtual field")
+                    else:
+                        self.assertEqual((out["status"], out["disposition"]),
+                                         ("ROLLED_BACK", "PROPERTY_SETTER_RESTORED_BASELINE"), out)
+                        self.assertEqual(restored, CODE)
 
 
 if __name__ == "__main__":

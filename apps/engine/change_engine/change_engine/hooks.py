@@ -57,6 +57,10 @@ before_request = [
     "change_engine.rq_job_controller.refuse_override_bypass",
 ]
 
+# SEC-021 round 10: a request whose error handling itself raised (no response) rolls back and closes its DB
+# session, so its read transaction does not hold metadata locks until the thread's next request.
+after_request = ["change_engine.rq_job_controller.end_unanswered_request"]
+
 # SEC-021 / R-032: the background job list, count, single read and failed-job cleanup match only this
 # site's exact `<site>::` job ids (upstream matched any id starting with the site name).
 # Round 7: a Scheduled Job Type runs only a method registered in `scheduler_events` (any importable function before).

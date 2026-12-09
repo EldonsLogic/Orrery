@@ -136,6 +136,24 @@ class EngineEntrypointTests(unittest.TestCase):
         self.assertEqual(config["redis_queue"], f"redis://:{password}@redis-queue:6379")
         self.assertEqual(config["redis_socketio"], f"redis://:{password}@redis-queue:6379")
 
+    def test_every_command_gets_the_sinks_as_gunicorn_config(self):
+        """SEC-021 round 10: the headless and SEC-004 raw gunicorn commands run through `exec "$@"`, so the export
+        must reach any command, not only `start`."""
+        result = self.run_entrypoint(REDIS_ENV, "sh", "-c", 'printf "[%s]" "$GUNICORN_CMD_ARGS"')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip().splitlines()[-1], "[--config=python:change_engine.sec_021_rq_sinks]")
+
+    def test_web_and_worker_do_not_start_without_the_sinks(self):
+        """SEC-021 round 10: the base image has no change_engine, so neither entry can install the sinks; both must
+        stop before serving (gunicorn loads its config before any app, and the worker imports the sinks first)."""
+        web = self.run_entrypoint(REDIS_ENV, "gunicorn", "--check-config", "frappe.app:application")
+        self.assertNotEqual(web.returncode, 0, "gunicorn started without the sinks")
+        self.assertIn("No module named 'change_engine'", web.stderr)
+        worker = self.run_entrypoint(REDIS_ENV, "worker")
+        self.assertNotEqual(worker.returncode, 0, "the worker started without the sinks")
+        self.assertIn("Starting background queue worker", worker.stdout)
+        self.assertIn("No module named 'change_engine'", worker.stderr)
+
 
 class RenderGlobalsConfigTests(unittest.TestCase):
     """SEC-021 (Eldon New 1): the bench config restricts Jinja render globals. No Docker: the real script runs with

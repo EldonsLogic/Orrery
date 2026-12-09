@@ -110,24 +110,27 @@ def _refuse_options_on_virtual_field(db: Any, doctype: str, fieldname: Optional[
     (property setters first) and, for a live runtime, from the effective metadata, which carries the field's
     own flag and any property setter on it. A failed read refuses: it is never taken as "not virtual". A field
     found in neither keeps today's behaviour (there is nothing to evaluate). Refusals never echo the value.
+    Round 10: the metadata value is what the runtime itself tests, by truthiness (`if getattr(df, "is_virtual",
+    False)`, upstream model/document.py), so it is read the same way: a stored string "0" (a Data property setter)
+    is virtual there and here. The adapter's raw value is still read as a number (`is_flag_set`).
     """
     target = f"{doctype}.{fieldname}"
     try:
-        flags = []
+        virtual = False
         getter = getattr(db, "get_effective_field_property", None)
         if callable(getter):
-            flags.append(getter(doctype, fieldname, "is_virtual"))
+            virtual = is_flag_set(getter(doctype, fieldname, "is_virtual"))
         runtime = frappe if db is None else (None if getattr(db, "in_memory", False) else getattr(db, "_frappe", None))
         if runtime is not None and hasattr(runtime, "get_meta"):
             df = runtime.get_meta(doctype).get_field(fieldname)
-            if df is not None:
-                flags.append(getattr(df, "is_virtual", None))
+            if df is not None and getattr(df, "is_virtual", False):
+                virtual = True
     except Exception:
         raise ZoneSafetyViolation(
             f"Virtual Field Options Violation: could not confirm that '{target}' is not a virtual field, "
             f"so its 'options' cannot be changed."
         ) from None
-    if any(is_flag_set(flag) for flag in flags):
+    if virtual:
         raise ZoneSafetyViolation(
             f"Virtual Field Options Violation: the 'options' of virtual field '{target}' are evaluated as code "
             f"on every read, so they cannot be changed."

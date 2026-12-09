@@ -1436,13 +1436,26 @@ class TestSec021RqJobSiteScope(RealBenchTestCase):
         self.assertFalse(Job.exists(self.ids["own"], connection=self.conn), "positive control: own job not removed")
 
     def test_virtual_field_options_cannot_run_a_cleanup_alias(self) -> None:
+        """Round 10, positive control: the alias does run (the read succeeds and this site's own failed job, planted
+        again for each case, is deleted), so the twins' jobs survive because the cleanup is exact, not because the
+        expression never ran."""
+        from rq.job import Job, JobStatus
+
         for options in (
             "frappe.call('frappe.tests.test_background_jobs.remove_failed_jobs')",
             "frappe.enqueue('frappe.tests.test_background_jobs.remove_failed_jobs', now=True)",
         ):
             with self.subTest(options=options):
-                self._read_virtual_field(options)
+                if not Job.exists(self.ids["own"], connection=self.conn):
+                    job = Job.create("frappe.ping", kwargs={"marker": self.marks["own"]}, id=self.ids["own"],
+                                     connection=self.conn, origin=self.queue.name, status=JobStatus.FAILED)
+                    job.save()
+                    self.registry.add(job, ttl=900, exc_string=f"Traceback: {self.marks['own']}")
+                row = self._read_virtual_field(options)
+                self.assertIsInstance(row, dict, f"the read failed: {row!r}")
                 self._assert_jobs_kept(("digit_twin", "dot_twin", "no_separator"))
+                self.assertFalse(Job.exists(self.ids["own"], connection=self.conn),
+                                 "positive control: the alias did not run the cleanup")
 
     def test_virtual_field_options_cannot_reach_the_redis_queue_client(self) -> None:
         """`frappe.enqueue(...)`, `doc.queue_action(...)` and the RQ Job document's `job` return an RQ job whose
@@ -1587,6 +1600,127 @@ class TestSec021RqJobSiteScope(RealBenchTestCase):
         self._assert_jobs_kept(("digit_twin", "dot_twin", "no_separator"))
         self.assertFalse(Job.exists(self.ids["own"], connection=self.conn), "positive control: own job not trimmed")
         self.assertNotEqual(background_jobs.truncate_failed_registry.__module__, "frappe.utils.background_jobs")
+
+    # ---------------------------------------------------------------- round 10 (start-up install, fresh processes)
+    # Eldon's round-9 item 1: every engine entry installs the sinks at start-up, not when a hook first runs. Each test
+    # starts a fresh process the way the running engine's own entry starts one.
+    ENTRYPOINT = os.path.join("/", "home", "frappe", "entrypoint.sh")  # the image's copy of the repo's entrypoint.sh
+    GUNICORN_REPLAY = """
+import json, sys
+from gunicorn.app.wsgiapp import WSGIApplication
+app = WSGIApplication("%(prog)s [OPTIONS] [APP_MODULE]", prog="gunicorn")  # the master: argv and GUNICORN_CMD_ARGS
+app.load()  # a worker after the fork: imports the app module
+import frappe.core.doctype.rq_job.rq_job as rq_job, frappe.utils.background_jobs as jobs, frappe.utils.safe_exec as ex
+from jinja2.sandbox import SandboxedEnvironment
+print(json.dumps({"filter": rq_job.filter_current_site_jobs.__module__,
+    "trim": jobs.truncate_failed_registry.__module__, "callback": jobs.Callback.__module__,
+    "attribute_read": getattr(ex._validate_attribute_read, "sec_021", False),
+    "jinja": getattr(SandboxedEnvironment.is_safe_attribute, "sec_021", False),
+    "hook_module_loaded": "change_engine.rq_job_controller" in sys.modules,
+    "gunicorn_settings_set": sorted(set(vars(sys.modules.get("change_engine.sec_021_rq_sinks", json)))
+                                    & set(app.cfg.settings))}))
+"""
+
+    def _gunicorn_replay(self, argv, env) -> dict:
+        import json
+        import subprocess
+        import sys
+
+        run = subprocess.run([sys.executable, "-c", self.GUNICORN_REPLAY, *argv], env=env, cwd=self._sites_path,
+                             capture_output=True, text=True, timeout=180, check=False)
+        self.assertEqual(run.returncode, 0, run.stderr[-2000:])
+        return json.loads(run.stdout.strip().splitlines()[-1])
+
+    def test_web_entries_install_the_sinks_before_any_request(self) -> None:
+        """The running engine is PID 1 of this container (the entrypoint execs gunicorn). Its exact argv and
+        environment are replayed in a fresh interpreter through gunicorn's own loader: the master's config load, then
+        the app import a worker does after the fork. No request is served, so no hook has run, and the five sinks are
+        already installed. The same for the hosted app (`change_engine.wsgi`, same gunicorn settings). Control: without
+        the entry's `GUNICORN_CMD_ARGS` the same replay leaves every upstream sink in place."""
+        from pathlib import Path
+
+        argv = [arg.decode() for arg in Path("/proc/1/cmdline").read_bytes().split(b"\0") if arg]
+        environ = dict(item.decode().split("=", 1)
+                       for item in Path("/proc/1/environ").read_bytes().split(b"\0") if b"=" in item)
+        self.assertTrue(argv[1].endswith("/gunicorn"), f"PID 1 is not gunicorn: {argv[:2]}")
+        self.assertIn("GUNICORN_CMD_ARGS", environ, "the entrypoint did not export the sinks config to gunicorn")
+        installed = {"filter": "change_engine.sec_021_rq_sinks", "trim": "change_engine.sec_021_rq_sinks",
+                     "callback": "change_engine.sec_021_rq_sinks", "attribute_read": True, "jinja": True,
+                     "hook_module_loaded": False, "gunicorn_settings_set": []}  # the sinks module sets no setting
+        gunicorn_args = argv[2:]  # after the interpreter and the gunicorn script: what gunicorn parses
+        hosted = [*gunicorn_args[:-1], "change_engine.wsgi:application"]
+        for label, args in (("running entry " + gunicorn_args[-1], gunicorn_args), ("hosted", hosted)):
+            with self.subTest(entry=label):
+                self.assertEqual(self._gunicorn_replay(args, environ), installed)
+        without = {k: v for k, v in environ.items() if k != "GUNICORN_CMD_ARGS"}
+        control = self._gunicorn_replay(gunicorn_args, without)
+        self.assertEqual((control["filter"], control["trim"], control["attribute_read"]),
+                         ("frappe.core.doctype.rq_job.rq_job", "frappe.utils.background_jobs", False), control)
+
+    def test_worker_entry_installs_the_sinks_before_any_job(self) -> None:
+        """A fresh burst worker, started with the entrypoint's own worker command, takes one job that carries the
+        upstream failure-callback name (as a job queued before a deploy does) and fails before any before_job hook:
+        its site has a config (`rq_failed_jobs_limit` 2) but no database, so `frappe.connect` fails. Only a start-up
+        install makes that trim site-scoped (the security review's M1): upstream would trim every site's failed jobs
+        to one. This site's and the twins' failed jobs survive; positive control: two of the job's own site's three
+        failed jobs are trimmed. The `long` queue's waiting jobs are set aside so the worker runs only this one."""
+        import re
+        import shutil
+        import subprocess
+        import sys
+
+        from frappe.utils.background_jobs import get_queue
+        from rq import Callback
+        from rq.exceptions import NoSuchJobError
+        from rq.job import Job, JobStatus
+
+        with open(self.ENTRYPOINT, encoding="utf-8") as handle:
+            found = re.search(r"exec python -c '([^']+)' \\\n\s*frappe worker ", handle.read())
+        self.assertIsNotNone(found, "the entrypoint's worker no longer starts through the sinks wrapper")
+        ghost = f"sec021w-{uuid.uuid4().hex[:8]}"
+        ghost_dir = os.path.join(self._sites_path, ghost)
+        ghost_ids = [f"{ghost}::{self._run_tag}-{n}" for n in range(3)]
+        failing_id = f"{ghost}::{self._run_tag}-failing"
+        long_queue = get_queue("long")
+        waiting = long_queue.get_job_ids()
+        os.mkdir(ghost_dir)
+        try:
+            with open(os.path.join(ghost_dir, "site_config.json"), "w", encoding="utf-8") as handle:
+                json.dump({"rq_failed_jobs_limit": 2}, handle)
+            for job_id in ghost_ids:
+                job = Job.create("frappe.ping", id=job_id, connection=self.conn, origin=self.queue.name,
+                                 status=JobStatus.FAILED)
+                job.save()
+                self.registry.add(job, ttl=900, exc_string="sec021")
+            self.conn.delete(long_queue.key)
+            failing = Job.create(
+                "frappe.utils.background_jobs.execute_job", id=failing_id, connection=self.conn,
+                kwargs={"site": ghost, "method": "frappe.ping", "event": None, "job_name": "frappe.ping", "kwargs": {},
+                        "user": "Administrator", "is_async": True},
+                on_failure=Callback("frappe.utils.background_jobs.truncate_failed_registry"), timeout=60)
+            long_queue.enqueue_job(failing)
+            run = subprocess.run(
+                [sys.executable, "-c", found.group(1), "frappe", "worker", "--queue", "long", "--burst"],
+                cwd=self._sites_path, capture_output=True, text=True, timeout=180, check=False)
+            self.assertEqual(run.returncode, 0, run.stderr[-2000:])
+            failed = Job.fetch(failing_id, connection=self.conn)
+            self.assertEqual(failed.get_status(), JobStatus.FAILED)
+            self.assertIn("site must be fully initialized", failed.exc_info or "", "the job did not fail before hooks")
+            self._assert_jobs_kept(("own", "digit_twin", "dot_twin", "no_separator"))
+            kept = [job_id for job_id in ghost_ids if Job.exists(job_id, connection=self.conn)]
+            self.assertEqual(len(kept), 1, f"positive control: the job's own site was not trimmed to one ({kept})")
+        finally:
+            shutil.rmtree(ghost_dir, ignore_errors=True)
+            for job_id in (*ghost_ids, failing_id):
+                for registry in (self.registry, long_queue.failed_job_registry):
+                    registry.remove(job_id)
+                try:
+                    Job.fetch(job_id, connection=self.conn).delete()
+                except NoSuchJobError:
+                    pass
+            self.conn.delete(long_queue.key)
+            if waiting:
+                self.conn.rpush(long_queue.key, *waiting)
 
 
 if __name__ == "__main__":

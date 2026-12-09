@@ -112,6 +112,25 @@ def refuse_override_bypass():
         raise NotFound(response=Response("Not Found", status=404, mimetype="text/plain"))
 
 
+def end_unanswered_request(response=None, request=None):
+    """after_request: a request that has no response rolls back and closes its database session now.
+
+    When building the response raises (a refused virtual-field read, or any failing `options` expression) and
+    upstream's error handler raises again on the same document, the exception leaves upstream `application` before
+    the wrapper that runs `frappe.destroy` exists; the finally block rolls back only unsafe methods, so a GET keeps
+    its read transaction, and with it the metadata locks that stall DDL on the tables it read, until its thread's
+    next request (SEC-021 round 10; frappe/app.py `application`). After-request hooks run in that finally block with
+    `response=None`. A request that answered with an HTTP error (`return e`, also `response=None`) loses nothing:
+    upstream commits only when the handler succeeded, and its own later `frappe.destroy` finds the session closed
+    (a later query reconnects)."""
+    if response is not None or not frappe.db:
+        return
+    try:
+        frappe.db.rollback()
+    finally:
+        frappe.db.close()
+
+
 def refuse_override_bypass_job(method=None, kwargs=None, **_ignored):
     """before_job: refuse a background job that would run an overridden upstream function without its override.
 

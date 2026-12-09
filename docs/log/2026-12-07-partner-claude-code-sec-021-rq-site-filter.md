@@ -311,3 +311,45 @@ Tests: "off" is `live_sec_004_bench_attacks.py` (raw bench, guard off, both dire
   - Not run at the new head: the real bench, the live suite, guard-on CI and the SEC-004 `workflow_dispatch` (all owed).
   - ADR-0099 3.7 now says #575 meets 3.3 for the part A items only once those runs pass at the round-8 head. It also gives the console, `bench execute` and migrate gap an open owner (founder decision).
 - **Models.** Fixer: Claude Opus 5.5 (effort not set in the brief). Advisor: 2 calls, before the approach and before done. The model is not shown to the fixer; the advisor setting has been Opus since 2026-12-08 (UNVERIFIED in this session).
+
+## 2026-12-09: round 10, Eldon's round-9 review (REQUEST CHANGES at `79956ed7`, four items)
+
+Base: `e39838e9` (round 9: `test_11` ended the DB session that its refused read leaked; test only). Not committed or pushed here; the coordinator commits.
+
+- **Item 1, sinks at start-up in every entry, not from hooks.** Engine entries found: dev web `infra/dev/docker/entrypoint.sh` `start` (gunicorn `frappe.app:application`); headless `docker-compose.headless.yml` (gunicorn `change_engine.wsgi:application`) and SEC-004 raw `isolation/docker-compose.isolation.yml` (gunicorn `raw_engine_wsgi:application`), both through the entrypoint's `exec "$@"`; the worker, the entrypoint's `worker`.
+  - **Web.** The entrypoint exports `GUNICORN_CMD_ARGS=--config=python:change_engine.sec_021_rq_sinks`. Each gunicorn master (gunicorn 23.0.0) loads the sinks module as its config, so it installs before it forks a worker. The module defines no gunicorn setting name (checked against gunicorn's settings). `change_engine/wsgi.py` and `raw_engine_wsgi.py` were not edited: they are outside this round's paths, and the export covers them.
+  - **Worker.** The entrypoint's `worker` runs `python -c '...run_bench_command()' frappe worker ...` from `sites/`. That is what `bench worker` execs (bench CLI `frappe_cmd`: `chdir sites`, then `-m frappe.utils.bench_helper frappe ...`), with the sinks imported first. Jobs run in forked processes, so this also closes the round-8 security review's M1.
+  - **Fail closed.** Without the module, gunicorn stops at config load and the worker stops at import.
+  - **Tests.**
+    - Real bench `test_web_entries_install_the_sinks_before_any_request` replays PID 1's argv and environment in a fresh interpreter through gunicorn's loader, for the running entry and the hosted app. Control: without the export, the upstream sinks remain.
+    - `test_worker_entry_installs_the_sinks_before_any_job`: a fresh burst worker started with the image entrypoint's own worker command takes a job that carries the upstream callback name and fails before the `before_job` hook (M1's input).
+    - Docker `test_engine_entrypoint.py`: two new tests.
+- **Item 2, roll back on the product path.** Upstream `frappe/app.py` calls the after-request hooks in `application`'s `finally` with `response=None` on the double-raise path, before the exception leaves. New `after_request` hook `rq_job_controller.end_unanswered_request` rolls back and closes the DB session when `response is None`.
+  - The only other `after_request` hook on the pinned apps, `frappe.monitor.stop`, catches its own errors.
+  - `Database.sql` reconnects, so the later `frappe.destroy` on an HTTP-error answer is unaffected.
+  - `test_11` now fails if the read left any session for it to end; it keeps the lock-holder check.
+  - No timeout was raised and upstream is not patched.
+- **Item 3, ADR-0099 3.7.**
+  - A status line says 3.3 is not met. No SEC-004 live dispatch exists at `79956ed7` or later (`gh run list`: the latest is `428dc0db`, 2026-12-08, before round 8).
+  - Part A describes the start-up install; A2 explains why queued jobs use the new trim. B7 is added.
+  - The Known limit is narrowed to processes not started through the entrypoint. **Owner: partner, under SEC-021**, with a proposed closure through an app `commands` module.
+  - A round-10 bullet is added to the amendment block.
+- **Item 4, lows.**
+  - (a) The metadata `is_virtual` is read by truthiness, as the runtime reads it; the adapter value keeps the numeric read. `test_7` is new, and the `test_4` control seed changed from `"0"` to `0`.
+  - (b) Positive controls added: real bench `test_virtual_field_options_cannot_run_a_cleanup_alias`, the guard-on `test_11` cleanup-alias case, and the live-suite `test_virtual_field_options_spare_the_prefix_twins_failed_job` alias cases. Each proves that the read ran the cleanup and deleted the actor's own failed job.
+  - (c) The rollback restore of `options` runs the same virtual-field check, so a field that turned virtual holds the revert. `test_8` is new.
+- **Runs (local, Docker, pinned images).**
+  - **Full real-bench runner** (fresh build): ERP014 7 OK, ERP015 10 OK. CE-SEC-005 ran 52 tests.
+    - 3 failures, all in the new web test: a test bug, where its argv kept gunicorn's script path.
+    - After the fix, on the same stack: the web, worker and alias tests are OK.
+  - **Full real-bench runner again at the final tree** (fresh build): exit 0. CE-SEC-005 52 OK, ERP014 7 OK, ERP015 10 OK.
+  - **Paired negatives on that stack:**
+    - The worker test without the wrapper fails (another site's failed jobs trimmed: M1).
+    - `test_11` without the `after_request` hook fails ("left its DB session open"); with it, it passes.
+  - **SEC-004 isolation suite:** 33 OK. Start-up replay in its raw WSGI container: the sinks are installed.
+  - **Headless smoke:** 62 PASS.
+  - **Offline:** 596 passed and 41 skipped across 18 related modules; `test_sec_021_virtual_field_options.py` 10 passed.
+  - **Entrypoint Docker tests:** 8 OK; the INF-015 and build-context tests, 35 OK.
+  - Hygiene and docs checks: OK.
+  - **Not run:** CI and the SEC-004 `workflow_dispatch` at the pushed head (ADR 3.3).
+- **Models.** Builder: Claude Opus 5.5. Advisor: the harness's stronger reviewer, 3 calls (the first timed out).

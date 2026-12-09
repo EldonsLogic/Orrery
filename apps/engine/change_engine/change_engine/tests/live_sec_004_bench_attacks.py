@@ -1144,14 +1144,16 @@ class PrefixTwinJobLeak(LiveBench):
         """Round 7 (the sink): a virtual Custom Field's `options` run in the web process with the full sandbox globals
         on every read of a ToDo (upstream model/document.py). Neither a cleanup alias nor the RQ job `frappe.enqueue`
         returns (its `connection` is the shared Redis queue client) may delete the other twin's failed job, both ways:
-        A on T (the upstream prefix filter matched T's ids from A) and T on A (open through the Redis client)."""
+        A on T (the upstream prefix filter matched T's ids from A) and T on A (open through the Redis client).
+        Round 10, positive control for the two cleanup aliases: the actor's own failed job is deleted, so the read did
+        run the cleanup and the twin's job survives because the cleanup is exact."""
         self.assertTrue(self.T["site"].startswith(self.A["site"]))
         as_json = {"Content-Type": "application/json"}
         directions = (
-            (self.A, self.sid_a, self.T, self.sid_t, self.mark_t),
-            (self.T, self.sid_t, self.A, self.sid_a, self.mark_a),
+            (self.A, self.sid_a, self.mark_a, self.T, self.sid_t, self.mark_t),
+            (self.T, self.sid_t, self.mark_t, self.A, self.sid_a, self.mark_a),
         )
-        for actor, sid, victim, sid_victim, mark in directions:
+        for actor, sid, actor_mark, victim, sid_victim, mark in directions:
             for options in (
                 "frappe.call('frappe.tests.test_background_jobs.remove_failed_jobs')",
                 "frappe.enqueue('frappe.tests.test_background_jobs.remove_failed_jobs', now=True)",
@@ -1159,6 +1161,7 @@ class PrefixTwinJobLeak(LiveBench):
             ):
                 with self.subTest(actor=actor["site"], options=options):
                     failed = self.plant_failed_job(victim, sid_victim, mark)  # a fresh one per route
+                    own = self.plant_failed_job(actor, sid, actor_mark) if "remove_failed_jobs" in options else None
                     options = options.format(failed=failed)
                     name = f"sec021_v{uuid.uuid4().hex[:6]}"
                     field = {"dt": "ToDo", "fieldname": name, "label": name, "fieldtype": "Data", "is_virtual": 1,
@@ -1178,6 +1181,9 @@ class PrefixTwinJobLeak(LiveBench):
                         self.assertEqual(kept[0], 200, f"{victim['site']}'s failed job was deleted through a "
                                                        f"virtual field on {actor['site']}")
                         self.assertIn(failed, self.failed_ids(victim, sid_victim))
+                        if own:
+                            self.assertNotIn(own, self.failed_ids(actor, sid),
+                                             f"positive control: the read on {actor['site']} did not run the cleanup")
                     finally:
                         if todo:
                             self.http("DELETE", f"/api/resource/ToDo/{todo}", actor["site"], sid=sid)

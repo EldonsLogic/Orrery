@@ -4,6 +4,12 @@ from __future__ import annotations
 import re
 import unicodedata
 
+try:
+    from . import confusables
+except ImportError:  # loaded by file path: operate runtime untrusted.py sets `confusables` before exec (QA-032)
+    if "confusables" not in globals():  # nothing injected: fail closed, never fall back to a name lookup
+        raise
+
 BIDI = set(range(0x202A, 0x202F)) | set(range(0x2066, 0x206A)) | {0x200E, 0x200F, 0x061C}
 ZERO_WIDTH = {0x200B, 0x200C, 0x200D, 0x2060, 0xFEFF, 0x180E, 0x00AD}
 TAGS = range(0xE0000, 0xE0080)
@@ -16,15 +22,7 @@ INVISIBLE = ({0x034F, 0x115F, 0x1160, 0x17B4, 0x17B5, 0x3164, 0xFFA0, 0x180B, 0x
 _KEEP_CC = {0x09, 0x0A, 0x0D}
 _DIGITS = {**{0x0660 + i: ord("0") + i for i in range(10)}, **{0x06F0 + i: ord("0") + i for i in range(10)}}
 _ARABIC_NORM = {0x0623: 0x0627, 0x0625: 0x0627, 0x0622: 0x0627, 0x0649: 0x064A, 0x0640: None}
-# Small confusable table (Cyrillic and Greek look-alikes to Latin). A subset of UTS #39 data.
-_CONF = {ord(k): v for k, v in {
-    "а": "a", "е": "e", "о": "o", "р": "p", "с": "c", "у": "y", "х": "x", "і": "i", "ј": "j", "ѕ": "s",
-    "ԁ": "d", "һ": "h", "ո": "n", "А": "A", "В": "B", "Е": "E", "К": "K", "М": "M", "Н": "H", "О": "O",
-    "Р": "P", "С": "C", "Т": "T", "Х": "X", "α": "a", "ο": "o", "ρ": "p", "ν": "v", "ι": "i", "κ": "k",
-    "τ": "t", "ѡ": "w", "ԛ": "q", "ԝ": "w", "ɡ": "g", "ⅼ": "l", "І": "I", "Ј": "J", "Ѕ": "S", "ᴏ": "o", "օ": "o", "ս": "u",
-    "ա": "w", "ց": "g", "ʋ": "v", "ɑ": "a", "ӏ": "l", "ǀ": "l", "Ι": "I", "Ζ": "Z", "Μ": "M", "Ν": "N", "Υ": "Y", "Κ": "K",
-    "Η": "H", "Ѵ": "V", "υ": "u", "Α": "A", "Β": "B", "Ε": "E", "Ο": "O", "Ρ": "P", "Τ": "T", "Χ": "X",
-}.items()}
+_CONF = confusables.table()  # full UTS #39 data; raises (fails closed) on a missing or altered table
 _SCRIPTS = ("LATIN", "CYRILLIC", "GREEK", "ARABIC", "HEBREW", "ARMENIAN")
 _TOKEN = re.compile(r"[^\W_]+(?:[.\-@][^\W_]+)*", re.UNICODE)
 
@@ -54,10 +52,10 @@ def strip_controls(text: str) -> tuple:
 
 
 def comparison_copy(text: str) -> str:
-    """Comparison copy only: digits to ASCII, diacritics and tatweel dropped, alef forms unified.
-    The display copy is never changed by this. (Q-C: no NFKC, to keep presentation forms intact.)"""
+    """Comparison copy only: NFKC first (Q-93), then digits to ASCII, diacritics and tatweel dropped, alef
+    forms unified. The display copy is never changed by this."""
     out = []
-    for ch in text.translate(_DIGITS):
+    for ch in unicodedata.normalize("NFKC", text).translate(_DIGITS):
         o = ord(ch)
         if 0xFF01 <= o <= 0xFF5E or 0x1D400 <= o <= 0x1D7FF:  # fullwidth, math alphanumerics (F7)
             ch = unicodedata.normalize("NFKC", ch)
@@ -83,24 +81,42 @@ def _script(ch: str) -> str:
 
 
 def skeleton(token: str) -> str:
-    """Confusable skeleton: compatibility-fold (fullwidth, math alphanumerics, ligatures), then map
-    the look-alike table, then casefold."""
-    return unicodedata.normalize("NFKC", token).translate(_CONF).casefold()
+    """UTS #39 skeleton: compatibility-fold (fullwidth, math alphanumerics, ligatures), NFD, map each
+    character to its prototype from the full table, NFD again, then casefold."""
+    t = unicodedata.normalize("NFD", unicodedata.normalize("NFKC", token))
+    t = "".join(_CONF.get(ord(c), c) for c in t)
+    return unicodedata.normalize("NFD", t).casefold()
+
+
+def _variants(text: str):
+    """Case variants: the confusables table maps lower- and upper-case letters differently (UTS #39), so a
+    skeleton taken from one casing can miss the other ("АСМЕ" vs "acme")."""
+    return {text, text.casefold(), text.upper(), text.lower()}
+
+
+def _confusable(text: str, prot: dict) -> bool:
+    """True when some case variant of `text` has the skeleton of a protected name and `text` is not that name."""
+    names = set()
+    for v in _variants(text):
+        names |= prot.get(skeleton(v), set())
+    return bool(names) and text.casefold() not in names
 
 
 def script_flags(text: str, protected: tuple) -> list:
     """`mixed_script` for tokens mixing scripts; `confusable` when a token's skeleton equals a
     protected name but the token itself does not."""
     flags = set()
-    prot = {p.casefold() for p in protected}
+    prot: dict = {}  # skeleton -> every protected name (casefolded) with it; no overwrite on collision
+    for p in protected:
+        for v in _variants(p):
+            prot.setdefault(skeleton(v), set()).add(p.casefold())
     for tok in _TOKEN.findall(text):
         scripts = {_script(c) for c in tok} - {""}
         if len(scripts) > 1:
             flags.add("mixed_script")
-        sk = skeleton(tok)
-        if sk != tok.casefold() and sk in prot:
+        if _confusable(tok, prot):
             flags.add("confusable")
     whole = text.strip()
-    if whole and skeleton(whole) != whole.casefold() and skeleton(whole) in prot:
+    if whole and _confusable(whole, prot):
         flags.add("confusable")
     return sorted(flags)

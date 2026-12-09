@@ -40,7 +40,11 @@ from change_engine.adapter.store_api import AdapterStore, StoreRefused, assert_s
 from change_engine.guarded_apply.action_policy_enforcer import ActionPolicyEnforcer, ActionRequest, AuthorizedAction
 from change_engine.guarded_apply.safety_guardrails import is_locked_doctype
 
-ADAPTER_ID = "frappe"
+ADAPTER_ID = "change_engine"
+# Q-53 / ADR-0086 (Proposed): "frappe" is the legacy target id. It is still accepted so old
+# artifacts and stored state keep working; remove it when ADR-0086 is Accepted.
+LEGACY_ADAPTER_IDS = frozenset({"frappe"})
+ACCEPTED_ADAPTER_IDS = frozenset({ADAPTER_ID}) | LEGACY_ADAPTER_IDS
 ADAPTER_VERSION = "0.1.0"
 CONTRACT_VERSIONS = ["0.1.2"]
 ARTIFACT_SCHEMA_VERSIONS = ["0.1.0"]
@@ -562,8 +566,15 @@ class ChangeEngineAdapter:
         self._need_hooks()
         self.now += seconds
 
+    @staticmethod
+    def _canonical_site(site: SiteRecord | None) -> SiteRecord | None:
+        """ADR-0086: a site stored before the rename holds the legacy `frappe` id; report only `change_engine`."""
+        if site is not None and site.engine_target.get("adapter") in LEGACY_ADAPTER_IDS:
+            site.engine_target = {**site.engine_target, "adapter": ADAPTER_ID}
+        return site
+
     def _get_or_hydrate_site(self, tenant_id: str) -> SiteRecord | None:
-        site = self.store.get_site(tenant_id)
+        site = self._canonical_site(self.store.get_site(tenant_id))
         if site is not None or self.frappe_backend is None or tenant_id == "platform":
             return site
         loader = getattr(self.frappe_backend, "load_site_state", None)
@@ -586,7 +597,7 @@ class ChangeEngineAdapter:
         site.sync_version = int(snap["sync_version"])
         site.config = copy.deepcopy(snap["config"])
         site.retained = copy.deepcopy(snap["retained"])
-        return self.store.hydrate_site(site)
+        return self.store.hydrate_site(self._canonical_site(site))
 
     def set_site_state(self, tenant_id: str, state: str) -> None:
         self._need_hooks()
@@ -836,7 +847,7 @@ class ChangeEngineAdapter:
     def _check_target(self, artifact: dict[str, Any], site: SiteRecord | None) -> None:
         target = artifact["engineTarget"]
         if (
-            target["adapter"] != ADAPTER_ID
+            target["adapter"] not in ACCEPTED_ADAPTER_IDS
             or target["versionSet"] not in VERSION_SETS
             or (site is not None and site.engine_target["versionSet"] != target["versionSet"])
         ):
@@ -981,19 +992,21 @@ class ChangeEngineAdapter:
         tenant = context["tenantId"]
         if tenant == "platform":
             raise AdapterError("invalid_request", {"fields": ["/context/tenantId"]})
-        if inp["engineTarget"]["adapter"] != ADAPTER_ID or inp["engineTarget"]["versionSet"] not in VERSION_SETS:
+        if inp["engineTarget"]["adapter"] not in ACCEPTED_ADAPTER_IDS or inp["engineTarget"]["versionSet"] not in VERSION_SETS:
             raise AdapterError("unsupported_engine_target")
+        # ADR-0086: a site always holds the canonical id; the legacy `frappe` input id is never stored or echoed back.
+        stored_inp = {**inp, "engineTarget": {**inp["engineTarget"], "adapter": ADAPTER_ID}}
         op_id = self._new_id("op")
         status, stored = self._acquire(tenant, "provision_site", inp, op_id)
         if status == "replay":
             return stored, True
         try:
-            site = self.store.get_site(tenant)  # re-read now that the key is ours
+            site = self._canonical_site(self.store.get_site(tenant))  # re-read now that the key is ours
             if site is not None:
                 same = all(
                     getattr(site, attr) == val
                     for attr, val in (
-                        ("engine_target", inp["engineTarget"]),
+                        ("engine_target", stored_inp["engineTarget"]),
                         ("blueprint_id", inp["blueprintId"]),
                         ("site_class", inp["siteClass"]),
                         ("country_pack", inp["countryPack"]),
@@ -1005,11 +1018,11 @@ class ChangeEngineAdapter:
                 self._complete_or_refuse(tenant, "provision_site", inp, op_id, result)
                 return result, False
 
-            candidate = SiteRecord(tenant, inp)
+            candidate = SiteRecord(tenant, stored_inp)
             if self.frappe_backend is not None:
-                self.frappe_backend.provision_tenant_site(tenant, inp, self._site_snapshot(candidate))
+                self.frappe_backend.provision_tenant_site(tenant, stored_inp, self._site_snapshot(candidate))
             with self.store.transaction():
-                site = self.store.create_site(tenant, inp)
+                site = self.store.create_site(tenant, stored_inp)
                 result = site.status()
                 self._complete_or_refuse(tenant, "provision_site", inp, op_id, result)
             return result, False
@@ -1589,7 +1602,7 @@ class ChangeEngineAdapter:
         ready_before = bool(stored and stored.get("ready_before"))
         tenant = site.tenant_id
         # the row may have changed under us (another worker, or a recovery just run): continue from what the database holds
-        site = self._need_site(self.store.get_site(tenant), ready=False)
+        site = self._need_site(self._canonical_site(self.store.get_site(tenant)), ready=False)
         stages.append({"stage": "acquire", "status": "done"})
         # what the store holds before this run changes anything: the copy is rewritten only when the run changes it
         state_before = "ready" if ready_before else site.state
@@ -2021,7 +2034,7 @@ class ChangeEngineAdapter:
             # one cannot overwrite (for example re-enable) what an earlier one committed.
             with self.store.transaction():
                 self.store.lock_site_row(tenant)
-                site = self._need_site(self.store.get_site(tenant))  # re-read now that the key and the row lock are ours
+                site = self._need_site(self._canonical_site(self.store.get_site(tenant)))  # re-read now that the key and the row lock are ours
                 if inp["syncVersion"] <= site.sync_version:
                     raise AdapterError("stale_sync_version")
 

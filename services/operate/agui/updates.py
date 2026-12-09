@@ -1,0 +1,332 @@
+"""Notification and live-update stream for boards, the inbox and HR (OPR-027), on the chat stream's rails.
+
+Same host-resolved tenant, same token verification, same event allow-list and SSE framing as `core.py`; only the
+Custom names differ (`UPDATES_CUSTOM_NAMES`, kept out of the chat allow-list). No separate real-time server: a
+bounded polling loop over an injected read-only `NotificationFeed` (decision in the OPR-027 log). Nothing here
+changes state or approves anything. Every notification is re-checked for tenant, surface, audience and shape."""
+from __future__ import annotations
+
+import hashlib
+import hmac
+import json
+import re
+import threading
+import time
+import uuid
+from dataclasses import dataclass, field
+
+from . import events as ev
+from .core import Dependencies, Response, SSE_HEADERS, _bearer, _error_frame, _json_error, _locale, authenticate
+from .errors import AuthFailure, DomainFailure, InputRejected
+from .notifications import SURFACES, NotificationFeed, check, message_for
+
+PATH = "/v1/agent/updates"
+UPDATES_CUSTOM_NAMES = frozenset({"notification.new", "live.update", "live.ping"})
+MAX_BODY_BYTES = 4 * 1024
+MIN_KEY_BYTES = 32
+MAX_SEQ = 10 ** 30 - 1  # the feed's sequence bound: the largest value `_sign` emits and `_CURSOR` accepts (30 digits)
+_CURSOR = re.compile(r"^(\d{1,30})\.(\d{1,12})\.([0-9a-f]{32})$")  # seq.issued.mac
+
+
+@dataclass
+class UpdatesConfig:
+    feed: NotificationFeed
+    surface_roles: dict  # surface -> roles allowed to receive it; a surface not listed is never served
+    cursor_key: bytes  # server secret (at least 32 bytes) binding cursors to tenant, subject, surfaces and roles
+    authorize: object = None  # REQUIRED record and field gate: (principal, notification) -> frozenset of param names the
+    # principal may see, or None to deny. Called per item with the roles in force now. Without it the endpoint is off.
+    cursor_ttl_seconds: int = 86400  # a cursor older than this is refused; the client retries with no cursor
+    now: object = time.time  # wall clock for cursor issue times (injectable for tests)
+    max_streams_per_subject: int = 3
+    max_streams_per_tenant: int = 10  # one tenant (any number of its users) holds at most this many slots
+    max_streams_total: int = 30  # per process; the real limit is workers x this. Slots are shared worker threads
+    initial_backlog: int = 20  # with no cursor, at most this many of the newest items are replayed
+    max_drain_reads: int = 20  # reads allowed to reach the head of the feed when there is no cursor
+    poll_seconds: float = 2.0
+    max_polls: int = 150
+    deadline_seconds: float = 300.0
+    batch: int = 50
+    max_events: int = 500
+    _open: dict = field(default_factory=dict)
+    _lock: threading.Lock = field(default_factory=threading.Lock)
+
+    def acquire(self, key) -> bool:
+        """key is (tenant, subject). Fail closed on any of three caps: subject, tenant, whole process."""
+        with self._lock:
+            tenant_open = sum(n for (t, _), n in self._open.items() if t == key[0])
+            if (self._open.get(key, 0) >= self.max_streams_per_subject or tenant_open >= self.max_streams_per_tenant
+                    or sum(self._open.values()) >= self.max_streams_total):
+                return False
+            self._open[key] = self._open.get(key, 0) + 1
+            return True
+
+    def release(self, key) -> None:
+        with self._lock:
+            n = self._open.get(key, 0) - 1
+            if n > 0:
+                self._open[key] = n
+            else:
+                self._open.pop(key, None)
+
+
+def _mac(cfg: UpdatesConfig, p, surfaces, seq: int, issued: int) -> str:
+    # JSON, not a joined string, so no field can run into the next. The roles are signed: a role change makes every
+    # older cursor invalid, so a newly granted role never replays history an old cursor would have skipped.
+    msg = json.dumps([p.tenant_id, p.subject, sorted(surfaces), sorted(map(str, p.role_ids)), seq, issued],
+                     separators=(",", ":")).encode()
+    return hmac.new(cfg.cursor_key, msg, hashlib.sha256).hexdigest()[:32]
+
+
+def _sign(cfg, p, surfaces, seq: int) -> str:
+    issued = int(cfg.now())
+    return f"{seq}.{issued}.{_mac(cfg, p, surfaces, seq, issued)}"
+
+
+def _parse(body: bytes):
+    if not isinstance(body, (bytes, bytearray)) or len(body) > MAX_BODY_BYTES:
+        raise InputRejected(413)
+    try:
+        data = json.loads(body.decode("utf-8") or "{}")
+    except (ValueError, RecursionError):
+        raise InputRejected(400)
+    if not isinstance(data, dict) or set(data) - {"surfaces", "cursor"}:
+        raise InputRejected(400)
+    s = data.get("surfaces")
+    if not isinstance(s, list) or not s or len(s) > len(SURFACES) or not all(x in SURFACES for x in s):
+        raise InputRejected(400)
+    cursor = data.get("cursor")
+    if cursor is not None and not (isinstance(cursor, str) and _CURSOR.match(cursor)):
+        raise InputRejected(400)
+    return tuple(dict.fromkeys(s)), cursor
+
+
+def _permitted(cfg, principal, surfaces) -> tuple:
+    return tuple(s for s in surfaces if set(principal.role_ids) & set(cfg.surface_roles.get(s, ())))
+
+
+def _valid_seq(x) -> bool:
+    """ADR-0097 item 5: a sequence is an int from 1 to MAX_SEQ; anything else is dropped as `bad_sequence`."""
+    return isinstance(x, int) and not isinstance(x, bool) and 1 <= x <= MAX_SEQ
+
+
+def _fields(cfg, principal, n):
+    """The record and field grant in force now: a frozenset of param names, or None to deny. Fails closed."""
+    try:
+        fields = cfg.authorize(principal, n)
+    except Exception:
+        return None
+    if not isinstance(fields, (set, frozenset)) or not all(isinstance(f, str) for f in fields):
+        return None
+    return frozenset(fields)
+
+
+def _audience_ok(n, p) -> bool:
+    return p.subject in n.audience_subjects or bool(set(p.role_ids) & set(n.audience_roles))
+
+
+class _Guarded:
+    """Iterator that gives its stream slot back once, on end, error, close or garbage collection."""
+
+    def __init__(self, gen, release):
+        self._gen, self._release, self._done = gen, release, False
+
+    def __iter__(self):
+        return self
+
+    def __next__(self):
+        try:
+            return next(self._gen)
+        except BaseException:
+            self.close()
+            raise
+
+    def close(self):
+        if not self._done:
+            self._done = True
+            self._release()
+        self._gen.close()
+
+    def __del__(self):
+        try:
+            self.close()
+        except Exception:
+            pass
+
+
+def handle_updates_request(deps: Dependencies, *, method: str, headers: dict, host: str, body: bytes,
+                           sleep=time.sleep, clock=time.monotonic, max_polls: int | None = None,
+                           max_events: int | None = None) -> Response:
+    headers = {str(k).lower(): v for k, v in (headers or {}).items()}
+    locale = _locale(headers)
+    if method.upper() != "POST":
+        return Response(405, (("allow", "POST"),), iter([b""]))
+    cfg = getattr(deps, "updates", None)
+    if (cfg is None or not cfg.cursor_key or len(cfg.cursor_key) < MIN_KEY_BYTES
+            or not callable(getattr(cfg, "authorize", None))):
+        return Response(404, (("content-type", "application/json"),), iter([b'{"error":{"code":"not_found"}}']))
+    try:
+        principal = authenticate(deps, headers, host)
+        surfaces, cursor = _parse(body)
+        allowed = _permitted(cfg, principal, surfaces)
+        if not allowed:
+            deps.auditor.denied(principal.tenant_id, "surface_not_permitted")
+            raise AuthFailure(403)
+        start = 0
+        if cursor:
+            seq, issued, mac = _CURSOR.match(cursor).groups()
+            age = int(cfg.now()) - int(issued)
+            if (not hmac.compare_digest(mac, _mac(cfg, principal, allowed, int(seq), int(issued)))
+                    or age > cfg.cursor_ttl_seconds or age < -60):
+                raise InputRejected(400)
+            start = int(seq)
+    except (AuthFailure, InputRejected) as exc:
+        return _json_error(exc, locale)
+    except Exception as exc:  # fail closed
+        return _json_error(exc, locale)
+    key = (principal.tenant_id, principal.subject)
+    if not cfg.acquire(key):
+        payload = json.dumps({"error": {"code": "rate_limited", "message_key": "errors.rate_limited"}}).encode()
+        return Response(429, (("content-type", "application/json"), ("retry-after", "5")), iter([payload]))
+    gen = _stream(deps, cfg, principal, allowed, start, locale, headers, sleep, clock,
+                  max_polls if max_polls is not None else cfg.max_polls,
+                  max_events if max_events is not None else cfg.max_events)
+    return Response(200, SSE_HEADERS, _Guarded(gen, lambda: cfg.release(key)))
+
+
+def _frame(out):
+    f = ev.sanitize(out, UPDATES_CUSTOM_NAMES)
+    return ev.sse_frame(f) if f else None
+
+
+def _stream(deps, cfg, p, surfaces, seq, locale, headers, sleep, clock, max_polls, max_events):
+    run_id = uuid.uuid4().hex
+    deps.auditor.run_event(p, run_id, "started")
+    yield ev.sse_frame(ev.run_started(f"updates_{run_id}", run_id))
+    deadline, sent, denied = clock() + cfg.deadline_seconds, 0, set()
+    requested = frozenset(surfaces)
+    shown = seq  # last position the client has been SHOWN; the only position ever signed into a cursor or heartbeat
+
+    def current():
+        """The identity and roles in force right now; a changed identity or a withdrawn surface ends the stream."""
+        try:
+            fresh = deps.verifier.verify(_bearer(headers), p.tenant_id)
+        except Exception:
+            raise AuthFailure(401)
+        if (fresh.tenant_id, fresh.subject, fresh.session_id) != (p.tenant_id, p.subject, p.session_id):
+            raise AuthFailure(401)
+        allowed = frozenset(_permitted(cfg, fresh, requested))
+        if not allowed:  # permission to every requested surface was withdrawn: end, do not idle on a slot
+            deps.auditor.denied(p.tenant_id, "surface_not_permitted")
+            raise AuthFailure(403)
+        return fresh, allowed
+
+    try:
+        for poll in range(max_polls):
+            if clock() > deadline:
+                break
+            fresh, allowed = current()  # the roles in force now, not those from connect time
+            emitted = False
+            if seq:
+                items = list(cfg.feed.read(fresh, sorted(allowed), str(seq), cfg.batch))
+            else:  # no position yet: read to the head and keep only the newest few, whatever the feed's cursor=None means
+                items, at = [], None
+                for _ in range(cfg.max_drain_reads):
+                    batch = list(cfg.feed.read(fresh, sorted(allowed), at, cfg.batch))
+                    if not batch:
+                        break
+                    items = (items + batch)[-cfg.initial_backlog:]
+                    valid = [x for x in (getattr(b, "seq", None) for b in batch) if _valid_seq(x)]
+                    if not valid:  # the position only moves over validated sequences; bad ones are dropped below
+                        if len(batch) < cfg.batch:
+                            break
+                        if "bad_sequence" not in denied:  # audit the bad sequences before failing closed
+                            denied.add("bad_sequence")
+                            deps.auditor.denied(p.tenant_id, "bad_sequence")
+                        raise DomainFailure("limit")  # a full batch with no valid position: the head cannot be reached
+                    last = valid[-1]
+                    if at is not None and last <= int(at):
+                        raise DomainFailure("limit")
+                    at = str(last)
+                    if len(batch) < cfg.batch:
+                        break
+                else:
+                    raise DomainFailure("limit")  # the head was not reached: fail closed, replay nothing
+            progressed = False
+            for n in items:
+                nseq = getattr(n, "seq", None)
+                if not _valid_seq(nseq):
+                    if "bad_sequence" not in denied:  # skip it: ending the stream would repeat on every reconnect
+                        denied.add("bad_sequence")
+                        deps.auditor.denied(p.tenant_id, "bad_sequence")
+                    continue
+                if nseq <= seq:
+                    raise DomainFailure("limit")  # a feed that goes backwards is a fault, not data
+                seq, progressed = nseq, True  # advance (privately) past dropped items too, so one bad item never stalls the stream
+                fresh, allowed = current()  # re-verified per item: a revocation mid-batch stops the rest of it
+                try:  # one item that cannot be checked or framed is dropped, never allowed to end the stream
+                    reason, value = check(n, p.tenant_id, allowed)
+                    if reason == "ok" and not _audience_ok(n, fresh):
+                        reason = "audience_mismatch"
+                    if reason == "ok":  # current record and field authorization, per principal, not just per role
+                        fields = _fields(cfg, fresh, n)
+                        if fields is None:
+                            reason = "record_not_authorized"
+                        else:
+                            value["params"] = {k: v for k, v in value["params"].items() if k in fields}
+                    frames = None
+                    if reason == "ok":
+                        cur = _sign(cfg, fresh, sorted(allowed), nseq)
+                        msg = message_for(value["titleKey"], locale, value["params"])
+                        note = ev.custom("notification.new", dict(value, message=msg, cursor=cur))
+                        live = ev.custom("live.update", {"surface": value["surface"], "change": value["change"],
+                                                         "refType": value["refType"], "refId": value["refId"],
+                                                         "cursor": cur})
+                        frames = [_frame(note), _frame(live)]
+                        if None in frames:  # the wire gate refused it (an engine word): say so once, not silently
+                            reason = "engine_marker"
+                except Exception:
+                    reason, frames = "malformed", None
+                if reason != "ok":
+                    if reason not in denied:  # once per reason per stream, under our own tenant, no foreign ids
+                        denied.add(reason)
+                        deps.auditor.denied(p.tenant_id, reason)
+                    continue
+                item_sent = 0
+                for f in frames:
+                    again, now_allowed = current()  # permissions changed since this item was checked: send nothing more
+                    if now_allowed != allowed or set(map(str, again.role_ids)) != set(map(str, fresh.role_ids)):
+                        raise AuthFailure(401)
+                    # the record grant is asked again before every frame, the first included:
+                    # a revoked or narrowed grant stops the rest of this item
+                    now_fields = _fields(cfg, again, n)
+                    if now_fields is None or not fields <= now_fields:
+                        if "record_not_authorized" not in denied:
+                            denied.add("record_not_authorized")
+                            deps.auditor.denied(p.tenant_id, "record_not_authorized")
+                        break
+                    yield f
+                    sent += 1
+                    item_sent += 1
+                if not item_sent:  # nothing of this item was shown: the shown position stays where it was
+                    continue
+                shown = nseq  # the first frame already carried this position's cursor
+                emitted = True
+                if sent >= max_events:
+                    break
+            if sent >= max_events:
+                break
+            if items and not progressed:  # every item had a bad seq: reading on would see the same batch forever
+                raise DomainFailure("limit")
+            if not emitted:
+                f = _frame(ev.custom("live.ping", {"cursor": _sign(cfg, fresh, sorted(allowed), shown)}))
+                if f:
+                    yield f
+            if poll < max_polls - 1:
+                sleep(cfg.poll_seconds)
+    except GeneratorExit:
+        raise
+    except Exception as exc:
+        yield _error_frame(exc, locale, p, run_id, deps)
+        return
+    deps.auditor.run_event(p, run_id, "completed")
+    yield ev.sse_frame(ev.run_finished(f"updates_{run_id}", run_id))

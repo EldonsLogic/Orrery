@@ -5,7 +5,7 @@ import { createHandler } from './handler.mjs';
 import { LIMITS, memoryStore } from './ratelimit.mjs';
 import { signConfirmation, signToken } from './tokens.mjs';
 
-const keys = { active: 'k1', secrets: { k1: 'c'.repeat(40) } };
+const keys = { pay: { active: 'k1', secrets: { k1: 'p'.repeat(40) } }, accept: { active: 'k1', secrets: { k1: 'a'.repeat(40) } }, unsubscribe: { active: 'k1', secrets: { k1: 'u'.repeat(40) } } };
 const T0 = Date.UTC(2030, 0, 1);
 let nowMs = T0;
 const now = () => nowMs;
@@ -392,4 +392,18 @@ test('accept GET: a bad revision from the port answers 503 with no internals, ne
   assert.equal((await get(none, `/accept/${tok('accept')}`)).status, 400);
   const ok = mkHandler({ port: { ...port, acceptDocument: async () => ({ title: 'Terms', version: 'x'.repeat(128) }) } });
   assert.equal((await get(ok, `/accept/${tok('accept')}`)).status, 200);
+});
+
+test('WEB-056: a pay key rotation (old pay key removed) leaves an old unsubscribe link working', async () => {
+  const oldUnsub = tok('unsubscribe');
+  const oldPay = tok('pay');
+  const rotated = { ...keys, pay: { active: 'k2', secrets: { k2: 'q'.repeat(40) } } };
+  const h = mkHandler({ keys: rotated });
+  assert.equal((await post(h, `/unsubscribe/${oldUnsub}`)).status, 200);
+  assert.equal((await get(h, `/pay/${oldPay}`)).status, 400); // after the 14-day overlap the old pay key is gone
+});
+
+test('WEB-056: one secret reused across purposes is a misconfiguration (every route 503)', async () => {
+  const shared = { ...keys, unsubscribe: { active: 'k1', secrets: { k1: 'p'.repeat(40) } } };
+  assert.equal((await post(mkHandler({ keys: shared }), `/unsubscribe/${tok('unsubscribe')}`)).status, 503);
 });

@@ -306,7 +306,7 @@
     },
     {
       "id": "BO-C-008",
-      "title": "Agents and support never run a business write in 0.3.0",
+      "title": "Agents and support never run a business write in 0.4.0",
       "steps": [
         {
           "op": "submit_approved_invoice",
@@ -736,7 +736,7 @@
           "expect": {"ok": false, "error": {"code": "unsupported_contract_version", "retryable": false, "details": {"supported": ["0.4.0"]}}},
           "contractVersion": "0.2.0"
         },
-        {"op": "read_employee_records", "as": "payroll", "input": {"payrollRunRef": "PAYRUN-2026-11", "periodStart": "2026-11-01", "periodEnd": "2026-11-30", "pageSize": 2}, "expect": {"ok": false, "error": {"code": "unsupported_contract_version", "retryable": false, "details": {"supported": ["0.4.0"]}}}, "contractVersion": "0.3.0", "inputInvalid": true},
+        {"op": "read_employee_records", "as": "payroll", "input": {"payrollRunRef": "PAYRUN-2026-11", "periodStart": "2026-11-01", "periodEnd": "2026-11-30", "pageSize": 2}, "expect": {"ok": false, "error": {"code": "unsupported_contract_version", "retryable": false, "details": {"supported": ["0.4.0"]}}}, "contractVersion": "0.3.0"},
         {
           "op": "record_payment",
           "as": "payments",

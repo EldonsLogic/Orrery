@@ -24,7 +24,7 @@ Approved by: pending (Tier 3: security review by a different model, the partner'
    Never returned, even where the master holds it: salary structure and salary slip fields, any salary, allowance or deduction figure, bank account, identity or passport number, birth date, contact details and documents. The payroll service is the one writer for salary amounts (ADR-0076 item 8), so it never reads them back from the master.
 6. **Narrow input.** `payrollRunRef` (recorded in the audit), `periodStart`, `periodEnd`, `pageSize` (1 to 200) and an optional `cursor`. No other filter and no sort, so no caller can ask about a field the read does not return (BO-C-076). The read returns the employees employed at any time in the period, ordered by `employeeRef`.
 7. **Paging without a snapshot.** Each page reads the master as it stands; the payroll service re-reads the whole period from the first page before it submits a run for approval and reviews any difference. A snapshot read stays open (contract section 11 item 12).
-8. **Audited.** Every read, served or refused once the tenant is known, goes to that tenant's audit store with the run, the calling service, the principal and the employee refs returned, never field values.
+8. **Audited.** Every read, served or refused once the tenant is known, goes to that tenant's audit store: a served read with the run, the calling service, the principal and the employee refs returned, never field values; a refusal with the calling service and the principal only, since a refused caller's input is never parsed.
 9. Field and operation names stay engine-neutral (ADR-0016): nothing in the read names the engine or its HR app.
 
 ## Alternatives rejected

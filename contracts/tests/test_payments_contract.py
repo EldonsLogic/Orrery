@@ -903,3 +903,124 @@ def test_a_ulid_above_the_128_bit_ceiling_is_refused_everywhere():
     assert links.is_valid([{"entity": "sales_invoice", "id": top}]) and not links.is_valid([{"entity": "sales_invoice", "id": big}])
     ev = (C.parent / "services/blueprint/events/schemas/data.payment.schema.json").read_text(encoding="utf-8")
     assert "[0-9A-HJKMNP-TV-Z]{26}" not in ev and "[0-7][0-9A-HJKMNP-TV-Z]{25}" in ev
+
+
+# ---- #393 Fable read of the delta (item 3): a held reversal sets a reversal hold --------------------------------
+
+def hold_check(action, flags):
+    """Sections 4.1, 4.2, 5.4, 11: what a payment refuses at execution time, under the payment lock. `flags` holds
+    `dispute_open` and `reversal_hold` (a reversal that may belong to this payment is held, 5.4 Correlation). Names:
+    "reversal hold" is not the `PAY-DATA-001` held payment. Returns None or the refusal code."""
+    if action in ("refund", "void") and (flags.get("dispute_open") or flags.get("reversal_hold")):
+        return "PAY-STATE-001"
+    if action in ("post_receipt", "manual_allocation") and flags.get("reversal_hold"):
+        return "PAY-STATE-001"
+    return None
+
+
+def hold_on_multi_match(matched, kind):
+    """5.4 Correlation: a refund, void or dispute that matches several payments sets the reversal hold on every one,
+    lowers no balance and consumes no apply key; a single match is applied by its own key."""
+    if len(matched) > 1:
+        return {pid: {"reversal_hold": True, "balance_changed": False, "apply_key_consumed": False} for pid in matched}
+    return {}
+
+
+def hold_alerts(age_hours, resolved=False):
+    """5.7: a reversal hold still unresolved raises a second alert to Finance and the Owner at 24 hours and a third
+    at 72 hours (design values, the same figures as the pending-refund and authorised alerts)."""
+    if resolved:
+        return []
+    return [a for h, a in ((24, "second_alert"), (72, "third_alert")) if age_hours >= h]
+
+
+def resolve_hold(matched, chosen, reread_ids=()):
+    """5.4: the hold ends when a later re-read identifies exactly one matched payment, or an AP-PAY-06 human picks one
+    of the matched payments. The reversal is applied once, by that payment's key, and the hold clears on all."""
+    target = None
+    if len(reread_ids) == 1 and reread_ids[0] in matched:
+        target = reread_ids[0]
+    elif chosen in matched:
+        target = chosen
+    if target is None:
+        return {"cleared": [], "applied_to": None}
+    return {"cleared": list(matched), "applied_to": target}
+
+
+@pytest.mark.parametrize("kind", ("refund", "void", "dispute"))
+def test_a_reversal_matching_two_payments_sets_a_hold_on_both_and_lowers_nothing(kind):
+    holds = hold_on_multi_match(["pay_1", "pay_2"], kind)
+    assert set(holds) == {"pay_1", "pay_2"}
+    assert all(h == {"reversal_hold": True, "balance_changed": False, "apply_key_consumed": False} for h in holds.values())
+    assert hold_on_multi_match(["pay_1"], kind) == {}
+
+
+@pytest.mark.parametrize("action", ("refund", "void", "post_receipt", "manual_allocation"))
+def test_a_payment_with_a_reversal_hold_refuses_refunds_voids_and_receipt_posts(action):
+    """Gap 1 and 2: both payments stay refused while a chargeback may be open on one of them, an R3 receipt included."""
+    assert hold_check(action, {"reversal_hold": True}) == "PAY-STATE-001"
+    assert hold_check(action, {}) is None
+
+
+def test_a_dispute_held_on_two_payments_blocks_refunds_on_both():
+    """A dispute opening that matched two payments sets no dispute flag; the hold must still stop a double loss."""
+    flags = hold_on_multi_match(["pay_1", "pay_2"], "dispute")
+    assert hold_check("refund", flags["pay_1"]) == hold_check("refund", flags["pay_2"]) == "PAY-STATE-001"
+
+
+def test_the_hold_is_checked_at_execution_not_only_when_the_request_is_made():
+    """An R4 approval granted before the hold must not run after it: the check is made at execution, under the lock."""
+    approved_before_hold = {"action": "refund", "approval": "granted"}
+    assert hold_check(approved_before_hold["action"], {"reversal_hold": True}) == "PAY-STATE-001"
+
+
+@pytest.mark.parametrize("age,expected", [(0, []), (23, []), (24, ["second_alert"]), (71, ["second_alert"]),
+                                          (72, ["second_alert", "third_alert"]), (500, ["second_alert", "third_alert"])])
+def test_an_unresolved_reversal_hold_alerts_again_at_24_and_72_hours(age, expected):
+    assert hold_alerts(age) == expected
+    assert hold_alerts(age, resolved=True) == []
+
+
+def test_a_hold_is_resolved_by_one_record_or_by_a_named_human_and_clears_on_every_matched_payment():
+    matched = ["pay_1", "pay_2"]
+    assert resolve_hold(matched, None, reread_ids=["pay_2"]) == {"cleared": matched, "applied_to": "pay_2"}
+    assert resolve_hold(matched, "pay_1") == {"cleared": matched, "applied_to": "pay_1"}
+    assert resolve_hold(matched, None, reread_ids=["pay_1", "pay_2"]) == {"cleared": [], "applied_to": None}
+    assert resolve_hold(matched, "pay_9") == {"cleared": [], "applied_to": None}      # not one of the matched payments
+
+
+def test_reversal_hold_is_documented():
+    md = (C / "connector-payments.md").read_text(encoding="utf-8")
+    rr = md.split("### 5.4 Status re-read", 1)[1].split("\n### ", 1)[0]
+    for phrase in ("reversal hold", "refuses new refunds, voids and receipt posts", "checked at execution, under the payment lock",
+                   "AP-PAY-06", "lowers no balance"):
+        assert phrase in rr, phrase
+    sweep = md.split("### 5.7 Sweep for missed webhooks", 1)[1].split("\n## ", 1)[0]
+    assert "reversal hold" in sweep and "24 hours" in sweep and "72 hours" in sweep
+    s4 = md.split("## 4. Refund, void and connect", 1)[1].split("\n## ", 1)[0]
+    assert "reversal hold" in s4 and "AP-PAY-06" in s4
+    table = (C.parent / "docs" / "security" / "action-policy-table.md").read_text(encoding="utf-8")
+    row = next(line for line in table.splitlines() if line.startswith("| AP-PAY-06"))
+    assert "R4" in row and "Not allowed, not even a draft" in row
+    sec11 = md.split("## 11. Ledger posting", 1)[1].split("\n## ", 1)[0]
+    assert "reversal hold" in sec11
+
+
+def test_authorised_void_with_a_foreign_checkout_id_is_recorded_but_alerts():
+    """#393 Fable item 4 (DSC-023 vector): the gateway voided an authorised payment, its re-read names another checkout.
+    One match only: the move is recorded and the mismatch alert is raised; with two matches nothing moves."""
+    reread = {"checkout_id": "chk_9", "payment_ref": "examplepay:gw_1"}
+    assert correlate(reread, _STORED) == ("mismatch", ["pay_1"])
+    assert mismatch_outcome("authorised", False, gateway_status="voided", matches=1) == ("voided", "payment.reconciliation_mismatch")
+    assert mismatch_outcome("authorised", False, gateway_status="expired", matches=1) == ("expired", "payment.reconciliation_mismatch")
+    assert mismatch_outcome("authorised", False, gateway_status="voided", matches=2) == ("authorised", "held_until_one_record_is_identified")
+
+
+def test_credit_note_refund_does_not_reduce_posted_receipts_until_the_partner_decides():
+    """#393 Fable item 6 (open question for the partner): capture 100, 60 posted, credit-note refund 30. Posted
+    receipts stay 60, so the balance is net captured 70 minus 60 = 10, though 40 is surplus. That strands 30 and
+    never over-refunds or over-posts (fails closed). DSC-023 builds this reading until the partner answers."""
+    assert unallocated_balance(100 - 30, posted=60, draft=0) == 10
+    md = (C / "connector-payments.md").read_text(encoding="utf-8")
+    sec = md.split("## 11. Ledger posting", 1)[1].split("\n## ", 1)[0]
+    assert "credit-note refund does not reduce posted receipts" in sec and "open question for the partner" in sec

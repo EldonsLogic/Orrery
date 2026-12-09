@@ -30,7 +30,7 @@ export function restStore({ url, token, keySecret, fetch: send = globalThis.fetc
       headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
       body: JSON.stringify(cmds),
       redirect: 'error',
-      signal: AbortSignal.timeout(timeoutMs),
+      signal: globalThis.AbortSignal.timeout(timeoutMs),
     });
     if (!res.ok) throw new Error('rate-limit store: http error');
     const out = await res.json();

@@ -1,0 +1,211 @@
+"""OPR-027: the notification feed over the event store (the outbox events of ADR-0076 item 7), on MemoryStore."""
+import pytest
+
+from agui import Principal, handle_updates_request
+from agui.outbox import OutboxNotificationFeed, Target
+from evstream import Context, MemoryStore, build_event
+
+from conftest import HOST, make  # noqa: F401  (make is a fixture)
+from test_updates import cfg_for, collect, notes, updates
+
+SALES = Principal("t_acme", "u_1", ("sales",), "s1")
+ALL = ("board", "inbox", "hr")
+
+
+def emit(store, entity, verb="updated", rid="1", tenant="t_acme", type=None):
+    ctx = Context(tenant_id=tenant, actor_kind="user", actor_id="u_9", service="operate", correlation_id="c1")
+    data = {}
+    if verb == "transitioned":
+        data = {"from": "a", "to": "b", "transition_id": "t1"}
+    return store.append(build_event(ctx, type or f"{entity}.{verb}", data, subject={"entity": entity, "id": rid}))
+
+
+def noise(store, n, tenant="t_acme"):
+    """Events that are not notifications, such as the ones this stream writes about itself."""
+    ctx = Context(tenant_id=tenant, actor_kind="system", actor_id="agui", service="operate.agui", correlation_id="c1")
+    for _ in range(n):
+        store.append(build_event(ctx, "permission.denied", {"action": "a", "resource": "r", "reason_code": "x"}))
+
+
+def resolve(tenant_id, event):
+    rid = event["subject"]["id"]
+    prefix = {"card": "card", "task": "task", "thread": "thr", "leave_request": "leave", "employee": "emp",
+              "expense": "exp"}[event["subject"]["entity"]]
+    return Target(ref_id=f"{prefix}_{rid}", audience_roles=("sales",), params={"name": f"N{rid}"})
+
+
+def feed_for(store, **kw):
+    return OutboxNotificationFeed(store, resolve, **kw)
+
+
+@pytest.mark.parametrize("entity,surface", [("card", "board"), ("task", "board"), ("thread", "inbox"),
+                                            ("leave_request", "hr"), ("employee", "hr"), ("expense", "hr")])
+def test_record_events_map_to_their_surface(entity, surface):
+    store = MemoryStore()
+    stored = emit(store, entity, "created")
+    [n] = feed_for(store).read(SALES, ALL, None, 10)
+    assert (n.surface, n.ref_type, n.kind, n.change) == (surface, entity, "item_created", "created")
+    assert n.seq == stored["sequence"] and n.id == stored["event_id"] and n.tenant_id == "t_acme"
+
+
+@pytest.mark.parametrize("verb,kind,change", [("updated", "item_updated", "updated"),
+                                              ("submitted", "item_updated", "updated"),
+                                              ("cancelled", "item_updated", "updated"),
+                                              ("transitioned", "item_updated", "updated"),
+                                              ("deleted", "item_removed", "removed")])
+def test_verbs_map_to_kinds(verb, kind, change):
+    store = MemoryStore()
+    emit(store, "card", verb)
+    [n] = feed_for(store).read(SALES, ALL, None, 10)
+    assert (n.kind, n.change, n.severity) == (kind, change, "info")
+
+
+def test_approval_request_asks_for_attention():
+    store = MemoryStore()
+    emit(store, "leave_request", type="approval.requested")
+    [n] = feed_for(store).read(SALES, ALL, None, 10)
+    assert (n.surface, n.kind, n.severity) == ("hr", "approval_needed", "attention")
+
+
+def test_unmapped_entities_unasked_surfaces_and_unresolved_records_are_skipped():
+    store = MemoryStore()
+    emit(store, "sales_order")
+    emit(store, "card")
+    emit(store, "thread", rid="2")
+    noise(store, 1)
+    assert [n.ref_id for n in feed_for(store).read(SALES, ("inbox",), None, 10)] == ["thr_2"]
+    assert OutboxNotificationFeed(store, lambda t, e: None).read(SALES, ALL, None, 10) == []
+
+
+def test_a_resolver_failure_skips_that_event_only():
+    store = MemoryStore()
+    emit(store, "card", rid="1")
+    emit(store, "card", rid="2")
+
+    def flaky(tenant_id, event):
+        if event["subject"]["id"] == "1":
+            raise RuntimeError("lookup down")
+        return resolve(tenant_id, event)
+
+    assert [n.ref_id for n in OutboxNotificationFeed(store, flaky).read(SALES, ALL, None, 10)] == ["card_2"]
+
+
+def test_reads_only_the_callers_tenant():
+    store = MemoryStore()
+    emit(store, "card", rid="9", tenant="t_other")
+    emit(store, "card", rid="1")
+    assert [n.ref_id for n in feed_for(store).read(SALES, ALL, None, 10)] == ["card_1"]
+
+
+def test_an_event_of_another_tenant_from_a_faulty_store_carries_no_content():
+    store = MemoryStore()
+    foreign = emit(store, "card", rid="9", tenant="t_other")
+
+    class Leaky:
+        def read(self, tenant_id, after_sequence=0, limit=100):
+            return [foreign] if after_sequence < 1 else []
+
+        def last_sequence(self, tenant_id):
+            return 1
+
+    asked = []
+    [n] = OutboxNotificationFeed(Leaky(), lambda t, e: asked.append(e)).read(SALES, ALL, None, 10)
+    assert n.tenant_id == "t_other" and asked == []  # the stream's tenant gate drops and counts it
+    assert n.params == {} and "9" not in n.ref_id and n.audience_roles == ()
+
+
+def test_cursor_none_returns_the_newest_oldest_first_within_a_window():
+    store = MemoryStore()
+    for i in range(1, 31):
+        emit(store, "card", rid=str(i))
+    items, scanned = feed_for(store, window=20, page=7).read_page(SALES, ALL, None, 5)
+    assert [n.ref_id for n in items] == [f"card_{i}" for i in range(26, 31)] and scanned == 30
+
+
+def test_resume_reads_forward_up_to_the_limit():
+    store = MemoryStore()
+    for i in range(1, 11):
+        emit(store, "card", rid=str(i))
+    items, scanned = feed_for(store, page=3).read_page(SALES, ALL, "4", 3)
+    assert [n.seq for n in items] == [5, 6, 7] and scanned == 7
+
+
+def test_scan_is_bounded_and_reports_how_far_it_got():
+    store = MemoryStore()
+    noise(store, 25)
+    emit(store, "card")
+    feed = feed_for(store, page=5, max_scan=10)
+    items, scanned = feed.read_page(SALES, ALL, "1", 5)
+    assert items == [] and scanned == 11
+    items, scanned = feed.read_page(SALES, ALL, str(scanned), 5)
+    assert items == [] and scanned == 21
+    items, scanned = feed.read_page(SALES, ALL, str(scanned), 5)
+    assert [n.seq for n in items] == [26] and scanned == 26
+
+
+# -- through the stream -----------------------------------------------------------------------------------------
+def test_stream_over_the_feed_delivers(make):
+    deps, _ = make()
+    store = MemoryStore()
+    emit(store, "thread", rid="1")
+    evs, _ = collect(updates(deps, cfg=cfg_for(feed_for(store))))
+    assert [n["refId"] for n in notes(evs)] == ["thr_1"] and evs[-1]["type"] == "RUN_FINISHED"
+    assert notes(evs)[0]["message"].endswith("N1")
+
+
+def test_stream_gets_past_a_long_run_of_other_events_without_stalling(make):
+    deps, _ = make()
+    store = MemoryStore()
+    emit(store, "thread", rid="1")
+    first, _ = collect(updates(deps, cfg=cfg_for(feed_for(store)), polls=1))
+    token = notes(first)[0]["cursor"]
+    noise(store, 40)
+    emit(store, "thread", rid="2")
+    cfg = cfg_for(feed_for(store, page=5, max_scan=10), batch=5)
+    evs, _ = collect(updates(deps, cfg=cfg, polls=6, data={"surfaces": ["inbox", "board", "hr"], "cursor": token}))
+    assert [n["refId"] for n in notes(evs)] == ["thr_2"] and evs[-1]["type"] == "RUN_FINISHED"
+
+
+def test_first_connection_on_a_long_history_is_bounded_and_does_not_fail(make):
+    deps, _ = make()
+    store = MemoryStore()
+    for i in range(1, 301):
+        emit(store, "thread", rid=str(i))
+    cfg = cfg_for(feed_for(store, window=50), initial_backlog=3, batch=5, max_drain_reads=2)
+    evs, _ = collect(updates(deps, cfg=cfg, polls=2))
+    assert [n["refId"] for n in notes(evs)] == ["thr_298", "thr_299", "thr_300"]
+    assert evs[-1]["type"] == "RUN_FINISHED"
+
+
+def test_new_events_arrive_while_the_stream_is_open(make):
+    deps, _ = make()
+    store = MemoryStore()
+    noise(store, 3)
+    waits = []
+
+    def sleep(seconds):
+        if not waits:
+            emit(store, "thread", rid="7")
+        waits.append(seconds)
+
+    cfg = cfg_for(feed_for(store))
+    deps.updates = cfg
+    res = handle_updates_request(deps, method="POST", headers={"authorization": "Bearer tok-a"}, host=HOST,
+                                 body=b'{"surfaces":["inbox"]}', sleep=sleep, max_polls=3)
+    evs, _ = collect(res)
+    assert [n["refId"] for n in notes(evs)] == ["thr_7"]
+
+
+@pytest.mark.parametrize("scanned", [10 ** 31, -5, "9", True, None])
+def test_a_nonsense_scan_position_is_ignored(make, scanned):
+    deps, _ = make()
+
+    class Odd:
+        calls = []
+
+        def read_page(self, principal, surfaces, cursor, limit):
+            self.calls.append(cursor)
+            return [], scanned
+
+    evs, _ = collect(updates(deps, cfg=cfg_for(Odd()), polls=3))
+    assert Odd.calls[-1] is None and evs[-1]["type"] == "RUN_FINISHED"

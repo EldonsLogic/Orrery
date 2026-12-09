@@ -224,8 +224,16 @@ def _stream(deps, cfg, p, surfaces, seq, locale, headers, clock, max_polls, max_
             if clock() > deadline:
                 break
             fresh, allowed = current()  # the roles in force now, not those from connect time
-            emitted = False
-            if seq:
+            emitted, scanned = False, 0
+            read_page = getattr(cfg.feed, "read_page", None)  # a feed that skips events says how far it scanned
+            if read_page is not None:
+                page, scanned = read_page(fresh, sorted(allowed), str(seq) if seq else None,
+                                          cfg.batch if seq else cfg.initial_backlog)
+                items = list(page)
+                _count_foreign(cfg, p.tenant_id, items)
+                if not seq:
+                    items = items[-cfg.initial_backlog:]
+            elif seq:
                 items = list(cfg.feed.read(fresh, sorted(allowed), str(seq), cfg.batch))
                 _count_foreign(cfg, p.tenant_id, items)
             else:  # no position yet: read to the head and keep only the newest few, whatever the feed's cursor=None means
@@ -316,6 +324,8 @@ def _stream(deps, cfg, p, surfaces, seq, locale, headers, clock, max_polls, max_
                     break
             if sent >= max_events:
                 break
+            if _valid_seq(scanned) and scanned > seq:  # private position only: `shown` does not move
+                seq, progressed = scanned, True
             if items and not progressed:  # every item had a bad seq: reading on would see the same batch forever
                 raise DomainFailure("limit")
             if not emitted:

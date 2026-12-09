@@ -36,6 +36,7 @@ from gateway import (  # noqa: E402
     UlidGenerator,
     compute_call_cost,
     is_valid_ulid,
+    metering,
 )
 from gateway.__main__ import main as cli_main, summarize_jsonl  # noqa: E402
 
@@ -46,6 +47,24 @@ try:
 except ImportError:  # pragma: no cover - optional unless jsonschema installed
     evstream = None
     HAS_EVSTREAM = False
+
+
+def setUpModule() -> None:
+    """PLT-037: every `meter.ai_usage` event these tests emit must pass the Contract 4 validator."""
+    if not HAS_EVSTREAM:
+        return
+    build = metering.build_ai_usage_event
+
+    def build_and_validate(*args, **kwargs):
+        event = build(*args, **kwargs)
+        result = evstream.validate_event(event, stamped=False)
+        if not result.ok:
+            raise AssertionError(f"Invalid meter.ai_usage event: {result.as_dict()}")
+        return event
+
+    patcher = mock.patch.object(metering, "build_ai_usage_event", build_and_validate)
+    patcher.start()
+    unittest.addModuleCleanup(patcher.stop)
 
 
 def _ctx(

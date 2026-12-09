@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+import os
 from pathlib import Path
 import sys
 import unittest
@@ -29,6 +30,11 @@ from gateway import (  # noqa: E402
     ProviderResponse,
     TenantContextError,
 )
+
+try:
+    import evstream  # noqa: E402
+except ImportError:  # pragma: no cover - optional unless jsonschema installed
+    evstream = None
 
 
 def _ctx(tenant_id: str, *, session_id: str = "shared_sess_id", corr: str = "corr_01") -> GatewayContext:
@@ -129,6 +135,10 @@ class TestGatewayCrossTenantIsolation(unittest.TestCase):
         self.assertEqual(sess_b.totals.total_tokens, 300)
 
         self.assertEqual([ev["tenant_id"] for ev in events], ["t_alpha", "t_beta"])
+        if evstream is not None or os.environ.get("REQUIRE_EVSTREAM_TESTS") == "1":
+            for ev in events:  # PLT-037: every emitted event passes the Contract 4 validator
+                result = evstream.validate_event(ev, stamped=False)
+                self.assertTrue(result.ok, result.as_dict())
 
 
 if __name__ == "__main__":

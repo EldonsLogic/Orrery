@@ -1,0 +1,77 @@
+"""Tool source provenance (OPR-021, Q-105): the resolved component version comes from the compiled artifact.
+
+The Blueprint names components by id (and the library by range); only the compiled artifact's `components` list holds
+the resolved `{id, version}` pairs (contracts/compiled-artifact.schema.json). Without an artifact `source.component`
+is null and the tool source counts as unverified. A malformed artifact, one for another Blueprint or revision, or one
+that does not resolve a component the Blueprint implements is refused (fail closed).
+"""
+from __future__ import annotations
+
+import re
+
+from .result import Issue
+
+# patterns as in contracts/compiled-artifact.schema.json (component id) and its semver definition
+_COMP_ID = re.compile(r"^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*){1,3}$")
+_SEMVER = re.compile(r"^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$")
+_RESOLVED = re.compile(_COMP_ID.pattern[:-1] + "@" + _SEMVER.pattern[1:])
+
+
+def resolved_components(compiled, blueprint_id=None, revision=None) -> tuple[dict | None, list[Issue]]:
+    """-> ({component id: version} or None when no artifact is given, issues). `blueprint_id` None skips the id
+    check (the checker has no Blueprint); the target revision must always equal `revision`."""
+    if compiled is None:
+        return None, []
+    bad = [Issue("TAPI-COMPILED-001", "/compiled", "compiled artifact must be an object with a blueprint target "
+                 "and a components list of unique {id, version} pairs with resolved semver versions")]
+    bpr = compiled.get("blueprint") if isinstance(compiled, dict) else None
+    target = bpr.get("target") if isinstance(bpr, dict) else None
+    comps = compiled.get("components") if isinstance(compiled, dict) else None
+    if not isinstance(target, dict) or not isinstance(comps, list):
+        return None, bad
+    out: dict[str, str] = {}
+    for c in comps:
+        cid, ver = (c.get("id"), c.get("version")) if isinstance(c, dict) else (None, None)
+        if not isinstance(cid, str) or not _COMP_ID.match(cid) or not isinstance(ver, str) or not _SEMVER.match(ver) \
+                or cid in out:
+            return None, bad
+        out[cid] = ver
+    if (blueprint_id is not None and bpr.get("id") != blueprint_id) or type(target.get("revision")) is not int \
+            or target.get("revision") != revision:
+        return None, [Issue("TAPI-COMPILED-002", "/compiled/blueprint",
+                            "compiled artifact is for another Blueprint or revision than this tool set")]
+    return out, []
+
+
+def source_component(component_id, resolved: dict | None) -> tuple[str | None, bool]:
+    """-> (value for `source.component`, ok). ok is False when an artifact is given but does not resolve the id."""
+    if component_id is None or resolved is None:
+        return None, True
+    if component_id not in resolved:
+        return None, False
+    return f"{component_id}@{resolved[component_id]}", True
+
+
+def check_sources(tools: list, compiled, revision, add) -> None:
+    """Checker side: every `source.component` is null or a resolved `id@version`; a non-null one needs the same
+    compiled artifact the set was generated with, and must match it."""
+    resolved, issues = resolved_components(compiled, None, revision)
+    if issues:
+        add("TAPI-SOURCE-002", "/compiled", issues[0].fact)
+        resolved = {}
+    for i, t in enumerate(tools):
+        if not isinstance(t, dict):
+            continue
+        p = f"/tools/{t.get('name', i)}/source"
+        src = t.get("source")
+        comp = src.get("component") if isinstance(src, dict) else None
+        if not isinstance(src, dict) or (comp is not None and (not isinstance(comp, str) or not _RESOLVED.match(comp))):
+            add("TAPI-SOURCE-001", p, "source.component must be null or a resolved component id@version")
+            continue
+        if comp is None:
+            continue
+        cid, ver = comp.split("@", 1)
+        if resolved is None:
+            add("TAPI-SOURCE-002", p, "a resolved component needs the compiled artifact the set was built with")
+        elif resolved.get(cid) != ver:
+            add("TAPI-SOURCE-002", p, f"{comp!r} is not the version the compiled artifact resolves")

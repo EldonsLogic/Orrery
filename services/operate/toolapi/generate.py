@@ -9,11 +9,14 @@ from .result import Issue, ToolApiResult, build_set
 from .gen_platform import PlatformTools
 from .gen_transitions import TransitionTools
 from .gen_util import _ID, _RANK, _loc, filter_schema
+from .provenance import resolved_components, source_component
 from .schema import FieldError, field_schema, object_schema
 
 
 class _Gen(TransitionTools, PlatformTools):
-    def __init__(self, bp: dict, registry: dict | None, manifests: list | None = None, metrics: dict | None = None):
+    def __init__(self, bp: dict, registry: dict | None, manifests: list | None = None, metrics: dict | None = None,
+                 compiled=None):
+        self.compiled = compiled
         self.bp = bp
         self.metric_defs = metrics or {}
         self.manifests = manifests
@@ -90,7 +93,10 @@ class _Gen(TransitionTools, PlatformTools):
                 self.err("TAPI-TRANS-002", f"/workflows/{i}/states", "a workflow needs exactly one initial state")
             else:
                 self.workflows[eid] = w
-        self.revision = (bp.get("meta") or {}).get("revision") if isinstance(bp.get("meta"), dict) else None
+        meta = bp.get("meta") if isinstance(bp.get("meta"), dict) else {}
+        self.revision = meta.get("revision")
+        self.resolved, issues = resolved_components(self.compiled, meta.get("id") or "", self.revision)  # Q-105
+        self.errors.extend(issues)
         self.perms: dict[tuple[str, str], set[str]] = {}  # (entity, action) -> role ids
         for rid, r in self.roles.items():
             for j, p in enumerate(r.get("permissions") or []):
@@ -277,7 +283,12 @@ class _Gen(TransitionTools, PlatformTools):
                 return
         labels = _loc(e.get("labels"))
         en = labels.get("en", eid)
-        comp = next((c.get("component") for c in e.get("components") or [] if c.get("mode") == "implements"), None)
+        cid = next((c.get("component") for c in e.get("components") or [] if c.get("mode") == "implements"), None)
+        comp, ok = source_component(cid, self.resolved)
+        if not ok:
+            self.err("TAPI-COMPILED-002", f"{eptr}/components",
+                     f"the compiled artifact does not resolve component {cid!r} that {eid!r} implements")
+            return
         record = object_schema({"id": {"type": "string", "pattern": P.ID_PATTERN}, "version": {"type": "integer", "minimum": 1},
                                 **({"state": {"type": "string"}} if has_wf else {}), **op},
                                ["id", "version"])
@@ -342,7 +353,7 @@ class _Gen(TransitionTools, PlatformTools):
             self.transition_tool(eid, record, labels, en, cls, comp)
 
 
-def generate_tool_api(blueprint, registry=None, manifests=None, metrics=None) -> ToolApiResult:
+def generate_tool_api(blueprint, registry=None, manifests=None, metrics=None, compiled=None) -> ToolApiResult:
     """Return the tool set for a validated Blueprint, or a refusal (`ok` False, `errors` set, no tools).
 
     `registry` is optional L0 configuration: {"source": "<where it came from>", "entity_classes": {entity_id:
@@ -353,9 +364,11 @@ def generate_tool_api(blueprint, registry=None, manifests=None, metrics=None) ->
     recorded in the set.
     `manifests` is an optional list of resolved component manifests whose entity artifacts may declare `riskClass`
     (ADR-0037); same raise-only rule (TAPI-MANIFEST-002), recorded as `manifests`. `metrics` is an optional metric
-    registry ({id: definition with .roles}); when given it, not the Blueprint reports, defines `metric.query`. The input is never mutated.
+    registry ({id: definition with .roles}); when given it, not the Blueprint reports, defines `metric.query`.
+    `compiled` is the compiled artifact of this Blueprint revision: `source.component` is the resolved `id@version`
+    from its `components` list, and null without it (unverified, Q-105). The input is never mutated.
     """
-    g = _Gen(blueprint, registry, manifests, metrics)
+    g = _Gen(blueprint, registry, manifests, metrics, compiled)
     if g.setup():
         for eid in sorted(g.entities):
             g.entity_tools(eid)

@@ -10,6 +10,7 @@ import re
 
 from . import classify as C
 from . import policy as P
+from .provenance import check_sources
 from .result import Issue, canonical, hash_tools
 
 _NAME = re.compile(r"^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$")
@@ -157,15 +158,16 @@ def _check_hidden_filters(t, add, p) -> None:
         add("TAPI-HIDDEN-001", p, f"field(s) {sorted(keys & hidden)} are hidden from a calling role but filterable")
 
 
-def check_tool_api(defs, registry=None, manifests=None) -> list[Issue]:
+def check_tool_api(defs, registry=None, manifests=None, compiled=None) -> list[Issue]:
     """`registry` and `manifests` are the L0 registry and resolved component manifests the set was generated with
-    (required when the set records them)."""
+    (required when the set records them). `compiled` is the compiled artifact the set was generated with (required
+    when any tool names a resolved component, Q-105)."""
     issues: list[Issue] = []
     add = lambda code, ptr, fact: issues.append(Issue(code, ptr, fact))
-    declared_hash, set_registry, set_manifests = None, None, None
+    declared_hash, set_registry, set_manifests, revision = None, None, None, None
     if isinstance(defs, dict):
         declared_hash, tools, set_registry = defs.get("contentHash"), defs.get("tools"), defs.get("registry")
-        set_manifests = defs.get("manifests")
+        set_manifests, revision = defs.get("manifests"), defs.get("blueprintRevision")
     else:
         tools = defs
     if not isinstance(tools, list):
@@ -254,6 +256,7 @@ def check_tool_api(defs, registry=None, manifests=None) -> list[Issue]:
         if C.identity_entity(str(ent)) or policy.permission_entity(str(ent)):
             add("TAPI-DOMAIN-001", p, "identity and permission entities never get tools")
         _recompute_entity_tool(t, name.split(".", 1)[1], cls, policy, add, p)
+    check_sources(tools, compiled, revision, add)
     low = canonical(tools).lower()
     for n in P.ENGINE_NAMES:
         if n in low:

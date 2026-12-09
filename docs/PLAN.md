@@ -654,6 +654,8 @@ Rows added after the 503-row baseline whose whole scope is carried by a host pla
 - OPR-043: folded into OPR-005 (owner error catalogue adoption, #552)
 - PLT-036: folded into #468, the PR that carries its work
 - PLT-049: folded into OPR-012 (Tier 3, ADR and security review kept; waits for #468)
+- QA-032: folded into #523, the PR that carries its work
+- QA-033: folded into #525, the PR that carries its work
 - QA-039: folded into #548, the PR that carries its work
 - QA-040: folded into #551, the PR that carries its work
 - QA-041: folded into #550, the PR that carries its work

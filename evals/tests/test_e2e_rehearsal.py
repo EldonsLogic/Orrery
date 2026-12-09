@@ -566,7 +566,8 @@ def chat_turn(w, roles, tenant=T, events=None):
                                   inner=_NoInner())
     model, ids, clock = _AskModel(), SequentialIds(), TickClock()
     svc = ChatService(store=MemoryChatStore(),
-                      runtime_factory=loop_runtime_factory(model=model, tools=port, tool_defs=defs_for, clock=clock, ids=ids, traces=MemoryTraceStore()),
+                      runtime_factory=loop_runtime_factory(model=model, tools=port, tool_defs=defs_for, clock=clock, ids=ids, traces=MemoryTraceStore(),
+                                                           market_for=lambda t: "SA"),
                       ids=ids, clock=clock)
     p = Principal(tenant, "u-owner", roles, "tok1")
     s = svc.open_session(p)

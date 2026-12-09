@@ -6,7 +6,11 @@ renders records itself; the stream carries the call, its status and any approval
 
 Tenant binding (H2): the model port is built per request by `model_for(principal, run_id)` (for the gateway:
 `gateway_port.gateway_model_for(router)`), so budgets and metering land on the caller's tenant. The older shared
-`model=` still works for unbound ports (tests, scripted fakes); a port bound to another tenant fails the run closed."""
+`model=` still works for unbound ports (tests, scripted fakes); a port bound to another tenant fails the run closed.
+
+Privacy (OPR-026): every model port is wrapped in `privacy.gate.PrivacyModelPort` with the market from
+`market_for(tenant_id)`, the host's resolver over the verified tenant record. Without a resolver, or for an unknown
+market, every model call is refused: the core works with agents off."""
 from __future__ import annotations
 
 import json
@@ -15,6 +19,8 @@ from typing import Callable, Iterable, Optional
 from agui.errors import AuthFailure
 from agui.ports import RuntimeContext, RuntimeUsage
 
+from privacy.gate import MarketRefused, PrivacyModelPort, check_market
+
 from .allowlist import AssistantConfig, resolve_allowlist
 from .loop import AgentLoop
 from .models import Caller, Limits, TaintState
@@ -22,7 +28,8 @@ from .ports import CancelToken
 
 BUDGET_KEY = "errors.budget_exceeded"
 OUTCOME_KEYS = {"budget_exceeded": BUDGET_KEY, "needs_approval": "errors.needs_approval",
-                "propose_unavailable": "errors.propose_unavailable"}
+                "propose_unavailable": "errors.propose_unavailable",
+                "ai_unavailable_market": "errors.ai_unavailable_market"}  # OPR-026: Egypt until a route is approved
 
 
 class AguiRuntimeAdapter:
@@ -36,7 +43,8 @@ class AguiRuntimeAdapter:
                  model_for: Optional[Callable[[object, str], object]] = None,
                  hash_salt_for: Optional[Callable[[str], bytes]] = None,
                  taint_for: Optional[Callable[[RuntimeContext], Optional[TaintState]]] = None,
-                 on_taint: Optional[Callable[[RuntimeContext, TaintState], None]] = None):
+                 on_taint: Optional[Callable[[RuntimeContext, TaintState], None]] = None,
+                 market_for: Optional[Callable[[str], Optional[str]]] = None):
         if model is None and model_for is None:
             raise ValueError("model_for (or a shared unbound model) is required")
         self.model, self.model_for, self.tools, self.tool_defs = model, model_for, tools, tool_defs
@@ -44,12 +52,19 @@ class AguiRuntimeAdapter:
         self.model_id, self.prompt_version = model_id, prompt_version
         self.assistant_for, self.instructions_for, self.cancel_for = assistant_for, instructions_for, cancel_for
         self.hash_salt_for, self.taint_for, self.on_taint = hash_salt_for, taint_for, on_taint
+        self.market_for = market_for
 
     def run(self, ctx: RuntimeContext) -> Iterable:
         p = ctx.principal
         assistant = self.assistant_for(p) if self.assistant_for else None
         allow = resolve_allowlist(self.tool_defs(p.tenant_id), p.role_ids, assistant)  # roles: principal only
-        model = self.model_for(p, ctx.run_id) if self.model_for else self.model
+        market = self.market_for(p.tenant_id) if self.market_for else None
+        try:  # no model port is built for a refused market; the gate stops the run on its first call
+            check_market(market)
+            model = self.model_for(p, ctx.run_id) if self.model_for else self.model
+        except MarketRefused:
+            model = None
+        model = PrivacyModelPort(model, market)
         loop = AgentLoop(model=model, tools=self.tools, allow=allow, limits=self.limits, clock=self.clock,
                          ids=self.ids, traces=self.traces, events=self.events,
                          cancel=self.cancel_for(ctx.run_id) if self.cancel_for else None, emit_run_events=False,

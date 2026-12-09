@@ -20,9 +20,10 @@ Catches:
   namespace dicts (any other dict method on them is dynamic), and a submodule reached the same way (getattr(importlib, 'util'), vars(importlib)['util']).
   A getattr, __getattribute__, subscript or .get on those modules with a name that cannot be evaluated is itself an
   unresolved dynamic target, and so is any other use of a module namespace dict (d = builtins.__dict__, f(vars(m))).
-  A name bound to two different modules or APIs, or to a module in one place and an API in another, is conflicted,
+  A name bound to two different modules or APIs, or to a module in one place and an API in another, or a builtin name
+  (__import__, exec, eval, compile) rebound to any other API anywhere in the file, is conflicted,
   and so is every alias copy of it: a call through it is dynamic and no marker exempts it. A file whose alias pass does
-  not settle within MAX_PASSES passes is refused as a whole (its tables are incomplete).
+  not settle within MAX_PASSES passes (a chain of about 198 alias hops) is refused as a whole (its tables are incomplete).
 The target is the first positional argument or name=; constant strings are evaluated (literals, names assigned once
 in the same function or at module level, + concatenation, f-strings of constants; a lambda parameter, a name bound
 in a class body and a name declared global or nonlocal are never constant). A relative target is checked
@@ -69,9 +70,11 @@ Not covered (known gaps, by design of a static check; review and the runtime gua
 - webshop is not in FORBIDDEN here (QA-026 checks it in shipped bundles; ADR-0080 names frappe, erpnext, hrms);
 - names bound only in a scope the flow-insensitive alias pass cannot tell apart (it errs towards flagging);
 - a module or API name rebound through globals()['n'] = ... or vars()/__dict__ writes, or setattr with a
-  non-constant name or starred arguments (the check reads assignments, setattr, builtins.setattr, __setattr__ and
-  aliases of setattr with a constant name, and match, walrus and star-import bindings, not writes through a
-  namespace dict);
+  starred or computed arguments that hide the value (the check reads assignments, setattr, builtins.setattr,
+  __setattr__ and aliases of setattr with a literal or once-assigned constant name, and match, walrus and star-import
+  bindings; a setattr-family call that stores a tracked API or module under a non-literal name is itself dynamic;
+  writes through a namespace dict are not read); setattr reached as getattr(builtins, 'setattr')(...) or
+  builtins.__dict__['setattr'](...) is not recognised;
 - an import API wrapped in a value the alias pass does not unwrap (second-model read of the #523 fix): a conditional
   expression (f = importlib.import_module if c else None), a function or lambda that returns it (g()('x')), a
   builtin passthrough (next(iter([api]))), a dict or list literal holding it ({'a': api}['a'], [api][0]), and
@@ -263,6 +266,10 @@ class Env:
             # values within one table (Sam #523 fix-check at ca19f698, items 7 and 14); copies inherit it in _bind
             self.conflicts |= (set(self.mods) | set(self.modattrs)) & (set(self.funcs) | set(self.attrs)
                                                                         | set(self.bare))
+            # a builtin name (__import__, exec, eval, compile) rebound to another API anywhere, also by an attribute
+            # write on any object or in a function that is never called, is conflicted (Fable read of #523, item 6)
+            self.conflicts |= {k for k, v in self.bare.items()
+                               if self.funcs.get(k, v) != v or self.attrs.get(k, v) != v}
             if before == state():
                 break
         else:  # never settled: aliases the pass never reached are untracked, so the whole file is unresolved
@@ -339,6 +346,21 @@ class Env:
             if write and isinstance(self.const(write[1]), str):
                 # setattr(c, "load", api) binds like c.load = api (read back by Sam #523 item 8 lookups)
                 self._bind(ast.Attribute(value=write[0], attr=self.const(write[1]), ctx=ast.Store()), write[2])
+
+    def tracked_store(self, node):
+        """True for a setattr-family call that stores an import API or module under a name that is not a literal
+        string (setattr(C, n, importlib.import_module)): the attribute it creates cannot be matched later (Fable read
+        of #523, item 7)."""
+        if not isinstance(node, ast.Call):
+            return False
+        write = self.setattr_write(node)
+        if write:
+            return not isinstance(self.const(write[1]), str) and bool(self.api_of(write[2]) or self.module_of(write[2]))
+        # starred or keyword arguments hide the name and the value: any tracked API or module among them is dynamic
+        if self.is_setattr(node.func) or isinstance(node.func, ast.Attribute) and node.func.attr == "__setattr__":
+            return any(self.api_of(x) or self.module_of(x)
+                       for arg in [*node.args, *(k.value for k in node.keywords)] for x in ast.walk(arg))
+        return False
 
     def is_setattr(self, node):
         if isinstance(node, ast.Name):
@@ -813,6 +835,8 @@ def hits_in(tree, comments=None, depth=0, rel=None):
                 result = check_call(node, full, classify(full), scopes, depth)
                 if result:
                     report(node, *result, api=full, guarded=is_guarded(node, guarded))
+        if env.tracked_store(node):
+            report(node, "dynamic", None)  # an API or module stored under a name this check cannot read
         if env.unresolved(node) or (env.module_dict(node) and id(node) not in dict_ok):
             report(node, "dynamic", None)  # any other use of a module namespace dict (d = builtins.__dict__)
         inner = scopes
@@ -864,7 +888,8 @@ def main():
                 problems.append(f"{rel}:{line}: dynamic import target cannot be checked (ADR-0080); add "
                                 "'# engine-import-check: validated-loader <reason>' (a function that calls refuse_engine_module) or "
                                 "'# engine-import-check: repo-owned-loader <reason>' (file-path loader, repo-owned input); "
-                                "a marker counts only in a file listed in MARKER_SITES")
+                                "a marker counts only in a file listed in MARKER_SITES; no marker exempts a name bound to two "
+                                "import APIs or modules, or an API stored under a computed name: rename or simplify it")
     if problems:
         print("\n".join(problems))
         return 1

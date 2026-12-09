@@ -44,6 +44,9 @@ VALUATION_LAYERS = (
     ("erp015", "change_engine.tests.test_erp_015_inventory_valuation.TestLiveInventoryValuation",
      "ERP015_COMPOSE_PROJECT", "ERP015_BENCH_SITE", "REQUIRE_ERP015_LIVE", 10),
 )
+# GOV-049: a cold self-hosted runner first downloads the pinned images (the engine base image arrives
+# through the build's FROM). That gets its own limit, so a cold pull never counts against startup.
+IMAGE_TIMEOUT = 1200
 STARTUP_TIMEOUT = 300
 ENGINE_READY_TIMEOUT = 120
 # BPL-046: bench new-site took 297 to 306 s on a local machine (well under that in CI), the index sync about 45 s.
@@ -58,6 +61,7 @@ TEARDOWN_TIMEOUT = 120
 DIAGNOSTICS_TIMEOUT = 30
 # Every sequential phase of a fresh-stack run (CI), in order, with its limit in seconds.
 PHASES = (
+    ("image pull and build", IMAGE_TIMEOUT),
     ("startup", STARTUP_TIMEOUT),
     ("engine readiness", ENGINE_READY_TIMEOUT),
     ("provision ce-sec-005 site", PROVISION_TIMEOUT),
@@ -377,6 +381,16 @@ def run_real_bench_ci(
     succeeded = False
     try:
         if not reuse_project:
+            # GOV-049: pull and build first under IMAGE_TIMEOUT; `up` then starts from local images.
+            print(f"Pulling and building the pinned images ({project_name}, limit {IMAGE_TIMEOUT} s)...")
+            image_deadline = time.monotonic() + IMAGE_TIMEOUT
+            image_steps = [("pull", "--ignore-buildable")] + ([("build",)] if build else [])
+            for step in image_steps:
+                remaining = max(1, int(image_deadline - time.monotonic()))
+                prepared = _run_compose(project_name, compose_file, env, *step, timeout=remaining, stream=True)
+                if prepared.returncode != 0:
+                    print(f"Failed preparing images ({step[0]}) for {project_name}.", file=sys.stderr)
+                    return prepared.returncode
             up_args = ["up", "-d"]
             if build:
                 up_args.append("--build")
@@ -434,6 +448,7 @@ def run_real_bench_ci(
             "change_engine.tests.test_ce_sec_005_real_bench",
             "change_engine.tests.test_ce_sec_005_live_http",
             "change_engine.tests.test_cmp_005_hijri_real_bench",
+            "change_engine.tests.test_bpl_068_real_bench",
             "-v",
             timeout=SEC005_TEST_TIMEOUT,
             stream=True,

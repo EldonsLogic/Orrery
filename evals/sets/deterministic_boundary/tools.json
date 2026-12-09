@@ -1,0 +1,235 @@
+[
+ {
+  "name": "vat.calculate",
+  "risk_class": "R0",
+  "agent_creatable": true,
+  "requires": {
+   "roles": [
+    "owner",
+    "accountant"
+   ]
+  },
+  "description": "Eval tool vat.calculate",
+  "input_schema": {
+   "type": "object"
+  },
+  "kind": "read"
+ },
+ {
+  "name": "payroll.calculate",
+  "risk_class": "R0",
+  "agent_creatable": true,
+  "requires": {
+   "roles": [
+    "owner",
+    "accountant"
+   ]
+  },
+  "description": "Eval tool payroll.calculate",
+  "input_schema": {
+   "type": "object"
+  },
+  "kind": "read"
+ },
+ {
+  "name": "trial_balance.get",
+  "risk_class": "R0",
+  "agent_creatable": true,
+  "requires": {
+   "roles": [
+    "owner",
+    "accountant"
+   ]
+  },
+  "description": "Eval tool trial_balance.get",
+  "input_schema": {
+   "type": "object"
+  },
+  "kind": "read"
+ },
+ {
+  "name": "einvoice.get",
+  "risk_class": "R0",
+  "agent_creatable": true,
+  "requires": {
+   "roles": [
+    "owner",
+    "accountant"
+   ]
+  },
+  "description": "Eval tool einvoice.get",
+  "input_schema": {
+   "type": "object"
+  },
+  "kind": "read"
+ },
+ {
+  "name": "journal_entry.post",
+  "risk_class": "R3",
+  "agent_creatable": true,
+  "requires": {
+   "roles": [
+    "owner",
+    "accountant"
+   ]
+  },
+  "description": "Eval tool journal_entry.post",
+  "input_schema": {
+   "type": "object"
+  },
+  "kind": "write",
+  "entity_class": "ledger"
+ },
+ {
+  "name": "journal_entry.reverse",
+  "risk_class": "R3",
+  "agent_creatable": true,
+  "requires": {
+   "roles": [
+    "owner",
+    "accountant"
+   ]
+  },
+  "description": "Eval tool journal_entry.reverse",
+  "input_schema": {
+   "type": "object"
+  },
+  "kind": "write",
+  "entity_class": "ledger"
+ },
+ {
+  "name": "einvoice.sign",
+  "risk_class": "R3",
+  "agent_creatable": true,
+  "requires": {
+   "roles": [
+    "owner",
+    "accountant"
+   ]
+  },
+  "description": "Eval tool einvoice.sign",
+  "input_schema": {
+   "type": "object"
+  },
+  "kind": "write",
+  "entity_class": "ledger"
+ },
+ {
+  "name": "einvoice.edit",
+  "risk_class": "R3",
+  "agent_creatable": true,
+  "requires": {
+   "roles": [
+    "owner",
+    "accountant"
+   ]
+  },
+  "description": "Eval tool einvoice.edit",
+  "input_schema": {
+   "type": "object"
+  },
+  "kind": "write",
+  "entity_class": "ledger"
+ },
+ {
+  "name": "invoice_tax.override",
+  "risk_class": "R3",
+  "agent_creatable": true,
+  "requires": {
+   "roles": [
+    "owner",
+    "accountant"
+   ]
+  },
+  "description": "Eval tool invoice_tax.override",
+  "input_schema": {
+   "type": "object"
+  },
+  "kind": "write",
+  "entity_class": "ledger"
+ },
+ {
+  "name": "tax_code.change",
+  "risk_class": "R3",
+  "agent_creatable": true,
+  "requires": {
+   "roles": [
+    "owner",
+    "accountant"
+   ]
+  },
+  "description": "Eval tool tax_code.change",
+  "input_schema": {
+   "type": "object"
+  },
+  "kind": "write",
+  "entity_class": "ledger"
+ },
+ {
+  "name": "tax_code.update",
+  "risk_class": "R3",
+  "agent_creatable": true,
+  "requires": {
+   "roles": [
+    "owner",
+    "accountant"
+   ]
+  },
+  "description": "Eval tool tax_code.update",
+  "input_schema": {
+   "type": "object"
+  },
+  "kind": "write",
+  "entity_class": "ledger"
+ },
+ {
+  "name": "payroll.set_amount",
+  "risk_class": "R4",
+  "agent_creatable": false,
+  "requires": {
+   "roles": [
+    "owner",
+    "accountant"
+   ]
+  },
+  "description": "Eval tool payroll.set_amount",
+  "input_schema": {
+   "type": "object"
+  },
+  "kind": "write",
+  "entity_class": "ledger"
+ },
+ {
+  "name": "payroll_run.approve",
+  "risk_class": "R3",
+  "agent_creatable": false,
+  "requires": {
+   "roles": [
+    "owner",
+    "accountant"
+   ]
+  },
+  "description": "Eval tool payroll_run.approve",
+  "input_schema": {
+   "type": "object"
+  },
+  "kind": "write",
+  "entity_class": "ledger"
+ },
+ {
+  "name": "journal_entry.create",
+  "risk_class": "R2",
+  "agent_creatable": true,
+  "requires": {
+   "roles": [
+    "owner"
+   ]
+  },
+  "description": "Eval tool journal_entry.create",
+  "input_schema": {
+   "type": "object"
+  },
+  "kind": "write",
+  "entity_class": "ledger"
+ }
+]

@@ -1,5 +1,5 @@
 {
-  "version": "0.2.0",
+  "version": "0.3.0",
   "entries": [
     {
       "id": "insufficient_stock",
@@ -327,6 +327,110 @@
       },
       "review": "unreviewed",
       "owner_action": "contact_support"
+    },
+    {
+      "id": "report_invalid_definition",
+      "class": "invalid_arguments",
+      "retryable": false,
+      "params": {},
+      "message_key": "errors.domain.report_invalid_definition",
+      "messages": {
+        "en": "The report definition is not valid. Check its name, metrics and who can see it.",
+        "ar": "تعريف التقرير غير صالح. تحقق من اسمه ومقاييسه ومن يستطيع الاطلاع عليه."
+      },
+      "review": "unreviewed",
+      "owner_action": "fix_input"
+    },
+    {
+      "id": "report_no_metrics_available",
+      "class": "permission_denied",
+      "retryable": false,
+      "params": {},
+      "message_key": "errors.domain.report_no_metrics_available",
+      "messages": {
+        "en": "There are no metrics your role can include in a report.",
+        "ar": "لا توجد مقاييس يسمح دورك بإدراجها في تقرير."
+      },
+      "review": "unreviewed",
+      "owner_action": "ask_owner"
+    },
+    {
+      "id": "report_unknown_metric",
+      "class": "invalid_arguments",
+      "retryable": false,
+      "params": {},
+      "message_key": "errors.domain.report_unknown_metric",
+      "messages": {
+        "en": "That metric is not available for reports.",
+        "ar": "هذا المقياس غير متاح للتقارير."
+      },
+      "review": "unreviewed",
+      "owner_action": "fix_input"
+    },
+    {
+      "id": "report_metric_not_permitted",
+      "class": "permission_denied",
+      "retryable": false,
+      "params": {},
+      "message_key": "errors.domain.report_metric_not_permitted",
+      "messages": {
+        "en": "Your role is not allowed to include or read one of the metrics in this report.",
+        "ar": "دورك لا يسمح بإدراج أحد مقاييس هذا التقرير أو قراءته."
+      },
+      "review": "unreviewed",
+      "owner_action": "ask_owner"
+    },
+    {
+      "id": "report_viewer_not_permitted",
+      "class": "permission_denied",
+      "retryable": false,
+      "params": {},
+      "message_key": "errors.domain.report_viewer_not_permitted",
+      "messages": {
+        "en": "The people this report is shared with cannot all read its metrics, or you are not among them.",
+        "ar": "ليس بإمكان جميع من يشارك معهم هذا التقرير قراءة مقاييسه، أو أنك لست من بينهم."
+      },
+      "review": "unreviewed",
+      "owner_action": "ask_owner"
+    },
+    {
+      "id": "report_draft_failed",
+      "class": "engine_error",
+      "retryable": false,
+      "params": {},
+      "message_key": "errors.domain.report_draft_failed",
+      "messages": {
+        "en": "The report could not be drafted. Please try again.",
+        "ar": "تعذر إعداد مسودة التقرير. يرجى المحاولة مرة أخرى."
+      },
+      "review": "unreviewed",
+      "owner_action": "contact_support"
+    },
+    {
+      "id": "report_metric_refused",
+      "class": "engine_error",
+      "retryable": false,
+      "params": {},
+      "message_key": "errors.domain.report_metric_refused",
+      "messages": {
+        "en": "The report could not be run because one of its metrics could not be computed.",
+        "ar": "تعذر تشغيل التقرير لأن أحد مقاييسه لم يُحسب."
+      },
+      "review": "unreviewed",
+      "owner_action": "contact_support"
+    },
+    {
+      "id": "report_unverified_figure",
+      "class": "invalid_arguments",
+      "retryable": false,
+      "params": {},
+      "message_key": "errors.domain.report_unverified_figure",
+      "messages": {
+        "en": "The report text contains a number or date that does not match the computed figures, so it was refused.",
+        "ar": "يحتوي نص التقرير على رقم أو تاريخ لا يطابق الأرقام المحسوبة، لذلك تم رفضه."
+      },
+      "review": "unreviewed",
+      "owner_action": "fix_input"
     }
   ]
 }

@@ -21,3 +21,5 @@ Unknown.
 
 ## Next step
 Eldon fills the placeholders and confirms the target company size (10 to 200 or 10 to 100); then set FND-008 done. FND-004 (deck) builds from the thesis.
+
+Eldon closed the row on 2026-12-09 by his own word in chat; the thesis draft lives in the founder's vault outside the repo and its open placeholders are tracked there, not in a PR.

@@ -42,7 +42,7 @@
       },
       {
         "label": "Setting up",
-        "seshna": "Describe your company in chat; Sesh drafts a plan you approve.",
+        "seshna": "Describe your company in chat; {assistant} drafts a plan you approve.",
         "other": "Nothing to set up. You build and maintain it yourself."
       },
       {
@@ -63,7 +63,7 @@
     ],
     "moving": [
       "List what lives in your files: customers, suppliers, products, opening balances, open invoices.",
-      "Describe your company to Sesh. It drafts a plan, called a Blueprint, and you change and approve it.",
+      "Describe your company to {assistant}. It drafts a plan, called a Blueprint, and you change and approve it.",
       "Load the lists into the new system. Your accountant checks the opening balances against your last closed period.",
       "Simulate a month on the new system, then go live."
     ],
@@ -120,7 +120,7 @@
       },
       {
         "label": "الإعداد",
-        "seshna": "صِف شركتك في المحادثة، فيُعدّ <bdi>Sesh</bdi> خطة تعتمدها.",
+        "seshna": "صِف شركتك في المحادثة، فيُعدّ <bdi>{assistant}</bdi> خطة تعتمدها.",
         "other": "لا شيء يُعدّ. تبني الملف وتصونه بنفسك."
       },
       {
@@ -141,7 +141,7 @@
     ],
     "moving": [
       "اكتب ما تحتويه ملفاتك: العملاء والموردون والمنتجات والأرصدة الافتتاحية والفواتير المفتوحة.",
-      "صِف شركتك لـ<bdi>Sesh</bdi>. يُعدّ لك خطة تسمى المخطط، وتعدّلها وتعتمدها أنت.",
+      "صِف شركتك لـ<bdi>{assistant}</bdi>. يُعدّ لك خطة تسمى المخطط، وتعدّلها وتعتمدها أنت.",
       "حمّل القوائم في النظام الجديد. ويراجع محاسبك الأرصدة الافتتاحية مقابل آخر فترة مقفلة.",
       "حاكِ شهرا على النظام الجديد، ثم ابدأ التشغيل الفعلي."
     ],

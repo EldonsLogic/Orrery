@@ -5,6 +5,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import type { Locale } from '../i18n';
 import type { Row, IconItem } from './content';
+import { parseNamed } from './names';
 
 export interface Source { label: string; url: string; accessed: string }
 export interface Faq { q: string; a: string }
@@ -70,7 +71,7 @@ const cache = new Map<string, unknown>();
 export function readResource<T>(rel: string): Pair<T> | undefined {
   if (!cache.has(rel)) {
     try {
-      cache.set(rel, JSON.parse(readFileSync(path.join(RESOURCE_DIR, `${rel}.json`), 'utf8')));
+      cache.set(rel, parseNamed(readFileSync(path.join(RESOURCE_DIR, `${rel}.json`), 'utf8')));
     } catch {
       return undefined;
     }

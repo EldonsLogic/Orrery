@@ -2,7 +2,7 @@
   "slug": "hr",
   "en": {
     "metaTitle": "HR software: staff records, leave and expiry alerts",
-    "metaDescription": "Keep staff records, contracts and ID expiry dates in one place. Track leave and expense claims; Sesh drafts, you approve.",
+    "metaDescription": "Keep staff records, contracts and ID expiry dates in one place. Track leave and expense claims; {assistant} drafts, you approve.",
     "eyebrow": "HR",
     "h1": "Whose documents are about to expire, and who is on leave?",
     "answer": "Seshna keeps each employee's record, contracts and documents with expiry alerts, plus leave balances and expense claims, in Arabic and English.",
@@ -30,7 +30,7 @@
       "approves": "You approve the reminders and the leave request. Dates and balances come from the records, not from the AI."
     },
     "threeSteps": {
-      "aiDrafts": "Sesh drafts reminders, summarises a record and prepares a leave or expense request from a message.",
+      "aiDrafts": "{assistant} drafts reminders, summarises a record and prepares a leave or expense request from a message.",
       "codeComputes": "Code counts days to expiry, leave balances and claim totals from the records.",
       "personApproves": "A manager or HR approves leave, claims and any change to an employee's record."
     },
@@ -136,7 +136,7 @@
       {
         "icon": "user-plus",
         "title": "New starter onboarding",
-        "body": "Sesh points out missing fields on a new record before HR confirms it."
+        "body": "{assistant} points out missing fields on a new record before HR confirms it."
       },
       {
         "icon": "user-lock",
@@ -167,7 +167,7 @@
   },
   "ar": {
     "metaTitle": "برنامج الموارد البشرية: ملفات الموظفين والإجازات وتنبيهات الانتهاء",
-    "metaDescription": "ملفات الموظفين والعقود وتواريخ انتهاء الهويات في مكان واحد، مع متابعة الإجازات ومطالبات المصروفات. Sesh يُعدّ المسودة، وأنت تعتمد.",
+    "metaDescription": "ملفات الموظفين والعقود وتواريخ انتهاء الهويات في مكان واحد، مع متابعة الإجازات ومطالبات المصروفات. {assistant} يُعدّ المسودة، وأنت تعتمد.",
     "eyebrow": "الموارد البشرية",
     "h1": "أي مستندات توشك أن تنتهي؟ ومن في إجازة؟",
     "answer": "يحفظ <bdi>Seshna</bdi> ملف كل موظف مع عقوده ومستنداته، وينبّهك قبل انتهائها. ويتابع أرصدة الإجازات ومطالبات المصروفات، بالعربية والإنجليزية.",
@@ -195,7 +195,7 @@
       "approves": "أنت من يعتمد التذكيرات وطلب الإجازة. والتواريخ والأرصدة تؤخذ من السجلات، لا من الذكاء الاصطناعي."
     },
     "threeSteps": {
-      "aiDrafts": "يُعدّ <bdi>Sesh</bdi> مسودات التذكير، ويلخّص ملف الموظف، ويحوّل رسالة الموظف إلى طلب إجازة أو مصروف جاهز للمراجعة.",
+      "aiDrafts": "يُعدّ <bdi>{assistant}</bdi> مسودات التذكير، ويلخّص ملف الموظف، ويحوّل رسالة الموظف إلى طلب إجازة أو مصروف جاهز للمراجعة.",
       "codeComputes": "يحسب الكود من السجلات الأيام المتبقية على انتهاء كل مستند، وأرصدة الإجازات، ومجاميع المطالبات.",
       "personApproves": "المدير أو قسم الموارد البشرية هو من يعتمد الإجازات والمطالبات وأي تغيير في ملف الموظف."
     },
@@ -301,7 +301,7 @@
       {
         "icon": "user-plus",
         "title": "تهيئة الموظف الجديد",
-        "body": "قبل أن يؤكد قسم الموارد البشرية ملف الموظف الجديد، ينبّهه <bdi>Sesh</bdi> إلى الحقول الناقصة."
+        "body": "قبل أن يؤكد قسم الموارد البشرية ملف الموظف الجديد، ينبّهه <bdi>{assistant}</bdi> إلى الحقول الناقصة."
       },
       {
         "icon": "user-lock",

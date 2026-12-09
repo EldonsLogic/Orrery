@@ -15,7 +15,7 @@
           },
           {
             "label": "What it does",
-            "value": "You describe your company in chat. <bdi>Sesh</bdi>, the assistant, drafts a plan called a Blueprint. You change and approve it, and the system is set up from it."
+            "value": "You describe your company in chat. <bdi>{assistant}</bdi>, the assistant, drafts a plan called a Blueprint. You change and approve it, and the system is set up from it."
           },
           {
             "label": "Status",
@@ -70,7 +70,7 @@
         "rows": [
           {
             "label": "Who does what",
-            "value": "<bdi>Sesh</bdi> drafts. Code computes every amount and tax figure. A person approves anything that moves money or reaches a customer."
+            "value": "<bdi>{assistant}</bdi> drafts. Code computes every amount and tax figure. A person approves anything that moves money or reaches a customer."
           },
           {
             "label": "Ledger and tax logic",
@@ -141,7 +141,7 @@
           },
           {
             "label": "ماذا تفعل",
-            "value": "تصف شركتك في محادثة. يُعدّ <bdi>Sesh</bdi>، المساعد، خطة تسمى المخطط. تعدّلها وتعتمدها أنت، ويُجهّز النظام منها."
+            "value": "تصف شركتك في محادثة. يُعدّ <bdi>{assistant}</bdi>، المساعد، خطة تسمى المخطط. تعدّلها وتعتمدها أنت، ويُجهّز النظام منها."
           },
           {
             "label": "الحالة",
@@ -196,7 +196,7 @@
         "rows": [
           {
             "label": "من يفعل ماذا",
-            "value": "يجهّز <bdi>Sesh</bdi> المسودات. ويحسب الكود كل مبلغ وكل رقم ضريبي. ويعتمد شخص كل ما يحرّك المال أو يصل إلى عميل."
+            "value": "يجهّز <bdi>{assistant}</bdi> المسودات. ويحسب الكود كل مبلغ وكل رقم ضريبي. ويعتمد شخص كل ما يحرّك المال أو يصل إلى عميل."
           },
           {
             "label": "منطق الدفاتر والضرائب",

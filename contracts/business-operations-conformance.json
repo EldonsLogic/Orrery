@@ -1,11 +1,11 @@
 {
-  "version": "0.2.0",
-  "contractVersion": "0.2.0",
+  "version": "0.3.0",
+  "contractVersion": "0.3.0",
   "description": "Conformance vectors for contracts/business-operations.md (DSC-027, ADR-0089). Fictional data. Each step builds a request from `context`, the `as` caller and `input`; `inject` simulates a fault (section 9); `permissions` is section 4.2, and a lookup also needs the caller to be allowed the target write or listed in `alwaysServices`; `expect` is matched as a subset of the response, or is \"transport_lost\" when the caller gets no response; `save` keeps a value by JSON pointer for later \"$name\" strings. `state.now` is the engine side's clock; `otherTenants` are further tenants the same engine site serves, each with its own store; a step's `tenant` sets `context.tenantId`; a step's `inputInvalid` says its input is deliberately invalid, so the request is not pre-checked against the schema; a step's `auditIn` (`tenant` or `security`) says which audit store the refusal is written to; an approval's `expiresAt`, when present, is judged against `state.now` at the read (4.2); after `reconcile_unknown` answers `not_applied`, the fixture approval store moves that key's `approved` or `executing` approval to `failed` (4.2; action-policy table section 7); `state.supportGrants` are the tenant's support grants (4.2); `state.paymentApprovalThreshold` is the tenant's AP-PAY-01 setting, an integer amount in the currency's minor units: a `record_payment` approval at or below it needs one approver, above it a `secondApprover` too, a payment in another currency is refused, and with the setting unset (`null`) every payment needs two (4.2); an approval's `initiator`, `approver`, `secondApprover` and `breakGlass` are the approval store's own record, never the call's; `state.roles` maps each of the tenant's roles to the writes it grants and `state.roleAssignments` lists the roles identity assigned to each user in the tenant (4.2, deny by default); `minorUnits` are the ISO 4217 minor-unit digits per currency (section 5); `forbiddenInResponses` are engine names that no string in any response (result, error or `details`) may contain, and `detailsKeys` are the only keys `details` may have (section 8). The engine side must pass every vector.",
   "forbiddenInResponses": ["frappe", "erpnext", "doctype", "hrms"],
   "minorUnits": {"SAR": 2, "AED": 2, "EGP": 2, "QAR": 2, "USD": 2, "KWD": 3, "JPY": 0},
   "detailsKeys": ["effectRef", "mismatch", "lineRefs", "operationId", "supported"],
-  "context": {"contractVersion": "0.2.0", "correlationId": "corr-fixture-1", "tenantId": "t_demo_trading", "deadlineMs": 10000},
+  "context": {"contractVersion": "0.3.0", "correlationId": "corr-fixture-1", "tenantId": "t_demo_trading", "deadlineMs": 10000},
   "callers": {
     "user": {"service": "operate_gateway", "onBehalfOf": {"kind": "user", "id": "usr_fixture_owner", "roleIds": ["owner"]}},
     "agent": {"service": "operate_gateway", "onBehalfOf": {"kind": "agent", "id": "agt_fixture_sesh"}},
@@ -287,7 +287,7 @@
     },
     {
       "id": "BO-C-008",
-      "title": "Agents and support never run a business write in 0.2.0",
+      "title": "Agents and support never run a business write in 0.3.0",
       "steps": [
         {
           "op": "submit_approved_invoice",
@@ -700,14 +700,14 @@
           "op": "reserve_stock",
           "as": "storefront",
           "input": {"idempotencyKey": "01JQK000350000000000000000", "holdRef": "HOLD-1", "expiresAt": "2026-12-04T10:15:00Z", "lines": [{"lineRef": "L1", "itemRef": "ITEM-A", "locationRef": "LOC-1", "quantity": "3", "unit": "pcs"}]},
-          "expect": {"ok": false, "error": {"code": "unsupported_contract_version", "retryable": false, "details": {"supported": ["0.2.0"]}}},
+          "expect": {"ok": false, "error": {"code": "unsupported_contract_version", "retryable": false, "details": {"supported": ["0.3.0"]}}},
           "contractVersion": "0.1.0"
         },
         {
           "op": "record_payment",
           "as": "payments",
           "input": {"idempotencyKey": "01JQK000351000000000000000", "providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0900", "partyRef": "CUST-1", "amount": "950.00", "currency": "SAR", "receivedAt": "2026-12-04T09:00:00Z"},
-          "expect": {"ok": false, "error": {"code": "unsupported_contract_version", "retryable": false, "details": {"supported": ["0.2.0"]}}},
+          "expect": {"ok": false, "error": {"code": "unsupported_contract_version", "retryable": false, "details": {"supported": ["0.3.0"]}}},
           "contractVersion": "0.1.0",
           "inputInvalid": true
         },
@@ -1905,7 +1905,7 @@
       ]
     },
     {
-      "id": "BO-C-050",
+      "id": "BO-C-051",
       "title": "A payment is recorded only with an approved posting proposal for this payment and these figures",
       "steps": [
         {
@@ -2031,7 +2031,7 @@
       ]
     },
     {
-      "id": "BO-C-051",
+      "id": "BO-C-052",
       "title": "An approval that lapses after not_applied refuses the re-run and keeps the key; a completed key still replays; a failed approval passes the re-run before expiry and an executing one passes the attempt in flight",
       "steps": [
         {
@@ -2127,7 +2127,7 @@
       ]
     },
     {
-      "id": "BO-C-052",
+      "id": "BO-C-053",
       "title": "At or below the tenant's payment threshold a payment approval passes only under AP-PAY-01: the owner or a finance approver who is not the recorded initiator, or the owner alone through break-glass with a written reason; a non-approver, an agent, the initiator approving without owner break-glass, break-glass by a non-owner or without a reason, or a record with no initiator is approval_required and stores nothing",
       "steps": [
         {
@@ -2217,7 +2217,7 @@
       ]
     },
     {
-      "id": "BO-C-053",
+      "id": "BO-C-054",
       "title": "Above the tenant's payment threshold a second, different eligible approver is needed (AP-PAY-01, partner 2026-12-08): at the threshold one approver passes; above it one approver, the same person twice, the initiator as second approver, a second approver without the role, or a payment in another currency than the threshold's is approval_required and stores nothing; two distinct eligible approvers, or the owner alone through break-glass with a written reason, pass",
       "state": {"approvals": [
         {"approvalId": "APR-PMT-0940", "subjectRef": {"providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0940"}, "digest": "sha256:fecb88264b60f559ea1f8006105bd702f96a9612fdf0c9d7e22341a38e3843d3", "status": "approved", "initiator": {"kind": "system", "id": "payments_reconciliation"}, "approver": {"kind": "user", "id": "usr_fixture_finance", "roleIds": ["finance_approver"]}},
@@ -2281,7 +2281,7 @@
       ]
     },
     {
-      "id": "BO-C-054",
+      "id": "BO-C-055",
       "title": "With the tenant's payment threshold unset every payment needs two distinct eligible approvers (fail closed): one approver is approval_required and stores nothing, two pass",
       "state": {"paymentApprovalThreshold": null, "approvals": [
         {"approvalId": "APR-PMT-0950", "subjectRef": {"providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0950"}, "digest": "sha256:d0c7adeb0c676596b15f1d0787335db4e05a925d53ce168e2d97b49681a9f7a8", "status": "approved", "initiator": {"kind": "system", "id": "payments_reconciliation"}, "approver": {"kind": "user", "id": "usr_fixture_finance", "roleIds": ["finance_approver"]}},
@@ -2303,7 +2303,7 @@
       ]
     },
     {
-      "id": "BO-C-055",
+      "id": "BO-C-056",
       "title": "A malformed payment threshold (an amount that is not an integer of minor units) counts as unset: one approver is approval_required, two pass",
       "state": {"paymentApprovalThreshold": {"amountMinor": "1000000", "currency": "SAR"}, "approvals": [
         {"approvalId": "APR-PMT-0955", "subjectRef": {"providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0955"}, "digest": "sha256:3c8347c07ffe9b8ed564057ed0ed89355adce8575fcd23d136b15aa103f589ca", "status": "approved", "initiator": {"kind": "system", "id": "payments_reconciliation"}, "approver": {"kind": "user", "id": "usr_fixture_finance", "roleIds": ["finance_approver"]}},
@@ -2325,7 +2325,7 @@
       ]
     },
     {
-      "id": "BO-C-056",
+      "id": "BO-C-057",
       "title": "Above the threshold each approver rule holds on both positions (security review M1): the initiator as first approver, a first approver without the role, and an agent or a system with the owner role as second approver are approval_required and store nothing; a user initiator who approves neither position passes",
       "state": {"approvals": [
         {"approvalId": "APR-PMT-0960", "subjectRef": {"providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0960"}, "digest": "sha256:b576df45a304d53fab7c97afa7c36a756bf628708d238e8153a0b72fee22d2c3", "status": "approved", "initiator": {"kind": "user", "id": "usr_fixture_owner"}, "approver": {"kind": "user", "id": "usr_fixture_owner", "roleIds": ["owner"]}, "secondApprover": {"kind": "user", "id": "usr_fixture_finance", "roleIds": ["finance_approver"]}},
@@ -2368,7 +2368,7 @@
       ]
     },
     {
-      "id": "BO-C-057",
+      "id": "BO-C-058",
       "title": "A KWD threshold is compared in three minor-unit digits (security review M2): 999.999 and 1000.000 KWD pass with one approver, 1000.001 KWD needs a second",
       "state": {"paymentApprovalThreshold": {"amountMinor": 1000000, "currency": "KWD"}, "approvals": [
         {"approvalId": "APR-PMT-0965", "subjectRef": {"providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0965"}, "digest": "sha256:859b45bfd9fc1999acedca36d08bb14de712b3945adf662e7eae3851d3ef95a7", "status": "approved", "initiator": {"kind": "system", "id": "payments_reconciliation"}, "approver": {"kind": "user", "id": "usr_fixture_finance", "roleIds": ["finance_approver"]}},
@@ -2404,7 +2404,7 @@
       ]
     },
     {
-      "id": "BO-C-058",
+      "id": "BO-C-059",
       "title": "A JPY threshold is compared in zero minor-unit digits (security review M2): 99999 and 100000 JPY pass with one approver, 100001 JPY needs a second",
       "state": {"paymentApprovalThreshold": {"amountMinor": 100000, "currency": "JPY"}, "approvals": [
         {"approvalId": "APR-PMT-0969", "subjectRef": {"providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0969"}, "digest": "sha256:1bcebcae8824096038c8b36420f031f5b1e55bef2806be14c52c2d3cb64c1bc5", "status": "approved", "initiator": {"kind": "system", "id": "payments_reconciliation"}, "approver": {"kind": "user", "id": "usr_fixture_finance", "roleIds": ["finance_approver"]}},
@@ -2440,7 +2440,7 @@
       ]
     },
     {
-      "id": "BO-C-059",
+      "id": "BO-C-060",
       "title": "The threshold comparison is exact, never through a float (security review M2): with a threshold of 4.34 SAR, 4.34 passes with one approver and 4.35 needs a second (int(4.35 * 100) is 434)",
       "state": {"paymentApprovalThreshold": {"amountMinor": 434, "currency": "SAR"}, "approvals": [
         {"approvalId": "APR-PMT-0973", "subjectRef": {"providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0973"}, "digest": "sha256:0f2da4fe617f2f1da3b03b05cf0e493e3fd0f752f5a891d9693e40921aa85464", "status": "approved", "initiator": {"kind": "system", "id": "payments_reconciliation"}, "approver": {"kind": "user", "id": "usr_fixture_finance", "roleIds": ["finance_approver"]}},
@@ -2462,7 +2462,7 @@
       ]
     },
     {
-      "id": "BO-C-060",
+      "id": "BO-C-061",
       "title": "The threshold comparison is exact for large amounts (security review M2): with a threshold of 90071992547409904 minor units SAR, one minor unit above it (900719925474099.05 SAR, the same double as the threshold) needs a second approver",
       "state": {"paymentApprovalThreshold": {"amountMinor": 90071992547409904, "currency": "SAR"}, "approvals": [
         {"approvalId": "APR-PMT-0975", "subjectRef": {"providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0975"}, "digest": "sha256:b87a8a1d5d7e0dd51080a4ccf713c9dc416f2117a8ec2658039dfb38cced1166", "status": "approved", "initiator": {"kind": "system", "id": "payments_reconciliation"}, "approver": {"kind": "user", "id": "usr_fixture_finance", "roleIds": ["finance_approver"]}},
@@ -2484,7 +2484,7 @@
       ]
     },
     {
-      "id": "BO-C-061",
+      "id": "BO-C-062",
       "title": "A malformed approval record fails closed (security review M3): roles held as an object or a nested list, or an approver id that is a number (1 against the initiator's \"1\"), are approval_required and store nothing",
       "state": {"approvals": [
         {"approvalId": "APR-PMT-0977", "subjectRef": {"providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0977"}, "digest": "sha256:162cf63bff088461844c524d028be17f4f96f2f9bc3bd32d9778ba38d0f08baf", "status": "approved", "initiator": {"kind": "system", "id": "payments_reconciliation"}, "approver": {"kind": "user", "id": "usr_fixture_owner", "roleIds": {"owner": 1}}},
@@ -2520,7 +2520,7 @@
       ]
     },
     {
-      "id": "BO-C-062",
+      "id": "BO-C-063",
       "title": "Break-glass with a second approver recorded is approval_required and stores nothing, below and above the threshold (security review L7)",
       "state": {"approvals": [
         {"approvalId": "APR-PMT-0981", "subjectRef": {"providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0981"}, "digest": "sha256:be0a027710ded43f205c3b025965784af9f99102cbc6c8ecda0de1029856c663", "status": "approved", "initiator": {"kind": "user", "id": "usr_fixture_finance"}, "approver": {"kind": "user", "id": "usr_fixture_owner", "roleIds": ["owner"]}, "secondApprover": {"kind": "user", "id": "usr_fixture_finance", "roleIds": ["finance_approver"]}, "breakGlass": {"reason": "Second approver on leave; supplier receipt must post today"}},
@@ -2542,7 +2542,7 @@
       ]
     },
     {
-      "id": "BO-C-063",
+      "id": "BO-C-064",
       "title": "Each tenant's payment threshold is its own (security review L5): 20000.00 SAR with one approver passes in t_demo_retail (threshold 50,000.00 SAR) and is approval_required in t_demo_trading (threshold 10,000.00 SAR)",
       "state": {"approvals": [
         {"approvalId": "APR-PMT-0984", "subjectRef": {"providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0984"}, "digest": "sha256:c3219a9fe60a6ab017bca39eca45be9e8554a9c226817840fc2713a41ce9f264", "status": "approved", "initiator": {"kind": "system", "id": "payments_reconciliation"}, "approver": {"kind": "user", "id": "usr_fixture_finance", "roleIds": ["finance_approver"]}}
@@ -2564,7 +2564,7 @@
       ]
     },
     {
-      "id": "BO-C-064",
+      "id": "BO-C-065",
       "title": "A malformed payment threshold (a negative amount) counts as unset (security review L8): one approver is approval_required, two pass",
       "state": {"paymentApprovalThreshold": {"amountMinor": -1, "currency": "SAR"}, "approvals": [
         {"approvalId": "APR-PMT-0985", "subjectRef": {"providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0985"}, "digest": "sha256:02c6966616104c086d17fe4edb45eba46fc730dbd1f16554b25f1c4a977ccece", "status": "approved", "initiator": {"kind": "system", "id": "payments_reconciliation"}, "approver": {"kind": "user", "id": "usr_fixture_finance", "roleIds": ["finance_approver"]}},
@@ -2586,7 +2586,7 @@
       ]
     },
     {
-      "id": "BO-C-065",
+      "id": "BO-C-066",
       "title": "A malformed payment threshold (a boolean amount) counts as unset (security review L8): one approver is approval_required, two pass",
       "state": {"paymentApprovalThreshold": {"amountMinor": true, "currency": "SAR"}, "approvals": [
         {"approvalId": "APR-PMT-0987", "subjectRef": {"providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0987"}, "digest": "sha256:be2588720c8c882049a4b16a13fcadca40a8de91fceb8beb71d3d53482f1df73", "status": "approved", "initiator": {"kind": "system", "id": "payments_reconciliation"}, "approver": {"kind": "user", "id": "usr_fixture_finance", "roleIds": ["finance_approver"]}},
@@ -2608,7 +2608,7 @@
       ]
     },
     {
-      "id": "BO-C-066",
+      "id": "BO-C-067",
       "title": "A malformed payment threshold (an extra member) counts as unset (security review L8): one approver is approval_required, two pass",
       "state": {"paymentApprovalThreshold": {"amountMinor": 1000000, "currency": "SAR", "scope": "all"}, "approvals": [
         {"approvalId": "APR-PMT-0989", "subjectRef": {"providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0989"}, "digest": "sha256:062274fe1c719986ffdd3dd1e337aff767d098d687228d48d6009ecea9d2e932", "status": "approved", "initiator": {"kind": "system", "id": "payments_reconciliation"}, "approver": {"kind": "user", "id": "usr_fixture_finance", "roleIds": ["finance_approver"]}},
@@ -2630,7 +2630,7 @@
       ]
     },
     {
-      "id": "BO-C-067",
+      "id": "BO-C-068",
       "title": "A malformed payment threshold (an unknown currency) counts as unset (security review L8): one approver is approval_required, two pass",
       "state": {"paymentApprovalThreshold": {"amountMinor": 1000000, "currency": "BHD"}, "approvals": [
         {"approvalId": "APR-PMT-0991", "subjectRef": {"providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0991"}, "digest": "sha256:7544edae7812dc46f453b944b0b10ec673dd50e021751f2e8ad059cb7cffbeca", "status": "approved", "initiator": {"kind": "system", "id": "payments_reconciliation"}, "approver": {"kind": "user", "id": "usr_fixture_finance", "roleIds": ["finance_approver"]}},
@@ -2652,7 +2652,7 @@
       ]
     },
     {
-      "id": "BO-C-068",
+      "id": "BO-C-069",
       "title": "An imported bank line is data only until a person matches it (partner decision on #601, finding 7): the import's only effect is the line record, an agent can neither import nor record the payment, and a payment approved by an agent is approval_required, so the line never becomes a ledger entry without a person",
       "steps": [
         {

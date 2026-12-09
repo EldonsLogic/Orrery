@@ -16,7 +16,8 @@ from .result import Issue, canonical
 
 _CAMEL = re.compile(r"([a-z0-9])([A-Z])")
 _SPLIT = re.compile(r"[^a-z0-9]+")
-_SOURCE = re.compile(r"^[a-z0-9][a-z0-9_.:/-]{0,127}$")
+_SOURCE = re.compile(r"[a-z0-9][a-z0-9_.:/-]{0,127}")  # use with fullmatch: `$` with match lets a trailing newline in
+_ENTITY_ID = re.compile(r"[a-z][a-z0-9_]{1,63}")  # the generator's entity id rule (generate._ID); fullmatch only
 _RANK = {r: i for i, r in enumerate(P.RISK_ORDER)}
 
 
@@ -217,9 +218,10 @@ class Policy:
         if not reg:
             return
         src = reg.get("source")
-        if not isinstance(src, str) or not _SOURCE.match(src):
+        if not isinstance(src, str) or not _SOURCE.fullmatch(src):
             self._err("TAPI-REGISTRY-001", "/registry/source", "registry must name its L0 configuration source")
-        classes, effects = reg.get("entity_classes") or {}, reg.get("entity_effects") or {}
+        # Only a missing section reads as empty; any other non-mapping ([], 0, null, "") refuses the set (fail closed).
+        classes, effects = reg.get("entity_classes", {}), reg.get("entity_effects", {})
         if not isinstance(classes, dict) or not isinstance(effects, dict):
             self._err("TAPI-REGISTRY-001", "/registry", "entity_classes and entity_effects must be mappings")
             return
@@ -252,10 +254,11 @@ class Policy:
             return
         for k, v in sorted(ev.items(), key=lambda kv: str(kv[0])):
             ptr = f"/registry/draft_discard_evidence/{k}"
-            if (not isinstance(k, str) or not k or not isinstance(v, dict) or set(v) != P.DRAFT_DISCARD_EVIDENCE_KEYS
-                    or v.get("posts_nothing") is not True or not isinstance(v.get("basis"), str)
-                    or not _SOURCE.match(v["basis"])):
-                self._err("TAPI-REGISTRY-001", ptr, "evidence needs exactly posts_nothing true and a reviewed basis reference")
+            if (not isinstance(k, str) or not _ENTITY_ID.fullmatch(k) or not isinstance(v, dict)
+                    or set(v) != P.DRAFT_DISCARD_EVIDENCE_KEYS or v.get("posts_nothing") is not True
+                    or not isinstance(v.get("basis"), str) or not _SOURCE.fullmatch(v["basis"])):
+                self._err("TAPI-REGISTRY-001", ptr, "evidence needs an entity id, exactly posts_nothing true and a "
+                          "reviewed basis reference")
                 continue
             self.discard_evidence_ids.add(k)
 

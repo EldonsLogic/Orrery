@@ -32,3 +32,7 @@ Unknown.
 - The stale Q-107 interim note in docs/open-questions.md (not an acceptance point of OPR-028).
 - PR #468 (PLT-036) also bumps the Tool API, to 0.4.0; whichever merges second carries both.
 - QA-021 re-point slice: pass the evidence flag when it calls `classify.transition_risk` (defaults to false, fail closed).
+
+## Round 3: line-by-line review of #634 at f600ba5f
+- Item 1 (blocking): `basis` and registry `source` now use `fullmatch` (a trailing newline let `review:x\n` lower to R1). Item 2: same for `source`. Item 3: an `entity_classes` or `entity_effects` section that is present but not a mapping refuses the set. Item 7: an evidence id must be a snake_case entity id. Tests added first (15 red), then services/operate, contracts and evals: 3404 passed.
+- Items 4 and 5 recorded in ADR-0111 as open before acceptance; item 8: stale "Today `cancel_draft` is R1" wording fixed in the OPR-028 row and Q-107.

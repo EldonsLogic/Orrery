@@ -133,6 +133,10 @@ def test_plain_entity_without_ledger_effect_keeps_r1_end_to_end(bp):
     {"sales_invoice": {"posts_nothing": True, "basis": "Review X!"}},             # not a reference
     {"sales_invoice": {"posts_nothing": True, "basis": "review:x", "extra": 1}},  # unknown key
     {"": {"posts_nothing": True, "basis": "review:x"}},
+    {"sales_invoice": {"posts_nothing": True, "basis": "review:x\n"}},            # #634 item 1: trailing newline
+    {"Sales_Invoice": {"posts_nothing": True, "basis": "review:x"}},              # #634 item 7: not an entity id
+    {" sales_invoice": {"posts_nothing": True, "basis": "review:x"}},
+    {"sales_invoice\n": {"posts_nothing": True, "basis": "review:x"}},
 ])
 def test_malformed_evidence_refuses_the_set(bp, evidence):
     res = generate_tool_api(bp, reg_with(evidence))
@@ -141,6 +145,21 @@ def test_malformed_evidence_refuses_the_set(bp, evidence):
 
 def test_evidence_needs_a_registry_source(bp):
     res = generate_tool_api(bp, {"draft_discard_evidence": {"sales_invoice": dict(EVIDENCE)}})
+    assert "TAPI-REGISTRY-001" in codes(res) and res.tools == []
+
+
+@pytest.mark.parametrize("source", ["l0:x\n", "\nl0:x", "l0:x ", "l0:x\r\n"])
+def test_source_with_newline_or_space_refuses_and_evidence_is_not_honoured(bp, source):
+    """#634 item 2: the registry can now lower, so its source must match exactly, not up to a trailing newline."""
+    res = generate_tool_api(bp, {"source": source, "draft_discard_evidence": {"sales_invoice": dict(EVIDENCE)}})
+    assert "TAPI-REGISTRY-001" in codes(res) and res.tools == []
+
+
+@pytest.mark.parametrize("section", ["entity_classes", "entity_effects"])
+@pytest.mark.parametrize("bad", [[], 0, None, "", False])
+def test_malformed_section_refuses_and_evidence_is_not_honoured(bp, section, bad):
+    """#634 item 3: only a missing section reads as empty; anything else that is not a mapping refuses the set."""
+    res = generate_tool_api(bp, reg_with({"sales_invoice": dict(EVIDENCE)}, **{section: bad}))
     assert "TAPI-REGISTRY-001" in codes(res) and res.tools == []
 
 

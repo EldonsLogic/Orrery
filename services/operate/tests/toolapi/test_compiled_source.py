@@ -96,6 +96,14 @@ def test_checker_refuses_tampered_or_unverifiable_component(bp):
     assert "TAPI-SOURCE-001" in codes(check_tool_api(plain))
 
 
+def test_real_compiled_artifact_example_resolves():
+    from toolapi.provenance import resolved_components
+    art = json.loads((OPERATE.parents[1] / "contracts/examples/compiled-artifact-add-field.json").read_text("utf-8"))
+    resolved, issues = resolved_components(art, art["blueprint"]["id"], art["blueprint"]["target"]["revision"])
+    assert issues == [] and resolved == {c["id"]: c["version"] for c in art["components"]}
+    assert resolved_components(art, art["blueprint"]["id"], art["blueprint"]["base"]["revision"])[1]  # base, not target
+
+
 def test_cli_compiled_option(bp, tmp_path):
     env = {"PYTHONPATH": str(OPERATE), "PATH": ""}
     art = tmp_path / "artifact.json"

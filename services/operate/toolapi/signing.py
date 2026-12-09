@@ -82,10 +82,12 @@ def sign_set(defs: dict, signer: Signer, key_id: str, tenant_id: str, registry=N
     return {"header": header, "signature": _b64(signer.sign(key_id, _signed_bytes(header))), "set": defs}
 
 
-def load_signed_set(record, verifier: Verifier, *, tenant_id: str, trusted_keys: frozenset, registry=None,
-                    manifests=None, compiled=None) -> tuple[dict | None, list[Issue]]:
-    """-> (definition set, []) or (None, issues). `trusted_keys` are the key ids this deployment accepts, from
-    reviewed configuration, never from the record or a caller; empty trusts nothing."""
+def load_signed_set(record, verifier: Verifier, *, tenant_id: str, blueprint_revision: int, trusted_keys: frozenset,
+                    registry=None, manifests=None, compiled=None) -> tuple[dict | None, list[Issue]]:
+    """-> (definition set, []) or (None, issues). `blueprint_revision` is the tenant's live revision from the
+    caller's own records, so an older, validly signed record put back in the store is refused. `trusted_keys` are
+    the key ids this deployment accepts, from reviewed configuration, never from the record or a caller; empty
+    trusts nothing."""
     def refuse(code, ptr, fact):
         return None, [Issue(code, ptr, fact)]
 
@@ -109,6 +111,8 @@ def load_signed_set(record, verifier: Verifier, *, tenant_id: str, trusted_keys:
     if not ok:
         return refuse("TAPI-SIG-004", "/signature", "signature does not verify, or the key service could not check it")
     defs = record["set"]
+    if type(blueprint_revision) is not int or header["blueprintRevision"] != blueprint_revision:
+        return refuse("TAPI-SIG-006", "/header/blueprintRevision", "the record is not for the tenant's live revision")
     if header["setDigest"] != set_digest(defs) or header["blueprintRevision"] != defs.get("blueprintRevision"):
         return refuse("TAPI-SIG-005", "/set", "the stored set is not the one that was signed")
     issues = check_tool_api(defs, registry, manifests, compiled)

@@ -18,7 +18,8 @@ Next code slice of OPR-021 (Tier 3), stacked on #634 (OPR-028): Q-140 (signed st
 - docs/decisions/ADR-0116-signed-stored-tool-sets.md (Proposed), docs/decisions/INDEX.md
 
 ## Decisions
-- ADR-0116 (Proposed): stored tool set as a detached signed record over a domain string and a header binding tenant, key id, revision and a digest of the whole set; trusted key ids from reviewed configuration.
+- ADR-0116 (Proposed): stored tool set as a detached signed record over a domain string and a header binding tenant, key id, revision and a digest of the whole set; trusted key ids from reviewed configuration; the loader also takes the tenant's live revision so an older signed record put back is refused (TAPI-SIG-006, advisor finding before push).
+- Known limit: the checker's source check proves agreement with the compiled artifact it is given, not that it is the one the set was built from (the set records no artifact digest).
 - Q-104 (split R4 transitions into own tools) not built here: it changes the tool shape that `contracts/tool-api.md` section 3 fixes (one `<entity>.transition` tool) and its consumers in `evals/`, `services/operate/runtime/` and `services/blueprint/`, all outside this slice's paths. The current max-risk rule stays (fail closed, as Q-104 allows).
 
 ## Tokens or cost

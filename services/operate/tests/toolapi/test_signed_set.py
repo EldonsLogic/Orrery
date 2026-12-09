@@ -43,7 +43,7 @@ def signed(bp, ks):
 
 
 def load(record, ks, **kw):
-    args = {"tenant_id": TENANT, "trusted_keys": frozenset({KID})}
+    args = {"tenant_id": TENANT, "blueprint_revision": 1, "trusted_keys": frozenset({KID})}
     args.update(kw)
     return load_signed_set(record, ks, **args)
 
@@ -96,8 +96,19 @@ def test_header_changes_break_the_signature(ks, signed):
     for key, value in (("tenantId", "tenant-b"), ("blueprintRevision", 99), ("setDigest", "sha256:" + "1" * 64)):
         rec = copy.deepcopy(signed)
         rec["header"][key] = value
-        defs, issues = load(rec, ks, tenant_id=rec["header"]["tenantId"])
+        defs, issues = load(rec, ks, tenant_id=rec["header"]["tenantId"],
+                            blueprint_revision=rec["header"]["blueprintRevision"])
         assert defs is None and "TAPI-SIG-004" in codes(issues), key
+
+
+def test_stale_record_for_an_older_revision_refused(bp, ks, signed):
+    bp["meta"]["revision"] = 2
+    newer = sign_set(generate_tool_api(bp).definition_set(), ks, KID, TENANT)
+    assert load(newer, ks, blueprint_revision=2)[1] == []
+    defs, issues = load(signed, ks, blueprint_revision=2)  # the revision-1 record put back in the store
+    assert defs is None and "TAPI-SIG-006" in codes(issues)
+    defs, issues = load(signed, ks, blueprint_revision=None)
+    assert defs is None and "TAPI-SIG-006" in codes(issues)
 
 
 def test_other_tenants_set_refused(ks, signed):

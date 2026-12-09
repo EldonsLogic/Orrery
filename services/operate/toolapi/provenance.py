@@ -11,7 +11,7 @@ import re
 
 from .result import Issue
 
-# patterns as in contracts/compiled-artifact.schema.json (component id) and its semver definition
+# contracts/compiled-artifact.schema.json: the component id pattern, and `$defs.semver` with ASCII digits only
 _COMP_ID = re.compile(r"^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*){1,3}$")
 _SEMVER = re.compile(r"^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$")
 _RESOLVED = re.compile(_COMP_ID.pattern[:-1] + "@" + _SEMVER.pattern[1:])
@@ -53,8 +53,9 @@ def source_component(component_id, resolved: dict | None) -> tuple[str | None, b
 
 
 def check_sources(tools: list, compiled, revision, add) -> None:
-    """Checker side: every `source.component` is null or a resolved `id@version`; a non-null one needs the same
-    compiled artifact the set was generated with, and must match it."""
+    """Checker side: every `source.component` is null or a resolved `id@version`; a non-null one needs a compiled
+    artifact for the set's revision that resolves that id to that version. The set records no artifact digest, so
+    this proves agreement with the artifact given, not that it is the one the set was built from."""
     resolved, issues = resolved_components(compiled, None, revision)
     if issues:
         add("TAPI-SOURCE-002", "/compiled", issues[0].fact)

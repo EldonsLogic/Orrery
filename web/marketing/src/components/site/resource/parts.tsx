@@ -20,7 +20,7 @@ export function ResHero({ locale, page, eyebrow, h1, answer, reviewed }: {
         <Breadcrumbs locale={locale} page={page} />
         <Reveal className="s-hero-body s-res-hero">
           <span className="s-eyebrow s-eyebrow-row"><Icon name={page.icon} />{eyebrow ?? getT(locale, 'pages')(`${page.id}.title`)}</span>
-          <h1 className="s-h1">{h1}</h1>
+          <h1 className="s-h1"><Rich text={h1} /></h1>
           <p className="s-lede s-res-answer"><Rich text={answer} /></p>
           {reviewed && <p className="s-reviewed">{r('reviewed')} <bdi dir="ltr">{reviewed}</bdi></p>}
         </Reveal>

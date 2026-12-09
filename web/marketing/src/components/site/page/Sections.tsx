@@ -13,8 +13,8 @@ import { StatusMark, type MarkState } from './StatusMark';
 export function SectionHead({ id, title, lede }: { id?: string; title: string; lede?: string }) {
   return (
     <div className="s-sec-head">
-      <h2 className="s-h2" id={id}>{title}</h2>
-      {lede && <p className="s-lede">{lede}</p>}
+      <h2 className="s-h2" id={id}><Rich text={title} /></h2>
+      {lede && <p className="s-lede"><Rich text={lede} /></p>}
     </div>
   );
 }

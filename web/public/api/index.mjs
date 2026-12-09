@@ -9,7 +9,9 @@ function keysFromEnv(env) {
   try { return JSON.parse(env.PUBLIC_LINK_KEYS ?? ''); } catch { return null; }
 }
 
-// Shared rate-limit store (WEB-055) when PUBLIC_RATE_LIMIT_STORE_* are set; otherwise per-instance memory (go-live needs this or a WAF rule).
-const handler = createHandler({ keys: keysFromEnv(process.env), store: storeFromEnv(process.env) ?? undefined, port: null, production: process.env.VERCEL_ENV === 'production', payHosts: (process.env.PUBLIC_PAY_HOSTS ?? '').split(',').map((h) => h.trim()).filter(Boolean) });
+// Shared rate-limit store (WEB-055) when PUBLIC_RATE_LIMIT_STORE_* are set; otherwise per-instance memory. Go-live needs a WAF rule,
+// with or without the store (docs/runbooks/public-rate-limit.md).
+const keys = keysFromEnv(process.env);
+const handler = createHandler({ keys, store: storeFromEnv(process.env, console, keys) ?? undefined, port: null, production: process.env.VERCEL_ENV === 'production', payHosts: (process.env.PUBLIC_PAY_HOSTS ?? '').split(',').map((h) => h.trim()).filter(Boolean) });
 
 export default { fetch: (request) => handler(request) };

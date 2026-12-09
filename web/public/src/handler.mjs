@@ -84,11 +84,11 @@ export function createHandler(rawDeps) {
   const now = deps.now ?? (() => Date.now());
   const timeoutMs = deps.storeTimeoutMs ?? 300;
   const lastAlarm = new Map();
-  const alarm = (event) => { // throttled so a flood cannot flood the logs; the host alert rule counts these events
+  const alarm = (event) => { // throttled so a flood cannot flood the logs; the host alert rule fires on a single event
     const t = now();
     if (t - (lastAlarm.get(event) ?? -Infinity) < 60_000) return;
     lastAlarm.set(event, t);
-    logger.error(event);
+    try { logger.error(event); } catch { /* logging never changes a response */ }
   };
   const bounded = (fn) => {
     let timer;

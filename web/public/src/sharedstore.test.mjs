@@ -68,6 +68,7 @@ test('rest store refuses bad config and throws on every bad reply (so the handle
   assert.throws(() => mk({ url: 'https://u:p@rl.example.test' }));
   assert.throws(() => mk({ token: '' }));
   assert.throws(() => mk({ keySecret: 'short' }));
+  assert.throws(() => mk({ keySecret: 'k'.repeat(42) }));
   const replies = [
     async () => new Response('no', { status: 500 }),
     async () => okJson({ result: 1 }),
@@ -104,6 +105,57 @@ test('storeFromEnv: unset keeps memory (null), complete gives a rest store, part
   }
   assert.equal(logs.length, 3);
   for (const l of logs) { assert.match(l, /^public_pages_rate_limit_store_misconfigured/); assert.doesNotMatch(l, /rl\.example|short|k{20}/); }
+});
+
+test('the key secret must differ from the store token, or the store operator could reverse the hashes', () => {
+  assert.throws(() => mk({ token: SECRET }), (e) => !e.message.includes(SECRET));
+});
+
+test('storeFromEnv refuses a key secret that is also a link signing secret (any purpose, any kid)', async () => {
+  const set = (s) => ({ active: 'k1', secrets: { k1: s } });
+  const linkKeys = { pay: set('p'.repeat(43)), accept: set('a'.repeat(43)), unsubscribe: { active: 'k2', secrets: { k1: 'u'.repeat(43), k2: 'v'.repeat(43) } } };
+  const env = { PUBLIC_RATE_LIMIT_STORE_URL: 'https://rl.example.test', PUBLIC_RATE_LIMIT_STORE_TOKEN: 't' };
+  for (const reused of ['p', 'a', 'u', 'v'].map((c) => c.repeat(43))) {
+    const logs = [];
+    const s = storeFromEnv({ ...env, PUBLIC_RATE_LIMIT_KEY_SECRET: reused }, { error: (m) => logs.push(m) }, linkKeys);
+    await assert.rejects(() => s.hit('k', 1, 60), /misconfigured/);
+    assert.deepEqual(logs, ['public_pages_rate_limit_store_misconfigured']);
+  }
+  // distinct secret, or missing or malformed link keys (the handler answers 503 for those itself): a normal store
+  for (const keysValue of [linkKeys, null, undefined, 'x', {}, { pay: null }, { pay: { secrets: null } }]) {
+    const logs = [];
+    storeFromEnv({ ...env, PUBLIC_RATE_LIMIT_KEY_SECRET: SECRET }, { error: (m) => logs.push(m) }, keysValue);
+    assert.deepEqual(logs, []);
+  }
+});
+
+test('storeFromEnv trims stray whitespace; whitespace-only values still fail closed, never fall back to memory', async (t) => {
+  const seen = [];
+  const r = fakeRedis();
+  t.mock.method(globalThis, 'fetch', (url, init) => { seen.push({ url, init }); return r.fetch(url, init); });
+  const logger = { error: () => {} };
+  const s = storeFromEnv({ PUBLIC_RATE_LIMIT_STORE_URL: ' https://rl.example.test\n', PUBLIC_RATE_LIMIT_STORE_TOKEN: 'dummy-test-token\n', PUBLIC_RATE_LIMIT_KEY_SECRET: `${SECRET}\n` }, logger);
+  assert.equal(await s.hit('k', 1, 60), 1);
+  assert.equal(seen[0].url, 'https://rl.example.test/pipeline');
+  assert.equal(seen[0].init.headers.authorization, 'Bearer dummy-test-token');
+  const blank = storeFromEnv({ PUBLIC_RATE_LIMIT_STORE_URL: ' ', PUBLIC_RATE_LIMIT_STORE_TOKEN: '\n', PUBLIC_RATE_LIMIT_KEY_SECRET: ' ' }, logger);
+  await assert.rejects(() => blank.hit('k', 1, 60), /misconfigured/);
+  // padding does not get a secret past the length or reuse checks
+  const padded = storeFromEnv({ PUBLIC_RATE_LIMIT_STORE_URL: 'https://rl.example.test', PUBLIC_RATE_LIMIT_STORE_TOKEN: SECRET, PUBLIC_RATE_LIMIT_KEY_SECRET: `${SECRET}\n` }, logger);
+  await assert.rejects(() => padded.hit('k', 1, 60), /misconfigured/);
+});
+
+test('a logger that throws or has no error method never changes a response or stops the cold start', async () => {
+  const loggers = [{ error: () => { throw new Error('logger down'); } }, { warn: () => {} }];
+  for (const logger of loggers) {
+    const down = createHandler({ keys, port, store: downStores.throws, now, logger });
+    assert.equal((await req(down, `/unsubscribe/${tok('unsubscribe')}`, 'POST')).status, 200);
+    assert.equal((await req(down, `/pay/${tok('pay')}`)).status, 503);
+    const noAddress = createHandler({ keys, port, store: memoryStore(), now, production: true, logger });
+    assert.equal((await req(noAddress, `/unsubscribe/${tok('unsubscribe')}`, 'POST')).status, 200);
+    assert.equal((await req(noAddress, '/store/demo-shop')).status, 200);
+    assert.equal(typeof storeFromEnv({ PUBLIC_RATE_LIMIT_STORE_TOKEN: 't' }, logger).hit, 'function');
+  }
 });
 
 // Handler failure modes with the store down (thrown, hanging or garbage): pay, accept, storefront 503; unsubscribe never blocked.

@@ -20,10 +20,20 @@ Worked in #643 on the four open #616 review findings (they belong to BPL-066), B
 - 0.14.0, not 0.13.0: open PR #468 claims 0.13.0. A 0.x minor may break (contracts README rule 1); ADR-0079 note says so.
 - Medium 1 fixed schema-wide (every anchored pattern), not only the five fields the review named, so a later tightening does not need another version.
 - Rendering duties named for BPL-059, BPL-060 and DSC-026 as proposed (their row texts do not carry them; `docs/PLAN.md` was outside this task's paths), needs founder confirmation.
-- Low 4 not enforced in code: the fix is in `services/blueprint/validator/rules_modules.py`, outside this task's allowed paths. Stated in the contract as a BPL-060 duty, UNVERIFIED.
+- (First round; fixed in code in the line-by-line round below.) Low 4 not enforced in code: the fix is in `services/blueprint/validator/rules_modules.py`, outside this task's allowed paths. Stated in the contract as a BPL-060 duty, UNVERIFIED.
 
 ## Tokens or cost
 Not measured.
 
 ## Next step
-Partner RULES 42 security review and Eldon's line-by-line (Tier 3). Low 4 code check in `_filter_visibility` when a founder allows the services path (BPL-060 or this row).
+Partner RULES 42 security review (Tier 3) still due; Eldon's line-by-line answered in the round below.
+
+## Line-by-line round (Eldon, #643 comment 7566622439, at 371f181c)
+- Item 1 / #616 Low 4: fixed in code. `_filter_visibility` (BP-MOD-006) row-checks a bare relation id against its target (child_table to a child entity exempt; missing target refused). Contract sentence now a rule; schema x-validator-rules updated.
+- Item 2 / #616 Low 5 remainder: relation and link field sharing an id with different targets need a row on both. Low 9 remainder: `services/blueprint/README.md` BP-MOD-006 now states the visibility rule.
+- Item 3: rendering owners named per row (BPL-059 the partner's, agreement asked in the security review; BPL-060, DSC-026 Eldon's).
+- Item 4: `[0-9]` in `timeOfDay` and `semver`; structural test refuses `\d`, `\w`, `\s` outside a negated class.
+- Item 5: `httpsLink` needs an ASCII host, no user-info, visible ASCII only (braces kept for the placeholder list).
+- Item 6: `headerText` also refuses U+00AD, U+200B, U+2060 to U+2064, U+206A to U+206F, U+FEFF and needs one visible character.
+- Items 7, 8: left as the review says. Tests first (contract 57 and validator 4 failing before). contracts + blueprint + discovery + compliance: 5971 passed.
+- Cross-path note: services/blueprint/validator, tests and README edited with the coordinator's go for this PR (Eldon's lane).

@@ -65,6 +65,8 @@
     {"name": "email-from-domain-trailing-lf", "set": {"/modules/marketing/channels/email/sender/fromDomain": "news.example.com\n"}, "expect": "modules/marketing/channels/email/sender/fromDomain"},
     {"name": "email-from-name-locale-key-trailing-lf", "set": {"/modules/marketing/channels/email/sender/fromName/fr\n": "Example"}, "expect": "modules/marketing/channels/email/sender/fromName"},
     {"name": "email-window-time-trailing-lf", "set": {"/modules/marketing/channels/email/sendWindows/0/from": "10:00\n"}, "expect": "modules/marketing/channels/email/sendWindows/0/from"},
+    {"name": "email-window-time-arabic-indic-digit", "set": {"/modules/marketing/channels/email/sendWindows/0/from": "1\u0660:00"}, "expect": "modules/marketing/channels/email/sendWindows/0/from"},
+    {"name": "template-href-user-info", "set": {"/modules/marketing/emailTemplates/0/variants/0/blocks/4/href": "https://example.com@evil.example/offer"}, "expect": "modules/marketing/emailTemplates/0/variants/0/blocks/4"},
     {"name": "template-href-trailing-lf", "set": {"/modules/marketing/emailTemplates/0/variants/0/blocks/4/href": "https://example.com/offer\n"}, "expect": "modules/marketing/emailTemplates/0/variants/0/blocks/4"},
     {"name": "template-href-double-quote", "set": {"/modules/marketing/emailTemplates/0/variants/0/blocks/4/href": "https://example.com/\"onmouseover=x"}, "expect": "modules/marketing/emailTemplates/0/variants/0/blocks/4"},
     {"name": "template-href-angle-bracket", "set": {"/modules/marketing/emailTemplates/0/variants/0/blocks/4/href": "https://example.com/<script>"}, "expect": "modules/marketing/emailTemplates/0/variants/0/blocks/4"},

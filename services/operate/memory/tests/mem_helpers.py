@@ -7,7 +7,7 @@ OPERATE = Path(__file__).resolve().parents[2]
 for p in (OPERATE, OPERATE.parent, OPERATE.parents[1] / "services/blueprint/events"):
     sys.path.insert(0, str(p))
 
-from memory import InMemoryStore, MemoryService, Scope  # noqa: E402
+from memory import InMemoryStore, MemoryConfig, MemoryService, Scope  # noqa: E402
 from runtime import SequentialIds, TickClock  # noqa: E402
 
 
@@ -24,7 +24,7 @@ class Sink:
 @pytest.fixture
 def env():
     clock, sink, store = TickClock(1000.0, 0.0), Sink(), InMemoryStore()
-    svc = MemoryService(store, clock, SequentialIds(), sink, salt=b"s")
+    svc = MemoryService(store, clock, SequentialIds(), sink, MemoryConfig(purge_cap_floor=10), salt=b"s", store_clock=clock)  # test-only floor; the shipped default is 0
     return svc, clock, sink, store
 
 

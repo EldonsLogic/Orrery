@@ -21,7 +21,9 @@ section 3). Nothing is kept to reverse it. `mask_value` masks every string leaf 
 Amount rule (a deliberate trade, round 3 L1): when a `,ddd` group follows a masked run, the run's last 1 to 3 digits
 after a space are given back so the amount keeps its figures (`2345678901 12,500.00`). The cut is made only when 10
 digits (12 for an international phone) stay masked, so at most 3 digits of the number's own tail can show, as part of
-the amount: `784 1990 1234567 1,234` gives `[pd:number] 1,234`."""
+the amount: `784 1990 1234567 1,234` gives `[pd:number] 1,234`. Residual: when no cut is allowed, a `,ddd` tail
+of the amount can stay after the mask (`050 123 4567,890` gives `[pd:number],890`); the identifier is masked in
+full, but a model may read 890 as a figure."""
 from __future__ import annotations
 
 import re

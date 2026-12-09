@@ -94,7 +94,17 @@ def _keys_only(value, depth: int):
     every key whose name is a salary, identity, bank or access field (HR-only words included) is dropped at any depth,
     and so is that name in a `columns` list. A `rows` list must hold objects only: in array rows a value keeps its
     position after its column name is removed, so such a result is withheld whole, and so is any list of lists at any
-    key or depth. A key that is itself an identifier (`mask(k) != k`) is dropped: keys are not masked later."""
+    key or depth. A flat list is positional too: once any `columns` entry is dropped, a result that also holds a list
+    with a non-object item (outside `columns`) is withheld whole. A key that is itself an identifier (`mask(k) != k`)
+    is dropped: keys are not masked later."""
+    seen = {"dropped_column": False, "flat_list": False}
+    out = _walk_keys(value, depth, seen, False)
+    if seen["dropped_column"] and seen["flat_list"]:
+        raise ValueError("positional list beside a dropped column")
+    return out
+
+
+def _walk_keys(value, depth: int, seen: dict, in_columns: bool):
     if depth > MAX_DEPTH:
         raise ValueError("too deep")
     if isinstance(value, dict):
@@ -105,16 +115,21 @@ def _keys_only(value, depth: int):
             if k == "rows" and isinstance(v, list) and not all(isinstance(r, dict) for r in v):
                 raise ValueError("rows that are not objects")
             if k == "columns" and isinstance(v, list):
-                v = [c for c in v if not (isinstance(c, str) and field_class(c) in P.EXCLUDED_BY_DEFAULT)
-                     and not (isinstance(c, dict) and any(field_class(c.get(n)) in P.EXCLUDED_BY_DEFAULT
-                                                          for n in ("id", "name", "fieldname", "label")
-                                                          if isinstance(c.get(n), str)))]
-            out[k] = _keys_only(v, depth + 1)
+                kept = [c for c in v if not (isinstance(c, str) and field_class(c) in P.EXCLUDED_BY_DEFAULT)
+                        and not (isinstance(c, dict) and any(field_class(c.get(n)) in P.EXCLUDED_BY_DEFAULT
+                                                             for n in ("id", "name", "fieldname", "label")
+                                                             if isinstance(c.get(n), str)))]
+                seen["dropped_column"] = seen["dropped_column"] or len(kept) != len(v)
+                out[k] = _walk_keys(kept, depth + 1, seen, True)
+                continue
+            out[k] = _walk_keys(v, depth + 1, seen, False)
         return out
     if isinstance(value, list):
         if any(isinstance(v, list) for v in value):
             raise ValueError("array rows")
-        return [_keys_only(v, depth + 1) for v in value]
+        if not in_columns and any(not isinstance(v, dict) for v in value):
+            seen["flat_list"] = True
+        return [_walk_keys(v, depth + 1, seen, False) for v in value]
     if value is None or isinstance(value, (str, int, float, bool)):
         return value
     raise ValueError("not JSON")

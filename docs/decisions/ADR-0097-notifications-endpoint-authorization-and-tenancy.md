@@ -15,7 +15,7 @@ OPR-027 adds `POST /v1/agent/updates`, a read-only stream of notifications for b
 5. The feed sequence is an integer from 1 to 10^30 - 1; anything else is dropped as `bad_sequence`, so the signer never emits a cursor the parser refuses.
 6. The request body is capped at 4 KiB while it is read, with or without a content-length.
 7. Text is data: allow-listed params only, control, bidi, surrogate, private-use and unassigned characters removed, closed sets for kinds and reference types, engine words dropped at the wire gate. Clients render params as text, never as HTML.
-8. Nothing here changes state or approves anything. Streams are served async (an open stream holds a slot, not a thread) and a slot is released once on disconnect. `Dependencies.updates` stays unset in every deployed environment until the real feed, resolver and authorizer exist and both alert hooks are wired: `UpdatesConfig.on_alert` (`tenant_mismatch`, `authorize_failed`) and the `on_alert` of `OutboxNotificationFeed` (`resolve_failed`).
+8. Nothing here changes state or approves anything. Streams are served async (an open stream holds a slot, not a thread) and a slot is released once on disconnect. `Dependencies.updates` stays unset in every deployed environment until the real feed, resolver and authorizer exist and both alert hooks are wired: `UpdatesConfig.on_alert` (`tenant_mismatch`, `authorize_failed`) and the `on_alert` of `OutboxNotificationFeed` (`resolve_failed`). Switching it on also needs all of these, none built yet (review of PR #633): a bounded retry of items the authorizer or resolver could not decide, because item 4 loses them for a resuming client, an approval notice included; alert hooks that do not block and are rate-limited, since they run inline on the shared step threads, once per item and frame; and timeouts on every verifier, feed, resolver and authorizer call, since all tenants share those threads and a hung call never frees its slot, checked by the owed load measurement.
 
 ## Alternatives rejected
 - Role-only authorization: two users with one role but different record scopes would see each other's items.
@@ -23,7 +23,7 @@ OPR-027 adds `POST /v1/agent/updates`, a read-only stream of notifications for b
 - Signing the raw internal feed position into heartbeats: leaks the activity of other tenants and of denied audiences. The sealed cursor of item 4 removes that leak, which is why the heartbeat now carries the scanned position.
 
 ## Consequences
-The real feed and authorizer (OPR-027) must implement points 3 to 5 with conformance tests. The contracts folder does not yet list the endpoint (OPR-027).
+The real feed and authorizer (OPR-027) must implement points 3 to 5 with conformance tests. The real feed must also keep the stream's own audit events from filling the window a first connection looks back over, or one user's reconnects can push other users' notifications of the same tenant out of it. The contracts folder does not yet list the endpoint (OPR-027).
 
 ## Supersedes
 None.

@@ -40,7 +40,7 @@ export const fixtureProposal: Proposal = {
       summary: { en: 'Your working week, public holidays and Ramadan hours.', ar: 'أسبوع العمل والعطل الرسمية وساعات رمضان.' },
     },
     {
-      id: 'hrms_skeleton',
+      id: 'staff_records',
       icon: 'users',
       status: 'drafted',
       labels: { en: 'People', ar: 'الموظفون' },

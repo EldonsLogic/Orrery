@@ -27,6 +27,7 @@ PATH = "/v1/agent/updates"
 UPDATES_CUSTOM_NAMES = frozenset({"notification.new", "live.update", "live.ping"})
 MAX_BODY_BYTES = 4 * 1024
 MIN_KEY_BYTES = 32
+SEAL_TRIES = 5
 MAX_SEQ = 10 ** 30 - 1  # the feed's sequence bound: the largest value a cursor can hold (30 digits)
 
 
@@ -112,7 +113,13 @@ def _binding(p, surfaces) -> list:
 
 
 def _sign(cfg, p, surfaces, seq: int) -> str:
-    return cursors.seal(cfg.cursor_key, p.tenant_id, _binding(p, surfaces), seq, int(cfg.now()))
+    """A token is random text and now and then spells a word the wire gate refuses, which would silently drop its
+    frame: seal again (fresh nonce). Bounded; the gate still has the last word."""
+    for _ in range(SEAL_TRIES):
+        token = cursors.seal(cfg.cursor_key, p.tenant_id, _binding(p, surfaces), seq, int(cfg.now()))
+        if not ev.ENGINE_MARKERS.search(token):
+            break
+    return token
 
 
 def _parse(body: bytes):

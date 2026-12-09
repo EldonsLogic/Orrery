@@ -16,6 +16,7 @@ Applied asks D1, D2 and D4 of the delta line-by-line review of PR #633 (head f84
 - services/operate/tests/agui/test_updates_alerts.py: tests for D1, including plain denials and bad answers not counting.
 - docs/decisions/ADR-0097 (still Proposed): D2, item 4 says resume delivery is at most once; item 8 names both alert hooks.
 - docs/open-questions.md: D4, Q-834 marked ANSWERED.
+- services/operate/agui/updates.py and tests/agui/test_updates_cursor.py (second commit, not asked for): CI failed once with 59 of 60 heartbeats. A random cursor can spell a word the wire gate refuses (measured with the head's code: 10 of 300000 tokens), which drops the heartbeat or the notification carrying it. `_sign` now seals again, at most 5 times; the gate is unchanged. The CI failure itself was not reproduced; it is consistent with this.
 
 ## Decisions
 - D3 (bounded retry of items the authorizer or resolver could not decide) is not built; recorded in the PR body as a condition for setting `Dependencies.updates`.

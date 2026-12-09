@@ -4,7 +4,7 @@ import pytest
 from agui import cursor as cur_mod
 
 from conftest import make  # noqa: F401  (make is a fixture)
-from test_updates import KEY, FakeFeed, collect, note, notes, updates
+from test_updates import KEY, FakeFeed, cfg_for, collect, note, notes, updates
 
 BIND = ["u_1", ["inbox"], ["sales"]]
 
@@ -73,3 +73,39 @@ def test_a_trailing_newline_is_refused_by_the_pattern():
 
 def test_the_plaintext_fits_one_keystream_block():
     assert cur_mod._PLAIN <= 32  # cursor.py refuses to import otherwise; zip would truncate silently
+
+
+def _marked_seal(monkeypatch, bad_calls):
+    """The first `bad_calls` seals return a well-formed token that happens to spell an engine word."""
+    from agui import cursor, events as ev
+
+    token = "c1.tabA" + "A" * (cursor._ENCODED - 4)
+    assert cursor.PATTERN.match(token) and ev.ENGINE_MARKERS.search(token)
+    real, calls = cursor.seal, []
+
+    def seal(*a):
+        calls.append(1)
+        return token if len(calls) <= bad_calls else real(*a)
+
+    monkeypatch.setattr(cursor, "seal", seal)
+    return calls
+
+
+@pytest.mark.parametrize("items,name", [([], "live.ping"), ([1], "notification.new")])
+def test_a_random_cursor_that_spells_an_engine_word_is_sealed_again(make, monkeypatch, items, name):
+    deps, store = make()
+    _marked_seal(monkeypatch, bad_calls=1)
+    evs, raw = collect(updates(deps, cfg=cfg_for(FakeFeed([note(i) for i in items])), polls=1))
+    assert [e["name"] for e in evs if e.get("name") == name] == [name]
+    assert "tabA" not in raw
+    assert [e for e in store.read("t_acme") if e["type"] == "permission.denied"] == []
+
+
+def test_resealing_is_bounded_and_the_wire_gate_still_applies(make, monkeypatch):
+    deps, store = make()
+    calls = _marked_seal(monkeypatch, bad_calls=10 ** 9)
+    evs, raw = collect(updates(deps, cfg=cfg_for(FakeFeed([note(1)])), polls=1))
+    assert evs[-1]["type"] == "RUN_FINISHED" and "tabA" not in raw
+    assert len(calls) <= 20
+    assert [e["data"]["reason_code"] for e in store.read("t_acme") if e["type"] == "permission.denied"] \
+        == ["engine_marker"]

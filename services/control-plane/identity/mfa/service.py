@@ -262,21 +262,27 @@ class MfaService:
         self._after_change(realm, subject_id)
         self._io(self.factors.end_change, realm.value, subject_id, token)
 
-    def _repair(self, realm: Realm, subject_id: str) -> None:
+    def _repair(self, realm: Realm, subject_id: str) -> int:
         """Re-derive the flag and end sessions while any change is marked. A mark
         younger than change_lease may belong to a change still running and is
-        kept (its own finish removes it); older marks are removed after repair."""
+        kept (its own finish removes it); older marks are removed after repair.
+        Returns how many marks remain. The caller's session is checked after this
+        (fail closed: a revoked but unexpired token can cause the repair writes)."""
         pending = self._io(self.factors.pending_changes, realm.value, subject_id)
         if not isinstance(pending, tuple) or not all(
                 isinstance(p, tuple) and len(p) == 2 and isinstance(p[0], str) for p in pending):
             raise IdentityError("IDN-064")
         if not pending:
-            return
+            return 0
         self._after_change(realm, subject_id)
         now = self.idn.now()
+        left = 0
         for token, at in pending:
             if not _is_int(at) or now - at >= self.cfg.change_lease:
                 self._io(self.factors.end_change, realm.value, subject_id, token)
+            else:
+                left += 1
+        return left
 
     def _notice(self, event: str, realm: Realm, subject_id: str) -> None:
         """F4: ids and an event code only. The outbox must only enqueue (constant
@@ -490,7 +496,10 @@ class MfaService:
                 raise IdentityError("IDN-060")  # wrong password, or account locked (N3)
             if (active and match is None) or (not active and code is not None):
                 raise IdentityError("IDN-060")
-            self._repair(realm, subject_id)  # N5: a half-done change is finished first
+            # N5: a half-done change is finished first, and no token starts inside an
+            # unfinished one (a mark still running could fail after this sign-in)
+            if self._repair(realm, subject_id):
+                raise IdentityError("IDN-064")
             self._precheck(realm, subject_id, tenant_id, mfa=bool(active))
             if active:
                 self._consume(realm, subject_id, match)
@@ -564,7 +573,9 @@ class MfaService:
 
     def redeem_step_up(self, claims: AccessClaims, ticket, action, target, digest) -> None:
         """Spend a ticket from `step_up_for` for exactly this session, action,
-        target and digest. Any mismatch, reuse or expiry is IDN-065 and burns it."""
+        target and digest. The session is checked first (IDN-009 or IDN-010 for a
+        dead one, IDN-064 if a repair fails); after that any mismatch, reuse or
+        expiry is IDN-065 and burns the ticket."""
         realm, sid = self._caller_safe(claims)
         ok = stepup.binding_ok(action, target, digest)
         with self.idn.decision("mfa.step_up_redeem", realm, sid, getattr(claims, "tenant", None),

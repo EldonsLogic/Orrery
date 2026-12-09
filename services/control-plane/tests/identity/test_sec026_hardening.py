@@ -315,3 +315,95 @@ def test_a_failed_notice_is_audited_and_the_change_stands(m):
     assert m.factors.get_factor(fid).status.value == "active"
     denies = [e for e in m.w.audit.events() if e.action == "mfa.notice"]
     assert denies and denies[-1].decision == "deny" and denies[-1].tenant is None
+
+
+# -- review of #651 (Eldon's line-by-line at c73a7e7f) ---------------------------------
+def test_sign_in_issues_nothing_while_a_young_mark_remains(m):
+    """Item 1: a mark younger than change_lease may belong to a change still
+    running; a token minted now could outlive that change if its follow-up fails."""
+    fid, pw = enrolled(m)
+    m.factors.begin_change("customer", "p-clerk", "running-1", m.w.clock())
+    m.w.clock.advance(totp.PERIOD)
+    assert code(lambda: m.svc.sign_in(Realm.CUSTOMER, "p-clerk", pw, m.code(fid),
+                                      tenant_id="t-a", source="ip-1")) == "IDN-064"
+    m.w.clock.advance(m.svc.cfg.change_lease)
+    m.svc.sign_in(Realm.CUSTOMER, "p-clerk", pw, m.code(fid), tenant_id="t-a", source="ip-1")
+    assert m.factors.pending_changes("customer", "p-clerk") == ()
+
+
+def test_one_busy_membership_does_not_spare_the_others(w):
+    class Busy(InMemoryRepository):
+        def _cas_membership(self, expected, new):
+            if new is not None and new.tenant_id == "t-a":
+                return False
+            return super()._cas_membership(expected, new)
+    w.repo.__class__ = Busy
+    before = w.repo.get_membership("p-acct", "t-b").session_version
+    assert code(lambda: w.idn.end_person_sessions("p-acct")) == "IDN-075"
+    assert w.repo.get_membership("p-acct", "t-b").session_version == before + 1
+
+
+def test_bump_retry_exhaustion_is_idn_075(w):
+    class Never(InMemoryRepository):
+        def _cas_membership(self, expected, new):
+            return False
+    w.repo.__class__ = Never
+    assert code(lambda: w.idn.revoke_sessions("p-clerk", "t-a", "admin")) == "IDN-075"
+
+
+def test_repository_misuse_is_a_configuration_error(w):
+    assert code(lambda: w.repo.bump_membership_session("p-clerk", "t-a", invited_by="x")) == "IDN-051"
+    assert code(lambda: w.repo.set_person_mfa("p-clerk", True)) == "IDN-051"
+    assert code(lambda: w.repo.set_person_mfa("p-clerk", lambda: 1)) == "IDN-051"
+
+
+def test_remove_membership_counts_a_bump_that_lands_after_its_read(w):
+    repo = racing(w)
+    v = repo.get_membership("p-clerk", "t-a").session_version
+    repo.member_hook = lambda row: InMemoryRepository.put_membership(
+        repo, replace(row, session_version=row.session_version + 5))
+    w.idn.remove_membership("p-clerk", "t-a")
+    assert repo.get_membership("p-clerk", "t-a") is None
+    assert repo.get_session_high_water("p-clerk", "t-a") == v + 5
+
+
+def test_step_up_key_lock_sends_a_notice(m):
+    fid, pw = enrolled(m)
+    _, claims = signed_in(m, fid, pw)
+    m.notices.sent.clear()
+    for _ in range(m.svc.cfg.max_attempts + 2):
+        code(lambda: m.svc.step_up(claims, m.code(fid, 5)))
+    assert events(m) == ["mfa.locked"]
+
+
+def test_code_lane_lock_sends_a_notice(w):
+    m = MfaWorld(w)
+    m.svc = MfaService(idn=w.idn, factors=m.factors, box=m.box, passwords=m.passwords,
+                       sources=m.sources, notices=m.notices,
+                       config=replace(FAST, backoff_free=1))
+    fid, pw = enrolled(m)
+    m.notices.sent.clear()
+    for i in range(m.svc.cfg.max_attempts + 6):  # fresh sources; back-off sends them to the lane
+        code(lambda: m.svc.sign_in(Realm.CUSTOMER, "p-clerk", pw, m.code(fid, 5),
+                                   tenant_id="t-a", source=f"lane-{i}"))
+    assert events(m) == ["mfa.locked"]
+    assert m.factors._attempts["lane:customer:p-clerk"].locked
+
+
+def test_a_wrong_grant_code_is_counted(m):
+    fid, pw = enrolled(m)
+    _, claims = signed_in(m, fid, pw)
+    code(lambda: m.svc.step_up_for(claims, m.code(fid, 5), "review.decide", "item-1", DIGEST))
+    assert m.factors._attempts["stepup:customer:p-clerk"].count == 1
+
+
+def test_failed_grant_or_unmark_write_denies(m):
+    fid, pw = enrolled(m)
+    _, claims = signed_in(m, fid, pw)
+    m.w.clock.advance(totp.PERIOD)
+    m.factors.put_step_up = lambda *a: (_ for _ in ()).throw(RuntimeError("store down"))
+    assert code(lambda: m.svc.step_up_for(claims, m.code(fid), "review.decide", "item-1",
+                                          DIGEST)) == "IDN-064"
+    m.factors.end_change = lambda *a: (_ for _ in ()).throw(RuntimeError("store down"))
+    assert code(lambda: m.svc.remove_factor(claims, fid)) == "IDN-064"
+    assert m.factors.pending_changes("customer", "p-clerk") != ()

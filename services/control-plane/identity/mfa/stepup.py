@@ -6,7 +6,8 @@ of the payload being approved. The caller hands the opaque ticket to the
 approval path, which redeems it once: the store removes the grant in the same
 atomic step that returns it, so a second redeem, a redeem for another action,
 target, payload or session, and a redeem after `step_up_grant_ttl` all fail with
-the same IDN-065, and a mismatched redeem burns the grant. Only the ticket's
+the same IDN-065, and a mismatched redeem burns the grant. A dead session is
+refused before the ticket is looked at, with the usual session codes. Only the ticket's
 SHA-256 is stored; the ticket itself is shown once to the caller."""
 
 import hashlib

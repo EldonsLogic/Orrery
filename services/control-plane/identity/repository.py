@@ -167,7 +167,8 @@ class Repository(ABC):
     @abstractmethod
     def _cas_membership(self, expected, new) -> bool:
         """Write `new` only if the stored membership still equals `expected`, in one
-        atomic step (a conditional UPDATE); False otherwise."""
+        atomic step (a conditional UPDATE); `new` None deletes it (a conditional
+        DELETE). False otherwise."""
     @abstractmethod
     def _cas_person(self, expected, new) -> bool:
         """Write `new` only if the stored person still equals `expected`, atomically."""
@@ -178,7 +179,7 @@ class Repository(ABC):
         nothing else, so a concurrent suspension or bump is never undone (N2). False
         if there is no row."""
         if not set(fields) <= {"status", "mfa_required"}:
-            raise IdentityError("IDN-075")
+            raise IdentityError("IDN-051")  # a coding mistake, not a lost race
         for _ in range(self._CAS_TRIES):
             cur = self.get_membership(person_id, tenant_id)
             if cur is None:
@@ -193,15 +194,28 @@ class Repository(ABC):
         active factors) on every try, so a concurrent deactivation is kept (N2).
         False if there is no row. A precomputed or non-bool value is refused."""
         if not callable(derive):
-            raise IdentityError("IDN-075")
+            raise IdentityError("IDN-051")
         for _ in range(self._CAS_TRIES):
             cur = self.get_person(person_id)
             if cur is None:
                 return False
             enrolled = derive()
             if not isinstance(enrolled, bool):
-                raise IdentityError("IDN-075")
+                raise IdentityError("IDN-051")
             if cur.mfa_enrolled is enrolled or self._cas_person(cur, replace(cur, mfa_enrolled=enrolled)):
+                return True
+        raise IdentityError("IDN-075")
+
+    def remove_membership_recording_version(self, person_id: str, tenant_id: str) -> bool:
+        """Raise the session high-water mark to the current row's version, then
+        delete that row only if it is unchanged, so a bump landing in between is
+        never lost from the mark. False if there is no row."""
+        for _ in range(self._CAS_TRIES):
+            cur = self.get_membership(person_id, tenant_id)
+            if cur is None:
+                return False
+            self.raise_session_high_water(person_id, tenant_id, cur.session_version)
+            if self._cas_membership(cur, None):
                 return True
         raise IdentityError("IDN-075")
 
@@ -470,10 +484,14 @@ class InMemoryRepository(Repository):
 
     def _cas_membership(self, expected, new):
         with self._staff_lock:
-            key = (new.person_id, new.tenant_id)
+            row = new if new is not None else expected
+            key = (row.person_id, row.tenant_id)
             if self._members.get(key) != expected:
                 return False
-            self._members[key] = new
+            if new is None:
+                del self._members[key]
+            else:
+                self._members[key] = new
             return True
 
     def _cas_person(self, expected, new):

@@ -238,6 +238,7 @@ COLS = ["employee", "salary"]
     {"columns": COLS, "v0": "Sara", "v1": 9000},
     {"columns": COLS, "series": [{"data": [{"x": "Sara", "y": 9000}]}]},
     {"columns": ["employee", "salary", "Sara", 9000]},
+    {"columns": [{"fieldname": "salary"}, {"fieldname": "employee", "v": 9000}]},
 ])
 def test_entityless_dropped_column_with_no_dropped_key_is_withheld(result):
     """Re-check of round 5: a dropped column whose value stays under another key, an index or a string. A dropped

@@ -7,7 +7,7 @@ import type { Locale } from '../../i18n';
 import { Badge, Button, Card, Icon, Mark } from '../../ui';
 import { cx } from '../../ui/cx';
 import button from '../../ui/Button.module.css';
-import { formatNumber } from '../../lib/format';
+import { formatNumber, type NumberingSystem } from '../../lib/format';
 import { ProgressMarks } from '../marks/ProgressMarks';
 import { StatusMark } from '../marks/StatusMark';
 import { LoadingMark } from '../marks/LoadingMark';
@@ -16,17 +16,17 @@ import { PHONE_QUERY, useMedia } from '../../lib/useMedia';
 import type { Activity, HomeOverview, Kpi, Money, TodayFacts } from '../../home/types';
 import styles from './Home.module.css';
 
-// One digit system per view (latn), and the currency code as a small muted label after the figure.
-const NS = 'latn';
+// One digit system per view, from the company's number-system setting (CMP-023), and the currency code as a small muted
+// label after the figure. Plural counts pass a pre-formatted {n}: ICU's # ignores the numbering system.
 const brand = (c: ReactNode) => <bdi>{c}</bdi>;
 // Document numbers never break at their hyphen (non-breaking hyphen), in either direction.
 const keep = (ref: string) => ref.replace(/-/g, '‑');
 
-function Amount({ value, locale, className }: { value: Money; locale: Locale; className?: string }) {
+function Amount({ value, locale, ns, className }: { value: Money; locale: Locale; ns: NumberingSystem; className?: string }) {
   const t = useTranslations('home.currency');
   return (
     <span className={cx(styles.amount, className)}>
-      <bdi className={styles.figure}>{formatNumber(locale, Math.round(value.amount), NS)}</bdi>
+      <bdi className={styles.figure}>{formatNumber(locale, Math.round(value.amount), ns)}</bdi>
       <span className={styles.currency}>{t.has(value.currency) ? t(value.currency) : value.currency}</span>
     </span>
   );
@@ -34,6 +34,8 @@ function Amount({ value, locale, className }: { value: Money; locale: Locale; cl
 
 /** Six month-ends, no axes, low emphasis. Decorative: the figure and the change beside it carry the meaning. SVG coordinates never mirror, so time runs left to right in both languages. */
 export function Sparkline({ values }: { values: ReadonlyArray<number> }) {
+  // A line needs two points; a new company with one month-end (or none) gets no sparkline rather than NaN coordinates.
+  if (values.length < 2) return null;
   const w = 96;
   const h = 32;
   const min = Math.min(...values);
@@ -46,7 +48,7 @@ export function Sparkline({ values }: { values: ReadonlyArray<number> }) {
   );
 }
 
-function KpiTile({ kpi, locale }: { kpi: Kpi; locale: Locale }) {
+function KpiTile({ kpi, locale, ns }: { kpi: Kpi; locale: Locale; ns: NumberingSystem }) {
   const t = useTranslations('home.kpis');
   const up = (kpi.change ?? 0) >= 0;
   return (
@@ -58,33 +60,33 @@ function KpiTile({ kpi, locale }: { kpi: Kpi; locale: Locale }) {
       <div className={styles.tileValue}>
         {'count' in kpi.value ? (
           <span className={styles.kpiValue}>
-            <bdi className={styles.figure}>{formatNumber(locale, kpi.value.count, NS)}</bdi>
+            <bdi className={styles.figure}>{formatNumber(locale, kpi.value.count, ns)}</bdi>
           </span>
         ) : (
-          <Amount value={kpi.value} locale={locale} className={styles.kpiValue} />
+          <Amount value={kpi.value} locale={locale} ns={ns} className={styles.kpiValue} />
         )}
       </div>
       <div className={styles.tileFoot}>
         {kpi.change !== undefined ? (
           <>
             <Badge tone={up ? 'success' : 'danger'} icon={<Icon name={up ? 'arrowUp' : 'arrowDown'} />}>
-              {t(up ? 'up' : 'down', { value: formatNumber(locale, Math.abs(kpi.change), NS) })}
+              {t(up ? 'up' : 'down', { value: formatNumber(locale, Math.abs(kpi.change), ns) })}
             </Badge>
             <span className={styles.caption}>{t('vsLast')}</span>
           </>
         ) : null}
         {kpi.overdue ? (
           <Badge tone="warning" icon={<Icon name="warning" />}>
-            {t('overdue', { count: formatNumber(locale, kpi.overdue, NS) })}
+            {t('overdue', { count: formatNumber(locale, kpi.overdue, ns) })}
           </Badge>
         ) : null}
-        {kpi.oldestDays ? <span className={styles.caption}>{t('oldest', { days: kpi.oldestDays })}</span> : null}
+        {kpi.oldestDays ? <span className={styles.caption}>{t('oldest', { days: kpi.oldestDays, n: formatNumber(locale, kpi.oldestDays, ns) })}</span> : null}
       </div>
     </li>
   );
 }
 
-function Today({ facts, locale }: { facts: TodayFacts; locale: Locale }) {
+function Today({ facts, locale, ns }: { facts: TodayFacts; locale: Locale; ns: NumberingSystem }) {
   const t = useTranslations('home.today');
   return (
     <Card as="section" aria-labelledby="today-title" className={styles.panel}>
@@ -95,17 +97,17 @@ function Today({ facts, locale }: { facts: TodayFacts; locale: Locale }) {
         <div className={styles.fact}>
           <dt>{t('deliveries')}</dt>
           <dd>
-            <bdi className={cx(styles.figure, styles.factFigure)}>{formatNumber(locale, facts.deliveries, NS)}</bdi>
+            <bdi className={cx(styles.figure, styles.factFigure)}>{formatNumber(locale, facts.deliveries, ns)}</bdi>
           </dd>
         </div>
         {(['collections', 'payments'] as const).map((k) => (
           <div key={k} className={styles.fact}>
             <dt>
               {t(k)}
-              <span className={styles.factNote}>{t('count', { count: facts[k].count })}</span>
+              <span className={styles.factNote}>{t('count', { count: facts[k].count, n: formatNumber(locale, facts[k].count, ns) })}</span>
             </dt>
             <dd>
-              <Amount value={facts[k]} locale={locale} className={styles.factFigure} />
+              <Amount value={facts[k]} locale={locale} ns={ns} className={styles.factFigure} />
             </dd>
           </div>
         ))}
@@ -115,11 +117,15 @@ function Today({ facts, locale }: { facts: TodayFacts; locale: Locale }) {
 }
 
 const dayKey = (iso: string) => iso.slice(0, 10);
+const dayBefore = (day: string) => dayKey(new Date(Date.parse(`${day}T00:00:00Z`) - 86_400_000).toISOString());
 
-function ActivityList({ items, asOf, locale }: { items: ReadonlyArray<Activity>; asOf: string; locale: Locale }) {
+function ActivityList({ items, asOf, locale, ns }: { items: ReadonlyArray<Activity>; asOf: string; locale: Locale; ns: NumberingSystem }) {
   const t = useTranslations('home.activity');
-  const time = new Intl.DateTimeFormat(locale, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23', numberingSystem: NS, timeZone: 'UTC' } as Intl.DateTimeFormatOptions);
+  const time = new Intl.DateTimeFormat(locale, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23', numberingSystem: ns, timeZone: 'UTC' } as Intl.DateTimeFormatOptions);
+  const date = new Intl.DateTimeFormat(locale, { weekday: 'long', day: 'numeric', month: 'long', calendar: 'gregory', numberingSystem: ns, timeZone: 'UTC' } as Intl.DateTimeFormatOptions);
   const days = [...new Set(items.map((a) => dayKey(a.at)))];
+  // Today and yesterday by word; any earlier day by its date, so headings never repeat.
+  const heading = (day: string) => (day === asOf ? t('today') : day === dayBefore(asOf) ? t('yesterday') : date.format(new Date(`${day}T00:00:00Z`)));
   return (
     <Card as="section" aria-labelledby="activity-title" className={styles.panel}>
       <h2 id="activity-title" className={styles.sectionTitle}>
@@ -127,7 +133,7 @@ function ActivityList({ items, asOf, locale }: { items: ReadonlyArray<Activity>;
       </h2>
       {days.map((day) => (
         <div key={day} className={styles.day}>
-          <h3 className={styles.dayHeading}>{day === asOf ? t('today') : t('yesterday')}</h3>
+          <h3 className={styles.dayHeading}>{heading(day)}</h3>
           <ol className={styles.feed}>
             {items
               .filter((a) => dayKey(a.at) === day)
@@ -137,8 +143,8 @@ function ActivityList({ items, asOf, locale }: { items: ReadonlyArray<Activity>;
                     {time.format(new Date(a.at))}
                   </time>
                   <span className={styles.feedText}>
-                    <span>{t.rich(`kind.${a.kind}`, { brand, ref: keep(a.ref ?? ''), party: a.party?.[locale] ?? '', count: a.count ?? 0 })}</span>
-                    {a.amount ? <Amount value={a.amount} locale={locale} /> : null}
+                    <span>{t.rich(`kind.${a.kind}`, { brand, ref: keep(a.ref ?? ''), party: a.party?.[locale] ?? '', count: a.count ?? 0, n: formatNumber(locale, a.count ?? 0, ns) })}</span>
+                    {a.amount ? <Amount value={a.amount} locale={locale} ns={ns} /> : null}
                   </span>
                 </li>
               ))}
@@ -170,8 +176,9 @@ export function HomeScreen({ data, loading = false, company, person }: { data: H
     };
   }, [reportInlineAsk]);
   const live = data?.buildState === 'live';
+  const ns: NumberingSystem = data?.numberSystem === 'eastern_arabic' ? 'arab' : 'latn';
   const date = data
-    ? new Intl.DateTimeFormat(locale, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', calendar: 'gregory', numberingSystem: NS, timeZone: 'UTC' } as Intl.DateTimeFormatOptions).format(new Date(`${data.asOf}T00:00:00Z`))
+    ? new Intl.DateTimeFormat(locale, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', calendar: 'gregory', numberingSystem: ns, timeZone: 'UTC' } as Intl.DateTimeFormatOptions).format(new Date(`${data.asOf}T00:00:00Z`))
     : null;
 
   return (
@@ -249,7 +256,7 @@ export function HomeScreen({ data, loading = false, company, person }: { data: H
           </div>
           <ul role="list" className={styles.tiles} tabIndex={0} aria-labelledby="kpi-title">
             {data.kpis.map((k) => (
-              <KpiTile key={k.id} kpi={k} locale={locale} />
+              <KpiTile key={k.id} kpi={k} locale={locale} ns={ns} />
             ))}
           </ul>
         </section>
@@ -280,7 +287,7 @@ export function HomeScreen({ data, loading = false, company, person }: { data: H
                           </span>
                           <StatusMark status="drafted" size={16} className={styles.rowStatus} />
                         </div>
-                        <Amount value={a.amount} locale={locale} className={styles.rowAmount} />
+                        <Amount value={a.amount} locale={locale} ns={ns} className={styles.rowAmount} />
                         <Link href="/chat/" className={cx(button.root, button.secondary, button.sm, styles.review)} aria-label={t('approvals.reviewLabel', { item: title })}>
                           {t('approvals.review')}
                         </Link>
@@ -292,8 +299,8 @@ export function HomeScreen({ data, loading = false, company, person }: { data: H
             </Card>
           ) : null}
           <div className={styles.side}>
-            {live && data.today ? <Today facts={data.today} locale={locale} /> : null}
-            {data.activity.length > 0 ? <ActivityList items={data.activity} asOf={data.asOf} locale={locale} /> : null}
+            {live && data.today ? <Today facts={data.today} locale={locale} ns={ns} /> : null}
+            {data.activity.length > 0 ? <ActivityList items={data.activity} asOf={data.asOf} locale={locale} ns={ns} /> : null}
           </div>
         </div>
       ) : loading ? (

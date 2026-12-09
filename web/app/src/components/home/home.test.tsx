@@ -78,6 +78,51 @@ describe('owner home (not live, Arabic)', () => {
   });
 });
 
+describe('review fixes (WEB-029 Lows)', () => {
+  const older: HomeOverview = {
+    ...liveHome,
+    activity: [
+      ...liveHome.activity,
+      { id: 'ac-6', kind: 'approved', at: '2026-11-24T10:00:00Z', ref: 'PO-0130' },
+      { id: 'ac-7', kind: 'drafted', at: '2026-11-23T10:00:00Z', count: 5 },
+    ],
+  };
+  it('labels today and yesterday by word and earlier days by their date, once each', () => {
+    const out = text(render(older));
+    expect(out.match(/Yesterday/g)).toHaveLength(1);
+    expect(out).toContain('Tuesday, November 24');
+    expect(out).toContain('Monday, November 23');
+  });
+  it('draws no sparkline (and no NaN) for fewer than two points', () => {
+    for (const values of [[5], []]) {
+      const spark = renderToString(<Sparkline values={values} />);
+      expect(spark).toBe('');
+    }
+    const one: HomeOverview = { ...liveHome, kpis: liveHome.kpis.map((k) => (k.trend ? { ...k, trend: [k.trend[0]] } : k)) };
+    const html = render(one);
+    expect(html).not.toContain('NaN');
+    expect(html).not.toContain('<polyline');
+  });
+  it('gives the focusable KPI strip the token focus ring', () => {
+    const sheet = readFileSync(join(__dirname, 'Home.module.css'), 'utf8');
+    expect(sheet).toMatch(/\.tiles:focus-visible,?[^{]*\{[^}]*var\(--focus-ring-width\) solid var\(--color-primary\)/);
+  });
+  it('formats plural counts in the company number system, in both directions', () => {
+    const fewAr: HomeOverview = { ...older, today: { ...liveHome.today!, payments: { ...liveHome.today!.payments, count: 3 } }, kpis: liveHome.kpis.map((k) => (k.oldestDays ? { ...k, oldestDays: 4 } : k)) };
+    const western = text(render(fewAr, 'ar'));
+    expect(western).toContain('3 دفعات');
+    expect(western).toContain('أقدمها منذ 4 أيام');
+    expect(western).toContain('5 دفعات موردين');
+    expect(western).not.toMatch(/[٠-٩]/);
+    const eastern = text(render({ ...fewAr, numberSystem: 'eastern_arabic' }, 'ar'));
+    expect(eastern).toContain('٣ دفعات');
+    expect(eastern).toContain('أقدمها منذ ٤ أيام');
+    expect(eastern).toContain('٥ دفعات موردين');
+    expect(eastern).toContain('٤٨٢٬٣٥٠');
+    expect(text(render({ ...fewAr, numberSystem: 'eastern_arabic' }, 'en'))).toContain('٣ payments');
+  });
+});
+
 describe('KPI detail', () => {
   it('draws sparklines for sales and cash only, decorative and unmirrored', () => {
     const html = render(liveHome);

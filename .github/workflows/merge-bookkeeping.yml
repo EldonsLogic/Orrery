@@ -1,0 +1,41 @@
+name: Merge bookkeeping
+
+# GOV-100 (ADR-0102 item 7): every merge of main into a PR branch must be clean or row-resolved
+# by scripts/merge_bookkeeping.py. Trust boundary: pull_request_target runs THIS file as it is on
+# main, so a PR cannot edit the job. It never checks out or runs PR code: the working tree is
+# main's tip, main's checker runs, and the PR's commits are fetched as git objects only (git reads
+# them as data; merge drivers and filters need git config, which a PR cannot set). No secrets;
+# the token is read-only and is used only for that fetch (the repo is private).
+on:
+  pull_request_target:
+    branches: [main]
+
+concurrency:
+  group: merge-bookkeeping-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  merge-bookkeeping:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 0
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Merge-main commits change only bookkeeping rows, keeping both sides (main's checker)
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          BASE_SHA="$(git rev-parse HEAD)"
+          echo "Checking with main's scripts at $BASE_SHA"
+          git fetch --no-tags origin "+refs/pull/${PR_NUMBER}/head:refs/remotes/pr/head"
+          test "$(git rev-parse --verify "${HEAD_SHA}^{commit}")" = "$HEAD_SHA"
+          python3 scripts/check_merge_bookkeeping.py --base "$BASE_SHA" --head "$HEAD_SHA"

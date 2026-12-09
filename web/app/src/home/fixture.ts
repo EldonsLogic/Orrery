@@ -6,6 +6,7 @@ const SAR = 'SAR';
 export const liveHome: HomeOverview = {
   asOf: '2026-11-26',
   buildState: 'live',
+  numberSystem: 'western',
   simulated: false,
   today: {
     deliveries: 3,

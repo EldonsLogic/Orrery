@@ -59,7 +59,7 @@ class World:
     def claims(self, sid, auth_age=0):
         self._n = (getattr(self, "_n", 0) + 1) % 100  # a distinct MFA event per call (a step-up is spent by a decision)
         tok = self.idn.issue_staff_token(sid, mfa_satisfied=True, auth_time=self.clock.t - auth_age - self._n)
-        return self.idn.verify_staff_token(tok.access_token)
+        return self.idn.verify_staff_human_token(tok.access_token)
 
     def submit(self, kind="blueprint_draft", content=BP, tenant="t-a", ref="bp-1", author="agent-1", involved=None, linked_staff=(), **kw):
         if involved is None:

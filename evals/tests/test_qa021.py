@@ -246,7 +246,7 @@ def test_transition_and_entity_class_drift_are_caught():
     tr = next(x for x in t if x["name"] == "sales_order.transition")["transitions"]
     next(x for x in tr if x["id"] == "approve_large")["approval_step"] = False
     assert any("approve_large: approval_step" in e for e in tc.catalog_drift(GEN, t, syn, syn_t))
-    next(x for x in tr if x["id"] == "deliver")["risk_class"] = "R3"
+    next(x for x in tr if x["id"] == "deliver")["risk_class"] = "R1"
     assert any("deliver: risk_class" in e for e in tc.catalog_drift(GEN, t, syn, syn_t))
     # an unlisted probe is drift; a listed probe the generator now produces is drift too
     assert any("cancel_order" in e for e in tc.catalog_drift(GEN, tools, syn, {}))

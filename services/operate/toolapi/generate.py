@@ -2,29 +2,17 @@
 from __future__ import annotations
 
 import copy
-import re
 
 from . import classify as C
 from . import policy as P
 from .result import Issue, ToolApiResult, build_set
+from .gen_platform import PlatformTools
+from .gen_transitions import TransitionTools
+from .gen_util import _ID, _RANK, _loc, filter_schema
 from .schema import FieldError, field_schema, object_schema
 
-_ID = re.compile(r"^[a-z][a-z0-9_]{1,63}$")
-_RANK = {r: i for i, r in enumerate(P.RISK_ORDER)}
 
-
-def filter_schema(fields: list[str]) -> dict:
-    return {"type": "array", "maxItems": 10, "items": object_schema({
-        "field": {"type": "string", "enum": fields},
-        "op": {"type": "string", "enum": ["eq", "neq", "gt", "gte", "lt", "lte", "in", "not_in", "is_set", "is_not_set"]},
-        "value": {"type": ["string", "number", "boolean", "null"]}}, ["field", "op"])}
-
-
-def _loc(labels) -> dict:
-    return {k: v for k, v in sorted(labels.items()) if isinstance(v, str)} if isinstance(labels, dict) else {}
-
-
-class _Gen:
+class _Gen(TransitionTools, PlatformTools):
     def __init__(self, bp: dict, registry: dict | None, manifests: list | None = None, metrics: dict | None = None):
         self.bp = bp
         self.metric_defs = metrics or {}
@@ -270,26 +258,6 @@ class _Gen:
         t.update(extra or {})
         self.tools.append(t)
 
-    def registry_metric_tool(self, none, no_appr) -> None:
-        """`metric.query` from the platform metric registry (OPR-006, semantic-layer.md). Roles are the registry's
-        roles intersected with the Blueprint's chat roles; the caller's own roles are applied again at run time."""
-        roles = {m.id: sorted(set(m.roles) & self.chat_roles) for m in self.metric_defs.values()}
-        roles = {k: v for k, v in sorted(roles.items()) if v}
-        if not roles:
-            return
-        value = {"anyOf": [{"type": "string"}, {"type": "integer"}]}
-        self.add("metric.query", "read", None, sorted({x for v in roles.values() for x in v}),
-                 {"entity": None, "action": "metric.query"}, P.PLATFORM_RISK["metric.query"], dict(none), dict(no_appr),
-                 object_schema({"metric": {"type": "string", "enum": sorted(roles)},
-                                "period": {"type": "string", "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])$"},
-                                "as_of": {"type": "string", "format": "date"},
-                                "currency": {"type": "string", "pattern": "^[A-Z]{3}$"}}, ["metric"]),
-                 object_schema({"metric": {"type": "string"}, "label_key": {"type": "string"}, "unit": {"type": "string"},
-                                "value": value, "currency": {"type": ["string", "null"]}, "params": {"type": "object"}},
-                                ["metric", "value"]),
-                 {"ar": "استعلام مقياس", "en": "Query a metric"}, "Query a governed metric by id. The value is computed by code.",
-                 "metric.query", {"requires_by_value": {"argument": "metric", "roles": roles}})
-
     # ---- entities --------------------------------------------------------------------------------------------------
     def entity_tools(self, eid: str) -> None:
         e = self.entities[eid]
@@ -372,181 +340,6 @@ class _Gen:
                    record, verb)
         else:
             self.transition_tool(eid, record, labels, en, cls, comp)
-
-    def transition_tool(self, eid, record, labels, en, cls, comp) -> None:
-        wf = self.workflows[eid]
-        wptr = f"/workflows/{wf.get('id')}"
-        states = {s.get("id"): s for s in wf.get("states") or []}
-        ts, seen = [], set()
-        for k, t in enumerate(wf.get("transitions") or []):
-            tid, ptr = t.get("id"), f"{wptr}/transitions/{k}"
-            if not isinstance(tid, str) or not _ID.match(tid) or tid in seen:
-                self.err("TAPI-NAME-004", ptr + "/id", f"transition id {tid!r} is malformed or duplicated")
-                continue
-            seen.add(tid)
-            if t.get("from") not in states or t.get("to") not in states:
-                self.err("TAPI-REF-001", ptr, "transition names a state that does not exist")
-                continue
-            bad = [r for r in t.get("allowedRoles") or [] if r not in self.roles]
-            if bad:
-                self.err("TAPI-REF-001", ptr + "/allowedRoles", f"unknown role(s) {bad}")
-                continue
-            declared = t.get("kind")
-            if declared is not None and declared not in P.TRANSITION_KINDS:
-                self.err("TAPI-TRANS-001", ptr + "/kind", f"transition kind {declared!r} is not one of {list(P.TRANSITION_KINDS)}")
-                continue
-            fk, tk = states[t["from"]].get("kind"), states[t["to"]].get("kind")
-            kind, forbidden = C.transition_kind(tid, cls, fk, t["to"], tk, bool(t.get("approval")), declared)
-            eff = self.effects(eid, True)
-            risk = C.transition_risk(cls, kind, eff["ledger"], tid, t["to"], self.policy.discard_evidence(eid))
-            roles = sorted(set(t.get("allowedRoles") or []) & self.chat_roles)
-            if not roles:
-                continue
-            # a rule on submit/cancel/update/delete gates a transition whose id names that action, and also, by kind,
-            # every move out of the initial state (submit) and every cancel or reversal (cancel)
-            verbs = set(C.tokens(tid)) & {"submit", "cancel", "update", "delete"}
-            if fk == "initial" and kind in ("advance", "approve"):
-                verbs.add("submit")
-            if kind in ("cancel", "reversal", "cancel_draft"):
-                verbs.add("cancel")
-            appr = self.approval_for(eid, ("transition", *sorted(verbs)), t.get("approval"), risk, eff)
-            ts.append({
-                "id": tid, "from": t["from"], "to": t["to"], "kind": kind, "labels": _loc(t.get("actionLabels")),
-                "risk_class": risk,
-                "agent_creatable": _RANK[risk] <= _RANK[P.MAX_AGENT_RISK] and not forbidden,
-                "allowed_roles": roles, "approval": appr, "guards": copy.deepcopy(t.get("guards") or []),
-                "from_state_kind": fk, "to_state_kind": tk, "approval_step": bool(t.get("approval")),
-                "declared_kind": declared,
-            })
-        if not ts:
-            return
-        risk = max((t["risk_class"] for t in ts), key=_RANK.get)
-        eff = self.effects(eid, True)
-        roles = sorted({r for t in ts for r in t["allowed_roles"]})
-        agent = _RANK[risk] <= _RANK[P.MAX_AGENT_RISK] and any(t["agent_creatable"] for t in ts)
-        appr = {"required": any(t["approval"]["required"] for t in ts),
-                "rule": None, "rules": sorted({r for t in ts for r in t["approval"]["rules"]}),
-                "conditional": any(t["approval"]["conditional"] for t in ts),
-                "approver_roles": sorted({r for t in ts for r in t["approval"]["approver_roles"]}),
-                "self_approval": any(t["approval"]["self_approval"] for t in ts),
-                "agent_required": True, "per_transition": True}
-        appr["rule"] = appr["rules"][0] if appr["rules"] else None
-        self.add(f"{eid}.transition", "write", eid, roles, {"entity": eid, "action": "transition"}, risk, eff, appr,
-                 object_schema({"id": {"type": "string", "pattern": P.ID_PATTERN},
-                                "transition_id": {"type": "string", "enum": [t["id"] for t in ts]},
-                                "expected_version": {"type": "integer", "minimum": 1},
-                                "reason": {"type": "string", "maxLength": 500}},
-                               ["id", "transition_id", "expected_version"]),
-                 record, self.labels_for("transition", labels),
-                 f"Move a {en} through its workflow. Each transition has its own roles, risk class and approval; code checks them.",
-                 "transition", {"entity_class": cls, "transitions": ts, "field_access": self.field_access(eid, roles)}, comp)
-        # the tool-level flag must agree with the per-transition flags
-        self.tools[-1]["agent_creatable"] = agent
-
-    # ---- platform tools ------------------------------------------------------------------------------------------
-    def platform_tools(self) -> None:
-        bp = self.bp
-        none = {k: False for k in P.EFFECT_KEYS}
-        no_appr = {"required": False, "rule": None, "rules": [], "conditional": False, "approver_roles": [],
-                   "self_approval": False, "agent_required": False}
-        reports = bp.get("reports") or []
-        rroles: dict[str, list[str]] = {}
-        for i, r in enumerate(reports):
-            rid = r.get("id")
-            if rid in rroles:
-                self.err("TAPI-NAME-001", f"/reports/{i}/id", f"duplicate report id {rid!r}")
-                continue
-            if r.get("entity") is not None and r.get("entity") not in self.entities:
-                self.err("TAPI-REF-001", f"/reports/{i}/entity", f"unknown entity {r.get('entity')!r}")
-            bad = [x for x in r.get("visibleToRoles") or [] if x not in self.roles]
-            if bad:
-                self.err("TAPI-REF-001", f"/reports/{i}/visibleToRoles", f"unknown role(s) {bad}")
-                continue
-            rroles[rid] = sorted(set(r.get("visibleToRoles") or []) & self.chat_roles)
-        visible = {k: v for k, v in rroles.items() if v}
-        if visible:
-            fsch: dict[str, list] = {}
-            for r in reports:
-                if r.get("id") not in visible:
-                    continue
-                for f in r.get("filters") or []:
-                    s = {"date_range": object_schema({"from": {"type": "string", "format": "date"},
-                                                      "to": {"type": "string", "format": "date"}}, []),
-                         "number_range": object_schema({"min": {"type": "string", "pattern": "^-?[0-9]{1,18}(\\.[0-9]{1,6})?$"},
-                                                        "max": {"type": "string", "pattern": "^-?[0-9]{1,18}(\\.[0-9]{1,6})?$"}}, []),
-                         }.get(f.get("type"), {"type": "string", "maxLength": 200 if f.get("type") == "text" else 64})
-                    if not isinstance(f, dict) or not isinstance(f.get("field"), str) or not f["field"]:
-                        self.err("TAPI-INPUT-003", f"/reports/{r.get('id')}/filters", "a report filter needs a field id")
-                        continue
-                    if not self.check_arg_name(f["field"], f"/reports/{r.get('id')}/filters"):
-                        continue
-                    lst = fsch.setdefault(f["field"], [])
-                    if s not in lst:
-                        lst.append(s)
-            fprops = {k: (v[0] if len(v) == 1 else {"anyOf": sorted(v, key=lambda x: repr(sorted(x.items())))})
-                      for k, v in sorted(fsch.items())}
-            ids = sorted(visible)
-            self.add("report.run", "read", None, sorted({x for v in visible.values() for x in v}),
-                     {"entity": None, "action": "report.run"}, P.PLATFORM_RISK["report.run"], dict(none), dict(no_appr),
-                     object_schema({"report_id": {"type": "string", "enum": ids}, "filters": object_schema(fprops, [])}, ["report_id"]),
-                     object_schema({"report_id": {"type": "string"}, "columns": {"type": "array", "items": {"type": "string"}},
-                                    "rows": {"type": "array", "items": {"type": "object"}}}, ["report_id", "rows"]),
-                     {"ar": "تشغيل تقرير", "en": "Run a report"},
-                     "Run a Blueprint report by id. Rows are limited to the caller's scope.", "report.run",
-                     {"requires_by_value": {"argument": "report_id", "roles": {k: visible[k] for k in ids}}})
-            metrics: dict[str, set] = {}
-            group_fields: set[str] = set()
-            for r in reports:
-                if r.get("id") in visible:
-                    for m in r.get("metrics") or []:
-                        metrics.setdefault(m.get("ref"), set()).update(visible[r["id"]])
-                        for g in m.get("groupBy") or []:
-                            if isinstance(g, str) and _ID.match(g) and self.check_arg_name(g, f"/reports/{r['id']}/metrics"):
-                                group_fields.add(g)
-            group_by = ({"group_by": {"type": "array", "maxItems": 5, "uniqueItems": True,
-                                      "items": {"type": "string", "enum": sorted(group_fields)}}} if group_fields else {})
-            if metrics and not self.metric_defs:
-                self.add("metric.query", "read", None, sorted({x for v in metrics.values() for x in v}),
-                         {"entity": None, "action": "metric.query"}, P.PLATFORM_RISK["metric.query"], dict(none), dict(no_appr),
-                         object_schema({"metric": {"type": "string", "enum": sorted(metrics)},
-                                        **group_by,
-                                        "period": object_schema({"from": {"type": "string", "format": "date"}, "to": {"type": "string", "format": "date"}}, [])},
-                                       ["metric"]),
-                         object_schema({"metric": {"type": "string"}, "rows": {"type": "array", "items": {"type": "object"}}}, ["metric", "rows"]),
-                         {"ar": "استعلام مقياس", "en": "Query a metric"}, "Query a semantic-layer metric by id.", "metric.query",
-                         {"requires_by_value": {"argument": "metric", "roles": {k: sorted(metrics[k]) for k in sorted(metrics)}}})
-        self.registry_metric_tool(none, no_appr)
-        if self.approvals:
-            approvers = {s["approverRole"] for a in self.approvals.values() for s in a.get("steps") or []}
-            approvers |= {r for (e, a), rs in self.perms.items() if a == "approve" for r in rs}
-            roles = sorted(approvers & self.chat_roles)
-            self.add("approval.list_mine", "read", None, roles, {"entity": None, "action": "approval.list_mine"},
-                     P.PLATFORM_RISK["approval.list_mine"],
-                     dict(none), dict(no_appr), object_schema({"limit": {"type": "integer", "minimum": 1, "maximum": 200}}, []),
-                     object_schema({"rows": {"type": "array", "items": {"type": "object"}}}, ["rows"]),
-                     {"ar": "موافقاتي", "en": "My approvals"}, "List approvals waiting for the caller.", "approval.list_mine")
-            self.add("approval.decide", "write", None, roles, {"entity": None, "action": "approval.decide"},
-                     P.PLATFORM_RISK["approval.decide"], dict(none),
-                     dict(no_appr, required=False, agent_required=True),
-                     object_schema({"approval_id": {"type": "string", "pattern": P.ID_PATTERN},
-                                    "decision": {"type": "string", "enum": ["approve", "reject"]},
-                                    "comment": {"type": "string", "maxLength": 500}}, ["approval_id", "decision"]),
-                     object_schema({"approval_id": {"type": "string"}, "status": {"type": "string"}}, ["approval_id", "status"]),
-                     {"ar": "قرار اعتماد", "en": "Decide an approval"},
-                     "Human approvers only. Never reachable from an agent; the requester cannot approve their own request.",
-                     "approval.decide")
-        admins = sorted({rid for rid, r in self.roles.items() if r.get("isAdmin")} & self.chat_roles)
-        self.add("blueprint.propose_change", "admin", None, admins, {"entity": None, "action": "blueprint.propose_change"},
-                 P.PLATFORM_RISK["blueprint.propose_change"], dict(none), dict(no_appr, required=True, agent_required=True),
-                 object_schema({"base_revision": {"type": "integer", "minimum": 1},
-                                "operations": {"type": "array", "minItems": 1, "maxItems": 100, "items": object_schema({
-                                    "op": {"type": "string", "enum": ["add", "replace", "remove"]},
-                                    "pointer": {"type": "string", "pattern": "^/[A-Za-z0-9_/.~-]{0,200}$"},
-                                    "value": {"type": ["string", "number", "boolean", "null"]}}, ["op", "pointer"])}},
-                               ["base_revision", "operations"]),
-                 object_schema({"proposal_id": {"type": "string"}, "diff_hash": {"type": "string"}}, ["proposal_id", "diff_hash"]),
-                 {"ar": "اقتراح تعديل المخطط", "en": "Propose a Blueprint change"},
-                 "Produces a diff for human review. Never applies a change.", "blueprint.propose_change")
 
 
 def generate_tool_api(blueprint, registry=None, manifests=None, metrics=None) -> ToolApiResult:

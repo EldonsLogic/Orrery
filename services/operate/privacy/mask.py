@@ -21,7 +21,9 @@ section 3). Nothing is kept to reverse it. `mask_value` masks every string leaf 
 Amount rule (a deliberate trade, round 3 L1): when a `,ddd` group follows a masked run, the run's last 1 to 3 digits
 after a space are given back so the amount keeps its figures (`2345678901 12,500.00`). The cut is made only when 10
 digits (12 for an international phone) stay masked, so at most 3 digits of the number's own tail can show, as part of
-the amount: `784 1990 1234567 1,234` gives `[pd:number] 1,234`."""
+the amount: `784 1990 1234567 1,234` gives `[pd:number] 1,234`. Residual: when no cut is allowed, a `,ddd` tail
+of the amount can stay after the mask (`050 123 4567,890` gives `[pd:number],890`); the identifier is masked in
+full, but a model may read 890 as a figure."""
 from __future__ import annotations
 
 import re
@@ -71,15 +73,19 @@ def _iban_ok(s: str) -> bool:
 
 _GROUP_AFTER = re.compile(r"[,٬]\d{3}(?!\d)")  # a thousands group: what follows is an amount
 _SHORT_TAIL = re.compile(r"[^\S\r\n]+\d{1,3}\Z")  # after a space, tab or no-break space only
+_AMOUNT_REST = re.compile(r"(?:[,٬]\d{3}(?!\d))+(?:[.٫]\d+)?")  # the groups and decimals after a refused cut
 
 
 def _end(folded, m, keep_digits: int = 10) -> int:
     """`m`'s end, less a short last group (1 to 3 digits after a space, tab or no-break space) when a `,ddd` group follows it: that
     group is the start of an amount (`2345678901 12,500.00`), so the amount keeps its digits. The cut is made only
-    when what stays masked still holds `keep_digits` digits; otherwise the whole span is masked (fails closed)."""
+    when what stays masked still holds `keep_digits` digits; otherwise the whole span is masked (fails closed), and the
+    amount's `,ddd` groups and decimals with it, so no partial amount (`,890`) is left to be read as a figure."""
     tail = _SHORT_TAIL.search(m.group(0)) if _GROUP_AFTER.match(folded, m.end()) else None
-    if not tail or sum(c.isdigit() for c in m.group(0)[:tail.start()]) < keep_digits:
+    if not tail:
         return m.end()
+    if sum(c.isdigit() for c in m.group(0)[:tail.start()]) < keep_digits:
+        return _AMOUNT_REST.match(folded, m.end()).end()
     return m.start() + tail.start()
 
 

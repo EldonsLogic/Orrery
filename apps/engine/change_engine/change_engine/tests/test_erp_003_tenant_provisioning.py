@@ -2,7 +2,7 @@
 Unit tests for ERP-003: Scripted site-per-tenant creation.
 
 Validates:
-1. Tenant configuration validation (DNS-safe tenant_id, strict RFC 1123 site_name, apps, db_name, country).
+1. Tenant configuration validation (shared ERP-039 tenant_id rule, strict RFC 1123 site_name, apps, db_name, country).
 2. Rejection of injection payloads (including payloads ending in .localhost) and invalid hostnames.
 3. Regional market defaults (SA, AE, EG, QA per ADR-0024).
 4. Plan generation with redacted credentials, v15-compatible flags, and developer_mode=0 default.
@@ -54,36 +54,42 @@ def _bench_ok(cmd):
 class TestERP003TenantProvisioning(unittest.TestCase):
     def test_01_valid_tenant_config_defaults(self):
         """Standard valid tenant_id defaults to SA (SAR), Arabic, .localhost domain, and developer_mode=False."""
-        cfg = TenantConfig(tenant_id="acme-corp")
-        self.assertEqual(cfg.tenant_id, "acme-corp")
+        cfg = TenantConfig(tenant_id="t_acme_corp")
+        self.assertEqual(cfg.tenant_id, "t_acme_corp")
         self.assertEqual(cfg.country, "SA")
         self.assertEqual(cfg.currency, "SAR")
         self.assertEqual(cfg.language, "ar")
         self.assertEqual(cfg.time_zone, "Asia/Riyadh")
-        self.assertEqual(cfg.site_name, "acme-corp.localhost")
+        self.assertEqual(cfg.site_name, "t-acme-corp.localhost")
         self.assertTrue(cfg.db_name.startswith("_t_"))
         self.assertEqual(cfg.apps, DEFAULT_IN_SCOPE_APPS)
         self.assertFalse(cfg.developer_mode)
 
     def test_02_invalid_tenant_id_rejection_including_underscores(self):
-        """Invalid tenant IDs (underscores, too short, whitespace, injection chars) are rejected."""
+        """ERP-039 (ADR-0099 1.1-1.3): ids outside the shared rule are refused as given, never lower-cased."""
         invalid_ids = [
-            "a",
-            "ac",
-            "acme_corp",
-            "tenant_01",
-            "acme corp",
-            "acme\n",
-            "acme$corp",
-            "-invalid",
-            "invalid-",
-            "upper;id",
-            "a" * 64,
+            "", "a", "t_", "t_ab", "acme-corp", "acme_corp", "tenant_01", "t-acme-corp", "TENANT_A", "T_ACME",
+            "t_Acme", "t_acme_", "t__acme", "t_" + "a" * 62, "t_acme corp", "t_acme\n", " t_acme", "t_acme ",
+            "t_acme\x00", "t_acme/../x", "t_acme';DROP TABLE x;--", "t_acme.evil", "t_acme$corp", "platform",
+            "t_\u0430cme", "t_acme\uff11", "t_\u0130acme", "t_frappe_co", "t_my_erpnext",
         ]
         for bad_id in invalid_ids:
             with self.subTest(tenant_id=bad_id):
                 with self.assertRaises(ProvisioningError):
                     TenantConfig(tenant_id=bad_id)
+        for not_str in (None, b"t_acme", 12345):
+            with self.subTest(tenant_id=not_str):
+                with self.assertRaises(ProvisioningError):
+                    TenantConfig(tenant_id=not_str)
+
+    def test_02b_valid_tenant_ids_are_stored_unchanged(self):
+        """Valid ids keep their exact spelling; the default site label swaps `_` for `-` (ADR-0099 1.2)."""
+        for good_id, site in (("t_abc", "t-abc.localhost"), ("t_" + "a" * 61, "t-" + "a" * 61 + ".localhost"),
+                              ("t_a__b", "t-a--b.localhost"), ("t_0rg_9", "t-0rg-9.localhost")):
+            with self.subTest(tenant_id=good_id):
+                cfg = TenantConfig(tenant_id=good_id)
+                self.assertEqual(cfg.tenant_id, good_id)
+                self.assertEqual(cfg.site_name, site)
 
     def test_03_strict_site_name_validation_and_injection_rejection(self):
         """Reject injection payloads ending in .localhost and all malformed hostnames."""
@@ -94,7 +100,7 @@ class TestERP003TenantProvisioning(unittest.TestCase):
         ]
         for site in valid_sites:
             with self.subTest(valid_site=site):
-                cfg = TenantConfig(tenant_id="valid-tenant", site_name=site)
+                cfg = TenantConfig(tenant_id="t_valid_tenant", site_name=site)
                 self.assertEqual(cfg.site_name, site)
 
         invalid_sites = [
@@ -116,22 +122,22 @@ class TestERP003TenantProvisioning(unittest.TestCase):
         for bad_site in invalid_sites:
             with self.subTest(invalid_site=bad_site):
                 with self.assertRaises(ProvisioningError):
-                    TenantConfig(tenant_id="valid-tenant", site_name=bad_site)
+                    TenantConfig(tenant_id="t_valid_tenant", site_name=bad_site)
 
     def test_04_other_input_validation_guards(self):
         """Reject invalid country, apps, db_name, db_host, compose_project, and service_name."""
         with self.assertRaises(ProvisioningError):
-            TenantConfig(tenant_id="tenant-us", country="US")
+            TenantConfig(tenant_id="t_tenant_us", country="US")
         with self.assertRaises(ProvisioningError):
-            TenantConfig(tenant_id="tenant-sa", apps=[])
+            TenantConfig(tenant_id="t_tenant_sa", apps=[])
         with self.assertRaises(ProvisioningError):
-            TenantConfig(tenant_id="tenant-sa", apps=["erpnext; rm -rf /"])
+            TenantConfig(tenant_id="t_tenant_sa", apps=["erpnext; rm -rf /"])
         with self.assertRaises(ProvisioningError):
-            TenantConfig(tenant_id="tenant-sa", db_name="bad-db-name")
+            TenantConfig(tenant_id="t_tenant_sa", db_name="bad-db-name")
         with self.assertRaises(ProvisioningError):
-            TenantConfig(tenant_id="tenant-sa", db_host="mariadb;id")
+            TenantConfig(tenant_id="t_tenant_sa", db_host="mariadb;id")
 
-        cfg = TenantConfig(tenant_id="tenant-sa")
+        cfg = TenantConfig(tenant_id="t_tenant_sa")
         with self.assertRaises(ProvisioningError):
             TenantProvisioner(config=cfg, compose_project="bad project!")
         with self.assertRaises(ProvisioningError):
@@ -146,7 +152,7 @@ class TestERP003TenantProvisioning(unittest.TestCase):
             "QA": ("QAR", "Asia/Qatar"),
         }
         for country_code, (exp_cur, exp_tz) in expected.items():
-            cfg = TenantConfig(tenant_id=f"tenant-{country_code.lower()}", country=country_code)
+            cfg = TenantConfig(tenant_id=f"t_tenant_{country_code.lower()}", country=country_code)
             self.assertEqual(cfg.currency, exp_cur)
             self.assertEqual(cfg.time_zone, exp_tz)
             self.assertEqual(cfg.language, "ar")
@@ -158,7 +164,7 @@ class TestERP003TenantProvisioning(unittest.TestCase):
         db_secret = "test-db-" + secrets.token_hex(8)
 
         cfg = TenantConfig(
-            tenant_id="riyadh-trading",
+            tenant_id="t_riyadh_trading",
             country="SA",
             site_name="riyadh.tenants.local",
             admin_password=admin_secret,
@@ -212,11 +218,11 @@ class TestERP003TenantProvisioning(unittest.TestCase):
 
         def mock_executor(cmd, env_overrides=None):
             calls.append((cmd, env_overrides or {}))
-            if cmd[:4] == ["bench", "--site", "dubai-logistics.localhost", "list-apps"]:
-                return 0, json.dumps({"dubai-logistics.localhost": ["frappe", "erpnext", "hrms", "change_engine"]}), ""
+            if cmd[:4] == ["bench", "--site", "t-dubai-logistics.localhost", "list-apps"]:
+                return 0, json.dumps({"t-dubai-logistics.localhost": ["frappe", "erpnext", "hrms", "change_engine"]}), ""
             return _bench_ok(cmd)
 
-        cfg = TenantConfig(tenant_id="dubai-logistics", country="AE")
+        cfg = TenantConfig(tenant_id="t_dubai_logistics", country="AE")
         provisioner = TenantProvisioner(
             config=cfg,
             mariadb_root_password=root_secret,
@@ -241,28 +247,28 @@ class TestERP003TenantProvisioning(unittest.TestCase):
         self.assertNotIn(result["db_password"], flat_cmd)
 
         # Second call: the BPL-046 index sync, without secrets; its report is returned
-        self.assertEqual(calls[1], (index_sync_command("dubai-logistics.localhost"), {}))
+        self.assertEqual(calls[1], (index_sync_command("t-dubai-logistics.localhost"), {}))
         self.assertEqual(result["index_sync"], json.loads(INDEX_SYNC_OK))
 
         # Middle calls: bench --site <site> set-config (no python -c or frappe.conf.save)
         cfg_calls = [cmd for cmd, _ in calls[2:-1]]
         self.assertEqual(len(cfg_calls), 7)
         for cmd in cfg_calls:
-            self.assertEqual(cmd[:4], ["bench", "--site", "dubai-logistics.localhost", "set-config"])
+            self.assertEqual(cmd[:4], ["bench", "--site", "t-dubai-logistics.localhost", "set-config"])
         self.assertIn(
-            ["bench", "--site", "dubai-logistics.localhost", "set-config", "--parse", "developer_mode", "0"],
+            ["bench", "--site", "t-dubai-logistics.localhost", "set-config", "--parse", "developer_mode", "0"],
             cfg_calls,
         )
 
         # Final call: bench --site <site> list-apps --format json
         self.assertEqual(
             calls[-1][0],
-            ["bench", "--site", "dubai-logistics.localhost", "list-apps", "--format", "json"],
+            ["bench", "--site", "t-dubai-logistics.localhost", "list-apps", "--format", "json"],
         )
 
     def test_08_fail_closed_behaviors_and_error_secret_masking(self):
         """Missing root password, failed set-config, failed/mismatched list-apps all fail closed."""
-        cfg = TenantConfig(tenant_id="cairo-retail", country="EG")
+        cfg = TenantConfig(tenant_id="t_cairo_retail", country="EG")
 
         # 1. Missing root password fails closed without calling executor
         called = []
@@ -320,7 +326,7 @@ class TestERP003TenantProvisioning(unittest.TestCase):
         # 5. list-apps missing a requested app fails closed
         def missing_app_list(cmd):
             if "list-apps" in cmd:
-                return 0, json.dumps({"cairo-retail.localhost": ["frappe", "erpnext"]}), ""
+                return 0, json.dumps({"t-cairo-retail.localhost": ["frappe", "erpnext"]}), ""
             return _bench_ok(cmd)
 
         missing_app_prov = TenantProvisioner(
@@ -350,7 +356,7 @@ class TestERP003TenantProvisioning(unittest.TestCase):
         """_default_executor uses `docker compose exec -T -e VAR` and never targets ce-engine-dev."""
         root_secret = "test-root-" + secrets.token_hex(8)
         admin_secret = "test-admin-" + secrets.token_hex(8)
-        cfg = TenantConfig(tenant_id="doha-traders", country="QA", admin_password=admin_secret)
+        cfg = TenantConfig(tenant_id="t_doha_traders", country="QA", admin_password=admin_secret)
         provisioner = TenantProvisioner(
             config=cfg,
             compose_project="platform-test",
@@ -364,7 +370,7 @@ class TestERP003TenantProvisioning(unittest.TestCase):
             proc = mock.MagicMock()
             proc.returncode = 0
             if "list-apps" in cmd:
-                proc.stdout = json.dumps({"doha-traders.localhost": ["frappe", "erpnext", "hrms", "change_engine"]})
+                proc.stdout = json.dumps({"t-doha-traders.localhost": ["frappe", "erpnext", "hrms", "change_engine"]})
             else:
                 proc.stdout = _bench_ok(cmd)[1]
             proc.stderr = ""
@@ -398,7 +404,7 @@ class TestERP003TenantProvisioning(unittest.TestCase):
         res = subprocess.run(
             [
                 sys.executable, str(cli_script),
-                "--tenant-id", "doha-traders",
+                "--tenant-id", "t_doha_traders",
                 "--country", "QA",
                 "--dry-run",
                 "--json",
@@ -424,7 +430,7 @@ class TestERP003TenantProvisioning(unittest.TestCase):
             proc = mock.MagicMock()
             proc.returncode = 0
             if "list-apps" in cmd:
-                proc.stdout = json.dumps({"doha-traders.localhost": ["frappe", "erpnext", "hrms", "change_engine"]})
+                proc.stdout = json.dumps({"t-doha-traders.localhost": ["frappe", "erpnext", "hrms", "change_engine"]})
             else:
                 proc.stdout = _bench_ok(cmd)[1]
             proc.stderr = ""
@@ -437,7 +443,7 @@ class TestERP003TenantProvisioning(unittest.TestCase):
                  mock.patch.dict(os.environ, {"DB_ROOT_PASSWORD": secret_probe}), \
                  redirect_stdout(stdout_buf):
                 rc = cli_main([
-                    "--tenant-id", "doha-traders",
+                    "--tenant-id", "t_doha_traders",
                     "--country", "QA",
                     "--compose-project", "platform-test",
                     "--credentials-file", str(creds_path),
@@ -473,7 +479,7 @@ class TestERP003TenantProvisioning(unittest.TestCase):
         from provision_tenant_site import parse_args
         for option in ("--admin-password", "--mariadb-root-password"):
             with self.assertRaises(SystemExit):
-                parse_args(["--tenant-id", "tenant-one", option, "secret"])
+                parse_args(["--tenant-id", "t_tenant_one", option, "secret"])
 
     def test_11_wrapper_script_targets_compose_project_and_rejects_missing_project(self):
         """infra/dev/docker/provision_tenant.sh requires COMPOSE_PROJECT_NAME and has no ce-engine-dev reference."""
@@ -485,7 +491,7 @@ class TestERP003TenantProvisioning(unittest.TestCase):
         env_no_project = os.environ.copy()
         env_no_project.pop("COMPOSE_PROJECT_NAME", None)
         missing_res = subprocess.run(
-            ["bash", str(wrapper), "doha-traders", "QA"],
+            ["bash", str(wrapper), "t_doha_traders", "QA"],
             env=env_no_project,
             capture_output=True,
             text=True,
@@ -497,7 +503,7 @@ class TestERP003TenantProvisioning(unittest.TestCase):
         env_with_project = os.environ.copy()
         env_with_project["COMPOSE_PROJECT_NAME"] = "platform-test"
         dry_res = subprocess.run(
-            ["bash", str(wrapper), "doha-traders", "QA", "", "--dry-run", "--json"],
+            ["bash", str(wrapper), "t_doha_traders", "QA", "", "--dry-run", "--json"],
             env=env_with_project,
             capture_output=True,
             text=True,
@@ -508,7 +514,7 @@ class TestERP003TenantProvisioning(unittest.TestCase):
         self.assertEqual(payload["status"], "dry_run")
         self.assertEqual(payload["plan"]["compose_project"], "platform-test")
         self.assertEqual(payload["plan"]["service"], "engine")
-        self.assertEqual(payload["plan"]["site_name"], "doha-traders.localhost")
+        self.assertEqual(payload["plan"]["site_name"], "t-doha-traders.localhost")
 
     def test_12_credentials_file_precheck_aborts_before_provisioning_and_cleans_up_on_error(self):
         """Existing/invalid credentials-file aborts before subprocess runs; failed provision removes empty reservation."""
@@ -520,7 +526,7 @@ class TestERP003TenantProvisioning(unittest.TestCase):
 
             with mock.patch("provision_tenant_site.subprocess.run") as run_mock:
                 rc = cli_main([
-                    "--tenant-id", "doha-traders",
+                    "--tenant-id", "t_doha_traders",
                     "--country", "QA",
                     "--compose-project", "platform-test",
                     "--credentials-file", str(existing),
@@ -532,7 +538,7 @@ class TestERP003TenantProvisioning(unittest.TestCase):
             reserved = Path(tmpdir) / "failed-run.json"
             with mock.patch("provision_tenant_site.TenantProvisioner.provision", side_effect=ProvisioningError("boom")):
                 rc_fail = cli_main([
-                    "--tenant-id", "doha-traders",
+                    "--tenant-id", "t_doha_traders",
                     "--country", "QA",
                     "--compose-project", "platform-test",
                     "--credentials-file", str(reserved),
@@ -556,7 +562,7 @@ class TestBPL046IndexSync(unittest.TestCase):
                     calls.append(cmd)
                     return (rc, out, "") if INDEX_SYNC_PY in cmd else (0, "OK", "")
 
-                prov = TenantProvisioner(TenantConfig(tenant_id="doha-retail", country="QA"),
+                prov = TenantProvisioner(TenantConfig(tenant_id="t_doha_retail", country="QA"),
                                          mariadb_root_password=root_secret, executor=executor)
                 with self.assertRaisesRegex(ProvisioningError, "Index sync failed") as ctx:
                     prov.provision(dry_run=False)

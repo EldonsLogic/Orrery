@@ -877,3 +877,83 @@ def test_missing_or_null_sink_keeps_rows_pending_without_loading(sites):
     assert _record_events.publish_pending() == 0
     assert loaded == []
     assert outbox_metrics() == {"pending": 1, "dead_lettered": 0}
+
+
+# ERP-039 (Q-311, ADR-0099 item 1): provisioning and the emitter take one tenant id rule from one file.
+def _load_provisioning():
+    path = Path(__file__).resolve().parents[5] / "scripts" / "provision_tenant_site.py"
+    spec = importlib.util.spec_from_file_location("_erp039_provision_tenant_site", path)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module  # its dataclasses look their module up by name
+    spec.loader.exec_module(module)
+    return module
+
+
+_PROVISIONING = _load_provisioning()
+_ERP039_VALID = ["t_abc", "t_" + "a" * 61, "t_a__b", "t_acme_trading", "t_0rg_9"]
+_ERP039_INVALID = [
+    "", "t_", "t_ab", "platform", "acme-corp", "t-acme-corp",  # empty, too short, not a tenant, old provisioning form
+    "TENANT_A", "tenant_a", "t_acme_", "t_" + "a" * 62, "a" * 64,  # old emitter-only forms, trailing `_`, too long
+    "T_ACME", "t_Acme",  # uppercase is refused, never lower-cased
+    "t_acme\n", " t_acme", "t_acme ", "t_acme\x00", "t_acme\t",  # whitespace and control characters
+    "t_acme/../x", "t_acme';DROP TABLE x;--", "t_acme.evil", "t_acme:x",  # path, SQL and separator input
+    "t_аcme", "t_acme１", "t_İacme",  # Cyrillic a, fullwidth digit, dotted capital I
+    "t_frappe_co", "t_my_erpnext",  # engine markers (ADR-0016)
+    None, b"t_acme", 12345,
+]
+
+
+def _provisioning_accepts(tenant_id) -> bool:
+    try:
+        _PROVISIONING.TenantConfig(tenant_id=tenant_id)
+    except _PROVISIONING.ProvisioningError:
+        return False
+    return True
+
+
+def _envelope_accepts(tenant_id) -> bool:
+    try:
+        _record_events._build_record_event(
+            tenant_id=tenant_id, actor_kind="system", actor_id="a1", entity="sales_order", verb="created",
+            data={}, event_id=_record_events._new_ulid(), subject_id="s1")
+    except _record_events.RecordEventError as exc:
+        assert exc.code == "EVS-TENANT-002"
+        return False
+    return True
+
+
+def _site_config_accepts(tenant_id) -> bool:
+    try:
+        _record_events._site_tenant(SimpleNamespace(conf={"tenant_id": tenant_id}))
+    except RuntimeError:
+        return False
+    return True
+
+
+@pytest.mark.parametrize("tenant_id", _ERP039_VALID + _ERP039_INVALID)
+def test_erp_039_provisioning_and_emitter_agree_on_every_tenant_id(tenant_id):
+    expected = tenant_id in _ERP039_VALID
+    assert _provisioning_accepts(tenant_id) is expected
+    assert _envelope_accepts(tenant_id) is expected
+    assert _site_config_accepts(tenant_id) is expected
+
+
+def test_erp_039_both_sides_load_the_rule_from_one_file():
+    from change_engine import tenant_id as rule
+    assert Path(_PROVISIONING._TENANT_ID_RULE.__file__).resolve() == Path(rule.__file__).resolve()
+    assert _record_events.is_valid_tenant_id is rule.is_valid_tenant_id
+
+
+def test_erp_039_a_provisioned_tenant_id_is_written_and_published(sites):
+    engine, select = sites
+    config = _PROVISIONING.TenantConfig(tenant_id="t_acme_trading")
+    site_config = _PROVISIONING.TenantProvisioner(config)._site_config_overrides()
+    assert config.site_name == "t-acme-trading.localhost"
+    db = select(site_config["tenant_id"])
+    invoke_hook(Document(), "after_insert")
+    db.commit()
+    select(site_config["tenant_id"], worker=True)
+    store = MemoryStore()
+    assert run_publisher(engine, store.append) == 1
+    event, = store.read("t_acme_trading")
+    assert event["tenant_id"] == "t_acme_trading" and validate_event(event).errors == []

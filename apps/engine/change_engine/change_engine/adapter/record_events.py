@@ -17,6 +17,7 @@ import time
 
 from change_engine.adapter.mapping import entity_to_doctype
 from change_engine.guarded_apply.schema_reconciler import make_bounded_lock_key
+from change_engine.tenant_id import is_valid_tenant_id
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -42,8 +43,6 @@ RECORD_HOOKS = {
 }
 _VALID_ENTITIES = frozenset(RECORD_ENTITIES.values())
 _VALID_VERBS = frozenset(RECORD_HOOKS.values())
-_TENANT_ID = re.compile(r"[A-Za-z0-9_]{1,64}")
-_ENGINE_NAME = re.compile(r"frappe|erpnext", re.IGNORECASE)
 _IGNORED_DIFF_FIELDS = frozenset({"modified", "modified_by", "creation", "owner", "idx", "docstatus"})
 _BATCH_SIZE = 100
 _MAX_ROWS_PER_TICK = 10_000
@@ -207,8 +206,8 @@ def _build_record_event(
         raise RecordEventError("EVS-TYPE-001", f"unsupported record event type: {entity}.{verb}")
     if not _is_valid_ulid(event_id):
         raise RecordEventError("EVS-ENV-001", "event_id is not a valid ULID")
-    if (not isinstance(tenant_id, str) or not _TENANT_ID.fullmatch(tenant_id)
-            or tenant_id == "platform" or _ENGINE_NAME.search(tenant_id)):
+    # ERP-039: the shared rule (strict grammar plus engine-marker refusal); `platform` is never a tenant.
+    if not is_valid_tenant_id(tenant_id) or tenant_id == "platform":
         raise RecordEventError("EVS-TENANT-002", "invalid tenant_id for record event")
     if actor_kind not in ("user", "system"):
         raise RecordEventError("EVS-ENV-001", "invalid actor.kind")
@@ -313,8 +312,7 @@ def _tables_exist(db) -> bool:
 def _site_tenant(frappe) -> str:
     """Take the tenant from trusted provisioning configuration for this connected site."""
     tenant_id = frappe.conf.get("tenant_id")
-    if (not isinstance(tenant_id, str) or not _TENANT_ID.fullmatch(tenant_id)
-            or tenant_id == "platform" or _ENGINE_NAME.search(tenant_id)):
+    if not is_valid_tenant_id(tenant_id) or tenant_id == "platform":
         raise RuntimeError("Site tenant is missing or invalid for the event stream")
     return tenant_id
 

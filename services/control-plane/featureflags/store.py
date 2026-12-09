@@ -369,14 +369,24 @@ class InMemoryFlagStore:
                 raise FlagError("FLG-003")
             self._proposals[p.proposal_id] = p
 
-    def take_proposal(self, proposal_id, now: int, not_by=None):
+    def take_proposal(self, proposal_id, now: int, not_by=None, same_human=None):
         """Single use: the proposal is removed whether or not the caller then
-        succeeds, so an approval can never be replayed."""
+        succeeds, so an approval can never be replayed. `same_human(proposal)` (PLT-047)
+        is asked before removal: anything but False (True, an error, a bad value)
+        raises FLG-012 and leaves the proposal live, so an account of the proposer's
+        own person can neither approve nor burn it."""
         with self._lock:
             self._check()
             p = self._proposals.get(proposal_id) if isinstance(proposal_id, str) else None
             if p is None or p.proposer == not_by:
                 return None  # the proposer cannot burn their own proposal either
+            if same_human is not None:
+                try:
+                    same = same_human(p)
+                except Exception:
+                    same = None
+                if same is not False:
+                    raise FlagError("FLG-012")
             del self._proposals[proposal_id]
             return p if p.expires_at > now else None
 

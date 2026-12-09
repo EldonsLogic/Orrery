@@ -16,7 +16,10 @@ record; every refusal is noted as a denial.
 Honest limit (Q-450, Q-431): claims carry no human-versus-agent flag. "Never an
 agent" rests on (1) realm separation (an agent has no staff-realm session), (2) the
 staff role, which is provisioned only to named humans, (3) a refusal of
-agent-looking subject ids, and (4) two distinct people having to agree."""
+agent-looking subject ids, and (4) two distinct people having to agree. "Distinct"
+is asked of identity at approval time (PLT-047): an approver whose staff link group
+meets the proposer's, or who shares a verified channel with it, is refused (FLG-012)
+and cannot burn the proposal; a lookup error refuses too."""
 
 import dataclasses
 import re
@@ -113,6 +116,14 @@ class FlagAdmin:
         if not ok:
             self._deny(claims, action, "FLG-013")
             raise FlagError("FLG-013")
+
+    def _same_human(self, claims, proposal) -> bool:
+        """PLT-047: asked at approval time. False only when identity says the approver
+        is a different human from the proposer and from the user a user rule targets
+        (no link either way or through a chain, no shared verified channel, not a
+        linked customer person); a lookup error raises, so the caller refuses."""
+        parties = (proposal.proposer,) + ((proposal.user_id,) if proposal.user_id else ())
+        return self.idn.same_human_as_any(claims.subject, parties)
 
     def _deny(self, claims, action, code, **target):
         """`target` (level, flag_key, tenant_id) says what was refused."""
@@ -297,7 +308,12 @@ class FlagAdmin:
         action = "approve"
         staff = self._staff(claims, action)
         self._require_role(staff, action)
-        p = self.store.take_proposal(proposal_id, self._now(), not_by=staff.subject)  # single use
+        try:  # single use; an account of the proposer's own person is refused first (PLT-047)
+            p = self.store.take_proposal(proposal_id, self._now(), not_by=staff.subject,
+                                         same_human=lambda prop: self._same_human(staff, prop))
+        except FlagError as e:
+            self._deny(claims, action, e.code)
+            raise
         if p is None:
             self._deny(claims, action, "FLG-015")
             raise FlagError("FLG-015")

@@ -20,7 +20,11 @@ How it stays honest.
   resolver. Anything unexpected denies. A step-up is consumed by one decision. The reviewer must not be the author or
   anyone in `involved` (requester, attester, signer, and the staff accounts the host says are linked to the author),
   nor a staff member linked to a customer person in it. `involved` only grows (resubmission unions); component
-  requests and sign-offs need it non-empty; `linked_staff` is a required host input.
+  requests and sign-offs need it non-empty; `linked_staff` is a required host input. At claim, decide and clear_hold
+  the queue also asks identity (`same_human_as_any`, PLT-047) whether the reviewer may be the same human as the author
+  or anyone involved (link group either way or through a chain, shared verified channel); a lookup error refuses.
+- Service tokens (kind `service`, Q-490) are served only on `hold_item` (role `hold_issuer`) and the evidence routes
+  (role `evidence_reader`), never with a step-up; every other route refuses them (PLT-047).
 - A decision binds the item's content digest. The host passes the content it loaded from its own store, never the
   caller's; if it no longer matches, the decision is refused and an old approval reads as stale.
 - Time is the identity (host) clock only, never the caller's: whole seconds inside a fixed window; an act older than
@@ -50,8 +54,9 @@ from pathlib import Path
 from .canon import DIGEST_RE, content_digest, id_list, ident, note_text, tenant as _tenant_id
 from .errors import ReviewError
 
-from identity import IdentityError, Realm  # services/control-plane is on sys.path
+from identity import IdentityError, PrincipalKind, Realm  # services/control-plane is on sys.path
 from identity.audit import ALLOW, DENY
+from identity.service import SERVICE_ROLES
 from identity.tokens import check_live
 
 KINDS = ("blueprint_draft", "component_request", "simulation_signoff")
@@ -321,14 +326,26 @@ class ReviewQueue:
             raise ReviewError("RQ-002")
         return host
 
-    def _reviewer(self, claims, step_up, roles_ok=frozenset({REVIEWER_ROLE})):
-        """-> (subject, linked person ids). Fails closed on anything unexpected."""
+    def _reviewer(self, claims, step_up, roles_ok=frozenset({REVIEWER_ROLE}), service_role=None):
+        """-> (subject, linked person ids). Fails closed on anything unexpected.
+
+        Service-token rule (PLT-047, Q-490, Q-482): a staff-realm token of kind `service` is served only where the route
+        names a `service_role` (`hold_issuer` on `hold_item`, `evidence_reader` on the evidence routes), only for a
+        service account holding that role and no role outside identity's SERVICE_ROLES, and never with a step-up.
+        Every other route (claim, release, decide, clear_hold, get, list) refuses a service token: those are human
+        acts or human reads. A human token needs MFA and a human account, as before."""
         try:
             check_live(claims, self._idn.now())
-            if claims.realm is not Realm.STAFF or claims.tenant is not None or claims.mfa_satisfied is not True:
+            if claims.realm is not Realm.STAFF or claims.tenant is not None:
                 raise ReviewError("RQ-003", "realm")
+            if claims.kind is PrincipalKind.HUMAN:
+                if claims.mfa_satisfied is not True:
+                    raise ReviewError("RQ-003", "realm")
+            elif not (claims.kind is PrincipalKind.SERVICE and service_role is not None and not step_up):
+                raise ReviewError("RQ-003", "kind")
             staff = self._idn.repo.get_staff(claims.subject)
-            if staff is None or not staff.active or staff.session_version != claims.session_version:
+            if (staff is None or not staff.active or staff.session_version != claims.session_version
+                    or staff.kind is not claims.kind):
                 raise ReviewError("RQ-003", "staff")
             if step_up:
                 self._idn.require_step_up(claims)
@@ -340,9 +357,25 @@ class ReviewQueue:
             raise
         except Exception:
             raise ReviewError("RQ-003", "resolver") from None
-        if type(roles) not in (tuple, list, frozenset) or not all(type(r) is str for r in roles) or not set(roles) & roles_ok:
+        if type(roles) not in (tuple, list, frozenset) or not all(type(r) is str for r in roles):
+            raise ReviewError("RQ-003", "role")
+        if claims.kind is PrincipalKind.SERVICE:
+            if service_role not in roles or not set(roles) <= SERVICE_ROLES:
+                raise ReviewError("RQ-003", "role")
+        elif not set(roles) & roles_ok:
             raise ReviewError("RQ-003", "role")
         return ident(claims.subject), linked
+
+    def _same_human(self, it, who) -> None:
+        """PLT-047: identity decides, at decision time, whether the reviewer may be the same human as the author or
+        anyone involved (link group in either direction or through a chain, a shared verified channel, a linked
+        customer person). The host's `linked_staff` list is not relied on alone. A lookup error refuses (RQ-007)."""
+        try:
+            same = self._idn.same_human_as_any(who, (it.author, *it.involved))
+        except Exception:
+            raise ReviewError("RQ-007", "link_lookup") from None
+        if same is not False:
+            raise ReviewError("RQ-007", "same_person" if same is True else "link_lookup")
 
     def _audit(self, action, code, subject, tenant_id, detail):
         try:
@@ -432,7 +465,7 @@ class ReviewQueue:
         evidence ineligible until `clear_hold`."""
         def go():
             t, at = _tenant_id(tenant_id), self._now()
-            who, _ = self._reviewer(claims, step_up=False, roles_ok=HOLD_ROLES)
+            who, _ = self._reviewer(claims, step_up=False, roles_ok=HOLD_ROLES, service_role="hold_issuer")
             it = self._fold(item_id, t)
             if reason not in HOLD_REASONS:
                 raise ReviewError("RQ-001", "reason")
@@ -455,6 +488,7 @@ class ReviewQueue:
                 raise ReviewError("RQ-002", "regression")
             if self._conflict(it, who, linked):
                 raise ReviewError("RQ-007")
+            self._same_human(it, who)
             if not it.hold:
                 raise ReviewError("RQ-005")
             self._append(item_id, t, "hold_cleared", at, who, {})
@@ -483,6 +517,7 @@ class ReviewQueue:
                 raise ReviewError("RQ-002", "regression")
             if self._conflict(it, who, linked):
                 raise ReviewError("RQ-007")
+            self._same_human(it, who)
             if self._state(it, at) != "pending":
                 raise ReviewError("RQ-005")
             self._append(item_id, t, "claimed", at, who, {"expires_at": at + self._ttl})
@@ -513,6 +548,7 @@ class ReviewQueue:
                 raise ReviewError("RQ-002", "regression")
             if self._conflict(it, who, linked):
                 raise ReviewError("RQ-007")
+            self._same_human(it, who)
             if self._state(it, at) != "claimed" or it.claim[0] != who:
                 raise ReviewError("RQ-006")
             if type(decision) is not str or decision not in DECISIONS:
@@ -592,7 +628,7 @@ class ReviewQueue:
         pin what it read. Never an instruction to promote."""
         def go():
             t, at = _tenant_id(tenant_id), self._now()
-            self._reviewer(claims, step_up=False, roles_ok=READER_ROLES)
+            self._reviewer(claims, step_up=False, roles_ok=READER_ROLES, service_role="evidence_reader")
             it = self._fold(item_id, t)
             fresh = content_digest(current_content) == it.digest
             approved = it.status == "approved" and not it.hold
@@ -628,7 +664,7 @@ class ReviewQueue:
         missing, open, rejected, held or stale item, or any broken log of the tenant, blocks."""
         def go():
             t, at = _tenant_id(tenant_id), self._now()
-            self._reviewer(claims, step_up=False, roles_ok=READER_ROLES)
+            self._reviewer(claims, step_up=False, roles_ok=READER_ROLES, service_role="evidence_reader")
             ref = ident(subject_ref)
             if type(required) is not dict or "blueprint_draft" not in required or any(k not in KINDS for k in required):
                 raise ReviewError("RQ-001", "required")

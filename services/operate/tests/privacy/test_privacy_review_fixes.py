@@ -475,3 +475,17 @@ def test_a_year_shaped_phone_with_a_spaced_tail_is_masked(text):
 
 def test_an_amount_after_a_no_break_space_keeps_its_digits():
     assert mask("1012345678 12,500") == "[pd:number] 12,500"
+
+
+# round 3 fix-check: M1 (a phone with the `00` international prefix and dots), L3 (the international floor of 12 digits)
+@pytest.mark.parametrize("text", ["tel 00971.50.123.4567", "00.966.55.123.4567", "00971-50.123.4567", "0055.123.4567"])
+def test_m1_double_zero_prefix_phone_with_dots_is_masked(text):
+    out = mask(text)
+    assert "[pd:phone]" in out and out.count("[pd:") == 1 and sum(c.isdigit() for c in out) <= 4, out
+    assert "971" not in out and "966" not in out and "123" not in out, out
+
+
+def test_l3_international_phone_with_fewer_than_12_masked_digits_is_masked_whole():
+    """The amount cut needs 12 masked digits for an international phone: 11 are masked whole, so no digit shows."""
+    assert mask("+9665512345 6 12,500") == "[pd:phone],500"
+    assert mask("+96655123456 7 12,500") == "[pd:phone] 12,500"

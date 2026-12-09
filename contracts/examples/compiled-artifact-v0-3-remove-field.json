@@ -1,15 +1,15 @@
 {
-  "artifactId": "art_57e9e1123212ee8905264457b40ec9eb",
+  "artifactId": "art_0ee02a5d436999eb87495f610a8e310f",
   "artifactSchema": "0.3.0",
   "blueprint": {
     "base": {
-      "hash": "sha256:7016c3e9419503e7bf6b3f158aec6c156711619af52dd22c5d4d6d1837677e1e",
+      "hash": "sha256:220d83b26d97ed024ede34c160247815d16526ed37f0944c7539df1ddaf8ddfd",
       "revision": 2
     },
-    "diffHash": "sha256:20d62dc59195514737a1e3840ec7c32203526840c0c0a0d7e9bdb487711052fb",
+    "diffHash": "sha256:4411e341b91db3799f4a23132da8aacc4ab33a10017802128ccf56e92e5ec647",
     "id": "example-trading-001",
     "target": {
-      "hash": "sha256:f224105b7a4804d3a1812bb4a620603921cc337920688f0d6dcb8a7945861e60",
+      "hash": "sha256:dc62fccda07de69ca49a59fcc9b479d0bced36c0740c8fa24b38056d35e57a49",
       "revision": 3
     }
   },
@@ -50,26 +50,26 @@
     }
   ],
   "engineTarget": {
-    "adapter": "frappe",
+    "adapter": "change_engine",
     "versionSet": "set-example"
   },
   "integrity": {
     "algorithm": "sha256-canonical-json-v1",
-    "contentHash": "sha256:57e9e1123212ee8905264457b40ec9eb71e5cbfd1e14ad1172cdcf61498ad8cd",
+    "contentHash": "sha256:0ee02a5d436999eb87495f610a8e310fd8957d6dc56ff70122c19ca021a4d846",
     "signature": null
   },
   "inverse": {
-    "artifactId": "art_95dde16e62366686b4ea81a31c80bd43",
+    "artifactId": "art_227215af35280f26f71952ba36152875",
     "artifactSchema": "0.3.0",
     "blueprint": {
       "base": {
-        "hash": "sha256:f224105b7a4804d3a1812bb4a620603921cc337920688f0d6dcb8a7945861e60",
+        "hash": "sha256:dc62fccda07de69ca49a59fcc9b479d0bced36c0740c8fa24b38056d35e57a49",
         "revision": 3
       },
-      "diffHash": "sha256:0ae26c873c90acaeb228c57cdcefc2ee5b81cd7cf282559802bfdb4f7a6f04e2",
+      "diffHash": "sha256:82ad0e34afd2e513d41bff9f9627b1e427fec9e64d00750d4f51c29a08fd76cf",
       "id": "example-trading-001",
       "target": {
-        "hash": "sha256:7016c3e9419503e7bf6b3f158aec6c156711619af52dd22c5d4d6d1837677e1e",
+        "hash": "sha256:220d83b26d97ed024ede34c160247815d16526ed37f0944c7539df1ddaf8ddfd",
         "revision": 2
       }
     },
@@ -110,12 +110,12 @@
       }
     ],
     "engineTarget": {
-      "adapter": "frappe",
+      "adapter": "change_engine",
       "versionSet": "set-example"
     },
     "integrity": {
       "algorithm": "sha256-canonical-json-v1",
-      "contentHash": "sha256:95dde16e62366686b4ea81a31c80bd43e2bb8bcd59d1977541db439a0febf226",
+      "contentHash": "sha256:227215af35280f26f71952ba361528752443991ab966cb50b5d0a04c93faae99",
       "signature": null
     },
     "inverse": null,

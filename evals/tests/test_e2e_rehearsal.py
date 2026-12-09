@@ -83,7 +83,7 @@ class RealValidator:
     """The Blueprint validator the machine runs at the owner gate: real rules, fixture registry (what the host wires)."""
     def __init__(self):
         reg = {}
-        for m in cmp.manifests():
+        for m in cmp.manifests() + report_library():
             reg.setdefault(m["id"], []).append(m)
         self.ctx = ValidationContext(registry=reg)
 
@@ -139,9 +139,9 @@ class EnginePort:
             mapping = mapping_fixture()
             mapping["status"] = "verified"   # synthetic, as cmp.production_inputs does; the real mapping stays draft until the bench run
             mapping["engine"]["versionSet"] = content["meta"]["engineTarget"]["versionSet"]
-            res = compile_blueprint(content, cmp.registry([cmp.certify(m) for m in cmp.manifests()]), mapping, environment="production")
+            res = compile_blueprint(content, cmp.registry([cmp.certify(m) for m in cmp.manifests() + report_library()]), mapping, environment="production")
         else:
-            res = cmp.compile_fixture(bp=content, mp=mapping_fixture(), environment="sandbox")
+            res = cmp.compile_fixture(bp=content, reg=cmp.registry(cmp.manifests() + report_library()), mp=mapping_fixture(), environment="sandbox")
         if not res.ok:
             return "failed"
         site, klass = self.SITES[kind]
@@ -466,10 +466,13 @@ def test_a_stale_quote_cannot_be_approved(w):
 
 
 def test_uncovered_items_block_go_live_but_not_the_steps_before_it(monkeypatch):
-    """BPL-071 (PR #505 review): without the synthetic stubs the template's reports are uncovered. The owner may still
-    approve the draft and the build reaches cutover and sign-off, but go-live is refused and nothing is applied live."""
+    """BPL-071 (PR #505 review): without the report library and the platform stub the template's report components,
+    reports, roles and approvals are uncovered. The owner may still approve the draft and the build reaches cutover and
+    sign-off, but go-live is refused and nothing is applied live."""
     w = Rehearsal(monkeypatch, cover_reports=False)
-    assert w.gap["summary"]["uncovered"] > 0 and {r["kind"] for r in w.gap["requirements"] if r["status"] == "uncovered"} == {"report", "platform"}
+    uncovered = [r for r in w.gap["requirements"] if r["status"] == "uncovered"]
+    assert {r["kind"] for r in uncovered} == {"component", "report", "platform"}
+    assert {r["ref"] for r in uncovered if r["kind"] == "component"} == {m["id"] for m in report_library()}
     assert {r["ref"] for r in w.gap["requirements"] if r["status"] == "uncovered" and r["kind"] == "platform"} == set(FIXTURE_UNPROVIDED_PLATFORM)
     assert w.quote["blocks_production"] is True and w.quote["production_eligible"] is False
     to_cutover(w)

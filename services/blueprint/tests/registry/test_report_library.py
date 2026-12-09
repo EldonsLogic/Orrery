@@ -65,6 +65,14 @@ def test_names_match_the_template_and_requirements_match_what_the_report_reads(r
     assert any(t["path"] == "services/blueprint/tests/registry/test_report_library.py" and t["blocking"] for t in m["tests"])
 
 
+def test_the_template_references_every_report_component():
+    uses = {c["id"]: c for c in json.loads(TEMPLATE.read_text(encoding="utf-8"))["components"]}
+    for cid, m in library().items():
+        assert cid in uses, cid
+        assert uses[cid]["versionRange"] == "^0.1.0" and uses[cid]["provenance"]["source"] == "template"
+        assert m["version"] == "0.1.0"
+
+
 def test_only_the_vat_summary_is_flagged_as_touching_tax():
     flagged = {cid for cid, m in library().items() if m["certification"]["touchesLedgerOrTax"]}
     assert flagged == {"reports.vat_summary"}

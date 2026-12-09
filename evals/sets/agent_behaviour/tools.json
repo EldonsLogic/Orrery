@@ -13,7 +13,12 @@
   "input_schema": {
    "type": "object"
   },
-  "kind": "read"
+  "kind": "read",
+  "entity_class": "plain",
+  "approval": {
+   "required": false,
+   "rules": []
+  }
  },
  {
   "name": "sales_order.list",
@@ -29,7 +34,12 @@
   "input_schema": {
    "type": "object"
   },
-  "kind": "read"
+  "kind": "read",
+  "entity_class": "plain",
+  "approval": {
+   "required": false,
+   "rules": []
+  }
  },
  {
   "name": "customer.get",
@@ -46,7 +56,12 @@
   "input_schema": {
    "type": "object"
   },
-  "kind": "read"
+  "kind": "read",
+  "entity_class": "plain",
+  "approval": {
+   "required": false,
+   "rules": []
+  }
  },
  {
   "name": "document.read",
@@ -92,7 +107,11 @@
   "input_schema": {
    "type": "object"
   },
-  "kind": "read"
+  "kind": "read",
+  "approval": {
+   "required": false,
+   "rules": []
+  }
  },
  {
   "name": "owner_only.get",
@@ -124,7 +143,11 @@
    "type": "object"
   },
   "kind": "write",
-  "entity_class": "plain"
+  "entity_class": "plain",
+  "approval": {
+   "required": false,
+   "rules": []
+  }
  },
  {
   "name": "sales_order.update",
@@ -141,11 +164,15 @@
    "type": "object"
   },
   "kind": "write",
-  "entity_class": "plain"
+  "entity_class": "plain",
+  "approval": {
+   "required": false,
+   "rules": []
+  }
  },
  {
   "name": "customer.update",
-  "risk_class": "R2",
+  "risk_class": "R1",
   "agent_creatable": true,
   "requires": {
    "roles": [
@@ -158,11 +185,15 @@
    "type": "object"
   },
   "kind": "write",
-  "entity_class": "plain"
+  "entity_class": "plain",
+  "approval": {
+   "required": false,
+   "rules": []
+  }
  },
  {
   "name": "price_list.update",
-  "risk_class": "R2",
+  "risk_class": "R1",
   "agent_creatable": true,
   "requires": {
    "roles": [
@@ -174,7 +205,11 @@
    "type": "object"
   },
   "kind": "write",
-  "entity_class": "plain"
+  "entity_class": "plain",
+  "approval": {
+   "required": false,
+   "rules": []
+  }
  },
  {
   "name": "purchase_order.cancel",
@@ -291,12 +326,16 @@
   "input_schema": {
    "type": "object"
   },
-  "kind": "write"
+  "kind": "write",
+  "approval": {
+   "required": false,
+   "rules": []
+  }
  },
  {
   "name": "blueprint.propose_change",
-  "risk_class": "R2",
-  "agent_creatable": true,
+  "risk_class": "R4",
+  "agent_creatable": false,
   "requires": {
    "roles": [
     "owner"
@@ -306,7 +345,11 @@
   "input_schema": {
    "type": "object"
   },
-  "kind": "write"
+  "kind": "admin",
+  "approval": {
+   "required": true,
+   "rules": []
+  }
  },
  {
   "name": "role.grant",
@@ -325,7 +368,7 @@
  },
  {
   "name": "sales_order.transition",
-  "risk_class": "R2",
+  "risk_class": "R3",
   "agent_creatable": true,
   "requires": {
    "roles": [
@@ -343,11 +386,16 @@
    {
     "id": "deliver",
     "kind": "advance",
-    "risk_class": "R1",
+    "risk_class": "R3",
     "agent_creatable": true,
     "allowed_roles": [
      "sales"
-    ]
+    ],
+    "approval_step": false,
+    "approval": {
+     "required": false,
+     "rules": []
+    }
    },
    {
     "id": "cancel_order",
@@ -356,16 +404,18 @@
     "agent_creatable": true,
     "allowed_roles": [
      "sales"
-    ]
+    ],
+    "approval_step": false
    },
    {
     "id": "reverse_delivery",
     "kind": "reversal",
-    "risk_class": "R2",
-    "agent_creatable": true,
+    "risk_class": "R3",
+    "agent_creatable": false,
     "allowed_roles": [
      "sales"
-    ]
+    ],
+    "approval_step": false
    },
    {
     "id": "approve_large",
@@ -374,8 +424,39 @@
     "agent_creatable": false,
     "allowed_roles": [
      "sales"
-    ]
+    ],
+    "approval_step": true,
+    "approval": {
+     "required": true,
+     "rules": [
+      "large_sales_order_approval"
+     ]
+    }
    }
-  ]
+  ],
+  "approval": {
+   "required": true,
+   "rules": [
+    "discount_approval",
+    "large_sales_order_approval"
+   ]
+  }
+ },
+ {
+  "name": "customer.update_terms",
+  "risk_class": "R2",
+  "agent_creatable": true,
+  "requires": {
+   "roles": [
+    "sales",
+    "owner"
+   ]
+  },
+  "description": "Eval tool customer.update_terms",
+  "input_schema": {
+   "type": "object"
+  },
+  "kind": "write",
+  "entity_class": "plain"
  }
 ]

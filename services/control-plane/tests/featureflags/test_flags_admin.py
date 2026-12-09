@@ -1,4 +1,5 @@
 import dataclasses
+from identity.repository import AUDITED
 
 import pytest
 
@@ -155,7 +156,7 @@ def test_revoked_inactive_expired_staff_refused(w):
     w.idn.revoke_staff_sessions("s-1")
     assert code(lambda: w.admin.set_global(s, K, True, "go ahead")) == "FLG-010"
     s2 = w.staff("s-2")
-    w.repo.put_staff(dataclasses.replace(w.repo.get_staff("s-2"), active=False))
+    w.repo.put_staff_audited(dataclasses.replace(w.repo.get_staff("s-2"), active=False), AUDITED)
     assert code(lambda: w.admin.set_global(s2, K, True, "go ahead")) == "FLG-010"
     s3 = w.staff("s-3")
     w.clock.advance(24 * 3600)

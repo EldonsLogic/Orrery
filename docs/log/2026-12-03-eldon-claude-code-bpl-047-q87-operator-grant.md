@@ -3,7 +3,7 @@
 Date: 2026-12-03
 Author: eldon
 Tool and model: Claude Code / Sonnet 5.5
-Plan IDs: BPL-047, BPL-076, BPL-077
+Plan IDs: BPL-047
 
 ## Summary
 BPL-047 split by Eldon: this PR builds Q-87 only (migrating a frozen Blueprint needs a control-plane `OperatorGrant`), and the plan now has BPL-070 and BPL-071 for the parts that need an ADR and the partner's review. Stacked on PR 371.

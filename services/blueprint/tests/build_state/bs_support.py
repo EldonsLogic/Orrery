@@ -138,13 +138,16 @@ class OwnerApprovals:
     def __init__(self):
         self.by, self.blocked, self.quote_current, self.raises, self.patch, self.calls = None, False, True, False, {}, []
         self.blocks_production, self.drop = False, ()
+        self.uncovered_items = None   # None: one named item while blocks_production is True (BPL-074)
 
     def verify(self, t, bp, dg, qd, subject):
         self.calls.append((t, bp, dg, qd, subject))
         if self.raises:
             raise RuntimeError("down")
         ev = {"tenantId": t, "blueprintId": bp, "contentDigest": dg, "quoteDigest": qd, "approvedBy": subject if self.by == subject else None,
-              "blocked": self.blocked, "quoteCurrent": self.quote_current, "blocksProduction": self.blocks_production}
+              "blocked": self.blocked, "quoteCurrent": self.quote_current, "blocksProduction": self.blocks_production,
+              "uncoveredItems": (["vat:vat.sa"] if self.blocks_production is True else []) if self.uncovered_items is None
+              else self.uncovered_items}
         ev.update(self.patch)
         for k in self.drop:
             ev.pop(k, None)

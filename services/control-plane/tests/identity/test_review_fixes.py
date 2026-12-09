@@ -7,6 +7,7 @@ import pytest
 
 from identity import Channel, IdentityError, InMemoryRepository, TenantStatus
 from identity.policy import INVITE_PERMISSION
+from identity.repository import AUDITED
 from identity.service import secret_hash
 
 NEW = Channel("email", "new@example.test")
@@ -130,7 +131,7 @@ def test_check_access_after_staff_sessions_revoked(w):
 def test_check_access_after_staff_deactivated(w):
     gid = _approved(w)
     staff = w.staff_claims()
-    w.repo.put_staff(replace(w.repo.get_staff("s-1"), active=False))
+    w.repo.put_staff_audited(replace(w.repo.get_staff("s-1"), active=False), AUDITED)
     assert code(lambda: w.support.check_access(staff, gid, "t-a", "read:invoices")) == "IDN-010"
     assert code(lambda: w.support.request(staff, "t-a", "x", SCOPE, 60)) == "IDN-010"
 

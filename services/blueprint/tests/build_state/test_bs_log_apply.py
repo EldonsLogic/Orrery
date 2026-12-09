@@ -281,7 +281,7 @@ def test_idempotency_key_is_bound_to_tenant_blueprint_kind_digest_attempt():
 def test_labels_both_languages_and_no_engine_name():
     for lang in ("en", "ar"):
         assert all(k in build_state._LABELS[lang] and build_state._LABELS[lang][k].strip() for k in label_keys())
-    assert set(build_state._LABELS["en"]) == set(build_state._LABELS["ar"]) == label_keys()
+    assert set(build_state._LABELS["en"]) == set(build_state._LABELS["ar"]) == label_keys()  # BPL-074: the BS-018 "some" key is registered in label_keys()
     assert all(re.search("[؀-ۿ]", build_state._LABELS["ar"][k]) for k in label_keys())
     assert label("bs.state.live", "en") == "Live"
     s = World().to("draft").status()
@@ -290,7 +290,7 @@ def test_labels_both_languages_and_no_engine_name():
     for p in root.rglob("*"):
         if p.is_file() and p.suffix in (".py", ".json") and p.parent.name != "tests":
             assert not re.search(r"frappe|erpnext", p.read_text(), re.I), p
-    assert set(CODES) == {f"BS-{i:03d}" for i in range(1, 18)}
+    assert set(CODES) == {f"BS-{i:03d}" for i in range(1, 19)}   # BS-018: BPL-074
 
 
 def test_audit_records_the_verified_actor_for_allow_and_deny():

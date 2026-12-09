@@ -122,6 +122,9 @@ class FlagAdmin:
         is a different human from the proposer and from the user a user rule targets
         (no link either way or through a chain, no shared verified channel, not a
         linked customer person); a lookup error raises, so the caller refuses."""
+        if self.idn.repo.get_staff(proposal.proposer) is None:
+            # a proposer is always a staff account: no row is a failed lookup (review item 2)
+            raise IdentityError("IDN-071", "link_lookup_failed")
         parties = (proposal.proposer,) + ((proposal.user_id,) if proposal.user_id else ())
         return self.idn.same_human_as_any(claims.subject, parties)
 
@@ -312,7 +315,7 @@ class FlagAdmin:
             p = self.store.take_proposal(proposal_id, self._now(), not_by=staff.subject,
                                          same_human=lambda prop: self._same_human(staff, prop))
         except FlagError as e:
-            self._deny(claims, action, e.code)
+            self._deny(claims, action, e.code, reason=e.reason or None)
             raise
         if p is None:
             self._deny(claims, action, "FLG-015")

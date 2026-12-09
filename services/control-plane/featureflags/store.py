@@ -371,24 +371,30 @@ class InMemoryFlagStore:
 
     def take_proposal(self, proposal_id, now: int, not_by=None, same_human=None):
         """Single use: the proposal is removed whether or not the caller then
-        succeeds, so an approval can never be replayed. `same_human(proposal)` (PLT-047)
-        is asked before removal: anything but False (True, an error, a bad value)
-        raises FLG-012 and leaves the proposal live, so an account of the proposer's
-        own person can neither approve nor burn it."""
+        succeeds, so an approval can never be replayed. An expired proposal is removed
+        and is None for every caller. `same_human(proposal)` (PLT-047) is required and
+        asked before removal: True raises FLG-012 (`same_person`); an error, a bad
+        value or a missing check raises FLG-012 (`link_lookup`). Either way the
+        proposal stays live, so an account of the proposer's own person can neither
+        approve nor burn it. This in-memory store asks under its lock; a real store
+        reads the proposal, asks identity outside any transaction, then removes it
+        with a compare-and-set on the row it read."""
         with self._lock:
             self._check()
             p = self._proposals.get(proposal_id) if isinstance(proposal_id, str) else None
             if p is None or p.proposer == not_by:
                 return None  # the proposer cannot burn their own proposal either
-            if same_human is not None:
-                try:
-                    same = same_human(p)
-                except Exception:
-                    same = None
-                if same is not False:
-                    raise FlagError("FLG-012")
+            if p.expires_at <= now:
+                del self._proposals[proposal_id]
+                return None
+            try:
+                same = same_human(p) if callable(same_human) else None
+            except Exception:
+                same = None
+            if same is not False:
+                raise FlagError("FLG-012", "same_person" if same is True else "link_lookup")
             del self._proposals[proposal_id]
-            return p if p.expires_at > now else None
+            return p
 
     def discard_proposal(self, proposal_id) -> None:
         """Withdraw a proposal whatever the store's state. It only removes an

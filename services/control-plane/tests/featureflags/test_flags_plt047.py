@@ -83,3 +83,40 @@ def test_approver_who_is_the_targeted_user_is_refused(w):
                         tenant_id="t-a", user_id="u-1")
     assert err(lambda: w.admin.approve(w.fresh("s-2"), p.proposal_id)) == "FLG-012"
     assert ("t-a", "u-1") not in w.store.get_flag("pay.run_batching").users
+
+
+# -- review of #629 (Eldon line-by-line, items 2, 3, 5, 6, 11) -------------------------
+def test_non_bool_identity_answer_refuses(w):
+    p = propose(w)
+    w.idn.same_human_as_any = lambda *a: "no"
+    assert err(lambda: w.admin.approve(w.fresh("s-2"), p.proposal_id)) == "FLG-012"
+    assert not on(w)
+
+
+def test_proposer_without_a_staff_row_refuses(w):
+    p = propose(w)
+    del w.repo._staff["s-1"]
+    assert err(lambda: w.admin.approve(w.fresh("s-2"), p.proposal_id)) == "FLG-012"
+    assert w.store.denials()[-1]["reason"] == "link_lookup"
+
+
+def test_same_person_and_lookup_failure_are_recorded_apart(w):
+    p = propose(w)
+    row(w, "s-2", linked_staff_ids=frozenset({"s-1"}))
+    err(lambda: w.admin.approve(w.fresh("s-2"), p.proposal_id))
+    assert w.store.denials()[-1]["reason"] == "same_person"
+
+
+def test_take_proposal_needs_the_same_person_check(w):
+    p = propose(w)
+    with pytest.raises(FlagError) as e:
+        w.store.take_proposal(p.proposal_id, w.clock(), not_by="s-2")
+    assert e.value.code == "FLG-012"
+    assert w.store.take_proposal(p.proposal_id, w.clock(), not_by="s-2", same_human=lambda prop: False) is not None
+
+
+def test_expired_proposal_is_expired_for_everyone(w):
+    p = propose(w)
+    row(w, "s-2", linked_staff_ids=frozenset({"s-1"}))
+    w.clock.advance(901)
+    assert err(lambda: w.admin.approve(w.fresh("s-2"), p.proposal_id)) == "FLG-015"

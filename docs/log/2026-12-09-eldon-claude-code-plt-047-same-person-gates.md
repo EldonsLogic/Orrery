@@ -24,3 +24,8 @@ Unknown.
 
 ## Next step
 PLT-048 (staff change apply recovery), stacked on this branch. Follow-ups for the PR body: services/control-plane/README.md (outside this row's paths) should name the new rules; Q-482's step-up for a human `hold_item` is not part of this row.
+
+## Review fixes (Eldon line-by-line on #629 at 09e34b18)
+- Item 1 (Medium): the linked customer persons' verified channels join the group's channels; a linked person with no record fails closed (IDN-071). Tests both directions plus the missing record.
+- Item 2: the flag gate refuses a proposer with no staff row; the queue keeps non-record ids as a named residual in its docstring.
+- Item 3: `take_proposal` refuses when no same-person check is given (FLG-012). Item 4: store docstring states the real-store order. Item 5: expiry is checked first (FLG-015 for everyone). Item 6: the denial carries `reason` `same_person` or `link_lookup`. Item 8: a human token without MFA is recorded as `mfa`. Item 11: tests for a non-bool identity answer at both gates and for an agent-kind claim at the queue.

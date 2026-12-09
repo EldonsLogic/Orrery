@@ -161,10 +161,23 @@ def test_ambiguous_separator_and_day_month_need_check():
 def test_currency_forms_and_symbol_ambiguity():
     for line, code, amb in (("Total 10.00 SAR", "SAR", False), ("المجموع ١٠٫٠٠ د.إ", "AED", False),
                             ("Total 10 EGP", "EGP", False), ("المجموع ١٠ ريال قطري", "QAR", False),
-                            ("Total ﷼ 10.00", "SAR", True)):
+                            ("Total ﷼ 10.00", None, True)):
         v = vals(run([tokens([line])])[0])
-        assert v["field:currency#norm"]["text"] == code
+        assert v.get("field:currency#norm", {}).get("text") == code
         assert ("ambiguous_symbol" in v["field:currency#meta"]["text"]) is amb
+
+
+def test_bare_rial_sign_leaves_currency_unset_for_a_human():
+    # Q-117: a bare rial sign may be SAR or QAR; no default, the value goes to a human.
+    out, _ = run([tokens(["Total ﷼ 10.00"])])
+    v = vals(out)
+    assert "field:currency#norm" not in v
+    assert v["field:currency"]["text"] == "﷼"
+    assert "needs_human_check=true" in v["field:currency#meta"]["text"]
+    assert "SAR" not in v["field:currency#meta"]["text"]
+    assert len(issues(out, "needs_human_check")) >= 1
+    # an explicit code on the same line still wins over the bare sign
+    assert vals(run([tokens(["Total ﷼ 10.00 ر.ق"])])[0])["field:currency#norm"]["text"] == "QAR"
 
 
 def test_bidi_and_zero_width_controls_in_ocr_text_are_stripped_and_counted():

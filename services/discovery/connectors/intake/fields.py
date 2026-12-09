@@ -149,8 +149,8 @@ def extract_fields(lines: list, threshold: float, tolerance: Decimal) -> dict:
                     add(f"line_item_{n}.amount", line, m.start(4), m.end(4), money(am[0]), "decimal", flg)
                     items.append(am[0])
     if cur:
-        (code, amb, span), line = cur
-        add("currency", line, span[0], span[1], norm=code, norm_kind="iso_4217",
+        (code, amb, span), line = cur  # code None: bare rial sign, left unset for a human (Q-117)
+        add("currency", line, span[0], span[1], norm=code, norm_kind="iso_4217" if code else "",
             flags=["ambiguous_symbol"] if amb else [])
     checks = []
     if items:

@@ -111,12 +111,13 @@ _RIAL_SIGN = "﷼"
 
 
 def find_currency(f: str) -> Optional[tuple]:
-    """Return (code, ambiguous, span). The bare rial sign is read as SAR and flagged ambiguous."""
+    """Return (code, ambiguous, span). A bare rial sign has no code (None) and is flagged ambiguous:
+    it may be SAR or QAR, so the currency stays unset for a human to choose (Q-117)."""
     for code, rx in _CUR:
         m = rx.search(f)
         if m:
             return code, False, m.span()
     i = f.find(_RIAL_SIGN)
     if i >= 0:
-        return "SAR", True, (i, i + 1)
+        return None, True, (i, i + 1)
     return None

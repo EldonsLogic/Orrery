@@ -1,0 +1,98 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:platform:contract:country-pack-registry-row:0.1.0",
+  "version": "0.1.0",
+  "title": "Tenant registry row for country packs",
+  "description": "Draft. One tenant's row in the tenant registry (control plane) for one country: the site class, the rollout cohort and which pin is current. PinSource returns siteClass and cohort from here, never from the pin or the caller (ADR-0071 1.10, 3.1; CMP39-T49). The control plane (CMP-047) writes it; the loader never does. Unknown keys are refused. Rules JSON Schema cannot express are in x-validator-rules.",
+  "x-validator-rules": [
+    "rowSeq goes up by one on every change of the row for the tenant and country",
+    "pinSeq, when present, is the pinSeq of the tenant's current country_pack_pin for the same tenantId and countryCode; a row without pinSeq has no pin and the loader refuses pin_missing",
+    "pinSeq never decreases and cannot be cleared once a production row has a pin; a rollback writes a new pin at the next pinSeq (founder_rollback), it never points the row at an older pin record",
+    "a repo pin may be current only when siteClass is sandbox or test; a repo pin on a production row is refused (unsigned_repo_pack) when the row or the pin is written, as well as at load",
+    "siteClass changes only by a staff action recorded in the audit store; moving a row to production needs a store pin (source store) as its current pin",
+    "a row never changes tenantId and countryCode (row_identity_changed), and a production row never changes siteClass (production_site_class_locked): a downgrade would let an unsigned repo pin become current",
+    "cohort changes only by a staff or scheduler service action with a CMP-038 schedule: a row whose cohort differs from the prior row's, or a first row (rowSeq 1) with cohort canary, carries that schedule's scheduleRef (cohort_change_needs_schedule otherwise); a caller-supplied cohort is ignored at load (CMP39-T49)",
+    "changedBy is a staff or service subject: it goes to the platform security stream, never to a tenant audit; the tenant audit entry carries auditId only (#316 decisions 2 and 6)",
+    "auditId is the one audit id of the row change, the same in the registry and the SEC-008 AuditStore entry; the write is refused when the audit write fails"
+  ],
+  "type": "object",
+  "required": [
+    "v",
+    "typ",
+    "tenantId",
+    "countryCode",
+    "siteClass",
+    "cohort",
+    "rowSeq",
+    "changedBy",
+    "changedAt",
+    "auditId"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "v": {
+      "const": 1
+    },
+    "typ": {
+      "const": "country_pack_registry_row"
+    },
+    "tenantId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}(?![\\s\\S])"
+    },
+    "countryCode": {
+      "$ref": "urn:platform:contract:country-pack-common:0.1.0#/$defs/countryCode"
+    },
+    "siteClass": {
+      "enum": [
+        "sandbox",
+        "test",
+        "production"
+      ]
+    },
+    "cohort": {
+      "enum": [
+        "canary",
+        "general"
+      ]
+    },
+    "pinSeq": {
+      "$ref": "urn:platform:contract:country-pack-common:0.1.0#/$defs/posInt"
+    },
+    "scheduleRef": {
+      "$ref": "urn:platform:contract:country-pack-common:0.1.0#/$defs/ref"
+    },
+    "rowSeq": {
+      "$ref": "urn:platform:contract:country-pack-common:0.1.0#/$defs/posInt"
+    },
+    "changedBy": {
+      "type": "object",
+      "required": [
+        "actorKind",
+        "subject",
+        "tokenId"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "actorKind": {
+          "enum": [
+            "staff",
+            "service"
+          ]
+        },
+        "subject": {
+          "$ref": "urn:platform:contract:country-pack-common:0.1.0#/$defs/staffSubject"
+        },
+        "tokenId": {
+          "$ref": "urn:platform:contract:country-pack-common:0.1.0#/$defs/ref"
+        }
+      }
+    },
+    "changedAt": {
+      "$ref": "urn:platform:contract:country-pack-common:0.1.0#/$defs/utcTime"
+    },
+    "auditId": {
+      "$ref": "urn:platform:contract:country-pack-common:0.1.0#/$defs/ref"
+    }
+  }
+}

@@ -107,7 +107,7 @@ test('storeFromEnv: unset keeps memory (null), complete gives a rest store, part
 });
 
 // Handler failure modes with the store down (thrown, hanging or garbage): pay, accept, storefront 503; unsubscribe never blocked.
-const keys = { pay: { active: 'k1', secrets: { k1: 'p'.repeat(40) } }, accept: { active: 'k1', secrets: { k1: 'a'.repeat(40) } }, unsubscribe: { active: 'k1', secrets: { k1: 'u'.repeat(40) } } };
+const keys = { pay: { active: 'k1', secrets: { k1: 'p'.repeat(43) } }, accept: { active: 'k1', secrets: { k1: 'a'.repeat(43) } }, unsubscribe: { active: 'k1', secrets: { k1: 'u'.repeat(43) } } };
 const now = () => Date.UTC(2030, 0, 1);
 const port = {
   async payStart() { return { status: 'ok', redirectUrl: 'https://pay.example.test/c' }; },

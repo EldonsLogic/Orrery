@@ -20,7 +20,7 @@ Business-operations contract 0.5.0 adds `reverse_payroll_journal`, the human-app
 - ADR-0114 (Proposed): payroll journal only; the engine side builds the mirror entry from the journal it holds; R4 approval modelled on AP-FIN-02 (owner approver, not the initiator, human initiator, expiry required, no break-glass, no self-approval); one reversal per journal and the run ref stays bound, so the corrected journal needs a new run ref. Owner-only approver is the point for Eldon's line-by-line.
 
 ## Verification
-- 147 contract tests pass. Eleven mutations of the reference (each hold, the R4 checks, the mirror, the expiry, the recomputed digest, the date check, the held-journal check) each fail at least one test.
+- 147 contract tests pass. Thirteen mutations of the reference (each hold, the R4 checks, the mirror, the expiry, the subject, the sent and the recomputed digest, the date check, the held-journal check) each fail at least one vector or test.
 
 ## Tokens or cost
 Unknown.

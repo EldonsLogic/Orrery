@@ -4,10 +4,10 @@ from registry import Registry, admit
 from registry_helpers import REGISTRY_DIR, codes, fixture_manifest, variant
 
 
-def test_all_sixteen_fixtures_admitted():
+def test_all_seventeen_fixtures_admitted():
     reg = Registry.load(REGISTRY_DIR)
     assert reg.ok and reg.issues == []
-    assert len(reg.list_components()) == 16
+    assert len(reg.list_components()) == 17  # marketing.core added by #398 line-by-line item 26
     assert reg.list_components() == sorted(reg.list_components())
 
 

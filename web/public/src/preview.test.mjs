@@ -50,6 +50,8 @@ test('gate: a refused opt-in is logged by a stable event name, with no values', 
   seen.length = 0;
   previewPortFromEnv({ VERCEL_ENV: 'production' }, HOSTS, logger); // nothing asked, nothing logged
   assert.deepEqual(seen, []);
+  const broken = { error: () => { throw new Error('log sink down'); } };
+  assert.equal(previewPortFromEnv({ ...ON, VERCEL_ENV: 'production' }, HOSTS, broken), null);
 });
 
 test('handler backstop: a synthetic port is dropped when the handler runs as production', async () => {
@@ -137,7 +139,8 @@ test('only the preview gate hands the function entry a port', () => {
   assert.doesNotMatch(api, /fixture-port|createPreviewHarness/);
 });
 
-test('functions are pinned to one region (proposed value, see README)', () => {
+test('functions are pinned to one region (the value is a founder decision, see README)', () => {
   const v = JSON.parse(readFileSync(new URL('../vercel.json', import.meta.url), 'utf8'));
-  assert.deepEqual(v.regions, ['fra1']);
+  assert.equal(v.regions.length, 1);
+  assert.match(v.regions[0], /^[a-z]{3}\d$/);
 });

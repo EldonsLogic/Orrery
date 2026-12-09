@@ -38,11 +38,11 @@ node --test web/public/src/*.test.mjs
 `src/preview.mjs` is the fixture port behind a gate, so a preview deploy can complete links before the gateway adapter exists. It is on only when all of these hold; otherwise there is no port (503), and a refused opt-in logs `public_pages_preview_adapter_refused`:
 - `VERCEL_ENV` is exactly `preview`, and `VERCEL_TARGET_ENV`, if set, is too (a custom environment is refused);
 - `PUBLIC_PREVIEW_ADAPTER` is exactly `synthetic` (leave it unset to record the "keys but no port" setup);
-- the handler is not running as production (it drops a synthetic port again).
+- the handler is not running as production (it drops a synthetic port again). This reads the same `VERCEL_ENV`, so it guards against wiring the adapter wrongly, not against a wrong `VERCEL_ENV`.
 
 The gate trusts the host to set `VERCEL_ENV` (UNVERIFIED whether a project variable can override it), so set `PUBLIC_PREVIEW_ADAPTER` on the Preview environment only. The adapter answers only refs that start with `synthetic_`; any other validly signed ref gets 503, never "done". Its state is in memory per instance, so a used link can work again after a cold start or on another instance.
 
-Preview environment variables: `PUBLIC_PREVIEW_ADAPTER=synthetic`, `PUBLIC_PAY_HOSTS=example.com` (the synthetic checkout redirects to `https://<first host>/synthetic-checkout`) and a `PUBLIC_LINK_KEYS` made for preview only, never the production keys. No route issues links. Make them locally from the repo root with the preview keys in your shell, then append each path to the preview URL:
+Turn on "Enable access to System Environment Variables" for the project (without it `VERCEL_ENV` is unset and the adapter stays off: https://vercel.com/docs/environment-variables/system-environment-variables, accessed 2026-12-09). Preview environment variables: `PUBLIC_PREVIEW_ADAPTER=synthetic`, `PUBLIC_PAY_HOSTS=example.com` (the synthetic checkout redirects to `https://<first host>/synthetic-checkout`) and a `PUBLIC_LINK_KEYS` made for preview only, never the production keys. No route issues links. Make them locally from the repo root with the preview keys in your shell, then append each path to the preview URL:
 ```
 node --input-type=module -e "import { SYNTHETIC_REFS } from './web/public/src/preview.mjs'; import { signToken } from './web/public/src/tokens.mjs'; const keys = JSON.parse(process.env.PUBLIC_LINK_KEYS); for (const [purpose, ref] of Object.entries(SYNTHETIC_REFS)) console.log('/' + purpose + '/' + signToken(keys, { purpose, ref, ttlSeconds: 3600 }));"
 ```

@@ -29,7 +29,7 @@ export function previewPortFromEnv(env, payHosts, logger = console) {
   if (asked === undefined) return null;
   const target = env.VERCEL_TARGET_ENV; // a custom environment carries its own name here
   if (asked !== 'synthetic' || env.VERCEL_ENV !== 'preview' || (target !== undefined && target !== 'preview')) {
-    logger.error('public_pages_preview_adapter_refused');
+    try { logger.error('public_pages_preview_adapter_refused'); } catch { /* logging never stops the cold start */ }
     return null;
   }
   const { port, seed } = createPreviewHarness(payHosts);

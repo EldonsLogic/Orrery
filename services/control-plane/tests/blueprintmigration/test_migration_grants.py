@@ -103,11 +103,12 @@ def test_a_stale_step_up_cannot_issue(w):
     assert _code(e) == "MGV-004"
 
 
-def test_one_step_up_issues_one_grant(w):
+def test_one_step_up_issues_one_grant_and_one_audit_event(w):
     staff, gid, _ = _issue(w)
     with pytest.raises(MigrationGrantError) as e:
         w.svc.issue(staff, gid, TENANT, w.frozen("team_reviewed"), "0.2.0")
     assert _code(e) == "MGV-004"
+    assert len(w.audit.read(TENANT)) == 1  # a refused repeat writes no grant_issued event
 
 
 @pytest.mark.parametrize("state", ["draft", "live", "future_state", None, 3])
@@ -217,8 +218,9 @@ def test_saving_a_migrated_document_appends_a_store_record(w):
     w.svc.save_migrated(staff, gid, TENANT, r, w.documents)
     saved = w.documents.get(TENANT, grant.blueprint_id, grant.revision)
     assert saved == r.blueprint and saved is not r.blueprint
-    last = w.audit.read(TENANT)[-1].payload()
-    assert last["action"] == "blueprint.migration.saved"
+    requested, last = (e.payload() for e in w.audit.read(TENANT)[-2:])
+    assert (requested["action"], last["action"]) == ("blueprint.migration.save_requested", "blueprint.migration.saved")
+    assert requested["content_sha256"] == last["content_sha256"]
     assert (last["grant_audit_ref"], last["from_version"], last["to_version"], last["previous_build_state"]) == (
         grant.audit_ref, "0.1.0", "0.2.0", "owner_approved")
     assert len(last["content_sha256"]) == 64
@@ -248,6 +250,20 @@ def test_save_refuses_an_unverified_grant_a_failed_result_or_another_tenant(w):
         w.svc.save_migrated(staff, gid, TENANT, r, w.documents)
     assert _code(e) == "MGV-010"
     assert w.documents.get(TENANT, grant.blueprint_id, grant.revision) is None
+
+
+def test_a_failed_document_write_is_recorded_and_the_save_can_be_retried(w):
+    staff, gid, grant = _issue(w)
+    r = _run(w, staff, gid, grant)
+    w.documents.fail_next = True
+    with pytest.raises(MigrationGrantError) as e:
+        w.svc.save_migrated(staff, gid, TENANT, r, w.documents)
+    assert _code(e) == "MGV-007"
+    assert w.documents.get(TENANT, grant.blueprint_id, grant.revision) is None
+    assert [ev.payload()["action"] for ev in w.audit.read(TENANT)][-2:] == [
+        "blueprint.migration.save_requested", "blueprint.migration.save_failed"]
+    w.svc.save_migrated(staff, gid, TENANT, r, w.documents)
+    assert w.documents.get(TENANT, grant.blueprint_id, grant.revision) == r.blueprint
 
 
 def test_a_failed_audit_write_on_save_stores_nothing(w):

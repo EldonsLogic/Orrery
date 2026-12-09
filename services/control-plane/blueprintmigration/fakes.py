@@ -27,6 +27,11 @@ class InMemoryGrantRecords:
             self._spent_step_ups.add(step_up_key)
             return True
 
+    def step_up_spent(self, step_up_key: tuple) -> bool:
+        self._check()
+        with self._lock:
+            return step_up_key in self._spent_step_ups
+
     def get(self, audit_ref: str):
         self._check()
         with self._lock:
@@ -50,8 +55,12 @@ class InMemoryGrantRecords:
 class InMemoryDocumentStore:
     def __init__(self) -> None:
         self._docs: dict = {}
+        self.fail_next = False  # test hook: the next save raises and stores nothing
 
     def save(self, tenant_id: str, blueprint_id: str, revision: int, document: dict) -> None:
+        if self.fail_next:
+            self.fail_next = False
+            raise RuntimeError("document store unavailable")
         self._docs[(tenant_id, blueprint_id, revision)] = copy.deepcopy(document)
 
     def get(self, tenant_id: str, blueprint_id: str, revision: int):

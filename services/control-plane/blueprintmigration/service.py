@@ -12,8 +12,10 @@ grant, and its verifier is the real one:
 - verify: the same live staff session (same session id and sign-in) re-checked now, the support grant, the role, a
   step-up still fresh, the issue record equal to the grant and bound to this tenant, the audit event present and
   unchanged, and single use by compare-and-set. Any doubt or error gives False; it never raises.
-- save: a migrated document is stored only after the verifier spent its grant, once per grant, and only after a
-  `blueprint.migration.saved` audit event (written before the document; a failed audit write stores nothing).
+- save: a migrated document is stored only after the verifier spent its grant, once per grant: a
+  `blueprint.migration.save_requested` audit event with the content hash is written first (a failed write stores
+  nothing), then the document, then `blueprint.migration.saved`. A failed document write records
+  `blueprint.migration.save_failed` and leaves the grant spent but unsaved, so the save may be retried.
 
 Errors are `MigrationGrantError` with codes MGV-001 to MGV-010; messages carry no document content. The grant is
 not a token: an exact copy is as good as the original inside one process, so the boundary is the staff session the
@@ -41,7 +43,7 @@ from migrate.core import PRE_LIVE_FROZEN  # noqa: E402
 
 MIGRATOR_ROLE = "blueprint_migrator"
 SUPPORT_SCOPE = "blueprint.migrate"
-ISSUED, USED, SAVED = "issued", "used", "saved"
+ISSUED, USED, SAVING, SAVED = "issued", "used", "saving", "saved"
 _MAX_ID = 200
 
 
@@ -148,6 +150,13 @@ class MigrationGrantService:
             raise MigrationGrantError("MGV-005")
         rec = GrantRecord("", tenant_id, staff.subject, staff.session_id, staff.auth_time, support_grant_id, bp_id,
                           rev, target_version, start, state)
+        step_up_key = (staff.subject, staff.session_id, staff.auth_time)
+        try:
+            spent = self._records.step_up_spent(step_up_key)
+        except Exception:
+            raise MigrationGrantError("MGV-007") from None
+        if spent is not False:
+            raise MigrationGrantError("MGV-004")  # this sign-in already issued a grant: no audit event either
         try:
             event = self._audit.append(tenant_id, _issue_payload(rec))  # written first: no record, no grant
         except Exception:
@@ -156,11 +165,11 @@ class MigrationGrantService:
         rec = GrantRecord(ref, *[getattr(rec, f) for f in GrantRecord.__dataclass_fields__ if f not in (
             "audit_ref", "status")])
         try:
-            stored = self._records.put_new(rec, (staff.subject, staff.session_id, staff.auth_time))
+            stored = self._records.put_new(rec, step_up_key)  # the arbiter: a race after the check loses here
         except Exception:
             raise MigrationGrantError("MGV-007") from None
-        if stored is not True:
-            raise MigrationGrantError("MGV-004")  # this sign-in already issued a grant
+        if stored is not True:  # the event above then names no record, so no verifier accepts it
+            raise MigrationGrantError("MGV-004")
         return OperatorGrant(operator=staff.subject, step_up=True, audit_ref=ref, blueprint_id=bp_id, revision=rev,
                              target_version=target_version)
 
@@ -199,7 +208,8 @@ class MigrationGrantService:
 
     # --- save ----------------------------------------------------------------------------------------------------
     def save_migrated(self, staff, support_grant_id: str, tenant_id: str, result: Any, documents) -> None:
-        """Store a migrated frozen revision after its grant was spent, once, with an audit event written first."""
+        """Store a migrated frozen revision after its grant was spent, once, with an audit event written first.
+        Raises MigrationGrantError; after MGV-007 from the document store nothing is stored and a retry may follow."""
         staff = self._caller(staff, support_grant_id, tenant_id, step_up=False)
         grant = getattr(result, "grant", None)
         doc = getattr(result, "blueprint", None)
@@ -218,28 +228,41 @@ class MigrationGrantService:
                 or rec.from_version != result.from_version or rec.previous_build_state != result.previous_build_state):
             raise MigrationGrantError("MGV-010")
         try:
-            claimed = self._records.transition(grant.audit_ref, USED, SAVED)
+            claimed = self._records.transition(grant.audit_ref, USED, SAVING)
         except Exception:
             raise MigrationGrantError("MGV-007") from None
         if claimed is not True:
-            raise MigrationGrantError("MGV-010")  # saved already, or a concurrent save won
+            raise MigrationGrantError("MGV-010")  # saved already, or a concurrent save holds it
         stored = copy.deepcopy(doc)
+        payload = {"operator": staff.subject, "grant_audit_ref": grant.audit_ref, "blueprint_id": grant.blueprint_id,
+                   "revision": grant.revision, "from_version": rec.from_version, "to_version": grant.target_version,
+                   "previous_build_state": rec.previous_build_state, "content_sha256": _sha256(stored)}
         try:
-            self._audit.append(tenant_id, {
-                "action": "blueprint.migration.saved", "operator": staff.subject, "grant_audit_ref": grant.audit_ref,
-                "blueprint_id": grant.blueprint_id, "revision": grant.revision, "from_version": rec.from_version,
-                "to_version": grant.target_version, "previous_build_state": rec.previous_build_state,
-                "content_sha256": _sha256(stored)})
+            self._audit.append(tenant_id, {"action": "blueprint.migration.save_requested", **payload})
         except Exception:
-            try:
-                self._records.transition(grant.audit_ref, SAVED, USED)  # nothing stored: the save may be retried
-            except Exception:
-                pass
+            self._release(grant.audit_ref)
             raise MigrationGrantError("MGV-006") from None
         try:
             documents.save(tenant_id, grant.blueprint_id, grant.revision, stored)
         except Exception:
+            self._release(grant.audit_ref)
+            try:
+                self._audit.append(tenant_id, {"action": "blueprint.migration.save_failed", **payload})
+            except Exception:
+                pass  # the save_requested event without a saved one already shows the save did not finish
             raise MigrationGrantError("MGV-007") from None
+        try:
+            self._records.transition(grant.audit_ref, SAVING, SAVED)
+            self._audit.append(tenant_id, {"action": "blueprint.migration.saved", **payload})
+        except Exception:
+            raise MigrationGrantError("MGV-006") from None  # stored; the save_requested event holds its hash
+
+    def _release(self, audit_ref: str) -> None:
+        """Back from SAVING to USED after nothing was stored, so the save may be retried."""
+        try:
+            self._records.transition(audit_ref, SAVING, USED)
+        except Exception:
+            pass
 
 
 __all__ = ["MIGRATOR_ROLE", "SUPPORT_SCOPE", "GrantRecord", "MigrationGrantError", "MigrationGrantService"]

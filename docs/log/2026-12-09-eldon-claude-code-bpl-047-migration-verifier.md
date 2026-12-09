@@ -17,6 +17,7 @@ Built the control plane's real issuer and verifier for migrating a frozen Bluepr
 ## Decisions
 - Tenant binding is the identity support grant (owner-approved, scope `blueprint.migrate`), not a caller-chosen tenant. The grant type has no tenant field; the issue record holds it, keyed by the audit event reference.
 - The audit payload holds a hash of the session id, not the id.
+- Review before handback (advisor): a refused repeat issue now writes no audit event; a save writes `save_requested` first and `save_failed` on a document-store failure (retryable). The role, scope and support-grant binding are listed in the PR for the founders to confirm.
 - Q-54 (backward-only step references) goes in a separate PR stacked on #598, which changes the same contract and compiler files.
 
 ## Tokens or cost

@@ -14,7 +14,7 @@ from .fake import artifact_hashes, canon, sha
 ROOT = Path(__file__).resolve().parents[3]
 EXAMPLES = ROOT / "contracts" / "examples"
 BLUEPRINT_ID = "example-trading-001"
-ENGINE_TARGET = {"adapter": "frappe", "versionSet": "set-example"}
+ENGINE_TARGET = {"adapter": "change_engine", "versionSet": "set-example"}
 USER = {"kind": "user", "id": "u_owner1", "roleIds": ["owner"]}
 _counter = {"n": 0}
 _ULID = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"

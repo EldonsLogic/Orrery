@@ -22,7 +22,7 @@ def _manifest(cid, requires=(), functions=()):
         "parameters": [],
         "tests": [{"id": "unit_basic", "kind": "unit", "path": "tests/basic", "blocking": True}],
         "certification": {"level": "draft"},
-        "engineCompatibility": {"adapter": "frappe", "engineRange": ">=1.0.0 <2.0.0", "testedAgainst": ["set-example"]},
+        "engineCompatibility": {"adapter": "change_engine", "engineRange": ">=1.0.0 <2.0.0", "testedAgainst": ["set-example"]},
         "licence": {"spdx": "LicenseRef-Proprietary"},
         "owner": {"github": "example-owner"},
     }

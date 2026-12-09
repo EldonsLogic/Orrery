@@ -13,13 +13,16 @@ releasing a kill on a non-money flag (step-up, one person; role too for a
 restricted flag) need no second human. Every change is a sealed, append-only audit
 record; every refusal is noted as a denial.
 
-Honest limit (Q-450, Q-431): claims carry no human-versus-agent flag. "Never an
-agent" rests on (1) realm separation (an agent has no staff-realm session), (2) the
-staff role, which is provisioned only to named humans, (3) a refusal of
-agent-looking subject ids, and (4) two distinct people having to agree. "Distinct"
-is asked of identity at approval time (PLT-047): an approver whose staff link group
-meets the proposer's, or who shares a verified channel with it, is refused (FLG-012)
-and cannot burn the proposal; a lookup error refuses too."""
+Human only (Q-450, Q-431): claims carry a verified kind (PLT-034) and every caller
+must be of kind human (`require_human`), so a service token is refused for its
+kind. "Never an agent" also rests on (1) realm separation (an agent has no
+staff-realm session), (2) the staff role, which is provisioned only to named
+humans, (3) a refusal of agent-looking subject ids, and (4) two distinct people
+having to agree. "Distinct" is asked of identity at approval time (PLT-047): an
+approver whose staff link group meets the proposer's, or who shares a verified
+channel with it, is refused (FLG-012) and cannot burn the proposal; a lookup error
+refuses too. `approve` also refuses unless the store asked that question about
+the very proposal it returned and got exactly False."""
 
 import dataclasses
 import re
@@ -79,6 +82,7 @@ class FlagAdmin:
             if not isinstance(claims, AccessClaims):
                 raise FlagError("FLG-010")  # agents, services and raw ids are not claims
             check_live(claims, self._now())
+            self.idn.require_human(claims)  # a service token is refused for its kind (PLT-034)
             if (claims.realm is not Realm.STAFF or claims.tenant is not None
                     or not claims.mfa_satisfied or _looks_like_agent(claims.subject)
                     or (self.staff_id_pattern is not None
@@ -311,15 +315,28 @@ class FlagAdmin:
         action = "approve"
         staff = self._staff(claims, action)
         self._require_role(staff, action)
+        asked = []  # (proposal, answer) for every same-person question the store asked
+
+        def same_human(prop):
+            answer = self._same_human(staff, prop)
+            asked.append((prop, answer))
+            return answer
         try:  # single use; an account of the proposer's own person is refused first (PLT-047)
             p = self.store.take_proposal(proposal_id, self._now(), not_by=staff.subject,
-                                         same_human=lambda prop: self._same_human(staff, prop))
+                                         same_human=same_human)
         except FlagError as e:
             self._deny(claims, action, e.code, reason=e.reason or None)
             raise
         if p is None:
             self._deny(claims, action, "FLG-015")
             raise FlagError("FLG-015")
+        # the store must have asked about exactly this proposal and every answer must be
+        # exactly False; a store that skipped or ignored the check refuses here (partner
+        # review, Medium 2). The proposal is then taken but not applied; no step-up is spent.
+        answers = [answer for q, answer in asked if q == p]
+        if not answers or any(answer is not False for answer in answers):
+            self._deny(claims, action, "FLG-012", reason="not_asked")
+            raise FlagError("FLG-012", "not_asked")
         self._spend_step_up(staff, action)
         self._validate(p.kind, p.flag_key, p.tenant_id, p.user_id, p.value)
         version = self.store.version()  # before the bound check: a change in between fails the commit

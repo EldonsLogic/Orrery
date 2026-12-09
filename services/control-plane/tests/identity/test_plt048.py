@@ -167,7 +167,7 @@ def test_applied_change_is_never_reapplied_after_a_later_unlink(w):
     w.idn.approve_staff_change(third, unlink)
     w.clock.advance(STAFF_CHANGE_LEASE)
     for sid in ("s-admin2", "s-admin3"):
-        assert code(lambda: w.idn.approve_staff_change(w.staff_claims(sid), cid)) == "IDN-073"
+        assert code(lambda: w.idn.approve_staff_change(w.staff_claims(sid), cid)) == "IDN-076"
     assert w.idn.linked_staff_ids("s-2") == frozenset()
 
 
@@ -183,7 +183,7 @@ def test_applied_founder_change_is_never_reapplied_after_a_later_unfound(w):
     unf = w.idn.request_founder_change(admin, "s-2", False)
     w.idn.approve_staff_change(w.staff_claims("s-3"), unf)
     w.clock.advance(STAFF_CHANGE_LEASE)
-    assert code(lambda: w.idn.approve_staff_change(w.staff_claims("s-3"), cid)) == "IDN-073"
+    assert code(lambda: w.idn.approve_staff_change(w.staff_claims("s-3"), cid)) == "IDN-076"
     assert not w.repo.get_staff("s-2").founder
 
 
@@ -296,11 +296,11 @@ def test_unknown_outcome_is_not_recorded_as_a_failure_and_settles_later(w):
     assert ("staff.change.approve", "deny") not in actions
     assert w.repo.get_staff("s-2").founder and [m["event"] for m in sent] == ["requested"]
     # the next approve call finds it applied with no applied record: records and notifies once,
-    # then answers IDN-073 (the request is no longer open; delta review N2)
-    assert code(lambda: w.idn.approve_staff_change(third, cid)) == "IDN-073"
+    # then answers IDN-076 (already applied; partner review L2)
+    assert code(lambda: w.idn.approve_staff_change(third, cid)) == "IDN-076"
     assert [e.action for e in w.audit.events()].count("staff.change.applied_late") == 1
     assert [m["event"] for m in sent] == ["requested", "applied"]
-    assert code(lambda: w.idn.approve_staff_change(w.staff_claims("s-admin3"), cid)) == "IDN-073"
+    assert code(lambda: w.idn.approve_staff_change(w.staff_claims("s-admin3"), cid)) == "IDN-076"
     assert [m["event"] for m in sent] == ["requested", "applied"]
 
 
@@ -448,7 +448,7 @@ def test_n2_requester_cannot_settle_and_settle_names_both(w):
     n = len(w.audit.events())
     assert code(lambda: w.idn.approve_staff_change(w.staff_claims("s-admin"), cid)) == "IDN-071"
     assert not any(e.action == "staff.change.applied_late" for e in w.audit.events()[n:])
-    assert code(lambda: w.idn.approve_staff_change(third, cid)) == "IDN-073"
+    assert code(lambda: w.idn.approve_staff_change(third, cid)) == "IDN-076"
     late = [e for e in w.audit.events() if e.action == "staff.change.applied_late"]
     assert len(late) == 1 and "approved_by=s-admin2" in late[0].detail and "settled_by=s-admin3" in late[0].detail
     assert not any(e.action == "staff.change.approve" and e.decision == "allow" for e in w.audit.events()[n:])
@@ -478,7 +478,7 @@ def test_n2_notice_and_clear_happen_inside_the_lock(w):
     w.idn.notifier = notifier
     w.idn.approve_staff_change(second_admin(w), cid)
     threads[0].join()
-    assert results == ["IDN-073"] and sent == ["applied"]
+    assert results == ["IDN-076"] and sent == ["applied"]
     assert not any(e.action == "staff.change.applied_late" for e in w.audit.events())
 
 
@@ -498,7 +498,7 @@ def test_n3_flag_is_cleared_only_after_the_record_is_written(w):
     assert code(lambda: w.idn.approve_staff_change(third, cid)) == "IDN-074"
     w.idn.audit.record = real
     assert w.repo.get_change(cid).notice_pending is True
-    assert code(lambda: w.idn.approve_staff_change(w.staff_claims("s-admin3"), cid)) == "IDN-073"
+    assert code(lambda: w.idn.approve_staff_change(w.staff_claims("s-admin3"), cid)) == "IDN-076"
     assert [e.action for e in w.audit.events()].count("staff.change.applied_late") == 1
     assert w.repo.get_change(cid).notice_pending is False
 

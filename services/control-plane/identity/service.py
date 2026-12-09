@@ -83,6 +83,8 @@ class IdentityService:
             self.audit.record(at=self.clock(), action=action, decision=DENY, code=code,
                               realm=realm.value, subject=subject, tenant=tenant, detail=shown)
             raise
+        if ctx.get("recorded"):
+            return  # the caller wrote this allow itself, inside its lock (ADR-0110 step 4)
         self.audit.record(at=self.clock(), action=action, decision=ALLOW, code="OK",
                           realm=realm.value, subject=ctx.get("subject", subject), tenant=tenant, detail=detail)
 
@@ -473,6 +475,9 @@ class IdentityService:
                 now = self.now()
                 if change is None:
                     raise IdentityError("IDN-073")
+                if (change.status is StaffChangeStatus.APPLIED
+                        and change.notice_pending is not True):
+                    raise IdentityError("IDN-076")  # already applied and announced
                 # Applied, but the applied record or notice is not known to be out (the
                 # approver's outcome was unknown, ADR-0110): a caller who passes the
                 # approver checks settles it, then is told the request is closed.
@@ -500,7 +505,7 @@ class IdentityService:
                 if settle:
                     self._settle_or_unknown(ctx, change, caller.subject)
                     ctx["no_deny"] = True  # the settle record stands in; nothing was approved now
-                    raise IdentityError("IDN-073", "settled")
+                    raise IdentityError("IDN-076", "settled")
                 self._validate_change(change.action, change.staff_a, change.staff_b,
                                       change.flag, change.requested_by)
                 if (change.action == "founder" and self.repo.any_founder_ever()
@@ -568,10 +573,36 @@ class IdentityService:
                     self._settle_or_unknown(ctx, cur, caller.subject)
                     return
                 if done is None:
-                    # another approver reclaimed it after this claim lapsed: nothing applied here
-                    raise IdentityError("IDN-073")
-                self._notify(done, "applied")
-                self._clear_notice(done)  # a failure leaves the flag: a later call repeats the notice
+                    # None is "not this claim's row any more": another approver reclaimed it,
+                    # or this claim's own write already committed (a store that retried
+                    # after a lost reply). Read which before answering.
+                    state, cur = self._outcome(claimed, caller.subject)
+                    if state == "unknown":
+                        self._record(ALLOW, "staff.change.apply_outcome_unknown", caller.subject,
+                                     f"change={change.change_id}", "IDN-074")
+                        ctx["no_deny"] = True
+                        raise IdentityError("IDN-074", "apply_outcome_unknown")
+                    if state == "not_applied":
+                        raise IdentityError("IDN-073")  # nothing applied here
+                    done = cur
+                self._finish(ctx, done, caller.subject)
+
+    def _finish(self, ctx, done: StaffChange, approver) -> None:
+        """Normal path, inside the apply lock, once this claim's write is applied: write the
+        `staff.change.approve` allow, send the founder notice, clear `notice_pending` last.
+        The change is live, so nothing from here on is a deny: a failed record or send
+        leaves the flag set and answers IDN-074, and the next approve call settles it."""
+        ctx["no_deny"] = True
+        try:
+            self.audit.record(at=self.clock(), action="staff.change.approve", decision=ALLOW,
+                              code="OK", realm=Realm.STAFF.value, subject=approver, tenant=None,
+                              detail=str(done.change_id))
+        except Exception:
+            raise IdentityError("IDN-074", "applied_record_unwritten") from None
+        ctx["recorded"] = True
+        if not self._notify(done, "applied"):
+            raise IdentityError("IDN-074", "notice_not_sent")
+        self._clear_notice(done)  # a failure leaves the flag: a later call settles it again
 
     def _record(self, decision, action, subject, detail, code="OK") -> None:
         try:
@@ -582,15 +613,17 @@ class IdentityService:
 
     def _settle(self, change: StaffChange, settler) -> None:
         """An applied change whose applied record or notice is not known to be out.
-        One durable order: write `applied_late` (raises if it cannot be written), notify,
-        then clear `notice_pending` last. Any step that fails leaves the flag set, so a
-        later call repeats the whole settle: a duplicate notice is possible, a missing
-        one is not. Raises if the clear fails with a store error."""
+        One durable order: write `applied_late` (raises if it cannot be written), notify
+        (raises if the send failed), then clear `notice_pending` last. Any step that fails
+        leaves the flag set, so a later call repeats the whole settle: a duplicate notice
+        is possible; a missing one lasts only until the next approve call (no sweep).
+        Raises if the clear fails with a store error."""
         self.audit.record(at=self.clock(), action="staff.change.applied_late", decision=ALLOW,
                           code="OK", realm=Realm.STAFF.value, subject=settler, tenant=None,
                           detail=f"change={change.change_id} approved_by={change.approved_by} "
                                  f"settled_by={settler}")
-        self._notify(change, "applied")
+        if not self._notify(change, "applied"):
+            raise IdentityError("IDN-074", "notice_not_sent")
         self.repo.transition_change(
             change.change_id, StaffChangeStatus.APPLIED,
             {"status": StaffChangeStatus.APPLIED, "notice_pending": False},
@@ -625,7 +658,8 @@ class IdentityService:
             return False
 
     def _outcome(self, claimed: StaffChange, approver) -> tuple:
-        """After an apply error and a failed hand-back: ("applied", row) if this claim's
+        """After an apply error and a failed hand-back, or an apply that returned None:
+        ("applied", row) if this claim's
         write committed; ("not_applied", None) if the row shows another state (another
         claim holds it, or it is pending), so this claim wrote nothing; ("unknown", None)
         if the read fails or the row is still `applying` under this claim."""
@@ -683,8 +717,12 @@ class IdentityService:
         (an agent id, an external ref) has nothing to compare and is not a match here;
         callers compare ids themselves. The verified channels of every customer person a
         group links count as the group's own; a linked person that cannot be read fails
-        closed. A bad input, a missing or dangling record, or any
-        store error raises IDN-071 (`link_lookup_failed`): the caller refuses."""
+        closed. An id that names both a staff and a person record is compared as both.
+        Accepted residual (ADR-0085: the group walks links, not channels): a staff
+        account found only through a shared channel is not walked on, so the persons
+        and accounts it links are not added to the group. A bad input, a missing or
+        dangling record, or any store error raises IDN-071 (`link_lookup_failed`):
+        the caller refuses."""
         try:
             if (not isinstance(staff_id, str) or not staff_id
                     or not isinstance(others, (tuple, list, frozenset, set))
@@ -694,11 +732,12 @@ class IdentityService:
             for other in others:
                 if other in ids or other in persons:
                     return True
+                # staff ids and person ids are separate stores: one id may name a
+                # record in each, so both are compared (PR #629 partner review, Medium 1)
                 if self.repo.get_staff(other) is not None:
                     o_ids, o_ch, o_persons = self._group_with_persons(other)
                     if ids & o_ids or channels & o_ch or persons & o_persons:
                         return True
-                    continue
                 person = self.repo.get_person(other)
                 if person is not None and channels & {c.normalised() for c in person.verified_channels}:
                     return True
@@ -748,7 +787,9 @@ class IdentityService:
             return
         self._linkable(staff_a, staff_b)
 
-    def _notify(self, change: StaffChange, event: str) -> None:
+    def _notify(self, change: StaffChange, event: str) -> bool:
+        """Send the founder notice. False (and a `staff.change.notify` deny, best effort)
+        if the send failed; never raises."""
         try:
             founders = tuple(sorted(s for s in self._founder_ids()))
             if self.notifier is not None:
@@ -756,10 +797,10 @@ class IdentityService:
                                "change_id": change.change_id, "staff_a": change.staff_a,
                                "staff_b": change.staff_b, "requested_by": change.requested_by,
                                "approved_by": change.approved_by, "recipients": founders})
+            return True
         except Exception:
-            self.audit.record(at=self.clock(), action="staff.change.notify", decision=DENY,
-                              code="ERROR", realm=Realm.STAFF.value, subject=None, tenant=None,
-                              detail=change.change_id)
+            self._record(DENY, "staff.change.notify", None, change.change_id, "ERROR")
+            return False
 
     def _founder_ids(self):
         return self.repo.founder_ids()

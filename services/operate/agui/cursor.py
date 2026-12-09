@@ -19,7 +19,9 @@ _NONCE, _SEQ, _ISSUED, _TAG = 16, 13, 5, 16  # 13 bytes hold any sequence up to 
 _PLAIN = _SEQ + _ISSUED
 _RAW = _NONCE + _PLAIN + _TAG
 _ENCODED = (_RAW * 4 + 2) // 3  # base64 without padding
-PATTERN = re.compile(r"^c1\.[A-Za-z0-9_\-]{%d}$" % _ENCODED)
+PATTERN = re.compile(r"^c1\.[A-Za-z0-9_\-]{%d}\Z" % _ENCODED)  # \Z: `$` would also accept a trailing newline
+if _PLAIN > 32:  # the keystream is one SHA-256 block; `_xor` would silently cut a longer plaintext
+    raise RuntimeError("cursor plaintext exceeds one keystream block")
 
 
 def _prf(key: bytes, message: bytes) -> bytes:

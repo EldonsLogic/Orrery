@@ -41,7 +41,8 @@ class UpdatesConfig:
     now: object = time.time  # wall clock for cursor issue times (injectable for tests)
     max_streams_per_subject: int = 3
     max_streams_per_tenant: int = 10  # one tenant (any number of its users) holds at most this many slots
-    max_streams_total: int = 30  # per process; the real limit is workers x this. Slots are shared worker threads
+    max_streams_total: int = 30  # per process; the real limit is workers x this. An open stream holds a slot, not a
+    # thread: its steps run on the shared `step_workers` pool
     initial_backlog: int = 20  # with no cursor, at most this many of the newest items are replayed
     max_drain_reads: int = 20  # reads allowed to reach the head of the feed when there is no cursor
     poll_seconds: float = 2.0
@@ -203,7 +204,6 @@ def _stream(deps, cfg, p, surfaces, seq, locale, headers, clock, max_polls, max_
     yield ev.sse_frame(ev.run_started(f"updates_{run_id}", run_id))
     deadline, sent, denied = clock() + cfg.deadline_seconds, 0, set()
     requested = frozenset(surfaces)
-    shown = seq  # last position the client has been SHOWN; the only position ever signed into a cursor or heartbeat
 
     def current():
         """The identity and roles in force right now; a changed identity or a withdrawn surface ends the stream."""
@@ -316,20 +316,21 @@ def _stream(deps, cfg, p, surfaces, seq, locale, headers, clock, max_polls, max_
                     yield f
                     sent += 1
                     item_sent += 1
-                if not item_sent:  # nothing of this item was shown: the shown position stays where it was
+                if not item_sent:  # nothing of this item was shown; the position still moves past it, as for a denied item
                     continue
-                shown = nseq  # the first frame already carried this position's cursor
-                emitted = True
+                emitted = True  # the first frame already carried this position's cursor
                 if sent >= max_events:
                     break
             if sent >= max_events:
                 break
-            if _valid_seq(scanned) and scanned > seq:  # private position only: `shown` does not move
+            if _valid_seq(scanned) and scanned > seq:
                 seq, progressed = scanned, True
             if items and not progressed:  # every item had a bad seq: reading on would see the same batch forever
                 raise DomainFailure("limit")
             if not emitted:
-                f = _frame(ev.custom("live.ping", {"cursor": _sign(cfg, fresh, sorted(allowed), shown)}))
+                # the heartbeat carries the scanned position (sealed, so the client cannot read it), so a reconnect
+                # resumes past what this connection already scanned instead of re-reading it (ADR-0097 item 4)
+                f = _frame(ev.custom("live.ping", {"cursor": _sign(cfg, fresh, sorted(allowed), seq)}))
                 if f:
                     yield f
             if poll < max_polls - 1:

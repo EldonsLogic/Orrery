@@ -2,11 +2,12 @@
 import pytest
 
 from agui import Principal, handle_updates_request
-from agui.outbox import OutboxNotificationFeed, Target
+from agui import cursor as cursors
+from agui.outbox import ENTITIES, OutboxNotificationFeed, Target
 from evstream import Context, MemoryStore, build_event
 
 from conftest import HOST, make  # noqa: F401  (make is a fixture)
-from test_updates import cfg_for, collect, notes, updates
+from test_updates import KEY, cfg_for, collect, notes, updates
 
 SALES = Principal("t_acme", "u_1", ("sales",), "s1")
 ALL = ("board", "inbox", "hr")
@@ -87,7 +88,42 @@ def test_a_resolver_failure_skips_that_event_only():
             raise RuntimeError("lookup down")
         return resolve(tenant_id, event)
 
-    assert [n.ref_id for n in OutboxNotificationFeed(store, flaky).read(SALES, ALL, None, 10)] == ["card_2"]
+    alerts = []
+    feed = OutboxNotificationFeed(store, flaky, on_alert=lambda *a: alerts.append(a))
+    assert [n.ref_id for n in feed.read(SALES, ALL, None, 10)] == ["card_2"]
+    assert feed.resolve_failure_count == 1 and alerts == [("resolve_failed", "t_acme")]  # counted, own tenant only
+
+
+def test_a_failing_alert_hook_does_not_stop_the_feed_and_a_none_is_not_a_failure():
+    store = MemoryStore()
+    emit(store, "card", rid="1")
+    emit(store, "card", rid="2")
+
+    def hook(name, tenant_id):
+        raise RuntimeError("pager down")
+
+    def flaky(tenant_id, event):
+        if event["subject"]["id"] == "1":
+            raise RuntimeError("lookup down")
+        return None
+
+    feed = OutboxNotificationFeed(store, flaky, on_alert=hook)
+    assert feed.read(SALES, ALL, None, 10) == [] and feed.resolve_failure_count == 1
+
+
+def test_entity_table_values_are_known_surfaces_and_wire_ref_types():
+    from agui.notifications import REF_TYPES, SURFACES
+    for entity, (surface, ref_type) in ENTITIES.items():
+        assert surface in SURFACES and ref_type in REF_TYPES, entity
+
+
+def test_a_producer_entity_name_may_differ_from_the_wire_ref_type(monkeypatch):
+    store = MemoryStore()
+    emit(store, "expense_claim", "created")
+    monkeypatch.setitem(ENTITIES, "expense_claim", ("hr", "expense"))
+    feed = OutboxNotificationFeed(store, lambda t, e: Target(ref_id="exp_1", audience_roles=("sales",)))
+    [n] = feed.read(SALES, ALL, None, 10)
+    assert (n.surface, n.ref_type, n.kind) == ("hr", "expense", "item_created")
 
 
 def test_reads_only_the_callers_tenant():
@@ -164,6 +200,31 @@ def test_stream_gets_past_a_long_run_of_other_events_without_stalling(make):
     cfg = cfg_for(feed_for(store, page=5, max_scan=10), batch=5)
     evs, _ = collect(updates(deps, cfg=cfg, polls=6, data={"surfaces": ["inbox", "board", "hr"], "cursor": token}))
     assert [n["refId"] for n in notes(evs)] == ["thr_2"] and evs[-1]["type"] == "RUN_FINISHED"
+
+
+def test_reconnecting_on_heartbeat_cursors_crosses_a_gap_larger_than_one_connection_scans(make):
+    """Review of 3850e72 item 6: the heartbeat must carry the scanned position, or every reconnect restarts at the
+    last item shown and a long enough run of other events stops the user's notifications for good."""
+    deps, _ = make()
+    store = MemoryStore()
+    emit(store, "thread", rid="1")
+    first, _ = collect(updates(deps, cfg=cfg_for(feed_for(store)), polls=1))
+    token = notes(first)[0]["cursor"]
+    noise(store, 100)  # one connection below scans at most 2 polls x 10 events
+    emit(store, "thread", rid="2")
+    data = {"surfaces": ["inbox", "board", "hr"]}
+    positions, got = [], []
+    for _ in range(10):
+        cfg = cfg_for(feed_for(store, page=5, max_scan=10), batch=5)
+        evs, _ = collect(updates(deps, cfg=cfg, polls=2, data=dict(data, cursor=token)))
+        assert evs[-1]["type"] == "RUN_FINISHED"
+        got += [n["refId"] for n in notes(evs)]
+        if got:
+            break
+        token = [e["value"]["cursor"] for e in evs if e.get("name") == "live.ping"][-1]
+        positions.append(cursors.unseal(KEY, "t_acme", ["u_1", ["board", "inbox"], ["sales"]], token)[0])
+    assert got == ["thr_2"]
+    assert positions == sorted(set(positions))  # every reconnect resumed further on
 
 
 def test_first_connection_on_a_long_history_is_bounded_and_does_not_fail(make):

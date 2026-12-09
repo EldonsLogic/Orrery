@@ -53,3 +53,23 @@ def test_the_wire_cursor_does_not_show_the_sequence(make):
     assert token.startswith("c1.") and token.count(".") == 1
     res = updates(deps, FakeFeed([item]), data={"surfaces": ["inbox", "board", "hr"], "cursor": token})
     assert res.status == 200 and notes(collect(res)[0]) == []  # resumed past it
+
+
+# -- review of 3850e72, items 3 and 4 -----------------------------------------------------------------------------
+KNOWN = "c1.AAECAwQFBgcICQoLDA0OD3VgzUPmVkxdo2StnkfzHF_VPJIqymnZm6U4PrAOxm54WNA"  # fixed nonce 00..0f
+
+
+def test_known_answer_pins_the_format(monkeypatch):
+    """A change of labels, layout or lengths breaks every live cursor; this test makes such a change visible."""
+    monkeypatch.setattr(cur_mod.secrets, "token_bytes", lambda n: bytes(range(n)))
+    assert cur_mod.seal(KEY, "t_acme", BIND, 123456789, 1700000000) == KNOWN
+    assert cur_mod.unseal(KEY, "t_acme", BIND, KNOWN) == (123456789, 1700000000)
+
+
+def test_a_trailing_newline_is_refused_by_the_pattern():
+    token = cur_mod.seal(KEY, "t_acme", BIND, 5, 1000)
+    assert cur_mod.PATTERN.match(token) and not cur_mod.PATTERN.match(token + "\n")
+
+
+def test_the_plaintext_fits_one_keystream_block():
+    assert cur_mod._PLAIN <= 32  # cursor.py refuses to import otherwise; zip would truncate silently

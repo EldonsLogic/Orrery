@@ -672,14 +672,17 @@ def _ping_cursors(evs):
     return [position(e["value"]["cursor"]) for e in evs if e.get("name") == "live.ping"]
 
 
-def test_heartbeat_position_ignores_foreign_and_denied_records(make):
+def test_heartbeat_moves_past_foreign_and_denied_records_without_showing_them(make):
+    """Changed deliberately after the review of 3850e72 (item 6): the heartbeat now carries the scanned position, so a
+    reconnect does not re-read what it already passed. It is sealed, so the client still learns nothing from it."""
     deps, _ = make()
     base, _ = collect(updates(deps, FakeFeed([])))
     hidden = FakeFeed([note(7, tenant_id="t_other"), note(8, audience_roles=("hr",)), note(9, surface="hr")])
     evs, raw = collect(updates(deps, hidden))
-    assert notes(evs) == []
-    assert _ping_cursors(evs) == _ping_cursors(base) == ["0", "0"]
-    assert "7" not in "".join(_ping_cursors(evs)) and "9" not in "".join(_ping_cursors(evs))
+    assert notes(evs) == [] and "thr_" not in raw and "Layla" not in raw
+    assert _ping_cursors(base) == ["0", "0"] and _ping_cursors(evs) == ["9", "9"]
+    pings = [e["value"]["cursor"] for e in evs + base if e.get("name") == "live.ping"]
+    assert all(c.startswith("c1.") for c in pings) and len({len(c) for c in pings}) == 1
 
 
 def test_cursor_after_a_visible_item_still_resumes_and_hidden_ones_stay_hidden(make):
@@ -829,7 +832,7 @@ def test_record_grant_revoked_before_the_first_frame_sends_nothing(make, second)
     evs, raw = collect(updates(deps, cfg=cfg_for(FakeFeed([note(1)]), authorize=auth), polls=1))
     assert notes(evs) == [] and "live.update" not in raw and "Layla" not in raw
     assert evs[-1]["type"] == "RUN_FINISHED" and calls.count(1) == 2
-    assert _ping_cursors(evs) == ["0"]  # the heartbeat never advances past an item that was not shown
+    assert _ping_cursors(evs) == ["1"]  # past the refused item, as within the connection; it is not replayed
     reasons = [e["data"]["reason_code"] for e in store.read("t_acme") if e["type"] == "permission.denied"]
     assert reasons == ["record_not_authorized"]
 

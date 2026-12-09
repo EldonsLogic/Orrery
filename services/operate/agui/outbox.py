@@ -5,13 +5,15 @@ shape, and asks the record and field authorizer, for every item.
 
 What an event cannot say comes from `resolve(tenant_id, event) -> Target | None`, supplied by the host: our own
 resource id (engine record ids never go on the wire), the audience and the display params. None, or an error, skips
-the event. Entities outside the closed `ENTITIES` table and every other event type are skipped.
+the event; an error is also counted and passed to `on_alert(name, own tenant id)`, since that notification is lost
+for good. Entities outside the closed `ENTITIES` table and every other event type are skipped.
 
 The store holds every event of the tenant, so most of them are not notifications. `read_page` therefore also says
 how far it scanned, and the stream continues from there instead of re-reading the same events on every poll."""
 from __future__ import annotations
 
 import logging
+import threading
 from collections import deque
 from dataclasses import dataclass, field
 from typing import Callable, Iterable, Optional, Protocol
@@ -20,9 +22,10 @@ from .notifications import Notification
 from .ports import Principal
 
 log = logging.getLogger("agui")
-# event entity -> surface. The entity name is also the notification's ref_type.
-ENTITIES = {"card": "board", "task": "board", "thread": "inbox",
-            "leave_request": "hr", "employee": "hr", "expense": "hr"}
+# producer entity name -> (surface, wire ref_type). An assumption until real producers exist (OPR-027): the
+# producer's name may differ from ours on the wire, which is always one of `notifications.REF_TYPES`.
+ENTITIES = {"card": ("board", "card"), "task": ("board", "task"), "thread": ("inbox", "thread"),
+            "leave_request": ("hr", "leave_request"), "employee": ("hr", "employee"), "expense": ("hr", "expense")}
 VERBS = {"created": ("item_created", "created"), "updated": ("item_updated", "updated"),
          "submitted": ("item_updated", "updated"), "cancelled": ("item_updated", "updated"),
          "transitioned": ("item_updated", "updated"), "deleted": ("item_removed", "removed")}
@@ -47,10 +50,13 @@ class Target:
 
 class OutboxNotificationFeed:
     def __init__(self, store: TenantEventReader, resolve: Callable[[str, dict], Optional[Target]], *,
-                 window: int = 1000, page: int = 200, max_scan: int = 1000):
-        """`window`: events looked back over with no cursor. `max_scan`: events read in one resumed call."""
+                 window: int = 1000, page: int = 200, max_scan: int = 1000, on_alert=None):
+        """`window`: events looked back over with no cursor. `max_scan`: events read in one resumed call.
+        `on_alert(name, caller_tenant_id)`: told of every resolver failure; must not block."""
         self._store, self._resolve = store, resolve
         self._window, self._page, self._max_scan = window, page, max_scan
+        self._on_alert, self._lock = on_alert, threading.Lock()
+        self.resolve_failure_count = 0  # per feed, every event lost because the resolver raised
 
     def read(self, principal: Principal, surfaces: Iterable[str], cursor: str | None, limit: int) -> list:
         return self.read_page(principal, surfaces, cursor, limit)[0]
@@ -85,9 +91,10 @@ class OutboxNotificationFeed:
                                 kind="item_updated", ref_type="thread", ref_id="thr_0", seq=event["sequence"])
         subject = event.get("subject") or {}
         entity = subject.get("entity")
-        surface = ENTITIES.get(entity)
-        if surface is None or surface not in wanted:
+        mapped = ENTITIES.get(entity) if isinstance(entity, str) else None
+        if mapped is None or mapped[0] not in wanted:
             return None
+        surface, ref_type = mapped
         type_ = event.get("type", "")
         if type_ == APPROVAL_REQUESTED:
             kind, change, severity = "approval_needed", "updated", "attention"
@@ -101,9 +108,20 @@ class OutboxNotificationFeed:
             if target is None:
                 return None
             return Notification(id=event["event_id"], tenant_id=event["tenant_id"], surface=surface, kind=kind,
-                                ref_type=entity, ref_id=target.ref_id, seq=event["sequence"], change=change,
+                                ref_type=ref_type, ref_id=target.ref_id, seq=event["sequence"], change=change,
                                 severity=severity, params=dict(target.params),
                                 audience_subjects=target.audience_subjects, audience_roles=target.audience_roles)
-        except Exception:  # one record that cannot be resolved never stalls the feed
+        except Exception:  # one record that cannot be resolved never stalls the feed, but it is not silent
             log.exception("agui outbox feed could not resolve an event")
+            self._resolve_failed(tenant)
             return None
+
+    def _resolve_failed(self, tenant: str) -> None:
+        with self._lock:
+            self.resolve_failure_count += 1
+        log.error("agui alert name=resolve_failed tenant=%s", tenant)
+        if self._on_alert is not None:
+            try:
+                self._on_alert("resolve_failed", tenant)
+            except Exception:
+                log.exception("agui alert hook failed")

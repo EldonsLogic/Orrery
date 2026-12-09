@@ -13,6 +13,14 @@ class Realm(str, Enum):
     STAFF = "staff"
 
 
+class PrincipalKind(str, Enum):
+    """Who is acting, verified by identity (Q-431). AGENT is reserved: no agent run
+    token exists yet (Q-150), so no token of that kind is issued or accepted."""
+    HUMAN = "human"
+    SERVICE = "service"
+    AGENT = "agent"
+
+
 class TenantStatus(str, Enum):
     TRIAL = "trial"
     ACTIVE = "active"
@@ -76,6 +84,42 @@ class StaffIdentity:
     session_version: int = 1
     verified_channels: frozenset = frozenset()
     linked_person_ids: frozenset = frozenset()  # customer persons of the same human
+    kind: PrincipalKind = PrincipalKind.HUMAN  # SERVICE = workload, no MFA (Q-490)
+    linked_staff_ids: frozenset = frozenset()  # other staff accounts of the same human (Q-480)
+    founder: bool = False  # set only by an audited staff-admin action (Q-451)
+    workload_id: str = ""  # SERVICE accounts: the one workload allowed to act as it (Q-490)
+
+
+@dataclass(frozen=True)
+class VerifiedWorkload:
+    """Outcome of the authenticator's workload-credential check (Q-490): which
+    workload, who vouched for it and until when. Built by the authenticator, never
+    from request input; the service checks it against the account."""
+    workload_id: str
+    issuer: str
+    expires_at: int
+
+
+class StaffChangeStatus(str, Enum):
+    PENDING = "pending"
+    APPLYING = "applying"  # claimed by one approver while the change is written
+    APPLIED = "applied"
+
+
+@dataclass(frozen=True)
+class StaffChange:
+    """A restricted staff change waiting for a second approver (dual control).
+    action is link, unlink or founder; `flag` is the founder value."""
+    change_id: str
+    action: str
+    staff_a: str
+    staff_b: str
+    flag: bool
+    requested_by: str
+    requested_at: int
+    expires_at: int
+    status: StaffChangeStatus = StaffChangeStatus.PENDING
+    approved_by: Optional[str] = None
 
 
 @dataclass(frozen=True)
@@ -108,6 +152,7 @@ class RefreshRecord:
     expires_at: int
     used: bool = False
     revoked: bool = False
+    session_id: str = ""  # stable across rotation (Q-609)
 
 
 @dataclass(frozen=True)

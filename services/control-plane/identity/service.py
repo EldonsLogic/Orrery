@@ -557,8 +557,12 @@ class IdentityService:
         (an agent id, an external ref) has nothing to compare and is not a match here;
         callers compare ids themselves. The verified channels of every customer person a
         group links count as the group's own; a linked person that cannot be read fails
-        closed. A bad input, a missing or dangling record, or any
-        store error raises IDN-071 (`link_lookup_failed`): the caller refuses."""
+        closed. An id that names both a staff and a person record is compared as both.
+        Accepted residual (ADR-0085: the group walks links, not channels): a staff
+        account found only through a shared channel is not walked on, so the persons
+        and accounts it links are not added to the group. A bad input, a missing or
+        dangling record, or any store error raises IDN-071 (`link_lookup_failed`):
+        the caller refuses."""
         try:
             if (not isinstance(staff_id, str) or not staff_id
                     or not isinstance(others, (tuple, list, frozenset, set))
@@ -568,11 +572,12 @@ class IdentityService:
             for other in others:
                 if other in ids or other in persons:
                     return True
+                # staff ids and person ids are separate stores: one id may name a
+                # record in each, so both are compared (PR #629 partner review, Medium 1)
                 if self.repo.get_staff(other) is not None:
                     o_ids, o_ch, o_persons = self._group_with_persons(other)
                     if ids & o_ids or channels & o_ch or persons & o_persons:
                         return True
-                    continue
                 person = self.repo.get_person(other)
                 if person is not None and channels & {c.normalised() for c in person.verified_channels}:
                     return True

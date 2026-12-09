@@ -1,10 +1,13 @@
 """PLT-047: the feature-flag approval asks identity at decision time whether the approver is the same human as the
 proposer (link group in either direction, through a chain, or a shared verified channel) and refuses, failing
 closed on a lookup error. A refused approver neither applies nor burns the proposal. Synthetic data only."""
+import dataclasses
+
 import pytest
 
 from featureflags import FlagError
 from identity import Channel, StaffIdentity
+from identity.tokens import PrincipalKind, decode, encode
 
 
 def row(w, sid, **kw):
@@ -120,3 +123,58 @@ def test_expired_proposal_is_expired_for_everyone(w):
     row(w, "s-2", linked_staff_ids=frozenset({"s-1"}))
     w.clock.advance(901)
     assert err(lambda: w.admin.approve(w.fresh("s-2"), p.proposal_id)) == "FLG-015"
+
+
+# -- partner review of #629, Medium 2 and Low 7 ------------------------------------
+def _never_asks(real, pid, now, not_by, ask):
+    return real(pid, now, not_by=not_by, same_human=lambda p: False)
+
+
+def _ignores_the_answer(real, pid, now, not_by, ask):
+    ask(real.__self__._proposals[pid])
+    return real(pid, now, not_by=not_by, same_human=lambda p: False)
+
+
+def _asks_about_another_proposal(real, pid, now, not_by, ask):
+    ask(dataclasses.replace(real.__self__._proposals[pid], proposer="s-3"))
+    return real(pid, now, not_by=not_by, same_human=lambda p: False)
+
+
+def _asks(real, pid, now, not_by, ask):
+    return real(pid, now, not_by=not_by, same_human=ask)
+
+
+def _store_that(w, fake):
+    real = w.store.take_proposal
+    w.store.take_proposal = lambda pid, now, not_by=None, same_human=None: fake(
+        real, pid, now, not_by, same_human)
+
+
+@pytest.mark.parametrize("fake", [_never_asks, _ignores_the_answer, _asks_about_another_proposal])
+def test_approval_refuses_unless_the_store_got_a_false_answer_for_it(w, fake):
+    p = propose(w)
+    row(w, "s-2", linked_staff_ids=frozenset({"s-1"}))  # the approver is the proposer's person
+    _store_that(w, fake)
+    assert err(lambda: w.admin.approve(w.fresh("s-2"), p.proposal_id)) == "FLG-012"
+    assert not on(w)
+    assert w.store.denials()[-1]["reason"] == "not_asked"
+
+
+def test_unrelated_approver_applies_through_a_store_that_asks(w):
+    p = propose(w)
+    _store_that(w, _asks)
+    w.admin.approve(w.fresh("s-2"), p.proposal_id)
+    assert on(w)
+
+
+def test_service_kind_staff_claims_cannot_approve(w):
+    # a staff-realm token of kind service that also claims MFA: refused for its kind
+    p = propose(w)
+    w.clock.advance(1)
+    now = w.clock()
+    tok, _ = encode(w.idn.staff, subject="s-2", tenant=None, session_version=1,
+                    mfa_satisfied=True, auth_time=now, now=now,
+                    kind=PrincipalKind.SERVICE, session_id="s")
+    svc = decode(tok, w.idn.staff, now=now, tenant=None)
+    assert err(lambda: w.admin.approve(svc, p.proposal_id)) == "FLG-010"
+    assert not on(w)

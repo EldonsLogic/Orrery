@@ -15,7 +15,7 @@ permissions:
 
 jobs:
   docs-gate:
-    runs-on: [self-hosted, linux, seshna]
+    runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -30,7 +30,7 @@ jobs:
         run: python3 scripts/build_status.py >> "$GITHUB_STEP_SUMMARY"
 
   secret-scan:
-    runs-on: [self-hosted, linux, seshna]
+    runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -42,7 +42,7 @@ jobs:
       - run: python3 scripts/scan_secrets.py
 
   repo-hygiene:
-    runs-on: [self-hosted, linux, seshna]
+    runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -67,7 +67,7 @@ jobs:
 
   pr-log-gate:
     if: github.event_name == 'pull_request' && github.actor != 'dependabot[bot]'
-    runs-on: [self-hosted, linux, seshna]
+    runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

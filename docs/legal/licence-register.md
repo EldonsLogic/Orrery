@@ -90,11 +90,13 @@ One row per package named in `scripts/licence_policy.json` (`python`), checked b
 |---|---|---|---|
 | **jsonschema** | Contract validation in services and evals | MIT | Library, not distributed with customer exports. |
 | **pytest** | Test runner in CI | MIT | Test only. |
+| **pytest-xdist** | Parallel test workers in CI (GOV-049) | MIT | Test only. |
 | **pydantic** | Models in services | MIT | Library. |
 | **pymysql** | Engine database client in tests and tools | MIT | Library. |
 | **flit_core** | Build backend for the headless engine image (ERP-020) | BSD-3-Clause | Pinned 3.12.0 by wheel hash in `infra/dev/docker/Dockerfile`. |
 | **werkzeug** | Engine guard tests (ERP-020) | BSD-3-Clause | Pinned 3.1.3. |
 | **referencing** | JSON Schema reference resolution in tests | MIT | Test and tool use. |
+| **rfc3339-validator** | Date-time format checking of the connector schemas in contract tests (DSC-022) | MIT | Test use only, pinned to 0.1.4 in `services/blueprint/requirements.txt` and in the `contracts` CI job install (`.github/workflows/tests.yml`). Licence read at [pypi.org/project/rfc3339-validator](https://pypi.org/project/rfc3339-validator/) (PyPI metadata: MIT, classifier `OSI Approved :: MIT License`; source [github.com/naimetti/rfc3339-validator](https://github.com/naimetti/rfc3339-validator)), accessed 2026-12-05, version 0.1.4. Its one dependency `six` is MIT (PyPI metadata, 1.17.0, same date). Added by fix-f on PR #394: outside the PR's original files, needed because the install command is. |
 | **pip-audit** | Dependency vulnerability audit in CI | Apache-2.0 | CI only, pinned 2.9.0. |
 
 ### 1a. Approved `app_license` values for our in-process engine apps (ADR-0074 rule 8, LEG-021)

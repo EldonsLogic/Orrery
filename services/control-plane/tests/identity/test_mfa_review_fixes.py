@@ -233,7 +233,7 @@ def test_staff_factor_removal_ends_staff_sessions(m):
     c = m.w.staff_claims("s-9")
     token = m.w.idn.issue_staff_token("s-9", mfa_satisfied=True, auth_time=m.w.clock()).access_token
     m.svc.remove_factor(c, s.factor_id)
-    assert code(lambda: m.w.idn.verify_staff_token(token)) == "IDN-009"
+    assert code(lambda: m.w.idn.verify_staff_human_token(token)) == "IDN-009"
     assert m.w.repo.get_staff("s-9").mfa_enrolled is True
 
 

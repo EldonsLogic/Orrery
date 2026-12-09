@@ -10,7 +10,7 @@ Built the QA-025 reader: `scripts/read_tier1.py` reads `tier1` and `tier1_sha` f
 
 ## Files touched
 - scripts/read_tier1.py: the reader (read-only `gh api` GETs; fails closed to `tier1=no`)
-- scripts/tests/test_read_tier1.py: 45 tests, written first (every gap reads `tier1=no`)
+- scripts/tests/test_read_tier1.py: 64 tests, written first (every gap reads `tier1=no`)
 - .github/workflows/screen-pr-review.yml: `if: always()` step that writes one `QA-025 result` notice annotation (`tier1`, `tier1_sha`, PR number, base ref), values whitelisted in shell; no new permission, action or secret
 - docs/log/2026-12-09-eldon-claude-code-qa-025-tier1-reader.md: this log
 
@@ -18,6 +18,18 @@ Built the QA-025 reader: `scripts/read_tier1.py` reads `tier1` and `tier1_sha` f
 - Result channel is a check-run annotation: job outputs and the step summary are not served by the REST API (checked on run 48401790735: check-run output summary null, no annotations). Rejected: upload-artifact (adds an action pin), log grep (finding text is in the log).
 - The reader voids the result when the PR base is not the default branch. The run is bound to the PR only by data GitHub records, never by the annotation's text: on a non-main base the workflow file is PR-controlled and can print any `pr=`/`base=`. So the run's head branch and repo must equal the PR's, no other PR (any state) may share the head branch, and the run must be newer than the PR's last base-change event (`base_ref_changed`, seen live on #597; any event naming "base" counts). Cost: a PR retargeted to main reads `no` until its next push. The annotation's `pr=` and `base=` stay as a secondary check. The run object's `pull_requests` shows current PR data, not trigger-time data, so it is not used.
 - The newest first-pass run on the head decides, never the newest green one.
+- Line-by-line review on #646 (comment 7566700692), fixed in this PR, tests first:
+  - S1: a second retarget defence that does not use the events list. A PR whose `updated_at` is at or after the run's `created_at` reads `no` until 300 s have passed since that update. Rejected: reading the events list twice with a gap, because it relies on the same source and slows every read. The coordinator asked for the choice to be recorded here. The review also suggested an ADR, which is left to the wiring row.
+  - S2: the docstring now says to run the reader from main only (`git show origin/main:...` plus `python3 -I`) and to merge with `--match-head-commit`. The file cannot enforce this on itself, because a PR copy could drop any self-check.
+  - S3: a head ref or owner outside `[A-Za-z0-9._/-]` voids the result, and both values are URL-encoded.
+  - S4: a comment that `created_at` is used, plus re-run tests.
+  - S5: whole-value `[[ =~ ]]` in the workflow.
+  - S6: the `total_count` of jobs is checked.
+  - S7: the `read()` docstring says it raises, with tests through `main()`.
+  - S8: a PR that is not open reads `no`.
+  - C1: the reason text names the path.
+  - D1: the long comment is wrapped.
+  - Staleness against a later reviewer-script change is left to the wiring (PR body).
 
 ## Tokens or cost
 Unknown.

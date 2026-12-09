@@ -2,6 +2,7 @@
 import copy
 import re
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
@@ -12,13 +13,15 @@ import read_tier1 as r  # noqa: E402
 REPO = "o/r"
 HEAD = "a" * 40
 OTHER = "b" * 40
+NOW = datetime(2026, 12, 9, 12, 0, tzinfo=timezone.utc)
 
 
 def world():
     """A PR whose first pass ran on its head and reported ok: the only case that reads ok."""
     return {
         "pr": {"number": 7, "head": {"sha": HEAD, "ref": "web-031-crm", "repo": {"full_name": REPO, "owner": {"login": "o"}}},
-               "base": {"ref": "main"}, "changed_files": 2},
+               "base": {"ref": "main"}, "changed_files": 2, "state": "open",
+               "updated_at": "2026-12-09T10:05:00Z"},
         "siblings": [{"number": 7}],
         "events": [{"event": "labeled", "created_at": "2026-12-09T11:00:00Z"},
                    {"event": "base_ref_changed", "created_at": "2026-12-09T09:00:00Z"}],
@@ -69,8 +72,12 @@ def api_for(w):
     return api
 
 
-def read(w):
-    return r.read(api_for(w), REPO, 7)
+def read(w, now=NOW):
+    return r.read(api_for(w), REPO, 7, now=now)
+
+
+def run_main(w, now=NOW):
+    return r.main(["--pr", "7", "--repo", REPO], api=api_for(w), now=now)
 
 
 def test_clean_case_reads_ok():
@@ -243,12 +250,12 @@ def test_api_error_reads_no(capsys):
 
 
 def test_main_prints_and_exits(capsys):
-    assert r.main(["--pr", "7", "--repo", REPO], api=api_for(world())) == 0
+    assert run_main(world()) == 0
     out = capsys.readouterr().out.splitlines()
     assert out[:2] == ["tier1=ok", f"tier1_sha={HEAD}"]
     w = world()
     w["pr"]["base"]["ref"] = "x"
-    assert r.main(["--pr", "7", "--repo", REPO], api=api_for(w)) == 1
+    assert run_main(w) == 1
     assert capsys.readouterr().out.startswith("tier1=no\n")
 
 
@@ -261,3 +268,85 @@ def test_workflow_publishes_exact_annotation():
     wf = (Path(__file__).resolve().parents[2] / r.WORKFLOW).read_text(encoding="utf-8")
     assert "::notice title=QA-025 result::tier1=$t tier1_sha=$s pr=$n base=$b" in wf
     assert "if: always()" in wf
+    # S5: whole-value matches in bash, never per-line grep.
+    assert "grep -Eqx" not in wf and '[[ "$TIER1_SHA" =~ ^[0-9a-f]{40}$ ]]' in wf
+
+
+# --- review of #646 (S1, S3, S4, S6, S7, S8, C1) ------------------------------------------
+def test_same_second_base_change_voids_result():
+    w = world()
+    w["events"].append({"event": "base_ref_changed", "created_at": "2026-12-09T10:00:00Z"})
+    assert read(w)[0] == "no"
+
+
+def test_recent_pr_update_after_run_voids_result():
+    """S1: independent of the events list, a PR changed after the run and within the settle
+    period reads no (a retarget may not be in the events list yet)."""
+    w = world()
+    w["pr"]["updated_at"] = "2026-12-09T11:58:00Z"
+    tier1, _, reasons = read(w)
+    assert tier1 == "no" and any("settle" in x for x in reasons)
+    assert read(w, now=datetime(2026, 12, 9, 12, 10, tzinfo=timezone.utc))[0] == "ok"
+
+
+def test_pr_updated_before_run_is_not_held():
+    w = world()
+    w["pr"]["updated_at"] = "2026-12-09T09:59:00Z"
+    assert read(w, now=datetime(2026, 12, 9, 10, 0, 30, tzinfo=timezone.utc))[0] == "ok"
+
+
+@pytest.mark.parametrize("state", ["closed", None])
+def test_pr_not_open_reads_no(state):
+    w = world()
+    w["pr"]["state"] = state
+    assert read(w)[0] == "no"
+
+
+def test_rerun_after_base_change_reads_no():
+    """S4: a re-run keeps created_at while run_started_at moves; created_at decides."""
+    w = world()
+    w["runs"]["workflow_runs"][0].update(run_attempt=2, run_started_at="2026-12-09T11:00:00Z")
+    w["events"].append({"event": "base_ref_changed", "created_at": "2026-12-09T10:30:00Z"})
+    assert read(w)[0] == "no"
+
+
+def test_rerun_without_base_change_reads_ok():
+    w = world()
+    w["runs"]["workflow_runs"][0].update(run_attempt=2, run_started_at="2026-12-09T11:00:00Z")
+    assert read(w)[0] == "ok"
+
+
+@pytest.mark.parametrize("ref", ["a&state=closed", "a#b", "a+b", "a%2Fb", "{branch}", "a b", "a:b", "a?x=1"])
+def test_head_ref_outside_safe_set_reads_no(ref):
+    """S3: an unusual head ref is never put into a query; the result is void."""
+    w = world()
+    w["pr"]["head"]["ref"] = ref
+    w["runs"]["workflow_runs"][0]["head_branch"] = ref
+    tier1, _, reasons = read(w)
+    assert tier1 == "no" and any("head branch name" in x for x in reasons)
+
+
+def test_second_jobs_page_voids_result():
+    w = world()
+    w["jobs"]["total_count"] = 101
+    assert run_main(w) == 1
+
+
+def test_deleted_head_fork_reads_no():
+    w = world()
+    w["pr"]["head"]["repo"] = None
+    assert run_main(w) == 1
+
+
+def test_event_without_time_reads_no():
+    w = world()
+    w["events"].append({"event": "base_ref_changed"})
+    assert run_main(w) == 1
+
+
+def test_top_level_github_like_path_voids_with_its_own_name():
+    w = world()
+    w["files"].append({"filename": "github-x/a.md"})
+    w["pr"]["changed_files"] = 3
+    tier1, _, reasons = read(w)
+    assert tier1 == "no" and any("github-x/a.md" in x for x in reasons)

@@ -7,8 +7,8 @@ name: Screen PR first-pass review
 # - On pull_request this workflow FILE is taken from the PR's merge commit, so a same-repo branch can
 #   change it, and a changed copy can skip the script and write any tier1 value. So this job's result
 #   is void for a PR that touches .github/: such a PR is Tier 3, and whoever reads tier1 must check
-#   the PR's file list for .github/ on its own (scripts/read_tier1.py does). The base script also rejects .github/ paths, but only
-#   when the workflow still runs it.
+#   the PR's file list for .github/ on its own (scripts/read_tier1.py does). The base script
+#   also rejects .github/ paths, but only when the workflow still runs it.
 # - The reviewer SCRIPT is read from the base commit with `git show` into $RUNNER_TEMP (outside the PR
 #   tree) and run with `python3 -I`, so PR code in the tree is never executed.
 # - Deterministic checks only: no model call, no secret, no network access and no Environment.
@@ -75,7 +75,8 @@ jobs:
           BASE_REF: ${{ github.event.pull_request.base.ref }}
         run: |
           t=no; if [ "$TIER1" = ok ]; then t=ok; fi
-          s=unknown; if printf '%s' "$TIER1_SHA" | grep -Eqx '[0-9a-f]{40}'; then s="$TIER1_SHA"; fi
-          n=0; if printf '%s' "$PR_NUMBER" | grep -Eqx '[0-9]+'; then n="$PR_NUMBER"; fi
-          b=invalid; if printf '%s' "$BASE_REF" | grep -Eqx '[A-Za-z0-9._/-]+'; then b="$BASE_REF"; fi
+          # Whole-value matches ([[ =~ ]] does not treat a newline as a line end, unlike grep -x).
+          s=unknown; if [[ "$TIER1_SHA" =~ ^[0-9a-f]{40}$ ]]; then s="$TIER1_SHA"; fi
+          n=0; if [[ "$PR_NUMBER" =~ ^[0-9]+$ ]]; then n="$PR_NUMBER"; fi
+          b=invalid; if [[ "$BASE_REF" =~ ^[A-Za-z0-9._/-]+$ ]]; then b="$BASE_REF"; fi
           echo "::notice title=QA-025 result::tier1=$t tier1_sha=$s pr=$n base=$b"

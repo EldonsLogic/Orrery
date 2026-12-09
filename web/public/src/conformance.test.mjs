@@ -2,6 +2,7 @@
 // The run against the real gateway adapter is WEB-061 (it imports the same suite, see README).
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { CHECKS, runConformance } from './conformance.mjs';
 import { createFixtureHarness } from './fixture-port.mjs';
 
@@ -75,7 +76,7 @@ for (const [name, rule, change] of MUTATIONS) {
 const asyncSeeds = (createHarness) => async () => {
   const h = await createHarness();
   const seed = Object.fromEntries(Object.entries(h.seed).map(([name, fn]) => [name, async (...args) => {
-    await new Promise((resolve) => setTimeout(resolve, 2));
+    await sleep(2);
     fn(...args);
   }]));
   return { ...h, seed };

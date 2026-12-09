@@ -223,9 +223,10 @@ class SearchService:
             return self._search(principal, query, sources, limit)
         except SearchError as e:
             if self.audit is not None:
-                self.audit({"type": "search.refused", "tenant_id": getattr(principal, "tenant_id", None)
-                            if isinstance(getattr(principal, "tenant_id", None), str) else None,
-                            "reason": e.reason})
+                tid = getattr(principal, "tenant_id", None)
+                uid = getattr(principal, "subject", None) or getattr(principal, "user_id", None)
+                self.audit({"type": "search.refused", "tenant_id": tid if isinstance(tid, str) else None,
+                            "user_id": uid if isinstance(uid, str) else None, "reason": e.reason})
             raise
 
     def _search(self, principal, query, sources, limit) -> list:

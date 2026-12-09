@@ -25,7 +25,7 @@ Not done in this row (stated, not hidden):
 - No database adapter: Operate has no database connection yet. An adapter stores the same normalised columns
   (`normalise.key`, with `NORMALISER_VERSION`), uses parameterised queries only and must pass
   `tests/search/backend_conformance.py`. With the engine's MariaDB the likely form is a FULLTEXT index in boolean mode
-  (`+term*`); its minimum token size and Arabic tokenising are UNVERIFIED.
+  (one group per term, `+(term* bare*)`, as `memory.py` builds it); its minimum token size and Arabic tokenising are UNVERIFIED.
 - Not an agent tool: if Sesh is ever given search, it goes through the Tool API allow-list, and its hits through the
   OPR-026 masking and market gate (`privacy/gate.py`).
 - Residual: the service re-checks tenant and, for the inbox, the recipient on every row, but cannot see where an

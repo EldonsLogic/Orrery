@@ -301,7 +301,7 @@ def test_a_malformed_sources_filter_is_refused_and_audited(sources):
     with pytest.raises(SearchError) as e:
         _svc(audit=events.append, sources={"records": ("employee",)}).search(P(), "ساره", sources=sources)
     assert e.value.reason == "query_invalid"
-    assert events == [{"type": "search.refused", "tenant_id": "t1", "reason": "query_invalid"}]
+    assert events == [{"type": "search.refused", "tenant_id": "t1", "user_id": "u1", "reason": "query_invalid"}]
 
 
 def test_a_backend_answering_more_than_the_limit_fails_closed():
@@ -343,4 +343,11 @@ def test_refused_searches_are_audited_without_the_query():
     events = []
     with pytest.raises(SearchError):
         _svc(audit=events.append).search(P(), "a")
-    assert events == [{"type": "search.refused", "tenant_id": "t1", "reason": "query_invalid"}]
+    assert events == [{"type": "search.refused", "tenant_id": "t1", "user_id": "u1", "reason": "query_invalid"}]
+
+
+def test_a_refusal_for_a_caller_without_a_user_id_is_audited_with_none():
+    events = []
+    with pytest.raises(SearchError):
+        _svc(audit=events.append).search(P(subject=""), "ساره")
+    assert events[0]["user_id"] is None and "ساره" not in str(events)

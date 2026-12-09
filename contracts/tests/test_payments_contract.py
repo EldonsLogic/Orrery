@@ -934,28 +934,32 @@ def hold_alerts(age_hours, resolved=False):
     return [a for h, a in ((24, "second_alert"), (72, "third_alert")) if age_hours >= h]
 
 
-def resolve_hold(matched, chosen, reread_ids=()):
-    """5.4: the hold ends when a later re-read identifies exactly one matched payment, or an AP-PAY-06 human picks one
-    of the matched payments. The reversal is applied once, by that payment's key, and that reversal's hold clears on
-    every payment it matched (other held reversals are not touched, see `holds_after_resolving`)."""
+def resolve_hold(holds, ref, chosen=None, reread_ids=()):
+    """5.4: `holds` maps a held reversal's gateway object ref to the payments it matched (the hold is kept per held
+    reversal). The hold on `ref` ends when a later re-read identifies exactly one matched payment, or an AP-PAY-06
+    human picks one of them. The reversal is applied once, by that payment's key, and only that reversal's hold is
+    removed; every other held reversal is untouched. Returns (remaining holds, payment the reversal was applied to)."""
+    matched = holds[ref]
     target = None
     if len(reread_ids) == 1 and reread_ids[0] in matched:
         target = reread_ids[0]
     elif chosen in matched:
         target = chosen
     if target is None:
-        return {"cleared": [], "applied_to": None}
-    return {"cleared": list(matched), "applied_to": target}
+        return dict(holds), None
+    return {r: p for r, p in holds.items() if r != ref}, target
 
 
-def holds_after_resolving(holds, resolved_ref):
-    """5.4: the hold is kept per held reversal (`holds` maps a gateway object ref to the payments it matched). A payment
-    is held while any held reversal still matches it; resolving one reversal removes only that one."""
-    return {ref: pids for ref, pids in holds.items() if ref != resolved_ref}
+def hold_flags(holds, pid):
+    """A payment is held while any held reversal still matches it."""
+    return {"reversal_hold": any(pid in matched for matched in holds.values())}
 
 
-def held_payments(holds):
-    return {pid for pids in holds.values() for pid in pids}
+def set_hold(holds, ref, matched, kind):
+    """5.4 Correlation: a multi-match reversal adds its own entry; nothing else changes."""
+    if hold_on_multi_match(matched, kind):
+        holds = {**holds, ref: list(matched)}
+    return holds
 
 
 @pytest.mark.parametrize("kind", ("refund", "void", "dispute"))
@@ -992,35 +996,42 @@ def test_an_unresolved_reversal_hold_alerts_again_at_24_and_72_hours(age, expect
     assert hold_alerts(age, resolved=True) == []
 
 
-def test_a_hold_is_resolved_by_one_record_or_by_a_named_human_and_clears_on_every_matched_payment():
-    matched = ["pay_1", "pay_2"]
-    assert resolve_hold(matched, None, reread_ids=["pay_2"]) == {"cleared": matched, "applied_to": "pay_2"}
-    assert resolve_hold(matched, "pay_1") == {"cleared": matched, "applied_to": "pay_1"}
-    assert resolve_hold(matched, None, reread_ids=["pay_1", "pay_2"]) == {"cleared": [], "applied_to": None}
-    assert resolve_hold(matched, "pay_9") == {"cleared": [], "applied_to": None}      # not one of the matched payments
+def test_a_hold_is_resolved_by_one_record_or_by_a_named_human_and_clears_only_that_reversal():
+    holds = set_hold({}, "re_1", ["pay_1", "pay_2"], "refund")
+    assert resolve_hold(holds, "re_1", reread_ids=["pay_2"]) == ({}, "pay_2")
+    assert resolve_hold(holds, "re_1", chosen="pay_1") == ({}, "pay_1")
+    assert resolve_hold(holds, "re_1", reread_ids=["pay_1", "pay_2"]) == (holds, None)
+    assert resolve_hold(holds, "re_1", chosen="pay_9") == (holds, None)      # not one of the matched payments
 
 
 def test_two_held_reversals_on_one_payment_keep_it_held_until_both_are_resolved():
     """#393 Fable recheck item 6: a second partial refund on the same conflicting pair is its own held reversal (own
     apply key, 5.5). Resolving the first must not release the payments: an R3 receipt could post refunded money."""
-    holds = {"re_1": ["pay_1", "pay_2"], "re_2": ["pay_1", "pay_2"]}
-    assert held_payments(holds) == {"pay_1", "pay_2"}
-    after_first = holds_after_resolving(holds, "re_1")
-    assert after_first == {"re_2": ["pay_1", "pay_2"]}
-    still_held = {pid: {"reversal_hold": pid in held_payments(after_first)} for pid in ("pay_1", "pay_2")}
-    for action in ("refund", "void", "post_receipt", "manual_allocation"):
-        assert all(hold_check(action, f) == "PAY-STATE-001" for f in still_held.values()), action
-    after_both = holds_after_resolving(after_first, "re_2")
-    assert after_both == {} and held_payments(after_both) == set()
-    assert hold_check("post_receipt", {"reversal_hold": bool(held_payments(after_both))}) is None
-    # a held reversal that matches only one of the payments keeps only that one held
-    mixed = {"re_1": ["pay_1", "pay_2"], "re_3": ["pay_1", "pay_3"]}
-    assert held_payments(holds_after_resolving(mixed, "re_1")) == {"pay_1", "pay_3"}
+    holds = set_hold({}, "re_1", ["pay_1", "pay_2"], "refund")
+    holds = set_hold(holds, "re_2", ["pay_1", "pay_2"], "refund")
+    assert set(holds) == {"re_1", "re_2"}
+    after_first, applied = resolve_hold(holds, "re_1", chosen="pay_1")
+    assert applied == "pay_1" and set(after_first) == {"re_2"}
+    for pid in ("pay_1", "pay_2"):
+        for action in ("refund", "void", "post_receipt", "manual_allocation"):
+            assert hold_check(action, hold_flags(after_first, pid)) == "PAY-STATE-001", (pid, action)
+    after_both, applied = resolve_hold(after_first, "re_2", reread_ids=["pay_2"])
+    assert applied == "pay_2" and after_both == {}
+    for pid in ("pay_1", "pay_2"):
+        assert hold_check("post_receipt", hold_flags(after_both, pid)) is None
 
 
-def test_a_hold_does_not_stop_a_single_match_result_or_a_pending_refund_settling():
-    """5.4: a result that identifies the payment alone is applied; a refund already pending still settles."""
-    assert hold_on_multi_match(["pay_1"], "refund") == {}
+def test_a_held_reversal_matching_only_some_payments_holds_only_those():
+    holds = set_hold({}, "re_1", ["pay_1", "pay_2"], "dispute")
+    holds = set_hold(holds, "re_3", ["pay_1", "pay_3"], "void")
+    after, _ = resolve_hold(holds, "re_1", chosen="pay_2")
+    assert hold_flags(after, "pay_1")["reversal_hold"] and hold_flags(after, "pay_3")["reversal_hold"]
+    assert not hold_flags(after, "pay_2")["reversal_hold"]
+
+
+def test_a_single_match_result_sets_no_hold():
+    """5.4: a result that identifies the payment alone is applied by its own key and holds nothing."""
+    assert set_hold({}, "re_1", ["pay_1"], "refund") == {}
 
 
 def test_reversal_hold_is_documented():

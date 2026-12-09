@@ -29,6 +29,15 @@ test('every pair is traceable to a CSS module snippet', () => {
   for (const p of PAIRS_ALL) assert.ok(readSource(p.file).includes(p.snippet), `${p.id}: "${p.snippet}" not found in ${p.file}`);
 });
 
+test('the upcoming build-stage name is on the contrast list (muted text, not dimmed text)', () => {
+  for (const bn of ['surface', 'background']) {
+    const p = PAIRS_ALL.find((x) => x.id === `stage-upcoming/${bn}`);
+    assert.ok(p, `stage-upcoming/${bn} missing`);
+    assert.equal(p.file, 'components/marks/Marks.module.css');
+    assert.equal(p.min, 4.5);
+  }
+});
+
 for (const r of evaluate(themes)) {
   const key = `${r.mode} ${r.id}`;
   const name = `${key}: ${r.label} >= ${r.min}:1`;
@@ -58,4 +67,8 @@ test('the chat user turn and the tablet rail tooltip are on the contrast list (W
 
 test('the current nav icon and its start-edge indicator (primary on the 14% tint over glass) are on the contrast list', () => {
   for (const bn of ['white', 'black']) assert.ok(PAIRS_ALL.some((p) => p.id === `glass-current-nav-icon/${bn}` && p.min === 3), bn);
+});
+
+test('the dimmed upcoming build-stage mark (primary at 70% on the page band) is on the contrast list at 3:1', () => {
+  assert.ok(PAIRS_ALL.some((p) => p.id === 'stage-upcoming-mark/band' && p.min === 3));
 });

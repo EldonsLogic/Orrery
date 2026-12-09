@@ -3,23 +3,38 @@ Transport behind a read-only gateway. Binary fields are never fetched."""
 from __future__ import annotations
 
 import json
+import re
 from typing import Any, Iterable, Optional
 
 from ..model import Budget, Registry
 from . import mapping
 from .errors import (ModelUnavailable, Odo003ModelNotAllowed, Odo006BadRequest, Odo007BadConfig,
-                     Odo009MalformedResponse)
+                     Odo009MalformedResponse, Odo010UnsupportedVersion)
 from .transport import MAX_PAGE_SIZE, ReadOnlyGateway, Transport, scan_secrets, secret_like
 
 ISSUE_CAP = 200  # per code; the rest is counted in stats
 META_ATTRS = ["type", "string", "required", "relation", "selection", "translate"]
 REQUEST_KEYS = {"models", "lang"}
+# Series (major.minor) with a tested fixture. Extraction from any other series is refused (Q-113); add a
+# series here only together with a fixture in tests/connectors/odoo.
+TESTED_VERSIONS = ("17.0",)
+_SERIE = re.compile(r"^\d{1,3}\.\d{1,2}$")
 
 
 def _posint(name: str, v: Any, hi: Optional[int] = None) -> int:
     if isinstance(v, bool) or not isinstance(v, int) or v < 1 or (hi is not None and v > hi):
         raise Odo007BadConfig(f"{name} must be an integer 1..{hi if hi else 'n'}")
     return v
+
+
+def _edition(ver: dict) -> str:
+    """community, enterprise or unknown, from what the server reports (recorded, never assumed)."""
+    info = ver.get("server_version_info")
+    flag = info[5] if isinstance(info, (list, tuple)) and len(info) > 5 and isinstance(info[5], str) else None
+    sv = ver.get("server_version")
+    if flag == "e" or (isinstance(sv, str) and sv.endswith("+e")):
+        return "enterprise"
+    return "community" if flag == "" else "unknown"
 
 
 class OdooConnector:
@@ -30,7 +45,7 @@ class OdooConnector:
     capabilities = frozenset({"read"})
 
     def __init__(self, transport: Transport, models: Iterable = mapping.DEFAULT_MODELS, page_size: int = 100,
-                 max_pages: int = 50, max_records_per_model: int = 5_000, max_records_total: int = 50_000):
+                 max_pages: int = 50, max_records_per_model: int = 5_000, max_records_total: int = 50_000, tested_versions: Iterable = TESTED_VERSIONS):
         models = tuple(models)
         if not models or not all(isinstance(m, str) and m for m in models):
             raise Odo007BadConfig("models must be a non-empty list of model names")
@@ -40,6 +55,10 @@ class OdooConnector:
         self.max_pages = _posint("max_pages", max_pages)
         self.max_records_per_model = _posint("max_records_per_model", max_records_per_model)
         self.max_records_total = _posint("max_records_total", max_records_total)
+        tv = tuple(tested_versions) if not isinstance(tested_versions, str) else ()
+        if not tv or not all(isinstance(v, str) and _SERIE.match(v) for v in tv):
+            raise Odo007BadConfig("tested_versions must be a non-empty list of series such as 17.0")
+        self.tested_versions = frozenset(tv)
         self._gw = ReadOnlyGateway(transport, self.allowed_models)
 
     def __repr__(self) -> str:
@@ -80,6 +99,10 @@ class OdooConnector:
             raise Odo009MalformedResponse("version must be an object")
         vinfo = {k: str(ver[k]) for k in ("server_version", "server_serie", "protocol_version")
                  if isinstance(ver.get(k), (str, int, float)) and not isinstance(ver.get(k), bool)}
+        serie = vinfo.get("server_serie", "")
+        if serie not in self.tested_versions:  # unknown or missing: fail closed, before any model read
+            raise Odo010UnsupportedVersion("server version has no tested fixture")
+        vinfo["edition"] = _edition(ver)
         raw: list = [{"type": "server", "version": vinfo}]
         total = 0
         for model in req["models"]:

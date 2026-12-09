@@ -79,11 +79,18 @@ for (const [bn, backdrop] of [['white', '#ffffff'], ['black', '#000000']]) {
   // WCAG 2.2 SC 1.4.11: the current item's icon and its start-edge indicator are primary graphics on that same tint.
   add(`glass-current-nav-icon/${bn}`, `current nav icon and indicator (primary) on 14% primary tint over glass over a ${bn} backdrop`, 'components/shell/Shell.module.css', ".navLink[aria-current='page'] .navIcon", (c) => c.primary, (c) => mix(c.primary, 0.14, glass(c)), UI);
 }
+for (const [bn, base] of [['surface', S], ['background', B]]) {
+  add(`stage-upcoming/${bn}`, `upcoming build-stage name (muted text) on ${bn}`, 'components/marks/Marks.module.css', 'color: var(--color-text-muted)', (c) => c['text-muted'], base, N);
+}
+// The upcoming stage's mark (primary) is dimmed to 70% on the page band (bandShare above, read from foundation.css); SC 1.4.11 graphic.
+add('stage-upcoming-mark/band', 'upcoming build-stage mark (primary at 70%) on the page band', 'components/marks/Marks.module.css', 'opacity: 0.7', (c) => mix(c.primary, 0.7, pageBand(c)), pageBand, UI);
 add('muted/surface', 'muted text on surface (popover, panel, footer)', 'components/shell/Shell.module.css', 'color: var(--color-text-muted)', (c) => c['text-muted'], S, N);
 add('border-control/surface', 'control border (select, active language) on surface', 'components/shell/Shell.module.css', 'var(--color-border-control)', (c) => c['border-control'], S, UI);
 add('option-active-ring/hover', 'active option ring (primary) on hover tint over surface', 'components/shell/Shell.module.css', ".option[data-active='true']", (c) => c.primary, (c) => mix(c.text, 0.06, c.surface), UI);
-add('onboarding-progress/background', 'onboarding progress (opacity .75) on background', 'components/onboarding/Onboarding.module.css', 'opacity: 0.75', dimOn(0.75, B), B, N);
-add('on-primary', 'primary label on primary (button)', 'ui/Button.module.css', 'color: var(--color-primary-label)', (c) => c['primary-label'], (c) => c.primary, N);
+add('console-realm', 'staff realm strip: background on text, and its note at opacity .8', 'components/console/Console.module.css', 'opacity: 0.8', (c) => mix(c.background, 0.8, c.text), (c) => c.text, N);
+// One on-primary definition: the weaker of the two labels used on primary (primary-label on buttons; background on user bubble, skip link, badges), so both must pass.
+const onPrimary = (c) => [c['primary-label'], c.background].reduce((a, b) => (ratio(a, c.primary) <= ratio(b, c.primary) ? a : b));
+add('on-primary', 'label on primary: primary-label (button) and background (user bubble, skip link, badge), the weaker of the two', 'ui/Button.module.css', 'color: var(--color-primary-label)', onPrimary, (c) => c.primary, N);
 add('on-danger', 'background on danger button', 'ui/Button.module.css', 'color: var(--color-background)', (c) => c.background, (c) => c.danger, N);
 add('on-primary-hover', 'primary label on primary hover', 'ui/Button.module.css', 'background: var(--color-primary-hover)', (c) => c['primary-label'], (c) => c['primary-hover'], N);
 add('on-primary-active', 'primary label on primary pressed', 'ui/Button.module.css', 'background: var(--color-primary-pressed)', (c) => c['primary-label'], (c) => c['primary-pressed'], N);

@@ -30,6 +30,10 @@ CODES = {
     "PRE-602": ("price_negative", "blocking"),
     "PRE-603": ("price_zero", "needs_owner"),
     "PRE-701": ("currency_mismatch", "blocking"),
+    "PRE-702": ("currency_conversion_unsupported", "needs_owner"),
+    "PRE-901": ("signed_stock_unsupported", "needs_owner"),
+    "PRE-902": ("warehouse_transfer_unsupported", "needs_owner"),
+    "PRE-903": ("vat_rate_unverified", "needs_owner"),
     "PRE-801": ("duplicate_party_names", "needs_owner"),
     "PRE-802": ("duplicate_item_names", "needs_owner"),
 }
@@ -123,10 +127,11 @@ class Finding:
     rows: list  # primary row indexes (quarantined when blocking)
     related: list = field(default_factory=list)  # evidence row indexes
     params: dict = field(default_factory=dict)
+    sev: str = ""  # per-finding override of the code's default severity (PRE-101 with excluded rows)
 
     @property
     def severity(self):
-        return CODES[self.code][1]
+        return self.sev or CODES[self.code][1]
 
 
 def build_rec(idx, row, cfg, sheet_default):
@@ -272,16 +277,47 @@ def check_currency(recs):
     return out
 
 
-def check_stock(recs, cfg):
+def check_unsupported(recs, cfg):
+    """Q-132: cases no check covers are flagged for the owner, never accepted silently.
+
+    Returns and credit notes (signed stock), warehouse transfers, a currency other than the configured
+    base currency (no conversion is done), and any VAT amount (always held for a human; no rate is computed).
+    """
+    out = []
+    for r in recs:
+        if r.type in cfg.return_types:
+            out.append(Finding("PRE-901", [r.idx], params={"type": r.type}))
+        if r.type in cfg.transfer_types:
+            out.append(Finding("PRE-902", [r.idx], params={"type": r.type}))
+        if cfg.base_currency and r.currency and r.currency != cfg.base_currency:
+            out.append(Finding("PRE-702", [r.idx], params={"currency": r.currency, "base": cfg.base_currency}))
+        if r.vat is not None:  # no rate is computed or accepted here: tax maths is rigid-zone (RULES 21, 30)
+            out.append(Finding("PRE-903", [r.idx], params={"reason": "vat_needs_owner"}))
+    return out
+
+
+MAX_STOCK_EVIDENCE = 20  # earlier receipts cited per PRE-101 finding; the rest is counted (#464 round 4, finding 3)
+
+
+def check_stock(recs, cfg, excluded=frozenset()):
     """Chronological simulation per (item, warehouse), Decimal quantities.
 
     Order: date, then receipts before issues on the same date, then input order.
     Rows with unusable date, item, quantity or an unlisted type are skipped.
-    Flags the first row where the balance would go below zero, per (item, warehouse);
-    related = the receipts that came before it. The row is not removed from the simulation.
+    Flags every stock-out row that leaves the balance below zero, per (item, warehouse); a receipt is never flagged,
+    even while the balance stays below zero (#464 round 4, finding 2). related = the latest MAX_STOCK_EVIDENCE receipts
+    before it, `related_omitted` counts the earlier ones (bounded report size). The row is not removed from the simulation.
+    `excluded` = indexes of rows already quarantined or held by another check: they are not simulated (a held
+    receipt must not make a later issue look fine, a quarantined issue must not use up stock). A shortfall becomes a
+    question for the owner (`needs_owner`, `excluded_rows` = how many) only when an excluded receipt of that
+    (item, warehouse) is dated on or before it, or has no usable date; excluded issues and later receipts do not count.
     """
-    items = {}
+    items, held_in = {}, {}
     for r in recs:
+        if r.idx in excluded:
+            if r.item and r.type in cfg.stock_in:
+                held_in.setdefault((r.item, r.warehouse), []).append(r.date if r.date_status == "ok" else None)
+            continue
         if r.date_status != "ok" or not r.item or r.qty is None or r.qty <= 0:
             continue
         if r.type in cfg.stock_in:
@@ -299,8 +335,14 @@ def check_stock(recs, cfg):
             if sign > 0:
                 ins.append(idx)
             bal += sign * r.qty
-            if bal < 0:
-                out.append(Finding("PRE-101", [idx], ins, {
-                    "item": item, "warehouse": wh, "balance": str(bal), "date": date.isoformat()}))
-                break
+            if sign < 0 and bal < 0:
+                params = {"item": item, "warehouse": wh, "balance": str(bal), "date": date.isoformat()}
+                earlier = sum(1 for d in held_in.get((item, wh), ()) if d is None or d <= date)
+                if earlier:
+                    params["excluded_rows"] = earlier
+                if len(ins) > MAX_STOCK_EVIDENCE:
+                    params["related_omitted"] = len(ins) - MAX_STOCK_EVIDENCE
+                # a shortfall that depends on a held or quarantined earlier receipt is a question for the owner (Q-C)
+                out.append(Finding("PRE-101", [idx], ins[-MAX_STOCK_EVIDENCE:], params,
+                                   "needs_owner" if earlier else ""))
     return out

@@ -309,7 +309,8 @@ class MemoryService:
 
     def _h(self, scope, text):
         salt = self._salt(scope.tenant_id) if callable(self._salt) else self._salt
-        return args_hash(text, salt)
+        h = args_hash(text, salt)  # "hmac-sha256:" + 64 hex; the event carries the bare digest (64-character cap)
+        return h.split(":", 1)[1] if h else None
 
     def sweep(self, tenant_id: str) -> SweepResult:
         """Host sweeper (call it periodically): hard-deletes entries seen expired at two readings `purge_gap_s` apart.
@@ -389,7 +390,7 @@ class MemoryService:
             self._store_call(self._store.put, entry)
             try:
                 self._audit(scope, "memory.write_quarantined" if quarantined else "memory.written",
-                            entry_id=entry.entry_id, kind=kind, length=len(clean), hash=self._h(scope, clean),
+                            memory_id=entry.entry_id, kind=kind, length=len(clean), hash=self._h(scope, clean),
                             author=author, source_turn=source_turn, expires_at=entry.expires_at)
             except MemoryRefused:
                 self._store_call(self._store.delete, scope, entry.entry_id)  # roll back: no unaudited memory
@@ -423,7 +424,7 @@ class MemoryService:
                 out.append(dataclasses.replace(item, flags=tuple(sorted(set(item.flags) | set(e.flags)
                                                                        | {"memory_read"}))))
             self._audit(scope, "memory.read", count=len(out), length=used,
-                        hash=self._h(scope, query) if query else None, entry_ids=[e.content_id for e in out])
+                        hash=self._h(scope, query) if query else None, memory_ids=[e.content_id for e in out])
             return out
 
     # ---- owner-facing (verified human session only; never an agent tool) ---------------------------------------
@@ -507,7 +508,7 @@ class MemoryService:
                                       expires_at=now + self._cfg.default_ttl_s)
             self._store_call(self._store.replace, new)
             try:
-                self._audit(scope, "memory.confirmed", entry_id=e.entry_id, length=len(e.text),
+                self._audit(scope, "memory.confirmed", memory_id=e.entry_id, length=len(e.text),
                             hash=self._h(scope, e.text))
             except MemoryRefused:
                 self._store_call(self._store.replace, e)
@@ -520,7 +521,7 @@ class MemoryService:
             self._guard(scope)
             if not isinstance(entry_id, str) or not self._store_call(self._store.delete, scope, entry_id):
                 raise MemoryRefused("not_found")
-            return self._after_delete(scope, "memory.deleted", entry_id=entry_id, count=1)
+            return self._after_delete(scope, "memory.deleted", memory_id=entry_id, count=1)
 
     def erase_user(self, scope) -> Erasure:
         """Right to erasure: remove every memory of this user (expired ones included)."""

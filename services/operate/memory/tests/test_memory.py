@@ -1,4 +1,5 @@
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -258,7 +259,7 @@ def test_audit_hash_and_length_only(env):
     types = [t for _, _, t, _ in sink.events]
     assert types == ["memory.written", "memory.read", "memory.listed"]
     w = sink.events[0][3]
-    assert w["length"] == len(text) and w["hash"].startswith("hmac-sha256:")
+    assert w["length"] == len(text) and re.fullmatch(r"[0-9a-f]{64}", w["hash"])
 
 
 def test_no_salt_no_hash(env):

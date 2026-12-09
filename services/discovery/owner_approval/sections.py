@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 
+from gap_kinds import KINDS as GAP_KINDS, RIGID_KINDS   # one source: contracts/gap-analysis-kinds.json (BPL-075)
 from quote import digest as quote_digest, quote_state, verify_quote
 from quote.money import EXPONENT, MAX_MINOR, money, mul_bp
 
@@ -21,12 +22,8 @@ COLLECTIONS = (("entities", "entity"), ("workflows", "workflow"), ("reports", "r
                ("approvals", "approval"), ("integrations", "integration"), ("assistants", "assistant"), ("locations", "location"))
 # Parts of the Blueprint that the approval digest covers but this screen does not list item by item (shown as a notice).
 NOT_SHOWN = ("branding", "i18n")
-GAP_KINDS = ("compliance", "component", "entity", "workflow", "report", "vat", "payroll", "wps", "integration", "platform")
 GAP_REF_CAP = 120   # shown length of a gap ref; longer refs are marked `cut` (DSC-032)
 GAP_STATUSES = ("covered", "partial", "uncovered", "not_analysed")   # not_analysed: Q-340, DSC-020
-
-
-RIGID_KINDS = ("compliance", "vat", "payroll", "wps")   # same set as quote.generate.RIGID_KINDS (agreement test)
 
 
 def blocks_production(gap: dict) -> bool:

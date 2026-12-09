@@ -30,7 +30,7 @@
       "approves": "You fix the buyer record and approve the resubmission. The AI never edits an invoice's tax content."
     },
     "threeSteps": {
-      "aiDrafts": "Sesh reads a rejection in plain words and drafts the fix, for example a corrected buyer record.",
+      "aiDrafts": "{assistant} reads a rejection in plain words and drafts the fix, for example a corrected buyer record.",
       "codeComputes": "Code builds the invoice file, its totals, its tax lines and its identifiers. None of it is written by the AI.",
       "personApproves": "You approve the corrected invoice or credit note before it is sent again."
     },
@@ -192,7 +192,7 @@
       "approves": "تصحّح بيانات المشتري وتعتمد إعادة الإرسال. والذكاء الاصطناعي لا يعدّل المحتوى الضريبي للفاتورة أبدا."
     },
     "threeSteps": {
-      "aiDrafts": "يشرح <bdi>Sesh</bdi> سبب الرفض بكلمات بسيطة، ويُعدّ مسودة التصحيح، كتعديل بيانات المشتري.",
+      "aiDrafts": "يشرح <bdi>{assistant}</bdi> سبب الرفض بكلمات بسيطة، ويُعدّ مسودة التصحيح، كتعديل بيانات المشتري.",
       "codeComputes": "يبني الكود ملف الفاتورة ومجاميعها وبنودها الضريبية ومعرّفاتها. ولا يكتب الذكاء الاصطناعي شيئا من ذلك.",
       "personApproves": "تعتمد الفاتورة المصحّحة أو الإشعار الدائن قبل إعادة إرساله."
     },

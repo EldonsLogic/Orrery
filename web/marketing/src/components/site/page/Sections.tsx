@@ -19,7 +19,7 @@ export function SectionHead({ id, title, lede }: { id?: string; title: string; l
   );
 }
 
-/** Sesh drafts / code computes / a person approves, with the status marks (progression: open, drafted, approved). */
+/** The assistant drafts / code computes / a person approves, with the status marks (progression: open, drafted, approved). */
 export function ThreeColumns({ locale, steps }: { locale: Locale; steps?: ModuleCopy['threeSteps'] }) {
   const kit = getT(locale, 'pageKit');
   const cols: { key: string; mark: MarkState; label: string; body?: string }[] = [

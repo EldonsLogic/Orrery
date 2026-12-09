@@ -8,7 +8,7 @@
     "h1": "I'm running the business from WhatsApp and spreadsheets, and I can't trust any number I'm given.",
     "answer": "Seshna gives an owner one place for cash, what customers owe, what you owe, stock and every pending approval, with each figure computed by code from the record behind it.",
     "blueprint": {
-      "intro": "An owner's Blueprint starts from the questions you ask every week. Sesh proposes the modules after the interview, and you change them by chat.",
+      "intro": "An owner's Blueprint starts from the questions you ask every week. {assistant} proposes the modules after the interview, and you change them by chat.",
       "modules": [
         {
           "slug": "reports",
@@ -47,7 +47,7 @@
     "monthInLife": [
       {
         "title": "Monday morning",
-        "body": "You ask Sesh in Arabic or English how much customers owe you. It answers with the figure from the ledger and the list of overdue invoices behind it. You decide whom to chase."
+        "body": "You ask {assistant} in Arabic or English how much customers owe you. It answers with the figure from the ledger and the list of overdue invoices behind it. You decide whom to chase."
       },
       {
         "title": "Approvals",
@@ -111,7 +111,7 @@
     "faq": [
       {
         "q": "How can I see how much customers owe me?",
-        "a": "Ask Sesh in Arabic or English. Code computes the figure from the ledger, and the answer shows the overdue invoices behind it. The assistant never calculates it."
+        "a": "Ask {assistant} in Arabic or English. Code computes the figure from the ledger, and the answer shows the overdue invoices behind it. The assistant never calculates it."
       },
       {
         "q": "Do I have to learn accounting to use Seshna?",
@@ -152,7 +152,7 @@
     "h1": "أرقام شركتي موزعة بين واتساب والجداول، ولا أثق بأي منها.",
     "answer": "يجمع لك <bdi>Seshna</bdi> في مكان واحد النقد، وما لك عند العملاء، وما عليك للموردين، والمخزون، وكل طلب ينتظر اعتمادك. ويحسب الكود كل رقم من السجل الذي يقف خلفه.",
     "blueprint": {
-      "intro": "يبدأ مخطط صاحب العمل مما تسأل عنه كل أسبوع. بعد المقابلة يقترح <bdi>Sesh</bdi> الوحدات، وتعدّلها أنت بالمحادثة.",
+      "intro": "يبدأ مخطط صاحب العمل مما تسأل عنه كل أسبوع. بعد المقابلة يقترح <bdi>{assistant}</bdi> الوحدات، وتعدّلها أنت بالمحادثة.",
       "modules": [
         {
           "slug": "reports",
@@ -176,7 +176,7 @@
         },
         {
           "slug": "inbox",
-          "why": "رسائل العملاء على واتساب بجانب حساباتهم. يُعدّ <bdi>Sesh</bdi> مسودات الرد، ويرسلها شخص من فريقك."
+          "why": "رسائل العملاء على واتساب بجانب حساباتهم. يُعدّ <bdi>{assistant}</bdi> مسودات الرد، ويرسلها شخص من فريقك."
         },
         {
           "slug": "tax",
@@ -191,7 +191,7 @@
     "monthInLife": [
       {
         "title": "صباح الإثنين",
-        "body": "تسأل <bdi>Sesh</bdi>، بالعربية أو الإنجليزية: كم لنا عند العملاء؟ فيجيبك بالرقم من الدفتر، ومعه الفواتير المتأخرة التي يتكوّن منها. وأنت تقرر من تتصل به."
+        "body": "تسأل <bdi>{assistant}</bdi>، بالعربية أو الإنجليزية: كم لنا عند العملاء؟ فيجيبك بالرقم من الدفتر، ومعه الفواتير المتأخرة التي يتكوّن منها. وأنت تقرر من تتصل به."
       },
       {
         "title": "الاعتمادات",
@@ -255,7 +255,7 @@
     "faq": [
       {
         "q": "كيف أعرف كم يدين لي العملاء؟",
-        "a": "اسأل <bdi>Sesh</bdi> بالعربية أو الإنجليزية. يحسب الكود الرقم من الدفتر، ويعرض لك الجواب الفواتير المتأخرة التي يتكوّن منها. أما المساعد فلا يحسبه أبدا."
+        "a": "اسأل <bdi>{assistant}</bdi> بالعربية أو الإنجليزية. يحسب الكود الرقم من الدفتر، ويعرض لك الجواب الفواتير المتأخرة التي يتكوّن منها. أما المساعد فلا يحسبه أبدا."
       },
       {
         "q": "هل يجب أن أتعلم المحاسبة لأستخدم <bdi>Seshna</bdi>؟",

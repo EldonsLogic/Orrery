@@ -7,16 +7,17 @@ import cmp_helpers as H
 import pytest
 from compiler import compile_blueprint, plan_view
 from compiler.backward import forward_refs, step_references
-from compiler.steps import _step
+from compiler.steps import _step, builtin_entities
 from test_cmp_link_cycle_split import _revs
 
 V3 = ["0.1.0", "0.2.0", "0.3.0"]  # the fake adapter today
 V4 = V3 + ["0.4.0"]
+SPLIT = {"splitLinkCycles": True}  # an adapter that lists 0.4.0 must state it (engine-adapter.md 4.3)
 
 
-def _c(bp, base=None, schemas=V4, environment="sandbox", reg=None, mp=None):
+def _c(bp, base=None, schemas=V4, environment="sandbox", reg=None, mp=None, features=SPLIT):
     r = compile_blueprint(bp, reg or H.registry(), mp or H.mapping(), environment=environment, base=base,
-                          artifact_schemas=schemas)
+                          artifact_schemas=schemas, adapter_features=features)
     assert r.ok, [str(i) for i in r.errors]
     return r.artifact
 
@@ -64,10 +65,22 @@ def _target(base):
 
 # ---------------------------------------------------------------------------------------------- default unchanged
 @pytest.mark.parametrize("schemas", [None, V3, ["0.1.0"]])
-def test_without_0_4_0_the_artifact_is_unchanged(schemas):
+def test_an_adapter_that_does_not_list_0_4_0_gets_no_0_4_0_artifact(schemas):
     a = compile_blueprint(H.blueprint(), H.registry(), H.mapping(), environment="sandbox",
                           artifact_schemas=schemas).artifact
     assert a["artifactSchema"] != "0.4.0"
+
+
+@pytest.mark.parametrize("features", [None, {}, {"splitLinkCycles": False}, {"splitLinkCycles": "true"}])
+def test_an_adapter_that_lists_0_4_0_without_split_link_cycles_is_refused(features):
+    """The compiler never switches the feature on for the adapter: 0.4.0 splits (an inverse too), so it refuses."""
+    r = compile_blueprint(H.blueprint(), H.registry(), H.mapping(), environment="sandbox", artifact_schemas=V4,
+                          adapter_features=features)
+    assert not r.ok and r.artifact is None and [i.code for i in r.errors] == ["CMP-ART-007"]
+
+
+def test_the_same_0_4_0_input_compiles_to_the_same_artifact():
+    assert _c(H.blueprint()) == _c(H.blueprint())
 
 
 def test_production_with_0_4_0_is_bound_and_backward():
@@ -115,6 +128,39 @@ def test_approvals_before_workflows_einvoicing_after_its_component_locations_par
     for l in H.blueprint()["locations"]:
         if l.get("parent"):
             assert loc["/locations/" + l["parent"]] < loc["/locations/" + l["id"]]
+
+
+def test_a_link_into_a_builtin_entity_a_later_step_adds_is_allowed():
+    """Item 7's third case: a built-in entity's engine type exists before any step, even when the artifact adds it."""
+    bp = H.blueprint()
+    link = next(f for e in bp["entities"] if e["id"] == "price_list_item" for f in e["fields"] if f.get("type") == "link")
+    item = next(e for e in bp["entities"] if e["id"] == "item")
+    item.setdefault("fields", []).append({**link, "id": "default_price_line", "target": "price_list_item"})
+    assert {"item", "price_list_item"} <= builtin_entities()
+    a = _c(bp)
+    assert not list(H.ARTIFACT_VALIDATOR.iter_errors(a)) and forward_refs(a["steps"]) == []
+    adds = _seq(a, "entity.add")
+    early, late = sorted(["/entities/item", "/entities/price_list_item"], key=adds.get)
+    first = next(s for s in a["steps"] if s["kind"] == "entity.add" and s["pointer"] == early)
+    assert late in step_references(first)  # names an entity a later step adds: allowed for a built-in only
+
+
+def test_a_location_parent_cycle_is_refused():
+    bp = H.blueprint()
+    next(loc for loc in bp["locations"] if loc["id"] == "hq_riyadh")["parent"] = "wh_riyadh"
+    r = compile_blueprint(bp, H.registry(), H.mapping(), environment="sandbox", artifact_schemas=V4,
+                          adapter_features=SPLIT)
+    assert not r.ok and {i.code for i in r.errors} == {"CMP-ART-009"}
+
+
+def test_an_einvoicing_change_below_the_property_is_linked_in_phase_10():
+    base = H.blueprint()
+    target = _target(base)
+    target["compliance"]["eInvoicing"]["environment"] = "production"
+    a = _c(target, base=base)
+    _backward(a)
+    (step,) = [s for s in a["steps"] if s["kind"] == "settings.set"]
+    assert step["params"]["property"].startswith("/eInvoicing") and step["phase"] == 10
 
 
 def test_every_diff_op_still_appears():
@@ -167,3 +213,13 @@ def test_the_schema_holds_each_version_to_its_phase_table():
     bad = copy.deepcopy(a3)
     next(s for s in bad["steps"] if s["kind"] == "approval.upsert")["phase"] = 8  # the 0.4.0 phase, not 0.3.0's
     assert list(H.ARTIFACT_VALIDATOR.iter_errors(bad))
+
+
+@pytest.mark.parametrize("inline", [{"workflow": "sales_order_flow"}, {"relations": [{"id": "r", "target": "item"}]}])
+def test_the_schema_refuses_an_inline_workflow_or_relation_on_a_0_4_0_entity_add(inline):
+    bad = copy.deepcopy(_c(H.blueprint()))
+    next(s for s in bad["steps"] if s["kind"] == "entity.add")["params"]["definition"].update(inline)
+    assert list(H.ARTIFACT_VALIDATOR.iter_errors(bad))
+    ok = copy.deepcopy(_c(H.blueprint()))
+    next(s for s in ok["steps"] if s["kind"] == "entity.add")["params"]["definition"]["relations"] = []
+    assert not list(H.ARTIFACT_VALIDATOR.iter_errors(ok))

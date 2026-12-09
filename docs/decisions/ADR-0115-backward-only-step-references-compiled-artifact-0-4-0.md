@@ -24,7 +24,7 @@ Phase numbers are fixed per step kind by the schema, so the first two classes ca
    - Each relation becomes a phase 5 `relation.add`. Adapters already did not create inline relations on `entity.add` (9.4 item 4).
    - The workflow becomes an `entity.set_property` with property `/workflow` in a new link phase 10, after the phase 9 `workflow.upsert`.
    - Both repeat the `entity.add`'s `sourceOps`, an extension of the ADR-0075 exactly-once exception.
-   - A Link cycle among new entities is split as in ADR-0075, now also in an inverse that restores quarantined entities. An adapter that lists 0.4.0 therefore owes everything `features.splitLinkCycles` means (5.3, 5.6.3).
+   - A Link cycle among new entities is split as in ADR-0075, now also in an inverse that restores quarantined entities. An adapter that lists 0.4.0 therefore must state `features.splitLinkCycles` and owes everything it means (5.3, 5.6.3, ADP-C-073). The compiler never assumes the feature: a 0.4.0 compile for an adapter that does not state it is refused (`CMP-ART-007`).
 4. **Phases for 0.4.0** (`$defs.phasesV2`):
    1. `settings.set`
    2. `component.enable`, `component.configure`
@@ -46,11 +46,11 @@ Phase numbers are fixed per step kind by the schema, so the first two classes ca
    18. `location.disable`
    19. `component.disable`
 
-   Removals mirror the additions: a kept entity is unlinked before its workflow is disabled, and a workflow is disabled before the approvals it names. A quarantined entity (phase 17) keeps naming a workflow disabled at phase 13. Both stay stored, since removal is quarantine or disable, never deletion. In 0.4.0, every `entity.set_property /workflow` sits in phase 10, including an incremental change of an existing entity's workflow. 0.1.0 to 0.3.0 keep their table (`$defs.phasesV1`).
+   Removals mirror the additions for workflows and approvals: a kept entity is unlinked before its workflow is disabled, and a workflow is disabled before the approvals it names. Location disables (phase 18) stay in pointer order, not children first, as in 0.3.0: no adapter persists `parent` today. A quarantined entity (phase 17) keeps naming a workflow disabled at phase 13. Both stay stored, since removal is quarantine or disable, never deletion. In 0.4.0, every `entity.set_property /workflow` sits in phase 10, including an incremental change of an existing entity's workflow. 0.1.0 to 0.3.0 keep their table (`$defs.phasesV1`).
 5. **Adapter duty (contract 9.4, ADP-C-077).** An adapter that lists 0.4.0:
    - plans and applies each step against the site as the earlier steps leave it;
    - restores a retained entity whose definition equals the `entity.add` definition plus the steps detached from it;
-   - gives `blocked` with `subject_missing` for a step whose named element does not exist when it runs.
+   - gives `blocked` with `subject_missing` for a step whose named element does not exist when it runs, but never for a Link or relation into a built-in entity, even when a later step adds that entity.
 
    It resolves nothing forward.
 
@@ -64,6 +64,9 @@ Phase numbers are fixed per step kind by the schema, so the first two classes ca
 - With 0.4.0 the golden initial build has no forward reference, by the plan view (15 rows at 0.3.0, none at 0.4.0) and by the compiler's fuller check, which also covers the e-invoicing setting. Default compiles, the golden artifact, the snapshots and the 0.3.0 samples do not change.
 - The plan view still counts a later step at the same pointer as a forward reference. For a change, that includes a 0.4.0 workflow link on an entity that already exists, which is a modification, not a creation. The compiler's own check (`compiler/backward.py`) uses creation.
 - Nothing applies a 0.4.0 artifact yet. The fake adapter (BPL lane) and the engine adapter (ERP lane, partner) must each list 0.4.0, carry out section 5 of this ADR and pass ADP-C-077 before a caller sends 0.4.0. Until then, Q-54 holds on the compiler side only.
+- 0.4.0 has more steps than 0.3.0 for the same Blueprint (the golden build: 85 at 0.3.0, 99 at 0.4.0), so a Blueprint near the 500-step limit can compile at 0.3.0 and be refused at 0.4.0 (`CMP-ART-003`). This fails closed.
+- The reference classes are listed in contract 9.4 item 7. A role's `homeView` and a field's `visibleToRoles` name other elements but are not references, because no adapter persists them; an adapter may persist such a property only after a contract version adds it to the list.
+- Open for the partner: whether enabling the e-invoicing component reads `mode` or `environment` at enable time (UNVERIFIED; they are now set after it, in phase 10). If it does, only `componentId` should move to phase 10.
 - A relation of a new entity becomes an explicit `relation.add` step instead of an inline definition, which an adapter does not create on `entity.add` (9.4 item 4). Whether any adapter creates inline relations some other way today is UNVERIFIED.
 
 ## Supersedes

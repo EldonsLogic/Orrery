@@ -19,6 +19,12 @@ Q-54 (backward-only step references with create-then-link) for BPL-047, compiler
 ## Decisions
 - ADR-0115 (Proposed): 0.4.0 instead of changing 0.1.0 to 0.3.0 in place; a reference to a built-in entity counts as existing; inverse restore cycles are split in 0.4.0.
 
+## Review round 1 (line-by-line by Eldon on #647, head ef30ffd2)
+- Item 1 (blocking): the compiler no longer switches `splitLinkCycles` on; an adapter that lists 0.4.0 without stating it is refused (CMP-ART-007); 4.3 and 5.1 say it MUST state it; ADP-C-073 covers it and the inverse restore split.
+- Items 2, 3, 6, 7: built-in exemption, the reference classes and both exclusions listed in 9.4 item 7 and the schema rule; 0.4.0 phase numbers and the location exception in the sort rules; 0.4.0 in the emitted-version text; ADP-C-077 after 076.
+- Item 4: `phasesV2` refuses `entity.add` with a workflow or non-empty relations (negative tests).
+- Items 8, 9, 12: ADR-0115 says location disables stay in pointer order and notes the step count; tests for the built-in case, a location parent cycle, an e-invoicing change below the property and a repeat compile. Item 5 is in ADR-0115 as an open question for the partner.
+
 ## Tokens or cost
 Unknown.
 

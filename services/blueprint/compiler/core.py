@@ -35,14 +35,14 @@ def compile_blueprint(blueprint: Any, registry: Any, engine_mapping: Any, *, env
     otherwise, including when no list is given (callers whose adapter speaks only 0.1, until ERP-046). When the list
     names 0.4.0 (ADR-0115, Proposed) the artifact is 0.4.0: bound, every step reference points backward, cycles are
     split into a create step and a later link step (backward.py), and a forward reference left refuses (CMP-ART-009);
-    such an adapter owes the split handling of features.splitLinkCycles. Returns CompileResult(ok, artifact | errors);
+    such an adapter must state features.splitLinkCycles, else CMP-ART-007 (the compiler never assumes it). Returns CompileResult(ok, artifact | errors);
     never raises for bad input."""
     try:
         bound = _binding(environment, artifact_schemas)
         backward = isinstance(artifact_schemas, (list, tuple)) and art.BACKWARD_SCHEMA in artifact_schemas
-        if backward:
-            adapter_features = {**(adapter_features if isinstance(adapter_features, dict) else {}),
-                                "splitLinkCycles": True}
+        if backward and not (isinstance(adapter_features, dict) and adapter_features.get("splitLinkCycles") is True):
+            return CompileResult(errors=[Issue("CMP-ART-007", "", "an adapter that lists artifact schema 0.4.0 must "
+                                               "state features.splitLinkCycles (ADR-0115)")])
         if base is not None:
             return CompileResult(artifact=_compile_change(copy.deepcopy(base), copy.deepcopy(blueprint), registry,
                                                           copy.deepcopy(engine_mapping), environment, adapter_features,

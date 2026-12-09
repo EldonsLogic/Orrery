@@ -232,8 +232,10 @@ def _adr_accepted(path, market=None):
         live_end = next((i for i, l in enumerate(live) if l.startswith("## ")), len(live))
         if _has_html("\n".join(live[:live_end])) or _ambiguous_hiding(text):
             return False  # an exclusion line inside an HTML wrapper does not count either
-        hits = [l for l in live[:live_end] if re.match(r"Excluded markets?:", l, re.IGNORECASE)]
-        m = EXCLUSION_LINE.match(hits[0]) if len(hits) == 1 else None
+        hits = [i for i, l in enumerate(live[:live_end]) if re.match(r"Excluded markets?:", l, re.IGNORECASE)]
+        if len(hits) == 1 and _bracket_above(live, hits[0]):
+            return False  # gap B: inside a link title, reference or footnote it is not shown
+        m = EXCLUSION_LINE.match(live[hits[0]]) if len(hits) == 1 else None
         if not m or market not in {c.strip() for c in m.group(1).split(",")}:
             return False
     return True
@@ -312,12 +314,12 @@ def _live_text(text):
     """Text without fenced code blocks and HTML comments, read line by line in source order (an unclosed one hides
     the rest), so only a line the reader sees counts. A fence closes only on a line of its own marker character, at
     least as long, with nothing else after it; a fence marker inside a comment and a comment opener inside a fence are
-    plain text."""
+    plain text. Only spaces and tabs may follow a closer, as CommonMark says (#530 re-check, gap A)."""
     out, fence, comment = [], None, False
     for line in text.replace("\r\n", "\n").replace("\r", "\n").split("\n"):
         if fence:
             m = FENCE_OPEN.match(line)
-            if m and m.group(1)[0] == fence[0] and len(m.group(1)) >= len(fence) and not line[m.end():].strip():
+            if m and m.group(1)[0] == fence[0] and len(m.group(1)) >= len(fence) and not line[m.end():].strip(" \t"):
                 fence = None
             continue
         m = None if comment else FENCE_OPEN.match(line)
@@ -340,6 +342,23 @@ def _live_text(text):
                     live, comment, rest = live + rest[:start], True, rest[start + 4:]
         out.append(live)
     return "\n".join(out) + "\n"
+
+
+BRACKET_PROBLEM = ("'[' on a 'Market tag change' line or above it in the same paragraph (put a blank line between the "
+                   "record and any link): a record there may sit in a link title, a link reference or a footnote "
+                   "the reader never sees")
+
+
+def _bracket_above(lines, i):
+    """True when live line i, or a line above it back to the nearest blank line (spaces and tabs only), holds a `[`:
+    the line may then sit inside a multi-line link title, a link reference definition or a footnote, which the
+    renderer does not show as text (#530 re-check, gap B). Fail closed: a record needs a blank line above any link."""
+    for j in range(i, -1, -1):
+        if j < i and not lines[j].strip(" \t"):
+            return False
+        if "[" in lines[j]:
+            return True
+    return False
 
 
 def _adr_texts(decisions):
@@ -370,9 +389,14 @@ def _adr_covers(text, row_id, markets):
     """True when the ADR states the row's resulting tag on a `Market tag: <ID>[, <ID> ...] -> <SA[, AE] | none>`
     line outside fences, comments and indented code (at most 3 leading spaces, no tab). Naming the row or a market elsewhere does not cover the change."""
     seen = set()
-    for ids, tag in ADR_TAG_LINE.findall(_live_text(text)):
+    live = _live_text(text)
+    lines = live.split("\n")
+    for m in ADR_TAG_LINE.finditer(live):
+        ids, tag = m.groups()
         if row_id not in {x.strip() for x in ids.split(",")}:
             continue
+        if _bracket_above(lines, live.count("\n", 0, m.start())):
+            return False  # gap B: the line may be inside a link title, reference or footnote
         codes = [] if tag == "none" else [c.strip() for c in tag.split(",")]
         if len(codes) != len(set(codes)):
             return False  # `SA, SA` is not a clear statement
@@ -394,6 +418,10 @@ def tag_change_problems(changes, log_texts, decisions=DECISIONS):
             continue
         if found and _has_html(live):
             extra.append(f"a session log with a 'Market tag change' line has a {RAW_HTML_PROBLEM}")
+            continue
+        lines = live.split("\n")
+        if any(_bracket_above(lines, live.count("\n", 0, m.start())) for m in TAG_CHANGE_LINE.finditer(live)):
+            extra.append(f"a session log has a {BRACKET_PROBLEM}")
             continue
         for ids, adr in found:
             cited.append(({x.strip() for x in ids.split(",")},

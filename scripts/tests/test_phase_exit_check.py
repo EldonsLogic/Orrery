@@ -1,4 +1,5 @@
 import pytest
+import re
 import sys
 from pathlib import Path
 
@@ -935,7 +936,7 @@ def test_html_after_a_span_gfm_never_forms_is_found(prose):
 
 def test_a_simple_link_before_a_code_span_still_lets_the_span_hide_html(tmp_path):
     dec = _dec(tmp_path, "Market tag: CMP-004 -> SA")
-    assert p.tag_change_problems(_ch(), ["See [x](https://e.x/a) and `<pre>` here.\n" + LOGLINE], dec) == []
+    assert p.tag_change_problems(_ch(), ["See [x](https://e.x/a) and `<pre>` here.\n\n" + LOGLINE], dec) == []
 
 
 def test_an_exclusion_line_inside_an_html_wrapper_excludes_nothing(tmp_path):
@@ -1044,3 +1045,73 @@ def test_a_second_adr_file_under_one_number_is_refused_whatever_its_name(tmp_pat
     assert any("CMP-004" in o for o in p.tag_guard("base", root, draft=True))  # the draft reader agrees
     solo = _repo_with_adrs(tmp_path / "s", ["ADR-0900-one.md"])
     assert p.tag_guard("base", solo) == []
+
+
+# ---- #530 re-check: gap A (fence closer with a non-ASCII space) and gap B (record inside a link or footnote) --------
+def _gap_a(line, space, mark="```"):
+    """A fence the renderer keeps open (only spaces and tabs may follow a closer), then a real <details>."""
+    return f"{mark}\n{mark}{space}\n{mark}\n<details>\n{mark}\n\n{line}\n{mark}\n"
+
+
+@pytest.mark.parametrize("space,mark", [(s, m) for s in (" ", "\f") for m in ("```", "~~~")])
+def test_a_fence_closer_followed_by_a_non_ascii_space_does_not_close_it(tmp_path, space, mark):
+    dec = _dec(tmp_path, "Market tag: CMP-004 -> SA")
+    assert p.tag_change_problems(_ch(), [_gap_a(LOGLINE.strip(), space, mark)], dec)
+    assert p.tag_change_problems(_ch(), [LOGLINE], _dec(tmp_path / "b", _gap_a("Market tag: CMP-004 -> SA", space, mark)))
+    adr = tmp_path / "ADR-0076-x.md"
+    adr.write_text(ADR_HEAD + "Status: Accepted\nApproved by: both\n\n" + _gap_a("Excluded markets: SA", space, mark)
+                   + "\n## Context\n", encoding="utf-8")
+    assert p._adr_accepted(adr, "SA") is False
+
+
+def test_a_fence_closer_followed_by_ascii_spaces_still_closes(tmp_path):
+    dec = _dec(tmp_path, "Market tag: CMP-004 -> SA")
+    assert p.tag_change_problems(_ch(), ["```\nx\n``` \t\n\n" + LOGLINE], dec) == []
+
+
+GAP_B = {  # {name: text with R where the counted line goes}; GitHub renders none of these records as text
+    "reference title": "Intro.\n\n[x]: /u \"\nR\n\"\n",
+    "single-quoted title": "Intro.\n\n[x]: /u '\nR\n'\n",
+    "reference label": "Intro.\n\n[a\nR\nb]: /u\n",
+    "footnote body": "Intro.\n\n[^1]: note\nR\n",
+    "inline link title": "Intro.\n\n[a](/u \"t\nR\n\")\n",
+    "image title": "Intro.\n\n![a](/u \"t\nR\n\")\n",
+    "non-ascii blank line": "Intro.\n\n[x]: /u \"\n \nR\n\"\n",
+}
+
+
+@pytest.mark.parametrize("name", sorted(GAP_B))
+def test_a_record_inside_a_link_title_reference_or_footnote_does_not_count(tmp_path, name):
+    shape = GAP_B[name]
+    dec = _dec(tmp_path, "Market tag: CMP-004 -> SA")
+    assert p.tag_change_problems(_ch(), [shape.replace("R", LOGLINE.strip())], dec)
+    assert p.tag_change_problems(_ch(), [LOGLINE], _dec(tmp_path / "b", shape.replace("R", "Market tag: CMP-004 -> SA")))
+    adr = tmp_path / "ADR-0076-x.md"
+    adr.write_text(ADR_HEAD + "Status: Accepted\nApproved by: both\n\n" + shape.replace("R", "Excluded markets: SA")
+                   + "\n## Context\n", encoding="utf-8")
+    assert p._adr_accepted(adr, "SA") is False
+
+
+def test_a_link_on_the_record_line_itself_does_not_count(tmp_path):
+    dec = _dec(tmp_path, "Market tag: CMP-004 -> SA")
+    log = "Market tag change: x [a](/u \", CMP-004, (ADR-0003)\n\") end\n"  # GitHub shows only "x a end"
+    assert p.tag_change_problems(_ch(), [log], dec)
+
+
+def test_a_link_in_another_paragraph_still_lets_the_record_count(tmp_path):
+    dec = _dec(tmp_path, "Market tag: CMP-004 -> SA\n\nSee [ADR-0076](ADR-0076-x.md).")
+    for log in ("See [x](https://e.x/a).\n\n" + LOGLINE, "- see [x](u)\n \t\n- " + LOGLINE,
+                LOGLINE + "See [x](https://e.x/a).\n"):  # a link below the record is outside its reach
+        assert p.tag_change_problems(_ch(), [log], dec) == []
+    adr = tmp_path / "ADR-0076-x.md"
+    adr.write_text(ADR_HEAD + "Status: Accepted\nApproved by: both, see [r](u)\n\nExcluded markets: SA\n\n## Context\n",
+                   encoding="utf-8")
+    assert p._adr_accepted(adr, "SA") is True
+
+
+def test_no_real_log_or_adr_counted_line_sits_under_a_bracket():
+    for f in sorted(list(p.DECISIONS.glob("ADR-*.md")) + list((p.ROOT / "docs" / "log").glob("*.md"))):
+        lines = p._live_text(f.read_text(encoding="utf-8")).split("\n")
+        for i, l in enumerate(lines):
+            if re.match(r"(?:[-*] )?(?:Market tag change|Market tag|Excluded markets?):", l):
+                assert not p._bracket_above(lines, i), f"{f.name}:{i + 1}"

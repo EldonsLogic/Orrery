@@ -19,6 +19,8 @@ try:
 except ImportError:
     frappe = None
 
+from change_engine.tenant_id import TENANT_ID_PATTERN, is_valid_tenant_id
+
 logger = logging.getLogger(__name__)
 
 from change_engine.guarded_apply.schema_extractor import get_compact_doctype_schema
@@ -2289,9 +2291,11 @@ def _reject_invalid_deployment_id(deployment_id: Any, start_time: float, **extra
     }
 
 
-# The runtime backend's tenant-id grammar (frappe_backend._SAFE_TENANT_RE). It forbids '-', '.', uppercase and a
-# trailing '_', so the backend's site name ``<tenant with _ as ->.<domain>`` maps back to exactly one tenant id.
-_TENANT_ID_RE = re.compile(r"t_[a-z0-9][a-z0-9_]{1,59}[a-z0-9]")
+# The one tenant id rule (change_engine/tenant_id.py, ERP-039). It forbids '-', '.', uppercase and a trailing '_', so
+# the backend's site name ``<tenant with _ as ->.<domain>`` maps back to exactly one tenant id. Mapping a site to a
+# tenant uses `is_valid_tenant_id`; this grammar-only regex (same pattern, no engine-marker refusal) is kept only for
+# `has_other_tenant_identity`, where a wider net finds more foreign identities and so refuses more.
+_TENANT_ID_RE = re.compile(TENANT_ID_PATTERN)
 # The tenant-database copy of the site state the runtime backend writes when it provisions a tenant site.
 _SITE_STATE_TABLE = "tabChange Engine Blueprint State"
 
@@ -2307,7 +2311,7 @@ def _tenant_of_site(resolved: str, site_resolver: Any = None) -> Optional[str]:
     if not dot:
         return None
     tenant = label.replace("-", "_")
-    return tenant if _TENANT_ID_RE.fullmatch(tenant) and tenant.replace("_", "-") == label else None
+    return tenant if is_valid_tenant_id(tenant) and tenant.replace("_", "-") == label else None
 
 
 def _read_site_ids(site_id: str, runtime: Any = None, site_resolver: Any = None) -> Tuple[str, ...]:

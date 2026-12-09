@@ -930,18 +930,90 @@ def _site_config_accepts(tenant_id) -> bool:
     return True
 
 
+def _backend_resolve_accepts(tenant_id) -> bool:
+    from change_engine.adapter.frappe_backend import FrappeBackendError, FrappeSiteResolver
+    try:
+        FrappeSiteResolver().resolve(tenant_id)
+    except FrappeBackendError:
+        return False
+    return True
+
+
+def _backend_site_map_accepts(tenant_id) -> bool:
+    from change_engine.adapter.frappe_backend import FrappeBackendError, FrappeSiteResolver
+    try:
+        FrappeSiteResolver(site_map={tenant_id: "custom.example.com"})
+    except (FrappeBackendError, TypeError):  # TypeError: an unhashable key never reaches the check
+        return False
+    return True
+
+
+def _site_maps_back(tenant_id) -> bool:
+    """The backend's `tenant_of` and the endpoints' `_tenant_of_site` (with and without the resolver) map the
+    tenant's default site back to exactly this id; for anything else they return None or another id, never raise."""
+    from change_engine.adapter.frappe_backend import FrappeSiteResolver
+    from change_engine.api.endpoints import _tenant_of_site
+    if not isinstance(tenant_id, str):
+        return False
+    site = tenant_id.replace("_", "-") + ".localhost"
+    resolver = FrappeSiteResolver()
+    verdicts = {resolver.tenant_of(site) == tenant_id, _tenant_of_site(site) == tenant_id,
+                _tenant_of_site(site, resolver) == tenant_id}
+    assert len(verdicts) == 1, (tenant_id, site)
+    return verdicts.pop()
+
+
 @pytest.mark.parametrize("tenant_id", _ERP039_VALID + _ERP039_INVALID)
 def test_erp_039_provisioning_and_emitter_agree_on_every_tenant_id(tenant_id):
     expected = tenant_id in _ERP039_VALID
     assert _provisioning_accepts(tenant_id) is expected
     assert _envelope_accepts(tenant_id) is expected
     assert _site_config_accepts(tenant_id) is expected
+    # The runtime backend and the endpoints take the same rule (ERP-039 r2).
+    assert _backend_resolve_accepts(tenant_id) is expected
+    assert _backend_site_map_accepts(tenant_id) is expected
+    assert _site_maps_back(tenant_id) is expected
+
+
+@pytest.mark.parametrize("site", ["t-frappe-co.localhost", "t-my-erpnext.localhost", "T-ACME.localhost",
+                                  "t-acme-.localhost", "t-ab.localhost", "localhost", ""])
+def test_erp_039_a_site_named_for_a_refused_id_is_no_tenant_and_never_raises(site):
+    from change_engine.adapter.frappe_backend import FrappeSiteResolver
+    from change_engine.api.endpoints import _tenant_of_site
+    resolver = FrappeSiteResolver()
+    assert resolver.tenant_of(site) is None
+    assert _tenant_of_site(site) is None
+    assert _tenant_of_site(site, resolver) is None
+
+
+def test_erp_039_collision_and_identity_guards_keep_the_wider_grammar():
+    """The site_map collision guard and `has_other_tenant_identity` still treat a grammar-shaped id with an engine
+    marker as a tenant: narrowing them would refuse less."""
+    from change_engine.adapter.frappe_backend import FrappeBackendError, FrappeSiteResolver
+    from change_engine.api.endpoints import FrappeDeploymentAdapter
+    with pytest.raises(FrappeBackendError):
+        FrappeSiteResolver(site_map={"t_acme": "t-frappe-co.localhost"})
+
+    class AuditDb:  # the site database holds one audit row under another, grammar-shaped tenant id
+        def sql(self, query, args=()):
+            if "information_schema" in query:
+                return [("tabChange Engine Audit",)]
+            assert "DISTINCT site_id" in query
+            return [("t_frappe_co",)]
+
+    adapter = FrappeDeploymentAdapter(frappe_module=SimpleNamespace(db=AuditDb()), in_memory=False)
+    assert adapter.has_other_tenant_identity("t-acme.localhost") is True
 
 
 def test_erp_039_both_sides_load_the_rule_from_one_file():
     from change_engine import tenant_id as rule
+    from change_engine.adapter import frappe_backend
+    from change_engine.api import endpoints
     assert Path(_PROVISIONING._TENANT_ID_RULE.__file__).resolve() == Path(rule.__file__).resolve()
     assert _record_events.is_valid_tenant_id is rule.is_valid_tenant_id
+    assert frappe_backend.is_valid_tenant_id is rule.is_valid_tenant_id
+    assert endpoints.is_valid_tenant_id is rule.is_valid_tenant_id
+    assert frappe_backend._SAFE_TENANT_RE.pattern == endpoints._TENANT_ID_RE.pattern == rule.TENANT_ID_PATTERN
 
 
 def test_erp_039_a_provisioned_tenant_id_is_written_and_published(sites):

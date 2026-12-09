@@ -56,6 +56,7 @@ from change_engine.guarded_apply.workflow_engine import (
     TERMINAL_REJECT_STATE_NAMES,
     execute_workflow_deployment,
 )
+from change_engine.tenant_id import TENANT_ID_PATTERN, is_valid_tenant_id
 
 
 COUNTRY_DEFAULTS: dict[str, dict[str, str]] = {
@@ -67,10 +68,12 @@ COUNTRY_DEFAULTS: dict[str, dict[str, str]] = {
 
 GOVERNANCE_ACTOR_ROLES = ["System Manager"]
 
-# Canonical tenantId grammar (contracts/engine-adapter/common.schema.json):
-# lowercase t_<alnum_underscore>, 5..63 chars (valid RFC 1123 label when '_' -> '-').
-# Forbidding '.', '-', uppercase, and trailing '_' makes tenant -> site resolution strictly 1-to-1.
-_SAFE_TENANT_RE = re.compile(r"^t_[a-z0-9][a-z0-9_]{1,59}[a-z0-9]$")
+# Tenant ids follow the one rule in change_engine/tenant_id.py (ERP-039, ADR-0099 item 1): lowercase
+# t_<alnum_underscore>, 5..63 chars, no trailing '_', no engine name. Forbidding '.', '-', uppercase, and trailing '_'
+# makes tenant -> site resolution strictly 1-to-1. Accepting or mapping back to a tenant uses `is_valid_tenant_id`;
+# this grammar-only regex (same pattern, no engine-marker refusal) is kept only for the site_map collision guard,
+# where a wider net refuses more.
+_SAFE_TENANT_RE = re.compile(TENANT_ID_PATTERN)
 _SAFE_SQL_IDENT_RE = re.compile(r"^[A-Za-z0-9_ ]+$")
 
 _BP_PROP_TO_FRAPPE = {
@@ -136,7 +139,7 @@ class FrappeSiteResolver:
             # Every key is a tenant id and every value a site name no other tenant resolves to (CE-SEC-011): one
             # that equals another, unmapped tenant's default ``<slug>.<default_domain>`` would put two tenants on
             # one site.
-            if not isinstance(tid, str) or not _SAFE_TENANT_RE.fullmatch(tid) or not isinstance(site, str):
+            if not is_valid_tenant_id(tid) or not isinstance(site, str):
                 raise FrappeBackendError("invalid_request", {"fields": ["/site_map"]}, stage="validate")
             norm_site = site.strip().rstrip(".").lower()
             if not norm_site or norm_site in seen_sites and seen_sites[norm_site] != tid:
@@ -148,7 +151,7 @@ class FrappeSiteResolver:
             seen_sites[norm_site] = tid
 
     def resolve(self, tenant_id: str) -> str:
-        if not isinstance(tenant_id, str) or not _SAFE_TENANT_RE.fullmatch(tenant_id):
+        if not is_valid_tenant_id(tenant_id):
             raise FrappeBackendError(
                 "invalid_request",
                 {"fields": ["/context/tenantId"]},
@@ -157,7 +160,7 @@ class FrappeSiteResolver:
             )
         if tenant_id in self.site_map:
             return self.site_map[tenant_id]
-        # Strictly injective: _SAFE_TENANT_RE forbids '-', '.', uppercase, and trailing '_',
+        # Strictly injective: the tenant id rule forbids '-', '.', uppercase, and trailing '_',
         # so '_' -> '-' cannot collapse distinct tenant IDs onto the same site name.
         slug = tenant_id.replace("_", "-")
         return f"{slug}.{self.default_domain}"
@@ -174,7 +177,7 @@ class FrappeSiteResolver:
             if mapped == site:
                 return tenant_id
         candidate = site.partition(".")[0].replace("-", "_")
-        if not _SAFE_TENANT_RE.fullmatch(candidate) or candidate in self.site_map:
+        if not is_valid_tenant_id(candidate) or candidate in self.site_map:  # same rule as resolve(), so no raise
             return None
         return candidate if self.resolve(candidate) == site else None
 

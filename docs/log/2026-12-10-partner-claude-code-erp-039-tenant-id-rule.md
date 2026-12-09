@@ -47,3 +47,32 @@ Follow-ups:
 - `adapter/frappe_backend.py:73` and `api/endpoints.py:2294` have the strict pattern but no engine-name refusal. So `t_frappe_co` passes them and is refused by provisioning and the emitter. That fails closed, but they should import the shared module, best in the same PR (partner lane).
 - The CI `engine` path filter does not include `scripts/`, so a provisioning-only change would skip the agreement test.
 - The contracts keep the looser pattern until Eldon's next contract version.
+
+## Round 2 (builder child, Claude Opus 5.5, advisor Opus 5.5: 2 calls)
+The "Next step" items above are done in this round, except the live suite dispatch (the coordinator runs it on the PR head).
+
+### Files touched
+- `adapter/frappe_backend.py`: the runtime backend now takes the shared rule. `FrappeSiteResolver` uses `is_valid_tenant_id` for `site_map` keys, `resolve()` and the `tenant_of()` candidate. `tenant_of()` uses the same check as `resolve()`, so it returns None for `t-frappe-co.localhost` and does not raise. The `site_map` collision guard keeps the grammar-only regex, now built from `TENANT_ID_PATTERN`, because narrowing it would refuse less.
+- `api/endpoints.py`: `_tenant_of_site` uses `is_valid_tenant_id`. `has_other_tenant_identity` keeps the grammar-only regex, also built from `TENANT_ID_PATTERN`, because it is a wider net for foreign identities. The pattern is now written once, in `tenant_id.py`.
+- `tests/test_erp_009_record_events.py`:
+  - The agreement table has three more columns on the same 35 ids: backend `resolve()`, backend `site_map` keys, and site to tenant mapping (backend `tenant_of`, and endpoints `_tenant_of_site` with and without the resolver).
+  - New tests:
+    - Sites named for refused ids map to no tenant and never raise.
+    - The two wider guards still use the grammar: the collision guard is checked by `site_map`, and the identity guard by an adapter whose audit table holds `t_frappe_co`. A mutation check confirmed that narrowing that guard fails this test.
+    - The backend and the endpoints use the same function and pattern as the rule file.
+- `infra/dev/docker/isolation/run_isolation_suite.py` and `isolation/README.md`: the SEC-004 live suite ids are now `t_sec004_tenant_a`, `t_sec004_tenant_b` and `t_sec004_tenant_t`. Default sites are `t-sec004-tenant-a.localhost` and `t-sec004-tenant-b.localhost`. The prefix twin stays an explicit site, `t-sec004-tenant-a.localhost.sa`, which is still A's site plus `.sa`.
+- `docs/runbooks/erp-022-golden-path-run-sheet.md`: the tenant id step now gives the rule and the example `t_golden_trading` (site `t-golden-trading.localhost`).
+
+### Tests run
+- `pytest test_erp_009_record_events.py` (CI dependencies): 100 passed.
+- `pytest` on the 14 engine test files that use the resolver or the endpoint site mapping: 513 passed, 10 skipped. One test needed `.` on `PYTHONPATH`, as in CI.
+- `unittest test_erp_003_tenant_provisioning.py`: OK.
+- `python3 -m unittest discover -s tests` in `infra/dev/docker`: 126 run, OK, 10 skipped.
+- Provisioning dry runs: `t_sec004_tenant_a` and `t_sec004_tenant_b` give `t-sec004-tenant-*.localhost`. The twin with its explicit site is accepted. `sec004-tenant-a` is refused.
+- `check_repo_hygiene.py` OK. `check_docs.py`: 0 errors, plus 1 warning that was already there. `check_no_engine_imports.py` OK.
+
+Behaviour change to review: a site whose label maps to a refused id (for example `t-frappe-co.localhost`) now has its host name as its identity, not `t_frappe_co`. It is still one identity per site. Provisioning cannot create such a site.
+
+Follow-up (not changed): `_tenant_of_site` without a resolver ignores the domain. The whitelisted endpoints build the adapter without one. So a site `t-x.localhost.sa` takes the identity `t_x`, which shares lock names with `t-x.localhost` on the same database server. It does not share data.
+
+Cross-lane: none. Every path is in the partner lane or shared.

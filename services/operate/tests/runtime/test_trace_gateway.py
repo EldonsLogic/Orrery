@@ -110,7 +110,8 @@ class _Approvals:
 def _stream(sc, tools):
     store = MemoryStore()
     rt = AguiRuntimeAdapter(model=sc, tools=tools, tool_defs=lambda t: DEFS, clock=TickClock(), ids=SequentialIds(),
-                            traces=MemoryTraceStore(), model_id="fake-model", prompt_version="p1")
+                            traces=MemoryTraceStore(), model_id="fake-model", prompt_version="p1",
+                            market_for=lambda t: "QA")
     deps = Dependencies(verifier=_Verifier(), runtime=rt, approvals=_Approvals(), auditor=Auditor(store, rt),
                         resolve_tenant=lambda h: "t_acme")
     body = json.dumps({"threadId": "th1", "runId": "r1", "messages": [{"id": "1", "role": "user", "content": "hi"}],

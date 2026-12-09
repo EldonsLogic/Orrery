@@ -37,7 +37,7 @@ def test_still_a_plain_boolean_default_false():
 
 
 def test_version_bumped_and_in_sync():
-    # 0.10.0 (BPL-081) or a later minor (0.11.0, PLT-036 money); $id and README stay in step.
+    # 0.10.0 (BPL-081) or a later minor (0.12.0, BPL-066; 0.13.0, PLT-036 money); $id and README stay in step.
     v = SCHEMA["version"]
     assert tuple(int(x) for x in v.split(".")) >= (0, 10, 0)
     assert SCHEMA["$id"].endswith(":" + v)

@@ -23,7 +23,8 @@ class RecordingSink:
 
 def _exercise(salt):
     sink = RecordingSink()
-    svc = MemoryService(InMemoryStore(), TickClock(1000.0, 0.0), SequentialIds(), sink, salt=salt)
+    clock = TickClock(1000.0, 0.0)
+    svc = MemoryService(InMemoryStore(), clock, SequentialIds(), sink, salt=salt, store_clock=clock)
     kw = dict(kind="preference", source_turn="turn_1", author="user", tainted=False)
     kept = svc.remember(A, text="Prefers short answers in Arabic", **kw)
     held = svc.remember(A, text="Uses SAR for quotes", **{**kw, "tainted": True})

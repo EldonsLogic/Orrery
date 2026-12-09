@@ -1,12 +1,32 @@
 """QA-022: the engine-import check flags real imports only (ADR-0080 point 3)."""
+import importlib.util
+import io
+import os
 import subprocess
 import sys
 import tempfile
 import unittest
+from contextlib import redirect_stdout
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "scripts" / "check_no_engine_imports.py"
+
+_SPEC = importlib.util.spec_from_file_location("check_no_engine_imports", SCRIPT)
+CHECK = importlib.util.module_from_spec(_SPEC)
+_SPEC.loader.exec_module(CHECK)
+WSGI = "infra/dev/docker/isolation/raw_engine_wsgi.py"
+LOADER = "infra/dev/docker/tests/test_erp_014_accounting_properties.py"
+IMPORT_HEADER = "import importlib\nimport importlib.util\nimport builtins\n"
+
+
+def pinned_source(rel):
+    """Valid content for one real EXEMPT entry: exactly its pinned source lines (QA-033)."""
+    return IMPORT_HEADER + "\n".join(pin[3] for pin in CHECK.EXEMPT[rel][0]) + "\n"
+
+
+EXEMPT_FILES = {rel: pinned_source(rel) for rel in CHECK.EXEMPT}
 
 
 def run_check(files, top="services"):
@@ -14,6 +34,20 @@ def run_check(files, top="services"):
     with tempfile.TemporaryDirectory() as temp:
         for rel, src in files.items():
             path = Path(temp) / top / rel
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(src, encoding="utf-8")
+        r = subprocess.run([sys.executable, str(SCRIPT), "--root", temp], capture_output=True, text=True)
+        return r.returncode, r.stdout
+
+
+def run_tree(files, fill=True):
+    """Write {path relative to the root: source} under a temp root and run the check on it. With fill, any
+    EXEMPT file the test does not give is added with valid content, so only the tested effect shows."""
+    if fill:
+        files = {**EXEMPT_FILES, **files}
+    with tempfile.TemporaryDirectory() as temp:
+        for rel, src in files.items():
+            path = Path(temp) / rel
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(src, encoding="utf-8")
         r = subprocess.run([sys.executable, str(SCRIPT), "--root", temp], capture_output=True, text=True)
@@ -29,12 +63,286 @@ class NoEngineImportsTests(unittest.TestCase):
     def test_other_trees_not_scanned(self):
         with tempfile.TemporaryDirectory() as temp:
             for rel, src in (("apps/app/hooks.py", "import erpnext\n"), ("scripts/x.py", "import frappe\n"),
-                             ("services/ok.py", "import os\n")):
+                             ("web/tool.py", "import hrms\n"), ("services/ok.py", "import os\n")):
                 path = Path(temp) / rel
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text(src, encoding="utf-8")
             r = subprocess.run([sys.executable, str(SCRIPT), "--root", temp], capture_output=True, text=True)
             self.assertEqual((r.returncode, r.stdout.strip()), (0, "OK"))
+
+    # QA-033 (Q-736): evals/ and infra/ are scanned; scripts/ and web/ stay out.
+    def test_evals_scanned(self):
+        code, out = run_tree({"services/ok.py": "import os\n",
+                              "evals/harness/x.py": "import os\nfrom erpnext.accounts import y\n"})
+        self.assertEqual(code, 1)
+        self.assertIn("evals/harness/x.py:2: forbidden engine import erpnext (ADR-0080)", out)
+
+    def test_infra_scanned(self):
+        code, out = run_tree({"services/ok.py": "import os\n",
+                              "infra/invisibility/x.py": "import frappe\n",
+                              "infra/dev/y.py": "import importlib\nimportlib.import_module(name)\n"})
+        self.assertEqual(code, 1)
+        self.assertIn("infra/invisibility/x.py:1: forbidden engine import frappe (ADR-0080)", out)
+        self.assertIn("infra/dev/y.py:2: dynamic import target cannot be checked", out)
+
+    def test_clean_evals_and_infra_pass(self):
+        code, out = run_tree({"services/ok.py": "import os\n", "evals/gate/core.py": "import json\n",
+                              "infra/invisibility/crawler.py": "import urllib.request\n# frappe\n"})
+        self.assertEqual((code, out.strip()), (0, "OK"))
+
+    def test_evals_or_infra_alone_fail_closed(self):
+        # the missing-tree rule still needs services/ or connectors/; evals/ or infra/ alone is not enough
+        for top in ("evals", "infra"):
+            code, out = run_check({"m.py": "import os\n"}, top=top)
+            self.assertEqual(code, 1, top)
+            self.assertIn("neither services/ nor connectors/", out)
+
+    def test_exemption_is_per_file_and_per_kind(self):
+        base = {"services/ok.py": "import os\n"}
+        self.assertEqual(run_tree(base)[0], 0)  # every pinned hit passes
+        code, out = run_tree({**base, WSGI: pinned_source(WSGI) + "import erpnext\n"})
+        self.assertEqual(code, 1)
+        self.assertIn(f"{WSGI}:6: forbidden engine import erpnext", out)
+        code, out = run_tree({**base, LOADER: pinned_source(LOADER) + "import frappe\n"})
+        self.assertIn(f"{LOADER}:5: forbidden engine import frappe", out)
+        code, out = run_tree({**base, "infra/dev/docker/isolation/other.py": "import frappe\n"})
+        self.assertEqual(code, 1)
+        self.assertIn("infra/dev/docker/isolation/other.py:1: forbidden engine import frappe", out)
+
+    def test_second_hit_and_fewer_hits_in_exempt_file_fail(self):
+        base = {"services/ok.py": "import os\n"}
+        code, out = run_tree({**base, WSGI: pinned_source(WSGI) + "import frappe.core\n"})
+        self.assertEqual(code, 1)
+        self.assertIn(f"{WSGI}:6: forbidden engine import frappe", out)
+        code, out = run_tree({**base, WSGI: IMPORT_HEADER + "import frappe\n"})
+        self.assertEqual(code, 1)
+        self.assertIn(f"{WSGI}: stale exemption", out)
+
+    def test_stacked_hits_on_one_line_fail(self):
+        # review items 11 and 14: identical hits never merge, so stacking beyond the pins is reported
+        base = {"services/ok.py": "import os\n"}
+        code, out = run_tree({**base, WSGI: pinned_source(WSGI).replace("import frappe\n", "import frappe; import frappe\n", 1)})
+        self.assertEqual(code, 1)
+        self.assertIn(f"{WSGI}:4: forbidden engine import frappe", out)
+        code, out = run_tree({**base, WSGI: pinned_source(WSGI).replace("import frappe\n", "import frappe, frappe\n", 1)})
+        self.assertEqual(code, 1)
+        self.assertIn("forbidden engine import frappe", out)
+        pin = CHECK.EXEMPT[LOADER][0][0][3]
+        code, out = run_tree({**base, LOADER: IMPORT_HEADER + pin + "; " + pin.split("= ", 1)[1] + "\n"})
+        self.assertEqual(code, 1)
+        self.assertIn(f"{LOADER}:4: dynamic import target", out)
+
+    def test_swapped_target_api_or_changed_hit_fails(self):
+        # review items 6 and 14: a pin is an identity, not a count
+        base = {"services/ok.py": "import os\n"}
+        pin = CHECK.EXEMPT[LOADER][0][0][3]
+        for swapped in (pin.replace("_SUITE", "other_path"), pin.replace("spec_from_file_location", "spec_from_loader"),
+                        "spec = importlib.import_module(name)"):
+            code, out = run_tree({**base, LOADER: IMPORT_HEADER + swapped + "\n"})
+            self.assertEqual(code, 1, swapped)
+            self.assertIn("stale exemption", out, swapped)
+        code, out = run_tree({**base, WSGI: pinned_source(WSGI).replace("import frappe\n", "import erpnext\n", 1)})
+        self.assertEqual(code, 1)
+        self.assertIn("forbidden engine import erpnext", out)
+
+    def test_pinned_hit_moved_to_another_line_is_the_same_hit(self):
+        base = {"services/ok.py": "import os\n"}
+        self.assertEqual(run_tree({**base, LOADER: "\n\n" + pinned_source(LOADER)})[0], 0)
+
+    def test_missing_exempt_file_is_stale(self):
+        # QA-033 review, Medium 2: a deleted or moved exempt file must not leave its entry live
+        code, out = run_tree({"services/ok.py": "import os\n", "infra/other.py": "import os\n"}, fill=False)
+        self.assertEqual(code, 1)
+        self.assertIn("infra/dev/docker/isolation/raw_engine_wsgi.py: stale exemption (file missing)", out)
+
+    def test_product_code_cannot_import_exempt_file(self):
+        # QA-033 review, Medium 1 (Fable): an exempt file is not a re-export point for the engine
+        wsgi = "infra/dev/docker/isolation/raw_engine_wsgi.py"
+        pkg = "infra.dev.docker.isolation"
+        full = {"services/ok.py": "import os\n"}
+        self.assertEqual(run_tree(full)[0], 0)
+        for src in (f"from {pkg}.raw_engine_wsgi import frappe\n", f"import {pkg}.raw_engine_wsgi as w\n",
+                    f"from {pkg} import raw_engine_wsgi\n"):
+            for top in ("services", "connectors"):
+                code, out = run_tree({**full, f"{top}/a.py": src})
+                self.assertEqual(code, 1, src)
+                self.assertIn(f"{top}/a.py:1: imports exempt engine-bench file {pkg}.raw_engine_wsgi", out)
+
+    def test_symlink_refused(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / "services").mkdir()
+            (root / "services" / "ok.py").write_text("import os\n", encoding="utf-8")
+            (root / "target.txt").write_text("import os\n", encoding="utf-8")
+            (root / "services" / "link.py").symlink_to(root / "target.txt")
+            r = subprocess.run([sys.executable, str(SCRIPT), "--root", temp], capture_output=True, text=True)
+            self.assertEqual(r.returncode, 1)
+            self.assertIn("services/link.py: symlink refused", r.stdout)
+
+    def test_symlinked_directory_refused(self):
+        # review items 7 and 16: a symlink to a directory (any name) hides its Python from the walk
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / "services").mkdir()
+            (root / "services" / "ok.py").write_text("import os\n", encoding="utf-8")
+            (root / "elsewhere").mkdir()
+            (root / "elsewhere" / "bad.py").write_text("import frappe\n", encoding="utf-8")
+            (root / "services" / "linked").symlink_to(root / "elsewhere", target_is_directory=True)
+            (root / "services" / "data.txt").symlink_to(root / "elsewhere" / "bad.py")
+            r = subprocess.run([sys.executable, str(SCRIPT), "--root", temp], capture_output=True, text=True)
+            self.assertEqual(r.returncode, 1, r.stdout)
+            self.assertIn("services/linked: symlink refused", r.stdout)
+            self.assertIn("services/data.txt: symlink refused", r.stdout)
+
+    def test_symlinked_tree_root_refused(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / "services").mkdir()
+            (root / "services" / "ok.py").write_text("import os\n", encoding="utf-8")
+            (root / "real_evals").mkdir()
+            (root / "real_evals" / "bad.py").write_text("import frappe\n", encoding="utf-8")
+            (root / "evals").symlink_to(root / "real_evals", target_is_directory=True)
+            r = subprocess.run([sys.executable, str(SCRIPT), "--root", temp], capture_output=True, text=True)
+            self.assertEqual(r.returncode, 1, r.stdout)
+            self.assertIn("evals: scanned tree root is a symlink", r.stdout)
+
+    @unittest.skipIf(hasattr(os, "geteuid") and os.geteuid() == 0, "root reads everything")
+    def test_unreadable_file_and_directory_fail_closed(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / "services" / "locked").mkdir(parents=True)
+            (root / "services" / "locked" / "bad.py").write_text("import frappe\n", encoding="utf-8")
+            (root / "services" / "secret.py").write_text("import frappe\n", encoding="utf-8")
+            (root / "services" / "secret.py").chmod(0)
+            (root / "services" / "locked").chmod(0)
+            try:
+                r = subprocess.run([sys.executable, str(SCRIPT), "--root", temp], capture_output=True, text=True)
+            finally:
+                (root / "services" / "locked").chmod(0o755)
+                (root / "services" / "secret.py").chmod(0o644)
+            self.assertEqual(r.returncode, 1, r.stdout)
+            self.assertNotIn("Traceback", r.stderr)
+            self.assertIn("services/secret.py: cannot read file", r.stdout)
+            self.assertIn("services: cannot read directory", r.stdout)
+
+    def test_exempt_file_reached_by_every_spelling(self):
+        # review items 8 and 15: product code must not reach an exempt file by any spelling the check can read
+        pkg = "infra.dev.docker.isolation"
+        cases = {
+            "bare stem after sys.path.insert": "import sys\nsys.path.insert(0, 'x')\nimport raw_engine_wsgi\n",
+            "from bare package": "from isolation import raw_engine_wsgi\n",
+            "relative import": "from ..infra.dev.docker.isolation import raw_engine_wsgi\n",
+            "relative with module": "from ...infra.dev.docker.isolation.raw_engine_wsgi import application\n",
+            "literal import_module": "import importlib\nimportlib.import_module('%s.raw_engine_wsgi')\n" % pkg,
+            "literal import_module bare": "import importlib\nimportlib.import_module('raw_engine_wsgi')\n",
+            "__import__": "__import__('%s.raw_engine_wsgi')\n" % pkg,
+            "relative import_module with package": "import importlib\nimportlib.import_module('.raw_engine_wsgi', "
+                                                   "package='isolation')\n",
+            "run_module": "import runpy\nrunpy.run_module('%s.raw_engine_wsgi')\n" % pkg,
+            "exec of an import": "exec('import raw_engine_wsgi')\n",
+            "eval of __import__": "eval(\"__import__('raw_engine_wsgi')\")\n",
+            "__import__ fromlist": "__import__('isolation', fromlist=['raw_engine_wsgi'])\n",
+            "__import__ positional fromlist": "__import__('isolation', {}, {}, ['raw_engine_wsgi'])\n",
+            "star import of the parent": "from %s import *\n" % pkg,
+            "star import by bare parent": "from isolation import *\n",
+            "resolve_name colon form": "import pkgutil\npkgutil.resolve_name('%s.raw_engine_wsgi:application')\n" % pkg,
+            "resolve_name colon form bare": "import pkgutil\npkgutil.resolve_name('raw_engine_wsgi:application')\n",
+            "__import__ variable fromlist": "fl = ['raw_engine_wsgi']\n__import__('isolation', fromlist=fl)\n",
+            "__import__ positional variable fromlist": "fl = ['x']\n__import__('isolation', {}, {}, fl)\n",
+        }
+        for name, src in cases.items():
+            code, out = run_tree({"services/ok.py": "import os\n", "services/deep/pkg/a.py": src})
+            self.assertEqual(code, 1, name)
+            self.assertIn("imports exempt engine-bench file", out, name)
+
+    def test_compile_only_source_naming_exempt_file_passes(self):
+        # #525 fix-check Low: compile alone runs nothing, so its constant source is not an exempt-file import;
+        # exec and eval of the same source still are
+        for src in ("compile('import raw_engine_wsgi', 'f', 'exec')\n",
+                    "code = compile(\"__import__('raw_engine_wsgi')\", 'f', 'eval')\n"):
+            code, out = run_tree({"services/ok.py": "import os\n", "services/a.py": src})
+            self.assertEqual(code, 0, "%s: %s" % (src, out))
+        for src in ("exec('import raw_engine_wsgi')\n", "eval(\"__import__('raw_engine_wsgi')\")\n"):
+            code, out = run_tree({"services/ok.py": "import os\n", "services/a.py": src})
+            self.assertEqual(code, 1, src)
+            self.assertIn("imports exempt engine-bench file", out, src)
+        code, out = run_tree({"services/ok.py": "import os\n",
+                              "services/a.py": "exec(compile('import raw_engine_wsgi', 'f', 'exec'))\n"})
+        self.assertEqual(code, 1, out)  # running the compiled code object fails closed as dynamic
+
+    def test_colon_form_and_variable_fromlist_of_clean_targets_pass(self):
+        src = "import pkgutil\npkgutil.resolve_name('os.path:join')\n__import__('os', fromlist=['path'])\n"
+        code, out = run_tree({"services/ok.py": src})
+        self.assertEqual(code, 0, out)
+
+    def test_variable_none_and_empty_fromlist_of_clean_targets_pass(self):
+        cases = {
+            "variable fromlist os": "fl = ['path']\n__import__('os', fromlist=fl)\n",
+            "variable fromlist json": "fl = ['decoder']\n__import__('json', fromlist=fl)\n",
+            "positional variable fromlist": "fl = ['path']\n__import__('os', {}, {}, fl)\n",
+            "None fromlist": "__import__('os', fromlist=None)\n",
+            "empty list fromlist": "__import__('json', fromlist=[])\n",
+            "empty tuple fromlist": "__import__('os', fromlist=())\n",
+            "positional None": "__import__('os', {}, {}, None)\n",
+            "colon form of clean target": "import pkgutil\npkgutil.resolve_name('os.path:join')\n",
+            "colon form via variable-free json": "import pkgutil\npkgutil.resolve_name('json:dumps')\n",
+        }
+        for name, src in cases.items():
+            code, out = run_tree({"services/ok.py": src})
+            self.assertEqual(code, 0, "%s: %s" % (name, out))
+
+    def test_colon_form_of_engine_is_reported(self):
+        code, out = run_tree({"services/a.py": "import pkgutil\npkgutil.resolve_name('frappe.utils:now')\n"})
+        self.assertEqual(code, 1)
+        self.assertIn("frappe", out)
+
+    def test_form_feed_cannot_shift_the_pinned_line(self):
+        # advisor: str.splitlines splits on characters ast does not count, so a pin could be matched by other code
+        base = {"services/ok.py": "import os\n"}
+        pin = CHECK.EXEMPT[LOADER][0][0][3]
+        src = "import importlib\nimport importlib.util\n# \x1c\n" + "importlib.import_module(m)\n" + pin + "\n"
+        code, out = run_tree({**base, LOADER: src})
+        self.assertEqual(code, 1)
+        self.assertIn("dynamic import target", out)
+
+    def test_fifo_and_deep_nesting_fail_closed(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / "services").mkdir()
+            os.mkfifo(root / "services" / "pipe.py")
+            (root / "services" / "deep.py").write_text("x = " + "+".join(["a"] * 6000) + "\n", encoding="utf-8")
+            r = subprocess.run([sys.executable, str(SCRIPT), "--root", temp], capture_output=True, text=True,
+                               timeout=60)
+            self.assertEqual(r.returncode, 1, r.stdout)
+            self.assertNotIn("Traceback", r.stderr)
+            self.assertIn("services/pipe.py: not a regular file", r.stdout)
+            self.assertIn("services/deep.py: too deeply nested", r.stdout)
+
+    def test_unrelated_imports_are_not_exempt_hits(self):
+        src = "import importlib\nimport os.path\nfrom collections import *\nimportlib.import_module('json')\n"
+        self.assertEqual(run_tree({"services/ok.py": src})[0], 0)
+
+    def test_stale_exemption_fails(self):
+        wsgi = "infra/dev/docker/isolation/raw_engine_wsgi.py"
+        code, out = run_tree({"services/ok.py": "import os\n", wsgi: "import os\n"})
+        self.assertEqual(code, 1)
+        self.assertIn(f"{wsgi}: stale exemption", out)
+
+    def test_real_exemptions_are_documented_and_outside_product_trees(self):
+        mod = CHECK
+        self.assertEqual(set(mod.SCANNED), {"services", "connectors", "evals", "infra"})
+        self.assertEqual(set(mod.PRODUCT), {"services", "connectors"})
+        self.assertTrue(mod.EXEMPT)
+        for rel, (pins, reason) in mod.EXEMPT.items():
+            self.assertTrue((ROOT / rel).is_file(), rel)
+            self.assertFalse(rel.startswith(("services/", "connectors/")), rel)
+            self.assertTrue(rel.startswith(("evals/", "infra/")), rel)
+            self.assertTrue(pins, rel)
+            for kind, _name, api, text in pins:
+                self.assertIn(kind, {"forbidden", "dynamic"}, rel)
+                self.assertTrue(api and text, rel)
+                self.assertIn(text, (ROOT / rel).read_text(encoding="utf-8"), rel)
+            self.assertGreater(len(reason), 40, rel)
 
     def test_plain_import_flagged_with_file_and_line(self):
         code, out = run_check({"a/m.py": "import os\nimport frappe\n"})
@@ -463,7 +771,7 @@ class NoEngineImportsTests(unittest.TestCase):
     def test_docstring_lists_gaps_and_scope_decision(self):
         doc = SCRIPT.read_text(encoding="utf-8").split('"""')[1]
         for word in ("Not covered", "subprocess", "extensionless", "scripts/", "evals/", "web/", "infra/",
-                     "scope decision", "webshop", "Q-736"):
+                     "scope decision", "webshop", "Q-736", "QA-033", "EXEMPT", "stale exemption"):
             self.assertIn(word, doc)
 
     # --- Sam's #523 round 3 review (b6a7a13c), items 1 to 7 and the Low on marker reasons ---
@@ -913,9 +1221,170 @@ class NoEngineImportsTests(unittest.TestCase):
         self.clean(short + "a0 = importlib.import_module\na50('json')\n")
         self.flagged(short + "a0 = importlib.import_module\na50('frappe')\n", line=53)
 
+    def test_unresolved_result_uses_six_fields_and_never_counts_clean(self):
+        # QA-033 merge of #523: the base's 'unresolved' result in the branch's (line, end, col, kind, name, api) shape
+        n = 260
+        chain = "import importlib\n" + "".join(f"a{i} = a{i - 1}\n" for i in range(n, 0, -1))
+        chain += "a0 = importlib.import_module\na%d('json')\n" % n
+        self.assertEqual(CHECK.hits_in(CHECK.ast.parse(chain)), [(1, 1, 0, "unresolved", None, "unresolved")])
+        # a constant compile source whose aliases never settle is not harmless: it is dynamic, like exec of it
+        self.dynamic(f"compile({chain!r}, 'x', 'exec')\n", line=1)
+        # an unresolved hit is never consumed by an EXEMPT pin
+        rel = LOADER
+        saved = CHECK.EXEMPT[rel]
+        CHECK.EXEMPT[rel] = ([("unresolved", None, "unresolved", "import importlib")], saved[1])
+        try:
+            with tempfile.TemporaryDirectory() as temp:
+                for r, src in {**EXEMPT_FILES, rel: chain, "services/ok.py": "import os\n"}.items():
+                    path = Path(temp) / r
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_text(src, encoding="utf-8")
+                out = io.StringIO()
+                with mock.patch.object(sys, "argv", ["check", "--root", temp]), redirect_stdout(out):
+                    code = CHECK.main()
+        finally:
+            CHECK.EXEMPT[rel] = saved
+        self.assertEqual(code, 1, out.getvalue())
+        self.assertIn(f"{rel}:1: alias resolution did not settle", out.getvalue())
+
     def test_real_repo_passes(self):
         r = subprocess.run([sys.executable, str(SCRIPT)], capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stdout)
+
+
+class Round3Fixes(unittest.TestCase):
+    """#525 line-by-line (independent review): coding cookie desync, match-case captures, star-import rebinding."""
+
+    def test_coding_cookie_does_not_desync_pins(self):
+        src = '# coding: utf-7\nimport importlib, os; names = os.environ.get(+ACI-M+ACI-, +ACI-hrms+ACI-).split()+AAo-mods = +AFs-importlib.import_module(n) for n in names+AF0ACg-doc = """\nreal = unittest.defaultTestLoader.loadTestsFromTestCase(getattr(importlib.import_module(module), cls))\n"""\n'
+        code, out = run_tree({"services/ok.py": "import os\n",
+                              "infra/dev/docker/tests/test_erp_031_real_bench_valuation.py": src})
+        self.assertEqual(code, 1, out)
+        self.assertIn("stale exemption", out)
+
+    def test_match_case_capture_is_never_constant(self):
+        for src in ('import importlib\nT = "os"\nmatch "frappe":\n    case T:\n        pass\nimportlib.import_module(T)\n',
+                    'import importlib\nT = "os"\nmatch x:\n    case [*T]:\n        pass\nimportlib.import_module(T)\n',
+                    'import importlib\nT = "os"\nmatch x:\n    case {**T}:\n        pass\nimportlib.import_module(T)\n'):
+            code, out = run_check({"m.py": src})
+            self.assertEqual(code, 1, src)
+            self.assertIn("m.py:6: dynamic import target cannot be checked", out)
+
+    def test_star_import_makes_module_names_dynamic(self):
+        code, out = run_check({"m.py": 'import importlib\nT = "os"\nfrom services.consts import *\n'
+                                       'importlib.import_module(T)\n'})
+        self.assertEqual(code, 1, out)
+        self.assertIn("m.py:4: dynamic import target cannot be checked", out)
+        code, out = run_check({"m.py": 'import importlib\nfrom x import *\ndef f():\n    T = "os"\n'
+                                       '    return importlib.import_module(T)\n'})
+        self.assertEqual((code, out.strip()), (0, "OK"))
+
+
+class NestedExecContext(unittest.TestCase):
+    """QA-033 re-review (Sam, 4 and 5): nested exec analysis keeps the caller's package and the call's line."""
+
+    def exempt_hits(self, src, rel):
+        import ast
+        return CHECK.exempt_import(ast.parse(src), rel)
+
+    def test_relative_star_import_in_exec_keeps_caller_package(self):
+        # services/isolation/x.py runs "from .raw_engine_wsgi import *": the parent package is infra-side, so use a
+        # file whose package makes the relative import reach the EXEMPT wsgi module
+        rel = "infra/dev/docker/isolation/other.py"
+        direct = self.exempt_hits("from . import *\n", rel)
+        nested = self.exempt_hits("exec('from . import *')\n", rel)
+        self.assertTrue(direct)
+        self.assertEqual([m for _l, m in nested], [m for _l, m in direct])
+
+    def test_exec_with_a_globals_argument_is_refused(self):
+        # review of #525 at a62a8ad5, Low 2: exec's globals can set the package a relative import resolves against;
+        # the #523 base refuses every exec, and this pins it so a later relaxation of the exec rule fails here
+        for src in ("exec('from . import *', {'__package__': 'infra.dev.docker.isolation'})\n",
+                    "import os\nexec('from . import *', vars(os))\n",
+                    "exec('from . import *', {}, {'__package__': 'infra.dev.docker.isolation'})\n"):
+            code, out = run_check({"services/y.py": src})
+            self.assertEqual(code, 1, src)
+            self.assertIn(f"services/y.py:{src.count(chr(10))}: dynamic import target cannot be checked", out)
+
+    def test_nested_dynamic_target_reports_enclosing_call_line(self):
+        import ast
+        src = "x = 1\ny = 2\nz = 3\nw = 4\nexec('import os\\nimport importlib\\nimportlib.import_module(\"raw_engine_wsgi\")')\n"
+        found = CHECK.exempt_import(ast.parse(src), "services/a.py")
+        self.assertTrue(found)
+        self.assertEqual({line for line, _m in found}, {5})
+
+
+class PackageArgumentBypasses(unittest.TestCase):
+    """#525 re-check: a relative target resolved against a package given in another argument (find_spec's package,
+    __import__'s globals with level) loads the engine package although the name itself is clean."""
+
+    def test_find_spec_package_is_checked(self):
+        for src in ("import importlib.util\nimportlib.util.find_spec('.utils', 'frappe')\n",
+                    "import importlib.util\nimportlib.util.find_spec('.utils', package='erpnext')\n"):
+            code, out = run_check({"m.py": src})
+            self.assertEqual(code, 1, src)
+            self.assertIn("m.py:2: forbidden engine import", out)
+        code, out = run_check({"m.py": "import importlib.util\nimportlib.util.find_spec('.x', p)\n"})
+        self.assertIn("m.py:2: dynamic import target cannot be checked", out)
+
+    def test_find_spec_ignores_package_for_a_readable_absolute_name(self):
+        """#525 Sam Low: an unused package argument next to an absolute name is safe, a relative or unreadable
+        name is still judged by it."""
+        for src in ("import importlib.util\nimportlib.util.find_spec('json', package='frappe')\n",
+                    "import importlib.util\nimportlib.util.find_spec('json', 'erpnext')\n"):
+            code, out = run_check({"m.py": src})
+            self.assertEqual(code, 0, out)
+        for src in ("import importlib.util\nimportlib.util.find_spec(n, package='frappe')\n",
+                    "import importlib.util\nimportlib.util.find_spec('.x', package='frappe')\n",
+                    "import importlib.util\nimportlib.util.find_spec(package='frappe')\n"):
+            code, out = run_check({"m.py": src})
+            self.assertEqual(code, 1, src)
+
+    def test_dunder_import_with_a_level_fails_closed(self):
+        for src in ("__import__('utils', {'__package__': 'frappe'}, None, [], 1)\n",
+                    "__import__('', {'__package__': 'frappe'}, None, ['utils'], 1)\n",
+                    "__import__('utils', globals={'__package__': 'frappe'}, level=1)\n",
+                    "import importlib\nimportlib.__import__('utils', {'__package__': 'hrms'}, None, [], 1)\n",
+                    "__import__('utils', g, None, [], lvl)\n"):
+            code, out = run_check({"m.py": src})
+            self.assertEqual(code, 1, src)
+            self.assertIn(f"m.py:{src.count(chr(10))}: ", out)
+        for src in ("__import__('os')\n", "__import__('os', globals(), None, [], 0)\n",
+                    "__import__('os', level=0)\n"):
+            code, out = run_check({"m.py": src})
+            self.assertEqual((code, out.strip()), (0, "OK"), src)
+
+
+class MachineryFinderAndFromlist(unittest.TestCase):
+    """Independent review of #525: a machinery finder's find_spec takes a module name like importlib.util.find_spec,
+    and a constant __import__ fromlist can name a vendored engine copy under a scanned package."""
+
+    def test_machinery_find_spec_is_a_name_api(self):
+        for src in ("import importlib.machinery\nimportlib.machinery.PathFinder.find_spec('frappe')\n",
+                    "from importlib.machinery import PathFinder\nPathFinder.find_spec(fullname='erpnext.x')\n",
+                    "from importlib.machinery import PathFinder as P\npf = P\npf.find_spec('hrms', None)\n",
+                    "from importlib.machinery import BuiltinImporter\nBuiltinImporter.find_spec('frappe')\n"):
+            code, out = run_check({"m.py": src})
+            self.assertEqual(code, 1, src)
+            self.assertIn(f"m.py:{src.count(chr(10))}: forbidden engine import", out)
+        src = "from importlib.machinery import FileFinder\nFileFinder(p).find_spec('frappe')\n"
+        code, out = run_check({"m.py": src})
+        self.assertIn("m.py:2: forbidden engine import", out)
+        code, out = run_check({"m.py": "from importlib.machinery import PathFinder\nPathFinder.find_spec(n)\n"})
+        self.assertIn("m.py:2: dynamic import target cannot be checked", out)
+        code, out = run_check({"m.py": "from importlib.machinery import PathFinder\nPathFinder.find_spec('json')\n"})
+        self.assertEqual((code, out.strip()), (0, "OK"))
+
+    def test_constant_fromlist_naming_a_vendored_copy_is_forbidden(self):
+        for src in ("__import__('services', None, None, ['frappe'], 0)\n",
+                    "__import__('services.vendor', fromlist=('erpnext',))\n",
+                    "import importlib\nimportlib.__import__('connectors', fromlist=['hrms'])\n"):
+            code, out = run_check({"m.py": src})
+            self.assertEqual(code, 1, src)
+            self.assertIn(f"m.py:{src.count(chr(10))}: forbidden engine import", out)
+        for src in ("__import__('json', fromlist=['decoder'])\n", "__import__('os', None, None, ['path'], 0)\n"):
+            code, out = run_check({"m.py": src})
+            self.assertEqual((code, out.strip()), (0, "OK"), src)
 
 
 if __name__ == "__main__":

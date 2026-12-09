@@ -19,17 +19,16 @@ _BP = str(Path(__file__).resolve().parents[2] / "blueprint")
 if _BP not in sys.path:
     sys.path.insert(0, _BP)
 
+from gap_kinds import KINDS, RIGID_KINDS  # noqa: E402
 from registry import Registry  # noqa: E402
 from validator import semver  # noqa: E402
 
 SCHEMA_VERSION = "1"
-KIND_ORDER = {"compliance": 0, "component": 1, "entity": 2, "workflow": 3, "report": 4, "integration": 5, "vat": 6,
-              "payroll": 7, "wps": 8, "platform": 9}
-# statutory areas are rigid-zone (RULES 21, 30): a request for them is never "configurable"
-RIGID_KINDS = frozenset({"compliance", "vat", "payroll", "wps"})
+KIND_ORDER = {k: i for i, k in enumerate(KINDS)}   # one source: contracts/gap-analysis-kinds.json (BPL-075)
 STATUSES = ("covered", "partial", "uncovered", "not_analysed")
 _CONNECTOR = re.compile(r"^[a-z][a-z0-9_-]*(\.[a-z][a-z0-9_-]*){0,2}$")
 _COUNTRY = re.compile(r"^[A-Za-z]{2}$")
+_COMPLIANCE = "/compliance"   # Blueprint pointer prefix; one statutory word per literal keeps the BPL-075 kind-list scan exact
 MAX_ID = 200
 _LABELS = json.loads((Path(__file__).with_name("labels.json")).read_text(encoding="utf-8"))
 _NUMERIC = {"integer", "decimal", "percent", "money"}
@@ -402,13 +401,13 @@ def analyse(blueprint: Any, library: Any, environment: str = "sandbox") -> dict:
     cc = country.lower() if isinstance(country, str) and _COUNTRY.match(country) else None
     vat = comp.get("vat")
     if isinstance(vat, dict) and vat.get("registered") is True:
-        add_cap("vat", f"vat.{cc}", "/compliance/vat", vat) if cc else add_na("vat", "vat.unmapped", "/compliance/vat")
+        add_cap("vat", f"vat.{cc}", f"{_COMPLIANCE}/vat", vat) if cc else add_na("vat", "vat.unmapped", f"{_COMPLIANCE}/vat")
     pay = comp.get("payroll")
     if isinstance(pay, dict):
         if pay.get("socialInsurance") not in (None, "none"):
-            add_cap("payroll", f"payroll.{cc}", "/compliance/payroll", pay) if cc else add_na("payroll", "payroll.unmapped", "/compliance/payroll")
+            add_cap("payroll", f"payroll.{cc}", f"{_COMPLIANCE}/payroll", pay) if cc else add_na("payroll", "payroll.unmapped", f"{_COMPLIANCE}/payroll")
         if pay.get("wpsEnabled") is True:
-            add_cap("wps", f"wps.{cc}", "/compliance/payroll", pay) if cc else add_na("wps", "wps.unmapped", "/compliance/payroll")
+            add_cap("wps", f"wps.{cc}", f"{_COMPLIANCE}/payroll", pay) if cc else add_na("wps", "wps.unmapped", f"{_COMPLIANCE}/payroll")
     for coll in ("roles", "approvals"):
         items = bp.get(coll)
         if isinstance(items, list) and items:

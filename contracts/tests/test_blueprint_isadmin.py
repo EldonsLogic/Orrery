@@ -37,10 +37,12 @@ def test_still_a_plain_boolean_default_false():
 
 
 def test_version_bumped_and_in_sync():
-    assert SCHEMA["version"] == "0.10.0"
-    assert SCHEMA["$id"].endswith(":0.10.0")
+    # 0.10.0 (BPL-081) or a later minor (0.12.0, BPL-066; 0.13.0, PLT-036 money); $id and README stay in step.
+    v = SCHEMA["version"]
+    assert tuple(int(x) for x in v.split(".")) >= (0, 10, 0)
+    assert SCHEMA["$id"].endswith(":" + v)
     row = next(l for l in README.splitlines() if "blueprint.schema.json" in l and l.startswith("| 1 |"))
-    assert row.rstrip().endswith("| 0.10.0 |")
+    assert row.rstrip().endswith("| " + v + " |")
 
 
 ADR = C.parent / "docs" / "decisions" / "ADR-0095-blueprint-0-10-0-isadmin-covers-memory-admin.md"

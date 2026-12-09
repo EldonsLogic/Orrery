@@ -16,7 +16,7 @@ from html import escape
 from pathlib import Path
 
 CATALOG_PATH = Path(__file__).resolve().parents[3] / "contracts" / "tool-api-error-catalog.json"
-CLASSES = {"guard_failed", "conflict", "engine_error", "invalid_arguments", "permission_denied"}
+CLASSES = {"guard_failed", "conflict", "engine_error", "invalid_arguments", "permission_denied", "chat"}
 SLOT_TYPES = {"string", "integer", "decimal_string", "id", "date"}
 LOCALES = ("en", "ar")
 ID_RE = re.compile(r"^[a-z][a-z0-9_]{2,47}$")
@@ -128,6 +128,8 @@ def build_error(code, params, catalog: dict, correlation_id: str | None = None) 
     entry = _entry(catalog, code) if isinstance(code, str) else None
     if entry is None or not isinstance(params, dict):
         return internal_error(correlation_id)
+    if entry["class"] == "chat":  # chat-level codes (catalog 0.4.0) are not Tool API domain errors; chat renders them
+        return internal_error(correlation_id)
     slots = entry["params"]
     if set(params) != set(slots) or not all(_valid_value(slots[k], v) for k, v in params.items()):
         return internal_error(correlation_id)
@@ -143,8 +145,8 @@ def render_message(error: dict, locale: str, catalog: dict) -> str:
     """Customer text for an error. Only catalog text is used; params are cleaned and escaped; falls back to English."""
     domain = error.get("domain") if isinstance(error, dict) else None
     entry = _entry(catalog, domain.get("code")) if isinstance(domain, dict) else None
-    if entry is None:
-        return ""  # caller renders the top-level message_key from its own i18n table
+    if entry is None or entry["class"] == "chat":
+        return ""  # chat-level codes are never a Tool API domain block; caller renders the top-level message_key from its own i18n table
     text = entry["messages"].get(locale) or entry["messages"]["en"]
     params = domain.get("params") if isinstance(domain.get("params"), dict) else {}
     slots = entry["params"]

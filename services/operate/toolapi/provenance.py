@@ -4,6 +4,13 @@ The Blueprint names components by id (and the library by range); only the compil
 the resolved `{id, version}` pairs (contracts/compiled-artifact.schema.json). Without an artifact `source.component`
 is null and the tool source counts as unverified. A malformed artifact, one for another Blueprint or revision, or one
 that does not resolve a component the Blueprint implements is refused (fail closed).
+
+Limits (#650 review findings 4 and 6), requirements on the publish path (Q-157, Q-162):
+- The artifact is matched to the Blueprint by id and target revision. `blueprint.target.hash` must be present and
+  well formed, but is not yet compared with the Blueprint's own hash (bpdiff `blueprint_hash()`); publish must
+  compare it.
+- A set built without an artifact has null sources and still passes the checker; a set built for publish must be
+  built with the artifact.
 """
 from __future__ import annotations
 
@@ -12,9 +19,12 @@ import re
 from .result import Issue
 
 # contracts/compiled-artifact.schema.json: the component id pattern, and `$defs.semver` with ASCII digits only
-_COMP_ID = re.compile(r"^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*){1,3}$")
-_SEMVER = re.compile(r"^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$")
-_RESOLVED = re.compile(_COMP_ID.pattern[:-1] + "@" + _SEMVER.pattern[1:])
+# Always used with fullmatch: `$` alone would accept one trailing newline.
+_COMP_ID = re.compile(r"[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*){1,3}")
+_SEMVER = re.compile(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?")
+_RESOLVED = re.compile(_COMP_ID.pattern + "@" + _SEMVER.pattern)
+_SHA256 = re.compile(r"sha256:[a-f0-9]{64}")
+_COMP_KEYS = {"id", "version", "packageHash"}
 
 
 def resolved_components(compiled, blueprint_id=None, revision=None) -> tuple[dict | None, list[Issue]]:
@@ -27,20 +37,24 @@ def resolved_components(compiled, blueprint_id=None, revision=None) -> tuple[dic
     bpr = compiled.get("blueprint") if isinstance(compiled, dict) else None
     target = bpr.get("target") if isinstance(bpr, dict) else None
     comps = compiled.get("components") if isinstance(compiled, dict) else None
-    if not isinstance(target, dict) or not isinstance(comps, list):
+    if not isinstance(target, dict) or set(target) != {"hash", "revision"} or not _full(_SHA256, target["hash"]) \
+            or type(target["revision"]) is not int or target["revision"] < 1 or not isinstance(comps, list):
         return None, bad
     out: dict[str, str] = {}
     for c in comps:
-        cid, ver = (c.get("id"), c.get("version")) if isinstance(c, dict) else (None, None)
-        if not isinstance(cid, str) or not _COMP_ID.match(cid) or not isinstance(ver, str) or not _SEMVER.match(ver) \
-                or cid in out:
+        if not isinstance(c, dict) or not set(c) <= _COMP_KEYS or not _full(_COMP_ID, c.get("id")) \
+                or not _full(_SEMVER, c.get("version")) or c["id"] in out \
+                or ("packageHash" in c and not _full(_SHA256, c["packageHash"])):
             return None, bad
-        out[cid] = ver
-    if (blueprint_id is not None and bpr.get("id") != blueprint_id) or type(target.get("revision")) is not int \
-            or target.get("revision") != revision:
+        out[c["id"]] = c["version"]
+    if (blueprint_id is not None and bpr.get("id") != blueprint_id) or target["revision"] != revision:
         return None, [Issue("TAPI-COMPILED-002", "/compiled/blueprint",
                             "compiled artifact is for another Blueprint or revision than this tool set")]
     return out, []
+
+
+def _full(pattern, value) -> bool:
+    return isinstance(value, str) and pattern.fullmatch(value) is not None
 
 
 def source_component(component_id, resolved: dict | None) -> tuple[str | None, bool]:
@@ -66,7 +80,7 @@ def check_sources(tools: list, compiled, revision, add) -> None:
         p = f"/tools/{t.get('name', i)}/source"
         src = t.get("source")
         comp = src.get("component") if isinstance(src, dict) else None
-        if not isinstance(src, dict) or (comp is not None and (not isinstance(comp, str) or not _RESOLVED.match(comp))):
+        if not isinstance(src, dict) or (comp is not None and (not _full(_RESOLVED, comp))):
             add("TAPI-SOURCE-001", p, "source.component must be null or a resolved component id@version")
             continue
         if comp is None:

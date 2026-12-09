@@ -10,7 +10,7 @@ import pytest
 
 from toolapi import generate_tool_api
 from toolapi.result import canonical, hash_tools
-from toolapi.signing import DOMAIN, SetRefused, load_signed_set, sign_set
+from toolapi.signing import DOMAIN, SetRefused, load_signed_set, set_digest, sign_set
 
 KID = "tool-set-signing-dev-1"
 TENANT = "tenant-a"
@@ -43,7 +43,11 @@ def signed(bp, ks):
 
 
 def load(record, ks, **kw):
-    args = {"tenant_id": TENANT, "blueprint_revision": 1, "trusted_keys": frozenset({KID})}
+    """Defaults: the caller's live revision is 1 and its pinned digest is the one this record claims (tests of the
+    pin pass `expected_digest` themselves)."""
+    header = record.get("header") if isinstance(record, dict) else None
+    pinned = header.get("setDigest") if isinstance(header, dict) else None
+    args = {"tenant_id": TENANT, "blueprint_revision": 1, "expected_digest": pinned, "trusted_keys": frozenset({KID})}
     args.update(kw)
     return load_signed_set(record, ks, **args)
 
@@ -174,3 +178,57 @@ def test_signed_set_is_still_rechecked(bp, ks):
     assert load(rec, ks, registry=reg)[1] == []
     defs, issues = load(rec, ks)  # loader not given the registry the set was built with
     assert defs is None and "TAPI-REGISTRY-003" in codes(issues)
+
+
+# ---- #650 review fixes ------------------------------------------------------------------------------------------
+
+def test_same_revision_replay_refused_by_the_pinned_digest(bp, ks, signed):
+    """Finding 1: one revision can have more than one validly signed set (inputs other than the Blueprint, such as
+    the metric registry, are not in the set). The caller pins the live set digest from its own records."""
+    bp["entities"][0]["labels"] = {"ar": "عميل", "en": "Client"}  # same revision, other generated set
+    live = sign_set(generate_tool_api(bp).definition_set(), ks, KID, TENANT)
+    assert live["header"]["setDigest"] != signed["header"]["setDigest"]
+    assert load(live, ks, expected_digest=live["header"]["setDigest"])[1] == []
+    defs, issues = load(signed, ks, expected_digest=live["header"]["setDigest"])  # older set put back
+    assert defs is None and "TAPI-SIG-007" in codes(issues)
+    for bad in (None, "", 1):
+        defs, issues = load(signed, ks, expected_digest=bad)
+        assert defs is None and "TAPI-SIG-007" in codes(issues), bad
+
+
+def test_unencodable_text_refuses_instead_of_raising(bp, ks, signed):
+    """Finding 2: a lone surrogate cannot be encoded as UTF-8; the loader returns issues, sign_set raises SetRefused."""
+    rec = copy.deepcopy(signed)
+    rec["set"]["tools"][0]["description"] = "\ud800"
+    defs, issues = load(rec, ks)
+    assert defs is None and "TAPI-SIG-005" in codes(issues)
+    d = generate_tool_api(bp).definition_set()
+    d["tools"][0]["description"] = "\ud800"
+    with pytest.raises(SetRefused):
+        sign_set(d, ks, KID, TENANT)
+    with pytest.raises(SetRefused):
+        sign_set(generate_tool_api(bp).definition_set(), ks, KID, "tenant-\ud800")
+
+
+@pytest.mark.parametrize("rev", [True, 1.0, None, 0, "1"])
+def test_revision_must_be_a_positive_integer(bp, ks, rev):
+    """Finding 3: `True` and `1.0` equal 1 in Python; neither is signed or loaded as revision 1."""
+    d = generate_tool_api(bp).definition_set()
+    d["blueprintRevision"] = rev
+    with pytest.raises(SetRefused):
+        sign_set(d, ks, KID, TENANT)
+    rec = copy.deepcopy(sign_set(generate_tool_api(bp).definition_set(), ks, KID, TENANT))
+    rec["set"]["blueprintRevision"] = rev
+    rec["header"]["blueprintRevision"] = rev
+    rec["header"]["setDigest"] = set_digest(rec["set"])
+    resign_header(rec, ks)  # even the key holder's signature does not make it loadable
+    defs, issues = load(rec, ks)
+    assert defs is None and "TAPI-SIG-001" in codes(issues)
+
+
+def test_header_version_must_be_the_integer_one(ks, signed):
+    rec = copy.deepcopy(signed)
+    rec["header"]["v"] = True
+    resign_header(rec, ks)
+    defs, issues = load(rec, ks)
+    assert defs is None and "TAPI-SIG-001" in codes(issues)

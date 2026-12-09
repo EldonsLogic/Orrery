@@ -8,8 +8,10 @@ cannot be swapped under a valid signature. The signed bytes start with a domain 
 same key for another purpose never verifies here.
 
 `load_signed_set` is the only way to read a stored set back. It refuses (returns no set) on a malformed record, an
-untrusted key, another tenant's record, a signature that does not verify or a key service error, a digest or
-revision mismatch, and finally on anything `check_tool_api` finds. The set format itself (0.2.0) is unchanged.
+untrusted key, another tenant's record, a signature that does not verify or a key service error, a record that is
+not the tenant's live revision or live set digest (an older signed record put back), a digest or revision mismatch
+inside the record, text that cannot be encoded, and finally on anything `check_tool_api` finds (TAPI-SIG-001 to 007).
+The set format itself (0.2.0) is unchanged.
 """
 from __future__ import annotations
 
@@ -70,30 +72,49 @@ def _unb64(text) -> bytes | None:
 
 def sign_set(defs: dict, signer: Signer, key_id: str, tenant_id: str, registry=None, manifests=None,
              compiled=None) -> dict:
-    """Sign a definition set for storage. Refuses (SetRefused) a set the checker refuses, or an empty tenant or key."""
-    issues = check_tool_api(defs, registry, manifests, compiled) if isinstance(defs, dict) else [
-        Issue("TAPI-SHAPE-001", "/", "definition set must be an object")]
+    """Sign a definition set for storage. Refuses (SetRefused) a set the checker refuses, a revision that is not a
+    positive integer, text that cannot be encoded, or an empty tenant or key."""
+    if not isinstance(defs, dict):
+        raise SetRefused([Issue("TAPI-SHAPE-001", "/", "definition set must be an object")])
+    issues = []
+    if not _revision_ok(defs.get("blueprintRevision")):
+        issues.append(Issue("TAPI-SIG-001", "/blueprintRevision", "a signed set needs a positive integer revision"))
     if not isinstance(tenant_id, str) or not tenant_id or not isinstance(key_id, str) or not key_id:
-        issues = issues + [Issue("TAPI-SIG-001", "/header", "a signed set needs a tenant id and a key id")]
+        issues.append(Issue("TAPI-SIG-001", "/header", "a signed set needs a tenant id and a key id"))
+    try:
+        issues = check_tool_api(defs, registry, manifests, compiled) + issues
+        header = {"v": 1, "typ": RECORD_TYP, "kid": key_id, "tenantId": tenant_id,
+                  "blueprintRevision": defs.get("blueprintRevision"), "setDigest": set_digest(defs)}
+        payload = _signed_bytes(header)
+    except (UnicodeError, ValueError, TypeError, RecursionError):
+        issues.append(Issue("TAPI-SIG-001", "/", "the set or header cannot be serialised as canonical UTF-8 JSON"))
     if issues:
         raise SetRefused(issues)
-    header = {"v": 1, "typ": RECORD_TYP, "kid": key_id, "tenantId": tenant_id,
-              "blueprintRevision": defs.get("blueprintRevision"), "setDigest": set_digest(defs)}
-    return {"header": header, "signature": _b64(signer.sign(key_id, _signed_bytes(header))), "set": defs}
+    return {"header": header, "signature": _b64(signer.sign(key_id, payload)), "set": defs}
 
 
-def load_signed_set(record, verifier: Verifier, *, tenant_id: str, blueprint_revision: int, trusted_keys: frozenset,
-                    registry=None, manifests=None, compiled=None) -> tuple[dict | None, list[Issue]]:
-    """-> (definition set, []) or (None, issues). `blueprint_revision` is the tenant's live revision from the
-    caller's own records, so an older, validly signed record put back in the store is refused. `trusted_keys` are
-    the key ids this deployment accepts, from reviewed configuration, never from the record or a caller; empty
-    trusts nothing."""
+def _revision_ok(rev) -> bool:
+    return type(rev) is int and rev >= 1
+
+
+def load_signed_set(record, verifier: Verifier, *, tenant_id: str, blueprint_revision: int, expected_digest: str,
+                    trusted_keys: frozenset, registry=None, manifests=None,
+                    compiled=None) -> tuple[dict | None, list[Issue]]:
+    """-> (definition set, []) or (None, issues); it never raises on a bad record.
+
+    `tenant_id` is the authenticated tenant from the session, never a request field. `blueprint_revision` is the
+    tenant's live revision and `expected_digest` the `setDigest` of the tenant's live set, both from the caller's own
+    records (never from the record or a request): together they refuse an older, validly signed record put back in
+    the store, of an older revision or of the same revision (a revision can have more than one signed set, because
+    inputs such as the metric registry are not in the set). `trusted_keys` are the key ids this deployment accepts,
+    from reviewed configuration, never from the record or a caller; empty trusts nothing."""
     def refuse(code, ptr, fact):
         return None, [Issue(code, ptr, fact)]
 
     header = record.get("header") if isinstance(record, dict) else None
     if not isinstance(record, dict) or set(record) != {"header", "signature", "set"} or not isinstance(header, dict) \
-            or set(header) != _HEADER_KEYS or header.get("v") != 1 or header.get("typ") != RECORD_TYP \
+            or set(header) != _HEADER_KEYS or type(header.get("v")) is not int or header.get("v") != 1 \
+            or header.get("typ") != RECORD_TYP or not _revision_ok(header.get("blueprintRevision")) \
             or not isinstance(header.get("kid"), str) or not isinstance(header.get("tenantId"), str) \
             or not isinstance(header.get("setDigest"), str) or not isinstance(record.get("set"), dict):
         return refuse("TAPI-SIG-001", "/", "stored tool set is not a well-formed signed record")
@@ -111,9 +132,16 @@ def load_signed_set(record, verifier: Verifier, *, tenant_id: str, blueprint_rev
     if not ok:
         return refuse("TAPI-SIG-004", "/signature", "signature does not verify, or the key service could not check it")
     defs = record["set"]
-    if type(blueprint_revision) is not int or header["blueprintRevision"] != blueprint_revision:
+    if not _revision_ok(blueprint_revision) or header["blueprintRevision"] != blueprint_revision:
         return refuse("TAPI-SIG-006", "/header/blueprintRevision", "the record is not for the tenant's live revision")
-    if header["setDigest"] != set_digest(defs) or header["blueprintRevision"] != defs.get("blueprintRevision"):
-        return refuse("TAPI-SIG-005", "/set", "the stored set is not the one that was signed")
-    issues = check_tool_api(defs, registry, manifests, compiled)
+    if not isinstance(expected_digest, str) or not expected_digest or header["setDigest"] != expected_digest:
+        return refuse("TAPI-SIG-007", "/header/setDigest", "the record is not the tenant's live tool set")
+    try:
+        digest = set_digest(defs)
+        if digest != header["setDigest"] or type(defs.get("blueprintRevision")) is not int \
+                or defs.get("blueprintRevision") != header["blueprintRevision"]:
+            return refuse("TAPI-SIG-005", "/set", "the stored set is not the one that was signed")
+        issues = check_tool_api(defs, registry, manifests, compiled)
+    except (UnicodeError, ValueError, TypeError, RecursionError):
+        return refuse("TAPI-SIG-005", "/set", "the stored set cannot be serialised as canonical UTF-8 JSON")
     return (None, issues) if issues else (defs, [])

@@ -13,7 +13,7 @@ Next code slice of OPR-021 (Tier 3), stacked on #634 (OPR-028): Q-140 (signed st
 - services/operate/toolapi/provenance.py: new; compiled-artifact component resolution and the checker's source check (TAPI-COMPILED-001/002, TAPI-SOURCE-001/002)
 - services/operate/toolapi/check.py: `compiled` argument; source check; docstrings point to ADR-0116
 - services/operate/toolapi/__main__.py: `--compiled`
-- services/operate/toolapi/signing.py: new; `sign_set`, `load_signed_set` through key-service ports (TAPI-SIG-001 to 005)
+- services/operate/toolapi/signing.py: new; `sign_set`, `load_signed_set` through key-service ports (TAPI-SIG-001 to 007; 006 refuses an older revision, 007 a set that is not the tenant's live set digest)
 - services/operate/tests/toolapi/test_compiled_source.py, test_signed_set.py, test_q108_confirmations.py: new
 - docs/decisions/ADR-0116-signed-stored-tool-sets.md (Proposed), docs/decisions/INDEX.md
 

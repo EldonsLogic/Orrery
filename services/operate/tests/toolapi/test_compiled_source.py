@@ -72,12 +72,34 @@ def test_malformed_artifact_refused(bp):
                    lambda a: a["components"].append(copy.deepcopy(a["components"][0])),  # duplicate id
                    lambda a: a["components"][0].__setitem__("version", "^0.1"),  # a range, not a resolved version
                    lambda a: a["components"][0].__setitem__("id", "Core.X"),
-                   lambda a: a.__setitem__("blueprint", None)):
+                   lambda a: a.__setitem__("blueprint", None),
+                   # #650 review finding 4: target.hash is required and well formed; no extra keys
+                   lambda a: a["blueprint"]["target"].pop("hash"),
+                   lambda a: a["blueprint"]["target"].__setitem__("hash", "sha256:XYZ"),
+                   lambda a: a["blueprint"]["target"].__setitem__("extra", 1),
+                   lambda a: a["blueprint"]["target"].__setitem__("revision", True),
+                   lambda a: a["components"][0].__setitem__("extra", 1),
+                   lambda a: a["components"][0].__setitem__("packageHash", "md5:00"),
+                   # #650 review finding 5: a trailing newline is not a match
+                   lambda a: a["components"][0].__setitem__("id", a["components"][0]["id"] + "\n"),
+                   lambda a: a["components"][0].__setitem__("version", "0.1.0\n")):
         art = artifact(bp)
         mutate(art)
         res = generate_tool_api(bp, compiled=art)
         assert not res.ok and "TAPI-COMPILED-001" in codes(res.errors), art
     assert "TAPI-COMPILED-001" in codes(generate_tool_api(bp, compiled=["not", "an", "object"]).errors)
+    art = artifact(bp)
+    art["components"][0]["packageHash"] = "sha256:" + "a" * 64  # optional in the schema, accepted when well formed
+    assert generate_tool_api(bp, compiled=art).ok
+
+
+def test_checker_refuses_a_component_with_a_trailing_newline(bp):
+    art = artifact(bp)
+    d = generate_tool_api(bp, compiled=art).definition_set()
+    for t in d["tools"]:
+        if t["name"] == "customer.get":
+            t["source"]["component"] += "\n"
+    assert "TAPI-SOURCE-001" in codes(check_tool_api(d, compiled=art))
 
 
 def test_checker_refuses_tampered_or_unverifiable_component(bp):

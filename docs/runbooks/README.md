@@ -17,6 +17,7 @@ Empty until gate G1; each runbook is written when the process first exists, test
 | Shipping plan rows with parallel subagents | G0 | [parallel-subagent-delivery.md](parallel-subagent-delivery.md), GOV-053 |
 | Clear `recovery_required` on a tenant site | G1 | [adapter-recovery-required.md](adapter-recovery-required.md), ERP-026 |
 | Rotate secrets and keys | G1 | Includes ZATCA key handling, gateway keys |
+| Public link signing keys (pay, accept, unsubscribe) | G2 | [public-link-keys.md](public-link-keys.md), WEB-056, per-purpose keys, rotation and leak response |
 | Customer onboarding | G2 | Discovery to go-live checklist |
 | Offboard, export and delete tenant | G3 | SLAs TBD ([../security/hosting-rules.md](../security/hosting-rules.md)); rules in [../security/data-retention.md](../security/data-retention.md) |
 | Regulation change rollout | G2 | From [../compliance/regulation-watch.md](../compliance/regulation-watch.md) |

@@ -3,7 +3,8 @@
 import { createHandler } from '../src/handler.mjs';
 
 function keysFromEnv(env) {
-  // PUBLIC_LINK_KEYS: JSON {"active":"k1","secrets":{"k1":"<32+ chars>"}}; never committed (ADR-0018).
+  // PUBLIC_LINK_KEYS: JSON with one key set per purpose (WEB-056), each {"active":"<kid>","secrets":{"<kid>":"<32+ random bytes, base64url>"}}:
+  // {"pay":{...},"accept":{...},"unsubscribe":{...}}. Never committed (ADR-0018); see docs/runbooks/public-link-keys.md.
   try { return JSON.parse(env.PUBLIC_LINK_KEYS ?? ''); } catch { return null; }
 }
 

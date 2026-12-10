@@ -146,6 +146,16 @@ class IdentityService:
         if not claims.mfa_satisfied or self.now() - claims.auth_time > STEP_UP_MAX_AGE:
             raise IdentityError("IDN-013")
 
+    def step_up_available(self, claims: AccessClaims) -> bool:
+        """Non-consuming check that `require_step_up` would pass now (Q-541, Q-544).
+        A hint only, never an authorisation check: it reads the time window, not
+        whether the session is still valid. Gates use `MfaService.redeem_step_up`."""
+        try:
+            self.require_step_up(claims)
+        except IdentityError:
+            return False
+        return True
+
     def issue_customer_token(self, person_id, tenant_id, *, mfa_satisfied, auth_time) -> TokenPair:
         """One token for one tenant (workspace). Switching workspace calls this again."""
         with self.decision("token.issue", Realm.CUSTOMER, person_id, tenant_id):
@@ -192,46 +202,64 @@ class IdentityService:
                               rec.session_id)
 
     # -- revocation (internal control-plane calls; callers authorise first) --
-    def _bump(self, m: Membership, **changes) -> None:
-        self.repo.put_membership(replace(m, session_version=m.session_version + 1, **changes))
+    def _bump(self, m: Membership, **fields) -> bool:
+        """Field-only bump on the current row (SEC-026, ADR-0047 N2): a stale read
+        never undoes a concurrent suspension. False if the row is gone."""
+        return self.repo.bump_membership_session(m.person_id, m.tenant_id, **fields)
+
+    def _bump_all(self, memberships) -> None:
+        """Bump every row even if one is busy; raise IDN-075 at the end, so one busy
+        row never spares the others. A row gone meanwhile has no session left."""
+        busy = False
+        for m in memberships:
+            try:
+                self._bump(m)
+            except IdentityError as err:
+                if err.code != "IDN-075":
+                    raise
+                busy = True
+        if busy:
+            raise IdentityError("IDN-075")
 
     def revoke_sessions(self, person_id, tenant_id, reason: str) -> None:
         with self.decision("session.revoke", Realm.CUSTOMER, person_id, tenant_id, reason):
             if reason not in REVOKE_REASONS:
                 raise IdentityError("IDN-034")
             m = self.repo.get_membership(person_id, tenant_id)
-            if m is None:
+            if m is None or not self._bump(m):
                 raise IdentityError("IDN-009")
-            self._bump(m)
 
     def end_person_sessions(self, person_id, reason: str = "mfa_change") -> None:
         """Every session of the person in every tenant ends: refresh families are
         tombstoned and each membership's session version is bumped (SEC-005: a
         factor was added or removed, so earlier sessions no longer match)."""
         with self.decision("session.revoke_all", Realm.CUSTOMER, person_id, None, reason):
-            for m in self.repo.memberships_for_person(person_id):
+            members = self.repo.memberships_for_person(person_id)
+            for m in members:
                 for family_id in self.repo.families_for(person_id, m.tenant_id):
                     self.repo.revoke_family(family_id)
-                self._bump(m)
+            self._bump_all(members)
 
     def suspend_membership(self, person_id, tenant_id) -> None:
         with self.decision("membership.suspend", Realm.CUSTOMER, person_id, tenant_id):
             m = self.repo.get_membership(person_id, tenant_id)
-            if m is None:
+            if m is None or not self._bump(m, status=MembershipStatus.SUSPENDED):
                 raise IdentityError("IDN-009")
-            self._bump(m, status=MembershipStatus.SUSPENDED)
 
     def remove_membership(self, person_id, tenant_id) -> None:
         """Keeps the session high-water mark so a re-admission starts above every
-        old token, and tombstones every refresh family of the membership."""
+        old token, and tombstones every refresh family of the membership. IDN-075
+        means not removed (the row stayed busy): the refresh families are already
+        revoked, access tokens live until expiry; retry the removal."""
         with self.decision("membership.remove", Realm.CUSTOMER, person_id, tenant_id):
-            m = self.repo.get_membership(person_id, tenant_id)
-            if m is None:
+            if self.repo.get_membership(person_id, tenant_id) is None:
                 raise IdentityError("IDN-009")
-            self.repo.raise_session_high_water(person_id, tenant_id, m.session_version)
             for family_id in self.repo.families_for(person_id, tenant_id):
                 self.repo.revoke_family(family_id)
-            self.repo.delete_membership(person_id, tenant_id)
+            # delete only the row whose version was recorded, so a bump that lands
+            # in between is counted in the high-water mark (#651 review)
+            if not self.repo.remove_membership_recording_version(person_id, tenant_id):
+                raise IdentityError("IDN-009")
 
     def next_session_version(self, person_id, tenant_id) -> int:
         """Session version for a new membership: above any version used before."""
@@ -247,8 +275,7 @@ class IdentityService:
             if tenant is None:
                 raise IdentityError("IDN-011")
             self.repo.put_tenant(replace(tenant, status=TenantStatus.SUSPENDED))
-            for m in self.repo.memberships_for_tenant(tenant_id):
-                self._bump(m)
+            self._bump_all(self.repo.memberships_for_tenant(tenant_id))
 
     # -- MFA on role grant and tenant-wide MFA ----------------------------
     def check_role_grant(self, person_id, tenant_id, role: RoleInfo) -> None:
@@ -262,7 +289,8 @@ class IdentityService:
             if role_requires_mfa(role):
                 if not self.repo.get_person(person_id).mfa_enrolled:
                     raise IdentityError("IDN-014")
-                self._bump(m, mfa_required=True)
+                if not self._bump(m, mfa_required=True):
+                    raise IdentityError("IDN-009")  # the membership went meanwhile
 
     def set_tenant_mfa_for_all(self, caller: AccessClaims, tenant_id, enabled: bool) -> None:
         with self.decision("tenant.mfa_for_all", Realm.CUSTOMER,
@@ -275,8 +303,7 @@ class IdentityService:
             tenant = self.repo.get_tenant(tenant_id)
             self.repo.put_tenant(replace(tenant, mfa_for_all=enabled))
             if enabled:
-                for m in self.repo.memberships_for_tenant(tenant_id):
-                    self._bump(m)
+                self._bump_all(self.repo.memberships_for_tenant(tenant_id))
 
     # -- staff realm -----------------------------------------------------
     def issue_staff_token(self, staff_id, *, mfa_satisfied, auth_time) -> TokenPair:

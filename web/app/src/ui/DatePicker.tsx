@@ -169,6 +169,7 @@ export function DatePicker({
 
   const shown = error ?? (status === 'invalid' ? labels.invalidError : status === 'ambiguous' ? labels.ambiguousError : undefined);
   const days = open && focusIso ? monthDays(focusIso, calendar) : [];
+  const today = todayIso();
   const lead = days.length ? (weekdayOf(days[0]) - weekStart + 7) % 7 : 0;
   const cells: Array<string | null> = [...Array<null>(lead).fill(null), ...days];
   while (cells.length % 7) cells.push(null);
@@ -270,6 +271,7 @@ export function DatePicker({
                               type="button"
                               data-iso={iso}
                               tabIndex={iso === focusIso ? 0 : -1}
+                              aria-current={iso === today ? 'date' : undefined}
                               aria-label={fmt(iso, calendar, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}
                               className={cx(styles.day, selected && styles.selected)}
                               onClick={() => choose(iso)}

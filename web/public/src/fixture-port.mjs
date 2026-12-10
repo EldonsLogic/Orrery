@@ -1,6 +1,7 @@
 // Fixture port (WEB-057): an in-memory reference implementation of the public pages port (contract in handler.mjs),
-// synthetic data only. It exists so the conformance suite (conformance.mjs) has a known-good port to pass on.
-// It is never wired into api/index.mjs; the real port is the gateway adapter (WEB-061).
+// synthetic data only. It is the known-good port the conformance suite (conformance.mjs) passes on, and the body of the
+// synthetic preview adapter (preview.mjs, WEB-059), which is the only way it reaches api/index.mjs. The real port is the
+// gateway adapter (WEB-061).
 
 /**
  * Returns a conformance harness: { port, seed, alerts, acceptance, subscribed, checkout }, over a fresh store each call.
@@ -15,7 +16,7 @@
  *   subscribed(ref)                true while the contact still receives mail (false after a successful unsubscribe)
  *   checkout(redirectUrl)          the invoice ref the provider session behind a payStart redirect is for, or null
  */
-export function createFixtureHarness() {
+export function createFixtureHarness({ checkoutUrl = (ref) => `https://pay.example.test/checkout/${encodeURIComponent(ref)}` } = {}) {
   const invoices = new Map();
   const contacts = new Map(); // ref -> still subscribed
   const storefronts = new Set();
@@ -36,7 +37,7 @@ export function createFixtureHarness() {
       if (state === 'paid') return { status: 'used' };
       if (state === 'pending') return { status: 'pending' };
       invoices.set(ref, 'checkout'); // resumable: a repeat call (Back, double click) gets a session again
-      const redirectUrl = `https://pay.example.test/checkout/${encodeURIComponent(ref)}`;
+      const redirectUrl = checkoutUrl(ref);
       checkouts.set(redirectUrl, ref);
       return { status: 'ok', redirectUrl };
     },

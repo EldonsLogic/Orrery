@@ -211,10 +211,11 @@ class MfaService:
 
     def _after_change(self, realm: Realm, subject_id: str) -> None:
         """The active factor set changed: re-derive mfa_enrolled from it and end
-        every session (all tenants of the person, or the staff member's)."""
-        enrolled = bool(self._active(realm, subject_id))
+        every session (all tenants of the person, or the staff member's). For staff the
+        flag is derived inside the write (PLT-048)."""
         repo = self.idn.repo
         if realm is Realm.CUSTOMER:
+            enrolled = bool(self._active(realm, subject_id))
             person = self._io(repo.get_person, subject_id)
             if person is None:
                 raise IdentityError("IDN-010")
@@ -223,7 +224,8 @@ class MfaService:
             self._io(self.idn.end_person_sessions, subject_id)
         else:
             # only these fields, on the current row: a concurrent revocation is kept
-            if not self._io(repo.set_staff_mfa, subject_id, enrolled):
+            if not self._io(repo.set_staff_mfa, subject_id,
+                            lambda: bool(self._active(realm, subject_id))):
                 raise IdentityError("IDN-010")
 
     def _tick(self, key: str, escalate: bool) -> bool:

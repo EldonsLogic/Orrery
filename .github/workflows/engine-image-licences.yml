@@ -1,0 +1,55 @@
+name: Engine image licences
+
+# QA-043 (ADR-0074 rule 7): build the engine image, take its real apps, Python packages and base image,
+# and run the QA-028 licence gate on them. An item with a blocklisted licence or no licence-register row
+# fails the job. The static Dockerfile scan on every PR stays in ci.yml; this adds the built image.
+# Runs weekly and by hand only, not on pull requests (founders, 2026-12-10): it is red while packages in the
+# image have no register row, and that must not turn other PRs red.
+on:
+  schedule:
+    - cron: "17 5 * * 1"  # weekly, Monday UTC
+  workflow_dispatch:
+
+concurrency:
+  group: engine-image-licences-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  engine-image-licences:
+    # Never move this job to a self-hosted runner: it builds a Dockerfile the chosen branch controls and runs
+    # root containers through the host's Docker daemon, so branch code could take over a machine that outlives the job.
+    runs-on: ubuntu-latest  # hosted Ubuntu is amd64, which the engine image needs (it is amd64 only); do not use an arm runner
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      # Both build targets of the Dockerfile; the second reuses the first one's shared stage.
+      - name: Build the engine images
+        run: |
+          set -euo pipefail
+          for target in development headless; do
+            docker build --target "$target" --tag "engine-licence-scan:$target" infra/dev/docker
+          done
+
+      # A failed inventory stops the step at once; a failed check still lets the other image be reported.
+      - name: Take each image's inventories and check their licences
+        run: |
+          set -euo pipefail
+          status=0
+          for target in development headless; do
+            out="$RUNNER_TEMP/inventory-$target"
+            echo "== $target image"
+            python3 scripts/engine_image_inventory.py --image "engine-licence-scan:$target" \
+              --dockerfile infra/dev/docker/Dockerfile --out "$out"
+            python3 scripts/check_engine_image_licences.py \
+              --apps "$out/apps.txt" --pip "$out/pip.json" --layers "$out/layers.txt" || status=1
+          done
+          exit "$status"

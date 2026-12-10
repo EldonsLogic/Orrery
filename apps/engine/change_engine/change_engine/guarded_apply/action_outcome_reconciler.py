@@ -75,9 +75,12 @@ class RetiredJournalKey:
     At rotation the host stops every reconciler, verifies the journal and records the
     `last_sequence` and `last_mac` of the last entry this key sealed (the head, if this key
     sealed it; a key that sealed nothing is not supplied), per database, and keeps them with
-    the key, outside the database. Verification refuses any entry under this key after
-    `last_sequence`, and refuses the journal unless the entry at `last_sequence` has this
-    key id and exactly this MAC. The key never appears in `repr`.
+    the key, outside the database. No call returns the seal yet: the host runs one last
+    `reconcile()` on the old key (it verifies first and must not be refused), stops, and reads
+    the head row from the journal; a verify-and-seal helper comes with the key service.
+    Verification refuses any entry under this key after `last_sequence`, and refuses the
+    journal unless the entry at `last_sequence` has this key id and exactly this MAC. The
+    key never appears in `repr`.
     """
 
     key: bytes = field(repr=False)
@@ -380,8 +383,10 @@ class ActionOutcomeReconciler:
         Each row is checked with the key its key id names. Each id is one unbroken run,
         an id never returns once the chain left it, and nothing follows the current key's
         run. A retired key verifies only rows up to its sealed `last_sequence`, and the row
-        there must carry its id and sealed MAC, so a leaked retired key cannot add, replace
-        or drop a later entry.
+        there must carry its id and sealed MAC, so a leaked retired key cannot add or replace
+        a later entry, and the journal cannot be cut back below a seal. Deleting the newest
+        entries after the newest seal needs no key and a fresh instance cannot detect it;
+        the external head anchor (design note section 7 item 6) closes that.
         """
         floor = self._sequence
         saved = (self._sequence, self._prev, self._prev_key_id, dict(self._latest))

@@ -349,7 +349,8 @@ def test_platform_records_have_no_engine_record_and_the_audience_rules_are_prese
     for name in ("messaging_campaign", "email_campaign"):
         assert BY_ENTITY[name]["platformRecord"] is True and "engineDocType" not in BY_ENTITY[name]
     assert MAPPING["marketingAudience"]["engineAudience"] == "none"
-    assert MAPPING["marketingAudience"]["consent"]["platformToEngine"] == "revoke_only"
+    assert MAPPING["marketingAudience"]["consent"]["platformToEngine"] == "revoke_or_contact_opt_in"
+    assert MAPPING["marketingAudience"]["consent"]["flagClearedBy"] == "contact_opt_in"
 
 
 @pytest.mark.parametrize("break_it", [
@@ -361,11 +362,15 @@ def test_platform_records_have_no_engine_record_and_the_audience_rules_are_prese
     lambda m: next(s for s in m["moduleSettings"] if s["setting"] == "manufacturing.materialTransfer").update(setBy="adapter"),
     lambda m: m["marketingAudience"].update(engineScheduler="sends"),
     lambda m: m["marketingAudience"]["consent"].update(platformToEngine="both"),
+    lambda m: m["marketingAudience"]["consent"].update(platformToEngine="revoke_only"),
+    lambda m: m["marketingAudience"]["consent"].update(flagClearedBy="tenant_user"),
+    lambda m: m["marketingAudience"]["consent"].pop("flagClearedBy"),
     lambda m: _entry(m, "crm_activity").update(engineDocType="Event") or _entry(m, "crm_activity").pop("concepts"),
     lambda m: _entry(m, "email_campaign").update(
         engineRows=[{"engineDocType": "Campaign Email Schedule", "engineField": "campaign_schedules"}]),
 ], ids=["two_record_forms", "no_record_form", "bad_concept", "records_without_concept", "platform_posts",
         "adapter_sets_manufacturing", "engine_scheduler", "consent_grant_written",
+        "flag_never_cleared", "flag_cleared_by_staff", "flag_clearing_unstated",
         "two_forms_without_concepts", "platform_rows"])
 def test_the_schema_refuses(break_it):
     bad = copy.deepcopy(MAPPING)

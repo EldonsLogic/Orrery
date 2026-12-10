@@ -665,7 +665,8 @@
     "consent": {
       "authority": "platform_consent_records",
       "engineToPlatform": "restrict_only",
-      "platformToEngine": "revoke_only",
+      "platformToEngine": "revoke_or_contact_opt_in",
+      "flagClearedBy": "contact_opt_in",
       "engineFlags": [
         {
           "engineDocType": "Lead",

@@ -43,4 +43,7 @@ Brief (from the coordinator): read the partner's review on #691, fix the High an
 - M3: the three record forms exclude each other in the schema; new refusal case.
 - M4: submit and cancel of `subcontracting_receipt` with the human floor; rule 3 test runs over every example.
 - L2 PLAN row text, L3 switch list derived from the Blueprint schema and setting names checked, L4 engineRow tied to engineRows, no engineRows on a platform record, activity type held once, L5 one value per site (Manufacturing Settings `issingle: 1` at erpnext v15.124.5, read 2026-12-10), L7 consent text.
-- Left: M5 (consent flag never cleared vs the messaging contract) is a founders' decision, noted in the contract and ADR-0121; L6 is BPL-056's; L8 size, no split asked. The golden-path and purchasing examples are not in this PR, so the item conflict is pinned, not fixed.
+- Left: M5 was a founders' decision (since decided, below); L6 is BPL-056's; L8 size, no split asked. The golden-path and purchasing examples are not in this PR, so the item conflict is pinned, not fixed.
+
+## M5 decision
+Eldon 2026-12-10 ("Yes, own opt-in only"), partner to confirm: the engine unsubscribe flag is cleared only by the contact's own later opt-in, never by a staff or tenant-recorded change. Written into engine-mapping.md, ADR-0121 and the schema (`platformToEngine: revoke_or_contact_opt_in`, `flagClearedBy: contact_opt_in`), with schema refusal tests.

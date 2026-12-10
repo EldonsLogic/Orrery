@@ -14,7 +14,7 @@ Engine-mapping contract 0.3.0, additive: every 0.2.0 mapping stays valid. Detail
 2. An entry has one engine record, several chosen by activity type (`engineRecords`), or none (`platformRecord`, the messaging and email campaigns). Rows of a record are named with `engineRows`.
 3. Module switches are mapped apart from fields (`moduleSettings`). The company task status is kept in an adapter-owned field. Every manufacturing setting is written by the certified component.
 4. No Blueprint field maps onto a rigid engine field of a module concept's engine record or its rows, keyed on the record rather than on the `concepts` marker, and a target record or row the rigid list does not know is refused. Rigid fields are reached only through a setting the certified component writes; a setting the adapter writes reaches no rigid or unknown target. The golden-path item cost price is the one dated exception, pinned by a test (rules 8 and 9).
-5. A marketing segment never becomes an engine audience, and the engine scheduler never sends. The platform's consent records are the authority; the engine's unsubscribe flags may only restrict, and only a revoke is written to them.
+5. A marketing segment never becomes an engine audience, and the engine scheduler never sends. The platform's consent records are the authority; the engine's unsubscribe flags may only restrict. A revoke sets the flag, and only the contact's own later opt-in clears it (Eldon 2026-12-10; partner to confirm).
 
 ## Alternatives rejected
 - One entity per engine record (separate `call`, `todo`, `note` entities): leaks engine structure into the company's Blueprint and breaks "one concept, one entity" (ADR-0079).
@@ -25,7 +25,7 @@ Engine-mapping contract 0.3.0, additive: every 0.2.0 mapping stays valid. Detail
 ## Consequences
 - BPL-061 adds the concept property to the compiled artifact and compiles `modules` blocks.
 - Still owed under BPL-062: `services/blueprint/compiler/mapping.py` must refuse rigid and unknown targets (rules 8 and 9) and unmatched concepts; today only tests over the examples check them.
-- Open for the founders (#691 review M5): a revoke written to the engine's unsubscribe flag is never cleared, so a contact who opts back in stays blocked; this fails safe but must be reconciled with the messaging connector contract.
+- #691 review M5, decided (Eldon 2026-12-10; partner to confirm): an unsubscribe written to the engine flag is cleared only by the contact's own later opt-in (a grant captured by the contact, connector-messaging.md section 6), never by a staff or tenant-recorded change.
 - The golden-path mapping puts the item cost price on the rigid Item `valuation_rate`. It binds no module today; it must change before that entity is bound to `manufacturing.item`.
 - BPL-056 to BPL-059 verify the engine names on a bench and fill in the native-field rows this mapping leaves unmapped.
 

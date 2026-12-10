@@ -8,7 +8,7 @@ import os
 
 import pytest
 
-from toolapi import generate_tool_api
+from toolapi import check_tool_api, generate_tool_api
 from toolapi.result import canonical, hash_tools
 from toolapi.signing import DOMAIN, SetRefused, load_signed_set, set_digest, sign_set
 
@@ -261,8 +261,9 @@ def test_recheck_crash_refuses_instead_of_raising(bp, ks, signed):
 
 
 def test_nan_is_not_canonical(bp, ks, signed):
-    """Low 4: canonical JSON has no NaN or Infinity; a key-holder-signed set holding one is refused, and sign_set
-    and the generator refuse instead of raising."""
+    """Low 4: canonical JSON has no NaN or Infinity. A stored set holding one is refused (the record is not signed
+    again: computing the set digest already fails), sign_set refuses it, and the generator and the checker return
+    a refusal instead of raising."""
     def nan(s):
         s["tools"][0]["input_schema"]["x-nan"] = float("nan")
     with pytest.raises(ValueError):
@@ -278,7 +279,26 @@ def test_nan_is_not_canonical(bp, ks, signed):
     ent = next(e for e in bp["entities"] for f in e.get("fields") or [] if f.get("type") == "integer")
     next(f for f in ent["fields"] if f.get("type") == "integer")["max"] = float("inf")
     res = generate_tool_api(bp)
-    assert not res.ok and not res.tools
+    assert not res.ok and not res.tools and {e.code for e in res.errors} == {"TAPI-INPUT-001"}
+
+
+def test_checker_refuses_nan_directly(bp):
+    """#650 line-by-line (delta) Low 5: the checker's own TAPI-SHAPE-001 branch for values that are not JSON."""
+    d = generate_tool_api(bp).definition_set()
+    d["tools"][0]["input_schema"]["x-nan"] = float("inf")
+    assert "TAPI-SHAPE-001" in codes(check_tool_api(d))
+
+
+@pytest.mark.parametrize("registry", [
+    {"source": float("nan")},
+    {"source": "l0-test", "entity_classes": {"customer": float("nan")}},
+])
+def test_registry_with_a_value_json_cannot_hold_refuses(bp, registry):
+    """#650 line-by-line (delta) Low 3: the registry digest needs canonical JSON; the generator and the checker
+    refuse with TAPI-REGISTRY-001 instead of raising ValueError."""
+    res = generate_tool_api(bp, registry)
+    assert not res.ok and "TAPI-REGISTRY-001" in {e.code for e in res.errors}
+    assert "TAPI-REGISTRY-001" in codes(check_tool_api(generate_tool_api(bp).definition_set(), registry))
 
 
 def test_empty_key_id_never_trusted(ks, signed):

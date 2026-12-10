@@ -162,7 +162,9 @@ def _check_hidden_filters(t, add, p) -> None:
 def check_tool_api(defs, registry=None, manifests=None, compiled=None) -> list[Issue]:
     """`registry` and `manifests` are the L0 registry and resolved component manifests the set was generated with
     (required when the set records them). `compiled` is the compiled artifact the set was generated with (required
-    when any tool names a resolved component, Q-105)."""
+    when any tool names a resolved component, Q-105). It returns issues for the rules it checks, but on a
+    malformed set (for example `transitions` that is not a list, very deep nesting, mixed key types) it may raise.
+    Only signing.load_signed_set and signing.sign_set promise never to raise; read stored sets only through them."""
     issues: list[Issue] = []
     add = lambda code, ptr, fact: issues.append(Issue(code, ptr, fact))
     declared_hash, set_registry, set_manifests, revision = None, None, None, None

@@ -23,7 +23,7 @@ def implemented(bp):
 def artifact(bp, versions=None):
     ids = implemented(bp)
     versions = versions or {}
-    return {"blueprint": {"id": bp["meta"]["id"], "base": None,
+    return {"artifactSchema": "0.1.0", "blueprint": {"id": bp["meta"]["id"], "base": None,
                           "target": {"hash": "sha256:" + "0" * 64, "revision": bp["meta"]["revision"]},
                           "diffHash": None},
             "components": [{"id": i, "version": versions.get(i, "0.1.0")} for i in ids]}

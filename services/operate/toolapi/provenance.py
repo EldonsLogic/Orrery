@@ -28,6 +28,10 @@ _SHA256 = re.compile(r"sha256:[a-f0-9]{64}")
 _BLUEPRINT_ID = re.compile(r"[a-z0-9][a-z0-9-]{2,63}")  # compiled-artifact.schema.json blueprint.id
 ANY_ID = object()  # the checker has no Blueprint, so it cannot match the id
 _COMP_KEYS = {"id", "version", "packageHash"}
+# Schema 0.3.0 (ADR-0106) binds every component to its registry manifest: both keys required there, absent before.
+_BOUND_KEYS = {"certificationLevel", "manifestDigest"}
+_LEVELS = ("draft", "tested", "reviewed", "certified", "regulated")  # component.manifest.schema.json levels
+_SCHEMAS = {"0.1.0": False, "0.2.0": False, "0.3.0": True}  # artifactSchema -> bound
 
 
 def resolved_components(compiled, blueprint_id, revision) -> tuple[dict | None, list[Issue]]:
@@ -38,6 +42,9 @@ def resolved_components(compiled, blueprint_id, revision) -> tuple[dict | None, 
         return None, []
     bad = [Issue("TAPI-COMPILED-001", "/compiled", "compiled artifact must be an object with a blueprint target "
                  "and a components list of unique {id, version} pairs with resolved semver versions")]
+    bound = _SCHEMAS.get(compiled.get("artifactSchema")) if isinstance(compiled, dict) else None
+    if bound is None:  # unknown or missing schema version: never guessed
+        return None, bad
     bpr = compiled.get("blueprint") if isinstance(compiled, dict) else None
     target = bpr.get("target") if isinstance(bpr, dict) else None
     comps = compiled.get("components") if isinstance(compiled, dict) else None
@@ -47,9 +54,14 @@ def resolved_components(compiled, blueprint_id, revision) -> tuple[dict | None, 
         return None, bad
     out: dict[str, str] = {}
     for c in comps:
-        if not isinstance(c, dict) or not set(c) <= _COMP_KEYS or not _full(_COMP_ID, c.get("id")) \
+        if not isinstance(c, dict) or not set(c) <= _COMP_KEYS | _BOUND_KEYS or not _full(_COMP_ID, c.get("id")) \
                 or not _full(_SEMVER, c.get("version")) or c["id"] in out \
                 or ("packageHash" in c and not _full(_SHA256, c["packageHash"])):
+            return None, bad
+        if bound and (not _BOUND_KEYS <= set(c) or not isinstance(c["certificationLevel"], str)
+                      or c["certificationLevel"] not in _LEVELS or not _full(_SHA256, c["manifestDigest"])):
+            return None, bad
+        if not bound and set(c) & _BOUND_KEYS:
             return None, bad
         out[c["id"]] = c["version"]
     if (blueprint_id is not ANY_ID and bpr["id"] != blueprint_id) or type(revision) is not int \

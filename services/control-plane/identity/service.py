@@ -18,6 +18,9 @@ from .policy import RoleInfo, is_owner, mfa_required, resolve_roles, role_requir
 from .repository import AUDITED, Repository
 from .tokens import MAX_TTL, AccessClaims, RealmConfig, check_live, decode, encode
 
+# a closed tenant has no way back; suspending it would make it liftable (#673 review F1)
+CLOSED_TENANT = frozenset({TenantStatus.DELETED, TenantStatus.EXPORTED})
+
 DEFAULT_REFRESH_TTL = 12 * 3600
 MAX_SESSION_AGE = 7 * 24 * 3600  # a refresh family never outlives this after sign-in
 REVOKE_REASONS = frozenset({"compromise", "logout", "admin"})
@@ -268,10 +271,15 @@ class IdentityService:
         return hw + 1
 
     def suspend_tenant(self, tenant_id) -> None:
-        """ADR-0007 consequences: suspension blocks issuance and bumps every session."""
+        """ADR-0007 consequences: suspension blocks issuance and bumps every session.
+        A missing, deleted or exported tenant is refused (IDN-011) and left as it is:
+        suspended is a state a tenant can come back from, closed ones are not.
+        IDN-075 (the row stayed busy) means the tenant is NOT suspended and no
+        session was ended: retry the suspension at once."""
         with self.decision("tenant.suspend", Realm.CUSTOMER, None, tenant_id):
             # field-only write on the current row (SEC-026, ADR-0047 N2)
-            if not self.repo.set_tenant_fields(tenant_id, status=TenantStatus.SUSPENDED):
+            if not self.repo.set_tenant_fields(tenant_id, refuse_from=CLOSED_TENANT,
+                                               status=TenantStatus.SUSPENDED):
                 raise IdentityError("IDN-011")
             self._bump_all(self.repo.memberships_for_tenant(tenant_id))
 

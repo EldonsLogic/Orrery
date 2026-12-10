@@ -7,7 +7,7 @@ from dataclasses import replace
 
 import pytest
 from identity import Channel, IdentityError, InMemoryRepository
-from identity.models import Membership, TenantStatus
+from identity.models import Membership, TenantState, TenantStatus
 
 
 def code(fn):
@@ -106,6 +106,14 @@ def invite(w):
     return w.invites.create(w.claims("p-owner"), "t-a", Channel("email", "new@example.test"))
 
 
+def assert_spent(w, secret):
+    """A refused insert leaves the invite used (fail closed): a second try is IDN-031."""
+    from identity.invites import secret_hash
+    assert w.repo.get_invite(secret_hash(secret)).used_at is not None
+    w.repo.mark_invite_used = InMemoryRepository.mark_invite_used.__get__(w.repo)
+    assert code(lambda: w.invites.accept(secret, "p-new")) == "IDN-031"
+
+
 def hook_after_burn(w, fn):
     real = w.repo.mark_invite_used
 
@@ -122,6 +130,7 @@ def test_accept_never_overwrites_a_membership_created_meanwhile(w):
     hook_after_burn(w, lambda: InMemoryRepository.put_membership(w.repo, rival))
     assert code(lambda: w.invites.accept(secret, "p-new")) == "IDN-034"
     assert w.repo.get_membership("p-new", "t-a") == rival
+    assert_spent(w, secret)
 
 
 def test_accept_never_reuses_a_session_version_used_meanwhile(w):
@@ -136,6 +145,7 @@ def test_accept_never_reuses_a_session_version_used_meanwhile(w):
     hook_after_burn(w, created_and_removed)
     assert code(lambda: w.invites.accept(secret, "p-new")) == "IDN-034"
     assert w.repo.get_membership("p-new", "t-a") is None
+    assert_spent(w, secret)
 
 
 def test_accept_still_creates_the_membership(w):
@@ -152,3 +162,37 @@ def test_insert_membership_refuses_an_existing_row_or_a_used_version(w):
     assert repo.insert_membership(Membership("p-x", "t-a", session_version=3)) is False
     assert repo.insert_membership(Membership("p-x", "t-a", session_version=4)) is True
     assert repo.get_membership("p-x", "t-a").session_version == 4
+
+
+# -- review of #673: closed tenants, value types ---------------------------------
+@pytest.mark.parametrize("closed", [TenantStatus.DELETED, TenantStatus.EXPORTED])
+def test_suspending_a_closed_tenant_is_refused_and_leaves_it_closed(w, closed):
+    InMemoryRepository.put_tenant(w.repo, replace(w.repo.get_tenant("t-a"), status=closed))
+    assert code(lambda: w.idn.suspend_tenant("t-a")) == "IDN-011"
+    assert w.repo.get_tenant("t-a").status is closed
+
+
+@pytest.mark.parametrize("closed", [TenantStatus.DELETED, TenantStatus.EXPORTED])
+def test_a_tenant_closed_during_the_suspension_write_stays_closed(w, closed):
+    """Decided on the row read inside the retry loop: a close landing between the
+    first read and the write is seen on the retry and refused."""
+    repo = racing(w)
+    repo.tenant_hook = lambda row: InMemoryRepository.put_tenant(
+        repo, replace(row, status=closed))
+    assert code(lambda: w.idn.suspend_tenant("t-a")) == "IDN-011"
+    assert repo.get_tenant("t-a").status is closed
+
+
+@pytest.mark.parametrize("fields", [{"status": "suspended"}, {"status": "active"},
+                                    {"mfa_for_all": 1}, {"mfa_for_all": "yes"},
+                                    {"mfa_for_all": None}])
+def test_tenant_field_write_refuses_a_wrong_value_type(w, fields):
+    assert code(lambda: w.repo.set_tenant_fields("t-a", **fields)) == "IDN-051"
+    assert w.repo.get_tenant("t-a") == TenantState("t-a")
+
+
+@pytest.mark.parametrize("version", [True, 1.5, "2", 0, -1, None])
+def test_insert_membership_refuses_a_malformed_version(w, version):
+    m = Membership("p-x", "t-a", session_version=version)
+    assert w.repo.insert_membership(m) is False
+    assert w.repo.get_membership("p-x", "t-a") is None

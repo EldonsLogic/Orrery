@@ -30,3 +30,11 @@ Unknown.
 
 ## Next step
 SEC-026: wire F2 action-bound step-up into the approval paths, ADR-0118 enforcement once accepted, the staff-role ADR (Q-225 (b)), KMS secret box and real store (Q-222).
+
+## Review fixes (#673 line-by-line, comment 7576390975)
+- F1 (Medium): `suspend_tenant` refuses a deleted or exported tenant with IDN-011 and leaves it closed; decided on the row read inside the `set_tenant_fields` retry loop (`refuse_from`). Tests: both states, and a close landing during the write.
+- F2 and F6 (Low, note): `set_tenant_fields` type-checks values (`TenantStatus`, `bool`, else IDN-051); `insert_membership` refuses a non-int version.
+- F3 (a): both acceptance race tests assert the invite is spent and a second try answers IDN-031. F3 (b) tenant on the deny record and (c) owner-facing text stay with the SEC-026 audit and message work.
+- F4, F8: docstrings (`suspend_tenant` IDN-075 means not suspended, retry; real-store insert must lock the mark row or check it in one statement). F7: ADR-0047 wording.
+- Tests first: 13 new cases failed on dc13a9e4 for the intended reasons; control-plane suite 1181 passed, 3 skipped after the fix.
+- Left for the real store and ADR-0118 work: F5 (tenant open checked in the insert transaction), F7 port cleanup.

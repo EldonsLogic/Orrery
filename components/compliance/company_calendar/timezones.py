@@ -25,14 +25,18 @@ def company_zone(name: str) -> ZoneInfo:
 def to_local(instant: datetime, zone_name: str) -> datetime:
     """A stored UTC instant as the company's local time, for display.
 
-    The instant must be timezone-aware with a zero offset. A naive value is refused (`naive_datetime`) rather
-    than guessed to be UTC or server time; any other offset is refused too (`not_utc`).
+    The instant must be timezone-aware in a zone that is UTC all year: `timezone.utc`, `ZoneInfo("UTC")` or
+    another fixed zero offset. A naive value is refused (`naive_datetime`) rather than guessed to be UTC or
+    server time. Any other zone is refused (`not_utc`), including one whose offset is zero only on some dates
+    (Europe/London in winter), so the answer does not depend on the season of the value.
     """
     if not isinstance(instant, datetime):
         raise CalendarSettingsError("invalid_datetime")
     if instant.utcoffset() is None:
         raise CalendarSettingsError("naive_datetime")
-    if instant.utcoffset() != timedelta(0):
+    # `utcoffset(None)` (no particular date): `datetime.timezone` and `zoneinfo` answer only for a zone whose
+    # offset never changes, and None otherwise. The second check keeps a third-party tzinfo honest.
+    if instant.tzinfo.utcoffset(None) != timedelta(0) or instant.utcoffset() != timedelta(0):
         raise CalendarSettingsError("not_utc")
     zone = company_zone(zone_name)
     try:

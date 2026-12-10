@@ -28,6 +28,8 @@ NO_DST = {"Asia/Riyadh": 3, "Asia/Dubai": 4, "Asia/Qatar": 3}  # zone: hours ahe
 
 # (last Friday of April, last Thursday of October)
 CAIRO_TRANSITIONS = (
+    # The first year of the law; its autumn date is the date of the Cabinet page (TestCabinetPageVector).
+    (date(2023, 4, 28), date(2023, 10, 26)),
     (date(2024, 4, 26), date(2024, 10, 31)),
     (date(2025, 4, 25), date(2025, 10, 30)),
     (date(2026, 4, 24), date(2026, 10, 29)),
@@ -64,7 +66,7 @@ class TestCompanyZone(Refusals):
         bad = (
             "Mars/Olympus", "", " ", "Africa", "africa/cairo", "Africa/Cairo ", "+03:00", "../etc/passwd",
             "/usr/share/zoneinfo/Africa/Cairo", "Africa/Cairo\x00", "a" * 300, None, 3, b"Africa/Cairo",
-            ["Africa/Cairo"],
+            ["Africa/Cairo"], "posix/Africa/Cairo", "right/Africa/Cairo",
         )
         for name in bad:
             with self.subTest(name=name):
@@ -111,6 +113,21 @@ class TestInstants(Refusals):
     def test_zero_offset_zone_object_is_accepted_as_utc(self) -> None:
         instant = datetime(2026, 1, 1, 12, tzinfo=ZoneInfo("UTC"))
         self.assertEqual(to_local(instant, CAIRO).hour, 14)
+
+    def test_zones_that_are_utc_all_year_are_accepted(self) -> None:
+        for tz in (timezone.utc, timezone(timedelta(0), "Z"), ZoneInfo("UTC"), ZoneInfo("Etc/UTC")):
+            with self.subTest(tz=tz):
+                self.assertEqual(to_local(datetime(2026, 1, 1, 12, tzinfo=tz), CAIRO).hour, 14)
+
+    def test_zone_at_zero_offset_only_on_that_date_refused(self) -> None:
+        # Europe/London is at zero offset in winter only, so the season of a caller's value must not decide;
+        # Africa/Abidjan is at zero offset today but is a place's zone, not UTC.
+        for value in (datetime(2026, 1, 15, 12, tzinfo=ZoneInfo("Europe/London")),
+                      datetime(2026, 7, 15, 12, tzinfo=ZoneInfo("Europe/London")),
+                      datetime(2026, 1, 15, 12, tzinfo=ZoneInfo("Africa/Abidjan"))):
+            with self.subTest(value=value):
+                self.assert_refused("not_utc", to_local, value, CAIRO)
+                self.assert_refused("not_utc", business_date, value, CAIRO)
 
     def test_dates_strings_and_none_refused(self) -> None:
         for value in (date(2026, 1, 1), "2026-01-01T00:00:00Z", 0, None):
@@ -202,6 +219,30 @@ class TestCairoFallBack(Refusals):
 
     def test_year_before_the_law_has_no_summer_time(self) -> None:
         self.assertEqual(hours_ahead(utc(2022, 7, 15, 12), CAIRO), 2)
+
+
+class TestCabinetPageVector(Refusals):
+    """The Egyptian Cabinet page dated Thursday 2023-10-26 says winter time starts from midnight that night, with
+    the clock put back 60 minutes (https://www.cabinet.gov.eg/News/Details/72013, accessed 2026-12-10).
+
+    The page gives the day and the size of the change. The UTC instants and clock times below are derived from
+    it and the IANA database (which puts that midnight at 24:00 local); they are not values the page states.
+    """
+
+    def test_clock_goes_back_sixty_minutes_at_the_end_of_that_thursday(self) -> None:
+        before, after = to_local(utc(2023, 10, 26, 20, 59, 59), CAIRO), to_local(utc(2023, 10, 26, 21), CAIRO)
+        self.assertEqual(before.replace(tzinfo=None), datetime(2023, 10, 26, 23, 59, 59))
+        self.assertEqual(after.replace(tzinfo=None), datetime(2023, 10, 26, 23, 0))
+        self.assertEqual(before.utcoffset() - after.utcoffset(), timedelta(minutes=60))
+
+    def test_the_last_hour_of_that_thursday_happens_twice(self) -> None:
+        self.assert_refused("ambiguous_local_time", to_utc, datetime(2023, 10, 26, 23, 30), CAIRO)
+        self.assertEqual(to_utc(datetime(2023, 10, 26, 23, 30), CAIRO, repeated="earlier"),
+                         utc(2023, 10, 26, 20, 30))
+        self.assertEqual(to_utc(datetime(2023, 10, 26, 23, 30), CAIRO, repeated="later"),
+                         utc(2023, 10, 26, 21, 30))
+        self.assertEqual(business_date(utc(2023, 10, 26, 21, 59, 59), CAIRO), date(2023, 10, 26))
+        self.assertEqual(business_date(utc(2023, 10, 26, 22), CAIRO), date(2023, 10, 27))
 
 
 class TestZonesWithoutDaylightSaving(Refusals):

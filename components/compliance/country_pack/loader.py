@@ -29,7 +29,8 @@ ENVIRONMENTS = ("sandbox", "test", "production")
 PRODUCTION_STATUSES = frozenset({"certified", "regulated"})
 # Q-560: secondary evidence requires the same market-accountant sign-off as official evidence.
 PRODUCTION_EVIDENCE = frozenset({"verified_official", "secondary"})
-# Files some tz databases ship that do not name a place. `localtime` is whatever the server happens to be set to.
+# Names some tz databases list that are not a zone a company can be in: `localtime` is whatever the server
+# happens to be set to, `posixrules` a default rule file and `Factory` a placeholder.
 _NOT_A_COMPANY_ZONE = frozenset({"localtime", "posixrules", "Factory"})
 
 
@@ -63,10 +64,15 @@ def _known_zones() -> frozenset[str]:
 
 
 def is_company_zone(name: Any) -> bool:
-    """Whether `name` is exactly an IANA zone that names a place (CMP-026).
+    """Whether `name` is exactly a zone name the host's tz database lists, less `_NOT_A_COMPANY_ZONE` (CMP-026).
+
+    Not every accepted name is a place: `UTC`, `GMT`, legacy names such as `EST` and `EST5EDT`, and the `Etc/`
+    fixed offsets pass too (with the POSIX sign: `Etc/GMT+3` is three hours behind UTC). Which names exist
+    depends on the host's tz data (licence register, tzdata row).
 
     The one rule for pack defaults, company overrides and `company_calendar.company_zone`. It lives here
-    because `company_calendar` imports this package, so the reverse import would be a cycle.
+    because `company_calendar` imports this package, so the reverse import would be a cycle. The Saudi
+    e-invoice code keeps an equal copy (`zatca_sa.phase1`), checked by a country pack test.
     """
     return isinstance(name, str) and name in _known_zones()
 

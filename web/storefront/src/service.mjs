@@ -1,0 +1,181 @@
+// Storefront service (WEB-046, ADR-0076 items 21 and 24): catalogue, cart, stock hold and
+// hosted-checkout handoff. It owns carts and orders only (record-ownership S6). It never computes
+// an order total, tax or invoice figure, never marks anything paid and never talks to the engine:
+// everything outside goes through three injected ports.
+//   stock.call(request)      business-operations envelope: reserve_stock, get_outcome
+//   figures.forOrder(query)  the amount due, computed by the books side: { minor, currency }
+//   payments.createCheckout(tenantId, checkoutRequest) -> { checkout_id, hosted_url, expires_at }
+// The tenant always comes from the store's own configuration, never from the caller.
+import { randomBytes, randomUUID } from 'node:crypto';
+import { URL } from 'node:url';
+
+const HOLD_MS = 30 * 60 * 1000;
+const MARGIN_S = 60; // the payment session must end before the stock hold does
+const MAX_LINES = 50;
+const MAX_QUANTITY = 999;
+// Error codes that prove nothing was reserved. Anything else leaves the order pending.
+const NOTHING_RESERVED = new Set(['invalid_request', 'unsupported_contract_version', 'tenant_not_served', 'permission_denied', 'insufficient_stock']);
+
+const refuse = (code) => ({ ok: false, code });
+const ulid = () => '0' + [...randomBytes(25)].map((b) => '0123456789ABCDEFGHJKMNPQRSTVWXYZ'[b % 32]).join('');
+
+export function createStorefront({ stores, stock, figures, payments, now = Date.now }) {
+  const carts = new Map(); // key: tenantId + cartId, so a cart id means nothing in another store
+
+  const storeFor = (slug) => (typeof slug === 'string' && Object.hasOwn(stores, slug) ? stores[slug] : null);
+
+  function find(slug, cartId) {
+    const store = storeFor(slug);
+    if (!store) return { error: refuse('store_not_found') };
+    const cart = carts.get(`${store.tenantId}/${cartId}`);
+    return cart ? { store, cart } : { error: refuse('cart_not_found') };
+  }
+
+  function catalogue(slug, locale) {
+    const store = storeFor(slug);
+    if (!store) return refuse('store_not_found');
+    const lang = locale === 'en' ? 'en' : 'ar';
+    const items = Object.entries(store.items).map(([itemRef, item]) => ({
+      itemRef, name: item.name[lang], unit: item.unit,
+      unitPrice: { minor: item.unitPriceMinor, currency: store.currency }, // published copy, display only
+    }));
+    return { ok: true, items };
+  }
+
+  function createCart(slug) {
+    const store = storeFor(slug);
+    if (!store) return refuse('store_not_found');
+    const cartId = randomUUID(); // unguessable: whoever holds it is the shopper
+    carts.set(`${store.tenantId}/${cartId}`, { lines: new Map(), order: null });
+    return { ok: true, cartId };
+  }
+
+  // A cart never reaches the books side: no hold until a real order is placed (record-ownership E4a).
+  function setLine(slug, cartId, itemRef, quantity) {
+    const { store, cart, error } = find(slug, cartId);
+    if (error) return error;
+    if (cart.order) return refuse('cart_locked');
+    if (typeof itemRef !== 'string' || !Object.hasOwn(store.items, itemRef)) return refuse('item_not_found');
+    if (!Number.isInteger(quantity) || quantity < 0 || quantity > MAX_QUANTITY) return refuse('invalid_quantity');
+    if (quantity === 0) cart.lines.delete(itemRef);
+    else if (!cart.lines.has(itemRef) && cart.lines.size >= MAX_LINES) return refuse('cart_full');
+    else cart.lines.set(itemRef, quantity);
+    return { ok: true, lines: [...cart.lines].map(([ref, qty]) => ({ itemRef: ref, quantity: qty })) };
+  }
+
+  const envelope = (store, operation, input) => ({
+    context: {
+      contractVersion: '0.4.0', requestId: ulid(), correlationId: randomUUID(), tenantId: store.tenantId,
+      caller: { service: 'storefront', onBehalfOf: { kind: 'system', id: 'storefront' } }, deadlineMs: 10000,
+    },
+    operation,
+    input,
+  });
+
+  async function ask(store, operation, input) {
+    try {
+      return await stock.call(envelope(store, operation, input));
+    } catch {
+      return null; // transport failure: the outcome is unknown, not a refusal
+    }
+  }
+
+  // Business-operations section 7: look the key up before sending it again; never use a new key.
+  async function reserve(store, cart, order) {
+    const { input } = order;
+    const lookup = () => ask(store, 'get_outcome', { idempotencyKey: input.idempotencyKey, operation: 'reserve_stock' });
+    let response;
+    let reserveReply = null; // only a reply to reserve_stock itself can refuse the order, never a failed lookup
+    const send = async () => (reserveReply = await ask(store, 'reserve_stock', input));
+    if (order.sent) {
+      response = await lookup();
+      const status = response?.ok ? response.result.status : null;
+      if (status === 'not_found' || status === 'not_applied') response = await send();
+    } else {
+      order.sent = true;
+      response = await send();
+      if (!response) response = await lookup();
+      // A lookup that finds nothing right after a lost call is left pending for the next attempt.
+    }
+    const result = response?.ok ? response.result : null;
+    if (result?.status === 'completed' && result.reservationId) {
+      order.reservationId = result.reservationId;
+      return { ok: true, orderId: order.id, holdExpiresAt: input.expiresAt };
+    }
+    if (reserveReply?.ok === false && NOTHING_RESERVED.has(reserveReply.error?.code)) {
+      cart.order = null;
+      return refuse(reserveReply.error.code === 'insufficient_stock' ? 'out_of_stock' : 'order_failed');
+    }
+    return refuse('order_pending');
+  }
+
+  // An expired hold was released by the books side, so the shopper may start a fresh order.
+  function expired(cart) {
+    if (!cart.order || now() < Date.parse(cart.order.input.expiresAt)) return false;
+    cart.order = null;
+    return true;
+  }
+
+  async function placeOrder(slug, cartId) {
+    const { store, cart, error } = find(slug, cartId);
+    if (error) return error;
+    if (expired(cart)) return refuse('hold_expired');
+    if (!cart.order) {
+      if (cart.lines.size === 0) return refuse('cart_empty');
+      const id = randomUUID();
+      const lines = [...cart.lines].map(([itemRef, quantity], i) => ({
+        lineRef: `L${i + 1}`, itemRef, locationRef: store.locationRef,
+        quantity: String(quantity), unit: store.items[itemRef].unit,
+      }));
+      // Saved before the first await, so a double click shares one key and one hold.
+      cart.order = { id, input: { idempotencyKey: randomUUID(), holdRef: id, expiresAt: new Date(now() + HOLD_MS).toISOString(), lines } };
+    }
+    const order = cart.order;
+    if (order.reservationId) return { ok: true, orderId: order.id, holdExpiresAt: order.input.expiresAt };
+    order.reserving ??= reserve(store, cart, order).finally(() => { order.reserving = null; });
+    return order.reserving;
+  }
+
+  function trustedCheckoutUrl(value, hosts) {
+    try {
+      const url = new URL(value);
+      const safe = url.protocol === 'https:' && !url.port && !url.username && !url.password && hosts.includes(url.hostname);
+      return safe ? url.href : null;
+    } catch {
+      return null;
+    }
+  }
+
+  // Draft and hand off only. Payment status is the payments service's fact (connector-payments section 3).
+  async function startPayment(slug, cartId) {
+    const { store, cart, error } = find(slug, cartId);
+    if (error) return error;
+    if (expired(cart)) return refuse('hold_expired');
+    const order = cart.order;
+    if (!order?.reservationId) return refuse('order_not_placed');
+    const holdEnds = Date.parse(order.input.expiresAt);
+    try {
+      if (!order.checkout) {
+        const amount = await figures.forOrder({ tenantId: store.tenantId, orderId: order.id, lines: order.input.lines });
+        const seconds = Math.floor((holdEnds - now()) / 1000) - MARGIN_S;
+        if (!Number.isSafeInteger(amount?.minor) || amount.minor < 1 || amount.currency !== store.currency || seconds < 300) {
+          return refuse('payment_unavailable');
+        }
+        // Kept and resent unchanged: the same key with other arguments is an idempotency conflict.
+        order.checkout ??= {
+          kind: 'checkout_request', idempotency_key: randomUUID(), connection_id: store.paymentConnectionId,
+          links: [{ entity: 'sales_order', id: order.id }], amount: { minor: amount.minor, currency: amount.currency },
+          mode: 'hosted_redirect', return_path: `/pay/return/${order.id}`, expires_in_s: seconds,
+        };
+      }
+      const session = await payments.createCheckout(store.tenantId, order.checkout);
+      const redirectUrl = trustedCheckoutUrl(session?.hosted_url, store.paymentHosts);
+      if (!redirectUrl || !(Date.parse(session.expires_at) <= holdEnds)) return refuse('payment_unavailable');
+      return { ok: true, orderId: order.id, redirectUrl };
+    } catch {
+      return refuse('payment_unavailable');
+    }
+  }
+
+  return { catalogue, createCart, setLine, placeOrder, startPayment };
+}

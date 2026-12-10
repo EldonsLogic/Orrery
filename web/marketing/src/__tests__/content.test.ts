@@ -122,7 +122,7 @@ describe('rich text', () => {
     expect(richParts('a <bdi>Seshna</bdi> <b>x</b>')).toEqual([
       { text: 'a ', bdi: false }, { text: 'Seshna', bdi: true }, { text: ' <b>x</b>', bdi: false },
     ]);
-    expect(stripRich('<bdi>Sesh</bdi> drafts')).toBe('Sesh drafts');
+    expect(stripRich('<bdi>Seshna</bdi> drafts')).toBe('Seshna drafts');
   });
 });
 

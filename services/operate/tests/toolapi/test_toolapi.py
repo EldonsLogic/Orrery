@@ -59,7 +59,7 @@ def test_risk_mapping_and_agent_flags(bp):
     inv = tool(res, "sales_invoice.transition")
     by = {t["id"]: t for t in inv["transitions"]}
     assert by["submit_invoice"]["risk_class"] == "R3" and by["cancel_invoice"]["risk_class"] == "R4"
-    assert by["cancel_invoice_draft"]["risk_class"] == "R1"
+    assert by["cancel_invoice_draft"]["risk_class"] == "R3"  # OPR-028: R1 only with registry evidence
     assert by["cancel_invoice"]["agent_creatable"] is False and inv["risk_class"] == "R4" and inv["agent_creatable"] is False
     assert inv["effects"]["ledger"] and inv["effects"]["tax"] and inv["approval"]["agent_required"]
     so = {t["id"]: t for t in tool(res, "sales_order.transition")["transitions"]}

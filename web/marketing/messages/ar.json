@@ -41,13 +41,13 @@
       "resources": "كل الأدلة"
     },
     "steps": {
-      "draft": "⁨Sesh⁩ يُعدّ المسودة",
+      "draft": "⁨{assistant}⁩ يُعدّ المسودة",
       "compute": "البرمجيات تحسب",
       "approve": "شخص يعتمد"
     },
     "cards": {
       "product": {
-        "title": "شاهد ⁨Sesh⁩ يبني شركة",
+        "title": "شاهد ⁨{assistant}⁩ يبني شركة",
         "body": "من محادثة واحدة إلى دفاتر تعمل، خطوة بخطوة.",
         "cta": "اطّلع على طريقة العمل"
       },
@@ -93,8 +93,8 @@
       "description": "صف عملك، وراجع المخطط، ونفّذ محاكاة شهر، ثم ابدأ التشغيل الفعلي."
     },
     "sesh": {
-      "title": "⁨Sesh⁩، المساعد الذكي",
-      "description": "⁨Sesh⁩ يُعدّ المسودة، والكود يحسب، وشخص يعتمد."
+      "title": "⁨{assistant}⁩، المساعد الذكي",
+      "description": "⁨{assistant}⁩ يُعدّ المسودة، والكود يحسب، وشخص يعتمد."
     },
     "pricing": {
       "title": "الأسعار",
@@ -458,17 +458,17 @@
     }
   },
   "pageKit": {
-    "seshInAction": "⁨Sesh⁩ أثناء العمل",
-    "demoLabel": "مثال على محادثة مع ⁨Sesh⁩",
+    "seshInAction": "⁨{assistant}⁩ أثناء العمل",
+    "demoLabel": "مثال على محادثة مع ⁨{assistant}⁩",
     "you": "أنت",
-    "sesh": "Sesh",
+    "sesh": "{assistant}",
     "draft": "مسودة",
     "awaiting": "بانتظار اعتماد شخص",
     "approved": "اعتمده شخص",
     "sampleBadge": "بيانات توضيحية",
     "secondaryProduct": "اطّلع على طريقة العمل",
     "whoDoesWhat": "الذكاء الاصطناعي يجهّز، وأنت تقرر",
-    "drafts": "⁨Sesh⁩ يُعدّ المسودة",
+    "drafts": "⁨{assistant}⁩ يُعدّ المسودة",
     "computes": "الكود يحسب",
     "approves": "شخص يعتمد",
     "countriesTitle": "مبني على أنظمة بلدك",
@@ -485,7 +485,7 @@
     "modulesTitle": "الوحدات الـ19",
     "modulesLede": "كل الوحدات تعمل على دفاتر واحدة.",
     "viewModule": "افتح الصفحة",
-    "hubLede": "اختر وحدة لترى ما يُعدّه ⁨Sesh⁩، وما تحسبه البرمجيات، وما يعتمده شخص.",
+    "hubLede": "اختر وحدة لترى ما يُعدّه ⁨{assistant}⁩، وما تحسبه البرمجيات، وما يعتمده شخص.",
     "featuresTitle": "كل ما يتولاه، في مكان واحد",
     "connectsTitle": "مرتبط ببقية أعمالك",
     "restTitle": "بقية المنصة",

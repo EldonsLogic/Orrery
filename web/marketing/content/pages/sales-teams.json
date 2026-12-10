@@ -8,7 +8,7 @@
     "h1": "I wait for finance to tell me if a customer can still buy, and then I redo the quote.",
     "answer": "Seshna shows a customer's balance, credit limit and stock while you quote, so a salesperson can issue the quote and the invoice without waiting for finance.",
     "blueprint": {
-      "intro": "A sales team's Blueprint joins the pipeline to quotes, invoices and stock. Sesh proposes it after the interview, and you change it by chat.",
+      "intro": "A sales team's Blueprint joins the pipeline to quotes, invoices and stock. {assistant} proposes it after the interview, and you change it by chat.",
       "modules": [
         {
           "slug": "crm",
@@ -32,7 +32,7 @@
         },
         {
           "slug": "email-campaigns",
-          "why": "Campaigns your team writes and sends with consent controls. Sesh never drafts or sends them."
+          "why": "Campaigns your team writes and sends with consent controls. {assistant} never drafts or sends them."
         },
         {
           "slug": "reports",
@@ -47,7 +47,7 @@
     "monthInLife": [
       {
         "title": "A lead arrives",
-        "body": "A message or form creates a lead. Sesh suggests the likely customer record and next step. The salesperson confirms, and the lead enters the pipeline at the first stage."
+        "body": "A message or form creates a lead. {assistant} suggests the likely customer record and next step. The salesperson confirms, and the lead enters the pipeline at the first stage."
       },
       {
         "title": "Quote",
@@ -59,7 +59,7 @@
       },
       {
         "title": "Follow-up",
-        "body": "Sesh lists quotes with no reply and drafts a message for each. The salesperson edits and sends it. A customer who writes STOP is not messaged again on marketing channels."
+        "body": "{assistant} lists quotes with no reply and drafts a message for each. The salesperson edits and sends it. A customer who writes STOP is not messaged again on marketing channels."
       },
       {
         "title": "Month end",
@@ -119,11 +119,11 @@
       },
       {
         "q": "Can customers message us on WhatsApp?",
-        "a": "Yes. The conversation appears next to their account. Sesh drafts a reply, and a person sends it."
+        "a": "Yes. The conversation appears next to their account. {assistant} drafts a reply, and a person sends it."
       },
       {
         "q": "Can the AI send follow-ups to customers?",
-        "a": "It can draft them. A person edits and sends every customer message, and Sesh never drafts or sends marketing campaigns."
+        "a": "It can draft them. A person edits and sends every customer message, and {assistant} never drafts or sends marketing campaigns."
       },
       {
         "q": "What numbers does the sales manager see?",
@@ -150,7 +150,7 @@
     "h1": "أنتظر المالية لتخبرني هل يستطيع العميل الشراء، ثم أعيد عرض السعر من جديد.",
     "answer": "يعرض <bdi>Seshna</bdi> رصيد العميل وحده الائتماني والمخزون وأنت تُعدّ العرض، فيصدر مندوب المبيعات عرض السعر والفاتورة دون انتظار المالية.",
     "blueprint": {
-      "intro": "يربط مخطط فريق المبيعات مسار الصفقات بعروض الأسعار والفواتير والمخزون. يقترحه <bdi>Sesh</bdi> بعد المقابلة، وتعدّله أنت بالمحادثة.",
+      "intro": "يربط مخطط فريق المبيعات مسار الصفقات بعروض الأسعار والفواتير والمخزون. يقترحه <bdi>{assistant}</bdi> بعد المقابلة، وتعدّله أنت بالمحادثة.",
       "modules": [
         {
           "slug": "crm",
@@ -174,7 +174,7 @@
         },
         {
           "slug": "email-campaigns",
-          "why": "حملات يكتبها فريقك ويرسلها مع ضوابط موافقة العملاء. أما <bdi>Sesh</bdi> فلا يعدّها ولا يرسلها."
+          "why": "حملات يكتبها فريقك ويرسلها مع ضوابط موافقة العملاء. أما <bdi>{assistant}</bdi> فلا يعدّها ولا يرسلها."
         },
         {
           "slug": "reports",
@@ -189,7 +189,7 @@
     "monthInLife": [
       {
         "title": "وصول عميل محتمل",
-        "body": "رسالة أو نموذج ينشئ عميلا محتملا. يقترح <bdi>Sesh</bdi> سجل العميل المرجّح والخطوة التالية، ويؤكدها المندوب، فيدخل العميل المسار في مرحلته الأولى."
+        "body": "رسالة أو نموذج ينشئ عميلا محتملا. يقترح <bdi>{assistant}</bdi> سجل العميل المرجّح والخطوة التالية، ويؤكدها المندوب، فيدخل العميل المسار في مرحلته الأولى."
       },
       {
         "title": "عرض السعر",
@@ -201,7 +201,7 @@
       },
       {
         "title": "المتابعة",
-        "body": "يعرض <bdi>Sesh</bdi> العروض التي لم يصل ردّ عليها، ويُعدّ رسالة لكل واحد. يعدّلها المندوب ويرسلها. والعميل الذي يكتب STOP لا تصله رسائل تسويقية بعد ذلك."
+        "body": "يعرض <bdi>{assistant}</bdi> العروض التي لم يصل ردّ عليها، ويُعدّ رسالة لكل واحد. يعدّلها المندوب ويرسلها. والعميل الذي يكتب STOP لا تصله رسائل تسويقية بعد ذلك."
       },
       {
         "title": "نهاية الشهر",
@@ -261,11 +261,11 @@
       },
       {
         "q": "هل يستطيع العملاء مراسلتنا على واتساب؟",
-        "a": "نعم. تظهر المحادثة بجانب حساب العميل. يُعدّ <bdi>Sesh</bdi> مسودة الرد، ويرسلها شخص."
+        "a": "نعم. تظهر المحادثة بجانب حساب العميل. يُعدّ <bdi>{assistant}</bdi> مسودة الرد، ويرسلها شخص."
       },
       {
         "q": "هل يرسل الذكاء الاصطناعي رسائل المتابعة إلى العملاء؟",
-        "a": "يُعدّ المسودات فقط. يعدّل شخص كل رسالة إلى عميل ويرسلها، ولا يُعدّ <bdi>Sesh</bdi> الحملات التسويقية ولا يرسلها."
+        "a": "يُعدّ المسودات فقط. يعدّل شخص كل رسالة إلى عميل ويرسلها، ولا يُعدّ <bdi>{assistant}</bdi> الحملات التسويقية ولا يرسلها."
       },
       {
         "q": "ما الأرقام التي يراها مدير المبيعات؟",

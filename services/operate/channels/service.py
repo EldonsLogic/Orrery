@@ -1,7 +1,7 @@
 """Channel service (OPR-015): push first, WhatsApp opt-in behind a flag; notification only, never an authority.
 
-Per channel, in order: valid notification, channel flag, tenant clearance, user consent (given by the user, with
-its text version and language, not revoked, not in the future), verified binding (literal-true active, not expired, not verified in the future), render
+Per channel, in order: valid notification, channel flag, tenant clearance, user consent (given by the user, not
+revoked, not in the future, with its text version and language), verified binding (literal-true active, not expired, not verified in the future), render
 and lint, adapter present, idempotency claim on (tenant, event, user, channel), WhatsApp budget reservation, mandatory
 "attempt" audit, send. Times from stores and the clock must be finite numbers, else the channel refuses. Any missing fact, store fault, audit fault or adapter fault before the
 send refuses, is audited when the audit is up, and nothing is sent (fail closed). Once the provider accepted the
@@ -188,13 +188,13 @@ class ChannelService:
             raise ChannelFailure("no_consent")
         if not (isinstance(consent.consent_id, str) and _REF.fullmatch(consent.consent_id)):
             raise ChannelFailure("no_consent")  # no send without a consent id to link it to (PDPL accountability)
+        ctx["consent_id"] = consent.consent_id
+        if consent.revoked_at is not None:
+            raise ChannelFailure("consent_revoked")
         if not (isinstance(consent.text_version, str) and _REF.fullmatch(consent.text_version)):
             raise ChannelFailure("no_consent")  # cannot show which consent text the user agreed to
         if consent.language not in LOCALES:
             raise ChannelFailure("no_consent")  # nor in which language they read it (design section 9)
-        ctx["consent_id"] = consent.consent_id
-        if consent.revoked_at is not None:
-            raise ChannelFailure("consent_revoked")
         b = self._guard(lambda: self._bindings.get(n.tenant_id, n.user_id, channel))
         if b is None or b.active is not True or (b.tenant_id, b.user_id, b.channel) != (n.tenant_id, n.user_id, channel):
             raise ChannelFailure("no_binding")

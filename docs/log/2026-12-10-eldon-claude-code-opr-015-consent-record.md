@@ -16,7 +16,8 @@ Closed the OPR-015 owed item "consent records the consent text version and langu
 - docs/product/opr-015-messaging-channel.md: section 13 status line for this slice.
 
 ## Decisions
-- None new: section 9 of the design already requires the text version and language; refusing an incomplete consent follows the existing fail-closed rule for a missing consent id. Tier 3 (consent, per the design header): needs Eldon's line-by-line, the partner's review and a different-family security review.
+- No ADR: section 9 of the design already requires the text version and language, and refusing an incomplete consent follows the existing fail-closed rule for a missing consent id. Tier 3 (consent, per the design header): needs Eldon's line-by-line, the partner's review and a different-family security review.
+- Founder questions for line-by-line (Recommended = as built): (1) enforce at send time, refusing an incomplete consent; (2) reuse the reason `no_consent` rather than a new code; (3) `language` limited to `en`/`ar` (LOCALES); (4) `text_version` uses the same id format as `consent_id`; (5) consent language need not match the notification locale; (6) the check runs after the revoked check, so a revoked consent reports `consent_revoked` and every refusal carries `consent_id`.
 
 ## Tokens or cost
 Unknown.

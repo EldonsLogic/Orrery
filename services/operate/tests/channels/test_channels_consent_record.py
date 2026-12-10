@@ -70,3 +70,21 @@ def test_revoked_consent_still_refuses_as_revoked_when_record_is_complete():
     r.consent.revoke(*KEY, 2.0)
     d = _push(r)
     assert (d.status, d.reason) == ("refused", "consent_revoked")
+
+
+def test_incomplete_consent_refusal_is_audited_with_its_consent_id():
+    r = Rig()
+    r.opt_in("push")
+    _with(r, text_version=None)
+    _push(r)
+    row = [e for e in r.audit_log if e["outcome"] == "no_consent"][0]
+    assert row["consent_id"] == r.consent._rows[KEY].consent_id
+
+
+def test_revoked_and_incomplete_consent_reports_revoked():
+    r = Rig()
+    r.opt_in("push")
+    r.consent.revoke(*KEY, 2.0)
+    _with(r, language=None)
+    d = _push(r)
+    assert (d.status, d.reason) == ("refused", "consent_revoked")

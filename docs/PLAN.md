@@ -684,6 +684,7 @@ Rows added after the 503-row baseline whose whole scope is carried by a host pla
 - QA-035: folded into SEC-012
 - QA-036: folded into SEC-012
 - QA-037: folded into INF-012
+- QA-038: folded into #530, the PR that carries its work (G1, done; its host cannot be GOV-088, an earlier gate)
 - QA-039: folded into #548, the PR that carries its work
 - QA-040: folded into #551, the PR that carries its work
 - QA-041: folded into #550, the PR that carries its work

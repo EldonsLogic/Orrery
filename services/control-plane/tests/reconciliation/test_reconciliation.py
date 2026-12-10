@@ -96,6 +96,10 @@ def test_consumer_handles_each_event_once():
 
 
 # --- classification -------------------------------------------------------------------------------------------
+def classify(*args, claims=None):
+    return rc.classify(*args, claims=claims or {})
+
+
 def fact(fid, ref, amount=1000, ccy="EGP", ok=True, at=0, tenant=T, account=A):
     return rc.ProviderFact(tenant, account, "capture", fid, ref, amount, ccy, ok, at)
 
@@ -108,7 +112,7 @@ def test_classify_every_result():
     engine = {"rec_1": rc.EngineRecord("rec_1", 1000, "EGP", 0), "rec_2": rc.EngineRecord("rec_2", 1000, "EGP", 0),
               "rec_7": rc.EngineRecord("rec_7", 500, "EGP", 0),
               "rec_8": rc.EngineRecord("rec_8", 500, "EGP", now - 5)}
-    got = {f["key"]: f["result"] for f in rc.classify(T, A, facts, mappings, engine, now, grace)}
+    got = {f["key"]: f["result"] for f in classify(T, A, facts, mappings, engine, now, grace)}
     assert got == {"capture:c1": "matched", "capture:c2": "mismatch", "capture:c3": "missing_in_engine",
                    "capture:c4": "pending", "capture:c5": "matched", "capture:c6": "mismatch",
                    "engine:rec_7": "missing_at_provider", "engine:rec_8": "pending"}
@@ -116,7 +120,7 @@ def test_classify_every_result():
 
 def test_currency_difference_is_a_mismatch():
     engine = {"rec_1": rc.EngineRecord("rec_1", 1000, "SAR", 0)}
-    [f] = rc.classify(T, A, [fact("c1", "r1")], {"r1": "rec_1"}, engine, 10, 0)
+    [f] = classify(T, A, [fact("c1", "r1")], {"r1": "rec_1"}, engine, 10, 0)
     assert f["result"] == "mismatch"
 
 
@@ -124,12 +128,12 @@ def test_currency_difference_is_a_mismatch():
                                  dict(amount=True), dict(ccy="egp")])
 def test_classify_fails_closed(bad):
     with pytest.raises(rc.ReconcileError):
-        rc.classify(T, A, [fact("c1", "r1", **bad)], {}, {}, 10, 0)
+        classify(T, A, [fact("c1", "r1", **bad)], {}, {}, 10, 0)
 
 
 def test_grace_and_age_have_no_defaults():
     with pytest.raises(rc.ReconcileError):
-        rc.classify(T, A, [], {}, {}, 10, None)
+        classify(T, A, [], {}, {}, 10, None)
     with pytest.raises(rc.ReconcileError):
         rc.aged_discrepancies([], 10, None)
 
@@ -138,7 +142,7 @@ def test_grace_and_age_have_no_defaults():
 def test_proposal_id_is_derived_and_runs_do_not_duplicate_it():
     journal, approvals, alerts = FakeJournal(), FakeApprovals(), []
     for now in (10_000, 20_000):
-        findings = rc.classify(T, A, [fact("c3", "r3")], {}, {}, now, 60)
+        findings = classify(T, A, [fact("c3", "r3")], {}, {}, now, 60)
         rc.run_job(T, A, "payments", findings, now, journal, approvals, lambda *a: alerts.append(a), 10**9)
     assert list(approvals.proposals) == [(T, rc.proposal_id(T, A, "capture", "c3"))]
     assert rc.proposal_id(T, A, "capture", "c3") != rc.proposal_id("ten_2", A, "capture", "c3")
@@ -147,7 +151,7 @@ def test_proposal_id_is_derived_and_runs_do_not_duplicate_it():
 
 def test_broken_chain_or_moved_head_stops_the_run():
     journal, approvals = FakeJournal(), FakeApprovals()
-    findings = rc.classify(T, A, [fact("c1", "r1", amount=1)], {"r1": "rec_1"},
+    findings = classify(T, A, [fact("c1", "r1", amount=1)], {"r1": "rec_1"},
                            {"rec_1": rc.EngineRecord("rec_1", 2, "EGP", 0)}, 10, 0)
     rc.run_job(T, A, "payments", findings, 10, journal, approvals, lambda *a: None, 0)
     with pytest.raises(rc.ReconcileError):
@@ -228,21 +232,21 @@ REC1 = {"rec_1": rc.EngineRecord("rec_1", 1000, "EGP", 0)}
 
 
 def test_one_engine_record_is_matched_by_one_fact_only():  # H1
-    double = rc.classify(T, A, [fact("c1", "r1"), fact("c2", "r1")], {"r1": "rec_1"}, REC1, 10, 0)
+    double = classify(T, A, [fact("c1", "r1"), fact("c2", "r1")], {"r1": "rec_1"}, REC1, 10, 0)
     assert [f["result"] for f in double] == ["matched", "mismatch"]
-    shared = rc.classify(T, A, [fact("c1", "r1"), fact("c2", "r2")], {"r1": "rec_1", "r2": "rec_1"}, REC1, 10, 0)
+    shared = classify(T, A, [fact("c1", "r1"), fact("c2", "r2")], {"r1": "rec_1", "r2": "rec_1"}, REC1, 10, 0)
     assert [f["result"] for f in shared] == ["matched", "mismatch"]
 
 
 def test_fact_type_without_a_rule_is_a_mismatch():  # H1
     refund = rc.ProviderFact(T, A, "refund", "re1", "r1", 1000, "EGP", True, 0)
     for mappings, engine in (({"r1": "rec_1"}, REC1), ({}, {})):
-        [f] = rc.classify(T, A, [refund], mappings, engine, 10, 0)
+        [f] = classify(T, A, [refund], mappings, engine, 10, 0)
         assert f["result"] == "mismatch" and "proposal_id" not in f
 
 
 def test_run_job_refuses_findings_of_another_tenant_or_a_forged_proposal():  # M1
-    findings = rc.classify(T, A, [fact("c3", "r3")], {}, {}, 10_000, 0)
+    findings = classify(T, A, [fact("c3", "r3")], {}, {}, 10_000, 0)
     for args in (("OTHER", A), (T, "acctX")):
         journal, approvals = FakeJournal(), FakeApprovals()
         with pytest.raises(rc.ReconcileError):
@@ -254,7 +258,7 @@ def test_run_job_refuses_findings_of_another_tenant_or_a_forged_proposal():  # M
 
 
 def test_mapping_to_missing_record_without_fact_is_a_mismatch():  # M2
-    [f] = rc.classify(T, A, [], {"r9": "gone"}, {}, 10, 0)
+    [f] = classify(T, A, [], {"r9": "gone"}, {}, 10, 0)
     assert (f["key"], f["result"]) == ("engine:gone", "mismatch")
 
 
@@ -262,24 +266,24 @@ def test_mapping_to_missing_record_without_fact_is_a_mismatch():  # M2
                                  dict(at="0"), dict(at=1.5)])
 def test_provider_fields_are_type_checked(bad):  # M4
     with pytest.raises(rc.ReconcileError):
-        rc.classify(T, A, [fact("c1", "r1", **bad)], {}, {}, 10, 0)
+        classify(T, A, [fact("c1", "r1", **bad)], {}, {}, 10, 0)
 
 
 def test_future_provider_time_is_a_mismatch_not_pending_for_ever():  # M4
-    [f] = rc.classify(T, A, [fact("c1", "r1", at=10**12)], {}, {}, 10, 60)
+    [f] = classify(T, A, [fact("c1", "r1", at=10**12)], {}, {}, 10, 60)
     assert f["result"] == "mismatch"
 
 
 def test_engine_side_discrepancy_clears_once_the_fact_matches():  # M5
     journal = FakeJournal()
     for now, facts in ((100, []), (200, [fact("c1", "r1")])):
-        findings = rc.classify(T, A, facts, {"r1": "rec_1"}, REC1, now, 0)
+        findings = classify(T, A, facts, {"r1": "rec_1"}, REC1, now, 0)
         rc.run_job(T, A, "payments", findings, now, journal, FakeApprovals(), lambda *a: None, 10**9)
     assert rc.aged_discrepancies(journal.entries(T, A), 10**6, 0) == []
 
 
 def test_surrogate_in_fact_id_does_not_raise_an_encode_error():  # L1
-    [f] = rc.classify(T, A, [fact("c\ud800", "r1")], {}, {}, 10_000, 0)
+    [f] = classify(T, A, [fact("c\ud800", "r1")], {}, {}, 10_000, 0)
     assert f["proposal_id"].startswith("prop_")
 
 
@@ -304,3 +308,40 @@ def test_fact_with_no_chosen_writer_cannot_be_written():  # L5
     for system in ("unassigned", "employee_master", "hrms"):
         with pytest.raises(owners.NotOwner):
             owners.check_write("H1", system)
+
+
+# --- security re-check fixes (PR #692, head 86a0203d) ---------------------------------------------------------
+def test_second_capture_in_a_later_window_stays_a_mismatch():  # R1
+    journal = FakeJournal()
+    for now, facts in ((100, [fact("c1", "r1")]), (200, [fact("c2", "r1")]), (300, [fact("c2", "r1")])):
+        claims = rc.claims_from_journal(journal.entries(T, A))
+        findings = rc.classify(T, A, facts, {"r1": "rec_1"}, REC1, now, 0, claims)
+        rc.run_job(T, A, "payments", findings, now, journal, FakeApprovals(), lambda *a: None, 10**9)
+    results = [(e["key"], e["result"]) for e in journal.entries(T, A)]
+    assert results == [("capture:c1", "matched"), ("capture:c2", "mismatch"), ("capture:c2", "mismatch")]
+    assert [a["key"] for a in rc.aged_discrepancies(journal.entries(T, A), 10**6, 0)] == ["capture:c2"]
+    # the claimed record is not reported missing at the provider in a window without its capture
+    assert classify(T, A, [], {"r1": "rec_1"}, REC1, 10**6, 0, claims={"rec_1": "capture:c1"}) == []
+
+
+def test_failed_capture_refund_or_repeat_does_not_take_the_record():  # R2
+    failed = fact("c0", "r1", ok=False)
+    refund = rc.ProviderFact(T, A, "refund", "re1", "r1", 1000, "EGP", True, 0)
+    for first in (failed, refund):
+        got = {f["key"]: f["result"]
+               for f in classify(T, A, [first, fact("c1", "r1")], {"r1": "rec_1"}, REC1, 10, 0)}
+        assert got["capture:c1"] == "matched"
+    twice = classify(T, A, [fact("c1", "r1"), fact("c1", "r1")], {"r1": "rec_1"}, REC1, 10, 0)
+    assert [f["result"] for f in twice] == ["matched"]
+    changed = classify(T, A, [fact("c1", "r1"), fact("c1", "r1", amount=5)], {"r1": "rec_1"}, REC1, 10, 0)
+    assert [f["result"] for f in changed] == ["matched", "mismatch"]
+
+
+def test_one_bad_fact_or_record_does_not_stop_the_run():  # R3
+    got = classify(T, A, [fact("c0", ""), fact("c1", "r1")], {"r1": "rec_1", "r2": "rec_2"},
+                   {**REC1, "rec_2": rc.EngineRecord("rec_2", -5, "EGP", 0)}, 10, 0)
+    assert {f["key"]: f["result"] for f in got} == {"capture:c0": "mismatch", "capture:c1": "matched",
+                                                     "engine:rec_2": "mismatch"}
+    bad = classify(T, A, [fact("c1", "r1")], {"r1": "rec_1"}, {"rec_1": rc.EngineRecord("rec_1", -1, "EGP", 0)},
+                   10, 0)
+    assert bad[0]["result"] == "mismatch"

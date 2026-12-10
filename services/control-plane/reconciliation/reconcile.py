@@ -75,59 +75,94 @@ def proposal_id(tenant_id: str, account: str, fact_type: str, fact_id: str) -> s
     return "prop_" + hashlib.sha256(raw.encode()).hexdigest()
 
 
+def _money_ok(amount: object, currency: object) -> bool:
+    try:
+        _money(amount, currency)
+        return True
+    except ReconcileError:
+        return False
+
+
+def claims_from_journal(entries: Iterable[dict]) -> dict[str, str]:
+    """engine record ref -> key of the first successful capture that claimed it, across every earlier run."""
+    claims: dict[str, str] = {}
+    for e in entries:
+        if e.get("claim") and e.get("engine_ref"):
+            claims.setdefault(e["engine_ref"], e["key"])
+    return claims
+
+
 def classify(tenant_id: str, account: str, facts: Iterable[ProviderFact], mappings: dict[str, str],
-             engine: dict[str, EngineRecord], now: int, grace_seconds: int) -> list[dict]:
+             engine: dict[str, EngineRecord], now: int, grace_seconds: int, claims: dict[str, str]) -> list[dict]:
     """Findings for one tenant and provider account. `mappings` is reference -> engine record ref (S4).
-    One engine record is matched by at most one provider fact; a second fact on it is a mismatch."""
+    One engine record is claimed by one successful capture, for good: `claims` (from `claims_from_journal`) holds
+    the claims of earlier runs, so another capture on that record is a mismatch in any later window. Failed
+    captures and other fact types never claim. A fact listed twice is classified once."""
     if type(grace_seconds) is not int or grace_seconds < 0:
         raise ReconcileError("grace_seconds is required and must be a non-negative integer")
     _time(now)
-    out, consumed = [], set()
+    claims = dict(claims)
+    out, covered, seen = [], set(), {}
     base = {"tenant_id": tenant_id, "account": account}
     for f in facts:
         if (f.tenant_id, f.account) != (tenant_id, account):
             raise ReconcileError("fact of another tenant or provider account")  # bound to one, fail closed
         _money(f.amount_minor, f.currency)
-        if type(f.succeeded) is not bool or not all(isinstance(x, str) and x for x in
-                                                     (f.fact_type, f.fact_id, f.reference)):
+        if type(f.succeeded) is not bool or not isinstance(f.reference, str) or not all(
+                isinstance(x, str) and x for x in (f.fact_type, f.fact_id)):
             raise ReconcileError("provider fact fields have the wrong type")
         observed = _time(f.observed_at)
-        ref = mappings.get(f.reference)
+        key = f"{f.fact_type}:{f.fact_id}"
+        if key in seen:
+            if seen[key] == f:
+                continue  # the same fact on overlapping pages
+            out.append({**base, "key": key, "result": MISMATCH, "reference": f.reference, "fact_type": f.fact_type,
+                        "fact_id": f.fact_id, "amount_minor": f.amount_minor, "currency": f.currency})
+            continue  # one provider id with two contents: for a human
+        seen[key] = f
+        ref = mappings.get(f.reference) if f.reference else None
         rec = engine.get(ref) if ref is not None else None
-        if f.fact_type not in MATCHABLE or observed > now:
-            result = MISMATCH  # no matching rule for this type, or a provider time in the future
+        claim = False
+        if not f.reference or f.fact_type not in MATCHABLE or observed > now:
+            result = MISMATCH  # no reference of ours, no matching rule for this type, or a future provider time
         elif ref is not None and rec is None:
             result = MISMATCH  # a mapping that points at no engine record (for example after a restore)
         elif rec is None:
             result = (MATCHED if not f.succeeded
                       else PENDING if now - observed < grace_seconds else MISSING_IN_ENGINE)
-        elif ref in consumed:
-            result = MISMATCH  # a second fact on one engine record: a double charge or a shared mapping
+        elif not f.succeeded:
+            result = MISMATCH  # a failed capture with an engine record
+        elif claims.get(ref, key) != key:
+            result = MISMATCH  # a second capture on one record, in this or any earlier run, or a shared mapping
         else:
-            _money(rec.amount_minor, rec.currency)
-            same = f.succeeded and (rec.amount_minor, rec.currency) == (f.amount_minor, f.currency)
+            same = _money_ok(rec.amount_minor, rec.currency) and \
+                (rec.amount_minor, rec.currency) == (f.amount_minor, f.currency)
             result = MATCHED if same else MISMATCH
-        finding = {**base, "key": f"{f.fact_type}:{f.fact_id}", "result": result, "reference": f.reference,
+            claim = ref not in claims
+            claims[ref] = key
+        finding = {**base, "key": key, "result": result, "reference": f.reference,
                    "fact_type": f.fact_type, "fact_id": f.fact_id, "amount_minor": f.amount_minor,
                    "currency": f.currency}
         if ref is not None:
-            consumed.add(ref)  # the fact's finding already covers this mapping
+            covered.add(ref)  # the fact's finding already covers this mapping
         if rec is not None:
             finding["engine_ref"] = ref
+        if claim:
+            finding["claim"] = True
         if result == MISSING_IN_ENGINE:
             finding["proposal_id"] = proposal_id(tenant_id, account, f.fact_type, f.fact_id)
         out.append(finding)
     for reference, ref in sorted(mappings.items()):
-        if ref in consumed:
+        if ref in covered or ref in claims:
             continue
-        consumed.add(ref)
+        covered.add(ref)
         rec = engine.get(ref)
-        if rec is None:  # a mapping to no engine record, with no provider fact either: still a mismatch (6.1)
+        if rec is None or not _money_ok(rec.amount_minor, rec.currency) or type(rec.created_at) is not int:
+            # a mapping to no engine record, or a record we cannot read, with no fact either: a mismatch (6.1)
             out.append({**base, "key": f"engine:{ref}", "result": MISMATCH, "reference": reference,
                         "engine_ref": ref})
             continue
-        _money(rec.amount_minor, rec.currency)
-        result = PENDING if now - _time(rec.created_at) < grace_seconds else MISSING_AT_PROVIDER
+        result = PENDING if now - rec.created_at < grace_seconds else MISSING_AT_PROVIDER
         out.append({**base, "key": f"engine:{ref}", "result": result, "reference": reference, "engine_ref": ref,
                     "amount_minor": rec.amount_minor, "currency": rec.currency})
     return out

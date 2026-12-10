@@ -26,6 +26,10 @@ PLT-038 slice 1 on fakes: record-owner table as data with a write guard, a trans
   - M6: a failing alert channel no longer stops later jobs.
   - L1: ASCII-escaped proposal-id input. L2: `pending` does not reset the age clock. L3: a repeated `event_id` in one outbox is refused. L5: H1 has no writer (`unassigned`), every write refused.
   - Left: L4 (tenant scoping of records and de-dup ids, and an atomic de-dup) is fake scope and belongs to the real store. L3's dead letter for a permanently rejected event is left to R-OUTBOX. Journal key, anchor and lease stay with ADR-0092 and SEC-040. The drift test still compares ids and jobs, not writers.
+- Re-check fixes (review of 86a0203d; 47 tests now):
+  - R1 (Medium): a record is claimed for good by its first successful capture. `classify` takes the required `claims` from `claims_from_journal`, so a second capture in any later window stays `mismatch`, and a claimed record is never reported missing at the provider.
+  - R2: failed captures and other fact types never claim. A fact listed twice is classified once; the same id with other content is `mismatch`.
+  - R3: an empty reference, or an engine record that cannot be read, is a `mismatch` for that item only, not a failed run.
 
 ## Decisions
 - None new. Grace period and alert age are required parameters with no defaults (record-ownership.md section 8 point 1 keeps them for the founders).

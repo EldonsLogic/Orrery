@@ -33,11 +33,11 @@ Only the Status cell changed; each row's text and limits stand.
 | OPR-022 | "is `blocked`, never `doing`, while it hosts" parts (a) and (b), which "wait for SEC-024, PLT-034 and DAT-003" | SEC-024 and PLT-034 `doing`, DAT-003 `todo`; ADR-0091 Proposed |
 | SEC-040 | "starts after ADR-0092 (PR #519) is accepted" | ADR-0092 is Proposed: Eldon accepted 2026-12-10, the partner has not. The Q-831 amendment is also owed |
 | PLT-039 | "blocked until Q-775 ... is answered" | Q-775 has no recorded answer. PR #508 merged 2026-12-09 with the partner's approval although Q-775 says it stays unmerged, and its premises (ADR-0076 Proposed, GOV-080 blocked) are out of date |
-| DSC-029 | "blocked until ADR-0076 (PR #392) is accepted and its capability-matrix cell is signed" | The UAE cell is signed "Release: commit. Launch: excluded in writing"; whether that satisfies item 18 is new question Q-888 |
+| DSC-029 | "blocked until ADR-0076 (PR #392) is accepted and its capability-matrix cell is signed" | The UAE cell is signed "Release: commit. Launch: excluded in writing"; whether that satisfies item 18 is new question Q-890 |
 
 ## Files touched
 - docs/PLAN.md: WEB-035, WEB-037, WEB-047, DSC-024 `blocked` to `todo`
-- docs/open-questions.md: Q-888
+- docs/open-questions.md: Q-890
 
 ## Decisions
 - None.

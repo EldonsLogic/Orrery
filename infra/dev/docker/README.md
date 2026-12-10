@@ -10,8 +10,8 @@ This directory defines a local, synthetic-data-only Docker development bench for
 
 The environment stands up:
 1. **Engine**: a digest-pinned Frappe/ERPNext image with HRMS and the local `apps/engine/change_engine` app mounted in editable mode.
-2. **Database**: MariaDB 11.4 configured with `utf8mb4` and InnoDB.
-3. **Cache and queue**: two Redis 7.2.7-alpine services. The licence review remains open (Q-15).
+2. **Database**: MariaDB configured with `utf8mb4` and InnoDB.
+3. **Cache and queue**: two Redis services. The licence review remains open (Q-15).
 
 Compose project names scope containers and volumes. Database and Redis publish no host ports; the engine binds only to IPv4 loopback for local verification. It must not be exposed to customers or the internet (ADR-0016). The internal-only shape with no host port, and the engine's route guard, are in [HEADLESS.md](HEADLESS.md) (ERP-020).
 
@@ -33,16 +33,19 @@ Every site the runner provisions gets the index sync of `scripts/provision_tenan
 
 ## 2. Pinned Version Set
 
-| Component | Version | Source identity | Licence | Role |
-|---|---|---|---|---|
-| **Frappe Framework** | `v15.126.0` | Base image digest below; packaged source commit UNVERIFIED | MIT | Framework and document metadata |
-| **ERPNext** | `v15.124.5` | Image metadata reports `e5cde8c4b9e3f7f567a92ca3e65fd411402b89ce` | GNU GPL v3.0 | Core trading and accounting modules |
-| **Frappe HRMS** | `v15.64.8` | Build checks `186900a6e3db4e6f927f1ee20df745bbb082638a` | GNU GPL v3.0 | HR skeleton |
-| **Change Engine** | `0.1.0` | Repository local (`apps/engine/change_engine/`) | Founder contribution | DDL plan gate, audited apply, runtime policies |
-| **MariaDB** | `11.4` | Image digest in Compose | GNU GPL v2.0 | Relational persistence |
-| **Redis** | `7.2.7-alpine` | Image digest in Compose | BSD-3-Clause source; counsel review pending | Cache and queue |
+[engine-pins.json](engine-pins.json) is the one place the versions, commits and image digests are written (ERP-040). Compose takes the database and cache images from it, the Dockerfile reads the HRMS tag and commit from it, and `verify_dev_bench.py` checks the running bench against it. The one copy outside it is the base image digest on the Dockerfile's `FROM` line, because the licence gate needs a literal there; `tests/test_erp_040_pin_manifest.py` fails when the two differ.
 
-The Frappe/ERPNext base is `frappe/erpnext@sha256:6e016c0fc3aec5b32c14ff7c2ac97523cc864748c83ce75197779b8fe5a665a8`. The cached image reports the versions above, but its Frappe source revision is absent from its metadata. Redis source licence: [upstream](https://github.com/redis/redis/blob/7.2.7/COPYING), accessed 2026-11-11. The exact image digests used here were tested on `linux/amd64`; other architectures are UNVERIFIED.
+| Component | Pinned in the manifest as | What the verifier checks | Licence | Role |
+|---|---|---|---|---|
+| **Frappe Framework** | version, commit, source tree; inside `base_image` | version and source tree of that commit | MIT | Framework and document metadata |
+| **ERPNext** | version, commit, source tree; inside `base_image` | version and source tree of that commit | GNU GPL v3.0 | Core trading and accounting modules |
+| **Frappe HRMS** | version, commit (the build checks it too) | version and commit | GNU GPL v3.0 | HR skeleton |
+| **Change Engine** | version; source is `apps/engine/change_engine/` | version | Founder contribution | DDL plan gate, audited apply, runtime policies |
+| **Python, Node** | the versions `base_image` ships | exact version | PSF, MIT | Runtimes |
+| **MariaDB** | image tag and digest | server series of the image tag | GNU GPL v2.0 | Relational persistence |
+| **Redis** | image tag and digest | password required (not the version) | BSD-3-Clause source; counsel review pending | Cache and queue |
+
+The base image ships Frappe and ERPNext without git data, so the verifier computes the git tree of each source directory in the container and compares it with the tree of the pinned commit. Files that the app's `.gitignore` excludes are not compared. Redis source licence: [upstream](https://github.com/redis/redis/blob/7.2.7/COPYING), accessed 2026-11-11. The pinned images were tested on `linux/amd64`; other architectures are UNVERIFIED.
 
 ---
 
@@ -86,7 +89,7 @@ Dev bench only: the passwords come from the container's environment, so they are
 ```bash
 python3 infra/dev/docker/verify_dev_bench.py
 ```
-The verifier checks the selected project's running engine, site database and installed apps, app versions, HRMS commit, both Redis services, and that the site answers `/api/method/ping` on `127.0.0.1:${ENGINE_PORT}` (default 8000; set `ENGINE_PORT` if you changed it). It does not prove tenant isolation, accounting correctness, or adapter conformance. The separate automated regression tests live in `infra/dev/docker/tests/`.
+The verifier checks the selected project's running engine, site database and installed apps, app versions, the HRMS commit, the Frappe and ERPNext sources, the Python and Node versions, the MariaDB series (all against `engine-pins.json`), both Redis services, and that the site answers `/api/method/ping` on `127.0.0.1:${ENGINE_PORT}` (default 8000; set `ENGINE_PORT` if you changed it). It does not prove tenant isolation, accounting correctness, or adapter conformance. The separate automated regression tests live in `infra/dev/docker/tests/`.
 
 ### Known limits of this spike
 - HRMS is pinned to a commit, but its transitive Python dependencies are installed without a lock file or hashes, so a rebuild can pull newer versions of them.

@@ -6,16 +6,25 @@ Tool and model: Claude Code / Sonnet 5.5
 Plan IDs: WEB-032
 
 ## Summary
-Projects screens (board, timeline, calendar) on fixtures from the BPL-053 contract.
+Projects screens (board with project swimlanes, timeline, calendar) at `/projects/` on fixtures from the BPL-053 contract.
 
 ## Files touched
 - docs/PLAN.md: WEB-032 `blocked` to `doing`.
+- web/app/src/components/projects/: screen, three views, logic, synthetic fixture, CSS, tests.
+- web/app/src/app/(app)/projects/page.tsx: route; views filtered by the session's roles, deny by default.
+- web/app/messages/{en,ar}.json: new `projects` namespace.
 
 ## Decisions
 - Unblocked: capability matrix section 9 is signed by both founders (2026-12-09) and ADR-0076 is Accepted; BPL-053 is done. The screens make no engine writes, so M1's exit is not needed.
+- Read-only: moving a card is an engine write, so no drag and drop yet. Timesheets are not part of this row.
+- Review is Tier 2: the PR also changes docs/PLAN.md, so QA-025 cannot report `tier1=ok`.
+
+## Checks
+- `web`: lint, typecheck and build passed; vitest 965 passed; `node --test scripts/*.test.mjs` 238 passed (`pnpm test` itself fails locally on Node 22 because `node --test scripts/` does not accept a directory).
+- Viewed in the browser from the built export: Arabic dark (board, timeline, calendar), Arabic light (calendar), English light (board, timeline, calendar), English dark at phone width (timeline).
 
 ## Tokens or cost
 Unknown.
 
 ## Next step
-Build the screens (WEB-032).
+Review the WEB-032 PR. Not done here (outside the allowed paths): sidebar link to `/projects/` and its page title (`components/shell/SideNav.tsx`, `components/RouteTitle.tsx`). Arabic copy needs a native-speaker check (RULES 32).

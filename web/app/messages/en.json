@@ -1728,6 +1728,31 @@
     "stepsLabel": "Steps in this guide",
     "journeyLabel": "Where you are"
   },
+  "projects": {
+    "title": "Projects",
+    "sampleNotice": "Sample data. Nothing here is saved.",
+    "viewsLabel": "Choose a view",
+    "denied": "You do not have access to projects. Ask your workspace owner to give you access.",
+    "empty": "No tasks yet.",
+    "board": {
+      "due": "Due",
+      "other": "Other",
+      "columnEmpty": "No tasks here."
+    },
+    "timeline": {
+      "task": "Task",
+      "start": "Start",
+      "end": "End",
+      "to": "to",
+      "span": "Schedule",
+      "dependsOn": "Depends on:",
+      "noDates": "No dates set"
+    },
+    "calendar": {
+      "previous": "Previous month",
+      "next": "Next month"
+    }
+  },
   "pwa": {
     "name": "Seshna",
     "shortName": "Seshna",

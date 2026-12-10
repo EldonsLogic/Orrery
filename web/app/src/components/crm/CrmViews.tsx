@@ -7,8 +7,9 @@ import Link from 'next/link';
 import { useLocale, useTranslations } from 'next-intl';
 import { Alert, Badge, Card, Table } from '../../ui';
 import { dayText, figureText } from '../../reports/format';
+import type { FieldSet } from '../../records/access';
 import {
-  crm, currency, inStage, leads, openStages, opportunities, pipelineTotals, stageTotals,
+  crm, currency, inStage, leads, openStages, opportunities, totalsOf,
   type Activity, type Labels, type Lead, type Opportunity,
 } from './fixture';
 import styles from './Crm.module.css';
@@ -36,9 +37,20 @@ function Money({ value }: { value: string }) {
   );
 }
 
+/** Denied and not-found keep a page heading; it never names a record. */
+function Blocked({ title, message }: { title: ReactNode; message: 'denied' | 'notFound' }) {
+  const { t } = useText();
+  return (
+    <div className={styles.page}>
+      <h1 className={styles.title}>{title}</h1>
+      <Alert tone="warning">{t(message)}</Alert>
+    </div>
+  );
+}
+
 function Frame({ allowed, section, title, subtitle, children }: { allowed: boolean; section: Section; title: ReactNode; subtitle: string; children: ReactNode }) {
   const { t } = useText();
-  if (!allowed) return <Alert tone="warning">{t('denied')}</Alert>;
+  if (!allowed) return <Blocked title={title} message="denied" />;
   return (
     <div className={styles.page}>
       <nav aria-label={t('nav.label')} className={styles.tabs}>
@@ -59,6 +71,7 @@ function Frame({ allowed, section, title, subtitle, children }: { allowed: boole
 
 export function Pipeline({ allowed, rows }: { allowed: boolean; rows: readonly Opportunity[] }) {
   const { t, locale, label } = useText();
+  const totals = totalsOf(rows);
   const closed = rows.filter((o) => !openStages.some((s) => s.id === o.stageId));
   const kindOf = (o: Opportunity) => crm.stages.find((s) => s.id === o.stageId)?.kind;
   return (
@@ -68,7 +81,7 @@ export function Pipeline({ allowed, rows }: { allowed: boolean; rows: readonly O
       ) : (
         <>
           <dl className={styles.tiles}>
-            {([['value', pipelineTotals.value], ['weighted', pipelineTotals.weighted]] as const).map(([key, value]) => (
+            {([['value', totals.value], ['weighted', totals.weighted]] as const).map(([key, value]) => (
               <Card key={key} className={styles.tile}>
                 <dt className={styles.muted}>{t(`pipeline.${key}`)}</dt>
                 <dd className={styles.figure}><Money value={value} /></dd>
@@ -81,7 +94,7 @@ export function Pipeline({ allowed, rows }: { allowed: boolean; rows: readonly O
                 <div className={styles.columnHead}>
                   <h2 id={`stage-${s.id}`} className={styles.heading}><Data>{s.labels[locale]}</Data></h2>
                   <span className={styles.muted}>{t('probability', { percent: s.probabilityPercent })}</span>
-                  <Money value={stageTotals[s.id]} />
+                  <Money value={totals.stages[s.id]!} />
                 </div>
                 {inStage(s.id, rows).length === 0 ? (
                   <p className={styles.muted}>{t('pipeline.emptyStage')}</p>
@@ -142,12 +155,13 @@ export function LeadList({ allowed, rows }: { allowed: boolean; rows: readonly L
   );
 }
 
-function Fields({ items }: { items: ReadonlyArray<readonly [string, ReactNode]> }) {
+/** Fields hidden for the caller's role are left out, label and value, as on the record screens. */
+function Fields({ items, hidden }: { items: ReadonlyArray<readonly [string, ReactNode]>; hidden: FieldSet }) {
   const { t } = useText();
   return (
     <Card as="section">
       <dl className={styles.fields}>
-        {items.map(([key, value]) => (
+        {items.filter(([key]) => !hidden.has(key)).map(([key, value]) => (
           <div key={key} className={styles.field}>
             <dt className={styles.muted}>{t(`fields.${key}`)}</dt>
             <dd>{value}</dd>
@@ -182,13 +196,14 @@ function Activities({ items }: { items: readonly Activity[] }) {
 
 const phone = (mobile: string) => <bdi dir="ltr">{mobile}</bdi>;
 
-export function LeadRecord({ allowed, id }: { allowed: boolean; id: string }) {
+export function LeadRecord({ allowed, hidden, id }: { allowed: boolean; hidden: FieldSet; id: string }) {
   const { t, label } = useText();
   const lead = leads.find((l) => l.id === id);
-  if (!allowed || !lead) return <Alert tone="warning">{t(allowed ? 'notFound' : 'denied')}</Alert>;
+  if (!allowed || !lead) return <Blocked title={t('leads.record')} message={allowed ? 'notFound' : 'denied'} />;
   return (
     <Frame allowed section="leads" title={<Data>{lead.name}</Data>} subtitle={t('leads.record')}>
       <Fields
+        hidden={hidden}
         items={[
           ['mobile', phone(lead.mobile)],
           ['source', <Data key="s">{label(crm.leadSources, lead.sourceId)}</Data>],
@@ -200,10 +215,10 @@ export function LeadRecord({ allowed, id }: { allowed: boolean; id: string }) {
   );
 }
 
-export function OpportunityRecord({ allowed, id }: { allowed: boolean; id: string }) {
+export function OpportunityRecord({ allowed, hidden, id }: { allowed: boolean; hidden: FieldSet; id: string }) {
   const { t, label } = useText();
   const o = opportunities.find((x) => x.id === id);
-  if (!allowed || !o) return <Alert tone="warning">{t(allowed ? 'notFound' : 'denied')}</Alert>;
+  if (!allowed || !o) return <Blocked title={t('pipeline.record')} message={allowed ? 'notFound' : 'denied'} />;
   const stage = crm.stages.find((s) => s.id === o.stageId);
   const items: Array<readonly [string, ReactNode]> = [
     ['customer', <Data key="c">{o.customer}</Data>],
@@ -218,7 +233,7 @@ export function OpportunityRecord({ allowed, id }: { allowed: boolean; id: strin
   if (o.lostReasonId) items.push(['lostReason', <Data key="l">{label(crm.lostReasons, o.lostReasonId)}</Data>]);
   return (
     <Frame allowed section="pipeline" title={<Data>{o.title}</Data>} subtitle={t('pipeline.record')}>
-      <Fields items={items} />
+      <Fields items={items} hidden={hidden} />
       <Activities items={o.activities} />
     </Frame>
   );

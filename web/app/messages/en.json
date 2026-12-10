@@ -369,6 +369,7 @@
   "shell": {
     "skip": "Skip to main content",
     "nav": {
+      "crm": "Sales",
       "label": "Main navigation",
       "toggle": "Menu",
       "home": "Home",
@@ -1733,6 +1734,7 @@
     "shortName": "Seshna",
     "description": "Run your business from one chat.",
     "pageTitle": {
+      "crm": "Sales",
       "home": "Home",
       "chat": "Chat",
       "blueprint": "Business blueprint",

@@ -34,3 +34,10 @@ Unknown.
 
 ## Next step
 Review of the PR. A later change in the shell can add the CRM link and page title.
+
+## Review fixes (PR #681, Claude Opus review for Eldon)
+- Mobile is hidden for `sales_rep` on lead and opportunity records, through `records/access.ts` `hiddenFields`.
+- Pipeline and stage totals are now computed from the rows passed in (BigInt hundredths, weighted rounds half up). This replaces the precomputed constants and the "no money arithmetic" note under Decisions.
+- Denied and not-found states have an `h1`.
+- Added the CRM sidebar link and page title (`SideNav.tsx`, `RouteTitle.tsx`; allowed by the coordinator's follow-up), so the first "Not done" item above is closed. In the local static preview `document.title` reads "Seshna" on `/crm/` and also on `/home/`; cause not investigated.
+- Checks: vitest 977 passed; lint, typecheck, build passed; sidebar link viewed in Arabic.

@@ -1,7 +1,8 @@
 // WEB-031: synthetic CRM data shaped by the BPL-052 contract (contracts/blueprint-modules.md, module `crm`).
 // The module configuration mirrors contracts/examples/blueprint-modules-minimal.json (a test checks it).
-// Invented names, numbers and amounts; never real data. Amounts are decimal strings and the totals are
-// precomputed here, as the host will send them: the screens do no money arithmetic.
+// Invented names, numbers and amounts; never real data. Amounts are decimal strings.
+import { hiddenFields, type FieldSet } from '../../records/access';
+import type { ToolDef } from '../../records/types';
 
 export type Labels = { ar: string; en: string };
 export type Stage = { id: string; kind: 'open' | 'won' | 'lost'; probabilityPercent: number; labels: Labels };
@@ -77,12 +78,43 @@ export const opportunities: readonly Opportunity[] = [
   { id: 'opp-6', title: 'Warehouse shelving', customer: 'Demo Logistics', contact: 'Sample Lead Hand', mobile: '+966 50 000 0206', value: '22000.00', stageId: 'lost', lostReasonId: 'price', activities: [] },
 ];
 
-export const stageTotals: Readonly<Record<string, string>> = { qualify: '60500.00', proposal: '86000.00', negotiation: '30000.00' };
-/** `crm.pipeline_value` and `crm.weighted_pipeline_value`, as computed outside the screen. */
-export const pipelineTotals = { value: '176500.00', weighted: '71550.00' };
-
 export const openStages = crm.stages.filter((s) => s.kind === 'open');
 export const inStage = (stageId: string, rows: readonly Opportunity[] = opportunities) => rows.filter((o) => o.stageId === stageId);
+
+// Whole hundredths in BigInt: exact, no floating point.
+const minor = (s: string) => {
+  const [whole, fraction = ''] = s.split('.');
+  return BigInt(whole + `${fraction}00`.slice(0, 2));
+};
+const decimal = (m: bigint) => {
+  const s = m.toString().padStart(3, '0');
+  return `${s.slice(0, -2)}.${s.slice(-2)}`;
+};
+
+/**
+ * `crm.pipeline_value`, `crm.weighted_pipeline_value` and the per-stage values over exactly the rows given, so a
+ * row-scoped list never shows totals for records the caller cannot see. The weighted value rounds half up.
+ */
+export function totalsOf(rows: readonly Opportunity[]) {
+  let value = BigInt(0);
+  let weightedHundredths = BigInt(0);
+  const stages: Record<string, string> = {};
+  for (const s of openStages) {
+    const sum = inStage(s.id, rows).reduce((a, o) => a + minor(o.value), BigInt(0));
+    stages[s.id] = decimal(sum);
+    value += sum;
+    weightedHundredths += sum * BigInt(s.probabilityPercent);
+  }
+  return { value: decimal(value), weighted: decimal((weightedHundredths + BigInt(50)) / BigInt(100)), stages };
+}
+
+// Per-role hidden fields, in the shape the record screens read from a tool (records/access.ts).
+const fieldAccess: Record<'lead' | 'opportunity', NonNullable<ToolDef['field_access']>> = {
+  lead: { hidden_by_role: { sales_rep: ['mobile'] }, read_only_by_role: {} },
+  opportunity: { hidden_by_role: { sales_rep: ['mobile'] }, read_only_by_role: {} },
+};
+export const hiddenFor = (entity: keyof typeof fieldAccess, roleIds: ReadonlyArray<string>): FieldSet =>
+  hiddenFields([{ field_access: fieldAccess[entity] } as ToolDef], { roleIds });
 
 /** Deny by default: only the module's manage and work roles. The real check is the gateway's. */
 export const maySee = (roleIds: ReadonlyArray<string>): boolean =>

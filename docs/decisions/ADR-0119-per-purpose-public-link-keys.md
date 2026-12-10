@@ -22,7 +22,7 @@ The runbook marks both points and the issuer section "pending founders' confirma
 
 ## Alternatives rejected
 - One shared key set for all purposes: a pay key would have to stay loaded for ten years, and a leaked pay key could sign opt-out and accept links.
-- Subkeys derived per purpose from one master secret: one leaked master breaks all three purposes, and the unsubscribe subkey could not outlive a rotated master without keeping the master.
+- Subkeys derived per purpose from one master secret (allowed by the WEB-056 row; not chosen in #630, reasoning is the author's): one leaked master breaks all three purposes, and the unsubscribe subkey could not outlive a rotated master without keeping the master.
 - Removing a leaked unsubscribe key at once: breaks every older opt-out link, which the opt-out right does not allow.
 - A length floor without a character check: a secret and the same secret with a trailing zero byte are one HMAC key under two strings, so the duplicate check would miss them.
 

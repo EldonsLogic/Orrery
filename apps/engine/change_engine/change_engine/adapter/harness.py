@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from typing import Any, Callable
 
+from change_engine.adapter.contracts_support import validate_context
 from change_engine.adapter.engine import ChangeEngineAdapter, HooksDisabled
 from change_engine.adapter.frappe_backend import FrappeRuntimeBackend, FrappeSiteResolver
 from change_engine.adapter.simulated_frappe import SimulatedFrappeRuntime
@@ -123,8 +124,10 @@ class _PerTenantHarness(ChangeEngineHarness):
 
     def call(self, operation: str, context: dict[str, Any], input: dict[str, Any]) -> dict[str, Any]:  # noqa: A002
         tenant = context.get("tenantId") if isinstance(context, dict) else None
-        tenant = tenant if isinstance(tenant, str) and tenant != "platform" else self.default_tenant
-        return self.adapter_for(tenant).call(operation, context, input)
+        # a context that fails validation goes to the default tenant's adapter, which refuses it: no store or adapter is
+        # ever built for an unvalidated tenant id (RULES 42 L1 on ERP-046)
+        valid = isinstance(tenant, str) and tenant != "platform" and not validate_context(context)
+        return self.adapter_for(tenant if valid else self.default_tenant).call(operation, context, input)
 
     def events(self) -> list[dict[str, Any]]:
         return [e for a in self._adapters.values() for e in a.events()]

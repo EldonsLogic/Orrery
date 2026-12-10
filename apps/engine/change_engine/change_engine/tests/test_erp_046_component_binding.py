@@ -291,7 +291,7 @@ def test_adp_c_075_run_2():
                           "services/blueprint/tests/adapter"], cwd=REPO_ROOT, env=env, capture_output=True, text=True,
                          timeout=900)
     assert out.returncode == 0, out.stdout[-4000:] + out.stderr[-2000:]
-    assert int(re.search(r"(\d+) passed", out.stdout).group(1)) >= 4 and "skipped" not in out.stdout, out.stdout[-2000:]
+    assert int(re.search(r"(\d+) passed", out.stdout).group(1)) >= 29 and "skipped" not in out.stdout, out.stdout[-2000:]
 
 
 # ------------------------------------------------------------------ 9.4 item 6: owed with contract 0.3 (4.3)
@@ -328,3 +328,147 @@ def test_option_order_is_keyed_by_value_and_an_unmodelled_site_fails_closed():
     assert ChangeEngineAdapter._order_is_active(trial, step) is True
     assert ChangeEngineAdapter._order_is_active(trial, dict(step, params={"order": ["8", "7"]})) is False
     assert ChangeEngineAdapter._order_is_active(None, step) is False
+
+
+# ------------------------------------------------------------------ RULES 42 fix round 1: the artifact checked is the one run
+_ART_KEY = {"plan": "artifact", "preview": "artifact", "apply": "artifact", "rollback": "forwardArtifact"}
+
+
+@pytest.fixture(params=["schema", "schemaless"])
+def build(request, monkeypatch):
+    """Both builds: with the schema validator, and without it (the engine image has no jsonschema)."""
+    if request.param == "schemaless":
+        monkeypatch.setattr(cs, "_validator_for", lambda _ref: None)
+    else:  # the schema build must really validate, or it would pass as the schema-less one
+        assert cs._validator_for(cs.schema_urn(cs.SCHEMA_OF["rollback"][0]) + "#/$defs/" + cs.SCHEMA_OF["rollback"][1])
+    return request.param
+
+
+def _production_at_rev2():
+    """The production configuration (no hooks, binding required) with the bound sample applied."""
+    a = ChangeEngineAdapter(environment="production", store=DurableStandIn("t_alpha"))
+    at_rev1(a, initial=bound_initial())
+    assert apply(a, bound())["result"]["status"] == "applied"
+    return a
+
+
+def _inputs(op, art):
+    c = ctx(version="0.3.0")
+    if op in ("plan", "preview"):
+        return c, {"artifact": art}
+    if op == "apply":
+        return c, {"idempotencyKey": key(), "artifact": art, "planToken": "pln_" + "a" * 40,
+                   "approvals": {"changeApproved": ULID, "gateApproved": ULID, "teamReviewed": ULID}}
+    return c, {"idempotencyKey": key(), "forwardArtifact": art, "reason": "owner_request",
+               "approvals": {"rollbackApproved": ULID, "gateApproved": ULID}}
+
+
+def _refused_raw(a, op, c, inp, code, **details):
+    before, events, applied = snapshot(a), len(a.events()), a.store.get_site("t_alpha").applied
+    r = a.call(op, c, inp)
+    assert not r["ok"], r
+    err = r["error"]
+    assert (err["code"], err["stage"], err["retryable"], err.get("details")) == (code, "validate", False, details or None), err
+    assert snapshot(a) == before and len(a.events()) == events and a.store.get_site("t_alpha").applied == applied
+
+
+def _tampered(art):
+    """The applied artifact's id kept, its content hash wrong and its inverse level `draft`: nothing may run it."""
+    bad = copy.deepcopy(art)
+    bad["inverse"]["components"][0]["certificationLevel"] = "draft"
+    bad["integrity"]["contentHash"] = "sha256:" + "0" * 64
+    return bad
+
+
+def test_rollback_with_a_valid_decoy_artifact_never_runs_a_tampered_forward_artifact(build):
+    """RULES 42 H1: rollback runs `forwardArtifact`; a valid `artifact` next to it was checked instead in a build
+    without the schema validator. Both builds now give the same refusal, with no effect."""
+    a = _production_at_rev2()
+    c, inp = _inputs("rollback", _tampered(bound()))
+    _refused_raw(a, "rollback", c, {**inp, "artifact": bound()}, "invalid_request", fields=["/input/artifact"])
+
+
+@pytest.mark.parametrize("op", OPS)
+def test_the_other_artifact_key_is_refused_on_every_operation(build, op):
+    a = _production_at_rev2()
+    c, inp = _inputs(op, bound())
+    other = "artifact" if op == "rollback" else "forwardArtifact"
+    _refused_raw(a, op, c, {**inp, other: bound()}, "invalid_request", fields=[f"/input/{other}"])
+
+
+def test_a_tampered_forward_artifact_alone_is_refused_on_rollback(build):
+    a = _production_at_rev2()
+    _refused_raw(a, "rollback", *_inputs("rollback", _tampered(bound())), "artifact_integrity_failed")
+
+
+@pytest.mark.parametrize("op", OPS)
+def test_the_inverse_engine_target_is_checked_too(build, op):
+    """Rollback runs the inverse, so its engine target is checked like the forward's, on every operation."""
+    a = _production_at_rev2()
+    art = copy.deepcopy(bound())
+    art["inverse"]["engineTarget"]["versionSet"] = "set-example-2"
+    _refused_raw(a, op, *_inputs(op, _seal(art)), "unsupported_engine_target")
+
+
+@pytest.mark.parametrize("op", OPS)
+@pytest.mark.parametrize("value", [None, {}, "art", [], 7])
+def test_an_artifact_that_is_not_an_object_is_refused_as_invalid(build, op, value):
+    """Never skipped as falsy: an empty object has no schema version (4.3 answers first), anything else is invalid."""
+    a = _production_at_rev2()
+    c, inp = _inputs(op, bound())
+    r = a.call(op, c, {**inp, _ART_KEY[op]: value})
+    assert not r["ok"] and not r["error"]["retryable"], r
+    if value == {}:
+        assert r["error"]["code"] == "unsupported_contract_version", r
+    else:
+        assert r["error"]["code"] == "invalid_request" and f"/input/{_ART_KEY[op]}" in r["error"]["details"]["fields"], r
+
+
+@pytest.mark.parametrize("op", OPS)
+def test_a_missing_input_key_or_an_unknown_one_is_refused(build, op):
+    a = _production_at_rev2()
+    c, inp = _inputs(op, bound())
+    for drop in [k for k in inp if k != _ART_KEY[op]]:
+        _refused_raw(a, op, c, {k: v for k, v in inp.items() if k != drop}, "invalid_request", fields=["/input"])
+    _refused_raw(a, op, c, {**inp, "extra": 1}, "invalid_request", fields=["/input/extra"])
+
+
+def test_a_malformed_artifact_is_invalid_not_retryable(build):
+    """RULES 42 L4 (part): a missing integrity block or an inverse that is not an object is refused as invalid_request,
+    never as the retryable engine_unavailable."""
+    a = _production_at_rev2()
+    no_integrity = copy.deepcopy(bound())
+    del no_integrity["integrity"]
+    odd_inverse = copy.deepcopy(bound())
+    odd_inverse["inverse"] = "x"
+    digest, odd_inverse["artifactId"] = cs.artifact_hashes(odd_inverse)  # sealed as it stands: integrity passes
+    odd_inverse["integrity"]["contentHash"] = digest
+    for art in (no_integrity, odd_inverse):
+        r = a.call("plan", *_inputs("plan", art))
+        assert not r["ok"] and r["error"]["code"] == "invalid_request" and not r["error"]["retryable"], r
+
+
+def test_the_fallback_input_keys_are_the_request_schemas():
+    """The keys the build without a validator allows and requires are those of the request schemas."""
+    for op, (required, allowed) in cs.ARTIFACT_OP_INPUT_KEYS.items():
+        doc = json.loads((REPO_ROOT / "contracts" / "engine-adapter" / f"{op}.schema.json").read_text(encoding="utf-8"))
+        spec = doc["$defs"][cs.SCHEMA_OF[op][1]]["properties"]["input"]
+        assert (set(spec["required"]), set(spec["properties"]), spec["additionalProperties"]) == (required, allowed, False)
+    assert set(cs.ARTIFACT_OP_INPUT_KEYS) == set(OPS)
+
+
+# ------------------------------------------------------------------ RULES 42 L1, L2
+def test_the_per_tenant_harness_builds_no_adapter_for_an_invalid_tenant_id():
+    prod = make_refusing_harness().without_test_hooks()
+    for bad in ("../x", "t_A", "t_" + "a" * 70):
+        r = prod.call("site_status", ctx(bad), {})
+        assert not r["ok"] and r["error"]["code"] == "invalid_request", r
+        assert bad not in prod._adapters
+
+
+def test_the_binding_switch_cannot_be_changed_after_construction():
+    for a in _refusing_builds() + [ChangeEngineAdapter(test_hooks=True)]:
+        before = a.require_binding
+        with pytest.raises(AttributeError):
+            a.require_binding = not before
+        assert a.require_binding is before

@@ -50,6 +50,9 @@ ADAPTER_VERSION = "0.1.0"
 CONTRACT_VERSIONS = ["0.1.2", "0.3.0"]
 ARTIFACT_SCHEMA_VERSIONS = ["0.1.0", "0.3.0"]
 PRE_BINDING_SCHEMAS = ("0.1.0", "0.2.0")
+# The input key holding the artifact each operation runs (rollback runs the inverse of `forwardArtifact`). Every check
+# reads the artifact through this map, never `artifact or forwardArtifact` (RULES 42 H1 on ERP-046).
+ARTIFACT_INPUT_KEY = {"plan": "artifact", "preview": "artifact", "apply": "artifact", "rollback": "forwardArtifact"}
 # Contract 4.4: the certification levels a site class allows (the registry's environment table, ADR-0034); draft is
 # allowed for no class and a class not listed here allows nothing.
 ELIGIBLE_LEVELS = {"sandbox": ("tested", "reviewed", "certified", "regulated"), "production": ("certified", "regulated")}
@@ -415,8 +418,8 @@ class ChangeEngineAdapter:
         # ADP-C-075 (contract 4.4, ERP-046): refuse a pre-binding artifact on a production site. Always on in a build
         # without test hooks, so in every production build; only a test build may switch it off (ADP-C-069), and does
         # by default, so the suites that apply 0.1.0 samples to production sites keep running.
-        self.require_binding = (not test_hooks) if require_binding is None else require_binding is not False
-        if not self.require_binding and not test_hooks:
+        self._require_binding = (not test_hooks) if require_binding is None else require_binding is not False
+        if not self._require_binding and not test_hooks:
             raise ValueError("the pre-binding refusal can be switched off in a test build only (ADP-C-069, ADP-C-075)")
         if store is None and production:
             raise StoreRefused("no adapter store given: production needs MariaDB on the tenant database (ADR-0041)")
@@ -434,6 +437,11 @@ class ChangeEngineAdapter:
         self._faults: list[dict[str, Any]] = []
         self._lock_hook: Callable[[], None] | None = None
         self.recover_interrupted()
+
+    @property
+    def require_binding(self) -> bool:
+        """Read-only: fixed when the adapter is built (RULES 42 L2 on ERP-046)."""
+        return self._require_binding
 
     @staticmethod
     def _site_snapshot(
@@ -782,12 +790,25 @@ class ChangeEngineAdapter:
         if req_fields:
             raise AdapterError("invalid_request", {"fields": req_fields})
 
-        artifact = inp.get("artifact") or inp.get("forwardArtifact")
-        if artifact:
-            audit["artifactId"] = artifact["artifactId"]
-            self._check_integrity(artifact)
-            self._check_target(artifact, site)
-            self._check_eligibility(artifact, site)
+        # The artifact checked is the one the operation runs, picked by operation; the other key is refused and a value
+        # that is not an object is never skipped, with or without a schema validator loaded (RULES 42 H1 on ERP-046).
+        key = ARTIFACT_INPUT_KEY.get(op)
+        extra = [k for k in ("artifact", "forwardArtifact") if k != key and k in inp]
+        if extra:
+            raise AdapterError("invalid_request", {"fields": [f"/input/{k}" for k in extra]})
+        if key is not None:
+            artifact = inp.get(key)
+            if not isinstance(artifact, dict):
+                raise AdapterError("invalid_request", {"fields": [f"/input/{key}"]})
+            claimed = artifact.get("artifactId")
+            audit["artifactId"] = claimed if isinstance(claimed, str) else None
+            try:
+                self._check_integrity(artifact)
+                self._check_target(artifact, site)
+                self._check_eligibility(artifact, site)
+            except (KeyError, TypeError, AttributeError, IndexError, ValueError) as exc:
+                # a malformed artifact (only possible without the schema validator) is invalid, never retryable
+                raise AdapterError("invalid_request", {"fields": [f"/input/{key}"]}) from exc
 
         if tenant == "platform" and op not in ("capabilities", "health"):
             raise AdapterError("tenant_not_found")
@@ -822,13 +843,7 @@ class ChangeEngineAdapter:
             raise AdapterError("unsupported_contract_version", {"supported": list(CONTRACT_VERSIONS)})
 
     def _prechecks(self, op: str, inp: dict[str, Any], contract_version: str) -> None:
-        art = (
-            inp.get("artifact")
-            if op in ("plan", "preview", "apply")
-            else inp.get("forwardArtifact")
-            if op == "rollback"
-            else None
-        )
+        art = inp.get(ARTIFACT_INPUT_KEY[op]) if op in ARTIFACT_INPUT_KEY else None
         if isinstance(art, dict):
             schema = art.get("artifactSchema")
             # 4.3 (ADR-0072, ADR-0106): a listed schema whose minor is the request's contract minor, never mixed
@@ -861,13 +876,17 @@ class ChangeEngineAdapter:
                 raise AdapterError("artifact_integrity_failed")
 
     def _check_target(self, artifact: dict[str, Any], site: SiteRecord | None) -> None:
-        target = artifact["engineTarget"]
-        if (
-            target["adapter"] not in ACCEPTED_ADAPTER_IDS
-            or target["versionSet"] not in VERSION_SETS
-            or (site is not None and site.engine_target["versionSet"] != target["versionSet"])
-        ):
-            raise AdapterError("unsupported_engine_target")
+        """The forward artifact and its inverse, as integrity: rollback runs the inverse (RULES 42 H1 on ERP-046)."""
+        for art in (artifact, artifact.get("inverse")):
+            if art is None:
+                continue
+            target = art["engineTarget"]
+            if (
+                target["adapter"] not in ACCEPTED_ADAPTER_IDS
+                or target["versionSet"] not in VERSION_SETS
+                or (site is not None and site.engine_target["versionSet"] != target["versionSet"])
+            ):
+                raise AdapterError("unsupported_engine_target")
 
     def _check_eligibility(self, artifact: dict[str, Any], site: SiteRecord | None) -> None:
         """Contract 4.4 (ADP-C-074 to ADP-C-076): after the integrity and target checks, before anything touches the

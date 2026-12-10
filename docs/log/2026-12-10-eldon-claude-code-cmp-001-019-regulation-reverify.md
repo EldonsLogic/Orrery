@@ -11,14 +11,14 @@ CMP-001: re-checked every KSA and UAE row of research/03 against official source
 ## Files touched
 - docs/research/cmp-001-reverification.md: new, per-row re-verification with sources and access dates
 - docs/research/03-regulations.md, docs/compliance/country-matrix.md: one pointer line each
-- docs/open-questions.md: Q-855 (Saudi VAT records kept in the Kingdom, counsel)
+- docs/open-questions.md: Q-863 (Saudi VAT records kept in the Kingdom, counsel)
 - docs/risks.md: R-011 mitigation note
 - docs/PLAN.md: CMP-001 done; CMP-019 done (second PR)
 - docs/compliance/cmp-019-saudi-ai-and-hosting-rules.md: new (CMP-019)
 - docs/compliance/data-protection-and-residency.md: one pointer line (CMP-019)
 
 ## Decisions
-- None. Key finding for INF-001 and CMP-019: Saudi VAT Implementing Regulations Art. 66(3) require records kept in the Kingdom (Q-855).
+- None. Key finding for INF-001 and CMP-019: Saudi VAT Implementing Regulations Art. 66(3) require records kept in the Kingdom (Q-863).
 
 ## Tokens or cost
 Unknown. No subagents.

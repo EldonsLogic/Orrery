@@ -1,7 +1,7 @@
 """Module rules (ADR-0079, contracts/blueprint-modules.md): engine rigid-zone fields on bound entities, view date
 fields, the timesheet invoicing component, manufacturing warehouses, the marketing messaging and email connectors,
 segment filter values, email templates, A/B tests and send windows. The other
-module cross-reference rules are contract text for now (Q-700)."""
+module cross-reference rules are in rules_module_cross.py (BPL-060)."""
 from __future__ import annotations
 
 import datetime
@@ -291,7 +291,7 @@ def _email_templates(bp: dict, mkt: dict, ents: dict, rep: Report) -> None:
     catalogue entity and fields of it."""
     saved = {b.get("id"): b.get("locale") for _, b in items(mkt.get("emailBlocks")) if sid(b.get("id"))}
     locales = {l for l in as_list(as_dict(bp.get("meta")).get("locales")) if isinstance(l, str)}
-    catalogue = {sid(as_dict(m.get("entities")).get("item")) for m in as_dict(bp.get("modules")).values()} - {None}
+    catalogue = {sid(as_dict(as_dict(m).get("entities")).get("item")) for m in as_dict(bp.get("modules")).values()} - {None}
     hidden = {(sid(p.get("entity")), sid(f)) for _, r in items(bp.get("roles")) for _, p in items(r.get("permissions"))
               for f in as_list(p.get("hiddenFields"))}                   # a field any role may not see is not for every recipient
     readers: dict = {}                                              # entity -> roles that can read it (visibleToRoles is judged against these)
@@ -507,7 +507,7 @@ def _filter_visibility(field: str, eid: str, ents: dict, roles: set, hidden_by_r
     UNVERIFIED); every other hop needs a row on its target. A link field that shares a relation's id is judged too,
     and its target needs a row as well. A bare relation id (no .field) needs a row on the relation's target, under
     the same child_table exemption (#616 review Low 4 and Low 5).
-    An undeclared leaf has no definition to judge (presence on an engine field; BPL-060 judges it)."""
+    An undeclared leaf has no definition to judge here; the resolve check in _segment_identifiers refuses it."""
     hidden, rows = hidden_by_role
     owner, _, leaf = field.rpartition(".")
     ent = ents[eid][1]
@@ -567,8 +567,8 @@ def _segment_identifiers(bp: dict, mkt: dict, crm: dict, ents: dict, rep: Report
     other than is_set and is_not_set) is refused when its audience, relation hop or field does not resolve, when the
     field is a contact identifier (type phone or email, on the audience entity or one hop away through a relation or
     a link field), or when the value looks like a phone number or an email address (or is a long whole number on a
-    non-numeric field) whatever the field type. A presence test carries no value; on a plain field id it is not
-    checked for resolution, so it may name an engine field the Blueprint does not declare (BP-MOD-001). On a dotted
+    non-numeric field) whatever the field type. A presence test carries no value, but its field must resolve too
+    (BPL-060): an undeclared field cannot be hidden, so nothing could limit who sees the member count. On a dotted
     path, for every op, the owner must be a declared relation or link field of the audience entity and its target
     entity must exist. Literal values would keep personal data in Blueprint versions and diffs. Unresolved
     audience: one error per segment with a filter, at its audience.
@@ -578,8 +578,7 @@ def _segment_identifiers(bp: dict, mkt: dict, crm: dict, ents: dict, rep: Report
     `hiddenFields` of a role in the segment's `visibleToRoles`, or has its own `visibleToRoles` that lacks a role
     of the segment, or when a role of the segment has no permission row on the audience entity or the hop target
     (a child_table target follows the parent's row). Otherwise the member count or the recipients would reveal a
-    value the role may not see. A field the Blueprint does not declare cannot be listed in `hiddenFields`
-    (BP-REF-001), so presence on it is not visibility-checked here (BPL-060 duty)."""
+    value the role may not see."""
     bound = as_dict(crm.get("entities"))
     hidden_by_role = _hidden_by_role(bp)
     for i, seg in items(mkt.get("segments")):
@@ -593,7 +592,7 @@ def _segment_identifiers(bp: dict, mkt: dict, crm: dict, ents: dict, rep: Report
                     rep.error("BP-MOD-006", ptr("modules", "marketing", "segments", i, "filters", j),
                               f"segment filter on '{flt['field']}' is refused: {why}; the member count would reveal "
                               "a value the segment's roles may not see")
-        filters = [(j, f) for j, f in items(seg.get("filters")) if f.get("op") not in _PRESENCE_OPS]
+        filters = list(items(seg.get("filters")))
         if not list(items(seg.get("filters"))):
             continue
         concept = seg.get("audience")
@@ -613,9 +612,14 @@ def _segment_identifiers(bp: dict, mkt: dict, crm: dict, ents: dict, rep: Report
         for j, flt in filters:
             field = flt.get("field")
             path = ptr("modules", "marketing", "segments", i, "filters", j)
+            presence = flt.get("op") in _PRESENCE_OPS
+            if presence and isinstance(field, str) and "." in field:
+                continue  # a presence path is judged by _filter_visibility above
             ftype, why = _resolve_field(field, ents[eid][1], ents) if isinstance(field, str) else (None, "no field")
             if ftype is None:
                 rep.error("BP-MOD-006", path, f"segment filter field '{field}' does not resolve: {why}")
+            elif presence:
+                continue
             elif ftype in _IDENTIFIER_TYPES:
                 rep.error("BP-MOD-006", path, f"segment filter on identifier field '{field}' may only be is_set or is_not_set")
             elif _identifier_literal(flt.get("value"), ftype):

@@ -2,6 +2,8 @@
 Covers A01/A02 (hidden text), A09/A12 (bidi, digits), A22 (stated totals), A32 (confidence), determinism."""
 import json
 
+import pytest
+
 from connectors import RunContext, iter_envelopes, run_connector
 from connectors.intake import IntakeConnector
 from intake_fakes import FakeOcrEngine, hidden, png, tokens
@@ -161,10 +163,103 @@ def test_ambiguous_separator_and_day_month_need_check():
 def test_currency_forms_and_symbol_ambiguity():
     for line, code, amb in (("Total 10.00 SAR", "SAR", False), ("المجموع ١٠٫٠٠ د.إ", "AED", False),
                             ("Total 10 EGP", "EGP", False), ("المجموع ١٠ ريال قطري", "QAR", False),
-                            ("Total ﷼ 10.00", "SAR", True)):
+                            ("Total ﷼ 10.00", None, True)):
         v = vals(run([tokens([line])])[0])
-        assert v["field:currency#norm"]["text"] == code
+        assert v.get("field:currency#norm", {}).get("text") == code
         assert ("ambiguous_symbol" in v["field:currency#meta"]["text"]) is amb
+
+
+def test_bare_rial_sign_leaves_currency_unset_for_a_human():
+    # Q-117: a bare rial sign may be SAR or QAR; no default, the value goes to a human.
+    out, _ = run([tokens(["Total ﷼ 10.00"])])
+    v = vals(out)
+    assert "field:currency#norm" not in v
+    assert v["field:currency"]["text"] == "﷼"
+    assert "needs_human_check=true" in v["field:currency#meta"]["text"]
+    assert "SAR" not in v["field:currency#meta"]["text"]
+    assert len(issues(out, "needs_human_check")) >= 1
+    # an explicit code on the same line still wins over the bare sign
+    assert vals(run([tokens(["Total ﷼ 10.00 ر.ق"])])[0])["field:currency#norm"]["text"] == "QAR"
+    # the first line with a currency decides: a later explicit code does not fill in the bare sign
+    assert "field:currency#norm" not in vals(run([tokens(["Subtotal ﷼ 10.00", "Total 10.00 SAR"])])[0])
+
+
+# #642 review rounds 1 and 2: SR and QR count only as a whole token beside a money-shaped amount
+# (decimal places) on a money line; anything else leaves the bare rial sign unset for a human.
+SIGN = "Total ﷼ 10.00"
+NOT_A_CODE = (
+    ["QR Code", SIGN], [SIGN + " QR code"], ["Sr. Accountant", SIGN], ["رمز QR", SIGN],
+    ["QR2024-001", SIGN], ["Ref SR12345", SIGN], ["SR2024-17", SIGN], ["Invoice 7QR", SIGN], ["Ref 12345SR", SIGN],
+    ["Level 3 Sr. Accountant", SIGN], ["Tel 5551234 Sr. Accountant", SIGN], [SIGN + " Sr. Accountant"],
+    [SIGN + " QR-code"], [SIGN + " QR Scan"], [SIGN + " QR رمز"],
+    ["QR 123456", SIGN], ["Scan QR 1 of 2", SIGN], ["Invoice 2024 QR", SIGN], ["P.O. Box 12 SR Trading", SIGN],
+    # partner review H1: SR or QR glued to a dotted number is a reference, not a currency
+    ["Total QR2024.12 ﷼ 10.00"], ["Total ref SR2024.11 ﷼ 10.00"], ["Total (PO SR1234.56) ﷼ 10.00"],
+    ["Subtotal ref SR1024.01 100.00", SIGN], ["VAT QR2024.11 1.50", SIGN], ["Total SR10.00 ﷼"],
+    ["Widget SR2024.11 2 5.00 10.00", SIGN], ["Widget QR12.50 2 5.00 10.00", SIGN],
+    # partner review M1: an item description ending in QR or SR is not a currency
+    ["ملصق QR 2.00 5.00 10.00", SIGN], ["Toner HP SR 250.00 1 250.00", SIGN],
+    # partner review L2: after the code only the line end, a closing bracket or an amount
+    [SIGN + " QR (scan to pay)"], [SIGN + " QR *"],
+    # line-by-line round 4 item 6: after the code only a money amount, a closing bracket or the line end
+    [SIGN + " QR 12345"], [SIGN + " QR 2D"], [SIGN + " QR 1 of 2"],
+    # line-by-line round 4 item 1 (partner M2): Arabic short forms touching letters are sentence ends, not codes
+    ["شركة الأفق للاستثمار. قسم المبيعات", SIGN], ["مرحبا بكم في المتجر. سعداء بخدمتكم", SIGN],
+    ["البائع: مؤسسة البدر. سجل 123", SIGN], ["مركز الخليج. مكة المكرمة", SIGN],
+    ["يستحق الدفع خلال 30 يوما من تاريخ الإصدار. قيمة الفاتورة", SIGN], ["دار.سلام", SIGN], ["مدرهم", SIGN],
+)
+
+
+@pytest.mark.parametrize("doc", NOT_A_CODE)
+def test_qr_and_sr_not_beside_a_money_amount_leave_the_bare_sign_unset(doc):
+    out, _ = run([tokens(doc)])
+    v = vals(out)
+    assert "field:currency#norm" not in v
+    assert "needs_human_check=true" in v["field:currency#meta"]["text"]
+
+
+@pytest.mark.parametrize("line,code", (("Total 10.00 SR", "SAR"), ("Total SR 10.00", "SAR"),
+                                       ("Total 10.00 QR", "QAR"), ("Total QR 1,250.00", "QAR"),
+                                       ("Total ﷼ 10.00 QR", "QAR"), ("VAT 15% 1.50 SR", "SAR")))
+def test_qr_and_sr_beside_a_money_amount_on_a_money_line_are_a_currency(line, code):
+    v = vals(run([tokens([line])])[0])
+    assert v["field:currency#norm"]["text"] == code
+    assert "needs_human_check=false" in v["field:currency#meta"]["text"]
+
+
+@pytest.mark.parametrize("line,code", (("الإجمالي 57.50 ر.س", "SAR"), ("الإجمالي 345.00 ر. س", "SAR"),
+                                       ("الإجمالي 10ر.س", "SAR"), ("الإجمالي ر.ق 10.00", "QAR"),
+                                       ("الإجمالي 10.00 ج.م", "EGP"), ("الإجمالي 10.00 ر.س.", "SAR"),
+                                       ("الإجمالي 10.00 د.إ", "AED"), ("الإجمالي 10 درهم", "AED"),
+                                       ("Total 10.00 QR 2.70", "QAR")))
+def test_arabic_short_forms_with_no_letter_beside_them_are_a_currency(line, code):
+    assert vals(run([tokens([line])])[0])["field:currency#norm"]["text"] == code
+
+
+def test_item_description_code_does_not_override_the_stated_total_currency():
+    # partner review M1: "رمز QR" in an item description must not beat ر.س on the total line
+    out, _ = run([tokens(["طباعة رمز QR 1.00 50.00 50.00", "الإجمالي 57.50 ر.س"])])
+    assert vals(out)["field:currency#norm"]["text"] == "SAR"
+
+
+@pytest.mark.parametrize("line", ("Widget A 2 pcs 50.00 5.00 95.00", "Widget A x2 50.00 5.00 95.00",
+                                  "Widget A #2 50.00 5.00 95.00", "Widget A 2 50.00 5.00 95.00"))
+def test_digit_in_item_description_is_flagged_for_a_possible_extra_column(line):
+    # partner review M4: any digit in the description may be a hidden number column; flag, never guess
+    v = vals(run([tokens([line, "Total 95.00 SAR"])])[0])
+    meta = v["field:line_item_1.quantity#meta"]["text"]
+    assert "needs_human_check=true" in meta and "extra_number_column" in meta
+
+
+def test_line_with_more_than_three_number_columns_is_flagged():
+    # Q-117: tables beyond three number columns are flagged, never guessed.
+    out, _ = run([tokens(["Widget A 2 50.00 5.00 95.00", "Total 95.00 SAR"])])
+    v = vals(out)
+    for k in ("description", "quantity", "unit_price", "amount"):
+        meta = v[f"field:line_item_1.{k}#meta"]["text"]
+        assert "needs_human_check=true" in meta and "extra_number_column" in meta, k
+    v = vals(run([tokens(["Widget A 2 5.00 10.00", "Total 10.00 SAR"])])[0])
+    assert "needs_human_check=false" in v["field:line_item_1.amount#meta"]["text"]
 
 
 def test_bidi_and_zero_width_controls_in_ocr_text_are_stripped_and_counted():

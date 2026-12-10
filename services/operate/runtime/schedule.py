@@ -3,7 +3,7 @@
 A schedule belongs to one tenant and one owner, both from the verified principal; its agent role must be one of the
 owner's own roles, and its tools must be on that role's agent menu (`allowlist.resolve_allowlist`) and pass the
 draft-only rule. At run time the owner's roles and the tools are re-checked: losing the role suspends (ALP-026), and
-every suspension queues a notice for the tenant's admins (`admin_notice`), sent outside the lock and retried until sent.
+every suspension queues a notice for the tenant's admins (`admin_notice`), sent outside the lock, retried with back-off.
 A run only sees a `RunContext` (caller, complete, draft): the model-call port sits behind a private wrapper that forces
 taint (ALP-019), masks identifiers in every inline text block (OPR-026), meters the run from the port's own events and
 enforces the wall-clock limit. Before any model port is made, the tenant's market is checked (OPR-026, ADR-0076
@@ -21,6 +21,7 @@ import math
 import re
 import secrets
 import threading
+import time
 from datetime import datetime, timezone
 from dataclasses import dataclass, replace
 
@@ -49,6 +50,8 @@ MAX_STEP_S = 31 * 86400                 # a larger forward gap is a fresh start 
 REBASE_AFTER = 3                        # consecutive, mutually consistent backward readings before a rebase
 MAX_EPOCH_S = 4_102_444_800             # 2100-01-01: a larger reading is a clock fault
 MAX_DRAFTS = 50                         # proposals per run (keeps the review queue reviewable)
+NOTICE_BASE_S, NOTICE_MAX_BACKOFF_S = 300, 86400  # admin notice retry: doubling from 5 minutes, at most a day apart
+NOTICE_PASS_S = 2.0                     # wall-clock budget for sending notices in one tick (slow channels wait)
 MAX_FAILURES = 3                        # consecutive self-caused failed runs before the schedule is suspended
 SELF_CAUSED = frozenset({"run_failed", "tool_not_allowed", "draft_only"})  # platform outages never count
 TRACED = frozenset({"agent.run_started", "agent.run_completed", "agent.run_failed", "agent.tool_proposed",
@@ -230,14 +233,14 @@ class Scheduler:
     a model-call port bound to that principal with at least a `tenant` and a `run` layer; `clock()` gives epoch
     seconds; `emit(record)` is the audit sink; `market_for(tenant)` gives the tenant's market from a trusted store
     (required: there is no default, so a host cannot forget the OPR-026 market check); `notifier.notify(notice)` tells
-    the tenant's admins that a schedule was suspended (ALP-026). With no notifier, notices stay pending and are logged."""
+    the tenant's admins that a schedule was suspended (ALP-026). With no notifier, notices stay pending (logged once)."""
 
     def __init__(self, tool_defs, roles_of, port_factory, clock, emit, *, market_for, notifier=None):
         if not callable(market_for):
             raise TypeError("market_for is required")
         if notifier is not None and not callable(getattr(notifier, "notify", None)):
             raise TypeError("notifier needs a notify method")
-        self._notifier, self._notices = notifier, []   # suspension notices not yet delivered (ALP-026)
+        self._notifier, self._notices = notifier, []   # [notice, attempts, next attempt time], undelivered (ALP-026)
         self._defs, self._roles_of, self._factory = tool_defs, roles_of, port_factory
         self._market_for = market_for
         self._clock, self._emit = clock, emit
@@ -477,32 +480,49 @@ class Scheduler:
                                 exc.code if isinstance(exc, ScheduleRefused) else "run_failed")
             if rec is not None:
                 out.append(rec)
-        self._send_notices()
+        self._send_notices(now)
         return out
 
-    def pending_notices(self) -> tuple:
+    def pending_notices(self, tenant_id: str) -> tuple:
+        """Undelivered notices of one tenant. For the host and tests only: never behind a tenant-facing route."""
+        if not (isinstance(tenant_id, str) and tenant_id):
+            raise ValueError("tenant_id is required")
         with self._lock:
-            return tuple(self._notices)
+            return tuple(p[0] for p in self._notices if p[0].tenant_id == tenant_id)
 
-    def _send_notices(self) -> None:
-        """Outside the lock. A notice that fails, or that has no notifier, stays pending for the next tick; the
-        schedule stays suspended whatever happens here."""
+    def _send_notices(self, now) -> None:
+        """Outside the lock, on a tick that runs. Never dropped: a failed notice is retried after a doubling interval
+        (at most NOTICE_MAX_BACKOFF_S), logged at its first failure and when the interval grows. After one failure a
+        tenant's other notices wait for the next tick, and the pass stops at NOTICE_PASS_S, so one tenant's slow or
+        broken channel cannot hold back the tick. The schedule stays suspended whatever happens here."""
+        if self._notifier is None:
+            return                                                # logged once, when the notice was queued
         with self._lock:
             todo, self._notices = self._notices, []
-        done, failed = 0, []
+        done, keep, failed_tenants, stop_at = 0, [], set(), time.monotonic() + NOTICE_PASS_S
         try:
-            for n in todo:
+            for p in todo:
+                n, attempts, due = p
+                if due > now or n.tenant_id in failed_tenants or time.monotonic() >= stop_at:
+                    keep.append(p)
+                    done += 1
+                    continue
                 try:
-                    if self._notifier is None:
-                        raise LookupError("no notifier")
                     self._notifier.notify(n)
                 except Exception as exc:
-                    log.error("suspension notice %s not delivered: %s", n.notice_id, type(exc).__name__)
-                    failed.append(n)
+                    failed_tenants.add(n.tenant_id)
+                    wait = min(NOTICE_BASE_S * 2 ** min(attempts, 20), NOTICE_MAX_BACKOFF_S)
+                    if attempts == 0 or wait > NOTICE_BASE_S * 2 ** min(attempts - 1, 20):
+                        log.error("suspension notice %s not delivered (attempt %d, next in %d s): %s", n.notice_id,
+                                  attempts + 1, wait, type(exc).__name__)
+                    keep.append([n, attempts + 1, now + wait])
+                else:
+                    if attempts:
+                        log.info("suspension notice %s delivered after %d failed attempts", n.notice_id, attempts)
                 done += 1
         finally:
             with self._lock:
-                self._notices = failed + todo[done:] + self._notices
+                self._notices = keep + todo[done:] + self._notices
 
     def _clock_event(self, type_: str, last) -> None:
         try:
@@ -582,8 +602,10 @@ class Scheduler:
         finally:                                                  # suspend even if the audit fails
             self._s[sid] = replace(self._s[sid], active=False)
             try:
-                self._notices.append(notice_for(cur.tenant_id, cur.id, cur.owner_id, reason, cur.version,
-                                                self._last_now))
+                self._notices.append([notice_for(cur.tenant_id, cur.id, cur.owner_id, reason, cur.version,
+                                                 self._last_now), 0, -math.inf])
+                if self._notifier is None:
+                    log.error("schedule %s suspended; no notifier, so its admin notice stays pending", sid)
             except ValueError:
                 log.error("schedule %s suspended without an admin notice", sid)
 

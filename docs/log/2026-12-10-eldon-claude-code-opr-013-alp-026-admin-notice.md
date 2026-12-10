@@ -22,3 +22,6 @@ Unknown.
 
 ## Next step
 OPR-013: real notifier (PLT-005 admin lookup, channel delivery, i18n strings), owner notification, an audit type for a delivered notice, ALP-025.
+
+## Review round 1 (same session)
+- Fixed Eldon item 1 and partner M2: notice retry with doubling back-off (5 min to 1 day), never dropped, bounded logs, one failure per tenant per tick, 2 s send budget per tick; no notifier logs once. Items 2 to 4 and L3/L4: `pending_notices(tenant_id)`, fake dedups per tenant, `SuspensionNotice` validates itself and derives `message_key`. ADR-0064 item 9 and Consequences reworded (next tick that runs, past-event wording, per-recipient idempotence, required notifier at host wiring, catalogue strings, pending alert). 8 new tests.

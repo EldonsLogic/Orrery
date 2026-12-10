@@ -4,10 +4,13 @@ The scheduler builds a `SuspensionNotice` from the stored schedule (never from a
 `AdminNotifier`. The notice carries ids and codes only: no text, tool arguments or model output. What the admin reads
 comes from the i18n catalogue through `message_key`, rendered by the delivery channel. The real notifier (a later
 slice) resolves the admins of `notice.tenant_id` from the identity service (PLT-005) and delivers to them only; it
-raises on any failure, and the scheduler keeps the notice pending and retries it on the next tick. It must be
-idempotent on `notice_id`, because a retry can follow a delivery whose answer was lost."""
+raises on any failure, and the scheduler keeps the notice pending and retries it with back-off. It must be idempotent
+per (`tenant_id`, `notice_id`) and per recipient, because a retry can follow a delivery whose answer was lost or that
+reached some admins only. The channel must escape every field it renders; ids are opaque, never markup.
+A notice can arrive after the owner resumed the schedule: it reports a past event ("was suspended at `at`")."""
 from __future__ import annotations
 
+import math
 from dataclasses import asdict, dataclass
 from typing import Protocol
 
@@ -28,24 +31,32 @@ class SuspensionNotice:
     reason: str
     version: int
     at: float | None
-    message_key: str
+
+    def __post_init__(self):
+        if self.reason not in REASONS:
+            raise ValueError("unknown suspension reason")
+        if not (all(isinstance(v, str) and v for v in (self.tenant_id, self.schedule_id, self.owner_id))
+                and type(self.version) is int
+                and (self.at is None or (type(self.at) in (int, float) and math.isfinite(self.at)))
+                and self.notice_id == f"{self.schedule_id}_v{self.version}_suspended"):
+            raise ValueError("malformed notice")
+
+    @property
+    def message_key(self) -> str:
+        return MESSAGE_KEY.format(reason=self.reason)            # derived from the checked reason, never supplied
 
     def as_dict(self) -> dict:
-        return asdict(self)
+        return asdict(self) | {"message_key": self.message_key}
 
 
 def notice_for(tenant_id, schedule_id, owner_id, reason, version, at) -> SuspensionNotice:
-    if reason not in REASONS:
-        raise ValueError("unknown suspension reason")
-    if not all(isinstance(v, str) and v for v in (tenant_id, schedule_id, owner_id)) or type(version) is not int:
-        raise ValueError("malformed notice")
-    return SuspensionNotice(f"{schedule_id}_v{version}_suspended", tenant_id, schedule_id, owner_id, reason, version,
-                            at, MESSAGE_KEY.format(reason=reason))
+    return SuspensionNotice(f"{schedule_id}_v{version}_suspended", tenant_id, schedule_id, owner_id, reason, version, at)
 
 
 class AdminNotifier(Protocol):
     def notify(self, notice: SuspensionNotice) -> None:
-        """Deliver to the admins of `notice.tenant_id` only. Raise on any failure; never deliver across tenants."""
+        """Deliver to the admins of `notice.tenant_id` only, idempotent per (`tenant_id`, `notice_id`) and per
+        recipient. Raise on any failure; never deliver across tenants."""
 
 
 class FakeAdminNotifier:
@@ -59,8 +70,8 @@ class FakeAdminNotifier:
     def notify(self, notice: SuspensionNotice) -> None:
         if not isinstance(notice, SuspensionNotice):
             raise TypeError("not a suspension notice")
-        if any(n.notice_id == notice.notice_id for n in self.sent):
-            return                                                # idempotent on notice_id
+        if any((n.tenant_id, n.notice_id) == (notice.tenant_id, notice.notice_id) for n in self.sent):
+            return                                                # idempotent per tenant and notice id
         admins = self._admins.get(notice.tenant_id, ())
         if not admins:
             raise NoTenantAdmins(notice.tenant_id)

@@ -10,14 +10,20 @@ engine-supplied totals after checking taxable + VAT = grand total (ADR-0031).
 Rendering is deterministic and fails closed: invalid data, rejected branding or any deviation from
 the locked layout raises, it never falls back to a weaker page.
 
+The quote and purchase order can print a numeric Hijri (Umm al-Qura) issue date beside the
+Gregorian one (ERP-019); see ``_hijri_rows``.
+
 Arabic copy new in ERP-016 is UNREVIEWED (ADR-0033); see ``document_labels``.
 """
 
 from __future__ import annotations
 
+import logging
 import re
 from datetime import date
 from typing import Any, Mapping
+
+from change_engine.i18n.hijri import HijriDateError, display_enabled, localise_digits, to_hijri
 
 from .bilingual_tax_invoice import (
     BILINGUAL_LABELS,
@@ -60,6 +66,10 @@ _ZATCA_KINDS = {"standard": "tax_invoice_zatca_sa_standard",
 # approved status stays unreviewed copy (ADR-0033) and prints only in dev and test (ERP-037).
 _HIJRI_REVIEW_STATUS_RE = re.compile(r'data-review-status="([^"]*)"')
 _HIJRI_APPROVED_STATUS = "reviewed"
+# Q-145: no Hijri date before 1365 AH until the pinned table is confirmed (the holiday calendar's
+# floor too). The converter itself refuses dates past the end of its table (1500 AH).
+_HIJRI_MIN_YEAR = 1365
+_log = logging.getLogger(__name__)
 
 
 class UaeTaxInvoiceModeUnavailable(ValueError):
@@ -494,14 +504,52 @@ def _validate_commercial(data: Mapping[str, Any], *, id_key: str, due_key: str,
     return doc_id, issue, due, currency, checked
 
 
+def _hijri_rows(issue: str, locale: dict[str, Any] | None,
+                compliance_profile: dict[str, Any] | None) -> list[tuple[tuple[str, str], str]]:
+    """The numeric Hijri issue-date row of a quote or purchase order, or no row (ERP-019).
+
+    Computed from the Gregorian ``issue_date``, which stays the date of record (RULES 31); a
+    payload value is never read. Off unless the settings enable it, and unusable settings raise.
+    As on the tax invoice, a date the calendar cannot give (outside the Umm al-Qura range, or no
+    converter) omits the row and logs why: the document stays valid on its Gregorian date.
+    """
+    locale = {} if locale is None else locale
+    profile = {} if compliance_profile is None else compliance_profile
+    enabled = display_enabled(locale, profile, country_default=False)
+    number_system = locale.get("numberSystem", "western")
+    localise_digits("", number_system)  # explicit settings errors fail closed
+    if not enabled:
+        return []
+    try:
+        hijri = to_hijri(issue)
+        if int(hijri[:4]) < _HIJRI_MIN_YEAR:
+            raise HijriDateError("calendar_range")
+    except HijriDateError as error:
+        if error.code not in ("calendar_unavailable", "calendar_range"):
+            raise
+        _log.warning("Hijri date omitted from quote or purchase order print: %s", error.code)
+        return []
+    value = localise_digits(hijri, number_system)
+    if number_system == "eastern_arabic":
+        # A hyphen between Arabic-Indic digits runs right to left, which prints the year last;
+        # left-to-right marks keep year-month-day, the order of the Gregorian date above it.
+        value = value.replace("-", "\u200e-\u200e")
+    return [(_pair("hijri_date"), _ltr(value))]
+
+
 @in_print_context
 def render_branded_quote_html(
     quote_data: Mapping[str, Any],
     *,
     branding: Any = None,
     entitlements: Mapping[str, Any] | None = None,
+    locale: dict[str, Any] | None = None,
+    compliance_profile: dict[str, Any] | None = None,
 ) -> str:
-    """Tenant-branded bilingual quotation (not a tax invoice; no QR)."""
+    """Tenant-branded bilingual quotation (not a tax invoice; no QR).
+
+    ``locale`` and ``compliance_profile`` turn on the Hijri issue date (ERP-019).
+    """
     brand = resolve_document_branding(branding, entitlements=entitlements)
     quote_id, issue, valid_until, currency, checked = _validate_commercial(
         snapshot_document(quote_data), id_key="quote_id", due_key="valid_until",
@@ -522,6 +570,7 @@ def render_branded_quote_html(
     meta = [
         (_pair("quote_number"), _ltr(quote_id)),
         (_pair("issue_date"), _ltr(issue)),
+        *_hijri_rows(issue, locale, compliance_profile),
         (_pair("valid_until"), _ltr(valid_until)),
     ]
     reference = str(quote_data.get("reference") or "").strip()
@@ -548,8 +597,13 @@ def render_branded_purchase_order_html(
     *,
     branding: Any = None,
     entitlements: Mapping[str, Any] | None = None,
+    locale: dict[str, Any] | None = None,
+    compliance_profile: dict[str, Any] | None = None,
 ) -> str:
-    """Tenant-branded bilingual purchase order (not a tax invoice; no QR)."""
+    """Tenant-branded bilingual purchase order (not a tax invoice; no QR).
+
+    ``locale`` and ``compliance_profile`` turn on the Hijri issue date (ERP-019).
+    """
     brand = resolve_document_branding(branding, entitlements=entitlements)
     po_id, issue, required_by, currency, checked = _validate_commercial(
         snapshot_document(po_data), id_key="po_id", due_key="required_by",
@@ -559,6 +613,7 @@ def render_branded_purchase_order_html(
     meta = [
         (_pair("po_number"), _ltr(po_id)),
         (_pair("issue_date"), _ltr(issue)),
+        *_hijri_rows(issue, locale, compliance_profile),
         (_pair("required_by"), _ltr(required_by)),
     ]
     payment_terms = str(po_data.get("payment_terms") or "").strip()

@@ -45,8 +45,8 @@ def test_duplicate_step_key_refuses_the_compile(monkeypatch):
     import compiler.core as core
     real = core.steps_from_ops
 
-    def dup(ops):
-        steps, skipped, issues = real(ops)
+    def dup(ops, **kw):
+        steps, skipped, issues = real(ops, **kw)
         return steps + [dict(steps[0])], skipped, issues
     monkeypatch.setattr(core, "steps_from_ops", dup)
     r = H.compile_fixture()

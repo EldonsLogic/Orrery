@@ -1,0 +1,3032 @@
+{
+  "artifactSchema": "0.4.0",
+  "artifactId": "art_0800c75d7e69a10233c0930cf0d71690",
+  "kind": "forward",
+  "compiler": {
+    "name": "bpl-compiler",
+    "version": "0.1.0"
+  },
+  "blueprint": {
+    "id": "trading-distribution-fixture",
+    "base": {
+      "hash": "sha256:62ada42b8a2d699ae34c17afcdb4a499e9ddbb75e8d77b0815668f30e5446bee",
+      "revision": 1
+    },
+    "target": {
+      "hash": "sha256:e529de6db15a95b3e466230eeab16dc6e1937a02a3ec48077763e84f2b3ec587",
+      "revision": 2
+    },
+    "diffHash": "sha256:1132d1f91011809fa796e756c69bbf0161483b35fbcfa51d4663d4f8915dd35c"
+  },
+  "engineTarget": {
+    "adapter": "change_engine",
+    "versionSet": "set-example"
+  },
+  "components": [
+    {
+      "id": "compliance.zatca_sa",
+      "version": "0.1.0",
+      "certificationLevel": "reviewed",
+      "manifestDigest": "sha256:2430eb392250c233f29f25814f8acbcc490f653fa7f52ac6324485a3d57dbc80"
+    },
+    {
+      "id": "core.customer",
+      "version": "0.1.0",
+      "certificationLevel": "tested",
+      "manifestDigest": "sha256:9a80438b51824a7a20a3858f058bb204e9333d4eb26a40d34b3d1fec05526f4e"
+    },
+    {
+      "id": "core.item",
+      "version": "0.1.0",
+      "certificationLevel": "tested",
+      "manifestDigest": "sha256:6ece121b1922acb967579a362c6628e22029eff9d3d88134b6758ddedcb17be2"
+    },
+    {
+      "id": "core.sales_invoice",
+      "version": "0.1.0",
+      "certificationLevel": "reviewed",
+      "manifestDigest": "sha256:9671d7c285a36c1b94b7557439556debe4203f077729f3378d70aab85930e348"
+    },
+    {
+      "id": "core.sales_order",
+      "version": "0.1.0",
+      "certificationLevel": "tested",
+      "manifestDigest": "sha256:96d852783c9a6340a7190664c9cabe9e63345866d8c2b5a54ee65da6982d373d"
+    },
+    {
+      "id": "core.supplier",
+      "version": "0.1.0",
+      "certificationLevel": "tested",
+      "manifestDigest": "sha256:2c1a94b6a0fb0ab84451fa665f68eef1c8a416d069bea2992fceb28029baef63"
+    },
+    {
+      "id": "finance.payment_entry",
+      "version": "0.1.0",
+      "certificationLevel": "reviewed",
+      "manifestDigest": "sha256:7574d79eaf09bf0b4c45b5b100199f4f20b415ef1d8568a9e3f3a57f724fac0c"
+    },
+    {
+      "id": "purchasing.purchase_invoice",
+      "version": "0.1.0",
+      "certificationLevel": "reviewed",
+      "manifestDigest": "sha256:da81d77eb614500a4fba8a7733bad04b6b929bad05515cd757076c84e5a3d3f3"
+    },
+    {
+      "id": "purchasing.purchase_order",
+      "version": "0.1.0",
+      "certificationLevel": "tested",
+      "manifestDigest": "sha256:38a67c7bac04d1a69d00c759db94bc7e2460bf947753a35312da54c602d7ef97"
+    },
+    {
+      "id": "purchasing.purchase_receipt",
+      "version": "0.1.0",
+      "certificationLevel": "tested",
+      "manifestDigest": "sha256:12115821d614c9572f4344da49e3089ca548f4f6a4ef3721776711a8739fea0f"
+    },
+    {
+      "id": "sales.credit_note",
+      "version": "0.1.0",
+      "certificationLevel": "reviewed",
+      "manifestDigest": "sha256:5666758fa7eefdd9267a0c7e50a38382d5c3254334daf297232d308bfe5e01dc"
+    },
+    {
+      "id": "sales.delivery_note",
+      "version": "0.1.0",
+      "certificationLevel": "tested",
+      "manifestDigest": "sha256:6477334cbdbd774bf53ee72058860c04ead18122672d1f22d8c4224509065d8e"
+    },
+    {
+      "id": "sales.price_list",
+      "version": "0.1.0",
+      "certificationLevel": "tested",
+      "manifestDigest": "sha256:3b24f1a8f56c3f076b2907c1cb358717b6f2b044a034e23d7ea5d50ea911779a"
+    },
+    {
+      "id": "sales.quote",
+      "version": "0.1.0",
+      "certificationLevel": "tested",
+      "manifestDigest": "sha256:e9317073d0ff5baf7bf67e277d7856bf943399fd622dafbf73cd80c0e52935ce"
+    },
+    {
+      "id": "stock.ledger",
+      "version": "0.1.0",
+      "certificationLevel": "reviewed",
+      "manifestDigest": "sha256:3a9848da571ddd9e90a3970093cf6bc36cf7b27409afb432ae8c2da25c86fada"
+    },
+    {
+      "id": "stock.transfer",
+      "version": "0.1.0",
+      "certificationLevel": "tested",
+      "manifestDigest": "sha256:845b32e5581940caa28129c0d703a97a8ffc71e8b0019126296735d4a3ee6fc8"
+    }
+  ],
+  "steps": [
+    {
+      "seq": 1,
+      "phase": 7,
+      "kind": "role.upsert",
+      "subject": {
+        "kind": "role",
+        "id": "accountant",
+        "parents": []
+      },
+      "pointer": "/roles/accountant",
+      "impact": "access",
+      "ddlImpact": "none",
+      "reversible": true,
+      "params": {
+        "definition": {
+          "id": "accountant",
+          "labels": {
+            "ar": "محاسب",
+            "en": "Accountant"
+          },
+          "function": "finance",
+          "scope": {
+            "type": "company"
+          },
+          "permissions": [
+            {
+              "entity": "customer",
+              "actions": [
+                "read",
+                "update",
+                "export"
+              ]
+            },
+            {
+              "entity": "supplier",
+              "actions": [
+                "read",
+                "export"
+              ]
+            },
+            {
+              "entity": "item",
+              "actions": [
+                "read",
+                "export"
+              ]
+            },
+            {
+              "entity": "price_list",
+              "actions": [
+                "read"
+              ]
+            },
+            {
+              "entity": "sales_quote",
+              "actions": [
+                "read"
+              ]
+            },
+            {
+              "entity": "sales_order",
+              "actions": [
+                "read",
+                "submit",
+                "export"
+              ]
+            },
+            {
+              "entity": "delivery_note",
+              "actions": [
+                "read",
+                "export"
+              ]
+            },
+            {
+              "entity": "sales_invoice",
+              "actions": [
+                "read",
+                "create",
+                "update",
+                "submit",
+                "cancel",
+                "export"
+              ]
+            },
+            {
+              "entity": "credit_note",
+              "actions": [
+                "read",
+                "update",
+                "approve",
+                "export"
+              ]
+            },
+            {
+              "entity": "purchase_order",
+              "actions": [
+                "read",
+                "submit",
+                "export"
+              ]
+            },
+            {
+              "entity": "purchase_receipt",
+              "actions": [
+                "read",
+                "export"
+              ]
+            },
+            {
+              "entity": "purchase_invoice",
+              "actions": [
+                "read",
+                "create",
+                "update",
+                "submit",
+                "export"
+              ]
+            },
+            {
+              "entity": "payment",
+              "actions": [
+                "read",
+                "create",
+                "update",
+                "submit",
+                "export"
+              ]
+            },
+            {
+              "entity": "stock_transfer",
+              "actions": [
+                "read"
+              ]
+            }
+          ],
+          "homeView": {
+            "layout": "worklist_and_kpis",
+            "reports": [
+              "receivables_aging",
+              "payables_aging",
+              "vat_summary"
+            ],
+            "quickActions": [
+              "invoice_order",
+              "submit_invoice",
+              "mark_paid"
+            ]
+          },
+          "canUseChatActions": true,
+          "provenance": {
+            "source": "interview",
+            "ref": "turn-011",
+            "humanEdited": false
+          }
+        }
+      },
+      "sourceOps": [
+        "/roles/accountant/homeView/quickActions"
+      ]
+    },
+    {
+      "seq": 2,
+      "phase": 7,
+      "kind": "role.upsert",
+      "subject": {
+        "kind": "role",
+        "id": "branch_sales_manager",
+        "parents": []
+      },
+      "pointer": "/roles/branch_sales_manager",
+      "impact": "access",
+      "ddlImpact": "none",
+      "reversible": true,
+      "params": {
+        "definition": {
+          "id": "branch_sales_manager",
+          "labels": {
+            "ar": "مدير مبيعات الفرع",
+            "en": "Branch sales manager"
+          },
+          "function": "sales",
+          "scope": {
+            "type": "branch",
+            "values": [
+              "branch_jeddah"
+            ]
+          },
+          "permissions": [
+            {
+              "entity": "customer",
+              "actions": [
+                "read",
+                "create",
+                "update",
+                "export"
+              ],
+              "hiddenFields": [
+                "credit_limit"
+              ]
+            },
+            {
+              "entity": "item",
+              "actions": [
+                "read"
+              ],
+              "hiddenFields": [
+                "cost_price"
+              ]
+            },
+            {
+              "entity": "price_list",
+              "actions": [
+                "read"
+              ]
+            },
+            {
+              "entity": "sales_quote",
+              "actions": [
+                "read",
+                "create",
+                "update",
+                "cancel",
+                "export"
+              ]
+            },
+            {
+              "entity": "sales_order",
+              "actions": [
+                "read",
+                "create",
+                "update",
+                "submit",
+                "cancel",
+                "export"
+              ]
+            },
+            {
+              "entity": "delivery_note",
+              "actions": [
+                "read"
+              ]
+            },
+            {
+              "entity": "sales_invoice",
+              "actions": [
+                "read",
+                "export"
+              ]
+            },
+            {
+              "entity": "credit_note",
+              "actions": [
+                "read",
+                "create",
+                "update",
+                "submit",
+                "export"
+              ]
+            }
+          ],
+          "homeView": {
+            "layout": "worklist_and_kpis",
+            "reports": [
+              "sales_overview"
+            ],
+            "quickActions": [
+              "submit_small",
+              "submit_discount",
+              "submit_large",
+              "cancel_draft"
+            ]
+          },
+          "provenance": {
+            "source": "interview",
+            "ref": "turn-017",
+            "humanEdited": false
+          }
+        }
+      },
+      "sourceOps": [
+        "/roles/branch_sales_manager/homeView/quickActions"
+      ]
+    },
+    {
+      "seq": 3,
+      "phase": 7,
+      "kind": "role.upsert",
+      "subject": {
+        "kind": "role",
+        "id": "general_manager",
+        "parents": []
+      },
+      "pointer": "/roles/general_manager",
+      "impact": "access",
+      "ddlImpact": "none",
+      "reversible": true,
+      "params": {
+        "definition": {
+          "id": "general_manager",
+          "labels": {
+            "ar": "المدير العام",
+            "en": "General manager"
+          },
+          "function": "general_manager",
+          "scope": {
+            "type": "company"
+          },
+          "permissions": [
+            {
+              "entity": "customer",
+              "actions": [
+                "read",
+                "update",
+                "export"
+              ]
+            },
+            {
+              "entity": "supplier",
+              "actions": [
+                "read",
+                "update",
+                "export"
+              ]
+            },
+            {
+              "entity": "item",
+              "actions": [
+                "read",
+                "update",
+                "export"
+              ]
+            },
+            {
+              "entity": "price_list",
+              "actions": [
+                "read",
+                "update",
+                "export"
+              ]
+            },
+            {
+              "entity": "sales_quote",
+              "actions": [
+                "read",
+                "export"
+              ]
+            },
+            {
+              "entity": "sales_order",
+              "actions": [
+                "read",
+                "update",
+                "cancel",
+                "approve",
+                "export"
+              ]
+            },
+            {
+              "entity": "delivery_note",
+              "actions": [
+                "read",
+                "export"
+              ]
+            },
+            {
+              "entity": "sales_invoice",
+              "actions": [
+                "read",
+                "cancel",
+                "export"
+              ]
+            },
+            {
+              "entity": "credit_note",
+              "actions": [
+                "read",
+                "export"
+              ]
+            },
+            {
+              "entity": "purchase_order",
+              "actions": [
+                "read",
+                "update",
+                "cancel",
+                "approve",
+                "export"
+              ]
+            },
+            {
+              "entity": "purchase_receipt",
+              "actions": [
+                "read",
+                "export"
+              ]
+            },
+            {
+              "entity": "purchase_invoice",
+              "actions": [
+                "read",
+                "export"
+              ]
+            },
+            {
+              "entity": "payment",
+              "actions": [
+                "read",
+                "export"
+              ]
+            },
+            {
+              "entity": "stock_transfer",
+              "actions": [
+                "read",
+                "export"
+              ]
+            }
+          ],
+          "homeView": {
+            "layout": "owner_overview",
+            "reports": [
+              "sales_overview",
+              "receivables_aging",
+              "payables_aging",
+              "stock_on_hand"
+            ],
+            "quickActions": [
+              "approve_large",
+              "approve_discount",
+              "approve_po"
+            ]
+          },
+          "provenance": {
+            "source": "interview",
+            "ref": "turn-005",
+            "humanEdited": false
+          }
+        }
+      },
+      "sourceOps": [
+        "/roles/general_manager/homeView/quickActions"
+      ]
+    },
+    {
+      "seq": 4,
+      "phase": 7,
+      "kind": "role.upsert",
+      "subject": {
+        "kind": "role",
+        "id": "owner",
+        "parents": []
+      },
+      "pointer": "/roles/owner",
+      "impact": "access",
+      "ddlImpact": "none",
+      "reversible": true,
+      "params": {
+        "definition": {
+          "id": "owner",
+          "labels": {
+            "ar": "المالك",
+            "en": "Owner"
+          },
+          "function": "owner",
+          "scope": {
+            "type": "company"
+          },
+          "permissions": [
+            {
+              "entity": "customer",
+              "actions": [
+                "read",
+                "create",
+                "update",
+                "export"
+              ]
+            },
+            {
+              "entity": "supplier",
+              "actions": [
+                "read",
+                "create",
+                "update",
+                "export"
+              ]
+            },
+            {
+              "entity": "item",
+              "actions": [
+                "read",
+                "create",
+                "update",
+                "export"
+              ]
+            },
+            {
+              "entity": "price_list",
+              "actions": [
+                "read",
+                "create",
+                "update",
+                "export"
+              ]
+            },
+            {
+              "entity": "sales_quote",
+              "actions": [
+                "read",
+                "export"
+              ]
+            },
+            {
+              "entity": "sales_order",
+              "actions": [
+                "read",
+                "create",
+                "update",
+                "cancel",
+                "approve",
+                "export"
+              ]
+            },
+            {
+              "entity": "delivery_note",
+              "actions": [
+                "read",
+                "export"
+              ]
+            },
+            {
+              "entity": "sales_invoice",
+              "actions": [
+                "read",
+                "cancel",
+                "export"
+              ]
+            },
+            {
+              "entity": "credit_note",
+              "actions": [
+                "read",
+                "export"
+              ]
+            },
+            {
+              "entity": "purchase_order",
+              "actions": [
+                "read",
+                "create",
+                "update",
+                "cancel",
+                "approve",
+                "export"
+              ]
+            },
+            {
+              "entity": "purchase_receipt",
+              "actions": [
+                "read",
+                "export"
+              ]
+            },
+            {
+              "entity": "purchase_invoice",
+              "actions": [
+                "read",
+                "export"
+              ]
+            },
+            {
+              "entity": "payment",
+              "actions": [
+                "read",
+                "export"
+              ]
+            },
+            {
+              "entity": "stock_transfer",
+              "actions": [
+                "read",
+                "export"
+              ]
+            }
+          ],
+          "homeView": {
+            "layout": "owner_overview",
+            "reports": [
+              "sales_overview",
+              "receivables_aging",
+              "payables_aging",
+              "stock_on_hand"
+            ],
+            "quickActions": [
+              "approve_large",
+              "approve_discount",
+              "approve_po"
+            ]
+          },
+          "isAdmin": true,
+          "provenance": {
+            "source": "interview",
+            "ref": "turn-004",
+            "humanEdited": false
+          }
+        }
+      },
+      "sourceOps": [
+        "/roles/owner/homeView/quickActions"
+      ]
+    },
+    {
+      "seq": 5,
+      "phase": 7,
+      "kind": "role.upsert",
+      "subject": {
+        "kind": "role",
+        "id": "sales_rep",
+        "parents": []
+      },
+      "pointer": "/roles/sales_rep",
+      "impact": "access",
+      "ddlImpact": "none",
+      "reversible": true,
+      "params": {
+        "definition": {
+          "id": "sales_rep",
+          "labels": {
+            "ar": "مندوب مبيعات",
+            "en": "Sales representative"
+          },
+          "function": "sales",
+          "scope": {
+            "type": "own_records"
+          },
+          "permissions": [
+            {
+              "entity": "customer",
+              "actions": [
+                "read",
+                "create",
+                "update"
+              ],
+              "hiddenFields": [
+                "credit_limit"
+              ]
+            },
+            {
+              "entity": "item",
+              "actions": [
+                "read"
+              ],
+              "hiddenFields": [
+                "cost_price"
+              ]
+            },
+            {
+              "entity": "price_list",
+              "actions": [
+                "read"
+              ]
+            },
+            {
+              "entity": "sales_quote",
+              "actions": [
+                "read",
+                "create",
+                "update",
+                "cancel"
+              ]
+            },
+            {
+              "entity": "sales_order",
+              "actions": [
+                "read",
+                "create",
+                "update",
+                "submit",
+                "cancel"
+              ]
+            },
+            {
+              "entity": "delivery_note",
+              "actions": [
+                "read"
+              ]
+            },
+            {
+              "entity": "sales_invoice",
+              "actions": [
+                "read"
+              ]
+            },
+            {
+              "entity": "credit_note",
+              "actions": [
+                "read",
+                "create"
+              ]
+            }
+          ],
+          "homeView": {
+            "layout": "task_list",
+            "reports": [
+              "my_orders"
+            ],
+            "quickActions": [
+              "submit_small",
+              "submit_discount",
+              "submit_large",
+              "cancel_draft"
+            ]
+          },
+          "provenance": {
+            "source": "template",
+            "ref": "trading_distribution@0.1.0",
+            "humanEdited": false
+          }
+        }
+      },
+      "sourceOps": [
+        "/roles/sales_rep/homeView/quickActions"
+      ]
+    },
+    {
+      "seq": 6,
+      "phase": 7,
+      "kind": "role.upsert",
+      "subject": {
+        "kind": "role",
+        "id": "warehouse_keeper",
+        "parents": []
+      },
+      "pointer": "/roles/warehouse_keeper",
+      "impact": "access",
+      "ddlImpact": "none",
+      "reversible": true,
+      "params": {
+        "definition": {
+          "id": "warehouse_keeper",
+          "labels": {
+            "ar": "أمين مستودع",
+            "en": "Warehouse keeper"
+          },
+          "function": "warehouse",
+          "scope": {
+            "type": "warehouse",
+            "values": [
+              "wh_riyadh",
+              "wh_jeddah"
+            ]
+          },
+          "permissions": [
+            {
+              "entity": "item",
+              "actions": [
+                "read"
+              ],
+              "hiddenFields": [
+                "cost_price",
+                "selling_price"
+              ]
+            },
+            {
+              "entity": "sales_order",
+              "actions": [
+                "read",
+                "submit"
+              ],
+              "readOnlyFields": [
+                "customer",
+                "order_date"
+              ]
+            },
+            {
+              "entity": "delivery_note",
+              "actions": [
+                "read",
+                "create",
+                "update",
+                "submit"
+              ]
+            },
+            {
+              "entity": "purchase_order",
+              "actions": [
+                "read",
+                "submit"
+              ],
+              "readOnlyFields": [
+                "supplier",
+                "order_date"
+              ]
+            },
+            {
+              "entity": "purchase_receipt",
+              "actions": [
+                "read",
+                "create",
+                "update",
+                "submit"
+              ]
+            },
+            {
+              "entity": "stock_transfer",
+              "actions": [
+                "read",
+                "create",
+                "update",
+                "submit"
+              ]
+            }
+          ],
+          "homeView": {
+            "layout": "worklist_and_kpis",
+            "reports": [
+              "stock_on_hand"
+            ],
+            "quickActions": [
+              "deliver",
+              "receive_po",
+              "dispatch_transfer",
+              "receive_transfer"
+            ]
+          },
+          "provenance": {
+            "source": "template",
+            "ref": "trading_distribution@0.1.0",
+            "humanEdited": false
+          }
+        }
+      },
+      "sourceOps": [
+        "/roles/warehouse_keeper/homeView/quickActions"
+      ]
+    },
+    {
+      "seq": 7,
+      "phase": 8,
+      "kind": "approval.upsert",
+      "subject": {
+        "kind": "approval",
+        "id": "discount_approval",
+        "parents": []
+      },
+      "pointer": "/approvals/discount_approval",
+      "impact": "access",
+      "ddlImpact": "none",
+      "reversible": true,
+      "params": {
+        "definition": {
+          "id": "discount_approval",
+          "labels": {
+            "ar": "اعتماد الخصم الأعلى من 10%",
+            "en": "Discount above 10 percent approval"
+          },
+          "appliesTo": {
+            "entity": "sales_order",
+            "action": "submit"
+          },
+          "conditions": [
+            {
+              "field": "discount_percent",
+              "op": "gt",
+              "value": 10
+            }
+          ],
+          "steps": [
+            {
+              "order": 1,
+              "approverRole": "general_manager",
+              "mode": "any_one",
+              "timeoutHours": 24,
+              "escalateToRole": "owner"
+            }
+          ],
+          "selfApproval": false,
+          "provenance": {
+            "source": "interview",
+            "ref": "turn-010",
+            "humanEdited": false
+          }
+        }
+      },
+      "sourceOps": [
+        "/approvals/discount_approval"
+      ]
+    },
+    {
+      "seq": 8,
+      "phase": 8,
+      "kind": "approval.upsert",
+      "subject": {
+        "kind": "approval",
+        "id": "large_sales_order_approval",
+        "parents": []
+      },
+      "pointer": "/approvals/large_sales_order_approval",
+      "impact": "access",
+      "ddlImpact": "none",
+      "reversible": true,
+      "params": {
+        "definition": {
+          "id": "large_sales_order_approval",
+          "labels": {
+            "ar": "اعتماد أوامر البيع الكبيرة",
+            "en": "Large sales order approval"
+          },
+          "appliesTo": {
+            "entity": "sales_order",
+            "action": "submit"
+          },
+          "conditions": [
+            {
+              "field": "total_amount",
+              "op": "gt",
+              "value": 50000
+            }
+          ],
+          "steps": [
+            {
+              "order": 1,
+              "approverRole": "general_manager",
+              "mode": "any_one",
+              "timeoutHours": 48,
+              "escalateToRole": "owner"
+            }
+          ],
+          "selfApproval": false,
+          "provenance": {
+            "source": "interview",
+            "ref": "turn-009",
+            "humanEdited": false
+          }
+        }
+      },
+      "sourceOps": [
+        "/approvals/large_sales_order_approval"
+      ]
+    },
+    {
+      "seq": 9,
+      "phase": 9,
+      "kind": "workflow.upsert",
+      "subject": {
+        "kind": "workflow",
+        "id": "sales_order_flow",
+        "parents": []
+      },
+      "pointer": "/workflows/sales_order_flow",
+      "impact": "config",
+      "ddlImpact": "none",
+      "reversible": true,
+      "params": {
+        "definition": {
+          "id": "sales_order_flow",
+          "entity": "sales_order",
+          "labels": {
+            "ar": "مسار أمر البيع",
+            "en": "Sales order flow"
+          },
+          "states": [
+            {
+              "id": "draft",
+              "labels": {
+                "ar": "مسودة",
+                "en": "Draft"
+              },
+              "kind": "initial"
+            },
+            {
+              "id": "pending_approval",
+              "labels": {
+                "ar": "بانتظار الاعتماد",
+                "en": "Pending approval"
+              },
+              "kind": "normal",
+              "locksEditing": true
+            },
+            {
+              "id": "approved",
+              "labels": {
+                "ar": "معتمد",
+                "en": "Approved"
+              },
+              "kind": "normal",
+              "locksEditing": true
+            },
+            {
+              "id": "delivered",
+              "labels": {
+                "ar": "تم التسليم",
+                "en": "Delivered"
+              },
+              "kind": "normal",
+              "locksEditing": true
+            },
+            {
+              "id": "invoiced",
+              "labels": {
+                "ar": "تمت الفوترة",
+                "en": "Invoiced"
+              },
+              "kind": "final",
+              "locksEditing": true
+            },
+            {
+              "id": "cancelled",
+              "labels": {
+                "ar": "ملغى",
+                "en": "Cancelled"
+              },
+              "kind": "final",
+              "locksEditing": true
+            }
+          ],
+          "transitions": [
+            {
+              "id": "submit_small",
+              "from": "draft",
+              "to": "approved",
+              "actionLabels": {
+                "ar": "اعتماد",
+                "en": "Confirm"
+              },
+              "allowedRoles": [
+                "sales_rep",
+                "branch_sales_manager"
+              ],
+              "guards": [
+                {
+                  "field": "total_amount",
+                  "op": "lte",
+                  "value": 50000
+                },
+                {
+                  "field": "discount_percent",
+                  "op": "lte",
+                  "value": 10
+                }
+              ],
+              "notify": [
+                "warehouse_keeper"
+              ]
+            },
+            {
+              "id": "submit_discount",
+              "from": "draft",
+              "to": "pending_approval",
+              "actionLabels": {
+                "ar": "إرسال للاعتماد (خصم)",
+                "en": "Send for approval (discount)"
+              },
+              "allowedRoles": [
+                "sales_rep",
+                "branch_sales_manager"
+              ],
+              "guards": [
+                {
+                  "field": "total_amount",
+                  "op": "lte",
+                  "value": 50000
+                },
+                {
+                  "field": "discount_percent",
+                  "op": "gt",
+                  "value": 10
+                }
+              ],
+              "notify": [
+                "general_manager"
+              ]
+            },
+            {
+              "id": "submit_large",
+              "from": "draft",
+              "to": "pending_approval",
+              "actionLabels": {
+                "ar": "إرسال للاعتماد (مبلغ كبير)",
+                "en": "Send for approval (large order)"
+              },
+              "allowedRoles": [
+                "sales_rep",
+                "branch_sales_manager"
+              ],
+              "guards": [
+                {
+                  "field": "total_amount",
+                  "op": "gt",
+                  "value": 50000
+                }
+              ],
+              "notify": [
+                "general_manager"
+              ]
+            },
+            {
+              "id": "approve_large",
+              "from": "pending_approval",
+              "to": "approved",
+              "actionLabels": {
+                "ar": "اعتماد الطلب الكبير",
+                "en": "Approve large order"
+              },
+              "allowedRoles": [
+                "general_manager",
+                "owner"
+              ],
+              "guards": [
+                {
+                  "field": "total_amount",
+                  "op": "gt",
+                  "value": 50000
+                }
+              ],
+              "approval": "large_sales_order_approval",
+              "notify": [
+                "sales_rep",
+                "warehouse_keeper"
+              ]
+            },
+            {
+              "id": "approve_discount",
+              "from": "pending_approval",
+              "to": "approved",
+              "actionLabels": {
+                "ar": "اعتماد الخصم",
+                "en": "Approve discount"
+              },
+              "allowedRoles": [
+                "general_manager",
+                "owner"
+              ],
+              "guards": [
+                {
+                  "field": "total_amount",
+                  "op": "lte",
+                  "value": 50000
+                },
+                {
+                  "field": "discount_percent",
+                  "op": "gt",
+                  "value": 10
+                }
+              ],
+              "approval": "discount_approval",
+              "notify": [
+                "sales_rep",
+                "warehouse_keeper"
+              ]
+            },
+            {
+              "id": "reject_order",
+              "from": "pending_approval",
+              "to": "draft",
+              "actionLabels": {
+                "ar": "إعادة للمسودة",
+                "en": "Return to draft"
+              },
+              "allowedRoles": [
+                "general_manager",
+                "owner"
+              ],
+              "notify": [
+                "sales_rep"
+              ]
+            },
+            {
+              "id": "deliver",
+              "from": "approved",
+              "to": "delivered",
+              "actionLabels": {
+                "ar": "تأكيد التسليم",
+                "en": "Confirm delivery"
+              },
+              "allowedRoles": [
+                "warehouse_keeper"
+              ],
+              "guards": [
+                {
+                  "field": "warehouse",
+                  "op": "is_set"
+                }
+              ],
+              "notify": [
+                "accountant"
+              ]
+            },
+            {
+              "id": "invoice_order",
+              "from": "delivered",
+              "to": "invoiced",
+              "actionLabels": {
+                "ar": "إصدار الفاتورة",
+                "en": "Issue invoice"
+              },
+              "allowedRoles": [
+                "accountant"
+              ],
+              "notify": [
+                "sales_rep"
+              ]
+            },
+            {
+              "id": "cancel_draft",
+              "from": "draft",
+              "to": "cancelled",
+              "actionLabels": {
+                "ar": "إلغاء",
+                "en": "Cancel"
+              },
+              "allowedRoles": [
+                "sales_rep",
+                "branch_sales_manager"
+              ]
+            },
+            {
+              "id": "cancel_approved",
+              "from": "approved",
+              "to": "cancelled",
+              "actionLabels": {
+                "ar": "إلغاء الطلب المعتمد",
+                "en": "Cancel approved order"
+              },
+              "allowedRoles": [
+                "general_manager",
+                "owner"
+              ],
+              "notify": [
+                "sales_rep",
+                "warehouse_keeper"
+              ]
+            }
+          ],
+          "provenance": {
+            "source": "interview",
+            "ref": "turn-009",
+            "humanEdited": true,
+            "editedBy": "owner"
+          }
+        }
+      },
+      "sourceOps": [
+        "/workflows/sales_order_flow"
+      ]
+    },
+    {
+      "seq": 10,
+      "phase": 10,
+      "kind": "entity.set_property",
+      "subject": {
+        "kind": "entity",
+        "id": "sales_order",
+        "parents": []
+      },
+      "pointer": "/entities/sales_order",
+      "impact": "config",
+      "ddlImpact": "none",
+      "reversible": true,
+      "params": {
+        "property": "/workflow",
+        "after": "sales_order_flow"
+      },
+      "sourceOps": [
+        "/entities/sales_order/workflow"
+      ]
+    }
+  ],
+  "skippedOps": [
+    {
+      "pointer": "/meta/revision",
+      "reason": "meta"
+    }
+  ],
+  "postConditions": [
+    {
+      "id": "pc_001",
+      "check": "count_equals",
+      "pointer": "/approvals",
+      "expected": 4
+    },
+    {
+      "id": "pc_002",
+      "check": "exists",
+      "pointer": "/approvals/discount_approval"
+    },
+    {
+      "id": "pc_003",
+      "check": "exists",
+      "pointer": "/approvals/large_sales_order_approval"
+    },
+    {
+      "id": "pc_004",
+      "check": "count_equals",
+      "pointer": "/entities",
+      "expected": 24
+    },
+    {
+      "id": "pc_005",
+      "check": "exists",
+      "pointer": "/entities/sales_order"
+    },
+    {
+      "id": "pc_006",
+      "check": "order_equals",
+      "pointer": "/entities/sales_order/fields",
+      "expected": [
+        "customer",
+        "sales_quote",
+        "order_date",
+        "delivery_date",
+        "branch",
+        "warehouse",
+        "price_list",
+        "discount_percent",
+        "subtotal",
+        "vat_amount",
+        "total_amount",
+        "notes"
+      ]
+    },
+    {
+      "id": "pc_007",
+      "check": "count_equals",
+      "pointer": "/roles",
+      "expected": 8
+    },
+    {
+      "id": "pc_008",
+      "check": "exists",
+      "pointer": "/roles/accountant"
+    },
+    {
+      "id": "pc_009",
+      "check": "exists",
+      "pointer": "/roles/branch_sales_manager"
+    },
+    {
+      "id": "pc_010",
+      "check": "exists",
+      "pointer": "/roles/general_manager"
+    },
+    {
+      "id": "pc_011",
+      "check": "exists",
+      "pointer": "/roles/owner"
+    },
+    {
+      "id": "pc_012",
+      "check": "exists",
+      "pointer": "/roles/sales_rep"
+    },
+    {
+      "id": "pc_013",
+      "check": "exists",
+      "pointer": "/roles/warehouse_keeper"
+    },
+    {
+      "id": "pc_014",
+      "check": "count_equals",
+      "pointer": "/workflows",
+      "expected": 4
+    },
+    {
+      "id": "pc_015",
+      "check": "exists",
+      "pointer": "/workflows/sales_order_flow"
+    },
+    {
+      "id": "pc_016",
+      "check": "order_equals",
+      "pointer": "/workflows/sales_order_flow/states",
+      "expected": [
+        "draft",
+        "pending_approval",
+        "approved",
+        "delivered",
+        "invoiced",
+        "cancelled"
+      ]
+    }
+  ],
+  "risk": {
+    "counts": {
+      "cosmetic": 1,
+      "config": 2,
+      "data_shape": 0,
+      "destructive": 0,
+      "compliance": 0,
+      "access": 8,
+      "branding": 0
+    },
+    "total": 11,
+    "maxImpact": "access",
+    "touchesCompliance": false,
+    "touchesAccess": true,
+    "needsDdlPlanGate": false,
+    "touchesLedgerOrTax": false,
+    "requiresTeamReview": false,
+    "irreversibleSteps": 0
+  },
+  "inverse": {
+    "artifactSchema": "0.4.0",
+    "artifactId": "art_cb9a773e496dbbaef75fa16df2e6d198",
+    "kind": "inverse",
+    "compiler": {
+      "name": "bpl-compiler",
+      "version": "0.1.0"
+    },
+    "blueprint": {
+      "id": "trading-distribution-fixture",
+      "base": {
+        "hash": "sha256:e529de6db15a95b3e466230eeab16dc6e1937a02a3ec48077763e84f2b3ec587",
+        "revision": 2
+      },
+      "target": {
+        "hash": "sha256:62ada42b8a2d699ae34c17afcdb4a499e9ddbb75e8d77b0815668f30e5446bee",
+        "revision": 1
+      },
+      "diffHash": "sha256:c6e633977304de4bd4c34956573d32e5c4b8e4be0842933166a02d7a9f9eba22"
+    },
+    "engineTarget": {
+      "adapter": "change_engine",
+      "versionSet": "set-example"
+    },
+    "components": [
+      {
+        "id": "compliance.zatca_sa",
+        "version": "0.1.0",
+        "certificationLevel": "reviewed",
+        "manifestDigest": "sha256:2430eb392250c233f29f25814f8acbcc490f653fa7f52ac6324485a3d57dbc80"
+      },
+      {
+        "id": "core.customer",
+        "version": "0.1.0",
+        "certificationLevel": "tested",
+        "manifestDigest": "sha256:9a80438b51824a7a20a3858f058bb204e9333d4eb26a40d34b3d1fec05526f4e"
+      },
+      {
+        "id": "core.item",
+        "version": "0.1.0",
+        "certificationLevel": "tested",
+        "manifestDigest": "sha256:6ece121b1922acb967579a362c6628e22029eff9d3d88134b6758ddedcb17be2"
+      },
+      {
+        "id": "core.sales_invoice",
+        "version": "0.1.0",
+        "certificationLevel": "reviewed",
+        "manifestDigest": "sha256:9671d7c285a36c1b94b7557439556debe4203f077729f3378d70aab85930e348"
+      },
+      {
+        "id": "core.sales_order",
+        "version": "0.1.0",
+        "certificationLevel": "tested",
+        "manifestDigest": "sha256:96d852783c9a6340a7190664c9cabe9e63345866d8c2b5a54ee65da6982d373d"
+      },
+      {
+        "id": "core.supplier",
+        "version": "0.1.0",
+        "certificationLevel": "tested",
+        "manifestDigest": "sha256:2c1a94b6a0fb0ab84451fa665f68eef1c8a416d069bea2992fceb28029baef63"
+      },
+      {
+        "id": "finance.payment_entry",
+        "version": "0.1.0",
+        "certificationLevel": "reviewed",
+        "manifestDigest": "sha256:7574d79eaf09bf0b4c45b5b100199f4f20b415ef1d8568a9e3f3a57f724fac0c"
+      },
+      {
+        "id": "purchasing.purchase_invoice",
+        "version": "0.1.0",
+        "certificationLevel": "reviewed",
+        "manifestDigest": "sha256:da81d77eb614500a4fba8a7733bad04b6b929bad05515cd757076c84e5a3d3f3"
+      },
+      {
+        "id": "purchasing.purchase_order",
+        "version": "0.1.0",
+        "certificationLevel": "tested",
+        "manifestDigest": "sha256:38a67c7bac04d1a69d00c759db94bc7e2460bf947753a35312da54c602d7ef97"
+      },
+      {
+        "id": "purchasing.purchase_receipt",
+        "version": "0.1.0",
+        "certificationLevel": "tested",
+        "manifestDigest": "sha256:12115821d614c9572f4344da49e3089ca548f4f6a4ef3721776711a8739fea0f"
+      },
+      {
+        "id": "sales.credit_note",
+        "version": "0.1.0",
+        "certificationLevel": "reviewed",
+        "manifestDigest": "sha256:5666758fa7eefdd9267a0c7e50a38382d5c3254334daf297232d308bfe5e01dc"
+      },
+      {
+        "id": "sales.delivery_note",
+        "version": "0.1.0",
+        "certificationLevel": "tested",
+        "manifestDigest": "sha256:6477334cbdbd774bf53ee72058860c04ead18122672d1f22d8c4224509065d8e"
+      },
+      {
+        "id": "sales.price_list",
+        "version": "0.1.0",
+        "certificationLevel": "tested",
+        "manifestDigest": "sha256:3b24f1a8f56c3f076b2907c1cb358717b6f2b044a034e23d7ea5d50ea911779a"
+      },
+      {
+        "id": "sales.quote",
+        "version": "0.1.0",
+        "certificationLevel": "tested",
+        "manifestDigest": "sha256:e9317073d0ff5baf7bf67e277d7856bf943399fd622dafbf73cd80c0e52935ce"
+      },
+      {
+        "id": "stock.ledger",
+        "version": "0.1.0",
+        "certificationLevel": "reviewed",
+        "manifestDigest": "sha256:3a9848da571ddd9e90a3970093cf6bc36cf7b27409afb432ae8c2da25c86fada"
+      },
+      {
+        "id": "stock.transfer",
+        "version": "0.1.0",
+        "certificationLevel": "tested",
+        "manifestDigest": "sha256:845b32e5581940caa28129c0d703a97a8ffc71e8b0019126296735d4a3ee6fc8"
+      }
+    ],
+    "steps": [
+      {
+        "seq": 1,
+        "phase": 7,
+        "kind": "role.upsert",
+        "subject": {
+          "kind": "role",
+          "id": "accountant",
+          "parents": []
+        },
+        "pointer": "/roles/accountant",
+        "impact": "access",
+        "ddlImpact": "none",
+        "reversible": true,
+        "params": {
+          "definition": {
+            "id": "accountant",
+            "labels": {
+              "ar": "محاسب",
+              "en": "Accountant"
+            },
+            "function": "finance",
+            "scope": {
+              "type": "company"
+            },
+            "permissions": [
+              {
+                "entity": "customer",
+                "actions": [
+                  "read",
+                  "update",
+                  "export"
+                ]
+              },
+              {
+                "entity": "supplier",
+                "actions": [
+                  "read",
+                  "export"
+                ]
+              },
+              {
+                "entity": "item",
+                "actions": [
+                  "read",
+                  "export"
+                ]
+              },
+              {
+                "entity": "price_list",
+                "actions": [
+                  "read"
+                ]
+              },
+              {
+                "entity": "sales_quote",
+                "actions": [
+                  "read"
+                ]
+              },
+              {
+                "entity": "sales_order",
+                "actions": [
+                  "read",
+                  "submit",
+                  "export"
+                ]
+              },
+              {
+                "entity": "delivery_note",
+                "actions": [
+                  "read",
+                  "export"
+                ]
+              },
+              {
+                "entity": "sales_invoice",
+                "actions": [
+                  "read",
+                  "create",
+                  "update",
+                  "submit",
+                  "cancel",
+                  "export"
+                ]
+              },
+              {
+                "entity": "credit_note",
+                "actions": [
+                  "read",
+                  "update",
+                  "approve",
+                  "export"
+                ]
+              },
+              {
+                "entity": "purchase_order",
+                "actions": [
+                  "read",
+                  "submit",
+                  "export"
+                ]
+              },
+              {
+                "entity": "purchase_receipt",
+                "actions": [
+                  "read",
+                  "export"
+                ]
+              },
+              {
+                "entity": "purchase_invoice",
+                "actions": [
+                  "read",
+                  "create",
+                  "update",
+                  "submit",
+                  "export"
+                ]
+              },
+              {
+                "entity": "payment",
+                "actions": [
+                  "read",
+                  "create",
+                  "update",
+                  "submit",
+                  "export"
+                ]
+              },
+              {
+                "entity": "stock_transfer",
+                "actions": [
+                  "read"
+                ]
+              }
+            ],
+            "homeView": {
+              "layout": "worklist_and_kpis",
+              "reports": [
+                "receivables_aging",
+                "payables_aging",
+                "vat_summary"
+              ],
+              "quickActions": [
+                "submit_invoice",
+                "mark_paid"
+              ]
+            },
+            "canUseChatActions": true,
+            "provenance": {
+              "source": "interview",
+              "ref": "turn-011",
+              "humanEdited": false
+            }
+          }
+        },
+        "sourceOps": [
+          "/roles/accountant/homeView/quickActions"
+        ]
+      },
+      {
+        "seq": 2,
+        "phase": 7,
+        "kind": "role.upsert",
+        "subject": {
+          "kind": "role",
+          "id": "branch_sales_manager",
+          "parents": []
+        },
+        "pointer": "/roles/branch_sales_manager",
+        "impact": "access",
+        "ddlImpact": "none",
+        "reversible": true,
+        "params": {
+          "definition": {
+            "id": "branch_sales_manager",
+            "labels": {
+              "ar": "مدير مبيعات الفرع",
+              "en": "Branch sales manager"
+            },
+            "function": "sales",
+            "scope": {
+              "type": "branch",
+              "values": [
+                "branch_jeddah"
+              ]
+            },
+            "permissions": [
+              {
+                "entity": "customer",
+                "actions": [
+                  "read",
+                  "create",
+                  "update",
+                  "export"
+                ],
+                "hiddenFields": [
+                  "credit_limit"
+                ]
+              },
+              {
+                "entity": "item",
+                "actions": [
+                  "read"
+                ],
+                "hiddenFields": [
+                  "cost_price"
+                ]
+              },
+              {
+                "entity": "price_list",
+                "actions": [
+                  "read"
+                ]
+              },
+              {
+                "entity": "sales_quote",
+                "actions": [
+                  "read",
+                  "create",
+                  "update",
+                  "cancel",
+                  "export"
+                ]
+              },
+              {
+                "entity": "sales_order",
+                "actions": [
+                  "read",
+                  "create",
+                  "update",
+                  "submit",
+                  "cancel",
+                  "export"
+                ]
+              },
+              {
+                "entity": "delivery_note",
+                "actions": [
+                  "read"
+                ]
+              },
+              {
+                "entity": "sales_invoice",
+                "actions": [
+                  "read",
+                  "export"
+                ]
+              },
+              {
+                "entity": "credit_note",
+                "actions": [
+                  "read",
+                  "create",
+                  "update",
+                  "submit",
+                  "export"
+                ]
+              }
+            ],
+            "homeView": {
+              "layout": "worklist_and_kpis",
+              "reports": [
+                "sales_overview"
+              ],
+              "quickActions": []
+            },
+            "provenance": {
+              "source": "interview",
+              "ref": "turn-017",
+              "humanEdited": false
+            }
+          }
+        },
+        "sourceOps": [
+          "/roles/branch_sales_manager/homeView/quickActions"
+        ]
+      },
+      {
+        "seq": 3,
+        "phase": 7,
+        "kind": "role.upsert",
+        "subject": {
+          "kind": "role",
+          "id": "general_manager",
+          "parents": []
+        },
+        "pointer": "/roles/general_manager",
+        "impact": "access",
+        "ddlImpact": "none",
+        "reversible": true,
+        "params": {
+          "definition": {
+            "id": "general_manager",
+            "labels": {
+              "ar": "المدير العام",
+              "en": "General manager"
+            },
+            "function": "general_manager",
+            "scope": {
+              "type": "company"
+            },
+            "permissions": [
+              {
+                "entity": "customer",
+                "actions": [
+                  "read",
+                  "update",
+                  "export"
+                ]
+              },
+              {
+                "entity": "supplier",
+                "actions": [
+                  "read",
+                  "update",
+                  "export"
+                ]
+              },
+              {
+                "entity": "item",
+                "actions": [
+                  "read",
+                  "update",
+                  "export"
+                ]
+              },
+              {
+                "entity": "price_list",
+                "actions": [
+                  "read",
+                  "update",
+                  "export"
+                ]
+              },
+              {
+                "entity": "sales_quote",
+                "actions": [
+                  "read",
+                  "export"
+                ]
+              },
+              {
+                "entity": "sales_order",
+                "actions": [
+                  "read",
+                  "update",
+                  "cancel",
+                  "approve",
+                  "export"
+                ]
+              },
+              {
+                "entity": "delivery_note",
+                "actions": [
+                  "read",
+                  "export"
+                ]
+              },
+              {
+                "entity": "sales_invoice",
+                "actions": [
+                  "read",
+                  "cancel",
+                  "export"
+                ]
+              },
+              {
+                "entity": "credit_note",
+                "actions": [
+                  "read",
+                  "export"
+                ]
+              },
+              {
+                "entity": "purchase_order",
+                "actions": [
+                  "read",
+                  "update",
+                  "cancel",
+                  "approve",
+                  "export"
+                ]
+              },
+              {
+                "entity": "purchase_receipt",
+                "actions": [
+                  "read",
+                  "export"
+                ]
+              },
+              {
+                "entity": "purchase_invoice",
+                "actions": [
+                  "read",
+                  "export"
+                ]
+              },
+              {
+                "entity": "payment",
+                "actions": [
+                  "read",
+                  "export"
+                ]
+              },
+              {
+                "entity": "stock_transfer",
+                "actions": [
+                  "read",
+                  "export"
+                ]
+              }
+            ],
+            "homeView": {
+              "layout": "owner_overview",
+              "reports": [
+                "sales_overview",
+                "receivables_aging",
+                "payables_aging",
+                "stock_on_hand"
+              ],
+              "quickActions": [
+                "approve_po"
+              ]
+            },
+            "provenance": {
+              "source": "interview",
+              "ref": "turn-005",
+              "humanEdited": false
+            }
+          }
+        },
+        "sourceOps": [
+          "/roles/general_manager/homeView/quickActions"
+        ]
+      },
+      {
+        "seq": 4,
+        "phase": 7,
+        "kind": "role.upsert",
+        "subject": {
+          "kind": "role",
+          "id": "owner",
+          "parents": []
+        },
+        "pointer": "/roles/owner",
+        "impact": "access",
+        "ddlImpact": "none",
+        "reversible": true,
+        "params": {
+          "definition": {
+            "id": "owner",
+            "labels": {
+              "ar": "المالك",
+              "en": "Owner"
+            },
+            "function": "owner",
+            "scope": {
+              "type": "company"
+            },
+            "permissions": [
+              {
+                "entity": "customer",
+                "actions": [
+                  "read",
+                  "create",
+                  "update",
+                  "export"
+                ]
+              },
+              {
+                "entity": "supplier",
+                "actions": [
+                  "read",
+                  "create",
+                  "update",
+                  "export"
+                ]
+              },
+              {
+                "entity": "item",
+                "actions": [
+                  "read",
+                  "create",
+                  "update",
+                  "export"
+                ]
+              },
+              {
+                "entity": "price_list",
+                "actions": [
+                  "read",
+                  "create",
+                  "update",
+                  "export"
+                ]
+              },
+              {
+                "entity": "sales_quote",
+                "actions": [
+                  "read",
+                  "export"
+                ]
+              },
+              {
+                "entity": "sales_order",
+                "actions": [
+                  "read",
+                  "create",
+                  "update",
+                  "cancel",
+                  "approve",
+                  "export"
+                ]
+              },
+              {
+                "entity": "delivery_note",
+                "actions": [
+                  "read",
+                  "export"
+                ]
+              },
+              {
+                "entity": "sales_invoice",
+                "actions": [
+                  "read",
+                  "cancel",
+                  "export"
+                ]
+              },
+              {
+                "entity": "credit_note",
+                "actions": [
+                  "read",
+                  "export"
+                ]
+              },
+              {
+                "entity": "purchase_order",
+                "actions": [
+                  "read",
+                  "create",
+                  "update",
+                  "cancel",
+                  "approve",
+                  "export"
+                ]
+              },
+              {
+                "entity": "purchase_receipt",
+                "actions": [
+                  "read",
+                  "export"
+                ]
+              },
+              {
+                "entity": "purchase_invoice",
+                "actions": [
+                  "read",
+                  "export"
+                ]
+              },
+              {
+                "entity": "payment",
+                "actions": [
+                  "read",
+                  "export"
+                ]
+              },
+              {
+                "entity": "stock_transfer",
+                "actions": [
+                  "read",
+                  "export"
+                ]
+              }
+            ],
+            "homeView": {
+              "layout": "owner_overview",
+              "reports": [
+                "sales_overview",
+                "receivables_aging",
+                "payables_aging",
+                "stock_on_hand"
+              ],
+              "quickActions": [
+                "approve_po"
+              ]
+            },
+            "isAdmin": true,
+            "provenance": {
+              "source": "interview",
+              "ref": "turn-004",
+              "humanEdited": false
+            }
+          }
+        },
+        "sourceOps": [
+          "/roles/owner/homeView/quickActions"
+        ]
+      },
+      {
+        "seq": 5,
+        "phase": 7,
+        "kind": "role.upsert",
+        "subject": {
+          "kind": "role",
+          "id": "sales_rep",
+          "parents": []
+        },
+        "pointer": "/roles/sales_rep",
+        "impact": "access",
+        "ddlImpact": "none",
+        "reversible": true,
+        "params": {
+          "definition": {
+            "id": "sales_rep",
+            "labels": {
+              "ar": "مندوب مبيعات",
+              "en": "Sales representative"
+            },
+            "function": "sales",
+            "scope": {
+              "type": "own_records"
+            },
+            "permissions": [
+              {
+                "entity": "customer",
+                "actions": [
+                  "read",
+                  "create",
+                  "update"
+                ],
+                "hiddenFields": [
+                  "credit_limit"
+                ]
+              },
+              {
+                "entity": "item",
+                "actions": [
+                  "read"
+                ],
+                "hiddenFields": [
+                  "cost_price"
+                ]
+              },
+              {
+                "entity": "price_list",
+                "actions": [
+                  "read"
+                ]
+              },
+              {
+                "entity": "sales_quote",
+                "actions": [
+                  "read",
+                  "create",
+                  "update",
+                  "cancel"
+                ]
+              },
+              {
+                "entity": "sales_order",
+                "actions": [
+                  "read",
+                  "create",
+                  "update",
+                  "submit",
+                  "cancel"
+                ]
+              },
+              {
+                "entity": "delivery_note",
+                "actions": [
+                  "read"
+                ]
+              },
+              {
+                "entity": "sales_invoice",
+                "actions": [
+                  "read"
+                ]
+              },
+              {
+                "entity": "credit_note",
+                "actions": [
+                  "read",
+                  "create"
+                ]
+              }
+            ],
+            "homeView": {
+              "layout": "task_list",
+              "reports": [
+                "my_orders"
+              ],
+              "quickActions": []
+            },
+            "provenance": {
+              "source": "template",
+              "ref": "trading_distribution@0.1.0",
+              "humanEdited": false
+            }
+          }
+        },
+        "sourceOps": [
+          "/roles/sales_rep/homeView/quickActions"
+        ]
+      },
+      {
+        "seq": 6,
+        "phase": 7,
+        "kind": "role.upsert",
+        "subject": {
+          "kind": "role",
+          "id": "warehouse_keeper",
+          "parents": []
+        },
+        "pointer": "/roles/warehouse_keeper",
+        "impact": "access",
+        "ddlImpact": "none",
+        "reversible": true,
+        "params": {
+          "definition": {
+            "id": "warehouse_keeper",
+            "labels": {
+              "ar": "أمين مستودع",
+              "en": "Warehouse keeper"
+            },
+            "function": "warehouse",
+            "scope": {
+              "type": "warehouse",
+              "values": [
+                "wh_riyadh",
+                "wh_jeddah"
+              ]
+            },
+            "permissions": [
+              {
+                "entity": "item",
+                "actions": [
+                  "read"
+                ],
+                "hiddenFields": [
+                  "cost_price",
+                  "selling_price"
+                ]
+              },
+              {
+                "entity": "sales_order",
+                "actions": [
+                  "read",
+                  "submit"
+                ],
+                "readOnlyFields": [
+                  "customer",
+                  "order_date"
+                ]
+              },
+              {
+                "entity": "delivery_note",
+                "actions": [
+                  "read",
+                  "create",
+                  "update",
+                  "submit"
+                ]
+              },
+              {
+                "entity": "purchase_order",
+                "actions": [
+                  "read",
+                  "submit"
+                ],
+                "readOnlyFields": [
+                  "supplier",
+                  "order_date"
+                ]
+              },
+              {
+                "entity": "purchase_receipt",
+                "actions": [
+                  "read",
+                  "create",
+                  "update",
+                  "submit"
+                ]
+              },
+              {
+                "entity": "stock_transfer",
+                "actions": [
+                  "read",
+                  "create",
+                  "update",
+                  "submit"
+                ]
+              }
+            ],
+            "homeView": {
+              "layout": "worklist_and_kpis",
+              "reports": [
+                "stock_on_hand"
+              ],
+              "quickActions": [
+                "receive_po",
+                "dispatch_transfer",
+                "receive_transfer"
+              ]
+            },
+            "provenance": {
+              "source": "template",
+              "ref": "trading_distribution@0.1.0",
+              "humanEdited": false
+            }
+          }
+        },
+        "sourceOps": [
+          "/roles/warehouse_keeper/homeView/quickActions"
+        ]
+      },
+      {
+        "seq": 7,
+        "phase": 10,
+        "kind": "entity.set_property",
+        "subject": {
+          "kind": "entity",
+          "id": "sales_order",
+          "parents": []
+        },
+        "pointer": "/entities/sales_order",
+        "impact": "config",
+        "ddlImpact": "none",
+        "reversible": true,
+        "params": {
+          "property": "/workflow",
+          "before": "sales_order_flow"
+        },
+        "sourceOps": [
+          "/entities/sales_order/workflow"
+        ]
+      },
+      {
+        "seq": 8,
+        "phase": 13,
+        "kind": "workflow.disable",
+        "subject": {
+          "kind": "workflow",
+          "id": "sales_order_flow",
+          "parents": []
+        },
+        "pointer": "/workflows/sales_order_flow",
+        "impact": "destructive",
+        "ddlImpact": "none",
+        "reversible": true,
+        "params": {
+          "definition": {
+            "id": "sales_order_flow",
+            "entity": "sales_order",
+            "labels": {
+              "ar": "مسار أمر البيع",
+              "en": "Sales order flow"
+            },
+            "states": [
+              {
+                "id": "draft",
+                "labels": {
+                  "ar": "مسودة",
+                  "en": "Draft"
+                },
+                "kind": "initial"
+              },
+              {
+                "id": "pending_approval",
+                "labels": {
+                  "ar": "بانتظار الاعتماد",
+                  "en": "Pending approval"
+                },
+                "kind": "normal",
+                "locksEditing": true
+              },
+              {
+                "id": "approved",
+                "labels": {
+                  "ar": "معتمد",
+                  "en": "Approved"
+                },
+                "kind": "normal",
+                "locksEditing": true
+              },
+              {
+                "id": "delivered",
+                "labels": {
+                  "ar": "تم التسليم",
+                  "en": "Delivered"
+                },
+                "kind": "normal",
+                "locksEditing": true
+              },
+              {
+                "id": "invoiced",
+                "labels": {
+                  "ar": "تمت الفوترة",
+                  "en": "Invoiced"
+                },
+                "kind": "final",
+                "locksEditing": true
+              },
+              {
+                "id": "cancelled",
+                "labels": {
+                  "ar": "ملغى",
+                  "en": "Cancelled"
+                },
+                "kind": "final",
+                "locksEditing": true
+              }
+            ],
+            "transitions": [
+              {
+                "id": "submit_small",
+                "from": "draft",
+                "to": "approved",
+                "actionLabels": {
+                  "ar": "اعتماد",
+                  "en": "Confirm"
+                },
+                "allowedRoles": [
+                  "sales_rep",
+                  "branch_sales_manager"
+                ],
+                "guards": [
+                  {
+                    "field": "total_amount",
+                    "op": "lte",
+                    "value": 50000
+                  },
+                  {
+                    "field": "discount_percent",
+                    "op": "lte",
+                    "value": 10
+                  }
+                ],
+                "notify": [
+                  "warehouse_keeper"
+                ]
+              },
+              {
+                "id": "submit_discount",
+                "from": "draft",
+                "to": "pending_approval",
+                "actionLabels": {
+                  "ar": "إرسال للاعتماد (خصم)",
+                  "en": "Send for approval (discount)"
+                },
+                "allowedRoles": [
+                  "sales_rep",
+                  "branch_sales_manager"
+                ],
+                "guards": [
+                  {
+                    "field": "total_amount",
+                    "op": "lte",
+                    "value": 50000
+                  },
+                  {
+                    "field": "discount_percent",
+                    "op": "gt",
+                    "value": 10
+                  }
+                ],
+                "notify": [
+                  "general_manager"
+                ]
+              },
+              {
+                "id": "submit_large",
+                "from": "draft",
+                "to": "pending_approval",
+                "actionLabels": {
+                  "ar": "إرسال للاعتماد (مبلغ كبير)",
+                  "en": "Send for approval (large order)"
+                },
+                "allowedRoles": [
+                  "sales_rep",
+                  "branch_sales_manager"
+                ],
+                "guards": [
+                  {
+                    "field": "total_amount",
+                    "op": "gt",
+                    "value": 50000
+                  }
+                ],
+                "notify": [
+                  "general_manager"
+                ]
+              },
+              {
+                "id": "approve_large",
+                "from": "pending_approval",
+                "to": "approved",
+                "actionLabels": {
+                  "ar": "اعتماد الطلب الكبير",
+                  "en": "Approve large order"
+                },
+                "allowedRoles": [
+                  "general_manager",
+                  "owner"
+                ],
+                "guards": [
+                  {
+                    "field": "total_amount",
+                    "op": "gt",
+                    "value": 50000
+                  }
+                ],
+                "approval": "large_sales_order_approval",
+                "notify": [
+                  "sales_rep",
+                  "warehouse_keeper"
+                ]
+              },
+              {
+                "id": "approve_discount",
+                "from": "pending_approval",
+                "to": "approved",
+                "actionLabels": {
+                  "ar": "اعتماد الخصم",
+                  "en": "Approve discount"
+                },
+                "allowedRoles": [
+                  "general_manager",
+                  "owner"
+                ],
+                "guards": [
+                  {
+                    "field": "total_amount",
+                    "op": "lte",
+                    "value": 50000
+                  },
+                  {
+                    "field": "discount_percent",
+                    "op": "gt",
+                    "value": 10
+                  }
+                ],
+                "approval": "discount_approval",
+                "notify": [
+                  "sales_rep",
+                  "warehouse_keeper"
+                ]
+              },
+              {
+                "id": "reject_order",
+                "from": "pending_approval",
+                "to": "draft",
+                "actionLabels": {
+                  "ar": "إعادة للمسودة",
+                  "en": "Return to draft"
+                },
+                "allowedRoles": [
+                  "general_manager",
+                  "owner"
+                ],
+                "notify": [
+                  "sales_rep"
+                ]
+              },
+              {
+                "id": "deliver",
+                "from": "approved",
+                "to": "delivered",
+                "actionLabels": {
+                  "ar": "تأكيد التسليم",
+                  "en": "Confirm delivery"
+                },
+                "allowedRoles": [
+                  "warehouse_keeper"
+                ],
+                "guards": [
+                  {
+                    "field": "warehouse",
+                    "op": "is_set"
+                  }
+                ],
+                "notify": [
+                  "accountant"
+                ]
+              },
+              {
+                "id": "invoice_order",
+                "from": "delivered",
+                "to": "invoiced",
+                "actionLabels": {
+                  "ar": "إصدار الفاتورة",
+                  "en": "Issue invoice"
+                },
+                "allowedRoles": [
+                  "accountant"
+                ],
+                "notify": [
+                  "sales_rep"
+                ]
+              },
+              {
+                "id": "cancel_draft",
+                "from": "draft",
+                "to": "cancelled",
+                "actionLabels": {
+                  "ar": "إلغاء",
+                  "en": "Cancel"
+                },
+                "allowedRoles": [
+                  "sales_rep",
+                  "branch_sales_manager"
+                ]
+              },
+              {
+                "id": "cancel_approved",
+                "from": "approved",
+                "to": "cancelled",
+                "actionLabels": {
+                  "ar": "إلغاء الطلب المعتمد",
+                  "en": "Cancel approved order"
+                },
+                "allowedRoles": [
+                  "general_manager",
+                  "owner"
+                ],
+                "notify": [
+                  "sales_rep",
+                  "warehouse_keeper"
+                ]
+              }
+            ],
+            "provenance": {
+              "source": "interview",
+              "ref": "turn-009",
+              "humanEdited": true,
+              "editedBy": "owner"
+            }
+          }
+        },
+        "sourceOps": [
+          "/workflows/sales_order_flow"
+        ]
+      },
+      {
+        "seq": 9,
+        "phase": 14,
+        "kind": "approval.disable",
+        "subject": {
+          "kind": "approval",
+          "id": "discount_approval",
+          "parents": []
+        },
+        "pointer": "/approvals/discount_approval",
+        "impact": "access",
+        "ddlImpact": "none",
+        "reversible": true,
+        "params": {
+          "definition": {
+            "id": "discount_approval",
+            "labels": {
+              "ar": "اعتماد الخصم الأعلى من 10%",
+              "en": "Discount above 10 percent approval"
+            },
+            "appliesTo": {
+              "entity": "sales_order",
+              "action": "submit"
+            },
+            "conditions": [
+              {
+                "field": "discount_percent",
+                "op": "gt",
+                "value": 10
+              }
+            ],
+            "steps": [
+              {
+                "order": 1,
+                "approverRole": "general_manager",
+                "mode": "any_one",
+                "timeoutHours": 24,
+                "escalateToRole": "owner"
+              }
+            ],
+            "selfApproval": false,
+            "provenance": {
+              "source": "interview",
+              "ref": "turn-010",
+              "humanEdited": false
+            }
+          }
+        },
+        "sourceOps": [
+          "/approvals/discount_approval"
+        ]
+      },
+      {
+        "seq": 10,
+        "phase": 14,
+        "kind": "approval.disable",
+        "subject": {
+          "kind": "approval",
+          "id": "large_sales_order_approval",
+          "parents": []
+        },
+        "pointer": "/approvals/large_sales_order_approval",
+        "impact": "access",
+        "ddlImpact": "none",
+        "reversible": true,
+        "params": {
+          "definition": {
+            "id": "large_sales_order_approval",
+            "labels": {
+              "ar": "اعتماد أوامر البيع الكبيرة",
+              "en": "Large sales order approval"
+            },
+            "appliesTo": {
+              "entity": "sales_order",
+              "action": "submit"
+            },
+            "conditions": [
+              {
+                "field": "total_amount",
+                "op": "gt",
+                "value": 50000
+              }
+            ],
+            "steps": [
+              {
+                "order": 1,
+                "approverRole": "general_manager",
+                "mode": "any_one",
+                "timeoutHours": 48,
+                "escalateToRole": "owner"
+              }
+            ],
+            "selfApproval": false,
+            "provenance": {
+              "source": "interview",
+              "ref": "turn-009",
+              "humanEdited": false
+            }
+          }
+        },
+        "sourceOps": [
+          "/approvals/large_sales_order_approval"
+        ]
+      }
+    ],
+    "skippedOps": [
+      {
+        "pointer": "/meta/revision",
+        "reason": "meta"
+      }
+    ],
+    "postConditions": [
+      {
+        "id": "pc_001",
+        "check": "count_equals",
+        "pointer": "/approvals",
+        "expected": 2
+      },
+      {
+        "id": "pc_002",
+        "check": "disabled",
+        "pointer": "/approvals/discount_approval"
+      },
+      {
+        "id": "pc_003",
+        "check": "disabled",
+        "pointer": "/approvals/large_sales_order_approval"
+      },
+      {
+        "id": "pc_004",
+        "check": "count_equals",
+        "pointer": "/entities",
+        "expected": 24
+      },
+      {
+        "id": "pc_005",
+        "check": "exists",
+        "pointer": "/entities/sales_order"
+      },
+      {
+        "id": "pc_006",
+        "check": "order_equals",
+        "pointer": "/entities/sales_order/fields",
+        "expected": [
+          "customer",
+          "sales_quote",
+          "order_date",
+          "delivery_date",
+          "branch",
+          "warehouse",
+          "price_list",
+          "discount_percent",
+          "subtotal",
+          "vat_amount",
+          "total_amount",
+          "notes"
+        ]
+      },
+      {
+        "id": "pc_007",
+        "check": "count_equals",
+        "pointer": "/roles",
+        "expected": 8
+      },
+      {
+        "id": "pc_008",
+        "check": "exists",
+        "pointer": "/roles/accountant"
+      },
+      {
+        "id": "pc_009",
+        "check": "exists",
+        "pointer": "/roles/branch_sales_manager"
+      },
+      {
+        "id": "pc_010",
+        "check": "exists",
+        "pointer": "/roles/general_manager"
+      },
+      {
+        "id": "pc_011",
+        "check": "exists",
+        "pointer": "/roles/owner"
+      },
+      {
+        "id": "pc_012",
+        "check": "exists",
+        "pointer": "/roles/sales_rep"
+      },
+      {
+        "id": "pc_013",
+        "check": "exists",
+        "pointer": "/roles/warehouse_keeper"
+      },
+      {
+        "id": "pc_014",
+        "check": "count_equals",
+        "pointer": "/workflows",
+        "expected": 3
+      },
+      {
+        "id": "pc_015",
+        "check": "disabled",
+        "pointer": "/workflows/sales_order_flow"
+      }
+    ],
+    "risk": {
+      "counts": {
+        "cosmetic": 1,
+        "config": 1,
+        "data_shape": 0,
+        "destructive": 1,
+        "compliance": 0,
+        "access": 8,
+        "branding": 0
+      },
+      "total": 11,
+      "maxImpact": "destructive",
+      "touchesCompliance": false,
+      "touchesAccess": true,
+      "needsDdlPlanGate": true,
+      "touchesLedgerOrTax": false,
+      "requiresTeamReview": false,
+      "irreversibleSteps": 0
+    },
+    "inverse": null,
+    "integrity": {
+      "algorithm": "sha256-canonical-json-v1",
+      "contentHash": "sha256:cb9a773e496dbbaef75fa16df2e6d198da9ef8f1cffcc431b0a3fd4a4d4a1c3e",
+      "signature": null
+    }
+  },
+  "integrity": {
+    "algorithm": "sha256-canonical-json-v1",
+    "contentHash": "sha256:0800c75d7e69a10233c0930cf0d71690ac1aff9a240a5f6fd7bba1fb4b6d8b62",
+    "signature": null
+  }
+}

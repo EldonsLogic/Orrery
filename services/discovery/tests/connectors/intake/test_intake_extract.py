@@ -201,6 +201,12 @@ NOT_A_CODE = (
     ["ملصق QR 2.00 5.00 10.00", SIGN], ["Toner HP SR 250.00 1 250.00", SIGN],
     # partner review L2: after the code only the line end, a closing bracket or an amount
     [SIGN + " QR (scan to pay)"], [SIGN + " QR *"],
+    # line-by-line round 4 item 6: after the code only a money amount, a closing bracket or the line end
+    [SIGN + " QR 12345"], [SIGN + " QR 2D"], [SIGN + " QR 1 of 2"],
+    # line-by-line round 4 item 1 (partner M2): Arabic short forms touching letters are sentence ends, not codes
+    ["شركة الأفق للاستثمار. قسم المبيعات", SIGN], ["مرحبا بكم في المتجر. سعداء بخدمتكم", SIGN],
+    ["البائع: مؤسسة البدر. سجل 123", SIGN], ["مركز الخليج. مكة المكرمة", SIGN],
+    ["يستحق الدفع خلال 30 يوما من تاريخ الإصدار. قيمة الفاتورة", SIGN], ["دار.سلام", SIGN], ["مدرهم", SIGN],
 )
 
 
@@ -219,6 +225,15 @@ def test_qr_and_sr_beside_a_money_amount_on_a_money_line_are_a_currency(line, co
     v = vals(run([tokens([line])])[0])
     assert v["field:currency#norm"]["text"] == code
     assert "needs_human_check=false" in v["field:currency#meta"]["text"]
+
+
+@pytest.mark.parametrize("line,code", (("الإجمالي 57.50 ر.س", "SAR"), ("الإجمالي 345.00 ر. س", "SAR"),
+                                       ("الإجمالي 10ر.س", "SAR"), ("الإجمالي ر.ق 10.00", "QAR"),
+                                       ("الإجمالي 10.00 ج.م", "EGP"), ("الإجمالي 10.00 ر.س.", "SAR"),
+                                       ("الإجمالي 10.00 د.إ", "AED"), ("الإجمالي 10 درهم", "AED"),
+                                       ("Total 10.00 QR 2.70", "QAR")))
+def test_arabic_short_forms_with_no_letter_beside_them_are_a_currency(line, code):
+    assert vals(run([tokens([line])])[0])["field:currency#norm"]["text"] == code
 
 
 def test_item_description_code_does_not_override_the_stated_total_currency():

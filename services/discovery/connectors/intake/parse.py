@@ -101,18 +101,28 @@ def find_dates(f: str) -> list:
 
 
 # --- currency ------------------------------------------------------------------------------------
+# Arabic forms count only with no letter touching them on either side (a digit or punctuation may):
+# "المتجر. سعداء" is a sentence end, not ر.س (#642 line-by-line round 4, partner M2).
+_NL = r"(?<![^\W\d_])"
+_NR = r"(?![^\W\d_])"
+
+
+def _ar(rx: str) -> str:
+    return rf"{_NL}(?:{rx}){_NR}"
+
+
 _CUR = (
-    ("SAR", re.compile(r"\bsar\b|ر\.\s?س|ريال\s+سعودي")),
-    ("AED", re.compile(r"\baed\b|د\.\s?ا\b|درهم")),
-    ("EGP", re.compile(r"\begp\b|ج\.\s?م|جنيه")),
-    ("QAR", re.compile(r"\bqar\b|ر\.\s?ق|ريال\s+قطري")),
+    ("SAR", re.compile(r"\bsar\b|" + _ar(r"ر\.\s?س|ريال\s+سعودي"))),
+    ("AED", re.compile(r"\baed\b|" + _ar(r"د\.\s?ا|درهم"))),
+    ("EGP", re.compile(r"\begp\b|" + _ar(r"ج\.\s?م|جنيه"))),
+    ("QAR", re.compile(r"\bqar\b|" + _ar(r"ر\.\s?ق|ريال\s+قطري"))),
 )
 # SR and QR are also reference prefixes, job titles ("Sr.") and "QR code", so they count only as a whole
 # token right beside a money-shaped amount (decimal places), on a line the caller marks as a money line,
-# one whitespace from it, and with only the line end, a closing bracket or an amount after (#642 reviews).
+# one whitespace from it, and with only the line end, a closing bracket or a money amount after (#642 reviews).
 _MONEY = r"\d{1,3}(?:[,٬]\d{3})+[.٫]\d{2}|\d+[.٫]\d{2}"
 _START = r"(?:^|(?<=[\s(]))"
-_END = r"(?=\s*$|\s*\)|\s+\d)"
+_END = rf"(?=\s*$|\s*\)|\s+(?:{_MONEY})(?:\s|$))"
 
 
 def _short(code: str):

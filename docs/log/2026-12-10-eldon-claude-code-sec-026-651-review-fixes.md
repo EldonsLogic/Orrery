@@ -68,3 +68,13 @@ Unknown.
   - README code range now goes to IDN-076.
   - PR body size corrected.
 - `pytest services/control-plane/tests -q`: 1082 passed. The 5 new tests all failed before the fix.
+
+## Line-by-line delta at 0aa42a4f (comment 7570788857)
+- Item 1: a change mark is now cleared only when it is at least `change_lease` behind or at least `change_lease` ahead of this clock. One a little ahead is kept. ADR-0047 adds the real-store condition: one clock, or skew well under the lease.
+- Item 2: `_minted_in_time` catches every error, so the minted session is ended and the answer is IDN-064.
+- Item 3: the repair notice is queued before the marks are removed.
+- Info 4: `mfa.factor_changed` is now in the ADR-0047 F4 list, and the repeat notice is accepted there.
+- Info 5: the M1 test now asserts that the minted access token is dead (IDN-009) and so is its refresh token (IDN-020).
+- Info 6: the ADR-0111 and ADR-0118 index rows are swapped.
+- The README Blockers line now carries the M1 condition.
+- `pytest services/control-plane/tests -q`: 1085 passed. The 3 new tests failed before the fix.

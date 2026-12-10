@@ -499,14 +499,19 @@ def test_a_whole_factor_change_between_check_and_mint_hands_out_no_token(m):
     owner = m.w.claims("p-clerk", mfa=True)
     idn, original = m.w.idn, m.w.idn.issue_customer_token
 
+    minted = []
+
     def remove_then_mint(*a, **k):
         idn.issue_customer_token = original
         m.svc.remove_factor(owner, fa)  # runs start to finish: mark, end, write, flag, unmark
-        return original(*a, **k)
+        minted.append(original(*a, **k))
+        return minted[-1]
     idn.issue_customer_token = remove_then_mint
     assert code(lambda: m.svc.sign_in(Realm.CUSTOMER, "p-clerk", pw, m.code(fa),
                                       tenant_id="t-a", source="ip-1")) == "IDN-064"
     assert m.factors.get_factor(fa) is None
+    assert code(lambda: idn.verify_customer_token(minted[0].access_token, "t-a")) == "IDN-009"
+    assert code(lambda: idn.refresh(minted[0].refresh_token, "t-a")) == "IDN-020"
 
 
 def test_a_malformed_mark_answer_after_the_mint_denies(m):
@@ -547,3 +552,45 @@ def test_repair_of_a_stale_mark_sends_a_factor_change_notice(m):
     m.w.clock.advance(totp.PERIOD)
     m.svc.sign_in(Realm.CUSTOMER, "p-clerk", pw, m.code(fid), tenant_id="t-a", source="ip-1")
     assert events(m) == ["mfa.factor_changed"]
+
+
+# -- line-by-line delta at 0aa42a4f ------------------------------------------------------
+def test_a_mark_slightly_ahead_of_the_clock_still_refuses_sign_in(m):
+    """A writer whose clock runs a little ahead keeps its mark (less than
+    change_lease ahead); only a mark further ahead is cleared."""
+    fid, pw = enrolled(m)
+    m.factors.begin_change("customer", "p-clerk", "ahead-1", m.w.clock() + totp.PERIOD + 1)
+    m.w.clock.advance(totp.PERIOD)
+    assert code(lambda: m.svc.sign_in(Realm.CUSTOMER, "p-clerk", pw, m.code(fid),
+                                      tenant_id="t-a", source="ip-1")) == "IDN-064"
+
+
+def test_a_malformed_factor_read_after_the_mint_ends_the_minted_session(m):
+    fid, pw = enrolled(m)
+    before = m.w.repo.get_membership("p-clerk", "t-a").session_version
+    real, calls = m.factors.factors_for, []
+
+    def answers(realm, sid):
+        calls.append(1)
+        return real(realm, sid) if len(calls) == 1 else object()
+    m.factors.factors_for = answers
+    m.w.clock.advance(totp.PERIOD)
+    assert code(lambda: m.svc.sign_in(Realm.CUSTOMER, "p-clerk", pw, m.code(fid),
+                                      tenant_id="t-a", source="ip-1")) == "IDN-064"
+    assert m.w.repo.get_membership("p-clerk", "t-a").session_version > before
+
+
+def test_the_repair_notice_is_queued_before_the_mark_is_removed(m):
+    fid, pw = enrolled(m)
+    m.factors.begin_change("customer", "p-clerk", "crashed-1", m.w.clock() - 3600)
+    seen = []
+    real_end = m.factors.end_change
+
+    def end_change(realm, sid, token):
+        seen.append(list(n["event"] for n in m.notices.sent))
+        return real_end(realm, sid, token)
+    m.factors.end_change = end_change
+    m.notices.sent.clear()
+    m.w.clock.advance(totp.PERIOD)
+    m.svc.sign_in(Realm.CUSTOMER, "p-clerk", pw, m.code(fid), tenant_id="t-a", source="ip-1")
+    assert seen and seen[0] == ["mfa.factor_changed"]

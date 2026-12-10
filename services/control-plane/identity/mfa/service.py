@@ -273,17 +273,17 @@ class MfaService:
             return 0
         self._after_change(realm, subject_id)
         now = self.idn.now()
-        left, cleared = 0, False
-        for token, at in pending:
-            # a start time ahead of the clock is not trusted to keep a mark (#651 L2)
-            if not _is_int(at) or at > now or now - at >= self.cfg.change_lease:
-                self._io(self.factors.end_change, realm.value, subject_id, token)
-                cleared = True
-            else:
-                left += 1
-        if cleared:  # the stopped change may never have sent its own notice (#651 L5)
+        lease = self.cfg.change_lease
+        # A mark younger than the lease is kept; so is one less than a lease ahead
+        # of this clock (writers' clocks may disagree a little). A mark a full
+        # lease or more ahead is not trusted to keep anyone out (#651 L2).
+        stale = tuple(token for token, at in pending
+                      if not _is_int(at) or abs(now - at) >= lease)
+        if stale:  # queued before the marks go: the stopped change may have sent none (L5)
             self._notice("mfa.factor_changed", realm, subject_id)
-        return left
+        for token in stale:
+            self._io(self.factors.end_change, realm.value, subject_id, token)
+        return len(pending) - len(stale)
 
     def _marks(self, realm: Realm, subject_id: str) -> tuple:
         """The subject's open change marks; anything but a tuple of (str, _) pairs
@@ -298,12 +298,12 @@ class MfaService:
         """After the mint: no change mark is open and the active factor set is the
         one the sign-in was checked against. A change that started and finished
         between the first mark read and the mint leaves no mark but a different
-        set (#651 M1). Any doubt answers False."""
+        set (#651 M1). Any doubt, including any store error, answers False."""
         try:
             if self._marks(realm, subject_id):
                 return False
             now_ids = {f.factor_id for f in self._active(realm, subject_id)}
-        except IdentityError:
+        except Exception:
             return False
         return now_ids == {f.factor_id for f in active}
 

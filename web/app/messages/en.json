@@ -462,7 +462,8 @@
       "collapse": "Collapse navigation",
       "documents": "Document templates",
       "departments": "Departments",
-      "reports": "Reports"
+      "reports": "Reports",
+      "inbox": "Inbox"
     },
     "workspace": {
       "label": "Workspace",
@@ -1850,7 +1851,8 @@
       "console": "Console",
       "login": "Sign in",
       "reset-password": "Reset password",
-      "projects": "Projects"
+      "projects": "Projects",
+      "inbox": "Inbox"
     }
   },
   "ownerApproval": {
@@ -2425,6 +2427,55 @@
       "consent": "Consent",
       "recorded": "Recorded",
       "canReceive": "Marketing allowed"
+    }
+  },
+  "inbox": {
+    "title": "Inbox",
+    "sampleNotice": "Sample conversations. Nothing here is sent or received.",
+    "loading": "Loading the inbox",
+    "denied": "Your role cannot open the inbox. Ask the account owner for access.",
+    "notFound": "This conversation does not exist. Go back to the inbox and pick another.",
+    "instagram": "Instagram messages are not available yet.",
+    "empty": "No conversations yet.",
+    "back": "Back to the inbox",
+    "messages": "Messages",
+    "untrusted": "Treat customer messages with care. Links are shown as text and are never opened.",
+    "unsupported": "The customer sent something other than text. Only text messages can be shown.",
+    "templateSent": "Approved template sent",
+    "template": "Approved template: <d>{name}</d>",
+    "channel": {
+      "whatsapp": "WhatsApp",
+      "messenger": "Facebook Messenger",
+      "sms": "SMS"
+    },
+    "state": {
+      "open": "Open",
+      "closed": "Closed",
+      "blocked": "Blocked"
+    },
+    "origin": {
+      "human": "Your team",
+      "agent_draft": "Drafted by the assistant, confirmed by your team"
+    },
+    "flag": {
+      "instruction_like": "Reads like an instruction",
+      "link": "Contains a link",
+      "opt_out_keyword": "Asked to stop",
+      "opt_in_keyword": "Asked to subscribe"
+    },
+    "delivery": {
+      "accepted": "Accepted",
+      "sent": "Sent",
+      "delivered": "Delivered",
+      "read": "Read",
+      "failed": "Not delivered",
+      "expired": "Not delivered in time"
+    },
+    "reply": {
+      "window": "Free-form replies are allowed until {time}. After that, only an approved template can be sent.",
+      "noWindow": "Only an approved template can be sent.",
+      "sms": "SMS has no reply window. Every message needs an approved template.",
+      "blocked": "No replies can be sent. This contact opted out or is blocked."
     }
   }
 }

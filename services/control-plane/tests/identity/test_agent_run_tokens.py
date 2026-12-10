@@ -182,6 +182,31 @@ def test_grant_change_after_mint_invalidates_token_at_once():
                                           tenant="t1")) == "IDN-077"
 
 
+def test_other_issuer_refused():
+    repo, grants = _world()
+    token, _ = _mint(repo, grants)
+    other = AgentRunConfig(issuer="https://other.test", audience="https://agents.test",
+                           signer=SIGNER)
+    assert _code(lambda: verify_run_token(token, other, grants, repo, now=T0,
+                                          tenant="t1")) == "IDN-006"
+
+
+@pytest.mark.parametrize("change,code", [
+    (lambda r, g: g.put(AgentGrant("t1", "agt_1", "gr_1", 3, True, "C3")), "IDN-077"),
+    (lambda r, g: g.put(AgentGrant("t1", "agt_1", "gr_1", 3, False, "C2")), "IDN-077"),
+    (lambda r, g: r.put_tenant(TenantState("t1", TenantStatus.SUSPENDED)), "IDN-011"),
+    (lambda r, g: r.put_person(Person("p1", "Owner", active=False)), "IDN-010"),
+    (lambda r, g: r.put_membership(Membership("p1", "t1", MembershipStatus.SUSPENDED)),
+     "IDN-009"),
+])
+def test_change_after_mint_refused_at_verify(change, code):
+    repo, grants = _world()
+    token, _ = _mint(repo, grants)
+    change(repo, grants)
+    assert _code(lambda: verify_run_token(token, CFG, grants, repo, now=T0,
+                                          tenant="t1")) == code
+
+
 def test_on_behalf_of_removed_mid_run_refused_at_verify():
     repo, grants = _world()
     token, _ = _mint(repo, grants)

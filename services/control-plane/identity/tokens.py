@@ -214,8 +214,8 @@ def encode(cfg: RealmConfig, *, subject: str, tenant: Optional[str], session_ver
 
 
 def _kind_allowed(realm: Realm, kind) -> bool:
-    """Customers are always human; staff are human or service. AGENT is refused in
-    both realms until agent run tokens exist (Q-150): fail closed."""
+    """Customers are always human; staff are human or service. Access tokens refuse
+    AGENT in both realms; agent runs use `agent_tokens.py` (Q-150, ADR-0120)."""
     if realm is Realm.CUSTOMER:
         return kind is PrincipalKind.HUMAN
     return kind in (PrincipalKind.HUMAN, PrincipalKind.SERVICE)

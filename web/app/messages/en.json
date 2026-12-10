@@ -443,6 +443,7 @@
   "shell": {
     "skip": "Skip to main content",
     "nav": {
+      "marketing": "Marketing",
       "manufacturing": "Manufacturing",
       "crm": "Sales",
       "label": "Main navigation",
@@ -1838,6 +1839,7 @@
     "shortName": "Seshna",
     "description": "Run your business from one chat.",
     "pageTitle": {
+      "marketing": "Marketing",
       "manufacturing": "Manufacturing",
       "crm": "Sales",
       "home": "Home",
@@ -2322,6 +2324,103 @@
         "note": "Note",
         "follow_up": "Follow-up"
       }
+    }
+  },
+  "marketing": {
+    "loading": "Loading marketing",
+    "denied": "You do not have permission to see marketing. Ask an owner to grant access.",
+    "notFound": "We could not find this campaign. Go back to the list and open it again.",
+    "sampleNotice": "Sample data, for viewing only. Nothing here is saved or sent.",
+    "draft": "Draft",
+    "on": "On",
+    "off": "Off",
+    "yes": "Yes",
+    "no": "No",
+    "nav": {
+      "label": "Marketing sections",
+      "campaigns": "Campaigns",
+      "segments": "Segments",
+      "consent": "Consent"
+    },
+    "campaigns": {
+      "title": "Campaigns",
+      "record": "Campaign",
+      "empty": "No campaigns yet. New ones appear here.",
+      "noChannel": "No messages yet",
+      "noMessages": "This campaign has no messages yet.",
+      "approvalNotice": "Campaigns stay as drafts. Nothing is sent until a person approves the recipients, the content and the time."
+    },
+    "messaging": {
+      "title": "Messaging"
+    },
+    "email": {
+      "title": "Email"
+    },
+    "channelKind": {
+      "messaging": "Messaging",
+      "email": "Email"
+    },
+    "channel": {
+      "whatsapp": "WhatsApp",
+      "messenger": "Messenger",
+      "sms": "SMS"
+    },
+    "segments": {
+      "title": "Segments",
+      "about": "A segment is a saved set of rules about who to reach. People in it still need to have agreed before they receive anything.",
+      "empty": "There are no segments your role can see."
+    },
+    "audience": {
+      "contact": "Contacts that match every rule",
+      "lead": "Leads that match every rule",
+      "customer": "Customers that match every rule"
+    },
+    "op": {
+      "eq": "is",
+      "neq": "is not",
+      "gt": "is more than",
+      "gte": "is at least",
+      "lt": "is less than",
+      "lte": "is at most",
+      "in": "is one of",
+      "not_in": "is not one of",
+      "is_set": "is filled in",
+      "is_not_set": "is empty"
+    },
+    "consent": {
+      "title": "Consent",
+      "rules": "A person receives marketing only after agreeing to it on that channel and in that country, and can opt out at any time. Agreeing to service messages does not cover marketing.",
+      "current": "Current consent",
+      "earlier": "Earlier records",
+      "empty": "No consent has been recorded yet."
+    },
+    "purpose": {
+      "marketing": "Marketing",
+      "utility": "Service messages"
+    },
+    "state": {
+      "granted": "Agreed",
+      "revoked": "Opted out"
+    },
+    "by": {
+      "contact": "The person",
+      "tenant_user": "Your team",
+      "provider": "Messaging provider"
+    },
+    "fields": {
+      "campaign": "Campaign",
+      "channels": "Channels",
+      "status": "Status",
+      "template": "Message template",
+      "clickTracking": "Click tracking",
+      "openTracking": "Open tracking",
+      "contact": "Contact",
+      "channel": "Channel",
+      "country": "Country",
+      "purpose": "Purpose",
+      "consent": "Consent",
+      "recorded": "Recorded",
+      "canReceive": "Marketing allowed"
     }
   }
 }

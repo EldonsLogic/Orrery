@@ -28,6 +28,8 @@ permissions:
 
 jobs:
   engine-image-licences:
+    # Never move this job to a self-hosted runner: it builds a Dockerfile the PR controls and runs root
+    # containers through the host's Docker daemon, so PR code could take over a machine that outlives the job.
     runs-on: ubuntu-latest  # hosted Ubuntu is amd64, which the engine image needs (it is amd64 only); do not use an arm runner
     timeout-minutes: 45
     steps:

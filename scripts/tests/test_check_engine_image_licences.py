@@ -207,13 +207,39 @@ class RuntimeInputTests(unittest.TestCase):
         self.assertNotIn("pip erpnext", out)
 
     def test_pip_gpl_in_any_spelling_is_not_cleared_by_a_row(self):
-        for expr in ("GPL", "GPLv2", "GPLv3", "gpl-3"):
+        for expr in ("GPL", "GPLv2", "GPLv3", "gpl-3", "GPL3", "gpl3+", "(GPL)", "GNU-GPL-3.0", "LicenseRef-GPL",
+                     "LicenseRef-GPL-3.0", "GNU-General-Public-License-v3.0", "GeneralPublicLicense-3.0"):
             with self.subTest(expr=expr):
-                code, out = self.pip([{"name": "gplapp", "version": "1", "licence": expr}])
+                lic = expr.strip("()")
+                # the row spells the very same token, so only the GPL rule can refuse it
+                register = REGISTER.replace("GNU GPL v3.0 | Not an allowed GPL app", f"{lic} | Not an allowed GPL app")
+                inventory = json.dumps([{"name": "gplapp", "version": "1", "licence": expr}])
+                code, out = run_check(dockerfile(GOOD_DOCKERFILE), ["--pip", "{pip}"], register=register,
+                                      extra_files={"pip": inventory})
                 self.assertEqual(code, 1, out)
-                self.assertIn(f"{expr} is allowed only for ERPNext, HRMS, Webshop and MariaDB", out)
+                self.assertIn(f"{lic} is allowed only for ERPNext, HRMS, Webshop and MariaDB", out)
                 code, out = self.pip([{"name": "erpnext", "version": "15", "licence": expr}])
                 self.assertEqual(code, 0, out)
+
+    def test_pip_lgpl_spellings_are_not_taken_for_gpl(self):
+        for expr in ("LGPL-2.1-only", "GNU-LGPL-3.0", "LicenseRef-LGPL", "GNU-Lesser-General-Public-License-v3.0"):
+            with self.subTest(expr=expr):
+                register = REGISTER.replace("GNU GPL v3.0 | Not an allowed GPL app", f"{expr} | Not an allowed GPL app")
+                inventory = json.dumps([{"name": "gplapp", "version": "1", "licence": expr}])
+                code, out = run_check(dockerfile(GOOD_DOCKERFILE), ["--pip", "{pip}"], register=register,
+                                      extra_files={"pip": inventory})
+                self.assertEqual((code, out.strip()), (0, "OK"))
+
+    def test_pip_metadata_cannot_add_output_lines_or_workflow_commands(self):
+        hostile = "x\n::error::one\r\n:::two ::three"
+        for item in ({"name": "flit_core", "version": "3.12.0", "licence": hostile},
+                     {"name": "flit_core", "version": "3.12.0", "licence": "AGPL " + hostile},
+                     {"name": "unlisted" + hostile, "version": hostile, "licence": "MIT"}):
+            with self.subTest(item=item):
+                code, out = self.pip([item])
+                self.assertEqual(code, 1, out)
+                self.assertNotIn("::", out)
+                self.assertEqual(len(out.strip().splitlines()), 2, out)  # one problem line and the "Fix:" line
 
     def test_pip_blocklisted_licence_flagged_even_with_a_row(self):
         code, out = self.pip([{"name": "psycopg2-binary", "version": "2.9", "licence": "AGPL-3.0-only"}])
@@ -376,7 +402,8 @@ class ReviewRoundOneTests(unittest.TestCase):
         self.assertEqual((code, out.strip()), (0, "OK"))
 
     def test_free_text_gpl_with_a_permissive_word_fails(self):
-        for expr in ("GNU General Public License v3 or MIT", "GPLv3, MIT", "GPLv3+", "GNU GPL v2 and Apache-2.0 text"):
+        for expr in ("GNU General Public License v3 or MIT", "GPLv3, MIT", "GPLv3+", "GNU GPL v2 and Apache-2.0 text",
+                     "MIT, gpl v3"):
             with self.subTest(expr=expr):
                 code, out = run_check(dockerfile(GOOD_DOCKERFILE), ["--pip", "{pip}"],
                                       extra_files={"pip": json.dumps([{"name": "flit_core", "version": "3.12.0", "licence": expr}])})

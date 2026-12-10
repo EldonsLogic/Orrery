@@ -61,6 +61,8 @@ PERMISSIVE_TEXT = (
     (r"\bMPL", "MPL-2.0"), (r"Proprietary", "LicenseRef-Proprietary"),
 )
 OPTS_WITH_ARG = {"--branch", "-b", "--depth", "--origin", "-o", "--name", "--cache-key", "--platform", "--config"}
+# GPL by short or long name, but not AGPL or LGPL; always searched ignoring case
+GPL_NAME = r"(?<![AL])GPL|(?<!Lesser[ _.-])(?<!Affero[ _.-])General[ _.-]*Public[ _.-]*Licen[cs]e"
 
 
 def short(name):
@@ -130,7 +132,7 @@ def find(rows, name):
 
 def ids_from_text(text):
     ids = [i for pat, i in BLOCKED_TEXT if re.search(pat, text, re.I)]
-    if re.search(r"(?<![AL])GPL", text) or re.search(r"(?<!Lesser )(?<!Affero )General Public Licen[cs]e", text, re.I):
+    if re.search(GPL_NAME, text, re.I):
         ids.append("GPL-3.0")
     if re.search(r"\bLGPL|Lesser General Public", text):
         ids.append("LGPL-3.0-or-later")
@@ -148,7 +150,8 @@ def id_problem(name, lic, policy, has_row, authorized=True):
         return f"{lic} is blocklisted"
     if lic == "LicenseRef-Proprietary":
         return None if n in OWN_PROPRIETARY else "proprietary licence on a third-party item"
-    if cl.matches(lic, policy["neverAllowed"]) or lic.upper().startswith("GPL"):  # also bare "GPL", "GPLv3"
+    # GPL_NAME anywhere in the id: also bare "GPL", "gpl3+", "GNU-GPL-3.0", "LicenseRef-GPL"
+    if cl.matches(lic, policy["neverAllowed"]) or re.search(GPL_NAME, lic, re.I):
         return None if n in GPL_OK and has_row else (
             f"{lic} is allowed only for ERPNext, HRMS, Webshop and MariaDB, each with a register row")
     if lic in policy["allowed"]:
@@ -387,6 +390,11 @@ def check_image(ref, where, rows, policy):
     return [f"{where}: image layer {ident} ({row['licence']}): {why}"] if why else []
 
 
+def one_line(text):
+    """A problem as one log line with no `::`: package metadata is untrusted and CI reads `::` as a command."""
+    return re.sub(r":(?=:)", ": ", " ".join(text.splitlines()))
+
+
 def read_lines(path):
     return [ln.split("#")[0].strip() for ln in Path(path).read_text(encoding="utf-8").splitlines()
             if ln.split("#")[0].strip()]
@@ -472,7 +480,7 @@ def main():
         else:
             problems += check_pip(inventory, rows, policy, rel(args.pip))
     if problems:
-        print("\n".join(problems))
+        print("\n".join(one_line(p) for p in problems))
         print("Fix: remove the item, or record its licence in docs/legal/licence-register.md (ADR-0074 rule 7).")
         return 1
     print("OK")

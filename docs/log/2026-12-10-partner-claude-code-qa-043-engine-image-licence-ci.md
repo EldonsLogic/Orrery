@@ -40,3 +40,13 @@ Unknown.
 
 ## Next step
 Coordinator: commit and open the PR, then ask the founders when to merge it: the new check is red until the register is filled and the GPL packages are decided, on engine PRs, licence-input PRs and the weekly run. It should not be made a required check before then.
+
+## Fix round 1 (Eldon's review, QA-043)
+Tool and model: claude-code / Claude Sonnet 5.5 (implementation sub-agent).
+
+- Medium 1: an id is now treated as GPL when `GPL` or "General Public Licence" appears anywhere in it, ignoring case, not only at its start. `GNU-GPL-3.0`, `LicenseRef-GPL` and `LicenseRef-GPL-3.0` passed before when a register row spelled the same token. The same shared regex also closes two more cases found while probing: hyphenated or joined long names (`GNU-General-Public-License-v3.0`) and lowercase `gpl` in free text next to a permissive word (`MIT, gpl v3`). LGPL spellings still pass with their row (new test). All new cases failed before their fix.
+- Low 4: every problem line is printed as one line with `::` broken up, so package metadata cannot start a CI workflow command.
+- Low 6: comment beside `runs-on`: this job must never move to a self-hosted runner.
+- Medium 2 and the three GPL packages: unchanged, they are founder questions. Allow list and workflow triggers not touched.
+- Tests: `python3 -m unittest test_engine_image_inventory test_check_engine_image_licences`: 72 pass. `python3 scripts/check_engine_image_licences.py` on the repo: OK. Docker and the workflow were not rerun.
+- Correction to "Tests run" above: the workflow has since run on GitHub (run 48419888060, head a80fcacb): red as expected, 3 apps, 172 and 173 Python packages, 1 base image.

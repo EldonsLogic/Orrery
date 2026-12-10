@@ -76,17 +76,19 @@ RISK = {
               "cancel_draft": "R1", "reversal": "R2", **_PROTECTED},
     "stock": {"get": "R0", "list": "R0", "export": "R1", "create": "R1", "update": "R1", "submit": "R2",
               "cancel": "R4", "delete": "R4", "advance": "R3", "approve": "R3", "reject": "R3",
-              "cancel_draft": "R1", "reversal": "R4", **_PROTECTED},
+              "cancel_draft": "R3", "reversal": "R4", **_PROTECTED},
     "ledger": {"get": "R0", "list": "R0", "export": "R2", "create": "R1", "update": "R1", "submit": "R3",
                "cancel": "R4", "delete": "R4", "advance": "R3", "approve": "R3", "reject": "R3",
-               "cancel_draft": "R1", "reversal": "R4", **_PROTECTED},
+               "cancel_draft": "R3", "reversal": "R4", **_PROTECTED},
 }
 # Q-107 (OPR-021): cross-entity posting effects of a workflow transition are not modelled, so every transition that can
 # post (stock or ledger class, an effective ledger effect from the registry, or a posting-named transition) is at least
-# R3, except cancel_draft (a draft discard posts nothing). Decided by Eldon on 2026-12-04 (PR #467): the exception
-# stays at R1 until a reviewed evidence field for "a discard posts nothing" exists; that field and the revisit of R3
-# are plan row OPR-028. Partner decision 2026-12-06: R3 is the standing policy and R1 stays only as an interim in this
-# PR; the decision is open until OPR-028 lands (R3 default, a reviewed registry evidence field required for R1).
+# R3, draft discards (cancel_draft) included. OPR-028 (partner decision 2026-12-06, replacing the interim R1 of PR #467):
+# a draft discard that can post is R3 by default; it is DRAFT_DISCARD_EVIDENCE_RISK only for an entity whose L0 registry
+# carries reviewed evidence (`draft_discard_evidence`) that discarding its draft posts nothing to the ledger or stock.
+# Evidence never lowers a discard whose names carry a posting or reversal action, and never touches any other kind.
+DRAFT_DISCARD_EVIDENCE_RISK = "R1"
+DRAFT_DISCARD_EVIDENCE_KEYS = {"posts_nothing", "basis"}  # posts_nothing must be the literal true; basis a reference
 # Reviewed posting names: a plain-entity transition whose id or target state has a word starting with one of the
 # stems below stands for a cross-entity posting (a sales order's delivery posts a delivery note) and gets the R3 floor.
 # Arabic equivalents (posting, transfer, refund, journal entry, collection, deduction). Arabic carries prefixes and
@@ -111,7 +113,8 @@ DOCUMENT_NOUNS = {"invoice", "invoices", "bill", "bills", "payment", "payments",
 # The stock and ledger classes and the registry ledger and stock flags are the only guarantee that a transition is at
 # least R3. The names are best effort for plain entities whose posting effect is not modelled: a posting move with a
 # name no stem covers still rates by the class table, so a name is never proof that a move is harmless.
-# A draft discard (cancel_draft) is exempt only when no id or target word is a posting or reversal word or phrase.
+# A draft discard (cancel_draft) can drop to DRAFT_DISCARD_EVIDENCE_RISK only with registry evidence and only when no id
+# or target word is a posting or reversal word or phrase (the document's own noun is allowed).
 RISK_FLOOR = "R3"
 # Single source for platform tool risk; the generator and the checker both read it.
 PLATFORM_RISK = {"report.run": "R0", "metric.query": "R0", "approval.list_mine": "R0",

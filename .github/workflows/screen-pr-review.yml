@@ -73,10 +73,13 @@ jobs:
           TIER1_SHA: ${{ steps.review.outputs.tier1_sha }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
           BASE_REF: ${{ github.event.pull_request.base.ref }}
+          # The commit the review step read the script from; the reader checks it matches main.
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
           t=no; if [ "$TIER1" = ok ]; then t=ok; fi
           # Whole-value matches ([[ =~ ]] does not treat a newline as a line end, unlike grep -x).
           s=unknown; if [[ "$TIER1_SHA" =~ ^[0-9a-f]{40}$ ]]; then s="$TIER1_SHA"; fi
           n=0; if [[ "$PR_NUMBER" =~ ^[0-9]+$ ]]; then n="$PR_NUMBER"; fi
           b=invalid; if [[ "$BASE_REF" =~ ^[A-Za-z0-9._/-]+$ ]]; then b="$BASE_REF"; fi
-          echo "::notice title=QA-025 result::tier1=$t tier1_sha=$s pr=$n base=$b"
+          bs=unknown; if [[ "$BASE_SHA" =~ ^[0-9a-f]{40}$ ]]; then bs="$BASE_SHA"; fi
+          echo "::notice title=QA-025 result::tier1=$t tier1_sha=$s pr=$n base=$b base_sha=$bs"

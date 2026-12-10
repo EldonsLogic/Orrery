@@ -10,7 +10,7 @@ Built the QA-025 reader: `scripts/read_tier1.py` reads `tier1` and `tier1_sha` f
 
 ## Files touched
 - scripts/read_tier1.py: the reader (read-only `gh api` GETs; fails closed to `tier1=no`)
-- scripts/tests/test_read_tier1.py: 98 tests, written first (every gap reads `tier1=no`)
+- scripts/tests/test_read_tier1.py: 100 tests, written first (every gap reads `tier1=no`)
 - .github/workflows/screen-pr-review.yml: `if: always()` step that writes one `QA-025 result` notice annotation (`tier1`, `tier1_sha`, PR number, base ref), values whitelisted in shell; no new permission, action or secret
 - docs/log/2026-12-09-eldon-claude-code-qa-025-tier1-reader.md: this log
 
@@ -40,6 +40,11 @@ Built the QA-025 reader: `scripts/read_tier1.py` reads `tier1` and `tier1_sha` f
   - L4: run and job ids must be int.
   - L5: tests for a slash branch, the 299 s and 300 s settle edges, M1 and M3.
 - Process (L6): the author was Claude Opus 5.5 in Claude Code, as a coordinator subagent. The brief was "do the code part of plan row QA-025 (tier1 reader), leave it doing, Tier 3". An Opus advisor was consulted before the design and before done; it raised the binding gap that the second commit fixed. Tier 3 under ADR-0031: Eldon's line-by-line review (comment 7566700692) and the partner's review apply.
+- Line-by-line delta 2 on #646 (comment 7570127648), tests first:
+  - P1 (blocking): M2 is now bound by commit, not by time. The review step reads the script from the event's `base.sha`, which can trail main, so a time comparison proves nothing. The notice now also publishes `base_sha` (whitelisted to 40 hex in shell, otherwise `unknown`). The reader voids unless the workflow and `scripts/screen_pr_review.py` have the same blob id at `base_sha` as on main now (contents API; blob ids checked live against `git rev-parse`). A missing file, a missing `base_sha` or an old-format notice voids. This proves which review script ran, not which workflow file GitHub took for the run (still open, noted in the docstring). Rejected: keeping the landing-time check with a margin. It is replaced, so P2 (margin), P3 (10-commit window) and P4 (no-PR commit) no longer apply.
+  - P5: the docstring says the caller's `gh` host and token are trusted inputs.
+  - P6: a PR update less than 300 s before the run is also held for the settle period.
+  - N4: the reason text names the two allowed character sets separately.
 
 ## Tokens or cost
 Unknown.

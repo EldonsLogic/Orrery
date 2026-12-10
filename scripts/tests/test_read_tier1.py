@@ -14,6 +14,7 @@ import read_tier1 as r  # noqa: E402
 REPO = "o/r"
 HEAD = "a" * 40
 OTHER = "b" * 40
+BASE = "c" * 40
 NOW = datetime(2026, 12, 9, 12, 0, tzinfo=timezone.utc)
 
 
@@ -35,14 +36,12 @@ def world():
         "jobs": {"total_count": 1, "jobs": [{"id": 21, "name": r.JOB, "head_sha": HEAD, "status": "completed",
                                               "conclusion": "success"}]},
         "annotations": [{"title": r.TITLE, "annotation_level": "notice",
-                         "message": f"tier1=ok tier1_sha={HEAD} pr=7 base=main"}],
+                         "message": f"tier1=ok tier1_sha={HEAD} pr=7 base=main base_sha={BASE}"}],
         "head_after": None,  # PR head on the second read; None means unchanged
         "pr_after": {},  # other PR fields changed on the second read (L2)
-        # M2: commits on main touching the gate files, and the PR that landed each one.
-        "commits": {r.WORKFLOW: [{"sha": "c1"}], r.REVIEW_SCRIPT: [{"sha": "c2"}, {"sha": "c3"}]},
-        "landed": {"c1": [{"number": 1, "merged_at": "2026-12-08T00:00:00Z", "base": {"ref": "main"}}],
-                   "c2": [{"number": 2, "merged_at": "2026-12-08T01:00:00Z", "base": {"ref": "main"}}],
-                   "c3": [{"number": 3, "merged_at": "2026-12-07T01:00:00Z", "base": {"ref": "main"}}]},
+        # P1: blob ids of the gate files at the run's base commit and on main.
+        "blobs": {(r.WORKFLOW, "main"): "w1", (r.WORKFLOW, BASE): "w1",
+                  (r.REVIEW_SCRIPT, "main"): "s1", (r.REVIEW_SCRIPT, BASE): "s1"},
     }
 
 
@@ -72,13 +71,12 @@ def api_for(w):
         if base == f"repos/{REPO}/pulls":
             assert "state=all" in path and f"head=o:{quote(w['pr']['head']['ref'], safe='')}" in path
             return w["siblings"][(page - 1) * 100:page * 100]
-        if base == f"repos/{REPO}/commits":
-            assert "sha=main" in path
-            p = unquote(re.search(r"[?&]path=([^&]+)", path).group(1))
-            return w["commits"].get(p, [])
-        m2 = re.fullmatch(rf"repos/{REPO}/commits/(\w+)/pulls", base)
-        if m2:
-            return w["landed"].get(m2.group(1), [])
+        if base.startswith(f"repos/{REPO}/contents/"):
+            p = unquote(base[len(f"repos/{REPO}/contents/"):])
+            ref = unquote(re.search(r"[?&]ref=([^&]+)", path).group(1))
+            if (p, ref) not in w["blobs"]:
+                raise RuntimeError("404")
+            return {"type": "file", "path": p, "sha": w["blobs"][(p, ref)]}
         if base == f"repos/{REPO}/issues/7/events":
             return w["events"][(page - 1) * 100:page * 100]
         if base == f"repos/{REPO}/actions/workflows/screen-pr-review.yml/runs":
@@ -146,7 +144,7 @@ def test_base_not_default_branch_voids_result():
 def test_result_from_other_base_voids_result():
     """A PR retargeted to main after its run keeps a verdict made against another base."""
     w = world()
-    w["annotations"][0]["message"] = f"tier1=ok tier1_sha={HEAD} pr=7 base=web-055-stack"
+    w["annotations"][0]["message"] = f"tier1=ok tier1_sha={HEAD} pr=7 base=web-055-stack base_sha={BASE}"
     assert read(w)[0] == "no"
 
 
@@ -175,7 +173,7 @@ def test_run_for_other_head_ref_voids_result(field, value):
 
 def test_result_for_other_pr_voids_result():
     w = world()
-    w["annotations"][0]["message"] = f"tier1=ok tier1_sha={HEAD} pr=8 base=main"
+    w["annotations"][0]["message"] = f"tier1=ok tier1_sha={HEAD} pr=8 base=main base_sha={BASE}"
     assert read(w)[0] == "no"
 
 
@@ -234,14 +232,14 @@ def test_job_must_be_one_successful_first_pass(jobs):
 
 @pytest.mark.parametrize("annotations", [
     [],
-    [{"title": "other", "annotation_level": "notice", "message": f"tier1=ok tier1_sha={HEAD} pr=7 base=main"}],
-    [{"title": r.TITLE, "annotation_level": "notice", "message": f"tier1=no tier1_sha={HEAD} pr=7 base=main"}],
-    [{"title": r.TITLE, "annotation_level": "notice", "message": f"tier1=ok tier1_sha={OTHER} pr=7 base=main"}],
-    [{"title": r.TITLE, "annotation_level": "notice", "message": "tier1=ok tier1_sha=unknown pr=7 base=main"}],
-    [{"title": r.TITLE, "annotation_level": "warning", "message": f"tier1=ok tier1_sha={HEAD} pr=7 base=main"}],
-    [{"title": r.TITLE, "annotation_level": "notice", "message": f"tier1=ok tier1_sha={HEAD} pr=7 base=main extra"}],
-    [{"title": r.TITLE, "annotation_level": "notice", "message": f"tier1=ok tier1_sha={HEAD} pr=7 base=main"},
-     {"title": r.TITLE, "annotation_level": "notice", "message": f"tier1=ok tier1_sha={HEAD} pr=7 base=main"}],
+    [{"title": "other", "annotation_level": "notice", "message": f"tier1=ok tier1_sha={HEAD} pr=7 base=main base_sha={BASE}"}],
+    [{"title": r.TITLE, "annotation_level": "notice", "message": f"tier1=no tier1_sha={HEAD} pr=7 base=main base_sha={BASE}"}],
+    [{"title": r.TITLE, "annotation_level": "notice", "message": f"tier1=ok tier1_sha={OTHER} pr=7 base=main base_sha={BASE}"}],
+    [{"title": r.TITLE, "annotation_level": "notice", "message": "tier1=ok tier1_sha=unknown pr=7 base=main base_sha={BASE}"}],
+    [{"title": r.TITLE, "annotation_level": "warning", "message": f"tier1=ok tier1_sha={HEAD} pr=7 base=main base_sha={BASE}"}],
+    [{"title": r.TITLE, "annotation_level": "notice", "message": f"tier1=ok tier1_sha={HEAD} pr=7 base=main base_sha={BASE} extra"}],
+    [{"title": r.TITLE, "annotation_level": "notice", "message": f"tier1=ok tier1_sha={HEAD} pr=7 base=main base_sha={BASE}"},
+     {"title": r.TITLE, "annotation_level": "notice", "message": f"tier1=ok tier1_sha={HEAD} pr=7 base=main base_sha={BASE}"}],
 ])
 def test_annotation_must_be_one_exact_ok_for_head(annotations):
     w = world()
@@ -286,7 +284,7 @@ def test_reasons_are_cleaned():
 
 def test_workflow_publishes_exact_annotation():
     wf = (Path(__file__).resolve().parents[2] / r.WORKFLOW).read_text(encoding="utf-8")
-    assert "::notice title=QA-025 result::tier1=$t tier1_sha=$s pr=$n base=$b" in wf
+    assert "::notice title=QA-025 result::tier1=$t tier1_sha=$s pr=$n base=$b base_sha=$bs" in wf
     assert "if: always()" in wf
     # S5: whole-value matches in bash, never per-line grep.
     assert "grep -Eqx" not in wf and '[[ "$TIER1_SHA" =~ ^[0-9a-f]{40}$ ]]' in wf
@@ -309,9 +307,10 @@ def test_recent_pr_update_after_run_voids_result():
     assert read(w, now=datetime(2026, 12, 9, 12, 10, tzinfo=timezone.utc))[0] == "ok"
 
 
-def test_pr_updated_before_run_is_not_held():
+def test_pr_updated_well_before_run_is_not_held():
+    """An update more than the settle period before the run does not hold (P6 changed the edge)."""
     w = world()
-    w["pr"]["updated_at"] = "2026-12-09T09:59:00Z"
+    w["pr"]["updated_at"] = "2026-12-09T09:55:00Z"
     assert read(w, now=datetime(2026, 12, 9, 10, 0, 30, tzinfo=timezone.utc))[0] == "ok"
 
 
@@ -391,39 +390,41 @@ def test_settle_edge_after_pr_update(ago, expected):
     assert read(w, now=now)[0] == expected
 
 
-def test_run_before_review_script_change_on_main_is_stale():
-    """M2: an ok made before the gate files last changed on main is void."""
+@pytest.mark.parametrize("path", [r.REVIEW_SCRIPT, r.WORKFLOW])
+def test_gate_file_changed_since_run_base_voids(path):
+    """P1: the run's base commit must hold main's current review script and workflow."""
     w = world()
-    w["landed"]["c2"][0]["merged_at"] = "2026-12-09T10:30:00Z"
+    w["blobs"][(path, "main")] = "newer"
     tier1, _, reasons = read(w)
     assert tier1 == "no" and any("stale" in x for x in reasons)
 
 
-def test_run_before_workflow_change_on_main_is_stale():
+@pytest.mark.parametrize("path", [r.REVIEW_SCRIPT, r.WORKFLOW])
+def test_gate_file_missing_at_run_base_reads_no(path):
     w = world()
-    w["landed"]["c1"][0]["merged_at"] = "2026-12-09T10:00:00Z"
-    assert read(w)[0] == "no"
-
-
-def test_older_commit_landed_late_is_still_seen():
-    """M2: the second commit on the path landed after the run, though authored earlier."""
-    w = world()
-    w["landed"]["c3"][0]["merged_at"] = "2026-12-09T11:00:00Z"
-    assert read(w)[0] == "no"
-
-
-@pytest.mark.parametrize("landed", [[], [{"number": 3, "merged_at": None, "base": {"ref": "main"}}],
-                                    [{"number": 3, "merged_at": "2026-12-07T01:00:00Z", "base": {"ref": "x"}}]])
-def test_gate_commit_without_merged_main_pr_voids(landed):
-    w = world()
-    w["landed"]["c3"] = landed
+    del w["blobs"][(path, BASE)]
     assert run_main(w) == 1
 
 
-def test_gate_file_with_no_history_voids():
+@pytest.mark.parametrize("msg", [
+    f"tier1=ok tier1_sha={HEAD} pr=7 base=main",
+    f"tier1=ok tier1_sha={HEAD} pr=7 base=main base_sha=unknown",
+    f"tier1=ok tier1_sha={HEAD} pr=7 base=main base_sha={BASE[:39]}",
+])
+def test_result_without_base_commit_reads_no(msg):
     w = world()
-    w["commits"][r.WORKFLOW] = []
-    assert run_main(w) == 1
+    w["annotations"][0]["message"] = msg
+    assert read(w)[0] == "no"
+
+
+@pytest.mark.parametrize("ago,expected", [(60, "no"), (400, "ok")])
+def test_update_just_before_run_is_held(ago, expected):
+    """P6: a PR update a few seconds before the run also waits out the settle period."""
+    w = world()
+    w["pr"]["updated_at"] = "2026-12-09T09:59:57Z"
+    now = datetime.fromtimestamp(datetime(2026, 12, 9, 9, 59, 57, tzinfo=timezone.utc).timestamp() + ago,
+                                 timezone.utc)
+    assert read(w, now=now)[0] == expected
 
 
 def test_clock_comes_from_github_not_local(capsys):

@@ -5,12 +5,16 @@ Runs inside the pinned bench through the CE-SEC-005 live connection (RealBenchTe
 cleanly. It checks what the unit suites cannot: the renderers load their tokens, the compliance
 engine and the Hijri library inside the bench, real engine invoices (posted totals, a document
 discount spread over three lines with a one-cent carry) print through the ERP-007 adapter with
-the locked layout intact and no engine name in the output, and the bench as configured (no
-``CHANGE_ENGINE_ENV``, which counts as production) refuses documents with unreviewed Arabic.
+the locked layout intact and no engine name in the output, and with ``CHANGE_ENGINE_ENV`` removed
+for the call (unset counts as production) the renderers refuse documents with unreviewed Arabic
+on a live bench. That proves the production refusal, not the bench's own configuration: the test
+removes the variable itself.
 
 The quotation and purchase order are rendered from the ERP-016 synthetic payloads: no adapter
-from engine quotations or purchase orders exists yet. All data is synthetic; the site is
-throwaway and every document created here is cancelled and deleted.
+from engine quotations or purchase orders exists yet. All data is synthetic and the CI site is
+throwaway. The invoices and the two addresses created here are cancelled and deleted; the two
+companies, two customers, the item, the VAT account and the fiscal year stay on the site, so
+on a reused local bench they remain after the run.
 """
 from __future__ import annotations
 
@@ -233,9 +237,10 @@ class TestErp037BrandedRealBench(_sec005_bench.RealBenchTestCase):
         self.assertTrue(callable(generate_phase1_invoice))
         self.assertEqual(to_hijri(POSTING_DATE), "1448-06-07")  # the pinned Umm al-Qura table
 
-    def test_02_the_bench_as_configured_refuses_unreviewed_arabic(self) -> None:
-        # Unset counts as production (ERP-027): every quotation and purchase order, and an invoice
-        # with the Powered-by line or the Hijri row, is refused until the native review (ADR-0033).
+    def test_02_production_refuses_unreviewed_arabic_on_a_live_bench(self) -> None:
+        # The variable is removed for each call, and unset counts as production (ERP-027): every
+        # quotation and purchase order, and an invoice with the Powered-by line or the Hijri row,
+        # is refused until the native review (ADR-0033). This does not read the bench's own setting.
         refused = {
             "quote": lambda: render_branded_quote_html(_erp016._quote_data()),
             "purchase order": lambda: render_branded_purchase_order_html(_erp016._po_data()),

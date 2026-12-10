@@ -23,6 +23,7 @@ from change_engine.print_formats import (
     LOCKED_DOCUMENT_CSS,
     render_branded_quote_html,
     render_branded_tax_invoice_html,
+    render_frappe_sales_invoice_html,
     resolve_document_branding,
     sales_invoice_to_zatca_dict,
     verify_locked_layout,
@@ -203,6 +204,116 @@ class TestInformationRowHasALockedRule(unittest.TestCase):
         _, totals, _ = erp016._region_text(doc, "totals")
         self.assertIn('<tr class="info-row">', totals)
         self.assertEqual(verify_locked_layout(doc, "tax_invoice_zatca_sa_standard"), [])
+
+
+# ------------------------------------------------------------------ #678 round 1, M1
+def _vat_charged_invoice(taxes, items=None, vat="7.50"):
+    """A Qatar engine invoice that charges VAT; the line rate comes only from ``taxes``."""
+    net = Decimal("150.00")
+    return SimpleNamespace(
+        name="ACC-SINV-ERP037-0002", company="Synthetic Co", customer="CUST-1",
+        customer_name="CUST-1", posting_date="2026-11-17", posting_time="10:00:00",
+        currency="QAR", is_return=0, is_debit_note=0, net_total=net,
+        total_taxes_and_charges=Decimal(vat), grand_total=net + Decimal(vat), taxes=taxes,
+        items=items or [SimpleNamespace(item_code="ITEM-1", item_name="Trading Item", qty=10,
+                                        rate=Decimal("15.00"), net_amount=net)],
+    )
+
+
+_QATAR = SimpleNamespace(company_name="Synthetic Co", country="Qatar")
+_AMOUNT_ONLY_ROWS = {
+    "no rate": [SimpleNamespace(charge_type="Actual", tax_amount=7.5)],
+    "rate 0.0": [SimpleNamespace(charge_type="Actual", rate=0.0, tax_amount=7.5)],
+    "amount-only row first": [SimpleNamespace(charge_type="Actual", rate=0.0, tax_amount=7.5),
+                              SimpleNamespace(charge_type="On Net Total", rate=15.0)],
+}
+
+
+class TestAdapterSendsNoRateItDidNotFind(unittest.TestCase):
+    """#678 round 1, M1: the adapter sent ``0.00`` when it found no rate, so a neutral line printed
+    0% while the totals carried VAT. In neutral mode it now leaves the rate out and the branded
+    renderer refuses; ZATCA mode and the installed print are unchanged."""
+
+    def test_no_rate_found_while_vat_is_charged_is_refused(self):
+        for shape, taxes in _AMOUNT_ONLY_ROWS.items():
+            payload, mode = sales_invoice_to_zatca_dict(_vat_charged_invoice(taxes),
+                                                        frappe_module=_engine(_QATAR))
+            with self.subTest(shape=shape):
+                self.assertEqual(mode, "neutral")
+                self.assertNotIn("vat_rate", payload["lines"][0])
+                with self.assertRaisesRegex(ValueError, "Line 1: vat_rate is required"):
+                    render_branded_tax_invoice_html(payload, mode="neutral")
+
+    def test_zatca_mode_payload_is_unchanged(self):
+        for shape, taxes in _AMOUNT_ONLY_ROWS.items():
+            payload, mode = sales_invoice_to_zatca_dict(_vat_charged_invoice(taxes), mode="zatca_sa",
+                                                        frappe_module=_engine(_QATAR))
+            with self.subTest(shape=shape):
+                self.assertEqual(mode, "zatca_sa")
+                self.assertEqual(payload["lines"][0]["vat_rate"],
+                                 "0.00" if shape == "no rate" else "0")
+
+    def test_installed_print_is_unchanged(self):
+        html = render_frappe_sales_invoice_html(_vat_charged_invoice(_AMOUNT_ONLY_ROWS["no rate"]),
+                                                frappe_module=_engine(_QATAR))
+        self.assertIn('data-print-mode="neutral"', html)
+        self.assertIn("0%", html)
+
+    def test_a_line_with_its_own_zero_rate_still_renders(self):
+        items = [SimpleNamespace(item_code="ITEM-1", item_name="Taxed", qty=1, rate=Decimal("50.00"),
+                                 net_amount=Decimal("50.00"), item_tax_rate='{"VAT": 15}'),
+                 SimpleNamespace(item_code="ITEM-2", item_name="Exempt", qty=1,
+                                 rate=Decimal("100.00"), net_amount=Decimal("100.00"),
+                                 item_tax_rate='{"VAT": 0}')]
+        invoice = _vat_charged_invoice(_AMOUNT_ONLY_ROWS["no rate"], items=items)
+        payload, _ = sales_invoice_to_zatca_dict(invoice, frappe_module=_engine(_QATAR))
+        self.assertEqual([line["vat_rate"] for line in payload["lines"]], ["0.15", "0"])
+        doc = render_branded_tax_invoice_html(payload, mode="neutral")
+        self.assertEqual(verify_locked_layout(doc, "tax_invoice_neutral"), [])
+
+    def test_no_vat_charged_keeps_zero(self):
+        for taxes in ([], [SimpleNamespace(charge_type="On Net Total", rate=0.0)]):
+            payload, _ = sales_invoice_to_zatca_dict(_vat_charged_invoice(taxes, vat="0.00"),
+                                                     frappe_module=_engine(_QATAR))
+            with self.subTest(taxes=taxes):
+                self.assertIn(payload["lines"][0]["vat_rate"], ("0.00", "0"))
+                doc = render_branded_tax_invoice_html(payload, mode="neutral")
+                self.assertIn('<bdi dir="ltr">0%</bdi>', doc)
+
+
+# ------------------------------------------------------------------ #678 round 1, L1
+class TestCompanyThatCannotBeLoadedIsRefused(unittest.TestCase):
+    """#678 round 1, L1: a Company that fails to load gave no country, so a UAE invoice printed as
+    neutral. In neutral mode the adapter now refuses; with no engine module nothing changes."""
+
+    @staticmethod
+    def _engine_failing(how):
+        def get_doc(doctype, name):
+            if how == "raises":
+                raise RuntimeError("synthetic database error")
+            return None
+
+        return SimpleNamespace(db=SimpleNamespace(get_single_value=lambda d, f: "Asia/Dubai"),
+                               get_doc=get_doc)
+
+    def test_neutral_mode_refuses(self):
+        for how in ("raises", "returns None"):
+            for mode in ("auto", "neutral"):
+                with self.subTest(how=how, mode=mode), \
+                        self.assertRaisesRegex(ValueError, "company record could not be loaded"):
+                    sales_invoice_to_zatca_dict(_sales_invoice("USD"), mode=mode,
+                                                frappe_module=self._engine_failing(how))
+
+    def test_zatca_mode_is_unchanged(self):
+        payload, mode = sales_invoice_to_zatca_dict(_sales_invoice("USD"), mode="zatca_sa",
+                                                    frappe_module=self._engine_failing("raises"))
+        self.assertEqual(mode, "zatca_sa")
+        self.assertNotIn("country_code", payload["seller"])
+
+    def test_without_an_engine_module_nothing_changes(self):
+        payload, mode = sales_invoice_to_zatca_dict(_sales_invoice("USD"), mode="neutral")
+        self.assertEqual(mode, "neutral")
+        self.assertNotIn("country_code", payload["seller"])
 
 
 # ------------------------------------------------------------------ 7021338719

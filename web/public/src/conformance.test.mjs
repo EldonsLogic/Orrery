@@ -114,6 +114,24 @@ const MUTATIONS = [
   }],
   ['no storefront lookup', 'storefront-lookup', (h) => { delete h.port.storefront; }],
   ['storefront answers every slug', 'storefront-lookup', (h) => { h.port.storefront = async (slug) => ({ slug }); }],
+  ['a link seen live keeps answering used after revocation', 'revoked-after-use-refused', (h, base) => {
+    const live = new Set();
+    const remember = (fn) => async (ref, nonce, ...rest) => {
+      const k = `${ref}|${nonce}`; const r = await fn(ref, nonce, ...rest);
+      if (r.status !== 'unknown') { live.add(k); return r; }
+      return live.has(k) ? { status: 'used' } : r;
+    };
+    h.port.unsubscribe = remember(base.unsubscribe);
+    h.port.accept = remember(base.accept);
+  }],
+  ['revocation ignored for a link that was refused as stale', 'revoked-after-use-refused', (h, base) => {
+    const stale = new Set(); const revoke = h.seed.revoke;
+    h.port.accept = async (ref, nonce, ev) => { const r = await base.accept(ref, nonce, ev); if (r.status === 'stale') stale.add(ref); return r; };
+    h.seed.revoke = (ref) => { if (!stale.has(ref)) revoke(ref); };
+  }],
+  ['a refused wrong-kind call still changes that ref', 'unknown-and-wrong-kind-refs-refused', (h, base) => {
+    h.port.payStart = async (ref, nonce) => { const r = await base.payStart(ref, nonce); if (r.status === 'unknown') await base.unsubscribe(ref, freshNonce()); return r; };
+  }],
   ['a revoked unsubscribe is not alerted', 'unsubscribe-unknown-alerted', (h) => {
     const revoked = new Set(); const revoke = h.seed.revoke; const alerts = h.alerts;
     h.seed.revoke = (ref) => { revoked.add(ref); revoke(ref); };

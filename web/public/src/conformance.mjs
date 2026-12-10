@@ -35,28 +35,38 @@ const CHECK_LIST = [
   },
   {
     id: 'revoked-after-use-refused',
-    rule: 'Revocation applies at every call: a ref revoked after a successful call is refused from then on by every operation.',
+    rule: 'Revocation applies at every call: a ref revoked after a successful or a stale call is refused from then on by every operation, on the same link and on a new one, and nothing is recorded.',
     async run(h) {
       const refs = { pay: REF(1), unsub: REF(2), acc: REF(3) };
+      const staleRef = REF(4);
       await h.seed.invoice(refs.pay, 'open'); await h.seed.contact(refs.unsub); await h.seed.document(refs.acc, 'rev-1');
+      await h.seed.document(staleRef, 'rev-1'); await h.seed.document(staleRef, 'rev-2');
       assert.equal(await status(h.port.payStart(refs.pay, N1)), 'ok');
       assert.equal(await status(h.port.unsubscribe(refs.unsub, N1)), 'ok');
       assert.equal((await h.port.acceptDocument(refs.acc))?.version, 'rev-1');
       assert.equal(await status(h.port.accept(refs.acc, N1, ev('rev-1'))), 'ok');
-      for (const ref of Object.values(refs)) await h.seed.revoke(ref);
+      assert.equal(await status(h.port.accept(staleRef, N1, ev('rev-1'))), 'stale');
+      for (const ref of [...Object.values(refs), staleRef]) await h.seed.revoke(ref);
       await refusedEverywhere(h, refs, N2, 'after revocation (new link)');
       assert.equal(await status(h.port.payStart(refs.pay, N1)), 'unknown', 'payStart after revocation (same link)');
+      assert.equal(await status(h.port.unsubscribe(refs.unsub, N1)), 'unknown', 'unsubscribe after revocation (same link)');
+      assert.equal(await status(h.port.accept(refs.acc, N1, ev('rev-1'))), 'unknown', 'accept after revocation (same link)');
+      assert.equal(await status(h.port.accept(staleRef, N1, ev('rev-2'))), 'unknown', 'accept after a stale answer and revocation (same link)');
+      assert.equal(await h.acceptance(staleRef, N1), null, 'nothing recorded after a stale answer and revocation');
     },
   },
   {
     id: 'unknown-and-wrong-kind-refs-refused',
-    rule: 'A ref the port never had, or one of another kind (an invoice ref on an accept link, and so on), is refused by every operation and nothing is recorded.',
+    rule: 'A ref the port never had, or one of another kind (an invoice ref on an accept link, and so on), is refused by every operation, nothing is recorded and the real record of that ref is unchanged.',
     async run(h) {
       const [inv, con, doc, none] = [REF(1), REF(2), REF(3), REF(9)];
       await h.seed.invoice(inv, 'open'); await h.seed.contact(con); await h.seed.document(doc, 'rev-1');
       await refusedEverywhere(h, { pay: none, unsub: none, acc: none }, N1, 'on a ref the port never had');
       await refusedEverywhere(h, { pay: con, unsub: inv, acc: inv }, N1, 'on a ref of another kind');
       await refusedEverywhere(h, { pay: doc, unsub: doc, acc: con }, N2, 'on a ref of another kind');
+      assert.equal(await h.subscribed(con), true, 'the contact is still subscribed after refused calls on its ref');
+      assert.equal((await h.port.acceptDocument(doc))?.version, 'rev-1', 'the document still shows after refused calls on its ref');
+      assert.equal(await status(h.port.payStart(inv, N1)), 'ok', 'the invoice can still be paid after refused calls on its ref');
     },
   },
   {

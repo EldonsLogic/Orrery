@@ -20,6 +20,11 @@ Fixed the partner's review of PR #627 (WEB-057 port conformance suite): H1, M1-M
 - L5: revoked unsubscribe must be alerted, as `handler.mjs` already says for every `unknown`.
 - PLAN.md not edited (stacked PRs #630, #637, #640 sit on it); WEB-061 reads the README contract.
 
+## Round 3 (line-by-line at 7dc5e244, partner approval N1)
+- P1: `revoked-after-use-refused` now re-tries the same unsubscribe and accept links after revocation, and revokes after a `stale` answer (then accept answers `unknown`, nothing recorded); two mutations.
+- P2: `unknown-and-wrong-kind-refs-refused` asserts the contact, document and invoice are unchanged after the refused calls; one mutation.
+- N1: PR description restored to the WEB-057 text. P3, P4 informational, no change. 91 tests pass.
+
 ## Tokens or cost
 Unknown.
 

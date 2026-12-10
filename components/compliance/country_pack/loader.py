@@ -13,7 +13,8 @@ from zoneinfo import available_timezones
 
 from jsonschema import Draft202012Validator, FormatChecker
 
-from .certification import certification_refusals
+from .bundle import PackBundle, decode, read_bundle, read_file_once
+from .certification import bundle_certification_refusals
 from .strict_json import loads_strict
 
 SCHEMA_PATH = Path(__file__).resolve().parent / "pack.schema.json"
@@ -249,12 +250,15 @@ def _check_environment(environment: Any) -> None:
         raise CountryPackError(f"Unknown environment {environment!r} (allowed: {', '.join(ENVIRONMENTS)})")
 
 
-def _check_go_live(pack: dict[str, Any], directory: Path, label: str, environment: str) -> None:
-    """Refuse production packs lacking certification records, accepted evidence or a matching manifest."""
+def _check_go_live(pack: dict[str, Any], bundle: PackBundle, label: str, environment: str) -> None:
+    """Refuse production packs lacking certification records, accepted evidence or a matching manifest.
+
+    Reads only the in-memory bundle (CMP-041): no pack file is opened again after the bundle is built.
+    """
     if environment != "production":
         return
     try:
-        reasons = certification_refusals(pack, directory)
+        reasons = bundle_certification_refusals(pack, bundle)
     except RecursionError:  # deep companion data must refuse, never crash the gate
         reasons = ["certification records are nested too deeply"]
     if pack["status"] not in PRODUCTION_STATUSES:
@@ -276,6 +280,14 @@ def _semver_key(version: str) -> tuple[int, int, int, int, str] | None:
     except ValueError:  # beyond int()'s digit limit: not a usable version
         return None
     return (major, minor, patch, 1 if pre is None else 0, pre or "")
+
+
+def _read_pack_file(pack_file: Path, label: str) -> bytes:
+    """`pack.json`'s bytes by one read; a refused read (symlink, unreadable, over 1 MiB) fails closed as a pack error."""
+    try:
+        return read_file_once(pack_file)
+    except OSError as exc:
+        raise CountryPackError(f"Pack {label}: pack.json could not be read ({exc.strerror or exc})") from exc
 
 
 def load_country_pack(
@@ -310,6 +322,7 @@ def load_country_pack(
         pack_file = country_dir / chosen_version / "pack.json"
         if not pack_file.is_file():
             raise PackNotFoundError(f"Pack {code_upper}@{chosen_version} not found at {pack_file}")
+        pack_bytes = None
     else:
         candidates = []
         for entry in country_dir.iterdir():
@@ -317,20 +330,29 @@ def load_country_pack(
                 key = _semver_key(entry.name)
                 if key is not None:
                     pack_path = entry / "pack.json"
+                    scanned = None
                     if not allow_test_packs:
+                        # Kept, so the chosen file is never read twice; outside the `except ValueError` below.
+                        scanned = _read_pack_file(pack_path, f"{code_upper}@{entry.name}")
                         try:
-                            raw_meta = loads_strict(pack_path.read_text(encoding="utf-8"))
+                            raw_meta = loads_strict(decode(scanned))
                             if isinstance(raw_meta, dict) and raw_meta.get("testOnly") is True:
                                 continue
                         except ValueError:
                             pass  # kept as a candidate; the selected file is parsed (and refused) below
-                    candidates.append((key, entry.name, pack_path))
+                    candidates.append((key, entry.name, pack_path, scanned))
         if not candidates:
             raise PackNotFoundError(f"No valid non-test versioned pack found for country '{code_upper}'")
-        _, chosen_version, pack_file = max(candidates, key=lambda c: c[0])
+        _, chosen_version, pack_file, pack_bytes = max(candidates, key=lambda c: c[0])
 
+    # One read of each file of the version into memory (CMP-041, ADR-0071 1.2); every check below uses it.
+    # A refused pack.json raises CountryPackError (cause: the OSError) in every environment; companion files
+    # are only recorded.
+    if pack_bytes is None:
+        pack_bytes = _read_pack_file(pack_file, f"{code_upper}@{chosen_version}")
+    bundle = read_bundle(pack_file.parent, pack_bytes=pack_bytes)
     try:
-        pack = loads_strict(pack_file.read_text(encoding="utf-8"))
+        pack = bundle.parse("pack.json")
     except ValueError as exc:  # malformed JSON, duplicate keys or too-deep nesting
         raise PackValidationError(f"Malformed JSON in {pack_file}: {exc}") from exc
 
@@ -346,7 +368,7 @@ def load_country_pack(
         raise PackValidationError(f"Pack countryCode '{pack['countryCode']}' does not match '{code_upper}'")
     if pack["version"] != chosen_version:
         raise PackValidationError(f"Pack version '{pack['version']}' does not match directory '{chosen_version}'")
-    _check_go_live(pack, pack_file.parent, f"{code_upper}@{chosen_version}", environment)
+    _check_go_live(pack, bundle, f"{code_upper}@{chosen_version}", environment)
     try:
         return copy.deepcopy(pack)
     except RecursionError as exc:  # schema-valid free-form objects can still nest too deeply to copy

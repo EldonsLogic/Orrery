@@ -97,7 +97,7 @@ Not covered (known gaps, by design of a static check; review and the runtime gua
 - the guard is recognised by name and by straight-line dataflow only (a same-named local function in a marker file
   would pass; MARKER_SITES files are reviewed; a name declared global or nonlocal is refused) (no branches, loops or nested functions); what
   refuse_engine_module itself checks is not analysed, and review of each marker line covers the rest;
-- a non-constant path under the repo-owned-loader marker, and any eval under that marker (4 reviewed MARKER_SITES);
+- a non-constant path under the repo-owned-loader marker, and any eval under that marker (5 reviewed MARKER_SITES);
 - the module's own package code runs when an allowed module is imported, before any check: the loaders add a
   fail-closed sys.modules check after the import (an engine module loaded in-process refuses start-up), which
   detects the load, it does not prevent the package's top-level code from running (Q-795);
@@ -195,6 +195,7 @@ MARKER_SITES = {  # the only files whose marker comments count (#523 item 13); a
     "services/discovery/interview/catalog.py": OWNED_MARKER,
     "services/operate/runtime/untrusted.py": OWNED_MARKER,
     "services/blueprint/tests/test_engine_mapping.py": OWNED_MARKER,
+    "services/gateway/redact_check.py": OWNED_MARKER,  # PLT-043: reviewed redact step by fixed path
 }
 IMPORT_APIS = {"importlib.import_module", "importlib.__import__", "builtins.__import__"}
 EXEC_APIS = {"builtins.exec", "builtins.eval", "builtins.compile"}

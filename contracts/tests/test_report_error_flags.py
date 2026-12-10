@@ -13,7 +13,7 @@ README = (C / "README.md").read_text(encoding="utf-8")
 E = {e["id"]: e for e in CAT["entries"]}
 # a promise of an immediate retry, which only a retryable entry may make
 TRY_AGAIN = re.compile(r"try again|retry", re.I)
-TRY_AGAIN_AR = "المحاولة مرة أخرى"
+TRY_AGAIN_AR = "مرة أخرى"  # shared stem of "يرجى المحاولة مرة أخرى" and "حاول مرة أخرى"
 
 
 def test_version_is_a_patch_bump_and_listed():
@@ -35,10 +35,12 @@ def test_unverified_figure_is_not_the_owners_input_to_fix():
     # the figure came from model-written text: the owner has nothing to fix, and the model gets no re-call
     assert (e["class"], e["retryable"], e["owner_action"]) == ("invalid_arguments", False, "contact_support")
     assert not TRY_AGAIN.search(e["messages"]["en"]) and TRY_AGAIN_AR not in e["messages"]["ar"]
+    # the owner action is support, so the text names it as the next step (line-by-line item 2)
+    assert "contact support" in e["messages"]["en"] and "تواصل مع الدعم" in e["messages"]["ar"]
 
 
 def test_text_and_flags_agree_for_both():
     for cid in ("report_draft_failed", "report_unverified_figure"):
         e = E[cid]
         assert e["retryable"] == (e["owner_action"] in ("retry_later", "retry_after_refresh")), cid
-        assert e["params"] == {} and e["review"] == "unreviewed", cid  # Arabic text changed: stays unreviewed
+        assert e["params"] == {}, cid  # no slot: no engine, tenant or model text reaches the message

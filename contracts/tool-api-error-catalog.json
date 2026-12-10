@@ -426,8 +426,8 @@
       "params": {},
       "message_key": "errors.domain.report_unverified_figure",
       "messages": {
-        "en": "The report text contains a number or date that does not match the computed figures, so it was refused.",
-        "ar": "يحتوي نص التقرير على رقم أو تاريخ لا يطابق الأرقام المحسوبة، لذلك تم رفضه."
+        "en": "The report text contains a number or date that does not match the computed figures, so it was refused. Ask for the report again, or contact support if this keeps happening.",
+        "ar": "يحتوي نص التقرير على رقم أو تاريخ لا يطابق الأرقام المحسوبة، لذلك تم رفضه. اطلب التقرير من جديد، أو تواصل مع الدعم إذا تكرر ذلك."
       },
       "review": "unreviewed",
       "owner_action": "contact_support"

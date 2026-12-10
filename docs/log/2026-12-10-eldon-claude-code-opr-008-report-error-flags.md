@@ -28,3 +28,9 @@ Unknown.
 ## Next step
 - OPR-008: different-model security review (RULES 42), Eldon's line-by-line, founder answers Q1 to Q3.
 - OPR-008 stays `doing`: Eldon to say whether wiring the add-report edit into `change/` (reports README follow-up) is owed before the row closes.
+
+## Line-by-line round 1 (issuecomment-7571654862, head 3f251e14)
+- Item 1: merged origin/main, INDEX.md resolved by `merge_bookkeeping.py` (ADR-0112 row kept between 0111 and 0118).
+- Item 2: `report_unverified_figure` text names the next step (en, ar); test assert and ADR decision 2 updated.
+- Lows 5, 6, 9: `review` assert dropped; Arabic "try again" check uses the stem "مرة أخرى"; ADR Consequences line on counting refusals once `check_narrative` has a caller.
+- Q1 to Q3 answered in the review as recommended; row stays `doing`, `change/` wiring owed before it closes.

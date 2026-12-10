@@ -2,7 +2,7 @@
 """Stand up a real pinned Frappe bench and execute CE-SEC-005 integration tests.
 
 Used by `.github/workflows/real-bench.yml` and local developers to verify the
-change engine against real Frappe v15 / ERPNext / HRMS / MariaDB 11.4 / Redis
+change engine against real Frappe v15 / ERPNext / HRMS / MariaDB / Redis
 services instead of mocks. Keeps database, admin and internal credentials out of runner logs.
 
 Startup and the CE-SEC-005 tests each have a five-minute limit; provisioning, with its index sync, eight minutes.

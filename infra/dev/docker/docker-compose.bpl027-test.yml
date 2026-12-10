@@ -4,6 +4,7 @@
 #     -f infra/dev/docker/docker-compose.dev.yml -f infra/dev/docker/docker-compose.bpl027-test.yml up -d
 # It adds read-only mounts of the Blueprint compiler and contracts so the test can compile the
 # fixture inside the bench. Synthetic data only. See apps/engine/change_engine/README.md (BPL-027).
+# BPL-046: run_real_bench_ci.py layers this file on every stack it drives.
 services:
   engine:
     environment:

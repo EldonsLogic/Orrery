@@ -2,7 +2,7 @@
 
 import { useId, useState } from 'react';
 import { useLocale, useTranslations } from 'next-intl';
-import { Alert, Badge, Button, Card, Checkbox, Select, TextField } from '../../ui';
+import { Alert, Badge, Button, Card, Checkbox, Icon, Select, TextField } from '../../ui';
 import { joinList, regionName } from '../../blueprint/format';
 import { messagePath, percentText } from '../../approval/labels';
 import { KNOWN_BUILD_BLOCK_CODES, parseBuildBlock } from '../../approval/buildBlock';
@@ -70,7 +70,7 @@ function ApprovalScreen({ view, port, initialChoice = null }: { view: ReviewMode
   };
 
   const detail = (d: Detail, key = 'd'): React.ReactNode => (
-    <ul className={`${styles.list} ${styles.plain}`} key={key}>
+    <ul className={styles.detail} key={key}>
       {Object.entries(d).map(([k, v]) => (
         <li key={k}>
           {t.has(`detail.${k}`) ? <span className={styles.muted}>{t(`detail.${k}`)}: </span> : null}
@@ -105,8 +105,6 @@ function ApprovalScreen({ view, port, initialChoice = null }: { view: ReviewMode
             <bdi className={styles.name}>{loc(s.company.tradeName)}</bdi>
           </p>
         ) : null}
-      </Card>
-      <Card className={styles.card}>
         {/^[A-Z]{2}$/.test(s.compliance.country) ? (
           <p className={styles.line}>
             <span className={styles.muted}>{t('ui.country')}</span>
@@ -129,17 +127,17 @@ function ApprovalScreen({ view, port, initialChoice = null }: { view: ReviewMode
       <p className={styles.muted}>
         {t('ui.counts')}: {list(Object.entries(s.counts).filter(([, n]) => n > 0).map(([k, n]) => `${say(`oa.kind.${k}`)} ${n}`))}
       </p>
-      <ul className={`${styles.list} ${styles.plain}`}>
+      <ul className={styles.rows}>
         {s.items.length === 0 ? <li className={styles.muted}>{t('ui.noItems')}</li> : null}
         {s.items.map((it) => (
           <li key={`${it.kind}:${it.id}`}>
-            <Card as="article" className={styles.card}>
+            <article className={styles.item}>
               <h3>
                 <bdi className={styles.name}>{loc(it.labels)}</bdi> <span className={styles.muted}>({say(it.kindKey)})</span>
                 <span className={styles.muted}> {t('ui.itemId')}: </span><bdi dir="ltr" className={styles.itemId}>{it.id}</bdi>
               </h3>
               {it.details ? detail(it.details) : null}
-            </Card>
+            </article>
           </li>
         ))}
       </ul>
@@ -151,9 +149,9 @@ function ApprovalScreen({ view, port, initialChoice = null }: { view: ReviewMode
   );
 
   const lines = (title: string, rows: ReadonlyArray<QuoteLine>, tot: Totals) => (
-    <Card as="article" className={styles.card} aria-label={title}>
-      <h3>{title}</h3>
-      <ul className={`${styles.list} ${styles.plain}`}>
+    <Card as="article" className={styles.priceCard} aria-label={title}>
+      <h3 className={styles.subTitle}>{title}</h3>
+      <ul>
         {rows.map((r) => (
           <li key={r.id} className={styles.line}>
             <span className={styles.name}>
@@ -162,8 +160,8 @@ function ApprovalScreen({ view, port, initialChoice = null }: { view: ReviewMode
             {money(r.total)}
           </li>
         ))}
-        <li className={styles.line}><span>{t('ui.subtotal')}</span>{money(tot.subtotal)}</li>
-        <li className={styles.line}><span>{t('ui.vat', { rate: percentText(tot.taxRateBp) })}</span>{money(tot.tax)}</li>
+        <li className={`${styles.line} ${styles.sum}`}><span>{t('ui.subtotal')}</span>{money(tot.subtotal)}</li>
+        <li className={`${styles.line} ${styles.sum}`}><span>{t('ui.vat', { rate: percentText(tot.taxRateBp) })}</span>{money(tot.tax)}</li>
         <li className={`${styles.line} ${styles.total}`}><span>{t('ui.total')}</span>{money(tot.total)}</li>
       </ul>
     </Card>
@@ -178,7 +176,7 @@ function ApprovalScreen({ view, port, initialChoice = null }: { view: ReviewMode
       {lines(t('ui.recurring'), s.lines.recurring, s.totals.recurring)}
       {lines(t('ui.oneOff'), s.lines.one_off, s.totals.one_off)}
       {s.unpriced.length > 0 ? (
-        <ul className={styles.list}>
+        <ul className={styles.rows}>
           {s.unpriced.map((u, i) => (
             <li key={i}>{t('ui.unpricedItem', { ref: isolate(u.requirement) })}</li>
           ))}
@@ -191,12 +189,12 @@ function ApprovalScreen({ view, port, initialChoice = null }: { view: ReviewMode
   );
   const gaps = (s: GapsSection) => (
     <>
-      <p>{t('ui.gapCounts', s.counts)}</p>
+      <p className={styles.text}>{t('ui.gapCounts', s.counts)}</p>
       {s.noneKey ? <p className={styles.muted}>{say(s.noneKey)}</p> : null}
-      <ul className={styles.list}>
+      <ul className={styles.rows}>
         {s.items.map((g, i) => (
           <li key={i}>
-            <Badge tone={g.status === 'uncovered' ? 'danger' : 'warning'}>{say(g.statusKey)}</Badge> {say(g.kindKey)}: <bdi>{g.ref}</bdi>{g.cut ? ` ${t('ui.cut')}` : ''}
+            <Badge tone={g.status === 'uncovered' ? 'danger' : 'warning'} icon={<Icon name={g.status === 'uncovered' ? 'statusStopped' : 'warning'} />}>{say(g.statusKey)}</Badge> {say(g.kindKey)}: <bdi>{g.ref}</bdi>{g.cut ? ` ${t('ui.cut')}` : ''}
           </li>
         ))}
       </ul>
@@ -205,8 +203,8 @@ function ApprovalScreen({ view, port, initialChoice = null }: { view: ReviewMode
   );
   const simulation = (s: SimulationSection) => (
     <>
-      <p>{say(s.introKey)}</p>
-      <ul className={styles.list}>
+      <p className={styles.text}>{say(s.introKey)}</p>
+      <ul className={styles.rows}>
         {s.checks.map((c) => (
           <li key={c.key}>{say(c.labelKey)}</li>
         ))}
@@ -217,21 +215,24 @@ function ApprovalScreen({ view, port, initialChoice = null }: { view: ReviewMode
 
   return (
     <section aria-labelledby="oa-title" className={styles.page}>
-      <div>
-        <h1 id="oa-title">{say(view.titleKey)}</h1>
+      <header className={styles.header}>
+        <h1 id="oa-title" className={styles.title}>{say(view.titleKey)}</h1>
         <p className={styles.muted}>{say(view.introKey)}</p>
-        <p>
+        <p className={styles.badges}>
           <Badge tone="neutral">{say(view.state.labelKey)}</Badge> <Badge tone="neutral">{say(view.buildStateKey)}</Badge>
         </p>
-      </div>
+      </header>
+      <div className={styles.layout}>
+      <div className={styles.doc}>
       {view.sections.map((s) => (
         <section key={s.id} aria-labelledby={`oa-${s.id}`} className={styles.section}>
-          <h2 id={`oa-${s.id}`}>{say(s.labelKey)}</h2>
+          <h2 id={`oa-${s.id}`} className={styles.sectionTitle}>{say(s.labelKey)}</h2>
           {s.id === 'summary' ? summary(s) : s.id === 'cost' ? cost(s) : s.id === 'gaps' ? gaps(s) : simulation(s)}
         </section>
       ))}
-      <section aria-labelledby="oa-decide" className={styles.section}>
-        <h2 id="oa-decide">{t('ui.actions')}</h2>
+      </div>
+      <section aria-labelledby="oa-decide" className={styles.decide}>
+        <h2 id="oa-decide" className={styles.sectionTitle}>{t('ui.actions')}</h2>
         {block ? (
           <Alert tone="warning" role="status" title={t('buildBlock.title')}>
             <p>
@@ -321,6 +322,7 @@ function ApprovalScreen({ view, port, initialChoice = null }: { view: ReviewMode
           </>
         )}
       </section>
+      </div>
     </section>
   );
 }

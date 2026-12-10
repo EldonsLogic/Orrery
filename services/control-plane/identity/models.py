@@ -14,8 +14,8 @@ class Realm(str, Enum):
 
 
 class PrincipalKind(str, Enum):
-    """Who is acting, verified by identity (Q-431). AGENT is reserved: no agent run
-    token exists yet (Q-150), so no token of that kind is issued or accepted."""
+    """Who is acting, verified by identity (Q-431). Access tokens never carry AGENT;
+    agent runs use the separate run token in `agent_tokens.py` (Q-150, ADR-0120)."""
     HUMAN = "human"
     SERVICE = "service"
     AGENT = "agent"

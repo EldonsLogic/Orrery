@@ -70,7 +70,10 @@ class InviteService:
                 raise IdentityError("IDN-031")
             membership = Membership(person_id, invite.tenant_id, invited_by=invite.created_by,
                                     created_at=now, session_version=version)
-            self.idn.repo.put_membership(membership)
+            # insert-if-absent above the high-water mark (SEC-026): a membership
+            # created meanwhile is never overwritten and a used version never reused
+            if not self.idn.repo.insert_membership(membership):
+                raise IdentityError("IDN-034")
             self.idn.audit.record(at=now, action="membership.create", decision="allow",
                                   code="OK", realm=Realm.CUSTOMER.value, subject=person_id,
                                   tenant=invite.tenant_id)

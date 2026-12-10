@@ -50,7 +50,30 @@ after_install = "change_engine.patches.erp_009_create_event_outbox.execute"
 
 # ERP-020 / ADR-0016: headless engine. Deny every HTTP request unless it is on the internal
 # allowlist (Desk, /login, website routes and unlisted API calls all get a plain 404).
-before_request = ["change_engine.api.route_guard.enforce_internal_only"]
+# SEC-021: refuse a request that would reach an overridden upstream method without its override
+# (upload callbacks and re-exported aliases skip `override_whitelisted_methods`).
+before_request = [
+    "change_engine.api.route_guard.enforce_internal_only",
+    "change_engine.rq_job_controller.refuse_override_bypass",
+]
+
+# SEC-021 round 10: a request whose error handling itself raised (no response) rolls back and closes its DB
+# session, so its read transaction does not hold metadata locks until the thread's next request.
+after_request = ["change_engine.rq_job_controller.end_unanswered_request"]
+
+# SEC-021 / R-032: the background job list, count, single read and failed-job cleanup match only this
+# site's exact `<site>::` job ids (upstream matched any id starting with the site name).
+# Round 7: a Scheduled Job Type runs only a method registered in `scheduler_events` (any importable function before).
+override_doctype_class = {
+    "RQ Job": "change_engine.rq_job_controller.SiteScopedRQJob",
+    "Scheduled Job Type": "change_engine.rq_job_controller.HookOnlyScheduledJobType",
+}
+override_whitelisted_methods = {
+    "frappe.core.doctype.rq_job.rq_job.remove_failed_jobs": "change_engine.rq_job_controller.remove_failed_jobs",
+}
+# SEC-021 round 5: background jobs and Scheduled Job Types resolve a function by name with no override, so a
+# job, or a scheduled row, that names an overridden upstream function is refused before it runs or is saved.
+before_job = ["change_engine.rq_job_controller.refuse_override_bypass_job"]
 
 # Runtime policy enforcement on supported write paths (Desk, REST, background jobs).
 # NOTE: runs for every DocType; the policy store fails closed on database errors.
@@ -74,6 +97,7 @@ doc_events = {
                   for method in _RECORD_HOOK_METHODS}
         for doctype in _RECORD_DOCTYPES
     },
+    "Scheduled Job Type": {"validate": "change_engine.rq_job_controller.refuse_overridden_scheduled_job"},
 }
 
 scheduler_events = {"all": ["change_engine.adapter.record_events.publish_pending"]}

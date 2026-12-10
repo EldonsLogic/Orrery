@@ -1,6 +1,7 @@
 """Exercise the engine entrypoint with a deliberately invalid local app."""
 
 import json
+import os
 from pathlib import Path, PurePosixPath
 import subprocess
 import tempfile
@@ -132,6 +133,47 @@ class EngineEntrypointTests(unittest.TestCase):
         self.assertEqual(config["redis_cache"], f"redis://:{password}@redis-cache:6379")
         self.assertEqual(config["redis_queue"], f"redis://:{password}@redis-queue:6379")
         self.assertEqual(config["redis_socketio"], f"redis://:{password}@redis-queue:6379")
+
+    def test_every_command_gets_the_sinks_as_gunicorn_config(self):
+        """SEC-021 round 10: the headless and SEC-004 raw gunicorn commands run through `exec "$@"`, so the export
+        must reach any command, not only `start`."""
+        result = self.run_entrypoint(REDIS_ENV, "sh", "-c", 'printf "[%s]" "$GUNICORN_CMD_ARGS"')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip().splitlines()[-1], "[--config=python:change_engine.sec_021_rq_sinks]")
+
+    def test_web_and_worker_do_not_start_without_the_sinks(self):
+        """SEC-021 round 10: the base image has no change_engine, so neither entry can install the sinks; both must
+        stop before serving (gunicorn loads its config before any app, and the worker imports the sinks first)."""
+        web = self.run_entrypoint(REDIS_ENV, "gunicorn", "--check-config", "frappe.app:application")
+        self.assertNotEqual(web.returncode, 0, "gunicorn started without the sinks")
+        self.assertIn("No module named 'change_engine'", web.stderr)
+        worker = self.run_entrypoint(REDIS_ENV, "worker")
+        self.assertNotEqual(worker.returncode, 0, "the worker started without the sinks")
+        self.assertIn("Starting background queue worker", worker.stdout)
+        self.assertIn("No module named 'change_engine'", worker.stderr)
+
+
+class RenderGlobalsConfigTests(unittest.TestCase):
+    """SEC-021 (Eldon New 1): the bench config restricts Jinja render globals. No Docker: the real script runs with
+    a private HOME, so the check runs wherever the offline suites run."""
+
+    def test_bench_config_restricts_render_globals(self):
+        """Upstream (frappe v15 utils/safe_exec.py is_render_exec_enabled) restricts renders only when the common
+        config's `disable_render_safe_exec` is falsy, default 1; unrestricted renders expose frappe.call and
+        frappe.enqueue, which ran another site's failed-job cleanup from a stored template."""
+        script = Path(__file__).resolve().parents[1] / "entrypoint.sh"
+        with tempfile.TemporaryDirectory(prefix="sec021-render-") as home:
+            env = {"PATH": os.environ["PATH"], "HOME": home, "REDIS_PASSWORD": "sec021" + "R" * 26}
+            result = subprocess.run(["bash", str(script), "true"], env=env, capture_output=True, text=True,
+                                    timeout=60, check=False)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            config_file = Path(home, "frappe-bench", "sites", "common_site_config.json")
+            config = json.loads(config_file.read_text(encoding="utf-8"))  # still valid JSON
+        self.assertIn("disable_render_safe_exec", sorted(config))  # key names only: never print the Redis URLs
+        value = config["disable_render_safe_exec"]
+        self.assertNotIsInstance(value, str, 'the string "0" is truthy and leaves renders unrestricted')
+        self.assertEqual(value, 0)
+        self.assertFalse(bool(config.get("disable_render_safe_exec", 1)), "upstream would not restrict renders")
 
 
 if __name__ == "__main__":

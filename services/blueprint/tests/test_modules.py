@@ -909,12 +909,12 @@ def test_bp_mod_006_short_plain_literals_pass(value):
     assert "BP-MOD-006" not in codes(bp)
 
 
-def test_bp_mod_006_presence_on_an_undeclared_field_carries_no_data_and_passes():
-    """Deliberate: a presence test has no value, so an engine field the Blueprint may not declare (BP-MOD-001) can
-    still be tested for presence."""
+def test_bp_mod_006_presence_on_an_undeclared_field_is_refused():
+    """BPL-060: filter fields resolve for every op. An undeclared field cannot be hidden, so nothing could limit who
+    learns its member count."""
     bp = example()
     _seg(bp, 1)["filters"][0] = {"field": "company", "op": "is_set"}
-    assert "BP-MOD-006" not in codes(bp)
+    assert "BP-MOD-006" in codes(bp)
 
 
 @pytest.mark.parametrize("ftype,value", [("date", "2026-01-01"), ("datetime", "2026-01-01T09:30:00Z"),
@@ -1104,12 +1104,12 @@ def test_bp_mod_006_a_field_hidden_from_a_role_outside_the_segment_passes():
     assert "BP-MOD-006" not in codes(bp)
 
 
-def test_bp_mod_006_presence_on_an_undeclared_engine_field_passes():
-    """Presence on a field the Blueprint does not declare is not visibility-checked here (BPL-060 duty): it cannot
-    be hidden, because hiddenFields may only name declared fields (BP-REF-001)."""
+def test_bp_mod_006_presence_on_an_undeclared_engine_field_is_refused():
+    """BPL-060: a field the Blueprint does not declare cannot be hidden (hiddenFields may only name declared fields,
+    BP-REF-001), so a presence test on it is refused."""
     bp = example()
     _seg(bp, 1)["filters"] = [{"field": "engine_only", "op": "is_set"}]
-    assert "BP-MOD-006" not in codes(bp)         # presence on an undeclared engine field still passes
+    assert "BP-MOD-006" in codes(bp)
     _set_hidden(bp, "owner", "lead", ["engine_only"])
     assert "BP-REF-001" in validate(bp).codes()  # so the visibility check never sees a hidden undeclared field
 

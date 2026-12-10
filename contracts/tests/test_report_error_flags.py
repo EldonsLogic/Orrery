@@ -1,7 +1,7 @@
 """OPR-008 (ADR-0112): class, `retryable`, owner action and text of the two report errors settled.
 
-Error catalog 0.4.1. `retryable` is read only by the agent model ("re-call in this run"); text and `owner_action`
-address the person. Run: python3 -m pytest contracts/tests -q
+Error catalog 0.4.1. In Operate `retryable` is advice to the agent model ("calling again in this run may work");
+text and `owner_action` address the person. Run: python3 -m pytest contracts/tests -q
 """
 import json
 import re

@@ -6,7 +6,7 @@ Tool and model: claude-code / opus-5.5
 Plan IDs: OPR-008
 
 ## Summary
-Settled the folded OPR-039 part of OPR-008 (PR #528 line-by-line item 4): `report_draft_failed` and `report_unverified_figure` stay not retryable; the first's text no longer says "try again", the second's owner action is `contact_support`; error catalog 0.4.1; ADR-0112 Proposed. Tests first (4 new contract tests failed, then passed). Tier 3.
+Settled the folded OPR-039 part of OPR-008 (PR #528 line-by-line item 4): `report_draft_failed` and `report_unverified_figure` stay not retryable; the first's text no longer says "try again", the second's owner action is `contact_support`; error catalog 0.4.1; ADR-0112 Proposed. Tests first (of 4 new contract tests, 3 failed before the change, all pass after). Tier 3.
 
 ## Files touched
 - `contracts/tests/test_report_error_flags.py`: new; pins class, `retryable`, owner action and the text rule for the two ids, and the 0.4.1 version.

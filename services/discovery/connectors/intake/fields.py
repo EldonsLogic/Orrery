@@ -21,6 +21,7 @@ TAXNO = R(r"(?:vat\s*(?:reg(?:istration)?\.?\s*)?(?:no|number|#)|tax\s*(?:id|no|
 SELLER = R(r"(?:seller|supplier|vendor|from|البائع|البايع|المورد)\s*[:\-]\s*(\S.*)")
 BUYER = R(r"(?:buyer|customer|bill\s+to|client|العميل|المشتري)\s*[:\-]\s*(\S.*)")
 ITEM = R(rf"^(.*?[^\d\s.,٫٬%].*?)\s+({AMT})\s+({AMT})\s+({AMT})\s*$")
+DESC_DIGIT = R(r"\d")  # a digit in the description may be a hidden number column (#642 review M4)
 DATE_LABEL = R(r"\bdate\b|التاريخ")
 MAX_ITEMS = 200
 
@@ -83,7 +84,9 @@ def extract_fields(lines: list, threshold: float, tolerance: Decimal) -> dict:
         t = line["text"]
         f = fold(t)
         if cur is None:
-            c = find_currency(f)
+            # item lines do not count: a description ending in QR or SR is not a currency (#642 review M1)
+            money_line = not TAXNO.search(f) and bool(SUBTOTAL.search(f) or VAT.search(f) or TOTAL.search(f))
+            c = find_currency(f, money_line)
             if c:
                 cur = (c, line)
         labelled = False
@@ -143,14 +146,17 @@ def extract_fields(lines: list, threshold: float, tolerance: Decimal) -> dict:
                 if None not in (q[0], up[0], am[0]):
                     n = len(items) + 1
                     flg = ["ambiguous_separator"] if any(x[1] for x in (q, up, am)) else []
-                    add(f"line_item_{n}.description", line, m.start(1), m.end(1))
+                    if DESC_DIGIT.search(m.group(1)):  # possible fourth number column: flagged, never guessed (Q-117)
+                        flg.append("extra_number_column")
+                    add(f"line_item_{n}.description", line, m.start(1), m.end(1),
+                        flags=[x for x in flg if x == "extra_number_column"])
                     add(f"line_item_{n}.quantity", line, m.start(2), m.end(2), money(q[0]), "decimal", flg)
                     add(f"line_item_{n}.unit_price", line, m.start(3), m.end(3), money(up[0]), "decimal", flg)
                     add(f"line_item_{n}.amount", line, m.start(4), m.end(4), money(am[0]), "decimal", flg)
                     items.append(am[0])
     if cur:
-        (code, amb, span), line = cur
-        add("currency", line, span[0], span[1], norm=code, norm_kind="iso_4217",
+        (code, amb, span), line = cur  # code None: bare rial sign, left unset for a human (Q-117)
+        add("currency", line, span[0], span[1], norm=code, norm_kind="iso_4217" if code else "",
             flags=["ambiguous_symbol"] if amb else [])
     checks = []
     if items:

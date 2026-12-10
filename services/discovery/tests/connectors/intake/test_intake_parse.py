@@ -37,3 +37,9 @@ def test_find_dates_calendars_and_invalid():
 
 def test_currency_none_when_absent():
     assert find_currency(fold("no money here")) is None
+
+
+def test_bare_rial_sign_has_no_code():
+    # Q-117: never default the bare rial sign to SAR (Qatar also uses a riyal).
+    assert find_currency(fold("Total ﷼ 10.00")) == (None, True, (6, 7))
+    assert find_currency(fold("Total ﷼ 10.00 SAR"))[:2] == ("SAR", False)

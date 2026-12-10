@@ -8,7 +8,7 @@
     "h1": "Every customer has a different price, and I can't tell if a big order is still profitable.",
     "answer": "Seshna keeps price lists per customer group, applies them to every quote with code, and sends any price outside the list to you before the order is confirmed.",
     "blueprint": {
-      "intro": "A wholesaler's Blueprint centres on price lists, big orders and stock. Sesh proposes it after the interview, and you change it by chat.",
+      "intro": "A wholesaler's Blueprint centres on price lists, big orders and stock. {assistant} proposes it after the interview, and you change it by chat.",
       "modules": [
         {
           "slug": "sales",
@@ -47,15 +47,15 @@
     "monthInLife": [
       {
         "title": "A big order comes in",
-        "body": "A buyer sends a 400-carton order. Sesh drafts the quote from the buyer's price list and volume tier. The salesperson checks it, and any extra discount waits for you."
+        "body": "A buyer sends a 400-carton order. {assistant} drafts the quote from the buyer's price list and volume tier. The salesperson checks it, and any extra discount waits for you."
       },
       {
         "title": "A buyer reorders on WhatsApp",
-        "body": "A regular buyer writes in the inbox. Sesh finds the last order and drafts the reply and the quote. The salesperson sends it, and the confirmed order reserves stock for the storekeeper to pick."
+        "body": "A regular buyer writes in the inbox. {assistant} finds the last order and drafts the reply and the quote. The salesperson sends it, and the confirmed order reserves stock for the storekeeper to pick."
       },
       {
         "title": "Supplier prices change",
-        "body": "A supplier invoice shows a higher cost. Sesh points out the items whose margin has fallen. You decide on a new price list. Your team then builds a message to buyers who opted in, and a person approves it."
+        "body": "A supplier invoice shows a higher cost. {assistant} points out the items whose margin has fallen. You decide on a new price list. Your team then builds a message to buyers who opted in, and a person approves it."
       },
       {
         "title": "Credit and collection",
@@ -119,7 +119,7 @@
       },
       {
         "q": "Can buyers order by WhatsApp or by email?",
-        "a": "Yes. Messages reach the inbox next to the customer's account, and Sesh drafts the quote for a salesperson to check and send."
+        "a": "Yes. Messages reach the inbox next to the customer's account, and {assistant} drafts the quote for a salesperson to check and send."
       },
       {
         "q": "How does credit work for wholesale buyers?",
@@ -147,7 +147,7 @@
     "h1": "لكل عميل سعره، ولا أستطيع أن أحكم هل ما زال الطلب الكبير مربحا.",
     "answer": "يحتفظ <bdi>Seshna</bdi> بقوائم أسعار لكل مجموعة عملاء، ويطبّقها الكود على كل عرض، ويرسل إليك أي سعر خارج القائمة قبل تأكيد الطلب.",
     "blueprint": {
-      "intro": "يقوم مخطط تاجر الجملة على قوائم الأسعار والطلبات الكبيرة والمخزون. يقترحه <bdi>Sesh</bdi> بعد المقابلة، وتعدّله أنت بالمحادثة.",
+      "intro": "يقوم مخطط تاجر الجملة على قوائم الأسعار والطلبات الكبيرة والمخزون. يقترحه <bdi>{assistant}</bdi> بعد المقابلة، وتعدّله أنت بالمحادثة.",
       "modules": [
         {
           "slug": "sales",
@@ -186,15 +186,15 @@
     "monthInLife": [
       {
         "title": "وصول طلب كبير",
-        "body": "يرسل مشترٍ طلبا بـ400 كرتون. يُعدّ <bdi>Sesh</bdi> العرض من قائمة أسعاره وشريحة كميته، ويراجعه المندوب. وأي خصم إضافي ينتظر موافقتك."
+        "body": "يرسل مشترٍ طلبا بـ400 كرتون. يُعدّ <bdi>{assistant}</bdi> العرض من قائمة أسعاره وشريحة كميته، ويراجعه المندوب. وأي خصم إضافي ينتظر موافقتك."
       },
       {
         "title": "مشترٍ يعيد الطلب عبر واتساب",
-        "body": "يكتب مشترٍ معتاد في صندوق الوارد. يجد <bdi>Sesh</bdi> آخر طلب له ويُعدّ الرد وعرض السعر، ويرسلهما المندوب. وبعد تأكيد الطلب يُحجز المخزون ليجهّزه أمين المستودع."
+        "body": "يكتب مشترٍ معتاد في صندوق الوارد. يجد <bdi>{assistant}</bdi> آخر طلب له ويُعدّ الرد وعرض السعر، ويرسلهما المندوب. وبعد تأكيد الطلب يُحجز المخزون ليجهّزه أمين المستودع."
       },
       {
         "title": "تغيّر أسعار الموردين",
-        "body": "تُظهر فاتورة مورد تكلفة أعلى، فينبّهك <bdi>Sesh</bdi> إلى الأصناف التي نزل هامشها. وتقرر أنت قائمة أسعار جديدة. بعدها يكتب فريقك رسالة إلى المشترين الذين وافقوا على التواصل، ويعتمدها شخص."
+        "body": "تُظهر فاتورة مورد تكلفة أعلى، فينبّهك <bdi>{assistant}</bdi> إلى الأصناف التي نزل هامشها. وتقرر أنت قائمة أسعار جديدة. بعدها يكتب فريقك رسالة إلى المشترين الذين وافقوا على التواصل، ويعتمدها شخص."
       },
       {
         "title": "الائتمان والتحصيل",
@@ -258,7 +258,7 @@
       },
       {
         "q": "هل يطلب المشترون عبر واتساب أو البريد الإلكتروني؟",
-        "a": "نعم. تصل الرسائل إلى صندوق الوارد بجانب حساب العميل، ويُعدّ <bdi>Sesh</bdi> عرض السعر ليراجعه المندوب ويرسله."
+        "a": "نعم. تصل الرسائل إلى صندوق الوارد بجانب حساب العميل، ويُعدّ <bdi>{assistant}</bdi> عرض السعر ليراجعه المندوب ويرسله."
       },
       {
         "q": "كيف يعمل الائتمان مع مشتري الجملة؟",

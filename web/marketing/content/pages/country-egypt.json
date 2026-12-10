@@ -78,13 +78,13 @@
       "Register with the Egyptian Tax Authority and keep your e-invoicing access active.",
       "Review and file your tax returns, and pay what is due.",
       "Submit invoices and receipts through your own authority connection.",
-      "Approve every invoice, posting and payment that Sesh drafts.",
+      "Approve every invoice, posting and payment that {assistant} drafts.",
       "Keep your accountant in the loop on tax positions."
     ],
     "setup": [
       {
         "title": "Describe your business",
-        "body": "Tell Sesh in Arabic or English what you sell, how many branches and staff you have, and how you invoice. Sesh drafts your first setup from your answers."
+        "body": "Tell {assistant} in Arabic or English what you sell, how many branches and staff you have, and how you invoice. {assistant} drafts your first setup from your answers."
       },
       {
         "title": "Review the Egypt setup",
@@ -254,13 +254,13 @@
       "سجّل شركتك لدى مصلحة الضرائب المصرية، وأبقِ صلاحية الفوترة الإلكترونية سارية.",
       "راجع إقراراتك الضريبية وقدّمها، وسدّد المستحق.",
       "قدّم الفواتير والإيصالات من اتصالك الخاص بالمصلحة.",
-      "اعتمد كل فاتورة وكل ترحيل وكل دفعة يُعدّها <bdi>Sesh</bdi>.",
+      "اعتمد كل فاتورة وكل ترحيل وكل دفعة يُعدّها <bdi>{assistant}</bdi>.",
       "أبقِ محاسبك على اطلاع بمواقفك الضريبية."
     ],
     "setup": [
       {
         "title": "صِف نشاطك",
-        "body": "أخبر <bdi>Sesh</bdi> بالعربية أو الإنجليزية ماذا تبيع، وكم فرعا وموظفا لديك، وكيف تصدر فواتيرك. وسيُعدّ لك أول مسودة للإعداد من إجاباتك."
+        "body": "أخبر <bdi>{assistant}</bdi> بالعربية أو الإنجليزية ماذا تبيع، وكم فرعا وموظفا لديك، وكيف تصدر فواتيرك. وسيُعدّ لك أول مسودة للإعداد من إجاباتك."
       },
       {
         "title": "راجع إعداد مصر",

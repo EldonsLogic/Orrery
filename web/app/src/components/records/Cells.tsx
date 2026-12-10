@@ -2,6 +2,7 @@ import type { Cell } from '../../records/listModel';
 import type { Money } from '../../records/types';
 import { groupDigits } from '../../records/detailModel';
 import { StatusBadge } from './StatusBadge';
+import { LangText } from '../../ui/LangText';
 import styles from './Records.module.css';
 
 /** An amount: grouped figure in tabular digits, then the currency code as a muted label; one left-to-right isolate, never mirrored. */
@@ -20,6 +21,6 @@ export function CellView({ cell, plain = false }: { cell: Cell | undefined; plai
   if (cell.kind === 'money' && cell.money) return <MoneyText money={cell.money} />;
   if (cell.kind === 'number') return <bdi dir="ltr" className={styles.num}>{groupDigits(cell.text)}</bdi>;
   if (cell.kind === 'date') return <span className={styles.date}><bdi dir="ltr">{cell.text}</bdi></span>;
-  if (cell.kind === 'link' && cell.href && !plain) return <a className={styles.cellLink} href={cell.href}>{cell.text}</a>;
-  return <>{cell.text}</>;
+  if (cell.kind === 'link' && cell.href && !plain) return <a className={styles.cellLink} href={cell.href}><LangText text={cell.text} /></a>;
+  return <LangText text={cell.text} />;
 }

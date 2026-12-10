@@ -21,7 +21,7 @@ export function PageHero({ locale, page, eyebrow, h1, answer, secondary, childre
         <div className="s-hero-grid">
           <Reveal className="s-hero-body">
             <span className="s-eyebrow s-eyebrow-row"><Icon name={page.icon} />{eyebrow}</span>
-            <h1 className="s-h1">{h1}</h1>
+            <h1 className="s-h1"><Rich text={h1} /></h1>
             <p className="s-lede"><Rich text={answer} /></p>
             <div className="s-cta-row">
               <Link className="s-btn s-btn-primary" href={pathFor(locale, 'contact')}>{nav('bookDemo')}</Link>

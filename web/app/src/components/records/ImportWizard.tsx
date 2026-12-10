@@ -18,6 +18,8 @@ import type { Locale } from '../../i18n';
 import { ConfirmWrite } from './ConfirmWrite';
 import { StatusBadge } from './StatusBadge';
 import { downloadCsv } from './download';
+import { LangText } from '../../ui/LangText';
+import { textLang } from '../../chat/text';
 import styles from './Records.module.css';
 
 /** Only CSV files are read; the picker's accept filter does not apply to a dropped file. */
@@ -121,7 +123,7 @@ export function ImportWizard({ data, entityId, caller }: ImportWizardProps) {
       key: '_status', header: t('preview.status'), wrap: true,
       render: (r) => (r._ok === 'true' ? <StatusBadge label={t('preview.valid')} tone="success" /> : <span className={styles.problem}>{r._status}</span>),
     },
-    ...plan.fields.filter((f) => mapping.includes(f.id)).map((f): TableColumn<Row> => ({ key: f.id, header: f.label })),
+    ...plan.fields.filter((f) => mapping.includes(f.id)).map((f): TableColumn<Row> => ({ key: f.id, header: f.label, render: (r) => <LangText text={r[f.id] ?? ''} /> })),
   ];
   const shown: PreviewRow[] = preview ? [...preview.rows.filter((r) => r.errors.length).slice(0, 20), ...preview.rows.filter((r) => !r.errors.length).slice(0, 5)] : [];
   const previewRows: Row[] = shown.map((r) => ({
@@ -171,7 +173,7 @@ export function ImportWizard({ data, entityId, caller }: ImportWizardProps) {
             </div>
             {headers.map((h, i) => (
               <div key={i} className={styles.mapRow} data-skipped={mapping[i] ? undefined : 'true'}>
-                <span className={styles.mapSource}><bdi>{h}</bdi></span>
+                <span className={styles.mapSource}><bdi lang={textLang(h)}>{h}</bdi></span>
                 <label className={styles.filter}>
                   <VisuallyHidden>{t('map.column', { header: h })}</VisuallyHidden>
                   <select className={styles.filterSelect} value={mapping[i] ?? ''}

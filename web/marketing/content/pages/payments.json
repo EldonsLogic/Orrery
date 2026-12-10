@@ -30,7 +30,7 @@
       "approves": "You approve the message. The customer pays on your gateway; Seshna never holds the money."
     },
     "threeSteps": {
-      "aiDrafts": "Sesh writes the payment message and picks the invoices that are overdue or due this week.",
+      "aiDrafts": "{assistant} writes the payment message and picks the invoices that are overdue or due this week.",
       "codeComputes": "Code sets the link amount from the invoice, and marks it paid only when the gateway confirms.",
       "personApproves": "You approve each link or reminder before it is sent. Refunds are always made by a person."
     },
@@ -104,7 +104,7 @@
       },
       {
         "q": "What if a payment fails?",
-        "a": "The invoice stays open. You send a fresh link, and the older one is cancelled first so a customer never has two. Sesh can draft a polite follow-up for you to approve."
+        "a": "The invoice stays open. You send a fresh link, and the older one is cancelled first so a customer never has two. {assistant} can draft a polite follow-up for you to approve."
       }
     ],
     "features": [
@@ -141,7 +141,7 @@
       {
         "icon": "bell",
         "title": "Reminders for overdue invoices",
-        "body": "Sesh lists invoices overdue or due this week and drafts the reminder for you to send."
+        "body": "{assistant} lists invoices overdue or due this week and drafts the reminder for you to send."
       },
       {
         "icon": "percent",
@@ -151,7 +151,7 @@
       {
         "icon": "user-check",
         "title": "Refunds by a person",
-        "body": "A refund is made only by a named person. Sesh never creates or drafts one."
+        "body": "A refund is made only by a named person. {assistant} never creates or drafts one."
       }
     ],
     "connects": {
@@ -195,7 +195,7 @@
       "approves": "أنت تعتمد الرسالة، ثم يدفع العميل عبر بوابتك. ولا يمر المال عبر <bdi>Seshna</bdi> في أي مرحلة."
     },
     "threeSteps": {
-      "aiDrafts": "يكتب <bdi>Sesh</bdi> رسالة الدفع، ويحدد الفواتير المتأخرة أو التي يحين استحقاقها هذا الأسبوع.",
+      "aiDrafts": "يكتب <bdi>{assistant}</bdi> رسالة الدفع، ويحدد الفواتير المتأخرة أو التي يحين استحقاقها هذا الأسبوع.",
       "codeComputes": "يأخذ الكود مبلغ الرابط من الفاتورة نفسها، ولا تُعدّ الفاتورة مدفوعة إلا بعد أن تؤكد البوابة الدفع.",
       "personApproves": "تعتمد كل رابط وكل تذكير قبل إرساله، وينفّذ شخص دائما أي عملية استرداد."
     },
@@ -269,7 +269,7 @@
       },
       {
         "q": "ماذا أفعل إذا فشلت الدفعة؟",
-        "a": "تبقى الفاتورة مفتوحة. أرسل رابطا جديدا، وسيُلغى الرابط القديم أولا حتى لا يحمل العميل رابطين. ويمكن لـ<bdi>Sesh</bdi> أن يُعدّ مسودة رسالة متابعة مهذبة لتعتمدها أنت."
+        "a": "تبقى الفاتورة مفتوحة. أرسل رابطا جديدا، وسيُلغى الرابط القديم أولا حتى لا يحمل العميل رابطين. ويمكن لـ<bdi>{assistant}</bdi> أن يُعدّ مسودة رسالة متابعة مهذبة لتعتمدها أنت."
       }
     ],
     "features": [
@@ -306,7 +306,7 @@
       {
         "icon": "bell",
         "title": "تذكير بالفواتير المتأخرة",
-        "body": "يعرض <bdi>Sesh</bdi> الفواتير المتأخرة أو التي يحين استحقاقها هذا الأسبوع، ويُعدّ لك مسودة التذكير لترسلها."
+        "body": "يعرض <bdi>{assistant}</bdi> الفواتير المتأخرة أو التي يحين استحقاقها هذا الأسبوع، ويُعدّ لك مسودة التذكير لترسلها."
       },
       {
         "icon": "percent",
@@ -316,7 +316,7 @@
       {
         "icon": "user-check",
         "title": "الاسترداد بيد شخص",
-        "body": "لا ينفّذ الاسترداد إلا شخص محدد بالاسم. أما <bdi>Sesh</bdi> فلا ينشئه ولا يُعدّ مسودته."
+        "body": "لا ينفّذ الاسترداد إلا شخص محدد بالاسم. أما <bdi>{assistant}</bdi> فلا ينشئه ولا يُعدّ مسودته."
       }
     ],
     "connects": {

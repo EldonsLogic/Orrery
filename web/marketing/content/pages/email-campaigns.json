@@ -31,10 +31,10 @@
           "value": "1,656"
         }
       ],
-      "approves": "You approve the exact messages and the send, and confirm your identity again. Sesh checks and explains; it never writes the campaign, picks recipients or sends."
+      "approves": "You approve the exact messages and the send, and confirm your identity again. {assistant} checks and explains; it never writes the campaign, picks recipients or sends."
     },
     "threeSteps": {
-      "aiDrafts": "Sesh checks your campaign before it goes, explains the results in plain words and answers questions about the audience. It does not write, pick recipients or send.",
+      "aiDrafts": "{assistant} checks your campaign before it goes, explains the results in plain words and answers questions about the audience. It does not write, pick recipients or send.",
       "codeComputes": "Code builds the audience from your saved filters, removes unsubscribed and no-consent contacts, splits the test and counts delivery, unsubscribes and, where allowed, opens and clicks.",
       "personApproves": "Your team builds the email and audience. A person approves the exact messages and the send, with a fresh identity check."
     },
@@ -100,7 +100,7 @@
       },
       {
         "q": "Can the AI write the campaign or choose the audience?",
-        "a": "No. Your team writes it and chooses the audience from saved filters. Sesh checks the setup and explains the results."
+        "a": "No. Your team writes it and chooses the audience from saved filters. {assistant} checks the setup and explains the results."
       },
       {
         "q": "Can I see who opened or clicked?",
@@ -155,7 +155,7 @@
       {
         "icon": "bar-chart-3",
         "title": "Results in plain words",
-        "body": "Reach, opt-in rate, unsubscribes, delivery and leads from campaigns, explained by Sesh."
+        "body": "Reach, opt-in rate, unsubscribes, delivery and leads from campaigns, explained by {assistant}."
       },
       {
         "icon": "send",
@@ -168,7 +168,7 @@
       "steps": [
         "CRM holds the contacts and their consent",
         "Your team builds an email and picks a saved audience",
-        "Sesh checks the campaign and a person approves the send",
+        "{assistant} checks the campaign and a person approves the send",
         "The email goes out through your own provider",
         "Replies reach the Inbox and new leads enter CRM"
       ]
@@ -205,10 +205,10 @@
           "value": "1,656"
         }
       ],
-      "approves": "أنت من يعتمد نص الرسائل كما ستصل إلى العملاء، وأنت من يعتمد الإرسال بعد تأكيد هويتك من جديد. يراجع <bdi>Sesh</bdi> ويشرح لك، أما كتابة الحملة واختيار المستلمين والإرسال فليست من عمله أبدا."
+      "approves": "أنت من يعتمد نص الرسائل كما ستصل إلى العملاء، وأنت من يعتمد الإرسال بعد تأكيد هويتك من جديد. يراجع <bdi>{assistant}</bdi> ويشرح لك، أما كتابة الحملة واختيار المستلمين والإرسال فليست من عمله أبدا."
     },
     "threeSteps": {
-      "aiDrafts": "يراجع <bdi>Sesh</bdi> حملتك قبل الإرسال، ويشرح لك النتائج بلغة بسيطة، ويجيب عن أسئلتك حول الجمهور. لا يكتب الحملة، ولا يختار المستلمين، ولا يرسل.",
+      "aiDrafts": "يراجع <bdi>{assistant}</bdi> حملتك قبل الإرسال، ويشرح لك النتائج بلغة بسيطة، ويجيب عن أسئلتك حول الجمهور. لا يكتب الحملة، ولا يختار المستلمين، ولا يرسل.",
       "codeComputes": "يبني الكود الجمهور من عوامل التصفية التي حفظتها، ويستبعد من ألغوا الاشتراك ومن لم يوافقوا، ويقسّم الاختبار، ثم يحسب التسليم وإلغاءات الاشتراك، ويحسب الفتح والنقر أيضا حيث يُسمح بذلك.",
       "personApproves": "يبني فريقك الرسالة والجمهور، ثم يعتمد شخص نص الرسائل كما ستُرسل وقرار الإرسال، بعد تحقق جديد من هويته."
     },
@@ -274,7 +274,7 @@
       },
       {
         "q": "هل يكتب الذكاء الاصطناعي حملتي ويختار جمهورها؟",
-        "a": "لا. فريقك يكتب الحملة ويختار الجمهور من عوامل التصفية المحفوظة. ودور <bdi>Sesh</bdi> أن يراجع الإعداد ويشرح النتائج."
+        "a": "لا. فريقك يكتب الحملة ويختار الجمهور من عوامل التصفية المحفوظة. ودور <bdi>{assistant}</bdi> أن يراجع الإعداد ويشرح النتائج."
       },
       {
         "q": "هل أعرف من فتح الرسالة ومن نقر على رابط فيها؟",
@@ -329,7 +329,7 @@
       {
         "icon": "bar-chart-3",
         "title": "نتائج بلغة واضحة",
-        "body": "الوصول، ونسبة الموافقة، وإلغاءات الاشتراك، والتسليم، والعملاء المحتملون القادمون من الحملات، ويشرحها لك <bdi>Sesh</bdi>."
+        "body": "الوصول، ونسبة الموافقة، وإلغاءات الاشتراك، والتسليم، والعملاء المحتملون القادمون من الحملات، ويشرحها لك <bdi>{assistant}</bdi>."
       },
       {
         "icon": "send",
@@ -342,7 +342,7 @@
       "steps": [
         "تحفظ إدارة علاقات العملاء (CRM) جهات الاتصال وموافقاتهم",
         "يبني فريقك الرسالة ويختار جمهورا محفوظا",
-        "يراجع <bdi>Sesh</bdi> الحملة، ويعتمد شخص الإرسال",
+        "يراجع <bdi>{assistant}</bdi> الحملة، ويعتمد شخص الإرسال",
         "تخرج الرسالة من مزوّد بريدك أنت",
         "تصل الردود إلى صندوق الوارد، ويدخل العملاء المحتملون الجدد إلى إدارة علاقات العملاء"
       ]

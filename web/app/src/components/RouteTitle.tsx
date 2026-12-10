@@ -4,7 +4,7 @@ import { useEffect } from 'react';
 import { usePathname } from 'next/navigation';
 import { useTranslations } from 'next-intl';
 
-const ROUTES = ['home', 'chat', 'blueprint', 'onboarding', 'records', 'crm', 'console', 'login', 'reset-password', 'projects'] as const;
+const ROUTES = ['home', 'chat', 'blueprint', 'onboarding', 'records', 'crm', 'marketing', 'console', 'login', 'reset-password', 'projects'] as const;
 
 /** Page title with the product name isolated (U+2068 FSI ... U+2069 PDI), the plain-text form of <bdi>, so the Latin name never reorders an Arabic title. */
 export const composeTitle = (page: string | null, name: string): string => {

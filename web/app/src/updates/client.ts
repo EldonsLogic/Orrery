@@ -25,6 +25,8 @@ export type UpdatesState = {
 export const MAX_ITEMS = 100;
 
 const initial: UpdatesState = { status: 'idle', items: [], revisions: { board: 0, inbox: 0, hr: 0 }, cursor: null };
+/** Access ended: keep nothing on screen. */
+const revoked: UpdatesState = { ...initial, status: 'error' };
 
 export function createUpdatesClient(port: UpdatesPort, surfaces: Surface[]) {
   let state = initial;
@@ -47,6 +49,7 @@ export function createUpdatesClient(port: UpdatesPort, surfaces: Surface[]) {
     if (state.status !== 'live') return;
     if (f.type === 'finished' || f.type === 'error') {
       close();
+      if (f.type === 'error' && f.denied) return set(revoked);
       return set({ status: f.type === 'finished' ? 'closed' : 'error' });
     }
     if (f.type === 'ping') return set({ cursor: f.cursor });
@@ -76,7 +79,7 @@ export function createUpdatesClient(port: UpdatesPort, surfaces: Surface[]) {
           set({ cursor: null });
           return connect(); // once: the new attempt carries no cursor
         }
-        if (reason === 'denied') return set({ ...initial, status: 'error' }); // access ended: keep nothing on screen
+        if (reason === 'denied') return set(revoked);
         set({ status: reason === 'finished' ? 'closed' : 'error' });
       },
     });

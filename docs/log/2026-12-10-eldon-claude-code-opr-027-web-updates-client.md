@@ -14,10 +14,10 @@ Web client for `notification.new` and `live.update` on a fake feed: wire parser,
 
 ## Decisions
 - No new ADR; follows ADR-0097. The wire's `message` and `titleKey` are ignored: titles come from the web catalog with no placeholders, and each param is a separate isolated text child, so a withheld param leaves no hole.
-- The cursor is kept in memory and sent back unchanged; a refused cursor is retried once without one; a 401 or 403 clears the list.
+- The cursor is kept in memory and sent back unchanged; a refused cursor is retried once without one; a 401 or 403, or a mid-stream `permission_denied` error, clears the list.
 
 ## Checks
-- In `web/`: lint, typecheck, vitest (912 passed), `node --test scripts/*.test.mjs` (238 passed), build and bundle check all pass. `pnpm test` as written fails locally on Node 22 at `node --test scripts/` (directory argument), before any test of ours.
+- In `web/`: lint, typecheck, vitest (913 passed), `node --test scripts/*.test.mjs` (238 passed), build and bundle check all pass. `pnpm test` as written fails locally on Node 22 at `node --test scripts/` (directory argument), before any test of ours.
 - Not checked: no browser or screenshot review, since the view is not mounted on any route.
 
 ## Tokens or cost

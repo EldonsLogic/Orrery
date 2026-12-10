@@ -30,7 +30,7 @@ export type Notification = {
 export type Frame =
   | { type: 'started' }
   | { type: 'finished' }
-  | { type: 'error' }
+  | { type: 'error'; denied: boolean }
   | { type: 'ping'; cursor: string }
   | { type: 'live'; surface: Surface; cursor: string }
   | { type: 'notification'; item: Notification; cursor: string };
@@ -54,7 +54,7 @@ export function parseFrame(raw: unknown): Frame | null {
   if (!isObject(raw)) return null;
   if (raw.type === 'RUN_STARTED') return matches(ID, raw.runId) ? { type: 'started' } : null;
   if (raw.type === 'RUN_FINISHED') return { type: 'finished' };
-  if (raw.type === 'RUN_ERROR') return { type: 'error' }; // its text is never kept or shown
+  if (raw.type === 'RUN_ERROR') return { type: 'error', denied: raw.code === 'permission_denied' }; // its text is never kept or shown
   const v = raw.value;
   if (raw.type !== 'CUSTOM' || !isObject(v) || !matches(CURSOR, v.cursor)) return null;
   const cursor = v.cursor;

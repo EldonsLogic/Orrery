@@ -120,10 +120,13 @@ describe('client', () => {
     expect(client.getState()).toMatchObject({ status: 'error', items: [] });
     expect(JSON.stringify(client.getState())).not.toContain('secret');
   });
-  it('clears what it holds when access ends', () => {
+  it.each([
+    ['a refused connection', (feed: ReturnType<typeof createFakeFeed>) => feed.end('denied')],
+    ['a revocation mid-stream', (feed: ReturnType<typeof createFakeFeed>) => feed.emit({ type: 'RUN_ERROR', message: 'x', code: 'permission_denied' })],
+  ])('clears what it holds when access ends by %s', (_what, revoke) => {
     const { feed, client } = open();
     [started(), note('n1', 'c1.a')].forEach(feed.emit);
-    feed.end('denied');
+    revoke(feed);
     expect(client.getState()).toMatchObject({ status: 'error', items: [], cursor: null });
   });
   it('ignores a closed connection', () => {

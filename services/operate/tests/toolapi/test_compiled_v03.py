@@ -80,6 +80,8 @@ def test_three_0_3_0_examples_exist():
     lambda a: a["components"][0].__setitem__("someNewKey", 1),  # unknown keys still refuse
     lambda a: a.__setitem__("artifactSchema", "0.4.0"),
     lambda a: a.pop("artifactSchema"),
+    lambda a: a.__setitem__("artifactSchema", ["0.3.0"]),  # not text: refused, never a TypeError
+    lambda a: a.__setitem__("artifactSchema", {"v": "0.3.0"}),
     lambda a: a.__setitem__("artifactSchema", "0.1.0"),  # 0.1.0 and 0.2.0 carry no binding keys
     lambda a: a.__setitem__("artifactSchema", "0.2.0"),
 ])

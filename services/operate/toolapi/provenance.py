@@ -40,9 +40,11 @@ def resolved_components(compiled, blueprint_id, revision) -> tuple[dict | None, 
     which must be an integer (True and 1.0 never match 1)."""
     if compiled is None:
         return None, []
-    bad = [Issue("TAPI-COMPILED-001", "/compiled", "compiled artifact must be an object with a blueprint target "
-                 "and a components list of unique {id, version} pairs with resolved semver versions")]
-    bound = _SCHEMAS.get(compiled.get("artifactSchema")) if isinstance(compiled, dict) else None
+    bad = [Issue("TAPI-COMPILED-001", "/compiled", "compiled artifact must be an object with a known artifactSchema "
+                 "(0.1.0, 0.2.0 or 0.3.0), a blueprint id and target, and a components list of unique entries with a "
+                 "resolved semver version; in 0.3.0 each entry also carries certificationLevel and manifestDigest")]
+    schema = compiled.get("artifactSchema") if isinstance(compiled, dict) else None
+    bound = _SCHEMAS.get(schema) if isinstance(schema, str) else None  # a list or object is refused, never hashed
     if bound is None:  # unknown or missing schema version: never guessed
         return None, bad
     bpr = compiled.get("blueprint") if isinstance(compiled, dict) else None

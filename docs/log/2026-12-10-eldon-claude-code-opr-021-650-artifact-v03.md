@@ -25,3 +25,6 @@ Unknown.
 
 ## Next step
 Partner's ADR-0031 line-by-line record before merge. Next OPR-021 slice: recompute the platform approval block and check the shape of the fields the checker does not recompute (finding 2), plus the open items in the PR body.
+
+## Follow-up (delta review of 7530a52d, comment 7571831775)
+- Low 1: `artifactSchema` must be text before the lookup; a list or object gives TAPI-COMPILED-001 instead of TypeError (two test cases). Note 2: TAPI-COMPILED-001 wording names the schema version and the 0.3.0 keys.

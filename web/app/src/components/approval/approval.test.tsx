@@ -37,6 +37,11 @@ describe('owner approval screen', () => {
       expect(out).not.toMatch(ENGINE);
     }
   });
+  it('gives each gap status badge an icon as well as its label (RULES 40)', () => {
+    const out = page(fixtureReview, 'en');
+    expect(out).toMatch(/data-icon="warning"(?:(?!<\/span><\/span>).)*?<\/svg><\/span>Only partly covered/);
+    expect(out).toMatch(/data-icon="statusStopped"(?:(?!<\/span><\/span>).)*?<\/svg><\/span>Not covered yet/);
+  });
   it('shows the notice that some details are not listed, and the draft price notice', () => {
     const out = page(fixtureReview, 'en');
     expect(out).toContain(messages.en.ownerApproval.cost.not_binding);
@@ -207,7 +212,7 @@ describe('owner approval compliance row', () => {
         expect(label, `${l} ${mode}`).toBeTruthy();
         const out = page(withCompliance({ eInvoicingMode: mode }), l);
         expect(out).toContain(label);
-        expect(out).not.toContain(mode);
+        expect(out.replace(/<svg[\s\S]*?<\/svg>/g, '')).not.toContain(mode); // icons carry fill="none"
       }
     }
     expect(page(withCompliance({ eInvoicingMode: 'made_up' }), 'en')).not.toContain('made_up');

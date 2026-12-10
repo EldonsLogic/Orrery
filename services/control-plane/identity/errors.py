@@ -44,6 +44,8 @@ MESSAGES = {
     "IDN-074": "staff change outcome not known yet",
     "IDN-075": "account record changed by another request",
     "IDN-076": "staff change already applied",
+    "IDN-077": "agent grant unknown, inactive, changed or for another agent",
+    "IDN-078": "agent run check could not read the grant or principal",
     "IDN-051": "identity configuration invalid",
 }
 

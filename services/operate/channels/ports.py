@@ -16,6 +16,11 @@ class ChannelAdapter(Protocol):
 
 
 class ConsentStore(Protocol):
+    """Consent records, append-only: the audit row carries only `consent_id`, so the evidence of what the user agreed
+    to rests on the row never changing. A grant or re-grant is a new row with a new id; revocation sets `revoked_at`
+    only and never rewrites `text_version`, `language` or `granted_at`; no row is updated or deleted otherwise.
+    `latest` returns the newest row for exactly that tenant, user, channel and purpose, or None."""
+
     def latest(self, tenant_id: str, user_id: str, channel: str, purpose: str) -> Consent | None: ...
 
 

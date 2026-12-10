@@ -113,7 +113,7 @@ Prefixes: GOV governance and workflow, LEG legal and company, SEC security, DAT 
 | CMP-016 | GOSI contribution calculation and reporting; also in this row, no separate rows (Eldon 2026-12-09, folded from CMP-057 and CMP-058, GOV-088): Saudi payroll statutory files (Mudad and WPS), split from CMP-015, same service as CMP-015, rigid zone, Tier 3; and the payroll module for Saudi Arabia, split from CMP-048, same service as CMP-048, rigid zone under ADR-0031's four conditions, Tier 3, accountant sign-off before real data; the Saudi payroll files and module stay blocked while CMP-015 and CMP-048 are blocked; Market release: SA. | Compliance | G3 | CMP-015,CMP-048 | partner | todo |
 | CMP-017 | PDPL programme: records of processing, consent, subject requests, DPO decision | Compliance | G3 | LEG-012 | eldon | todo |
 | CMP-018 | NCA controls applicability review for Saudi Arabia (GOV-088); Market release: SA. | Compliance | G3 | CMP-001 | eldon | todo |
-| CMP-019 | Review of Egypt and Qatar AI and data-hosting rules that affect the gateway and hosting (the Saudi rules moved to LEG-011, GOV-088) | Compliance | G0 | CMP-001 | eldon | todo |
+| CMP-019 | Review of Egypt and Qatar AI and data-hosting rules that affect the gateway and hosting (the Saudi rules moved to LEG-011, GOV-088) | Compliance | G0 | CMP-001 | eldon | doing |
 | CMP-020 | Regulation change watcher feeding versioned compliance components | Compliance | G4 | CMP-008 | partner | todo |
 | BPL-001 | Import the prototype change engine into apps/engine as the change-engine module (renamed) | Blueprint | G0 | LEG-001 | partner | done |
 | BPL-002 | Blueprint schema v0 in contracts/ | Blueprint | G1 | GOV-015 | eldon | done |

@@ -113,7 +113,7 @@ Prefixes: GOV governance and workflow, LEG legal and company, SEC security, DAT 
 | CMP-016 | GOSI contribution calculation and reporting | Compliance | G3 | CMP-015 | partner | todo |
 | CMP-017 | PDPL programme: records of processing, consent, subject requests, DPO decision | Compliance | G3 | LEG-012 | eldon | todo |
 | CMP-018 | NCA controls applicability review | Compliance | G3 | CMP-001 | eldon | todo |
-| CMP-019 | Review of Saudi AI and data-hosting rules that affect the gateway and hosting | Compliance | G0 | CMP-001 | eldon | todo |
+| CMP-019 | Review of Saudi AI and data-hosting rules that affect the gateway and hosting | Compliance | G0 | CMP-001 | eldon | done |
 | CMP-020 | Regulation change watcher feeding versioned compliance components | Compliance | G4 | CMP-008 | partner | todo |
 | BPL-001 | Import the prototype change engine into apps/engine as the change-engine module (renamed) | Blueprint | G0 | LEG-001 | partner | done |
 | BPL-002 | Blueprint schema v0 in contracts/ | Blueprint | G1 | GOV-015 | eldon | done |

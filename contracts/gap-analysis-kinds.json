@@ -1,0 +1,8 @@
+{
+  "version": "0.1.0",
+  "status": "draft",
+  "owner": "eldon",
+  "description": "The requirement kinds of the gap analysis report (DSC-006, DSC-020) and the statutory ones among them (RULES 21, 30), defined once for gap analysis, the quote (DSC-008), owner approval (DSC-009) and the component request pipeline (BPL-016) (BPL-075, ADR-0101). `kinds` is the report order (requirements sort by it). A `rigid` kind is never priced as configurable, never drafted by the model, gets `kind_hint` rigid, and a `partial` one blocks production. `rigid` must be a subset of `kinds` and neither may repeat; every reader refuses the file otherwise. Changing either list changes this contract: ADR and security review (Tier 3).",
+  "kinds": ["compliance", "component", "entity", "workflow", "report", "integration", "vat", "payroll", "wps", "platform"],
+  "rigid": ["compliance", "vat", "payroll", "wps"]
+}

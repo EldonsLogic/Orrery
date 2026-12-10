@@ -8,7 +8,7 @@
     "h1": "The stock on screen says one thing and the shelf says another, and I spend my day chasing suppliers.",
     "answer": "Seshna records every receipt, delivery, transfer and count against live stock, so what is on screen is what should be on the shelf, and each gap is shown with its value.",
     "blueprint": {
-      "intro": "An operations Blueprint puts stock and purchasing first. Sesh proposes it after the interview, and you change it by chat.",
+      "intro": "An operations Blueprint puts stock and purchasing first. {assistant} proposes it after the interview, and you change it by chat.",
       "modules": [
         {
           "slug": "inventory",
@@ -47,7 +47,7 @@
     "monthInLife": [
       {
         "title": "Morning: what is due",
-        "body": "The warehouse dashboard lists receipts due, deliveries to pick and items low on stock. Sesh drafts a purchase order for each item at its reorder point, and a person checks it."
+        "body": "The warehouse dashboard lists receipts due, deliveries to pick and items low on stock. {assistant} drafts a purchase order for each item at its reorder point, and a person checks it."
       },
       {
         "title": "Goods arrive",
@@ -150,7 +150,7 @@
     "h1": "الشاشة تقول شيئا والرف يقول غيره، ويومي يضيع في ملاحقة الموردين.",
     "answer": "يسجّل <bdi>Seshna</bdi> كل استلام وتسليم ونقل وجرد على المخزون الحي، فما على الشاشة هو ما يجب أن يكون على الرف، ويظهر كل فرق مع قيمته.",
     "blueprint": {
-      "intro": "يضع مخطط العمليات المخزون والمشتريات في المقدمة. يقترحه <bdi>Sesh</bdi> بعد المقابلة، وتعدّله أنت بالمحادثة.",
+      "intro": "يضع مخطط العمليات المخزون والمشتريات في المقدمة. يقترحه <bdi>{assistant}</bdi> بعد المقابلة، وتعدّله أنت بالمحادثة.",
       "modules": [
         {
           "slug": "inventory",
@@ -189,7 +189,7 @@
     "monthInLife": [
       {
         "title": "الصباح: ما هو مستحق اليوم",
-        "body": "تعرض لوحة المستودع الاستلامات المنتظرة والتسليمات الواجب تجهيزها والأصناف التي نقص مخزونها. ويُعدّ <bdi>Sesh</bdi> أمر شراء لكل صنف وصل إلى حد إعادة الطلب، ويراجعه شخص."
+        "body": "تعرض لوحة المستودع الاستلامات المنتظرة والتسليمات الواجب تجهيزها والأصناف التي نقص مخزونها. ويُعدّ <bdi>{assistant}</bdi> أمر شراء لكل صنف وصل إلى حد إعادة الطلب، ويراجعه شخص."
       },
       {
         "title": "وصول البضاعة",

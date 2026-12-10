@@ -34,7 +34,7 @@
       "approves": "You approve the daily sales entry. It posts to the ledger and reduces stock per item."
     },
     "threeSteps": {
-      "aiDrafts": "Sesh explains a gap between till and bank, and drafts the daily entry with the cash and card split.",
+      "aiDrafts": "{assistant} explains a gap between till and bank, and drafts the daily entry with the cash and card split.",
       "codeComputes": "Code imports the receipts, splits VAT, reduces stock per item and totals each payment method.",
       "personApproves": "You or your cashier-in-charge approve the day's entry before it posts."
     },
@@ -209,7 +209,7 @@
       "approves": "تعتمد قيد المبيعات اليومي، فيُرحَّل إلى الدفتر ويُخصم المخزون لكل صنف."
     },
     "threeSteps": {
-      "aiDrafts": "يشرح <bdi>Sesh</bdi> سبب أي فرق بين الكاشير والبنك، ويُعدّ مسودة القيد اليومي مقسّمة بين النقد والبطاقات.",
+      "aiDrafts": "يشرح <bdi>{assistant}</bdi> سبب أي فرق بين الكاشير والبنك، ويُعدّ مسودة القيد اليومي مقسّمة بين النقد والبطاقات.",
       "codeComputes": "يستورد الكود الإيصالات، ويفصل الضريبة، ويخصم المخزون لكل صنف، ويجمع كل وسيلة دفع على حدة.",
       "personApproves": "تعتمد أنت أو مسؤول الصندوق قيد اليوم قبل ترحيله."
     },

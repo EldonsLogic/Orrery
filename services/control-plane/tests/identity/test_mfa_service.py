@@ -337,7 +337,7 @@ def test_support_function_role_requires_mfa(m):
 
 
 def staff_enrol(m, sid="s-1"):
-    m.w.repo.put_staff(StaffIdentity(sid, "S", mfa_enrolled=False))
+    m.w.repo.put_staff(StaffIdentity(sid, "S", mfa_enrolled=False), expected=m.w.repo.get_staff(sid))
     start = m.svc.begin_staff_bootstrap(sid, m.bootstrap.issue(sid), source="ip-1")
     codes = m.svc.confirm_totp_enrolment(Realm.STAFF, sid, start.factor_id, m.code(start.factor_id))
     next_step(m.w)

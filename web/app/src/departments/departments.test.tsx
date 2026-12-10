@@ -123,8 +123,12 @@ describe('record titles', () => {
   it('use automatic direction (bdi), never a forced left-to-right', () => {
     const out = render(<HomeView home={home('sales')} linkable={linkable} />, 'ar');
     const first = home('sales').recent[0].title;
-    expect(out).toMatch(new RegExp(`<bdi>[^<]*${first.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`));
+    expect(out).toMatch(new RegExp(`<bdi(?: lang="(?:ar|en)")?>[^<]*${first.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`));
     for (const m of out.matchAll(/<th scope="row"[^>]*>(.*?)<\/th>/g)) expect(m[1]).not.toContain('dir=');
+  });
+  it('carry the language of their script (QA-014 A-11)', () => {
+    const h = { ...home('sales'), recent: [{ entity: 'sales_order', id: 'x', title: 'طلب العميل', state: 'draft', state_key: 'draft' }] };
+    expect(render(<HomeView home={h} linkable={linkable} />, 'en')).toContain('<bdi lang="ar">طلب العميل</bdi>');
   });
 });
 

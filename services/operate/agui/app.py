@@ -35,6 +35,20 @@ def create_app(deps: Dependencies):
     from fastapi import FastAPI, Request
     from fastapi.responses import Response, StreamingResponse
 
+    class UpdatesResponse(StreamingResponse):
+        """Gives the stream's slot back however the response ends: a disconnect must not wait for the garbage
+        collector, and a client that vanishes before the first frame never starts the iterator at all."""
+
+        def __init__(self, stream, **kw):
+            super().__init__(stream.aiter(), **kw)
+            self._updates_stream = stream
+
+        async def __call__(self, scope, receive, send):
+            try:
+                await super().__call__(scope, receive, send)
+            finally:
+                self._updates_stream.close()
+
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
 
     @app.api_route(PATH, methods=["POST", "GET", "PUT", "DELETE", "PATCH"])
@@ -56,7 +70,7 @@ def create_app(deps: Dependencies):
         headers = dict(res.headers)
         media = headers.pop("content-type", "application/json")
         if res.status == 200:
-            return StreamingResponse(res.body, media_type=media, headers=headers)
+            return UpdatesResponse(res.body, media_type=media, headers=headers)
         return Response(b"".join(res.body), status_code=res.status, media_type=media, headers=headers)
 
     return app

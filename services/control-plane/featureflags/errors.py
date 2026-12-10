@@ -18,6 +18,7 @@ MESSAGES = {
 
 
 class FlagError(Exception):
-    def __init__(self, code: str):
+    def __init__(self, code: str, reason: str = ""):
         self.code = code
+        self.reason = reason  # internal sub-reason for the denial log only, never shown
         super().__init__(f"{code}: {MESSAGES.get(code, 'flag error')}")

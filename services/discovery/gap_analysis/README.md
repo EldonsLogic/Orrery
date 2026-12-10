@@ -18,12 +18,13 @@ report = analyse(blueprint_dict, library)   # library: registry.Registry or a li
 
 An area that cannot be mapped (no connector id, no country) is `not_analysed`: it counts as uncovered, sets `summary.blocks_production` and is never skipped. An uncovered named `component` binding also becomes a component request (Q-403, Q-423).
 
+The kinds of the report (`KINDS`) and the statutory ones (`RIGID_KINDS`: compliance, vat, payroll, wps; `kind_hint` rigid) are defined once, in the contract `contracts/gap-analysis-kinds.json` (ADR-0101); its `kinds` order is the report order DSC-020 shipped (integration before vat). Gap analysis, quote and owner approval read it through `services/discovery/gap_kinds.py`, the component request pipeline through its own reader; both refuse a malformed file at import (BPL-075, enforced by `tests/test_kinds_one_source.py`). Changing it changes the contract: ADR and security review.
 
 ## Status
 - `covered`: an admitted, eligible manifest provides it, in a version every binding accepts, its own `requires` are met, the binding's parameters fit the manifest and the engine target is tested.
 - `partial` (configuration gap): matched, but a parameter is unknown, invalid or missing, or the manifest is not tested against the engine target.
 - `not_analysed`: the area has no capability id yet (see above).
-- `uncovered`: anything else, including a draft-level manifest, an unsatisfiable or invalid range, unmet `requires`, and a rejected or malformed library entry. Uncovered requirements become `component_requests` (stable `request_key`, evidence ids, `kind_hint` rigid for compliance, vat, payroll and wps). `blocks_production` is reported here; enforcement lands with BPL-071.
+- `uncovered`: anything else, including a draft-level manifest, an unsatisfiable or invalid range, unmet `requires`, and a rejected or malformed library entry. Uncovered requirements become `component_requests` (stable `request_key`, evidence ids, `kind_hint` rigid for a rigid kind). `blocks_production` is reported here; enforcement lands with BPL-071.
 
 Several providers: the one the item names as `implements`, then a bound component, then the lowest component id; highest version per component. Others are listed in `alternatives` with reason `duplicate_providers`.
 

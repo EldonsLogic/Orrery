@@ -1,4 +1,4 @@
-/* Module page template: split hero with the "Sesh in action" panel, sections, table, sample card, cards, FAQ, CTA band.
+/* Module page template: split hero with the "assistant in action" panel, sections, table, sample card, cards, FAQ, CTA band.
    Tokens only. Logical properties only. Motion is opacity and transform; reduced motion is handled in site-base.css. */
 .s-section { padding-block: var(--s-sp-10); }
 .s-section-band { background: var(--site-band); border-block: 1px solid var(--site-line); }
@@ -12,7 +12,7 @@
 .s-cta-row { display: flex; flex-wrap: wrap; gap: var(--s-sp-2); margin-block-start: var(--s-sp-1); }
 .s-hero-visual { min-inline-size: 0; }
 
-/* Sesh in action */
+/* The assistant in action */
 .s-demo { display: grid; gap: var(--s-sp-2); padding: var(--s-sp-3); border: 1px solid var(--site-line); border-radius: var(--radius-card); background: var(--color-surface); box-shadow: var(--site-shadow); }
 .s-demo-head { display: flex; align-items: center; gap: var(--s-sp-1); font-weight: 500; font-size: var(--text-small-size); color: var(--site-muted); }
 .s-demo-mark { inline-size: 1.25rem; block-size: 1.25rem; color: var(--color-primary); }

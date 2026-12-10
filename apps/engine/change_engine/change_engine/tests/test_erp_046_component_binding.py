@@ -17,6 +17,7 @@ from types import SimpleNamespace
 import pytest
 
 from change_engine.adapter import contracts_support as cs
+from change_engine.adapter import engine as engine_mod
 from change_engine.adapter.engine import ChangeEngineAdapter, HooksDisabled
 from change_engine.adapter.harness import make_harness
 from change_engine.tests.erp_046_harness import DurableStandIn, make_refusing_harness
@@ -283,15 +284,20 @@ def test_harness_reports_the_adapter_flag_and_builds_the_production_instance():
 
 
 def test_adp_c_075_run_2():
-    """Contract ADP-C-075 run (2): only the ADP-C-075 cases of the shared suite, against the refusing build, whose
-    without_test_hooks() instance is the production configuration (see erp_046_harness)."""
+    """Contract ADP-C-075 run (2): only the ADP-C-075 cases of the shared suite, plus ADP-C-069 (no fault hooks on the
+    production-like instance), against the refusing build, whose without_test_hooks() instance is the production
+    configuration (see erp_046_harness). The shared case's four operations and ADP-C-069 are named: they are the cases
+    that run against the engine's build; the other selected ADP-C-075 cases test the suite itself on the fake (Eldon F6)."""
     env = {**os.environ, "ADAPTER_HARNESS": "change_engine.tests.erp_046_harness:make_refusing_harness",
            "PYTHONPATH": os.pathsep.join(str(REPO_ROOT / p) for p in ("services/blueprint", "apps/engine/change_engine"))}
-    out = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "-k", "adp_c_075",
-                          "services/blueprint/tests/adapter"], cwd=REPO_ROOT, env=env, capture_output=True, text=True,
-                         timeout=900)
+    out = subprocess.run([sys.executable, "-m", "pytest", "-q", "-rA", "-p", "no:cacheprovider", "-k",
+                          "adp_c_075 or adp_c_069", "services/blueprint/tests/adapter"], cwd=REPO_ROOT, env=env,
+                         capture_output=True, text=True, timeout=900)
     assert out.returncode == 0, out.stdout[-4000:] + out.stderr[-2000:]
-    assert int(re.search(r"(\d+) passed", out.stdout).group(1)) >= 29 and "skipped" not in out.stdout, out.stdout[-2000:]
+    assert int(re.search(r"(\d+) passed", out.stdout).group(1)) >= 30 and "skipped" not in out.stdout, out.stdout[-2000:]
+    passed = set(re.findall(r"^PASSED \S+::(\S+)", out.stdout, re.M))
+    named = {f"test_adp_c_075_pre_binding_artifact_on_production[{op}]" for op in OPS}
+    assert named | {"test_adp_c_069_no_fault_hooks_in_production"} <= passed, sorted(passed)
 
 
 # ------------------------------------------------------------------ 9.4 item 6: owed with contract 0.3 (4.3)
@@ -352,8 +358,8 @@ def _production_at_rev2():
     return a
 
 
-def _inputs(op, art):
-    c = ctx(version="0.3.0")
+def _inputs(op, art, version="0.3.0"):
+    c = ctx(version=version)
     if op in ("plan", "preview"):
         return c, {"artifact": art}
     if op == "apply":
@@ -472,3 +478,98 @@ def test_the_binding_switch_cannot_be_changed_after_construction():
         with pytest.raises(AttributeError):
             a.require_binding = not before
         assert a.require_binding is before
+
+
+# ------------------------------------------------------------------ Eldon F5: the 0.2.0 leg
+@pytest.mark.parametrize("op", OPS)
+def test_a_0_2_0_artifact_is_refused_on_production_even_when_0_2_is_listed(op, build, monkeypatch):
+    """0.2.0 is unlisted, so today the version check refuses it first. With the 0.2 pair forced into both lists for
+    this test, a 0.2.0 (pre-binding) artifact still reaches the eligibility check and is refused on a production site
+    by every refusing build, without effect (4.4, ADP-C-075)."""
+    monkeypatch.setattr(engine_mod, "CONTRACT_VERSIONS", [*engine_mod.CONTRACT_VERSIONS, "0.2.0"])
+    monkeypatch.setattr(engine_mod, "ARTIFACT_SCHEMA_VERSIONS", [*engine_mod.ARTIFACT_SCHEMA_VERSIONS, "0.2.0"])
+    art = copy.deepcopy(pre_binding())
+    art["artifactSchema"] = art["inverse"]["artifactSchema"] = "0.2.0"
+    art = _seal(art)
+    for a in _refusing_builds():
+        provision(a)
+        before, events = snapshot(a), len(a.events())
+        refused(a.call(op, *_inputs(op, art, version="0.2.0")), pointer="/components")
+        assert snapshot(a) == before and len(a.events()) == events, "not without effect"
+
+
+# ------------------------------------------------------------------ Eldon F4: a step execute cannot run never plans
+_OPTS = "/entities/customer/fields/customer_type/options"
+
+
+def _at_rev1_with_options(a):
+    """A sandbox site whose customer has a select field: options are keyed by `value` and carry no `id` (9.3)."""
+    init = copy.deepcopy(_make_initial_build())
+    init["steps"][0]["params"]["definition"]["fields"].append(
+        {"id": "customer_type", "type": "select", "labels": {"ar": "x", "en": "Customer type"},
+         "options": [{"value": v, "labels": {"ar": v, "en": v}} for v in ("company", "individual", "government")]})
+    at_rev1(a, site_class="sandbox", initial=_seal(init))
+
+
+def _option_add():
+    return {"seq": 1, "phase": 5, "kind": "option.add", "subject": {"kind": "option", "id": "zz_new", "parents": [
+        {"kind": "entity", "id": "customer"}, {"kind": "field", "id": "customer_type"}]}, "pointer": _OPTS + "/zz_new",
+        "impact": "config", "ddlImpact": "none", "reversible": True,
+        "params": {"definition": {"value": "zz_new", "labels": {"ar": "x", "en": "New"}}}, "sourceOps": [_OPTS + "/zz_new"]}
+
+
+def _option_reorder(order, derived=False):
+    step = {"seq": 2, "phase": 6, "kind": "option.reorder", "subject": {"kind": "field", "id": "customer_type",
+            "parents": [{"kind": "entity", "id": "customer"}]}, "pointer": _OPTS, "impact": "config", "ddlImpact": "none",
+            "reversible": True, "params": {"order": order, "previousOrder": order}, "sourceOps": [] if derived else [_OPTS]}
+    if derived:
+        step["derivedFrom"] = [_OPTS + "/zz_new"]
+    return step
+
+
+def _option_variant(*steps):
+    """The bound sample with these steps (the shapes the compiler emits for an added option, checked against it)."""
+    art = copy.deepcopy(bound())
+    art["steps"], art["postConditions"] = [dict(s, seq=i) for i, s in enumerate(copy.deepcopy(steps), 1)], []
+    return _seal(art)
+
+
+@pytest.mark.parametrize("steps,disposition,reason,apply_code", [
+    # a valid option reorder: execute would sort options by an id they do not have (compensated before this fix)
+    ((_option_reorder(["government", "individual", "company"]),), "unsupported", "unsupported_step_kind",
+     "unsupported_step_kind"),
+    # option.add alone and with its derived reorder: the add itself cannot execute (options keyed by value, BPL-050)
+    ((_option_add(),), "blocked", "definition_conflict", "plan_rejected"),
+    ((_option_add(), _option_reorder(["company", "individual", "government", "zz_new"], derived=True)), "blocked",
+     "definition_conflict", "plan_rejected"),
+], ids=["option_reorder", "option_add", "option_add_and_derived_reorder"])
+def test_a_step_execute_cannot_run_is_refused_at_plan_and_apply(steps, disposition, reason, apply_code, build):
+    a = ChangeEngineAdapter(test_hooks=True)
+    _at_rev1_with_options(a)
+    art = _option_variant(*steps)
+    for op in ("plan", "preview"):
+        r = call(a, op, art)
+        assert r["ok"] and r["result"]["verdict"] == "rejected", r
+    first = call(a, "plan", art)["result"]
+    assert (first["steps"][0]["disposition"], first["steps"][0]["reasonCode"]) == (disposition, reason), first
+    before = snapshot(a)
+    out = call(a, "apply", art, token=first["planToken"])  # the token a rejected plan still returns
+    assert out["ok"] and out["result"]["status"] == "rejected", out
+    assert out["result"]["error"]["code"] == apply_code and out["result"]["error"]["details"]["stepSeq"] == 1, out
+    assert snapshot(a) == before and a.store.get_site("t_alpha").state == "ready"
+
+
+def test_a_field_add_with_its_derived_reorder_still_applies():
+    """The compiler's shape for an added field (field.add, then a derived field.reorder) still plans and applies."""
+    a = ChangeEngineAdapter(test_hooks=True)
+    at_rev1(a, site_class="sandbox")
+    art = copy.deepcopy(bound())
+    add = next(s for s in art["steps"] if s["kind"] == "field.add")
+    keys = ["customer_name", "vat_number", "phone", "credit_limit", add["subject"]["id"]]
+    reorder = {"seq": 2, "phase": 6, "kind": "field.reorder", "subject": {"kind": "entity", "id": "customer",
+               "parents": []}, "pointer": "/entities/customer/fields", "impact": "cosmetic", "ddlImpact": "none",
+               "reversible": True, "params": {"order": keys, "previousOrder": keys}, "sourceOps": [],
+               "derivedFrom": [add["pointer"]]}
+    art["steps"], art["postConditions"] = [dict(add, seq=1), reorder], []
+    out = apply(a, _seal(art))
+    assert out["ok"] and out["result"]["status"] == "applied", out

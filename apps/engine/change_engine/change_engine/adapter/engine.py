@@ -1183,11 +1183,19 @@ class ChangeEngineAdapter:
             disp, reason, ddl = self._judge(site, step, blueprint_entities, own_allowed, type_changed_pointers)
             if step["kind"].endswith(".reorder") and disp in ("ok", "gated") and not self._order_is_active(trial, step):
                 disp, reason = "blocked", "definition_conflict"
+            # Eldon F4 on ERP-046: execute cannot key options by value yet, and the engine backend has no reorder
+            # branch, so an option reorder never plans (BPL-050 adds both).
+            if step["kind"] == "option.reorder" and disp in ("ok", "gated"):
+                disp, reason = "unsupported", "unsupported_step_kind"
             if trial is not None:
                 try:
                     self._exec(trial, step, persist_storage=False)
                 except Exception:  # noqa: BLE001 - the trial no longer models the site: later reorders fail closed
                     trial = None
+                    # Eldon F4: execute runs this same code after the engine step, so it would fail there and leave
+                    # the site compensated or recovery_required; refuse it at plan instead.
+                    if disp in ("ok", "gated"):
+                        disp, reason = "blocked", "definition_conflict"
             if ddl == "additive":
                 additive += 1
             elif ddl == "semantic":

@@ -1,0 +1,272 @@
+"""Holiday calendars per country: computed layer and company overrides (CMP-024, slice 1).
+
+Spec: docs/specs/company-calendar-settings.md section 7. Holidays are stored and returned as Gregorian dates; Hijri
+is only the rule layer (RULES 31), read from the pinned Umm al-Qura tables of `hijridate` (CMP-022). Precedence:
+company override, then computed date (Q-12). The announced layer waits for a founder decision on who publishes
+announced dates (Q-607); until then a pack that carries announced dates is refused, never silently ignored.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from datetime import date, timedelta
+from pathlib import Path
+from typing import Any
+
+from components.compliance.country_pack import resolve_country_pack
+
+from .settings import CalendarSettingsError, _check_date, _library, _to_date
+
+HIJRI_MIN_YEAR = 1365  # Q-145: refuse Hijri dates before 1365 AH until the table is confirmed
+HIJRI_MAX_YEAR = 1500  # last year of the pinned tables (Q-146)
+LAYERS = ("computed", "override")
+_ISO_DATE = re.compile(r"\d{4}-\d{2}-\d{2}")  # date.fromisoformat alone also accepts 20261210 and week dates
+_OVERRIDE_KEYS = {"action", "date", "movedTo", "labels", "reason"}
+_REASON_MAX = 200  # contracts/blueprint.schema.json holidays.overrides.reason maxLength
+
+
+@dataclass(frozen=True)
+class HolidayRule:
+    """An inclusive span. `calendar` "hijri": Umm al-Qura month and day within one Hijri year, and a start day the
+    month does not have that year (day 30) is skipped. `calendar` "gregorian": month and day."""
+    holiday_id: str
+    calendar: str
+    start: tuple[int, int]
+    end: tuple[int, int]
+    source: str  # URL, or "UNVERIFIED"
+    accessed: str | None = None  # YYYY-MM-DD, with a URL only
+    from_year: int | None = None  # first Gregorian year the rule applies (gregorian rules)
+
+
+_UAE = "https://u.ae/en/information-and-services/public-holidays-and-religious-affairs/public-holidays"
+_U = "UNVERIFIED"
+# Rule data per calendarRef (id, version). Every rule is UNVERIFIED unless it names a source it was read from.
+# The UAE, Egypt and Qatar fix Islamic holidays by moon sighting, so their computed Hijri dates are a forecast only.
+# SA, EG, QA: no official holiday source found (docs/research/cmp-037-official-sources.md); values from general
+# knowledge, to be confirmed by a local accountant before they drive payroll.
+_RULES: dict[tuple[str, str], tuple[HolidayRule, ...]] = {
+    ("sa.holidays", "0.1.0"): (
+        HolidayRule("founding_day", "gregorian", (2, 22), (2, 22), _U, from_year=2022),
+        HolidayRule("eid_al_fitr", "hijri", (10, 1), (10, 4), _U),
+        HolidayRule("eid_al_adha", "hijri", (12, 9), (12, 12), _U),
+        HolidayRule("national_day", "gregorian", (9, 23), (9, 23), _U),
+    ),
+    # Read 2026-12-10 (page "Updated on: 29 Oct 2026", citing Cabinet Resolution No. 27 of 2024, which was not read):
+    # Eid al-Fitr is 30 Ramadan when that day exists, then 1 to 3 Shawwal; no holiday moves off a weekend. The page
+    # says "1 to 3 Shawwal (4 days)"; reading the 4 days as counting 30 Ramadan is our interpretation (UNVERIFIED).
+    ("ae.holidays", "0.1.0"): (
+        HolidayRule("new_year", "gregorian", (1, 1), (1, 1), _UAE, "2026-12-10"),
+        HolidayRule("eid_al_fitr", "hijri", (9, 30), (10, 3), _UAE, "2026-12-10"),
+        HolidayRule("arafat_day", "hijri", (12, 9), (12, 9), _UAE, "2026-12-10"),
+        HolidayRule("eid_al_adha", "hijri", (12, 10), (12, 12), _UAE, "2026-12-10"),
+        HolidayRule("islamic_new_year", "hijri", (1, 1), (1, 1), _UAE, "2026-12-10"),
+        HolidayRule("prophet_birthday", "hijri", (3, 12), (3, 12), _UAE, "2026-12-10"),
+        HolidayRule("national_day", "gregorian", (12, 2), (12, 3), _UAE, "2026-12-10"),
+    ),
+    # Sham el-Nessim follows Orthodox Easter and is left to the announced layer; Egypt often moves holidays by decree.
+    ("eg.holidays", "0.1.0"): (
+        HolidayRule("coptic_christmas", "gregorian", (1, 7), (1, 7), _U),
+        HolidayRule("revolution_day_january", "gregorian", (1, 25), (1, 25), _U),
+        HolidayRule("sinai_liberation_day", "gregorian", (4, 25), (4, 25), _U),
+        HolidayRule("labour_day", "gregorian", (5, 1), (5, 1), _U),
+        HolidayRule("revolution_day_june", "gregorian", (6, 30), (6, 30), _U),
+        HolidayRule("revolution_day_july", "gregorian", (7, 23), (7, 23), _U),
+        HolidayRule("armed_forces_day", "gregorian", (10, 6), (10, 6), _U),
+        HolidayRule("eid_al_fitr", "hijri", (10, 1), (10, 3), _U),
+        HolidayRule("arafat_day", "hijri", (12, 9), (12, 9), _U),
+        HolidayRule("eid_al_adha", "hijri", (12, 10), (12, 12), _U),
+        HolidayRule("islamic_new_year", "hijri", (1, 1), (1, 1), _U),
+        HolidayRule("prophet_birthday", "hijri", (3, 12), (3, 12), _U),
+    ),
+    # The QA pack evidence cites year-specific Ministry of Labour announcements (three-day Eids, 18 December); the
+    # spans below generalise them and stay UNVERIFIED.
+    ("qa.holidays", "0.1.0"): (
+        HolidayRule("eid_al_fitr", "hijri", (10, 1), (10, 3), _U),
+        HolidayRule("eid_al_adha", "hijri", (12, 10), (12, 12), _U),
+        HolidayRule("national_day", "gregorian", (12, 18), (12, 18), _U),
+    ),
+}
+
+
+@dataclass(frozen=True)
+class HolidayOverride:
+    action: str  # "add", "remove" or "move"
+    day: date
+    moved_to: date | None
+    labels: tuple[tuple[str, str], ...]  # (language, text) pairs, add only
+    reason: str
+
+
+@dataclass(frozen=True)
+class Holiday:
+    day: date
+    holiday_id: str  # "company_day" for a company add
+    layer: str  # "computed" or "override"
+    source: str  # rule source URL or "UNVERIFIED"; "company"
+    accessed: str | None = None
+    reason: str | None = None  # override only
+    moved_from: date | None = None  # move only
+    labels: tuple[tuple[str, str], ...] = ()  # company text for an add; otherwise use label_key
+
+    @property
+    def label_key(self) -> str:
+        """i18n key for the holiday name; a company add carries its own `labels` instead."""
+        return f"holiday.{self.holiday_id}"
+
+
+def _iso(value: Any, code: str) -> date:
+    if not isinstance(value, str) or not _ISO_DATE.fullmatch(value):
+        raise CalendarSettingsError(code)
+    try:
+        return date.fromisoformat(value)
+    except ValueError:
+        raise CalendarSettingsError(code) from None
+
+
+def _text_pairs(raw: Any, code: str) -> tuple[tuple[str, str], ...]:
+    if not isinstance(raw, dict) or not raw or not all(isinstance(k, str) and isinstance(v, str) and v.strip()
+                                                       for k, v in raw.items()):
+        raise CalendarSettingsError(code)
+    return tuple(sorted(raw.items()))
+
+
+def _parse_override(raw: Any) -> HolidayOverride:
+    bad = "invalid_holiday_override"
+    if not isinstance(raw, dict) or set(raw) - _OVERRIDE_KEYS or raw.get("action") not in {"add", "remove", "move"}:
+        raise CalendarSettingsError(bad)
+    action = raw["action"]
+    reason = raw.get("reason")  # Q-12, Q-607: every company override is audited with a reason
+    if not isinstance(reason, str) or not reason.strip() or len(reason) > _REASON_MAX:
+        raise CalendarSettingsError(bad)
+    if ("movedTo" in raw) != (action == "move") or ("labels" in raw) != (action == "add"):
+        raise CalendarSettingsError(bad)
+    day = _iso(raw.get("date"), bad)
+    moved_to = _iso(raw["movedTo"], bad) if action == "move" else None
+    if moved_to == day:
+        raise CalendarSettingsError(bad)
+    labels = _text_pairs(raw["labels"], bad) if action == "add" else ()
+    return HolidayOverride(action, day, moved_to, labels, reason)
+
+
+def _hijri_span() -> tuple[date, date]:
+    _, Hijri = _library()
+    last = Hijri(HIJRI_MAX_YEAR, 12, 1)
+    return (_to_date(Hijri(HIJRI_MIN_YEAR, 1, 1).to_gregorian()),
+            _to_date(Hijri(HIJRI_MAX_YEAR, 12, last.month_length()).to_gregorian()))
+
+
+def _occurrence(rule: HolidayRule, year: int) -> tuple[date, ...]:
+    """Gregorian days of `rule` in `year` (Hijri or Gregorian year as the rule says); () before `from_year`."""
+    if rule.calendar == "gregorian":
+        if rule.from_year is not None and year < rule.from_year:
+            return ()
+        try:
+            first, last = date(year, *rule.start), date(year, *rule.end)
+        except ValueError:
+            raise CalendarSettingsError("calendar_range") from None
+    else:
+        if not HIJRI_MIN_YEAR <= year <= HIJRI_MAX_YEAR:
+            raise CalendarSettingsError("calendar_range")
+        _, Hijri = _library()
+        (sm, sd), (em, ed) = rule.start, rule.end
+        if sd > Hijri(year, sm, 1).month_length():  # day 30 this year does not have: the span starts next month
+            sm, sd = sm + 1, 1
+        first, last = _to_date(Hijri(year, sm, sd).to_gregorian()), _to_date(Hijri(year, em, ed).to_gregorian())
+    return tuple(first + timedelta(days=i) for i in range((last - first).days + 1))
+
+
+@dataclass(frozen=True)
+class HolidayCalendar:
+    country_code: str
+    pack_id: str
+    pack_version: str
+    evidence_status: str
+    calendar_id: str
+    calendar_version: str
+    rules: tuple[HolidayRule, ...]
+    overrides: tuple[HolidayOverride, ...]
+
+    def holidays_between(self, start: date, end: date) -> tuple[Holiday, ...]:
+        """Holidays from `start` to `end` inclusive, sorted by day and id."""
+        start, end = _check_date(start), _check_date(end)
+        if start > end:
+            raise CalendarSettingsError("invalid_range")
+        relevant = [o for o in self.overrides if start <= o.day <= end or (o.moved_to and start <= o.moved_to <= end)]
+        touched = [d for o in relevant for d in (o.day, o.moved_to) if d is not None]
+        base = self._lower_layers(min([start, *touched]), max([end, *touched]))
+        for o in relevant:
+            on_day = [h for h in base if h.day == o.day]
+            if o.action == "add":
+                if on_day:
+                    raise CalendarSettingsError("holiday_override_conflict")
+                base.append(Holiday(o.day, "company_day", "override", "company", reason=o.reason, labels=o.labels))
+                continue
+            if not on_day:  # stale or wrong: the day is not a holiday (any more); an admin must fix it
+                raise CalendarSettingsError("holiday_override_target_missing")
+            if len(on_day) > 1:  # two holidays share the day; a date-only override cannot say which one it means
+                raise CalendarSettingsError("ambiguous_holiday_override")
+            if o.action == "move" and any(h.day == o.moved_to for h in base):
+                raise CalendarSettingsError("holiday_override_conflict")
+            base = [h for h in base if h.day != o.day]
+            if o.action == "move":
+                base += [Holiday(o.moved_to, h.holiday_id, "override", "company", reason=o.reason, moved_from=o.day)
+                         for h in on_day]
+        return tuple(sorted((h for h in base if start <= h.day <= end), key=lambda h: (h.day, h.holiday_id)))
+
+    def _lower_layers(self, start: date, end: date) -> list[Holiday]:
+        lo, hi = _hijri_span()
+        if start < lo or end > hi:
+            raise CalendarSettingsError("calendar_range")
+        Gregorian, _ = _library()
+        hijri_years = range(max(HIJRI_MIN_YEAR, Gregorian(start.year, start.month, start.day).to_hijri().year - 1),
+                            Gregorian(end.year, end.month, end.day).to_hijri().year + 1)
+        keys = {(r.holiday_id, y) for r in self.rules
+                for y in (hijri_years if r.calendar == "hijri" else range(start.year - 1, end.year + 1))}
+        by_id = {r.holiday_id: r for r in self.rules}
+        return [Holiday(d, hid, "computed", by_id[hid].source, by_id[hid].accessed)
+                for hid, year in keys for d in _occurrence(by_id[hid], year)]
+
+
+def holiday_calendar_from_pack(resolved_pack: dict[str, Any]) -> HolidayCalendar:
+    """Holiday calendar from the output of `resolve_country_pack` (pack defaults plus `company.locale`)."""
+    hol = resolved_pack["locale"]["holidays"]
+    ref = hol["calendarRef"]
+    rules = _RULES.get((ref.get("id"), ref.get("version")))
+    if rules is None:
+        raise CalendarSettingsError("unknown_holiday_calendar")
+    pack_raw, overrides_raw = hol.get("announcedDates", []), hol.get("overrides", [])
+    if not isinstance(pack_raw, list):
+        raise CalendarSettingsError("invalid_announcement")
+    if pack_raw:  # no publisher of announced dates is accepted yet (Q-607): refuse rather than ignore the dates
+        raise CalendarSettingsError("untrusted_publisher")
+    if not isinstance(overrides_raw, list):
+        raise CalendarSettingsError("invalid_holiday_override")
+    overrides = tuple(_parse_override(o) for o in overrides_raw)
+    touched = [d for o in overrides for d in (o.day, o.moved_to) if d is not None]
+    if len(touched) != len(set(touched)):  # one override per day, so the result never depends on their order
+        raise CalendarSettingsError("holiday_override_conflict")
+    return HolidayCalendar(
+        country_code=resolved_pack["countryCode"], pack_id=resolved_pack["packId"],
+        pack_version=resolved_pack["version"], evidence_status=resolved_pack["evidenceStatus"],
+        calendar_id=ref["id"], calendar_version=ref["version"], rules=rules,
+        overrides=overrides)
+
+
+def resolve_holiday_calendar(
+    country_code: str,
+    packs_dir: Path,
+    company_locale: dict[str, Any] | None = None,
+    *,
+    version: str | None = None,
+    pack_id: str | None = None,
+    allow_test_packs: bool = False,
+    allow_unpinned: bool = False,
+    environment: str = "production",
+) -> HolidayCalendar:
+    """Pack defaults plus `company.locale` overrides (validated by the framework), then this module's checks."""
+    pack = resolve_country_pack(
+        country_code, packs_dir, company_locale, version=version, pack_id=pack_id,
+        allow_test_packs=allow_test_packs, allow_unpinned=allow_unpinned, environment=environment,
+    )
+    return holiday_calendar_from_pack(pack)

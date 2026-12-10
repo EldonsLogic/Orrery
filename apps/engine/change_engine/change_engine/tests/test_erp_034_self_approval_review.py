@@ -1,7 +1,7 @@
 """ERP-034: indexed self-approved report and the weekly owner review job (Q-41, Q-563)."""
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from datetime import datetime, timedelta, timezone
 import json
 import random
@@ -105,7 +105,7 @@ def test_report_returns_the_same_rows_as_the_old_path(tmp_path):
 def test_tenant_a_never_sees_tenant_b(tmp_path):
     path = tmp_path / "p.sqlite3"
     store = journal.ActionPolicyStore(path)
-    for tenant in ("tenant-b", "tenant-a ", "TENANT-A", "tenant-ab"):  # NUL: refused at write (next test)
+    for tenant in ("tenant-b", "tenant-a ", "TENANT-A", "tenant-ab"):  # NUL: never stored (tests below)
         put(store, audit(tenant, f"{tenant}-new", NOW))
         put_legacy(path, audit(tenant, f"{tenant}-legacy", NOW))
     put(store, audit("tenant-a", "mine", NOW))
@@ -119,15 +119,57 @@ def counts(path):
             "action_policy_audit", "action_policy_claims", "action_policy_admission_keys", "action_policy_outcomes")]
 
 
-def test_nul_tenant_id_is_refused_before_any_write(tmp_path):
-    """Never relies on how SQLite's json_extract treats NUL: the refusal happens before SQL sees the id."""
+def last_columns(path):
+    with closing(sqlite3.connect(path)) as db:
+        return db.execute("SELECT report_tenant_id, report_self_approved FROM action_policy_audit "
+                          "ORDER BY sequence DESC LIMIT 1").fetchone()
+
+
+@pytest.mark.parametrize("decision, tenant", [("allow", "tenant-a\x00"), ("break_glass", "tenant-a\x00"),
+                                              ("allow", None), ("allow", ""), ("break_glass", " ")])
+def test_bad_tenant_admission_is_journaled_as_a_deny_without_the_id(tmp_path, decision, tenant):
+    """Never relies on how SQLite's json_extract treats NUL: the id is dropped before SQL sees it."""
+    path, week = tmp_path / "p.sqlite3", (NOW, NOW + timedelta(days=7))
+    store = journal.ActionPolicyStore(path)
+    put(store, audit("tenant-a", "mine", NOW))
+    before, report = counts(path), store.self_approved_report("tenant-a", *week)
+    record = replace(audit(tenant, "nul", NOW, self_approved=decision == "allow"), decision=decision,
+                     break_glass=decision == "break_glass")
+    result = store.record(record, "key-nul", ("approval-nul",), expires_at=NOW + timedelta(hours=1),
+                          clock=lambda: NOW)
+    assert (result.decision, result.reason, result.tenant_id, result.break_glass, result.self_approved) == (
+        "deny", "invalid_tenant_id", None, False, False)
+    assert counts(path) == [before[0] + 1, *before[1:]]  # one deny row; no claim, admission key or outcome
+    assert store.audit_log()[-1] == result and last_columns(path) == (None, 0)
+    assert store.self_approved_report("tenant-a", *week) == report and [r.request_id for r in report] == ["mine"]
+    raw, delivery = path.read_bytes(), Delivery()
+    review.deliver_reviews(path, ("tenant-a",), delivery, lambda: week[1])
+    assert [[x.request_id for x in r.records] for r in delivery.received] == [["mine"]] and path.read_bytes() == raw
+
+
+def test_nul_tenant_admission_through_the_enforcer_is_refused_and_journaled(tmp_path):
+    from change_engine.guarded_apply import action_policy_enforcer as policy
+    from change_engine.tests.test_erp_033_sole_owner_agent import admit_at, build, variant
+
+    nul = "tenant-a\x00"  # request, context, approval and session all agree, so only the store can refuse it
+    request, context, path = build(policy, tmp_path)
+    assert admit_at(policy, path, *variant(policy, request, context, "mine"), NOW) is not None
+    assert admit_at(policy, path, *variant(policy, request, context, "nul", tenant=nul), NOW, tenant=nul) is None
+    store = journal.ActionPolicyStore(path)
+    assert [(r.tenant_id, r.request_id, r.decision, r.reason) for r in store.audit_log()][1:] == [
+        (None, "request-nul", "deny", "invalid_tenant_id")]
+    assert counts(path)[1:3] == [3, 1]  # only "mine" holds claims (request, idempotency, approval) and a key
+    assert [r.request_id for r in store.self_approved_report("tenant-a", NOW, NOW + timedelta(days=1))] == [
+        "request-mine"]
+
+
+def test_nul_tenant_id_is_never_stored_or_reported(tmp_path):
     path, nul = tmp_path / "p.sqlite3", "tenant-a\x00"
     store = journal.ActionPolicyStore(path)
     put(store, audit("tenant-a", "mine", NOW))
-    before = counts(path)
-    with pytest.raises(ValueError, match="NUL"):
-        put(store, audit(nul, "nul-allow", NOW))
-    assert counts(path) == before
+    denied = store.record(audit(nul, "nul-deny", NOW, "deny", False), None, (), expires_at=None, clock=lambda: NOW)
+    assert (denied.decision, denied.reason, denied.tenant_id) == ("deny", "ineligible_approver", None)
+    assert last_columns(path) == (None, 0)  # a caller-built deny keeps its reason, never the raw id
     with closing(sqlite3.connect(path)) as db, db:  # a claim as older code could have written it
         db.execute("INSERT INTO action_policy_claims VALUES (?, 'request', 'nul-old')", (nul,))
     before = counts(path)
@@ -136,8 +178,6 @@ def test_nul_tenant_id_is_refused_before_any_write(tmp_path):
     assert counts(path) == before
     with pytest.raises(ValueError):
         store.self_approved_report(nul, NOW, NOW + timedelta(days=1))
-    denied = store.record(audit(nul, "nul-deny", NOW, "deny", False), None, (), expires_at=None, clock=lambda: NOW)
-    assert denied.decision == "deny" and counts(path)[0] == before[0] + 1  # the refusal itself stays journaled
     assert [r.request_id for r in store.self_approved_report("tenant-a", NOW, NOW + timedelta(days=1))] == ["mine"]
 
 

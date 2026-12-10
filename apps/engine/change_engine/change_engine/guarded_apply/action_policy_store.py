@@ -93,6 +93,11 @@ _REPORT_SQL = (
 )
 
 
+def _reportable_tenant(value: object) -> bool:
+    """ERP-034: a tenant id the report accepts and `record()` may admit: non-blank text without NUL."""
+    return type(value) is str and bool(value.strip()) and "\x00" not in value
+
+
 def _millis(value: datetime) -> int:
     return (value - _EPOCH) // timedelta(milliseconds=1)
 
@@ -211,11 +216,16 @@ class ActionPolicyStore:
         self, audit: ActionAudit, idempotency_key: str | None, approvals: tuple[str, ...],
         *, expires_at: datetime | None, clock: Callable[[], datetime],
     ) -> ActionAudit:
-        """Commit the decision and its replay claims together, downgrading collisions to denials."""
-        if audit.decision != "deny" and isinstance(audit.tenant_id, str) and "\x00" in audit.tenant_id:
-            # ERP-034: some SQLite versions cut json_extract at NUL, so such a row would carry another tenant's
-            # report column. Refused before any write; a denial is still journaled (never a report candidate).
-            raise ValueError("Tenant id contains NUL; not admitted")
+        """Commit the decision and its replay claims together, downgrading collisions and bad tenant ids to denials."""
+        if audit.decision != "deny" and not _reportable_tenant(audit.tenant_id):
+            # ERP-034: never admit a tenant id the report would refuse; journal a deny with a null tenant instead
+            # (no claim, no key). NULL in the report column equals no report tenant.
+            audit = replace(audit, decision="deny", reason="invalid_tenant_id", tenant_id=None, break_glass=False,
+                            self_approved=False)
+        elif isinstance(audit.tenant_id, str) and "\x00" in audit.tenant_id:
+            # Some SQLite versions cut json_extract at NUL, so a raw id would put another tenant's id in the report
+            # column: a deny stores a null tenant too.
+            audit = replace(audit, tenant_id=None, break_glass=False, self_approved=False)
         db = sqlite3.connect(self._uri, uri=True)
         try:
             with db:
@@ -285,8 +295,7 @@ class ActionPolicyStore:
         raises only when it is such a candidate. Each candidate is checked again after decoding: one outside
         the exact window is dropped, one whose record disagrees with its columns raises.
         """
-        if not (type(tenant_id) is str and tenant_id.strip() and "\x00" not in tenant_id and valid_instant(since)
-                and valid_instant(until) and since < until):
+        if not (_reportable_tenant(tenant_id) and valid_instant(since) and valid_instant(until) and since < until):
             raise ValueError("Report needs a tenant and a non-empty window of aware instants")
         db = sqlite3.connect(self._uri, uri=True)
         try:

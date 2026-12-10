@@ -648,6 +648,15 @@
     background: var(--color-surface);
   }
 
+  /* A tap outside the open drawer closes it. iOS Safari sends that click only from an element with a pointer cursor. */
+  .body:has(> .navWrap[data-open='true']) {
+    cursor: pointer;
+  }
+
+  .navWrap[data-open='true'] {
+    cursor: auto;
+  }
+
   .navWrap[data-open='true'] .navInner {
     position: static;
     block-size: 100%;

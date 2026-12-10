@@ -9,6 +9,7 @@ import type { TenantHealth, TenantMeta, TenantStatus } from '../../console/types
 import { useConsole } from './ConsoleProvider';
 import { AuditGate } from './AuditGate';
 import { useViewAudit } from './useViewAudit';
+import { LangText } from '../../ui/LangText';
 import styles from './Console.module.css';
 
 const STATUSES: TenantStatus[] = ['trial', 'active', 'suspended', 'exported', 'deleted'];
@@ -77,7 +78,7 @@ export function TenantList() {
           rowKey={(r) => r.tenantId}
           empty={t('empty')}
           columns={[
-            { key: 'name', header: t('col.name'), rowHeader: true },
+            { key: 'name', header: t('col.name'), rowHeader: true, render: (r) => <LangText text={r.name} /> },
             { key: 'plan', header: t('col.plan'), render: (r) => label('plan', r.plan) },
             { key: 'status', header: t('col.status'), render: (r) => tc(`tenantStatus.${r.status}`) },
             { key: 'region', header: t('col.region'), render: (r) => label('regions', r.region) },

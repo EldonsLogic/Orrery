@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslations } from 'next-intl';
 import { Alert, Button, Icon } from '../../ui';
+import { inertOutside } from '../../ui/inert';
 import { LoadingMark } from '../marks/LoadingMark';
 import { SideNav } from './SideNav';
 import { UserMenu } from './UserMenu';
@@ -31,6 +32,7 @@ export function AppShell({ children, brand }: { children: ReactNode; brand?: Rea
   const [inlineAsk, setInlineAsk] = useState(false);
   const toggle = useRef<HTMLButtonElement>(null);
   const railToggle = useRef<HTMLButtonElement>(null);
+  const navWrap = useRef<HTMLDivElement>(null);
   const onChat = pathname.startsWith('/chat');
   const reportInlineAsk = useCallback((inView: boolean) => setInlineAsk(inView), []);
 
@@ -46,7 +48,7 @@ export function AppShell({ children, brand }: { children: ReactNode; brand?: Rea
         railToggle.current?.focus();
       }
     };
-    // A press outside the expanded tablet rail closes it too (PR 373 review Low 4); the drawer has its own scrim.
+    // A press outside the expanded tablet rail closes it too (PR 373 review Low 4); the drawer closes on click, below.
     const onPointer = (e: PointerEvent) => {
       if (drawer || !(e.target instanceof Node)) return;
       if (!document.getElementById('app-nav')?.contains(e.target)) setRail(false);
@@ -58,6 +60,38 @@ export function AppShell({ children, brand }: { children: ReactNode; brand?: Rea
       document.removeEventListener('pointerdown', onPointer);
     };
   }, [drawer, rail]);
+
+  const ready = session.status === 'ready';
+  // The open phone drawer is contained (QA-014 A-09): only it and its menu button are reachable, Tab cycles through them,
+  // and a click anywhere else closes it. Click, not pointerdown, so the same tap cannot also activate what was under it.
+  useEffect(() => {
+    const menu = toggle.current;
+    const nav = navWrap.current;
+    if (!ready || !drawer || !menu || !nav) return;
+    const release = inertOutside(menu, nav);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Tab') return;
+      // The rail toggle shares the navigation but is shown only on tablets.
+      const items = [menu, ...Array.from(nav.querySelectorAll<HTMLElement>('a[href], button:not(:disabled)'))].filter(
+        (el) => el !== railToggle.current,
+      );
+      const at = items.indexOf(document.activeElement as HTMLElement);
+      e.preventDefault();
+      items[at < 0 ? 0 : (at + (e.shiftKey ? -1 : 1) + items.length) % items.length]?.focus();
+    };
+    const onClick = (e: MouseEvent) => {
+      if (!(e.target instanceof Node) || nav.contains(e.target) || menu.contains(e.target)) return;
+      setDrawer(false);
+      menu.focus();
+    };
+    document.addEventListener('keydown', onKey);
+    document.addEventListener('click', onClick);
+    return () => {
+      document.removeEventListener('keydown', onKey);
+      document.removeEventListener('click', onClick);
+      release();
+    };
+  }, [drawer, ready]);
 
   // Leaving a layout (rotate, resize) closes its drawer or rail so neither can reopen stale.
   useEffect(() => {
@@ -136,7 +170,7 @@ export function AppShell({ children, brand }: { children: ReactNode; brand?: Rea
         <UserMenu displayName={displayName} claims={claims} />
       </header>
       <div className={styles.body}>
-        <div id="app-nav" className={styles.navWrap} data-open={drawer ? 'true' : 'false'} data-rail={rail ? 'expanded' : 'collapsed'}>
+        <div ref={navWrap} id="app-nav" className={styles.navWrap} data-open={drawer ? 'true' : 'false'} data-rail={rail ? 'expanded' : 'collapsed'}>
           <div className={styles.navInner}>
             <button
               ref={railToggle}

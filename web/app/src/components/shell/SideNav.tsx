@@ -4,7 +4,9 @@ import { useLocale, useTranslations } from 'next-intl';
 import { usePathname } from 'next/navigation';
 import Link from 'next/link';
 import { Icon, Mark, type IconName } from '../../ui';
-import { buildNav } from '../../lib/navigation';
+import { buildNav, isCurrent, screenLinks, type NavItem } from '../../lib/navigation';
+import { fixtureHomes } from '../../departments/fixture';
+import { fixtureDefinitions } from '../../reports/fixture';
 import { BUILD_STAGES, stageProgress } from '../../lib/buildProgress';
 import { callerOf, type SessionClaims } from '../../lib/session';
 import { canViewBlueprint } from '../../blueprint/access';
@@ -24,6 +26,8 @@ const ICONS: Readonly<Record<string, IconName>> = {
   item: 'package',
   sales_order: 'cart',
   sales_invoice: 'receipt',
+  departments: 'departments',
+  reports: 'chart',
 };
 
 export function SideNav({ claims, buildState, onNavigate }: { claims: SessionClaims; buildState?: string; onNavigate: () => void }) {
@@ -34,7 +38,10 @@ export function SideNav({ claims, buildState, onNavigate }: { claims: SessionCla
   const caller = callerOf(claims);
   const sections = buildNav(fixtureData, caller, locale, { home: t('home') }).map((s) => {
     if (s.id !== 'workspace') return s;
-    const extra = [{ id: 'chat', label: t('chat'), href: '/chat/' }];
+    const extra: NavItem[] = [
+      { id: 'chat', label: t('chat'), href: '/chat/' },
+      ...screenLinks(fixtureHomes, fixtureDefinitions, caller, { departments: t('departments'), reports: t('reports') }),
+    ];
     if (canViewBlueprint(fixtureBlueprint, caller)) extra.push({ id: 'blueprint', label: t('blueprint'), href: '/blueprint/' });
     if (canEditBranding(fixtureBlueprint, caller)) extra.push({ id: 'branding', label: t('branding'), href: '/settings/branding/' });
     if (canEditDocumentTemplates(fixtureBlueprint, caller)) extra.push({ id: 'documents', label: t('documents'), href: '/settings/documents/' });
@@ -54,7 +61,7 @@ export function SideNav({ claims, buildState, onNavigate }: { claims: SessionCla
           </h2>
           <ul className={styles.navList}>
             {s.items.map((i) => {
-              const current = pathname.startsWith(i.href);
+              const current = isCurrent(i, pathname);
               return (
                 <li key={i.id}>
                   {/* data-label feeds the rail tooltip (CSS, hidden from assistive technology); the span is the accessible name. */}

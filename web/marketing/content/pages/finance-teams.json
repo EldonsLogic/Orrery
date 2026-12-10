@@ -8,7 +8,7 @@
     "h1": "Closing the month takes days of re-keying and chasing, and I still don't trust the total.",
     "answer": "Seshna keeps the ledger, bank, VAT and ageing on one set of records, so closing the month means reviewing differences instead of rebuilding spreadsheets.",
     "blueprint": {
-      "intro": "A finance team's Blueprint puts the books, bank and tax first. Sesh proposes it after the interview, and you change it by chat.",
+      "intro": "A finance team's Blueprint puts the books, bank and tax first. {assistant} proposes it after the interview, and you change it by chat.",
       "modules": [
         {
           "slug": "accounting",
@@ -55,7 +55,7 @@
       },
       {
         "title": "A customer replies about an invoice",
-        "body": "Sesh lists customers overdue and drafts a reminder with a pay link. A customer replies on WhatsApp, and the chat sits beside the invoice in the inbox. The accountant sends the answer."
+        "body": "{assistant} lists customers overdue and drafts a reminder with a pay link. A customer replies on WhatsApp, and the chat sits beside the invoice in the inbox. The accountant sends the answer."
       },
       {
         "title": "VAT figures",
@@ -119,7 +119,7 @@
       },
       {
         "q": "Can the AI post entries?",
-        "a": "No. Posting to the ledger is always done by a person. Sesh can draft, explain a difference or find a missing document, but code computes and a person approves."
+        "a": "No. Posting to the ledger is always done by a person. {assistant} can draft, explain a difference or find a missing document, but code computes and a person approves."
       },
       {
         "q": "How are errors in posted invoices fixed?",
@@ -150,7 +150,7 @@
     "h1": "الإقفال يأكل أياما من إعادة الإدخال والمتابعة، ويبقى الإجمالي موضع شك.",
     "answer": "يضع <bdi>Seshna</bdi> الدفتر والبنك والضريبة وأعمار الذمم على سجلات واحدة، فيصبح الإقفال مراجعة للفروق بدل إعادة بناء الجداول.",
     "blueprint": {
-      "intro": "يبدأ مخطط الفريق المالي بالدفاتر والبنك والضريبة. يقترحه <bdi>Sesh</bdi> بعد المقابلة، وتعدّله أنت بالمحادثة.",
+      "intro": "يبدأ مخطط الفريق المالي بالدفاتر والبنك والضريبة. يقترحه <bdi>{assistant}</bdi> بعد المقابلة، وتعدّله أنت بالمحادثة.",
       "modules": [
         {
           "slug": "accounting",
@@ -197,7 +197,7 @@
       },
       {
         "title": "عميل يرد على فاتورة",
-        "body": "يعرض <bdi>Sesh</bdi> العملاء المتأخرين ويُعدّ تذكيرا برابط دفع. يرد العميل على واتساب، فتظهر المحادثة بجانب الفاتورة في صندوق الوارد، ويرسل المحاسب الجواب."
+        "body": "يعرض <bdi>{assistant}</bdi> العملاء المتأخرين ويُعدّ تذكيرا برابط دفع. يرد العميل على واتساب، فتظهر المحادثة بجانب الفاتورة في صندوق الوارد، ويرسل المحاسب الجواب."
       },
       {
         "title": "أرقام ضريبة القيمة المضافة",
@@ -261,7 +261,7 @@
       },
       {
         "q": "هل يرحّل الذكاء الاصطناعي القيود؟",
-        "a": "لا. الترحيل إلى الدفتر يقوم به شخص دائما. يستطيع <bdi>Sesh</bdi> أن يعدّ مسودة، أو يشرح فرقا، أو يبحث عن مستند ناقص، لكن الكود يحسب وشخص يعتمد."
+        "a": "لا. الترحيل إلى الدفتر يقوم به شخص دائما. يستطيع <bdi>{assistant}</bdi> أن يعدّ مسودة، أو يشرح فرقا، أو يبحث عن مستند ناقص، لكن الكود يحسب وشخص يعتمد."
       },
       {
         "q": "كيف تُصحَّح أخطاء الفواتير المرحّلة؟",

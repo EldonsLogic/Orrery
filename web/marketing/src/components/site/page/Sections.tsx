@@ -13,13 +13,13 @@ import { StatusMark, type MarkState } from './StatusMark';
 export function SectionHead({ id, title, lede }: { id?: string; title: string; lede?: string }) {
   return (
     <div className="s-sec-head">
-      <h2 className="s-h2" id={id}>{title}</h2>
-      {lede && <p className="s-lede">{lede}</p>}
+      <h2 className="s-h2" id={id}><Rich text={title} /></h2>
+      {lede && <p className="s-lede"><Rich text={lede} /></p>}
     </div>
   );
 }
 
-/** Sesh drafts / code computes / a person approves, with the status marks (progression: open, drafted, approved). */
+/** The assistant drafts / code computes / a person approves, with the status marks (progression: open, drafted, approved). */
 export function ThreeColumns({ locale, steps }: { locale: Locale; steps?: ModuleCopy['threeSteps'] }) {
   const kit = getT(locale, 'pageKit');
   const cols: { key: string; mark: MarkState; label: string; body?: string }[] = [

@@ -323,6 +323,72 @@ def _line_allocation_html(allocation: Decimal) -> str:
     )
 
 
+def _names_a_discount(raw: Any) -> bool:
+    """A discount field carries a discount unless blank or an explicit numeric zero."""
+    if raw is None or (isinstance(raw, str) and not raw.strip()):
+        return False
+    try:
+        return _to_dec(raw, "discount") != _ZERO
+    except ValueError:
+        return True  # not a number: still a discount the print must not ignore
+
+
+def _carries_document_discount(invoice_data: Mapping[str, Any]) -> bool:
+    """True when any discount field the branded check knows carries a value (ERP-030)."""
+    from .document_reconciliation import (  # imports this module; read lazily
+        CASH_DISCOUNT_FIELD, DOCUMENT_DISCOUNT_FIELD, LINE_ALLOCATION_FIELD,
+        OTHER_DOCUMENT_DISCOUNT_FIELDS, OTHER_LINE_ALLOCATION_FIELDS, PERCENTAGE_FIELD,
+    )
+
+    if not isinstance(invoice_data, Mapping):
+        return False
+    totals = invoice_data.get("totals")
+    for container in (invoice_data, totals if isinstance(totals, Mapping) else {}):
+        for name in (DOCUMENT_DISCOUNT_FIELD, *OTHER_DOCUMENT_DISCOUNT_FIELDS, PERCENTAGE_FIELD):
+            if _names_a_discount(container.get(name)):
+                return True
+        if container.get(CASH_DISCOUNT_FIELD) not in (None, "", 0, False, "0"):
+            return True
+    lines = invoice_data.get("lines")
+    if lines in (None, ""):
+        return False
+    if not isinstance(lines, (list, tuple)):
+        return True  # cannot be read without consuming it; the check refuses it
+    return any(
+        _names_a_discount(line.get(name))
+        for line in lines if isinstance(line, Mapping)
+        for name in (LINE_ALLOCATION_FIELD, *OTHER_LINE_ALLOCATION_FIELDS)
+    )
+
+
+def _check_document_discount(invoice_data: Mapping[str, Any], mode: str
+                             ) -> tuple[dict[str, Any], Decimal, tuple[tuple[str, str], Decimal] | None]:
+    """Cross-check a discounted invoice exactly as the branded invoice does; refuse on a mismatch.
+
+    ERP-030: ``check_amounts(..., tax_invoice=True)`` (ERP-016) compares every line with quantity
+    x unit price - discount - its share of the document discount, the shares with the document
+    discount and the lines with the totals; nothing is computed for printing here. Returns the
+    snapshot it checked (printed instead of the caller's data, so nothing can change between check
+    and print), the Discount row (the part the lines do not carry) and, in ZATCA mode, the
+    informational row for the part they do (Q-552), as the branded invoice prints them. The
+    snapshot, not the check's own copy, is printed: that copy folds each share into the line's
+    Discount column, which this print shows as a note under it instead.
+    """
+    from .document_labels import label_pair
+    from .document_reconciliation import check_amounts, snapshot_document
+
+    snapshot = snapshot_document(invoice_data)
+    errors: list[str] = []
+    checked = check_amounts(snapshot, errors, tax_invoice=True)
+    if errors or checked is None:
+        raise ValueError("; ".join(errors))
+    included = (
+        (label_pair("invoice_discount_included"), checked.allocated)
+        if mode == "zatca_sa" and checked.allocated > _ZERO else None
+    )
+    return snapshot, checked.discount, included
+
+
 def _fmt_qty(val: Any) -> str:
     dec = _to_dec(val, "quantity")
     normalized = dec.normalize()
@@ -889,7 +955,12 @@ def render_tax_invoice_html(
         raise ValueError(f"Unsupported print format mode '{mode}'; expected 'zatca_sa' or 'neutral'")
 
     resolved_branding = resolve_invoice_branding(branding)
-    view = prepare_tax_invoice_view(invoice_data, mode, locale=locale,
+    discount_row = included_row = None
+    if _carries_document_discount(invoice_data):
+        # Only a discounted invoice is checked; one without a discount prints exactly as before.
+        invoice_data, discount_row, included_row = _check_document_discount(invoice_data, mode)
+    view = prepare_tax_invoice_view(invoice_data, mode, discount_row=discount_row,
+                                    included_discount_row=included_row, locale=locale,
                                     compliance_profile=compliance_profile,
                                     country_default=country_default,
                                     show_line_allocation=True)

@@ -2,6 +2,8 @@
 
 These checks validate records in the trusted pack bundle, not accountant credentials or signatures.
 The pack publication review must verify those; caller-supplied approval records are never accepted.
+Pack files come only from the in-memory `PackBundle` (CMP-041); trusted repo data (the component contract,
+scripts/lanes.json, other components' manifests, the product-choice list) is still read from the repo.
 """
 
 from __future__ import annotations
@@ -12,6 +14,7 @@ import re
 from typing import Any
 import unicodedata
 
+from .bundle import PackBundle, read_bundle
 from .evidence import EVIDENCE_TOP_LEVEL_KEYS, blocker_refusals, locked_fact_refusals
 from .strict_json import loads_strict
 
@@ -62,18 +65,18 @@ def _has_letter_or_digit(value: Any) -> bool:
     return any(c.isalnum() for c in normalized)
 
 
-def _read_record(path: Path, reasons: list[str]) -> dict[str, Any]:
-    """Read a companion JSON object, recording unreadable or malformed documents as refusals."""
+def _read_record(bundle: PackBundle, name: str, reasons: list[str]) -> dict[str, Any]:
+    """Parse a companion JSON object from the bundle, recording absent, unreadable or malformed ones as refusals."""
     try:
-        record = loads_strict(path.read_text(encoding="utf-8"))
+        record = bundle.parse(name)
     except (OSError, UnicodeError):
-        reasons.append(f"{path.name}: missing, unreadable or malformed JSON")
+        reasons.append(f"{name}: missing, unreadable or malformed JSON")
         return {}
     except ValueError as exc:  # malformed, duplicate keys or too-deep nesting (loads_strict)
-        reasons.append(f"{path.name}: malformed JSON ({exc})")
+        reasons.append(f"{name}: malformed JSON ({exc})")
         return {}
     if not isinstance(record, dict):
-        reasons.append(f"{path.name}: must be a JSON object")
+        reasons.append(f"{name}: must be a JSON object")
         return {}
     return record
 
@@ -225,15 +228,22 @@ def _manifest_meaning_refusals(manifest: dict[str, Any], directory: Path) -> lis
 
 
 def certification_refusals(pack: dict[str, Any], directory: Path) -> list[str]:
+    """`bundle_certification_refusals` over a bundle read once from `directory` (kept for direct callers)."""
+    return bundle_certification_refusals(pack, read_bundle(directory))
+
+
+def bundle_certification_refusals(pack: dict[str, Any], bundle: PackBundle) -> list[str]:
     """Return every record refusal for the selected production pack and its exact version.
 
     Reviewer logins use the existing component-manifest grammar (ADR-0034). Accountant sign-off
     and founder approval live in evidence.json, so neither the pack nor component contract changes.
-    Call only after pack schema validation and only for production (ADR-0059).
+    Call only after pack schema validation and only for production (ADR-0059). Pack files are read
+    from `bundle` only, never from disk (CMP-041).
     """
     reasons: list[str] = []
-    manifest = _read_record(directory / "manifest.json", reasons)
-    evidence = _read_record(directory / "evidence.json", reasons)
+    directory = bundle.directory  # names the pack's place among the components; never read through
+    manifest = _read_record(bundle, "manifest.json", reasons)
+    evidence = _read_record(bundle, "evidence.json", reasons)
     try:
         founders: dict[str, str] | None = _founders()
     except ValueError as exc:
@@ -312,4 +322,11 @@ def certification_refusals(pack: dict[str, Any], directory: Path) -> list[str]:
                        "(manifest.json.owner.github maps to a different founder)")
     if pack["evidenceStatus"] == "secondary" and not accountant_valid:
         reasons.append("secondary evidence requires a named accountant sign-off for this market")
+    if bundle.present("strings.json"):  # optional; when present it is parsed strictly too (ADR-0071 1.1)
+        try:
+            bundle.parse("strings.json")
+        except (OSError, UnicodeError):
+            reasons.append("strings.json: unreadable or malformed JSON")
+        except ValueError as exc:
+            reasons.append(f"strings.json: malformed JSON ({exc})")
     return reasons

@@ -6,17 +6,18 @@ Tool and model: claude-code / opus-5.5
 Plan IDs: DSC-026
 
 ## Summary
-First slice of the email sending connector: the send gate (tenant separation, sender domain, consent, suppression, sandbox allowlist, payload hash, confirmation and approval, template pin, fail closed) against an in-memory sandbox provider, synthetic data only; 24 tests pass locally.
+First slice of the email sending connector: the send gate (tenant separation, sender domain, consent, suppression, sandbox allowlist, payload hash, confirmation and approval, template pin, fail closed) against an in-memory sandbox provider, synthetic data only; 29 tests pass locally.
 
 ## Files touched
 - docs/PLAN.md: DSC-026 `blocked` to `doing` (DSC-025 done, capability-matrix cell signed "proof pending", ADR-0076 Accepted, per the coordinator's brief). This slice makes no engine writes, so the M1-exit condition does not apply to it.
 - connectors/email/README.md: scope, what is enforced, what remains.
 - connectors/email/email_connector/gate.py: `execute_send` and the per-recipient checks.
 - connectors/email/email_connector/memory_store.py, sandbox_provider.py: test store with outage switch; fake provider that never opens a socket.
-- connectors/email/tests/test_send_gate.py: 24 tests.
+- connectors/email/tests/test_send_gate.py: 29 tests.
 
 ## Decisions
 - Standard library only (no new dependency). Assumptions stated in code: `recipientSetHash` is sha256 of the JCS of the sorted contactRef list; the address is normalised by trim and lowercase before HMAC. Both are not fixed by the contract and need confirming in a later slice.
+- Suppression lifts are not honoured until lift validation is built (an active entry always suppresses; advisor finding, fail closed).
 - Tracking requests are refused (`EML-010`) until the per-recipient tracking-consent gate exists.
 
 ## Blocker (needs a founder or a follow-up in shared paths)
@@ -27,4 +28,4 @@ First slice of the email sending connector: the send gate (tenant separation, se
 Unknown; one session, no subagents.
 
 ## Next step
-DSC-026 later slices: webhooks (four schemes), dedup, age and stale-revoke, suppression before ack, one-click endpoint, lifts, key rotation, connect staging, rendering with output filter, tracking consent, rate limits and warm-up, real adapters. Different-model security review of this PR (Tier 3).
+DSC-026 later slices: webhooks (four schemes), dedup, age and stale-revoke, suppression before ack, one-click endpoint, lift validation, key rotation, connect staging, rendering with output filter, tracking consent, rate limits and warm-up, real adapters. Different-model security review of this PR (Tier 3).

@@ -28,6 +28,7 @@ def make_store():
         s.domains[(t, "dom_news")] = {"tenantId": t, "domain": "news.example.test", "state": "verified"}
         s.hash_keys[t] = {"key_v1": KEY}
         s.users[(t, "usr_sender")] = {"human": True}
+        s.users[(t, "usr_approver")] = {"human": True}
         s.allowlists[(t, "tal_test")] = {"ct_a", "ct_b", "ct_c"}
         for c in ("ct_a", "ct_b", "ct_c", "ct_x"):
             s.contacts[(t, c)] = {"address": "%s@inbox.example.test" % c}
@@ -160,7 +161,7 @@ def test_consent_of_other_tenant_does_not_count():
     refused("EML-004", s, confirm(s, base()))
 
 
-def test_suppressed_recipient_refused_under_any_held_key_and_lift_honoured():
+def test_suppressed_recipient_refused_under_any_held_key_and_lifts_not_honoured_yet():
     s = make_store()
     s.hash_keys[T] = {"key_v1": KEY, "key_v2": b"synthetic-rotated-key"}
     entry = {"tenantId": T, "suppressionId": "sup_1", "addressHashKeyId": "key_v1", "state": "active",
@@ -171,7 +172,7 @@ def test_suppressed_recipient_refused_under_any_held_key_and_lift_honoured():
     s.suppressions.append(dict(entry, suppressionId="sup_2", state="lifted", supersedes="sup_1"))
     send = base()
     send["idempotencyKey"] = "01JF0000000000000000000001"
-    assert run(s, confirm(s, send))[0]["sent"] == ["ct_a"]
+    refused("EML-005", s, confirm(s, send))  # lift validation is a later slice: fail closed
 
 
 def test_batch_skips_and_counts_refused_recipients():
@@ -223,6 +224,44 @@ def test_approver_must_differ_from_sender_and_pass_step_up():
     send = confirm(s, base())
     s.approvals[(T, "apr_1")]["stepUp"] = False
     refused("permission_denied", s, send)
+
+
+def test_approver_must_be_a_human_of_the_tenant():
+    s = make_store()
+    del s.users[(T, "usr_approver")]
+    refused("permission_denied", s, confirm(s, base()))
+
+
+def test_marketing_never_agent_drafted():
+    s = make_store()
+    send = base()
+    send.update(origin="agent_draft", draftedBy="agt_writer")
+    refused("permission_denied", s, confirm(s, send))
+
+
+def test_agent_draft_needs_agent_drafter_id():
+    s = make_store()
+    send = base("transactional")
+    send.update(origin="agent_draft", draftedBy="usr_sender")
+    refused("permission_denied", s, confirm(s, send))
+    s = make_store()
+    send.update(draftedBy="agt_writer")
+    assert run(s, confirm(s, send))[0]["sent"] == ["ct_a"]
+
+
+def test_duplicate_segment_member_refused():
+    s = make_store()
+    s.segments[(T, "seg_all")] = ["ct_a", "ct_a", "ct_b", "ct_c"]
+    send = base(mode="campaign_batch")
+    send["batch"]["recipientSetHash"] = recipient_set_hash(["ct_a", "ct_a", "ct_b", "ct_c"])
+    refused("invalid_request", s, confirm(s, send))
+
+
+def test_consent_order_uses_parsed_time():
+    s = make_store()
+    s.consents.append({"id": "cr_rev", "tenantId": T, "contactRef": "ct_a", "channel": "email", "country": "SA",
+                       "purpose": "marketing", "status": "revoked", "recordedAt": "2026-12-01T01:00:00+02:00"})
+    assert run(s, confirm(s, base()))[0]["sent"] == ["ct_a"]  # 23:00Z the day before: older than the grant
 
 
 def test_confirmation_must_be_by_sender():

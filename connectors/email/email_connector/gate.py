@@ -11,6 +11,7 @@ import hashlib
 import hmac
 import json
 import secrets
+from datetime import datetime
 
 from .memory_store import StoreUnavailable
 
@@ -73,15 +74,17 @@ def _void(store, table, tenant, ref):
 
 
 def suppressed(store, tenant, address, purpose):
-    """EML-005: an active entry (not lifted) whose scope covers the purpose, under any held key."""
+    """EML-005: an active entry whose scope covers the purpose, under any held key.
+
+    Lifts are not validated in this slice, so none is honoured: an active entry always suppresses.
+    """
     keys = store.get("hash_keys", tenant) or {}
     if not keys:
         raise SendRefused("unavailable", "no address-hash key for tenant")
     hashes = {(key_id, address_hash(key, address)) for key_id, key in keys.items()}
     entries = [e for e in store.rows("suppressions") if e["tenantId"] == tenant]
-    lifted = {e["supersedes"] for e in entries if e["state"] == "lifted"}
     for e in entries:
-        if (e["state"] == "active" and e["suppressionId"] not in lifted
+        if (e["state"] == "active"
                 and (e["addressHashKeyId"], e["addressHash"]) in hashes
                 and (e["scope"] == "all" or e["scope"] == purpose)):
             return True
@@ -92,7 +95,7 @@ def latest_marketing_consent(store, tenant, contact, country):
     rows = [c for c in store.rows("consents")
             if (c["tenantId"], c["contactRef"], c["channel"], c["country"], c["purpose"])
             == (tenant, contact, "email", country, "marketing")]
-    return max(rows, key=lambda c: c["recordedAt"]) if rows else None
+    return max(rows, key=lambda c: datetime.fromisoformat(c["recordedAt"])) if rows else None
 
 
 def execute_send(store, provider, send, bound_tenant, config):
@@ -156,6 +159,9 @@ def _execute(store, provider, send, bound_tenant, config):
             or confirmation["user"] != send["sentBy"] or confirmation["payloadHash"] != send["payloadHash"]):
         raise SendRefused("permission_denied", "confirmation")
 
+    if not send["sentBy"].startswith("usr_") or (send["origin"] == "agent_draft"
+                                                 and not send.get("draftedBy", "").startswith("agt_")):
+        raise SendRefused("permission_denied", "sender or drafter id")
     purpose = send["purpose"]
     template = store.get("templates", (tenant, send["templateId"], send["templateVersion"], send["language"]))
     if template is None or template["hash"] != send["templateHash"]:
@@ -175,8 +181,11 @@ def _execute(store, provider, send, bound_tenant, config):
             raise SendRefused("EML-018", "documentRef")
         recipients = [send["contactRef"]]
     else:
-        approval = store.get("approvals", (tenant, send.get("approvalId")))
-        if (approval is None or approval.get("void") or approval["user"] == send["sentBy"]
+        if send["origin"] != "human" or not send.get("approvalId"):
+            raise SendRefused("permission_denied", "marketing needs a human sender and an approval")
+        approval = store.get("approvals", (tenant, send["approvalId"]))
+        approver = store.get("users", (tenant, approval["user"])) if approval else None
+        if (approval is None or approver is None or not approver.get("human") or approval.get("void") or approval["user"] == send["sentBy"]
                 or not approval.get("stepUp") or approval["payloadHash"] != send["payloadHash"]):
             _void(store, "approvals", tenant, send.get("approvalId"))
             raise SendRefused("permission_denied", "approval")
@@ -187,6 +196,8 @@ def _execute(store, provider, send, bound_tenant, config):
             recipients = store.get("segments", (tenant, batch["segmentRef"]))
             if recipients is None:
                 raise SendRefused("EML-014", "segment")
+            if len(set(recipients)) != len(recipients):
+                raise SendRefused("invalid_request", "duplicate recipient in segment")
             if (len(recipients) != batch["recipientCount"] or len(recipients) != approval["recipientCount"]
                     or recipient_set_hash(recipients) != batch["recipientSetHash"]
                     or batch["recipientSetHash"] != approval["recipientSetHash"]):

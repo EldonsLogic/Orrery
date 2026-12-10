@@ -58,3 +58,20 @@ Unknown.
 
 ## Next step
 Coordinator: add the five section 11 item 8 questions to docs/open-questions.md and put them to the founders; RULES 42 security review by a different model, then both founders line by line (Tier 3). Then PLT-043 (gateway `redact` check) and a consent-check build row once the founders answer item 8c.
+
+## Fix round 1 (RULES 42 security review round 1, Claude Fable 5.2, head 31135a6a)
+Builder: Claude Opus 5.5, sub-agent of the partner's coordinator. The review found no Blocker or High; six Medium and five Low, all addressed in this round. Line numbers in "Files touched" above and the statements at the old "Decisions" and "Next step" sections that the questions are "not yet in docs/open-questions.md" are now stale; this section supersedes them (the log is append-only).
+- M1: "durable" now means committed to the local spool file (TX12) before the refusal returns, then forwarded by PLT-032; the spool's limits are carried over (over a limit the refusal is still sent, counted and paged); the shared-reserve crowding by routine region refusals is named as a known limit and put to Q-861. No refusal moved from durable to buffered. docs/architecture/model-gateway.md:43, :138, :139, MG-023 (:225); ADR-0053 Decision 10 (:44).
+- M2: the body `correlation_id` stays the one audit id but is pattern-checked and never the only key of a stored row; a gateway-minted spool row key and a source key for non-human actors are spool-shape changes, put to Q-861. model-gateway.md:130, :140.
+- M3: a missing or out-of-scope consent selects the "outside a consented pilot" column, so it refuses with the existing `region_policy_refused` (`data_class_not_allowed`), and an unreadable record with `policy_missing`, until a dedicated reason ships (section 9.2 item 11); the no-principal case is excepted at :43. model-gateway.md:43, :124, :197, MG-022 (:224); ADR-0053 :37.
+- M4: consent read on every call, uncached (a later cache needs a stated maximum age, older treated as absent), never from token claims; withdrawal, in-flight calls and replays stated; a replay consent re-check is a contract question for Eldon. model-gateway.md:118, :119, :122, :197, MG-022.
+- M5: pilot consent is not the data-classification D-2 opt-in; C3 follows D-2 in every market. model-gateway.md:105, :108, :123; ADR-0053 :37.
+- M6: section 11 item 8 questions recorded as Q-855 to Q-859 (8a to 8e) in docs/open-questions.md, owner partner, 8a and 8b marked as needing both founders; cited in the design (:235) and ADR-0053 (:24, :38, :61).
+- L1: new question Q-860 (8f): consent only for calls leaving the country, or every call; the region policy table decides what is in-country; a tenant without consent falls back only to in-country entries. model-gateway.md:120, :241.
+- L2: a gateway built before PLT-043 counts every `redact` item as PD. model-gateway.md:103.
+- L3: interims stated: the no-principal event buffered (spool 4.6); a filter hit on another tenant's id durable in the request (spool cross-tenant definition), buffered in the output; 8e widened to both sides. model-gateway.md:142, :143, :239, :240; Q-858, Q-859.
+- L4: the meter bullet adds the cache-hit and late-reply events. model-gateway.md:129.
+- L5: no plan row added. Recording the Q-673(c) events is a spool-spec change under PLT-028, routed by PLT-032; the consent check and the control-plane consent field have no row, put to the lane founders as Q-862 (8h); MG-023's provider-key and overrun part is marked pending. model-gateway.md:141, :233, :243, MG-023; ADR-0053 :61, :65.
+- Q numbers: Q-855 to Q-862 checked unused on origin/main, every remote branch and the diffs of the 16 open PRs.
+- Checks after the fixes: `python3 scripts/check_docs.py` 0 errors, 1 warning (the same older log); `python3 scripts/check_repo_hygiene.py` OK; `python3 scripts/check_lanes.py --base 426ef437` OK (it checks committed changes, so the uncommitted fixes are not yet covered by it).
+- Advisor: 1 call in this round, before the first edit. The second call, before finishing, was refused as rate-limited, so the finished work had no advisor read; the builder re-checked it against the review instead.

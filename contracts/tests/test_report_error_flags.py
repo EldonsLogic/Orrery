@@ -1,0 +1,44 @@
+"""OPR-008 (ADR-0112): class, `retryable`, owner action and text of the two report errors settled.
+
+Error catalog 0.4.1. `retryable` is read only by the agent model ("re-call in this run"); text and `owner_action`
+address the person. Run: python3 -m pytest contracts/tests -q
+"""
+import json
+import re
+from pathlib import Path
+
+C = Path(__file__).resolve().parent.parent
+CAT = json.loads((C / "tool-api-error-catalog.json").read_text(encoding="utf-8"))
+README = (C / "README.md").read_text(encoding="utf-8")
+E = {e["id"]: e for e in CAT["entries"]}
+# a promise of an immediate retry, which only a retryable entry may make
+TRY_AGAIN = re.compile(r"try again|retry", re.I)
+TRY_AGAIN_AR = "المحاولة مرة أخرى"
+
+
+def test_version_is_a_patch_bump_and_listed():
+    assert CAT["version"] == "0.4.1"
+    assert "| - | Tool API domain error catalog | [tool-api-error-catalog.json](tool-api-error-catalog.json), " \
+           "[schema](tool-api-error-catalog.schema.json) | 0.4.1 |" in README
+
+
+def test_draft_failed_is_a_hidden_cause_fault_not_retried_in_the_run():
+    e = E["report_draft_failed"]
+    assert (e["class"], e["retryable"], e["owner_action"]) == ("engine_error", False, "contact_support")
+    # the text no longer says "try again" next to retryable false; it gives the person a next step instead
+    assert not TRY_AGAIN.search(e["messages"]["en"]) and TRY_AGAIN_AR not in e["messages"]["ar"]
+    assert "different words" in e["messages"]["en"] and "contact support" in e["messages"]["en"]
+
+
+def test_unverified_figure_is_not_the_owners_input_to_fix():
+    e = E["report_unverified_figure"]
+    # the figure came from model-written text: the owner has nothing to fix, and the model gets no re-call
+    assert (e["class"], e["retryable"], e["owner_action"]) == ("invalid_arguments", False, "contact_support")
+    assert not TRY_AGAIN.search(e["messages"]["en"]) and TRY_AGAIN_AR not in e["messages"]["ar"]
+
+
+def test_text_and_flags_agree_for_both():
+    for cid in ("report_draft_failed", "report_unverified_figure"):
+        e = E[cid]
+        assert e["retryable"] == (e["owner_action"] in ("retry_later", "retry_after_refresh")), cid
+        assert e["params"] == {} and e["review"] == "unreviewed", cid  # Arabic text changed: stays unreviewed

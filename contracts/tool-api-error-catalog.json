@@ -1,5 +1,5 @@
 {
-  "version": "0.4.0",
+  "version": "0.4.1",
   "entries": [
     {
       "id": "insufficient_stock",
@@ -400,8 +400,8 @@
       "params": {},
       "message_key": "errors.domain.report_draft_failed",
       "messages": {
-        "en": "The report could not be drafted. Please try again.",
-        "ar": "تعذر إعداد مسودة التقرير. يرجى المحاولة مرة أخرى."
+        "en": "The report could not be drafted. Ask for it in different words, or contact support if this keeps happening.",
+        "ar": "تعذر إعداد مسودة التقرير. اطلبه بصياغة مختلفة، أو تواصل مع الدعم إذا تكرر ذلك."
       },
       "review": "unreviewed",
       "owner_action": "contact_support"
@@ -430,7 +430,7 @@
         "ar": "يحتوي نص التقرير على رقم أو تاريخ لا يطابق الأرقام المحسوبة، لذلك تم رفضه."
       },
       "review": "unreviewed",
-      "owner_action": "fix_input"
+      "owner_action": "contact_support"
     },
     {
       "id": "chat_session_not_found",

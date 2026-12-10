@@ -2,6 +2,7 @@
 // Routes: /pay/:token, /unsubscribe/:token, /accept/:token (GET shows a confirm page, POST acts), /store/:slug.
 // Everything that touches tenant data goes through `port`; without a port every route fails closed (503).
 import { Buffer } from 'node:buffer';
+import { clearTimeout, setTimeout } from 'node:timers';
 import { check, clientId, isFull, memoryStore } from './ratelimit.mjs';
 import { pickLocale } from './i18n.mjs';
 import { confirmPage, donePage, errorPage, storePage } from './render.mjs';
@@ -56,7 +57,11 @@ function payRedirectTarget(u, hosts = []) {
 const html = (status, body, extra = {}) => new Response(body, { status, headers: { ...SECURITY, ...extra } });
 
 /**
- * deps: { keys, port, payHosts: string[], store?, now?, logger?, production? }
+ * deps: { keys, port, payHosts: string[], store?, storeTimeoutMs?, now?, logger?, production? }
+ * store: { hit(key, windowId, windowSeconds), get(key, windowId) }, sync or async (memory default; sharedstore.mjs for a shared one).
+ *   A store error, a bad count or no answer within storeTimeoutMs (default 300) fails closed (503) except for unsubscribe.
+ * logger.error receives stable event names only (alarm on them on the host): public_pages_client_address_missing,
+ *   public_pages_rate_limit_store_error. Each is logged at most once a minute per instance, never with the raw error.
  * port (supplied by the gateway adapter, never by this package):
  *   payStart(ref, nonce)    -> { status: 'ok', redirectUrl } | { status: 'used' | 'pending' | 'unknown' }
  *       Must be idempotent until the invoice is paid (same or a fresh provider session for a repeat call, so Back or a double
@@ -75,9 +80,21 @@ export function createHandler(rawDeps) {
   // One validated list for both the CSP form-action and the redirect check, so they cannot disagree.
   const deps = { ...rawDeps, payHosts: (rawDeps.payHosts ?? []).map((h) => String(h).trim().toLowerCase()).filter((h) => HOSTNAME.test(h)) };
   const logger = deps.logger ?? console;
-  let warnedUnknown = false;
   const store = deps.store ?? memoryStore();
   const now = deps.now ?? (() => Date.now());
+  const timeoutMs = deps.storeTimeoutMs ?? 300;
+  const lastAlarm = new Map();
+  const alarm = (event) => { // throttled so a flood cannot flood the logs; the host alert rule fires on a single event
+    const t = now();
+    if (t - (lastAlarm.get(event) ?? -Infinity) < 60_000) return;
+    lastAlarm.set(event, t);
+    try { logger.error(event); } catch { /* logging never changes a response */ }
+  };
+  const bounded = (fn) => {
+    let timer;
+    const timeout = new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('rate-limit store timeout')), timeoutMs); });
+    return Promise.race([Promise.resolve().then(fn), timeout]).finally(() => clearTimeout(timer));
+  };
 
   return async function handle(request) {
     const url = new URL(request.url);
@@ -89,12 +106,13 @@ export function createHandler(rawDeps) {
     const method = request.method;
     if (method !== 'GET' && method !== 'HEAD' && method !== 'POST') return err(405, 'badRequest', { allow: 'GET, HEAD, POST' });
     const cid = clientId(request);
-    if (cid === 'unknown' && deps.production && !warnedUnknown) {
-      warnedUnknown = true; // once per instance; a missing platform header on the real host is a misdeployment (for example a proxy in front)
-      logger.warn('public pages: client address header missing; all such requests share one strict rate-limit bucket');
-    }
-    // A rate-limit store error fails closed (503), except where `failOpen` is set: a legal opt-out is never blocked by our own limiter.
-    const rl = async (failOpen, fn) => { try { return await fn(); } catch { return failOpen ? { allowed: true } : { error: true }; } };
+    // A missing platform header on the real host is a misdeployment (for example a proxy in front); such requests share one strict bucket.
+    if (cid === 'unknown' && deps.production) alarm('public_pages_client_address_missing');
+    // A rate-limit store error, bad count or timeout fails closed (503), except where `failOpen` is set: a legal opt-out is never
+    // blocked by our own limiter.
+    const rl = async (failOpen, fn) => {
+      try { return await bounded(fn); } catch { alarm('public_pages_rate_limit_store_error'); return failOpen ? { allowed: true, full: false } : { error: true }; }
+    };
 
     const storeMatch = STORE_ROUTE.exec(path);
     if (storeMatch) {

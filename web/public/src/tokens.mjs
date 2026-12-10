@@ -2,6 +2,7 @@
 // Format: v1.<kid>.<purpose>.<payload b64url>.<hmac b64url>. The payload holds only an opaque ref and times.
 // The token proves "we issued this link"; it carries no tenant data and grants nothing by itself.
 // Single use and the tenant lookup belong to the backend port (see handler.mjs); this module fails closed.
+// Keys are per purpose (WEB-056); rotation and leak steps are in docs/runbooks/public-link-keys.md.
 import { Buffer } from 'node:buffer';
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 
@@ -15,14 +16,40 @@ export const PURPOSES = Object.freeze({
 const CLOCK_SKEW = 60;
 const REF = /^[A-Za-z0-9_-]{8,64}$/;
 const KID = /^[A-Za-z0-9_-]{1,16}$/;
+const MIN_SECRET = 43; // 32 random bytes as base64url, the value the key runbook generates
+const SECRET = /^[A-Za-z0-9_-]+$/;
 const b64 = (buf) => Buffer.from(buf).toString('base64url');
 
-/** keys: { active: kid, secrets: { kid: secretString } }; old kids stay verifiable during rotation. */
+/**
+ * keys (WEB-056): one key set per purpose, { pay: set, accept: set, unsubscribe: set }, each set { active: kid, secrets: { kid: secretString } }.
+ * Old kids stay verifiable during rotation. Pay and accept rotate with a 14-day overlap (their longest link life); the
+ * unsubscribe set keeps every key that signed a live link (ten years). A key verifies only its own purpose, so a leaked pay key
+ * cannot sign an unsubscribe or accept link. The accept set also makes the accept confirmation proofs.
+ * A missing set, an array where an object belongs, a bad kid, a secret under MIN_SECRET characters or not base64url, or one secret
+ * under two kids (same purpose or not) is a deployment
+ * error (throws; the handler answers 503). Error texts name the purpose only, never a secret.
+ */
+const isMap = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 function assertKeys(keys) {
-  if (!keys || !keys.secrets || !KID.test(keys.active ?? '')) throw new Error('token keys not configured');
-  const s = keys.secrets[keys.active];
-  if (typeof s !== 'string' || s.length < 32) throw new Error('token secret too short (min 32 chars)');
+  if (!isMap(keys)) throw new Error('token keys not configured');
+  const owner = new Map();
+  for (const purpose of Object.keys(PURPOSES)) {
+    const set = Object.hasOwn(keys, purpose) ? keys[purpose] : undefined;
+    if (!isMap(set) || !isMap(set.secrets) || typeof set.active !== 'string' || !KID.test(set.active)) throw new Error(`token keys not configured for ${purpose}`);
+    if (!Object.hasOwn(set.secrets, set.active)) throw new Error(`active key missing for ${purpose}`);
+    for (const kid of Object.keys(set.secrets)) {
+      const s = set.secrets[kid];
+      if (!KID.test(kid)) throw new Error(`bad key id in ${purpose} (1 to 16 characters A-Z a-z 0-9 _ -)`);
+      if (typeof s !== 'string' || s.length < MIN_SECRET) throw new Error(`token secret too short in ${purpose} (min ${MIN_SECRET} chars)`);
+      // base64url only (the runbook's output): HMAC pads a short key with zero bytes, so a secret plus a trailing NUL would be
+      // the same key under a different string and slip past the duplicate check below.
+      if (!SECRET.test(s)) throw new Error(`token secret not base64url in ${purpose} (A-Z a-z 0-9 _ -)`);
+      if (owner.has(s)) throw new Error(owner.get(s) === purpose ? `the same token secret under two key ids in ${purpose}` : 'a token secret is used for more than one purpose');
+      owner.set(s, purpose);
+    }
+  }
 }
+const setFor = (keys, purpose) => keys[purpose];
 
 const mac = (secret, signed) => createHmac('sha256', secret).update(signed).digest();
 
@@ -34,8 +61,9 @@ export function signToken(keys, { purpose, ref, ttlSeconds, now = () => Date.now
   if (!Number.isInteger(ttlSeconds) || ttlSeconds <= 0 || ttlSeconds > rule.maxTtlSeconds) throw new Error('bad ttl');
   const iat = Math.floor(now() / 1000);
   const payload = b64(JSON.stringify({ r: ref, i: iat, e: iat + ttlSeconds, n: b64(randomBytes(9)) }));
-  const signed = `v1.${keys.active}.${purpose}.${payload}`;
-  return `${signed}.${b64(mac(keys.secrets[keys.active], signed))}`;
+  const set = setFor(keys, purpose);
+  const signed = `v1.${set.active}.${purpose}.${payload}`;
+  return `${signed}.${b64(mac(set.secrets[set.active], signed))}`;
 }
 
 /** Returns { ok: true, ref, nonce, expiresAt } or { ok: false, reason: 'invalid' | 'expired' }. Never throws on bad input. */
@@ -47,8 +75,9 @@ export function verifyToken(keys, token, expectedPurpose, now = () => Date.now()
     const parts = token.split('.');
     if (parts.length !== 5 || parts[0] !== 'v1') return bad;
     const [, kid, purpose, payload, sig] = parts;
-    const secret = Object.hasOwn(keys.secrets, kid) ? keys.secrets[kid] : undefined;
-    if (typeof secret !== 'string' || secret.length < 32) return bad;
+    const set = setFor(keys, expectedPurpose); // only the expected purpose's keys are tried: a pay key never verifies an unsubscribe link
+    const secret = Object.hasOwn(set.secrets, kid) ? set.secrets[kid] : undefined;
+    if (typeof secret !== 'string' || secret.length < MIN_SECRET) return bad;
     const want = mac(secret, `v1.${kid}.${purpose}.${payload}`);
     // Compare the text form: base64url decoding is lenient (spare final bits), so comparing decoded bytes would let
     // several different strings verify for one token. One token, one string (never key anything on it anyway, see README).
@@ -100,7 +129,8 @@ export function signConfirmation(keys, fields) {
   assertKeys(keys);
   const input = confirmationInput(fields);
   if (input === null) throw new Error('bad confirmation fields');
-  return `${keys.active}.${b64(mac(keys.secrets[keys.active], input))}`;
+  const set = setFor(keys, 'accept');
+  return `${set.active}.${b64(mac(set.secrets[set.active], input))}`;
 }
 
 /** true only for a proof made by a loaded key for exactly these fields. Never throws on bad input (a misconfigured key set throws, as verifyToken does). */
@@ -112,8 +142,9 @@ export function verifyConfirmation(keys, proof, fields) {
     const dot = proof.indexOf('.');
     const kid = proof.slice(0, dot);
     const sig = proof.slice(dot + 1);
-    const secret = dot > 0 && KID.test(kid) && Object.hasOwn(keys.secrets, kid) ? keys.secrets[kid] : undefined;
-    if (typeof secret !== 'string' || secret.length < 32) return false;
+    const set = setFor(keys, 'accept');
+    const secret = dot > 0 && KID.test(kid) && Object.hasOwn(set.secrets, kid) ? set.secrets[kid] : undefined;
+    if (typeof secret !== 'string' || secret.length < MIN_SECRET) return false;
     const got = Buffer.from(sig, 'utf8');
     const want = Buffer.from(b64(mac(secret, input)), 'utf8');
     return got.length === want.length && timingSafeEqual(got, want);

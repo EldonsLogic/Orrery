@@ -272,7 +272,7 @@ def test_adp_c_075_pre_binding_artifact_on_production(h, op):
             for event in prod.events():
                 assert not leaks(event), event
         finally:
-            prod.reset()
+            h.reset()  # not prod.reset(): a no-hooks instance may refuse it; the test build clears the store it may share
         return
     t.site_at_rev1(h, site_class="production")
     assert t.code_of(t.plan(h, t.sample("add-field"), op="preview" if op == "preview" else "plan")) is None

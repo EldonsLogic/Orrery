@@ -34,3 +34,4 @@ Tier 3: different-model review and Eldon line-by-line on this PR. ERP-046 (partn
 - F4 and partner Low 4: fixed. Both 15.1 rows (`without_test_hooks()`, `requires_binding()`) name the run (2) duty.
 - F6 (note): carried to ERP-046. In its exit evidence, name the 4 shared ADP-C-075 cases, not the 21 selected.
 - Mutations: dropping the 0.2.0 leg fails 4 tests, and dropping the wrapper fails 4. Adapter suite: 383 passed. contracts/tests: 1298 passed. check_contracts: OK.
+- Last Low (coordinator): the shared case now resets through the test build (`h.reset()`), not `prod.reset()`. The engine's no-hooks instance refuses reset, so the real-engine run would have errored there. Carried to ERP-046: the 0.2.0 leg trusts the instance's own `capabilities` to decide whether 0.2.0 is listed.

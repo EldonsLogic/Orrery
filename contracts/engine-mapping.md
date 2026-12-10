@@ -21,7 +21,7 @@ The contract that says how a Blueprint becomes documents, fields, roles and acti
 6. Completeness: every Blueprint field of a mapped entity is either mapped or listed under `unmapped` with a non-empty reason, never both.
 7. Computed authority: a field the Blueprint marks as computed is never mapped as a plain field; it carries `computed.authority: "engine"`, so the engine stays the authority for the value (for example the sales invoice outstanding amount).
 Rules 6 and 7 apply to every mapping example and `services/blueprint/tests/test_engine_mapping.py` checks both over every `contracts/examples/engine-mapping-*.json` in CI.
-8. Rigid fields (0.3.0): on a module entry (one with `concepts`, and its child entries) no Blueprint field maps onto a rigid engine field of that record or its rows ([engine-rigid-fields.json](engine-rigid-fields.json)), whether through `engineField`, `via`, `fieldTargets` or `fixedValues`. A rigid field is reached only through a module setting written by the certified component. `services/blueprint/tests/test_engine_mapping_modules.py` checks the examples; the compiler does not check a tenant's mapping yet (`compiler/mapping.py`, BPL-062, not built).
+8. Rigid fields (0.3.0): on a module entry (one with `concepts`, and its child entries) no Blueprint field maps onto a rigid engine field of that record or its rows ([engine-rigid-fields.json](engine-rigid-fields.json)), whether through `engineField`, `via`, `fieldTargets` or `fixedValues`. A rigid field is reached only through a module setting written by the certified component. `services/blueprint/tests/test_engine_mapping_modules.py` checks the examples; the compiler does not check a tenant's mapping yet (`compiler/mapping.py`, BPL-062, not built). Known conflict: the golden-path sale mapping puts the item's `cost_price` on Item `valuation_rate`, which is rigid. It has no `concepts`, so the rule does not reach it today; it must be resolved before that item entity is bound to `manufacturing.item`.
 
 ## Purchasing and price lists (0.2.0, draft)
 - Supplier, price list and purchase order post nothing. The purchase receipt posts stock and, under the perpetual inventory the golden path sets, the received-not-billed ledger entry (`stock_and_gl`); the supplier invoice posts to the ledger only (`gl`), made from the receipt with stock update off. Both submits carry `humanFloor: true`.
@@ -38,7 +38,7 @@ Module vocabulary: [blueprint-modules.md](blueprint-modules.md) (ADR-0079). Ever
 ### How a concept reaches the adapter
 1. A Blueprint binds a concept to an entity (`modules.<module>.entities.<concept>`). The mapping entry for that entity lists those concepts in `concepts` (`crm.opportunity`; a shared entity lists several, such as `crm.campaign` and `marketing.campaign`).
 2. The compiled artifact carries the same concept ids with the entity. They are platform words, never engine names. The artifact property is not in [compiled-artifact.schema.json](compiled-artifact.schema.json) yet: the compiler work (BPL-061) adds it.
-3. The adapter picks the engine record from the mapping entry for the concept, never from the entity id or a label. A concept with no entry, or an entry whose concepts differ from the Blueprint's binding, is refused. It never falls back to creating a custom record.
+3. The adapter picks the engine record from the mapping entry for the concept, never from the entity id or a label. A concept with no entry, or an entry whose concepts differ from the Blueprint's binding, must be refused, with no fallback to a custom record. Neither the compiler nor the adapter checks this yet (BPL-062, BPL-061).
 
 ### Concept to engine record
 An entry takes exactly one of three forms: `engineDocType` (one record), `engineRecords` (several) or `platformRecord: true` (none).
@@ -70,7 +70,7 @@ A module setting is not a Blueprint field. Each row names the engine fields it r
 | `manufacturing.warehouses.workInProgress`, `.finishedGoods`, `.scrap` | Manufacturing Settings `default_wip_warehouse`, `default_fg_warehouse`, `default_scrap_warehouse` | certified component |
 | `manufacturing.subcontracting.enabled` | Item `is_sub_contracted_item`, Purchase Order `is_subcontracted`, per record | certified component |
 
-Every `manufacturing.*` setting is written by the certified component (BPL-058, Tier 3), never by the compiler or a generic adapter write; the schema enforces it.
+Every `manufacturing.*` setting is written by the certified component (BPL-058, Tier 3), never by the compiler or a generic adapter write; the schema refuses a mapping that names another writer.
 
 ### Marketing audience and consent (`marketingAudience`)
 - A segment never reaches the engine as an audience: the marketing component computes the members in code, and the frozen list bound to the R3 approval goes to the messaging or email connector. No segment, recipient list or engine email campaign is written, and the engine scheduler never sends.

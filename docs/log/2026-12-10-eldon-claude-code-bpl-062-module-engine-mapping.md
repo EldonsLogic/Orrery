@@ -20,6 +20,9 @@ Engine-mapping contract 0.3.0 adds module concepts (ADR-0121, Proposed). The row
 ## Delegated tasks
 - None.
 
+## Found
+- engine-mapping-golden-path.json (and the evals interview-template mapping) map item `cost_price` onto the rigid Item `valuation_rate`; not changed here, must change before item is bound to `manufacturing.item`.
+
 ## Decisions
 - [ADR-0121](../decisions/ADR-0121-engine-mapping-for-module-concepts.md), Proposed.
 - Unblocked on: both founders' signatures in docs/product/capability-matrix.md section 9 (2026-12-09); CRM, projects and manufacturing cells commit, marketing proof pending. Contract only, no engine write, so M1's exit is not needed.

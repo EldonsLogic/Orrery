@@ -10,7 +10,7 @@ ADR-0079 lets a Blueprint switch on engine-core modules and bind entities to con
 ## Decision
 Engine-mapping contract 0.3.0, additive: every 0.2.0 mapping stays valid. Detail in [engine-mapping.md](../../contracts/engine-mapping.md), "Module concepts".
 
-1. A mapping entry lists the `concepts` its entity is bound to. The compiled artifact will carry the same ids and the adapter picks the engine record from them, never from the entity id or a label. Unknown or mismatched concept: refused.
+1. A mapping entry lists the `concepts` its entity is bound to. The compiled artifact will carry the same ids and the adapter picks the engine record from them, never from the entity id or a label. An unknown or mismatched concept must be refused (not checked in code yet).
 2. An entry has one engine record, several chosen by activity type (`engineRecords`), or none (`platformRecord`, the messaging and email campaigns). Rows of a record are named with `engineRows`.
 3. Module switches are mapped apart from fields (`moduleSettings`). The company task status is kept in an adapter-owned field. Every manufacturing setting is written by the certified component.
 4. No Blueprint field of a module entry maps onto a rigid engine field; rigid fields are reached only through a setting the certified component writes.
@@ -25,6 +25,7 @@ Engine-mapping contract 0.3.0, additive: every 0.2.0 mapping stays valid. Detail
 ## Consequences
 - BPL-061 adds the concept property to the compiled artifact and compiles `modules` blocks.
 - Still owed under BPL-062: `services/blueprint/compiler/mapping.py` must refuse rigid targets (rule 8) and unmatched concepts; today only tests over the examples check them.
+- The golden-path mapping puts the item cost price on the rigid Item `valuation_rate`. It binds no module today; it must change before that entity is bound to `manufacturing.item`.
 - BPL-056 to BPL-059 verify the engine names on a bench and fill in the native-field rows this mapping leaves unmapped.
 
 ## Supersedes

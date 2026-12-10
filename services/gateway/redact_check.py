@@ -9,10 +9,16 @@ contract defines it, verifies a `redact` item with the reviewed rules of the det
   not match its schema pattern or enum, `flags` or `parents` not a list of strings, an unknown transform, a schema-level break of the PD and redact
   rules (redact under 0.3.0, redact without parents or `pd_none`, redact with `pd`, `parents` plus `pd_none` without
   redact), or any input the check cannot read. This is a subset of the schema, not the full schema;
-- `region_policy_refused` / `policy_missing`: no region policy, or one whose `pd_may_leave` is not exactly a bool or
-  cannot be read;
+- `region_policy_refused` / `policy_missing`: no region policy, or one whose `pd_may_leave` is not exactly a bool, or
+  whose `market` is not exactly one of KNOWN_MARKETS (missing, not a plain str, unknown, other case or padded), or
+  either cannot be read. This holds under every policy, `pd_may_leave=True` included;
 - `region_policy_refused` / `pd_not_allowed`: the policy says PD may not leave and a block counts as PD.
 A `redact` item that fails verification is not a refusal of its own: per the contract it counts as PD.
+
+Market: the host fills `RegionPolicy.market` from the verified tenant through the tenant registry (PLT-010), never from
+the request; this check reads no country from the request (`locale`, `metadata`, `caller` or any other field). When
+the market is Egypt, a caller-asserted `pd_none` does not clear PD: a conversation item is not PD only when it is a
+verified `redact` item (ADR-0053 Decision 7, Q-881; a fixed rule, not a policy setting).
 
 Profiles: `verify_redacted` is loaded by file path from services/operate/runtime/redact.py (one Tier 3 reviewed source;
 importing the `operate.runtime` package would pull in the whole agent runtime). If it cannot be loaded or raises, the
@@ -50,6 +56,10 @@ TRANSFORMS = frozenset({"ocr", "parse", "normalise", "summarise", "translate", "
 DERIVED_TRANSFORMS = frozenset({"summarise", "translate", "model_output", "memory_read"})
 _ID = re.compile(r"[A-Za-z0-9_.:-]{1,128}")  # used with fullmatch: no trailing newline
 _HASH = re.compile(r"sha256:[0-9a-f]{64}")
+# The four ADR-0024 phase-1 markets, spelled as Operate's market resolver spells them
+# (services/operate/privacy/policy.py:80). Exact match only: no case-folding, no stripping.
+KNOWN_MARKETS = frozenset({"EG", "QA", "SA", "AE"})
+EGYPT = "EG"
 REF_DATA_CLASSES = {"platform": frozenset({"C0", "C1"}), "tenant_config": frozenset({"C0", "C1", "C2", "C3"})}
 REDACT_STEP_PATH = Path(__file__).resolve().parents[1] / "operate" / "runtime" / "redact.py"
 
@@ -62,9 +72,12 @@ class SecurityLog(Protocol):
 
 
 class RegionPolicy(Protocol):
-    """The tenant's market policy for this call (PLT-010). Only `pd_may_leave is True` lets PD through this check."""
+    """The tenant's market policy for this call (PLT-010), built by the host. Only `pd_may_leave is True` lets PD
+    through this check. `market` is one of KNOWN_MARKETS, filled from the verified tenant through the tenant
+    registry, never from the request; a missing or unknown market refuses under every policy."""
 
     pd_may_leave: bool
+    market: str
 
 
 class RedactCheckRefused(Exception):
@@ -160,9 +173,10 @@ def _check_schema(request: dict, version: str) -> None:
             raise ValueError
 
 
-def is_pd(block: dict) -> bool:
+def is_pd(block: dict, market: str) -> bool:
     """PD status of one block (contract section 3, mirroring the fake port): unreadable or unverifiable counts as PD.
-    A platform block is not PD only because _check_schema has refused any key outside its by-reference shape."""
+    A platform block is not PD only because _check_schema has refused any key outside its by-reference shape.
+    `market` is the value _check read once from the policy; in Egypt only a verified redact item clears PD (Q-881)."""
     if block["trust"] == "platform":
         return False
     if block["trust"] == "tenant_config":
@@ -172,6 +186,8 @@ def is_pd(block: dict) -> bool:
         return True
     if block.get("transform") == "redact":
         return not _verified(block)
+    if market == EGYPT:  # ADR-0053 Decision 7, Q-881: a caller-asserted pd_none does not clear PD in Egypt
+        return True
     return bool(block.get("parents")) or block.get("transform") in DERIVED_TRANSFORMS
 
 
@@ -187,13 +203,15 @@ def _check(request: Any, region_policy: RegionPolicy | None) -> None:
         raise RedactCheckRefused(call_id, "invalid_request", "missing_trust_label") from None
     except Exception:  # noqa: BLE001 - anything unreadable is a schema refusal, never a pass
         raise RedactCheckRefused(call_id, "invalid_request", "schema") from None
-    try:
+    try:  # each attribute is read once; the market is never taken from the request
         pd_may_leave = getattr(region_policy, "pd_may_leave", None) if region_policy is not None else None
+        market = getattr(region_policy, "market", None) if region_policy is not None else None
     except Exception:  # noqa: BLE001 - a policy that cannot be read is no policy
-        pd_may_leave = None
-    if not isinstance(pd_may_leave, bool):
+        pd_may_leave = market = None
+    # type() is str, not isinstance: a str subclass could compare equal to a known code and still not be one.
+    if not isinstance(pd_may_leave, bool) or type(market) is not str or market not in KNOWN_MARKETS:
         raise RedactCheckRefused(call_id, "region_policy_refused", "policy_missing")
-    if pd_may_leave is not True and any(is_pd(b) for b in request["blocks"]):
+    if pd_may_leave is not True and any(is_pd(b, market) for b in request["blocks"]):
         raise RedactCheckRefused(call_id, "region_policy_refused", "pd_not_allowed")
 
 

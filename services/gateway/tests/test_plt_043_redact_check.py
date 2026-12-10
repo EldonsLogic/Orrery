@@ -21,7 +21,9 @@ from gateway import ProviderResponse  # noqa: E402
 step = rc._load_step()  # the module's own loader: one dynamic-load site, in the marked file
 
 SENTINEL = "Fatima Al-Sayegh fatima@example.com"
-FORBID, ALLOW = SimpleNamespace(pd_may_leave=False), SimpleNamespace(pd_may_leave=True)
+FORBID = SimpleNamespace(pd_may_leave=False, market="SA")  # a known non-Egypt market (the host fills it)
+ALLOW = SimpleNamespace(pd_may_leave=True, market="SA")
+EG_FORBID = SimpleNamespace(pd_may_leave=False, market="EG")
 
 
 class Log:
@@ -228,12 +230,14 @@ class RedactCheckTest(unittest.TestCase):
 
     def test_missing_policy_refused(self):
         class Unreadable:
+            market = "SA"  # a valid market, so only the unreadable pd_may_leave is under test
+
             @property
             def pd_may_leave(self):
                 raise RuntimeError("store down")
 
-        for policy in (None, object(), SimpleNamespace(pd_may_leave="yes"), SimpleNamespace(pd_may_leave=1),
-                       Unreadable()):
+        for policy in (None, object(), SimpleNamespace(market="SA"), SimpleNamespace(pd_may_leave="yes", market="SA"),
+                       SimpleNamespace(pd_may_leave=1, market="SA"), Unreadable()):
             with self.subTest(policy=policy):
                 self.refused(request(), "region_policy_refused", "policy_missing", policy=policy)
 
@@ -245,6 +249,103 @@ class RedactCheckTest(unittest.TestCase):
                 self.refused(request(item), "region_policy_refused", "pd_not_allowed")
         ok = dict(raw_tool_item(("pd_none",)), text="no identifiers")
         self.assertTrue(rc.admit_model_call(request(ok), region_policy=FORBID, security_log=Log()))
+
+    def test_missing_or_unknown_market_refused_under_every_policy(self):
+        """H2: the market comes only from the host-built policy; missing, unreadable or unknown is policy_missing,
+        even when the policy lets PD leave."""
+        class Unreadable:
+            def __init__(self, pd_may_leave):
+                self.pd_may_leave = pd_may_leave
+
+            @property
+            def market(self):
+                raise RuntimeError("tenant registry down")
+
+        class LooksLikeSA(str):
+            pass
+
+        for leave in (False, True):
+            cases = {"missing": SimpleNamespace(pd_may_leave=leave),
+                     "none": SimpleNamespace(pd_may_leave=leave, market=None),
+                     "not_str": SimpleNamespace(pd_may_leave=leave, market=["EG"]),
+                     "bytes": SimpleNamespace(pd_may_leave=leave, market=b"SA"),
+                     "str_subclass": SimpleNamespace(pd_may_leave=leave, market=LooksLikeSA("SA")),
+                     "raising": Unreadable(leave),
+                     "unknown": SimpleNamespace(pd_may_leave=leave, market="US"),
+                     "empty": SimpleNamespace(pd_may_leave=leave, market=""),
+                     "lower_case": SimpleNamespace(pd_may_leave=leave, market="eg"),
+                     "padded": SimpleNamespace(pd_may_leave=leave, market=" SA"),
+                     "trailing_newline": SimpleNamespace(pd_may_leave=leave, market="SA\n"),
+                     "name_not_code": SimpleNamespace(pd_may_leave=leave, market="Egypt")}
+            for name, policy in cases.items():
+                with self.subTest(pd_may_leave=leave, market=name):
+                    # A request that would pass under a valid policy: only the market is wrong.
+                    self.refused(request(redacted_item()), "region_policy_refused", "policy_missing", policy=policy)
+
+    def test_every_known_market_is_accepted(self):
+        for market in ("EG", "SA", "AE", "QA"):
+            for leave in (False, True):
+                with self.subTest(market=market, pd_may_leave=leave):
+                    policy = SimpleNamespace(pd_may_leave=leave, market=market)
+                    req = request(redacted_item())
+                    self.assertEqual(rc.admit_model_call(req, region_policy=policy, security_log=Log()), req)
+
+    def test_egypt_caller_pd_none_does_not_clear_pd(self):
+        """H2, ADR-0053 Decision 7 / Q-881: in Egypt only a verified redact item counts as not PD."""
+        plain = dict(raw_tool_item(("pd_none",)), text="no identifiers")
+        user = {"content_id": "u1", "trust": "user", "role": "user", "turn": 1, "data_class": "C2",
+                "flags": ["pd_none"], "text": "no identifiers"}
+        for name, item in {"untrusted_pd_none": plain, "user_pd_none": user}.items():
+            with self.subTest(item=name):
+                self.refused(request(item), "region_policy_refused", "pd_not_allowed", policy=EG_FORBID)
+                # The same item outside Egypt keeps passing (behaviour at 5161d707).
+                self.assertEqual(rc.admit_model_call(request(item), region_policy=FORBID, security_log=Log()),
+                                 request(item))
+
+    def test_egypt_verified_redact_item_passes(self):
+        req, log = request(redacted_item()), Log()
+        self.assertEqual(rc.admit_model_call(req, region_policy=EG_FORBID, security_log=log), req)
+        self.assertEqual(log.records, [])
+        bad = dict(redacted_item(), text=SENTINEL)  # a redact item that fails verification stays PD in Egypt too
+        self.refused(request(bad), "region_policy_refused", "pd_not_allowed", policy=EG_FORBID)
+
+    def test_request_never_supplies_the_market(self):
+        """The check reads no country from the request: `locale`, `metadata` or `caller` naming a market changes
+        nothing, in either direction."""
+        plain = dict(raw_tool_item(("pd_none",)), text="no identifiers")
+        carriers = {"locale": {"locale": "EG"}, "metadata": {"metadata": {"market": "EG", "country": "EG"}},
+                    "caller": {"caller": {"tenant_id": "t_acme", "market": "EG"}}}
+        for name, extra in carriers.items():
+            with self.subTest(carrier=name, policy="SA"):
+                req = dict(request(plain), **extra)
+                self.assertEqual(rc.admit_model_call(req, region_policy=FORBID, security_log=Log()), req)
+            with self.subTest(carrier=name, policy="EG"):
+                swapped = {k: (dict(v, market="SA", country="SA") if isinstance(v, dict) else "SA")
+                           for k, v in extra.items()}
+                self.refused(dict(request(plain), **swapped), "region_policy_refused", "pd_not_allowed",
+                             policy=EG_FORBID)
+            with self.subTest(carrier=name, policy="none"):
+                self.refused(dict(request(plain), **extra), "region_policy_refused", "policy_missing",
+                             policy=SimpleNamespace(pd_may_leave=False))
+
+    def test_market_is_read_once(self):
+        """A policy whose market changes between reads cannot pass the known-code check as one market and be
+        judged as another."""
+        class Flipping:
+            pd_may_leave = False
+
+            def __init__(self):
+                self.reads = 0
+
+            @property
+            def market(self):
+                self.reads += 1
+                return "EG" if self.reads == 1 else "SA"
+
+        policy = Flipping()
+        plain = dict(raw_tool_item(("pd_none",)), text="no identifiers")
+        self.refused(request(plain, plain), "region_policy_refused", "pd_not_allowed", policy=policy)
+        self.assertEqual(policy.reads, 1)
 
     def test_unloadable_step_leaves_item_pd(self):
         with mock.patch.object(rc, "_load_verifier", side_effect=ImportError("gone")):

@@ -58,3 +58,35 @@ Not fixed:
 - M2 (hook not wired), M3 (an unloadable step gives no signal), L5 (gateway CI filter, `.github/`): left open, listed in the PR body.
 Checks: `PYTHONPATH=services:services/blueprint/events python3 -m unittest discover -s services/gateway/tests` 96 OK (5 skipped, 1 expected failure). The new tests of the first pass all failed against the 7e9d6efe module (18 failures, 5 errors) and pass on the fix. `python3 scripts/check_no_engine_imports.py` OK. `python3 scripts/check_repo_hygiene.py` OK. `python3 scripts/check_docs.py` 0 errors, 1 warning (an older broken ADR-0105 link in another session's log, not this PR). `git diff --check` clean.
 Model: Claude Opus 5.5. Advisor tool: 2 calls (before the approach, before done).
+
+## Fix round 1, part 2 (H2)
+The partner's decision (sayegh9, 2026-12-10, verbatim): "For the opened decision in previous thread: a country field the platform fills from the verified customer account, never from the request. The call is refused if the country is missing or unknown."
+
+Changed in `services/gateway/redact_check.py`:
+- `RegionPolicy` (lines 74-80) now has `market`, built by the host from the verified tenant through the tenant registry (PLT-010), never from the request. The check reads no country from the request.
+- `KNOWN_MARKETS` (line 61) holds `EG`, `QA`, `SA`, `AE`, spelled as Operate's market resolver spells them (`services/operate/privacy/policy.py:80`). `EGYPT` is line 62.
+- `_check` (lines 206-214) reads `pd_may_leave` and `market` once each, in one guarded block. It refuses `region_policy_refused`/`policy_missing` under every policy, `pd_may_leave=True` included, when the market is missing, unreadable, not exactly a `str` (`type() is str`, so a `str` subclass is refused), or not exactly one of the four codes (no case-folding, no stripping).
+- `is_pd(block, market)` (lines 176-191): when the market is `EG`, a conversation item carrying `pd_none` is PD unless it is a verified `redact` item (ADR-0053 Decision 7, Q-881). Platform blocks stay never PD. Tenant-config blocks stay PD. Outside Egypt nothing changes.
+- The module docstring (lines 12-21) and the README PLT-043 section (lines 32-33, 35) describe the market input and the Egypt rule. The README's "needs an input naming the market" item under wiring left is removed.
+
+Stopped, not decided: Egypt with `pd_may_leave=True`. Decision 7, Q-881 and design section 6 say what an Egypt policy must contain: "until a PDPC licence ... refuse ... for any endpoint outside Egypt". They do not say what this check does when it is handed an Egypt policy that lets PD leave, and the check has no endpoint or licence input. So that path is unchanged from 5161d707: the policy decides and PD passes. No test pins it either way. This goes to the founders.
+
+Tests (`services/gateway/tests/test_plt_043_redact_check.py`):
+- `FORBID` and `ALLOW` now carry market `SA`, and `EG_FORBID` is added (lines 24-26). Each `test_missing_policy_refused` case now has a valid market, so it still tests only `pd_may_leave`.
+- New tests:
+  - `test_missing_or_unknown_market_refused_under_every_policy`: missing, None, list, bytes, `str` subclass, raising, unknown, empty, lower case, padded, trailing newline and a name instead of a code, each under both forbid and allow.
+  - `test_every_known_market_is_accepted`.
+  - `test_egypt_caller_pd_none_does_not_clear_pd`: untrusted and user items. The same item still passes for `SA`.
+  - `test_egypt_verified_redact_item_passes`: also shows that a failed redact item stays PD.
+  - `test_request_never_supplies_the_market`: `EG` in `locale`, `metadata` or `caller` changes nothing for an `SA` policy. `SA` in the request does not lift the Egypt rule. A request naming a market does not stand in for a missing policy market.
+  - `test_market_is_read_once`.
+- Mutation run: against the 5161d707 module, the new tests give 33 failures and pass on the fix. The two tests that only assert passes (`test_every_known_market_is_accepted`, `test_egypt_verified_redact_item_passes`) also pass on the old module, as expected.
+
+Checks:
+- `PYTHONPATH=services:services/blueprint/events python3 -m unittest discover -s services/gateway/tests`: 102 OK (5 skipped, 1 expected failure).
+- `python3 scripts/check_no_engine_imports.py`: OK.
+- `python3 scripts/check_repo_hygiene.py`: OK.
+- `python3 scripts/check_docs.py`: 0 errors, 1 warning (the older ADR-0105 link in another session's log).
+- `git diff --check`: clean.
+
+Model: Claude Opus 5.5. Advisor tool: 2 calls (before the approach, before done).

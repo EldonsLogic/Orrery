@@ -198,6 +198,7 @@ bdi[dir="rtl"] { direction: rtl; }
 .tot-ar { text-align: right; font-weight: 600; width: 34%; }
 .tot-val { text-align: center; font-weight: 700; width: 32%; white-space: nowrap; }
 .tot-en { text-align: left; direction: ltr; font-weight: 600; width: 34%; }
+.totals-table tr.info-row th, .totals-table tr.info-row td { font-weight: 400; font-size: 8.8pt; color: var(--doc-text-secondary); }
 .grand-row th, .grand-row td {
   background: var(--doc-panel); border-top: 1.5px solid var(--brand-primary);
   border-bottom: 1.5px solid var(--brand-primary); color: var(--brand-primary);

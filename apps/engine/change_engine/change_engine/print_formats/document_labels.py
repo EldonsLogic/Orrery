@@ -66,11 +66,16 @@ if _overlap:  # pragma: no cover - import-time guard against silently shadowing 
 ALL_LABELS: dict[str, tuple[str, str]] = {**BILINGUAL_LABELS, **DOCUMENT_LABELS}
 
 
+def require_review_exempt_env(key: str) -> None:
+    """Refuse unreviewed Arabic copy ``key`` outside dev and test (unset counts as production)."""
+    if os.environ.get(ENGINE_ENV_VAR, "").strip().lower() not in REVIEW_EXEMPT_ENVS:
+        raise UnreviewedArabicLabelError(key)
+
+
 def label_pair(key: str) -> tuple[str, str]:
     """(Arabic, English) for ``key``; refuses an unreviewed Arabic label outside dev and test."""
-    if key in UNREVIEWED_ARABIC_LABELS and \
-            os.environ.get(ENGINE_ENV_VAR, "").strip().lower() not in REVIEW_EXEMPT_ENVS:
-        raise UnreviewedArabicLabelError(key)
+    if key in UNREVIEWED_ARABIC_LABELS:
+        require_review_exempt_env(key)
     return ALL_LABELS[key]
 
 # Quote status -> (fixed status token, icon). Colour is never the only signal (rule 40).

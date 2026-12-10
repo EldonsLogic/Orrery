@@ -1639,6 +1639,10 @@ def sales_invoice_to_zatca_dict(
         "name_ar": seller_name_ar,
         "cr_number": seller_cr,
     }
+    # The Company record's country, also when the invoice has no company address: the branded
+    # neutral mode refuses a UAE supplier (ERP-037, the ERP-016 re-review). Not printed by ERP-007.
+    if seller_country:
+        seller_dict["country_code"] = seller_country
     seller_addr = _extract_address_dict(company_address_doc, default_country=seller_country)
     if seller_addr:
         seller_dict["address"] = seller_addr

@@ -21,7 +21,7 @@ def test_push_sent_with_consent_and_binding_and_content_free():
 def test_push_without_consent_or_binding_is_refused():
     r = Rig()
     assert by_channel(r.svc.notify(note()))["push"].reason == "no_consent"
-    r.consent.grant("t1", "u1", "push", "notifications", 1.0)
+    r.consent.grant("t1", "u1", "push", "notifications", 1.0, text_version="consent-v1", language="ar")
     assert by_channel(r.svc.notify(note()))["push"].reason == "no_binding"
     assert r.push.sent == []
 
@@ -187,7 +187,7 @@ def test_bad_adapter_result_still_counts_as_sent_and_spends_budget():
 def test_wrong_purpose_consent_refused():
     r = Rig()
     r.opt_in("push")
-    r.consent.grant("t1", "u1", "push", "marketing", 1.0)
+    r.consent.grant("t1", "u1", "push", "marketing", 1.0, text_version="consent-v1", language="ar")
     r.consent._rows[("t1", "u1", "push", "notifications")] = r.consent._rows.pop(("t1", "u1", "push", "marketing"))
     assert by_channel(r.svc.notify(note()))["push"].reason == "no_consent"
 

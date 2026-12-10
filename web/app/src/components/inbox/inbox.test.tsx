@@ -100,6 +100,10 @@ describe.each(['en', 'ar'] as const)('inbox screens (%s)', (locale) => {
   it('says what may be sent on each thread', () => {
     expect(render(locale, <Thread allowed id="conv_0003" />)).toContain(t.reply.blocked);
     expect(render(locale, <Thread allowed id="conv_0001" />)).toContain('<time dateTime="2026-01-01T08:59:58Z">');
+    // A closed thread keeps its old window time on record; it must not read as still allowed.
+    const closed = render(locale, <Thread allowed id="conv_0002" />);
+    expect(closed).toContain(t.reply.noWindow);
+    expect(closed).not.toContain(t.reply.window.split('{time}')[0]);
     expect(render(locale, <Thread allowed id="nope" />)).toContain(t.notFound);
   });
 });

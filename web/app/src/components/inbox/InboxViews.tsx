@@ -118,7 +118,7 @@ export function Thread({ allowed, id }: { allowed: boolean; id: string }) {
   const reply =
     c.state === 'blocked' ? t('reply.blocked')
     : c.channel === 'sms' ? t('reply.sms')
-    : c.windowOpenUntil ? t('reply.window', { time: whenText(c.windowOpenUntil) })
+    : c.state === 'open' && c.windowOpenUntil ? t('reply.window', { time: whenText(c.windowOpenUntil) })
     : t('reply.noWindow');
   return (
     <div className={styles.page}>

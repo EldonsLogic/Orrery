@@ -1,66 +1,247 @@
-.page {
-  display: flex;
-  flex-direction: column;
-  gap: calc(var(--space-unit) * 4);
-  max-inline-size: 64rem;
+/* Owner approval (design WEB-029). Foundation roles only (styles/foundation.css). The plan reads as one document;
+   from 64rem the decision stays beside it. Phones keep the same order: header, document, decision. */
+.route {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-4);
+  max-inline-size: 72rem;
 }
 
-.page h1,
-.section h2,
-.card h3 {
+.page {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-4);
+  min-inline-size: 0;
+}
+
+.header {
+  display: grid;
+  gap: var(--space-1_5);
+  padding-block-end: var(--space-3);
+  border-block-end: var(--hairline);
+}
+
+.title,
+.sectionTitle,
+.subTitle {
   margin: 0;
+  font-family: var(--font-heading);
+}
+
+.title {
+  font-size: var(--text-h1-fluid);
+  line-height: var(--text-h1-line);
+  font-weight: var(--text-h1-weight);
+}
+
+:lang(ar) .title {
+  line-height: var(--text-h1-line-ar);
+}
+
+.sectionTitle {
+  font-size: var(--text-h2-size);
+  line-height: var(--text-h2-line);
+  font-weight: var(--text-h2-weight);
+}
+
+:lang(ar) .sectionTitle {
+  line-height: var(--text-h2-line-ar);
+}
+
+.subTitle {
+  font-size: var(--text-h3-size);
+  line-height: var(--text-h3-line);
+  font-weight: var(--text-h3-weight);
+}
+
+:lang(ar) .subTitle {
+  line-height: var(--text-h3-line-ar);
+}
+
+.text {
+  margin: 0;
+  max-inline-size: var(--measure);
 }
 
 .muted {
-  color: color-mix(in srgb, var(--color-text) 70%, transparent);
-  font-size: var(--text-small-size);
-  line-height: var(--text-small-line);
   margin: 0;
+  max-inline-size: var(--measure);
+  color: var(--color-text-muted);
+  font-size: var(--text-label-size);
+  line-height: var(--text-label-line);
 }
 
 :lang(ar) .muted {
   line-height: var(--text-small-line-ar);
 }
 
-.section {
+.badges {
   display: flex;
-  flex-direction: column;
-  gap: calc(var(--space-unit) * 2);
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  margin: 0;
 }
 
+/* A state sentence can be long: let it wrap on phones instead of running off the screen. */
+.badges > span {
+  white-space: normal;
+}
+
+.layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-6);
+  align-items: start;
+}
+
+.doc {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-6);
+}
+
+.section {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-2);
+}
+
+.doc > .section + .section {
+  padding-block-start: var(--space-4);
+  border-block-start: var(--hairline);
+}
+
+/* ---- Facts, items and price: hairline rows inside one bordered block ---- */
 .card {
   display: flex;
   flex-direction: column;
-  gap: var(--space-unit);
+  padding-block: var(--space-0_5);
 }
 
-.list {
-  margin: 0;
-  padding-inline-start: calc(var(--space-unit) * 3);
-  display: flex;
-  flex-direction: column;
-  gap: calc(var(--space-unit) * 0.5);
-}
-
-.plain {
-  list-style: none;
-  padding-inline-start: 0;
+.card .line {
+  padding-block: var(--space-1_5);
 }
 
 .line {
   display: flex;
   flex-wrap: wrap;
+  align-items: baseline;
   justify-content: space-between;
-  gap: var(--space-unit) calc(var(--space-unit) * 2);
+  gap: var(--space-0_5) var(--space-2);
+  margin: 0;
+}
+
+.line + .line {
+  border-block-start: var(--hairline);
 }
 
 .name {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+  font-weight: var(--text-strong-weight);
+}
+
+.rows {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border: var(--hairline);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+}
+
+.rows > li {
+  padding: var(--space-1_5) var(--space-2);
   overflow-wrap: anywhere;
 }
 
+.rows > li + li {
+  border-block-start: var(--hairline);
+}
+
+@media (min-width: 48rem) {
+  .rows > li {
+    padding-inline: var(--space-3);
+  }
+}
+
+.item {
+  display: grid;
+  gap: var(--space-1);
+}
+
+.item h3 {
+  margin: 0;
+  font-size: var(--text-body-size);
+  line-height: var(--text-body-line);
+  font-weight: var(--text-label-weight);
+}
+
+:lang(ar) .item h3 {
+  line-height: var(--text-body-line-ar);
+}
+
+.item h3 .itemId {
+  color: var(--color-text-muted);
+  font-size: var(--text-label-size);
+  font-weight: var(--text-body-weight);
+}
+
+/* What an item allows: indented under its name behind a rule, nested groups indent again. */
+.detail {
+  display: grid;
+  gap: var(--space-0_5);
+  margin: 0;
+  padding-inline-start: var(--space-1_5);
+  border-inline-start: var(--hairline);
+  list-style: none;
+  font-size: var(--text-label-size);
+  line-height: var(--text-label-line);
+}
+
+:lang(ar) .detail {
+  line-height: var(--text-small-line-ar);
+}
+
+.priceCard {
+  display: grid;
+  gap: var(--space-1);
+  padding-block-end: var(--space-1);
+}
+
+.priceCard ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.priceCard li {
+  padding-block: var(--space-1);
+  border-block-start: var(--hairline);
+}
+
+.sum {
+  color: var(--color-text-muted);
+  font-size: var(--text-label-size);
+}
+
+.priceCard li.total {
+  border-block-start-color: var(--color-border-control);
+  font-size: var(--text-h3-size);
+  line-height: var(--text-h3-line);
+  font-weight: var(--text-kpi-weight);
+}
+
 .num {
+  margin-inline-start: auto;
   unicode-bidi: isolate;
-  font-variant-numeric: tabular-nums;
+  font-variant-numeric: tabular-nums lining-nums;
+  white-space: nowrap;
+}
+
+/* The amount is its own left-to-right box, so its logical margins are flipped on a right-to-left page. */
+[dir='rtl'] .num {
+  margin-inline: 0 auto;
 }
 
 .itemId {
@@ -69,28 +250,88 @@
   word-break: break-all;
 }
 
-.total {
-  font-weight: var(--text-h3-weight);
+.list {
+  display: grid;
+  gap: var(--space-0_5);
+  margin: 0;
+  padding-inline-start: var(--space-3);
+}
+
+/* ---- Decision ---- */
+.decide {
+  box-sizing: border-box;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-2);
+  padding: var(--space-2);
+  border: var(--border-width) solid var(--color-border-control);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+}
+
+@media (min-width: 48rem) {
+  .decide {
+    padding: var(--space-3);
+  }
+}
+
+@media (min-width: 64rem) {
+  .layout {
+    grid-template-columns: minmax(0, 1fr) 22rem;
+  }
+}
+
+/* Sticky only where the screen is tall enough; a long form scrolls inside the card so Send is always reachable. */
+@media (min-width: 64rem) and (min-height: 40rem) {
+  .decide {
+    position: sticky;
+    inset-block-start: calc(var(--shell-bar-offset, 0rem) + var(--space-3));
+    max-block-size: calc(100vh - var(--shell-bar-offset, 0rem) - var(--space-6));
+    overflow-y: auto;
+  }
 }
 
 .actions {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--space-unit) calc(var(--space-unit) * 2);
+  gap: var(--space-1_5);
+}
+
+.actions > button {
+  flex: 1 1 auto;
+}
+
+/* The chosen decision is ringed, so it is visible and not only announced. */
+.actions > button[aria-pressed='true']:not(:focus-visible) {
+  outline: var(--focus-ring-width) solid var(--color-text);
+  outline-offset: var(--focus-ring-offset);
 }
 
 .form {
-  display: flex;
-  flex-direction: column;
-  gap: calc(var(--space-unit) * 2);
-  max-inline-size: 36rem;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-2);
+  padding-block-start: var(--space-2);
+  border-block-start: var(--hairline);
 }
 
 .form fieldset {
-  border: 0;
+  display: grid;
+  gap: var(--space-0_5);
+  min-inline-size: 0;
   margin: 0;
   padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-unit);
+  border: 0;
+}
+
+.form legend {
+  margin-block-end: var(--space-1);
+  padding: 0;
+  font-size: var(--text-label-size);
+  line-height: var(--text-label-line);
+  font-weight: var(--text-label-weight);
+}
+
+:lang(ar) .form legend {
+  line-height: var(--text-small-line-ar);
 }

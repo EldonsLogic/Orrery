@@ -3,18 +3,9 @@ name: Engine image licences
 # QA-043 (ADR-0074 rule 7): build the engine image, take its real apps, Python packages and base image,
 # and run the QA-028 licence gate on them. An item with a blocklisted licence or no licence-register row
 # fails the job. The static Dockerfile scan on every PR stays in ci.yml; this adds the built image.
-# GOV-049 cost control: runs only when an input changes, weekly, or when triggered manually.
+# Runs weekly and by hand only, not on pull requests (founders, 2026-12-10): it is red while packages in the
+# image have no register row, and that must not turn other PRs red.
 on:
-  pull_request:
-    paths:
-      - "infra/dev/docker/**"
-      - "docs/legal/licence-register.md"
-      - "scripts/licence_policy.json"
-      - "scripts/check_licences.py"
-      - "scripts/check_licence_inventory.py"
-      - "scripts/check_engine_image_licences.py"
-      - "scripts/engine_image_inventory.py"
-      - ".github/workflows/engine-image-licences.yml"
   schedule:
     - cron: "17 5 * * 1"  # weekly, Monday UTC
   workflow_dispatch:
@@ -28,8 +19,8 @@ permissions:
 
 jobs:
   engine-image-licences:
-    # Never move this job to a self-hosted runner: it builds a Dockerfile the PR controls and runs root
-    # containers through the host's Docker daemon, so PR code could take over a machine that outlives the job.
+    # Never move this job to a self-hosted runner: it builds a Dockerfile the chosen branch controls and runs
+    # root containers through the host's Docker daemon, so branch code could take over a machine that outlives the job.
     runs-on: ubuntu-latest  # hosted Ubuntu is amd64, which the engine image needs (it is amd64 only); do not use an arm runner
     timeout-minutes: 45
     steps:

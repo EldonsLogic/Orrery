@@ -25,9 +25,10 @@ Rules (each failing item prints one line):
    Hub names are normalised, tag and digest are dropped), and a clone or get-app URL must be a source the row
    records; the clone's source decides the app, never its destination folder;
  * a blocklisted licence (AGPL, SSPL, BUSL, Elastic, PolyForm, Commons-Clause) fails wherever it appears;
- * GPL is allowed only for ERPNext, HRMS, Webshop and the separate MariaDB program (a register row is still
-   needed; Webshop has none today, so adding it fails until the register has one); LGPL needs its register row;
-   "Proprietary" only for our own change engine.
+ * GPL is allowed only for ERPNext, HRMS, Webshop and the separate MariaDB program, and for three Python
+   packages in the engine image: frappe-bench, barcodenumber and Unidecode (founders, 2026-12-10; register
+   section 1f; lawyer to confirm). A register row is still needed (Webshop has none today, so adding it fails
+   until the register has one); LGPL needs its register row; "Proprietary" only for our own change engine.
 A licence is read from the register row's Licence column (apps, layers) or from the package metadata (pip).
 Free text that names no known licence fails closed.
 Fail closed: a missing register, policy or infra/ folder, no input at all, an empty or unreadable input file.
@@ -49,7 +50,10 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import check_licences as cl  # noqa: E402
 
-GPL_OK = {"erpnext", "hrms", "webshop", "mariadb"}  # ADR-0074 rule 7; register section 1 and 3
+GPL_OK = {
+    "erpnext", "hrms", "webshop", "mariadb",  # ADR-0074 rule 7; register section 1 and 3
+    "frappe-bench", "barcodenumber", "unidecode",  # QA-043, engine image only; register section 1f
+}
 OWN_PROPRIETARY = {"change-engine"}
 ALIASES = {"frappe": "frappe-framework", "zatca-erpgulf": "erpgulf-zatca", "change-engine": "change-engine-module"}
 BLOCKED_TEXT = (
@@ -153,7 +157,8 @@ def id_problem(name, lic, policy, has_row, authorized=True):
     # GPL_NAME anywhere in the id: also bare "GPL", "gpl3+", "GNU-GPL-3.0", "LicenseRef-GPL"
     if cl.matches(lic, policy["neverAllowed"]) or re.search(GPL_NAME, lic, re.I):
         return None if n in GPL_OK and has_row else (
-            f"{lic} is allowed only for ERPNext, HRMS, Webshop and MariaDB, each with a register row")
+            f"{lic} is allowed only for ERPNext, HRMS, Webshop and MariaDB, and the packages frappe-bench, "
+            "barcodenumber and Unidecode, each with a register row")
     if lic in policy["allowed"]:
         return None
     return None if has_row and authorized else (

@@ -50,3 +50,18 @@ Tool and model: claude-code / Claude Sonnet 5.5 (implementation sub-agent).
 - Medium 2 and the three GPL packages: unchanged, they are founder questions. Allow list and workflow triggers not touched.
 - Tests: `python3 -m unittest test_engine_image_inventory test_check_engine_image_licences`: 72 pass. `python3 scripts/check_engine_image_licences.py` on the repo: OK. Docker and the workflow were not rerun.
 - Correction to "Tests run" above: the workflow has since run on GitHub (run 48419888060, head a80fcacb): red as expected, 3 apps, 172 and 173 Python packages, 1 base image.
+
+## Fix round 2 (founder answers on #654, QA-043)
+Tool and model: claude-code / Claude Sonnet 5.5 (implementation sub-agent).
+
+Founder answers, quoted from the PR comments of 2026-12-10:
+- Eldon: "**GPL packages** (`frappe-bench`, `barcodenumber`, `Unidecode`): allow them, limited to the engine image, with the reason recorded in the licence register. A lawyer should confirm later; none has yet." and "**When to run the job:** weekly and manual runs until it passes, then make it required."
+- Partner, on the GPL packages: "Yes I agree!!". On the other three questions: "Card 1: (B) Leave it for later with no owner, and the check stays red." "Card2: B" "Card3: B". The coordinator's comment records these as: the unregistered packages stay unfilled; no new decision record; weekly and by-hand runs only.
+
+Changes:
+- `scripts/check_engine_image_licences.py`: `GPL_OK` also holds `frappe-bench`, `barcodenumber` and `Unidecode`; docstring and refusal message say so. Only this engine image check reads `GPL_OK`. A register row is still required, blocklisted licences still fail, and every other GPL package is still refused in every spelling.
+- `docs/legal/licence-register.md`: new section 1f, one row per package with its reason and "lawyer to confirm". Licences re-read from PyPI on 2026-12-10 (`https://pypi.org/pypi/<name>/<version>/json`).
+- `.github/workflows/engine-image-licences.yml`: `pull_request` trigger removed (there was no `push` trigger); weekly schedule and `workflow_dispatch` remain. This supersedes "Runs on PRs that change the image or a licence input" under "Files touched".
+- `scripts/tests/test_check_engine_image_licences.py`: 5 tests for the allow-list. The two that expect the three packages to pass fail on the previous script.
+- No ADR written and ADR-0074 not edited. No other register rows added: the three had been among the 162 packages without a row (run 48502613715, 162 failing in each image, all without a row), so 159 are expected to remain and the job stays red.
+- Tests: `python3 -m unittest test_check_engine_image_licences test_engine_image_inventory`: 77 pass. `check_repo_hygiene.py`, `check_licences.py`, `check_licence_inventory.py` and `check_engine_image_licences.py` on the repo: pass. `check_docs.py`: 0 errors, 1 warning (a broken link in an older log this PR does not touch). Docker and the workflow were not rerun.

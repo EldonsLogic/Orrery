@@ -48,6 +48,9 @@ REGISTER = """# Register
 | **dual** | Dual licensed | MIT OR GPL-3.0-only | Library. |
 | **flit_core** | Build backend | BSD-3-Clause | Pinned 3.12.0. |
 | **Weirdlib** | Odd licence | Weird-1.0 | Library, pinned 2.0. |
+| **frappe-bench** | Builds and runs the engine | GPL-3.0-only | Engine image only. |
+| **barcodenumber** | Checks barcodes | GPL-3 | Engine image only. |
+| **Unidecode** | Latin letters | GPL v2 or later | Engine image only. |
 """
 
 GOOD_DOCKERFILE = """FROM frappe/erpnext@sha256:abc AS bench
@@ -289,6 +292,52 @@ class RuntimeInputTests(unittest.TestCase):
         code, out = run_check(dockerfile(GOOD_DOCKERFILE), ["--pip", "{pip}"], extra_files={"pip": "not json"})
         self.assertEqual(code, 1)
         self.assertIn("unreadable", out)
+
+
+# name, version and licence exactly as the built engine image reports them (workflow run 48502613715)
+ENGINE_GPL = [{"name": "frappe-bench", "version": "5.31.1", "licence": "GPL-3.0-only"},
+              {"name": "barcodenumber", "version": "0.5.0", "licence": "GPL-3"},
+              {"name": "Unidecode", "version": "1.3.8", "licence": "GPL"}]
+
+
+class EngineImageGplAllowListTests(unittest.TestCase):
+    """QA-043: three more GPL packages are allowed in the engine image, and only those."""
+
+    def pip(self, inventory, register=REGISTER):
+        return run_check(dockerfile(GOOD_DOCKERFILE), ["--pip", "{pip}"], register=register,
+                         extra_files={"pip": json.dumps(inventory)})
+
+    def test_the_three_packages_pass_with_their_rows(self):
+        code, out = self.pip(ENGINE_GPL)
+        self.assertEqual((code, out.strip()), (0, "OK"))
+
+    def test_the_repo_register_has_their_rows(self):
+        register = (ROOT / "docs" / "legal" / "licence-register.md").read_text(encoding="utf-8")
+        code, out = self.pip(ENGINE_GPL, register=register)
+        self.assertEqual((code, out.strip()), (0, "OK"))
+
+    def test_the_three_packages_still_need_a_row(self):
+        register = REGISTER
+        for first in ("| **frappe-bench**", "| **barcodenumber**", "| **Unidecode**"):
+            register = "\n".join(ln for ln in register.splitlines() if not ln.startswith(first))
+        code, out = self.pip(ENGINE_GPL, register=register)
+        self.assertEqual(code, 1, out)
+        self.assertEqual(out.count("has no licence-register row"), 3, out)
+
+    def test_another_gpl_package_is_refused_even_with_a_row(self):
+        # near names too; "bench" also matches the frappe-bench row, so it has one without adding it
+        for name in ("somelib", "bench", "text-unidecode", "unidecode2", "python-barcodenumber", "frappe-bench-extra"):
+            with self.subTest(name=name):
+                register = REGISTER if name == "bench" else REGISTER + f"| **{name}** | x | GPL-3.0-only | x |\n"
+                code, out = self.pip([{"name": name, "version": "1", "licence": "GPL-3.0-only"}], register=register)
+                self.assertEqual(code, 1, out)
+                self.assertIn("GPL-3.0-only is allowed only for ERPNext, HRMS, Webshop and MariaDB", out)
+                self.assertNotIn("has no licence-register row", out)
+
+    def test_the_allowance_does_not_cover_a_blocklisted_licence(self):
+        code, out = self.pip([{**item, "licence": "AGPL-3.0-only"} for item in ENGINE_GPL])
+        self.assertEqual(code, 1, out)
+        self.assertEqual(out.count("is blocklisted"), 3, out)
 
 
 class ReviewRoundOneTests(unittest.TestCase):

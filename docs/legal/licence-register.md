@@ -108,6 +108,16 @@ One row per package named in `scripts/licence_policy.json` (`python`), checked b
 |---|---|---|
 | `GPL-3.0-or-later` | Every app of ours that loads into the engine process (`apps/engine/*`, `components/*`) | Approved by Eldon 2026-12-03, [ADR-0083](../decisions/ADR-0083-in-process-app-licence-gpl-3-or-later.md). A label only until LEG-001 and LEG-002 close; the change engine module above stays "Proprietary / Founder contribution" until then. No licence file in code changes yet. "TBD" is never allowed (QA-029). |
 
+### 1f. GPL Python packages allowed in the engine image only (QA-043)
+
+Both founders agreed on 2026-12-10 ([PR #654](https://github.com/EldonsLogic/Orrery/pull/654) comments) that these three GPL packages are allowed in the engine image, and nowhere else. **Lawyer to confirm; none has yet.** `scripts/check_engine_image_licences.py` names them in `GPL_OK`; any other GPL package outside ERPNext, HRMS, Webshop and MariaDB still fails. That running the image as SaaS only, without conveying it (ADR-0002), creates no GPL duty is INFERENCE ([gpl-saas-boundary.md](../research/gpl-saas-boundary.md)). Licences are PyPI metadata of the version in the image, accessed 2026-12-10; upstream licence files were not read.
+
+| Component | Upstream / source | Pinned version | Licence | Role / Why used | Boundary & compliance notes |
+|---|---|---|---|---|---|
+| **frappe-bench** | [PyPI release](https://pypi.org/project/frappe-bench/5.31.1/), [github.com/frappe/bench](https://github.com/frappe/bench) | 5.31.1 | GPL-3.0-only | Builds and runs the engine. | Engine image only. Lawyer to confirm. |
+| **barcodenumber** | [PyPI release](https://pypi.org/project/barcodenumber/0.5.0/) | 0.5.0 | GPL-3 (whether "only" or "or later" is UNVERIFIED) | Checks product barcodes. | Engine image only. Lawyer to confirm. |
+| **Unidecode** | [PyPI release](https://pypi.org/project/Unidecode/1.3.8/) | 1.3.8 | GPL v2 or later (PyPI classifier GPLv2+; the licence field says only GPL) | Turns non-Latin text into Latin letters when a chart of accounts is created. | Engine image only. Lawyer to confirm. |
+
 ## 2. Forbidden components
 
 Never installed in the engine image, vendored, or used as a base. AGPL-3.0 section 13 ([licence text, upstream copy](https://raw.githubusercontent.com/frappe/crm/develop/LICENSE), accessed 2026-12-02) requires offering source to every user who interacts with a modified version over a network, which conflicts with our SaaS architecture, the invisible engine (ADR-0016) and our proprietary services (ADR-0080). Source for the list: `docs/research/gpl-saas-boundary.md` rule 7 (branch `leg-006-gpl-saas-research`). Each licence was re-checked with the GitHub licence API (`https://api.github.com/repos/<owner>/<repo>/license`) on the access date shown; all ten returned `AGPL-3.0`, so none is UNVERIFIED.

@@ -127,7 +127,10 @@ class EnginePort:
     SITES = {"sandbox": ("t_rehearsal_sbx", "sandbox"), "live": ("t_rehearsal_live", "production")}
 
     def __init__(self, blueprints, bp_id):
-        self.blueprints, self.bp_id, self.h = blueprints, bp_id, FakeHarness()   # not make_harness(): ADAPTER_HARNESS must not switch it
+        # Not make_harness(): ADAPTER_HARNESS must not switch it. require_binding: the live site refuses a pre-binding
+        # artifact (ADP-C-075, ADR-0106), so the production compile must reach it bound.
+        self.blueprints, self.bp_id = blueprints, bp_id
+        self.h = FakeHarness(adapter_fake.FakeAdapter(require_binding=True))
         self.calls, self.artifacts, self.sites = [], {}, set()
 
     def apply(self, t, kind, key, digest):
@@ -157,23 +160,31 @@ class EnginePort:
 
 
 SYNTHETIC_REPORT_CAPABILITY = "synthetic.e2e_reports"   # test-only: no real component provides these reports yet
+# DSC-020 (Q-340): a Blueprint with roles and approvals needs a component providing these platform capability ids; the
+# fixture registry has none yet, so in this rehearsal they are uncovered unless the synthetic stub claims them.
+FIXTURE_UNPROVIDED_PLATFORM = ("platform.roles", "platform.approvals")
 
 
 def manifests_with_synthetic_reports(blueprint):
-    """SYNTHETIC STUB, test only. The fixture registry provides no report artifacts, so every report of the template is
-    `uncovered` and blocks production (BPL-071). To rehearse the full path to live, a copy of one fixture manifest also
-    claims each report of this Blueprint under an obviously synthetic capability. Nothing outside this test sees it."""
+    """SYNTHETIC STUB, test only. The fixture registry provides no report artifacts and no platform roles or approvals
+    capability, so every report of the template and its roles and approvals are `uncovered` and block production
+    (BPL-071, DSC-020). To rehearse the full path to live, a copy of one fixture manifest also claims each report of this
+    Blueprint under an obviously synthetic capability, and the two platform capability ids with a synthetic function
+    artifact. Nothing outside this test sees it."""
     mans = [cmp.certify(m) for m in cmp.manifests()]   # the synthetic certified copies the live compile uses (PR #505 finding 4)
     host = next(m for m in mans if m["id"] == "core.customer")
     host["provides"].append({"capability": SYNTHETIC_REPORT_CAPABILITY,
                              "artifacts": [{"type": "report", "ref": r["id"]} for r in blueprint.get("reports", [])]})
+    for cap in FIXTURE_UNPROVIDED_PLATFORM:
+        if blueprint.get(cap.split(".")[1]):
+            host["provides"].append({"capability": cap, "artifacts": [{"type": "function", "ref": f"synthetic.e2e.{cap}"}]})
     return mans
 
 
 class Rehearsal:
     """The interview fixture drives a draft; the real machine and approval flow run behind fake identity and review ports.
-    `cover_reports` (default) adds the synthetic report stubs so nothing blocks production; without it the template's
-    reports stay uncovered and go-live must be refused (BPL-071)."""
+    `cover_reports` (default) adds the synthetic report and platform stubs so nothing blocks production; without it the
+    template's reports, roles and approvals stay uncovered and go-live must be refused (BPL-071, DSC-020)."""
     def __init__(self, monkeypatch, cover_reports=True, environment="production"):
         self.environment = environment
         # Open questions Q-53 (canonical adapter id) and Q-77 (Studio drops the attachment field for the fake): the
@@ -450,7 +461,8 @@ def test_uncovered_items_block_go_live_but_not_the_steps_before_it(monkeypatch):
     """BPL-071 (PR #505 review): without the synthetic stubs the template's reports are uncovered. The owner may still
     approve the draft and the build reaches cutover and sign-off, but go-live is refused and nothing is applied live."""
     w = Rehearsal(monkeypatch, cover_reports=False)
-    assert w.gap["summary"]["uncovered"] > 0 and {r["kind"] for r in w.gap["requirements"] if r["status"] == "uncovered"} == {"report"}
+    assert w.gap["summary"]["uncovered"] > 0 and {r["kind"] for r in w.gap["requirements"] if r["status"] == "uncovered"} == {"report", "platform"}
+    assert {r["ref"] for r in w.gap["requirements"] if r["status"] == "uncovered" and r["kind"] == "platform"} == set(FIXTURE_UNPROVIDED_PLATFORM)
     assert w.quote["blocks_production"] is True and w.quote["production_eligible"] is False
     to_cutover(w)
     assert w.oa.verify(T, w.bp_id, content_digest(w.bp), w.quote["digest"], "u-owner")["blocksProduction"] is True
@@ -499,7 +511,8 @@ def test_an_invalid_draft_stays_in_draft_at_the_owner_gate(w):
 
 def test_an_inherited_adapter_harness_variable_cannot_switch_the_backend(monkeypatch):
     monkeypatch.setenv("ADAPTER_HARNESS", "no_such_module:factory")   # would raise if the rehearsal went through make_harness()
-    assert isinstance(Rehearsal(monkeypatch).engine.h, FakeHarness)
+    h = Rehearsal(monkeypatch).engine.h
+    assert isinstance(h, FakeHarness) and h.requires_binding()
 
 
 # ---- Operate chat leg (QA-009): the live tenant's owner asks the one chat about the golden-path sale -------------------
@@ -543,7 +556,8 @@ def chat_turn(w, roles, tenant=T, events=None):
                                   inner=_NoInner())
     model, ids, clock = _AskModel(), SequentialIds(), TickClock()
     svc = ChatService(store=MemoryChatStore(),
-                      runtime_factory=loop_runtime_factory(model=model, tools=port, tool_defs=defs_for, clock=clock, ids=ids, traces=MemoryTraceStore()),
+                      runtime_factory=loop_runtime_factory(model=model, tools=port, tool_defs=defs_for, clock=clock, ids=ids, traces=MemoryTraceStore(),
+                                                           market_for=lambda t: "SA"),
                       ids=ids, clock=clock)
     p = Principal(tenant, "u-owner", roles, "tok1")
     s = svc.open_session(p)

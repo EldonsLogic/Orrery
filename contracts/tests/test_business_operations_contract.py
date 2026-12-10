@@ -13,7 +13,6 @@ import copy
 import hashlib
 import json
 import re
-import unicodedata
 from datetime import datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -53,13 +52,17 @@ RESPONSE = Draft202012Validator({"$schema": SCHEMA["$schema"], "$defs": SCHEMA["
 WRITES = ("reserve_stock", "release_stock", "import_bank_statement", "submit_approved_invoice",
           "post_payroll_journal", "record_payment")
 LOOKUPS = ("get_outcome", "reconcile_unknown")
+READS = ("read_employee_records",)  # 0.4.0 (GOV-095, ADR-0108): read only, no idempotency key, no effect
+PAYMENT_DIGEST = ("providerRef", "providerPaymentId", "partyRef", "amount", "currency", "receivedAt", "invoiceRef")
+APPROVED = ("submit_approved_invoice", "post_payroll_journal", "record_payment")  # section 4.2 Approval column
 RETRYABLE = {"engine_unavailable", "in_progress"}
 FAULTS = {"lose_response", "drop_request", "commit_unknown", "fail_unknown", "pending_unknown", "late_commit", "unavailable",
-          "slow_commit", "grace_elapsed", "clock_advance"}
+          "slow_commit", "grace_elapsed", "clock_advance", "approval_lapses"}
 PARKED = {"pending_unknown", "slow_commit"}   # the reference parks only attempts that touch no stock
 MAX_HOLD = timedelta(hours=24)                # section 5: proposed maximum stock hold, UNVERIFIED
 ENGINE_NAMES = re.compile("|".join(VECTORS["forbiddenInResponses"]), re.I)
 DETAILS_KEYS = set(VECTORS["detailsKeys"])
+EMPLOYEE_FIELDS = tuple(VECTORS["employeeFields"])  # ADR-0108: the only fields the employee read returns (5.1)
 MINOR_UNITS = VECTORS["minorUnits"]          # section 5: ISO 4217 minor-unit digits per currency
 ENVELOPE = Draft202012Validator({
     "$schema": SCHEMA["$schema"], "$defs": SCHEMA["$defs"], "type": "object", "required": ["context", "operation", "input"],
@@ -104,7 +107,7 @@ def _doc_codes(heading):
 
 def test_operations_match_doc_and_no_generic_write():
     ops = set(SCHEMA["$defs"]["operation"]["enum"])
-    assert ops == set(WRITES) | set(LOOKUPS)
+    assert ops == set(WRITES) | set(LOOKUPS) | set(READS)
     assert ops == _doc_codes("## 5. Operations")
     banned = re.compile(r"batch|bulk|generic|write|execute|raw|doctype|sql|any", re.I)
     assert not [o for o in ops if banned.search(o)]
@@ -158,6 +161,13 @@ def _ts(value):
     return datetime.fromisoformat(value.replace("Z", "+00:00"))
 
 
+def _valid_ts(value):
+    try:
+        return _ts(value).tzinfo is not None  # a zone-less timestamp cannot be judged against the trusted clock
+    except (ValueError, TypeError, AttributeError):
+        return False
+
+
 def _error(code, audit_id, retryable=False, params=None, **details):
     e = {"code": code, "retryable": retryable, "messageKey": f"bo.error.{code}"}  # no free text (section 8)
     if params:
@@ -191,6 +201,32 @@ class ReferenceEngine:
         return f"aud_sec{len(self.security_log) + 1:08d}"
 
 
+# Default_Ignorable_Code_Point, Unicode 18.0.0 DerivedCoreProperties.txt
+# (https://www.unicode.org/Public/18.0.0/ucd/DerivedCoreProperties.txt, accessed 2026-12-07). Pinned, not read from
+# unicodedata: Python's table has no such property and its Unicode version moves with the interpreter (section 5).
+DEFAULT_IGNORABLE = ((0x00AD, 0x00AD), (0x034F, 0x034F), (0x061C, 0x061C), (0x115F, 0x1160), (0x17B4, 0x17B5),
+                     (0x180B, 0x180F), (0x200B, 0x200F), (0x202A, 0x202E), (0x2060, 0x206F), (0x3164, 0x3164),
+                     (0xFE00, 0xFE0F), (0xFEFF, 0xFEFF), (0xFFA0, 0xFFA0), (0xFFF0, 0xFFF8), (0x1BCA0, 0x1BCA3),
+                     (0x1D173, 0x1D17A), (0xE0000, 0xE0FFF))
+
+
+# General_Category Cf (format), Unicode 18.0.0 extracted/DerivedGeneralCategory.txt
+# (https://www.unicode.org/Public/18.0.0/ucd/extracted/DerivedGeneralCategory.txt, accessed 2026-12-08). Pinned for the
+# same reason: `unicodedata` follows the interpreter (Python 3.11 ships Unicode 14.0.0, which lacks U+13439 to U+1343F).
+FORMAT_CF = ((0x00AD, 0x00AD), (0x0600, 0x0605), (0x061C, 0x061C), (0x06DD, 0x06DD), (0x070F, 0x070F), (0x0890, 0x0891),
+             (0x08E2, 0x08E2), (0x180E, 0x180E), (0x200B, 0x200F), (0x202A, 0x202E), (0x2060, 0x2064), (0x2066, 0x206F),
+             (0xFEFF, 0xFEFF), (0xFFF9, 0xFFFB), (0x110BD, 0x110BD), (0x110CD, 0x110CD), (0x13430, 0x1343F),
+             (0x1BCA0, 0x1BCA3), (0x1D173, 0x1D17A), (0xE0001, 0xE0001), (0xE0020, 0xE007F))
+
+
+def _default_ignorable(cp):
+    return any(lo <= cp <= hi for lo, hi in DEFAULT_IGNORABLE)
+
+
+def _format_cf(cp):
+    return any(lo <= cp <= hi for lo, hi in FORMAT_CF)
+
+
 class TenantEngine:
     """In-memory reference of contracts/business-operations.md sections 4 to 9 for one tenant's store."""
 
@@ -203,6 +239,7 @@ class TenantEngine:
         self.grants = {g["grantId"]: g for g in state.get("supportGrants", [])}  # this tenant's support grants only
         self.roles = state.get("roles", {})              # role -> writes it grants, this tenant only; deny by default
         self.assigned = state.get("roleAssignments", {})  # user id -> roles identity assigned in this tenant
+        self.pay_threshold = state.get("paymentApprovalThreshold")  # tenant setting (AP-PAY-07); missing or null: unset
         self.records = {}      # idempotencyKey -> {op, hash, status, result, natural}
         self.effects = {}      # natural key -> result (the engine's own truth)
         self.locked = {}       # natural key -> idempotencyKey of an unknown outcome
@@ -214,6 +251,10 @@ class TenantEngine:
         self.inputs = {}           # natural key -> the input of the effect (idempotencyKey left out)
         self.inflight = {}         # natural key -> idempotencyKey of an in_progress attempt
         self.now = _ts(state["now"])
+        self.employees = state.get("employees", [])  # the tenant's employee master, with fields the read never returns
+        self.employee_reads = state.get("employeeReadsServed") is True  # off unless set: ADR-0076 item 8's gate (5.1)
+        self.read_log = []         # this tenant's audit of every employee read, served or refused (section 5.1)
+        self.cursors = {}          # cursor -> (query it was issued for, last employeeRef returned)
         self.svc = None
         self.n = 0
 
@@ -237,6 +278,23 @@ class TenantEngine:
                 "record_payment": lambda: ("payment", inp["providerRef"], inp["providerPaymentId"])}[op]()
 
     def handle(self, req, inject=None):
+        resp = self._handle(req, inject)
+        if req["operation"] in READS and resp is not None:  # every read is audited in this tenant's store (5.1)
+            ok = resp["ok"]
+            self.read_log.append({
+                "auditId": resp["auditId"], "payrollRunRef": req["input"].get("payrollRunRef") if ok else None,
+                "periodStart": req["input"].get("periodStart") if ok else None,
+                "periodEnd": req["input"].get("periodEnd") if ok else None,
+                "service": req["context"]["caller"]["service"],
+                "principalKind": req["context"]["caller"]["onBehalfOf"]["kind"],
+                "principal": req["context"]["caller"]["onBehalfOf"]["id"],
+                "employeeRefs": [e["employeeRef"] for e in resp["result"]["employees"]] if ok else [],
+                "outcome": "served" if ok else "refused",
+                "errorCode": None if ok else resp["error"]["code"],  # a permitted caller's refusal shows its field too
+                "field": None if ok else resp["error"].get("params", {}).get("field")})
+        return resp
+
+    def _handle(self, req, inject=None):
         ctx, op, inp = req["context"], req["operation"], req["input"]
         self.svc = ctx["caller"]["service"]
         rule = self.perm[op]
@@ -251,8 +309,10 @@ class TenantEngine:
             grant = self.grants.get(who["supportGrantId"])
             if not grant or grant["status"] != "active" or op not in grant["covers"]:
                 return self._err("permission_denied")
+        if op in READS and not self.employee_reads:
+            return self._err("permission_denied")  # deny by default: no employee read until the tenant's switch is on (5.1)
         target_op = inp.get("operation")
-        if op in LOOKUPS and target_op in self.perm:  # a missing or unknown target fails the input schema just below
+        if op in LOOKUPS and target_op in WRITES:  # a missing, unknown or read target fails the input schema just below
             target = self.perm[target_op]["services"] + self.perm[op].get("alwaysServices", [])
             if ctx["caller"]["service"] not in target:
                 return self._err("permission_denied")
@@ -267,18 +327,49 @@ class TenantEngine:
             self._grace_elapsed()
         if inject == "clock_advance":
             self._clock_advance()
+        if inject == "approval_lapses" and inp.get("approvalId") in self.approvals:  # section 9
+            self.approvals[inp["approvalId"]]["status"] = "expired"
         if op == "get_outcome":
             return self._lookup(inp)
         if op == "reconcile_unknown":
             return self._reconcile(inp)
         if inject == "unavailable":
             return self._err("engine_unavailable", retryable=True)
+        if op in READS:
+            return self._read(inp, ctx)
         if inject == "drop_request":
             return None
         try:
             return self._write(op, inp, inject)
         except ValueError:  # a timestamp that cannot be read is invalid input, never a crash (section 5)
             return self._err("invalid_request")
+
+    def _read(self, inp, ctx):
+        """Section 5.1: the tenant's employees employed at any time in the period, ordered by employeeRef (code points),
+        one page at a time, projected to the named fields only. The cursor is bound to this tenant (its own store),
+        the calling service, the principal and the query; anything else is invalid_request on /cursor."""
+        start, end = inp["periodStart"], inp["periodEnd"]
+        if end < start:
+            return self._err("invalid_request", params={"field": "/periodEnd"})
+        who = ctx["caller"]["onBehalfOf"]  # the principal's kind and id: ids are not unique across kinds (5.1 item 6)
+        query = (self.svc, who["kind"], who["id"], inp["payrollRunRef"], start, end, inp["pageSize"])
+        last = None
+        if "cursor" in inp:
+            issued = self.cursors.get(inp["cursor"])
+            if issued is None or issued[0] != query:
+                return self._err("invalid_request", params={"field": "/cursor"})
+            last = issued[1]
+        rows = sorted((r for r in self.employees
+                       if r["joiningDate"] <= end and ("leavingDate" not in r or r["leavingDate"] >= start)
+                       and (last is None or r["employeeRef"] > last)), key=lambda r: r["employeeRef"])
+        page = rows[:inp["pageSize"]]
+        result = {"operation": "read_employee_records",
+                  "employees": [{k: r[k] for k in EMPLOYEE_FIELDS if k in r} for r in page]}
+        if len(rows) > len(page):
+            cursor = self._id("cur")
+            self.cursors[cursor] = (query, page[-1]["employeeRef"])
+            result["nextCursor"] = cursor
+        return self._ok(result)
 
     def _roles_allow(self, who, target):
         """Section 4.2: every claimed role must be assigned to this user in this tenant (identity), and one of them
@@ -289,12 +380,13 @@ class TenantEngine:
 
     @staticmethod
     def _bad_text(inp):
-        """Section 5: untrusted text holds no Unicode format (Cf) character and no character of the Tags block
-        (U+E0000 to U+E007F, assigned or not); the schema already refuses the listed controls, bidi marks and separators."""
+        """Section 5: untrusted text holds no Unicode format (Cf) character (FORMAT_CF) and no default-ignorable code point
+        (DEFAULT_IGNORABLE), assigned or not, both pinned at Unicode 18.0.0; the schema already refuses the listed
+        controls, bidi marks, separators and the default-ignorable code points of the Basic Multilingual Plane."""
         fields = [(f"/lines/{i}/description", ln.get("description", "")) for i, ln in enumerate(inp.get("lines", []))]
         fields.append(("/note", inp.get("note", "")))
         for ptr, text in fields:
-            if any(unicodedata.category(c) == "Cf" or 0xE0000 <= ord(c) <= 0xE007F for c in text):
+            if any(_format_cf(ord(c)) or _default_ignorable(ord(c)) for c in text):
                 return ptr
         return None
 
@@ -409,6 +501,9 @@ class TenantEngine:
             result = {"operation": rec["op"], "idempotencyKey": key, "operationId": rec["result"]["operationId"],
                       "status": "not_applied"}
             rec.update(status="not_applied", result=result)
+            a = self.approvals.get(rec.get("approvalId"))
+            if a and a["status"] in ("approved", "executing"):
+                a["status"] = "failed"  # the approval store's own move on a no-effect answer (action-policy table section 7)
         return self._ok(copy.deepcopy(result))
 
     def _write(self, op, inp, inject):
@@ -423,7 +518,9 @@ class TenantEngine:
                 return self._err("reconcile_required", operationId=rec["result"]["operationId"])
             if rec["status"] == "in_progress":
                 return self._err("in_progress", retryable=True, operationId=rec["result"]["operationId"])
-            del self.records[key]  # not_applied: the key is free for the same input
+            # not_applied: the same input may run again; the record is kept until the re-run passes every check and
+            # is replaced only when the effect is attempted, so a refused re-run still answers not_applied (section 6)
+        rerun = rec is not None  # only a not_applied record reaches this point
         refs = [ln["lineRef"] for ln in inp.get("lines", []) if "lineRef" in ln]
         if len(refs) != len(set(refs)):
             return self._err("invalid_request")
@@ -438,7 +535,7 @@ class TenantEngine:
             subject = inp.get("invoiceRef") or inp.get("payrollRunRef")
             digest = inp.get("expectedDigest") or inp.get("sourceDigest")
             a = self.approvals.get(inp["approvalId"])
-            if not a or a["status"] != "approved" or a["subjectRef"] != subject or a["digest"] != digest:
+            if not self._approval_passes(a, rerun) or a["subjectRef"] != subject or a["digest"] != digest:
                 return self._err("approval_required")
             if op == "submit_approved_invoice" and inp["invoiceRef"] not in self.drafts:
                 return self._err("approval_required")  # no draft held: nothing to recompute from, never hash an empty draft
@@ -459,6 +556,15 @@ class TenantEngine:
                 if mismatch:
                     return self._err("natural_key_conflict", effectRef=ref, mismatch=mismatch)
             return self._err("duplicate_effect", effectRef=ref)
+        if op == "record_payment":
+            # ADR-0027, record-ownership section 6.5 rule 4: the approved posting proposal for this payment and these figures;
+            # after the existing-effect check, so a changed redelivery stays natural_key_conflict (4.3, 6 rule 5)
+            a = self.approvals.get(inp["approvalId"])
+            subject = {"providerRef": inp["providerRef"], "providerPaymentId": inp["providerPaymentId"]}
+            if not self._approval_passes(a, rerun, expiry_required=True) or a["subjectRef"] != subject \
+                    or a["digest"] != self._digest(op, inp) \
+                    or not self._payment_approver_eligible(a, inp):
+                return self._err("approval_required")
         refusal = self._check(op, inp)
         if refusal:
             return refusal
@@ -467,7 +573,7 @@ class TenantEngine:
         if inject == "slow_commit":  # the attempt is still running; the caller's transport times out
             shown = {"operation": op, "idempotencyKey": key, "operationId": op_id, "status": "in_progress"}
             self.records[key] = {"op": op, "hash": h, "status": "in_progress", "result": shown, "natural": nat,
-                                 "lines": sorted(line_keys)}
+                                 "lines": sorted(line_keys), "approvalId": inp.get("approvalId")}
             self.inflight[nat] = key
             for lk in line_keys:  # a running import holds its bank lines too
                 self.inflight[lk] = key
@@ -480,7 +586,7 @@ class TenantEngine:
         if inject in ("fail_unknown", "commit_unknown", "pending_unknown"):
             shown = {"operation": op, "idempotencyKey": key, "operationId": op_id, "status": "unknown"}
             self.records[key] = {"op": op, "hash": h, "status": "unknown", "result": shown, "natural": nat,
-                                 "lines": sorted(line_keys)}
+                                 "lines": sorted(line_keys), "approvalId": inp.get("approvalId")}
             self.locked[nat] = key
             for lk in line_keys:
                 self.locked[lk] = key
@@ -501,6 +607,68 @@ class TenantEngine:
         if inject == "lose_response":
             return None
         return self._ok(copy.deepcopy(result))
+
+    def _approval_passes(self, a, rerun, expiry_required=False):
+        """Section 4.2: the approval store judges expiry at the read from its trusted clock; `approved` and `executing`
+        pass, `failed` only for the re-run of the same key and input (after not_applied) before expiry; all else refuses.
+        For `record_payment` (expiry_required) a record with no usable `expiresAt` never passes: R3 expiry applies, so an
+        approval that cannot expire is refused (fail closed; BO-C-070)."""
+        if not a:
+            return False
+        if expiry_required and (not isinstance(a.get("expiresAt"), str) or not _valid_ts(a["expiresAt"])):
+            return False
+        if "expiresAt" in a and _ts(a["expiresAt"]) <= self.now:
+            return False
+        return a["status"] in ("approved", "executing") or (a["status"] == "failed" and rerun)
+
+    def _payment_approvals_required(self, inp):
+        """AP-PAY-07 (partner, 2026-12-08): one approver up to the tenant's threshold, two above it. Compared as integers
+        in the currency's minor units, never as floats. Unset, malformed or in another currency than the payment's: two
+        (fail closed; Eldon, 2026-12-09, BO-C-071). Never converted between currencies."""
+        t = self.pay_threshold
+        if not isinstance(t, dict) or set(t) != {"amountMinor", "currency"} or type(t["amountMinor"]) is not int \
+                or t["amountMinor"] < 0 or t["currency"] not in MINOR_UNITS:
+            return 2
+        if t["currency"] != inp["currency"]:
+            return 2  # no conversion: a payment in another currency than the threshold's needs two approvers
+        minor = Decimal(inp["amount"]).scaleb(MINOR_UNITS[inp["currency"]])
+        if minor != minor.to_integral_value():
+            return None
+        return 1 if int(minor) <= t["amountMinor"] else 2
+
+    def _payment_approver_eligible(self, a, inp):
+        """Section 4.2 and AP-PAY-07 (Eldon and the partner, 2026-12-08), judged by the approval store at the read from
+        its own record: each approver is a human who is the tenant owner or holds the owner-granted finance approver
+        role and is never the recorded initiator; above the tenant threshold, or in another currency than the threshold's,
+        a second, different approver; the owner alone through break-glass with a written reason, at any amount and in
+        any currency, including for a proposal the owner initiated (Eldon, 2026-12-09, BO-C-071). A missing field refuses."""
+        def text(v):
+            return isinstance(v, str) and bool(v.strip())
+
+        ini, bg = a.get("initiator"), a.get("breakGlass")
+        if not isinstance(ini, dict) or ini.get("kind") not in ("system", "user") or not text(ini.get("id")):
+            return False  # no initiator recorded, one that is neither the platform nor a user, or an id that is no string
+        approvers = [a.get("approver")] + ([a["secondApprover"]] if "secondApprover" in a else [])
+        for apr in approvers:
+            if not isinstance(apr, dict) or apr.get("kind") != "user" or not text(apr.get("id")):
+                return False  # only a human approves (ADR-0027); agents and systems never do; ids are strings, never coerced
+            roles = apr.get("roleIds")
+            if not isinstance(roles, list) or not all(isinstance(r, str) for r in roles):
+                return False  # roles are a list of strings; an object, a nested list or a string fails closed
+            if not {"owner", "finance_approver"} & set(roles):
+                return False
+        if len(approvers) == 2 and approvers[0]["id"] == approvers[1]["id"]:
+            return False  # two approvals by one person count once
+        if bg is not None:
+            reason = bg.get("reason") if isinstance(bg, dict) else None
+            if len(approvers) != 1 or "owner" not in approvers[0]["roleIds"] \
+                    or not isinstance(reason, str) or not reason.strip():
+                return False  # break-glass is the owner's alone, with a written reason
+            return True  # owner break-glass: any amount, any currency, own proposal allowed; audit-logged by the store
+        if ini["kind"] == "user" and any(apr["id"] == ini["id"] for apr in approvers):
+            return False  # the initiator never approves, first or second
+        need = self._payment_approvals_required(inp)
+        return need is not None and len(approvers) >= need
 
     @staticmethod
     def _exact_numbers(node):
@@ -523,9 +691,12 @@ class TenantEngine:
 
     def _digest(self, op, inp):
         """Section 4.2: SHA-256 over canonical JSON of what will be posted, taken from the lines in the call
-        (payroll) or from the draft the engine side holds (invoice), never from the caller's claim."""
+        (payroll, payment) or from the draft the engine side holds (invoice), never from the caller's claim."""
         if op == "post_payroll_journal":
             body = {k: inp[k] for k in ("payrollRunRef", "postingDate", "currency", "lines")}
+        elif op == "record_payment":
+            # the operation is in the digest so an approval for another operation on the same payment never matches
+            body = {"operation": op, **{k: inp[k] for k in PAYMENT_DIGEST if k in inp}}
         else:
             body = {"invoiceRef": inp["invoiceRef"], "draft": self.drafts.get(inp["invoiceRef"])}
         return "sha256:" + hashlib.sha256(canonical(body)).hexdigest()
@@ -646,7 +817,7 @@ def test_vectors_have_unique_ids_and_cover_the_rules():
             if s.get("inject") in PARKED:
                 assert s["op"] not in ("reserve_stock", "release_stock"), "the reference parks only attempts that touch no stock"
     ops = {s["op"] for v in VECTORS["vectors"] for s in v["steps"]}
-    assert set(WRITES) | set(LOOKUPS) <= ops
+    assert set(WRITES) | set(LOOKUPS) | set(READS) <= ops
     for vid in ids:
         assert vid in DOC, f"{vid} not listed in business-operations.md section 10"
 
@@ -687,6 +858,9 @@ def test_vector(vec):
                 cur = step["input"]
                 for part in err["params"]["field"].strip("/").split("/"):  # params.field is a JSON Pointer into the input
                     cur = cur[int(part)] if isinstance(cur, list) else cur[part]
+        if step["op"] in READS and resp["ok"]:  # 5.1 item 6: nextCursor only while more remain, so a last page has none
+            pages_on = "/result/nextCursor" in step.get("save", {}).values()
+            assert ("nextCursor" in resp["result"]) == pages_on, f"{vec['id']} step {i}: nextCursor present iff saved"
         if "auditIn" in step:  # tenant audit ids are aud_<n>ref, the security log's are aud_sec<n> (section 4.3)
             assert resp["auditId"].startswith("aud_sec") == (step["auditIn"] == "security"), f"{vec['id']} step {i}: wrong audit store"
         for name, ptr in step.get("save", {}).items():
@@ -711,19 +885,42 @@ def _doc_permissions():
 
 def test_permission_table_in_doc_matches_the_vector_file():
     doc, perm = _doc_permissions(), VECTORS["permissions"]
-    assert set(doc) == set(perm) == set(WRITES) | set(LOOKUPS), "the doc and the vectors list different operations"
+    assert set(doc) == set(perm) == set(WRITES) | set(LOOKUPS) | set(READS), "the doc and the vectors list different operations"
     writes = {op: set(perm[op]["services"]) for op in WRITES}
     for op, (services, kinds, approval) in doc.items():
         assert kinds == set(perm[op]["onBehalfOf"]), f"{op}: onBehalfOf differs between doc and vectors"
-        if op in WRITES:
-            assert {x.strip() for x in services.split(",")} == writes[op], f"{op}: services differ between doc and vectors"
+        if op in WRITES or op in READS:
+            assert {x.strip() for x in services.split(",")} == set(perm[op]["services"]), f"{op}: services differ between doc and vectors"
         else:
             named = {x.strip() for x in services.replace("a service allowed the target write, or", "").split(",")}
             always = set(perm[op].get("alwaysServices", []))
             assert named == always, f"{op}: the services named in the doc differ from alwaysServices"
             expected = set().union(*writes.values()) | always if services.startswith("a service allowed") else always
             assert set(perm[op]["services"]) == expected, f"{op}: services differ between doc and vectors"
-        assert ("approvalId" in approval) == (op in ("submit_approved_invoice", "post_payroll_journal")), f"{op}: approval column"
+        assert ("approvalId" in approval) == (op in APPROVED), f"{op}: approval column"
+    # ADR-0027 and record-ownership section 6.5 rule 4: every payment posting waits for a human approval (DSC-033)
+    assert "record-ownership.md" in doc["record_payment"][2] and "6.5 rule 4" in doc["record_payment"][2]
+
+
+def test_payment_row_is_ap_pay_07_not_the_checkout_row():
+    """DSC-033: `record_payment` is action-policy row AP-PAY-07; AP-PAY-01 is the DSC-021 hosted checkout row."""
+    assert "AP-PAY-07" in DOC and "AP-PAY-01" not in DOC
+    vectors = json.dumps(VECTORS, ensure_ascii=False)
+    assert "AP-PAY-07" in vectors and "AP-PAY-01" not in vectors
+
+
+def test_every_approved_write_requires_an_approval_id():
+    """DSC-033: a write the table marks as approved cannot be sent without `approvalId`; the schema refuses it."""
+    for op in APPROVED:
+        assert "approvalId" in SCHEMA["$defs"][f"input_{op}"]["required"], op
+    step = next(s for v in VECTORS["vectors"] for s in v["steps"] if s["op"] == "record_payment" and s["as"] == "payments")
+    req = _build(step, VECTORS, 1)
+    assert not list(REQUEST.iter_errors(req))
+    del req["input"]["approvalId"]
+    assert list(REQUEST.iter_errors(req)), "record_payment without approvalId must fail the schema"
+    # every posted payment field is digested (4.2): a field added to the input must join the digest
+    posted = set(SCHEMA["$defs"]["input_record_payment"]["properties"]) - {"idempotencyKey", "approvalId"}
+    assert posted == set(PAYMENT_DIGEST), "PAYMENT_DIGEST differs from the record_payment input fields"
 
 
 def test_schema_refuses_separators_in_text_and_raw_principal_ids():
@@ -757,7 +954,8 @@ def test_calendar_check_finds_nonexistent_dates():
     assert TenantEngine._bad_calendar({"lines": [{"bookingDate": "2026-13-45"}]}) == "/lines/0/bookingDate"
     assert TenantEngine._bad_calendar({"expiresAt": "2026-12-04T25:00:00Z"}) == "/expiresAt"
     assert TenantEngine._bad_calendar({"postingDate": "2024-02-29", "expiresAt": "2026-12-04T10:15:00Z"}) is None
-    assert DATE_FIELDS == {"expiresAt", "postingDate", "receivedAt", "bookingDate", "valueDate"}
+    assert DATE_FIELDS == {"expiresAt", "postingDate", "receivedAt", "bookingDate", "valueDate", "periodStart", "periodEnd",
+                           "joiningDate", "leavingDate"}
 
 
 def test_error_has_no_free_text_and_binds_the_message_key():
@@ -831,6 +1029,33 @@ def test_engine_refuses_the_whole_tag_block():
     assert TenantEngine._bad_text({"lines": [{"description": "Transfer ref 49 تحويل"}]}) is None
 
 
+EXTERNAL_TEXT = Draft202012Validator({"$schema": SCHEMA["$schema"], "$defs": SCHEMA["$defs"], "$ref": "#/$defs/externalText"})
+
+
+def test_every_default_ignorable_code_point_is_refused():
+    """Section 5 (DSC-031): every Default_Ignorable_Code_Point of Unicode 18.0.0 is refused in untrusted text. The schema
+    refuses those of the Basic Multilingual Plane; the engine side refuses all of them, and is the only refusal outside
+    that plane (a portable pattern cannot express supplementary ranges)."""
+    assert all(lo <= hi for lo, hi in DEFAULT_IGNORABLE)
+    assert all(a[1] < b[0] for a, b in zip(DEFAULT_IGNORABLE, DEFAULT_IGNORABLE[1:])), "sorted, not overlapping"
+    assert sum(hi - lo + 1 for lo, hi in DEFAULT_IGNORABLE) == 4174    # Unicode 18.0.0 DerivedCoreProperties.txt
+    for lo, hi in DEFAULT_IGNORABLE:
+        for cp in range(lo, hi + 1):
+            text = "ref " + chr(cp) + " 49"
+            if cp <= 0xFFFF:
+                assert not EXTERNAL_TEXT.is_valid(text), hex(cp)
+            else:
+                assert EXTERNAL_TEXT.is_valid(text), hex(cp)              # the engine side is the only refusal here
+            assert TenantEngine._bad_text({"lines": [{"description": text}]}) == "/lines/0/description", hex(cp)
+            assert TenantEngine._bad_text({"note": text}) == "/note", hex(cp)
+
+
+def test_arabic_and_latin_bank_text_still_passes():
+    for text in ("Transfer ref 49 تحويل", "حوالة واردة من مؤسسة النور ٤٩", "POS 1234 مدى", "Salary – Dec ١٤٤٨"):
+        assert EXTERNAL_TEXT.is_valid(text), text
+        assert TenantEngine._bad_text({"lines": [{"description": text}], "note": text}) is None, text
+
+
 def test_loader_refuses_a_duplicate_member_name_and_keeps_the_number_token():
     """Section 4.2: a request or stored draft with a duplicate member name is refused; the integer check reads the
     number token's exact decimal value, so 100.00000000000000001 is not an integer even though it parses to 100.0."""
@@ -839,3 +1064,188 @@ def test_loader_refuses_a_duplicate_member_name_and_keeps_the_number_token():
     assert not TenantEngine._exact_numbers(_load('{"units": 100.00000000000000001}'))
     assert TenantEngine._exact_numbers(_load('{"units": 100.0}')) and TenantEngine._exact_numbers(_load('{"units": 9007199254740991}'))
     assert not TenantEngine._exact_numbers(_load('{"units": -9007199254740992}'))
+
+
+def test_every_format_code_point_is_refused():
+    """Section 5: every format (Cf) code point of Unicode 18.0.0 is refused in untrusted text, whatever Unicode version
+    the interpreter ships. Those that are not default-ignorable and not in the schema pattern (U+0600 to U+0605, U+06DD,
+    U+070F, U+0890, U+0891, U+08E2, U+110BD, U+110CD, U+13430 to U+1343F) are refused on the engine side only."""
+    assert all(lo <= hi for lo, hi in FORMAT_CF)
+    assert all(a[1] < b[0] for a, b in zip(FORMAT_CF, FORMAT_CF[1:])), "sorted, not overlapping"
+    assert sum(hi - lo + 1 for lo, hi in FORMAT_CF) == 170              # Unicode 18.0.0 DerivedGeneralCategory.txt
+    engine_only = set()
+    for lo, hi in FORMAT_CF:
+        for cp in range(lo, hi + 1):
+            text = "ref " + chr(cp) + " 49"
+            if EXTERNAL_TEXT.is_valid(text):
+                engine_only.add(cp)
+            assert TenantEngine._bad_text({"lines": [{"description": text}]}) == "/lines/0/description", hex(cp)
+            assert TenantEngine._bad_text({"note": text}) == "/note", hex(cp)
+    assert engine_only == {*range(0x0600, 0x0606), 0x06DD, 0x070F, 0x0890, 0x0891, 0x08E2, 0x110BD, 0x110CD,
+                           *range(0x13430, 0x13440), *range(0x1BCA0, 0x1BCA4), *range(0x1D173, 0x1D17B),
+                           0xE0001, *range(0xE0020, 0xE0080)}
+
+
+def test_vectors_pin_engine_side_format_characters_in_both_fields():
+    """BO-C-050 carries engine-only Cf code points (U+0600, U+110BD, U+13430, U+1343F) in bank text and a refused code point in
+    the reconcile `note`, so an engine side that skips either check fails a vector."""
+    vec = next(v for v in VECTORS["vectors"] if v["id"] == "BO-C-050")
+    descs = {ln["description"] for st in vec["steps"] for ln in st["input"].get("lines", [])}
+    for cp in (0x0600, 0x110BD, 0x13430, 0x1343F):
+        assert _format_cf(cp) and not _default_ignorable(cp)
+        assert any(chr(cp) in d for d in descs), hex(cp)
+    notes = [st for st in vec["steps"] if st["op"] == "reconcile_unknown" and "note" in st["input"]]
+    assert {st["expect"]["error"].get("params", {}).get("field") for st in notes} == {None, "/note"}
+
+
+# ---------------------------------------------------------------- 5. the employee read (0.4.0, GOV-095, ADR-0108)
+
+SALARY_LIKE = re.compile(r"salary|slip|structure|pay|wage|allowance|deduction|bank|iban|account|national|passport|"
+                         r"birth|gender|phone|email|address|document|tax|grade|bonus|loan", re.I)
+
+
+def test_employee_read_returns_only_the_named_fields():
+    """ADR-0076 item 8: the read returns only fields named in ADR-0108 and never a salary structure or salary slip field.
+    The allow-list is closed at every level; the name scan is a second guard."""
+    d = SCHEMA["$defs"]
+    rec = d["employeeRecord"]
+    assert rec["additionalProperties"] is False and set(rec["properties"]) == set(EMPLOYEE_FIELDS)
+    assert not [f for f in rec["properties"] if SALARY_LIKE.search(f)]
+    res = d["readResult"]
+    assert res["additionalProperties"] is False and set(res["properties"]) == {"operation", "employees", "nextCursor"}
+    assert res["properties"]["employees"]["items"] == {"$ref": "#/$defs/employeeRecord"}
+    adr = (C.parent / "docs/decisions/ADR-0108-business-operations-0-4-0-employee-read.md").read_text(encoding="utf-8")
+    named = set(re.findall(r"^\| `([A-Za-z]+)` \|", adr, re.M))
+    assert named == set(EMPLOYEE_FIELDS), "the ADR's field table and the schema differ"
+    assert named == _doc_codes_any("### 5.1 Employee read", r"^\| `([A-Za-z]+)` \|"), "the contract's field table differs"
+
+
+def _doc_codes_any(heading, pattern):
+    part = DOC.split(heading, 1)[1].split("\n## ", 1)[0].split("\n### ", 1)[0]
+    return set(re.findall(pattern, part, re.M))
+
+
+def test_employee_read_is_no_write_and_cannot_be_looked_up():
+    d = SCHEMA["$defs"]
+    inp = d["input_read_employee_records"]
+    assert "idempotencyKey" not in inp["properties"] and inp["additionalProperties"] is False
+    assert "read_employee_records" not in d["writeOperation"]["enum"], "get_outcome and reconcile_unknown never target a read"
+    assert set(inp["properties"]) == {"payrollRunRef", "periodStart", "periodEnd", "pageSize", "cursor"}, \
+        "no filter or sort on a field the read does not return"
+    ok = {"ok": True, "auditId": "aud_fixture0001", "replayed": False,
+          "result": {"operation": "read_employee_records", "employees": [
+              {"employeeRef": "EMP-1", "joiningDate": "2024-01-01"}]}}
+    assert RESPONSE.is_valid(ok)
+    assert not RESPONSE.is_valid({**ok, "replayed": True}), "a read never replays"
+    leak = copy.deepcopy(ok)
+    leak["result"]["employees"][0]["baseSalary"] = "12000.00"
+    assert not RESPONSE.is_valid(leak), "an unnamed field fails the schema"
+    leak = copy.deepcopy(ok)
+    leak["result"]["salaryStructureRef"] = "SS-1"
+    assert not RESPONSE.is_valid(leak)
+
+
+def test_employee_read_vectors_never_return_an_unnamed_field_or_value():
+    """Every read response in the vectors carries only the named fields, and no value of a fixture field that is not
+    named (salary structure, salary slips, bank account, identity numbers, birth date) reaches any response string."""
+    reads = [s for v in VECTORS["vectors"] for s in v["steps"] if s["op"] in READS]
+    assert len(reads) >= 10
+    hidden = set()
+    for state in [VECTORS["state"], *VECTORS["otherTenants"].values()]:
+        for raw in state.get("employees", []):
+            assert set(raw) - set(EMPLOYEE_FIELDS), "the fixture must hold fields the read may not return"
+            for k, v in raw.items():
+                if k not in EMPLOYEE_FIELDS:
+                    hidden |= set(_strings(v))
+    assert any(SALARY_LIKE.search(k) for st in [VECTORS["state"]] for r in st["employees"] for k in r)
+    eng_states = {VECTORS["context"]["tenantId"]: copy.deepcopy(VECTORS["state"])}
+    for tid, other in VECTORS["otherTenants"].items():
+        eng_states[tid] = {"now": VECTORS["state"]["now"], **copy.deepcopy(other)}
+    for vec in VECTORS["vectors"]:
+        if not any(s["op"] in READS for s in vec["steps"]):
+            continue
+        state = copy.deepcopy(VECTORS["state"])
+        state.update(copy.deepcopy(vec.get("state", {})))
+        tenants = {**eng_states, VECTORS["context"]["tenantId"]: state}
+        eng = ReferenceEngine(tenants, VECTORS["permissions"])
+        saved = {}
+        for i, step in enumerate(vec["steps"]):
+            step = json.loads(re.sub(r'"\$([a-zA-Z]+)"', lambda m: json.dumps(saved[m.group(1)]), json.dumps(step)))
+            resp = eng.handle(_build(step, VECTORS, i), step.get("inject"))
+            if resp is None:
+                continue
+            assert not set(_strings(resp)) & hidden, f"{vec['id']} step {i}: a value of an unnamed field was returned"
+            for emp in (resp.get("result") or {}).get("employees", []):
+                assert set(emp) <= set(EMPLOYEE_FIELDS), f"{vec['id']} step {i}"
+            for name, ptr in step.get("save", {}).items():
+                cur = resp
+                for part in ptr.strip("/").split("/"):
+                    cur = cur[int(part)] if isinstance(cur, list) else cur[part]
+                saved[name] = cur
+
+
+def test_employee_reads_are_audited_in_the_tenant_store():
+    """Section 5.1: every employee read, served or refused after the tenant is known, is written to that tenant's audit
+    store with the run, the period, the principal and the employee refs returned, never the field values; a refusal
+    records the calling service, the principal (kind and id) and the error code, and a permitted caller's refusal also
+    its params.field, so cursor probing shows in the tenant's audit."""
+    state = copy.deepcopy(VECTORS["state"])
+    eng = ReferenceEngine({VECTORS["context"]["tenantId"]: state}, VECTORS["permissions"])
+    step = next(s for v in VECTORS["vectors"] if v["id"] == "BO-C-072" for s in v["steps"] if s["op"] in READS)
+    resp = eng.handle(_build(step, VECTORS, 1))
+    assert resp["ok"] and not resp["auditId"].startswith("aud_sec")
+    log = eng.tenants[VECTORS["context"]["tenantId"]].read_log
+    keys = {"auditId", "payrollRunRef", "periodStart", "periodEnd", "service", "principalKind", "principal",
+            "employeeRefs", "outcome", "errorCode", "field"}
+    assert log[-1]["errorCode"] is None and log[-1]["field"] is None
+    assert log and log[-1]["auditId"] == resp["auditId"] and log[-1]["outcome"] == "served"
+    assert log[-1]["employeeRefs"] == [e["employeeRef"] for e in resp["result"]["employees"]]
+    assert (log[-1]["payrollRunRef"], log[-1]["periodStart"], log[-1]["periodEnd"]) == (
+        step["input"]["payrollRunRef"], step["input"]["periodStart"], step["input"]["periodEnd"])
+    assert set(log[-1]) == keys
+    refused = next(s for v in VECTORS["vectors"] if v["id"] == "BO-C-073" for s in v["steps"] if s["as"] == "storefront")
+    resp = eng.handle(_build(refused, VECTORS, 2))
+    assert not resp["ok"] and not resp["auditId"].startswith("aud_sec")
+    assert len(log) == 2 and log[-1]["auditId"] == resp["auditId"] and log[-1]["outcome"] == "refused"
+    assert set(log[-1]) == keys and log[-1]["service"] == "storefront"
+    assert log[-1]["principal"] == VECTORS["callers"]["storefront"]["onBehalfOf"]["id"]
+    assert log[-1]["payrollRunRef"] is None and log[-1]["periodStart"] is None and log[-1]["periodEnd"] is None
+    assert log[-1]["employeeRefs"] == [], "a refusal records no run, period or employee ref: its input is never parsed"
+    assert log[-1]["errorCode"] == "permission_denied" and log[-1]["field"] is None
+    probe = {**step, "input": {**step["input"], "cursor": "cur_99999999ref"}}  # a permitted caller probing cursors
+    resp = eng.handle(_build(probe, VECTORS, 3))
+    assert not resp["ok"] and resp["error"]["code"] == "invalid_request"
+    assert len(log) == 3 and log[-1]["outcome"] == "refused" and log[-1]["auditId"] == resp["auditId"]
+    assert (log[-1]["errorCode"], log[-1]["field"]) == ("invalid_request", "/cursor")
+    assert log[-1]["payrollRunRef"] is None and log[-1]["employeeRefs"] == [], "a refusal records no other input"
+
+
+def test_a_lookup_on_the_read_is_invalid_input_for_every_caller():
+    """4.3 item 2: the permission step compares a lookup's target with the closed write list, so a lookup naming the
+    read fails the input schema (invalid_request) for every caller alike, never permission_denied for some."""
+    for who in ("payroll", "storefront", "bank"):
+        eng = ReferenceEngine({VECTORS["context"]["tenantId"]: copy.deepcopy(VECTORS["state"])}, VECTORS["permissions"])
+        step = {"op": "get_outcome", "as": who,
+                "input": {"idempotencyKey": "01JQK000770000000000000000", "operation": "read_employee_records"}}
+        resp = eng.handle(_build(step, VECTORS, 1))
+        assert not resp["ok"] and resp["error"]["code"] == "invalid_request", who
+
+
+def test_a_read_cursor_is_bound_to_the_principal_kind_and_id():
+    """5.1 item 6: a cursor is bound to the principal's kind and id, so a user whose id equals a system principal's id
+    cannot continue that principal's read."""
+    state = copy.deepcopy(VECTORS["state"])
+    sys_id = VECTORS["callers"]["payroll"]["onBehalfOf"]["id"]
+    state["roleAssignments"][sys_id] = ["payroll_reader"]
+    eng = ReferenceEngine({VECTORS["context"]["tenantId"]: state}, VECTORS["permissions"])
+    vf = copy.deepcopy(VECTORS)
+    vf["callers"]["same_id_user"] = {"service": "payroll_service",
+                                     "onBehalfOf": {"kind": "user", "id": sys_id, "roleIds": ["payroll_reader"]}}
+    inp = {"payrollRunRef": "PAYRUN-2026-11", "periodStart": "2026-11-01", "periodEnd": "2026-11-30", "pageSize": 2}
+    first = eng.handle(_build({"op": "read_employee_records", "as": "payroll", "input": inp}, vf, 1))
+    assert first["ok"] and "nextCursor" in first["result"]
+    nxt = {**inp, "cursor": first["result"]["nextCursor"]}
+    assert eng.handle(_build({"op": "read_employee_records", "as": "same_id_user", "input": inp}, vf, 2))["ok"]
+    resp = eng.handle(_build({"op": "read_employee_records", "as": "same_id_user", "input": nxt}, vf, 3))
+    assert not resp["ok"] and resp["error"].get("params") == {"field": "/cursor"}
+    assert eng.handle(_build({"op": "read_employee_records", "as": "payroll", "input": nxt}, vf, 4))["ok"]

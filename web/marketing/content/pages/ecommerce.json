@@ -8,7 +8,7 @@
     "h1": "Orders come in online, but stock, cash on delivery and returns live in different sheets.",
     "answer": "Seshna turns each online order into a sales order against live stock, tracks cash on delivery until the courier pays you, and records returns as credit notes.",
     "blueprint": {
-      "intro": "An online seller's Blueprint joins the shop to stock, payments and the books. Sesh proposes it after the interview, and you change it by chat.",
+      "intro": "An online seller's Blueprint joins the shop to stock, payments and the books. {assistant} proposes it after the interview, and you change it by chat.",
       "modules": [
         {
           "slug": "storefront",
@@ -32,7 +32,7 @@
         },
         {
           "slug": "inbox",
-          "why": "Customer messages from WhatsApp and other channels next to their orders, with replies drafted by Sesh for a person to send."
+          "why": "Customer messages from WhatsApp and other channels next to their orders, with replies drafted by {assistant} for a person to send."
         },
         {
           "slug": "accounting",
@@ -47,7 +47,7 @@
     "monthInLife": [
       {
         "title": "Orders arrive",
-        "body": "Online orders land as sales orders and reserve stock. A customer asking about delivery on WhatsApp appears next to the order, and Sesh drafts the reply for a person to send."
+        "body": "Online orders land as sales orders and reserve stock. A customer asking about delivery on WhatsApp appears next to the order, and {assistant} drafts the reply for a person to send."
       },
       {
         "title": "Packing and dispatch",
@@ -59,7 +59,7 @@
       },
       {
         "title": "Returns",
-        "body": "A customer returns an item. The warehouse receives it, Sesh drafts the credit note, and a person confirms it. A refund is never drafted or sent by Sesh."
+        "body": "A customer returns an item. The warehouse receives it, {assistant} drafts the credit note, and a person confirms it. A refund is never drafted or sent by {assistant}."
       },
       {
         "title": "A campaign, then month end",
@@ -119,7 +119,7 @@
       },
       {
         "q": "How are returns and refunds handled?",
-        "a": "A return becomes a credit note against the original invoice, so stock and VAT reverse. A refund to the customer always needs a person, and Sesh never drafts or sends one."
+        "a": "A return becomes a credit note against the original invoice, so stock and VAT reverse. A refund to the customer always needs a person, and {assistant} never drafts or sends one."
       },
       {
         "q": "Does Seshna replace my online store platform?",
@@ -131,7 +131,7 @@
       },
       {
         "q": "Can customers ask about their order on WhatsApp?",
-        "a": "Yes. The message appears in the inbox next to the order. Sesh drafts a reply and a person sends it."
+        "a": "Yes. The message appears in the inbox next to the order. {assistant} drafts a reply and a person sends it."
       }
     ],
     "alsoUses": [
@@ -152,7 +152,7 @@
     "h1": "طلباتك عبر الإنترنت، ومخزونك ومرتجعاتك في جداول متفرقة؟",
     "answer": "يحوّل <bdi>Seshna</bdi> كل طلب إلكتروني إلى أمر بيع على المخزون الفعلي، ويتابع مبالغ الدفع عند الاستلام إلى أن تسدّدها لك شركة الشحن، ويسجّل كل مرتجع كإشعار دائن.",
     "blueprint": {
-      "intro": "مخطط البائع عبر الإنترنت يربط المتجر بالمخزون والمدفوعات والدفاتر. يقترحه <bdi>Sesh</bdi> بعد المقابلة، وتعدّله أنت بالمحادثة.",
+      "intro": "مخطط البائع عبر الإنترنت يربط المتجر بالمخزون والمدفوعات والدفاتر. يقترحه <bdi>{assistant}</bdi> بعد المقابلة، وتعدّله أنت بالمحادثة.",
       "modules": [
         {
           "slug": "storefront",
@@ -176,7 +176,7 @@
         },
         {
           "slug": "inbox",
-          "why": "رسائل العملاء من واتساب وغيره تظهر بجانب طلباتهم. يكتب <bdi>Sesh</bdi> مسودات الردود، ويرسلها شخص."
+          "why": "رسائل العملاء من واتساب وغيره تظهر بجانب طلباتهم. يكتب <bdi>{assistant}</bdi> مسودات الردود، ويرسلها شخص."
         },
         {
           "slug": "accounting",
@@ -191,7 +191,7 @@
     "monthInLife": [
       {
         "title": "وصول الطلبات",
-        "body": "تصل الطلبات الإلكترونية كأوامر بيع وتحجز المخزون. وإذا سأل عميل عن التوصيل على واتساب، ظهرت رسالته بجانب طلبه، وجهّز <bdi>Sesh</bdi> مسودة الرد ليرسلها شخص."
+        "body": "تصل الطلبات الإلكترونية كأوامر بيع وتحجز المخزون. وإذا سأل عميل عن التوصيل على واتساب، ظهرت رسالته بجانب طلبه، وجهّز <bdi>{assistant}</bdi> مسودة الرد ليرسلها شخص."
       },
       {
         "title": "التغليف والشحن",
@@ -203,7 +203,7 @@
       },
       {
         "title": "المرتجعات",
-        "body": "يعيد عميل صنفا، فيستلمه المستودع، ويجهّز <bdi>Sesh</bdi> مسودة الإشعار الدائن، ويؤكدها شخص. أما رد المبلغ فلا يجهّزه <bdi>Sesh</bdi> ولا يرسله أبدا."
+        "body": "يعيد عميل صنفا، فيستلمه المستودع، ويجهّز <bdi>{assistant}</bdi> مسودة الإشعار الدائن، ويؤكدها شخص. أما رد المبلغ فلا يجهّزه <bdi>{assistant}</bdi> ولا يرسله أبدا."
       },
       {
         "title": "حملة، ثم نهاية الشهر",
@@ -263,7 +263,7 @@
       },
       {
         "q": "كيف أتعامل مع المرتجعات ورد المبالغ؟",
-        "a": "يصبح المرتجع إشعارا دائنا على الفاتورة الأصلية، فيُعكس المخزون وضريبة القيمة المضافة. أما رد المبلغ إلى العميل فيتولاه شخص دائما، ولا يجهّزه <bdi>Sesh</bdi> ولا يرسله أبدا."
+        "a": "يصبح المرتجع إشعارا دائنا على الفاتورة الأصلية، فيُعكس المخزون وضريبة القيمة المضافة. أما رد المبلغ إلى العميل فيتولاه شخص دائما، ولا يجهّزه <bdi>{assistant}</bdi> ولا يرسله أبدا."
       },
       {
         "q": "هل يغنيني <bdi>Seshna</bdi> عن منصة متجري الإلكتروني؟",
@@ -275,7 +275,7 @@
       },
       {
         "q": "هل يستطيع العملاء السؤال عن طلباتهم على واتساب؟",
-        "a": "نعم. تظهر الرسالة في صندوق الوارد بجانب الطلب. يكتب <bdi>Sesh</bdi> مسودة الرد، ويرسلها شخص."
+        "a": "نعم. تظهر الرسالة في صندوق الوارد بجانب الطلب. يكتب <bdi>{assistant}</bdi> مسودة الرد، ويرسلها شخص."
       }
     ],
     "alsoUses": [

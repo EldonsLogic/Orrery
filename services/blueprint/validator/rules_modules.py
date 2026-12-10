@@ -96,7 +96,7 @@ def rule_modules(bp: dict, ctx: ValidationContext | None, rep: Report) -> None:
     _warehouses(bp, as_dict(modules.get("manufacturing")), rep)
     mkt = as_dict(modules.get("marketing"))
     _messaging(bp, mkt, load_schema(ctx).get("x-messaging-connectors"), rep)
-    _segment_identifiers(mkt, as_dict(modules.get("crm")), ents, rep)
+    _segment_identifiers(bp, mkt, as_dict(modules.get("crm")), ents, rep)
     _email_channel(bp, mkt, load_schema(ctx).get("x-email-connectors"), rep)
     _email_templates(bp, mkt, ents, rep)
     _ab_tests(mkt, rep)
@@ -484,18 +484,117 @@ def _identifier_literal(value: object, ftype: str) -> bool:
     return False
 
 
-def _segment_identifiers(mkt: dict, crm: dict, ents: dict, rep: Report) -> None:
+def _hidden_by_role(bp: dict) -> tuple:
+    """(role id -> {(entity id, field id)} the role's permissions list in hiddenFields,
+    role id -> {entity id} the role holds a permission row on; every row includes read, schema)."""
+    hidden: dict = {}
+    rows: dict = {}
+    for _, r in items(bp.get("roles")):
+        rid = sid(r.get("id"))
+        for _, p in items(r.get("permissions")):
+            rows.setdefault(rid, set()).add(sid(p.get("entity")))
+            for f in as_list(p.get("hiddenFields")):
+                hidden.setdefault(rid, set()).add((sid(p.get("entity")), sid(f)))
+    return hidden, rows
+
+
+def _filter_visibility(field: str, eid: str, ents: dict, roles: set, hidden_by_role: tuple, presence: bool) -> str:
+    """Reason a segment filter reads a field its roles may not see, or ''. A dotted path hops through a declared
+    relation or link field of the audience entity to an entity that exists; otherwise it is refused (for a value
+    op the resolve check reports it, so it is not reported twice). Steps judged: the link field of a link hop and
+    the leaf. Every role of the segment needs a permission row on the audience entity and on the hop target; a
+    child_table relation hop of the audience entity whose target is of kind child follows the parent's row (runtime
+    UNVERIFIED); every other hop needs a row on its target. A link field that shares a relation's id is judged too,
+    and its target needs a row as well. A bare relation id (no .field) needs a row on the relation's target, under
+    the same child_table exemption (#616 review Low 4 and Low 5).
+    An undeclared leaf has no definition to judge (presence on an engine field; BPL-060 judges it)."""
+    hidden, rows = hidden_by_role
+    owner, _, leaf = field.rpartition(".")
+    ent = ents[eid][1]
+    steps = []
+    row_entities = [eid]
+    target_id = eid
+    if owner:
+        link = next((f for _, f in items(ent.get("fields")) if f.get("id") == owner and f.get("type") == "link"), None)
+        rel = next((r for _, r in items(ent.get("relations")) if r.get("id") == owner), None)
+        if rel is not None:
+            target_id = sid(rel.get("target"))
+            if link is not None:  # a link field sharing the relation's id is still judged, and its target needs a row
+                steps.append((eid, owner, link))
+                link_target = sid(link.get("target"))
+                if link_target != target_id:
+                    row_entities.append(link_target)
+        elif link is not None:
+            steps.append((eid, owner, link))
+            target_id = sid(link.get("target"))
+        else:
+            return f"'{owner}' is not a relation or link field of entity '{eid}'" if presence else ""
+        if target_id not in ents:
+            return f"'{owner}' points at entity '{target_id}', which does not exist" if presence else ""
+        child = rel is not None and rel.get("kind") == "child_table" and ents[target_id][1].get("kind") == "child"
+        if not child:
+            row_entities.append(target_id)
+    else:
+        bare = next((r for _, r in items(ent.get("relations")) if r.get("id") == leaf), None)
+        if bare is not None:  # a bare relation id shows which members have a record in its target (#616 Low 4)
+            bare_target = sid(bare.get("target"))
+            if bare_target not in ents:
+                return f"relation '{leaf}' points at entity '{bare_target}', which does not exist"
+            if not (bare.get("kind") == "child_table" and ents[bare_target][1].get("kind") == "child"):
+                row_entities.append(bare_target)
+    for r in sorted(roles):
+        missing = next((e for e in row_entities if e not in rows.get(r, ())), None)
+        if missing is not None:
+            return f"role '{r}' of the segment has no permission row on entity '{missing}'"
+    fdef = next((f for _, f in items(ents[target_id][1].get("fields")) if f.get("id") == leaf), None)
+    steps.append((target_id, leaf, fdef))
+    return _judge(steps, roles, hidden)
+
+
+def _judge(steps: list, roles: set, hidden: dict) -> str:
+    for step_eid, fid, fd in steps:
+        if any((step_eid, fid) in hidden.get(r, ()) for r in roles):
+            return f"'{fid}' is in hiddenFields of a role that sees the segment"
+        if fd is not None and fd.get("computed") is not None:
+            return f"'{fid}' is a computed field"
+        if fd is not None and _restricted(fd, roles):
+            return f"'{fid}' is visible only to roles that do not include every role of the segment"
+    return ""
+
+
+def _segment_identifiers(bp: dict, mkt: dict, crm: dict, ents: dict, rep: Report) -> None:
     """BP-MOD-006 (#398 round-2 review M2, line-by-line items 53 and 57), fail closed. A filter with a value (any op
     other than is_set and is_not_set) is refused when its audience, relation hop or field does not resolve, when the
     field is a contact identifier (type phone or email, on the audience entity or one hop away through a relation or
     a link field), or when the value looks like a phone number or an email address (or is a long whole number on a
-    non-numeric field) whatever the field type. A presence test carries no value and passes, even on an engine field
-    the Blueprint may not declare (BP-MOD-001). Literal values there would keep personal data in Blueprint versions
-    and diffs. Unresolved audience: one error per segment, at its audience."""
+    non-numeric field) whatever the field type. A presence test carries no value; on a plain field id it is not
+    checked for resolution, so it may name an engine field the Blueprint does not declare (BP-MOD-001). On a dotted
+    path, for every op, the owner must be a declared relation or link field of the audience entity and its target
+    entity must exist. Literal values would keep personal data in Blueprint versions and diffs. Unresolved
+    audience: one error per segment with a filter, at its audience.
+
+    Field visibility (#398 post-merge review, finding 1; line-by-line items 3 and 15), every op including presence:
+    a filter is refused when a field it reads (the leaf, and the link field of a link hop) is computed, is in
+    `hiddenFields` of a role in the segment's `visibleToRoles`, or has its own `visibleToRoles` that lacks a role
+    of the segment, or when a role of the segment has no permission row on the audience entity or the hop target
+    (a child_table target follows the parent's row). Otherwise the member count or the recipients would reveal a
+    value the role may not see. A field the Blueprint does not declare cannot be listed in `hiddenFields`
+    (BP-REF-001), so presence on it is not visibility-checked here (BPL-060 duty)."""
     bound = as_dict(crm.get("entities"))
+    hidden_by_role = _hidden_by_role(bp)
     for i, seg in items(mkt.get("segments")):
+        roles = {sid(r) for r in as_list(seg.get("visibleToRoles"))} - {None}
+        for j, flt in items(seg.get("filters")):
+            eid0 = sid(bound.get(seg.get("audience")))
+            if eid0 in ents and isinstance(flt.get("field"), str):
+                why = _filter_visibility(flt["field"], eid0, ents, roles, hidden_by_role,
+                                         flt.get("op") in _PRESENCE_OPS)
+                if why:
+                    rep.error("BP-MOD-006", ptr("modules", "marketing", "segments", i, "filters", j),
+                              f"segment filter on '{flt['field']}' is refused: {why}; the member count would reveal "
+                              "a value the segment's roles may not see")
         filters = [(j, f) for j, f in items(seg.get("filters")) if f.get("op") not in _PRESENCE_OPS]
-        if not filters:
+        if not list(items(seg.get("filters"))):
             continue
         concept = seg.get("audience")
         eid = sid(bound.get(concept))
@@ -509,7 +608,7 @@ def _segment_identifiers(mkt: dict, crm: dict, ents: dict, rep: Report) -> None:
             why = ""
         if why:
             rep.error("BP-MOD-006", ptr("modules", "marketing", "segments", i, "audience"),
-                      f"segment audience does not resolve ({why}), so its filter values cannot be checked")
+                      f"segment audience does not resolve ({why}), so its filters cannot be checked")
             continue
         for j, flt in filters:
             field = flt.get("field")

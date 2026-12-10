@@ -2,13 +2,16 @@
 
 The real adapter (apps/engine, BPL-012) provides its own subclass and points `ADAPTER_HARNESS=module:factory` at it.
 Every method here is required: a harness that raises NotImplementedError for one makes the tests that need it FAIL,
-so a green run always means every ADP-C item ran. Every method, extensions included, is defined in the contract's 15.1 (0.1.2).
+so a green run always means every ADP-C item ran. Every method, extensions included, is defined in the contract's 15.1 (0.1.2;
+requires_binding() since 0.3.0, the one method with a default).
 """
 from __future__ import annotations
 
 import abc
 import importlib
 import os
+import re
+import sys
 from typing import Any, Callable
 
 from .fake import FakeAdapter, HooksDisabled
@@ -78,6 +81,15 @@ class AdapterHarness(abc.ABC):
         """A fresh instance built like production, with no fault hooks (ADP-C-069)."""
         raise NotImplementedError
 
+    def requires_binding(self) -> bool:
+        """Whether the adapter refuses a pre-binding artifact (schema 0.1.0 or 0.2.0) on a production site (contract
+        4.4, ADP-C-075). Defaults to False, so a harness that predates 0.3.0 keeps passing unchanged; an adapter that
+        makes ADP-C-075 a MUST (the engine adapter from ERP-046) returns True for its refusing build. The whole suite
+        cannot pass with True (its setup applies 0.1.0 samples to production sites), so that build runs only the
+        ADP-C-075 cases (-k adp_c_075) and a test build with the refusal off (False) runs the whole suite (contract
+        ADP-C-075, 15.1)."""
+        return False
+
 
 class FakeHarness(AdapterHarness):
     def __init__(self, adapter: FakeAdapter | None = None, default_tenant: str = "t_alpha"):
@@ -126,8 +138,44 @@ class FakeHarness(AdapterHarness):
     def execution_journal(self):
         return self.adapter.execution_journal()
 
+    def requires_binding(self):
+        return self.adapter.require_binding
+
     def without_test_hooks(self):
-        return FakeHarness(FakeAdapter(test_hooks=False), self.default_tenant)
+        return FakeHarness(FakeAdapter(test_hooks=False, require_binding=self.adapter.require_binding), self.default_tenant)
+
+
+_ENGINE_TOPS = frozenset({"frappe", "erpnext", "hrms"})
+_LOADER_SPEC = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*:[A-Za-z_][A-Za-z0-9_]*", re.ASCII)
+
+
+def refuse_engine_module(spec: str) -> tuple[str, str]:
+    """Check a 'module:factory' loader spec before it is imported (QA-022 / QA-032, ADR-0080 point 3).
+
+    Shared by every loader that carries the '# engine-import-check: validated-loader' marker. Raises ValueError for a
+    spec that is not exactly 'dotted.module:factory' (ASCII identifiers) and for any module with a dotted segment named
+    frappe, erpnext or hrms (any letter case), so the engine is never imported in-process by services/ or connectors/.
+    Returns (module, factory) for a good spec."""
+    if not isinstance(spec, str) or not _LOADER_SPEC.fullmatch(spec):
+        raise ValueError("the loader spec must be 'module:factory'")
+    module, _, name = spec.partition(":")
+    if any(seg.lower() in _ENGINE_TOPS for seg in module.split(".")):
+        raise ValueError("the loader spec names a module that must not be imported here (ADR-0080)")
+    return module, name
+
+
+class EngineLoaded(ValueError):
+    """An engine module is loaded in-process (QA-032, ADR-0080 point 3); callers catch exactly this."""
+
+
+def refuse_loaded_engine() -> None:
+    """Fail closed when an engine module is in sys.modules after an adapter import (QA-032, Q-795 default, ADR-0080
+    point 3): an allowed module that loads the engine in-process would run services code inside the engine process.
+    This detects the load; it does not stop the adapter package's top-level code from having run. Loaders call it after
+    the import, after the factory lookup and again after the factory returns. Raises EngineLoaded."""
+    loaded = sorted(n for n in list(sys.modules) if n.split(".")[0].lower() in _ENGINE_TOPS)
+    if loaded:
+        raise EngineLoaded("the adapter loaded an engine module in-process, which is refused (ADR-0080)")
 
 
 def make_harness() -> AdapterHarness:
@@ -135,8 +183,15 @@ def make_harness() -> AdapterHarness:
     spec = os.environ.get("ADAPTER_HARNESS")
     if not spec:
         return FakeHarness()
-    module, _, name = spec.partition(":")
-    return getattr(importlib.import_module(module), name)()  # engine-import-check: validated-loader operator-set ADAPTER_HARNESS spec, not caller input
+    module, name = refuse_engine_module(spec)
+    imported = importlib.import_module(module)  # engine-import-check: validated-loader operator-set ADAPTER_HARNESS spec, shape and engine names refused by refuse_engine_module
+    refuse_loaded_engine()
+    factory = getattr(imported, name)
+    refuse_loaded_engine()  # a lazy module __getattr__ may load the engine during the lookup (Sam #523 review 4 Medium 1)
+    harness = factory()
+    refuse_loaded_engine()  # the factory may load the engine too (lbl #523)
+    return harness
 
 
-__all__ = ["AdapterHarness", "FakeHarness", "HooksDisabled", "make_harness"]
+__all__ = ["AdapterHarness", "EngineLoaded", "FakeHarness", "HooksDisabled", "make_harness", "refuse_engine_module",
+           "refuse_loaded_engine"]

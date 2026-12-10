@@ -72,7 +72,7 @@
       },
       {
         "label": "AI",
-        "seshna": "<bdi>Sesh</bdi> drafts, code computes every amount, a person approves anything that moves money.",
+        "seshna": "<bdi>{assistant}</bdi> drafts, code computes every amount, a person approves anything that moves money.",
         "other": "\"Daftra AI\" reads documents and receipts and answers questions, paid from an AI balance.",
         "source": {
           "label": "home page",
@@ -102,7 +102,7 @@
     ],
     "moving": [
       "Ask Daftra for an export of your chart of accounts, customers, suppliers, open invoices and stock. We did not find export steps on the pages we read.",
-      "Describe your company to Sesh. It drafts a plan, called a Blueprint, and you change and approve it.",
+      "Describe your company to {assistant}. It drafts a plan, called a Blueprint, and you change and approve it.",
       "Load your opening balances. Your accountant checks them against your last closed period.",
       "Simulate a month on the new system before you switch, then go live."
     ],
@@ -193,7 +193,7 @@
       },
       {
         "label": "الذكاء الاصطناعي",
-        "seshna": "يجهّز <bdi>Sesh</bdi> المسودات، ويحسب الكود كل مبلغ، ويعتمد شخص كل ما يحرّك المال.",
+        "seshna": "يجهّز <bdi>{assistant}</bdi> المسودات، ويحسب الكود كل مبلغ، ويعتمد شخص كل ما يحرّك المال.",
         "other": "«Daftra AI» يقرأ المستندات والإيصالات ويجيب عن الأسئلة، ويُدفع من رصيد ذكاء اصطناعي.",
         "source": {
           "label": "الصفحة الرئيسية",
@@ -223,7 +223,7 @@
     ],
     "moving": [
       "اطلب من <bdi>Daftra</bdi> تصديرا لدليل الحسابات والعملاء والموردين والفواتير المفتوحة والمخزون. لم نجد خطوات التصدير في الصفحات التي قرأناها.",
-      "صِف شركتك لـ<bdi>Sesh</bdi>. يُعدّ لك خطة تسمى المخطط، وتعدّلها وتعتمدها أنت.",
+      "صِف شركتك لـ<bdi>{assistant}</bdi>. يُعدّ لك خطة تسمى المخطط، وتعدّلها وتعتمدها أنت.",
       "حمّل الأرصدة الافتتاحية. ويراجعها محاسبك مقابل آخر فترة مقفلة.",
       "حاكِ شهرا على النظام الجديد قبل أن تنتقل، ثم ابدأ التشغيل الفعلي."
     ],

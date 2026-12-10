@@ -34,7 +34,7 @@
       "approves": "You approve the invoice. Hours not yet approved by their manager stay out of it."
     },
     "threeSteps": {
-      "aiDrafts": "Sesh sets up the project, splits a goal into tasks and drafts the invoice from approved timesheets.",
+      "aiDrafts": "{assistant} sets up the project, splits a goal into tasks and drafts the invoice from approved timesheets.",
       "codeComputes": "Code totals hours, applies the rates, adds VAT and checks the invoice against the project budget.",
       "personApproves": "Managers approve timesheets, and you approve the invoice before it is issued."
     },
@@ -160,7 +160,7 @@
       {
         "icon": "sparkles",
         "title": "Goal to tasks",
-        "body": "Describe the goal and Sesh drafts the tasks and sets up the project for you to review."
+        "body": "Describe the goal and {assistant} drafts the tasks and sets up the project for you to review."
       }
     ],
     "connects": {
@@ -208,7 +208,7 @@
       "approves": "تعتمد أنت الفاتورة. أما الساعات التي لم يعتمدها المدير بعد فلا تدخل فيها."
     },
     "threeSteps": {
-      "aiDrafts": "يجهّز <bdi>Sesh</bdi> المشروع، ويقسّم الهدف إلى مهام، ويُعدّ مسودة الفاتورة من سجلات الوقت المعتمدة.",
+      "aiDrafts": "يجهّز <bdi>{assistant}</bdi> المشروع، ويقسّم الهدف إلى مهام، ويُعدّ مسودة الفاتورة من سجلات الوقت المعتمدة.",
       "codeComputes": "يجمع الكود الساعات، ويطبّق الأسعار، ويضيف الضريبة، ويقارن الفاتورة بميزانية المشروع.",
       "personApproves": "يعتمد المديرون سجلات الوقت، وتعتمد أنت الفاتورة قبل إصدارها."
     },
@@ -334,7 +334,7 @@
       {
         "icon": "sparkles",
         "title": "من الهدف إلى المهام",
-        "body": "صف الهدف، فيُعدّ <bdi>Sesh</bdi> مسودة المهام ويجهّز المشروع لتراجعه."
+        "body": "صف الهدف، فيُعدّ <bdi>{assistant}</bdi> مسودة المهام ويجهّز المشروع لتراجعه."
       }
     ],
     "connects": {

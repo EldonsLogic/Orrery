@@ -14,7 +14,7 @@ from .fake import artifact_hashes, canon, sha
 ROOT = Path(__file__).resolve().parents[3]
 EXAMPLES = ROOT / "contracts" / "examples"
 BLUEPRINT_ID = "example-trading-001"
-ENGINE_TARGET = {"adapter": "frappe", "versionSet": "set-example"}
+ENGINE_TARGET = {"adapter": "change_engine", "versionSet": "set-example"}
 USER = {"kind": "user", "id": "u_owner1", "roleIds": ["owner"]}
 _counter = {"n": 0}
 _ULID = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
@@ -141,8 +141,8 @@ def approvals_for(plan_result: dict, artifact: dict) -> dict:
 
 
 def _version(artifact) -> str:
-    """The contract version a caller states for this artifact: its schema minor must match (4.3, ADR-0072)."""
-    return "0.2.0" if artifact.get("artifactSchema") == "0.2.0" else "0.1.2"
+    """The contract version a caller states for this artifact: its schema minor must match (4.3, ADR-0072, ADR-0106)."""
+    return {"0.2.0": "0.2.0", "0.3.0": "0.3.0"}.get(artifact.get("artifactSchema"), "0.1.2")
 
 
 def plan(h, artifact, tenant="t_alpha", op="plan", **extra):

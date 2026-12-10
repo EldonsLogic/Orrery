@@ -18,6 +18,9 @@ import { MAX_REASON_LEN, MAX_SUPPORT_SECONDS } from '../../console/types';
 import { useConsole } from './ConsoleProvider';
 import { AuditGate } from './AuditGate';
 import { useViewAudit } from './useViewAudit';
+import { cx } from '../../ui/cx';
+import cardStyles from '../../ui/Card.module.css';
+import { LangText } from '../../ui/LangText';
 import styles from './Console.module.css';
 
 type Notice = { tone: 'info' | 'danger'; text: string } | null;
@@ -53,10 +56,10 @@ export function GrantsScreen() {
 
   type Row = GrantRow;
   const cols = (kind: 'pending' | 'approved' | 'closed') => [
-    { key: 'tenant', header: t('col.tenant'), rowHeader: true, render: (r: Row) => tenantName(r.grant.tenantId) },
+    { key: 'tenant', header: t('col.tenant'), rowHeader: true, render: (r: Row) => <LangText text={tenantName(r.grant.tenantId)} /> },
     { key: 'staff', header: t('col.staff'), render: (r: Row) => <bdi dir="ltr">{r.grant.staffId}</bdi> },
     { key: 'scope', header: t('col.scope'), render: (r: Row) => r.grant.scope.map((s) => tc(`scope.${s}`)).join(', ') },
-    { key: 'reason', header: t('col.reason'), render: (r: Row) => r.grant.reason },
+    { key: 'reason', header: t('col.reason'), render: (r: Row) => <LangText text={r.grant.reason} /> },
     kind === 'approved'
       ? { key: 'left', header: t('col.timeLeft'), render: (r: Row) => <bdi dir="ltr" className={styles.countdown}>{formatClock(r.remaining)}</bdi> }
       : { key: 'when', header: t('col.requested'), render: (r: Row) => <bdi dir="ltr">{formatUtc(r.grant.requestedAt)}</bdi> },
@@ -72,16 +75,18 @@ export function GrantsScreen() {
   );
 
   return (
-    <div className={styles.section}>
-      <h1>{t('title')}</h1>
-      <p>{t('intro')}</p>
+    <div className={styles.page}>
+      <header className={styles.head}>
+        <h1>{t('title')}</h1>
+        <p className={styles.intro}>{t('intro')}</p>
+      </header>
       {notice ? (
         <Alert tone={notice.tone} title={t('notSentTitle')}>
           {notice.text}
         </Alert>
       ) : null}
       {can(roles, 'grants.request') ? (
-        <form className={styles.section} aria-labelledby="g-new" onSubmit={(e) => { e.preventDefault(); submit(); }}>
+        <form className={cx(cardStyles.root, styles.form)} aria-labelledby="g-new" onSubmit={(e) => { e.preventDefault(); submit(); }}>
           <h2 id="g-new">{t('newTitle')}</h2>
           <Select label={t('form.tenant')} value={tenantId} onChange={(e) => setTenantId(e.target.value)} error={errors.includes('tenant') ? t('error.tenant') : undefined}>
             <option value="">{t('form.choose')}</option>

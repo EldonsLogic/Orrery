@@ -95,6 +95,54 @@ def test_chat_turn_forbids_content():
     assert not validate_event(stamp(ev, 1)).ok
 
 
+@pytest.mark.parametrize("key,extra", [
+    ("chat.message_received", {"session_id": "s1", "message_id": "m1", "run_id": "r1", "locale": "ar", "mixed": False,
+                               "mode": "ask"}),
+    ("chat.message_sent", {"session_id": "s1", "message_id": "m2", "in_reply_to": "m1", "run_id": "r1", "locale": "ar",
+                           "outcome": "done"}),
+])
+def test_chat_message_accepts_the_fields_chat_service_emits(key, extra):
+    # Sam round 2: ChatService emits text_sha256 and text_len, not hash and length
+    ev = make(key)
+    ev["data"] = {"text_sha256": "a" * 64, "text_len": 12, **extra}
+    assert validate_event(stamp(ev, 1)).ok
+    ev["data"] = {"hash": "h", "length": 1}
+    assert not validate_event(stamp(ev, 1)).ok
+
+
+@pytest.mark.parametrize("key", ["chat.message_received", "chat.message_sent"])
+@pytest.mark.parametrize("bad", ["hello", "h1", "sha256:ab", "A" * 64, "a" * 63, "a" * 65, "g" * 64])
+def test_chat_message_text_sha256_must_be_64_lowercase_hex(key, bad):
+    ev = make(key)
+    ev["data"] = {"text_sha256": bad, "text_len": 5}
+    assert not validate_event(stamp(ev, 1)).ok
+
+
+@pytest.mark.parametrize("key", ["chat.message_received", "chat.message_sent"])
+def test_chat_message_text_sha256_rejects_a_trailing_newline(key):
+    # Sam finding: Python's `$` matches before a final newline, so the pattern alone let this through
+    ev = make(key)
+    ev["data"] = {"text_sha256": "a" * 64 + "\n", "text_len": 5}
+    assert not validate_event(stamp(ev, 1)).ok
+
+
+def test_memory_hash_schema_rejects_a_trailing_newline():
+    # the sink's 64-character cap hides this at event level, so check the schema itself
+    schema = json.loads((SCHEMA_DIR / "data.agent.schema.json").read_text())
+    node = schema["$defs"]["memory_audit"]["properties"]["hash"]
+    assert node.get("maxLength") == 64
+    v = Draft202012Validator(node)
+    assert v.is_valid(_HMAC) and not v.is_valid(_HMAC + "\n") and not v.is_valid("hmac-sha256:" + _HMAC)
+
+
+@pytest.mark.parametrize("key", ["chat.message_received", "chat.message_sent"])
+@pytest.mark.parametrize("extra", ["text", "body", "content", "message", "raw", "anything_else"])
+def test_chat_message_data_is_closed(key, extra):
+    ev = make(key)
+    ev["data"] = {"text_sha256": "0f" * 32, "text_len": 5, extra: "x"}
+    assert not validate_event(stamp(ev, 1)).ok
+
+
 def test_support_access_needs_reason_and_expiry():
     ev = make("support.access_requested")
     del ev["data"]["expires_at"]
@@ -194,6 +242,72 @@ def test_platform_scope():
     assert validate_event(stamp(ev, 1)).ok
     ev["tenant_id"] = "t_acme"
     assert any(i.code == "EVS-TENANT-002" for i in validate_event(stamp(ev, 1)).errors)
+
+
+# Eldon line-by-line item 16: memory, rate-limit and component-request data are allowlists, shaped by the real emitters
+_HMAC = "ab" * 32  # PLT-044: the service emits the bare keyed digest, within the 64-character cap
+MEMORY_EMITTED = [  # services/operate/memory/service.py payloads, key for key
+    ("memory.read", {"count": 2, "length": 40, "hash": _HMAC, "memory_ids": ["mem_mem_1", "mem_mem_2"]}),
+    ("memory.read", {"count": 0, "length": 0, "hash": None, "memory_ids": []}),
+    ("memory.listed", {"count": 3}),
+    ("memory.confirmed", {"memory_id": "mem_1", "length": 12, "hash": _HMAC}),
+    ("memory.confirmed", {"memory_id": "mem_1", "length": 12, "hash": None}),
+    ("memory.deleted", {"memory_id": "mem_1", "count": 1}),
+    ("memory.erased", {"count": 4}),
+    ("memory.tenant_erased", {"count": 9}),
+    ("memory.write_quarantined", {"memory_id": "mem_1", "kind": "preference", "length": 12, "hash": None,
+                                  "author": "agent", "source_turn": "t_1", "expires_at": 1767225600.5}),
+]
+
+
+@pytest.mark.parametrize("key,data", MEMORY_EMITTED)
+def test_memory_audit_accepts_what_the_memory_service_emits(key, data):
+    ev = make(key)
+    ev["data"] = data
+    r = validate_event(stamp(ev, 1))
+    assert r.ok, [i.code for i in r.errors]
+
+
+@pytest.mark.parametrize("key,data", [
+    ("memory.read", {"count": 1, "memory_text": "x"}), ("memory.read", {"count": 1, "note": "x"}),
+    ("memory.confirmed", {"memory_id": "mem_1", "payload": "x"}), ("memory.listed", {"count": 1, "text": "x"}),
+    ("memory.read", {"count": 1, "hash": "plain-sha"}), ("memory.read", {"memory_ids": ["a"] * 101}),
+])
+def test_memory_audit_data_is_closed(key, data):
+    ev = make(key)
+    ev["data"] = data
+    assert not validate_event(stamp(ev, 1)).ok
+
+
+@pytest.mark.parametrize("key,base", [
+    ("chat.rate_limited", {"kind": "turn", "reason": "user_limit", "retry_after_s": 30}),
+    ("component_request.created", {"request_id": "cr_1", "record_digest": "d1"}),
+])
+@pytest.mark.parametrize("extra", ["text", "content", "note", "payload"])
+def test_rate_limited_and_component_request_data_are_closed(key, base, extra):
+    ev = make(key)
+    ev["data"] = base
+    assert validate_event(stamp(ev, 1)).ok
+    ev["data"] = {**base, extra: "x"}
+    assert not validate_event(stamp(ev, 1)).ok
+
+
+@pytest.mark.parametrize("mid", ["m" * 128, "123456789012", "AB12CDEFGHIJKLMNO"])
+def test_chat_message_accepts_every_client_message_id_the_chat_service_allows(mid):
+    # Eldon line-by-line item 17: chat ids are up to 128 chars and may be all digits; a personal class would refuse them
+    for key, field in (("chat.message_received", "message_id"), ("chat.message_sent", "in_reply_to")):
+        ev = make(key)
+        ev["data"] = {"text_sha256": "a" * 64, "text_len": 5, field: mid}
+        r = validate_event(stamp(ev, 1))
+        assert r.ok, [i.code for i in r.errors]
+
+
+def test_entity_created_accepts_amended_from_id():
+    # Eldon line-by-line item 6: events.md documents data.amended_from_id on <entity>.created
+    ev = make("<entity>.created")
+    ev["data"] = {**ev.get("data", {}), "amended_from_id": "rec_01JDQ8Z5V2K3M4N5P6Q7R8S9TA"}
+    r = validate_event(stamp(ev, 1))
+    assert r.ok, [i.code for i in r.errors]
 
 
 EMAIL_SCHEMA = Path(__file__).resolve().parents[4] / "contracts" / "connector-email.schema.json"
@@ -305,3 +419,153 @@ def test_email_unsubscribe_lift_basis_and_contact_are_fixed(patch):
     ev = make("email.suppression_lifted")
     ev["data"] = {**ev["data"], **patch}
     assert not validate_event(stamp(ev, 1)).ok
+
+
+PAYMENTS_SCHEMA = Path(__file__).resolve().parents[4] / "contracts" / "connector-payments.schema.json"
+
+
+def payment_types():
+    doc = json.loads(PAYMENTS_SCHEMA.read_text(encoding="utf-8"))
+    return set(doc["$defs"]["payment_event"]["properties"]["type"]["enum"])
+
+
+def test_payment_types_registered_and_domain_reserved():
+    """DSC-021: every payment_event type is registered; record patterns cannot claim the payment domain."""
+    reg = default_registry()
+    assert {k for k in reg.keys() if k.startswith("payment.")} == payment_types()
+    for verb in ("created", "updated", "transitioned", "deleted"):
+        assert reg.lookup(f"payment.{verb}") is None
+    assert reg.lookup("payment.captured").data_class == "financial"
+    assert reg.lookup("payment.captured").requires_subject
+
+
+def test_payment_webhook_rejected_forbids_payment_fields():
+    ev = make("payment.webhook_rejected")
+    assert validate_event(stamp(ev, 1)).ok
+    ev["data"] = {**ev["data"], "payment_id": "pay_1"}
+    assert not validate_event(stamp(ev, 1)).ok
+
+
+def test_payment_gateway_ref_optional_only_before_the_gateway_knows_it():
+    ev = make("payment.checkout_created")
+    ev["data"] = {k: v for k, v in ev["data"].items() if k != "gateway_payment_ref"}
+    assert validate_event(stamp(ev, 1)).ok
+    ev = make("payment.captured")
+    ev["data"] = {k: v for k, v in ev["data"].items() if k != "gateway_payment_ref"}
+    assert not validate_event(stamp(ev, 1)).ok
+
+
+def test_payment_refund_events_are_keyed_by_gateway_refund_ref():
+    ev = make("payment.refunded")
+    ev["data"] = {k: v for k, v in ev["data"].items() if k != "gateway_refund_ref"}
+    assert not validate_event(stamp(ev, 1)).ok
+
+
+@pytest.mark.parametrize("key,field,bad", [
+    ("payment.failed", "failure_code", "PAY-AMT-002"),
+    ("payment.webhook_rejected", "error_code", "PAY-RECON-001"),
+    ("payment.reconciliation_mismatch", "error_code", "PAY-HOOK-001"),
+])
+def test_payment_error_codes_are_tied_to_their_event_type(key, field, bad):
+    ev = make(key)
+    ev["data"] = {**ev["data"], field: bad}
+    assert not validate_event(stamp(ev, 1)).ok
+
+
+MESSAGING_TYPES = {"message.received", "message.send_requested", "message.status_changed", "consent.recorded",
+                   "consent.revoked"}
+
+
+def test_messaging_types_registered_and_domains_reserved():
+    """DSC-022: every messaging type in contracts/events.md is registered; record patterns cannot claim the domains."""
+    reg = default_registry()
+    assert {k for k in reg.keys() if k.split(".")[0] in ("message", "consent")} == MESSAGING_TYPES
+    assert MESSAGING_TYPES | {"meter.message_sent"} <= contract_types()
+    for verb in ("created", "updated", "transitioned", "deleted"):
+        assert reg.lookup(f"message.{verb}") is None and reg.lookup(f"consent.{verb}") is None
+    for key in MESSAGING_TYPES:
+        assert reg.lookup(key).data_class == "personal"
+    assert reg.lookup("meter.message_sent").kind == "meter"
+
+
+@pytest.mark.parametrize("key,field", [("message.received", "text"), ("message.send_requested", "text"),
+                                       ("message.send_requested", "params"), ("consent.recorded", "phone")])
+def test_message_events_carry_no_body_or_number(key, field):
+    ev = make(key)
+    assert validate_event(stamp(ev, 1)).ok
+    ev["data"] = {**ev["data"], field: "x"}
+    assert not validate_event(stamp(ev, 1)).ok
+
+
+@pytest.mark.parametrize("key", sorted(payment_types()))
+def test_payment_event_data_is_closed(key):
+    """#393 round 2 Low 4: no payer name or other extra field on the bus."""
+    ev = make(key)
+    assert validate_event(stamp(ev, 1)).ok
+    ev["data"] = {**ev["data"], "payer_name": "Synthetic Payer"}
+    assert not validate_event(stamp(ev, 1)).ok
+    if "amount" in ev["data"]:
+        ev = make(key)
+        ev["data"] = {**ev["data"], "amount": {**ev["data"]["amount"], "note": "x"}}
+        assert not validate_event(stamp(ev, 1)).ok
+
+
+def test_payment_expired_needs_no_gateway_ref():
+    """#393 round 2 Low 8: a session nobody tried to pay has no gateway ref."""
+    ev = make("payment.expired")
+    ev["data"] = {k: v for k, v in ev["data"].items() if k != "gateway_payment_ref"}
+    assert validate_event(stamp(ev, 1)).ok
+
+
+@pytest.mark.parametrize("key", ["consent.recorded", "consent.revoked"])
+def test_consent_events_accept_instagram(key):
+    """#394 review at 28f898fb, Medium 5: the Q-725 cross-channel STOP appends an Instagram marketing revoke."""
+    ev = make(key)
+    ev["data"] = {**ev["data"], "channel": "instagram", "purpose": "marketing"}
+    assert validate_event(stamp(ev, 1)).ok
+    for other in ("message.received", "message.send_requested", "message.status_changed"):
+        ev = make(other)
+        ev["data"] = {**ev["data"], "channel": "instagram"}
+        assert not validate_event(stamp(ev, 1)).ok  # Instagram carries no traffic in 0.1.0 (Q-724)
+
+
+def test_payment_data_shared_fields_do_not_drift():
+    """#393 line-by-line item 29: the registry builds each validator from its own $defs node, so an internal $ref
+    would not resolve and the shared fields are copied; every copy must equal the checkout_event one."""
+    path = Path(SCHEMA_DIR) / "data.payment.schema.json"
+    defs = json.loads(path.read_text(encoding="utf-8"))["$defs"]
+    base = defs["checkout_event"]["properties"]
+    for name, node in defs.items():
+        for field, spec in node["properties"].items():
+            if field in base:
+                assert spec == base[field], (name, field)
+
+
+def test_message_received_flags_match_the_contract():
+    """#394 line-by-line item 25: every inbound flag, opt_in_keyword included, can reach message.received."""
+    root = Path(__file__).resolve().parents[4]
+    contract = json.loads((root / "contracts/connector-messaging.schema.json").read_text(encoding="utf-8"))
+    inbound = contract["$defs"]["inboundMessage"]["properties"]["content"]["properties"]["flags"]["items"]["enum"]
+    events = json.loads((Path(SCHEMA_DIR) / "data.message.schema.json").read_text(encoding="utf-8"))
+    assert sorted(events["$defs"]["received"]["properties"]["flags"]["items"]["enum"]) == sorted(inbound)
+    ev = make("message.received")
+    ev["data"] = {**ev["data"], "flags": ["opt_in_keyword"]}
+    assert validate_event(stamp(ev, 1)).ok
+
+
+def test_payment_link_ids_are_seshna_record_ids():
+    """#393 round 4 Low 3: the bus refuses an engine document name as a link id; a ULID passes."""
+    ev = make("payment.captured")
+    assert validate_event(stamp(ev, 1)).ok
+    for bad in ("SINV-00042", "pay_1"):
+        ev = make("payment.captured")
+        ev["data"] = {**ev["data"], "links": [{"entity": "sales_invoice", "id": bad}]}
+        assert not validate_event(stamp(ev, 1)).ok, bad
+
+
+def test_payment_link_id_uuid_is_lowercase():
+    ev = make("payment.captured")
+    ev["data"] = {**ev["data"], "links": [{"entity": "sales_invoice", "id": "0190F3A2-7C1B-7D4E-8A2B-3C4D5E6F7A8B"}]}
+    assert not validate_event(stamp(ev, 1)).ok
+    ev["data"]["links"] = [{"entity": "sales_invoice", "id": "0190f3a2-7c1b-7d4e-8a2b-3c4d5e6f7a8b"}]
+    assert validate_event(stamp(ev, 1)).ok

@@ -178,6 +178,7 @@
     }
   },
   "errors": {
+    "ai_unavailable_market": "The assistant is not available yet for companies in your country. Everything else in Seshna works as usual.",
     "home": "Go to the start page",
     "retry": "Try again",
     "notFound": {
@@ -210,7 +211,18 @@
       "next": "Next",
       "pageOf": "Page {page} of {pageCount}",
       "import": "Import",
-      "export": "Export"
+      "export": "Export",
+      "searchPlaceholder": "Search by number or name",
+      "filterAll": "{column}: all",
+      "clearFilters": "Clear search and filters",
+      "emptyTitle": "No records match",
+      "emptyBody": "Try a different search or clear the filters.",
+      "noneTitle": "Nothing here yet",
+      "noneBody": "Records you create or import appear here.",
+      "loading": "Loading records",
+      "range": "<n>{from}–{to}</n> of {count}",
+      "toolbar": "Search and filters",
+      "pages": "Pages"
     },
     "form": {
       "noAccess": "You do not have access to this record.",
@@ -222,7 +234,20 @@
       "result": {
         "waiting_for_gateway": "Not connected yet: nothing was saved. Changes start working when the platform gateway is connected.",
         "refused": "This action cannot be run from here."
-      }
+      },
+      "details": "Details",
+      "totals": "Totals",
+      "linesEmpty": "No lines yet.",
+      "activity": "Activity",
+      "activityEmpty": "No activity yet.",
+      "event": {
+        "created": "{name} created this record",
+        "updated": "{name} changed this record",
+        "state": "{name} moved it to"
+      },
+      "actionsLabel": "Record actions",
+      "yes": "Yes",
+      "no": "No"
     },
     "actions": {
       "create": "Create",
@@ -237,7 +262,7 @@
       "title": "Confirm: {action}",
       "intro": "You are about to {action} for {entity} {id}. Check what will change.",
       "introNew": "You are about to {action} for a new {entity}. Check what will change.",
-      "risk": "Risk level: {risk}.",
+      "risk": "{risk, select, R0 {Risk: very low.} R1 {Risk: low.} R2 {Risk: medium. Check the change before you confirm.} other {Risk: high.}}",
       "sensitive": "This affects accounts, tax or something sent outside the company.",
       "changes": "Changes",
       "change": "{field}: {before} to {after}",
@@ -253,10 +278,10 @@
       "needsApproval": "Importing here needs approval and cannot be run from this screen.",
       "steps": "Import steps",
       "step": {
-        "upload": "1. Upload",
-        "map": "2. Map columns",
-        "preview": "3. Check",
-        "confirm": "4. Confirm"
+        "upload": "Upload",
+        "map": "Map columns",
+        "preview": "Check",
+        "confirm": "Confirm"
       },
       "next": "Next",
       "back": "Go back",
@@ -264,7 +289,10 @@
       "upload": {
         "intro": "Choose a CSV file with a header row (up to {max} rows). Nothing is saved until you confirm at the end.",
         "file": "CSV file",
-        "hint": "Excel files are not read here yet: save the sheet as CSV."
+        "hint": "Excel files are not read here yet: save the sheet as CSV.",
+        "drop": "Drop a CSV file here",
+        "or": "or",
+        "choose": "Choose a file"
       },
       "fileError": {
         "tooBig": "The file is too large.",
@@ -279,7 +307,10 @@
         "column": "File column: {header}",
         "skip": "Skip this column",
         "duplicate": "{field} is matched to more than one column.",
-        "missingRequired": "{field} is required: match a column to it."
+        "missingRequired": "{field} is required: match a column to it.",
+        "fileColumn": "Column in your file",
+        "field": "Field",
+        "fixTitle": "Fix the matching first"
       },
       "preview": {
         "line": "Line",
@@ -314,7 +345,9 @@
         "notLink": "No such linked record",
         "notEmail": "Not a valid email address",
         "notPhone": "Not a valid phone number"
-      }
+      },
+      "stepOf": "Step {n} of {total}",
+      "fileErrorTitle": "This file cannot be used"
     },
     "export": {
       "title": "Export {entity}",
@@ -325,7 +358,12 @@
       "empty": "No records to export.",
       "excelLater": "Excel files are not produced here yet. Open the CSV in your spreadsheet program.",
       "downloadCsv": "Download CSV",
-      "back": "Go back"
+      "back": "Go back",
+      "records": "Records",
+      "columns": "Columns",
+      "format": "Format",
+      "csv": "CSV",
+      "preview": "First rows of the file"
     }
   },
   "shell": {
@@ -344,7 +382,9 @@
       "branding": "Branding",
       "expand": "Expand navigation",
       "collapse": "Collapse navigation",
-      "documents": "Document templates"
+      "documents": "Document templates",
+      "departments": "Departments",
+      "reports": "Reports"
     },
     "workspace": {
       "label": "Workspace",
@@ -415,7 +455,8 @@
     "colour": {
       "label": "Primary colour",
       "hint": "Pick a colour or type a hex code with 3 or 6 digits.",
-      "picker": "Colour picker"
+      "picker": "Colour picker",
+      "body": "Used for buttons, links and the focus ring in both themes."
     },
     "logo": {
       "label": "Logo",
@@ -423,7 +464,10 @@
       "pending": "{name} was received and is waiting for the security check. It is not shown yet.",
       "errType": "Only PNG or JPEG files are accepted.",
       "errSize": "The file must be larger than 0 and at most 2 MB.",
-      "errFailed": "The logo could not be uploaded. Try again."
+      "errFailed": "The logo could not be uploaded. Try again.",
+      "body": "Shown in the app header and on your documents.",
+      "choose": "Choose a logo",
+      "none": "No file chosen"
     },
     "preview": {
       "title": "Live preview",
@@ -433,6 +477,18 @@
       "button": "Primary action",
       "link": "A sample link",
       "adjusted": "Adjusted to {colour} so every pair meets the minimum."
+    },
+    "favicon": {
+      "title": "Browser tab icon",
+      "letter": "Your browser tab icon shows the letter {letter} on your primary colour.",
+      "mark": "Your browser tab icon shows the mark from your logo.",
+      "warning": {
+        "monogramFallback": "No logo is set, so the icon uses the first letter of your workspace name.",
+        "logoPendingScan": "The icon keeps the letter until your logo passes the security check.",
+        "markUnreadable": "PNG and JPEG logos cannot be made into an icon yet, so the icon uses the letter.",
+        "fineDetailSmall": "Your logo has fine detail that may be hard to see at the smallest icon size.",
+        "labelLowContrast": "The letter does not reach the contrast minimum on your primary colour. Choose a darker or lighter shade."
+      }
     },
     "result": {
       "title": "Contrast check",
@@ -578,7 +634,7 @@
     "introDept": "This is the part of the business blueprint that covers your department. You can read it but not change it on this page.",
     "toc": "On this page",
     "badge": {
-      "unverified": "UNVERIFIED"
+      "unverified": "Not checked yet"
     },
     "noAccess": {
       "title": "Nothing to show",
@@ -685,7 +741,7 @@
     },
     "flows": {
       "entity": "For: {entity}",
-      "diagram": "Diagram of the steps of {name}",
+      "diagram": "Visual diagram of the steps of {name}. The same steps are in the list that follows.",
       "list": "Steps of {name}",
       "line": "{action}: {from} to {to}",
       "by": "Done by: {who}",
@@ -782,7 +838,7 @@
       "update": "Change {entity}.",
       "delete": "Delete {entity}.",
       "transition": "Move {entity} on: {steps}.",
-      "other": "Another action: {name}."
+      "other": "Another action set up for this assistant."
     },
     "assistants": {
       "roles": "Used by: {roles}.",
@@ -828,6 +884,79 @@
         "branding": "branding",
         "assistant": "assistant",
         "other": "item"
+      },
+      "opBare": {
+        "add": "Added {kind}",
+        "remove": "Removed {kind}",
+        "replace": "Changed {kind}",
+        "reorder": "Reordered {kind}"
+      }
+    },
+    "proposal": {
+      "eyebrow": "Prepared for you by <brand>Seshna</brand>",
+      "revisionDate": "Draft {n}",
+      "summary": {
+        "modules": "Modules",
+        "approved": "Approved by you",
+        "gaps": "Gaps to close",
+        "monthly": "Per month",
+        "review": "Review and decide"
+      },
+      "modules": {
+        "title": "Modules in your system",
+        "hint": "Each module is a tested building block. Approved ones you already confirmed in the chat; the rest the AI drafted from your answers.",
+        "count": "{approved} of {total} approved"
+      },
+      "gaps": {
+        "title": "What is not covered yet",
+        "hint": "Needs that no module covers today. We build each one once, for every customer, and test it before it reaches you.",
+        "none": "Everything in your plan is covered.",
+        "count": "{count} to close",
+        "plan": "What we will do",
+        "status": {
+          "uncovered": "Not covered yet",
+          "partial": "Only partly covered"
+        },
+        "kind": {
+          "compliance": "Tax or legal rule",
+          "component": "Module",
+          "entity": "Record",
+          "workflow": "Process",
+          "report": "Report",
+          "other": "Other"
+        }
+      },
+      "price": {
+        "title": "Draft price",
+        "hint": "What the system costs, from the modules above.",
+        "notBinding": "This is a draft price, not a final offer. Please check it before you decide.",
+        "monthly": "Monthly subscription",
+        "oneOff": "One-off charges",
+        "subtotal": "Subtotal before VAT",
+        "vat": "VAT {rate}%",
+        "total": "Total",
+        "unavailable": "The price is being checked. You can decide once it is ready.",
+        "caption": "{name}, in {currency}"
+      },
+      "decision": {
+        "title": "Your decision",
+        "intro": "Read the blueprint, then choose. Nothing goes live from here.",
+        "approve": "Approve blueprint",
+        "askChanges": "Ask for changes",
+        "askHint": "Tell <brand>Seshna</brand> in the chat what to change. You get a new draft to review.",
+        "confirmTitle": "Before you approve",
+        "confirm": {
+          "summary": "I read what you will build.",
+          "quote": "I read the price.",
+          "gaps": "I read what is not covered."
+        },
+        "stepUp": "We will ask you to confirm it is you.",
+        "submit": "Approve blueprint",
+        "cancel": "Cancel",
+        "notLive": "Approving does not start your business on the system. Our team still reviews and tests it first.",
+        "failed": "We could not send your approval. Nothing was changed. Please try again.",
+        "notRecordedTitle": "Not recorded yet",
+        "notRecordedBody": "Approving from this page opens soon. Nothing has changed and nothing goes live."
       }
     }
   },
@@ -845,7 +974,8 @@
     "session": {
       "mfa": "MFA verified",
       "roles": "Roles",
-      "version": "Session version"
+      "version": "Session version",
+      "signedInAs": "Signed in as"
     },
     "roles": {
       "support": "Support",
@@ -1266,6 +1396,10 @@
         "CRQ-024": "A human risk-class attestation is needed before approval"
       }
     },
+    "realm": {
+      "label": "Staff realm",
+      "note": "Internal tools. Customers never see this area."
+    },
     "packs": {
       "title": "Country pack publishing",
       "intro": "Turn a law change into a published country pack version. Two different people sign off first: a named market accountant and a founder. Nothing here edits a tenant's values.",
@@ -1587,7 +1721,11 @@
           "You can return to this guide from the help menu."
         ]
       }
-    }
+    },
+    "eyebrow": "Getting started",
+    "reassure": "Nothing goes live without your approval.",
+    "stepsLabel": "Steps in this guide",
+    "journeyLabel": "Where you are"
   },
   "pwa": {
     "name": "Seshna",
@@ -1937,6 +2075,11 @@
       "SAR": "SAR"
     }
   },
+  "settings": {
+    "title": "Settings",
+    "nav": "Settings sections",
+    "branding": "Branding"
+  },
   "metrics": {
     "sales": {
       "revenue": "Revenue",
@@ -1967,6 +2110,49 @@
       "approval_waiting": "You have {count, plural, one {# item} other {# items}} waiting for you in {brand}. Open the app to review: {link}",
       "report_ready": "{count, plural, one {# report is} other {# reports are}} ready in {brand}. Open the app to view: {link}",
       "run_failed": "{count, plural, one {# task} other {# tasks}} in {brand} did not finish. Open the app for details: {link}"
+    }
+  },
+  "notifications": {
+    "title": "Notifications",
+    "empty": "No notifications yet.",
+    "connecting": "Connecting to updates.",
+    "error": "Updates stopped. New notifications will not appear until you reconnect.",
+    "paused": "Updates are paused. Reconnect to get new notifications.",
+    "retry": "Reconnect",
+    "denied": "You no longer have access to these notifications.",
+    "announce": "New notification: {title}",
+    "severity": {
+      "info": "For your information",
+      "attention": "Needs attention",
+      "urgent": "Urgent"
+    },
+    "params": {
+      "name": "Name",
+      "label": "Label",
+      "count": "Count"
+    },
+    "titles": {
+      "board": {
+        "item_created": "New board item",
+        "item_updated": "Board item updated",
+        "item_removed": "Board item removed",
+        "mention": "You were mentioned in a board item",
+        "approval_needed": "Board item needs your approval"
+      },
+      "inbox": {
+        "item_created": "New inbox conversation",
+        "item_updated": "Inbox conversation updated",
+        "item_removed": "Inbox conversation removed",
+        "mention": "You were mentioned in an inbox conversation",
+        "approval_needed": "Inbox conversation needs your approval"
+      },
+      "hr": {
+        "item_created": "New HR record",
+        "item_updated": "HR record updated",
+        "item_removed": "HR record removed",
+        "mention": "You were mentioned in an HR record",
+        "approval_needed": "HR record needs your approval"
+      }
     }
   }
 }

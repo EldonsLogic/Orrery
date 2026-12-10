@@ -34,6 +34,12 @@ describe('TextField', () => {
     expect(out).not.toContain('aria-invalid');
     expect(out).not.toContain('aria-describedby');
   });
+  it('labelHidden keeps the label for assistive technology only', () => {
+    const out = html(<TextField id="h" label="Primary colour" labelHidden />);
+    expect(out).toContain('<label for="h"');
+    expect(out).toContain('data-label-hidden="true"');
+    expect(out).toContain('Primary colour');
+  });
   it('numeric fields keep LTR digits and a decimal keyboard', () => {
     const out = html(<TextField id="n" label="Amount" numeric />);
     expect(out).toContain('dir="ltr"');
@@ -116,6 +122,20 @@ describe('Table', () => {
     const hidden = html(<Table caption="Cap" captionHidden rows={[]} rowKey={() => 0} columns={[]} />);
     expect(hidden).toContain('<caption');
     expect(hidden).toContain('Cap');
+  });
+  it('makes the scrolling wrapper a keyboard-reachable region named by the caption (WCAG 2.1.1)', () => {
+    const wrap = out.match(/^<div[^>]*>/)?.[0] ?? '';
+    expect(wrap).toContain('tabindex="0"');
+    expect(wrap).toContain('role="region"');
+    const labelledBy = wrap.match(/aria-labelledby="([^"]+)"/)?.[1];
+    expect(labelledBy).toBeTruthy();
+    expect(out).toMatch(new RegExp(`<caption[^>]*id="${labelledBy}"`));
+  });
+  it('names the region by the caption when the caption is visually hidden', () => {
+    const hidden = html(<Table caption="Cap" captionHidden rows={[]} rowKey={() => 0} columns={[]} />);
+    const labelledBy = hidden.match(/^<div[^>]*aria-labelledby="([^"]+)"/)?.[1];
+    expect(labelledBy).toBeTruthy();
+    expect(hidden).toMatch(new RegExp(`<caption[^>]*id="${labelledBy}"`));
   });
 });
 

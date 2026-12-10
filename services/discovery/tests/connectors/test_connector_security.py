@@ -286,5 +286,6 @@ def test_f7_detector_sees_through_width_and_math_folding(text):
     assert out["entities"][0]["fields"][0]["text"] == text  # display copy untouched
 
 
-def test_f7_arabic_presentation_forms_are_left_alone():
-    assert comparison_copy("ﷲ") == "ﷲ"
+def test_f7_arabic_presentation_forms_are_folded_in_the_comparison_copy_only():
+    # Q-93 (DSC-020): NFKC first. The display copy keeps the original form.
+    assert comparison_copy("ﷲ") == "الله"

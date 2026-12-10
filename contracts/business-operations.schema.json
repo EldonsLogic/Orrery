@@ -1,9 +1,9 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:platform:contract:business-operations:0.1.0",
-  "version": "0.1.0",
+  "$id": "urn:platform:contract:business-operations:0.4.0",
+  "version": "0.4.0",
   "title": "Business operations: narrow business transactions on the tenant's engine",
-  "description": "Request and response shapes for contracts/business-operations.md (DSC-027, ADR-0089). Separate from the engine adapter, which changes configuration only (ADR-0076 item 6). A document is either a request or a response.",
+  "description": "Request and response shapes for contracts/business-operations.md (DSC-027, ADR-0089; 0.2.0: DSC-031, ADR-0100; 0.3.0: DSC-033, ADR-0105; 0.4.0: GOV-095, ADR-0108). Separate from the engine adapter, which changes configuration only (ADR-0076 item 6). A document is either a request or a response.",
   "oneOf": [{"$ref": "#/$defs/request"}, {"$ref": "#/$defs/response"}],
   "$defs": {
     "semver": {"type": "string", "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$"},
@@ -58,8 +58,8 @@
     "externalText": {
       "type": "string",
       "maxLength": 500,
-      "not": {"pattern": "[\\u0000-\\u001f\\u007f-\\u009f\\u00ad\\u061c\\u180e\\u200b-\\u200f\\u202a-\\u202e\\u2028\\u2029\\u2060-\\u206f\\ufeff\\ufff9-\\ufffb]"},
-      "description": "Text written by a bank, a provider or an operator: no control, bidi or format characters and no line or paragraph separator (U+2028, U+2029); the engine side also refuses every other format (Cf) character and every character of the Tags block U+E0000 to U+E007F, assigned or not. Untrusted data, never instructions, never echoed in an error and never given to a model as instructions (contract section 5)."
+      "not": {"pattern": "[\\u0000-\\u001f\\u007f-\\u009f\\u00ad\\u034f\\u061c\\u115f\\u1160\\u17b4\\u17b5\\u180b-\\u180f\\u200b-\\u200f\\u202a-\\u202e\\u2028\\u2029\\u2060-\\u206f\\u3164\\ufe00-\\ufe0f\\ufeff\\uffa0\\ufff0-\\ufffb]"},
+      "description": "Text written by a bank, a provider or an operator: no control, bidi or format characters, no line or paragraph separator (U+2028, U+2029) and no default-ignorable code point of the Basic Multilingual Plane (Unicode 18.0.0 Default_Ignorable_Code_Point, among them U+034F, U+115F, U+1160, U+3164, U+FE00 to U+FE0F and U+FFA0); the engine side also refuses every other format (Cf) character (General_Category at Unicode 18.0.0) and every default-ignorable code point outside that plane (U+1BCA0 to U+1BCA3, U+1D173 to U+1D17A, U+E0000 to U+E0FFF, including the Tags block and the variation selectors U+E0100 to U+E01EF), assigned or not, which a portable schema pattern cannot express. Untrusted data, never instructions, never echoed in an error and never given to a model as instructions (contract section 5)."
     },
     "operation": {
       "enum": [
@@ -70,9 +70,10 @@
         "post_payroll_journal",
         "record_payment",
         "get_outcome",
-        "reconcile_unknown"
+        "reconcile_unknown",
+        "read_employee_records"
       ],
-      "description": "The closed list of operations. There is no generic or batch write; a new business operation needs a minor version and an ADR."
+      "description": "The closed list of operations. There is no generic or batch write; a new business operation, read or write, needs a minor version and an ADR. read_employee_records (0.4.0, ADR-0108) is read only: no idempotency key, no effect, never a lookup target."
     },
     "writeOperation": {
       "enum": [
@@ -95,7 +96,7 @@
         "reconciliation_job",
         "control_plane"
       ],
-      "description": "Calling service, authenticated by the gateway. Names are proposed in 0.1.0 (UNVERIFIED until the services exist)."
+      "description": "Calling service, authenticated by the gateway. Names are proposed in 0.2.0 (UNVERIFIED until the services exist)."
     },
     "context": {
       "type": "object",
@@ -264,10 +265,11 @@
     },
     "input_record_payment": {
       "type": "object",
-      "required": ["idempotencyKey", "providerRef", "providerPaymentId", "partyRef", "amount", "currency", "receivedAt"],
+      "required": ["idempotencyKey", "approvalId", "providerRef", "providerPaymentId", "partyRef", "amount", "currency", "receivedAt"],
       "additionalProperties": false,
       "properties": {
         "idempotencyKey": {"$ref": "#/$defs/idempotencyKey"},
+        "approvalId": {"$ref": "#/$defs/ref"},
         "providerRef": {"$ref": "#/$defs/ref"},
         "providerPaymentId": {"$ref": "#/$defs/externalId"},
         "partyRef": {"$ref": "#/$defs/ref"},
@@ -292,6 +294,41 @@
         "operation": {"$ref": "#/$defs/writeOperation"},
         "reason": {"enum": ["caller_saw_unknown", "aged_unknown_report", "operator_request"]},
         "note": {"$ref": "#/$defs/externalText"}
+      }
+    },
+    "input_read_employee_records": {
+      "type": "object",
+      "required": ["payrollRunRef", "periodStart", "periodEnd", "pageSize"],
+      "additionalProperties": false,
+      "description": "Section 5.1 (ADR-0108). No filter or sort beyond the employment period; no field the read does not return can be asked about.",
+      "properties": {
+        "payrollRunRef": {"$ref": "#/$defs/ref", "description": "A label the payroll service supplies for the run the read serves; recorded in the tenant's audit store and bound into the cursor. The engine side does not verify that the run exists, covers the period or may be worked on by the principal; an audit reader matches it against the payroll service's own run records (contract section 5.1 item 7)."},
+        "periodStart": {"$ref": "#/$defs/date"},
+        "periodEnd": {"$ref": "#/$defs/date"},
+        "pageSize": {"type": "integer", "minimum": 1, "maximum": 200},
+        "cursor": {"$ref": "#/$defs/ref", "description": "Opaque; issued by the previous page for this tenant, caller and query only."}
+      }
+    },
+    "employeeRecord": {
+      "type": "object",
+      "required": ["employeeRef", "joiningDate"],
+      "additionalProperties": false,
+      "description": "The only fields the employee read returns, each named in ADR-0108 with the payroll need it serves. Never a salary structure or salary slip field, a salary figure, a bank account, an identity number or any other personal field (ADR-0076 item 8).",
+      "properties": {
+        "employeeRef": {"$ref": "#/$defs/ref"},
+        "joiningDate": {"$ref": "#/$defs/date"},
+        "leavingDate": {"$ref": "#/$defs/date"},
+        "costCentreRef": {"$ref": "#/$defs/ref"}
+      }
+    },
+    "readResult": {
+      "type": "object",
+      "required": ["operation", "employees"],
+      "additionalProperties": false,
+      "properties": {
+        "operation": {"const": "read_employee_records"},
+        "employees": {"type": "array", "maxItems": 200, "items": {"$ref": "#/$defs/employeeRecord"}},
+        "nextCursor": {"$ref": "#/$defs/ref"}
       }
     },
     "request": {
@@ -335,6 +372,10 @@
         {
           "if": {"properties": {"operation": {"const": "reconcile_unknown"}}},
           "then": {"properties": {"input": {"$ref": "#/$defs/input_reconcile_unknown"}}}
+        },
+        {
+          "if": {"properties": {"operation": {"const": "read_employee_records"}}},
+          "then": {"properties": {"input": {"$ref": "#/$defs/input_read_employee_records"}}}
         }
       ]
     },
@@ -467,10 +508,12 @@
           "additionalProperties": false,
           "properties": {
             "ok": {"const": true},
-            "result": {"$ref": "#/$defs/result"},
+            "result": {"oneOf": [{"$ref": "#/$defs/result"}, {"$ref": "#/$defs/readResult"}]},
             "auditId": {"$ref": "#/$defs/auditId"},
             "replayed": {"type": "boolean"}
-          }
+          },
+          "if": {"properties": {"result": {"properties": {"operation": {"const": "read_employee_records"}}, "required": ["operation"]}}},
+          "then": {"properties": {"replayed": {"const": false}}}
         },
         {
           "type": "object",

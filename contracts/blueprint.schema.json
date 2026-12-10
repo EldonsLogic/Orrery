@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:platform:contract:blueprint:0.9.0",
-  "version": "0.9.0",
+  "$id": "urn:platform:contract:blueprint:0.14.0",
+  "version": "0.14.0",
   "title": "Blueprint",
   "description": "Contract 1. The typed, versioned description of one tenant's business: entities, workflows, roles, approvals, reports, integrations, compliance, i18n, branding. The Blueprint is configuration, never code. Cross-reference rules that JSON Schema cannot express (ids resolve, locales covered, contrast passes) are enforced by the Blueprint validator in Part 2 and listed in x-validator-rules.",
   "type": "object",
@@ -81,7 +81,7 @@
     "CRM (ADR-0079, contract text until BPL-060): pipeline stage ids are unique and the order is the pipeline order; open stages have strictly increasing probabilityPercent; leadSources and lostReasons ids are unique.",
     "Projects (ADR-0079): timeline and calendar fields are date or datetime fields of the view's concept entity (BP-MOD-002). The rest is contract text until BPL-060 (#396 review): task status and view ids are unique; every board column lists task status ids that resolve and each status sits in exactly one column of a board; visibleToRoles resolve and hold read on that entity. timesheets.invoicingComponent is listed in components and, when the registry is known, is a rigid (certified) component whose manifest provides an invoicing capability such as core.sales_invoice.* (BP-MOD-003); with no registry it gives a not-checked warning.",
     "Manufacturing (ADR-0079): warehouses reference locations of kind warehouse, workInProgress differs from finishedGoods and scrap differs from both (BP-MOD-004); the warehouse-to-account link is set only by the certified component, never by the Blueprint. Stock moves are posted by the engine's Stock Entry (material transfer, material consumption, manufacture) and the subcontracting receipt, not by the work order or job card: Stock Entry is component-only (no concept, entity or permission in the Blueprint), Tier 3, stock-class (ADR-0037), human floor on submit and cancel (ADR-0027). The subcontracting receipt is a concept: Blueprint roles may hold submit and cancel on its entity, that role grant is the human floor (ADR-0027) for initiation only, and the certified component does the posting; the action-policy table still applies on top: submit is R2 (approval above a tenant limit) and cancelling a submitted receipt is R4 (a second, different, eligible human approves, with step-up). Contract text until BPL-060, which finishes before any manufacturing compile path (BPL-061) opens: no Blueprint entity implements the manufacturing component outside its concepts, the rigid fields stay refused on an entity that still implements the component after its concept is unbound, subcontracting needs a listed component providing purchase orders, and submit and cancel on the subcontracting receipt entity come only from Blueprint roles, with at least one role holding submit when subcontracting is enabled. Valuation, BOM costing, operating cost, scrap value and every posting are engine or certified-component logic: no Blueprint setting in this module object offers them, and no field on item, bom, their child_table rows or any other manufacturing-bound entity may declare the engine's own fields for them (valuation_rate, rm_cost_as_per, operating_cost, BOM line rate and amount; contracts/engine-rigid-fields.json, BP-MOD-001).",
-    "Marketing (ADR-0079): an enabled messaging channel names an integration that resolves, sends out (direction out or both) and whose connector is in x-messaging-connectors (BP-MOD-005). BP-MOD-006 (fail closed): a filter with a value whose audience, relation hop or field does not resolve, or that is on a phone or email field, or whose value looks like a phone number or email address, is refused; is_set and is_not_set carry no value. The rest is contract text until BPL-060 (#398 review): modules.crm is on; entities.campaign equals modules.crm.entities.campaign when both are set, and when marketing is removed crm.campaign is rebound to the CRM component in the same change; segment ids are unique; visibleToRoles resolve; no assistant lists a create, update or send tool on campaign or messaging_campaign records. A marketing send goes only to a contact with a granted consent for that contact, channel, country and purpose marketing (DSC-022 section 6, MSG-005) and carries an unsubscribe route; a contact's own revoke (STOP) stays binding through every later tenant record until the contact's own opt-in; members without a contactRef are skipped; imports and segment membership never create consent; messaging sends use approved templates only. Campaign records are draft-only; a send is released only by an R3 approval, origin human with a required approvalId, bound to the frozen recipient list, the content hash and the schedule (any change voids it), and never agent-creatable (DSC-022 section 3, AP-MSG-03 proposed).",
+    "Marketing (ADR-0079): an enabled messaging channel names an integration that resolves, sends out (direction out or both) and whose connector is in x-messaging-connectors (BP-MOD-005). BP-MOD-006 (fail closed): a filter with a value whose audience, relation hop or field does not resolve, or that is on a phone or email field, or whose value looks like a phone number or email address, is refused; is_set and is_not_set carry no value. A presence test on a plain field id is not checked for resolution (an undeclared engine field cannot be in hiddenFields, BP-REF-001, so it is not visibility-checked here; BPL-060 duty); a dotted path, any op, hops through a declared relation or link field of the audience entity to an entity that exists. Field visibility (0.12.0, any op including presence): a filter on a computed field, a field in hiddenFields of a role in the segment's visibleToRoles, or a field whose own visibleToRoles lacks a role of the segment is refused, as is a filter when a role of the segment has no permission row on the audience entity or the hop target (a child_table target follows the parent's row); a bare relation id (no .field, any op) needs a permission row on the relation's target under the same child_table exemption, and when a relation and a link field share an id and point at different entities every segment role needs a row on both (0.14.0, #616 review Low 4 and Low 5); an unresolved audience is an error for any segment with a filter. The rest is contract text until BPL-060 (#398 review): modules.crm is on; entities.campaign equals modules.crm.entities.campaign when both are set, and when marketing is removed crm.campaign is rebound to the CRM component in the same change; segment ids are unique; visibleToRoles resolve; no assistant lists a create, update or send tool on campaign or messaging_campaign records. A marketing send goes only to a contact with a granted consent for that contact, channel, country and purpose marketing (DSC-022 section 6, MSG-005) and carries an unsubscribe route; a contact's own revoke (STOP) stays binding through every later tenant record until the contact's own opt-in; members without a contactRef are skipped; imports and segment membership never create consent; messaging sends use approved templates only. Campaign records are draft-only; a send is released only by an R3 approval, origin human with a required approvalId, bound to the frozen recipient list, the content hash and the schedule (any change voids it), and never agent-creatable (DSC-022 section 3, AP-MSG-03 proposed).",
     "Marketing email (ADR-0079, BPL-066): channels.email.integration resolves to an integration whose connector is in x-email-connectors (DSC-025 ids) and whose direction is out or both (BP-MOD-007). Email templates: one variant per locale and every meta.locales locale covered; a saved block reference resolves to an emailBlocks entry of the same locale; a product block, inline or saved in emailBlocks, names a catalogue entity and fields of it of a plain display type (string, text, integer, decimal, money, percent, boolean, date, datetime, select), never a computed field or one hidden from any role, by hiddenFields or visibleToRoles (BP-MOD-008). A/B tests: variant sharePercent values sum to 100; templateId and every variant templateId resolve to an email template; winner metric clicks needs channels.email.tracking.clicks true (BP-MOD-009; opens is not a winner metric until Q-732). Send windows: from is earlier than to, and one window per country (BP-MOD-010). The rest is contract text until BPL-060: no assistant lists a create, update or send tool on email_campaign records; product block fields are never contact identifier fields. A marketing email goes only to a contact with a granted consent for that contact, channel email, country and purpose marketing (DSC-025 section 6, EML-004), the cross-channel STOP is proposed, not enforced yet (Q-725); it carries the RFC 8058 headers and the body unsubscribe link (EML-006); a send, and every A/B winner send, is released only by an R3 approval, origin human with a required approvalId, never agent-creatable; the engine's Email Campaign scheduler never sends a marketing email.",
     "Module rigid zone (ADR-0079, BP-MOD-001): on an entity bound by a module concept (every modules.<key>.entities value, and every entity listing the module component with mode implements), and on every entity reached from it through child_table relations at any depth, no field id, no relation id and no component parameter key equals an engine rigid-zone field of that concept's engine record or its rows, listed in contracts/engine-rigid-fields.json (for example valuation_rate, rm_cost_as_per, billing_rate, tax_category, cost_center). A Blueprint never declares, overrides, renames or sets a default or options on those fields; the list is missing or a bound concept is not in it: refused (fail closed). Custom fields with any other name, money and percent included, are plain data: they never feed posting, valuation or tax."
   ],
@@ -473,9 +473,9 @@
                   "additionalProperties": false,
                   "description": "Sender identity. fromDomain must be the connection's verified sender domain at send (DSC-025 section 4, EML-003); a dedicated marketing subdomain is recommended.",
                   "properties": {
-                    "fromName": { "$ref": "#/$defs/localizedText" },
-                    "fromLocalPart": { "type": "string", "pattern": "^[a-z0-9][a-z0-9._-]{0,63}$" },
-                    "fromDomain": { "type": "string", "maxLength": 253, "pattern": "^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,63}$" },
+                    "fromName": { "$ref": "#/$defs/localizedText", "additionalProperties": { "type": "string", "minLength": 1, "maxLength": 200, "$ref": "#/$defs/headerText" }, "description": "Header-bound: no control character and no direction embedding, override or isolate in any locale (schema headerText, Blueprint 0.14.0). DSC-025 must encode it (RFC 2047, display name quoted) and refuse or strip that class at send (UNVERIFIED until DSC-025 does)." },
+                    "fromLocalPart": { "type": "string", "$ref": "#/$defs/noControlChars", "pattern": "^[a-z0-9][a-z0-9._-]{0,63}$" },
+                    "fromDomain": { "type": "string", "maxLength": 253, "$ref": "#/$defs/noControlChars", "pattern": "^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,63}$" },
                     "postalAddress": { "$ref": "#/$defs/localizedText", "description": "The sender's physical address, rendered in every template footer. Required on every marketing email (fail closed): whether each phase-1 market's law or each provider requires it is UNVERIFIED (Q-731)." }
                   }
                 },
@@ -557,7 +557,7 @@
     },
     "emailTone": { "enum": ["primary", "accent", "text", "surface", "background"], "description": "Brand colour token role (docs/brand/tokens, --color-<role>), resolved with tenant branding in both themes. Never a colour value." },
     "emailTextStyle": { "enum": ["display", "h1", "h2", "body", "caption"], "description": "Brand type token (docs/brand/tokens, --text-<style>-*). Never a font name or size." },
-    "httpsLink": { "type": "string", "maxLength": 2000, "pattern": "^https://[^\\s]+$" },
+    "httpsLink": { "type": "string", "maxLength": 2000, "$ref": "#/$defs/noControlChars", "pattern": "^https://[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?(\\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)*(:[0-9]{1,5})?([/?#][A-Za-z0-9._~!$&'()*+,;=:@%/?#{}\\[\\]-]*)?$", "description": "Blueprint 0.14.0: an ASCII host is required (an international domain in its xn-- form), no user-info part, an optional port, then only visible ASCII URL characters: no whitespace, double quote, angle bracket, backslash, backtick, non-ASCII or invisible character. The renderer still escapes the attribute (blueprint-modules.md, rendering tenant text)." },
     "emailBlock": {
       "type": "object",
       "required": ["id", "type"],
@@ -584,8 +584,8 @@
       "properties": {
         "locale": { "$ref": "#/$defs/locale" },
         "direction": { "enum": ["rtl", "ltr"], "description": "Arabic is rtl, every other locale ltr." },
-        "subject": { "type": "string", "minLength": 1, "maxLength": 150 },
-        "preheader": { "type": "string", "maxLength": 150 },
+        "subject": { "type": "string", "minLength": 1, "maxLength": 150, "$ref": "#/$defs/headerText" },
+        "preheader": { "type": "string", "maxLength": 150, "$ref": "#/$defs/headerText" },
         "blocks": { "type": "array", "minItems": 1, "maxItems": 40, "items": { "$ref": "#/$defs/emailBlock" } },
         "plainText": { "type": "string", "minLength": 1, "maxLength": 20000, "description": "Required plain-text part. Code appends the unsubscribe link and the footer to it." },
         "unsubscribe": { "$ref": "#/$defs/emailFixedBlock", "description": "Required unsubscribe block. Its wording and link come from the platform (i18n), never from tenant text, so it cannot be hidden or reworded; code places it after the last block. Compliance in bpdiff." },
@@ -639,7 +639,7 @@
             "properties": {
               "id": { "$ref": "#/$defs/id" },
               "sharePercent": { "type": "integer", "minimum": 1, "maximum": 99 },
-              "subject": { "$ref": "#/$defs/localizedText" },
+              "subject": { "$ref": "#/$defs/localizedText", "additionalProperties": { "type": "string", "minLength": 1, "maxLength": 200, "$ref": "#/$defs/headerText" } },
               "templateId": { "$ref": "#/$defs/id" }
             }
           }
@@ -684,6 +684,7 @@
         },
         "instructionsKey": {
           "type": "string",
+          "$ref": "#/$defs/noControlChars",
           "pattern": "^assistants\\.[a-z][a-z0-9_]{1,63}\\.[a-z][a-z0-9_.]{1,63}$",
           "description": "i18n key of the instruction text, never inline prose. Resolved from the platform catalog (L0) or i18n.labelOverrides (tenant text, L1, slot text only: tone and terminology, never tools, roles, limits or approvals)."
         },
@@ -696,7 +697,7 @@
             "required": ["tool"],
             "additionalProperties": false,
             "properties": {
-              "tool": { "type": "string", "pattern": "^[a-z][a-z0-9_]{0,63}\\.[a-z][a-z0-9_]{0,63}$", "description": "Tool API name from the tenant's generated tool set." },
+              "tool": { "type": "string", "$ref": "#/$defs/noControlChars", "pattern": "^[a-z][a-z0-9_]{0,63}\\.[a-z][a-z0-9_]{0,63}$", "description": "Tool API name from the tenant's generated tool set." },
               "confirm": { "type": "boolean", "default": false, "description": "The user confirms each call over the rendered payload. Required true for R2 tools." },
               "transitions": {
                 "type": "array",
@@ -756,12 +757,14 @@
     },
     "id": {
       "type": "string",
+      "$ref": "#/$defs/noControlChars",
       "pattern": "^[a-z][a-z0-9_]{1,63}$",
       "description": "snake_case identifier, stable for the life of the element."
     },
     "semver": {
       "type": "string",
-      "pattern": "^(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)(-[0-9A-Za-z.-]+)?(\\+[0-9A-Za-z.-]+)?$"
+      "$ref": "#/$defs/noControlChars",
+      "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?(\\+[0-9A-Za-z.-]+)?$"
     },
     "semverRange": {
       "type": "string",
@@ -771,6 +774,7 @@
     },
     "locale": {
       "type": "string",
+      "$ref": "#/$defs/noControlChars",
       "pattern": "^[a-z]{2,3}(-[A-Z]{2})?$",
       "description": "BCP 47 language tag, for example ar, ar-SA, en."
     },
@@ -781,8 +785,19 @@
       "propertyNames": { "$ref": "#/$defs/locale" },
       "additionalProperties": { "type": "string", "minLength": 1, "maxLength": 200 }
     },
+    "noControlChars": {
+      "description": "A string with no control character: C0 (CR, LF, TAB and NUL included), DEL, C1, U+2028 and U+2029 (Blueprint 0.12.0). Same class as connector-email params. Used inside headerText and beside every `$`-anchored pattern in this schema (Blueprint 0.14.0), because the validator runs `pattern` through Python re.search, where a plain `$` also matches before a trailing newline; written as a negated pattern for the same reason. ZWNJ and direction marks stay allowed: Arabic text needs them.",
+      "not": { "pattern": "[\\u0000-\\u001f\\u007f-\\u009f\\u2028\\u2029]" }
+    },
+    "headerText": {
+      "description": "Header-bound email text (From name, subject, preheader; Blueprint 0.14.0): noControlChars; no direction embedding, override or isolate (U+202A to U+202E, U+2066 to U+2069), which can reorder a display name to spoof a sender; no other invisible format character (soft hyphen U+00AD, zero-width space U+200B, word joiner and invisible operators U+2060 to U+2064, deprecated U+206A to U+206F, BOM U+FEFF); and at least one character that is not a space or a mark. ZWNJ, ZWJ, LRM, RLM and ALM stay allowed: Arabic text needs them.",
+      "$ref": "#/$defs/noControlChars",
+      "not": { "pattern": "[\\u00ad\\u200b\\u202a-\\u202e\\u2060-\\u2064\\u2066-\\u206f\\ufeff]" },
+      "pattern": "[^\\s\\u200c-\\u200f\\u061c]"
+    },
     "hexColour": {
       "type": "string",
+      "$ref": "#/$defs/noControlChars",
       "pattern": "^#[0-9A-Fa-f]{6}$"
     },
     "provenance": {
@@ -813,7 +828,7 @@
       "required": ["id", "schemaVersion", "revision", "locales", "buildState"],
       "additionalProperties": false,
       "properties": {
-        "id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{2,63}$", "description": "Blueprint id, one per tenant." },
+        "id": { "type": "string", "$ref": "#/$defs/noControlChars", "pattern": "^[a-z0-9][a-z0-9-]{2,63}$", "description": "Blueprint id, one per tenant." },
         "schemaVersion": { "const": "0.1.0" },
         "revision": { "type": "integer", "minimum": 1, "description": "Increments on every approved change. Diffs are between revisions." },
         "locales": {
@@ -858,8 +873,8 @@
         "legalName": { "$ref": "#/$defs/localizedText" },
         "tradeName": { "$ref": "#/$defs/localizedText" },
         "country": { "enum": ["SA", "AE", "EG", "BH", "KW", "OM", "QA"], "description": "Operating countries are SA, AE, EG and QA (no fixed launch order). Others are reserved." },
-        "crNumber": { "type": "string", "pattern": "^[0-9]{10}$", "description": "Commercial registration number (KSA format: 10 digits). Optional until compliance needs it. UNVERIFIED for other countries; the country pack may relax the pattern." },
-        "vatNumber": { "type": "string", "pattern": "^[0-9]{15}$", "description": "VAT registration number or UAE TRN, 15 digits. Optional until VAT registered." },
+        "crNumber": { "type": "string", "$ref": "#/$defs/noControlChars", "pattern": "^[0-9]{10}$", "description": "Commercial registration number (KSA format: 10 digits). Optional until compliance needs it. UNVERIFIED for other countries; the country pack may relax the pattern." },
+        "vatNumber": { "type": "string", "$ref": "#/$defs/noControlChars", "pattern": "^[0-9]{15}$", "description": "VAT registration number or UAE TRN, 15 digits. Optional until VAT registered." },
         "languages": {
           "type": "object",
           "required": ["primary"],
@@ -875,7 +890,7 @@
       }
     },
     "weekday": { "enum": ["mon", "tue", "wed", "thu", "fri", "sat", "sun"] },
-    "timeOfDay": { "type": "string", "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$" },
+    "timeOfDay": { "type": "string", "$ref": "#/$defs/noControlChars", "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$", "description": "HH:MM, ASCII digits only (Blueprint 0.14.0; BP-MOD-010 compares times as strings)." },
     "companyLocale": {
       "type": "object",
       "description": "Per-company calendar, week, hours, fiscal year, numbers and currency. Every field is optional; omitted fields take the country pack default. Dates are stored as Gregorian ISO/UTC regardless of these settings (docs/architecture/calendars-and-locale.md).",
@@ -957,7 +972,7 @@
               "required": ["id", "version"],
               "additionalProperties": false,
               "properties": {
-                "id": { "type": "string", "pattern": "^[a-z]{2}(_[a-z0-9]+)?\\.holidays$", "description": "For example sa.holidays, supplied by the country pack." },
+                "id": { "type": "string", "$ref": "#/$defs/noControlChars", "pattern": "^[a-z]{2}(_[a-z0-9]+)?\\.holidays$", "description": "For example sa.holidays, supplied by the country pack." },
                 "version": { "$ref": "#/$defs/semver" }
               }
             },
@@ -984,7 +999,7 @@
           }
         },
         "numberSystem": { "enum": ["western", "eastern_arabic"], "description": "Digit shapes in the UI. Documents may differ where law or the customer requires." },
-        "currency": { "type": "string", "pattern": "^[A-Z]{3}$", "description": "ISO 4217 base currency." }
+        "currency": { "type": "string", "$ref": "#/$defs/noControlChars", "pattern": "^[A-Z]{3}$", "description": "ISO 4217 base currency." }
       }
     },
     "location": {
@@ -1012,6 +1027,7 @@
     },
     "componentId": {
       "type": "string",
+      "$ref": "#/$defs/noControlChars",
       "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*){1,3}$",
       "description": "Dotted id, for example core.sales_invoice or compliance.zatca_sa."
     },
@@ -1102,7 +1118,7 @@
           "required": ["function", "inputs"],
           "additionalProperties": false,
           "properties": {
-            "function": { "type": "string", "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*){1,4}$" },
+            "function": { "type": "string", "$ref": "#/$defs/noControlChars", "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*){1,4}$" },
             "inputs": { "type": "array", "items": { "$ref": "#/$defs/id" } }
           }
         },
@@ -1131,14 +1147,28 @@
         "labels": { "$ref": "#/$defs/localizedText" }
       }
     },
+    "money": {
+      "type": "object",
+      "required": ["amount", "currency"],
+      "additionalProperties": false,
+      "description": "Typed money value (ADR-0084, Q-372): amount in major units as a decimal string, never a float, and its ISO 4217 currency.",
+      "properties": {
+        "amount": { "type": "string", "$ref": "#/$defs/noControlChars", "pattern": "^-?[0-9]{1,15}(\\.[0-9]{1,6})?$" },
+        "currency": { "type": "string", "$ref": "#/$defs/noControlChars", "pattern": "^[A-Z]{3}$" }
+      }
+    },
     "guard": {
       "type": "object",
       "required": ["field", "op"],
       "additionalProperties": false,
+      "not": { "required": ["value", "money"] },
+      "if": { "required": ["money"] },
+      "then": { "properties": { "op": { "enum": ["eq", "neq", "gt", "gte", "lt", "lte"] } } },
       "properties": {
-        "field": { "type": "string", "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)?$", "description": "Field id on the entity, or a related field as relation.field." },
+        "field": { "type": "string", "$ref": "#/$defs/noControlChars", "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)?$", "description": "Field id on the entity, or a related field as relation.field." },
         "op": { "enum": ["eq", "neq", "gt", "gte", "lt", "lte", "in", "not_in", "is_set", "is_not_set"] },
-        "value": {}
+        "value": {},
+        "money": { "$ref": "#/$defs/money", "description": "Typed threshold for a money field, used instead of value (ADR-0084). The guard holds only if the record currency equals money.currency; a different currency never passes silently. Untyped value on a money field stays valid and is read as major units of the company currency, labelled as assumed." }
       }
     },
     "segmentFilter": {
@@ -1147,7 +1177,7 @@
       "required": ["field", "op"],
       "additionalProperties": false,
       "properties": {
-        "field": { "type": "string", "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)?$", "description": "Field id on the audience entity, or a field one hop away as owner.field, where owner is a relation id or a link field of the audience entity (BP-MOD-006)." },
+        "field": { "type": "string", "$ref": "#/$defs/noControlChars", "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)?$", "description": "Field id on the audience entity, or a field one hop away as owner.field, where owner is a relation id or a link field of the audience entity (BP-MOD-006)." },
         "op": { "enum": ["eq", "neq", "gt", "gte", "lt", "lte", "in", "not_in", "is_set", "is_not_set"] },
         "value": {
           "oneOf": [
@@ -1280,7 +1310,7 @@
           }
         },
         "canUseChatActions": { "type": "boolean", "default": true, "description": "Whether the chat may act for this role. Chat always acts with the user's own permissions; this can only restrict." },
-        "isAdmin": { "type": "boolean", "default": false, "description": "May change branding and request Blueprint changes. At least one role must be admin." },
+        "isAdmin": { "type": "boolean", "default": false, "description": "May change branding and request Blueprint changes. Also counts as tenant memory admin (ADR-0091 item 2, BPL-081), but only when the role scope.type is company; the gateway must check owner or isAdmin, company scope and a fresh MFA step-up at request time. The memory-admin power applies to a role only after owner approval of the widened rights and is denied until then (ADR-0095). Maps to no engine role (ADR-0039 item 6). At least one role must be admin." },
         "provenance": { "$ref": "#/$defs/provenance" }
       }
     },
@@ -1338,7 +1368,7 @@
             "required": ["ref"],
             "additionalProperties": false,
             "properties": {
-              "ref": { "type": "string", "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*){1,3}$", "description": "Semantic-layer metric id, for example sales.revenue." },
+              "ref": { "type": "string", "$ref": "#/$defs/noControlChars", "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*){1,3}$", "description": "Semantic-layer metric id, for example sales.revenue." },
               "display": { "enum": ["table", "kpi", "line", "bar", "pie"], "default": "table" },
               "groupBy": { "type": "array", "items": { "$ref": "#/$defs/id" } }
             }
@@ -1376,7 +1406,7 @@
       "additionalProperties": false,
       "properties": {
         "id": { "$ref": "#/$defs/id" },
-        "connector": { "type": "string", "pattern": "^[a-z][a-z0-9_-]*(\\.[a-z][a-z0-9_-]*){0,2}$", "description": "Connector id from the connector registry." },
+        "connector": { "type": "string", "$ref": "#/$defs/noControlChars", "pattern": "^[a-z][a-z0-9_-]*(\\.[a-z][a-z0-9_-]*){0,2}$", "description": "Connector id from the connector registry." },
         "tier": { "type": "integer", "minimum": 1, "maximum": 5, "description": "Capability tier per contracts/connector-interface.md." },
         "direction": { "enum": ["in", "out", "both"] },
         "schedule": { "enum": ["manual", "hourly", "daily", "on_event"], "default": "manual" },
@@ -1388,7 +1418,7 @@
             "additionalProperties": false,
             "properties": {
               "source": { "type": "string", "maxLength": 200, "description": "Path in the normalised source model." },
-              "target": { "type": "string", "pattern": "^[a-z][a-z0-9_]*\\.[a-z][a-z0-9_]*$", "description": "entity.field" },
+              "target": { "type": "string", "$ref": "#/$defs/noControlChars", "pattern": "^[a-z][a-z0-9_]*\\.[a-z][a-z0-9_]*$", "description": "entity.field" },
               "transform": { "enum": ["none", "trim", "to_date", "to_decimal", "map_values", "split_name", "normalise_phone"], "default": "none" },
               "mappingConfidence": { "type": "number", "minimum": 0, "maximum": 1 }
             }
@@ -1409,7 +1439,7 @@
           "required": ["id", "version"],
           "additionalProperties": false,
           "properties": {
-            "id": { "type": "string", "pattern": "^[a-z]{2}(_[a-z0-9]+)?$", "description": "For example sa, ae, eg." },
+            "id": { "type": "string", "$ref": "#/$defs/noControlChars", "pattern": "^[a-z]{2}(_[a-z0-9]+)?$", "description": "For example sa, ae, eg." },
             "version": { "$ref": "#/$defs/semver" }
           }
         },
@@ -1498,7 +1528,7 @@
         "labelOverrides": {
           "type": "object",
           "description": "Map of i18n key to localizedText, for tenant renames of standard labels.",
-          "propertyNames": { "type": "string", "pattern": "^[a-z][a-z0-9_.]{2,100}$" },
+          "propertyNames": { "type": "string", "$ref": "#/$defs/noControlChars", "pattern": "^[a-z][a-z0-9_.]{2,100}$" },
           "additionalProperties": { "$ref": "#/$defs/localizedText" }
         }
       }
@@ -1509,10 +1539,10 @@
       "required": ["assetId", "mediaType", "bytes", "sha256", "sanitised"],
       "additionalProperties": false,
       "properties": {
-        "assetId": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{7,63}$" },
+        "assetId": { "type": "string", "$ref": "#/$defs/noControlChars", "pattern": "^[a-z0-9][a-z0-9-]{7,63}$" },
         "mediaType": { "enum": ["image/png", "image/jpeg", "image/svg+xml"] },
         "bytes": { "type": "integer", "minimum": 1, "maximum": 2097152, "description": "Hard limit 2 MiB." },
-        "sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+        "sha256": { "type": "string", "$ref": "#/$defs/noControlChars", "pattern": "^[a-f0-9]{64}$" },
         "widthPx": { "type": "integer", "minimum": 64, "maximum": 4096 },
         "heightPx": { "type": "integer", "minimum": 64, "maximum": 4096 },
         "sanitised": { "const": true, "description": "Set by the asset pipeline after SVG sanitisation (scripts and external references stripped) and malware scan. Blueprints referencing unsanitised assets are rejected." }

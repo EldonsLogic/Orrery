@@ -34,7 +34,7 @@
       "approves": "HR prepares, your accountant reviews and you approve the run. Then you submit the file through your own bank or portal."
     },
     "threeSteps": {
-      "aiDrafts": "Sesh assembles the run from attendance, leave and changes, and explains each line to the employee.",
+      "aiDrafts": "{assistant} assembles the run from attendance, leave and changes, and explains each line to the employee.",
       "codeComputes": "Code calculates pay, deductions and contributions from rate tables. The AI never writes or changes payroll maths.",
       "personApproves": "Nothing is paid or submitted until a named person approves the run. You submit the files yourself."
     },
@@ -140,7 +140,7 @@
       {
         "icon": "message-square-text",
         "title": "Explain every line",
-        "body": "Sesh explains each line of a payslip and any change from last month in plain words."
+        "body": "{assistant} explains each line of a payslip and any change from last month in plain words."
       },
       {
         "icon": "flag",
@@ -208,7 +208,7 @@
       "approves": "يجهّز قسم الموارد البشرية المسير، ويراجعه المحاسب، وتعتمده أنت. بعدها ترسل الملف عبر بنكك أو البوابة الحكومية."
     },
     "threeSteps": {
-      "aiDrafts": "يجمع <bdi>Sesh</bdi> المسير من بيانات الحضور والإجازات والتغييرات، ويشرح للموظف كل بند في كشف راتبه.",
+      "aiDrafts": "يجمع <bdi>{assistant}</bdi> المسير من بيانات الحضور والإجازات والتغييرات، ويشرح للموظف كل بند في كشف راتبه.",
       "codeComputes": "يحسب الكود الراتب والاستقطاعات والاشتراكات اعتمادا على جداول النسب. أما الذكاء الاصطناعي فلا يكتب حسابات الرواتب ولا يعدّلها أبدا.",
       "personApproves": "لا يُصرف شيء ولا يُرسل ملف حتى يعتمد المسير شخص محدد بالاسم. وترسل الملفات أنت بنفسك."
     },
@@ -314,7 +314,7 @@
       {
         "icon": "message-square-text",
         "title": "شرح لكل بند",
-        "body": "يشرح <bdi>Sesh</bdi> بلغة واضحة كل بند في كشف الراتب، وما تغيّر عن الشهر الماضي."
+        "body": "يشرح <bdi>{assistant}</bdi> بلغة واضحة كل بند في كشف الراتب، وما تغيّر عن الشهر الماضي."
       },
       {
         "icon": "flag",

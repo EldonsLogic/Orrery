@@ -30,7 +30,7 @@
       "approves": "Your team built the journey. A person approves the exact messages, with a fresh identity check, before anything reaches a customer."
     },
     "threeSteps": {
-      "aiDrafts": "Sesh explains a journey and its results in plain words and flags contacts without consent. It never writes the campaign, picks recipients or sends.",
+      "aiDrafts": "{assistant} explains a journey and its results in plain words and flags contacts without consent. It never writes the campaign, picks recipients or sends.",
       "codeComputes": "Code watches the trigger, applies the waits and exit rules, checks consent per channel and counts who entered, who got each step and who left.",
       "personApproves": "Your team builds the journey and messages. A person approves the exact messages, and a changed message needs approval again."
     },
@@ -92,7 +92,7 @@
       },
       {
         "q": "Can the AI create or send the messages?",
-        "a": "No. Your team writes the messages and a person approves them. Sesh explains results and flags problems."
+        "a": "No. Your team writes the messages and a person approves them. {assistant} explains results and flags problems."
       },
       {
         "q": "Who receives the messages?",
@@ -151,12 +151,12 @@
       {
         "icon": "bar-chart-3",
         "title": "Results per step",
-        "body": "See who entered, who replied and who dropped off, with Sesh explaining the result."
+        "body": "See who entered, who replied and who dropped off, with {assistant} explaining the result."
       },
       {
         "icon": "alert-triangle",
         "title": "Contacts without consent flagged",
-        "body": "Sesh flags contacts that lack consent before a journey starts. It never writes or sends a message."
+        "body": "{assistant} flags contacts that lack consent before a journey starts. It never writes or sends a message."
       }
     ],
     "connects": {
@@ -200,7 +200,7 @@
       "approves": "فريقك هو من يبني الرحلة. وقبل أن تصل أي رسالة إلى عميل، يعتمد شخص نصها بعد تحقق جديد من هويته."
     },
     "threeSteps": {
-      "aiDrafts": "يشرح <bdi>Sesh</bdi> الرحلة ونتائجها بلغة بسيطة، وينبّهك إلى جهات اتصال لم توافق على استلام الرسائل. أما كتابة الحملة واختيار المستلمين والإرسال فليست من عمله.",
+      "aiDrafts": "يشرح <bdi>{assistant}</bdi> الرحلة ونتائجها بلغة بسيطة، وينبّهك إلى جهات اتصال لم توافق على استلام الرسائل. أما كتابة الحملة واختيار المستلمين والإرسال فليست من عمله.",
       "codeComputes": "يتابع الكود الحدث الذي يبدأ الرحلة، ويطبّق فترات الانتظار وقواعد التوقف، ويتحقق من موافقة العميل على كل قناة. ثم يحصي من دخل الرحلة، ومن وصلته كل خطوة، ومن خرج منها.",
       "personApproves": "فريقك يبني الرحلة ويكتب الرسائل، وشخص يعتمد نصها كما هو. وإذا تغيّرت رسالة، فلا بد من اعتماد جديد."
     },
@@ -262,7 +262,7 @@
       },
       {
         "q": "هل يكتب الذكاء الاصطناعي الرسائل ويرسلها؟",
-        "a": "لا. فريقك هو من يكتب الرسائل، وشخص يعتمدها. أما <bdi>Sesh</bdi> فيشرح لك النتائج وينبّهك إلى المشكلات."
+        "a": "لا. فريقك هو من يكتب الرسائل، وشخص يعتمدها. أما <bdi>{assistant}</bdi> فيشرح لك النتائج وينبّهك إلى المشكلات."
       },
       {
         "q": "لمن تصل الرسائل؟",
@@ -321,12 +321,12 @@
       {
         "icon": "bar-chart-3",
         "title": "نتائج كل خطوة",
-        "body": "تعرّف على من دخل الرحلة ومن ردّ ومن انسحب، ويشرح لك <bdi>Sesh</bdi> هذه النتائج."
+        "body": "تعرّف على من دخل الرحلة ومن ردّ ومن انسحب، ويشرح لك <bdi>{assistant}</bdi> هذه النتائج."
       },
       {
         "icon": "alert-triangle",
         "title": "تنبيه إلى جهات لم توافق",
-        "body": "قبل بدء الرحلة ينبّهك <bdi>Sesh</bdi> إلى جهات اتصال لم توافق على استلام الرسائل. لكنه لا يكتب الرسائل ولا يرسلها."
+        "body": "قبل بدء الرحلة ينبّهك <bdi>{assistant}</bdi> إلى جهات اتصال لم توافق على استلام الرسائل. لكنه لا يكتب الرسائل ولا يرسلها."
       }
     ],
     "connects": {

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 from functools import cmp_to_key, lru_cache
 from pathlib import Path
 
@@ -17,6 +18,7 @@ from .store import RawManifest
 SCHEMA_PATH = Path(__file__).resolve().parents[3] / "contracts" / "component.manifest.schema.json"
 MAX_SCHEMA_ERRORS = 20
 _NO_LICENCE = {"", "NOASSERTION", "NONE", "UNKNOWN"}
+_LOGIN = re.compile(r"[A-Za-z0-9-]{1,39}")  # GitHub login charset (component.manifest.schema.json)
 
 
 @lru_cache(maxsize=2)
@@ -78,6 +80,15 @@ def _single_checks(m: dict, raw: RawManifest, subj: str) -> list[Issue]:
         err(codes.EVIDENCE, f"level '{level}' with blocking tests needs certification evidence of kind 'ci_run'")
     if level == "regulated" and any(t["kind"] == "compliance_sandbox" for t in blocking) and "compliance_sandbox" not in kinds:
         err(codes.EVIDENCE, "level 'regulated' with a blocking compliance_sandbox test needs evidence of kind 'compliance_sandbox'")
+    # The schema's login pattern is checked with re.search, where `$` also matches before a final newline, so
+    # "alice\n" passes it: require the exact charset here (fail closed) before comparing case-insensitively.
+    logins = [("owner.github", m["owner"]["github"])] + [("certification.reviewedBy", r) for r in cert.get("reviewedBy", [])]
+    bad = [where for where, login in logins if not _LOGIN.fullmatch(login)]
+    if bad:
+        err(codes.SCHEMA, f"{bad[0]}: not a GitHub login")
+    elif any(r.casefold() == m["owner"]["github"].casefold() for r in cert.get("reviewedBy", [])):
+        err(codes.SELF_REVIEW, "owner.github is listed in certification.reviewedBy; the owner never reviews their own "
+                               "component (ADR-0034)")
     if level == "draft":
         out.append(Issue(codes.DRAFT, codes.WARNING, subj, "draft level: admitted, not usable by tenants"))
     return out

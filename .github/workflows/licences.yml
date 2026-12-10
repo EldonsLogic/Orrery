@@ -26,7 +26,7 @@ concurrency:
 jobs:
   licence-scan:
     name: licence-scan
-    runs-on: [self-hosted, linux, seshna]
+    runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - name: Checkout repository
@@ -73,7 +73,7 @@ jobs:
 
       - name: Install declared Python dependencies
         if: steps.deps.outputs.run == '1'
-        run: pip install -r services/blueprint/requirements.txt -r services/discovery/requirements.txt -r evals/requirements.txt "werkzeug==3.1.3" "pymysql>=1.1" "hijridate==2.6.0" "pydantic>=2" referencing
+        run: pip install -r services/blueprint/requirements.txt -r services/discovery/requirements.txt -r evals/requirements.txt "werkzeug==3.1.3" "pymysql>=1.1" "hijridate==2.6.0" "pydantic>=2" "pytest-xdist==3.8.0" referencing
 
       - name: Register rows and install commands
         if: steps.deps.outputs.run == '1'

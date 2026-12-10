@@ -10,18 +10,22 @@
   "build",
   "chat",
   "component",
+  "component_request",
+  "consent",
   "data",
   "document",
   "email",
   "engine",
   "eval",
   "memory",
+  "message",
   "meter",
   "permission",
   "role",
   "support",
   "tenant",
-  "tool"
+  "tool",
+  "payment"
  ],
  "types": {
   "<entity>.created": {
@@ -712,6 +716,355 @@
    "requires_trace": false,
    "data_schema": "data.platform.schema.json#/$defs/scheduler_clock_event",
    "assumed": "kind platform added; data field 'last_accepted' (the contract says: last accepted reading) is assumed"
+  },
+  "memory.read": {
+   "schema_version": 1,
+   "data_class": "personal",
+   "kind": "agent",
+   "scope": "tenant",
+   "requires_trace": false,
+   "data_schema": "data.agent.schema.json#/$defs/memory_audit",
+   "assumed": "events.md 0.4.0 Q-262/Q-390; personal class and trace not required are assumptions (no model need take part)"
+  },
+  "memory.listed": {
+   "schema_version": 1,
+   "data_class": "personal",
+   "kind": "agent",
+   "scope": "tenant",
+   "requires_trace": false,
+   "data_schema": "data.agent.schema.json#/$defs/memory_audit",
+   "assumed": "events.md 0.4.0 Q-262/Q-390; personal class and trace not required are assumptions (no model need take part)"
+  },
+  "memory.confirmed": {
+   "schema_version": 1,
+   "data_class": "personal",
+   "kind": "agent",
+   "scope": "tenant",
+   "requires_trace": false,
+   "data_schema": "data.agent.schema.json#/$defs/memory_audit",
+   "assumed": "events.md 0.4.0 Q-262/Q-390; personal class and trace not required are assumptions (no model need take part)"
+  },
+  "memory.deleted": {
+   "schema_version": 1,
+   "data_class": "personal",
+   "kind": "agent",
+   "scope": "tenant",
+   "requires_trace": false,
+   "data_schema": "data.agent.schema.json#/$defs/memory_audit",
+   "assumed": "events.md 0.4.0 Q-262/Q-390; personal class and trace not required are assumptions (no model need take part)"
+  },
+  "memory.erased": {
+   "schema_version": 1,
+   "data_class": "personal",
+   "kind": "agent",
+   "scope": "tenant",
+   "requires_trace": false,
+   "data_schema": "data.agent.schema.json#/$defs/memory_audit",
+   "assumed": "events.md 0.4.0 Q-262/Q-390; personal class and trace not required are assumptions (no model need take part)"
+  },
+  "memory.tenant_erased": {
+   "schema_version": 1,
+   "data_class": "personal",
+   "kind": "agent",
+   "scope": "tenant",
+   "requires_trace": false,
+   "data_schema": "data.agent.schema.json#/$defs/memory_audit",
+   "assumed": "events.md 0.4.0 Q-262/Q-390; personal class and trace not required are assumptions (no model need take part)"
+  },
+  "memory.write_quarantined": {
+   "schema_version": 1,
+   "data_class": "personal",
+   "kind": "agent",
+   "scope": "tenant",
+   "requires_trace": false,
+   "data_schema": "data.agent.schema.json#/$defs/memory_audit",
+   "assumed": "events.md 0.4.0 Q-390; personal class and trace not required are assumptions"
+  },
+  "memory.admin_listed": {
+   "schema_version": 1,
+   "data_class": "personal",
+   "kind": "agent",
+   "scope": "tenant",
+   "requires_trace": false,
+   "data_schema": "data.agent.schema.json#/$defs/memory_admin_audit",
+   "assumed": "events.md 0.4.0 Q-845 (OPR-022 admin and purge audit); personal class (the subject is the admin) and trace not required are assumptions"
+  },
+  "memory.admin_revealed": {
+   "schema_version": 1,
+   "data_class": "personal",
+   "kind": "agent",
+   "scope": "tenant",
+   "requires_trace": false,
+   "data_schema": "data.agent.schema.json#/$defs/memory_admin_audit",
+   "assumed": "events.md 0.4.0 Q-845 (OPR-022 admin and purge audit); not emittable until OPR-022 part (a); personal class and trace not required are assumptions"
+  },
+  "memory.admin_reveal_limited": {
+   "schema_version": 1,
+   "data_class": "personal",
+   "kind": "agent",
+   "scope": "tenant",
+   "requires_trace": false,
+   "data_schema": "data.agent.schema.json#/$defs/memory_admin_audit",
+   "assumed": "events.md 0.4.0 Q-845 (OPR-022 admin and purge audit); not emittable until OPR-022 part (a); personal class and trace not required are assumptions"
+  },
+  "memory.purge_halted": {
+   "schema_version": 1,
+   "data_class": "operational",
+   "kind": "agent",
+   "scope": "tenant",
+   "requires_trace": false,
+   "data_schema": "data.agent.schema.json#/$defs/memory_admin_audit",
+   "assumed": "events.md 0.4.0 Q-845 (OPR-022 admin and purge audit); subject is system; operational class and trace not required are assumptions"
+  },
+  "memory.purge_override": {
+   "schema_version": 1,
+   "data_class": "personal",
+   "kind": "agent",
+   "scope": "tenant",
+   "requires_trace": false,
+   "data_schema": "data.agent.schema.json#/$defs/memory_admin_audit",
+   "assumed": "events.md 0.4.0 Q-845 (OPR-022 admin and purge audit); not emittable until OPR-022 part (a); personal class and trace not required are assumptions"
+  },
+  "memory.purge_override_used": {
+   "schema_version": 1,
+   "data_class": "personal",
+   "kind": "agent",
+   "scope": "tenant",
+   "requires_trace": false,
+   "data_schema": "data.agent.schema.json#/$defs/memory_admin_audit",
+   "assumed": "events.md 0.4.0 Q-845 (OPR-022 admin and purge audit); subject is the admin who granted the override; personal class and trace not required are assumptions"
+  },
+  "memory.store_clock_missing": {
+   "schema_version": 1,
+   "data_class": "operational",
+   "kind": "platform",
+   "scope": "platform",
+   "requires_trace": false,
+   "data_schema": "data.agent.schema.json#/$defs/memory_store_clock_missing",
+   "assumed": "events.md 0.4.0 Q-845: platform startup notice, tenant_id platform, no data; kind platform and trace not required are assumptions"
+  },
+  "chat.message_received": {
+   "schema_version": 1,
+   "data_class": "operational",
+   "kind": "agent",
+   "scope": "tenant",
+   "requires_trace": false,
+   "data_schema": "data.agent.schema.json#/$defs/chat_message",
+   "assumed": "hash and length only, never the body (events.md); operational, not personal, because client message ids (up to 128 characters, may be all digits) would fail the personal-data string checks; reclassify only with the chat id rules (Eldon line-by-line item 17); trace not required is an assumption"
+  },
+  "chat.message_sent": {
+   "schema_version": 1,
+   "data_class": "operational",
+   "kind": "agent",
+   "scope": "tenant",
+   "requires_trace": false,
+   "data_schema": "data.agent.schema.json#/$defs/chat_message",
+   "assumed": "hash and length only, never the body (events.md); operational, not personal, because client message ids (up to 128 characters, may be all digits) would fail the personal-data string checks; reclassify only with the chat id rules (Eldon line-by-line item 17); trace not required is an assumption"
+  },
+  "chat.rate_limited": {
+   "schema_version": 1,
+   "data_class": "operational",
+   "kind": "agent",
+   "scope": "tenant",
+   "requires_trace": false,
+   "data_schema": "data.agent.schema.json#/$defs/chat_rate_limited",
+   "assumed": "events.md 0.4.0; trace not required is an assumption"
+  },
+  "component_request.created": {
+   "schema_version": 1,
+   "data_class": "business",
+   "kind": "audit",
+   "scope": "tenant",
+   "requires_trace": false,
+   "data_schema": "data.agent.schema.json#/$defs/component_request_event",
+   "assumed": "events.md 0.4.0 Q-424; tenant audit event, ids and digests only"
+  },
+  "component_request.approved": {
+   "schema_version": 1,
+   "data_class": "business",
+   "kind": "audit",
+   "scope": "tenant",
+   "requires_trace": false,
+   "data_schema": "data.agent.schema.json#/$defs/component_request_event",
+   "assumed": "events.md 0.4.0 Q-424; tenant audit event, ids and digests only"
+  },
+  "component_request.rejected": {
+   "schema_version": 1,
+   "data_class": "business",
+   "kind": "audit",
+   "scope": "tenant",
+   "requires_trace": false,
+   "data_schema": "data.agent.schema.json#/$defs/component_request_event",
+   "assumed": "events.md 0.4.0 Q-424; tenant audit event, ids and digests only"
+  },
+  "component_request.superseded": {
+   "schema_version": 1,
+   "data_class": "business",
+   "kind": "audit",
+   "scope": "tenant",
+   "requires_trace": false,
+   "data_schema": "data.agent.schema.json#/$defs/component_request_event",
+   "assumed": "events.md 0.4.0 Q-424; tenant audit event, ids and digests only"
+  },
+  "payment.checkout_created": {
+   "schema_version": 1,
+   "data_class": "financial",
+   "kind": "record",
+   "scope": "tenant",
+   "requires_trace": false,
+   "data_schema": "data.payment.schema.json#/$defs/checkout_event"
+  },
+  "payment.checkout_cancelled": {
+   "schema_version": 1,
+   "data_class": "financial",
+   "kind": "record",
+   "scope": "tenant",
+   "requires_trace": false,
+   "data_schema": "data.payment.schema.json#/$defs/checkout_event"
+  },
+  "payment.authorised": {
+   "schema_version": 1,
+   "data_class": "financial",
+   "kind": "record",
+   "scope": "tenant",
+   "requires_trace": false,
+   "data_schema": "data.payment.schema.json#/$defs/payment_status"
+  },
+  "payment.captured": {
+   "schema_version": 1,
+   "data_class": "financial",
+   "kind": "record",
+   "scope": "tenant",
+   "requires_trace": false,
+   "data_schema": "data.payment.schema.json#/$defs/payment_status"
+  },
+  "payment.expired": {
+   "schema_version": 1,
+   "data_class": "financial",
+   "kind": "record",
+   "scope": "tenant",
+   "requires_trace": false,
+   "data_schema": "data.payment.schema.json#/$defs/payment_expired"
+  },
+  "payment.failed": {
+   "schema_version": 1,
+   "data_class": "financial",
+   "kind": "record",
+   "scope": "tenant",
+   "requires_trace": false,
+   "data_schema": "data.payment.schema.json#/$defs/payment_failed"
+  },
+  "payment.held_unallocated": {
+   "schema_version": 1,
+   "data_class": "financial",
+   "kind": "record",
+   "scope": "tenant",
+   "requires_trace": false,
+   "data_schema": "data.payment.schema.json#/$defs/payment_held_unallocated"
+  },
+  "payment.refund_requested": {
+   "schema_version": 1,
+   "data_class": "financial",
+   "kind": "record",
+   "scope": "tenant",
+   "requires_trace": false,
+   "data_schema": "data.payment.schema.json#/$defs/refund_requested"
+  },
+  "payment.refunded": {
+   "schema_version": 1,
+   "data_class": "financial",
+   "kind": "record",
+   "scope": "tenant",
+   "requires_trace": false,
+   "data_schema": "data.payment.schema.json#/$defs/refunded"
+  },
+  "payment.refund_failed": {
+   "schema_version": 1,
+   "data_class": "financial",
+   "kind": "record",
+   "scope": "tenant",
+   "requires_trace": false,
+   "data_schema": "data.payment.schema.json#/$defs/refund_failed"
+  },
+  "payment.voided": {
+   "schema_version": 1,
+   "data_class": "financial",
+   "kind": "record",
+   "scope": "tenant",
+   "requires_trace": false,
+   "data_schema": "data.payment.schema.json#/$defs/voided"
+  },
+  "payment.disputed": {
+   "schema_version": 1,
+   "data_class": "financial",
+   "kind": "record",
+   "scope": "tenant",
+   "requires_trace": false,
+   "data_schema": "data.payment.schema.json#/$defs/disputed"
+  },
+  "payment.webhook_rejected": {
+   "schema_version": 1,
+   "data_class": "operational",
+   "kind": "audit",
+   "scope": "tenant",
+   "requires_trace": false,
+   "data_schema": "data.payment.schema.json#/$defs/webhook_rejected"
+  },
+  "payment.reconciliation_mismatch": {
+   "schema_version": 1,
+   "data_class": "financial",
+   "kind": "audit",
+   "scope": "tenant",
+   "requires_trace": false,
+   "data_schema": "data.payment.schema.json#/$defs/reconciliation_mismatch"
+  },
+  "message.received": {
+   "schema_version": 1,
+   "data_class": "personal",
+   "kind": "record",
+   "scope": "tenant",
+   "requires_trace": false,
+   "data_schema": "data.message.schema.json#/$defs/received"
+  },
+  "message.send_requested": {
+   "schema_version": 1,
+   "data_class": "personal",
+   "kind": "record",
+   "scope": "tenant",
+   "requires_trace": false,
+   "data_schema": "data.message.schema.json#/$defs/send_requested"
+  },
+  "message.status_changed": {
+   "schema_version": 1,
+   "data_class": "personal",
+   "kind": "record",
+   "scope": "tenant",
+   "requires_trace": false,
+   "data_schema": "data.message.schema.json#/$defs/status_changed"
+  },
+  "consent.recorded": {
+   "schema_version": 1,
+   "data_class": "personal",
+   "kind": "record",
+   "scope": "tenant",
+   "requires_trace": false,
+   "data_schema": "data.message.schema.json#/$defs/consent_recorded"
+  },
+  "consent.revoked": {
+   "schema_version": 1,
+   "data_class": "personal",
+   "kind": "record",
+   "scope": "tenant",
+   "requires_trace": false,
+   "data_schema": "data.message.schema.json#/$defs/consent_revoked"
+  },
+  "meter.message_sent": {
+   "schema_version": 1,
+   "data_class": "operational",
+   "kind": "meter",
+   "scope": "tenant",
+   "requires_trace": false,
+   "data_schema": "data.meter.schema.json#/$defs/message_sent"
   }
  }
 }

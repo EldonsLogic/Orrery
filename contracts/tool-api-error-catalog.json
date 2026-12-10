@@ -1,5 +1,5 @@
 {
-  "version": "0.3.0",
+  "version": "0.4.1",
   "entries": [
     {
       "id": "insufficient_stock",
@@ -400,8 +400,8 @@
       "params": {},
       "message_key": "errors.domain.report_draft_failed",
       "messages": {
-        "en": "The report could not be drafted. Please try again.",
-        "ar": "تعذر إعداد مسودة التقرير. يرجى المحاولة مرة أخرى."
+        "en": "The report could not be drafted. Ask for it in different words, or contact support if this keeps happening.",
+        "ar": "تعذر إعداد مسودة التقرير. اطلبه بصياغة مختلفة، أو تواصل مع الدعم إذا تكرر ذلك."
       },
       "review": "unreviewed",
       "owner_action": "contact_support"
@@ -426,11 +426,133 @@
       "params": {},
       "message_key": "errors.domain.report_unverified_figure",
       "messages": {
-        "en": "The report text contains a number or date that does not match the computed figures, so it was refused.",
-        "ar": "يحتوي نص التقرير على رقم أو تاريخ لا يطابق الأرقام المحسوبة، لذلك تم رفضه."
+        "en": "The report text contains a number or date that does not match the computed figures, so it was refused. Ask for the report again, or contact support if this keeps happening.",
+        "ar": "يحتوي نص التقرير على رقم أو تاريخ لا يطابق الأرقام المحسوبة، لذلك تم رفضه. اطلب التقرير من جديد، أو تواصل مع الدعم إذا تكرر ذلك."
+      },
+      "review": "unreviewed",
+      "owner_action": "contact_support"
+    },
+    {
+      "id": "chat_session_not_found",
+      "class": "chat",
+      "retryable": false,
+      "params": {},
+      "message_key": "errors.domain.chat_session_not_found",
+      "messages": {
+        "en": "This conversation was not found. Start a new one.",
+        "ar": "لم يتم العثور على هذه المحادثة. ابدأ محادثة جديدة."
+      },
+      "review": "unreviewed",
+      "owner_action": "retry_after_refresh"
+    },
+    {
+      "id": "chat_run_in_progress",
+      "class": "chat",
+      "retryable": true,
+      "params": {},
+      "message_key": "errors.domain.chat_run_in_progress",
+      "messages": {
+        "en": "I am still answering your last message. Wait for it to finish or stop it.",
+        "ar": "ما زلت أجيب على رسالتك السابقة. انتظر حتى تنتهي أو أوقفها."
+      },
+      "review": "unreviewed",
+      "owner_action": "retry_later"
+    },
+    {
+      "id": "chat_message_too_long",
+      "class": "chat",
+      "retryable": false,
+      "params": {},
+      "message_key": "errors.domain.chat_message_too_long",
+      "messages": {
+        "en": "That message is too long. Please shorten it or split it.",
+        "ar": "الرسالة طويلة جدا. يرجى اختصارها أو تقسيمها."
       },
       "review": "unreviewed",
       "owner_action": "fix_input"
+    },
+    {
+      "id": "chat_message_empty",
+      "class": "chat",
+      "retryable": false,
+      "params": {},
+      "message_key": "errors.domain.chat_message_empty",
+      "messages": {
+        "en": "The message is empty.",
+        "ar": "الرسالة فارغة."
+      },
+      "review": "unreviewed",
+      "owner_action": "fix_input"
+    },
+    {
+      "id": "chat_message_id_invalid",
+      "class": "chat",
+      "retryable": false,
+      "params": {},
+      "message_key": "errors.domain.chat_message_id_invalid",
+      "messages": {
+        "en": "The message could not be sent. Please try again.",
+        "ar": "تعذر إرسال الرسالة. حاول مرة أخرى."
+      },
+      "review": "unreviewed",
+      "owner_action": "retry_after_refresh"
+    },
+    {
+      "id": "chat_message_id_conflict",
+      "class": "chat",
+      "retryable": false,
+      "params": {},
+      "message_key": "errors.domain.chat_message_id_conflict",
+      "messages": {
+        "en": "This message id was already used for a different message.",
+        "ar": "تم استخدام معرف الرسالة هذا لرسالة مختلفة."
+      },
+      "review": "unreviewed",
+      "owner_action": "retry_after_refresh"
+    },
+    {
+      "id": "chat_rate_limited",
+      "class": "chat",
+      "retryable": true,
+      "params": {
+        "minutes": {
+          "type": "integer",
+          "max_length": 4
+        }
+      },
+      "message_key": "errors.domain.chat_rate_limited",
+      "messages": {
+        "en": "You are sending messages too quickly. Try again in {minutes} min.",
+        "ar": "أنت ترسل الرسائل بسرعة كبيرة. حاول مرة أخرى بعد {minutes} دقيقة."
+      },
+      "review": "unreviewed",
+      "owner_action": "retry_later"
+    },
+    {
+      "id": "chat_limit_unavailable",
+      "class": "chat",
+      "retryable": false,
+      "params": {},
+      "message_key": "errors.domain.chat_limit_unavailable",
+      "messages": {
+        "en": "Messages cannot be accepted right now. If this continues, contact support.",
+        "ar": "لا يمكن قبول الرسائل الآن. إذا استمر ذلك، تواصل مع الدعم."
+      },
+      "review": "unreviewed",
+      "owner_action": "contact_support"
+    },
+    {
+      "id": "chat_cancelled",
+      "class": "chat",
+      "retryable": true,
+      "params": {},
+      "message_key": "errors.domain.chat_cancelled",
+      "messages": {
+        "en": "Stopped.",
+        "ar": "تم الإيقاف."
+      },
+      "review": "unreviewed",
+      "owner_action": "retry_later"
     }
   ]
 }

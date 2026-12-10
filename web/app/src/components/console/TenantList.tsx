@@ -9,6 +9,7 @@ import type { TenantHealth, TenantMeta, TenantStatus } from '../../console/types
 import { useConsole } from './ConsoleProvider';
 import { AuditGate } from './AuditGate';
 import { useViewAudit } from './useViewAudit';
+import { LangText } from '../../ui/LangText';
 import styles from './Console.module.css';
 
 const STATUSES: TenantStatus[] = ['trial', 'active', 'suspended', 'exported', 'deleted'];
@@ -32,9 +33,11 @@ export function TenantList() {
 
   const rows = buildTenantList(data.tenants, session.roles, { query, status, region, health });
   return (
-    <section className={styles.section} aria-labelledby="tenants-h">
-      <h1 id="tenants-h">{t('title')}</h1>
-      <p>{t('intro')}</p>
+    <section className={styles.page} aria-labelledby="tenants-h">
+      <header className={styles.head}>
+        <h1 id="tenants-h">{t('title')}</h1>
+        <p className={styles.intro}>{t('intro')}</p>
+      </header>
       <div className={styles.filters}>
         <TextField label={t('search')} type="search" value={query} onChange={(e) => setQuery(e.target.value)} />
         <Select label={t('status')} value={status} onChange={(e) => setStatus(e.target.value as TenantStatus | '')}>
@@ -70,11 +73,12 @@ export function TenantList() {
       <div className={styles.tableWrap}>
         <Table<TenantMeta & Record<string, unknown>>
           caption={t('caption')}
+          captionHidden
           rows={rows}
           rowKey={(r) => r.tenantId}
           empty={t('empty')}
           columns={[
-            { key: 'name', header: t('col.name'), rowHeader: true },
+            { key: 'name', header: t('col.name'), rowHeader: true, render: (r) => <LangText text={r.name} /> },
             { key: 'plan', header: t('col.plan'), render: (r) => label('plan', r.plan) },
             { key: 'status', header: t('col.status'), render: (r) => tc(`tenantStatus.${r.status}`) },
             { key: 'region', header: t('col.region'), render: (r) => label('regions', r.region) },

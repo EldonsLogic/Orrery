@@ -8,7 +8,6 @@ import hashlib
 import secrets
 import threading
 from contextlib import contextmanager
-from dataclasses import replace
 
 from .audit import ALLOW, DENY, AuditLog
 from .errors import IdentityError
@@ -18,6 +17,9 @@ from .models import (OPEN_TENANT, Channel, Clock, Membership, MembershipStatus,
 from .policy import RoleInfo, is_owner, mfa_required, resolve_roles, role_requires_mfa
 from .repository import AUDITED, Repository
 from .tokens import MAX_TTL, AccessClaims, RealmConfig, check_live, decode, encode
+
+# a closed tenant has no way back; suspending it would make it liftable (#673 review F1)
+CLOSED_TENANT = frozenset({TenantStatus.DELETED, TenantStatus.EXPORTED})
 
 DEFAULT_REFRESH_TTL = 12 * 3600
 MAX_SESSION_AGE = 7 * 24 * 3600  # a refresh family never outlives this after sign-in
@@ -269,12 +271,16 @@ class IdentityService:
         return hw + 1
 
     def suspend_tenant(self, tenant_id) -> None:
-        """ADR-0007 consequences: suspension blocks issuance and bumps every session."""
+        """ADR-0007 consequences: suspension blocks issuance and bumps every session.
+        A missing, deleted or exported tenant is refused (IDN-011) and left as it is:
+        suspended is a state a tenant can come back from, closed ones are not.
+        IDN-075 (the row stayed busy) means the tenant is NOT suspended and no
+        session was ended: retry the suspension at once."""
         with self.decision("tenant.suspend", Realm.CUSTOMER, None, tenant_id):
-            tenant = self.repo.get_tenant(tenant_id)
-            if tenant is None:
+            # field-only write on the current row (SEC-026, ADR-0047 N2)
+            if not self.repo.set_tenant_fields(tenant_id, refuse_from=CLOSED_TENANT,
+                                               status=TenantStatus.SUSPENDED):
                 raise IdentityError("IDN-011")
-            self.repo.put_tenant(replace(tenant, status=TenantStatus.SUSPENDED))
             self._bump_all(self.repo.memberships_for_tenant(tenant_id))
 
     # -- MFA on role grant and tenant-wide MFA ----------------------------
@@ -300,8 +306,8 @@ class IdentityService:
             if not is_owner(self.caller_roles(caller, tenant_id)):
                 raise IdentityError("IDN-015")
             self.require_step_up(caller)
-            tenant = self.repo.get_tenant(tenant_id)
-            self.repo.put_tenant(replace(tenant, mfa_for_all=enabled))
+            if not self.repo.set_tenant_fields(tenant_id, mfa_for_all=enabled):
+                raise IdentityError("IDN-011")
             if enabled:
                 self._bump_all(self.repo.memberships_for_tenant(tenant_id))
 

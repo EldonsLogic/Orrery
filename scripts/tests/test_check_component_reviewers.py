@@ -60,6 +60,7 @@ def test_malformed_manifest_fails_closed():
 def test_run_reports_one_line_per_problem_and_exit_code(tmp_path, capsys):
     root = tmp_path
     (root / c.FIXTURES_DIR).mkdir(parents=True)
+    (root / c.LIBRARY_DIR).mkdir(parents=True)
     for name, data in {
         "a/ok": manifest(),
         "b/same": manifest(reviewed_by=["SAYEGH9"]),
@@ -80,6 +81,7 @@ def test_run_reports_one_line_per_problem_and_exit_code(tmp_path, capsys):
 
 def test_run_passes_on_clean_tree(tmp_path):
     (tmp_path / c.FIXTURES_DIR).mkdir(parents=True)
+    (tmp_path / c.LIBRARY_DIR).mkdir(parents=True)
     d = tmp_path / "components" / "a"
     d.mkdir(parents=True)
     (d / "manifest.json").write_text(json.dumps(manifest("tested", [])))
@@ -130,6 +132,7 @@ def _tree_with_fixture(root, fixture):
     f = root / c.FIXTURES_DIR
     f.mkdir(parents=True)
     (f / "core.x.json").write_text(json.dumps(fixture))
+    (root / c.LIBRARY_DIR).mkdir(parents=True)
 
 
 def test_registry_fixture_clean_passes(tmp_path, capsys):
@@ -167,3 +170,39 @@ def test_registry_fixture_with_nan_fails_closed(tmp_path, capsys):
     _tree_with_fixture(tmp_path, fixture)
     assert c.run(tmp_path) == 1
     assert "core.x.json: cannot read manifest (ValueError)" in capsys.readouterr().out
+
+
+# PR #631 review item 9 (BPL-073): the report library under services/blueprint/library/ is scanned too.
+def test_library_manifest_owner_as_reviewer_fails(tmp_path, capsys):
+    _tree_with_fixture(tmp_path, manifest("tested", []))
+    lib = tmp_path / c.LIBRARY_DIR / "reports"
+    lib.mkdir()
+    (lib / "reports.x.json").write_text(json.dumps(manifest(reviewed_by=["Example-Owner"], owner="example-owner")))
+    assert c.run(tmp_path) == 1
+    lines = capsys.readouterr().out.strip().splitlines()
+    problems = [ln for ln in lines if ln.startswith(c.LIBRARY_DIR + "/reports/reports.x.json: ")]
+    assert len(problems) == 1 and "owner.github" in problems[0]
+
+
+def test_library_manifest_unreadable_fails_closed(tmp_path, capsys):
+    _tree_with_fixture(tmp_path, manifest("tested", []))
+    lib = tmp_path / c.LIBRARY_DIR / "reports"
+    lib.mkdir()
+    (lib / "reports.x.json").write_text("{not json")
+    assert c.run(tmp_path) == 1
+    assert "reports.x.json: cannot read manifest" in capsys.readouterr().out
+
+
+def test_real_repo_scans_the_report_library(capsys):
+    root = Path(__file__).resolve().parent.parent.parent
+    assert len(sorted((root / c.LIBRARY_DIR).glob("**/*.json"))) >= 6
+    assert c.run(root) == 0
+    assert " 0 library manifest(s)" not in capsys.readouterr().out
+
+
+def test_missing_library_folder_fails_closed(tmp_path, capsys):
+    # PR #631 partner review L1: a missing library folder fails closed, like the other two folders.
+    _tree_with_fixture(tmp_path, manifest("tested", []))
+    (tmp_path / c.LIBRARY_DIR).rmdir()
+    assert c.run(tmp_path) == 1
+    assert c.LIBRARY_DIR in capsys.readouterr().out

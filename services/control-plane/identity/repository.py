@@ -41,7 +41,8 @@ from typing import Optional
 
 from .errors import IdentityError
 from .models import (GrantStatus, Invite, Membership, Person, PrincipalKind, RefreshRecord,
-                     StaffChange, StaffChangeStatus, StaffIdentity, SupportGrant, TenantState)
+                     StaffChange, StaffChangeStatus, StaffIdentity, SupportGrant, TenantState,
+                     TenantStatus)
 
 
 class _AuditedAuthority:
@@ -203,6 +204,42 @@ class Repository(ABC):
             if not isinstance(enrolled, bool):
                 raise IdentityError("IDN-051")
             if cur.mfa_enrolled is enrolled or self._cas_person(cur, replace(cur, mfa_enrolled=enrolled)):
+                return True
+        raise IdentityError("IDN-075")
+
+    # -- tenant rows and new memberships (SEC-026, #651 follow-up) -----------------
+    @abstractmethod
+    def _cas_tenant(self, expected, new) -> bool:
+        """Write `new` only if the stored tenant row still equals `expected`, atomically."""
+    @abstractmethod
+    def insert_membership(self, membership) -> bool:
+        """Insert only if no row exists for this person and tenant and its session
+        version is an int above the session high-water mark. False otherwise;
+        nothing is written. The no-row check, the mark check and the insert must be
+        one atomic step: a real store either locks the mark row for the insert
+        (SELECT ... FOR UPDATE, so a removal cannot raise the mark and delete the
+        row in between) or does the mark check and the insert in one statement. An
+        INSERT that fails on the key plus a plain read of the mark is not enough
+        under the usual isolation level (#673 review F8)."""
+
+    def set_tenant_fields(self, tenant_id: str, refuse_from=frozenset(), **fields) -> bool:
+        """Set only `status` (a `TenantStatus`) or `mfa_for_all` (a bool) on the
+        current tenant row, so a concurrent suspension or tenant-wide MFA change is
+        never undone (N2). False if there is no row or if the row read on the try
+        that writes has a status in `refuse_from` (decided inside the retry loop,
+        so a close landing meanwhile is seen). IDN-075 after the bounded retries:
+        nothing was written."""
+        if not fields or not set(fields) <= {"status", "mfa_for_all"}:
+            raise IdentityError("IDN-051")  # a coding mistake, not a lost race
+        if ("status" in fields and type(fields["status"]) is not TenantStatus
+                or "mfa_for_all" in fields and type(fields["mfa_for_all"]) is not bool):
+            raise IdentityError("IDN-051")
+        for _ in range(self._CAS_TRIES):
+            cur = self.get_tenant(tenant_id)
+            if cur is None or cur.status in refuse_from:
+                return False
+            new = replace(cur, **fields)
+            if new == cur or self._cas_tenant(cur, new):
                 return True
         raise IdentityError("IDN-075")
 
@@ -499,6 +536,23 @@ class InMemoryRepository(Repository):
                 del self._members[key]
             else:
                 self._members[key] = new
+            return True
+
+    def _cas_tenant(self, expected, new):
+        with self._staff_lock:
+            if self._tenants.get(new.tenant_id) != expected:
+                return False
+            self._tenants[new.tenant_id] = new
+            return True
+
+    def insert_membership(self, membership):
+        key = (membership.person_id, membership.tenant_id)
+        with self._staff_lock:
+            version = membership.session_version
+            if (key in self._members or type(version) is not int
+                    or version <= self._high_water.get(key, 0)):
+                return False
+            self._members[key] = membership
             return True
 
     def _cas_person(self, expected, new):

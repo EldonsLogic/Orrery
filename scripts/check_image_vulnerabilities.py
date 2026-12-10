@@ -10,12 +10,16 @@ entry such as NVD's). Every finding is treated as reachable.
 
 Waivers (Q-27: written, time-limited, by one founder with the other founder's review):
   {"waivers": [{"vulnerability": "CVE-...", "package": "<name as printed>", "reason": "why",
-                "waived_by": "partner", "reviewed_by": "eldon", "expires": "YYYY-MM-DD"}]}
-A waiver excuses that vulnerability in that package up to and including its expiry day (UTC). This script
-cannot see whether the second founder really reviewed it; the pull request that adds it is that record.
+                "waived_by": "partner", "reviewed_by": "eldon",
+                "granted": "YYYY-MM-DD", "expires": "YYYY-MM-DD"}]}
+A waiver excuses that vulnerability in that package, at every version, up to and including its expiry day (UTC).
+"granted" is the day the waiver was given. It lasts at most 90 days: "expires" is no more than 90 days after
+"granted", and keeping it longer means new dates and a new review. This script cannot see whether the second
+founder really reviewed it; the pull request that adds or renews it is that record.
 
 Fail closed (exit 2): a report that is unreadable, not a Grype image scan, without a detected OS or without
-known-exploited data; a missing or malformed waiver file; any expired waiver, even one that matches nothing.
+known-exploited data; a missing or malformed waiver file; any waiver that is expired, granted after today (UTC)
+or longer than 90 days, even one that matches nothing.
 Findings that Grype itself ignored are judged like the rest, so only the waiver file can excuse one.
 
 Exit: 0 the gate is clear, 1 blocked by findings, 2 bad input.
@@ -30,7 +34,8 @@ from datetime import date, datetime, timezone
 from pathlib import Path
 
 FOUNDERS = {"eldon", "partner"}
-WAIVER_FIELDS = ("vulnerability", "package", "reason", "waived_by", "reviewed_by", "expires")
+WAIVER_FIELDS = ("vulnerability", "package", "reason", "waived_by", "reviewed_by", "granted", "expires")
+MAX_WAIVER_DAYS = 90
 SEVERITIES = ("Critical", "High", "Medium", "Low", "Negligible", "Unknown")
 
 
@@ -51,6 +56,16 @@ def load_json(path):
         raise BadInput(f"cannot read {path}: {error}")
 
 
+def parse_day(text):
+    """The date written as YYYY-MM-DD, or None."""
+    if re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", text):
+        try:
+            return date.fromisoformat(text)
+        except ValueError:
+            pass
+    return None
+
+
 def parse_waivers(data, today):
     """{(vulnerability, package): waiver}. Raises BadInput listing every bad or expired waiver."""
     if not isinstance(data, dict) or set(data) != {"waivers"} or not isinstance(data["waivers"], list):
@@ -68,13 +83,16 @@ def parse_waivers(data, today):
         signers = {waiver["waived_by"], waiver["reviewed_by"]}
         if signers != FOUNDERS:
             problems.append(f"{where}: waived_by and reviewed_by must be the two different founders, eldon and partner")
-        try:
-            if not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", waiver["expires"]):
-                raise ValueError
-            if date.fromisoformat(waiver["expires"]) < today:
-                problems.append(f"{where}: expired on {waiver['expires']}; remove it or have it renewed and reviewed")
-        except ValueError:
-            problems.append(f"{where}: expires must be a real date written YYYY-MM-DD")
+        granted, expires = parse_day(waiver["granted"]), parse_day(waiver["expires"])
+        for field, day in (("granted", granted), ("expires", expires)):
+            if day is None:
+                problems.append(f"{where}: {field} must be a real date written YYYY-MM-DD")
+        if granted and granted > today:
+            problems.append(f"{where}: granted on {waiver['granted']}, which is after today ({today})")
+        if expires and expires < today:
+            problems.append(f"{where}: expired on {waiver['expires']}; remove it or have it renewed and reviewed")
+        if granted and expires and (expires - granted).days > MAX_WAIVER_DAYS:
+            problems.append(f"{where}: expires more than {MAX_WAIVER_DAYS} days after it was granted")
         key = (waiver["vulnerability"], waiver["package"])
         if key in waivers:
             problems.append(f"{where}: listed twice")
@@ -100,7 +118,7 @@ def parse_report(data):
             ratings = [vulnerability["severity"]] + [item.get("severity", "Unknown") for item in sources[1:]]
             for rating in ratings:
                 if rating not in SEVERITIES:
-                    raise BadInput(f"unknown severity {rating!r} on {vulnerability['id']}")
+                    raise BadInput(printable(f"unknown severity {rating!r} on {vulnerability['id']}"))
             severity = min(ratings, key=SEVERITIES.index)  # SEVERITIES runs from highest to lowest
             exploited = any(item.get("knownExploited") for item in sources)
             fixed_in = ", ".join((vulnerability.get("fix") or {}).get("versions") or [])
@@ -127,10 +145,17 @@ def judge(findings, waivers):
     return deploy, promotion, waived, other, sorted(set(waivers) - used)
 
 
+def printable(text):
+    """Report text made safe for a GitHub job log: no control characters (so no new line) and no "##[",
+    which the runner reads as a command anywhere in a line."""
+    return "".join(char if char.isprintable() else "?" for char in text).replace("##[", "##?")
+
+
 def line(finding):
     vulnerability, package, version, severity, exploited, fixed_in = finding
     flag = " known-exploited" if exploited else ""
-    return f"  {vulnerability} {package} {version} {severity}{flag}; fixed in: {fixed_in or 'no fix listed'}"
+    # Keep the "- ": the runner also reads a line as a command if it starts with "::" after any spaces.
+    return printable(f"  - {vulnerability} {package} {version} {severity}{flag}; fixed in: {fixed_in or 'no fix listed'}")
 
 
 def order(finding):

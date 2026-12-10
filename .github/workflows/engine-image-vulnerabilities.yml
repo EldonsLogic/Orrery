@@ -3,10 +3,12 @@ name: Engine image vulnerabilities
 # INF-006: build the engine images and scan them for known vulnerabilities with Grype (licence register
 # section 3b). scripts/check_image_vulnerabilities.py applies the Q-27 thresholds: CRITICAL or known-exploited
 # blocks provisioning and deploys, HIGH blocks promotion, and only a written, time-limited waiver in
-# infra/image-scan-waivers.json excuses a finding. No deploy job reads the result yet (nothing deploys).
-# Runs weekly and by hand only, not on pull requests: whether it should is a founder decision.
+# infra/image-scan-waivers.json, lasting at most 90 days, excuses a finding. No deploy job reads the result yet
+# (nothing deploys). Runs weekly, by hand and on every pull request (partner decision, PR #711), so a pull
+# request can show a red scan for a problem it did not cause until the engine update lands.
 # It pushes no image and uses no secret.
 on:
+  pull_request:
   schedule:
     - cron: "47 5 * * 1"  # weekly, Monday UTC
   workflow_dispatch:
@@ -26,7 +28,7 @@ env:
 
 jobs:
   engine-image-vulnerabilities:
-    # Never move this job to a self-hosted runner: it builds a Dockerfile the chosen branch controls.
+    # Never move this job to a self-hosted runner: it builds a Dockerfile any pull request or branch controls.
     runs-on: ubuntu-latest  # hosted Ubuntu is amd64, which the engine image needs (it is amd64 only)
     timeout-minutes: 60
     steps:

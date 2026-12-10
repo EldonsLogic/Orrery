@@ -39,7 +39,7 @@ def report(*matches, ignored=None):
 
 def waiver(**changes):
     data = {"vulnerability": "CVE-1", "package": "libx", "reason": "not reachable",
-            "waived_by": "partner", "reviewed_by": "eldon", "expires": "2030-07-01"}
+            "waived_by": "partner", "reviewed_by": "eldon", "granted": "2030-06-01", "expires": "2030-07-01"}
     data.update(changes)
     return data
 
@@ -112,7 +112,32 @@ class CheckImageVulnerabilities(unittest.TestCase):
         self.assertIn("expired", out)
 
     def test_expired_waiver_fails_even_when_nothing_matches_it(self):
-        self.assertEqual(self.run_check(report(), [waiver(expires="2030-01-01")])[0], 2)
+        self.assertEqual(self.run_check(report(), [waiver(granted="2029-12-01", expires="2030-01-01")])[0], 2)
+
+    def test_waiver_needs_a_real_granted_day_that_is_not_after_today(self):
+        missing = waiver()
+        del missing["granted"]
+        cases = [
+            (missing, "needs exactly the fields"),
+            (waiver(granted=""), "every field must be non-empty text"),
+            (waiver(granted="today"), "granted must be a real date"),
+            (waiver(granted="20300601"), "granted must be a real date"),
+            (waiver(granted="2030-02-30"), "granted must be a real date"),
+            (waiver(granted="2030-06-16"), "after today"),
+        ]
+        for item, message in cases:
+            code, out = self.run_check(report(), [item])
+            self.assertEqual(code, 2, item)
+            self.assertIn(message, out)
+        self.assertEqual(self.run_check(report(), [waiver(granted="2030-06-15")])[0], 0)
+
+    def test_waiver_lasts_at_most_90_days(self):
+        ninety = waiver(granted="2030-06-15", expires="2030-09-13")
+        self.assertEqual(self.run_check(report(match("Critical")), [ninety])[0], 0)
+        ninety_one = waiver(granted="2030-06-15", expires="2030-09-14")
+        code, out = self.run_check(report(match("Critical")), [ninety_one])
+        self.assertEqual(code, 2)
+        self.assertIn("more than 90 days", out)
 
     def test_malformed_waivers_fail_closed(self):
         missing = waiver()
@@ -146,6 +171,27 @@ class CheckImageVulnerabilities(unittest.TestCase):
                 code = civ.main(["--report", str(report_file), "--waivers", str(Path(folder, "none.json"))])
         self.assertEqual(code, 2)
 
+    def test_missing_report_file_fails_closed(self):
+        with tempfile.TemporaryDirectory() as folder:
+            waiver_file = Path(folder, "waivers.json")
+            waiver_file.write_text('{"waivers": []}')
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                code = civ.main(["--report", str(Path(folder, "none.json")), "--waivers", str(waiver_file)])
+        self.assertEqual(code, 2)
+        self.assertIn("cannot read", out.getvalue())
+
+    def test_report_text_cannot_start_a_workflow_command(self):
+        hostile = match("Critical", vid="::error::one", package="libx\r\n::warning::two\x1b##[error]three")
+        code, out = self.run_check(report(hostile))
+        self.assertEqual(code, 1)
+        self.assertIn("  - ::error::one libx??::warning::two?##?error]three 1.0 Critical", out)
+        for text in out.splitlines():
+            self.assertFalse(text.lstrip().startswith("::"), text)
+        code, out = self.run_check(report(match("CRITICAL", vid="CVE-1\r\n::error::x##[error]y")))
+        self.assertEqual(code, 2)
+        self.assertEqual(out.splitlines(), ["ERROR: unknown severity 'CRITICAL' on CVE-1??::error::x##?error]y"])
+
     def test_unusable_reports_fail_closed(self):
         def changed(key, value):
             data = report()
@@ -171,8 +217,14 @@ class CheckImageVulnerabilities(unittest.TestCase):
         self.assertEqual(self.run_check(None, report_text="")[0], 2)
 
     def test_committed_waiver_file_is_well_formed(self):
-        # date.min: check the shape only, so a waiver that expires later does not turn every PR red.
-        civ.parse_waivers(civ.load_json(ROOT / "infra" / "image-scan-waivers.json"), date.min)
+        # Each waiver is judged as of the day it was granted: shape and length only, so a waiver that expires
+        # later does not fail this test.
+        data = civ.load_json(ROOT / "infra" / "image-scan-waivers.json")
+        self.assertEqual(set(data), {"waivers"})
+        keys = []
+        for item in data["waivers"]:
+            keys += civ.parse_waivers({"waivers": [item]}, date.fromisoformat(item["granted"]))
+        self.assertEqual(len(keys), len(set(keys)), "the same waiver is listed twice")
 
 
 if __name__ == "__main__":

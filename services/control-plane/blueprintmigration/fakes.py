@@ -19,6 +19,7 @@ class InMemoryGrantRecords:
         self._lock = threading.Lock()
         self._records: dict = {}
         self._spent_step_ups: set = set()
+        self._denials: set = set()
         self.fail_all = False  # test hook: every call raises, as a store outage would
 
     def _check(self) -> None:
@@ -53,6 +54,16 @@ class InMemoryGrantRecords:
             if rec is None or rec.status != from_status:
                 return False
             self._records[audit_ref] = dataclasses.replace(rec, status=to_status)
+            return True
+
+    def note_denial(self, key) -> bool:
+        """True the first time `key` (subject, sign-in time, code) is seen: one denial event per sign-in and code."""
+        with self._lock:
+            if self.fail_all:
+                raise RuntimeError("grant store unavailable")
+            if key in self._denials:
+                return False
+            self._denials.add(key)
             return True
 
     def count(self) -> int:

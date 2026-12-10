@@ -2,11 +2,14 @@
 
 Date: 2026-12-09
 Author: eldon
-Tool and model: claude-code / opus-5.5
+Tool and model: claude-code / opus-5.5 (subagent of the coordinator); advisor: the session's advisor tool, configured model Fable (ADR-0031 item 4)
 Plan IDs: BPL-047
 
+## Brief (kept per ADR-0031 item 4)
+From the coordinator, for Eldon: do the remaining slice of BPL-047, the real control-plane migration verifier (Q-87), Tier 3. Allowed paths: services/control-plane/ (not identity/), services/blueprint/ migrate tests, contracts/, docs/decisions/, own log, own PLAN row status. Tests first; follow AGENTS.md; no new plan rows; may commit, push the branch and open the PR, never push to main, merge, approve or sign; wait for CI. Later rounds: fix the line-by-line items, the delta review and the partner's review in this PR; record open founder points in ADR-0117 (Proposed); one PR comment per round with old and new head.
+
 ## Summary
-Built the control plane's real issuer and verifier for migrating a frozen Blueprint revision (BPL-047, Q-87 remainder): grant only from a verified staff human session with an owner-approved support grant for the tenant (tenant binding), the `blueprint_migrator` role and a spent fresh step-up; verifier re-checks session, binding, role, step-up, issue record, audit event and single use; a migrated document is saved once with an audit record written first. Tests written first (36 at the first head; 51 after review round 1; 57 after round 2).
+Built the control plane's real issuer and verifier for migrating a frozen Blueprint revision (BPL-047, Q-87 remainder): grant only from a verified staff human session with an owner-approved support grant for the tenant (tenant binding), the `blueprint_migrator` role and a spent fresh step-up; verifier re-checks session, binding, role, step-up, issue record, audit event and single use; a migrated document is saved once with an audit record written first. Tests written first (36 at the first head; 51 after review round 1; 57 after round 2; 65 after the partner's review).
 
 ## Files touched
 - services/control-plane/blueprintmigration/: new package (service, in-memory fakes).
@@ -31,6 +34,11 @@ Built the control plane's real issuer and verifier for migrating a frozen Bluepr
 - Item 1: the document store's save takes the expected source hash and stores only if the revision still has it; a revision changed during the run is refused (MGV-010, `save_failed`) and not overwritten.
 - Item 2: the public `verifier` has no `resume` flag; `migrate_stored` builds the resume verifier privately.
 - Items 3 to 5, 7: MGV-006 at `saved` documented as stored; target must be above the stored version; the verifier needs `grant_issued`; ADR-0117 items 3 and 7 reworded and the reconcile point named. Item 9: counts corrected.
+
+## Partner review (sayegh9 approval at ae497db0, 2 Medium, 5 Low)
+- M1: a document write that raises is read back; stored content equal to the result counts as stored, an unreadable outcome leaves the record in `saving` with `save_outcome_unknown` (tests with a commit-then-raise store).
+- M2: no public verifier; only migrate_stored's own run spends a grant, so a grant never runs on a caller document.
+- L1: `saved` is still written when the record cannot move to `saved`. L2: deep-copy failure in `_load` is MGV-005. L3: one `grant_issue_denied` event per sign-in and code once the support grant binds the caller. L4: a run with the result validator on, and four threads on migrate_stored. L5: PR body names ADR-0117 and the ADR-0031 line-by-line record; this log names the advisor and keeps the brief.
 
 ## Tokens or cost
 Unknown.

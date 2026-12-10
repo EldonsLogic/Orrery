@@ -5,7 +5,6 @@ owner-approved support grant for the tenant; the service reads the stored revisi
 the verifier re-checks everything, the audit record and single use; the result is saved once, audited first."""
 import dataclasses
 import hashlib
-import inspect
 import json
 import threading
 
@@ -21,6 +20,11 @@ def _issue(w, staff=None, gid=None, tenant=TENANT, target="0.2.0", revision=1, b
     gid = gid or w.support_grant(staff, tenant)
     grant = w.svc.issue(staff, gid, tenant, bp_id or w.bp_id, revision, target)
     return staff, gid, grant
+
+
+def _v(w, staff, gid, tenant):
+    """The service's own grant verifier (private: only migrate_stored uses it)."""
+    return w.svc._verifier(staff, gid, tenant, False)
 
 
 def _code(exc):
@@ -62,7 +66,7 @@ def test_the_stored_state_decides_not_the_caller(w, state):
     w.store(state)
     with pytest.raises(MigrationGrantError) as e:
         _issue(w)
-    assert _code(e) == "MGV-005" and w.audit.read(TENANT) == ()
+    assert _code(e) == "MGV-005" and _actions(w) == ["grant_issue_denied"]
 
 
 def test_a_missing_or_mismatched_stored_revision_is_refused(w):
@@ -77,22 +81,22 @@ def test_a_missing_or_mismatched_stored_revision_is_refused(w):
 
 
 @pytest.mark.parametrize("target", ["0.1.0", "0.0.9"])
-def test_a_target_not_above_the_stored_version_is_refused_before_any_write(w, target):
+def test_a_target_not_above_the_stored_version_is_refused_before_any_grant_write(w, target):
     assert w.stored()["meta"]["schemaVersion"] == "0.1.0"
     with pytest.raises(MigrationGrantError) as e:
         _issue(w, target=target)
-    assert _code(e) == "MGV-005" and w.audit.read(TENANT) == () and w.records.count() == 0
+    assert _code(e) == "MGV-005" and _actions(w) == ["grant_issue_denied"] and w.records.count() == 0
 
 
 @pytest.mark.parametrize("kw", [{"target": ""}, {"target": "0.2"}, {"target": "0.2.0​"}, {"target": 2},
                                 {"revision": True}, {"revision": 0}, {"bp_id": "id‮with-bidi"}])
-def test_bad_input_is_refused_before_any_write_and_keeps_the_step_up(w, kw):
+def test_bad_input_is_refused_before_any_grant_write_and_keeps_the_step_up(w, kw):
     staff = w.staff()
     gid = w.support_grant(staff)
     with pytest.raises(MigrationGrantError) as e:
         _issue(w, staff=staff, gid=gid, **kw)
     assert _code(e) == "MGV-005"
-    assert w.audit.read(TENANT) == () and w.records.count() == 0
+    assert _actions(w) == ["grant_issue_denied"] and w.records.count() == 0
     assert _issue(w, staff=staff, gid=gid)[2].operator == "s-1"
 
 
@@ -114,7 +118,7 @@ def test_a_service_principal_or_plain_object_cannot_issue(w):
 def test_a_revoked_staff_session_cannot_issue_or_spend(w):
     staff, gid, grant = _issue(w)
     w.idn.revoke_staff_sessions("s-1")
-    assert w.svc.verifier(staff, gid, TENANT)(grant) is False
+    assert _v(w, staff, gid, TENANT)(grant) is False
     with pytest.raises(MigrationGrantError) as e:
         w.svc.migrate_stored(staff, gid, TENANT, grant)
     assert _code(e) == "MGV-001"
@@ -213,7 +217,7 @@ def test_a_grant_whose_issued_event_and_void_both_failed_is_refused(w, monkeypat
     ref = f"aud:{TENANT}:{request.seq}:{request.event_hash}"
     assert request.payload()["action"].endswith("grant_issue_requested") and _status_ref(w, ref) == "issued"
     copy_of_grant = dataclasses.replace(model, operator="s-1", audit_ref=ref)
-    assert w.svc.verifier(staff, gid, TENANT)(copy_of_grant) is False
+    assert _v(w, staff, gid, TENANT)(copy_of_grant) is False
     assert _status_ref(w, ref) == "issued"
 
 
@@ -222,7 +226,7 @@ def test_a_grant_whose_issued_event_and_void_both_failed_is_refused(w, monkeypat
 def test_a_grant_that_was_never_issued_is_refused(w):
     staff, gid, grant = _issue(w)
     forged = dataclasses.replace(grant, audit_ref=f"aud:{TENANT}:0:" + "0" * 64)
-    assert w.svc.verifier(staff, gid, TENANT)(forged) is False
+    assert _v(w, staff, gid, TENANT)(forged) is False
     assert _status(w, grant) == "issued"
 
 
@@ -230,26 +234,26 @@ def test_a_grant_that_was_never_issued_is_refused(w):
                                          ("target_version", "0.3.0")])
 def test_a_grant_altered_after_issue_is_refused(w, field, value):
     staff, gid, grant = _issue(w)
-    assert w.svc.verifier(staff, gid, TENANT)(dataclasses.replace(grant, **{field: value})) is False
+    assert _v(w, staff, gid, TENANT)(dataclasses.replace(grant, **{field: value})) is False
 
 
 def test_the_wrong_tenant_is_refused(w):
     staff, gid, grant = _issue(w)
-    assert w.svc.verifier(staff, w.support_grant(staff, OTHER), OTHER)(grant) is False
+    assert _v(w, staff, w.support_grant(staff, OTHER), OTHER)(grant) is False
 
 
 def test_another_staff_session_cannot_spend_the_grant(w):
     staff, gid, grant = _issue(w)
     w.clock.advance(1)
-    assert w.svc.verifier(w.staff("s-1"), gid, TENANT)(grant) is False  # same person, another sign-in
+    assert _v(w, w.staff("s-1"), gid, TENANT)(grant) is False  # same person, another sign-in
     s2 = w.staff("s-2")
-    assert w.svc.verifier(s2, w.support_grant(s2), TENANT)(grant) is False
+    assert _v(w, s2, w.support_grant(s2), TENANT)(grant) is False
 
 
 def test_a_step_up_gone_stale_before_use_is_refused(w):
     staff, gid, grant = _issue(w)
     w.clock.advance(301)
-    assert w.svc.verifier(staff, gid, TENANT)(grant) is False
+    assert _v(w, staff, gid, TENANT)(grant) is False
 
 
 def test_an_expired_support_grant_stops_the_verifier(w):
@@ -257,16 +261,16 @@ def test_an_expired_support_grant_stops_the_verifier(w):
     gid = w.support_grant(staff, duration=60)
     _, _, grant = _issue(w, staff=staff, gid=gid)
     w.clock.advance(61)  # step-up still fresh, support grant over
-    assert w.svc.verifier(staff, gid, TENANT)(grant) is False
+    assert _v(w, staff, gid, TENANT)(grant) is False
 
 
 def test_a_revoked_support_grant_or_role_stops_the_verifier(w):
     staff, gid, grant = _issue(w)
     w.support.revoke(w.owner(), gid)
-    assert w.svc.verifier(staff, gid, TENANT)(grant) is False
+    assert _v(w, staff, gid, TENANT)(grant) is False
     staff, gid, grant = _issue(w, staff=w.staff("s-2"))
     w.staff_roles.roles["s-2"] = frozenset()
-    assert w.svc.verifier(staff, gid, TENANT)(grant) is False
+    assert _v(w, staff, gid, TENANT)(grant) is False
 
 
 def test_a_suspended_tenant_stops_the_run(w):
@@ -280,7 +284,7 @@ def test_a_suspended_tenant_stops_the_run(w):
 def test_a_removed_audit_event_is_refused(w):
     staff, gid, grant = _issue(w)
     FakeTamperer(w.audit).remove(TENANT, 0)
-    assert w.svc.verifier(staff, gid, TENANT)(grant) is False
+    assert _v(w, staff, gid, TENANT)(grant) is False
 
 
 def test_a_rewritten_audit_event_is_refused(w):
@@ -290,13 +294,13 @@ def test_a_rewritten_audit_event_is_refused(w):
     body = canonical_payload({**old.payload(), "target_version": "9.9.9"})
     FakeTamperer(w.audit).replace(TENANT, 0, AuditEvent(TENANT, 0, old.prev_hash, body,
                                                          event_hash(TENANT, 0, old.prev_hash, body)))
-    assert w.svc.verifier(staff, gid, TENANT)(grant) is False
+    assert _v(w, staff, gid, TENANT)(grant) is False
     assert _status(w, grant) == "issued"
 
 
 def test_the_verifier_never_raises_and_returns_exactly_true(w):
     staff, gid, grant = _issue(w)
-    v = w.svc.verifier(staff, gid, TENANT)
+    v = _v(w, staff, gid, TENANT)
     for junk in (None, 1, "x", object(), {"audit_ref": grant.audit_ref}):
         assert v(junk) is False
     w.records.fail_all = True
@@ -306,25 +310,25 @@ def test_the_verifier_never_raises_and_returns_exactly_true(w):
     assert _actions(w)[-1] == "grant_used"
 
 
-def test_the_public_verifier_has_no_resume_flag_and_spends_once(w):
-    assert list(inspect.signature(w.svc.verifier).parameters) == ["staff", "support_grant_id", "tenant_id"]
+def test_no_public_verifier_so_a_grant_runs_only_on_the_stored_revision(w):
+    """A public verifier would let a caller run migrate() on its own document and spend the grant there."""
+    assert not hasattr(w.svc, "verifier")
+    assert [n for n in dir(w.svc) if not n.startswith("_")] == ["issue", "migrate_stored"]
     staff, gid, grant = _issue(w)
-    v = w.svc.verifier(staff, gid, TENANT)
+    v = _v(w, staff, gid, TENANT)
     assert v(grant) is True and v(grant) is False
-    with pytest.raises(TypeError):
-        w.svc.verifier(staff, gid, TENANT, resume=True)
 
 
 def test_spending_is_audited_first_and_a_failed_write_spends_nothing(w):
     staff, gid, grant = _issue(w)
     w.audit.fail_next_write()
-    assert w.svc.verifier(staff, gid, TENANT)(grant) is False
+    assert _v(w, staff, gid, TENANT)(grant) is False
     assert _status(w, grant) == "issued"
 
 
 def test_two_threads_spend_it_once(w):
     staff, gid, grant = _issue(w)
-    v = w.svc.verifier(staff, gid, TENANT)
+    v = _v(w, staff, gid, TENANT)
     out, gate = [], threading.Barrier(2)
 
     def run():
@@ -408,6 +412,109 @@ def test_a_failed_saved_event_means_stored(w):
     with pytest.raises(MigrationGrantError) as e:
         w.svc.migrate_stored(staff, gid, TENANT, grant)
     assert _code(e) == "MGV-010"
+
+
+class _CommitThenRaise:
+    """A document store that stores and then raises (a lost acknowledgement)."""
+
+    def __init__(self, inner, get_fails=False):
+        self.inner, self.get_fails, self.armed = inner, get_fails, True
+
+    def save(self, *a, **kw):
+        ok = self.inner.save(*a, **kw)
+        if self.armed:
+            self.armed = False
+            raise RuntimeError("timeout after commit")
+        return ok
+
+    def get(self, *a):
+        if self.get_fails and not self.armed:
+            raise RuntimeError("store unavailable")
+        return self.inner.get(*a)
+
+
+def test_a_save_that_committed_and_then_raised_counts_as_stored(w):
+    staff, gid, grant = _issue(w)
+    w.svc._documents = _CommitThenRaise(w.documents)
+    saved = w.svc.migrate_stored(staff, gid, TENANT, grant)
+    assert saved == w.stored() and saved["meta"]["buildState"] == "draft" and _status(w, grant) == "saved"
+    assert _actions(w)[-2:] == ["save_requested", "saved"] and "save_failed" not in _actions(w)
+
+
+def test_a_save_whose_outcome_cannot_be_read_stays_in_saving(w):
+    staff, gid, grant = _issue(w)
+    w.svc._documents = _CommitThenRaise(w.documents, get_fails=True)
+    with pytest.raises(MigrationGrantError) as e:
+        w.svc.migrate_stored(staff, gid, TENANT, grant)
+    assert _code(e) == "MGV-007" and _status(w, grant) == "saving"
+    assert _actions(w)[-1] == "save_outcome_unknown" and "save_failed" not in _actions(w)
+
+
+def test_saved_is_still_written_when_the_record_cannot_move_to_saved(w, monkeypatch):
+    staff, gid, grant = _issue(w)
+    real = w.records.transition
+    monkeypatch.setattr(w.records, "transition", lambda ref, a, b: False if b == "saved" else real(ref, a, b))
+    with pytest.raises(MigrationGrantError) as e:
+        w.svc.migrate_stored(staff, gid, TENANT, grant)
+    assert _code(e) == "MGV-007" and _status(w, grant) == "saving" and _actions(w)[-1] == "saved"
+
+
+def test_a_stored_document_too_deep_to_copy_is_refused_as_mgv_005(w):
+    doc = w.frozen()
+    node = doc
+    for _ in range(5000):
+        node["x_deep"] = {}
+        node = node["x_deep"]
+    w.svc._documents = type("Raw", (), {"get": lambda self, *a: doc})()  # no copy in the store: the service copies
+    with pytest.raises(MigrationGrantError) as e:
+        _issue(w)
+    assert _code(e) == "MGV-005"
+
+
+def test_four_threads_on_migrate_stored_save_once(w):
+    staff, gid, grant = _issue(w)
+    out, gate = [], threading.Barrier(4)
+
+    def run():
+        gate.wait()
+        try:
+            w.svc.migrate_stored(staff, gid, TENANT, grant)
+            out.append("ok")
+        except MigrationGrantError as e:
+            out.append(e.code)
+    threads = [threading.Thread(target=run) for _ in range(4)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert sorted(out) == ["MGV-010"] * 3 + ["ok"] and _actions(w).count("saved") == 1
+
+
+def test_with_the_result_validator_on_the_run_saves_a_valid_result(w):
+    """migrate() validates the result against the Blueprint schema before the service stores it. (The migrate
+    package has no real step yet, CURRENT_SCHEMA_VERSION is 0.1.0, so the test registry's step stands in.)"""
+    staff, gid, grant = _issue(w)
+    w.svc._validate = True
+    saved = w.svc.migrate_stored(staff, gid, TENANT, grant)
+    assert saved["meta"]["buildState"] == "draft" and _status(w, grant) == "saved"
+
+
+def test_a_refused_issue_after_the_tenant_binding_is_audited_once(w):
+    staff = w.staff()
+    gid = w.support_grant(staff)
+    w.staff_roles.roles["s-1"] = frozenset()
+    for _ in range(3):
+        with pytest.raises(MigrationGrantError):
+            w.svc.issue(staff, gid, TENANT, w.bp_id, 1, "0.2.0")
+    (event,) = w.audit.read(TENANT)
+    p = event.payload()
+    assert (p["action"], p["code"], p["operator"]) == ("blueprint.migration.grant_issue_denied", "MGV-003", "s-1")
+
+
+def test_a_refused_issue_without_a_tenant_binding_writes_nothing_to_the_tenant(w):
+    with pytest.raises(MigrationGrantError):
+        w.svc.issue(w.staff(), "nope", TENANT, w.bp_id, 1, "0.2.0")
+    assert w.audit.read(TENANT) == ()
 
 
 def test_a_failed_document_write_is_recorded_and_a_retry_resumes(w):

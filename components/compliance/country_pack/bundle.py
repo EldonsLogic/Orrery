@@ -4,7 +4,8 @@ The loader reads the closed file set of one pack version into a `PackBundle` of 
 runs; the go-live gate, certification and evidence checks read those bytes only, so a file changed on disk
 after the read cannot change the verdict (ADR-0071 threat T10). A file that is absent or cannot be read is
 recorded, never raised here: whether it refuses stays the caller's rule, so sandbox and test loads of a pack
-without companion records behave as before. Extra files in the version directory are not read; refusing
+without companion records behave as before. A file over 1 MiB is unreadable in the same way (ADR-0071 1.1,
+contract `country-pack-store`); an empty file is left to the parse, which already refuses it. Extra files in the version directory are not read; refusing
 them (`file_set_invalid`) belongs to the signed store path (CMP-042).
 """
 
@@ -22,18 +23,31 @@ from .strict_json import loads_strict
 
 # The closed file set (ADR-0071 1.1); `strings.json` only where the version has one.
 BUNDLE_FILES = ("pack.json", "manifest.json", "evidence.json", "strings.json")
-# No symlink at the last path component, no blocking open of a FIFO, no descriptor leaked to a child.
-_OPEN_FLAGS = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_CLOEXEC", 0)
+# Per-file size limit (ADR-0071 1.1; contract `country-pack-store`: "each 1 byte to 1 MiB").
+MAX_FILE_BYTES = 1 << 20
+# No symlink at the last path component, no blocking open of a FIFO, no descriptor leaked to a child,
+# and no newline translation where the platform has a text mode.
+_OPEN_FLAGS = (os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+               | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_BINARY", 0))
 
 
 def read_file_once(path: Path) -> bytes:
-    """Read one regular file by a single open; raise OSError if absent, a symlink or not a regular file."""
+    """Read one regular file by a single open; raise OSError if absent, a symlink, not a regular file or over 1 MiB.
+
+    At most `MAX_FILE_BYTES + 1` bytes are read, so a file that grows after the size check is still bounded.
+    """
     fd = os.open(path, _OPEN_FLAGS)
     try:
-        if not stat.S_ISREG(os.fstat(fd).st_mode):
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode):
             raise OSError("not a regular file")
+        if info.st_size > MAX_FILE_BYTES:
+            raise OSError("larger than 1 MiB")
         with os.fdopen(fd, "rb", closefd=False) as handle:
-            return handle.read()
+            data = handle.read(MAX_FILE_BYTES + 1)
+        if len(data) > MAX_FILE_BYTES:
+            raise OSError("larger than 1 MiB")
+        return data
     finally:
         os.close(fd)
 

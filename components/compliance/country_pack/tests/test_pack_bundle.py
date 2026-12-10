@@ -8,16 +8,21 @@ Opens are counted with an audit hook, so every way of opening a file (os.open, o
 from __future__ import annotations
 
 from collections import Counter
+import contextlib
 import json
 import os
 from pathlib import Path
+import signal
 import sys
+import threading
 import unittest
 from unittest.mock import patch
 
-from components.compliance.country_pack import PackValidationError, load_country_pack, resolve_country_pack
+from components.compliance.country_pack import (
+    CountryPackError, PackValidationError, load_country_pack, resolve_country_pack,
+)
 from components.compliance.country_pack import loader
-from components.compliance.country_pack.bundle import read_bundle
+from components.compliance.country_pack.bundle import MAX_FILE_BYTES, read_bundle
 from components.compliance.country_pack.certification import bundle_certification_refusals, certification_refusals
 from components.compliance.country_pack.tests import test_country_pack_go_live_gate as gate_tests
 
@@ -58,6 +63,33 @@ class TestPackBundle(unittest.TestCase):
         finally:
             opened, _opened = _opened, None
         return Counter(str(p.relative_to(self.packs_dir)) for p in opened if p.is_relative_to(self.packs_dir))
+
+    @contextlib.contextmanager
+    def _deadline(self, seconds: int = 10):
+        """Fail, never hang, if the body blocks (a FIFO opened for reading). POSIX main thread only.
+
+        The handler raises AssertionError on purpose: a TimeoutError is an OSError, which the reader would
+        record as an unreadable file and so hide the hang.
+        """
+        if not hasattr(signal, "SIGALRM") or threading.current_thread() is not threading.main_thread():
+            yield
+            return
+
+        def on_alarm(signum, frame):
+            self.fail(f"blocked for {seconds} s: a non-regular file was opened for reading")
+        previous = signal.signal(signal.SIGALRM, on_alarm)
+        signal.alarm(seconds)
+        try:
+            yield
+        finally:
+            signal.alarm(0)
+            signal.signal(signal.SIGALRM, previous)
+
+    def _pad(self, path: Path, size: int) -> None:
+        """Pad a JSON file with trailing spaces (still valid JSON) to exactly `size` bytes."""
+        data = path.read_bytes()
+        path.write_bytes(data + b" " * (size - len(data)))
+        self.assertEqual(path.stat().st_size, size)
 
     def _after_read(self, change):
         """Patch the loader's bundle reader to apply `change` to the files on disk right after the read."""
@@ -172,18 +204,63 @@ class TestPackBundle(unittest.TestCase):
                 else:
                     path.unlink()
                     os.mkfifo(path)  # opened without blocking, then refused as not a regular file
-                with self.assertRaises(PackValidationError) as ctx:
+                with self._deadline(), self.assertRaises(PackValidationError) as ctx:
                     load_country_pack("SA", self.packs_dir, version=v)
                 self.assertIn(f"{filename}: missing, unreadable or malformed JSON", ctx.exception.errors)
-                load_country_pack("SA", self.packs_dir, version=v, environment="sandbox")
+                with self._deadline():
+                    load_country_pack("SA", self.packs_dir, version=v, environment="sandbox")
+
+    def test_refused_pack_json_raises_a_pack_error(self) -> None:  # CMP39-T45; review finding L2
         v = self._write()
         pack = self._dir(v) / "pack.json"
         pack.rename(self.packs_dir / f"{v}-pack.json")
         pack.symlink_to(self.packs_dir / f"{v}-pack.json")
+        for name, load in (
+            ("pinned, production", lambda: load_country_pack("SA", self.packs_dir, version=v)),
+            ("pinned, sandbox", lambda: load_country_pack("SA", self.packs_dir, version=v, environment="sandbox")),
+            ("pinned resolve", lambda: resolve_country_pack("SA", self.packs_dir, version=v)),
+            ("unpinned scan", lambda: load_country_pack("SA", self.packs_dir)),
+            ("unpinned, test packs", lambda: load_country_pack(
+                "SA", self.packs_dir, allow_test_packs=True, environment="sandbox")),
+        ):
+            with self.subTest(name):
+                with self.assertRaises(CountryPackError) as ctx:  # fails closed, as every pack refusal does
+                    load()
+                self.assertIsInstance(ctx.exception.__cause__, OSError)
+                self.assertIn(f"SA@{v}: pack.json could not be read", str(ctx.exception))
+        newer = self._write()  # the refused version is now a candidate that would not be chosen
+        self.assertGreater(tuple(map(int, newer.split("."))), tuple(map(int, v.split("."))))
+        with self.assertRaises(CountryPackError) as ctx:  # the scan's refusal is never swallowed
+            load_country_pack("SA", self.packs_dir)
+        self.assertIn(f"SA@{v}: pack.json could not be read", str(ctx.exception))
+        self.assertEqual(load_country_pack("SA", self.packs_dir, allow_test_packs=True,
+                                           environment="sandbox")["version"], newer)  # no scan read: as before
+
+    def test_size_limit_is_one_mib_per_file(self) -> None:  # ADR-0071 1.1; review finding M1
+        self.assertEqual(MAX_FILE_BYTES, 1024 * 1024)
+        v = self._write()
+        self._pad(self._dir(v) / "pack.json", MAX_FILE_BYTES)
+        load_country_pack("SA", self.packs_dir, version=v)  # exactly 1 MiB is accepted
+        self._pad(self._dir(v) / "pack.json", MAX_FILE_BYTES + 1)
         for env in ("production", "sandbox"):
-            with self.subTest(pack_json="symlink", environment=env):
-                with self.assertRaises(OSError):  # fails closed, as an unreadable pack.json always has
+            with self.subTest(pack_json="1 MiB + 1", environment=env):
+                with self.assertRaises(CountryPackError) as ctx:
                     load_country_pack("SA", self.packs_dir, version=v, environment=env)
+                self.assertIsInstance(ctx.exception.__cause__, OSError)
+                self.assertIn("larger than 1 MiB", str(ctx.exception))
+        with self.assertRaises(CountryPackError):  # the unpinned scan is bounded too
+            load_country_pack("SA", self.packs_dir)
+        for filename, message in (("evidence.json", "evidence.json: missing, unreadable or malformed JSON"),
+                                  ("strings.json", "strings.json: unreadable or malformed JSON")):
+            with self.subTest(companion=filename):
+                v = self._write()
+                self._pad(self._dir(v) / filename, MAX_FILE_BYTES)
+                load_country_pack("SA", self.packs_dir, version=v)
+                self._pad(self._dir(v) / filename, MAX_FILE_BYTES + 1)
+                with self.assertRaises(PackValidationError) as ctx:
+                    load_country_pack("SA", self.packs_dir, version=v)
+                self.assertIn(message, ctx.exception.errors)
+                load_country_pack("SA", self.packs_dir, version=v, environment="sandbox")  # unchanged outside production
 
     def test_strings_json_is_parsed_strictly_in_production(self) -> None:  # CMP39-T45
         for text in ('{"a": "x", "a": "y"}', "{"):
@@ -197,6 +274,28 @@ class TestPackBundle(unittest.TestCase):
         v = self._write()
         (self._dir(v) / "strings.json").unlink()  # optional: absent is fine
         load_country_pack("SA", self.packs_dir, version=v)
+
+    def test_unreadable_strings_json_refuses_in_production(self) -> None:  # CMP39-T45; review finding L1
+        for kind in ("invalid_encoding", "symlink", "directory", "fifo"):
+            with self.subTest(kind=kind):
+                v = self._write()
+                path = self._dir(v) / "strings.json"
+                if kind == "invalid_encoding":
+                    path.write_bytes(b"\xff")
+                elif kind == "symlink":
+                    path.rename(self.packs_dir / f"{v}-strings.json")
+                    path.symlink_to(self.packs_dir / f"{v}-strings.json")
+                elif kind == "directory":
+                    path.unlink()
+                    path.mkdir()
+                else:
+                    path.unlink()
+                    os.mkfifo(path)
+                with self._deadline(), self.assertRaises(PackValidationError) as ctx:
+                    load_country_pack("SA", self.packs_dir, version=v)
+                self.assertIn("strings.json: unreadable or malformed JSON", ctx.exception.errors)
+                with self._deadline():
+                    load_country_pack("SA", self.packs_dir, version=v, environment="sandbox")
 
     def test_directory_entry_point_matches_the_bundle_check(self) -> None:
         v = self._write("certified", "secondary")

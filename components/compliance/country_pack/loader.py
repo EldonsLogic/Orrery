@@ -282,6 +282,14 @@ def _semver_key(version: str) -> tuple[int, int, int, int, str] | None:
     return (major, minor, patch, 1 if pre is None else 0, pre or "")
 
 
+def _read_pack_file(pack_file: Path, label: str) -> bytes:
+    """`pack.json`'s bytes by one read; a refused read (symlink, unreadable, over 1 MiB) fails closed as a pack error."""
+    try:
+        return read_file_once(pack_file)
+    except OSError as exc:
+        raise CountryPackError(f"Pack {label}: pack.json could not be read ({exc.strerror or exc})") from exc
+
+
 def load_country_pack(
     country_code: str,
     packs_dir: Path,
@@ -324,7 +332,8 @@ def load_country_pack(
                     pack_path = entry / "pack.json"
                     scanned = None
                     if not allow_test_packs:
-                        scanned = read_file_once(pack_path)  # kept, so the chosen file is never read twice
+                        # Kept, so the chosen file is never read twice; outside the `except ValueError` below.
+                        scanned = _read_pack_file(pack_path, f"{code_upper}@{entry.name}")
                         try:
                             raw_meta = loads_strict(decode(scanned))
                             if isinstance(raw_meta, dict) and raw_meta.get("testOnly") is True:
@@ -337,8 +346,11 @@ def load_country_pack(
         _, chosen_version, pack_file, pack_bytes = max(candidates, key=lambda c: c[0])
 
     # One read of each file of the version into memory (CMP-041, ADR-0071 1.2); every check below uses it.
-    # An unreadable pack.json raises OSError here, as its read always did; companion files are only recorded.
-    bundle = read_bundle(pack_file.parent, pack_bytes=read_file_once(pack_file) if pack_bytes is None else pack_bytes)
+    # A refused pack.json raises CountryPackError (cause: the OSError) in every environment; companion files
+    # are only recorded.
+    if pack_bytes is None:
+        pack_bytes = _read_pack_file(pack_file, f"{code_upper}@{chosen_version}")
+    bundle = read_bundle(pack_file.parent, pack_bytes=pack_bytes)
     try:
         pack = bundle.parse("pack.json")
     except ValueError as exc:  # malformed JSON, duplicate keys or too-deep nesting

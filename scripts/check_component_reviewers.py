@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Reviewer gate for component manifests (ADR-0034, GOV-055).
 
-For every components/**/manifest.json, and every registry fixture in
-services/blueprint/fixtures/registry/*.json (same manifest shape: owner.github and
+For every components/**/manifest.json, every registry fixture in
+services/blueprint/fixtures/registry/*.json and every library manifest in
+services/blueprint/library/**/*.json (BPL-073; same manifest shape: owner.github and
 certification.level/reviewedBy at the top level), that claims a reviewed level (certification.level is
 reviewed, certified or regulated) the check fails when:
   - certification.reviewedBy has no usable GitHub login, or
@@ -11,7 +12,7 @@ Logins compare case-insensitively with a leading "@" and surrounding whitespace 
 must match the GitHub login charset ([A-Za-z0-9-]{1,39}); any other login fails closed.
 A manifest that cannot be read, is not an object, or lacks a valid certification.level or
 owner.github also fails (fail closed). Unreviewed levels (draft, tested) are not checked further.
-A missing components/ or fixtures folder fails closed.
+A missing components/, fixtures or library folder fails closed (PR #631 partner review L1).
 
 Not covered (waits on Q-297): engine-side eligibility or certification binding on compiled artifacts.
 
@@ -29,6 +30,7 @@ UNREVIEWED_LEVELS = {"draft", "tested"}
 # zero-width characters and Unicode lookalikes cannot hide the owner among the reviewers.
 LOGIN_RE = re.compile(r"[A-Za-z0-9-]{1,39}")
 FIXTURES_DIR = "services/blueprint/fixtures/registry"
+LIBRARY_DIR = "services/blueprint/library"
 
 
 def norm(login):
@@ -86,10 +88,14 @@ def run(root=ROOT):
     if not (root / FIXTURES_DIR).is_dir():
         print(f"FAILED: no {FIXTURES_DIR}/ folder found; nothing to check (fail closed).")
         return 1
+    if not (root / LIBRARY_DIR).is_dir():
+        print(f"FAILED: no {LIBRARY_DIR}/ folder found; nothing to check (fail closed).")
+        return 1
     manifests = sorted((root / "components").glob("**/manifest.json"))
     fixtures = sorted((root / FIXTURES_DIR).glob("*.json"))
+    library = sorted((root / LIBRARY_DIR).glob("**/*.json"))
     problems = []
-    for path in manifests + fixtures:
+    for path in manifests + fixtures + library:
         label = path.relative_to(root).as_posix()
         try:
             data = json.loads(path.read_text(encoding="utf-8"), parse_constant=_reject_constant)
@@ -101,10 +107,11 @@ def run(root=ROOT):
         print(line)
     if problems:
         print(f"FAILED: {len(problems)} problem(s) in {len(manifests)} manifest(s) "
-              f"and {len(fixtures)} registry fixture(s) ({FIXTURES_DIR}).")
+              f"and {len(fixtures)} registry fixture(s) ({FIXTURES_DIR}) "
+              f"and {len(library)} library manifest(s) ({LIBRARY_DIR}).")
         return 1
     print(f"OK: {len(manifests)} component manifest(s) and {len(fixtures)} registry fixture(s) "
-          f"({FIXTURES_DIR}) checked.")
+          f"({FIXTURES_DIR}) and {len(library)} library manifest(s) ({LIBRARY_DIR}) checked.")
     return 0
 
 

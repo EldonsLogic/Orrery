@@ -77,6 +77,10 @@ reg.compatible(blueprint["components"], blueprint["meta"]["engineTarget"])   # p
 
 From this folder: `python3 -m registry list|show|check DIR [--strict]` (`show` also takes `COMPONENT [--version V | --range R]`). From the repo root: `PYTHONPATH=services/blueprint python3 -m registry check DIR`. Exit 0 when the registry has no errors, 1 otherwise (including an unreadable folder). Tests are under `tests/registry/` and run with the rest of the suite.
 
+### Report library (BPL-073)
+
+`library/reports/` holds one manifest per report of the trading and distribution template (`reports.<report id>`, six in all). Each declares one `report` artifact (the definition comes from the Blueprint), requires the entity capability it reads, and computes no figure. A report that reads an entity owned by a rigid component is flagged `touchesLedgerOrTax` (Q-59, fail closed): receivables aging, payables aging, stock on hand and the VAT summary; the rule for read-only reports is Q-849. The trading and distribution template binds all six in `components`. They ship at level `tested`; certification needs a named review. `reports.vat_summary` stays at `tested` until it requires the capability of the calculation authority for output VAT, input VAT and net payable (Q-848; pinned by the test). `engineCompatibility.testedAgainst: ["set-example"]` is a placeholder: nothing here has run against an engine, so replace it with a real version set before certification. Final home: `components/` ([component-library.md](../../docs/architecture/component-library.md)), the partner's lane, so the partner moves them under a plan row of their own (none yet, Q-850). Checked by `tests/registry/test_report_library.py`, and used by the QA-009 rehearsal in place of a synthetic report stub.
+
 ### Admission rules and codes
 
 Fail closed: a manifest with any error is not admitted. Admission checks each manifest alone, then compares the survivors; it does not cascade (a manifest rejected later is still counted as present when others are checked).

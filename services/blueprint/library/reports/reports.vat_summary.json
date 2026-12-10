@@ -1,0 +1,70 @@
+{
+  "$schema": "../../../../contracts/component.manifest.schema.json",
+  "id": "reports.vat_summary",
+  "version": "0.1.0",
+  "kind": "configurable",
+  "name": {
+    "ar": "ملخص ضريبة القيمة المضافة",
+    "en": "VAT summary"
+  },
+  "description": "VAT summary report of the trading and distribution template. It displays output VAT, input VAT and net payable; no component in the library yet provides these figures, and which component is their calculation authority is open (ADR-0031: one calculation authority). Declares the report artifact `vat_summary`; the definition (metrics, filters, roles) comes from the Blueprint. Computes no figure.",
+  "provides": [
+    {
+      "capability": "reports.vat_summary.view",
+      "artifacts": [
+        {
+          "type": "report",
+          "ref": "vat_summary"
+        }
+      ]
+    }
+  ],
+  "requires": [
+    {
+      "capability": "core.sales_invoice.entities",
+      "versionRange": "^0.1.0"
+    },
+    {
+      "capability": "purchasing.purchase_invoice.entities",
+      "versionRange": "^0.1.0"
+    }
+  ],
+  "parameters": [],
+  "tests": [
+    {
+      "id": "report_library",
+      "kind": "unit",
+      "path": "services/blueprint/tests/registry/test_report_library.py",
+      "blocking": true
+    }
+  ],
+  "certification": {
+    "level": "tested",
+    "touchesLedgerOrTax": true
+  },
+  "engineCompatibility": {
+    "adapter": "change_engine",
+    "engineRange": ">=0.1.0 <1.0.0",
+    "testedAgainst": [
+      "set-example"
+    ]
+  },
+  "licence": {
+    "spdx": "LicenseRef-Proprietary"
+  },
+  "owner": {
+    "github": "EldonsLogic"
+  },
+  "i18n": {
+    "locales": [
+      "ar",
+      "en"
+    ],
+    "rtlVerified": false
+  },
+  "dataHandling": {
+    "storesPersonalData": false,
+    "sendsDataToModels": false,
+    "promotableToLibrary": false
+  }
+}

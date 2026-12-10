@@ -377,8 +377,8 @@ def test_tenant_b_journal_rows_stay_separate(recon, tmp_path):
     {"stuck_after": {ACTION: timedelta(0)}}, {"stuck_after": {ACTION: 3600}},
     {"handler_deadline": timedelta(0)}, {"handler_deadline": 600}, {"handler_deadline": timedelta(hours=1)},
     {"read_engine_state": None}, {"clock": None},
-    {"journal_key_id": ""}, {"journal_key_id": None}, {"retired_journal_keys": {KEY_ID: b"o" * 32}},
-    {"retired_journal_keys": {"journal-key-1": b"short"}}, {"retired_journal_keys": [("journal-key-1", KEY)]},
+    {"journal_key_id": ""}, {"journal_key_id": None}, {"retired_journal_keys": {"journal-key-1": b"o" * 32}},
+    {"retired_journal_keys": [("journal-key-1", KEY)]},
 ])
 def test_invalid_configuration_is_refused(recon, tmp_path, kwargs):
     base = dict(tenant_id="tenant-a", read_engine_state=lambda *a: None, journal_key=KEY, journal_key_id=KEY_ID,
@@ -994,6 +994,14 @@ def _rows(path):
                           "FROM action_outcome_reconciliation ORDER BY sequence").fetchall()
 
 
+def _seal(recon, path, key, key_id):
+    """What the host keeps at rotation: the last entry the retiring key sealed."""
+    sequence, *_, mac = [r for r in _rows(path) if r[7] == key_id][-1]
+    seal = recon.RetiredJournalKey(key, sequence, mac)
+    assert repr(key) not in repr(seal)  # A logged seal never shows its key.
+    return seal
+
+
 def test_each_entry_records_its_key_id_and_old_entries_verify_after_rotation(recon, tmp_path):
     path = tmp_path / "policy.sqlite3"
     _admit(path, _request(1), _applied)
@@ -1002,7 +1010,7 @@ def test_each_entry_records_its_key_id_and_old_entries_verify_after_rotation(rec
     _admit(path, _request(2), _applied)
     new_key = b"n" * 32
     rotated = _reconciler(recon, path, engine, journal_key=new_key, journal_key_id="journal-key-3",
-                          retired_journal_keys={KEY_ID: KEY})
+                          retired_journal_keys={KEY_ID: _seal(recon, path, KEY, KEY_ID)})
     assert len(rotated.reconcile()) == 2
     rows = _rows(path)
     assert [r[7] for r in rows] == [KEY_ID, "journal-key-3"]
@@ -1022,37 +1030,107 @@ def test_key_under_a_different_key_id_is_refused(recon, tmp_path):
         _reconciler(recon, path, engine, journal_key_id="journal-key-9").reconcile()
 
 
-def test_tampered_key_id_is_refused_even_when_it_names_the_same_key(recon, tmp_path):
-    path = tmp_path / "policy.sqlite3"
-    _admit(path, _request(1), _applied)
-    engine = Engine(recon)
-    both = {"retired_journal_keys": {"journal-key-1": KEY}}
-    _reconciler(recon, path, engine, **both).reconcile()
-    _reconciler(recon, path, engine, **both).reconcile()  # The untouched journal verifies.
-    with sqlite3.connect(path) as db:
-        db.execute("DROP TRIGGER action_outcome_reconciliation_no_update")
-        db.execute("UPDATE action_outcome_reconciliation SET key_id = 'journal-key-1'")
-    with pytest.raises(recon.ReconciliationRefused, match="journal_tampered"):
-        _reconciler(recon, path, engine, **both).reconcile()
+@pytest.mark.parametrize("retired", [
+    lambda r: {KEY_ID: r.RetiredJournalKey(b"o" * 32, 1, "0" * 64)},  # Under the current id.
+    lambda r: {"journal-key-1": r.RetiredJournalKey(b"short", 1, "0" * 64)},
+    lambda r: {"journal-key-1": r.RetiredJournalKey(KEY, 1, "0" * 64)},  # Same bytes as the current key.
+    lambda r: {"journal-key-0": r.RetiredJournalKey(b"o" * 32, 1, "0" * 64),
+               "journal-key-1": r.RetiredJournalKey(b"o" * 32, 2, "0" * 64)},  # Same bytes, two ids.
+    lambda r: {"journal-key-1": r.RetiredJournalKey(b"o" * 32, 0, "0" * 64)},
+    lambda r: {"journal-key-1": r.RetiredJournalKey(b"o" * 32, True, "0" * 64)},
+    lambda r: {"journal-key-1": r.RetiredJournalKey(b"o" * 32, "1", "0" * 64)},
+    lambda r: {"journal-key-1": r.RetiredJournalKey(b"o" * 32, 1, "0" * 63)},
+    lambda r: {"journal-key-1": r.RetiredJournalKey(b"o" * 32, 1, "A" * 64)},
+    lambda r: {"journal-key-1": r.RetiredJournalKey(b"o" * 32, 1, None)},
+])
+def test_retired_key_without_a_valid_seal_or_with_reused_bytes_is_refused(recon, tmp_path, retired):
+    with pytest.raises(ValueError):
+        _reconciler(recon, tmp_path / "policy.sqlite3", Engine(recon), retired_journal_keys=retired(recon))
 
 
-def test_retired_key_can_never_seal_a_later_entry(recon, tmp_path):
+def test_tampered_key_id_is_refused(recon, tmp_path):
     path = tmp_path / "policy.sqlite3"
-    old, mid = b"o" * 32, b"m" * 32
+    old = b"o" * 32
     engine = Engine(recon)
     _admit(path, _request(1), _applied)
     _reconciler(recon, path, engine, journal_key=old, journal_key_id="journal-key-1").reconcile()
     _admit(path, _request(2), _applied)
-    _reconciler(recon, path, engine, journal_key=mid, journal_key_id="journal-key-2b",
-                retired_journal_keys={"journal-key-1": old}).reconcile()
+    both = {"retired_journal_keys": {"journal-key-1": _seal(recon, path, old, "journal-key-1")}}
+    _reconciler(recon, path, engine, **both).reconcile()
+    _reconciler(recon, path, engine, **both).reconcile()  # The untouched journal verifies.
+    with sqlite3.connect(path) as db:
+        db.execute("DROP TRIGGER action_outcome_reconciliation_no_update")
+        db.execute("UPDATE action_outcome_reconciliation SET key_id = 'journal-key-1' WHERE sequence = 2")
+    with pytest.raises(recon.ReconciliationRefused, match="journal_tampered"):
+        _reconciler(recon, path, engine, **both).reconcile()
+
+
+def _rotated_journal(recon, path, engine):
+    """Request 1 sealed by journal-key-1, then request 2 still unknown sealed by the current key."""
+    old = b"o" * 32
+    _admit(path, _request(1), _applied)
+    _reconciler(recon, path, engine, journal_key=old, journal_key_id="journal-key-1").reconcile()
+    _admit(path, _request(2), _unknown)
+    keys = {"retired_journal_keys": {"journal-key-1": _seal(recon, path, old, "journal-key-1")}}
+    live = _reconciler(recon, path, engine, clock=lambda: LATER, **keys)
+    assert _states(live.reconcile())["request-2"] == ("unknown", "readback_pending", False)
+    return old, keys, live
+
+
+def test_leaked_retired_key_cannot_replace_entries_the_current_key_sealed(recon, tmp_path):
+    path = tmp_path / "policy.sqlite3"
+    engine = Engine(recon)
+    old, keys, live = _rotated_journal(recon, path, engine)
     rows = _rows(path)
-    _admit(path, _request(3), _applied)
-    forged = ("tenant-a", "request-3", "applied", "recorded", 0, NOW.isoformat(), "journal-key-1")
-    _insert_row(path, 3, forged, _chain_mac(rows[1][8], 3, forged, key=old))
-    retired = {"journal-key-1": old, "journal-key-2b": mid}
-    # After the current key: refused. A key id the chain already left: refused too.
-    for current in ({"journal_key": mid, "journal_key_id": "journal-key-2b",
-                     "retired_journal_keys": {"journal-key-1": old}},
-                    {"journal_key": KEY, "journal_key_id": KEY_ID, "retired_journal_keys": retired}):
+    # With the old key and write access: drop the current key's entry and reseal it as applied.
+    with sqlite3.connect(path) as db:
+        db.execute("DROP TRIGGER action_outcome_reconciliation_no_delete")
+        db.execute("DELETE FROM action_outcome_reconciliation WHERE sequence = 2")
+    forged = ("tenant-a", "request-2", "applied", "recorded", 0, LATER.isoformat(), "journal-key-1")
+    _insert_row(path, 2, forged, _chain_mac(rows[0][8], 2, forged, key=old))
+    for run in (live, _reconciler(recon, path, engine, clock=lambda: LATER, **keys)):
         with pytest.raises(recon.ReconciliationRefused, match="journal_tampered"):
-            _reconciler(recon, path, engine, **current).reconcile()
+            run.reconcile()
+
+
+@pytest.mark.parametrize("tamper", ["truncated", "seal_mac", "seal_sequence"])
+def test_retired_key_seal_must_match_the_journal(recon, tmp_path, tamper):
+    path = tmp_path / "policy.sqlite3"
+    engine = Engine(recon)
+    old, keys, _ = _rotated_journal(recon, path, engine)
+    seal = keys["retired_journal_keys"]["journal-key-1"]
+    if tamper == "truncated":  # A fresh instance sees the sealed entry missing.
+        with sqlite3.connect(path) as db:
+            db.execute("DROP TRIGGER action_outcome_reconciliation_no_delete")
+            db.execute("DELETE FROM action_outcome_reconciliation")
+    elif tamper == "seal_mac":
+        seal = recon.RetiredJournalKey(old, seal.last_sequence, "0" * 64)
+    else:  # The sealed sequence holds the current key's entry.
+        seal = recon.RetiredJournalKey(old, 2, _rows(path)[1][8])
+    with pytest.raises(recon.ReconciliationRefused, match="journal_tampered"):
+        _reconciler(recon, path, engine, clock=lambda: LATER, retired_journal_keys={"journal-key-1": seal}).reconcile()
+
+
+def test_key_id_order_rules_hold_even_with_valid_seals(recon, tmp_path):
+    path = tmp_path / "policy.sqlite3"
+    k0, k3 = b"0" * 32, b"3" * 32
+    engine = Engine(recon)
+    _admit(path, _request(1), _applied)
+    _reconciler(recon, path, engine).reconcile()
+    _admit(path, _request(2), _applied)
+    _reconciler(recon, path, engine, journal_key=k0, journal_key_id="journal-key-0",
+                retired_journal_keys={KEY_ID: _seal(recon, path, KEY, KEY_ID)}).reconcile()
+    _admit(path, _request(3), _unknown)
+    # Nothing follows the current key: making KEY_ID current again after journal-key-0 sealed is refused
+    # on the first run, before it appends anything.
+    undo = {"retired_journal_keys": {"journal-key-0": _seal(recon, path, k0, "journal-key-0")}}
+    with pytest.raises(recon.ReconciliationRefused, match="journal_tampered"):
+        _reconciler(recon, path, engine, **undo).reconcile()
+    assert len(_rows(path)) == 2
+    # An id never returns: KEY_ID, journal-key-0, then KEY_ID again is refused under a newer key.
+    forged = ("tenant-a", "request-3", "unknown", "readback_pending", 0, NOW.isoformat(), KEY_ID)
+    _insert_row(path, 3, forged, _chain_mac(_rows(path)[1][8], 3, forged))
+    retired = {KEY_ID: _seal(recon, path, KEY, KEY_ID), "journal-key-0": _seal(recon, path, k0, "journal-key-0")}
+    with pytest.raises(recon.ReconciliationRefused, match="journal_tampered"):
+        _reconciler(recon, path, engine, journal_key=k3, journal_key_id="journal-key-3",
+                    retired_journal_keys=retired).reconcile()

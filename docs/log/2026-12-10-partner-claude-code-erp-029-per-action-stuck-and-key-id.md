@@ -58,3 +58,63 @@ Rules for this task (common block; your brief adds GOAL, owned paths, model and 
 - Put ready-to-use PR body text in the result file: summary, how to check or view it (exact steps for anything customer-visible, ADR-0018), the ADR-0035 tier you judge with reason, RULES 42 needed yes or no, open points for the partner written as plain-language questions with a recommended option.
 - Write the full result to a coordinator file outside the repo
 ~~~
+
+## Fix round 1
+
+Round-1 review (Claude Sonnet 5.5, same family, not the author): PASS, 0 Blocker, 0 High, 2 Medium, 6 Low. Fixed by Claude Opus 5.5 (the author), low reasoning effort, two advisor calls (before the approach, before done).
+
+### What changed
+- M2 (a leaked retired key plus database write access could replace entries the current key sealed): closed in code.
+  - `action_outcome_reconciler.py:71-85` new `RetiredJournalKey` (key, `last_sequence`, `last_mac`): the seal the host records at rotation; the key is left out of `repr` so a logged seal never shows it.
+  - `:104-108` and `:132-137`: a retired key needs a valid seal (positive int sequence, 64 lowercase hex MAC).
+  - `:159-160`: the seals are kept read-only.
+  - `:406`: an entry under a retired key after its sealed sequence is refused.
+  - `:416-419`: the entry at the sealed sequence must have that key id and exactly that MAC.
+  - `:423`: a seal never reached (entry missing or under another id) is refused.
+- M1 (the "nothing follows the current key" rule had no test): `test_key_id_order_rules_hold_even_with_valid_seals` (test file :1114). With seals the reviewer's case (an unused retired key) is now refused by the seal requirement, so the new test builds a case only this rule catches: undoing a rotation, refused on the first run before anything is appended. The same test covers "an id never returns" with valid seals.
+- L1 (key ids "only move forward" not enforced): closed by the seals; the design note no longer claims more than the rules do.
+- L2: `_check_thresholds` docstring (`:259-261`) and design note section 4 now say "already journaled"; no behaviour change.
+- L3: design note section 4 states that one missing threshold holds back conflicts and other stuck flags too; section 7 item 2 adds a start-up check that the mapping covers every enabled action.
+- L4: design note section 5 limits and section 7 item 6 add `action_id` to the audit fields that need MAC protection.
+- L5: `:138-139` every key id must have different key bytes (`ValueError`).
+- L6: the two missing brief sections are pasted below.
+- Design note section 5 key-id bullet: seal rule, host duty at rotation (stop every instance, verify, record the last entry the retiring key sealed, per database, and keep it with the key outside the database), seal trust, and the current-key residual; seal mismatch added to the tamper-evidence refusals. Section 7 item 6: compare the MAC at the anchored sequence, and what to do when a key leaked. Section 8 updated.
+
+### Tests changed and added (test file)
+- `test_invalid_configuration_is_refused`: the retired-key cases now pass bare bytes (not a seal) and a list; the other cases moved to the new seal test.
+- New `_seal` helper (:997, also checks the key is not in the seal's `repr`) and `_rotated_journal` helper (:1068).
+- `test_each_entry_records_its_key_id_and_old_entries_verify_after_rotation`: passes the seal.
+- `test_retired_key_without_a_valid_seal_or_with_reused_bytes_is_refused` (:1046, 10 cases).
+- `test_tampered_key_id_is_refused` (:1051) replaces the same-bytes test, which can no longer be built (same bytes are refused).
+- `test_leaked_retired_key_cannot_replace_entries_the_current_key_sealed` (:1080): the reviewer's M2 reproduction, refused by a fresh and by the long-running instance.
+- `test_retired_key_seal_must_match_the_journal` (:1097): truncated journal, wrong seal MAC, seal pointing at another key's entry.
+- `test_retired_key_can_never_seal_a_later_entry` replaced by the M2 and order-rule tests above.
+
+### Tests and checks
+- ERP-029 file: 109 passed. ERP-023, ERP-029 and ERP-033 files (the CI step): 239 passed.
+- `check_repo_hygiene.py` OK; `check_docs.py` 0 errors (1 existing warning in an older log); `check_lanes.py` compares commits only, so it cannot see this uncommitted fix (the four paths are the partner lane `apps/engine/` and shared `docs/`); `ruff check --select E9,F` on both Python files passed.
+- Mutation checks on a scratch copy, each reverted, all caught: key id removed from the MAC; "id never returns" removed; "nothing after the current key" removed; verify always with the current key; threshold check after the read-back; threshold check skipped; floor `<` to `<=`; floor 1x; retired key under the current id allowed; settled requests not exempt; mapping stored uncopied; seal sequence bound removed (caught by the M2 test alone); seal MAC check removed; sealed-entry presence check removed; same key bytes allowed; seal sequence validation removed; seal MAC format validation removed.
+
+### Brief sections the builder read (ADR-0031, L6)
+Pasted from the coordinator file the builder brief pointed to, without local paths.
+
+~~~text
+## Why ERP-029 is ready
+- **Depends:** ERP-023 `done`.
+- **Decision is made:** Q-558 reads ANSWERED 2026-11-26, partner agreed 2026-11-27 (#374 comment). (a) "`stuck_after` per action is a config value at least twice the handler deadline, refused at load otherwise." (c) per-environment key in the platform key service, "with a key id on each entry".
+- **Not built:** on main the reconciler takes one `stuck_after` for all actions and only requires `handler_deadline < stuck_after` (constructor, about line 92); no `key_id` anywhere in the file. The two old erp-029 remote branches checked have neither. `ActionAudit` already carries `action_id`, so per-action is possible.
+- **Overlap:** no open PR touches the three paths. #705 edits `action_policy_store.py` and `hooks.py` in the same area: do not edit either.
+- **No dependency on #705** (read its `action_policy_store.py` diff): it adds virtual report columns and an index to the audit table, rewrites the self-approval report, and moves row decoding into a helper with the same logic. `ActionAudit` fields, the admission-keys table, `admission_key()`, `outcome_for()` and the constructor signature, which the reconciler uses, are not changed. The PR's log reports the ERP-029 tests passing with its change (not re-run by me).
+- **No existing per-action config:** a grep of origin/main (apps, services, contracts, components, security/spec/architecture docs, tests excluded) finds `handler_deadline` / `stuck_after` only in the reconciler and its design note.
+- **PLAN.md:** row is L334; no open PR hunk is on or next to it.
+- **CI:** the ERP-029 test file is already listed in `tests.yml` (about line 440), so no workflow edit. Offline tests, no bench.
+- Scout 4 carried this row as "waits on review / live binding". That holds for the row as a whole, not for this part.
+
+**Brief limits for the builder**
+- The row will NOT become `done`: set it `doing`. Live gate (design note section 7) still needs a real engine reader on the bench, a schedule (`hooks.py`, held by #705), the OPR-007 inbox (Eldon), tenant-database storage and an external head anchor.
+- Out of scope: the audited closing entry (ERP-032, own row, depends on ERP-029) and escalation recipients (Q-558 (b)).
+- New tests go in the existing test file (a new file needs `tests.yml`).
+- Keep the per-action setting a mapping passed to the reconciler's constructor, refused at construction if a value is under twice the deadline, and fail closed on an unknown `action_id`. Do not invent a new config table or touch `contracts/` or the policy store.
+- No platform key service exists: the host passes key and key id. Say in the PR whether verifying old keys after rotation (Q-428) is included. Adding a column changes the journal layout, which the code refuses rather than migrates; the design note says it is built offline only (inference: no live journal to migrate).
+- The design note still calls these founder decisions open or pending; update those sentences.
+~~~

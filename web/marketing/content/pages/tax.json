@@ -30,7 +30,7 @@
       "approves": "Your accountant reviews the return figures and files on the authority's portal; Seshna never files for you."
     },
     "threeSteps": {
-      "aiDrafts": "Sesh explains each figure, flags bills with missing tax details and drafts the return summary.",
+      "aiDrafts": "{assistant} explains each figure, flags bills with missing tax details and drafts the return summary.",
       "codeComputes": "Code adds up output and input VAT from posted invoices and bills. Zakat and corporate tax figures use the country pack's rules.",
       "personApproves": "Your accountant approves the figures and files the return. Tax logic is never written by the AI."
     },
@@ -143,7 +143,7 @@
       {
         "icon": "alert-triangle",
         "title": "Missing tax details flagged",
-        "body": "Sesh flags bills with a missing supplier tax number or code before the period closes."
+        "body": "{assistant} flags bills with a missing supplier tax number or code before the period closes."
       },
       {
         "icon": "lock",
@@ -197,7 +197,7 @@
       "approves": "يراجع محاسبك أرقام الإقرار ويقدّمه عبر بوابة الهيئة. ولا يقدّم <bdi>Seshna</bdi> الإقرار نيابة عنك أبدا."
     },
     "threeSteps": {
-      "aiDrafts": "يشرح <bdi>Sesh</bdi> كل رقم، وينبّهك إلى الفواتير الناقصة البيانات الضريبية، ويُعدّ مسودة ملخص الإقرار.",
+      "aiDrafts": "يشرح <bdi>{assistant}</bdi> كل رقم، وينبّهك إلى الفواتير الناقصة البيانات الضريبية، ويُعدّ مسودة ملخص الإقرار.",
       "codeComputes": "يجمع الكود ضريبة المخرجات والمدخلات من فواتير البيع وفواتير الموردين المرحّلة. أما الزكاة وضريبة الشركات فتُحسب وفق قواعد حزمة الدولة.",
       "personApproves": "يعتمد محاسبك الأرقام ويقدّم الإقرار. ولا يكتب الذكاء الاصطناعي أي منطق ضريبي أبدا."
     },
@@ -310,7 +310,7 @@
       {
         "icon": "alert-triangle",
         "title": "تنبيه إلى نقص البيانات الضريبية",
-        "body": "ينبّهك <bdi>Sesh</bdi> إلى فواتير الموردين التي ينقصها الرقم الضريبي أو الرمز، قبل إقفال الفترة."
+        "body": "ينبّهك <bdi>{assistant}</bdi> إلى فواتير الموردين التي ينقصها الرقم الضريبي أو الرمز، قبل إقفال الفترة."
       },
       {
         "icon": "lock",

@@ -131,7 +131,7 @@ def test_check_access_after_staff_sessions_revoked(w):
 def test_check_access_after_staff_deactivated(w):
     gid = _approved(w)
     staff = w.staff_claims()
-    w.repo.put_staff_audited(replace(w.repo.get_staff("s-1"), active=False), AUDITED)
+    w.repo.put_staff_audited(replace(w.repo.get_staff("s-1"), active=False), AUDITED, expected=w.repo.get_staff("s-1"))
     assert code(lambda: w.support.check_access(staff, gid, "t-a", "read:invoices")) == "IDN-010"
     assert code(lambda: w.support.request(staff, "t-a", "x", SCOPE, 60)) == "IDN-010"
 

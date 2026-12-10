@@ -3,7 +3,7 @@
   "private": true,
   "scripts": {
     "dev": "node ../scripts/copy-tokens.mjs && node scripts/copy-logos.mjs && next dev",
-    "build": "node ../scripts/copy-tokens.mjs && node scripts/copy-logos.mjs && next build && node ../scripts/externalize-inline-scripts.mjs out vercel.json && node ../scripts/check-export-csp.mjs out vercel.json",
+    "build": "node ../scripts/copy-tokens.mjs && node scripts/copy-logos.mjs && next build && node ../scripts/externalize-inline-scripts.mjs out vercel.json && node ../scripts/check-export-csp.mjs out vercel.json && node ../scripts/check-export-escaped-tags.mjs out",
     "typecheck": "tsc --noEmit",
     "test": "vitest run"
   },

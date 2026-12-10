@@ -63,6 +63,10 @@ class RevokeDuringApply(InMemoryRepository):
         self._race(new_a.staff_id, new_b.staff_id)
         return super()._cas_staff_pair(exp_a, new_a, exp_b, new_b)
 
+    def _cas_apply(self, writes, exp_change, new_change):
+        self._race(*(new.staff_id for _, new in writes))
+        return super()._cas_apply(writes, exp_change, new_change)
+
 
 def test_founder_apply_racing_a_revocation_keeps_both(w):
     admin = admin_world(w)
@@ -109,7 +113,6 @@ def test_wrong_kind_token_writes_no_allow(w):
 
 def test_wrong_kind_human_token_on_service_route_writes_no_allow(w):
     service(w)
-    staff(w, "s-1")
     tok = w.idn.issue_staff_token("s-1", mfa_satisfied=True, auth_time=w.clock()).access_token
     n = len(w.audit.events())
     assert code(lambda: w.idn.verify_service_token(tok)) == "IDN-070"
@@ -180,10 +183,10 @@ def test_staff_mfa_change_racing_a_revocation_counts_both(w):
 def test_apply_intent_and_failure_are_audited_apart(w):
     admin = admin_world(w)
     cid = w.idn.request_staff_link(admin, "s-2", "s-3")
-    real = w.repo.change_staff_link
-    w.repo.change_staff_link = lambda a, b, add, auth: (_ for _ in ()).throw(IdentityError("IDN-071", "staff_row_busy"))
+    real = w.repo.apply_staff_change
+    w.repo.apply_staff_change = lambda *a: (_ for _ in ()).throw(IdentityError("IDN-071", "staff_row_busy"))
     assert code(lambda: w.idn.approve_staff_change(second_admin(w), cid)) == "IDN-071"
-    w.repo.change_staff_link = real
+    w.repo.apply_staff_change = real
     names = [(e.action, e.decision) for e in w.audit.events() if e.action.startswith("staff.change.apply")]
     assert names == [("staff.change.apply_intent", "allow"), ("staff.change.apply_failed", "deny")]
 
@@ -221,7 +224,7 @@ def test_original_apply_error_is_kept_when_the_failure_audit_raises(w):
                 raise RuntimeError("audit store down")
             return self.inner.record(**kw)
     w.idn.audit = FailureRecordDown(w.idn.audit)
-    w.repo.change_staff_link = lambda a, b, add, auth: (_ for _ in ()).throw(IdentityError("IDN-071", "staff_row_busy"))
+    w.repo.apply_staff_change = lambda *a: (_ for _ in ()).throw(IdentityError("IDN-071", "staff_row_busy"))
     assert reason(lambda: w.idn.approve_staff_change(second_admin(w), cid)) == ("IDN-071", "staff_row_busy")
 
 
@@ -236,17 +239,18 @@ def test_intent_detail_keeps_requester_and_approver_within_the_audit_cap(w):
 
 
 def test_applied_change_is_not_denied_when_marking_it_applied_fails(w):
+    # PLT-048: the apply and its mark are one write; a lost reply after the commit is
+    # found applied on re-read and recorded as applied_late
     admin = admin_world(w)
     cid = w.idn.request_founder_change(admin, "s-2", True)
-    real = w.repo.transition_change
+    real = w.repo.apply_staff_change
 
-    def flaky(change_id, expected, patch):
-        if patch.get("status") is not None and patch["status"].value == "applied":
-            raise RuntimeError("store down")
-        return real(change_id, expected, patch)
-    w.repo.transition_change = flaky
+    def flaky(*a):
+        real(*a)
+        raise RuntimeError("store down")
+    w.repo.apply_staff_change = flaky
     w.idn.approve_staff_change(second_admin(w), cid)  # the change is live: no deny, no raise
-    w.repo.transition_change = real
+    w.repo.apply_staff_change = real
     assert w.repo.get_staff("s-2").founder
-    assert any(e.action == "staff.change.applied_unmarked" for e in w.audit.events())
+    assert any(e.action == "staff.change.applied_late" for e in w.audit.events())
     assert not any(e.action == "staff.change.approve" and e.decision == "deny" for e in w.audit.events())

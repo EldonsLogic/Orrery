@@ -8,7 +8,7 @@
     "h1": "I don't know what a finished unit really costs, or whether we have the material to make the next order.",
     "answer": "Seshna links bills of materials, work orders and stock to your ledger, so each finished unit carries a cost computed by code, and shortages show before production starts.",
     "blueprint": {
-      "intro": "A small manufacturer's Blueprint joins production to purchasing, stock and the books. Sesh proposes it after the interview, and you change it by chat.",
+      "intro": "A small manufacturer's Blueprint joins production to purchasing, stock and the books. {assistant} proposes it after the interview, and you change it by chat.",
       "modules": [
         {
           "slug": "manufacturing",
@@ -47,11 +47,11 @@
     "monthInLife": [
       {
         "title": "A customer order",
-        "body": "An order arrives on WhatsApp and sits in the inbox beside the customer's record. Sesh drafts the reply for a person to send. Seshna checks the bill of materials against stock and lists the shortages, and the production manager sets the work order."
+        "body": "An order arrives on WhatsApp and sits in the inbox beside the customer's record. {assistant} drafts the reply for a person to send. Seshna checks the bill of materials against stock and lists the shortages, and the production manager sets the work order."
       },
       {
         "title": "Shortages are bought",
-        "body": "Sesh drafts purchase orders for the missing materials from your supplier price history. The purchasing clerk checks them, and orders above your limit wait for you."
+        "body": "{assistant} drafts purchase orders for the missing materials from your supplier price history. The purchasing clerk checks them, and orders above your limit wait for you."
       },
       {
         "title": "Production runs",
@@ -119,7 +119,7 @@
       },
       {
         "q": "Can I see material shortages before I start production?",
-        "a": "Yes. Seshna compares the bill of materials with stock and lists what is missing, and Sesh can draft the purchase orders for a person to check."
+        "a": "Yes. Seshna compares the bill of materials with stock and lists what is missing, and {assistant} can draft the purchase orders for a person to check."
       },
       {
         "q": "Does it handle subcontracting?",
@@ -151,7 +151,7 @@
     "h1": "لا أعرف كم تكلّفني الوحدة المنتجة فعلا، ولا هل عندي من المواد ما يكفي للطلب القادم.",
     "answer": "يربط <bdi>Seshna</bdi> قوائم المواد وأوامر التصنيع والمخزون بدفترك، فتحمل كل وحدة منتجة تكلفة يحسبها الكود، ويظهر النقص في المواد قبل أن يبدأ الإنتاج.",
     "blueprint": {
-      "intro": "يربط مخطط المصنع الصغير الإنتاج بالمشتريات والمخزون والدفاتر. يقترحه <bdi>Sesh</bdi> بعد المقابلة، وتعدّله أنت بالمحادثة.",
+      "intro": "يربط مخطط المصنع الصغير الإنتاج بالمشتريات والمخزون والدفاتر. يقترحه <bdi>{assistant}</bdi> بعد المقابلة، وتعدّله أنت بالمحادثة.",
       "modules": [
         {
           "slug": "manufacturing",
@@ -190,11 +190,11 @@
     "monthInLife": [
       {
         "title": "طلب من عميل",
-        "body": "يصل الطلب عبر واتساب ويظهر في صندوق الوارد بجانب سجل العميل، ويُعدّ <bdi>Sesh</bdi> مسودة الرد ليرسلها شخص. ويقارن <bdi>Seshna</bdi> قائمة المواد بالمخزون ويعرض النقص، ويضع مدير الإنتاج أمر التصنيع."
+        "body": "يصل الطلب عبر واتساب ويظهر في صندوق الوارد بجانب سجل العميل، ويُعدّ <bdi>{assistant}</bdi> مسودة الرد ليرسلها شخص. ويقارن <bdi>Seshna</bdi> قائمة المواد بالمخزون ويعرض النقص، ويضع مدير الإنتاج أمر التصنيع."
       },
       {
         "title": "شراء ما ينقص",
-        "body": "يُعدّ <bdi>Sesh</bdi> أوامر شراء للمواد الناقصة بناء على تاريخ أسعار مورديك. يراجعها موظف المشتريات، وما زاد عن حدك ينتظر موافقتك."
+        "body": "يُعدّ <bdi>{assistant}</bdi> أوامر شراء للمواد الناقصة بناء على تاريخ أسعار مورديك. يراجعها موظف المشتريات، وما زاد عن حدك ينتظر موافقتك."
       },
       {
         "title": "سير الإنتاج",
@@ -262,7 +262,7 @@
       },
       {
         "q": "هل أرى نقص المواد قبل أن أبدأ الإنتاج؟",
-        "a": "نعم. يقارن <bdi>Seshna</bdi> قائمة المواد بالمخزون ويعرض ما ينقص، ويستطيع <bdi>Sesh</bdi> أن يُعدّ أوامر الشراء ليراجعها شخص."
+        "a": "نعم. يقارن <bdi>Seshna</bdi> قائمة المواد بالمخزون ويعرض ما ينقص، ويستطيع <bdi>{assistant}</bdi> أن يُعدّ أوامر الشراء ليراجعها شخص."
       },
       {
         "q": "هل يدعم التصنيع لدى الغير؟",

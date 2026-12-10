@@ -3,6 +3,7 @@
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 import type { Locale } from '../i18n';
+import { parseNamed } from './names';
 
 export interface Row { label: string; value: string }
 export const COUNTRY_CODES = ['SA', 'AE', 'EG', 'QA'] as const;
@@ -63,7 +64,7 @@ const cache = new Map<string, PageFile<unknown>>();
 export function readPageFile<T>(slug: string): PageFile<T> | undefined {
   if (!cache.has(slug)) {
     try {
-      cache.set(slug, JSON.parse(readFileSync(path.join(CONTENT_DIR, `${slug}.json`), 'utf8')) as PageFile<unknown>);
+      cache.set(slug, parseNamed<PageFile<unknown>>(readFileSync(path.join(CONTENT_DIR, `${slug}.json`), 'utf8')));
     } catch {
       return undefined;
     }

@@ -1,0 +1,358 @@
+"""Send gate of the email connector (DSC-026 first slice, contracts/connector-email.md).
+
+``execute_send`` runs the runtime checks of the schema's ``x-validator-rules`` that
+apply at send execution, then hands each allowed recipient to the provider.
+Any check that cannot run (store down, unknown ref, unexpected error) refuses
+the send: fail closed. Content rendering, the output filter, webhooks and
+connect are later slices (connectors/email/README.md).
+"""
+
+import hashlib
+import hmac
+import json
+import re
+import secrets
+from datetime import datetime
+
+from .sandbox_provider import ProviderRefused
+
+HASH_EXCLUDED = ("payloadHash", "confirmationId", "approvalId", "sentBy")
+REF_FIELDS = ("connectionRef", "senderDomainRef", "replyToRef", "contactRef", "consentRef",
+              "templateId", "trackingPolicyRef", "testAllowlistRef")
+ENUMS = {"purpose": ("transactional", "marketing"), "mode": ("single", "campaign_batch"),
+         "origin": ("human", "agent_draft")}
+LOCAL_PART = re.compile(r"[a-z0-9._-]{1,64}")
+CONTROL = re.compile("[\x00-\x1f\x7f-\x9f  ]")
+ADDRESS = re.compile(r"[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]{1,64}@(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+"
+                     r"[A-Za-z]{2,63}", re.ASCII)
+SECRET_REF = re.compile(r"secret://tenant/(t_[a-z0-9_]{1,40})/email/([a-z0-9_-]+)/(api_key|webhook)")
+
+
+class SendRefused(Exception):
+    def __init__(self, code, detail=""):
+        super().__init__("%s %s" % (code, detail))
+        self.code = code
+
+
+def canonical_json(value):
+    """RFC 8785 (JCS) for the value types a send_request holds: no floats."""
+    def check(v):
+        if isinstance(v, float):
+            raise SendRefused("invalid_request", "float in canonical payload")
+        if isinstance(v, dict):
+            for k, x in v.items():
+                if not isinstance(k, str):
+                    raise SendRefused("invalid_request", "non-string key")
+                check(x)
+        elif isinstance(v, list):
+            for x in v:
+                check(x)
+    check(value)
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+
+
+def sha256_of(text):
+    return "sha256:" + hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def payload_hash(send):
+    return sha256_of(canonical_json({k: v for k, v in send.items() if k not in HASH_EXCLUDED}))
+
+
+def recipient_set_hash(contact_refs):
+    """Assumption (not fixed by the contract): sha256 of the JCS of the sorted contactRef list."""
+    return sha256_of(canonical_json(sorted(contact_refs)))
+
+
+def address_hash(key, address):
+    normalised = address.strip().lower()
+    return "hmac-sha256:" + hmac.new(key, normalised.encode("utf-8"), hashlib.sha256).hexdigest()
+
+
+def single_address(address):
+    """Exactly one syntactically valid address: no display name, list or header text (review M1)."""
+    return isinstance(address, str) and ADDRESS.fullmatch(address) is not None
+
+
+def _secret_ref_ok(ref, tenant, connection, slot):
+    m = SECRET_REF.fullmatch(ref) if isinstance(ref, str) else None
+    return m is not None and m.groups() == (tenant, connection, slot)
+
+
+def _void(store, table, tenant, ref, claimed_hash):
+    """Void a record only if it covers the payload this request claims (review L2); write it back (L3)."""
+    record = store.get(table, (tenant, ref)) if ref else None
+    if record is not None and record.get("payloadHash") == claimed_hash:
+        store.put(table, (tenant, ref), dict(record, void=True))
+
+
+def _check_fields(send):
+    """Schema checks for values that reach the message (review M1, Info): the gate is the boundary."""
+    for field, allowed in ENUMS.items():
+        if send.get(field) not in allowed:
+            raise SendRefused("invalid_request", field)
+    if not isinstance(send.get("fromLocalPart"), str) or not LOCAL_PART.fullmatch(send["fromLocalPart"]):
+        raise SendRefused("invalid_request", "fromLocalPart")
+    params = send.get("params", [])
+    if not isinstance(params, list) or len(params) > 20 or any(
+            not isinstance(p, str) or len(p) > 200 or CONTROL.search(p) for p in params):
+        raise SendRefused("invalid_request", "params")
+
+
+def suppressed(store, tenant, address, purpose):
+    """EML-005: an active entry whose scope covers the purpose, under any held key.
+
+    Lifts are not validated in this slice, so none is honoured: an active entry always suppresses.
+    """
+    keys = store.get("hash_keys", tenant) or {}
+    if not keys:
+        raise SendRefused("unavailable", "no address-hash key for tenant")
+    hashes = {(key_id, address_hash(key, address)) for key_id, key in keys.items()}
+    for e in store.rows("suppressions"):
+        if (e["tenantId"] == tenant and e["state"] == "active"
+                and (e["addressHashKeyId"], e["addressHash"]) in hashes
+                and (e["scope"] == "all" or e["scope"] == purpose)):
+            return True
+    return False
+
+
+def _when(value):
+    return datetime.fromisoformat(value)
+
+
+def marketing_consent(store, tenant, contact, country):
+    """The deciding consent record, or None (EML-004, contract 6.1, review M2).
+
+    Latest by recordedAt decides and a revoke wins a tie. After a revoke, only the contact's own
+    opt-in (capturedBy contact, captured after the revoke) counts; a tenant-recorded grant does not.
+    """
+    rows = [c for c in store.rows("consents")
+            if (c["tenantId"], c["contactRef"], c["channel"], c["country"], c["purpose"])
+            == (tenant, contact, "email", country, "marketing")]
+    if not rows:
+        return None
+    rows.sort(key=lambda c: (_when(c["recordedAt"]), c["status"] != "granted"))
+    latest = rows[-1]
+    if latest["status"] != "granted":
+        return None
+    revokes = [c for c in rows if c["status"] != "granted"]
+    if revokes:
+        revoked_at = _when(revokes[-1]["recordedAt"])
+        if not any(c["status"] == "granted" and c.get("capturedBy") == "contact"
+                   and _when(c["recordedAt"]) > revoked_at and _when(c["capturedAt"]) > revoked_at
+                   for c in rows):
+            return None
+    return latest
+
+
+def execute_send(store, provider, send, bound_tenant, bound_user, config):
+    """Run one send_request for the authenticated user. Returns {"sent", "skipped"}; raises SendRefused.
+
+    Tenant and user come from the verified session, never from payload text. Cause chains and detail
+    text are dropped, so provider or store text (which may hold an address) never reaches logs (L7).
+    """
+    try:
+        return _execute(store, provider, send, bound_tenant, bound_user, config)
+    except SendRefused as exc:
+        code = exc.code
+    except (KeyError, TypeError, AttributeError, ValueError):
+        code = "invalid_request"
+    except Exception:  # store outage or unknown state: refuse, never send
+        code = "unavailable"
+    raise SendRefused(code) from None
+
+
+def _execute(store, provider, send, bound_tenant, bound_user, config):
+    if send.get("kind") != "send_request" or send.get("riskClass") != "R3":
+        raise SendRefused("invalid_request", "not an R3 send_request")
+    tenant = send.get("tenantId")
+    if not bound_tenant or tenant != bound_tenant:
+        raise SendRefused("EML-014", "tenant differs from the verified binding")
+    if not bound_user or send.get("sentBy") != bound_user:
+        raise SendRefused("permission_denied", "caller is not sentBy")
+    for field in REF_FIELDS:
+        if field in send and not isinstance(send[field], str):
+            raise SendRefused("invalid_request", field)
+    _check_fields(send)
+    key = (tenant, send["idempotencyKey"])
+    prior = store.get("sends", key)
+    if prior is not None and prior["payloadHash"] != send["payloadHash"]:
+        raise SendRefused("invalid_request", "idempotency key reused with another payload")
+    if prior is not None and prior["state"] == "done":
+        return prior["result"]
+
+    cap = store.get("capabilities", (tenant, send["connectionRef"]))
+    if cap is None or cap.get("tenantId") != tenant:
+        raise SendRefused("EML-014", "connection not in tenant")
+    if (not _secret_ref_ok(cap["apiKeyRef"], tenant, send["connectionRef"], "api_key")
+            or not _secret_ref_ok(cap["webhookSecretRef"], tenant, send["connectionRef"], "webhook")):
+        raise SendRefused("EML-014", "secret refs")
+    if cap["environment"] != provider.environment or (cap["siteClass"] == "production" and cap["environment"] != "live"):
+        raise SendRefused("EML-012", "environment mismatch")
+    if (cap["environment"] == "sandbox") != (send.get("sandbox") is True):
+        raise SendRefused("EML-012", "sandbox flag differs from connection")
+
+    domain = store.get("domains", (tenant, send["senderDomainRef"]))
+    if domain is None or domain.get("state") != "verified" or domain.get("domain") != send["fromDomain"]:
+        raise SendRefused("EML-003")
+
+    # Fail closed until the EML-010 per-recipient tracking-consent gate is built.
+    if send["tracking"].get("opens") or send["tracking"].get("clicks"):
+        raise SendRefused("EML-010", "tracking not available in this slice")
+
+    claimed = send["payloadHash"]
+    if payload_hash(send) != claimed:
+        _void(store, "confirmations", tenant, send.get("confirmationId"), claimed)
+        _void(store, "approvals", tenant, send.get("approvalId"), claimed)
+        raise SendRefused("stale_approval_state", "payloadHash mismatch")
+
+    user = store.get("users", (tenant, send["sentBy"]))
+    confirmation = store.get("confirmations", (tenant, send["confirmationId"]))
+    if (user is None or not user.get("human") or confirmation is None or confirmation.get("void")
+            or confirmation["user"] != send["sentBy"] or confirmation["payloadHash"] != claimed):
+        raise SendRefused("permission_denied", "confirmation")
+
+    if not send["sentBy"].startswith("usr_") or (send["origin"] == "agent_draft"
+                                                 and not send.get("draftedBy", "").startswith("agt_")):
+        raise SendRefused("permission_denied", "sender or drafter id")
+    purpose = send["purpose"]
+    template = store.get("templates", (tenant, send["templateId"], send["templateVersion"], send["language"]))
+    if template is None or template["hash"] != send["templateHash"]:
+        _void(store, "confirmations", tenant, send["confirmationId"], claimed)
+        _void(store, "approvals", tenant, send.get("approvalId"), claimed)
+        raise SendRefused("EML-017")
+    if template["category"] != purpose:
+        raise SendRefused("EML-018", "template category")
+
+    if purpose == "transactional":
+        if send["mode"] != "single":
+            raise SendRefused("invalid_request", "transactional is single only")
+        ref = send["documentRef"]
+        doc = store.get("documents", (tenant, ref["id"]))
+        if (doc is None or doc["noticeType"] != ref["noticeType"] or template.get("noticeType") != ref["noticeType"]
+                or doc["party"] != send["contactRef"]):
+            raise SendRefused("EML-018", "documentRef")
+        recipients = [send["contactRef"]]
+    else:
+        if send["origin"] != "human" or not send.get("approvalId"):
+            raise SendRefused("permission_denied", "marketing needs a human sender and an approval")
+        headers = send.get("headers") or {}
+        if (headers.get("listUnsubscribePost") != "List-Unsubscribe=One-Click"
+                or headers.get("dkimSignsUnsubscribeHeaders") is not True or send.get("bodyUnsubscribeLink") is not True):
+            raise SendRefused("EML-006")
+        approval = _valid_approval(store, tenant, send)
+        if approval is None:
+            _void(store, "approvals", tenant, send["approvalId"], claimed)
+            raise SendRefused("permission_denied", "approval")
+        if send["mode"] == "single":
+            recipients = [send["contactRef"]]
+        else:
+            batch = send["batch"]
+            recipients = store.get("segments", (tenant, batch["segmentRef"]))
+            if recipients is None:
+                raise SendRefused("EML-014", "segment")
+            if len(set(recipients)) != len(recipients):
+                raise SendRefused("invalid_request", "duplicate recipient in segment")
+            if (len(recipients) != batch["recipientCount"] or len(recipients) != approval["recipientCount"]
+                    or recipient_set_hash(recipients) != batch["recipientSetHash"]
+                    or batch["recipientSetHash"] != approval["recipientSetHash"]):
+                _void(store, "approvals", tenant, send["approvalId"], claimed)
+                raise SendRefused("stale_approval_state", "recipient set changed")
+
+    allowlist = None
+    if cap["environment"] == "sandbox":
+        allowlist = store.get("allowlists", (tenant, send["testAllowlistRef"]))
+        if allowlist is None:
+            raise SendRefused("EML-014", "test allowlist")
+
+    # Atomic claim of the idempotency key (review M3): a second execution in flight is refused.
+    record = {"payloadHash": claimed, "state": "in_progress", "sent": list(prior["sent"]) if prior else []}
+    if not store.claim("sends", key, record, lambda r: r["state"] == "failed" and r["payloadHash"] == claimed):
+        raise SendRefused("request_in_progress")
+    try:
+        result = _send_all(store, provider, send, cap, recipients, allowlist, record, config)
+    except BaseException:
+        try:
+            store.put("sends", key, dict(record, state="failed"))
+        except Exception:
+            pass  # the claim stays in_progress and later runs are refused (fail closed); lease is a later slice
+        raise
+    store.put("sends", key, dict(record, state="done", result=result))
+    return result
+
+
+def _valid_approval(store, tenant, send):
+    approval = store.get("approvals", (tenant, send["approvalId"]))
+    approver = store.get("users", (tenant, approval["user"])) if approval else None
+    if (approval is None or approver is None or not approver.get("human") or approval.get("void")
+            or approval["user"] == send["sentBy"] or not approval.get("stepUp")
+            or approval["payloadHash"] != send["payloadHash"]):
+        return None
+    return approval
+
+
+def _send_all(store, provider, send, cap, recipients, allowlist, record, config):
+    """Check each recipient just before its own send (review L5) and claim it before the provider call.
+
+    At most once per recipient: a provider call that ends other than in a clear refusal (crash, timeout)
+    keeps the recipient's claim, so a retry never resends it; it is counted as outcome_unknown.
+    """
+    tenant, purpose, single = send["tenantId"], send["purpose"], send["mode"] == "single"
+    skipped = {}
+    for contact_ref in recipients:
+        if contact_ref in record["sent"]:
+            continue
+        code = _recipient_check(store, tenant, send, contact_ref, allowlist)
+        if code is None and purpose == "marketing" and _valid_approval(store, tenant, send) is None:
+            raise SendRefused("permission_denied", "approval voided during the batch")
+        claim_key = (tenant, send["idempotencyKey"], contact_ref)
+        if code is None and not store.claim("recipient_claims", claim_key, {"state": "claimed"}, None):
+            code = "outcome_unknown"
+        if code and single:
+            raise SendRefused(code)
+        if code:
+            skipped[code] = skipped.get(code, 0) + 1
+            continue
+        message = {"environment": cap["environment"], "tenantId": tenant, "connectionRef": send["connectionRef"],
+                   "to": store.get("contacts", (tenant, contact_ref))["address"],
+                   "from": "%s@%s" % (send["fromLocalPart"], send["fromDomain"]),
+                   "templateId": send["templateId"], "templateVersion": send["templateVersion"],
+                   "language": send["language"], "params": list(send.get("params", []))}
+        if purpose == "marketing":
+            token = secrets.token_urlsafe(16)  # 128 random bits, stored hashed only, bound to the recipient (M4)
+            store.append("unsubscribe_tokens", {
+                "tokenHash": sha256_of(token), "tenantId": tenant, "connectionRef": send["connectionRef"],
+                "idempotencyKey": send["idempotencyKey"], "contactRef": contact_ref, "purpose": purpose})
+            message["headers"] = {
+                "List-Unsubscribe": "<https://%s/u/%s>" % (config["unsubscribe_host"], token),
+                "List-Unsubscribe-Post": "List-Unsubscribe=One-Click"}
+        try:
+            provider.send(message)
+        except ProviderRefused:
+            store.release("recipient_claims", claim_key)  # certainly not sent: a retry may send it
+            raise SendRefused("EML-008")
+        except Exception:
+            raise SendRefused("EML-008")
+        record["sent"].append(contact_ref)
+        store.put("sends", (tenant, send["idempotencyKey"]), dict(record))
+    return {"sent": list(record["sent"]), "skipped": skipped}
+
+
+def _recipient_check(store, tenant, send, contact_ref, allowlist):
+    """Checked at execution for each recipient; returns a refusal code or None."""
+    contact = store.get("contacts", (tenant, contact_ref))
+    if contact is None:
+        return "EML-014"
+    if not single_address(contact.get("address")):
+        return "invalid_request"
+    if allowlist is not None and contact_ref not in allowlist:
+        return "EML-012"
+    if suppressed(store, tenant, contact["address"], send["purpose"]):
+        return "EML-005"
+    if send["purpose"] == "marketing":
+        if contact.get("country") != send["country"]:  # consent country from the contact (review L6)
+            return "EML-004"
+        consent = marketing_consent(store, tenant, contact_ref, send["country"])
+        if consent is None or (send["mode"] == "single" and consent["id"] != send.get("consentRef")):
+            return "EML-004"
+    return None

@@ -25,3 +25,12 @@ Closed the last open Medium from the partner's final #598 review (at `4450fd9f`:
 
 ## Next step
 Tier 3: different-model review and Eldon line-by-line on this PR. ERP-046 (partner) adopts the two ADP-C-075 runs and its own rollback test.
+
+## Review round 1 (Eldon line-by-line at 868c8524, partner Lows)
+- F1 (Medium): fixed. Tests first. `_pre_binding_refused` now also sends a schema 0.2.0 artifact (sample relabelled and resealed) when the adapter lists 0.2.0, on the test build and the production-like instance. New fake-only test: an instance that refuses 0.1.0 but accepts 0.2.0 fails the case, on either instance.
+- F3 and partner Low 1: fixed. The production-like instance is wrapped in `CheckedHarness` (schema, error shape and leak checks), its events are leak-scanned, and it is reset at the end. New test: a refusal that carries engine text fails the case.
+- F5 and partner Low 2: fixed. Failures from the production-like instance carry "the production-like instance did not refuse", and the negative tests match on it.
+- F2 and partner Low 3: wording fixed. Line 497 says "production-like instance". ADP-C-075 and the 15.1 row say the harness builds that instance with the production configuration and the run does not prove it. ERP-046 still has to build the engine instance as production (today `environment="test"`, partner lane) and select ADP-C-069 in run (2).
+- F4 and partner Low 4: fixed. Both 15.1 rows (`without_test_hooks()`, `requires_binding()`) name the run (2) duty.
+- F6 (note): carried to ERP-046. In its exit evidence, name the 4 shared ADP-C-075 cases, not the 21 selected.
+- Mutations: dropping the 0.2.0 leg fails 4 tests, and dropping the wrapper fails 4. Adapter suite: 383 passed. contracts/tests: 1298 passed. check_contracts: OK.

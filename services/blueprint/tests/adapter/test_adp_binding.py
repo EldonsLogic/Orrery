@@ -11,6 +11,8 @@ from pathlib import Path
 
 import pytest
 
+from conftest import CheckedHarness, leaks, optional
+
 from adapter import fake as F
 from adapter import testkit as t
 from adapter.contract import validator_for
@@ -226,16 +228,31 @@ def _call(h, op: str, art: dict, tenant: str = "t_alpha"):
     return t.plan(h, art, tenant=tenant, op=op)
 
 
-def _pre_binding_refused(h, op: str, tenant: str = "t_alpha"):
-    """ADP-C-075 on a production site that holds no artifact (an initial build of 0.1.0 would itself be refused)."""
+def _pre_binding_samples(h) -> list[dict]:
+    """The pre-binding artifacts ADP-C-075 covers: schema 0.1.0, and 0.2.0 when the adapter lists it (otherwise
+    ADP-C-072 already refuses a 0.2.0 artifact as `unsupported_contract_version`)."""
+    arts = [t.sample("add-field")]
+    if "0.2.0" in h.call("capabilities", t.ctx("platform"), {})["result"]["artifactSchemaVersions"]:
+        a = t.sample("add-field")
+        a["artifactSchema"] = a["inverse"]["artifactSchema"] = "0.2.0"
+        arts.append(t.seal(a))
+    return arts
+
+
+def _pre_binding_refused(h, op: str, tenant: str = "t_alpha", who: str = ""):
+    """ADP-C-075 on a production site that holds no artifact (an initial build of 0.1.0 would itself be refused).
+    `who` prefixes each failure message, so a failure names the instance that did not refuse."""
     assert t.provision(h, tenant=tenant, site_class="production")["ok"]
-    before, events = t.snapshot(h, tenant), len(h.events())
-    r = _call(h, op, t.sample("add-field"), tenant)
-    assert not r["ok"], r
-    err = r["error"]
-    assert err["code"] == "component_not_eligible" and err["retryable"] is False and err["stage"] == "validate"
-    assert err["details"] == {"pointer": "/components"}
-    assert t.snapshot(h, tenant) == before and len(h.events()) == events
+    for art in _pre_binding_samples(h):
+        schema = f"{who}schema {art['artifactSchema']}"
+        before, events = t.snapshot(h, tenant), len(h.events())
+        r = _call(h, op, art, tenant)
+        assert not r["ok"], (schema, r)
+        err = r["error"]
+        assert err["code"] == "component_not_eligible" and err["retryable"] is False and err["stage"] == "validate", \
+            (schema, err)
+        assert err["details"] == {"pointer": "/components"}, (schema, err)
+        assert t.snapshot(h, tenant) == before and len(h.events()) == events, f"{schema}: not without effect"
 
 
 @pytest.mark.parametrize("op", OPS)
@@ -247,9 +264,15 @@ def test_adp_c_075_pre_binding_artifact_on_production(h, op):
     (`without_test_hooks()`, ADP-C-069) must refuse too, so the refusal is never only a test-build switch."""
     if h.requires_binding():
         _pre_binding_refused(h, op)
-        prod = h.without_test_hooks()
-        assert prod.requires_binding(), "the production build must be the refusing one (ADP-C-075)"
-        _pre_binding_refused(prod, op, tenant="t_beta")  # a new tenant: the instance may share the adapter's store
+        prod = CheckedHarness(optional(h.without_test_hooks))  # the same response checks as every other call
+        try:
+            assert prod.requires_binding(), "the production build must be the refusing one (ADP-C-075)"
+            # a new tenant: the instance may share the adapter's store
+            _pre_binding_refused(prod, op, tenant="t_beta", who="the production-like instance did not refuse, ")
+            for event in prod.events():
+                assert not leaks(event), event
+        finally:
+            prod.reset()
         return
     t.site_at_rev1(h, site_class="production")
     assert t.code_of(t.plan(h, t.sample("add-field"), op="preview" if op == "preview" else "plan")) is None
@@ -291,8 +314,60 @@ class _ClaimsButAccepts(FakeHarness):
 
 @pytest.mark.parametrize("op", OPS)
 def test_adp_c_075_shared_case_fails_when_the_production_instance_accepts(op):
-    with pytest.raises(AssertionError):
+    with pytest.raises(AssertionError, match="production-like instance did not refuse"):
         test_adp_c_075_pre_binding_artifact_on_production(_ClaimsButAccepts(F.FakeAdapter(require_binding=True)), op)
+
+
+class _Refuses010Only(FakeHarness):
+    """Refuses a 0.1.0 artifact on production but accepts a 0.2.0 one: the downgrade ADR-0106 names, by one schema."""
+
+    def call(self, operation, context, input):  # noqa: A002
+        art = input.get("artifact") or input.get("forwardArtifact") or {}
+        self.adapter.require_binding = art.get("artifactSchema") != "0.2.0"
+        return self.adapter.call(operation, context, input)
+
+    def requires_binding(self):
+        return True
+
+    def without_test_hooks(self):
+        return _Refuses010Only(F.FakeAdapter(test_hooks=False, require_binding=True), self.default_tenant)
+
+
+class _ProductionOnly010(FakeHarness):
+    """The test build refuses both schemas; only the production-like instance lets a 0.2.0 artifact through."""
+
+    def without_test_hooks(self):
+        return _Refuses010Only(F.FakeAdapter(test_hooks=False, require_binding=True), self.default_tenant)
+
+
+@pytest.mark.parametrize("op", OPS)
+def test_adp_c_075_shared_case_fails_when_a_0_2_0_artifact_passes(op):
+    assert "0.2.0" in F.ARTIFACT_SCHEMA_VERSIONS  # the fake lists 0.2.0, so the 0.2.0 leg runs
+    with pytest.raises(AssertionError, match="schema 0.2.0"):
+        test_adp_c_075_pre_binding_artifact_on_production(_Refuses010Only(F.FakeAdapter(require_binding=True)), op)
+    with pytest.raises(AssertionError, match="production-like instance did not refuse"):
+        test_adp_c_075_pre_binding_artifact_on_production(_ProductionOnly010(F.FakeAdapter(require_binding=True)), op)
+
+
+class _LeakingRefusal(FakeHarness):
+    """The production-like instance refuses correctly but names the engine in its error message (ADR-0016)."""
+
+    def call(self, operation, context, input):  # noqa: A002
+        r = self.adapter.call(operation, context, input)
+        if not r["ok"] and r["error"]["code"] == "component_not_eligible":
+            r["error"]["message"] = "refused by frappe"
+        return r
+
+
+class _ProductionLeaks(FakeHarness):
+    def without_test_hooks(self):
+        return _LeakingRefusal(F.FakeAdapter(test_hooks=False, require_binding=True), self.default_tenant)
+
+
+@pytest.mark.parametrize("op", OPS)
+def test_adp_c_075_production_instance_responses_get_the_suite_checks(op):
+    with pytest.raises(AssertionError, match="breaks its schema|leaks"):
+        test_adp_c_075_pre_binding_artifact_on_production(_ProductionLeaks(F.FakeAdapter(require_binding=True)), op)
 
 
 def test_adp_c_075_sandbox_keeps_pre_binding_artifacts():

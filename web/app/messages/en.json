@@ -480,11 +480,12 @@
     },
     "favicon": {
       "title": "Browser tab icon",
-      "letter": "Your browser tab icon shows the letter {letter} on your primary colour.",
-      "mark": "Your browser tab icon shows the mark from your logo.",
+      "letter": "Your browser tab icon will show the letter <l>{letter}</l> on your primary colour.",
+      "noLetter": "Your workspace name has no letter or digit, so your browser tab icon will show a question mark on your primary colour.",
+      "mark": "Your browser tab icon will show the mark from your logo.",
       "warning": {
         "monogramFallback": "No logo is set, so the icon uses the first letter of your workspace name.",
-        "logoPendingScan": "The icon keeps the letter until your logo passes the security check.",
+        "logoPendingScan": "Your logo is waiting for the security check. PNG and JPEG logos cannot be made into an icon yet, so the icon will use the letter either way.",
         "markUnreadable": "PNG and JPEG logos cannot be made into an icon yet, so the icon uses the letter.",
         "fineDetailSmall": "Your logo has fine detail that may be hard to see at the smallest icon size.",
         "labelLowContrast": "The letter does not reach the contrast minimum on your primary colour. Choose a darker or lighter shade."

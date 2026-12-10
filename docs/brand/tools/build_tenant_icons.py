@@ -4,7 +4,7 @@ Reuses the deterministic rasteriser, PNG writer and SVG subset parser of build_i
 optional monogram glyph, which needs fontTools and the Cairo font (SESHNA_FONT_CAIRO), the same switch build_logo.py uses.
 
 Source of the icon, in order: the tenant's square mark (SVG subset: rect and M/L/A/Z paths, already sanitised by SEC-006),
-otherwise a monogram (first letter of the display name, Cairo 600). Tile fill is the tenant primary (light) and the glyph
+otherwise a monogram (first letter or digit of the display name, see monogram_letter; Cairo 600). Tile fill is the tenant primary (light) and the glyph
 is one colour with 4.5:1 against it. Nothing here is hand tuned per tenant.
 
 Output (name -> bytes): favicon.ico (16, 32, 48), apple-touch-icon.png 180, icon-192.png, icon-512.png, maskable-512.png
@@ -17,7 +17,7 @@ Output (name -> bytes): favicon.ico (16, 32, 48), apple-touch-icon.png 180, icon
 
   python3 tools/build_tenant_icons.py --name "Nile Foods" --primary "#0F766E" [--mark mark.svg] --out DIR
 """
-import argparse, json, math, os, pathlib, re, struct, sys, threading
+import argparse, json, math, os, pathlib, re, struct, sys, threading, unicodedata
 
 import build_icons as B
 import themelib as L
@@ -180,6 +180,16 @@ def render_tile(px, primary, label, glyph, rx, share):
     return B.png(px, px, rgba)
 
 
+def monogram_letter(name):
+    """NFC, then the first letter or digit, upper-cased; bidi and zero-width controls, punctuation and emoji are skipped;
+    "?" if there is none. upper() can give two characters (sharp s -> SS): keep the first. The web preview
+    (web/app/src/settings/branding/favicon.ts, monogramLetter) applies the same rule."""
+    for ch in unicodedata.normalize("NFC", name or ""):
+        if unicodedata.category(ch)[0] in "LN":
+            return ch.upper()[:1]
+    return "?"
+
+
 def build_tenant_icons(name, primary, mark_svg=None, glyph=None):
     """Return (files, report). glyph(letter) -> polygons (y down) or None; default is the Cairo font."""
     if not HEX.match(primary or ""):
@@ -194,7 +204,7 @@ def build_tenant_icons(name, primary, mark_svg=None, glyph=None):
         source = "monogram"
         if "mark_unreadable" not in warnings:
             warnings.append("monogram_fallback")
-        letter = ((name or "").strip()[:1].upper() or "?")[:1]   # upper() can give two characters (sharp s -> SS): keep the first
+        letter = monogram_letter(name)
         polys = (glyph or _font_glyph)(letter) or (glyph or _font_glyph)("?")
         if not polys:
             raise MonogramUnavailable("no mark and no glyph source (set SESHNA_FONT_CAIRO)")

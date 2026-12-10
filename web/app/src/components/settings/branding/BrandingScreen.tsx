@@ -18,6 +18,10 @@ import styles from './BrandingScreen.module.css';
 
 type Translate = (key: string, values?: Record<string, string | number>) => string;
 
+/** The tab icon tile reads only the light primary and its label (one icon for both themes). */
+const tileVars = (theme: Theme) =>
+  ({ '--color-primary': theme.vars['--color-primary'], '--color-primary-label': theme.vars['--color-primary-label'] }) as CSSProperties;
+
 /** Settings > Branding (WEB-007). The session decides who may edit; the data comes from a fake port until the gateway exists. */
 export function BrandingScreen({ portFor }: { portFor?: (tenantId: string) => BrandingPort }) {
   const { session } = useSession();
@@ -267,9 +271,13 @@ export function BrandingEditor({ port, initial, workspaceName = '' }: { port: Br
                 <h3 id="branding-favicon-title" className={styles.faviconTitle}>{t('favicon.title')}</h3>
                 <div className={styles.faviconRow}>
                   {icon.source === 'monogram' ? (
-                    <span className={styles.faviconTile} data-favicon-tile="true" aria-hidden="true" style={result.light.vars as CSSProperties}>{icon.letter}</span>
+                    <span className={styles.faviconTile} data-favicon-tile="true" aria-hidden="true" style={tileVars(result.light)}>{icon.letter}</span>
                   ) : null}
-                  <p className={styles.settingBody}>{icon.source === 'monogram' ? tr('favicon.letter', { letter: icon.letter }) : t('favicon.mark')}</p>
+                  <p className={styles.settingBody}>{icon.source === 'mark'
+                      ? t('favicon.mark')
+                      : icon.letter === '?'
+                        ? t('favicon.noLetter')
+                        : t.rich('favicon.letter', { letter: icon.letter, l: (c) => <bdi>{c}</bdi> })}</p>
                 </div>
                 {icon.warnings.length > 0 ? (
                   <ul className={styles.faviconNotes}>

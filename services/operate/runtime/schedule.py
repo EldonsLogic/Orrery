@@ -2,10 +2,13 @@
 
 A schedule belongs to one tenant and one owner, both from the verified principal; its agent role must be one of the
 owner's own roles, and its tools must be on that role's agent menu (`allowlist.resolve_allowlist`) and pass the
-draft-only rule. At run time the owner's roles and the tools are re-checked: losing the role suspends (ALP-026).
+draft-only rule. At run time the owner's roles and the tools are re-checked: losing the role suspends (ALP-026), and
+every suspension queues a notice for the tenant's admins (`admin_notice`), sent outside the lock, retried with back-off.
 A run only sees a `RunContext` (caller, complete, draft): the model-call port sits behind a private wrapper that forces
-taint (ALP-019), meters the run from the port's own events and enforces the wall-clock limit. Drafts are re-checked,
-copied and marked tainted; nothing executes; no ledger, stock, tax, e-invoice or payroll write is a schedulable tool.
+taint (ALP-019), masks identifiers in every inline text block (OPR-026), meters the run from the port's own events and
+enforces the wall-clock limit. Before any model port is made, the tenant's market is checked (OPR-026, ADR-0076
+item 11): unknown, or Egypt with no recorded approval, refuses the run (`market_unknown`, `market_not_approved`).
+Drafts are re-checked, copied and marked tainted; nothing executes; no ledger, stock, tax, e-invoice or payroll write is a schedulable tool.
 Budget: the run cap is held against the schedule's trailing window before the run and is the `run` layer of the PLT-026
 port, which must also carry a `tenant` layer; after the run the hold settles to the metered cost, never below zero and
 at the full hold when the cost cannot be attributed. Any error fails closed. Every change, refusal and run is audited.
@@ -18,19 +21,25 @@ import math
 import re
 import secrets
 import threading
+import time
 from datetime import datetime, timezone
 from dataclasses import dataclass, replace
 
 from . import authority as A
+from .admin_notice import notice_for
 from .allowlist import resolve_allowlist
-from .model_call_fake import ModelCallRefused
+from .model_call_fake import REF_TRUST, ModelCallRefused, content_hash
+from .redact import verify_redacted
+
+from privacy.market import MarketRefused, check_market
+from privacy.mask import mask
 
 log = logging.getLogger("schedule")
 CODES = frozenset({"invalid_schedule", "not_found", "tenant_mismatch", "owner_mismatch", "role_escalation",
                    "tool_not_allowed", "draft_only", "owner_permission_lost", "budget_exhausted", "overlap",
                    "clock_fault", "port_refused", "run_failed", "run_timeout", "audit_unavailable",
                    "tenant_budget_missing", "schedule_limit", "roles_unavailable", "platform_unavailable",
-                   "already_active", "schedule_changed"})
+                   "already_active", "schedule_changed", "market_unknown", "market_not_approved"})
 FIELDS = ("agent_role", "tools", "cadence_s", "start_at", "run_cap", "period_s", "period_cap")
 # Platform defaults (ADR-0064 item 6; placeholders per Q-156, UNVERIFIED against real pricing).
 MIN_CADENCE_S, MIN_PERIOD_S, MAX_PERIOD_S = 300, 86400, 366 * 86400
@@ -41,6 +50,8 @@ MAX_STEP_S = 31 * 86400                 # a larger forward gap is a fresh start 
 REBASE_AFTER = 3                        # consecutive, mutually consistent backward readings before a rebase
 MAX_EPOCH_S = 4_102_444_800             # 2100-01-01: a larger reading is a clock fault
 MAX_DRAFTS = 50                         # proposals per run (keeps the review queue reviewable)
+NOTICE_BASE_S, NOTICE_MAX_BACKOFF_S = 300, 86400  # admin notice retry: doubling from 5 minutes, at most a day apart
+NOTICE_PASS_S = 2.0                     # wall-clock budget for sending notices in one tick (slow channels wait)
 MAX_FAILURES = 3                        # consecutive self-caused failed runs before the schedule is suspended
 SELF_CAUSED = frozenset({"run_failed", "tool_not_allowed", "draft_only"})  # platform outages never count
 TRACED = frozenset({"agent.run_started", "agent.run_completed", "agent.run_failed", "agent.tool_proposed",
@@ -151,7 +162,7 @@ class _Meter:
         self.calls += 1
         before, charged = self._seen(), True
         try:
-            return copy.deepcopy(self._port.complete(dict(request, thread_tainted=True)))
+            return copy.deepcopy(self._port.complete(_mask_blocks(dict(request, thread_tainted=True))))
         except ModelCallRefused as exc:
             charged = not exc.reservation_released
             raise
@@ -188,6 +199,27 @@ class _Meter:
         return max(self.cost, self._sch.run_cap) if self.unattributed else self.cost
 
 
+def _mask_blocks(request: dict) -> dict:
+    """OPR-026: identifiers masked in the text of every inline block (reference blocks carry no text). A block whose
+    text changed is marked `pd` (masking never clears personal data) and its content hash, if any, recomputed. A
+    `pd_none` becomes `pd` unless the block passes `redact.verify_redacted` (a regex finds no name, so masking cannot
+    confirm it; model-call contract section 3)."""
+    blocks = request.get("blocks")
+    if not isinstance(blocks, list):
+        return request
+    out = []
+    for b in blocks:
+        if isinstance(b, dict) and b.get("trust") not in REF_TRUST and isinstance(b.get("text"), str):
+            text = mask(b["text"])
+            if text != b["text"] or ("pd_none" in (b.get("flags") or []) and not verify_redacted(b)):
+                flags = [f for f in (b.get("flags") or []) if f != "pd_none"]
+                b = dict(b, text=text, flags=flags + ([] if "pd" in flags else ["pd"]))
+                if "content_hash" in b:
+                    b["content_hash"] = content_hash(text)
+        out.append(b)
+    return dict(request, blocks=out)
+
+
 class RunContext:
     """What an agent gets. No port, drafts list or schedule is reachable as an attribute."""
     __slots__ = ("run_id", "caller", "complete", "draft")
@@ -199,10 +231,18 @@ class RunContext:
 class Scheduler:
     """`tool_defs(tenant)` and `roles_of(tenant, user)` read trusted stores; `port_factory(principal, budgets)` returns
     a model-call port bound to that principal with at least a `tenant` and a `run` layer; `clock()` gives epoch
-    seconds; `emit(record)` is the audit sink."""
+    seconds; `emit(record)` is the audit sink; `market_for(tenant)` gives the tenant's market from a trusted store
+    (required: there is no default, so a host cannot forget the OPR-026 market check); `notifier.notify(notice)` tells
+    the tenant's admins that a schedule was suspended (ALP-026). With no notifier, notices stay pending (logged once)."""
 
-    def __init__(self, tool_defs, roles_of, port_factory, clock, emit):
+    def __init__(self, tool_defs, roles_of, port_factory, clock, emit, *, market_for, notifier=None):
+        if not callable(market_for):
+            raise TypeError("market_for is required")
+        if notifier is not None and not callable(getattr(notifier, "notify", None)):
+            raise TypeError("notifier needs a notify method")
+        self._notifier, self._notices = notifier, []   # [notice, attempts, next attempt time], undelivered (ALP-026)
         self._defs, self._roles_of, self._factory = tool_defs, roles_of, port_factory
+        self._market_for = market_for
         self._clock, self._emit = clock, emit
         self._s: dict = {}
         self._last_slot: dict = {}
@@ -440,7 +480,49 @@ class Scheduler:
                                 exc.code if isinstance(exc, ScheduleRefused) else "run_failed")
             if rec is not None:
                 out.append(rec)
+        self._send_notices(now)
         return out
+
+    def pending_notices(self, tenant_id: str) -> tuple:
+        """Undelivered notices of one tenant. For the host and tests only: never behind a tenant-facing route."""
+        if not (isinstance(tenant_id, str) and tenant_id):
+            raise ValueError("tenant_id is required")
+        with self._lock:
+            return tuple(p[0] for p in self._notices if p[0].tenant_id == tenant_id)
+
+    def _send_notices(self, now) -> None:
+        """Outside the lock, on a tick that runs. Never dropped: a failed notice is retried after a doubling interval
+        (at most NOTICE_MAX_BACKOFF_S), logged at its first failure and when the interval grows. After one failure a
+        tenant's other notices wait for the next tick, and the pass stops at NOTICE_PASS_S, so one tenant's slow or
+        broken channel cannot hold back the tick. The schedule stays suspended whatever happens here."""
+        if self._notifier is None:
+            return                                                # logged once, when the notice was queued
+        with self._lock:
+            todo, self._notices = self._notices, []
+        done, keep, failed_tenants, stop_at = 0, [], set(), time.monotonic() + NOTICE_PASS_S
+        try:
+            for p in todo:
+                n, attempts, due = p
+                if due > now or n.tenant_id in failed_tenants or time.monotonic() >= stop_at:
+                    keep.append(p)
+                    done += 1
+                    continue
+                try:
+                    self._notifier.notify(n)
+                except Exception as exc:
+                    failed_tenants.add(n.tenant_id)
+                    wait = min(NOTICE_BASE_S * 2 ** min(attempts, 20), NOTICE_MAX_BACKOFF_S)
+                    if attempts == 0 or wait > NOTICE_BASE_S * 2 ** min(attempts - 1, 20):
+                        log.error("suspension notice %s not delivered (attempt %d, next in %d s): %s", n.notice_id,
+                                  attempts + 1, wait, type(exc).__name__)
+                    keep.append([n, attempts + 1, now + wait])
+                else:
+                    if attempts:
+                        log.info("suspension notice %s delivered after %d failed attempts", n.notice_id, attempts)
+                done += 1
+        finally:
+            with self._lock:
+                self._notices = keep + todo[done:] + self._notices
 
     def _clock_event(self, type_: str, last) -> None:
         try:
@@ -519,6 +601,13 @@ class Scheduler:
             self._audit("agent.schedule_suspended", cur, None, reason=reason)
         finally:                                                  # suspend even if the audit fails
             self._s[sid] = replace(self._s[sid], active=False)
+            try:
+                self._notices.append([notice_for(cur.tenant_id, cur.id, cur.owner_id, reason, cur.version,
+                                                 self._last_now), 0, -math.inf])
+                if self._notifier is None:
+                    log.error("schedule %s suspended; no notifier, so its admin notice stays pending", sid)
+            except ValueError:
+                log.error("schedule %s suspended without an admin notice", sid)
 
     def _run(self, sid: str, now, agent):
         with self._lock:
@@ -541,6 +630,12 @@ class Scheduler:
                          "actor_id": f"agent_{sid}", "role_ids": [sch.agent_role], "on_behalf_of": sch.owner_id,
                          "agent_id": f"agent_{sid}", "run_id": run_id, "thread_id": run_id,
                          "tool_grant": list(sch.tools)}
+            try:
+                check_market(self._market_for(sch.tenant_id))     # OPR-026: before any model port exists
+            except MarketRefused as exc:
+                raise ScheduleRefused(exc.reason) from None
+            except Exception as exc:
+                raise ScheduleRefused("market_unknown") from exc
             try:
                 port = self._factory(copy.deepcopy(principal), {"run": sch.run_cap})
             except Exception as exc:

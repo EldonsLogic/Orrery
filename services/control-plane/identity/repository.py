@@ -23,7 +23,16 @@ update only their own field on the current row, so a stale writer cannot undo th
 `transition_change` is an atomic compare-and-set like `transition_grant`. A real store
 must also make the service's apply section serial across processes (a row lock or
 serialisable transaction over the staff rows and the change); the service lock only
-covers one process."""
+covers one process. PLT-048: `put_staff` compares against the row the caller read
+(`expected`), so unrestricted fields such as `verified_channels` are no longer last
+writer wins; `set_staff_mfa` derives the factor flag inside the write; and
+`apply_staff_change` writes an approved change and its `applied` mark in one
+transaction (`_cas_apply`), so a request still `applying` was never applied and can be
+reclaimed after the lease, while an applied one is never applied again. A real store
+must re-check the last-founder and human-kind rules inside that same transaction (the
+service checks them under its process lock) and compare the claim's random
+`claim_id`. `put_staff_audited` and `put_staff_pair` also compare against the rows the
+caller read (ADR-0110)."""
 
 import threading
 from abc import ABC, abstractmethod
@@ -32,7 +41,8 @@ from typing import Optional
 
 from .errors import IdentityError
 from .models import (GrantStatus, Invite, Membership, Person, PrincipalKind, RefreshRecord,
-                     StaffChange, StaffIdentity, SupportGrant, TenantState)
+                     StaffChange, StaffChangeStatus, StaffIdentity, SupportGrant, TenantState,
+                     TenantStatus)
 
 
 class _AuditedAuthority:
@@ -71,26 +81,36 @@ class Repository(ABC):
                 or cur.workload_id != new.workload_id or cur.active != new.active
                 or cur.linked_staff_ids != new.linked_staff_ids)
 
-    def put_staff(self, staff: StaffIdentity) -> None:
-        """Create a staff record, or change an existing one except `kind` and
+    def put_staff(self, staff: StaffIdentity, expected: Optional[StaffIdentity] = None) -> None:
+        """Create a staff record (`expected` None), or change an existing one except `kind` and
         `founder`, `workload_id`, `active` and `linked_staff_ids`, which only
         `put_staff_audited` (or, for links, only the two-person link flow) may change. A new record may
-        not start as founder or with links. A stale row (lower session version, or a
-        row changed since this call read it) is refused."""
-        cur = self.get_staff(staff.staff_id)
-        if (cur is None and (staff.founder or staff.linked_staff_ids)) or (
-                cur is not None and (self._restricted(cur, staff)
-                                     or staff.session_version < cur.session_version)):
+        not start as founder or with links. `expected` is the row the caller read and
+        changed (PLT-048): the write is a compare-and-set against it, so a writer holding
+        an older row cannot overwrite a concurrent change to `verified_channels` or any
+        other unrestricted field. A lower session version is refused too."""
+        if expected is not None and (not isinstance(expected, StaffIdentity)
+                                     or expected.staff_id != staff.staff_id):
             raise IdentityError("IDN-071", "repository_restricted_field")
-        if not self._cas_staff(cur, staff):
+        if (expected is None and (staff.founder or staff.linked_staff_ids)) or (
+                expected is not None and (self._restricted(expected, staff)
+                                          or staff.session_version < expected.session_version)):
+            raise IdentityError("IDN-071", "repository_restricted_field")
+        if not self._cas_staff(expected, staff):
             raise IdentityError("IDN-071", "staff_row_changed")
 
-    def put_staff_audited(self, staff: StaffIdentity, authority) -> None:
+    def put_staff_audited(self, staff: StaffIdentity, authority,
+                          expected: Optional[StaffIdentity] = None) -> None:
+        """Audited whole-row write (restricted fields allowed, never links), a
+        compare-and-set against `expected`, the row the caller read (None: create)."""
         if authority is not AUDITED:
             raise IdentityError("IDN-071", "repository_restricted_field")
-        cur = self.get_staff(staff.staff_id)
+        if expected is not None and (not isinstance(expected, StaffIdentity)
+                                     or expected.staff_id != staff.staff_id):
+            raise IdentityError("IDN-071", "repository_restricted_field")
+        cur = expected
         if (cur.linked_staff_ids if cur is not None else frozenset()) != staff.linked_staff_ids:
-            # links change only through put_staff_pair, so a link is never one-way
+            # links change only through the two-row write, so a link is never one-way
             raise IdentityError("IDN-071", "repository_restricted_field")
         if cur is not None and staff.session_version < cur.session_version:
             raise IdentityError("IDN-071", "repository_restricted_field")  # never undo a revocation
@@ -99,10 +119,18 @@ class Repository(ABC):
         if not self._cas_staff(cur, staff):
             raise IdentityError("IDN-071", "staff_row_changed")
 
-    def put_staff_pair(self, first: StaffIdentity, second: StaffIdentity, authority) -> None:
+    def put_staff_pair(self, first: StaffIdentity, second: StaffIdentity, authority,
+                       expected: Optional[tuple] = None) -> None:
+        """Both link rows in one transaction, a compare-and-set against `expected`, the
+        two rows the caller read (required)."""
         if authority is not AUDITED:
             raise IdentityError("IDN-071", "repository_restricted_field")
-        cur_a, cur_b = self.get_staff(first.staff_id), self.get_staff(second.staff_id)
+        if (not isinstance(expected, tuple) or len(expected) != 2
+                or not all(isinstance(e, StaffIdentity) for e in expected)
+                or expected[0].staff_id != first.staff_id
+                or expected[1].staff_id != second.staff_id):
+            raise IdentityError("IDN-071", "repository_restricted_field")
+        cur_a, cur_b = expected
         self._check_pair(cur_a, first, cur_b, second)
         if not self._cas_staff_pair(cur_a, first, cur_b, second):
             raise IdentityError("IDN-071", "staff_row_changed")
@@ -136,49 +164,166 @@ class Repository(ABC):
                 return True
         raise IdentityError("IDN-071", "staff_row_busy")
 
-    def set_staff_mfa(self, staff_id: str, enrolled: bool) -> bool:
+    # -- customer rows (SEC-026, ADR-0047 N2): the same field-only compare-and-set ----
+    @abstractmethod
+    def _cas_membership(self, expected, new) -> bool:
+        """Write `new` only if the stored membership still equals `expected`, in one
+        atomic step (a conditional UPDATE); `new` None deletes it (a conditional
+        DELETE). False otherwise."""
+    @abstractmethod
+    def _cas_person(self, expected, new) -> bool:
+        """Write `new` only if the stored person still equals `expected`, atomically."""
+
+    def bump_membership_session(self, person_id: str, tenant_id: str, **fields) -> bool:
+        """End every session of this membership: raise its session version by one
+        (and set `status` or `mfa_required` when given) on the current row, changing
+        nothing else, so a concurrent suspension or bump is never undone (N2). False
+        if there is no row."""
+        if not set(fields) <= {"status", "mfa_required"}:
+            raise IdentityError("IDN-051")  # a coding mistake, not a lost race
+        for _ in range(self._CAS_TRIES):
+            cur = self.get_membership(person_id, tenant_id)
+            if cur is None:
+                return False
+            new = replace(cur, session_version=cur.session_version + 1, **fields)
+            if self._cas_membership(cur, new):
+                return True
+        raise IdentityError("IDN-075")
+
+    def set_person_mfa(self, person_id: str, derive) -> bool:
+        """Set only `mfa_enrolled` on the current person row, from `derive()` (the
+        active factors) on every try, so a concurrent deactivation is kept (N2).
+        False if there is no row. A precomputed or non-bool value is refused."""
+        if not callable(derive):
+            raise IdentityError("IDN-051")
+        for _ in range(self._CAS_TRIES):
+            cur = self.get_person(person_id)
+            if cur is None:
+                return False
+            enrolled = derive()
+            if not isinstance(enrolled, bool):
+                raise IdentityError("IDN-051")
+            if cur.mfa_enrolled is enrolled or self._cas_person(cur, replace(cur, mfa_enrolled=enrolled)):
+                return True
+        raise IdentityError("IDN-075")
+
+    # -- tenant rows and new memberships (SEC-026, #651 follow-up) -----------------
+    @abstractmethod
+    def _cas_tenant(self, expected, new) -> bool:
+        """Write `new` only if the stored tenant row still equals `expected`, atomically."""
+    @abstractmethod
+    def insert_membership(self, membership) -> bool:
+        """Insert only if no row exists for this person and tenant and its session
+        version is an int above the session high-water mark. False otherwise;
+        nothing is written. The no-row check, the mark check and the insert must be
+        one atomic step: a real store either locks the mark row for the insert
+        (SELECT ... FOR UPDATE, so a removal cannot raise the mark and delete the
+        row in between) or does the mark check and the insert in one statement. An
+        INSERT that fails on the key plus a plain read of the mark is not enough
+        under the usual isolation level (#673 review F8)."""
+
+    def set_tenant_fields(self, tenant_id: str, refuse_from=frozenset(), **fields) -> bool:
+        """Set only `status` (a `TenantStatus`) or `mfa_for_all` (a bool) on the
+        current tenant row, so a concurrent suspension or tenant-wide MFA change is
+        never undone (N2). False if there is no row or if the row read on the try
+        that writes has a status in `refuse_from` (decided inside the retry loop,
+        so a close landing meanwhile is seen). IDN-075 after the bounded retries:
+        nothing was written."""
+        if not fields or not set(fields) <= {"status", "mfa_for_all"}:
+            raise IdentityError("IDN-051")  # a coding mistake, not a lost race
+        if ("status" in fields and type(fields["status"]) is not TenantStatus
+                or "mfa_for_all" in fields and type(fields["mfa_for_all"]) is not bool):
+            raise IdentityError("IDN-051")
+        for _ in range(self._CAS_TRIES):
+            cur = self.get_tenant(tenant_id)
+            if cur is None or cur.status in refuse_from:
+                return False
+            new = replace(cur, **fields)
+            if new == cur or self._cas_tenant(cur, new):
+                return True
+        raise IdentityError("IDN-075")
+
+    def remove_membership_recording_version(self, person_id: str, tenant_id: str) -> bool:
+        """Raise the session high-water mark to the current row's version, then
+        delete that row only if it is unchanged, so a bump landing in between is
+        never lost from the mark. False if there is no row."""
+        for _ in range(self._CAS_TRIES):
+            cur = self.get_membership(person_id, tenant_id)
+            if cur is None:
+                return False
+            self.raise_session_high_water(person_id, tenant_id, cur.session_version)
+            if self._cas_membership(cur, None):
+                return True
+        raise IdentityError("IDN-075")
+
+    def set_staff_mfa(self, staff_id: str, derive) -> bool:
         """The factor set changed: set only `mfa_enrolled` and end every session (one
-        session-version step) on the current row. False if there is no row."""
+        session-version step) on the current row. False if there is no row.
+        `derive()` returns the flag from the active factors and is called on every
+        write try (PLT-048). In this in-memory store the factor store and the staff row
+        share no transaction: correctness rests on every factor change running its own
+        derive-and-write afterwards (each one bumps the session version, so a racing
+        write retries and derives again); if that follow-up write fails, the flag can
+        stay stale until the next factor change. A real store must call it inside the
+        same transaction as the write. A precomputed or non-bool value is refused."""
+        if not callable(derive):
+            raise IdentityError("IDN-071", "mfa_flag_not_derived")
         for _ in range(self._CAS_TRIES):
             cur = self.get_staff(staff_id)
             if cur is None:
                 return False
+            enrolled = derive()
+            if not isinstance(enrolled, bool):
+                raise IdentityError("IDN-071", "mfa_flag_not_derived")
             new = replace(cur, mfa_enrolled=enrolled, session_version=cur.session_version + 1)
             if self._cas_staff(cur, new):
                 return True
         raise IdentityError("IDN-071", "staff_row_busy")
 
-    def set_staff_founder(self, staff_id: str, flag: bool, authority) -> StaffIdentity:
-        """Set only the founder flag on the current row (audited service methods only)."""
+    def apply_staff_change(self, claimed: StaffChange, approver: str, authority) -> Optional[StaffChange]:
+        """Apply an approved staff change and mark it applied in ONE transaction
+        (PLT-048): only the changed field on the current staff rows (the founder flag,
+        or both sides of a link), and the change row from `claimed` (applying, this
+        claim) to applied. So a change is applied if and only if it is marked applied:
+        a request still `applying` was never applied and may be re-applied after its
+        lease, and an applied one is never applied twice. Re-applying the same field
+        value is a no-op write (idempotent). Returns the applied change, or None if the
+        change row is no longer `claimed` (another approver reclaimed it, or it is
+        already applied): nothing is written then. Audited service methods only."""
         if authority is not AUDITED:
             raise IdentityError("IDN-071", "repository_restricted_field")
+        done = replace(claimed, status=StaffChangeStatus.APPLIED, approved_by=approver,
+                       notice_pending=True)
         for _ in range(self._CAS_TRIES):
-            cur = self.get_staff(staff_id)
-            if cur is None:
-                raise IdentityError("IDN-010")
-            if flag and not cur.active and not cur.founder:
-                raise IdentityError("IDN-071", "inactive_founder")
-            new = replace(cur, founder=flag)
-            if self._cas_staff(cur, new):
-                return new
+            if self.get_change(claimed.change_id) != claimed:
+                return None
+            if claimed.action == "founder":
+                cur = self.get_staff(claimed.staff_a)
+                if cur is None:
+                    raise IdentityError("IDN-010")
+                if claimed.flag and not cur.active and not cur.founder:
+                    raise IdentityError("IDN-071", "inactive_founder")
+                writes = ((cur, replace(cur, founder=claimed.flag)),)
+            elif claimed.action in ("link", "unlink"):
+                a, b = self.get_staff(claimed.staff_a), self.get_staff(claimed.staff_b)
+                if a is None or b is None:
+                    raise IdentityError("IDN-010")
+                add = claimed.action == "link"
+                op = (lambda ids, x: ids | {x}) if add else (lambda ids, x: ids - {x})
+                na = replace(a, linked_staff_ids=op(a.linked_staff_ids, b.staff_id))
+                nb = replace(b, linked_staff_ids=op(b.linked_staff_ids, a.staff_id))
+                self._check_pair(a, na, b, nb)
+                writes = ((a, na), (b, nb))
+            else:
+                raise IdentityError("IDN-071", "unknown_action")
+            if self._cas_apply(writes, claimed, done):
+                return done
         raise IdentityError("IDN-071", "staff_row_busy")
 
-    def change_staff_link(self, staff_a: str, staff_b: str, add: bool, authority) -> None:
-        """Add or remove only the link between two rows, both sides in one transaction,
-        on the current rows (audited service methods only)."""
-        if authority is not AUDITED:
-            raise IdentityError("IDN-071", "repository_restricted_field")
-        for _ in range(self._CAS_TRIES):
-            a, b = self.get_staff(staff_a), self.get_staff(staff_b)
-            if a is None or b is None:
-                raise IdentityError("IDN-010")
-            op = (lambda ids, x: ids | {x}) if add else (lambda ids, x: ids - {x})
-            na = replace(a, linked_staff_ids=op(a.linked_staff_ids, staff_b))
-            nb = replace(b, linked_staff_ids=op(b.linked_staff_ids, staff_a))
-            self._check_pair(a, na, b, nb)
-            if self._cas_staff_pair(a, na, b, nb):
-                return
-        raise IdentityError("IDN-071", "staff_row_busy")
+    @abstractmethod
+    def _cas_apply(self, writes: tuple, exp_change: StaffChange, new_change: StaffChange) -> bool:
+        """One transaction: each (expected, new) staff row and the change row, each
+        written only if it still equals its expected row; False (nothing written) otherwise."""
 
     @abstractmethod
     def founder_ids(self) -> tuple:
@@ -188,13 +333,19 @@ class Repository(ABC):
         """True if any staff row, active or not, has the founder flag set. Bootstrap of
         the first founder is allowed only while this is False (ADR-0085)."""
     @abstractmethod
-    def put_change(self, change: StaffChange) -> None: ...
+    def put_change(self, change: StaffChange) -> None:
+        """Create a new change row; an existing id is refused (IDN-071), never overwritten."""
     @abstractmethod
     def get_change(self, change_id: str) -> Optional[StaffChange]: ...
     @abstractmethod
-    def transition_change(self, change_id: str, from_status, changes: dict) -> Optional[StaffChange]:
-        """Atomically apply `changes` (status and approved_by only) if the current
-        status equals `from_status`; return the new row or None."""
+    def transition_change(self, change_id: str, from_status, changes: dict,
+                          expect: Optional[dict] = None) -> Optional[StaffChange]:
+        """Atomically apply `changes` (status, approved_by, claimed_by and claimed_at
+        claim_id and notice_pending only; status required; `applied` is terminal and is
+        reached only through `apply_staff_change`, never set here) if
+        the current status equals `from_status` and every
+        field in `expect` still has the given value (a claim: who and when); return
+        the new row or None."""
     @abstractmethod
     def staff_linking_to(self, staff_id: str) -> tuple:
         """Ids of staff whose `linked_staff_ids` contain `staff_id` (the reverse of a
@@ -266,6 +417,8 @@ class Repository(ABC):
 
 
 _MUTABLE_GRANT_FIELDS = frozenset({"status", "approved_by", "approved_at", "expires_at"})
+_MUTABLE_CHANGE_FIELDS = frozenset({"status", "approved_by", "claimed_by", "claimed_at",
+                                    "claim_id", "notice_pending"})
 
 
 class InMemoryRepository(Repository):
@@ -315,20 +468,42 @@ class InMemoryRepository(Repository):
     def any_founder_ever(self):
         return any(s.founder for s in self._staff.values())
 
+    def _cas_apply(self, writes, exp_change, new_change):
+        with self._staff_lock:
+            if (self._changes.get(exp_change.change_id) != exp_change
+                    or any(self._staff.get(new.staff_id) != exp for exp, new in writes)):
+                return False
+            for _, new in writes:
+                self._store_staff(new)
+            self._changes[new_change.change_id] = new_change
+            return True
+
     def put_change(self, change):
-        self._changes[change.change_id] = change
+        with self._staff_lock:
+            if change.change_id in self._changes:
+                raise IdentityError("IDN-071", "change_exists")
+            self._changes[change.change_id] = change
 
     def get_change(self, change_id):
         return self._changes.get(change_id)
 
-    def transition_change(self, change_id, from_status, changes):
-        cur = self._changes.get(change_id)
-        if (cur is None or cur.status is not from_status or "status" not in changes
-                or not set(changes) <= {"status", "approved_by"}):
-            return None
-        new = replace(cur, **changes)
-        self._changes[change_id] = new
-        return new
+    def transition_change(self, change_id, from_status, changes, expect=None):
+        with self._staff_lock:
+            cur = self._changes.get(change_id)
+            if (cur is None or cur.status is not from_status or "status" not in changes
+                    # `applied` only through `apply_staff_change` (one write with the change)
+                    or (changes["status"] is StaffChangeStatus.APPLIED
+                        and cur.status is not StaffChangeStatus.APPLIED)
+                    or (cur.status is StaffChangeStatus.APPLIED  # terminal: only clear the notice
+                        and (changes != {"status": StaffChangeStatus.APPLIED, "notice_pending": False}
+                             or cur.notice_pending is not True))
+                    or not set(changes) <= _MUTABLE_CHANGE_FIELDS
+                    or not set(expect or {}) <= _MUTABLE_CHANGE_FIELDS
+                    or any(getattr(cur, k) != v for k, v in (expect or {}).items())):
+                return None
+            new = replace(cur, **changes)
+            self._changes[change_id] = new
+            return new
 
     def staff_linking_to(self, staff_id):
         return tuple(sorted(s.staff_id for s in self._staff.values()
@@ -350,6 +525,42 @@ class InMemoryRepository(Repository):
 
     def put_membership(self, membership):
         self._members[(membership.person_id, membership.tenant_id)] = membership
+
+    def _cas_membership(self, expected, new):
+        with self._staff_lock:
+            row = new if new is not None else expected
+            key = (row.person_id, row.tenant_id)
+            if self._members.get(key) != expected:
+                return False
+            if new is None:
+                del self._members[key]
+            else:
+                self._members[key] = new
+            return True
+
+    def _cas_tenant(self, expected, new):
+        with self._staff_lock:
+            if self._tenants.get(new.tenant_id) != expected:
+                return False
+            self._tenants[new.tenant_id] = new
+            return True
+
+    def insert_membership(self, membership):
+        key = (membership.person_id, membership.tenant_id)
+        with self._staff_lock:
+            version = membership.session_version
+            if (key in self._members or type(version) is not int
+                    or version <= self._high_water.get(key, 0)):
+                return False
+            self._members[key] = membership
+            return True
+
+    def _cas_person(self, expected, new):
+        with self._staff_lock:
+            if self._persons.get(new.person_id) != expected:
+                return False
+            self._persons[new.person_id] = new
+            return True
 
     def delete_membership(self, person_id, tenant_id):
         self._members.pop((person_id, tenant_id), None)

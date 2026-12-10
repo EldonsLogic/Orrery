@@ -41,13 +41,13 @@
       "resources": "All guides"
     },
     "steps": {
-      "draft": "Sesh drafts",
+      "draft": "{assistant} drafts",
       "compute": "Code computes",
       "approve": "A person approves"
     },
     "cards": {
       "product": {
-        "title": "Watch Sesh build a company",
+        "title": "Watch {assistant} build a company",
         "body": "From one chat to a working set of books, step by step.",
         "cta": "See how it works"
       },
@@ -93,8 +93,8 @@
       "description": "Describe your business, review the Blueprint, simulate a month, go live."
     },
     "sesh": {
-      "title": "Sesh, the AI assistant",
-      "description": "Sesh drafts, code computes, a person approves."
+      "title": "{assistant}, the AI assistant",
+      "description": "{assistant} drafts, code computes, a person approves."
     },
     "pricing": {
       "title": "Pricing",
@@ -458,17 +458,17 @@
     }
   },
   "pageKit": {
-    "seshInAction": "Sesh in action",
-    "demoLabel": "An example conversation with Sesh",
+    "seshInAction": "{assistant} in action",
+    "demoLabel": "An example conversation with {assistant}",
     "you": "You",
-    "sesh": "Sesh",
+    "sesh": "{assistant}",
     "draft": "Draft",
     "awaiting": "Waiting for a person to approve",
     "approved": "Approved by a person",
     "sampleBadge": "Sample data",
     "secondaryProduct": "See how it works",
     "whoDoesWhat": "AI prepares. You decide",
-    "drafts": "Sesh drafts",
+    "drafts": "{assistant} drafts",
     "computes": "Code computes",
     "approves": "A person approves",
     "countriesTitle": "Built for your country's rules",
@@ -485,7 +485,7 @@
     "modulesTitle": "The 19 modules",
     "modulesLede": "Each module shares one set of books with the others.",
     "viewModule": "Open the page",
-    "hubLede": "Pick a module to see what Sesh drafts, what code computes and what a person approves.",
+    "hubLede": "Pick a module to see what {assistant} drafts, what code computes and what a person approves.",
     "featuresTitle": "Everything it handles, in one place",
     "connectsTitle": "Connected to the rest of your business",
     "restTitle": "The rest of the platform",

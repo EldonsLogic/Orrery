@@ -1,4 +1,78 @@
 {
+  "manufacturing": {
+    "loading": "Loading manufacturing",
+    "denied": "Your role cannot see manufacturing. Ask the workspace owner for access.",
+    "notFound": "This record was not found.",
+    "sampleNotice": "Sample data. Nothing here changes your records or your stock.",
+    "none": "None",
+    "nav": {
+      "label": "Manufacturing sections",
+      "workOrders": "Work orders",
+      "boms": "Bills of materials"
+    },
+    "workOrders": {
+      "title": "Work orders",
+      "record": "Work order",
+      "empty": "No work orders yet."
+    },
+    "boms": {
+      "title": "Bills of materials",
+      "record": "Bill of materials",
+      "empty": "No bills of materials yet."
+    },
+    "components": {
+      "title": "Components",
+      "empty": "No components listed."
+    },
+    "operations": {
+      "title": "Operations",
+      "empty": "No operations listed."
+    },
+    "materials": {
+      "title": "Materials",
+      "empty": "No materials listed yet."
+    },
+    "jobCards": {
+      "title": "Job cards",
+      "empty": "No job cards."
+    },
+    "fields": {
+      "workOrder": "Work order",
+      "bom": "Bill of materials",
+      "item": "Item",
+      "itemCode": "Item code",
+      "status": "Status",
+      "planned": "Planned",
+      "produced": "Produced",
+      "completed": "Completed",
+      "start": "Planned start",
+      "makes": "Makes",
+      "quantity": "Quantity",
+      "required": "Required",
+      "transferred": "Transferred",
+      "subAssembly": "Sub-assembly",
+      "operation": "Operation",
+      "workstation": "Workstation",
+      "minutes": "Minutes",
+      "jobCard": "Job card"
+    },
+    "status": {
+      "draft": "Draft",
+      "not_started": "Not started",
+      "open": "Open",
+      "in_progress": "In progress",
+      "completed": "Completed",
+      "stopped": "Stopped",
+      "closed": "Closed",
+      "cancelled": "Cancelled"
+    },
+    "unit": {
+      "piece": "pcs",
+      "kg": "kg",
+      "litre": "L",
+      "metre": "m"
+    }
+  },
   "preview": {
     "title": "Design system preview",
     "intro": "Tokens, type, theme and direction samples. Synthetic data only.",
@@ -178,6 +252,7 @@
     }
   },
   "errors": {
+    "ai_unavailable_market": "The assistant is not available yet for companies in your country. Everything else in Seshna works as usual.",
     "home": "Go to the start page",
     "retry": "Try again",
     "notFound": {
@@ -368,6 +443,9 @@
   "shell": {
     "skip": "Skip to main content",
     "nav": {
+      "marketing": "Marketing",
+      "manufacturing": "Manufacturing",
+      "crm": "Sales",
       "label": "Main navigation",
       "toggle": "Menu",
       "home": "Home",
@@ -377,11 +455,14 @@
         "records": "Records"
       },
       "blueprint": "Business blueprint",
+      "projects": "Projects",
       "chat": "Chat",
       "branding": "Branding",
       "expand": "Expand navigation",
       "collapse": "Collapse navigation",
-      "documents": "Document templates"
+      "documents": "Document templates",
+      "departments": "Departments",
+      "reports": "Reports"
     },
     "workspace": {
       "label": "Workspace",
@@ -474,6 +555,19 @@
       "button": "Primary action",
       "link": "A sample link",
       "adjusted": "Adjusted to {colour} so every pair meets the minimum."
+    },
+    "favicon": {
+      "title": "Browser tab icon",
+      "letter": "Your browser tab icon will show the letter <l>{letter}</l> on your primary colour.",
+      "noLetter": "Your workspace name has no letter or digit, so your browser tab icon will show a question mark on your primary colour.",
+      "mark": "Your browser tab icon will show the mark from your logo.",
+      "warning": {
+        "monogramFallback": "No logo is set, so the icon uses the first letter of your workspace name.",
+        "logoPendingScan": "Your logo is waiting for the security check. PNG and JPEG logos cannot be made into an icon yet, so the icon will use the letter either way.",
+        "markUnreadable": "PNG and JPEG logos cannot be made into an icon yet, so the icon uses the letter.",
+        "fineDetailSmall": "Your logo has fine detail that may be hard to see at the smallest icon size.",
+        "labelLowContrast": "The letter does not reach the contrast minimum on your primary colour. Choose a darker or lighter shade."
+      }
     },
     "result": {
       "title": "Contrast check",
@@ -726,7 +820,7 @@
     },
     "flows": {
       "entity": "For: {entity}",
-      "diagram": "Diagram of the steps of {name}",
+      "diagram": "Visual diagram of the steps of {name}. The same steps are in the list that follows.",
       "list": "Steps of {name}",
       "line": "{action}: {from} to {to}",
       "by": "Done by: {who}",
@@ -1712,11 +1806,42 @@
     "stepsLabel": "Steps in this guide",
     "journeyLabel": "Where you are"
   },
+  "projects": {
+    "title": "Projects",
+    "sampleNotice": "Sample data. Nothing here is saved.",
+    "viewsLabel": "Choose a view",
+    "loading": "Loading projects",
+    "denied": "You do not have access to projects. Ask your workspace owner to give you access.",
+    "empty": "No tasks yet.",
+    "board": {
+      "due": "Due",
+      "other": "Other",
+      "columnEmpty": "No tasks here.",
+      "noProject": "No project"
+    },
+    "timeline": {
+      "task": "Task",
+      "start": "Start",
+      "end": "End",
+      "to": "to",
+      "span": "Schedule",
+      "dependsOn": "Depends on:",
+      "noDates": "No dates set",
+      "badDates": "The end date is before the start date"
+    },
+    "calendar": {
+      "previous": "Previous month",
+      "next": "Next month"
+    }
+  },
   "pwa": {
     "name": "Seshna",
     "shortName": "Seshna",
     "description": "Run your business from one chat.",
     "pageTitle": {
+      "marketing": "Marketing",
+      "manufacturing": "Manufacturing",
+      "crm": "Sales",
       "home": "Home",
       "chat": "Chat",
       "blueprint": "Business blueprint",
@@ -1724,7 +1849,8 @@
       "records": "Records",
       "console": "Console",
       "login": "Sign in",
-      "reset-password": "Reset password"
+      "reset-password": "Reset password",
+      "projects": "Projects"
     }
   },
   "ownerApproval": {
@@ -2095,6 +2221,210 @@
       "approval_waiting": "You have {count, plural, one {# item} other {# items}} waiting for you in {brand}. Open the app to review: {link}",
       "report_ready": "{count, plural, one {# report is} other {# reports are}} ready in {brand}. Open the app to view: {link}",
       "run_failed": "{count, plural, one {# task} other {# tasks}} in {brand} did not finish. Open the app for details: {link}"
+    }
+  },
+  "notifications": {
+    "title": "Notifications",
+    "empty": "No notifications yet.",
+    "connecting": "Connecting to updates.",
+    "error": "Updates stopped. New notifications will not appear until you reconnect.",
+    "paused": "Updates are paused. Reconnect to get new notifications.",
+    "retry": "Reconnect",
+    "denied": "You no longer have access to these notifications.",
+    "announce": "New notification: {title}",
+    "severity": {
+      "info": "For your information",
+      "attention": "Needs attention",
+      "urgent": "Urgent"
+    },
+    "params": {
+      "name": "Name",
+      "label": "Label",
+      "count": "Count"
+    },
+    "titles": {
+      "board": {
+        "item_created": "New board item",
+        "item_updated": "Board item updated",
+        "item_removed": "Board item removed",
+        "mention": "You were mentioned in a board item",
+        "approval_needed": "Board item needs your approval"
+      },
+      "inbox": {
+        "item_created": "New inbox conversation",
+        "item_updated": "Inbox conversation updated",
+        "item_removed": "Inbox conversation removed",
+        "mention": "You were mentioned in an inbox conversation",
+        "approval_needed": "Inbox conversation needs your approval"
+      },
+      "hr": {
+        "item_created": "New HR record",
+        "item_updated": "HR record updated",
+        "item_removed": "HR record removed",
+        "mention": "You were mentioned in an HR record",
+        "approval_needed": "HR record needs your approval"
+      }
+    }
+  },
+  "crm": {
+    "denied": "You do not have permission to see sales records. Ask an owner to grant access.",
+    "notFound": "We could not find this record. Go back to the list and open it again.",
+    "loading": "Loading sales records",
+    "sampleNotice": "Sample data, for viewing only. Nothing here is saved.",
+    "none": "None",
+    "percent": "{percent}%",
+    "probability": "{percent}% chance of winning",
+    "nav": {
+      "label": "Sales sections",
+      "pipeline": "Pipeline",
+      "leads": "Leads"
+    },
+    "pipeline": {
+      "title": "Sales pipeline",
+      "record": "Opportunity",
+      "value": "Open pipeline value",
+      "weighted": "Value weighted by chance of winning",
+      "empty": "No opportunities yet. New ones appear here by stage.",
+      "emptyStage": "No opportunities in this stage."
+    },
+    "outcomes": {
+      "title": "Won and lost"
+    },
+    "leads": {
+      "title": "Leads",
+      "record": "Lead",
+      "empty": "No leads yet. New ones appear here."
+    },
+    "state": {
+      "quotation": "Quotation sent",
+      "replied": "Customer replied"
+    },
+    "fields": {
+      "name": "Name",
+      "opportunity": "Opportunity",
+      "customer": "Customer",
+      "contact": "Contact",
+      "mobile": "Mobile",
+      "source": "Source",
+      "campaign": "Campaign",
+      "value": "Expected value",
+      "stage": "Stage",
+      "probability": "Chance of winning",
+      "recordState": "Status",
+      "outcome": "Outcome",
+      "lostReason": "Reason lost"
+    },
+    "activities": {
+      "title": "Activities",
+      "empty": "No activities yet.",
+      "type": {
+        "call": "Call",
+        "meeting": "Meeting",
+        "visit": "Visit",
+        "note": "Note",
+        "follow_up": "Follow-up"
+      }
+    }
+  },
+  "marketing": {
+    "loading": "Loading marketing",
+    "denied": "You do not have permission to see marketing. Ask an owner to grant access.",
+    "notFound": "We could not find this campaign. Go back to the list and open it again.",
+    "sampleNotice": "Sample data, for viewing only. Nothing here is saved or sent.",
+    "draft": "Draft",
+    "on": "On",
+    "off": "Off",
+    "yes": "Yes",
+    "no": "No",
+    "nav": {
+      "label": "Marketing sections",
+      "campaigns": "Campaigns",
+      "segments": "Segments",
+      "consent": "Consent"
+    },
+    "campaigns": {
+      "title": "Campaigns",
+      "record": "Campaign",
+      "empty": "No campaigns yet. New ones appear here.",
+      "noChannel": "No messages yet",
+      "noMessages": "This campaign has no messages yet.",
+      "approvalNotice": "Campaigns stay as drafts. Nothing is sent until a person approves the recipients, the content and the time."
+    },
+    "messaging": {
+      "title": "Messaging"
+    },
+    "email": {
+      "title": "Email"
+    },
+    "channelKind": {
+      "messaging": "Messaging",
+      "email": "Email"
+    },
+    "channel": {
+      "whatsapp": "WhatsApp",
+      "messenger": "Messenger",
+      "sms": "SMS"
+    },
+    "segments": {
+      "title": "Segments",
+      "about": "A segment is a saved set of rules about who to reach. People in it still need to have agreed before they receive anything.",
+      "empty": "There are no segments your role can see."
+    },
+    "audience": {
+      "contact": "Contacts that match every rule",
+      "lead": "Leads that match every rule",
+      "customer": "Customers that match every rule"
+    },
+    "op": {
+      "eq": "<d>{field}</d> is <d>{value}</d>",
+      "neq": "<d>{field}</d> is not <d>{value}</d>",
+      "gt": "<d>{field}</d> is more than <d>{value}</d>",
+      "gte": "<d>{field}</d> is at least <d>{value}</d>",
+      "lt": "<d>{field}</d> is less than <d>{value}</d>",
+      "lte": "<d>{field}</d> is at most <d>{value}</d>",
+      "in": "<d>{field}</d> is one of: <d>{value}</d>",
+      "not_in": "<d>{field}</d> is not one of: <d>{value}</d>",
+      "is_set": "<d>{field}</d> is filled in",
+      "is_not_set": "<d>{field}</d> is empty"
+    },
+    "consent": {
+      "title": "Consent",
+      "rules": "A person receives marketing only after agreeing to it on that channel and in that country, and can opt out at any time. Agreeing to service messages does not cover marketing.",
+      "current": "Current consent",
+      "earlier": "Earlier records",
+      "empty": "No consent has been recorded yet."
+    },
+    "purpose": {
+      "marketing": "Marketing",
+      "utility": "Service messages"
+    },
+    "state": {
+      "granted": "Agreed",
+      "revoked": "Opted out"
+    },
+    "replaced": {
+      "granted": "Replaced: agreed",
+      "revoked": "Replaced: opted out"
+    },
+    "by": {
+      "contact": "The person",
+      "tenant_user": "Your team",
+      "provider": "Messaging provider"
+    },
+    "fields": {
+      "campaign": "Campaign",
+      "channels": "Channels",
+      "status": "Status",
+      "template": "Message template",
+      "clickTracking": "Click tracking",
+      "openTracking": "Open tracking",
+      "contact": "Contact",
+      "channel": "Channel",
+      "country": "Country",
+      "purpose": "Purpose",
+      "consent": "Consent",
+      "recorded": "Recorded",
+      "canReceive": "Marketing allowed"
     }
   }
 }

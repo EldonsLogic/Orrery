@@ -8,7 +8,6 @@ import hashlib
 import secrets
 import threading
 from contextlib import contextmanager
-from dataclasses import replace
 
 from .audit import ALLOW, DENY, AuditLog
 from .errors import IdentityError
@@ -19,11 +18,15 @@ from .policy import RoleInfo, is_owner, mfa_required, resolve_roles, role_requir
 from .repository import AUDITED, Repository
 from .tokens import MAX_TTL, AccessClaims, RealmConfig, check_live, decode, encode
 
+# a closed tenant has no way back; suspending it would make it liftable (#673 review F1)
+CLOSED_TENANT = frozenset({TenantStatus.DELETED, TenantStatus.EXPORTED})
+
 DEFAULT_REFRESH_TTL = 12 * 3600
 MAX_SESSION_AGE = 7 * 24 * 3600  # a refresh family never outlives this after sign-in
 REVOKE_REASONS = frozenset({"compromise", "logout", "admin"})
 SERVICE_ROLES = frozenset({"evidence_reader", "hold_issuer"})  # Q-490: all a service may hold
 STAFF_CHANGE_TTL = 24 * 3600  # a pending staff change expires after a day
+STAFF_CHANGE_LEASE = 60  # an `applying` claim older than this may be reclaimed (PLT-048)
 STAFF_CHANGE_ACTIONS = frozenset({"link", "unlink", "founder"})
 RESTRICTED_STAFF_ROLE = "platform_admin"  # guards staff links and the founder flag (Q-450)
 STEP_UP_MAX_AGE = 300  # admin-kind changes need an MFA sign-in this recent (ADR-0007 item 6)
@@ -73,6 +76,8 @@ class IdentityService:
         try:
             yield ctx
         except Exception as err:
+            if ctx.get("no_deny"):
+                raise  # the caller wrote its own non-deny record (unknown outcome, ADR-0110)
             subject = ctx.get("subject", subject)
             code = err.code if isinstance(err, IdentityError) else "ERROR"
             why = getattr(err, "reason", "")
@@ -80,6 +85,8 @@ class IdentityService:
             self.audit.record(at=self.clock(), action=action, decision=DENY, code=code,
                               realm=realm.value, subject=subject, tenant=tenant, detail=shown)
             raise
+        if ctx.get("recorded"):
+            return  # the caller wrote this allow itself, inside its lock (ADR-0110 step 4)
         self.audit.record(at=self.clock(), action=action, decision=ALLOW, code="OK",
                           realm=realm.value, subject=ctx.get("subject", subject), tenant=tenant, detail=detail)
 
@@ -141,6 +148,16 @@ class IdentityService:
         if not claims.mfa_satisfied or self.now() - claims.auth_time > STEP_UP_MAX_AGE:
             raise IdentityError("IDN-013")
 
+    def step_up_available(self, claims: AccessClaims) -> bool:
+        """Non-consuming check that `require_step_up` would pass now (Q-541, Q-544).
+        A hint only, never an authorisation check: it reads the time window, not
+        whether the session is still valid. Gates use `MfaService.redeem_step_up`."""
+        try:
+            self.require_step_up(claims)
+        except IdentityError:
+            return False
+        return True
+
     def issue_customer_token(self, person_id, tenant_id, *, mfa_satisfied, auth_time) -> TokenPair:
         """One token for one tenant (workspace). Switching workspace calls this again."""
         with self.decision("token.issue", Realm.CUSTOMER, person_id, tenant_id):
@@ -187,46 +204,64 @@ class IdentityService:
                               rec.session_id)
 
     # -- revocation (internal control-plane calls; callers authorise first) --
-    def _bump(self, m: Membership, **changes) -> None:
-        self.repo.put_membership(replace(m, session_version=m.session_version + 1, **changes))
+    def _bump(self, m: Membership, **fields) -> bool:
+        """Field-only bump on the current row (SEC-026, ADR-0047 N2): a stale read
+        never undoes a concurrent suspension. False if the row is gone."""
+        return self.repo.bump_membership_session(m.person_id, m.tenant_id, **fields)
+
+    def _bump_all(self, memberships) -> None:
+        """Bump every row even if one is busy; raise IDN-075 at the end, so one busy
+        row never spares the others. A row gone meanwhile has no session left."""
+        busy = False
+        for m in memberships:
+            try:
+                self._bump(m)
+            except IdentityError as err:
+                if err.code != "IDN-075":
+                    raise
+                busy = True
+        if busy:
+            raise IdentityError("IDN-075")
 
     def revoke_sessions(self, person_id, tenant_id, reason: str) -> None:
         with self.decision("session.revoke", Realm.CUSTOMER, person_id, tenant_id, reason):
             if reason not in REVOKE_REASONS:
                 raise IdentityError("IDN-034")
             m = self.repo.get_membership(person_id, tenant_id)
-            if m is None:
+            if m is None or not self._bump(m):
                 raise IdentityError("IDN-009")
-            self._bump(m)
 
     def end_person_sessions(self, person_id, reason: str = "mfa_change") -> None:
         """Every session of the person in every tenant ends: refresh families are
         tombstoned and each membership's session version is bumped (SEC-005: a
         factor was added or removed, so earlier sessions no longer match)."""
         with self.decision("session.revoke_all", Realm.CUSTOMER, person_id, None, reason):
-            for m in self.repo.memberships_for_person(person_id):
+            members = self.repo.memberships_for_person(person_id)
+            for m in members:
                 for family_id in self.repo.families_for(person_id, m.tenant_id):
                     self.repo.revoke_family(family_id)
-                self._bump(m)
+            self._bump_all(members)
 
     def suspend_membership(self, person_id, tenant_id) -> None:
         with self.decision("membership.suspend", Realm.CUSTOMER, person_id, tenant_id):
             m = self.repo.get_membership(person_id, tenant_id)
-            if m is None:
+            if m is None or not self._bump(m, status=MembershipStatus.SUSPENDED):
                 raise IdentityError("IDN-009")
-            self._bump(m, status=MembershipStatus.SUSPENDED)
 
     def remove_membership(self, person_id, tenant_id) -> None:
         """Keeps the session high-water mark so a re-admission starts above every
-        old token, and tombstones every refresh family of the membership."""
+        old token, and tombstones every refresh family of the membership. IDN-075
+        means not removed (the row stayed busy): the refresh families are already
+        revoked, access tokens live until expiry; retry the removal."""
         with self.decision("membership.remove", Realm.CUSTOMER, person_id, tenant_id):
-            m = self.repo.get_membership(person_id, tenant_id)
-            if m is None:
+            if self.repo.get_membership(person_id, tenant_id) is None:
                 raise IdentityError("IDN-009")
-            self.repo.raise_session_high_water(person_id, tenant_id, m.session_version)
             for family_id in self.repo.families_for(person_id, tenant_id):
                 self.repo.revoke_family(family_id)
-            self.repo.delete_membership(person_id, tenant_id)
+            # delete only the row whose version was recorded, so a bump that lands
+            # in between is counted in the high-water mark (#651 review)
+            if not self.repo.remove_membership_recording_version(person_id, tenant_id):
+                raise IdentityError("IDN-009")
 
     def next_session_version(self, person_id, tenant_id) -> int:
         """Session version for a new membership: above any version used before."""
@@ -236,14 +271,17 @@ class IdentityService:
         return hw + 1
 
     def suspend_tenant(self, tenant_id) -> None:
-        """ADR-0007 consequences: suspension blocks issuance and bumps every session."""
+        """ADR-0007 consequences: suspension blocks issuance and bumps every session.
+        A missing, deleted or exported tenant is refused (IDN-011) and left as it is:
+        suspended is a state a tenant can come back from, closed ones are not.
+        IDN-075 (the row stayed busy) means the tenant is NOT suspended and no
+        session was ended: retry the suspension at once."""
         with self.decision("tenant.suspend", Realm.CUSTOMER, None, tenant_id):
-            tenant = self.repo.get_tenant(tenant_id)
-            if tenant is None:
+            # field-only write on the current row (SEC-026, ADR-0047 N2)
+            if not self.repo.set_tenant_fields(tenant_id, refuse_from=CLOSED_TENANT,
+                                               status=TenantStatus.SUSPENDED):
                 raise IdentityError("IDN-011")
-            self.repo.put_tenant(replace(tenant, status=TenantStatus.SUSPENDED))
-            for m in self.repo.memberships_for_tenant(tenant_id):
-                self._bump(m)
+            self._bump_all(self.repo.memberships_for_tenant(tenant_id))
 
     # -- MFA on role grant and tenant-wide MFA ----------------------------
     def check_role_grant(self, person_id, tenant_id, role: RoleInfo) -> None:
@@ -257,7 +295,8 @@ class IdentityService:
             if role_requires_mfa(role):
                 if not self.repo.get_person(person_id).mfa_enrolled:
                     raise IdentityError("IDN-014")
-                self._bump(m, mfa_required=True)
+                if not self._bump(m, mfa_required=True):
+                    raise IdentityError("IDN-009")  # the membership went meanwhile
 
     def set_tenant_mfa_for_all(self, caller: AccessClaims, tenant_id, enabled: bool) -> None:
         with self.decision("tenant.mfa_for_all", Realm.CUSTOMER,
@@ -267,11 +306,10 @@ class IdentityService:
             if not is_owner(self.caller_roles(caller, tenant_id)):
                 raise IdentityError("IDN-015")
             self.require_step_up(caller)
-            tenant = self.repo.get_tenant(tenant_id)
-            self.repo.put_tenant(replace(tenant, mfa_for_all=enabled))
+            if not self.repo.set_tenant_fields(tenant_id, mfa_for_all=enabled):
+                raise IdentityError("IDN-011")
             if enabled:
-                for m in self.repo.memberships_for_tenant(tenant_id):
-                    self._bump(m)
+                self._bump_all(self.repo.memberships_for_tenant(tenant_id))
 
     # -- staff realm -----------------------------------------------------
     def issue_staff_token(self, staff_id, *, mfa_satisfied, auth_time) -> TokenPair:
@@ -434,14 +472,32 @@ class IdentityService:
 
     def approve_staff_change(self, caller, change_id) -> None:
         with self.decision("staff.change.approve", Realm.STAFF,
-                           getattr(caller, "subject", None), None, str(change_id)):
+                           getattr(caller, "subject", None), None, str(change_id)) as ctx:
             # One apply at a time: every check below is repeated inside the lock, so a
-            # stale approver or a concurrent un-found cannot act on old state.
+            # stale approver or a concurrent un-found cannot act on old state. The
+            # notice and the clearing of `notice_pending` also happen inside it.
             with self._apply_lock:
                 me = self._restricted_caller(caller, founder_ok=True)
                 change = self.repo.get_change(change_id) if isinstance(change_id, str) else None
-                if (change is None or change.status is not StaffChangeStatus.PENDING
-                        or change.expires_at <= self.now()):
+                now = self.now()
+                if change is None:
+                    raise IdentityError("IDN-073")
+                if (change.status is StaffChangeStatus.APPLIED
+                        and change.notice_pending is not True):
+                    raise IdentityError("IDN-076")  # already applied and announced
+                # Applied, but the applied record or notice is not known to be out (the
+                # approver's outcome was unknown, ADR-0110): a caller who passes the
+                # approver checks settles it, then is told the request is closed.
+                settle = (change.status is StaffChangeStatus.APPLIED
+                          and change.notice_pending is True)
+                # A request left `applying` (store failure, process stop) is reclaimed
+                # once its lease has run out (PLT-048). It was never applied: the apply
+                # and the `applied` mark are one write.
+                reclaim = (change.status is StaffChangeStatus.APPLYING
+                           and _is_int(change.claimed_at)
+                           and change.claimed_at + STAFF_CHANGE_LEASE <= now)
+                if not settle and (change.expires_at <= now or (
+                        change.status is not StaffChangeStatus.PENDING and not reclaim)):
                     raise IdentityError("IDN-073")
                 if caller.subject == change.requested_by:
                     raise IdentityError("IDN-071", "approver_is_requester")
@@ -453,6 +509,10 @@ class IdentityService:
                 if any(self._same_person(caller.subject, other) for other in
                        (change.requested_by, change.staff_a, change.staff_b)):
                     raise IdentityError("IDN-071", "approver_linked_to_party")
+                if settle:
+                    self._settle_or_unknown(ctx, change, caller.subject)
+                    ctx["no_deny"] = True  # the settle record stands in; nothing was approved now
+                    raise IdentityError("IDN-076", "settled")
                 self._validate_change(change.action, change.staff_a, change.staff_b,
                                       change.flag, change.requested_by)
                 if (change.action == "founder" and self.repo.any_founder_ever()
@@ -461,61 +521,173 @@ class IdentityService:
                     # founder may make or remove one (Q-451). Bootstrap is only the
                     # case where no founder row exists at all (ADR-0085).
                     raise IdentityError("IDN-071", "founder_needs_founder_approval")
-                # Claim: PENDING -> APPLYING (compare-and-set), apply, then APPLIED.
-                # The loser of a race, or a stale approver, gets IDN-073 and applies nothing.
-                if self.repo.transition_change(
-                        change_id, StaffChangeStatus.PENDING,
-                        {"status": StaffChangeStatus.APPLYING}) is None:
+                # Claim (pending, or a lapsed applying claim) -> applying by this
+                # approver now, with a fresh random claim id; compare-and-set on the
+                # status and the old claim. The loser of a race, or a stale approver,
+                # gets IDN-073 and applies nothing.
+                claimed = self.repo.transition_change(
+                    change_id, change.status,
+                    {"status": StaffChangeStatus.APPLYING, "claimed_by": caller.subject,
+                     "claimed_at": now, "claim_id": secrets.token_urlsafe(16)},
+                    {"claimed_by": change.claimed_by, "claimed_at": change.claimed_at,
+                     "claim_id": change.claim_id})
+                if claimed is None:
                     raise IdentityError("IDN-073")
                 try:
+                    if reclaim:
+                        self.audit.record(at=self.clock(), action="staff.change.reclaimed",
+                                          decision=ALLOW, code="OK", realm=Realm.STAFF.value,
+                                          subject=caller.subject, tenant=None,
+                                          detail=f"change={change.change_id} "
+                                                 f"claimed_by={change.claimed_by}")
                     # audited before the state changes: if the record cannot be
-                    # written, nothing is applied and the request stays pending
+                    # written, nothing is applied and the request goes back to pending
                     self.audit.record(at=self.clock(), action="staff.change.apply_intent",
                                       decision=ALLOW, code="OK", realm=Realm.STAFF.value,
                                       subject=caller.subject, tenant=None,
                                       detail=self._change_detail(change, caller.subject))
-                    self._apply_change(change)
+                    done = self._apply_change(claimed, caller.subject)
                 except BaseException as err:
-                    try:
-                        self.audit.record(at=self.clock(), action="staff.change.apply_failed",
-                                          decision=DENY,
-                                          code=err.code if isinstance(err, IdentityError) else "ERROR",
-                                          realm=Realm.STAFF.value, subject=caller.subject,
-                                          tenant=None, detail=f"change={change.change_id}")
-                    except Exception:
-                        pass  # same outage: the caller still sees the original error below
-                    finally:
-                        # the request returns to pending even when the failure record
-                        # cannot be written (same outage), never stuck in applying
-                        self.repo.transition_change(
-                            change_id, StaffChangeStatus.APPLYING,
-                            {"status": StaffChangeStatus.PENDING})
-                    raise
-                try:
-                    done = self.repo.transition_change(
-                        change_id, StaffChangeStatus.APPLYING,
-                        {"status": StaffChangeStatus.APPLIED, "approved_by": caller.subject})
-                except Exception:
-                    done = None
+                    # Apply and mark are one write, so a hand-back to pending that
+                    # succeeds proves nothing was applied.
+                    handed_back = self._hand_back(claimed)
+                    state, cur = (("not_applied", None) if handed_back
+                                  else self._outcome(claimed, caller.subject))
+                    if state == "not_applied":
+                        self._record(DENY, "staff.change.apply_failed", caller.subject,
+                                     f"change={change.change_id}",
+                                     err.code if isinstance(err, IdentityError) else "ERROR")
+                        if isinstance(err, Exception) and not handed_back:
+                            raise IdentityError("IDN-073") from None  # another claim holds it
+                        raise
+                    if state == "unknown":
+                        # Not known either way (same outage): never a deny. A later
+                        # approve call settles it or reclaims it after the lease.
+                        self._record(ALLOW, "staff.change.apply_outcome_unknown", caller.subject,
+                                     f"change={change.change_id}", "IDN-074")
+                        ctx["no_deny"] = True
+                        if isinstance(err, Exception):
+                            raise IdentityError("IDN-074", "apply_outcome_unknown") from None
+                        raise
+                    # The write committed but its reply was lost: the change is live and
+                    # marked applied. Never a deny: record, notify, clear the flag last.
+                    if not isinstance(err, Exception):
+                        try:
+                            self._settle(cur, caller.subject)
+                        except Exception:
+                            pass  # flag left set: a later approve call settles it
+                        raise  # an interrupt or shutdown: let it through
+                    self._settle_or_unknown(ctx, cur, caller.subject)
+                    return
                 if done is None:
-                    # The change is already live: never report it as denied. Record that
-                    # the mark is missing (a follow-up reclaims such a row) and notify.
-                    try:
-                        self.audit.record(at=self.clock(), action="staff.change.applied_unmarked",
-                                          decision=ALLOW, code="OK", realm=Realm.STAFF.value,
-                                          subject=caller.subject, tenant=None,
-                                          detail=f"change={change.change_id}")
-                    except Exception:
-                        pass
-                    done = replace(change, status=StaffChangeStatus.APPLIED,
-                                   approved_by=caller.subject)
-            self._notify(done, "applied")
+                    # None is "not this claim's row any more": another approver reclaimed it,
+                    # or this claim's own write already committed (a store that retried
+                    # after a lost reply). Read which before answering.
+                    state, cur = self._outcome(claimed, caller.subject)
+                    if state == "unknown":
+                        self._record(ALLOW, "staff.change.apply_outcome_unknown", caller.subject,
+                                     f"change={change.change_id}", "IDN-074")
+                        ctx["no_deny"] = True
+                        raise IdentityError("IDN-074", "apply_outcome_unknown")
+                    if state == "not_applied":
+                        raise IdentityError("IDN-073")  # nothing applied here
+                    done = cur
+                self._finish(ctx, done, caller.subject)
 
-    def _link_group(self, start) -> tuple:
-        """All accounts of one person: links walked in both directions (a record that
-        lists this one counts too), transitively, and their verified channels. A linked
-        record that cannot be read fails closed."""
-        seen, channels, todo = set(), set(), [start]
+    def _finish(self, ctx, done: StaffChange, approver) -> None:
+        """Normal path, inside the apply lock, once this claim's write is applied: write the
+        `staff.change.approve` allow, send the founder notice, clear `notice_pending` last.
+        The change is live, so nothing from here on is a deny: a failed record or send
+        leaves the flag set and answers IDN-074, and the next approve call settles it."""
+        ctx["no_deny"] = True
+        try:
+            self.audit.record(at=self.clock(), action="staff.change.approve", decision=ALLOW,
+                              code="OK", realm=Realm.STAFF.value, subject=approver, tenant=None,
+                              detail=str(done.change_id))
+        except Exception:
+            raise IdentityError("IDN-074", "applied_record_unwritten") from None
+        ctx["recorded"] = True
+        if not self._notify(done, "applied"):
+            raise IdentityError("IDN-074", "notice_not_sent")
+        self._clear_notice(done)  # a failure leaves the flag: a later call settles it again
+
+    def _record(self, decision, action, subject, detail, code="OK") -> None:
+        try:
+            self.audit.record(at=self.clock(), action=action, decision=decision, code=code,
+                              realm=Realm.STAFF.value, subject=subject, tenant=None, detail=detail)
+        except Exception:
+            pass  # same outage: the caller still sees the original outcome
+
+    def _settle(self, change: StaffChange, settler) -> None:
+        """An applied change whose applied record or notice is not known to be out.
+        One durable order: write `applied_late` (raises if it cannot be written), notify
+        (raises if the send failed), then clear `notice_pending` last. Any step that fails
+        leaves the flag set, so a later call repeats the whole settle: a duplicate notice
+        is possible; a missing one lasts only until the next approve call (no sweep).
+        Raises if the clear fails with a store error."""
+        self.audit.record(at=self.clock(), action="staff.change.applied_late", decision=ALLOW,
+                          code="OK", realm=Realm.STAFF.value, subject=settler, tenant=None,
+                          detail=f"change={change.change_id} approved_by={change.approved_by} "
+                                 f"settled_by={settler}")
+        if not self._notify(change, "applied"):
+            raise IdentityError("IDN-074", "notice_not_sent")
+        self.repo.transition_change(
+            change.change_id, StaffChangeStatus.APPLIED,
+            {"status": StaffChangeStatus.APPLIED, "notice_pending": False},
+            {"notice_pending": True, "claim_id": change.claim_id})
+
+    def _settle_or_unknown(self, ctx, change: StaffChange, settler) -> None:
+        try:
+            self._settle(change, settler)
+        except Exception:
+            ctx["no_deny"] = True  # the change is live: never a deny, never plain success
+            raise IdentityError("IDN-074", "settle_incomplete") from None
+
+    def _clear_notice(self, change: StaffChange) -> None:
+        try:
+            self.repo.transition_change(
+                change.change_id, StaffChangeStatus.APPLIED,
+                {"status": StaffChangeStatus.APPLIED, "notice_pending": False},
+                {"notice_pending": True, "claim_id": change.claim_id})
+        except Exception:
+            pass
+
+    def _hand_back(self, claimed: StaffChange) -> bool:
+        """applying (this claim) -> pending. True only if that write succeeded."""
+        try:
+            return self.repo.transition_change(
+                claimed.change_id, StaffChangeStatus.APPLYING,
+                {"status": StaffChangeStatus.PENDING, "claimed_by": None, "claimed_at": None,
+                 "claim_id": None},
+                {"claimed_by": claimed.claimed_by, "claimed_at": claimed.claimed_at,
+                 "claim_id": claimed.claim_id}) is not None
+        except Exception:
+            return False
+
+    def _outcome(self, claimed: StaffChange, approver) -> tuple:
+        """After an apply error and a failed hand-back, or an apply that returned None:
+        ("applied", row) if this claim's
+        write committed; ("not_applied", None) if the row shows another state (another
+        claim holds it, or it is pending), so this claim wrote nothing; ("unknown", None)
+        if the read fails or the row is still `applying` under this claim."""
+        try:
+            cur = self.repo.get_change(claimed.change_id)
+        except Exception:
+            return "unknown", None
+        if cur is None:
+            return "unknown", None
+        if cur.claim_id == claimed.claim_id:
+            if cur.status is StaffChangeStatus.APPLIED and cur.approved_by == approver:
+                return "applied", cur
+            if cur.status is StaffChangeStatus.APPLYING:
+                return "unknown", None
+        return "not_applied", None
+
+    def _human_group(self, start) -> tuple:
+        """(staff ids, verified channels, linked customer person ids) of one person's
+        link group: links walked in both directions (a record that lists this one counts
+        too), transitively. A linked record that cannot be read fails closed."""
+        seen, channels, persons, todo = set(), set(), set(), [start]
         while todo:
             cur = todo.pop()
             if cur in seen:
@@ -525,17 +697,68 @@ class IdentityService:
                 raise IdentityError("IDN-071", "link_lookup_failed")
             seen.add(cur)
             channels.update(c.normalised() for c in row.verified_channels)
+            persons.update(row.linked_person_ids)
             todo.extend(row.linked_staff_ids)
             todo.extend(self.repo.staff_linking_to(cur))
-        return frozenset(seen), frozenset(channels)
+        return frozenset(seen), frozenset(channels), frozenset(persons)
+
+    def _group_with_persons(self, start) -> tuple:
+        """`_human_group` plus the verified channels of the linked customer persons
+        (PR #629 review item 1). A linked person with no record fails closed."""
+        ids, channels, persons = self._human_group(start)
+        channels = set(channels)
+        for pid in persons:
+            person = self.repo.get_person(pid) if isinstance(pid, str) and pid else None
+            if person is None:
+                raise IdentityError("IDN-071", "link_lookup_failed")
+            channels.update(c.normalised() for c in person.verified_channels)
+        return ids, frozenset(channels), persons
+
+    def same_human_as_any(self, staff_id, others) -> bool:
+        """PLT-047: what the review-queue decision and the feature-flag approval ask at
+        decision time. True when the staff account `staff_id` may be the same human as
+        any id in `others`: a staff account whose link group meets this one's (links in
+        either direction, through chains), shares a verified channel with it or lists
+        the same customer person; or a customer person the group lists or who holds one
+        of the group's verified channels. An id with neither a staff nor a person record
+        (an agent id, an external ref) has nothing to compare and is not a match here;
+        callers compare ids themselves. The verified channels of every customer person a
+        group links count as the group's own; a linked person that cannot be read fails
+        closed. An id that names both a staff and a person record is compared as both.
+        Accepted residual (ADR-0085: the group walks links, not channels): a staff
+        account found only through a shared channel is not walked on, so the persons
+        and accounts it links are not added to the group. A bad input, a missing or
+        dangling record, or any store error raises IDN-071 (`link_lookup_failed`):
+        the caller refuses."""
+        try:
+            if (not isinstance(staff_id, str) or not staff_id
+                    or not isinstance(others, (tuple, list, frozenset, set))
+                    or not all(isinstance(o, str) and o for o in others)):
+                raise IdentityError("IDN-071", "link_lookup_failed")
+            ids, channels, persons = self._group_with_persons(staff_id)
+            for other in others:
+                if other in ids or other in persons:
+                    return True
+                # staff ids and person ids are separate stores: one id may name a
+                # record in each, so both are compared (PR #629 partner review, Medium 1)
+                if self.repo.get_staff(other) is not None:
+                    o_ids, o_ch, o_persons = self._group_with_persons(other)
+                    if ids & o_ids or channels & o_ch or persons & o_persons:
+                        return True
+                person = self.repo.get_person(other)
+                if person is not None and channels & {c.normalised() for c in person.verified_channels}:
+                    return True
+            return False
+        except Exception:
+            raise IdentityError("IDN-071", "link_lookup_failed") from None
 
     def _same_person(self, x, y) -> bool:
-        """True when x and y may be one human: their link groups meet or share a
-        verified channel."""
+        """True when x and y may be one human, by the same rule as the review-queue and
+        feature-flag gates (`same_human_as_any`: link groups meet, a shared verified
+        channel, linked customer persons and their channels). A lookup failure raises."""
         if not y:
             return False
-        (ids_x, ch_x), (ids_y, ch_y) = self._link_group(x), self._link_group(y)
-        return bool(ids_x & ids_y or ch_x & ch_y)
+        return self.same_human_as_any(x, (y,)) is not False
 
     def _change_detail(self, c: StaffChange, approver) -> str:
         """Structured audit detail: action, parties, requester, approver and, for a
@@ -550,14 +773,10 @@ class IdentityService:
             parts.append(f"staff_b={c.staff_b}")
         return " ".join(parts)
 
-    def _apply_change(self, c: StaffChange) -> None:
-        # only the changed field, on the current rows: a concurrent revocation or
-        # other write is kept, never overwritten by a stale row
-        if c.action == "founder":
-            self.repo.set_staff_founder(c.staff_a, c.flag, AUDITED)
-            return
-        # both sides in one transaction: never a one-way link
-        self.repo.change_staff_link(c.staff_a, c.staff_b, c.action == "link", AUDITED)
+    def _apply_change(self, claimed: StaffChange, approver):
+        # only the changed field, on the current rows (a concurrent revocation or other
+        # write is kept), both link sides and the applied mark in one transaction
+        return self.repo.apply_staff_change(claimed, approver, AUDITED)
 
     def _validate_change(self, action, staff_a, staff_b, flag, requester) -> None:
         if action not in STAFF_CHANGE_ACTIONS:
@@ -575,7 +794,9 @@ class IdentityService:
             return
         self._linkable(staff_a, staff_b)
 
-    def _notify(self, change: StaffChange, event: str) -> None:
+    def _notify(self, change: StaffChange, event: str) -> bool:
+        """Send the founder notice. False (and a `staff.change.notify` deny, best effort)
+        if the send failed; never raises."""
         try:
             founders = tuple(sorted(s for s in self._founder_ids()))
             if self.notifier is not None:
@@ -583,10 +804,10 @@ class IdentityService:
                                "change_id": change.change_id, "staff_a": change.staff_a,
                                "staff_b": change.staff_b, "requested_by": change.requested_by,
                                "approved_by": change.approved_by, "recipients": founders})
+            return True
         except Exception:
-            self.audit.record(at=self.clock(), action="staff.change.notify", decision=DENY,
-                              code="ERROR", realm=Realm.STAFF.value, subject=None, tenant=None,
-                              detail=change.change_id)
+            self._record(DENY, "staff.change.notify", None, change.change_id, "ERROR")
+            return False
 
     def _founder_ids(self):
         return self.repo.founder_ids()

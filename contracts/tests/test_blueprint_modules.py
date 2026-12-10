@@ -170,18 +170,22 @@ def test_example_messaging_integration_uses_a_dsc022_connector():
     """#398 review: channels.messaging.integration names an integration on a DSC-022 connector id."""
     bp = load("blueprint-modules-minimal.json")
     allowed = set(SCHEMA["x-messaging-connectors"])
-    # msg.meta_instagram is held back until DSC-022 Q-724 closes (#398 line-by-line items 3 and 9). Once #394 is on
-    # main, a follow-up test asserts this list equals the DSC-022 messaging connector ids (PR #398 follow-ups).
-    assert allowed == {"msg.meta_whatsapp", "msg.meta_messenger", "msg.sms"}
-    assert "msg.meta_instagram" not in allowed
     ref = bp["modules"]["marketing"]["channels"]["messaging"]["integration"]
     assert next(i for i in bp["integrations"] if i["id"] == ref)["connector"] in allowed
 
 
+def test_messaging_connectors_equal_the_dsc022_connector_ids():
+    """#398 line-by-line items 3 and 9: the Blueprint list is exactly the connector ids DSC-022 accepts.
+    msg.meta_instagram stays out of both until Q-724 closes."""
+    connector = json.loads((C / "connector-messaging.schema.json").read_text(encoding="utf-8"))
+    ids = connector["$defs"]["capability"]["properties"]["connectorId"]["enum"]
+    assert sorted(SCHEMA["x-messaging-connectors"]) == sorted(ids)
+    assert "msg.meta_instagram" not in ids
+
+
 def test_marketing_consent_text_is_stated():
     """#398 review: consent per contact, channel, country and purpose marketing; R3 human sends; no consent from imports.
-    This checks our own text only (#398 line-by-line item 25); a test reading contracts/connector-messaging.md for
-    MSG-005 and the section 6 key list follows once #394 is on main."""
+    This checks our own text only (#398 line-by-line item 25); the next test reads the DSC-022 contract."""
     section = DOC[DOC.index("## Module `marketing`"):DOC.index("## Changelog")]
     for phrase in ("contact, channel, country and purpose `marketing`", "MSG-005", "R3", "`origin: human`", "`approvalId`",
                    "never agent-creatable", "without a `contactRef` are skipped", "never create consent",
@@ -190,6 +194,19 @@ def test_marketing_consent_text_is_stated():
                    "fails closed when the audience, relation or field does not resolve",
                    "`msg.meta_instagram` is blocked for marketing until DSC-022 Q-724 closes"):
         assert phrase in section, phrase
+
+
+def test_dsc022_contract_still_has_msg005_and_the_consent_key():
+    """#398 line-by-line item 25: our consent text quotes DSC-022, so read the source: the MSG-005 error row and the
+    section 6 consent key (tenant, contact, channel, country, purpose), whose fields every consent record must carry."""
+    doc = (C / "connector-messaging.md").read_text(encoding="utf-8")
+    assert "| `MSG-005` | No granted consent for this contact, channel, country and purpose |" in doc
+    section6 = doc[doc.index("\n## 6. Consent records"):doc.index("\n## 7. ")]
+    assert "Records are keyed by tenant, `contactRef`, `channel`, `country` and `purpose`" in section6
+    assert "MSG-005" in section6
+    record = json.loads((C / "connector-messaging.schema.json").read_text(encoding="utf-8"))["$defs"]["consentRecord"]
+    assert {"tenantId", "contactRef", "channel", "country", "purpose"} <= set(record["required"])
+    assert "marketing" in record["properties"]["purpose"]["enum"]
 
 
 RIGID = json.loads((C / "engine-rigid-fields.json").read_text(encoding="utf-8"))
@@ -463,3 +480,137 @@ def test_rigid_fields_description_says_manufacturing_types_are_in_the_file():
     rigid = json.loads((C / "engine-rigid-fields.json").read_text(encoding="utf-8"))
     assert "live in the manufacturing Blueprint PR" not in rigid["description"]
     assert "manufacturing BPL-058" in rigid["description"]
+
+
+def _anchored_patterns(node, path=(), skip=False):
+    """Every string schema with a `$`-anchored `pattern` that is a positive check (not under `not` or `if`)."""
+    if isinstance(node, dict):
+        pat = node.get("pattern")
+        if not skip and isinstance(pat, str) and pat.endswith("$"):
+            yield path, node
+        for k, v in node.items():
+            yield from _anchored_patterns(v, path + (k,), skip or k in ("not", "if"))
+    elif isinstance(node, list):
+        for i, v in enumerate(node):
+            yield from _anchored_patterns(v, path + (i,), skip)
+
+
+def test_every_anchored_pattern_refuses_control_characters():
+    """#616 review Medium 1 (BPL-066): the validator runs `pattern` through Python re.search, where `$` also
+    matches before a final newline, so every anchored pattern carries `noControlChars` beside it."""
+    found = list(_anchored_patterns(SCHEMA))
+    assert len(found) > 20
+    missing = ["/".join(map(str, p)) for p, n in found if n.get("$ref") != "#/$defs/noControlChars"]
+    assert not missing, missing
+
+
+def test_anchored_patterns_use_no_unicode_aware_shorthand():
+    """#643 line-by-line item 4: in Python re, `\\d`, `\\w` and `\\s` match non-ASCII digits, letters and spaces too;
+    a positive pattern spells its ASCII class out (a negated class may still use `\\s`)."""
+    bad = []
+    for p, n in _anchored_patterns(SCHEMA):
+        outside = re.sub(r"\[\^(?:\\.|[^\]])*\]", "", n["pattern"])
+        if re.search(r"\\[dwDWsS]", outside):
+            bad.append("/".join(map(str, p)))
+    assert not bad, bad
+
+
+@pytest.mark.parametrize("name,value", [("timeOfDay", "1٠:00"), ("timeOfDay", "10:0٥"), ("semver", "1.٢.0"),
+                                        ("semver", "0.1.0-rc٣")])
+def test_ascii_digits_only(name, value):
+    v = Draft202012Validator({"$ref": f"#/$defs/{name}", "$defs": SCHEMA["$defs"]})
+    assert v.is_valid({"timeOfDay": "10:00", "semver": "1.2.0-rc3"}[name])
+    assert not v.is_valid(value), value
+
+
+def test_schema_has_no_duplicate_keys():
+    """Adding `$ref` beside `pattern` must not shadow an existing `$ref` (json.loads keeps the last duplicate)."""
+    def hook(pairs):
+        keys = [k for k, _ in pairs]
+        assert len(keys) == len(set(keys)), keys
+        return dict(pairs)
+    json.loads((C / "blueprint.schema.json").read_text(encoding="utf-8"), object_pairs_hook=hook)
+
+
+HEADER_PATHS = ("/modules/marketing/channels/email/sender/fromName/en",
+                "/modules/marketing/emailTemplates/0/variants/0/subject",
+                "/modules/marketing/emailTemplates/0/variants/0/preheader",
+                "/modules/marketing/abTests/0/variants/0/subject/en")
+
+
+@pytest.mark.parametrize("pointer", HEADER_PATHS)
+@pytest.mark.parametrize("cp", [0x202A, 0x202B, 0x202C, 0x202D, 0x202E, 0x2066, 0x2067, 0x2068, 0x2069])
+def test_header_text_refuses_direction_overrides(pointer, cp):
+    """#616 review Low 8 (BPL-066): embedding, override and isolate controls spoof a display name; refused in
+    header-bound text."""
+    doc = apply(load("blueprint-modules-minimal.json"), {"set": {pointer: "Offer" + chr(cp) + "x"}})
+    assert not V.is_valid(doc)
+
+
+@pytest.mark.parametrize("pointer", HEADER_PATHS)
+@pytest.mark.parametrize("cp", [0x200B, 0x2060, 0x2064, 0xFEFF, 0x00AD, 0x206A, 0x206F])
+def test_header_text_refuses_other_invisible_format_characters(pointer, cp):
+    """#643 line-by-line item 6: zero-width space, word joiner and invisible operators, BOM, soft hyphen and the
+    deprecated U+206A to U+206F are refused in header-bound text."""
+    doc = apply(load("blueprint-modules-minimal.json"), {"set": {pointer: "Offer" + chr(cp) + "x"}})
+    assert not V.is_valid(doc)
+
+
+@pytest.mark.parametrize("pointer", HEADER_PATHS)
+@pytest.mark.parametrize("text", [chr(0x200C), chr(0x200F) + chr(0x200E), " ", chr(0x200D) + " "])
+def test_header_text_needs_a_visible_character(pointer, text):
+    """#643 line-by-line item 6: a From name or subject made only of marks or spaces passes minLength but shows nothing."""
+    doc = apply(load("blueprint-modules-minimal.json"), {"set": {pointer: text}})
+    assert not V.is_valid(doc)
+
+
+@pytest.mark.parametrize("pointer", HEADER_PATHS)
+@pytest.mark.parametrize("cp", [0x200C, 0x200D, 0x200E, 0x200F, 0x061C])
+def test_header_text_keeps_arabic_marks(pointer, cp):
+    """ZWNJ, ZWJ, LRM, RLM and ALM are needed in Arabic text and stay allowed."""
+    doc = apply(load("blueprint-modules-minimal.json"), {"set": {pointer: "عرض" + chr(cp) + "خاص"}})
+    errors = [e.message for e in V.iter_errors(doc)]
+    assert not errors, errors
+
+
+def test_https_link_refuses_markup_characters():
+    """#616 review Medium 3 (BPL-066): an href never carries a quote, angle bracket or backslash."""
+    link = SCHEMA["$defs"]["httpsLink"]
+    v = Draft202012Validator({**link, "$defs": SCHEMA["$defs"]})
+    for ok in ("https://example.com/offer?utm_source=news", "https://shop.example:8443/a/b?q=1&r=%20#top",
+               "https://example.com", "https://xn--mgbh0fb.example/offer", "https://example.com/it's"):
+        assert v.is_valid(ok), ok
+    for bad in ('https://a.example/"x', "https://a.example/<x", "https://a.example/>x", "https://a.example\\@b",
+                "https://a.example/`x", "https://a.example/x\n"):
+        assert not v.is_valid(bad), bad
+
+
+@pytest.mark.parametrize("bad", ["https://user@evil.example/", "https://bank.example:pw@evil.example/",
+                                 "https:///path", "https://", "https://.example/", "https://-a.example/",
+                                 "https://a.example/x" + chr(0x200B), "https://a.example/" + chr(0x202E) + "fdp.exe",
+                                 "https://a" + chr(0x0430) + ".example/", "https://a.example/x y"])
+def test_https_link_needs_a_visible_ascii_host_and_no_user_info(bad):
+    """#643 line-by-line item 5: no user-info part, a host is required, and only visible ASCII URL characters."""
+    v = Draft202012Validator({**SCHEMA["$defs"]["httpsLink"], "$defs": SCHEMA["$defs"]})
+    assert not v.is_valid(bad), bad
+
+
+def test_render_escaping_rule_is_stated():
+    """#616 review Medium 3 (BPL-066): the contract states how tenant text is rendered and names its owning rows."""
+    line = next(l for l in DOC.splitlines() if l.startswith("- **Rendering tenant text"))
+    for phrase in ("HTML-escapes", "`text`", "`label`", "`alt`", "subject", "preheader", "product field values",
+                   "never evaluated as a template", "unknown placeholder", "refused", "BPL-059", "BPL-060",
+                   "DSC-026", "UNVERIFIED"):
+        assert phrase in line, phrase
+    assert "BPL-059 (the partner's)" in line and "BPL-060 (Eldon's)" in line and "DSC-026 (Eldon's)" in line
+    assert "partner's agreement" in line
+
+
+def test_bare_relation_filter_rule_holds():
+    """#616 review Low 4 (#643 line-by-line item 1): the validator row-checks a bare relation id against its target;
+    the contract states it as a rule, not a later duty."""
+    seg = next(l for l in DOC.splitlines() if l.startswith("- `segments[]`"))
+    assert "A filter on a bare relation id" in seg and "needs a permission row on the relation's target" in seg
+    assert "point at different entities, every role of the segment needs a permission row on both" in seg
+    rule = next(r for r in SCHEMA["x-validator-rules"] if r.startswith("Marketing ("))
+    assert "bare relation id" in rule

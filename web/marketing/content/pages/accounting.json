@@ -2,7 +2,7 @@
   "slug": "accounting",
   "en": {
     "metaTitle": "Accounting software for Saudi, UAE, Egypt, Qatar",
-    "metaDescription": "Cloud accounting with a locked ledger. Sesh drafts the entry, code posts the numbers, you approve. Arabic and English, built for the Gulf and Egypt.",
+    "metaDescription": "Cloud accounting with a locked ledger. {assistant} drafts the entry, code posts the numbers, you approve. Arabic and English, built for the Gulf and Egypt.",
     "eyebrow": "Accounting",
     "h1": "How do I keep the books without being an accountant?",
     "answer": "Seshna keeps your general ledger, receivables, payables and period close in one place, and every posting comes from code, never from the AI.",
@@ -30,7 +30,7 @@
       "approves": "You approve the entry. Code posts it and writes it to the audit trail."
     },
     "threeSteps": {
-      "aiDrafts": "Sesh reads your request or a supplier bill and proposes the journal entry with the right accounts.",
+      "aiDrafts": "{assistant} reads your request or a supplier bill and proposes the journal entry with the right accounts.",
       "codeComputes": "The ledger adds VAT, checks debits equal credits and posts. Posted entries are never edited, only reversed.",
       "personApproves": "You or your accountant approve the entry and close each period."
     },
@@ -85,7 +85,7 @@
       },
       {
         "q": "Can I use Seshna if I am not an accountant?",
-        "a": "Yes. You describe what happened in plain Arabic or English and Sesh drafts the entry. Your accountant or you approve it before it posts."
+        "a": "Yes. You describe what happened in plain Arabic or English and {assistant} drafts the entry. Your accountant or you approve it before it posts."
       },
       {
         "q": "Does the AI post entries by itself?",
@@ -169,7 +169,7 @@
   },
   "ar": {
     "metaTitle": "برنامج محاسبة للسعودية والإمارات ومصر وقطر",
-    "metaDescription": "محاسبة سحابية بدفتر أستاذ مقفل. يُعدّ Sesh مسودة القيد، ويحسب الكود الأرقام ويرحّلها، وتعتمد أنت. بالعربية والإنجليزية، ومصمم لدول الخليج ومصر.",
+    "metaDescription": "محاسبة سحابية بدفتر أستاذ مقفل. يُعدّ {assistant} مسودة القيد، ويحسب الكود الأرقام ويرحّلها، وتعتمد أنت. بالعربية والإنجليزية، ومصمم لدول الخليج ومصر.",
     "eyebrow": "المحاسبة",
     "h1": "امسك حساباتك دون أن تكون محاسبا",
     "answer": "يجمع <bdi>Seshna</bdi> دفتر الأستاذ والذمم المدينة والدائنة وإقفال الفترة في مكان واحد. الكود وحده يرحّل الأرقام، ولا يتدخل الذكاء الاصطناعي في أي مبلغ.",
@@ -197,7 +197,7 @@
       "approves": "تعتمد القيد، فيرحّله الكود ويسجّله في سجل التدقيق."
     },
     "threeSteps": {
-      "aiDrafts": "يقرأ <bdi>Sesh</bdi> طلبك أو فاتورة المورد، ثم يقترح القيد بالحسابات الصحيحة.",
+      "aiDrafts": "يقرأ <bdi>{assistant}</bdi> طلبك أو فاتورة المورد، ثم يقترح القيد بالحسابات الصحيحة.",
       "codeComputes": "يضيف دفتر الأستاذ الضريبة ويتأكد أن المدين يساوي الدائن، ثم يرحّل القيد. القيد المرحّل لا يُعدَّل، وإنما يُعكس بقيد جديد.",
       "personApproves": "أنت أو محاسبك تعتمدان القيد، وتقفلان كل فترة."
     },
@@ -252,7 +252,7 @@
       },
       {
         "q": "أنا لست محاسبا، فهل أستطيع استخدام <bdi>Seshna</bdi>؟",
-        "a": "نعم. صف ما حدث بالعربية أو الإنجليزية، فيُعدّ <bdi>Sesh</bdi> مسودة القيد. ثم تعتمدها أنت أو محاسبك قبل الترحيل."
+        "a": "نعم. صف ما حدث بالعربية أو الإنجليزية، فيُعدّ <bdi>{assistant}</bdi> مسودة القيد. ثم تعتمدها أنت أو محاسبك قبل الترحيل."
       },
       {
         "q": "هل يرحّل الذكاء الاصطناعي القيود من تلقاء نفسه؟",

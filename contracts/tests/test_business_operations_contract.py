@@ -50,10 +50,12 @@ REQUEST = Draft202012Validator({"$schema": SCHEMA["$schema"], "$defs": SCHEMA["$
 RESPONSE = Draft202012Validator({"$schema": SCHEMA["$schema"], "$defs": SCHEMA["$defs"], "$ref": "#/$defs/response"})
 
 WRITES = ("reserve_stock", "release_stock", "import_bank_statement", "submit_approved_invoice",
-          "post_payroll_journal", "record_payment")
+          "post_payroll_journal", "record_payment", "reverse_payroll_journal")
 LOOKUPS = ("get_outcome", "reconcile_unknown")
+READS = ("read_employee_records",)  # 0.4.0 (GOV-095, ADR-0108): read only, no idempotency key, no effect
 PAYMENT_DIGEST = ("providerRef", "providerPaymentId", "partyRef", "amount", "currency", "receivedAt", "invoiceRef")
-APPROVED = ("submit_approved_invoice", "post_payroll_journal", "record_payment")  # section 4.2 Approval column
+APPROVED = ("submit_approved_invoice", "post_payroll_journal", "record_payment",
+            "reverse_payroll_journal")  # section 4.2 Approval column
 RETRYABLE = {"engine_unavailable", "in_progress"}
 FAULTS = {"lose_response", "drop_request", "commit_unknown", "fail_unknown", "pending_unknown", "late_commit", "unavailable",
           "slow_commit", "grace_elapsed", "clock_advance", "approval_lapses"}
@@ -61,6 +63,7 @@ PARKED = {"pending_unknown", "slow_commit"}   # the reference parks only attempt
 MAX_HOLD = timedelta(hours=24)                # section 5: proposed maximum stock hold, UNVERIFIED
 ENGINE_NAMES = re.compile("|".join(VECTORS["forbiddenInResponses"]), re.I)
 DETAILS_KEYS = set(VECTORS["detailsKeys"])
+EMPLOYEE_FIELDS = tuple(VECTORS["employeeFields"])  # ADR-0108: the only fields the employee read returns (5.1)
 MINOR_UNITS = VECTORS["minorUnits"]          # section 5: ISO 4217 minor-unit digits per currency
 ENVELOPE = Draft202012Validator({
     "$schema": SCHEMA["$schema"], "$defs": SCHEMA["$defs"], "type": "object", "required": ["context", "operation", "input"],
@@ -105,7 +108,7 @@ def _doc_codes(heading):
 
 def test_operations_match_doc_and_no_generic_write():
     ops = set(SCHEMA["$defs"]["operation"]["enum"])
-    assert ops == set(WRITES) | set(LOOKUPS)
+    assert ops == set(WRITES) | set(LOOKUPS) | set(READS)
     assert ops == _doc_codes("## 5. Operations")
     banned = re.compile(r"batch|bulk|generic|write|execute|raw|doctype|sql|any", re.I)
     assert not [o for o in ops if banned.search(o)]
@@ -249,6 +252,10 @@ class TenantEngine:
         self.inputs = {}           # natural key -> the input of the effect (idempotencyKey left out)
         self.inflight = {}         # natural key -> idempotencyKey of an in_progress attempt
         self.now = _ts(state["now"])
+        self.employees = state.get("employees", [])  # the tenant's employee master, with fields the read never returns
+        self.employee_reads = state.get("employeeReadsServed") is True  # off unless set: ADR-0076 item 8's gate (5.1)
+        self.read_log = []         # this tenant's audit of every employee read, served or refused (section 5.1)
+        self.cursors = {}          # cursor -> (query it was issued for, last employeeRef returned)
         self.svc = None
         self.n = 0
 
@@ -269,9 +276,27 @@ class TenantEngine:
                 "import_bank_statement": lambda: ("statement", inp["idempotencyKey"]),  # per attempt; lines are the natural keys
                 "submit_approved_invoice": lambda: ("invoice", inp["invoiceRef"]),
                 "post_payroll_journal": lambda: ("payroll", inp["payrollRunRef"]),
-                "record_payment": lambda: ("payment", inp["providerRef"], inp["providerPaymentId"])}[op]()
+                "record_payment": lambda: ("payment", inp["providerRef"], inp["providerPaymentId"]),
+                "reverse_payroll_journal": lambda: ("reversal", inp["payrollRunRef"])}[op]()  # one reversal per journal
 
     def handle(self, req, inject=None):
+        resp = self._handle(req, inject)
+        if req["operation"] in READS and resp is not None:  # every read is audited in this tenant's store (5.1)
+            ok = resp["ok"]
+            self.read_log.append({
+                "auditId": resp["auditId"], "payrollRunRef": req["input"].get("payrollRunRef") if ok else None,
+                "periodStart": req["input"].get("periodStart") if ok else None,
+                "periodEnd": req["input"].get("periodEnd") if ok else None,
+                "service": req["context"]["caller"]["service"],
+                "principalKind": req["context"]["caller"]["onBehalfOf"]["kind"],
+                "principal": req["context"]["caller"]["onBehalfOf"]["id"],
+                "employeeRefs": [e["employeeRef"] for e in resp["result"]["employees"]] if ok else [],
+                "outcome": "served" if ok else "refused",
+                "errorCode": None if ok else resp["error"]["code"],  # a permitted caller's refusal shows its field too
+                "field": None if ok else resp["error"].get("params", {}).get("field")})
+        return resp
+
+    def _handle(self, req, inject=None):
         ctx, op, inp = req["context"], req["operation"], req["input"]
         self.svc = ctx["caller"]["service"]
         rule = self.perm[op]
@@ -286,8 +311,10 @@ class TenantEngine:
             grant = self.grants.get(who["supportGrantId"])
             if not grant or grant["status"] != "active" or op not in grant["covers"]:
                 return self._err("permission_denied")
+        if op in READS and not self.employee_reads:
+            return self._err("permission_denied")  # deny by default: no employee read until the tenant's switch is on (5.1)
         target_op = inp.get("operation")
-        if op in LOOKUPS and target_op in self.perm:  # a missing or unknown target fails the input schema just below
+        if op in LOOKUPS and target_op in WRITES:  # a missing, unknown or read target fails the input schema just below
             target = self.perm[target_op]["services"] + self.perm[op].get("alwaysServices", [])
             if ctx["caller"]["service"] not in target:
                 return self._err("permission_denied")
@@ -310,12 +337,41 @@ class TenantEngine:
             return self._reconcile(inp)
         if inject == "unavailable":
             return self._err("engine_unavailable", retryable=True)
+        if op in READS:
+            return self._read(inp, ctx)
         if inject == "drop_request":
             return None
         try:
             return self._write(op, inp, inject)
         except ValueError:  # a timestamp that cannot be read is invalid input, never a crash (section 5)
             return self._err("invalid_request")
+
+    def _read(self, inp, ctx):
+        """Section 5.1: the tenant's employees employed at any time in the period, ordered by employeeRef (code points),
+        one page at a time, projected to the named fields only. The cursor is bound to this tenant (its own store),
+        the calling service, the principal and the query; anything else is invalid_request on /cursor."""
+        start, end = inp["periodStart"], inp["periodEnd"]
+        if end < start:
+            return self._err("invalid_request", params={"field": "/periodEnd"})
+        who = ctx["caller"]["onBehalfOf"]  # the principal's kind and id: ids are not unique across kinds (5.1 item 6)
+        query = (self.svc, who["kind"], who["id"], inp["payrollRunRef"], start, end, inp["pageSize"])
+        last = None
+        if "cursor" in inp:
+            issued = self.cursors.get(inp["cursor"])
+            if issued is None or issued[0] != query:
+                return self._err("invalid_request", params={"field": "/cursor"})
+            last = issued[1]
+        rows = sorted((r for r in self.employees
+                       if r["joiningDate"] <= end and ("leavingDate" not in r or r["leavingDate"] >= start)
+                       and (last is None or r["employeeRef"] > last)), key=lambda r: r["employeeRef"])
+        page = rows[:inp["pageSize"]]
+        result = {"operation": "read_employee_records",
+                  "employees": [{k: r[k] for k in EMPLOYEE_FIELDS if k in r} for r in page]}
+        if len(rows) > len(page):
+            cursor = self._id("cur")
+            self.cursors[cursor] = (query, page[-1]["employeeRef"])
+            result["nextCursor"] = cursor
+        return self._ok(result)
 
     def _roles_allow(self, who, target):
         """Section 4.2: every claimed role must be assigned to this user in this tenant (identity), and one of them
@@ -477,6 +533,20 @@ class TenantEngine:
             return self._err("reconcile_required")
         if nat in self.inflight or line_keys & set(self.inflight):
             return self._err("in_progress", retryable=True)
+        if op == "reverse_payroll_journal":  # the journal to reverse must be settled first (section 5.2)
+            target = ("payroll", inp["payrollRunRef"])
+            if target in self.locked:
+                return self._err("reconcile_required")
+            if target in self.inflight:
+                return self._err("in_progress", retryable=True)
+            # R4 (action-policy table section 4; AP-FIN-02 is the model row): the approval for this run, this date, this
+            # reason and the mirror lines the engine side builds from the journal it holds; no journal held, no digest
+            a = self.approvals.get(inp["approvalId"])
+            if self._held_journal(inp["payrollRunRef"]) is None \
+                    or not self._approval_passes(a, rerun, expiry_required=True) \
+                    or a["subjectRef"] != inp["payrollRunRef"] or a["digest"] != inp["expectedDigest"] \
+                    or a["digest"] != self._digest(op, inp) or not self._reversal_approver_eligible(a):
+                return self._err("approval_required")
         if op in ("submit_approved_invoice", "post_payroll_journal"):
             subject = inp.get("invoiceRef") or inp.get("payrollRunRef")
             digest = inp.get("expectedDigest") or inp.get("sourceDigest")
@@ -616,6 +686,41 @@ class TenantEngine:
         need = self._payment_approvals_required(inp)
         return need is not None and len(approvers) >= need
 
+    def _held_journal(self, run):
+        """Section 5.2: the payroll journal this tenant holds for the run, posted through this contract and settled;
+        its input (lines, currency, posting date) is what the engine side mirrors. None when there is none."""
+        nat = ("payroll", run)
+        if nat in self.effects and self.effects[nat]["operation"] == "post_payroll_journal":
+            return self.inputs[nat]
+        return None
+
+    @staticmethod
+    def _mirror(lines):
+        """The reversing lines: each posted line with its debit and credit swapped, every other field kept, same order."""
+        return [{**ln, "debit": ln["credit"], "credit": ln["debit"]} for ln in lines]
+
+    @staticmethod
+    def _reversal_approver_eligible(a):
+        """Section 5.2, R4 (action-policy table sections 4 and 6; AP-FIN-02 is the model row), judged by the approval store
+        at the read from its own record: a human initiator; an approver who is a human holding `owner` and is not the
+        initiator; any further approver the same and a different person; no self-approval and no break-glass."""
+        def text(v):
+            return isinstance(v, str) and bool(v.strip())
+
+        ini = a.get("initiator")
+        if "breakGlass" in a or not isinstance(ini, dict) or ini.get("kind") != "user" or not text(ini.get("id")):
+            return False  # a reversal is a person's decision: never the platform, a service or an agent; never break-glass
+        approvers = [a.get("approver")] + ([a["secondApprover"]] if "secondApprover" in a else [])
+        for apr in approvers:
+            if not isinstance(apr, dict) or apr.get("kind") != "user" or not text(apr.get("id")):
+                return False
+            roles = apr.get("roleIds")
+            if not isinstance(roles, list) or not all(isinstance(r, str) for r in roles) or "owner" not in roles:
+                return False
+            if apr["id"] == ini["id"]:
+                return False  # R4: never self-approved, not even by the owner (Q-41)
+        return len({apr["id"] for apr in approvers}) == len(approvers)
+
     @staticmethod
     def _exact_numbers(node):
         """Section 4.2: a JSON number in the digested projection must be an integer of magnitude at most 2^53 - 1
@@ -643,6 +748,12 @@ class TenantEngine:
         elif op == "record_payment":
             # the operation is in the digest so an approval for another operation on the same payment never matches
             body = {"operation": op, **{k: inp[k] for k in PAYMENT_DIGEST if k in inp}}
+        elif op == "reverse_payroll_journal":
+            # built from the journal the engine side holds, never from the caller; the operation keeps the posting's own
+            # approval (same run, same subject) from ever matching a reversal (section 5.2)
+            held = self._held_journal(inp["payrollRunRef"])
+            body = {"operation": op, "payrollRunRef": inp["payrollRunRef"], "postingDate": inp["postingDate"],
+                    "reason": inp["reason"], "currency": held["currency"], "lines": self._mirror(held["lines"])}
         else:
             body = {"invoiceRef": inp["invoiceRef"], "draft": self.drafts.get(inp["invoiceRef"])}
         return "sha256:" + hashlib.sha256(canonical(body)).hexdigest()
@@ -674,6 +785,8 @@ class TenantEngine:
             one_sided = all((Decimal(ln["debit"]) > 0) != (Decimal(ln["credit"]) > 0) for ln in inp["lines"])
             if dr != cr or not one_sided:
                 return self._err("unbalanced_journal")
+        if op == "reverse_payroll_journal" and inp["postingDate"] < self._held_journal(inp["payrollRunRef"])["postingDate"]:
+            return self._err("invalid_request", params={"field": "/postingDate"})  # never dated before the journal it reverses
         return None
 
     def _apply(self, op, inp, op_id):
@@ -709,7 +822,8 @@ class TenantEngine:
             return {**base, "effectRefs": refs or [self._id("bst")], "items": items}
         if op == "record_payment":
             self.payloads[self.natural(op, inp)] = {f: inp.get(f) for f in ("amount", "currency", "partyRef", "invoiceRef")}
-        prefix = {"submit_approved_invoice": "inv", "post_payroll_journal": "jnl", "record_payment": "pay"}[op]
+        prefix = {"submit_approved_invoice": "inv", "post_payroll_journal": "jnl", "record_payment": "pay",
+                  "reverse_payroll_journal": "rev"}[op]
         return {**base, "effectRefs": [self._id(prefix)]}
 
 
@@ -763,7 +877,7 @@ def test_vectors_have_unique_ids_and_cover_the_rules():
             if s.get("inject") in PARKED:
                 assert s["op"] not in ("reserve_stock", "release_stock"), "the reference parks only attempts that touch no stock"
     ops = {s["op"] for v in VECTORS["vectors"] for s in v["steps"]}
-    assert set(WRITES) | set(LOOKUPS) <= ops
+    assert set(WRITES) | set(LOOKUPS) | set(READS) <= ops
     for vid in ids:
         assert vid in DOC, f"{vid} not listed in business-operations.md section 10"
 
@@ -804,6 +918,9 @@ def test_vector(vec):
                 cur = step["input"]
                 for part in err["params"]["field"].strip("/").split("/"):  # params.field is a JSON Pointer into the input
                     cur = cur[int(part)] if isinstance(cur, list) else cur[part]
+        if step["op"] in READS and resp["ok"]:  # 5.1 item 6: nextCursor only while more remain, so a last page has none
+            pages_on = "/result/nextCursor" in step.get("save", {}).values()
+            assert ("nextCursor" in resp["result"]) == pages_on, f"{vec['id']} step {i}: nextCursor present iff saved"
         if "auditIn" in step:  # tenant audit ids are aud_<n>ref, the security log's are aud_sec<n> (section 4.3)
             assert resp["auditId"].startswith("aud_sec") == (step["auditIn"] == "security"), f"{vec['id']} step {i}: wrong audit store"
         for name, ptr in step.get("save", {}).items():
@@ -828,12 +945,12 @@ def _doc_permissions():
 
 def test_permission_table_in_doc_matches_the_vector_file():
     doc, perm = _doc_permissions(), VECTORS["permissions"]
-    assert set(doc) == set(perm) == set(WRITES) | set(LOOKUPS), "the doc and the vectors list different operations"
+    assert set(doc) == set(perm) == set(WRITES) | set(LOOKUPS) | set(READS), "the doc and the vectors list different operations"
     writes = {op: set(perm[op]["services"]) for op in WRITES}
     for op, (services, kinds, approval) in doc.items():
         assert kinds == set(perm[op]["onBehalfOf"]), f"{op}: onBehalfOf differs between doc and vectors"
-        if op in WRITES:
-            assert {x.strip() for x in services.split(",")} == writes[op], f"{op}: services differ between doc and vectors"
+        if op in WRITES or op in READS:
+            assert {x.strip() for x in services.split(",")} == set(perm[op]["services"]), f"{op}: services differ between doc and vectors"
         else:
             named = {x.strip() for x in services.replace("a service allowed the target write, or", "").split(",")}
             always = set(perm[op].get("alwaysServices", []))
@@ -897,7 +1014,8 @@ def test_calendar_check_finds_nonexistent_dates():
     assert TenantEngine._bad_calendar({"lines": [{"bookingDate": "2026-13-45"}]}) == "/lines/0/bookingDate"
     assert TenantEngine._bad_calendar({"expiresAt": "2026-12-04T25:00:00Z"}) == "/expiresAt"
     assert TenantEngine._bad_calendar({"postingDate": "2024-02-29", "expiresAt": "2026-12-04T10:15:00Z"}) is None
-    assert DATE_FIELDS == {"expiresAt", "postingDate", "receivedAt", "bookingDate", "valueDate"}
+    assert DATE_FIELDS == {"expiresAt", "postingDate", "receivedAt", "bookingDate", "valueDate", "periodStart", "periodEnd",
+                           "joiningDate", "leavingDate"}
 
 
 def test_error_has_no_free_text_and_binds_the_message_key():
@@ -913,7 +1031,7 @@ def test_error_has_no_free_text_and_binds_the_message_key():
 def test_mismatch_names_only_input_fields():
     enum = set(SCHEMA["$defs"]["error"]["properties"]["details"]["properties"]["mismatch"]["items"]["enum"])
     natural = {"reserve_stock": {"holdRef"}, "release_stock": {"reservationId"}, "submit_approved_invoice": {"invoiceRef"},
-               "post_payroll_journal": {"payrollRunRef"}}
+               "post_payroll_journal": {"payrollRunRef"}, "reverse_payroll_journal": {"payrollRunRef"}}
     for op, nat in natural.items():
         assert set(SCHEMA["$defs"][f"input_{op}"]["properties"]) - {"idempotencyKey"} - nat <= enum, op
     assert {"amount", "currency", "partyRef"} <= enum
@@ -1038,3 +1156,228 @@ def test_vectors_pin_engine_side_format_characters_in_both_fields():
         assert any(chr(cp) in d for d in descs), hex(cp)
     notes = [st for st in vec["steps"] if st["op"] == "reconcile_unknown" and "note" in st["input"]]
     assert {st["expect"]["error"].get("params", {}).get("field") for st in notes} == {None, "/note"}
+
+
+# ---------------------------------------------------------------- 5. the employee read (0.4.0, GOV-095, ADR-0108)
+
+SALARY_LIKE = re.compile(r"salary|slip|structure|pay|wage|allowance|deduction|bank|iban|account|national|passport|"
+                         r"birth|gender|phone|email|address|document|tax|grade|bonus|loan", re.I)
+
+
+def test_employee_read_returns_only_the_named_fields():
+    """ADR-0076 item 8: the read returns only fields named in ADR-0108 and never a salary structure or salary slip field.
+    The allow-list is closed at every level; the name scan is a second guard."""
+    d = SCHEMA["$defs"]
+    rec = d["employeeRecord"]
+    assert rec["additionalProperties"] is False and set(rec["properties"]) == set(EMPLOYEE_FIELDS)
+    assert not [f for f in rec["properties"] if SALARY_LIKE.search(f)]
+    res = d["readResult"]
+    assert res["additionalProperties"] is False and set(res["properties"]) == {"operation", "employees", "nextCursor"}
+    assert res["properties"]["employees"]["items"] == {"$ref": "#/$defs/employeeRecord"}
+    adr = (C.parent / "docs/decisions/ADR-0108-business-operations-0-4-0-employee-read.md").read_text(encoding="utf-8")
+    named = set(re.findall(r"^\| `([A-Za-z]+)` \|", adr, re.M))
+    assert named == set(EMPLOYEE_FIELDS), "the ADR's field table and the schema differ"
+    assert named == _doc_codes_any("### 5.1 Employee read", r"^\| `([A-Za-z]+)` \|"), "the contract's field table differs"
+
+
+def _doc_codes_any(heading, pattern):
+    part = DOC.split(heading, 1)[1].split("\n## ", 1)[0].split("\n### ", 1)[0]
+    return set(re.findall(pattern, part, re.M))
+
+
+def test_employee_read_is_no_write_and_cannot_be_looked_up():
+    d = SCHEMA["$defs"]
+    inp = d["input_read_employee_records"]
+    assert "idempotencyKey" not in inp["properties"] and inp["additionalProperties"] is False
+    assert "read_employee_records" not in d["writeOperation"]["enum"], "get_outcome and reconcile_unknown never target a read"
+    assert set(inp["properties"]) == {"payrollRunRef", "periodStart", "periodEnd", "pageSize", "cursor"}, \
+        "no filter or sort on a field the read does not return"
+    ok = {"ok": True, "auditId": "aud_fixture0001", "replayed": False,
+          "result": {"operation": "read_employee_records", "employees": [
+              {"employeeRef": "EMP-1", "joiningDate": "2024-01-01"}]}}
+    assert RESPONSE.is_valid(ok)
+    assert not RESPONSE.is_valid({**ok, "replayed": True}), "a read never replays"
+    leak = copy.deepcopy(ok)
+    leak["result"]["employees"][0]["baseSalary"] = "12000.00"
+    assert not RESPONSE.is_valid(leak), "an unnamed field fails the schema"
+    leak = copy.deepcopy(ok)
+    leak["result"]["salaryStructureRef"] = "SS-1"
+    assert not RESPONSE.is_valid(leak)
+
+
+def test_employee_read_vectors_never_return_an_unnamed_field_or_value():
+    """Every read response in the vectors carries only the named fields, and no value of a fixture field that is not
+    named (salary structure, salary slips, bank account, identity numbers, birth date) reaches any response string."""
+    reads = [s for v in VECTORS["vectors"] for s in v["steps"] if s["op"] in READS]
+    assert len(reads) >= 10
+    hidden = set()
+    for state in [VECTORS["state"], *VECTORS["otherTenants"].values()]:
+        for raw in state.get("employees", []):
+            assert set(raw) - set(EMPLOYEE_FIELDS), "the fixture must hold fields the read may not return"
+            for k, v in raw.items():
+                if k not in EMPLOYEE_FIELDS:
+                    hidden |= set(_strings(v))
+    assert any(SALARY_LIKE.search(k) for st in [VECTORS["state"]] for r in st["employees"] for k in r)
+    eng_states = {VECTORS["context"]["tenantId"]: copy.deepcopy(VECTORS["state"])}
+    for tid, other in VECTORS["otherTenants"].items():
+        eng_states[tid] = {"now": VECTORS["state"]["now"], **copy.deepcopy(other)}
+    for vec in VECTORS["vectors"]:
+        if not any(s["op"] in READS for s in vec["steps"]):
+            continue
+        state = copy.deepcopy(VECTORS["state"])
+        state.update(copy.deepcopy(vec.get("state", {})))
+        tenants = {**eng_states, VECTORS["context"]["tenantId"]: state}
+        eng = ReferenceEngine(tenants, VECTORS["permissions"])
+        saved = {}
+        for i, step in enumerate(vec["steps"]):
+            step = json.loads(re.sub(r'"\$([a-zA-Z]+)"', lambda m: json.dumps(saved[m.group(1)]), json.dumps(step)))
+            resp = eng.handle(_build(step, VECTORS, i), step.get("inject"))
+            if resp is None:
+                continue
+            assert not set(_strings(resp)) & hidden, f"{vec['id']} step {i}: a value of an unnamed field was returned"
+            for emp in (resp.get("result") or {}).get("employees", []):
+                assert set(emp) <= set(EMPLOYEE_FIELDS), f"{vec['id']} step {i}"
+            for name, ptr in step.get("save", {}).items():
+                cur = resp
+                for part in ptr.strip("/").split("/"):
+                    cur = cur[int(part)] if isinstance(cur, list) else cur[part]
+                saved[name] = cur
+
+
+def test_employee_reads_are_audited_in_the_tenant_store():
+    """Section 5.1: every employee read, served or refused after the tenant is known, is written to that tenant's audit
+    store with the run, the period, the principal and the employee refs returned, never the field values; a refusal
+    records the calling service, the principal (kind and id) and the error code, and a permitted caller's refusal also
+    its params.field, so cursor probing shows in the tenant's audit."""
+    state = copy.deepcopy(VECTORS["state"])
+    eng = ReferenceEngine({VECTORS["context"]["tenantId"]: state}, VECTORS["permissions"])
+    step = next(s for v in VECTORS["vectors"] if v["id"] == "BO-C-072" for s in v["steps"] if s["op"] in READS)
+    resp = eng.handle(_build(step, VECTORS, 1))
+    assert resp["ok"] and not resp["auditId"].startswith("aud_sec")
+    log = eng.tenants[VECTORS["context"]["tenantId"]].read_log
+    keys = {"auditId", "payrollRunRef", "periodStart", "periodEnd", "service", "principalKind", "principal",
+            "employeeRefs", "outcome", "errorCode", "field"}
+    assert log[-1]["errorCode"] is None and log[-1]["field"] is None
+    assert log and log[-1]["auditId"] == resp["auditId"] and log[-1]["outcome"] == "served"
+    assert log[-1]["employeeRefs"] == [e["employeeRef"] for e in resp["result"]["employees"]]
+    assert (log[-1]["payrollRunRef"], log[-1]["periodStart"], log[-1]["periodEnd"]) == (
+        step["input"]["payrollRunRef"], step["input"]["periodStart"], step["input"]["periodEnd"])
+    assert set(log[-1]) == keys
+    refused = next(s for v in VECTORS["vectors"] if v["id"] == "BO-C-073" for s in v["steps"] if s["as"] == "storefront")
+    resp = eng.handle(_build(refused, VECTORS, 2))
+    assert not resp["ok"] and not resp["auditId"].startswith("aud_sec")
+    assert len(log) == 2 and log[-1]["auditId"] == resp["auditId"] and log[-1]["outcome"] == "refused"
+    assert set(log[-1]) == keys and log[-1]["service"] == "storefront"
+    assert log[-1]["principal"] == VECTORS["callers"]["storefront"]["onBehalfOf"]["id"]
+    assert log[-1]["payrollRunRef"] is None and log[-1]["periodStart"] is None and log[-1]["periodEnd"] is None
+    assert log[-1]["employeeRefs"] == [], "a refusal records no run, period or employee ref: its input is never parsed"
+    assert log[-1]["errorCode"] == "permission_denied" and log[-1]["field"] is None
+    probe = {**step, "input": {**step["input"], "cursor": "cur_99999999ref"}}  # a permitted caller probing cursors
+    resp = eng.handle(_build(probe, VECTORS, 3))
+    assert not resp["ok"] and resp["error"]["code"] == "invalid_request"
+    assert len(log) == 3 and log[-1]["outcome"] == "refused" and log[-1]["auditId"] == resp["auditId"]
+    assert (log[-1]["errorCode"], log[-1]["field"]) == ("invalid_request", "/cursor")
+    assert log[-1]["payrollRunRef"] is None and log[-1]["employeeRefs"] == [], "a refusal records no other input"
+
+
+def test_a_lookup_on_the_read_is_invalid_input_for_every_caller():
+    """4.3 item 2: the permission step compares a lookup's target with the closed write list, so a lookup naming the
+    read fails the input schema (invalid_request) for every caller alike, never permission_denied for some."""
+    for who in ("payroll", "storefront", "bank"):
+        eng = ReferenceEngine({VECTORS["context"]["tenantId"]: copy.deepcopy(VECTORS["state"])}, VECTORS["permissions"])
+        step = {"op": "get_outcome", "as": who,
+                "input": {"idempotencyKey": "01JQK000770000000000000000", "operation": "read_employee_records"}}
+        resp = eng.handle(_build(step, VECTORS, 1))
+        assert not resp["ok"] and resp["error"]["code"] == "invalid_request", who
+
+
+def test_a_read_cursor_is_bound_to_the_principal_kind_and_id():
+    """5.1 item 6: a cursor is bound to the principal's kind and id, so a user whose id equals a system principal's id
+    cannot continue that principal's read."""
+    state = copy.deepcopy(VECTORS["state"])
+    sys_id = VECTORS["callers"]["payroll"]["onBehalfOf"]["id"]
+    state["roleAssignments"][sys_id] = ["payroll_reader"]
+    eng = ReferenceEngine({VECTORS["context"]["tenantId"]: state}, VECTORS["permissions"])
+    vf = copy.deepcopy(VECTORS)
+    vf["callers"]["same_id_user"] = {"service": "payroll_service",
+                                     "onBehalfOf": {"kind": "user", "id": sys_id, "roleIds": ["payroll_reader"]}}
+    inp = {"payrollRunRef": "PAYRUN-2026-11", "periodStart": "2026-11-01", "periodEnd": "2026-11-30", "pageSize": 2}
+    first = eng.handle(_build({"op": "read_employee_records", "as": "payroll", "input": inp}, vf, 1))
+    assert first["ok"] and "nextCursor" in first["result"]
+    nxt = {**inp, "cursor": first["result"]["nextCursor"]}
+    assert eng.handle(_build({"op": "read_employee_records", "as": "same_id_user", "input": inp}, vf, 2))["ok"]
+    resp = eng.handle(_build({"op": "read_employee_records", "as": "same_id_user", "input": nxt}, vf, 3))
+    assert not resp["ok"] and resp["error"].get("params") == {"field": "/cursor"}
+    assert eng.handle(_build({"op": "read_employee_records", "as": "payroll", "input": nxt}, vf, 4))["ok"]
+
+
+# ---------------------------------------------------------------- 6. the payroll journal reversal (0.5.0, GOV-096, ADR-0114)
+
+def test_reversal_input_carries_no_figures_and_no_free_text():
+    """Section 5.2: the caller names the run, the date and a closed reason; the engine side builds the lines itself, so no
+    amount, line or account can be sent, and no untrusted free text reaches the reversal."""
+    inp = SCHEMA["$defs"]["input_reverse_payroll_journal"]
+    assert set(inp["properties"]) == {"idempotencyKey", "payrollRunRef", "approvalId", "expectedDigest", "postingDate", "reason"}
+    assert inp["additionalProperties"] is False and set(inp["required"]) == set(inp["properties"])
+    assert set(inp["properties"]["reason"]["enum"]) == {"wrong_figures", "wrong_accounts", "wrong_cost_centres",
+                                                        "wrong_employees", "wrong_posting_date"}
+    assert "reverse_payroll_journal" in SCHEMA["$defs"]["writeOperation"]["enum"]
+
+
+def test_reversal_digest_is_the_mirror_of_the_held_journal():
+    """Section 5.2: the approval's digest is over the mirror entry of the posted journal (debit and credit swapped), with
+    the operation, run, date and reason; the posting's own approval and a digest over the unmirrored lines never match."""
+    post = next(s["input"] for v in VECTORS["vectors"] if v["id"] == "BO-C-078" for s in v["steps"]
+                if s["op"] == "post_payroll_journal")
+    approvals = {a["approvalId"]: a for a in VECTORS["state"]["approvals"]}
+
+    def body(lines, reason="wrong_figures"):
+        return {"operation": "reverse_payroll_journal", "payrollRunRef": post["payrollRunRef"], "postingDate": "2026-12-04",
+                "reason": reason, "currency": post["currency"], "lines": lines}
+    mirror = TenantEngine._mirror(post["lines"])
+    assert [(m["debit"], m["credit"]) for m in mirror] == [(p["credit"], p["debit"]) for p in post["lines"]]
+    assert approvals["APR-REV-1"]["digest"] == "sha256:" + hashlib.sha256(canonical(body(mirror))).hexdigest()
+    assert approvals["APR-REV-UNMIRRORED"]["digest"] == "sha256:" + hashlib.sha256(canonical(body(post["lines"]))).hexdigest()
+    assert approvals["APR-PAY-1"]["subjectRef"] == approvals["APR-REV-1"]["subjectRef"], "same subject: only the digest tells them apart"
+    assert len({approvals[k]["digest"] for k in ("APR-PAY-1", "APR-REV-1", "APR-REV-UNMIRRORED", "APR-REV-2")}) == 4
+
+
+def test_reversal_approval_is_r4():
+    """Section 5.2: one owner approver who is not the initiator, a human initiator, no break-glass, no self-approval."""
+    ok = {"initiator": {"kind": "user", "id": "u1"}, "approver": {"kind": "user", "id": "u2", "roleIds": ["owner"]}}
+    assert TenantEngine._reversal_approver_eligible(ok)
+    bad = [
+        {**ok, "initiator": {"kind": "system", "id": "payroll_service-fixture"}},
+        {**ok, "initiator": {"kind": "agent", "id": "agt_1"}},
+        {**ok, "approver": {"kind": "user", "id": "u1", "roleIds": ["owner"]}},
+        {**ok, "approver": {"kind": "agent", "id": "u2", "roleIds": ["owner"]}},
+        {**ok, "approver": {"kind": "user", "id": "u2", "roleIds": ["finance_approver"]}},
+        {**ok, "approver": {"kind": "user", "id": "u2", "roleIds": "owner"}},
+        {**ok, "breakGlass": {"reason": "month end"}},
+        {**ok, "breakGlass": None},
+        {**ok, "secondApprover": {"kind": "user", "id": "u2", "roleIds": ["owner"]}},
+        {**ok, "secondApprover": {"kind": "user", "id": "u1", "roleIds": ["owner"]}},
+        {"approver": ok["approver"]},
+        {"initiator": ok["initiator"]},
+    ]
+    assert not [b for b in bad if TenantEngine._reversal_approver_eligible(b)]
+
+
+def test_a_reversal_vector_pins_every_line_field_and_the_order():
+    """Section 5.2 item 1: an engine side that drops `costCentreRef` or `employeeRef` from the mirror, or reorders or
+    truncates the lines, must fail a vector: BO-C-084 reverses an uneven journal of three or more lines carrying both."""
+    vec = next(v for v in VECTORS["vectors"] if v["id"] == "BO-C-084")
+    lines = next(s["input"]["lines"] for s in vec["steps"] if s["op"] == "post_payroll_journal")
+    assert len(lines) >= 3 and len({ln["debit"] for ln in lines}) >= 3
+    assert any("costCentreRef" in ln for ln in lines) and any("employeeRef" in ln for ln in lines)
+    ok = next(s for s in vec["steps"] if s["op"] == "reverse_payroll_journal" and s["expect"]["ok"])
+    approved = {a["approvalId"]: a for a in VECTORS["state"]["approvals"]}[ok["input"]["approvalId"]]["digest"]
+    body = {"operation": "reverse_payroll_journal", "payrollRunRef": ok["input"]["payrollRunRef"],
+            "postingDate": ok["input"]["postingDate"], "reason": ok["input"]["reason"], "currency": "SAR"}
+
+    def digest(lines_):
+        return "sha256:" + hashlib.sha256(canonical({**body, "lines": lines_})).hexdigest()
+    mirror = TenantEngine._mirror(lines)
+    assert digest(mirror) == approved
+    dropped = [{k: v for k, v in ln.items() if k not in ("costCentreRef", "employeeRef")} for ln in mirror]
+    assert approved not in {digest(dropped), digest(mirror[::-1]), digest(mirror[:-1])}

@@ -8,7 +8,8 @@ describe('faviconPlan (BRD-008)', () => {
   it('keeps the monogram while the logo is not yet scanned clean (SEC-006)', () => {
     const p = faviconPlan({ displayName: 'Nile', logo: { assetId: 'a', fileName: 'l.png', status: 'pending_scan' } });
     expect(p.source).toBe('monogram');
-    expect(p.warnings).toEqual(['monogram_fallback', 'logo_pending_scan']);
+    // A logo was received, so never say "no logo is set" (PR 671 review M1).
+    expect(p.warnings).toEqual(['logo_pending_scan']);
   });
   it('does not promise the logo for a clean PNG or JPEG: the builder reads only an SVG mark', () => {
     expect(faviconPlan({ displayName: 'Nile', logo: { assetId: 'a', fileName: 'l.png', status: 'clean' } })).toEqual({ source: 'monogram', letter: 'N', warnings: ['mark_unreadable'] });
@@ -22,6 +23,14 @@ describe('faviconPlan (BRD-008)', () => {
     expect(monogramLetter('  nile')).toBe('N');
     expect(monogramLetter('مطعم النيل')).toBe('م');
     expect(monogramLetter('')).toBe('?');
+  });
+  it('takes the first letter or digit: skips bidi and zero-width controls, quotes and emoji; NFC first (PR 671 review M4)', () => {
+    // Same cases as docs/brand/tools/test_tenant_icons.py item 18, so the preview matches the builder.
+    const cases: Array<[string, string]> = [
+      ['\u200fNile', 'N'], ['\u200b\u202eNile', 'N'], ['"Nile"', 'N'], ['\u{1F1EA}\u{1F1EC}Nile', 'N'],
+      ['\u{1F600}', '?'], ['\u0627\u0654bc', '\u0623'], ['7 Seas', '7'], ['!!!', '?'],
+    ];
+    for (const [name, letter] of cases) expect(monogramLetter(name), JSON.stringify(name)).toBe(letter);
   });
   it('keeps one character when upper-casing expands it (sharp s)', () => {
     expect(monogramLetter('\u00dfeta')).toBe('S');

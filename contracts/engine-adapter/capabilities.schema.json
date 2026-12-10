@@ -18,6 +18,8 @@
     },
     "capabilities": {
       "type": "object",
+      "if": { "properties": { "artifactSchemaVersions": { "contains": { "const": "0.4.0" } } }, "required": ["artifactSchemaVersions"] },
+      "then": { "properties": { "features": { "required": ["splitLinkCycles"], "properties": { "splitLinkCycles": { "const": true } } } } },
       "required": ["adapterId", "adapterVersion", "contractVersions", "artifactSchemaVersions", "versionSets", "stepKinds", "limits", "exportedProperties", "idempotencyRetentionSeconds", "features"],
       "additionalProperties": false,
       "properties": {
@@ -55,7 +57,7 @@
         "idempotencyRetentionSeconds": { "type": "integer", "minimum": 2592000, "description": "At least 30 days." },
         "features": {
           "type": "object", "required": ["signatureVerification", "previewPredictsExport"], "additionalProperties": false,
-          "properties": { "signatureVerification": { "type": "boolean" }, "previewPredictsExport": { "type": "boolean" } }
+          "properties": { "signatureVerification": { "type": "boolean" }, "previewPredictsExport": { "type": "boolean" }, "splitLinkCycles": { "type": "boolean", "description": "Optional, absent means false (engine-adapter.md 5.1, since 0.2.1, ADR-0075). Required and true when artifactSchemaVersions lists 0.4.0 (4.3, ADR-0115)." } }
         }
       }
     }

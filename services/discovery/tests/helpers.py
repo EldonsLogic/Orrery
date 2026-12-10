@@ -10,6 +10,7 @@ QUESTIONS = TEMPLATE_DIR / "questions.json"
 QUESTIONS_SCHEMA = TEMPLATE_DIR / "questions.schema.json"
 BLUEPRINT_SCHEMA = REPO / "contracts" / "blueprint.schema.json"
 REGISTRY_DIR = REPO / "services" / "blueprint" / "fixtures" / "registry"
+REPORT_LIBRARY_DIR = REPO / "services" / "blueprint" / "library" / "reports"   # the template's report components (BPL-073)
 
 ANSWERS = {
     "sa": {"country": "sa", "name_ar": "شركة اختبار للتجارة", "name_en": "Sample Trading Co.",
@@ -25,7 +26,7 @@ ANSWERS = {
 
 def registry():
     reg = {}
-    for f in sorted(REGISTRY_DIR.glob("*.json")):
+    for f in sorted(REGISTRY_DIR.glob("*.json")) + sorted(REPORT_LIBRARY_DIR.glob("*.json")):
         m = json.loads(f.read_text(encoding="utf-8"))
         reg.setdefault(m["id"], []).append(m)
     return reg

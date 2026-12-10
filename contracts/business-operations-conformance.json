@@ -1,11 +1,12 @@
 {
-  "version": "0.3.0",
-  "contractVersion": "0.3.0",
-  "description": "Conformance vectors for contracts/business-operations.md (DSC-027, ADR-0089; DSC-031, ADR-0100; DSC-033, ADR-0105). Fictional data. Each step builds a request from `context`, the `as` caller and `input`; `inject` simulates a fault (section 9); `permissions` is section 4.2, and a lookup also needs the caller to be allowed the target write or listed in `alwaysServices`; `expect` is matched as a subset of the response, or is \"transport_lost\" when the caller gets no response; `save` keeps a value by JSON pointer for later \"$name\" strings. `state.now` is the engine side's clock; `otherTenants` are further tenants the same engine site serves, each with its own store; a step's `tenant` sets `context.tenantId`; a step's `inputInvalid` says its input is deliberately invalid, so the request is not pre-checked against the schema; a step's `auditIn` (`tenant` or `security`) says which audit store the refusal is written to; an approval's `expiresAt`, when present, is judged against `state.now` at the read (4.2); after `reconcile_unknown` answers `not_applied`, the fixture approval store moves that key's `approved` or `executing` approval to `failed` (4.2; action-policy table section 7); `state.supportGrants` are the tenant's support grants (4.2); `state.paymentApprovalThreshold` is the tenant's AP-PAY-07 setting, an integer amount in the currency's minor units: a `record_payment` approval at or below it needs one approver, above it a `secondApprover` too, a payment in another currency needs two approvers, and with the setting unset (`null`) every payment needs two (4.2); an approval's `initiator`, `approver`, `secondApprover` and `breakGlass` are the approval store's own record, never the call's; `state.roles` maps each of the tenant's roles to the writes it grants and `state.roleAssignments` lists the roles identity assigned to each user in the tenant (4.2, deny by default); `minorUnits` are the ISO 4217 minor-unit digits per currency (section 5); `forbiddenInResponses` are engine names that no string in any response (result, error or `details`) may contain, and `detailsKeys` are the only keys `details` may have (section 8). The engine side must pass every vector.",
+  "version": "0.5.0",
+  "contractVersion": "0.5.0",
+  "description": "Conformance vectors for contracts/business-operations.md (DSC-027, ADR-0089; DSC-031, ADR-0100; DSC-033, ADR-0105; GOV-095, ADR-0108; GOV-096, ADR-0114). Fictional data. Each step builds a request from `context`, the `as` caller and `input`; `inject` simulates a fault (section 9); `permissions` is section 4.2, and a lookup also needs the caller to be allowed the target write or listed in `alwaysServices`; `expect` is matched as a subset of the response, or is \"transport_lost\" when the caller gets no response; `save` keeps a value by JSON pointer for later \"$name\" strings. `state.now` is the engine side's clock; `otherTenants` are further tenants the same engine site serves, each with its own store; a step's `tenant` sets `context.tenantId`; a step's `inputInvalid` says its input is deliberately invalid, so the request is not pre-checked against the schema; a step's `auditIn` (`tenant` or `security`) says which audit store the refusal is written to; an approval's `expiresAt`, when present, is judged against `state.now` at the read (4.2); after `reconcile_unknown` answers `not_applied`, the fixture approval store moves that key's `approved` or `executing` approval to `failed` (4.2; action-policy table section 7); `state.supportGrants` are the tenant's support grants (4.2); `state.paymentApprovalThreshold` is the tenant's AP-PAY-07 setting, an integer amount in the currency's minor units: a `record_payment` approval at or below it needs one approver, above it a `secondApprover` too, a payment in another currency needs two approvers, and with the setting unset (`null`) every payment needs two (4.2); an approval's `initiator`, `approver`, `secondApprover` and `breakGlass` are the approval store's own record, never the call's; `state.roles` maps each of the tenant's roles to the writes it grants and `state.roleAssignments` lists the roles identity assigned to each user in the tenant (4.2, deny by default); `minorUnits` are the ISO 4217 minor-unit digits per currency (section 5); `forbiddenInResponses` are engine names that no string in any response (result, error or `details`) may contain, and `detailsKeys` are the only keys `details` may have (section 8). `state.employees` is the tenant's employee master, holding fields the employee read may never return (salary structure, salary slips, bank account, identity number, birth date); `state.employeeReadsServed` is the tenant's employee-read switch, off unless it is `true` (section 5.1); `employeeFields` are the only fields an employee record in any response may carry (section 5.1, ADR-0108). A served read's `nextCursor` is present exactly when its step `save`s it, so a last page carries none (5.1 item 6). The engine side must pass every vector. A `reverse_payroll_journal` approval (0.5.0, section 5.2) carries `initiator`, `approver` and `expiresAt` like a payment approval; it passes only with a human initiator and a human approver who holds `owner` and is not the initiator, with no break-glass and no self-approval (R4).",
   "forbiddenInResponses": ["frappe", "erpnext", "doctype", "hrms"],
   "minorUnits": {"SAR": 2, "AED": 2, "EGP": 2, "QAR": 2, "USD": 2, "KWD": 3, "JPY": 0},
   "detailsKeys": ["effectRef", "mismatch", "lineRefs", "operationId", "supported"],
-  "context": {"contractVersion": "0.3.0", "correlationId": "corr-fixture-1", "tenantId": "t_demo_trading", "deadlineMs": 10000},
+  "employeeFields": ["employeeRef", "joiningDate", "leavingDate", "costCentreRef"],
+  "context": {"contractVersion": "0.5.0", "correlationId": "corr-fixture-1", "tenantId": "t_demo_trading", "deadlineMs": 10000},
   "callers": {
     "user": {"service": "operate_gateway", "onBehalfOf": {"kind": "user", "id": "usr_fixture_owner", "roleIds": ["owner"]}},
     "agent": {"service": "operate_gateway", "onBehalfOf": {"kind": "agent", "id": "agt_fixture_sesh"}},
@@ -19,14 +20,25 @@
     "user_storekeeper": {"service": "operate_gateway", "onBehalfOf": {"kind": "user", "id": "usr_fixture_store", "roleIds": ["storekeeper"]}}, "user_foreign_role": {"service": "operate_gateway", "onBehalfOf": {"kind": "user", "id": "usr_fixture_foreign", "roleIds": ["retail_accountant"]}}, "user_claims_owner": {"service": "operate_gateway", "onBehalfOf": {"kind": "user", "id": "usr_fixture_store", "roleIds": ["owner"]}}, "gateway_system": {"service": "operate_gateway", "onBehalfOf": {"kind": "system", "id": "operate_gateway-fixture"}}, "support_nogrant": {"service": "operate_gateway", "onBehalfOf": {"kind": "support", "id": "sup_fixture_2"}},
     "user_noroles": {"service": "operate_gateway", "onBehalfOf": {"kind": "user", "id": "usr_fixture_noroles", "roleIds": []}},
     "payments": {"service": "payments_connector", "onBehalfOf": {"kind": "system", "id": "payments_connector-fixture"}},
-    "recon": {"service": "reconciliation_job", "onBehalfOf": {"kind": "system", "id": "reconciliation_job-fixture"}}
+    "recon": {"service": "reconciliation_job", "onBehalfOf": {"kind": "system", "id": "reconciliation_job-fixture"}},
+    "payroll_reader": {"service": "payroll_service", "onBehalfOf": {"kind": "user", "id": "usr_fixture_payroll", "roleIds": ["payroll_reader"]}},
+    "payroll_poster": {"service": "payroll_service", "onBehalfOf": {"kind": "user", "id": "usr_fixture_poster", "roleIds": ["payroll_poster"]}},
+    "payroll_claims_reader": {"service": "payroll_service", "onBehalfOf": {"kind": "user", "id": "usr_fixture_poster", "roleIds": ["payroll_reader"]}},
+    "payroll_owner": {"service": "payroll_service", "onBehalfOf": {"kind": "user", "id": "usr_fixture_owner", "roleIds": ["owner"]}},
+    "payroll_foreign_role": {"service": "payroll_service", "onBehalfOf": {"kind": "user", "id": "usr_fixture_foreign", "roleIds": ["retail_accountant"]}},
+    "payroll_agent": {"service": "payroll_service", "onBehalfOf": {"kind": "agent", "id": "agt_fixture_payroll"}},
+    "payroll_support": {"service": "payroll_service", "onBehalfOf": {"kind": "support", "id": "sup_fixture_1", "supportGrantId": "grant-fixture-1"}},
+    "control_plane": {"service": "control_plane", "onBehalfOf": {"kind": "system", "id": "control_plane-fixture"}},
+    "payroll_reverser": {"service": "payroll_service", "onBehalfOf": {"kind": "user", "id": "usr_fixture_reverser", "roleIds": ["payroll_reverser"]}}
   },
   "permissions": {
+    "read_employee_records": {"services": ["payroll_service"], "onBehalfOf": ["user", "system"]},
     "reserve_stock": {"services": ["storefront", "operate_gateway", "pos_connector"], "onBehalfOf": ["user", "system"]},
     "release_stock": {"services": ["storefront", "operate_gateway", "pos_connector"], "onBehalfOf": ["user", "system"]},
     "import_bank_statement": {"services": ["banking_connector", "operate_gateway"], "onBehalfOf": ["user", "system"]},
     "submit_approved_invoice": {"services": ["operate_gateway"], "onBehalfOf": ["user"]},
     "post_payroll_journal": {"services": ["payroll_service"], "onBehalfOf": ["user", "system"]},
+    "reverse_payroll_journal": {"services": ["payroll_service"], "onBehalfOf": ["user", "system"]},
     "record_payment": {"services": ["payments_connector"], "onBehalfOf": ["system"]},
     "get_outcome": {
       "services": ["operate_gateway", "storefront", "pos_connector", "banking_connector", "payments_connector", "payroll_service", "reconciliation_job", "control_plane"],
@@ -36,12 +48,21 @@
     "reconcile_unknown": {"services": ["reconciliation_job", "control_plane"], "onBehalfOf": ["user", "system"], "alwaysServices": ["reconciliation_job", "control_plane"]}
   },
   "state": {
+    "employeeReadsServed": true,
+    "employees": [
+      {"employeeRef": "EMP-001", "joiningDate": "2023-02-01", "costCentreRef": "CC-SALES", "salaryStructureRef": "SSTR-GRADE-1", "baseSalary": "12000.00", "salarySlips": [{"slipRef": "SLIP-2026-10-001", "netPay": "11250.00"}], "bankAccountNumber": "FAKE-ACCT-0001", "nationalIdNumber": "FAKE-ID-0001", "dateOfBirth": "1991-05-14"},
+      {"employeeRef": "EMP-002", "joiningDate": "2026-11-15", "costCentreRef": "CC-STORE", "salaryStructureRef": "SSTR-GRADE-2", "baseSalary": "6500.00", "salarySlips": [{"slipRef": "SLIP-2026-10-002", "netPay": "6100.00"}], "bankAccountNumber": "FAKE-ACCT-0002", "nationalIdNumber": "FAKE-ID-0002", "dateOfBirth": "1992-05-14"},
+      {"employeeRef": "EMP-003", "joiningDate": "2021-06-01", "leavingDate": "2026-10-31", "salaryStructureRef": "SSTR-GRADE-3", "baseSalary": "8000.00", "salarySlips": [{"slipRef": "SLIP-2026-10-003", "netPay": "7600.00"}], "bankAccountNumber": "FAKE-ACCT-0003", "nationalIdNumber": "FAKE-ID-0003", "dateOfBirth": "1993-05-14"},
+      {"employeeRef": "EMP-004", "joiningDate": "2022-09-01", "leavingDate": "2026-11-20", "costCentreRef": "CC-SALES", "salaryStructureRef": "SSTR-GRADE-4", "baseSalary": "9100.00", "salarySlips": [{"slipRef": "SLIP-2026-10-004", "netPay": "8700.00"}], "bankAccountNumber": "FAKE-ACCT-0004", "nationalIdNumber": "FAKE-ID-0004", "dateOfBirth": "1994-05-14"},
+      {"employeeRef": "EMP-005", "joiningDate": "2026-12-15", "salaryStructureRef": "SSTR-GRADE-5", "baseSalary": "7000.00", "salarySlips": [{"slipRef": "SLIP-2026-10-005", "netPay": "6650.00"}], "bankAccountNumber": "FAKE-ACCT-0005", "nationalIdNumber": "FAKE-ID-0005", "dateOfBirth": "1995-05-14"},
+      {"employeeRef": "EMP-006", "joiningDate": "2020-01-01", "salaryStructureRef": "SSTR-GRADE-6", "baseSalary": "15000.00", "salarySlips": [{"slipRef": "SLIP-2026-10-006", "netPay": "14200.00"}], "bankAccountNumber": "FAKE-ACCT-0006", "nationalIdNumber": "FAKE-ID-0006", "dateOfBirth": "1996-05-14"}
+    ],
     "now": "2026-12-04T10:00:00Z",
     "paymentApprovalThreshold": {"amountMinor": 1000000, "currency": "SAR"},
     "stock": [{"itemRef": "ITEM-A", "locationRef": "LOC-1", "available": "10"}, {"itemRef": "ITEM-B", "locationRef": "LOC-1", "available": "2"}],
     "bankAccounts": [{"bankAccountRef": "BANK-1", "currency": "SAR"}],
-    "roles": {"owner": ["reserve_stock", "release_stock", "import_bank_statement", "submit_approved_invoice", "post_payroll_journal", "record_payment"], "storekeeper": ["reserve_stock", "release_stock"]},
-    "roleAssignments": {"usr_fixture_owner": ["owner"], "usr_fixture_store": ["storekeeper"]},
+    "roles": {"owner": ["reserve_stock", "release_stock", "import_bank_statement", "submit_approved_invoice", "post_payroll_journal", "record_payment"], "storekeeper": ["reserve_stock", "release_stock"], "payroll_reader": ["read_employee_records"], "payroll_poster": ["post_payroll_journal"], "payroll_reverser": ["reverse_payroll_journal"]},
+    "roleAssignments": {"usr_fixture_owner": ["owner"], "usr_fixture_store": ["storekeeper"], "usr_fixture_payroll": ["payroll_reader"], "usr_fixture_poster": ["payroll_poster"], "usr_fixture_reverser": ["payroll_reverser"]},
     "drafts": [
       {"invoiceRef": "INV-1", "draft": {"partyRef": "PARTY-1", "currency": "SAR", "total": "1150.00"}},
       {"invoiceRef": "INV-3", "draft": {"partyRef": "PARTY-3", "currency": "SAR", "total": "1150.00", "qty": 100.0, "ملاحظة": "x", "😀": "y", "ａ": "z"}},
@@ -109,11 +130,32 @@
       {"approvalId": "APR-PMT-0929", "subjectRef": {"providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0929"}, "digest": "sha256:20611dae21aa8403f23ebbbcd134dd10a8e953eecfbd559dc287013888ba93d6", "status": "approved", "expiresAt": "2026-12-04T12:00:00Z", "initiator": {"kind": "user", "id": "usr_fixture_owner"}, "approver": {"kind": "user", "id": "usr_fixture_owner", "roleIds": ["owner"]}, "breakGlass": {"reason": "No second approver this week; owner posts the receipt alone"}},
       {"approvalId": "APR-PMT-0930", "subjectRef": {"providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0930"}, "digest": "sha256:1803179dacf57a2eaa437829ea3233665d234ee32219159e4c9c6628819c3ee7", "status": "approved", "expiresAt": "2026-12-04T12:00:00Z", "initiator": {"kind": "agent", "id": "agt_fixture_sesh"}, "approver": {"kind": "user", "id": "usr_fixture_owner", "roleIds": ["owner"]}},
       {"approvalId": "APR-PMT-0931", "subjectRef": {"providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0931"}, "digest": "sha256:65c5d1feb9de3a9c5a15c14a518fed52c54b12f24e7eda41fab44347915e248c", "status": "approved", "expiresAt": "2026-12-04T12:00:00Z", "initiator": {"kind": "system", "id": "payments_reconciliation"}},
-      {"approvalId": "APR-PMT-0932", "subjectRef": {"providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0932"}, "digest": "sha256:8a87b1fc8b53f10266b4a9b5ff85623684595deccf6717b76fb4cffd600073e9", "status": "approved", "expiresAt": "2026-12-04T12:00:00Z", "initiator": {"kind": "user", "id": "usr_fixture_owner"}, "approver": {"kind": "user", "id": "usr_fixture_finance", "roleIds": ["finance_approver"]}}
+      {"approvalId": "APR-PMT-0932", "subjectRef": {"providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0932"}, "digest": "sha256:8a87b1fc8b53f10266b4a9b5ff85623684595deccf6717b76fb4cffd600073e9", "status": "approved", "expiresAt": "2026-12-04T12:00:00Z", "initiator": {"kind": "user", "id": "usr_fixture_owner"}, "approver": {"kind": "user", "id": "usr_fixture_finance", "roleIds": ["finance_approver"]}},
+      {"approvalId": "APR-REV-1", "subjectRef": "PAYRUN-2026-11", "digest": "sha256:301738cb02eaed9cc9e3a4606553928cbfb41934879a5d6d5e6d23334f21145b", "status": "approved", "expiresAt": "2026-12-04T11:00:00Z", "initiator": {"kind": "user", "id": "usr_fixture_clerk"}, "approver": {"kind": "user", "id": "usr_fixture_owner", "roleIds": ["owner"]}},
+      {"approvalId": "APR-REV-2", "subjectRef": "PAYRUN-2026-11", "digest": "sha256:7dae01080de98463d63c27eaf7a7c3f5ac0c6d30b3a551ec1b6ebb3f588f8f8a", "status": "approved", "expiresAt": "2026-12-04T11:00:00Z", "initiator": {"kind": "user", "id": "usr_fixture_clerk"}, "approver": {"kind": "user", "id": "usr_fixture_owner", "roleIds": ["owner"]}},
+      {"approvalId": "APR-REV-EARLY", "subjectRef": "PAYRUN-2026-11", "digest": "sha256:f51c295185130116b07ef438fc4617c2ec959fd3c36c44f4d22b30f37152d250", "status": "approved", "expiresAt": "2026-12-04T11:00:00Z", "initiator": {"kind": "user", "id": "usr_fixture_clerk"}, "approver": {"kind": "user", "id": "usr_fixture_owner", "roleIds": ["owner"]}},
+      {"approvalId": "APR-REV-NOEXP", "subjectRef": "PAYRUN-2026-11", "digest": "sha256:301738cb02eaed9cc9e3a4606553928cbfb41934879a5d6d5e6d23334f21145b", "status": "approved", "initiator": {"kind": "user", "id": "usr_fixture_clerk"}, "approver": {"kind": "user", "id": "usr_fixture_owner", "roleIds": ["owner"]}},
+      {"approvalId": "APR-REV-LAPSED", "subjectRef": "PAYRUN-2026-11", "digest": "sha256:301738cb02eaed9cc9e3a4606553928cbfb41934879a5d6d5e6d23334f21145b", "status": "approved", "expiresAt": "2026-12-04T10:00:00Z", "initiator": {"kind": "user", "id": "usr_fixture_clerk"}, "approver": {"kind": "user", "id": "usr_fixture_owner", "roleIds": ["owner"]}},
+      {"approvalId": "APR-REV-SELF", "subjectRef": "PAYRUN-2026-11", "digest": "sha256:301738cb02eaed9cc9e3a4606553928cbfb41934879a5d6d5e6d23334f21145b", "status": "approved", "expiresAt": "2026-12-04T11:00:00Z", "initiator": {"kind": "user", "id": "usr_fixture_owner"}, "approver": {"kind": "user", "id": "usr_fixture_owner", "roleIds": ["owner"]}},
+      {"approvalId": "APR-REV-AGENT", "subjectRef": "PAYRUN-2026-11", "digest": "sha256:301738cb02eaed9cc9e3a4606553928cbfb41934879a5d6d5e6d23334f21145b", "status": "approved", "expiresAt": "2026-12-04T11:00:00Z", "initiator": {"kind": "user", "id": "usr_fixture_clerk"}, "approver": {"kind": "agent", "id": "agt_fixture_sesh", "roleIds": ["owner"]}},
+      {"approvalId": "APR-REV-SYSINI", "subjectRef": "PAYRUN-2026-11", "digest": "sha256:301738cb02eaed9cc9e3a4606553928cbfb41934879a5d6d5e6d23334f21145b", "status": "approved", "expiresAt": "2026-12-04T11:00:00Z", "initiator": {"kind": "system", "id": "payroll_service-fixture"}, "approver": {"kind": "user", "id": "usr_fixture_owner", "roleIds": ["owner"]}},
+      {"approvalId": "APR-REV-FIN", "subjectRef": "PAYRUN-2026-11", "digest": "sha256:301738cb02eaed9cc9e3a4606553928cbfb41934879a5d6d5e6d23334f21145b", "status": "approved", "expiresAt": "2026-12-04T11:00:00Z", "initiator": {"kind": "user", "id": "usr_fixture_clerk"}, "approver": {"kind": "user", "id": "usr_fixture_finance", "roleIds": ["finance_approver"]}},
+      {"approvalId": "APR-REV-BG", "subjectRef": "PAYRUN-2026-11", "digest": "sha256:301738cb02eaed9cc9e3a4606553928cbfb41934879a5d6d5e6d23334f21145b", "status": "approved", "expiresAt": "2026-12-04T11:00:00Z", "initiator": {"kind": "user", "id": "usr_fixture_clerk"}, "approver": {"kind": "user", "id": "usr_fixture_owner", "roleIds": ["owner"]}, "breakGlass": {"reason": "Payroll provider closed the month early"}},
+      {"approvalId": "APR-REV-UNMIRRORED", "subjectRef": "PAYRUN-2026-11", "digest": "sha256:38125fcb6327316bbcb1a3b05e641e29c93875ac6fab8c9a4f3c57fdd455bc2e", "status": "approved", "expiresAt": "2026-12-04T11:00:00Z", "initiator": {"kind": "user", "id": "usr_fixture_clerk"}, "approver": {"kind": "user", "id": "usr_fixture_owner", "roleIds": ["owner"]}},
+      {"approvalId": "APR-REV-REJECTED", "subjectRef": "PAYRUN-2026-11", "digest": "sha256:301738cb02eaed9cc9e3a4606553928cbfb41934879a5d6d5e6d23334f21145b", "status": "rejected", "expiresAt": "2026-12-04T11:00:00Z", "initiator": {"kind": "user", "id": "usr_fixture_clerk"}, "approver": {"kind": "user", "id": "usr_fixture_owner", "roleIds": ["owner"]}},
+      {"approvalId": "APR-REV-OTHERRUN", "subjectRef": "PAYRUN-2026-10", "digest": "sha256:301738cb02eaed9cc9e3a4606553928cbfb41934879a5d6d5e6d23334f21145b", "status": "approved", "expiresAt": "2026-12-04T11:00:00Z", "initiator": {"kind": "user", "id": "usr_fixture_clerk"}, "approver": {"kind": "user", "id": "usr_fixture_owner", "roleIds": ["owner"]}},
+      {"approvalId": "APR-REV-POSTDIGEST", "subjectRef": "PAYRUN-2026-11", "digest": "sha256:0d1b98b6d14d5a728697b59b92967ba1351e6dcbbbd491e521478d9dfbe26f0e", "status": "approved", "expiresAt": "2026-12-04T11:00:00Z", "initiator": {"kind": "user", "id": "usr_fixture_clerk"}, "approver": {"kind": "user", "id": "usr_fixture_owner", "roleIds": ["owner"]}},
+      {"approvalId": "APR-PAY-B", "subjectRef": "PAYRUN-2026-11-B", "digest": "sha256:8432bccbfd488138f3bed1ef7974a6288b6caa8cb4cdac008a1598e09a336dc7", "status": "approved"},
+      {"approvalId": "APR-REV-B", "subjectRef": "PAYRUN-2026-11-B", "digest": "sha256:c95a98fd59fe2777746ea268b0fa782b7eb21f51b34ee6ae5695fe63bad19127", "status": "approved", "expiresAt": "2026-12-04T11:00:00Z", "initiator": {"kind": "user", "id": "usr_fixture_clerk"}, "approver": {"kind": "user", "id": "usr_fixture_owner", "roleIds": ["owner"]}},
+      {"approvalId": "APR-REV-B-NOFIELDS", "subjectRef": "PAYRUN-2026-11-B", "digest": "sha256:aa4a941b0792d9eca63d4e45a2405371b6d32c93b6f1ff07ebc53d9553aa8cf7", "status": "approved", "expiresAt": "2026-12-04T11:00:00Z", "initiator": {"kind": "user", "id": "usr_fixture_clerk"}, "approver": {"kind": "user", "id": "usr_fixture_owner", "roleIds": ["owner"]}},
+      {"approvalId": "APR-REV-B-REORDERED", "subjectRef": "PAYRUN-2026-11-B", "digest": "sha256:1c4b55a95f44117920e8d5f31f485f7838a8e0e02549ad23faedd2792513b5d2", "status": "approved", "expiresAt": "2026-12-04T11:00:00Z", "initiator": {"kind": "user", "id": "usr_fixture_clerk"}, "approver": {"kind": "user", "id": "usr_fixture_owner", "roleIds": ["owner"]}}
     ]
   },
   "otherTenants": {
-    "t_demo_retail": {"paymentApprovalThreshold": {"amountMinor": 5000000, "currency": "SAR"}, "stock":[{"itemRef": "ITEM-A", "locationRef": "LOC-1", "available": "10"}], "bankAccounts": [{"bankAccountRef": "BANK-1", "currency": "SAR"}], "approvals": [{"approvalId": "APR-PMT-0983", "subjectRef": {"providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0983"}, "digest": "sha256:ea203ebaac1c4d37cbd15a255de0e7cbcd4e15f8f834377fb1ad8177eff5f2f4", "status": "approved", "expiresAt": "2026-12-04T12:00:00Z", "initiator": {"kind": "system", "id": "payments_reconciliation"}, "approver": {"kind": "user", "id": "usr_fixture_finance", "roleIds": ["finance_approver"]}}, {"approvalId": "APR-PMT-0101", "subjectRef": {"providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0101"}, "digest": "sha256:c1116cd2eae719d4013ea88fcd0de9666c453a91800cdddaa24d7151cf0014a0", "status": "approved", "expiresAt": "2026-12-04T12:00:00Z", "initiator": {"kind": "system", "id": "payments_reconciliation"}, "approver": {"kind": "user", "id": "usr_fixture_finance", "roleIds": ["finance_approver"]}}, {"approvalId": "APR-PMT-0103", "subjectRef": {"providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0103"}, "digest": "sha256:66b1833ad3b2f8377e021fb324f0e2069128fddc894fe303efd78a4f667a4cbb", "status": "approved", "expiresAt": "2026-12-04T12:00:00Z", "initiator": {"kind": "system", "id": "payments_reconciliation"}, "approver": {"kind": "user", "id": "usr_fixture_finance", "roleIds": ["finance_approver"]}}, {"approvalId": "APR-PMT-0900-T", "subjectRef": {"providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0900"}, "digest": "sha256:fe5c529493c653ed31f47d0e474bc8dc30449f8d8414d24e885d724691bfefdd", "status": "approved", "expiresAt": "2026-12-04T12:00:00Z", "initiator": {"kind": "system", "id": "payments_reconciliation"}, "approver": {"kind": "user", "id": "usr_fixture_finance", "roleIds": ["finance_approver"]}}], "roles": {"owner": ["reserve_stock", "release_stock", "import_bank_statement", "submit_approved_invoice", "post_payroll_journal", "record_payment"], "retail_accountant": ["submit_approved_invoice", "post_payroll_journal", "import_bank_statement"]}, "roleAssignments": {"usr_fixture_owner": ["owner"], "usr_fixture_foreign": ["retail_accountant"]}, "supportGrants": [{"grantId": "grant-retail-1", "status": "active", "covers": ["get_outcome"]}]}
+    "t_demo_reads_text": {"employeeReadsServed": "true"},
+    "t_demo_reads_one": {"employeeReadsServed": 1},
+    "t_demo_noreads": {"employees": [{"employeeRef": "EMP-001", "joiningDate": "2025-03-01", "costCentreRef": "CC-RETAIL", "salaryStructureRef": "SSTR-GRADE-7", "baseSalary": "5000.00", "salarySlips": [{"slipRef": "SLIP-2026-10-007", "netPay": "4800.00"}], "bankAccountNumber": "FAKE-ACCT-0007", "nationalIdNumber": "FAKE-ID-0007", "dateOfBirth": "1997-05-14"}]},
+    "t_demo_retail": {"employeeReadsServed": true, "employees": [{"employeeRef": "EMP-001", "joiningDate": "2025-03-01", "costCentreRef": "CC-RETAIL", "salaryStructureRef": "SSTR-GRADE-7", "baseSalary": "5000.00", "salarySlips": [{"slipRef": "SLIP-2026-10-007", "netPay": "4800.00"}], "bankAccountNumber": "FAKE-ACCT-0007", "nationalIdNumber": "FAKE-ID-0007", "dateOfBirth": "1997-05-14"}, {"employeeRef": "EMP-R01", "joiningDate": "2024-04-01", "salaryStructureRef": "SSTR-GRADE-8", "baseSalary": "5200.00", "salarySlips": [{"slipRef": "SLIP-2026-10-008", "netPay": "4950.00"}], "bankAccountNumber": "FAKE-ACCT-0008", "nationalIdNumber": "FAKE-ID-0008", "dateOfBirth": "1998-05-14"}], "paymentApprovalThreshold": {"amountMinor": 5000000, "currency": "SAR"}, "stock":[{"itemRef": "ITEM-A", "locationRef": "LOC-1", "available": "10"}], "bankAccounts": [{"bankAccountRef": "BANK-1", "currency": "SAR"}], "approvals": [{"approvalId": "APR-REV-RETAIL", "subjectRef": "PAYRUN-2026-11", "digest": "sha256:301738cb02eaed9cc9e3a4606553928cbfb41934879a5d6d5e6d23334f21145b", "status": "approved", "expiresAt": "2026-12-04T11:00:00Z", "initiator": {"kind": "user", "id": "usr_fixture_clerk"}, "approver": {"kind": "user", "id": "usr_fixture_owner", "roleIds": ["owner"]}}, {"approvalId": "APR-PMT-0983", "subjectRef": {"providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0983"}, "digest": "sha256:ea203ebaac1c4d37cbd15a255de0e7cbcd4e15f8f834377fb1ad8177eff5f2f4", "status": "approved", "expiresAt": "2026-12-04T12:00:00Z", "initiator": {"kind": "system", "id": "payments_reconciliation"}, "approver": {"kind": "user", "id": "usr_fixture_finance", "roleIds": ["finance_approver"]}}, {"approvalId": "APR-PMT-0101", "subjectRef": {"providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0101"}, "digest": "sha256:c1116cd2eae719d4013ea88fcd0de9666c453a91800cdddaa24d7151cf0014a0", "status": "approved", "expiresAt": "2026-12-04T12:00:00Z", "initiator": {"kind": "system", "id": "payments_reconciliation"}, "approver": {"kind": "user", "id": "usr_fixture_finance", "roleIds": ["finance_approver"]}}, {"approvalId": "APR-PMT-0103", "subjectRef": {"providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0103"}, "digest": "sha256:66b1833ad3b2f8377e021fb324f0e2069128fddc894fe303efd78a4f667a4cbb", "status": "approved", "expiresAt": "2026-12-04T12:00:00Z", "initiator": {"kind": "system", "id": "payments_reconciliation"}, "approver": {"kind": "user", "id": "usr_fixture_finance", "roleIds": ["finance_approver"]}}, {"approvalId": "APR-PMT-0900-T", "subjectRef": {"providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0900"}, "digest": "sha256:fe5c529493c653ed31f47d0e474bc8dc30449f8d8414d24e885d724691bfefdd", "status": "approved", "expiresAt": "2026-12-04T12:00:00Z", "initiator": {"kind": "system", "id": "payments_reconciliation"}, "approver": {"kind": "user", "id": "usr_fixture_finance", "roleIds": ["finance_approver"]}}], "roles": {"owner": ["reserve_stock", "release_stock", "import_bank_statement", "submit_approved_invoice", "post_payroll_journal", "record_payment"], "retail_accountant": ["submit_approved_invoice", "post_payroll_journal", "import_bank_statement"]}, "roleAssignments": {"usr_fixture_owner": ["owner"], "usr_fixture_foreign": ["retail_accountant"]}, "supportGrants": [{"grantId": "grant-retail-1", "status": "active", "covers": ["get_outcome"]}]}
   },
   "vectors": [
     {
@@ -287,7 +329,7 @@
     },
     {
       "id": "BO-C-008",
-      "title": "Agents and support never run a business write in 0.3.0",
+      "title": "Agents and support never run a business write in 0.4.0",
       "steps": [
         {
           "op": "submit_approved_invoice",
@@ -700,28 +742,30 @@
           "op": "reserve_stock",
           "as": "storefront",
           "input": {"idempotencyKey": "01JQK000350000000000000000", "holdRef": "HOLD-1", "expiresAt": "2026-12-04T10:15:00Z", "lines": [{"lineRef": "L1", "itemRef": "ITEM-A", "locationRef": "LOC-1", "quantity": "3", "unit": "pcs"}]},
-          "expect": {"ok": false, "error": {"code": "unsupported_contract_version", "retryable": false, "details": {"supported": ["0.3.0"]}}},
-          "contractVersion": "0.4.0"
+          "expect": {"ok": false, "error": {"code": "unsupported_contract_version", "retryable": false, "details": {"supported": ["0.5.0"]}}},
+          "contractVersion": "0.6.0"
         },
         {
           "op": "reserve_stock",
           "as": "storefront",
           "input": {"idempotencyKey": "01JQK000350000000000000000", "holdRef": "HOLD-1", "expiresAt": "2026-12-04T10:15:00Z", "lines": [{"lineRef": "L1", "itemRef": "ITEM-A", "locationRef": "LOC-1", "quantity": "3", "unit": "pcs"}]},
-          "expect": {"ok": false, "error": {"code": "unsupported_contract_version", "retryable": false, "details": {"supported": ["0.3.0"]}}},
+          "expect": {"ok": false, "error": {"code": "unsupported_contract_version", "retryable": false, "details": {"supported": ["0.5.0"]}}},
           "contractVersion": "0.1.0"
         },
         {
           "op": "reserve_stock",
           "as": "storefront",
           "input": {"idempotencyKey": "01JQK000350000000000000000", "holdRef": "HOLD-1", "expiresAt": "2026-12-04T10:15:00Z", "lines": [{"lineRef": "L1", "itemRef": "ITEM-A", "locationRef": "LOC-1", "quantity": "3", "unit": "pcs"}]},
-          "expect": {"ok": false, "error": {"code": "unsupported_contract_version", "retryable": false, "details": {"supported": ["0.3.0"]}}},
+          "expect": {"ok": false, "error": {"code": "unsupported_contract_version", "retryable": false, "details": {"supported": ["0.5.0"]}}},
           "contractVersion": "0.2.0"
         },
+        {"op": "read_employee_records", "as": "payroll", "input": {"payrollRunRef": "PAYRUN-2026-11", "periodStart": "2026-11-01", "periodEnd": "2026-11-30", "pageSize": 2}, "expect": {"ok": false, "error": {"code": "unsupported_contract_version", "retryable": false, "details": {"supported": ["0.5.0"]}}}, "contractVersion": "0.3.0"},
+        {"op": "reverse_payroll_journal", "as": "payroll", "input": {"idempotencyKey": "01JQR000000000000000000061", "payrollRunRef": "PAYRUN-2026-11", "approvalId": "APR-REV-1", "expectedDigest": "sha256:301738cb02eaed9cc9e3a4606553928cbfb41934879a5d6d5e6d23334f21145b", "postingDate": "2026-12-04", "reason": "wrong_figures"}, "expect": {"ok": false, "error": {"code": "unsupported_contract_version", "retryable": false, "details": {"supported": ["0.5.0"]}}}, "contractVersion": "0.4.0"},
         {
           "op": "record_payment",
           "as": "payments",
           "input": {"idempotencyKey": "01JQK000351000000000000000", "providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0900", "partyRef": "CUST-1", "amount": "950.00", "currency": "SAR", "receivedAt": "2026-12-04T09:00:00Z"},
-          "expect": {"ok": false, "error": {"code": "unsupported_contract_version", "retryable": false, "details": {"supported": ["0.3.0"]}}},
+          "expect": {"ok": false, "error": {"code": "unsupported_contract_version", "retryable": false, "details": {"supported": ["0.5.0"]}}},
           "contractVersion": "0.1.0",
           "inputInvalid": true
         },
@@ -2843,6 +2887,487 @@
           "input": {"idempotencyKey": "01JQK000087900000000000000", "approvalId": "APR-PMT-0879", "providerRef": "PROVIDER-X", "providerPaymentId": "pi_fixture_0879", "partyRef": "CUST-1", "amount": "500.00", "currency": "AED", "receivedAt": "2026-12-04T09:00:00Z"},
           "expect": {"ok": false, "error": {"code": "approval_required", "retryable": false}}
         }
+      ]
+    },
+    {
+      "id": "BO-C-072",
+      "title": "The payroll service reads the employees employed at any time in the period, ordered by employeeRef, one page at a time, with only the named fields; someone who left before the period or joins after it is not returned, and the edges are inclusive: a leaver whose last day is periodStart and a joiner whose first day is periodEnd are returned, the day after or before is not; every read is audited in the tenant's store",
+      "steps": [
+        {
+          "op": "read_employee_records",
+          "as": "payroll",
+          "input": {"payrollRunRef": "PAYRUN-2026-11", "periodStart": "2026-11-01", "periodEnd": "2026-11-30", "pageSize": 2},
+          "expect": {"ok": true, "replayed": false, "result": {"operation": "read_employee_records", "employees": [{"employeeRef": "EMP-001", "joiningDate": "2023-02-01", "costCentreRef": "CC-SALES"}, {"employeeRef": "EMP-002", "joiningDate": "2026-11-15", "costCentreRef": "CC-STORE"}]}},
+          "save": {"nextpage": "/result/nextCursor"},
+          "auditIn": "tenant"
+        },
+        {
+          "op": "read_employee_records",
+          "as": "payroll",
+          "input": {"payrollRunRef": "PAYRUN-2026-11", "periodStart": "2026-11-01", "periodEnd": "2026-11-30", "pageSize": 2, "cursor": "$nextpage"},
+          "expect": {"ok": true, "replayed": false, "result": {"operation": "read_employee_records", "employees": [{"employeeRef": "EMP-004", "joiningDate": "2022-09-01", "leavingDate": "2026-11-20", "costCentreRef": "CC-SALES"}, {"employeeRef": "EMP-006", "joiningDate": "2020-01-01"}]}},
+          "auditIn": "tenant"
+        },
+        {
+          "op": "read_employee_records",
+          "as": "payroll_reader",
+          "input": {"payrollRunRef": "PAYRUN-2026-11", "periodStart": "2026-11-01", "periodEnd": "2026-11-30", "pageSize": 200},
+          "expect": {"ok": true, "replayed": false, "result": {"operation": "read_employee_records", "employees": [{"employeeRef": "EMP-001", "joiningDate": "2023-02-01", "costCentreRef": "CC-SALES"}, {"employeeRef": "EMP-002", "joiningDate": "2026-11-15", "costCentreRef": "CC-STORE"}, {"employeeRef": "EMP-004", "joiningDate": "2022-09-01", "leavingDate": "2026-11-20", "costCentreRef": "CC-SALES"}, {"employeeRef": "EMP-006", "joiningDate": "2020-01-01"}]}},
+          "auditIn": "tenant"
+        },
+        {
+          "op": "read_employee_records",
+          "as": "payroll",
+          "input": {"payrollRunRef": "PAYRUN-2026-11", "periodStart": "2026-11-01", "periodEnd": "2026-11-30", "pageSize": 200},
+          "expect": {"ok": true, "replayed": false, "result": {"operation": "read_employee_records", "employees": [{"employeeRef": "EMP-001", "joiningDate": "2023-02-01", "costCentreRef": "CC-SALES"}, {"employeeRef": "EMP-002", "joiningDate": "2026-11-15", "costCentreRef": "CC-STORE"}, {"employeeRef": "EMP-004", "joiningDate": "2022-09-01", "leavingDate": "2026-11-20", "costCentreRef": "CC-SALES"}, {"employeeRef": "EMP-006", "joiningDate": "2020-01-01"}]}}
+        },
+        {
+          "op": "read_employee_records",
+          "as": "payroll",
+          "input": {"payrollRunRef": "PAYRUN-2026-11", "periodStart": "2026-11-20", "periodEnd": "2026-11-30", "pageSize": 200},
+          "expect": {"ok": true, "replayed": false, "result": {"operation": "read_employee_records", "employees": [{"employeeRef": "EMP-001", "joiningDate": "2023-02-01", "costCentreRef": "CC-SALES"}, {"employeeRef": "EMP-002", "joiningDate": "2026-11-15", "costCentreRef": "CC-STORE"}, {"employeeRef": "EMP-004", "joiningDate": "2022-09-01", "leavingDate": "2026-11-20", "costCentreRef": "CC-SALES"}, {"employeeRef": "EMP-006", "joiningDate": "2020-01-01"}]}}
+        },
+        {
+          "op": "read_employee_records",
+          "as": "payroll",
+          "input": {"payrollRunRef": "PAYRUN-2026-11", "periodStart": "2026-11-21", "periodEnd": "2026-11-30", "pageSize": 200},
+          "expect": {"ok": true, "replayed": false, "result": {"operation": "read_employee_records", "employees": [{"employeeRef": "EMP-001", "joiningDate": "2023-02-01", "costCentreRef": "CC-SALES"}, {"employeeRef": "EMP-002", "joiningDate": "2026-11-15", "costCentreRef": "CC-STORE"}, {"employeeRef": "EMP-006", "joiningDate": "2020-01-01"}]}}
+        },
+        {
+          "op": "read_employee_records",
+          "as": "payroll",
+          "input": {"payrollRunRef": "PAYRUN-2026-11", "periodStart": "2026-11-01", "periodEnd": "2026-11-15", "pageSize": 200},
+          "expect": {"ok": true, "replayed": false, "result": {"operation": "read_employee_records", "employees": [{"employeeRef": "EMP-001", "joiningDate": "2023-02-01", "costCentreRef": "CC-SALES"}, {"employeeRef": "EMP-002", "joiningDate": "2026-11-15", "costCentreRef": "CC-STORE"}, {"employeeRef": "EMP-004", "joiningDate": "2022-09-01", "leavingDate": "2026-11-20", "costCentreRef": "CC-SALES"}, {"employeeRef": "EMP-006", "joiningDate": "2020-01-01"}]}}
+        },
+        {
+          "op": "read_employee_records",
+          "as": "payroll",
+          "input": {"payrollRunRef": "PAYRUN-2026-11", "periodStart": "2026-11-01", "periodEnd": "2026-11-14", "pageSize": 200},
+          "expect": {"ok": true, "replayed": false, "result": {"operation": "read_employee_records", "employees": [{"employeeRef": "EMP-001", "joiningDate": "2023-02-01", "costCentreRef": "CC-SALES"}, {"employeeRef": "EMP-004", "joiningDate": "2022-09-01", "leavingDate": "2026-11-20", "costCentreRef": "CC-SALES"}, {"employeeRef": "EMP-006", "joiningDate": "2020-01-01"}]}}
+        }
+      ]
+    },
+    {
+      "id": "BO-C-073",
+      "title": "Deny by default: only the payroll service may read, for a person whose role grants the read in this tenant or for itself; another service (the control plane included), an agent, support, a role that grants only the payroll journal, the owner role (which does not grant the read), a role the user does not hold and a role from another tenant are refused and audited in the tenant's store",
+      "steps": [
+        {
+          "op": "read_employee_records",
+          "as": "storefront",
+          "input": {"payrollRunRef": "PAYRUN-2026-11", "periodStart": "2026-11-01", "periodEnd": "2026-11-30", "pageSize": 2},
+          "expect": {"ok": false, "error": {"code": "permission_denied", "retryable": false}},
+          "auditIn": "tenant"
+        },
+        {
+          "op": "read_employee_records",
+          "as": "user",
+          "input": {"payrollRunRef": "PAYRUN-2026-11", "periodStart": "2026-11-01", "periodEnd": "2026-11-30", "pageSize": 2},
+          "expect": {"ok": false, "error": {"code": "permission_denied", "retryable": false}},
+          "auditIn": "tenant"
+        },
+        {
+          "op": "read_employee_records",
+          "as": "recon",
+          "input": {"payrollRunRef": "PAYRUN-2026-11", "periodStart": "2026-11-01", "periodEnd": "2026-11-30", "pageSize": 2},
+          "expect": {"ok": false, "error": {"code": "permission_denied", "retryable": false}},
+          "auditIn": "tenant"
+        },
+        {
+          "op": "read_employee_records",
+          "as": "control_plane",
+          "input": {"payrollRunRef": "PAYRUN-2026-11", "periodStart": "2026-11-01", "periodEnd": "2026-11-30", "pageSize": 2},
+          "expect": {"ok": false, "error": {"code": "permission_denied", "retryable": false}},
+          "auditIn": "tenant"
+        },
+        {
+          "op": "read_employee_records",
+          "as": "payroll_agent",
+          "input": {"payrollRunRef": "PAYRUN-2026-11", "periodStart": "2026-11-01", "periodEnd": "2026-11-30", "pageSize": 2},
+          "expect": {"ok": false, "error": {"code": "permission_denied", "retryable": false}},
+          "auditIn": "tenant"
+        },
+        {
+          "op": "read_employee_records",
+          "as": "payroll_support",
+          "input": {"payrollRunRef": "PAYRUN-2026-11", "periodStart": "2026-11-01", "periodEnd": "2026-11-30", "pageSize": 2},
+          "expect": {"ok": false, "error": {"code": "permission_denied", "retryable": false}},
+          "auditIn": "tenant"
+        },
+        {
+          "op": "read_employee_records",
+          "as": "payroll_poster",
+          "input": {"payrollRunRef": "PAYRUN-2026-11", "periodStart": "2026-11-01", "periodEnd": "2026-11-30", "pageSize": 2},
+          "expect": {"ok": false, "error": {"code": "permission_denied", "retryable": false}},
+          "auditIn": "tenant"
+        },
+        {
+          "op": "read_employee_records",
+          "as": "payroll_owner",
+          "input": {"payrollRunRef": "PAYRUN-2026-11", "periodStart": "2026-11-01", "periodEnd": "2026-11-30", "pageSize": 2},
+          "expect": {"ok": false, "error": {"code": "permission_denied", "retryable": false}},
+          "auditIn": "tenant"
+        },
+        {
+          "op": "read_employee_records",
+          "as": "payroll_claims_reader",
+          "input": {"payrollRunRef": "PAYRUN-2026-11", "periodStart": "2026-11-01", "periodEnd": "2026-11-30", "pageSize": 2},
+          "expect": {"ok": false, "error": {"code": "permission_denied", "retryable": false}},
+          "auditIn": "tenant"
+        },
+        {
+          "op": "read_employee_records",
+          "as": "payroll_foreign_role",
+          "input": {"payrollRunRef": "PAYRUN-2026-11", "periodStart": "2026-11-01", "periodEnd": "2026-11-30", "pageSize": 2},
+          "expect": {"ok": false, "error": {"code": "permission_denied", "retryable": false}},
+          "auditIn": "tenant"
+        },
+        {
+          "op": "read_employee_records",
+          "as": "payroll_reader",
+          "input": {"payrollRunRef": "PAYRUN-2026-11", "periodStart": "2026-11-01", "periodEnd": "2026-11-30", "pageSize": 200},
+          "expect": {"ok": true, "replayed": false, "result": {"operation": "read_employee_records", "employees": [{"employeeRef": "EMP-001", "joiningDate": "2023-02-01", "costCentreRef": "CC-SALES"}, {"employeeRef": "EMP-002", "joiningDate": "2026-11-15", "costCentreRef": "CC-STORE"}, {"employeeRef": "EMP-004", "joiningDate": "2022-09-01", "leavingDate": "2026-11-20", "costCentreRef": "CC-SALES"}, {"employeeRef": "EMP-006", "joiningDate": "2020-01-01"}]}},
+          "auditIn": "tenant"
+        }
+      ]
+    },
+    {
+      "id": "BO-C-074",
+      "title": "The tenant's employee-read switch is off unless it is true (ADR-0076 item 8's gate): with it off, missing, the string \"true\" or the number 1, even the payroll service is refused",
+      "state": {"employeeReadsServed": false},
+      "steps": [
+        {
+          "op": "read_employee_records",
+          "as": "payroll",
+          "input": {"payrollRunRef": "PAYRUN-2026-11", "periodStart": "2026-11-01", "periodEnd": "2026-11-30", "pageSize": 2},
+          "expect": {"ok": false, "error": {"code": "permission_denied", "retryable": false}},
+          "auditIn": "tenant"
+        },
+        {
+          "op": "read_employee_records",
+          "as": "payroll_reader",
+          "input": {"payrollRunRef": "PAYRUN-2026-11", "periodStart": "2026-11-01", "periodEnd": "2026-11-30", "pageSize": 2},
+          "expect": {"ok": false, "error": {"code": "permission_denied", "retryable": false}},
+          "auditIn": "tenant"
+        },
+        {
+          "op": "read_employee_records",
+          "as": "payroll",
+          "input": {"payrollRunRef": "PAYRUN-2026-11", "periodStart": "2026-11-01", "periodEnd": "2026-11-30", "pageSize": 2},
+          "expect": {"ok": false, "error": {"code": "permission_denied", "retryable": false}},
+          "tenant": "t_demo_noreads",
+          "auditIn": "tenant"
+        },
+        {
+          "op": "read_employee_records",
+          "as": "payroll",
+          "input": {"payrollRunRef": "PAYRUN-2026-11", "periodStart": "2026-11-01", "periodEnd": "2026-11-30", "pageSize": 2},
+          "expect": {"ok": false, "error": {"code": "permission_denied", "retryable": false}},
+          "tenant": "t_demo_reads_text",
+          "auditIn": "tenant"
+        },
+        {
+          "op": "read_employee_records",
+          "as": "payroll",
+          "input": {"payrollRunRef": "PAYRUN-2026-11", "periodStart": "2026-11-01", "periodEnd": "2026-11-30", "pageSize": 2},
+          "expect": {"ok": false, "error": {"code": "permission_denied", "retryable": false}},
+          "tenant": "t_demo_reads_one",
+          "auditIn": "tenant"
+        },
+        {
+          "op": "read_employee_records",
+          "as": "payroll",
+          "input": {"payrollRunRef": "PAYRUN-2026-11", "periodStart": "2026-11-01", "periodEnd": "2026-11-30", "pageSize": 2},
+          "expect": {"ok": true, "replayed": false, "result": {"operation": "read_employee_records", "employees": [{"employeeRef": "EMP-001", "joiningDate": "2025-03-01", "costCentreRef": "CC-RETAIL"}, {"employeeRef": "EMP-R01", "joiningDate": "2024-04-01"}]}},
+          "tenant": "t_demo_retail"
+        }
+      ]
+    },
+    {
+      "id": "BO-C-075",
+      "title": "The read is tenant-bound: each tenant sees only its own employees under the same refs; a cursor works only for the tenant, the caller, the principal and the query (run, period start and end, page size) it was issued for, and a caller that may not read is refused with permission_denied before its cursor is looked at; an unserved tenant is refused on the security log; no input carries a tenant",
+      "steps": [
+        {
+          "op": "read_employee_records",
+          "as": "payroll",
+          "input": {"payrollRunRef": "PAYRUN-2026-11", "periodStart": "2026-11-01", "periodEnd": "2026-11-30", "pageSize": 2},
+          "expect": {"ok": true, "replayed": false, "result": {"operation": "read_employee_records", "employees": [{"employeeRef": "EMP-001", "joiningDate": "2025-03-01", "costCentreRef": "CC-RETAIL"}, {"employeeRef": "EMP-R01", "joiningDate": "2024-04-01"}]}},
+          "tenant": "t_demo_retail",
+          "auditIn": "tenant"
+        },
+        {
+          "op": "read_employee_records",
+          "as": "payroll",
+          "input": {"payrollRunRef": "PAYRUN-2026-11", "periodStart": "2026-11-01", "periodEnd": "2026-11-30", "pageSize": 2},
+          "expect": {"ok": true, "result": {"employees": [{"employeeRef": "EMP-001", "joiningDate": "2023-02-01", "costCentreRef": "CC-SALES"}, {"employeeRef": "EMP-002", "joiningDate": "2026-11-15", "costCentreRef": "CC-STORE"}]}},
+          "save": {"cur": "/result/nextCursor"}
+        },
+        {
+          "op": "read_employee_records",
+          "as": "payroll",
+          "input": {"payrollRunRef": "PAYRUN-2026-11", "periodStart": "2026-11-01", "periodEnd": "2026-11-30", "pageSize": 2, "cursor": "$cur"},
+          "expect": {"ok": false, "error": {"code": "invalid_request", "retryable": false, "params": {"field": "/cursor"}}},
+          "tenant": "t_demo_retail",
+          "auditIn": "tenant"
+        },
+        {
+          "op": "read_employee_records",
+          "as": "payroll",
+          "input": {"payrollRunRef": "PAYRUN-2026-11", "periodStart": "2026-11-01", "periodEnd": "2026-11-29", "pageSize": 2, "cursor": "$cur"},
+          "expect": {"ok": false, "error": {"code": "invalid_request", "retryable": false, "params": {"field": "/cursor"}}},
+          "auditIn": "tenant"
+        },
+        {
+          "op": "read_employee_records",
+          "as": "payroll",
+          "input": {"payrollRunRef": "PAYRUN-2026-11", "periodStart": "2026-11-01", "periodEnd": "2026-11-30", "pageSize": 3, "cursor": "$cur"},
+          "expect": {"ok": false, "error": {"code": "invalid_request", "retryable": false, "params": {"field": "/cursor"}}}
+        },
+        {
+          "op": "read_employee_records",
+          "as": "payroll",
+          "input": {"payrollRunRef": "PAYRUN-2026-11-B", "periodStart": "2026-11-01", "periodEnd": "2026-11-30", "pageSize": 2, "cursor": "$cur"},
+          "expect": {"ok": false, "error": {"code": "invalid_request", "retryable": false, "params": {"field": "/cursor"}}}
+        },
+        {
+          "op": "read_employee_records",
+          "as": "payroll",
+          "input": {"payrollRunRef": "PAYRUN-2026-11", "periodStart": "2026-11-02", "periodEnd": "2026-11-30", "pageSize": 2, "cursor": "$cur"},
+          "expect": {"ok": false, "error": {"code": "invalid_request", "retryable": false, "params": {"field": "/cursor"}}}
+        },
+        {
+          "op": "read_employee_records",
+          "as": "payroll_reader",
+          "input": {"payrollRunRef": "PAYRUN-2026-11", "periodStart": "2026-11-01", "periodEnd": "2026-11-30", "pageSize": 2, "cursor": "$cur"},
+          "expect": {"ok": false, "error": {"code": "invalid_request", "retryable": false, "params": {"field": "/cursor"}}}
+        },
+        {
+          "op": "read_employee_records",
+          "as": "payroll_poster",
+          "input": {"payrollRunRef": "PAYRUN-2026-11", "periodStart": "2026-11-01", "periodEnd": "2026-11-30", "pageSize": 2, "cursor": "$cur"},
+          "expect": {"ok": false, "error": {"code": "permission_denied", "retryable": false}},
+          "auditIn": "tenant"
+        },
+        {
+          "op": "read_employee_records",
+          "as": "payroll",
+          "input": {"payrollRunRef": "PAYRUN-2026-11", "periodStart": "2026-11-01", "periodEnd": "2026-11-30", "pageSize": 2, "cursor": "cur_99999999ref"},
+          "expect": {"ok": false, "error": {"code": "invalid_request", "retryable": false, "params": {"field": "/cursor"}}}
+        },
+        {
+          "op": "read_employee_records",
+          "as": "payroll",
+          "input": {"payrollRunRef": "PAYRUN-2026-11", "periodStart": "2026-11-01", "periodEnd": "2026-11-30", "pageSize": 2, "cursor": "$cur"},
+          "expect": {"ok": true, "replayed": false, "result": {"operation": "read_employee_records", "employees": [{"employeeRef": "EMP-004", "joiningDate": "2022-09-01", "leavingDate": "2026-11-20", "costCentreRef": "CC-SALES"}, {"employeeRef": "EMP-006", "joiningDate": "2020-01-01"}]}}
+        },
+        {
+          "op": "read_employee_records",
+          "as": "payroll",
+          "input": {"payrollRunRef": "PAYRUN-2026-11", "periodStart": "2026-11-01", "periodEnd": "2026-11-30", "pageSize": 2},
+          "expect": {"ok": false, "error": {"code": "tenant_not_served", "retryable": false}},
+          "tenant": "t_demo_unserved",
+          "auditIn": "security"
+        },
+        {
+          "op": "read_employee_records",
+          "as": "payroll",
+          "input": {"payrollRunRef": "PAYRUN-2026-11", "periodStart": "2026-11-01", "periodEnd": "2026-11-30", "pageSize": 2, "tenantId": "t_demo_retail"},
+          "expect": {"ok": false, "error": {"code": "invalid_request", "retryable": false}},
+          "auditIn": "tenant"
+        }
+      ]
+    },
+    {
+      "id": "BO-C-076",
+      "title": "The read's input is closed: a period that ends before it starts or does not exist, a page size outside 1 to 200, a filter on a field the read does not return, an idempotency key or a salary field asked for are invalid_request",
+      "steps": [
+        {
+          "op": "read_employee_records",
+          "as": "payroll",
+          "input": {"payrollRunRef": "PAYRUN-2026-11", "periodStart": "2026-11-01", "periodEnd": "2026-10-31", "pageSize": 2},
+          "expect": {"ok": false, "error": {"code": "invalid_request", "retryable": false, "params": {"field": "/periodEnd"}}},
+          "auditIn": "tenant"
+        },
+        {
+          "op": "read_employee_records",
+          "as": "payroll",
+          "input": {"payrollRunRef": "PAYRUN-2026-11", "periodStart": "2026-11-01", "periodEnd": "2026-11-31", "pageSize": 2},
+          "expect": {"ok": false, "error": {"code": "invalid_request", "retryable": false, "params": {"field": "/periodEnd"}}}
+        },
+        {
+          "op": "read_employee_records",
+          "as": "payroll",
+          "input": {"payrollRunRef": "PAYRUN-2026-11", "periodStart": "2026-11-01", "periodEnd": "2026-11-30", "pageSize": 0},
+          "expect": {"ok": false, "error": {"code": "invalid_request", "retryable": false}}
+        },
+        {
+          "op": "read_employee_records",
+          "as": "payroll",
+          "input": {"payrollRunRef": "PAYRUN-2026-11", "periodStart": "2026-11-01", "periodEnd": "2026-11-30", "pageSize": 201},
+          "expect": {"ok": false, "error": {"code": "invalid_request", "retryable": false}}
+        },
+        {
+          "op": "read_employee_records",
+          "as": "payroll",
+          "input": {"payrollRunRef": "PAYRUN-2026-11", "periodStart": "2026-11-01", "periodEnd": "2026-11-30", "pageSize": 2, "nationality": "SA"},
+          "expect": {"ok": false, "error": {"code": "invalid_request", "retryable": false}}
+        },
+        {
+          "op": "read_employee_records",
+          "as": "payroll",
+          "input": {"payrollRunRef": "PAYRUN-2026-11", "periodStart": "2026-11-01", "periodEnd": "2026-11-30", "pageSize": 2, "fields": ["baseSalary"]},
+          "expect": {"ok": false, "error": {"code": "invalid_request", "retryable": false}}
+        },
+        {
+          "op": "read_employee_records",
+          "as": "payroll",
+          "input": {"payrollRunRef": "PAYRUN-2026-11", "periodStart": "2026-11-01", "periodEnd": "2026-11-30", "pageSize": 2, "idempotencyKey": "01JQK000720000000000000000"},
+          "expect": {"ok": false, "error": {"code": "invalid_request", "retryable": false}}
+        },
+        {
+          "op": "read_employee_records",
+          "as": "payroll",
+          "input": {"payrollRunRef": "PAYRUN-2026-11", "periodStart": "2026-11-01", "periodEnd": "2026-11-30", "pageSize": 4},
+          "expect": {"ok": true, "replayed": false, "result": {"operation": "read_employee_records", "employees": [{"employeeRef": "EMP-001", "joiningDate": "2023-02-01", "costCentreRef": "CC-SALES"}, {"employeeRef": "EMP-002", "joiningDate": "2026-11-15", "costCentreRef": "CC-STORE"}, {"employeeRef": "EMP-004", "joiningDate": "2022-09-01", "leavingDate": "2026-11-20", "costCentreRef": "CC-SALES"}, {"employeeRef": "EMP-006", "joiningDate": "2020-01-01"}]}}
+        }
+      ]
+    },
+    {
+      "id": "BO-C-077",
+      "title": "A read is no write: it has no effect (it stores only its audit record and, while paging, its cursor state) and never replays, get_outcome and reconcile_unknown cannot target it, and an unreachable engine is engine_unavailable",
+      "steps": [
+        {
+          "op": "read_employee_records",
+          "as": "payroll",
+          "input": {"payrollRunRef": "PAYRUN-2026-11", "periodStart": "2026-11-01", "periodEnd": "2026-11-30", "pageSize": 200},
+          "expect": {"ok": true, "replayed": false, "result": {"operation": "read_employee_records", "employees": [{"employeeRef": "EMP-001", "joiningDate": "2023-02-01", "costCentreRef": "CC-SALES"}, {"employeeRef": "EMP-002", "joiningDate": "2026-11-15", "costCentreRef": "CC-STORE"}, {"employeeRef": "EMP-004", "joiningDate": "2022-09-01", "leavingDate": "2026-11-20", "costCentreRef": "CC-SALES"}, {"employeeRef": "EMP-006", "joiningDate": "2020-01-01"}]}}
+        },
+        {
+          "op": "read_employee_records",
+          "as": "payroll",
+          "input": {"payrollRunRef": "PAYRUN-2026-11", "periodStart": "2026-11-01", "periodEnd": "2026-11-30", "pageSize": 200},
+          "expect": {"ok": true, "replayed": false, "result": {"operation": "read_employee_records", "employees": [{"employeeRef": "EMP-001", "joiningDate": "2023-02-01", "costCentreRef": "CC-SALES"}, {"employeeRef": "EMP-002", "joiningDate": "2026-11-15", "costCentreRef": "CC-STORE"}, {"employeeRef": "EMP-004", "joiningDate": "2022-09-01", "leavingDate": "2026-11-20", "costCentreRef": "CC-SALES"}, {"employeeRef": "EMP-006", "joiningDate": "2020-01-01"}]}}
+        },
+        {
+          "op": "get_outcome",
+          "as": "payroll",
+          "input": {"idempotencyKey": "01JQK000770000000000000000", "operation": "read_employee_records"},
+          "expect": {"ok": false, "error": {"code": "invalid_request", "retryable": false}}
+        },
+        {
+          "op": "reconcile_unknown",
+          "as": "recon",
+          "input": {"idempotencyKey": "01JQK000770000000000000000", "operation": "read_employee_records", "reason": "operator_request"},
+          "expect": {"ok": false, "error": {"code": "invalid_request", "retryable": false}}
+        },
+        {
+          "op": "read_employee_records",
+          "as": "payroll",
+          "input": {"payrollRunRef": "PAYRUN-2026-11", "periodStart": "2026-11-01", "periodEnd": "2026-11-30", "pageSize": 2},
+          "expect": {"ok": false, "error": {"code": "engine_unavailable", "retryable": true}},
+          "inject": "unavailable"
+        }
+      ]
+    },
+    {
+      "id": "BO-C-078",
+      "title": "A posted payroll journal is reversed once, by a mirror entry the engine side builds from the journal it holds, under a human approval; the original stays posted and its run ref stays bound",
+      "steps": [
+        {"op": "post_payroll_journal", "as": "payroll", "input": {"idempotencyKey": "01JQR000000000000000000001", "payrollRunRef": "PAYRUN-2026-11", "approvalId": "APR-PAY-1", "sourceDigest": "sha256:0d1b98b6d14d5a728697b59b92967ba1351e6dcbbbd491e521478d9dfbe26f0e", "postingDate": "2026-11-30", "currency": "SAR", "lines": [{"accountRef": "ACC-SALARY-EXP", "debit": "12000.00", "credit": "0.00"}, {"accountRef": "ACC-SALARY-PAYABLE", "debit": "0.00", "credit": "12000.00"}]}, "expect": {"ok": true, "replayed": false, "result": {"operation": "post_payroll_journal", "status": "completed"}}, "save": {"jnl": "/result/effectRefs/0"}},
+        {"op": "reverse_payroll_journal", "as": "payroll", "input": {"idempotencyKey": "01JQR000000000000000000002", "payrollRunRef": "PAYRUN-2026-11", "approvalId": "APR-REV-1", "expectedDigest": "sha256:301738cb02eaed9cc9e3a4606553928cbfb41934879a5d6d5e6d23334f21145b", "postingDate": "2026-12-04", "reason": "wrong_figures"}, "expect": {"ok": true, "replayed": false, "result": {"operation": "reverse_payroll_journal", "status": "completed"}}, "save": {"rev": "/result/effectRefs/0"}},
+        {"op": "reverse_payroll_journal", "as": "payroll", "input": {"idempotencyKey": "01JQR000000000000000000002", "payrollRunRef": "PAYRUN-2026-11", "approvalId": "APR-REV-1", "expectedDigest": "sha256:301738cb02eaed9cc9e3a4606553928cbfb41934879a5d6d5e6d23334f21145b", "postingDate": "2026-12-04", "reason": "wrong_figures"}, "expect": {"ok": true, "replayed": true, "result": {"status": "completed", "effectRefs": ["$rev"]}}},
+        {"op": "get_outcome", "as": "payroll", "input": {"idempotencyKey": "01JQR000000000000000000002", "operation": "reverse_payroll_journal"}, "expect": {"ok": true, "replayed": true, "result": {"status": "completed", "effectRefs": ["$rev"]}}},
+        {"op": "get_outcome", "as": "payroll", "input": {"idempotencyKey": "01JQR000000000000000000001", "operation": "post_payroll_journal"}, "expect": {"ok": true, "replayed": true, "result": {"status": "completed", "effectRefs": ["$jnl"]}}},
+        {"op": "post_payroll_journal", "as": "payroll", "input": {"idempotencyKey": "01JQR000000000000000000003", "payrollRunRef": "PAYRUN-2026-11", "approvalId": "APR-PAY-1", "sourceDigest": "sha256:0d1b98b6d14d5a728697b59b92967ba1351e6dcbbbd491e521478d9dfbe26f0e", "postingDate": "2026-11-30", "currency": "SAR", "lines": [{"accountRef": "ACC-SALARY-EXP", "debit": "12000.00", "credit": "0.00"}, {"accountRef": "ACC-SALARY-PAYABLE", "debit": "0.00", "credit": "12000.00"}]}, "expect": {"ok": false, "error": {"code": "duplicate_effect", "retryable": false, "details": {"effectRef": "$jnl"}}}},
+        {"op": "reverse_payroll_journal", "as": "payroll", "input": {"idempotencyKey": "01JQR000000000000000000004", "payrollRunRef": "PAYRUN-2026-11", "approvalId": "APR-REV-1", "expectedDigest": "sha256:301738cb02eaed9cc9e3a4606553928cbfb41934879a5d6d5e6d23334f21145b", "postingDate": "2026-12-04", "reason": "wrong_figures"}, "expect": {"ok": false, "error": {"code": "duplicate_effect", "retryable": false, "details": {"effectRef": "$rev"}}}},
+        {"op": "reverse_payroll_journal", "as": "payroll", "input": {"idempotencyKey": "01JQR000000000000000000005", "payrollRunRef": "PAYRUN-2026-11", "approvalId": "APR-REV-1", "expectedDigest": "sha256:301738cb02eaed9cc9e3a4606553928cbfb41934879a5d6d5e6d23334f21145b", "postingDate": "2026-12-04", "reason": "wrong_accounts"}, "expect": {"ok": false, "error": {"code": "approval_required", "retryable": false}}},
+        {"op": "reverse_payroll_journal", "as": "payroll", "input": {"idempotencyKey": "01JQR000000000000000000005", "payrollRunRef": "PAYRUN-2026-11", "approvalId": "APR-REV-2", "expectedDigest": "sha256:7dae01080de98463d63c27eaf7a7c3f5ac0c6d30b3a551ec1b6ebb3f588f8f8a", "postingDate": "2026-12-04", "reason": "wrong_accounts"}, "expect": {"ok": false, "error": {"code": "natural_key_conflict", "retryable": false, "details": {"effectRef": "$rev", "mismatch": ["approvalId", "expectedDigest", "reason"]}}}}
+      ]
+    },
+    {
+      "id": "BO-C-079",
+      "title": "A reversal needs the R4 approval for this run, this date, this reason and the mirror lines: a human initiator, an owner approver who is not the initiator, an expiry, no break-glass; every refusal stores nothing under the key",
+      "steps": [
+        {"op": "post_payroll_journal", "as": "payroll", "input": {"idempotencyKey": "01JQR000000000000000000011", "payrollRunRef": "PAYRUN-2026-11", "approvalId": "APR-PAY-1", "sourceDigest": "sha256:0d1b98b6d14d5a728697b59b92967ba1351e6dcbbbd491e521478d9dfbe26f0e", "postingDate": "2026-11-30", "currency": "SAR", "lines": [{"accountRef": "ACC-SALARY-EXP", "debit": "12000.00", "credit": "0.00"}, {"accountRef": "ACC-SALARY-PAYABLE", "debit": "0.00", "credit": "12000.00"}]}, "expect": {"ok": true, "replayed": false, "result": {"operation": "post_payroll_journal", "status": "completed"}}},
+        {"op": "reverse_payroll_journal", "as": "payroll", "input": {"idempotencyKey": "01JQR000000000000000000012", "payrollRunRef": "PAYRUN-2026-11", "approvalId": "APR-PAY-1", "expectedDigest": "sha256:0d1b98b6d14d5a728697b59b92967ba1351e6dcbbbd491e521478d9dfbe26f0e", "postingDate": "2026-12-04", "reason": "wrong_figures"}, "expect": {"ok": false, "error": {"code": "approval_required", "retryable": false}}},
+        {"op": "reverse_payroll_journal", "as": "payroll", "input": {"idempotencyKey": "01JQR000000000000000000012", "payrollRunRef": "PAYRUN-2026-11", "approvalId": "APR-REV-UNMIRRORED", "expectedDigest": "sha256:38125fcb6327316bbcb1a3b05e641e29c93875ac6fab8c9a4f3c57fdd455bc2e", "postingDate": "2026-12-04", "reason": "wrong_figures"}, "expect": {"ok": false, "error": {"code": "approval_required", "retryable": false}}},
+        {"op": "reverse_payroll_journal", "as": "payroll", "input": {"idempotencyKey": "01JQR000000000000000000012", "payrollRunRef": "PAYRUN-2026-11", "approvalId": "APR-REV-NOEXP", "expectedDigest": "sha256:301738cb02eaed9cc9e3a4606553928cbfb41934879a5d6d5e6d23334f21145b", "postingDate": "2026-12-04", "reason": "wrong_figures"}, "expect": {"ok": false, "error": {"code": "approval_required", "retryable": false}}},
+        {"op": "reverse_payroll_journal", "as": "payroll", "input": {"idempotencyKey": "01JQR000000000000000000012", "payrollRunRef": "PAYRUN-2026-11", "approvalId": "APR-REV-LAPSED", "expectedDigest": "sha256:301738cb02eaed9cc9e3a4606553928cbfb41934879a5d6d5e6d23334f21145b", "postingDate": "2026-12-04", "reason": "wrong_figures"}, "expect": {"ok": false, "error": {"code": "approval_required", "retryable": false}}},
+        {"op": "reverse_payroll_journal", "as": "payroll", "input": {"idempotencyKey": "01JQR000000000000000000012", "payrollRunRef": "PAYRUN-2026-11", "approvalId": "APR-REV-SELF", "expectedDigest": "sha256:301738cb02eaed9cc9e3a4606553928cbfb41934879a5d6d5e6d23334f21145b", "postingDate": "2026-12-04", "reason": "wrong_figures"}, "expect": {"ok": false, "error": {"code": "approval_required", "retryable": false}}},
+        {"op": "reverse_payroll_journal", "as": "payroll", "input": {"idempotencyKey": "01JQR000000000000000000012", "payrollRunRef": "PAYRUN-2026-11", "approvalId": "APR-REV-AGENT", "expectedDigest": "sha256:301738cb02eaed9cc9e3a4606553928cbfb41934879a5d6d5e6d23334f21145b", "postingDate": "2026-12-04", "reason": "wrong_figures"}, "expect": {"ok": false, "error": {"code": "approval_required", "retryable": false}}},
+        {"op": "reverse_payroll_journal", "as": "payroll", "input": {"idempotencyKey": "01JQR000000000000000000012", "payrollRunRef": "PAYRUN-2026-11", "approvalId": "APR-REV-SYSINI", "expectedDigest": "sha256:301738cb02eaed9cc9e3a4606553928cbfb41934879a5d6d5e6d23334f21145b", "postingDate": "2026-12-04", "reason": "wrong_figures"}, "expect": {"ok": false, "error": {"code": "approval_required", "retryable": false}}},
+        {"op": "reverse_payroll_journal", "as": "payroll", "input": {"idempotencyKey": "01JQR000000000000000000012", "payrollRunRef": "PAYRUN-2026-11", "approvalId": "APR-REV-FIN", "expectedDigest": "sha256:301738cb02eaed9cc9e3a4606553928cbfb41934879a5d6d5e6d23334f21145b", "postingDate": "2026-12-04", "reason": "wrong_figures"}, "expect": {"ok": false, "error": {"code": "approval_required", "retryable": false}}},
+        {"op": "reverse_payroll_journal", "as": "payroll", "input": {"idempotencyKey": "01JQR000000000000000000012", "payrollRunRef": "PAYRUN-2026-11", "approvalId": "APR-REV-BG", "expectedDigest": "sha256:301738cb02eaed9cc9e3a4606553928cbfb41934879a5d6d5e6d23334f21145b", "postingDate": "2026-12-04", "reason": "wrong_figures"}, "expect": {"ok": false, "error": {"code": "approval_required", "retryable": false}}},
+        {"op": "reverse_payroll_journal", "as": "payroll", "input": {"idempotencyKey": "01JQR000000000000000000012", "payrollRunRef": "PAYRUN-2026-11", "approvalId": "APR-REV-REJECTED", "expectedDigest": "sha256:301738cb02eaed9cc9e3a4606553928cbfb41934879a5d6d5e6d23334f21145b", "postingDate": "2026-12-04", "reason": "wrong_figures"}, "expect": {"ok": false, "error": {"code": "approval_required", "retryable": false}}},
+        {"op": "reverse_payroll_journal", "as": "payroll", "input": {"idempotencyKey": "01JQR000000000000000000012", "payrollRunRef": "PAYRUN-2026-11", "approvalId": "APR-REV-MISSING", "expectedDigest": "sha256:301738cb02eaed9cc9e3a4606553928cbfb41934879a5d6d5e6d23334f21145b", "postingDate": "2026-12-04", "reason": "wrong_figures"}, "expect": {"ok": false, "error": {"code": "approval_required", "retryable": false}}},
+        {"op": "get_outcome", "as": "payroll", "input": {"idempotencyKey": "01JQR000000000000000000012", "operation": "reverse_payroll_journal"}, "expect": {"ok": true, "replayed": false, "result": {"status": "not_found"}}},
+        {"op": "reverse_payroll_journal", "as": "payroll", "input": {"idempotencyKey": "01JQR000000000000000000012", "payrollRunRef": "PAYRUN-2026-11", "approvalId": "APR-REV-OTHERRUN", "expectedDigest": "sha256:301738cb02eaed9cc9e3a4606553928cbfb41934879a5d6d5e6d23334f21145b", "postingDate": "2026-12-04", "reason": "wrong_figures"}, "expect": {"ok": false, "error": {"code": "approval_required", "retryable": false}}},
+        {"op": "reverse_payroll_journal", "as": "payroll", "input": {"idempotencyKey": "01JQR000000000000000000012", "payrollRunRef": "PAYRUN-2026-11", "approvalId": "APR-REV-1", "expectedDigest": "sha256:7dae01080de98463d63c27eaf7a7c3f5ac0c6d30b3a551ec1b6ebb3f588f8f8a", "postingDate": "2026-12-04", "reason": "wrong_figures"}, "expect": {"ok": false, "error": {"code": "approval_required", "retryable": false}}},
+        {"op": "reverse_payroll_journal", "as": "payroll", "input": {"idempotencyKey": "01JQR000000000000000000012", "payrollRunRef": "PAYRUN-2026-11", "approvalId": "APR-REV-POSTDIGEST", "expectedDigest": "sha256:0d1b98b6d14d5a728697b59b92967ba1351e6dcbbbd491e521478d9dfbe26f0e", "postingDate": "2026-12-04", "reason": "wrong_figures"}, "expect": {"ok": false, "error": {"code": "approval_required", "retryable": false}}},
+        {"op": "reverse_payroll_journal", "as": "payroll", "input": {"idempotencyKey": "01JQR000000000000000000012", "payrollRunRef": "PAYRUN-2026-11", "approvalId": "APR-REV-1", "expectedDigest": "sha256:301738cb02eaed9cc9e3a4606553928cbfb41934879a5d6d5e6d23334f21145b", "postingDate": "2026-12-04", "reason": "wrong_figures"}, "expect": {"ok": true, "replayed": false, "result": {"operation": "reverse_payroll_journal", "status": "completed"}}}
+      ]
+    },
+    {
+      "id": "BO-C-080",
+      "title": "Only the payroll service reverses a payroll journal, for itself or for a user whose role grants the reversal; posting does not imply reversing; agents, support and other services are refused",
+      "steps": [
+        {"op": "post_payroll_journal", "as": "payroll", "input": {"idempotencyKey": "01JQR000000000000000000021", "payrollRunRef": "PAYRUN-2026-11", "approvalId": "APR-PAY-1", "sourceDigest": "sha256:0d1b98b6d14d5a728697b59b92967ba1351e6dcbbbd491e521478d9dfbe26f0e", "postingDate": "2026-11-30", "currency": "SAR", "lines": [{"accountRef": "ACC-SALARY-EXP", "debit": "12000.00", "credit": "0.00"}, {"accountRef": "ACC-SALARY-PAYABLE", "debit": "0.00", "credit": "12000.00"}]}, "expect": {"ok": true, "replayed": false, "result": {"operation": "post_payroll_journal", "status": "completed"}}},
+        {"op": "reverse_payroll_journal", "as": "payroll_agent", "input": {"idempotencyKey": "01JQR000000000000000000022", "payrollRunRef": "PAYRUN-2026-11", "approvalId": "APR-REV-1", "expectedDigest": "sha256:301738cb02eaed9cc9e3a4606553928cbfb41934879a5d6d5e6d23334f21145b", "postingDate": "2026-12-04", "reason": "wrong_figures"}, "expect": {"ok": false, "error": {"code": "permission_denied", "retryable": false}}},
+        {"op": "reverse_payroll_journal", "as": "payroll_support", "input": {"idempotencyKey": "01JQR000000000000000000022", "payrollRunRef": "PAYRUN-2026-11", "approvalId": "APR-REV-1", "expectedDigest": "sha256:301738cb02eaed9cc9e3a4606553928cbfb41934879a5d6d5e6d23334f21145b", "postingDate": "2026-12-04", "reason": "wrong_figures"}, "expect": {"ok": false, "error": {"code": "permission_denied", "retryable": false}}},
+        {"op": "reverse_payroll_journal", "as": "agent", "input": {"idempotencyKey": "01JQR000000000000000000022", "payrollRunRef": "PAYRUN-2026-11", "approvalId": "APR-REV-1", "expectedDigest": "sha256:301738cb02eaed9cc9e3a4606553928cbfb41934879a5d6d5e6d23334f21145b", "postingDate": "2026-12-04", "reason": "wrong_figures"}, "expect": {"ok": false, "error": {"code": "permission_denied", "retryable": false}}},
+        {"op": "reverse_payroll_journal", "as": "user", "input": {"idempotencyKey": "01JQR000000000000000000022", "payrollRunRef": "PAYRUN-2026-11", "approvalId": "APR-REV-1", "expectedDigest": "sha256:301738cb02eaed9cc9e3a4606553928cbfb41934879a5d6d5e6d23334f21145b", "postingDate": "2026-12-04", "reason": "wrong_figures"}, "expect": {"ok": false, "error": {"code": "permission_denied", "retryable": false}}},
+        {"op": "reverse_payroll_journal", "as": "recon", "input": {"idempotencyKey": "01JQR000000000000000000022", "payrollRunRef": "PAYRUN-2026-11", "approvalId": "APR-REV-1", "expectedDigest": "sha256:301738cb02eaed9cc9e3a4606553928cbfb41934879a5d6d5e6d23334f21145b", "postingDate": "2026-12-04", "reason": "wrong_figures"}, "expect": {"ok": false, "error": {"code": "permission_denied", "retryable": false}}},
+        {"op": "reverse_payroll_journal", "as": "payroll_poster", "input": {"idempotencyKey": "01JQR000000000000000000022", "payrollRunRef": "PAYRUN-2026-11", "approvalId": "APR-REV-1", "expectedDigest": "sha256:301738cb02eaed9cc9e3a4606553928cbfb41934879a5d6d5e6d23334f21145b", "postingDate": "2026-12-04", "reason": "wrong_figures"}, "expect": {"ok": false, "error": {"code": "permission_denied", "retryable": false}}},
+        {"op": "reverse_payroll_journal", "as": "payroll_owner", "input": {"idempotencyKey": "01JQR000000000000000000022", "payrollRunRef": "PAYRUN-2026-11", "approvalId": "APR-REV-1", "expectedDigest": "sha256:301738cb02eaed9cc9e3a4606553928cbfb41934879a5d6d5e6d23334f21145b", "postingDate": "2026-12-04", "reason": "wrong_figures"}, "expect": {"ok": false, "error": {"code": "permission_denied", "retryable": false}}},
+        {"op": "reverse_payroll_journal", "as": "payroll_reverser", "input": {"idempotencyKey": "01JQR000000000000000000022", "payrollRunRef": "PAYRUN-2026-11", "approvalId": "APR-REV-1", "expectedDigest": "sha256:301738cb02eaed9cc9e3a4606553928cbfb41934879a5d6d5e6d23334f21145b", "postingDate": "2026-12-04", "reason": "wrong_figures"}, "expect": {"ok": true, "replayed": false, "result": {"operation": "reverse_payroll_journal", "status": "completed"}}}
+      ]
+    },
+    {
+      "id": "BO-C-081",
+      "title": "Only a journal this tenant holds can be reversed, never before its posting date; the input carries no lines, amounts or free text",
+      "steps": [
+        {"op": "reverse_payroll_journal", "as": "payroll", "input": {"idempotencyKey": "01JQR000000000000000000031", "payrollRunRef": "PAYRUN-2026-11", "approvalId": "APR-REV-1", "expectedDigest": "sha256:301738cb02eaed9cc9e3a4606553928cbfb41934879a5d6d5e6d23334f21145b", "postingDate": "2026-12-04", "reason": "wrong_figures"}, "expect": {"ok": false, "error": {"code": "approval_required", "retryable": false}}},
+        {"op": "post_payroll_journal", "as": "payroll", "input": {"idempotencyKey": "01JQR000000000000000000032", "payrollRunRef": "PAYRUN-2026-11", "approvalId": "APR-PAY-1", "sourceDigest": "sha256:0d1b98b6d14d5a728697b59b92967ba1351e6dcbbbd491e521478d9dfbe26f0e", "postingDate": "2026-11-30", "currency": "SAR", "lines": [{"accountRef": "ACC-SALARY-EXP", "debit": "12000.00", "credit": "0.00"}, {"accountRef": "ACC-SALARY-PAYABLE", "debit": "0.00", "credit": "12000.00"}]}, "expect": {"ok": true, "replayed": false, "result": {"operation": "post_payroll_journal", "status": "completed"}}},
+        {"op": "reverse_payroll_journal", "as": "payroll", "input": {"idempotencyKey": "01JQR000000000000000000033", "payrollRunRef": "PAYRUN-2026-11", "approvalId": "APR-REV-RETAIL", "expectedDigest": "sha256:301738cb02eaed9cc9e3a4606553928cbfb41934879a5d6d5e6d23334f21145b", "postingDate": "2026-12-04", "reason": "wrong_figures"}, "tenant": "t_demo_retail", "expect": {"ok": false, "error": {"code": "approval_required", "retryable": false}}, "auditIn": "tenant"},
+        {"op": "reverse_payroll_journal", "as": "payroll", "input": {"idempotencyKey": "01JQR000000000000000000034", "payrollRunRef": "PAYRUN-2026-11", "approvalId": "APR-REV-EARLY", "expectedDigest": "sha256:f51c295185130116b07ef438fc4617c2ec959fd3c36c44f4d22b30f37152d250", "postingDate": "2026-11-29", "reason": "wrong_figures"}, "expect": {"ok": false, "error": {"code": "invalid_request", "retryable": false, "params": {"field": "/postingDate"}}}},
+        {"op": "reverse_payroll_journal", "as": "payroll", "input": {"idempotencyKey": "01JQR000000000000000000034", "payrollRunRef": "PAYRUN-2026-11", "approvalId": "APR-REV-1", "expectedDigest": "sha256:301738cb02eaed9cc9e3a4606553928cbfb41934879a5d6d5e6d23334f21145b", "postingDate": "2026-02-30", "reason": "wrong_figures"}, "expect": {"ok": false, "error": {"code": "invalid_request", "retryable": false, "params": {"field": "/postingDate"}}}},
+        {"op": "reverse_payroll_journal", "as": "payroll", "input": {"idempotencyKey": "01JQR000000000000000000034", "payrollRunRef": "PAYRUN-2026-11", "approvalId": "APR-REV-1", "expectedDigest": "sha256:301738cb02eaed9cc9e3a4606553928cbfb41934879a5d6d5e6d23334f21145b", "postingDate": "2026-12-04", "reason": "typed in a box"}, "expect": {"ok": false, "error": {"code": "invalid_request", "retryable": false}}, "inputInvalid": true},
+        {"op": "reverse_payroll_journal", "as": "payroll", "input": {"idempotencyKey": "01JQR000000000000000000034", "payrollRunRef": "PAYRUN-2026-11", "approvalId": "APR-REV-1", "expectedDigest": "sha256:301738cb02eaed9cc9e3a4606553928cbfb41934879a5d6d5e6d23334f21145b", "postingDate": "2026-12-04", "reason": "wrong_figures", "lines": [{"accountRef": "ACC-SALARY-EXP", "debit": "0.00", "credit": "12000.00"}, {"accountRef": "ACC-SALARY-PAYABLE", "debit": "12000.00", "credit": "0.00"}]}, "expect": {"ok": false, "error": {"code": "invalid_request", "retryable": false}}, "inputInvalid": true},
+        {"op": "reverse_payroll_journal", "as": "payroll", "input": {"idempotencyKey": "01JQR000000000000000000034", "payrollRunRef": "PAYRUN-2026-11", "approvalId": "APR-REV-1", "expectedDigest": "sha256:301738cb02eaed9cc9e3a4606553928cbfb41934879a5d6d5e6d23334f21145b", "postingDate": "2026-12-04", "reason": "wrong_figures"}, "expect": {"ok": true, "replayed": false, "result": {"operation": "reverse_payroll_journal", "status": "completed"}}}
+      ]
+    },
+    {
+      "id": "BO-C-082",
+      "title": "A run whose posting is still running cannot be reversed until it settles; a reversal with an unknown outcome is reconciled before any retry, and a re-run after not_applied runs once",
+      "steps": [
+        {"op": "post_payroll_journal", "as": "payroll", "input": {"idempotencyKey": "01JQR000000000000000000041", "payrollRunRef": "PAYRUN-2026-11", "approvalId": "APR-PAY-1", "sourceDigest": "sha256:0d1b98b6d14d5a728697b59b92967ba1351e6dcbbbd491e521478d9dfbe26f0e", "postingDate": "2026-11-30", "currency": "SAR", "lines": [{"accountRef": "ACC-SALARY-EXP", "debit": "12000.00", "credit": "0.00"}, {"accountRef": "ACC-SALARY-PAYABLE", "debit": "0.00", "credit": "12000.00"}]}, "inject": "slow_commit", "expect": "transport_lost"},
+        {"op": "reverse_payroll_journal", "as": "payroll", "input": {"idempotencyKey": "01JQR000000000000000000042", "payrollRunRef": "PAYRUN-2026-11", "approvalId": "APR-REV-1", "expectedDigest": "sha256:301738cb02eaed9cc9e3a4606553928cbfb41934879a5d6d5e6d23334f21145b", "postingDate": "2026-12-04", "reason": "wrong_figures"}, "expect": {"ok": false, "error": {"code": "in_progress", "retryable": true}}},
+        {"op": "get_outcome", "as": "payroll", "input": {"idempotencyKey": "01JQR000000000000000000041", "operation": "post_payroll_journal"}, "inject": "late_commit", "expect": {"ok": true, "replayed": true, "result": {"status": "completed"}}},
+        {"op": "reverse_payroll_journal", "as": "payroll", "input": {"idempotencyKey": "01JQR000000000000000000042", "payrollRunRef": "PAYRUN-2026-11", "approvalId": "APR-REV-1", "expectedDigest": "sha256:301738cb02eaed9cc9e3a4606553928cbfb41934879a5d6d5e6d23334f21145b", "postingDate": "2026-12-04", "reason": "wrong_figures"}, "inject": "fail_unknown", "expect": {"ok": true, "result": {"status": "unknown"}}},
+        {"op": "reverse_payroll_journal", "as": "payroll", "input": {"idempotencyKey": "01JQR000000000000000000042", "payrollRunRef": "PAYRUN-2026-11", "approvalId": "APR-REV-1", "expectedDigest": "sha256:301738cb02eaed9cc9e3a4606553928cbfb41934879a5d6d5e6d23334f21145b", "postingDate": "2026-12-04", "reason": "wrong_figures"}, "expect": {"ok": false, "error": {"code": "reconcile_required", "retryable": false}}},
+        {"op": "reverse_payroll_journal", "as": "payroll", "input": {"idempotencyKey": "01JQR000000000000000000043", "payrollRunRef": "PAYRUN-2026-11", "approvalId": "APR-REV-1", "expectedDigest": "sha256:301738cb02eaed9cc9e3a4606553928cbfb41934879a5d6d5e6d23334f21145b", "postingDate": "2026-12-04", "reason": "wrong_figures"}, "expect": {"ok": false, "error": {"code": "reconcile_required", "retryable": false}}},
+        {"op": "reconcile_unknown", "as": "recon", "input": {"idempotencyKey": "01JQR000000000000000000042", "operation": "reverse_payroll_journal", "reason": "caller_saw_unknown"}, "expect": {"ok": true, "result": {"status": "not_applied"}}},
+        {"op": "reverse_payroll_journal", "as": "payroll", "input": {"idempotencyKey": "01JQR000000000000000000042", "payrollRunRef": "PAYRUN-2026-11", "approvalId": "APR-REV-1", "expectedDigest": "sha256:301738cb02eaed9cc9e3a4606553928cbfb41934879a5d6d5e6d23334f21145b", "postingDate": "2026-12-04", "reason": "wrong_figures"}, "expect": {"ok": true, "replayed": false, "result": {"operation": "reverse_payroll_journal", "status": "completed"}}}
+      ]
+    },
+    {
+      "id": "BO-C-083",
+      "title": "A run whose posting outcome is unknown cannot be reversed until reconciliation settles it; a lost reversal response is looked up, never resent under a new key",
+      "steps": [
+        {"op": "post_payroll_journal", "as": "payroll", "input": {"idempotencyKey": "01JQR000000000000000000051", "payrollRunRef": "PAYRUN-2026-11", "approvalId": "APR-PAY-1", "sourceDigest": "sha256:0d1b98b6d14d5a728697b59b92967ba1351e6dcbbbd491e521478d9dfbe26f0e", "postingDate": "2026-11-30", "currency": "SAR", "lines": [{"accountRef": "ACC-SALARY-EXP", "debit": "12000.00", "credit": "0.00"}, {"accountRef": "ACC-SALARY-PAYABLE", "debit": "0.00", "credit": "12000.00"}]}, "inject": "commit_unknown", "expect": {"ok": true, "result": {"status": "unknown"}}},
+        {"op": "reverse_payroll_journal", "as": "payroll", "input": {"idempotencyKey": "01JQR000000000000000000052", "payrollRunRef": "PAYRUN-2026-11", "approvalId": "APR-REV-1", "expectedDigest": "sha256:301738cb02eaed9cc9e3a4606553928cbfb41934879a5d6d5e6d23334f21145b", "postingDate": "2026-12-04", "reason": "wrong_figures"}, "expect": {"ok": false, "error": {"code": "reconcile_required", "retryable": false}}},
+        {"op": "reconcile_unknown", "as": "recon", "input": {"idempotencyKey": "01JQR000000000000000000051", "operation": "post_payroll_journal", "reason": "caller_saw_unknown"}, "expect": {"ok": true, "result": {"status": "completed"}}},
+        {"op": "reverse_payroll_journal", "as": "payroll", "input": {"idempotencyKey": "01JQR000000000000000000052", "payrollRunRef": "PAYRUN-2026-11", "approvalId": "APR-REV-1", "expectedDigest": "sha256:301738cb02eaed9cc9e3a4606553928cbfb41934879a5d6d5e6d23334f21145b", "postingDate": "2026-12-04", "reason": "wrong_figures"}, "inject": "lose_response", "expect": "transport_lost"},
+        {"op": "get_outcome", "as": "payroll", "input": {"idempotencyKey": "01JQR000000000000000000052", "operation": "reverse_payroll_journal"}, "expect": {"ok": true, "replayed": true, "result": {"status": "completed"}}}
+      ]
+    },
+    {
+      "id": "BO-C-084",
+      "title": "A reversal of an uneven multi-line journal mirrors every line in order and keeps each line's cost centre and employee; an approval over a mirror that drops those fields or reorders the lines never matches",
+      "steps": [
+        {"op": "post_payroll_journal", "as": "payroll", "input": {"idempotencyKey": "01JQR000000000000000000071", "payrollRunRef": "PAYRUN-2026-11-B", "approvalId": "APR-PAY-B", "sourceDigest": "sha256:8432bccbfd488138f3bed1ef7974a6288b6caa8cb4cdac008a1598e09a336dc7", "postingDate": "2026-11-30", "currency": "SAR", "lines": [{"accountRef": "ACC-SALARY-EXP", "debit": "7000.00", "credit": "0.00", "costCentreRef": "CC-SALES", "employeeRef": "EMP-001"}, {"accountRef": "ACC-SALARY-EXP", "debit": "4500.50", "credit": "0.00", "costCentreRef": "CC-STORE", "employeeRef": "EMP-002"}, {"accountRef": "ACC-GOSI-EXP", "debit": "812.25", "credit": "0.00", "costCentreRef": "CC-SALES", "employeeRef": "EMP-001"}, {"accountRef": "ACC-SALARY-PAYABLE", "debit": "0.00", "credit": "11500.50", "employeeRef": "EMP-001"}, {"accountRef": "ACC-GOSI-PAYABLE", "debit": "0.00", "credit": "812.25"}]}, "expect": {"ok": true, "replayed": false, "result": {"operation": "post_payroll_journal", "status": "completed"}}},
+        {"op": "reverse_payroll_journal", "as": "payroll", "input": {"idempotencyKey": "01JQR000000000000000000072", "payrollRunRef": "PAYRUN-2026-11-B", "approvalId": "APR-REV-B-NOFIELDS", "expectedDigest": "sha256:aa4a941b0792d9eca63d4e45a2405371b6d32c93b6f1ff07ebc53d9553aa8cf7", "postingDate": "2026-12-04", "reason": "wrong_cost_centres"}, "expect": {"ok": false, "error": {"code": "approval_required", "retryable": false}}},
+        {"op": "reverse_payroll_journal", "as": "payroll", "input": {"idempotencyKey": "01JQR000000000000000000072", "payrollRunRef": "PAYRUN-2026-11-B", "approvalId": "APR-REV-B-REORDERED", "expectedDigest": "sha256:1c4b55a95f44117920e8d5f31f485f7838a8e0e02549ad23faedd2792513b5d2", "postingDate": "2026-12-04", "reason": "wrong_cost_centres"}, "expect": {"ok": false, "error": {"code": "approval_required", "retryable": false}}},
+        {"op": "reverse_payroll_journal", "as": "payroll", "input": {"idempotencyKey": "01JQR000000000000000000072", "payrollRunRef": "PAYRUN-2026-11-B", "approvalId": "APR-REV-B", "expectedDigest": "sha256:c95a98fd59fe2777746ea268b0fa782b7eb21f51b34ee6ae5695fe63bad19127", "postingDate": "2026-12-04", "reason": "wrong_cost_centres"}, "expect": {"ok": true, "replayed": false, "result": {"operation": "reverse_payroll_journal", "status": "completed"}}}
       ]
     }
   ]

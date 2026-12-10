@@ -47,7 +47,7 @@
     "monthInLife": [
       {
         "title": "The Blueprint is drafted",
-        "body": "The owner describes the business and Sesh drafts the Blueprint. The accountant opens a read-only review of six sections: accounts, tax, e-invoicing, approval limits, posting rules and numbering."
+        "body": "The owner describes the business and {assistant} drafts the Blueprint. The accountant opens a read-only review of six sections: accounts, tax, e-invoicing, approval limits, posting rules and numbering."
       },
       {
         "title": "Your decision",
@@ -119,7 +119,7 @@
       },
       {
         "q": "Does the AI post entries or compute VAT?",
-        "a": "No. Code computes the numbers, and posting to the ledger is always done by a person. Sesh can draft or explain, and it never writes ledger, tax or payroll logic."
+        "a": "No. Code computes the numbers, and posting to the ledger is always done by a person. {assistant} can draft or explain, and it never writes ledger, tax or payroll logic."
       },
       {
         "q": "Can I work with several client companies?",
@@ -189,7 +189,7 @@
     "monthInLife": [
       {
         "title": "إعداد المخطط",
-        "body": "يصف المالك نشاطه، ويُعدّ <bdi>Sesh</bdi> مسودة المخطط. فتفتح أنت مراجعة للقراءة فقط في ستة أقسام: الحسابات، والضريبة، والفوترة الإلكترونية، وحدود الاعتماد، وقواعد الترحيل، والترقيم."
+        "body": "يصف المالك نشاطه، ويُعدّ <bdi>{assistant}</bdi> مسودة المخطط. فتفتح أنت مراجعة للقراءة فقط في ستة أقسام: الحسابات، والضريبة، والفوترة الإلكترونية، وحدود الاعتماد، وقواعد الترحيل، والترقيم."
       },
       {
         "title": "قرارك",
@@ -261,7 +261,7 @@
       },
       {
         "q": "هل يرحّل الذكاء الاصطناعي القيود أو يحسب الضريبة؟",
-        "a": "لا. الكود يحسب الأرقام، والترحيل إلى الدفتر يقوم به شخص دائما. يستطيع <bdi>Sesh</bdi> أن يعدّ مسودة أو يشرح، لكنه لا يكتب أي منطق للدفاتر أو الضريبة أو الرواتب."
+        "a": "لا. الكود يحسب الأرقام، والترحيل إلى الدفتر يقوم به شخص دائما. يستطيع <bdi>{assistant}</bdi> أن يعدّ مسودة أو يشرح، لكنه لا يكتب أي منطق للدفاتر أو الضريبة أو الرواتب."
       },
       {
         "q": "هل أستطيع العمل مع عدة شركات من عملائي؟",

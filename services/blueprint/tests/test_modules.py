@@ -909,12 +909,12 @@ def test_bp_mod_006_short_plain_literals_pass(value):
     assert "BP-MOD-006" not in codes(bp)
 
 
-def test_bp_mod_006_presence_on_an_undeclared_field_carries_no_data_and_passes():
-    """Deliberate: a presence test has no value, so an engine field the Blueprint may not declare (BP-MOD-001) can
-    still be tested for presence."""
+def test_bp_mod_006_presence_on_an_undeclared_field_is_refused():
+    """BPL-060: filter fields resolve for every op. An undeclared field cannot be hidden, so nothing could limit who
+    learns its member count."""
     bp = example()
     _seg(bp, 1)["filters"][0] = {"field": "company", "op": "is_set"}
-    assert "BP-MOD-006" not in codes(bp)
+    assert "BP-MOD-006" in codes(bp)
 
 
 @pytest.mark.parametrize("ftype,value", [("date", "2026-01-01"), ("datetime", "2026-01-01T09:30:00Z"),
@@ -1104,12 +1104,12 @@ def test_bp_mod_006_a_field_hidden_from_a_role_outside_the_segment_passes():
     assert "BP-MOD-006" not in codes(bp)
 
 
-def test_bp_mod_006_presence_on_an_undeclared_engine_field_passes():
-    """Presence on a field the Blueprint does not declare is not visibility-checked here (BPL-060 duty): it cannot
-    be hidden, because hiddenFields may only name declared fields (BP-REF-001)."""
+def test_bp_mod_006_presence_on_an_undeclared_engine_field_is_refused():
+    """BPL-060: a field the Blueprint does not declare cannot be hidden (hiddenFields may only name declared fields,
+    BP-REF-001), so a presence test on it is refused."""
     bp = example()
     _seg(bp, 1)["filters"] = [{"field": "engine_only", "op": "is_set"}]
-    assert "BP-MOD-006" not in codes(bp)         # presence on an undeclared engine field still passes
+    assert "BP-MOD-006" in codes(bp)
     _set_hidden(bp, "owner", "lead", ["engine_only"])
     assert "BP-REF-001" in validate(bp).codes()  # so the visibility check never sees a hidden undeclared field
 
@@ -1293,6 +1293,49 @@ def test_bp_mod_006_link_field_sharing_a_relation_id_is_still_judged(restrict):
     else:
         next(f for f in entity(bp, "lead")["fields"] if f["id"] == "campaign")["visibleToRoles"] = ["sales_rep"]
     assert "BP-MOD-006" in codes(bp)
+
+
+@pytest.mark.parametrize("flt", [{"field": "camp_ref", "op": "is_set"},
+                                 {"field": "camp_ref", "op": "eq", "value": "camp_0001"}])
+def test_bp_mod_006_bare_relation_id_needs_a_row_on_its_target(flt):
+    """#616 review Low 4 (#643 line-by-line item 1): a filter on a bare relation id shows which members have a record
+    in the relation's target, so every segment role needs a permission row there."""
+    bp = example()
+    _seg(bp, 1)["filters"] = [flt]
+    entity(bp, "lead").setdefault("relations", []).append(
+        {"id": "camp_ref", "target": "campaign", "cardinality": "one", "kind": "reference"})
+    assert "BP-MOD-006" not in codes(bp)             # owner has a row on campaign
+    _seg(bp, 1)["visibleToRoles"] = ["owner", "sales_rep"]
+    assert "BP-MOD-006" in codes(bp)                 # sales_rep has no row on campaign
+
+
+def test_bp_mod_006_bare_child_table_relation_follows_the_parent_row():
+    bp = example()
+    _seg(bp, 1)["visibleToRoles"] = ["owner", "sales_rep"]
+    _seg(bp, 1)["filters"] = [{"field": "lines", "op": "is_set"}]
+    bind_child(bp, "lead", "lead_line", [field("qty")])
+    assert "BP-MOD-006" not in codes(bp)
+
+
+def test_bp_mod_006_bare_relation_to_a_missing_entity_is_refused():
+    bp = example()
+    _seg(bp, 1)["filters"] = [{"field": "ghost", "op": "is_set"}]
+    entity(bp, "lead").setdefault("relations", []).append(
+        {"id": "ghost", "target": "no_such_entity", "cardinality": "one", "kind": "reference"})
+    assert "BP-MOD-006" in codes(bp)
+
+
+def test_bp_mod_006_shared_id_with_different_targets_checks_both_rows():
+    """#616 review Low 5 remainder (#643 line-by-line item 2): a relation and a link field share an id but point at
+    different entities; every segment role needs a row on both targets."""
+    bp = example()
+    _seg(bp, 1)["visibleToRoles"] = ["owner", "sales_rep"]
+    _seg(bp, 1)["filters"] = [{"field": "campaign.customer_name", "op": "is_set"}]
+    entity(bp, "lead").setdefault("relations", []).append(
+        {"id": "campaign", "target": "customer", "cardinality": "one", "kind": "reference"})
+    assert "BP-MOD-006" in codes(bp)                 # sales_rep reads customer, not the link's target campaign
+    _seg(bp, 1)["visibleToRoles"] = ["owner"]
+    assert "BP-MOD-006" not in codes(bp)             # owner has rows on both
 
 
 def test_bp_mod_006_empty_segment_roles_skip_the_role_checks():

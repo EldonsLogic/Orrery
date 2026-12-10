@@ -7,6 +7,7 @@ import { canEditBranding } from '../../../settings/branding/access';
 import { DEFAULT_PRIMARY, derive, normHex, rawPairs, type Pair, type Theme } from '../../../settings/branding/colour';
 import { createBrandingController } from '../../../settings/branding/controller';
 import { createFakeBrandingPort, type BrandingPort, type BrandingSettings } from '../../../settings/branding/port';
+import { FAVICON_WARNING_KEY, faviconPlan } from '../../../settings/branding/favicon';
 import { fixtureBlueprint } from '../../../blueprint/fixture';
 import { plainText } from '../../../factory/text';
 import { cx } from '../../../ui/cx';
@@ -16,6 +17,10 @@ import { useSession } from '../../shell/SessionProvider';
 import styles from './BrandingScreen.module.css';
 
 type Translate = (key: string, values?: Record<string, string | number>) => string;
+
+/** The tab icon tile reads only the light primary and its label (one icon for both themes). */
+const tileVars = (theme: Theme) =>
+  ({ '--color-primary': theme.vars['--color-primary'], '--color-primary-label': theme.vars['--color-primary-label'] }) as CSSProperties;
 
 /** Settings > Branding (WEB-007). The session decides who may edit; the data comes from a fake port until the gateway exists. */
 export function BrandingScreen({ portFor }: { portFor?: (tenantId: string) => BrandingPort }) {
@@ -36,10 +41,12 @@ export function BrandingScreen({ portFor }: { portFor?: (tenantId: string) => Br
     );
   }
   // The key throws the editor's state away on a workspace switch.
-  return <BrandingEditor key={tenantId} port={port} initial={null} />;
+  // The tab icon letter comes from the workspace name, never the person's name.
+  const workspaceName = session.memberships.find((m) => m.tenantId === tenantId)?.name ?? '';
+  return <BrandingEditor key={tenantId} port={port} initial={null} workspaceName={workspaceName} />;
 }
 
-export function BrandingEditor({ port, initial }: { port: BrandingPort; initial: BrandingSettings | null }) {
+export function BrandingEditor({ port, initial, workspaceName = '' }: { port: BrandingPort; initial: BrandingSettings | null; workspaceName?: string }) {
   const t = useTranslations('branding');
   const tr = t as unknown as Translate;
   const locale = useLocale();
@@ -49,6 +56,7 @@ export function BrandingEditor({ port, initial }: { port: BrandingPort; initial:
   const { text, logo, logoError, status, loaded } = useSyncExternalStore(ctrl.subscribe, ctrl.get, ctrl.get);
   const logoId = useId();
   const editable = loaded === 'ready';
+  const icon = useMemo(() => faviconPlan({ displayName: workspaceName, logo }), [workspaceName, logo]);
 
   const result = useMemo(() => derive(text), [text]);
   const raw = useMemo(() => rawPairs(text), [text]);
@@ -257,6 +265,29 @@ export function BrandingEditor({ port, initial }: { port: BrandingPort; initial:
               </Alert>
             )}
             {result.status === 'rejected' && raw ? failedList(raw) : null}
+            {result.status === 'ok' ? (
+              // BRD-008: what the browser tab icon will show. Text only: the uploaded file is never rendered here.
+              <section className={styles.favicon} aria-labelledby="branding-favicon-title">
+                <h3 id="branding-favicon-title" className={styles.faviconTitle}>{t('favicon.title')}</h3>
+                <div className={styles.faviconRow}>
+                  {icon.source === 'monogram' ? (
+                    <span className={styles.faviconTile} data-favicon-tile="true" aria-hidden="true" style={tileVars(result.light)}>{icon.letter}</span>
+                  ) : null}
+                  <p className={styles.settingBody}>{icon.source === 'mark'
+                      ? t('favicon.mark')
+                      : icon.letter === '?'
+                        ? t('favicon.noLetter')
+                        : t.rich('favicon.letter', { letter: icon.letter, l: (c) => <bdi>{c}</bdi> })}</p>
+                </div>
+                {icon.warnings.length > 0 ? (
+                  <ul className={styles.faviconNotes}>
+                    {icon.warnings.map((w) => (
+                      <li key={w}>{tr(FAVICON_WARNING_KEY[w].replace(/^branding\./, ''))}</li>
+                    ))}
+                  </ul>
+                ) : null}
+              </section>
+            ) : null}
           </Card>
         </aside>
       </div>

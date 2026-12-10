@@ -49,6 +49,8 @@ class Consent:
     granted_at: float
     revoked_at: float | None = None
     granted_by: str | None = None  # user who gave it; must equal user_id (design section 9), else refused
+    text_version: str | None = None  # version of the consent text the user saw (design section 9), else refused
+    language: str | None = None  # language of that text, one of LOCALES (design section 9), else refused
 
 
 @dataclass(frozen=True)

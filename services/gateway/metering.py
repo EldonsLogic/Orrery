@@ -142,6 +142,7 @@ class CallUsage:
     audit_id: str | None = None
     latency_ms: int | None = None
     metadata: Mapping[str, Any] | None = None
+    cache_hit: bool = False  # served from the response cache: no provider dispatch, zero usage
 
     def __post_init__(self) -> None:
         _require_short_str("model_id", self.model_id)
@@ -153,6 +154,10 @@ class CallUsage:
         cached = require_non_negative_int("cached_tokens", self.cached_tokens)
         if cached > inp:
             raise ValueError(f"cached_tokens ({cached}) cannot exceed input_tokens ({inp})")
+        if not isinstance(self.cache_hit, bool):
+            raise ValueError("cache_hit must be a boolean")
+        if self.cache_hit and (inp or self.output_tokens):
+            raise ValueError("a response-cache hit must have zero usage")
         if self.agent_id is not None:
             _require_short_str("agent_id", self.agent_id)
         if self.prompt_version is not None:
@@ -282,6 +287,8 @@ def build_ai_usage_event(
     """Build an unstamped Contract 4 `meter.ai_usage` event conforming to envelope + data.meter schema."""
     if not is_valid_ulid(event_id):
         raise ValueError(f"Invalid ULID event_id: {event_id!r}")
+    if usage.cache_hit and cost.cost_micro_usd:
+        raise ValueError("a response-cache hit must have zero cost")
 
     source: dict[str, Any] = {"service": "gateway"}
     if ctx.component is not None:
@@ -289,6 +296,7 @@ def build_ai_usage_event(
     if ctx.blueprint_revision is not None:
         source["blueprint_revision"] = ctx.blueprint_revision
 
+    # Contract 4 closes `trace` to these four fields; anything else belongs in `data`.
     trace: dict[str, Any] = {"model_id": usage.model_id}
     if usage.prompt_version is not None:
         trace["prompt_version"] = usage.prompt_version
@@ -307,6 +315,8 @@ def build_ai_usage_event(
         "purpose": usage.purpose,
         "agent_id": usage.agent_id,
     }
+    if usage.cache_hit:  # model-call contract section 8: absent on every other event
+        data["cache_hit"] = True
 
     ts = _iso_z(occurred_at)
     return {

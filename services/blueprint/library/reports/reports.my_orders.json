@@ -1,0 +1,66 @@
+{
+  "$schema": "../../../../contracts/component.manifest.schema.json",
+  "id": "reports.my_orders",
+  "version": "0.1.0",
+  "kind": "configurable",
+  "name": {
+    "ar": "طلباتي",
+    "en": "My orders"
+  },
+  "description": "My orders report of the trading and distribution template; the template limits its rows by the viewer's role scope. Declares the report artifact `my_orders`; the definition (metrics, filters, roles) comes from the Blueprint. Computes no figure.",
+  "provides": [
+    {
+      "capability": "reports.my_orders.view",
+      "artifacts": [
+        {
+          "type": "report",
+          "ref": "my_orders"
+        }
+      ]
+    }
+  ],
+  "requires": [
+    {
+      "capability": "core.sales_order.entities",
+      "versionRange": "^0.1.0"
+    }
+  ],
+  "parameters": [],
+  "tests": [
+    {
+      "id": "report_library",
+      "kind": "unit",
+      "path": "services/blueprint/tests/registry/test_report_library.py",
+      "blocking": true
+    }
+  ],
+  "certification": {
+    "level": "tested",
+    "touchesLedgerOrTax": false
+  },
+  "engineCompatibility": {
+    "adapter": "change_engine",
+    "engineRange": ">=0.1.0 <1.0.0",
+    "testedAgainst": [
+      "set-example"
+    ]
+  },
+  "licence": {
+    "spdx": "LicenseRef-Proprietary"
+  },
+  "owner": {
+    "github": "EldonsLogic"
+  },
+  "i18n": {
+    "locales": [
+      "ar",
+      "en"
+    ],
+    "rtlVerified": false
+  },
+  "dataHandling": {
+    "storesPersonalData": false,
+    "sendsDataToModels": false,
+    "promotableToLibrary": false
+  }
+}

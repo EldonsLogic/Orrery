@@ -4,7 +4,9 @@ import { useLocale, useTranslations } from 'next-intl';
 import { usePathname } from 'next/navigation';
 import Link from 'next/link';
 import { Icon, Mark, type IconName } from '../../ui';
-import { buildNav } from '../../lib/navigation';
+import { buildNav, isCurrent, screenLinks, type NavItem } from '../../lib/navigation';
+import { fixtureHomes } from '../../departments/fixture';
+import { fixtureDefinitions } from '../../reports/fixture';
 import { BUILD_STAGES, stageProgress } from '../../lib/buildProgress';
 import { callerOf, type SessionClaims } from '../../lib/session';
 import { canViewBlueprint } from '../../blueprint/access';
@@ -12,6 +14,11 @@ import { canEditBranding } from '../../settings/branding/access';
 import { canEditDocumentTemplates } from '../../settings/documents/access';
 import { fixtureBlueprint } from '../../blueprint/fixture';
 import { fixtureData } from '../../records/fixture/rows';
+import { maySee as maySeeCrm } from '../crm/fixture';
+import { maySee as maySeeMarketing } from '../marketing/fixture';
+import { maySee as maySeeManufacturing } from '../manufacturing/fixture';
+import { projectsFixture } from '../projects/fixture';
+import { visibleViews } from '../projects/logic';
 import styles from './Shell.module.css';
 
 // Icons through the one Icon component (placeholder set until the brand icon set exists); the label carries the meaning.
@@ -24,6 +31,12 @@ const ICONS: Readonly<Record<string, IconName>> = {
   item: 'package',
   sales_order: 'cart',
   sales_invoice: 'receipt',
+  departments: 'departments',
+  reports: 'chart',
+  crm: 'users',
+  marketing: 'empty',
+  projects: 'statusDone',
+  manufacturing: 'package',
 };
 
 export function SideNav({ claims, buildState, onNavigate }: { claims: SessionClaims; buildState?: string; onNavigate: () => void }) {
@@ -34,7 +47,14 @@ export function SideNav({ claims, buildState, onNavigate }: { claims: SessionCla
   const caller = callerOf(claims);
   const sections = buildNav(fixtureData, caller, locale, { home: t('home') }).map((s) => {
     if (s.id !== 'workspace') return s;
-    const extra = [{ id: 'chat', label: t('chat'), href: '/chat/' }];
+    const extra: NavItem[] = [
+      { id: 'chat', label: t('chat'), href: '/chat/' },
+      ...screenLinks(fixtureHomes, fixtureDefinitions, caller, { departments: t('departments'), reports: t('reports') }),
+    ];
+    if (maySeeCrm(caller.roleIds)) extra.push({ id: 'crm', label: t('crm'), href: '/crm/' });
+    if (maySeeMarketing(caller.roleIds)) extra.push({ id: 'marketing', label: t('marketing'), href: '/marketing/' });
+    if (visibleViews(projectsFixture.views, caller.roleIds).length > 0) extra.push({ id: 'projects', label: t('projects'), href: '/projects/' });
+    if (maySeeManufacturing(caller.roleIds)) extra.push({ id: 'manufacturing', label: t('manufacturing'), href: '/manufacturing/' });
     if (canViewBlueprint(fixtureBlueprint, caller)) extra.push({ id: 'blueprint', label: t('blueprint'), href: '/blueprint/' });
     if (canEditBranding(fixtureBlueprint, caller)) extra.push({ id: 'branding', label: t('branding'), href: '/settings/branding/' });
     if (canEditDocumentTemplates(fixtureBlueprint, caller)) extra.push({ id: 'documents', label: t('documents'), href: '/settings/documents/' });
@@ -54,7 +74,7 @@ export function SideNav({ claims, buildState, onNavigate }: { claims: SessionCla
           </h2>
           <ul className={styles.navList}>
             {s.items.map((i) => {
-              const current = pathname.startsWith(i.href);
+              const current = isCurrent(i, pathname);
               return (
                 <li key={i.id}>
                   {/* data-label feeds the rail tooltip (CSS, hidden from assistive technology); the span is the accessible name. */}

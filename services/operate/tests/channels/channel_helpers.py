@@ -25,7 +25,7 @@ class Rig:
         self.svc = ChannelService(**args)
 
     def opt_in(self, channel, user="u1", tenant="t1", address=None):
-        self.consent.grant(tenant, user, channel, "notifications", 1.0)
+        self.consent.grant(tenant, user, channel, "notifications", 1.0, text_version="consent-v1", language="ar")
         self.bindings.bind(tenant, user, channel, address or f"{channel}-addr-{user}", self.now[0])
 
     def outcomes(self, channel):

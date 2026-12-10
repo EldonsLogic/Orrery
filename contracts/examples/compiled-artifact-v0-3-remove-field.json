@@ -1,0 +1,273 @@
+{
+  "artifactId": "art_0ee02a5d436999eb87495f610a8e310f",
+  "artifactSchema": "0.3.0",
+  "blueprint": {
+    "base": {
+      "hash": "sha256:220d83b26d97ed024ede34c160247815d16526ed37f0944c7539df1ddaf8ddfd",
+      "revision": 2
+    },
+    "diffHash": "sha256:4411e341b91db3799f4a23132da8aacc4ab33a10017802128ccf56e92e5ec647",
+    "id": "example-trading-001",
+    "target": {
+      "hash": "sha256:dc62fccda07de69ca49a59fcc9b479d0bced36c0740c8fa24b38056d35e57a49",
+      "revision": 3
+    }
+  },
+  "compiler": {
+    "name": "bpl-compiler",
+    "version": "0.1.0"
+  },
+  "components": [
+    {
+      "certificationLevel": "reviewed",
+      "id": "compliance.zatca_sa",
+      "manifestDigest": "sha256:2430eb392250c233f29f25814f8acbcc490f653fa7f52ac6324485a3d57dbc80",
+      "version": "0.1.0"
+    },
+    {
+      "certificationLevel": "tested",
+      "id": "core.customer",
+      "manifestDigest": "sha256:9a80438b51824a7a20a3858f058bb204e9333d4eb26a40d34b3d1fec05526f4e",
+      "version": "0.1.0"
+    },
+    {
+      "certificationLevel": "tested",
+      "id": "core.item",
+      "manifestDigest": "sha256:6ece121b1922acb967579a362c6628e22029eff9d3d88134b6758ddedcb17be2",
+      "version": "0.1.0"
+    },
+    {
+      "certificationLevel": "reviewed",
+      "id": "core.sales_invoice",
+      "manifestDigest": "sha256:9671d7c285a36c1b94b7557439556debe4203f077729f3378d70aab85930e348",
+      "version": "0.1.0"
+    },
+    {
+      "certificationLevel": "tested",
+      "id": "core.sales_order",
+      "manifestDigest": "sha256:96d852783c9a6340a7190664c9cabe9e63345866d8c2b5a54ee65da6982d373d",
+      "version": "0.1.0"
+    }
+  ],
+  "engineTarget": {
+    "adapter": "change_engine",
+    "versionSet": "set-example"
+  },
+  "integrity": {
+    "algorithm": "sha256-canonical-json-v1",
+    "contentHash": "sha256:0ee02a5d436999eb87495f610a8e310fd8957d6dc56ff70122c19ca021a4d846",
+    "signature": null
+  },
+  "inverse": {
+    "artifactId": "art_227215af35280f26f71952ba36152875",
+    "artifactSchema": "0.3.0",
+    "blueprint": {
+      "base": {
+        "hash": "sha256:dc62fccda07de69ca49a59fcc9b479d0bced36c0740c8fa24b38056d35e57a49",
+        "revision": 3
+      },
+      "diffHash": "sha256:82ad0e34afd2e513d41bff9f9627b1e427fec9e64d00750d4f51c29a08fd76cf",
+      "id": "example-trading-001",
+      "target": {
+        "hash": "sha256:220d83b26d97ed024ede34c160247815d16526ed37f0944c7539df1ddaf8ddfd",
+        "revision": 2
+      }
+    },
+    "compiler": {
+      "name": "bpl-compiler",
+      "version": "0.1.0"
+    },
+    "components": [
+      {
+        "certificationLevel": "reviewed",
+        "id": "compliance.zatca_sa",
+        "manifestDigest": "sha256:2430eb392250c233f29f25814f8acbcc490f653fa7f52ac6324485a3d57dbc80",
+        "version": "0.1.0"
+      },
+      {
+        "certificationLevel": "tested",
+        "id": "core.customer",
+        "manifestDigest": "sha256:9a80438b51824a7a20a3858f058bb204e9333d4eb26a40d34b3d1fec05526f4e",
+        "version": "0.1.0"
+      },
+      {
+        "certificationLevel": "tested",
+        "id": "core.item",
+        "manifestDigest": "sha256:6ece121b1922acb967579a362c6628e22029eff9d3d88134b6758ddedcb17be2",
+        "version": "0.1.0"
+      },
+      {
+        "certificationLevel": "reviewed",
+        "id": "core.sales_invoice",
+        "manifestDigest": "sha256:9671d7c285a36c1b94b7557439556debe4203f077729f3378d70aab85930e348",
+        "version": "0.1.0"
+      },
+      {
+        "certificationLevel": "tested",
+        "id": "core.sales_order",
+        "manifestDigest": "sha256:96d852783c9a6340a7190664c9cabe9e63345866d8c2b5a54ee65da6982d373d",
+        "version": "0.1.0"
+      }
+    ],
+    "engineTarget": {
+      "adapter": "change_engine",
+      "versionSet": "set-example"
+    },
+    "integrity": {
+      "algorithm": "sha256-canonical-json-v1",
+      "contentHash": "sha256:227215af35280f26f71952ba361528752443991ab966cb50b5d0a04c93faae99",
+      "signature": null
+    },
+    "inverse": null,
+    "kind": "inverse",
+    "postConditions": [
+      {
+        "check": "exists",
+        "id": "pc_001",
+        "pointer": "/entities/customer/fields/payment_terms_days"
+      },
+      {
+        "check": "count_equals",
+        "expected": 5,
+        "id": "pc_002",
+        "pointer": "/entities/customer/fields"
+      }
+    ],
+    "risk": {
+      "counts": {
+        "access": 0,
+        "branding": 0,
+        "compliance": 0,
+        "config": 0,
+        "cosmetic": 1,
+        "data_shape": 1,
+        "destructive": 0
+      },
+      "irreversibleSteps": 0,
+      "maxImpact": "data_shape",
+      "needsDdlPlanGate": true,
+      "requiresTeamReview": false,
+      "total": 2,
+      "touchesAccess": false,
+      "touchesCompliance": false,
+      "touchesLedgerOrTax": false
+    },
+    "skippedOps": [
+      {
+        "pointer": "/meta/revision",
+        "reason": "meta"
+      }
+    ],
+    "steps": [
+      {
+        "ddlImpact": "additive",
+        "impact": "data_shape",
+        "kind": "field.add",
+        "params": {
+          "definition": {
+            "id": "payment_terms_days",
+            "labels": {
+              "ar": "مدة السداد بالأيام",
+              "en": "Payment terms (days)"
+            },
+            "max": 365,
+            "min": 0,
+            "type": "integer"
+          }
+        },
+        "phase": 5,
+        "pointer": "/entities/customer/fields/payment_terms_days",
+        "reversible": true,
+        "seq": 1,
+        "sourceOps": [
+          "/entities/customer/fields/payment_terms_days"
+        ],
+        "subject": {
+          "id": "payment_terms_days",
+          "kind": "field",
+          "parents": [
+            {
+              "id": "customer",
+              "kind": "entity"
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "kind": "forward",
+  "postConditions": [
+    {
+      "check": "quarantined",
+      "id": "pc_001",
+      "pointer": "/entities/customer/fields/payment_terms_days"
+    },
+    {
+      "check": "count_equals",
+      "expected": 4,
+      "id": "pc_002",
+      "pointer": "/entities/customer/fields"
+    }
+  ],
+  "risk": {
+    "counts": {
+      "access": 0,
+      "branding": 0,
+      "compliance": 0,
+      "config": 0,
+      "cosmetic": 1,
+      "data_shape": 0,
+      "destructive": 1
+    },
+    "irreversibleSteps": 0,
+    "maxImpact": "destructive",
+    "needsDdlPlanGate": true,
+    "requiresTeamReview": false,
+    "total": 2,
+    "touchesAccess": false,
+    "touchesCompliance": false,
+    "touchesLedgerOrTax": false
+  },
+  "skippedOps": [
+    {
+      "pointer": "/meta/revision",
+      "reason": "meta"
+    }
+  ],
+  "steps": [
+    {
+      "ddlImpact": "none",
+      "impact": "destructive",
+      "kind": "field.quarantine",
+      "params": {
+        "definition": {
+          "id": "payment_terms_days",
+          "labels": {
+            "ar": "مدة السداد بالأيام",
+            "en": "Payment terms (days)"
+          },
+          "max": 365,
+          "min": 0,
+          "type": "integer"
+        }
+      },
+      "phase": 15,
+      "pointer": "/entities/customer/fields/payment_terms_days",
+      "reversible": true,
+      "seq": 1,
+      "sourceOps": [
+        "/entities/customer/fields/payment_terms_days"
+      ],
+      "subject": {
+        "id": "payment_terms_days",
+        "kind": "field",
+        "parents": [
+          {
+            "id": "customer",
+            "kind": "entity"
+          }
+        ]
+      }
+    }
+  ]
+}

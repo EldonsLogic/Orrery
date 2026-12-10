@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { renderToString } from 'react-dom/server';
 import { DatePicker, type DatePickerLabels } from './index';
 import {
@@ -149,6 +149,46 @@ describe('Keyboard navigation', () => {
     expect(out).toContain('Muharram 1447 AH');
     expect(out.match(/data-iso=/g)?.length).toBeGreaterThanOrEqual(29);
     expect(out.match(/data-iso=/g)?.length).toBeLessThanOrEqual(30);
+  });
+});
+
+describe('Today in the grid', () => {
+  // Local-time constructor: the picker reads "today" with local getters.
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date(2025, 5, 15, 12));
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  const current = (out: string) => (out.match(/<button[^>]*>/g) ?? []).filter((tag) => tag.includes('aria-current='));
+  const expectOnlyToday = (out: string) => {
+    expect(current(out)).toHaveLength(1);
+    expect(current(out)[0]).toContain('aria-current="date"');
+    expect(current(out)[0]).toContain('data-iso="2025-06-15"');
+    expect(out.match(/aria-current=/g)).toHaveLength(1);
+  };
+
+  it('marks only today with aria-current="date", apart from the selected day', () => {
+    const out = html(<DatePicker {...props} value="2025-06-26" calendar="gregorian" defaultOpen />);
+    expectOnlyToday(out);
+    expect(out.match(/aria-selected="true"/g)).toHaveLength(1);
+  });
+  it('keeps both states when today is the selected day', () => {
+    const out = html(<DatePicker {...props} value="2025-06-15" calendar="gregorian" defaultOpen />);
+    expectOnlyToday(out);
+    expect(out).toMatch(/aria-selected="true"><button[^>]*aria-current="date"/);
+  });
+  it('marks nothing in a month that does not contain today', () => {
+    const out = html(<DatePicker {...props} value="" initialView="2025-09-10" calendar="gregorian" defaultOpen />);
+    expect(out).toContain('role="grid"');
+    expect(out).not.toContain('aria-current');
+  });
+  it('marks the same day in a Hijri grid, right to left in Arabic', () => {
+    expectOnlyToday(
+      html(<DatePicker {...props} locale="ar" dir="rtl" numberSystem="arab" value="2025-06-15" calendar="hijri" defaultOpen />),
+    );
   });
 });
 

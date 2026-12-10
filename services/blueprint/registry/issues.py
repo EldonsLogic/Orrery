@@ -13,6 +13,7 @@ EVIDENCE = "REG-006"        # blocking tests not evidenced as passed
 FILE = "REG-007"            # file rejected: name, type, size, symlink, unreadable, not JSON, id/name mismatch
 COPYLEFT = "REG-009"        # third-party copyleft licence not reviewed, or AGPL (needs an ADR)
 DRAFT = "REG-010"           # draft certification level: admitted, not usable by tenants
+SELF_REVIEW = "REG-011"     # owner.github listed in certification.reviewedBy (ADR-0034): an owner never reviews their own component
 
 ERROR, WARNING = "error", "warning"
 

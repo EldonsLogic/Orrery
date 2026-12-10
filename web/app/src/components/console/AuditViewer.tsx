@@ -9,6 +9,7 @@ import type { AuditEntry } from '../../console/types';
 import { useConsole } from './ConsoleProvider';
 import { AuditGate } from './AuditGate';
 import { useViewAudit } from './useViewAudit';
+import { LangText } from '../../ui/LangText';
 import styles from './Console.module.css';
 
 /** Grant and access events, read only. Support sees its own entries; wider roles see all. */
@@ -63,7 +64,7 @@ export function AuditViewer() {
             { key: 'action', header: t('col.action'), render: (e) => t(`actions.${e.action}`) },
             { key: 'decision', header: t('col.decision'), render: (e) => <Badge tone={e.decision === 'allow' ? 'success' : 'danger'}>{t(`decision.${e.decision}`)}</Badge> },
             { key: 'actor', header: t('col.actor'), render: (e) => <bdi dir="ltr" className={styles.mono}>{e.subject ?? '-'}</bdi> },
-            { key: 'tenant', header: t('col.tenant'), render: (e) => (e.tenant ? tenantName(e.tenant) : '-') },
+            { key: 'tenant', header: t('col.tenant'), render: (e) => (e.tenant ? <LangText text={tenantName(e.tenant)} /> : '-') },
             { key: 'code', header: t('col.code'), render: (e) => <bdi dir="ltr" className={styles.mono}>{e.code}</bdi> },
           ]}
         />

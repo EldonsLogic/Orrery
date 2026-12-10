@@ -24,7 +24,7 @@
       },
       {
         "heading": "The AI drafts, code computes, a person approves",
-        "body": "Sesh, the assistant, drafts entries, quotes and messages. Code computes every amount and tax figure. A person approves anything that moves money or reaches a customer. The AI never writes the ledger or tax logic."
+        "body": "{assistant}, the assistant, drafts entries, quotes and messages. Code computes every amount and tax figure. A person approves anything that moves money or reaches a customer. The AI never writes the ledger or tax logic."
       },
       {
         "heading": "Every action is on record",
@@ -162,7 +162,7 @@
       },
       {
         "heading": "الذكاء الاصطناعي يُعدّ، والكود يحسب، وشخص يعتمد",
-        "body": "يُعدّ <bdi>Sesh</bdi>، المساعد الذكي، مسودات القيود وعروض الأسعار والرسائل. ويحسب الكود كل مبلغ وكل رقم ضريبي. ويعتمد شخص كل ما يحرّك المال أو يصل إلى عميل. أما منطق الدفتر والضرائب فلا يكتبه الذكاء الاصطناعي أبدا."
+        "body": "يُعدّ <bdi>{assistant}</bdi>، المساعد الذكي، مسودات القيود وعروض الأسعار والرسائل. ويحسب الكود كل مبلغ وكل رقم ضريبي. ويعتمد شخص كل ما يحرّك المال أو يصل إلى عميل. أما منطق الدفتر والضرائب فلا يكتبه الذكاء الاصطناعي أبدا."
       },
       {
         "heading": "كل إجراء له سجل",

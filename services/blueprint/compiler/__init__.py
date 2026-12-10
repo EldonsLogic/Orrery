@@ -1,6 +1,9 @@
 """Blueprint compiler (BPL-004): Blueprint + component registry + engine mapping -> compiled artifact.
 
-Contracts: compiled-artifact.schema.json 0.2.0 (0.1.0 when no derived step), engine-adapter.md 0.2.0 section 9, engine-mapping.schema.json 0.1.0.
+Contracts: compiled-artifact.schema.json 0.3.0 (bound: components carry certificationLevel and manifestDigest, ADR-0106;
+always for production, for sandbox when the adapter lists 0.3.0; else 0.1.0, or 0.2.0 with a derived step), or 0.4.0
+when the adapter lists it (0.3.0 plus backward-only step references, ADR-0115 Proposed), engine-adapter.md 0.4.0
+section 9, engine-mapping.schema.json 0.1.0.
 Deterministic and pure. It emits configuration only: no ledger, tax, e-invoice or payroll figure, rate or rule is
 computed or chosen here; every value in a step is copied verbatim from the Blueprint (ADR-0030, ADR-0033).
 
@@ -23,7 +26,9 @@ Open questions (conservative reading taken; to move to docs/open-questions.md):
    fields between new custom entities added in phase 4 are no longer among them: entity.add runs in Link-target order,
    and a cycle moves its closing Link to a phase 5 field.add (BPL-051, ADR-0075) when the target adapter states
    features.splitLinkCycles (adapter_features), else CMP-ART-007. A relation dropped on a cycle and a
-   link into a built-in type (its engine type already exists) can still appear here.
+   link into a built-in type (its engine type already exists) can still appear here. RESOLVED for artifact schema
+   0.4.0 (Q-54, ADR-0086, ADR-0115 Proposed): for a target adapter that lists 0.4.0, backward.py orders every reference
+   backward and splits cycles into a create step and a later link step; CMP-ART-009 refuses any that remain.
 6. The artifact has no field for the engine mapping id or version, so two different mappings that both pass give
    the same artifact (compiler identity rule in the schema). Record the mapping in the artifact?
 7. Draft mappings. A draft mapping is accepted only for sandbox and only when its versionSet equals the

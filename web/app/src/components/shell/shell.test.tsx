@@ -46,6 +46,26 @@ describe('app shell (Arabic, rtl)', () => {
     expect(out).not.toContain('أوامر البيع');
     expect(out).toContain(ar.home.emptyTitle);
   });
+  it('links to the department and report screens only for roles that may see them (WEB-006, WEB-025)', () => {
+    const out = render(<HomeView />);
+    expect(out).toMatch(/href="\/departments\/sales\/?"/);
+    expect(out).toMatch(/href="\/reports\/?"/);
+    expect(out).toContain(`data-label="${ar.nav.departments}"`);
+    expect(out).toContain(`data-label="${ar.nav.reports}"`);
+    const none: SessionState =
+      fixtureSession.status === 'ready' ? { ...fixtureSession, claims: { ...fixtureSession.claims, roles: [] } } : fixtureSession;
+    expect(render(<HomeView />, none)).not.toMatch(/href="\/(departments|reports)/);
+  });
+  it('links to projects only for roles that may see a view, and titles the page (WEB-032)', () => {
+    const out = render(<HomeView />);
+    expect(out).toMatch(/href="\/projects\/?"/);
+    expect(out).toContain(`data-label="${ar.nav.projects}"`);
+    const none: SessionState =
+      fixtureSession.status === 'ready' ? { ...fixtureSession, claims: { ...fixtureSession.claims, roles: ['accountant'] } } : fixtureSession;
+    expect(render(<HomeView />, none)).not.toMatch(/href="\/projects/);
+    expect(readFileSync(join(__dirname, '../RouteTitle.tsx'), 'utf8')).toMatch(/const ROUTES = \[[^\]]*'projects'/);
+    for (const l of ['ar', 'en'] as const) expect(messages[l].pwa.pageTitle.projects).toBeTruthy();
+  });
   it('renders signed-out, error and loading states without the navigation', () => {
     expect(render(null, { status: 'signedOut' })).toContain(ar.state.signedOut.title);
     expect(render(null, { status: 'error' })).toContain(ar.state.error.retry);

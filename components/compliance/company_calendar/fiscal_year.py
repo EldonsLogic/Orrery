@@ -23,8 +23,20 @@ from .settings import CalendarSettingsError
 # official calendar. The library's own table starts earlier (1343 AH), so this floor is enforced here.
 MIN_HIJRI_YEAR = 1365
 
+# Umm al-Qura months have 29 or 30 days; checked over every month of 1365 to 1500 AH in the pinned table (CMP-025
+# round-1 review, M2; a test re-checks it). A larger start day can never exist, so it is refused when settings are
+# built. Whether day 30 itself is refused up front is an open founder decision; day 30 is checked per year.
+HIJRI_MONTH_MAX_DAYS = 30
+
 FISCAL_YEAR_TYPES = ("gregorian", "hijri")
-_START_KEYS = ("fiscalYear.startMonth", "fiscalYear.startDay")
+# The values `evidenceStatus` may take in a pack (pack.schema.json).
+EVIDENCE_STATUSES = ("verified_official", "secondary", "unverified")
+# Top-level keys of a resolved `company.locale` (pack.schema.json `localeDefaults`). Anything else, including a
+# dotted key such as "fiscalYear.startDay" that the framework merges as a junk top-level key, is refused.
+LOCALE_KEYS = frozenset(
+    ("timezone", "calendar", "week", "workingTime", "fiscalYear", "holidays", "numberSystem", "currency")
+)
+_FISCAL_YEAR_KEYS = ("type", "startMonth", "startDay")
 
 # Q-145 boundary order: company override, then announced date, then computed. Only `computed` is built; no schema
 # field holds a fiscal-boundary override or an announced boundary yet (see the spec, "Not built").
@@ -54,7 +66,9 @@ def _is_int(value: Any) -> bool:
 class FiscalYearSettings:
     """A company's fiscal-year rule after pack defaults and company overrides are merged.
 
-    `start_explicit` is true only when the company override set both the start month and the start day.
+    `start_explicit` is true only when the company's own nested `fiscalYear` override set both the start month and
+    the start day (and, for a Hijri year, `type: hijri` in the same object). Only `resolve_fiscal_year_settings`
+    output may reach tax or period code; direct construction is for tests and is not checked against the pack.
     """
 
     country_code: str
@@ -67,7 +81,12 @@ class FiscalYearSettings:
     start_explicit: bool
 
     def __post_init__(self) -> None:
-        if self.year_type not in FISCAL_YEAR_TYPES:
+        # Exact types: a str subclass could override __eq__ to pass a membership test.
+        if not all(type(v) is str for v in (self.country_code, self.pack_id, self.pack_version)):
+            raise CalendarSettingsError("invalid_fiscal_year_settings")
+        if type(self.evidence_status) is not str or self.evidence_status not in EVIDENCE_STATUSES:
+            raise CalendarSettingsError("invalid_evidence_status")
+        if type(self.year_type) is not str or self.year_type not in FISCAL_YEAR_TYPES:
             raise CalendarSettingsError("invalid_fiscal_year_type")
         if not (_is_int(self.start_month) and _is_int(self.start_day) and type(self.start_explicit) is bool):
             raise CalendarSettingsError("invalid_fiscal_year_start")
@@ -80,17 +99,17 @@ class FiscalYearSettings:
             # exist in every Gregorian year.
             try:
                 date(MINYEAR, self.start_month, self.start_day)
-            except ValueError:
+            except (ValueError, OverflowError):
                 raise CalendarSettingsError("start_date_not_exist") from None
         else:
-            # Month and a positive day are checked once here; whether the day exists is checked against the table
+            # Month and a day of 1 to 30 are checked once here; whether the day exists is checked against the table
             # for each year it is used (fiscal_year_containing), since a Hijri month length changes by year.
             _, Hijri = _library()
             try:
                 Hijri(MIN_HIJRI_YEAR, self.start_month, 1)
-            except ValueError:
+            except (ValueError, OverflowError):
                 raise CalendarSettingsError("start_date_not_exist") from None
-            if self.start_day < 1:
+            if not 1 <= self.start_day <= HIJRI_MONTH_MAX_DAYS:
                 raise CalendarSettingsError("start_date_not_exist")
 
 
@@ -106,10 +125,44 @@ class FiscalYear:
     evidence_status: str
 
 
-def fiscal_year_settings_from_pack(resolved_pack: dict[str, Any]) -> FiscalYearSettings:
-    """Fiscal-year settings from the output of `resolve_country_pack` (already validated by the framework)."""
-    fy = resolved_pack["locale"]["fiscalYear"]
-    applied = set(resolved_pack["appliedOverrides"])
+def _same(a: Any, b: Any) -> bool:
+    return type(a) is type(b) and a == b
+
+
+def _company_fiscal_year(resolved_fy: dict[str, Any], company_locale: Any) -> dict[str, Any]:
+    """The company's own nested `fiscalYear` override (empty if none), checked against the merged values."""
+    if company_locale is None:
+        return {}
+    if not isinstance(company_locale, dict):
+        raise CalendarSettingsError("invalid_company_locale")
+    if any(type(k) is not str or k not in LOCALE_KEYS for k in company_locale):
+        raise CalendarSettingsError("invalid_locale_keys")
+    own = company_locale.get("fiscalYear", {})
+    if not isinstance(own, dict) or any(type(k) is not str or k not in _FISCAL_YEAR_KEYS for k in own):
+        raise CalendarSettingsError("invalid_company_locale")
+    # The merged value must be the company's own value: refuses a company locale that is not the one the pack was
+    # resolved with.
+    if any(not _same(own[k], resolved_fy.get(k)) for k in own):
+        raise CalendarSettingsError("fiscal_year_override_mismatch")
+    return own
+
+
+def fiscal_year_settings_from_pack(resolved_pack: dict[str, Any], company_locale: Any) -> FiscalYearSettings:
+    """Fiscal-year settings from the output of `resolve_country_pack` and the `company_locale` it was resolved with.
+
+    Whether the start is the company's own is read from the nested `fiscalYear` object of `company_locale`, never
+    from the framework's `appliedOverrides` bookkeeping (which records dotted top-level keys as if they were nested).
+    `company_locale=None` means no override: a Hijri year is then refused.
+    """
+    locale = resolved_pack["locale"]
+    if any(type(k) is not str or "." in k or k not in LOCALE_KEYS for k in locale):
+        raise CalendarSettingsError("invalid_locale_keys")
+    fy = locale["fiscalYear"]
+    own = _company_fiscal_year(fy, company_locale)
+    start_explicit = "startMonth" in own and "startDay" in own
+    if fy.get("type") == "hijri":
+        # M1: a month and day count for a Hijri year only when set together with `type: hijri` in the same object.
+        start_explicit = start_explicit and _same(own.get("type"), "hijri")
     return FiscalYearSettings(
         country_code=resolved_pack["countryCode"],
         pack_id=resolved_pack["packId"],
@@ -118,7 +171,7 @@ def fiscal_year_settings_from_pack(resolved_pack: dict[str, Any]) -> FiscalYearS
         year_type=fy["type"],
         start_month=fy["startMonth"],
         start_day=fy["startDay"],
-        start_explicit=all(key in applied for key in _START_KEYS),
+        start_explicit=start_explicit,
     )
 
 
@@ -142,7 +195,7 @@ def resolve_fiscal_year_settings(
         country_code, packs_dir, company_locale, version=version, pack_id=pack_id,
         allow_test_packs=allow_test_packs, allow_unpinned=allow_unpinned, environment=environment,
     )
-    return fiscal_year_settings_from_pack(pack)
+    return fiscal_year_settings_from_pack(pack, company_locale)
 
 
 def _gregorian_start(settings: FiscalYearSettings, year: int) -> date:

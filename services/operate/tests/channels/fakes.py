@@ -26,13 +26,18 @@ class FakeAdapter:
 
 
 class MemoryConsentStore:
+    """Append-only model of the port: every grant is a new row with a new id (`history`); `_rows` is the latest row
+    per (tenant, user, channel, purpose). Revocation sets `revoked_at` only."""
+
     def __init__(self):
         self._rows: dict[tuple, Consent] = {}
+        self.history: list[Consent] = []
         self.fail = False
 
-    def grant(self, tenant_id, user_id, channel, purpose, now: float, text_version="consent-v1", language="ar") -> Consent:
-        c = Consent(f"consent-{len(self._rows) + 1}", tenant_id, user_id, channel, purpose, now, granted_by=user_id,
+    def grant(self, tenant_id, user_id, channel, purpose, now: float, *, text_version, language) -> Consent:
+        c = Consent(f"consent-{len(self.history) + 1}", tenant_id, user_id, channel, purpose, now, granted_by=user_id,
                     text_version=text_version, language=language)
+        self.history.append(c)
         self._rows[(tenant_id, user_id, channel, purpose)] = c
         return c
 

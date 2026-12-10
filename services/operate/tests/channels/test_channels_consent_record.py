@@ -88,3 +88,38 @@ def test_revoked_and_incomplete_consent_reports_revoked():
     _with(r, language=None)
     d = _push(r)
     assert (d.status, d.reason) == ("refused", "consent_revoked")
+
+
+# Partner review of #666 at a41363ec.
+class _LyingStr(str):
+    def __eq__(self, other):
+        return True
+
+    __hash__ = str.__hash__
+
+
+@pytest.mark.parametrize("field,value", [("language", _LyingStr("fr")), ("text_version", _LyingStr("v1"))])
+def test_str_subclass_in_consent_record_refuses(field, value):  # L3: exact str only, as _finite does for numbers
+    r = Rig()
+    r.opt_in("push")
+    _with(r, **{field: value})
+    d = _push(r)
+    assert (d.status, d.reason) == ("refused", "no_consent") and r.push.sent == []
+
+
+def test_fake_grant_requires_text_version_and_language():  # L1: a test must state what the user saw
+    from fakes import MemoryConsentStore
+    with pytest.raises(TypeError):
+        MemoryConsentStore().grant("t1", "u1", "push", "notifications", 1.0)
+
+
+def test_fake_store_keeps_history_and_unique_ids():  # L2: a re-grant is a new row with a new id
+    from fakes import MemoryConsentStore
+    s = MemoryConsentStore()
+    ids = [s.grant("t1", "u1", c, "notifications", 1.0, text_version="v1", language="en").consent_id
+           for c in ("push", "whatsapp", "push")]
+    assert len(set(ids)) == 3 and len(s.history) == 3
+    assert s.latest("t1", "u1", "push", "notifications").consent_id == ids[2]
+    s.revoke("t1", "u1", "push", "notifications", 2.0)
+    latest = s.latest("t1", "u1", "push", "notifications")
+    assert latest.revoked_at == 2.0 and (latest.text_version, latest.language, latest.granted_at) == ("v1", "en", 1.0)

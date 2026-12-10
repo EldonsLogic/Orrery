@@ -191,9 +191,9 @@ class ChannelService:
         ctx["consent_id"] = consent.consent_id
         if consent.revoked_at is not None:
             raise ChannelFailure("consent_revoked")
-        if not (isinstance(consent.text_version, str) and _REF.fullmatch(consent.text_version)):
+        if not (type(consent.text_version) is str and _REF.fullmatch(consent.text_version)):
             raise ChannelFailure("no_consent")  # cannot show which consent text the user agreed to
-        if consent.language not in LOCALES:
+        if type(consent.language) is not str or consent.language not in LOCALES:
             raise ChannelFailure("no_consent")  # nor in which language they read it (design section 9)
         b = self._guard(lambda: self._bindings.get(n.tenant_id, n.user_id, channel))
         if b is None or b.active is not True or (b.tenant_id, b.user_id, b.channel) != (n.tenant_id, n.user_id, channel):

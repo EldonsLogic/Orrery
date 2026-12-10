@@ -196,7 +196,11 @@ def resolve_document_branding(
 
     adjustments: list[str] = []
     notes: list[str] = []
-    primary_raw = values.get("primary_color") or default_primary()
+    # Only an absent primary takes the token default; a blank one is refused like the accent
+    # (ERP-037, an ERP-016 review comment).
+    primary_raw = values.get("primary_color")
+    if primary_raw is None:
+        primary_raw = default_primary()
     primary, note = _fit_colour(primary_raw, "primary colour", MIN_TEXT_CONTRAST, policy)
     if note:
         adjustments.append(note)

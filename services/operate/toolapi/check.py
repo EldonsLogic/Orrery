@@ -2,7 +2,8 @@
 
 The checker does not trust what a stored set says about itself: for every entity tool it derives the entity class,
 the risk class, the effects and the agent flag again from policy (and the L0 registry and manifests it was built with), and
-requires equality. The content hash is mandatory. A hash is not a signature: protect stored sets by where they live.
+requires equality. The content hash is mandatory. A hash is not a signature: stored sets are signed records read
+only through signing.load_signed_set (ADR-0116).
 """
 from __future__ import annotations
 
@@ -10,6 +11,7 @@ import re
 
 from . import classify as C
 from . import policy as P
+from .provenance import check_sources
 from .result import Issue, canonical, hash_tools
 
 _NAME = re.compile(r"^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$")
@@ -110,7 +112,7 @@ def _recompute_entity_tool(t, verb, cls, policy, add, p) -> None:
 def _recompute_transitions(t, cls, add, p, eff, discard_evidence=False) -> str:
     """`eff` is the entity's effective write effects, the same dict the generator gives `approval_for`. The state
     kinds, targets and approval rules are read from the stored set itself: without the Blueprint the checker cannot
-    prove them, only that they agree with each other (a hash is not a signature; signed sets are OPR-021)."""
+    prove them, only that they agree with each other (a hash is not a signature; stored sets are signed, ADR-0116)."""
     worst, ids, kinds = "R0", set(), {}
     for j, tr in enumerate(t.get("transitions") or []):
         tp = f"{p}/transitions/{tr.get('id', j)}"
@@ -157,15 +159,18 @@ def _check_hidden_filters(t, add, p) -> None:
         add("TAPI-HIDDEN-001", p, f"field(s) {sorted(keys & hidden)} are hidden from a calling role but filterable")
 
 
-def check_tool_api(defs, registry=None, manifests=None) -> list[Issue]:
+def check_tool_api(defs, registry=None, manifests=None, compiled=None) -> list[Issue]:
     """`registry` and `manifests` are the L0 registry and resolved component manifests the set was generated with
-    (required when the set records them)."""
+    (required when the set records them). `compiled` is the compiled artifact the set was generated with (required
+    when any tool names a resolved component, Q-105). It returns issues for the rules it checks, but on a
+    malformed set (for example `transitions` that is not a list, very deep nesting, mixed key types) it may raise.
+    Only signing.load_signed_set and signing.sign_set promise never to raise; read stored sets only through them."""
     issues: list[Issue] = []
     add = lambda code, ptr, fact: issues.append(Issue(code, ptr, fact))
-    declared_hash, set_registry, set_manifests = None, None, None
+    declared_hash, set_registry, set_manifests, revision = None, None, None, None
     if isinstance(defs, dict):
         declared_hash, tools, set_registry = defs.get("contentHash"), defs.get("tools"), defs.get("registry")
-        set_manifests = defs.get("manifests")
+        set_manifests, revision = defs.get("manifests"), defs.get("blueprintRevision")
     else:
         tools = defs
     if not isinstance(tools, list):
@@ -254,12 +259,18 @@ def check_tool_api(defs, registry=None, manifests=None) -> list[Issue]:
         if C.identity_entity(str(ent)) or policy.permission_entity(str(ent)):
             add("TAPI-DOMAIN-001", p, "identity and permission entities never get tools")
         _recompute_entity_tool(t, name.split(".", 1)[1], cls, policy, add, p)
-    low = canonical(tools).lower()
+    check_sources(tools, compiled, revision, add)
+    try:
+        low = canonical(tools).lower()
+        computed = hash_tools(tools)
+    except (ValueError, UnicodeError):  # NaN, Infinity or text that cannot be encoded
+        add("TAPI-SHAPE-001", "/", "definitions are not canonical JSON")
+        return list(dict.fromkeys(issues))
     for n in P.ENGINE_NAMES:
         if n in low:
             add("TAPI-LEAK-001", "/", f"engine name {n!r} appears in the definitions")
     if not declared_hash:
         add("TAPI-HASH-002", "/contentHash", "content hash is missing; it is mandatory")
-    elif declared_hash != hash_tools(tools):
+    elif declared_hash != computed:
         add("TAPI-HASH-001", "/contentHash", "content hash does not match the tools")
     return list(dict.fromkeys(issues))

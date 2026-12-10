@@ -20,9 +20,10 @@ import base64
 from dataclasses import dataclass, field
 from decimal import Decimal, InvalidOperation
 from datetime import datetime, timezone as dt_timezone
+from functools import cache
 import re
 from typing import Any, Dict, List, Optional
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError, available_timezones
 
 # KSA 15-digit VAT number format: begins with '3' and ends with '3'.
 # Rule BR-KSA-40, ZATCA Electronic Invoice XML Implementation Standard (accessed 2026-11-16). The rule
@@ -31,6 +32,22 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 KSA_VAT_REGEX = re.compile(r"^3\d{13}3$")
 DATE_REGEX = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 TIME_REGEX = re.compile(r"^\d{2}:\d{2}(:\d{2})?$")
+
+# The invoice zone follows the same rule as `is_company_zone` in the country pack loader (CMP-026): exactly a
+# name the tz database lists, less files that are not a zone a company can be in (`localtime` follows the
+# server's setting). A copy, because the loader needs jsonschema, which the engine image does not install;
+# `test_saudi_invoice_zone_rule_is_the_same` in the country pack tests keeps the two equal.
+_NOT_A_COMPANY_ZONE = frozenset({"localtime", "posixrules", "Factory"})
+
+
+@cache
+def _company_zones() -> frozenset:
+    return frozenset(available_timezones()) - _NOT_A_COMPANY_ZONE
+
+
+def _is_company_zone(name: Any) -> bool:
+    return isinstance(name, str) and name in _company_zones()
+
 
 # Fields a caller must supply; nothing is defaulted, because an invented value on a tax
 # document is worse than a refusal.
@@ -259,8 +276,10 @@ class ZatcaInvoice:
             return None
         if len(time_part) == 5:
             time_part += ":00"
+        if not _is_company_zone(self.timezone):
+            return None
         try:
-            zone = ZoneInfo((self.timezone or "").strip())
+            zone = ZoneInfo(self.timezone)
             naive = datetime.strptime(f"{date_part}T{time_part}", "%Y-%m-%dT%H:%M:%S")
         except (ZoneInfoNotFoundError, ValueError):
             return None

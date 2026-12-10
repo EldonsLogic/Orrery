@@ -129,3 +129,18 @@ Advisor calls in this round: 3.
 - Call 1: before the approach.
 - Call 2: settled a conflict. The first answer assumed a change to the shared rate extractor, and the fix is limited to neutral mode instead.
 - Call 3: before done. It asked for the fourth M1 gap, the over-claims left in this log and the L3 wording, all done.
+
+## Fix round 2 (PR 678, Eldon's review at b55bb791: changes requested, 1 required item)
+Fixer: Claude Sonnet 5.5 (sub-agent of the partner's coordinator). Documentation only; no code or test changed.
+
+- Required item (`CHANGE_ENGINE_ENV` on the dev bench, L4 and review 6007168748 item 2): `infra/dev/docker/README.md` now says the switch is off by default, stays unset on every shared or dev bench, what it does, and that turning it on is a founder decision. This answers the open founder question in the sections above. The partner's verbatim answer on 2026-12-10 was "No" (PR comment 7581644643).
+- Standard tax invoice without a buyer VAT number: both founders keep the refusal. Eldon: PR comment 7580190246. The partner, 2026-12-10, verbatim "Yes I agree!!" (PR comment 7581707593).
+- Where the refusal is, under `apps/engine/change_engine/change_engine/`: `print_formats/document_layout.py:304` requires the buyer's VAT number label on a standard invoice, checked at `:537-544` and raised at `:572-575`, called from `print_formats/branded_documents.py:206`. Pinned by `tests/test_erp_016_branded_templates.py:2826` (`test_standard_invoice_without_buyer_vat_number_is_refused`, missing key only).
+
+Found while confirming it, not fixed (code is out of scope for this round, rigid zone):
+- The check looks for the Arabic label text anywhere in the buyer block, not for a VAT number. A scratch probe with no buyer VAT number rendered a standard invoice when the label's words were in the buyer's Arabic name, and again when they were in the buyer's address. No hook or caller uses the branded renderer yet. It needs an owner before one does.
+- The refusal is in the branded renderer only, which nothing calls yet. The installed print does not refuse (already noted in the round 1 security review): `hooks.py:108` registers `render_frappe_sales_invoice_html`, which calls `render_tax_invoice_html`, and that rendered the same invoice without a buyer VAT number in the same probe.
+
+Tests: `TestStricterZatcaVerifier` in the ERP-016 file, 5 OK. `scripts/check_repo_hygiene.py`: OK. `scripts/check_docs.py`: 0 errors, the same 1 warning as before.
+
+Advisor (Opus 5.5) calls in this round: 2 (one before writing, one before done).

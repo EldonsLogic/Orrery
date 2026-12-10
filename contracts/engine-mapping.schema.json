@@ -216,12 +216,13 @@
       "required": ["blueprintEntity", "kind", "submittable", "ledgerEffect", "fields"],
       "oneOf": [
         { "required": ["engineDocType"] },
-        { "required": ["engineRecords", "concepts"] },
-        { "required": ["platformRecord", "concepts"] }
+        { "required": ["engineRecords"] },
+        { "required": ["platformRecord"] }
       ],
       "allOf": [
         { "if": { "not": { "required": ["concepts"] } }, "then": { "properties": { "fields": { "minItems": 1 } } } },
-        { "if": { "required": ["platformRecord"] }, "then": { "properties": { "fields": { "maxItems": 0 }, "submittable": { "const": false }, "ledgerEffect": { "const": "none" } } } }
+        { "if": { "required": ["engineRecords"] }, "then": { "required": ["concepts"] } },
+        { "if": { "required": ["platformRecord"] }, "then": { "required": ["concepts"], "not": { "required": ["engineRows"] }, "properties": { "fields": { "maxItems": 0 }, "submittable": { "const": false }, "ledgerEffect": { "const": "none" } } } }
       ],
       "additionalProperties": false,
       "properties": {

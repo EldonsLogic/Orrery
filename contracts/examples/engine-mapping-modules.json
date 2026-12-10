@@ -498,6 +498,38 @@
         "request_id"
       ],
       "humanFloor": false
+    },
+    {
+      "id": "submit_subcontracting_receipt",
+      "description": "Submit the subcontracting receipt; the engine posts the stock and ledger entries. Only the certified manufacturing component (BPL-058) asks for this operation, never a generic adapter write.",
+      "blueprintAction": "submit",
+      "toEntity": "subcontracting_receipt",
+      "engineMethod": "submit the Subcontracting Receipt document",
+      "idempotencyKeyParts": [
+        "tenant",
+        "subcontracting_receipt",
+        "subcontracting_receipt_revision"
+      ],
+      "preconditions": [
+        "a repeat submit creates no second movement"
+      ],
+      "humanFloor": true
+    },
+    {
+      "id": "cancel_subcontracting_receipt",
+      "description": "Cancel a submitted subcontracting receipt; the engine reverses its stock and ledger entries. Only the certified manufacturing component (BPL-058) asks for this operation.",
+      "blueprintAction": "cancel",
+      "toEntity": "subcontracting_receipt",
+      "engineMethod": "cancel the Subcontracting Receipt document",
+      "idempotencyKeyParts": [
+        "tenant",
+        "subcontracting_receipt",
+        "subcontracting_receipt_revision"
+      ],
+      "preconditions": [
+        "the receipt is submitted"
+      ],
+      "humanFloor": true
     }
   ],
   "moduleSettings": [
@@ -575,7 +607,7 @@
         }
       ],
       "setBy": "certified_component",
-      "notes": "One value per company."
+      "notes": "One value per site: the engine keeps one settings record (single record at the pinned tag, UNVERIFIED until a bench run)."
     },
     {
       "setting": "manufacturing.warehouses.workInProgress",
@@ -586,7 +618,7 @@
         }
       ],
       "setBy": "certified_component",
-      "notes": "The warehouse's ledger account is set only by the component."
+      "notes": "One default per site (single settings record, UNVERIFIED); the warehouse's ledger account is set only by the component."
     },
     {
       "setting": "manufacturing.warehouses.finishedGoods",
@@ -597,7 +629,7 @@
         }
       ],
       "setBy": "certified_component",
-      "notes": "The warehouse's ledger account is set only by the component."
+      "notes": "One default per site (single settings record, UNVERIFIED); the warehouse's ledger account is set only by the component."
     },
     {
       "setting": "manufacturing.warehouses.scrap",
@@ -608,7 +640,7 @@
         }
       ],
       "setBy": "certified_component",
-      "notes": "The warehouse's ledger account is set only by the component."
+      "notes": "One default per site (single settings record, UNVERIFIED); the warehouse's ledger account is set only by the component."
     },
     {
       "setting": "manufacturing.subcontracting.enabled",

@@ -122,6 +122,38 @@ def test_operations_reference_mapped_entities_and_use_the_human_floor_for_ledger
     assert any("not move stock again" in p for p in invoice_op["preconditions"])
 
 
+def _operation_entity(m, op):
+    """The entity an operation acts on: its toEntity, or the entity whose engine record its engineMethod names."""
+    if "toEntity" in op:
+        return op["toEntity"]
+    named = [e["blueprintEntity"] for e in m["entities"]
+             if e.get("engineDocType") and f" {e['engineDocType']} document" in op["engineMethod"]]
+    assert len(named) == 1, f"{op['id']} names no single entity"
+    return named[0]
+
+
+@EVERY
+def test_every_posting_submit_and_cancel_carries_the_human_floor(m):
+    """Rule 3 over every example: a submittable entity with a ledger effect has a submit, and every submit or
+    cancel of it carries humanFloor."""
+    posting = {e["blueprintEntity"] for e in m["entities"] if e["submittable"] and e["ledgerEffect"] != "none"}
+    submitted = set()
+    for op in m["operations"]:
+        if op["blueprintAction"] not in ("submit", "cancel"):
+            continue
+        entity = _operation_entity(m, op)
+        if entity in posting:
+            assert op["humanFloor"] is True, op["id"]
+            if op["blueprintAction"] == "submit":
+                submitted.add(entity)
+    assert submitted == posting
+
+
+def test_the_human_floor_check_finds_the_golden_path_posting_submits():
+    found = {o["id"]: _operation_entity(MAPPING, o) for o in MAPPING["operations"] if o["blueprintAction"] == "submit"}
+    assert found["submit_delivery"] == "delivery_note" and found["post_invoice"] == "sales_invoice"
+
+
 @pytest.mark.parametrize("path", ALL_PATHS, ids=[p.stem for p in ALL_PATHS])
 def test_mapping_does_not_name_the_engine_product(path):
     text = path.read_text(encoding="utf-8").lower()

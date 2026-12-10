@@ -109,17 +109,21 @@ export function createStorefront({ stores, stock, figures, payments, now = Date.
     return refuse('order_pending');
   }
 
-  // An expired hold was released by the books side, so the shopper may start a fresh order.
-  function expired(cart) {
-    if (!cart.order || now() < Date.parse(cart.order.input.expiresAt)) return false;
+  // An expired hold was released by the books side, so the shopper may start a fresh order. Not once
+  // a checkout was requested (even if its reply was lost): it may be paid, and only the payments
+  // service knows. That cart stays locked, so the shopper is never sent to pay a second time.
+  function lapsed(cart) {
+    if (!cart.order || now() < Date.parse(cart.order.input.expiresAt)) return null;
+    if (cart.order.checkout) return refuse('payment_unknown');
     cart.order = null;
-    return true;
+    return refuse('hold_expired');
   }
 
   async function placeOrder(slug, cartId) {
     const { store, cart, error } = find(slug, cartId);
     if (error) return error;
-    if (expired(cart)) return refuse('hold_expired');
+    const ended = lapsed(cart);
+    if (ended) return ended;
     if (!cart.order) {
       if (cart.lines.size === 0) return refuse('cart_empty');
       const id = randomUUID();
@@ -150,7 +154,8 @@ export function createStorefront({ stores, stock, figures, payments, now = Date.
   async function startPayment(slug, cartId) {
     const { store, cart, error } = find(slug, cartId);
     if (error) return error;
-    if (expired(cart)) return refuse('hold_expired');
+    const ended = lapsed(cart);
+    if (ended) return ended;
     const order = cart.order;
     if (!order?.reservationId) return refuse('order_not_placed');
     const holdEnds = Date.parse(order.input.expiresAt);

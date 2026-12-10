@@ -11,5 +11,6 @@
   "order_pending": "We are still confirming your order. Try again shortly; you will not be ordered twice.",
   "order_not_placed": "Place your order before paying.",
   "hold_expired": "The time we held your items has ended. Place your order again.",
+  "payment_unknown": "We cannot confirm your payment yet. Do not pay again; contact the store.",
   "payment_unavailable": "We could not open the payment page. Try again shortly."
 }

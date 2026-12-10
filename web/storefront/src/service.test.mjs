@@ -162,6 +162,24 @@ test('an expired hold cannot be paid; the shopper can order again', async () => 
   assert.notEqual((await shop.placeOrder(SLUG, cartId)).orderId, first.orderId);
 });
 
+test('a cart with a checkout is never reset when the hold ends, because it may be paid', async () => {
+  for (const overrides of [{}, { payments: { createCheckout: async () => { throw new Error('reply lost'); } } }]) {
+    const { shop, fakes, clock, cartId } = setup(overrides);
+    await shop.placeOrder(SLUG, cartId);
+    await shop.startPayment(SLUG, cartId);
+    clock.t += 31 * 60 * 1000;
+    for (let i = 0; i < 2; i += 1) {
+      assert.equal((await shop.startPayment(SLUG, cartId)).code, 'payment_unknown');
+      assert.equal((await shop.placeOrder(SLUG, cartId)).code, 'payment_unknown');
+    }
+    assert.equal(shop.setLine(SLUG, cartId, 'ITEM-A', 1).code, 'cart_locked');
+    assert.equal(fakes.calls.stock.length, 1);
+    clock.t += 30 * 24 * 60 * 60 * 1000;
+    shop.createCart(SLUG); // cleanup must not drop it either
+    assert.equal((await shop.placeOrder(SLUG, cartId)).code, 'payment_unknown');
+  }
+});
+
 test('every refusal code has Arabic and English text', () => {
   const source = readFileSync(new URL('./service.mjs', import.meta.url), 'utf8');
   const codes = new Set([...source.matchAll(/refuse\(([^()]*(?:\([^()]*\))?[^()]*)\)/g)].flatMap((m) => [...m[1].matchAll(/'([a-z]+(?:_[a-z]+)+)'/g)].map((c) => c[1])));

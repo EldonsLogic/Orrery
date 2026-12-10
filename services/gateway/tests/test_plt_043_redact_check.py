@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import copy
+import json
 from pathlib import Path
 import sys
 import unittest
@@ -9,6 +10,7 @@ from types import SimpleNamespace
 from unittest import mock
 
 GATEWAY_PARENT = Path(__file__).resolve().parents[2]
+EXAMPLES = GATEWAY_PARENT.parent / "contracts" / "examples"
 if str(GATEWAY_PARENT) not in sys.path:
     sys.path.insert(0, str(GATEWAY_PARENT))
 
@@ -63,6 +65,8 @@ class RedactCheckTest(unittest.TestCase):
         out = rc.admit_model_call(req, region_policy=FORBID, security_log=log)
         self.assertEqual(out, req)
         self.assertIsNot(out, req)
+        self.assertIsNot(out["blocks"][1], req["blocks"][1])
+        self.assertIsNot(out["blocks"][1]["parents"], req["blocks"][1]["parents"])
         self.assertEqual(log.records, [])
 
     def test_missing_step_refused(self):
@@ -97,7 +101,8 @@ class RedactCheckTest(unittest.TestCase):
             "redact_with_pd": request(dict(r, flags=["pd_none", "pd"])),
             "parents_pd_none_no_redact": request({k: v for k, v in r.items() if k != "transform"}),
             "unknown_transform": request(dict(r, transform="anonymise")),
-            "unknown_trust": request(dict(r, trust="trusted")),
+            "kind_reply": dict(request(r), kind="reply"),
+            "extra_request_key": dict(request(r), notes=SENTINEL),
             "flags_not_list": request(dict(r, flags="pd_none")),
             "no_blocks": {"contract_version": "0.4.0", "call_id": "c1", "blocks": []},
             "not_a_dict": ["contract_version", "0.4.0"],
@@ -106,20 +111,129 @@ class RedactCheckTest(unittest.TestCase):
             with self.subTest(name=name):
                 self.refused(req, "invalid_request", "schema", policy=ALLOW)
 
+    def test_extra_keys_refused(self):
+        """H1: no content rides in a key outside the block's schema shape, whatever the trust label or verification."""
+        platform_text = {"content_id": "p2", "trust": "platform", "data_class": "C0", "text": SENTINEL}
+        cases = {
+            "platform_text": platform_text,
+            "platform_flags": {"content_id": "p2", "trust": "platform", "data_class": "C0", "flags": ["pd_none"]},
+            "tenant_config_text": {"content_id": "t1", "trust": "tenant_config", "data_class": "C1",
+                                   "revision_id": "rev_7", "text": SENTINEL},
+            "verified_redact_extra_key": dict(redacted_item(), note=SENTINEL),
+            "pd_none_item_extra_key": dict(raw_tool_item(("pd_none",)), text="no identifiers", extra=SENTINEL),
+        }
+        self.assertTrue(step.verify_redacted(cases["verified_redact_extra_key"]))  # the step alone would pass it
+        for name, block in cases.items():
+            for policy in (FORBID, ALLOW):
+                with self.subTest(name=name, policy=policy):
+                    self.refused(request(block), "invalid_request", "schema", policy=policy)
+
+    def test_key_sets_match_the_schema(self):
+        """The shape check refuses nothing the schema allows: each key set equals its schema shape's properties."""
+        defs = json.loads((EXAMPLES.parent / "model-call.schema.json").read_text(encoding="utf-8"))["$defs"]
+        self.assertEqual(rc.REQUEST_KEYS, set(defs["request"]["properties"]))
+        for trust, shape in (("platform", "platform_block"), ("tenant_config", "tenant_config_block"),
+                             ("user", "conversation_block"), ("untrusted", "conversation_block")):
+            self.assertEqual(rc.BLOCK_KEYS[trust], set(defs[shape]["properties"]), trust)
+        platform_classes = defs["platform_block"]["properties"]["data_class"]["enum"]
+        self.assertEqual(rc.REF_DATA_CLASSES["platform"], set(platform_classes))
+
+    def test_by_reference_values_refused(self):
+        """H1 residual: free text in an allowed key of a block that counts as never PD."""
+        ref = {"content_id": "p2", "trust": "platform", "data_class": "C0"}
+        tc = {"content_id": "t1", "trust": "tenant_config", "data_class": "C1", "revision_id": "rev_7"}
+        cases = {
+            "platform_id_text": dict(ref, content_id=SENTINEL),
+            "platform_id_newline": dict(ref, content_id="p2\n"),
+            "platform_hash_text": dict(ref, content_hash=SENTINEL),
+            "platform_class_c2": dict(ref, data_class="C2"),
+            "platform_no_id": {"trust": "platform", "data_class": "C0"},
+            "tenant_revision_text": dict(tc, revision_id=SENTINEL),
+            "tenant_class_text": dict(tc, data_class=SENTINEL),
+        }
+        for name, block in cases.items():
+            with self.subTest(name=name):
+                self.refused(request(block), "invalid_request", "schema", policy=ALLOW)
+
+    def test_every_schema_key_is_accepted(self):
+        """The shape check refuses nothing the schema allows: the contract examples and a full-key request pass."""
+        for name in ("model-call-request-agent.json", "model-call-request-redacted.json"):
+            with self.subTest(example=name):
+                req = json.loads((EXAMPLES / name).read_text(encoding="utf-8"))
+                self.assertEqual(rc.admit_model_call(req, region_policy=ALLOW, security_log=Log()), req)
+        full = dict(request(redacted_item()), idempotency_key="idem_0001", caller={}, tier="mid", purpose="agent",
+                    prompt_version="pv_1", tools=[], output_schema={}, max_output_tokens=10, min_output_tokens=1,
+                    accepts_untrusted=True, thread_tainted=False, locale="ar", metadata={})
+        self.assertEqual(set(full), rc.REQUEST_KEYS)
+        full["blocks"][0]["content_hash"] = "sha256:" + "0" * 64
+        full["blocks"].insert(1, {"content_id": "t1", "trust": "tenant_config", "data_class": "C1",
+                                  "revision_id": "rev_7", "content_hash": "sha256:" + "0" * 64})
+        self.assertEqual(set(full["blocks"][2]), rc.BLOCK_KEYS["untrusted"])
+        self.assertEqual(rc.admit_model_call(full, region_policy=ALLOW, security_log=Log()), full)
+
+    def test_platform_text_never_reaches_transport(self):
+        seen = []
+        router = MeteredGatewayRouter(meter=GatewayMeter(), transport=lambda route, req, ctx: seen.append(req),
+                                      routes={"mid": ModelRoute(tier="mid", model_id="synth-mid")})
+        ctx = GatewayContext(tenant_id="t_acme", actor_kind="agent", actor_id="ag_1", correlation_id="run_1")
+        bad = request({"content_id": "p2", "trust": "platform", "data_class": "C0", "text": SENTINEL})
+        with self.assertRaises(rc.RedactCheckRefused):
+            rc.guarded_execute(router, ctx, ModelCallRequest(tier="mid", purpose="agent", payload=bad),
+                               region_policy=FORBID, security_log=Log())
+        self.assertEqual(seen, [])
+
+    def test_missing_or_unknown_trust_label(self):
+        """M1: the contract's own reason, not `schema` (contract section 3, ADR-0053 Decision 9)."""
+        r = redacted_item()
+        no_trust = {k: v for k, v in r.items() if k != "trust"}
+        cases = {"unknown": dict(r, trust="trusted"), "missing": no_trust, "not_str": dict(r, trust=["user"]),
+                 "none": dict(r, trust=None)}
+        for name, block in cases.items():
+            with self.subTest(name=name):
+                self.refused(request(block), "invalid_request", "missing_trust_label", policy=ALLOW)
+
     def test_missing_channel_refuses_even_a_passing_call(self):
-        for log in (None, object(), SimpleNamespace(record_refusal="not callable")):
+        async def async_record(**kw):
+            return None
+
+        class Unreadable:
+            @property
+            def record_refusal(self):
+                raise RuntimeError("down")
+
+        for log in (None, object(), SimpleNamespace(record_refusal="not callable"),
+                    SimpleNamespace(record_refusal=async_record), Unreadable()):
             with self.subTest(log=log), self.assertRaises(rc.SecurityLogUnavailable) as cm:
                 rc.admit_model_call(request(redacted_item()), region_policy=FORBID, security_log=log)
             self.assertIsNone(cm.exception.refusal)
 
     def test_failing_channel_never_passes_a_refusal(self):
+        cases = [(request(raw_tool_item()), FORBID, ("region_policy_refused", "pd_not_allowed")),
+                 (request(raw_tool_item(), version="0.5.0"), ALLOW, ("invalid_request", "schema")),
+                 (request(), None, ("region_policy_refused", "policy_missing"))]
+        for req, policy, expected in cases:
+            with self.subTest(expected=expected), self.assertRaises(rc.SecurityLogUnavailable) as cm:
+                rc.admit_model_call(req, region_policy=policy, security_log=Log(fail=True))
+            self.assertEqual((cm.exception.refusal.code, cm.exception.refusal.reason), expected)
+
+    def test_awaitable_channel_result_is_not_a_log(self):
+        """L3: a channel that hands back an awaitable has not persisted anything: SecurityLogUnavailable."""
+        async def later():
+            return None
+
+        log = SimpleNamespace(record_refusal=lambda **kw: later())
         with self.assertRaises(rc.SecurityLogUnavailable) as cm:
-            rc.admit_model_call(request(raw_tool_item()), region_policy=FORBID, security_log=Log(fail=True))
-        self.assertEqual((cm.exception.refusal.code, cm.exception.refusal.reason),
-                         ("region_policy_refused", "pd_not_allowed"))
+            rc.admit_model_call(request(raw_tool_item()), region_policy=FORBID, security_log=log)
+        self.assertEqual(cm.exception.refusal.reason, "pd_not_allowed")
 
     def test_missing_policy_refused(self):
-        for policy in (None, object(), SimpleNamespace(pd_may_leave="yes"), SimpleNamespace(pd_may_leave=1)):
+        class Unreadable:
+            @property
+            def pd_may_leave(self):
+                raise RuntimeError("store down")
+
+        for policy in (None, object(), SimpleNamespace(pd_may_leave="yes"), SimpleNamespace(pd_may_leave=1),
+                       Unreadable()):
             with self.subTest(policy=policy):
                 self.refused(request(), "region_policy_refused", "policy_missing", policy=policy)
 
@@ -137,8 +251,12 @@ class RedactCheckTest(unittest.TestCase):
             self.refused(request(redacted_item()), "region_policy_refused", "pd_not_allowed")
 
     def test_bad_call_id_is_not_echoed(self):
-        exc = self.refused(request(raw_tool_item(), call_id="x" * 200), "region_policy_refused", "pd_not_allowed")
-        self.assertIsNone(exc.call_id)
+        for bad in ("x" * 200, "abc\n", "abc def", ""):
+            with self.subTest(call_id=bad):
+                exc = self.refused(request(raw_tool_item(), call_id=bad), "region_policy_refused", "pd_not_allowed")
+                self.assertIsNone(exc.call_id)
+        exc = self.refused(request(raw_tool_item(), call_id="call_run_1"), "region_policy_refused", "pd_not_allowed")
+        self.assertEqual(exc.call_id, "call_run_1")
 
     def test_hook_routes_only_the_checked_copy(self):
         seen = []

@@ -70,21 +70,26 @@ _EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
 # disagree with its own record, a plain `INSERT ... VALUES (sequence, record)` still names two columns, and
 # building the index covers rows written before ERP-034 (or by older code) without any UPDATE.
 _REPORT_COLUMNS = (
-    ("report_tenant_id", "TEXT", "json_extract(record, '$.tenant_id')"),
+    ("report_tenant_id", "TEXT", "CASE WHEN json_valid(record) THEN json_extract(record, '$.tenant_id') END"),
+    # 1 for a flagged allow; -1 for a snapshot that is not JSON, so opening an old file never fails on it and the
+    # report still raises on it instead of skipping it.
     ("report_self_approved", "INTEGER",
-     "json_extract(record, '$.decision') = 'allow' AND json_extract(record, '$.self_approved') = 1"),
+     "CASE WHEN NOT json_valid(record) THEN -1 WHEN json_extract(record, '$.decision') = 'allow' "
+     "AND json_extract(record, '$.self_approved') = 1 THEN 1 ELSE 0 END"),
     # Epoch milliseconds, NULL when SQLite cannot read the instant. It only narrows the candidates: the exact
     # aware-datetime window is checked in Python after decoding.
-    ("report_decided_ms", "INTEGER",
-     "CAST(round((julianday(json_extract(record, '$.timestamp')) - 2440587.5) * 86400000.0) AS INTEGER)"),
+    ("report_decided_ms", "INTEGER", "CASE WHEN json_valid(record) THEN CAST(round((julianday(json_extract("
+     "record, '$.timestamp')) - 2440587.5) * 86400000.0) AS INTEGER) END"),
 )
 _MARGIN_MS = 2
-# One tenant's self-approved allows near [since, until), plus theirs whose instant SQLite could not read.
+# One tenant's self-approved allows near [since, until), theirs whose instant SQLite could not read, and any
+# snapshot that is not JSON (decoding it raises, as before ERP-034).
 _REPORT_SQL = (
     "SELECT sequence, record FROM action_policy_audit WHERE report_self_approved = 1 AND report_tenant_id = ? "
     "AND report_decided_ms >= ? AND report_decided_ms < ? "
     "UNION ALL SELECT sequence, record FROM action_policy_audit WHERE report_self_approved = 1 "
-    "AND report_tenant_id = ? AND report_decided_ms IS NULL"
+    "AND report_tenant_id = ? AND report_decided_ms IS NULL "
+    "UNION ALL SELECT sequence, record FROM action_policy_audit WHERE report_self_approved = -1"
 )
 
 

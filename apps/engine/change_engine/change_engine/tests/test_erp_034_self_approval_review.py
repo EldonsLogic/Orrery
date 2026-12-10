@@ -80,7 +80,7 @@ def test_report_query_plan_never_scans_the_journal(tmp_path):
     with closing(sqlite3.connect(path)) as db:
         plan = [row[-1] for row in db.execute("EXPLAIN QUERY PLAN " + journal._REPORT_SQL, ("tenant-a", 0, 1, "t"))]
     touching = [step for step in plan if "action_policy_audit" in step]
-    assert len(touching) == 2, plan
+    assert len(touching) == 3, plan
     assert all(step.startswith("SEARCH") and "action_policy_audit_self_approved" in step for step in touching), plan
 
 
@@ -145,6 +145,17 @@ def test_rows_from_before_the_columns_are_reported_and_stay_append_only(tmp_path
                 db.execute(statement)
         with pytest.raises(sqlite3.OperationalError, match="generated column"):
             db.execute("INSERT INTO action_policy_audit (record, report_tenant_id) VALUES ('{}', 'tenant-a')")
+
+
+def test_unreadable_old_row_fails_the_report_but_not_the_store(tmp_path):
+    path = tmp_path / "p.sqlite3"
+    with closing(sqlite3.connect(path)) as db, db:
+        db.executescript(OLD_SCHEMA)
+        db.execute("INSERT INTO action_policy_audit (record) VALUES ('not json')")
+    store = journal.ActionPolicyStore(path)  # opening (and so admitting) still works
+    put(store, audit("tenant-a", "after", NOW))
+    with pytest.raises(ValueError):
+        store.self_approved_report("tenant-b", NOW, NOW + timedelta(days=1))
 
 
 def test_indexed_row_that_disagrees_with_its_record_fails_closed(tmp_path):

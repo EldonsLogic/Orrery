@@ -15,7 +15,7 @@ Reviewed Egypt and Qatar AI and data-hosting rules for the gateway and hosting; 
 
 ## Files touched
 - docs/compliance/cmp-019-egypt-qatar-ai-and-hosting-rules.md: new review
-- docs/open-questions.md: Q-888 (Qatar books location against Q-206)
+- docs/open-questions.md: Q-889 (Qatar books location against Q-206)
 - docs/PLAN.md: CMP-019 claimed, then done
 
 ## Decisions
@@ -25,4 +25,4 @@ Reviewed Egypt and Qatar AI and data-hosting rules for the gateway and hosting; 
 Unknown.
 
 ## Next step
-Counsel on Q-888 and the unread texts listed in the review; PLT-010 and INF-001 (partner) use sections 3 and 4.
+Counsel on Q-889 and the unread texts listed in the review; PLT-010 and INF-001 (partner) use sections 3 and 4.

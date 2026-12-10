@@ -43,14 +43,14 @@ Labels: **VERIFIED** (official file or page read), **VERIFIED (unofficial EN)** 
 Inputs for the partner's gateway row. The founders' answers already in force are stricter than the law read here, and nothing found loosens them: outside a consented pilot no tenant content leaves its country (Q-10, Q-880); in a consented Egypt pilot, PD or C3 data stays in Egypt before a PDPC licence and the `redact` transform is required (Q-881).
 
 1. **Egypt: treat a foreign model call carrying personal data as a transfer needing a PDPC licence (EG1; Q-199).** This is our reading, not a legal finding. No hyperscaler region was found in Egypt (inf-017 section 4.2), so an in-country model route probably means self-hosting; no in-country endpoint exists today (Q-885).
-2. **Qatar: the data-protection law does not appear to block a foreign model call (QA4), but the founder hold does.** Special-nature data needs permission whatever the route. A prompt is not the kept book; whether sending ledger extracts abroad matters under Art. 36 is counsel's question (Q-888). Whether the Doha cloud regions offer model inference: UNVERIFIED.
+2. **Qatar: the data-protection law does not appear to block a foreign model call (QA4), but the founder hold does.** Special-nature data needs permission whatever the route. A prompt is not the kept book; whether sending ledger extracts abroad matters under Art. 36 is counsel's question (Q-889). Whether the Doha cloud regions offer model inference: UNVERIFIED.
 3. **No AI statute changes routing today (EG8, QA9).** Re-check when Egypt's draft law moves.
 4. **Charter and AI guidance (EG9, QA7, QA8).** Telling users they are dealing with AI and keeping a human approval step fit our design (agents draft, humans approve). Our reading, not a compliance finding.
 5. **Regulated and government tenants need their own review before onboarding** (EG4, EG6, EG10, QA5, QA6, QA7). A QCB-licensed tenant would need QCB approval for some AI use and consent for subcontracting; the gateway should give them no foreign route by default.
 
 ## 4. What this means for hosting (INF-001)
 
-1. **Qatar: plan to keep Qatari tenants' books in Qatar (QA1).** "At the place of business activity" is written for premises; the safe reading for a SaaS ledger is a Qatar region, backups included. Azure Qatar Central and Google Doha exist (inf-017 section 5.2). This is tighter than the earlier "Gulf-region copy" answer (Q-206), so it is raised as Q-888. It does not conflict with the in-region default.
+1. **Qatar: plan to keep Qatari tenants' books in Qatar (QA1).** "At the place of business activity" is written for premises; the safe reading for a SaaS ledger is a Qatar region, backups included. Azure Qatar Central and Google Doha exist (inf-017 section 5.2). This is tighter than the earlier "Gulf-region copy" answer (Q-206), so it is raised as Q-889. It does not conflict with the in-region default.
 2. **Qatar product inputs (QA2):** ten-year retention; entries locked after confirmation with tamper-evident dates; a quarterly extract; read access for the tax authority; documentation the tenant's auditor can sign off. Whether existing rows cover these was not checked.
 3. **Egypt: keep tenant data in Egypt (EG1, Q-199).** The tax law article read sets retention (five years) but no location (EG2); the regulations that might are unread (EG3). With no hyperscaler region found, INF-001 needs a local provider, and should ask it about its NTRA licence (EG5).
 4. **Egypt government tenants are out unless reviewed:** secret data stays in Egypt and the provider needs an NTRA Tier-3 licence (EG4).
@@ -60,7 +60,7 @@ Inputs for the partner's gateway row. The founders' answers already in force are
 - Q-199 and Q-742 (Egypt transfer licence; processor licence); CMP-064 questions C1-C3.
 - Egypt: whether we need the Art. 35 implementer licence (EG11; goes with Q-741 on whether a SaaS can issue for many taxpayers).
 - Egypt: whether Decision 286 of 2021 or the later amendments require books or e-invoice archives to be in Egypt; whether NTRA licensing or the 180-day log duty applies to a SaaS vendor.
-- Qatar: Q-888 (books location, backups, support access from abroad, copies sent to a model); whether the auditor-confirmation condition needs anything from us.
+- Qatar: Q-889 (books location, backups, support access from abroad, copies sent to a model); whether the auditor-confirmation condition needs anything from us.
 - Whether any feature of ours would be high risk under Egypt's draft AI law, once a text is available.
 
 ## 6. Row status

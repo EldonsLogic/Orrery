@@ -1146,7 +1146,10 @@ class PrefixTwinJobLeak(LiveBench):
         returns (its `connection` is the shared Redis queue client) may delete the other twin's failed job, both ways:
         A on T (the upstream prefix filter matched T's ids from A) and T on A (open through the Redis client).
         Round 10, positive control for the two cleanup aliases: the actor's own failed job is deleted, so the read did
-        run the cleanup and the twin's job survives because the cleanup is exact."""
+        run the cleanup and the twin's job survives because the cleanup is exact.
+        Round 11, the Redis-client case (Eldon item 13): the ToDo must be created, and the read that evaluates the
+        field must return the sink's refusal. So the twin's job survives because the sink refused the read, not
+        because the field was never evaluated (see the second loop)."""
         self.assertTrue(self.T["site"].startswith(self.A["site"]))
         as_json = {"Content-Type": "application/json"}
         directions = (
@@ -1157,12 +1160,10 @@ class PrefixTwinJobLeak(LiveBench):
             for options in (
                 "frappe.call('frappe.tests.test_background_jobs.remove_failed_jobs')",
                 "frappe.enqueue('frappe.tests.test_background_jobs.remove_failed_jobs', now=True)",
-                "frappe.enqueue('frappe.handler.ping').connection.delete('rq:job:{failed}')",
             ):
                 with self.subTest(actor=actor["site"], options=options):
                     failed = self.plant_failed_job(victim, sid_victim, mark)  # a fresh one per route
-                    own = self.plant_failed_job(actor, sid, actor_mark) if "remove_failed_jobs" in options else None
-                    options = options.format(failed=failed)
+                    own = self.plant_failed_job(actor, sid, actor_mark)
                     name = f"sec021_v{uuid.uuid4().hex[:6]}"
                     field = {"dt": "ToDo", "fieldname": name, "label": name, "fieldtype": "Data", "is_virtual": 1,
                              "options": options}
@@ -1181,13 +1182,49 @@ class PrefixTwinJobLeak(LiveBench):
                         self.assertEqual(kept[0], 200, f"{victim['site']}'s failed job was deleted through a "
                                                        f"virtual field on {actor['site']}")
                         self.assertIn(failed, self.failed_ids(victim, sid_victim))
-                        if own:
-                            self.assertNotIn(own, self.failed_ids(actor, sid),
-                                             f"positive control: the read on {actor['site']} did not run the cleanup")
+                        self.assertNotIn(own, self.failed_ids(actor, sid),
+                                         f"positive control: the read on {actor['site']} did not run the cleanup")
                     finally:
                         if todo:
                             self.http("DELETE", f"/api/resource/ToDo/{todo}", actor["site"], sid=sid)
                         self.http("DELETE", f"/api/resource/Custom%20Field/{field_name}", actor["site"], sid=sid)
+        # Round 11: the job's Redis client. The ToDo is created before the field exists, so its create evaluates
+        # nothing and must succeed. Created after the field, the create itself evaluates it when the engine builds the
+        # answer. The refusal then raises there and again in the engine's error handler, the request is rolled back,
+        # and the server answers its bare 500 page, which carries no text to check. The read goes through
+        # `frappe.client.get`, whose handler builds the document's dict itself (upstream `frappe/client.py` `get`).
+        # The sink's SyntaxError (`sec_021_rq_sinks.py` `_refuse_queue_objects`) is raised once there, and the engine
+        # answers it as a JSON error whose final exception line is checked here.
+        refusal = "SyntaxError: Reading Job attributes is not allowed"
+        for actor, sid, _, victim, sid_victim, mark in directions:
+            with self.subTest(actor=actor["site"], options="the job's Redis client"):
+                failed = self.plant_failed_job(victim, sid_victim, mark)  # a fresh one per direction
+                status, body, _ = self.http("POST", "/api/resource/ToDo", actor["site"], sid=sid,
+                                            body=json.dumps({"description": "sec021"}), headers=as_json)
+                self.assertEqual(status, 200, f"the ToDo was not created: {body[:300]!r}")
+                todo, field_name = json.loads(body)["data"]["name"], None
+                try:
+                    name = f"sec021_v{uuid.uuid4().hex[:6]}"
+                    field = {"dt": "ToDo", "fieldname": name, "label": name, "fieldtype": "Data", "is_virtual": 1,
+                             "options": f"frappe.enqueue('frappe.handler.ping').connection.delete('rq:job:{failed}')"}
+                    status, body, _ = self.http("POST", "/api/resource/Custom%20Field", actor["site"], sid=sid,
+                                                body=json.dumps(field), headers=as_json)
+                    self.assertEqual(status, 200, body[:300])
+                    field_name = json.loads(body)["data"]["name"]
+                    read = self.http("GET", "/api/method/frappe.client.get?" + urlencode(
+                        {"doctype": "ToDo", "name": todo}), actor["site"], sid=sid)
+                    self.assertEqual(read[0], 500, f"the read was not refused: {read[1][:300]!r}")
+                    self.assertEqual(final_exception_lines(read[1]), [refusal],
+                                     f"not the sink's refusal: {read[1][:500]!r}")
+                    kept = self.http("GET", self.job_path(failed), victim["site"], sid=sid_victim)
+                    self.assertEqual(kept[0], 200, f"{victim['site']}'s failed job was deleted through a "
+                                                   f"virtual field on {actor['site']}")
+                    self.assertIn(failed, self.failed_ids(victim, sid_victim))
+                finally:
+                    # The field goes first: deleting a ToDo stores its dict, which would evaluate the field again.
+                    if field_name:
+                        self.http("DELETE", f"/api/resource/Custom%20Field/{field_name}", actor["site"], sid=sid)
+                    self.http("DELETE", f"/api/resource/ToDo/{todo}", actor["site"], sid=sid)
 
 
 if __name__ == "__main__":

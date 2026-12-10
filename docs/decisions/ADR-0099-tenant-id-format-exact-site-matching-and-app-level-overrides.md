@@ -11,6 +11,7 @@ Plan ID: SEC-021. Internal document: it names the engine (ADR-0016). `CE/` means
 - **D2:** the failed-job registry trim stays in #575 (3.7 item A2), so section 4 no longer lists it as the next slice.
 - **D3:** the guarded apply refuses `options` on a virtual field (fixed in #575, round 8). It replaces no engine behaviour, so it is not on the 3.7 list.
 - **Round 10 corrections** (Eldon's round-9 review of #575, item 3): 3.7 now says that 3.3 is not met, installs the part A items at start-up in every engine entry (so the A2 text about jobs queued before a deploy holds), adds B7, and names an owner for the Known limit.
+- **Round 11 corrections** (Eldon's round-10 review of #575, items 11 and 16 and open point 2): the 3.7 tests that read the source are labelled offline pins, the 3.3 status in 3.7 names no run and no head (so it needs no edit when the SEC-004 run passes), and a stray sentence in the Consequences is back in its bullet.
 
 ## Context
 - **Founder decision (partner, 2026-12-07), verbatim:** "3. Yes widen paths, strict pattern, refuse uppercase, no contract change (ask Eldon for his next contract version), ERP-039 after #575 merges. 4. One short ADR covering tenant id format, exact site matching and app-level overrides; own PR; #575 merges after it; RQ Worker and failed-registry fixes as the next SEC-021 slice."
@@ -92,10 +93,10 @@ Until PLT-003 adds the check, the dev provisioner accepts any `--apps` list (`sc
 
 3.7 **The allowed list (amendment of 2026-12-09, partner decision D1).** These are the only replacements of engine behaviour SEC-021 makes. The list matches, one to one, what `CE/sec_021_rq_sinks.py` and the SEC-021 entries of `CE/hooks.py` install in PR #575 at round 10. Each item is subject to 3.2 (for part A, every condition except the hook-point one), 3.3 and 3.4, and is a tenancy change under RULES 42. The tests named below are the ones that exist today.
 
-**Status (round 10): 3.3 is not met.** #575 meets it only when, at one head, the real-bench CI job (the raw-bench tests both ways and the guard-on `test_11`) is green and a SEC-004 live run (`workflow_dispatch` of `.github/workflows/sec-004-live-isolation.yml`) passes on that head. The SEC-004 live dispatch has not run at the round-8 head `79956ed7` or at any later head. A run at an earlier head does not count for a later one, and a local run is review evidence, not the 3.3 record.
+**Status of 3.3 for #575.** #575 meets 3.3 only when, at its final head, the real-bench CI job (the raw-bench tests both ways and the guard-on `test_11`) is green and a SEC-004 live run (`workflow_dispatch` of `.github/workflows/sec-004-live-isolation.yml`) passes on that same head. The record is that run, linked on the PR. This ADR names no run, so it does not change when the run passes. A run at an earlier head does not count for a later one: any later commit voids it. A local run is review evidence, not the 3.3 record.
 
 A replacement not on this list is forbidden: adding, widening or moving one needs a further amendment with its own tests. Test names refer to these files:
-- **offline:** `CE/tests/test_sec_004_live_helpers.py`;
+- **offline:** `CE/tests/test_sec_004_live_helpers.py`. An **offline pin** in that file reads the source (its syntax tree) and does not run it. It fixes the shape of the code, and it is not behavioural proof under 3.4;
 - **real bench:** class `TestSec021RqJobSiteScope` in `CE/tests/test_ce_sec_005_real_bench.py`;
 - **live suite:** `CE/tests/live_sec_004_bench_attacks.py`;
 - **guard on:** `CE/tests/test_ce_sec_005_live_http.py`.
@@ -113,7 +114,7 @@ A replacement not on this list is forbidden: adding, widening or moving one need
 - **A1. `frappe.core.doctype.rq_job.rq_job.filter_current_site_jobs`** is rebound to the exact `<site>::` predicate (`site_job_ids`, 2.2).
   - **Why:** the upstream cleanup, its two re-exports in upstream test modules, and the upstream list all read this module global. Rebinding it scopes them under any name and from any route (RPC alias, upload callback, job, template, virtual field, Scheduled Job Type).
   - **Tests:**
-    - offline `SinkTests.test_controller_import_installs_the_sinks` and `test_sinks_use_the_exact_predicate_and_refuse_by_type`;
+    - offline pins `SinkTests.test_controller_import_installs_the_sinks` and `test_sinks_use_the_exact_predicate_and_refuse_by_type`;
     - real bench `test_upstream_cleanup_and_list_code_scope_exact_ids_by_every_name` and `test_virtual_field_options_cannot_run_a_cleanup_alias`;
     - live `test_virtual_field_options_spare_the_prefix_twins_failed_job`, both ways.
 - **A2. `frappe.utils.background_jobs.truncate_failed_registry`**, the default failure callback of every job, is rebound so a failing job trims only its own site's failed-job registry.
@@ -136,23 +137,23 @@ A replacement not on this list is forbidden: adding, widening or moving one need
 **B. Documented hook points** (`CE/hooks.py`, code in `CE/rq_job_controller.py`). These meet 3.2 as written and are listed so that the list is complete.
 - **B1. `override_doctype_class` "RQ Job" → `SiteScopedRQJob`.** It replaces `load_from_db` (a foreign id is refused before Redis is read, with the same answer as a missing id), `get_matching_job_ids`, `get_list` (which rechecks every fetched id) and `get_count`.
   - **Tests:**
-    - offline `RqJobSiteScopeTests`;
+    - offline `RqJobSiteScopeTests` (its predicate tests run the code; its hook, controller and refusal-shape tests are offline pins);
     - real bench `test_hooks_select_the_site_scoped_controller_and_cleanup`, `test_list_and_count_show_only_exact_site_ids_both_ways` and `test_single_read_is_exact`;
     - live `test_prefix_twin_list_and_count_on_every_route_both_ways` and the by-id route tables.
 - **B2. `override_doctype_class` "Scheduled Job Type" → `HookOnlyScheduledJobType`.** It replaces `execute`, which now runs only a method registered in `scheduler_events` or a Server Script row.
   - **Tests:**
-    - offline `SinkTests.test_scheduled_job_type_runs_only_hook_methods`;
+    - offline pin `SinkTests.test_scheduled_job_type_runs_only_hook_methods`;
     - real bench `test_scheduled_job_type_runs_only_hook_methods` and `test_forced_run_of_a_saved_upstream_row_spares_the_twins`.
 - **B3. `override_whitelisted_methods`**, upstream `remove_failed_jobs` → our `remove_failed_jobs`. It keeps the System Manager check and deletes only this site's exact ids.
   - **Tests:** real bench `test_failed_job_cleanup_deletes_only_this_sites_jobs` and `test_hooks_select_the_site_scoped_controller_and_cleanup`.
 - **B4. `before_request` `refuse_override_bypass`.** It refuses, with the route guard's plain 404, a request that would reach an overridden upstream function without its override (upload callbacks and re-exported aliases).
   - **Tests:**
-    - offline `OverrideBypassTests` and `RqJobSiteScopeTests.test_bypass_refusal_is_the_plain_guard_response`;
+    - offline `OverrideBypassTests` and offline pin `RqJobSiteScopeTests.test_bypass_refusal_is_the_plain_guard_response`;
     - real bench `test_override_bypass_refused_in_process` and `test_bypass_refusal_logs_each_value_cut_to_200_characters`.
 - **B5. `before_job` `refuse_override_bypass_job`.** It refuses a job whose method, or whose `job_type` or `function` keyword argument, names an overridden upstream function.
   - **Tests:** offline `JobOverrideBypassTests`; real bench `test_jobs_naming_the_upstream_cleanup_are_refused_before_they_run`.
 - **B6. `doc_events` "Scheduled Job Type" `validate` → `refuse_overridden_scheduled_job`.** It refuses to save a row whose method names an overridden upstream function.
-  - **Tests:** offline `JobAndScheduledJobHookTests`; real bench `test_scheduled_job_type_naming_the_upstream_cleanup_is_refused_on_save`.
+  - **Tests:** offline pins `JobAndScheduledJobHookTests`; real bench `test_scheduled_job_type_naming_the_upstream_cleanup_is_refused_on_save`.
 - **B7. `after_request` `end_unanswered_request` (round 10).** A request that has no response rolls back and closes its database session. That happens when building the response raises (a refused virtual-field read under A4, or any failing `options` expression) and upstream's error handler raises again: the request then leaves before `frappe.destroy` runs, and its read transaction would hold metadata locks, stalling DDL on the tables it read, until its thread's next request. It replaces no engine behaviour; upstream commits only when the handler succeeded, so nothing it would keep is rolled back. Unlike part A it is a hook, so it comes from the hooks cache: a stale cache drops it, and then DDL waits again (availability, not isolation). Upstream runs the after-request hooks in one `try`; the only other one on the pinned apps is `frappe.monitor.stop`, which catches its own errors. `response=None` also covers every HTTP-error answer, including each ERP-020 guard 404: each such request now costs one rollback round trip, and rollback watchers run where upstream would have closed a GET without them. There is no data risk.
   - **Tests:** guard-on `test_11` (no session left open after the refused read, and no transaction still holds Sales Order or Sales Order Item).
 
@@ -188,8 +189,8 @@ The bench setting `disable_render_safe_exec: 0` (`infra/dev/docker/entrypoint.sh
 - A site that shares a bench's queues with a tenant site is admitted to routing and the shared queues only with the app and the hooks required for its digest in effect, and is re-checked after any change to its installed apps or the bench's app set (3.6; PLT-003 at creation, DAT-004 after a restore).
 - No site name on a bench contains `:` (2.3).
 - Open for founder decision: owners for binding enforcement on the queue paths, for the tenant-serving condition before the binding is active and for refusing `:` in `site_map` and custom-domain mapping (2.3); for re-admission after an upgrade, for the check on non-tenant sites and for the re-check after app changes (3.6); and for the audit store follow-up row (1.5).
-- #575's open items stay under SEC-021: R-032 text update, RQ Worker, PLT-024, PLT-003, and the guard-on three-site run. The failed-registry cap moved into #575 (D2, 2026-12-09).
-- Five import-time replacements (3.7 part A) are allowed by name. Each engine version bump must show they still take effect (3.4). Its two round-1 findings are its own to close (3.3).
+- #575's open items stay under SEC-021: R-032 text update, RQ Worker, PLT-024, PLT-003, and the guard-on three-site run. The failed-registry cap moved into #575 (D2, 2026-12-09). Its two round-1 findings are its own to close (3.3).
+- Five import-time replacements (3.7 part A) are allowed by name. Each engine version bump must show they still take effect (3.4).
 - **Ordering (founder decision):** this ADR goes in its own PR, "#575 merges after it", and ERP-039 follows #575.
 
 ## Links

@@ -353,3 +353,42 @@ Base: `e39838e9` (round 9: `test_11` ended the DB session that its refused read 
   - Hygiene and docs checks: OK.
   - **Not run:** CI and the SEC-004 `workflow_dispatch` at the pushed head (ADR 3.3).
 - **Models.** Builder: Claude Opus 5.5. Advisor: the harness's stronger reviewer, 3 calls (the first timed out).
+
+## 2026-12-10: round 11, Eldon's round-10 review (REQUEST CHANGES at `ba907e30`, items 11, 13, 16, 17 and open point 2)
+
+Base: `11ebab93`, which is the PR head `ba907e30` plus one merge of main. That merge brings GOV-049 (`1e50ba99`), which moves the SEC-004 workflow, with every other CI job, from the self-hosted runner to hosted runners. Not committed or pushed here; the coordinator commits. Eldon asked for one commit with all five items, then one SEC-004 dispatch on that head.
+
+- **Item 13, the Redis-client cases now show that the field was evaluated and refused.**
+  - **Live suite** `test_virtual_field_options_spare_the_prefix_twins_failed_job`: the Redis-client case has its own loop, both ways.
+    - It creates the ToDo before the field and asserts that the create answered 200.
+    - It reads through `frappe.client.get` and asserts HTTP 500 with the final exception line `SyntaxError: Reading Job attributes is not allowed`. That is the sink's text (`sec_021_rq_sinks.py:88`). The twin's failed job must still exist.
+    - It deletes the field before the ToDo, because deleting a ToDo stores its dict, which would evaluate the field again.
+    - Why the order changed: created after the field, the create evaluates it while the engine builds its answer. The refusal then raises there and again in the engine's error handler. The insert is rolled back, and the answer is the server's bare 500 page, with no text to check. `frappe.client.get` builds the document's dict in its handler, so the refusal is raised once and comes back as the engine's JSON error.
+    - The two cleanup-alias cases are unchanged, except that their positive control no longer has an `if`: after the split it applies to every case in that loop.
+  - **Guard on,** `test_11`: the Redis-client read must answer 500. The same expression, evaluated in the test process as the read evaluates it (`frappe.safe_eval` with the full globals), must raise `SyntaxError` with the text `Reading Job attributes is not allowed`, and the twin's job must survive. The read keeps the plain `/api/resource` route, because B7 is tested on that double-raise path.
+- **Item 11.** ADR-0099 3.7 now defines an "offline pin": a test that reads the source and does not run it, so it is not behavioural proof under 3.4. The pins are labelled:
+  - A1: the two `SinkTests` tests;
+  - B2: `test_scheduled_job_type_runs_only_hook_methods`;
+  - B4: `test_bypass_refusal_is_the_plain_guard_response`;
+  - B6: `JobAndScheduledJobHookTests`. Eldon did not list it, but every test in it reads the source;
+  - B1: a note that `RqJobSiteScopeTests` mixes predicate tests with pins.
+- **Item 16.** "Its two round-1 findings are its own to close (3.3)" is back at the end of the #575 open-items bullet in the Consequences.
+- **Open point 2.** The 3.7 status paragraph names no run and no head. #575 meets 3.3 only when the real-bench CI job is green and a SEC-004 dispatch passes at its final head. The record is that run, linked on the PR, so the ADR does not change when the run passes. A round-11 bullet is added to the amendment block.
+- **Item 17, corrections to earlier entries (they stay as written).**
+  - Round 8 says "CI does not run the new module yet". That is out of date: `.github/workflows/tests.yml:315` at this head runs `test_sec_021_virtual_field_options.py`. It was line 309 at `ba907e30`, where Eldon read it.
+  - **Round 7's second opinion** was the advisor tool, with 4 calls. The model that answered was not shown to the fixer, and no record names it. The partner's Claude Code settings named `opus` as the advisor model from 2026-12-08, before round 7. The round-7 result records reading that setting. Which model answered is UNVERIFIED.
+  - **Round 10's second opinion** was also the advisor tool, with 3 calls (the first timed out). Again the model was not shown, the settings named `opus`, and which model answered is UNVERIFIED.
+  - **Security reviews (RULES 42).** Rounds 7 and 8 were reviewed on Claude Fable 5.2 (PASS, posted on the PR on 2026-12-09). Round 10 (`ba907e30`) was reviewed on Claude Sonnet 5.5 (PASS).
+- **Runs (local, Docker, pinned images, this tree).**
+  - **SEC-004 isolation suite** (fresh stack, raw WSGI and worker through the entrypoint): 33 tests OK, including the changed live test, both ways.
+  - **Answers on that stack, read by hand** (A's Administrator, one ToDo and one virtual field each):
+    - The Redis-client field, read through `frappe.client.get`: 500, JSON, final line `SyntaxError: Reading Job attributes is not allowed`.
+    - The same field through `/api/resource/ToDo/<name>`: 500, the server's bare HTML page.
+    - Created after the field, the create answered the same bare 500, and no ToDo was left.
+    - Negative control, options `1/0`: `frappe.client.get` answered 500 with final line `ZeroDivisionError: division by zero`, which the new check refuses.
+    - Harmless options: 200 on both reads.
+  - **Real-bench runner** (fresh build): CE-SEC-005 52 tests OK, including `test_11` with its new checks.
+  - **Offline:** `test_sec_004_live_helpers.py` and `test_sec_021_virtual_field_options.py`: 55 passed. Both edited test files compile.
+  - `scripts/check_repo_hygiene.py` OK. `scripts/check_docs.py`: 0 errors, and 1 warning in another session's log.
+- **Not run here:** CI at the new head and the SEC-004 `workflow_dispatch`. This entry is written before that dispatch. Its result goes on the PR, not into this log, because a later commit would void the run.
+- **Models.** Author of this round: Claude Opus 5.5 (effort 40). Advisor: the harness's advisor tool, 2 calls (before the approach and before done). Its model is not shown; the partner's settings name `opus` (UNVERIFIED). The RULES 42 security review of this round runs on Claude Sonnet 5.5.

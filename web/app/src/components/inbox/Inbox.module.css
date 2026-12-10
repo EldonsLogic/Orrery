@@ -1,0 +1,70 @@
+/* Inbox (WEB-035). Page, card and text styles come from the CRM styles. */
+.row {
+  justify-items: stretch;
+  gap: var(--space-1);
+}
+
+.top {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: var(--space-1);
+}
+
+.preview {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--color-text-muted);
+}
+
+.badges {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
+  margin: 0;
+}
+
+.back {
+  display: inline-flex;
+  align-items: center;
+  justify-self: start;
+  min-block-size: var(--touch-target);
+}
+
+.thread {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* The customer's side starts the line, ours ends it, in both directions. */
+.bubble {
+  display: grid;
+  gap: var(--space-0_5);
+  max-inline-size: min(85%, calc(var(--space-8) * 9));
+  padding: var(--space-1_5);
+  border: var(--hairline);
+  border-radius: var(--radius-md);
+}
+
+.in {
+  justify-self: start;
+  background: var(--color-surface);
+}
+
+.out {
+  justify-self: end;
+  border-color: var(--color-primary);
+}
+
+.text {
+  margin: 0;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}

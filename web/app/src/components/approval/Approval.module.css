@@ -1,5 +1,6 @@
 /* Owner approval (design WEB-029). Foundation roles only (styles/foundation.css). The plan reads as one document;
-   from 64rem the decision stays beside it. Phones keep the same order: header, document, decision. */
+   from 72rem the decision stays beside it (at 64rem the side navigation leaves the document too narrow).
+   Below that the order is header, document, decision. */
 .route {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -275,14 +276,14 @@
   }
 }
 
-@media (min-width: 64rem) {
+@media (min-width: 72rem) {
   .layout {
     grid-template-columns: minmax(0, 1fr) 22rem;
   }
 }
 
 /* Sticky only where the screen is tall enough; a long form scrolls inside the card so Send is always reachable. */
-@media (min-width: 64rem) and (min-height: 40rem) {
+@media (min-width: 72rem) and (min-height: 40rem) {
   .decide {
     position: sticky;
     inset-block-start: calc(var(--shell-bar-offset, 0rem) + var(--space-3));
@@ -291,14 +292,11 @@
   }
 }
 
+/* One column, equal widths: no decision looks heavier because of how the row wrapped. */
 .actions {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-1_5);
-}
-
-.actions > button {
-  flex: 1 1 auto;
 }
 
 /* The chosen decision is ringed, so it is visible and not only announced. */

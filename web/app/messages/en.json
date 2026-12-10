@@ -2155,5 +2155,65 @@
         "approval_needed": "HR record needs your approval"
       }
     }
+  },
+  "crm": {
+    "denied": "You do not have permission to see sales records. Ask an owner to grant access.",
+    "notFound": "We could not find this record. Go back to the list and open it again.",
+    "loading": "Loading sales records",
+    "sampleNotice": "Sample data, for viewing only. Nothing here is saved.",
+    "none": "None",
+    "percent": "{percent}%",
+    "probability": "{percent}% chance of winning",
+    "nav": {
+      "label": "Sales sections",
+      "pipeline": "Pipeline",
+      "leads": "Leads"
+    },
+    "pipeline": {
+      "title": "Sales pipeline",
+      "record": "Opportunity",
+      "value": "Open pipeline value",
+      "weighted": "Value weighted by chance of winning",
+      "empty": "No opportunities yet. New ones appear here by stage.",
+      "emptyStage": "No opportunities in this stage."
+    },
+    "outcomes": {
+      "title": "Won and lost"
+    },
+    "leads": {
+      "title": "Leads",
+      "record": "Lead",
+      "empty": "No leads yet. New ones appear here."
+    },
+    "state": {
+      "quotation": "Quotation sent",
+      "replied": "Customer replied"
+    },
+    "fields": {
+      "name": "Name",
+      "opportunity": "Opportunity",
+      "customer": "Customer",
+      "contact": "Contact",
+      "mobile": "Mobile",
+      "source": "Source",
+      "campaign": "Campaign",
+      "value": "Expected value",
+      "stage": "Stage",
+      "probability": "Chance of winning",
+      "recordState": "Status",
+      "outcome": "Outcome",
+      "lostReason": "Reason lost"
+    },
+    "activities": {
+      "title": "Activities",
+      "empty": "No activities yet.",
+      "type": {
+        "call": "Call",
+        "meeting": "Meeting",
+        "visit": "Visit",
+        "note": "Note",
+        "follow_up": "Follow-up"
+      }
+    }
   }
 }

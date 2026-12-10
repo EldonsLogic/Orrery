@@ -1737,7 +1737,8 @@
     "board": {
       "due": "Due",
       "other": "Other",
-      "columnEmpty": "No tasks here."
+      "columnEmpty": "No tasks here.",
+      "noProject": "No project"
     },
     "timeline": {
       "task": "Task",

@@ -20,7 +20,7 @@ Projects screens (board with project swimlanes, timeline, calendar) at `/project
 - Review is Tier 2: the PR also changes docs/PLAN.md, so QA-025 cannot report `tier1=ok`.
 
 ## Checks
-- `web`: lint, typecheck and build passed; vitest 965 passed; `node --test scripts/*.test.mjs` 238 passed (`pnpm test` itself fails locally on Node 22 because `node --test scripts/` does not accept a directory).
+- `web`: lint, typecheck and build passed; vitest 967 passed; `node --test scripts/*.test.mjs` 238 passed. `pnpm test` itself stopped locally with MODULE_NOT_FOUND from `node --test scripts/` on Node 22.23.5, so the two parts were run separately.
 - Viewed in the browser from the built export: Arabic dark (board, timeline, calendar), Arabic light (calendar), English light (board, timeline, calendar), English dark at phone width (timeline).
 
 ## Tokens or cost

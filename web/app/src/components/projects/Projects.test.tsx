@@ -100,6 +100,13 @@ describe.each([
     for (const task of data.tasks) expect(out).toContain(`<bdi>${task.subject[locale]}</bdi>`);
     expect(out).toContain(data.taskStatuses.find((s) => s.id === 'client_review')!.labels[locale]);
   });
+  it('board: a task with no known project gets its own swimlane', () => {
+    const loose = { ...data.tasks[0]!, id: 'loose', project: '', subject: { en: 'Loose task', ar: 'مهمة منفردة' } };
+    const out = renderToStaticMarkup(<BoardView {...common} data={{ ...data, tasks: [...data.tasks, loose] }} view={board} />);
+    expect(out).toContain(t('board.noProject'));
+    expect(out).toContain(loose.subject[locale]);
+    expect(renderToStaticMarkup(<BoardView {...common} view={board} />)).not.toContain(t('board.noProject'));
+  });
   it('timeline: dates, dependencies as text, and a task without dates says so', () => {
     const view = data.views.find((v) => v.kind === 'timeline')!;
     const out = renderToStaticMarkup(<TimelineView {...common} view={view} />);

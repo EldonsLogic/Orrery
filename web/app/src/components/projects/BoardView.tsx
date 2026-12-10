@@ -12,6 +12,11 @@ export function BoardView({ t, locale, data, view }: ViewProps) {
     view.board?.swimlanes === 'project'
       ? data.projects.map((p) => ({ id: p.id, name: pick(p.name, locale), tasks: data.tasks.filter((x) => x.project === p.id) }))
       : [{ id: 'all', name: '', tasks: data.tasks }];
+  if (view.board?.swimlanes === 'project') {
+    // The task's project is optional: such a task must not vanish from the board.
+    const loose = data.tasks.filter((x) => !data.projects.some((p) => p.id === x.project));
+    if (loose.length) lanes.push({ id: 'none', name: t('board.noProject'), tasks: loose });
+  }
 
   const card = (task: Task) => {
     const status = data.taskStatuses.find((s) => s.id === task.status);

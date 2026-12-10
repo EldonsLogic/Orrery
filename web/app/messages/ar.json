@@ -1737,7 +1737,8 @@
     "board": {
       "due": "تاريخ الاستحقاق",
       "other": "أخرى",
-      "columnEmpty": "لا توجد مهام هنا."
+      "columnEmpty": "لا توجد مهام هنا.",
+      "noProject": "بدون مشروع"
     },
     "timeline": {
       "task": "المهمة",

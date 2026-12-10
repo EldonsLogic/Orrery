@@ -51,6 +51,14 @@ test('two stores of one company do not share carts', () => {
   assert.equal(shop.setLine('demo-outlet', cartId, 'ITEM-A', 1).code, 'cart_not_found');
 });
 
+test('a slash in a store slug cannot reach another store\'s cart', () => {
+  const two = { a: stores[SLUG], 'a/b': stores[SLUG] };
+  const shop = createStorefront({ stores: two, ...createFakes({ stores: two }) });
+  const { cartId } = shop.createCart('a/b');
+  assert.equal(shop.setLine('a', `b/${cartId}`, 'ITEM-A', 1).code, 'cart_not_found');
+  assert.equal(shop.setLine('a/b', cartId, 'ITEM-A', 1).ok, true);
+});
+
 test('placing an order holds stock once, as the storefront, for the store tenant', async () => {
   const { shop, fakes, cartId } = setup();
   const [a, b] = await Promise.all([shop.placeOrder(SLUG, cartId), shop.placeOrder(SLUG, cartId)]);

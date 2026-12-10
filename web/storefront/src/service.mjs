@@ -20,14 +20,15 @@ const refuse = (code) => ({ ok: false, code });
 const ulid = () => '0' + [...randomBytes(25)].map((b) => '0123456789ABCDEFGHJKMNPQRSTVWXYZ'[b % 32]).join('');
 
 export function createStorefront({ stores, stock, figures, payments, now = Date.now }) {
-  const carts = new Map(); // key: store slug + cartId, so a cart id means nothing in another store
+  // One map per store, so a cart id means nothing in another store whatever the slugs look like.
+  const carts = new Map(Object.keys(stores).map((slug) => [slug, new Map()]));
 
   const storeFor = (slug) => (typeof slug === 'string' && Object.hasOwn(stores, slug) ? stores[slug] : null);
 
   function find(slug, cartId) {
     const store = storeFor(slug);
     if (!store) return { error: refuse('store_not_found') };
-    const cart = carts.get(`${slug}/${cartId}`);
+    const cart = carts.get(slug).get(cartId);
     return cart ? { store, cart } : { error: refuse('cart_not_found') };
   }
 
@@ -46,7 +47,7 @@ export function createStorefront({ stores, stock, figures, payments, now = Date.
     const store = storeFor(slug);
     if (!store) return refuse('store_not_found');
     const cartId = randomUUID(); // unguessable: whoever holds it is the shopper
-    carts.set(`${slug}/${cartId}`, { lines: new Map(), order: null });
+    carts.get(slug).set(cartId, { lines: new Map(), order: null });
     return { ok: true, cartId };
   }
 

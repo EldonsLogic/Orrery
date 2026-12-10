@@ -2,7 +2,7 @@
 
 import { useId, useState } from 'react';
 import { useLocale, useTranslations } from 'next-intl';
-import { Alert, Badge, Button, Card, Checkbox, Select, TextField } from '../../ui';
+import { Alert, Badge, Button, Card, Checkbox, Icon, Select, TextField } from '../../ui';
 import { joinList, regionName } from '../../blueprint/format';
 import { messagePath, percentText } from '../../approval/labels';
 import { KNOWN_BUILD_BLOCK_CODES, parseBuildBlock } from '../../approval/buildBlock';
@@ -194,7 +194,7 @@ function ApprovalScreen({ view, port, initialChoice = null }: { view: ReviewMode
       <ul className={styles.rows}>
         {s.items.map((g, i) => (
           <li key={i}>
-            <Badge tone={g.status === 'uncovered' ? 'danger' : 'warning'}>{say(g.statusKey)}</Badge> {say(g.kindKey)}: <bdi>{g.ref}</bdi>{g.cut ? ` ${t('ui.cut')}` : ''}
+            <Badge tone={g.status === 'uncovered' ? 'danger' : 'warning'} icon={<Icon name={g.status === 'uncovered' ? 'statusStopped' : 'warning'} />}>{say(g.statusKey)}</Badge> {say(g.kindKey)}: <bdi>{g.ref}</bdi>{g.cut ? ` ${t('ui.cut')}` : ''}
           </li>
         ))}
       </ul>

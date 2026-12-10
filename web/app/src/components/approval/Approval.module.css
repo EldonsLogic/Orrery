@@ -287,7 +287,7 @@
   .decide {
     position: sticky;
     inset-block-start: calc(var(--shell-bar-offset, 0rem) + var(--space-3));
-    max-block-size: calc(100vh - var(--shell-bar-offset, 0rem) - var(--space-6));
+    max-block-size: calc(100dvh - var(--shell-bar-offset, 0rem) - var(--space-6));
     overflow-y: auto;
   }
 }
@@ -299,7 +299,12 @@
   gap: var(--space-1_5);
 }
 
-/* The chosen decision is ringed, so it is visible and not only announced. */
+/* The chosen decision has a heavy edge, which stays while it has focus, and a ring once focus moves on. */
+.actions > button[aria-pressed='true'] {
+  border-color: var(--color-text);
+  border-width: calc(var(--border-width) * 3);
+}
+
 .actions > button[aria-pressed='true']:not(:focus-visible) {
   outline: var(--focus-ring-width) solid var(--color-text);
   outline-offset: var(--focus-ring-offset);

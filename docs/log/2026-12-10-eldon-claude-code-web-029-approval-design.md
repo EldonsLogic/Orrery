@@ -29,3 +29,9 @@ Unknown.
 - Different-model review of the PR (Tier 2). WEB-029: remaining screens (login, reset password, reports, departments, document settings, console components and packs).
 - Seen, not changed (data formatting, outside this pass): role permission values show as raw ids (`read`, `create`, `branch`), also inside Arabic text.
 - Seen, not changed: the gap status badges have a label but no icon (RULES 40); an inline SVG in this view would break the test that forbids `none` in the HTML.
+
+## Review fixes (Claude Opus review of #665)
+- Gap status badges carry an icon (RULES 40); this replaces the "seen, not changed" badge note above. One assertion in `approval.test.tsx` now ignores icon markup (SVG has `fill="none"`), and one test covers the icons.
+- The chosen decision keeps a heavy edge while it has focus; `100vh` is now `100dvh`.
+- Raw permission ids are left for a follow-up (needs new copy in both languages).
+- `pnpm lint`, `pnpm typecheck`, vitest 924 passed; screenshots en light 1280 and ar dark 375 with the chosen button focused.

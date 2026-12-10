@@ -644,3 +644,117 @@ class TestBrandPrimaryContrastOnEverySurface(unittest.TestCase):
 
     def test_the_default_primary_passes_on_every_surface(self):
         resolve_invoice_branding(None)
+
+
+class TestLineDiscountAllocation(unittest.TestCase):
+    """ERP-030: ERP-007's own line rows show each line's share of a document discount.
+
+    The share is the engine's ``distributed_discount_amount``, printed as held under the line
+    discount; nothing is computed, rounded or subtracted. Its label is unreviewed Arabic
+    (ADR-0033), so it prints in dev and test only.
+    """
+
+    _TEST_ENV = {"CHANGE_ENGINE_ENV": "test"}
+
+    def _neutral(self, allocation="25.00", net="125.00"):
+        data = _sample_neutral_golden_path()
+        line = data["lines"][0]
+        if allocation is not None:
+            line["distributed_discount_amount"] = allocation
+        if net is not None:
+            line["line_net_amount"] = net
+        data["totals"] = {"total_taxable_amount": "125.00", "total_vat_amount": "0.00",
+                          "grand_total": "125.00"}
+        return data
+
+    def test_the_held_share_prints_under_the_line_discount(self):
+        from change_engine.print_formats.document_labels import label_pair
+
+        with patch.dict("os.environ", self._TEST_ENV):
+            doc_html = render_tax_invoice_html(self._neutral(), mode="neutral")
+            ar, en = label_pair("invoice_discount_included")
+        cell = doc_html.split('<div class="line-alloc">', 1)[1].split("</div>", 1)[0]
+        self.assertIn(ar, cell)
+        self.assertIn(en, cell)
+        self.assertIn('<bdi dir="ltr">25.00</bdi>', cell)
+        self.assertIn('<bdi dir="ltr">125.00</bdi>', doc_html)  # the engine's line amount
+
+    def test_zatca_invoice_prints_the_share_and_keeps_its_qr(self):
+        data = _sample_zatca_standard()
+        data["lines"][0].update({"distributed_discount_amount": "20.00",
+                                 "line_net_amount": "180.00"})
+        data["totals"] = {"total_taxable_amount": "180.00", "total_vat_amount": "27.00",
+                          "grand_total": "207.00"}
+        with patch.dict("os.environ", self._TEST_ENV):
+            doc_html = render_tax_invoice_html(data, mode="zatca_sa")
+        cell = doc_html.split('<div class="line-alloc">', 1)[1].split("</div>", 1)[0]
+        self.assertIn('<bdi dir="ltr">20.00</bdi>', cell)
+        self.assertIn('<bdi dir="ltr">180.00</bdi>', doc_html)
+        tlv_b64 = doc_html.split('data-zatca-tlv="', 1)[1].split('"', 1)[0]
+        decoded = decode_phase1_tlv(tlv_b64)
+        self.assertEqual((decoded[4], decoded[5]), ("207.00", "27.00"))
+
+    def test_the_share_is_printed_as_held_never_recomputed(self):
+        # A share the line amount does not reflect still prints as given: display only.
+        with patch.dict("os.environ", self._TEST_ENV):
+            doc_html = render_tax_invoice_html(self._neutral("1000.00"),
+                                               mode="neutral")
+        self.assertIn('<bdi dir="ltr">1,000.00</bdi>', doc_html)
+        self.assertIn('<bdi dir="ltr">125.00</bdi>', doc_html)
+
+    def test_engine_path_prints_the_share_from_the_sales_invoice(self):
+        company_qa = SimpleNamespace(company_name="Golden Trading Co", country="Qatar")
+        fm = SimpleNamespace(
+            db=SimpleNamespace(get_single_value=lambda dt, fn: "Asia/Qatar"),
+            get_doc=lambda dt, name: company_qa if dt == "Company" else None,
+        )
+        si_qa = SimpleNamespace(
+            name="ACC-SINV-QA-0002", company="Golden Trading Co", customer="CUST-001",
+            customer_name="CUST-001", posting_date="2026-11-17", posting_time="10:00:00",
+            currency="QAR", is_return=0, is_debit_note=0, net_total=Decimal("130.00"),
+            total_taxes_and_charges=Decimal("0.00"), grand_total=Decimal("130.00"), taxes=[],
+            discount_amount=Decimal("20.00"), apply_discount_on="Net Total",
+            items=[SimpleNamespace(item_code="ITEM-001", item_name="Trading Item", qty=10,
+                                   rate=Decimal("15.00"), net_amount=Decimal("130.00"),
+                                   distributed_discount_amount=Decimal("20.00"))],
+        )
+        with patch.dict("os.environ", self._TEST_ENV):
+            rendered = render_frappe_sales_invoice_html(si_qa, frappe_module=fm)
+        cell = rendered.split('<div class="line-alloc">', 1)[1].split("</div>", 1)[0]
+        self.assertIn('<bdi dir="ltr">20.00</bdi>', cell)
+        self.assertIn('<bdi dir="ltr">130.00</bdi>', rendered)  # the engine's net amount
+
+    def test_no_share_prints_nothing_and_needs_no_review(self):
+        with patch.dict("os.environ", {"CHANGE_ENGINE_ENV": ""}):
+            for allocation in (None, "0.00"):
+                with self.subTest(allocation=allocation):
+                    doc_html = render_tax_invoice_html(self._neutral(allocation), mode="neutral")
+                    self.assertNotIn('class="line-alloc"', doc_html)
+
+    def test_unreviewed_label_refuses_outside_dev_and_test(self):
+        from change_engine.print_formats.document_labels import UnreviewedArabicLabelError
+
+        for env in ("", "production", "staging"):
+            with self.subTest(env=env), patch.dict("os.environ", {"CHANGE_ENGINE_ENV": env}):
+                with self.assertRaises(UnreviewedArabicLabelError):
+                    render_tax_invoice_html(self._neutral(), mode="neutral")
+
+    def test_a_bad_share_is_refused_never_corrected(self):
+        cases = {
+            "-5.00": "cannot be negative",
+            "25.005": "must already be rounded",
+            "abc": "not a valid decimal",
+        }
+        with patch.dict("os.environ", self._TEST_ENV):
+            for value, message in cases.items():
+                with self.subTest(value=value), self.assertRaisesRegex(ValueError, message):
+                    render_tax_invoice_html(self._neutral(value), mode="neutral")
+            with self.assertRaisesRegex(ValueError, "needs the engine's line amount"):
+                render_tax_invoice_html(self._neutral(net=None), mode="neutral")
+
+    def test_the_share_style_uses_tokens_only(self):
+        with patch.dict("os.environ", self._TEST_ENV):
+            doc_html = render_tax_invoice_html(self._neutral(), mode="neutral")
+        style = doc_html[doc_html.index(".line-alloc {"):doc_html.index(".summary-section {")]
+        self.assertNotRegex(style, r"#[0-9a-fA-F]{3,6}\b|font-family")
+        self.assertIn("var(--doc-text)", style)

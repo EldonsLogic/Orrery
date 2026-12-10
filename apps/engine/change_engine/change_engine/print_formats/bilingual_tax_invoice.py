@@ -288,6 +288,41 @@ def _fmt_money(val: Any, field_name: str = "amount") -> str:
     return f"{dec.quantize(_TWO_DECIMALS):,.2f}"
 
 
+_LINE_ALLOCATION_FIELD = "distributed_discount_amount"
+
+
+def _held_line_allocation(line: Mapping[str, Any], idx: int) -> Decimal | None:
+    """The line's share of a document discount as the engine holds it; None when absent or zero.
+
+    Display only (ERP-030): never computed, rounded or subtracted here. A negative share or one
+    off the two-decimal grid the invoice prints is refused, never corrected.
+    """
+    raw = line.get(_LINE_ALLOCATION_FIELD)
+    if raw in (None, ""):
+        return None
+    value = _to_dec(raw, f"line {idx} {_LINE_ALLOCATION_FIELD}")
+    if value < _ZERO:
+        raise ValueError(f"line {idx}: {_LINE_ALLOCATION_FIELD} {value} cannot be negative")
+    if value != value.quantize(_TWO_DECIMALS):
+        raise ValueError(f"line {idx}: {_LINE_ALLOCATION_FIELD} {value} must already be "
+                         "rounded to 2 decimals")
+    return value if value > _ZERO else None
+
+
+def _line_allocation_html(allocation: Decimal) -> str:
+    """The allocation under the line discount, labelled through ``label_pair`` (ADR-0033)."""
+    from .document_labels import label_pair  # imports this module; read lazily
+
+    ar, en = label_pair("invoice_discount_included")
+    return (
+        '<div class="line-alloc">'
+        f'<span class="line-alloc-ar">{_esc(ar)}</span>'
+        f'<span class="line-alloc-en">{_esc(en)}</span>'
+        f"{_ltr(f'{allocation:,.2f}')}"
+        "</div>"
+    )
+
+
 def _fmt_qty(val: Any) -> str:
     dec = _to_dec(val, "quantity")
     normalized = dec.normalize()
@@ -497,6 +532,7 @@ def prepare_tax_invoice_view(invoice_data: Mapping[str, Any], mode: str, *,
                              locale: dict[str, Any] | None = None,
                              compliance_profile: dict[str, Any] | None = None,
                              country_default: bool | None = None,
+                             show_line_allocation: bool = False,
                              ) -> TaxInvoiceView:
     """Validate the invoice (fail closed) and build the escaped HTML fragments both layouts use.
 
@@ -508,6 +544,10 @@ def prepare_tax_invoice_view(invoice_data: Mapping[str, Any], mode: str, *,
 
     ``locale``, ``compliance_profile`` and ``country_default`` decide the secondary Hijri date
     row exactly as in ``render_tax_invoice_html`` (CMP-005).
+
+    ``show_line_allocation`` (ERP-007's own print, ERP-030) prints each line's share of a document
+    discount, ``distributed_discount_amount`` as the engine holds it, under the line discount. The
+    branded invoice leaves it off: its locked layout shows the included total instead (ERP-016).
     """
     raw_dict = dict(invoice_data)
     qr_tlv: str | None = None
@@ -642,10 +682,17 @@ def prepare_tax_invoice_view(invoice_data: Mapping[str, Any], mode: str, *,
         ex_code = str(line.get("exemption_reason_code") or "").strip()
         ex_text = str(line.get("exemption_reason_text") or "").strip()
 
+        allocation = _held_line_allocation(line, idx) if show_line_allocation else None
+        allocation_html = _line_allocation_html(allocation) if allocation is not None else ""
+
         if line.get("line_total") not in (None, ""):
             line_amount_str = _fmt_money(line["line_total"], f"line {idx} line_total")
         elif line.get("line_net_amount") not in (None, ""):
             line_amount_str = _fmt_money(line["line_net_amount"], f"line {idx} line_net_amount")
+        elif allocation is not None:
+            # The fallback below knows nothing of the allocation; refuse, never guess (ERP-030).
+            raise ValueError(f"line {idx}: {_LINE_ALLOCATION_FIELD} needs the engine's line "
+                             "amount (line_total or line_net_amount)")
         else:
             # Display gross less discount only if engine didn't pass line_net_amount;
             # document totals below always come strictly from engine `totals` (ADR-0031).
@@ -681,7 +728,7 @@ def prepare_tax_invoice_view(invoice_data: Mapping[str, Any], mode: str, *,
             f'<td class="desc-col">{desc_cell}</td>'
             f'<td class="num-col">{_ltr(qty_str)}</td>'
             f'<td class="num-col">{_ltr(unit_price_str)}</td>'
-            f'<td class="num-col">{_ltr(discount_str)}</td>'
+            f'<td class="num-col">{_ltr(discount_str)}{allocation_html}</td>'
             f'<td class="num-col">{_ltr(vat_rate_str)}</td>'
             f'<td class="cat-col">{cat_cell}</td>'
             f'<td class="num-col">{_ltr(line_amount_str)}</td>'
@@ -844,7 +891,8 @@ def render_tax_invoice_html(
     resolved_branding = resolve_invoice_branding(branding)
     view = prepare_tax_invoice_view(invoice_data, mode, locale=locale,
                                     compliance_profile=compliance_profile,
-                                    country_default=country_default)
+                                    country_default=country_default,
+                                    show_line_allocation=True)
     mode = view.mode
     invoice_id = view.invoice_id
     title_ar = view.title_ar
@@ -1201,6 +1249,19 @@ def render_tax_invoice_html(
     display: block;
   }}
   .cat-en {{
+    direction: ltr;
+  }}
+  .line-alloc {{
+    white-space: normal;
+    font-size: 8.2pt;
+    color: var(--doc-text);
+    opacity: 0.73;
+    margin-top: 0.8mm;
+  }}
+  .line-alloc-ar, .line-alloc-en {{
+    display: block;
+  }}
+  .line-alloc-en {{
     direction: ltr;
   }}
   .summary-section {{

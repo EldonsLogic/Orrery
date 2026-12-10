@@ -2107,6 +2107,8 @@
     "error": "Updates stopped. New notifications will not appear until you reconnect.",
     "paused": "Updates are paused. Reconnect to get new notifications.",
     "retry": "Reconnect",
+    "denied": "You no longer have access to these notifications.",
+    "announce": "New notification: {title}",
     "severity": {
       "info": "For your information",
       "attention": "Needs attention",

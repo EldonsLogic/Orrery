@@ -14,7 +14,8 @@ export type UpdatesPort = {
 };
 
 export type UpdatesState = {
-  status: 'idle' | 'connecting' | 'live' | 'closed' | 'error';
+  /** `denied` means access ended: reconnecting cannot help. */
+  status: 'idle' | 'connecting' | 'live' | 'closed' | 'error' | 'denied';
   /** Newest first. */
   items: Notification[];
   /** Goes up on every `live.update` of that surface, so a view of it knows to reload. */
@@ -26,7 +27,7 @@ export const MAX_ITEMS = 100;
 
 const initial: UpdatesState = { status: 'idle', items: [], revisions: { board: 0, inbox: 0, hr: 0 }, cursor: null };
 /** Access ended: keep nothing on screen. */
-const revoked: UpdatesState = { ...initial, status: 'error' };
+const revoked: UpdatesState = { ...initial, status: 'denied' };
 
 export function createUpdatesClient(port: UpdatesPort, surfaces: Surface[]) {
   let state = initial;
@@ -76,7 +77,8 @@ export function createUpdatesClient(port: UpdatesPort, surfaces: Surface[]) {
         if (mine !== generation) return;
         close();
         if (reason === 'cursor_refused' && sent !== null) {
-          set({ cursor: null });
+          // Roles, subject or surfaces may have changed (ADR-0097 item 4): drop what the old grant showed.
+          set({ cursor: null, items: [], revisions: initial.revisions });
           return connect(); // once: the new attempt carries no cursor
         }
         if (reason === 'denied') return set(revoked);

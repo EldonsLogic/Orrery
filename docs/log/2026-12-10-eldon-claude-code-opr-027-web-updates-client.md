@@ -20,6 +20,11 @@ Web client for `notification.new` and `live.update` on a fake feed: wire parser,
 - In `web/`: lint, typecheck, vitest (913 passed), `node --test scripts/*.test.mjs` (238 passed), build and bundle check all pass. `pnpm test` as written fails locally on Node 22 at `node --test scripts/` (directory argument), before any test of ours.
 - Not checked: no browser or screenshot review, since the view is not mounted on any route.
 
+## Review fixes (PR #660, cross-model review)
+- A refused cursor now clears items and revisions before the retry. One always-mounted polite region announces the newest title only.
+- Access ended is its own `denied` state with no reconnect button; heading id from `useId`; direction marks and line separators are dropped from params; a whole-number `count` is formatted in the chosen digits.
+- Tests first (8 failed, then passed); vitest 919 passed, lint, typecheck and build pass.
+
 ## Tokens or cost
 Unknown.
 

@@ -1,22 +1,43 @@
 'use client';
 
-import { useTranslations } from 'next-intl';
+import { useId } from 'react';
+import { useLocale, useTranslations } from 'next-intl';
 import { plainText, textLang } from '../chat/text';
-import { Alert, Badge, Button, Card, type BadgeTone } from '../ui';
+import type { Locale } from '../i18n';
+import { formatNumber, type NumberingSystem } from '../lib/format';
+import { Alert, Badge, Button, Card, VisuallyHidden, type BadgeTone } from '../ui';
 import type { UpdatesState } from './client';
 import { PARAMS, type Notification } from './wire';
 import styles from './UpdatesView.module.css';
 
 const TONE: Record<Notification['severity'], BadgeTone> = { info: 'neutral', attention: 'warning', urgent: 'danger' };
 
+// Direction marks and line separators, which `plainText` keeps; the server drops them too.
+const MARKS = /[\u061c\u200e\u200f\u2028\u2029]/g;
+const WHOLE_NUMBER = /^\d{1,15}$/;
+
+type Props = { state: UpdatesState; onRetry: () => void; numberingSystem?: NumberingSystem };
+
 /** The notification list. Params come from tools and customers: each is an isolated text child, never HTML. */
-export function UpdatesView({ state, onRetry }: { state: UpdatesState; onRetry: () => void }) {
+export function UpdatesView({ state, onRetry, numberingSystem = 'latn' }: Props) {
   const t = useTranslations('notifications');
+  const locale = useLocale() as Locale;
+  const titleId = useId();
+  const newest = state.items[0];
+  const display = (key: (typeof PARAMS)[number], raw: string) => {
+    const text = plainText(raw).replace(MARKS, '');
+    return key === 'count' && WHOLE_NUMBER.test(text) ? formatNumber(locale, Number(text), numberingSystem) : text;
+  };
   return (
-    <section className={styles.root} aria-labelledby="updates-title">
-      <h2 id="updates-title" className={styles.title}>
+    <section className={styles.root} aria-labelledby={titleId}>
+      <h2 id={titleId} className={styles.title}>
         {t('title')}
       </h2>
+      {/* Always mounted, so the first item is announced too. Only the title is read, not the whole card. */}
+      <VisuallyHidden role="status">
+        {newest ? <span key={newest.id}>{t('announce', { title: t(`titles.${newest.surface}.${newest.kind}`) })}</span> : null}
+      </VisuallyHidden>
+      {state.status === 'denied' ? <Alert tone="warning">{t('denied')}</Alert> : null}
       {state.status === 'error' || state.status === 'closed' ? (
         <Alert tone={state.status === 'error' ? 'warning' : 'info'}>
           <p className={styles.notice}>{t(state.status === 'error' ? 'error' : 'paused')}</p>
@@ -25,12 +46,10 @@ export function UpdatesView({ state, onRetry }: { state: UpdatesState; onRetry: 
           </Button>
         </Alert>
       ) : null}
-      {state.items.length === 0 ? (
-        <p className={styles.muted} role="status">
-          {t(state.status === 'connecting' ? 'connecting' : 'empty')}
-        </p>
+      {state.status === 'denied' ? null : state.items.length === 0 ? (
+        <p className={styles.muted}>{t(state.status === 'connecting' ? 'connecting' : 'empty')}</p>
       ) : (
-        <ul className={styles.list} aria-live="polite" aria-relevant="additions">
+        <ul className={styles.list}>
           {state.items.map((item) => (
             <li key={item.id}>
               <Card className={styles.item}>
@@ -39,7 +58,7 @@ export function UpdatesView({ state, onRetry }: { state: UpdatesState; onRetry: 
                   <Badge tone={TONE[item.severity]}>{t(`severity.${item.severity}`)}</Badge>
                 </div>
                 {PARAMS.map((key) => {
-                  const text = plainText(item.params[key] ?? '');
+                  const text = display(key, item.params[key] ?? '');
                   return text ? (
                     <div key={key} className={styles.param}>
                       <span className={styles.muted}>{t(`params.${key}`)}</span>

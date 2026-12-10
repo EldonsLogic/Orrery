@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { renderToString } from 'react-dom/server';
 import { NextIntlClientProvider } from 'next-intl';
 import { messages } from '../i18n';
-import { createUpdatesClient, MAX_ITEMS } from './client';
+import { createUpdatesClient, MAX_ITEMS, type EndReason } from './client';
 import { createFakeFeed, fixtureFrames, live, note, ping, started } from './fake';
 import { UpdatesView } from './UpdatesView';
 import { KINDS, parseFrame, SURFACES, type Surface } from './wire';
@@ -14,13 +14,14 @@ const open = (surfaces: Surface[] = ['board', 'inbox', 'hr']) => {
   client.connect();
   return { feed, client };
 };
-const render = (locale: 'en' | 'ar', frames: unknown[]) => {
+const render = (locale: 'en' | 'ar', frames: unknown[], extra: { end?: EndReason; digits?: 'latn' | 'arab' } = {}) => {
   const { feed, client } = open();
   frames.forEach(feed.emit);
+  if (extra.end) feed.end(extra.end);
   return renderToString(
     <div dir={locale === 'ar' ? 'rtl' : 'ltr'}>
       <NextIntlClientProvider locale={locale} messages={messages[locale]} timeZone="UTC">
-        <UpdatesView state={client.getState()} onRetry={() => {}} />
+        <UpdatesView state={client.getState()} onRetry={() => {}} numberingSystem={extra.digits} />
       </NextIntlClientProvider>
     </div>,
   );
@@ -114,6 +115,14 @@ describe('client', () => {
     expect(feed.requests).toHaveLength(3);
     expect(client.getState().status).toBe('error');
   });
+  it('drops what the old authorization showed when the cursor is refused', () => {
+    const { feed, client } = open();
+    [started(), note('n1', 'c1.a', { surface: 'hr' }), live('c1.b', 'hr')].forEach(feed.emit);
+    feed.end('finished');
+    client.connect();
+    feed.end('cursor_refused'); // for example: the HR role was withdrawn while disconnected
+    expect(client.getState()).toMatchObject({ status: 'connecting', items: [], revisions: { board: 0, inbox: 0, hr: 0 }, cursor: null });
+  });
   it('treats an error frame as the end and ignores what follows', () => {
     const { feed, client } = open();
     [started(), { type: 'RUN_ERROR', message: 'secret detail', code: 'forbidden' }, note('n1', 'c1.a')].forEach(feed.emit);
@@ -127,7 +136,7 @@ describe('client', () => {
     const { feed, client } = open();
     [started(), note('n1', 'c1.a')].forEach(feed.emit);
     revoke(feed);
-    expect(client.getState()).toMatchObject({ status: 'error', items: [], cursor: null });
+    expect(client.getState()).toMatchObject({ status: 'denied', items: [], cursor: null });
   });
   it('ignores a closed connection', () => {
     const { feed, client } = open();
@@ -166,6 +175,47 @@ describe('screen', () => {
     expect(out).toContain('{count} evil');
     expect(out).not.toContain('‮');
     expect(out.match(/<bdi/g)).toHaveLength(3);
+  });
+  const region = (html: string) => /<span[^>]*role="status"[^>]*>(.*?)<\/span><(?:div|p|ul|\/section)/.exec(html)?.[1];
+  it('keeps one polite region on the page before and after the first item, announcing only the title', () => {
+    const empty = render('en', [started()]);
+    expect(empty.match(/role="status"/g)).toHaveLength(1);
+    expect(region(empty)).toBe('');
+    const one = render('en', [started(), note('n1', 'c1.a')]);
+    expect(one.match(/role="status"/g)).toHaveLength(1);
+    expect(region(one)).toContain(messages.en.notifications.titles.board.item_created);
+    expect(region(one)).not.toContain('Sample card');
+    expect(one).not.toContain('aria-live');
+  });
+  it('says access ended and offers no reconnect', () => {
+    for (const l of ['en', 'ar'] as const) {
+      const out = render(l, [started()], { end: 'denied' });
+      expect(out).toContain(messages[l].notifications.denied);
+      expect(out).not.toContain('<button');
+      expect(out).not.toContain(messages[l].notifications.empty);
+    }
+  });
+  it('gives each mounted view its own heading id', () => {
+    const state = open().client.getState();
+    const out = renderToString(
+      <NextIntlClientProvider locale="en" messages={messages.en} timeZone="UTC">
+        <UpdatesView state={state} onRetry={() => {}} />
+        <UpdatesView state={state} onRetry={() => {}} />
+      </NextIntlClientProvider>,
+    );
+    const ids = [...out.matchAll(/<h2 id="([^"]+)"/g)].map((m) => m[1]);
+    expect(new Set(ids).size).toBe(2);
+    for (const id of ids) expect(out).toContain(`aria-labelledby="${id}"`);
+  });
+  it('also drops direction marks and line separators from params', () => {
+    const out = render('en', [started(), note('n1', 'c1.a', { params: { name: 'a‎b‏c؜d e f' } })]);
+    expect(out).toContain('>abcdef</bdi>');
+  });
+  it('formats a whole-number count in the chosen digits and leaves other text alone', () => {
+    const frames = (count: string) => [started(), note('n1', 'c1.a', { params: { count } })];
+    expect(render('ar', frames('12'), { digits: 'arab' })).toContain('>١٢</bdi>');
+    expect(render('en', frames('1200'))).toContain('>1,200</bdi>');
+    expect(render('en', frames('12+'))).toContain('>12+</bdi>');
   });
   it('shows the empty and error states', () => {
     expect(render('en', [started()])).toContain(messages.en.notifications.empty);

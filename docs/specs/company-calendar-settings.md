@@ -40,7 +40,7 @@ Fail closed, no silent fallback:
   - `invalid_timezone`: not an IANA zone name. `localtime`, `posixrules` and `Factory` are refused too, and the pack framework refuses the same names in pack defaults and company overrides.
   - `invalid_datetime`: the stored instant is not a `datetime`.
   - `naive_datetime`: the stored instant has no UTC offset.
-  - `not_utc`: the stored instant has a non-zero offset.
+  - `not_utc`: the stored instant is not in a zone that is UTC all year (`timezone.utc`, `ZoneInfo("UTC")` or another fixed zero offset); a zone at zero offset only on some dates, such as `Europe/London` in winter, is refused.
   - `invalid_local_time`: the local time is not a `datetime`, or carries a time zone.
   - `invalid_repeated_choice`: `repeated` is not `earlier`, `later` or unset.
   - `nonexistent_local_time`: the clocks skipped that time.

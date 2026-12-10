@@ -1,0 +1,23 @@
+{
+  "demo-trading": {
+    "tenantId": "t_demo_trading",
+    "currency": "EGP",
+    "locationRef": "LOC-1",
+    "paymentConnectionId": "conn_examplepay_1",
+    "paymentHosts": ["pay.example.com"],
+    "items": {
+      "ITEM-A": { "name": { "ar": "قهوة محمصة", "en": "Roasted coffee" }, "unit": "pcs", "unitPriceMinor": 25000 },
+      "ITEM-B": { "name": { "ar": "كوب خزفي", "en": "Ceramic cup" }, "unit": "pcs", "unitPriceMinor": 9000 }
+    }
+  },
+  "demo-gifts": {
+    "tenantId": "t_demo_gifts",
+    "currency": "QAR",
+    "locationRef": "LOC-1",
+    "paymentConnectionId": "conn_examplepay_2",
+    "paymentHosts": ["pay.example.com"],
+    "items": {
+      "ITEM-A": { "name": { "ar": "علبة هدايا", "en": "Gift box" }, "unit": "pcs", "unitPriceMinor": 12000 }
+    }
+  }
+}

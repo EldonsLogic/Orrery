@@ -1,4 +1,4 @@
-"""Assemble, seal and check the compiled artifact (contracts/compiled-artifact.schema.json 0.3.0, engine-adapter.md 9)."""
+"""Assemble, seal and check the compiled artifact (contracts/compiled-artifact.schema.json 0.4.0, engine-adapter.md 9)."""
 from __future__ import annotations
 
 import hashlib
@@ -15,6 +15,7 @@ from .result import Issue, ptr
 ARTIFACT_SCHEMA = "0.1.0"  # pre-binding (ADR-0106): sandbox artifacts for an adapter that does not list 0.3.0
 DERIVED_SCHEMA = "0.2.0"  # pre-binding with a derived reorder step (ADR-0072)
 BOUND_SCHEMA = "0.3.0"  # ADR-0106: components carry certificationLevel and manifestDigest; derived reorders allowed
+BACKWARD_SCHEMA = "0.4.0"  # ADR-0115 (Proposed): 0.3.0 plus backward-only step references, create then link
 COMPILER = {"name": "bpl-compiler", "version": "0.1.0"}
 ALGORITHM = "sha256-canonical-json-v1"
 MEMBERSHIP_KINDS = {"field.add", "option.add", "field.quarantine", "option.quarantine"}  # what a derived reorder follows
@@ -57,11 +58,11 @@ def component_entries(resolved: dict[str, dict], bound: bool) -> list[dict]:
 
 def assemble(*, blueprint_ref: dict, engine_target: dict, components: list[dict], steps: list[dict],
              skipped: list[dict], post_conditions: list[dict], risk: dict, kind: str = "forward",
-             inverse: dict | None = None, bound: bool = False) -> dict:
+             inverse: dict | None = None, bound: bool = False, backward: bool = False) -> dict:
     """The sealed artifact. An embedded `inverse` must already be sealed: it is hashed as it stands (9.1). `bound`:
     schema 0.3.0, `components` built with component_entries(..., bound=True) (ADR-0106)."""
     derived = any("derivedFrom" in s for s in steps)
-    schema = BOUND_SCHEMA if bound else DERIVED_SCHEMA if derived else ARTIFACT_SCHEMA
+    schema = BACKWARD_SCHEMA if backward else BOUND_SCHEMA if bound else DERIVED_SCHEMA if derived else ARTIFACT_SCHEMA
     art = {"artifactSchema": schema, "artifactId": "", "kind": kind, "compiler": dict(COMPILER),
            "blueprint": blueprint_ref, "engineTarget": engine_target, "components": components, "steps": steps,
            "skippedOps": skipped, "postConditions": post_conditions, "risk": risk, "inverse": inverse, "integrity": {}}

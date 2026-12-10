@@ -8,16 +8,17 @@ while that version is still allowed. At most one schedule per market is open at 
 Rules: a schedule names a market and a published version only, never a tenant list or a value; cohorts come from
 the registry rows, never from the caller (CMP39-T49). Every state change and every tenant pin move is audited
 before it happens; a failed audit write refuses it (Q-656). Any move that fails, a cohort window that closes with
-tenants left, a registry row that does not match, a tenant already above the target, or a target that is no
-longer allowed holds the schedule (audited, service actor). Step-ups are verified through the StepUpVerifier port
-(the verified authTime, never the caller's); the accountant's approval step-up is bound to the exact schedule it
-approves (a statement digest) and is single use; a founder's release or roll-back step-up is spent the same way
-(hold only verifies). A target whose publish id has an open follow-up stops at the canary
-cohort (ADR-0071 section 4, Q-657). Audit entries of tenant moves go to the platform security stream only; this
-port never writes a tenant audit. Pins are written only by the registry's pin mover (CMP-047,
-`check_upgrade`); this module never writes a pin, a registry row or the floor. Design: ADR-0071 section 3.2
-(Proposed), ADR-0093 (Proposed, PR #520) for the scheduling rules, and contracts/country-pack-store.md
-assumption 14 of CMP-047 (check_upgrade)."""
+tenants left, a registry row that does not match, a tenant already above the target, or a target that is no longer
+allowed holds the schedule, audited with the Actor of the call that hit it (staff or service). Step-ups are
+verified through the StepUpVerifier port (the verified authTime, never the caller's); the accountant's approval
+step-up is bound to the exact schedule it approves (a statement digest) and is single use; a founder's release or
+roll-back step-up is spent the same way (hold only verifies). A target whose publish id has an open follow-up
+stops at the canary cohort (ADR-0071 section 4, Q-657); every other schedule names canary, then general (CMP-059,
+Q-761). Audit entries of tenant moves go to the platform security stream only; this port never writes a tenant
+audit. Pins are written only by the registry's pin mover (CMP-047, `check_upgrade`); this module never writes a
+pin, a registry row or the floor.
+Design: ADR-0071 section 3.2 (Proposed), ADR-0093 (Proposed, PR #520) for the scheduling rules, and
+contracts/country-pack-store.md assumption 14 of CMP-047 (check_upgrade)."""
 from __future__ import annotations
 
 import copy
@@ -34,6 +35,12 @@ from .errors import UpgradeError
 
 STEP_UP_SECONDS = 300
 MARKETS = ("SA", "AE", "EG", "QA")
+# Minimum soak (ADR-0093 section 2.1, CMP-059). The canary window lasts at least 24 h. `general` starts at least 72 h
+# after it ends, and moves no tenant before 72 h after the latest canary landing (`landedAt`; a call in flight at the
+# window end can land after it). 72 h always overlap working time in every market, public holidays aside.
+# A change needs an ADR amendment.
+MIN_CANARY_SECONDS = 86400
+MIN_CANARY_GAP_SECONDS = 259200
 COHORTS = ("canary", "general")  # rollout order; the registry row schema's cohort enum
 TIME_RE = re.compile(r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ\Z")
 TENANT_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}\Z")
@@ -204,6 +211,10 @@ class UpgradeScheduler:
             last_end = end
         names = [c["cohort"] for c in out]
         _check(len(set(names)) == len(names) and names == sorted(names, key=COHORTS.index), "PU-002")
+        _check(names[0] == "canary", "PU-002")  # a canary cohort is mandatory (ADR-0093 section 2, Q-761, CMP-059)
+        # a canary that is too short, or followed at once by general, tests nothing (ADR-0093 section 2.1)
+        _check(_secs(out[0]["end"]) - _secs(out[0]["start"]) >= MIN_CANARY_SECONDS, "PU-002")
+        _check(len(out) < 2 or _secs(out[1]["start"]) - _secs(out[0]["end"]) >= MIN_CANARY_GAP_SECONDS, "PU-002")
         return out
 
     # writes -------------------------------------------------------------------------------------------------
@@ -271,8 +282,14 @@ class UpgradeScheduler:
         self._fresh(approval["stepUp"], approval["signerId"], not_theirs="PU-011")
         hit, idx = self._target_entry(country, target_version)
         _check(hit is not None, "PU-021")
-        # a target with an open follow-up stops at the canary cohort (ADR-0071 section 4, Q-657)
-        _check(hit["publishId"] not in idx["followUpOpen"] or all(w["cohort"] == "canary" for w in windows), "PU-002")
+        # an empty canary cohort would pass vacuously and let `general` move every tenant untested
+        canary_rows = _port("PU-031", self.registry.cohort_rows, country, "canary")
+        _check(self._rows_ok(canary_rows, country, "canary"), "PU-031")
+        _check(len(canary_rows) > 0, "PU-002")
+        # canary, then general; a target with an open follow-up names canary only (ADR-0093 section 2,
+        # ADR-0071 section 4, Q-657, Q-761, CMP-059)
+        wanted = ["canary"] if hit["publishId"] in idx["followUpOpen"] else list(COHORTS)
+        _check([w["cohort"] for w in windows] == wanted, "PU-002")
         self._no_tenant_above(country, target_version)
         now = self.clock()
         _check(_port("PU-031", self.store.open_schedule, country) is None, "PU-023")
@@ -386,6 +403,7 @@ class UpgradeScheduler:
         s = self._load(schedule_id)
         _check(s["state"] in ("scheduled", "rolling_back"), "PU-020")
         ids, moved = [], []
+        self._reconcile_undispatched(s, request_id, actor, ids)
         if s["state"] == "rolling_back":
             self._roll_back_step(s, request_id, actor, ids, moved)
         else:
@@ -410,6 +428,12 @@ class UpgradeScheduler:
         if hit is None or (hit["contentDigest"], hit["publishId"]) != (s["contentDigest"], s["publishId"]):
             return self._auto_hold(s, request_id, actor, "target_not_allowed", ids)
         now = self.clock()
+        if not s["cohorts"] or s["cohorts"][0]["cohort"] != "canary":  # a schedule stored before CMP-059
+            return self._auto_hold(s, request_id, actor, "canary_missing", ids)
+        w = s["cohorts"]  # a stored schedule is re-checked against the soak values too (ADR-0093 section 2.1)
+        if _secs(w[0]["end"]) - _secs(w[0]["start"]) < MIN_CANARY_SECONDS or (
+                len(w) > 1 and _secs(w[1]["start"]) - _secs(w[0]["end"]) < MIN_CANARY_GAP_SECONDS):
+            return self._auto_hold(s, request_id, actor, "soak_too_short", ids)
         for c in s["cohorts"]:
             start, end = _secs(c["start"]), _secs(c["end"])
             if now < start:
@@ -427,16 +451,64 @@ class UpgradeScheduler:
             if missing:  # a roster tenant that is neither done nor in the answer is never skipped silently
                 return self._auto_hold(s, request_id, actor, "registry_mismatch", ids, missingTenants=missing)
             if now >= end:
+                if c["cohort"] == "canary" and not s["rosters"]["canary"]["tenants"]:
+                    return self._auto_hold(s, request_id, actor, "canary_empty", ids)  # nobody was upgraded first
                 if pending:  # a closed window is not reopened; roll-back or a new schedule is the way out
                     return self._auto_hold(s, request_id, actor, "cohort_incomplete", ids)
+                unknown = self._landing_unknown(s) if c["cohort"] == "canary" else []
+                if unknown:  # a moved canary tenant with no landing time: no proof and no soak start (fail closed)
+                    return self._auto_hold(s, request_id, actor, "canary_landing_unknown", ids, tenants=unknown)
+                if c["cohort"] == "canary" and not self._canary_tested(s):
+                    return self._auto_hold(s, request_id, actor, "canary_untested", ids)  # nothing was moved first
                 continue
+            if c["cohort"] != "canary" and pending and not self._soaked(s, now):
+                return None  # a canary move landed late (a mover call in flight at the window end): wait the full soak
             for tenant in pending[:self.batch]:
-                failed = self._move(s, request_id, actor, tenant, c["cohort"], ids, moved)
+                if self.clock() >= end:  # a slow batch never starts a move after its window ends (soak)
+                    return None
+                failed = self._move(s, request_id, actor, tenant, c["cohort"], ids, moved, end)
                 if failed:
                     return self._auto_hold(s, request_id, actor, failed, ids, tenantId=tenant)
             return None
         ids.append(self._transition(s, request_id, actor, "completed", "complete"))
         return None
+
+    @staticmethod
+    def _landing_unknown(s) -> list:
+        """Canary roster tenants stored `moved` without a `landedAt` (a record from before that field, confirmed or
+        not): when the pin landed is unknown, so the move neither proves the canary nor starts the soak (ADR-0093
+        section 2.1, Sam #527 recheck High). The schedule holds `canary_landing_unknown`; it never falls back to the
+        window end."""
+        moves = s["moves"]
+        return sorted(t for t in s["rosters"]["canary"]["tenants"]
+                      if moves.get(t, {}).get("status") == "moved" and type(moves[t].get("landedAt")) is not int)
+
+    @staticmethod
+    def _soaked(s, now) -> bool:
+        """`general` may move tenants only `MIN_CANARY_GAP_SECONDS` after the latest canary landing (ADR-0093 section 2.1,
+        Sam #527 High). A landing is the time the mover answered (`landedAt`): a call still in flight at the window end
+        can land after it, so the window end alone does not bound the soak. A moved record without `landedAt` is held
+        before this (`_landing_unknown`); here it fails closed (never soaked)."""
+        latest = 0
+        for t in s["rosters"]["canary"]["tenants"]:
+            m = s["moves"].get(t, {})
+            if m.get("status") == "moved":
+                at = m.get("landedAt")
+                if type(at) is not int:
+                    return False
+                latest = max(latest, at)
+        return now >= latest + MIN_CANARY_GAP_SECONDS if latest else True
+
+    @staticmethod
+    def _canary_tested(s) -> bool:
+        """`general` may start only when every canary roster tenant is done and at least one was moved by this
+        schedule (ADR-0093 section 2). A tenant already on the target (`current`) tested nothing, and a move counts
+        only when `confirmed` is exactly True: False, a missing key (a legacy record) or any other value does not."""
+        tenants = s["rosters"]["canary"]["tenants"]
+        statuses = [s["moves"].get(t, {}).get("status") for t in tenants]
+        confirmed = any(s["moves"].get(t, {}).get("status") == "moved" and s["moves"][t].get("confirmed") is True
+                        for t in tenants)
+        return bool(tenants) and all(x in DONE for x in statuses) and confirmed
 
     def _cohort_pending(self, s, request_id, actor, cohort, tenants, *, closed, ids) -> list:
         """While the window is open, every tenant seen in the cohort joins its roster. The first advance after the
@@ -480,9 +552,12 @@ class UpgradeScheduler:
                                "attempt": attempt, **extra, "actor": _who(actor)})
         return audit_id
 
-    def _move(self, s, request_id, actor, tenant, cohort, ids, moved):
-        """One forward move. Returns None when done, else the hold reason."""
+    def _move(self, s, request_id, actor, tenant, cohort, ids, moved, end):
+        """One forward move. Returns None when done, else the hold reason. The window end is checked again after
+        the pin read and again after the intent is saved, just before the mover is called: a slow read, audit or
+        save never lets a move start after the window ended (ADR-0093 section 2.1, Sam #527 High)."""
         m = s["moves"].get(tenant)
+        before = copy.deepcopy(m)
         if m is None or m["status"] == "failed":  # new attempt: only after a known refusal (no move)
             cur = _port("PU-031", self.mover.current_version, tenant, s["countryCode"])
             if cur is None:
@@ -490,12 +565,23 @@ class UpgradeScheduler:
             _check(isinstance(cur, str), "PU-031")
             if _port("PU-031", semver, cur) > semver(s["targetVersion"]):
                 return "tenant_ahead"  # never a downgrade: the mover is not asked
+            if self.clock() >= end:
+                return None  # the read ended the window: nothing is written, nothing is moved
             m = {"cohort": cohort, "fromVersion": cur, "attempt": (m["attempt"] + 1) if m else 1}
         audit_id = self._tenant_audit(s, request_id, actor, tenant, "tenant_move", m["attempt"],
                                       fromVersion=m["fromVersion"], toVersion=s["targetVersion"], cohort=cohort)
         ids.append(audit_id)
-        s["moves"][tenant] = {**m, "status": "moving", "auditId": audit_id}
+        # `dispatch` says whether the mover may have been called: "intent" is saved first and means it provably was
+        # not (a later advance undoes it, `_reconcile_undispatched`); "sent" is saved just before the call and means
+        # it may have been. `prior` is the earlier record, restored on an abort (Sam #527 Medium).
+        s["moves"][tenant] = {**m, "status": "moving", "auditId": audit_id, "dispatch": "intent", "prior": before}
         self._save(s)  # intent first: tracked even if the outcome is lost; a concurrent hold stops it here
+        if self.clock() >= end:  # the audit or save ran past the window: undo the intent, never call the mover
+            return self._abort_move(s, request_id, actor, tenant, m, before, ids, cohort)
+        s["moves"][tenant]["dispatch"] = "sent"
+        self._save(s)  # from here the mover may be called: a record that says so is rolled back like any other
+        if self.clock() >= end:  # this save ran past the window: the mover is still not called
+            return self._abort_move(s, request_id, actor, tenant, m, before, ids, cohort)
         try:
             r = self.mover.check_upgrade(self._mover_id(s, tenant, "up", m["attempt"]), tenant_id=tenant,
                                          country=s["countryCode"], target_version=s["targetVersion"],
@@ -505,26 +591,83 @@ class UpgradeScheduler:
                                                    "scheduleRef": s["id"]})
         except Exception:
             r = None
+        s["moves"][tenant].pop("prior", None)
+        landed = self.clock()  # the mover has answered: the pin landed no later than now (soak is counted from here)
         status = r.get("status") if isinstance(r, dict) else None
         entry = s["moves"][tenant]
-        if status == "current" and entry["fromVersion"] != s["targetVersion"]:
-            status = "moved"  # a lost answer was retried: the pin is on the target because of this schedule
+        unconfirmed = status == "current" and entry["fromVersion"] != s["targetVersion"]
+        if unconfirmed:
+            # the pin reached the target after this schedule recorded it on an older version: a lost answer, or a
+            # move by someone else. Track it as moved so a roll-back covers it, but never count it as a canary test.
+            ids.append(self._tenant_audit(s, request_id, actor, tenant, "tenant_move_unconfirmed", entry["attempt"],
+                                          fromVersion=entry["fromVersion"], toVersion=s["targetVersion"],
+                                          cohort=cohort))
+            status = "moved"
         if status in DONE:
-            entry.update(status=status, pinSeq=r.get("pinSeq"), pinAuditId=r.get("auditId"))
-            if status == "moved":
-                moved.append(tenant)
+            entry.update(status=status, pinSeq=r.get("pinSeq"), pinAuditId=r.get("auditId"), landedAt=landed)
+            entry.pop("prior", None)
+            if unconfirmed:
+                entry["confirmed"] = False
+            else:
+                if status == "moved":  # positive confirmation: the mover itself moved the pin from an older version
+                    entry["confirmed"] = True
+                    moved.append(tenant)
             return None
         entry["status"] = "unknown" if r is None else "failed"  # unknown: may have moved, so it is rolled back
         return "move_failed"
+
+    def _abort_move(self, s, request_id, actor, tenant, m, before, ids, cohort):
+        """The window ended before the mover was called: restore the tenant's earlier record and audit it."""
+        # an earlier 'moving' or 'unknown' attempt may have landed: then nothing says the move is undone
+        doubtful = before is not None and before["status"] in ("moving", "unknown")
+        if before is None:
+            del s["moves"][tenant]
+        else:
+            s["moves"][tenant] = before
+        ids.append(self._tenant_audit(s, request_id, actor, tenant, "tenant_move_aborted", m["attempt"],
+                                      fromVersion=m["fromVersion"], toVersion=s["targetVersion"], cohort=cohort,
+                                      reasonCode="window_ended_outcome_unknown" if doubtful else "window_ended"))
+        self._save(s)
+        return None
+
+    def _reconcile_undispatched(self, s, request_id, actor, ids):
+        """A record still `moving` with dispatch `intent` is a move whose abort audit or restore write failed: the
+        mover was never called (the `sent` mark is saved before the call). Undo it before anything else acts on it,
+        so a hold, a roll-back or a canary test never rests on a move that did not happen. The tenant's earlier
+        record is restored, so a genuinely ambiguous earlier attempt (`moving`, `unknown`) stays eligible. A record
+        without the field is from before this check and is treated as sent."""
+        changed = False
+        for tenant, m in sorted(s["moves"].items()):
+            if m.get("status") == "moving" and m.get("dispatch") == "intent":
+                prior = m.get("prior")
+                # its own action, so its audit id never equals an abort entry the same request already committed
+                ids.append(self._tenant_audit(s, request_id, actor, tenant, "tenant_move_reconciled", m["attempt"],
+                                              fromVersion=m["fromVersion"], toVersion=s["targetVersion"],
+                                              cohort=m["cohort"], reasonCode="dispatch_not_made"))
+                if prior is None:
+                    del s["moves"][tenant]
+                else:
+                    s["moves"][tenant] = prior
+                changed = True
+        if changed:
+            self._save(s)
 
     def _roll_back_step(self, s, request_id, actor, ids, moved):
         """Each tenant ends rolled_back, rollback_superseded (its pin is on neither version, or it has no pin:
         something else moved it) or rollback_blocked (the earlier version is no longer allowed). A refusal or a lost
         answer holds the schedule, so a roll-back never retries without a person (a founder's release resumes it).
-        The schedule ends rolled_back, or rollback_blocked (final, visible) when any tenant stayed on the target."""
-        todo = [t for t, m in sorted(s["moves"].items()) if m["status"] in ROLL_BACK]
-        allowed, failed = {}, False
-        for tenant in todo[:self.batch]:
+        The schedule ends rolled_back, or rollback_blocked (final, visible) when any tenant stayed on the target.
+        A tenant whose forward outcome is unconfirmed (moving, unknown) ends nothing until a pin read shows the
+        target: otherwise the schedule holds rollback_outcome_unknown (ADR-0093 section 6).
+        Tenants with a confirmed forward outcome come first, and a tenant that only holds (outcome unknown or pin
+        unreadable) does not use a batch slot, so an unresolved tenant never keeps a confirmed one from rolling back
+        (Sam #527 Low)."""
+        todo = sorted((t for t, m in s["moves"].items() if m["status"] in ROLL_BACK),
+                      key=lambda t: (s["moves"][t]["status"] in ("moving", "unknown"), t))
+        allowed, failed, outcome_unknown, acted = {}, False, [], 0
+        for tenant in todo:
+            if acted >= self.batch:
+                break
             m = s["moves"][tenant]
             if m["status"] == "rollback_failed" or "rollbackAttempt" not in m:
                 m["rollbackAttempt"] = m.get("rollbackAttempt", 0) + 1  # a new attempt only after a known refusal
@@ -533,6 +676,25 @@ class UpgradeScheduler:
                 hit, idx = self._target_entry(s["countryCode"], back_to)
                 _check(idx is not None, "PU-031")  # no index is an outage, never a reason to block for good
                 allowed[back_to] = hit is not None
+            pin_known = False
+            if m["status"] in ("moving", "unknown"):
+                # the forward outcome was never confirmed (a lost answer, or a `sent` record whose abort failed) and
+                # the forward call may still be in flight. Only a pin read on the target is a fact (the move landed:
+                # rolled back or blocked below). Any other pin can still change, and the mover port has no query or
+                # cancel by request id (CMP-047), so the tenant is neither rolled back, superseded nor blocked: the
+                # schedule holds for a founder, whether or not the earlier version is still allowed (Sam #527 Medium).
+                try:
+                    pin = self.mover.current_version(tenant, s["countryCode"])
+                except Exception:
+                    pin = UNREAD
+                if pin is UNREAD or not (pin is None or isinstance(pin, str)):
+                    failed = True  # unreadable: hold (`rollback_failed`), a release retries the read
+                    continue
+                if pin != s["targetVersion"]:
+                    outcome_unknown.append(tenant)
+                    continue
+                pin_known = True
+            acted += 1  # from here the tenant ends a state or the mover is called
             if not allowed[back_to]:
                 audit_id = self._tenant_audit(s, request_id, actor, tenant, "tenant_rollback_blocked", attempt,
                                               fromVersion=s["targetVersion"], toVersion=back_to,
@@ -540,10 +702,11 @@ class UpgradeScheduler:
                 ids.append(audit_id)
                 m.update(status="rollback_blocked", rollbackAuditId=audit_id)
                 continue
-            try:
-                pin = self.mover.current_version(tenant, s["countryCode"])
-            except Exception:
-                pin = UNREAD  # the mover's own expected-version guard still decides
+            if not pin_known:
+                try:
+                    pin = self.mover.current_version(tenant, s["countryCode"])
+                except Exception:
+                    pin = UNREAD  # the mover's own expected-version guard still decides
             if pin is None or (isinstance(pin, str) and pin not in (s["targetVersion"], back_to)):
                 audit_id = self._tenant_audit(s, request_id, actor, tenant, "tenant_rollback_superseded", attempt,
                                               fromVersion=s["targetVersion"], toVersion=back_to, pinVersion=pin)
@@ -571,6 +734,8 @@ class UpgradeScheduler:
             else:
                 m.update(status="rollback_unknown" if r is None else "rollback_failed", rollbackAuditId=audit_id)
                 failed = True
+        if outcome_unknown:  # a founder reconciles with the registry; nothing is recorded as a fact before that
+            return self._auto_hold(s, request_id, actor, "rollback_outcome_unknown", ids, tenants=outcome_unknown)
         if failed:
             return self._auto_hold(s, request_id, actor, "rollback_failed", ids)
         if not any(m["status"] in ROLL_BACK for m in s["moves"].values()):

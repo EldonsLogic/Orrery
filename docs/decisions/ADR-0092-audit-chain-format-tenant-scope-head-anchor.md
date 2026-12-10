@@ -2,7 +2,7 @@
 
 Status: Proposed
 Owner: eldon
-Approved by: pending (needs the security review under RULES 42 and Eldon's line-by-line review; Tier 3 per Q-754)
+Approved by: Eldon accepted it on 2026-12-10 ("Accept", said in chat to his coordinator; recorded in [the session log](../log/2026-12-10-eldon-claude-code-record-decisions.md)). The partner has not accepted it, so status stays Proposed. This acceptance does not replace the security review under RULES 42 (Tier 3 per Q-754), and the amendment in [Q-831](../open-questions.md) is still owed.
 
 ## Context
 SEC-030 (PR #507) adds the audit-store port in `services/control-plane/auditstore/` (`ports.py`, `fake.py`, `conformance.py`). It fixes a hash formula, a canonical JSON form, a tenant scope and a head anchor in code, and marks the format provisional "until the founders settle it in an ADR before SEC-008". Sam's review of #507 (item 6) found that these choices sit only in code and a log, which RULES 42 does not allow for tenancy. SEC-008 (append-only, hash-chained, exported off-box; threat T56) will build the real store on this port, and every event it writes must stay verifiable for the tenant's life plus the audit period ([data-retention.md](../security/data-retention.md) section 9). This ADR fixes the v1 bytes for the port, the fake and the tests now; v1 never holds real data (5.4), and the `seshna.audit.v2` format that SEC-008 stores keeps the v1 rules listed in 5.5, so they are decided here.

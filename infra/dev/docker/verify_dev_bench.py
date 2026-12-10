@@ -3,7 +3,8 @@
 
 Set COMPOSE_PROJECT_NAME and SITE_NAME to the project and .localhost site
 created for the bench. This command only inspects existing services; it never
-starts, recreates, or provisions them.
+starts, recreates, or provisions them. Expected versions and commits come
+from engine-pins.json (ERP-040); any mismatch fails.
 """
 
 import json
@@ -18,14 +19,24 @@ import urllib.request
 
 DOCKER_DIR = Path(__file__).resolve().parent
 COMPOSE_FILE = DOCKER_DIR / "docker-compose.dev.yml"
-EXPECTED_VERSIONS = {
-    "frappe": "15.126.0",
-    "erpnext": "15.124.5",
-    "hrms": "15.64.8",
-    "change_engine": "0.1.0",
+MANIFEST = json.loads((DOCKER_DIR / "engine-pins.json").read_text(encoding="utf-8"))
+APP_PINS = MANIFEST["x-pins"]["apps"]
+RUNTIME_PINS = MANIFEST["x-pins"]["runtimes"]
+EXPECTED_VERSIONS = {app: pin["version"] for app, pin in APP_PINS.items()}
+EXPECTED_HRMS_COMMIT = APP_PINS["hrms"]["commit"]
+# The image tag names the series: "mariadb:<series>@sha256:..." gives "<series>.".
+EXPECTED_MARIADB_SERIES = MANIFEST["services"]["mariadb"]["image"].split("@")[0].split(":")[1] + "."
+# The base image ships frappe and erpnext without .git, so their commit is proved by content:
+# the git tree of the source in the container must be the tree of the pinned commit.
+# Files the app's .gitignore excludes (bytecode, node_modules, built assets) are not compared.
+SOURCE_TREE_SCRIPT = (
+    'set -e; scratch=$(mktemp -d); trap \'rm -rf "$scratch"\' EXIT; git init -q --bare "$scratch"; '
+    'git --git-dir="$scratch" --work-tree="apps/$1" add -A .; git --git-dir="$scratch" write-tree'
+)
+RUNTIME_COMMANDS = {
+    "python": ("env/bin/python", "-c", "import platform; print(platform.python_version())"),
+    "node": ("node", "--version"),
 }
-EXPECTED_HRMS_COMMIT = "186900a6e3db4e6f927f1ee20df745bbb082638a"
-EXPECTED_MARIADB_SERIES = "11.4."
 
 
 def compose(project, *args):
@@ -83,6 +94,28 @@ def redis_requires_auth(project):
     return True
 
 
+def engine_output(project, *command):
+    """Return a command's output from the engine container, or "" when it fails."""
+    result = compose(project, "exec", "-T", "engine", *command)
+    return result.stdout.strip() if result and result.returncode == 0 else ""
+
+
+def sources_and_runtimes_match(project):
+    """ERP-040: the frappe and erpnext sources and the Python and Node runtimes match the pins."""
+    for app in ("frappe", "erpnext"):
+        if engine_output(project, "sh", "-c", SOURCE_TREE_SCRIPT, "sh", app) != APP_PINS[app]["tree"]:
+            print(f"The {app} source does not match the pinned commit {APP_PINS[app]['commit']}.",
+                  file=sys.stderr)
+            return False
+    for runtime, command in RUNTIME_COMMANDS.items():
+        actual = engine_output(project, *command).removeprefix("v")
+        if actual != RUNTIME_PINS[runtime]:
+            print(f"{runtime} version {actual or 'unknown'!r} does not match expected {RUNTIME_PINS[runtime]}.",
+                  file=sys.stderr)
+            return False
+    return True
+
+
 def main():
     """Check service availability, the real site's apps, and pinned versions."""
     project = os.environ.get("COMPOSE_PROJECT_NAME", "")
@@ -128,6 +161,9 @@ def main():
         print("The HRMS source commit does not match the pinned set.", file=sys.stderr)
         return 1
 
+    if not sources_and_runtimes_match(project):
+        return 1
+
     db_version = compose(
         project, "exec", "-T", "engine", "env/bin/python", "-c",
         "import os, sys, frappe; os.chdir('sites'); "
@@ -153,7 +189,8 @@ def main():
         return 1
     print(
         f"Verified synthetic site {site} on project {project}: "
-        f"apps, versions, HRMS commit, MariaDB {actual_db_version}, authenticated Redis and HTTP."
+        f"apps, versions, app sources, Python, Node, MariaDB {actual_db_version}, "
+        "authenticated Redis and HTTP."
     )
     return 0
 

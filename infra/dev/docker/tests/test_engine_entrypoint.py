@@ -7,10 +7,8 @@ import tempfile
 import unittest
 
 
-BASE_IMAGE = (
-    "frappe/erpnext@sha256:"
-    "6e016c0fc3aec5b32c14ff7c2ac97523cc864748c83ce75197779b8fe5a665a8"
-)
+PIN_MANIFEST = Path(__file__).resolve().parents[1] / "engine-pins.json"
+BASE_IMAGE = json.loads(PIN_MANIFEST.read_text(encoding="utf-8"))["x-pins"]["base_image"]
 CONTAINER_BENCH = PurePosixPath("/", "home", "frappe", "frappe-bench")
 # INF-015: the entrypoint refuses to start without a URL-safe Redis password.
 REDIS_ENV = ["-e", "REDIS_PASSWORD=" + "p" * 32]

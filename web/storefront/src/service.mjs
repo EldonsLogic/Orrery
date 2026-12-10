@@ -30,7 +30,9 @@ export function createStorefront({ stores, stock, figures, payments, now = Date.
   const storeFor = (slug) => (typeof slug === 'string' && Object.hasOwn(stores, slug) ? stores[slug] : null);
 
   const limit = (store, name) => store[name] ?? LIMITS[name];
-  const holdLive = (order) => Boolean(order) && now() < Date.parse(order.input.expiresAt);
+  // The books side's end time once it has answered, and never later than the one we asked for.
+  const holdEnd = (order) => Date.parse(order.expiresAt ?? order.input.expiresAt);
+  const holdLive = (order) => Boolean(order) && now() < holdEnd(order);
   // A live hold keeps its cart; so does a checkout, for good: it may be paid (see lapsed).
   const stale = (cart) => now() - cart.createdAt >= CART_MS && !cart.order?.checkout && !holdLive(cart.order);
 
@@ -113,9 +115,12 @@ export function createStorefront({ stores, stock, figures, payments, now = Date.
       // A lookup that finds nothing right after a lost call is left pending for the next attempt.
     }
     const result = response?.ok ? response.result : null;
-    if (result?.status === 'completed' && result.reservationId) {
+    const ends = Date.parse(result?.expiresAt);
+    if (result?.status === 'completed' && result.operation === 'reserve_stock' && result.idempotencyKey === input.idempotencyKey
+      && typeof result.reservationId === 'string' && result.reservationId && Number.isFinite(ends)) {
       order.reservationId = result.reservationId;
-      return { ok: true, orderId: order.id, holdExpiresAt: input.expiresAt };
+      order.expiresAt = new Date(Math.min(ends, Date.parse(input.expiresAt))).toISOString();
+      return lapsed(cart) ?? { ok: true, orderId: order.id, holdExpiresAt: order.expiresAt };
     }
     if (reserveReply?.ok === false && NOTHING_RESERVED.has(reserveReply.error?.code)) {
       cart.order = null;
@@ -128,7 +133,7 @@ export function createStorefront({ stores, stock, figures, payments, now = Date.
   // a checkout was requested (even if its reply was lost): it may be paid, and only the payments
   // service knows. That cart stays locked, so the shopper is never sent to pay a second time.
   function lapsed(cart) {
-    if (!cart.order || now() < Date.parse(cart.order.input.expiresAt)) return null;
+    if (!cart.order || holdLive(cart.order)) return null;
     if (cart.order.checkout) return refuse('payment_unknown');
     cart.order = null;
     return refuse('hold_expired');
@@ -152,7 +157,7 @@ export function createStorefront({ stores, stock, figures, payments, now = Date.
       cart.order = { id, input: { idempotencyKey: randomUUID(), holdRef: id, expiresAt: new Date(now() + HOLD_MS).toISOString(), lines } };
     }
     const order = cart.order;
-    if (order.reservationId) return { ok: true, orderId: order.id, holdExpiresAt: order.input.expiresAt };
+    if (order.reservationId) return { ok: true, orderId: order.id, holdExpiresAt: order.expiresAt };
     order.reserving ??= reserve(store, cart, order).finally(() => { order.reserving = null; });
     return order.reserving;
   }
@@ -175,7 +180,7 @@ export function createStorefront({ stores, stock, figures, payments, now = Date.
     if (ended) return ended;
     const order = cart.order;
     if (!order?.reservationId) return refuse('order_not_placed');
-    const holdEnds = Date.parse(order.input.expiresAt);
+    const holdEnds = holdEnd(order);
     try {
       if (!order.checkout) {
         const amount = await figures.forOrder({ tenantId: store.tenantId, orderId: order.id, lines: order.input.lines });

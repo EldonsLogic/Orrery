@@ -248,6 +248,50 @@ test('an old cart with a live hold is not removed', async () => {
   assert.deepEqual(await shop.placeOrder(SLUG, cartId), order);
 });
 
+// A books side whose completed result is the fake's, changed by `change`.
+function altered(change) {
+  const clock = { t: Date.parse('2026-01-01T10:00:00Z') };
+  const fakes = createFakes({ stores, now: () => clock.t });
+  const call = async (request) => {
+    const reply = await fakes.stock.call(request);
+    return reply.ok ? { ...reply, result: { ...reply.result, ...change } } : reply;
+  };
+  const shop = createStorefront({ stores, now: () => clock.t, ...fakes, stock: { call } });
+  const { cartId } = shop.createCart(SLUG);
+  shop.setLine(SLUG, cartId, 'ITEM-A', 2);
+  return { shop, fakes, clock, cartId };
+}
+
+test('a shorter hold from the books side is the one that counts', async () => {
+  const { shop, fakes, clock, cartId } = altered({ expiresAt: '2026-01-01T10:10:00Z' });
+  const order = await shop.placeOrder(SLUG, cartId);
+  assert.equal(order.holdExpiresAt, '2026-01-01T10:10:00.000Z');
+  assert.deepEqual(await shop.placeOrder(SLUG, cartId), order);
+  clock.t += 11 * 60 * 1000;
+  assert.equal((await shop.startPayment(SLUG, cartId)).code, 'hold_expired');
+  assert.equal(fakes.calls.payments.length, 0);
+});
+
+test('a payment session fits inside the shorter hold, and a longer hold is not believed', async () => {
+  const short = altered({ expiresAt: '2026-01-01T10:10:00Z' });
+  await short.shop.placeOrder(SLUG, short.cartId);
+  assert.equal((await short.shop.startPayment(SLUG, short.cartId)).ok, true);
+  assert.equal(short.fakes.calls.payments[0].request.expires_in_s, 9 * 60);
+  const long = altered({ expiresAt: '2026-01-02T10:00:00Z' });
+  assert.equal((await long.shop.placeOrder(SLUG, long.cartId)).holdExpiresAt, '2026-01-01T10:30:00.000Z');
+});
+
+test('a completed reply that does not match the request leaves the order pending', async () => {
+  for (const change of [
+    { idempotencyKey: 'another-key' }, { idempotencyKey: undefined }, { operation: 'release_stock' }, { operation: undefined },
+    { reservationId: 7 }, { reservationId: '' }, { expiresAt: undefined }, { expiresAt: 'soon' },
+  ]) {
+    const { shop, cartId } = altered(change);
+    assert.equal((await shop.placeOrder(SLUG, cartId)).code, 'order_pending', JSON.stringify(change));
+    assert.equal((await shop.startPayment(SLUG, cartId)).code, 'order_not_placed');
+  }
+});
+
 test('every refusal code has Arabic and English text', () => {
   const source = readFileSync(new URL('./service.mjs', import.meta.url), 'utf8');
   const codes = new Set([...source.matchAll(/refuse\(([^()]*(?:\([^()]*\))?[^()]*)\)/g)].flatMap((m) => [...m[1].matchAll(/'([a-z]+(?:_[a-z]+)+)'/g)].map((c) => c[1])));

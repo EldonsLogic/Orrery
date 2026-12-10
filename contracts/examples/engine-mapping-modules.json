@@ -1,0 +1,691 @@
+{
+  "$schema": "../engine-mapping.schema.json",
+  "version": "0.1.0",
+  "mappingId": "modules.engine-core",
+  "status": "draft",
+  "verification": {
+    "benchRun": "none",
+    "notes": "Module concept mapping (BPL-062). Field names read from the pinned source on 2026-12-10; nothing run on a bench."
+  },
+  "blueprintRef": {
+    "contract": "0.1.0",
+    "fixture": "contracts/examples/blueprint-modules-minimal.json"
+  },
+  "engine": {
+    "adapter": "change_engine",
+    "versionSet": "UNVERIFIED: not pinned yet (ERP-001, ERP-004)"
+  },
+  "entities": [
+    {
+      "blueprintEntity": "customer",
+      "concepts": [
+        "crm.customer"
+      ],
+      "engineDocType": "Customer",
+      "kind": "master",
+      "submittable": false,
+      "ledgerEffect": "none",
+      "fields": [
+        {
+          "blueprintField": "customer_name",
+          "blueprintType": "string",
+          "engineField": "customer_name",
+          "engineType": "Data"
+        }
+      ]
+    },
+    {
+      "blueprintEntity": "contact",
+      "concepts": [
+        "crm.contact"
+      ],
+      "engineDocType": "Contact",
+      "kind": "master",
+      "submittable": false,
+      "ledgerEffect": "none",
+      "fields": [
+        {
+          "blueprintField": "full_name",
+          "blueprintType": "string",
+          "engineField": "first_name",
+          "engineType": "Data",
+          "notes": "The engine derives its full name from the name parts."
+        }
+      ]
+    },
+    {
+      "blueprintEntity": "lead",
+      "concepts": [
+        "crm.lead"
+      ],
+      "engineDocType": "Lead",
+      "kind": "master",
+      "submittable": false,
+      "ledgerEffect": "none",
+      "fields": [
+        {
+          "blueprintField": "lead_name",
+          "blueprintType": "string",
+          "engineField": "lead_name",
+          "engineType": "Data"
+        },
+        {
+          "blueprintField": "campaign",
+          "blueprintType": "link",
+          "engineField": "campaign_name",
+          "engineType": "Link",
+          "engineLinkDoctype": "Campaign"
+        }
+      ]
+    },
+    {
+      "blueprintEntity": "opportunity",
+      "concepts": [
+        "crm.opportunity"
+      ],
+      "engineDocType": "Opportunity",
+      "kind": "document",
+      "submittable": false,
+      "ledgerEffect": "none",
+      "fields": [
+        {
+          "blueprintField": "customer",
+          "blueprintType": "link",
+          "engineField": "party_name",
+          "engineType": "Dynamic Link",
+          "engineLinkDoctype": "Customer",
+          "notes": "Needs opportunity_from; the CRM component sets it (BPL-056)."
+        },
+        {
+          "blueprintField": "expected_value",
+          "blueprintType": "money",
+          "engineField": "opportunity_amount",
+          "engineType": "Currency"
+        }
+      ]
+    },
+    {
+      "blueprintEntity": "crm_activity",
+      "concepts": [
+        "crm.activity"
+      ],
+      "engineRecords": [
+        {
+          "activityTypes": [
+            "note"
+          ],
+          "engineDocType": "CRM Note",
+          "asRowsOf": {
+            "engineDocTypes": [
+              "Lead",
+              "Opportunity"
+            ],
+            "engineField": "notes"
+          },
+          "fieldTargets": {
+            "subject": "note",
+            "due_at": null
+          }
+        },
+        {
+          "activityTypes": [
+            "call"
+          ],
+          "engineDocType": "Event",
+          "fixedValues": {
+            "event_category": "Call"
+          },
+          "fieldTargets": {
+            "subject": "subject",
+            "due_at": "starts_on"
+          }
+        },
+        {
+          "activityTypes": [
+            "meeting"
+          ],
+          "engineDocType": "Event",
+          "fixedValues": {
+            "event_category": "Meeting"
+          },
+          "fieldTargets": {
+            "subject": "subject",
+            "due_at": "starts_on"
+          }
+        },
+        {
+          "activityTypes": [
+            "visit"
+          ],
+          "engineDocType": "Event",
+          "fixedValues": {
+            "event_category": "Event"
+          },
+          "fieldTargets": {
+            "subject": "subject",
+            "due_at": "starts_on"
+          }
+        },
+        {
+          "activityTypes": [
+            "follow_up"
+          ],
+          "engineDocType": "ToDo",
+          "fieldTargets": {
+            "subject": "description",
+            "due_at": "date"
+          }
+        },
+        {
+          "activityTypes": [
+            "email",
+            "message"
+          ],
+          "engineDocType": "Communication",
+          "fieldTargets": {
+            "subject": "subject",
+            "due_at": null
+          }
+        }
+      ],
+      "kind": "master",
+      "submittable": false,
+      "ledgerEffect": "none",
+      "fields": [
+        {
+          "blueprintField": "subject",
+          "blueprintType": "string",
+          "engineField": null,
+          "engineType": "per record"
+        },
+        {
+          "blueprintField": "due_at",
+          "blueprintType": "datetime",
+          "engineField": null,
+          "engineType": "per record"
+        }
+      ]
+    },
+    {
+      "blueprintEntity": "campaign",
+      "concepts": [
+        "crm.campaign",
+        "marketing.campaign"
+      ],
+      "engineDocType": "Campaign",
+      "kind": "master",
+      "submittable": false,
+      "ledgerEffect": "none",
+      "fields": [
+        {
+          "blueprintField": "campaign_name",
+          "blueprintType": "string",
+          "engineField": "campaign_name",
+          "engineType": "Data"
+        }
+      ]
+    },
+    {
+      "blueprintEntity": "project",
+      "concepts": [
+        "projects.project"
+      ],
+      "engineDocType": "Project",
+      "kind": "master",
+      "submittable": false,
+      "ledgerEffect": "none",
+      "fields": [
+        {
+          "blueprintField": "project_name",
+          "blueprintType": "string",
+          "engineField": "project_name",
+          "engineType": "Data"
+        }
+      ]
+    },
+    {
+      "blueprintEntity": "task",
+      "concepts": [
+        "projects.task"
+      ],
+      "engineDocType": "Task",
+      "kind": "document",
+      "submittable": false,
+      "ledgerEffect": "none",
+      "fields": [
+        {
+          "blueprintField": "subject",
+          "blueprintType": "string",
+          "engineField": "subject",
+          "engineType": "Data"
+        },
+        {
+          "blueprintField": "project",
+          "blueprintType": "link",
+          "engineField": "project",
+          "engineType": "Link",
+          "engineLinkDoctype": "Project"
+        },
+        {
+          "blueprintField": "start_date",
+          "blueprintType": "date",
+          "engineField": "exp_start_date",
+          "engineType": "Date"
+        },
+        {
+          "blueprintField": "end_date",
+          "blueprintType": "date",
+          "engineField": "exp_end_date",
+          "engineType": "Date"
+        }
+      ]
+    },
+    {
+      "blueprintEntity": "timesheet",
+      "concepts": [
+        "projects.timesheet"
+      ],
+      "engineDocType": "Timesheet",
+      "engineRows": [
+        {
+          "engineDocType": "Timesheet Detail",
+          "engineField": "time_logs"
+        }
+      ],
+      "kind": "document",
+      "submittable": true,
+      "ledgerEffect": "none",
+      "fields": [
+        {
+          "blueprintField": "hours",
+          "blueprintType": "decimal",
+          "engineField": "hours",
+          "engineType": "Float",
+          "engineRow": "Timesheet Detail"
+        }
+      ]
+    },
+    {
+      "blueprintEntity": "item",
+      "concepts": [
+        "manufacturing.item"
+      ],
+      "engineDocType": "Item",
+      "kind": "master",
+      "submittable": false,
+      "ledgerEffect": "none",
+      "fields": [
+        {
+          "blueprintField": "item_name",
+          "blueprintType": "string",
+          "engineField": "item_name",
+          "engineType": "Data"
+        }
+      ]
+    },
+    {
+      "blueprintEntity": "bom",
+      "concepts": [
+        "manufacturing.bom"
+      ],
+      "engineDocType": "BOM",
+      "kind": "document",
+      "submittable": true,
+      "ledgerEffect": "none",
+      "fields": []
+    },
+    {
+      "blueprintEntity": "work_order",
+      "concepts": [
+        "manufacturing.work_order"
+      ],
+      "engineDocType": "Work Order",
+      "kind": "document",
+      "submittable": true,
+      "ledgerEffect": "none",
+      "fields": [
+        {
+          "blueprintField": "qty",
+          "blueprintType": "decimal",
+          "engineField": "qty",
+          "engineType": "Float"
+        }
+      ]
+    },
+    {
+      "blueprintEntity": "job_card",
+      "concepts": [
+        "manufacturing.job_card"
+      ],
+      "engineDocType": "Job Card",
+      "kind": "document",
+      "submittable": true,
+      "ledgerEffect": "none",
+      "fields": [
+        {
+          "blueprintField": "for_quantity",
+          "blueprintType": "decimal",
+          "engineField": "for_quantity",
+          "engineType": "Float"
+        }
+      ]
+    },
+    {
+      "blueprintEntity": "operation",
+      "concepts": [
+        "manufacturing.operation"
+      ],
+      "engineDocType": "Operation",
+      "kind": "master",
+      "submittable": false,
+      "ledgerEffect": "none",
+      "fields": [
+        {
+          "blueprintField": "operation_name",
+          "blueprintType": "string",
+          "engineField": "name",
+          "engineType": "Data",
+          "notes": "The record's own name."
+        }
+      ]
+    },
+    {
+      "blueprintEntity": "workstation",
+      "concepts": [
+        "manufacturing.workstation"
+      ],
+      "engineDocType": "Workstation",
+      "kind": "master",
+      "submittable": false,
+      "ledgerEffect": "none",
+      "fields": [
+        {
+          "blueprintField": "workstation_name",
+          "blueprintType": "string",
+          "engineField": "workstation_name",
+          "engineType": "Data"
+        }
+      ]
+    },
+    {
+      "blueprintEntity": "routing",
+      "concepts": [
+        "manufacturing.routing"
+      ],
+      "engineDocType": "Routing",
+      "kind": "master",
+      "submittable": false,
+      "ledgerEffect": "none",
+      "fields": [
+        {
+          "blueprintField": "routing_name",
+          "blueprintType": "string",
+          "engineField": "routing_name",
+          "engineType": "Data"
+        }
+      ]
+    },
+    {
+      "blueprintEntity": "subcontracting_order",
+      "concepts": [
+        "manufacturing.subcontracting_order"
+      ],
+      "engineDocType": "Subcontracting Order",
+      "kind": "document",
+      "submittable": true,
+      "ledgerEffect": "none",
+      "fields": []
+    },
+    {
+      "blueprintEntity": "subcontracting_receipt",
+      "concepts": [
+        "manufacturing.subcontracting_receipt"
+      ],
+      "engineDocType": "Subcontracting Receipt",
+      "kind": "document",
+      "submittable": true,
+      "ledgerEffect": "stock_and_gl",
+      "fields": []
+    },
+    {
+      "blueprintEntity": "messaging_campaign",
+      "concepts": [
+        "marketing.messaging_campaign"
+      ],
+      "platformRecord": true,
+      "kind": "master",
+      "submittable": false,
+      "ledgerEffect": "none",
+      "fields": []
+    },
+    {
+      "blueprintEntity": "email_campaign",
+      "concepts": [
+        "marketing.email_campaign"
+      ],
+      "platformRecord": true,
+      "kind": "master",
+      "submittable": false,
+      "ledgerEffect": "none",
+      "fields": []
+    }
+  ],
+  "roles": [
+    {
+      "blueprintRole": "owner",
+      "engineRole": "platform_owner",
+      "grants": [
+        {
+          "blueprintEntity": "customer",
+          "actions": [
+            "read",
+            "create",
+            "update"
+          ]
+        }
+      ]
+    }
+  ],
+  "operations": [
+    {
+      "id": "create_customer",
+      "blueprintAction": "create",
+      "toEntity": "customer",
+      "engineMethod": "insert",
+      "idempotencyKeyParts": [
+        "tenant",
+        "customer_name",
+        "request_id"
+      ],
+      "humanFloor": false
+    }
+  ],
+  "moduleSettings": [
+    {
+      "setting": "projects.taskStatuses",
+      "engineTargets": [
+        {
+          "engineDocType": "Task",
+          "engineField": "status"
+        },
+        {
+          "engineDocType": "Task",
+          "engineField": "company_task_status",
+          "adapterOwned": true
+        }
+      ],
+      "setBy": "adapter",
+      "notes": "The adapter writes the engine status each company status maps to into status, and the company status id into its own field. The engine's own Overdue is never written."
+    },
+    {
+      "setting": "manufacturing.bom.multiLevel",
+      "engineTargets": [
+        {
+          "engineDocType": "Work Order",
+          "engineField": "use_multi_level_bom"
+        }
+      ],
+      "setBy": "certified_component",
+      "notes": "Set on every work order."
+    },
+    {
+      "setting": "manufacturing.bom.withOperations",
+      "engineTargets": [
+        {
+          "engineDocType": "BOM",
+          "engineField": "with_operations"
+        }
+      ],
+      "setBy": "certified_component",
+      "notes": "Set on every BOM."
+    },
+    {
+      "setting": "manufacturing.materialTransfer",
+      "engineTargets": [
+        {
+          "engineDocType": "BOM",
+          "engineField": "transfer_material_against"
+        },
+        {
+          "engineDocType": "Work Order",
+          "engineField": "transfer_material_against"
+        }
+      ],
+      "setBy": "certified_component",
+      "notes": "work_order and job_card map to the engine's two choices."
+    },
+    {
+      "setting": "manufacturing.operations.enabled",
+      "engineTargets": [],
+      "setBy": "certified_component",
+      "notes": "Switches the operation, workstation and routing records and screens on; no engine field."
+    },
+    {
+      "setting": "manufacturing.operations.jobCards",
+      "engineTargets": [],
+      "setBy": "certified_component",
+      "notes": "The engine makes job cards from work order operations; no switch field is known (UNVERIFIED)."
+    },
+    {
+      "setting": "manufacturing.batchFromWorkOrder",
+      "engineTargets": [
+        {
+          "engineDocType": "Manufacturing Settings",
+          "engineField": "make_serial_no_batch_from_work_order"
+        }
+      ],
+      "setBy": "certified_component",
+      "notes": "One value per company."
+    },
+    {
+      "setting": "manufacturing.warehouses.workInProgress",
+      "engineTargets": [
+        {
+          "engineDocType": "Manufacturing Settings",
+          "engineField": "default_wip_warehouse"
+        }
+      ],
+      "setBy": "certified_component",
+      "notes": "The warehouse's ledger account is set only by the component."
+    },
+    {
+      "setting": "manufacturing.warehouses.finishedGoods",
+      "engineTargets": [
+        {
+          "engineDocType": "Manufacturing Settings",
+          "engineField": "default_fg_warehouse"
+        }
+      ],
+      "setBy": "certified_component",
+      "notes": "The warehouse's ledger account is set only by the component."
+    },
+    {
+      "setting": "manufacturing.warehouses.scrap",
+      "engineTargets": [
+        {
+          "engineDocType": "Manufacturing Settings",
+          "engineField": "default_scrap_warehouse"
+        }
+      ],
+      "setBy": "certified_component",
+      "notes": "The warehouse's ledger account is set only by the component."
+    },
+    {
+      "setting": "manufacturing.subcontracting.enabled",
+      "engineTargets": [
+        {
+          "engineDocType": "Item",
+          "engineField": "is_sub_contracted_item"
+        },
+        {
+          "engineDocType": "Purchase Order",
+          "engineField": "is_subcontracted"
+        }
+      ],
+      "setBy": "certified_component",
+      "notes": "Set per record on the items and purchase orders that are subcontracted."
+    }
+  ],
+  "marketingAudience": {
+    "segmentMembership": "certified_component",
+    "engineAudience": "none",
+    "engineScheduler": "never_sends",
+    "consent": {
+      "authority": "platform_consent_records",
+      "engineToPlatform": "restrict_only",
+      "platformToEngine": "revoke_only",
+      "engineFlags": [
+        {
+          "engineDocType": "Lead",
+          "engineField": "unsubscribed"
+        },
+        {
+          "engineDocType": "Contact",
+          "engineField": "unsubscribed"
+        }
+      ]
+    }
+  },
+  "unmapped": [
+    {
+      "blueprintEntity": "contact",
+      "blueprintField": "mobile",
+      "reason": "The engine keeps phone numbers as rows of the contact; the row mapping is BPL-056's."
+    },
+    {
+      "blueprintEntity": "bom",
+      "blueprintField": "bom_item",
+      "reason": "The fixture field is free text; the engine needs a link to an item (BPL-058)."
+    },
+    {
+      "blueprintEntity": "subcontracting_order",
+      "blueprintField": "supplier_name",
+      "reason": "The engine derives the name from its supplier link (BPL-058)."
+    },
+    {
+      "blueprintEntity": "subcontracting_receipt",
+      "blueprintField": "supplier_name",
+      "reason": "The engine derives the name from its supplier link (BPL-058)."
+    },
+    {
+      "blueprintEntity": "messaging_campaign",
+      "blueprintField": "campaign",
+      "reason": "Kept in the platform record; the engine has no record."
+    },
+    {
+      "blueprintEntity": "messaging_campaign",
+      "blueprintField": "template_name",
+      "reason": "Kept in the platform record; the engine has no record."
+    },
+    {
+      "blueprintEntity": "email_campaign",
+      "blueprintField": "campaign",
+      "reason": "Kept in the platform record; the engine has no record."
+    },
+    {
+      "blueprintEntity": "email_campaign",
+      "blueprintField": "template_id",
+      "reason": "Kept in the platform record; the engine has no record."
+    }
+  ]
+}

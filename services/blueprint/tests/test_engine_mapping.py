@@ -28,10 +28,15 @@ EVERY = pytest.mark.parametrize("m", [json.loads(p.read_text(encoding="utf-8")) 
                                 ids=[p.stem for p in ALL_PATHS])
 
 
-def test_every_mapping_targets_the_same_fixture_blueprint():
+def _blueprint(m):
+    """The entities and roles of the Blueprint this mapping names (blueprintRef.fixture)."""
+    bp = json.loads((ROOT / m["blueprintRef"]["fixture"]).read_text(encoding="utf-8"))
+    return {e["id"]: e for e in bp["entities"]}, {r["id"]: r for r in bp["roles"]}
+
+
+def test_the_sale_and_purchasing_mappings_target_the_same_fixture_blueprint():
     assert {PURCHASING_PATH, MAPPING_PATH} <= set(ALL_PATHS)
-    for path in ALL_PATHS:
-        assert json.loads(path.read_text(encoding="utf-8"))["blueprintRef"] == MAPPING["blueprintRef"]
+    assert PURCHASING["blueprintRef"] == MAPPING["blueprintRef"]
 
 
 @EVERY
@@ -49,10 +54,11 @@ def test_draft_mapping_never_claims_to_be_verified(m):
 
 @EVERY
 def test_every_mapped_entity_and_field_exists_in_the_blueprint_with_the_same_type(m):
+    entities, _ = _blueprint(m)
     for em in m["entities"]:
         name = em["blueprintEntity"]
-        assert name in ENTITIES, f"entity {name} is not in the Blueprint"
-        by_id = {f["id"]: f for f in ENTITIES[name]["fields"]}
+        assert name in entities, f"entity {name} is not in the Blueprint"
+        by_id = {f["id"]: f for f in entities[name]["fields"]}
         for fm in em["fields"]:
             assert fm["blueprintField"] in by_id, f"{name}.{fm['blueprintField']} is not in the Blueprint"
             assert by_id[fm["blueprintField"]]["type"] == fm["blueprintType"], f"{name}.{fm['blueprintField']} type differs"
@@ -60,13 +66,14 @@ def test_every_mapped_entity_and_field_exists_in_the_blueprint_with_the_same_typ
 
 @EVERY
 def test_child_entities_point_at_a_real_child_table_relation(m):
+    entities, _ = _blueprint(m)
     mapped = {e["blueprintEntity"] for e in m["entities"]}
     for em in m["entities"]:
         name = em["blueprintEntity"]
         if em["kind"] != "child":
             continue
         parent = em["parent"]
-        rels = {r["id"]: r for r in ENTITIES[parent["blueprintEntity"]].get("relations", [])}
+        rels = {r["id"]: r for r in entities[parent["blueprintEntity"]].get("relations", [])}
         assert parent["relation"] in rels and rels[parent["relation"]]["target"] == name
         assert parent["blueprintEntity"] in mapped
 
@@ -81,14 +88,15 @@ def test_link_fields_name_the_engine_document_they_link_to(m):
 
 @EVERY
 def test_role_grants_never_exceed_the_blueprint_role_and_masks_name_real_fields(m):
+    entities, roles = _blueprint(m)
     mapped = {e["blueprintEntity"] for e in m["entities"]}
     for rm in m["roles"]:
-        assert rm["blueprintRole"] in ROLES
-        perms = {p["entity"]: set(p["actions"]) for p in ROLES[rm["blueprintRole"]]["permissions"]}
+        assert rm["blueprintRole"] in roles
+        perms = {p["entity"]: set(p["actions"]) for p in roles[rm["blueprintRole"]]["permissions"]}
         for g in rm["grants"]:
-            assert g["blueprintEntity"] in ENTITIES and g["blueprintEntity"] in mapped
+            assert g["blueprintEntity"] in entities and g["blueprintEntity"] in mapped
             assert set(g["actions"]) <= perms.get(g["blueprintEntity"], set()), f"{rm['blueprintRole']} grant exceeds the Blueprint"
-            fields = {f["id"] for f in ENTITIES[g["blueprintEntity"]]["fields"]}
+            fields = {f["id"] for f in entities[g["blueprintEntity"]]["fields"]}
             for mask in g.get("fieldMasks", []):
                 assert mask["blueprintField"] in fields
 
@@ -206,11 +214,12 @@ def _unmapped(m):
 # Completeness rule (engine-mapping.md rule 6), checked over every example (BPL-035).
 @EVERY
 def test_every_blueprint_field_of_a_mapped_entity_is_mapped_or_listed_unmapped(m):
+    entities, _ = _blueprint(m)
     listed = _unmapped(m)
     for em in m["entities"]:
         name = em["blueprintEntity"]
         mapped = {f["blueprintField"] for f in em["fields"]}
-        for f in ENTITIES[name]["fields"]:
+        for f in entities[name]["fields"]:
             assert f["id"] in mapped or (name, f["id"]) in listed, f"{name}.{f['id']} is neither mapped nor unmapped"
             assert not (f["id"] in mapped and (name, f["id"]) in listed), f"{name}.{f['id']} is both"
     assert all(u["reason"].strip() for u in m.get("unmapped", []))
@@ -219,10 +228,11 @@ def test_every_blueprint_field_of_a_mapped_entity_is_mapped_or_listed_unmapped(m
 # Computed-authority rule (engine-mapping.md rule 7), checked over every example (BPL-035).
 @EVERY
 def test_blueprint_computed_field_is_never_mapped_as_a_plain_field(m):
+    entities, _ = _blueprint(m)
     listed = _unmapped(m)
     for em in m["entities"]:
         name = em["blueprintEntity"]
-        computed_ids = {f["id"] for f in ENTITIES[name]["fields"] if f.get("computed")}
+        computed_ids = {f["id"] for f in entities[name]["fields"] if f.get("computed")}
         for fm in em["fields"]:
             if fm["blueprintField"] in computed_ids:
                 assert fm.get("computed", {}).get("authority") == "engine", \

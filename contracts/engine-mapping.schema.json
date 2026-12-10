@@ -3,7 +3,7 @@
   "$id": "urn:platform:contract:engine-mapping",
   "title": "Blueprint-to-engine mapping",
   "description": "Draft contract (BPL-029, proposed in ADR-0030). A versioned mapping from Blueprint entities, fields, roles and operations to the pinned engine's document types, fields, roles and actions. The compiler and the engine adapter both read it; the real-engine proof (ERP-021, ERP-022) checks it on the bench. Every engine-side name is UNVERIFIED until a bench run confirms it. The engine's own totals are authoritative: a mapped computed field names how the engine derives it, it does not ask the platform to recompute it.",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "type": "object",
   "required": ["version", "mappingId", "status", "blueprintRef", "engine", "entities", "roles", "operations"],
   "additionalProperties": false,
@@ -41,6 +41,12 @@
     "entities": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/entityMapping" } },
     "roles": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/roleMapping" } },
     "operations": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/operation" } },
+    "moduleSettings": {
+      "type": "array",
+      "description": "How a module setting of the Blueprint (modules.<key>...) reaches the engine. A setting is not a Blueprint field: it is the only way a rigid engine field is reached, and then only through the certified component (0.3.0, BPL-062).",
+      "items": { "$ref": "#/$defs/moduleSetting" }
+    },
+    "marketingAudience": { "$ref": "#/$defs/marketingAudience" },
     "unmapped": {
       "type": "array",
       "description": "Blueprint fields on mapped entities that this mapping deliberately does not cover yet.",
@@ -97,6 +103,7 @@
         "blueprintType": { "type": "string" },
         "engineField": { "type": ["string", "null"] },
         "engineType": { "type": "string" },
+        "engineRow": { "type": "string", "description": "The field lives on this child row type (one of the entity's engineRows)." },
         "engineLinkDoctype": { "type": "string", "description": "For link fields: the engine document type linked to." },
         "via": {
           "type": "object",
@@ -113,13 +120,117 @@
         "notes": { "type": "string" }
       }
     },
+    "moduleConcept": { "type": "string", "pattern": "^(crm|projects|manufacturing|marketing)\\.[a-z][a-z_]*$" },
+    "engineRecord": {
+      "type": "object",
+      "description": "One of several engine records behind one Blueprint entity, chosen by the record's activity type.",
+      "required": ["activityTypes", "engineDocType", "fieldTargets"],
+      "additionalProperties": false,
+      "properties": {
+        "activityTypes": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "enum": ["call", "meeting", "visit", "email", "message", "note", "follow_up"] } },
+        "engineDocType": { "type": "string" },
+        "asRowsOf": {
+          "type": "object",
+          "description": "The record is a child row of the record the activity is about, not a document of its own.",
+          "required": ["engineDocTypes", "engineField"],
+          "additionalProperties": false,
+          "properties": {
+            "engineDocTypes": { "type": "array", "minItems": 1, "items": { "type": "string" } },
+            "engineField": { "type": "string" }
+          }
+        },
+        "fixedValues": { "type": "object", "description": "Engine field values the adapter always sets for these activity types.", "additionalProperties": { "type": "string" } },
+        "fieldTargets": { "type": "object", "description": "Blueprint field id to engine field on this record; null when this record has no place for it.", "additionalProperties": { "type": ["string", "null"] } }
+      }
+    },
+    "engineRows": {
+      "type": "object",
+      "description": "A child table of the entity's engine record that holds some of the entity's fields.",
+      "required": ["engineDocType", "engineField"],
+      "additionalProperties": false,
+      "properties": {
+        "engineDocType": { "type": "string" },
+        "engineField": { "type": "string", "description": "The record's child-table field." }
+      }
+    },
+    "moduleSetting": {
+      "type": "object",
+      "required": ["setting", "engineTargets", "setBy", "notes"],
+      "additionalProperties": false,
+      "properties": {
+        "setting": { "type": "string", "pattern": "^(crm|projects|manufacturing|marketing)(\\.[a-zA-Z]+)+$" },
+        "engineTargets": {
+          "type": "array",
+          "description": "Engine fields the setting reaches; empty when it only switches records or screens on.",
+          "items": {
+            "type": "object",
+            "required": ["engineDocType", "engineField"],
+            "additionalProperties": false,
+            "properties": {
+              "engineDocType": { "type": "string" },
+              "engineField": { "type": "string" },
+              "adapterOwned": { "type": "boolean", "description": "A field the adapter creates and owns on the engine record; the engine does not ship it." }
+            }
+          }
+        },
+        "setBy": { "enum": ["adapter", "certified_component"] },
+        "notes": { "type": "string", "minLength": 1 }
+      },
+      "if": { "properties": { "setting": { "pattern": "^manufacturing\\." } }, "required": ["setting"] },
+      "then": { "properties": { "setBy": { "const": "certified_component" } } }
+    },
+    "marketingAudience": {
+      "type": "object",
+      "description": "How a marketing segment and consent relate to the engine. The fixed values are safety rules, not options.",
+      "required": ["segmentMembership", "engineAudience", "engineScheduler", "consent"],
+      "additionalProperties": false,
+      "properties": {
+        "segmentMembership": { "const": "certified_component", "description": "Code in the marketing component computes members; never a model." },
+        "engineAudience": { "const": "none", "description": "No segment or recipient list is written to the engine." },
+        "engineScheduler": { "const": "never_sends" },
+        "consent": {
+          "type": "object",
+          "required": ["authority", "engineToPlatform", "platformToEngine", "engineFlags"],
+          "additionalProperties": false,
+          "properties": {
+            "authority": { "const": "platform_consent_records" },
+            "engineToPlatform": { "const": "restrict_only", "description": "An engine unsubscribe flag blocks a send; its absence never grants consent." },
+            "platformToEngine": { "const": "revoke_only", "description": "A revoke sets the engine flag; a grant never clears it." },
+            "engineFlags": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "object",
+                "required": ["engineDocType", "engineField"],
+                "additionalProperties": false,
+                "properties": { "engineDocType": { "type": "string" }, "engineField": { "type": "string" } }
+              }
+            }
+          }
+        }
+      }
+    },
     "entityMapping": {
       "type": "object",
-      "required": ["blueprintEntity", "engineDocType", "kind", "submittable", "ledgerEffect", "fields"],
+      "description": "Exactly one of engineDocType (one engine record), engineRecords (several, 0.3.0) or platformRecord (no engine record, 0.3.0).",
+      "required": ["blueprintEntity", "kind", "submittable", "ledgerEffect", "fields"],
+      "oneOf": [
+        { "required": ["engineDocType"] },
+        { "required": ["engineRecords", "concepts"] },
+        { "required": ["platformRecord", "concepts"] }
+      ],
+      "allOf": [
+        { "if": { "not": { "required": ["concepts"] } }, "then": { "properties": { "fields": { "minItems": 1 } } } },
+        { "if": { "required": ["platformRecord"] }, "then": { "properties": { "fields": { "maxItems": 0 }, "submittable": { "const": false }, "ledgerEffect": { "const": "none" } } } }
+      ],
       "additionalProperties": false,
       "properties": {
         "blueprintEntity": { "type": "string" },
+        "concepts": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "$ref": "#/$defs/moduleConcept" }, "description": "The module concepts the Blueprint binds to this entity. This is how a concept reaches the adapter." },
         "engineDocType": { "type": "string" },
+        "engineRecords": { "type": "array", "minItems": 2, "items": { "$ref": "#/$defs/engineRecord" } },
+        "platformRecord": { "const": true, "description": "The platform keeps this record; the engine has none and nothing is created there." },
+        "engineRows": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/engineRows" } },
         "kind": { "enum": ["master", "document", "child"] },
         "parent": {
           "type": "object",
@@ -133,7 +244,7 @@
         },
         "submittable": { "type": "boolean" },
         "ledgerEffect": { "enum": ["none", "stock", "gl", "stock_and_gl"], "description": "What posting this document causes in the engine. The platform never writes these entries itself." },
-        "fields": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/fieldMapping" } }
+        "fields": { "type": "array", "items": { "$ref": "#/$defs/fieldMapping" } }
       }
     },
     "roleMapping": {

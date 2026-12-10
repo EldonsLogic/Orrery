@@ -15,12 +15,12 @@ The contracts are the source of truth for how the five parts of the platform tal
 | - | Connector interface | [connector-interface.md](connector-interface.md) | 0.1.0 |
 | - | Messaging and SMS connector (draft, ADR-0078 Proposed; examples `examples/connector-messaging-*.json`, negative examples `examples/invalid/`) | [connector-messaging.md](connector-messaging.md), [schema](connector-messaging.schema.json) | 0.1.0 |
 | - | Build states | [build-states.md](build-states.md) | 0.1.0 |
-| - | Engine adapter (operations, errors, conformance; schemas in [engine-adapter/](engine-adapter/)) | [engine-adapter.md](engine-adapter.md) | 0.3.0 |
+| - | Engine adapter (operations, errors, conformance; schemas in [engine-adapter/](engine-adapter/)) | [engine-adapter.md](engine-adapter.md) | 0.4.0 |
 | - | Engine built-in entities (draft, ADR-0075, Q-722; Blueprint entities whose engine type exists before any step) | [engine-builtin-entities.json](engine-builtin-entities.json) | 0.1.0 |
-| - | Compiled artifact | [compiled-artifact.schema.json](compiled-artifact.schema.json) | 0.3.0 |
+| - | Compiled artifact | [compiled-artifact.schema.json](compiled-artifact.schema.json) | 0.4.0 |
 | - | Model-call interface (draft, ADR-0054 and ADR-0088 Proposed; examples `examples/model-call-*.json`) | [model-call.md](model-call.md), [schema](model-call.schema.json) | 0.4.0 |
 | - | Engine rigid-zone fields per engine record (internal, UNVERIFIED; validator BP-MOD-001, ADR-0079) | [engine-rigid-fields.json](engine-rigid-fields.json) | 0.2.0 |
-| - | Blueprint-to-engine mapping (draft, ADR-0030 and ADR-0055 Proposed) | [engine-mapping.md](engine-mapping.md), [schema](engine-mapping.schema.json) | 0.2.0 |
+| - | Blueprint-to-engine mapping (draft, ADR-0030, ADR-0055 and ADR-0121 Proposed; 0.3.0 adds module concepts) | [engine-mapping.md](engine-mapping.md), [schema](engine-mapping.schema.json) | 0.3.0 |
 | - | Country pack store: publish record, index and tenant pin (draft, ADR-0071 Proposed, Q-656; examples `examples/country-pack-*.json`, negative examples `examples/invalid/`) | [country-pack-store.md](country-pack-store.md), schemas [record](country-pack-record.schema.json), [index](country-pack-index.schema.json), [pin](country-pack-pin.schema.json), [change record](country-pack-change-record.schema.json), [registry row](country-pack-registry-row.schema.json), [floor](country-pack-floor.schema.json), [common](country-pack-common.schema.json) | 0.5.0 |
 | - | Payments connector (draft, ADR-0077 Proposed; examples `examples/payments-*.json`, negative examples `examples/invalid/payments-*.json`, tests `tests/test_payments_contract.py`) | [connector-payments.md](connector-payments.md), [schema](connector-payments.schema.json) | 0.1.0 |
 | - | Shipping connector (draft, ADR-0090 Proposed; fixtures `../connectors/shipping/fixtures/`, tests `tests/test_shipping_contracts.py`) | [shipping-connector.md](shipping-connector.md), [schema](shipping-connector.schema.json) | 0.2.0 |

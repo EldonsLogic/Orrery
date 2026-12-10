@@ -17,7 +17,7 @@ The identity core (`services/control-plane/identity/service.py`) can revoke a me
 7. **Fail closed.** If the caller cannot be checked, the action is denied: roles not resolved, step-up grant missing or spent, audit write failed, or the same-person check unanswered. Every denial is audited, as every identity decision is today.
 8. **Where it is enforced.** The checks live in the identity core next to the methods they guard, not only at the gateway, so that every caller gets them. Until that code lands, these methods stay internal. No route may call them (Q-155).
 
-## Recommended answers to settle before Accepted (Eldon's line-by-line on #651, 2026-12-09)
+## Open questions before Accepted, with Eldon's recommended answers (line-by-line on #651, 2026-12-09; the partner has not answered)
 - **Acting on an owner.** Only an owner may revoke an owner's sessions, or suspend or remove an owner. An `is_admin` member who is not an owner may act only on non-owners. This narrows items 2 and 3.
 - **Last-owner guard.** The guard in item 3 is one atomic check in the store (count the active owners and write in one transaction or conditional write), so two owners removing each other at the same moment cannot both pass.
 - **Urgent suspension.** Keep two staff admins for every tenant suspension, as item 4 says. Whether a short emergency hold by one admin, confirmed later by a second, is wanted is a separate decision; until it is made, there is none.

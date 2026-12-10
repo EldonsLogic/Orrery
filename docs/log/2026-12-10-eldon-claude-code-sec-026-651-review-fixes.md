@@ -51,3 +51,20 @@ Unknown.
 - ADR-0047 N5 wording now matches the code.
 - `pytest services/control-plane/tests -q`: 1059 passed. Of the 4 new tests, 3 failed before the fix (the retry test only adds coverage).
 - Still a follow-up: the interleaving test for two concurrent removes.
+
+## Partner review (APPROVE with M1 and L1 to L6, at 988fed40; worked from 57201778 after the merge of main)
+- M1:
+  - After the mint, sign-in checks again that no mark is open and that the active factor set is the one it was checked against. Otherwise it ends sessions and answers IDN-064.
+  - New test: a removal that runs start to finish between the check and the mint.
+  - ADR-0047 wording corrected. It now states a condition for exposing any sign-in route: one transaction, or a monotonic change counter.
+- L1: the mark read after the mint checks the answer's shape; a malformed answer denies.
+- L2: a mark dated ahead of the clock is cleared after the repair.
+- L3: listed as a cost in ADR-0047.
+- L4: `check_role_grant` answers IDN-009 when the membership is gone before the bump.
+- L5: a repair that clears a stale mark sends `mfa.factor_changed`.
+- L6:
+  - F4 is no longer listed as open.
+  - Eldon's answers are marked as his alone, and the founder decisions stay open questions.
+  - README code range now goes to IDN-076.
+  - PR body size corrected.
+- `pytest services/control-plane/tests -q`: 1082 passed. The 5 new tests all failed before the fix.

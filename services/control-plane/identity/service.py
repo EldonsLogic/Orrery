@@ -289,7 +289,8 @@ class IdentityService:
             if role_requires_mfa(role):
                 if not self.repo.get_person(person_id).mfa_enrolled:
                     raise IdentityError("IDN-014")
-                self._bump(m, mfa_required=True)
+                if not self._bump(m, mfa_required=True):
+                    raise IdentityError("IDN-009")  # the membership went meanwhile
 
     def set_tenant_mfa_for_all(self, caller: AccessClaims, tenant_id, enabled: bool) -> None:
         with self.decision("tenant.mfa_for_all", Realm.CUSTOMER,

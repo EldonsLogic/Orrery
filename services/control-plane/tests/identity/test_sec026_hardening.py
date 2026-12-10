@@ -483,3 +483,67 @@ def test_remove_membership_retries_when_a_bump_lands_after_the_repository_read(w
     assert w.repo.reads == 3  # lost the compare once, re-read, deleted
     assert w.repo.get_session_high_water("p-clerk", "t-a") == v + 5
     assert w.repo._members.get(("p-clerk", "t-a")) is None
+
+
+# -- partner review of #651 (M1, L1 to L5) ------------------------------------------------
+def test_a_whole_factor_change_between_check_and_mint_hands_out_no_token(m):
+    """M1: a removal that starts after the first mark read and finishes before
+    the second leaves no mark; the active factor set read again after the mint
+    shows it, so the sign-in that used the removed factor gets nothing."""
+    fa, pw = enrolled(m)
+    claims = m.w.claims("p-clerk", mfa=True)
+    s = m.svc.begin_totp_enrolment(claims)
+    m.svc.confirm_totp_enrolment(Realm.CUSTOMER, "p-clerk", s.factor_id, m.code(s.factor_id),
+                                 claims=claims)
+    m.w.clock.advance(totp.PERIOD)
+    owner = m.w.claims("p-clerk", mfa=True)
+    idn, original = m.w.idn, m.w.idn.issue_customer_token
+
+    def remove_then_mint(*a, **k):
+        idn.issue_customer_token = original
+        m.svc.remove_factor(owner, fa)  # runs start to finish: mark, end, write, flag, unmark
+        return original(*a, **k)
+    idn.issue_customer_token = remove_then_mint
+    assert code(lambda: m.svc.sign_in(Realm.CUSTOMER, "p-clerk", pw, m.code(fa),
+                                      tenant_id="t-a", source="ip-1")) == "IDN-064"
+    assert m.factors.get_factor(fa) is None
+
+
+def test_a_malformed_mark_answer_after_the_mint_denies(m):
+    fid, pw = enrolled(m)
+    real = m.factors.pending_changes
+    calls = []
+
+    def answers(realm, sid):
+        calls.append(1)
+        return real(realm, sid) if len(calls) == 1 else None
+    m.factors.pending_changes = answers
+    m.w.clock.advance(totp.PERIOD)
+    assert code(lambda: m.svc.sign_in(Realm.CUSTOMER, "p-clerk", pw, m.code(fid),
+                                      tenant_id="t-a", source="ip-1")) == "IDN-064"
+
+
+def test_a_mark_dated_in_the_future_does_not_block_sign_in(m):
+    fid, pw = enrolled(m)
+    m.factors.begin_change("customer", "p-clerk", "skewed-1", m.w.clock() + 86_400)
+    m.w.clock.advance(totp.PERIOD)
+    m.svc.sign_in(Realm.CUSTOMER, "p-clerk", pw, m.code(fid), tenant_id="t-a", source="ip-1")
+    assert m.factors.pending_changes("customer", "p-clerk") == ()
+
+
+def test_role_grant_fails_when_the_membership_goes_before_the_bump(w):
+    from identity import RoleInfo
+    admin = RoleInfo("it_admin", is_admin=True)
+    repo = racing(w)
+    repo.member_hook = lambda row: InMemoryRepository.delete_membership(
+        repo, row.person_id, row.tenant_id)
+    assert code(lambda: w.idn.check_role_grant("p-acct", "t-a", admin)) == "IDN-009"
+
+
+def test_repair_of_a_stale_mark_sends_a_factor_change_notice(m):
+    fid, pw = enrolled(m)
+    m.factors.begin_change("customer", "p-clerk", "crashed-1", m.w.clock() - 3600)
+    m.notices.sent.clear()
+    m.w.clock.advance(totp.PERIOD)
+    m.svc.sign_in(Realm.CUSTOMER, "p-clerk", pw, m.code(fid), tenant_id="t-a", source="ip-1")
+    assert events(m) == ["mfa.factor_changed"]

@@ -268,21 +268,44 @@ class MfaService:
         kept (its own finish removes it); older marks are removed after repair.
         Returns how many marks remain. The caller's session is checked after this
         (fail closed: a revoked but unexpired token can cause the repair writes)."""
-        pending = self._io(self.factors.pending_changes, realm.value, subject_id)
-        if not isinstance(pending, tuple) or not all(
-                isinstance(p, tuple) and len(p) == 2 and isinstance(p[0], str) for p in pending):
-            raise IdentityError("IDN-064")
+        pending = self._marks(realm, subject_id)
         if not pending:
             return 0
         self._after_change(realm, subject_id)
         now = self.idn.now()
-        left = 0
+        left, cleared = 0, False
         for token, at in pending:
-            if not _is_int(at) or now - at >= self.cfg.change_lease:
+            # a start time ahead of the clock is not trusted to keep a mark (#651 L2)
+            if not _is_int(at) or at > now or now - at >= self.cfg.change_lease:
                 self._io(self.factors.end_change, realm.value, subject_id, token)
+                cleared = True
             else:
                 left += 1
+        if cleared:  # the stopped change may never have sent its own notice (#651 L5)
+            self._notice("mfa.factor_changed", realm, subject_id)
         return left
+
+    def _marks(self, realm: Realm, subject_id: str) -> tuple:
+        """The subject's open change marks; anything but a tuple of (str, _) pairs
+        is a store failure (IDN-064), never "no marks"."""
+        pending = self._io(self.factors.pending_changes, realm.value, subject_id)
+        if not isinstance(pending, tuple) or not all(
+                isinstance(p, tuple) and len(p) == 2 and isinstance(p[0], str) for p in pending):
+            raise IdentityError("IDN-064")
+        return pending
+
+    def _minted_in_time(self, realm: Realm, subject_id: str, active: tuple) -> bool:
+        """After the mint: no change mark is open and the active factor set is the
+        one the sign-in was checked against. A change that started and finished
+        between the first mark read and the mint leaves no mark but a different
+        set (#651 M1). Any doubt answers False."""
+        try:
+            if self._marks(realm, subject_id):
+                return False
+            now_ids = {f.factor_id for f in self._active(realm, subject_id)}
+        except IdentityError:
+            return False
+        return now_ids == {f.factor_id for f in active}
 
     def _notice(self, event: str, realm: Realm, subject_id: str) -> None:
         """F4: ids and an event code only. The outbox must only enqueue (constant
@@ -512,9 +535,10 @@ class MfaService:
                 self._clear_key(k)
             pair = self._issue(realm, subject_id, tenant_id, mfa=bool(active))
             # A change marks before it ends sessions, so a mark seen now covers a
-            # change that started after the check above: end what was just minted
-            # and hand nothing out (#651 delta item 1).
-            if self._io(self.factors.pending_changes, realm.value, subject_id):
+            # change still open; a changed factor set covers one that already
+            # finished. Either way end what was just minted and hand nothing out
+            # (#651 delta item 1, partner M1).
+            if not self._minted_in_time(realm, subject_id, active):
                 self._end_sessions(realm, subject_id)
                 raise IdentityError("IDN-064")
             self._remember(realm, subject_id, source)

@@ -3,6 +3,8 @@ section 2 with its one writer and the reconciliation jobs that check its copies.
 keeps the ids and jobs here equal to it. A fact with no row has no writer and may not be written."""
 from __future__ import annotations
 
+UNASSIGNED = "unassigned"  # a row whose writer is not chosen yet: nobody may write it
+
 # fact id -> (writer, reconciliation jobs that check it)
 FACTS: dict[str, tuple[str, frozenset[str]]] = {k: (w, frozenset(j)) for k, (w, j) in {
     "E1": ("engine", ()), "E2": ("engine", ("R-MAP",)), "E3": ("engine", ("R-CAT",)),
@@ -19,7 +21,8 @@ FACTS: dict[str, tuple[str, frozenset[str]]] = {k: (w, frozenset(j)) for k, (w, 
     "S4": ("seshna.mappings", ("R-MAP",)), "S5": ("seshna.submission_service", ()),
     "S6": ("seshna.storefront", ("R-STOCK",)), "S6b": ("seshna.storefront_read_model", ("R-STOCK", "R-SHIP")),
     "S7": ("change_engine.guarded_apply", ("ERP-029",)), "S8": ("event_store", ("R-OUTBOX",)),
-    "H1": ("employee_master", ()), "H2": ("seshna.payroll", ("R-WPS", "R-POST")), "H3": ("seshna.tax", ()),
+    "H1": (UNASSIGNED, ()),  # no production writer chosen until ADR-0076 item 8's conditions hold
+    "H2": ("seshna.payroll", ("R-WPS", "R-POST")), "H3": ("seshna.tax", ()),
 }.items()}
 
 JOBS = frozenset({"R-PAY", "R-BANK", "R-EINV", "R-POS", "R-SHIP", "R-MSG", "R-WPS", "R-STOCK", "R-CAT", "R-MAP",
@@ -40,7 +43,8 @@ def writer_of(fact_id: str) -> str:
 def check_write(fact_id: str, system: str) -> None:
     """Guard for every write: only the fact's one writer passes. A reader that finds its copy differs raises a
     reconciliation item instead (section 2)."""
-    if writer_of(fact_id) != system:
+    writer = writer_of(fact_id)
+    if writer == UNASSIGNED or writer != system:
         raise NotOwner(f"{system!r} may not write {fact_id!r}")
 
 

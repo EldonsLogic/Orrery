@@ -164,7 +164,7 @@ def test_unknown_operations_and_aged_alerts():
     for now in (0, 86_400, 172_800):
         if now == 172_800:
             answers["k2"] = "completed"
-        findings = rc.unknown_outcome_findings(sorted(answers), answers.get)
+        findings = rc.unknown_outcome_findings(T, A, sorted(answers), answers.get)
         rc.run_job(T, A, "business_operations", findings, now, journal, approvals, lambda *a: alerts.append(a),
                    86_400)
     entries = journal.entries(T, A)
@@ -174,10 +174,10 @@ def test_unknown_operations_and_aged_alerts():
     assert rc.aged_discrepancies(entries, 400_000, 0) == []  # settled on the third run
     assert [a[0] for a in alerts] == ["unknown_outcome", "unknown_outcome"]  # 86_400 is not past the age
     late = []
-    rc.run_job(T, A, "business_operations", rc.unknown_outcome_findings(["k9"], lambda k: "unknown"), 200_000,
+    rc.run_job(T, A, "business_operations", rc.unknown_outcome_findings(T, A, ["k9"], lambda k: "unknown"), 200_000,
                journal, approvals, lambda *a: late.append(a), 100)
     assert late[-1][0] == "unknown_outcome"  # fresh: no aged alert yet
-    rc.run_job(T, A, "business_operations", rc.unknown_outcome_findings(["k9"], lambda k: "unknown"), 200_101,
+    rc.run_job(T, A, "business_operations", rc.unknown_outcome_findings(T, A, ["k9"], lambda k: "unknown"), 200_101,
                journal, approvals, lambda *a: late.append(a), 100)
     assert late[-1] == ("aged_discrepancy", {"tenant_id": T, "account": A, "key": "op:k9",
                                              "result": "unknown_outcome", "since": 200_000, "age": 101})
@@ -186,13 +186,19 @@ def test_unknown_operations_and_aged_alerts():
 @pytest.mark.parametrize("status,result", [("completed", "settled"), ("not_applied", "settled"),
                                            ("in_progress", "pending"), ("unknown", "unknown_outcome")])
 def test_unknown_outcome_status_map(status, result):
-    assert rc.unknown_outcome_findings(["k"], lambda k: status)[0]["result"] == result
+    assert rc.unknown_outcome_findings(T, A, ["k"], lambda k: status)[0]["result"] == result
 
 
-@pytest.mark.parametrize("status", [None, "not_found", "Completed", "done"])
-def test_unexpected_reconcile_status_fails_closed(status):
-    with pytest.raises(rc.ReconcileError):
-        rc.unknown_outcome_findings(["k"], lambda k: status)
+@pytest.mark.parametrize("status", [None, "not_found", "Completed", "done", ConnectionError])
+def test_unexpected_reconcile_status_is_a_discrepancy_for_that_key_only(status):  # review M3
+    def answer(k):
+        if k == "ok":
+            return "completed"
+        if status is ConnectionError:
+            raise ConnectionError
+        return status
+    got = {f["key"]: f["result"] for f in rc.unknown_outcome_findings(T, A, ["bad", "ok"], answer)}
+    assert got == {"op:bad": "unknown_outcome", "op:ok": "settled"}
 
 
 def test_nightly_isolates_a_failing_job():
@@ -204,3 +210,97 @@ def test_nightly_isolates_a_failing_job():
                             lambda *a: alerts.append(a))
     assert status == {(T, A, "payments"): "failed", (T, "bank_1", "bank"): "ok"}
     assert alerts[0][1]["error"] == "ReconcileError"
+
+
+def test_failing_alert_channel_does_not_stop_later_jobs():  # review M6
+    def boom():
+        raise rc.ReconcileError("x")
+
+    def bad_alert(*a):
+        raise ConnectionError
+    ran = []
+    status = rc.run_nightly([(T, A, "payments", boom), (T, "b", "bank", lambda: ran.append(1))], bad_alert)
+    assert status == {(T, A, "payments"): "failed_alert_lost", (T, "b", "bank"): "ok"} and ran == [1]
+
+
+# --- security review fixes (PR #692) --------------------------------------------------------------------------
+REC1 = {"rec_1": rc.EngineRecord("rec_1", 1000, "EGP", 0)}
+
+
+def test_one_engine_record_is_matched_by_one_fact_only():  # H1
+    double = rc.classify(T, A, [fact("c1", "r1"), fact("c2", "r1")], {"r1": "rec_1"}, REC1, 10, 0)
+    assert [f["result"] for f in double] == ["matched", "mismatch"]
+    shared = rc.classify(T, A, [fact("c1", "r1"), fact("c2", "r2")], {"r1": "rec_1", "r2": "rec_1"}, REC1, 10, 0)
+    assert [f["result"] for f in shared] == ["matched", "mismatch"]
+
+
+def test_fact_type_without_a_rule_is_a_mismatch():  # H1
+    refund = rc.ProviderFact(T, A, "refund", "re1", "r1", 1000, "EGP", True, 0)
+    for mappings, engine in (({"r1": "rec_1"}, REC1), ({}, {})):
+        [f] = rc.classify(T, A, [refund], mappings, engine, 10, 0)
+        assert f["result"] == "mismatch" and "proposal_id" not in f
+
+
+def test_run_job_refuses_findings_of_another_tenant_or_a_forged_proposal():  # M1
+    findings = rc.classify(T, A, [fact("c3", "r3")], {}, {}, 10_000, 0)
+    for args in (("OTHER", A), (T, "acctX")):
+        journal, approvals = FakeJournal(), FakeApprovals()
+        with pytest.raises(rc.ReconcileError):
+            rc.run_job(*args, "payments", findings, 10_000, journal, approvals, lambda *a: None, 0)
+        assert journal.rows == {} and approvals.proposals == {}
+    forged = [{**findings[0], "proposal_id": rc.proposal_id(T, A, "capture", "other")}]
+    with pytest.raises(rc.ReconcileError):
+        rc.run_job(T, A, "payments", forged, 10_000, FakeJournal(), FakeApprovals(), lambda *a: None, 0)
+
+
+def test_mapping_to_missing_record_without_fact_is_a_mismatch():  # M2
+    [f] = rc.classify(T, A, [], {"r9": "gone"}, {}, 10, 0)
+    assert (f["key"], f["result"]) == ("engine:gone", "mismatch")
+
+
+@pytest.mark.parametrize("bad", [dict(ccy="EGP\n"), dict(ok="false"), dict(ok=1), dict(amount=-1),
+                                 dict(at="0"), dict(at=1.5)])
+def test_provider_fields_are_type_checked(bad):  # M4
+    with pytest.raises(rc.ReconcileError):
+        rc.classify(T, A, [fact("c1", "r1", **bad)], {}, {}, 10, 0)
+
+
+def test_future_provider_time_is_a_mismatch_not_pending_for_ever():  # M4
+    [f] = rc.classify(T, A, [fact("c1", "r1", at=10**12)], {}, {}, 10, 60)
+    assert f["result"] == "mismatch"
+
+
+def test_engine_side_discrepancy_clears_once_the_fact_matches():  # M5
+    journal = FakeJournal()
+    for now, facts in ((100, []), (200, [fact("c1", "r1")])):
+        findings = rc.classify(T, A, facts, {"r1": "rec_1"}, REC1, now, 0)
+        rc.run_job(T, A, "payments", findings, now, journal, FakeApprovals(), lambda *a: None, 10**9)
+    assert rc.aged_discrepancies(journal.entries(T, A), 10**6, 0) == []
+
+
+def test_surrogate_in_fact_id_does_not_raise_an_encode_error():  # L1
+    [f] = rc.classify(T, A, [fact("c\ud800", "r1")], {}, {}, 10_000, 0)
+    assert f["proposal_id"].startswith("prop_")
+
+
+def test_in_progress_does_not_reset_the_age_clock():  # L2
+    entries = [{"key": "op:k", "result": r, "at": t}
+               for r, t in (("unknown_outcome", 0), ("pending", 50), ("unknown_outcome", 100))]
+    assert rc.aged_discrepancies(entries, 200, 150)[0]["since"] == 0
+
+
+def test_repeated_event_id_is_refused_and_nothing_commits():  # L3
+    store = outbox.ServiceStore("seshna.mappings")
+    with store.transaction() as tx:
+        tx.emit({"event_id": "ev1"})
+    with pytest.raises(ValueError):
+        with store.transaction() as tx:
+            tx.put("S4", "m1", {})
+            tx.emit({"event_id": "ev1", "other": 1})
+    assert store.records == {} and len(store.outbox) == 1
+
+
+def test_fact_with_no_chosen_writer_cannot_be_written():  # L5
+    for system in ("unassigned", "employee_master", "hrms"):
+        with pytest.raises(owners.NotOwner):
+            owners.check_write("H1", system)

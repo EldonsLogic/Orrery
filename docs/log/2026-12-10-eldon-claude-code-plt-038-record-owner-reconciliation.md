@@ -16,6 +16,17 @@ PLT-038 slice 1 on fakes: record-owner table as data with a write guard, a trans
 - Advisor review fixes (same PR): relay stops at the first failed send (keeps order); `reconcile_unknown` statuses mapped explicitly, anything else fails closed; `run_job` alerts on aged discrepancies (required `max_age_seconds`).
 - Known gap: CI runs control-plane tests only when `services/control-plane/` changes, so a docs-only edit of record-ownership.md does not run the drift test; fixing that touches `.github/` (out of scope).
 
+- Security review fixes (Sonnet RULES 42 review of head 70268317, 1 High, 6 Medium, 5 Low; 44 tests now):
+  - H1: one engine record is matched by at most one fact; fact types without a rule (only `capture` has one) are `mismatch`.
+  - M1: `run_job` refuses findings not bound to its tenant and account, and re-derives each proposal id.
+  - M2: a mapping to a missing record with no fact is `mismatch`.
+  - M3: `not_found`, unexpected or failing `reconcile_unknown` answers are a discrepancy for that key only.
+  - M4: `fullmatch` currency, bool `succeeded`, non-negative amounts, integer times; a future provider time is `mismatch`.
+  - M5: a matched fact clears its `engine:<ref>` discrepancy.
+  - M6: a failing alert channel no longer stops later jobs.
+  - L1: ASCII-escaped proposal-id input. L2: `pending` does not reset the age clock. L3: a repeated `event_id` in one outbox is refused. L5: H1 has no writer (`unassigned`), every write refused.
+  - Left: L4 (tenant scoping of records and de-dup ids, and an atomic de-dup) is fake scope and belongs to the real store. L3's dead letter for a permanently rejected event is left to R-OUTBOX. Journal key, anchor and lease stay with ADR-0092 and SEC-040. The drift test still compares ids and jobs, not writers.
+
 ## Decisions
 - None new. Grace period and alert age are required parameters with no defaults (record-ownership.md section 8 point 1 keeps them for the founders).
 - The relay writes to an `EventSink` port (`append` idempotent on `event_id`); the events `MemoryStore` meets it, the test uses a small fake to avoid a cross-service import.

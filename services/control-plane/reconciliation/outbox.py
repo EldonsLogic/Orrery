@@ -47,6 +47,9 @@ class ServiceStore:
         tx = _Tx(self.service)
         yield tx  # an exception here leaves neither the record nor its event
         with self._lock:
+            ids = [e["event_id"] for e in tx.events]
+            if len(set(ids)) != len(ids) or set(ids) & {r["event"]["event_id"] for r in self.outbox}:
+                raise ValueError("event_id already used in this outbox")  # nothing of the transaction commits
             self.records.update(tx.records)
             self.outbox.extend({"event": e, "status": "pending"} for e in tx.events)
 

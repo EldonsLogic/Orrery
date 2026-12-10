@@ -4,6 +4,8 @@
   "item_not_found": "This item is no longer sold here. Remove it and choose another.",
   "invalid_quantity": "Enter a quantity from 0 to 999.",
   "cart_full": "Your cart can hold 50 different items. Remove one before adding another.",
+  "cart_limit": "This store limits how many units one order can hold. Lower the quantity and try again.",
+  "store_busy": "This store is very busy right now. Try again in a few minutes.",
   "cart_empty": "Your cart is empty. Add an item first.",
   "cart_locked": "Your order is already being placed, so the cart cannot change now.",
   "out_of_stock": "One of your items does not have enough stock. Lower the quantity and try again.",

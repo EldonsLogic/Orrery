@@ -13,6 +13,10 @@ const HOLD_MS = 30 * 60 * 1000;
 const MARGIN_S = 60; // the payment session must end before the stock hold does
 const MAX_LINES = 50;
 const MAX_QUANTITY = 999;
+// Anonymous shoppers must not hold all stock or fill memory. A store may set its own limits
+// (maxUnitsPerCart, maxOpenHolds, maxCarts); these apply when it does not.
+const CART_MS = 2 * 60 * 60 * 1000;
+const LIMITS = { maxUnitsPerCart: 20, maxOpenHolds: 20, maxCarts: 1000 };
 // Error codes that prove nothing was reserved. Anything else leaves the order pending.
 const NOTHING_RESERVED = new Set(['invalid_request', 'unsupported_contract_version', 'tenant_not_served', 'permission_denied', 'insufficient_stock']);
 
@@ -25,11 +29,16 @@ export function createStorefront({ stores, stock, figures, payments, now = Date.
 
   const storeFor = (slug) => (typeof slug === 'string' && Object.hasOwn(stores, slug) ? stores[slug] : null);
 
+  const limit = (store, name) => store[name] ?? LIMITS[name];
+  const holdLive = (order) => Boolean(order) && now() < Date.parse(order.input.expiresAt);
+  // A live hold keeps its cart; so does a checkout, for good: it may be paid (see lapsed).
+  const stale = (cart) => now() - cart.createdAt >= CART_MS && !cart.order?.checkout && !holdLive(cart.order);
+
   function find(slug, cartId) {
     const store = storeFor(slug);
     if (!store) return { error: refuse('store_not_found') };
     const cart = carts.get(slug).get(cartId);
-    return cart ? { store, cart } : { error: refuse('cart_not_found') };
+    return cart && !stale(cart) ? { store, cart } : { error: refuse('cart_not_found') };
   }
 
   function catalogue(slug, locale) {
@@ -46,8 +55,11 @@ export function createStorefront({ stores, stock, figures, payments, now = Date.
   function createCart(slug) {
     const store = storeFor(slug);
     if (!store) return refuse('store_not_found');
+    const mine = carts.get(slug);
+    for (const [id, cart] of mine) if (stale(cart)) mine.delete(id);
+    if (mine.size >= limit(store, 'maxCarts')) return refuse('store_busy');
     const cartId = randomUUID(); // unguessable: whoever holds it is the shopper
-    carts.get(slug).set(cartId, { lines: new Map(), order: null });
+    mine.set(cartId, { lines: new Map(), order: null, createdAt: now() });
     return { ok: true, cartId };
   }
 
@@ -58,8 +70,10 @@ export function createStorefront({ stores, stock, figures, payments, now = Date.
     if (cart.order) return refuse('cart_locked');
     if (typeof itemRef !== 'string' || !Object.hasOwn(store.items, itemRef)) return refuse('item_not_found');
     if (!Number.isInteger(quantity) || quantity < 0 || quantity > MAX_QUANTITY) return refuse('invalid_quantity');
+    const others = [...cart.lines].reduce((sum, [ref, qty]) => (ref === itemRef ? sum : sum + qty), 0);
     if (quantity === 0) cart.lines.delete(itemRef);
     else if (!cart.lines.has(itemRef) && cart.lines.size >= MAX_LINES) return refuse('cart_full');
+    else if (others + quantity > limit(store, 'maxUnitsPerCart')) return refuse('cart_limit');
     else cart.lines.set(itemRef, quantity);
     return { ok: true, lines: [...cart.lines].map(([ref, qty]) => ({ itemRef: ref, quantity: qty })) };
   }
@@ -127,6 +141,8 @@ export function createStorefront({ stores, stock, figures, payments, now = Date.
     if (ended) return ended;
     if (!cart.order) {
       if (cart.lines.size === 0) return refuse('cart_empty');
+      const holds = [...carts.get(slug).values()].filter((c) => holdLive(c.order)).length;
+      if (holds >= limit(store, 'maxOpenHolds')) return refuse('store_busy');
       const id = randomUUID();
       const lines = [...cart.lines].map(([itemRef, quantity], i) => ({
         lineRef: `L${i + 1}`, itemRef, locationRef: store.locationRef,

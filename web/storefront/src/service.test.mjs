@@ -188,6 +188,66 @@ test('a cart with a checkout is never reset when the hold ends, because it may b
   }
 });
 
+function limited(limits) {
+  const configured = { ...stores, [SLUG]: { ...stores[SLUG], ...limits } };
+  const clock = { t: Date.parse('2026-01-01T10:00:00Z') };
+  const now = () => clock.t;
+  const fakes = createFakes({ stores: configured, stockOnHand: 1000, now });
+  const shop = createStorefront({ stores: configured, now, ...fakes });
+  const filled = () => {
+    const { cartId } = shop.createCart(SLUG);
+    shop.setLine(SLUG, cartId, 'ITEM-A', 1);
+    return cartId;
+  };
+  return { shop, fakes, clock, filled };
+}
+
+test('one cart holds no more units than the store allows, 20 unless it says otherwise', () => {
+  for (const [limits, max] of [[{}, 20], [{ maxUnitsPerCart: 3 }, 3]]) {
+    const { shop, filled } = limited(limits);
+    const cartId = filled();
+    assert.equal(shop.setLine(SLUG, cartId, 'ITEM-A', max + 1).code, 'cart_limit');
+    assert.equal(shop.setLine(SLUG, cartId, 'ITEM-A', max - 1).ok, true);
+    assert.equal(shop.setLine(SLUG, cartId, 'ITEM-B', 2).code, 'cart_limit');
+    assert.equal(shop.setLine(SLUG, cartId, 'ITEM-B', 1).ok, true);
+    assert.equal(shop.setLine(SLUG, cartId, 'ITEM-B', 0).ok, true);
+  }
+});
+
+test('a store has a limit on live stock holds, freed when a hold ends', async () => {
+  const { shop, fakes, clock, filled } = limited({ maxOpenHolds: 2 });
+  const [a, b, c] = [filled(), filled(), filled()];
+  assert.equal((await shop.placeOrder(SLUG, a)).ok, true);
+  assert.equal((await shop.placeOrder(SLUG, b)).ok, true);
+  assert.equal((await shop.placeOrder(SLUG, c)).code, 'store_busy');
+  assert.equal(fakes.calls.stock.length, 2);
+  assert.equal((await shop.placeOrder(SLUG, a)).ok, true);
+  clock.t += 31 * 60 * 1000;
+  assert.equal((await shop.placeOrder(SLUG, c)).ok, true);
+});
+
+test('carts expire, and a store keeps only so many', () => {
+  const { shop, clock, filled } = limited({ maxCarts: 2 });
+  const a = filled();
+  filled();
+  assert.equal(shop.createCart(SLUG).code, 'store_busy');
+  assert.equal(shop.createCart('demo-gifts').ok, true);
+  clock.t += 2 * 60 * 60 * 1000;
+  assert.equal(shop.setLine(SLUG, a, 'ITEM-A', 1).code, 'cart_not_found');
+  assert.equal(shop.createCart(SLUG).ok, true);
+  assert.equal(shop.createCart(SLUG).ok, true); // both old carts were removed, not only the one read
+});
+
+test('an old cart with a live hold is not removed', async () => {
+  const { shop, clock, filled } = limited({});
+  const cartId = filled();
+  clock.t += 110 * 60 * 1000;
+  const order = await shop.placeOrder(SLUG, cartId);
+  clock.t += 20 * 60 * 1000;
+  shop.createCart(SLUG);
+  assert.deepEqual(await shop.placeOrder(SLUG, cartId), order);
+});
+
 test('every refusal code has Arabic and English text', () => {
   const source = readFileSync(new URL('./service.mjs', import.meta.url), 'utf8');
   const codes = new Set([...source.matchAll(/refuse\(([^()]*(?:\([^()]*\))?[^()]*)\)/g)].flatMap((m) => [...m[1].matchAll(/'([a-z]+(?:_[a-z]+)+)'/g)].map((c) => c[1])));

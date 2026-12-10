@@ -23,10 +23,10 @@ from .settings import CalendarSettingsError
 # official calendar. The library's own table starts earlier (1343 AH), so this floor is enforced here.
 MIN_HIJRI_YEAR = 1365
 
-# Umm al-Qura months have 29 or 30 days; checked over every month of 1365 to 1500 AH in the pinned table (CMP-025
-# round-1 review, M2; a test re-checks it). A larger start day can never exist, so it is refused when settings are
-# built. Whether day 30 itself is refused up front is an open founder decision; day 30 is checked per year.
-HIJRI_MONTH_MAX_DAYS = 30
+# Umm al-Qura months have 29 or 30 days, and every month has 29 days in at least one year of 1365 to 1500 AH in the
+# pinned table (a test re-checks both). Like 29 February, a start must exist in every year, so a Hijri start day
+# above 29 is refused when settings are built (partner decision 2026-12-10: day 30 is refused at save).
+HIJRI_START_MAX_DAY = 29
 
 FISCAL_YEAR_TYPES = ("gregorian", "hijri")
 # The values `evidenceStatus` may take in a pack (pack.schema.json).
@@ -102,14 +102,14 @@ class FiscalYearSettings:
             except (ValueError, OverflowError):
                 raise CalendarSettingsError("start_date_not_exist") from None
         else:
-            # Month and a day of 1 to 30 are checked once here; whether the day exists is checked against the table
-            # for each year it is used (fiscal_year_containing), since a Hijri month length changes by year.
+            # Month 1 to 12 and a day of 1 to 29 (a day every month has in every year). The day is checked against
+            # the table again for each year it is used (fiscal_year_containing), as defence in depth.
             _, Hijri = _library()
             try:
                 Hijri(MIN_HIJRI_YEAR, self.start_month, 1)
             except (ValueError, OverflowError):
                 raise CalendarSettingsError("start_date_not_exist") from None
-            if not 1 <= self.start_day <= HIJRI_MONTH_MAX_DAYS:
+            if not 1 <= self.start_day <= HIJRI_START_MAX_DAY:
                 raise CalendarSettingsError("start_date_not_exist")
 
 
@@ -214,7 +214,8 @@ def _gregorian_year(settings: FiscalYearSettings, day: date) -> tuple[date, date
 
 
 def _hijri_start(settings: FiscalYearSettings, Hijri: Any, year: int) -> date:
-    """Gregorian date of the Hijri start in `year`. A day that month does not have that year is refused."""
+    """Gregorian date of the Hijri start in `year`. A day that month does not have that year is refused (settings
+    already refuse any day above 29; this check stays in case the settings were altered after construction)."""
     try:
         first = Hijri(year, settings.start_month, 1)
     except (ValueError, OverflowError):

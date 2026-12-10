@@ -15,7 +15,7 @@ import unittest
 from hijridate import Hijri
 
 from components.compliance.company_calendar.fiscal_year import (
-    HIJRI_MONTH_MAX_DAYS,
+    HIJRI_START_MAX_DAY,
     MIN_HIJRI_YEAR,
     NOT_BUILT_SOURCES,
     SOURCE_COMPUTED,
@@ -179,11 +179,22 @@ class TestHijri(unittest.TestCase):
         fy = fiscal_year_containing(resolve("SA", hijri_fy(1, 1)), date(2026, 12, 10))
         self.assertLess((fy.end - fy.start).days, (date(2027, 12, 10) - date(2026, 12, 10)).days)
 
-    def test_day_30_start_follows_the_table_per_year(self) -> None:
-        # Rabi al-Awwal (month 3) has 30 days in 1446 and 1447 and 29 in 1448 (pinned table).
-        s = resolve("SA", hijri_fy(3, 30))
-        fy = fiscal_year_containing(s, g(1446, 3, 30))
-        self.assertEqual((fy.start, fy.end), (g(1446, 3, 30), g(1447, 3, 30) - timedelta(days=1)))
+    def test_day_30_start_refused_when_settings_are_built(self) -> None:
+        # Partner decision 2026-12-10 ("refuse at save"): Rabi al-Awwal (month 3) has 30 days in 1446 and 1447 but 29
+        # in 1448 (pinned table), so a 30 Rabi al-Awwal start is refused up front, not at the first 29-day year.
+        with self.assertRaises(CalendarSettingsError) as ctx:
+            resolve("SA", hijri_fy(3, 30))
+        self.assertEqual(ctx.exception.code, "start_date_not_exist")
+
+    def test_day_29_start_holds_in_a_29_day_year(self) -> None:
+        s = resolve("SA", hijri_fy(3, 29))
+        fy = fiscal_year_containing(s, g(1447, 6, 1))  # the next start, 1448-03-29, is that month's last day
+        self.assertEqual((fy.start, fy.end), (g(1447, 3, 29), g(1448, 3, 29) - timedelta(days=1)))
+
+    def test_query_time_check_still_refuses_a_day_the_month_lacks(self) -> None:
+        # Defence in depth: settings altered after construction still cannot reach a date that does not exist.
+        s = resolve("SA", hijri_fy(3, 29))
+        object.__setattr__(s, "start_day", 30)
         with self.assertRaises(CalendarSettingsError) as ctx:
             fiscal_year_containing(s, g(1447, 6, 1))  # needs 1448-03-30, which does not exist
         self.assertEqual(ctx.exception.code, "start_date_not_exist")
@@ -194,9 +205,53 @@ class TestHijri(unittest.TestCase):
             resolve("SA", hijri_fy(1, 31))
         self.assertEqual(ctx.exception.code, "start_date_not_exist")
 
-    def test_no_month_in_the_supported_table_is_longer_than_the_max(self) -> None:
-        lengths = {Hijri(y, m, 1).month_length() for y in range(MIN_HIJRI_YEAR, 1501) for m in range(1, 13)}
-        self.assertEqual(max(lengths), HIJRI_MONTH_MAX_DAYS)
+    def test_every_month_has_29_days_in_some_year_and_never_more_than_30(self) -> None:
+        # Backs the settings bound: day 29 exists in every year of every month, day 30 is missing in some year of
+        # every month, and no month has 31 days.
+        years = range(MIN_HIJRI_YEAR, 1501)
+        for m in range(1, 13):
+            with self.subTest(month=m):
+                lengths = {Hijri(y, m, 1).month_length() for y in years}
+                self.assertEqual(lengths, {HIJRI_START_MAX_DAY, HIJRI_START_MAX_DAY + 1})
+
+
+class TestHijriDay30(unittest.TestCase):
+    """Partner decision 2026-12-10: a Hijri start on day 30 is refused when settings are built, through every
+    entry point; day 29 is accepted. Gregorian starts are unchanged."""
+
+    def test_day_30_refused_for_every_month_through_every_entry_point(self) -> None:
+        for m in range(1, 13):
+            with self.subTest(month=m, entry="resolve_fiscal_year_settings"), \
+                    self.assertRaises(CalendarSettingsError) as ctx:
+                resolve("SA", hijri_fy(m, 30))
+            self.assertEqual(ctx.exception.code, "start_date_not_exist")
+            # The framework itself accepts day 30; the refusal is this module's.
+            pack = resolve_country_pack("SA", PACKS_DIR, hijri_fy(m, 30), version="0.1.0", environment="test")
+            with self.subTest(month=m, entry="fiscal_year_settings_from_pack"), \
+                    self.assertRaises(CalendarSettingsError) as ctx:
+                fiscal_year_settings_from_pack(pack, hijri_fy(m, 30))
+            self.assertEqual(ctx.exception.code, "start_date_not_exist")
+            with self.subTest(month=m, entry="FiscalYearSettings"), self.assertRaises(CalendarSettingsError) as ctx:
+                settings(year_type="hijri", start_explicit=True, start_month=m, start_day=30)
+            self.assertEqual(ctx.exception.code, "start_date_not_exist")
+
+    def test_day_29_accepted_for_every_month_through_every_entry_point(self) -> None:
+        for m in range(1, 13):
+            with self.subTest(month=m):
+                via_resolve = resolve("SA", hijri_fy(m, 29))
+                pack = resolve_country_pack("SA", PACKS_DIR, hijri_fy(m, 29), version="0.1.0", environment="test")
+                self.assertEqual(fiscal_year_settings_from_pack(pack, hijri_fy(m, 29)), via_resolve)
+                direct = settings(year_type="hijri", start_explicit=True, start_month=m, start_day=29)
+                self.assertEqual((direct.start_month, direct.start_day), (m, 29))
+                self.assertEqual((via_resolve.year_type, via_resolve.start_month, via_resolve.start_day),
+                                 ("hijri", m, 29))
+
+    def test_gregorian_day_30_and_31_unchanged(self) -> None:
+        for month, day in ((4, 30), (1, 30), (1, 31), (12, 31)):
+            with self.subTest(month=month, day=day):
+                s = resolve("SA", {"fiscalYear": {"startMonth": month, "startDay": day}})
+                self.assertEqual(fiscal_year_containing(s, date(2026, month, day)).start, date(2026, month, day))
+        settings(start_month=4, start_day=30)  # direct construction too
 
 
 class TestHijriRefusals(unittest.TestCase):
@@ -336,7 +391,8 @@ class TestDirectConstructionAndInputs(unittest.TestCase):
             (dict(start_day=0), "start_date_not_exist"),
             (dict(year_type="hijri", start_explicit=True, start_month=13), "start_date_not_exist"),
             (dict(year_type="hijri", start_explicit=True, start_day=0), "start_date_not_exist"),
-            (dict(year_type="hijri", start_explicit=True, start_day=HIJRI_MONTH_MAX_DAYS + 1), "start_date_not_exist"),
+            (dict(year_type="hijri", start_explicit=True, start_day=30), "start_date_not_exist"),
+            (dict(year_type="hijri", start_explicit=True, start_day=31), "start_date_not_exist"),
             (dict(start_month=10 ** 100), "start_date_not_exist"),  # OverflowError, coded
             (dict(year_type="hijri", start_explicit=True, start_month=10 ** 100), "start_date_not_exist"),
             (dict(year_type=StrEq("gregorian")), "invalid_fiscal_year_type"),
@@ -381,8 +437,8 @@ class TestSource(unittest.TestCase):
     def test_no_lunar_or_calendar_arithmetic_constants(self) -> None:
         # The CMP-023 scan (test_company_calendar.py, TestSource) reads only settings.py, so this file is scanned
         # here. Month lengths, year lengths and leap rules come from the library; the extra literals are the Q-145
-        # floor and the longest Umm al-Qura month (checked against the table in TestHijri).
-        allowed = {0, 1, MIN_HIJRI_YEAR, HIJRI_MONTH_MAX_DAYS}
+        # floor and the largest Hijri start day, 29 (checked against the table in TestHijri).
+        allowed = {0, 1, MIN_HIJRI_YEAR, HIJRI_START_MAX_DAY}
         self.assertEqual(literal_numbers(self.SOURCE.read_text(encoding="utf-8")) - allowed, set())
         self.assertEqual(literal_numbers("a = 29\nb = 354.37\nc = True\nd = 1"), {29, 354.37, 1})  # the scan works
 

@@ -101,22 +101,55 @@ def find_dates(f: str) -> list:
 
 
 # --- currency ------------------------------------------------------------------------------------
+# Arabic forms count only with no letter touching them on either side (a digit or punctuation may):
+# "المتجر. سعداء" is a sentence end, not ر.س (#642 line-by-line round 4, partner M2).
+_NL = r"(?<![^\W\d_])"
+_NR = r"(?![^\W\d_])"
+
+
+def _ar(rx: str) -> str:
+    return rf"{_NL}(?:{rx}){_NR}"
+
+
 _CUR = (
-    ("SAR", re.compile(r"\bsar\b|\bsr\b|ر\.\s?س|ريال\s+سعودي")),
-    ("AED", re.compile(r"\baed\b|د\.\s?ا\b|درهم")),
-    ("EGP", re.compile(r"\begp\b|ج\.\s?م|جنيه")),
-    ("QAR", re.compile(r"\bqar\b|\bqr\b|ر\.\s?ق|ريال\s+قطري")),
+    ("SAR", re.compile(r"\bsar\b|" + _ar(r"ر\.\s?س|ريال\s+سعودي"))),
+    ("AED", re.compile(r"\baed\b|" + _ar(r"د\.\s?ا|درهم"))),
+    ("EGP", re.compile(r"\begp\b|" + _ar(r"ج\.\s?م|جنيه"))),
+    ("QAR", re.compile(r"\bqar\b|" + _ar(r"ر\.\s?ق|ريال\s+قطري"))),
 )
+# SR and QR are also reference prefixes, job titles ("Sr.") and "QR code", so they count only as a whole
+# token right beside a money-shaped amount (decimal places), on a line the caller marks as a money line,
+# one whitespace from it, and with only the line end, a closing bracket or a money amount after (#642 reviews).
+_MONEY = r"\d{1,3}(?:[,٬]\d{3})+[.٫]\d{2}|\d+[.٫]\d{2}"
+_START = r"(?:^|(?<=[\s(]))"
+_END = rf"(?=\s*$|\s*\)|\s+(?:{_MONEY})(?:\s|$))"
+
+
+def _short(code: str):
+    # exactly one whitespace between code and amount: "SR2024.11" glued to a number is a reference
+    return re.compile(rf"{_START}(?:{_MONEY})\s(?P<a>{code})(?:{_END})"
+                      rf"|{_START}(?P<b>{code})\s(?:{_MONEY})(?:{_END})")
+
+
+_SHORT = (("SAR", _short("sr")), ("QAR", _short("qr")))
 _RIAL_SIGN = "﷼"
 
 
-def find_currency(f: str) -> Optional[tuple]:
-    """Return (code, ambiguous, span). The bare rial sign is read as SAR and flagged ambiguous."""
+def find_currency(f: str, money_line: bool = False) -> Optional[tuple]:
+    """Return (code, ambiguous, span). A bare rial sign has no code (None) and is flagged ambiguous:
+    it may be SAR or QAR, so the currency stays unset for a human to choose (Q-117). SR and QR are read
+    only when money_line is true (a subtotal, VAT or total line, set by the caller)."""
     for code, rx in _CUR:
         m = rx.search(f)
         if m:
             return code, False, m.span()
+    if money_line:
+        for code, rx in _SHORT:
+            m = rx.search(f)
+            if m:
+                g = "a" if m.group("a") else "b"
+                return code, False, m.span(g)
     i = f.find(_RIAL_SIGN)
     if i >= 0:
-        return "SAR", True, (i, i + 1)
+        return None, True, (i, i + 1)
     return None

@@ -2,6 +2,8 @@
 
 Prepared 2026-11-04. All access dates below = 2026-11-04. NOT legal advice; needs lawyer review (see section 5).
 
+Re-verified 2026-12-10 in [cmp-001-reverification.md](cmp-001-reverification.md) (CMP-001), which wins where it differs from this file (for example K9: records kept in the Kingdom).
+
 **Evidence legend**
 - **VERIFIED-OFFICIAL**: page content fetched from the official site this session.
 - **SECONDARY**: found only in law-firm/vendor/news pages that cite the official source; official text not read. Treat as UNVERIFIED until checked.

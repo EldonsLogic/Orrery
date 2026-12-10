@@ -2376,16 +2376,16 @@
       "customer": "Customers that match every rule"
     },
     "op": {
-      "eq": "is",
-      "neq": "is not",
-      "gt": "is more than",
-      "gte": "is at least",
-      "lt": "is less than",
-      "lte": "is at most",
-      "in": "is one of",
-      "not_in": "is not one of",
-      "is_set": "is filled in",
-      "is_not_set": "is empty"
+      "eq": "<d>{field}</d> is <d>{value}</d>",
+      "neq": "<d>{field}</d> is not <d>{value}</d>",
+      "gt": "<d>{field}</d> is more than <d>{value}</d>",
+      "gte": "<d>{field}</d> is at least <d>{value}</d>",
+      "lt": "<d>{field}</d> is less than <d>{value}</d>",
+      "lte": "<d>{field}</d> is at most <d>{value}</d>",
+      "in": "<d>{field}</d> is one of: <d>{value}</d>",
+      "not_in": "<d>{field}</d> is not one of: <d>{value}</d>",
+      "is_set": "<d>{field}</d> is filled in",
+      "is_not_set": "<d>{field}</d> is empty"
     },
     "consent": {
       "title": "Consent",
@@ -2401,6 +2401,10 @@
     "state": {
       "granted": "Agreed",
       "revoked": "Opted out"
+    },
+    "replaced": {
+      "granted": "Replaced: agreed",
+      "revoked": "Replaced: opted out"
     },
     "by": {
       "contact": "The person",

@@ -140,14 +140,19 @@ export function CampaignRecord({ allowed, id }: { allowed: boolean; id: string }
   );
 }
 
+/** One whole message per operator, so each language orders its own sentence. */
 function Rule({ segment, filter }: { segment: Segment; filter: Segment['filters'][number] }) {
   const { t, locale } = useText();
-  const value = Array.isArray(filter.value) ? filter.value.join(locale === 'ar' ? '، ' : ', ') : filter.value;
+  const value = Array.isArray(filter.value) ? new Intl.ListFormat(locale, { type: 'disjunction' }).format(filter.value.map(String)) : String(filter.value ?? '');
   return (
     <li className={styles.activity}>
-      <Data>{fieldLabels[`${segment.audience}.${filter.field}`]?.[locale] ?? filter.field}</Data>
-      <span className={styles.muted}>{t(`op.${filter.op}`)}</span>
-      {value === undefined ? null : <Data>{String(value)}</Data>}
+      <span>
+        {t.rich(`op.${filter.op}`, {
+          field: fieldLabels[`${segment.audience}.${filter.field}`]?.[locale] ?? filter.field,
+          value,
+          d: (chunks) => <Data>{chunks}</Data>,
+        })}
+      </span>
     </li>
   );
 }
@@ -191,8 +196,8 @@ export function Consent({ allowed, records }: { allowed: boolean; records: reado
     { key: 'contact', header: t('fields.contact'), rowHeader: true, wrap: true, render: (r: ConsentRecord) => <Data>{contactNames[r.contactRef] ?? r.contactRef}</Data> },
     { key: 'channel', header: t('fields.channel'), wrap: true, render: (r: ConsentRecord) => two(<Data>{t(`channel.${r.channel}`)}</Data>, countries.of(r.country) ?? r.country) },
     { key: 'purpose', header: t('fields.purpose'), wrap: true, render: (r: ConsentRecord) => t(`purpose.${r.purpose}`) },
-    { key: 'state', header: t('fields.consent'), render: (r: ConsentRecord) => <Badge tone={r.state === 'granted' ? 'success' : 'danger'}>{t(`state.${r.state}`)}</Badge> },
   ];
+  const state = (render: (r: ConsentRecord) => ReactNode) => ({ key: 'state', header: t('fields.consent'), wrap: true, render });
   const recorded = {
     key: 'recorded', header: t('fields.recorded'), wrap: true,
     render: (r: ConsentRecord) => two(<time dateTime={r.recordedAt}>{dayText(r.recordedAt.slice(0, 10), locale)}</time>, t(`by.${r.capturedBy}`)),
@@ -204,6 +209,7 @@ export function Consent({ allowed, records }: { allowed: boolean; records: reado
         caption={t('consent.current')}
         columns={[
           ...columns,
+          state((r) => <Badge tone={r.state === 'granted' ? 'success' : 'danger'}>{t(`state.${r.state}`)}</Badge>),
           { key: 'marketing', header: t('fields.canReceive'), render: (r: ConsentRecord) => t(coversMarketing(r) ? 'yes' : 'no') },
           recorded,
         ]}
@@ -211,7 +217,8 @@ export function Consent({ allowed, records }: { allowed: boolean; records: reado
         rowKey={(r) => r.consentId}
         empty={t('consent.empty')}
       />
-      {earlier.length > 0 && <Table caption={t('consent.earlier')} columns={[...columns, recorded]} rows={earlier} rowKey={(r) => r.consentId} />}
+      {/* A replaced record says so in its own cell, with no colour: the caption can scroll out of view on a phone. */}
+      {earlier.length > 0 && <Table caption={t('consent.earlier')} columns={[...columns, state((r) => <Badge>{t(`replaced.${r.state}`)}</Badge>), recorded]} rows={earlier} rowKey={(r) => r.consentId} />}
     </Frame>
   );
 }

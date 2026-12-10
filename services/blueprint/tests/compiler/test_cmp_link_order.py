@@ -131,7 +131,7 @@ def _unordered(monkeypatch):
     import compiler.incremental as inc
     import compiler.steps as st
     for mod in (st, inc):
-        monkeypatch.setattr(mod, "order_by_links", lambda steps, restores=False: (steps, []))
+        monkeypatch.setattr(mod, "order_by_links", lambda steps, restores=False, backward=False: (steps, []))
 
 
 def test_steps_without_links_among_new_entities_compile_as_before(monkeypatch):

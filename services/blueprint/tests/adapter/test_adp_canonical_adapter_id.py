@@ -29,7 +29,7 @@ def test_there_are_sample_artifacts():
 @pytest.mark.parametrize("path", SAMPLES, ids=lambda p: p.name)
 def test_sample_artifacts_use_the_canonical_id_and_stay_sealed(path):
     a = json.loads(path.read_text(encoding="utf-8"))
-    for art in (a, a["inverse"]):
+    for art in [a] + ([a["inverse"]] if a["inverse"] else []):  # an initial build has no inverse
         assert art["engineTarget"]["adapter"] == CANONICAL
         assert art["integrity"]["contentHash"] == content_hash(art)
         assert art["artifactId"] == "art_" + art["integrity"]["contentHash"][7:39]

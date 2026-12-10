@@ -30,8 +30,9 @@ class MemoryConsentStore:
         self._rows: dict[tuple, Consent] = {}
         self.fail = False
 
-    def grant(self, tenant_id, user_id, channel, purpose, now: float) -> Consent:
-        c = Consent(f"consent-{len(self._rows) + 1}", tenant_id, user_id, channel, purpose, now, granted_by=user_id)
+    def grant(self, tenant_id, user_id, channel, purpose, now: float, text_version="consent-v1", language="ar") -> Consent:
+        c = Consent(f"consent-{len(self._rows) + 1}", tenant_id, user_id, channel, purpose, now, granted_by=user_id,
+                    text_version=text_version, language=language)
         self._rows[(tenant_id, user_id, channel, purpose)] = c
         return c
 

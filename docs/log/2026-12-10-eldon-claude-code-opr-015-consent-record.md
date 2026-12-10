@@ -1,0 +1,25 @@
+# Session log: opr-015-consent-record
+
+Date: 2026-12-10
+Author: eldon
+Tool and model: claude-code / opus-5.5
+Plan IDs: OPR-015
+
+## Summary
+Closed the OPR-015 owed item "consent records the consent text version and language" (design section 13): `Consent` carries `text_version` and `language`, and a consent missing either (or with a language outside `en`/`ar`) refuses with `no_consent`. Tests written first (15 failed, then 352 passed in `services/operate/tests/channels`).
+
+## Files touched
+- services/operate/channels/models.py: `Consent.text_version`, `Consent.language`.
+- services/operate/channels/service.py: consent check refuses a missing or malformed text version or language.
+- services/operate/tests/channels/fakes.py: the in-memory consent store records both (defaults `consent-v1`, `ar`).
+- services/operate/tests/channels/test_channels_consent_record.py: new tests.
+- docs/product/opr-015-messaging-channel.md: section 13 status line for this slice.
+
+## Decisions
+- None new: section 9 of the design already requires the text version and language; refusing an incomplete consent follows the existing fail-closed rule for a missing consent id. Tier 3 (consent, per the design header): needs Eldon's line-by-line, the partner's review and a different-family security review.
+
+## Tokens or cost
+Unknown.
+
+## Next step
+OPR-015 stays `doing`. Remaining owed items: lost `sent` audit row retried or alerted (Tier 3), `channel.notification` in `contracts/events.md` (ADR, security review), durable `ClaimStore`/`BudgetStore`, real-adapter prerequisites, native Arabic approval of `channels.*`.

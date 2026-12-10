@@ -81,9 +81,12 @@ export const deliveryOf = (messageId: string, all: readonly Status[] = statuses)
     .reduce<DeliveryState | undefined>((best, s) => (best === undefined || RANK[s.status] > RANK[best] ? s.status : best), undefined);
 
 export const timeOf = (m: Message): string => (m.kind === 'inbound_message' ? m.providerSentAt : m.sentAt);
+// Times are compared as parsed instants, never as text (contract section 6). No message counts as oldest.
+const instantOf = (m: Message | undefined): number => (m ? Date.parse(timeOf(m)) : 0);
+export const byTime = (a: Message | undefined, b: Message | undefined): number => instantOf(a) - instantOf(b);
 /** Oldest first. */
-export const threadOf = (conversationId: string): Message[] =>
-  messages.filter((m) => m.conversationId === conversationId).sort((a, b) => timeOf(a).localeCompare(timeOf(b)));
+export const threadOf = (conversationId: string, all: readonly Message[] = messages): Message[] =>
+  all.filter((m) => m.conversationId === conversationId).sort(byTime);
 
 // The contract defines no inbox roles and the Blueprint has no inbox module yet, so only the owner is let in.
 export const maySee = (roleIds: ReadonlyArray<string>): boolean => roleIds.includes('owner');

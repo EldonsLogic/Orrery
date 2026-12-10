@@ -10,7 +10,7 @@ import unsupported from '../../../../../contracts/examples/connector-messaging-i
 import draft from '../../../../../contracts/examples/connector-messaging-send-agent-draft-reply.json';
 import delivered from '../../../../../contracts/examples/connector-messaging-status-delivered.json';
 import failed from '../../../../../contracts/examples/connector-messaging-status-failed.json';
-import { conversations, deliveryOf, maySee, messages, threadOf } from './fixture';
+import { byTime, conversations, deliveryOf, maySee, messages, threadOf, type Message } from './fixture';
 import { ConversationList, Thread } from './InboxViews';
 
 const render = (locale: 'ar' | 'en', el: ReactElement) =>
@@ -47,6 +47,16 @@ describe('inbox fixture follows the DSC-022 contract', () => {
     expect(of('sent', 'failed')).toBe('failed');
     expect(of('delivered', 'failed')).toBe('delivered');
     expect(of()).toBeUndefined();
+  });
+  it('orders times as instants, not as text', () => {
+    const at = (messageId: string, sentAt: string): Message => ({ kind: 'send_request', messageId, conversationId: 'c', sentAt, origin: 'human' });
+    // As text both pairs sort the wrong way round.
+    const whole = at('whole', '2026-01-01T09:00:00Z');
+    const fraction = at('fraction', '2026-01-01T09:00:00.500Z');
+    const offset = at('offset', '2026-01-01T11:00:00+03:00');
+    expect(threadOf('c', [fraction, whole, offset]).map((m) => m.messageId)).toEqual(['offset', 'whole', 'fraction']);
+    // A conversation with no message sorts as oldest.
+    expect([undefined, whole, fraction].sort((a, b) => byTime(b, a))).toEqual([fraction, whole, undefined]);
   });
   it('lets only the owner in', () => {
     expect(maySee(['owner'])).toBe(true);
@@ -97,13 +107,28 @@ describe.each(['en', 'ar'] as const)('inbox screens (%s)', (locale) => {
     for (const s of [t.unsupported, t.origin.agent_draft, t.delivery.failed, t.delivery.delivered]) expect(out).toContain(s);
     expect(out).not.toMatch(/MSG-\d|wamid|sha256|secret:/);
   });
+  it('names a contact it cannot resolve in words, never by internal id', () => {
+    const out = render(locale, <ConversationList allowed rows={[{ ...conversations[0]!, contactRef: 'ct_9999' }]} />);
+    expect(out).toContain(t.unknownContact);
+    expect(out).not.toContain('ct_9999');
+  });
   it('says what may be sent on each thread', () => {
+    const allowedUntil = t.reply.window.split('{time}')[0]!;
+    const at = (iso: string) => render(locale, <Thread allowed id="conv_0001" now={Date.parse(iso)} />);
     expect(render(locale, <Thread allowed id="conv_0003" />)).toContain(t.reply.blocked);
-    expect(render(locale, <Thread allowed id="conv_0001" />)).toContain('<time dateTime="2026-01-01T08:59:58Z">');
+    expect(at('2026-01-01T10:00:00Z')).toContain('<time dateTime="2026-01-01T08:59:58Z">');
+    expect(at('2026-01-01T10:00:00Z')).toContain(allowedUntil);
+    // Once the window time has passed, the thread must not say replies are still allowed.
+    for (const iso of ['2026-01-02T08:59:58Z', '2026-03-01T00:00:00Z']) {
+      expect(at(iso)).toContain(t.reply.noWindow);
+      expect(at(iso)).not.toContain(allowedUntil);
+    }
+    // Without a `now` from the caller the screen reads the current time.
+    expect(render(locale, <Thread allowed id="conv_0001" />)).toContain(t.reply.noWindow);
     // A closed thread keeps its old window time on record; it must not read as still allowed.
     const closed = render(locale, <Thread allowed id="conv_0002" />);
     expect(closed).toContain(t.reply.noWindow);
-    expect(closed).not.toContain(t.reply.window.split('{time}')[0]);
+    expect(closed).not.toContain(allowedUntil);
     expect(render(locale, <Thread allowed id="nope" />)).toContain(t.notFound);
   });
 });

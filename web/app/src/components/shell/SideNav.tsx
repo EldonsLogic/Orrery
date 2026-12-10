@@ -36,7 +36,7 @@ const ICONS: Readonly<Record<string, IconName>> = {
   reports: 'chart',
   crm: 'users',
   inbox: 'empty',
-  marketing: 'empty',
+  marketing: 'upload',
   projects: 'statusDone',
   manufacturing: 'package',
 };

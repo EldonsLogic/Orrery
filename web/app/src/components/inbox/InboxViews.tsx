@@ -3,21 +3,37 @@
 // WEB-035: omnichannel inbox on fixtures. Read only: nothing here replies, sends or confirms. Customer text is
 // untrusted (contracts/connector-messaging.md section 2): plain text only, never markup, never a link.
 import Link from 'next/link';
+import { useState } from 'react';
 import { useLocale, useTranslations } from 'next-intl';
 import { Alert, Badge } from '../../ui';
-import { contactNames, conversations, deliveryOf, threadOf, timeOf, type Conversation, type Message } from './fixture';
+import { byTime, contactNames, conversations, deliveryOf, threadOf, timeOf, type Conversation, type Message } from './fixture';
 // The same page and card styles as the CRM screens.
 import styles from '../crm/Crm.module.css';
 import own from './Inbox.module.css';
 
-function useText() {
-  const locale = useLocale();
-  const t = useTranslations('inbox');
-  const format = new Intl.DateTimeFormat(locale, { day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: 'UTC', timeZoneName: 'short' });
-  return { t, when: (iso: string) => <time dateTime={iso}>{format.format(new Date(iso))}</time>, whenText: (iso: string) => format.format(new Date(iso)) };
+// One formatter per locale: every bubble asks for it on every render.
+const formats = new Map<string, Intl.DateTimeFormat>();
+function formatFor(locale: string) {
+  let format = formats.get(locale);
+  if (!format) {
+    format = new Intl.DateTimeFormat(locale, { day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: 'UTC', timeZoneName: 'short' });
+    formats.set(locale, format);
+  }
+  return format;
 }
 
-const nameOf = (c: Conversation) => contactNames[c.contactRef] ?? c.contactRef;
+function useText() {
+  const t = useTranslations('inbox');
+  const format = formatFor(useLocale());
+  return {
+    t,
+    when: (iso: string) => <time dateTime={iso}>{format.format(new Date(iso))}</time>,
+    whenText: (iso: string) => format.format(new Date(iso)),
+    // An internal contact reference is never shown as a name.
+    nameOf: (c: Conversation) => contactNames[c.contactRef] ?? t('unknownContact'),
+  };
+}
+
 const STATE_TONE = { open: 'success', closed: 'neutral', blocked: 'danger' } as const;
 
 /** Denied and not-found keep a page heading; it never names a contact. */
@@ -39,13 +55,10 @@ function Preview({ message }: { message: Message }) {
 }
 
 export function ConversationList({ allowed, rows }: { allowed: boolean; rows: readonly Conversation[] }) {
-  const { t, when } = useText();
+  const { t, when, nameOf } = useText();
   if (!allowed) return <Blocked message="denied" />;
   const latest = (c: Conversation) => threadOf(c.conversationId).at(-1);
-  const sorted = [...rows].sort((a, b) => {
-    const [x, y] = [latest(a), latest(b)];
-    return (y ? timeOf(y) : '').localeCompare(x ? timeOf(x) : '');
-  });
+  const sorted = [...rows].sort((a, b) => byTime(latest(b), latest(a)));
   return (
     <div className={styles.page}>
       <header className={styles.head}>
@@ -110,15 +123,18 @@ function Bubble({ message, name }: { message: Message; name: string }) {
   );
 }
 
-export function Thread({ allowed, id }: { allowed: boolean; id: string }) {
-  const { t, whenText } = useText();
+export function Thread({ allowed, id, now }: { allowed: boolean; id: string; now?: number }) {
+  const { t, whenText, nameOf } = useText();
+  const [openedAt] = useState(() => Date.now());
   const c = conversations.find((x) => x.conversationId === id);
   if (!allowed || !c) return <Blocked message={allowed ? 'notFound' : 'denied'} />;
-  // Stored facts only: the screen has no clock of its own to decide whether a window is still open.
+  // The device clock only withdraws the offer once the stored time has passed. Whether a send is allowed is
+  // decided by the server, never here.
+  const windowAhead = c.windowOpenUntil !== null && Date.parse(c.windowOpenUntil) > (now ?? openedAt);
   const reply =
     c.state === 'blocked' ? t('reply.blocked')
     : c.channel === 'sms' ? t('reply.sms')
-    : c.state === 'open' && c.windowOpenUntil ? t('reply.window', { time: whenText(c.windowOpenUntil) })
+    : c.state === 'open' && c.windowOpenUntil && windowAhead ? t('reply.window', { time: whenText(c.windowOpenUntil) })
     : t('reply.noWindow');
   return (
     <div className={styles.page}>

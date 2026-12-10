@@ -2437,6 +2437,7 @@
     "notFound": "This conversation does not exist. Go back to the inbox and pick another.",
     "instagram": "Instagram messages are not available yet.",
     "empty": "No conversations yet.",
+    "unknownContact": "Unknown contact",
     "back": "Back to the inbox",
     "messages": "Messages",
     "untrusted": "Treat customer messages with care. Links are shown as text and are never opened.",

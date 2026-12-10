@@ -993,7 +993,7 @@ _TWIN_A = ("t_sec004_tenant_a", "t-sec004-tenant-a.localhost", "t-sec004-tenant-
     (_TWIN_A[1], _TWIN_A[0]), ("t-alpha.localhost", "t_alpha"),  # the exact default site still maps
     (_TWIN_A[2], None), ("t-alpha.localhost.", None), ("T-ALPHA.localhost", None), ("t-alpha.LOCALHOST", None),
     ("t-alpha.example.test", None), ("t-alpha.localhost.localhost", None), ("t-alpha", None),
-    ("t-frappe-co.localhost", None)])
+    ("t-frappe-co.localhost", None), ("t_alpha.localhost", None), ("t-al_pha.localhost", None)])
 def test_erp_039_without_a_resolver_only_the_exact_default_site_maps(site, expected):
     """The endpoints' no-resolver fallback is exactly the backend's default resolver: another domain, a suffix (the
     R-032 prefix twin), a trailing dot or other case is no tenant site (ERP-039 round 3)."""

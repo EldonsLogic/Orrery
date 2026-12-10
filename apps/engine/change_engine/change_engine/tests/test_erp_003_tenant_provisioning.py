@@ -124,6 +124,25 @@ class TestERP003TenantProvisioning(unittest.TestCase):
                 with self.assertRaises(ProvisioningError):
                     TenantConfig(tenant_id="t_valid_tenant", site_name=bad_site)
 
+    def test_03b_explicit_site_name_that_is_another_tenants_default_site_is_refused(self):
+        """ERP-039 round 4 (RULES 42 M1): an explicit site name may not be another tenant's default site, in any case
+        or as a lookalike that reads back as another tenant-shaped id (same check as the backend site_map guard)."""
+        for bad_site in ("t-alpha.localhost", "T-Alpha.LOCALHOST", "t-al-pha.localhost", "t-beta-x.localhost",
+                         "t-beta-2.localhost", "t-frappe-co.localhost", "t-abc.localhost"):
+            with self.subTest(site=bad_site):
+                with self.assertRaisesRegex(ProvisioningError, "default site of another tenant"):
+                    TenantConfig(tenant_id="t_beta", site_name=bad_site)
+        # Lookalikes that are not hostnames at all are refused earlier, by the hostname rules.
+        for bad_site in ("t_alpha.localhost", "t-аlpha.localhost", "t-alpha-.localhost", "t-alpha.localhost."):
+            with self.subTest(site=bad_site):
+                with self.assertRaises(ProvisioningError):
+                    TenantConfig(tenant_id="t_beta", site_name=bad_site)
+        for good_site in ("t-beta.localhost", "T-BETA.localhost", "t-alpha.example.test", "t-alpha.sub.localhost",
+                          "t-alpha.localhost.sa", "acme-corp.localhost", "t-ab.localhost"):
+            with self.subTest(site=good_site):
+                cfg = TenantConfig(tenant_id="t_beta", site_name=good_site)
+                self.assertEqual(cfg.site_name, good_site.lower())
+
     def test_04_other_input_validation_guards(self):
         """Reject invalid country, apps, db_name, db_host, compose_project, and service_name."""
         with self.assertRaises(ProvisioningError):

@@ -85,6 +85,8 @@ def _load_tenant_id_rule():
 
 
 _TENANT_ID_RULE = _load_tenant_id_rule()
+# The grammar alone (no engine-name check): a site label that reads back as any tenant-shaped id is refused for others.
+_TENANT_SHAPED_RE = re.compile(_TENANT_ID_RULE.TENANT_ID_PATTERN)
 _HOST_LABEL_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
 _TLD_RE = re.compile(r"^[a-z]{2,63}$")
 _DB_IDENT_RE = re.compile(r"^[a-zA-Z0-9_]{3,32}$")
@@ -281,6 +283,17 @@ class TenantConfig:
             self.site_name = validate_site_name(f"{_TENANT_ID_RULE.site_label(self.tenant_id)}.localhost")
         else:
             self.site_name = validate_site_name(self.site_name)
+            # ERP-039 round 4 (RULES 42 M1): a site maps to a tenant only at its exact default `<label>.localhost`, so
+            # an explicit name that reads back as another tenant's default site would put this tenant's data on a site
+            # the endpoints and backend read as that other tenant. Same check as the backend's site_map guard
+            # (CE-SEC-011), on the grammar alone so it refuses more, never less.
+            label, _dot, domain = self.site_name.partition(".")
+            other = label.replace("-", "_")
+            if domain == "localhost" and other != self.tenant_id and _TENANT_SHAPED_RE.fullmatch(other):
+                raise ProvisioningError(
+                    f"Invalid site_name '{self.site_name}': it is the default site of another tenant id; "
+                    f"use this tenant's own default site or a name that maps to no tenant."
+                )
 
         # Deterministic, safe DB name (Frappe v15 also uses db_name as the MariaDB user)
         if not self.db_name:

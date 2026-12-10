@@ -100,3 +100,11 @@ This round fixes the round 2 Medium finding (RULES 53, fix it in this PR). Witho
 Stale text (not changed, outside this round's paths): the docstring at `test_ce_sec_011_review_fixes.py:264` still says the host "reads as `t_beta`". The test still passes, because `has_other_tenant_identity` refuses the host-name identity.
 
 Cross-lane: none.
+
+## Round 4 (builder child, Claude Opus 5.5, advisor Opus 5.5: 2 calls)
+This round fixes findings from the RULES 42 security review (reviewer Claude Fable 5.2, verdict APPROVE, RULES 42 PASS).
+- M1 (RULES 53, fixed here): `scripts/provision_tenant_site.py` now refuses an explicit `--site-name` that is another tenant's default site, so `--tenant-id t_beta --site-name t-alpha.localhost` (and `T-Alpha.LOCALHOST`, `t-al-pha.localhost`) fails closed before any bench call. It is the same check as the backend `site_map` guard (CE-SEC-011), on the grammar alone. The tenant's own default site, other domains and the `localhost.sa` twin are still accepted. New test `test_03b` in `test_erp_003_tenant_provisioning.py`; with the check disabled, its 7 refusal cases fail.
+- L2: `t_alpha.localhost` and `t-al_pha.localhost` added to the no-resolver site table in `test_erp_009_record_events.py`. Both map to no tenant, probed first.
+- L4: the stale docstring at `test_ce_sec_011_review_fixes.py:264` is corrected (docstring only).
+- L1 deferred: PR #655 edits `infra/dev/docker/run_real_bench_ci.py`. L3: no change, as the reviewer asked.
+- Tests: the four related engine test files, 202 passed. `check_repo_hygiene.py` OK; `check_lanes.py` from the merge base OK.

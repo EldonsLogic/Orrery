@@ -5,6 +5,7 @@ import os
 import pytest
 
 from agui import Principal, UpdatesConfig, handle_request, handle_updates_request
+from agui import cursor as cursors
 from agui.events import ALLOWED_CUSTOM_NAMES, sanitize
 from agui.notifications import NOTIFICATION_KEYS, Notification, message_for
 from agui.updates import UPDATES_CUSTOM_NAMES
@@ -416,11 +417,11 @@ def test_cursor_from_another_tenant_is_refused(make):
                                  host="other.example.test" if False else HOST,
                                  body=json.dumps({"surfaces": ["inbox", "board", "hr"], "cursor": cur}).encode())
     assert res.status in (400, 401, 403)
-    cfg = deps.updates
-    import dataclasses
-    from agui.updates import _mac
-    p1, p2 = Principal("t_acme", "u_1", ("sales",), "s1"), Principal("t_other", "u_1", ("sales",), "s1")
-    assert _mac(cfg, p1, ["inbox"], 1, 0) != _mac(cfg, p2, ["inbox"], 1, 0)  # the tenant is part of what is signed
+    from agui.updates import _binding
+    p2 = Principal("t_other", "u_1", ("sales",), "s9")
+    surfaces = ["inbox", "board"]  # what a sales caller is permitted out of the three asked for
+    assert cursors.unseal(KEY, "t_acme", _binding(p2, surfaces), cur) is not None
+    assert cursors.unseal(KEY, "t_other", _binding(p2, surfaces), cur) is None  # the tenant is part of what is sealed
 
 
 def test_audience_uses_the_roles_in_force_now(make):
@@ -662,18 +663,26 @@ def test_role_loss_between_the_two_frames_of_one_item(make):
     assert "live.update" not in rest and "RUN_ERROR" in rest
 
 
+def position(token):
+    """The sealed position, read with the test key (a client cannot)."""
+    return str(cursors.unseal(KEY, "t_acme", ["u_1", ["board", "inbox"], ["sales"]], token)[0])
+
+
 def _ping_cursors(evs):
-    return [e["value"]["cursor"].split(".")[0] for e in evs if e.get("name") == "live.ping"]
+    return [position(e["value"]["cursor"]) for e in evs if e.get("name") == "live.ping"]
 
 
-def test_heartbeat_position_ignores_foreign_and_denied_records(make):
+def test_heartbeat_moves_past_foreign_and_denied_records_without_showing_them(make):
+    """Changed deliberately after the review of 3850e72 (item 6): the heartbeat now carries the scanned position, so a
+    reconnect does not re-read what it already passed. It is sealed, so the client still learns nothing from it."""
     deps, _ = make()
     base, _ = collect(updates(deps, FakeFeed([])))
     hidden = FakeFeed([note(7, tenant_id="t_other"), note(8, audience_roles=("hr",)), note(9, surface="hr")])
     evs, raw = collect(updates(deps, hidden))
-    assert notes(evs) == []
-    assert _ping_cursors(evs) == _ping_cursors(base) == ["0", "0"]
-    assert "7" not in "".join(_ping_cursors(evs)) and "9" not in "".join(_ping_cursors(evs))
+    assert notes(evs) == [] and "thr_" not in raw and "Layla" not in raw
+    assert _ping_cursors(base) == ["0", "0"] and _ping_cursors(evs) == ["9", "9"]
+    pings = [e["value"]["cursor"] for e in evs + base if e.get("name") == "live.ping"]
+    assert all(c.startswith("c1.") for c in pings) and len({len(c) for c in pings}) == 1
 
 
 def test_cursor_after_a_visible_item_still_resumes_and_hidden_ones_stay_hidden(make):
@@ -691,7 +700,7 @@ def test_sequence_beyond_the_cursor_limit_is_dropped_not_signed(make):
     huge = 10 ** 31
     evs, _ = collect(updates(deps, FakeFeed([note(huge), note(2)])))
     assert evs[-1]["type"] in ("RUN_FINISHED", "RUN_ERROR")
-    assert all(len(n["cursor"].split(".")[0]) <= 30 for n in notes(evs))
+    assert all(int(position(n["cursor"])) < 10 ** 30 for n in notes(evs))
     top = 10 ** 30 - 1
     cur = _first_cursor(deps, [note(top)])
     res = updates(deps, FakeFeed([note(top)]), data={"surfaces": ["inbox", "board", "hr"], "cursor": cur})
@@ -823,7 +832,7 @@ def test_record_grant_revoked_before_the_first_frame_sends_nothing(make, second)
     evs, raw = collect(updates(deps, cfg=cfg_for(FakeFeed([note(1)]), authorize=auth), polls=1))
     assert notes(evs) == [] and "live.update" not in raw and "Layla" not in raw
     assert evs[-1]["type"] == "RUN_FINISHED" and calls.count(1) == 2
-    assert _ping_cursors(evs) == ["0"]  # the heartbeat never advances past an item that was not shown
+    assert _ping_cursors(evs) == ["1"]  # past the refused item, as within the connection; it is not replayed
     reasons = [e["data"]["reason_code"] for e in store.read("t_acme") if e["type"] == "permission.denied"]
     assert reasons == ["record_not_authorized"]
 

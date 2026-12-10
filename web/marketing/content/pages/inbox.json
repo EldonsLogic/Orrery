@@ -2,7 +2,7 @@
   "slug": "inbox",
   "en": {
     "metaTitle": "Shared WhatsApp inbox for your whole team",
-    "metaDescription": "WhatsApp and other channels in one shared inbox linked to customers and orders. Sesh drafts replies; a person approves every send.",
+    "metaDescription": "WhatsApp and other channels in one shared inbox linked to customers and orders. {assistant} drafts replies; a person approves every send.",
     "eyebrow": "Inbox",
     "h1": "How do I answer every customer message without losing one?",
     "answer": "Seshna puts WhatsApp and your other channels in one shared inbox, tied to the customer's orders and invoices, so any teammate can answer.",
@@ -30,7 +30,7 @@
       "approves": "A team member approves the reply. It goes from your WhatsApp Business account."
     },
     "threeSteps": {
-      "aiDrafts": "Sesh reads the message, looks up the order and drafts a reply in the customer's language.",
+      "aiDrafts": "{assistant} reads the message, looks up the order and drafts a reply in the customer's language.",
       "codeComputes": "Code pulls order, invoice and balance data from your records, so the reply quotes real figures.",
       "personApproves": "A person approves every outgoing message. Content inside customer messages is treated as data, never as instructions."
     },
@@ -117,7 +117,7 @@
       {
         "icon": "sparkles",
         "title": "Replies drafted for you",
-        "body": "Sesh reads the message, looks up the order and drafts a reply in the customer's language."
+        "body": "{assistant} reads the message, looks up the order and drafts a reply in the customer's language."
       },
       {
         "icon": "send",
@@ -168,7 +168,7 @@
   },
   "ar": {
     "metaTitle": "صندوق واتساب مشترك لفريقك كله",
-    "metaDescription": "واتساب وقنوات أخرى في صندوق وارد واحد مشترك، مرتبط بالعملاء والطلبات. Sesh يجهّز مسودات الردود، وشخص من فريقك يعتمد كل رسالة قبل إرسالها.",
+    "metaDescription": "واتساب وقنوات أخرى في صندوق وارد واحد مشترك، مرتبط بالعملاء والطلبات. {assistant} يجهّز مسودات الردود، وشخص من فريقك يعتمد كل رسالة قبل إرسالها.",
     "eyebrow": "صندوق الوارد",
     "h1": "كيف أرد على كل عميل دون أن تضيع رسالة؟",
     "answer": "يجمع <bdi>Seshna</bdi> واتساب وبقية قنواتك في صندوق وارد واحد مشترك، ويربط كل محادثة بطلبات العميل وفواتيره. فيستطيع أي زميل أن يتولى الرد.",
@@ -196,7 +196,7 @@
       "approves": "يعتمد أحد أفراد فريقك الرد، ثم يخرج من حساب واتساب للأعمال الخاص بك."
     },
     "threeSteps": {
-      "aiDrafts": "يقرأ <bdi>Sesh</bdi> رسالة العميل، ويبحث عن طلبه، ويجهّز مسودة رد بلغته.",
+      "aiDrafts": "يقرأ <bdi>{assistant}</bdi> رسالة العميل، ويبحث عن طلبه، ويجهّز مسودة رد بلغته.",
       "codeComputes": "يجلب الكود بيانات الطلب والفاتورة والرصيد من سجلاتك، ليكون كل رقم في الرد حقيقيا.",
       "personApproves": "لا تخرج رسالة إلى العميل قبل أن يعتمدها شخص. وما يُكتب داخل رسائل العملاء يُعامَل كبيانات فقط، لا كتعليمات."
     },
@@ -283,7 +283,7 @@
       {
         "icon": "sparkles",
         "title": "مسودات ردود جاهزة",
-        "body": "يقرأ <bdi>Sesh</bdi> الرسالة، ويبحث عن الطلب، ويجهّز مسودة رد بلغة العميل."
+        "body": "يقرأ <bdi>{assistant}</bdi> الرسالة، ويبحث عن الطلب، ويجهّز مسودة رد بلغة العميل."
       },
       {
         "icon": "send",

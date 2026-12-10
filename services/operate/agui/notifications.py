@@ -58,7 +58,11 @@ class NotificationFeed(Protocol):
     `updates.MAX_SEQ` (30 digits), strictly increasing; the feed is a coarse pre-filter only. The service ALWAYS
     applies `UpdatesConfig.authorize(principal, notification)` per item with the roles in force at that moment
     (record scope and visible fields), so two users with the same role but different record scopes see different
-    items. A feed must never be the only place record or field access is decided."""
+    items. A feed must never be the only place record or field access is decided.
+
+    A feed that skips events (see `outbox.py`) may also offer `read_page(principal, surfaces, cursor, limit) ->
+    (items, scanned_to)`, used instead of `read`: with no cursor it returns at most the newest `limit` items, and
+    the stream continues from `scanned_to`."""
 
     def read(self, principal: Principal, surfaces: Iterable[str], cursor: str | None, limit: int) -> Iterable[Notification]:
         """Return notifications with seq greater than the cursor, oldest first."""

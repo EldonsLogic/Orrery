@@ -20,6 +20,7 @@ import { AuditGate } from './AuditGate';
 import { useViewAudit } from './useViewAudit';
 import { cx } from '../../ui/cx';
 import cardStyles from '../../ui/Card.module.css';
+import { LangText } from '../../ui/LangText';
 import styles from './Console.module.css';
 
 type Notice = { tone: 'info' | 'danger'; text: string } | null;
@@ -55,10 +56,10 @@ export function GrantsScreen() {
 
   type Row = GrantRow;
   const cols = (kind: 'pending' | 'approved' | 'closed') => [
-    { key: 'tenant', header: t('col.tenant'), rowHeader: true, render: (r: Row) => tenantName(r.grant.tenantId) },
+    { key: 'tenant', header: t('col.tenant'), rowHeader: true, render: (r: Row) => <LangText text={tenantName(r.grant.tenantId)} /> },
     { key: 'staff', header: t('col.staff'), render: (r: Row) => <bdi dir="ltr">{r.grant.staffId}</bdi> },
     { key: 'scope', header: t('col.scope'), render: (r: Row) => r.grant.scope.map((s) => tc(`scope.${s}`)).join(', ') },
-    { key: 'reason', header: t('col.reason'), render: (r: Row) => r.grant.reason },
+    { key: 'reason', header: t('col.reason'), render: (r: Row) => <LangText text={r.grant.reason} /> },
     kind === 'approved'
       ? { key: 'left', header: t('col.timeLeft'), render: (r: Row) => <bdi dir="ltr" className={styles.countdown}>{formatClock(r.remaining)}</bdi> }
       : { key: 'when', header: t('col.requested'), render: (r: Row) => <bdi dir="ltr">{formatUtc(r.grant.requestedAt)}</bdi> },

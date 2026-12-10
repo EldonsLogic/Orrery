@@ -102,6 +102,13 @@ describe('team console', () => {
     expect(bare(<AuditViewer />, claims(['support'], { staffId: 'staff-fixture-2' }))).not.toContain('tenant-fixture-d');
     expect(bare(<AuditViewer />, claims(['support'], { staffId: 'staff-fixture-2' }))).toContain('Example Foods');
   });
+  it('marks tenant names and grant reasons with their language on an Arabic page (QA-014 A-11)', () => {
+    expect(bare(<TenantList />, claims(['support']), 'ar')).toContain('<bdi lang="en">Sample Trading Co</bdi>');
+    const grants = bare(<GrantsScreen />, claims(['owner']), 'ar');
+    expect(grants).toContain('<bdi lang="en">Sample Trading Co</bdi>');
+    expect(grants).toContain('<bdi lang="en">Investigate a slow sync reported on the ticket.</bdi>');
+    expect(bare(<AuditViewer />, claims(['security']), 'ar')).toMatch(/<td[^>]*><bdi lang="en">Example Foods<\/bdi><\/td>/);
+  });
   it('marks the staff realm on every console page, also when access is denied (WEB-029)', () => {
     const ok = shell(<TenantList />, claims(['support']));
     expect(ok).toContain('data-realm="staff"');

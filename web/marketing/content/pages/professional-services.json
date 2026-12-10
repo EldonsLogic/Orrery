@@ -8,7 +8,7 @@
     "h1": "My team works hard all month, but half the hours never reach an invoice.",
     "answer": "Seshna records time on projects, turns confirmed billable hours into a draft invoice, and shows what each project earned against what the team cost.",
     "blueprint": {
-      "intro": "A service firm's Blueprint joins projects, time, invoicing and payroll. Sesh proposes it after the interview, and you change it by chat.",
+      "intro": "A service firm's Blueprint joins projects, time, invoicing and payroll. {assistant} proposes it after the interview, and you change it by chat.",
       "modules": [
         {
           "slug": "projects",
@@ -47,7 +47,7 @@
     "monthInLife": [
       {
         "title": "Proposal won",
-        "body": "The deal is marked won in the pipeline. Sesh drafts the project with tasks, a team and the agreed rates or fixed fee. The partner reviews it before work starts."
+        "body": "The deal is marked won in the pipeline. {assistant} drafts the project with tasks, a team and the agreed rates or fixed fee. The partner reviews it before work starts."
       },
       {
         "title": "Time is logged",
@@ -150,7 +150,7 @@
     "h1": "فريقي يعمل بجد طوال الشهر، ونصف ساعاته لا تصل إلى فاتورة.",
     "answer": "يسجّل <bdi>Seshna</bdi> الوقت على المشاريع، ويحوّل الساعات القابلة للفوترة المؤكدة إلى مسودة فاتورة، ويُظهر ما كسبه كل مشروع مقابل ما كلّفه الفريق.",
     "blueprint": {
-      "intro": "يجمع مخطط الشركة الخدمية المشاريع والوقت والفوترة والرواتب. يقترحه <bdi>Sesh</bdi> بعد المقابلة، وتعدّله أنت بالمحادثة.",
+      "intro": "يجمع مخطط الشركة الخدمية المشاريع والوقت والفوترة والرواتب. يقترحه <bdi>{assistant}</bdi> بعد المقابلة، وتعدّله أنت بالمحادثة.",
       "modules": [
         {
           "slug": "projects",
@@ -189,7 +189,7 @@
     "monthInLife": [
       {
         "title": "كسب العرض",
-        "body": "تُعلَّم الصفقة كرابحة في مسار المبيعات، فيُعدّ <bdi>Sesh</bdi> مسودة المشروع بمهامه وفريقه والأسعار المتفق عليها أو الأتعاب الثابتة. ويراجعها الشريك قبل بدء العمل."
+        "body": "تُعلَّم الصفقة كرابحة في مسار المبيعات، فيُعدّ <bdi>{assistant}</bdi> مسودة المشروع بمهامه وفريقه والأسعار المتفق عليها أو الأتعاب الثابتة. ويراجعها الشريك قبل بدء العمل."
       },
       {
         "title": "تسجيل الوقت",

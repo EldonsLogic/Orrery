@@ -1187,6 +1187,10 @@ class ChangeEngineAdapter:
             # branch, so an option reorder never plans (BPL-050 adds both).
             if step["kind"] == "option.reorder" and disp in ("ok", "gated"):
                 disp, reason = "unsupported", "unsupported_step_kind"
+            # Eldon F4, fix round 2: on the engine a kind the backend does not run never plans, so it cannot report
+            # `applied`.
+            if self.frappe_backend is not None and disp in ("ok", "gated") and not self._engine_runs(step["kind"]):
+                disp, reason = "unsupported", "unsupported_step_kind"
             if trial is not None:
                 try:
                     self._exec(trial, step, persist_storage=False)
@@ -1227,6 +1231,14 @@ class ChangeEngineAdapter:
             "verdict": verdict,
             "storage": {"additive": additive, "semantic": semantic, "statementCount": additive + semantic},
         }
+
+    def _engine_runs(self, kind: str) -> bool:
+        accepts = getattr(self.frappe_backend, "accepts_step_kind", None)
+        if not callable(accepts):  # a backend that does not say is judged by the engine backend's own list
+            from change_engine.adapter.frappe_backend import FrappeRuntimeBackend
+
+            accepts = FrappeRuntimeBackend.accepts_step_kind
+        return bool(accepts(kind))
 
     def _judge(
         self,
@@ -1659,7 +1671,10 @@ class ChangeEngineAdapter:
 
     def _run(self, context, inp, site: SiteRecord, operation: str, audit: dict[str, Any]):
         forward = inp["artifact"] if operation == "apply" else inp["forwardArtifact"]
-        artifact = forward if operation == "apply" else forward.get("inverse") or forward
+        inverse = forward.get("inverse")
+        # Rollback runs the inverse, never the forward: with no usable inverse the forward only labels the run, and
+        # `_inspect` rejects it as no_inverse before any step (Eldon's note on #674, ADP-C-053).
+        artifact = forward if operation == "apply" or not (isinstance(inverse, dict) and inverse) else inverse
         op_id = self._new_id("op")
         _lock_key = bounded_site_lock_key(site.tenant_id, site.blueprint_id)
         stages: list[dict[str, str]] = []
@@ -1857,7 +1872,7 @@ class ChangeEngineAdapter:
                 reject("artifact_not_found")
             if not site.applied or site.applied["artifactId"] != forward["artifactId"]:
                 reject("rollback_not_possible", {"reasonCode": "not_latest"})
-            if forward.get("inverse") is None:
+            if not (isinstance(forward.get("inverse"), dict) and forward["inverse"]):
                 reject("rollback_not_possible", {"reasonCode": "no_inverse"})
             if forward["risk"]["irreversibleSteps"] > 0:
                 reject("rollback_not_possible", {"reasonCode": "irreversible_step"})

@@ -101,6 +101,22 @@ _STATE_TABLE = "tabChange Engine Blueprint State"  # the tenant-database copy of
 # A field the guarded path adds never carries unique or an index (Q-603); BPL-041's readiness projection uses this.
 _NO_CONSTRAINT = SimpleNamespace(unique=0, search_index=0)
 
+# Eldon F4 on ERP-046: the step kinds `execute_step` has a branch for. A kind outside this list and the next one is
+# refused before a session opens, and the engine adapter refuses it at plan, so it can never report `applied`.
+# BPL-050 adds the option and reorder branches.
+ENGINE_STEP_KINDS = frozenset({
+    "settings.set", "location.upsert", "location.disable", "entity.add", "entity.quarantine",
+    "field.add", "field.set_property", "field.quarantine", "relation.add", "relation.set_property", "relation.quarantine",
+    "role.upsert", "role.disable", "workflow.upsert", "workflow.disable", "report.upsert", "report.disable",
+})
+# Known limit: these kinds are accepted with no engine write (only the adapter's own document changes), so they report
+# `applied` without one; whether they need one is UNVERIFIED. Refusing them breaks tests outside ERP-046's paths, so
+# they wait on a founder decision (counts in the ERP-046 session log, fix round 2).
+ENGINE_NO_WRITE_KINDS = frozenset({
+    "component.enable", "component.configure", "component.disable", "entity.set_property",
+    "approval.upsert", "approval.disable",
+})
+
 
 class FrappeBackendError(Exception):
     """Sanitized adapter-facing error raised by FrappeRuntimeBackend (never leaks engine details)."""
@@ -633,8 +649,15 @@ class FrappeRuntimeBackend:
         }
 
     # ------------------------------------------------------------------ step execution
+    @staticmethod
+    def accepts_step_kind(kind: Any) -> bool:
+        """Whether `execute_step` runs this kind; the engine adapter refuses every other kind at plan (Eldon F4)."""
+        return isinstance(kind, str) and (kind in ENGINE_STEP_KINDS or kind in ENGINE_NO_WRITE_KINDS)
+
     def execute_step(self, tenant_id: str, step: dict[str, Any]) -> None:
         kind = step["kind"]
+        if not self.accepts_step_kind(kind):
+            raise self._refuse("unsupported_step_kind")  # before any session: nothing ran, nothing can report applied
         pointer = step["pointer"]
         subject = step["subject"]
         params = step.get("params") or {}
@@ -806,6 +829,12 @@ class FrappeRuntimeBackend:
                         params.get("after") if has_after else None,
                         unset=not has_after,
                     )
+
+                elif kind in ENGINE_NO_WRITE_KINDS:
+                    pass  # known limit (see ENGINE_NO_WRITE_KINDS): no engine write
+
+                else:
+                    raise self._refuse("unsupported_step_kind")  # second line behind the check above
             except Exception:
                 if hasattr(f, "db") and hasattr(f.db, "rollback"):
                     try:

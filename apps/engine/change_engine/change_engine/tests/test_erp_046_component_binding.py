@@ -18,8 +18,11 @@ import pytest
 
 from change_engine.adapter import contracts_support as cs
 from change_engine.adapter import engine as engine_mod
-from change_engine.adapter.engine import ChangeEngineAdapter, HooksDisabled
-from change_engine.adapter.harness import make_harness
+from change_engine.adapter import frappe_backend as engine_backend
+from change_engine.adapter.engine import STEP_KINDS, ChangeEngineAdapter, HooksDisabled
+from change_engine.adapter.frappe_backend import FrappeBackendError, FrappeRuntimeBackend, FrappeSiteResolver
+from change_engine.adapter.harness import make_frappe_adapter, make_harness
+from change_engine.adapter.simulated_frappe import SimulatedFrappeRuntime
 from change_engine.tests.erp_046_harness import DurableStandIn, make_refusing_harness
 from change_engine.tests.test_bpl_012_engine_adapter import REPO_ROOT, _ctx, _load_example, _make_initial_build, _seal
 
@@ -502,12 +505,12 @@ def test_a_0_2_0_artifact_is_refused_on_production_even_when_0_2_is_listed(op, b
 _OPTS = "/entities/customer/fields/customer_type/options"
 
 
-def _at_rev1_with_options(a):
+def _at_rev1_with_options(a, values=("company", "individual", "government")):
     """A sandbox site whose customer has a select field: options are keyed by `value` and carry no `id` (9.3)."""
     init = copy.deepcopy(_make_initial_build())
     init["steps"][0]["params"]["definition"]["fields"].append(
         {"id": "customer_type", "type": "select", "labels": {"ar": "x", "en": "Customer type"},
-         "options": [{"value": v, "labels": {"ar": v, "en": v}} for v in ("company", "individual", "government")]})
+         "options": [{"value": v, "labels": {"ar": v, "en": v}} for v in values]})
     at_rev1(a, site_class="sandbox", initial=_seal(init))
 
 
@@ -560,7 +563,8 @@ def test_a_step_execute_cannot_run_is_refused_at_plan_and_apply(steps, dispositi
 
 
 def test_a_field_add_with_its_derived_reorder_still_applies():
-    """The compiler's shape for an added field (field.add, then a derived field.reorder) still plans and applies."""
+    """In memory, the compiler's shape for an added field (field.add, then a derived field.reorder) still plans and
+    applies; the engine adapter refuses the reorder until BPL-050 (test_on_the_engine_backend_a_field_reorder_...)."""
     a = ChangeEngineAdapter(test_hooks=True)
     at_rev1(a, site_class="sandbox")
     art = copy.deepcopy(bound())
@@ -573,3 +577,142 @@ def test_a_field_add_with_its_derived_reorder_still_applies():
     art["steps"], art["postConditions"] = [dict(add, seq=1), reorder], []
     out = apply(a, _seal(art))
     assert out["ok"] and out["result"]["status"] == "applied", out
+
+
+# ------------------------------------------------------------------ Eldon F4, fix round 2: the engine backend path
+# A kind the engine backend has no branch for (and that is not on its named no-write list) is refused at plan on the
+# engine adapter and by `execute_step` itself, so it never reports `applied` (`make_frappe_adapter(simulated=True)` is
+# the real backend on the simulated runtime).
+_REFUSED_ON_ENGINE = ("field.reorder", "option.add", "option.reorder", "option.quarantine")
+
+
+@pytest.fixture
+def engine_env(monkeypatch):
+    """The simulated runtime is refused outside dev and test builds (ERP-027)."""
+    monkeypatch.setenv(engine_backend.ENGINE_ENV_VAR, "test")
+
+
+def _engine():
+    return make_frappe_adapter(simulated=True, test_hooks=True)
+
+
+@pytest.mark.parametrize("values,steps", [
+    ((), (_option_add(),)),  # Fable 5.2 fix-check Medium: no option to key by, so the add planned and "applied"
+    (("company", "individual", "government"), (_option_add(),)),
+    (("company", "individual", "government"),
+     (_option_add(), _option_reorder(["company", "individual", "government", "zz_new"], derived=True))),
+    (("company", "individual", "government"), (_option_reorder(["government", "individual", "company"]),)),
+], ids=["option_add_empty", "option_add", "option_add_and_derived_reorder", "option_reorder"])
+def test_on_the_engine_backend_a_kind_it_does_not_run_never_plans_or_applies(values, steps, build, engine_env):
+    a = _engine()
+    _at_rev1_with_options(a, values)
+    art = _option_variant(*steps)
+    for op in ("plan", "preview"):
+        r = call(a, op, art)
+        assert r["ok"] and r["result"]["verdict"] == "rejected", r
+    first = call(a, "plan", art)["result"]
+    assert (first["steps"][0]["disposition"], first["steps"][0]["reasonCode"]) == ("unsupported", "unsupported_step_kind")
+    before = snapshot(a)
+    out = call(a, "apply", art, token=first["planToken"])  # the token a rejected plan still returns
+    assert out["ok"] and out["result"]["status"] == "rejected", out
+    assert out["result"]["error"]["code"] == "unsupported_step_kind" and out["result"]["error"]["details"]["stepSeq"] == 1
+    assert snapshot(a) == before and a.store.get_site("t_alpha").state == "ready"
+
+
+def test_the_in_memory_adapter_still_plans_an_option_add_on_an_empty_list():
+    """In memory the adapter's document is the whole system, so the add is really done there; only the engine refuses."""
+    a = ChangeEngineAdapter(test_hooks=True)
+    _at_rev1_with_options(a, ())
+    out = apply(a, _option_variant(_option_add()))
+    assert out["ok"] and out["result"]["status"] == "applied", out
+
+
+def _bare_backend(sim):
+    return FrappeRuntimeBackend(site_resolver=FrappeSiteResolver(site_map={"t_alpha": "alpha.localhost"}),
+                                frappe_factory=lambda: sim, auto_create_sites=True, offline_ddl_simulator=True)
+
+
+@pytest.mark.parametrize("kind", [*_REFUSED_ON_ENGINE, "binding.add", "made.up"])
+def test_execute_step_refuses_a_kind_it_does_not_run_before_any_session(kind, monkeypatch, engine_env):
+    sim = SimulatedFrappeRuntime()
+    sim.ensure_site("alpha.localhost")
+    backend = _bare_backend(sim)
+
+    def no_session(*_a, **_k):
+        raise AssertionError("a session was opened for a kind the backend does not run")
+
+    monkeypatch.setattr(backend, "_site_session", no_session)
+    step = {"seq": 1, "kind": kind, "pointer": _OPTS + "/zz_new", "subject": {"kind": "option", "id": "zz_new"},
+            "params": {"definition": {"value": "zz_new"}, "order": ["zz_new"]}}
+    with pytest.raises(FrappeBackendError) as err:
+        backend.execute_step("t_alpha", step)
+    assert (err.value.code, err.value.details, err.value.side_effect_free) == (
+        "plan_rejected", {"reasonCode": "unsupported_step_kind"}, True)
+    assert sim.local.site is None and list(sim.sites) == ["alpha.localhost"]
+
+
+def test_every_listed_kind_has_an_engine_branch_or_is_named_as_a_known_limit(engine_env):
+    """The kinds the engine backend accepts with no engine write are a fixed, named list (a known limit, not a default):
+    a kind added to STEP_KINDS is refused on the engine until it gets a branch."""
+    backend = _bare_backend(SimulatedFrappeRuntime())
+    listed = {k for k, v in STEP_KINDS.items() if v != "unsupported"}
+    accepted = {k for k in listed if backend.accepts_step_kind(k)}
+    assert listed - accepted == set(_REFUSED_ON_ENGINE)
+    assert set(engine_backend.ENGINE_NO_WRITE_KINDS) == {
+        "component.enable", "component.configure", "component.disable", "entity.set_property",
+        "approval.upsert", "approval.disable"}
+    assert not backend.accepts_step_kind("made.up") and not backend.accepts_step_kind("binding.add")
+
+
+@pytest.mark.parametrize("inverse", [{}, [], 0, ""])
+def test_rollback_never_runs_the_forward_artifact_in_place_of_a_missing_inverse(inverse):
+    """Eldon's note on #674: `_run` took the forward artifact when the inverse was falsy. The checks refuse such an
+    inverse first today; `_run` must refuse it on its own too (no_inverse, not retryable, nothing run)."""
+    a = ChangeEngineAdapter(test_hooks=True)
+    at_rev1(a, site_class="sandbox")
+    fwd = pre_binding()
+    assert apply(a, fwd)["result"]["status"] == "applied"
+    broken = dict(copy.deepcopy(fwd), inverse=inverse)
+    before = snapshot(a)
+    inp = {"idempotencyKey": key(), "forwardArtifact": broken, "reason": "owner_request",
+           "approvals": {"rollbackApproved": ULID, "gateApproved": ULID}}
+    out, _replayed = a._op_rollback(ctx(), inp, a._get_or_hydrate_site("t_alpha"), {})
+    assert out["status"] == "rejected" and [s["status"] for s in out["steps"]] == ["not_run"], out
+    err = out["error"]
+    assert (err["code"], err["retryable"], err["stage"], err["details"]) == (
+        "rollback_not_possible", False, "inspect", {"reasonCode": "no_inverse"}), err
+    assert snapshot(a) == before and a.store.get_site("t_alpha").state == "ready"
+
+
+def _field_steps(shape):
+    """The compiler's 0.3.0 shape for an added field (field.add, then a derived field.reorder), or a reorder alone."""
+    art = copy.deepcopy(bound())
+    add = next(s for s in art["steps"] if s["kind"] == "field.add")
+    keys = ["customer_name", "vat_number", "phone", "credit_limit"]
+    order = keys + [add["subject"]["id"]] if shape == "add_and_derived_reorder" else keys[::-1]
+    reorder = {"seq": 2, "phase": 6, "kind": "field.reorder", "subject": {"kind": "entity", "id": "customer",
+               "parents": []}, "pointer": "/entities/customer/fields", "impact": "cosmetic", "ddlImpact": "none",
+               "reversible": True, "params": {"order": order, "previousOrder": order}, "sourceOps": []}
+    if shape == "add_and_derived_reorder":
+        reorder["derivedFrom"] = [add["pointer"]]
+        art["steps"] = [dict(add, seq=1), reorder]
+    else:
+        art["steps"] = [dict(reorder, seq=1, sourceOps=["/entities/customer/fields"])]
+    art["postConditions"] = []
+    return _seal(art)
+
+
+@pytest.mark.parametrize("shape,seq", [("reorder_alone", 1), ("add_and_derived_reorder", 2)])
+def test_on_the_engine_backend_a_field_reorder_never_plans_or_applies(shape, seq, build, engine_env):
+    a = _engine()
+    at_rev1(a, site_class="sandbox")
+    art = _field_steps(shape)
+    first = call(a, "plan", art)["result"]
+    assert first["verdict"] == "rejected", first
+    assert (first["steps"][seq - 1]["disposition"], first["steps"][seq - 1]["reasonCode"]) == (
+        "unsupported", "unsupported_step_kind"), first
+    before = snapshot(a)
+    out = call(a, "apply", art, token=first["planToken"])
+    assert out["ok"] and out["result"]["status"] == "rejected", out
+    assert out["result"]["error"]["code"] == "unsupported_step_kind" and out["result"]["error"]["details"]["stepSeq"] == seq
+    assert snapshot(a) == before and a.store.get_site("t_alpha").state == "ready"

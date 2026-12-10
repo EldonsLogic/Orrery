@@ -1924,6 +1924,13 @@ class TestFieldReorderRules(_AdapterPlanBase):
 
                 pl = adapter.call("plan", _ctx(), {"artifact": art3})
                 self.assertTrue(pl["ok"], pl)
+                if name == "offline_engine":
+                    # ERP-046, Eldon F4: the engine backend writes no field order until BPL-050, so the engine adapter
+                    # refuses the reorder at plan instead of reporting `applied` for an order the engine never set.
+                    step = pl["result"]["steps"][0]
+                    self.assertEqual((step["disposition"], step["reasonCode"]), ("unsupported", "unsupported_step_kind"), pl)
+                    self.assertEqual(pl["result"]["verdict"], "rejected", pl)
+                    continue
                 self.assertEqual(pl["result"]["steps"][0]["disposition"], "ok", pl)
                 self.assertEqual(pl["result"]["verdict"], "auto_approved", pl)
 

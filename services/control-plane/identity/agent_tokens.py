@@ -17,7 +17,8 @@ from dataclasses import dataclass
 from typing import Optional, Protocol
 
 from .errors import IdentityError
-from .models import OPEN_TENANT, MembershipStatus, PrincipalKind
+from .models import (OPEN_TENANT, Membership, MembershipStatus, Person, PrincipalKind,
+                     TenantState, TenantStatus)
 from .signing import FORBIDDEN_ALGS, Signer, check_signer
 from .tokens import MAX_TOKEN_LEN, _b64d, _b64e, _dump, _is_int, _is_str, _json
 
@@ -102,26 +103,44 @@ def _current_grant(grants, tenant, agent_id, grant_id, version) -> AgentGrant:
         grant = grants.get_grant(tenant, grant_id)
     except Exception:
         raise IdentityError("IDN-078", "grant_lookup") from None
-    if (type(grant) is not AgentGrant or not grant.active or grant.tenant_id != tenant
-            or grant.grant_id != grant_id or grant.agent_id != agent_id
+    if (type(grant) is not AgentGrant or grant.active is not True
+            or grant.tenant_id != tenant or grant.grant_id != grant_id
+            or grant.agent_id != agent_id or not _is_int(grant.version)
             or grant.version != version):
         raise IdentityError("IDN-077")
     return grant
 
 
 def _check_principal(repo, tenant, person_id) -> None:
-    """The on-behalf-of person must be an active member of an open tenant, read now."""
+    """The on-behalf-of person must be an active member of an open tenant, read now.
+    Rows are checked as strictly as the grant: exact record types, the ids asked
+    for, enum members by identity and `active is True`; any other shape is IDN-078."""
     try:
         state = repo.get_tenant(tenant)
         person = repo.get_person(person_id)
         member = repo.get_membership(person_id, tenant)
     except Exception:
         raise IdentityError("IDN-078", "principal_lookup") from None
-    if state is None or state.status not in OPEN_TENANT:
+    if state is None:
         raise IdentityError("IDN-011")
-    if person is None or not person.active:
+    if (type(state) is not TenantState or state.tenant_id != tenant
+            or type(state.status) is not TenantStatus):
+        raise IdentityError("IDN-078", "tenant_row")
+    if state.status not in OPEN_TENANT:
+        raise IdentityError("IDN-011")
+    if person is None:
         raise IdentityError("IDN-010")
-    if member is None or member.status is not MembershipStatus.ACTIVE:
+    if (type(person) is not Person or person.person_id != person_id
+            or type(person.active) is not bool):
+        raise IdentityError("IDN-078", "person_row")
+    if person.active is not True:
+        raise IdentityError("IDN-010")
+    if member is None:
+        raise IdentityError("IDN-009")
+    if (type(member) is not Membership or member.person_id != person_id
+            or member.tenant_id != tenant or type(member.status) is not MembershipStatus):
+        raise IdentityError("IDN-078", "membership_row")
+    if member.status is not MembershipStatus.ACTIVE:
         raise IdentityError("IDN-009")
 
 
@@ -153,8 +172,8 @@ def issue_run_token(cfg: AgentRunConfig, grants, repo, *, tenant: str, agent_id:
 
 def verify_run_token(token, cfg: AgentRunConfig, grants, repo, *, now: int,
                      tenant: str) -> AgentRunClaims:
-    """Signature first, then header, claims, tenant, time, then the live grant and
-    on-behalf-of checks. Nothing in the payload is trusted before the signature."""
+    """Header match, then signature, then claims, tenant, time, then the live grant
+    and on-behalf-of checks. Nothing in the payload is read before the signature."""
     if not isinstance(cfg, AgentRunConfig) or not _is_int(now) or not _is_str(tenant):
         raise IdentityError("IDN-051")
     if not isinstance(token, str) or not 0 < len(token) <= MAX_TOKEN_LEN:

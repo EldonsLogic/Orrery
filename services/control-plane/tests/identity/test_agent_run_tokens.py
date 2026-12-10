@@ -108,21 +108,21 @@ def _forge(token, mutate, header=None):
     return si + "." + tokens._b64e(SIGNER.sign(si.encode("ascii")))
 
 
-@pytest.mark.parametrize("mutate", [
-    lambda c: c.update(roles=["owner"]),
-    lambda c: c.pop("obo"),
-    lambda c: c.update(gver=True),
-    lambda c: c.update(gver="3"),
-    lambda c: c.update(kind="human"),
-    lambda c: c.update(exp=c["iat"] + 301),
-    lambda c: c.update(dcl="C4"),
-    lambda c: c.update(rid=""),
+@pytest.mark.parametrize("mutate,code", [
+    (lambda c: c.update(roles=["owner"]), "IDN-008"),
+    (lambda c: c.pop("obo"), "IDN-008"),
+    (lambda c: c.update(gver=True), "IDN-008"),
+    (lambda c: c.update(gver="3"), "IDN-008"),
+    (lambda c: c.update(kind="human"), "IDN-070"),
+    (lambda c: c.update(exp=c["iat"] + 301), "IDN-008"),
+    (lambda c: c.update(dcl="C4"), "IDN-008"),
+    (lambda c: c.update(rid=""), "IDN-008"),
 ])
-def test_signed_but_wrong_claims_refused(mutate):
+def test_signed_but_wrong_claims_refused(mutate, code):
     repo, grants = _world()
     token, _ = _mint(repo, grants)
     assert _code(lambda: verify_run_token(_forge(token, mutate), CFG, grants, repo,
-                                          now=T0, tenant="t1")) in ("IDN-008", "IDN-070")
+                                          now=T0, tenant="t1")) == code
 
 
 def test_alg_none_and_bad_signature_refused():
@@ -134,13 +134,13 @@ def test_alg_none_and_bad_signature_refused():
     h, p, s = token.split(".")
     flipped = h + "." + p + "." + ("A" if s[0] != "A" else "B") + s[1:]
     assert _code(lambda: verify_run_token(flipped, CFG, grants, repo, now=T0,
-                                          tenant="t1")) in ("IDN-001", "IDN-003")
+                                          tenant="t1")) == "IDN-003"
 
 
 @pytest.mark.parametrize("field", ["tenant", "agent_id", "grant_id", "run_id", "on_behalf_of"])
 def test_mint_refuses_empty_fields(field):
     repo, grants = _world()
-    assert _code(lambda: _mint(repo, grants, **{field: ""})) in ("IDN-008", "IDN-051")
+    assert _code(lambda: _mint(repo, grants, **{field: ""})) == "IDN-051"
 
 
 @pytest.mark.parametrize("over,code", [
@@ -259,3 +259,57 @@ def test_grant_record_validates_itself():
     for bad in [("", "a", "g", 1, True, "C0"), ("t", "a", "g", 0, True, "C0"),
                 ("t", "a", "g", 1, True, "C4"), ("t", "a", "g", 1, "yes", "C0")]:
         assert _code(lambda: AgentGrant(*bad)) == "IDN-051"
+
+
+class _Odd:
+    """Wraps a repository and replaces one read with an odd answer."""
+
+    def __init__(self, repo, name, answer):
+        self._repo, self._name, self._answer = repo, name, answer
+
+    def __getattr__(self, attr):
+        if attr == self._name:
+            return lambda *args: self._answer(*args)
+        return getattr(self._repo, attr)
+
+
+def _boom(*_):
+    raise RuntimeError("db down")
+
+
+@pytest.mark.parametrize("name,answer", [
+    ("get_tenant", _boom),
+    ("get_person", _boom),
+    ("get_membership", _boom),
+    ("get_person", lambda pid: Person(pid, "Owner", active="yes")),
+    ("get_person", lambda pid: Person(pid, "Owner", active=1)),
+    ("get_person", lambda pid: Person("p_other", "Other")),
+    ("get_person", lambda pid: {"person_id": pid, "active": True}),
+    ("get_tenant", lambda tid: TenantState("t2")),
+    ("get_tenant", lambda tid: TenantState(tid, "active")),
+    ("get_tenant", lambda tid: {"tenant_id": tid, "status": "active"}),
+    ("get_membership", lambda pid, tid: Membership("p_other", tid)),
+    ("get_membership", lambda pid, tid: Membership(pid, "t2")),
+    ("get_membership", lambda pid, tid: Membership(pid, tid, "active")),
+    ("get_membership", lambda pid, tid: object()),
+])
+def test_on_behalf_of_read_strict_and_typed(name, answer):
+    """Finding 1 (#664 review): odd rows refuse with the typed IDN-078."""
+    repo, grants = _world()
+    token, _ = _mint(repo, grants)
+    odd = _Odd(repo, name, answer)
+    assert _code(lambda: _mint(odd, grants)) == "IDN-078"
+    assert _code(lambda: verify_run_token(token, CFG, grants, odd, now=T0,
+                                          tenant="t1")) == "IDN-078"
+
+
+def test_grant_read_needs_exact_active_and_version():
+    """Review note 14: fields set around the grant's own constructor are refused."""
+    repo, grants = _world()
+    token, _ = _mint(repo, grants)
+    for field, value in (("active", 1), ("version", 3.0)):
+        bad = AgentGrant("t1", "agt_1", "gr_1", 3, True, "C2")
+        object.__setattr__(bad, field, value)
+        grants.put(bad)
+        assert _code(lambda: verify_run_token(token, CFG, grants, repo, now=T0,
+                                              tenant="t1")) == "IDN-077"

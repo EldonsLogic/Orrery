@@ -44,6 +44,13 @@ test('a cart of one store does not exist in another', async () => {
   assert.equal(fakes.calls.stock.length, 0);
 });
 
+test('two stores of one company do not share carts', () => {
+  const two = { ...stores, 'demo-outlet': { ...stores[SLUG], items: {} } };
+  const shop = createStorefront({ stores: two, ...createFakes({ stores: two }) });
+  const { cartId } = shop.createCart(SLUG);
+  assert.equal(shop.setLine('demo-outlet', cartId, 'ITEM-A', 1).code, 'cart_not_found');
+});
+
 test('placing an order holds stock once, as the storefront, for the store tenant', async () => {
   const { shop, fakes, cartId } = setup();
   const [a, b] = await Promise.all([shop.placeOrder(SLUG, cartId), shop.placeOrder(SLUG, cartId)]);

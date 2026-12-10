@@ -17,8 +17,8 @@ First slice of the storefront service on fixtures and fakes: catalogue, cart, st
 - Folder: no document names one, so `web/storefront/` (Eldon's lane; `services/storefront/` is in no lane).
 
 ## Delegated work and checks
-- No subagents. Advisor consulted before choosing the approach.
-- `node --test web/storefront/src/*.test.mjs`: 13 pass, 0 fail. `pnpm lint`, repo hygiene and plan independence pass.
+- No subagents. Advisor consulted before choosing the approach and before closing (carts now keyed per store, not per company). PR #682 opened.
+- `node --test web/storefront/src/*.test.mjs`: 14 pass, 0 fail. `pnpm lint`, repo hygiene and plan independence pass.
 - Emitted reserve_stock, get_outcome and checkout_request validated once against the contract schemas with Python jsonschema.
 - CI does not run the new tests (workflow file is outside this task's paths).
 

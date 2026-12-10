@@ -8,23 +8,16 @@ Zone names are the `timezone` of `CompanyCalendarSettings`. Every refusal is a `
 from __future__ import annotations
 
 from datetime import date, datetime, timedelta, timezone
-from functools import cache
-from zoneinfo import ZoneInfo, available_timezones
+from zoneinfo import ZoneInfo
+
+from components.compliance.country_pack.loader import is_company_zone
 
 from .settings import CalendarSettingsError
-
-# Files some tz databases ship that do not name a place. `localtime` is whatever the server happens to be set to.
-_NOT_A_COMPANY_ZONE = frozenset({"localtime", "posixrules", "Factory"})
-
-
-@cache
-def _known_zones() -> frozenset[str]:
-    return frozenset(available_timezones()) - _NOT_A_COMPANY_ZONE
 
 
 def company_zone(name: str) -> ZoneInfo:
     """The IANA zone called exactly `name`; anything else is refused with `invalid_timezone`, never defaulted."""
-    if not isinstance(name, str) or name not in _known_zones():
+    if not is_company_zone(name):
         raise CalendarSettingsError("invalid_timezone")
     return ZoneInfo(name)
 

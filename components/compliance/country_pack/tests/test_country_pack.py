@@ -201,6 +201,24 @@ class TestCountryPackFramework(unittest.TestCase):
         with self.assertRaises(OverrideRejectedError):
             apply_company_overrides(constrained, {"fiscalYear": {"type": "hijri"}})
 
+    def test_pseudo_time_zones_rejected(self) -> None:
+        # CMP-026: some tz databases load these, but they name no place; `localtime` follows the server's setting.
+        for name in ("localtime", "posixrules", "Factory"):
+            with self.subTest(override=name):
+                with self.assertRaises(OverrideRejectedError) as ctx:
+                    apply_company_overrides(self.sample_pack, {"timezone": name})
+                self.assertIn(f"timezone '{name}' is not a valid IANA zone", ctx.exception.errors)
+            with self.subTest(pack_default=name):
+                pack = copy.deepcopy(self.sample_pack)
+                pack["localeDefaults"]["timezone"] = name
+                self.assertIn(f"localeDefaults.timezone '{name}' is not a valid IANA zone", validate_pack(pack))
+
+    def test_real_time_zones_accepted(self) -> None:
+        for name in ("Africa/Cairo", "Asia/Riyadh"):
+            with self.subTest(name=name):
+                resolved = apply_company_overrides(self.sample_pack, {"timezone": name})
+                self.assertEqual(resolved["locale"]["timezone"], name)
+
     def test_highest_semver_selected_skips_test_only_when_production_mode(self) -> None:
         prod_v1 = copy.deepcopy(self.sample_pack)
         prod_v1["testOnly"] = False

@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import copy
 from datetime import date
+from functools import cache
 import json
 from pathlib import Path
 import re
 from typing import Any
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+from zoneinfo import available_timezones
 
 from jsonschema import Draft202012Validator, FormatChecker
 
@@ -28,6 +29,8 @@ ENVIRONMENTS = ("sandbox", "test", "production")
 PRODUCTION_STATUSES = frozenset({"certified", "regulated"})
 # Q-560: secondary evidence requires the same market-accountant sign-off as official evidence.
 PRODUCTION_EVIDENCE = frozenset({"verified_official", "secondary"})
+# Files some tz databases ship that do not name a place. `localtime` is whatever the server happens to be set to.
+_NOT_A_COMPANY_ZONE = frozenset({"localtime", "posixrules", "Factory"})
 
 
 class CountryPackError(ValueError):
@@ -52,6 +55,20 @@ class PackValidationError(CountryPackError):
 
 class OverrideRejectedError(CountryPackError):
     """Raised when company overrides target a locked/unknown path or violate constraints."""
+
+
+@cache
+def _known_zones() -> frozenset[str]:
+    return frozenset(available_timezones()) - _NOT_A_COMPANY_ZONE
+
+
+def is_company_zone(name: Any) -> bool:
+    """Whether `name` is exactly an IANA zone that names a place (CMP-026).
+
+    The one rule for pack defaults, company overrides and `company_calendar.company_zone`. It lives here
+    because `company_calendar` imports this package, so the reverse import would be a cycle.
+    """
+    return isinstance(name, str) and name in _known_zones()
 
 
 def _is_int(val: Any) -> bool:
@@ -191,9 +208,7 @@ def validate_pack(pack: Any, schema_path: Path | None = None) -> list[str]:
     cal_id = loc["holidays"]["calendarRef"]["id"]
     if not cal_id.startswith(f"{pack['packId']}."):
         errors.append(f"holidays.calendarRef.id '{cal_id}' must start with '{pack['packId']}.'")
-    try:
-        ZoneInfo(loc["timezone"])
-    except (ZoneInfoNotFoundError, ValueError):
+    if not is_company_zone(loc["timezone"]):
         errors.append(f"localeDefaults.timezone '{loc['timezone']}' is not a valid IANA zone")
 
     _check_working_time(loc, errors, "localeDefaults")
@@ -387,9 +402,7 @@ def _validate_merged_locale(
 ) -> None:
     constraints = pack["overridesPolicy"].get("constraints", {})
     tz = merged.get("timezone", "")
-    try:
-        ZoneInfo(str(tz))
-    except (ZoneInfoNotFoundError, ValueError):
+    if not is_company_zone(tz):
         errors.append(f"timezone '{tz}' is not a valid IANA zone")
     if "allowedTimezones" in constraints and tz not in constraints["allowedTimezones"]:
         errors.append(f"timezone '{tz}' is not permitted by pack constraints")

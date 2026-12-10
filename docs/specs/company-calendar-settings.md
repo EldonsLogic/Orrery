@@ -36,6 +36,16 @@ Defaults come from the pack's `localeDefaults`. A company may override exactly t
 Fail closed, no silent fallback:
 - Unknown country, missing pack, rejected or locked override, invalid weekday, overlapping work and weekend days, bad `HH:MM`, unknown number system: the framework raises (`UnknownCountryError`, `PackNotFoundError`, `OverrideRejectedError`) and the module lets it propagate.
 - `CalendarSettingsError` with a stable `code` (`invalid_date`, `invalid_year`, `invalid_text`, `calendar_range`, `calendar_unavailable`, `ambiguous_reduced_period`, `invalid_reduced_period`): non-`date` input (timestamps, strings), Hijri year or date outside the tables (where section 3 says the tables are used), a week start before the earliest representable date, library missing, ambiguous period, a `ramadan` period with Gregorian dates. Messages carry no customer data and no user-facing text; the UI maps codes through i18n.
+- The time zone helper (CMP-026, `timezones.py`) raises the same `CalendarSettingsError`. Each of these codes needs an i18n mapping before a UI shows it:
+  - `invalid_timezone`: not an IANA zone name. `localtime`, `posixrules` and `Factory` are refused too, and the pack framework refuses the same names in pack defaults and company overrides.
+  - `invalid_datetime`: the stored instant is not a `datetime`.
+  - `naive_datetime`: the stored instant has no UTC offset.
+  - `not_utc`: the stored instant has a non-zero offset.
+  - `invalid_local_time`: the local time is not a `datetime`, or carries a time zone.
+  - `invalid_repeated_choice`: `repeated` is not `earlier`, `later` or unset.
+  - `nonexistent_local_time`: the clocks skipped that time.
+  - `ambiguous_local_time`: the clocks showed that time twice and the caller did not say which.
+  - `calendar_range` (listed above) also covers a conversion that leaves the representable date range.
 - Inputs are never mutated; results are frozen.
 
 ## 5. Legal values are data, not code
@@ -43,6 +53,8 @@ The code enforces no statutory rule: no daily or weekly hour cap, no minimum Ram
 
 ## 6. Tests
 `components/compliance/company_calendar/tests/test_company_calendar.py`, run with `python3 -m unittest discover -s components/compliance/company_calendar/tests -t .` (needs `jsonschema` and `hijridate==2.6.0`). The pin in `.github/workflows/tests.yml` must equal the runtime pin in `apps/engine/change_engine/pyproject.toml`, and the installed library must equal it; a test fails when they differ (one source of truth: the engine package). Covers pack defaults for SA, AE, EG, QA, overrides and their rejection, day classification, week start, Ramadan 1447 and 1448 boundaries against the pinned tables, fixed-date periods, ambiguity, out-of-table dates, digits, hashing, copying and pickling of the settings, the source check for stray statutory or lunar constants, and the pin match.
+
+`components/compliance/company_calendar/tests/test_timezones.py` (CMP-026) runs with the same command. Covers invalid and pseudo zones, UTC-only input, Cairo spring and autumn transitions, the zones without daylight saving, skipped and repeated local times, and a source check for hand-coded offsets.
 
 ## Open questions
 Entered in [open-questions.md](../open-questions.md), owner partner, needed by G2, related CMP-023 and CMP-024:

@@ -42,3 +42,20 @@ Unknown. Advisor calls: 1.
 
 ## Next step
 Coordinator: commit, push, open the PR and flip CMP-026 in docs/PLAN.md.
+
+## Fold (review items)
+Closes three open items above before first review. Model: Claude Sonnet 5.5 (builder sub-agent, no git writes). Advisor calls: 1.
+
+- components/compliance/country_pack/loader.py:33,61,65: one time zone rule, `is_company_zone` (an exact IANA name; `localtime`, `posixrules` and `Factory` excluded). Used for company overrides (:405) and also for pack defaults (:211), which had the same gap. Error texts unchanged.
+- components/compliance/company_calendar/timezones.py:13,20: `company_zone` imports that rule; its own copy is removed (so the line numbers for this file above have moved). The rule lives in the loader because `company_calendar/settings.py` already imports `country_pack`, so the reverse import would be a cycle.
+- components/compliance/country_pack/tests/test_country_pack.py:204,216: three pseudo zones refused as override and as pack default; Africa/Cairo and Asia/Riyadh accepted.
+- docs/specs/company-calendar-settings.md:39-48,57: the time zone error codes (each needs an i18n mapping) and `test_timezones.py`.
+- docs/legal/licence-register.md:24-25: IANA tz database (public domain, three C source files BSD-3-Clause) and `tzdata` (Apache-2.0); sources in the rows, accessed 2026-12-10.
+
+Tests:
+- Before: country_pack 205 passed, company_calendar 79 passed.
+- New tests before the fix: the pseudo zone test failed 6 subtests (3 overrides, 3 pack defaults); the real zone test passed.
+- After: country_pack 207 passed, company_calendar 79 passed.
+- `scripts/check_repo_hygiene.py` OK; `scripts/check_docs.py` 0 errors, 1 warning in an older log of another session; `scripts/check_licences.py` and `scripts/check_licence_inventory.py` OK.
+- `ruff check` on the three changed Python files: no new findings against HEAD (existing ones left).
+- Not run: the CI workflow itself.

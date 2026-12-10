@@ -70,6 +70,7 @@ Raised in [open-questions.md](../open-questions.md) (`Q-289`, owner `eldon`):
   - **Major (`X.0.0`)**: breaking regulatory or override-policy changes (new mandatory e-invoicing mode, newly locked field, CoA restructuring). `upgradePolicy.migrationRequired` must be `true` with a `migrationNote`.
 - **Pinning & rollout:** Tenants pin an exact `version` in their compiled artifact. Upgrades validate stored `company_overrides` against the target pack's `overridesPolicy` (failing closed if a previously allowed field is now locked), run through canary tenants, and apply via the change-engine diff/preview/rollback path.
 - **Regulatory evidence:** Pack facts follow [country-matrix.md](country-matrix.md) (`VERIFIED-OFFICIAL`, `SECONDARY`, or `UNVERIFIED` per `evidenceStatus`; no unverified regulatory claim is treated as verified).
+- **Release checklist:** a founder fills the [market-pack release checklist](market-pack-release-checklist.md) per market and pack version before release (CMP-032).
 
 ## 6. Go-live gate (CMP-034, CMP-035)
 `load_country_pack` and `resolve_country_pack` take a keyword `environment`: `"sandbox"`, `"test"` or `"production"`. The default is `"production"`, so a caller that forgets the argument gets the strict gate. Any other value, including a `str` subclass (the check is on the exact type), is refused with `CountryPackError`.

@@ -5,6 +5,8 @@ Owner: eldon
 
 All items UNVERIFIED unless the research supports them. Source: [../research/03-regulations.md](../research/03-regulations.md) rows K16, K17, K18, K19, U13, U14, U15, U16 (access 2026-11-04) and [../strategy/05-hosting-and-data.md](../strategy/05-hosting-and-data.md). Not legal advice.
 
+Saudi AI and hosting rules for the gateway and hosting were reviewed on 2026-12-10 in [cmp-019-saudi-ai-and-hosting-rules.md](cmp-019-saudi-ai-and-hosting-rules.md) (LEG-011); KSA rows were re-verified in [../research/cmp-001-reverification.md](../research/cmp-001-reverification.md).
+
 ## What the research gives
 | Topic | KSA | UAE |
 |---|---|---|

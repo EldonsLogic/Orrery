@@ -1,0 +1,196 @@
+/* CRM screens (WEB-031). Foundation roles only (styles/foundation.css); logical properties, no shadows. */
+.page {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-3);
+  min-inline-size: 0;
+}
+
+.tabs {
+  display: flex;
+  gap: var(--space-1);
+  border-block-end: var(--hairline);
+}
+
+.tab {
+  display: inline-flex;
+  align-items: center;
+  min-block-size: var(--touch-target);
+  padding-inline: var(--space-1_5);
+  color: var(--color-text-muted);
+  font-size: var(--text-label-size);
+  font-weight: var(--text-label-weight);
+  text-decoration: none;
+  border-block-end: var(--focus-ring-width) solid transparent;
+}
+
+.tab[aria-current='page'] {
+  color: var(--color-text);
+  border-block-end-color: var(--color-primary);
+}
+
+.head {
+  display: grid;
+  gap: var(--space-0_5);
+}
+
+.title {
+  margin: 0;
+  font-family: var(--font-heading);
+  font-size: var(--text-h2-size);
+  line-height: var(--text-h2-line);
+  font-weight: var(--text-h2-weight);
+}
+
+:lang(ar) .title {
+  line-height: var(--text-h2-line-ar);
+}
+
+.heading {
+  margin: 0;
+  font-family: var(--font-heading);
+  font-size: var(--text-h3-size);
+  line-height: var(--text-h3-line);
+}
+
+:lang(ar) .heading {
+  line-height: var(--text-h3-line-ar);
+}
+
+.muted {
+  margin: 0;
+  color: var(--color-text-muted);
+  font-size: var(--text-small-size);
+  line-height: var(--text-small-line);
+}
+
+:lang(ar) .muted {
+  line-height: var(--text-small-line-ar);
+}
+
+.money {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.currency {
+  color: var(--color-text-muted);
+  font-size: var(--text-caption-size);
+}
+
+.tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(calc(var(--space-8) * 3), 1fr));
+  gap: var(--space-2);
+  margin: 0;
+}
+
+.tile {
+  display: grid;
+  gap: var(--space-0_5);
+}
+
+.figure {
+  margin: 0;
+  font-size: var(--text-kpi-size);
+  line-height: var(--text-kpi-line);
+  font-weight: var(--text-kpi-weight);
+}
+
+/* Columns sit side by side while they fit and stack on narrow screens; the order follows the text direction. */
+.board {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(calc(var(--space-8) * 3), 1fr));
+  gap: var(--space-2);
+  align-items: start;
+}
+
+.column {
+  display: grid;
+  gap: var(--space-1);
+  padding: var(--space-1_5);
+  border: var(--hairline);
+  border-radius: var(--radius-md);
+}
+
+.columnHead {
+  display: grid;
+  gap: var(--space-0_5);
+}
+
+.cards,
+.activities {
+  display: grid;
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.card {
+  display: grid;
+  justify-items: start;
+  gap: var(--space-0_5);
+  padding: var(--space-1_5);
+  color: var(--color-text);
+  text-decoration: none;
+  background: var(--color-surface);
+  border: var(--hairline);
+  border-radius: var(--radius-sm);
+}
+
+.card:hover {
+  border-color: var(--color-primary);
+}
+
+.cardTitle {
+  font-weight: var(--text-strong-weight);
+}
+
+.link {
+  color: var(--color-text);
+  font-weight: var(--text-strong-weight);
+  text-underline-offset: 0.2em;
+}
+
+.tab:focus-visible,
+.card:focus-visible,
+.link:focus-visible {
+  outline: var(--focus-ring-width) solid var(--color-primary);
+  outline-offset: var(--focus-ring-offset);
+}
+
+.fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(calc(var(--space-8) * 3), 1fr));
+  gap: var(--space-2);
+  margin: 0;
+}
+
+.field {
+  display: grid;
+  align-content: start;
+  justify-items: start;
+  gap: var(--space-0_5);
+}
+
+.field dd {
+  margin: 0;
+}
+
+.activities {
+  margin-block-start: var(--space-1_5);
+}
+
+.activity {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
+  padding-block-start: var(--space-1);
+  border-block-start: var(--hairline);
+}
+
+.subject {
+  flex: 1 1 calc(var(--space-8) * 3);
+}

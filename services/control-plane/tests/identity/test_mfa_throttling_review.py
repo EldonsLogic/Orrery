@@ -273,7 +273,7 @@ def test_throttle_denials_are_audited_without_secrets(m):
 def test_retention_must_outlive_the_back_off_cap(m):
     with pytest.raises(IdentityError):
         MfaService(idn=m.w.idn, factors=m.factors, box=m.box, passwords=m.passwords,
-                   sources=m.sources, config=replace(FAST, max_lockout=900, backoff_cap=1000,
+                   notices=m.notices, sources=m.sources, config=replace(FAST, max_lockout=900, backoff_cap=1000,
                                                      attempt_retention=1800))
 
 

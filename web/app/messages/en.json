@@ -1,4 +1,78 @@
 {
+  "manufacturing": {
+    "loading": "Loading manufacturing",
+    "denied": "Your role cannot see manufacturing. Ask the workspace owner for access.",
+    "notFound": "This record was not found.",
+    "sampleNotice": "Sample data. Nothing here changes your records or your stock.",
+    "none": "None",
+    "nav": {
+      "label": "Manufacturing sections",
+      "workOrders": "Work orders",
+      "boms": "Bills of materials"
+    },
+    "workOrders": {
+      "title": "Work orders",
+      "record": "Work order",
+      "empty": "No work orders yet."
+    },
+    "boms": {
+      "title": "Bills of materials",
+      "record": "Bill of materials",
+      "empty": "No bills of materials yet."
+    },
+    "components": {
+      "title": "Components",
+      "empty": "No components listed."
+    },
+    "operations": {
+      "title": "Operations",
+      "empty": "No operations listed."
+    },
+    "materials": {
+      "title": "Materials",
+      "empty": "No materials listed yet."
+    },
+    "jobCards": {
+      "title": "Job cards",
+      "empty": "No job cards."
+    },
+    "fields": {
+      "workOrder": "Work order",
+      "bom": "Bill of materials",
+      "item": "Item",
+      "itemCode": "Item code",
+      "status": "Status",
+      "planned": "Planned",
+      "produced": "Produced",
+      "completed": "Completed",
+      "start": "Planned start",
+      "makes": "Makes",
+      "quantity": "Quantity",
+      "required": "Required",
+      "transferred": "Transferred",
+      "subAssembly": "Sub-assembly",
+      "operation": "Operation",
+      "workstation": "Workstation",
+      "minutes": "Minutes",
+      "jobCard": "Job card"
+    },
+    "status": {
+      "draft": "Draft",
+      "not_started": "Not started",
+      "open": "Open",
+      "in_progress": "In progress",
+      "completed": "Completed",
+      "stopped": "Stopped",
+      "closed": "Closed",
+      "cancelled": "Cancelled"
+    },
+    "unit": {
+      "piece": "pcs",
+      "kg": "kg",
+      "litre": "L",
+      "metre": "m"
+    }
+  },
   "preview": {
     "title": "Design system preview",
     "intro": "Tokens, type, theme and direction samples. Synthetic data only.",
@@ -369,6 +443,7 @@
   "shell": {
     "skip": "Skip to main content",
     "nav": {
+      "manufacturing": "Manufacturing",
       "crm": "Sales",
       "label": "Main navigation",
       "toggle": "Menu",
@@ -1763,6 +1838,7 @@
     "shortName": "Seshna",
     "description": "Run your business from one chat.",
     "pageTitle": {
+      "manufacturing": "Manufacturing",
       "crm": "Sales",
       "home": "Home",
       "chat": "Chat",

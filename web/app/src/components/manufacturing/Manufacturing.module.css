@@ -1,0 +1,99 @@
+/* Manufacturing screens (WEB-033). Foundation roles only (styles/foundation.css); logical properties, no shadows. */
+
+.page {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-3);
+  min-inline-size: 0;
+}
+
+.tabs {
+  display: flex;
+  gap: var(--space-1);
+  border-block-end: var(--hairline);
+}
+
+.tab {
+  display: inline-flex;
+  align-items: center;
+  min-block-size: var(--touch-target);
+  padding-inline: var(--space-1_5);
+  color: var(--color-text-muted);
+  font-size: var(--text-label-size);
+  font-weight: var(--text-label-weight);
+  text-decoration: none;
+  border-block-end: var(--focus-ring-width) solid transparent;
+}
+
+.tab[aria-current='page'] {
+  color: var(--color-text);
+  border-block-end-color: var(--color-primary);
+}
+
+.head {
+  display: grid;
+  gap: var(--space-0_5);
+}
+
+.title {
+  margin: 0;
+  font-family: var(--font-heading);
+  font-size: var(--text-h2-size);
+  line-height: var(--text-h2-line);
+  font-weight: var(--text-h2-weight);
+}
+
+:lang(ar) .title {
+  line-height: var(--text-h2-line-ar);
+}
+
+.muted {
+  margin: 0;
+  color: var(--color-text-muted);
+  font-size: var(--text-small-size);
+  line-height: var(--text-small-line);
+}
+
+:lang(ar) .muted {
+  line-height: var(--text-small-line-ar);
+}
+
+.number {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.unit {
+  color: var(--color-text-muted);
+  font-size: var(--text-caption-size);
+}
+
+.link {
+  color: var(--color-text);
+  font-weight: var(--text-strong-weight);
+  text-underline-offset: 0.2em;
+}
+
+.tab:focus-visible,
+.link:focus-visible {
+  outline: var(--focus-ring-width) solid var(--color-primary);
+  outline-offset: var(--focus-ring-offset);
+}
+
+.fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(calc(var(--space-8) * 3), 1fr));
+  gap: var(--space-2);
+  margin: 0;
+}
+
+.field {
+  display: grid;
+  align-content: start;
+  justify-items: start;
+  gap: var(--space-0_5);
+}
+
+.field dd {
+  margin: 0;
+}

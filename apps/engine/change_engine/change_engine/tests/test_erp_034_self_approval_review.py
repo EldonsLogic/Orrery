@@ -105,12 +105,40 @@ def test_report_returns_the_same_rows_as_the_old_path(tmp_path):
 def test_tenant_a_never_sees_tenant_b(tmp_path):
     path = tmp_path / "p.sqlite3"
     store = journal.ActionPolicyStore(path)
-    for tenant in ("tenant-b", "tenant-a ", "TENANT-A", "tenant-a\x00", "tenant-ab"):
+    for tenant in ("tenant-b", "tenant-a ", "TENANT-A", "tenant-ab"):  # NUL: refused at write (next test)
         put(store, audit(tenant, f"{tenant}-new", NOW))
         put_legacy(path, audit(tenant, f"{tenant}-legacy", NOW))
     put(store, audit("tenant-a", "mine", NOW))
     report = store.self_approved_report("tenant-a", NOW, NOW + timedelta(days=1))
     assert [(r.tenant_id, r.request_id) for r in report] == [("tenant-a", "mine")]
+
+
+def counts(path):
+    with closing(sqlite3.connect(path)) as db:
+        return [db.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0] for table in (
+            "action_policy_audit", "action_policy_claims", "action_policy_admission_keys", "action_policy_outcomes")]
+
+
+def test_nul_tenant_id_is_refused_before_any_write(tmp_path):
+    """Never relies on how SQLite's json_extract treats NUL: the refusal happens before SQL sees the id."""
+    path, nul = tmp_path / "p.sqlite3", "tenant-a\x00"
+    store = journal.ActionPolicyStore(path)
+    put(store, audit("tenant-a", "mine", NOW))
+    before = counts(path)
+    with pytest.raises(ValueError, match="NUL"):
+        put(store, audit(nul, "nul-allow", NOW))
+    assert counts(path) == before
+    with closing(sqlite3.connect(path)) as db, db:  # a claim as older code could have written it
+        db.execute("INSERT INTO action_policy_claims VALUES (?, 'request', 'nul-old')", (nul,))
+    before = counts(path)
+    with pytest.raises(ValueError, match="NUL"):
+        store.record_outcome(nul, "nul-old", "applied")
+    assert counts(path) == before
+    with pytest.raises(ValueError):
+        store.self_approved_report(nul, NOW, NOW + timedelta(days=1))
+    denied = store.record(audit(nul, "nul-deny", NOW, "deny", False), None, (), expires_at=None, clock=lambda: NOW)
+    assert denied.decision == "deny" and counts(path)[0] == before[0] + 1  # the refusal itself stays journaled
+    assert [r.request_id for r in store.self_approved_report("tenant-a", NOW, NOW + timedelta(days=1))] == ["mine"]
 
 
 def test_window_bounds_are_half_open_to_the_microsecond_across_offsets(tmp_path):
@@ -202,9 +230,10 @@ def test_job_delivers_one_review_per_tenant_and_writes_nothing(tmp_path):
     put(store, audit("tenant-a", "a-in", NOW - timedelta(days=1)))
     put(store, audit("tenant-a", "a-late", NOW))  # next week's window
     put(store, audit("tenant-b", "b-in", NOW - timedelta(days=2)))
-    before, delivery = snapshot(path), Delivery()
+    before, raw, delivery = snapshot(path), path.read_bytes(), Delivery()
     delivered = review.deliver_reviews(path, ["tenant-c", "tenant-b", "tenant-a", "tenant-a"], delivery,
                                        lambda: NOW + timedelta(hours=1))
+    assert path.read_bytes() == raw
     assert delivered == tuple(delivery.received)
     assert [(r.tenant_id, r.since, r.until, [x.request_id for x in r.records]) for r in delivery.received] == [
         ("tenant-a", NOW - timedelta(days=7), NOW, ["a-in"]), ("tenant-b", NOW - timedelta(days=7), NOW, ["b-in"]),
@@ -229,6 +258,21 @@ def test_job_refuses_a_missing_journal_or_no_tenants(tmp_path, tenants, error):
     with pytest.raises(error):
         review.deliver_reviews(path, tenants, delivery, lambda: NOW)
     assert not path.exists() and delivery.received == []  # never a fresh, empty journal reported as clean
+
+
+@pytest.mark.parametrize("kind", ["empty", "foreign", "old_schema", "not_sqlite"])
+def test_job_refuses_a_file_that_is_not_a_current_journal_and_leaves_it_unchanged(tmp_path, kind):
+    path, delivery = tmp_path / "p.sqlite3", Delivery()
+    if kind in ("empty", "not_sqlite"):
+        path.write_bytes(b"" if kind == "empty" else b"not a database " * 300)
+    else:  # an unrelated database, or a journal from before ERP-034 that no worker has opened since
+        with closing(sqlite3.connect(path)) as db:
+            db.executescript(OLD_SCHEMA if kind == "old_schema" else "CREATE TABLE ledger (id INTEGER PRIMARY KEY);")
+    before = path.read_bytes()
+    with pytest.raises(ValueError, match="journal"):
+        review.deliver_reviews(path, ("tenant-a",), delivery, lambda: NOW)
+    assert path.read_bytes() == before and delivery.received == []
+    assert [p.name for p in tmp_path.iterdir()] == ["p.sqlite3"]  # no journal side files either
 
 
 def scheduled(monkeypatch, conf, request=None):

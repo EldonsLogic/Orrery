@@ -56,8 +56,9 @@ def deliver_reviews(store_path: str | Path, tenants: Iterable[str], delivery: Re
                     clock: Callable[[], datetime]) -> tuple[SelfApprovalReview, ...]:
     """Build and deliver one review per tenant for the last window; raise if any tenant's review failed.
 
-    `tenants` comes from trusted provisioning, never from a request. A missing journal raises instead of
-    opening a new empty one, which would report a false "nothing self-approved".
+    `tenants` comes from trusted provisioning, never from a request. A missing, empty, foreign or not-yet-migrated
+    journal raises instead of reporting a false "nothing self-approved"; the journal is opened read-only, so the
+    job never creates, migrates or writes it.
     """
     if isinstance(tenants, str):
         raise TypeError("tenants must be a collection of tenant ids")
@@ -66,7 +67,7 @@ def deliver_reviews(store_path: str | Path, tenants: Iterable[str], delivery: Re
         raise ValueError("Review needs at least one tenant")
     if not Path(store_path).is_file():
         raise FileNotFoundError("Action-policy journal not found; no review built")
-    store = ActionPolicyStore(store_path)
+    store = ActionPolicyStore.open_read_only(store_path)
     since, until = review_window(clock())
     delivered, failed = [], []
     for tenant_id in tenants:

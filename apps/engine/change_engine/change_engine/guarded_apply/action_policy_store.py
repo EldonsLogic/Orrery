@@ -185,11 +185,37 @@ class ActionPolicyStore:
                        "(report_self_approved, report_tenant_id, report_decided_ms)")
         db.close()
 
+    @classmethod
+    def open_read_only(cls, path: str | Path) -> "ActionPolicyStore":
+        """ERP-034: open an existing journal for reports only, never creating, migrating or writing it.
+
+        Raises unless the file is a SQLite database whose audit table has the report columns, so an empty,
+        foreign or not-yet-migrated file is never reported as "nothing self-approved". Every later write fails.
+        """
+        uri = Path(path).resolve().as_uri() + "?mode=ro"
+        try:
+            db = sqlite3.connect(uri, uri=True)
+            try:
+                columns = {row[1] for row in db.execute("PRAGMA table_xinfo(action_policy_audit)")}
+            finally:
+                db.close()
+        except sqlite3.Error as exc:
+            raise ValueError("Action-policy journal cannot be read") from exc
+        if not {name for name, _, _ in _REPORT_COLUMNS} <= columns:
+            raise ValueError("File is not an action-policy journal with report columns")
+        store = cls.__new__(cls)
+        store._uri = uri
+        return store
+
     def record(
         self, audit: ActionAudit, idempotency_key: str | None, approvals: tuple[str, ...],
         *, expires_at: datetime | None, clock: Callable[[], datetime],
     ) -> ActionAudit:
         """Commit the decision and its replay claims together, downgrading collisions to denials."""
+        if audit.decision != "deny" and isinstance(audit.tenant_id, str) and "\x00" in audit.tenant_id:
+            # ERP-034: some SQLite versions cut json_extract at NUL, so such a row would carry another tenant's
+            # report column. Refused before any write; a denial is still journaled (never a report candidate).
+            raise ValueError("Tenant id contains NUL; not admitted")
         db = sqlite3.connect(self._uri, uri=True)
         try:
             with db:
@@ -252,14 +278,15 @@ class ActionPolicyStore:
 
         Read-only, from the persisted journal, ordered by decision time (append order breaks ties).
         Records are the stored audit snapshots, so no payload fields beyond the audit's own. Fails closed:
-        a blank or non-text tenant, a non-aware instant or a window with since >= until raises ValueError,
-        and an unreadable journal row raises instead of being skipped.
+        a blank, non-text or NUL-containing tenant, a non-aware instant or a window with since >= until raises
+        ValueError, and any journal row that is not JSON raises instead of being skipped.
         ERP-034: SQL picks rows by the indexed flag, tenant and time columns before any decode, so only this
-        tenant's self-approved allows near the window are decoded. Each is checked again after decoding: one
-        outside the exact window is dropped, one whose record disagrees with its columns raises.
+        tenant's self-approved allows near the window are decoded. A JSON row that cannot be decoded therefore
+        raises only when it is such a candidate. Each candidate is checked again after decoding: one outside
+        the exact window is dropped, one whose record disagrees with its columns raises.
         """
-        if not (type(tenant_id) is str and tenant_id.strip() and valid_instant(since) and valid_instant(until)
-                and since < until):
+        if not (type(tenant_id) is str and tenant_id.strip() and "\x00" not in tenant_id and valid_instant(since)
+                and valid_instant(until) and since < until):
             raise ValueError("Report needs a tenant and a non-empty window of aware instants")
         db = sqlite3.connect(self._uri, uri=True)
         try:
@@ -297,6 +324,8 @@ class ActionPolicyStore:
 
     def record_outcome(self, tenant_id: str, request_id: str, status: str) -> None:
         """Append an outcome only for an admitted request, preserving all replay claims."""
+        if isinstance(tenant_id, str) and "\x00" in tenant_id:
+            raise ValueError("Tenant id contains NUL; no outcome recorded")
         db = sqlite3.connect(self._uri, uri=True)
         try:
             with db:

@@ -62,3 +62,20 @@ Unknown.
 
 ## Next step
 Cross-model security review and Eldon's Tier 3 line-by-line review; add the new test file to the ERP-023/029/033 step in `.github/workflows/tests.yml`; plan rows for the owner-delivery channel and the `tenant_role_holders` resolver.
+
+## Fix round 1
+Eldon's review (Claude Sonnet, REQUEST_CHANGES at 5b38dca8) and the earlier RULES 42 review. Builder: Claude Opus 5.5 (the author), security task; advisor calls: 2. Paths below are under `apps/engine/change_engine/change_engine/`.
+
+### What changed
+- Finding 1, fail-open on a wrong or emptied journal: new `ActionPolicyStore.open_read_only` (`guarded_apply/action_policy_store.py:188-209`) opens the file with SQLite `mode=ro`, raises unless the audit table has all three report columns, runs no DDL and keeps `mode=ro` for every later query, so any write fails. `deliver_reviews` uses it instead of the full constructor (`guarded_apply/self_approval_review.py:70`; docstring `:59-61`). A 0-byte file, an unrelated database, a file that is not SQLite and a journal from before ERP-034 that no worker has migrated all raise and stay byte for byte unchanged. This replaces the Design line above saying the job migrates an old file when it opens it first: it never does now.
+- Finding 2, NUL in a tenant id: `record()` raises before connecting when a decision other than deny carries a tenant id containing NUL (`action_policy_store.py:215-218`). A denial with such an id is still journaled (its flag column is 0 on every SQLite version, so it is never a report candidate). `record_outcome` refuses NUL before writing (`:327-328`), and `self_approved_report` refuses it in its argument check (`:288-289`). Only NUL is refused, as the enforcer's identifier rule refuses no other control character.
+- Finding 3: the `self_approved_report` docstring now says a non-JSON row always raises and a JSON row that cannot be decoded raises only when it is a candidate for that tenant (`:281-286`).
+- Item 4(c), `_site_tenant` against journal tenant ids: no change. ADR-0099 (tenant id format) is Proposed, not Accepted, and ERP-039 (`doing`) owns aligning the emitter's pattern with it; no accepted rule or shared engine validator exists to reuse.
+
+### Tests
+- `tests/test_erp_034_self_approval_review.py`: `test_tenant_a_never_sees_tenant_b` no longer writes a NUL id (`:108`); new `test_nul_tenant_id_is_refused_before_any_write` (`:122`, row counts of all four tables unchanged, no reliance on how `json_extract` treats NUL); new `test_job_refuses_a_file_that_is_not_a_current_journal_and_leaves_it_unchanged` (`:264`, four file kinds, bytes and directory listing unchanged); the delivering test also compares file bytes (`:236`).
+- ERP-023, ERP-029, ERP-033 and ERP-034 files: 234 passed on Python 3.12.3 with SQLite 3.45.1, and 234 passed inside the pinned engine image (Python 3.11.18, SQLite 3.40.1, the version where the NUL defect showed), checkout mounted read-only, no network.
+- Mutation checks, each reverted afterwards: the job back on the full constructor (4 failed), a table-only journal check (1 failed, the old-schema case), and removing the NUL guard in `record()`, `record_outcome` or the report (1 failed each).
+
+### Known limit
+- An allow row with a NUL tenant id written before this fix (or straight into the file) still makes that tenant's report raise on SQLite 3.40.1. That fails closed (a blocked report, not a leak); `record()` can no longer write one.

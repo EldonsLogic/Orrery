@@ -1547,11 +1547,12 @@ def _extract_doc_tax_rate(doc: Any) -> Decimal | None:
     return None
 
 
-def _extract_line_vat_rate(item: Any, doc_default_rate: Decimal | None) -> Decimal:
+def _line_vat_rate_and_source(item: Any, doc_default_rate: Decimal | None) -> tuple[Decimal, bool]:
+    """The line's rate, and True when it came from the line itself (its own rate or item tax)."""
     explicit = _get_attr_or_key(item, "vat_rate")
     if explicit not in (None, ""):
         dec = _doc_num_to_dec(explicit, "item vat_rate")
-        return (dec / Decimal("100")).normalize() if dec > Decimal("1") else dec
+        return ((dec / Decimal("100")).normalize() if dec > Decimal("1") else dec), True
     item_tax_rate_raw = _get_attr_or_key(item, "item_tax_rate")
     if isinstance(item_tax_rate_raw, str) and item_tax_rate_raw.strip():
         try:
@@ -1559,16 +1560,16 @@ def _extract_line_vat_rate(item: Any, doc_default_rate: Decimal | None) -> Decim
             if isinstance(parsed, dict) and parsed:
                 first_rate = next(iter(parsed.values()))
                 dec = _doc_num_to_dec(first_rate, "item_tax_rate")
-                return (dec / Decimal("100")).normalize() if dec > Decimal("1") else dec
+                return ((dec / Decimal("100")).normalize() if dec > Decimal("1") else dec), True
         except Exception:
             pass
     elif isinstance(item_tax_rate_raw, Mapping) and item_tax_rate_raw:
         first_rate = next(iter(item_tax_rate_raw.values()))
         dec = _doc_num_to_dec(first_rate, "item_tax_rate")
-        return (dec / Decimal("100")).normalize() if dec > Decimal("1") else dec
+        return ((dec / Decimal("100")).normalize() if dec > Decimal("1") else dec), True
     if doc_default_rate is not None:
-        return doc_default_rate
-    return _ZERO
+        return doc_default_rate, False
+    return _ZERO, False
 
 
 def sales_invoice_to_zatca_dict(
@@ -1593,8 +1594,11 @@ def sales_invoice_to_zatca_dict(
     fm = _resolve_frappe_module(frappe_module)
 
     company_name = _get_attr_or_key(doc, "company")
+    company_unloaded = False
     if company_doc is None and company_name:
         company_doc = _load_doc_safe(fm, "Company", company_name)
+        # The engine is there but the Company record is not: its country is unknown (PR 678, L1).
+        company_unloaded = fm is not None and company_doc is None
 
     comp_addr_name = _get_attr_or_key(doc, "company_address")
     if company_address_doc is None and comp_addr_name:
@@ -1639,6 +1643,10 @@ def sales_invoice_to_zatca_dict(
         "name_ar": seller_name_ar,
         "cr_number": seller_cr,
     }
+    # The Company record's country, also when the invoice has no company address: the branded
+    # neutral mode refuses a UAE supplier (ERP-037, the ERP-016 re-review). Not printed by ERP-007.
+    if seller_country:
+        seller_dict["country_code"] = seller_country
     seller_addr = _extract_address_dict(company_address_doc, default_country=seller_country)
     if seller_addr:
         seller_dict["address"] = seller_addr
@@ -1677,6 +1685,9 @@ def sales_invoice_to_zatca_dict(
         resolved_mode = "zatca_sa" if (is_ksa_company or is_ksa_sar) else "neutral"
     else:
         resolved_mode = mode
+    if resolved_mode == "neutral" and company_unloaded:
+        # Without the country the neutral UAE refusal cannot run, so refuse (PR 678 round 1, L1).
+        raise ValueError("The supplier's company record could not be loaded; the invoice is not printed")
 
     explicit_inv_type = str(_get_attr_or_key(doc, "custom_zatca_invoice_type") or "").strip().lower()
     if explicit_inv_type in ("standard", "simplified"):
@@ -1718,7 +1729,7 @@ def sales_invoice_to_zatca_dict(
         if negate_return and qty_dec < _ZERO:
             qty_dec = abs(qty_dec)
         rate_dec = _doc_num_to_dec(_get_attr_or_key(item, "rate", 0), "item rate")
-        vat_rate = _extract_line_vat_rate(item, doc_default_rate)
+        vat_rate, rate_from_line = _line_vat_rate_and_source(item, doc_default_rate)
         ex_code = _get_attr_or_key(item, "custom_exemption_reason_code") or _get_attr_or_key(
             item, "exemption_reason_code"
         )
@@ -1766,6 +1777,12 @@ def sales_invoice_to_zatca_dict(
             "exemption_reason_code": ex_code,
             "exemption_reason_text": ex_text,
         }
+        if (resolved_mode == "neutral" and not rate_from_line
+                and (doc_default_rate is None or doc_default_rate == _ZERO) and tax_total != _ZERO):
+            # No rate found for the line while the totals carry VAT: send none rather than 0.00,
+            # so the branded neutral renderer refuses it (PR 678 round 1, M1). ERP-007 prints an
+            # absent rate as 0% exactly as before; ZATCA mode is untouched.
+            del line_dict["vat_rate"]
         if line_amount_dec is not None:
             line_dict["line_net_amount"] = _fmt_engine_total(line_amount_dec)
         # The engine's spread of a document discount onto this line, passed through as it is

@@ -174,14 +174,14 @@ test('a failing rate-limit store: pay fails closed (503), unsubscribe fails open
   assert.equal((await post(h, `/unsubscribe/${tok('unsubscribe')}`)).status, 200);
 });
 
-test('missing client address header: logged once in production, same strict bucket, no higher limit', async () => {
+test('missing client address header: logged once a minute in production, same strict bucket, no higher limit', async () => {
   const logs = [];
-  const h = mkHandler({ production: true, logger: { warn: (m) => logs.push(m) } });
+  const h = mkHandler({ production: true, logger: { error: (m) => logs.push(m) } });
   for (let i = 0; i < 3; i++) await get(h, '/x');
   assert.equal(logs.length, 1);
   assert.doesNotMatch(logs[0], /token|198\./);
   const quiet = [];
-  await get(mkHandler({ logger: { warn: (m) => quiet.push(m) } }), '/x');
+  await get(mkHandler({ logger: { error: (m) => quiet.push(m) } }), '/x');
   assert.equal(quiet.length, 0);
   const s = memoryStore();
   const h2 = mkHandler({ store: s });

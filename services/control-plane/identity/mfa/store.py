@@ -43,6 +43,7 @@ class RecoveryRecord:
 class Attempts:
     allowed: bool
     locked_until: int = 0
+    new_lock: bool = False  # this attempt started the lock (F4: notice once per lock)
 
 
 class FactorRepository(Protocol):
@@ -91,7 +92,8 @@ class FactorRepository(Protocol):
         An escalating key (max_lockout > lockout) also locks once it has counted
         more than 2 x max_attempts attempts since its last lock, however they
         are spread over windows, so guesses paced under max_attempts per window
-        still reach the next, doubled lock (F5).
+        still reach the next, doubled lock (F5). `new_lock` is True only on the
+        attempt that set the lock, in the same atomic step (F4).
         A refused attempt still writes the row (its last-seen time), so a
         refusal costs the same store write as a counted attempt."""
 
@@ -119,8 +121,27 @@ class FactorRepository(Protocol):
 
     def expire_attempts(self, now: int, retention: int, proven_ttl: int) -> int:
         """Delete attempt rows idle for `retention` seconds or more and not
-        locked or backing off at `now`, and proven-source rows older than
-        `proven_ttl`; return how many (the real store's TTL job)."""
+        locked or backing off at `now`, proven-source rows older than
+        `proven_ttl` and step-up grants past their expiry; return how many (the
+        real store's TTL job)."""
+
+    # N5: a factor change is marked before its write and unmarked after its
+    # follow-up (flag and session end); a mark left behind is repaired first.
+    def begin_change(self, realm: str, subject_id: str, token: str, now: int) -> None:
+        """Record a factor change in progress (written before the factor write)."""
+
+    def pending_changes(self, realm: str, subject_id: str) -> tuple:
+        """The subject's unfinished changes as (token, started_at) pairs."""
+
+    def end_change(self, realm: str, subject_id: str, token: str) -> None:
+        """Forget one finished change."""
+
+    # F2: single-use, action-bound step-up grants, keyed by the ticket's SHA-256.
+    def put_step_up(self, ticket_hash: str, grant) -> None: ...
+
+    def take_step_up(self, ticket_hash: str):
+        """Atomically remove and return the grant (None if unknown or taken): a
+        grant is returned at most once, whatever the caller does with it."""
 
 
 @dataclass
@@ -142,6 +163,8 @@ class InMemoryFactorRepository:
         self._recovery: dict = {}  # (realm, subject) -> tuple of RecoveryRecord
         self._attempts: dict = {}  # key -> _Row
         self._proven: dict = {}  # (subject, source) key -> last successful sign-in
+        self._changes: dict = {}  # (realm, subject) -> {token: started_at}
+        self._grants: dict = {}  # ticket hash -> StepUpGrant
 
     def _active_count(self, realm, subject_id):
         return sum(1 for f in self._factors.values() if f.realm == realm
@@ -241,7 +264,7 @@ class InMemoryFactorRepository:
                                           and r.total > 2 * max_attempts):
                 r.locked = now + min(max_lockout, lockout * 2 ** min(r.strikes, 32))
                 r.strikes += 1
-                return Attempts(False, r.locked)
+                return Attempts(False, r.locked, new_lock=True)
             return Attempts(True, 0)
 
     def begin_backoff(self, key, now, free, base, cap, retention):
@@ -284,4 +307,30 @@ class InMemoryFactorRepository:
             gone = [k for k, at in self._proven.items() if now - at >= proven_ttl]
             for k in gone:
                 del self._proven[k]
-            return len(old) + len(gone)
+            spent = [k for k, g in self._grants.items() if g.expires_at <= now]
+            for k in spent:
+                del self._grants[k]
+            return len(old) + len(gone) + len(spent)
+
+    def begin_change(self, realm, subject_id, token, now):
+        with self._lock:
+            self._changes.setdefault((realm, subject_id), {})[token] = now
+
+    def pending_changes(self, realm, subject_id):
+        with self._lock:
+            return tuple(self._changes.get((realm, subject_id), {}).items())
+
+    def end_change(self, realm, subject_id, token):
+        with self._lock:
+            marks = self._changes.get((realm, subject_id), {})
+            marks.pop(token, None)
+            if not marks:
+                self._changes.pop((realm, subject_id), None)
+
+    def put_step_up(self, ticket_hash, grant):
+        with self._lock:
+            self._grants[ticket_hash] = grant
+
+    def take_step_up(self, ticket_hash):
+        with self._lock:
+            return self._grants.pop(ticket_hash, None)

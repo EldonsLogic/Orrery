@@ -48,7 +48,17 @@ mfa=true and auth_time=now through the existing IdentityService. Rules:
   failure is audited platform-only and only costs back-off later. Secrets are injected opaque values: a SecretBox (AEAD bound to
   realm, subject and factor) seals TOTP keys; a PasswordVerifier,
   BootstrapAuthority and SourceThrottle come from the identity provider and
-  gateway. Nothing secret is audited or put in an error."""
+  gateway. Nothing secret is audited or put in an error.
+- SEC-026 slice 2 (ADR-0047 N5, F2, F4): a factor change is marked in the
+  factor store and ends every session before its write, then sets the flag and
+  ends sessions again and unmarks; a mark left by a failure is repaired (flag
+  re-derived, sessions ended) before any sign-in issues a token or any session
+  call proceeds, and a repair that fails denies (IDN-064). `step_up_for` mints a
+  single-use grant bound to session, action, target and payload digest;
+  `redeem_step_up` spends it (IDN-065 for every failure). A required `notices`
+  outbox gets {event, realm, subject} on factor add, removal, recovery
+  regeneration and each new lock of the account, lane or step-up key; never
+  for a (subject, source) or padding key, which a stranger can trip."""
 
 import secrets
 from dataclasses import dataclass, field, replace
@@ -56,11 +66,11 @@ from typing import Callable, Optional
 
 from ..audit import DENY
 from ..errors import IdentityError
-from ..models import Realm, TokenPair
+from ..models import PrincipalKind, Realm, TokenPair
 from ..policy import mfa_required, resolve_roles
 from ..service import STEP_UP_MAX_AGE, IdentityService
 from ..tokens import AccessClaims, check_live
-from . import recovery, totp
+from . import recovery, stepup, totp
 from .ports import BootstrapAuthority, PasswordVerifier, SecretBox, SourceThrottle
 from .store import FactorRepository, FactorStatus, RecoveryRecord, TotpFactor
 
@@ -89,6 +99,8 @@ class MfaConfig:
     backoff_base: int = 1
     backoff_cap: int = 60
     proven_source_ttl: int = 30 * 86_400
+    change_lease: int = 60  # a factor-change mark younger than this may still finish
+    step_up_grant_ttl: int = 120  # an action-bound step-up grant lives this long
     issuer_label: str = "Platform"
 
 
@@ -118,13 +130,16 @@ def _context(f: TotpFactor) -> str:
 class MfaService:
     def __init__(self, *, idn: IdentityService, factors: FactorRepository, box: SecretBox,
                  passwords: PasswordVerifier, sources: SourceThrottle,
+                 notices: Optional[Callable[[dict], None]] = None,
                  bootstrap: Optional[BootstrapAuthority] = None,
                  rng: Callable[[int], bytes] = secrets.token_bytes,
                  config: MfaConfig = MfaConfig()):
         c = config
         if (min(c.max_attempts, c.attempt_window, c.lockout, c.pending_ttl, c.max_factors,
                 c.recovery_codes, c.kdf_iterations, c.bootstrap_ttl, c.max_lockout,
-                c.backoff_free, c.backoff_base, c.backoff_cap, c.proven_source_ttl) <= 0
+                c.backoff_free, c.backoff_base, c.backoff_cap, c.proven_source_ttl,
+                c.change_lease, c.step_up_grant_ttl) <= 0
+                or c.step_up_grant_ttl > STEP_UP_MAX_AGE or not callable(notices)
                 or c.max_lockout < c.lockout or c.backoff_cap < c.backoff_base
                 or c.attempt_retention < c.max_lockout + c.attempt_window
                 or c.attempt_retention < c.backoff_cap + c.attempt_window
@@ -132,6 +147,7 @@ class MfaService:
             raise IdentityError("IDN-051")
         self.idn, self.factors, self.box, self.passwords = idn, factors, box, passwords
         self.bootstrap, self.sources, self.rng, self.cfg = bootstrap, sources, rng, c
+        self.notices = notices
 
     # -- helpers ----------------------------------------------------------
     @staticmethod
@@ -189,8 +205,10 @@ class MfaService:
         return bytes(raw)
 
     def _caller(self, claims) -> tuple:
-        """A live, unrevoked session of this realm; returns (realm, subject)."""
+        """A live, unrevoked session of this realm; returns (realm, subject). A
+        half-done factor change is repaired first, which ends this session too."""
         check_live(claims, self.idn.now())
+        self._repair(claims.realm, claims.subject)
         if claims.realm is Realm.CUSTOMER:
             m = self._io(self.idn.active_membership, claims.subject, claims.tenant)
             if m.session_version != claims.session_version:
@@ -215,12 +233,10 @@ class MfaService:
         flag is derived inside the write (PLT-048)."""
         repo = self.idn.repo
         if realm is Realm.CUSTOMER:
-            enrolled = bool(self._active(realm, subject_id))
-            person = self._io(repo.get_person, subject_id)
-            if person is None:
+            # only the flag, on the current row: a concurrent deactivation is kept (N2)
+            if not self._io(repo.set_person_mfa, subject_id,
+                            lambda: bool(self._active(realm, subject_id))):
                 raise IdentityError("IDN-010")
-            if person.mfa_enrolled is not enrolled:
-                self._io(repo.put_person, replace(person, mfa_enrolled=enrolled))
             self._io(self.idn.end_person_sessions, subject_id)
         else:
             # only these fields, on the current row: a concurrent revocation is kept
@@ -228,11 +244,90 @@ class MfaService:
                             lambda: bool(self._active(realm, subject_id))):
                 raise IdentityError("IDN-010")
 
-    def _tick(self, key: str, escalate: bool) -> bool:
+    def _end_sessions(self, realm: Realm, subject_id: str) -> None:
+        if realm is Realm.CUSTOMER:
+            self._io(self.idn.end_person_sessions, subject_id)
+        elif not self._io(self.idn.repo.bump_staff_session, subject_id):
+            raise IdentityError("IDN-010")
+
+    def _begin_change(self, realm: Realm, subject_id: str) -> str:
+        """N5: mark, then end every session, before the factor write; so a failure
+        after the write leaves no live session and a mark that is repaired first."""
+        token = self._random(16).hex()
+        self._io(self.factors.begin_change, realm.value, subject_id, token, self.idn.now())
+        self._end_sessions(realm, subject_id)
+        return token
+
+    def _finish_change(self, realm: Realm, subject_id: str, token: str) -> None:
+        self._after_change(realm, subject_id)
+        self._io(self.factors.end_change, realm.value, subject_id, token)
+
+    def _repair(self, realm: Realm, subject_id: str) -> int:
+        """Re-derive the flag and end sessions while any change is marked. A mark
+        younger than change_lease may belong to a change still running and is
+        kept (its own finish removes it); older marks are removed after repair.
+        Returns how many marks remain. The caller's session is checked after this
+        (fail closed: a revoked but unexpired token can cause the repair writes)."""
+        pending = self._marks(realm, subject_id)
+        if not pending:
+            return 0
+        self._after_change(realm, subject_id)
+        now = self.idn.now()
+        lease = self.cfg.change_lease
+        # A mark younger than the lease is kept; so is one less than a lease ahead
+        # of this clock (writers' clocks may disagree a little). A mark a full
+        # lease or more ahead is not trusted to keep anyone out (#651 L2).
+        stale = tuple(token for token, at in pending
+                      if not _is_int(at) or abs(now - at) >= lease)
+        if stale:  # queued before the marks go: the stopped change may have sent none (L5)
+            self._notice("mfa.factor_changed", realm, subject_id)
+        for token in stale:
+            self._io(self.factors.end_change, realm.value, subject_id, token)
+        return len(pending) - len(stale)
+
+    def _marks(self, realm: Realm, subject_id: str) -> tuple:
+        """The subject's open change marks; anything but a tuple of (str, _) pairs
+        is a store failure (IDN-064), never "no marks"."""
+        pending = self._io(self.factors.pending_changes, realm.value, subject_id)
+        if not isinstance(pending, tuple) or not all(
+                isinstance(p, tuple) and len(p) == 2 and isinstance(p[0], str) for p in pending):
+            raise IdentityError("IDN-064")
+        return pending
+
+    def _minted_in_time(self, realm: Realm, subject_id: str, active: tuple) -> bool:
+        """After the mint: no change mark is open and the active factor set is the
+        one the sign-in was checked against. A change that started and finished
+        between the first mark read and the mint leaves no mark but a different
+        set (#651 M1). Any doubt, including any store error, answers False."""
+        try:
+            if self._marks(realm, subject_id):
+                return False
+            now_ids = {f.factor_id for f in self._active(realm, subject_id)}
+        except Exception:
+            return False
+        return now_ids == {f.factor_id for f in active}
+
+    def _notice(self, event: str, realm: Realm, subject_id: str) -> None:
+        """F4: ids and an event code only. The outbox must only enqueue (constant
+        work); a failure is audited platform-only and never blocks or undoes."""
+        try:
+            self.notices({"event": event, "realm": realm.value, "subject": subject_id})
+        except Exception:
+            try:
+                self.idn.audit.record(at=self.idn.now(), action="mfa.notice", decision=DENY,
+                                      code="IDN-064", realm=realm.value, subject=subject_id,
+                                      tenant=None, detail=event)
+            except Exception:
+                pass
+
+    def _tick(self, key: str, escalate: bool, owner: Optional[tuple] = None) -> bool:
+        """`owner` (realm, subject): send a lock notice when this attempt locks the key."""
         c = self.cfg
         a = self._io(self.factors.begin_attempt, key, self.idn.now(), c.attempt_window,
                      c.max_attempts, c.lockout, c.max_lockout if escalate else c.lockout,
                      c.attempt_retention)
+        if owner is not None and a.allowed is not True and a.new_lock is True:
+            self._notice("mfa.locked", *owner)
         return a.allowed is True
 
     def _count(self, key: str) -> None:
@@ -245,7 +340,8 @@ class MfaService:
         """Code guesses on a live session or bootstrap factor (step-up, confirm):
         an escalating key of their own that sign-in never reads, so someone
         holding only a session cannot lock the owner out of sign-in."""
-        if not self._tick(self._stepup_key(realm, subject_id), escalate=True):
+        if not self._tick(self._stepup_key(realm, subject_id), escalate=True,
+                          owner=(realm, subject_id)):
             raise IdentityError("IDN-061")
 
     def _password_gate(self, realm: Realm, subject_id: str, source: str,
@@ -289,7 +385,7 @@ class MfaService:
         lane lock, not an unbounded number."""
         if password_ok or (lane and code_ok):
             key = (self._lane_key if lane else self._account_key)(realm, subject_id)
-            return self._tick(key, escalate=True) and password_ok
+            return self._tick(key, escalate=True, owner=(realm, subject_id)) and password_ok
         # same call and arguments as the account or lane key, so the store work
         # (count, lock, escalation) has the same shape; its answer is ignored
         self._tick(self._pad_key(realm, subject_id), escalate=True)
@@ -423,6 +519,14 @@ class MfaService:
                 raise IdentityError("IDN-060")  # wrong password, or account locked (N3)
             if (active and match is None) or (not active and code is not None):
                 raise IdentityError("IDN-060")
+            # N5: a half-done change is finished first, and no token starts inside an
+            # unfinished one (a mark still running could fail after this sign-in).
+            # Password and factor were right, so this refusal is not a guess: the
+            # attempts counted for it are released (#651 delta item 2).
+            if self._repair(realm, subject_id):
+                self._release(counted + ((self._lane_key if lane else self._account_key)(
+                    realm, subject_id),))
+                raise IdentityError("IDN-064")
             self._precheck(realm, subject_id, tenant_id, mfa=bool(active))
             if active:
                 self._consume(realm, subject_id, match)
@@ -430,6 +534,13 @@ class MfaService:
             for k in counted:
                 self._clear_key(k)
             pair = self._issue(realm, subject_id, tenant_id, mfa=bool(active))
+            # A change marks before it ends sessions, so a mark seen now covers a
+            # change still open; a changed factor set covers one that already
+            # finished. Either way end what was just minted and hand nothing out
+            # (#651 delta item 1, partner M1).
+            if not self._minted_in_time(realm, subject_id, active):
+                self._end_sessions(realm, subject_id)
+                raise IdentityError("IDN-064")
             self._remember(realm, subject_id, source)
             return pair
 
@@ -460,17 +571,59 @@ class MfaService:
         """Fresh factor check on a live session; returns a token with auth_time=now."""
         realm, sid = self._caller_safe(claims)
         with self.idn.decision("mfa.step_up", realm, sid, getattr(claims, "tenant", None)):
-            self._caller(claims)
-            active = self._active(realm, sid)
-            if not active:
-                raise IdentityError("IDN-013")
-            self._attempt(realm, sid)
-            match = self._match(realm, sid, code, active)
-            if match is None:
-                raise IdentityError("IDN-060")
-            self._consume(realm, sid, match)
-            self._clear_key(self._stepup_key(realm, sid))  # the factor, not the password: own key only
+            self._fresh_factor(claims, code)
             return self._issue(realm, sid, claims.tenant, mfa=True)
+
+    def _fresh_factor(self, claims, code) -> None:
+        realm, sid = self._caller(claims)
+        active = self._active(realm, sid)
+        if not active:
+            raise IdentityError("IDN-013")
+        self._attempt(realm, sid)
+        match = self._match(realm, sid, code, active)
+        if match is None:
+            raise IdentityError("IDN-060")
+        self._consume(realm, sid, match)
+        self._clear_key(self._stepup_key(realm, sid))  # the factor, not the password: own key only
+
+    def step_up_for(self, claims: AccessClaims, code, action, target, digest) -> str:
+        """F2: a fresh factor check that mints a single-use ticket bound to this
+        session, `action`, `target` and the payload's SHA-256 `digest` (hex)."""
+        realm, sid = self._caller_safe(claims)
+        ok = stepup.binding_ok(action, target, digest)
+        with self.idn.decision("mfa.step_up_grant", realm, sid, getattr(claims, "tenant", None),
+                               action if ok else ""):
+            if not ok:
+                raise IdentityError("IDN-065")
+            if getattr(claims, "kind", None) is not PrincipalKind.HUMAN:
+                raise IdentityError("IDN-070")
+            self._fresh_factor(claims, code)
+            ticket = self._random(32).hex()
+            grant = stepup.StepUpGrant(realm.value, sid, claims.tenant, claims.session_id,
+                                       action, target, digest,
+                                       self.idn.now() + self.cfg.step_up_grant_ttl)
+            self._io(self.factors.put_step_up, stepup.ticket_hash(ticket), grant)
+            return ticket
+
+    def redeem_step_up(self, claims: AccessClaims, ticket, action, target, digest) -> None:
+        """Spend a ticket from `step_up_for` for exactly this session, action,
+        target and digest. The session is checked first (IDN-009 or IDN-010 for a
+        dead one, IDN-064 if a repair fails); after that any mismatch, reuse or
+        expiry is IDN-065 and burns the ticket."""
+        realm, sid = self._caller_safe(claims)
+        ok = stepup.binding_ok(action, target, digest)
+        with self.idn.decision("mfa.step_up_redeem", realm, sid, getattr(claims, "tenant", None),
+                               action if ok else ""):
+            self._caller(claims)
+            if not isinstance(ticket, str) or not 0 < len(ticket) <= MAX_ID:
+                raise IdentityError("IDN-065")
+            grant = self._io(self.factors.take_step_up, stepup.ticket_hash(ticket))
+            want = (realm.value, sid, claims.tenant, claims.session_id, action, target, digest)
+            if (not ok or not isinstance(grant, stepup.StepUpGrant)
+                    or not _is_int(grant.expires_at) or self.idn.now() >= grant.expires_at
+                    or (grant.realm, grant.subject_id, grant.tenant_id, grant.session_id,
+                        grant.action, grant.target, grant.digest) != want):
+                raise IdentityError("IDN-065")
 
     @staticmethod
     def _caller_safe(claims) -> tuple:
@@ -581,12 +734,14 @@ class MfaService:
             counter = totp.verify(self._key_of(f), code, self.idn.now(), -1, **self._params(f))
             if counter is None:
                 raise IdentityError("IDN-060")
+            token = self._begin_change(realm, subject_id)
             count = self._io(self.factors.activate_factor, factor_id, counter)
             if not _is_int(count) or count < 1:
                 raise IdentityError("IDN-062")
+            self._notice("mfa.factor_added", realm, subject_id)  # sent even if a follow-up fails
             self._clear_key(self._stepup_key(realm, subject_id))  # own key only, like step-up
             codes = self._new_recovery(realm, subject_id) if count == 1 else ()
-            self._after_change(realm, subject_id)
+            self._finish_change(realm, subject_id, token)
             return codes
 
     # -- recovery codes ---------------------------------------------------
@@ -608,7 +763,9 @@ class MfaService:
             self.idn.require_step_up(claims)
             if not self._active(realm, sid):
                 raise IdentityError("IDN-062")
-            return self._new_recovery(realm, sid)
+            codes = self._new_recovery(realm, sid)
+            self._notice("mfa.recovery_regenerated", realm, sid)
+            return codes
 
     # -- removal ----------------------------------------------------------
     def remove_factor(self, claims: AccessClaims, factor_id) -> None:
@@ -620,14 +777,19 @@ class MfaService:
             if f is None or f.realm != realm.value or f.subject_id != sid:
                 raise IdentityError("IDN-063")
             keep_one = self._must_keep(realm, sid)
+            if (keep_one and f.status is FactorStatus.ACTIVE
+                    and len(self._active(realm, sid)) <= 1):
+                raise IdentityError("IDN-062")  # refused before any session ends
+            token = self._begin_change(realm, sid) if f.status is FactorStatus.ACTIVE else None
             # one atomic write: never leaves zero factors when policy demands one
             left = self._io(self.factors.remove_factor, factor_id, realm.value, sid, keep_one)
             if not _is_int(left) or left < 0:
                 raise IdentityError("IDN-062")
-            if f.status is FactorStatus.ACTIVE:
+            if token is not None:
+                self._notice("mfa.factor_removed", realm, sid)  # sent even if a follow-up fails
                 if left == 0:
                     self._io(self.factors.clear_recovery_if_no_active, realm.value, sid)
-                self._after_change(realm, sid)
+                self._finish_change(realm, sid, token)
 
     def _must_keep(self, realm: Realm, subject_id: str) -> bool:
         """The last factor stays when policy demands MFA: always for staff, and

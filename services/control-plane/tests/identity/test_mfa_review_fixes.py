@@ -151,8 +151,10 @@ def two_factor_world(w):
 def test_concurrent_removes_never_leave_zero_factors_when_mfa_is_required(w):
     m, repo, a, b = two_factor_world(w)
     w.repo.put_tenant(type(w.repo.get_tenant("t-a"))("t-a", mfa_for_all=True))
-    c1, c2 = w.claims("p-clerk"), w.claims("p-clerk")
-    repo.before_remove = lambda: m.svc.remove_factor(c2, b)  # the other remove commits first
+    c1 = w.claims("p-clerk")
+    # the other remove's write commits first (its session call would now find every
+    # session ended by this change, SEC-026 N5, so the race is replayed at the store)
+    repo.before_remove = lambda: repo.remove_factor(b, "customer", "p-clerk", True)
     assert code(lambda: m.svc.remove_factor(c1, a)) == "IDN-062"
     assert [f.factor_id for f in m.svc._active(Realm.CUSTOMER, "p-clerk")] == [a]
     assert w.repo.get_person("p-clerk").mfa_enrolled is True
@@ -161,8 +163,8 @@ def test_concurrent_removes_never_leave_zero_factors_when_mfa_is_required(w):
 
 def test_concurrent_removes_when_optional_end_consistent(w):
     m, repo, a, b = two_factor_world(w)
-    c1, c2 = w.claims("p-clerk"), w.claims("p-clerk")
-    repo.before_remove = lambda: m.svc.remove_factor(c2, b)
+    c1 = w.claims("p-clerk")
+    repo.before_remove = lambda: repo.remove_factor(b, "customer", "p-clerk", False)
     m.svc.remove_factor(c1, a)
     assert m.svc._active(Realm.CUSTOMER, "p-clerk") == ()
     assert w.repo.get_person("p-clerk").mfa_enrolled is False

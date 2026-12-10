@@ -54,7 +54,7 @@ def test_missing_source_is_refused_and_writes_no_counter(w):
 def test_source_throttle_is_required(m):
     with pytest.raises(IdentityError) as exc:
         MfaService(idn=m.w.idn, factors=m.factors, box=m.box, passwords=m.passwords,
-                   sources=None, config=FAST)
+                   notices=m.notices, sources=None, config=FAST)
     assert exc.value.code == "IDN-051"
 
 
@@ -63,7 +63,7 @@ def test_source_throttle_is_required(m):
 def test_config_must_keep_live_locks_and_back_off_sane(m, bad):
     with pytest.raises(IdentityError):
         MfaService(idn=m.w.idn, factors=m.factors, box=m.box, passwords=m.passwords,
-                   sources=m.sources, config=replace(FAST, **bad))
+                   notices=m.notices, sources=m.sources, config=replace(FAST, **bad))
 
 
 # -- N1: per-account back-off, never a lockout for a proven source ----------------

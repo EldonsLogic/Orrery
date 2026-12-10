@@ -47,3 +47,23 @@ Fixed in this PR, tests first (18 new cases failed before the fix):
 - **Size cap:** a total cap (`MAX_TOTAL_CHARS`) on `swap_value` and `restore_value` refuses an oversized call.
 
 Remaining documented limits: a gap of 3 or more characters inside a number, and other multipliers (`1.2m`, `مليون`). Over-refusal of nested-bracket text and `employee_id_12` is left for the wiring step.
+
+## Partner review round 1 (sayegh9, 281b34c5, CHANGES_REQUESTED) and partner decision
+- **Partner decision:** the partner chose option C on #707 (comment 7587078901): all Egyptian customers. Recorded without editing any accepted ADR:
+  - new ADR-0122 (Proposed), which amends Q-880 and Q-881 for Egypt;
+  - new open question Q-891 (answered), with a short pointer added to Q-880 and Q-881;
+  - the INDEX row and the OPR-045 row now name Q-880 as well (M2).
+- **Code, tests first (27 new cases failed before the fix):**
+  - H1: `ألفًا`, `ألفا`, `آلافا` and `thousands` are now matched, as are `12kEGP` and `12 ألف و500`.
+  - M1: composed and decomposed letters now match (NFKD, combining marks dropped).
+  - L4: Cyrillic and Greek look-alikes are read as Latin.
+  - L1: an issued tag in capitals with an issued number (`ID-1`, `[ID:1]`, `**ID**_1`) refuses in restore, while `ID 1042` passes.
+  - L2: a huge int refuses cleanly.
+  - L3: a float salary is accepted.
+  - L7: at most 5000 listed values.
+  - Coordinator's leftovers: a salary written all in superscript is matched, because compatibility digits are a boundary only when they touch an ordinary digit.
+- **M3, M4, L5, L6:** written into the module docstring and ADR-0122 as wiring rules and open items.
+- **Founder decisions still open:**
+  - how the gateway may accept a placeholder item (M3);
+  - whether PLT-010 covers an Egypt-hosted endpoint;
+  - updates to ADR-0053 and model-gateway.md (partner's documents).

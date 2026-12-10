@@ -5,8 +5,22 @@ Tier 3: change it only with a security review and test updates. Eldon's decision
 details are hidden: national id and passport numbers, bank details, salaries and the legally sensitive categories.
 Names and ordinary business details pass through.
 
-Not wired to any model call. The Egypt market gate (market.py) stays closed until the partner agrees to amend Q-881.
-Even then, a placeholder item is still PD under model-call 0.4.0 until an ADR and model-call 0.5.0 say otherwise.
+Not wired to any model call. Q-880 and Q-881 were amended for Egypt on 2026-12-10 (Eldon's decision; the partner
+chose option C on PR #707: all Egyptian customers, no pilot consent needed; ADR-0122, Q-891). The Egypt market gate
+(market.py) still refuses, and a swapped block is still PD under model-call 0.4.0, so the gateway refuses it, until
+ADR-0122's open items close: model-call 0.5.0 and how the gateway may accept a placeholder item (it holds neither the
+map nor the values), then the wiring under OPR-045.
+
+Rules the wiring must follow (the code cannot enforce them alone):
+- Order: swap, then the OPR-026 mask, then gateway admission, the model, restore, then link and image filtering
+  (restore puts a value anywhere, including inside a URL).
+- Every block sent to the model (history and earlier replies included) goes through `swap` with the same map; a block
+  that skips it could carry `[[ID_1]]` for the model to echo and restore puts the real value back.
+- One new map per model call, closed in a `finally`, never reused across calls or tenants (the map is not bound to a
+  tenant or call id). Restore tool arguments only for tools and fields allowed to receive them.
+- A refusal's traceback frames still hold the raw values: no locals-capturing error reporter on this path.
+- Placeholders show the provider the class and equality: `[[SENSITIVE_1]]` beside a name says that person has a
+  sensitive attribute, and equal values share a token. The tokens are counters, not hashes.
 
 How it works:
 - Text is read through one canonical view with an index back to the original: format and control characters
@@ -19,7 +33,9 @@ How it works:
   characters (`12,000`, `12 000`, `12.000`, `EGP.12000`, `١٢،٠٠٠`, `Mona,12000`), also with a thousand word after
   it (`12k`, `12 thousand`, `12 ألف`, `12 آلاف`). A footnote, superscript, fraction or circled digit is a boundary,
   never part of a number. Known limits: a gap of 3 or more characters inside a number (`12 , 000`), and other
-  multipliers (`1.2m`, `مليون`).
+  multipliers (`1.2m`, `مليون`). Composed and decomposed letters match (NFKD, combining marks dropped), and Cyrillic
+  or Greek letters that look like Latin ones are read as Latin. Also not caught: an unlisted id split by ` - ` or a
+  newline, or followed by `.1` (read as a decimal amount), as in mask.py.
 - Unlisted identifier shapes are swapped too: an 8+ digit number or IBAN (mask.py patterns, on the canonical view) and
   a run of digit groups of 2 or more digits joined by single separators with 8 or more digits that is not a grouped
   amount (`2851,2310,123456`). Dates, grouped amounts and decimal amounts are kept.
@@ -27,8 +43,8 @@ How it works:
   cannot be found, so the caller must pass every sensitive field of every record in the call.
 - `PlaceholderMap` holds placeholder -> original text for one call, in memory only. Its repr hides the content, and
   pickling and copying refuse. `close()` empties it at the end of the call.
-- `restore` accepts only exact placeholders this map issued; any other bracket pair or placeholder-like word left
-  after substitution refuses the whole reply.
+- `restore` accepts only exact placeholders this map issued; any other bracket pair, placeholder-like word or issued
+  tag in capitals with an issued number nearby (`ID-1`, `[ID:1]`, `**ID**_1`) refuses the whole reply.
 - Any doubt refuses with a closed reason that never carries content: input that already holds a placeholder shape,
   an unknown class, a value or leaf of the wrong type, a value under 3 characters, too many entries, or a residual."""
 from __future__ import annotations
@@ -46,6 +62,7 @@ MAX_ENTRIES = 500
 MAX_DEPTH = 32
 MIN_VALUE_CHARS = 3
 MAX_TOTAL_CHARS = 100_000  # all keys and leaves of one swap_value or restore_value call together
+MAX_VALUES = 5000  # listed values in one call
 MAX_GROUPS = 8  # a salary is matched over at most this many digit groups
 CLASSES = MappingProxyType({"identity_document": "ID", "bank_details": "BANK", "salary": "SALARY",
                             "sensitive_category": "SENSITIVE"})
@@ -55,10 +72,15 @@ PLACEHOLDER_RE = re.compile(r"\[\[(ID|BANK|SALARY|SENSITIVE|NUM)_([1-9][0-9]{0,3
 # Placeholder-like shapes, checked on the canonical view: other brackets, spaces, escapes, tags or digits
 _LOOSE = re.compile(r"\[\s*\[|\]\s*\]|[⟦⟧【】]|\[\s*(?:id|bank|iban|salary|sensitive|num)\s*[_\-\s]?\s*\d+\s*\]")
 _BARE = re.compile(r"(?<![a-z0-9])(?:id|bank|iban|salary|sensitive|num)_\d+(?![0-9])")
-_FOLD = {**{c: "ا" for c in "أإآٱ"}, "ى": "ي", "ی": "ي", "ک": "ك", "ة": "ه", "ۀ": "ه"}
+_FOLD = {**{c: "ا" for c in "أإآٱ"}, "ى": "ي", "ی": "ي", "ک": "ك", "ة": "ه", "ۀ": "ه",
+         # Cyrillic and Greek letters that look like Latin ones (after lower case), so `А1234567` is `a1234567`
+         **dict(zip("авекмнорстухіјѕԁ", "abekmhopctyxijsd")), **dict(zip("αβεζηικμνορτυχ", "abezhikmnoptyx"))}
 _GROUPED = re.compile(r"\d{1,3}(?:([,. ])\d{3})(?:\1\d{3})*(?:[.,]\d{1,3})?|\d+[.]\d{1,3}")
 _DIGITS = re.compile(r"\d+")
-_THOUSAND = re.compile(r" ?(?:k|thousand|الف|الاف)(?![^\W\d_])")
+_THOUSAND = re.compile(r" ?(?:k|(?:thousands?|الفا?|الافا?)(?![^\W\d_]))")
+_REST = re.compile(r" ?(?:و|and ) ?(\d+)(?![\d])")  # `12 ألف و500`, `12 thousand and 500`
+# An issued tag in capitals with its number nearby (`ID-1`, `[ID:1]`, `SALARY 1`); lower case is ordinary text
+_ALTERED = re.compile(r"(?<![A-Za-z0-9])(?:ID|BANK|IBAN|SALARY|SENSITIVE|NUM)\W{0,3}?(\d{1,4})(?![0-9])")
 
 
 class PlaceholderRefused(Exception):
@@ -123,27 +145,39 @@ class PlaceholderMap:
 def _drop(c: str) -> bool:
     cat = unicodedata.category(c)
     return (cat == "Cf" or (cat == "Cc" and c not in "\t\n\r") or ord(c) in _INVISIBLE or c == "\u0640"
-            or (cat == "Mn" and "\u0600" <= c <= "\u06ff"))
+            or cat == "Mn")  # combining marks: Arabic diacritics and hamza above, Latin accents (after NFKD)
 
 
-def _canon(text: str) -> tuple[str, list]:
+def _compat_digit(ch: str) -> bool:
+    """A superscript, subscript, circled or other compatibility digit (not a decimal digit of any script)."""
+    nf = unicodedata.normalize("NFKD", ch)
+    return not ch.isdecimal() and nf.isdecimal()
+
+
+def _canon(text: str, lower: bool = True) -> tuple[str, list]:
     """The canonical view of `text` and, for each of its characters, the index of the original character."""
     out, idx = [], []
-    for i, ch in enumerate(text):
-        if _drop(ch):
-            continue
-        nf = unicodedata.normalize("NFKC", ch)
-        if not ch.isdecimal() and any(c.isdecimal() for c in nf):  # footnote, superscript, fraction, circled digit:
-            out.append(" ")                                          # a boundary, never part of a number
-            idx.append(i)
-            continue
+    keep = [i for i, ch in enumerate(text) if not _drop(ch)]
+    kinds = ["c" if _compat_digit(text[i]) else "d" if text[i].isdecimal() else "o" for i in keep]
+    for k, i in enumerate(keep):
+        ch, nf = text[i], unicodedata.normalize("NFKD", text[i])
+        if kinds[k] == "c":  # a run of compatibility digits touching an ordinary digit is a footnote: a boundary
+            a = b = k
+            while a > 0 and kinds[a - 1] == "c":
+                a -= 1
+            while b + 1 < len(kinds) and kinds[b + 1] == "c":
+                b += 1
+            if (a > 0 and kinds[a - 1] == "d") or (b + 1 < len(kinds) and kinds[b + 1] == "d"):
+                nf = " "
+        elif not ch.isdecimal() and any(c.isdecimal() for c in nf):  # a fraction such as ½: a boundary
+            nf = " "
         for c in nf:
             if _drop(c):
                 continue
             if c.isdecimal():
                 c = str(unicodedata.decimal(c))
-            for c2 in _FOLD.get(c, c).lower():
-                out.append(c2)
+            for c2 in (c.lower() if lower else c):
+                out.append(_FOLD.get(c2, c2))
                 idx.append(i)
     return "".join(out), idx
 
@@ -153,10 +187,17 @@ def _compact(c: str, idx: list) -> tuple[str, list]:
     return "".join(c[k] for k in keep), [idx[k] for k in keep]
 
 
+def _text(v) -> str:
+    try:
+        return str(v)
+    except ValueError:  # an int over the interpreter's digit limit
+        raise PlaceholderRefused("too_large") from None
+
+
 def _number(v):
-    if isinstance(v, bool) or not isinstance(v, (int, str, Decimal)):
+    if isinstance(v, bool) or not isinstance(v, (int, float, str, Decimal)):
         raise PlaceholderRefused("bad_value")
-    t = _canon(str(v).strip())[0].replace(",", "").replace("٬", "").replace("٫", ".")
+    t = _canon(_text(v).strip())[0].replace(",", "").replace("٬", "").replace("٫", ".")
     try:
         d = Decimal(t)
     except InvalidOperation:
@@ -170,6 +211,8 @@ def _compile(sensitive) -> tuple[list, dict]:
     if not isinstance(sensitive, Mapping):
         raise PlaceholderRefused("bad_value")
     words, amounts = [], {}
+    if sum(len(v) if isinstance(v, (list, tuple, set, frozenset)) else 0 for v in sensitive.values()) > MAX_VALUES:
+        raise PlaceholderRefused("too_many_values")
     for cls, values in sensitive.items():
         if cls not in CLASSES:
             raise PlaceholderRefused("unknown_class")
@@ -181,7 +224,7 @@ def _compile(sensitive) -> tuple[list, dict]:
                 continue
             if isinstance(v, bool) or not isinstance(v, (str, int)):
                 raise PlaceholderRefused("bad_value")
-            w = _compact(*_canon(str(v)))[0]
+            w = _compact(*_canon(_text(v)))[0]
             if len(w) < MIN_VALUE_CHARS:
                 raise PlaceholderRefused("bad_value")
             words.append((w, CLASSES[cls]))
@@ -216,6 +259,9 @@ def _salary_spans(c: str, amounts: dict) -> list:
                 t = _THOUSAND.match(c, run[j][1])
                 if t and any(d * 1000 in amounts for d in cands):
                     spans.append((run[i][0], t.end(), "SALARY"))
+                r = t and _REST.match(c, t.end())
+                if r and any(d * 1000 + int(r.group(1)) in amounts for d in cands):
+                    spans.append((run[i][0], r.end(), "SALARY"))
     return spans
 
 
@@ -292,8 +338,12 @@ def restore(reply, pmap: PlaceholderMap) -> str:
         raise PlaceholderRefused("not_text")
     if len(reply) > MAX_CHARS:
         raise PlaceholderRefused("too_large")
-    if _placeholder_like(PLACEHOLDER_RE.sub(" ", reply)):
+    rest = PLACEHOLDER_RE.sub(" ", reply)
+    if _placeholder_like(rest):
         raise PlaceholderRefused("unknown_placeholder")
+    flat = re.sub(r"[*_\\`~]", "", _canon(rest, lower=False)[0])  # markdown emphasis and escapes around an altered token
+    if any(1 <= int(m.group(1)) <= pmap._n for m in _ALTERED.finditer(flat)):
+        raise PlaceholderRefused("unknown_placeholder")  # an issued placeholder, altered (`ID-1`, `[ID:1]`)
     return PLACEHOLDER_RE.sub(lambda m: pmap._original(m.group(0)), reply)
 
 
@@ -305,7 +355,7 @@ def _size(value, depth: int = 0) -> int:
         return sum(len(str(k)) + _size(v, depth + 1) for k, v in value.items())
     if isinstance(value, (list, tuple)):
         return sum(_size(v, depth + 1) for v in value)
-    return len(value) if isinstance(value, str) else len(str(value)) if type(value) in (int, float) else 0
+    return len(value) if isinstance(value, str) else len(_text(value)) if type(value) in (int, float) else 0
 
 
 def _check_total(value) -> None:
@@ -335,8 +385,8 @@ def _swap_value(value, words, amounts, pmap, depth):
     if value is None or isinstance(value, bool):
         return value
     if type(value) in (int, float):
-        s = _swap(str(value), words, amounts, pmap)
-        return value if s == str(value) else s
+        s = _swap(_text(value), words, amounts, pmap)
+        return value if s == _text(value) else s
     raise PlaceholderRefused("bad_value")
 
 

@@ -238,3 +238,68 @@ def test_r2_total_size_cap_refuses():
     with pytest.raises(PlaceholderRefused) as e:
         restore_value(["x" * 60_000, "y" * 60_000], PlaceholderMap())
     assert e.value.reason == "too_large"
+
+
+# Partner review round 1 (#707 at 281b34c5) and the coordinator's leftovers: tests first.
+@pytest.mark.parametrize("text", ["الراتب 12 ألفًا شهريا", "١٢ ألفا", "12 ألفاً", "12 thousands", "12kEGP",
+                                  "12K EGP", "¹²⁰⁰⁰", "salary ¹²,⁰⁰⁰", "12 آلافا"])
+def test_p1_h1_more_thousand_forms_and_superscript_salary(text):
+    out, _, back = roundtrip(text)
+    assert back == text and "[[SALARY_" in out
+
+
+@pytest.mark.parametrize("text", ["12 ألف و500", "12 ألف و 500", "12 thousand and 500"])
+def test_p1_l4_thousand_and_rest(text):
+    out, _, back = roundtrip(text, {"salary": [12500]})
+    assert back == text and "[[SALARY_" in out and "500" not in out.replace("[[SALARY_1]]", "")
+
+
+@pytest.mark.parametrize("listed, text", [
+    ("Sjögren", "Sjögren syndrome"), ("Sjögren", "Sjögren syndrome"),
+    ("مسؤول", "مسؤول"), ("مسؤول", "مسؤول"), ("diabetes", "diabétes"),
+])
+def test_p1_m1_composed_and_decomposed_forms_match(listed, text):
+    out, _, back = roundtrip(text, {"sensitive_category": [listed]})
+    assert back == text and "[[SENSITIVE_" in out
+
+
+@pytest.mark.parametrize("text", ["passport А1234567",  # Cyrillic A
+                                  "passport Α1234567"])  # Greek Alpha
+def test_p1_l4_lookalike_letters(text):
+    out, _, back = roundtrip(text)
+    assert back == text and "[[ID_" in out and "1234567" not in out
+
+
+@pytest.mark.parametrize("reply", ["see ID-1", "see ID 1", "see ID1", "see [ID:1]", "see SALARY 1", "see **ID**_1"])
+def test_p1_l1_altered_issued_placeholder_refuses(reply):
+    m = PlaceholderMap()
+    swap(f"id {NID}, salary 12000", SENS, m)
+    with pytest.raises(PlaceholderRefused) as e:
+        restore(reply, m)
+    assert e.value.reason == "unknown_placeholder"
+
+
+def test_p1_l1_unissued_numbers_still_pass():
+    m = PlaceholderMap()
+    swap(f"id {NID}", SENS, m)
+    assert restore("Order ID 1042 is open", m) == "Order ID 1042 is open"
+
+
+def test_p1_l2_huge_int_refuses_cleanly():
+    with pytest.raises(PlaceholderRefused):
+        swap_value({"n": 10 ** 5000}, SENS, PlaceholderMap())
+    with pytest.raises(PlaceholderRefused):
+        swap("x", {"salary": [10 ** 5000]}, PlaceholderMap())
+
+
+def test_p1_l3_float_salary_accepted():
+    out, _, _ = roundtrip("pay 12,000.00", {"salary": [12000.0]})
+    assert "[[SALARY_" in out
+    with pytest.raises(PlaceholderRefused):
+        swap("x", {"salary": [float("nan")]}, PlaceholderMap())
+
+
+def test_p1_l7_too_many_listed_values_refuses():
+    with pytest.raises(PlaceholderRefused) as e:
+        swap("x", {"sensitive_category": [f"v{i:05d}" for i in range(5001)]}, PlaceholderMap())
+    assert e.value.reason == "too_many_values"

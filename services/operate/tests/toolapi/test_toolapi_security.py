@@ -397,19 +397,18 @@ def test_t10_platform_risk_from_policy(bp):
         assert tool(res, n)["risk_class"] == r
 
 
-def test_q107_posting_entities_never_rate_below_r3_except_draft_discard():
+def test_q107_posting_entities_never_rate_below_r3_draft_discard_included():
     import toolapi.policy as P
     for cls in ("stock", "ledger"):
-        for kind in ("advance", "approve", "reject", "cancel", "reversal"):
+        for kind in ("advance", "approve", "reject", "cancel", "reversal", "cancel_draft"):
             assert P.RISK[cls][kind] in ("R3", "R4"), (cls, kind)
-        assert P.RISK[cls]["cancel_draft"] == "R1"
 
 
 def test_q107_registry_ledger_effect_floors_plain_transition(bp):
     reg = {"source": L0, "entity_effects": {"sales_order": {"ledger": True}}}
     res = generate_tool_api(bp, reg)
     tr = trans(res, "sales_order.transition")
-    assert all(t["risk_class"] in ("R3", "R4") for t in tr.values() if t["kind"] != "cancel_draft")
+    assert all(t["risk_class"] in ("R3", "R4") for t in tr.values())  # OPR-028: draft discard included
     d = res.definition_set()
     assert check_tool_api(d, reg) == []
     t = next(t for t in d["tools"] if t["name"] == "sales_order.transition")  # relabel one move as a cheap advance
@@ -432,8 +431,9 @@ def test_cancel_draft_with_reversal_word_is_not_exempt(cls, tid, to):
 
 @pytest.mark.parametrize("cls", ["stock", "ledger"])
 @pytest.mark.parametrize("tid,to", [("cancel", "cancelled"), ("discard", "discarded"), ("remove", "deleted")])
-def test_pure_draft_discard_stays_exempt(cls, tid, to):
-    assert C.transition_risk(cls, "cancel_draft", True, tid, to) == "R1"
+def test_pure_draft_discard_is_r3_and_r1_only_with_evidence(cls, tid, to):
+    assert C.transition_risk(cls, "cancel_draft", True, tid, to) == "R3"
+    assert C.transition_risk(cls, "cancel_draft", True, tid, to, discard_evidence=True) == "R1"
 
 
 @pytest.mark.parametrize("word", ["posting", "transfer", "refund", "book", "charge", "postInvoice", "Transfer-Funds",
@@ -525,8 +525,9 @@ def test_draft_discard_exemption_needs_a_pure_discard_name(cls, tid, to):
 @pytest.mark.parametrize("cls", ["stock", "ledger"])
 @pytest.mark.parametrize("tid", ["cancel_invoice_draft", "cancel_po_draft", "discard_bill", "cancel_payment_draft",
                                  "cancel_delivery", "delete_shipment", "discard_receipt"])
-def test_draft_discard_named_after_its_document_stays_exempt(cls, tid):
-    assert C.transition_risk(cls, "cancel_draft", True, tid, "cancelled") == "R1"
+def test_draft_discard_named_after_its_document_is_r1_only_with_evidence(cls, tid):
+    assert C.transition_risk(cls, "cancel_draft", True, tid, "cancelled") == "R3"
+    assert C.transition_risk(cls, "cancel_draft", True, tid, "cancelled", discard_evidence=True) == "R1"
 
 
 def test_ordinary_plain_names_stay_below_the_floor():
@@ -535,19 +536,20 @@ def test_ordinary_plain_names_stay_below_the_floor():
     assert C.transition_risk("plain", "cancel", False, "cancel_order", "cancelled") == P.RISK["plain"]["cancel"]
 
 
-def _invoice_draft_discard(bp):
-    d = generate_tool_api(bp).definition_set()
+def _invoice_draft_discard(bp, reg=None):
+    d = generate_tool_api(bp, reg).definition_set()
     t = next(t for t in d["tools"] if t["name"] == "sales_invoice.transition")
     return d, next(x for x in t["transitions"] if x["id"] == "cancel_invoice_draft")
 
 
 def test_checker_requires_agent_flag_when_only_effects_demand_it(bp):
-    d, x = _invoice_draft_discard(bp)
-    assert check_tool_api(d) == []
+    reg = {"source": L0, "draft_discard_evidence": {"sales_invoice": {"posts_nothing": True, "basis": "review:test"}}}
+    d, x = _invoice_draft_discard(bp, reg)  # evidence keeps the discard at R1, so only the effects demand the flag
+    assert check_tool_api(d, reg) == []
     assert x["risk_class"] == "R1" and not x["approval"]["rules"] and x["approval"]["agent_required"] is True
     x["approval"]["agent_required"] = False
     d["contentHash"] = hash_tools(d["tools"])
-    assert "TAPI-APPROVAL-001" in {i.code for i in check_tool_api(d)}
+    assert "TAPI-APPROVAL-001" in {i.code for i in check_tool_api(d, reg)}
 
 
 def test_checker_refuses_duplicate_transition_ids_and_mixed_state_kinds(bp):

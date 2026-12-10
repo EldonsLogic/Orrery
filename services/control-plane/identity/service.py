@@ -8,7 +8,6 @@ import hashlib
 import secrets
 import threading
 from contextlib import contextmanager
-from dataclasses import replace
 
 from .audit import ALLOW, DENY, AuditLog
 from .errors import IdentityError
@@ -271,10 +270,9 @@ class IdentityService:
     def suspend_tenant(self, tenant_id) -> None:
         """ADR-0007 consequences: suspension blocks issuance and bumps every session."""
         with self.decision("tenant.suspend", Realm.CUSTOMER, None, tenant_id):
-            tenant = self.repo.get_tenant(tenant_id)
-            if tenant is None:
+            # field-only write on the current row (SEC-026, ADR-0047 N2)
+            if not self.repo.set_tenant_fields(tenant_id, status=TenantStatus.SUSPENDED):
                 raise IdentityError("IDN-011")
-            self.repo.put_tenant(replace(tenant, status=TenantStatus.SUSPENDED))
             self._bump_all(self.repo.memberships_for_tenant(tenant_id))
 
     # -- MFA on role grant and tenant-wide MFA ----------------------------
@@ -300,8 +298,8 @@ class IdentityService:
             if not is_owner(self.caller_roles(caller, tenant_id)):
                 raise IdentityError("IDN-015")
             self.require_step_up(caller)
-            tenant = self.repo.get_tenant(tenant_id)
-            self.repo.put_tenant(replace(tenant, mfa_for_all=enabled))
+            if not self.repo.set_tenant_fields(tenant_id, mfa_for_all=enabled):
+                raise IdentityError("IDN-011")
             if enabled:
                 self._bump_all(self.repo.memberships_for_tenant(tenant_id))
 

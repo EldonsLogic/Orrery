@@ -206,6 +206,32 @@ class Repository(ABC):
                 return True
         raise IdentityError("IDN-075")
 
+    # -- tenant rows and new memberships (SEC-026, #651 follow-up) -----------------
+    @abstractmethod
+    def _cas_tenant(self, expected, new) -> bool:
+        """Write `new` only if the stored tenant row still equals `expected`, atomically."""
+    @abstractmethod
+    def insert_membership(self, membership) -> bool:
+        """Insert only if no row exists for this person and tenant and its session
+        version is above the session high-water mark, in one atomic step (an
+        INSERT that fails on the key, checked against the mark in the same
+        transaction). False otherwise; nothing is written."""
+
+    def set_tenant_fields(self, tenant_id: str, **fields) -> bool:
+        """Set only `status` or `mfa_for_all` on the current tenant row, so a
+        concurrent suspension or tenant-wide MFA change is never undone (N2).
+        False if there is no row."""
+        if not fields or not set(fields) <= {"status", "mfa_for_all"}:
+            raise IdentityError("IDN-051")  # a coding mistake, not a lost race
+        for _ in range(self._CAS_TRIES):
+            cur = self.get_tenant(tenant_id)
+            if cur is None:
+                return False
+            new = replace(cur, **fields)
+            if new == cur or self._cas_tenant(cur, new):
+                return True
+        raise IdentityError("IDN-075")
+
     def remove_membership_recording_version(self, person_id: str, tenant_id: str) -> bool:
         """Raise the session high-water mark to the current row's version, then
         delete that row only if it is unchanged, so a bump landing in between is
@@ -499,6 +525,21 @@ class InMemoryRepository(Repository):
                 del self._members[key]
             else:
                 self._members[key] = new
+            return True
+
+    def _cas_tenant(self, expected, new):
+        with self._staff_lock:
+            if self._tenants.get(new.tenant_id) != expected:
+                return False
+            self._tenants[new.tenant_id] = new
+            return True
+
+    def insert_membership(self, membership):
+        key = (membership.person_id, membership.tenant_id)
+        with self._staff_lock:
+            if key in self._members or membership.session_version <= self._high_water.get(key, 0):
+                return False
+            self._members[key] = membership
             return True
 
     def _cas_person(self, expected, new):

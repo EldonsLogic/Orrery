@@ -15,6 +15,7 @@ Built the last DSC-020 item, Q-117: document intake no longer reads a bare rial 
 - docs/PLAN.md: DSC-020 done.
 - Review round 1 (#642 comment, item 1 blocking): `parse.py` SR and QR count as a currency only next to an amount, so "QR Code", "رمز QR" and "Sr." no longer give a code beside a bare rial sign; `fields.py` flags an item line with a fourth number column `extra_number_column` (needs a human). Tests first, seen failing.
 - Review round 2 (#642 comment, item 1 blocking): "next to any digit" was too loose (QR2024-001, Ref SR12345, 12345SR read as codes). SR and QR now count only as a whole token beside a money-shaped amount on a money line (subtotal, VAT, total, item), with no word, dot or hyphen after; every review probe is a test, seen failing first.
+- Partner review (CHANGES at 4caa3171, H1, M1 to M5, L1 to L3): exactly one space between SR or QR and the amount (H1: `SR2024.11` was read as a code); item lines no longer count as money lines (M1, also removes the second ITEM run, L1); any digit in an item description is flagged extra_number_column (M4); after the code only line end, closing bracket or an amount (L2). Every probe is a test, seen failing first. M2, M3, M5 and L3 recorded on the Q-117 line; their plan row is a founder decision (no row added). Merged main (PLAN.md conflict: kept main's PLT-047 and PLT-048, this branch's DSC-020).
 - docs/open-questions.md: Q-117 line records what is built and what stays open (right-to-left order; review items 3 to 5).
 
 ## Decisions

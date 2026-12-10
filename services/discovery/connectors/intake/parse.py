@@ -109,15 +109,16 @@ _CUR = (
 )
 # SR and QR are also reference prefixes, job titles ("Sr.") and "QR code", so they count only as a whole
 # token right beside a money-shaped amount (decimal places), on a line the caller marks as a money line,
-# and with nothing but the line end, a closing bracket or a non-letter after them (#642 review).
+# one whitespace from it, and with only the line end, a closing bracket or an amount after (#642 reviews).
 _MONEY = r"\d{1,3}(?:[,٬]\d{3})+[.٫]\d{2}|\d+[.٫]\d{2}"
 _START = r"(?:^|(?<=[\s(]))"
-_END = r"(?=\s*$|\s*\)|\s+[^\w\s])|(?=\s+\d)"
+_END = r"(?=\s*$|\s*\)|\s+\d)"
 
 
 def _short(code: str):
-    return re.compile(rf"{_START}(?:{_MONEY})\s?(?P<a>{code})(?:{_END})"
-                      rf"|{_START}(?P<b>{code})\s?(?:{_MONEY})(?:{_END})")
+    # exactly one whitespace between code and amount: "SR2024.11" glued to a number is a reference
+    return re.compile(rf"{_START}(?:{_MONEY})\s(?P<a>{code})(?:{_END})"
+                      rf"|{_START}(?P<b>{code})\s(?:{_MONEY})(?:{_END})")
 
 
 _SHORT = (("SAR", _short("sr")), ("QAR", _short("qr")))
@@ -127,7 +128,7 @@ _RIAL_SIGN = "﷼"
 def find_currency(f: str, money_line: bool = False) -> Optional[tuple]:
     """Return (code, ambiguous, span). A bare rial sign has no code (None) and is flagged ambiguous:
     it may be SAR or QAR, so the currency stays unset for a human to choose (Q-117). SR and QR are read
-    only when money_line is true (a subtotal, VAT, total or item line, set by the caller)."""
+    only when money_line is true (a subtotal, VAT or total line, set by the caller)."""
     for code, rx in _CUR:
         m = rx.search(f)
         if m:

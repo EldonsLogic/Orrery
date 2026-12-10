@@ -193,6 +193,14 @@ NOT_A_CODE = (
     ["Level 3 Sr. Accountant", SIGN], ["Tel 5551234 Sr. Accountant", SIGN], [SIGN + " Sr. Accountant"],
     [SIGN + " QR-code"], [SIGN + " QR Scan"], [SIGN + " QR رمز"],
     ["QR 123456", SIGN], ["Scan QR 1 of 2", SIGN], ["Invoice 2024 QR", SIGN], ["P.O. Box 12 SR Trading", SIGN],
+    # partner review H1: SR or QR glued to a dotted number is a reference, not a currency
+    ["Total QR2024.12 ﷼ 10.00"], ["Total ref SR2024.11 ﷼ 10.00"], ["Total (PO SR1234.56) ﷼ 10.00"],
+    ["Subtotal ref SR1024.01 100.00", SIGN], ["VAT QR2024.11 1.50", SIGN], ["Total SR10.00 ﷼"],
+    ["Widget SR2024.11 2 5.00 10.00", SIGN], ["Widget QR12.50 2 5.00 10.00", SIGN],
+    # partner review M1: an item description ending in QR or SR is not a currency
+    ["ملصق QR 2.00 5.00 10.00", SIGN], ["Toner HP SR 250.00 1 250.00", SIGN],
+    # partner review L2: after the code only the line end, a closing bracket or an amount
+    [SIGN + " QR (scan to pay)"], [SIGN + " QR *"],
 )
 
 
@@ -211,6 +219,21 @@ def test_qr_and_sr_beside_a_money_amount_on_a_money_line_are_a_currency(line, co
     v = vals(run([tokens([line])])[0])
     assert v["field:currency#norm"]["text"] == code
     assert "needs_human_check=false" in v["field:currency#meta"]["text"]
+
+
+def test_item_description_code_does_not_override_the_stated_total_currency():
+    # partner review M1: "رمز QR" in an item description must not beat ر.س on the total line
+    out, _ = run([tokens(["طباعة رمز QR 1.00 50.00 50.00", "الإجمالي 57.50 ر.س"])])
+    assert vals(out)["field:currency#norm"]["text"] == "SAR"
+
+
+@pytest.mark.parametrize("line", ("Widget A 2 pcs 50.00 5.00 95.00", "Widget A x2 50.00 5.00 95.00",
+                                  "Widget A #2 50.00 5.00 95.00", "Widget A 2 50.00 5.00 95.00"))
+def test_digit_in_item_description_is_flagged_for_a_possible_extra_column(line):
+    # partner review M4: any digit in the description may be a hidden number column; flag, never guess
+    v = vals(run([tokens([line, "Total 95.00 SAR"])])[0])
+    meta = v["field:line_item_1.quantity#meta"]["text"]
+    assert "needs_human_check=true" in meta and "extra_number_column" in meta
 
 
 def test_line_with_more_than_three_number_columns_is_flagged():

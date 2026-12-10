@@ -89,8 +89,9 @@ test('the preview port keeps the port contract (conformance suite, refs moved in
   const synth = (fn) => (ref, ...rest) => fn(`synthetic_${ref}`, ...rest);
   const moved = (o) => Object.fromEntries(Object.entries(o).map(([name, fn]) => [name, synth(fn)]));
   const results = await runConformance(() => {
-    const { port, seed, alerts, acceptance } = createPreviewHarness(HOSTS);
-    return { port: moved(port), seed: moved(seed), acceptance: synth(acceptance), alerts: () => alerts().map((a) => ({ ...a, ref: a.ref.replace(/^synthetic_/, '') })) };
+    const { port, seed, alerts, acceptance, subscribed, checkout } = createPreviewHarness(HOSTS);
+    const unmoved = (ref) => ref.replace(/^synthetic_/, '');
+    return { port: moved(port), seed: moved(seed), acceptance: synth(acceptance), subscribed: synth(subscribed), checkout: (url) => unmoved(checkout(url) ?? ''), alerts: () => alerts().map((a) => ({ ...a, ref: unmoved(a.ref) })) };
   });
   assert.deepEqual(results.filter((r) => !r.ok), []);
 });

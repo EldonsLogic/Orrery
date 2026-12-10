@@ -253,7 +253,9 @@ def test_lost_move_answer_is_unknown_holds_and_is_rolled_back():
     assert s["state"] == "rolled_back" and w.mover.pins["tenant-c1"] == "0.2.0"
 
 
-def test_unknown_move_that_never_landed_rolls_back_as_current():
+def test_unknown_move_not_seen_on_the_target_holds_instead_of_rolling_back_as_current():
+    """Sam #527 fix-check (Medium): the lost forward call may still land, so a pin still on the earlier version is
+    not a fact; the roll-back is not asked (its `current` answer would end the move) and the schedule holds."""
     w = World()
     sid = w.create()["schedule"]["id"]
     w.mover.boom = True
@@ -262,8 +264,9 @@ def test_unknown_move_that_never_landed_rolls_back_as_current():
     w.mover.boom = False
     w.rollback(sid)
     s = w.advance(sid)["schedule"]
-    assert s["state"] == "rolled_back" and s["moves"]["tenant-c1"]["status"] == "rolled_back"
-    assert w.mover.moves_applied == 0
+    assert s["state"] == "held" and s["holdReason"] == "rollback_outcome_unknown"
+    assert s["moves"]["tenant-c1"]["status"] == "unknown"
+    assert w.mover.moves_applied == 0 and not [c for c in w.mover.calls if c["op"] == "rollback"]
 
 
 def test_unknown_move_retried_after_release_keeps_the_original_from_version():
@@ -328,3 +331,14 @@ def test_pin_approvals_passed_to_the_mover_match_the_pin_schema():
     assert all(a == {"kind": "accountant_boundary", "ref": "approval:boundary-01", "scheduleRef": sid} for a in ups)
     assert all(errors("accountantBoundary", a) == [] for a in ups)
     assert all(errors("founderRollback", a) == [] for a in backs)
+
+
+def test_an_auto_hold_records_the_actor_of_the_call_that_hit_it():
+    """CMP-063: a founder's advance that fails a move holds with the founder as actor, not a service actor."""
+    w = World()
+    sid = w.create()["schedule"]["id"]
+    w.mover.fail.add("tenant-c1")
+    w.at(1.5)
+    assert w.advance(sid, actor=staff(FDR))["schedule"]["holdReason"] == "move_failed"
+    hold = [e for e in w.audit.entries.values() if e["action"] == "country_pack.upgrade.hold"]
+    assert hold[-1]["actor"]["kind"] == "staff" and hold[-1]["actor"]["subject"] == FDR

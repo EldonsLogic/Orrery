@@ -1,0 +1,330 @@
+"""ERP-046: component certification binding in the engine adapter (contracts/engine-adapter.md 4.3, 4.4, 9.4 item 6;
+ADP-C-074 to ADP-C-076, ADP-C-075 as a MUST; ADR-0106, Q-297). Offline, on the in-memory adapter (no engine).
+
+The shared suite proves the same items through the harness: run (1) is the whole suite against make_harness (the test
+build, refusal off), the CI step "Engine adapter conformance suite"; run (2) is test_adp_c_075_run_2 below.
+"""
+from __future__ import annotations
+
+import copy
+import json
+import os
+import re
+import subprocess
+import sys
+from types import SimpleNamespace
+
+import pytest
+
+from change_engine.adapter import contracts_support as cs
+from change_engine.adapter.engine import ChangeEngineAdapter, HooksDisabled
+from change_engine.adapter.harness import make_harness
+from change_engine.tests.erp_046_harness import DurableStandIn, make_refusing_harness
+from change_engine.tests.test_bpl_012_engine_adapter import REPO_ROOT, _ctx, _load_example, _make_initial_build, _seal
+
+OPS = ["plan", "preview", "apply", "rollback"]
+ULID = "01J00000000000000000000002"
+_keys = {"n": 0}
+
+
+def ctx(tenant="t_alpha", version="0.1.2"):
+    return {**_ctx(tenant), "contractVersion": version}
+
+
+def key() -> str:
+    _keys["n"] += 1
+    return f"idem_erp046_{_keys['n']:08d}"
+
+
+def call(a, op, art, tenant="t_alpha", token=None):
+    """`op` carrying `art` at the contract version its schema pairs with (4.3); apply and rollback with every approval
+    and, unless given, a stand-in plan token: eligibility is checked before the token (4.4 "When")."""
+    c = ctx(tenant, "0.3.0" if art.get("artifactSchema") == "0.3.0" else "0.1.2")
+    if op in ("plan", "preview"):
+        return a.call(op, c, {"artifact": art})
+    if op == "apply":
+        return a.call(op, c, {"idempotencyKey": key(), "artifact": art, "planToken": token or "pln_" + "a" * 40,
+                              "approvals": {"changeApproved": ULID, "gateApproved": ULID, "teamReviewed": ULID}})
+    return a.call(op, c, {"idempotencyKey": key(), "forwardArtifact": art, "reason": "owner_request",
+                          "approvals": {"rollbackApproved": ULID, "gateApproved": ULID}})
+
+
+def apply(a, art, tenant="t_alpha"):
+    plan = call(a, "plan", art, tenant)
+    assert plan["ok"], plan
+    return call(a, "apply", art, tenant, token=plan["result"]["planToken"])
+
+
+def provision(a, tenant="t_alpha", site_class="production"):
+    r = a.call("provision_site", ctx(tenant), {"idempotencyKey": key(), "countryPack": "sa", "siteClass": site_class,
+                                               "engineTarget": {"adapter": "change_engine", "versionSet": "set-example"},
+                                               "blueprintId": "example-trading-001"})
+    assert r["ok"], r
+
+
+def at_rev1(a, tenant="t_alpha", site_class="production", initial=None):
+    provision(a, tenant, site_class)
+    out = apply(a, initial or _make_initial_build(), tenant)
+    assert out["ok"] and out["result"]["status"] == "applied", out
+
+
+def snapshot(a, tenant="t_alpha"):
+    """Section 14 "no effect": export, retained and site status unchanged; events are counted separately."""
+    return json.dumps([a.call(op, ctx(tenant), {}).get("result") for op in ("export_config", "site_status")], sort_keys=True)
+
+
+def pre_binding(name="add-field"):
+    return _load_example(f"compiled-artifact-{name}.json")
+
+
+def bound(level="certified", name="add-field"):
+    """The 0.3.0 sample, every level (forward and inverse) set to `level` (None keeps the fixture levels)."""
+    art = _load_example(f"compiled-artifact-v0-3-{name}.json")
+    for comp in art["components"] + art["inverse"]["components"] if level else ():
+        comp["certificationLevel"] = level
+    return _seal(art)
+
+
+def bound_initial(level="certified"):
+    art = copy.deepcopy(_make_initial_build())
+    art["artifactSchema"], art["components"] = "0.3.0", bound(level)["components"]
+    return _seal(art)
+
+
+def with_level(art, idx, level, where="forward"):
+    art = copy.deepcopy(art)
+    (art if where == "forward" else art["inverse"])["components"][idx]["certificationLevel"] = level
+    return _seal(art)
+
+
+def refused(r, code="component_not_eligible", **details):
+    assert not r["ok"], r
+    err = r["error"]
+    assert (err["code"], err["stage"], err["retryable"], err.get("details")) == (code, "validate", False, details), err
+
+
+def refused_without_effect(a, op, art, code="component_not_eligible", tenant="t_alpha", **details):
+    before, events = snapshot(a, tenant), len(a.events())
+    r = call(a, op, art, tenant)
+    refused(r, code, **details)
+    assert snapshot(a, tenant) == before and len(a.events()) == events, "not without effect"
+    return r
+
+
+# ------------------------------------------------------------------ 4.3: the 0.3 pair (ADP-C-074)
+def test_capabilities_list_the_0_3_pair_not_0_2_and_never_the_switch():
+    caps = ChangeEngineAdapter(test_hooks=True).call("capabilities", ctx("platform"), {})["result"]
+    assert "0.3.0" in caps["artifactSchemaVersions"] and any(v.startswith("0.3.") for v in caps["contractVersions"])
+    assert "0.2.0" not in caps["artifactSchemaVersions"] and not any(v.startswith("0.2.") for v in caps["contractVersions"])
+    assert "require_binding" not in json.dumps(caps)
+
+
+@pytest.mark.parametrize("version,shape", [("0.3.0", "pre"), ("0.1.2", "bound"), ("0.2.0", "bound"), ("0.2.0", "pre")])
+def test_contract_and_artifact_minors_must_match(version, shape):
+    a = ChangeEngineAdapter(test_hooks=True)
+    at_rev1(a, site_class="sandbox")
+    before, events = snapshot(a), len(a.events())
+    r = a.call("plan", ctx(version=version), {"artifact": bound() if shape == "bound" else pre_binding()})
+    assert not r["ok"] and r["error"]["code"] == "unsupported_contract_version", r
+    assert snapshot(a) == before and len(a.events()) == events
+
+
+# ------------------------------------------------------------------ 4.4: levels (ADP-C-074)
+@pytest.mark.parametrize("site_class,level", [("sandbox", None), ("sandbox", "tested"), ("production", "certified"),
+                                              ("production", "regulated")])
+def test_an_eligible_bound_artifact_applies_and_rolls_back(site_class, level):
+    a = ChangeEngineAdapter(test_hooks=True)
+    at_rev1(a, site_class=site_class)
+    art = bound(level)
+    for op in ("apply", "rollback"):
+        out = apply(a, art) if op == "apply" else call(a, op, art)
+        assert out["ok"] and out["result"]["status"] == "applied", (op, out)
+
+
+@pytest.mark.parametrize("op", OPS)
+@pytest.mark.parametrize("site_class,level,where", [
+    ("sandbox", "draft", "forward"), ("sandbox", "draft", "inverse"), ("production", "tested", "forward"),
+    ("production", "reviewed", "forward"), ("production", "tested", "inverse"), ("production", "draft", "inverse")])
+def test_a_level_below_the_site_class_is_refused(op, site_class, level, where):
+    a = ChangeEngineAdapter(test_hooks=True)
+    at_rev1(a, site_class=site_class)
+    art = with_level(bound(), 2, level, where)
+    r = refused_without_effect(a, op, art, pointer="/components/2" if where == "forward" else "/inverse/components/2")
+    text = json.dumps(r)  # details never carry the level or the digest
+    assert level not in text and not any(c["manifestDigest"] in text for c in art["components"])
+
+
+def test_a_bound_component_without_its_level_or_digest_is_refused(monkeypatch):
+    a = ChangeEngineAdapter(test_hooks=True)
+    at_rev1(a)
+    missing = copy.deepcopy(bound())
+    del missing["components"][0]["certificationLevel"]
+    assert call(a, "plan", _seal(missing))["error"]["code"] == "invalid_request"  # the 0.3.0 schema requires both
+    monkeypatch.setattr(cs, "_validator_for", lambda _ref: None)  # no schema validator: the check alone fails closed
+    for where, drop in (("forward", "certificationLevel"), ("forward", "manifestDigest"), ("inverse", "manifestDigest")):
+        art = copy.deepcopy(bound())
+        del (art if where == "forward" else art["inverse"])["components"][1][drop]
+        refused_without_effect(a, "plan", _seal(art), pointer=("/components/1" if where == "forward" else "/inverse/components/1"))
+
+
+def test_integrity_and_target_are_checked_first_then_eligibility_before_the_site():
+    a = ChangeEngineAdapter(test_hooks=True)
+    at_rev1(a)
+    bad = with_level(bound(), 0, "draft")
+    forged = copy.deepcopy(bad)
+    forged["artifactId"] = "art_" + "0" * 32
+    assert call(a, "plan", forged)["error"]["code"] == "artifact_integrity_failed"
+    other = copy.deepcopy(bad)
+    other["engineTarget"]["versionSet"] = other["inverse"]["engineTarget"]["versionSet"] = "set-example-2"
+    assert call(a, "plan", _seal(other))["error"]["code"] == "unsupported_engine_target"
+    foreign = copy.deepcopy(bad)  # another Blueprint and base: eligibility answers before the site checks do
+    foreign["blueprint"]["id"] = foreign["inverse"]["blueprint"]["id"] = "other-blueprint-001"
+    refused_without_effect(a, "plan", _seal(foreign), pointer="/components/0")
+
+
+def _set_class(a, tenant, site_class):
+    """Through the store: every call reads the site from it."""
+    site = a.store.get_site(tenant)
+    site.site_class = site_class
+    a.store.save_site(site)
+
+
+@pytest.mark.parametrize("op", OPS)
+def test_an_unknown_site_class_allows_nothing(op):
+    a = ChangeEngineAdapter(test_hooks=True)  # refusal off: the class alone refuses
+    at_rev1(a, site_class="sandbox")
+    _set_class(a, "t_alpha", "staging")
+    empty = copy.deepcopy(bound())
+    empty["components"], empty["inverse"]["components"] = [], []
+    for art in (bound(), _seal(empty), pre_binding()):
+        refused_without_effect(a, op, art, pointer="/components")
+
+
+# ------------------------------------------------------------------ ADP-C-076: ids before any level
+@pytest.mark.parametrize("op", OPS)
+@pytest.mark.parametrize("kind", ["duplicate", "unsorted"])
+@pytest.mark.parametrize("where", ["forward", "inverse"])
+def test_duplicate_or_unsorted_ids_are_refused_before_any_level(op, kind, where):
+    a = ChangeEngineAdapter(test_hooks=True)
+    at_rev1(a)  # production: every `tested` level below would be refused too
+    art = copy.deepcopy(bound("tested"))
+    comps = (art if where == "forward" else art["inverse"])["components"]
+    if kind == "duplicate":
+        comps.insert(1, {**comps[0], "certificationLevel": "certified"})
+    else:
+        comps[0], comps[1] = comps[1], comps[0]
+    refused_without_effect(a, op, _seal(art), "invalid_request",
+                           fields=["/components" if where == "forward" else "/inverse/components"])
+
+
+# ------------------------------------------------------------------ ADP-C-075 (MUST): pre-binding artifacts on production
+def _refusing_builds():
+    return [ChangeEngineAdapter(test_hooks=True, require_binding=True), ChangeEngineAdapter(environment="dev"),
+            ChangeEngineAdapter(environment="production", store=DurableStandIn("t_alpha"))]
+
+
+@pytest.mark.parametrize("op", OPS)
+def test_pre_binding_artifact_refused_on_production(op):
+    for a in _refusing_builds():
+        provision(a)
+        for art in (pre_binding(), _make_initial_build()):
+            refused_without_effect(a, op, art, pointer="/components")
+
+
+def test_sandbox_keeps_pre_binding_artifacts_when_binding_is_required():
+    a = ChangeEngineAdapter(test_hooks=True, require_binding=True)
+    at_rev1(a, site_class="sandbox")
+    assert apply(a, pre_binding())["result"]["status"] == "applied"
+
+
+def test_production_configuration_builds_applies_and_rolls_back_bound_artifacts():
+    a = ChangeEngineAdapter(environment="production", store=DurableStandIn("t_alpha"))
+    at_rev1(a, initial=bound_initial())
+    assert apply(a, bound())["result"]["status"] == "applied"
+    assert call(a, "rollback", bound())["result"]["status"] == "applied"
+
+
+@pytest.mark.parametrize("site_class,is_refused", [("production", True), ("sandbox", False)])
+def test_rollback_of_an_applied_pre_binding_artifact_once_binding_is_required(tmp_path, site_class, is_refused):
+    """Contract 4.4 hazard: the forward artifact's schema decides, so a 0.1.0 artifact applied on a production site
+    before the refusal can no longer be rolled back through the adapter (the way back is a new bound artifact)."""
+    db = str(tmp_path / "adapter.db")
+    before_binding = ChangeEngineAdapter(test_hooks=True, db_path=db)
+    at_rev1(before_binding, site_class=site_class)
+    assert apply(before_binding, pre_binding())["result"]["status"] == "applied"
+    a = ChangeEngineAdapter(test_hooks=True, db_path=db, require_binding=True)  # the same store, now refusing
+    if is_refused:
+        refused_without_effect(a, "rollback", pre_binding(), pointer="/components")
+    else:
+        out = call(a, "rollback", pre_binding())
+        assert out["ok"] and out["result"]["status"] == "applied", out
+
+
+def test_the_refusal_switch_exists_in_test_builds_only():
+    assert ChangeEngineAdapter(test_hooks=True).require_binding is False  # so the 0.1.0 suites keep running
+    assert all(a.require_binding is True for a in _refusing_builds())
+    for kwargs in ({"environment": "dev"}, {"environment": "production", "store": DurableStandIn("t_alpha")}):
+        with pytest.raises(ValueError):
+            ChangeEngineAdapter(require_binding=False, **kwargs)
+
+
+def test_harness_reports_the_adapter_flag_and_builds_the_production_instance():
+    assert make_harness().requires_binding() is False  # run (1)
+    assert make_harness().without_test_hooks().requires_binding() is True
+    h = make_refusing_harness()  # run (2)
+    prod = h.without_test_hooks()
+    assert h.requires_binding() is True and prod.requires_binding() is True
+    provision(prod, "t_beta")
+    built = prod.adapter_for("t_beta")
+    assert built.test_hooks is False and built.store.bound_tenant == "t_beta" and built.store.production_grade
+    refused(call(prod, "plan", pre_binding(), "t_beta"), pointer="/components")
+    with pytest.raises(HooksDisabled):
+        prod.fault("execute", step_seq=1)
+
+
+def test_adp_c_075_run_2():
+    """Contract ADP-C-075 run (2): only the ADP-C-075 cases of the shared suite, against the refusing build, whose
+    without_test_hooks() instance is the production configuration (see erp_046_harness)."""
+    env = {**os.environ, "ADAPTER_HARNESS": "change_engine.tests.erp_046_harness:make_refusing_harness",
+           "PYTHONPATH": os.pathsep.join(str(REPO_ROOT / p) for p in ("services/blueprint", "apps/engine/change_engine"))}
+    out = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "-k", "adp_c_075",
+                          "services/blueprint/tests/adapter"], cwd=REPO_ROOT, env=env, capture_output=True, text=True,
+                         timeout=900)
+    assert out.returncode == 0, out.stdout[-4000:] + out.stderr[-2000:]
+    assert int(re.search(r"(\d+) passed", out.stdout).group(1)) >= 4 and "skipped" not in out.stdout, out.stdout[-2000:]
+
+
+# ------------------------------------------------------------------ 9.4 item 6: owed with contract 0.3 (4.3)
+def _reorder(order, previous):
+    return {"seq": 0, "phase": 6, "kind": "field.reorder", "subject": {"kind": "entity", "id": "customer", "parents": []},
+            "pointer": "/entities/customer/fields", "impact": "cosmetic", "ddlImpact": "none", "reversible": True,
+            "params": {"order": order, "previousOrder": previous}, "sourceOps": ["/entities/customer/fields"]}
+
+
+def test_a_reorder_must_list_exactly_the_keys_active_when_it_runs():
+    a = ChangeEngineAdapter(test_hooks=True)
+    at_rev1(a, site_class="sandbox")
+    keys = ["customer_name", "vat_number", "phone", "credit_limit"]
+    add = pre_binding()
+    new = copy.deepcopy(add["steps"][0])  # field.add payment_terms_days, phase 5: active before the phase 6 reorder
+
+    def last(*steps):
+        art = copy.deepcopy(add)
+        art["steps"], art["postConditions"] = [dict(s, seq=i) for i, s in enumerate(copy.deepcopy(steps), 1)], []
+        r = call(a, "plan", _seal(art))
+        assert r["ok"], r
+        return r["result"]["steps"][-1].get("reasonCode")
+
+    assert last(_reorder(keys[::-1], keys)) != "definition_conflict"
+    assert last(new, _reorder(["payment_terms_days"] + keys, keys + ["payment_terms_days"])) != "definition_conflict"
+    for steps in ([_reorder(keys[1:], keys)], [_reorder(keys + ["not_there"], keys)], [new, _reorder(keys, keys)]):
+        assert last(*steps) == "definition_conflict", steps
+
+
+def test_option_order_is_keyed_by_value_and_an_unmodelled_site_fails_closed():
+    trial = SimpleNamespace(config={"entities": [{"id": "item", "fields": [
+        {"id": "unit", "options": [{"value": "piece", "id": 7}, {"value": "carton", "id": 8}]}]}]})
+    step = {"kind": "option.reorder", "pointer": "/entities/item/fields/unit/options", "params": {"order": ["carton", "piece"]}}
+    assert ChangeEngineAdapter._order_is_active(trial, step) is True
+    assert ChangeEngineAdapter._order_is_active(trial, dict(step, params={"order": ["8", "7"]})) is False
+    assert ChangeEngineAdapter._order_is_active(None, step) is False

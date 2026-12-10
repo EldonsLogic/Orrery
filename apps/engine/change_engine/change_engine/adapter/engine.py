@@ -46,8 +46,14 @@ ADAPTER_ID = "change_engine"
 LEGACY_ADAPTER_IDS = frozenset({"frappe"})
 ACCEPTED_ADAPTER_IDS = frozenset({ADAPTER_ID}) | LEGACY_ADAPTER_IDS
 ADAPTER_VERSION = "0.1.0"
-CONTRACT_VERSIONS = ["0.1.2"]
-ARTIFACT_SCHEMA_VERSIONS = ["0.1.0"]
+# 0.3 (ADR-0106, ERP-046): component eligibility (4.4) and the 9.4 reorder key check. 0.2 stays unlisted (BPL-050).
+CONTRACT_VERSIONS = ["0.1.2", "0.3.0"]
+ARTIFACT_SCHEMA_VERSIONS = ["0.1.0", "0.3.0"]
+PRE_BINDING_SCHEMAS = ("0.1.0", "0.2.0")
+# Contract 4.4: the certification levels a site class allows (the registry's environment table, ADR-0034); draft is
+# allowed for no class and a class not listed here allows nothing.
+ELIGIBLE_LEVELS = {"sandbox": ("tested", "reviewed", "certified", "regulated"), "production": ("certified", "regulated")}
+_DIGEST_RE = re.compile(r"sha256:[a-f0-9]{64}")
 VERSION_SETS = ["set-example", "set-example-2"]
 PLAN_TOKEN_TTL = 900
 MAX_REQUEST_BYTES = 2 * 1024 * 1024
@@ -401,10 +407,17 @@ class ChangeEngineAdapter:
         action_policy: ActionPolicyEnforcer | None = None,
         action_handlers: dict[str, Callable[[Any, AuthorizedAction], Any]] | None = None,
         resolve_session_tenant: Callable[[str], str | None] | None = None,
+        require_binding: bool | None = None,
     ) -> None:
         production = is_production(test_hooks, environment)
         if production and test_hooks:
             raise StoreRefused("test hooks are refused in production (unset, empty or unknown environments count as production)")
+        # ADP-C-075 (contract 4.4, ERP-046): refuse a pre-binding artifact on a production site. Always on in a build
+        # without test hooks, so in every production build; only a test build may switch it off (ADP-C-069), and does
+        # by default, so the suites that apply 0.1.0 samples to production sites keep running.
+        self.require_binding = (not test_hooks) if require_binding is None else require_binding is not False
+        if not self.require_binding and not test_hooks:
+            raise ValueError("the pre-binding refusal can be switched off in a test build only (ADP-C-069, ADP-C-075)")
         if store is None and production:
             raise StoreRefused("no adapter store given: production needs MariaDB on the tenant database (ADR-0041)")
         self.test_hooks = test_hooks
@@ -764,7 +777,7 @@ class ChangeEngineAdapter:
         site = self._get_or_hydrate_site(tenant)
         self._authorize(op, context, site)
         self._check_contract_version(context["contractVersion"])
-        self._prechecks(op, inp)
+        self._prechecks(op, inp, context["contractVersion"])
         req_fields = validate_operation_request(op, context, inp)
         if req_fields:
             raise AdapterError("invalid_request", {"fields": req_fields})
@@ -774,6 +787,7 @@ class ChangeEngineAdapter:
             audit["artifactId"] = artifact["artifactId"]
             self._check_integrity(artifact)
             self._check_target(artifact, site)
+            self._check_eligibility(artifact, site)
 
         if tenant == "platform" and op not in ("capabilities", "health"):
             raise AdapterError("tenant_not_found")
@@ -807,7 +821,7 @@ class ChangeEngineAdapter:
         if mm not in {".".join(v.split(".")[:2]) for v in CONTRACT_VERSIONS}:
             raise AdapterError("unsupported_contract_version", {"supported": list(CONTRACT_VERSIONS)})
 
-    def _prechecks(self, op: str, inp: dict[str, Any]) -> None:
+    def _prechecks(self, op: str, inp: dict[str, Any], contract_version: str) -> None:
         art = (
             inp.get("artifact")
             if op in ("plan", "preview", "apply")
@@ -816,7 +830,9 @@ class ChangeEngineAdapter:
             else None
         )
         if isinstance(art, dict):
-            if art.get("artifactSchema") not in ARTIFACT_SCHEMA_VERSIONS:
+            schema = art.get("artifactSchema")
+            # 4.3 (ADR-0072, ADR-0106): a listed schema whose minor is the request's contract minor, never mixed
+            if schema not in ARTIFACT_SCHEMA_VERSIONS or schema.split(".")[:2] != contract_version.split(".")[:2]:
                 raise AdapterError("unsupported_contract_version", {"supported": list(ARTIFACT_SCHEMA_VERSIONS)})
             steps = art.get("steps")
             if isinstance(steps, list) and len(steps) > MAX_STEPS:
@@ -852,6 +868,35 @@ class ChangeEngineAdapter:
             or (site is not None and site.engine_target["versionSet"] != target["versionSet"])
         ):
             raise AdapterError("unsupported_engine_target")
+
+    def _check_eligibility(self, artifact: dict[str, Any], site: SiteRecord | None) -> None:
+        """Contract 4.4 (ADP-C-074 to ADP-C-076): after the integrity and target checks, before anything touches the
+        site. The class decides first (one not listed allows nothing), then the component ids of the artifact and its
+        inverse, then every level and digest. Details carry the pointer only, never a level or a digest. Without a
+        site there is no class: the site lookup refuses later. The level is the sender's claim: while integrity is
+        self-computed and unsigned (9.1), this stops a mistaken or stale artifact, not a forged one."""
+        if site is None:
+            return
+        allowed = ELIGIBLE_LEVELS.get(site.site_class, ())
+        if artifact.get("artifactSchema") in PRE_BINDING_SCHEMAS:
+            # no levels to check: refused on any class but sandbox once binding is required (ADP-C-075)
+            if not allowed or (self.require_binding and site.site_class != "sandbox"):
+                raise AdapterError("component_not_eligible", {"pointer": "/components"})
+            return
+        if not allowed:
+            raise AdapterError("component_not_eligible", {"pointer": "/components"})
+        inverse = artifact.get("inverse")
+        parts = [("", artifact)] + ([("/inverse", inverse)] if inverse is not None else [])
+        for prefix, part in parts:  # ADP-C-076: unique, sorted ids in both parts before any level
+            comps = part.get("components") if isinstance(part, dict) else None
+            ids = [c.get("id") for c in comps if isinstance(c, dict)] if isinstance(comps, list) else None
+            if ids is None or len(ids) != len(comps) or not all(isinstance(i, str) for i in ids) or ids != sorted(set(ids)):
+                raise AdapterError("invalid_request", {"fields": [prefix + "/components"]})
+        for prefix, part in parts:
+            for i, comp in enumerate(part["components"]):
+                digest = comp.get("manifestDigest")
+                if comp.get("certificationLevel") not in allowed or not (isinstance(digest, str) and _DIGEST_RE.fullmatch(digest)):
+                    raise AdapterError("component_not_eligible", {"pointer": f"{prefix}/components/{i}"})
 
     def _need_site(self, site: SiteRecord | None, ready: bool = True) -> SiteRecord:
         if site is None:
@@ -1114,8 +1159,16 @@ class ChangeEngineAdapter:
         for s in artifact["steps"]:
             if s["kind"] == "field.set_property" and (s.get("params") or {}).get("property") == "/type":
                 type_changed_pointers.add(s["pointer"])
+        trial: SiteRecord | None = copy.deepcopy(site)  # the site as each reorder finds it (9.4 item 6)
         for step in artifact["steps"]:
             disp, reason, ddl = self._judge(site, step, blueprint_entities, own_allowed, type_changed_pointers)
+            if step["kind"].endswith(".reorder") and disp in ("ok", "gated") and not self._order_is_active(trial, step):
+                disp, reason = "blocked", "definition_conflict"
+            if trial is not None:
+                try:
+                    self._exec(trial, step, persist_storage=False)
+                except Exception:  # noqa: BLE001 - the trial no longer models the site: later reorders fail closed
+                    trial = None
             if ddl == "additive":
                 additive += 1
             elif ddl == "semantic":
@@ -1360,6 +1413,17 @@ class ChangeEngineAdapter:
         if support == "gated":
             return "gated", "protected_subject", ddl
         return "ok", None, ddl
+
+    @staticmethod
+    def _order_is_active(trial: SiteRecord | None, step: dict[str, Any]) -> bool:
+        """Contract 9.4 item 6 (owed with contract 0.3, 4.3): `order` lists exactly the keys active when the reorder
+        runs, each once, in an artifact of any schema; fields keyed by id, options by value (9.3). No trial: unproven."""
+        node = _walk(trial.config, _segs(step["pointer"])) if trial is not None else None
+        order = step["params"].get("order")
+        if not isinstance(node, list) or not isinstance(order, list):
+            return False
+        key = "value" if step["kind"] == "option.reorder" else "id"
+        return sorted(map(str, order)) == sorted(str(e.get(key)) for e in node if isinstance(e, dict))
 
     @staticmethod
     def _storage_reason(segs: list[str], defn: Any) -> tuple[str, str] | None:

@@ -214,28 +214,28 @@ def test_an_unknown_site_class_allows_nothing():
 OPS = ["plan", "preview", "apply", "rollback"]
 
 
-def _call(h, op: str, art: dict):
+def _call(h, op: str, art: dict, tenant: str = "t_alpha"):
     """One call of `op` carrying `art` at the contract version its schema pairs with (4.3); apply with a stand-in token,
     since eligibility is checked before the token (4.4 "When")."""
     if op == "rollback":
-        return t.rollback(h, art)
+        return t.rollback(h, art, tenant=tenant)
     if op == "apply":
-        return h.call("apply", t.ctx(version=t._version(art)), {"idempotencyKey": t.key(), "artifact": art,
+        return h.call("apply", t.ctx(tenant, version=t._version(art)), {"idempotencyKey": t.key(), "artifact": art,
                                                                 "planToken": "pln_" + "a" * 40,
                                                                 "approvals": {"changeApproved": t.ulid()}})
-    return t.plan(h, art, op=op)
+    return t.plan(h, art, tenant=tenant, op=op)
 
 
-def _pre_binding_refused(h, op: str):
+def _pre_binding_refused(h, op: str, tenant: str = "t_alpha"):
     """ADP-C-075 on a production site that holds no artifact (an initial build of 0.1.0 would itself be refused)."""
-    assert t.provision(h, site_class="production")["ok"]
-    before, events = t.snapshot(h), len(h.events())
-    r = _call(h, op, t.sample("add-field"))
+    assert t.provision(h, tenant=tenant, site_class="production")["ok"]
+    before, events = t.snapshot(h, tenant), len(h.events())
+    r = _call(h, op, t.sample("add-field"), tenant)
     assert not r["ok"], r
     err = r["error"]
     assert err["code"] == "component_not_eligible" and err["retryable"] is False and err["stage"] == "validate"
     assert err["details"] == {"pointer": "/components"}
-    assert t.snapshot(h) == before and len(h.events()) == events
+    assert t.snapshot(h, tenant) == before and len(h.events()) == events
 
 
 @pytest.mark.parametrize("op", OPS)
@@ -249,7 +249,7 @@ def test_adp_c_075_pre_binding_artifact_on_production(h, op):
         _pre_binding_refused(h, op)
         prod = h.without_test_hooks()
         assert prod.requires_binding(), "the production build must be the refusing one (ADP-C-075)"
-        _pre_binding_refused(prod, op)
+        _pre_binding_refused(prod, op, tenant="t_beta")  # a new tenant: the instance may share the adapter's store
         return
     t.site_at_rev1(h, site_class="production")
     assert t.code_of(t.plan(h, t.sample("add-field"), op="preview" if op == "preview" else "plan")) is None

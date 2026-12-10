@@ -60,15 +60,15 @@ class ServiceStore:
 
 
 def relay(store: ServiceStore, sink: EventSink, on_alert: Callable[[str, str], None]) -> int:
-    """Send every pending row; returns how many were acknowledged. A failed send leaves the row pending for the
-    next run and raises an alert; it never skips ahead."""
+    """Send pending rows in order; returns how many were acknowledged. A failed send leaves that row and every
+    later one pending for the next run and raises an alert: it never skips ahead, so per-store order holds."""
     sent = 0
     for row in store.pending():
         try:
             sink.append(copy.deepcopy(row["event"]))
         except Exception as exc:  # the row stays pending; R-OUTBOX ages it
             on_alert("outbox_send_failed", type(exc).__name__)
-            continue
+            break
         store.mark_sent(row)
         sent += 1
     return sent

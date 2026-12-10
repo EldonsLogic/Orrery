@@ -80,12 +80,12 @@ def test_relay_keeps_failed_rows_pending_and_resend_is_idempotent():
         with store.transaction() as tx:
             tx.emit({"event_id": f"ev{i}"})
     sink = Sink(fail=1)
-    assert outbox.relay(store, sink, lambda *a: alerts.append(a)) == 1
+    assert outbox.relay(store, sink, lambda *a: alerts.append(a)) == 0  # never skips ahead of a failed row
     assert alerts == [("outbox_send_failed", "ConnectionError")]
-    assert [r["event"]["event_id"] for r in store.pending()] == ["ev1"]
-    assert outbox.relay(store, sink, lambda *a: None) == 1 and store.pending() == []
+    assert [r["event"]["event_id"] for r in store.pending()] == ["ev1", "ev2"]
+    assert outbox.relay(store, sink, lambda *a: None) == 2 and store.pending() == []
     sink.append({"event_id": "ev1"})  # a crash after append and before mark re-sends: no second event
-    assert sorted(sink.events) == ["ev1", "ev2"]
+    assert list(sink.events) == ["ev1", "ev2"]
 
 
 def test_consumer_handles_each_event_once():
@@ -139,7 +139,7 @@ def test_proposal_id_is_derived_and_runs_do_not_duplicate_it():
     journal, approvals, alerts = FakeJournal(), FakeApprovals(), []
     for now in (10_000, 20_000):
         findings = rc.classify(T, A, [fact("c3", "r3")], {}, {}, now, 60)
-        rc.run_job(T, A, "payments", findings, now, journal, approvals, lambda *a: alerts.append(a))
+        rc.run_job(T, A, "payments", findings, now, journal, approvals, lambda *a: alerts.append(a), 10**9)
     assert list(approvals.proposals) == [(T, rc.proposal_id(T, A, "capture", "c3"))]
     assert rc.proposal_id(T, A, "capture", "c3") != rc.proposal_id("ten_2", A, "capture", "c3")
     assert journal.verify(T, A) == 2 and alerts == []
@@ -149,12 +149,12 @@ def test_broken_chain_or_moved_head_stops_the_run():
     journal, approvals = FakeJournal(), FakeApprovals()
     findings = rc.classify(T, A, [fact("c1", "r1", amount=1)], {"r1": "rec_1"},
                            {"rec_1": rc.EngineRecord("rec_1", 2, "EGP", 0)}, 10, 0)
-    rc.run_job(T, A, "payments", findings, 10, journal, approvals, lambda *a: None)
+    rc.run_job(T, A, "payments", findings, 10, journal, approvals, lambda *a: None, 0)
     with pytest.raises(rc.ReconcileError):
         journal.append(T, A, 0, {"key": "x"})  # a racing run with a stale head
     journal.rows[(T, A)][0]["entry"]["result"] = "matched"  # tampering
     with pytest.raises(rc.ReconcileError):
-        rc.run_job(T, A, "payments", findings, 20, journal, approvals, lambda *a: None)
+        rc.run_job(T, A, "payments", findings, 20, journal, approvals, lambda *a: None, 0)
     assert len(journal.rows[(T, A)]) == 1
 
 
@@ -165,13 +165,34 @@ def test_unknown_operations_and_aged_alerts():
         if now == 172_800:
             answers["k2"] = "completed"
         findings = rc.unknown_outcome_findings(sorted(answers), answers.get)
-        rc.run_job(T, A, "business_operations", findings, now, journal, approvals, lambda *a: alerts.append(a))
+        rc.run_job(T, A, "business_operations", findings, now, journal, approvals, lambda *a: alerts.append(a),
+                   86_400)
     entries = journal.entries(T, A)
     assert rc.aged_discrepancies(entries[:6], 86_400 + 1, 86_400) == [
         {"key": "op:k2", "result": "unknown_outcome", "since": 0, "age": 86_401}]
     assert rc.aged_discrepancies(entries[:6], 86_400, 86_400) == []
     assert rc.aged_discrepancies(entries, 400_000, 0) == []  # settled on the third run
-    assert [a[0] for a in alerts] == ["unknown_outcome", "unknown_outcome"]
+    assert [a[0] for a in alerts] == ["unknown_outcome", "unknown_outcome"]  # 86_400 is not past the age
+    late = []
+    rc.run_job(T, A, "business_operations", rc.unknown_outcome_findings(["k9"], lambda k: "unknown"), 200_000,
+               journal, approvals, lambda *a: late.append(a), 100)
+    assert late[-1][0] == "unknown_outcome"  # fresh: no aged alert yet
+    rc.run_job(T, A, "business_operations", rc.unknown_outcome_findings(["k9"], lambda k: "unknown"), 200_101,
+               journal, approvals, lambda *a: late.append(a), 100)
+    assert late[-1] == ("aged_discrepancy", {"tenant_id": T, "account": A, "key": "op:k9",
+                                             "result": "unknown_outcome", "since": 200_000, "age": 101})
+
+
+@pytest.mark.parametrize("status,result", [("completed", "settled"), ("not_applied", "settled"),
+                                           ("in_progress", "pending"), ("unknown", "unknown_outcome")])
+def test_unknown_outcome_status_map(status, result):
+    assert rc.unknown_outcome_findings(["k"], lambda k: status)[0]["result"] == result
+
+
+@pytest.mark.parametrize("status", [None, "not_found", "Completed", "done"])
+def test_unexpected_reconcile_status_fails_closed(status):
+    with pytest.raises(rc.ReconcileError):
+        rc.unknown_outcome_findings(["k"], lambda k: status)
 
 
 def test_nightly_isolates_a_failing_job():

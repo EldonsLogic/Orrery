@@ -10,9 +10,11 @@ PLT-038 slice 1 on fakes: record-owner table as data with a write guard, a trans
 
 ## Files touched
 - services/control-plane/reconciliation/ (owners.py, outbox.py, reconcile.py, fakes.py, __init__.py): new package, stdlib only.
-- services/control-plane/tests/reconciliation/test_reconciliation.py: 18 tests, including a drift test against the record-ownership.md section 2 table.
+- services/control-plane/tests/reconciliation/test_reconciliation.py: 26 tests, including a drift test against the record-ownership.md section 2 table.
 - services/control-plane/README.md: one section.
 - docs/PLAN.md: PLT-038 blocked to doing. Its only blocker (ADR-0076 accepted) is met (#557); the row was set back to blocked by the #509 merge and #589, which restored it, was closed unmerged while its sibling rows OPR-025 and OPR-026 went on; Depends DSC-027 is done.
+- Advisor review fixes (same PR): relay stops at the first failed send (keeps order); `reconcile_unknown` statuses mapped explicitly, anything else fails closed; `run_job` alerts on aged discrepancies (required `max_age_seconds`).
+- Known gap: CI runs control-plane tests only when `services/control-plane/` changes, so a docs-only edit of record-ownership.md does not run the drift test; fixing that touches `.github/` (out of scope).
 
 ## Decisions
 - None new. Grace period and alert age are required parameters with no defaults (record-ownership.md section 8 point 1 keeps them for the founders).

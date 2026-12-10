@@ -15,6 +15,7 @@ from typing import Callable, Iterable, Protocol
 MATCHED, MISSING_IN_ENGINE, MISSING_AT_PROVIDER, MISMATCH, PENDING = (
     "matched", "missing_in_engine", "missing_at_provider", "mismatch", "pending")
 UNKNOWN_OUTCOME = "unknown_outcome"  # a business operation reconcile_unknown could not decide
+SETTLED = "settled"  # reconcile_unknown answered completed or not_applied
 DISCREPANCIES = frozenset({MISSING_IN_ENGINE, MISSING_AT_PROVIDER, MISMATCH, UNKNOWN_OUTCOME})
 _CCY = re.compile(r"^[A-Z]{3}$")
 
@@ -104,9 +105,11 @@ def classify(tenant_id: str, account: str, facts: Iterable[ProviderFact], mappin
 
 
 def run_job(tenant_id: str, account: str, module: str, findings: list[dict], now: int, journal: Journal,
-            approvals: Approvals, on_alert: Callable[[str, dict], None]) -> int:
-    """Journal each finding and open proposals; returns the new head. A broken chain or a lost append stops the
-    run with nothing further written."""
+            approvals: Approvals, on_alert: Callable[[str, dict], None], max_age_seconds: int) -> int:
+    """Journal each finding, open proposals, then alert on every aged discrepancy; returns the new head. A broken
+    chain or a lost append stops the run with nothing further written."""
+    if type(max_age_seconds) is not int or max_age_seconds < 0:
+        raise ReconcileError("max_age_seconds is required and must be a non-negative integer")
     head = journal.verify(tenant_id, account)
     for f in findings:
         head = journal.append(tenant_id, account, head, {**f, "module": module, "at": now})
@@ -116,6 +119,8 @@ def run_job(tenant_id: str, account: str, module: str, findings: list[dict], now
                                                             "currency": f["currency"]})
         elif f["result"] in (MISSING_AT_PROVIDER, MISMATCH, UNKNOWN_OUTCOME):
             on_alert(f["result"], {"tenant_id": tenant_id, "account": account, "key": f["key"]})
+    for aged in aged_discrepancies(journal.entries(tenant_id, account), now, max_age_seconds):
+        on_alert("aged_discrepancy", {"tenant_id": tenant_id, "account": account, **aged})
     return head
 
 
@@ -125,9 +130,15 @@ def unknown_outcome_findings(keys: Iterable[str], reconcile_unknown: Callable[[s
     out = []
     for k in keys:
         status = reconcile_unknown(k)
-        out.append({"key": f"op:{k}", "result": UNKNOWN_OUTCOME if status == "unknown" else MATCHED,
-                    "status": status})
+        if status not in _OUTCOME_RESULT:
+            raise ReconcileError("reconcile_unknown gave an unexpected status")  # fail closed, never settled
+        out.append({"key": f"op:{k}", "result": _OUTCOME_RESULT[status], "status": status})
     return out
+
+
+# contract business-operations section 7: completed and not_applied are settled; unknown stays a discrepancy;
+# in_progress settles or turns unknown by itself (engine-side rule 4), so it is re-read next run
+_OUTCOME_RESULT = {"completed": SETTLED, "not_applied": SETTLED, "unknown": UNKNOWN_OUTCOME, "in_progress": PENDING}
 
 
 def aged_discrepancies(entries: list[dict], now: int, max_age_seconds: int) -> list[dict]:

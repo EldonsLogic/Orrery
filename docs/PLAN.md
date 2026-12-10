@@ -221,7 +221,7 @@ Prefixes: GOV governance and workflow, LEG legal and company, SEC security, DAT 
 | INF-003 | CI/CD for services (build, test, deploy to staging) | Infrastructure | G1 | GOV-007 | partner | done |
 | INF-004 | Staging environment | Infrastructure | G1 | INF-002 | partner | todo |
 | INF-005 | Production environment | Infrastructure | G3 | INF-004,SEC-002 | partner | todo |
-| INF-006 | Container build and image scanning | Infrastructure | G2 | INF-003 | partner | todo |
+| INF-006 | Container build and image scanning | Infrastructure | G2 | INF-003 | partner | doing |
 | INF-007 | Cost monitoring per tenant and per service | Infrastructure | G3 | PLT-007 | partner | todo |
 | INF-008 | Disaster recovery plan and failover test | Infrastructure | G4 | DAT-005 | partner | todo |
 | INF-009 | Decide where the isolated browser runner lives (open question) | Infrastructure | G3 | SEC-003 | partner | done |

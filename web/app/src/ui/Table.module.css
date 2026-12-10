@@ -10,6 +10,12 @@
   background: var(--color-surface);
 }
 
+/* The wrapper is a keyboard tab stop so a wide table can be scrolled with the arrow keys. */
+.wrap:focus-visible {
+  outline: var(--focus-ring-width) solid var(--color-primary);
+  outline-offset: var(--focus-ring-offset);
+}
+
 .table {
   inline-size: 100%;
   border-collapse: separate;

@@ -34,3 +34,8 @@ Unknown.
 - Follow-up outside this task's scope: `real-bench.yml` path filters do not include `services/blueprint/**` or `contracts/**`, so a change there does not run the class until the weekly run.
 - The 600 s class limit and the 120 s install limit are not measured on a passing run.
 - `apps/engine/change_engine/README.md` (BPL-027 section) still installs only `jsonschema` by hand; not edited (engine path).
+
+## Result on CI (added 2026-12-10, coordinator 117, advisor Opus 5.5)
+- Real-bench CI on head 24385b3f (run 48448580396, job 148818612431, about 11 min 32 s) passed all four phases: CE-SEC-005 suite 27 tests OK, ERP-014 7 OK, ERP-015 10 OK, BPL-027 class 10 ran, 10 passed, 0 skipped, `test_05_readback_entities_and_fields` ok, on the synthetic site `bpl027-9b032f1a.localhost`.
+- The job log does not print `REQUIRE_BPL027_LIVE` or the pip install; `run_real_bench_ci.py` sets `REQUIRE_BPL027_LIVE=1` for the class and installs the `services/blueprint/requirements.txt` pins (jsonschema among them) in the phase, and no test skipped.
+- The row's done condition is met: BPL-046 flipped doing to done in this PR. The BPL-033 row stays open; this run does not close it.

@@ -378,6 +378,7 @@
         "records": "Records"
       },
       "blueprint": "Business blueprint",
+      "projects": "Projects",
       "chat": "Chat",
       "branding": "Branding",
       "expand": "Expand navigation",
@@ -1766,7 +1767,8 @@
       "records": "Records",
       "console": "Console",
       "login": "Sign in",
-      "reset-password": "Reset password"
+      "reset-password": "Reset password",
+      "projects": "Projects"
     }
   },
   "ownerApproval": {

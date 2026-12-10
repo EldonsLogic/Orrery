@@ -27,4 +27,6 @@ Projects screens (board with project swimlanes, timeline, calendar) at `/project
 Unknown.
 
 ## Next step
-Review the WEB-032 PR. Not done here (outside the allowed paths): sidebar link to `/projects/` and its page title (`components/shell/SideNav.tsx`, `components/RouteTitle.tsx`). Arabic copy needs a native-speaker check (RULES 32).
+Review the WEB-032 PR. Arabic copy needs a native-speaker check (RULES 32).
+
+Added on the coordinator's instruction (allowed paths widened): sidebar link (shown only to roles that may see a projects view) and page title entry for `/projects/`, with a test; vitest 968 passed. Seen in the browser: the link shows and is current. The tab title reads "Seshna" on `/projects/` and also on `/chat/`: RouteTitle writes "Projects | Seshna" into a second `<title>` element behind the static one. That affects existing routes and is not fixed here.

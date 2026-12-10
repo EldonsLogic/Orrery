@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+from zoneinfo import available_timezones
 
 from jsonschema import Draft202012Validator
 
@@ -21,6 +22,9 @@ from components.compliance.country_pack import (
 )
 # Private since CMP-034: resolve_country_pack is the only production entry (it runs the go-live gate first).
 from components.compliance.country_pack.loader import _apply_company_overrides as apply_company_overrides
+from components.compliance.country_pack.loader import _NOT_A_COMPANY_ZONE as NOT_A_COMPANY_ZONE
+from components.compliance.country_pack.loader import is_company_zone
+from components.compliance.zatca_sa import phase1 as zatca_phase1
 
 PACKAGE_DIR = Path(__file__).resolve().parents[1]
 SCHEMA_PATH = PACKAGE_DIR / "pack.schema.json"
@@ -200,6 +204,32 @@ class TestCountryPackFramework(unittest.TestCase):
             apply_company_overrides(constrained, {"timezone": "Asia/Dubai"})
         with self.assertRaises(OverrideRejectedError):
             apply_company_overrides(constrained, {"fiscalYear": {"type": "hijri"}})
+
+    def test_pseudo_time_zones_rejected(self) -> None:
+        # CMP-026: some tz databases load these, but they name no place; `localtime` follows the server's setting.
+        for name in ("localtime", "posixrules", "Factory"):
+            with self.subTest(override=name):
+                with self.assertRaises(OverrideRejectedError) as ctx:
+                    apply_company_overrides(self.sample_pack, {"timezone": name})
+                self.assertIn(f"timezone '{name}' is not a valid IANA zone", ctx.exception.errors)
+            with self.subTest(pack_default=name):
+                pack = copy.deepcopy(self.sample_pack)
+                pack["localeDefaults"]["timezone"] = name
+                self.assertIn(f"localeDefaults.timezone '{name}' is not a valid IANA zone", validate_pack(pack))
+
+    def test_real_time_zones_accepted(self) -> None:
+        for name in ("Africa/Cairo", "Asia/Riyadh"):
+            with self.subTest(name=name):
+                resolved = apply_company_overrides(self.sample_pack, {"timezone": name})
+                self.assertEqual(resolved["locale"]["timezone"], name)
+
+    def test_saudi_invoice_zone_rule_is_the_same(self) -> None:
+        # CMP-026: the Saudi e-invoice code keeps a copy of the rule because the engine image has no jsonschema.
+        self.assertEqual(zatca_phase1._NOT_A_COMPANY_ZONE, NOT_A_COMPANY_ZONE)
+        odd = {"", " Asia/Riyadh", "Asia/Riyadh ", "asia/riyadh", "posix/Asia/Riyadh", "right/Asia/Riyadh",
+               "../etc/passwd", "Asia/Riyadh\x00", *NOT_A_COMPANY_ZONE}
+        for name in [*sorted(set(available_timezones()) | odd), None, 3, b"Asia/Riyadh"]:
+            self.assertEqual(zatca_phase1._is_company_zone(name), is_company_zone(name), repr(name))
 
     def test_highest_semver_selected_skips_test_only_when_production_mode(self) -> None:
         prod_v1 = copy.deepcopy(self.sample_pack)

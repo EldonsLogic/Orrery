@@ -1,6 +1,6 @@
 # CMP-019: Saudi AI and data-hosting rules that affect the gateway and hosting
 
-Plan ID: CMP-019. Owner: eldon. Date: 2026-12-10. Status: research review, no decision.
+Plan ID: LEG-011 (written under CMP-019 before GOV-088 moved the Saudi review there). Owner: eldon. Date: 2026-12-10. Status: research review, no decision.
 
 Inputs to PLT-010 (gateway regional routing, partner), INF-001 (hosting decision, partner), CMP-018 (NCA review), LEG-012 (PDPL and LLM providers). It chooses nothing; any change to the gateway or hosting goes through those rows and an ADR.
 

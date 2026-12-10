@@ -16,7 +16,7 @@ Prefixes: GOV governance and workflow, LEG legal and company, SEC security, DAT 
 | ID | Item | Part | Gate | Depends | Owner | Status |
 |---|---|---|---|---|---|---|
 | GOV-001 | Private GitHub repo exists (EldonsLogic/Orrery) | Governance | G0 | - | eldon | done |
-| GOV-002 | Create GitHub organisation, transfer repo, decide final repo name | Governance | G0 | GOV-001 | eldon | done |
+| GOV-002 | Create GitHub organisation, transfer repo, decide final repo name (closed by founder's word, work outside the repo) | Governance | G0 | GOV-001 | eldon | done |
 | GOV-003 | Rewrite AGENTS.md, CLAUDE.md, GEMINI.md as canonical agent rules | Governance | G0 | GOV-001 | eldon | done |
 | GOV-004 | Docs skeleton: START-HERE, PLAN, GATES, STATUS, logs, ADR folder | Governance | G0 | GOV-003 | eldon | done |
 | GOV-005 | Docs scripts: check_docs, build_status, new_log, session_start, scan_secrets | Governance | G0 | GOV-004 | eldon | done |
@@ -45,8 +45,8 @@ Prefixes: GOV governance and workflow, LEG legal and company, SEC security, DAT 
 | GOV-028 | Cloud-session support: gh-optional finish gate, founder detection fallbacks, CI check that every commit names a plan ID, cloud guidance in onboarding | Governance | G0 | GOV-024 | eldon | done |
 | GOV-029 | One personal GitHub account per founder in lanes, owners and docs; recover unmerged work (ADR-0023) | Governance | G0 | GOV-028 | eldon | done |
 | LEG-001 | Founders' agreement: roles, equity, decision rights, IP assignment incl. partner prototype | Legal | G0 | - | eldon | done |
-| LEG-002 | Add LICENSE file policy (proprietary, all rights reserved) and per-folder licence notes (interim LICENSE added; counsel to finalise) | Legal | G0 | GOV-004 | eldon | done |
-| LEG-003 | Engage counsel in KSA, UAE, Egypt and Qatar; scope of work | Legal | G0 | - | eldon | done |
+| LEG-002 | Add LICENSE file policy (proprietary, all rights reserved) and per-folder licence notes (interim LICENSE added; counsel to finalise) (closed by founder's word, work outside the repo) | Legal | G0 | GOV-004 | eldon | done |
+| LEG-003 | Engage counsel in KSA, UAE, Egypt and Qatar; scope of work (closed by founder's word, work outside the repo) | Legal | G0 | - | eldon | done |
 | LEG-004 | Third-party licence register (every adopted OSS component, version, licence; partner first lists every Frappe or ERPNext app and add-on used locally) | Legal | G0 | GOV-004 | partner | done |
 | LEG-005 | Register seshna.com and the social handles (ADR-0066): seshna.com bought by Eldon 2026-11-27; social handles registered as @getseshna, since @seshna was not available or not chosen; domains and handles for Seshat and Sesh are not registered and not decided (UNVERIFIED, open for the founders, ADR-0082) | Legal | G0 | - | eldon | done |
 | LEG-006 | GPL licence-boundary answer for SaaS-only delivery (ADR-0074, option C): research note (docs/research/gpl-saas-boundary.md, #388) plus counsel's written answer on ADR-0074 uncertainties 3 to 6 and the cited statute texts (counsel-scope Q8); counsel before anything that conveys a copy (LEG-017) | Legal | G1 | LEG-003 | eldon | doing |
@@ -54,7 +54,7 @@ Prefixes: GOV governance and workflow, LEG legal and company, SEC security, DAT 
 | LEG-008 | Name clearance for Seshna, Seshat and Sesh (ADR-0082): trademark search and counsel opinion (KSA, UAE, Egypt, Qatar, international) | Legal | G1 | LEG-003 | eldon | todo |
 | LEG-009 | Trademark policy check: no ERPNext or Frappe in product name or ads | Legal | G1 | LEG-006 | eldon | todo |
 | LEG-010 | Company entity decision (KSA, UAE, Egypt, Qatar, or several) and incorporation | Legal | G2 | LEG-003,LEG-001 | eldon | todo |
-| LEG-011 | UAE entity serving KSA clients: counsel review; also in this row, no separate row (folded from CMP-071, GOV-088, review-512 M2): the review of Saudi AI and data-hosting rules that affect the gateway and hosting (split from CMP-019); Market release: SA. | Legal | G2 | LEG-010,CMP-001 | eldon | todo |
+| LEG-011 | UAE entity serving KSA clients: counsel review; also in this row, no separate row (folded from CMP-071, GOV-088, review-512 M2): the review of Saudi AI and data-hosting rules that affect the gateway and hosting (split from CMP-019); that Saudi review is already done in `docs/compliance/cmp-019-saudi-ai-and-hosting-rules.md` (PR #688); Market release: SA. | Legal | G2 | LEG-010,CMP-001 | eldon | todo |
 | LEG-012 | Counsel opinion: PDPL cross-border processing by LLM providers | Legal | G2 | LEG-003 | eldon | todo |
 | LEG-013 | Customer contract template: fixed setup, anonymised-reuse clause, IP clause, no free pilots | Legal | G2 | LEG-010 | eldon | todo |
 | LEG-014 | Contractor and employee agreements; AI-tool confidentiality policy | Legal | G2 | LEG-010 | eldon | todo |

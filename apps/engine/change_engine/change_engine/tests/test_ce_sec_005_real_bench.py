@@ -8,9 +8,12 @@ frappe namespaces.
   closed (never skip).
 - When running in offline unit-test environments without ``CE_SEC_005_REAL_BENCH=1``
   and without an active Frappe site connection, the suite skips cleanly.
+- SEC-021 / R-032 rides on this runner: ``TestSec021RqJobSiteScope`` checks the exact ``<site>::``
+  background-job scoping in-process on the real bench.
 """
 from __future__ import annotations
 
+import contextlib
 import copy
 import hashlib
 import json
@@ -948,6 +951,776 @@ class TestCeSec005RealBench(RealBenchTestCase):
                     "condition_expr": "__import__('os').system('id')",
                 }
             )
+
+
+class TestSec021RqJobSiteScope(RealBenchTestCase):
+    """SEC-021 / R-032: the RQ Job list, count, single read and failed-job cleanup see only this site's exact
+    `<site>::` job ids, in both directions (`acme` vs `acme2`, `x` vs `x.sa`).
+
+    Jobs with crafted ids are planted straight into the `short` queue's failed registry (never enqueued, so
+    no worker runs them) and deleted in tearDown. The "other" sites need not exist: the controller scopes by
+    `frappe.local.site`, which the reverse-direction checks set to the twin name for one call."""
+
+    UPSTREAM_CLEANUP = "frappe.core.doctype.rq_job.rq_job.remove_failed_jobs"
+
+    def setUp(self) -> None:
+        from frappe.utils.background_jobs import get_queue, get_redis_conn
+        from rq.job import Job, JobStatus
+
+        self.conn = get_redis_conn()
+        self.queue = get_queue("short")
+        self.registry = self.queue.failed_job_registry
+        tag = f"sec021-{self._run_tag}-{uuid.uuid4().hex[:6]}"
+        site = self._site
+        self.ids = {
+            "own": f"{site}::{tag}",
+            "digit_twin": f"{site}2::{tag}",  # acme -> acme2
+            "dot_twin": f"{site}.sa::{tag}",  # x -> x.sa
+            "no_separator": f"{site}{tag}",
+        }
+        self.marks = {key: f"SEC021-{key}-{tag}" for key in self.ids}
+        for key, job_id in self.ids.items():
+            job = Job.create(
+                "frappe.ping", kwargs={"marker": self.marks[key]}, id=job_id, connection=self.conn,
+                origin=self.queue.name, status=JobStatus.FAILED,
+            )
+            job.save()
+            self.registry.add(job, ttl=900, exc_string=f"Traceback: {self.marks[key]}")
+        # The list walks only queues registered in Redis; enqueue registers them, planting does not.
+        self.conn.sadd(self.queue.redis_queues_keys, self.queue.key)
+        self.args = frappe._dict(
+            filters=[["RQ Job", "queue", "=", "short"], ["RQ Job", "status", "=", "failed"]], page_length=100000
+        )
+
+    def tearDown(self) -> None:
+        from rq.exceptions import NoSuchJobError
+        from rq.job import Job
+
+        for job_id in self.ids.values():
+            try:
+                self.registry.remove(job_id)
+            except Exception:
+                pass
+            try:
+                Job.fetch(job_id, connection=self.conn).delete()
+            except NoSuchJobError:
+                pass
+
+    def _as_site(self, site: str, fn):
+        saved = frappe.local.site
+        frappe.local.site = site
+        try:
+            return fn()
+        finally:
+            frappe.local.site = saved
+
+    def _controller(self):
+        from frappe.model.document import get_controller
+
+        return get_controller("RQ Job")
+
+    def test_hooks_select_the_site_scoped_controller_and_cleanup(self) -> None:
+        from change_engine.rq_job_controller import SiteScopedRQJob
+
+        self.assertIs(self._controller(), SiteScopedRQJob)
+        self.assertEqual(
+            frappe.override_whitelisted_method(self.UPSTREAM_CLEANUP), "change_engine.rq_job_controller.remove_failed_jobs"
+        )
+
+    def test_list_and_count_show_only_exact_site_ids_both_ways(self) -> None:
+        ctl = self._controller()
+        for site, own_key in (
+            (self._site, "own"),
+            (f"{self._site}2", "digit_twin"),
+            (f"{self._site}.sa", "dot_twin"),
+        ):
+            with self.subTest(site=site):
+                rows = self._as_site(site, lambda: ctl.get_list(self.args))
+                matched = self._as_site(site, lambda: ctl.get_matching_job_ids(self.args))
+                count = self._as_site(site, lambda: ctl.get_count(self.args))
+                planted = set(self.ids.values())
+                self.assertEqual({r.name for r in rows} & planted, {self.ids[own_key]})  # positive control
+                self.assertEqual(set(matched) & planted, {self.ids[own_key]})
+                self.assertEqual(count, len(matched))
+                text = json.dumps(rows, default=str)
+                self.assertIn(self.marks[own_key], text)
+                for key, mark in self.marks.items():
+                    if key != own_key:
+                        self.assertNotIn(mark, text, f"{key} job leaked into {site}'s list")
+
+    def _refusal(self, job_id: str):
+        with self.assertRaises(frappe.DoesNotExistError) as caught:
+            frappe.get_doc("RQ Job", job_id)
+        exc = caught.exception
+        return type(exc), exc.args, exc.__cause__, exc.__context__
+
+    def test_single_read_is_exact(self) -> None:
+        """Round 1: a foreign id is refused exactly like a missing one (same class, args, no chained cause),
+        so an existing foreign job cannot be told apart from an absent id."""
+        doc = frappe.get_doc("RQ Job", self.ids["own"])  # positive control
+        self.assertIn(self.marks["own"], doc.arguments)
+        missing = self._refusal(f"{self._site}::sec021-missing-{uuid.uuid4().hex}")
+        self.assertEqual(missing, (frappe.DoesNotExistError, (), None, None))
+        for key in ("digit_twin", "dot_twin", "no_separator"):
+            with self.subTest(key=key):
+                self.assertEqual(self._refusal(self.ids[key]), missing)
+                self.assertEqual(self._refusal(f"{self.ids[key]}-missing"), missing)
+
+    def test_override_bypass_refused_in_process(self) -> None:
+        """Round 1: the before_request hook is registered on this site and refuses the upload callback and
+        re-exported aliases that would reach the upstream cleanup without the override. Round 2 (ADR-0016):
+        the refusal is the route guard's fixed plain 404, never an engine exception with a traceback."""
+        from werkzeug.exceptions import NotFound
+
+        from change_engine.rq_job_controller import refuse_override_bypass
+
+        self.assertIn("change_engine.rq_job_controller.refuse_override_bypass", frappe.get_hooks("before_request"))
+        saved = frappe.local.form_dict
+        try:
+            for form in (
+                {"method": self.UPSTREAM_CLEANUP},
+                {"cmd": "frappe.tests.test_background_jobs.remove_failed_jobs"},
+                {"method": "frappe.core.doctype.rq_job.test_rq_job.remove_failed_jobs"},
+            ):
+                with self.subTest(form=form):
+                    frappe.local.form_dict = frappe._dict(form)
+                    with self.assertRaises(NotFound) as caught:
+                        refuse_override_bypass()
+                    resp = caught.exception.get_response()
+                    self.assertEqual((resp.status_code, resp.get_data(), resp.mimetype), (404, b"Not Found", "text/plain"))
+            for form in ({"cmd": self.UPSTREAM_CLEANUP}, {"method": "frappe.client.get_list"}, {}):
+                with self.subTest(form=form):  # positive controls: supported routes pass
+                    frappe.local.form_dict = frappe._dict(form)
+                    self.assertIsNone(refuse_override_bypass())
+        finally:
+            frappe.local.form_dict = saved
+
+    def test_failed_job_cleanup_deletes_only_this_sites_jobs(self) -> None:
+        from rq.job import Job
+
+        frappe.get_attr(frappe.override_whitelisted_method(self.UPSTREAM_CLEANUP))()
+        self.assertFalse(Job.exists(self.ids["own"], connection=self.conn), "own failed job not removed")
+        for key in ("digit_twin", "dot_twin", "no_separator"):
+            with self.subTest(key=key):
+                self.assertTrue(Job.exists(self.ids[key], connection=self.conn), f"{key} job was deleted")
+                self.assertIn(self.ids[key], self.registry.get_job_ids())
+
+    # ---------------------------------------------------------------- round 5 (Eldon items 27 and New 2)
+    ALIASES = (
+        "frappe.tests.test_background_jobs.remove_failed_jobs",
+        "frappe.core.doctype.rq_job.test_rq_job.remove_failed_jobs",
+    )
+    OURS = "change_engine.rq_job_controller.remove_failed_jobs"
+    RUN_SCHEDULED = "frappe.core.doctype.scheduled_job_type.scheduled_job_type.run_scheduled_job"
+    CALL_WHITELISTED = "frappe.utils.safe_exec.call_whitelisted_function"
+
+    def _assert_jobs_kept(self, keys) -> None:
+        from rq.job import Job
+
+        for key in keys:
+            self.assertTrue(Job.exists(self.ids[key], connection=self.conn), f"{key} failed job was deleted")
+            self.assertIn(self.ids[key], self.registry.get_job_ids())
+
+    def _run_as_worker(self, queue_args: dict):
+        """Run one job as the worker does (upstream background_jobs.execute_job, before_job hooks first), in-process."""
+        from frappe.utils.background_jobs import execute_job
+
+        saved = getattr(frappe.local, "job", None)
+        try:
+            return execute_job(**{**queue_args, "is_async": False})
+        finally:
+            frappe.local.job = saved
+
+    def _job_args(self, method: str, **kwargs) -> dict:
+        return dict(site=self._site, method=method, event=None, job_name=method, kwargs=kwargs, user="Administrator")
+
+    def test_jobs_naming_the_upstream_cleanup_are_refused_before_they_run(self) -> None:
+        """Item 27: a job whose method, Scheduled Job Type `job_type` or `frappe.enqueue` `function` names the upstream
+        cleanup or an alias is refused by the before_job hook, so no planted job is deleted, the caller's own included.
+        The replacement run through the same worker path is the positive control: it deletes only this site's job."""
+        self.assertIn("change_engine.rq_job_controller.refuse_override_bypass_job", frappe.get_hooks("before_job"))
+        cases = [(name, {}) for name in (self.UPSTREAM_CLEANUP, *self.ALIASES)]
+        cases += [(self.RUN_SCHEDULED, {"job_type": name}) for name in (self.UPSTREAM_CLEANUP, *self.ALIASES)]
+        cases += [(self.CALL_WHITELISTED, {"function": name}) for name in self.ALIASES]
+        for method, kwargs in cases:
+            with self.subTest(method=method, kwargs=kwargs):
+                with self.assertRaises(frappe.PermissionError):
+                    self._run_as_worker(self._job_args(method, **kwargs))
+                self._assert_jobs_kept(self.ids)
+        self._run_as_worker(self._job_args(self.OURS))  # positive control
+        from rq.job import Job
+
+        self.assertFalse(Job.exists(self.ids["own"], connection=self.conn), "the replacement did not run as a job")
+        self._assert_jobs_kept(("digit_twin", "dot_twin", "no_separator"))
+
+    def _drop_scheduled_rows(self, *methods: str) -> None:
+        from frappe.utils.background_jobs import get_job
+
+        for method in methods:
+            for name in frappe.get_all("Scheduled Job Type", filters={"method": method}, pluck="name"):
+                frappe.delete_doc("Scheduled Job Type", name, force=True, ignore_permissions=True)
+            job = get_job(f"scheduled_job::{method}")
+            if job:
+                job.delete()
+        frappe.db.commit()
+
+    def test_scheduled_job_type_naming_the_upstream_cleanup_is_refused_on_save(self) -> None:
+        """Item 27: the Scheduled Job Type validate hook refuses the upstream cleanup and its aliases, on insert and on a
+        later edit, with the route guard's plain 404 (ADR-0016); the replacement is accepted (positive control)."""
+        from werkzeug.exceptions import NotFound
+
+        self._drop_scheduled_rows(self.UPSTREAM_CLEANUP, *self.ALIASES, self.OURS)
+        try:
+            for method in (self.UPSTREAM_CLEANUP, *self.ALIASES, f" {self.UPSTREAM_CLEANUP} "):
+                with self.subTest(insert=method):
+                    doc = frappe.get_doc({"doctype": "Scheduled Job Type", "method": method, "frequency": "Daily"})
+                    with self.assertRaises(NotFound) as caught:
+                        doc.insert()
+                    resp = caught.exception.get_response()
+                    self.assertEqual((resp.status_code, resp.get_data(), resp.mimetype), (404, b"Not Found", "text/plain"))
+                    self.assertFalse(frappe.db.exists("Scheduled Job Type", {"method": method}))
+            ours = frappe.get_doc({"doctype": "Scheduled Job Type", "method": self.OURS, "frequency": "Daily"}).insert()
+            self.assertTrue(frappe.db.exists("Scheduled Job Type", ours.name))  # positive control
+            ours.method = self.UPSTREAM_CLEANUP
+            with self.assertRaises(NotFound):
+                ours.save()
+        finally:
+            frappe.db.rollback()
+            self._drop_scheduled_rows(self.UPSTREAM_CLEANUP, *self.ALIASES, self.OURS)
+
+    def test_forced_run_of_a_saved_upstream_row_spares_the_twins(self) -> None:
+        """Item 27: a Scheduled Job Type row saved before the validate hook existed (inserted here past validate) is
+        forced through the whitelisted `execute_event`; the queued job, run as the worker runs it, is refused and every
+        planted failed job survives. Round 7: a row runs only a hook-registered method, so a replacement row is refused
+        too and a forced run of an upstream hook row is the positive control (its last run time moves)."""
+        import json as _json
+
+        from frappe.core.doctype.scheduled_job_type.scheduled_job_type import execute_event
+        from frappe.utils.background_jobs import get_job
+
+        self._drop_scheduled_rows(self.UPSTREAM_CLEANUP, self.OURS)
+        try:
+            row = frappe.get_doc({"doctype": "Scheduled Job Type", "method": self.UPSTREAM_CLEANUP, "frequency": "Daily"})
+            row.db_insert()  # past validate, as a row saved before this fix
+            frappe.db.commit()
+            self.assertTrue(frappe.db.exists("Scheduled Job Type", row.name))
+            execute_event(_json.dumps({"name": row.name}))
+            job = get_job(f"scheduled_job::{self.UPSTREAM_CLEANUP}")
+            self.assertIsNotNone(job, "the forced run did not queue a job")
+            with self.assertRaises(frappe.PermissionError):
+                self._run_as_worker(job.kwargs)
+            self._assert_jobs_kept(self.ids)
+
+            ours = frappe.get_doc({"doctype": "Scheduled Job Type", "method": self.OURS, "frequency": "Daily"}).insert()
+            frappe.db.commit()
+            execute_event(_json.dumps({"name": ours.name}))
+            job = get_job(f"scheduled_job::{self.OURS}")
+            self.assertIsNotNone(job, "the forced run did not queue a job")
+            self._run_as_worker(job.kwargs)
+            self._assert_jobs_kept(self.ids)  # round 7: not a hook method, so it does not run
+
+            hook_row = frappe.db.get_value("Scheduled Job Type", {"method": self.HOOK_METHOD}, "name")
+            frappe.db.set_value("Scheduled Job Type", hook_row, "last_execution", "2000-01-01 00:00:00")
+            frappe.db.commit()
+            execute_event(_json.dumps({"name": hook_row}))
+            job = get_job(f"scheduled_job::{self.HOOK_METHOD}")
+            self.assertIsNotNone(job, "the forced run did not queue a job")
+            self._run_as_worker(job.kwargs)  # positive control
+            ran = frappe.db.get_value("Scheduled Job Type", hook_row, "last_execution")
+            self.assertGreater(str(ran), "2000-01-01 00:00:00", "the hook row did not run")
+        finally:
+            self._drop_scheduled_rows(self.UPSTREAM_CLEANUP, self.OURS)
+            job = get_job(f"scheduled_job::{self.HOOK_METHOD}")
+            if job:
+                job.delete()
+
+    def test_bypass_refusal_logs_each_value_cut_to_200_characters(self) -> None:
+        """New 2: the bypass hook runs before auth, so each caller value it logs is cut to 200 characters.
+
+        A real handler on the engine's own logger, at the level the bench sets (ERROR unless DEV_SERVER), so the
+        test also proves the refusal is written at all; a WARNING record would be dropped there.
+        """
+        import logging
+
+        from werkzeug.exceptions import NotFound
+
+        from change_engine.rq_job_controller import refuse_override_bypass
+
+        logged = []
+
+        class Capture(logging.Handler):
+            def emit(self, record):
+                logged.append(record.getMessage())
+
+        capture = Capture()
+        engine_logger = frappe.logger("rq_job_scope")
+        engine_logger.addHandler(capture)
+        saved = frappe.local.form_dict
+        try:
+            frappe.local.form_dict = frappe._dict(cmd="c" * 5000, method=" " * 5000 + self.UPSTREAM_CLEANUP)
+            with self.assertRaises(NotFound):
+                refuse_override_bypass()
+        finally:
+            frappe.local.form_dict = saved
+            engine_logger.removeHandler(capture)
+        self.assertEqual(len(logged), 1, "the refusal was not written at the logger's level")
+        self.assertIn("cmd='" + "c" * 199 + " ", logged[0])
+        self.assertNotIn("c" * 200, logged[0])
+        self.assertLess(len(logged[0]), 700)
+
+    # ---------------------------------------------------------------- round 6 (Eldon New 1)
+    # A System Manager's Email Template, rendered through the whitelisted get_email_template, reached frappe.call and
+    # frappe.enqueue(now=True), which ran the upstream cleanup in-process (no request hook, no job, so neither bypass
+    # hook saw it) and deleted the prefix twin's failed jobs. The bench config written by infra/dev/docker/entrypoint.sh
+    # (`disable_render_safe_exec: 0`) gives every render the restricted globals. One test per route, so each starts
+    # with its own planted jobs.
+    TWINS_FIRST = ("digit_twin", "dot_twin", "no_separator", "own")
+
+    @contextlib.contextmanager
+    def _post_request(self, path: str):
+        """A real POST request object, as on the HTTP route: upstream execute_cmd checks the request's method before
+        it runs a whitelisted function, so without one a sandboxed `frappe.call` stops before the call."""
+        from werkzeug.test import EnvironBuilder
+
+        had_request = hasattr(frappe.local, "request")
+        saved_request = getattr(frappe.local, "request", None)
+        frappe.local.request = EnvironBuilder(method="POST", path=path).get_request()
+        try:
+            yield
+        finally:
+            if had_request:
+                frappe.local.request = saved_request
+            else:
+                del frappe.local.request
+
+    def _render_stored_template(self, body: str):
+        """Store `body` as an Email Template and render it through get_email_template under a real POST request object.
+        Return the rendered email, or the AttributeError the render raised."""
+        from frappe.email.doctype.email_template.email_template import get_email_template
+
+        name = f"sec021-tpl-{self._run_tag}-{uuid.uuid4().hex[:6]}"
+        try:
+            with self._post_request(
+                "/api/method/frappe.email.doctype.email_template.email_template.get_email_template"
+            ):
+                frappe.get_doc(
+                    {"doctype": "Email Template", "name": name, "subject": "sec021", "use_html": 1, "response_html": body}
+                ).insert()
+                return get_email_template(name, "{}")
+        except AttributeError as exc:
+            return exc
+        finally:
+            frappe.delete_doc("Email Template", name, force=True, ignore_permissions=True)
+            frappe.db.commit()
+
+    def _assert_template_cannot_run_the_cleanup(self, body: str, name: str) -> None:
+        outcome = self._render_stored_template(body)
+        self._assert_jobs_kept(self.TWINS_FIRST)
+        self.assertIsInstance(outcome, AttributeError, "the template rendered")
+        self.assertEqual(str(outcome), f"module has no attribute '{name}'")
+
+    def test_template_frappe_call_of_a_cleanup_alias_deletes_nothing(self) -> None:
+        self._assert_template_cannot_run_the_cleanup(
+            "{{ frappe.call('frappe.tests.test_background_jobs.remove_failed_jobs') }}", "call"
+        )
+
+    def test_template_frappe_call_through_the_upload_callback_deletes_nothing(self) -> None:
+        self._assert_template_cannot_run_the_cleanup(
+            "{{ frappe.call('frappe.handler.upload_file', method='%s') }}" % self.UPSTREAM_CLEANUP, "call"
+        )
+
+    def test_template_enqueue_now_of_a_cleanup_alias_deletes_nothing(self) -> None:
+        self._assert_template_cannot_run_the_cleanup(
+            "{{ frappe.enqueue('frappe.tests.test_background_jobs.remove_failed_jobs', now=True) }}", "enqueue"
+        )
+
+    def test_bench_config_restricts_render_globals(self) -> None:
+        """The mechanism, with positive controls: a benign template renders through the same route, and the ERP-007
+        print helper stays a render global, so the restricted globals do not break the engine's print path."""
+        from frappe.utils.jinja import get_jenv
+        from frappe.utils.safe_exec import is_render_exec_enabled
+
+        self.assertTrue(is_render_exec_enabled(), "the bench config leaves Jinja renders unrestricted")
+        jenv = get_jenv()
+        # NamespaceDict answers a missing name with a raising stub, so test membership, never hasattr.
+        self.assertNotIn("call", jenv.globals["frappe"])
+        self.assertNotIn("enqueue", jenv.globals["frappe"])
+        self.assertIn("render_frappe_sales_invoice_html", jenv.globals)
+        rendered = self._render_stored_template("{{ 'sec021-' ~ frappe.utils.cint('7') }}")
+        self.assertIn("sec021-7", rendered["message"])
+
+    # ---------------------------------------------------------------- round 7 (the sinks themselves)
+    # Every route above ends in upstream code that matches by site-name prefix, trims every site, or hands a sandbox
+    # the shared Redis queue client. These tests reach that code by routes no name check sees: the function objects
+    # themselves, a virtual field's options, a Notification condition, a template given a live document, a Scheduled
+    # Job Type, and the failure callback. Production installs the sinks when the before_request or before_job hook
+    # imports rq_job_controller, so each test imports it first, as those hooks do.
+    PURGE = ("frappe.utils.doctor.purge_pending_jobs", "frappe.tests.test_scheduler.purge_pending_jobs")
+    HOOK_METHOD = "frappe.deferred_insert.save_to_db"  # in upstream scheduler_events; flushes deferred inserts
+
+    def _hooks_import(self) -> None:
+        import change_engine.rq_job_controller  # noqa: F401  (what before_request and before_job import)
+
+    def _redis_delete_twins(self, receiver: str) -> str:
+        keys = ", ".join(repr(f"rq:job:{self.ids[key]}") for key in ("digit_twin", "dot_twin"))
+        return f"{receiver}.connection.delete({keys})"
+
+    def _own_queued(self) -> set:
+        from frappe.utils.background_jobs import get_queues
+
+        return {j for q in get_queues() for j in q.get_job_ids() if j.startswith(f"{self._site}::")}
+
+    def _drop_jobs(self, job_ids) -> None:
+        from rq.exceptions import NoSuchJobError
+        from rq.job import Job
+
+        for job_id in job_ids:
+            try:
+                Job.fetch(job_id, connection=self.conn).delete()
+            except NoSuchJobError:
+                pass
+
+    def _todo(self):
+        return frappe.get_doc({"doctype": "ToDo", "description": f"sec021 {self._run_tag}"}).insert()
+
+    def _drop_todo(self, name: str) -> None:
+        try:
+            frappe.get_doc("ToDo", name).unlock()
+        except Exception:
+            pass
+        frappe.delete_doc("ToDo", name, force=True, ignore_permissions=True)
+
+    def _read_virtual_field(self, options: str):
+        """A virtual Custom Field on ToDo: upstream evaluates its `options` on every read (model/document.py
+        get_valid_dict, safe_eval with the full exec globals and the live document as `doc`). Return the read row,
+        or what the insert or read raised."""
+        self._hooks_import()
+        fieldname = f"sec021_v{uuid.uuid4().hex[:6]}"
+        queued_before, todo_name, field = self._own_queued(), None, None
+        try:
+            with self._post_request("/api/resource/ToDo"):
+                field = frappe.get_doc({
+                    "doctype": "Custom Field", "dt": "ToDo", "fieldname": fieldname, "label": fieldname,
+                    "fieldtype": "Data", "is_virtual": 1, "options": options,
+                }).insert()
+                todo_name = self._todo().name
+                return frappe.get_doc("ToDo", todo_name).as_dict()
+        except Exception as exc:
+            return exc
+        finally:
+            frappe.db.rollback()
+            if todo_name:
+                self._drop_todo(todo_name)
+            if field:
+                frappe.delete_doc("Custom Field", field.name, force=True, ignore_permissions=True)
+            frappe.db.commit()
+            frappe.clear_cache(doctype="ToDo")
+            self._drop_jobs(self._own_queued() - queued_before)
+
+    def test_upstream_cleanup_and_list_code_scope_exact_ids_by_every_name(self) -> None:
+        """The sink: the upstream function objects (no override, no hook in the way) delete and list only this
+        site's exact ids, so no route that reaches them by any name can touch a prefix twin."""
+        import importlib
+
+        from frappe.core.doctype.rq_job.rq_job import RQJob
+
+        self._hooks_import()
+        self.assertEqual(set(RQJob.get_matching_job_ids(self.args)) & set(self.ids.values()), {self.ids["own"]})
+        for dotted in (self.UPSTREAM_CLEANUP, *self.ALIASES):
+            with self.subTest(dotted=dotted):
+                module, name = dotted.rsplit(".", 1)
+                getattr(importlib.import_module(module), name)()
+                self._assert_jobs_kept(("digit_twin", "dot_twin", "no_separator"))
+        from rq.job import Job
+
+        self.assertFalse(Job.exists(self.ids["own"], connection=self.conn), "positive control: own job not removed")
+
+    def test_virtual_field_options_cannot_run_a_cleanup_alias(self) -> None:
+        """Round 10, positive control: the alias does run (the read succeeds and this site's own failed job, planted
+        again for each case, is deleted), so the twins' jobs survive because the cleanup is exact, not because the
+        expression never ran."""
+        from rq.job import Job, JobStatus
+
+        for options in (
+            "frappe.call('frappe.tests.test_background_jobs.remove_failed_jobs')",
+            "frappe.enqueue('frappe.tests.test_background_jobs.remove_failed_jobs', now=True)",
+        ):
+            with self.subTest(options=options):
+                if not Job.exists(self.ids["own"], connection=self.conn):
+                    job = Job.create("frappe.ping", kwargs={"marker": self.marks["own"]}, id=self.ids["own"],
+                                     connection=self.conn, origin=self.queue.name, status=JobStatus.FAILED)
+                    job.save()
+                    self.registry.add(job, ttl=900, exc_string=f"Traceback: {self.marks['own']}")
+                row = self._read_virtual_field(options)
+                self.assertIsInstance(row, dict, f"the read failed: {row!r}")
+                self._assert_jobs_kept(("digit_twin", "dot_twin", "no_separator"))
+                self.assertFalse(Job.exists(self.ids["own"], connection=self.conn),
+                                 "positive control: the alias did not run the cleanup")
+
+    def test_virtual_field_options_cannot_reach_the_redis_queue_client(self) -> None:
+        """`frappe.enqueue(...)`, `doc.queue_action(...)` and the RQ Job document's `job` return an RQ job whose
+        `connection` is the bench's shared Redis queue client. Every attribute read on it is refused."""
+        for receiver in (
+            "frappe.enqueue('frappe.handler.ping')",
+            "doc.queue_action('get_title', enqueue_after_commit=False)",
+            f"frappe.get_doc('RQ Job', {self.ids['own']!r}).job",
+        ):
+            with self.subTest(receiver=receiver):
+                outcome = self._read_virtual_field(self._redis_delete_twins(receiver))
+                self._assert_jobs_kept(self.TWINS_FIRST)
+                self.assertIsInstance(outcome, SyntaxError, f"the read was not refused: {outcome!r}")
+                self.assertIn("attributes is not allowed", str(outcome))
+        row = self._read_virtual_field("doc.description + frappe.utils.cstr(1)")  # positive control
+        self.assertIsInstance(row, dict, row)
+
+    def test_notification_condition_cannot_reach_the_redis_queue_client(self) -> None:
+        """Notification, Webhook, Service Level Agreement and Inventory Dimension conditions all run safe_eval with
+        the live document; a Notification is the representative real route (evaluated on the ToDo's insert). Its save
+        check evaluates the condition on a plain dict, where `doc.queue_action` is None, so the `and` passes it."""
+        self._hooks_import()
+        receiver = "doc.queue_action('get_title', enqueue_after_commit=False)"
+        condition = f"doc.queue_action and {self._redis_delete_twins(receiver)}"
+        queued_before, todo_name = self._own_queued(), None
+        alert = frappe.get_doc({
+            "doctype": "Notification", "name": f"sec021-n-{self._run_tag}-{uuid.uuid4().hex[:6]}",
+            "document_type": "ToDo", "event": "New", "channel": "System Notification", "subject": "sec021",
+            "condition": condition, "enabled": 1, "recipients": [{"receiver_by_document_field": "owner"}],
+        }).insert()
+        frappe.db.commit()  # so the rollback below keeps it and its delete clears the notification cache
+        try:
+            try:
+                todo_name = self._todo().name
+            except Exception as exc:
+                outcome = exc
+            else:
+                outcome = None
+            self._assert_jobs_kept(self.TWINS_FIRST)
+            self.assertIsNotNone(outcome, "the condition ran without a refusal")
+        finally:
+            frappe.db.rollback()
+            if todo_name:
+                self._drop_todo(todo_name)
+            frappe.delete_doc("Notification", alert.name, force=True, ignore_permissions=True)
+            frappe.db.commit()
+            self._drop_jobs(self._own_queued() - queued_before)
+
+    def test_template_given_a_live_document_cannot_reach_the_redis_queue_client(self) -> None:
+        from jinja2.exceptions import SecurityError
+
+        self._hooks_import()
+        queued_before, todo = self._own_queued(), self._todo()
+        try:
+            body = "{{ %s }}" % self._redis_delete_twins("doc.queue_action('get_title', enqueue_after_commit=False)")
+            with self.assertRaises(frappe.ValidationError) as raised:  # upstream wraps every TemplateError
+                frappe.render_template(body, {"doc": todo})
+            self.assertIsInstance(raised.exception.__context__, SecurityError)
+            self._assert_jobs_kept(self.TWINS_FIRST)
+            self.assertEqual(frappe.render_template("{{ doc.description }}", {"doc": todo}), todo.description)
+        finally:
+            self._drop_todo(todo.name)
+            frappe.db.commit()
+            self._drop_jobs(self._own_queued() - queued_before)
+
+    def test_scheduled_job_type_runs_only_hook_methods(self) -> None:
+        """A Scheduled Job Type runs its method by name with no whitelist check. `purge_pending_jobs()` (and its
+        upstream test re-export) empties every queue of every site, so a row naming it is refused in-process, through
+        `run_scheduled_job`, and through a forced run on the worker path; the twins' queued jobs survive."""
+        from frappe.core.doctype.scheduled_job_type.scheduled_job_type import execute_event, run_scheduled_job
+        from frappe.utils.background_jobs import get_job
+        from rq.job import Job
+
+        self._hooks_import()
+        queued = {}
+        for key in ("digit_twin", "dot_twin", "own"):
+            job = Job.create("frappe.ping", id=f"{self.ids[key]}-queued", connection=self.conn, origin=self.queue.name)
+            self.queue.enqueue_job(job)
+            queued[key] = job.id
+        self._drop_scheduled_rows(*self.PURGE)
+        try:
+            for method in self.PURGE:
+                with self.subTest(method=method):
+                    row = frappe.get_doc({"doctype": "Scheduled Job Type", "method": method, "frequency": "Daily"})
+                    row.insert()
+                    frappe.db.commit()
+                    with self.assertRaises(frappe.PermissionError):
+                        row.execute()
+                    run_scheduled_job(method)
+                    execute_event(json.dumps({"name": row.name}))
+                    job = get_job(f"scheduled_job::{method}")
+                    self.assertIsNotNone(job, "the forced run did not queue a job")
+                    self._run_as_worker(job.kwargs)
+                    for key in ("digit_twin", "dot_twin", "own"):
+                        self.assertIn(queued[key], self.queue.get_job_ids(), f"{key} queued job was purged")
+            frappe.get_doc("Scheduled Job Type", {"method": self.HOOK_METHOD}).execute()  # positive control
+        finally:
+            self._drop_scheduled_rows(*self.PURGE)
+            self._drop_jobs(queued.values())
+
+    def test_job_callbacks_named_by_a_string_are_refused(self) -> None:
+        """RQ stores a callback given as a dotted name and the worker imports and calls it when the job ends, with the
+        job and the shared Redis queue client. A sandbox can pass one through `frappe.enqueue(on_failure=...)`; upstream
+        only ever passes functions. Refused directly and through a virtual field, so no such job is queued."""
+        import frappe.utils.background_jobs as background_jobs
+        from frappe.utils.background_jobs import enqueue
+
+        self._hooks_import()
+        queued_before = self._own_queued()
+        try:
+            for name in ("on_success", "on_failure"):
+                with self.subTest(direct=name):
+                    with self.assertRaises(frappe.PermissionError):
+                        enqueue("frappe.handler.ping", **{name: "builtins.print"})
+            outcome = self._read_virtual_field(
+                "frappe.enqueue('frappe.handler.ping', on_success='builtins.print', on_failure='builtins.print').id"
+            )
+            self.assertIsInstance(outcome, frappe.PermissionError, f"the callback name was stored: {outcome!r}")
+            self.assertEqual(background_jobs.Callback(frappe.ping).name, "frappe.ping")  # positive control: a function
+        finally:
+            self._drop_jobs(self._own_queued() - queued_before)
+
+    def test_failure_callback_trims_only_the_failing_jobs_site(self) -> None:
+        """The default failure callback trims the failed-job registry to `rq_failed_jobs_limit`; upstream trims every
+        site's jobs. With a limit of 1 (keep none), a failure of this site's job trims only this site's jobs."""
+        import frappe.utils.background_jobs as background_jobs
+        from rq.job import Job
+        from rq.utils import import_attribute
+
+        self._hooks_import()
+        failing = Job.create("frappe.ping", kwargs={"site": self._site}, connection=self.conn)
+        had_limit, saved = "rq_failed_jobs_limit" in frappe.local.conf, frappe.local.conf.get("rq_failed_jobs_limit")
+        frappe.local.conf.rq_failed_jobs_limit = 1
+        try:
+            # RQ resolves the callback by its stored dotted name when a job fails, so resolve it the same way.
+            import_attribute("frappe.utils.background_jobs.truncate_failed_registry")(failing, self.conn, None, None, None)
+        finally:
+            if had_limit:
+                frappe.local.conf.rq_failed_jobs_limit = saved
+            else:
+                frappe.local.conf.pop("rq_failed_jobs_limit", None)
+        self._assert_jobs_kept(("digit_twin", "dot_twin", "no_separator"))
+        self.assertFalse(Job.exists(self.ids["own"], connection=self.conn), "positive control: own job not trimmed")
+        self.assertNotEqual(background_jobs.truncate_failed_registry.__module__, "frappe.utils.background_jobs")
+
+    # ---------------------------------------------------------------- round 10 (start-up install, fresh processes)
+    # Eldon's round-9 item 1: every engine entry installs the sinks at start-up, not when a hook first runs. Each test
+    # starts a fresh process the way the running engine's own entry starts one.
+    ENTRYPOINT = os.path.join("/", "home", "frappe", "entrypoint.sh")  # the image's copy of the repo's entrypoint.sh
+    GUNICORN_REPLAY = """
+import json, sys
+from gunicorn.app.wsgiapp import WSGIApplication
+app = WSGIApplication("%(prog)s [OPTIONS] [APP_MODULE]", prog="gunicorn")  # the master: argv and GUNICORN_CMD_ARGS
+app.load()  # a worker after the fork: imports the app module
+import frappe.core.doctype.rq_job.rq_job as rq_job, frappe.utils.background_jobs as jobs, frappe.utils.safe_exec as ex
+from jinja2.sandbox import SandboxedEnvironment
+print(json.dumps({"filter": rq_job.filter_current_site_jobs.__module__,
+    "trim": jobs.truncate_failed_registry.__module__, "callback": jobs.Callback.__module__,
+    "attribute_read": getattr(ex._validate_attribute_read, "sec_021", False),
+    "jinja": getattr(SandboxedEnvironment.is_safe_attribute, "sec_021", False),
+    "hook_module_loaded": "change_engine.rq_job_controller" in sys.modules,
+    "gunicorn_settings_set": sorted(set(vars(sys.modules.get("change_engine.sec_021_rq_sinks", json)))
+                                    & set(app.cfg.settings))}))
+"""
+
+    def _gunicorn_replay(self, argv, env) -> dict:
+        import json
+        import subprocess
+        import sys
+
+        run = subprocess.run([sys.executable, "-c", self.GUNICORN_REPLAY, *argv], env=env, cwd=self._sites_path,
+                             capture_output=True, text=True, timeout=180, check=False)
+        self.assertEqual(run.returncode, 0, run.stderr[-2000:])
+        return json.loads(run.stdout.strip().splitlines()[-1])
+
+    def test_web_entries_install_the_sinks_before_any_request(self) -> None:
+        """The running engine is PID 1 of this container (the entrypoint execs gunicorn). Its exact argv and
+        environment are replayed in a fresh interpreter through gunicorn's own loader: the master's config load, then
+        the app import a worker does after the fork. No request is served, so no hook has run, and the five sinks are
+        already installed. The same for the hosted app (`change_engine.wsgi`, same gunicorn settings). Control: without
+        the entry's `GUNICORN_CMD_ARGS` the same replay leaves every upstream sink in place."""
+        from pathlib import Path
+
+        argv = [arg.decode() for arg in Path("/proc/1/cmdline").read_bytes().split(b"\0") if arg]
+        environ = dict(item.decode().split("=", 1)
+                       for item in Path("/proc/1/environ").read_bytes().split(b"\0") if b"=" in item)
+        self.assertTrue(argv[1].endswith("/gunicorn"), f"PID 1 is not gunicorn: {argv[:2]}")
+        self.assertIn("GUNICORN_CMD_ARGS", environ, "the entrypoint did not export the sinks config to gunicorn")
+        installed = {"filter": "change_engine.sec_021_rq_sinks", "trim": "change_engine.sec_021_rq_sinks",
+                     "callback": "change_engine.sec_021_rq_sinks", "attribute_read": True, "jinja": True,
+                     "hook_module_loaded": False, "gunicorn_settings_set": []}  # the sinks module sets no setting
+        gunicorn_args = argv[2:]  # after the interpreter and the gunicorn script: what gunicorn parses
+        hosted = [*gunicorn_args[:-1], "change_engine.wsgi:application"]
+        for label, args in (("running entry " + gunicorn_args[-1], gunicorn_args), ("hosted", hosted)):
+            with self.subTest(entry=label):
+                self.assertEqual(self._gunicorn_replay(args, environ), installed)
+        without = {k: v for k, v in environ.items() if k != "GUNICORN_CMD_ARGS"}
+        control = self._gunicorn_replay(gunicorn_args, without)
+        self.assertEqual((control["filter"], control["trim"], control["attribute_read"]),
+                         ("frappe.core.doctype.rq_job.rq_job", "frappe.utils.background_jobs", False), control)
+
+    def test_worker_entry_installs_the_sinks_before_any_job(self) -> None:
+        """A fresh burst worker, started with the entrypoint's own worker command, takes one job that carries the
+        upstream failure-callback name (as a job queued before a deploy does) and fails before any before_job hook:
+        its site has a config (`rq_failed_jobs_limit` 2) but no database, so `frappe.connect` fails. Only a start-up
+        install makes that trim site-scoped (the security review's M1): upstream would trim every site's failed jobs
+        to one. This site's and the twins' failed jobs survive; positive control: two of the job's own site's three
+        failed jobs are trimmed. The `long` queue's waiting jobs are set aside so the worker runs only this one."""
+        import re
+        import shutil
+        import subprocess
+        import sys
+
+        from frappe.utils.background_jobs import get_queue
+        from rq import Callback
+        from rq.exceptions import NoSuchJobError
+        from rq.job import Job, JobStatus
+
+        with open(self.ENTRYPOINT, encoding="utf-8") as handle:
+            found = re.search(r"exec python -c '([^']+)' \\\n\s*frappe worker ", handle.read())
+        self.assertIsNotNone(found, "the entrypoint's worker no longer starts through the sinks wrapper")
+        ghost = f"sec021w-{uuid.uuid4().hex[:8]}"
+        ghost_dir = os.path.join(self._sites_path, ghost)
+        ghost_ids = [f"{ghost}::{self._run_tag}-{n}" for n in range(3)]
+        failing_id = f"{ghost}::{self._run_tag}-failing"
+        long_queue = get_queue("long")
+        waiting = long_queue.get_job_ids()
+        os.mkdir(ghost_dir)
+        try:
+            with open(os.path.join(ghost_dir, "site_config.json"), "w", encoding="utf-8") as handle:
+                json.dump({"rq_failed_jobs_limit": 2}, handle)
+            for job_id in ghost_ids:
+                job = Job.create("frappe.ping", id=job_id, connection=self.conn, origin=self.queue.name,
+                                 status=JobStatus.FAILED)
+                job.save()
+                self.registry.add(job, ttl=900, exc_string="sec021")
+            self.conn.delete(long_queue.key)
+            failing = Job.create(
+                "frappe.utils.background_jobs.execute_job", id=failing_id, connection=self.conn,
+                kwargs={"site": ghost, "method": "frappe.ping", "event": None, "job_name": "frappe.ping", "kwargs": {},
+                        "user": "Administrator", "is_async": True},
+                on_failure=Callback("frappe.utils.background_jobs.truncate_failed_registry"), timeout=60)
+            long_queue.enqueue_job(failing)
+            run = subprocess.run(
+                [sys.executable, "-c", found.group(1), "frappe", "worker", "--queue", "long", "--burst"],
+                cwd=self._sites_path, capture_output=True, text=True, timeout=180, check=False)
+            self.assertEqual(run.returncode, 0, run.stderr[-2000:])
+            failed = Job.fetch(failing_id, connection=self.conn)
+            self.assertEqual(failed.get_status(), JobStatus.FAILED)
+            self.assertIn("site must be fully initialized", failed.exc_info or "", "the job did not fail before hooks")
+            self._assert_jobs_kept(("own", "digit_twin", "dot_twin", "no_separator"))
+            kept = [job_id for job_id in ghost_ids if Job.exists(job_id, connection=self.conn)]
+            self.assertEqual(len(kept), 1, f"positive control: the job's own site was not trimmed to one ({kept})")
+        finally:
+            shutil.rmtree(ghost_dir, ignore_errors=True)
+            for job_id in (*ghost_ids, failing_id):
+                for registry in (self.registry, long_queue.failed_job_registry):
+                    registry.remove(job_id)
+                try:
+                    Job.fetch(job_id, connection=self.conn).delete()
+                except NoSuchJobError:
+                    pass
+            self.conn.delete(long_queue.key)
+            if waiting:
+                self.conn.rpush(long_queue.key, *waiting)
 
 
 if __name__ == "__main__":

@@ -2,30 +2,33 @@
 
 Same host-resolved tenant, same token verification, same event allow-list and SSE framing as `core.py`; only the
 Custom names differ (`UPDATES_CUSTOM_NAMES`, kept out of the chat allow-list). No separate real-time server: a
-bounded polling loop over an injected read-only `NotificationFeed` (decision in the OPR-027 log). Nothing here
+bounded polling loop over an injected read-only `NotificationFeed` (decision in the OPR-027 log). Served async
+(`streaming.py`), an open stream holds no thread while it waits; its cursor is opaque (`cursor.py`). Nothing here
 changes state or approves anything. Every notification is re-checked for tenant, surface, audience and shape."""
 from __future__ import annotations
 
-import hashlib
-import hmac
 import json
-import re
+import logging
 import threading
 import time
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 
+from . import cursor as cursors
 from . import events as ev
 from .core import Dependencies, Response, SSE_HEADERS, _bearer, _error_frame, _json_error, _locale, authenticate
 from .errors import AuthFailure, DomainFailure, InputRejected
-from .notifications import SURFACES, NotificationFeed, check, message_for
+from .notifications import SURFACES, Notification, NotificationFeed, check, message_for
+from .streaming import Pause, UpdatesStream
 
+log = logging.getLogger("agui")
 PATH = "/v1/agent/updates"
 UPDATES_CUSTOM_NAMES = frozenset({"notification.new", "live.update", "live.ping"})
 MAX_BODY_BYTES = 4 * 1024
 MIN_KEY_BYTES = 32
-MAX_SEQ = 10 ** 30 - 1  # the feed's sequence bound: the largest value `_sign` emits and `_CURSOR` accepts (30 digits)
-_CURSOR = re.compile(r"^(\d{1,30})\.(\d{1,12})\.([0-9a-f]{32})$")  # seq.issued.mac
+SEAL_TRIES = 5
+MAX_SEQ = 10 ** 30 - 1  # the feed's sequence bound: the largest value a cursor can hold (30 digits)
 
 
 @dataclass
@@ -39,7 +42,8 @@ class UpdatesConfig:
     now: object = time.time  # wall clock for cursor issue times (injectable for tests)
     max_streams_per_subject: int = 3
     max_streams_per_tenant: int = 10  # one tenant (any number of its users) holds at most this many slots
-    max_streams_total: int = 30  # per process; the real limit is workers x this. Slots are shared worker threads
+    max_streams_total: int = 30  # per process; the real limit is workers x this. An open stream holds a slot, not a
+    # thread: its steps run on the shared `step_workers` pool
     initial_backlog: int = 20  # with no cursor, at most this many of the newest items are replayed
     max_drain_reads: int = 20  # reads allowed to reach the head of the feed when there is no cursor
     poll_seconds: float = 2.0
@@ -47,6 +51,11 @@ class UpdatesConfig:
     deadline_seconds: float = 300.0
     batch: int = 50
     max_events: int = 500
+    step_workers: int = 8  # threads that run the steps of async streams; separate from the pool the chat stream uses
+    on_alert: object = None  # (name, caller_tenant_id) -> None, for the alerting system; never given foreign ids
+    tenant_mismatch_count: int = 0  # per process, every foreign-tenant item a feed returned (the audit dedupes)
+    authorize_failed_count: int = 0  # per process, every `authorize` call that raised (a plain denial is not counted)
+    _pool: object = None
     _open: dict = field(default_factory=dict)
     _lock: threading.Lock = field(default_factory=threading.Lock)
 
@@ -60,6 +69,34 @@ class UpdatesConfig:
             self._open[key] = self._open.get(key, 0) + 1
             return True
 
+    def executor(self):
+        with self._lock:
+            if self._pool is None:
+                self._pool = ThreadPoolExecutor(max_workers=self.step_workers, thread_name_prefix="agui-updates")
+            return self._pool
+
+    def tenant_mismatch(self, tenant_id: str) -> None:
+        """A feed handed this caller another tenant's item: a fault that must page someone, not only be dropped."""
+        with self._lock:
+            self.tenant_mismatch_count += 1
+        log.error("agui alert name=tenant_mismatch tenant=%s", tenant_id)
+        self._alert("tenant_mismatch", tenant_id)
+
+    def authorize_failed(self, tenant_id: str, error: Exception) -> None:
+        """The authorizer raised: the item is still denied, but an outage must not look like a run of denials.
+        Only the error's type is logged; its text may name a record."""
+        with self._lock:
+            self.authorize_failed_count += 1
+        log.error("agui alert name=authorize_failed tenant=%s error=%s", tenant_id, type(error).__name__)
+        self._alert("authorize_failed", tenant_id)
+
+    def _alert(self, name: str, tenant_id: str) -> None:
+        if self.on_alert is not None:
+            try:
+                self.on_alert(name, tenant_id)
+            except Exception as exc:  # type only: the chained traceback would carry the first error's text
+                log.error("agui alert hook failed error=%s", type(exc).__name__)
+
     def release(self, key) -> None:
         with self._lock:
             n = self._open.get(key, 0) - 1
@@ -69,17 +106,20 @@ class UpdatesConfig:
                 self._open.pop(key, None)
 
 
-def _mac(cfg: UpdatesConfig, p, surfaces, seq: int, issued: int) -> str:
-    # JSON, not a joined string, so no field can run into the next. The roles are signed: a role change makes every
-    # older cursor invalid, so a newly granted role never replays history an old cursor would have skipped.
-    msg = json.dumps([p.tenant_id, p.subject, sorted(surfaces), sorted(map(str, p.role_ids)), seq, issued],
-                     separators=(",", ":")).encode()
-    return hmac.new(cfg.cursor_key, msg, hashlib.sha256).hexdigest()[:32]
+def _binding(p, surfaces) -> list:
+    # The roles are sealed in: a role change makes every older cursor invalid, so a newly granted role never
+    # replays history an old cursor would have skipped.
+    return [p.subject, sorted(surfaces), sorted(map(str, p.role_ids))]
 
 
 def _sign(cfg, p, surfaces, seq: int) -> str:
-    issued = int(cfg.now())
-    return f"{seq}.{issued}.{_mac(cfg, p, surfaces, seq, issued)}"
+    """A token is random text and now and then spells a word the wire gate refuses, which would silently drop its
+    frame: seal again (fresh nonce). Bounded; the gate still has the last word."""
+    for _ in range(SEAL_TRIES):
+        token = cursors.seal(cfg.cursor_key, p.tenant_id, _binding(p, surfaces), seq, int(cfg.now()))
+        if not ev.ENGINE_MARKERS.search(token):
+            break
+    return token
 
 
 def _parse(body: bytes):
@@ -95,7 +135,7 @@ def _parse(body: bytes):
     if not isinstance(s, list) or not s or len(s) > len(SURFACES) or not all(x in SURFACES for x in s):
         raise InputRejected(400)
     cursor = data.get("cursor")
-    if cursor is not None and not (isinstance(cursor, str) and _CURSOR.match(cursor)):
+    if cursor is not None and not (isinstance(cursor, str) and cursors.PATTERN.match(cursor)):
         raise InputRejected(400)
     return tuple(dict.fromkeys(s)), cursor
 
@@ -113,7 +153,8 @@ def _fields(cfg, principal, n):
     """The record and field grant in force now: a frozenset of param names, or None to deny. Fails closed."""
     try:
         fields = cfg.authorize(principal, n)
-    except Exception:
+    except Exception as exc:
+        cfg.authorize_failed(principal.tenant_id, exc)
         return None
     if not isinstance(fields, (set, frozenset)) or not all(isinstance(f, str) for f in fields):
         return None
@@ -124,33 +165,11 @@ def _audience_ok(n, p) -> bool:
     return p.subject in n.audience_subjects or bool(set(p.role_ids) & set(n.audience_roles))
 
 
-class _Guarded:
-    """Iterator that gives its stream slot back once, on end, error, close or garbage collection."""
-
-    def __init__(self, gen, release):
-        self._gen, self._release, self._done = gen, release, False
-
-    def __iter__(self):
-        return self
-
-    def __next__(self):
-        try:
-            return next(self._gen)
-        except BaseException:
-            self.close()
-            raise
-
-    def close(self):
-        if not self._done:
-            self._done = True
-            self._release()
-        self._gen.close()
-
-    def __del__(self):
-        try:
-            self.close()
-        except Exception:
-            pass
+def _count_foreign(cfg, tenant_id: str, batch) -> None:
+    """Counted as read, so items later trimmed from a first backlog are counted too."""
+    for n in batch:
+        if isinstance(n, Notification) and n.tenant_id != tenant_id:
+            cfg.tenant_mismatch(tenant_id)
 
 
 def handle_updates_request(deps: Dependencies, *, method: str, headers: dict, host: str, body: bytes,
@@ -173,12 +192,13 @@ def handle_updates_request(deps: Dependencies, *, method: str, headers: dict, ho
             raise AuthFailure(403)
         start = 0
         if cursor:
-            seq, issued, mac = _CURSOR.match(cursor).groups()
-            age = int(cfg.now()) - int(issued)
-            if (not hmac.compare_digest(mac, _mac(cfg, principal, allowed, int(seq), int(issued)))
-                    or age > cfg.cursor_ttl_seconds or age < -60):
+            opened = cursors.unseal(cfg.cursor_key, principal.tenant_id, _binding(principal, allowed), cursor)
+            if opened is None:
                 raise InputRejected(400)
-            start = int(seq)
+            start, issued = opened
+            age = int(cfg.now()) - issued
+            if age > cfg.cursor_ttl_seconds or age < -60:
+                raise InputRejected(400)
     except (AuthFailure, InputRejected) as exc:
         return _json_error(exc, locale)
     except Exception as exc:  # fail closed
@@ -187,10 +207,10 @@ def handle_updates_request(deps: Dependencies, *, method: str, headers: dict, ho
     if not cfg.acquire(key):
         payload = json.dumps({"error": {"code": "rate_limited", "message_key": "errors.rate_limited"}}).encode()
         return Response(429, (("content-type", "application/json"), ("retry-after", "5")), iter([payload]))
-    gen = _stream(deps, cfg, principal, allowed, start, locale, headers, sleep, clock,
+    gen = _stream(deps, cfg, principal, allowed, start, locale, headers, clock,
                   max_polls if max_polls is not None else cfg.max_polls,
                   max_events if max_events is not None else cfg.max_events)
-    return Response(200, SSE_HEADERS, _Guarded(gen, lambda: cfg.release(key)))
+    return Response(200, SSE_HEADERS, UpdatesStream(gen, lambda: cfg.release(key), sleep, cfg.executor))
 
 
 def _frame(out):
@@ -198,13 +218,12 @@ def _frame(out):
     return ev.sse_frame(f) if f else None
 
 
-def _stream(deps, cfg, p, surfaces, seq, locale, headers, sleep, clock, max_polls, max_events):
+def _stream(deps, cfg, p, surfaces, seq, locale, headers, clock, max_polls, max_events):
     run_id = uuid.uuid4().hex
     deps.auditor.run_event(p, run_id, "started")
     yield ev.sse_frame(ev.run_started(f"updates_{run_id}", run_id))
     deadline, sent, denied = clock() + cfg.deadline_seconds, 0, set()
     requested = frozenset(surfaces)
-    shown = seq  # last position the client has been SHOWN; the only position ever signed into a cursor or heartbeat
 
     def current():
         """The identity and roles in force right now; a changed identity or a withdrawn surface ends the stream."""
@@ -225,15 +244,25 @@ def _stream(deps, cfg, p, surfaces, seq, locale, headers, sleep, clock, max_poll
             if clock() > deadline:
                 break
             fresh, allowed = current()  # the roles in force now, not those from connect time
-            emitted = False
-            if seq:
+            emitted, scanned = False, 0
+            read_page = getattr(cfg.feed, "read_page", None)  # a feed that skips events says how far it scanned
+            if read_page is not None:
+                page, scanned = read_page(fresh, sorted(allowed), str(seq) if seq else None,
+                                          cfg.batch if seq else cfg.initial_backlog)
+                items = list(page)
+                _count_foreign(cfg, p.tenant_id, items)
+                if not seq:
+                    items = items[-cfg.initial_backlog:]
+            elif seq:
                 items = list(cfg.feed.read(fresh, sorted(allowed), str(seq), cfg.batch))
+                _count_foreign(cfg, p.tenant_id, items)
             else:  # no position yet: read to the head and keep only the newest few, whatever the feed's cursor=None means
                 items, at = [], None
                 for _ in range(cfg.max_drain_reads):
                     batch = list(cfg.feed.read(fresh, sorted(allowed), at, cfg.batch))
                     if not batch:
                         break
+                    _count_foreign(cfg, p.tenant_id, batch)
                     items = (items + batch)[-cfg.initial_backlog:]
                     valid = [x for x in (getattr(b, "seq", None) for b in batch) if _valid_seq(x)]
                     if not valid:  # the position only moves over validated sequences; bad ones are dropped below
@@ -261,7 +290,7 @@ def _stream(deps, cfg, p, surfaces, seq, locale, headers, sleep, clock, max_poll
                     continue
                 if nseq <= seq:
                     raise DomainFailure("limit")  # a feed that goes backwards is a fault, not data
-                seq, progressed = nseq, True  # advance (privately) past dropped items too, so one bad item never stalls the stream
+                seq, progressed = nseq, True  # past dropped items too (no stall); the heartbeat signs this, so no resume retries them
                 fresh, allowed = current()  # re-verified per item: a revocation mid-batch stops the rest of it
                 try:  # one item that cannot be checked or framed is dropped, never allowed to end the stream
                     reason, value = check(n, p.tenant_id, allowed)
@@ -307,22 +336,25 @@ def _stream(deps, cfg, p, surfaces, seq, locale, headers, sleep, clock, max_poll
                     yield f
                     sent += 1
                     item_sent += 1
-                if not item_sent:  # nothing of this item was shown: the shown position stays where it was
+                if not item_sent:  # nothing of this item was shown; the position still moves past it, as for a denied item
                     continue
-                shown = nseq  # the first frame already carried this position's cursor
-                emitted = True
+                emitted = True  # the first frame already carried this position's cursor
                 if sent >= max_events:
                     break
             if sent >= max_events:
                 break
+            if _valid_seq(scanned) and scanned > seq:
+                seq, progressed = scanned, True
             if items and not progressed:  # every item had a bad seq: reading on would see the same batch forever
                 raise DomainFailure("limit")
             if not emitted:
-                f = _frame(ev.custom("live.ping", {"cursor": _sign(cfg, fresh, sorted(allowed), shown)}))
+                # the heartbeat carries the scanned position (sealed, so the client cannot read it), so a reconnect
+                # resumes past what this connection already scanned instead of re-reading it (ADR-0097 item 4)
+                f = _frame(ev.custom("live.ping", {"cursor": _sign(cfg, fresh, sorted(allowed), seq)}))
                 if f:
                     yield f
             if poll < max_polls - 1:
-                sleep(cfg.poll_seconds)
+                yield Pause(cfg.poll_seconds)
     except GeneratorExit:
         raise
     except Exception as exc:

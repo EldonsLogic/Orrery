@@ -3,12 +3,12 @@
   "kind": "solution",
   "en": {
     "metaTitle": "ERP for trading and distribution companies",
-    "metaDescription": "Credit limits, stock across warehouses, VAT and e-invoicing in one system for trading companies. Sesh drafts, code computes, you approve.",
+    "metaDescription": "Credit limits, stock across warehouses, VAT and e-invoicing in one system for trading companies. {assistant} drafts, code computes, you approve.",
     "eyebrow": "Trading and distribution",
     "h1": "I sell on credit from several warehouses, and I never know who owes me what.",
     "answer": "Seshna runs sales, stock, purchasing and VAT for a trading company in one system, so every customer's balance, limit and stock show while you quote.",
     "blueprint": {
-      "intro": "A trading company usually starts with these modules. Sesh proposes them after the interview, your team reviews the Blueprint, and you change it by chat.",
+      "intro": "A trading company usually starts with these modules. {assistant} proposes them after the interview, your team reviews the Blueprint, and you change it by chat.",
       "modules": [
         {
           "slug": "sales",
@@ -36,7 +36,7 @@
         },
         {
           "slug": "inbox",
-          "why": "Orders that arrive on WhatsApp sit next to the customer's invoices, and Sesh drafts the reply for a person to send."
+          "why": "Orders that arrive on WhatsApp sit next to the customer's invoices, and {assistant} drafts the reply for a person to send."
         },
         {
           "slug": "crm",
@@ -47,7 +47,7 @@
     "monthInLife": [
       {
         "title": "Orders arrive on WhatsApp",
-        "body": "A customer sends an order. Sesh drafts the sales order and shows the balance and limit. A salesperson sends it. An order that crosses the credit limit waits for you."
+        "body": "A customer sends an order. {assistant} drafts the sales order and shows the balance and limit. A salesperson sends it. An order that crosses the credit limit waits for you."
       },
       {
         "title": "Deliveries leave the warehouse",
@@ -59,7 +59,7 @@
       },
       {
         "title": "Buyers hear about a new range",
-        "body": "Your sales team builds a message about a new range and picks a saved audience of buyers who opted in. A person approves the exact list before it goes. Sesh never picks the recipients."
+        "body": "Your sales team builds a message about a new range and picks a saved audience of buyers who opted in. A person approves the exact list before it goes. {assistant} never picks the recipients."
       },
       {
         "title": "Month end",
@@ -123,7 +123,7 @@
       },
       {
         "q": "Can customers order on WhatsApp?",
-        "a": "Yes. The message lands in the inbox next to the customer's account. Sesh drafts the order and the reply, and a person sends both."
+        "a": "Yes. The message lands in the inbox next to the customer's account. {assistant} drafts the order and the reply, and a person sends both."
       },
       {
         "q": "How do I check the numbers before I switch over?",
@@ -142,12 +142,12 @@
   },
   "ar": {
     "metaTitle": "نظام ERP لشركات التجارة والتوزيع",
-    "metaDescription": "الحدود الائتمانية، والمخزون في عدة مستودعات، وضريبة القيمة المضافة، والفوترة الإلكترونية في نظام واحد لشركات التجارة. <bdi>Sesh</bdi> يُعدّ المسودة، والكود يحسب، وأنت تعتمد.",
+    "metaDescription": "الحدود الائتمانية، والمخزون في عدة مستودعات، وضريبة القيمة المضافة، والفوترة الإلكترونية في نظام واحد لشركات التجارة. <bdi>{assistant}</bdi> يُعدّ المسودة، والكود يحسب، وأنت تعتمد.",
     "eyebrow": "التجارة والتوزيع",
     "h1": "أبيع بالآجل من عدة مستودعات، ولا أعرف أبدا من عليه كم.",
     "answer": "يدير <bdi>Seshna</bdi> المبيعات والمخزون والمشتريات وضريبة القيمة المضافة لشركتك التجارية في نظام واحد، فيظهر رصيد كل عميل وحده والمخزون وأنت تُعدّ العرض.",
     "blueprint": {
-      "intro": "تبدأ الشركات التجارية عادة بهذه الوحدات. يقترحها <bdi>Sesh</bdi> بعد المقابلة، ويراجع فريقك المخطط، وتعدّله أنت بالمحادثة.",
+      "intro": "تبدأ الشركات التجارية عادة بهذه الوحدات. يقترحها <bdi>{assistant}</bdi> بعد المقابلة، ويراجع فريقك المخطط، وتعدّله أنت بالمحادثة.",
       "modules": [
         {
           "slug": "sales",
@@ -175,7 +175,7 @@
         },
         {
           "slug": "inbox",
-          "why": "الطلبات التي تصل عبر واتساب تظهر بجانب فواتير العميل، ويُعدّ <bdi>Sesh</bdi> مسودة الرد ليرسلها شخص."
+          "why": "الطلبات التي تصل عبر واتساب تظهر بجانب فواتير العميل، ويُعدّ <bdi>{assistant}</bdi> مسودة الرد ليرسلها شخص."
         },
         {
           "slug": "crm",
@@ -186,7 +186,7 @@
     "monthInLife": [
       {
         "title": "وصول الطلبات عبر واتساب",
-        "body": "يرسل العميل طلبه، فيُعدّ <bdi>Sesh</bdi> أمر البيع ويعرض الرصيد والحد الائتماني. يرسله المندوب. والطلب الذي يتجاوز الحد الائتماني ينتظر موافقتك."
+        "body": "يرسل العميل طلبه، فيُعدّ <bdi>{assistant}</bdi> أمر البيع ويعرض الرصيد والحد الائتماني. يرسله المندوب. والطلب الذي يتجاوز الحد الائتماني ينتظر موافقتك."
       },
       {
         "title": "خروج البضاعة من المستودع",
@@ -198,7 +198,7 @@
       },
       {
         "title": "إبلاغ المشترين بتشكيلة جديدة",
-        "body": "يكتب فريق المبيعات رسالة عن تشكيلة جديدة ويختار شريحة محفوظة من المشترين الذين وافقوا على التواصل. ويعتمد شخص القائمة بدقة قبل الإرسال. ولا يختار <bdi>Sesh</bdi> المستلمين أبدا."
+        "body": "يكتب فريق المبيعات رسالة عن تشكيلة جديدة ويختار شريحة محفوظة من المشترين الذين وافقوا على التواصل. ويعتمد شخص القائمة بدقة قبل الإرسال. ولا يختار <bdi>{assistant}</bdi> المستلمين أبدا."
       },
       {
         "title": "نهاية الشهر",
@@ -262,7 +262,7 @@
       },
       {
         "q": "هل يطلب العملاء عبر واتساب؟",
-        "a": "نعم. تصل الرسالة إلى صندوق الوارد بجانب حساب العميل. يُعدّ <bdi>Sesh</bdi> الطلب والرد، ويرسل شخص كليهما."
+        "a": "نعم. تصل الرسالة إلى صندوق الوارد بجانب حساب العميل. يُعدّ <bdi>{assistant}</bdi> الطلب والرد، ويرسل شخص كليهما."
       },
       {
         "q": "كيف أتحقق من الأرقام قبل الانتقال؟",

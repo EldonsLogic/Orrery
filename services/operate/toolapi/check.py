@@ -88,7 +88,8 @@ def _recompute_entity_tool(t, verb, cls, policy, add, p) -> None:
         if bad and verb in ("create", "update"):
             add("TAPI-ARG-002", p, f"status-like field(s) {bad} must not be writable")
     elif verb == "transition":
-        kind, risk = "write", _recompute_transitions(t, cls, add, p, policy.effects(ent, cls, True))
+        kind, risk = "write", _recompute_transitions(t, cls, add, p, policy.effects(ent, cls, True),
+                                                     policy.discard_evidence(ent))
     else:
         add("TAPI-RISK-003", p, f"unknown entity verb {verb!r}; cannot recompute its risk")
         return
@@ -106,7 +107,7 @@ def _recompute_entity_tool(t, verb, cls, policy, add, p) -> None:
         _check_hidden_filters(t, add, p)
 
 
-def _recompute_transitions(t, cls, add, p, eff) -> str:
+def _recompute_transitions(t, cls, add, p, eff, discard_evidence=False) -> str:
     """`eff` is the entity's effective write effects, the same dict the generator gives `approval_for`. The state
     kinds, targets and approval rules are read from the stored set itself: without the Blueprint the checker cannot
     prove them, only that they agree with each other (a hash is not a signature; signed sets are OPR-021)."""
@@ -127,7 +128,7 @@ def _recompute_transitions(t, cls, add, p, eff) -> str:
             declared = None
         kind, forbidden = C.transition_kind(str(tr.get("id")), cls, tr.get("from_state_kind"), str(tr.get("to")),
                                             tr.get("to_state_kind"), tr.get("approval_step") is True, declared)
-        risk = C.transition_risk(cls, kind, eff["ledger"], str(tr.get("id")), str(tr.get("to")))
+        risk = C.transition_risk(cls, kind, eff["ledger"], str(tr.get("id")), str(tr.get("to")), discard_evidence)
         agent = _RANK[risk] <= _RANK[P.MAX_AGENT_RISK] and not forbidden
         got = (tr.get("kind"), tr.get("risk_class"), tr.get("agent_creatable"))
         if got != (kind, risk, agent):

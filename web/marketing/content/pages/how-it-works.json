@@ -8,7 +8,7 @@
     "sections": [
       {
         "heading": "1. Discover: tell it about your business",
-        "body": "Sesh interviews you in Arabic or English: what you sell, how you invoice, who you pay, where you hold stock. You can attach a price list or an old spreadsheet. Sesh asks only for what is missing and shows what it understood."
+        "body": "{assistant} interviews you in Arabic or English: what you sell, how you invoice, who you pay, where you hold stock. You can attach a price list or an old spreadsheet. {assistant} asks only for what is missing and shows what it understood."
       },
       {
         "heading": "2. Blueprint: read the plan",
@@ -28,7 +28,7 @@
       },
       {
         "heading": "6. Run: change it by chat",
-        "body": "Ask a question, draft an invoice, add a branch or switch on a module. Sesh drafts, code computes and a person approves. Every change is logged, so you can see who changed what and when."
+        "body": "Ask a question, draft an invoice, add a branch or switch on a module. {assistant} drafts, code computes and a person approves. Every change is logged, so you can see who changed what and when."
       }
     ]
   },
@@ -40,7 +40,7 @@
     "sections": [
       {
         "heading": "1. الاكتشاف: صف عملك",
-        "body": "يحاورك <bdi>Sesh</bdi> بالعربية أو الإنجليزية: ماذا تبيع؟ وكيف تصدر فواتيرك؟ ولمن تدفع؟ وأين تحفظ مخزونك؟ ويمكنك إرفاق قائمة أسعار أو جدول بيانات قديم. لا يسأل <bdi>Sesh</bdi> إلا عمّا ينقصه، ثم يعرض عليك ما فهمه."
+        "body": "يحاورك <bdi>{assistant}</bdi> بالعربية أو الإنجليزية: ماذا تبيع؟ وكيف تصدر فواتيرك؟ ولمن تدفع؟ وأين تحفظ مخزونك؟ ويمكنك إرفاق قائمة أسعار أو جدول بيانات قديم. لا يسأل <bdi>{assistant}</bdi> إلا عمّا ينقصه، ثم يعرض عليك ما فهمه."
       },
       {
         "heading": "2. المخطط: اقرأ الخطة",
@@ -60,7 +60,7 @@
       },
       {
         "heading": "6. الإدارة: عدّل بالمحادثة",
-        "body": "اسأل، أو اطلب مسودة فاتورة، أو أضف فرعا، أو فعّل وحدة. يُعدّ <bdi>Sesh</bdi> المسودة، ويحسب الكود، ويعتمد شخص. وكل تغيير مسجَّل، فتعرف من غيّر ماذا ومتى."
+        "body": "اسأل، أو اطلب مسودة فاتورة، أو أضف فرعا، أو فعّل وحدة. يُعدّ <bdi>{assistant}</bdi> المسودة، ويحسب الكود، ويعتمد شخص. وكل تغيير مسجَّل، فتعرف من غيّر ماذا ومتى."
       }
     ]
   }

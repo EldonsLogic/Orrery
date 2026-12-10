@@ -123,6 +123,20 @@ describe('Table', () => {
     expect(hidden).toContain('<caption');
     expect(hidden).toContain('Cap');
   });
+  it('makes the scrolling wrapper a keyboard-reachable region named by the caption (WCAG 2.1.1)', () => {
+    const wrap = out.match(/^<div[^>]*>/)?.[0] ?? '';
+    expect(wrap).toContain('tabindex="0"');
+    expect(wrap).toContain('role="region"');
+    const labelledBy = wrap.match(/aria-labelledby="([^"]+)"/)?.[1];
+    expect(labelledBy).toBeTruthy();
+    expect(out).toMatch(new RegExp(`<caption[^>]*id="${labelledBy}"`));
+  });
+  it('names the region by the caption when the caption is visually hidden', () => {
+    const hidden = html(<Table caption="Cap" captionHidden rows={[]} rowKey={() => 0} columns={[]} />);
+    const labelledBy = hidden.match(/^<div[^>]*aria-labelledby="([^"]+)"/)?.[1];
+    expect(labelledBy).toBeTruthy();
+    expect(hidden).toMatch(new RegExp(`<caption[^>]*id="${labelledBy}"`));
+  });
 });
 
 describe('layout helpers', () => {

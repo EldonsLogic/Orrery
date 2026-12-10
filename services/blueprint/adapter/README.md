@@ -32,7 +32,7 @@ Contract section 15.1 (0.1.2) defines every harness method and its semantics; al
 | `dropped_data()` | 050 | pointers whose data an operation removed (must be empty) |
 | `plan_evidence(ref)` | 050 | the adapter's internal plan evidence (storage statements) for an `evidenceRef` |
 | `execution_journal()` | 047, 071 | every step run, in order: `artifactId`, `seq`, `phase` (`execute` or `compensate`) |
-| `without_test_hooks()` | 069 | a production-like instance with no fault hooks |
+| `without_test_hooks()` | 069, 075 | a production-like instance with no fault hooks; refuses pre-binding artifacts (schema 0.1.0, and 0.2.0 when listed) on production when `requires_binding()` is True |
 | `requires_binding()` | 075 | whether the adapter refuses a pre-binding artifact on a production site; the one extension with a default (False), since 0.3.0. The whole suite cannot pass with True (its setup applies 0.1.0 samples to production sites): a refusing build runs only `-k adp_c_075`, and a test build with the refusal off (False) runs the whole suite (contract ADP-C-075) |
 
 A green ADP-C-074 to ADP-C-076 proves the certification binding on the fake only until the engine adapter lists a 0.3 contract version (ERP-046); before that, those cases on the engine adapter end at `unsupported_contract_version`.

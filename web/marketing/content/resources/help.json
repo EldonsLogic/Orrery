@@ -48,7 +48,7 @@
         "articles": [
           {
             "q": "Who decides what the AI does?",
-            "a": "<bdi>Sesh</bdi>, the assistant, drafts entries, quotes and messages. Code computes every amount and tax figure, and a person approves changes to your books, tax and payroll."
+            "a": "<bdi>{assistant}</bdi>, the assistant, drafts entries, quotes and messages. Code computes every amount and tax figure, and a person approves changes to your books, tax and payroll."
           },
           {
             "q": "Where can I read how my data is protected?",
@@ -116,7 +116,7 @@
         "articles": [
           {
             "q": "من يقرر ما يفعله الذكاء الاصطناعي؟",
-            "a": "يُعِدّ المساعد <bdi>Sesh</bdi> مسودات القيود وعروض الأسعار والرسائل. ويحسب الكود كل مبلغ وكل رقم ضريبي، ويعتمد شخصٌ أي تغيير في دفاترك وضرائبك ورواتبك."
+            "a": "يُعِدّ المساعد <bdi>{assistant}</bdi> مسودات القيود وعروض الأسعار والرسائل. ويحسب الكود كل مبلغ وكل رقم ضريبي، ويعتمد شخصٌ أي تغيير في دفاترك وضرائبك ورواتبك."
           },
           {
             "q": "أين أقرأ كيف تُحمى بياناتي؟",

@@ -5,7 +5,7 @@ import { createHandler } from './handler.mjs';
 import { LIMITS, memoryStore } from './ratelimit.mjs';
 import { signConfirmation, signToken } from './tokens.mjs';
 
-const keys = { active: 'k1', secrets: { k1: 'c'.repeat(40) } };
+const keys = { pay: { active: 'k1', secrets: { k1: 'p'.repeat(43) } }, accept: { active: 'k1', secrets: { k1: 'a'.repeat(43) } }, unsubscribe: { active: 'k1', secrets: { k1: 'u'.repeat(43) } } };
 const T0 = Date.UTC(2030, 0, 1);
 let nowMs = T0;
 const now = () => nowMs;
@@ -174,14 +174,14 @@ test('a failing rate-limit store: pay fails closed (503), unsubscribe fails open
   assert.equal((await post(h, `/unsubscribe/${tok('unsubscribe')}`)).status, 200);
 });
 
-test('missing client address header: logged once in production, same strict bucket, no higher limit', async () => {
+test('missing client address header: logged once a minute in production, same strict bucket, no higher limit', async () => {
   const logs = [];
-  const h = mkHandler({ production: true, logger: { warn: (m) => logs.push(m) } });
+  const h = mkHandler({ production: true, logger: { error: (m) => logs.push(m) } });
   for (let i = 0; i < 3; i++) await get(h, '/x');
   assert.equal(logs.length, 1);
   assert.doesNotMatch(logs[0], /token|198\./);
   const quiet = [];
-  await get(mkHandler({ logger: { warn: (m) => quiet.push(m) } }), '/x');
+  await get(mkHandler({ logger: { error: (m) => quiet.push(m) } }), '/x');
   assert.equal(quiet.length, 0);
   const s = memoryStore();
   const h2 = mkHandler({ store: s });
@@ -392,4 +392,18 @@ test('accept GET: a bad revision from the port answers 503 with no internals, ne
   assert.equal((await get(none, `/accept/${tok('accept')}`)).status, 400);
   const ok = mkHandler({ port: { ...port, acceptDocument: async () => ({ title: 'Terms', version: 'x'.repeat(128) }) } });
   assert.equal((await get(ok, `/accept/${tok('accept')}`)).status, 200);
+});
+
+test('WEB-056: a pay key rotation (old pay key removed) leaves an old unsubscribe link working', async () => {
+  const oldUnsub = tok('unsubscribe');
+  const oldPay = tok('pay');
+  const rotated = { ...keys, pay: { active: 'k2', secrets: { k2: 'q'.repeat(43) } } };
+  const h = mkHandler({ keys: rotated });
+  assert.equal((await post(h, `/unsubscribe/${oldUnsub}`)).status, 200);
+  assert.equal((await get(h, `/pay/${oldPay}`)).status, 400); // after the 14-day overlap the old pay key is gone
+});
+
+test('WEB-056: one secret reused across purposes is a misconfiguration (every route 503)', async () => {
+  const shared = { ...keys, unsubscribe: { active: 'k1', secrets: { k1: 'p'.repeat(43) } } };
+  assert.equal((await post(mkHandler({ keys: shared }), `/unsubscribe/${tok('unsubscribe')}`)).status, 503);
 });

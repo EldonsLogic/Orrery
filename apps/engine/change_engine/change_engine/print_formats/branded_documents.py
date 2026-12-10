@@ -15,6 +15,7 @@ Arabic copy new in ERP-016 is UNREVIEWED (ADR-0033); see ``document_labels``.
 
 from __future__ import annotations
 
+import re
 from datetime import date
 from typing import Any, Mapping
 
@@ -31,7 +32,12 @@ from .bilingual_tax_invoice import (
     prepare_tax_invoice_view,
 )
 from .brand_tokens import ResolvedDocumentBranding, resolve_document_branding
-from .document_labels import DOCUMENT_LABELS, QUOTE_STATUSES, label_pair
+from .document_labels import (
+    DOCUMENT_LABELS,
+    QUOTE_STATUSES,
+    label_pair,
+    require_review_exempt_env,
+)
 from .document_reconciliation import (
     CheckedAmounts,
     check_amounts,
@@ -50,6 +56,10 @@ _UAE_CURRENCY = "AED"
 # ZATCA invoice type -> locked layout kind; anything else is refused.
 _ZATCA_KINDS = {"standard": "tax_invoice_zatca_sa_standard",
                 "simplified": "tax_invoice_zatca_sa_simplified"}
+# CMP-005 marks its printed Arabic Hijri text with the catalogue's review status. Anything but an
+# approved status stays unreviewed copy (ADR-0033) and prints only in dev and test (ERP-037).
+_HIJRI_REVIEW_STATUS_RE = re.compile(r'data-review-status="([^"]*)"')
+_HIJRI_APPROVED_STATUS = "reviewed"
 
 
 class UaeTaxInvoiceModeUnavailable(ValueError):
@@ -226,6 +236,10 @@ def render_branded_tax_invoice_html(
     if mode == "neutral" and _is_uae_invoice(snapshot):
         raise UaeTaxInvoiceModeUnavailable()
     errors: list[str] = []
+    if mode == "neutral":
+        # ZATCA mode refuses a line without its rate in the compliance engine; a neutral line
+        # would print 0% while the totals carry VAT (ERP-037, the ERP-016 re-review).
+        _check_vat_rates(snapshot.get("lines"), errors)
     checked = check_amounts(snapshot, errors, tax_invoice=True)
     if errors or checked is None:
         raise ValueError("; ".join(errors))
@@ -239,6 +253,9 @@ def render_branded_tax_invoice_html(
                                     included_discount_row=included, locale=locale,
                                     compliance_profile=compliance_profile,
                                     country_default=country_default)
+    statuses = set(_HIJRI_REVIEW_STATUS_RE.findall(view.meta_rows_html))
+    if statuses - {_HIJRI_APPROVED_STATUS}:
+        require_review_exempt_env("hijri_month_names")
 
     header = _header_region(
         brand,
@@ -326,6 +343,20 @@ def _check_party(data: Mapping[str, Any], key: str, errors: list[str]) -> None:
         errors.append(f"{key} name is required")
 
 
+def _lacks_vat_rate(line: Mapping[str, Any]) -> bool:
+    """A line without its rate would print 0% while the totals carry VAT (round 6, ERP-037)."""
+    rate = line.get("vat_rate")
+    return rate is None or (isinstance(rate, str) and not rate.strip())
+
+
+def _check_vat_rates(lines: Any, errors: list[str]) -> None:
+    if not isinstance(lines, list):
+        return  # the amount check refuses it
+    for idx, line in enumerate(lines, start=1):
+        if isinstance(line, Mapping) and _lacks_vat_rate(line):
+            errors.append(f"Line {idx}: vat_rate is required")
+
+
 def _check_lines(data: Mapping[str, Any], errors: list[str]) -> None:
     lines = data.get("lines")
     if not isinstance(lines, list) or not lines:
@@ -337,9 +368,7 @@ def _check_lines(data: Mapping[str, Any], errors: list[str]) -> None:
             continue
         if not str(line.get("description") or "").strip():
             errors.append(f"Line {idx}: description is required")
-        # A line without its rate would print 0% while the totals carry VAT (round 6).
-        rate = line.get("vat_rate")
-        if rate is None or (isinstance(rate, str) and not rate.strip()):
+        if _lacks_vat_rate(line):
             errors.append(f"Line {idx}: vat_rate is required")
         for field, minimum_exclusive in (("quantity", True), ("unit_price", False)):
             try:

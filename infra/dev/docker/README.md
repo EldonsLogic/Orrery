@@ -32,6 +32,11 @@ Both Redis services require a password, and only engine services can reach them.
 ### Index sync on provisioned sites (BPL-046)
 Every site the runner provisions gets the index sync of `scripts/provision_tenant_site.py` (BPL-046): Frappe's own `updatedb` on every table, sending only the `ADD INDEX` statements (the `creation` index of `sort_field = creation` tables, missing `search_index` indexes) and failing on any other DDL, so the engine's first schema sync of a table adds nothing the DDL gate has not approved.
 
+### `CHANGE_ENGINE_ENV` stays unset (ERP-037)
+- **Off by default.** The Compose file does not pass this switch to the engine, and it stays unset on every shared or dev bench (partner's decision, 2026-12-10). Unset counts as production.
+- **What it does.** Set to `dev` or `test`, it lets the branded documents print Arabic text that no native speaker has reviewed (ADR-0033). While unset, a branded document that needs such text is refused. It also opens other development-only paths: the offline schema simulator, extra opening-import permissions and the adapter's non-production mode (which `development` also turns on).
+- **Turning it on** is a founder decision.
+
 ---
 
 ## 2. Pinned Version Set

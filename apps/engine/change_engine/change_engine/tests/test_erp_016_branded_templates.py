@@ -1442,6 +1442,15 @@ class TestDocumentDiscountPrinting(unittest.TestCase):
                 self.assertEqual((line["discount"], line["amount"]),
                                  (Decimal("20.00"), Decimal("180.00")))
 
+    def test_branded_invoice_keeps_its_locked_lines_without_the_erp_007_share_line(self):
+        # ERP-030 adds the share under the line discount on ERP-007's own print only; the
+        # branded invoice already folds it into its Discount column (shown_discount).
+        for kind in ("tax", "neutral"):
+            with self.subTest(kind):
+                doc = _go(kind, self._doc(kind, alloc="20.00", net="180.00"))
+                self.assertNotIn("line-alloc", doc)
+                self.assertEqual(verify_locked_layout(doc, LAYOUT_KIND[kind]), [])
+
     def test_partly_allocated_discount_prints_only_the_remainder(self):
         for kind in _KINDS:
             for where in ("totals", "top"):

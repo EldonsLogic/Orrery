@@ -243,7 +243,12 @@ class Policy:
                 continue
             self.reg_effects[k] = dict(v)
         self._load_discard_evidence(reg.get("draft_discard_evidence"))
-        self.meta = {"source": src, "sha256": "sha256:" + hashlib.sha256(canonical(reg).encode("utf-8")).hexdigest()}
+        try:
+            digest = hashlib.sha256(canonical(reg).encode("utf-8")).hexdigest()
+        except (ValueError, UnicodeError, TypeError, RecursionError):  # NaN, Infinity, unencodable text: not JSON
+            self._err("TAPI-REGISTRY-001", "/registry", "registry is not canonical JSON")
+            return
+        self.meta = {"source": src, "sha256": "sha256:" + digest}
 
     def _load_discard_evidence(self, ev):
         """{entity_id: {"posts_nothing": true, "basis": "<reviewed reference>"}}. Anything else refuses the set."""
@@ -305,7 +310,11 @@ class Policy:
                     used.add(f"{mid}@{ver}")
                     decls.append([mid, ver, ref, decl, reviewed])
         if decls:
-            digest = hashlib.sha256(canonical(sorted(decls)).encode("utf-8")).hexdigest()
+            try:
+                digest = hashlib.sha256(canonical(sorted(decls)).encode("utf-8")).hexdigest()
+            except (ValueError, UnicodeError, TypeError, RecursionError):
+                self._err("TAPI-MANIFEST-001", "/manifests", "manifest declarations are not canonical JSON")
+                return
             self.manifest_meta = {"components": sorted(used), "sha256": "sha256:" + digest}
 
     def permission_entity(self, eid: str) -> bool:

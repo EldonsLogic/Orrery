@@ -144,6 +144,12 @@ Never installed in the engine image, vendored, or used as a base. AGPL-3.0 secti
 | **MariaDB** | `mariadb` official Docker image | 11.4 | GNU GPL v2.0 | Primary relational database for engine tenant sites. | Standard server backend; isolated network in Docker (upgraded from EOL 10.6 under ERP-024). |
 | **Redis** | `redis` official Docker image | 7.2.7-alpine | BSD-3-Clause (source; counsel review pending) | Cache and background queue broker for Frappe bench. | The dev image is pinned by digest. [Upstream source licence](https://github.com/redis/redis/blob/7.2.7/COPYING), accessed 2026-11-11; image contents and legal interpretation remain UNVERIFIED (Q-15). |
 
+### 3b. CI tools (not shipped)
+
+| Component | Upstream / source | Pinned version | Licence | Role / Why used | Boundary notes |
+|---|---|---|---|---|---|
+| **Grype** | [github.com/anchore/grype](https://github.com/anchore/grype), [LICENSE](https://github.com/anchore/grype/blob/v0.122.1/LICENSE) (accessed 2026-12-10) | 0.122.1, release archive pinned by SHA-256 in `.github/workflows/engine-image-vulnerabilities.yml` | Apache-2.0 | Scans the built engine images for known vulnerabilities (INF-006). | CI only, run unmodified; in no image or service of ours. Downloads its vulnerability database from `grype.anchore.io` at run time; the terms of that data are UNVERIFIED. |
+
 ## 4. Verification and maintenance
 
 ERP-020 headless build dependency: `flit_core` 3.12.0, BSD-3-Clause. This is the

@@ -243,9 +243,13 @@ def test_adp_c_075_pre_binding_artifact_on_production(h, op):
     """Shared suite: runs against any harness. requires_binding() (15.1) says whether the adapter makes ADP-C-075 a
     MUST; when it does not (the default fake, the engine adapter until ERP-046 and its whole-suite test build with the
     refusal off after it), the pre-binding artifact still plans. A refusing build runs only `-k adp_c_075`: the rest of
-    the suite applies 0.1.0 samples to production sites (contract ADP-C-075)."""
+    the suite applies 0.1.0 samples to production sites (contract ADP-C-075). In that run the production-like instance
+    (`without_test_hooks()`, ADP-C-069) must refuse too, so the refusal is never only a test-build switch."""
     if h.requires_binding():
         _pre_binding_refused(h, op)
+        prod = h.without_test_hooks()
+        assert prod.requires_binding(), "the production build must be the refusing one (ADP-C-075)"
+        _pre_binding_refused(prod, op)
         return
     t.site_at_rev1(h, site_class="production")
     assert t.code_of(t.plan(h, t.sample("add-field"), op="preview" if op == "preview" else "plan")) is None
@@ -256,6 +260,39 @@ def test_adp_c_075_pre_binding_artifact_refused_on_production_when_required(op):
     h = FakeHarness(F.FakeAdapter(require_binding=True))
     assert h.requires_binding() and h.without_test_hooks().requires_binding()
     _pre_binding_refused(h, op)
+
+
+@pytest.mark.parametrize("op", OPS)
+def test_adp_c_075_shared_case_passes_a_build_whose_production_instance_refuses(op):
+    test_adp_c_075_pre_binding_artifact_on_production(FakeHarness(F.FakeAdapter(require_binding=True)), op)
+
+
+class _TestBuildOnlyRefusal(FakeHarness):
+    """A refusing harness whose production-like instance does not refuse: the refusal is a test-build switch only."""
+
+    def without_test_hooks(self):
+        return FakeHarness(F.FakeAdapter(test_hooks=False), self.default_tenant)
+
+
+@pytest.mark.parametrize("op", OPS)
+def test_adp_c_075_shared_case_fails_when_only_the_test_build_refuses(op):
+    with pytest.raises(AssertionError, match="production build must be the refusing one"):
+        test_adp_c_075_pre_binding_artifact_on_production(_TestBuildOnlyRefusal(F.FakeAdapter(require_binding=True)), op)
+
+
+class _ClaimsButAccepts(FakeHarness):
+    """The production-like instance says it requires binding but its adapter accepts pre-binding artifacts."""
+
+    def without_test_hooks(self):
+        inner = FakeHarness(F.FakeAdapter(test_hooks=False), self.default_tenant)
+        inner.requires_binding = lambda: True
+        return inner
+
+
+@pytest.mark.parametrize("op", OPS)
+def test_adp_c_075_shared_case_fails_when_the_production_instance_accepts(op):
+    with pytest.raises(AssertionError):
+        test_adp_c_075_pre_binding_artifact_on_production(_ClaimsButAccepts(F.FakeAdapter(require_binding=True)), op)
 
 
 def test_adp_c_075_sandbox_keeps_pre_binding_artifacts():

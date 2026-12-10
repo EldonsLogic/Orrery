@@ -37,3 +37,13 @@ Unknown.
 
 ## Next step
 Founders answer the two cards; then an INF-001 decision record with a security review (ADR-0038 item 22). PLAN.md status is left to the coordinator.
+
+## Fix round 1
+Model: Claude Sonnet 5.5 (docs fixer sub-agent); 1 advisor call, before done. Answers the review of head cca17936 (2 Medium, 3 Low). No provider chosen, no cost changed.
+
+- Medium, Azure MariaDB retirement: confirmed 2025-09-19 on Microsoft Lifecycle, now cited and tagged [P] (https://learn.microsoft.com/en-us/lifecycle/announcements/azure-products-retirement-september-2025, accessed 2026-12-10). The old link returned HTTP 404 and was replaced.
+- Medium, Huawei Cairo date: 2024-05-21 is correct. The release text is dated 2024-05-21 and the page is posted 2024-05-23 (https://www.huaweicloud.com/intl/en-us/news/20240523155312706.html, accessed 2026-12-10). "open since" is now "launched", which is what the release says. Telecom Egypt's release, dated 2024-05-21, also reports the launch and the hosting in its data centres (https://ir.te.eg/en/CorporateNews/PressRelease/198/Telecom-Egypt-Partners-with-Huawei-Cloud-to-Host-Huawei-s-First-Public-Cloud-in-Egypt-and-Northern-Africa, accessed 2026-12-10).
+- Low, decision cards: both say "proposed" instead of "recommended".
+- Low, per-row access dates: added to the claims touched above only.
+- Low, referenced URLs, partly done: the K13 source loads and names Google, Oracle, Alibaba Cloud and Huawei Cloud in Category C (https://www.cst.gov.sa/en/media-center/news/CST-announces-an-increase-in-the-number-of-global-cloud-computing-service-providers-in-the-Kingdom-t, accessed 2026-12-10). K14 stays UNVERIFIED and its row gives no exact URL. The other fact-sheet URLs were not checked.
+- Checks: python3 scripts/check_docs.py: 0 errors, the same 1 earlier warning. python3 scripts/check_repo_hygiene.py: OK.

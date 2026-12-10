@@ -22,7 +22,7 @@ All pages and price lists were read on 2026-12-10 unless a row says otherwise. T
 | Need | Why | Note |
 |---|---|---|
 | Containers (managed Kubernetes or plain VMs) | Engine web and workers, gateway, platform services, cache | All candidates checked at price level sell it |
-| MariaDB for the engine | The engine's documented prerequisite is MariaDB 10.6.6 or later ([engine install docs](https://docs.frappe.io/framework/user/en/installation)) [P] | **Managed MariaDB is rare:** AWS prices it [P]; Azure retired its service on 2025-09-19 ([notice](https://learn.microsoft.com/en-us/azure/mariadb/whats-happening-to-mariadb), page did not load for the author; date from a search summary) [S]; Google's managed database is MySQL, PostgreSQL or SQL Server only ([overview](https://docs.cloud.google.com/sql/docs/introduction)) [P]; no Oracle MariaDB price line was found (UNVERIFIED). On Azure, Google or Oracle we would run MariaDB ourselves on a VM, including backups and patching |
+| MariaDB for the engine | The engine's documented prerequisite is MariaDB 10.6.6 or later ([engine install docs](https://docs.frappe.io/framework/user/en/installation)) [P] | **Managed MariaDB is rare:** AWS prices it [P]; Azure retired its service on 2025-09-19 ([Microsoft Lifecycle notice](https://learn.microsoft.com/en-us/lifecycle/announcements/azure-products-retirement-september-2025), read 2026-12-10) [P]; Google's managed database is MySQL, PostgreSQL or SQL Server only ([overview](https://docs.cloud.google.com/sql/docs/introduction)) [P]; no Oracle MariaDB price line was found (UNVERIFIED). On Azure, Google or Oracle we would run MariaDB ourselves on a VM, including backups and patching |
 | Managed PostgreSQL | Platform stores, such as the role-assignment store proposed in [ADR-0087](../decisions/ADR-0087-regional-role-assignment-store-design.md) | |
 | Object storage | Tenant files and encrypted backups, kept in the same country ([hosting rules](../security/hosting-rules.md)) | |
 | Key service (KMS or HSM) that signs with **secp256k1** and never releases the key | Saudi e-invoice signing ([ADR-0038](../decisions/ADR-0038-secrets-management.md) item 3, accepted; [ADR-0042](../decisions/ADR-0042-zatca-phase-2-vendor-core-rebuild-state.md), still proposed). The pilot fallback with a key held in software is **not approved** (ADR-0038 founder decision 1) | The main technical filter, below |
@@ -48,7 +48,7 @@ Listed support is not a tested one. CMP-004 still has to prove signing against t
 | Google Cloud | Dammam, open (fact sheet 2.2) | none in its region list ([price page](https://cloud.google.com/products/compute/pricing/general-purpose)) [P] | Doha, open (fact sheet 5.2) | none found |
 | Oracle Cloud | Riyadh, Jeddah ([region list](https://docs.oracle.com/en-us/iaas/Content/General/Concepts/regions.htm)) [P] | Dubai, Abu Dhabi [P] | none in the list read | none found |
 | AWS | announced, not in the price list's region index ([index](https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonEC2/current/region_index.json)) [P] | listed but **damaged** (below) | none | none found |
-| Huawei Cloud | Riyadh (fact sheet 2.2) | not researched | not researched | **Cairo**, open since 2024-05-21 ([release](https://www.huaweicloud.com/intl/en-us/news/20240523155312706.html)) [P] |
+| Huawei Cloud | Riyadh (fact sheet 2.2) | not researched | not researched | **Cairo**, launched 2024-05-21 ([release](https://www.huaweicloud.com/intl/en-us/news/20240523155312706.html), dated 2024-05-21 in its text and posted 2024-05-23; read 2026-12-10) [P] |
 
 **AWS UAE.** AWS's own health feed ([current events](https://health.aws.amazon.com/public/currentevents)) [P] still lists the event as open. Its 2026-04-30 update says the region was damaged in the regional conflict and "is currently unable to reliably support customer applications". Its 2026-09-15 update says data held only in one of its zones cannot be restored. The same feed says the Bahrain region's data cannot be restored. The fact sheet did not record this.
 
@@ -95,7 +95,7 @@ Moving personal data out of Egypt needs a regulator licence or permit and other 
 
 | Candidate | Residency position | Services | Estimate per month | Verdict |
 |---|---|---|---|---|
-| Huawei Cloud, Cairo (hosted in Telecom Egypt data centres, [release](https://ir.te.eg/en/CorporateNews/PressRelease/198/Telecom-Egypt-Partners-with-Huawei-Cloud-to-Host-Huawei-s-First-Public-Cloud-in-Egypt-and-Northern-Africa) [P]) | In-country | Signing key, managed database and Kubernetes **in Cairo UNVERIFIED** | UNVERIFIED | **First to evaluate** |
+| Huawei Cloud, Cairo (hosted in Telecom Egypt data centres, [release](https://ir.te.eg/en/CorporateNews/PressRelease/198/Telecom-Egypt-Partners-with-Huawei-Cloud-to-Host-Huawei-s-First-Public-Cloud-in-Egypt-and-Northern-Africa), dated 2024-05-21, read 2026-12-10 [P]) | In-country | Signing key, managed database and Kubernetes **in Cairo UNVERIFIED** | UNVERIFIED | **First to evaluate** |
 | Raya Data Center (sells cloud hosting, [release](https://rayacorp.com/raya-data-center-provides-comprehensive-cloud-computing-services-to-beltone-holding/) [P]) | In-country | UNVERIFIED | UNVERIFIED | Candidate; needs a quote |
 | Telecom Egypt's own hosting | In-country [S] | UNVERIFIED | UNVERIFIED | Candidate; needs a quote |
 
@@ -176,7 +176,7 @@ Price sources, all [P], read 2026-12-10:
 
 - **What:** choosing the one big cloud company Seshna runs on in Saudi Arabia, the UAE and Qatar.
 - **What it affects:** cost (estimated US$1,060 to US$1,350 a month for each country we switch on, Azure or Google), Saudi e-invoicing, and what infrastructure work gets built.
-- **Option A (recommended): Microsoft Azure.** UAE and Qatar are open now and Saudi is announced, so it is the one choice that could cover all three. Condition: no Saudi customer data until its Saudi region is fully open and its Saudi regulator registration is confirmed.
+- **Option A (proposed): Microsoft Azure.** UAE and Qatar are open now and Saudi is announced, so it is the one choice that could cover all three. Condition: no Saudi customer data until its Saudi region is fully open and its Saudi regulator registration is confirmed.
 - **Option B: Google Cloud.** Pick this if the first paying customer is Saudi and cannot wait. Saudi and Qatar are open now, but the UAE would need a second, local provider.
 - **Option C: Oracle.** About half the price, with Saudi and the UAE open, but no Qatar, and its standard key service cannot do Saudi invoice signing. Not advised.
 - **If you don't answer:** infrastructure setup (INF-002) and the production key store wait. Nothing live breaks, because nothing is hosted yet.
@@ -185,7 +185,7 @@ Price sources, all [P], read 2026-12-10:
 
 - **What:** none of the big clouds checked has a data centre in Egypt.
 - **What it affects:** when an Egyptian customer can go live, and extra cost (not yet known).
-- **Option A (recommended): evaluate Huawei Cloud in Cairo when an Egyptian customer is in sight.** It is the only public cloud region found there. Price and the services we need are not confirmed, and you must agree it counts as the "local provider" in our rule.
+- **Option A (proposed): evaluate Huawei Cloud in Cairo when an Egyptian customer is in sight.** It is the only public cloud region found there. Price and the services we need are not confirmed, and you must agree it counts as the "local provider" in our rule.
 - **Option B: ask Egyptian hosting companies (Raya, Telecom Egypt) for quotes now.** Gives real prices, but means contacting vendors and probably running more ourselves.
 - **Option C: host Egyptian data abroad.** Needs a lawyer, a government licence and a new written decision replacing our in-country rule.
 - **If you don't answer:** Egyptian customers cannot go live. The other three countries are not affected.

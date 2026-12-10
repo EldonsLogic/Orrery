@@ -369,6 +369,7 @@
   "shell": {
     "skip": "Skip to main content",
     "nav": {
+      "crm": "Sales",
       "label": "Main navigation",
       "toggle": "Menu",
       "home": "Home",
@@ -378,6 +379,7 @@
         "records": "Records"
       },
       "blueprint": "Business blueprint",
+      "projects": "Projects",
       "chat": "Chat",
       "branding": "Branding",
       "expand": "Expand navigation",
@@ -1728,11 +1730,40 @@
     "stepsLabel": "Steps in this guide",
     "journeyLabel": "Where you are"
   },
+  "projects": {
+    "title": "Projects",
+    "sampleNotice": "Sample data. Nothing here is saved.",
+    "viewsLabel": "Choose a view",
+    "loading": "Loading projects",
+    "denied": "You do not have access to projects. Ask your workspace owner to give you access.",
+    "empty": "No tasks yet.",
+    "board": {
+      "due": "Due",
+      "other": "Other",
+      "columnEmpty": "No tasks here.",
+      "noProject": "No project"
+    },
+    "timeline": {
+      "task": "Task",
+      "start": "Start",
+      "end": "End",
+      "to": "to",
+      "span": "Schedule",
+      "dependsOn": "Depends on:",
+      "noDates": "No dates set",
+      "badDates": "The end date is before the start date"
+    },
+    "calendar": {
+      "previous": "Previous month",
+      "next": "Next month"
+    }
+  },
   "pwa": {
     "name": "Seshna",
     "shortName": "Seshna",
     "description": "Run your business from one chat.",
     "pageTitle": {
+      "crm": "Sales",
       "home": "Home",
       "chat": "Chat",
       "blueprint": "Business blueprint",
@@ -1740,7 +1771,8 @@
       "records": "Records",
       "console": "Console",
       "login": "Sign in",
-      "reset-password": "Reset password"
+      "reset-password": "Reset password",
+      "projects": "Projects"
     }
   },
   "ownerApproval": {
@@ -2153,6 +2185,66 @@
         "item_removed": "HR record removed",
         "mention": "You were mentioned in an HR record",
         "approval_needed": "HR record needs your approval"
+      }
+    }
+  },
+  "crm": {
+    "denied": "You do not have permission to see sales records. Ask an owner to grant access.",
+    "notFound": "We could not find this record. Go back to the list and open it again.",
+    "loading": "Loading sales records",
+    "sampleNotice": "Sample data, for viewing only. Nothing here is saved.",
+    "none": "None",
+    "percent": "{percent}%",
+    "probability": "{percent}% chance of winning",
+    "nav": {
+      "label": "Sales sections",
+      "pipeline": "Pipeline",
+      "leads": "Leads"
+    },
+    "pipeline": {
+      "title": "Sales pipeline",
+      "record": "Opportunity",
+      "value": "Open pipeline value",
+      "weighted": "Value weighted by chance of winning",
+      "empty": "No opportunities yet. New ones appear here by stage.",
+      "emptyStage": "No opportunities in this stage."
+    },
+    "outcomes": {
+      "title": "Won and lost"
+    },
+    "leads": {
+      "title": "Leads",
+      "record": "Lead",
+      "empty": "No leads yet. New ones appear here."
+    },
+    "state": {
+      "quotation": "Quotation sent",
+      "replied": "Customer replied"
+    },
+    "fields": {
+      "name": "Name",
+      "opportunity": "Opportunity",
+      "customer": "Customer",
+      "contact": "Contact",
+      "mobile": "Mobile",
+      "source": "Source",
+      "campaign": "Campaign",
+      "value": "Expected value",
+      "stage": "Stage",
+      "probability": "Chance of winning",
+      "recordState": "Status",
+      "outcome": "Outcome",
+      "lostReason": "Reason lost"
+    },
+    "activities": {
+      "title": "Activities",
+      "empty": "No activities yet.",
+      "type": {
+        "call": "Call",
+        "meeting": "Meeting",
+        "visit": "Visit",
+        "note": "Note",
+        "follow_up": "Follow-up"
       }
     }
   }

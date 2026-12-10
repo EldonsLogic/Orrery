@@ -642,7 +642,7 @@ Rows added after the 503-row baseline whose whole scope is carried by a host pla
 - BPL-084: folded into #587, the PR that carries its work (the build-states conformance test `services/blueprint/tests/build_state/test_bs_contract_text.py`; contract text and ADR-0098 landed with BPL-071, PR #505)
 - BPL-088: folded into BPL-030
 - CMP-055: folded into CMP-054
-- CMP-059: folded into #527, the PR that carries its work
+- CMP-059: folded into CMP-053 (its work, #527, was merged into the CMP-053 branch, PR #520)
 - CMP-062: folded into CMP-054
 - CMP-063: folded into #527, the PR that carries its work
 - CMP-064: folded into #544, the PR that carries its work

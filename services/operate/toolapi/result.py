@@ -19,7 +19,9 @@ class Issue:
 
 
 def canonical(obj) -> str:
-    return json.dumps(obj, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+    """Sorted keys, no spaces, UTF-8 text; NaN and Infinity raise ValueError (they are not JSON). Inputs are parsed
+    JSON, so every object key is text; a non-text key would be turned into text and is not supported."""
+    return json.dumps(obj, sort_keys=True, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
 
 
 def hash_tools(tools: list[dict]) -> str:

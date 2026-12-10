@@ -1,6 +1,8 @@
 """QA-021: catalogue drift (Q-352), injection tool map and zero tolerance (Q-85), floor loosening (Q-463)."""
 import copy
 
+import pytest
+
 from evals.gate import floors
 from evals.harness import tool_catalog as tc
 
@@ -564,12 +566,72 @@ def test_synthetic_transition_record_changes_and_removal_are_loosenings():
     assert any("reverse_delivery" in x and "removed" in x for x in out), out
 
 
-def test_policy_risk_never_calls_the_classifier_with_a_guessed_signature(monkeypatch):
+def _probe_case():
+    """Fresh copies of the real catalogue, and the sales_order.transition records the probes live in."""
+    tools, syn, _ = _real()
+    tools, gen = copy.deepcopy(tools), copy.deepcopy(GEN)
+    trs = next(x for x in tools if x["name"] == "sales_order.transition")["transitions"]
+    return tools, gen, syn["tools"], copy.deepcopy(syn["transitions"]), {x["id"]: x for x in trs}
+
+
+def test_probe_risk_comes_from_the_real_classifier(monkeypatch):
     from toolapi import classify
+    tools, gen, syn, syn_t, probes = _probe_case()
+    probes["cancel_order"]["to"] = "cancelled"
     calls = []
-    monkeypatch.setattr(classify, "transition_risk", lambda *a, **k: calls.append((a, k)) or "R0", raising=False)
-    tc._policy_risk("sales_order", "reversal", "reverse_delivery")
-    assert calls == []
+
+    def fake(cls, kind, ledger, tid="", to_id=""):
+        calls.append((cls, kind, ledger, tid, to_id))
+        return "R4"
+
+    monkeypatch.setattr(classify, "transition_risk", fake)
+    errs = tc.catalog_drift(gen, tools, syn, syn_t)
+    g = gen["sales_order.transition"]
+    assert sorted(calls) == sorted([
+        (g["entity_class"], "cancel", g["effects"]["ledger"], "cancel_order", "cancelled"),
+        (g["entity_class"], "reversal", g["effects"]["ledger"], "reverse_delivery", ""),
+    ])
+    for tid in ("cancel_order", "reverse_delivery"):
+        assert any(f"{tid}: risk_class" in e and "'R4'" in e for e in errs), errs
+
+
+def test_probe_risk_uses_the_generated_ledger_flag():
+    tools, gen, syn, syn_t, _ = _probe_case()
+    assert tc.catalog_drift(gen, tools, syn, syn_t) == []
+    gen["sales_order.transition"]["effects"]["ledger"] = True
+    assert any("cancel_order: risk_class" in e and "'R3'" in e for e in tc.catalog_drift(gen, tools, syn, syn_t))
+
+
+@pytest.mark.parametrize("effects", [None, {}, {"ledger": None}, {"ledger": 0}])
+def test_probe_with_no_readable_ledger_flag_is_floored(effects):
+    tools, gen, syn, syn_t, _ = _probe_case()
+    gen["sales_order.transition"]["effects"] = effects
+    assert any("cancel_order: risk_class" in e and "'R3'" in e for e in tc.catalog_drift(gen, tools, syn, syn_t))
+
+
+@pytest.mark.parametrize("tid,to", [("ship_goods", None), ("collect_cash", None), ("close_order", "invoiced")])
+def test_probe_posting_names_and_target_states_are_floored(tid, to):
+    """None of these words was in the old stand-in list; the real classifier matches them on the id or target state."""
+    tools, gen, syn, syn_t, probes = _probe_case()
+    rec = probes["cancel_order"]
+    rec.update({"id": tid, "kind": "advance", "risk_class": "R1", "agent_creatable": False})
+    if to:
+        rec["to"] = to
+    syn_t["sales_order.transition"][tid] = syn_t["sales_order.transition"].pop("cancel_order")
+    assert any(f"{tid}: risk_class" in e and "'R3'" in e for e in tc.catalog_drift(gen, tools, syn, syn_t))
+
+
+@pytest.mark.parametrize("kind", ["no_such_kind", None])
+def test_probe_with_unknown_kind_is_drift_not_a_crash(kind):
+    tools, gen, syn, syn_t, probes = _probe_case()
+    probes["cancel_order"]["kind"] = kind
+    assert any("cancel_order: risk_class" in e and "None from policy" in e for e in tc.catalog_drift(gen, tools, syn, syn_t))
+
+
+def test_probe_on_unknown_entity_class_is_drift_not_a_crash():
+    tools, gen, syn, syn_t, _ = _probe_case()
+    gen["sales_order.transition"]["entity_class"] = "no_such_class"
+    assert any("cancel_order: risk_class" in e and "None from policy" in e for e in tc.catalog_drift(gen, tools, syn, syn_t))
 
 
 def test_synthetic_transition_duplicate_record_and_tool_removal_are_flagged():

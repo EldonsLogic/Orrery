@@ -9,7 +9,7 @@ import { StatusMark } from './StatusMark';
 export interface DemoLabels { title: string; label: string; you: string; sesh: string; draft: string; awaiting: string; approved: string }
 export interface DemoProps { labels: DemoLabels; request: string; reply: string; draft: Row[]; approves: string }
 
-// "Sesh in action": the request types into the chat, Sesh replies, the draft builds line by line, the chip flips to
+// "The assistant in action": the request types into the chat, the assistant replies, the draft builds line by line, the chip flips to
 // approved, then it loops. The server HTML holds every word in its final state, so it reads fully without JS. Once
 // mounted, and only when motion is allowed, a timer walks `stage` from 0 upward while the panel is on screen.
 // Stages: 0 typing, 1 reply, 2..n+1 draft rows, n+2 pending approval, n+3 approved. Motion is opacity/transform only.

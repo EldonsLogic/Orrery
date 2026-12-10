@@ -30,7 +30,7 @@
       "approves": "You approve the catalogue and prices before the store goes live."
     },
     "threeSteps": {
-      "aiDrafts": "Sesh drafts product titles and descriptions in Arabic and English and sets up shipping rules from your sentence.",
+      "aiDrafts": "{assistant} drafts product titles and descriptions in Arabic and English and sets up shipping rules from your sentence.",
       "codeComputes": "Code prices the cart, adds VAT and shipping, reserves stock and creates the sales order.",
       "personApproves": "You approve the catalogue, price changes and publishing. Customers pay through your own gateway."
     },
@@ -112,7 +112,7 @@
       {
         "icon": "shopping-bag",
         "title": "Product catalogue",
-        "body": "Publish products with prices, photos and descriptions. Sesh drafts the Arabic and English text."
+        "body": "Publish products with prices, photos and descriptions. {assistant} drafts the Arabic and English text."
       },
       {
         "icon": "package-check",
@@ -127,7 +127,7 @@
       {
         "icon": "truck",
         "title": "Shipping rules",
-        "body": "Set delivery areas, fees and free-shipping thresholds. Sesh can draft the rules from your sentence."
+        "body": "Set delivery areas, fees and free-shipping thresholds. {assistant} can draft the rules from your sentence."
       },
       {
         "icon": "banknote",
@@ -157,7 +157,7 @@
       {
         "icon": "user-check",
         "title": "Refunds by a person",
-        "body": "Refunds wait for approval. Sesh never drafts or sends one."
+        "body": "Refunds wait for approval. {assistant} never drafts or sends one."
       }
     ],
     "connects": {
@@ -201,7 +201,7 @@
       "approves": "اعتمد الكتالوج والأسعار قبل أن يُطلَق المتجر."
     },
     "threeSteps": {
-      "aiDrafts": "يكتب <bdi>Sesh</bdi> مسودات عناوين المنتجات وأوصافها بالعربية والإنجليزية، ويجهّز قواعد الشحن من جملة تقولها.",
+      "aiDrafts": "يكتب <bdi>{assistant}</bdi> مسودات عناوين المنتجات وأوصافها بالعربية والإنجليزية، ويجهّز قواعد الشحن من جملة تقولها.",
       "codeComputes": "يسعّر الكود السلة، ويضيف الضريبة والشحن، ويحجز المخزون، وينشئ أمر البيع.",
       "personApproves": "أنت تعتمد الكتالوج وتغييرات الأسعار والنشر. والعملاء يدفعون عبر بوابة الدفع الخاصة بك."
     },
@@ -283,7 +283,7 @@
       {
         "icon": "shopping-bag",
         "title": "كتالوج المنتجات",
-        "body": "انشر منتجاتك بأسعارها وصورها وأوصافها، ويُعدّ <bdi>Sesh</bdi> مسودة النصوص بالعربية والإنجليزية."
+        "body": "انشر منتجاتك بأسعارها وصورها وأوصافها، ويُعدّ <bdi>{assistant}</bdi> مسودة النصوص بالعربية والإنجليزية."
       },
       {
         "icon": "package-check",
@@ -298,7 +298,7 @@
       {
         "icon": "truck",
         "title": "قواعد الشحن",
-        "body": "حدد مناطق التوصيل والرسوم وحد الشحن المجاني، أو اكتب القاعدة في جملة ويُعدّ <bdi>Sesh</bdi> مسودتها."
+        "body": "حدد مناطق التوصيل والرسوم وحد الشحن المجاني، أو اكتب القاعدة في جملة ويُعدّ <bdi>{assistant}</bdi> مسودتها."
       },
       {
         "icon": "banknote",
@@ -328,7 +328,7 @@
       {
         "icon": "user-check",
         "title": "الاسترداد بقرار شخص",
-        "body": "ينتظر كل استرداد اعتمادك. ولا يُعدّ <bdi>Sesh</bdi> مسودته ولا يرسله أبدا."
+        "body": "ينتظر كل استرداد اعتمادك. ولا يُعدّ <bdi>{assistant}</bdi> مسودته ولا يرسله أبدا."
       }
     ],
     "connects": {

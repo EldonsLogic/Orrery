@@ -12,12 +12,12 @@
     "rows": [
       {
         "label": "Setup model",
-        "seshna": "A conversation: you describe the company, Sesh drafts a plan, you approve it.",
+        "seshna": "A conversation: you describe the company, {assistant} drafts a plan, you approve it.",
         "other": "A project: requirements, configuration, data migration and testing, usually led by a supplier or partner."
       },
       {
         "label": "Who does the setup",
-        "seshna": "You and Sesh. For the first clients, a person from our team is planned to review every plan.",
+        "seshna": "You and {assistant}. For the first clients, a person from our team is planned to review every plan.",
         "other": "A consultant or implementation partner, so the cost and timing depend on the scope you agree."
       },
       {
@@ -27,7 +27,7 @@
       },
       {
         "label": "Changes after go-live",
-        "seshna": "Change the plan; Sesh drafts the change and a person approves it.",
+        "seshna": "Change the plan; {assistant} drafts the change and a person approves it.",
         "other": "Often a change request to the partner."
       },
       {
@@ -42,7 +42,7 @@
       },
       {
         "label": "Control of AI",
-        "seshna": "Sesh drafts; code computes; a person approves.",
+        "seshna": "{assistant} drafts; code computes; a person approves.",
         "other": "Depends on the product."
       },
       {
@@ -62,7 +62,7 @@
     ],
     "moving": [
       "List the processes you run today and who approves what.",
-      "Describe them to Sesh. It drafts a plan, called a Blueprint, and you change and approve it.",
+      "Describe them to {assistant}. It drafts a plan, called a Blueprint, and you change and approve it.",
       "Load your lists and opening balances. Your accountant checks them.",
       "Simulate a month on the new system, then go live."
     ],
@@ -89,12 +89,12 @@
     "rows": [
       {
         "label": "نموذج الإعداد",
-        "seshna": "محادثة: تصف الشركة، فيُعدّ <bdi>Sesh</bdi> خطة، وتعتمدها أنت.",
+        "seshna": "محادثة: تصف الشركة، فيُعدّ <bdi>{assistant}</bdi> خطة، وتعتمدها أنت.",
         "other": "مشروع: متطلبات وضبط وترحيل بيانات واختبار، يقوده عادة مورد أو شريك."
       },
       {
         "label": "من ينفذ الإعداد",
-        "seshna": "أنت و<bdi>Sesh</bdi>. ومن المخطط للعملاء الأوائل أن يراجع شخص من فريقنا كل خطة.",
+        "seshna": "أنت و<bdi>{assistant}</bdi>. ومن المخطط للعملاء الأوائل أن يراجع شخص من فريقنا كل خطة.",
         "other": "مستشار أو شريك تنفيذ، فتعتمد التكلفة والمدة على النطاق الذي تتفقان عليه."
       },
       {
@@ -104,7 +104,7 @@
       },
       {
         "label": "التغييرات بعد التشغيل",
-        "seshna": "تغيّر الخطة؛ فيُعدّ <bdi>Sesh</bdi> التغيير ويعتمده شخص.",
+        "seshna": "تغيّر الخطة؛ فيُعدّ <bdi>{assistant}</bdi> التغيير ويعتمده شخص.",
         "other": "غالبا طلب تغيير يُرسل إلى الشريك."
       },
       {
@@ -119,7 +119,7 @@
       },
       {
         "label": "ضبط الذكاء الاصطناعي",
-        "seshna": "يجهّز <bdi>Sesh</bdi>، ويحسب الكود، ويعتمد شخص.",
+        "seshna": "يجهّز <bdi>{assistant}</bdi>، ويحسب الكود، ويعتمد شخص.",
         "other": "يعتمد على المنتج."
       },
       {
@@ -139,7 +139,7 @@
     ],
     "moving": [
       "اكتب العمليات التي تجريها اليوم ومن يعتمد ماذا.",
-      "صِفها لـ<bdi>Sesh</bdi>. يُعدّ لك خطة تسمى المخطط، وتعدّلها وتعتمدها أنت.",
+      "صِفها لـ<bdi>{assistant}</bdi>. يُعدّ لك خطة تسمى المخطط، وتعدّلها وتعتمدها أنت.",
       "حمّل قوائمك وأرصدتك الافتتاحية. ويراجعها محاسبك.",
       "حاكِ شهرا على النظام الجديد، ثم ابدأ التشغيل الفعلي."
     ],

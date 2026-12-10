@@ -34,7 +34,7 @@
       "approves": "You approve the production order and the ribbon purchase request. Stock and ledger post only after that."
     },
     "threeSteps": {
-      "aiDrafts": "Sesh drafts the production order from your sentence and proposes a purchase request for any shortage.",
+      "aiDrafts": "{assistant} drafts the production order from your sentence and proposes a purchase request for any shortage.",
       "codeComputes": "Code explodes the bill of materials, reserves stock and calculates material, labour and cost per unit.",
       "personApproves": "You approve the order, material issues and the finished-goods receipt before stock and ledger move."
     },
@@ -130,7 +130,7 @@
       {
         "icon": "shopping-cart",
         "title": "Purchase request for gaps",
-        "body": "Sesh drafts a purchase request for each shortage, for a person to review."
+        "body": "{assistant} drafts a purchase request for each shortage, for a person to review."
       },
       {
         "icon": "layers",
@@ -208,7 +208,7 @@
       "approves": "تعتمد أمر الإنتاج وطلب شراء الشريط. ولا يُرحَّل شيء إلى المخزون أو الدفتر قبل اعتمادك."
     },
     "threeSteps": {
-      "aiDrafts": "يجهّز <bdi>Sesh</bdi> مسودة أمر الإنتاج مما كتبته، ويقترح طلب شراء لأي نقص في المواد.",
+      "aiDrafts": "يجهّز <bdi>{assistant}</bdi> مسودة أمر الإنتاج مما كتبته، ويقترح طلب شراء لأي نقص في المواد.",
       "codeComputes": "يفكّك الكود قائمة المواد، ويحجز المخزون، ويحسب تكلفة المواد والعمالة، ثم تكلفة الوحدة.",
       "personApproves": "تعتمد أمر الإنتاج وصرف المواد واستلام المنتج التام قبل أن يتحرك المخزون أو الدفتر."
     },
@@ -304,7 +304,7 @@
       {
         "icon": "shopping-cart",
         "title": "طلب شراء للنقص",
-        "body": "يجهّز <bdi>Sesh</bdi> مسودة طلب شراء لكل نقص، ليراجعها شخص من فريقك."
+        "body": "يجهّز <bdi>{assistant}</bdi> مسودة طلب شراء لكل نقص، ليراجعها شخص من فريقك."
       },
       {
         "icon": "layers",

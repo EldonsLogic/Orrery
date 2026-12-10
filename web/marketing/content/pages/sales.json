@@ -31,10 +31,10 @@
           "value": "5,094.50"
         }
       ],
-      "approves": "You approve the quotation. Sesh sends it, and the customer's acceptance turns it into an order."
+      "approves": "You approve the quotation. {assistant} sends it, and the customer's acceptance turns it into an order."
     },
     "threeSteps": {
-      "aiDrafts": "Sesh reads your sentence or the customer's email and drafts the quotation, the order or the invoice.",
+      "aiDrafts": "{assistant} reads your sentence or the customer's email and drafts the quotation, the order or the invoice.",
       "codeComputes": "Code takes prices from your price list, applies discounts and VAT, and checks stock before it confirms.",
       "personApproves": "You approve quotations, discounts above your limit and every invoice before it is issued."
     },
@@ -93,7 +93,7 @@
       },
       {
         "q": "Can I make a quotation by chat?",
-        "a": "Yes. Describe the items and the discount in Arabic or English, and Sesh drafts the quotation from your price list."
+        "a": "Yes. Describe the items and the discount in Arabic or English, and {assistant} drafts the quotation from your price list."
       },
       {
         "q": "Who calculates the discount and the VAT?",
@@ -116,7 +116,7 @@
       {
         "icon": "file-text",
         "title": "Quotes in a sentence",
-        "body": "Describe the deal in a sentence and Sesh drafts the quote, with prices from your price list."
+        "body": "Describe the deal in a sentence and {assistant} drafts the quote, with prices from your price list."
       },
       {
         "icon": "list-ordered",
@@ -206,10 +206,10 @@
           "value": "5,094.50"
         }
       ],
-      "approves": "اعتمد عرض السعر فيرسله <bdi>Sesh</bdi> إلى العميل. وحين يوافق العميل، يتحول العرض إلى أمر بيع."
+      "approves": "اعتمد عرض السعر فيرسله <bdi>{assistant}</bdi> إلى العميل. وحين يوافق العميل، يتحول العرض إلى أمر بيع."
     },
     "threeSteps": {
-      "aiDrafts": "يقرأ <bdi>Sesh</bdi> جملتك أو رسالة العميل، ويُعدّ مسودة عرض السعر أو أمر البيع أو الفاتورة.",
+      "aiDrafts": "يقرأ <bdi>{assistant}</bdi> جملتك أو رسالة العميل، ويُعدّ مسودة عرض السعر أو أمر البيع أو الفاتورة.",
       "codeComputes": "يأخذ الكود الأسعار من قائمة أسعارك، ويطبّق الخصومات والضريبة، ويتحقق من المخزون قبل التأكيد.",
       "personApproves": "أنت من يعتمد عروض الأسعار، والخصومات التي تتجاوز حدك، وكل فاتورة قبل أن تصدر."
     },
@@ -268,7 +268,7 @@
       },
       {
         "q": "هل أكتب طلب عرض السعر في محادثة؟",
-        "a": "نعم. صف الأصناف والخصم بالعربية أو الإنجليزية، فيُعدّ <bdi>Sesh</bdi> مسودة العرض من قائمة أسعارك."
+        "a": "نعم. صف الأصناف والخصم بالعربية أو الإنجليزية، فيُعدّ <bdi>{assistant}</bdi> مسودة العرض من قائمة أسعارك."
       },
       {
         "q": "من يحسب الخصم والضريبة؟",
@@ -291,7 +291,7 @@
       {
         "icon": "file-text",
         "title": "عرض سعر بجملة واحدة",
-        "body": "صف الصفقة في جملة، فيُعدّ <bdi>Sesh</bdi> مسودة العرض بالأسعار المأخوذة من قائمة أسعارك."
+        "body": "صف الصفقة في جملة، فيُعدّ <bdi>{assistant}</bdi> مسودة العرض بالأسعار المأخوذة من قائمة أسعارك."
       },
       {
         "icon": "list-ordered",

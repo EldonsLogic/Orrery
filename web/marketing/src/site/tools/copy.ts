@@ -3,6 +3,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import type { Locale } from '../../i18n';
+import { parseNamed } from '../names';
 import type { ReadinessCountry } from './readiness';
 
 export interface FaqItem { q: string; a: string }
@@ -65,7 +66,7 @@ const FILE = ['content', 'marketing/content', 'web/marketing/content'].map((d) =
   .find((f) => existsSync(f)) ?? path.join(process.cwd(), 'content', 'tools', 'tools.json');
 let cache: Record<Locale, ToolsCopy> | undefined;
 export function toolsCopy(locale: Locale): ToolsCopy {
-  cache ??= JSON.parse(readFileSync(FILE, 'utf8')) as Record<Locale, ToolsCopy>;
+  cache ??= readToolsFile();
   return cache[locale];
 }
-export const readToolsFile = () => JSON.parse(readFileSync(FILE, 'utf8')) as Record<Locale, ToolsCopy>;
+export const readToolsFile = () => parseNamed<Record<Locale, ToolsCopy>>(readFileSync(FILE, 'utf8'));

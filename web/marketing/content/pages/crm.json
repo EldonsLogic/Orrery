@@ -2,7 +2,7 @@
   "slug": "crm",
   "en": {
     "metaTitle": "CRM software with WhatsApp for Gulf and Egypt sales",
-    "metaDescription": "Track leads, deals and follow-ups in one pipeline linked to quotes and invoices. Sesh drafts the follow-up; you approve every send.",
+    "metaDescription": "Track leads, deals and follow-ups in one pipeline linked to quotes and invoices. {assistant} drafts the follow-up; you approve every send.",
     "eyebrow": "CRM",
     "h1": "Which deals are stuck, and who should I call today?",
     "answer": "Seshna tracks every lead and deal in one pipeline, shows what has gone quiet, and links each deal to its quotation and invoice.",
@@ -30,7 +30,7 @@
       "approves": "You approve each follow-up message before it is sent from your account."
     },
     "threeSteps": {
-      "aiDrafts": "Sesh finds quiet deals, summarises a customer's history and drafts the follow-up message.",
+      "aiDrafts": "{assistant} finds quiet deals, summarises a customer's history and drafts the follow-up message.",
       "codeComputes": "Code totals pipeline values by stage and counts days without activity. Quotation prices come from Sales.",
       "personApproves": "You approve every message and any change of deal stage that moves a forecast."
     },
@@ -92,11 +92,11 @@
       },
       {
         "q": "Can the AI write to my customers by itself?",
-        "a": "No. Sesh drafts the message and a person approves the send."
+        "a": "No. {assistant} drafts the message and a person approves the send."
       },
       {
         "q": "How do I see which deals are stuck?",
-        "a": "The pipeline shows days without activity per deal, and Sesh can list and draft follow-ups for them."
+        "a": "The pipeline shows days without activity per deal, and {assistant} can list and draft follow-ups for them."
       },
       {
         "q": "Does a won deal become an invoice?",
@@ -172,7 +172,7 @@
   },
   "ar": {
     "metaTitle": "برنامج CRM مع واتساب لفرق المبيعات في الخليج ومصر",
-    "metaDescription": "تابع العملاء المحتملين والصفقات والمتابعات في مسار مبيعات واحد مرتبط بعروض الأسعار والفواتير. يُعدّ Sesh مسودة المتابعة، وأنت تعتمد كل رسالة قبل إرسالها.",
+    "metaDescription": "تابع العملاء المحتملين والصفقات والمتابعات في مسار مبيعات واحد مرتبط بعروض الأسعار والفواتير. يُعدّ {assistant} مسودة المتابعة، وأنت تعتمد كل رسالة قبل إرسالها.",
     "eyebrow": "إدارة علاقات العملاء",
     "h1": "أي الصفقات متعثرة، ومن تتصل به اليوم؟",
     "answer": "يتابع <bdi>Seshna</bdi> كل عميل محتمل وكل صفقة في مسار مبيعات واحد، وينبّهك إلى ما خفت نشاطه، ويربط كل صفقة بعرض السعر والفاتورة الخاصين بها.",
@@ -200,7 +200,7 @@
       "approves": "تعتمد كل رسالة متابعة قبل أن تخرج من حسابك."
     },
     "threeSteps": {
-      "aiDrafts": "يرصد <bdi>Sesh</bdi> الصفقات المتوقفة، ويلخّص تاريخ العميل، ويكتب مسودة رسالة المتابعة.",
+      "aiDrafts": "يرصد <bdi>{assistant}</bdi> الصفقات المتوقفة، ويلخّص تاريخ العميل، ويكتب مسودة رسالة المتابعة.",
       "codeComputes": "يجمع الكود قيم المسار حسب المرحلة، ويحسب الأيام التي مرّت بلا نشاط. أما أسعار العروض فتأتي من وحدة المبيعات.",
       "personApproves": "تعتمد أنت كل رسالة، وكل نقل لصفقة بين المراحل يغيّر التوقعات."
     },
@@ -262,11 +262,11 @@
       },
       {
         "q": "هل يراسل الذكاء الاصطناعي عملائي من تلقاء نفسه؟",
-        "a": "لا. يكتب <bdi>Sesh</bdi> مسودة الرسالة، ويعتمد شخص إرسالها."
+        "a": "لا. يكتب <bdi>{assistant}</bdi> مسودة الرسالة، ويعتمد شخص إرسالها."
       },
       {
         "q": "كيف أعرف أي الصفقات متعثرة؟",
-        "a": "يعرض المسار عدد الأيام بلا نشاط لكل صفقة. ويستطيع <bdi>Sesh</bdi> أن يسرد لك المتعثرة منها ويجهّز مسودة متابعة لكل واحدة."
+        "a": "يعرض المسار عدد الأيام بلا نشاط لكل صفقة. ويستطيع <bdi>{assistant}</bdi> أن يسرد لك المتعثرة منها ويجهّز مسودة متابعة لكل واحدة."
       },
       {
         "q": "هل تتحول الصفقة الناجحة إلى فاتورة؟",

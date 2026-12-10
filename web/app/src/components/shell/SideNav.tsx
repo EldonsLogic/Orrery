@@ -16,6 +16,7 @@ import { fixtureBlueprint } from '../../blueprint/fixture';
 import { fixtureData } from '../../records/fixture/rows';
 import { maySee as maySeeCrm } from '../crm/fixture';
 import { maySee as maySeeMarketing } from '../marketing/fixture';
+import { maySee as maySeeManufacturing } from '../manufacturing/fixture';
 import { projectsFixture } from '../projects/fixture';
 import { visibleViews } from '../projects/logic';
 import styles from './Shell.module.css';
@@ -35,6 +36,7 @@ const ICONS: Readonly<Record<string, IconName>> = {
   crm: 'users',
   marketing: 'empty',
   projects: 'statusDone',
+  manufacturing: 'package',
 };
 
 export function SideNav({ claims, buildState, onNavigate }: { claims: SessionClaims; buildState?: string; onNavigate: () => void }) {
@@ -52,6 +54,7 @@ export function SideNav({ claims, buildState, onNavigate }: { claims: SessionCla
     if (maySeeCrm(caller.roleIds)) extra.push({ id: 'crm', label: t('crm'), href: '/crm/' });
     if (maySeeMarketing(caller.roleIds)) extra.push({ id: 'marketing', label: t('marketing'), href: '/marketing/' });
     if (visibleViews(projectsFixture.views, caller.roleIds).length > 0) extra.push({ id: 'projects', label: t('projects'), href: '/projects/' });
+    if (maySeeManufacturing(caller.roleIds)) extra.push({ id: 'manufacturing', label: t('manufacturing'), href: '/manufacturing/' });
     if (canViewBlueprint(fixtureBlueprint, caller)) extra.push({ id: 'blueprint', label: t('blueprint'), href: '/blueprint/' });
     if (canEditBranding(fixtureBlueprint, caller)) extra.push({ id: 'branding', label: t('branding'), href: '/settings/branding/' });
     if (canEditDocumentTemplates(fixtureBlueprint, caller)) extra.push({ id: 'documents', label: t('documents'), href: '/settings/documents/' });

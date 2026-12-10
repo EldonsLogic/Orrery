@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import ar from '../../../messages/ar.json';
 import en from '../../../messages/en.json';
 import contract from '../../../../../contracts/examples/blueprint-modules-minimal.json';
-import { campaigns, consentRecords, consentState, coversMarketing, fieldLabels, marketing, maySee, segmentsFor, type ConsentRecord } from './fixture';
+import { campaigns, consentRecords, consentState, coversMarketing, fieldLabels, marketing, maySee, segmentsFor, type ConsentRecord, type FilterOp } from './fixture';
 import { CampaignList, CampaignRecord, Consent, SegmentList } from './MarketingViews';
 
 const render = (locale: 'ar' | 'en', el: ReactElement) =>
@@ -105,13 +105,38 @@ describe.each(['en', 'ar'] as const)('marketing screens (%s)', (locale) => {
     expect(render(locale, <CampaignRecord allowed id="cmp-4" />)).toContain(t.campaigns.noMessages);
     expect(render(locale, <CampaignRecord allowed id="nope" />)).toContain(t.notFound);
   });
-  it('shows each segment rule in words, with no member count', () => {
+  it('shows each segment rule as a whole sentence, with no member count', () => {
     const out = render(locale, <SegmentList allowed rows={marketing.segments} />);
     for (const s of marketing.segments) expect(out).toContain(s.labels[locale]);
-    expect(out).toContain(t.op.is_set);
-    expect(out).toContain(t.op.neq);
-    expect(out).toContain('internal_test');
+    const text = out.replace(/<[^>]+>/g, '');
+    expect(text).toContain(locale === 'ar' ? 'توجد قيمة في حقل «الجوال»' : 'Mobile is filled in');
+    expect(text).toContain(locale === 'ar' ? 'قيمة حقل «اسم الحملة» لا تساوي internal_test' : 'Campaign name is not internal_test');
+    expect(out).toContain('<bdi>internal_test</bdi>');
     expect(render(locale, <SegmentList allowed rows={[]} />)).toContain(t.segments.empty);
+  });
+  it('words every operator, listing several values in the reader language', () => {
+    const ops = Object.keys(t.op) as FilterOp[];
+    const filters = ops.map((op) => ({ field: `f_${op}`, op, value: op.endsWith('in') ? ['a1', 'b2'] : op.startsWith('is_') ? undefined : 'a1' }));
+    const out = render(locale, <SegmentList allowed rows={[{ ...marketing.segments[0], filters }]} />);
+    for (const op of ops) expect(out).toContain(`<bdi>f_${op}</bdi>`);
+    expect(out).toContain(`<bdi>${new Intl.ListFormat(locale, { type: 'disjunction' }).format(['a1', 'b2'])}</bdi>`);
+    expect(out).not.toMatch(/\{(field|value)\}/);
+  });
+  it('never shows a replaced record as current consent', () => {
+    const out = render(locale, <Consent allowed records={consentRecords} />);
+    const earlier = out.slice(out.indexOf(t.consent.earlier));
+    // The sample contact opted out, so the two grants it replaced must not read "Agreed".
+    expect(earlier).toContain(t.replaced.granted);
+    expect(earlier).not.toContain(`>${t.state.granted}<`);
+    expect(earlier).not.toMatch(/success|danger/);
+  });
+  it('does not show a replaced opt-out as the current state either', () => {
+    const stop = consentRecords.find((r) => r.state === 'revoked')!;
+    const again = { ...stop, consentId: 'again', state: 'granted' as const, recordedAt: '2026-12-09T00:00:00Z' };
+    const out = render(locale, <Consent allowed records={[stop, again]} />);
+    const earlier = out.slice(out.indexOf(t.consent.earlier));
+    expect(earlier).toContain(t.replaced.revoked);
+    expect(earlier).not.toContain(`>${t.state.revoked}<`);
   });
   it('shows current consent apart from the records it replaced', () => {
     const out = render(locale, <Consent allowed records={consentRecords} />);

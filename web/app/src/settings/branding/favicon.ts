@@ -1,8 +1,7 @@
 /**
  * Favicon plan for the Branding preview (BRD-008). The icons themselves are built server side by
  * docs/brand/tools/build_tenant_icons.py once the logo is clean (SEC-006); this module only decides what the
- * preview should say. Warnings are codes: the screen maps them to EN and AR strings (message catalogue entries
- * are a follow-up, not added here).
+ * preview should say. Warnings are codes: the screen maps them to the EN and AR strings under branding.favicon.warning.
  */
 import type { BrandingSettings } from './port';
 
@@ -13,7 +12,7 @@ export type FaviconWarning =
   | 'fine_detail_small'
   | 'label_low_contrast';
 
-/** Message catalogue key per warning code (EN and AR entries under branding.favicon.warning are a follow-up, see the BRD-008 log). */
+/** Message catalogue key per warning code (EN and AR entries under branding.favicon.warning). */
 export const FAVICON_WARNING_KEY: Record<FaviconWarning, string> = {
   monogram_fallback: 'branding.favicon.warning.monogramFallback',
   logo_pending_scan: 'branding.favicon.warning.logoPendingScan',

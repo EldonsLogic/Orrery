@@ -175,7 +175,8 @@ class TestCompanyOverrides(unittest.TestCase):
         self.assertEqual(days(cal.holidays_between(D("2026-12-01"), D("2026-12-31"))), [])
 
     def test_malformed_refused(self) -> None:
-        bad = [{"action": "remove", "date": "2026-02-22"}, self.ov("remove", "2026-02-22", reason=" "),
+        bad = [self.ov("remove", "2026-02-22", reason=None), self.ov("remove", "2026-02-22", reason=5),
+               self.ov("remove", "2026-02-22", reason=["x"]),
                self.ov("remove", "2026-02-22", reason="x" * 201), self.ov("remove", "20260222"),
                self.ov("move", "2026-02-22", movedTo="2026-02-22"), self.ov("remove", "2026-02-22", labels={"en": "x"}),
                self.ov("add", "2026-02-22", movedTo="2026-02-23", labels={"en": "x"}), self.ov("add", "2026-02-20"),
@@ -187,6 +188,27 @@ class TestCompanyOverrides(unittest.TestCase):
             with self.subTest(item=item):
                 code(self, "invalid_holiday_override", calendar, "SA", [item])
         code(self, "invalid_holiday_override", calendar, "SA", {"not": "a list"})
+
+    def test_reason_optional_recorded(self) -> None:
+        # Partner decision: a missing, empty or blank reason loads and is recorded as NO_REASON.
+        add_labels = {"labels": {"ar": "x", "en": "x"}}
+        for missing in ({}, {"reason": ""}, {"reason": " "}):
+            with self.subTest(reason=missing):
+                ovs = [{"action": "add", "date": "2026-12-31", **add_labels, **missing},
+                       {"action": "remove", "date": "2026-02-22", **missing},
+                       {"action": "move", "date": "2026-09-23", "movedTo": "2026-09-24", **missing}]
+                cal = calendar("SA", ovs)
+                self.assertEqual([o.reason for o in cal.overrides], [mod.NO_REASON] * 3)
+                result = cal.holidays_between(D("2026-01-01"), D("2026-12-31"))
+                self.assertEqual([h.reason for h in result if h.layer == "override"], [mod.NO_REASON] * 2)
+        cal = calendar("SA", [self.ov("remove", "2026-02-22", reason="x" * 200),
+                              self.ov("move", "2026-09-23", movedTo="2026-09-24")])
+        self.assertEqual([o.reason for o in cal.overrides], ["x" * 200, "board decision"])
+        self.assertEqual(mod.NO_REASON, "no reason given")
+        cal = resolve_holiday_calendar("QA", PACKS_DIR, {"holidays": {"overrides": [
+            {"action": "remove", "date": "2026-12-18"}]}}, version="0.1.0", environment="test")
+        self.assertEqual([o.reason for o in cal.overrides], [mod.NO_REASON])
+        self.assertEqual(days(cal.holidays_between(D("2026-12-01"), D("2026-12-31"))), [])
 
     def test_conflicts_refused(self) -> None:
         r = (D("2026-01-01"), D("2026-12-31"))

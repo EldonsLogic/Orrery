@@ -2,8 +2,9 @@
 
 Spec: docs/specs/company-calendar-settings.md section 7. Holidays are stored and returned as Gregorian dates; Hijri
 is only the rule layer (RULES 31), read from the pinned Umm al-Qura tables of `hijridate` (CMP-022). Precedence:
-company override, then computed date (Q-12). The announced layer waits for a founder decision on who publishes
-announced dates (Q-607); until then a pack that carries announced dates is refused, never silently ignored.
+company override, then computed date (Q-12). The announced layer is slice 2 (the pack owner publishes announced dates
+through a pack patch release, partner decision); until it exists a pack that carries announced dates is refused,
+never silently ignored.
 """
 
 from __future__ import annotations
@@ -24,6 +25,7 @@ LAYERS = ("computed", "override")
 _ISO_DATE = re.compile(r"\d{4}-\d{2}-\d{2}")  # date.fromisoformat alone also accepts 20261210 and week dates
 _OVERRIDE_KEYS = {"action", "date", "movedTo", "labels", "reason"}
 _REASON_MAX = 200  # contracts/blueprint.schema.json holidays.overrides.reason maxLength
+NO_REASON = "no reason given"  # audit value for a missing or blank reason (partner decision); not display text
 
 
 @dataclass(frozen=True)
@@ -150,9 +152,11 @@ def _parse_override(raw: Any) -> HolidayOverride:
             or raw["action"] not in {"add", "remove", "move"}:
         raise CalendarSettingsError(bad)
     action = raw["action"]
-    reason = raw.get("reason")  # Q-12, Q-607: every company override is audited with a reason
-    if not isinstance(reason, str) or not reason.strip() or len(reason) > _REASON_MAX:
+    reason = raw.get("reason", "")  # optional, as in the Blueprint; a present null or non-string is still refused
+    if not isinstance(reason, str) or len(reason) > _REASON_MAX:
         raise CalendarSettingsError(bad)
+    if not reason.strip():  # missing, empty or blank: recorded, never refused (partner decision)
+        reason = NO_REASON
     if ("movedTo" in raw) != (action == "move") or ("labels" in raw) != (action == "add"):
         raise CalendarSettingsError(bad)
     day = _iso(raw.get("date"), bad)
@@ -262,7 +266,7 @@ def holiday_calendar_from_pack(resolved_pack: dict[str, Any]) -> HolidayCalendar
     pack_raw, overrides_raw = hol.get("announcedDates", []), hol.get("overrides", [])
     if not isinstance(pack_raw, list):
         raise CalendarSettingsError("invalid_announcement")
-    if pack_raw:  # no publisher of announced dates is accepted yet (Q-607): refuse rather than ignore the dates
+    if pack_raw:  # the announced layer is slice 2: refuse rather than ignore the dates
         raise CalendarSettingsError("untrusted_publisher")
     if not isinstance(overrides_raw, list):
         raise CalendarSettingsError("invalid_holiday_override")

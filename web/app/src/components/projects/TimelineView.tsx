@@ -10,8 +10,10 @@ export function TimelineView({ t, locale, data, view }: ViewProps) {
   const dateOf = (task: Task, field?: string) => (field ? (task as unknown as Record<string, string | undefined>)[field] : undefined);
   const rows = data.tasks.map((task) => ({ task, start: dateOf(task, config?.startField), end: dateOf(task, config?.endField) }));
   rows.sort((a, b) => (a.start ?? '9999').localeCompare(b.start ?? '9999'));
-  const from = rows.flatMap((r) => r.start ?? []).sort()[0];
-  const to = rows.flatMap((r) => r.end ?? []).sort().at(-1);
+  const backwards = (r: { start?: string; end?: string }) => Boolean(r.start && r.end && r.end < r.start);
+  const sound = rows.filter((r) => !backwards(r));
+  const from = sound.flatMap((r) => r.start ?? []).sort()[0];
+  const to = sound.flatMap((r) => r.end ?? []).sort().at(-1);
   const day = (iso: string) => formatDate(iso, locale, { day: 'numeric', month: 'short' });
   const name = (id: string) => {
     const found = data.tasks.find((x) => x.id === id);
@@ -49,6 +51,7 @@ export function TimelineView({ t, locale, data, view }: ViewProps) {
           header: from && to ? <><bdi>{day(from)}</bdi> {t('timeline.to')} <bdi>{day(to)}</bdi></> : t('timeline.span'),
           className: styles.span,
           render: (r) => {
+            if (backwards(r)) return <span className={styles.muted}>{t('timeline.badDates')}</span>;
             if (!r.start || !r.end || !from || !to) return <span className={styles.muted}>{t('timeline.noDates')}</span>;
             const bar = timelineBar(r.start, r.end, from, to);
             return (

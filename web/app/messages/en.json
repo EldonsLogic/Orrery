@@ -1733,6 +1733,7 @@
     "title": "Projects",
     "sampleNotice": "Sample data. Nothing here is saved.",
     "viewsLabel": "Choose a view",
+    "loading": "Loading projects",
     "denied": "You do not have access to projects. Ask your workspace owner to give you access.",
     "empty": "No tasks yet.",
     "board": {
@@ -1748,7 +1749,8 @@
       "to": "to",
       "span": "Schedule",
       "dependsOn": "Depends on:",
-      "noDates": "No dates set"
+      "noDates": "No dates set",
+      "badDates": "The end date is before the start date"
     },
     "calendar": {
       "previous": "Previous month",

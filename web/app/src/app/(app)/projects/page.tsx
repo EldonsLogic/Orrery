@@ -13,7 +13,7 @@ export default function ProjectsPage() {
   const t = useTranslations('projects');
   const locale = useLocale() as Locale;
   const { session } = useSession();
-  if (session.status !== 'ready') return <Spinner />;
+  if (session.status !== 'ready') return <Spinner label={t('loading')} />;
   const views = visibleViews(projectsFixture.views, callerOf(session.claims).roleIds);
   return <ProjectsScreen t={t} locale={locale} data={projectsFixture} views={views} />;
 }

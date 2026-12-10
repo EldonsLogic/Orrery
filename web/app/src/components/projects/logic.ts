@@ -26,10 +26,13 @@ export function timelineBar(start: string, end: string, from: string, to: string
   return { offset: (days(from, start) / total) * 100, size: ((days(start, end) + 1) / total) * 100 };
 }
 
-/** The month holding `iso` as weeks of seven cells, Sunday first; null pads the ends. */
-export function monthWeeks(iso: string): Array<Array<string | null>> {
+/** First day of the week (0 = Sunday): Saturday in Arabic, Monday in English, as the date picker preview does. */
+export const weekStartOf = (locale: Locale): number => (locale === 'ar' ? 6 : 1);
+
+/** The month holding `iso` as weeks of seven cells starting on `weekStart`; null pads the ends. */
+export function monthWeeks(iso: string, weekStart: number): Array<Array<string | null>> {
   const month = monthDays(iso, 'gregorian');
-  const cells: Array<string | null> = [...Array<null>(weekdayOf(month[0]!)).fill(null), ...month];
+  const cells: Array<string | null> = [...Array<null>((weekdayOf(month[0]!) - weekStart + 7) % 7).fill(null), ...month];
   while (cells.length % 7) cells.push(null);
   return Array.from({ length: cells.length / 7 }, (_, i) => cells.slice(i * 7, i * 7 + 7));
 }

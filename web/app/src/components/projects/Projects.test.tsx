@@ -5,12 +5,15 @@ import { describe, expect, it } from 'vitest';
 import appAr from '../../../messages/ar.json';
 import appEn from '../../../messages/en.json';
 import contract from '../../../../../contracts/examples/blueprint-modules-minimal.json';
+import ProjectsPage from '../../app/(app)/projects/page';
+import { Providers } from '../Providers';
+import { SessionProvider } from '../shell/SessionProvider';
 import { BoardView } from './BoardView';
 import { CalendarView } from './CalendarView';
 import { ProjectsScreen } from './ProjectsScreen';
 import { TimelineView } from './TimelineView';
 import { projectsFixture as data } from './fixture';
-import { boardColumns, monthWeeks, timelineBar, visibleViews } from './logic';
+import { boardColumns, monthWeeks, timelineBar, visibleViews, weekStartOf, formatDate } from './logic';
 
 const leaves = (o: unknown, p = ''): Array<[string, string]> =>
   Object.entries(o as Record<string, unknown>).flatMap(([k, v]) =>
@@ -61,12 +64,16 @@ describe('projects logic', () => {
     expect(timelineBar('2026-03-01', '2026-03-05', '2026-03-01', '2026-03-10')).toEqual({ offset: 0, size: 50 });
     expect(timelineBar('2026-03-10', '2026-03-10', '2026-03-01', '2026-03-10')).toEqual({ offset: 90, size: 10 });
   });
-  it('builds a Sunday-first month grid', () => {
-    const weeks = monthWeeks('2026-03-15');
+  it('starts the week on the day the locale does', () => {
+    expect(monthWeeks('2026-03-15', weekStartOf('ar'))[0]).toEqual([null, '2026-03-01', '2026-03-02', '2026-03-03', '2026-03-04', '2026-03-05', '2026-03-06']);
+    expect(monthWeeks('2026-03-15', weekStartOf('en'))[0]).toEqual([null, null, null, null, null, null, '2026-03-01']);
+  });
+  it('builds a month grid', () => {
+    const weeks = monthWeeks('2026-03-15', 0);
     expect(weeks.every((w) => w.length === 7)).toBe(true);
     expect(weeks[0]![0]).toBe('2026-03-01');
     expect(weeks.flat().filter(Boolean)).toHaveLength(31);
-    expect(monthWeeks('2026-04-01')[0]!.slice(0, 4)).toEqual([null, null, null, '2026-04-01']);
+    expect(monthWeeks('2026-04-01', 0)[0]!.slice(0, 4)).toEqual([null, null, null, '2026-04-01']);
   });
 });
 
@@ -114,12 +121,41 @@ describe.each([
     expect(out).toContain(t('timeline.noDates'));
     expect(out).toContain('inset-inline-start:');
   });
+  it('timeline: a task ending before it starts says so and draws no bar', () => {
+    const view = data.views.find((v) => v.kind === 'timeline')!;
+    const wrong = { ...data.tasks[0]!, start_date: '2026-03-20', end_date: '2026-03-02' };
+    const out = renderToStaticMarkup(<TimelineView {...common} data={{ ...data, tasks: [wrong] }} view={view} />);
+    expect(out).toContain(t('timeline.badDates'));
+    expect(out).not.toContain('inline-size:');
+  });
+  it('calendar: week starts per locale and each day is read as a full date', () => {
+    const view = data.views.find((v) => v.kind === 'calendar')!;
+    const out = renderToStaticMarkup(<CalendarView {...common} view={view} />);
+    const day = (iso: string, options: Intl.DateTimeFormatOptions) => formatDate(iso, locale, options);
+    const first = day(locale === 'ar' ? '2026-03-07' : '2026-03-02', { weekday: 'short' });
+    expect(out).toContain(`<tr><th scope="col">${first}</th>`);
+    expect(out).toContain(day('2026-03-05', { weekday: 'long', day: 'numeric', month: 'long' }));
+    expect(out).toContain('<span aria-hidden="true"');
+  });
   it('calendar: opens on the first task month and shows each dated task', () => {
     const view = data.views.find((v) => v.kind === 'calendar')!;
     const out = renderToStaticMarkup(<CalendarView {...common} view={view} />);
     expect(out).toContain('2026');
     expect(out).toContain(t('calendar.previous'));
     for (const task of data.tasks.filter((x) => x.start_date?.startsWith('2026-03'))) expect(out).toContain(task.subject[locale]);
+  });
+});
+
+describe('projects page loading state', () => {
+  it('gives the spinner an accessible name', () => {
+    const out = renderToStaticMarkup(
+      <Providers>
+        <SessionProvider initial={{ status: 'loading' }}>
+          <ProjectsPage />
+        </SessionProvider>
+      </Providers>,
+    );
+    expect(out).toContain(appAr.projects.loading);
   });
 });
 

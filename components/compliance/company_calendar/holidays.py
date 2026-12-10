@@ -28,42 +28,54 @@ _REASON_MAX = 200  # contracts/blueprint.schema.json holidays.overrides.reason m
 
 @dataclass(frozen=True)
 class HolidayRule:
-    """An inclusive span. `calendar` "hijri": Umm al-Qura month and day within one Hijri year, and a start day the
-    month does not have that year (day 30) is skipped. `calendar` "gregorian": month and day."""
+    """An inclusive span from `start` to `end`, or `length` days from `start` (exactly one of the two). `calendar`
+    "hijri": Umm al-Qura month and day within one Hijri year, and a start day the month does not have that year
+    (day 30) is skipped. `calendar` "gregorian": month and day."""
     holiday_id: str
     calendar: str
     start: tuple[int, int]
-    end: tuple[int, int]
+    end: tuple[int, int] | None
     source: str  # URL, or "UNVERIFIED"
     accessed: str | None = None  # YYYY-MM-DD, with a URL only
     from_year: int | None = None  # first Gregorian year the rule applies (gregorian rules)
+    length: int | None = None  # days, counted from the start day, when `end` is None
+    sourced_from: int | None = None  # first Gregorian year the source covers; earlier days are labelled UNVERIFIED
 
 
 _UAE = "https://u.ae/en/information-and-services/public-holidays-and-religious-affairs/public-holidays"
+_SA = ("https://www.hrsd.gov.sa/sites/default/files/2023-02/"
+       "The%20Implementing%20Regulations%20of%20Labor%20Law%20and%20its%20Annexes.pdf")
 _U = "UNVERIFIED"
 # Rule data per calendarRef (id, version). Every rule is UNVERIFIED unless it names a source it was read from.
 # The UAE, Egypt and Qatar fix Islamic holidays by moon sighting, so their computed Hijri dates are a forecast only.
-# SA, EG, QA: no official holiday source found (docs/research/cmp-037-official-sources.md); values from general
-# knowledge, to be confirmed by a local accountant before they drive payroll.
+# EG, QA and the other SA rules: no official holiday source found (docs/research/cmp-037-official-sources.md);
+# values from general knowledge, to be confirmed by a local accountant before they drive payroll.
 _RULES: dict[tuple[str, str], tuple[HolidayRule, ...]] = {
+    # SA Eids, private sector: Implementing Regulations of the Labor Law, Article 24 (I), read 2026-12-10 in the
+    # ministry's PDF (page 28; file created March 2020: later amendments were not read, and days before 2020 are
+    # labelled UNVERIFIED because earlier editions were not read either): Eid al-Fitr is 4 days from
+    # the day after 29 Ramadan (Umm al-Qura), so (9, 30) with the day-30 skip; Eid al-Adha is 4 days from Arafat.
+    # Same wording on https://www.hrsd.gov.sa/en/knowledge-centre/articles/322 (read 2026-12-10). Article 24 (II)
+    # weekend compensation days are not computed. National Day is "the first day of Libra" there; 23 September is our
+    # reading (UNVERIFIED). Founding day is not in that text (UNVERIFIED).
     ("sa.holidays", "0.1.0"): (
         HolidayRule("founding_day", "gregorian", (2, 22), (2, 22), _U, from_year=2022),
-        HolidayRule("eid_al_fitr", "hijri", (10, 1), (10, 4), _U),
-        HolidayRule("eid_al_adha", "hijri", (12, 9), (12, 12), _U),
+        HolidayRule("eid_al_fitr", "hijri", (9, 30), None, _SA, "2026-12-10", length=4, sourced_from=2020),
+        HolidayRule("eid_al_adha", "hijri", (12, 9), (12, 12), _SA, "2026-12-10", sourced_from=2020),
         HolidayRule("national_day", "gregorian", (9, 23), (9, 23), _U),
     ),
     # Read 2026-12-10 (page "Updated on: 29 Oct 2026", citing Cabinet Resolution No. 27 of 2024, which was not read):
-    # Eid al-Fitr is 30 Ramadan when that day exists, then 1 to 3 Shawwal; no holiday moves off a weekend. The page
-    # says "1 to 3 Shawwal (4 days)"; reading the 4 days as counting 30 Ramadan is our interpretation (UNVERIFIED).
-    ("ae.holidays", "0.1.0"): (
-        HolidayRule("new_year", "gregorian", (1, 1), (1, 1), _UAE, "2026-12-10"),
-        HolidayRule("eid_al_fitr", "hijri", (9, 30), (10, 3), _UAE, "2026-12-10"),
-        HolidayRule("arafat_day", "hijri", (12, 9), (12, 9), _UAE, "2026-12-10"),
-        HolidayRule("eid_al_adha", "hijri", (12, 10), (12, 12), _UAE, "2026-12-10"),
-        HolidayRule("islamic_new_year", "hijri", (1, 1), (1, 1), _UAE, "2026-12-10"),
-        HolidayRule("prophet_birthday", "hijri", (3, 12), (3, 12), _UAE, "2026-12-10"),
-        HolidayRule("national_day", "gregorian", (12, 2), (12, 3), _UAE, "2026-12-10"),
-    ),
+    # Eid al-Fitr is 30 Ramadan when the month has 30 days (the page's footnote), then 1 to 3 Shawwal; no holiday
+    # moves off a weekend. The resolution's effective date was not read, so days before 2025 are labelled UNVERIFIED.
+    ("ae.holidays", "0.1.0"): tuple(HolidayRule(*r, _UAE, "2026-12-10", sourced_from=2025) for r in (
+        ("new_year", "gregorian", (1, 1), (1, 1)),
+        ("eid_al_fitr", "hijri", (9, 30), (10, 3)),
+        ("arafat_day", "hijri", (12, 9), (12, 9)),
+        ("eid_al_adha", "hijri", (12, 10), (12, 12)),
+        ("islamic_new_year", "hijri", (1, 1), (1, 1)),
+        ("prophet_birthday", "hijri", (3, 12), (3, 12)),
+        ("national_day", "gregorian", (12, 2), (12, 3)),
+    )),
     # Sham el-Nessim follows Orthodox Easter and is left to the announced layer; Egypt often moves holidays by decree.
     ("eg.holidays", "0.1.0"): (
         HolidayRule("coptic_christmas", "gregorian", (1, 7), (1, 7), _U),
@@ -125,15 +137,17 @@ def _iso(value: Any, code: str) -> date:
 
 
 def _text_pairs(raw: Any, code: str) -> tuple[tuple[str, str], ...]:
-    if not isinstance(raw, dict) or not raw or not all(isinstance(k, str) and isinstance(v, str) and v.strip()
-                                                       for k, v in raw.items()):
+    # Blueprint localizedText: ar and en required, each value 1 to 200 characters (the locale pattern is not checked)
+    if not isinstance(raw, dict) or not {"ar", "en"} <= set(raw) or not all(
+            isinstance(k, str) and isinstance(v, str) and v.strip() and len(v) <= _REASON_MAX for k, v in raw.items()):
         raise CalendarSettingsError(code)
     return tuple(sorted(raw.items()))
 
 
 def _parse_override(raw: Any) -> HolidayOverride:
     bad = "invalid_holiday_override"
-    if not isinstance(raw, dict) or set(raw) - _OVERRIDE_KEYS or raw.get("action") not in {"add", "remove", "move"}:
+    if not isinstance(raw, dict) or set(raw) - _OVERRIDE_KEYS or not isinstance(raw.get("action"), str) \
+            or raw["action"] not in {"add", "remove", "move"}:
         raise CalendarSettingsError(bad)
     action = raw["action"]
     reason = raw.get("reason")  # Q-12, Q-607: every company override is audited with a reason
@@ -162,17 +176,20 @@ def _occurrence(rule: HolidayRule, year: int) -> tuple[date, ...]:
         if rule.from_year is not None and year < rule.from_year:
             return ()
         try:
-            first, last = date(year, *rule.start), date(year, *rule.end)
+            first = date(year, *rule.start)
+            last = date(year, *rule.end) if rule.end else first + timedelta(days=rule.length - 1)
         except ValueError:
             raise CalendarSettingsError("calendar_range") from None
     else:
         if not HIJRI_MIN_YEAR <= year <= HIJRI_MAX_YEAR:
             raise CalendarSettingsError("calendar_range")
         _, Hijri = _library()
-        (sm, sd), (em, ed) = rule.start, rule.end
+        sm, sd = rule.start
         if sd > Hijri(year, sm, 1).month_length():  # day 30 this year does not have: the span starts next month
             sm, sd = sm + 1, 1
-        first, last = _to_date(Hijri(year, sm, sd).to_gregorian()), _to_date(Hijri(year, em, ed).to_gregorian())
+        first = _to_date(Hijri(year, sm, sd).to_gregorian())
+        last = (_to_date(Hijri(year, *rule.end).to_gregorian()) if rule.end
+                else first + timedelta(days=rule.length - 1))
     return tuple(first + timedelta(days=i) for i in range((last - first).days + 1))
 
 
@@ -224,8 +241,15 @@ class HolidayCalendar:
         keys = {(r.holiday_id, y) for r in self.rules
                 for y in (hijri_years if r.calendar == "hijri" else range(start.year - 1, end.year + 1))}
         by_id = {r.holiday_id: r for r in self.rules}
-        return [Holiday(d, hid, "computed", by_id[hid].source, by_id[hid].accessed)
+        return [Holiday(d, hid, "computed", *_source(by_id[hid], d))
                 for hid, year in keys for d in _occurrence(by_id[hid], year)]
+
+
+def _source(rule: HolidayRule, day: date) -> tuple[str, str | None]:
+    """The rule's source and access date, or UNVERIFIED for a day before the years its source covers."""
+    if rule.sourced_from is not None and day.year < rule.sourced_from:
+        return "UNVERIFIED", None
+    return rule.source, rule.accessed
 
 
 def holiday_calendar_from_pack(resolved_pack: dict[str, Any]) -> HolidayCalendar:

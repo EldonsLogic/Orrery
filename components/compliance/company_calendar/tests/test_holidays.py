@@ -51,7 +51,10 @@ def code(test: unittest.TestCase, expected: str, fn, *args, **kw) -> None:
 
 class TestComputedLayer(unittest.TestCase):
     CASES = [  # (country, holiday, range start, range end, expected days)
-        ("SA", "eid_al_fitr", "2026-03-01", "2026-03-31", span("2026-03-20", 4)),  # 1 Shawwal 1447
+        # SA Eid al-Fitr: 4 days from the day after 29 Ramadan (Article 24). 1447 Ramadan has 30 days, 1448 has 29.
+        ("SA", "eid_al_fitr", "2026-03-01", "2026-03-31", span("2026-03-19", 4)),  # 30 Ramadan to 3 Shawwal 1447
+        ("SA", "eid_al_fitr", "2027-03-01", "2027-03-31", span("2027-03-09", 4)),  # 1 to 4 Shawwal 1448
+        ("SA", "eid_al_adha", "2026-05-01", "2026-05-31", span("2026-05-26", 4)),  # 9 to 12 Dhu al-Hijjah 1447
         ("SA", "national_day", "2026-01-01", "2026-12-31", ["2026-09-23"]),
         ("SA", "founding_day", "2021-01-01", "2022-12-31", ["2022-02-22"]),  # from 2022 only
         ("AE", "eid_al_fitr", "2026-03-01", "2026-03-31", span("2026-03-19", 4)),  # 1447 Ramadan has day 30
@@ -61,7 +64,7 @@ class TestComputedLayer(unittest.TestCase):
         ("EG", "eid_al_fitr", "2026-03-01", "2026-03-31", span("2026-03-20", 3)),
         ("QA", "eid_al_adha", "2026-05-01", "2026-05-31", span("2026-05-27", 3)),  # 10 Dhu al-Hijjah 1447
         ("QA", "national_day", "2026-01-01", "2026-12-31", ["2026-12-18"]),
-        ("SA", "eid_al_fitr", "2000-01-01", "2000-12-31", span("2000-01-08", 4) + span("2000-12-27", 4)),  # 1420, 1421
+        ("SA", "eid_al_fitr", "2000-01-01", "2000-12-31", span("2000-01-07", 4) + span("2000-12-26", 4)),  # 1420, 1421
         ("SA", "eid_al_fitr", "2026-03-22", "2026-03-22", ["2026-03-22"]),  # range starts mid-Eid
         ("AE", "islamic_new_year", "2026-06-10", "2026-06-20", ["2026-06-16"]),  # range crosses 1 Muharram 1448
     ]
@@ -74,11 +77,37 @@ class TestComputedLayer(unittest.TestCase):
                 self.assertTrue(all(h.layer == "computed" for h in result))
 
     def test_sources(self) -> None:
-        for country in ("SA", "EG", "QA"):
+        for country in ("EG", "QA"):
             self.assertTrue(all(h.source == "UNVERIFIED" and h.accessed is None
                                 for h in calendar(country).holidays_between(D("2026-01-01"), D("2026-12-31"))))
+        sa = calendar("SA").holidays_between(D("2026-01-01"), D("2026-12-31"))
+        for h in sa:
+            with self.subTest(holiday=h.holiday_id):
+                if h.holiday_id in {"eid_al_fitr", "eid_al_adha"}:  # Article 24; the other two stay UNVERIFIED
+                    self.assertEqual((h.source.startswith("https://www.hrsd.gov.sa/"), h.accessed), (True, "2026-12-10"))
+                else:
+                    self.assertEqual((h.source, h.accessed), ("UNVERIFIED", None))
         ae = calendar("AE").holidays_between(D("2026-01-01"), D("2026-12-31"))
         self.assertTrue(all(h.source.startswith("https://u.ae/") and h.accessed == "2026-12-10" for h in ae))
+
+    def test_source_not_stamped_before_it_applies(self) -> None:
+        # The UAE page cites a 2024 resolution whose effective date was not read; the SA text is the 2020 edition.
+        for country, start, end in (("AE", "2019-01-01", "2024-12-31"), ("SA", "2019-01-01", "2019-12-31")):
+            with self.subTest(country=country):
+                old = calendar(country).holidays_between(D(start), D(end))
+                self.assertTrue(old and all((h.source, h.accessed) == ("UNVERIFIED", None) for h in old))
+
+    def test_sa_eid_al_fitr_follows_29_ramadan(self) -> None:
+        # Every year 1440 to 1460 AH: four days from the day after 29 Ramadan, in 29-day and 30-day Ramadan years.
+        from hijridate import Hijri
+        cal, lengths = calendar("SA"), set()
+        for year in range(1440, 1461):
+            lengths.add(Hijri(year, 9, 1).month_length())
+            first = mod._to_date(Hijri(year, 9, 29).to_gregorian()) + timedelta(days=1)
+            with self.subTest(hijri_year=year):
+                result = cal.holidays_between(first - timedelta(days=3), first + timedelta(days=6))
+                self.assertEqual(days(result, "eid_al_fitr"), span(first.isoformat(), 4))
+        self.assertEqual(lengths, {29, 30})
 
     def test_coinciding_holidays_both_returned(self) -> None:
         result = calendar("EG").holidays_between(D("2014-10-06"), D("2014-10-06"))
@@ -86,12 +115,19 @@ class TestComputedLayer(unittest.TestCase):
 
     def test_rule_tables(self) -> None:
         for (cal_id, _), rules in mod._RULES.items():
+            ids = [r.holiday_id for r in rules]
+            self.assertEqual(len(ids), len(set(ids)), cal_id)  # a duplicate id would silently drop a rule
             for r in rules:
                 with self.subTest(calendar=cal_id, holiday=r.holiday_id):
                     self.assertIn(r.calendar, {"hijri", "gregorian"})
-                    self.assertLessEqual(r.start, r.end)  # within one year, so no occurrence crosses a year end
-                    if r.calendar == "hijri":
-                        self.assertLessEqual(r.end[1], 29)  # every Hijri month has the end day
+                    self.assertNotEqual(r.end is None, r.length is None)  # exactly one of end and length
+                    if r.end is not None:
+                        self.assertLessEqual(r.start, r.end)  # within one year, so no occurrence crosses a year end
+                        if r.calendar == "hijri":
+                            self.assertLessEqual(r.end[1], 29)  # every Hijri month has the end day
+                    else:  # only the SA Eid al-Fitr: 30 Ramadan or 1 Shawwal plus 3 days stays inside Shawwal
+                        self.assertEqual((r.calendar, r.start[0]), ("hijri", 9))
+                        self.assertTrue(1 <= r.length <= 4)
                     if r.source != "UNVERIFIED":
                         self.assertTrue(r.source.startswith("https://"))
                         self.assertRegex(r.accessed or "", r"^\d{4}-\d{2}-\d{2}$")
@@ -107,11 +143,11 @@ class TestComputedLayer(unittest.TestCase):
 
 
 class TestCompanyOverrides(unittest.TestCase):
-    def ov(self, action: str, day: str, **kw) -> dict:
+    def ov(self, action, day: str, **kw) -> dict:
         return {"action": action, "date": day, "reason": "board decision", **kw}
 
     def test_add_remove_move(self) -> None:
-        cal = calendar("SA", [self.ov("add", "2026-12-31", labels={"en": "Year end"}),
+        cal = calendar("SA", [self.ov("add", "2026-12-31", labels={"ar": "Year end ar", "en": "Year end"}),
                               self.ov("remove", "2026-02-22"),
                               self.ov("move", "2026-09-23", movedTo="2026-09-24")])
         result = cal.holidays_between(D("2026-01-01"), D("2026-12-31"))
@@ -121,7 +157,7 @@ class TestCompanyOverrides(unittest.TestCase):
                          [(D("2026-09-24"), "override", D("2026-09-23"), "company")])
         added = [h for h in result if h.holiday_id == "company_day"]
         self.assertEqual([(h.day, h.labels, h.reason) for h in added],
-                         [(D("2026-12-31"), (("en", "Year end"),), "board decision")])
+                         [(D("2026-12-31"), (("ar", "Year end ar"), ("en", "Year end")), "board decision")])
 
     def test_move_across_range_edge(self) -> None:
         cal = calendar("SA", [self.ov("move", "2026-09-23", movedTo="2026-10-01")])
@@ -144,7 +180,9 @@ class TestCompanyOverrides(unittest.TestCase):
                self.ov("move", "2026-02-22", movedTo="2026-02-22"), self.ov("remove", "2026-02-22", labels={"en": "x"}),
                self.ov("add", "2026-02-22", movedTo="2026-02-23", labels={"en": "x"}), self.ov("add", "2026-02-20"),
                self.ov("add", "2026-02-20", labels={}), self.ov("shift", "2026-02-22"), "remove",
-               self.ov("remove", "2026-02-22", extra=1)]
+               self.ov("remove", "2026-02-22", extra=1), self.ov(["remove"], "2026-02-22"),
+               self.ov({"a": 1}, "2026-02-22"), self.ov("add", "2026-02-20", labels={"en": "x"}),
+               self.ov("add", "2026-02-20", labels={"ar": "x", "en": "x" * 201})]
         for item in bad:
             with self.subTest(item=item):
                 code(self, "invalid_holiday_override", calendar, "SA", [item])
@@ -156,7 +194,8 @@ class TestCompanyOverrides(unittest.TestCase):
              [self.ov("remove", "2026-02-22"), self.ov("move", "2026-09-23", movedTo="2026-02-22")])
         code(self, "holiday_override_conflict", calendar("SA", [self.ov("move", "2026-09-23", movedTo="2026-02-22")])
              .holidays_between, *r)  # onto an existing holiday
-        code(self, "holiday_override_conflict", calendar("SA", [self.ov("add", "2026-09-23", labels={"en": "x"})])
+        code(self, "holiday_override_conflict", calendar("SA", [self.ov("add", "2026-09-23",
+                                                                         labels={"ar": "x", "en": "x"})])
              .holidays_between, *r)
         code(self, "holiday_override_target_missing", calendar("SA", [self.ov("remove", "2026-09-24")])
              .holidays_between, *r)

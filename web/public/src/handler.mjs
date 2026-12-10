@@ -79,6 +79,7 @@ const html = (status, body, extra = {}) => new Response(body, { status, headers:
 export function createHandler(rawDeps) {
   // One validated list for both the CSP form-action and the redirect check, so they cannot disagree.
   const deps = { ...rawDeps, payHosts: (rawDeps.payHosts ?? []).map((h) => String(h).trim().toLowerCase()).filter((h) => HOSTNAME.test(h)) };
+  if (deps.production && deps.port?.synthetic) deps.port = null; // the preview adapter (preview.mjs) never serves production
   const logger = deps.logger ?? console;
   const store = deps.store ?? memoryStore();
   const now = deps.now ?? (() => Date.now());

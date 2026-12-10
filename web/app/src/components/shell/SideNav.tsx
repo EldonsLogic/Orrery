@@ -15,6 +15,8 @@ import { canEditDocumentTemplates } from '../../settings/documents/access';
 import { fixtureBlueprint } from '../../blueprint/fixture';
 import { fixtureData } from '../../records/fixture/rows';
 import { maySee as maySeeCrm } from '../crm/fixture';
+import { projectsFixture } from '../projects/fixture';
+import { visibleViews } from '../projects/logic';
 import styles from './Shell.module.css';
 
 // Icons through the one Icon component (placeholder set until the brand icon set exists); the label carries the meaning.
@@ -30,6 +32,7 @@ const ICONS: Readonly<Record<string, IconName>> = {
   departments: 'departments',
   reports: 'chart',
   crm: 'users',
+  projects: 'statusDone',
 };
 
 export function SideNav({ claims, buildState, onNavigate }: { claims: SessionClaims; buildState?: string; onNavigate: () => void }) {
@@ -45,6 +48,7 @@ export function SideNav({ claims, buildState, onNavigate }: { claims: SessionCla
       ...screenLinks(fixtureHomes, fixtureDefinitions, caller, { departments: t('departments'), reports: t('reports') }),
     ];
     if (maySeeCrm(caller.roleIds)) extra.push({ id: 'crm', label: t('crm'), href: '/crm/' });
+    if (visibleViews(projectsFixture.views, caller.roleIds).length > 0) extra.push({ id: 'projects', label: t('projects'), href: '/projects/' });
     if (canViewBlueprint(fixtureBlueprint, caller)) extra.push({ id: 'blueprint', label: t('blueprint'), href: '/blueprint/' });
     if (canEditBranding(fixtureBlueprint, caller)) extra.push({ id: 'branding', label: t('branding'), href: '/settings/branding/' });
     if (canEditDocumentTemplates(fixtureBlueprint, caller)) extra.push({ id: 'documents', label: t('documents'), href: '/settings/documents/' });

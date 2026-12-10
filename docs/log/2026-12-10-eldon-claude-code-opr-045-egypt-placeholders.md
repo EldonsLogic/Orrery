@@ -38,3 +38,12 @@ All six findings were fixed in this PR, each with tests written first (40 new ca
 Known limits: `12k` is not matched. A 100k-character adversarial input takes about 2 s.
 
 The PR is now about 545 lines (over the ~400 guide), because review findings are fixed in the same PR (GOV-093).
+
+## Review round 2 (Claude Sonnet, head acceadf9, changes needed)
+Fixed in this PR, tests first (18 new cases failed before the fix):
+- **Compatibility digits:** a footnote, superscript, fraction or circled digit is now a boundary, never part of a number.
+- **Listed values:** must be a list, tuple, set or frozenset, so an iterator that would be used up is refused. `swap_value` now compiles them once per call.
+- **Thousand words:** `12k`, `12 thousand`, `12 ألف` and `12 آلاف` are matched.
+- **Size cap:** a total cap (`MAX_TOTAL_CHARS`) on `swap_value` and `restore_value` refuses an oversized call.
+
+Remaining documented limits: a gap of 3 or more characters inside a number, and other multipliers (`1.2m`, `مليون`). Over-refusal of nested-bracket text and `employee_id_12` is left for the wiring step.

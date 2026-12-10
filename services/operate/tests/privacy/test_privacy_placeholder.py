@@ -202,3 +202,39 @@ def test_review_no_call_site_any_import_form():
     users = [p for p in root.rglob("*.py") if "tests" not in p.parts and p.name != "placeholder.py"
              and pat.search(p.read_text())]
     assert users == []
+
+
+# Review round 2 (Sonnet, acceadf9): tests first.
+@pytest.mark.parametrize("text", ["salary 12,000¹", "12000²", "¹12000", "12000½", "12000①", "١٢٬٠٠٠¹", "12000₂"])
+def test_r2_compatibility_digit_next_to_salary(text):
+    out, _, back = roundtrip(text)
+    assert back == text and "[[SALARY_" in out and "12" not in out.replace("[[SALARY_1]]", "")
+
+
+@pytest.mark.parametrize("text", ["paid 12k", "paid 12K a month", "12 thousand", "12 Thousand EGP", "12 ألف جنيه",
+                                  "12 الف", "١٢ ألف", "12 آلاف", "12.0k"])
+def test_r2_thousand_words(text):
+    out, _, back = roundtrip(text)
+    assert back == text and "[[SALARY_" in out
+    assert "12" not in out.replace("[[SALARY_1]]", "") and "١٢" not in out
+
+
+def test_r2_iterators_refused_and_lists_reused_across_leaves():
+    with pytest.raises(PlaceholderRefused) as e:
+        swap_value({"note": "diabetes"}, {"sensitive_category": iter(["diabetes"])}, PlaceholderMap())
+    assert e.value.reason == "bad_value"
+    with pytest.raises(PlaceholderRefused):
+        swap("diabetes", {"sensitive_category": (v for v in ["diabetes"])}, PlaceholderMap())
+    res = swap_value({"note": "diabetes", "pay": "12,000", "n2": "diabetes"},
+                     {"sensitive_category": ["diabetes"], "salary": (12000,)}, PlaceholderMap())
+    assert "diabetes" not in repr(res) and "12,000" not in repr(res)
+
+
+def test_r2_total_size_cap_refuses():
+    big = {f"k{i}": "x" * 60_000 for i in range(2)}
+    with pytest.raises(PlaceholderRefused) as e:
+        swap_value(big, SENS, PlaceholderMap())
+    assert e.value.reason == "too_large"
+    with pytest.raises(PlaceholderRefused) as e:
+        restore_value(["x" * 60_000, "y" * 60_000], PlaceholderMap())
+    assert e.value.reason == "too_large"

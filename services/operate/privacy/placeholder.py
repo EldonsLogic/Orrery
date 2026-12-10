@@ -16,7 +16,10 @@ How it works:
 - Listed id, bank and category values (the caller passes them from the tagged fields of the records in the call) are
   found by plain substring search on the letters and digits only, so any separator inside a value is ignored.
 - Salaries are compared as numbers over every run of digit groups joined by one or two punctuation or space
-  characters (`12,000`, `12 000`, `12.000`, `EGP.12000`, `١٢،٠٠٠`, `Mona,12000`). Known limit: `12k`.
+  characters (`12,000`, `12 000`, `12.000`, `EGP.12000`, `١٢،٠٠٠`, `Mona,12000`), also with a thousand word after
+  it (`12k`, `12 thousand`, `12 ألف`, `12 آلاف`). A footnote, superscript, fraction or circled digit is a boundary,
+  never part of a number. Known limits: a gap of 3 or more characters inside a number (`12 , 000`), and other
+  multipliers (`1.2m`, `مليون`).
 - Unlisted identifier shapes are swapped too: an 8+ digit number or IBAN (mask.py patterns, on the canonical view) and
   a run of digit groups of 2 or more digits joined by single separators with 8 or more digits that is not a grouped
   amount (`2851,2310,123456`). Dates, grouped amounts and decimal amounts are kept.
@@ -42,6 +45,7 @@ MAX_CHARS = 100_000
 MAX_ENTRIES = 500
 MAX_DEPTH = 32
 MIN_VALUE_CHARS = 3
+MAX_TOTAL_CHARS = 100_000  # all keys and leaves of one swap_value or restore_value call together
 MAX_GROUPS = 8  # a salary is matched over at most this many digit groups
 CLASSES = MappingProxyType({"identity_document": "ID", "bank_details": "BANK", "salary": "SALARY",
                             "sensitive_category": "SENSITIVE"})
@@ -54,6 +58,7 @@ _BARE = re.compile(r"(?<![a-z0-9])(?:id|bank|iban|salary|sensitive|num)_\d+(?![0
 _FOLD = {**{c: "ا" for c in "أإآٱ"}, "ى": "ي", "ی": "ي", "ک": "ك", "ة": "ه", "ۀ": "ه"}
 _GROUPED = re.compile(r"\d{1,3}(?:([,. ])\d{3})(?:\1\d{3})*(?:[.,]\d{1,3})?|\d+[.]\d{1,3}")
 _DIGITS = re.compile(r"\d+")
+_THOUSAND = re.compile(r" ?(?:k|thousand|الف|الاف)(?![^\W\d_])")
 
 
 class PlaceholderRefused(Exception):
@@ -127,7 +132,12 @@ def _canon(text: str) -> tuple[str, list]:
     for i, ch in enumerate(text):
         if _drop(ch):
             continue
-        for c in unicodedata.normalize("NFKC", ch):
+        nf = unicodedata.normalize("NFKC", ch)
+        if not ch.isdecimal() and any(c.isdecimal() for c in nf):  # footnote, superscript, fraction, circled digit:
+            out.append(" ")                                          # a boundary, never part of a number
+            idx.append(i)
+            continue
+        for c in nf:
             if _drop(c):
                 continue
             if c.isdecimal():
@@ -163,7 +173,7 @@ def _compile(sensitive) -> tuple[list, dict]:
     for cls, values in sensitive.items():
         if cls not in CLASSES:
             raise PlaceholderRefused("unknown_class")
-        if isinstance(values, (str, bytes, bytearray, Mapping)) or not hasattr(values, "__iter__"):
+        if not isinstance(values, (list, tuple, set, frozenset)):  # an iterator would be used up after one swap
             raise PlaceholderRefused("bad_value")
         for v in values:
             if cls == "salary":
@@ -203,6 +213,9 @@ def _salary_spans(c: str, amounts: dict) -> list:
                     cands.append(Decimal("".join(c[a:b] for a, b in run[i:j]) + "." + c[run[j][0]:run[j][1]]))
                 if any(d in amounts for d in cands):
                     spans.append((run[i][0], run[j][1], "SALARY"))
+                t = _THOUSAND.match(c, run[j][1])
+                if t and any(d * 1000 in amounts for d in cands):
+                    spans.append((run[i][0], t.end(), "SALARY"))
     return spans
 
 
@@ -252,11 +265,16 @@ def swap(text, sensitive, pmap: PlaceholderMap) -> str:
     """`text` with every highly sensitive value replaced by a placeholder recorded in `pmap`. Refuses when unsure."""
     if not isinstance(text, str) or not isinstance(pmap, PlaceholderMap):
         raise PlaceholderRefused("not_text")
+    return _swap(text, *_compile(sensitive), pmap)
+
+
+def _swap(text, words: list, amounts: dict, pmap: PlaceholderMap) -> str:
+    if not isinstance(text, str) or not isinstance(pmap, PlaceholderMap):
+        raise PlaceholderRefused("not_text")
     if len(text) > MAX_CHARS:
         raise PlaceholderRefused("too_large")
     if _placeholder_like(text):
         raise PlaceholderRefused("placeholder_in_input")
-    words, amounts = _compile(sensitive)
     out, pos = [], 0
     for start, end, tag in _find(text, words, amounts):
         out += [text[pos:start], pmap._issue(text[start:end], tag)]
@@ -279,36 +297,62 @@ def restore(reply, pmap: PlaceholderMap) -> str:
     return PLACEHOLDER_RE.sub(lambda m: pmap._original(m.group(0)), reply)
 
 
-def swap_value(value, sensitive, pmap: PlaceholderMap, depth: int = 0):
+def _size(value, depth: int = 0) -> int:
+    """Characters in all keys and leaves (a leaf of another type counts 0; swap_value refuses it later)."""
+    if depth > MAX_DEPTH:
+        raise PlaceholderRefused("too_deep")
+    if isinstance(value, dict):
+        return sum(len(str(k)) + _size(v, depth + 1) for k, v in value.items())
+    if isinstance(value, (list, tuple)):
+        return sum(_size(v, depth + 1) for v in value)
+    return len(value) if isinstance(value, str) else len(str(value)) if type(value) in (int, float) else 0
+
+
+def _check_total(value) -> None:
+    if _size(value) > MAX_TOTAL_CHARS:
+        raise PlaceholderRefused("too_large")
+
+
+def swap_value(value, sensitive, pmap: PlaceholderMap):
     """A JSON-like tool result with every string leaf swapped; a salary number becomes its placeholder. A leaf that
-    is not a string, int, float, bool or None refuses (fail closed)."""
+    is not a string, int, float, bool or None refuses, and so does a total over MAX_TOTAL_CHARS (fail closed)."""
+    _check_total(value)
+    return _swap_value(value, *_compile(sensitive), pmap, 0)
+
+
+def _swap_value(value, words, amounts, pmap, depth):
     if depth > MAX_DEPTH:
         raise PlaceholderRefused("too_deep")
     if isinstance(value, dict):
         for k in value:
-            if not isinstance(k, str) or _placeholder_like(k) or swap(k, sensitive, PlaceholderMap()) != k:
+            if not isinstance(k, str) or _placeholder_like(k) or _swap(k, words, amounts, PlaceholderMap()) != k:
                 raise PlaceholderRefused("placeholder_in_input")  # keys are never swapped, so none may hold a value
-        return {k: swap_value(v, sensitive, pmap, depth + 1) for k, v in value.items()}
+        return {k: _swap_value(v, words, amounts, pmap, depth + 1) for k, v in value.items()}
     if isinstance(value, (list, tuple)):
-        return [swap_value(v, sensitive, pmap, depth + 1) for v in value]
+        return [_swap_value(v, words, amounts, pmap, depth + 1) for v in value]
     if isinstance(value, str):
-        return swap(value, sensitive, pmap)
+        return _swap(value, words, amounts, pmap)
     if value is None or isinstance(value, bool):
         return value
     if type(value) in (int, float):
-        s = swap(str(value), sensitive, pmap)
+        s = _swap(str(value), words, amounts, pmap)
         return value if s == str(value) else s
     raise PlaceholderRefused("bad_value")
 
 
-def restore_value(value, pmap: PlaceholderMap, depth: int = 0):
+def restore_value(value, pmap: PlaceholderMap):
     """Tool-call arguments from the model with every placeholder put back; keys must hold none."""
+    _check_total(value)
+    return _restore_value(value, pmap, 0)
+
+
+def _restore_value(value, pmap, depth):
     if depth > MAX_DEPTH:
         raise PlaceholderRefused("too_deep")
     if isinstance(value, dict):
         if any(not isinstance(k, str) or _placeholder_like(k) for k in value):
             raise PlaceholderRefused("unknown_placeholder")
-        return {k: restore_value(v, pmap, depth + 1) for k, v in value.items()}
+        return {k: _restore_value(v, pmap, depth + 1) for k, v in value.items()}
     if isinstance(value, (list, tuple)):
-        return [restore_value(v, pmap, depth + 1) for v in value]
+        return [_restore_value(v, pmap, depth + 1) for v in value]
     return restore(value, pmap) if isinstance(value, str) else value

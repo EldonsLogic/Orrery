@@ -21,8 +21,9 @@ def test_catalog_valid_and_schema(cat):
     Draft202012Validator.check_schema(schema)
     assert list(Draft202012Validator(schema).iter_errors(cat)) == []
     # ADR-0036: the catalog grows by minor versions; 0.2.0 had 21 ids, 0.3.0 adds the eight report_* ids (OPR-029),
-    # 0.4.0 adds the nine chat_* ids (PLT-036, ADR-0084)
-    assert len(cat["entries"]) == 38 and cat["version"] == "0.4.0"
+    # 0.4.0 adds the nine chat_* ids (PLT-036, ADR-0084); 0.4.1 changes two report entries' text and owner action
+    # (OPR-008, ADR-0112)
+    assert len(cat["entries"]) == 38 and cat["version"] == "0.4.1"
 
 
 def _bad(cat, fn):

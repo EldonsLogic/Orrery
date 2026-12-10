@@ -2,7 +2,8 @@
 
 A schedule belongs to one tenant and one owner, both from the verified principal; its agent role must be one of the
 owner's own roles, and its tools must be on that role's agent menu (`allowlist.resolve_allowlist`) and pass the
-draft-only rule. At run time the owner's roles and the tools are re-checked: losing the role suspends (ALP-026).
+draft-only rule. At run time the owner's roles and the tools are re-checked: losing the role suspends (ALP-026), and
+every suspension queues a notice for the tenant's admins (`admin_notice`), sent outside the lock and retried until sent.
 A run only sees a `RunContext` (caller, complete, draft): the model-call port sits behind a private wrapper that forces
 taint (ALP-019), masks identifiers in every inline text block (OPR-026), meters the run from the port's own events and
 enforces the wall-clock limit. Before any model port is made, the tenant's market is checked (OPR-026, ADR-0076
@@ -24,6 +25,7 @@ from datetime import datetime, timezone
 from dataclasses import dataclass, replace
 
 from . import authority as A
+from .admin_notice import notice_for
 from .allowlist import resolve_allowlist
 from .model_call_fake import REF_TRUST, ModelCallRefused, content_hash
 from .redact import verify_redacted
@@ -227,11 +229,15 @@ class Scheduler:
     """`tool_defs(tenant)` and `roles_of(tenant, user)` read trusted stores; `port_factory(principal, budgets)` returns
     a model-call port bound to that principal with at least a `tenant` and a `run` layer; `clock()` gives epoch
     seconds; `emit(record)` is the audit sink; `market_for(tenant)` gives the tenant's market from a trusted store
-    (required: there is no default, so a host cannot forget the OPR-026 market check)."""
+    (required: there is no default, so a host cannot forget the OPR-026 market check); `notifier.notify(notice)` tells
+    the tenant's admins that a schedule was suspended (ALP-026). With no notifier, notices stay pending and are logged."""
 
-    def __init__(self, tool_defs, roles_of, port_factory, clock, emit, *, market_for):
+    def __init__(self, tool_defs, roles_of, port_factory, clock, emit, *, market_for, notifier=None):
         if not callable(market_for):
             raise TypeError("market_for is required")
+        if notifier is not None and not callable(getattr(notifier, "notify", None)):
+            raise TypeError("notifier needs a notify method")
+        self._notifier, self._notices = notifier, []   # suspension notices not yet delivered (ALP-026)
         self._defs, self._roles_of, self._factory = tool_defs, roles_of, port_factory
         self._market_for = market_for
         self._clock, self._emit = clock, emit
@@ -471,7 +477,32 @@ class Scheduler:
                                 exc.code if isinstance(exc, ScheduleRefused) else "run_failed")
             if rec is not None:
                 out.append(rec)
+        self._send_notices()
         return out
+
+    def pending_notices(self) -> tuple:
+        with self._lock:
+            return tuple(self._notices)
+
+    def _send_notices(self) -> None:
+        """Outside the lock. A notice that fails, or that has no notifier, stays pending for the next tick; the
+        schedule stays suspended whatever happens here."""
+        with self._lock:
+            todo, self._notices = self._notices, []
+        done, failed = 0, []
+        try:
+            for n in todo:
+                try:
+                    if self._notifier is None:
+                        raise LookupError("no notifier")
+                    self._notifier.notify(n)
+                except Exception as exc:
+                    log.error("suspension notice %s not delivered: %s", n.notice_id, type(exc).__name__)
+                    failed.append(n)
+                done += 1
+        finally:
+            with self._lock:
+                self._notices = failed + todo[done:] + self._notices
 
     def _clock_event(self, type_: str, last) -> None:
         try:
@@ -550,6 +581,11 @@ class Scheduler:
             self._audit("agent.schedule_suspended", cur, None, reason=reason)
         finally:                                                  # suspend even if the audit fails
             self._s[sid] = replace(self._s[sid], active=False)
+            try:
+                self._notices.append(notice_for(cur.tenant_id, cur.id, cur.owner_id, reason, cur.version,
+                                                self._last_now))
+            except ValueError:
+                log.error("schedule %s suspended without an admin notice", sid)
 
     def _run(self, sid: str, now, agent):
         with self._lock:

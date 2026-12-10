@@ -17,6 +17,7 @@ const CLOCK_SKEW = 60;
 const REF = /^[A-Za-z0-9_-]{8,64}$/;
 const KID = /^[A-Za-z0-9_-]{1,16}$/;
 const MIN_SECRET = 43; // 32 random bytes as base64url, the value the key runbook generates
+const SECRET = /^[A-Za-z0-9_-]+$/;
 const b64 = (buf) => Buffer.from(buf).toString('base64url');
 
 /**
@@ -24,20 +25,25 @@ const b64 = (buf) => Buffer.from(buf).toString('base64url');
  * Old kids stay verifiable during rotation. Pay and accept rotate with a 14-day overlap (their longest link life); the
  * unsubscribe set keeps every key that signed a live link (ten years). A key verifies only its own purpose, so a leaked pay key
  * cannot sign an unsubscribe or accept link. The accept set also makes the accept confirmation proofs.
- * A missing set, a bad kid, a secret under MIN_SECRET characters or one secret under two kids (same purpose or not) is a deployment
+ * A missing set, an array where an object belongs, a bad kid, a secret under MIN_SECRET characters or not base64url, or one secret
+ * under two kids (same purpose or not) is a deployment
  * error (throws; the handler answers 503). Error texts name the purpose only, never a secret.
  */
+const isMap = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 function assertKeys(keys) {
-  if (!keys || typeof keys !== 'object') throw new Error('token keys not configured');
+  if (!isMap(keys)) throw new Error('token keys not configured');
   const owner = new Map();
   for (const purpose of Object.keys(PURPOSES)) {
     const set = Object.hasOwn(keys, purpose) ? keys[purpose] : undefined;
-    if (!set || typeof set !== 'object' || !set.secrets || typeof set.secrets !== 'object' || typeof set.active !== 'string' || !KID.test(set.active)) throw new Error(`token keys not configured for ${purpose}`);
+    if (!isMap(set) || !isMap(set.secrets) || typeof set.active !== 'string' || !KID.test(set.active)) throw new Error(`token keys not configured for ${purpose}`);
     if (!Object.hasOwn(set.secrets, set.active)) throw new Error(`active key missing for ${purpose}`);
     for (const kid of Object.keys(set.secrets)) {
       const s = set.secrets[kid];
       if (!KID.test(kid)) throw new Error(`bad key id in ${purpose} (1 to 16 characters A-Z a-z 0-9 _ -)`);
       if (typeof s !== 'string' || s.length < MIN_SECRET) throw new Error(`token secret too short in ${purpose} (min ${MIN_SECRET} chars)`);
+      // base64url only (the runbook's output): HMAC pads a short key with zero bytes, so a secret plus a trailing NUL would be
+      // the same key under a different string and slip past the duplicate check below.
+      if (!SECRET.test(s)) throw new Error(`token secret not base64url in ${purpose} (A-Z a-z 0-9 _ -)`);
       if (owner.has(s)) throw new Error(owner.get(s) === purpose ? `the same token secret under two key ids in ${purpose}` : 'a token secret is used for more than one purpose');
       owner.set(s, purpose);
     }

@@ -258,12 +258,17 @@ def check_tool_api(defs, registry=None, manifests=None, compiled=None) -> list[I
             add("TAPI-DOMAIN-001", p, "identity and permission entities never get tools")
         _recompute_entity_tool(t, name.split(".", 1)[1], cls, policy, add, p)
     check_sources(tools, compiled, revision, add)
-    low = canonical(tools).lower()
+    try:
+        low = canonical(tools).lower()
+        computed = hash_tools(tools)
+    except (ValueError, UnicodeError):  # NaN, Infinity or text that cannot be encoded
+        add("TAPI-SHAPE-001", "/", "definitions are not canonical JSON")
+        return list(dict.fromkeys(issues))
     for n in P.ENGINE_NAMES:
         if n in low:
             add("TAPI-LEAK-001", "/", f"engine name {n!r} appears in the definitions")
     if not declared_hash:
         add("TAPI-HASH-002", "/contentHash", "content hash is missing; it is mandatory")
-    elif declared_hash != hash_tools(tools):
+    elif declared_hash != computed:
         add("TAPI-HASH-001", "/contentHash", "content hash does not match the tools")
     return list(dict.fromkeys(issues))

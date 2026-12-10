@@ -95,7 +95,7 @@ class _Gen(TransitionTools, PlatformTools):
                 self.workflows[eid] = w
         meta = bp.get("meta") if isinstance(bp.get("meta"), dict) else {}
         self.revision = meta.get("revision")
-        self.resolved, issues = resolved_components(self.compiled, meta.get("id") or "", self.revision)  # Q-105
+        self.resolved, issues = resolved_components(self.compiled, meta.get("id"), self.revision)  # Q-105
         self.errors.extend(issues)
         self.perms: dict[tuple[str, str], set[str]] = {}  # (entity, action) -> role ids
         for rid, r in self.roles.items():
@@ -386,6 +386,9 @@ def generate_tool_api(blueprint, registry=None, manifests=None, metrics=None, co
     if g.errors:
         return res
     tools = sorted(g.tools, key=lambda t: t["name"])
+    try:
+        res.content_hash = build_set(tools, g.revision, res.registry, res.manifests)["contentHash"]
+    except (ValueError, UnicodeError) as exc:  # NaN, Infinity or text that cannot be encoded: not canonical JSON
+        return ToolApiResult(errors=[Issue("TAPI-INPUT-001", "/", f"input is not canonical JSON ({type(exc).__name__})")])
     res.tools = tools
-    res.content_hash = build_set(tools, g.revision, res.registry, res.manifests)["contentHash"]
     return res

@@ -232,3 +232,57 @@ def test_header_version_must_be_the_integer_one(ks, signed):
     resign_header(rec, ks)
     defs, issues = load(rec, ks)
     assert defs is None and "TAPI-SIG-001" in codes(issues)
+
+
+# ---- #650 partner review (sayegh9 at 5c747c70) -------------------------------------------------------------------
+
+def _key_holder_record(signed, ks, mutate):
+    """A record the key holder signed after `mutate` changed its set: only the recheck stands between it and use."""
+    rec = copy.deepcopy(signed)
+    mutate(rec["set"])
+    rec["set"]["contentHash"] = hash_tools(rec["set"]["tools"])
+    rec["header"]["setDigest"] = set_digest(rec["set"])
+    resign_header(rec, ks)
+    return rec
+
+
+def test_recheck_crash_refuses_instead_of_raising(bp, ks, signed):
+    """Low 1: a malformed tool (transitions as a string) made the checker raise inside the loader and sign_set."""
+    def bad(s):
+        next(t for t in s["tools"] if t["name"].endswith(".transition"))["transitions"] = "not a list"
+    rec = _key_holder_record(signed, ks, bad)
+    defs, issues = load(rec, ks)
+    assert defs is None and "TAPI-SIG-005" in codes(issues)
+    d = generate_tool_api(bp).definition_set()
+    bad(d)
+    d["contentHash"] = hash_tools(d["tools"])
+    with pytest.raises(SetRefused):
+        sign_set(d, ks, KID, TENANT)
+
+
+def test_nan_is_not_canonical(bp, ks, signed):
+    """Low 4: canonical JSON has no NaN or Infinity; a key-holder-signed set holding one is refused, and sign_set
+    and the generator refuse instead of raising."""
+    def nan(s):
+        s["tools"][0]["input_schema"]["x-nan"] = float("nan")
+    with pytest.raises(ValueError):
+        set_digest({"x": float("nan")})
+    rec = copy.deepcopy(signed)
+    nan(rec["set"])
+    defs, issues = load(rec, ks)
+    assert defs is None and "TAPI-SIG-005" in codes(issues)
+    d = generate_tool_api(bp).definition_set()
+    nan(d)
+    with pytest.raises(SetRefused):
+        sign_set(d, ks, KID, TENANT)
+    ent = next(e for e in bp["entities"] for f in e.get("fields") or [] if f.get("type") == "integer")
+    next(f for f in ent["fields"] if f.get("type") == "integer")["max"] = float("inf")
+    res = generate_tool_api(bp)
+    assert not res.ok and not res.tools
+
+
+def test_empty_key_id_never_trusted(ks, signed):
+    rec = copy.deepcopy(signed)
+    rec["header"]["kid"] = ""
+    defs, issues = load(rec, ks, trusted_keys=frozenset({""}))
+    assert defs is None and codes(issues) & {"TAPI-SIG-001", "TAPI-SIG-002"}

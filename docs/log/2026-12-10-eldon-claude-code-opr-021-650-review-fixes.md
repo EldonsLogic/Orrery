@@ -22,3 +22,8 @@ Unknown.
 
 ## Next step
 Re-review of #650 by Eldon. Open as before: Q-104 (contract change first), Q-157/Q-162 (publish wiring, which must also compare `target.hash` and require the artifact), Q-613, Q-557, the SEC-026 key-service adapter, the `contracts/tool-api.md` note.
+
+## Partner review round (sayegh9 APPROVE at 5c747c70, 1 Medium, 6 Low)
+- Medium 1: ADR-0116 item 5, Consequences and the loader docstring now say the live revision and digest come from a record the tool-set store's writers cannot change (publish record or audit trail) or a signed record. No code change.
+- Low 1: the loader and `sign_set` catch any checker failure (TAPI-SIG-005, SetRefused). Low 2 and 3: `provenance.py` matches the revision only as an integer, refuses a missing Blueprint id when an artifact is given, and checks `blueprint.id` against the schema pattern. Low 4: `canonical` uses `allow_nan=False`; the generator (TAPI-INPUT-001) and checker (TAPI-SHAPE-001) refuse instead of raising. Low 5: limits stated in `provenance.py` (artifact integrity not checked; publish must require the artifact). Low 6: contract note listed as a follow-up in the PR body (contracts/ is outside this slice). Note: an empty key id is never trusted.
+- Files: services/operate/toolapi/{signing,provenance,generate,check,result}.py, tests test_signed_set.py and test_compiled_source.py, ADR-0116.

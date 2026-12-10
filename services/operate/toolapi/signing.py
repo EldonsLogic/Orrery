@@ -88,6 +88,8 @@ def sign_set(defs: dict, signer: Signer, key_id: str, tenant_id: str, registry=N
         payload = _signed_bytes(header)
     except (UnicodeError, ValueError, TypeError, RecursionError):
         issues.append(Issue("TAPI-SIG-001", "/", "the set or header cannot be serialised as canonical UTF-8 JSON"))
+    except Exception:  # noqa: BLE001 - a set the checker cannot even read is refused, never signed
+        issues.append(Issue("TAPI-SIG-001", "/", "the set cannot be checked"))
     if issues:
         raise SetRefused(issues)
     return {"header": header, "signature": _b64(signer.sign(key_id, payload)), "set": defs}
@@ -103,9 +105,10 @@ def load_signed_set(record, verifier: Verifier, *, tenant_id: str, blueprint_rev
     """-> (definition set, []) or (None, issues); it never raises on a bad record.
 
     `tenant_id` is the authenticated tenant from the session, never a request field. `blueprint_revision` is the
-    tenant's live revision and `expected_digest` the `setDigest` of the tenant's live set, both from the caller's own
-    records (never from the record or a request): together they refuse an older, validly signed record put back in
-    the store, of an older revision or of the same revision (a revision can have more than one signed set, because
+    tenant's live revision and `expected_digest` the `setDigest` of the tenant's live set. Both come from a record the
+    tool-set store's writers cannot change (the publish record or the audit trail), or from one that is itself signed;
+    never from the store that holds the sets, the record or a request. Together they refuse an older, validly signed
+    record put back in the store, of an older revision or of the same revision (a revision can have more than one signed set, because
     inputs such as the metric registry are not in the set). `trusted_keys` are the key ids this deployment accepts,
     from reviewed configuration, never from the record or a caller; empty trusts nothing."""
     def refuse(code, ptr, fact):
@@ -121,7 +124,7 @@ def load_signed_set(record, verifier: Verifier, *, tenant_id: str, blueprint_rev
     sig = _unb64(record.get("signature"))
     if sig is None:
         return refuse("TAPI-SIG-001", "/signature", "signature is missing or not canonical base64url")
-    if not isinstance(trusted_keys, frozenset) or header["kid"] not in trusted_keys:
+    if not isinstance(trusted_keys, frozenset) or not header["kid"] or header["kid"] not in trusted_keys:
         return refuse("TAPI-SIG-002", "/header/kid", "the record is signed by a key this deployment does not trust")
     if not isinstance(tenant_id, str) or not tenant_id or header["tenantId"] != tenant_id:
         return refuse("TAPI-SIG-003", "/header/tenantId", "the record belongs to another tenant")
@@ -144,4 +147,6 @@ def load_signed_set(record, verifier: Verifier, *, tenant_id: str, blueprint_rev
         issues = check_tool_api(defs, registry, manifests, compiled)
     except (UnicodeError, ValueError, TypeError, RecursionError):
         return refuse("TAPI-SIG-005", "/set", "the stored set cannot be serialised as canonical UTF-8 JSON")
+    except Exception:  # noqa: BLE001 - a set the checker cannot even read is refused, as the verifier call is
+        return refuse("TAPI-SIG-005", "/set", "the stored set cannot be checked")
     return (None, issues) if issues else (defs, [])

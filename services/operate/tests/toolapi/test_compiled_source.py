@@ -6,6 +6,7 @@ import json
 import subprocess
 import sys
 
+import pytest
 from conftest import FIXTURE, OPERATE
 from toolapi import check_tool_api, generate_tool_api
 
@@ -57,6 +58,33 @@ def test_artifact_for_another_revision_or_blueprint_refused(bp):
     art = artifact(bp)
     art["blueprint"]["id"] = "another-tenant-blueprint"
     assert "TAPI-COMPILED-002" in codes(generate_tool_api(bp, compiled=art).errors)
+
+
+@pytest.mark.parametrize("rev", [True, 1.0])
+def test_blueprint_revision_must_be_an_integer_to_match(bp, rev):
+    """#650 partner review Low 2: True and 1.0 equal 1 in Python; they do not match artifact revision 1."""
+    art = artifact(bp)
+    bp["meta"]["revision"] = rev
+    res = generate_tool_api(bp, compiled=art)
+    assert not res.ok and "TAPI-COMPILED-002" in codes(res.errors)
+
+
+def test_blueprint_without_id_never_matches_an_artifact(bp):
+    """#650 partner review Low 3: a missing meta.id is refused when an artifact is given; the artifact's id must
+    match the compiled-artifact schema pattern."""
+    good = artifact(bp)
+    del bp["meta"]["id"]
+    assert "TAPI-COMPILED-002" in codes(generate_tool_api(bp, compiled=good).errors)  # well-formed artifact
+    for bad_id in ("", None):
+        art = copy.deepcopy(good)
+        art["blueprint"]["id"] = bad_id
+        res = generate_tool_api(bp, compiled=art)
+        assert not res.ok and "TAPI-COMPILED-001" in codes(res.errors), bad_id
+    assert generate_tool_api(bp).ok  # without an artifact the id is not needed
+    bp2 = copy.deepcopy(bp)
+    bp2["meta"]["id"] = "Bad_Id"
+    art = artifact(bp2)
+    assert "TAPI-COMPILED-001" in codes(generate_tool_api(bp2, compiled=art).errors)
 
 
 def test_component_missing_from_artifact_refused(bp):

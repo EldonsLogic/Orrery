@@ -9,7 +9,8 @@ Not wired to any model call. Q-880 and Q-881 were amended for Egypt on 2026-12-1
 chose option C on PR #707: all Egyptian customers, no pilot consent needed; ADR-0122, Q-891). The Egypt market gate
 (market.py) still refuses, and a swapped block is still PD under model-call 0.4.0, so the gateway refuses it, until
 ADR-0122's open items close: model-call 0.5.0 and how the gateway may accept a placeholder item (it holds neither the
-map nor the values), then the wiring under OPR-045.
+map nor the values), then the wiring under OPR-045. A placeholder item must go through a checked item type, never an
+Egypt region policy with `pd_may_leave=True`.
 
 Rules the wiring must follow (the code cannot enforce them alone):
 - Order: swap, then the OPR-026 mask, then gateway admission, the model, restore, then link and image filtering

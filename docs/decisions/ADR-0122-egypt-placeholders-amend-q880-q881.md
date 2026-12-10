@@ -29,7 +29,7 @@ Under that rule, Egyptian tenants get no AI on their own data, and no PDPC licen
   - model-call 0.5.0 with a `placeholder` transform (amending [ADR-0088](ADR-0088-model-call-0-4-0-redact-transform.md), Eldon).
   - How the gateway may accept a placeholder item. It holds neither the map nor the listed values, so it cannot verify the swap. Accepting a caller's label is what Q-881 rejected for `pd_none`, so the founders must decide this knowingly (#707 review, M3; PLT-043, partner).
   - Whether PLT-010 covers an Egypt-hosted endpoint later (partner, not yet answered).
-- **Unchanged until then:** the Operate Egypt market gate (`privacy/market.py`) keeps refusing, and the gateway (#698) keeps refusing swapped text as PD.
+- **Unchanged until then:** the Operate Egypt market gate (`privacy/market.py`) keeps refusing, and the gateway (#698) keeps refusing swapped text as PD. A placeholder item must go through a checked item type, never an Egypt region policy with `pd_may_leave=True`.
 - **Wiring rules** (OPR-045, from the #707 review, M4):
   - Order: swap, then the OPR-026 mask, then gateway admission, the model, restore, then link and image filtering.
   - Every block sent to the model goes through `swap` with the same map.

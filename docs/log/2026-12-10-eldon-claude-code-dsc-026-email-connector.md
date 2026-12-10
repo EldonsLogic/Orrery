@@ -29,3 +29,8 @@ Unknown; one session, no subagents.
 
 ## Next step
 DSC-026 later slices: webhooks (four schemes), dedup, age and stale-revoke, suppression before ack, one-click endpoint, lift validation, key rotation, connect staging, rendering with output filter, tracking consent, rate limits and warm-up, real adapters. Different-model security review of this PR (Tier 3).
+
+## Review fixes (Sonnet security review of #680, same session)
+- Pulled the coordinator's CI wiring commit 98f7b17d (tests.yml, shared path, not mine).
+- Tests for each finding written first (they failed), then fixed in connectors/email only: M1 field and address checks; M2 contact-only lift of a revoke, revoke wins ties; M3 atomic key and per-recipient claims, at most once per recipient; M4 token hash bound to tenant, connection, send key, contact, purpose. Lows fixed: L1 EML-006, L2 caller must be sentBy and voids only over the claimed hash, L3 voids written back, L4 full secret-ref pattern with connection, L5 per-recipient check before each send, L6 consent country from the contact, L7 no cause or detail text; Info enum values refused.
+- Left with reason: L8 audit and events (needs the audit writer, later slice, listed in README); Info allowlist by address and Unicode normalisation (later slice). 62 tests pass.

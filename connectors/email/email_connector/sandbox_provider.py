@@ -5,6 +5,10 @@ later; this fake stands in for a provider's test mode with synthetic data only.
 """
 
 
+class ProviderRefused(Exception):
+    """The provider refused before accepting the message: it was certainly not sent."""
+
+
 class SandboxProvider:
     environment = "sandbox"
 
@@ -16,6 +20,6 @@ class SandboxProvider:
         if message.get("environment") != "sandbox":
             raise RuntimeError("sandbox provider refuses a non-sandbox message")
         if self.fail:
-            raise RuntimeError("sandbox provider failure (test)")
+            raise ProviderRefused("sandbox provider refusal (test)")
         self.outbox.append(dict(message))
         return "sbx_%d" % len(self.outbox)

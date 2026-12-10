@@ -11,7 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from email_connector.gate import (SendRefused, address_hash, execute_send, payload_hash,  # noqa: E402
                                   recipient_set_hash, sha256_of)
 from email_connector.memory_store import MemoryStore  # noqa: E402
-from email_connector.sandbox_provider import SandboxProvider  # noqa: E402
+from email_connector.sandbox_provider import ProviderRefused, SandboxProvider  # noqa: E402
 
 T, OTHER = "t_alpha", "t_beta"
 CONFIG = {"unsubscribe_host": "unsub.example.test"}
@@ -31,7 +31,7 @@ def make_store():
         s.users[(t, "usr_approver")] = {"human": True}
         s.allowlists[(t, "tal_test")] = {"ct_a", "ct_b", "ct_c"}
         for c in ("ct_a", "ct_b", "ct_c", "ct_x"):
-            s.contacts[(t, c)] = {"address": "%s@inbox.example.test" % c}
+            s.contacts[(t, c)] = {"address": "%s@inbox.example.test" % c, "country": "SA"}
         s.templates[(t, "tpl_promo", 1, "en")] = {"hash": sha256_of("promo"), "category": "marketing"}
         s.templates[(t, "tpl_inv", 1, "ar")] = {"hash": sha256_of("inv"), "category": "transactional",
                                                  "noticeType": "invoice"}
@@ -40,7 +40,8 @@ def make_store():
     for c in ("ct_a", "ct_b", "ct_c", "ct_x"):
         s.consents.append({"id": "cr_%s" % c, "tenantId": T, "contactRef": c, "channel": "email",
                            "country": "SA", "purpose": "marketing", "status": "granted",
-                           "recordedAt": "2026-12-01T00:00:00Z"})
+                           "recordedAt": "2026-12-01T00:00:00Z", "capturedBy": "contact",
+                           "capturedAt": "2026-12-01T00:00:00Z"})
     return s
 
 
@@ -83,9 +84,9 @@ def base(purpose="marketing", mode="single", tenant=T):
     return send
 
 
-def run(store, send, provider=None, tenant=T):
+def run(store, send, provider=None, tenant=T, user="usr_sender"):
     provider = provider or SandboxProvider()
-    return execute_send(store, provider, send, tenant, CONFIG), provider
+    return execute_send(store, provider, send, tenant, user, CONFIG), provider
 
 
 def refused(code, store, send, **kw):
@@ -103,7 +104,7 @@ def test_marketing_single_sends_with_one_click_headers_and_hashed_token():
     assert headers["List-Unsubscribe"].startswith("<https://unsub.example.test/u/")
     assert headers["List-Unsubscribe-Post"] == "List-Unsubscribe=One-Click"
     token = headers["List-Unsubscribe"][len("<https://unsub.example.test/u/"):-1]
-    assert s.unsubscribe_token_hashes == [sha256_of(token)] and token not in str(s.sends)
+    assert [r["tokenHash"] for r in s.unsubscribe_tokens] == [sha256_of(token)] and token not in str(s.sends)
 
 
 def test_transactional_sends_without_unsubscribe_headers():
@@ -168,7 +169,9 @@ def test_suppressed_recipient_refused_under_any_held_key_and_lifts_not_honoured_
              "addressHash": address_hash(KEY, " CT_A@inbox.example.test"), "scope": "marketing", "supersedes": None}
     s.suppressions.append(entry)
     refused("EML-005", s, confirm(s, base()))
-    assert run(s, confirm(s, base("transactional")))[0]["sent"] == ["ct_a"]  # scope marketing only
+    tx = base("transactional")
+    tx["idempotencyKey"] = "01JF0000000000000000000002"  # the refused marketing run keeps its own key
+    assert run(s, confirm(s, tx))[0]["sent"] == ["ct_a"]  # scope marketing only
     s.suppressions.append(dict(entry, suppressionId="sup_2", state="lifted", supersedes="sup_1"))
     send = base()
     send["idempotencyKey"] = "01JF0000000000000000000001"
@@ -319,7 +322,7 @@ def test_provider_failure_then_retry_sends_only_the_rest():
     class FailSecond(SandboxProvider):
         def send(self, message):
             if len(self.outbox) == 1 and not getattr(self, "recovered", False):
-                raise RuntimeError("synthetic outage")
+                raise ProviderRefused("synthetic refusal")
             return super().send(message)
 
     s.allowlists[(T, "tal_test")] = {"ct_a", "ct_b", "ct_c", "ct_x"}
@@ -334,3 +337,216 @@ def test_provider_failure_then_retry_sends_only_the_rest():
 def test_sandbox_provider_refuses_live_message():
     with pytest.raises(RuntimeError):
         SandboxProvider().send({"environment": "live"})
+
+
+# Security review of #680 (Sonnet): one test per finding, written before the fix.
+
+@pytest.mark.parametrize("local", ["a>\r\nBcc: x@evil.test", "Hello", "a b", "x" * 65])
+def test_m1_from_local_part_must_match_schema(local):
+    s = make_store()
+    send = base()
+    send["fromLocalPart"] = local
+    refused("invalid_request", s, confirm(s, send))
+
+
+@pytest.mark.parametrize("param", ["x" * 201, "line\r\nBcc: x@evil.test", "a\u2028b", 7])
+def test_m1_params_must_match_schema(param):
+    s = make_store()
+    send = base()
+    send["params"] = [param]
+    refused("invalid_request", s, confirm(s, send))
+
+
+def test_m1_too_many_params_refused():
+    s = make_store()
+    send = base()
+    send["params"] = ["p"] * 21
+    refused("invalid_request", s, confirm(s, send))
+
+
+@pytest.mark.parametrize("address", ["ct_a@inbox.example.test, victim@other.test", "Name <ct_a@inbox.example.test>",
+                                     "ct_a@inbox.example.test\r\nBcc: x@evil.test", "no-at-sign", "a@b@c.test"])
+def test_m1_contact_address_must_be_exactly_one_address(address):
+    s = make_store()
+    s.contacts[(T, "ct_a")]["address"] = address
+    _, provider = None, SandboxProvider()
+    refused("invalid_request", s, confirm(s, base()), provider=provider)
+    assert provider.outbox == []
+
+
+def _consent(status, at, by="contact", cid="cr_x"):
+    rec = {"id": cid, "tenantId": T, "contactRef": "ct_a", "channel": "email", "country": "SA",
+           "purpose": "marketing", "status": status, "recordedAt": at}
+    if status == "granted":
+        rec.update(capturedBy=by, capturedAt=at)
+    return rec
+
+
+def test_m2_tenant_grant_does_not_lift_contact_revoke():
+    s = make_store()
+    s.consents.append(_consent("revoked", "2026-12-05T00:00:00Z", cid="cr_rev"))
+    s.consents.append(_consent("granted", "2026-12-06T00:00:00Z", by="usr_sender", cid="cr_tenant"))
+    send = base()
+    send["consentRef"] = "cr_tenant"
+    refused("EML-004", s, confirm(s, send))
+
+
+def test_m2_contact_own_later_opt_in_lifts_revoke():
+    s = make_store()
+    s.consents.append(_consent("revoked", "2026-12-05T00:00:00Z", cid="cr_rev"))
+    s.consents.append(_consent("granted", "2026-12-06T00:00:00Z", cid="cr_own"))
+    send = base()
+    send["consentRef"] = "cr_own"
+    assert run(s, confirm(s, send))[0]["sent"] == ["ct_a"]
+
+
+def test_m2_revoke_wins_a_tie():
+    s = make_store()
+    s.consents[:] = [_consent("granted", "2026-12-05T00:00:00Z", cid="cr_ct_a"),
+                     _consent("revoked", "2026-12-05T00:00:00Z", cid="cr_rev")]
+    refused("EML-004", s, confirm(s, base()))
+
+
+def test_m3_concurrent_execution_cannot_send_twice():
+    s = make_store()
+    send = confirm(s, base())
+    inner = []
+
+    class Reentrant(SandboxProvider):
+        def send(self, message):
+            if not inner:
+                inner.append("called")
+                with pytest.raises(SendRefused) as exc:
+                    execute_send(s, self, send, T, "usr_sender", CONFIG)
+                inner.append(exc.value.code)
+            return super().send(message)
+
+    provider = Reentrant()
+    run(s, send, provider=provider)
+    assert len(provider.outbox) == 1 and inner == ["called", "request_in_progress"]
+
+
+def test_m3_recipient_claimed_before_send_is_not_resent():
+    s = make_store()
+    send = confirm(s, base())
+
+    class CrashAfterSend(SandboxProvider):
+        def send(self, message):
+            super().send(message)
+            raise RuntimeError("timeout after the provider accepted")
+
+    provider = CrashAfterSend()
+    refused("EML-008", s, send, provider=provider)
+    refused("outcome_unknown", s, send, provider=provider)
+    assert len(provider.outbox) == 1  # at most once per recipient
+
+
+def test_m3_store_loss_after_claim_blocks_retry():
+    s = make_store()
+    send = confirm(s, base())
+
+    class StoreLost(SandboxProvider):
+        def send(self, message):
+            s.fail = True
+            raise RuntimeError("crash")
+
+    refused("EML-008", s, send, provider=StoreLost())
+    s.fail = False
+    provider = SandboxProvider()
+    refused("request_in_progress", s, send, provider=provider)
+    assert provider.outbox == []
+
+
+def test_m4_unsubscribe_token_bound_to_recipient():
+    s = make_store()
+    send = confirm(s, base(mode="campaign_batch"))
+    s.allowlists[(T, "tal_test")] = {"ct_a", "ct_b", "ct_c", "ct_x"}
+    run(s, send)
+    rows = s.unsubscribe_tokens
+    assert sorted(r["contactRef"] for r in rows) == ["ct_a", "ct_b", "ct_c", "ct_x"]
+    assert all(r["tenantId"] == T and r["idempotencyKey"] == send["idempotencyKey"]
+               and r["connectionRef"] == "con_main" and r["purpose"] == "marketing" for r in rows)
+    assert len({r["tokenHash"] for r in rows}) == 4
+
+
+def test_l1_marketing_needs_unsubscribe_headers_and_body_link():
+    s = make_store()
+    send = base()
+    del send["headers"]
+    refused("EML-006", s, confirm(s, send))
+    s = make_store()
+    send = base()
+    send["bodyUnsubscribeLink"] = False
+    refused("EML-006", s, confirm(s, send))
+
+
+def test_l2_junk_hash_cannot_void_others_records():
+    s = make_store()
+    good = confirm(s, base())
+    junk = dict(good, params=["other"], payloadHash="sha256:" + "0" * 64)
+    refused("stale_approval_state", s, junk)
+    assert not s.confirmations[(T, "cf_1")].get("void") and not s.approvals[(T, "apr_1")].get("void")
+    assert run(s, good)[0]["sent"] == ["ct_a"]
+
+
+def test_l2_caller_must_be_sent_by():
+    s = make_store()
+    refused("permission_denied", s, confirm(s, base()), user="usr_approver")
+
+
+def test_l3_void_is_written_back():
+    s = make_store()
+    send = confirm(s, base())
+    send["params"] = ["Changed"]
+    puts = []
+    original = s.put
+    s.put = lambda table, key, value: (puts.append(table), original(table, key, value))
+    refused("stale_approval_state", s, send)
+    assert "confirmations" in puts and "approvals" in puts
+
+
+@pytest.mark.parametrize("ref", ["https://x/t_alpha/other/other_conn/z/api_key",
+                                 "secret://tenant/t_alpha/email/con_other/api_key"])
+def test_l4_secret_ref_full_pattern_and_connection(ref):
+    s = make_store()
+    s.capabilities[(T, "con_main")]["apiKeyRef"] = ref
+    refused("EML-014", s, confirm(s, base()))
+
+
+def test_l5_unsubscribe_mid_batch_is_honoured():
+    s = make_store()
+    s.allowlists[(T, "tal_test")] = {"ct_a", "ct_b", "ct_c", "ct_x"}
+    send = confirm(s, base(mode="campaign_batch"))
+
+    class RevokeAfterFirst(SandboxProvider):
+        def send(self, message):
+            if not self.outbox:
+                s.consents.append({"id": "cr_late", "tenantId": T, "contactRef": "ct_b", "channel": "email",
+                                   "country": "SA", "purpose": "marketing", "status": "revoked",
+                                   "recordedAt": "2026-12-09T00:00:00Z"})
+            return super().send(message)
+
+    result, _ = run(s, send, provider=RevokeAfterFirst())
+    assert "ct_b" not in result["sent"] and result["skipped"] == {"EML-004": 1}
+
+
+def test_l6_consent_country_comes_from_contact():
+    s = make_store()
+    s.contacts[(T, "ct_a")]["country"] = "AE"
+    refused("EML-004", s, confirm(s, base()))
+
+
+def test_l7_store_error_text_not_kept():
+    s = make_store()
+    send = confirm(s, base())
+    s.fail = True
+    err = refused("unavailable", s, send)
+    assert err.__cause__ is None and "store" not in str(err)
+
+
+@pytest.mark.parametrize("field,value", [("mode", "broadcast"), ("origin", "robot"), ("purpose", "other")])
+def test_info_unknown_enum_values_refused(field, value):
+    s = make_store()
+    send = base()
+    send[field] = value
+    refused("invalid_request", s, confirm(s, send))

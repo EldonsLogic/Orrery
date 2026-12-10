@@ -2099,5 +2099,46 @@
       "report_ready": "{count, plural, one {# report is} other {# reports are}} ready in {brand}. Open the app to view: {link}",
       "run_failed": "{count, plural, one {# task} other {# tasks}} in {brand} did not finish. Open the app for details: {link}"
     }
+  },
+  "notifications": {
+    "title": "Notifications",
+    "empty": "No notifications yet.",
+    "connecting": "Connecting to updates.",
+    "error": "Updates stopped. New notifications will not appear until you reconnect.",
+    "paused": "Updates are paused. Reconnect to get new notifications.",
+    "retry": "Reconnect",
+    "severity": {
+      "info": "For your information",
+      "attention": "Needs attention",
+      "urgent": "Urgent"
+    },
+    "params": {
+      "name": "Name",
+      "label": "Label",
+      "count": "Count"
+    },
+    "titles": {
+      "board": {
+        "item_created": "New board item",
+        "item_updated": "Board item updated",
+        "item_removed": "Board item removed",
+        "mention": "You were mentioned in a board item",
+        "approval_needed": "Board item needs your approval"
+      },
+      "inbox": {
+        "item_created": "New inbox conversation",
+        "item_updated": "Inbox conversation updated",
+        "item_removed": "Inbox conversation removed",
+        "mention": "You were mentioned in an inbox conversation",
+        "approval_needed": "Inbox conversation needs your approval"
+      },
+      "hr": {
+        "item_created": "New HR record",
+        "item_updated": "HR record updated",
+        "item_removed": "HR record removed",
+        "mention": "You were mentioned in an HR record",
+        "approval_needed": "HR record needs your approval"
+      }
+    }
   }
 }

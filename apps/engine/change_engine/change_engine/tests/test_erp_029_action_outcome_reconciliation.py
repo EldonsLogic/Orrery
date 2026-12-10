@@ -14,6 +14,8 @@ from change_engine.guarded_apply import action_policy_enforcer as policy
 NOW = datetime(2026, 11, 21, tzinfo=timezone.utc)
 LATER = NOW + timedelta(minutes=30)  # Past the handler deadline, before the stuck threshold.
 KEY = b"k" * 32
+KEY_ID = "journal-key-2"
+ACTION = "AP-FIN-01"
 
 
 @pytest.fixture
@@ -105,10 +107,12 @@ class Engine:
 
 
 def _reconciler(recon, path, engine, *, tenant="tenant-a", clock=lambda: NOW, stuck_after=timedelta(hours=1),
-                read=None):
+                read=None, **keys):
+    # Q-558 (a): one threshold per action id; every test request uses ACTION.
+    keys = {"journal_key": KEY, "journal_key_id": KEY_ID, **keys}
     return recon.ActionOutcomeReconciler(
-        path, tenant_id=tenant, read_engine_state=read or engine.read, journal_key=KEY,
-        clock=clock, stuck_after=stuck_after, handler_deadline=timedelta(minutes=10),
+        path, tenant_id=tenant, read_engine_state=read or engine.read, clock=clock,
+        stuck_after={ACTION: stuck_after}, handler_deadline=timedelta(minutes=10), **keys,
     )
 
 
@@ -307,10 +311,7 @@ def test_wrong_journal_key_is_refused(recon, tmp_path):
     _admit(path, _request(1), _applied)
     engine = Engine(recon)
     _reconciler(recon, path, engine).reconcile()
-    other = recon.ActionOutcomeReconciler(
-        path, tenant_id="tenant-a", read_engine_state=engine.read, journal_key=b"z" * 32,
-        clock=lambda: NOW, stuck_after=timedelta(hours=1), handler_deadline=timedelta(minutes=10),
-    )
+    other = _reconciler(recon, path, engine, journal_key=b"z" * 32)
     with pytest.raises(recon.ReconciliationRefused, match="journal_tampered"):
         other.reconcile()
 
@@ -373,13 +374,15 @@ def test_tenant_b_journal_rows_stay_separate(recon, tmp_path):
 
 @pytest.mark.parametrize("kwargs", [
     {"tenant_id": ""}, {"tenant_id": None}, {"journal_key": b"short"}, {"journal_key": "k" * 32},
-    {"stuck_after": timedelta(0)}, {"stuck_after": 3600},
+    {"stuck_after": {ACTION: timedelta(0)}}, {"stuck_after": {ACTION: 3600}},
     {"handler_deadline": timedelta(0)}, {"handler_deadline": 600}, {"handler_deadline": timedelta(hours=1)},
     {"read_engine_state": None}, {"clock": None},
+    {"journal_key_id": ""}, {"journal_key_id": None}, {"retired_journal_keys": {KEY_ID: b"o" * 32}},
+    {"retired_journal_keys": {"journal-key-1": b"short"}}, {"retired_journal_keys": [("journal-key-1", KEY)]},
 ])
 def test_invalid_configuration_is_refused(recon, tmp_path, kwargs):
-    base = dict(tenant_id="tenant-a", read_engine_state=lambda *a: None, journal_key=KEY,
-                clock=lambda: NOW, stuck_after=timedelta(hours=1), handler_deadline=timedelta(minutes=10))
+    base = dict(tenant_id="tenant-a", read_engine_state=lambda *a: None, journal_key=KEY, journal_key_id=KEY_ID,
+                clock=lambda: NOW, stuck_after={ACTION: timedelta(hours=1)}, handler_deadline=timedelta(minutes=10))
     with pytest.raises(ValueError):
         recon.ActionOutcomeReconciler(tmp_path / "policy.sqlite3", **{**base, **kwargs})
     with pytest.raises(ValueError):
@@ -582,16 +585,16 @@ def test_journal_sequence_must_be_positive(recon, tmp_path):
     _reconciler(recon, path, Engine(recon)).reconcile()
     with sqlite3.connect(path) as db, pytest.raises(sqlite3.IntegrityError):
         db.execute("INSERT INTO action_outcome_reconciliation "
-                   "SELECT 0, tenant_id, 'request-9', state, reason, stuck, timestamp, mac "
+                   "SELECT 0, tenant_id, 'request-9', state, reason, stuck, timestamp, key_id, mac "
                    "FROM action_outcome_reconciliation")
 
 
 @pytest.mark.parametrize("tamper", [
     # A forged final entry outside the checked range would block request-3 forever.
     "INSERT INTO action_outcome_reconciliation SELECT 0, tenant_id, 'request-3', 'applied', "
-    "'readback', 0, timestamp, mac FROM action_outcome_reconciliation WHERE sequence = 1",
+    "'readback', 0, timestamp, key_id, mac FROM action_outcome_reconciliation WHERE sequence = 1",
     "INSERT INTO action_outcome_reconciliation SELECT -7, tenant_id, request_id, state, reason, stuck, "
-    "timestamp, mac FROM action_outcome_reconciliation WHERE sequence = 3",
+    "timestamp, key_id, mac FROM action_outcome_reconciliation WHERE sequence = 3",
     "UPDATE action_outcome_reconciliation SET sequence = -1 WHERE sequence = 3",
     "UPDATE action_outcome_reconciliation SET sequence = 0 WHERE sequence = 1",
 ])
@@ -610,7 +613,7 @@ def test_out_of_range_sequence_is_refused_without_integrity_error(recon, tmp_pat
         if "SELECT 0," in tamper:
             reconciler._prev = ""
             for seq, *fields in db.execute(
-                "SELECT sequence, tenant_id, request_id, state, reason, stuck, timestamp "
+                "SELECT sequence, tenant_id, request_id, state, reason, stuck, timestamp, key_id "
                 "FROM action_outcome_reconciliation ORDER BY sequence"
             ).fetchall():
                 mac = reconciler._mac(seq, tuple(fields))
@@ -629,6 +632,10 @@ def test_out_of_range_sequence_is_refused_without_integrity_error(recon, tmp_pat
     "tenant_id TEXT NOT NULL, request_id TEXT NOT NULL, state TEXT NOT NULL, "
     "reason TEXT NOT NULL, timestamp TEXT NOT NULL, mac TEXT NOT NULL)",
     "CREATE TABLE action_outcome_reconciliation (sequence INTEGER PRIMARY KEY, "
+    "tenant_id TEXT NOT NULL, request_id TEXT NOT NULL, state TEXT NOT NULL, "
+    "reason TEXT NOT NULL, stuck INTEGER NOT NULL, timestamp TEXT NOT NULL, mac TEXT NOT NULL)",
+    # The layout before Q-558 (c): no key id. Refused, not read or migrated.
+    "CREATE TABLE action_outcome_reconciliation (sequence INTEGER PRIMARY KEY CHECK (sequence > 0), "
     "tenant_id TEXT NOT NULL, request_id TEXT NOT NULL, state TEXT NOT NULL, "
     "reason TEXT NOT NULL, stuck INTEGER NOT NULL, timestamp TEXT NOT NULL, mac TEXT NOT NULL)",
 ])
@@ -861,28 +868,28 @@ def test_integrity_error_in_commit_maps_to_journal_tampered(recon, tmp_path):
     reconciler = _reconciler(recon, path, engine)
     reconciler.reconcile()
     # A valid-MAC unknown row appended after a terminal row hits the unique terminal index on commit.
-    fields = ("tenant-a", "request-1", "unknown", "readback_pending", 0, NOW.isoformat())
+    fields = ("tenant-a", "request-1", "unknown", "readback_pending", 0, NOW.isoformat(), KEY_ID)
     mac = reconciler._mac(2, fields)
     with sqlite3.connect(path) as db:
-        db.execute("INSERT INTO action_outcome_reconciliation VALUES (2, ?, ?, ?, ?, ?, ?, ?)", (*fields, mac))
+        db.execute("INSERT INTO action_outcome_reconciliation VALUES (2, ?, ?, ?, ?, ?, ?, ?, ?)", (*fields, mac))
     with pytest.raises(recon.ReconciliationRefused, match="journal_tampered"):
         reconciler.reconcile()
 
 
 # ---------------------------------------------------------------- review follow-ups (PR #260 lows)
-def _chain_mac(prev, sequence, row):
+def _chain_mac(prev, sequence, row, key=KEY):
     """Independent MAC of one journal row, so a guard cannot pass by sharing the code under test."""
-    tenant_id, request_id, state, reason, stuck, timestamp = row
+    tenant_id, request_id, state, reason, stuck, timestamp, key_id = row
     body = policy.canonical_json({
         "prev": prev, "sequence": sequence, "tenant_id": tenant_id, "request_id": request_id,
-        "state": state, "reason": reason, "stuck": stuck, "timestamp": timestamp,
+        "state": state, "reason": reason, "stuck": stuck, "timestamp": timestamp, "key_id": key_id,
     })
-    return hmac.new(KEY, body, sha256).hexdigest()
+    return hmac.new(key, body, sha256).hexdigest()
 
 
 def _insert_row(path, sequence, row, mac):
     with sqlite3.connect(path) as db:
-        db.execute("INSERT INTO action_outcome_reconciliation VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        db.execute("INSERT INTO action_outcome_reconciliation VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
                    (sequence, *row, mac))
 
 
@@ -893,15 +900,15 @@ def test_mac_chains_each_entry_to_the_previous_mac(recon, tmp_path):
     engine = Engine(recon)
     _reconciler(recon, path, engine).reconcile()
     with sqlite3.connect(path) as db:
-        rows = db.execute("SELECT sequence, tenant_id, request_id, state, reason, stuck, timestamp, mac "
+        rows = db.execute("SELECT sequence, tenant_id, request_id, state, reason, stuck, timestamp, key_id, mac "
                           "FROM action_outcome_reconciliation ORDER BY sequence").fetchall()
     assert [r[0] for r in rows] == [1, 2]
-    assert rows[0][7] == _chain_mac("", 1, rows[0][1:7])
-    assert rows[1][7] == _chain_mac(rows[0][7], 2, rows[1][1:7])
+    assert rows[0][8] == _chain_mac("", 1, rows[0][1:8])
+    assert rows[1][8] == _chain_mac(rows[0][8], 2, rows[1][1:8])
     # A row whose MAC skips the previous link is refused, even with a valid sequence and fields.
     _admit(path, _request(3), _unknown)
-    forged = ("tenant-a", "request-3", "unknown", "readback_pending", 0, NOW.isoformat())
-    _insert_row(path, 3, forged, _chain_mac(rows[0][7], 3, forged))
+    forged = ("tenant-a", "request-3", "unknown", "readback_pending", 0, NOW.isoformat(), KEY_ID)
+    _insert_row(path, 3, forged, _chain_mac(rows[0][8], 3, forged))
     with pytest.raises(recon.ReconciliationRefused, match="journal_tampered"):
         _reconciler(recon, path, engine).reconcile()
 
@@ -913,7 +920,139 @@ def test_reason_outside_the_allowlist_is_refused_even_with_a_valid_mac(recon, tm
     _reconciler(recon, path, engine).reconcile()
     with sqlite3.connect(path) as db:
         (prev,) = db.execute("SELECT mac FROM action_outcome_reconciliation WHERE sequence = 1").fetchone()
-    forged = ("tenant-a", "request-1", "unknown", "made_up_reason", 0, NOW.isoformat())
+    forged = ("tenant-a", "request-1", "unknown", "made_up_reason", 0, NOW.isoformat(), KEY_ID)
     _insert_row(path, 2, forged, _chain_mac(prev, 2, forged))
     with pytest.raises(recon.ReconciliationRefused, match="journal_tampered"):
         _reconciler(recon, path, engine).reconcile()
+
+
+# ---------------------------------------------------------------- Q-558 (a) per-action stuck threshold
+DEADLINE = timedelta(minutes=10)
+
+
+def test_threshold_exactly_twice_the_deadline_is_accepted_and_used(recon, tmp_path):
+    path = tmp_path / "policy.sqlite3"
+    _admit(path, _request(1), _unknown)
+    times = iter((NOW + 2 * DEADLINE - timedelta(microseconds=1), NOW + 2 * DEADLINE))
+    reconciler = _reconciler(recon, path, Engine(recon), clock=lambda: next(times), stuck_after=2 * DEADLINE)
+    assert _states(reconciler.reconcile())["request-1"] == ("unknown", "readback_pending", False)
+    assert _states(reconciler.reconcile())["request-1"] == ("unknown", "readback_pending", True)
+
+
+@pytest.mark.parametrize("stuck_after", [
+    {ACTION: 2 * DEADLINE - timedelta(microseconds=1)},  # Just under twice the deadline.
+    {ACTION: timedelta(hours=1), "AP-OTHER": 2 * DEADLINE - timedelta(microseconds=1)},  # Any one value.
+    {}, None, timedelta(hours=1), [(ACTION, timedelta(hours=1))],  # Empty or not a mapping.
+    {"": timedelta(hours=1)}, {None: timedelta(hours=1)}, {ACTION: None}, {ACTION: True},  # Malformed.
+])
+def test_threshold_under_twice_the_deadline_or_malformed_is_refused(recon, tmp_path, stuck_after):
+    with pytest.raises(ValueError):
+        recon.ActionOutcomeReconciler(
+            tmp_path / "policy.sqlite3", tenant_id="tenant-a", read_engine_state=lambda *a: None,
+            journal_key=KEY, journal_key_id=KEY_ID, clock=lambda: NOW, stuck_after=stuck_after,
+            handler_deadline=DEADLINE,
+        )
+
+
+def test_threshold_cannot_change_after_it_was_accepted(recon, tmp_path):
+    path = tmp_path / "policy.sqlite3"
+    _admit(path, _request(1), _unknown)
+    thresholds = {ACTION: timedelta(hours=1)}
+    reconciler = recon.ActionOutcomeReconciler(
+        path, tenant_id="tenant-a", read_engine_state=Engine(recon).read, journal_key=KEY, journal_key_id=KEY_ID,
+        clock=lambda: LATER, stuck_after=thresholds, handler_deadline=DEADLINE,
+    )
+    thresholds[ACTION] = timedelta(minutes=1)
+    assert _states(reconciler.reconcile())["request-1"] == ("unknown", "readback_pending", False)
+
+
+def test_action_without_a_threshold_refuses_the_run_before_any_readback(recon, tmp_path):
+    path = tmp_path / "policy.sqlite3"
+    _admit(path, _request(1), _applied)
+    _admit(path, _request(2), _unknown)
+    engine = Engine(recon)
+    unconfigured = recon.ActionOutcomeReconciler(
+        path, tenant_id="tenant-a", read_engine_state=engine.read, journal_key=KEY, journal_key_id=KEY_ID,
+        clock=lambda: LATER, stuck_after={"AP-OTHER": timedelta(hours=1)}, handler_deadline=DEADLINE,
+    )
+    with pytest.raises(recon.ReconciliationRefused, match="stuck_threshold_missing") as refused:
+        unconfigured.reconcile()
+    assert refused.value.request_ids == ("request-1", "request-2")
+    assert engine.calls == [] and _journal(path) == []
+    # A request already final needs no threshold, so it never blocks the run.
+    _reconciler(recon, path, engine).reconcile(("request-1",))
+    assert _states(unconfigured.reconcile(("request-1",))) == {"request-1": ("applied", "recorded", False)}
+    with pytest.raises(recon.ReconciliationRefused, match="stuck_threshold_missing"):
+        unconfigured.reconcile()
+    assert engine.calls == []
+
+
+# ---------------------------------------------------------------- Q-558 (c) key id on each entry
+def _rows(path):
+    with sqlite3.connect(path) as db:
+        return db.execute("SELECT sequence, tenant_id, request_id, state, reason, stuck, timestamp, key_id, mac "
+                          "FROM action_outcome_reconciliation ORDER BY sequence").fetchall()
+
+
+def test_each_entry_records_its_key_id_and_old_entries_verify_after_rotation(recon, tmp_path):
+    path = tmp_path / "policy.sqlite3"
+    _admit(path, _request(1), _applied)
+    engine = Engine(recon)
+    _reconciler(recon, path, engine).reconcile()
+    _admit(path, _request(2), _applied)
+    new_key = b"n" * 32
+    rotated = _reconciler(recon, path, engine, journal_key=new_key, journal_key_id="journal-key-3",
+                          retired_journal_keys={KEY_ID: KEY})
+    assert len(rotated.reconcile()) == 2
+    rows = _rows(path)
+    assert [r[7] for r in rows] == [KEY_ID, "journal-key-3"]
+    assert rows[0][8] == _chain_mac("", 1, rows[0][1:8])
+    assert rows[1][8] == _chain_mac(rows[0][8], 2, rows[1][1:8], key=new_key)
+    # Without the retired key the older entry cannot be verified: refused, never skipped.
+    with pytest.raises(recon.ReconciliationRefused, match="journal_tampered"):
+        _reconciler(recon, path, engine, journal_key=new_key, journal_key_id="journal-key-3").reconcile()
+
+
+def test_key_under_a_different_key_id_is_refused(recon, tmp_path):
+    path = tmp_path / "policy.sqlite3"
+    _admit(path, _request(1), _applied)
+    engine = Engine(recon)
+    _reconciler(recon, path, engine).reconcile()
+    with pytest.raises(recon.ReconciliationRefused, match="journal_tampered"):
+        _reconciler(recon, path, engine, journal_key_id="journal-key-9").reconcile()
+
+
+def test_tampered_key_id_is_refused_even_when_it_names_the_same_key(recon, tmp_path):
+    path = tmp_path / "policy.sqlite3"
+    _admit(path, _request(1), _applied)
+    engine = Engine(recon)
+    both = {"retired_journal_keys": {"journal-key-1": KEY}}
+    _reconciler(recon, path, engine, **both).reconcile()
+    _reconciler(recon, path, engine, **both).reconcile()  # The untouched journal verifies.
+    with sqlite3.connect(path) as db:
+        db.execute("DROP TRIGGER action_outcome_reconciliation_no_update")
+        db.execute("UPDATE action_outcome_reconciliation SET key_id = 'journal-key-1'")
+    with pytest.raises(recon.ReconciliationRefused, match="journal_tampered"):
+        _reconciler(recon, path, engine, **both).reconcile()
+
+
+def test_retired_key_can_never_seal_a_later_entry(recon, tmp_path):
+    path = tmp_path / "policy.sqlite3"
+    old, mid = b"o" * 32, b"m" * 32
+    engine = Engine(recon)
+    _admit(path, _request(1), _applied)
+    _reconciler(recon, path, engine, journal_key=old, journal_key_id="journal-key-1").reconcile()
+    _admit(path, _request(2), _applied)
+    _reconciler(recon, path, engine, journal_key=mid, journal_key_id="journal-key-2b",
+                retired_journal_keys={"journal-key-1": old}).reconcile()
+    rows = _rows(path)
+    _admit(path, _request(3), _applied)
+    forged = ("tenant-a", "request-3", "applied", "recorded", 0, NOW.isoformat(), "journal-key-1")
+    _insert_row(path, 3, forged, _chain_mac(rows[1][8], 3, forged, key=old))
+    retired = {"journal-key-1": old, "journal-key-2b": mid}
+    # After the current key: refused. A key id the chain already left: refused too.
+    for current in ({"journal_key": mid, "journal_key_id": "journal-key-2b",
+                     "retired_journal_keys": {"journal-key-1": old}},
+                    {"journal_key": KEY, "journal_key_id": KEY_ID, "retired_journal_keys": retired}):
+        with pytest.raises(recon.ReconciliationRefused, match="journal_tampered"):
+            _reconciler(recon, path, engine, **current).reconcile()

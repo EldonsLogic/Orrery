@@ -2,6 +2,8 @@
 lists artifact schema 0.4.0, every element a step names is created by an earlier step or exists before the artifact;
 cycles are split into a create step and a later link step. Synthetic data only."""
 import copy
+import json
+from pathlib import Path
 
 import cmp_helpers as H
 import pytest
@@ -243,3 +245,45 @@ def test_the_schema_refuses_an_inline_workflow_or_relation_on_a_0_4_0_entity_add
     ok = copy.deepcopy(_c(H.blueprint()))
     next(s for s in ok["steps"] if s["kind"] == "entity.add")["params"]["definition"]["relations"] = []
     assert not list(H.ARTIFACT_VALIDATOR.iter_errors(ok))
+
+
+# ---------------------------------------------------------------------------------------------- samples
+SAMPLES = sorted((Path(__file__).resolve().parents[4] / "contracts" / "examples").glob("compiled-artifact-v0-4-*.json"))
+
+
+def test_the_0_4_0_samples_exist_and_hold_the_rule():
+    """contracts/examples carries an initial build and a change with its inverse at 0.4.0 (section 15)."""
+    names = [p.name for p in SAMPLES]
+    assert names == ["compiled-artifact-v0-4-add-workflow-with-approvals.json", "compiled-artifact-v0-4-initial-build.json"]
+    for p in SAMPLES:
+        a = json.loads(p.read_text(encoding="utf-8"))
+        for side in _sides(a):
+            assert side["artifactSchema"] == "0.4.0" and not list(H.ARTIFACT_VALIDATOR.iter_errors(side))
+            assert forward_refs(side["steps"]) == []
+    change = json.loads(SAMPLES[0].read_text(encoding="utf-8"))
+    assert change["inverse"] and {"approval.upsert", "workflow.upsert", "entity.set_property"} <= {
+        s["kind"] for s in change["steps"]}
+    initial = json.loads(SAMPLES[1].read_text(encoding="utf-8"))
+    assert initial["blueprint"]["base"] is None and any(s["kind"] == "relation.add" for s in initial["steps"])
+
+
+# ---------------------------------------------------------------------------------------------- capabilities
+def _caps(schemas, features):
+    from adapter import fake as F
+    from adapter.contract import schema_urn, validator_for
+    caps = {"adapterId": F.ADAPTER_ID, "adapterVersion": F.ADAPTER_VERSION, "contractVersions": ["0.3.0", "0.4.0"],
+            "artifactSchemaVersions": schemas, "versionSets": list(F.VERSION_SETS),
+            "stepKinds": [{"kind": k, "support": v} for k, v in sorted(F.STEP_KINDS.items())],
+            "limits": {"maxRequestBytes": F.MAX_REQUEST_BYTES, "maxStepsPerArtifact": F.MAX_STEPS,
+                       "maxMembersPerSync": F.MAX_MEMBERS, "planTokenTtlSeconds": F.PLAN_TOKEN_TTL},
+            "exportedProperties": copy.deepcopy(F.EXPORTED), "idempotencyRetentionSeconds": 30 * 86400,
+            "features": {"signatureVerification": False, "previewPredictsExport": True, **features}}
+    return list(validator_for(schema_urn("capabilities") + "#/$defs/capabilities").iter_errors(caps))
+
+
+@pytest.mark.parametrize("schemas,features,ok", [
+    (V3, {}, True), (V3, {"splitLinkCycles": True}, True), (V3, {"splitLinkCycles": False}, True),
+    (V4, {"splitLinkCycles": True}, True), (V4, {}, False), (V4, {"splitLinkCycles": False}, False),
+    (V4, {"splitLinkCycles": "true"}, False)])
+def test_capabilities_that_list_0_4_0_must_state_split_link_cycles(schemas, features, ok):
+    assert (not _caps(schemas, features)) is ok

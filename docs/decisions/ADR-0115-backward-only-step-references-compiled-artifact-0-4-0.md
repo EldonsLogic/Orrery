@@ -7,7 +7,7 @@ Approved by: pending (partner to review; carries out decision 1 of [ADR-0086](AD
 ## Context
 Q-54 asked whether the engine adapter must resolve forward references between compiled steps. Eldon answered on 2026-11-26 (safest option, partner to confirm): no new resolution duty for the adapter. The compiler orders steps so every reference points backward and splits any cycle into a create step and a later link step. The adapter keeps refusing, fail closed, any step whose reference does not exist when it runs, and the contract states both rules. ADR-0086 records that answer but leaves the mechanism and the contract text open. This ADR supplies them (BPL-047).
 
-At compiled-artifact 0.3.0 ([ADR-0106](ADR-0106-compiled-artifact-certification-binding.md), open PR #598), the golden Blueprint's initial build has 15 steps with forward references, in four classes:
+At compiled-artifact 0.3.0 ([ADR-0106](ADR-0106-compiled-artifact-certification-binding.md), merged in #598), the golden Blueprint's initial build has 15 steps with forward references, in four classes:
 - an entity names its workflow (phase 4 to 8), and the workflow names the entity back, so this is a true cycle;
 - a workflow transition names an approval (phase 8 to 9), and the approval never names the workflow, so this one is order only;
 - a relation or a Link into a built-in entity points to a later entity of the same phase;
@@ -49,7 +49,7 @@ Phase numbers are fixed per step kind by the schema, so the first two classes ca
    Removals mirror the additions for workflows and approvals: a kept entity is unlinked before its workflow is disabled, and a workflow is disabled before the approvals it names. Location disables (phase 18) stay in pointer order, not children first, as in 0.3.0: no adapter persists `parent` today. A quarantined entity (phase 17) keeps naming a workflow disabled at phase 13. Both stay stored, since removal is quarantine or disable, never deletion. In 0.4.0, every `entity.set_property /workflow` sits in phase 10, including an incremental change of an existing entity's workflow. 0.1.0 to 0.3.0 keep their table (`$defs.phasesV1`).
 5. **Adapter duty (contract 9.4, ADP-C-077).** An adapter that lists 0.4.0:
    - plans and applies each step against the site as the earlier steps leave it;
-   - restores a retained entity whose definition equals the `entity.add` definition plus the steps detached from it;
+   - restores a retained entity whose definition equals the `entity.add` definition plus the steps detached from it, keeping retained relations and a retained workflow link inactive until their own steps run (contract 5.6.4);
    - gives `blocked` with `subject_missing` for a step whose named element does not exist when it runs, but never for a Link or relation into a built-in entity, even when a later step adds that entity.
 
    It resolves nothing forward.
@@ -61,6 +61,8 @@ Phase numbers are fixed per step kind by the schema, so the first two classes ca
 - Make built-in Link targets hard edges: they would create cycles that need splitting with no need, because the engine type exists before any step (Q-722).
 
 ## Consequences
+- 0.4.0 is a breaking minor bump (contracts README rule 1: while the major is 0, a minor bump may break). The compiled-artifact schema `$id` moves to `compiled-artifact:0.4.0`, so a consumer that resolves the 0.3.0 id must move with it (two adapter tests did); 0.1.0 to 0.3.0 artifacts still validate against the new schema with their own phase table.
+- Known limit: a location parent cycle passes the Blueprint validator and compiles at 0.3.0, but is refused at 0.4.0 (`CMP-ART-009`), and so is a change that removes both locations of such a cycle (its inverse cannot be ordered). No adapter persists `parent` today. Refusing the cycle in the Blueprint validator (outside this PR's paths) would make both versions agree; until then the refusal fails closed.
 - With 0.4.0 the golden initial build has no forward reference, by the plan view (15 rows at 0.3.0, none at 0.4.0) and by the compiler's fuller check, which also covers the e-invoicing setting. Default compiles, the golden artifact, the snapshots and the 0.3.0 samples do not change.
 - The plan view still counts a later step at the same pointer as a forward reference. For a change, that includes a 0.4.0 workflow link on an entity that already exists, which is a modification, not a creation. The compiler's own check (`compiler/backward.py`) uses creation.
 - Nothing applies a 0.4.0 artifact yet. The fake adapter (BPL lane) and the engine adapter (ERP lane, partner) must each list 0.4.0, carry out section 5 of this ADR and pass ADP-C-077 before a caller sends 0.4.0. Until then, Q-54 holds on the compiler side only.

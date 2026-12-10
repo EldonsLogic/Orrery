@@ -1,0 +1,297 @@
+"""DSC-026 first slice: send-gate rules, sandbox provider, synthetic data only."""
+
+import copy
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from email_connector.gate import (SendRefused, address_hash, execute_send, payload_hash,  # noqa: E402
+                                  recipient_set_hash, sha256_of)
+from email_connector.memory_store import MemoryStore  # noqa: E402
+from email_connector.sandbox_provider import SandboxProvider  # noqa: E402
+
+T, OTHER = "t_alpha", "t_beta"
+CONFIG = {"unsubscribe_host": "unsub.example.test"}
+KEY = b"synthetic-test-key-not-a-secret"
+
+
+def make_store():
+    s = MemoryStore()
+    for t in (T, OTHER):
+        s.capabilities[(t, "con_main")] = {
+            "tenantId": t, "environment": "sandbox", "siteClass": "sandbox",
+            "apiKeyRef": "secret://tenant/%s/email/con_main/api_key" % t,
+            "webhookSecretRef": "secret://tenant/%s/email/con_main/webhook" % t}
+        s.domains[(t, "dom_news")] = {"tenantId": t, "domain": "news.example.test", "state": "verified"}
+        s.hash_keys[t] = {"key_v1": KEY}
+        s.users[(t, "usr_sender")] = {"human": True}
+        s.allowlists[(t, "tal_test")] = {"ct_a", "ct_b", "ct_c"}
+        for c in ("ct_a", "ct_b", "ct_c", "ct_x"):
+            s.contacts[(t, c)] = {"address": "%s@inbox.example.test" % c}
+        s.templates[(t, "tpl_promo", 1, "en")] = {"hash": sha256_of("promo"), "category": "marketing"}
+        s.templates[(t, "tpl_inv", 1, "ar")] = {"hash": sha256_of("inv"), "category": "transactional",
+                                                 "noticeType": "invoice"}
+        s.documents[(t, "SINV-1")] = {"noticeType": "invoice", "party": "ct_a"}
+        s.segments[(t, "seg_all")] = ["ct_a", "ct_b", "ct_c", "ct_x"]
+    for c in ("ct_a", "ct_b", "ct_c", "ct_x"):
+        s.consents.append({"id": "cr_%s" % c, "tenantId": T, "contactRef": c, "channel": "email",
+                           "country": "SA", "purpose": "marketing", "status": "granted",
+                           "recordedAt": "2026-12-01T00:00:00Z"})
+    return s
+
+
+def confirm(store, send, approver="usr_approver"):
+    """Seal the payload hash and record the confirmation and (marketing) the approval."""
+    send["payloadHash"] = payload_hash(send)
+    t = send["tenantId"]
+    store.confirmations[(t, send["confirmationId"])] = {"user": send["sentBy"], "payloadHash": send["payloadHash"]}
+    if send.get("approvalId"):
+        batch = send.get("batch", {})
+        store.approvals[(t, send["approvalId"])] = {
+            "user": approver, "stepUp": True, "payloadHash": send["payloadHash"],
+            "recipientCount": batch.get("recipientCount"), "recipientSetHash": batch.get("recipientSetHash")}
+    return send
+
+
+def base(purpose="marketing", mode="single", tenant=T):
+    send = {"kind": "send_request", "tenantId": tenant, "idempotencyKey": "01JF0000000000000000000000",
+            "connectionRef": "con_main", "senderDomainRef": "dom_news", "fromLocalPart": "hello",
+            "fromDomain": "news.example.test", "purpose": purpose, "mode": mode, "country": "SA",
+            "language": "en", "origin": "human", "sentBy": "usr_sender", "confirmationId": "cf_1",
+            "riskClass": "R3", "tracking": {"opens": False, "clicks": False}, "sandbox": True,
+            "testAllowlistRef": "tal_test", "params": ["Synthetic Co"]}
+    if purpose == "marketing":
+        send.update({"templateId": "tpl_promo", "templateVersion": 1, "templateHash": sha256_of("promo"),
+                     "approvalId": "apr_1", "bodyUnsubscribeLink": True,
+                     "headers": {"listUnsubscribePost": "List-Unsubscribe=One-Click",
+                                 "dkimSignsUnsubscribeHeaders": True}})
+    else:
+        send.update({"templateId": "tpl_inv", "templateVersion": 1, "templateHash": sha256_of("inv"),
+                     "language": "ar", "documentRef": {"noticeType": "invoice", "id": "SINV-1"}})
+    if mode == "single":
+        send["contactRef"] = "ct_a"
+        if purpose == "marketing":
+            send["consentRef"] = "cr_ct_a"
+    else:
+        members = ["ct_a", "ct_b", "ct_c", "ct_x"]
+        send["batch"] = {"batchId": "bat_1", "segmentRef": "seg_all", "recipientCount": 4,
+                         "recipientSetHash": recipient_set_hash(members)}
+    return send
+
+
+def run(store, send, provider=None, tenant=T):
+    provider = provider or SandboxProvider()
+    return execute_send(store, provider, send, tenant, CONFIG), provider
+
+
+def refused(code, store, send, **kw):
+    with pytest.raises(SendRefused) as exc:
+        run(store, send, **kw)
+    assert exc.value.code == code
+    return exc.value
+
+
+def test_marketing_single_sends_with_one_click_headers_and_hashed_token():
+    s = make_store()
+    result, provider = run(s, confirm(s, base()))
+    assert result == {"sent": ["ct_a"], "skipped": {}}
+    headers = provider.outbox[0]["headers"]
+    assert headers["List-Unsubscribe"].startswith("<https://unsub.example.test/u/")
+    assert headers["List-Unsubscribe-Post"] == "List-Unsubscribe=One-Click"
+    token = headers["List-Unsubscribe"][len("<https://unsub.example.test/u/"):-1]
+    assert s.unsubscribe_token_hashes == [sha256_of(token)] and token not in str(s.sends)
+
+
+def test_transactional_sends_without_unsubscribe_headers():
+    s = make_store()
+    result, provider = run(s, confirm(s, base("transactional")))
+    assert result["sent"] == ["ct_a"] and "headers" not in provider.outbox[0]
+
+
+def test_idempotent_repeat_does_not_resend():
+    s = make_store()
+    send = confirm(s, base())
+    _, provider = run(s, send)
+    run(s, send, provider=provider)
+    assert len(provider.outbox) == 1
+
+
+def test_tenant_from_binding_not_payload():
+    s = make_store()
+    refused("EML-014", s, confirm(s, base(tenant=OTHER)))  # bound tenant is T
+
+
+def test_ref_of_other_tenant_is_not_followed():
+    s = make_store()
+    del s.capabilities[(T, "con_main")]
+    refused("EML-014", s, confirm(s, base()))
+
+
+def test_secret_ref_tenant_segment_must_match():
+    s = make_store()
+    s.capabilities[(T, "con_main")]["apiKeyRef"] = "secret://tenant/t_beta/email/con_main/api_key"
+    refused("EML-014", s, confirm(s, base()))
+
+
+def test_unverified_or_mismatched_sender_domain_refused():
+    s = make_store()
+    s.domains[(T, "dom_news")]["state"] = "pending"
+    refused("EML-003", s, confirm(s, base()))
+    s = make_store()
+    send = base()
+    send["fromDomain"] = "other.example.test"
+    refused("EML-003", s, confirm(s, send))
+
+
+def test_marketing_single_needs_latest_consent_granted():
+    s = make_store()
+    s.consents.append({"id": "cr_rev", "tenantId": T, "contactRef": "ct_a", "channel": "email", "country": "SA",
+                       "purpose": "marketing", "status": "revoked", "recordedAt": "2026-12-05T00:00:00Z"})
+    refused("EML-004", s, confirm(s, base()))
+
+
+def test_consent_of_other_tenant_does_not_count():
+    s = make_store()
+    for c in s.consents:
+        c["tenantId"] = OTHER
+    refused("EML-004", s, confirm(s, base()))
+
+
+def test_suppressed_recipient_refused_under_any_held_key_and_lift_honoured():
+    s = make_store()
+    s.hash_keys[T] = {"key_v1": KEY, "key_v2": b"synthetic-rotated-key"}
+    entry = {"tenantId": T, "suppressionId": "sup_1", "addressHashKeyId": "key_v1", "state": "active",
+             "addressHash": address_hash(KEY, " CT_A@inbox.example.test"), "scope": "marketing", "supersedes": None}
+    s.suppressions.append(entry)
+    refused("EML-005", s, confirm(s, base()))
+    assert run(s, confirm(s, base("transactional")))[0]["sent"] == ["ct_a"]  # scope marketing only
+    s.suppressions.append(dict(entry, suppressionId="sup_2", state="lifted", supersedes="sup_1"))
+    send = base()
+    send["idempotencyKey"] = "01JF0000000000000000000001"
+    assert run(s, confirm(s, send))[0]["sent"] == ["ct_a"]
+
+
+def test_batch_skips_and_counts_refused_recipients():
+    s = make_store()
+    s.suppressions.append({"tenantId": T, "suppressionId": "sup_1", "addressHashKeyId": "key_v1",
+                           "state": "active", "scope": "all", "supersedes": None,
+                           "addressHash": address_hash(KEY, "ct_b@inbox.example.test")})
+    s.consents.append({"id": "cr_r", "tenantId": T, "contactRef": "ct_c", "channel": "email", "country": "SA",
+                       "purpose": "marketing", "status": "revoked", "recordedAt": "2026-12-06T00:00:00Z"})
+    result, provider = run(s, confirm(s, base(mode="campaign_batch")))
+    assert result == {"sent": ["ct_a"], "skipped": {"EML-005": 1, "EML-004": 1, "EML-012": 1}}
+    assert [m["to"] for m in provider.outbox] == ["ct_a@inbox.example.test"]
+
+
+def test_batch_recipient_set_change_voids_approval():
+    s = make_store()
+    send = confirm(s, base(mode="campaign_batch"))
+    s.segments[(T, "seg_all")].append("ct_new")
+    refused("stale_approval_state", s, send)
+    assert s.approvals[(T, "apr_1")]["void"] is True
+
+
+def test_sandbox_recipient_must_be_on_allowlist():
+    s = make_store()
+    s.allowlists[(T, "tal_test")] = {"ct_b"}
+    refused("EML-012", s, confirm(s, base("transactional")))
+
+
+def test_sandbox_flag_must_match_connection():
+    s = make_store()
+    send = base()
+    send["sandbox"] = False
+    del send["testAllowlistRef"]
+    refused("EML-012", s, confirm(s, send))
+
+
+def test_payload_change_after_confirmation_voids_both():
+    s = make_store()
+    send = confirm(s, base())
+    send["params"] = ["Changed"]
+    refused("stale_approval_state", s, send)
+    assert s.confirmations[(T, "cf_1")]["void"] and s.approvals[(T, "apr_1")]["void"]
+
+
+def test_approver_must_differ_from_sender_and_pass_step_up():
+    s = make_store()
+    refused("permission_denied", s, confirm(s, base(), approver="usr_sender"))
+    s = make_store()
+    send = confirm(s, base())
+    s.approvals[(T, "apr_1")]["stepUp"] = False
+    refused("permission_denied", s, send)
+
+
+def test_confirmation_must_be_by_sender():
+    s = make_store()
+    send = confirm(s, base())
+    s.confirmations[(T, "cf_1")]["user"] = "usr_someone_else"
+    refused("permission_denied", s, send)
+
+
+def test_template_pin_and_category():
+    s = make_store()
+    send = confirm(s, base())
+    s.templates[(T, "tpl_promo", 1, "en")]["hash"] = sha256_of("edited")
+    refused("EML-017", s, send)
+    s = make_store()
+    s.templates[(T, "tpl_promo", 1, "en")]["category"] = "transactional"
+    refused("EML-018", s, confirm(s, base()))
+
+
+def test_document_party_must_be_the_contact():
+    s = make_store()
+    s.documents[(T, "SINV-1")]["party"] = "ct_b"
+    refused("EML-018", s, confirm(s, base("transactional")))
+
+
+def test_tracking_refused_until_consent_gate_exists():
+    s = make_store()
+    send = base()
+    send["tracking"] = {"opens": True, "clicks": False}
+    send["trackingPolicyRef"] = "tp_1"
+    refused("EML-010", s, confirm(s, send))
+
+
+def test_store_outage_fails_closed():
+    s = make_store()
+    send = confirm(s, base())
+    s.fail = True
+    _, provider = None, SandboxProvider()
+    refused("unavailable", s, send, provider=provider)
+    assert provider.outbox == []
+
+
+def test_malformed_request_refused():
+    s = make_store()
+    send = confirm(s, base())
+    broken = copy.deepcopy(send)
+    del broken["senderDomainRef"]
+    refused("invalid_request", s, broken)
+
+
+def test_provider_failure_then_retry_sends_only_the_rest():
+    s = make_store()
+    send = confirm(s, base(mode="campaign_batch"))
+
+    class FailSecond(SandboxProvider):
+        def send(self, message):
+            if len(self.outbox) == 1 and not getattr(self, "recovered", False):
+                raise RuntimeError("synthetic outage")
+            return super().send(message)
+
+    s.allowlists[(T, "tal_test")] = {"ct_a", "ct_b", "ct_c", "ct_x"}
+    provider = FailSecond()
+    refused("EML-008", s, send, provider=provider)
+    provider.recovered = True
+    result, _ = run(s, send, provider=provider)
+    assert [m["to"].split("@")[0] for m in provider.outbox] == ["ct_a", "ct_b", "ct_c", "ct_x"]
+    assert result["sent"] == ["ct_a", "ct_b", "ct_c", "ct_x"]
+
+
+def test_sandbox_provider_refuses_live_message():
+    with pytest.raises(RuntimeError):
+        SandboxProvider().send({"environment": "live"})

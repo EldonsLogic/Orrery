@@ -91,8 +91,8 @@ class FiscalYearSettings:
         if not (_is_int(self.start_month) and _is_int(self.start_day) and type(self.start_explicit) is bool):
             raise CalendarSettingsError("invalid_fiscal_year_start")
         if self.year_type == "hijri" and not self.start_explicit:
-            # Reading of Q-145 (not a recorded decision): a Hijri year has no default start; the pack's start is
-            # not the company's choice. See the spec, "Open points".
+            # Q-888 (partner decision, extends Q-145 beyond the zakat year): a Hijri fiscal year has no default
+            # start for any purpose; the pack's start is not the company's choice.
             raise CalendarSettingsError("hijri_start_not_explicit")
         if self.year_type == "gregorian":
             # Year 1 is not a leap year, so this refuses 31 February, 31 April and 29 February alike: a start must

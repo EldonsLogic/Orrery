@@ -9,7 +9,7 @@ import { DepartmentsMessages, DepartmentsView } from './DepartmentsView';
 const port = fakePort();
 const linkable = fixtureData.entities.map((e) => e.id);
 
-// WEB-025: fixtures and a fake port only. Not wired to the live host; no nav link yet.
+// WEB-025: fixtures and a fake port only. Not wired to the live host.
 export function DepartmentPage({ dept }: { dept: DepartmentId }) {
   return (
     <DepartmentsMessages>

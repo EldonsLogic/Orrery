@@ -7,6 +7,7 @@ import { Alert, Badge, Button, Card, Spinner, Table } from '../../ui';
 import { dayText, figureText, periodText } from '../../departments/format';
 import { departmentMessages } from '../../departments/messages';
 import type { DepartmentHome, DepartmentId, DepartmentsPort, HomeAnswer, HomeFigure, RecentRecord } from '../../departments/types';
+import { textLang } from '../../chat/text';
 import styles from './Departments.module.css';
 
 const listHref = (entity: string) => `/records/${entity}/`;
@@ -95,7 +96,7 @@ export function HomeView({ home, linkable }: { home: DepartmentHome; linkable: R
           caption={t('recent.caption', { name })}
           captionHidden
           columns={[
-            { key: 'record', header: t('recent.record'), rowHeader: true, render: (r: RecentRecord) => <bdi>{r.title}</bdi> },
+            { key: 'record', header: t('recent.record'), rowHeader: true, render: (r: RecentRecord) => <bdi lang={textLang(r.title)}>{r.title}</bdi> },
             { key: 'kind', header: t('recent.kind'), render: (r: RecentRecord) => kind(r) },
             { key: 'state', header: t('recent.state'), render: (r: RecentRecord) => status(r) },
           ]}

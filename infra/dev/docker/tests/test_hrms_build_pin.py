@@ -1,8 +1,11 @@
 """Exercise HRMS source integrity during a real local image build."""
 
+import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
+import tempfile
 import unittest
 
 
@@ -16,16 +19,19 @@ class HRMSBuildPinTests(unittest.TestCase):
     def test_mismatched_hrms_commit_fails_the_build(self):
         """Reject a changed tag or incorrectly specified source commit."""
         docker_dir = Path(__file__).resolve().parents[1]
-        result = subprocess.run(
-            [
-                "docker", "buildx", "build", "--progress=plain", "--output=type=cacheonly",
-                "--build-arg", "HRMS_COMMIT=" + "0" * 40, str(docker_dir),
-            ],
-            capture_output=True,
-            text=True,
-            timeout=600,
-            check=False,
-        )
+        with tempfile.TemporaryDirectory(prefix="bench-hrms-pin-") as context:
+            for name in ("Dockerfile", ".dockerignore", "entrypoint.sh"):
+                shutil.copy(docker_dir / name, context)
+            manifest = json.loads((docker_dir / "engine-pins.json").read_text(encoding="utf-8"))
+            manifest["x-pins"]["apps"]["hrms"]["commit"] = "0" * 40
+            (Path(context) / "engine-pins.json").write_text(json.dumps(manifest), encoding="utf-8")
+            result = subprocess.run(
+                ["docker", "buildx", "build", "--progress=plain", "--output=type=cacheonly", context],
+                capture_output=True,
+                text=True,
+                timeout=600,
+                check=False,
+            )
         self.assertNotEqual(result.returncode, 0, "a mismatched HRMS commit was accepted")
         self.assertIn(
             "HRMS commit mismatch", result.stdout + result.stderr,

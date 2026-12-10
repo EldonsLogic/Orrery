@@ -34,7 +34,7 @@
       "approves": "You approve the order. It goes to the supplier, and approval limits apply to larger amounts."
     },
     "threeSteps": {
-      "aiDrafts": "Sesh proposes what to reorder, drafts the purchase order and explains a bill that does not match.",
+      "aiDrafts": "{assistant} proposes what to reorder, drafts the purchase order and explains a bill that does not match.",
       "codeComputes": "Code compares ordered, received and billed quantities and prices, and shows each difference.",
       "personApproves": "You approve purchase orders and any bill that differs from the order before it is paid."
     },
@@ -115,7 +115,7 @@
       {
         "icon": "clipboard-list",
         "title": "Purchase requests",
-        "body": "Staff or Sesh raise a request for what is low, and the right person turns it into an order."
+        "body": "Staff or {assistant} raise a request for what is low, and the right person turns it into an order."
       },
       {
         "icon": "shopping-cart",
@@ -208,7 +208,7 @@
       "approves": "اعتمد الأمر فيصل إلى المورد. وإذا زاد المبلغ عن حدك، ينتقل إلى من يملك صلاحية أعلى."
     },
     "threeSteps": {
-      "aiDrafts": "يقترح <bdi>Sesh</bdi> ما يجب طلبه، ويُعدّ مسودة أمر الشراء، ويشرح لك سبب أي فاتورة لا تطابق الأمر.",
+      "aiDrafts": "يقترح <bdi>{assistant}</bdi> ما يجب طلبه، ويُعدّ مسودة أمر الشراء، ويشرح لك سبب أي فاتورة لا تطابق الأمر.",
       "codeComputes": "يقارن الكود الكميات والأسعار بين ما طلبته وما استلمته وما فوترك به المورد، ويعرض كل فرق بالأرقام.",
       "personApproves": "أنت من يعتمد أوامر الشراء، وكل فاتورة تختلف عن الأمر، ولا يخرج دفع قبل اعتمادك."
     },
@@ -289,7 +289,7 @@
       {
         "icon": "clipboard-list",
         "title": "طلبات الشراء",
-        "body": "يرفع الموظف أو <bdi>Sesh</bdi> طلبا بالأصناف التي قاربت على النفاد، ويحوّله الشخص المسؤول إلى أمر شراء."
+        "body": "يرفع الموظف أو <bdi>{assistant}</bdi> طلبا بالأصناف التي قاربت على النفاد، ويحوّله الشخص المسؤول إلى أمر شراء."
       },
       {
         "icon": "shopping-cart",

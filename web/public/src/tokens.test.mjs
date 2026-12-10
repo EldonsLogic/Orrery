@@ -197,3 +197,18 @@ test('WEB-056: a secret must be at least 43 characters (32 random bytes, base64u
   assert.doesNotThrow(() => verifyToken(ring({ active: 'k1', secrets: { k1: K1 } }), 'x', 'pay'));
   assert.throws(() => verifyToken(ring({ active: 'k1', secrets: { k1: K1, 'bad.kid': K2 } }), 'x', 'pay'), /bad key id in pay/);
 });
+
+test('WEB-056: a secret is base64url only, so a near-copy of another secret cannot load as a second key', () => {
+  for (const tail of ['\u0000', ' ', '\n', '=', '+', '/']) {
+    assert.throws(() => verifyToken(ring({ active: 'k1', secrets: { k1: K1 + tail } }), 'x', 'pay'), /token secret not base64url in pay/, JSON.stringify(tail));
+    assert.throws(() => verifyToken({ ...keys, unsubscribe: { active: 'u1', secrets: { u1: K1 + tail } } }, 'x', 'pay'), /not base64url in unsubscribe/, JSON.stringify(tail));
+  }
+  assert.doesNotThrow(() => verifyToken(ring({ active: 'k1', secrets: { k1: 'Az09_-'.repeat(8) } }), 'x', 'pay'));
+});
+
+test('WEB-056: arrays are refused for the key ring, a set and its secrets', () => {
+  assert.throws(() => verifyToken([keys.pay, keys.accept, keys.unsubscribe], 'x', 'pay'), /token keys not configured/);
+  assert.throws(() => verifyToken(Object.assign([], keys), 'x', 'pay'), /token keys not configured/);
+  assert.throws(() => verifyToken(ring(Object.assign(['k1'], { active: 'k1', secrets: { k1: K1 } })), 'x', 'pay'), /not configured for pay/);
+  assert.throws(() => verifyToken(ring({ active: '0', secrets: [K1] }), 'x', 'pay'), /not configured for pay/);
+});

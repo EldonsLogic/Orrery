@@ -22,6 +22,7 @@ import {
 import { LoadingMark } from './marks/LoadingMark';
 import { ProgressMarks } from './marks/ProgressMarks';
 import { StatusMark, STATUS_MARKS } from './marks/StatusMark';
+import { textLang } from '../chat/text';
 import styles from './Preview.module.css';
 
 const COLOUR_TOKENS = [
@@ -212,7 +213,7 @@ function ComponentsPreview() {
             empty={t('table.empty')}
             columns={[
               { key: 'number', header: t('table.colNumber'), rowHeader: true, render: (r) => <bdi>{r.number}</bdi> },
-              { key: 'customer', header: t('table.colCustomer'), render: (r) => <bdi>{r.customer}</bdi> },
+              { key: 'customer', header: t('table.colCustomer'), render: (r) => <bdi lang={textLang(r.customer)}>{r.customer}</bdi> },
               {
                 key: 'status',
                 header: t('table.colStatus'),

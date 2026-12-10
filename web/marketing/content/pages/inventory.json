@@ -30,7 +30,7 @@
       "approves": "You approve the transfer, and it posts between the two warehouses."
     },
     "threeSteps": {
-      "aiDrafts": "Sesh proposes transfers and reorders from your sales and stock levels, and explains a count difference.",
+      "aiDrafts": "{assistant} proposes transfers and reorders from your sales and stock levels, and explains a count difference.",
       "codeComputes": "Code keeps every quantity and cost. Sales reserve stock; receipts and transfers move it; values follow your costing.",
       "personApproves": "You approve transfers, stock adjustments and stock-count differences before they post."
     },
@@ -89,7 +89,7 @@
       },
       {
         "q": "Can I move stock between branches by chat?",
-        "a": "Yes. Tell Sesh the item, quantity and branches. It drafts the transfer and you approve it."
+        "a": "Yes. Tell {assistant} the item, quantity and branches. It drafts the transfer and you approve it."
       },
       {
         "q": "How is stock valued?",
@@ -101,7 +101,7 @@
       },
       {
         "q": "Can it warn me before I run out?",
-        "a": "Yes. Set a reorder point per item and Sesh drafts the purchase order for you to approve."
+        "a": "Yes. Set a reorder point per item and {assistant} drafts the purchase order for you to approve."
       },
       {
         "q": "Does it work with batches or serial numbers?",
@@ -132,7 +132,7 @@
       {
         "icon": "bell-ring",
         "title": "Reorder points",
-        "body": "Set a reorder level per item. Sesh drafts the purchase order when stock reaches it."
+        "body": "Set a reorder level per item. {assistant} drafts the purchase order when stock reaches it."
       },
       {
         "icon": "calculator",
@@ -201,7 +201,7 @@
       "approves": "تعتمد التحويل، فيُرحَّل بين المستودعين."
     },
     "threeSteps": {
-      "aiDrafts": "يقترح <bdi>Sesh</bdi> التحويلات وإعادة الطلب بالاعتماد على مبيعاتك ومستويات مخزونك، ويشرح لك فروق الجرد.",
+      "aiDrafts": "يقترح <bdi>{assistant}</bdi> التحويلات وإعادة الطلب بالاعتماد على مبيعاتك ومستويات مخزونك، ويشرح لك فروق الجرد.",
       "codeComputes": "يحفظ الكود كل كمية وكل تكلفة. أوامر البيع تحجز المخزون، والاستلام والتحويل ينقلانه، والقيم تتبع طريقة التكلفة التي تعتمدها.",
       "personApproves": "أنت من يعتمد التحويلات وتعديلات المخزون وفروق الجرد قبل ترحيلها."
     },
@@ -260,7 +260,7 @@
       },
       {
         "q": "هل أستطيع نقل مخزون من فرع إلى آخر بمحادثة؟",
-        "a": "نعم. أخبر <bdi>Sesh</bdi> بالصنف والكمية والفرعين، فيجهّز مسودة التحويل وتعتمدها أنت."
+        "a": "نعم. أخبر <bdi>{assistant}</bdi> بالصنف والكمية والفرعين، فيجهّز مسودة التحويل وتعتمدها أنت."
       },
       {
         "q": "كيف يُحسب سعر المخزون؟",
@@ -272,7 +272,7 @@
       },
       {
         "q": "هل ينبّهني قبل أن ينفد صنف؟",
-        "a": "نعم. حدّد لكل صنف حدا لإعادة الطلب، وعندما يبلغه المخزون يجهّز <bdi>Sesh</bdi> مسودة أمر شراء لتعتمدها."
+        "a": "نعم. حدّد لكل صنف حدا لإعادة الطلب، وعندما يبلغه المخزون يجهّز <bdi>{assistant}</bdi> مسودة أمر شراء لتعتمدها."
       },
       {
         "q": "هل أستطيع تتبع الدفعات والأرقام التسلسلية؟",
@@ -303,7 +303,7 @@
       {
         "icon": "bell-ring",
         "title": "حدود إعادة الطلب",
-        "body": "حدّد مستوى إعادة الطلب لكل صنف، وعندما يبلغه المخزون يجهّز <bdi>Sesh</bdi> مسودة أمر الشراء."
+        "body": "حدّد مستوى إعادة الطلب لكل صنف، وعندما يبلغه المخزون يجهّز <bdi>{assistant}</bdi> مسودة أمر الشراء."
       },
       {
         "icon": "calculator",

@@ -4,7 +4,7 @@ Status: draft (WEB-056), not run yet: no host project or keys exist ([web/public
 Owner: eldon
 
 ## Purpose
-The public pages verify HMAC-signed links ([web/public/src/tokens.mjs](../../web/public/src/tokens.mjs)). Each purpose has its own key set, so a pay or accept key can rotate every few weeks while the low-harm unsubscribe key stays loaded for the ten-year life of an opt-out link. A key verifies only its own purpose: a leaked pay key cannot sign an unsubscribe or accept link. Go-live rule (partner decision on PR #560): no public route serves a real customer before this separation is in place.
+The public pages verify HMAC-signed links ([web/public/src/tokens.mjs](../../web/public/src/tokens.mjs)). Design and open points: [ADR-0119](../decisions/ADR-0119-per-purpose-public-link-keys.md) (Proposed). Each purpose has its own key set, so a pay or accept key can rotate every few weeks while the low-harm unsubscribe key stays loaded for the ten-year life of an opt-out link. A key verifies only its own purpose: a leaked pay key cannot sign an unsubscribe or accept link. Go-live rule (partner decision on PR #560): no public route serves a real customer before this separation is in place.
 
 ## Preconditions
 - Access to the host's environment settings for the `web/public` project. Keys live only there, in `PUBLIC_LINK_KEYS`; never in the repo, a log, a ticket or chat.
@@ -16,7 +16,7 @@ The public pages verify HMAC-signed links ([web/public/src/tokens.mjs](../../web
 - A kid is 1 to 16 characters `A-Z a-z 0-9 _ -`; never reuse a kid for a different secret within its set.
 - A secret is 32 or more random bytes from a CSPRNG, base64url (43 characters), made fresh for each kid: `node -e "console.log(require('node:crypto').randomBytes(32).toString('base64url'))"`. Never a password, a word or a value used anywhere else.
 - The command prints the secret: run it on a trusted machine, paste the value straight into the host setting, then clear the terminal scrollback.
-- The same secret under two kids (in one purpose or in two), a missing set, a kid outside the format, an `active` that is not a string naming a loaded kid, or a secret under 43 characters makes every route answer 503 (fail closed).
+- The same secret under two kids (in one purpose or in two), a missing set, an array where an object belongs, a kid outside the format, an `active` that is not a string naming a loaded kid, or a secret under 43 characters or with any character outside `A-Z a-z 0-9 _ -` (a space, newline or `=` padding included) makes every route answer 503 (fail closed).
 
 ## The issuer (WEB-061; pending founders' confirmation)
 Nothing in this repo issues links yet. The issuer will be the gateway adapter (WEB-061), which must hold the same secrets, so keys will then live in two places; name where the issuer's copy lives here when WEB-061 lands.
@@ -35,7 +35,7 @@ Unsubscribe (links live up to ten years):
 
 ## Steps: leak response
 1. Find which set leaked (pay, accept or unsubscribe). The other sets are unaffected; do not rotate them in the same change unless they leaked too.
-2. Pay or accept: add a new kid and make it active, and remove the leaked kid at once (no overlap). Deploy. Every unexpired link signed with it now answers "not valid"; ask the business to resend open pay and accept links.
+2. Pay or accept: add a new kid and make it active, and remove the leaked kid at once (no overlap). Deploy. Once an issuer exists (WEB-061), keep this order: the verifier loads the new kid, the issuer switches to it, then the leaked kid is removed from the issuer's copy and the verifier's. Every unexpired link signed with it now answers "not valid"; ask the business to resend open pay and accept links.
 3. Pay: review payment starts since the suspected leak time with the payment port for refs nobody was sent a link for. Accept: review acceptances recorded since the leak; treat any that the person did not expect as unconfirmed and ask again.
 4. Unsubscribe: add a new kid and make it active, but keep the leaked kid loaded (removing it breaks every old opt-out link). The harm of a leaked unsubscribe key is that someone can opt people out; review opt-outs since the leak with the port and contact the affected people where the volume is unusual.
    - Accepted risk (pending founders' confirmation): while the leaked unsubscribe kid stays loaded, whoever holds it can still make opt-out links that work. The only controls are the port refusing a ref and this review.
@@ -48,7 +48,7 @@ Unsubscribe (links live up to ten years):
 - With a deliberately broken value (only on a preview): every route answers 503.
 
 ## Rollback
-Put the previous `PUBLIC_LINK_KEYS` value back from the host's environment history and redeploy. Never roll back to a value that still holds a leaked pay or accept key. A leaked value stays in the host's environment history after it is replaced, so access to that history is access to the key.
+Put the previous `PUBLIC_LINK_KEYS` value back from the host's environment history and redeploy. Never roll back to a value that still holds a leaked pay or accept key. Never roll back to a value that lacks a kid that has already signed links: those links would answer "not valid". For unsubscribe, fix forward only (add or correct a kid; never restore an older value). A leaked value stays in the host's environment history after it is replaced, so access to that history is access to the key.
 
 ## Who
 Eldon (owner of `web/public`) until an operations owner is named.

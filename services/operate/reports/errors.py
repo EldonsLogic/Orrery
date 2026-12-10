@@ -1,4 +1,4 @@
-"""Refusal codes. Messages carry no data values; customer text comes from the i18n catalog by `code`."""
+"""Refusal codes. Messages carry no data values; customer text comes from the i18n catalog by `catalog_id`."""
 
 CODES = {
     "RPT-001": "invalid_definition",
@@ -10,6 +10,11 @@ CODES = {
     "RPT-007": "metric_refused",
     "RPT-008": "unverified_figure",
 }
+
+
+def catalog_id(code) -> str | None:
+    """Id of the code's entry in contracts/tool-api-error-catalog.json; None for a code this package does not have."""
+    return f"report_{CODES[code]}" if isinstance(code, str) and code in CODES else None
 
 
 class ReportError(Exception):

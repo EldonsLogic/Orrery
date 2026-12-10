@@ -5,7 +5,9 @@
 # port from an override, is rejected by the repo's YAML check. A test keeps the pins in step.
 services:
   mariadb:
-    image: mariadb:11.4@sha256:f6eca93803e34766e787a96bad9e2ac5abbcdcb8e7f390a6f34e9bf3eee525e6
+    extends: # ERP-040: the image pin lives in the manifest
+      file: engine-pins.json
+      service: mariadb
     restart: unless-stopped
     networks: [data]
     command:
@@ -30,7 +32,9 @@ services:
   # the container. The old file is removed first: a restart cannot overwrite the redis-owned file in
   # sticky /tmp where fs.protected_regular is set.
   redis-cache:
-    image: redis:7.2.7-alpine@sha256:ddd16a9b1575a774c7e62956be8daa1de5b32cfb5c25b7a216aefed8e0919f9b
+    extends:
+      file: engine-pins.json
+      service: redis
     restart: unless-stopped
     networks: [redis_internal]
     environment: &redis_env
@@ -54,7 +58,9 @@ services:
       retries: 10
 
   redis-queue:
-    image: redis:7.2.7-alpine@sha256:ddd16a9b1575a774c7e62956be8daa1de5b32cfb5c25b7a216aefed8e0919f9b
+    extends:
+      file: engine-pins.json
+      service: redis
     restart: unless-stopped
     networks: [redis_internal]
     environment: *redis_env

@@ -4,8 +4,10 @@ A schedule belongs to one tenant and one owner, both from the verified principal
 owner's own roles, and its tools must be on that role's agent menu (`allowlist.resolve_allowlist`) and pass the
 draft-only rule. At run time the owner's roles and the tools are re-checked: losing the role suspends (ALP-026).
 A run only sees a `RunContext` (caller, complete, draft): the model-call port sits behind a private wrapper that forces
-taint (ALP-019), meters the run from the port's own events and enforces the wall-clock limit. Drafts are re-checked,
-copied and marked tainted; nothing executes; no ledger, stock, tax, e-invoice or payroll write is a schedulable tool.
+taint (ALP-019), masks identifiers in every inline text block (OPR-026), meters the run from the port's own events and
+enforces the wall-clock limit. Before any model port is made, the tenant's market is checked (OPR-026, ADR-0076
+item 11): unknown, or Egypt with no recorded approval, refuses the run (`market_unknown`, `market_not_approved`).
+Drafts are re-checked, copied and marked tainted; nothing executes; no ledger, stock, tax, e-invoice or payroll write is a schedulable tool.
 Budget: the run cap is held against the schedule's trailing window before the run and is the `run` layer of the PLT-026
 port, which must also carry a `tenant` layer; after the run the hold settles to the metered cost, never below zero and
 at the full hold when the cost cannot be attributed. Any error fails closed. Every change, refusal and run is audited.
@@ -23,14 +25,18 @@ from dataclasses import dataclass, replace
 
 from . import authority as A
 from .allowlist import resolve_allowlist
-from .model_call_fake import ModelCallRefused
+from .model_call_fake import REF_TRUST, ModelCallRefused, content_hash
+from .redact import verify_redacted
+
+from privacy.market import MarketRefused, check_market
+from privacy.mask import mask
 
 log = logging.getLogger("schedule")
 CODES = frozenset({"invalid_schedule", "not_found", "tenant_mismatch", "owner_mismatch", "role_escalation",
                    "tool_not_allowed", "draft_only", "owner_permission_lost", "budget_exhausted", "overlap",
                    "clock_fault", "port_refused", "run_failed", "run_timeout", "audit_unavailable",
                    "tenant_budget_missing", "schedule_limit", "roles_unavailable", "platform_unavailable",
-                   "already_active", "schedule_changed"})
+                   "already_active", "schedule_changed", "market_unknown", "market_not_approved"})
 FIELDS = ("agent_role", "tools", "cadence_s", "start_at", "run_cap", "period_s", "period_cap")
 # Platform defaults (ADR-0064 item 6; placeholders per Q-156, UNVERIFIED against real pricing).
 MIN_CADENCE_S, MIN_PERIOD_S, MAX_PERIOD_S = 300, 86400, 366 * 86400
@@ -151,7 +157,7 @@ class _Meter:
         self.calls += 1
         before, charged = self._seen(), True
         try:
-            return copy.deepcopy(self._port.complete(dict(request, thread_tainted=True)))
+            return copy.deepcopy(self._port.complete(_mask_blocks(dict(request, thread_tainted=True))))
         except ModelCallRefused as exc:
             charged = not exc.reservation_released
             raise
@@ -188,6 +194,27 @@ class _Meter:
         return max(self.cost, self._sch.run_cap) if self.unattributed else self.cost
 
 
+def _mask_blocks(request: dict) -> dict:
+    """OPR-026: identifiers masked in the text of every inline block (reference blocks carry no text). A block whose
+    text changed is marked `pd` (masking never clears personal data) and its content hash, if any, recomputed. A
+    `pd_none` becomes `pd` unless the block passes `redact.verify_redacted` (a regex finds no name, so masking cannot
+    confirm it; model-call contract section 3)."""
+    blocks = request.get("blocks")
+    if not isinstance(blocks, list):
+        return request
+    out = []
+    for b in blocks:
+        if isinstance(b, dict) and b.get("trust") not in REF_TRUST and isinstance(b.get("text"), str):
+            text = mask(b["text"])
+            if text != b["text"] or ("pd_none" in (b.get("flags") or []) and not verify_redacted(b)):
+                flags = [f for f in (b.get("flags") or []) if f != "pd_none"]
+                b = dict(b, text=text, flags=flags + ([] if "pd" in flags else ["pd"]))
+                if "content_hash" in b:
+                    b["content_hash"] = content_hash(text)
+        out.append(b)
+    return dict(request, blocks=out)
+
+
 class RunContext:
     """What an agent gets. No port, drafts list or schedule is reachable as an attribute."""
     __slots__ = ("run_id", "caller", "complete", "draft")
@@ -199,10 +226,14 @@ class RunContext:
 class Scheduler:
     """`tool_defs(tenant)` and `roles_of(tenant, user)` read trusted stores; `port_factory(principal, budgets)` returns
     a model-call port bound to that principal with at least a `tenant` and a `run` layer; `clock()` gives epoch
-    seconds; `emit(record)` is the audit sink."""
+    seconds; `emit(record)` is the audit sink; `market_for(tenant)` gives the tenant's market from a trusted store
+    (required: there is no default, so a host cannot forget the OPR-026 market check)."""
 
-    def __init__(self, tool_defs, roles_of, port_factory, clock, emit):
+    def __init__(self, tool_defs, roles_of, port_factory, clock, emit, *, market_for):
+        if not callable(market_for):
+            raise TypeError("market_for is required")
         self._defs, self._roles_of, self._factory = tool_defs, roles_of, port_factory
+        self._market_for = market_for
         self._clock, self._emit = clock, emit
         self._s: dict = {}
         self._last_slot: dict = {}
@@ -541,6 +572,12 @@ class Scheduler:
                          "actor_id": f"agent_{sid}", "role_ids": [sch.agent_role], "on_behalf_of": sch.owner_id,
                          "agent_id": f"agent_{sid}", "run_id": run_id, "thread_id": run_id,
                          "tool_grant": list(sch.tools)}
+            try:
+                check_market(self._market_for(sch.tenant_id))     # OPR-026: before any model port exists
+            except MarketRefused as exc:
+                raise ScheduleRefused(exc.reason) from None
+            except Exception as exc:
+                raise ScheduleRefused("market_unknown") from exc
             try:
                 port = self._factory(copy.deepcopy(principal), {"run": sch.run_cap})
             except Exception as exc:

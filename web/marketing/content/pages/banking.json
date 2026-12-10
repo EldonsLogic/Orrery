@@ -2,7 +2,7 @@
   "slug": "banking",
   "en": {
     "metaTitle": "Bank reconciliation software, matched in minutes",
-    "metaDescription": "Upload a bank statement and Seshna matches lines to invoices and bills. Code finds the difference, Sesh drafts the fixes, you approve. Arabic and English.",
+    "metaDescription": "Upload a bank statement and Seshna matches lines to invoices and bills. Code finds the difference, {assistant} drafts the fixes, you approve. Arabic and English.",
     "eyebrow": "Banking",
     "h1": "Why doesn't my bank balance match my books?",
     "answer": "Seshna matches each statement line to an invoice, bill or payment, and shows the exact difference, down to the last riyal, dirham or pound.",
@@ -30,7 +30,7 @@
       "approves": "You confirm the 2 suggestions and approve the bank-charge entry."
     },
     "threeSteps": {
-      "aiDrafts": "Sesh reads the statement, suggests matches for unclear lines and drafts entries for charges and interest.",
+      "aiDrafts": "{assistant} reads the statement, suggests matches for unclear lines and drafts entries for charges and interest.",
       "codeComputes": "Code matches exact amounts and references, and calculates the difference between statement and ledger.",
       "personApproves": "You confirm each suggested match and approve the new entries. Nothing posts on its own."
     },
@@ -121,7 +121,7 @@
       {
         "icon": "lightbulb",
         "title": "Suggested matches",
-        "body": "For unclear lines Sesh suggests a match. Nothing counts until you confirm it."
+        "body": "For unclear lines {assistant} suggests a match. Nothing counts until you confirm it."
       },
       {
         "icon": "receipt",
@@ -167,7 +167,7 @@
   },
   "ar": {
     "metaTitle": "التسوية البنكية: طابق كشف الحساب في دقائق",
-    "metaDescription": "ارفع كشف الحساب، فيطابق Seshna أسطره مع الفواتير وفواتير الموردين. يحسب الكود الفرق، ويُعدّ Sesh مسودات التصحيح، وتعتمد أنت. بالعربية والإنجليزية.",
+    "metaDescription": "ارفع كشف الحساب، فيطابق Seshna أسطره مع الفواتير وفواتير الموردين. يحسب الكود الفرق، ويُعدّ {assistant} مسودات التصحيح، وتعتمد أنت. بالعربية والإنجليزية.",
     "eyebrow": "البنوك",
     "h1": "لماذا يختلف رصيد البنك عن دفاترك؟",
     "answer": "يطابق <bdi>Seshna</bdi> كل سطر في كشف الحساب مع فاتورة أو دفعة، ويُظهر لك الفرق بالضبط، حتى آخر ريال أو درهم أو جنيه.",
@@ -195,7 +195,7 @@
       "approves": "تؤكد المطابقتين المقترحتين، وتعتمد قيد الرسوم البنكية."
     },
     "threeSteps": {
-      "aiDrafts": "يقرأ <bdi>Sesh</bdi> الكشف، ويقترح مطابقة للأسطر غير الواضحة، ويُعدّ مسودات قيود الرسوم والفوائد.",
+      "aiDrafts": "يقرأ <bdi>{assistant}</bdi> الكشف، ويقترح مطابقة للأسطر غير الواضحة، ويُعدّ مسودات قيود الرسوم والفوائد.",
       "codeComputes": "يطابق الكود المبالغ والمراجع المتطابقة تماما، ويحسب الفرق بين الكشف والدفتر.",
       "personApproves": "تؤكد كل مطابقة مقترحة وتعتمد القيود الجديدة. ولا يُرحَّل شيء من تلقاء نفسه."
     },
@@ -286,7 +286,7 @@
       {
         "icon": "lightbulb",
         "title": "مطابقات مقترحة",
-        "body": "يقترح <bdi>Sesh</bdi> مطابقة للأسطر غير الواضحة، ولا يُحتسب اقتراح قبل أن تؤكده."
+        "body": "يقترح <bdi>{assistant}</bdi> مطابقة للأسطر غير الواضحة، ولا يُحتسب اقتراح قبل أن تؤكده."
       },
       {
         "icon": "receipt",

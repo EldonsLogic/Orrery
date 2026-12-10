@@ -398,7 +398,7 @@ class _Gen:
             fk, tk = states[t["from"]].get("kind"), states[t["to"]].get("kind")
             kind, forbidden = C.transition_kind(tid, cls, fk, t["to"], tk, bool(t.get("approval")), declared)
             eff = self.effects(eid, True)
-            risk = C.transition_risk(cls, kind, eff["ledger"], tid, t["to"])
+            risk = C.transition_risk(cls, kind, eff["ledger"], tid, t["to"], self.policy.discard_evidence(eid))
             roles = sorted(set(t.get("allowedRoles") or []) & self.chat_roles)
             if not roles:
                 continue
@@ -553,8 +553,11 @@ def generate_tool_api(blueprint, registry=None, manifests=None, metrics=None) ->
     """Return the tool set for a validated Blueprint, or a refusal (`ok` False, `errors` set, no tools).
 
     `registry` is optional L0 configuration: {"source": "<where it came from>", "entity_classes": {entity_id:
-    plain|stock|ledger}, "entity_effects": {entity_id: {ledger|tax|external_send: bool}}}. It may only raise a class and
-    add effects; an attempt to lower one is refused (TAPI-REGISTRY-002). Its source and hash are recorded in the set.
+    plain|stock|ledger}, "entity_effects": {entity_id: {ledger|tax|external_send: bool}}, "draft_discard_evidence":
+    {entity_id: {"posts_nothing": true, "basis": "<reviewed reference>"}}}. It may only raise a class and add effects;
+    an attempt to lower one is refused (TAPI-REGISTRY-002). Draft-discard evidence keeps a pure draft discard of that
+    entity at R1 instead of the R3 floor (OPR-028); malformed evidence is TAPI-REGISTRY-001. Its source and hash are
+    recorded in the set.
     `manifests` is an optional list of resolved component manifests whose entity artifacts may declare `riskClass`
     (ADR-0037); same raise-only rule (TAPI-MANIFEST-002), recorded as `manifests`. `metrics` is an optional metric
     registry ({id: definition with .roles}); when given it, not the Blueprint reports, defines `metric.query`. The input is never mutated.

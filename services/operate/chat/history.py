@@ -3,6 +3,7 @@
 instructions) is pinned outside the history, so no amount of trimming can drop it."""
 from __future__ import annotations
 
+from privacy.mask import mask
 from runtime import wrap_data
 
 from .models import ChatLimits, Window
@@ -25,7 +26,8 @@ def build_window(entries, frame: str, limits: ChatLimits) -> Window:
         if kept >= limits.max_history_items or used >= limits.max_history_chars:
             break
         room = min(limits.max_entry_chars, limits.max_history_chars - used)
-        item = wrap_data(f"hist_{e.seq}", f"chat:history:{e.role}", e.text, room)
+        # masked before the cut, so a cut cannot leave part of an identifier unmasked
+        item = wrap_data(f"hist_{e.seq}", f"chat:history:{e.role}", mask(e.text), room)
         items.append(item)
         used += len(item.text)
         kept += 1

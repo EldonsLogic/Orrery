@@ -8,7 +8,7 @@
     "h1": "My branches sell all day, and every evening the cash and the stock disagree with the books.",
     "answer": "Seshna posts counter sales into the same stock and books as the rest of your business, and shows each shift's cash difference for a manager to confirm.",
     "blueprint": {
-      "intro": "A shop's Blueprint puts the counter, stock and cash first. Sesh proposes it after the interview, and you change it by chat.",
+      "intro": "A shop's Blueprint puts the counter, stock and cash first. {assistant} proposes it after the interview, and you change it by chat.",
       "modules": [
         {
           "slug": "pos",
@@ -51,7 +51,7 @@
       },
       {
         "title": "Through the day",
-        "body": "Each receipt arrives already issued and reported by your POS, and Seshna posts it against live stock. When an item hits its reorder point, Sesh drafts the supplier order for you."
+        "body": "Each receipt arrives already issued and reported by your POS, and Seshna posts it against live stock. When an item hits its reorder point, {assistant} drafts the supplier order for you."
       },
       {
         "title": "Evening: check the cash",
@@ -59,7 +59,7 @@
       },
       {
         "title": "Online orders and WhatsApp questions",
-        "body": "An online order lands against live stock. The nearest shop picks and ships it. A customer asking about it on WhatsApp appears beside the order, and Sesh drafts the reply for a person to send."
+        "body": "An online order lands against live stock. The nearest shop picks and ships it. A customer asking about it on WhatsApp appears beside the order, and {assistant} drafts the reply for a person to send."
       },
       {
         "title": "Month end and the team",
@@ -119,7 +119,7 @@
       },
       {
         "q": "Can I see stock in all my branches?",
-        "a": "Yes. Each branch has its own quantities, and you see the total. Sesh can draft a transfer from a branch with spare stock to one that is short."
+        "a": "Yes. Each branch has its own quantities, and you see the total. {assistant} can draft a transfer from a branch with spare stock to one that is short."
       },
       {
         "q": "How do returns work?",
@@ -152,7 +152,7 @@
     "h1": "فروعي تبيع طوال اليوم، وكل مساء يختلف النقد والمخزون عن الدفاتر.",
     "answer": "يرحّل <bdi>Seshna</bdi> مبيعات الكاونتر إلى المخزون والدفاتر نفسها التي يقوم عليها باقي عملك، ويُظهر فرق النقد في كل وردية ليؤكده المدير.",
     "blueprint": {
-      "intro": "يبدأ مخطط المحل بالكاونتر والمخزون والنقد. يقترحه <bdi>Sesh</bdi> بعد المقابلة، وتعدّله أنت بالمحادثة.",
+      "intro": "يبدأ مخطط المحل بالكاونتر والمخزون والنقد. يقترحه <bdi>{assistant}</bdi> بعد المقابلة، وتعدّله أنت بالمحادثة.",
       "modules": [
         {
           "slug": "pos",
@@ -195,7 +195,7 @@
       },
       {
         "title": "خلال اليوم",
-        "body": "يصل كل إيصال وقد أصدره نظام نقاط البيع وأبلغ عنه، فيرحّله <bdi>Seshna</bdi> على المخزون الحي. وعندما يبلغ صنف حد إعادة الطلب، يُعدّ <bdi>Sesh</bdi> أمر المورد لك."
+        "body": "يصل كل إيصال وقد أصدره نظام نقاط البيع وأبلغ عنه، فيرحّله <bdi>Seshna</bdi> على المخزون الحي. وعندما يبلغ صنف حد إعادة الطلب، يُعدّ <bdi>{assistant}</bdi> أمر المورد لك."
       },
       {
         "title": "المساء: مراجعة النقد",
@@ -203,7 +203,7 @@
       },
       {
         "title": "الطلبات الإلكترونية وأسئلة واتساب",
-        "body": "يُسجَّل الطلب الإلكتروني على المخزون الحي، ويجهّزه أقرب محل ويشحنه. وإذا سأل العميل عنه على واتساب ظهر سؤاله بجانب الطلب، ويُعدّ <bdi>Sesh</bdi> مسودة الرد ليرسلها شخص."
+        "body": "يُسجَّل الطلب الإلكتروني على المخزون الحي، ويجهّزه أقرب محل ويشحنه. وإذا سأل العميل عنه على واتساب ظهر سؤاله بجانب الطلب، ويُعدّ <bdi>{assistant}</bdi> مسودة الرد ليرسلها شخص."
       },
       {
         "title": "نهاية الشهر والفريق",
@@ -263,7 +263,7 @@
       },
       {
         "q": "هل أرى المخزون في كل فروعي؟",
-        "a": "نعم. لكل فرع كمياته، وترى أنت الإجمالي. ويستطيع <bdi>Sesh</bdi> أن يُعدّ مسودة نقل من فرع عنده فائض إلى فرع ينقصه الصنف."
+        "a": "نعم. لكل فرع كمياته، وترى أنت الإجمالي. ويستطيع <bdi>{assistant}</bdi> أن يُعدّ مسودة نقل من فرع عنده فائض إلى فرع ينقصه الصنف."
       },
       {
         "q": "كيف يتم المرتجع؟",

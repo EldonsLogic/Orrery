@@ -178,6 +178,7 @@
     }
   },
   "errors": {
+    "ai_unavailable_market": "The assistant is not available yet for companies in your country. Everything else in Seshna works as usual.",
     "home": "Go to the start page",
     "retry": "Try again",
     "notFound": {
@@ -381,7 +382,9 @@
       "branding": "Branding",
       "expand": "Expand navigation",
       "collapse": "Collapse navigation",
-      "documents": "Document templates"
+      "documents": "Document templates",
+      "departments": "Departments",
+      "reports": "Reports"
     },
     "workspace": {
       "label": "Workspace",
@@ -726,7 +729,7 @@
     },
     "flows": {
       "entity": "For: {entity}",
-      "diagram": "Diagram of the steps of {name}",
+      "diagram": "Visual diagram of the steps of {name}. The same steps are in the list that follows.",
       "list": "Steps of {name}",
       "line": "{action}: {from} to {to}",
       "by": "Done by: {who}",

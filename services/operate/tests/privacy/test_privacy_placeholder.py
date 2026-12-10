@@ -126,3 +126,79 @@ def test_module_has_no_logging_network_or_wiring():
 def test_egypt_market_gate_still_closed():
     with pytest.raises(MarketRefused):
         check_market("EG")
+
+
+# Review of 0b387921 (Sonnet): each leak below was reproduced there; tests first.
+@pytest.mark.parametrize("text", [
+    "Her salary is 12,000, paid monthly", "salary=12,000,bonus", "Mona,12000,Cairo", "[1,12000]",
+    "name,salary\nMona,12000", "EGP.12000", "Rs.12000", "12 000", "12 000", "12.000", "١٢،٠٠٠",
+    "12​000", "12,‏000", "12 000",
+])
+def test_review_salary_shapes_never_leave(text):
+    out, _, back = roundtrip(text)
+    assert back == text
+    assert "[[SALARY_" in out
+    assert not any(d in out.replace("[[SALARY_1]]", "") for d in ("12000", "12,000", "12 000", "000"))
+
+
+@pytest.mark.parametrize("text", [
+    "29001011؜234567", "29001011‪234567", "29001011⁦234567", "2900,1011,234567",
+    "2900*1011*234567", "2900|1011|234567", "2900‏1011‎2345⁩67",
+])
+def test_review_listed_id_split_by_marks_or_commas_never_leaves(text):
+    out, _, back = roundtrip(f"id {text} ok")
+    assert back == f"id {text} ok"
+    assert sum(c.isdigit() for c in out.replace("[[ID_1]]", "")) == 0
+
+
+@pytest.mark.parametrize("text", ["2851​2310​123456", "2851‏2310123456", "2851,2310,123456"])
+def test_review_unlisted_id_split_by_marks_never_leaves(text):
+    out, _, back = roundtrip(f"id {text} ok", {})
+    assert back == f"id {text} ok" and sum(c.isdigit() for c in out) <= 1
+
+
+@pytest.mark.parametrize("text", ["ﺳﻜﺮﻱ", "بالسکری", "مرض السكرى", "ســكري"])
+def test_review_arabic_presentation_forms_and_persian_letters(text):
+    out, _, back = roundtrip(f"تشخيص {text}")
+    assert back == f"تشخيص {text}" and "[[SENSITIVE_" in out
+
+
+def test_review_amounts_and_lists_still_pass():
+    text = "total 1,250,000.00 EGP, 12,500,000 EGP, items 3, 4, 5, 6, 7, 8, 9, 10, due 2026-12-07"
+    out, _, _ = roundtrip(text, {})
+    assert out == text
+
+
+def test_review_values_not_left_in_regex_cache():
+    import re
+    m = PlaceholderMap()
+    swap("x 29001011234567 diabetes", SENS, m)
+    m.close()
+    cached = repr(list(re._cache)) + repr(list(getattr(re, "_cache2", {})))
+    assert "29001011234567" not in cached and "diabetes" not in cached and "2900" not in cached
+
+
+@pytest.mark.parametrize("leaf", [__import__("decimal").Decimal("12000"), b"12000", {12000}, frozenset({1}),
+                                  bytearray(b"1"), object()])
+def test_review_swap_value_refuses_unknown_leaf_types(leaf):
+    with pytest.raises(PlaceholderRefused) as e:
+        swap_value({"salary": leaf}, SENS, PlaceholderMap())
+    assert e.value.reason == "bad_value"
+
+
+@pytest.mark.parametrize("reply", ["see [[ID\\_1]]", "see [[ID​_1]]", "see [[ID_‎1]]", "see [[IBAN_1]]",
+                                   "see [[هوية_1]]", "see [[ ]]", "see ID\\_1"])
+def test_review_restore_refuses_leftover_placeholder_shapes(reply):
+    _, m, _ = roundtrip(f"id {NID}")
+    with pytest.raises(PlaceholderRefused) as e:
+        restore(reply, m)
+    assert e.value.reason == "unknown_placeholder"
+
+
+def test_review_no_call_site_any_import_form():
+    import re
+    root = pathlib.Path(__file__).parents[2]
+    pat = re.compile(r"^\s*(?:from|import)\s[^\n]*\bplaceholder\b", re.M)
+    users = [p for p in root.rglob("*.py") if "tests" not in p.parts and p.name != "placeholder.py"
+             and pat.search(p.read_text())]
+    assert users == []

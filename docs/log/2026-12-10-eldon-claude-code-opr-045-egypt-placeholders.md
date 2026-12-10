@@ -24,3 +24,17 @@ Unknown.
 - Partner: agree or not to the Q-881 change on the PR; PLT-043 acceptance of placeholder items; PLT-010 Egypt-hosted endpoint.
 - Then OPR-045 continues with an ADR amending ADR-0088, model-call 0.5.0 `placeholder` transform, and wiring in the chat runner behind the market gate.
 - Security review by a different model; Tier 3 line-by-line by Eldon.
+
+## Review round 1 (Claude Sonnet, head 0b387921, changes needed)
+All six findings were fixed in this PR, each with tests written first (40 new cases failed before the fix):
+- **Text matching:** text is now read through one canonical view with an index back to the original. The view drops format and control characters (bidi marks and zero-width characters included), applies NFKC (Arabic presentation forms), folds digits, drops Arabic diacritics and tatweel, and folds alef, yaa, Persian yeh and keheh, and taa marbuta.
+- **Listed values:** found by plain substring search, with no per-value regex, so nothing is left in the `re` cache.
+- **Salaries:** compared as numbers over runs of digit groups (`12,000,`, CSV, `EGP.12000`, `12 000`, `١٢،٠٠٠`).
+- **Unlisted ids:** an id split by single separators is swapped.
+- **Tool results:** `swap_value` refuses unknown leaf types.
+- **Restore:** refuses any bracket pair or placeholder-like word left after exact substitution.
+- **Call-site test:** now checks every import form.
+
+Known limits: `12k` is not matched. A 100k-character adversarial input takes about 2 s.
+
+The PR is now about 545 lines (over the ~400 guide), because review findings are fixed in the same PR (GOV-093).

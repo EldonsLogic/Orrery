@@ -1,27 +1,33 @@
 """Swap highly sensitive values for placeholders before a model call and put them back in the reply (OPR-045).
 
-Pure, deterministic, no network, no logging. Tier 3: change it only with a security review and test updates.
-Eldon's decision (2026-12-10): only highly sensitive details are hidden: national id and passport numbers, bank
-details, salaries and the legally sensitive categories. Names and ordinary business details pass through.
+Pure, deterministic, no network, no logging, no per-value regex (nothing a value touches is cached past the call).
+Tier 3: change it only with a security review and test updates. Eldon's decision (2026-12-10): only highly sensitive
+details are hidden: national id and passport numbers, bank details, salaries and the legally sensitive categories.
+Names and ordinary business details pass through.
 
 Not wired to any model call. The Egypt market gate (market.py) stays closed until the partner agrees to amend Q-881.
 Even then, a placeholder item is still PD under model-call 0.4.0 until an ADR and model-call 0.5.0 say otherwise.
 
 How it works:
-- `swap` takes the text and the sensitive values the caller read from the tagged fields of the records in the call
-  (class -> values). It replaces every occurrence with `[[ID_1]]`, `[[BANK_2]]`, `[[SALARY_3]]` or
-  `[[SENSITIVE_4]]`, and any number of 8 or more digits or IBAN left in the text with `[[NUM_n]]` or `[[BANK_n]]`
-  (dates and decimal amounts are kept, as in mask.py). Matching ignores separators, invisible characters and Arabic
-  diacritics inside a value, folds Arabic-Indic digits and the alef, yaa and taa marbuta variants, and compares
-  salaries as numbers (`12,000.00` and `١٢٠٠٠` both match 12000). Over-matching is safe: restore puts it back.
-- A regex cannot find a name or a diagnosis the caller did not pass in. Free text is only as safe as the values
-  given, so the caller must pass every sensitive field of every record in the call.
+- Text is read through one canonical view with an index back to the original: format and control characters
+  (bidi marks, zero-width characters, soft hyphen) dropped, NFKC (Arabic presentation forms become letters), digits
+  of any script folded to ASCII, Arabic diacritics and tatweel dropped, alef forms, yaa and alef maqsura, Persian yeh
+  and keheh, taa marbuta and haa folded, lower case.
+- Listed id, bank and category values (the caller passes them from the tagged fields of the records in the call) are
+  found by plain substring search on the letters and digits only, so any separator inside a value is ignored.
+- Salaries are compared as numbers over every run of digit groups joined by one or two punctuation or space
+  characters (`12,000`, `12 000`, `12.000`, `EGP.12000`, `١٢،٠٠٠`, `Mona,12000`). Known limit: `12k`.
+- Unlisted identifier shapes are swapped too: an 8+ digit number or IBAN (mask.py patterns, on the canonical view) and
+  a run of digit groups of 2 or more digits joined by single separators with 8 or more digits that is not a grouped
+  amount (`2851,2310,123456`). Dates, grouped amounts and decimal amounts are kept.
+- Over-matching is safe: restore puts it back. A value the caller did not pass in (a diagnosis typed in free text)
+  cannot be found, so the caller must pass every sensitive field of every record in the call.
 - `PlaceholderMap` holds placeholder -> original text for one call, in memory only. Its repr hides the content, and
   pickling and copying refuse. `close()` empties it at the end of the call.
-- `restore` accepts only exact placeholders this map issued. Anything that looks like a placeholder but is not an
-  exact issued one (invented, other digits, other brackets, spaces inside) refuses the whole reply.
+- `restore` accepts only exact placeholders this map issued; any other bracket pair or placeholder-like word left
+  after substitution refuses the whole reply.
 - Any doubt refuses with a closed reason that never carries content: input that already holds a placeholder shape,
-  an unknown class, a value of the wrong type or under 3 characters, too many entries, or a residual after swapping."""
+  an unknown class, a value or leaf of the wrong type, a value under 3 characters, too many entries, or a residual."""
 from __future__ import annotations
 
 import re
@@ -30,27 +36,24 @@ from collections.abc import Mapping
 from decimal import Decimal, InvalidOperation
 from types import MappingProxyType
 
-from .mask import _DATE, _IBAN, _NUMBER, _fold_digits, _iban_ok
+from .mask import _DATE, _IBAN, _INVISIBLE, _NUMBER, _iban_ok
 
 MAX_CHARS = 100_000
 MAX_ENTRIES = 500
 MAX_DEPTH = 32
 MIN_VALUE_CHARS = 3
+MAX_GROUPS = 8  # a salary is matched over at most this many digit groups
 CLASSES = MappingProxyType({"identity_document": "ID", "bank_details": "BANK", "salary": "SALARY",
                             "sensitive_category": "SENSITIVE"})
 REASONS = ("not_text", "too_large", "too_deep", "unknown_class", "bad_value", "placeholder_in_input",
            "too_many_values", "residual", "unknown_placeholder", "map_closed")
 PLACEHOLDER_RE = re.compile(r"\[\[(ID|BANK|SALARY|SENSITIVE|NUM)_([1-9][0-9]{0,3})\]\]")
-# Anything a model might produce from a placeholder: other brackets, spaces, case or digits. Checked on NFKC text.
-_LOOSE = re.compile(r"[\[⟦【]\s*[\[⟦]?\s*(?:id|bank|salary|sensitive|num)\s*[_\-\s]?\s*\d+\s*[\]⟧】]",
-                    re.IGNORECASE)
-_BARE = re.compile(r"(?<![A-Za-z0-9])(?:id|bank|salary|sensitive|num)_\d+(?![0-9])", re.IGNORECASE)
-# Between two characters of a value: separators, invisible characters, Arabic diacritics and tatweel
-_GAP = r"[\s\-./_() ­ـً-ٰٟ​-‏‐-―⁠﻿]*"
-_ARABIC = {"ا": "[اأإآٱ]", "أ": "[اأإآٱ]", "إ": "[اأإآٱ]", "آ": "[اأإآٱ]", "ٱ": "[اأإآٱ]",
-           "ي": "[يى]", "ى": "[يى]", "ة": "[ةه]", "ه": "[ةه]"}
-_STRIP = re.compile(_GAP.replace("*", "+"))
-_AMOUNT = re.compile(r"(?<![\d.,٫٬])\d{1,3}(?:[,٬]\d{3})+(?:[.٫]\d+)?(?![\d,٬])|(?<![\d.,٫٬])\d+(?:[.٫]\d+)?(?![\d])")
+# Placeholder-like shapes, checked on the canonical view: other brackets, spaces, escapes, tags or digits
+_LOOSE = re.compile(r"\[\s*\[|\]\s*\]|[⟦⟧【】]|\[\s*(?:id|bank|iban|salary|sensitive|num)\s*[_\-\s]?\s*\d+\s*\]")
+_BARE = re.compile(r"(?<![a-z0-9])(?:id|bank|iban|salary|sensitive|num)_\d+(?![0-9])")
+_FOLD = {**{c: "ا" for c in "أإآٱ"}, "ى": "ي", "ی": "ي", "ک": "ك", "ة": "ه", "ۀ": "ه"}
+_GROUPED = re.compile(r"\d{1,3}(?:([,. ])\d{3})(?:\1\d{3})*(?:[.,]\d{1,3})?|\d+[.]\d{1,3}")
+_DIGITS = re.compile(r"\d+")
 
 
 class PlaceholderRefused(Exception):
@@ -112,15 +115,40 @@ class PlaceholderMap:
         return self._orig[ph]
 
 
-def _has_loose(text: str) -> bool:
-    return bool(_LOOSE.search(_fold_digits(unicodedata.normalize("NFKC", text))))
+def _drop(c: str) -> bool:
+    cat = unicodedata.category(c)
+    return (cat == "Cf" or (cat == "Cc" and c not in "\t\n\r") or ord(c) in _INVISIBLE or c == "\u0640"
+            or (cat == "Mn" and "\u0600" <= c <= "\u06ff"))
+
+
+def _canon(text: str) -> tuple[str, list]:
+    """The canonical view of `text` and, for each of its characters, the index of the original character."""
+    out, idx = [], []
+    for i, ch in enumerate(text):
+        if _drop(ch):
+            continue
+        for c in unicodedata.normalize("NFKC", ch):
+            if _drop(c):
+                continue
+            if c.isdecimal():
+                c = str(unicodedata.decimal(c))
+            for c2 in _FOLD.get(c, c).lower():
+                out.append(c2)
+                idx.append(i)
+    return "".join(out), idx
+
+
+def _compact(c: str, idx: list) -> tuple[str, list]:
+    keep = [k for k, ch in enumerate(c) if ch.isalnum()]
+    return "".join(c[k] for k in keep), [idx[k] for k in keep]
 
 
 def _number(v):
-    if isinstance(v, bool):
+    if isinstance(v, bool) or not isinstance(v, (int, str, Decimal)):
         raise PlaceholderRefused("bad_value")
+    t = _canon(str(v).strip())[0].replace(",", "").replace("٬", "").replace("٫", ".")
     try:
-        d = Decimal(_fold_digits(str(v).strip()).replace(",", "").replace("٬", "").replace("٫", "."))
+        d = Decimal(t)
     except InvalidOperation:
         raise PlaceholderRefused("bad_value") from None
     if not d.is_finite() or d < 0:
@@ -128,45 +156,96 @@ def _number(v):
     return d
 
 
-def _pattern(value: str) -> re.Pattern:
-    """A value as a pattern: separators and invisible characters dropped, digits folded, Arabic variants joined."""
-    canon = _STRIP.sub("", _fold_digits(unicodedata.normalize("NFKC", value)))
-    if len(canon) < MIN_VALUE_CHARS:
-        raise PlaceholderRefused("bad_value")
-    return re.compile(_GAP.join(_ARABIC.get(c, re.escape(c)) for c in canon), re.IGNORECASE)
-
-
 def _compile(sensitive) -> tuple[list, dict]:
     if not isinstance(sensitive, Mapping):
         raise PlaceholderRefused("bad_value")
-    patterns, amounts = [], {}
+    words, amounts = [], {}
     for cls, values in sensitive.items():
         if cls not in CLASSES:
             raise PlaceholderRefused("unknown_class")
-        if isinstance(values, (str, bytes)) or not hasattr(values, "__iter__"):
+        if isinstance(values, (str, bytes, bytearray, Mapping)) or not hasattr(values, "__iter__"):
             raise PlaceholderRefused("bad_value")
         for v in values:
             if cls == "salary":
                 amounts[_number(v)] = CLASSES[cls]
-            elif isinstance(v, str):
-                patterns.append((_pattern(v), CLASSES[cls]))
-            elif isinstance(v, int) and not isinstance(v, bool):
-                patterns.append((_pattern(str(v)), CLASSES[cls]))
-            else:
+                continue
+            if isinstance(v, bool) or not isinstance(v, (str, int)):
                 raise PlaceholderRefused("bad_value")
-    return patterns, amounts
+            w = _compact(*_canon(str(v)))[0]
+            if len(w) < MIN_VALUE_CHARS:
+                raise PlaceholderRefused("bad_value")
+            words.append((w, CLASSES[cls]))
+    return words, amounts
 
 
-def _spans(folded: str, patterns, amounts) -> list:
-    spans = [(m.start(), m.end(), tag) for pat, tag in patterns for m in pat.finditer(folded) if m.end() > m.start()]
-    for m in _AMOUNT.finditer(folded):
-        tag = amounts.get(_number(m.group(0))) if amounts else None
-        if tag:
-            spans.append((m.start(), m.end(), tag))
-    dated = _DATE.sub(lambda m: "D" * len(m.group(0)), folded)  # dates are kept, as in mask.py
-    spans += [(m.start(), m.end(), "NUM") for m in _NUMBER.finditer(dated)]
-    spans += [(m.start(), m.end(), "BANK") for m in _IBAN.finditer(dated) if _iban_ok(m.group(0))]
+def _clusters(c: str, max_gap: int):
+    """Runs of digit groups in `c` joined by 1..max_gap non-alphanumeric characters other than a newline."""
+    groups = [(m.start(), m.end()) for m in _DIGITS.finditer(c)]
+    run = []
+    for g in groups:
+        gap = c[run[-1][1]:g[0]] if run else ""
+        if run and not (0 < len(gap) <= max_gap and not any(x.isalnum() or x == "\n" for x in gap)):
+            yield run
+            run = []
+        run.append(g)
+    if run:
+        yield run
+
+
+def _salary_spans(c: str, amounts: dict) -> list:
+    spans = []
+    for run in _clusters(c, 2):
+        for i in range(len(run)):
+            for j in range(i, min(len(run), i + MAX_GROUPS)):
+                digits = "".join(c[a:b] for a, b in run[i:j + 1])
+                cands = [Decimal(digits)]
+                if j > i and c[run[j - 1][1]:run[j][0]].strip() in (".", ",", "٫", "،"):
+                    cands.append(Decimal("".join(c[a:b] for a, b in run[i:j]) + "." + c[run[j][0]:run[j][1]]))
+                if any(d in amounts for d in cands):
+                    spans.append((run[i][0], run[j][1], "SALARY"))
     return spans
+
+
+def _shape_spans(c: str) -> list:
+    dated = _DATE.sub(lambda m: "D" * len(m.group(0)), c)  # dates are kept, as in mask.py
+    spans = [(m.start(), m.end(), "NUM") for m in _NUMBER.finditer(dated)]
+    spans += [(m.start(), m.end(), "BANK") for m in _IBAN.finditer(dated) if _iban_ok(m.group(0))]
+    for run in _clusters(dated, 1):
+        a, b = run[0][0], run[-1][1]
+        if (len(run) > 1 and sum(y - x for x, y in run) >= 8 and all(y - x >= 2 for x, y in run)
+                and not _GROUPED.fullmatch(dated, a, b)):
+            spans.append((a, b, "NUM"))
+    return spans
+
+
+def _word_spans(c: str, idx: list, words: list) -> list:
+    """Listed values on the letters and digits only, as spans of the canonical view."""
+    comp, cidx = _compact(c, list(range(len(c))))
+    spans = []
+    for w, tag in words:
+        at = comp.find(w)
+        while at >= 0:
+            spans.append((cidx[at], cidx[at + len(w) - 1] + 1, tag))
+            at = comp.find(w, at + 1)
+    return spans
+
+
+def _find(text: str, words: list, amounts: dict) -> list:
+    """Spans of the original text to swap, merged; the first tag of a merged span wins."""
+    c, idx = _canon(text)
+    spans = _word_spans(c, idx, words) + _shape_spans(c) + (_salary_spans(c, amounts) if amounts else [])
+    merged = []
+    for s, e, tag in sorted((idx[s], idx[e - 1] + 1, tag) for s, e, tag in spans if e > s):
+        if merged and s < merged[-1][1]:
+            merged[-1][1] = max(merged[-1][1], e)
+        else:
+            merged.append([s, e, tag])
+    return merged
+
+
+def _placeholder_like(text: str) -> bool:
+    c = _canon(text)[0].replace("\\", "")
+    return bool(_LOOSE.search(c) or _BARE.search(c))
 
 
 def swap(text, sensitive, pmap: PlaceholderMap) -> str:
@@ -175,24 +254,16 @@ def swap(text, sensitive, pmap: PlaceholderMap) -> str:
         raise PlaceholderRefused("not_text")
     if len(text) > MAX_CHARS:
         raise PlaceholderRefused("too_large")
-    if _has_loose(text):
+    if _placeholder_like(text):
         raise PlaceholderRefused("placeholder_in_input")
-    patterns, amounts = _compile(sensitive)
-    folded = _fold_digits(text)  # same length as text, so spans line up
-    merged = []  # overlapping spans become one placeholder over their union; the first tag wins
-    for start, end, tag in sorted(_spans(folded, patterns, amounts)):
-        if merged and start < merged[-1][1]:
-            merged[-1][1] = max(merged[-1][1], end)
-        else:
-            merged.append([start, end, tag])
+    words, amounts = _compile(sensitive)
     out, pos = [], 0
-    for start, end, tag in merged:
+    for start, end, tag in _find(text, words, amounts):
         out += [text[pos:start], pmap._issue(text[start:end], tag)]
         pos = end
     out.append(text[pos:])
     result = "".join(out)
-    rest = PLACEHOLDER_RE.sub(" ", result)  # nothing sensitive may be left outside the placeholders
-    if _spans(_fold_digits(rest), patterns, amounts):
+    if _find(PLACEHOLDER_RE.sub(" ", result), words, amounts):  # nothing sensitive left outside the placeholders
         raise PlaceholderRefused("residual")
     return result
 
@@ -203,29 +274,31 @@ def restore(reply, pmap: PlaceholderMap) -> str:
         raise PlaceholderRefused("not_text")
     if len(reply) > MAX_CHARS:
         raise PlaceholderRefused("too_large")
-    rest = _fold_digits(unicodedata.normalize("NFKC", PLACEHOLDER_RE.sub(" ", reply)))
-    if _LOOSE.search(rest) or _BARE.search(rest):  # a placeholder the model invented or altered
+    if _placeholder_like(PLACEHOLDER_RE.sub(" ", reply)):
         raise PlaceholderRefused("unknown_placeholder")
     return PLACEHOLDER_RE.sub(lambda m: pmap._original(m.group(0)), reply)
 
 
 def swap_value(value, sensitive, pmap: PlaceholderMap, depth: int = 0):
-    """A JSON-like tool result with every string leaf swapped; a salary number becomes its placeholder."""
+    """A JSON-like tool result with every string leaf swapped; a salary number becomes its placeholder. A leaf that
+    is not a string, int, float, bool or None refuses (fail closed)."""
     if depth > MAX_DEPTH:
         raise PlaceholderRefused("too_deep")
     if isinstance(value, dict):
         for k in value:
-            if not isinstance(k, str) or _has_loose(k) or swap(k, sensitive, PlaceholderMap()) != k:
+            if not isinstance(k, str) or _placeholder_like(k) or swap(k, sensitive, PlaceholderMap()) != k:
                 raise PlaceholderRefused("placeholder_in_input")  # keys are never swapped, so none may hold a value
         return {k: swap_value(v, sensitive, pmap, depth + 1) for k, v in value.items()}
     if isinstance(value, (list, tuple)):
         return [swap_value(v, sensitive, pmap, depth + 1) for v in value]
     if isinstance(value, str):
         return swap(value, sensitive, pmap)
-    if isinstance(value, (int, float)) and not isinstance(value, bool):
+    if value is None or isinstance(value, bool):
+        return value
+    if type(value) in (int, float):
         s = swap(str(value), sensitive, pmap)
         return value if s == str(value) else s
-    return value
+    raise PlaceholderRefused("bad_value")
 
 
 def restore_value(value, pmap: PlaceholderMap, depth: int = 0):
@@ -233,7 +306,7 @@ def restore_value(value, pmap: PlaceholderMap, depth: int = 0):
     if depth > MAX_DEPTH:
         raise PlaceholderRefused("too_deep")
     if isinstance(value, dict):
-        if any(not isinstance(k, str) or _has_loose(k) for k in value):
+        if any(not isinstance(k, str) or _placeholder_like(k) for k in value):
             raise PlaceholderRefused("unknown_placeholder")
         return {k: restore_value(v, pmap, depth + 1) for k, v in value.items()}
     if isinstance(value, (list, tuple)):

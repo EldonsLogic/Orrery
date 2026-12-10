@@ -7,7 +7,9 @@ import json
 
 import pytest
 
-from conftest import T0
+from dataclasses import replace
+
+from conftest import T0, World
 from identity import (IdentityError, InMemoryRepository, Membership, MembershipStatus,
                       Person, Realm, RealmConfig, TenantState, TenantStatus,
                       TestOnlyHmacSha256Signer)
@@ -34,7 +36,8 @@ def _world():
 
 def _mint(repo, grants, **over):
     args = dict(tenant="t1", agent_id="agt_1", grant_id="gr_1", grant_version=3,
-                run_id="run_1", on_behalf_of="p1", thread_id="th_1", now=T0)
+                run_id="run_1", on_behalf_of="p1", obo_session_version=1,
+                thread_id="th_1", now=T0)
     args.update(over)
     return issue_run_token(CFG, grants, repo, **args)
 
@@ -313,3 +316,103 @@ def test_grant_read_needs_exact_active_and_version():
         grants.put(bad)
         assert _code(lambda: verify_run_token(token, CFG, grants, repo, now=T0,
                                               tenant="t1")) == "IDN-077"
+
+
+# --- Partner review of #664 (M1, M2, L1): session-version binding ---------------
+
+def _world_svc():
+    w = World()
+    grants = InMemoryAgentGrants()
+    grants.put(AgentGrant("t-a", "agt_1", "gr_1", 1, True, "C1"))
+    return w, grants
+
+
+def _mint_svc(w, grants, sv=None):
+    if sv is None:
+        sv = w.repo.get_membership("p-owner", "t-a").session_version
+    return issue_run_token(CFG, grants, w.repo, tenant="t-a", agent_id="agt_1",
+                           grant_id="gr_1", grant_version=1, run_id="run_1",
+                           on_behalf_of="p-owner", obo_session_version=sv,
+                           thread_id=None, now=T0)
+
+
+def _verify_svc(w, grants, token):
+    return verify_run_token(token, CFG, grants, w.repo, now=T0, tenant="t-a")
+
+
+def test_token_carries_on_behalf_of_session_version():
+    w, grants = _world_svc()
+    token, _ = _mint_svc(w, grants)
+    sv = w.repo.get_membership("p-owner", "t-a").session_version
+    assert _verify_svc(w, grants, token).on_behalf_of_session_version == sv
+
+
+def test_suspend_then_restore_does_not_revive_token():
+    w, grants = _world_svc()
+    token, _ = _mint_svc(w, grants)
+    w.idn.suspend_membership("p-owner", "t-a")
+    assert _code(lambda: _verify_svc(w, grants, token)) == "IDN-009"
+    m = w.repo.get_membership("p-owner", "t-a")
+    w.repo.put_membership(replace(m, status=MembershipStatus.ACTIVE))
+    assert _code(lambda: _verify_svc(w, grants, token)) == "IDN-009"
+
+
+def test_remove_then_readd_does_not_revive_token():
+    w, grants = _world_svc()
+    token, _ = _mint_svc(w, grants)
+    w.idn.remove_membership("p-owner", "t-a")
+    assert _code(lambda: _verify_svc(w, grants, token)) == "IDN-009"
+    w.repo.put_membership(Membership("p-owner", "t-a",
+                                     session_version=w.idn.next_session_version("p-owner", "t-a")))
+    assert _code(lambda: _verify_svc(w, grants, token)) == "IDN-009"
+
+
+def test_tenant_suspend_then_reopen_does_not_revive_token():
+    w, grants = _world_svc()
+    token, _ = _mint_svc(w, grants)
+    w.idn.suspend_tenant("t-a")
+    assert _code(lambda: _verify_svc(w, grants, token)) == "IDN-011"
+    w.repo.put_tenant(TenantState("t-a"))
+    assert _code(lambda: _verify_svc(w, grants, token)) == "IDN-009"
+
+
+def test_revoked_sessions_end_token_and_block_remint_with_old_version():
+    """M2: after the person's sessions are revoked, the run token is refused and a
+    re-mint with the starting session's version is refused too."""
+    w, grants = _world_svc()
+    old_sv = w.repo.get_membership("p-owner", "t-a").session_version
+    token, _ = _mint_svc(w, grants)
+    w.idn.revoke_sessions("p-owner", "t-a", "logout")
+    assert _code(lambda: _verify_svc(w, grants, token)) == "IDN-009"
+    assert _code(lambda: _mint_svc(w, grants, sv=old_sv)) == "IDN-009"
+
+
+@pytest.mark.parametrize("sv", [True, "1", 1.0, 0, -1, None])
+def test_mint_refuses_bad_session_version(sv):
+    repo, grants = _world()
+    assert _code(lambda: _mint(repo, grants, obo_session_version=sv)) == "IDN-051"
+
+
+def test_forged_session_version_claim_refused():
+    repo, grants = _world()
+    token, _ = _mint(repo, grants)
+    for value, code in ((True, "IDN-008"), ("1", "IDN-008"), (2, "IDN-009")):
+        forged = _forge(token, lambda c, v=value: c.update(osv=v))
+        assert _code(lambda: verify_run_token(forged, CFG, grants, repo, now=T0,
+                                              tenant="t1")) == code
+
+
+class _RaisingSigner(TestOnlyHmacSha256Signer):
+    __test__ = False
+
+    def verify(self, data, signature):
+        raise ValueError("bad key material")
+
+
+def test_signer_error_is_a_typed_refusal():
+    repo, grants = _world()
+    token, _ = _mint(repo, grants)
+    cfg = AgentRunConfig(issuer="https://id.test", audience="https://agents.test",
+                         signer=_RaisingSigner(KEY, "kid-1"))
+    assert _code(lambda: verify_run_token(token, cfg, grants, repo, now=T0,
+                                          tenant="t1")) == "IDN-003"

@@ -26,7 +26,7 @@ RUN_TOKEN_TYPE = "agent_run"
 RUN_MIN_TTL, RUN_MAX_TTL = 60, 300  # fail-closed default; founder question Q-852
 DATA_CLASSES = ("C0", "C1", "C2", "C3")  # C4 is never readable by an agent (ALP-016)
 RUN_CLAIM_KEYS = frozenset({"iss", "aud", "tid", "kind", "agt", "gid", "gver", "rid",
-                            "obo", "thid", "dcl", "iat", "nbf", "exp", "jti"})
+                            "obo", "osv", "thid", "dcl", "iat", "nbf", "exp", "jti"})
 
 
 @dataclass(frozen=True)
@@ -65,6 +65,10 @@ class AgentGrant:
 
 
 class AgentGrantPort(Protocol):
+    """Store duty (ALP-022): every state change of a grant raises its version (a
+    version is never reused, including after off then on), and `active` is False
+    for a paused, suspended, expired (trusted clock), revoked or killed grant."""
+
     def get_grant(self, tenant_id: str, grant_id: str) -> Optional[AgentGrant]: ...
 
 
@@ -83,14 +87,17 @@ class InMemoryAgentGrants:
 
 @dataclass(frozen=True)
 class AgentRunClaims:
-    """Result of `verify_run_token`. Holding one proves nothing later: consumers
-    call `verify_run_token` with the raw token on every use."""
+    """Result of `verify_run_token`: identity only. It grants nothing: the gateway
+    still intersects the grant with the on-behalf-of person's current permissions
+    and scope on every call (ALP-006). Holding one proves nothing later; no
+    consumer API takes this object, only the raw token, verified on every use."""
     tenant: str
     agent_id: str
     grant_id: str
     grant_version: int
     run_id: str
     on_behalf_of: str
+    on_behalf_of_session_version: int
     thread_id: Optional[str]
     max_data_class: str
     issued_at: int
@@ -111,7 +118,7 @@ def _current_grant(grants, tenant, agent_id, grant_id, version) -> AgentGrant:
     return grant
 
 
-def _check_principal(repo, tenant, person_id) -> None:
+def _check_principal(repo, tenant, person_id, session_version) -> None:
     """The on-behalf-of person must be an active member of an open tenant, read now.
     Rows are checked as strictly as the grant: exact record types, the ids asked
     for, enum members by identity and `active is True`; any other shape is IDN-078."""
@@ -142,6 +149,10 @@ def _check_principal(repo, tenant, person_id) -> None:
         raise IdentityError("IDN-078", "membership_row")
     if member.status is not MembershipStatus.ACTIVE:
         raise IdentityError("IDN-009")
+    if not _is_int(member.session_version):
+        raise IdentityError("IDN-078", "membership_row")
+    if member.session_version != session_version:  # sessions revoked since the token
+        raise IdentityError("IDN-009")
 
 
 def _header(cfg: AgentRunConfig) -> dict:
@@ -150,19 +161,24 @@ def _header(cfg: AgentRunConfig) -> dict:
 
 def issue_run_token(cfg: AgentRunConfig, grants, repo, *, tenant: str, agent_id: str,
                     grant_id: str, grant_version: int, run_id: str, on_behalf_of: str,
-                    thread_id: Optional[str], now: int) -> tuple:
-    """Return (token, expires_at). The grant version must be the current one."""
-    if not isinstance(cfg, AgentRunConfig) or not _is_int(now) or not _is_int(grant_version):
+                    obo_session_version: int, thread_id: Optional[str], now: int) -> tuple:
+    """Return (token, expires_at). The grant version and the on-behalf-of
+    membership's session version must both be the current ones; for a chat run the
+    caller passes the session version of the human session that started the run,
+    so a run whose starter's sessions were revoked cannot re-mint (Q-853)."""
+    if (not isinstance(cfg, AgentRunConfig) or not _is_int(now) or not _is_int(grant_version)
+            or not _is_int(obo_session_version) or obo_session_version < 1):
         raise IdentityError("IDN-051")
     if (not all(_is_str(v) for v in (tenant, agent_id, grant_id, run_id, on_behalf_of))
             or not (thread_id is None or _is_str(thread_id))):
         raise IdentityError("IDN-051")
     grant = _current_grant(grants, tenant, agent_id, grant_id, grant_version)
-    _check_principal(repo, tenant, on_behalf_of)
+    _check_principal(repo, tenant, on_behalf_of, obo_session_version)
     exp = now + cfg.ttl
     claims = {"iss": cfg.issuer, "aud": cfg.audience_for(tenant), "tid": tenant,
               "kind": PrincipalKind.AGENT.value, "agt": agent_id, "gid": grant_id,
-              "gver": grant_version, "rid": run_id, "obo": on_behalf_of, "thid": thread_id,
+              "gver": grant_version, "rid": run_id, "obo": on_behalf_of,
+              "osv": obo_session_version, "thid": thread_id,
               "dcl": grant.max_data_class, "iat": now, "nbf": now, "exp": exp,
               "jti": secrets.token_urlsafe(16)}
     signing_input = _b64e(_dump(_header(cfg))) + "." + _b64e(_dump(claims))
@@ -186,14 +202,18 @@ def verify_run_token(token, cfg: AgentRunConfig, grants, repo, *, now: int,
     if not isinstance(alg, str) or alg in FORBIDDEN_ALGS or header != _header(cfg):
         raise IdentityError("IDN-002")
     sig = _b64d(parts[2])
-    if not sig or not cfg.signer.verify((parts[0] + "." + parts[1]).encode("ascii"), sig):
+    try:
+        good = bool(sig) and cfg.signer.verify((parts[0] + "." + parts[1]).encode("ascii"), sig)
+    except Exception:
+        good = False
+    if good is not True:
         raise IdentityError("IDN-003")
     c = _json(_b64d(parts[1]))
     if set(c) != RUN_CLAIM_KEYS:
         raise IdentityError("IDN-008")
     if not (all(_is_str(c[k]) for k in ("iss", "aud", "tid", "kind", "agt", "gid", "rid",
                                          "obo", "jti"))
-            and all(_is_int(c[k]) for k in ("gver", "iat", "nbf", "exp"))
+            and all(_is_int(c[k]) for k in ("gver", "osv", "iat", "nbf", "exp"))
             and (c["thid"] is None or _is_str(c["thid"])) and c["dcl"] in DATA_CLASSES):
         raise IdentityError("IDN-008")
     if c["kind"] != PrincipalKind.AGENT.value:
@@ -213,6 +233,6 @@ def verify_run_token(token, cfg: AgentRunConfig, grants, repo, *, now: int,
     grant = _current_grant(grants, tenant, c["agt"], c["gid"], c["gver"])
     if grant.max_data_class != c["dcl"]:
         raise IdentityError("IDN-077")
-    _check_principal(repo, tenant, c["obo"])
+    _check_principal(repo, tenant, c["obo"], c["osv"])
     return AgentRunClaims(c["tid"], c["agt"], c["gid"], c["gver"], c["rid"], c["obo"],
-                          c["thid"], c["dcl"], c["iat"], c["exp"], c["jti"])
+                          c["osv"], c["thid"], c["dcl"], c["iat"], c["exp"], c["jti"])

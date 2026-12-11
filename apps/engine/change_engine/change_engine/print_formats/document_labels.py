@@ -1,7 +1,7 @@
-"""Bilingual labels for the branded quote and purchase order templates (ERP-016).
+"""Bilingual labels for the branded quote, purchase order and delivery note templates.
 
 Labels shared with the tax invoice stay in ``BILINGUAL_LABELS`` (ERP-007). The labels below are
-new in ERP-016. Their Arabic wording was drafted without a native-speaker review and is
+new in ERP-016 or ERP-025. Their Arabic wording was drafted without a native-speaker review and is
 UNREVIEWED under ADR-0033 (a native Arabic speaker must review the document set before any
 customer sees it). Every key here is listed in ``UNREVIEWED_ARABIC_LABELS``; a reviewer removes a
 key from that set only after approving its wording.
@@ -55,6 +55,9 @@ DOCUMENT_LABELS: dict[str, tuple[str, str]] = {
     # the line amounts, shown on its own; it is never subtracted again.
     "invoice_discount_included": ("خصم الفاتورة (مشمول في مبالغ البنود)",
                                   "Invoice discount (included in line amounts)"),
+    # ERP-025: the Arabic follows the trading Blueprint fixture's name for the record.
+    "delivery_note_title": ("إذن تسليم", "Delivery Note"),
+    "delivery_note_number": ("رقم إذن التسليم", "Delivery Note Number"),
 }
 
 UNREVIEWED_ARABIC_LABELS: frozenset[str] = frozenset(DOCUMENT_LABELS)

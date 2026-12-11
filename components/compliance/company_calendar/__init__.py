@@ -1,6 +1,7 @@
 """Per-company calendar and week settings (CMP-023), holidays (CMP-024) and time zones (CMP-026)."""
 
 from .holidays import (
+    Announcement,
     Holiday,
     HolidayCalendar,
     HolidayOverride,
@@ -20,6 +21,7 @@ from .settings import (
 from .timezones import business_date, company_zone, to_local, to_utc
 
 __all__ = [
+    "Announcement",
     "CalendarSettingsError",
     "CompanyCalendarSettings",
     "DayHours",

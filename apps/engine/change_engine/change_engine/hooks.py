@@ -100,7 +100,12 @@ doc_events = {
     "Scheduled Job Type": {"validate": "change_engine.rq_job_controller.refuse_overridden_scheduled_job"},
 }
 
-scheduler_events = {"all": ["change_engine.adapter.record_events.publish_pending"]}
+scheduler_events = {
+    "all": ["change_engine.adapter.record_events.publish_pending"],
+    # ERP-034 (Q-41, Q-563): the owner's weekly self-approved review report; raises on a
+    # site with an approval journal until a reviewed owner delivery is wired.
+    "weekly": ["change_engine.guarded_apply.self_approval_review.deliver_scheduled_reviews"],
+}
 
 # Jinja print-format helper for bilingual Arabic/English tax invoice rendering (ERP-007).
 jinja = {

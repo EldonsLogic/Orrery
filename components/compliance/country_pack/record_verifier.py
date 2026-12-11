@@ -184,7 +184,9 @@ def check_signature(verifier: SignatureVerifier, key: PublishKey, domain: bytes,
 
 def bundle_files(bundle: PackBundle) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     """The `files` list recomputed from the bundle's exact bytes, sorted by path (ADR-0071 1.1, 1.2), and each
-    file strictly parsed; the closed file set, sizes, UTF-8 without a byte order mark refuse `file_set_invalid`."""
+    file strictly parsed; the closed file set, sizes, UTF-8 without a byte order mark refuse `file_set_invalid`.
+    Only the names in the bundle are seen: other entries in the store's version directory are not yet refused
+    (`read_bundle` reads the known names only; slice 2 or the CMP-043 store port must pass every name held)."""
     names = set(bundle.contents)
     if bundle.unreadable or not _REQUIRED_FILES <= names or not names <= set(BUNDLE_FILES):
         raise PackStoreRefusal("file_set_invalid", "the bundle is not the closed file set")
@@ -213,12 +215,15 @@ def verify_record(token: Any, *, trust: PublishTrust, signature_verifier: Signat
 
     `pin` and `index_entry` use the contract's field names. Precondition: the caller (CMP-043) took `index_entry`
     from an index it verified under an active key. Not checked yet: the step 7 `predecessor` and `supersedes`
-    rules and step 9.
+    rules and step 9. Within step 6 the key and the signature are checked on the parsed body before the contract
+    schema, so unsigned store bytes never reach the schema, whose cost can grow with the payload (ADR-0071 treats
+    the store as hostile); `check_key` reads only `kid`, `keyEnv` and `supersedes` and copes with any type.
     """
     if any(index_entry.get(f) != pin.get(f) for f in ("version", "contentDigest", "publishId")):
         raise PackStoreRefusal("pin_digest_mismatch", "the pin is not the index entry")
     envelope = parse_envelope(token)
     record = envelope.body
+    check_signature(signature_verifier, check_key(trust, record, index=False), RECORD_DOMAIN, envelope)
     try:
         if next(trust.record_schema.iter_errors(record), None) is not None:
             raise ValueError("does not match the contract schema")
@@ -227,7 +232,6 @@ def verify_record(token: Any, *, trust: PublishTrust, signature_verifier: Signat
             semver_key(record["predecessor"]["version"])
     except Exception:  # fail closed; schema text can carry payload content, so no detail leaves this function
         raise PackStoreRefusal("record_malformed", "the record does not match the contract") from None
-    check_signature(signature_verifier, check_key(trust, record, index=False), RECORD_DOMAIN, envelope)
     if any(record[f] != pin.get(f) for f in ("countryCode", "packId", "version")) \
             or record["publishId"] != index_entry.get("publishId"):
         raise PackStoreRefusal("record_mismatch", "the record is not the pinned index entry")

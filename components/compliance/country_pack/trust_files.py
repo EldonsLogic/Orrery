@@ -111,8 +111,8 @@ def load_publish_trust(configured_key_env: Any, *, assertion_verifier: Assertion
     key_env = deployment_key_env(configured_key_env)
     try:
         revoked = set() if deny_list is None else set(_versioned_list(_read(deny_list), "revokedKids"))
-        if not all(type(kid) is str for kid in revoked):
-            raise ValueError("bad deny-list entry")
+        if not all(type(kid) is str and _KID.fullmatch(kid) for kid in revoked):
+            raise ValueError("bad deny-list entry")  # a mistyped kid would silently revoke nothing
         keys: dict[str, PublishKey] = {}
         for entry in _versioned_list(_read(directory / f"trusted_publish_keys.{key_env}.json"), "keys"):
             entry = _fields(entry, "kid", "keyEnv", "publicKey", "status")

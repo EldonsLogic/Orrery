@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import base64
 import copy
+import dataclasses
 import hashlib
 import hmac
 import json
@@ -91,13 +92,14 @@ class RecordVerifierTests(unittest.TestCase):
             _key("cpk-test-revoked", PK_REVOKED, "revoked")]})
         self.trust = load_publish_trust("dev", assertion_verifier=None, directory=Path(self.tmp.name))
 
-    def verify(self, record=None, token=None, pin=None, entry=None, bundle=BUNDLE, trust=None):
+    def verify(self, record=None, token=None, pin=None, entry=None, bundle=BUNDLE, trust=None, verifier=None):
         record = _record() if record is None else record
         pin = {**{k: record[k] for k in ("countryCode", "packId", "version", "contentDigest", "publishId")},
                **(pin or {})}
         entry = {**{k: pin[k] for k in ("version", "contentDigest", "publishId")}, **(entry or {})}
         return verify_record(_token(record) if token is None else token, trust=trust or self.trust,
-                             signature_verifier=FakeVerifier(), pin=pin, index_entry=entry, bundle=bundle)
+                             signature_verifier=verifier or FakeVerifier(), pin=pin, index_entry=entry,
+                             bundle=bundle)
 
     def refuses(self, code: str, **kwargs) -> PackStoreRefusal:
         with self.assertRaises(PackStoreRefusal) as ctx:
@@ -132,7 +134,7 @@ class RecordVerifierTests(unittest.TestCase):
         good = canonical_json(_record())
         bad_payloads = [good.replace(b'"v":1', b'"v":1,"v":1'), good.replace(b'"v":1', b'"v":1.0'),
                         good.replace(b'"v":1', b'"v":1e0'), good.replace(b'"v":1', b'"v":-1'),
-                        good.replace(b'"v":1', b'"v": 1'), b'{"v":1}', canonical_json({**_record(), "x": 1}),
+                        good.replace(b'"v":1', b'"v": 1'), canonical_json({**_record(), "x": 1}),
                         canonical_json({k: v for k, v in _record().items() if k != "diffDigest"}),
                         good.replace(b'"size":', b'"size":9007199254740992', 1), b"\xef\xbb\xbf" + good,
                         good[:-1] + b',"pad":"' + b"x" * 65536 + b'"}']
@@ -141,6 +143,45 @@ class RecordVerifierTests(unittest.TestCase):
                    "cpr1." + _token(_record()).split(".", 1)[1].replace("-", "+"), _token(_record()).encode()]
         for token in tokens:
             self.assertFalse(self.refuses("record_malformed", token=token).security)
+        # Canonical but with no `kid`: the key check now comes before the contract schema (Eldon, round 1).
+        self.assertTrue(self.refuses("key_unknown", token=_token({}, payload=b'{"v":1}')).security)
+
+    def test_unsigned_payload_never_reaches_the_schema(self) -> None:  # Eldon round 1; RULES 42 M1, M2
+        calls = []
+        schema = self.trust.record_schema
+
+        class Spy:
+            def iter_errors(self, instance):
+                calls.append(instance)
+                return schema.iter_errors(instance)
+
+        spied = dataclasses.replace(self.trust, record_schema=Spy())
+        self.verify(trust=spied)
+        self.assertEqual(len(calls), 1)  # positive control: the spy is wired in
+        calls.clear()
+        one = _record(signOffs=_record()["signOffs"][:1])  # one sign-off: also a schema fault
+        refs = [{"": n} for n in range(5000)]  # uniqueItems, no maxItems: costly for the schema to compare
+        big, unknown = (canonical_json(_record(evidenceRefs=refs, **kid)) for kid in ({}, {"kid": "cpk-not-a-key"}))
+        cases = [("key_wrong_environment", _token(_record(keyEnv="production"))),  # totp in production: schema fault
+                 ("key_revoked", _token(dict(one, kid="cpk-test-revoked"), public=PK_REVOKED)),
+                 ("signature_invalid", _token(one, public=PK_RETIRED)),
+                 ("signature_invalid", f"cpr1.{_b64(big)}.{_b64(bytes(64))}"),
+                 ("key_unknown", _token({}, payload=unknown))]
+        for code, token in cases:
+            self.assertTrue(self.refuses(code, token=token, trust=spied).security)
+        self.assertEqual(calls, [])
+
+    def test_verifier_error_or_non_true_result_refuses(self) -> None:  # RULES 42 M4: never fail open
+        class Raising:
+            def verify(self, public_key: bytes, message: bytes, signature: bytes) -> bool:
+                raise RuntimeError("synthetic verifier failure")
+
+        class Truthy:
+            def verify(self, public_key: bytes, message: bytes, signature: bytes) -> bool:
+                return 1  # type: ignore[return-value]
+
+        for verifier in (Raising(), Truthy()):
+            self.assertTrue(self.refuses("signature_invalid", verifier=verifier).security)
 
     def test_other_domain_or_record_type_does_not_verify(self) -> None:  # CMP39-T04
         for domain in (INDEX_DOMAIN, b"synthetic-other-grant-v1\n", b""):
@@ -153,7 +194,7 @@ class RecordVerifierTests(unittest.TestCase):
                                                else data + b" "})
             self.refuses("content_digest_mismatch", bundle=PackBundle(Path("synthetic"), changed, {}))
 
-    def test_file_set_is_closed(self) -> None:  # CMP39-T06, T26 (a carried key, founders or product-choice file)
+    def test_file_set_is_closed(self) -> None:  # CMP39-T06, T26 partly: names in the bundle only (RULES 42 M3)
         contents = dict(BUNDLE.contents)
         bad = [dict(contents, **{"trusted_publish_keys.dev.json": b"{}"}), dict(contents, **{"lanes.json": b"{}"}),
                dict(contents, **{"product_choice_paths.json": b"{}"}),
@@ -261,6 +302,9 @@ class TrustFileTests(unittest.TestCase):
                         directory=self.dir)  # no staging file
         self.assertCode("trust_config_unavailable", self.load, {"v": 1, "keys": []},
                         deny_list=self.dir / "missing.json")
+        for entry in ("cpk-a ", 1):  # a mistyped deny-list entry must not be ignored (RULES 42 L2)
+            deny = _write(self.tmp.name, "deny.json", {"v": 1, "revokedKids": [entry]})
+            self.assertCode("trust_config_unavailable", self.load, {"v": 1, "keys": [good]}, deny_list=deny)
         self.assertCode("trust_config_unavailable", self.load, {"v": 1, "keys": []}, contracts=self.dir)
         self.assertCode("trust_config_unavailable", load_signers, directory=self.dir, founders=FOUNDERS)
 

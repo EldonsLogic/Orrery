@@ -1,0 +1,156 @@
+'use client';
+
+// WEB-035: omnichannel inbox on fixtures. Read only: nothing here replies, sends or confirms. Customer text is
+// untrusted (contracts/connector-messaging.md section 2): plain text only, never markup, never a link.
+import Link from 'next/link';
+import { useState } from 'react';
+import { useLocale, useTranslations } from 'next-intl';
+import { Alert, Badge } from '../../ui';
+import { byTime, contactNames, conversations, deliveryOf, threadOf, timeOf, type Conversation, type Message } from './fixture';
+// The same page and card styles as the CRM screens.
+import styles from '../crm/Crm.module.css';
+import own from './Inbox.module.css';
+
+// One formatter per locale: every bubble asks for it on every render.
+const formats = new Map<string, Intl.DateTimeFormat>();
+function formatFor(locale: string) {
+  let format = formats.get(locale);
+  if (!format) {
+    format = new Intl.DateTimeFormat(locale, { day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: 'UTC', timeZoneName: 'short' });
+    formats.set(locale, format);
+  }
+  return format;
+}
+
+function useText() {
+  const t = useTranslations('inbox');
+  const format = formatFor(useLocale());
+  return {
+    t,
+    when: (iso: string) => <time dateTime={iso}>{format.format(new Date(iso))}</time>,
+    whenText: (iso: string) => format.format(new Date(iso)),
+    // An internal contact reference is never shown as a name.
+    nameOf: (c: Conversation) => contactNames[c.contactRef] ?? t('unknownContact'),
+  };
+}
+
+const STATE_TONE = { open: 'success', closed: 'neutral', blocked: 'danger' } as const;
+
+/** Denied and not-found keep a page heading; it never names a contact. */
+function Blocked({ message }: { message: 'denied' | 'notFound' }) {
+  const { t } = useText();
+  return (
+    <div className={styles.page}>
+      <h1 className={styles.title}>{t('title')}</h1>
+      <Alert tone="warning">{t(message)}</Alert>
+    </div>
+  );
+}
+
+/** One line for the list: the customer's or our words, or what stands in for them. */
+function Preview({ message }: { message: Message }) {
+  const { t } = useText();
+  if (message.kind === 'inbound_message') return message.content.type === 'text' ? <bdi>{message.content.text}</bdi> : <>{t('unsupported')}</>;
+  return message.text ? <bdi>{message.text}</bdi> : <>{t('templateSent')}</>;
+}
+
+export function ConversationList({ allowed, rows }: { allowed: boolean; rows: readonly Conversation[] }) {
+  const { t, when, nameOf } = useText();
+  if (!allowed) return <Blocked message="denied" />;
+  const latest = (c: Conversation) => threadOf(c.conversationId).at(-1);
+  const sorted = [...rows].sort((a, b) => byTime(latest(b), latest(a)));
+  return (
+    <div className={styles.page}>
+      <header className={styles.head}>
+        <h1 className={styles.title}>{t('title')}</h1>
+        <p className={styles.muted}>{t('sampleNotice')}</p>
+      </header>
+      <p className={styles.muted}>{t('instagram')}</p>
+      {sorted.length === 0 ? (
+        <p className={styles.muted}>{t('empty')}</p>
+      ) : (
+        <ul className={styles.cards}>
+          {sorted.map((c) => {
+            const last = latest(c);
+            return (
+              <li key={c.conversationId}>
+                <Link href={`/inbox/${c.conversationId}/`} className={`${styles.card} ${own.row}`}>
+                  <span className={own.top}>
+                    <span className={styles.cardTitle}><bdi>{nameOf(c)}</bdi></span>
+                    {last ? <span className={styles.muted}>{when(timeOf(last))}</span> : null}
+                  </span>
+                  {last ? <span className={own.preview}><Preview message={last} /></span> : null}
+                  <span className={own.badges}>
+                    <Badge>{t(`channel.${c.channel}`)}</Badge>
+                    <Badge tone={STATE_TONE[c.state]}>{t(`state.${c.state}`)}</Badge>
+                  </span>
+                </Link>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+function Bubble({ message, name }: { message: Message; name: string }) {
+  const { t, when } = useText();
+  const inbound = message.kind === 'inbound_message';
+  const delivery = inbound ? undefined : deliveryOf(message.messageId);
+  return (
+    <li className={`${own.bubble} ${inbound ? own.in : own.out}`}>
+      <p className={styles.muted}>{inbound ? <bdi>{name}</bdi> : t(`origin.${message.origin}`)}</p>
+      {message.kind === 'inbound_message' ? (
+        message.content.type === 'text' ? (
+          <p className={own.text} dir="auto">{message.content.text}</p>
+        ) : (
+          <p className={styles.muted}>{t('unsupported')}</p>
+        )
+      ) : message.text ? (
+        <p className={own.text} dir="auto">{message.text}</p>
+      ) : (
+        <p className={own.text}>
+          {t.rich('template', { name: message.templateId ?? '', d: (chunks) => <bdi dir="ltr">{chunks}</bdi> })}
+        </p>
+      )}
+      <p className={`${styles.muted} ${own.badges}`}>
+        {when(timeOf(message))}
+        {message.kind === 'inbound_message' ? message.content.flags.map((f) => <Badge key={f} tone="warning">{t(`flag.${f}`)}</Badge>) : null}
+        {delivery ? <Badge tone={delivery === 'failed' || delivery === 'expired' ? 'danger' : 'neutral'}>{t(`delivery.${delivery}`)}</Badge> : null}
+      </p>
+    </li>
+  );
+}
+
+export function Thread({ allowed, id, now }: { allowed: boolean; id: string; now?: number }) {
+  const { t, whenText, nameOf } = useText();
+  const [openedAt] = useState(() => Date.now());
+  const c = conversations.find((x) => x.conversationId === id);
+  if (!allowed || !c) return <Blocked message={allowed ? 'notFound' : 'denied'} />;
+  // The device clock only withdraws the offer once the stored time has passed. Whether a send is allowed is
+  // decided by the server, never here.
+  const windowAhead = c.windowOpenUntil !== null && Date.parse(c.windowOpenUntil) > (now ?? openedAt);
+  const reply =
+    c.state === 'blocked' ? t('reply.blocked')
+    : c.channel === 'sms' ? t('reply.sms')
+    : c.state === 'open' && c.windowOpenUntil && windowAhead ? t('reply.window', { time: whenText(c.windowOpenUntil) })
+    : t('reply.noWindow');
+  return (
+    <div className={styles.page}>
+      <Link href="/inbox/" className={`${styles.link} ${own.back}`}>{t('back')}</Link>
+      <header className={styles.head}>
+        <h1 className={styles.title}><bdi>{nameOf(c)}</bdi></h1>
+        <p className={own.badges}>
+          <Badge>{t(`channel.${c.channel}`)}</Badge>
+          <Badge tone={STATE_TONE[c.state]}>{t(`state.${c.state}`)}</Badge>
+        </p>
+        <p className={styles.muted}>{reply}</p>
+      </header>
+      <Alert tone="info">{t('untrusted')}</Alert>
+      <ol className={own.thread} aria-label={t('messages')}>
+        {threadOf(c.conversationId).map((m) => <Bubble key={m.messageId} message={m} name={nameOf(c)} />)}
+      </ol>
+    </div>
+  );
+}

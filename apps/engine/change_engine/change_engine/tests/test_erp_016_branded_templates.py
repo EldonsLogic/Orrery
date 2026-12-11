@@ -2985,5 +2985,123 @@ class TestHijriCellInLockedLayout(unittest.TestCase):
         self.assertNotRegex(css, r'bdi\[lang')
 
 
+# --------------------------------------------------------------------------------------
+# ERP-019 slice 1: numeric Hijri issue date on the quote and the purchase order
+# --------------------------------------------------------------------------------------
+class TestCommercialHijriDate(unittest.TestCase):
+    ON = {"compliance_profile": {"hijriDisplay": {"enabled": True}}}
+    # kind -> (data factory, renderer, due date key)
+    DOCS = {
+        "quote": (_quote_data, render_branded_quote_html, "valid_until"),
+        "purchase_order": (_po_data, render_branded_purchase_order_html, "required_by"),
+    }
+
+    def _doc(self, kind, *, issue=None, extra=None, **settings):
+        factory, render, due_key = self.DOCS[kind]
+        data = factory()
+        if issue:
+            data.update({"issue_date": issue, due_key: issue})
+        data.update(extra or {})
+        doc = render(data, **settings)
+        self.assertEqual(verify_locked_layout(doc, kind), [])
+        return doc
+
+    @staticmethod
+    def _row(key, value):
+        ar, en = BILINGUAL_LABELS[key]
+        return (f'<tr><th class="meta-label-ar">{ar}</th><td class="meta-value">'
+                f'<bdi dir="ltr">{value}</bdi></td><th class="meta-label-en">{en}</th></tr>')
+
+    def test_hijri_row_sits_under_the_gregorian_date_and_changes_nothing_else(self):
+        hijri = self._row("hijri_date", "1448-06-07")
+        for kind in self.DOCS:
+            with self.subTest(kind):
+                plain = self._doc(kind)
+                doc = self._doc(kind, **self.ON)
+                self.assertIn(self._row("issue_date", "2026-11-17") + hijri, doc)
+                self.assertEqual(doc.replace(hijri, ""), plain)
+
+    def test_off_unless_the_settings_enable_it(self):
+        label = BILINGUAL_LABELS["hijri_date"][1]
+        by_locale = {"locale": {"calendar": {"secondaryDisplay": "hijri_umm_al_qura"}}}
+        for kind in self.DOCS:
+            with self.subTest(kind):
+                self.assertNotIn(label, self._doc(kind))
+                self.assertNotIn(label, self._doc(
+                    kind, compliance_profile={"hijriDisplay": {"enabled": False}}, **by_locale))
+                self.assertIn(self._row("hijri_date", "1448-06-07"), self._doc(kind, **by_locale))
+
+    def test_a_typed_hijri_date_in_the_payload_is_never_printed(self):
+        for kind in self.DOCS:
+            with self.subTest(kind):
+                doc = self._doc(kind, extra={"hijri_date": "1400-01-01"}, **self.ON)
+                self.assertIn(self._row("hijri_date", "1448-06-07"), doc)
+                self.assertNotIn("1400-01-01", doc)
+
+    def test_first_and_last_supported_days_print(self):
+        for kind in self.DOCS:
+            for gregorian, hijri in (("1945-12-05", "1365-01-01"), ("2077-11-16", "1500-12-30")):
+                with self.subTest(kind=kind, date=gregorian):
+                    doc = self._doc(kind, issue=gregorian, **self.ON)
+                    self.assertIn(self._row("hijri_date", hijri), doc)
+
+    def test_outside_the_range_the_row_is_omitted_and_the_reason_logged(self):
+        label = BILINGUAL_LABELS["hijri_date"][1]
+        logger = "change_engine.print_formats.branded_documents"
+        for kind in self.DOCS:
+            for gregorian in ("1924-07-31", "1945-12-04", "2077-11-17"):
+                with self.subTest(kind=kind, date=gregorian):
+                    with self.assertLogs(logger, level="WARNING") as logs:
+                        doc = self._doc(kind, issue=gregorian, **self.ON)
+                    self.assertIn("calendar_range", logs.output[0])
+                    self.assertNotIn(label, doc)
+                    self.assertIn(self._row("issue_date", gregorian), doc)
+            with self.subTest(kind=kind, converter="missing"), \
+                    mock.patch.dict("sys.modules", {"hijridate": None}), \
+                    self.assertLogs(logger, level="WARNING") as logs:
+                self.assertNotIn(label, self._doc(kind, **self.ON))
+            self.assertIn("calendar_unavailable", logs.output[0])
+
+    def test_right_to_left_page_with_eastern_digits_keeps_year_month_day_order(self):
+        # Without the left-to-right marks the three parts display in reverse order.
+        value = "\u200e-\u200e".join(("١٤٤٨", "٠٦", "٠٧"))
+        for kind in self.DOCS:
+            with self.subTest(kind):
+                doc = self._doc(kind, locale={"numberSystem": "eastern_arabic"}, **self.ON)
+                self.assertIn('<html lang="ar" dir="rtl">', doc)
+                self.assertIn('<body dir="rtl">', doc)
+                # The Gregorian date of record keeps Western digits.
+                self.assertIn(self._row("issue_date", "2026-11-17")
+                              + self._row("hijri_date", value), doc)
+
+    def test_unusable_settings_are_refused_not_ignored(self):
+        cases = {
+            "digits": {"locale": {"numberSystem": "roman"}},
+            "calendar": {"locale": {"calendar": {"secondaryDisplay": "julian"}}},
+            "profile flag": {"compliance_profile": {"hijriDisplay": {"enabled": "yes"}}},
+        }
+        for kind in self.DOCS:
+            for name, settings in cases.items():
+                with self.subTest(kind=kind, case=name), self.assertRaises(ValueError) as caught:
+                    self._doc(kind, **settings)
+                self.assertEqual(getattr(caught.exception, "code", None), "invalid_locale")
+
+    def test_month_name_isolates_stay_tax_invoice_only(self):
+        plain_cell = '<bdi dir="ltr">1448-06-07</bdi>'
+        for kind in self.DOCS:
+            with self.subTest(kind):
+                doc = self._doc(kind, **self.ON)
+                tampered = doc.replace(plain_cell, '<bdi dir="rtl" lang="ar">x</bdi>')
+                self.assertNotEqual(tampered, doc)
+                self.assertTrue(verify_locked_layout(tampered, kind))
+
+    def test_the_tax_invoice_hijri_cell_is_unchanged(self):
+        doc = render_branded_tax_invoice_html(
+            _tax_invoice_data(), mode="zatca_sa", locale={"numberSystem": "eastern_arabic"},
+            **self.ON)
+        self.assertIn('<bdi dir="ltr">١٤٤٨-٠٦-٠٧</bdi><br/><bdi dir="rtl" lang="ar"', doc)
+        self.assertNotIn("\u200e", doc)
+
+
 if __name__ == "__main__":
     unittest.main()

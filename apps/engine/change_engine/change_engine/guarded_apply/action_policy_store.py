@@ -1,6 +1,6 @@
 """Durable, append-only admission and audit journal for guarded business actions."""
 from dataclasses import asdict, dataclass, replace
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import json
 from pathlib import Path
 import sqlite3
@@ -63,6 +63,53 @@ def _principal(value: dict | None) -> Principal | None:
 def valid_instant(value: object) -> bool:
     """Only accept timezone-aware clock and expiry values."""
     return type(value) is datetime and value.utcoffset() is not None
+
+
+_EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
+# ERP-034: report filter columns SQLite computes from each stored snapshot. They are VIRTUAL, so a row can never
+# disagree with its own record, a plain `INSERT ... VALUES (sequence, record)` still names two columns, and
+# building the index covers rows written before ERP-034 (or by older code) without any UPDATE.
+_REPORT_COLUMNS = (
+    ("report_tenant_id", "TEXT", "CASE WHEN json_valid(record) THEN json_extract(record, '$.tenant_id') END"),
+    # 1 for a flagged allow; -1 for a snapshot that is not JSON, so opening an old file never fails on it and the
+    # report still raises on it instead of skipping it.
+    ("report_self_approved", "INTEGER",
+     "CASE WHEN NOT json_valid(record) THEN -1 WHEN json_extract(record, '$.decision') = 'allow' "
+     "AND json_extract(record, '$.self_approved') = 1 THEN 1 ELSE 0 END"),
+    # Epoch milliseconds, NULL when SQLite cannot read the instant. It only narrows the candidates: the exact
+    # aware-datetime window is checked in Python after decoding.
+    ("report_decided_ms", "INTEGER", "CASE WHEN json_valid(record) THEN CAST(round((julianday(json_extract("
+     "record, '$.timestamp')) - 2440587.5) * 86400000.0) AS INTEGER) END"),
+)
+_MARGIN_MS = 2
+# One tenant's self-approved allows near [since, until), theirs whose instant SQLite could not read, and any
+# snapshot that is not JSON (decoding it raises, as before ERP-034).
+_REPORT_SQL = (
+    "SELECT sequence, record FROM action_policy_audit WHERE report_self_approved = 1 AND report_tenant_id = ? "
+    "AND report_decided_ms >= ? AND report_decided_ms < ? "
+    "UNION ALL SELECT sequence, record FROM action_policy_audit WHERE report_self_approved = 1 "
+    "AND report_tenant_id = ? AND report_decided_ms IS NULL "
+    "UNION ALL SELECT sequence, record FROM action_policy_audit WHERE report_self_approved = -1"
+)
+
+
+def _reportable_tenant(value: object) -> bool:
+    """ERP-034: a tenant id the report accepts and `record()` may admit: non-blank text without NUL."""
+    return type(value) is str and bool(value.strip()) and "\x00" not in value
+
+
+def _millis(value: datetime) -> int:
+    return (value - _EPOCH) // timedelta(milliseconds=1)
+
+
+def _decode_audit(raw: str) -> "ActionAudit":
+    """Decode one journal snapshot. Every read path goes through here (tests count calls)."""
+    fields = json.loads(raw)
+    fields["timestamp"] = datetime.fromisoformat(fields["timestamp"])
+    fields["drafter"] = _principal(fields["drafter"])
+    fields["submitter"] = _principal(fields["submitter"])
+    fields["approvers"] = tuple(_principal(actor) for actor in fields["approvers"])
+    return ActionAudit(**fields)
 
 
 class ActionPolicyStore:
@@ -131,13 +178,54 @@ class ActionPolicyStore:
                                   AND idempotency_key = NEW.idempotency_key)))
                 BEGIN SELECT RAISE(ABORT, 'Append-only admission key'); END;
             """)
+            # ERP-034: add the report's generated columns and their index once; the index build reads existing
+            # rows, the append-only triggers stay as they are. BEGIN IMMEDIATE serialises workers opening the file.
+            db.execute("BEGIN IMMEDIATE")
+            present = {row[1] for row in db.execute("PRAGMA table_xinfo(action_policy_audit)")}
+            for name, kind, expression in _REPORT_COLUMNS:
+                if name not in present:
+                    db.execute(f"ALTER TABLE action_policy_audit ADD COLUMN {name} {kind} "
+                               f"GENERATED ALWAYS AS ({expression}) VIRTUAL")
+            db.execute("CREATE INDEX IF NOT EXISTS action_policy_audit_self_approved ON action_policy_audit "
+                       "(report_self_approved, report_tenant_id, report_decided_ms)")
         db.close()
+
+    @classmethod
+    def open_read_only(cls, path: str | Path) -> "ActionPolicyStore":
+        """ERP-034: open an existing journal for reports only, never creating, migrating or writing it.
+
+        Raises unless the file is a SQLite database whose audit table has the report columns, so an empty,
+        foreign or not-yet-migrated file is never reported as "nothing self-approved". Every later write fails.
+        """
+        uri = Path(path).resolve().as_uri() + "?mode=ro"
+        try:
+            db = sqlite3.connect(uri, uri=True)
+            try:
+                columns = {row[1] for row in db.execute("PRAGMA table_xinfo(action_policy_audit)")}
+            finally:
+                db.close()
+        except sqlite3.Error as exc:
+            raise ValueError("Action-policy journal cannot be read") from exc
+        if not {name for name, _, _ in _REPORT_COLUMNS} <= columns:
+            raise ValueError("File is not an action-policy journal with report columns")
+        store = cls.__new__(cls)
+        store._uri = uri
+        return store
 
     def record(
         self, audit: ActionAudit, idempotency_key: str | None, approvals: tuple[str, ...],
         *, expires_at: datetime | None, clock: Callable[[], datetime],
     ) -> ActionAudit:
-        """Commit the decision and its replay claims together, downgrading collisions to denials."""
+        """Commit the decision and its replay claims together, downgrading collisions and bad tenant ids to denials."""
+        if audit.decision != "deny" and not _reportable_tenant(audit.tenant_id):
+            # ERP-034: never admit a tenant id the report would refuse; journal a deny with a null tenant instead
+            # (no claim, no key). NULL in the report column equals no report tenant.
+            audit = replace(audit, decision="deny", reason="invalid_tenant_id", tenant_id=None, break_glass=False,
+                            self_approved=False)
+        elif isinstance(audit.tenant_id, str) and "\x00" in audit.tenant_id:
+            # Some SQLite versions cut json_extract at NUL, so a raw id would put another tenant's id in the report
+            # column: a deny stores a null tenant too.
+            audit = replace(audit, tenant_id=None, break_glass=False, self_approved=False)
         db = sqlite3.connect(self._uri, uri=True)
         try:
             with db:
@@ -190,15 +278,8 @@ class ActionPolicyStore:
         """Read the immutable decision snapshots in append order for internal audit."""
         db = sqlite3.connect(self._uri, uri=True)
         try:
-            records = []
-            for (raw,) in db.execute("SELECT record FROM action_policy_audit ORDER BY sequence"):
-                fields = json.loads(raw)
-                fields["timestamp"] = datetime.fromisoformat(fields["timestamp"])
-                fields["drafter"] = _principal(fields["drafter"])
-                fields["submitter"] = _principal(fields["submitter"])
-                fields["approvers"] = tuple(_principal(actor) for actor in fields["approvers"])
-                records.append(ActionAudit(**fields))
-            return tuple(records)
+            return tuple(_decode_audit(raw) for (raw,) in db.execute(
+                "SELECT record FROM action_policy_audit ORDER BY sequence"))
         finally:
             db.close()
 
@@ -207,18 +288,29 @@ class ActionPolicyStore:
 
         Read-only, from the persisted journal, ordered by decision time (append order breaks ties).
         Records are the stored audit snapshots, so no payload fields beyond the audit's own. Fails closed:
-        a blank or non-text tenant, a non-aware instant or a window with since >= until raises ValueError,
-        and an unreadable journal row raises instead of being skipped.
+        a blank, non-text or NUL-containing tenant, a non-aware instant or a window with since >= until raises
+        ValueError, and any journal row that is not JSON raises instead of being skipped.
+        ERP-034: SQL picks rows by the indexed flag, tenant and time columns before any decode, so only this
+        tenant's self-approved allows near the window are decoded. A JSON row that cannot be decoded therefore
+        raises only when it is such a candidate. Each candidate is checked again after decoding: one outside
+        the exact window is dropped, one whose record disagrees with its columns raises.
         """
-        if not (type(tenant_id) is str and tenant_id.strip() and valid_instant(since) and valid_instant(until)
-                and since < until):
+        if not (_reportable_tenant(tenant_id) and valid_instant(since) and valid_instant(until) and since < until):
             raise ValueError("Report needs a tenant and a non-empty window of aware instants")
-        selected = [
-            record for record in self.audit_log()
-            if record.tenant_id == tenant_id and record.decision == "allow" and record.self_approved is True
-            and since <= record.timestamp < until
-        ]
-        return tuple(sorted(selected, key=lambda record: record.timestamp))
+        db = sqlite3.connect(self._uri, uri=True)
+        try:
+            rows = db.execute(_REPORT_SQL, (tenant_id, _millis(since) - _MARGIN_MS, _millis(until) + _MARGIN_MS,
+                                            tenant_id)).fetchall()
+        finally:
+            db.close()
+        selected = []
+        for sequence, raw in rows:
+            record = _decode_audit(raw)
+            if not (record.tenant_id == tenant_id and record.decision == "allow" and record.self_approved is True):
+                raise ValueError("Journal filter columns disagree with the record")
+            if since <= record.timestamp < until:
+                selected.append((record.timestamp, sequence, record))
+        return tuple(record for _, _, record in sorted(selected, key=lambda item: item[:2]))
 
     def admission_key(self, tenant_id: str, request_id: str) -> tuple[str, str] | None:
         """Return (submitter_id, idempotency_key) only while both admission claims exist."""
@@ -241,6 +333,8 @@ class ActionPolicyStore:
 
     def record_outcome(self, tenant_id: str, request_id: str, status: str) -> None:
         """Append an outcome only for an admitted request, preserving all replay claims."""
+        if isinstance(tenant_id, str) and "\x00" in tenant_id:
+            raise ValueError("Tenant id contains NUL; no outcome recorded")
         db = sqlite3.connect(self._uri, uri=True)
         try:
             with db:

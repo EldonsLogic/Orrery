@@ -54,12 +54,16 @@ def code(test: unittest.TestCase, expected: str, fn, *args, **kw) -> None:
 
 
 SYNTHETIC_URL = "https://example.test/announcement"  # synthetic source: no announced date in this file is real
+CORRECTION_URL = "https://example.test/correction"
+LONG_URL = "https://example.test/" + "a" * (2048 - len("https://example.test/"))  # the longest accepted
 
 
 def entry(**kw) -> dict:
-    """A synthetic `announcedDates` entry: Saudi Eid al-Fitr 1448 (computed 2027-03-09 to 12) one day later."""
-    return {"holidayId": "eid_al_fitr", "occurrenceYear": 1448, "dates": span("2027-03-10", 4),
-            "announcedOn": "2027-03-08", "sourceUrl": SYNTHETIC_URL, "accessed": "2027-03-08", **kw}
+    """A synthetic `announcedDates` entry: Saudi Eid al-Fitr 1448 (computed 2027-03-09 to 12) one day later.
+    `accessed` defaults to `announcedOn`, so a fixture breaks only the rule it is about."""
+    e = {"holidayId": "eid_al_fitr", "occurrenceYear": 1448, "dates": span("2027-03-10", 4),
+         "announcedOn": "2027-03-08", "sourceUrl": SYNTHETIC_URL, **kw}
+    return {"accessed": e["announcedOn"], **e}
 
 
 def patch_release(root: Path, country: str, announced: list, overridable: tuple = ()) -> None:
@@ -276,41 +280,78 @@ class TestAnnouncedLayer(unittest.TestCase):
 
     def test_forward_only(self) -> None:
         # Announced on 2027-03-10, mid-span: the computed 2027-03-09 had passed and stays, so five days in total.
-        cal = calendar("SA", announced=[entry(announcedOn="2027-03-10", accessed="2027-03-10")])
+        cal = calendar("SA", announced=[entry(announcedOn="2027-03-10")])
         self.assertEqual(self.layers(cal), [("2027-03-09", "eid_al_fitr", "computed")]
                          + [(d, "eid_al_fitr", "announced") for d in span("2027-03-10", 4)])
         self.assertTrue(cal.holidays_between(*self.MARCH)[0].source.startswith("https://www.hrsd.gov.sa/"))
         code(self, "invalid_announcement", calendar, "SA", announced=[entry(announcedOn="2027-03-11")])
 
+    def test_correction_never_changes_an_earlier_day(self) -> None:
+        # Review M1: patch 0.1.1 ships A (announced 03-08: 03-10 to 13), patch 0.1.2 adds B (announced 03-12: 03-12 to
+        # 14). Each entry replaces only days on or after its own announcement, so 2027-03-09 stays a working day.
+        a, b = entry(), entry(dates=span("2027-03-12", 3), announcedOn="2027-03-12", sourceUrl=CORRECTION_URL)
+        both, only_a = calendar("SA", announced=[a, b]), calendar("SA", announced=[a])
+        self.assertEqual([(h.day.isoformat(), h.layer, h.source, h.accessed)
+                          for h in both.holidays_between(*self.MARCH)],
+                         [(d, "announced", SYNTHETIC_URL, "2027-03-08") for d in span("2027-03-10", 2)]
+                         + [(d, "announced", CORRECTION_URL, "2027-03-12") for d in span("2027-03-12", 3)])
+        before_b = (self.MARCH[0], D("2027-03-11"))
+        self.assertEqual(both.holidays_between(*before_b), only_a.holidays_between(*before_b))
+        self.assertEqual(calendar("SA", announced=[b, a]), both)  # pack list order does not matter
+        swapped = dataclasses.replace(both, announcements=both.announcements[::-1])  # nor the stored order
+        self.assertEqual(swapped.holidays_between(*self.MARCH), both.holidays_between(*self.MARCH))
+        code(self, "conflicting_announcement", calendar, "SA",
+             announced=[a, entry(sourceUrl=CORRECTION_URL)])  # same occurrence, same day: no order says which wins
+
+    def test_announcement_checked_on_construction(self) -> None:
+        # Review L4: in-process code that builds or replaces an entry meets the same date checks as pack data.
+        good = calendar("SA", announced=[entry()]).announcements[0]
+        for kw in ({"dates": (D("2027-03-01"),), "announced_on": D("2027-03-20"), "accessed": D("2027-03-20")},
+                   {"dates": ()}, {"dates": [D("2027-03-10")]}, {"dates": (D("2027-03-11"), D("2027-03-10"))},
+                   {"dates": (D("2027-03-10"), D("2027-03-10"))}, {"accessed": D("2027-03-07")}):
+            with self.subTest(kw=kw):
+                code(self, "invalid_announcement", dataclasses.replace, good, **kw)
+
     def test_announced_day_in_the_previous_hijri_year(self) -> None:
         # 1 Muharram 1449 announced a day before the tables: a one-day query in Hijri 1448 still finds it.
         rule = next(r for r in mod._RULES[("ae.holidays", "0.1.0")] if r.holiday_id == "islamic_new_year")
         day = mod._occurrence(rule, 1449)[0] - timedelta(days=1)
-        cal = calendar("AE", announced=[{**entry(holidayId="islamic_new_year", occurrenceYear=1449),
-                                         "dates": [day.isoformat()], "announcedOn": day.isoformat()}])
+        cal = calendar("AE", announced=[entry(holidayId="islamic_new_year", occurrenceYear=1449,
+                                              dates=[day.isoformat()], announcedOn=day.isoformat())])
         self.assertEqual(self.layers(cal, day, day), [(day.isoformat(), "islamic_new_year", "announced")])
 
     def test_wrong_occurrence_refused(self) -> None:
         for bad in (entry(occurrenceYear=1447),  # 2027 dates filed under 1447
-                    {**entry(holidayId="national_day", occurrenceYear=2026), "dates": ["2027-09-23"],
-                     "announcedOn": "2026-09-01"},  # lands on the 2027 occurrence
-                    {**entry(holidayId="founding_day", occurrenceYear=2021), "dates": ["2021-02-22"],
-                     "announcedOn": "2021-02-01"},  # the rule starts in 2022
-                    {**entry(holidayId="national_day", occurrenceYear=2027), "dates": ["2028-03-24"],
-                     "announcedOn": "2028-03-01"}):  # exactly as near 2028 (183 days each way): a tie is refused
+                    entry(holidayId="national_day", occurrenceYear=2026, dates=["2027-09-23"],
+                          announcedOn="2026-09-01"),  # lands on the 2027 occurrence
+                    entry(holidayId="founding_day", occurrenceYear=2021, dates=["2021-02-22"],
+                          announcedOn="2021-02-01"),  # the rule starts in 2022
+                    entry(holidayId="national_day", occurrenceYear=2027, dates=["2028-03-24"],
+                          announcedOn="2028-03-01"),  # exactly as near 2028 (183 days each way): a tie is refused
+                    entry(holidayId="national_day", occurrenceYear=2027, dates=["2027-03-01"],
+                          announcedOn="2027-03-01"),  # nearer the 2026 occurrence
+                    entry(holidayId="founding_day", occurrenceYear=2022, dates=["1950-02-22"],
+                          announcedOn="1950-01-01"),  # nearer 2021, a year before the rule starts
+                    entry(dates=["2026-06-01", "2027-03-10"], announcedOn="2026-05-01"),  # first day near 1447
+                    entry(dates=["2027-03-10", "2027-12-01"])):  # last day near 1449 (2028-02-26)
             with self.subTest(bad=bad):
                 code(self, "wrong_occurrence", calendar, "SA", announced=[bad])
-        near = {**entry(holidayId="national_day", occurrenceYear=2027), "dates": ["2028-03-23"],
-                "announcedOn": "2028-03-01"}  # 182 days after 2027, 184 before 2028
+        near = entry(holidayId="national_day", occurrenceYear=2027, dates=["2028-03-23"],
+                     announcedOn="2028-03-01")  # 182 days after 2027, 184 before 2028
         self.assertEqual(self.layers(calendar("SA", announced=[near]), D("2028-03-23"), D("2028-03-23")),
                          [("2028-03-23", "national_day", "announced")])
         rule = next(r for r in mod._RULES[("sa.holidays", "0.1.0")] if r.holiday_id == "eid_al_adha")
         last = [d + timedelta(days=1) for d in mod._occurrence(rule, 1500)]  # 1501 is off the tables: no neighbour
-        cal = calendar("SA", announced=[{**entry(holidayId="eid_al_adha", occurrenceYear=1500),
-                                         "dates": [d.isoformat() for d in last], "announcedOn": last[0].isoformat()}])
+        cal = calendar("SA", announced=[entry(holidayId="eid_al_adha", occurrenceYear=1500,
+                                              dates=[d.isoformat() for d in last], announcedOn=last[0].isoformat())])
         self.assertEqual(days(cal.holidays_between(last[0], last[-1]), "eid_al_adha"), [d.isoformat() for d in last])
         code(self, "calendar_range", calendar, "SA", announced=[entry(occurrenceYear=1501)])
         code(self, "calendar_range", calendar, "SA", announced=[entry(holidayId="national_day", occurrenceYear=10**20)])
+        for year, day in ((1900, "1900-09-23"), (3000, "3000-09-23")):  # review L2: days no query can serve
+            code(self, "calendar_range", calendar, "SA", announced=[entry(
+                holidayId="national_day", occurrenceYear=year, dates=[day], announcedOn=day)])
+        code(self, "calendar_range", calendar, "SA", announced=[entry(  # 400 days before Eid al-Fitr 1365
+            occurrenceYear=1365, dates=["1945-07-23"], announcedOn="1945-07-01")])
 
     def test_malformed_refused(self) -> None:
         missing = entry()
@@ -320,10 +361,17 @@ class TestAnnouncedLayer(unittest.TestCase):
                     entry(dates="2027-03-10"), entry(dates=["20270310"]), entry(dates=["2027-03-10", "2027-03-10"]),
                     entry(sourceUrl="http://example.test/a"), entry(sourceUrl="https://"),
                     entry(sourceUrl="UNVERIFIED"), entry(sourceUrl=5), entry(announcedOn="2027-3-8"),
-                    entry(accessed=None)):
+                    entry(accessed=None), entry(accessed="2027-03-07"),  # read before it was announced
+                    [entry()], entry(dates=[{"d": "2027-03-10"}]), entry(holidayId={"id": "eid_al_fitr"}),
+                    *(entry(sourceUrl=u) for u in ("https://?", "https://@", "https://example.test/\x00",
+                                                   "https://example.test/\u202e", "https://user:pw@example.test/",
+                                                   "https://user@example.test/", "https://example.test:http/",
+                                                   LONG_URL + "a"))):
             with self.subTest(bad=bad):
                 code(self, "invalid_announcement", calendar, "SA", announced=[bad])
         code(self, "invalid_announcement", calendar, "SA", announced={"not": "a list"})
+        for url in ("https://example.test:8443/a/b?c=d#e", LONG_URL):  # port, query, fragment; 2,048 characters
+            self.assertEqual(calendar("SA", announced=[entry(sourceUrl=url)]).announcements[0].source_url, url)
         code(self, "unknown_holiday", calendar, "EG", announced=[entry(holidayId="sham_el_nessim")])
         code(self, "conflicting_announcement", calendar, "SA", announced=[entry(), entry(dates=["2027-03-10"])])
         self.assertEqual({h.layer for h in calendar("SA", announced=[]).holidays_between(*self.MARCH)}, {"computed"})
@@ -341,6 +389,11 @@ class TestAnnouncedLayer(unittest.TestCase):
         extra = {"action": "add", "date": "2027-03-13", "labels": {"ar": "x", "en": "x"}}
         self.assertEqual(days(calendar("SA", [extra]).holidays_between(*self.MARCH))[-1], "2027-03-13")
         code(self, "holiday_override_conflict", calendar("SA", [extra], [entry()]).holidays_between, *self.MARCH)
+        # Review L7: a move onto a day an announcement now covers refuses even a query for the day moved from.
+        onto = {"action": "move", "date": "2027-03-09", "movedTo": "2027-03-13"}
+        self.assertEqual(calendar("SA", [onto]).holidays_between(D("2027-03-09"), D("2027-03-09")), ())
+        code(self, "holiday_override_conflict", calendar("SA", [onto], [entry(announcedOn="2027-03-10")])
+             .holidays_between, D("2027-03-09"), D("2027-03-09"))
 
     def test_company_cannot_set_announced_dates(self) -> None:
         with self.assertRaises(OverrideRejectedError):  # not in any shipped pack's overridablePaths
@@ -352,6 +405,11 @@ class TestAnnouncedLayer(unittest.TestCase):
                 with self.subTest(company=company):
                     code(self, "untrusted_publisher", resolve_holiday_calendar, "SA", Path(tmp),
                          {"holidays": {"announcedDates": company}}, version="0.1.1", environment="test")
+        p = pack("SA")  # the parent path is unreachable through today's framework, so probe the resolved dict
+        for path in ("holidays", "holidays.announcedDates", "holidays.announcedDates.0.dates"):
+            with self.subTest(path=path):
+                code(self, "untrusted_publisher", holiday_calendar_from_pack, {**p, "appliedOverrides": [path]})
+        holiday_calendar_from_pack({**p, "appliedOverrides": ["holidays.overrides", "holidays.announcedDatesX"]})
         with self.assertRaises(TypeError):  # no caller-supplied announcements
             calendar("SA").holidays_between(*self.MARCH, announcements=[])  # type: ignore[call-arg]
 

@@ -661,6 +661,9 @@ class TestLineDiscountAllocation(unittest.TestCase):
     """
 
     _TEST_ENV = {"CHANGE_ENGINE_ENV": "test"}
+    # The line's own discount cell, directly followed by the share note under it.
+    _DISCOUNT_CELL_BESIDE_NOTE = ('<td class="num-col"><bdi dir="ltr">0.00</bdi>'
+                                  '<div class="line-alloc">')
 
     def _neutral(self, allocation="25.00", net="125.00", taxable="125.00", discount="25.00"):
         data = _sample_neutral_golden_path()  # one line: 10 x 15.00 = 150.00
@@ -695,10 +698,13 @@ class TestLineDiscountAllocation(unittest.TestCase):
         self.assertIn(en, cell)
         self.assertIn('<bdi dir="ltr">25.00</bdi>', cell)
         self.assertIn('<bdi dir="ltr">125.00</bdi>', doc_html)  # the engine's line amount
+        # A note beside the line's own discount (0.00), never also added into the Discount column.
+        self.assertIn(self._DISCOUNT_CELL_BESIDE_NOTE, doc_html)
 
     def test_zatca_invoice_prints_the_share_and_keeps_its_qr(self):
         with patch.dict("os.environ", self._TEST_ENV):
             doc_html = render_tax_invoice_html(self._zatca(), mode="zatca_sa")
+        self.assertIn(self._DISCOUNT_CELL_BESIDE_NOTE, doc_html)
         cell = doc_html.split('<div class="line-alloc">', 1)[1].split("</div>", 1)[0]
         self.assertIn('<bdi dir="ltr">20.00</bdi>', cell)
         self.assertIn('<bdi dir="ltr">180.00</bdi>', doc_html)
@@ -809,6 +815,99 @@ class TestLineDiscountAllocation(unittest.TestCase):
             data["lines"] = iter(data["lines"])  # read once only: refused, never half-checked
             with self.assertRaisesRegex(ValueError, "unsupported value"):
                 render_tax_invoice_html(data, mode="neutral")
+
+    def test_each_discount_field_alone_is_checked(self):
+        # Every field the check knows, set alone on an invoice with no other discount, sends it to
+        # the check, which refuses it: a narrower trigger would print it with the discount dropped.
+        document = {
+            "discount_amount": ("15.00", "apply_discount_on is required"),
+            "additional_discount_amount": ("15.00", "additional_discount_amount is not supported"),
+            "additional_discount_percentage": ("10", "needs the engine's discount_amount"),
+            "is_cash_or_non_trade_discount": (1, "is_cash_or_non_trade_discount is not supported"),
+        }
+        cases = {}
+        for field, (value, message) in document.items():
+            for where in ("top level", "totals"):
+                data = _sample_neutral_golden_path()
+                (data if where == "top level" else data["totals"])[field] = value
+                cases[f"{where} {field}"] = (data, message)
+        for field, message in (
+            ("distributed_discount_amount", "needs the engine's line_net_amount"),
+            ("allocated_discount_amount", "allocated_discount_amount is not supported"),
+            ("discount_allocation", "discount_allocation is not supported"),
+        ):
+            data = _sample_neutral_golden_path()
+            data["lines"][0][field] = "15.00"
+            cases[f"line {field}"] = (data, message)
+        data = _sample_neutral_golden_path()
+        data["lines"] = iter(data["lines"])  # not a list
+        cases["lines not a list"] = (data, "unsupported value of type list_iterator")
+        with patch.dict("os.environ", self._TEST_ENV):
+            for name, (data, message) in cases.items():
+                with self.subTest(name), self.assertRaisesRegex(ValueError, message):
+                    render_tax_invoice_html(data, mode="neutral")
+
+    def test_a_shape_the_trigger_cannot_read_is_refused(self):
+        # An invoice, its totals or a line that is not a mapping counts as discounted, so the
+        # check refuses it rather than the print showing an unchecked share or discount; with a
+        # discount or without one, and outside dev and test too.
+        class NotAMapping:  # reads like a dict (.get, [], keys) but is not a Mapping
+            def __init__(self, data):
+                self._data = data
+
+            def get(self, key, default=None):
+                return self._data.get(key, default)
+
+            def __getitem__(self, key):
+                return self._data[key]
+
+            def __contains__(self, key):
+                return key in self._data
+
+            def __iter__(self):
+                return iter(self._data)
+
+            def keys(self):
+                return self._data.keys()
+
+        def share():  # 2 x 100.00 at 15%, a 999.00 share on the line, no document discount
+            data = _sample_zatca_standard()
+            data["lines"][0].update({"distributed_discount_amount": "999.00",
+                                     "line_net_amount": "180.00"})
+            data["totals"] = {"total_taxable_amount": "180.00", "total_vat_amount": "27.00",
+                              "grand_total": "207.00"}
+            return data
+
+        def totals_object(discount):  # 30.00 Net Total discount the line does not carry
+            data = _sample_zatca_standard()
+            data["totals"] = {"total_taxable_amount": "170.00", "total_vat_amount": "25.50",
+                              "grand_total": "195.50"}
+            if discount:
+                data["totals"].update({"discount_amount": "30.00", "apply_discount_on": "Net Total"})
+            data["totals"] = NotAMapping(data["totals"])
+            return data
+
+        def lines_object(data):
+            data["lines"] = [NotAMapping(line) for line in data["lines"]]
+            return data
+
+        unreadable = "unsupported value of type NotAMapping"
+        cases = {
+            "same data as plain mappings": (share(), r"999\.00 exceeds the line amount 200"),
+            "line not a mapping, 999.00 share": (lines_object(share()), unreadable),
+            "line not a mapping, no discount": (lines_object(_sample_zatca_standard()), unreadable),
+            "invoice as key/value pairs, 999.00 share": (list(share().items()),
+                                                         "document data must be a mapping"),
+            "invoice as key/value pairs, no discount": (list(_sample_zatca_standard().items()),
+                                                        "document data must be a mapping"),
+            "totals not a mapping, 30.00 discount": (totals_object(True), unreadable),
+            "totals not a mapping, no discount": (totals_object(False), unreadable),
+        }
+        for env in ("test", ""):
+            with patch.dict("os.environ", {"CHANGE_ENGINE_ENV": env}):
+                for name, (data, message) in cases.items():
+                    with self.subTest(name, env=env), self.assertRaisesRegex(ValueError, message):
+                        render_tax_invoice_html(data, mode="zatca_sa")
 
     def test_engine_path_prints_the_share_from_the_sales_invoice(self):
         company_qa = SimpleNamespace(company_name="Golden Trading Co", country="Qatar")

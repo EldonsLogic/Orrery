@@ -334,16 +334,24 @@ def _names_a_discount(raw: Any) -> bool:
 
 
 def _carries_document_discount(invoice_data: Mapping[str, Any]) -> bool:
-    """True when any discount field the branded check knows carries a value (ERP-030)."""
+    """True when any discount field the branded check knows carries a value (ERP-030).
+
+    Also True for a shape this cannot read (the invoice, its totals or a line not a mapping), so
+    the check refuses it instead of the print going ahead unchecked.
+    """
     from .document_reconciliation import (  # imports this module; read lazily
         CASH_DISCOUNT_FIELD, DOCUMENT_DISCOUNT_FIELD, LINE_ALLOCATION_FIELD,
         OTHER_DOCUMENT_DISCOUNT_FIELDS, OTHER_LINE_ALLOCATION_FIELDS, PERCENTAGE_FIELD,
     )
 
     if not isinstance(invoice_data, Mapping):
-        return False
+        return True  # cannot be read; the snapshot refuses it
     totals = invoice_data.get("totals")
-    for container in (invoice_data, totals if isinstance(totals, Mapping) else {}):
+    if not isinstance(totals, Mapping):
+        if totals not in (None, ""):
+            return True  # cannot be read; the snapshot or the check refuses it
+        totals = {}
+    for container in (invoice_data, totals):
         for name in (DOCUMENT_DISCOUNT_FIELD, *OTHER_DOCUMENT_DISCOUNT_FIELDS, PERCENTAGE_FIELD):
             if _names_a_discount(container.get(name)):
                 return True
@@ -355,9 +363,10 @@ def _carries_document_discount(invoice_data: Mapping[str, Any]) -> bool:
     if not isinstance(lines, (list, tuple)):
         return True  # cannot be read without consuming it; the check refuses it
     return any(
-        _names_a_discount(line.get(name))
-        for line in lines if isinstance(line, Mapping)
-        for name in (LINE_ALLOCATION_FIELD, *OTHER_LINE_ALLOCATION_FIELDS)
+        not isinstance(line, Mapping)  # cannot be read; the snapshot or the check refuses it
+        or any(_names_a_discount(line.get(name))
+               for name in (LINE_ALLOCATION_FIELD, *OTHER_LINE_ALLOCATION_FIELDS))
+        for line in lines
     )
 
 
@@ -957,7 +966,8 @@ def render_tax_invoice_html(
     resolved_branding = resolve_invoice_branding(branding)
     discount_row = included_row = None
     if _carries_document_discount(invoice_data):
-        # Only a discounted invoice is checked; one without a discount prints exactly as before.
+        # Only a discounted (or unreadable) invoice is checked; one without a discount prints as
+        # before.
         invoice_data, discount_row, included_row = _check_document_discount(invoice_data, mode)
     view = prepare_tax_invoice_view(invoice_data, mode, discount_row=discount_row,
                                     included_discount_row=included_row, locale=locale,

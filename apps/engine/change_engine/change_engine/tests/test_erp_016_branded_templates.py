@@ -39,6 +39,10 @@ from change_engine.print_formats import (
     sanitize_brand_logo,
     verify_locked_layout,
 )
+from change_engine.print_formats.delivery_note import (
+    render_branded_delivery_note_html,
+    verify_delivery_note_layout,
+)
 from change_engine.print_formats.document_layout import PRINT_SURFACES, STATUS_TOKENS
 
 # Unreviewed Arabic labels render only in dev and test (ADR-0033, round 6); the suite runs as test.
@@ -3101,6 +3105,161 @@ class TestCommercialHijriDate(unittest.TestCase):
             **self.ON)
         self.assertIn('<bdi dir="ltr">١٤٤٨-٠٦-٠٧</bdi><br/><bdi dir="rtl" lang="ar"', doc)
         self.assertNotIn("\u200e", doc)
+
+# --------------------------------------------------------------------------------------
+# ERP-025 slice 1: the branded delivery note
+# --------------------------------------------------------------------------------------
+def _delivery_note_data() -> dict:
+    po = _po_data()
+    return {
+        "delivery_note_id": "DN-2026-0011",
+        "issue_date": "2026-11-17",
+        "reference": "SO-7781",
+        "seller": po["buyer"],
+        "buyer": po["supplier"],
+        "delivery": po["delivery"],
+        "lines": [
+            {"item_code": "ITEM-001", "description": "Office Desk Chair",
+             "description_ar": "كرسي مكتب", "quantity": "2"},
+            {"description": "Steel Sheet 2mm", "quantity": Decimal("12.500")},
+        ],
+        "terms": ["Check the goods on receipt"],
+        "notes": "Deliver to gate 3",
+    }
+
+
+class TestBrandedDeliveryNote(unittest.TestCase):
+    def _doc(self, data=None, **kwargs):
+        doc = render_branded_delivery_note_html(data or _delivery_note_data(), **kwargs)
+        self.assertEqual(verify_delivery_note_layout(doc), [])
+        return doc
+
+    def test_bilingual_rtl_branded_page_with_quantities(self):
+        doc = self._doc(branding=TENANT_BRANDING)
+        self.assertEqual(
+            _regions(doc), ["header", "seller", "buyer", "delivery", "lines", "terms", "footer"])
+        self.assertIn('<html lang="ar" dir="rtl">', doc)
+        self.assertIn('data-document-kind="delivery_note"', doc)
+        for text in ("إذن تسليم", "Delivery Note", "رقم إذن التسليم", "عنوان التسليم",
+                     "Delivery Address", "المستودع الرئيسي", "كرسي مكتب", "الكمية", "Qty",
+                     "النخلة للتجارة", "Al Nakhla Trading", "Deliver to gate 3"):
+            self.assertIn(text, doc)
+        for value in ("DN-2026-0011", "SO-7781", "2026-11-17", "2", "12.5"):
+            self.assertIn(f'<bdi dir="ltr">{value}</bdi>', doc)
+
+    def test_prices_totals_and_qr_are_never_printed(self):
+        plain = self._doc()
+        data = _delivery_note_data()
+        data["lines"][0].update({"unit_price": "7777.77", "vat_rate": "0.15",
+                                 "discount": "3333.33"})
+        data.update({"currency": "SAR", "totals": {"grand_total": "8888.88"}})
+        doc = self._doc(data)
+        self.assertEqual(doc, plain)
+        for key in ("unit_price", "discount", "vat_rate", "line_amount", "grand_total",
+                    "currency"):
+            self.assertNotIn(BILINGUAL_LABELS[key][1], doc, key)
+        self.assertNotIn("<svg", doc)
+
+    def test_title_comes_from_the_label_catalogue_and_new_labels_are_unreviewed(self):
+        from change_engine.print_formats.document_labels import ALL_LABELS
+
+        self.assertLessEqual(
+            {"delivery_note_title", "delivery_note_number"}, UNREVIEWED_ARABIC_LABELS)
+        with mock.patch.dict(ALL_LABELS, {"delivery_note_title": ("عنوان بديل", "Stand-in")}):
+            doc = self._doc()
+        self.assertIn("Stand-in", doc)
+        self.assertNotIn("إذن تسليم", doc)
+
+    def test_refused_outside_dev_and_test_until_the_arabic_is_reviewed(self):
+        from change_engine.print_formats.document_labels import UnreviewedArabicLabelError
+
+        for value in ("", "production", "staging"):
+            with self.subTest(env=value), \
+                    mock.patch.dict(os.environ, {"CHANGE_ENGINE_ENV": value}), \
+                    self.assertRaises(UnreviewedArabicLabelError):
+                render_branded_delivery_note_html(_delivery_note_data())
+
+    def test_hijri_row_is_off_by_default_and_sits_under_the_issue_date_when_on(self):
+        row = TestCommercialHijriDate._row
+        hijri = row("hijri_date", "1448-06-07")
+        plain = self._doc()
+        self.assertNotIn(BILINGUAL_LABELS["hijri_date"][1], plain)
+        doc = self._doc(**TestCommercialHijriDate.ON)
+        self.assertIn(row("issue_date", "2026-11-17") + hijri, doc)
+        self.assertEqual(doc.replace(hijri, ""), plain)
+
+    def test_no_engine_or_product_name_and_branding_only_in_the_token_block(self):
+        doc = self._doc(branding={"primary_color": "#0B5FA5", "accent_color": "#B43200"})
+        body = doc.replace("<!DOCTYPE html>", "", 1).lower()
+        for marker in ("frappe", "erpnext", "doctype", "tabdelivery", "/api/method", "bench",
+                       "csrf_token", "orrery", "seshna"):
+            self.assertNotIn(marker, body, marker)
+        self.assertEqual(body.count("#0b5fa5"), 1)
+        self.assertNotRegex(_css_outside_root(_style_block(doc)), r"#[0-9a-fA-F]{3,8}\b")
+        self.assertNotIn("style=", re.sub(r"<style>.*?</style>", "", doc, flags=re.S))
+        other = self._doc(branding={"primary_color": "#7A1F5C"})
+        token = re.compile(r":root\{--brand-primary:#[0-9a-f]{6};[^}]*\}")
+        self.assertEqual(token.sub("", doc), token.sub("", other))
+
+    def test_missing_delivery_address_says_not_specified(self):
+        data = _delivery_note_data()
+        del data["delivery"]
+        doc = self._doc(data)
+        self.assertIn("Not specified", doc)
+        self.assertNotIn("Walk-in", doc)
+
+    def test_every_text_field_is_escaped(self):
+        payload = '"><script>alert(1)</script>'
+        data = _delivery_note_data()
+        for key in ("delivery_note_id", "reference", "notes"):
+            data[key] = payload
+        data["terms"] = [payload]
+        for party in ("seller", "buyer", "delivery"):
+            data[party] = {"name": payload, "name_ar": payload}
+        data["lines"] = [{"item_code": payload, "description": payload,
+                          "description_ar": payload + "x", "quantity": "1"}]
+        self.assertNotIn("<script", self._doc(data).lower())
+
+    def test_invalid_data_is_refused(self):
+        def line(**changes):
+            return {"lines": [{"description": "Chair", "quantity": "1", **changes}]}
+
+        cases = {
+            "no number": ({"delivery_note_id": " "}, "Missing delivery_note_id"),
+            "no date": ({"issue_date": None}, "Missing issue_date"),
+            "unreal date": ({"issue_date": "2026-02-30"}, "not a real date"),
+            "no seller": ({"seller": {}}, "seller name is required"),
+            "no buyer": ({"buyer": None}, "buyer name is required"),
+            "no lines": ({"lines": []}, "At least one line"),
+            "line not a mapping": ({"lines": ["Chair"]}, "must be a mapping"),
+            "no description": (line(description=""), "description is required"),
+            "no quantity": (line(quantity=None), "Line 1 quantity must be"),
+            "float": (line(quantity=1.5), "Line 1 quantity must be"),
+            "zero": (line(quantity="0"), "must be positive"),
+            "negative": (line(quantity="-1"), "must be positive"),
+            "not finite": (line(quantity="NaN"), "must be finite"),
+            "huge": (line(quantity="9E+999999"), "out of range"),
+            "delivery not a mapping": ({"delivery": "Gate 3"}, "delivery must be a mapping"),
+        }
+        for name, (changes, message) in cases.items():
+            with self.subTest(name), self.assertRaisesRegex(ValueError, message):
+                render_branded_delivery_note_html({**_delivery_note_data(), **changes})
+
+    def test_a_tampered_delivery_note_fails_the_layout_check(self):
+        doc = self._doc()
+        tampered = {
+            "region removed": doc.replace(' data-locked-region="delivery"', ""),
+            "extra region": doc.replace(
+                'class="parties-grid"', 'class="parties-grid" data-locked-region="totals"'),
+            "hidden": doc.replace('class="lines-table"', 'class="lines-table" hidden'),
+            "restyled": doc.replace("</style>", "table{display:none}</style>"),
+            "other kind": doc.replace('data-document-kind="delivery_note"',
+                                      'data-document-kind="quote"'),
+        }
+        for name, bad in tampered.items():
+            with self.subTest(name):
+                self.assertNotEqual(bad, doc)
+                self.assertTrue(verify_delivery_note_layout(bad))
 
 
 if __name__ == "__main__":

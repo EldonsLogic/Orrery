@@ -877,3 +877,192 @@ def test_missing_or_null_sink_keeps_rows_pending_without_loading(sites):
     assert _record_events.publish_pending() == 0
     assert loaded == []
     assert outbox_metrics() == {"pending": 1, "dead_lettered": 0}
+
+
+# ERP-039 (Q-311, ADR-0099 item 1): provisioning and the emitter take one tenant id rule from one file.
+def _load_provisioning():
+    path = Path(__file__).resolve().parents[5] / "scripts" / "provision_tenant_site.py"
+    spec = importlib.util.spec_from_file_location("_erp039_provision_tenant_site", path)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module  # its dataclasses look their module up by name
+    spec.loader.exec_module(module)
+    return module
+
+
+_PROVISIONING = _load_provisioning()
+_ERP039_VALID = ["t_abc", "t_" + "a" * 61, "t_a__b", "t_acme_trading", "t_0rg_9"]
+_ERP039_INVALID = [
+    "", "t_", "t_ab", "platform", "acme-corp", "t-acme-corp",  # empty, too short, not a tenant, old provisioning form
+    "TENANT_A", "tenant_a", "t_acme_", "t_" + "a" * 62, "a" * 64,  # old emitter-only forms, trailing `_`, too long
+    "T_ACME", "t_Acme",  # uppercase is refused, never lower-cased
+    "t_acme\n", " t_acme", "t_acme ", "t_acme\x00", "t_acme\t",  # whitespace and control characters
+    "t_acme/../x", "t_acme';DROP TABLE x;--", "t_acme.evil", "t_acme:x",  # path, SQL and separator input
+    "t_аcme", "t_acme１", "t_İacme",  # Cyrillic a, fullwidth digit, dotted capital I
+    "t_frappe_co", "t_my_erpnext",  # engine markers (ADR-0016)
+    None, b"t_acme", 12345,
+]
+
+
+def _provisioning_accepts(tenant_id) -> bool:
+    try:
+        _PROVISIONING.TenantConfig(tenant_id=tenant_id)
+    except _PROVISIONING.ProvisioningError:
+        return False
+    return True
+
+
+def _envelope_accepts(tenant_id) -> bool:
+    try:
+        _record_events._build_record_event(
+            tenant_id=tenant_id, actor_kind="system", actor_id="a1", entity="sales_order", verb="created",
+            data={}, event_id=_record_events._new_ulid(), subject_id="s1")
+    except _record_events.RecordEventError as exc:
+        assert exc.code == "EVS-TENANT-002"
+        return False
+    return True
+
+
+def _site_config_accepts(tenant_id) -> bool:
+    try:
+        _record_events._site_tenant(SimpleNamespace(conf={"tenant_id": tenant_id}))
+    except RuntimeError:
+        return False
+    return True
+
+
+def _backend_resolve_accepts(tenant_id) -> bool:
+    from change_engine.adapter.frappe_backend import FrappeBackendError, FrappeSiteResolver
+    try:
+        FrappeSiteResolver().resolve(tenant_id)
+    except FrappeBackendError:
+        return False
+    return True
+
+
+def _backend_site_map_accepts(tenant_id) -> bool:
+    from change_engine.adapter.frappe_backend import FrappeBackendError, FrappeSiteResolver
+    try:
+        FrappeSiteResolver(site_map={tenant_id: "custom.example.com"})
+    except (FrappeBackendError, TypeError):  # TypeError: an unhashable key never reaches the check
+        return False
+    return True
+
+
+def _site_maps_back(tenant_id) -> bool:
+    """The backend's `tenant_of` and the endpoints' `_tenant_of_site` (with and without the resolver) map the
+    tenant's default site back to exactly this id; for anything else they return None or another id, never raise."""
+    from change_engine.adapter.frappe_backend import FrappeSiteResolver
+    from change_engine.api.endpoints import _tenant_of_site
+    if not isinstance(tenant_id, str):
+        return False
+    site = tenant_id.replace("_", "-") + ".localhost"
+    resolver = FrappeSiteResolver()
+    verdicts = {resolver.tenant_of(site) == tenant_id, _tenant_of_site(site) == tenant_id,
+                _tenant_of_site(site, resolver) == tenant_id}
+    assert len(verdicts) == 1, (tenant_id, site)
+    return verdicts.pop()
+
+
+@pytest.mark.parametrize("tenant_id", _ERP039_VALID + _ERP039_INVALID)
+def test_erp_039_provisioning_and_emitter_agree_on_every_tenant_id(tenant_id):
+    expected = tenant_id in _ERP039_VALID
+    assert _provisioning_accepts(tenant_id) is expected
+    assert _envelope_accepts(tenant_id) is expected
+    assert _site_config_accepts(tenant_id) is expected
+    # The runtime backend and the endpoints take the same rule (ERP-039 r2).
+    assert _backend_resolve_accepts(tenant_id) is expected
+    assert _backend_site_map_accepts(tenant_id) is expected
+    assert _site_maps_back(tenant_id) is expected
+
+
+@pytest.mark.parametrize("site", ["t-frappe-co.localhost", "t-my-erpnext.localhost", "T-ACME.localhost",
+                                  "t-acme-.localhost", "t-ab.localhost", "localhost", ""])
+def test_erp_039_a_site_named_for_a_refused_id_is_no_tenant_and_never_raises(site):
+    from change_engine.adapter.frappe_backend import FrappeSiteResolver
+    from change_engine.api.endpoints import _tenant_of_site
+    resolver = FrappeSiteResolver()
+    assert resolver.tenant_of(site) is None
+    assert _tenant_of_site(site) is None
+    assert _tenant_of_site(site, resolver) is None
+
+
+_TWIN_A = ("t_sec004_tenant_a", "t-sec004-tenant-a.localhost", "t-sec004-tenant-a.localhost.sa")
+
+
+@pytest.mark.parametrize("site, expected", [
+    (_TWIN_A[1], _TWIN_A[0]), ("t-alpha.localhost", "t_alpha"),  # the exact default site still maps
+    (_TWIN_A[2], None), ("t-alpha.localhost.", None), ("T-ALPHA.localhost", None), ("t-alpha.LOCALHOST", None),
+    ("t-alpha.example.test", None), ("t-alpha.localhost.localhost", None), ("t-alpha", None),
+    ("t-frappe-co.localhost", None), ("t_alpha.localhost", None), ("t-al_pha.localhost", None)])
+def test_erp_039_without_a_resolver_only_the_exact_default_site_maps(site, expected):
+    """The endpoints' no-resolver fallback is exactly the backend's default resolver: another domain, a suffix (the
+    R-032 prefix twin), a trailing dot or other case is no tenant site (ERP-039 round 3)."""
+    from change_engine.adapter.frappe_backend import FrappeSiteResolver
+    from change_engine.api import endpoints
+    assert endpoints._DEFAULT_SITE_DOMAIN == FrappeSiteResolver().default_domain
+    assert endpoints._tenant_of_site(site) == expected
+    assert FrappeSiteResolver().tenant_of(site) == expected
+
+
+def test_erp_039_the_prefix_twin_never_takes_tenant_a_identity_or_locks(monkeypatch):
+    """On the twin site the identity is its own host name: tenant A's id is refused as another site's, no alias is
+    read, and its lock keys differ from tenant A's (ERP-039 round 3, R-032)."""
+    from change_engine.api import endpoints
+    from change_engine.guarded_apply.schema_reconciler import make_bounded_lock_key, make_idempotency_lock_key
+    tenant, a_site, twin = _TWIN_A
+    monkeypatch.setattr(endpoints, "frappe", SimpleNamespace(local=SimpleNamespace(site=twin)))
+    assert endpoints._resolve_site_id(None, "dep_1", 0.0) == (twin, None)
+    site, rejection = endpoints._resolve_site_id(tenant, "dep_1", 0.0)
+    assert site is None and rejection["reason_code"] == "site_mismatch"
+    assert endpoints._read_site_ids(tenant) == (tenant,)
+    assert endpoints.canonical_site_id(twin) == twin
+    assert make_bounded_lock_key(twin, "Item") != make_bounded_lock_key(tenant, "Item")
+    assert make_idempotency_lock_key(twin, "k") != make_idempotency_lock_key(tenant, "k")
+    monkeypatch.setattr(endpoints, "frappe", SimpleNamespace(local=SimpleNamespace(site=a_site)))
+    assert endpoints._resolve_site_id(None, "dep_1", 0.0) == (tenant, None)  # tenant A keeps its own identity
+    assert endpoints._resolve_site_id(twin, "dep_1", 0.0)[1]["reason_code"] == "site_mismatch"
+
+
+def test_erp_039_collision_and_identity_guards_keep_the_wider_grammar():
+    """The site_map collision guard and `has_other_tenant_identity` still treat a grammar-shaped id with an engine
+    marker as a tenant: narrowing them would refuse less."""
+    from change_engine.adapter.frappe_backend import FrappeBackendError, FrappeSiteResolver
+    from change_engine.api.endpoints import FrappeDeploymentAdapter
+    with pytest.raises(FrappeBackendError):
+        FrappeSiteResolver(site_map={"t_acme": "t-frappe-co.localhost"})
+
+    class AuditDb:  # the site database holds one audit row under another, grammar-shaped tenant id
+        def sql(self, query, args=()):
+            if "information_schema" in query:
+                return [("tabChange Engine Audit",)]
+            assert "DISTINCT site_id" in query
+            return [("t_frappe_co",)]
+
+    adapter = FrappeDeploymentAdapter(frappe_module=SimpleNamespace(db=AuditDb()), in_memory=False)
+    assert adapter.has_other_tenant_identity("t-acme.localhost") is True
+
+
+def test_erp_039_both_sides_load_the_rule_from_one_file():
+    from change_engine import tenant_id as rule
+    from change_engine.adapter import frappe_backend
+    from change_engine.api import endpoints
+    assert Path(_PROVISIONING._TENANT_ID_RULE.__file__).resolve() == Path(rule.__file__).resolve()
+    assert _record_events.is_valid_tenant_id is rule.is_valid_tenant_id
+    assert frappe_backend.is_valid_tenant_id is rule.is_valid_tenant_id
+    assert endpoints.is_valid_tenant_id is rule.is_valid_tenant_id
+    assert frappe_backend._SAFE_TENANT_RE.pattern == endpoints._TENANT_ID_RE.pattern == rule.TENANT_ID_PATTERN
+
+
+def test_erp_039_a_provisioned_tenant_id_is_written_and_published(sites):
+    engine, select = sites
+    config = _PROVISIONING.TenantConfig(tenant_id="t_acme_trading")
+    site_config = _PROVISIONING.TenantProvisioner(config)._site_config_overrides()
+    assert config.site_name == "t-acme-trading.localhost"
+    db = select(site_config["tenant_id"])
+    invoke_hook(Document(), "after_insert")
+    db.commit()
+    select(site_config["tenant_id"], worker=True)
+    store = MemoryStore()
+    assert run_publisher(engine, store.append) == 1
+    event, = store.read("t_acme_trading")
+    assert event["tenant_id"] == "t_acme_trading" and validate_event(event).errors == []

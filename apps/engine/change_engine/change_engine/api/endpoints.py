@@ -19,6 +19,8 @@ try:
 except ImportError:
     frappe = None
 
+from change_engine.tenant_id import TENANT_ID_PATTERN, is_valid_tenant_id, site_label
+
 logger = logging.getLogger(__name__)
 
 from change_engine.guarded_apply.schema_extractor import get_compact_doctype_schema
@@ -2289,25 +2291,33 @@ def _reject_invalid_deployment_id(deployment_id: Any, start_time: float, **extra
     }
 
 
-# The runtime backend's tenant-id grammar (frappe_backend._SAFE_TENANT_RE). It forbids '-', '.', uppercase and a
-# trailing '_', so the backend's site name ``<tenant with _ as ->.<domain>`` maps back to exactly one tenant id.
-_TENANT_ID_RE = re.compile(r"t_[a-z0-9][a-z0-9_]{1,59}[a-z0-9]")
+# The one tenant id rule (change_engine/tenant_id.py, ERP-039). It forbids '-', '.', uppercase and a trailing '_', so
+# the backend's site name ``<tenant with _ as ->.<domain>`` maps back to exactly one tenant id. Mapping a site to a
+# tenant uses `is_valid_tenant_id`; this grammar-only regex (same pattern, no engine-marker refusal) is kept only for
+# `has_other_tenant_identity`, where a wider net finds more foreign identities and so refuses more.
+_TENANT_ID_RE = re.compile(TENANT_ID_PATTERN)
 # The tenant-database copy of the site state the runtime backend writes when it provisions a tenant site.
 _SITE_STATE_TABLE = "tabChange Engine Blueprint State"
+# The runtime backend's default site domain (``FrappeSiteResolver.default_domain``; provisioning's
+# ``<label>.localhost``). Without a resolver only a site named exactly ``<label>.<this>`` is a tenant site.
+_DEFAULT_SITE_DOMAIN = "localhost"
 
 
 def _tenant_of_site(resolved: str, site_resolver: Any = None) -> Optional[str]:
     """The one tenant id whose backend site name is ``resolved``, or ``None`` for a site that is not a tenant site
     (a bench or test site). With the backend's ``site_resolver`` the answer is the resolver's own (so a custom
-    ``site_map`` site maps to its tenant, CE-SEC-011); without one, only the default ``<tenant>.<domain>`` shape."""
+    ``site_map`` site maps to its tenant, CE-SEC-011); without one, only a site named exactly as the backend's
+    default ``<label>.localhost`` (no other domain, case or trailing dot), so a prefix twin such as
+    ``t-a.localhost.sa`` never takes tenant ``t_a``'s identity, locks or audit scope (ERP-039, R-032)."""
     tenant_of = getattr(site_resolver, "tenant_of", None)
     if callable(tenant_of):
         return tenant_of(resolved)
-    label, dot, _domain = resolved.partition(".")
-    if not dot:
+    if not isinstance(resolved, str):
         return None
-    tenant = label.replace("-", "_")
-    return tenant if _TENANT_ID_RE.fullmatch(tenant) and tenant.replace("_", "-") == label else None
+    tenant = resolved.partition(".")[0].replace("-", "_")
+    if not is_valid_tenant_id(tenant):
+        return None
+    return tenant if resolved == f"{site_label(tenant)}.{_DEFAULT_SITE_DOMAIN}" else None
 
 
 def _read_site_ids(site_id: str, runtime: Any = None, site_resolver: Any = None) -> Tuple[str, ...]:
@@ -2388,9 +2398,9 @@ def _site_rejection(deployment_id: Any, start_time: float, disposition: str, cod
 def _unmapped_site_refusal(db: Any, built_here: bool, site_id: Any, deployment_id: Any, start_time: float,
                            **extra: Any) -> Optional[Dict[str, Any]]:
     """An RPC call that built its own adapter has no backend ``site_resolver``, so a custom ``site_map`` site gets
-    the wrong identity: the host name, or the tenant whose default site name the host happens to look like
-    (``t-beta.other.test`` reads as ``t_beta``), beside holds and replay records the backend wrote under the real
-    tenant id (CE-SEC-011 review). When the site's own database shows a tenant identity other than the computed one
+    the wrong identity: its host name (only an exact ``<label>.localhost`` site maps to a tenant without a
+    resolver, ERP-039), beside holds and replay records the backend wrote under the real tenant id (CE-SEC-011
+    review). When the site's own database shows a tenant identity other than the computed one
     (a provisioned site-state row, or audit rows under a tenant id), the call is refused with
     ``site_unresolvable``; a read that fails refuses too. A default-domain tenant site's own rows carry its own
     identity and do not refuse; an injected adapter carries its own resolver and is not affected."""

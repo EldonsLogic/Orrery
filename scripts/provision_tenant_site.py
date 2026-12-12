@@ -27,6 +27,7 @@ import argparse
 import dataclasses
 import datetime
 import hashlib
+import importlib.util
 import inspect
 import json
 import os
@@ -69,7 +70,23 @@ DEFAULT_IN_SCOPE_APPS = ["erpnext", "hrms", "change_engine"]
 REPO_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_COMPOSE_FILE = REPO_ROOT / "infra" / "dev" / "docker" / "docker-compose.dev.yml"
 
-_TENANT_ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$")
+# ERP-039 (Q-311, ADR-0099 item 1): the tenant id rule is defined once, in the engine app, and loaded here by path so
+# provisioning and the record event emitter accept and refuse the same ids. A missing file fails at import.
+_TENANT_ID_RULE_FILE = REPO_ROOT / "apps" / "engine" / "change_engine" / "change_engine" / "tenant_id.py"
+
+
+def _load_tenant_id_rule():
+    spec = importlib.util.spec_from_file_location("_seshna_tenant_id_rule", _TENANT_ID_RULE_FILE)
+    if spec is None or spec.loader is None:
+        raise ImportError(f"Cannot load the tenant id rule from {_TENANT_ID_RULE_FILE}")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+_TENANT_ID_RULE = _load_tenant_id_rule()
+# The grammar alone (no engine-name check): a site label that reads back as any tenant-shaped id is refused for others.
+_TENANT_SHAPED_RE = re.compile(_TENANT_ID_RULE.TENANT_ID_PATTERN)
 _HOST_LABEL_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
 _TLD_RE = re.compile(r"^[a-z]{2,63}$")
 _DB_IDENT_RE = re.compile(r"^[a-zA-Z0-9_]{3,32}$")
@@ -228,16 +245,13 @@ class TenantConfig:
     developer_mode: bool = False
 
     def __post_init__(self) -> None:
-        # Validate tenant_id strictly (DNS-label safe: lowercase alphanumeric + internal hyphens only)
+        # ERP-039: the shared rule, refused as given (never lower-cased or trimmed, so no id is silently remapped).
         if not isinstance(self.tenant_id, str):
             raise ProvisioningError("tenant_id must be a string.")
-        if any(ch.isspace() for ch in self.tenant_id):
-            raise ProvisioningError(f"Invalid tenant_id '{self.tenant_id!r}': whitespace is not allowed.")
-        self.tenant_id = self.tenant_id.lower()
-        if not _TENANT_ID_RE.fullmatch(self.tenant_id):
+        if not _TENANT_ID_RULE.is_valid_tenant_id(self.tenant_id):
             raise ProvisioningError(
-                f"Invalid tenant_id '{self.tenant_id}': must be 3-63 lowercase alphanumeric "
-                f"characters with internal hyphens only (no underscores or special characters)."
+                f"Invalid tenant_id {self.tenant_id!r}: must be 5-63 characters, 't_' then lowercase letters, "
+                f"digits and underscores, not ending in '_', and must not name the engine."
             )
 
         # Validate country (ADR-0024)
@@ -266,9 +280,20 @@ class TenantConfig:
 
         # Site hostname
         if self.site_name is None or self.site_name == "":
-            self.site_name = validate_site_name(f"{self.tenant_id}.localhost")
+            self.site_name = validate_site_name(f"{_TENANT_ID_RULE.site_label(self.tenant_id)}.localhost")
         else:
             self.site_name = validate_site_name(self.site_name)
+            # ERP-039 round 4 (RULES 42 M1): a site maps to a tenant only at its exact default `<label>.localhost`, so
+            # an explicit name that reads back as another tenant's default site would put this tenant's data on a site
+            # the endpoints and backend read as that other tenant. Same check as the backend's site_map guard
+            # (CE-SEC-011), on the grammar alone so it refuses more, never less.
+            label, _dot, domain = self.site_name.partition(".")
+            other = label.replace("-", "_")
+            if domain == "localhost" and other != self.tenant_id and _TENANT_SHAPED_RE.fullmatch(other):
+                raise ProvisioningError(
+                    f"Invalid site_name '{self.site_name}': it is the default site of another tenant id; "
+                    f"use this tenant's own default site or a name that maps to no tenant."
+                )
 
         # Deterministic, safe DB name (Frappe v15 also uses db_name as the MariaDB user)
         if not self.db_name:
@@ -616,8 +641,8 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description="Scripted site-per-tenant provisioning for the platform engine runtime (ERP-003)."
     )
-    parser.add_argument("--tenant-id", required=True, help="Unique tenant identifier (e.g. acme-trading).")
-    parser.add_argument("--site-name", help="Tenant domain/site name (defaults to <tenant_id>.localhost).")
+    parser.add_argument("--tenant-id", required=True, help="Unique tenant identifier (e.g. t_acme_trading).")
+    parser.add_argument("--site-name", help="Tenant domain/site name (defaults to <tenant_id with _ as ->.localhost).")
     parser.add_argument(
         "--country", default="SA", choices=list(SUPPORTED_COUNTRIES.keys()),
         help="Tenant country code (SA, AE, EG, QA per ADR-0024)."

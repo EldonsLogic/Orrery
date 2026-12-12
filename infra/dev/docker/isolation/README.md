@@ -22,8 +22,8 @@ CI runs this harness via [.github/workflows/sec-004-live-isolation.yml](../../..
 ## What it sets up
 - The ERP-001 dev bench plus a background `worker` service ([docker-compose.isolation.yml](docker-compose.isolation.yml)); the base bench runs none, and job-context isolation needs a real worker.
 - Three sites created with the ERP-003 script ([provision_tenant.sh](../provision_tenant.sh)), each with its own random admin and database passwords in 0600 files under a private temp directory:
-  - A `sec004-tenant-a.localhost` (SA) and B `sec004-tenant-b.localhost` (AE) with the default app set;
-  - a prefix twin `sec004-tenant-a.localhost.sa` (change_engine only), the `acme.com` vs `acme.com.sa` case, to catch prefix-matching site filters.
+  - A (tenant id `t_sec004_tenant_a`, site `t-sec004-tenant-a.localhost`, SA) and B (`t_sec004_tenant_b`, site `t-sec004-tenant-b.localhost`, AE) with the default app set; the ids follow the one tenant id rule (ERP-039);
+  - a prefix twin (tenant id `t_sec004_tenant_t`) on the explicit site `t-sec004-tenant-a.localhost.sa` (change_engine only), the `acme.com` vs `acme.com.sa` case, to catch prefix-matching site filters.
 
 - The engine serves HTTP through [raw_engine_wsgi.py](raw_engine_wsgi.py), which drops the ERP-020 `before_request` hook (`change_engine.api.route_guard.enforce_internal_only`). That hook is installed on every site that has change_engine and answers 404 to everything outside its internal allowlist (login, session cookies, `/api/resource/ToDo`, files, backups and the job API included), so with it on the suite could neither log in nor tell a real denial from the blanket 404. The module is mounted only by this compose file, refuses to start outside a `sec004` project (same rule, [sec004_project.py](sec004_project.py)), and touches no production image, hook or allowlist. The suite therefore certifies the engine's own isolation without the guard; the run with the guard on is SEC-021.
 

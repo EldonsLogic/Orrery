@@ -1,8 +1,8 @@
 # ADR-0099: Tenant id format, exact site matching and app-level engine overrides
 
-Status: Proposed
+Status: Accepted
 Owner: partner
-Approved by: pending (security review by a different model, then both founders line by line; Tier 3 under ADR-0035 item 1 and RULES 42, because it touches tenancy)
+Approved by: the partner, 2026-12-11 ("3. A" on the card "take ADR-0099 to Accepted", answering Eldon's ask on PR #707, comment 7620745439); Eldon line by line on PR #579 (review 6218277120 at `96e22b46`, then APPROVED review 6218615735 at `f2584389`) and on the later amendments through PR #575 (APPROVED review 6274797521 at `23520b3c`); security review by a different model on PR #579 (cross-vendor round 1, comment 7476252501; Claude Opus 5.5 and Sonnet 5.5 read for Eldon, review 6218263387). Eldon's approval of the PR that flips this status is his acceptance record. Tier 3 under ADR-0035 item 1 and RULES 42, because it touches tenancy.
 
 Plan ID: SEC-021. Internal document: it names the engine (ADR-0016). `CE/` means `apps/engine/change_engine/change_engine/`. Repo line numbers are at main `2ae443dc`. Upstream line numbers are at the engine tag `v15.126.0` (our pinned version, `infra/dev/docker/verify_dev_bench.py:22`; the packaged commit is UNVERIFIED, so the tag stands in for it), read through the GitHub API on 2026-12-07. Items marked **(P)** are choices this ADR proposes. Everything else restates code, an open PR, a review or a founder decision.
 

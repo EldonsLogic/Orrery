@@ -646,25 +646,45 @@ class TestBrandPrimaryContrastOnEverySurface(unittest.TestCase):
         resolve_invoice_branding(None)
 
 
+def _totals_table(doc_html: str) -> str:
+    return doc_html.split('<table class="totals-table">', 1)[1].split("</table>", 1)[0]
+
+
 class TestLineDiscountAllocation(unittest.TestCase):
     """ERP-030: ERP-007's own line rows show each line's share of a document discount.
 
     The share is the engine's ``distributed_discount_amount``, printed as held under the line
-    discount; nothing is computed, rounded or subtracted. Its label is unreviewed Arabic
-    (ADR-0033), so it prints in dev and test only.
+    discount. A discounted invoice is first cross-checked exactly as the branded invoice checks it
+    (``check_amounts``, ERP-016) and refused on any mismatch; the invoice-level discount rows are
+    printed from that check (Q-552). The share's label is unreviewed Arabic (ADR-0033), so it
+    prints in dev and test only.
     """
 
     _TEST_ENV = {"CHANGE_ENGINE_ENV": "test"}
+    # The line's own discount cell, directly followed by the share note under it.
+    _DISCOUNT_CELL_BESIDE_NOTE = ('<td class="num-col"><bdi dir="ltr">0.00</bdi>'
+                                  '<div class="line-alloc">')
 
-    def _neutral(self, allocation="25.00", net="125.00"):
-        data = _sample_neutral_golden_path()
+    def _neutral(self, allocation="25.00", net="125.00", taxable="125.00", discount="25.00"):
+        data = _sample_neutral_golden_path()  # one line: 10 x 15.00 = 150.00
         line = data["lines"][0]
         if allocation is not None:
             line["distributed_discount_amount"] = allocation
         if net is not None:
             line["line_net_amount"] = net
-        data["totals"] = {"total_taxable_amount": "125.00", "total_vat_amount": "0.00",
-                          "grand_total": "125.00"}
+        data["totals"] = {"total_taxable_amount": taxable, "total_vat_amount": "0.00",
+                          "grand_total": taxable}
+        if discount is not None:
+            data["totals"].update({"discount_amount": discount, "apply_discount_on": "Net Total"})
+        return data
+
+    def _zatca(self, allocation="20.00", net="180.00", discount="20.00",
+               totals=("180.00", "27.00", "207.00")):
+        data = _sample_zatca_standard()  # one line: 2 x 100.00 = 200.00 at 15%
+        data["lines"][0].update({"distributed_discount_amount": allocation,
+                                 "line_net_amount": net})
+        data["totals"] = dict(zip(("total_taxable_amount", "total_vat_amount", "grand_total"),
+                                  totals), discount_amount=discount, apply_discount_on="Net Total")
         return data
 
     def test_the_held_share_prints_under_the_line_discount(self):
@@ -678,15 +698,13 @@ class TestLineDiscountAllocation(unittest.TestCase):
         self.assertIn(en, cell)
         self.assertIn('<bdi dir="ltr">25.00</bdi>', cell)
         self.assertIn('<bdi dir="ltr">125.00</bdi>', doc_html)  # the engine's line amount
+        # A note beside the line's own discount (0.00), never also added into the Discount column.
+        self.assertIn(self._DISCOUNT_CELL_BESIDE_NOTE, doc_html)
 
     def test_zatca_invoice_prints_the_share_and_keeps_its_qr(self):
-        data = _sample_zatca_standard()
-        data["lines"][0].update({"distributed_discount_amount": "20.00",
-                                 "line_net_amount": "180.00"})
-        data["totals"] = {"total_taxable_amount": "180.00", "total_vat_amount": "27.00",
-                          "grand_total": "207.00"}
         with patch.dict("os.environ", self._TEST_ENV):
-            doc_html = render_tax_invoice_html(data, mode="zatca_sa")
+            doc_html = render_tax_invoice_html(self._zatca(), mode="zatca_sa")
+        self.assertIn(self._DISCOUNT_CELL_BESIDE_NOTE, doc_html)
         cell = doc_html.split('<div class="line-alloc">', 1)[1].split("</div>", 1)[0]
         self.assertIn('<bdi dir="ltr">20.00</bdi>', cell)
         self.assertIn('<bdi dir="ltr">180.00</bdi>', doc_html)
@@ -694,13 +712,202 @@ class TestLineDiscountAllocation(unittest.TestCase):
         decoded = decode_phase1_tlv(tlv_b64)
         self.assertEqual((decoded[4], decoded[5]), ("207.00", "27.00"))
 
-    def test_the_share_is_printed_as_held_never_recomputed(self):
-        # A share the line amount does not reflect still prints as given: display only.
+    def test_a_share_that_does_not_add_up_is_refused(self):
+        cases = {
+            "share above the line": (
+                "neutral", self._neutral("1000.00", discount="1000.00"), "exceeds the line amount"),
+            "line amount without its share": (
+                "neutral", self._neutral(net="130.00"), r"line_net_amount 130\.00 !="),
+            "shares above the document discount": (
+                "neutral", self._neutral(discount="20.00"), "carry 25.00 of the document discount"),
+            "share without a document discount": (
+                "neutral", self._neutral(discount=None), "carry 25.00 of the document discount"),
+            "lines disagree with the totals": (
+                "neutral", self._neutral(taxable="120.00"), r"!= total_taxable_amount 120\.00"),
+            "zatca line amount without its share": (
+                "zatca_sa", self._zatca(net="190.00"), r"line_net_amount 190\.00 !="),
+            "zatca shares above the document discount": (
+                "zatca_sa", self._zatca(discount="10.00"), "carry 20.00 of the document discount"),
+        }
         with patch.dict("os.environ", self._TEST_ENV):
-            doc_html = render_tax_invoice_html(self._neutral("1000.00"),
-                                               mode="neutral")
-        self.assertIn('<bdi dir="ltr">1,000.00</bdi>', doc_html)
-        self.assertIn('<bdi dir="ltr">125.00</bdi>', doc_html)
+            for name, (mode, data, message) in cases.items():
+                with self.subTest(name), self.assertRaisesRegex(ValueError, message):
+                    render_tax_invoice_html(data, mode=mode)
+
+    def test_the_invoice_discount_total_is_printed(self):
+        from change_engine.print_formats.document_labels import label_pair
+
+        with patch.dict("os.environ", self._TEST_ENV):
+            ar, en = label_pair("invoice_discount_included")
+            for invoice_type in ("standard", "simplified"):  # as the branded invoice (Q-552)
+                with self.subTest(invoice_type):
+                    data = self._zatca()
+                    data["invoice_type"] = invoice_type
+                    if invoice_type == "simplified":
+                        data["transaction_type"] = "simplified_tax_invoice"
+                    totals = _totals_table(render_tax_invoice_html(data, mode="zatca_sa"))
+                    row = totals.split('<tr class="info-row">', 1)[1].split("</tr>", 1)[0]
+                    self.assertIn(ar, row)
+                    self.assertIn(en, row)
+                    self.assertIn('<bdi dir="ltr">20.00 SAR</bdi>', row)
+                    self.assertNotIn(">Discount<", totals)  # the lines carry all of it
+            # Net Total discount of 30.00 of which the lines carry 20.00: 10.00 is left to print.
+            data = self._zatca(discount="30.00", totals=("170.00", "25.50", "195.50"))
+            totals = _totals_table(render_tax_invoice_html(data, mode="zatca_sa"))
+            self.assertIn('<bdi dir="ltr">20.00 SAR</bdi>', totals.split("info-row", 1)[1])
+            discount = totals.split(">Discount<", 1)[0].rsplit("<tr>", 1)[1]
+            self.assertIn('<bdi dir="ltr">10.00 SAR</bdi>', discount)
+            # Neutral mode prints the Discount row only, as the branded neutral invoice does.
+            neutral = _totals_table(render_tax_invoice_html(
+                self._neutral(discount="35.00", taxable="115.00"), mode="neutral"))
+            self.assertNotIn("info-row", neutral)
+            self.assertIn('<bdi dir="ltr">10.00 QAR</bdi>',
+                          neutral.split(">Discount<", 1)[0].rsplit("<tr>", 1)[1])
+            neutral = _totals_table(render_tax_invoice_html(self._neutral(), mode="neutral"))
+            self.assertNotIn("info-row", neutral)
+            self.assertNotIn(">Discount<", neutral)
+
+    def test_an_invoice_without_a_discount_is_not_checked_and_prints_as_before(self):
+        zero_fields = _sample_neutral_golden_path()
+        zero_fields["totals"].update({"discount_amount": "0.00",
+                                      "is_cash_or_non_trade_discount": "0"})
+        zero_fields["lines"][0]["distributed_discount_amount"] = "0.00"
+        samples = {"zatca": (_sample_zatca_standard(), "zatca_sa"),
+                   "neutral": (_sample_neutral_golden_path(), "neutral"),
+                   "explicit zeros": (zero_fields, "neutral")}
+        target = "change_engine.print_formats.document_reconciliation.check_amounts"
+        with patch.dict("os.environ", {"CHANGE_ENGINE_ENV": ""}), \
+                patch(target, side_effect=AssertionError("checked")):
+            for name, (data, mode) in samples.items():
+                with self.subTest(name):
+                    totals = _totals_table(render_tax_invoice_html(data, mode=mode))
+                    self.assertNotIn("info-row", totals)
+                    self.assertNotIn(">Discount<", totals)
+        # The check is stricter (unknown currency, 3-decimal unit price), so it must stay scoped
+        # to discounted invoices: without a discount this invoice prints as it always has.
+        strict = _sample_neutral_golden_path()
+        strict["currency"] = "JPY"
+        strict["lines"][0]["unit_price"] = "15.125"
+        with patch.dict("os.environ", {"CHANGE_ENGINE_ENV": ""}):
+            self.assertIn('<bdi dir="ltr">151.25</bdi>', render_tax_invoice_html(strict, mode="neutral"))
+        strict["totals"].update({"discount_amount": "5.00", "apply_discount_on": "Net Total"})
+        with self.assertRaisesRegex(ValueError, "currency 'JPY' is not supported"):
+            render_tax_invoice_html(strict, mode="neutral")
+
+    def test_a_discount_the_check_cannot_honour_is_refused(self):
+        neutral = self._neutral
+        cases = {
+            "cash discount": ({"is_cash_or_non_trade_discount": "1"}, "is not supported"),
+            "other discount name": ({"additional_discount_amount": "25.00"}, "is not supported"),
+            "missing apply_discount_on": ({"apply_discount_on": None}, "is required"),
+        }
+        with patch.dict("os.environ", self._TEST_ENV):
+            for name, (fields, message) in cases.items():
+                data = neutral()
+                data["totals"].update(fields)
+                with self.subTest(name), self.assertRaisesRegex(ValueError, message):
+                    render_tax_invoice_html(data, mode="neutral")
+            data = neutral()
+            data["lines"][0]["unit_price"] = "15.001"
+            with self.assertRaisesRegex(ValueError, "more than 2 decimals"):
+                render_tax_invoice_html(data, mode="neutral")
+            data = neutral()
+            data["lines"] = iter(data["lines"])  # read once only: refused, never half-checked
+            with self.assertRaisesRegex(ValueError, "unsupported value"):
+                render_tax_invoice_html(data, mode="neutral")
+
+    def test_each_discount_field_alone_is_checked(self):
+        # Every field the check knows, set alone on an invoice with no other discount, sends it to
+        # the check, which refuses it: a narrower trigger would print it with the discount dropped.
+        document = {
+            "discount_amount": ("15.00", "apply_discount_on is required"),
+            "additional_discount_amount": ("15.00", "additional_discount_amount is not supported"),
+            "additional_discount_percentage": ("10", "needs the engine's discount_amount"),
+            "is_cash_or_non_trade_discount": (1, "is_cash_or_non_trade_discount is not supported"),
+        }
+        cases = {}
+        for field, (value, message) in document.items():
+            for where in ("top level", "totals"):
+                data = _sample_neutral_golden_path()
+                (data if where == "top level" else data["totals"])[field] = value
+                cases[f"{where} {field}"] = (data, message)
+        for field, message in (
+            ("distributed_discount_amount", "needs the engine's line_net_amount"),
+            ("allocated_discount_amount", "allocated_discount_amount is not supported"),
+            ("discount_allocation", "discount_allocation is not supported"),
+        ):
+            data = _sample_neutral_golden_path()
+            data["lines"][0][field] = "15.00"
+            cases[f"line {field}"] = (data, message)
+        data = _sample_neutral_golden_path()
+        data["lines"] = iter(data["lines"])  # not a list
+        cases["lines not a list"] = (data, "unsupported value of type list_iterator")
+        with patch.dict("os.environ", self._TEST_ENV):
+            for name, (data, message) in cases.items():
+                with self.subTest(name), self.assertRaisesRegex(ValueError, message):
+                    render_tax_invoice_html(data, mode="neutral")
+
+    def test_a_shape_the_trigger_cannot_read_is_refused(self):
+        # An invoice, its totals or a line that is not a mapping counts as discounted, so the
+        # check refuses it rather than the print showing an unchecked share or discount; with a
+        # discount or without one, and outside dev and test too.
+        class NotAMapping:  # reads like a dict (.get, [], keys) but is not a Mapping
+            def __init__(self, data):
+                self._data = data
+
+            def get(self, key, default=None):
+                return self._data.get(key, default)
+
+            def __getitem__(self, key):
+                return self._data[key]
+
+            def __contains__(self, key):
+                return key in self._data
+
+            def __iter__(self):
+                return iter(self._data)
+
+            def keys(self):
+                return self._data.keys()
+
+        def share():  # 2 x 100.00 at 15%, a 999.00 share on the line, no document discount
+            data = _sample_zatca_standard()
+            data["lines"][0].update({"distributed_discount_amount": "999.00",
+                                     "line_net_amount": "180.00"})
+            data["totals"] = {"total_taxable_amount": "180.00", "total_vat_amount": "27.00",
+                              "grand_total": "207.00"}
+            return data
+
+        def totals_object(discount):  # 30.00 Net Total discount the line does not carry
+            data = _sample_zatca_standard()
+            data["totals"] = {"total_taxable_amount": "170.00", "total_vat_amount": "25.50",
+                              "grand_total": "195.50"}
+            if discount:
+                data["totals"].update({"discount_amount": "30.00", "apply_discount_on": "Net Total"})
+            data["totals"] = NotAMapping(data["totals"])
+            return data
+
+        def lines_object(data):
+            data["lines"] = [NotAMapping(line) for line in data["lines"]]
+            return data
+
+        unreadable = "unsupported value of type NotAMapping"
+        cases = {
+            "same data as plain mappings": (share(), r"999\.00 exceeds the line amount 200"),
+            "line not a mapping, 999.00 share": (lines_object(share()), unreadable),
+            "line not a mapping, no discount": (lines_object(_sample_zatca_standard()), unreadable),
+            "invoice as key/value pairs, 999.00 share": (list(share().items()),
+                                                         "document data must be a mapping"),
+            "invoice as key/value pairs, no discount": (list(_sample_zatca_standard().items()),
+                                                        "document data must be a mapping"),
+            "totals not a mapping, 30.00 discount": (totals_object(True), unreadable),
+            "totals not a mapping, no discount": (totals_object(False), unreadable),
+        }
+        for env in ("test", ""):
+            with patch.dict("os.environ", {"CHANGE_ENGINE_ENV": env}):
+                for name, (data, message) in cases.items():
+                    with self.subTest(name, env=env), self.assertRaisesRegex(ValueError, message):
+                        render_tax_invoice_html(data, mode="zatca_sa")
 
     def test_engine_path_prints_the_share_from_the_sales_invoice(self):
         company_qa = SimpleNamespace(company_name="Golden Trading Co", country="Qatar")
@@ -728,7 +935,8 @@ class TestLineDiscountAllocation(unittest.TestCase):
         with patch.dict("os.environ", {"CHANGE_ENGINE_ENV": ""}):
             for allocation in (None, "0.00"):
                 with self.subTest(allocation=allocation):
-                    doc_html = render_tax_invoice_html(self._neutral(allocation), mode="neutral")
+                    doc_html = render_tax_invoice_html(
+                        self._neutral(allocation, "150.00", "150.00", None), mode="neutral")
                     self.assertNotIn('class="line-alloc"', doc_html)
 
     def test_unreviewed_label_refuses_outside_dev_and_test(self):
@@ -738,8 +946,26 @@ class TestLineDiscountAllocation(unittest.TestCase):
             with self.subTest(env=env), patch.dict("os.environ", {"CHANGE_ENGINE_ENV": env}):
                 with self.assertRaises(UnreviewedArabicLabelError):
                     render_tax_invoice_html(self._neutral(), mode="neutral")
+                with self.assertRaises(UnreviewedArabicLabelError):
+                    render_tax_invoice_html(self._zatca(), mode="zatca_sa")
 
     def test_a_bad_share_is_refused_never_corrected(self):
+        cases = {
+            "-5.00": "cannot be negative",
+            "25.005": "has more than 2 decimals",
+            "abc": "not a valid decimal",
+        }
+        with patch.dict("os.environ", self._TEST_ENV):
+            for value, message in cases.items():
+                with self.subTest(value=value), self.assertRaisesRegex(ValueError, message):
+                    render_tax_invoice_html(self._neutral(value), mode="neutral")
+            with self.assertRaisesRegex(ValueError, "needs the engine's line_net_amount"):
+                render_tax_invoice_html(self._neutral(net=None), mode="neutral")
+
+    def test_the_print_still_refuses_a_bad_share_without_the_check(self):
+        # The line print's own guard stays as a second line of defence behind the check.
+        from change_engine.print_formats.bilingual_tax_invoice import prepare_tax_invoice_view
+
         cases = {
             "-5.00": "cannot be negative",
             "25.005": "must already be rounded",
@@ -748,9 +974,11 @@ class TestLineDiscountAllocation(unittest.TestCase):
         with patch.dict("os.environ", self._TEST_ENV):
             for value, message in cases.items():
                 with self.subTest(value=value), self.assertRaisesRegex(ValueError, message):
-                    render_tax_invoice_html(self._neutral(value), mode="neutral")
+                    prepare_tax_invoice_view(self._neutral(value), "neutral",
+                                             show_line_allocation=True)
             with self.assertRaisesRegex(ValueError, "needs the engine's line amount"):
-                render_tax_invoice_html(self._neutral(net=None), mode="neutral")
+                prepare_tax_invoice_view(self._neutral(net=None), "neutral",
+                                         show_line_allocation=True)
 
     def test_the_share_style_uses_tokens_only(self):
         with patch.dict("os.environ", self._TEST_ENV):

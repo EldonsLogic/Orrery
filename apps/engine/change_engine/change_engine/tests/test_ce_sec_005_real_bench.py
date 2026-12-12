@@ -641,6 +641,24 @@ class TestCeSec005RealBench(RealBenchTestCase):
         )
         adapter = ChangeEngineAdapter(environment="test", frappe_backend=backend)
 
+        # ERP-046 (contract 4.4, ADP-C-075): a build without test hooks refuses a pre-binding (0.1.0) artifact on a
+        # production site, so this run applies and rolls back bound 0.3.0 artifacts (forward and inverse, certified,
+        # with the core.customer manifest digest of the 0.3.0 sample) at contract 0.3.0, on the same production site.
+        digest = "sha256:9a80438b51824a7a20a3858f058bb204e9333d4eb26a40d34b3d1fec05526f4e"
+
+        def bound(art: Dict[str, Any]) -> Dict[str, Any]:
+            out = copy.deepcopy(art)
+            for part in (out, out.get("inverse")):
+                if part:
+                    part["artifactSchema"] = "0.3.0"
+                    part["components"] = [
+                        {**c, "certificationLevel": "certified", "manifestDigest": digest} for c in part["components"]
+                    ]
+            return _seal_artifact(out)
+
+        def ctx(suffix: str) -> Dict[str, Any]:
+            return {**_adapter_ctx(tenant, suffix), "contractVersion": "0.3.0"}
+
         bp_id = "bp_ce005_init"
         prov = adapter.call(
             "provision_site",
@@ -663,12 +681,12 @@ class TestCeSec005RealBench(RealBenchTestCase):
         self.assertEqual(checks.get("recovery"), "ok")
 
         # Initial build from base=None to revision 1
-        init_art = _build_initial_customer_artifact()
-        init_plan = adapter.call("plan", _adapter_ctx(tenant, "init_plan"), {"artifact": init_art})
+        init_art = bound(_build_initial_customer_artifact())
+        init_plan = adapter.call("plan", ctx("init_plan"), {"artifact": init_art})
         self.assertTrue(init_plan["ok"], init_plan)
         init_apply = adapter.call(
             "apply",
-            _adapter_ctx(tenant, "init_apply"),
+            ctx("init_apply"),
             {
                 "idempotencyKey": f"apply_init_{self._run_tag}_0001",
                 "artifact": init_art,
@@ -681,15 +699,15 @@ class TestCeSec005RealBench(RealBenchTestCase):
         # Forward additive field deployment (revision 1 -> revision 2)
         field_id = f"ce005_note_{self._run_tag}"
         frappe_col = f"custom_{field_id}"
-        artifact = _build_add_field_artifact(field_id, label="CE005 Adapter Note", blueprint_id=bp_id)
+        artifact = bound(_build_add_field_artifact(field_id, label="CE005 Adapter Note", blueprint_id=bp_id))
 
-        plan_res = adapter.call("plan", _adapter_ctx(tenant, "plan"), {"artifact": artifact})
+        plan_res = adapter.call("plan", ctx("plan"), {"artifact": artifact})
         self.assertTrue(plan_res["ok"], plan_res)
         self.assertEqual(plan_res["result"]["verdict"], "auto_approved", plan_res)
 
         apply_res = adapter.call(
             "apply",
-            _adapter_ctx(tenant, "apply"),
+            ctx("apply"),
             {
                 "idempotencyKey": f"apply_bp_{self._run_tag}_0001",
                 "artifact": artifact,
@@ -718,7 +736,7 @@ class TestCeSec005RealBench(RealBenchTestCase):
         adapter = ChangeEngineAdapter(environment="test", frappe_backend=backend)
         rb_res = adapter.call(
             "rollback",
-            _adapter_ctx(tenant, "rb"),
+            ctx("rb"),
             {
                 "idempotencyKey": f"rb_bp_{self._run_tag}_0001",
                 "forwardArtifact": artifact,

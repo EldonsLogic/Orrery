@@ -3,9 +3,11 @@ from __future__ import annotations
 
 from typing import Any, Callable
 
+from change_engine.adapter.contracts_support import validate_context
 from change_engine.adapter.engine import ChangeEngineAdapter, HooksDisabled
 from change_engine.adapter.frappe_backend import FrappeRuntimeBackend, FrappeSiteResolver
 from change_engine.adapter.simulated_frappe import SimulatedFrappeRuntime
+from change_engine.adapter.store_api import AdapterStore
 
 try:
     from adapter.harness import AdapterHarness as _BaseHarness
@@ -22,10 +24,17 @@ class ChangeEngineHarness(_BaseHarness):
         adapter: ChangeEngineAdapter | None = None,
         default_tenant: str = "t_alpha",
         db_path: str = ":memory:",
+        production_store: Callable[[str], AdapterStore] | None = None,
     ) -> None:
         self.db_path = db_path
         self.adapter = adapter or ChangeEngineAdapter(test_hooks=True, db_path=db_path)
         self.default_tenant = default_tenant
+        # tenant id -> a durable, tenant-bound store (ADR-0041): what without_test_hooks() builds production on
+        self.production_store = production_store
+
+    def requires_binding(self) -> bool:
+        """ADP-C-075 (15.1): whether this adapter refuses pre-binding artifacts on production; its own flag."""
+        return self.adapter.require_binding
 
     def call(self, operation: str, context: dict[str, Any], input: dict[str, Any]) -> dict[str, Any]:  # noqa: A002
         return self.adapter.call(operation, context, input)
@@ -76,16 +85,55 @@ class ChangeEngineHarness(_BaseHarness):
         return self.adapter.execution_journal()
 
     def without_test_hooks(self) -> "ChangeEngineHarness":
-        return ChangeEngineHarness(
-            ChangeEngineAdapter(
-                test_hooks=False,
-                environment="test",
+        """ADP-C-069 and ADP-C-075 run (2): a fresh instance without test hooks, so the pre-binding refusal is on and
+        cannot be switched off. With `production_store` it is the production configuration: environment
+        "production" and one tenant-bound store per tenant (ADR-0041). Without one (the zero-argument factories:
+        offline there is no tenant MariaDB) it is environment "test": the same refusal, not the production store
+        rules, so run (2) uses a harness that has one (tests/erp_046_harness.py)."""
+        backend = self.adapter.frappe_backend
+        if self.production_store is None:
+            return ChangeEngineHarness(
+                ChangeEngineAdapter(test_hooks=False, environment="test", db_path=self.db_path, frappe_backend=backend),
+                default_tenant=self.default_tenant,
                 db_path=self.db_path,
-                frappe_backend=self.adapter.frappe_backend,
-            ),
-            default_tenant=self.default_tenant,
-            db_path=self.db_path,
+            )
+        store = self.production_store
+        return _PerTenantHarness(
+            lambda tenant: ChangeEngineAdapter(environment="production", store=store(tenant), frappe_backend=backend),
+            self.default_tenant,
+            store,
         )
+
+
+class _PerTenantHarness(ChangeEngineHarness):
+    """Production runs one adapter per tenant database (ADR-0041): a call goes to its context tenant's adapter, built
+    on first use; platform calls go to the default tenant's."""
+
+    def __init__(self, build: Callable[[str], ChangeEngineAdapter], default_tenant: str, production_store: Any) -> None:
+        self._build, self._adapters = build, {}
+        self.default_tenant, self.db_path, self.production_store = default_tenant, ":memory:", production_store
+
+    def adapter_for(self, tenant: str) -> ChangeEngineAdapter:
+        if tenant not in self._adapters:
+            self._adapters[tenant] = self._build(tenant)
+        return self._adapters[tenant]
+
+    @property
+    def adapter(self) -> ChangeEngineAdapter:  # type: ignore[override]
+        return self.adapter_for(self.default_tenant)
+
+    def call(self, operation: str, context: dict[str, Any], input: dict[str, Any]) -> dict[str, Any]:  # noqa: A002
+        tenant = context.get("tenantId") if isinstance(context, dict) else None
+        # a context that fails validation goes to the default tenant's adapter, which refuses it: no store or adapter is
+        # ever built for an unvalidated tenant id (RULES 42 L1 on ERP-046)
+        valid = isinstance(tenant, str) and tenant != "platform" and not validate_context(context)
+        return self.adapter_for(tenant if valid else self.default_tenant).call(operation, context, input)
+
+    def events(self) -> list[dict[str, Any]]:
+        return [e for a in self._adapters.values() for e in a.events()]
+
+    def audit_log(self) -> list[dict[str, Any]]:
+        return [r for a in self._adapters.values() for r in a.audit_log()]
 
 
 def make_harness() -> ChangeEngineHarness:

@@ -59,7 +59,13 @@ def copy_component(src: str | os.PathLike, dst: Path, limits: Limits = Limits())
             total += s.st_size
             if s.st_size > limits.max_file_bytes or total > limits.max_total_bytes:
                 raise E.FacError(E.TOO_BIG, f"size limit exceeded at '{rel}'")
-            fd = os.open(p, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+            try:   # non-blocking open: a file swapped for a FIFO after lstat cannot hang the copy
+                fd = os.open(p, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
+            except OSError as exc:
+                raise E.FacError(E.SPECIAL_FILE, f"cannot read '{rel}' ({type(exc).__name__})")
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                os.close(fd)
+                raise E.FacError(E.SPECIAL_FILE, f"'{rel}' is not a regular file")
             try:
                 with os.fdopen(fd, "rb") as fh:
                     data = fh.read(limits.max_file_bytes + 1)

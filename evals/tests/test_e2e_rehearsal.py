@@ -139,7 +139,7 @@ class EnginePort:
         if content_digest(content) != digest:
             return "failed"
         if kind == "live":
-            mapping = mapping_fixture()
+            mapping = cmp.resolve_golden_item(mapping_fixture())   # production refuses the dated rigid-target exception (BPL-062)
             mapping["status"] = "verified"   # synthetic, as cmp.production_inputs does; the real mapping stays draft until the bench run
             mapping["engine"]["versionSet"] = content["meta"]["engineTarget"]["versionSet"]
             res = compile_blueprint(content, cmp.registry([cmp.certify(m) for m in cmp.manifests() + report_library()]), mapping, environment="production")

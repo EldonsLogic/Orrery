@@ -64,7 +64,6 @@ def test_ticket_for_another_action_refused(s):
     owner = s.claims("p-owner")
     t = s.ticket(owner, gid, action="support.revoke")
     assert code(lambda: s.support.approve(owner, gid, t)) == "IDN-065"
-    # a refused ticket is burned: minting for the right action needs a new code
     assert s.repo.get_grant(gid).status is GrantStatus.PENDING
 
 
@@ -81,6 +80,7 @@ def test_ticket_with_wrong_digest_refused(s):
     owner = s.claims("p-owner")
     t = s.ticket(owner, gid, digest="0" * 64)
     assert code(lambda: s.support.approve(owner, gid, t)) == "IDN-065"
+    assert code(lambda: s.support.approve(owner, gid, t)) == "IDN-065"  # burned by the mismatch
 
 
 def test_ticket_minted_for_other_payload_refused(s):
@@ -110,9 +110,32 @@ def test_expired_ticket_refused(s):
 
 
 def test_role_checked_before_ticket_spent(s):
+    """A caller refused on role never reaches the redeem, so the owner's ticket survives."""
     gid = request(s)
+    owner = s.claims("p-owner")
+    t = s.ticket(owner, gid)
     clerk = s.claims("p-clerk", mfa=False)
-    assert code(lambda: s.support.approve(clerk, gid, "anything")) == "IDN-040"
+    assert code(lambda: s.support.approve(clerk, gid, t)) == "IDN-040"
+    assert s.support.approve(owner, gid, t).status is GrantStatus.APPROVED
+
+
+def test_empty_session_id_never_binds(s):
+    """Claims with a blanked session id are refused whichever check sees them first."""
+    import dataclasses as dc
+    gid = request(s)
+    owner = s.claims("p-owner")
+    t = s.ticket(owner, gid)
+    assert code(lambda: s.support.approve(dc.replace(owner, session_id=""), gid, t)) in {"IDN-006", "IDN-065", "IDN-009"}
+    blank = dc.replace(s.claims("p-owner"), session_id="")
+    assert code(lambda: s.ticket(blank, gid)) in {"IDN-006", "IDN-065", "IDN-009"}
+
+
+def test_redeem_audit_names_the_grant(s):
+    gid = request(s)
+    owner = s.claims("p-owner")
+    s.support.approve(owner, gid, s.ticket(owner, gid))
+    ev = [e for e in s.audit.events() if e.action == "mfa.step_up_redeem"][-1]
+    assert ev.decision == "allow" and gid in ev.detail
 
 
 def test_no_redeemer_fails_closed(s):

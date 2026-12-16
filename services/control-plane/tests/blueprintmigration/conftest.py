@@ -128,6 +128,7 @@ class World:
     def support_grant(self, staff, tenant=TENANT, scope=frozenset({"blueprint.migrate"}), duration=3600):
         gid = self.support.request(staff, tenant, "schema migration", scope, duration)
         owner = self.owner(tenant)
+        assert self.recovery, "out of recovery codes: mint fewer support grants per test"
         ticket = self.mfa.svc.step_up_for(owner, self.recovery.pop(), "support.approve", gid,
                                           support_grant_digest(self.repo.get_grant(gid)))
         self.support.approve(owner, gid, ticket)

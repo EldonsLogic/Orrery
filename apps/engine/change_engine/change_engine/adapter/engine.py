@@ -423,6 +423,7 @@ class ChangeEngineAdapter:
             raise ValueError("the pre-binding refusal can be switched off in a test build only (ADP-C-069, ADP-C-075)")
         if store is None and production:
             raise StoreRefused("no adapter store given: production needs MariaDB on the tenant database (ADR-0041)")
+        self._production = production  # Eldon's lock on the no-write kinds reads it; set once, here
         self.test_hooks = test_hooks
         self.db_path = db_path
         self.lease_seconds = lease_seconds
@@ -1178,6 +1179,9 @@ class ChangeEngineAdapter:
         for s in artifact["steps"]:
             if s["kind"] == "field.set_property" and (s.get("params") or {}).get("property") == "/type":
                 type_changed_pointers.add(s["pointer"])
+        no_write: frozenset[str] = frozenset()
+        if self.frappe_backend is not None and self._production:
+            from change_engine.adapter.frappe_backend import ENGINE_NO_WRITE_KINDS as no_write
         trial: SiteRecord | None = copy.deepcopy(site)  # the site as each reorder finds it (9.4 item 6)
         for step in artifact["steps"]:
             disp, reason, ddl = self._judge(site, step, blueprint_entities, own_allowed, type_changed_pointers)
@@ -1190,6 +1194,10 @@ class ChangeEngineAdapter:
             # Eldon F4, fix round 2: on the engine a kind the backend does not run never plans, so it cannot report
             # `applied`.
             if self.frappe_backend is not None and disp in ("ok", "gated") and not self._engine_runs(step["kind"]):
+                disp, reason = "unsupported", "unsupported_step_kind"
+            # Eldon's lock (#674 item 9): outside dev and test a kind with no engine write never plans on the engine,
+            # whatever the backend says. Keyed on this adapter's own environment, so a test double cannot widen it.
+            if disp in ("ok", "gated") and step["kind"] in no_write:
                 disp, reason = "unsupported", "unsupported_step_kind"
             if trial is not None:
                 try:
@@ -1234,10 +1242,10 @@ class ChangeEngineAdapter:
 
     def _engine_runs(self, kind: str) -> bool:
         accepts = getattr(self.frappe_backend, "accepts_step_kind", None)
-        if not callable(accepts):  # a backend that does not say is judged by the engine backend's own list
-            from change_engine.adapter.frappe_backend import FrappeRuntimeBackend
+        if not callable(accepts):  # a backend that does not say is judged by the engine backend's production list
+            from change_engine.adapter.frappe_backend import engine_accepts_step_kind
 
-            accepts = FrappeRuntimeBackend.accepts_step_kind
+            accepts = engine_accepts_step_kind
         return bool(accepts(kind))
 
     def _judge(

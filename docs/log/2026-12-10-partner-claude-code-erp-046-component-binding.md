@@ -144,3 +144,38 @@ Runs (env: `uv run --no-project --with pytest --with pydantic --with jsonschema 
 - Engine tests (`--continue-on-collection-errors`, `-rA`): before the change 2118 passed, 83 skipped, 5 collection errors, 3946 subtests passed; after 2123 passed, 83 skipped, the same 5 collection errors, 3946 subtests passed; failing-ID sets (FAILED, ERROR, SUBFAIL) identical, only the 5 collection errors.
 - Conformance run (1) with `make_harness`: 383 passed; with `make_frappe_harness` and `CHANGE_ENGINE_ENV=test`: 383 passed. Run (2) (`make_refusing_harness`, `-k "adp_c_075 or adp_c_069"`): 30 passed, 353 deselected, none skipped.
 - Not run: the real bench, `real-bench-tests` in CI (green at the previous head `e931718f`).
+
+## Fix round 3: Eldon's lock
+Tool and model: claude-code / opus-5.5 (implementation sub-agent; advisor called twice). An extra fix round the partner authorised after Eldon's change request at `df51cb38` (item 9 of his line-by-line record, and his answers of 2026-12-16: "The lock goes in this PR"). It replaces the "Known limit (unchanged, still not fixed)" paragraph of round 2 part 2 above. The signature check is not in this PR (Eldon's row BPL-047 takes the compiler half). Paths under `apps/engine/change_engine/change_engine/`.
+
+The lock: `component.enable`, `component.configure`, `component.disable`, `approval.upsert`, `approval.disable` and `entity.set_property` have no engine write, so outside dev and test the engine adapter refuses each of them. An unset, empty or unknown environment counts as production, by the one rule `store_api.is_production` already uses. There are two independent guards:
+- Plan (`adapter/engine.py:426`, `:1182`, `:1200`): the adapter keeps its own production flag, set once at build. With an engine backend wired, a production adapter turns an `ok` or `gated` step of the six kinds into `unsupported` / `unsupported_step_kind`. Plan and preview are rejected; apply returns `unsupported_step_kind` with the step number; rollback of an inverse carrying one returns `plan_rejected` at stage `inspect`. In every case nothing runs and the site stays `ready`. The guard reads only the adapter's flag, never the backend's answer, so a test double cannot widen it.
+- Execute (`adapter/frappe_backend.py:123`, `:238`, `:663`, `:844`): the backend reads `CHANGE_ENGINE_ENV` once, when built, with the same rule. `accepts_step_kind` (now an instance method) refuses the six in production, so `execute_step` refuses them before any session opens (`plan_rejected` / `unsupported_step_kind`, side-effect free). The branch chain refuses them again inside the session (second line). `_engine_runs` falls back to the production list for a backend that does not answer.
+- Where the two disagree, for example a test build with hooks on (the F3 limit), the variable unset and a real backend: the plan already asks the backend, so the step is refused at plan, not halfway through an apply (pinned by a test).
+
+Scope limits:
+- A production-configured adapter with no engine backend still accepts the six, as it accepts every kind there; this matches how this PR refuses `field.reorder` and the option kinds, only on the engine. The served entry point must wire the engine backend (the F3 slice of ERP-046).
+- On production, a forward artifact that the engine writes still applies when only its inverse carries one of the six; the later rollback is then refused (tested). Compiler artifacts pair `component.enable` with `component.disable`, so the forward is refused too in practice.
+- Test harnesses stay in test mode (partner decision 10 b). The `make_frappe_harness` conformance run sets `CHANGE_ENGINE_ENV=test`, and the SEC-022 engine legs and the BPL-027 bench class patch it to `test`. No bench path builds an engine backend outside a `test` environment and plans one of the six (checked by reading, not run):
+  - `test_ce_sec_005_real_bench.py` and `test_bpl_068_real_bench.py` send hand-built `entity.add`, `field.*` and `role.*` steps
+  - `proofs/phase0_bench_proof.py` builds adapters with no engine backend
+  - `infra/dev/docker` builds none Item 11 (capabilities still list these kinds) is unchanged and goes with BPL-050.
+
+Consequence, as Eldon stated it: on a real site the engine adapter refuses any artifact carrying one of the six, including `component.enable` (and an approval rule can no longer be reported active when the engine holds nothing). Together with the pre-binding refusal, that likely means no compiler-built artifact with components applies on a production site until those writes exist or another layer is recorded as enforcing them. `approval.upsert` comes first when real writes start. No production site exists today.
+
+Tests (`tests/test_erp_046_component_binding.py:721-883`, written first, except the second-line and backend-only cases, added after the code so the mutation check could reach that line; 57 of the first set failed against `df51cb38` for the expected reason, the dev and test cases passed): plan and apply refused for each kind on production, unknown, empty and unset environments; each kind still plans and applies in dev, test and hooks-on builds; `execute_step` refuses each kind before a session for an unset, empty, `production`, `staging` and ` Prod ` environment, and setting the variable to `test` after build does not unlock it; dev, development and test accept them; the production kind list is pinned; the fallback is the production list; a production rollback whose inverse is `component.disable` is refused with nothing run (Eldon's Low); the second line refuses inside the session; a hooks-on build whose backend alone is production refuses at plan, with no effect.
+
+Mutation check (on a copy outside the repo, binding file only), seven mutants, all caught:
+- dropping the plan guard, or setting the adapter flag to never-production: 25 failures (the plan and rollback tests)
+- `accepts_step_kind` ignoring the environment: 31 failures
+- the backend treating unset as dev: 7 failures
+- the second line accepting always: 6 failures
+- the fallback using the dev list: 1 failure
+- the helper ignoring `production`: 32 failures
+- the backend-only case added later: also caught by the `accepts_step_kind` mutant (6 failures)
+
+Runs (scratch venv: pytest 9.2.0, pytest-xdist, pydantic, jsonschema, referencing, werkzeug, pymysql, hijridate; `-p no:cacheprovider`):
+- Binding file: 271 passed (was 180).
+- Engine tests with `CHANGE_ENGINE_ENV` unset: before (clean copy of `df51cb38`) 2189 passed, 88 skipped, 1 error, 4474 subtests passed; after, 2280 passed, 88 skipped, the same 1 error, 4474 subtests passed. The error is the `test_bpl_068_real_bench.py` collection error, the same before and after.
+- Conformance run (1): `make_harness` 383 passed; `make_frappe_harness` with `CHANGE_ENGINE_ENV=test` 383 passed. Run (2) (`make_refusing_harness`, `-k "adp_c_075 or adp_c_069"`): 30 passed.
+- Not run: the real bench and `real-bench-tests` in CI.

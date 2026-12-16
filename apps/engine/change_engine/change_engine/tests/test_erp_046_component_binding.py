@@ -716,3 +716,189 @@ def test_on_the_engine_backend_a_field_reorder_never_plans_or_applies(shape, seq
     assert out["ok"] and out["result"]["status"] == "rejected", out
     assert out["result"]["error"]["code"] == "unsupported_step_kind" and out["result"]["error"]["details"]["stepSeq"] == seq
     assert snapshot(a) == before and a.store.get_site("t_alpha").state == "ready"
+
+
+# ------------------------------------------------------------------ Eldon's lock (#674 item 9, 2026-12-10 and 2026-12-16)
+# Six kinds have no engine write yet: outside dev and test the engine adapter refuses each at plan and `execute_step`
+# refuses it before any session, so no real site can report one `applied` (an unset, empty or unknown environment counts
+# as production). Test builds keep running them.
+_NO_WRITE = ("component.enable", "component.configure", "component.disable", "approval.upsert", "approval.disable",
+             "entity.set_property")
+_NO_WRITE_POINTER = {"component": "/components/widget", "approval": "/approvals/widget", "entity": "/entities/customer"}
+_NO_WRITE_PHASE = {"component.enable": 2, "component.configure": 2, "component.disable": 18, "approval.upsert": 9,
+                   "approval.disable": 12, "entity.set_property": 6}
+
+
+def _no_write_step(kind, seq=1):
+    section = kind.split(".")[0]
+    if kind.endswith((".configure", ".set_property")):
+        params = {"property": "/labels", "before": None, "after": {"en": "W", "ar": "W"}}
+    else:
+        params = {"definition": {"id": "widget", "labels": {"en": "W", "ar": "W"}}}
+    pointer = _NO_WRITE_POINTER[section]
+    return {"seq": seq, "phase": _NO_WRITE_PHASE[kind], "kind": kind,
+            "subject": {"kind": section, "id": pointer.rsplit("/", 1)[1], "parents": []}, "pointer": pointer,
+            "impact": "config", "ddlImpact": "none", "reversible": True, "params": params, "sourceOps": [pointer]}
+
+
+def _no_write_artifact(kind, inverse_kind=None):
+    """The bound 0.3.0 sample carrying one no-write step (forward), or its field.add with a no-write inverse."""
+    art = copy.deepcopy(bound())
+    if inverse_kind:
+        art["inverse"]["steps"], art["inverse"]["postConditions"] = [_no_write_step(inverse_kind)], []
+    else:
+        art["steps"], art["postConditions"] = [_no_write_step(kind)], []
+    return _seal(art)
+
+
+def _seed_widgets(a, tenant="t_alpha"):
+    """Through the store: a component and an approval to configure or disable (only the adapter's document holds them)."""
+    site = a.store.get_site(tenant)
+    for section in ("components", "approvals"):
+        site.config[section].append({"id": "widget", "labels": {"en": "W", "ar": "W"}})
+    a.store.save_site(site)
+
+
+def _engine_backend():
+    return make_frappe_adapter(simulated=True).frappe_backend  # built in a test environment (engine_env)
+
+
+_PRODUCTION_BUILDS = {
+    "production": lambda b: ChangeEngineAdapter(environment="production", store=DurableStandIn("t_alpha"), frappe_backend=b),
+    "unknown": lambda b: ChangeEngineAdapter(environment="staging", store=DurableStandIn("t_alpha"), frappe_backend=b),
+    "empty": lambda b: ChangeEngineAdapter(environment="", store=DurableStandIn("t_alpha"), frappe_backend=b),
+}
+
+
+@pytest.mark.parametrize("kind", _NO_WRITE)
+@pytest.mark.parametrize("env", [*_PRODUCTION_BUILDS, "unset"])
+def test_outside_dev_and_test_the_engine_adapter_refuses_each_no_write_kind(kind, env, engine_env, monkeypatch):
+    """The plan guard reads the adapter's own environment; the backend here was built in a test environment, so only the
+    adapter's lock stands between the step and `applied`."""
+    backend = _engine_backend()
+    if env == "unset":
+        monkeypatch.delenv(engine_backend.ENGINE_ENV_VAR)
+        a = ChangeEngineAdapter(store=DurableStandIn("t_alpha"), frappe_backend=backend)
+    else:
+        a = _PRODUCTION_BUILDS[env](backend)
+    at_rev1(a, initial=bound_initial())
+    _seed_widgets(a)
+    art = _no_write_artifact(kind)
+    first = call(a, "plan", art)["result"]
+    assert first["verdict"] == "rejected", first
+    assert (first["steps"][0]["disposition"], first["steps"][0]["reasonCode"]) == ("unsupported", "unsupported_step_kind")
+    before, events = snapshot(a), len(a.events())
+    out = call(a, "apply", art, token=first["planToken"])
+    assert out["ok"] and out["result"]["status"] == "rejected", out
+    assert out["result"]["error"]["code"] == "unsupported_step_kind" and out["result"]["error"]["details"]["stepSeq"] == 1
+    assert snapshot(a) == before and a.store.get_site("t_alpha").state == "ready"
+    assert [e for e in a.events()[events:] if e.get("type") == "change_applied"] == []
+
+
+@pytest.mark.parametrize("kind", _NO_WRITE)
+@pytest.mark.parametrize("environment", [None, "dev", "test"])
+def test_in_dev_and_test_builds_the_no_write_kinds_still_plan_and_apply(kind, environment, engine_env):
+    """Partner decision 10 b: test harnesses stay in test mode, and the conformance cases keep running these kinds."""
+    backend = _engine_backend()
+    a = (ChangeEngineAdapter(test_hooks=True, frappe_backend=backend) if environment is None
+         else ChangeEngineAdapter(environment=environment, frappe_backend=backend))
+    at_rev1(a, initial=bound_initial())
+    _seed_widgets(a)
+    out = apply(a, _no_write_artifact(kind))
+    assert out["ok"] and out["result"]["status"] == "applied", out
+
+
+@pytest.mark.parametrize("kind", _NO_WRITE)
+@pytest.mark.parametrize("value", [None, "", "production", "staging", " Prod "])
+def test_execute_step_refuses_a_no_write_kind_outside_dev_and_test_before_any_session(kind, value, monkeypatch):
+    if value is None:
+        monkeypatch.delenv(engine_backend.ENGINE_ENV_VAR, raising=False)
+    else:
+        monkeypatch.setenv(engine_backend.ENGINE_ENV_VAR, value)
+    sim = SimulatedFrappeRuntime()
+    backend = FrappeRuntimeBackend(site_resolver=FrappeSiteResolver(site_map={"t_alpha": "alpha.localhost"}),
+                                   frappe_factory=lambda: sim, auto_create_sites=True)
+
+    def no_session(*_a, **_k):
+        raise AssertionError("a session was opened for a kind the backend may not run here")
+
+    monkeypatch.setattr(backend, "_site_session", no_session)
+    monkeypatch.setenv(engine_backend.ENGINE_ENV_VAR, "test")  # read once, when the backend is built: no later unlock
+    assert not backend.accepts_step_kind(kind)
+    with pytest.raises(FrappeBackendError) as err:
+        backend.execute_step("t_alpha", _no_write_step(kind))
+    assert (err.value.code, err.value.details, err.value.side_effect_free) == (
+        "plan_rejected", {"reasonCode": "unsupported_step_kind"}, True)
+
+
+@pytest.mark.parametrize("value", ["dev", "development", "test", " TEST "])
+def test_the_engine_backend_accepts_the_no_write_kinds_in_dev_and_test(value, monkeypatch):
+    monkeypatch.setenv(engine_backend.ENGINE_ENV_VAR, value)
+    backend = FrappeRuntimeBackend(frappe_factory=lambda: SimulatedFrappeRuntime())
+    assert all(backend.accepts_step_kind(k) for k in _NO_WRITE)
+
+
+def test_in_production_the_engine_backend_runs_only_the_kinds_it_writes(monkeypatch):
+    """The production counterpart of the pinned list: only kinds with an engine branch, never the six."""
+    monkeypatch.delenv(engine_backend.ENGINE_ENV_VAR, raising=False)
+    backend = FrappeRuntimeBackend(frappe_factory=lambda: SimulatedFrappeRuntime())
+    listed = {k for k, v in STEP_KINDS.items() if v != "unsupported"}
+    assert {k for k in listed if backend.accepts_step_kind(k)} == listed - set(_REFUSED_ON_ENGINE) - set(_NO_WRITE)
+    assert set(_NO_WRITE) == set(engine_backend.ENGINE_NO_WRITE_KINDS)
+
+
+def test_a_backend_that_does_not_say_is_judged_by_the_production_list(engine_env):
+    """`_engine_runs` falls back to the engine backend's own lists for a backend without `accepts_step_kind`: the
+    production view, so a test double cannot widen the lock by leaving the method out."""
+    a = ChangeEngineAdapter(test_hooks=True, frappe_backend=SimpleNamespace())
+    assert not any(a._engine_runs(k) for k in _NO_WRITE) and a._engine_runs("field.add")
+
+
+def test_on_production_a_rollback_whose_inverse_carries_a_no_write_kind_is_refused(engine_env):
+    """Eldon's Low on #674: the inverse direction of the same lock (here `component.disable`), before any step runs."""
+    a = _PRODUCTION_BUILDS["production"](_engine_backend())
+    at_rev1(a, initial=bound_initial())
+    _seed_widgets(a)
+    art = _no_write_artifact(None, inverse_kind="component.disable")
+    assert apply(a, art)["result"]["status"] == "applied"  # the forward is a field add the engine writes
+    before, events = snapshot(a), len(a.events())
+    out = call(a, "rollback", art)
+    assert out["ok"] and out["result"]["status"] == "rejected", out
+    err = out["result"]["error"]
+    assert (err["code"], err["stage"], err["retryable"], err["details"]) == (
+        "plan_rejected", "inspect", False, {"stepSeq": 1, "reasonCode": "unsupported_step_kind"}), err
+    assert all(s["status"] == "not_run" for s in out["result"]["steps"]), out
+    assert snapshot(a) == before and a.store.get_site("t_alpha").state == "ready"
+
+
+@pytest.mark.parametrize("kind", _NO_WRITE)
+def test_the_second_line_in_execute_step_refuses_a_no_write_kind_in_production(kind, monkeypatch, engine_env):
+    """Behind the check before the session: even if that check were bypassed, the branch chain refuses in production
+    (the session needs the offline simulator, so the backend is built in test and then marked production)."""
+    sim = SimulatedFrappeRuntime()
+    sim.ensure_site("alpha.localhost")
+    backend = _bare_backend(sim)
+    monkeypatch.setattr(backend, "_production", True)
+    monkeypatch.setattr(backend, "accepts_step_kind", lambda _kind: True)
+    with pytest.raises(FrappeBackendError) as err:
+        backend.execute_step("t_alpha", _no_write_step(kind))
+    assert (err.value.code, err.value.details) == ("plan_rejected", {"reasonCode": "unsupported_step_kind"})
+
+
+@pytest.mark.parametrize("kind", _NO_WRITE)
+def test_when_only_the_backend_is_production_the_step_is_refused_at_plan_not_mid_apply(kind, engine_env, monkeypatch):
+    """A hooks-on build with the variable unset counts as test at the adapter (the F3 limit) while a backend built there
+    counts as production: the plan asks the backend, so nothing reaches `execute_step`."""
+    backend = _engine_backend()
+    a = ChangeEngineAdapter(test_hooks=True, frappe_backend=backend)
+    at_rev1(a, initial=bound_initial())
+    _seed_widgets(a)
+    monkeypatch.setattr(backend, "_production", True)
+    art = _no_write_artifact(kind)
+    first = call(a, "plan", art)["result"]
+    assert (first["steps"][0]["disposition"], first["steps"][0]["reasonCode"]) == ("unsupported", "unsupported_step_kind")
+    before = snapshot(a)
+    out = call(a, "apply", art, token=first["planToken"])
+    assert out["ok"] and out["result"]["status"] == "rejected", out
+    assert out["result"]["error"]["code"] == "unsupported_step_kind" and snapshot(a) == before
+    assert a.store.get_site("t_alpha").state == "ready"

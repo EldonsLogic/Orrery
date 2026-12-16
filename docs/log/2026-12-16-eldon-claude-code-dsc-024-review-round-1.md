@@ -15,6 +15,7 @@ DSC-024: fixed every finding of the partner's round-1 review of PR #739 (2 High,
 ## Delegated tasks
 - Advisor (Opus), once, before the plan: followed (L8 fixture first, STOP re-apply for M6, per-entry loop).
 - Security review by a different model (Sonnet, read-only) at d2e69ea4: H1, M1 to M8 closed; H2 fix opened one High (a cross-channel number adopted by a contact with another number on that channel) and Mediums (caller text in refusal audit, a STOP on another holder of the number not blocking a send) plus Lows. All fixed in ee41048f with tests. Re-check of that delta: no new High; one Medium (another holder's STOP could never be lifted by the person's own later opt-in) and one partial Low (STOP fan-out stopped at the first failing holder), both fixed with tests in the next commit; Lows left by choice: underscore text passing the ref pattern in refusal audits, a refused record also written on store failure, an extra inbound record per STOP redelivery, bare numbers without a plus read as international, connect comparing refs to the draft's tenant.
+- Re-check of 0406fa1e: both closed; the lift allowed a delayed opt-in sent before the other holder's STOP to lift it (High). Fixed: the lift also needs the opt-in captured after the STOP, with a test. This last one-line delta was not re-reviewed.
 - Mutation check: each new guard removed one at a time; every removal fails a test.
 
 ## Decisions

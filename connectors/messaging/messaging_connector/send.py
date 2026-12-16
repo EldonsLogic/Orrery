@@ -102,7 +102,8 @@ def consent_refusal(conn, send):
         # the person's own later opt-in on the sending contact lifts a revoke kept on another holder (rule 15)
         lifted = (holder != send["contactRef"] and own is not None and own["state"] == "granted"
                   and own["capturedBy"] == "contact" and revoke is not None
-                  and instant(own["recordedAt"]) > instant(revoke["recordedAt"]))
+                  and instant(own["recordedAt"]) > instant(revoke["recordedAt"])
+                  and instant(own["capturedAt"]) > instant(revoke["revokedAt"]))   # opted in after the STOP itself
         if revoke is not None and not lifted:
             return "MSG-006"
     key = (send["tenantId"], send["contactRef"], send["channel"], send["country"], send["template"]["category"])

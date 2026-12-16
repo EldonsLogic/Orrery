@@ -476,3 +476,21 @@ def test_review2_recheck2_a_stop_tries_every_holder_before_failing(w):
     w.conn.ledger.append = refuse_a
     assert w.post_meta(w.wa_body([w.wa_text("STOP", mid="wamid.R3", sender="+966500000071")])).http == 500
     assert len([r for r in w.conn.ledger.records if r["contactRef"] == "ct_b" and r["state"] == "revoked"]) == 20
+
+
+def test_review2_recheck3_a_delayed_opt_in_older_than_the_stop_lifts_nothing(w):
+    reg = w.conn.registry
+    reg.add_contact(T, "ct_b", "sms", "+966500000072", "SA")
+    w.tick(minutes=10)
+    stop = {"accountId": "SMSTEST0001", "events": [{"type": "message", "id": "sms.r4", "from": "+966500000072",
+                                                    "text": "STOP"}]}
+    assert w.post_sms(stop).http == 200                       # revoked at 12:10
+    reg.add_contact(T, "ct_a", "whatsapp", "+966500000072", "SA")
+    reg.allowlists[(T, "tal_demo")].add("ct_a")
+    w.tick(minutes=1)
+    late = w.wa_text("yes offers", mid="wamid.R4", sender="+966500000072", ts=str(int(NOW.timestamp()) + 60))
+    msg = w.post_meta(w.wa_body([late])).objects[0]           # sent 12:01, arrives 12:11
+    grant = [g for g in w.conn.ledger.records if g.get("sourceMessageId") == msg["messageId"]][0]
+    s = {k: v for k, v in MKT.items() if k not in ("batch", "conversationId")}
+    s = w.prepare({**s, "contactRef": "ct_a", "consentRef": grant["consentId"]}, approval=True)
+    assert refused(w.send, s) == "MSG-006"

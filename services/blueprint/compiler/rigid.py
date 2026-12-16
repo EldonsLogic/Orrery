@@ -17,7 +17,9 @@ adapter writes, reach a valuation, costing, posting, tax or ledger field the eng
   `ledgerEffect` and with no exception: an entry, engine record, `engineRows`, `asRowsOf` or field `engineRow` that
   names a ledger record of the list's `ledgerRecords` (or a name with hidden or irregular characters), any target on
   one (field, row, `via`, child entry or a child of such an entry), and a target or `via` key named `doctype`,
-  `parenttype` or `parentfield`.
+  `parenttype` or `parentfield`. Also refused, in every environment and status: an `operations[].engineMethod` (free
+  text, "never a raw ledger write" in the schema) that is not one of the supported document-operation forms
+  (METHOD_FORMS), or whose record is a ledger record or a name with irregular characters.
 - CMP-MAP-010: an entry's concepts differ from the Blueprint's binding for that entity, a bound concept has no entry,
   a concept is not in the rigid list, or an entry does not map exactly the engine records the list names.
 - CMP-MAP-011: a setting path that is not a module setting of the Blueprint contract; a setting the adapter writes,
@@ -386,6 +388,47 @@ def check_engine_flags(mapping: dict) -> list[Issue]:
             for k, f in enumerate(flags) if (f["engineDocType"], f["engineField"]) not in ENGINE_FLAGS]
 
 
+# The engine's supported document operations an `engineMethod` may name (schema: "never a raw ledger write").
+# Full-string forms only; <R> is an engine record in Title Case words. Anything else is refused (fail closed).
+_RECORD = r"([A-Z][A-Za-z0-9]*(?: [A-Z][A-Za-z0-9]*)*)"
+METHOD_FORMS = (
+    re.compile(r"^(?:insert|submit|cancel)$"),
+    re.compile(rf"^insert a draft {_RECORD} through the document API$"),
+    re.compile(rf"^(?:submit|cancel) the {_RECORD} document$"),
+    re.compile(rf"^mapped document: make an? {_RECORD} from the {_RECORD}(?:, with stock update switched off)?$"),
+)
+METHOD_HINT = ("'insert', 'submit', 'cancel', 'insert a draft <Record> through the document API', "
+               "'submit|cancel the <Record> document' or 'mapped document: make a <Record> from the <Record>'")
+
+
+def method_problem(method: Any) -> str | None:
+    """Why an operation's free-text `engineMethod` is refused, or None. It must be one of the supported forms
+    (METHOD_FORMS), and no record it names may be a ledger record or a name with irregular characters."""
+    if not isinstance(method, str) or not (method.isascii() and method.isprintable()) or " ".join(method.split()) != method:
+        return f"an engine method with hidden or irregular characters ({method!r})"
+    match = next((m for m in (f.fullmatch(method) for f in METHOD_FORMS) if m), None)
+    if match is None:
+        return f"an engine method that is not a supported document operation ({method!r})"
+    for record in match.groups():
+        if is_ledger_record(record):
+            return f"a ledger record the engine alone writes ({record!r})"
+        if problem := name_problem(record):
+            return problem
+    return None
+
+
+def check_operations(mapping: dict) -> list[Issue]:
+    """CMP-MAP-009: an operation's engine method is never a raw ledger write or a rigid-field write (schema
+    `engineMethod`, engine-mapping.md rule 10). No exception, in every environment and status."""
+    out: list[Issue] = []
+    for k, op in enumerate(mapping.get("operations", [])):
+        if problem := method_problem(op.get("engineMethod")):
+            out.append(Issue("CMP-MAP-009", ptr("operations", k, "engineMethod"),
+                             f"operation '{op.get('id')}' names {problem}; use one of {METHOD_HINT}, "
+                             f"and the engine writes the ledger itself"))
+    return out
+
+
 def check(mapping: Any, blueprint: dict, environment: str) -> list[Issue]:
     return (check_rigid_targets(mapping, blueprint, environment) + check_concepts(mapping, blueprint)
-            + check_settings(mapping) + check_engine_flags(mapping))
+            + check_settings(mapping) + check_engine_flags(mapping) + check_operations(mapping))

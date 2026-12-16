@@ -2,7 +2,7 @@
 
 import { useEffect, useId, useState, type ReactNode } from 'react';
 import { NextIntlClientProvider, useLocale, useMessages, useTranslations } from 'next-intl';
-import { Alert, Badge, Button, Card, Select, Spinner, Table } from '../../ui';
+import { Alert, Button, Card, Select, Spinner, Table } from '../../ui';
 import { dayText, figureText, periodText } from '../../reports/format';
 import { fixtureCurrency, fixturePeriods } from '../../reports/fixture';
 import { reportMessages } from '../../reports/messages';
@@ -46,7 +46,7 @@ export function ResultView({ result: res, kind }: { result: ReportResult; kind: 
             {tiles.map((r) => (
               <li key={r.metric_id}>
                 <Card className={styles.tile}>
-                  <h3 className={styles.muted}>{label(r)}</h3>
+                  <h3 className={styles.tileLabel}>{label(r)}</h3>
                   <p className={styles.figure}>{money(r)}</p>
                   <p className={styles.muted}>{basis(r)}</p>
                 </Card>
@@ -59,9 +59,9 @@ export function ResultView({ result: res, kind }: { result: ReportResult; kind: 
         <Table
           caption={t('table.caption', { name: name(res.labels) })}
           columns={[
-            { key: 'metric', header: t('table.metric'), rowHeader: true, render: (r: ResultRow) => label(r) },
+            { key: 'metric', header: t('table.metric'), rowHeader: true, wrap: true, render: (r: ResultRow) => <>{label(r)}<span className={styles.rowBasis}>{basis(r)}</span></> },
             { key: 'value', header: t('table.value'), numeric: true, render: (r: ResultRow) => money(r) },
-            { key: 'basis', header: t('table.basis'), render: (r: ResultRow) => basis(r) },
+            { key: 'basis', header: t('table.basis'), className: styles.basisColumn, render: (r: ResultRow) => basis(r) },
           ]}
           rows={tableRows as unknown as Array<ResultRow & Record<string, unknown>>}
           rowKey={(r) => r.metric_id}
@@ -143,7 +143,7 @@ export function ReportsView(props: { port: ReportsPort; periods?: ReadonlyArray<
     <section className={styles.page} aria-labelledby="reports-title">
       {notice ? <Alert tone="info" title={notice} /> : null}
       <div className={styles.title}>
-        <h1 id="reports-title">{t('title')}</h1>
+        <h1 id="reports-title" className={styles.heading}>{t('title')}</h1>
         <p className={styles.muted}>{t('intro')}</p>
       </div>
       {listFailed ? (
@@ -160,8 +160,8 @@ export function ReportsView(props: { port: ReportsPort; periods?: ReadonlyArray<
               {(defs ?? []).map((d) => (
                 <li key={d.id}>
                   <button type="button" className={styles.pick} aria-current={d.id === selected} onClick={() => setSelected(d.id)}>
-                    <span>{name(d.labels)}</span>
-                    <Badge>{t(`list.kind.${d.kind}`)}</Badge>
+                    <span className={styles.pickName}>{name(d.labels)}</span>
+                    <span className={styles.kind}>{t(`list.kind.${d.kind}`)}</span>
                   </button>
                 </li>
               ))}

@@ -77,3 +77,21 @@ def _all_mappings():
 def test_every_example_method_passes_against_its_own_mapping(name, mapping):
     from compiler.rigid import check_operations
     assert mapping.get("operations") and check_operations(mapping) == []
+
+
+# PR #747 line-by-line items 3 and 5 (Eldon): a method naming a refused record is refused even when the mapping maps it.
+
+@pytest.mark.parametrize("record", ["Bin", "Advance Payment Ledger Entry", "Repost Item Valuation", "Ledger Merge",
+                                    "Transaction Deletion Record", "Property Setter", "Server Script", "User"])
+def test_a_method_on_a_refused_record_the_mapping_maps_is_refused(record):
+    mp = H.mapping()
+    mp["entities"].append({"blueprintEntity": "odd_row", "engineDocType": record, "kind": "master",
+                           "submittable": True, "ledgerEffect": "none", "fields": []})
+    mp["operations"][0]["engineMethod"] = f"submit the {record} document"
+    from compiler.rigid import check_operations
+    assert [i for i in check_operations(mp) if i.path == "/operations/0/engineMethod"]
+
+
+def test_the_method_hint_names_both_articles_of_the_mapped_document_form():
+    from compiler.rigid import METHOD_HINT
+    assert "make a <Record>" in METHOD_HINT and "make an <Record>" in METHOD_HINT

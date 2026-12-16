@@ -536,13 +536,21 @@ def test_an_engine_flag_other_than_unsubscribed_on_lead_or_contact_is_refused(fl
 # records come from contracts/engine-rigid-fields.json `ledgerRecords`, not from a list in the compiler.
 
 RIGID_LIST = json.loads((H.REPO / "contracts" / "engine-rigid-fields.json").read_text(encoding="utf-8"))
+REFUSED_KEYS = ("ledgerRecords", "ledgerRepostRecords", "engineConfigRecords")
+REFUSED_RECORDS = [name for key in REFUSED_KEYS for name in RIGID_LIST.get(key, [])]
 
 
 def test_l5_the_ledger_records_come_from_the_rigid_list():
     assert RIGID_LIST["version"] == "0.3.0"
-    assert RIGID_LIST["ledgerRecords"] == ["GL Entry", "Stock Ledger Entry", "Payment Ledger Entry"]
+    assert RIGID_LIST["ledgerRecords"] == ["GL Entry", "Stock Ledger Entry", "Payment Ledger Entry",
+                                           "Advance Payment Ledger Entry", "Bin", "Account Closing Balance"]
+    assert RIGID_LIST["ledgerRepostRecords"] == ["Repost Item Valuation", "Repost Accounting Ledger",
+                                                 "Repost Payment Ledger", "Ledger Merge", "Transaction Deletion Record"]
+    assert RIGID_LIST["engineConfigRecords"] == [
+        "Property Setter", "Custom Field", "Client Script", "Server Script", "DocType", "DocPerm", "Custom DocPerm",
+        "User", "Has Role", "Role", "Role Profile", "User Permission"]
     source = (H.REPO / "services" / "blueprint" / "compiler" / "rigid.py").read_text(encoding="utf-8")
-    assert not any(name in source for name in RIGID_LIST["ledgerRecords"])
+    assert not any(f"'{name}'" in source or f'"{name}"' in source for name in REFUSED_RECORDS)
 
 
 def _sales_order_field(**fm):
@@ -639,3 +647,100 @@ def test_l5_security_review_cases_are_refused(change, where):
     change(mp)
     name, suffix = where.split(":")
     assert (_at(mp, name) + suffix).rstrip("/") in _hits(_golden_issues(mp))
+
+
+# PR #747 line-by-line items 5 and 14 (Eldon): more ledger records, the repost and engine configuration records on
+# the same code path, and a fix hint chosen by the problem.
+
+@pytest.mark.parametrize("record", [
+    "Advance Payment Ledger Entry", "Bin", "Account Closing Balance",
+    "Repost Item Valuation", "Repost Accounting Ledger", "Repost Payment Ledger", "Ledger Merge",
+    "Transaction Deletion Record",
+    "Property Setter", "Custom Field", "Client Script", "Server Script", "DocType", "DocPerm", "Custom DocPerm",
+    "User", "Has Role", "Role", "Role Profile", "User Permission"])
+def test_item5_a_refused_record_is_refused_from_an_entry_out_of_scope(record):
+    mp = H.mapping()
+    mp["entities"].append(_master("odd_row", record, [_field("value", "description")]))
+    at = _at(mp, "odd_row")
+    assert {at.rstrip("/"), at + "fields/0"} <= set(_hits(_golden_issues(mp, environment="production")))
+
+
+@pytest.mark.parametrize("record", ["Bin", "Repost Item Valuation", "Server Script", "User"])
+def test_item5_a_via_or_row_on_a_refused_record_is_refused(record):
+    for change in (_sales_order_field(engineField=None, via={"engineDocType": record, "engineField": "remarks", "key": {}}),
+                   _sales_order_field(engineRow=record, engineField="remarks")):
+        mp = H.mapping()
+        change(mp)
+        assert _at(mp, "sales_order") + "fields/0" in _hits(_golden_issues(mp)), record
+
+
+def test_item5_a_repost_entry_with_a_plain_submit_is_refused():
+    """Fable probe: an out-of-scope entry on Repost Item Valuation (ledgerEffect none) and a submit with no human
+    floor passed every check at 9ade9d81. Both the entry and the operation are now refused, for production too."""
+    mp = H.mapping()
+    mp["status"] = "verified"
+    mp["entities"].append(dict(_master("repost", "Repost Item Valuation", [_field("value", "description")]),
+                               submittable=True))
+    mp["operations"].append({"id": "repost_valuation", "description": "repost", "blueprintAction": "submit",
+                             "toEntity": "repost", "engineMethod": "submit the Repost Item Valuation document",
+                             "idempotencyKeyParts": ["tenant"], "humanFloor": False})
+    paths = _hits(_golden_issues(mp, environment="production"))
+    assert _at(mp, "repost").rstrip("/") in paths
+    assert f"/operations/{len(mp['operations']) - 1}/engineMethod" in paths
+
+
+@pytest.mark.parametrize("set_by", ["adapter", "certified_component"])
+@pytest.mark.parametrize("record", ["Bin", "Ledger Merge", "Property Setter"])
+def test_item5_no_setting_reaches_a_refused_record_whoever_writes_it(set_by, record):
+    bad = _broken(lambda m: next(s for s in m["moduleSettings"] if s["setBy"] == set_by)["engineTargets"].append(
+        {"engineDocType": record, "engineField": "remarks"}))
+    assert _hits(_issues(bad), "CMP-MAP-011")
+
+
+def test_item5_a_link_to_a_refused_record_still_passes():
+    """A link field writes the linking record, not the linked one (rule 10)."""
+    mp = H.mapping()
+    _entry(mp, "sales_order")["fields"][0].update(engineType="Link", engineLinkDoctype="User")
+    assert _golden_issues(mp) == []
+
+
+def _messages(mp, environment="sandbox"):
+    return {i.path: i.message for i in check_mapping(mp, H.blueprint(), {}, environment) if i.code == "CMP-MAP-009"}
+
+
+REMOVE = "remove this target"
+EXACT = "use the engine's exact field or record name"
+SETTING = "reach it through a module setting written by the certified component"
+
+
+@pytest.mark.parametrize("change, hint, absent", [
+    (_sales_order_field(engineField=None, via={"engineDocType": "Bin", "engineField": "actual_qty", "key": {}}),
+     REMOVE, SETTING),
+    (_sales_order_field(engineField=None, via={"engineDocType": "Server Script", "engineField": "script", "key": {}}),
+     REMOVE, SETTING),
+    (_sales_order_field(engineField="doctype"), EXACT, SETTING),
+    (_sales_order_field(engineField="Customer"), EXACT, SETTING),
+    (_sales_order_field(engineField=None, via={"engineDocType": "Sales  Order", "engineField": "remarks", "key": {}}),
+     EXACT, SETTING),
+    (lambda mp: _item_field(mp, "cost_price").update(engineField="standard_rate"), SETTING, REMOVE),
+], ids=["ledger", "engine_config", "reserved_key", "not_snake_case", "irregular_name", "rigid_field"])
+def test_item14_the_hint_follows_the_problem(change, hint, absent):
+    mp = H.mapping()
+    change(mp)
+    msgs = [m for p, m in _messages(mp).items() if "/fields/" in p]
+    assert msgs and all(hint in m and absent not in m for m in msgs), msgs
+
+
+def test_item14_a_refused_record_wins_over_other_problems_on_one_field():
+    mp = H.mapping()
+    _sales_order_field(engineField="doctype", via={"engineDocType": "GL Entry", "engineField": "debit", "key": {}})(mp)
+    msg = _messages(mp)[_at(mp, "sales_order") + "fields/0"]
+    assert REMOVE in msg and EXACT not in msg and SETTING not in msg
+
+
+@pytest.mark.parametrize("record, hint", [("Bin", REMOVE), ("Repost Item Valuation", REMOVE), ("User", REMOVE),
+                                          ("Sales  Order", EXACT)])
+def test_item14_the_entry_level_message_carries_a_hint(record, hint):
+    mp = H.mapping()
+    mp["entities"].append(_master("odd_row", record, [ELSEWHERE]))
+    assert hint in _messages(mp)[_at(mp, "odd_row").rstrip("/")]

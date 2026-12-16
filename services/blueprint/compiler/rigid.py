@@ -15,16 +15,17 @@ adapter writes, reach a valuation, costing, posting, tax or ledger field the eng
   or row name that matches a listed one only after ignoring case, spaces or hidden characters, an entity mapped twice,
   a `parent` with no mapping entry, and a child entry with no `parent`. Also refused from any entry, whatever its
   `ledgerEffect` and with no exception: an entry, engine record, `engineRows`, `asRowsOf` or field `engineRow` that
-  names a ledger record of the list's `ledgerRecords` (or a name with hidden or irregular characters), any target on
+  names a record of the list's `ledgerRecords`, `ledgerRepostRecords` or `engineConfigRecords` (or a name with hidden or irregular characters), any target on
   one (field, row, `via`, child entry or a child of such an entry), and a target or `via` key named `doctype`,
   `parenttype` or `parentfield`. Also refused, in every environment and status: an `operations[].engineMethod` (free
   text, "never a raw ledger write" in the schema) that is not one of the supported document-operation forms
-  (METHOD_FORMS), or whose record is not an engine record the mapping maps, a ledger record or an irregular name.
+  (METHOD_FORMS), or whose record is not an engine record the mapping maps, a record of those three lists or an irregular name. Each
+  message ends with a fix hint chosen by the problem.
 - CMP-MAP-010: an entry's concepts differ from the Blueprint's binding for that entity, a bound concept has no entry,
   a concept is not in the rigid list, or an entry does not map exactly the engine records the list names.
 - CMP-MAP-011: a setting path that is not a module setting of the Blueprint contract; a setting the adapter writes,
   or an adapter-owned field, that reaches a rigid field or a record the rigid list does not know; or a malformed
-  engine field or record name, a reserved document key or a ledger record, in any setting, whoever writes it; or a
+  engine field or record name, a reserved document key or a record of those three lists, in any setting, whoever writes it; or a
   consent `engineFlags` target other than `unsubscribed` on Lead or Contact.
 
 One dated exception (engine-mapping.md rule 8): the golden-path item puts `cost_price` on Item `valuation_rate` and
@@ -80,14 +81,24 @@ def _key(name: str) -> str:
     return "".join(ch for ch in name.casefold() if ch.isalnum())
 
 
+# The rigid list's keys of records no mapping may name, with why (engine-mapping.md rule 10). Every refusal reads
+# them through `refused_record`, so the names live only in contracts/engine-rigid-fields.json.
+REFUSED_KEYS = {
+    "ledgerRecords": "a ledger record the engine alone writes",
+    "ledgerRepostRecords": "a record that rewrites or deletes ledger history",
+    "engineConfigRecords": "an engine configuration, code or access record",
+}
+
+
 @lru_cache(maxsize=1)
-def _ledger_keys() -> frozenset[str]:
-    return frozenset(_key(n) for n in _rigid_list()["ledgerRecords"])
+def _refused_keys() -> dict[str, str]:
+    """Normalised record name -> why it is refused."""
+    return {_key(n): why for key, why in REFUSED_KEYS.items() for n in _rigid_list()[key]}
 
 
-def is_ledger_record(name: Any) -> bool:
-    """A ledger record of the rigid list (`ledgerRecords`), in any spelling: the engine alone writes these rows."""
-    return isinstance(name, str) and _key(name) in _ledger_keys()
+def refused_record(name: Any) -> str | None:
+    """Why no mapping may name this record (a `REFUSED_KEYS` list of the rigid list, in any spelling), or None."""
+    return _refused_keys().get(_key(name)) if isinstance(name, str) else None
 
 
 @lru_cache(maxsize=1)
@@ -204,7 +215,14 @@ def _excepted(em: dict, bound: dict[str, set[str]], bp_field: str | None, record
 
 
 def _ledger_problem(record: str | None, row: str | None) -> str | None:
-    return "a ledger record the engine alone writes" if is_ledger_record(record) or is_ledger_record(row) else None
+    return refused_record(record) or refused_record(row)
+
+
+# The fix hint, chosen by the problem (#747 line-by-line item 14). A refused record wins over a name problem, and a
+# name problem over a rigid field or unknown record.
+HINT_REMOVE = "remove this target, or list the field under unmapped; the engine writes these records itself"
+HINT_NAME = "use the engine's exact field or record name, or list the field under unmapped"
+HINT_SETTING = "reach it through a module setting written by the certified component, or list the field under unmapped"
 
 
 def _entry_records(em: dict) -> Iterator[str]:
@@ -268,21 +286,25 @@ def check_rigid_targets(mapping: dict, blueprint: dict, environment: str) -> lis
         if em["kind"] == "child" and "parent" not in em:
             out.append(Issue("CMP-MAP-009", ptr("entities", i, "kind"), f"'{name}' is a child entry with no parent"))
         for record in sorted(set(_entry_records(em)), key=repr):  # from any entry, with or without a field on it
-            why = "a ledger record the engine alone writes" if is_ledger_record(record) else name_problem(record)
-            if why:
-                out.append(Issue("CMP-MAP-009", ptr("entities", i), f"'{name}' names {record!r}: {why}"))
+            refused = refused_record(record)
+            if why := refused or name_problem(record):
+                out.append(Issue("CMP-MAP-009", ptr("entities", i),
+                                 f"'{name}' names {record!r}: {why}; {HINT_REMOVE if refused else HINT_NAME}"))
         scoped = in_scope(em)
         found: dict[str, list[str]] = {}
+        hints: dict[str, set[str]] = {}
         for where, bp_field, record, row, field in _targets(em, entries, i):
             problem = _target_problem(record, row, field, scoped)
-            if problem is None or (not _ledger_problem(record, row)
+            refused = _ledger_problem(record, row)
+            if problem is None or (not refused
                                    and _excepted(em, bound, bp_field, record, row, field, mapping, environment)):
                 continue
             found.setdefault(where, []).append(f"{problem} ({_label(record, row, field)})")
+            settable = problem in ("a rigid engine field", "a record or row the rigid list does not know")
+            hints.setdefault(where, set()).add(HINT_REMOVE if refused else HINT_SETTING if settable else HINT_NAME)
         for where, problems in found.items():  # one issue per mapped field, naming every refused target
-            out.append(Issue("CMP-MAP-009", where,
-                             f"'{name}' maps onto {'; '.join(problems)}; reach it through a module "
-                             f"setting written by the certified component, or list the field under unmapped"))
+            hint = next(h for h in (HINT_REMOVE, HINT_NAME, HINT_SETTING) if h in hints[where])
+            out.append(Issue("CMP-MAP-009", where, f"'{name}' maps onto {'; '.join(problems)}; {hint}"))
     return out
 
 
@@ -359,8 +381,8 @@ def check_settings(mapping: dict) -> list[Issue]:
                 why = "an engine field name that is not plain snake case"
             elif t["engineField"] in RESERVED_KEYS:
                 why = "the engine's reserved document key"
-            elif is_ledger_record(t["engineDocType"]):
-                why = "a ledger record the engine alone writes"
+            elif refused := refused_record(t["engineDocType"]):
+                why = refused
             elif problem := name_problem(t["engineDocType"]):
                 why = problem
             elif writer and t["engineField"] in rigid:
@@ -398,21 +420,23 @@ METHOD_FORMS = (
     re.compile(rf"^mapped document: make an? {_RECORD} from the {_RECORD}(?:, with stock update switched off)?$"),
 )
 METHOD_HINT = ("'insert', 'submit', 'cancel', 'insert a draft <Record> through the document API', "
-               "'submit|cancel the <Record> document' or 'mapped document: make a <Record> from the <Record>'")
+               "'submit|cancel the <Record> document' or 'mapped document: make a <Record> from the <Record>' "
+               "('make an <Record>' too; ', with stock update switched off' may follow), where <Record> is an "
+               "engine record in Title Case words that an entry of this mapping maps")
 
 
 def method_problem(method: Any, mapped: set[str]) -> str | None:
     """Why an operation's free-text `engineMethod` is refused, or None. It must be one of the supported forms
     (METHOD_FORMS), and every record it names must be an engine record the mapping itself maps (`mapped`, which
-    CMP-MAP-009 already checks for ledger records and lookalike names), and not a ledger record or irregular name."""
+    CMP-MAP-009 already checks for ledger records and lookalike names), and not a refused record (REFUSED_KEYS) or irregular name."""
     if not isinstance(method, str) or not (method.isascii() and method.isprintable()) or " ".join(method.split()) != method:
         return f"an engine method with hidden or irregular characters ({method!r})"
     match = next((m for m in (f.fullmatch(method) for f in METHOD_FORMS) if m), None)
     if match is None:
         return f"an engine method that is not a supported document operation ({method!r})"
     for record in match.groups():
-        if is_ledger_record(record):
-            return f"a ledger record the engine alone writes ({record!r})"
+        if refused := refused_record(record):
+            return f"{refused} ({record!r})"
         if problem := name_problem(record):
             return problem
         if record not in mapped:

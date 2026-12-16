@@ -27,6 +27,7 @@ DSC-024: built the messaging and SMS connector from connector-messaging 0.1.0 (D
 
 ## Decisions
 - Size exception: about 2,600 added lines; the row's acceptance (every rule and refusal of one contract) cannot be split without leaving refusals untested. Stated in PR #739.
+- Stricter than the contract: a template send's `country` must be the contact's verified number country (MSG-005); the MSG-009 link check refuses any host-like token (fails closed).
 - One provider account binds to exactly one channel account (stricter than the fixtures, where two SMS refs share a test account id); path-secret callbacks resolve by their endpoint.
 
 ## Tokens or cost

@@ -27,7 +27,7 @@ Web SSE transport for the notification stream (`createSsePort`), end-to-end HTTP
 - Tests: `ssePort.test.ts`, `LiveUpdates.test.tsx`.
 
 ## Decisions
-- The mounted view uses the fixture port: the session is still a placeholder and Q-270 item 5 says JS never holds a bearer token, so `createSsePort` is wired to a live host only once the gateway cookie session exists (Q-195, Q-301 a). The port sends the cookie same-origin and refuses any other URL.
+- The mounted view uses the fixture port: the session is still a placeholder and Q-270 item 5 says JS never holds a bearer token, so `createSsePort` is wired to a live host only once the gateway cookie session exists (Q-195; Q-301 a is still PROPOSED, so the cookie forwarding is UNVERIFIED). The port sends the cookie same-origin and refuses any other URL.
 
 ## How to view
 `cd web/app && pnpm dev`, open `/home/`, scroll to Notifications (switch language in the header; light and dark follow the system).
@@ -37,7 +37,7 @@ Different model (Sonnet agent), in session: no high or medium findings. Low find
 - No test for the reset on workspace switch: added (`LiveUpdates.test.tsx`); verified it fails if the reset key is removed.
 - Auto-reopen without backoff or visibility check: now doubles from 3 s to 60 s while streams end with nothing received, and a hidden tab reopens only when shown.
 - Any new claims object reset the list: the client is now keyed on tenant, sorted roles and session version.
-- HTTP tests use a bearer header, the browser sends the gateway cookie: the cookie-to-bearer step is the gateway's (Q-301 a) and has no test yet; stated in the PR.
+- HTTP tests use a bearer header, the browser sends the gateway cookie: the cookie-to-bearer step is the gateway's (Q-301 a, PROPOSED) and has no test yet; stated in the PR.
 - Notes kept: the fixture port stays the default until live wiring (comment in `LiveUpdates.tsx`); frames after RUN_FINISHED are ignored by the client.
 
 ## Still open on OPR-027

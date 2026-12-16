@@ -5,7 +5,7 @@ import type { EndReason, UpdatesPort } from './client';
  * `UpdatesPort` over HTTP POST + SSE to the notification stream (OPR-027, ADR-0097). Transport only: frames are
  * handed on raw and `parseFrame` checks them. The body carries the surfaces and the opaque cursor, nothing else.
  * No bearer token in JS (Q-270 item 5): the browser sends the gateway's HttpOnly session cookie, and the gateway
- * forwards auth upstream (Q-301 a). So the URL must be a same-origin path: the cookie never goes to another host.
+ * forwards auth upstream (Q-301 a, PROPOSED, UNVERIFIED until the partner confirms). So the URL must be a same-origin path: the cookie never goes to another host.
  * Not wired to a live host until that cookie session exists; the mounted view uses the fixture port until then.
  */
 export const UPDATES_PATH = '/v1/agent/updates';

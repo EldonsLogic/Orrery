@@ -141,9 +141,21 @@ def test_a_refused_draft_asks_that_question_again_instead_of_saying_ready(host, 
             break
         last = reply(vat if "registered for VAT" in last else "I don't know")
     assert "cannot be used" in last and "is ready" not in last
+    assert (f"at most {apphost.MAX_NAME} characters" in last) == (len(name) > apphost.MAX_NAME)
     assert draft(host) == (200, {"status": "incomplete"})
     fixed = reply("no" if country == "Qatar" else "Sample Trading Co.")
     assert "is ready" in fixed and draft(host)[1]["status"] == "draft"
+
+
+def test_an_over_long_name_names_the_limit_in_arabic_too(host):
+    say(host, "مرحبا", locale="ar")
+    say(host, "س" * 150, locale="ar")
+    last = say(host, "Saudi Arabia", locale="ar")
+    for _ in range(150):
+        if "لا يمكن استخدام" in last:
+            break
+        last = say(host, "لا أعرف", locale="ar")
+    assert f"{apphost.MAX_NAME} حرفًا" in last
 
 
 def test_a_new_thread_resumes_without_consuming_the_message(host):

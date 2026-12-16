@@ -172,8 +172,8 @@ def run_live_suite(
     _sync_components_to_container(project, compose_file)
     try:
         if not skip_provision:
-            _provision_ephemeral_site(project, compose_file, site_a, f"p0-tenant-a-{run_tag}", "SA", "SAR")
-            _provision_ephemeral_site(project, compose_file, site_b, f"p0-tenant-b-{run_tag}", "AE", "AED")
+            _provision_ephemeral_site(project, compose_file, site_a, f"t_p0a_{run_tag}", "SA", "SAR")
+            _provision_ephemeral_site(project, compose_file, site_b, f"t_p0b_{run_tag}", "AE", "AED")
 
         runner_code = (
             "import json, os, sys; "

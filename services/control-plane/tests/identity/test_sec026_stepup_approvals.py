@@ -225,3 +225,36 @@ def test_scope_items_are_plain_permission_ids(s):
                                               3600)) == "IDN-043"
     for item in ("read", "read:invoices", "blueprint.migrate", "team_reviewer", "a-b"):
         assert s.support.request(staff, "t-a", "ok", frozenset({item}), 60)
+
+
+# each bad character sits inside the text, so strip() cannot remove it first
+@pytest.mark.parametrize("bad", [
+    0xE0000, 0xE0001, 0xE0020, 0xE0041, 0xE007F,  # tag block (unassigned and Cf)
+    0x200B, 0x2060, 0xFEFF, 0x00AD, 0x180E,  # zero-width and other format characters
+    0x2028, 0x2029, 0x0085,  # line and paragraph separators, next line
+    0x3000, 0x2003, 0x205F, 0x1680,  # separators other than the plain and no-break space
+    0xE000, 0xF8FF, 0xF0000, 0x10FFFD,  # private use
+    0x0378, 0xFFFF, 0x10FFFF,  # unassigned and noncharacters
+    0x3164, 0x115F, 0xFFA0, 0x034F, 0xFE0F, 0xE0100,  # invisible fillers and selectors
+])
+def test_invisible_format_separator_private_unassigned_refused(s, bad):
+    reason = f"pay {chr(bad)}invoice 12"
+    assert code(lambda: request(s, reason=reason)) == "IDN-043"
+
+
+@pytest.mark.parametrize("reason", ["‏", "‌‎", "؜‍", "ً",
+                                    "‏ ‎", "َّ"])
+def test_reason_needs_visible_text(s, reason):
+    assert code(lambda: request(s, reason=reason)) == "IDN-043"
+
+
+@pytest.mark.parametrize("reason", [
+    "طلب‌دعم 12", "طلب‍دعم 12", "‎Ref 12 طلب", "طلب دعم‏ 12",
+    "؜المبلغ 12", "مُحَمَّد يطلب الدعم", "Ticket 12 for client", "Case #12: VAT €5",
+])
+def test_visible_reason_with_arabic_marks_and_spaces_accepted(s, reason):
+    gid = request(s, reason=reason)
+    g = s.repo.get_grant(gid)
+    assert g.reason == reason
+    owner = s.claims("p-owner")
+    assert s.support.approve(owner, gid, s.ticket(owner, gid)).status is GrantStatus.APPROVED

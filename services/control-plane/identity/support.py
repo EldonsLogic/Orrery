@@ -23,9 +23,16 @@ MAX_REASON_LEN = 500
 PENDING_TTL = 24 * 3600  # a request not approved within this is dead (Q-154)
 MAX_PENDING = 5  # unexpired pending requests per staff member and tenant (IDN-045)
 APPROVE_ACTION = "support.approve"  # the step-up action an approval ticket must be bound to
-# bidi override, embedding and isolate characters: they make text read differently
-# from what it holds, so the approver could agree to something else (M1, SEC-026)
-_BIDI_CONTROLS = frozenset(map(chr, [*range(0x202A, 0x202F), *range(0x2066, 0x206A)]))
+# A reason holds only what the approver can read (M1, SEC-026): letters, marks,
+# numbers, punctuation, symbols, the plain and the non-breaking space, and the
+# marks used in ordinary Arabic typing (ZWNJ, ZWJ, LRM, RLM, ALM). Every other
+# format, control, separator, private-use, surrogate or unassigned character is refused.
+_REASON_CATEGORIES = ("L", "M", "N", "P", "S")
+_REASON_EXTRA = frozenset("\u0020\u00a0\u200c\u200d\u200e\u200f\u061c")
+# default-ignorable characters outside the format class: they render as nothing
+_INVISIBLE = frozenset(map(chr, [0x034F, 0x115F, 0x1160, 0x17B4, 0x17B5, 0x3164, 0xFFA0,
+                                 *range(0x180B, 0x1810), *range(0xFE00, 0xFE10),
+                                 *range(0xE0100, 0xE01F0)]))
 _SCOPE_ITEM = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}")  # a plain permission id
 
 
@@ -49,12 +56,20 @@ def support_grant_digest(grant: SupportGrant) -> str:
 
 
 def _reason_ok(text: str) -> bool:
-    """`text` (already stripped) has no control character, no lone surrogate (so the
-    grant digest can always be computed at approve) and no bidi override, embedding
-    or isolate character. Marks used in ordinary Arabic typing (U+200F, U+200C) and
-    non-breaking spaces are kept."""
-    return not any(unicodedata.category(ch) in ("Cc", "Cs") or ch in _BIDI_CONTROLS
-                   for ch in text)
+    """`text` (already stripped) is made only of characters the approver can see,
+    plus spaces and the Arabic typing marks in `_REASON_EXTRA`, and holds at least
+    one visible letter, number, punctuation mark or symbol. So no control, bidi
+    override, tag, zero-width space, line or paragraph separator, private-use,
+    surrogate (the digest stays computable) or unassigned character gets through."""
+    visible = False
+    for ch in text:
+        if ch in _REASON_EXTRA:
+            continue
+        cat = unicodedata.category(ch)
+        if cat[0] not in _REASON_CATEGORIES or ch in _INVISIBLE:
+            return False
+        visible = visible or cat[0] != "M"
+    return visible
 
 
 def _pending_live(grant, now) -> bool:

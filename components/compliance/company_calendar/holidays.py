@@ -4,7 +4,8 @@ Spec: docs/specs/company-calendar-settings.md section 7. Holidays are stored and
 is only the rule layer (RULES 31), read from the pinned Umm al-Qura tables of `hijridate` (CMP-022). Precedence:
 company override, then announced date, then computed date (Q-12). Announced dates come only from the resolved pack's
 `holidays.announcedDates`: the pack owner publishes them through a pack patch release (partner decision 2 A), so no
-caller or company can supply one. They apply forward only (Q-607).
+caller or company can supply one. They apply forward only (Q-607): an announcement never changes its own
+`announcedOn` day or an earlier one (partner decision 5 A).
 """
 
 from __future__ import annotations
@@ -29,6 +30,10 @@ _OVERRIDE_KEYS = {"action", "date", "movedTo", "labels", "reason"}
 _ANNOUNCEMENT_KEYS = {"holidayId", "occurrenceYear", "dates", "announcedOn", "sourceUrl", "accessed"}
 _ANNOUNCED_PATH = "holidays.announcedDates"
 _REASON_MAX = 200  # contracts/blueprint.schema.json holidays.overrides.reason maxLength
+# Typo guard on one announcement entry (partner decision 6 A): our own limit, not law. Refused as
+# `implausible_announcement`.
+_ANNOUNCED_DAYS_MAX = 14  # listed days per entry (counted, not the span from first to last)
+_ANNOUNCED_GAP_MAX = 2  # unlisted days between two consecutive listed days (Thu and Sun: Fri and Sat, so 2)
 NO_REASON = "no reason given"  # audit value for a missing or blank reason (partner decision); not display text
 
 
@@ -112,18 +117,21 @@ class Announcement:
     """Dates an authority announced for one occurrence of a holiday, shipped in a pack release. `occurrence_year` is
     the Hijri year for a Hijri rule and the Gregorian year for a Gregorian rule. The publisher is the owner of that
     pack release (`HolidayCalendar.pack_id` and `pack_version`). Several entries may name one occurrence: a later
-    `announced_on` corrects the earlier ones from that day on (see `HolidayCalendar._lower_layers`)."""
+    `announced_on` corrects the earlier ones for the days after it (see `HolidayCalendar._lower_layers`)."""
     holiday_id: str
     occurrence_year: int
-    dates: tuple[date, ...]  # sorted, unique, none before `announced_on`
+    dates: tuple[date, ...]  # sorted, unique, all after `announced_on` (partner decision 5 A)
     announced_on: date
     source_url: str
     accessed: date  # not before `announced_on`
 
     def __post_init__(self) -> None:  # also checks direct construction and `dataclasses.replace`
-        if not self.dates or self.dates != tuple(sorted(set(self.dates))) or self.dates[0] < self.announced_on \
-                or self.accessed < self.announced_on:  # forward only; a source read before it was announced
+        if not self.dates or self.dates != tuple(sorted(set(self.dates))) or self.dates[0] <= self.announced_on \
+                or self.accessed < self.announced_on:  # forward only, not the day itself (5 A); a source read early
             raise CalendarSettingsError("invalid_announcement")
+        if len(self.dates) > _ANNOUNCED_DAYS_MAX or any(  # our typo guard (6 A), not law
+                (b - a).days - 1 > _ANNOUNCED_GAP_MAX for a, b in zip(self.dates, self.dates[1:])):
+            raise CalendarSettingsError("implausible_announcement")
 
 
 @dataclass(frozen=True)
@@ -314,8 +322,8 @@ class HolidayCalendar:
         for hid, year in keys | set(by_key):  # every announcement: its days can fall in range from a year not in keys
             rule = by_id[hid]
             occ = {d: Holiday(d, hid, "computed", *_source(rule, d)) for d in _occurrence(rule, year)}
-            for a in by_key.get((hid, year), ()):  # forward only (Q-607): days before it stay as they were
-                occ = {d: h for d, h in occ.items() if d < a.announced_on}
+            for a in by_key.get((hid, year), ()):  # forward only (Q-607, 5 A): its day and earlier stay
+                occ = {d: h for d, h in occ.items() if d <= a.announced_on}
                 occ.update((d, Holiday(d, hid, "announced", a.source_url, a.accessed.isoformat())) for d in a.dates)
             out += occ.values()
         if len({(h.day, h.holiday_id) for h in out}) != len(out):  # defensive: the load-time checks rule this out

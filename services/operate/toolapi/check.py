@@ -13,6 +13,7 @@ from . import classify as C
 from . import policy as P
 from .provenance import check_sources
 from .result import Issue, canonical, hash_tools
+from .shape import check_set_version, check_tool_shape
 
 _NAME = re.compile(r"^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$")
 _RANK = {r: i for i, r in enumerate(P.RISK_ORDER)}
@@ -175,6 +176,7 @@ def check_tool_api(defs, registry=None, manifests=None, compiled=None) -> list[I
         tools = defs
     if not isinstance(tools, list):
         return [Issue("TAPI-SHAPE-001", "/", "definition set must be a list of tools or an object with a tools list")]
+    check_set_version(defs, add)
     policy = C.Policy(registry, manifests)
     issues.extend(policy.errors)
     if (set_registry or None) != policy.meta:
@@ -193,6 +195,7 @@ def check_tool_api(defs, registry=None, manifests=None, compiled=None) -> list[I
         if name in seen:
             add("TAPI-NAME-001", p, "duplicate tool name")
         seen.add(name)
+        check_tool_shape(t, add, p)
         ent = t.get("entity")
         if ent is not None and not name.startswith(f"{ent}."):
             add("TAPI-NAME-004", p, "name does not start with its entity id")
@@ -226,8 +229,11 @@ def check_tool_api(defs, registry=None, manifests=None, compiled=None) -> list[I
             add("TAPI-ROLE-001", p, "tool lists no role that may call it")
         if req.get("scope") != "from_caller":
             add("TAPI-ROLE-002", p, "scope must be from_caller")
-        if kind in ("write", "admin") and t.get("idempotency") != "required":
-            add("TAPI-IDEM-001", p, "write and admin tools require an idempotency key")
+        if t.get("idempotency") != ("none" if kind == "read" else "required"):
+            add("TAPI-IDEM-001", p, "write and admin tools require an idempotency key; read tools take none")
+        lkey = "export" if ent is not None and name.endswith(".export") else kind
+        if lkey not in P.LIMITS or t.get("limits") != P.tool_limits(name, lkey):
+            add("TAPI-LIMITS-001", p, "stored limits differ from policy")
         eff = t.get("effects") if isinstance(t.get("effects"), dict) else {}
         ap = t.get("approval") if isinstance(t.get("approval"), dict) else {}
         if any(eff.get(k) for k in P.EFFECT_KEYS) and ap.get("agent_required") is not True:
@@ -249,6 +255,8 @@ def check_tool_api(defs, registry=None, manifests=None, compiled=None) -> list[I
                     P.PLATFORM_RISK[name], {k: False for k in P.EFFECT_KEYS},
                     _RANK[P.PLATFORM_RISK[name]] <= _RANK[P.MAX_AGENT_RISK] and name not in P.AGENT_FORBIDDEN_TOOLS):
                 add("TAPI-RISK-003", p, "platform tool risk, effects or agent flag differ from policy")
+            if t.get("approval") != P.platform_approval(name):  # never read from the set: recomputed from policy
+                add("TAPI-APPROVAL-003", p, "platform tool approval block differs from policy")
             continue
         cls = policy.entity_class(str(ent))
         if cls is None:

@@ -95,9 +95,15 @@ def outbound_refusal(texts):
 def consent_refusal(conn, send):
     """MSG-005 / MSG-006: the latest record by recordedAt for the send's key is its consentRef, granted (rule 12). A
     standing contact revoke on any contact holding the same number also blocks it (one number, one person)."""
-    t, ch = send["tenantId"], send["channel"]
+    t, ch, c, cat = send["tenantId"], send["channel"], send["country"], send["template"]["category"]
+    own = head_of(conn.ledger.of_key((t, send["contactRef"], ch, c, cat)))
     for holder in conn.registry.number_holders(t, send["contactRef"], ch):
-        if standing_revoke(conn.ledger.of_key((t, holder, ch, send["country"], send["template"]["category"]))):
+        revoke = standing_revoke(conn.ledger.of_key((t, holder, ch, c, cat)))
+        # the person's own later opt-in on the sending contact lifts a revoke kept on another holder (rule 15)
+        lifted = (holder != send["contactRef"] and own is not None and own["state"] == "granted"
+                  and own["capturedBy"] == "contact" and revoke is not None
+                  and instant(own["recordedAt"]) > instant(revoke["recordedAt"]))
+        if revoke is not None and not lifted:
             return "MSG-006"
     key = (send["tenantId"], send["contactRef"], send["channel"], send["country"], send["template"]["category"])
     same = conn.ledger.of_key(key)

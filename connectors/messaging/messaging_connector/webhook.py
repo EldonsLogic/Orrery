@@ -405,10 +405,14 @@ def _record_message(conn, tenant, cap, msg, contact, adopt, handle, sent_at, age
             conn.durable.keep_stop_evidence(dkey, received)
         # every contact of the tenant holding this number, on either numbered channel, is revoked (review H2)
         holders = [contact] + [c for c in reg.contacts_with_number(tenant, channel, handle) if c != contact]
-        try:
-            for holder in holders:
+        failed = None
+        for holder in holders:     # every holder is revoked before a refusal fails the call
+            try:
                 conn.ledger.revoke_from_stop(tenant, holder, channel, msg, received)
-        except Refused as r:
+            except Refused as r:
+                failed = failed or r
+        if failed is not None:
+            r = failed
             # a STOP must never be acknowledged half-applied: alert, then fail the call (500) so the provider
             # retries; the dedup claim is released and revokes already appended are skipped on the retry
             conn.alert(r.code, messageId=msg["messageId"], step="stop_revoke")

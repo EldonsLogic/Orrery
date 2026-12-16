@@ -445,3 +445,34 @@ def test_review2_recheck_a_stop_revokes_every_key_before_failing(w):
     w.conn.ledger.append = one_bad
     assert w.post_meta(w.wa_body([w.wa_text("STOP", mid="wamid.N6", sender="+966500000045")])).http == 500
     assert len([r for r in w.conn.ledger.records if r["contactRef"] == "ct_0044" and r["state"] == "revoked"]) == 19
+
+
+def test_review2_recheck2_own_opt_in_lifts_a_revoke_kept_on_another_holder(w):
+    reg = w.conn.registry
+    reg.add_contact(T, "ct_a", "whatsapp", "+966500000070", "SA")
+    reg.add_contact(T, "ct_b", "sms", "+966500000070", "SA")
+    reg.allowlists[(T, "tal_demo")].add("ct_a")
+    w.post_meta(w.wa_body([w.wa_text("STOP", mid="wamid.R1", ts=str(int(NOW.timestamp()) - 120),
+                                     sender="+966500000070")]))
+    w.tick(minutes=1)
+    msg = w.post_meta(w.wa_body([w.wa_text("yes offers", mid="wamid.R2", sender="+966500000070",
+                                                     ts=str(int(NOW.timestamp()) + 55))])).objects[0]
+    grant = [g for g in w.conn.ledger.records if g.get("sourceMessageId") == msg["messageId"]][0]
+    s = {k: v for k, v in MKT.items() if k not in ("batch", "conversationId")}
+    s = w.prepare({**s, "contactRef": "ct_a", "consentRef": grant["consentId"]}, approval=True)
+    assert w.send(s)["messageId"]
+
+
+def test_review2_recheck2_a_stop_tries_every_holder_before_failing(w):
+    reg = w.conn.registry
+    reg.add_contact(T, "ct_a", "whatsapp", "+966500000071", "SA")
+    reg.add_contact(T, "ct_b", "sms", "+966500000071", "SA")
+    real = w.conn.ledger.append
+
+    def refuse_a(rec, *a):
+        if rec["contactRef"] == "ct_a" and rec["channel"] == "sms":
+            raise Refused("consent_chain")
+        return real(rec, *a)
+    w.conn.ledger.append = refuse_a
+    assert w.post_meta(w.wa_body([w.wa_text("STOP", mid="wamid.R3", sender="+966500000071")])).http == 500
+    assert len([r for r in w.conn.ledger.records if r["contactRef"] == "ct_b" and r["state"] == "revoked"]) == 20

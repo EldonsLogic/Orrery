@@ -220,7 +220,7 @@ def _ledger_problem(record: str | None, row: str | None) -> str | None:
 
 # The fix hint, chosen by the problem (#747 line-by-line item 14). A refused record wins over a name problem, and a
 # name problem over a rigid field or unknown record.
-HINT_REMOVE = "remove this target, or list the field under unmapped; the engine writes these records itself"
+HINT_REMOVE = "remove this target, or list the field under unmapped; no mapping may write this record"
 HINT_NAME = "use the engine's exact field or record name, or list the field under unmapped"
 HINT_SETTING = "reach it through a module setting written by the certified component, or list the field under unmapped"
 

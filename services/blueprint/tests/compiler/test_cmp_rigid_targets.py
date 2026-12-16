@@ -548,7 +548,8 @@ def test_l5_the_ledger_records_come_from_the_rigid_list():
                                                  "Repost Payment Ledger", "Ledger Merge", "Transaction Deletion Record"]
     assert RIGID_LIST["engineConfigRecords"] == [
         "Property Setter", "Custom Field", "Client Script", "Server Script", "DocType", "DocPerm", "Custom DocPerm",
-        "User", "Has Role", "Role", "Role Profile", "User Permission"]
+        "User", "Has Role", "Role", "Role Profile", "User Permission", "DocField", "Customize Form", "Data Import",
+        "Bulk Update", "DocShare"]
     source = (H.REPO / "services" / "blueprint" / "compiler" / "rigid.py").read_text(encoding="utf-8")
     assert not any(f"'{name}'" in source or f'"{name}"' in source for name in REFUSED_RECORDS)
 
@@ -657,7 +658,8 @@ def test_l5_security_review_cases_are_refused(change, where):
     "Repost Item Valuation", "Repost Accounting Ledger", "Repost Payment Ledger", "Ledger Merge",
     "Transaction Deletion Record",
     "Property Setter", "Custom Field", "Client Script", "Server Script", "DocType", "DocPerm", "Custom DocPerm",
-    "User", "Has Role", "Role", "Role Profile", "User Permission"])
+    "User", "Has Role", "Role", "Role Profile", "User Permission", "DocField", "Customize Form", "Data Import",
+    "Bulk Update", "DocShare"])
 def test_item5_a_refused_record_is_refused_from_an_entry_out_of_scope(record):
     mp = H.mapping()
     mp["entities"].append(_master("odd_row", record, [_field("value", "description")]))
